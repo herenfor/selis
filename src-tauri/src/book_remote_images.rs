@@ -90,16 +90,7 @@ async fn download(source: &str) -> Result<Vec<u8>, &'static str> {
         .send()
         .await
         .map_err(|_| "获取书籍图片失败")?;
-    let mime = response
-        .headers()
-        .get(reqwest::header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.split(';').next())
-        .unwrap_or("")
-        .trim()
-        .to_ascii_lowercase();
     if !response.status().is_success()
-        || !matches!(mime.as_str(), "image/png" | "image/jpeg" | "image/webp")
         || response
             .content_length()
             .is_some_and(|n| n > MAX_BYTES as u64)
@@ -113,17 +104,28 @@ async fn download(source: &str) -> Result<Vec<u8>, &'static str> {
         }
         bytes.extend_from_slice(&chunk);
     }
-    let size = imagesize::blob_size(&bytes).map_err(|_| "书籍图片格式无效")?;
-    if raster_mime(&bytes) != Some(mime.as_str())
-        || size.width == 0
+    validate_image(&bytes)?;
+    Ok(bytes)
+}
+
+/// The bytes decide the format; a server's Content-Type is advisory. Some
+/// hosts label PNG uploads as image/jpeg (or application/octet-stream), and
+/// browsers sniff the bytes instead of trusting the header. Rejecting that
+/// mismatch turned a common hosting quirk into missing illustrations.
+fn validate_image(bytes: &[u8]) -> Result<(), &'static str> {
+    if raster_mime(bytes).is_none() {
+        return Err("书籍图片格式无效");
+    }
+    let size = imagesize::blob_size(bytes).map_err(|_| "书籍图片格式无效")?;
+    if size.width == 0
         || size.height == 0
         || size.width > 8192
         || size.height > 8192
         || size.width * size.height > 16_000_000
     {
-        return Err("书籍图片格式或尺寸不受支持");
+        return Err("书籍图片尺寸不受支持");
     }
-    Ok(bytes)
+    Ok(())
 }
 
 #[derive(Default)]
@@ -209,5 +211,21 @@ mod tests {
         }
         assert!(public_ip("8.8.8.8".parse().unwrap()));
         assert!(image_url("https://example.org/a.png").is_some());
+    }
+
+    /// A PNG upload served as image/jpeg (or octet-stream) must still pass:
+    /// the bytes are the format, the Content-Type header is advisory.
+    #[test]
+    fn png_bytes_are_accepted_regardless_of_the_header() {
+        const PNG_1X1: &[u8] = &[
+            0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48,
+            0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00,
+            0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41, 0x54, 0x78,
+            0x9c, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00,
+            0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+        ];
+        assert_eq!(raster_mime(PNG_1X1), Some("image/png"));
+        assert!(validate_image(PNG_1X1).is_ok());
+        assert!(validate_image(b"<html>not an image</html>").is_err());
     }
 }
