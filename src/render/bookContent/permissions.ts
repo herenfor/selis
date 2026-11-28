@@ -1,13 +1,20 @@
 /** Live permissions belong to one opened book, never to saved preferences. */
 export interface BookContentPermissions {
-  readonly chapterPath: string;
   readonly networkEnabled: boolean;
   readonly javascriptEnabled: boolean;
   readonly signal: AbortSignal;
 }
 
-export function permissionsForChapter(permissions: BookContentPermissions | undefined, path: string) {
-  return permissions?.chapterPath === path && !permissions.signal.aborted ? permissions : undefined;
+/**
+ * A grant covers every chapter of the opened book. The reader renders several
+ * chapters at once (spread pair, standby layer, preload, seam), and they all
+ * belong to the same book; scoping the grant to one chapter path silently
+ * stripped the images of every neighbour. The signal is aborted when the book
+ * changes or a switch is toggled, so a stale grant cannot leak into the next
+ * book.
+ */
+export function liveBookContentPermissions(permissions: BookContentPermissions | undefined) {
+  return permissions && !permissions.signal.aborted ? permissions : undefined;
 }
 
 export const BOOK_CHAPTER_CSP = [

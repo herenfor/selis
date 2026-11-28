@@ -11,8 +11,11 @@ function book(): Book {
     version: 3,
     opfPath: "OEBPS/content.opf",
     metadata: { title: "test", identifier: "test", language: "zh" },
-    manifest: new Map([["c1", { id: "c1", href: "c1.xhtml", mediaType: "application/xhtml+xml", properties: [] }]]),
-    spine: [{ idref: "c1", linear: true }],
+    manifest: new Map([
+      ["c1", { id: "c1", href: "c1.xhtml", mediaType: "application/xhtml+xml", properties: [] }],
+      ["c2", { id: "c2", href: "c2.xhtml", mediaType: "application/xhtml+xml", properties: [] }],
+    ]),
+    spine: [{ idref: "c1", linear: true }, { idref: "c2", linear: true }],
     guide: [],
     toc: [],
     resources: new Map(),
@@ -22,8 +25,8 @@ function book(): Book {
   };
 }
 
-function Host(props: { book: Book; api: { current: BookContentPermissionControls | null } }) {
-  const controls = useBookContentPermissions(props.book, 0, "windows");
+function Host(props: { book: Book; spineIndex?: number; api: { current: BookContentPermissionControls | null } }) {
+  const controls = useBookContentPermissions(props.book, props.spineIndex ?? 0, "windows");
   props.api.current = controls;
   return createElement("div");
 }
@@ -61,6 +64,41 @@ describe("useBookContentPermissions", () => {
       await t.dom.run(() => t.current().setJavascriptEnabled(true));
       expect(t.current().javascriptEnabled).toBe(true);
       expect(JSON.parse(t.values.get(KEY)!)).toEqual({ networkEnabled: true, javascriptEnabled: true });
+    } finally {
+      await t.dom.dispose();
+    }
+  });
+
+  it("keeps one grant across the chapters of the same book", async () => {
+    // 跨页的另一半、预加载层和接缝章节都会用同一份授权渲染；翻页不能中止它，
+    // 否则相邻章节的图片会被当成未授权而丢弃。
+    const t = setup();
+    const opened = book();
+    try {
+      await t.dom.render(createElement(Host, { book: opened, spineIndex: 0, api: t.api }));
+      await t.dom.run(() => t.current().setNetworkEnabled(true));
+      const grant = t.current().renderPermissions;
+      expect(grant).toBeDefined();
+
+      await t.dom.render(createElement(Host, { book: opened, spineIndex: 1, api: t.api }));
+      expect(t.current().renderPermissions).toBe(grant);
+      expect(grant!.signal.aborted).toBe(false);
+    } finally {
+      await t.dom.dispose();
+    }
+  });
+
+  it("aborts the previous grant when another book opens", async () => {
+    const t = setup();
+    try {
+      await t.dom.render(createElement(Host, { book: book(), api: t.api }));
+      await t.dom.run(() => t.current().setNetworkEnabled(true));
+      const grant = t.current().renderPermissions;
+      expect(grant).toBeDefined();
+
+      await t.dom.render(createElement(Host, { book: book(), api: t.api }));
+      expect(grant!.signal.aborted).toBe(true);
+      expect(t.current().renderPermissions).not.toBe(grant);
     } finally {
       await t.dom.dispose();
     }

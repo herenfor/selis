@@ -9,7 +9,7 @@ import { childElements, localNameOf } from "../core/xml";
 import { imageLayoutPolicy, scrollMediaDefaultsCss } from "./imageLayoutPolicy";
 import { buildThemeCss } from "./readerTheme";
 import { DEFAULT_SETTINGS, TEXT_MEASURE, type ReaderSettings } from "./settings";
-import { BOOK_CHAPTER_CSP, externalResource, permissionsForChapter, remoteImageAddress } from "./bookContent/permissions";
+import { BOOK_CHAPTER_CSP, externalResource, liveBookContentPermissions, remoteImageAddress } from "./bookContent/permissions";
 import { imageCandidates, prepareBookImages } from "./bookContent/remoteImages";
 import { applyBookScripts, readBookScripts } from "./bookContent/bookScripts";
 import { deferPlaybackSource, isPlaybackSource, MEDIA_PLAYER_CSS } from "./mediaMarkup";
@@ -364,7 +364,7 @@ export async function sanitizeChapter(
   if (!root) {
     throw new Error("章节内容为空，无法渲染");
   }
-  const permission = permissionsForChapter(opts.settings.bookContentPermissions, opts.basePath);
+  const permission = liveBookContentPermissions(opts.settings.bookContentPermissions);
   // <noscript> 是“脚本未执行”时的回退内容。章节 iframe 始终不启用脚本执行
   // （书脚本在 QuickJS 沙箱里跑），浏览器不会自己隐藏它；用户打开 JavaScript
   // 开关时由这里移除，保持与“脚本已启用”一致的可见结果。
@@ -382,9 +382,13 @@ export async function sanitizeChapter(
     permission?.networkEnabled ? prepareBookImages(doc, opts, permission.signal) : undefined,
     permission?.javascriptEnabled ? readBookScripts(doc, opts, permission.signal) : [],
   ]);
-  const remoteImageFor = images?.size ? (href: string) => {
+  if (images?.failures.length) {
+    const reasons = [...new Set(images.failures.map(failure => failure.reason))].slice(0, 3).join("；");
+    issues.push(`外链图片加载失败 ${images.failures.length} 张：${reasons}`);
+  }
+  const remoteImageFor = images?.urls.size ? (href: string) => {
     const address = remoteImageAddress(href);
-    return address ? images.get(address) : undefined;
+    return address ? images.urls.get(address) : undefined;
   } : undefined;
   const resolveImage = (value: string) => /^data:image\//i.test(value) ? value
     : externalResource(value) ? remoteImageFor?.(value)

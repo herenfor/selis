@@ -299,7 +299,6 @@ describe("sanitizeChapter", () => {
       settings: {
         ...DEFAULT_SETTINGS,
         bookContentPermissions: {
-          chapterPath: "OEBPS/Text/ch1.xhtml",
           networkEnabled: false,
           javascriptEnabled: true,
           signal: new AbortController().signal,
@@ -308,6 +307,43 @@ describe("sanitizeChapter", () => {
     });
     expect(on.html).not.toContain("请启用 JavaScript");
     expect(on.html).toContain("正文");
+  });
+
+  it("授权属于打开的整本书：相邻章节（不同路径）同样生效", async () => {
+    // 阅读器会同时渲染跨页的另一半、预加载层和接缝章节；授权若绑定单个章节路径，
+    // 这些相邻章节的图片和脚本就会被静默丢弃。
+    const html = `<html xmlns="http://www.w3.org/1999/xhtml"><body><p>正文</p><noscript><p>请启用 JavaScript</p></noscript></body></html>`;
+    const on = await sanitizeChapter(html, {
+      ...opts("OEBPS/Text/ch9.xhtml"),
+      settings: {
+        ...DEFAULT_SETTINGS,
+        bookContentPermissions: {
+          networkEnabled: false,
+          javascriptEnabled: true,
+          signal: new AbortController().signal,
+        },
+      },
+    });
+    expect(on.html).not.toContain("请启用 JavaScript");
+    expect(on.html).toContain("正文");
+  });
+
+  it("授权信号中止后不再生效", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const html = `<html xmlns="http://www.w3.org/1999/xhtml"><body><p>正文</p><noscript><p>请启用 JavaScript</p></noscript></body></html>`;
+    const off = await sanitizeChapter(html, {
+      ...opts(),
+      settings: {
+        ...DEFAULT_SETTINGS,
+        bookContentPermissions: {
+          networkEnabled: false,
+          javascriptEnabled: true,
+          signal: controller.signal,
+        },
+      },
+    });
+    expect(off.html).toContain("请启用 JavaScript");
   });
 
   it("JavaScript 权限开启时清空 <canvas> 回退内容，关闭时保留", async () => {
@@ -319,7 +355,6 @@ describe("sanitizeChapter", () => {
       settings: {
         ...DEFAULT_SETTINGS,
         bookContentPermissions: {
-          chapterPath: "OEBPS/Text/ch1.xhtml",
           networkEnabled: false,
           javascriptEnabled: true,
           signal: new AbortController().signal,
