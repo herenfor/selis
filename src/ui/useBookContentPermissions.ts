@@ -32,7 +32,10 @@ export function useBookContentPermissions(book: Book | null, spineIndex: number,
   const [grants, setGrants] = useState<Grants | null>(null);
   const networkEnabled = !!book && (grants?.book === book ? grants.networkEnabled : defaults.networkEnabled);
   const javascriptEnabled = !!book && (grants?.book === book ? grants.javascriptEnabled : defaults.javascriptEnabled);
-  const controller = useMemo(() => new AbortController(), [book, chapterPath, networkEnabled, javascriptEnabled]);
+  // The grant is book-scoped: turning a page must not abort it or change its
+  // identity, otherwise every chapter change looks like a settings change and
+  // the neighbour chapters lose their images.
+  const controller = useMemo(() => new AbortController(), [book, networkEnabled, javascriptEnabled]);
   const current = useRef(book);
   useLayoutEffect(() => {
     current.current = book;
@@ -54,9 +57,9 @@ export function useBookContentPermissions(book: Book | null, spineIndex: number,
     });
   }
 
-  const renderPermissions = useMemo(() => chapterPath && (networkEnabled || javascriptEnabled)
-    ? { chapterPath, networkEnabled, javascriptEnabled, signal: controller.signal } : undefined,
-  [chapterPath, networkEnabled, javascriptEnabled, controller]);
+  const renderPermissions = useMemo(() => (networkEnabled || javascriptEnabled)
+    ? { networkEnabled, javascriptEnabled, signal: controller.signal } : undefined,
+  [networkEnabled, javascriptEnabled, controller]);
   return {
     available: !!book && !!chapterPath,
     networkEnabled,
