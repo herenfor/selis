@@ -1,18 +1,11 @@
 import { flushSync } from "react-dom";
+import { uiMotionReduced } from "./motionPreference";
 
 export type PageDirection = "forward" | "back";
 
 type ViewTransitionDocument = Document & {
   startViewTransition?: (update: () => void) => { finished: Promise<void>; updateCallbackDone: Promise<void> };
 };
-
-function systemReducedMotion(): boolean {
-  try {
-    return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  } catch {
-    return false;
-  }
-}
 
 /**
  * Switches full-screen pages through a view transition: the browser draws the
@@ -24,7 +17,7 @@ function systemReducedMotion(): boolean {
  */
 export function runPageTransition(direction: PageDirection, update: () => void): Promise<void> {
   const doc = typeof document === "undefined" ? null : document as ViewTransitionDocument;
-  if (!doc?.startViewTransition || systemReducedMotion()) {
+  if (!doc?.startViewTransition || uiMotionReduced()) {
     update();
     return Promise.resolve();
   }
