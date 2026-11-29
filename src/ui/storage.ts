@@ -71,7 +71,7 @@ export interface SavedSettings {
   customFontId?: string;
   /** 选定字体是否覆盖书的正文后代字体；旧设置缺省为 false */
   forceFontOverride?: boolean;
-  /** 标题与正文分开设置字体；旧设置缺省为 false（标题跟随正文） */
+  /** 标题与正文分开设置字体；旧设置缺省为 false（标题与正文共用字体） */
   splitHeadingFont?: boolean;
   /** 标题（h1–h6）专用字体 family */
   headingFontName?: string;

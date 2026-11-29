@@ -24,13 +24,12 @@
   "fonts.dropHint": "Supports TTF, OTF, WOFF, or WOFF2 fonts",
   "fonts.import": "＋ Import Font",
   "fonts.split": "Separate heading font",
-  "fonts.split.hint": "When on, choose a heading (h1–h6) font separately; when off headings follow body text. Override Book Fonts applies to both.",
+  "fonts.split.hint": "When on, headings use the book's own font by default and can be set separately; when off, headings share the body font.",
   "fonts.role": "Font role",
   "fonts.role.footnote": "Footnote",
   "fonts.role.body": "Body",
   "fonts.role.heading": "Heading",
-  "fonts.followBody": "Follow body",
   "fonts.current.heading": "Current heading font: {name}",
-  "fonts.override.hint.split": "When off, both fonts only replace text without a book-specified font. When on, body and headings use their own fonts; code and formulas keep their original fonts.",
-  "fonts.override.hint.short": "Off: fill only missing fonts. On: force the chosen fonts on body and headings (code and formulas excluded)."
+  "fonts.override.hint.split": "When off, the chosen fonts only replace text without a book-specified font. When on, body text uses its font; headings use their own font only if one was chosen, otherwise the book's heading font is kept.",
+  "fonts.override.hint.short": "Off: fill only missing fonts. On: force the chosen fonts (code and formulas excluded)."
 }
