@@ -528,6 +528,33 @@ describe("ReaderView preload settings lifecycle", () => {
     expect(props.onDisplayReady).toHaveBeenCalledTimes(1);
   });
 
+  it("promotes a prepared chapter with its enter phase and a11y state in one reveal", async () => {
+    const handle = createRef<ReaderHandle>();
+    const renderReader = () => dom.render(createElement(ReaderView, { ...props, ref: handle }));
+    await renderReader();
+    const active = instances[0];
+    await finish(active);
+    const next = instances[1];
+    await act(async () => { next.finish(); });
+    const reader = dom.container.querySelector(".reader") as HTMLElement;
+    active.currentPage = active.pageCount - 1;
+    await act(async () => { handle.current!.nextPage(); });
+    expect(reader.dataset.turnExit).toBe("next");
+    expect(props.onRequestChapter).toHaveBeenCalledWith(1);
+    props = { ...props, spineIndex: 1 };
+    await renderReader();
+    // 升格时帧可见、aria-hidden 翻转和入场阶段在同一次 reveal 里落地：
+    // 不再出现“新章已可见、aria-hidden 还是 true”的中间帧（Issue #28）。
+    expect(reader.dataset.turnEnter).toBe("next");
+    expect(reader.dataset.turnExit).toBeUndefined();
+    expect(next.callbacks.iframe.getAttribute("aria-hidden")).toBe("false");
+    expect(next.callbacks.iframe.getAttribute("data-frame-active")).toBe("true");
+    expect(next.callbacks.iframe.style.visibility).toBe("");
+    expect(active.callbacks.iframe.getAttribute("aria-hidden")).toBe("true");
+    expect(active.callbacks.iframe.hasAttribute("data-frame-active")).toBe(false);
+    expect(active.callbacks.iframe.style.visibility).toBe("hidden");
+  });
+
   it("uses current theme/font in preloads scheduled by an older paginator callback", async () => {
     await render();
     const active = instances[0];

@@ -2,6 +2,12 @@ import { observePagedReaderResize } from "./pagedReaderResize";
 import { SeamGestureInput } from "./seamGestureInput";
 import { pageAxisSign } from "../render/pagedDirection";
 import { surfaceBackground } from "./readerSurfaceBackground";
+import {
+  LIVE_READER_FRAME_NAMES,
+  type LiveReaderFrameName,
+  type ReaderFrameName,
+} from "./readerFramePresentation";
+import { ReaderFrameStage } from "./readerFrameStage";
 import { createRef, forwardRef, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { Book } from "../core/types";
 import { nextLinearIndex, spineItemPath } from "../core/book";
@@ -373,16 +379,10 @@ export interface ReaderViewProps {
   resolveChapterFillKind?(spineIndex: number, signal: AbortSignal): Promise<"ordinary" | "isolated">;
 }
 
-type ReaderFrame = "primary" | "secondary" | "tertiary" | "quaternary" | "quinary" | "warmup";
-type LiveReaderFrame = Exclude<ReaderFrame, "warmup">;
+type ReaderFrame = ReaderFrameName;
+type LiveReaderFrame = LiveReaderFrameName;
 
-const LIVE_READER_FRAMES: readonly LiveReaderFrame[] = [
-  "primary",
-  "secondary",
-  "tertiary",
-  "quaternary",
-  "quinary",
-];
+const LIVE_READER_FRAMES = LIVE_READER_FRAME_NAMES;
 
 /** 按阅读顺序列出 linear spine 下标；高性能预备队列只调度正文章。 */
 function linearSpineIndices(book: Book): number[] {
@@ -487,9 +487,18 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
   const spareSlotsRef = useRef<PaginatorSlot[]>([]);
   const [activeFrame, setActiveFrame] = useState<ReaderFrame>("primary");
   const activeFrameRef = useRef<ReaderFrame>("primary");
+  /** 换章显示的唯一写入者：帧可见性、aria-hidden、动画阶段同帧落地。 */
+  const frameStageRef = useRef<ReaderFrameStage | null>(null);
+  const readerFrameElements = (): Map<ReaderFrameName, HTMLIFrameElement | null> => new Map<ReaderFrameName, HTMLIFrameElement | null>([
+    ["primary", primaryIframeRef.current],
+    ["secondary", secondaryIframeRef.current],
+    ["tertiary", tertiaryIframeRef.current],
+    ["quaternary", quaternaryIframeRef.current],
+    ["quinary", quinaryIframeRef.current],
+    ["warmup", warmupIframeRef.current],
+  ]);
 
   // ---- 翻页过渡：滑动（同章跟手 scrollLeft）、淡入（落位轻推）、跨章滑入 ----
-  const [turnAnim, setTurnAnim] = useState<{ direction: 1 | -1 } | null>(null);
   // ---- A15 书签丝带：只读已提交布局，落定后按当前屏重挂 ----
   const [ribbonMarks, setRibbonMarks] = useState<RibbonMark[]>([]);
   const [ribbonMotion, setRibbonMotion] = useState(false);
@@ -608,6 +617,21 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     };
   }, []);
 
+  // 首帧前建立显示状态：活动帧可见、其余帧隐藏且不进无障碍树；之后由 stage 独占。
+  useLayoutEffect(() => {
+    const stage = new ReaderFrameStage({
+      container: () => readerContainerRef.current,
+      frames: readerFrameElements,
+    });
+    frameStageRef.current = stage;
+    stage.sync();
+    return () => {
+      stage.dispose();
+      if (frameStageRef.current === stage) frameStageRef.current = null;
+    };
+    // 帧引用是稳定的 ref 对象；stage 只在挂载时创建一次。
+  }, []);
+
   const resolvedTurnAnimation = (): TurnAnimation => {
     const value = normalizeTurnAnimation(settings.turnAnimation);
     return value !== "none" && prefersReducedMotion() ? "none" : value;
@@ -688,12 +712,12 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     const mode = resolvedTurnAnimation();
     // 覆盖模式在驱动不可用/章边时退化为淡入，不静默变成瞬翻。
     if (mode !== "fade" && mode !== "cover") {
-      setTurnAnim(null);
+      frameStageRef.current?.setTurnAnim(null);
       return;
     }
     if (turnAnimTimerRef.current) clearTimeout(turnAnimTimerRef.current);
-    setTurnAnim({ direction: (dir * pageAxisSign(progressionNow())) as 1 | -1 });
-    turnAnimTimerRef.current = setTimeout(() => setTurnAnim(null), 180);
+    frameStageRef.current?.setTurnAnim((dir * pageAxisSign(progressionNow())) as 1 | -1);
+    turnAnimTimerRef.current = setTimeout(() => frameStageRef.current?.setTurnAnim(null), 180);
   };
 
   /**
@@ -704,15 +728,13 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     const phaseTicket = ++chapterTurnPhaseRef.current;
     if (chapterTurnTimerRef.current) clearTimeout(chapterTurnTimerRef.current);
     chapterTurnTimerRef.current = null;
-    const main = readerContainerRef.current;
-    if (!main) return;
-    delete main.dataset.turnExit;
-    delete main.dataset.turnEnter;
+    if (!readerContainerRef.current) return;
+    const direction = (dir * pageAxisSign(progressionNow()) === 1 ? 1 : -1) as 1 | -1;
+    frameStageRef.current?.setTurnPhase(phase === null ? { kind: "idle" } : { kind: phase, direction });
     if (phase === null) {
       refreshRibbonsRef.current();
       return;
     }
-    main.dataset[phase === "exit" ? "turnExit" : "turnEnter"] = dir * pageAxisSign(progressionNow()) === 1 ? "next" : "prev";
     markRibbonMotion();
     chapterTurnTimerRef.current = setTimeout(() => {
       if (phaseTicket !== chapterTurnPhaseRef.current) return;
@@ -985,29 +1007,9 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     // Demote cached chapters before revealing/preparing the new active owner.
     for (const slot of spareSlotsRef.current) slot.paginator?.setMotionWindowForeground?.(false);
     activeSlotRef.current?.paginator?.setMotionWindowForeground?.(!presentationStandbyRef.current && document.visibilityState !== "hidden");
-    const primary = primaryIframeRef.current;
-    const secondary = secondaryIframeRef.current;
-    const tertiary = tertiaryIframeRef.current;
-    const quaternary = quaternaryIframeRef.current;
-    const quinary = quinaryIframeRef.current;
-    const warmup = warmupIframeRef.current;
-    for (const [candidate, candidateFrame] of [
-      [primary, "primary" as const],
-      [secondary, "secondary" as const],
-      [tertiary, "tertiary" as const],
-      [quaternary, "quaternary" as const],
-      [quinary, "quinary" as const],
-      [warmup, "warmup" as const],
-    ] as const) {
-      if (!candidate) continue;
-      if (candidateFrame === frame) {
-        candidate.style.removeProperty("visibility");
-        candidate.style.zIndex = "1";
-      } else {
-        candidate.style.setProperty("visibility", "hidden", "important");
-        candidate.style.zIndex = "0";
-      }
-    }
+    // 可见性、aria-hidden、data-frame-active 与入场阶段一次同步落地：
+    // 不能先让新章可见、等 React 下一次提交再翻 aria-hidden（Issue #28）。
+    frameStageRef.current?.reveal(frame);
     setActiveFrame(frame);
   };
 
@@ -2020,6 +2022,14 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       } else {
         next.paginator.setPage(0);
       }
+    }
+    // 预读章升格：入场阶段先登记，再和帧可见性在同一次同步调用里落地。
+    // 否则新章会先以“已可见、动画选择器未匹配”的状态画一帧（Issue #28）。
+    const enter = chapterEnterRef.current;
+    if (enter !== null && enter.navigation === chapterNavigationRef.current &&
+        enter.spineIndex === next.spineIndex && next.state.empty !== true) {
+      chapterEnterRef.current = null;
+      setChapterTurnPhase("enter", enter.direction, 280);
     }
     setActiveFrameVisual(next.frame as LiveReaderFrame);
     // A16：联动停在这一章时，它已在屏上的最终位置；同一任务内撤掉平移，不闪旧章。
@@ -3580,7 +3590,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       )}
       <div
         ref={readerContainerRef}
-        className={`reader${turnAnim ? ` has-turn-anim ${turnAnim.direction === 1 ? "turn-next" : "turn-prev"}` : ""}`}
+        className="reader"
         data-overlay-input={overlayInputActive ? "true" : undefined}
         // 正文点击在 iframe 里由 plainTap 路由；这里只接 iframe 之外的空白（隐藏的
         // 帧、固定版式留边）。翻页带不再接收点击，按同一几何翻页并亮反馈。
@@ -3662,7 +3672,6 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
         <iframe
           ref={primaryIframeRef}
           title={activeFrame === "primary" ? "chapter" : "preloaded chapter"}
-          aria-hidden={activeFrame !== "primary"}
           style={
             book.fixedLayout && vp
               ? {
@@ -3684,7 +3693,6 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
         <iframe
           ref={secondaryIframeRef}
           title={activeFrame === "secondary" ? "chapter" : "preloaded chapter"}
-          aria-hidden={activeFrame !== "secondary"}
           // It remains layoutable at the exact reader dimensions, but can
           // never become visible or interactive until its prepared slot is
           // promoted after the React spineIndex effect.
@@ -3695,7 +3703,6 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
         <iframe
           ref={tertiaryIframeRef}
           title={activeFrame === "tertiary" ? "chapter" : "preloaded chapter"}
-          aria-hidden={activeFrame !== "tertiary"}
           style={activeFrame === "tertiary" ? undefined : { visibility: "hidden", zIndex: 0 }}
         />
       )}
@@ -3703,7 +3710,6 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
         <iframe
           ref={quaternaryIframeRef}
           title={activeFrame === "quaternary" ? "chapter" : "preloaded chapter"}
-          aria-hidden={activeFrame !== "quaternary"}
           style={activeFrame === "quaternary" ? undefined : { visibility: "hidden", zIndex: 0 }}
         />
       )}
@@ -3711,7 +3717,6 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
         <iframe
           ref={quinaryIframeRef}
           title={activeFrame === "quinary" ? "chapter" : "preloaded chapter"}
-          aria-hidden={activeFrame !== "quinary"}
           style={activeFrame === "quinary" ? undefined : { visibility: "hidden", zIndex: 0 }}
         />
       )}
@@ -3719,7 +3724,6 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
         <iframe
           ref={warmupIframeRef}
           title="preloaded chapter"
-          aria-hidden="true"
           style={{ visibility: "hidden", zIndex: 0 }}
         />
       )}

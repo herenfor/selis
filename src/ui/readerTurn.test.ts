@@ -186,14 +186,13 @@ describe("Zen UI Packet C: 硬件加速平滑翻页与边缘翻页交互契约",
 
     expect(active.setPage).toHaveBeenCalledWith(1, { userInitiated: true });
     const readerEl = dom.container.querySelector(".reader");
-    expect(readerEl?.classList.contains("has-turn-anim")).toBe(true);
-    expect(readerEl?.classList.contains("turn-next")).toBe(true);
+    expect(readerEl?.getAttribute("data-turn-anim")).toBe("next");
 
     // 180ms 动画结束后应清理 class
     await act(async () => {
       vi.advanceTimersByTime(180);
     });
-    expect(readerEl?.classList.contains("has-turn-anim")).toBe(false);
+    expect(readerEl?.getAttribute("data-turn-anim")).toBeNull();
   });
 
   it("点击上一页感应区触发翻页与 180ms 动画", async () => {
@@ -205,13 +204,12 @@ describe("Zen UI Packet C: 硬件加速平滑翻页与边缘翻页交互契约",
 
     expect(active.setPage).toHaveBeenCalledWith(1, { userInitiated: true });
     const readerEl = dom.container.querySelector(".reader");
-    expect(readerEl?.classList.contains("has-turn-anim")).toBe(true);
-    expect(readerEl?.classList.contains("turn-prev")).toBe(true);
+    expect(readerEl?.getAttribute("data-turn-anim")).toBe("prev");
 
     await act(async () => {
       vi.advanceTimersByTime(180);
     });
-    expect(readerEl?.classList.contains("has-turn-anim")).toBe(false);
+    expect(readerEl?.getAttribute("data-turn-anim")).toBeNull();
   });
 
   it("翻页动画为“无”时，翻页不添加动画类", async () => {
@@ -226,7 +224,7 @@ describe("Zen UI Packet C: 硬件加速平滑翻页与边缘翻页交互契约",
 
     expect(active.setPage).toHaveBeenCalledWith(1, { userInitiated: true });
     const readerEl = dom.container.querySelector(".reader");
-    expect(readerEl?.classList.contains("has-turn-anim")).toBe(false);
+    expect(readerEl?.getAttribute("data-turn-anim")).toBeNull();
   });
 
   it("输入暂停时宿主空白点击不翻页、不亮箭头；解除后照常翻页", async () => {
@@ -255,21 +253,19 @@ describe("Zen UI Packet C: 硬件加速平滑翻页与边缘翻页交互契约",
     });
     expect(active.setPage).toHaveBeenCalledWith(3);
     const readerEl = dom.container.querySelector(".reader");
-    expect(readerEl?.classList.contains("has-turn-anim")).toBe(true);
-    expect(readerEl?.classList.contains("turn-next")).toBe(true);
+    expect(readerEl?.getAttribute("data-turn-anim")).toBe("next");
 
     await act(async () => {
       vi.advanceTimersByTime(180);
     });
-    expect(readerEl?.classList.contains("has-turn-anim")).toBe(false);
+    expect(readerEl?.getAttribute("data-turn-anim")).toBeNull();
 
     // 后退到第 0 页
     await act(async () => {
       ref.current?.setPage(0);
     });
     expect(active.setPage).toHaveBeenCalledWith(0);
-    expect(readerEl?.classList.contains("has-turn-anim")).toBe(true);
-    expect(readerEl?.classList.contains("turn-prev")).toBe(true);
+    expect(readerEl?.getAttribute("data-turn-anim")).toBe("prev");
   });
 
   it("滑动模式下同章翻页逐帧移动视口，动画结束后才提交页码", async () => {
@@ -285,7 +281,7 @@ describe("Zen UI Packet C: 硬件加速平滑翻页与边缘翻页交互契约",
     expect(active.planPagedTurn).toHaveBeenCalledWith(1, true);
     expect(active.setPage).not.toHaveBeenCalled();
     const readerEl = dom.container.querySelector(".reader");
-    expect(readerEl?.classList.contains("has-turn-anim")).toBe(false);
+    expect(readerEl?.getAttribute("data-turn-anim")).toBeNull();
 
     await act(async () => {
       vi.advanceTimersByTime(400);
@@ -351,7 +347,7 @@ describe("Zen UI Packet C: 硬件加速平滑翻页与边缘翻页交互契约",
     await tapEdge("right");
 
     const readerEl = dom.container.querySelector(".reader");
-    expect(readerEl?.classList.contains("has-turn-anim")).toBe(false);
+    expect(readerEl?.getAttribute("data-turn-anim")).toBeNull();
     expect(props.onRequestChapter).not.toHaveBeenCalled();
   });
 });
