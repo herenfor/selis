@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { runPageTransition } from "./pageTransition";
+import { canPageTransition, runPageTransition } from "./pageTransition";
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
@@ -34,6 +34,39 @@ describe("full-screen page transition", () => {
     expect(update).toHaveBeenCalledTimes(1);
     expect(start).not.toHaveBeenCalled();
     expect(root.dataset.pageTransition).toBeUndefined();
+  });
+
+  it("reports whether a view transition can run", () => {
+    stubDocument(vi.fn());
+    expect(canPageTransition()).toBe(true);
+
+    stubDocument(vi.fn(), true);
+    expect(canPageTransition()).toBe(false);
+
+    stubDocument();
+    expect(canPageTransition()).toBe(false);
+
+    const root = stubDocument(vi.fn());
+    root.dataset.motion = "reduced";
+    expect(canPageTransition()).toBe(false);
+  });
+
+  it("can wait for the animation instead of the update", async () => {
+    let finish!: () => void;
+    const finished = new Promise<void>((resolve) => { finish = resolve; });
+    stubDocument((update) => {
+      update();
+      return { finished, updateCallbackDone: Promise.resolve() };
+    });
+    const update = vi.fn();
+    let settled = false;
+    const done = runPageTransition("back", update, { awaitAnimation: true }).then(() => { settled = true; });
+    await Promise.resolve();
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(settled).toBe(false);
+    finish();
+    await done;
+    expect(settled).toBe(true);
   });
 
   it("marks the direction for the snapshot styles and clears it when the animation ends", async () => {

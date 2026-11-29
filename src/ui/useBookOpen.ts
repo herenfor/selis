@@ -27,7 +27,6 @@ import type { ProgressSourceCandidate } from "./cloudSync/ProgressSourceChoices"
 import { sha256Hex } from "./importBooks";
 import type { LocalProgressCheckpoint } from "./localProgressCheckpoint";
 import { uiText } from "./localization/UiLanguageProvider";
-import { runPageTransition } from "./pageTransition";
 import type { ProgressLease } from "./portableState/ownedProgressSessions";
 import { progressValueFromPatch } from "./portableState/shelfStoreAdapter";
 import { planFreshProgressOpen } from "./progressOpenOrder";
@@ -125,7 +124,7 @@ export function useBookOpen({
   chapterCountJobRef, baselineProgressPctRef, lastCountProgressSignatureRef,
   setContentAxis, contentAxisRef,
   setChapterState, setAnchor, setInitialAnchor, setInitialPage, setSpineIndex,
-  setCurrentShelfId, setReaderHistory, setView, setPhase, setRuntimeIssues, setSearchQuery,
+  setCurrentShelfId, setReaderHistory, setView, setPhase, setRuntimeIssues, setSearchQuery, returnToShelf,
   setSearchNavigationBusy, setPreciseTarget, setNoteBusy, setDiagText, setForeground,
   setShelfBusy, setShelfBusyMessage, setShelfEntries, setShelfError, setShelfNotice,
   setProgressChoice, setLocalCheckpointConflict, setSaveFailurePrompt,
@@ -161,6 +160,8 @@ export function useBookOpen({
   setCurrentShelfId: Dispatch<SetStateAction<string | null>>;
   setReaderHistory: Dispatch<SetStateAction<ReaderNavigationHistory>>;
   setView: Dispatch<SetStateAction<"shelf" | "reader">>;
+  /** Animated return to the shelf; `switchToShelf` performs the actual view switch. */
+  returnToShelf: (switchToShelf: () => void) => Promise<void>;
   setPhase: Dispatch<SetStateAction<AppPhase>>;
   setRuntimeIssues: Dispatch<SetStateAction<string[]>>;
   setSearchQuery: Dispatch<SetStateAction<string>>;
@@ -917,10 +918,10 @@ export function useBookOpen({
     // switchToShelf tears anything down, so the old page is the one the user saw.
     // 切标签：等下一本的开书画面完全浮出再换下面的视图。
     if (covered) await covered;
-    if (animate) await runPageTransition("back", switchToShelf);
+    if (animate) await returnToShelf(switchToShelf);
     else switchToShelf();
     return true;
-  }, [persistShelfProgress, persistChapterCountCache, closeForeground, closeImageOverlay, retainUnsavedSample]);
+  }, [persistShelfProgress, persistChapterCountCache, closeForeground, closeImageOverlay, retainUnsavedSample, returnToShelf]);
 
   return { openParsedBook, handleShelfOpen, leaveReader };
 }
