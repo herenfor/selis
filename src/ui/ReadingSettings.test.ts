@@ -21,6 +21,28 @@ async function toggleSwitch(dom: ReturnType<typeof createReactDomHarness>, input
   await dom.click(input);
 }
 
+interface BookContentOverrides {
+  networkEnabled?: boolean;
+  javascriptEnabled?: boolean;
+  setNetworkEnabled?(enabled: boolean): void;
+  setJavascriptEnabled?(enabled: boolean): void;
+}
+
+function renderBookContent(dom: ReturnType<typeof createReactDomHarness>, overrides: BookContentOverrides = {}) {
+  return dom.render(createElement(ReaderReadingSettings, {
+    open: true,
+    presentation: "dialog",
+    onClose: vi.fn(),
+    bookContentPermissions: {
+      available: true,
+      networkEnabled: overrides.networkEnabled ?? false,
+      javascriptEnabled: overrides.javascriptEnabled ?? false,
+      setNetworkEnabled: overrides.setNetworkEnabled ?? vi.fn(),
+      setJavascriptEnabled: overrides.setJavascriptEnabled ?? vi.fn(),
+    },
+  }));
+}
+
 describe("ReaderReadingSettings book content permissions", () => {
   it("hides book network and JavaScript switches when omitted or unavailable", () => {
     const omitted = renderToStaticMarkup(createElement(ReaderReadingSettings, {
@@ -87,52 +109,78 @@ describe("ReaderReadingSettings book content permissions", () => {
     }
   });
 
-  it("drives checked state directly from props and invokes setNetworkEnabled/setJavascriptEnabled without local state", async () => {
+  it("asks for consent before turning on book network access", async () => {
+    const dom = createReactDomHarness();
+    const setNetworkEnabled = vi.fn();
+    try {
+      await renderBookContent(dom, { setNetworkEnabled });
+      await toggleSwitch(dom, switchInputFor(dom.container, "书籍联网"));
+
+      // The switch does not move and nothing is granted until the dialog is confirmed.
+      expect(setNetworkEnabled).not.toHaveBeenCalled();
+      expect(switchInputFor(dom.container, "书籍联网").checked).toBe(false);
+      const dialog = dom.window.document.querySelector(".shelf-confirm");
+      expect(dialog?.textContent).toContain("开启书籍联网？");
+      expect(dialog?.textContent).toContain("IP 地址");
+
+      await dom.click(dom.window.document.querySelector(".shelf-confirm-primary")!);
+      expect(setNetworkEnabled).toHaveBeenCalledWith(true);
+      expect(dom.window.document.querySelector(".shelf-confirm")).toBeNull();
+    } finally {
+      await dom.dispose();
+    }
+  });
+
+  it("leaves the switch off when the consent is cancelled", async () => {
+    const dom = createReactDomHarness();
+    const setJavascriptEnabled = vi.fn();
+    try {
+      await renderBookContent(dom, { setJavascriptEnabled });
+      await toggleSwitch(dom, switchInputFor(dom.container, "JavaScript 执行"));
+      expect(setJavascriptEnabled).not.toHaveBeenCalled();
+      expect(dom.window.document.querySelector(".shelf-confirm")?.textContent).toContain("开启 JavaScript 执行？");
+
+      await dom.click(dom.window.document.querySelector(".shelf-selection-cancel")!);
+      expect(setJavascriptEnabled).not.toHaveBeenCalled();
+      expect(dom.window.document.querySelector(".shelf-confirm")).toBeNull();
+      expect(switchInputFor(dom.container, "JavaScript 执行").checked).toBe(false);
+    } finally {
+      await dom.dispose();
+    }
+  });
+
+  it("cancels the consent on Escape", async () => {
+    const dom = createReactDomHarness();
+    const setNetworkEnabled = vi.fn();
+    try {
+      await renderBookContent(dom, { setNetworkEnabled });
+      await toggleSwitch(dom, switchInputFor(dom.container, "书籍联网"));
+      expect(dom.window.document.querySelector(".shelf-confirm")).not.toBeNull();
+
+      await dom.run(() => {
+        // linkedom has no KeyboardEvent; the dialog only reads `key`.
+        const event = new dom.window.Event("keydown");
+        Object.defineProperty(event, "key", { value: "Escape" });
+        dom.window.dispatchEvent(event);
+      });
+      expect(setNetworkEnabled).not.toHaveBeenCalled();
+      expect(dom.window.document.querySelector(".shelf-confirm")).toBeNull();
+    } finally {
+      await dom.dispose();
+    }
+  });
+
+  it("turns a switch off without asking", async () => {
     const dom = createReactDomHarness();
     const setNetworkEnabled = vi.fn();
     const setJavascriptEnabled = vi.fn();
-    const renderWith = (networkEnabled: boolean, javascriptEnabled: boolean) => dom.render(
-      createElement(ReaderReadingSettings, {
-        open: true,
-        presentation: "dialog",
-        onClose: vi.fn(),
-        bookContentPermissions: {
-          available: true,
-          networkEnabled,
-          javascriptEnabled,
-          setNetworkEnabled,
-          setJavascriptEnabled,
-        },
-      }),
-    );
-
     try {
-      await renderWith(false, false);
-      const netOff = switchInputFor(dom.container, "书籍联网");
-      const jsOff = switchInputFor(dom.container, "JavaScript 执行");
-      expect(netOff.checked).toBe(false);
-      expect(jsOff.checked).toBe(false);
-
-      await toggleSwitch(dom, netOff);
-      expect(setNetworkEnabled).toHaveBeenNthCalledWith(1, true);
-      await toggleSwitch(dom, jsOff);
-      expect(setJavascriptEnabled).toHaveBeenNthCalledWith(1, true);
-
-      // Re-rendering with unchanged props must still reflect prop values (no shadow state).
-      await renderWith(false, false);
-      expect(switchInputFor(dom.container, "书籍联网").checked).toBe(false);
-      expect(switchInputFor(dom.container, "JavaScript 执行").checked).toBe(false);
-
-      await renderWith(true, true);
-      const netOn = switchInputFor(dom.container, "书籍联网");
-      const jsOn = switchInputFor(dom.container, "JavaScript 执行");
-      expect(netOn.checked).toBe(true);
-      expect(jsOn.checked).toBe(true);
-
-      await toggleSwitch(dom, netOn);
-      expect(setNetworkEnabled).toHaveBeenNthCalledWith(2, false);
-      await toggleSwitch(dom, jsOn);
-      expect(setJavascriptEnabled).toHaveBeenNthCalledWith(2, false);
+      await renderBookContent(dom, { networkEnabled: true, javascriptEnabled: true, setNetworkEnabled, setJavascriptEnabled });
+      await toggleSwitch(dom, switchInputFor(dom.container, "书籍联网"));
+      expect(setNetworkEnabled).toHaveBeenCalledWith(false);
+      await toggleSwitch(dom, switchInputFor(dom.container, "JavaScript 执行"));
+      expect(setJavascriptEnabled).toHaveBeenCalledWith(false);
+      expect(dom.window.document.querySelector(".shelf-confirm")).toBeNull();
     } finally {
       await dom.dispose();
     }
