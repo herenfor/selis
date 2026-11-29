@@ -1,7 +1,8 @@
 import { TEXT_ENCODINGS } from "../core/documentFormats";
-import { useMemo, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useExitPresence } from "./menuMotion";
 import { useUiText } from "./localization/UiLanguageProvider";
+import { BookContentConsentDialog, type BookContentConsentKind } from "./BookContentConsentDialog";
 import { TAP_REGION_LABEL_KEYS } from "./localization/catalogs/tapRegions";
 import { ReaderTapRegionsPanel, tapRegionsReset, type ReaderTapRegionsLabels } from "./ReaderTapRegionsPanel";
 import type { BookContentPermissionControls } from "./useBookContentPermissions";
@@ -71,6 +72,8 @@ export function useReadingSettingsTitles(props: ReadingSettingsProps): string[] 
 
 export function ReadingSettingsContent(props: ReadingSettingsProps) {
   const { t } = useUiText();
+  // Enabling either capability asks for consent first; the switch stays off until confirmed.
+  const [consent, setConsent] = useState<BookContentConsentKind | null>(null);
   const [searchEngine, setSearchEngine] = useSelectionSearchEngine();
   const tapLabels = useMemo(() => Object.fromEntries(Object.entries(TAP_REGION_LABEL_KEYS)
     .map(([field, key]) => [field, t(key)])) as unknown as ReaderTapRegionsLabels, [t]);
@@ -124,16 +127,25 @@ export function ReadingSettingsContent(props: ReadingSettingsProps) {
           title={t("shelfSettings.bookNetwork")}
           detail={t("shelfSettings.bookNetwork.detail")}
           checked={bookContent.networkEnabled}
-          onChange={bookContent.setNetworkEnabled}
+          onChange={enabled => enabled ? setConsent("network") : bookContent.setNetworkEnabled(false)}
         />
         <SettingsSwitchRow
           title={t("shelfSettings.bookJavascript")}
           detail={t("shelfSettings.bookJavascript.detail")}
           checked={bookContent.javascriptEnabled}
-          onChange={bookContent.setJavascriptEnabled}
+          onChange={enabled => enabled ? setConsent("javascript") : bookContent.setJavascriptEnabled(false)}
         />
       </div>
     </section>}
+    {consent && bookContent && <BookContentConsentDialog
+      kind={consent}
+      onCancel={() => setConsent(null)}
+      onConfirm={() => {
+        if (consent === "network") bookContent.setNetworkEnabled(true);
+        else bookContent.setJavascriptEnabled(true);
+        setConsent(null);
+      }}
+    />}
     {props.tapRegions && props.onTapRegionsChange && <section className="shelf-settings-group">
       <div className="shelf-settings-group-head">
         <span className="shelf-settings-group-label">{t("tapRegions.title")}</span>
