@@ -12,7 +12,12 @@
 .shelf-stack.is-covering {
   position: absolute;
   inset: 0;
-  z-index: 1;
+  /* The reader is rendered after this stack in the DOM and its iframe, visual
+     overlay, bookmark ribbon and return control use local z-index 1–110. At
+     z-index 1 the reader painted over the shelf, so the view transition's new
+     snapshot was the book and the shelf only appeared when the transition
+     ended (ER-0268). Cover the reader UI for the whole snapshot. */
+  z-index: var(--z-ui-opening);
   /* Opaque: the still-mounted reader must not show through the shelf. */
   background: var(--bg);
 }
