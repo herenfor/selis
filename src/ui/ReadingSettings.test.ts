@@ -170,6 +170,61 @@ describe("ReaderReadingSettings book content permissions", () => {
     }
   });
 
+  it("starts the consent dialog on Cancel and keeps Tab inside it", async () => {
+    const dom = createReactDomHarness();
+    const setNetworkEnabled = vi.fn();
+    const focus = vi.fn();
+    dom.define(dom.window.Element.prototype, "focus", { configurable: true, writable: true, value: focus });
+    try {
+      await renderBookContent(dom, { setNetworkEnabled });
+      await toggleSwitch(dom, switchInputFor(dom.container, "书籍联网"));
+      const cancel = dom.window.document.querySelector(".shelf-selection-cancel") as HTMLElement | null;
+      const confirm = dom.window.document.querySelector(".shelf-confirm-primary") as HTMLElement | null;
+      expect(cancel).not.toBeNull();
+      expect(confirm).not.toBeNull();
+
+      // The safe action owns the initial focus; Enter cancels rather than grants.
+      expect(focus.mock.contexts).toContain(cancel);
+      expect(focus.mock.contexts).not.toContain(confirm);
+
+      const tab = (shiftKey = false) => {
+        const event = new dom.window.Event("keydown", { bubbles: true, cancelable: true });
+        Object.defineProperty(event, "key", { value: "Tab" });
+        Object.defineProperty(event, "shiftKey", { value: shiftKey });
+        return event;
+      };
+
+      // Tab from Cancel reaches Confirm; Tab from Confirm wraps back to Cancel.
+      const first = tab();
+      await dom.dispatch(cancel!, first);
+      expect(first.defaultPrevented).toBe(true);
+      expect(focus.mock.contexts.at(-1)).toBe(confirm);
+
+      const second = tab();
+      await dom.dispatch(confirm!, second);
+      expect(second.defaultPrevented).toBe(true);
+      expect(focus.mock.contexts.at(-1)).toBe(cancel);
+
+      // Shift+Tab reverses; a Tab starting outside is pulled back in.
+      const back = tab(true);
+      await dom.dispatch(confirm!, back);
+      expect(back.defaultPrevented).toBe(true);
+      expect(focus.mock.contexts.at(-1)).toBe(cancel);
+
+      const outside = tab();
+      await dom.dispatch(dom.window.document.body, outside);
+      expect(outside.defaultPrevented).toBe(true);
+      expect(focus.mock.contexts.at(-1)).toBe(cancel);
+
+      // Nothing is granted until Confirm is activated.
+      expect(setNetworkEnabled).not.toHaveBeenCalled();
+      await dom.click(confirm!);
+      expect(setNetworkEnabled).toHaveBeenCalledWith(true);
+    } finally {
+      await dom.dispose();
+    }
+  });
+
   it("turns a switch off without asking", async () => {
     const dom = createReactDomHarness();
     const setNetworkEnabled = vi.fn();
