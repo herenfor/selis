@@ -35,6 +35,7 @@ import { useReaderNavigation } from "./ui/useReaderNavigation";
 import { useReaderChapterCallbacks } from "./ui/useReaderChapterCallbacks";
 import { useBookSession } from "./ui/useBookSession";
 import { useBookOpen } from "./ui/useBookOpen";
+import { useShelfReturn } from "./ui/useShelfReturn";
 import { useExternalOpenFlow } from "./ui/useExternalOpenFlow";
 import { useProgressRuntime } from "./ui/useProgressRuntime";
 import { useScrubState } from "./ui/useScrubState";
@@ -561,6 +562,7 @@ export default function App() {
   const [fontNativeDragActive, setFontNativeDragActive] = useState(false);
   // ---- 书架 ----
   const [view, setView] = useState<"shelf" | "reader">("shelf");
+  const shelfReturn = useShelfReturn(view);
   const viewRef = useRef(view);
   viewRef.current = view;
   const [readerToolsVisible, setReaderToolsVisible] = useState(true);
@@ -2061,7 +2063,7 @@ export default function App() {
     chapterCountsRef, setChapterCountsState, chapterCountJobRef, baselineProgressPctRef,
     lastCountProgressSignatureRef, setContentAxis, contentAxisRef, setChapterState, setAnchor,
     setInitialAnchor, setInitialPage, setSpineIndex, setCurrentShelfId, setReaderHistory,
-    setView, setPhase, setRuntimeIssues, setSearchQuery, setSearchNavigationBusy, setPreciseTarget,
+    setView, returnToShelf: shelfReturn.run, setPhase, setRuntimeIssues, setSearchQuery, setSearchNavigationBusy, setPreciseTarget,
     setNoteBusy, setDiagText, setForeground, setShelfBusy, setShelfBusyMessage, setShelfEntries,
     setShelfError, setShelfNotice, setProgressChoice, setLocalCheckpointConflict, setSaveFailurePrompt,
     shelfBusyRef, shelfEntriesRef, persistShelfProgressRef, noteBusyRef, latestPreciseRequestRef,
@@ -2666,7 +2668,7 @@ export default function App() {
       } as CSSProperties}
     >
       <TitleBar
-        view={activeLetter ? "letter" : view}
+        view={activeLetter ? "letter" : shelfReturn.chromeView}
         title={activeLetter ? letterTitle : view === "reader" ? (ready ? book!.metadata.title : (book?.metadata.title ?? "")) : `${t("appUi.appName")}${IS_AI_EDITION ? " AI" : ""}`}
         author={view === "reader" && ready ? book!.metadata.creator : undefined}
         chapterTitle={view === "reader" && ready ? currentChapterLabel : undefined}
@@ -2798,8 +2800,14 @@ export default function App() {
             onBack={readingLetter.closeLetter}
             onNotice={(text) => setShelfNotice({ kind: "ok", text })}
           />
-        ) : view === "shelf" ? (
-          <div className="shelf-stack">
+        ) : (
+          <>
+            {shelfReturn.visible && (
+              <div
+                className={`shelf-stack${shelfReturn.preparing ? " is-preparing" : ""}${shelfReturn.covering ? " is-covering" : ""}`}
+                aria-hidden={shelfReturn.preparing || undefined}
+                {...(shelfReturn.preparing ? { inert: "" } : {})}
+              >
             {shelfError && (
               <div className="shelf-error" role="alert">
                 {shelfError}
@@ -2940,9 +2948,10 @@ export default function App() {
                 },
               }}
             />
-          </div>
-        ) : (
-          <>
+              </div>
+            )}
+            {view === "reader" && (
+              <>
             {(menuOpen || warming("display") || warming("fonts")) && (
               <PanelPaintWarmup active={!menuOpen}>
                 {menuOpen && <div className="menu-backdrop" onClick={closeForeground} />}
@@ -3339,6 +3348,8 @@ export default function App() {
                   </>
                 )}
               </div>
+            )}
+              </>
             )}
           </>
         )}

@@ -1,0 +1,18 @@
+/* Animated return to the shelf (useShelfReturn): the shelf is mounted hidden
+   over the reader, revealed inside the view transition, and the reader is
+   unmounted after the animation. Kept out of styles.css; the overlay needs the
+   main area's positioning context (.main is position: relative). */
+.shelf-stack.is-preparing {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.shelf-stack.is-covering {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  /* Opaque: the still-mounted reader must not show through the shelf. */
+  background: var(--bg);
+}
