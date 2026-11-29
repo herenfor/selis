@@ -892,6 +892,11 @@ export function useBookOpen({
       setShelfBusy(false);
       return false;
     }
+    // The save is done; the return transition is not a busy operation. Clear
+    // the saving overlay before the shelf is revealed, otherwise it stays over
+    // the shelf for the whole animation (ER-0260 defers switchToShelf).
+    shelfBusyRef.current = false;
+    setShelfBusy(false);
     const switchToShelf = (): void => {
       closeForeground();
       setSearchQuery("");
