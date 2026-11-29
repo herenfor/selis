@@ -35,6 +35,33 @@ export const RELEASES_PAGE_URL = "https://github.com/herenfor/selis/releases";
  */
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
   {
+    version: "0.4.12",
+    status: "released",
+    releasedOn: "2026-11-30",
+    items: [
+      {
+        category: "fixed",
+        text: "开启高性能预读时，滑动、覆盖和淡入换章不再先露出新章一帧再回跳；新章可见和入场动画同帧开始。",
+      },
+      {
+        category: "fixed",
+        text: "「标题与正文分开」开启后，标题默认使用书自带字体，不再被正文所选字体覆盖；标题页的「跟随正文」改为「跟随书籍」。",
+      },
+      {
+        category: "fixed",
+        text: "滑动模式下调整双栏中缝，不再在页边距里露出下一屏的一列。",
+      },
+      {
+        category: "fixed",
+        text: "返回书架时，转场动画的新页面现在是书架本身，不再是书本界面。",
+      },
+      {
+        category: "improved",
+        text: "旧设置里标题选择「跟随正文」的用户，升级后标题会改为书自带字体；书没有单独标题字体时跟随正文当前字体。",
+      },
+    ],
+  },
+  {
     version: "0.4.11",
     status: "released",
     releasedOn: "2026-11-29",
