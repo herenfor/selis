@@ -163,6 +163,35 @@ describe("paginator retained motion window", () => {
     p.viewer.animate = undefined;
     expect(p.pageMotionAvailable).toBe(false);
   });
+  it("centered manual-gap spreads keep the JS slide fallback instead of exposing the next column", () => {
+    const p = Object.create(ChapterPaginator.prototype) as Pager;
+    const geometry = (columns: 1 | 2, spreadStep: number) => ({
+      viewportWidth: 972, columns, gap: 28, columnWidth: columns === 2 ? 472 : 972,
+      columnStep: columns === 2 ? 500 : 1000, spreadStep,
+    });
+    Object.assign(p, {
+      viewer: { animate: vi.fn() }, slideMotionWanted: true, coverMotionWanted: false, disposed: false,
+      motionWindowForeground: true,
+      settings: { readingMode: "paginated" }, pageMotionUnsupportedKey: null, snapOffsetsCache: { key: "layout" },
+      prefersTouchPaging: () => false,
+      iframe: { clientWidth: 1080 },
+      spreadGeometry: geometry(2, 1000),
+    });
+    // 居中版心：屏步长 1000 < 视口 1080，合成层窗口会露出下一屏一列 → 回退 JS 滑动。
+    expect(p.pageMotionAvailable).toBe(false);
+    // 折叠版心（自动中缝）：屏步长等于视口宽 → 仍用合成层窗口。
+    p.spreadGeometry = geometry(2, 1080);
+    expect(p.pageMotionAvailable).toBe(true);
+    // 单页不受这条限制。
+    p.spreadGeometry = geometry(1, 1000);
+    expect(p.pageMotionAvailable).toBe(true);
+    // 覆盖模式用视图过渡快照，viewer 不扩窗，保持可用。
+    p.spreadGeometry = geometry(2, 1000);
+    p.slideMotionWanted = false;
+    p.coverMotionWanted = true;
+    p.contentDoc = { startViewTransition: () => ({}) };
+    expect(p.pageMotionAvailable).toBe(true);
+  });
   it("背景/缓存章立即释放；恢复前台只对已完成定位的当前章准备", () => {
     const p = Object.create(ChapterPaginator.prototype) as Pager;
     Object.assign(p, {
