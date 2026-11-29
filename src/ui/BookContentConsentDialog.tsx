@@ -19,11 +19,15 @@ export interface BookContentConsentDialogProps {
  */
 export function BookContentConsentDialog(props: BookContentConsentDialogProps) {
   const { t } = useUiText();
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
   const confirmRef = useRef<HTMLButtonElement>(null);
   const { onCancel } = props;
 
+  // The safe action owns the initial focus: Enter cancels, and granting the
+  // capability needs a deliberate Tab to Confirm (or a click).
   useEffect(() => {
-    confirmRef.current?.focus();
+    cancelRef.current?.focus();
   }, []);
 
   useEffect(() => {
@@ -32,7 +36,20 @@ export function BookContentConsentDialog(props: BookContentConsentDialogProps) {
       if (event.key === "Escape") {
         event.preventDefault();
         onCancel();
+        return;
       }
+      if (event.key !== "Tab") return;
+      // Keep focus inside the alert: Tab and Shift+Tab cycle the two actions
+      // instead of reaching the settings controls behind the backdrop.
+      event.preventDefault();
+      const target = event.target as Node | null;
+      const inside = !!target && !!dialogRef.current?.contains(target);
+      if (!inside) {
+        (event.shiftKey ? confirmRef : cancelRef).current?.focus();
+        return;
+      }
+      const next = target === cancelRef.current ? confirmRef.current : cancelRef.current;
+      next?.focus();
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
@@ -41,6 +58,7 @@ export function BookContentConsentDialog(props: BookContentConsentDialogProps) {
   const network = props.kind === "network";
   const dialog = <div className="shelf-confirm-backdrop" onClick={onCancel}>
     <div
+      ref={dialogRef}
       className="shelf-confirm"
       role="alertdialog"
       aria-modal="true"
@@ -56,7 +74,7 @@ export function BookContentConsentDialog(props: BookContentConsentDialogProps) {
       </div>
       <div className="shelf-confirm-hint">{t("shelfSettings.bookContent.consent.remember")}</div>
       <div className="shelf-confirm-actions">
-        <button className="shelf-selection-cancel" type="button" onClick={onCancel}>
+        <button ref={cancelRef} className="shelf-selection-cancel" type="button" onClick={onCancel}>
           {t("shelfSettings.bookContent.consent.cancel")}
         </button>
         <button ref={confirmRef} className="shelf-confirm-primary" type="button" onClick={props.onConfirm}>

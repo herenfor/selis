@@ -2,6 +2,7 @@ import { createElement } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { Book } from "../core/types";
 import { createReactDomHarness } from "../test/reactDomHarness";
+import { BOOK_CONTENT_CONSENT_VERSION } from "./bookContentPreferences";
 import { useBookContentPermissions, type BookContentPermissionControls } from "./useBookContentPermissions";
 
 const KEY = "epub-reader:book-content-permissions";
@@ -54,7 +55,7 @@ describe("useBookContentPermissions", () => {
       await t.dom.run(() => t.current().setNetworkEnabled(true));
       expect(t.current().networkEnabled).toBe(true);
       expect(t.current().renderPermissions?.networkEnabled).toBe(true);
-      expect(JSON.parse(t.values.get(KEY)!)).toEqual({ networkEnabled: true, javascriptEnabled: false });
+      expect(JSON.parse(t.values.get(KEY)!)).toEqual({ consentVersion: BOOK_CONTENT_CONSENT_VERSION, networkEnabled: true, javascriptEnabled: false });
 
       // A different book starts from the remembered choice instead of resetting to off.
       await t.dom.render(createElement(Host, { book: book(), api: t.api }));
@@ -63,7 +64,7 @@ describe("useBookContentPermissions", () => {
 
       await t.dom.run(() => t.current().setJavascriptEnabled(true));
       expect(t.current().javascriptEnabled).toBe(true);
-      expect(JSON.parse(t.values.get(KEY)!)).toEqual({ networkEnabled: true, javascriptEnabled: true });
+      expect(JSON.parse(t.values.get(KEY)!)).toEqual({ consentVersion: BOOK_CONTENT_CONSENT_VERSION, networkEnabled: true, javascriptEnabled: true });
     } finally {
       await t.dom.dispose();
     }
@@ -105,7 +106,7 @@ describe("useBookContentPermissions", () => {
   });
 
   it("remembers turning a switch back off", async () => {
-    const t = setup(JSON.stringify({ networkEnabled: true, javascriptEnabled: true }));
+    const t = setup(JSON.stringify({ consentVersion: BOOK_CONTENT_CONSENT_VERSION, networkEnabled: true, javascriptEnabled: true }));
     try {
       await t.dom.render(createElement(Host, { book: book(), api: t.api }));
       expect(t.current().networkEnabled).toBe(true);
@@ -113,7 +114,19 @@ describe("useBookContentPermissions", () => {
 
       await t.dom.run(() => t.current().setNetworkEnabled(false));
       expect(t.current().networkEnabled).toBe(false);
-      expect(JSON.parse(t.values.get(KEY)!)).toEqual({ networkEnabled: false, javascriptEnabled: true });
+      expect(JSON.parse(t.values.get(KEY)!)).toEqual({ consentVersion: BOOK_CONTENT_CONSENT_VERSION, networkEnabled: false, javascriptEnabled: true });
+    } finally {
+      await t.dom.dispose();
+    }
+  });
+
+  it("does not reuse a choice saved before the consent dialog", async () => {
+    const t = setup(JSON.stringify({ networkEnabled: true, javascriptEnabled: true }));
+    try {
+      await t.dom.render(createElement(Host, { book: book(), api: t.api }));
+      expect(t.current().networkEnabled).toBe(false);
+      expect(t.current().javascriptEnabled).toBe(false);
+      expect(t.current().renderPermissions).toBeUndefined();
     } finally {
       await t.dom.dispose();
     }
