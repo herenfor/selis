@@ -25,6 +25,17 @@ describe("full-screen page transition", () => {
     expect(root.dataset.pageTransition).toBeUndefined();
   });
 
+  it("skips the snapshot when the app itself asks for reduced motion", async () => {
+    const start = vi.fn();
+    const root = stubDocument(start);
+    root.dataset.motion = "reduced";
+    const update = vi.fn();
+    await runPageTransition("back", update);
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(start).not.toHaveBeenCalled();
+    expect(root.dataset.pageTransition).toBeUndefined();
+  });
+
   it("marks the direction for the snapshot styles and clears it when the animation ends", async () => {
     let finish!: () => void;
     const finished = new Promise<void>((resolve) => { finish = resolve; });
