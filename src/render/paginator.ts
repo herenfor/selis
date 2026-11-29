@@ -1071,6 +1071,18 @@ export class ChapterPaginator {
     return planPagedStep(this.nativeSnapOffsets(), position, direction, hasAdjacentChapter);
   }
 
+  /**
+   * 居中版心（手动双栏中缝）的屏步长小于 iframe 宽：合成层窗口把 viewer 扩成
+   * 多屏后，右侧页边距会露出下一屏第一列（Issue #28 后续）。这种布局不用
+   * TransformPageMotion，退回 JS 滑动：viewer 保持版心宽并由自身裁剪，和覆盖
+   * 模式的视图过渡快照同一几何。折叠版心（自动中缝）屏步长等于视口宽，不受影响。
+   */
+  private motionWindowExposesNeighborColumn(): boolean {
+    const geometry = this.spreadGeometry;
+    if (!geometry || geometry.columns !== 2) return false;
+    return geometry.spreadStep + 0.5 < this.iframe.clientWidth;
+  }
+
   /** 同章滑动共用运动会话；指针类型只决定曲线，不决定是否走合成驱动。 */
   get pageMotionAvailable(): boolean {
     const wanted = this.slideMotionWanted || this.coverMotionWanted;
@@ -1078,7 +1090,8 @@ export class ChapterPaginator {
       this.motionWindowForeground && wanted && this.viewer && !this.scrollMode && !this.disposed &&
       this.pageMotionCapable() &&
       (!this.coverMotionWanted || ViewTransitionPageMotion.supported(this.contentDoc)) &&
-      this.pageMotionUnsupportedKey !== this.snapOffsetsCache?.key,
+      this.pageMotionUnsupportedKey !== this.snapOffsetsCache?.key &&
+      (this.coverMotionWanted || !this.motionWindowExposesNeighborColumn()),
     );
   }
 
