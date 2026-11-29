@@ -120,7 +120,7 @@ export function FontSettingsPanel(props: FontSettingsPanelProps) {
     },
   };
   const { roleSource, roleFontId, roleFontName, selectFollow, selectSystem, selectImported } = choices[activeRole];
-  const followLabel = activeRole === "heading" ? t("fonts.followBody") : t("fonts.followBook");
+  const followLabel = t("fonts.followBook");
   const normalized = query.trim().toLocaleLowerCase();
   const systems = useMemo(() => props.systemFonts.filter((font) => {
     if (!normalized) return true;

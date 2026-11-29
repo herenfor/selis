@@ -108,6 +108,7 @@ export function useReaderSettings() {
       setSplitHeadingFont: (enabled: boolean) => setSettings((s) => ({ ...s, splitHeadingFont: enabled })),
       selectSystemHeadingFont: (family: string) =>
         setSettings((s) => ({ ...s, headingFontSource: "system", headingFontName: family, headingFontId: undefined })),
+      // 标题跟随书籍：清空标题字体，标题继承书自带字体（不是正文当前字体）。
       selectHeadingBookFont: () =>
         setSettings((s) => ({ ...s, headingFontSource: undefined, headingFontName: undefined, headingFontId: undefined })),
       selectImportedHeadingFont: (font: Pick<UserFont, "id" | "family">) =>

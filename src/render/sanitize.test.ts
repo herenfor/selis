@@ -1254,6 +1254,54 @@ background-position:center center;background-size:cover;background-color:#f9ebdf
     }
     // 标题规则必须排在正文后代规则之后，同等 !important 时由顺序取胜。
     expect(overrides.indexOf('"TitleFont" !important')).toBeGreaterThan(overrides.indexOf('"BodyFont" !important'));
+    // 标题已单独选字体：正文覆盖也要让出 h1–h6，避免正文规则先压到标题。
+    const bodyRule = overrides.match(new RegExp(`:where\\(#${VIEWER_ID}\\) :not\\(([^)]*)\\) \\{\\s*font-family: "BodyFont" !important;`));
+    expect(bodyRule).not.toBeNull();
+    expect(bodyRule![1].split(",").map((part) => part.trim())).toContain("h1");
+  });
+
+  it("标题与正文分开：标题跟随书籍时正文覆盖让出 h1–h6", async () => {
+    const html = `<html xmlns="http://www.w3.org/1999/xhtml"><head><style>h1 { font-family: BookTitle; }</style></head><body><h1>标题<span>子标题</span></h1><p>正文</p></body></html>`;
+    const { html: out } = await sanitizeChapter(html, {
+      ...opts(),
+      settings: {
+        ...DEFAULT_SETTINGS,
+        splitHeadingFont: true,
+        customFontName: "BodyFont",
+        fontSource: "system",
+        forceFontOverride: true,
+      },
+    });
+    const overrides = readStyleText(out, "overrides");
+    const bodyRule = overrides.match(new RegExp(`:where\\(#${VIEWER_ID}\\) :not\\(([^)]*)\\) \\{\\s*font-family: "BodyFont" !important;`));
+    expect(bodyRule).not.toBeNull();
+    const excluded = bodyRule![1].split(",").map((part) => part.trim());
+    for (const heading of ["h1", "h2", "h3", "h4", "h5", "h6", "h1 *", "h6 *"]) {
+      expect(excluded).toContain(heading);
+    }
+    // 标题跟随书籍：不输出标题强覆盖，也不输出标题回退层，书的 h1 字体保留。
+    expect(overrides).not.toMatch(/:is\(h1, h2, h3, h4, h5, h6\)[^{]*\{\s*font-family/);
+    expect(readStyleText(out, "font-fallback")).not.toContain(":where(h1, h2, h3, h4, h5, h6)");
+    expect(out).toContain("h1 { font-family: BookTitle; }");
+  });
+
+  it("标题与正文共用字体时正文覆盖仍包含 h1–h6", async () => {
+    const html = `<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>标题</h1><p>正文</p></body></html>`;
+    const { html: out } = await sanitizeChapter(html, {
+      ...opts(),
+      settings: {
+        ...DEFAULT_SETTINGS,
+        splitHeadingFont: false,
+        customFontName: "BodyFont",
+        fontSource: "system",
+        forceFontOverride: true,
+      },
+    });
+    const bodyRule = readStyleText(out, "overrides").match(new RegExp(`:where\\(#${VIEWER_ID}\\) :not\\(([^)]*)\\) \\{\\s*font-family: "BodyFont" !important;`));
+    expect(bodyRule).not.toBeNull();
+    const excluded = bodyRule![1].split(",").map((part) => part.trim());
+    expect(excluded).not.toContain("h1");
+    expect(excluded).not.toContain("h1 *");
   });
 
   it("未开启标题单独设置时忽略标题字体字段（现行为）", async () => {

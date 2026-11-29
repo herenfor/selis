@@ -258,10 +258,15 @@ function buildOverrideCss(s: ReaderSettings): string {
   // Only explicit override mode may replace authored html/body or descendant
   // fonts. With it off, the chosen font belongs to the fallback layer below.
   const readingFonts = ":where(:root:not([data-reader-sample-fonts]))";
+  // 标题与正文分开时，正文覆盖必须让出 h1–h6 及其后代，标题才能保留书自带字体；
+  // 不分开时标题跟正文，仍由同一条规则覆盖。
+  const headingExclusion = s.splitHeadingFont === true
+    ? ", h1, h2, h3, h4, h5, h6, h1 *, h2 *, h3 *, h4 *, h5 *, h6 *"
+    : "";
   const descendantFontCss = bodyFontCss
     ? `
-/* [L2] 用户开启覆盖书籍字体：选定字体覆盖正文后代（关闭时不输出）。 */
-${readingFonts} :where(#${VIEWER_ID}) :not(pre, code, kbd, samp, tt, pre *, code *, kbd *, samp *, tt *, svg, svg *, math, math *) {
+/* [L2] 用户开启覆盖书籍字体：选定字体覆盖正文后代（关闭时不输出；标题分开时让出 h1–h6）。 */
+${readingFonts} :where(#${VIEWER_ID}) :not(pre, code, kbd, samp, tt, pre *, code *, kbd *, samp *, tt *, svg, svg *, math, math *${headingExclusion}) {
   ${bodyFontCss}
 }`
     : "";
