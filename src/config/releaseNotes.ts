@@ -35,6 +35,33 @@ export const RELEASES_PAGE_URL = "https://github.com/herenfor/selis/releases";
  */
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
   {
+    version: "0.4.11",
+    status: "released",
+    releasedOn: "2026-11-29",
+    items: [
+      {
+        category: "improved",
+        text: "书籍联网和 JavaScript 执行开启前会先显示风险说明，只有确认后才生效；升级后旧选择会要求重新确认一次。",
+      },
+      {
+        category: "improved",
+        text: "首次打开书后返回书架更顺畅：书架提前挂载，阅读器等转场动画结束后再卸载；保存进度提示不再盖住返回动画。",
+      },
+      {
+        category: "improved",
+        text: "开启「简化动效」时跳过整窗转场快照，返回书架更轻。",
+      },
+      {
+        category: "fixed",
+        text: "修复部分远程图片因响应头不一致被丢弃、翻页或预读时图片消失的问题。",
+      },
+      {
+        category: "fixed",
+        text: "同意弹窗默认焦点在「取消」，Tab 不会跑到背景；键盘确认需要主动切到「同意并开启」。",
+      },
+    ],
+  },
+  {
     version: "0.4.10",
     status: "released",
     releasedOn: "2026-11-28",
