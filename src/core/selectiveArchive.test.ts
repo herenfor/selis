@@ -50,12 +50,14 @@ describe("SelectiveEpubArchive & ArchiveClient", () => {
     archive.close();
   });
 
-  it("mimetype 内容非法时应拒绝加载", () => {
+  it("mimetype 内容非法不再由归档层拒绝，交给结构检查提示", () => {
     const brokenBytes = zipSync({
       mimetype: strToU8("text/plain"),
       "META-INF/container.xml": strToU8("<xml/>"),
     });
-    expect(() => new SelectiveEpubArchive(brokenBytes)).toThrow(/mimetype 内容错误/);
+    const archive = new SelectiveEpubArchive(brokenBytes);
+    expect(archive.directory.has("mimetype")).toBe(true);
+    archive.close();
   });
 
   it("takeArchiveBatch 依据展开字节预算分批", () => {

@@ -10,6 +10,17 @@ import { isFontMediaType, guessMediaType } from "./mime";
 import { deobfuscateFont } from "./fonts";
 import { createArchiveClient, type ArchiveClient } from "./selectiveArchive";
 import { archiveBootstrapPaths } from "./archiveBootstrapPaths";
+import {
+  EpubFormatError,
+  assertContainer,
+  assertOpf,
+  assertParsedOpf,
+  assertSpine,
+  inspectBookStructure,
+  throwIfFatal,
+  type BookStructureInput,
+  type ManifestResource,
+} from "./epubValidation";
 import type {
   Book,
   BookIssue,
@@ -102,6 +113,48 @@ function selectCoverHref(
     return path;
   }
   return undefined;
+}
+
+/**
+ * 把已解析的 Book 投影成结构检查输入。只读：不改变 Book、不触发额外解压。
+ * spine 路径用 spineItemPath（与阅读/进度同一身份），manifest 路径用 OPF 基准解析。
+ */
+function structureInput(
+  book: Book,
+  entries: ReadonlySet<string>,
+  mimetype: string | null,
+  parsed: ParsedOpf,
+  opfPath: string,
+  references: ArchiveReferences | undefined,
+  fixedLayout: boolean,
+  viewport: string | undefined,
+): BookStructureInput {
+  const manifest: ManifestResource[] = [];
+  for (const item of parsed.manifest.values()) {
+    manifest.push({
+      path: manifestResourcePath(opfPath, item.href, references),
+      mediaType: item.mediaType,
+      properties: item.properties,
+      remote: item.properties.includes("remote-resources") || isExternalUrl(item.href),
+    });
+  }
+  const spinePaths: string[] = [];
+  for (let index = 0; index < book.spine.length; index += 1) {
+    const path = spineItemPath(book, index);
+    if (path) spinePaths.push(path);
+  }
+  return {
+    entries,
+    mimetype,
+    spinePaths,
+    spineSkipped: parsed.spineSkipped,
+    manifest,
+    hasNav: [...parsed.manifest.values()].some((item) => item.properties.includes("nav")),
+    hasNcx: [...parsed.manifest.values()].some((item) => item.mediaType === "application/x-dtbncx+xml"),
+    versionDeclared: parsed.versionDeclared,
+    fixedLayout,
+    viewport,
+  };
 }
 
 /**
@@ -327,21 +380,26 @@ export async function loadBookSelectiveWithArchive(
   const references = detectArchiveReferences(archiveClient.directory);
 
   try {
-    const initFiles = await archiveClient.extract(["mimetype", "META-INF/container.xml"]);
+    const initPaths: string[] = [];
+    if (archiveClient.directory.has("META-INF/container.xml")) initPaths.push("META-INF/container.xml");
+    if (archiveClient.directory.has("mimetype")) initPaths.push("mimetype");
+    const initFiles = initPaths.length > 0
+      ? await archiveClient.extract(initPaths)
+      : new Map<string, Uint8Array>();
     const containerData = initFiles.get("META-INF/container.xml");
-    if (!containerData) throw new Error("缺少 META-INF/container.xml");
-    const containerXml = bytesToText(containerData);
-    const opfPath = archiveRootPath(references, parseContainerXmlRef(containerXml));
-    if (!opfPath) throw new Error("container.xml 中未指定 OPF 路径");
-
-    const opfFiles = await archiveClient.extract([opfPath]);
+    const opfPath = archiveRootPath(
+      references,
+      assertContainer(containerData ? bytesToText(containerData) : null),
+    );
+    const opfFiles = archiveClient.directory.has(opfPath)
+      ? await archiveClient.extract([opfPath])
+      : new Map<string, Uint8Array>();
     const opfData = opfFiles.get(opfPath);
-    if (!opfData) throw new Error(`OPF 文件不存在：${opfPath}`);
+    if (!opfData) throw new EpubFormatError("epub.missing-opf", opfPath);
     const opfDoc = await parseXmlText(bytesToText(opfData), "application/xml");
-    if (hasParserError(opfDoc)) {
-      throw new Error(`OPF 解析失败：${opfPath}（XML 不合法）`);
-    }
+    assertParsedOpf(!hasParserError(opfDoc), opfPath);
     const parsed = parseOpf(opfDoc.documentElement);
+    assertSpine(parsed.spine.length);
     issues.push(...parsed.issues);
 
     // ---- 加密 / 字体混淆 / DRM ----
@@ -533,7 +591,7 @@ export async function loadBookSelectiveWithArchive(
 
     const { fixedLayout, viewport } = renditionInfo(parsed.metaPairs, parsed.manifest);
 
-    return {
+    const book: Book = {
       version: parsed.version,
       opfPath,
       metadata: parsed.metadata,
@@ -554,6 +612,22 @@ export async function loadBookSelectiveWithArchive(
       scanChapters: archiveClient.scanChapters?.bind(archiveClient),
       archive: { close: () => archiveClient.close() },
     };
+    const mimetypeBytes = initFiles.get("mimetype");
+    const structure = inspectBookStructure(
+      structureInput(
+        book,
+        new Set(archiveClient.directory.keys()),
+        mimetypeBytes ? bytesToText(mimetypeBytes) : null,
+        parsed,
+        opfPath,
+        references,
+        fixedLayout,
+        viewport,
+      ),
+    );
+    throwIfFatal(structure);
+    book.structure = structure;
+    return book;
   } catch (err) {
     archiveClient.close();
     throw err;
@@ -585,17 +659,13 @@ export async function loadBook(bytes: Uint8Array, options: BookOptions = {}): Pr
   const references = detectArchiveReferences(files);
 
   const containerXml = getText(files, "META-INF/container.xml");
-  if (!containerXml) throw new Error("缺少 META-INF/container.xml");
-  const opfPath = archiveRootPath(references, parseContainerXmlRef(containerXml));
-  if (!opfPath) throw new Error("container.xml 中未指定 OPF 路径");
-
+  const opfPath = archiveRootPath(references, assertContainer(containerXml));
   const opfXml = getText(files, opfPath);
-  if (!opfXml) throw new Error(`OPF 文件不存在：${opfPath}`);
+  assertOpf(opfXml, opfPath);
   const opfDoc = await parseXmlText(opfXml, "application/xml");
-  if (hasParserError(opfDoc)) {
-    throw new Error(`OPF 解析失败：${opfPath}（XML 不合法）`);
-  }
+  assertParsedOpf(!hasParserError(opfDoc), opfPath);
   const parsed = parseOpf(opfDoc.documentElement);
+  assertSpine(parsed.spine.length);
   issues.push(...parsed.issues);
 
   // ---- 资源清单 ----
@@ -667,7 +737,7 @@ export async function loadBook(bytes: Uint8Array, options: BookOptions = {}): Pr
 
   const { fixedLayout, viewport } = renditionInfo(parsed.metaPairs, parsed.manifest);
 
-  return {
+  const book: Book = {
     version: parsed.version,
     opfPath,
     metadata: parsed.metadata,
@@ -686,12 +756,21 @@ export async function loadBook(bytes: Uint8Array, options: BookOptions = {}): Pr
     ensureResources: async () => {},
     readResource: async (path: string) => resources.get(path)?.data,
   };
-}
-
-/** container.xml 的 rootfile full-path 提取（结构固定，正则足够稳健）。 */
-function parseContainerXmlRef(xml: string): string {
-  const m = /<rootfile\b[^>]*\bfull-path\s*=\s*["']([^"']+)["']/i.exec(xml);
-  return m ? m[1] : "";
+  const structure = inspectBookStructure(
+    structureInput(
+      book,
+      new Set(files.keys()),
+      getText(files, "mimetype") ?? null,
+      parsed,
+      opfPath,
+      references,
+      fixedLayout,
+      viewport,
+    ),
+  );
+  throwIfFatal(structure);
+  book.structure = structure;
+  return book;
 }
 
 /** 由 spine 下标取该章在书内的规范化资源路径；越界返回 undefined。 */
