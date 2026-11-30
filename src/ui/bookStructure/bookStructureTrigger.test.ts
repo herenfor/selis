@@ -7,6 +7,7 @@ function trigger(overrides: Partial<BookWarningTrigger> = {}): BookWarningTrigge
     ready: true,
     displayedOnce: true,
     openingVisible: false,
+    restoreSettled: true,
     shelfBusy: false,
     shelfReturning: false,
     foregroundKind: "none",
@@ -25,6 +26,7 @@ describe("book structure warning trigger", () => {
     expect(shouldAutoOpenBookWarning(trigger({ ready: false }))).toBe("wait");
     expect(shouldAutoOpenBookWarning(trigger({ displayedOnce: false }))).toBe("wait");
     expect(shouldAutoOpenBookWarning(trigger({ openingVisible: true }))).toBe("wait");
+    expect(shouldAutoOpenBookWarning(trigger({ restoreSettled: false }))).toBe("wait");
   });
 
   it("waits through saving and the return-to-shelf transition", () => {

@@ -1975,6 +1975,7 @@ export default function App() {
     ready,
     displayedOnce,
     openingVisible: readerOpeningVisible,
+    restoreSettled,
     shelfBusy,
     shelfReturning: shelfReturn.preparing || shelfReturn.covering,
     foregroundKind: foreground.kind,

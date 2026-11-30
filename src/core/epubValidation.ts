@@ -199,12 +199,15 @@ export function inspectBookStructure(input: BookStructureInput): BookStructureRe
     );
   }
 
+  const spineSet = new Set(input.spinePaths);
   const missingResources = input.manifest.filter(
     (item) =>
       item.path.length > 0 &&
       !item.remote &&
       !item.properties.includes("nav") &&
       item.mediaType !== "application/x-dtbncx+xml" &&
+      // 章节文件缺失已由 chapter-file-missing 报告，不重复算资源。
+      !spineSet.has(item.path) &&
       !input.entries.has(item.path),
   );
   if (missingResources.length > 0) {
@@ -231,7 +234,6 @@ export function inspectBookStructure(input: BookStructureInput): BookStructureRe
     issues.push(issue("epub.fixed-layout-no-viewport", "minor", "rendition:layout=pre-paginated 但缺少 rendition:viewport"));
   }
 
-  const spineSet = new Set(input.spinePaths);
   const nonXhtml = input.manifest.filter(
     (item) => spineSet.has(item.path) && item.mediaType.length > 0 && !/application\/xhtml\+xml/i.test(item.mediaType),
   );

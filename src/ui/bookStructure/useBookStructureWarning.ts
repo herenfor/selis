@@ -21,6 +21,8 @@ export interface BookStructureWarningOptions {
   displayedOnce: boolean;
   /** 开书遮罩/面板预热/标签切换是否仍在进行。 */
   openingVisible: boolean;
+  /** 首次进度恢复是否已结算。 */
+  restoreSettled: boolean;
   shelfBusy: boolean;
   shelfReturning: boolean;
   foregroundKind: ReaderForeground["kind"];
@@ -54,7 +56,7 @@ export interface BookStructureWarning {
  */
 export function useBookStructureWarning(options: BookStructureWarningOptions): BookStructureWarning {
   const {
-    book, bookKey, identity, view, ready, displayedOnce, openingVisible,
+    book, bookKey, identity, view, ready, displayedOnce, openingVisible, restoreSettled,
     shelfBusy, shelfReturning, foregroundKind, open, closeForeground,
   } = options;
   const report = book?.structure ?? null;
@@ -82,6 +84,7 @@ export function useBookStructureWarning(options: BookStructureWarningOptions): B
       ready,
       displayedOnce,
       openingVisible,
+      restoreSettled,
       shelfBusy,
       shelfReturning,
       foregroundKind,
@@ -108,7 +111,7 @@ export function useBookStructureWarning(options: BookStructureWarningOptions): B
       cancelAnimationFrame(second);
     };
   }, [
-    view, ready, displayedOnce, openingVisible, shelfBusy, shelfReturning,
+    view, ready, displayedOnce, openingVisible, restoreSettled, shelfBusy, shelfReturning,
     foregroundKind, bookKey, report, dismissed, open,
   ]);
 

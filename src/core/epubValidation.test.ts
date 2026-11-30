@@ -83,13 +83,20 @@ describe("EPUB 包结构：可读但内容缺失", () => {
     expect(inspectBookStructure(input({ mimetype: null })).fatal).toBeNull();
   });
 
-  it("部分章节文件缺失为 major，并保留路径", () => {
+  it("部分章节文件缺失为 major，并保留路径，不重复算资源缺失", () => {
     const report = inspectBookStructure(
-      input({ spinePaths: ["OEBPS/ch1.xhtml", "OEBPS/ch2.xhtml"] }),
+      input({
+        spinePaths: ["OEBPS/ch1.xhtml", "OEBPS/ch2.xhtml"],
+        manifest: [
+          resource("OEBPS/ch1.xhtml", "application/xhtml+xml"),
+          resource("OEBPS/ch2.xhtml", "application/xhtml+xml"),
+        ],
+      }),
     );
     const issue = report.major.find((item) => item.code === "epub.chapter-file-missing");
     expect(issue?.count).toBe(1);
     expect(issue?.detail).toContain("OEBPS/ch2.xhtml");
+    expect(report.major.some((item) => item.code === "epub.resource-missing")).toBe(false);
   });
 
   it("spine 引用失效单独计数", () => {

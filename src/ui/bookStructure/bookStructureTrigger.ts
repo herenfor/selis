@@ -6,6 +6,8 @@ export interface BookWarningTrigger {
   ready: boolean;
   displayedOnce: boolean;
   openingVisible: boolean;
+  /** 首次进度恢复已结算；未结算时先不弹，避免压在“准备进度…”上。 */
+  restoreSettled: boolean;
   shelfBusy: boolean;
   shelfReturning: boolean;
   foregroundKind: ReaderForeground["kind"];
@@ -28,6 +30,7 @@ export function shouldAutoOpenBookWarning(trigger: BookWarningTrigger): BookWarn
   if (trigger.view !== "reader" || !trigger.ready || !trigger.displayedOnce || trigger.openingVisible) {
     return "wait";
   }
+  if (!trigger.restoreSettled) return "wait";
   if (trigger.shelfBusy || trigger.shelfReturning) return "wait";
   if (!trigger.bookKey || !trigger.hasMajor || trigger.dismissed || trigger.shown) return "wait";
   if (trigger.foregroundKind !== "none") return "skip-busy";
