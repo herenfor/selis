@@ -1,5 +1,6 @@
 import type { ScanChapters } from "./readerSearchSource";
 import type { ArchiveReferences } from "./archiveReferences";
+import type { BookStructureReport } from "./epubValidation";
 /** 核心数据模型（解析层输出，渲染层与 UI 层消费）。 */
 
 export type IssueKind = "book_error" | "reader_error" | "platform_error";
@@ -98,6 +99,8 @@ export interface Book {
   /** rendition:viewport，形如 "600x800" */
   viewport?: string;
   issues: BookIssue[];
+  /** EPUB 包结构检查结果；非 EPUB 来源（TXT/PDF/漫画）为 undefined。 */
+  structure?: BookStructureReport;
   /** 是否受 DRM 保护（ADEPT 等），受保护则不应渲染 */
   drmProtected: boolean;
   /** 按需解压指定路径的资源字节 */

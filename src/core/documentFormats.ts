@@ -323,6 +323,8 @@ export async function loadSourceArchive(archive: ArchiveClient, fileName: string
     if (format === "fb2") {
         const book = await loadBookFromArchive(archive, options);
         book.sourceFormat = "fb2";
+        // FB2/MOBI 的阅读归档是转换产物，不套用 EPUB 结构提示。
+        book.structure = undefined;
         return book;
     }
     if (format === "mobi" || format === "azw3") {
@@ -330,6 +332,7 @@ export async function loadSourceArchive(archive: ArchiveClient, fileName: string
         // keep the original Kindle identity for progress/export decisions.
         const book = await loadBookFromArchive(archive, options);
         book.sourceFormat = format;
+        book.structure = undefined;
         return book;
     }
     return format === "txt" ? loadTextArchive(archive) : format === "comic-zip" ? loadComicArchive(archive, fileName.replace(/\.(?:cbz|zip)$/i, "")) : loadBookFromArchive(archive, options);

@@ -6,7 +6,6 @@ import { comicSpreads, comicTurnTarget } from "../ui/comicPages";
 import { spineItemPath } from "./book";
 import { parsePortableStateV3 } from "./portableState/parser";
 import { portableSchemaVersion } from "./portableState/portable-state-types";
-import { SyncArchiveClient } from "./selectiveArchive";
 describe("original document formats", () => {
     it("keeps TXT literal, splits long unbroken text at Unicode scalars, and restores its encoding identity", async () => {
         const text = "第一章 开始\r\n<script>alert(1)</script>\r" + "𠮷".repeat(TEXT_PART_CHARS + 10) + "结尾";
@@ -61,7 +60,8 @@ describe("original document formats", () => {
         expect(comicSpreads(book.comicPages!, 2)).toEqual([[0], [1], [2]]);
         expect(await book.readResource!("pages/2.png")).toEqual(new Uint8Array([2]));
         disposeBook(book);
-        expect(() => new SyncArchiveClient(bytes)).toThrow(); // Generic ZIP support must not weaken EPUB validation.
+        // Generic ZIP support must not weaken EPUB validation: the loader still rejects it as an EPUB.
+        await expect(loadSourceBook(bytes, "test.epub")).rejects.toMatchObject({ code: "epub.missing-container" });
     });
     it("orders long numeric runs without locale or floating point and keeps spread identity", () => {
         expect(["10", "2", "1", "99999999999999999999", "100000000000000000000"].sort(naturalCompare)).toEqual(["1", "2", "10", "99999999999999999999", "100000000000000000000"]);

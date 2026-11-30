@@ -48,12 +48,22 @@ describe("怪书：空章节", () => {
 });
 
 describe("怪书：mimetype", () => {
-  it("mimetype 内容错误 → 报错", async () => {
+  it("mimetype 内容错误 → 记录 major 警告但书仍可读", async () => {
     const bytes = rawEpub({
       mimetype: "application/zip",
-      opf: `<package xmlns="http://www.idpf.org/2007/opf" version="2.0"/>`,
+      opf: `<package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="uid">
+        <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+          <dc:identifier id="uid">urn:uuid:x</dc:identifier>
+          <dc:title>t</dc:title><dc:language>zh</dc:language>
+        </metadata>
+        <manifest><item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/></manifest>
+        <spine><itemref idref="c1"/></spine>
+      </package>`,
+      extra: { "OEBPS/ch1.xhtml": strToU8(CH) },
     });
-    await expect(loadBook(bytes)).rejects.toThrow(/mimetype/);
+    const book = await loadBook(bytes);
+    expect(book.structure?.major.some((i) => i.code === "epub.bad-mimetype")).toBe(true);
+    expect(book.spine).toHaveLength(1);
   });
 });
 
@@ -265,7 +275,7 @@ describe("怪书：目录条目禁用标记（前端式目录适配）", () => {
 });
 
 describe("怪书：spine / manifest 损坏", () => {
-  it("spine 为空 → 不崩溃，目录为空并记录 issue", async () => {
+  it("spine 为空 → 报可识别的空 spine 错误", async () => {
     const bytes = rawEpub({
       opf: `<package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="uid">
         <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
@@ -277,9 +287,10 @@ describe("怪书：spine / manifest 损坏", () => {
       </package>`,
       extra: { "OEBPS/ch1.xhtml": strToU8(CH) },
     });
-    const book = await loadBook(bytes);
-    expect(book.spine.length).toBe(0);
-    expect(book.issues.some((i) => i.message.includes("spine 也为空"))).toBe(true);
+    await expect(loadBook(bytes)).rejects.toMatchObject({
+      name: "EpubFormatError",
+      code: "epub.empty-spine",
+    });
   });
 
   it("spine 引用不存在的 item → 跳过并记录 issue", async () => {
@@ -299,7 +310,7 @@ describe("怪书：spine / manifest 损坏", () => {
     expect(book.issues.some((i) => i.message.includes("ghost"))).toBe(true);
   });
 
-  it("manifest item 缺 id → 跳过并记录 issue", async () => {
+  it("manifest item 缺 id → 跳过后没有可读章节，报空 spine", async () => {
     const bytes = rawEpub({
       opf: `<package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="uid">
         <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
@@ -313,9 +324,10 @@ describe("怪书：spine / manifest 损坏", () => {
       </package>`,
       extra: { "OEBPS/ch1.xhtml": strToU8(CH) },
     });
-    const book = await loadBook(bytes);
-    expect(book.manifest.size).toBe(0);
-    expect(book.issues.some((i) => i.message.includes("缺少 id"))).toBe(true);
+    await expect(loadBook(bytes)).rejects.toMatchObject({
+      name: "EpubFormatError",
+      code: "epub.empty-spine",
+    });
   });
 });
 

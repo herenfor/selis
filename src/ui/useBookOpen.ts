@@ -17,7 +17,7 @@ import type { ResolvedCrossBookSearchHit } from "../features/ai/indexing/indexSt
 import { getRuntimeCapabilities } from "../platform/runtimeCapabilities";
 import type { ChapterState, MediaReadingAnchor } from "../render/paginator";
 import { ResourceServer } from "../render/resources";
-import { bookOpenErrorMessage, describeBookOpenFailure } from "./bookOpenFailure";
+import { bookOpenErrorMessage, describeBookOpenFailure, type BookOpenFailure } from "./bookOpenFailure";
 import { mobiBookBlocked } from "./kindleFormatNotice";
 import { readCachedChapterCounts } from "./chapterCountCache";
 import { applyChapterCount, createChapterCountCollection } from "./chapterCounts";
@@ -50,7 +50,7 @@ import type { useShelfProgressCommit } from "./useShelfProgressCommit";
 type AppPhase =
   | { phase: "idle" }
   | { phase: "loading"; fileName: string; title?: string; creator?: string }
-  | { phase: "error"; message: string }
+  | { phase: "error"; message: string; failure?: BookOpenFailure }
   | { phase: "ready" };
 
 type ReaderHistoryPosition = ReaderNavigationPosition;
@@ -807,7 +807,11 @@ export function useBookOpen({
           showReaderNotice(uiText("notice.open.failed", { error: failure.message }), "error");
         } else {
           setShelfError(uiText("notice.open.failed", { error: failure.message }));
-          setPhase({ phase: "error", message: failure.message });
+          setPhase({
+            phase: "error",
+            message: failure.message,
+            failure: { ...failure, title: cardEntry.title || cardEntry.fileName },
+          });
         }
         setSearchNavigationBusy(false);
       } finally {

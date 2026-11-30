@@ -175,19 +175,38 @@ describe("loadBook: 容错", () => {
     await expect(loadBook(new Uint8Array([1, 2, 3]))).rejects.toThrow(/ZIP|EPUB/);
   });
 
-  it("manifest 声明的资源缺失时记录 issue 而不是崩溃", async () => {
+  it("部分章节文件缺失时记录 issue 并标记结构问题，而不是崩溃", async () => {
+    const bytes = await buildEpub({
+      version: 3,
+      chapters: [
+        { id: "c1", href: "ch1.xhtml", content: CH1 },
+        { id: "c2", href: "ch2.xhtml", content: CH1 },
+      ],
+    });
+    // 手动破坏：只删掉第二章，保留一个可读章节。
+    const { unzipSync, zipSync } = await import("fflate");
+    const files = unzipSync(bytes);
+    delete files["OEBPS/ch2.xhtml"];
+    const broken = zipSync({ mimetype: files.mimetype, ...files }, { level: 6 });
+    const book = await loadBook(broken);
+    expect(book.resources.has("OEBPS/ch2.xhtml")).toBe(false);
+    expect(book.issues.some((i) => i.message.includes("ch2.xhtml"))).toBe(true);
+    expect(book.structure?.major.some((i) => i.code === "epub.chapter-file-missing")).toBe(true);
+  });
+
+  it("spine 文档全部缺失时拒绝打开", async () => {
     const bytes = await buildEpub({
       version: 3,
       chapters: [{ id: "c1", href: "ch1.xhtml", content: CH1 }],
     });
-    // 手动破坏：把 ch1 从 zip 里删掉（这里直接重新打包一个缺文件的版本）
     const { unzipSync, zipSync } = await import("fflate");
     const files = unzipSync(bytes);
     delete files["OEBPS/ch1.xhtml"];
     const broken = zipSync({ mimetype: files.mimetype, ...files }, { level: 6 });
-    const book = await loadBook(broken);
-    expect(book.resources.has("OEBPS/ch1.xhtml")).toBe(false);
-    expect(book.issues.some((i) => i.message.includes("ch1.xhtml"))).toBe(true);
+    await expect(loadBook(broken)).rejects.toMatchObject({
+      name: "EpubFormatError",
+      code: "epub.missing-chapters",
+    });
   });
 
   it("container.xml 指向不存在的 OPF 时报错", async () => {
@@ -244,6 +263,17 @@ describe("loadBook selective: 按需解压并发收敛", () => {
       extract.mockRestore();
       book.archive?.close();
     }
+  });
+
+  it("selective: 缺少 container.xml 时抛可识别的 fatal 错误", async () => {
+    const bytes = zipSync({
+      mimetype: strToU8("application/epub+zip"),
+      "OEBPS/ch1.xhtml": strToU8(CH1),
+    });
+    await expect(loadBook(bytes, { selective: true })).rejects.toMatchObject({
+      name: "EpubFormatError",
+      code: "epub.missing-container",
+    });
   });
 });
 

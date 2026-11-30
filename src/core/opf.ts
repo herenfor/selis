@@ -10,6 +10,10 @@ import type {
 
 export interface ParsedOpf {
   version: 2 | 3;
+  /** package@version 是否有可识别声明；缺失时阅读层按 EPUB 3 容错。 */
+  versionDeclared: boolean;
+  /** spine 中因 idref 缺失或 manifest 找不到而跳过的条目数。 */
+  spineSkipped: number;
   metadata: BookMetadata;
   manifest: Map<string, ManifestItem>;
   spine: SpineItem[];
@@ -49,7 +53,8 @@ export function parseOpf(root: XmlNodeLike): ParsedOpf {
   const packageEl = findElements(root, "package")[0];
   if (!packageEl) throw new Error("OPF 中找不到 <package> 元素");
 
-  const versionAttr = attr(packageEl, "version");
+  const versionAttr = attr(packageEl, "version").trim();
+  const versionDeclared = /^\d+(?:\.\d+)?$/.test(versionAttr);
   const version: 2 | 3 = versionAttr.startsWith("2") ? 2 : 3;
 
   const metadata: BookMetadata = {
@@ -140,6 +145,7 @@ export function parseOpf(root: XmlNodeLike): ParsedOpf {
 
   // ---- spine ----
   const spine: SpineItem[] = [];
+  let spineSkipped = 0;
   const spineEl = findElements(packageEl, "spine")[0];
   const progression = spineEl ? attr(spineEl, "page-progression-direction").trim().toLowerCase() : "";
   const pageProgression = progression === "rtl" || progression === "ltr" ? progression : undefined;
@@ -147,6 +153,7 @@ export function parseOpf(root: XmlNodeLike): ParsedOpf {
     for (const ref of findElements(spineEl, "itemref")) {
       const idref = attr(ref, "idref");
       if (!idref || !manifest.has(idref)) {
+        spineSkipped += 1;
         issues.push({
           kind: "book_error",
           source: "opf:spine",
@@ -177,7 +184,7 @@ export function parseOpf(root: XmlNodeLike): ParsedOpf {
     }
   }
 
-  return { version, metadata, manifest, spine, pageProgression, guide, metaPairs, issues };
+  return { version, versionDeclared, spineSkipped, metadata, manifest, spine, pageProgression, guide, metaPairs, issues };
 }
 
 /** 从 metaPairs 里取 EPUB3 rendition 信息。 */

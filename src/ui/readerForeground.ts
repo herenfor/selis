@@ -1,3 +1,4 @@
+import type { BookStructureReport } from "../core/epubValidation";
 import type { RubyQuote } from "../render/rubyQuote";
 import type { FootnotePayload, SelectionContextPayload } from "../render/paginator";
 import type { ReaderNote } from "./notes";
@@ -29,7 +30,8 @@ export type ReaderForeground =
   | { kind: "transient"; transient: "selection"; payload: SelectionContextPayload }
   | { kind: "transient"; transient: "footnote"; payload: FootnotePayload }
   | { kind: "modal"; modal: "note-composer"; draft: NoteComposerDraft }
-  | { kind: "modal"; modal: "share"; draft: ShareDraft };
+  | { kind: "modal"; modal: "share"; draft: ShareDraft }
+  | { kind: "modal"; modal: "book-warning"; report: BookStructureReport };
 
 export const noneForeground = (): ReaderForeground => ({ kind: "none" });
 
@@ -98,6 +100,15 @@ export function openShareSheet(
   draft: ShareDraft,
 ): ReaderForeground {
   return { kind: "modal", modal: "share", draft };
+}
+
+/** 非标准 EPUB 的结构提示：只在没有其他浮层时自动打开，不覆盖用户正在看的界面。 */
+export function openBookWarning(
+  current: ReaderForeground,
+  report: BookStructureReport,
+): ReaderForeground {
+  if (current.kind !== "none") return current;
+  return { kind: "modal", modal: "book-warning", report };
 }
 
 export function closeReaderForeground(): ReaderForeground {

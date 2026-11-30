@@ -206,9 +206,18 @@ import { stat as statFile } from "@tauri-apps/plugin-fs";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   closeReaderForeground,
+  openBookWarning,
   openReaderPanel,
   type ReaderForeground,
 } from "./ui/readerForeground";
+import type { BookOpenFailure } from "./ui/bookOpenFailure";
+import { structureIssueCount, type BookStructureReport } from "./core/epubValidation";
+import {
+  BookOpenFailureView,
+  BookStructureWarningBanner,
+  BookStructureWarningDialog,
+  useBookStructureWarning,
+} from "./ui/bookStructure";
 import {
   readerForegroundSurfaces,
   useReaderForeground,
@@ -236,7 +245,7 @@ function isTauriEnv(): boolean {
 type AppPhase =
   | { phase: "idle" }
   | { phase: "loading"; fileName: string; title?: string; creator?: string }
-  | { phase: "error"; message: string }
+  | { phase: "error"; message: string; failure?: BookOpenFailure }
   | { phase: "ready" };
 
 type ReaderHistoryPosition = ReaderNavigationPosition;
@@ -1955,6 +1964,26 @@ export default function App() {
     ? phase.title || phase.fileName
     : tabSwitchOpening?.title ?? book?.metadata.title ?? "";
   const readerOpeningCreator = phase.phase === "loading" ? phase.creator : tabSwitchOpening?.creator ?? book?.metadata.creator;
+  const openBookWarningForeground = useCallback((report: BookStructureReport) => {
+    setForeground((current) => openBookWarning(current, report));
+  }, [setForeground]);
+  const bookWarning = useBookStructureWarning({
+    book,
+    bookKey,
+    identity: currentShelfId ? contentHashByIdRef.current.get(currentShelfId) ?? currentShelfId : null,
+    view,
+    ready,
+    displayedOnce,
+    openingVisible: readerOpeningVisible,
+    shelfBusy,
+    shelfReturning: shelfReturn.preparing || shelfReturn.covering,
+    foregroundKind: foreground.kind,
+    open: openBookWarningForeground,
+    closeForeground,
+  });
+  const bookWarningReport = foreground.kind === "modal" && foreground.modal === "book-warning"
+    ? foreground.report
+    : null;
   const reading = chapterState.status === "ready" && !chapterState.empty;
   const currentPath = ready ? spineItemPath(book!, spineIndex) : undefined;
   // One sample per render: progress and the TOC position below read the same anchor.
@@ -2077,7 +2106,15 @@ export default function App() {
     savedProgressFromVersion, mergeProgressProjection, portableProgressVersions, sameCheckpointPatchValue,
   });
 
-  const handleBackToShelf = useCallback(() => leaveReader(false, true), [leaveReader]);
+  const closeBookWarning = bookWarning.close;
+  const handleBackToShelf = useCallback(() => {
+    // 结构提示弹窗开着时，返回键先关它，避免返回过渡的快照带上弹窗。
+    if (foregroundRef.current.kind === "modal" && foregroundRef.current.modal === "book-warning") {
+      closeBookWarning();
+      return;
+    }
+    void leaveReader(false, true);
+  }, [closeBookWarning, leaveReader]);
 
   const {
     readerTabsRef, setTabPick, switchReaderTab, closeReaderTabById,
@@ -2952,6 +2989,13 @@ export default function App() {
             )}
             {view === "reader" && (
               <>
+            {bookWarning.banner && !bookWarningReport && (
+              <BookStructureWarningBanner
+                count={structureIssueCount(bookWarning.banner)}
+                onDetails={bookWarning.openDetails}
+                onClose={bookWarning.dismissBanner}
+              />
+            )}
             {(menuOpen || warming("display") || warming("fonts")) && (
               <PanelPaintWarmup active={!menuOpen}>
                 {menuOpen && <div className="menu-backdrop" onClick={closeForeground} />}
@@ -3320,6 +3364,16 @@ export default function App() {
                     onNotice={showReaderNotice}
                   />
                 )}
+                {bookWarningReport && (
+                  <BookStructureWarningDialog
+                    report={bookWarningReport}
+                    title={book?.metadata.title ?? ""}
+                    dontAsk={bookWarning.dontAsk}
+                    onDontAskChange={bookWarning.setDontAsk}
+                    onClose={bookWarning.close}
+                    onOpenLog={() => setForeground(openReaderPanel(closeReaderForeground(), "log"))}
+                  />
+                )}
                 {noteComposer && (
                   <>
                     <div className="note-composer-backdrop" aria-hidden="true" />
@@ -3375,6 +3429,18 @@ export default function App() {
           />
         )}
       </div>
+      {phase.phase === "error" && phase.failure?.format && (
+        <BookOpenFailureView
+          title={phase.failure.title || t("appUi.cannotOpen")}
+          code={phase.failure.format.code}
+          detail={phase.failure.format.detail}
+          onBack={() => {
+            setPhase({ phase: "idle" });
+            setView("shelf");
+            setShelfError(null);
+          }}
+        />
+      )}
       {view === "reader" && ready && (
         <WhisperFooter
           currentPage={chapterState.status === "ready" ? chapterState.currentPage : 0}

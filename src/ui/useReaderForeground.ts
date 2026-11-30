@@ -52,11 +52,14 @@ export function readerForegroundSurfaces(foreground: ReaderForeground) {
   const shareDraft = foreground.kind === "modal" && foreground.modal === "share"
     ? foreground.draft
     : null;
+  const bookWarning = foreground.kind === "modal" && foreground.modal === "book-warning"
+    ? foreground.report
+    : null;
 
   return {
     menuOpen, fontSettingsOpen, displaySettingsOpen, moreSettingsOpen, tocOpen, bookmarkMenuOpen,
     searchOpen, notesOpen, logOpen, assistantOpen, readingSettingsOpen,
-    selectionContext, footnote, noteComposer, shareDraft,
+    selectionContext, footnote, noteComposer, shareDraft, bookWarning,
   };
 }
 

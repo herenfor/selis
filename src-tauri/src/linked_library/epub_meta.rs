@@ -481,6 +481,44 @@ mod tests {
     }
 
     #[test]
+    fn missing_mimetype_is_not_an_import_error() {
+        use std::io::{Cursor, Seek, Write};
+        let mut bytes = Cursor::new(Vec::new());
+        {
+            let mut zip = zip::ZipWriter::new(&mut bytes);
+            zip.start_file("META-INF/container.xml", zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(br#"<container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>"#).unwrap();
+            zip.start_file("OEBPS/content.opf", zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(br#"<package version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>T</dc:title></metadata><manifest><item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/></spine></package>"#).unwrap();
+            zip.start_file("OEBPS/ch1.xhtml", zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(b"<html xmlns=\"http://www.w3.org/1999/xhtml\"><body>Hi</body></html>").unwrap();
+            zip.finish().unwrap();
+        }
+        bytes.set_position(0);
+        let archive = ZipArchive::new(bytes).unwrap();
+        // Import keeps readable books; the reader reports the missing mimetype as a warning.
+        let metadata = inspect_epub_archive(archive).unwrap();
+        assert_eq!(metadata.title, "T");
+        assert_eq!(metadata.spine, vec!["OEBPS/ch1.xhtml"]);
+    }
+
+    #[test]
+    fn missing_container_is_rejected_with_a_clear_message() {
+        use std::io::{Cursor, Seek, Write};
+        let mut bytes = Cursor::new(Vec::new());
+        {
+            let mut zip = zip::ZipWriter::new(&mut bytes);
+            zip.start_file("mimetype", zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(b"application/epub+zip").unwrap();
+            zip.finish().unwrap();
+        }
+        bytes.set_position(0);
+        let archive = ZipArchive::new(bytes).unwrap();
+        let error = inspect_epub_archive(archive).unwrap_err();
+        assert!(error.contains("container.xml"), "{error}");
+    }
+
+    #[test]
     fn cover_selection_skips_invalid_standard_candidates_before_filename_fallback() {
         let opf = br#"<package><metadata><meta name='cover' content='cover-css'/></metadata><manifest><item id='missing' href='missing.jpg' media-type='image/jpeg' properties='cover-image'/><item id='cover-css' href='Styles/cover.css' media-type='text/css'/><item id='image001' href='Images/cover.webp' media-type='text/plain'/></manifest><spine/></package>"#;
         let parsed = parse_opf(opf, "OPS/book.opf").unwrap();

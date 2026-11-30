@@ -1,5 +1,16 @@
+import { EpubFormatError, type EpubIssueCode } from "../core/epubValidation";
 import { kindleFailureNotice, kindleOpenFailureKind } from "./kindleFormatNotice";
 import { uiText } from "./localization/UiLanguageProvider";
+
+/** 开书失败的统一描述；UI 只按字段决定展示，不解析后端文案。 */
+export interface BookOpenFailure {
+  message: string;
+  sourceUnavailable: boolean;
+  /** 书名；开书入口能提供时填入，用于错误页标题。 */
+  title?: string;
+  /** 非标准 EPUB 的 fatal 错误；存在时显示整页错误页。 */
+  format?: { code: EpubIssueCode; detail: string };
+}
 
 /** Native commands may reject with a string rather than an Error. */
 export function bookOpenErrorMessage(error: unknown): string {
@@ -29,10 +40,15 @@ function sourceFailureCode(error: unknown): keyof typeof SOURCE_FAILURES | null 
     : null;
 }
 
-export function describeBookOpenFailure(error: unknown): {
-  message: string;
-  sourceUnavailable: boolean;
-} {
+export function describeBookOpenFailure(error: unknown): BookOpenFailure {
+  // 非标准 EPUB：前端加载器抛出的可识别错误，直接带错误码给整页错误页。
+  if (error instanceof EpubFormatError) {
+    return {
+      message: error.message,
+      sourceUnavailable: false,
+      format: { code: error.code, detail: error.detail },
+    };
+  }
   const code = sourceFailureCode(error);
   if (code) {
     const failure = SOURCE_FAILURES[code];

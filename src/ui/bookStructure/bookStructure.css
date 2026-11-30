@@ -1,0 +1,462 @@
+/* 非标准 EPUB 的独立提示模块：首次弹窗、顶部提示条、开书失败页。
+   只使用应用已有 token；不修改全局样式。 */
+
+.book-structure-backdrop,
+.book-open-failure {
+  --book-structure-warn: color-mix(in srgb, #b8860b 72%, var(--fg));
+}
+
+/* ---------- 首次打开弹窗 ---------- */
+
+.book-structure-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-ui-modal);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(15, 23, 42, 0.45);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  animation: var(--scrim-enter);
+}
+
+.book-structure-dialog {
+  position: relative;
+  width: 100%;
+  max-width: 560px;
+  max-height: min(82vh, 640px);
+  overflow: auto;
+  padding: 22px 22px 18px;
+  color: var(--fg);
+  background: var(--panel-bg);
+  border: var(--hairline) solid var(--panel-border);
+  border-radius: var(--r-xl);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.28);
+  animation: var(--dialog-enter);
+  scrollbar-width: thin;
+}
+
+.book-structure-close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+}
+
+.book-structure-close:hover {
+  color: var(--fg);
+  background: var(--btn-hover);
+}
+
+.book-structure-close svg,
+.book-structure-banner-close svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+}
+
+.book-structure-head {
+  display: flex;
+  gap: 14px;
+  padding-right: 24px;
+}
+
+.book-structure-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  color: var(--book-structure-warn);
+  background: color-mix(in srgb, #b8860b 14%, var(--bg));
+  border-radius: var(--r-md);
+}
+
+.book-structure-icon svg {
+  width: 21px;
+  height: 21px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.book-structure-heading { min-width: 0; }
+
+.book-structure-heading h2 {
+  margin: 1px 0 6px;
+  font-size: var(--fs-title);
+  font-weight: 650;
+  line-height: 1.35;
+}
+
+.book-structure-heading p {
+  margin: 0;
+  font-size: var(--fs-body);
+  line-height: 1.6;
+  color: var(--muted);
+}
+
+.book-structure-issues {
+  margin: 16px 0 14px;
+  padding: 6px 14px;
+  list-style: none;
+  background: var(--panel-card);
+  border: var(--hairline) solid var(--panel-border);
+  border-radius: var(--r-md);
+}
+
+.book-structure-issue {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 0;
+}
+
+.book-structure-issue + .book-structure-issue {
+  border-top: var(--hairline) solid color-mix(in srgb, var(--panel-border) 60%, transparent);
+}
+
+.book-structure-dot {
+  flex-shrink: 0;
+  width: 7px;
+  height: 7px;
+  margin-top: 6px;
+  background: var(--book-structure-warn);
+  border-radius: 50%;
+}
+
+.book-structure-dot.minor { background: var(--muted); }
+
+.book-structure-issue-body { min-width: 0; font-size: var(--fs-body); line-height: 1.5; }
+
+.book-structure-issue-label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  font-weight: 550;
+}
+
+.book-structure-count {
+  font-size: var(--fs-caption);
+  font-weight: 600;
+  color: var(--book-structure-warn);
+}
+
+.book-structure-detail {
+  margin-top: 2px;
+  overflow-wrap: anywhere;
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.book-structure-dont-ask {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: var(--fs-caption);
+  color: var(--muted);
+  cursor: pointer;
+  user-select: none;
+}
+
+.book-structure-dont-ask input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.book-structure-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 18px;
+}
+
+.book-structure-btn {
+  height: 32px;
+  padding: 0 14px;
+  font: inherit;
+  font-size: var(--fs-body);
+  font-weight: 550;
+  color: var(--fg);
+  white-space: nowrap;
+  background: transparent;
+  border: var(--hairline) solid transparent;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.book-structure-btn.primary {
+  color: var(--accent-foreground);
+  background: var(--accent);
+}
+
+.book-structure-btn.primary:hover { filter: brightness(0.94); }
+
+.book-structure-btn.ghost { border-color: var(--panel-border); }
+
+.book-structure-btn.ghost:hover { background: var(--btn-hover); }
+
+/* ---------- 顶部提示条 ---------- */
+
+.book-structure-banner {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  z-index: var(--z-ui-inline);
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 38px;
+  padding: 7px 14px;
+  color: var(--fg);
+  font-size: var(--fs-caption);
+  line-height: 1.45;
+  background: color-mix(in srgb, #b8860b 11%, var(--bg));
+  border-bottom: var(--hairline) solid color-mix(in srgb, #b8860b 38%, transparent);
+}
+
+.app[data-mobile-reader="true"] .book-structure-banner {
+  top: calc(var(--mobile-reader-topbar, 56px) + env(safe-area-inset-top, 0px));
+}
+
+.book-structure-banner-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--book-structure-warn);
+}
+
+.book-structure-banner-icon svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.book-structure-banner-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.book-structure-banner-link {
+  flex-shrink: 0;
+  padding: 2px 4px;
+  font: inherit;
+  font-weight: 600;
+  color: var(--book-structure-warn);
+  white-space: nowrap;
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.book-structure-banner-link:hover {
+  background: color-mix(in srgb, #b8860b 14%, transparent);
+}
+
+.book-structure-banner-close {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.book-structure-banner-close:hover {
+  color: var(--fg);
+  background: color-mix(in srgb, #b8860b 14%, transparent);
+}
+
+/* ---------- 开书失败页 ---------- */
+
+.book-open-failure {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-ui-modal);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px 24px;
+  overflow: auto;
+  color: var(--fg);
+  background: var(--bg);
+}
+
+.book-open-failure-card {
+  width: 100%;
+  max-width: 520px;
+  text-align: center;
+}
+
+.book-open-failure-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+  margin: 0 auto 16px;
+  color: var(--error);
+  background: color-mix(in srgb, var(--error) 12%, var(--bg));
+  border-radius: var(--r-lg);
+}
+
+.book-open-failure-icon svg {
+  width: 28px;
+  height: 28px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.book-open-failure-card h1 {
+  margin: 0 0 10px;
+  font-size: 21px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+}
+
+.book-open-failure-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 9px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--error);
+  background: color-mix(in srgb, var(--error) 10%, var(--bg));
+  border: var(--hairline) solid color-mix(in srgb, var(--error) 30%, transparent);
+  border-radius: var(--r-full);
+}
+
+.book-open-failure-reason {
+  margin: 14px 0 6px;
+  font-size: var(--fs-emph);
+  font-weight: 550;
+}
+
+.book-open-failure-detail {
+  margin: 0 0 6px;
+  overflow-wrap: anywhere;
+}
+
+.book-open-failure-detail code {
+  padding: 2px 6px;
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 12px;
+  color: var(--muted);
+  background: var(--panel-bg);
+  border: var(--hairline) solid var(--panel-border);
+  border-radius: 5px;
+}
+
+.book-open-failure-explain {
+  max-width: 420px;
+  margin: 0 auto;
+  font-size: var(--fs-body);
+  line-height: 1.7;
+  color: var(--muted);
+}
+
+.book-open-failure-hints {
+  margin: 20px 0 14px;
+  padding: 14px 16px;
+  text-align: left;
+  background: var(--panel-bg);
+  border: var(--hairline) solid var(--panel-border);
+  border-radius: var(--r-md);
+}
+
+.book-open-failure-hints-title {
+  margin-bottom: 8px;
+  font-size: var(--fs-caption);
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+}
+
+.book-open-failure-hints ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.book-open-failure-hints li {
+  font-size: var(--fs-body);
+  line-height: 1.75;
+}
+
+.book-open-failure-tech {
+  margin: 0 0 18px;
+  font-size: var(--fs-caption);
+  color: var(--muted);
+  text-align: left;
+}
+
+.book-open-failure-tech summary {
+  padding: 4px 0;
+  cursor: pointer;
+  user-select: none;
+}
+
+.book-open-failure-tech pre {
+  margin: 6px 0 0;
+  padding: 10px 12px;
+  overflow: auto;
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--panel-bg);
+  border: var(--hairline) solid var(--panel-border);
+  border-radius: var(--r-sm);
+}
+
+.book-open-failure-actions {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+}
+
+@media (max-width: 560px) {
+  .book-structure-backdrop { padding: 14px; }
+  .book-structure-dialog { max-height: 88vh; padding: 18px 16px 14px; }
+  .book-open-failure { padding: 22px 16px; }
+}
