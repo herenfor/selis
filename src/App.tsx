@@ -3436,6 +3436,8 @@ export default function App() {
           code={phase.failure.format.code}
           detail={phase.failure.format.detail}
           onBack={() => {
+            // 外部打开失败时，错误页替代“没能打开这本书”对话框；返回时一并放行队列。
+            if (externalOpen.failed) externalOpen.dismiss();
             setPhase({ phase: "idle" });
             setView("shelf");
             setShelfError(null);
@@ -3849,7 +3851,7 @@ export default function App() {
           onClose={dismissOriginalRetry}
         />
       )}
-      {externalOpen.failed && !saveFailurePrompt && (
+      {externalOpen.failed && !saveFailurePrompt && !(phase.phase === "error" && phase.failure?.format) && (
         <ExternalOpenFailureDialog
           fileName={externalOpen.failed.fileName
             ?? (externalOpen.failed.source.kind === "path"
