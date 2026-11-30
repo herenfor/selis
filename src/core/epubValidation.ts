@@ -175,15 +175,13 @@ export function inspectBookStructure(input: BookStructureInput): BookStructureRe
 
   const mimetype = (input.mimetype ?? "").trim();
   if (!mimetype) {
-    issues.push(issue("epub.missing-mimetype", "major", "缺少 mimetype 文件"));
+    issues.push(issue("epub.missing-mimetype", "major", ""));
   } else if (mimetype !== "application/epub+zip") {
     issues.push(issue("epub.bad-mimetype", "major", `mimetype = ${mimetype}`));
   }
 
   if (input.spineSkipped > 0) {
-    issues.push(
-      issue("epub.spine-item-missing", "major", `${input.spineSkipped} 个 spine 条目引用无效`, input.spineSkipped),
-    );
+    issues.push(issue("epub.spine-item-missing", "major", "", input.spineSkipped));
   }
 
   const missingSpine = input.spinePaths.filter((path) => !input.entries.has(path));
@@ -223,15 +221,15 @@ export function inspectBookStructure(input: BookStructureInput): BookStructureRe
   }
 
   if (!input.hasNav && !input.hasNcx) {
-    issues.push(issue("epub.toc-missing", "minor", "没有 nav 或 NCX，已按章节顺序生成目录"));
+    issues.push(issue("epub.toc-missing", "minor", "nav / NCX 均不存在"));
   }
 
   if (!input.versionDeclared) {
-    issues.push(issue("epub.version-unknown", "minor", "OPF 未声明可识别的 EPUB 版本"));
+    issues.push(issue("epub.version-unknown", "minor", ""));
   }
 
   if (input.fixedLayout && !input.viewport) {
-    issues.push(issue("epub.fixed-layout-no-viewport", "minor", "rendition:layout=pre-paginated 但缺少 rendition:viewport"));
+    issues.push(issue("epub.fixed-layout-no-viewport", "minor", "rendition:layout=pre-paginated"));
   }
 
   const nonXhtml = input.manifest.filter(
