@@ -35,6 +35,24 @@ export const RELEASES_PAGE_URL = "https://github.com/herenfor/selis/releases";
  */
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
   {
+    version: "0.4.13",
+    status: "development",
+    items: [
+      {
+        category: "new",
+        text: "打开结构不标准的 EPUB 时会说明缺失的章节或图片、以及无法打开的原因；可以按书选择不再提示。",
+      },
+      {
+        category: "fixed",
+        text: "章节或样式表引用、但未列入 OPF 清单的图片/资源现在会提示，而不是只显示加载失败。",
+      },
+      {
+        category: "fixed",
+        text: "mimetype 缺失或内容错误不再直接拒绝可读的书，改为结构提示。",
+      },
+    ],
+  },
+  {
     version: "0.4.12",
     status: "released",
     releasedOn: "2026-11-30",
