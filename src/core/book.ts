@@ -20,7 +20,9 @@ import {
   throwIfFatal,
   type BookStructureInput,
   type ManifestResource,
+  type UnlistedResource,
 } from "./epubValidation";
+import { findUnlistedResources, type ScannableDocument } from "./chapterResourceScan";
 import type {
   Book,
   BookIssue,
@@ -128,6 +130,7 @@ function structureInput(
   references: ArchiveReferences | undefined,
   fixedLayout: boolean,
   viewport: string | undefined,
+  unlistedResources: readonly UnlistedResource[] = [],
 ): BookStructureInput {
   const manifest: ManifestResource[] = [];
   for (const item of parsed.manifest.values()) {
@@ -149,12 +152,52 @@ function structureInput(
     spinePaths,
     spineSkipped: parsed.spineSkipped,
     manifest,
+    unlistedResources,
     hasNav: [...parsed.manifest.values()].some((item) => item.properties.includes("nav")),
     hasNcx: [...parsed.manifest.values()].some((item) => item.mediaType === "application/x-dtbncx+xml"),
     versionDeclared: parsed.versionDeclared,
     fixedLayout,
     viewport,
   };
+}
+
+/** 章节/样式表是唯一会引用图片等资源的文本入口。 */
+function scanPaths(
+  parsed: ParsedOpf,
+  opfPath: string,
+  references: ArchiveReferences | undefined,
+): { documents: string[]; manifestPaths: Set<string> } {
+  const chapters = new Set<string>();
+  const stylesheets = new Set<string>();
+  const manifestPaths = new Set<string>();
+  for (const item of parsed.manifest.values()) {
+    const path = manifestResourcePath(opfPath, item.href, references);
+    if (!path) continue;
+    manifestPaths.add(path);
+    const mediaType = (item.mediaType || guessMediaType(path)).toLowerCase();
+    if (mediaType === "text/css" || /\.css$/i.test(path)) stylesheets.add(path);
+  }
+  for (const spineItem of parsed.spine) {
+    const item = parsed.manifest.get(spineItem.idref);
+    if (!item) continue;
+    const path = manifestResourcePath(opfPath, item.href, references);
+    if (!path) continue;
+    const mediaType = (item.mediaType || guessMediaType(path)).toLowerCase();
+    if (mediaType.includes("html") || /\.x?html?$/i.test(path)) chapters.add(path);
+  }
+  return { documents: [...chapters, ...stylesheets], manifestPaths };
+}
+
+function scanDocuments(
+  paths: readonly string[],
+  textFor: (path: string) => string | undefined,
+): ScannableDocument[] {
+  const documents: ScannableDocument[] = [];
+  for (const path of new Set(paths)) {
+    const text = textFor(path);
+    if (text !== undefined) documents.push({ path, text });
+  }
+  return documents;
 }
 
 /**
@@ -613,7 +656,7 @@ export async function loadBookSelectiveWithArchive(
       archive: { close: () => archiveClient.close() },
     };
     const mimetypeBytes = initFiles.get("mimetype");
-    const structure = inspectBookStructure(
+    const baseStructure = inspectBookStructure(
       structureInput(
         book,
         new Set(archiveClient.directory.keys()),
@@ -625,7 +668,53 @@ export async function loadBookSelectiveWithArchive(
         viewport,
       ),
     );
-    throwIfFatal(structure);
+    throwIfFatal(baseStructure);
+
+    // 章节/样式表引用了 ZIP 里存在、但未写进 OPF manifest 的图片时，
+    // resources 没有条目，sanitize 只能移除 src。这里在 fatal 判定后做一次
+    // 只读扫描；扫描失败不能阻止开书，最多退回基础结构报告。
+    let unlisted: UnlistedResource[] = [];
+    try {
+      const scan = scanPaths(parsed, opfPath, references);
+      const scanSet = new Set(scan.documents);
+      const texts = new Map<string, string>();
+      for (const [path, data] of extractedTextMap) {
+        if (scanSet.has(path)) texts.set(path, bytesToText(data));
+      }
+      if (options.bootstrap === "native") {
+        const missing = scan.documents.filter(
+          (path) => !texts.has(path) && archiveClient.directory.has(path),
+        );
+        if (missing.length > 0) {
+          const extra = await archiveClient.extract(missing);
+          for (const [path, data] of extra) texts.set(path, bytesToText(data));
+        }
+      }
+      unlisted = findUnlistedResources(
+        scanDocuments(scan.documents, (path) => texts.get(path)),
+        scan.manifestPaths,
+        new Set(archiveClient.directory.keys()),
+        references,
+      );
+    } catch {
+      unlisted = [];
+    }
+
+    const structure = unlisted.length > 0
+      ? inspectBookStructure(
+          structureInput(
+            book,
+            new Set(archiveClient.directory.keys()),
+            mimetypeBytes ? bytesToText(mimetypeBytes) : null,
+            parsed,
+            opfPath,
+            references,
+            fixedLayout,
+            viewport,
+            unlisted,
+          ),
+        )
+      : baseStructure;
     book.structure = structure;
     return book;
   } catch (err) {
@@ -756,7 +845,7 @@ export async function loadBook(bytes: Uint8Array, options: BookOptions = {}): Pr
     ensureResources: async () => {},
     readResource: async (path: string) => resources.get(path)?.data,
   };
-  const structure = inspectBookStructure(
+  const baseStructure = inspectBookStructure(
     structureInput(
       book,
       new Set(files.keys()),
@@ -768,7 +857,38 @@ export async function loadBook(bytes: Uint8Array, options: BookOptions = {}): Pr
       viewport,
     ),
   );
-  throwIfFatal(structure);
+  throwIfFatal(baseStructure);
+
+  // 只读扫描：引用存在但未列入 manifest 的图片/样式资源。普通加载所有文本
+  // 已在 files 中，不需要额外解压；扫描失败只退回基础报告。
+  let unlisted: UnlistedResource[] = [];
+  try {
+    const scan = scanPaths(parsed, opfPath, references);
+    unlisted = findUnlistedResources(
+      scanDocuments(scan.documents, (path) => getText(files, path)),
+      scan.manifestPaths,
+      new Set(files.keys()),
+      references,
+    );
+  } catch {
+    unlisted = [];
+  }
+
+  const structure = unlisted.length > 0
+    ? inspectBookStructure(
+        structureInput(
+          book,
+          new Set(files.keys()),
+          getText(files, "mimetype") ?? null,
+          parsed,
+          opfPath,
+          references,
+          fixedLayout,
+          viewport,
+          unlisted,
+        ),
+      )
+    : baseStructure;
   book.structure = structure;
   return book;
 }

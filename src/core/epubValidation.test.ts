@@ -122,6 +122,40 @@ describe("EPUB 包结构：可读但内容缺失", () => {
     expect(threeImages.major.some((item) => item.code === "epub.resource-missing")).toBe(true);
   });
 
+  it("引用了 ZIP 内但未列入 manifest 的图片/资源会单独提示", () => {
+    const one = inspectBookStructure(
+      input({
+        unlistedResources: [
+          { path: "OEBPS/Images/extra.png", mediaType: "image/png", source: "OEBPS/ch1.xhtml" },
+        ],
+      }),
+    );
+    const oneIssue = one.minor.find((item) => item.code === "epub.resource-not-in-manifest");
+    expect(oneIssue?.count).toBe(1);
+    expect(oneIssue?.detail).toContain("OEBPS/Images/extra.png");
+    expect(one.major.some((item) => item.code === "epub.resource-not-in-manifest")).toBe(false);
+
+    const three = inspectBookStructure(
+      input({
+        unlistedResources: ["a.jpg", "b.jpg", "c.jpg"].map((name) => ({
+          path: `OEBPS/Images/${name}`,
+          mediaType: "image/jpeg",
+          source: "OEBPS/ch1.xhtml",
+        })),
+      }),
+    );
+    expect(three.major.find((item) => item.code === "epub.resource-not-in-manifest")?.count).toBe(3);
+
+    const css = inspectBookStructure(
+      input({
+        unlistedResources: [
+          { path: "OEBPS/style.css", mediaType: "text/css", source: "OEBPS/ch1.xhtml" },
+        ],
+      }),
+    );
+    expect(css.major.some((item) => item.code === "epub.resource-not-in-manifest")).toBe(true);
+  });
+
   it("远程资源不要求容器内有文件", () => {
     const report = inspectBookStructure(
       input({

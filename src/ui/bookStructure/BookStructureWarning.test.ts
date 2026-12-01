@@ -35,6 +35,28 @@ describe("book structure warning UI", () => {
     expect(html).toContain("知道了");
   });
 
+  it("shows referenced files that are missing from the OPF manifest", () => {
+    const html = renderToStaticMarkup(createElement(BookStructureWarningDialog, {
+      report: {
+        fatal: null,
+        major: [],
+        minor: [{
+          code: "epub.resource-not-in-manifest",
+          severity: "minor",
+          detail: "OEBPS/Images/extra.png",
+          count: 1,
+        }],
+      },
+      title: "怪谈世界",
+      dontAsk: false,
+      onDontAskChange: () => {},
+      onClose: () => {},
+      onOpenLog: () => {},
+    }));
+    expect(html).toContain("未列入 OPF 清单");
+    expect(html).toContain("OEBPS/Images/extra.png");
+  });
+
   it("banner shows the count and a details action", () => {
     const html = renderToStaticMarkup(createElement(BookStructureWarningBanner, {
       count: 2,

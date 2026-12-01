@@ -15,6 +15,7 @@
   "bookStructure.issue.spineItemMissing": "Invalid spine references",
   "bookStructure.issue.chapterFileMissing": "Missing chapter files",
   "bookStructure.issue.resourceMissing": "Missing resource files",
+  "bookStructure.issue.resourceNotInManifest": "Images/resources missing from the OPF manifest, so they can't be displayed",
   "bookStructure.issue.tocMissing": "No table of contents; generated from chapter order",
   "bookStructure.issue.versionUnknown": "EPUB version not declared",
   "bookStructure.issue.fixedLayoutNoViewport": "Fixed layout without viewport",

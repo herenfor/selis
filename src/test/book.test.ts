@@ -239,6 +239,45 @@ describe("loadBook: 容错", () => {
   });
 });
 
+describe("loadBook: 未列入 OPF manifest 的图片", () => {
+  const chapterWith = (body: string) =>
+    `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>图</title></head><body>${body}</body></html>`;
+
+  it("普通/按需/原生三条加载路径都会报告引用了但未入清单的图片", async () => {
+    const bytes = await buildEpub({
+      version: 3,
+      chapters: [{ id: "c1", href: "ch1.xhtml", content: chapterWith('<img src="Images/extra.png"/>') }],
+      extraFiles: [{ path: "Images/extra.png", data: new Uint8Array([1, 2, 3]) }],
+    });
+    for (const options of [{}, { selective: true }, { selective: true, bootstrap: "native" as const }]) {
+      const book = await loadBook(bytes, options);
+      try {
+        const issue = book.structure?.minor.find((item) => item.code === "epub.resource-not-in-manifest");
+        expect(issue?.count).toBe(1);
+        expect(issue?.detail).toContain("OEBPS/Images/extra.png");
+        expect(book.resources.has("OEBPS/Images/extra.png")).toBe(false);
+      } finally {
+        book.archive?.close();
+      }
+    }
+  });
+
+  it("三张以上未入清单图片按 major 处理", async () => {
+    const body = [1, 2, 3].map((n) => `<img src="Images/extra-${n}.png"/>`).join("");
+    const bytes = await buildEpub({
+      version: 3,
+      chapters: [{ id: "c1", href: "ch1.xhtml", content: chapterWith(body) }],
+      extraFiles: [1, 2, 3].map((n) => ({
+        path: `Images/extra-${n}.png`,
+        data: new Uint8Array([n]),
+      })),
+    });
+    const book = await loadBook(bytes);
+    expect(book.structure?.major.find((item) => item.code === "epub.resource-not-in-manifest")?.count).toBe(3);
+    expect(book.structure?.minor.some((item) => item.code === "epub.resource-not-in-manifest")).toBe(false);
+  });
+});
+
 describe("loadBook selective: 按需解压并发收敛", () => {
   it("同一路径并发 ensureResources 复用同一个解压 Promise", async () => {
     const bytes = await buildEpub({

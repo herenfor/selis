@@ -15,6 +15,7 @@ export const BOOK_STRUCTURE_ISSUE_LABEL = {
   "epub.spine-item-missing": "bookStructure.issue.spineItemMissing",
   "epub.chapter-file-missing": "bookStructure.issue.chapterFileMissing",
   "epub.resource-missing": "bookStructure.issue.resourceMissing",
+  "epub.resource-not-in-manifest": "bookStructure.issue.resourceNotInManifest",
   "epub.toc-missing": "bookStructure.issue.tocMissing",
   "epub.version-unknown": "bookStructure.issue.versionUnknown",
   "epub.fixed-layout-no-viewport": "bookStructure.issue.fixedLayoutNoViewport",

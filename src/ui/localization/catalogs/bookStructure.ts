@@ -23,6 +23,7 @@ export const bookStructure = defineMessages("bookStructure", {
   "bookStructure.issue.spineItemMissing": "spine 条目引用无效",
   "bookStructure.issue.chapterFileMissing": "章节文件缺失",
   "bookStructure.issue.resourceMissing": "资源文件缺失",
+  "bookStructure.issue.resourceNotInManifest": "有图片/资源未列入 OPF 清单，无法显示",
   "bookStructure.issue.tocMissing": "没有目录，已按章节顺序生成",
   "bookStructure.issue.versionUnknown": "未声明可识别的 EPUB 版本",
   "bookStructure.issue.fixedLayoutNoViewport": "固定版式缺少 viewport",

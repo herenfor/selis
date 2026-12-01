@@ -30,6 +30,7 @@ export type EpubIssueCode =
   | "epub.spine-item-missing"
   | "epub.chapter-file-missing"
   | "epub.resource-missing"
+  | "epub.resource-not-in-manifest"
   // 轻微
   | "epub.toc-missing"
   | "epub.version-unknown"
@@ -124,6 +125,14 @@ export function assertSpine(spineLength: number): void {
   }
 }
 
+export interface UnlistedResource {
+  /** ZIP 内部键：文件存在，但没有出现在 OPF manifest 中。 */
+  readonly path: string;
+  readonly mediaType: string;
+  /** 第一个引用它的章节/样式表路径，便于诊断。 */
+  readonly source: string;
+}
+
 export interface ManifestResource {
   /** 已解析的 ZIP 内部键；无效 href 时为空串（调用方跳过）。 */
   readonly path: string;
@@ -143,6 +152,8 @@ export interface BookStructureInput {
   /** OPF spine 里被跳过的 itemref 数量（idref 缺失或 manifest 找不到）。 */
   readonly spineSkipped: number;
   readonly manifest: readonly ManifestResource[];
+  /** 章节/样式表实际引用、ZIP 中存在但未列入 manifest 的资源。 */
+  readonly unlistedResources?: readonly UnlistedResource[];
   readonly hasNav: boolean;
   readonly hasNcx: boolean;
   /** OPF package@version 是否有可识别声明。 */
@@ -153,7 +164,7 @@ export interface BookStructureInput {
 
 const CSS_OR_FONT = /(?:^text\/css$|^font\/|^application\/(?:font|vnd\.ms-opentype|vnd\.ms-fontobject|x-font)|\.(?:css|woff2?|ttf|otf|eot)$)/i;
 
-function isStructuralResource(item: ManifestResource): boolean {
+function isStructuralResource(item: Pick<ManifestResource, "path" | "mediaType">): boolean {
   return CSS_OR_FONT.test(item.mediaType) || CSS_OR_FONT.test(item.path);
 }
 
@@ -216,6 +227,19 @@ export function inspectBookStructure(input: BookStructureInput): BookStructureRe
         structural || missingResources.length >= 3 ? "major" : "minor",
         missingResources.slice(0, 3).map((item) => item.path).join("、"),
         missingResources.length,
+      ),
+    );
+  }
+
+  const unlisted = input.unlistedResources ?? [];
+  if (unlisted.length > 0) {
+    const structural = unlisted.some((item) => isStructuralResource(item));
+    issues.push(
+      issue(
+        "epub.resource-not-in-manifest",
+        structural || unlisted.length >= 3 ? "major" : "minor",
+        unlisted.slice(0, 3).map((item) => item.path).join("、"),
+        unlisted.length,
       ),
     );
   }

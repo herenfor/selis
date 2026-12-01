@@ -15,6 +15,7 @@
   "bookStructure.issue.spineItemMissing": "spine 條目參照無效",
   "bookStructure.issue.chapterFileMissing": "章節檔案缺失",
   "bookStructure.issue.resourceMissing": "資源檔案缺失",
+  "bookStructure.issue.resourceNotInManifest": "有圖片/資源未列入 OPF 清單，無法顯示",
   "bookStructure.issue.tocMissing": "沒有目錄，已按章節順序產生",
   "bookStructure.issue.versionUnknown": "未宣告可辨識的 EPUB 版本",
   "bookStructure.issue.fixedLayoutNoViewport": "固定版式缺少 viewport",
