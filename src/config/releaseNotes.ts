@@ -36,7 +36,8 @@ export const RELEASES_PAGE_URL = "https://github.com/herenfor/selis/releases";
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
   {
     version: "0.4.13",
-    status: "development",
+    status: "released",
+    releasedOn: "2026-12-01",
     items: [
       {
         category: "new",
