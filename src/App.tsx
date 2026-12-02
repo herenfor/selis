@@ -22,7 +22,8 @@ import { useReaderSettings, useReaderSettingsPersistence } from "./ui/useReaderS
 import { useBookContentPermissions } from "./ui/useBookContentPermissions";
 import { sanitizeTextProjectionPreferences } from "./render/textProjection/preferences";
 import type { ImageViewRequest } from "./render/imageActivation";
-import { ImageViewer } from "./ui/ImageViewer";
+import { ImageViewer, type ImageViewerSaveNotice } from "./ui/ImageViewer";
+import { classifyImageSaveError, saveOriginalImage } from "./ui/imageSave";
 import { TitleBar } from "./ui/TitleBar";
 import { getRuntimeCapabilities } from "./platform/runtimeCapabilities";
 import {
@@ -850,6 +851,49 @@ export default function App() {
       setImageRequest(image);
     },
     []
+  );
+
+  const handleSaveViewerImage = useCallback(
+    async (
+      target: ImageViewRequest,
+      context: { index: number; total: number },
+    ): Promise<ImageViewerSaveNotice | null> => {
+      const surface = runtime.platform === "android" ? "android" : isTauriEnv() ? "desktop" : "browser";
+      try {
+        const result = await saveOriginalImage(target, {
+          surface,
+          bookTitle: bookRef.current?.metadata.title,
+          galleryIndex: context.total > 1 ? context.index : undefined,
+          lookupResource: (src) => serverRef.current?.resourceForUrl(src),
+          labels: {
+            dialogTitle: uiText("imageViewer.save.dialogTitle"),
+            filterName: uiText("imageViewer.save.filter"),
+          },
+        });
+        if (result.status === "cancelled") return null;
+        return {
+          kind: "ok",
+          text: uiText(result.target === "gallery" ? "imageViewer.save.gallery" : "imageViewer.save.saved"),
+        };
+      } catch (error) {
+        const normalized = classifyImageSaveError(error);
+        if (normalized.code === "permission") {
+          return { kind: "error", text: uiText("imageViewer.save.permissionDenied") };
+        }
+        if (normalized.code === "too_large") {
+          return { kind: "error", text: uiText("imageViewer.save.tooLarge") };
+        }
+        const detail = normalized.detail?.trim() ?? "";
+        const opaque = !detail || detail.toLowerCase() === "io" || detail.toLowerCase() === "unavailable";
+        return {
+          kind: "error",
+          text: opaque
+            ? uiText("imageViewer.save.failedGeneric")
+            : uiText("imageViewer.save.failed", { error: detail }),
+        };
+      }
+    },
+    [bookRef, runtime.platform, serverRef],
   );
 
   const reportAiLifecycleError = useCallback((error: unknown): void => {
@@ -3250,6 +3294,7 @@ export default function App() {
                 <ImageViewer
                   image={imageRequest}
                   onClose={closeImageOverlay}
+                  onSaveImage={handleSaveViewerImage}
                   visualPreferences={visualPreferences}
                   compareOriginal={visualCompareOriginal}
                   onCompareOriginalChange={setVisualCompareOriginal}

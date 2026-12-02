@@ -140,6 +140,20 @@ export class ResourceServer {
     return this.resourceUrl(path, true);
   }
 
+  /** 按已生成的 blob URL 反查书内原资源路径、原始 Blob 与声明 MIME；未命中返回 undefined。 */
+  resourceForUrl(url: string): { path: string; blob: Blob; mediaType?: string } | undefined {
+    const clean = url.split("#", 1)[0];
+    if (!clean) return undefined;
+    for (const [path, entry] of this.urls) {
+      if (entry.url === clean) {
+        this.touchMedia(path);
+        const mediaType = this.book?.resources.get(path)?.mediaType;
+        return { path, blob: entry.blob, mediaType };
+      }
+    }
+    return undefined;
+  }
+
   /** Metadata only: checking playback support must not extract media. */
   resourceMediaType(path: string): string | undefined {
     return this.book?.resources.get(path)?.mediaType;
