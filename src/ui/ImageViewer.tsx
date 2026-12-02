@@ -5,6 +5,7 @@ import {
   ArrowLeftIcon,
   ChevronRightIcon,
   CloseIcon,
+  DownloadIcon,
   MinusIcon,
   PlusIcon,
   RotateLeftIcon,
@@ -38,10 +39,16 @@ import {
 import "./imageViewer.css";
 import { useUiText } from "./localization/UiLanguageProvider";
 
+export interface ImageViewerSaveNotice {
+  kind: "ok" | "error";
+  text: string;
+}
+
 export interface ImageViewerProps {
   image: ImageViewRequest | null;
   onClose(): void;
   onFollowLink?(image: ImageViewRequest): void;
+  onSaveImage?(image: ImageViewRequest, context: { index: number; total: number }): Promise<ImageViewerSaveNotice | null>;
   visualPreferences?: ReaderVisualPreferences;
   compareOriginal?: boolean;
   onCompareOriginalChange?(next: boolean): void;
@@ -66,6 +73,9 @@ const FIT_STATE_EPSILON = 0.01;
 export const CHROME_IDLE_MS = 2500;
 /** 触屏单击要等这么久确认不是双击，再切换控件。 */
 export const TAP_TOGGLE_DELAY_MS = 280;
+/** 保存结果提示条停留时长。 */
+export const SAVE_OK_NOTICE_MS = 2400;
+export const SAVE_ERROR_NOTICE_MS = 4000;
 /** 指针离左右边缘这么近时显示翻图箭头。 */
 const EDGE_REVEAL_DISTANCE = 96;
 /** 首/末张继续横滑时的阻尼。 */
@@ -99,11 +109,14 @@ export function ImageViewer({
   image,
   onClose,
   onFollowLink,
+  onSaveImage,
   visualPreferences = DEFAULT_VISUAL_PREFERENCES,
   compareOriginal = false,
   onCompareOriginalChange,
 }: ImageViewerProps) {
   const { t } = useUiText();
+  const tRef = useRef(t);
+  tRef.current = t;
   const open = image !== null;
   const overlayRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -123,6 +136,9 @@ export function ImageViewer({
   const transformRef = useRef<ImageTransform>({ scale: MIN_IMAGE_SCALE, x: 0, y: 0 });
   const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const saveNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const saveTokenRef = useRef(0);
+  const savingRef = useRef(false);
   const pointerOverControlRef = useRef(false);
 
   const [size, setSize] = useState<ViewportSize>({ width: 0, height: 0 });
@@ -131,6 +147,8 @@ export function ImageViewer({
   const [swipeOffset, setSwipeOffset] = useState(0);
   const [chromeVisible, setChromeVisible] = useState(true);
   const [nearEdge, setNearEdge] = useState<Edge>(null);
+  const [saving, setSaving] = useState(false);
+  const [saveNotice, setSaveNotice] = useState<ImageViewerSaveNotice | null>(null);
 
   // 图集：请求带合法 gallery 时按本章列表翻看，否则只有这一张。序号跟着请求对象走，换请求即回到其起始序号。
   const gallery = image?.gallery;
@@ -156,6 +174,12 @@ export function ImageViewer({
   onCloseRef.current = onClose;
   const onFollowLinkRef = useRef(onFollowLink);
   onFollowLinkRef.current = onFollowLink;
+  const onSaveImageRef = useRef(onSaveImage);
+  onSaveImageRef.current = onSaveImage;
+  const currentRef = useRef(current);
+  currentRef.current = current;
+  const totalRef = useRef(total);
+  totalRef.current = total;
 
   useEffect(() => {
     if (!open) return;
@@ -254,6 +278,63 @@ export function ImageViewer({
   const rotateRef = useRef(rotate);
   rotateRef.current = rotate;
 
+  const clearSaveNoticeTimer = useCallback(() => {
+    if (saveNoticeTimerRef.current !== null) {
+      clearTimeout(saveNoticeTimerRef.current);
+      saveNoticeTimerRef.current = null;
+    }
+  }, []);
+
+  // 打开/关闭/换图时作废旧的异步保存回调并清理残留提示，避免迟到结果串到新图上。
+  useEffect(() => {
+    saveTokenRef.current += 1;
+    clearSaveNoticeTimer();
+    savingRef.current = false;
+    setSaving(false);
+    setSaveNotice(null);
+    return () => {
+      saveTokenRef.current += 1;
+      clearSaveNoticeTimer();
+      savingRef.current = false;
+    };
+  }, [open, image, index, clearSaveNoticeTimer]);
+
+  const saveCurrent = useCallback(() => {
+    const handler = onSaveImageRef.current;
+    const target = currentRef.current;
+    if (!handler || !target || savingRef.current) return;
+    const token = ++saveTokenRef.current;
+    clearSaveNoticeTimer();
+    setSaveNotice(null);
+    savingRef.current = true;
+    setSaving(true);
+    const finishNotice = (notice: ImageViewerSaveNotice) => {
+      setSaveNotice(notice);
+      saveNoticeTimerRef.current = setTimeout(() => {
+        saveNoticeTimerRef.current = null;
+        if (saveTokenRef.current === token) setSaveNotice(null);
+      }, notice.kind === "error" ? SAVE_ERROR_NOTICE_MS : SAVE_OK_NOTICE_MS);
+    };
+    void Promise.resolve()
+      .then(() => handler(target, { index: indexRef.current, total: totalRef.current }))
+      .then(
+        (notice) => {
+          if (saveTokenRef.current !== token) return;
+          savingRef.current = false;
+          setSaving(false);
+          if (notice) finishNotice(notice);
+        },
+        () => {
+          if (saveTokenRef.current !== token) return;
+          savingRef.current = false;
+          setSaving(false);
+          finishNotice({ kind: "error", text: tRef.current("imageViewer.save.failedGeneric") });
+        },
+      );
+  }, [clearSaveNoticeTimer]);
+  const saveCurrentRef = useRef(saveCurrent);
+  saveCurrentRef.current = saveCurrent;
+
   // ---- 控件显隐 ----
   const scheduleIdleHide = useCallback(() => {
     if (idleTimerRef.current !== null) clearTimeout(idleTimerRef.current);
@@ -263,8 +344,8 @@ export function ImageViewer({
     if (pointerType === "touch" || (!pointerType && prefersCoarsePointer())) return;
     idleTimerRef.current = setTimeout(() => {
       idleTimerRef.current = null;
-      // 按住原图对比、指针停在控件上、键盘焦点在控件上时不隐去。
-      if (compareOriginalRef.current || pointerOverControlRef.current) return;
+      // 按住原图对比、保存进行中、指针停在控件上、键盘焦点在控件上时不隐去。
+      if (compareOriginalRef.current || savingRef.current || pointerOverControlRef.current) return;
       const doc = typeof document === "undefined" ? null : document;
       const active = doc?.activeElement as Element | null | undefined;
       const root = overlayRef.current;
@@ -323,6 +404,15 @@ export function ImageViewer({
         event.stopPropagation();
         rotateRef.current(event.shiftKey ? -1 : 1);
         return;
+      }
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && (event.key === "s" || event.key === "S")) {
+        if (onSaveImageRef.current) {
+          event.preventDefault();
+          event.stopPropagation();
+          revealChromeRef.current();
+          saveCurrentRef.current();
+          return;
+        }
       }
       if (event.key === "PageUp" || event.key === "PageDown" || event.key === "ArrowUp" || event.key === "ArrowDown") {
         event.preventDefault();
@@ -722,6 +812,19 @@ export function ImageViewer({
             >
               <RotateRightIcon size={18} />
             </button>
+            {onSaveImage ? (
+              <button
+                type="button"
+                className="image-viewer-btn image-viewer-save"
+                onClick={saveCurrent}
+                disabled={saving}
+                aria-busy={saving || undefined}
+                title={`${t("imageViewer.save")} (Ctrl+S)`}
+                aria-label={t("imageViewer.save")}
+              >
+                <DownloadIcon size={18} />
+              </button>
+            ) : null}
             <button
               ref={closeButtonRef}
               type="button"
@@ -788,6 +891,15 @@ export function ImageViewer({
           </button>
         </div>
       </div>
+      {saveNotice ? (
+        <div
+          className={`image-viewer-feedback is-${saveNotice.kind}`}
+          role={saveNotice.kind === "error" ? "alert" : "status"}
+          aria-live={saveNotice.kind === "error" ? "assertive" : "polite"}
+        >
+          {saveNotice.text}
+        </div>
+      ) : null}
     </div>
   );
 }

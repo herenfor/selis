@@ -477,6 +477,26 @@ export function ShareIcon({ size = 14, className = "", ...props }: IconProps) {
   );
 }
 
+export function DownloadIcon({ size = 16, className = "", ...props }: IconProps) {
+  return (
+    <svg
+      className={`reader-svg-icon icon-download ${className}`.trim()}
+      viewBox="0 0 20 20"
+      width={size}
+      height={size}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.5}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      {...props}
+    >
+      <path d="M10 3v9.5M6.5 9L10 12.5 13.5 9M4.5 11.5v4.5h11v-4.5" />
+    </svg>
+  );
+}
+
 export function TrashIcon({ size = 14, className = "", ...props }: IconProps) {
   return (
     <svg

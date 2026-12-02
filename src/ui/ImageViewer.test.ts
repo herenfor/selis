@@ -440,3 +440,102 @@ describe("ImageViewer 图集与前后翻看", () => {
     expect(counter.textContent).toBe("1 / 3");
   });
 });
+
+describe("ImageViewer 保存原图", () => {
+  it("提供 onSaveImage 时渲染保存按钮，点击与 Ctrl+S 均触发保存并展示内部提示", async () => {
+    vi.useFakeTimers();
+    try {
+      const { harness, doc, window, onClose } = setup();
+      const onSaveImage = vi
+        .fn()
+        .mockResolvedValueOnce({ kind: "ok" as const, text: "已存入相册" })
+        .mockResolvedValueOnce(null);
+
+      await harness.render(createElement(ImageViewer, { image: baseImage, onClose, onSaveImage }));
+      const saveBtn = query<HTMLButtonElement>(harness, ".image-viewer-save");
+      expect(saveBtn.getAttribute("aria-label")).toBe("保存原图");
+
+      await harness.click(saveBtn);
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(onSaveImage).toHaveBeenCalledTimes(1);
+      expect(onSaveImage).toHaveBeenCalledWith(baseImage, { index: 0, total: 1 });
+      expect(query(harness, ".image-viewer-feedback").textContent).toBe("已存入相册");
+
+      // 停留时长结束后提示自动消失
+      await act(async () => {
+        vi.advanceTimersByTime(2500);
+      });
+      expect(harness.container.querySelector(".image-viewer-feedback")).toBeNull();
+
+      // Ctrl+S 触发保存；取消返回 null 时不弹提示
+      const ctrlS = fire(window, "keydown", { key: "s", ctrlKey: true });
+      await act(async () => {
+        doc.dispatchEvent(ctrlS);
+        await Promise.resolve();
+      });
+      expect(ctrlS.defaultPrevented).toBe(true);
+      expect(onSaveImage).toHaveBeenCalledTimes(2);
+      expect(harness.container.querySelector(".image-viewer-feedback")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("保存进行中防重入，且换图后迟到的旧保存结果不会串到新图上", async () => {
+    const { harness, doc, window, onClose } = setup();
+    const gallery: ImageViewRequest = {
+      ...baseImage,
+      gallery: {
+        index: 0,
+        items: [
+          { src: "blob:reader/1", alt: "图1", naturalWidth: 800, naturalHeight: 600, chapterPath: "OEBPS/ch1.xhtml" },
+          { src: "blob:reader/2", alt: "图2", naturalWidth: 800, naturalHeight: 600, chapterPath: "OEBPS/ch1.xhtml" },
+        ],
+      },
+    };
+    let resolveFirst!: (value: { kind: "ok"; text: string } | null) => void;
+    const firstPending = new Promise<{ kind: "ok"; text: string } | null>((resolve) => {
+      resolveFirst = resolve;
+    });
+    const onSaveImage = vi
+      .fn()
+      .mockReturnValueOnce(firstPending)
+      .mockRejectedValueOnce(new Error("boom"));
+
+    await harness.render(createElement(ImageViewer, { image: gallery, onClose, onSaveImage }));
+    const saveBtn = query<HTMLButtonElement>(harness, ".image-viewer-save");
+
+    await harness.click(saveBtn);
+    expect(saveBtn.disabled).toBe(true);
+    // 进行中再次点击或 Ctrl+S 不会重入
+    await harness.click(saveBtn);
+    await act(async () => {
+      doc.dispatchEvent(fire(window, "keydown", { key: "s", ctrlKey: true }));
+    });
+    expect(onSaveImage).toHaveBeenCalledTimes(1);
+
+    // 切到第二张图后，旧结果迟到不应显示提示
+    await act(async () => {
+      doc.dispatchEvent(fire(window, "keydown", { key: "ArrowRight" }));
+    });
+    expect(query(harness, ".image-viewer-counter").textContent).toBe("2 / 2");
+    expect(query<HTMLButtonElement>(harness, ".image-viewer-save").disabled).toBe(false);
+
+    await act(async () => {
+      resolveFirst({ kind: "ok", text: "旧图已保存" });
+      await Promise.resolve();
+    });
+    expect(harness.container.querySelector(".image-viewer-feedback")).toBeNull();
+
+    // 第二张图保存抛错时兜底显示错误提示并恢复按钮可点
+    await harness.click(query(harness, ".image-viewer-save"));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(query(harness, ".image-viewer-feedback.is-error").textContent).toBe("保存图片失败");
+    expect(query<HTMLButtonElement>(harness, ".image-viewer-save").disabled).toBe(false);
+  });
+});

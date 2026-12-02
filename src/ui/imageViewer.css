@@ -273,6 +273,37 @@
   -webkit-backdrop-filter: blur(10px);
 }
 
+/* 保存结果轻量反馈：位于全屏看图器内部，不随控件自动隐去，也不被外部 toast 层级遮挡。 */
+.image-viewer-feedback {
+  position: absolute;
+  left: 50%;
+  bottom: calc(64px + var(--iv-safe-bottom));
+  z-index: 3;
+  transform: translateX(-50%);
+  max-width: min(420px, calc(100vw - 32px));
+  padding: 8px 16px;
+  border: 1px solid var(--iv-line);
+  border-radius: 999px;
+  background: rgba(24, 24, 26, 0.88);
+  color: var(--iv-fg);
+  font-size: var(--fs-caption);
+  line-height: 1.4;
+  text-align: center;
+  pointer-events: none;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.36);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.image-viewer-feedback.is-ok {
+  border-color: rgba(111, 212, 154, 0.36);
+}
+
+.image-viewer-feedback.is-error {
+  border-color: rgba(242, 139, 139, 0.45);
+  color: #ffd5d5;
+}
+
 .image-viewer-zoom .image-viewer-btn {
   width: 32px;
   height: 32px;
@@ -341,11 +372,36 @@
   border-radius: 999px;
 }
 
+.app[data-touch-ui="true"] .image-viewer-feedback {
+  bottom: calc(78px + var(--iv-safe-bottom));
+}
+
 .app[data-touch-ui="true"] .image-viewer-percent {
   min-width: 64px;
   height: 44px;
   padding: 0 16px;
   border-radius: 999px;
+}
+
+@media (max-width: 520px) {
+  .image-viewer-topbar {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 6px;
+  }
+
+  .image-viewer-topbar-end {
+    gap: 2px;
+  }
+
+  .app[data-touch-ui="true"] .image-viewer-btn {
+    width: 40px;
+    height: 40px;
+  }
+
+  .app[data-touch-ui="true"] .image-viewer-btn.is-text {
+    min-height: 40px;
+    padding: 0 12px;
+  }
 }
 
 @media (max-width: 480px) {
@@ -360,6 +416,10 @@
   .image-viewer-zoom {
     padding: 0;
     border-radius: 999px;
+  }
+
+  .image-viewer-feedback {
+    bottom: calc(74px + var(--iv-safe-bottom));
   }
 
   .image-viewer-percent {

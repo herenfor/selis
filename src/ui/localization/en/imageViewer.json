@@ -12,5 +12,14 @@
   "imageViewer.counter": "Image {current} of {total}",
   "imageViewer.compare.tip": "Hold to view original image, release to restore filters",
   "imageViewer.compare": "Original",
+  "imageViewer.save": "Save Original Image",
+  "imageViewer.save.dialogTitle": "Save Original Image",
+  "imageViewer.save.filter": "Image File",
+  "imageViewer.save.saved": "Image saved",
+  "imageViewer.save.gallery": "Saved to Photos",
+  "imageViewer.save.permissionDenied": "Storage permission is required to save to Photos",
+  "imageViewer.save.tooLarge": "Image exceeds 64 MB and cannot be saved to Photos",
+  "imageViewer.save.failed": "Could not save image: {error}",
+  "imageViewer.save.failedGeneric": "Could not save image",
   "imageViewer.close": "Close"
 }

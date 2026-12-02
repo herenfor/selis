@@ -480,4 +480,23 @@ describe("ResourceServer recursive acquisition / close lifecycle", () => {
     expect(server.mediaCacheStats.urls).toBe(0);
     expect(server.mediaCacheStats.holders).toBe(0);
   });
+
+  it("resourceForUrl resolves original path, blob bytes, and mediaType including hash fragments", async () => {
+    const raw = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+    const b = book();
+    b.resources = new Map([
+      ["OEBPS/Images/cover.jpg", { path: "OEBPS/Images/cover.jpg", data: raw, mediaType: "image/jpeg" }],
+    ]);
+    const server = new ResourceServer(b);
+    const url = server.urlFor("OEBPS/Images/cover.jpg");
+    expect(url).toBeTruthy();
+
+    const found = server.resourceForUrl(`${url}#anchor`);
+    expect(found?.path).toBe("OEBPS/Images/cover.jpg");
+    expect(found?.mediaType).toBe("image/jpeg");
+    expect(Array.from(new Uint8Array(await found!.blob.arrayBuffer()))).toEqual(Array.from(raw));
+
+    server.revokeAll();
+    expect(server.resourceForUrl(url!)).toBeUndefined();
+  });
 });

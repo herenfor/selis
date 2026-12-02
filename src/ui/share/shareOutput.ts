@@ -48,27 +48,33 @@ export function shareFileName(bookTitle: string, date = new Date()): string {
   return safe ? `SeLis-${safe}-${stamp}.png` : `SeLis-${stamp}.png`;
 }
 
-/** Saves the card; resolves false when the reader cancels the dialog. */
-export async function saveShareImage(png: Blob, fileName: string, surface: ShareSurface, labels: { title: string; filter: string }): Promise<boolean> {
+/** Saves an image; resolves false when the reader cancels the desktop dialog. */
+export async function saveShareImage(
+  image: Blob,
+  fileName: string,
+  surface: ShareSurface,
+  labels: { title: string; filter: string; extensions?: string[] },
+): Promise<boolean> {
   if (surface === "browser") {
-    const url = URL.createObjectURL(png);
+    const url = URL.createObjectURL(image);
     const link = document.createElement("a");
     link.href = url;
     link.download = fileName;
     link.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 0);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     return true;
   }
-  const path = await saveFileDialog({ title: labels.title, defaultPath: fileName, filters: [{ name: labels.filter, extensions: ["png"] }] });
+  const extensions = labels.extensions?.length ? labels.extensions : ["png"];
+  const path = await saveFileDialog({ title: labels.title, defaultPath: fileName, filters: [{ name: labels.filter, extensions }] });
   if (!path) return false;
-  await writeFile(path, new Uint8Array(await png.arrayBuffer()));
+  await writeFile(path, new Uint8Array(await image.arrayBuffer()));
   return true;
 }
 
-export async function saveShareImageToGallery(png: Blob, fileName: string): Promise<void> {
-  await invoke("save_image_to_gallery", new Uint8Array(await png.arrayBuffer()), {
-    headers: { "x-share-filename": encodeURIComponent(fileName) },
-  });
+export async function saveShareImageToGallery(image: Blob, fileName: string, mime?: string): Promise<void> {
+  const headers: Record<string, string> = { "x-share-filename": encodeURIComponent(fileName) };
+  if (mime) headers["x-share-mime"] = encodeURIComponent(mime);
+  await invoke("save_image_to_gallery", new Uint8Array(await image.arrayBuffer()), { headers });
 }
 
 export async function shareImageNative(png: Blob, fileName: string, text: string): Promise<void> {

@@ -12,5 +12,14 @@
   "imageViewer.counter": "第 {current} 張，共 {total} 張",
   "imageViewer.compare.tip": "按住臨時檢視原圖，鬆開恢復濾鏡",
   "imageViewer.compare": "原圖",
+  "imageViewer.save": "儲存原圖",
+  "imageViewer.save.dialogTitle": "儲存原圖",
+  "imageViewer.save.filter": "圖片檔案",
+  "imageViewer.save.saved": "圖片已儲存",
+  "imageViewer.save.gallery": "已存入相簿",
+  "imageViewer.save.permissionDenied": "缺少相簿權限，無法儲存圖片",
+  "imageViewer.save.tooLarge": "圖片超過 64 MB，無法存入相簿",
+  "imageViewer.save.failed": "儲存圖片失敗：{error}",
+  "imageViewer.save.failedGeneric": "儲存圖片失敗",
   "imageViewer.close": "關閉"
 }
