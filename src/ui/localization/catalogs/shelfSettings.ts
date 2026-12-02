@@ -14,6 +14,7 @@ export const shelfSettings = defineMessages("shelfSettings", {
   "shelfSettings.section.reading": { zh: "阅读", max: 12 },
   "shelfSettings.section.data": { zh: "数据与备份", max: 14 },
   "shelfSettings.section.storage": { zh: "存储", max: 12 },
+  "shelfSettings.section.guide": { zh: "使用说明", max: 12 },
   "shelfSettings.section.about": { zh: "关于", max: 12 },
   "shelfSettings.group.more": { zh: "更多", note: "Touch settings home: group of rows that open the sync, data, storage and about pages.", max: 12 },
   "shelfSettings.entry.lan": { zh: "互传", note: "Touch settings home, Data & Backup row: one item of its summary (device-to-device transfer).", max: 12 },

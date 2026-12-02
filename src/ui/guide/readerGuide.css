@@ -1,0 +1,135 @@
+/* Concise reader guide & shortcuts reference inside Shelf Settings (ER-0242). */
+
+.reader-guide {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.reader-guide-card {
+  gap: 10px;
+}
+
+.reader-guide-subhead {
+  margin-top: 4px;
+  padding-top: 10px;
+  border-top: var(--hairline) solid color-mix(in srgb, var(--panel-border) 55%, transparent);
+  font-size: var(--fs-caption);
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.reader-guide-shortcuts {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.reader-guide-shortcut-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 7px 0;
+  border-bottom: var(--hairline) solid color-mix(in srgb, var(--panel-border) 45%, transparent);
+}
+
+.reader-guide-shortcut-row:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.reader-guide-shortcut-row:first-child {
+  padding-top: 2px;
+}
+
+.reader-guide-shortcut-label {
+  margin: 0;
+  font-size: var(--fs-body);
+  color: var(--fg);
+  line-height: 1.4;
+}
+
+.reader-guide-shortcut-keys {
+  margin: 0;
+  margin-left: auto;
+}
+
+.reader-guide-keys {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.reader-guide-combo {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.reader-guide-plus,
+.reader-guide-sep {
+  font-size: var(--fs-caption);
+  color: var(--muted);
+  user-select: none;
+}
+
+.reader-guide-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  box-sizing: border-box;
+  border: 1px solid color-mix(in srgb, var(--panel-border) 85%, transparent);
+  border-radius: var(--r-xs, 5px);
+  background: color-mix(in srgb, var(--fg) 5%, var(--bg));
+  color: var(--fg);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--fs-caption);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.reader-guide-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+}
+
+.reader-guide-tip {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 0;
+  border-bottom: var(--hairline) solid color-mix(in srgb, var(--panel-border) 45%, transparent);
+}
+
+.reader-guide-tip:first-child {
+  padding-top: 2px;
+}
+
+.reader-guide-tip:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.reader-guide-tip-title {
+  font-size: var(--fs-body);
+  font-weight: 600;
+  color: var(--fg);
+  line-height: 1.35;
+}
+
+.reader-guide-tip-detail {
+  font-size: var(--fs-caption);
+  color: var(--muted);
+  line-height: 1.5;
+}

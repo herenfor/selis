@@ -54,6 +54,7 @@ import { log } from "./catalogs/log";
 import { cloudSync } from "./catalogs/cloudSync";
 import { readingLetter } from "./catalogs/readingLetter";
 import { bookStructure } from "./catalogs/bookStructure";
+import { readerGuide } from "./catalogs/readerGuide";
 import { ai } from "./catalogs/ai";
 import commonEn from "./en/common.json";
 import folderEn from "./en/folder.json";
@@ -94,6 +95,7 @@ import logEn from "./en/log.json";
 import cloudSyncEn from "./en/cloudSync.json";
 import readingLetterEn from "./en/readingLetter.json";
 import bookStructureEn from "./en/bookStructure.json";
+import readerGuideEn from "./en/readerGuide.json";
 import aiEn from "./en/ai.json";
 import commonZhTW from "./zh-TW/common.json";
 import folderZhTW from "./zh-TW/folder.json";
@@ -134,6 +136,7 @@ import logZhTW from "./zh-TW/log.json";
 import cloudSyncZhTW from "./zh-TW/cloudSync.json";
 import readingLetterZhTW from "./zh-TW/readingLetter.json";
 import bookStructureZhTW from "./zh-TW/bookStructure.json";
+import readerGuideZhTW from "./zh-TW/readerGuide.json";
 import aiZhTW from "./zh-TW/ai.json";
 
 declare const __APP_EDITION__: "core" | "ai";
@@ -141,7 +144,7 @@ declare const __APP_EDITION__: "core" | "ai";
 // tooling runs outside Vite and must still see every catalog.
 const includeAi = typeof __APP_EDITION__ === "undefined" || __APP_EDITION__ === "ai";
 
-export const CATALOGS = [common, folder, language, reader, startup, titlebar, footer, sidebar, notes, imageViewer, search, aa, fonts, display, about, cache, libraryLocation, saveFile, bookExport, readestImport, koreaderImport, share, importProgress, lan, lanPanel, folderImport, shelf, shelfFolder, shelfMenu, shelfMain, shelfSettings, notice, appUi, readerMisc, tapRegions, log, cloudSync, readingLetter, bookStructure, ...(includeAi ? [ai] : [])] as const;
+export const CATALOGS = [common, folder, language, reader, startup, titlebar, footer, sidebar, notes, imageViewer, search, aa, fonts, display, about, cache, libraryLocation, saveFile, bookExport, readestImport, koreaderImport, share, importProgress, lan, lanPanel, folderImport, shelf, shelfFolder, shelfMenu, shelfMain, shelfSettings, notice, appUi, readerMisc, tapRegions, log, cloudSync, readingLetter, bookStructure, readerGuide, ...(includeAi ? [ai] : [])] as const;
 
 export const zhCN = {
   ...common.zh,
@@ -183,6 +186,7 @@ export const zhCN = {
   ...cloudSync.zh,
   ...readingLetter.zh,
   ...bookStructure.zh,
+  ...readerGuide.zh,
   // Keep the complete key type for AI components; Core never renders them.
   ...(includeAi ? ai.zh : {} as typeof ai.zh),
 };
@@ -230,6 +234,7 @@ export const en: Partial<Record<MessageKey, string>> = {
   ...cloudSyncEn,
   ...readingLetterEn,
   ...bookStructureEn,
+  ...readerGuideEn,
   ...(includeAi ? aiEn : {}),
 };
 
@@ -274,6 +279,7 @@ export const EN_FILES: Readonly<Record<string, Readonly<Record<string, string>>>
   cloudSync: cloudSyncEn,
   readingLetter: readingLetterEn,
   bookStructure: bookStructureEn,
+  readerGuide: readerGuideEn,
   ...(includeAi ? { ai: aiEn } : {}),
 };
 
@@ -318,6 +324,7 @@ export const zhTW: Partial<Record<MessageKey, string>> = {
   ...cloudSyncZhTW,
   ...readingLetterZhTW,
   ...bookStructureZhTW,
+  ...readerGuideZhTW,
   ...(includeAi ? aiZhTW : {}),
 };
 
@@ -362,5 +369,6 @@ export const ZH_TW_FILES: Readonly<Record<string, Readonly<Record<string, string
   cloudSync: cloudSyncZhTW,
   readingLetter: readingLetterZhTW,
   bookStructure: bookStructureZhTW,
+  readerGuide: readerGuideZhTW,
   ...(includeAi ? { ai: aiZhTW } : {}),
 };

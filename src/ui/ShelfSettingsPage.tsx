@@ -24,9 +24,10 @@ import { ThemeCards } from "./controls/ThemeCards";
 import { Segmented as SegmentedControl } from "./controls/Segmented";
 import { CustomThemeEditor } from "./controls/CustomThemeEditor";
 import type { CustomThemeControls } from "./useCustomThemes";
+import { ReaderGuidePanel } from "./guide/ReaderGuidePanel";
 import "./shelfSettings.css";
 
-export type ShelfSettingsSection = "appearance" | "reading" | "data" | "sync" | "storage" | "about";
+export type ShelfSettingsSection = "appearance" | "reading" | "data" | "sync" | "storage" | "guide" | "about";
 
 export interface ShelfSettingsPageProps {
   open: boolean;
@@ -96,7 +97,7 @@ export interface ShelfSettingsPageProps {
 }
 
 /** Touch: sections that live a level down, behind a row on the home page. */
-const SUB_ORDER: readonly ShelfSettingsSection[] = ["sync", "data", "storage", "about"];
+const SUB_ORDER: readonly ShelfSettingsSection[] = ["sync", "data", "storage", "guide", "about"];
 const SUB_SECTIONS: ReadonlySet<ShelfSettingsSection> = new Set(SUB_ORDER);
 
 /** The section open when the settings open: the dialog always shows one; the touch page only a sub page. */
@@ -118,6 +119,7 @@ const SECTION_ICONS: Record<ShelfSettingsSection, ReactNode> = {
   data: <Icon><rect x="3" y="4" width="18" height="5" rx="1.5" /><path d="M5 9v9.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V9" /><path d="M10 13h4" /></Icon>,
   sync: <Icon><path d="M7 18.5a4.5 4.5 0 0 1-.6-9 6 6 0 0 1 11.5 1.6A3.8 3.8 0 0 1 17.5 18.5z" /><path d="m10 13.5 2-2 2 2M12 11.5V16" /></Icon>,
   storage: <Icon><rect x="3" y="13" width="18" height="7" rx="2" /><path d="M5.5 13 8 5h8l2.5 8" /><path d="M7 16.5h.01M10.5 16.5h.01" /></Icon>,
+  guide: <Icon><circle cx="12" cy="12" r="9" /><path d="m15.2 8.8-2.1 5.1-4.3 1.3 2.1-5.1z" /></Icon>,
   about: <Icon><circle cx="12" cy="12" r="9" /><path d="M12 11v5" /><path d="M12 7.5h.01" /></Icon>,
 };
 
@@ -418,6 +420,20 @@ export function ShelfSettingsPage(props: ShelfSettingsPageProps) {
         </div>}
       </> });
   }
+  const guideMode = capabilities.platform === "android" || !dialog ? "touch" : "desktop";
+  sections.push({
+    id: "guide",
+    title: t("shelfSettings.section.guide"),
+    content: (
+      <ReaderGuidePanel
+        mode={guideMode}
+        supportsFullscreen={guideMode === "desktop"}
+        supportsVolumeKeyTurn={capabilities.supportsVolumeKeyTurn}
+        supportsLanTransfer={capabilities.supportsLanTransfer}
+        supportsCloudSync={capabilities.supportsCloudSync}
+      />
+    ),
+  });
   sections.push({ id: "about", title: t("shelfSettings.section.about"),
     content: <AboutInfo>
       {props.onOpenDiagnostics && libraryServices && <SettingsRow icon={ROW_ICONS.log} title={t("shelfSettings.diagnostics")}
@@ -474,6 +490,7 @@ export function ShelfSettingsPage(props: ShelfSettingsPageProps) {
           capabilities.supportsCacheStorage ? t("shelfSettings.entry.cache") : null,
           body ? t("shelfSettings.entry.index") : null,
         ].filter(Boolean).join(sep);
+        case "guide": return t(guideMode === "touch" ? "readerGuide.entry.touch" : "readerGuide.entry.desktop");
         case "about": {
           const version = aboutVersion();
           return version ? t("about.version", { version }) : undefined;
