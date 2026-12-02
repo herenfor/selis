@@ -280,6 +280,7 @@
   bottom: calc(64px + var(--iv-safe-bottom));
   z-index: 3;
   transform: translateX(-50%);
+  width: max-content;
   max-width: min(420px, calc(100vw - 32px));
   padding: 8px 16px;
   border: 1px solid var(--iv-line);
