@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import { getShelfStore, deleteShelfBooks, type ShelfEntry, type ShelfProgressPatch } from "./shelf";
 import { emptyOrganization, type LibraryOrganization, type OrganizationCommand, type ShelfScope } from "./libraryOrganization";
 import { createLibraryReader, LIBRARY_LOADING, LibraryReadInterruptedError, libraryReadFailed, libraryReadSucceeded, type LibraryLoadState } from "./libraryLoad";
@@ -52,18 +52,20 @@ export function useShelfOrganizationState() {
 export function useShelfContentHashes(shelfEntries: ShelfEntry[]) {
   const contentHashByIdRef = useRef(new Map<string, string>());
   const entryByContentHashRef = useRef(new Map<string, ShelfEntry>());
-  const currentShelfIds = new Set(shelfEntries.map((entry) => entry.id));
-  for (const [id, hash] of contentHashByIdRef.current) {
-    if (!currentShelfIds.has(id)) {
-      contentHashByIdRef.current.delete(id);
-      entryByContentHashRef.current.delete(hash);
+  useMemo(() => {
+    const currentShelfIds = new Set(shelfEntries.map((entry) => entry.id));
+    for (const [id, hash] of contentHashByIdRef.current) {
+      if (!currentShelfIds.has(id)) {
+        contentHashByIdRef.current.delete(id);
+        entryByContentHashRef.current.delete(hash);
+      }
     }
-  }
-  for (const entry of shelfEntries) {
-    if (!entry.contentHash) continue;
-    contentHashByIdRef.current.set(entry.id, entry.contentHash);
-    entryByContentHashRef.current.set(entry.contentHash, entry);
-  }
+    for (const entry of shelfEntries) {
+      if (!entry.contentHash) continue;
+      contentHashByIdRef.current.set(entry.id, entry.contentHash);
+      entryByContentHashRef.current.set(entry.contentHash, entry);
+    }
+  }, [shelfEntries]);
   return { contentHashByIdRef, entryByContentHashRef };
 }
 

@@ -59,11 +59,19 @@ export const ComicReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
   const initial = comicPageForAnchor(pages, props.initialAnchor?.mediaAnchor?.signature, props.initialAnchor?.mediaAnchor?.index ?? 0);
   const position = useRef<Position>({ page: initial ?? 0, ratio: props.initialAnchor?.mediaAnchor?.ratio ?? 0 });
   const [page, setPage] = useState(position.current.page);
+  const pageStateRef = useRef(page);
+  pageStateRef.current = page;
   const [intersectingScreen, setIntersectingScreen] = useState<number | null>(null);
+  const intersectingScreenRef = useRef(intersectingScreen);
+  intersectingScreenRef.current = intersectingScreen;
   const [{ width, height }, setViewport] = useState({ width: 0, height: 0 });
   const [moving, setMoving] = useState(false);
+  const movingStateRef = useRef(moving);
+  movingStateRef.current = moving;
   const command = useRef(false), lastDirection = useRef<1 | -1 | null>(null);
   const motion = useRef(false), goal = useRef(page), [warmPage, setWarmPage] = useState(page);
+  const warmPageStateRef = useRef(warmPage);
+  warmPageStateRef.current = warmPage;
   const heading = useRef<{ page: number; sign: 1 | -1 }>({ page, sign: 1 });
   const [urls, setUrls] = useState<Record<number, string>>({}), [revision, redraw] = useState(0);
   const decoded = useRef(new Set<number>()), errors = useRef(new Map<number, string>());
@@ -84,6 +92,8 @@ export const ComicReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
   const stripGesture = useRef<{ distance: number; scale: number; anchor: StripAnchor } | null>(null);
   const scroll = props.settings.readingMode === "scroll";
   const [stripViewport, setStripViewport] = useState("");
+  const stripViewportStateRef = useRef(stripViewport);
+  stripViewportStateRef.current = stripViewport;
   const windowedStrip = scroll && pages.length > STRIP_WINDOW_PAGES;
   const [stripStart, setStripStart] = useState(() => stripWindowStart(page, pages.length));
   const stripEnd = windowedStrip ? Math.min(pages.length, stripStart + STRIP_WINDOW_PAGES) : pages.length;
@@ -314,7 +324,11 @@ export const ComicReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
     if (scroll) {
       const first = stripPageAt(el.scrollTop);
       const last = stripPageAt(el.scrollTop + el.clientHeight - 1);
-      setStripViewport(`${first}:${last}`);
+      const nextStripViewport = `${first}:${last}`;
+      if (nextStripViewport !== stripViewportStateRef.current) {
+        stripViewportStateRef.current = nextStripViewport;
+        setStripViewport(nextStripViewport);
+      }
       const p = stripEnd === pages.length && el.scrollHeight > el.clientHeight && atEnd()
         ? pages.length - 1
         : stripPageAt(el.scrollTop + el.clientHeight * .2);
@@ -331,7 +345,10 @@ export const ComicReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
         }
       }
       position.current = { page: p, ratio: Math.max(0, Math.min(1, (el.scrollTop - child.offsetTop) / Math.max(1, child.offsetHeight - el.clientHeight))) };
-      setWarmPage(p);
+      if (p !== warmPageStateRef.current) {
+        warmPageStateRef.current = p;
+        setWarmPage(p);
+      }
     } else {
       if (screenShift.current) return;
       const step = Math.max(1, pitch());
@@ -339,17 +356,27 @@ export const ComicReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
       const screen = Math.max(screenStart, Math.min(screenEnd - 1, Math.round(distance / step)));
       // Native gestures can expose the next spread before it becomes the current page.
       const otherScreen = distance < screen * step ? screen - 1 : screen + 1;
-      setIntersectingScreen(Math.abs(distance - screen * step) > .75 && groups[otherScreen] ? otherScreen : null);
+      const nextIntersecting = Math.abs(distance - screen * step) > .75 && groups[otherScreen] ? otherScreen : null;
+      if (nextIntersecting !== intersectingScreenRef.current) {
+        intersectingScreenRef.current = nextIntersecting;
+        setIntersectingScreen(nextIntersecting);
+      }
       const targetReached = Math.abs(distance - groupForPage[goal.current] * step) <= .75;
       if (targetReached) command.current = false;
       motion.current = Math.abs(distance - screen * step) > .75 || command.current;
-      setMoving(motion.current);
+      if (motion.current !== movingStateRef.current) {
+        movingStateRef.current = motion.current;
+        setMoving(motion.current);
+      }
       const shown = groups[screen];
       if (zoom.current && zoom.current.el !== screenChild(screen)) endZoom();
       if (!shown.includes(position.current.page)) position.current = { page: shown[0], ratio: 0 };
       if (!motion.current) {
         goal.current = position.current.page;
-        setWarmPage(position.current.page);
+        if (position.current.page !== warmPageStateRef.current) {
+          warmPageStateRef.current = position.current.page;
+          setWarmPage(position.current.page);
+        }
         lastDirection.current = null;
         if (!pointer.current && !zoom.current &&
             ((screenStart > 0 && screen - screenStart < PAGED_EDGE_SCREENS) ||
@@ -362,7 +389,10 @@ export const ComicReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
         }
       }
     }
-    setPage(position.current.page);
+    if (position.current.page !== pageStateRef.current) {
+      pageStateRef.current = position.current.page;
+      setPage(position.current.page);
+    }
     report();
   };
   // Native listeners read the current layout/actions, never a previous mode's closure.

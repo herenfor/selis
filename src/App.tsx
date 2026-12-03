@@ -4,13 +4,13 @@ import { supportedBookName } from "./core/documentFormats";
 import { webBookAccept } from "./ui/bookFileTypes";
 import { resolveArchiveHref, archiveHref } from "./core/archiveReferences";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
-import { spineIndexForEntryKey, spineItemPath, spineItemHref, disposeBook, nextLinearIndex, linearChapterNumber, linearChapterTotal, tocLabelsBySpine } from "./core/book";
+import { spineIndexForEntryKey, spineItemPath, spineItemHref, disposeBook, linearChapterNumber, linearChapterTotal, tocLabelsBySpine } from "./core/book";
 import type { Book } from "./core/types";
 import type { Stamp, Version } from "./core/portableState/portable-register-core";
 import { projectProgressVersion } from "./core/portableState/projection";
 import type { Locator, PortablePreferences, ProgressValue } from "./core/portableState/portable-state-types";
-import { isExternalUrl, isFragmentOnly, splitHref } from "./core/paths";
-import { activeTocEntry, indexToc, pickTocAnchor, tocAnchorKey, tocAnchorsForPath } from "./ui/sidebarToc";
+import { isExternalUrl, isFragmentOnly } from "./core/paths";
+import { indexToc } from "./ui/sidebarToc";
 import type { ExactTextHit } from "./core/exactTextHits";
 import type { SearchOccurrence } from "./core/searchOccurrence";
 import type { ResourceIssue } from "./render/resources";
@@ -39,8 +39,11 @@ import { useBookOpen } from "./ui/useBookOpen";
 import { useShelfReturn } from "./ui/useShelfReturn";
 import { useExternalOpenFlow } from "./ui/useExternalOpenFlow";
 import { useProgressRuntime } from "./ui/useProgressRuntime";
-import { useScrubState } from "./ui/useScrubState";
-import { useShelfProgressCommit } from "./ui/useShelfProgressCommit";
+import {
+  useReadingProgressCommit,
+  useReadingProgressState,
+} from "./features/reader-runtime/readingProgressController";
+import type { ProgressFlushReason } from "./features/reader-runtime/readingProgressStore";
 import { useReaderTabActions, useReaderTabsState } from "./ui/useReaderTabs";
 import { useAndroidBack } from "./platform/useAndroidBack";
 import { useExitPresence } from "./ui/menuMotion";
@@ -171,20 +174,16 @@ import {
   sameCheckpointValue,
 } from "./ui/checkpointProgressRepair";
 import { progressValueFromPatch } from "./ui/portableState/shelfStoreAdapter";
-import { mayCommitRestoredProgress } from "./ui/restoreCommitGate";
 import { useReaderSession } from "./ui/useReaderSession";
-import { currentChapterCharsRead } from "./ui/readingProgress";
 import {
   applyChapterCount,
   applyChapterCountError,
-  computeProgressPct,
   createChapterCountCollection,
-  resolveProgressPct,
   summarizeLinearCounts,
 } from "./ui/chapterCounts";
 import { createChapterCountJob } from "./ui/chapterCountJob";
 import { forgetChapterCounts, readKnownChapterProgressKeys, writeChapterCountCache } from "./ui/chapterCountCache";
-import { forgetShelfPlaceLabel, writeShelfPlaceLabel } from "./ui/shelfPlaceCache";
+import { forgetShelfPlaceLabel } from "./ui/shelfPlaceCache";
 import { useCustomThemes } from "./ui/useCustomThemes";
 import { projectShelfProgressReadiness } from "./ui/shelfProgressDisplay";
 import {
@@ -193,10 +192,7 @@ import {
   type ReaderNavigationPosition,
 } from "./ui/readerNavigationHistory";
 import { sameChapterRoute } from "./ui/sameChapterNavigation";
-import {
-  writeProgress,
-  type SavedProgress,
-} from "./ui/storage";
+import type { SavedProgress } from "./ui/storage";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { isPhysicalPointInsideRect, isSupportedFontFileName } from "./ui/fontDrop";
 import { folderIdAtPhysicalPoint, partitionDroppedPaths } from "./ui/shelfDrop";
@@ -507,7 +503,24 @@ export default function App() {
     aiRuntime.getSnapshot,
     aiRuntime.getSnapshot,
   );
-  const [chapterState, setChapterState] = useState<ChapterState>({ status: "loading" });
+  const {
+    progressStore,
+    chapterShellState,
+    chapterStateRef,
+    publishChapterState,
+    resetProgressSession,
+    scrubSessionRef,
+    scrubRequestIdRef,
+    pendingChapterSeekRef,
+    tocFollowSeekRef,
+    tocFollowGenerationRef,
+    tocFollowRequest,
+    setTocFollowRequest,
+    activeHrefRef,
+    scrubUiStateRef,
+    dispatchScrub,
+    acceptsScrubResult,
+  } = useReadingProgressState();
   // B3：阅读会话标志与开书恢复门的唯一宿主；本文件只读 ref/state、经它的动作写入。
   const {
     readerDisplayReadyRef, navigationPendingRef, historyCaptureAllowedRef, suppressShelfProgressRef, restoreGateRef,
@@ -554,11 +567,6 @@ export default function App() {
   const [readerNoticeFading, setReaderNoticeFading] = useState(false);
   const preciseRequestRef = useRef(0);
   const latestPreciseRequestRef = useRef<number | null>(null);
-  const {
-    scrubSessionRef, scrubRequestIdRef, pendingChapterSeekRef, scrubUiState,
-    tocFollowSeekRef, tocFollowGenerationRef, tocFollowRequest, setTocFollowRequest,
-    activeHrefRef, scrubUiStateRef, dispatchScrub, acceptsScrubResult,
-  } = useScrubState();
 
   const [dragActive, setDragActive] = useState(false);
   /** Overlay text of a native file drag; names the folder the drop would file into. */
@@ -707,7 +715,7 @@ export default function App() {
   const { shelfSearchMode, setShelfSearchMode } = useShelfSearchMode();
   const readerPriorityBusyRef = useRef(false);
   readerPriorityBusyRef.current = view === "reader"
-    && (!readerDisplayReady || chapterState.status === "loading" || searchNavigationBusy);
+    && (!readerDisplayReady || chapterShellState.status === "loading" || searchNavigationBusy);
   const librarySearch = useLibrarySearchRuntime(isTauriEnv, readerPriorityBusyRef);
   const { librarySearchRuntime, librarySearchSnapshot, logicalCores, corpusConcurrencyPreference,
     recommendedCorpusConcurrency } = librarySearch;
@@ -718,9 +726,12 @@ export default function App() {
   const noteBusyState = useNoteBusyState();
   const { noteBusy, setNoteBusy, noteBusyRef } = noteBusyState;
   const { contentHashByIdRef, entryByContentHashRef } = useShelfContentHashes(shelfEntries);
-  const libraryIndexSignature = shelfEntries
-    .map((entry) => `${entry.id}:${entry.contentHash ?? ""}:${entry.available === false ? 0 : 1}`)
-    .join("|");
+  const libraryIndexSignature = useMemo(
+    () => shelfEntries
+      .map((entry) => `${entry.id}:${entry.contentHash ?? ""}:${entry.available === false ? 0 : 1}`)
+      .join("|"),
+    [shelfEntries],
+  );
   const {
     progressWriterRef, activeProgressLeaseRef, progressRuntimeGateRef, ensureProgressRuntimeReady,
     localCheckpointsRef, retainUnsavedSample, lifecycleDiagnosticsRef, recordLifecycleDiagnostic,
@@ -774,9 +785,9 @@ export default function App() {
     foreground, foregroundRef, setForeground, view, canDock: canDockSidebar, mobileChrome,
     sidebarBookKey,
     viewportWidth: settledWindowWidth,
-    effectiveColumns: chapterState.status === "ready" ? chapterState.effectiveColumns : undefined,
-    readingMode: chapterState.status === "ready" ? (chapterState.mode ?? settings.readingMode) : settings.readingMode,
-    readingTransient: chapterState.status === "ready" && chapterState.transient === true,
+    effectiveColumns: chapterShellState.status === "ready" ? chapterShellState.effectiveColumns : undefined,
+    readingMode: chapterShellState.status === "ready" ? (chapterShellState.mode ?? settings.readingMode) : settings.readingMode,
+    progressStore,
     fixedLayout: book?.fixedLayout === true,
     resizing: dockResizing,
     openPanel, closeForeground, requestCloseForeground,
@@ -918,13 +929,8 @@ export default function App() {
   const [readerIdleGate] = useState(() => new InteractionIdleGate());
   // Q5 / P0-02：翻页在动、或刚落定不到半秒时，后台准备工作（面板首绘预热、全书统计）让路，
   // 否则 GPU 首绘会压在松手动画上掉帧。安静期从落定算起，不从按下算起。
+  // P0-03：由 onPageStatePublishedRef 在非 transient 落定时直接更新，零 App 重渲染。
   const lastPageSettleAtRef = useRef(0);
-  useEffect(() => {
-    if (chapterState.status === "ready" && !chapterState.transient) {
-      lastPageSettleAtRef.current = performance.now();
-      readerIdleGate.syncExternalBusy();
-    }
-  }, [chapterState, readerIdleGate]);
   useEffect(() => {
     readerIdleGate.setHold("app-image-viewer", imageRequest !== null);
   }, [readerIdleGate, imageRequest]);
@@ -953,8 +959,6 @@ export default function App() {
   });
   const commitThemeSettings = themeTransition.commitSettings;
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const chapterStateRef = useRef<ChapterState>(chapterState);
-  chapterStateRef.current = chapterState;
   const spineIndexRef = useRef(spineIndex);
   spineIndexRef.current = spineIndex;
   const readingModeRef = useRef(settings.readingMode);
@@ -1384,6 +1388,10 @@ export default function App() {
   }, []);
 
   // ---- 目录/书内链接跳转 ----
+  const onPageStatePublishedRef = useRef<((state: ChapterState) => void) | null>(null);
+  const onDisplayReadyProgressRef = useRef<((state: ChapterState, readingAnchor: ReturnType<ReaderHandle["getReadingAnchor"]>) => void) | null>(null);
+  const onFlushProgressRef = useRef<((reason: ProgressFlushReason, options?: { readonly force?: boolean }) => void) | null>(null);
+
   const {
     currentReaderPosition, handlePresentationChange, captureReaderHistory, commitReaderHistorySnapshot,
     handleFootnoteAnchor, handleTocNavigate, handleCommitSeek, handleScrubPreviewChange,
@@ -1403,7 +1411,7 @@ export default function App() {
     setSpineIndex, setInitialPage, setInitialAnchor, setInitialAlignment, setReaderNotice,
     showReaderNotice, closePanel, closeForeground, handleFootnoteClose,
     beginExplicitNavigation, releaseRestoreForExplicitNavigation, dispatchReaderSession,
-    toPersistedReaderAnchor,
+    toPersistedReaderAnchor, onFlushProgressRef,
   });
 
   const {
@@ -1414,7 +1422,8 @@ export default function App() {
     dispatchRestoreGate, dispatchReaderSession, restoreGateRef, restoreResultMatches,
     setInitialRestoreTicket, setSearchNavigationBusy, setInitialAnchor, setInitialPage,
     setInitialAlignment, showReaderNotice, latestPreciseRequestRef, setPreciseTarget,
-    setReturnPromptShown, chapterStateRef, setChapterState, pendingChapterSeekRef,
+    setReturnPromptShown, chapterStateRef, publishChapterState,
+    onPageStatePublishedRef, onDisplayReadyProgressRef, onFlushProgressRef, pendingChapterSeekRef,
     dispatchScrub, scrubSessionRef, scrubUiStateRef, navigationPendingRef, contentAxisRef,
     bookRef, spineIndexRef, readerRef, lastStablePositionRef, activeSessionRef, readingModeRef,
     applyCount, dropTocFollowSeek, followTocAfterSeek, setSpineIndex, setAnchor, setStartAtEnd,
@@ -1547,8 +1556,8 @@ export default function App() {
   ]);
 
   // ---- 书签 ----
-  const { currentBookmarks, isCurrentPageBookmarked, sortedBookmarks } = useBookmarkProjection({
-    currentShelfId, shelfEntries, chapterState, readerRef, spineIndex, book,
+  const { currentBookmarks, sortedBookmarks } = useBookmarkProjection({
+    currentShelfId, shelfEntries, readerRef, spineIndex, book, deferMatch: true,
   });
   const handleToggleBookmarks = useBookmarkSidebarToggle({
     isSidebarOpen, sidebarSide, activeSidebarTab, handleSidebarClose, handleOpenBookmarks,
@@ -1573,24 +1582,19 @@ export default function App() {
   const bookmarkPagesScreen = bookmarkPagesOpen && view === "reader"
     ? readerRef.current?.screenBookmarks?.(currentBookmarks) ?? null
     : null;
-  const bookmarkPagesKey = `${spineIndex}:${chapterState.status === "ready" ? chapterState.currentPage : -1}`;
+  const bookmarkPagesOpenRef = useRef(bookmarkPagesOpen);
+  bookmarkPagesOpenRef.current = bookmarkPagesOpen;
+  const lastBookmarkPageRef = useRef(-1);
   useEffect(() => {
+    lastBookmarkPageRef.current = -1;
     closeBookmarkPages();
-  }, [bookmarkPagesKey, view, closeBookmarkPages]);
+  }, [spineIndex, view, closeBookmarkPages]);
 
   // A17：角落点击的保护。
   // - 跳转/换章途中目标页还没显示：读不到这一屏的书签，会退回旧的切换、按加载中的位置增删。
   // - 从书签列表跳转后，落定到跳转光晕播完之前：连点多半是误触，会删掉刚跳到的书签。
   // 这两段时间角落点击一律吞掉（不增删、也不当普通点击）；跳转迟迟不落定时最多保护 8 秒。
   const bookmarkJumpRef = useRef<{ selectedAt: number; landedAt: number | null } | null>(null);
-  useEffect(() => {
-    const jump = bookmarkJumpRef.current;
-    if (!jump || jump.landedAt !== null) return;
-    if (chapterState.status === "ready" && !chapterState.transient && !navigationPendingRef.current &&
-      readerDisplayReadyRef.current) {
-      jump.landedAt = performance.now();
-    }
-  }, [chapterState, navigationPendingRef, readerDisplayReadyRef]);
   const handleBookmarkCornerTap = useCallback((side: "left" | "right"): boolean => {
     if (navigationPendingRef.current || !readerDisplayReadyRef.current) return true;
     const jump = bookmarkJumpRef.current;
@@ -1655,6 +1659,7 @@ export default function App() {
           return;
         }
       }
+      onFlushProgressRef.current?.("chapter-switch", { force: false });
       cueBookmarks("peek", [bookmark.id]);
       captureReaderHistory(spineItemHref(book, spineIndex) ?? "");
       beginExplicitNavigation();
@@ -1692,43 +1697,6 @@ export default function App() {
     }
   }, []);
 
-  // ---- 阅读进度保存 ----
-  useEffect(() => {
-    if (phase.phase !== "ready" || !book) return;
-    // Portable shelf books now use the per-book local checkpoint plus v3
-    // session path below; only temporary/non-shelf books keep this legacy
-    // localStorage recovery record.
-    if (activeProgressLeaseRef.current) return;
-    if (
-      readerDisplayReady &&
-      !suppressShelfProgressRef.current &&
-      !(restoreGateRef.current && !mayCommitRestoredProgress(restoreGateRef.current)) &&
-      !navigationPendingRef.current &&
-      chapterState.status === "ready" &&
-      !chapterState.empty &&
-      chapterState.transient !== true
-    ) {
-      writeProgress(bookKey, {
-        spineIndex,
-        page: chapterState.currentPage,
-        anchor: toPersistedReaderAnchor(
-          (() => {
-            const a = readerRef.current?.getReadingAnchor();
-            return a
-              ? {
-                  index: a.index,
-                  ratio: a.ratio,
-                  anchorTextOffset: a.textOffset,
-                  anchorTextSnippet: a.textSnippet,
-                  mediaAnchor: a.mediaAnchor ?? null,
-                }
-              : null;
-          })()
-        ),
-      });
-    }
-  }, [phase, book, bookKey, spineIndex, chapterState, readerDisplayReady]);
-
   // ---- 设置持久化 ----
   useReaderSettingsPersistence(settings, uiScale);
   // 界面文字大小（uiScale）写在根节点上：字号变量与图标都由它派生，弹层/portal 一并跟随（ER-0127）。
@@ -1752,9 +1720,9 @@ export default function App() {
     commitThemeSettings(settingsActions.resetDefaults);
   }, [commitThemeSettings, settingsActions]);
 
-  // ---- 脚注弹层随重排重定位 ----
-  useEffect(() => {
-    if (!footnote) return;
+  // ---- 脚注弹层随重排重定位（仅弹层已打开时响应；常规翻页由 onPageStatePublishedRef 触发） ----
+  const repositionOpenFootnote = useCallback((): void => {
+    if (foregroundRef.current.kind !== "transient" || foregroundRef.current.transient !== "footnote") return;
     const r = readerRef.current?.getFootnoteMarkerRect();
     if (r) {
       setForeground((current) =>
@@ -1765,8 +1733,11 @@ export default function App() {
     } else {
       handleFootnoteClose(); // 文档被替换（字号变化等）：关闭弹层
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- Reposition on layout changes; storing the new footnote rect must not trigger this effect again.
-  }, [chapterState, uiScale, handleFootnoteClose]);
+  }, [handleFootnoteClose]);
+  useEffect(() => {
+    if (!footnote) return;
+    repositionOpenFootnote();
+  }, [chapterShellState, uiScale, footnote, repositionOpenFootnote]);
 
   useEffect(() => {
     if (view !== "reader") return;
@@ -1965,7 +1936,9 @@ export default function App() {
     visible: view === "reader" && ready,
     displayReady: readerDisplayReady,
     displayedOnce,
-    chapter: chapterState,
+    chapter: chapterShellState.status === "ready"
+      ? { ...chapterShellState, empty: chapterShellState.empty ?? false, pageCount: 1, currentPage: 0 }
+      : chapterShellState,
   });
   // 首页显示后、过渡解除前先准备 Aa，再准备目录（挂载为关闭态，留到离开阅读器）。
   const openingPanels = useOpeningPanelPrep(
@@ -2046,75 +2019,24 @@ export default function App() {
   const bookWarningReport = foreground.kind === "modal" && foreground.modal === "book-warning"
     ? foreground.report
     : null;
-  const reading = chapterState.status === "ready" && !chapterState.empty;
   const currentPath = ready ? spineItemPath(book!, spineIndex) : undefined;
-  // One sample per render: progress and the TOC position below read the same anchor.
-  const currentReadingAnchor = reading ? readerRef.current?.getReadingAnchor() ?? null : null;
-  // ER-0145: several TOC entries in one file follow the reading position, not
-  // only the last navigation target. Display only; never written back to `anchor`.
   const tocIndex = useMemo(() => book ? indexToc(book.toc) : null, [book]);
-  const currentFileTocPath = currentPath ? splitHref(archiveHref(book?.archiveReferences, currentPath)).path : undefined;
-  const currentFileTocAnchors = useMemo(
-    () => tocIndex && currentFileTocPath ? tocAnchorsForPath(tocIndex, currentFileTocPath) : [],
-    [tocIndex, currentFileTocPath],
-  );
-  const readingTextOffset = currentReadingAnchor?.path === currentPath ? currentReadingAnchor?.textOffset ?? null : null;
-  const navigationTocAnchor = tocAnchorKey(currentFileTocAnchors, anchor);
-  const navigationTocOnScreen = useMemo(
-    () => Boolean(currentPath && navigationTocAnchor && readingTextOffset !== null
-      && readerRef.current?.fragmentOnCurrentPage?.(currentPath, navigationTocAnchor)),
-    // The page or the reading offset changing is what can move the target off screen.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [currentPath, navigationTocAnchor, readingTextOffset, chapterState.status === "ready" ? chapterState.currentPage : -1],
-  );
-  const positionTocAnchor = !book?.comicPages && currentPath && readingTextOffset !== null && currentFileTocAnchors.length > 0
-    ? (() => {
-        const offsets = readerRef.current?.fragmentTextOffsets?.(currentPath, currentFileTocAnchors);
-        return offsets ? pickTocAnchor(currentFileTocAnchors, offsets, readingTextOffset,
-          navigationTocAnchor ? { anchor: navigationTocAnchor, onScreen: navigationTocOnScreen } : undefined) : undefined;
-      })()
-    : undefined;
-  const activeHref = currentPath
-    ? positionTocAnchor !== undefined
-      ? `${currentFileTocPath}#${positionTocAnchor}`
-      : archiveHref(book?.archiveReferences, currentPath, book?.comicPages && chapterState.status === "ready" ? `page-${(chapterState.leafRange?.first ?? 1) - 1}` : anchor ?? "")
-    : undefined;
-  activeHrefRef.current = activeHref;
+  /** 每个 spine 项在目录里的名字：插图页、拆开的章节文件沿用上一个目录项；封面等目录之前的为空串。 */
+  const tocSpineLabels = useMemo(() => book ? tocLabelsBySpine(book) : [], [book]);
+  const fallbackActiveHref = currentPath ? archiveHref(book?.archiveReferences, currentPath, anchor ?? "") : undefined;
+  const chapterBaseLabel = ready ? (tocSpineLabels[spineIndex] ?? "") : "";
   // 阅读进度：以"标准页 = 1000 字"为尺度，按锚点所在字数位置推算
   // （标题页等短章节只占零点几个百分点，长章节按字数占大头）
-  const linearIndices = book
-    ? book.spine.map((item, i) => (item.linear ? i : -1)).filter((i) => i >= 0)
-    : [];
-  const countSummary = book
-    ? summarizeLinearCounts(chapterCountsState, spineIndex)
-    : { total: 0, before: 0, current: null, complete: false, approximate: false };
-  const anchorChars = (() => {
-    if (!reading) return 0;
-    const a = currentReadingAnchor;
-    return currentChapterCharsRead({
-      textOffset: a?.textOffset,
-      chapterFraction: book?.comicPages && chapterState.status === "ready" ? chapterState.totalScrollProgress : undefined,
-      page: chapterState.currentPage,
-      pageCount: chapterState.pageCount,
-      chapterChars: countSummary.current ?? 0,
-    });
-  })();
-  // 标准页口径：固定 1000 字/页，进度 = 已读标准页 / 全书标准页
-  const exactProgressPct =
-    reading && book
-      ? (() => {
-          const lastLinear = linearIndices.at(-1);
-          const isLastLinear = lastLinear === spineIndex || nextLinearIndex(book, spineIndex, 1) === -1;
-          const atBookEnd =
-            settings.readingMode === "scroll"
-              ? chapterState.status === "ready" && chapterState.atEnd === true
-              : chapterState.status === "ready" && (chapterState.atEnd === true || (isLastLinear && chapterState.currentPage >= chapterState.pageCount - 1));
-          if (atBookEnd) return 100;
-          const pct = computeProgressPct(countSummary, anchorChars);
-          return pct === null ? null : Math.min(99, pct);
-        })()
-      : null;
-  const progressPct = resolveProgressPct(exactProgressPct, baselineProgressPctRef.current);
+  const linearIndices = useMemo(
+    () => (book ? book.spine.map((item, i) => (item.linear ? i : -1)).filter((i) => i >= 0) : []),
+    [book],
+  );
+  const countSummary = useMemo(
+    () => (book
+      ? summarizeLinearCounts(chapterCountsState, spineIndex)
+      : { total: 0, before: 0, current: null, complete: false, approximate: false }),
+    [book, chapterCountsState, spineIndex],
+  );
 
   const chapterTicks: WhisperFooterChapterTick[] = useMemo(() => {
     if (!book) return [];
@@ -2139,20 +2061,93 @@ export default function App() {
     }));
   }, [book, contentAxis]);
 
-  // ---- 书架进度回写（阅读器状态→书架索引，不修改阅读器本体） ----
-  const { persistShelfProgress, persistChapterCountCache } = useShelfProgressCommit({
-    view, currentShelfId, spineIndex, book, chapterState, chapterStateRef, settings,
-    linearIndices, countSummary, readerDisplayReady, readReaderPosition,
-    restoreGateRef, suppressShelfProgressRef, navigationPendingRef,
-    setShelfEntries, showReaderNotice,
-    activeSessionRef, chapterCountsRef, baselineProgressPctRef, lastCountProgressSignatureRef,
-    persistShelfProgressRef, progressWriterRef, activeProgressLeaseRef, localCheckpointsRef,
+  // ---- 书架进度回写与 Tier 1 派生同步（600ms 静置防抖 + 切章/离开/切后台/pagehide 立即冲刷） ----
+  const {
+    persistShelfProgress,
+    flushProgressNow,
+    scheduleQuietPersist,
+    syncDerivedFromChapterState,
+    syncDerivedFromAnchor,
+    persistChapterCountCache,
+  } = useReadingProgressCommit({
+    progressStore,
+    view,
+    viewRef,
+    phaseKind: phase.phase,
+    currentShelfId,
+    currentShelfIdRef,
+    book,
+    bookRef,
+    bookKey,
+    spineIndex,
+    spineIndexRef,
+    anchor,
+    settings,
+    linearIndices,
+    countSummary,
+    tocIndex,
+    tocSpineLabels,
+    currentBookmarks,
+    readerRef,
+    chapterStateRef,
+    activeHrefRef,
+    readReaderPosition,
+    readerDisplayReadyRef,
+    restoreGateRef,
+    suppressShelfProgressRef,
+    navigationPendingRef,
+    setShelfEntries,
+    showReaderNotice,
+    activeSessionRef,
+    chapterCountsRef,
+    baselineProgressPctRef,
+    lastCountProgressSignatureRef,
+    persistShelfProgressRef,
+    progressWriterRef,
+    activeProgressLeaseRef,
+    localCheckpointsRef,
+    toPersistedReaderAnchor,
   });
+
+  onPageStatePublishedRef.current = (state) => {
+    if (state.status === "ready" && !state.transient) {
+      lastPageSettleAtRef.current = performance.now();
+      readerIdleGate.syncExternalBusy();
+      const jump = bookmarkJumpRef.current;
+      if (jump && jump.landedAt === null && !navigationPendingRef.current && readerDisplayReadyRef.current) {
+        jump.landedAt = performance.now();
+      }
+      if (bookmarkPagesOpenRef.current && state.currentPage !== lastBookmarkPageRef.current) {
+        closeBookmarkPages();
+      }
+      lastBookmarkPageRef.current = state.currentPage;
+      repositionOpenFootnote();
+      syncDerivedFromChapterState(state);
+      scheduleQuietPersist();
+    } else if (state.status === "ready" && state.transient === true) {
+      syncDerivedFromChapterState(state);
+    }
+  };
+  onDisplayReadyProgressRef.current = (state, readingAnchor) => {
+    const committed = flushProgressNow("display-ready", { force: true, preSampled: { state, readingAnchor } });
+    if (!committed) {
+      syncDerivedFromAnchor(state, readingAnchor, { writePlaceLabel: false });
+    }
+  };
+  onFlushProgressRef.current = flushProgressNow;
+
+  // 打开目录抽屉时做一次单锚点精确同步，保证同文件多锚点章节立刻高亮到当前段。
+  useEffect(() => {
+    if (!isSidebarOpen || view !== "reader" || !ready) return;
+    const state = chapterStateRef.current;
+    if (state.status !== "ready" || state.empty) return;
+    syncDerivedFromAnchor(state, readerRef.current?.getReadingAnchor() ?? null);
+  }, [isSidebarOpen, view, ready, chapterStateRef, syncDerivedFromAnchor]);
 
   const { handleShelfOpen, leaveReader } = useBookOpen({
     setBook, bookRef, setServer, setBookKey, activeSessionRef, sessionGenerationRef,
     chapterCountsRef, setChapterCountsState, chapterCountJobRef, baselineProgressPctRef,
-    lastCountProgressSignatureRef, setContentAxis, contentAxisRef, setChapterState, setAnchor,
+    lastCountProgressSignatureRef, setContentAxis, contentAxisRef, resetProgressSession, setAnchor,
     setInitialAnchor, setInitialPage, setSpineIndex, setCurrentShelfId, setReaderHistory,
     setView, returnToShelf: shelfReturn.run, setPhase, setRuntimeIssues, setSearchQuery, setSearchNavigationBusy, setPreciseTarget,
     setNoteBusy, setDiagText, setForeground, setShelfBusy, setShelfBusyMessage, setShelfEntries,
@@ -2161,7 +2156,7 @@ export default function App() {
     preciseRequestRef, progressChoiceResolverRef, localCheckpointResolverRef, scrubSessionRef,
     tocFollowSeekRef, sidebarNavigationMemoryRef, lastStablePositionRef, activeProgressLeaseRef,
     localCheckpointsRef, firstSampleFailureRecordedRef, progressWriterRef, closeForeground,
-    closeImageOverlay, dispatchReaderSession, startRestore, dispatchScrub, ensureProgressRuntimeReady,
+    closeImageOverlay, dispatchReaderSession, startRestore, ensureProgressRuntimeReady,
     retainUnsavedSample, recordLifecycleDiagnostic, persistShelfProgress, persistChapterCountCache,
     reimportAndroidMissing, showReaderNotice, runtime, isTauriEnv, toPersistedReaderAnchor, bookKeyOf,
     firstLinear, clamp, legacySavedProgress, savedProgressFromPortableLocator, savedProgressFromShelfEntry,
@@ -2484,8 +2479,7 @@ export default function App() {
     scrubSessionRef.current += 1;
     tocFollowSeekRef.current = null;
     sidebarNavigationMemoryRef.current.tocFollow = undefined;
-    dispatchScrub({ type: "reset", session: scrubSessionRef.current });
-    setChapterState({ status: "loading" });
+    resetProgressSession(scrubSessionRef.current);
     setReaderHistory(emptyReaderNavigationHistory());
     overlayHoverRef.current = false;
     closeForeground();
@@ -2503,26 +2497,32 @@ export default function App() {
   }, [handleShelfOpen, view]);
 
   useEffect(() => {
-    if (chapterState.status !== "error") return;
+    if (chapterShellState.status !== "error") return;
     setSearchNavigationBusy(false);
     setPreciseTarget(null);
     latestPreciseRequestRef.current = null;
-  }, [chapterState.status]);
+  }, [chapterShellState.status]);
 
-  // 切到后台时尽快冲刷；Tauri 关闭窗口时等待最后位置落盘后再销毁窗口。
+  // 切到后台或 pagehide 时立即同步冲刷未提交进度；Tauri 关闭窗口时等待最后位置落盘后再销毁窗口。
   useEffect(() => {
+    const flushForHide = (reason: "visibility-hidden" | "pagehide", stage: string): void => {
+      onFlushProgressRef.current?.(reason, { force: true });
+      persistChapterCountCache();
+      recordLifecycleDiagnostic("hidden", { stage, result: "best-effort" });
+      const lease = activeProgressLeaseRef.current;
+      if (lease) {
+        // Best effort once; freezing may leave the task to finish later.
+        void progressWriterRef.current?.flush(lease).catch(() => {
+          /* 返回前台后再由真实写入/检查报告，而非无限重试。 */
+        });
+      }
+    };
+    const onPageHide = (): void => {
+      flushForHide("pagehide", "pagehide");
+    };
     const onVisibilityChange = (): void => {
       if (document.visibilityState === "hidden") {
-        persistShelfProgressRef.current(true);
-        persistChapterCountCache();
-        recordLifecycleDiagnostic("hidden", { stage: "visibility-hidden", result: "best-effort" });
-        const lease = activeProgressLeaseRef.current;
-        if (lease) {
-          // Best effort once; freezing may leave the task to finish later.
-          void progressWriterRef.current?.flush(lease).catch(() => {
-            /* 返回前台后再由真实写入/检查报告，而非无限重试。 */
-          });
-        }
+        flushForHide("visibility-hidden", "visibility-hidden");
         return;
       }
       // visible: invalidate cached readiness, recover explicitly outside the
@@ -2557,8 +2557,12 @@ export default function App() {
       })();
     };
     document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("pagehide", onPageHide);
     if (!runtime.hasDesktopWindowChrome) {
-      return () => document.removeEventListener("visibilitychange", onVisibilityChange);
+      return () => {
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+        window.removeEventListener("pagehide", onPageHide);
+      };
     }
 
     let unlisten: (() => void) | undefined;
@@ -2608,6 +2612,7 @@ export default function App() {
       });
     return () => {
       document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("pagehide", onPageHide);
       windowCloseRef.current = null;
       unlisten?.();
     };
@@ -2626,15 +2631,6 @@ export default function App() {
     return () => registerAppUpdateSaveGate(null);
   }, []);
 
-  /** 每个 spine 项在目录里的名字：插图页、拆开的章节文件沿用上一个目录项；封面等目录之前的为空串。 */
-  const tocSpineLabels = useMemo(() => book ? tocLabelsBySpine(book) : [], [book]);
-  const currentChapterLabel = ready ? book?.comicPages && chapterState.status === "ready"
-    ? (book.pdfPage ? `${chapterState.leafRange?.first ?? 1} / ${book.comicPages.length}` : book.toc[(chapterState.leafRange?.first ?? 1) - 1]?.label ?? "")
-    : (positionTocAnchor !== undefined && tocIndex ? activeTocEntry(tocIndex, activeHref)?.node.label : undefined) || (tocSpineLabels[spineIndex] ?? "") : "";
-  // The shelf's "continue" card shows this name for the saved position.
-  useEffect(() => {
-    if (ready) writeShelfPlaceLabel(activeSessionRef.current?.countCacheKey ?? null, spineIndex, currentChapterLabel);
-  }, [ready, spineIndex, currentChapterLabel]);
   /** 跳转历史目标的位置名：本章为空串，其他章用目录名或“第 N 章”；无目标为 null。 */
   const historyPlaceLabel = (position: ReaderNavigationPosition | undefined): string | null => {
     if (!position || !book || !ready) return null;
@@ -2770,7 +2766,8 @@ export default function App() {
         view={activeLetter ? "letter" : shelfReturn.chromeView}
         title={activeLetter ? letterTitle : view === "reader" ? (ready ? book!.metadata.title : (book?.metadata.title ?? "")) : `${t("appUi.appName")}${IS_AI_EDITION ? " AI" : ""}`}
         author={view === "reader" && ready ? book!.metadata.creator : undefined}
-        chapterTitle={view === "reader" && ready ? currentChapterLabel : undefined}
+        chapterTitle={view === "reader" && ready ? chapterBaseLabel : undefined}
+        progressStore={view === "reader" && ready ? progressStore : undefined}
         onBackToShelf={activeLetter ? readingLetter.closeLetter : view === "reader" ? handleBackToShelf : undefined}
         extraActions={activeLetter?.isPreview ? (
           <ReadingLetterPreviewSwitch letter={activeLetter} onSelect={readingLetter.switchPreviewMode} />
@@ -2790,14 +2787,14 @@ export default function App() {
             : undefined
         }
         searchOpen={view === "reader" && searchOpen}
-        isBookmarked={view === "reader" && isCurrentPageBookmarked}
+        isBookmarked={false}
         onToggleBookmark={view === "reader" ? handleBookmarkButton : undefined}
-        bookmarkSpread={view === "reader" && chapterState.status === "ready" && chapterState.mode !== "scroll" &&
-          chapterState.effectiveColumns === 2}
+        bookmarkSpread={view === "reader" && chapterShellState.status === "ready" && chapterShellState.mode !== "scroll" &&
+          chapterShellState.effectiveColumns === 2}
         bookmarkPagesOpen={view === "reader" && bookmarkPagesOpen}
         zenMode={view === "reader" && !mobileChrome && readerZenMode}
         onToggleZenMode={view === "reader" && !mobileChrome ? () => changeReaderZenMode(!readerZenMode) : undefined}
-        progressPct={view === "reader" && ready ? progressPct : undefined}
+        progressPct={view === "reader" && ready ? baselineProgressPctRef.current : undefined}
         chapterIndex={view === "reader" && ready && linearChapter !== null ? linearChapter - 1 : undefined}
         totalChapters={view === "reader" && ready ? linearChapterTotal(spineLinear) : undefined}
         isFullscreen={isFullscreen}
@@ -2854,7 +2851,8 @@ export default function App() {
           onPrepared={() => openingPanels.prepared(bookKey, "toc")}
           paintWarm={warming("toc")}
           toc={book!.toc}
-          activeHref={activeHref}
+          activeHref={fallbackActiveHref}
+          progressStore={progressStore}
           onNavigateToc={handleTocNavigate}
           bookmarks={sortedBookmarks}
           onSelectBookmark={handleSelectBookmark}
@@ -3138,7 +3136,7 @@ export default function App() {
                 onOpenDisplaySettings={openAaDisplay}
                 displaySummary={aaDisplaySummary}
                 onLivePreviewChange={setTypographyPreview}
-                layoutStamp={chapterState.status === "ready" ? chapterState : null}
+                layoutStamp={chapterShellState.status === "ready" ? chapterShellState : null}
                 lineHeight={settings.lineHeight}
                 onLineHeightChange={settingsActions.setLineHeight}
                 onResetLineHeight={settingsActions.resetLineHeight}
@@ -3152,14 +3150,14 @@ export default function App() {
                 spreadGapMode={settings.spreadGapMode ?? "auto"}
                 onGapPxChange={settingsActions.setGap}
                 onSpreadGapModeChange={settingsActions.setSpreadGapMode}
-                spreadArea={chapterState.status === "ready" ? chapterState.spreadArea : undefined}
+                spreadArea={chapterShellState.status === "ready" ? chapterShellState.spreadArea : undefined}
                 pageMargins={settings.pageMarginsPx}
                 onPageMarginsChange={settingsActions.setPageMargins}
                 columnsPerView={settings.columnsPerView === 2 ? 2 : 1}
                 onColumnsChange={changeAaColumns}
                 readingMode={settings.readingMode === "scroll" ? "scroll" : "paginated"}
                 onReadingModeChange={changeAaReadingMode}
-                effectiveColumns={chapterState.status === "ready" ? chapterState.effectiveColumns : undefined}
+                effectiveColumns={chapterShellState.status === "ready" ? chapterShellState.effectiveColumns : undefined}
                 onPresentationChange={handlePresentationChange}
                 turnAnimation={normalizeTurnAnimation(settings.turnAnimation)}
                 onTurnAnimationChange={settingsActions.setTurnAnimation}
@@ -3509,19 +3507,19 @@ export default function App() {
       )}
       {view === "reader" && ready && (
         <WhisperFooter
-          currentPage={chapterState.status === "ready" ? chapterState.currentPage : 0}
-          pageCount={chapterState.status === "ready" ? chapterState.pageCount : 1}
-          leafRange={chapterState.status === "ready" ? chapterState.leafRange : null}
+          progressStore={progressStore}
+          currentPage={0}
+          pageCount={1}
+          leafRange={null}
           readingMode={settings.readingMode === "scroll" ? "scroll" : "paginated"}
-          scrollProgress={chapterState.status === "ready" ? chapterState.scrollProgress ?? 0 : 0}
-          totalScrollProgress={chapterState.status === "ready" ? chapterState.totalScrollProgress : undefined}
-          chapterTitle={currentChapterLabel || book!.metadata.title} experimental={book!.sourceFormat === "pdf"}
+          scrollProgress={0}
+          chapterTitle={chapterBaseLabel || book!.metadata.title} experimental={book!.sourceFormat === "pdf"}
           chapterIndex={spineIndex}
           totalChapters={book!.spine.length}
           linearSpine={spineLinear}
-          chapterNamed={currentChapterLabel !== ""}
+          chapterNamed={chapterBaseLabel !== ""}
           rtl={pageProgression === "rtl"}
-          bookProgressPct={progressPct}
+          bookProgressPct={baselineProgressPctRef.current}
           onSeekPage={(targetPage) => {
             readerRef.current?.setPage(targetPage);
           }}
@@ -3536,7 +3534,6 @@ export default function App() {
           }}
           chapterTicks={chapterTicks}
           zenMode={view === "reader" && !mobileChrome && (readerZenMode || isFullscreen)}
-          scrubState={scrubUiState}
           contentAxis={contentAxis}
           onCommitSeek={handleCommitSeek}
           onPreviewChange={handleScrubPreviewChange}

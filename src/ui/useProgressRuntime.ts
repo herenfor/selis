@@ -108,8 +108,10 @@ export function useProgressRuntime({
   if (!progressWriterRef.current) {
     // Exact-session lanes are registered per open; no book ID alone may flush
     // or retire another book's unsaved sample. Each lane owns a staged local
-    // checkpoint ID captured before native IPC can start.
-    progressWriterRef.current = new ScopedProgressWriter<CheckpointedSample<ShelfProgressPatch>>();
+    // checkpoint ID captured before native IPC can start. Quiet-window debouncing
+    // (600ms) is owned by ReadingProgressStore, so once a sample is committed it
+    // drains immediately while still coalescing concurrent in-flight writes.
+    progressWriterRef.current = new ScopedProgressWriter<CheckpointedSample<ShelfProgressPatch>>(0);
   }
   const activeProgressLeaseRef = useRef<ProgressLease | null>(null);
   const progressRuntimeGateRef = useRef<ProgressRuntimeGate | null>(null);

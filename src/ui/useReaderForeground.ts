@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
+import type { ReadingProgressStore } from "../features/reader-runtime/readingProgressStore";
 import { uiText } from "./localization/UiLanguageProvider";
 import { shouldConfirmNoteDiscard } from "./readerCloseGuards";
 import {
@@ -166,6 +167,8 @@ interface SidebarWiring {
   effectiveColumns?: 1 | 2;
   readingMode?: "paginated" | "scroll";
   readingTransient?: boolean;
+  /** Optional Tier 1 progress store so transient checks only subscribe while auto-collapse is pending. */
+  progressStore?: ReadingProgressStore;
   fixedLayout?: boolean;
   /** A pointer drag owns the width; never auto-collapse under the pointer. */
   resizing?: boolean;
@@ -178,7 +181,7 @@ interface SidebarWiring {
 export function useReaderSidebar({
   foreground, foregroundRef, setForeground, view, canDock, mobileChrome, sidebarBookKey,
   viewportWidth = 1024, effectiveColumns, readingMode = "paginated", readingTransient = false,
-  fixedLayout = false, resizing = false,
+  progressStore, fixedLayout = false, resizing = false,
   openPanel, closeForeground, requestCloseForeground,
 }: SidebarWiring) {
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>("toc");
@@ -282,12 +285,26 @@ export function useReaderSidebar({
       setAutoCollapsePending(false);
       return;
     }
-    const single = readingMode === "scroll" || fixedLayout || (effectiveColumns === 1 && !readingTransient);
-    if (!single) return;
-    setAutoCollapsePending(false);
-    setAutoCollapsed(true);
-    setRestoreLock(false);
-  }, [autoCollapsePending, resizing, viewportWidth, dockWidth, readingMode, fixedLayout, effectiveColumns, readingTransient]);
+    const isTransient = (): boolean => {
+      if (progressStore) {
+        const ch = progressStore.getChapterState();
+        return ch.status === "ready" && ch.transient === true;
+      }
+      return readingTransient;
+    };
+    const tryCollapse = (): boolean => {
+      const single = readingMode === "scroll" || fixedLayout || (effectiveColumns === 1 && !isTransient());
+      if (!single) return false;
+      setAutoCollapsePending(false);
+      setAutoCollapsed(true);
+      setRestoreLock(false);
+      return true;
+    };
+    if (tryCollapse() || !progressStore) return;
+    return progressStore.subscribe(() => {
+      tryCollapse();
+    });
+  }, [autoCollapsePending, resizing, viewportWidth, dockWidth, readingMode, fixedLayout, effectiveColumns, readingTransient, progressStore]);
 
   // Restore only from the window and preferred width, never from the released full width.
   useEffect(() => {

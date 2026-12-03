@@ -16,6 +16,7 @@ import {
   type ReaderNavigationPosition,
 } from "./readerNavigationHistory";
 import type { ContentAxis, ScrubToken, ScrubUiEvent, ScrubUiState } from "./readerProgressAxis";
+import type { ProgressFlushReason } from "../features/reader-runtime/readingProgressStore";
 import type { ReaderHandle } from "./ReaderView";
 import type { SidebarNavigationMemory } from "./sidebarSwipe";
 import type { ReaderSessionHost } from "./useReaderSession";
@@ -114,6 +115,7 @@ export function useReaderNavigation({
   releaseRestoreForExplicitNavigation,
   dispatchReaderSession,
   toPersistedReaderAnchor,
+  onFlushProgressRef,
 }: {
   readReaderPosition: ReadReaderPosition;
   readerRef: RefObject<ReaderHandle>;
@@ -164,6 +166,7 @@ export function useReaderNavigation({
   releaseRestoreForExplicitNavigation: ReaderSessionHost["releaseRestoreForExplicitNavigation"];
   dispatchReaderSession: ReaderSessionHost["dispatchReaderSession"];
   toPersistedReaderAnchor: ToPersistedReaderAnchor;
+  onFlushProgressRef?: MutableRefObject<((reason: ProgressFlushReason, options?: { readonly force?: boolean }) => void) | null>;
 }) {
   const followTocAfterSeek = useCallback((token: ScrubToken) => {
     const seek = tocFollowSeekRef.current;
@@ -319,6 +322,7 @@ export function useReaderNavigation({
       return false;
     }
     if (idx >= 0) {
+      onFlushProgressRef?.current?.("chapter-switch", { force: false });
       beginExplicitNavigation();
       closePanel("bookmarks");
       setSpineIndex(idx);
@@ -554,6 +558,7 @@ export function useReaderNavigation({
     }
 
     // 跨章先进入目标章节；精确范围/高亮在显示门内解析，失败不冒充命中。
+    onFlushProgressRef?.current?.("chapter-switch", { force: false });
     captureReaderHistory(archiveHref(book.archiveReferences, result.chapterPath));
     beginExplicitNavigation();
     setSearchNavigationBusy(true);
@@ -625,6 +630,7 @@ export function useReaderNavigation({
         return;
       }
     }
+    onFlushProgressRef?.current?.("chapter-switch", { force: false });
     lastStablePositionRef.current = transition.target;
     beginExplicitNavigation();
     setReaderHistory(transition.history);
@@ -673,6 +679,7 @@ export function useReaderNavigation({
         return;
       }
     }
+    onFlushProgressRef?.current?.("chapter-switch", { force: false });
     lastStablePositionRef.current = transition.target;
     beginExplicitNavigation();
     setReaderHistory(transition.history);

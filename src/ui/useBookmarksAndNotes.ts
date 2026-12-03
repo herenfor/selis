@@ -20,6 +20,8 @@ import { prefersReducedMotion } from "./pagedSlide";
 import type { NoteDeleteResult } from "./pendingNoteDelete";
 
 const EMPTY_NOTES: ReaderNote[] = [];
+const EMPTY_BOOKMARKS: Bookmark[] = [];
+const EMPTY_NOTE_VIEW_MODELS: NoteViewModel[] = [];
 /** 删除后可撤销的期限：撤销条停留这么久，Ctrl+Z 也只在这段时间内有效。 */
 export const BOOKMARK_UNDO_MS = 5000;
 /** A17：添加、已恢复等不带撤销的提示停留这么久，再播缩回。 */
@@ -241,19 +243,22 @@ export function useNoteProjection(shelfEntries: ShelfEntry[], currentShelfId: st
     (index: number) => notesByChapter.get(index) ?? EMPTY_CHAPTER_NOTES,
     [notesByChapter],
   );
-  const noteViewModels: NoteViewModel[] = book
-    ? currentNotes.map((note) => ({
-        id: note.id,
-        content: note.content,
-        selectedText: note.selectedText,
-        chapterTitle: chapterLabelForIndex(book, note.spineIndex) || note.chapterPath.split("/").pop() || note.chapterPath,
-        chapterPath: note.chapterPath,
-        createdAtMs: note.createdAtMs,
-        updatedAtMs: note.updatedAtMs,
-        ...(note.style ? { style: note.style } : {}),
-        ...(note.color ? { color: note.color } : {}),
-      }))
-    : [];
+  const noteViewModels: NoteViewModel[] = useMemo(
+    () => (book && currentNotes.length > 0
+      ? currentNotes.map((note) => ({
+          id: note.id,
+          content: note.content,
+          selectedText: note.selectedText,
+          chapterTitle: chapterLabelForIndex(book, note.spineIndex) || note.chapterPath.split("/").pop() || note.chapterPath,
+          chapterPath: note.chapterPath,
+          createdAtMs: note.createdAtMs,
+          updatedAtMs: note.updatedAtMs,
+          ...(note.style ? { style: note.style } : {}),
+          ...(note.color ? { color: note.color } : {}),
+        }))
+      : EMPTY_NOTE_VIEW_MODELS),
+    [book, currentNotes],
+  );
 
   return { currentNotes, currentChapterNotes, notesForChapter, noteViewModels };
 }
@@ -525,51 +530,101 @@ export function useNoteActions({ currentShelfId, currentNotes, noteBusyRef, setN
   return { handleSaveNote, createHighlight, restoreNote, restyleNote, deleteNoteIn, handleEditNote };
 }
 
-export function useBookmarkProjection({ currentShelfId, shelfEntries, chapterState, readerRef, spineIndex, book }: {
-  currentShelfId: string | null;
-  shelfEntries: ShelfEntry[];
+/**
+ * Compute whether the current visible screen/page contains any bookmark.
+ * Must only be invoked outside render (e.g., on settled/quiet progress refresh or inside an effect).
+ */
+export function computeCurrentPageBookmarked({
+  currentBookmarks,
+  chapterState,
+  reader,
+  spineIndex,
+  readingAnchor,
+}: {
+  currentBookmarks: readonly Bookmark[];
   chapterState: ChapterState;
-  readerRef: MutableRefObject<ReaderHandle | null>;
+  reader: ReaderHandle | null;
   spineIndex: number;
-  book: Book | null;
-}) {
-  const currentBookmarks = currentShelfId
-    ? (shelfEntries.find((entry) => entry.id === currentShelfId)?.bookmarks ?? [])
-    : [];
-  const currentBookmarkAnchor =
-    chapterState.status === "ready" && chapterState.mode === "scroll"
-      ? readerRef.current?.getReadingAnchor() ?? null
-      : null;
-  // A15：滚动模式下屏上能看到任何一条丝带就亮，不再要求恰好在那一行。
-  const scrollScreen = chapterState.status === "ready" && chapterState.mode === "scroll"
-    ? readerRef.current?.screenBookmarks?.(currentBookmarks) ?? null
-    : null;
-  const isCurrentPageBookmarked = scrollScreen
-    ? screenBookmarkIds(scrollScreen).length > 0
-    : chapterState.status === "ready" &&
-    currentBookmarks.some((bookmark) =>
+  readingAnchor?: ReadingAnchor | null;
+}): boolean {
+  if (chapterState.status !== "ready" || currentBookmarks.length === 0) return false;
+  if (chapterState.mode === "scroll") {
+    // A15：滚动模式下屏上能看到任何一条丝带就亮，不再要求恰好在那一行。
+    const scrollScreen = reader?.screenBookmarks?.(currentBookmarks) ?? null;
+    if (scrollScreen) return screenBookmarkIds(scrollScreen).length > 0;
+    const anchor = readingAnchor !== undefined ? readingAnchor : (reader?.getReadingAnchor() ?? null);
+    return currentBookmarks.some((bookmark) =>
       bookmarkMatchesPosition(
         bookmark,
         spineIndex,
         chapterState,
-        currentBookmarkAnchor,
-        (bm) => readerRef.current?.resolveBookmarkPage?.(bm) ?? bm.page,
-      )
+        anchor,
+        (bm) => reader?.resolveBookmarkPage?.(bm) ?? bm.page,
+      ),
     );
+  }
+  return currentBookmarks.some((bookmark) =>
+    bookmarkMatchesPosition(
+      bookmark,
+      spineIndex,
+      chapterState,
+      null,
+      (bm) => reader?.resolveBookmarkPage?.(bm) ?? bm.page,
+    ),
+  );
+}
+
+export function useBookmarkProjection({
+  currentShelfId, shelfEntries, chapterState, readerRef, spineIndex, book, deferMatch = false,
+}: {
+  currentShelfId: string | null;
+  shelfEntries: ShelfEntry[];
+  chapterState?: ChapterState;
+  readerRef: MutableRefObject<ReaderHandle | null>;
+  spineIndex: number;
+  book: Book | null;
+  /** When true, caller manages isCurrentPageBookmarked in ReadingProgressStore outside render. */
+  deferMatch?: boolean;
+}) {
+  const entryBookmarks = currentShelfId
+    ? shelfEntries.find((entry) => entry.id === currentShelfId)?.bookmarks
+    : undefined;
+  const currentBookmarks = entryBookmarks ?? EMPTY_BOOKMARKS;
+  const [isCurrentPageBookmarked, setIsCurrentPageBookmarked] = useState(false);
+
+  // Never call readerRef.current?.getReadingAnchor() inside render; sample after commit only
+  // when a standalone caller needs hook-owned bookmark matching.
+  useEffect(() => {
+    if (deferMatch || !chapterState) {
+      setIsCurrentPageBookmarked((prev) => (prev ? false : prev));
+      return;
+    }
+    const next = computeCurrentPageBookmarked({
+      currentBookmarks,
+      chapterState,
+      reader: readerRef.current,
+      spineIndex,
+    });
+    setIsCurrentPageBookmarked((prev) => (prev === next ? prev : next));
+  }, [deferMatch, currentBookmarks, chapterState, readerRef, spineIndex]);
+
   // 书签按书中实际顺序排列，并补上章节标题供右下角展示
-  const sortedBookmarks = book
-    ? [...currentBookmarks]
-        .sort(
-          (a, b) =>
-            a.spineIndex - b.spineIndex ||
-            a.page - b.page ||
-            (a.anchorTextOffset ?? a.anchorIndex ?? 0) - (b.anchorTextOffset ?? b.anchorIndex ?? 0)
-        )
-        .map((bookmark) => ({
-          ...bookmark,
-          chapterLabel: chapterLabelForIndex(book, bookmark.spineIndex),
-        }))
-    : [];
+  const sortedBookmarks = useMemo(
+    () => (book && currentBookmarks.length > 0
+      ? [...currentBookmarks]
+          .sort(
+            (a, b) =>
+              a.spineIndex - b.spineIndex ||
+              a.page - b.page ||
+              (a.anchorTextOffset ?? a.anchorIndex ?? 0) - (b.anchorTextOffset ?? b.anchorIndex ?? 0)
+          )
+          .map((bookmark) => ({
+            ...bookmark,
+            chapterLabel: chapterLabelForIndex(book, bookmark.spineIndex),
+          }))
+      : []),
+    [book, currentBookmarks],
+  );
 
   return { currentBookmarks, isCurrentPageBookmarked, sortedBookmarks };
 }

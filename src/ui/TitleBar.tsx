@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback, useRef } from "react";
+import React, { useEffect, useMemo, useState, useCallback, useRef } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getRuntimeCapabilities } from "../platform/runtimeCapabilities";
 import { IS_AI_EDITION } from "../config/edition";
@@ -6,6 +6,12 @@ import { PinIcon } from "./readerIcons";
 import { ReaderTabStrip, type ReaderTabStripProps } from "./ReaderTabStrip";
 import "./titleBar.css";
 import { useUiText } from "./localization/UiLanguageProvider";
+import {
+  ReadingProgressStore,
+  shallowEqual,
+  useReadingProgressSelector,
+  type ReadingProgressSnapshot,
+} from "../features/reader-runtime/readingProgressStore";
 
 function isTauriEnv(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -70,6 +76,8 @@ export interface TitleBarProps {
   historyForwardLabel?: string;
   /** A11: open books as tabs in place of the single book title (two or more; the caller decides where tabs show). */
   readerTabs?: Omit<ReaderTabStripProps, "onMenuOpenChange">;
+  /** Tier 1 外部阅读进度 Store（可选，仅由胶囊、手机章名、书签按钮叶子订阅） */
+  progressStore?: ReadingProgressStore;
 }
 
 export const TitleBar: React.FC<TitleBarProps> = ({
@@ -111,6 +119,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   historyForwardLabel,
   readerTabs,
   extraActions,
+  progressStore,
 }) => {
   const { t } = useUiText();
   const appName = `${t("titlebar.appName")}${IS_AI_EDITION ? " AI" : ""}`;
@@ -302,10 +311,12 @@ export const TitleBar: React.FC<TitleBarProps> = ({
       >
         {title || appName}
       </span>
-      {mobileCompact ? chapterTitle && (
-        <span className="titlebar-chapter-title" {...dragProps} title={chapterTitle}>
-          {chapterTitle}
-        </span>
+      {mobileCompact ? (
+        <TitleBarMobileChapterTitle
+          progressStore={view === "reader" ? progressStore : undefined}
+          chapterTitle={chapterTitle}
+          dragProps={dragProps}
+        />
       ) : author && (
         <>
           <span className="titlebar-title-sep" {...dragProps}>·</span>
@@ -431,8 +442,9 @@ export const TitleBar: React.FC<TitleBarProps> = ({
 
         {/* 中央：拖拽区域 + 沉浸进度指示胶囊 */}
         <div className="titlebar-drag-area titlebar-middle" {...dragProps}>
-          {view === "reader" && !mobileCompact && (progressPct !== undefined || chapterTitle || (chapterIndex !== undefined && totalChapters !== undefined && totalChapters > 0)) && (
-            <ReaderProgressCapsule
+          {view === "reader" && !mobileCompact && (progressStore !== undefined || progressPct !== undefined || chapterTitle || (chapterIndex !== undefined && totalChapters !== undefined && totalChapters > 0)) && (
+            <TitleBarProgressCapsule
+              progressStore={progressStore}
               progressPct={progressPct}
               chapterTitle={chapterTitle}
               chapterIndex={chapterIndex}
@@ -479,20 +491,13 @@ export const TitleBar: React.FC<TitleBarProps> = ({
 
               {/* 当前页书签切换 */}
               {onToggleBookmark && (
-                <button
-                  type="button"
-                  className={`titlebar-action-btn titlebar-bookmark-btn${isBookmarked ? " active" : ""}`}
-                  onClick={onToggleBookmark}
-                  title={bookmarkSpread ? t("titlebar.bookmark.spread.tip")
-                    : isBookmarked ? t("titlebar.bookmark.remove.tip") : t("titlebar.bookmark.add.tip")}
-                  aria-label={bookmarkSpread ? t("titlebar.bookmark.spread")
-                    : isBookmarked ? t("titlebar.bookmark.remove") : t("titlebar.bookmark.add")}
-                  aria-expanded={bookmarkSpread ? bookmarkPagesOpen === true : undefined}
-                >
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill={isBookmarked ? "#f43f5e" : "none"} stroke={isBookmarked ? "#f43f5e" : "currentColor"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
-                  </svg>
-                </button>
+                <TitleBarBookmarkButton
+                  progressStore={view === "reader" ? progressStore : undefined}
+                  isBookmarked={isBookmarked}
+                  onToggleBookmark={onToggleBookmark}
+                  bookmarkSpread={bookmarkSpread}
+                  bookmarkPagesOpen={bookmarkPagesOpen}
+                />
               )}
 
               {/* 全屏沉浸模式切换 */}
@@ -641,7 +646,72 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   );
 };
 
-interface ReaderProgressCapsuleProps {
+interface TitleBarMobileChapterTitleProps {
+  progressStore?: ReadingProgressStore;
+  chapterTitle?: string;
+  dragProps: Record<string, unknown>;
+}
+
+const selectTitleBarChapterLabel = (s: ReadingProgressSnapshot): string => s.chapterLabel;
+
+function TitleBarMobileChapterTitle({
+  progressStore,
+  chapterTitle,
+  dragProps,
+}: TitleBarMobileChapterTitleProps) {
+  const storeLabel = useReadingProgressSelector(progressStore, selectTitleBarChapterLabel, "");
+  const resolvedTitle = progressStore ? (storeLabel || chapterTitle) : chapterTitle;
+  if (!resolvedTitle) return null;
+  return (
+    <span className="titlebar-chapter-title" {...dragProps} title={resolvedTitle}>
+      {resolvedTitle}
+    </span>
+  );
+}
+
+interface TitleBarBookmarkButtonProps {
+  progressStore?: ReadingProgressStore;
+  isBookmarked?: boolean;
+  onToggleBookmark: () => void;
+  bookmarkSpread?: boolean;
+  bookmarkPagesOpen?: boolean;
+}
+
+const selectTitleBarBookmarked = (s: ReadingProgressSnapshot): boolean => s.isCurrentPageBookmarked;
+
+function TitleBarBookmarkButton({
+  progressStore,
+  isBookmarked,
+  onToggleBookmark,
+  bookmarkSpread,
+  bookmarkPagesOpen,
+}: TitleBarBookmarkButtonProps) {
+  const { t } = useUiText();
+  const resolvedBookmarked = useReadingProgressSelector(
+    progressStore,
+    selectTitleBarBookmarked,
+    Boolean(isBookmarked),
+  );
+  return (
+    <button
+      type="button"
+      className={`titlebar-action-btn titlebar-bookmark-btn${resolvedBookmarked ? " active" : ""}`}
+      onClick={onToggleBookmark}
+      title={bookmarkSpread ? t("titlebar.bookmark.spread.tip")
+        : resolvedBookmarked ? t("titlebar.bookmark.remove.tip") : t("titlebar.bookmark.add.tip")}
+      aria-label={bookmarkSpread ? t("titlebar.bookmark.spread")
+        : resolvedBookmarked ? t("titlebar.bookmark.remove") : t("titlebar.bookmark.add")}
+      aria-expanded={bookmarkSpread ? bookmarkPagesOpen === true : undefined}
+    >
+      <svg width="14" height="14" viewBox="0 0 24 24" fill={resolvedBookmarked ? "#f43f5e" : "none"} stroke={resolvedBookmarked ? "#f43f5e" : "currentColor"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
+      </svg>
+    </button>
+  );
+}
+
+interface TitleBarProgressCapsuleProps {
+  progressStore?: ReadingProgressStore;
   progressPct?: number;
   /** Contents name; without one the capsule falls back to "Ch. N/M". */
   chapterTitle?: string;
@@ -651,39 +721,71 @@ interface ReaderProgressCapsuleProps {
   dragProps: Record<string, unknown>;
 }
 
+interface TitleBarCapsuleSlice {
+  readonly progressPct: number | undefined;
+  readonly chapterLabel: string;
+}
+
+const selectTitleBarCapsuleSlice = (s: ReadingProgressSnapshot): TitleBarCapsuleSlice => ({
+  progressPct: s.progressPct,
+  chapterLabel: s.chapterLabel,
+});
+
 /** Display only: the "目录" button is the one entry to the sidebar. */
-function ReaderProgressCapsule({
+function TitleBarProgressCapsule({
+  progressStore,
   progressPct,
   chapterTitle,
   chapterIndex,
   totalChapters,
   dragProps,
-}: ReaderProgressCapsuleProps) {
+}: TitleBarProgressCapsuleProps) {
   const { t } = useUiText();
+  const fallback = useMemo<TitleBarCapsuleSlice>(
+    () => ({ progressPct, chapterLabel: "" }),
+    [progressPct],
+  );
+  const live = useReadingProgressSelector(
+    progressStore,
+    selectTitleBarCapsuleSlice,
+    fallback,
+    shallowEqual,
+  );
+  const resolvedPct = progressStore ? live.progressPct : progressPct;
+  const resolvedTitle = progressStore ? (live.chapterLabel || chapterTitle) : chapterTitle;
+
+  if (
+    resolvedPct === undefined &&
+    !resolvedTitle &&
+    !(chapterIndex !== undefined && totalChapters !== undefined && totalChapters > 0)
+  ) {
+    return null;
+  }
+
   return (
     <div
       className="titlebar-progress-pill"
       {...dragProps}
-      title={chapterTitle
-        ? `${chapterTitle} · ${t("titlebar.progress.tip", { percent: Math.round(progressPct ?? 0) })}`
-        : t("titlebar.progress.tip", { percent: Math.round(progressPct ?? 0) })}
+      title={resolvedTitle
+        ? `${resolvedTitle} · ${t("titlebar.progress.tip", { percent: Math.round(resolvedPct ?? 0) })}`
+        : t("titlebar.progress.tip", { percent: Math.round(resolvedPct ?? 0) })}
     >
-      {chapterTitle ? (
-        <span className="titlebar-chapter-badge is-name">{chapterTitle}</span>
+      {resolvedTitle ? (
+        <span className="titlebar-chapter-badge is-name">{resolvedTitle}</span>
       ) : chapterIndex !== undefined && totalChapters !== undefined && totalChapters > 0 && (
         <span className="titlebar-chapter-badge">
           {t("titlebar.progress.chapter", { current: chapterIndex + 1, total: totalChapters })}
         </span>
       )}
-      {progressPct !== undefined && (
+      {resolvedPct !== undefined && (
         <>
           <span className="titlebar-progress-track">
             <span
               className="titlebar-progress-fill"
-              style={{ width: `${Math.min(100, Math.max(0, progressPct))}%` }}
+              style={{ width: `${Math.min(100, Math.max(0, resolvedPct))}%` }}
             />
           </span>
-          <span className="titlebar-progress-text">{Math.round(progressPct)}%</span>
+          <span className="titlebar-progress-text">{Math.round(resolvedPct)}%</span>
         </>
       )}
     </div>

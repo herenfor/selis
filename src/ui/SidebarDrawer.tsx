@@ -22,6 +22,11 @@ import {
   dockDragMax,
   rubberbandDockWidth,
 } from "./sidebarDock";
+import {
+  ReadingProgressStore,
+  useReadingProgressSelector,
+  type ReadingProgressSnapshot,
+} from "../features/reader-runtime/readingProgressStore";
 
 export type SidebarTab = "toc" | "bookmarks" | "notes";
 export type SidebarMode = "overlay" | "docked";
@@ -64,6 +69,8 @@ export interface SidebarDrawerProps {
   toc: TocNode[];
   activeHref?: string;
   onNavigateToc: (href: string) => void;
+  /** Tier 1 外部阅读进度 Store（可选，仅订阅 activeHref 以免滚动/翻页触发抽屉重绘） */
+  progressStore?: ReadingProgressStore;
 
   // 书签数据
   bookmarks: Array<Bookmark & { chapterLabel?: string }>;
@@ -87,6 +94,7 @@ export interface SidebarDrawerProps {
 
 const NO_PENDING_DELETES: ReadonlyMap<string, number> = new Map();
 const NO_DELETED_NOTES: readonly NoteViewModel[] = [];
+const selectSidebarActiveHref = (s: ReadingProgressSnapshot): string | undefined => s.activeHref;
 
 function formatDate(timestamp: number): string {
   if (!Number.isFinite(timestamp)) return uiText("sidebar.unknownTime");
@@ -118,6 +126,7 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
   toc,
   activeHref,
   onNavigateToc,
+  progressStore,
   bookmarks,
   onSelectBookmark,
   onDeleteBookmark,
@@ -132,8 +141,10 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
   onUndoDeleteNote,
 }) => {
   const { t } = useUiText();
+  const storeActiveHref = useReadingProgressSelector(progressStore, selectSidebarActiveHref, activeHref);
+  const resolvedActiveHref = progressStore && storeActiveHref !== undefined ? storeActiveHref : activeHref;
   const tocIndex = useMemo(() => indexToc(toc), [toc]);
-  const activeEntry = useMemo(() => activeTocEntry(tocIndex, activeHref), [tocIndex, activeHref]);
+  const activeEntry = useMemo(() => activeTocEntry(tocIndex, resolvedActiveHref), [tocIndex, resolvedActiveHref]);
   const [tocFilter, setTocFilter] = useState(navigationMemory?.tocFilter ?? "");
   const { isClosing, requestClose, cancelClose } = useMenuClose(onClose, open);
   // 浮层模式打开时焦点进入抽屉；停靠模式是阅读的一部分，不抢焦点。

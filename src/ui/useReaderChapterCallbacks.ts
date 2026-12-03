@@ -1,6 +1,7 @@
 import { useCallback, type Dispatch, type MutableRefObject, type RefObject, type SetStateAction } from "react";
 import { nextLinearIndex, spineItemPath } from "../core/book";
 import type { Book } from "../core/types";
+import type { ProgressFlushReason } from "../features/reader-runtime/readingProgressStore";
 import type { ChapterState, MediaReadingAnchor, PreciseNavigationStatus, ReadingAnchor } from "../render/paginator";
 import type { ResourceServer } from "../render/resources";
 import type { ReaderSettings } from "../render/settings";
@@ -87,7 +88,10 @@ export function useReaderChapterCallbacks({
   setPreciseTarget,
   setReturnPromptShown,
   chapterStateRef,
-  setChapterState,
+  publishChapterState,
+  onPageStatePublishedRef,
+  onDisplayReadyProgressRef,
+  onFlushProgressRef,
   pendingChapterSeekRef,
   dispatchScrub,
   scrubSessionRef,
@@ -126,7 +130,10 @@ export function useReaderChapterCallbacks({
   setPreciseTarget: Dispatch<SetStateAction<PreciseTarget | null>>;
   setReturnPromptShown: Dispatch<SetStateAction<boolean>>;
   chapterStateRef: MutableRefObject<ChapterState>;
-  setChapterState: Dispatch<SetStateAction<ChapterState>>;
+  publishChapterState: (state: ChapterState) => void;
+  onPageStatePublishedRef?: MutableRefObject<((state: ChapterState) => void) | null>;
+  onDisplayReadyProgressRef?: MutableRefObject<((state: ChapterState, readingAnchor: ReturnType<ReaderHandle["getReadingAnchor"]>) => void) | null>;
+  onFlushProgressRef?: MutableRefObject<((reason: ProgressFlushReason, options?: { readonly force?: boolean }) => void) | null>;
   pendingChapterSeekRef: MutableRefObject<PendingChapterSeek | null>;
   dispatchScrub: (event: ScrubUiEvent) => void;
   scrubSessionRef: MutableRefObject<number>;
@@ -217,8 +224,7 @@ export function useReaderChapterCallbacks({
   }, [dispatchRestoreGate]);
 
   const onPageState = useCallback((s: ChapterState) => {
-    chapterStateRef.current = s;
-    setChapterState(s);
+    publishChapterState(s);
     if (s.status === "error") {
       const failedSeek = pendingChapterSeekRef.current;
       pendingChapterSeekRef.current = null;
@@ -262,7 +268,8 @@ export function useReaderChapterCallbacks({
         }
       }
     }
-  }, [dispatchScrub]);
+    onPageStatePublishedRef?.current?.(s);
+  }, [dispatchScrub, publishChapterState]);
 
   const handleReaderDisplayReady = useCallback((ticket?: RestoreTicket | null) => {
     // 连续视图失败走 onNavigationUnresolved；能走到 display-ready 即目标已提交。
@@ -377,8 +384,9 @@ export function useReaderChapterCallbacks({
     setInitialAnchor(null);
     if (!restoreGateRef.current) setInitialRestoreTicket(null);
     setInitialPage(0);
-    // Display-ready flips a state gate; the following render runs the normal
-    // progress effect with the newest derived percentage and anchor.
+    // Reuse the single readingAnchor sampled above to refresh Tier 1 derived state
+    // and synchronously persist the landed chapter position (respecting restoreGate).
+    onDisplayReadyProgressRef?.current?.(state, readingAnchor ?? null);
   }, [applyCount]);
 
   const handleVisibleChapterChange = useCallback(
@@ -400,12 +408,16 @@ export function useReaderChapterCallbacks({
           }),
         };
       }
+      // 切章边界立即同步冲刷未提交进度，避免跨越章节后中断丢位。
+      onFlushProgressRef?.current?.("chapter-switch", { force: true });
     },
     []
   );
 
   const handleRequestChapter = useCallback(
     (index: number, opts?: { atEnd?: boolean }) => {
+      // 切章前同步冲刷上一章尚未落盘的防抖进度。
+      onFlushProgressRef?.current?.("chapter-switch", { force: false });
       // 换章前先关闭图片浮层，避免继续引用即将撤销的资源 URL。
       closeImageOverlay();
       // 翻过章节边界也是用户自己往下读：收起跳转返回提示（跳转本身随后会重新显示它）。

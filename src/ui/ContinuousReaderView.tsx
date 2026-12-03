@@ -204,6 +204,18 @@ export function nextHostViewportWidth(prev: number, observed: number): number {
   return observed > 0 && observed !== prev ? observed : prev;
 }
 
+/** 连续滚动窗口签名：仅当挂载的章节集合、可见性或包围盒发生变动时才触发 React 重渲染。 */
+export function projectionWindowSignature(list: readonly ChapterProjection[]): string {
+  if (list.length === 0) return "";
+  let sig = "";
+  for (let i = 0; i < list.length; i++) {
+    const p = list[i];
+    if (i > 0) sig += ";";
+    sig += `${p.box.key}:${p.visible ? 1 : 0}:${p.box.top}:${p.box.height}`;
+  }
+  return sig;
+}
+
 /** 视口上方 20% 是连续阅读的“阅读线”，锚点采样与状态展示共用同一位置。 */
 const READING_LINE_RATIO = 0.2;
 
@@ -690,6 +702,7 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
     }, [book, layout, spineIndex, V]);
     const [currentScrollTop, setCurrentScrollTop] = useState(initialTargetScrollTop);
     const scrollTopRef = useRef(initialTargetScrollTop);
+    const lastProjectionSigRef = useRef("");
 
     useLayoutEffect(() => {
       if (initialTargetScrollTop > 0 && containerRef.current && containerRef.current.scrollTop === 0) {
@@ -701,6 +714,7 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
       return layout.project(scrollTopRef.current, V, overscan, frameBleed);
     }, [layout, V, overscan, frameBleed, currentScrollTop]);
     projectionsRef.current = projections;
+    lastProjectionSigRef.current = projectionWindowSignature(projections);
 
     // 同步投影更新到活动 iframe DOM（不等待 React 渲染，确保 60fps 零延迟）
     const syncProjectionDoms = useCallback((projList: ChapterProjection[]) => {
@@ -960,7 +974,13 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
             scrollRafRef.current = null;
             // 合并帧必须消费排入时之后可能更新的位置：同一帧里 resize 补偿
             // 提交的新 S 若被排入时捕获的旧值覆盖，React 会把位置拉回去。
-            setCurrentScrollTop(scrollTopRef.current);
+            // 仅当投影窗口（章节集合/可见性/盒坐标）变化时才触发 React 重渲染；
+            // iframe.style.top 与 innerScrollTop 已在上面同步直写 DOM。
+            const nextProjections = layoutRef.current.project(scrollTopRef.current, V, overscan, frameBleed);
+            const nextSig = projectionWindowSignature(nextProjections);
+            if (nextSig !== lastProjectionSigRef.current) {
+              setCurrentScrollTop(scrollTopRef.current);
+            }
             checkVisibleChapterRef.current?.();
           });
         }

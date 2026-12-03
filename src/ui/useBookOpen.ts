@@ -15,7 +15,7 @@ import { IS_AI_EDITION } from "../config/edition";
 import type { Book } from "../core/types";
 import type { ResolvedCrossBookSearchHit } from "../features/ai/indexing/indexStore";
 import { getRuntimeCapabilities } from "../platform/runtimeCapabilities";
-import type { ChapterState, MediaReadingAnchor } from "../render/paginator";
+import type { MediaReadingAnchor } from "../render/paginator";
 import { ResourceServer } from "../render/resources";
 import { bookOpenErrorMessage, describeBookOpenFailure, type BookOpenFailure } from "./bookOpenFailure";
 import { mobiBookBlocked } from "./kindleFormatNotice";
@@ -43,9 +43,8 @@ import type { useBookImport } from "./useBookImport";
 import type { useProgressRuntime } from "./useProgressRuntime";
 import type { useReaderForeground } from "./useReaderForeground";
 import type { ReaderSessionHost } from "./useReaderSession";
-import type { useScrubState } from "./useScrubState";
+import type { ReadingProgressStateHost, useReadingProgressCommit } from "../features/reader-runtime/readingProgressController";
 import type { useShelfNoticeState } from "./useShelfLibrary";
-import type { useShelfProgressCommit } from "./useShelfProgressCommit";
 
 type AppPhase =
   | { phase: "idle" }
@@ -87,8 +86,8 @@ type PortableProgressChoiceCandidate = ProgressSourceCandidate & {
 };
 
 type ProgressRuntime = ReturnType<typeof useProgressRuntime>;
-type ProgressCommit = ReturnType<typeof useShelfProgressCommit>;
-type ScrubState = ReturnType<typeof useScrubState>;
+type ProgressCommit = ReturnType<typeof useReadingProgressCommit>;
+type ScrubState = ReadingProgressStateHost;
 type BookImport = ReturnType<typeof useBookImport>;
 type ShelfNoticeSetter = ReturnType<typeof useShelfNoticeState>["setShelfNotice"];
 
@@ -123,7 +122,7 @@ export function useBookOpen({
   activeSessionRef, sessionGenerationRef, chapterCountsRef, setChapterCountsState,
   chapterCountJobRef, baselineProgressPctRef, lastCountProgressSignatureRef,
   setContentAxis, contentAxisRef,
-  setChapterState, setAnchor, setInitialAnchor, setInitialPage, setSpineIndex,
+  resetProgressSession, setAnchor, setInitialAnchor, setInitialPage, setSpineIndex,
   setCurrentShelfId, setReaderHistory, setView, setPhase, setRuntimeIssues, setSearchQuery, returnToShelf,
   setSearchNavigationBusy, setPreciseTarget, setNoteBusy, setDiagText, setForeground,
   setShelfBusy, setShelfBusyMessage, setShelfEntries, setShelfError, setShelfNotice,
@@ -132,7 +131,7 @@ export function useBookOpen({
   latestPreciseRequestRef, preciseRequestRef, progressChoiceResolverRef, localCheckpointResolverRef,
   scrubSessionRef, tocFollowSeekRef, sidebarNavigationMemoryRef, lastStablePositionRef,
   activeProgressLeaseRef, localCheckpointsRef, firstSampleFailureRecordedRef, progressWriterRef,
-  closeForeground, closeImageOverlay, dispatchReaderSession, startRestore, dispatchScrub,
+  closeForeground, closeImageOverlay, dispatchReaderSession, startRestore,
   ensureProgressRuntimeReady, retainUnsavedSample, recordLifecycleDiagnostic,
   persistShelfProgress, persistChapterCountCache, reimportAndroidMissing, showReaderNotice,
   runtime, isTauriEnv, toPersistedReaderAnchor, bookKeyOf, firstLinear, clamp,
@@ -152,7 +151,7 @@ export function useBookOpen({
   lastCountProgressSignatureRef: BookSession["lastCountProgressSignatureRef"];
   setContentAxis: BookSession["setContentAxis"];
   contentAxisRef: BookSession["contentAxisRef"];
-  setChapterState: Dispatch<SetStateAction<ChapterState>>;
+  resetProgressSession: ScrubState["resetProgressSession"];
   setAnchor: Dispatch<SetStateAction<string | undefined>>;
   setInitialAnchor: Dispatch<SetStateAction<PersistedReaderAnchor | null>>;
   setInitialPage: Dispatch<SetStateAction<number | null>>;
@@ -198,7 +197,6 @@ export function useBookOpen({
   closeImageOverlay: () => void;
   dispatchReaderSession: ReaderSessionHost["dispatchReaderSession"];
   startRestore: ReaderSessionHost["startRestore"];
-  dispatchScrub: ScrubState["dispatchScrub"];
   ensureProgressRuntimeReady: ProgressRuntime["ensureProgressRuntimeReady"];
   retainUnsavedSample: ProgressRuntime["retainUnsavedSample"];
   recordLifecycleDiagnostic: ProgressRuntime["recordLifecycleDiagnostic"];
@@ -273,13 +271,12 @@ export function useBookOpen({
       scrubSessionRef.current += 1;
       tocFollowSeekRef.current = null;
       sidebarNavigationMemoryRef.current.tocFollow = undefined;
-      dispatchScrub({ type: "reset", session: scrubSessionRef.current });
+      resetProgressSession(scrubSessionRef.current, { progressPct: baselineProgressPctRef.current });
       const start = clamp(saved?.spineIndex ?? firstLinear(b), 0, b.spine.length - 1);
       setBook(b);
       setServer(srv);
       setBookKey(key);
       setRuntimeIssues([]);
-      setChapterState({ status: "loading" });
       setSpineIndex(start);
       setAnchor(undefined);
       setInitialPage(saved?.page ?? 0);
