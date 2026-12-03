@@ -305,6 +305,8 @@ export interface ReaderViewProps {
   onImageActivation?(image: ImageActivationPayload): void;
   /** 图片浮层打开时暂停正文按键/滚轮/触摸翻页输入。 */
   inputPaused?: boolean;
+  /** P1-02：后台 LRU 保活标签挂起态——释放 5× 运动窗口与预热 iframe，屏蔽输入与状态发布。 */
+  tabSuspended?: boolean;
   /** A hidden presentation prepares its own edge, not another five-chapter window. */
   presentationStandby?: boolean;
   /**
@@ -978,6 +980,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
   /** Hidden page, or a typography drag: no neighbor preload or warm-up starts. */
   const backgroundHeld = (): boolean =>
     backgroundPausedRef.current ||
+    tabSuspendedRef.current ||
     livePreviewRef.current ||
     idleGate.isHeld(hiddenHoldKey) ||
     idleGate.isHeld(livePreviewHoldKey);
@@ -1086,7 +1089,8 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
   // touchstart + 时间窗推断，按下、预览、恢复或重排都不会解除失败保护。
   // 图片浮层打开时，分页器对按键/滚轮的回调被短路，触摸翻页也由下面的
   // overlay-active 样式屏蔽；关闭后不需要重新接线。
-  const inputPausedRef = useRef(props.inputPaused === true);
+  const inputPausedRef = useRef(props.inputPaused === true || props.tabSuspended === true);
+  const tabSuspendedRef = useRef(props.tabSuspended === true);
   const presentationStandbyRef = useRef(props.presentationStandby === true);
   const standbyThroughRef = useRef<number | null>(null);
 
@@ -1112,7 +1116,8 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
   const progressionNow = (): "ltr" | "rtl" => paginatorRef.current?.pageProgression ?? progressionRef.current;
   onRestoreResultRef.current = props.onRestoreResult;
   onUserReadingPositionChangeRef.current = props.onUserReadingPositionChange;
-  inputPausedRef.current = props.inputPaused === true;
+  tabSuspendedRef.current = props.tabSuspended === true;
+  inputPausedRef.current = props.inputPaused === true || props.tabSuspended === true;
   presentationStandbyRef.current = props.presentationStandby === true;
   standbyThroughRef.current = props.presentationStandby === true && props.standbyPrepareThrough !== undefined
     ? props.standbyPrepareThrough : null;
@@ -1144,7 +1149,9 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     activeFrameRef.current = frame;
     // Demote cached chapters before revealing/preparing the new active owner.
     for (const slot of spareSlotsRef.current) slot.paginator?.setMotionWindowForeground?.(false);
-    activeSlotRef.current?.paginator?.setMotionWindowForeground?.(!presentationStandbyRef.current && document.visibilityState !== "hidden");
+    activeSlotRef.current?.paginator?.setMotionWindowForeground?.(
+      !presentationStandbyRef.current && !tabSuspendedRef.current && document.visibilityState !== "hidden",
+    );
     // 可见性、aria-hidden、data-frame-active 与入场阶段一次同步落地：
     // 不能先让新章可见、等 React 下一次提交再翻 aria-hidden（Issue #28）。
     frameStageRef.current?.reveal(frame);
@@ -1860,13 +1867,14 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
   };
 
   const isStandbyLayer = props.presentationStandby === true;
-  const isOverlayInputPaused = !isStandbyLayer && props.inputPaused === true;
+  const isTabSuspended = props.tabSuspended === true;
+  const isOverlayInputPaused = !isStandbyLayer && !isTabSuspended && props.inputPaused === true;
   useEffect(() => {
     idleGate.setHold(inputPausedHoldKey, isOverlayInputPaused);
   }, [idleGate, inputPausedHoldKey, isOverlayInputPaused]);
 
   useEffect(() => {
-    if (!isStandbyLayer) return;
+    if (!isStandbyLayer && !isTabSuspended) return;
     for (const key of [
       transientHoldKey,
       hostGestureHoldKey,
@@ -1880,14 +1888,14 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       idleGate.endHold(key, { cooldown: false });
     }
   }, [
-    idleGate, isStandbyLayer, transientHoldKey, hostGestureHoldKey, swipePreviewHoldKey,
+    idleGate, isStandbyLayer, isTabSuspended, transientHoldKey, hostGestureHoldKey, swipePreviewHoldKey,
     slideHoldKey, seamHoldKey, joinHoldKey, chapterTurnHoldKey, turnAnimHoldKey,
   ]);
 
   useEffect(() => {
     idleGate.setBusyProbe(
       motionProbeKey,
-      () => !presentationStandbyRef.current && paginatorRef.current?.pageMotionIdle === false,
+      () => !presentationStandbyRef.current && !tabSuspendedRef.current && paginatorRef.current?.pageMotionIdle === false,
     );
     let unsubscribeActivity: (() => void) | null = null;
     if (localIdleGate) {
@@ -1940,6 +1948,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       idleGate.endHold(hiddenHoldKey, { cooldown: false });
       if (!backgroundPausedRef.current) return;
       backgroundPausedRef.current = false;
+      if (tabSuspendedRef.current) return;
       activeSlotRef.current?.paginator?.setMotionWindowForeground?.(!presentationStandbyRef.current);
       if (preloadAllowedRef.current) queueAdjacentPreloads(250);
     };
@@ -1949,6 +1958,26 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     // scheduler 是稳定函数声明；preloadAllowedRef 在每次 render 同步。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // P1-02：后台 LRU 保活标签挂起时立即释放 5× 运动窗口纹理与预热 iframe；切回前台后无感恢复。
+  useEffect(() => {
+    if (isTabSuspended) {
+      activeSlotRef.current?.paginator?.setMotionWindowForeground?.(false);
+      updateSwipePreviewRef.current(null);
+      cancelSeam();
+      clearPreloadTimer();
+      abortWarmupWork();
+      disposeSpareSlots();
+      return;
+    }
+    if (document.visibilityState === "hidden") return;
+    activeSlotRef.current?.paginator?.setMotionWindowForeground?.(!presentationStandbyRef.current);
+    if (preloadAllowedRef.current && !presentationStandbyRef.current) {
+      queueAdjacentPreloads(250);
+    }
+    // 仅在标签前后台挂起态切换时触发资源释放与恢复。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isTabSuspended]);
 
   // ---- A16 章边联动：只在高性能预读下、相邻章已在缓存槽排好时使用 ----
   /** 当前章静止在 direction 一侧的章边，且相邻章的缓存槽可以直接拼上来。 */
@@ -3294,12 +3323,16 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
   // active chapter, but enabling it after a ready chapter should start one
   // lazy secondary paginator once the second iframe is committed.
   useEffect(() => {
-    activeSlotRef.current?.paginator?.setMotionWindowForeground?.(!presentationStandbyRef.current && document.visibilityState !== "hidden");
+    activeSlotRef.current?.paginator?.setMotionWindowForeground?.(
+      !presentationStandbyRef.current && !tabSuspendedRef.current && document.visibilityState !== "hidden",
+    );
     activeSlotRef.current?.paginator?.setBackgroundIdleGate?.(presentationStandbyRef.current ? idleGate : null);
-    if (presentationStandbyRef.current) {
+    if (presentationStandbyRef.current || tabSuspendedRef.current) {
       clearPreloadTimer();
       resetFullBookWarmup();
-      if (standbyThroughRef.current !== null && preloadAllowedRef.current) queueAdjacentPreloads(0);
+      if (presentationStandbyRef.current && !tabSuspendedRef.current && standbyThroughRef.current !== null && preloadAllowedRef.current) {
+        queueAdjacentPreloads(0);
+      }
       return;
     }
     if (preloadAllowedRef.current) {

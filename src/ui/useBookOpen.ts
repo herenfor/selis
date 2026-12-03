@@ -137,6 +137,7 @@ export function useBookOpen({
   runtime, isTauriEnv, toPersistedReaderAnchor, bookKeyOf, firstLinear, clamp,
   legacySavedProgress, savedProgressFromPortableLocator, savedProgressFromShelfEntry,
   savedProgressFromVersion, mergeProgressProjection, portableProgressVersions, sameCheckpointPatchValue,
+  isSessionKeptAlive, isLeaseKeptAlive, drainKeptTabsForLeave,
 }: {
   setBook: BookSession["setBook"];
   bookRef: BookSession["bookRef"];
@@ -217,6 +218,10 @@ export function useBookOpen({
   mergeProgressProjection: (entry: ShelfEntry, written: ShelfEntry) => ShelfEntry;
   portableProgressVersions: (entry: ShelfEntry) => readonly Version<ProgressValue>[];
   sameCheckpointPatchValue: (patch: ShelfProgressPatch, version: Version<ProgressValue>) => boolean;
+  /** P1-02：判断前一个会话/进度租约是否由多标签 LRU 保活池托管（托管中不提前销毁）。 */
+  isSessionKeptAlive?: (session: { readonly book: Book; readonly server: ResourceServer }) => boolean;
+  isLeaseKeptAlive?: (lease: ProgressLease, openingBookId: string) => boolean;
+  drainKeptTabsForLeave?: (leaveUnsaved: boolean, activeId: string | null) => Promise<boolean>;
 }): BookOpenActions {
   // ---- 打开书（书架导入/书架打开共用；只承载阅读器状态，不改渲染核心） ----
   const openParsedBook = useCallback(
@@ -231,7 +236,11 @@ export function useBookOpen({
       baselineProgressPct: number,
       freshTextProfile = false
     ) => {
-      if (activeSessionRef.current && activeSessionRef.current.server !== srv) {
+      if (
+        activeSessionRef.current &&
+        activeSessionRef.current.server !== srv &&
+        !isSessionKeptAlive?.(activeSessionRef.current)
+      ) {
         activeSessionRef.current.server.revokeAll();
         disposeBook(activeSessionRef.current.book);
       }
@@ -674,7 +683,7 @@ export function useBookOpen({
               activeProgressLeaseRef.current = null;
             }
           }
-          if (previousSavedLease) {
+          if (previousSavedLease && !isLeaseKeptAlive?.(previousSavedLease, id)) {
             writer!.retire(previousSavedLease);
             await store.closeProgressLease?.(previousSavedLease);
             if (activeProgressLeaseRef.current === previousSavedLease) {
@@ -881,6 +890,14 @@ export function useBookOpen({
         }
       }
       persistChapterCountCache();
+      if (drainKeptTabsForLeave) {
+        const drained = await drainKeptTabsForLeave(leaveUnsaved, lease?.bookId ?? null);
+        if (!drained) {
+          shelfBusyRef.current = false;
+          setShelfBusy(false);
+          return false;
+        }
+      }
       recordLifecycleDiagnostic("back_to_shelf", { stage: "save", result: outcome });
     } catch (error) {
       recordLifecycleDiagnostic("back_to_shelf", {

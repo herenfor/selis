@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import type { LibraryLoadState } from "./libraryLoad";
 import { uiText } from "./localization/UiLanguageProvider";
-import { pageOpenMs } from "./menuMotion";
 import type { PanelWarmStage } from "./panelPaintWarmup";
 import {
   MAX_READER_TABS,
@@ -9,6 +8,7 @@ import {
   activeReaderTabs,
   closeReaderTab,
   closeReaderTabAfterLeave,
+  openReaderTab,
   parseReaderTabs,
   placeReaderTab,
   pruneReaderTabs,
@@ -28,7 +28,7 @@ export function useReaderTabsState() {
       return parseReaderTabs(null);
     }
   });
-  /** 切标签时目标书的开书画面先浮在旧书上，书架不在“离开 → 开书”之间露出来；开书进入解析或中途作罢即撤。 */
+  /** 冷切未保活标签时短暂覆盖开书信息；池内瞬时切书不显示该遮罩、也不等待定时器。 */
   const [tabSwitchOpening, setTabSwitchOpening] = useState<{ title: string; creator: string } | null>(null);
   return { readerTabs, setReaderTabs, tabSwitchOpening, setTabSwitchOpening };
 }
@@ -48,6 +48,10 @@ export function useReaderTabActions({
   leaveReader,
   handleShelfOpen,
   warming,
+  switchToKeptTab,
+  prepareColdTabSwitch,
+  closeInactiveKeptTab,
+  closeActiveTabAndSwitch,
 }: {
   view: "shelf" | "reader";
   currentShelfId: string | null;
@@ -63,6 +67,14 @@ export function useReaderTabActions({
   leaveReader: (leaveUnsaved: boolean, animate?: boolean, covered?: Promise<void>) => Promise<boolean>;
   handleShelfOpen: (id: string) => Promise<void>;
   warming: (stage: PanelWarmStage) => boolean;
+  switchToKeptTab?: (id: string) => boolean;
+  prepareColdTabSwitch?: () => void;
+  closeInactiveKeptTab?: (id: string) => Promise<void>;
+  closeActiveTabAndSwitch?: (
+    closingId: string,
+    nextId: string,
+    onClosedCommit: () => void,
+  ) => Promise<"switched" | "cold" | "cancelled">;
 }) {
   const readerTabsRef = useRef(readerTabs);
   readerTabsRef.current = readerTabs;
@@ -92,38 +104,97 @@ export function useReaderTabActions({
     const ids = new Set(shelfEntries.map((entry) => entry.id));
     setReaderTabs((state) => pruneReaderTabs(state, (id) => ids.has(id)));
   }, [libraryLoad.status, shelfEntries]);
-  /** 开书画面在旧书上浮入；返回它完全盖住的时刻（没有目标书就不等）。 */
+  /** P1-02：冷切标签时立即可见的目标书标题提示，不再阻塞 336ms 定时器。 */
   const coverTabSwitch = useCallback((id: string | null): Promise<void> => {
     const entry = id ? shelfEntriesRef.current.find((item) => item.id === id) : undefined;
     setTabSwitchOpening(entry ? { title: entry.title || entry.fileName, creator: entry.creator } : null);
-    if (!entry) return Promise.resolve();
-    // 画面在下一帧挂上才开始浮入，多留一帧。
-    return new Promise((resolve) => window.setTimeout(resolve, pageOpenMs() + 16));
-  }, []);
+    return Promise.resolve();
+  }, [setTabSwitchOpening, shelfEntriesRef]);
   const switchReaderTab = useCallback(async (id: string | null): Promise<void> => {
     if (id === currentShelfIdRef.current || shelfBusyRef.current) return;
+    // P1-02 路径 1：池内已保活标签 → 阅读视图内 < 16ms 瞬时切换（零 setView("shelf")、零 336ms 定时、零重解 Book）。
+    if (id && readerTabsVisible && view === "reader" && switchToKeptTab?.(id)) {
+      pendingNewTabRef.current = null;
+      setTabSwitchOpening(null);
+      setReaderTabs((state) => openReaderTab(state, id));
+      return;
+    }
+    // P1-02 路径 2：桌面端冷切未保活标签或新开标签 → 当前标签泊入保活池，阅读视图内原位冷开目标书（绝不绕道挂载 <ShelfView>）。
+    if (id && readerTabsVisible && view === "reader" && prepareColdTabSwitch) {
+      prepareColdTabSwitch();
+      void coverTabSwitch(id);
+      try {
+        await handleShelfOpen(id);
+      } finally {
+        setTabSwitchOpening(null);
+      }
+      return;
+    }
     if (!(await leaveReader(false, false, coverTabSwitch(id)))) {
       setTabSwitchOpening(null);
       return;
     }
     pendingTabOpenRef.current = id;
-  }, [coverTabSwitch, leaveReader]);
+  }, [
+    coverTabSwitch,
+    currentShelfIdRef,
+    handleShelfOpen,
+    leaveReader,
+    prepareColdTabSwitch,
+    readerTabsVisible,
+    setReaderTabs,
+    setTabSwitchOpening,
+    shelfBusyRef,
+    switchToKeptTab,
+    view,
+  ]);
   const closeReaderTabById = useCallback((id: string): void => {
     if (shelfBusyRef.current) return;
     if (id !== currentShelfIdRef.current) {
       setReaderTabs((state) => closeReaderTab(state, id).state);
+      // 彻底释放被关闭后台标签的 Blob URL、归档句柄与进度租约。
+      void closeInactiveKeptTab?.(id);
       return;
     }
-    const covered = coverTabSwitch(closeReaderTab(readerTabsRef.current, id).next);
+    const { next } = closeReaderTab(readerTabsRef.current, id);
+    if (next && readerTabsVisible && view === "reader" && closeActiveTabAndSwitch) {
+      void (async () => {
+        const result = await closeActiveTabAndSwitch(id, next, () => {
+          setReaderTabs((state) => closeReaderTab(state, id).state);
+        });
+        if (result === "cold") {
+          void coverTabSwitch(next);
+          try {
+            await handleShelfOpen(next);
+          } finally {
+            setTabSwitchOpening(null);
+          }
+        }
+      })();
+      return;
+    }
+    const covered = coverTabSwitch(next);
     void closeReaderTabAfterLeave(readerTabsRef.current, id, async () => {
       const left = await leaveReader(false, false, covered);
       if (!left) setTabSwitchOpening(null);
       return left;
-    }, ({ next }) => {
+    }, ({ next: nextAfterLeave }) => {
       setReaderTabs((state) => closeReaderTab(state, id).state);
-      pendingTabOpenRef.current = next;
+      pendingTabOpenRef.current = nextAfterLeave;
     });
-  }, [coverTabSwitch, leaveReader]);
+  }, [
+    closeActiveTabAndSwitch,
+    closeInactiveKeptTab,
+    coverTabSwitch,
+    currentShelfIdRef,
+    handleShelfOpen,
+    leaveReader,
+    readerTabsVisible,
+    setReaderTabs,
+    setTabSwitchOpening,
+    shelfBusyRef,
+    view,
+  ]);
   const openReaderTabFromReader = useCallback((id: string): void => {
     if (activeReaderTabs(readerTabsRef.current).tabs.length >= MAX_READER_TABS) return;
     pendingNewTabRef.current = id;

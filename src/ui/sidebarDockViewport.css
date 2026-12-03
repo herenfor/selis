@@ -16,3 +16,32 @@
   width: 100%;
   height: 100%;
 }
+
+/* P1-02: 桌面端多标签 LRU 保活容器。非活跃标签保持视口几何但不参与绘制与交互，零 0x0 重排。 */
+.reader-tab-stage {
+  display: flex;
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.reader-tab-pane {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.reader-tab-pane[data-tab-active="false"] {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  visibility: hidden;
+  pointer-events: none;
+  contain: strict;
+}

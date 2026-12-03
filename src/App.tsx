@@ -1,4 +1,7 @@
-import { SourceReaderView } from "./ui/SourceReaderView";
+import {
+  ReaderTabContainer,
+  useKeepAliveTabRuntime,
+} from "./features/reader-runtime/readerTabs";
 import { formatListKey } from "./ui/bookFormatText";
 import { supportedBookName } from "./core/documentFormats";
 import { webBookAccept } from "./ui/bookFileTypes";
@@ -27,6 +30,7 @@ import { classifyImageSaveError, saveOriginalImage } from "./ui/imageSave";
 import { TitleBar } from "./ui/TitleBar";
 import { getRuntimeCapabilities } from "./platform/runtimeCapabilities";
 import {
+  activeReaderTabs,
   closeReaderTab,
   cycleReaderTab,
   parseReaderTabs,
@@ -954,7 +958,7 @@ export default function App() {
     });
   }, [aiRuntime]);
 
-  const readerRef = useRef<ReaderHandle>(null);
+  const readerRef = useRef<ReaderHandle | null>(null);
   const [readerIdleGate] = useState(() => new InteractionIdleGate());
   // Q5 / P0-02：翻页在动、或刚落定不到半秒时，后台准备工作（面板首绘预热、全书统计）让路，
   // 否则 GPU 首绘会压在松手动画上掉帧。安静期从落定算起，不从按下算起。
@@ -2199,6 +2203,130 @@ export default function App() {
     syncDerivedFromAnchor(state, readerRef.current?.getReadingAnchor() ?? null);
   }, [isSidebarOpen, view, ready, chapterStateRef, syncDerivedFromAnchor]);
 
+  // P1-02：桌面端多标签页 LRU 容器保活运行时（默认最多保活 3 本书，< 16ms 瞬时切换）。
+  const {
+    keptTabs,
+    registerOpenedTab,
+    switchToKeptTab,
+    prepareColdTabSwitch,
+    closeInactiveKeptTab,
+    closeActiveTabAndSwitch,
+    drainKeptTabsForLeave,
+    pruneKeptTabs,
+    bindTabHandle,
+    isSessionKeptAlive,
+    isLeaseKeptAlive,
+    keptProgressLeases,
+  } = useKeepAliveTabRuntime({
+    readerTabsVisible,
+    activeSessionRef,
+    activeProgressLeaseRef,
+    progressWriterRef,
+    readerRef,
+    readActiveSnapshot: () => {
+      const session = activeSessionRef.current;
+      const shelfId = currentShelfIdRef.current;
+      if (!session || !shelfId || !book || !server) return null;
+      return {
+        id: shelfId,
+        bookKey: session.bookKey,
+        book: session.book,
+        server: session.server,
+        countCacheKey: session.countCacheKey,
+        generation: session.generation,
+        progressLease: activeProgressLeaseRef.current,
+        spineIndex: spineIndexRef.current,
+        anchor,
+        anchorNonce,
+        startAtEnd,
+        initialPage,
+        initialAnchor,
+        initialAlignment,
+        chapterCounts: chapterCountsRef.current,
+        baselineProgressPct: baselineProgressPctRef.current,
+        contentAxis: contentAxisRef.current,
+        readerHistory,
+        lastStablePosition: lastStablePositionRef.current,
+        chapterState: chapterStateRef.current,
+        displayReady: readerDisplayReadyRef.current,
+        displayedOnce,
+        readerHandle: readerRef.current,
+      };
+    },
+    applyRestoredTab: (tab) => {
+      chapterCountJobRef.current?.cancel();
+      chapterCountJobRef.current = null;
+      activeSessionRef.current = {
+        generation: tab.generation,
+        book: tab.book,
+        server: tab.server,
+        bookKey: tab.bookKey,
+        countCacheKey: tab.countCacheKey,
+        structuralCounts: tab.chapterCounts,
+      };
+      bookRef.current = tab.book;
+      serverRef.current = tab.server;
+      currentShelfIdRef.current = tab.id;
+      spineIndexRef.current = tab.spineIndex;
+      activeProgressLeaseRef.current = tab.progressLease;
+      chapterCountsRef.current = tab.chapterCounts;
+      setChapterCountsState(tab.chapterCounts);
+      baselineProgressPctRef.current = tab.baselineProgressPct;
+      lastCountProgressSignatureRef.current = null;
+      contentAxisRef.current = tab.contentAxis;
+      setContentAxis(tab.contentAxis);
+      scrubSessionRef.current += 1;
+      tocFollowSeekRef.current = null;
+      sidebarNavigationMemoryRef.current.tocFollow = undefined;
+      resetProgressSession(scrubSessionRef.current, { progressPct: tab.baselineProgressPct });
+      setBook(tab.book);
+      setServer(tab.server);
+      setBookKey(tab.bookKey);
+      setCurrentShelfId(tab.id);
+      setSpineIndex(tab.spineIndex);
+      setAnchor(tab.anchor);
+      setAnchorNonce(tab.anchorNonce);
+      setStartAtEnd(tab.startAtEnd);
+      setInitialPage(tab.initialPage);
+      setInitialAnchor(tab.initialAnchor);
+      setInitialAlignment(tab.initialAlignment);
+      setReaderHistory(tab.readerHistory);
+      lastStablePositionRef.current = tab.lastStablePosition;
+      chapterStateRef.current = tab.chapterState;
+      publishChapterState(tab.chapterState);
+      setRuntimeIssues([]);
+      setSearchQuery("");
+      setSearchNavigationBusy(false);
+      setPreciseTarget(null);
+      latestPreciseRequestRef.current = null;
+      clearRestore();
+      dispatchReaderSession({ type: tab.displayedOnce ? "display-ready" : "open" });
+      if (tab.readerHandle) readerRef.current = tab.readerHandle;
+      setPhase({ phase: "ready" });
+      if (tab.chapterState.status === "ready") {
+        syncDerivedFromChapterState(tab.chapterState);
+      }
+    },
+    persistShelfProgress,
+    persistChapterCountCache,
+    retainUnsavedSample,
+    setSaveFailurePrompt,
+    setShelfError,
+    closeForeground,
+    closeImageOverlay,
+    clearActiveBookBeforeColdSwitch: () => {
+      chapterCountJobRef.current?.cancel();
+      chapterCountJobRef.current = null;
+      activeSessionRef.current = null;
+      bookRef.current = null;
+      serverRef.current = null;
+      setBook(null);
+      setServer(null);
+      setCurrentShelfId(null);
+      setBookKey("");
+    },
+  });
+
   const { handleShelfOpen, leaveReader } = useBookOpen({
     setBook, bookRef, setServer, setBookKey, activeSessionRef, sessionGenerationRef,
     chapterCountsRef, setChapterCountsState, chapterCountJobRef, baselineProgressPctRef,
@@ -2216,6 +2344,7 @@ export default function App() {
     reimportAndroidMissing, showReaderNotice, runtime, isTauriEnv, toPersistedReaderAnchor, bookKeyOf,
     firstLinear, clamp, legacySavedProgress, savedProgressFromPortableLocator, savedProgressFromShelfEntry,
     savedProgressFromVersion, mergeProgressProjection, portableProgressVersions, sameCheckpointPatchValue,
+    isSessionKeptAlive, isLeaseKeptAlive, drainKeptTabsForLeave,
   });
 
   const closeBookWarning = bookWarning.close;
@@ -2234,7 +2363,28 @@ export default function App() {
   } = useReaderTabActions({
     view, currentShelfId, libraryLoad, shelfEntries, readerTabsVisible, readerTabs, setReaderTabs,
     setTabSwitchOpening, shelfEntriesRef, shelfBusyRef, currentShelfIdRef, leaveReader, handleShelfOpen, warming,
+    switchToKeptTab, prepareColdTabSwitch, closeInactiveKeptTab, closeActiveTabAndSwitch,
   });
+
+  // 每次打开新书进入桌面阅读器时登记入 LRU 保活池；超限则自动淘汰并释放最旧标签。
+  useEffect(() => {
+    if (view !== "reader" || !readerTabsVisible || !currentShelfId || !book || !server) return;
+    registerOpenedTab();
+  }, [book, currentShelfId, readerTabsVisible, registerOpenedTab, server, view]);
+
+  // 保持保活池与当前标签栏严格一致（关闭/替换/删书/切窄窗均立即回收孤立标签资源）。
+  useEffect(() => {
+    if (view !== "reader") {
+      pruneKeptTabs(() => false);
+      return;
+    }
+    if (!readerTabsVisible) {
+      pruneKeptTabs((id) => id === currentShelfId);
+      return;
+    }
+    const openIds = new Set(activeReaderTabs(readerTabs).tabs);
+    pruneKeptTabs((id) => id === currentShelfId || openIds.has(id));
+  }, [currentShelfId, pruneKeptTabs, readerTabs, readerTabsVisible, view]);
 
   // ---- ER-0044 书架切换：普通书架与隐私书架（以后的多书架走同一入口） ----
   /** The library's tabs while another shelf is open; restored when it closes. */
@@ -2566,8 +2716,10 @@ export default function App() {
       onFlushProgressRef.current?.(reason, { force: true });
       persistChapterCountCache();
       recordLifecycleDiagnostic("hidden", { stage, result: "best-effort" });
-      const lease = activeProgressLeaseRef.current;
-      if (lease) {
+      const activeLease = activeProgressLeaseRef.current;
+      const leasesToFlush = new Set(keptProgressLeases());
+      if (activeLease) leasesToFlush.add(activeLease);
+      for (const lease of leasesToFlush) {
         // Best effort once; freezing may leave the task to finish later.
         void progressWriterRef.current?.flush(lease).catch(() => {
           /* 返回前台后再由真实写入/检查报告，而非无限重试。 */
@@ -2596,12 +2748,15 @@ export default function App() {
             result: "ready",
             repositoryGeneration: status.repositoryGeneration,
           });
-          const lease = activeProgressLeaseRef.current;
-          if (!lease) return;
+          const leasesToRebind = new Set(keptProgressLeases());
+          if (activeProgressLeaseRef.current) leasesToRebind.add(activeProgressLeaseRef.current);
+          if (leasesToRebind.size === 0) return;
           const store = getShelfStore();
-          const currentGeneration = store.progressSessionRepositoryGeneration?.(lease);
-          if (currentGeneration !== undefined && currentGeneration !== status.repositoryGeneration) {
-            await store.rebindProgressSession?.(lease);
+          for (const lease of leasesToRebind) {
+            const currentGeneration = store.progressSessionRepositoryGeneration?.(lease);
+            if (currentGeneration !== undefined && currentGeneration !== status.repositoryGeneration) {
+              await store.rebindProgressSession?.(lease);
+            }
           }
         } catch (error) {
           recordLifecycleDiagnostic("visible", {
@@ -3291,71 +3446,76 @@ export default function App() {
                     </Suspense>
                   </>
                 )}
-                <SourceReaderView
-                  dockedSide={isDockedSidebarVisible ? sidebarSide : null}
-                  resizing={dockResizing}
-                  onDockSettled={finishDockRestore}
-                  key={bookKey}
-                  ref={readerRef}
-                  book={book!}
-                  server={server!}
-                  spineIndex={spineIndex}
-                  anchor={anchor}
-                  anchorNonce={anchorNonce}
-                  settings={readerChapterSettings}
-                  textProjectionPreferences={readerTextProjectionPreferences}
-                  textProjection={compiledTextProjection}
-                  visualPreferences={visualPreferences}
-                  compareOriginal={visualCompareOriginal}
-                  userFonts={renderUserFonts}
-                  notes={visibleChapterNotes}
-                  notesForChapter={visibleNotesForChapter}
-                  onSelectionContextMenu={(payload) => {
-                    if (!payload) {
-                      setForeground((current) =>
-                        current.kind === "transient" && current.transient === "selection"
-                          ? closeReaderForeground()
-                          : current
-                      );
-                      return;
-                    }
-                     openTransient("selection", payload);
+                <ReaderTabContainer
+                  tabs={keptTabs}
+                  activeTabId={currentShelfId}
+                  activeBookKey={bookKey}
+                  activeReaderRef={readerRef}
+                  onBindTabHandle={bindTabHandle}
+                  activeViewProps={{
+                    dockedSide: isDockedSidebarVisible ? sidebarSide : null,
+                    resizing: dockResizing,
+                    onDockSettled: finishDockRestore,
+                    book: book!,
+                    server: server!,
+                    spineIndex,
+                    anchor,
+                    anchorNonce,
+                    settings: readerChapterSettings,
+                    textProjectionPreferences: readerTextProjectionPreferences,
+                    textProjection: compiledTextProjection,
+                    visualPreferences,
+                    compareOriginal: visualCompareOriginal,
+                    userFonts: renderUserFonts,
+                    notes: visibleChapterNotes,
+                    notesForChapter: visibleNotesForChapter,
+                    onSelectionContextMenu: (payload) => {
+                      if (!payload) {
+                        setForeground((current) =>
+                          current.kind === "transient" && current.transient === "selection"
+                            ? closeReaderForeground()
+                            : current
+                        );
+                        return;
+                      }
+                      openTransient("selection", payload);
+                    },
+                    onPageState,
+                    onVisibleChapterChange: handleVisibleChapterChange,
+                    onDisplayReady: handleReaderDisplayReady,
+                    onRequestChapter: handleRequestChapter,
+                    onIssues: handleIssues,
+                    onInternalLink: handleInternalNavigate,
+                    onBeforeInternalNavigate: captureReaderHistory,
+                    onInternalNavigationSettled: handleReaderDisplayReady,
+                    onNavigationUnresolved: handleReaderNavigationUnresolved,
+                    onUserReadingPositionChange: handleUserReadingPositionChange,
+                    onRestoreResult: handleReaderRestoreResult,
+                    onExternalLink: handleExternalLink,
+                    onFootnote: (payload) => openTransient("footnote", payload),
+                    onFootnoteClose: handleFootnoteClose,
+                    onImageActivation: handleImageActivation,
+                    inputPaused: imageRequest !== null,
+                    livePreview: typographyPreview && menuOpen,
+                    visualSharpenAdjusting: visualSliderRow === "sharpen",
+                    idleGate: readerIdleGate,
+                    onPlainTap: mobileChrome ? handleReaderPlainTap : undefined,
+                    tapRegions,
+                    bookmarks: currentBookmarks,
+                    bookmarkCue,
+                    onBookmarkCornerTap: mobileChrome ? handleBookmarkCornerTap : undefined,
+                    initialAnchor,
+                    initialPage,
+                    initialAlignment,
+                    restoreTicket: initialRestoreTicket,
+                    startAtEnd,
+                    preciseTarget,
+                    onPreciseNavigationStatus: handlePreciseNavigationStatus,
+                    onContentFractionSettled: handleContentFractionSettled,
+                    onContentFractionCancelled: handleContentFractionCancelled,
+                    onContentFractionFailed: handleContentFractionFailed,
+                    onUserProgressSample: handleUserProgressSample,
                   }}
-                  onPageState={onPageState}
-                  onVisibleChapterChange={handleVisibleChapterChange}
-                  onDisplayReady={handleReaderDisplayReady}
-                  onRequestChapter={handleRequestChapter}
-                  onIssues={handleIssues}
-                  onInternalLink={handleInternalNavigate}
-                  onBeforeInternalNavigate={captureReaderHistory}
-                  onInternalNavigationSettled={handleReaderDisplayReady}
-                  onNavigationUnresolved={handleReaderNavigationUnresolved}
-                  onUserReadingPositionChange={handleUserReadingPositionChange}
-                  onRestoreResult={handleReaderRestoreResult}
-                  onExternalLink={handleExternalLink}
-                   onFootnote={(payload) => openTransient("footnote", payload)}
-                  onFootnoteClose={handleFootnoteClose}
-                  onImageActivation={handleImageActivation}
-                  inputPaused={imageRequest !== null}
-                  livePreview={typographyPreview && menuOpen}
-                  visualSharpenAdjusting={visualSliderRow === "sharpen"}
-                  idleGate={readerIdleGate}
-                  onPlainTap={mobileChrome ? handleReaderPlainTap : undefined}
-                  tapRegions={tapRegions}
-                  bookmarks={currentBookmarks}
-                  bookmarkCue={bookmarkCue}
-                  onBookmarkCornerTap={mobileChrome ? handleBookmarkCornerTap : undefined}
-                  initialAnchor={initialAnchor}
-                  initialPage={initialPage}
-                  initialAlignment={initialAlignment}
-                  restoreTicket={initialRestoreTicket}
-                  startAtEnd={startAtEnd}
-                  preciseTarget={preciseTarget}
-                  onPreciseNavigationStatus={handlePreciseNavigationStatus}
-                  onContentFractionSettled={handleContentFractionSettled}
-                  onContentFractionCancelled={handleContentFractionCancelled}
-                  onContentFractionFailed={handleContentFractionFailed}
-                  onUserProgressSample={handleUserProgressSample}
                 />
                 {readerLoadFeedback?.kind === "loading" && displayedOnce && (
                   <div className="reader-load-line" role="status" aria-live="polite">
