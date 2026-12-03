@@ -1,16 +1,30 @@
 import { nextLinearIndex } from "../core/book";
 import type { Book } from "../core/types";
+import {
+  DEFAULT_IDLE_COOLDOWN_MS,
+  InteractionIdleGate,
+} from "../features/reader-runtime/interactionIdleGate";
 import type { ChapterState } from "../render/paginator";
 
 const EDGE_LOOKAHEAD_PAGES = 2;
-const NEIGHBOR_YIELD_MS = 16;
+/**
+ * Near-edge preloading still runs promptly once the user and page-turn
+ * animations settle, but NEVER preempts an active turn at 16ms: it always
+ * yields through InteractionIdleGate and respects the >= 120ms quiet cooldown.
+ */
+export const NEAR_EDGE_IDLE_DELAY_MS = DEFAULT_IDLE_COOLDOWN_MS;
+export const ADJACENT_PRELOAD_TASK_KEY = "adjacent-preload";
 
-/** Near-edge read-ahead uses the existing five live frames. Remote warm-up has its own idle clock. */
+/** Near-edge read-ahead uses the existing five live frames, gated by InteractionIdleGate. */
 export class ChapterPreloadSchedule {
   direction: 1 | -1 = 1;
-  private timer: number | null = null;
-  private due = Infinity;
-  private pending: (() => void) | null = null;
+  private readonly gate: InteractionIdleGate;
+  private readonly taskKey: string;
+
+  constructor(gate: InteractionIdleGate, taskKey = ADJACENT_PRELOAD_TASK_KEY) {
+    this.gate = gate;
+    this.taskKey = taskKey;
+  }
 
   nearBoundary(state: ChapterState | undefined): boolean {
     if (state?.status !== "ready" || state.mode === "scroll") return false;
@@ -27,33 +41,24 @@ export class ChapterPreloadSchedule {
     const back2 = back < 0 ? -1 : nextLinearIndex(book, back, opposite);
     const next3 = approaching && next2 >= 0 ? nextLinearIndex(book, next2, direction) : -1;
     const neighbors = [next, back, next2, next3 >= 0 ? next3 : back2];
-    return [current, ...neighbors.filter(index => index >= 0)];
+    return [current, ...neighbors.filter((index) => index >= 0)];
   }
 
-  request(run: () => void, idleDelay: number, seamless: boolean, approaching: boolean): void {
-    // Yield the foreground task. New taps may advance this deadline but cannot keep pushing it away.
-    const delay = approaching ? Math.min(idleDelay, NEIGHBOR_YIELD_MS) : idleDelay;
-    const due = Date.now() + delay;
-    if (seamless && this.timer !== null && this.due <= due) {
-      this.pending = run;
-      return;
-    }
-    this.cancel();
-    this.pending = run;
-    this.due = due;
-    this.timer = window.setTimeout(() => {
-      this.timer = null;
-      this.due = Infinity;
-      const pending = this.pending;
-      this.pending = null;
-      pending?.();
-    }, delay);
+  /**
+   * Schedules adjacent chapter preloading inside the gate's idle window.
+   * Every call refreshes `due` through InteractionIdleGate so new inputs or
+   * animations always postpone background work until settled + cooldown.
+   */
+  request(run: () => void, idleDelay: number, approaching: boolean): void {
+    const delayMs = approaching ? Math.min(idleDelay, NEAR_EDGE_IDLE_DELAY_MS) : idleDelay;
+    this.gate.scheduleWhenIdle(this.taskKey, run, { delayMs });
+  }
+
+  hasPending(): boolean {
+    return this.gate.hasScheduled(this.taskKey);
   }
 
   cancel(): void {
-    this.pending = null;
-    if (this.timer !== null) window.clearTimeout(this.timer);
-    this.timer = null;
-    this.due = Infinity;
+    this.gate.cancel(this.taskKey);
   }
 }

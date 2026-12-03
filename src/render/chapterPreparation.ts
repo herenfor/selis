@@ -1,9 +1,9 @@
-export type PreparationPriority = 0 | 1 | 2; // 0: 显式目标, 1: 可见/紧邻, 2: 远处
+import type {
+  PreparationContext,
+  PreparationPriority,
+} from "../features/reader-runtime/interactionIdleGate";
 
-export interface PreparationContext {
-  signal: AbortSignal;
-  priority(): PreparationPriority;
-}
+export type { PreparationContext, PreparationPriority };
 
 function cancelled(): DOMException {
   return new DOMException("章节准备已失效", "AbortError");
@@ -133,110 +133,5 @@ export class ChapterPreparationRegistry<T> {
 
   get size(): number {
     return this.entries.size;
-  }
-}
-
-interface DomStep {
-  context: PreparationContext;
-  run(): void;
-  resolve(): void;
-  reject(error: unknown): void;
-  cancel(): void;
-}
-
-/**
- * DOM 同步工作只有一条通道。字节解压、图片/字体等待不能放入 run。
- * yieldTurn 由宿主提供：可见窗口用 RAF 后的任务，隐藏窗口暂停后台派发。
- * 每步建议 <= 6ms；这个类不能抢占一个已经开始的 100ms 同步函数。
- * 要在安全阶段切片，不是在原 measure 外套一层 Promise 冒充异步化。
- */
-export class DomPreparationLane {
-  private steps: DomStep[] = [];
-  private running = false;
-  private yieldTurn: () => Promise<void>;
-
-  constructor(yieldTurn?: () => Promise<void>) {
-    this.yieldTurn = yieldTurn ?? defaultYieldTurn;
-  }
-
-  run(context: PreparationContext, run: () => void): Promise<void> {
-    if (context.signal.aborted) return Promise.reject(cancelled());
-    const promise = new Promise<void>((resolve, reject) => {
-      const step: DomStep = {
-        context,
-        run,
-        resolve,
-        reject,
-        cancel: () => {
-          this.steps = this.steps.filter((item) => item !== step);
-          reject(cancelled());
-        },
-      };
-      context.signal.addEventListener("abort", step.cancel, { once: true });
-      this.steps.push(step);
-    });
-    if (!this.running) void this.drain();
-    return promise;
-  }
-
-  private async drain(): Promise<void> {
-    this.running = true;
-    try {
-      while (this.steps.length) {
-        await this.yieldTurn();
-        // 等待绘制期间显式目标可能改变；在执行前取最新优先级。
-        this.steps.sort((a, b) => a.context.priority() - b.context.priority());
-        const step = this.steps.shift();
-        if (!step) continue;
-        step.context.signal.removeEventListener("abort", step.cancel);
-        if (step.context.signal.aborted) {
-          step.reject(cancelled());
-          continue;
-        }
-        try {
-          step.run();
-          step.resolve();
-        } catch (error) {
-          step.reject(error);
-        }
-      }
-    } finally {
-      this.running = false;
-    }
-  }
-}
-
-function defaultYieldTurn(): Promise<void> {
-  return new Promise<void>((resolve) => {
-    if (typeof requestAnimationFrame !== "undefined") {
-      requestAnimationFrame(() => {
-        setTimeout(resolve, 0);
-      });
-    } else {
-      setTimeout(resolve, 0);
-    }
-  });
-}
-
-/**
- * 仅适用于互不依赖的纯读/判断，例如 C-53 第二轮的 batch.add 阶段。
- * 不用于浮动试排→读取→回滚；不要让下一切片依赖本切片刚写入的布局。
- * 所有读取完成后，C-53 batch.flush 保留为单次写阶段。
- */
-export async function readCandidatesInSlices<T>(
-  candidates: readonly T[],
-  context: PreparationContext,
-  lane: DomPreparationLane,
-  read: (candidate: T) => void,
-  now: () => number = () => (typeof performance !== "undefined" ? performance.now() : Date.now()),
-): Promise<void> {
-  let cursor = 0;
-  while (cursor < candidates.length) {
-    await lane.run(context, () => {
-      const until = now() + 6;
-      do {
-        read(candidates[cursor++]);
-      } while (cursor < candidates.length && now() < until);
-    });
   }
 }

@@ -711,7 +711,7 @@ describe("ReaderView preload settings lifecycle", () => {
     expect(instances[1].path).toBe("1.xhtml");
   });
 
-  it("seamless turns keep the near-edge deadline and promote the in-flight neighbour without a second load", async () => {
+  it("seamless turns postpone near-edge preload across input/cooldown, then promote the in-flight neighbour without a second load", async () => {
     const handle = createRef<ReaderHandle>();
     props = { ...props, settings: { ...props.settings, seamlessChapterTurn: true, columnsPerView: 1 } };
     const show = () => dom.render(createElement(ReaderView, { ...props, ref: handle }));
@@ -719,9 +719,15 @@ describe("ReaderView preload settings lifecycle", () => {
     const active = instances[0];
     await act(async () => { active.finish(); });
     expect(instances).toHaveLength(1);
-    // A page turn inside the short chapter must not postpone its original 16 ms deadline.
+    // P0-02: A page turn must postpone the near-edge preload deadline instead of preempting at 16ms.
     await act(async () => { vi.advanceTimersByTime(10); handle.current!.nextPage(); });
     await act(async () => { vi.advanceTimersByTime(6); });
+    expect(instances).toHaveLength(1);
+    // Still inside the >= 120ms post-input quiet cooldown.
+    await act(async () => { vi.advanceTimersByTime(113); });
+    expect(instances).toHaveLength(1);
+    // Once the 120ms quiet cooldown elapses, the neighbour preload starts cleanly.
+    await act(async () => { vi.advanceTimersByTime(1); });
     const next = instances[1];
     expect(next.path).toBe("1.xhtml");
     props = { ...props, spineIndex: 1, startAtEnd: { nonce: 1, atEnd: false } };
@@ -729,8 +735,167 @@ describe("ReaderView preload settings lifecycle", () => {
     await act(async () => { next.finish(); });
     expect(active.load).toHaveBeenCalledTimes(1);
     expect(next.load).toHaveBeenCalledTimes(1);
+    // Next chapter's near-edge preload also waits for >= 120ms idle, never 16ms, and does not starve.
     await act(async () => { vi.advanceTimersByTime(16); });
+    expect(instances.some(p => p.path === "2.xhtml")).toBe(false);
+    await act(async () => { vi.advanceTimersByTime(104); });
     expect(instances.some(p => p.path === "2.xhtml")).toBe(true);
+  });
+
+  it("blocks neighbor preload and full-book warmup while pageMotionIdle is false, then resumes after settle + 120ms cooldown", async () => {
+    const handle = createRef<ReaderHandle>();
+    const longBook = {
+      ...props.book,
+      spine: Array.from({ length: 7 }, (_, i) => ({ idref: String(i), linear: true })),
+      manifest: new Map(Array.from({ length: 7 }, (_, i) => [String(i), { href: `${i}.xhtml` }])),
+    } as Book;
+    const idleWindow = window as unknown as { requestIdleCallback?: unknown };
+    delete idleWindow.requestIdleCallback;
+    props = {
+      ...props,
+      book: longBook,
+      spineIndex: 3,
+      settings: { ...props.settings, seamlessChapterTurn: true, columnsPerView: 1 },
+    };
+    await dom.render(createElement(ReaderView, { ...props, ref: handle }));
+    const active = instances[0];
+    Object.assign(active, { pageMotionIdle: false });
+    await act(async () => { active.finish(); });
+
+    // While pageMotionIdle is false, neither neighbor preloads nor far-chapter warmup may start.
+    await act(async () => { vi.advanceTimersByTime(1000); });
+    expect(instances).toHaveLength(1);
+    expect(props.server.textFor).not.toHaveBeenCalledWith("6.xhtml");
+
+    // Motion settles: emits non-transient ready with pageMotionIdle = true.
+    Object.assign(active, { pageMotionIdle: true });
+    await act(async () => {
+      (active.callbacks.onState as Function)({
+        status: "ready",
+        empty: false,
+        pageCount: active.pageCount,
+        currentPage: active.currentPage,
+      });
+    });
+
+    // Respects >= 120ms quiet cooldown after settle.
+    await act(async () => { vi.advanceTimersByTime(119); });
+    expect(instances).toHaveLength(1);
+    await act(async () => { vi.advanceTimersByTime(1); });
+    expect(instances).toHaveLength(2);
+    expect(instances[1].path).toBe("4.xhtml");
+
+    // Finish the remaining live window slots; far-chapter warmup also resumes without starvation.
+    for (let i = 0; i < 3; i += 1) {
+      const current = instances.at(-1)!;
+      await act(async () => { current.finish(); });
+      await act(async () => { vi.advanceTimersByTime(150); });
+    }
+    expect(instances).toHaveLength(5);
+    await act(async () => { instances.at(-1)!.finish(); });
+    await act(async () => { vi.advanceTimersByTime(150); });
+    await act(async () => { vi.advanceTimersByTime(500); });
+    await act(async () => { vi.advanceTimersByTime(1); });
+    expect(props.server.textFor).toHaveBeenCalledWith("6.xhtml");
+  });
+
+  it("holds adjacent preloads during an active swipe preview and resumes after release + cooldown", async () => {
+    dom.animationFrames();
+    const handle = createRef<ReaderHandle>();
+    props = { ...props, settings: { ...props.settings, seamlessChapterTurn: true, columnsPerView: 1 } };
+    await dom.render(createElement(ReaderView, { ...props, ref: handle }));
+    const active = instances[0];
+    await act(async () => { active.finish(); });
+
+    // Finger starts dragging before the quiet window elapses.
+    await act(async () => {
+      vi.advanceTimersByTime(50);
+      handle.current!.previewSwipe?.(-24);
+    });
+    await act(async () => { vi.advanceTimersByTime(1000); });
+    expect(instances).toHaveLength(1);
+
+    // Finger lifts: waits full >= 120ms cooldown, then preloads cleanly.
+    await act(async () => { handle.current!.previewSwipe?.(null); });
+    await act(async () => { vi.advanceTimersByTime(119); });
+    expect(instances).toHaveLength(1);
+    await act(async () => { vi.advanceTimersByTime(1); });
+    expect(instances).toHaveLength(2);
+    expect(instances[1].path).toBe("1.xhtml");
+  });
+
+  it("aborts in-flight fill measurement before loading a warmup iframe when user input arrives", async () => {
+    const handle = createRef<ReaderHandle>();
+    const longBook = {
+      ...props.book,
+      spine: Array.from({ length: 6 }, (_, i) => ({ idref: String(i), linear: true })),
+      manifest: new Map(Array.from({ length: 6 }, (_, i) => [String(i), { href: `${i}.xhtml` }])),
+    } as Book;
+    const idleWindow = window as unknown as { requestIdleCallback?: unknown };
+    delete idleWindow.requestIdleCallback;
+
+    let abortedOnInput = false;
+    let resolveChapterSource!: (html: string) => void;
+    const readTextFor = vi.fn((path: string, signal?: AbortSignal) => {
+      if (path === "4.xhtml") {
+        signal?.addEventListener("abort", () => { abortedOnInput = true; }, { once: true });
+        return new Promise<string>((resolve) => { resolveChapterSource = resolve; });
+      }
+      return Promise.resolve(`<html><body><p>${"字".repeat(700)}</p></body></html>`);
+    });
+    const textFor = vi.fn((path: string) => (path === "4.xhtml" ? undefined : "<html></html>"));
+
+    props = {
+      ...props,
+      book: longBook,
+      spineIndex: 0,
+      server: {
+        revokeAll: vi.fn(),
+        textFor,
+        readTextFor,
+      } as unknown as ComponentProps<typeof ReaderView>["server"],
+      settings: {
+        ...props.settings,
+        columnsPerView: 2,
+        turnAnimation: "slide",
+        seamlessChapterTurn: true,
+      },
+    };
+    await dom.render(createElement(ReaderView, { ...props, ref: handle }));
+    const active = instances.find((p) => !p.disposed && p.path === "0.xhtml")!;
+    Object.defineProperties(active.callbacks.iframe, {
+      clientWidth: { configurable: true, value: 800 },
+      clientHeight: { configurable: true, value: 600 },
+    });
+    Object.assign(active, {
+      chapterFillRequested: true,
+      contentLeafLayout: { leadingBlankColumns: 0, contentLeafCount: 2, joinable: true },
+    });
+    await act(async () => { active.finish(); });
+    // Complete all resident chapters in the live window [0, 1, 2, 3].
+    await act(async () => { vi.advanceTimersByTime(120); });
+    for (let i = 0; i < 6; i += 1) {
+      const pending = instances.find((p) => !p.disposed && !p.isDisplayReady);
+      if (!pending) break;
+      Object.assign(pending, {
+        chapterFillRequested: true,
+        contentLeafLayout: { leadingBlankColumns: 0, contentLeafCount: 2, joinable: true },
+      });
+      await act(async () => { pending.finish(); });
+      await act(async () => { vi.advanceTimersByTime(150); });
+    }
+    expect(instances.filter((p) => p.path === "4.xhtml")).toHaveLength(0);
+
+    // Full-book warmup enters runFillMeasurement for chapter 4 and awaits readTextFor("4.xhtml", signal).
+    await act(async () => { vi.advanceTimersByTime(500); });
+    await act(async () => { vi.advanceTimersByTime(1); });
+    expect(readTextFor).toHaveBeenCalledWith("4.xhtml", expect.any(AbortSignal));
+
+    // User turns a page mid-measurement -> immediately aborts the slice and prevents warmup iframe load.
+    await act(async () => { handle.current!.nextPage(); });
+    expect(abortedOnInput).toBe(true);
+    await act(async () => { resolveChapterSource("<html><body><p>ok</p></body></html>"); await Promise.resolve(); });
+    expect(instances.filter((p) => p.path === "4.xhtml")).toHaveLength(0);
   });
 
   it("在预加载空闲等待期内再次切章，会自动取消旧预加载任务", async () => {
