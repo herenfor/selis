@@ -215,11 +215,15 @@ describe("ImageViewer 缩放/拖动核心", () => {
     await act(async () => {
       stage.dispatchEvent(pointer("pointermove", { pointerId: 1, clientX: 5000, clientY: 150, buttons: 1 }));
     });
-    expect(image.style.transform).toContain("translate(200px, 0px)");
+    // P1-03：超出边界时施加渐近橡皮筋阻尼（不会直接飞到 4800px），松手/取消后回弹回合法边界 200px。
+    const stretchedX = Number(/translate\(([-\d.]+)px/.exec(image.style.transform)?.[1]);
+    expect(stretchedX).toBeGreaterThan(200);
+    expect(stretchedX).toBeLessThan(600);
 
     await act(async () => {
       stage.dispatchEvent(pointer("pointercancel", { pointerId: 1, clientX: 5000, clientY: 150 }));
     });
+    expect(image.style.transform).toContain("translate(200px, 0px)");
     const afterCancel = image.style.transform;
     await act(async () => {
       stage.dispatchEvent(pointer("pointermove", { pointerId: 1, clientX: 0, clientY: 0, buttons: 0 }));

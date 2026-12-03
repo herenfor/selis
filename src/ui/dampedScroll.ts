@@ -11,14 +11,91 @@
 
 /** 衰减时间常数：60Hz 下单帧完成约 48.7% 步长，4~6 帧覆盖超过 96% 位移。 */
 const DECAY_TIME_CONSTANT_MS = 25;
-/** 首帧无历史时间戳时的假定帧长。 */
+/** 无外部基准时钟时的假定帧长（60Hz 回退）。 */
 const FIRST_FRAME_DELTA_MS = 16.7;
 /** 单帧最大可信帧长，避免后台标签页恢复时一次跳跃过大。 */
 const MAX_FRAME_DELTA_MS = 32;
 /** 残余位移小于该值时直接吸附停定，避免亚像素漂移。 */
 const SETTLE_EPSILON_PX = 1;
-/** 最小推进步长：保证极慢输入也能收敛而不是无限等待。 */
-const MIN_STEP_PX = 1.2;
+/**
+ * 帧率无关的最小收敛速度（px/ms）：等价于 60Hz 下 1.2px/帧（~72px/s），
+ * 在 120Hz 下自动为 ~0.6px/帧，240Hz 下为 ~0.3px/帧，彻底消除高刷截断加速。
+ */
+const MIN_VELOCITY_PX_PER_MS = 1.2 / 16.7;
+/** 高精度触控板连续像素流判定：持续高频小像素流租约（ms）。 */
+const TRACKPAD_STREAM_LEASE_MS = 150;
+/** 典型离散鼠标滚轮的像素步长下限（小于该值的像素流视为触控板微步）。 */
+const DISCRETE_WHEEL_MIN_PX = 40;
+
+export interface WheelLikeEvent {
+  readonly deltaX: number;
+  readonly deltaY: number;
+  readonly deltaMode: number;
+  readonly ctrlKey?: boolean;
+  readonly metaKey?: boolean;
+  readonly timeStamp?: number;
+}
+
+/**
+ * 识别 `ctrlKey`/`metaKey` 缩放手势或高精度触控板连续像素流（P1-03）：
+ * - 缩放手势一律放行原生；
+ * - 触控板常见特征：DOM_DELTA_PIXEL (0) 且含小数像素、小幅微步（< 40px）、或附带横向分量；
+ * - 离散鼠标滚轮（DOM_DELTA_LINE/PAGE，或 48/50/53/60/100/120px 整数档位）走阻尼平滑滚动。
+ */
+export function isPrecisionTrackpadPixelEvent(event: WheelLikeEvent): boolean {
+  if (event.ctrlKey || event.metaKey) return true;
+  if (event.deltaMode !== 0) return false;
+  const absY = Math.abs(event.deltaY);
+  const absX = Math.abs(event.deltaX);
+  if (absY === 0 && absX === 0) return false;
+  if (!Number.isInteger(event.deltaY) || !Number.isInteger(event.deltaX)) return true;
+  if (absX > 0) return true;
+  if (absY > 0 && absY < DISCRETE_WHEEL_MIN_PX) return true;
+  // 常见鼠标滚轮离散整数刻度（40/48/50/53/60/80/100/120 的整数倍）归类为离散鼠标滚轮。
+  if (
+    absY % 120 === 0 ||
+    absY % 100 === 0 ||
+    absY % 60 === 0 ||
+    absY % 53 === 0 ||
+    absY % 50 === 0 ||
+    absY % 48 === 0 ||
+    absY % 40 === 0
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * 带短时租约的滚轮/触控板分流器：
+ * 触控板快速甩动中途即使单帧 `|deltaY|` 暂时超过 40px，只要处于 150ms 像素流租约内
+ * 仍稳定判定为原生触控板流，不会中途切入离散滚轮阻尼造成粘滞顿挫。
+ */
+export class WheelInputClassifier {
+  private trackpadUntil = 0;
+
+  shouldUseNativeScroll(event: WheelLikeEvent, now?: number): boolean {
+    if (event.ctrlKey || event.metaKey) return true;
+    const t = now ?? (typeof performance !== "undefined" ? performance.now() : Date.now());
+    if (event.deltaMode !== 0) {
+      this.trackpadUntil = 0;
+      return false;
+    }
+    if (isPrecisionTrackpadPixelEvent(event)) {
+      this.trackpadUntil = t + TRACKPAD_STREAM_LEASE_MS;
+      return true;
+    }
+    if (t <= this.trackpadUntil) {
+      this.trackpadUntil = t + TRACKPAD_STREAM_LEASE_MS;
+      return true;
+    }
+    return false;
+  }
+
+  reset(): void {
+    this.trackpadUntil = 0;
+  }
+}
 
 export interface DampedScrollInput {
   /** 当前滚动位置。 */
@@ -41,7 +118,7 @@ function clampFrameDelta(deltaMs: number | null): number {
   return Math.min(MAX_FRAME_DELTA_MS, Math.max(1, deltaMs));
 }
 
-/** 本帧的指数衰减步长；不越过目标，也不会反向。 */
+/** 本帧的帧率无关指数衰减步长；不越过目标，也不会反向。 */
 export function dampedScrollStep(input: DampedScrollInput): DampedScrollResult {
   const { current, target } = input;
   if (!Number.isFinite(current) || !Number.isFinite(target)) {
@@ -52,9 +129,11 @@ export function dampedScrollStep(input: DampedScrollInput): DampedScrollResult {
     return { position: target, settled: true };
   }
 
-  const decay = 1 - Math.exp(-clampFrameDelta(input.deltaMs) / DECAY_TIME_CONSTANT_MS);
+  const dt = clampFrameDelta(input.deltaMs);
+  const decay = 1 - Math.exp(-dt / DECAY_TIME_CONSTANT_MS);
   const raw = distance * decay;
-  const step = Math.abs(raw) < MIN_STEP_PX ? Math.sign(distance) * MIN_STEP_PX : raw;
+  const minStep = MIN_VELOCITY_PX_PER_MS * dt;
+  const step = Math.abs(raw) < minStep ? Math.sign(distance) * minStep : raw;
   if (Math.abs(step) >= Math.abs(distance)) {
     return { position: target, settled: true };
   }
@@ -80,6 +159,8 @@ export function accumulateWheelTarget(
 export interface FrameScheduler {
   request(callback: (now: number) => void): number;
   cancel(handle: number): void;
+  /** 可选高精度时钟（ms），用于首帧真实 elapsed 计算，消除 120Hz 首帧假定 16.7ms 速度翻倍。 */
+  nowMs?: () => number;
 }
 
 /**
@@ -142,13 +223,19 @@ export class DampedScrollAnimator {
     apply: (position: number) => void
   ): void {
     if (this.frame !== null) return;
-    this.lastTime = null;
+    // 记录动画起手时间戳：高刷屏首帧按真实 elapsed 计算 dt（~8.3ms），不再硬编码 16.7ms 造成速度翻倍。
+    const startNow = typeof this.scheduler.nowMs === "function" ? this.scheduler.nowMs() : null;
+    this.lastTime = startNow !== null && Number.isFinite(startNow) ? startNow : null;
     const step = (now: number): void => {
       this.frame = null;
       if (this.target === null) return;
       const { current, maxScrollTop } = read();
       const target = Math.max(0, Math.min(Math.max(0, maxScrollTop), this.target));
-      const result = dampedScrollStep({ current, target, deltaMs: this.lastTime === null ? null : now - this.lastTime });
+      const elapsed =
+        this.lastTime !== null && Number.isFinite(now) && now > this.lastTime && now - this.lastTime <= 100
+          ? now - this.lastTime
+          : null;
+      const result = dampedScrollStep({ current, target, deltaMs: elapsed });
       this.lastTime = now;
       apply(result.position);
       if (result.settled) {

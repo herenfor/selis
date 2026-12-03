@@ -17,6 +17,7 @@ import { uiText } from "./localization/UiLanguageProvider";
 import { getAppBuildSession } from "../config/appBuildSession";
 import { watchAndroidForeground } from "../platform/androidAppTask";
 import { ComicPageRaster } from "./ComicPageRaster";
+import { ComicStripZoomController } from "../features/comic-reader/comicStripZoomController";
 import "./comicReader.css";
 
 
@@ -55,7 +56,9 @@ export const ComicReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
   latest.current = props;
   const chapter = props.book.sourceFormat === "pdf" ? "__reader__/pdf.xhtml" : "__reader__/comic.xhtml";
   const pages = props.book.comicPages!;
-  const root = useRef<HTMLDivElement>(null), track = useRef<HTMLDivElement>(null);
+  const root = useRef<HTMLDivElement>(null), track = useRef<HTMLDivElement>(null), stripLayer = useRef<HTMLDivElement>(null);
+  const stripZoomCtrlRef = useRef(new ComicStripZoomController());
+  const pendingReadyRedrawRef = useRef(false);
   const initial = comicPageForAnchor(pages, props.initialAnchor?.mediaAnchor?.signature, props.initialAnchor?.mediaAnchor?.index ?? 0);
   const position = useRef<Position>({ page: initial ?? 0, ratio: props.initialAnchor?.mediaAnchor?.ratio ?? 0 });
   const [page, setPage] = useState(position.current.page);
@@ -113,7 +116,7 @@ export const ComicReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
   const stripShift = useRef<{ start: number; page: number; offset: number } | null>(null);
   const firstStripPage = windowedStrip ? stripStart : 0;
   const stripChild = (index: number) => {
-    const el = track.current;
+    const el = stripLayer.current ?? track.current;
     const first = el?.firstElementChild as HTMLElement | null;
     if (!first || first.dataset.comicPage === undefined) return undefined;
     return el?.children[index - Number(first.dataset.comicPage)] as HTMLElement | undefined;
@@ -153,6 +156,14 @@ export const ComicReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
   };
   const syncComicDegradedRef = useRef(syncComicDegraded);
   syncComicDegradedRef.current = syncComicDegraded;
+  const flushDeferredReadyRedraw = () => {
+    if (!pendingReadyRedrawRef.current) return;
+    if (comicScrollActiveRef.current || comicWheelActiveRef.current || stripGesture.current || gesture.current) return;
+    pendingReadyRedrawRef.current = false;
+    redraw(n => n + 1);
+  };
+  const flushDeferredReadyRedrawRef = useRef(flushDeferredReadyRedraw);
+  flushDeferredReadyRedrawRef.current = flushDeferredReadyRedraw;
   const noteComicScrollActivity = () => {
     comicScrollActiveRef.current = true;
     syncComicDegradedRef.current();
@@ -161,6 +172,7 @@ export const ComicReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
       comicScrollCooldownRef.current = null;
       comicScrollActiveRef.current = false;
       syncComicDegradedRef.current();
+      flushDeferredReadyRedrawRef.current();
     }, 150);
   };
   const noteComicWheelActivity = () => {
@@ -171,6 +183,7 @@ export const ComicReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
       comicWheelCooldownRef.current = null;
       comicWheelActiveRef.current = false;
       syncComicDegradedRef.current();
+      flushDeferredReadyRedrawRef.current();
     }, 150);
   };
   const noteComicWheelActivityRef = useRef(noteComicWheelActivity);
@@ -294,7 +307,7 @@ export const ComicReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
   const settleZoom = () => { if (zoom.current && zoom.current.view.scale <= COMIC_ZOOM_RELEASE) endZoom(true); };
   /** The strip page whose top is at or above `y` (track content px). */
   const stripPageAt = (y: number) => {
-    const el = track.current!;
+    const el = stripLayer.current ?? track.current!;
     let low = 0, high = el.children.length - 1, p = 0;
     while (low <= high) {
       const mid = (low + high) >>> 1;
@@ -685,45 +698,53 @@ export const ComicReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
   useEffect(() => {
     if (!scroll) return;
     const el = track.current!;
+    const zoomCtrl = stripZoomCtrlRef.current;
+    let cachedRect: DOMRect | null = null;
     const spread = (t: TouchList) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
     const mid = (t: TouchList) => {
-      const box = el.getBoundingClientRect();
+      const box = cachedRect ?? el.getBoundingClientRect();
       return { x: (t[0].clientX + t[1].clientX) / 2 - box.left, y: (t[0].clientY + t[1].clientY) / 2 - box.top };
     };
-    // Layout follows the fingers once per frame; the strip re-lays out at every scale.
-    let pending: { scale: number; x: number; y: number } | null = null, raf: number | null = null;
-    const flush = () => {
-      raf = null;
-      const g = stripGesture.current;
-      if (g && pending) actions.current.zoomStrip(pending.scale, g.anchor, pending.x, pending.y);
-      pending = null;
-    };
+    // P1-03：双指缩放期间仅在轨道层做 GPU transform: translate3d + scale 预览，
+    // 绝不逐帧修改 --comic-strip-zoom 触发 96 页重排；松手后再一次性提交布局宽度。
     const start = (event: TouchEvent) => {
       if (event.touches.length !== 2 || latest.current.inputPaused) return;
+      cachedRect = el.getBoundingClientRect();
       const m = mid(event.touches);
-      stripGesture.current = { distance: spread(event.touches), scale: stripZoom.current, anchor: actions.current.stripAnchor(m.x, m.y) };
+      const distance = spread(event.touches);
+      const anchorPoint = actions.current.stripAnchor(m.x, m.y);
+      stripGesture.current = { distance, scale: stripZoom.current, anchor: anchorPoint };
+      if (stripLayer.current) {
+        zoomCtrl.begin(stripLayer.current, el, stripZoom.current, m, distance);
+      }
       syncComicDegradedRef.current();
     };
     const move = (event: TouchEvent) => {
       const g = stripGesture.current;
       if (!g || event.touches.length !== 2) return;
       event.preventDefault();
-      pending = { scale: g.scale * spread(event.touches) / Math.max(1, g.distance), ...mid(event.touches) };
-      if (raf === null) raf = requestAnimationFrame(flush);
+      zoomCtrl.update(mid(event.touches), spread(event.touches));
     };
     const end = (event: TouchEvent) => {
-      if (!stripGesture.current || event.touches.length >= 2) return;
-      if (raf !== null) { cancelAnimationFrame(raf); flush(); }
+      const g = stripGesture.current;
+      if (!g || event.touches.length >= 2) return;
+      const committed = zoomCtrl.commit();
+      cachedRect = null;
       stripGesture.current = null;
+      if (committed) {
+        actions.current.zoomStrip(committed.finalScale, g.anchor, committed.midX, committed.midY);
+      }
       syncComicDegradedRef.current();
       actions.current.settleStrip();
+      flushDeferredReadyRedrawRef.current();
     };
     el.addEventListener("touchstart", start, { passive: true });
     el.addEventListener("touchmove", move, { passive: false });
     el.addEventListener("touchend", end, { passive: true });
     el.addEventListener("touchcancel", end, { passive: true });
     return () => {
-      if (raf !== null) cancelAnimationFrame(raf);
+      zoomCtrl.cancel();
+      cachedRect = null;
       el.removeEventListener("touchstart", start);
       el.removeEventListener("touchmove", move);
       el.removeEventListener("touchend", end);
@@ -777,6 +798,7 @@ export const ComicReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
       syncComicDegradedRef.current();
       z.el.classList.remove("is-zooming");
       actions.current.settleZoom();
+      flushDeferredReadyRedrawRef.current();
     };
     el.addEventListener("touchstart", start, { passive: true });
     el.addEventListener("touchmove", move, { passive: false });
@@ -937,6 +959,18 @@ export const ComicReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
         onReady={size => {
           dimensions.current.set(i, size);
           decoded.current.add(i);
+          // P1-03：活跃滚动/缩放期间且当前可见页已解码时推迟整表重绘，待静止后合并一次提交。
+          const activeMotion =
+            comicScrollActiveRef.current ||
+            comicWheelActiveRef.current ||
+            stripGesture.current !== null ||
+            gesture.current !== null;
+          const visibleDecoded = (scroll ? [position.current.page] : groups[groupForPage[position.current.page]] ?? [])
+            .every((p) => decoded.current.has(p));
+          if (activeMotion && visibleDecoded) {
+            pendingReadyRedrawRef.current = true;
+            return;
+          }
           redraw(n => n + 1);
         }}
         onError={() => { errors.current.set(i, uiText("readerMisc.comic.decodeFailed")); redraw(n => n + 1); }}
@@ -985,7 +1019,7 @@ export const ComicReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
         if (route.kind === "turn" && !scroll) turn(route.direction === 1 ? 1 : -1);
         else if (route.kind === "bookmark") latest.current.onBookmarkCornerTap?.(route.side);
         else if (route.kind === "center" || (scroll && route.kind === "turn")) latest.current.onPlainTap?.();
-      }}>{strip}</div>
+      }}>{scroll ? <div className="comic-strip-layer" ref={stripLayer}>{strip}</div> : strip}</div>
     <BookmarkRibbonLayer marks={marks} cue={props.bookmarkCue ?? null} motion={moving}/>
   </div>;
 });

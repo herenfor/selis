@@ -55,6 +55,7 @@ import { sanitizeTextProjectionPreferences } from "./textProjection/preferences"
 import { DEFAULT_TEXT_PROJECTION_PREFERENCES } from "./textProjection/types";
 import type { TextProjectionPreferences } from "./textProjection/types";
 import { continuousWheelPixels, nextWheelTarget, scrollByViewportCommand, scrollMaxTop, scrollRatio, scrollTopForRange, scrollViewerStyles } from "./scrollLayout";
+import { dampedScrollStep, WheelInputClassifier } from "../ui/dampedScroll";
 import type { ScrollMetrics } from "./scrollLayout";
 import { autoPageMarginsPx, COMPACT_PAGE_WIDTH_PX, MIN_COLUMN_WIDTH_PX, wideAutoSideMarginPx } from "./pageLayout";
 import type { AppliedTextInsets } from "./pageLayout";
@@ -228,6 +229,7 @@ export class ChapterPaginator {
   };
   private linkHandler = (e: Event): void => this.handleLinkClick(e);
   private wheelHandler = (e: WheelEvent): void => this.handleWheel(e);
+  private wheelClassifier?: WheelInputClassifier;
   private wheelAcc = 0;
   private scrollWheelAcc = 0;
   private scrollWheelResetTimer: number | undefined;
@@ -6146,40 +6148,30 @@ export class ChapterPaginator {
     this.pendingWheelTarget = target;
     if (typeof this.scrollAnimFrame === "number") return;
 
-    let lastTime: number | null = null;
+    const startNow = typeof win?.performance?.now === "function" ? win.performance.now() : null;
+    let lastTime: number | null = startNow !== null && Number.isFinite(startNow) ? startNow : null;
     const step = (now: number): void => {
       if (!this.viewer || this.pendingWheelTarget === null) {
         this.scrollAnimFrame = null;
         this.pendingWheelTarget = null;
         return;
       }
-      const dt = lastTime === null ? 16.7 : Math.min(32, Math.max(1, now - lastTime));
+      const elapsed =
+        lastTime !== null && Number.isFinite(now) && now > lastTime && now - lastTime <= 100
+          ? now - lastTime
+          : null;
       lastTime = now;
       const current = this.viewer.scrollTop;
-      const diff = this.pendingWheelTarget - current;
-      if (Math.abs(diff) < 1) {
-        this.viewer.scrollTop = this.pendingWheelTarget;
-        this.scrollAnimFrame = null;
-        this.pendingWheelTarget = null;
-        this.syncScrollMetrics(true);
-        return;
-      }
-
-      // 快速衰减常数（~25ms）：
-      // 在 60Hz（dt ≈ 16.7ms）下单帧完成 48.7% 步长，零启动迟滞（无慢速启动）；
-      // 4~6 帧（80~100ms）内位移覆盖超 96%，残余 <1.5px 时直接吸附停定（无慢速漂移）。
-      // 完美贴合普通桌面网页滚轮的干脆与顺滑手感。
-      const decay = 1 - Math.exp(-dt / 25);
-      const stepDelta = diff * decay;
-      const minStep = 1.2;
-      const applied = Math.abs(stepDelta) < minStep ? Math.sign(diff) * minStep : stepDelta;
-
-      if (Math.abs(applied) >= Math.abs(diff)) {
-        this.viewer.scrollTop = this.pendingWheelTarget;
+      const result = dampedScrollStep({
+        current,
+        target: this.pendingWheelTarget,
+        deltaMs: elapsed,
+      });
+      this.viewer.scrollTop = result.position;
+      if (result.settled) {
         this.scrollAnimFrame = null;
         this.pendingWheelTarget = null;
       } else {
-        this.viewer.scrollTop = current + applied;
         this.scrollAnimFrame = raf(step);
       }
       this.syncScrollMetrics(true);
@@ -7860,8 +7852,12 @@ export class ChapterPaginator {
   /** 滚轮翻页：分页模式累积翻页；滚动模式到章首/章末边界时累积切换上一章/下一章。 */
   private handleWheel(e: WheelEvent): void {
     if ((e.target as Element | null)?.closest?.("audio,video,[data-reader-media-player]")) return;
+    // P1-03：ctrl/meta 缩放手势一律放行给浏览器原生处理，绝不劫持为垂直滚轮或翻页。
+    if (e.ctrlKey || e.metaKey) return;
     if (this.externalScroll) {
       if (!this.viewer || e.deltaY === 0) return;
+      // 高精度触控板连续像素流不拦截，交给外层连续容器走原生 120Hz 合成滚动。
+      if ((this.wheelClassifier ??= new WheelInputClassifier()).shouldUseNativeScroll(e)) return;
       const deltaY = continuousWheelPixels(
         e.deltaY,
         e.deltaMode,
@@ -7884,12 +7880,16 @@ export class ChapterPaginator {
         : e.deltaMode === 2
           ? e.deltaY * Math.max(1, this.viewer.clientHeight - 2 * this.continuousBleedPx)
           : e.deltaY;
+      const nativeTrackpad = (this.wheelClassifier ??= new WheelInputClassifier()).shouldUseNativeScroll(e);
 
       if (deltaY > 0) {
-        // 向下滚动：若尚未到底部（容差 2px），主动滚动正文并阻止默认行为。
-        // （必须由分页器主动滚动，避免跨章重建文档时 Chromium compositor 在途手势失效导致连续滚动停滞）
+        // 向下滚动：若尚未到底部（容差 2px），高精度触控板放行原生 120Hz 滚动，离散鼠标滚轮走阻尼平滑滚动。
         if (currentTop < maxTop - 2) {
           this.scrollWheelAcc = 0;
+          if (nativeTrackpad) {
+            this.cancelScrollAnimation();
+            return;
+          }
           this.scrollByDelta(deltaY);
           e.preventDefault();
           return;
@@ -7925,9 +7925,13 @@ export class ChapterPaginator {
           this.onWheelNavigate?.(1);
         }
       } else {
-        // 向上滚动：若尚未到顶部（容差 2px），主动滚动正文并阻止默认行为。
+        // 向上滚动：若尚未到顶部（容差 2px），高精度触控板放行原生 120Hz 滚动，离散鼠标滚轮走阻尼平滑滚动。
         if (currentTop > 2) {
           this.scrollWheelAcc = 0;
+          if (nativeTrackpad) {
+            this.cancelScrollAnimation();
+            return;
+          }
           this.scrollByDelta(deltaY);
           e.preventDefault();
           return;

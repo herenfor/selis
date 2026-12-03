@@ -1,6 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from "react";
 import type { ImageViewRequest } from "../render/imageActivation";
+import {
+  ImageViewerMotionController,
+  applyRubberBandPan,
+  formatImageTransform,
+  type ImageBounds,
+} from "../features/image-viewer/imageViewerMotionController";
 import {
   ArrowLeftIcon,
   ChevronRightIcon,
@@ -120,6 +127,7 @@ export function ImageViewer({
   const open = image !== null;
   const overlayRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
+  const imgRef = useRef<HTMLImageElement>(null);
   const paintSurfaceRef = useRef<HTMLDivElement>(null);
   const visualOverlayRef = useRef<HTMLDivElement>(null);
   const paintHandleRef = useRef<ReaderPaintHandle | null>(null);
@@ -127,10 +135,15 @@ export function ImageViewer({
   visualPreferencesRef.current = visualPreferences;
   const compareOriginalRef = useRef(compareOriginal);
   compareOriginalRef.current = compareOriginal;
+  const onCompareOriginalChangeRef = useRef(onCompareOriginalChange);
+  onCompareOriginalChangeRef.current = onCompareOriginalChange;
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const restoreFocusRef = useRef<HTMLElement | null>(null);
   const pointersRef = useRef<Map<number, Point>>(new Map());
   const gestureRef = useRef<Gesture | null>(null);
+  const cachedStageRectRef = useRef<{ left: number; top: number; width: number; height: number } | null>(null);
+  const pendingSwitchDirRef = useRef<1 | -1 | null>(null);
+  const skipNextBoundsSyncRef = useRef(false);
   const draggedRef = useRef(false);
   const lastPointerTypeRef = useRef<string>("");
   const transformRef = useRef<ImageTransform>({ scale: MIN_IMAGE_SCALE, x: 0, y: 0 });
@@ -146,11 +159,22 @@ export function ImageViewer({
   const [size, setSize] = useState<ViewportSize>({ width: 0, height: 0 });
   const [transform, setTransform] = useState<ImageTransform>(transformRef.current);
   const [quarterTurns, setQuarterTurns] = useState(0);
-  const [swipeOffset, setSwipeOffset] = useState(0);
+  const quarterTurnsRef = useRef(0);
+  quarterTurnsRef.current = quarterTurns;
   const [chromeVisible, setChromeVisible] = useState(true);
   const [nearEdge, setNearEdge] = useState<Edge>(null);
   const [saving, setSaving] = useState(false);
   const [saveNotice, setSaveNotice] = useState<ImageViewerSaveNotice | null>(null);
+
+  const motionCtrlRef = useRef<ImageViewerMotionController | null>(null);
+  if (!motionCtrlRef.current) {
+    motionCtrlRef.current = new ImageViewerMotionController({
+      onSettled: (settled) => {
+        transformRef.current = settled;
+        setTransform(settled);
+      },
+    });
+  }
 
   // 图集：请求带合法 gallery 时按本章列表翻看，否则只有这一张。序号跟着请求对象走，换请求即回到其起始序号。
   const gallery = image?.gallery;
@@ -208,7 +232,7 @@ export function ImageViewer({
       wheelDegradedRef.current = false;
       handle.dispose();
       if (paintHandleRef.current === handle) paintHandleRef.current = null;
-      onCompareOriginalChange?.(false);
+      onCompareOriginalChangeRef.current?.(false);
     };
   }, [open, current?.src]);
 
@@ -231,13 +255,36 @@ export function ImageViewer({
   const hasPrev = index > 0;
   const hasNext = index < total - 1;
 
-  const commitTransform = useCallback(
-    (next: ImageTransform) => {
-      const settled = clampImagePan(next, boundsWidth, boundsHeight, size.width, size.height);
-      transformRef.current = settled;
-      setTransform(settled);
-    },
+  const bounds = useMemo<ImageBounds>(
+    () => ({
+      boundsWidth,
+      boundsHeight,
+      viewportWidth: size.width,
+      viewportHeight: size.height,
+    }),
     [boundsWidth, boundsHeight, size.width, size.height],
+  );
+
+  // 将 Tier-0 控制器绑定到真实 <img> 与浮层节点，并在关闭/卸载时取消在途惯性与弹簧动画。
+  useIsomorphicLayoutEffect(() => {
+    const ctrl = motionCtrlRef.current!;
+    if (!open) {
+      ctrl.attach(null, null);
+      return;
+    }
+    ctrl.attach(imgRef.current, overlayRef.current);
+  }, [open, current?.src]);
+
+  useEffect(() => {
+    const ctrl = motionCtrlRef.current!;
+    return () => ctrl.dispose();
+  }, []);
+
+  const commitTransform = useCallback(
+    (next: ImageTransform, animate = false) => {
+      motionCtrlRef.current!.animateTo(next, bounds, animate);
+    },
+    [bounds],
   );
 
   const readViewportRect = useCallback(() => {
@@ -252,6 +299,7 @@ export function ImageViewer({
   const resetView = useCallback(() => {
     pointersRef.current.clear();
     gestureRef.current = null;
+    cachedStageRectRef.current = null;
     if (wheelCooldownTimerRef.current !== null) {
       clearTimeout(wheelCooldownTimerRef.current);
       wheelCooldownTimerRef.current = null;
@@ -259,10 +307,18 @@ export function ImageViewer({
     wheelDegradedRef.current = false;
     syncInteractiveDegraded();
     draggedRef.current = false;
-    transformRef.current = { scale: MIN_IMAGE_SCALE, x: 0, y: 0 };
-    setTransform(transformRef.current);
+    const switchDir = pendingSwitchDirRef.current;
+    pendingSwitchDirRef.current = null;
+    const resetTransform: ImageTransform = { scale: MIN_IMAGE_SCALE, x: 0, y: 0 };
+    transformRef.current = resetTransform;
+    quarterTurnsRef.current = 0;
+    setTransform(resetTransform);
     setQuarterTurns(0);
-    setSwipeOffset(0);
+    if (switchDir !== null) {
+      motionCtrlRef.current!.animateImageSwitch(switchDir);
+    } else {
+      motionCtrlRef.current!.syncState(resetTransform, 0, 0);
+    }
   }, [syncInteractiveDegraded]);
 
   // 每次打开/换图都回到适配居中、旋转归零，并清空未完成的手势。
@@ -277,11 +333,19 @@ export function ImageViewer({
     const settled = clampImagePan({ ...now, scale }, boundsWidth, boundsHeight, size.width, size.height);
     transformRef.current = settled;
     setTransform(settled);
+    if (skipNextBoundsSyncRef.current) {
+      skipNextBoundsSyncRef.current = false;
+      return;
+    }
+    if (pointersRef.current.size === 0 && gestureRef.current === null) {
+      motionCtrlRef.current!.syncState(settled, quarterTurnsRef.current * 90, 0);
+    }
   }, [boundsWidth, boundsHeight, maxScale, size.width, size.height]);
 
   const goTo = useCallback(
     (next: number) => {
       if (!image || next < 0 || next >= total || next === index) return;
+      pendingSwitchDirRef.current = next > index ? 1 : -1;
       setSelection({ source: image, index: next });
     },
     [image, total, index],
@@ -292,10 +356,15 @@ export function ImageViewer({
   indexRef.current = index;
 
   const rotate = useCallback((delta: number) => {
-    setQuarterTurns((turns) => normalizeQuarterTurns(turns + delta));
-    // 旋转后回到适配；边界由上面的尺寸 effect 按新宽高重算。
-    transformRef.current = { scale: MIN_IMAGE_SCALE, x: 0, y: 0 };
-    setTransform(transformRef.current);
+    const nextTurns = normalizeQuarterTurns(quarterTurnsRef.current + delta);
+    quarterTurnsRef.current = nextTurns;
+    skipNextBoundsSyncRef.current = true;
+    setQuarterTurns(nextTurns);
+    // 旋转后回到适配并通过 220ms 临界阻尼弹簧平滑旋转 90°。
+    const resetTransform: ImageTransform = { scale: MIN_IMAGE_SCALE, x: 0, y: 0 };
+    transformRef.current = resetTransform;
+    setTransform(resetTransform);
+    motionCtrlRef.current!.animateRotation(nextTurns, delta);
   }, []);
   const rotateRef = useRef(rotate);
   rotateRef.current = rotate;
@@ -537,29 +606,36 @@ export function ImageViewer({
   }, [open, readViewportRect, commitTransform, maxScale, syncInteractiveDegraded]);
 
   const beginGesture = useCallback((swipe = false) => {
+    const ctrl = motionCtrlRef.current!;
     const points = Array.from(pointersRef.current.entries());
     if (points.length >= 2) {
       const [first, second] = points;
       const distance = pointerDistance(first[1], second[1]);
+      cachedStageRectRef.current ??= readViewportRect();
+      ctrl.beginInteraction();
       gestureRef.current = {
         kind: "pinch",
-        start: transformRef.current,
+        start: ctrl.currentTransform,
         startDistance: distance > 0 ? distance : 1,
         startMidpoint: pointerMidpoint(first[1], second[1]),
       };
-      setSwipeOffset(0);
+      ctrl.setGestureSwipeOffset(0);
       syncInteractiveDegraded();
       return;
     }
     if (points.length === 1) {
       const [pointerId, startPoint] = points[0];
-      gestureRef.current = { kind: "pan", pointerId, start: transformRef.current, startPoint, swipe };
+      cachedStageRectRef.current ??= readViewportRect();
+      ctrl.beginInteraction();
+      ctrl.recordPanSample(0, 0);
+      gestureRef.current = { kind: "pan", pointerId, start: ctrl.currentTransform, startPoint, swipe };
       syncInteractiveDegraded();
       return;
     }
+    cachedStageRectRef.current = null;
     gestureRef.current = null;
     syncInteractiveDegraded();
-  }, [syncInteractiveDegraded]);
+  }, [readViewportRect, syncInteractiveDegraded]);
 
   const handlePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.pointerType === "mouse" && event.button !== 0) return;
@@ -573,6 +649,8 @@ export function ImageViewer({
         /* 指针已失效时忽略，本节仍按集合继续跟踪 */
       }
     }
+    // 起手单次缓存容器矩形，拖动与双指捏合期间零 getBoundingClientRect 读取。
+    cachedStageRectRef.current = readViewportRect();
     pointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
     draggedRef.current = false;
     // 触屏在适配态单指横滑 = 换图；放大后单指拖动仍是平移。
@@ -580,7 +658,7 @@ export function ImageViewer({
       event.pointerType === "touch" &&
       pointersRef.current.size === 1 &&
       total > 1 &&
-      isAtFit(transformRef.current.scale);
+      isAtFit(motionCtrlRef.current!.currentTransform.scale);
     beginGesture(swipe);
   };
 
@@ -590,6 +668,7 @@ export function ImageViewer({
     pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     const gesture = gestureRef.current;
     if (!gesture) return;
+    const ctrl = motionCtrlRef.current!;
 
     if (gesture.kind === "pan") {
       const point = pointers.get(gesture.pointerId);
@@ -599,10 +678,16 @@ export function ImageViewer({
       if (Math.abs(dx) > CLICK_DRAG_TOLERANCE || Math.abs(dy) > CLICK_DRAG_TOLERANCE) draggedRef.current = true;
       if (gesture.swipe) {
         const blocked = (dx > 0 && indexRef.current <= 0) || (dx < 0 && indexRef.current >= total - 1);
-        setSwipeOffset(blocked ? dx * SWIPE_EDGE_RESISTANCE : dx);
+        ctrl.setGestureSwipeOffset(blocked ? dx * SWIPE_EDGE_RESISTANCE : dx);
         return;
       }
-      commitTransform({ scale: gesture.start.scale, x: gesture.start.x + dx, y: gesture.start.y + dy });
+      const next = applyRubberBandPan(
+        { scale: gesture.start.scale, x: gesture.start.x + dx, y: gesture.start.y + dy },
+        bounds,
+      );
+      ctrl.recordPanSample(dx, dy);
+      ctrl.setGestureTransform(next);
+      transformRef.current = next;
       return;
     }
 
@@ -611,32 +696,49 @@ export function ImageViewer({
     const distance = pointerDistance(entries[0], entries[1]);
     const midpoint = pointerMidpoint(entries[0], entries[1]);
     draggedRef.current = true;
-    const rect = readViewportRect();
+    const rect = cachedStageRectRef.current ?? readViewportRect();
     const nextScale = clampScale(
       gesture.start.scale * (distance / gesture.startDistance),
       MIN_IMAGE_SCALE,
       maxScale,
     );
-    commitTransform(
+    const next = applyRubberBandPan(
       zoomAt(
         gesture.start,
         toViewerPoint(gesture.startMidpoint.x, gesture.startMidpoint.y, rect),
         toViewerPoint(midpoint.x, midpoint.y, rect),
         nextScale,
       ),
+      bounds,
     );
+    ctrl.setGestureTransform(next);
+    transformRef.current = next;
   };
 
   const endPointer = (event: ReactPointerEvent<HTMLDivElement>) => {
     const pointers = pointersRef.current;
     const gesture = gestureRef.current;
-    if (pointers.has(event.pointerId) && gesture?.kind === "pan" && gesture.swipe && gesture.pointerId === event.pointerId) {
+    const ctrl = motionCtrlRef.current!;
+    const hadPointer = pointers.has(event.pointerId);
+    const cancelled = event.type === "pointercancel";
+    let switchedImage = false;
+    if (hadPointer && gesture?.kind === "pan" && gesture.swipe && gesture.pointerId === event.pointerId) {
       const point = pointers.get(event.pointerId)!;
       const dx = (Number.isFinite(event.clientX) ? event.clientX : point.x) - gesture.startPoint.x;
       const dy = (Number.isFinite(event.clientY) ? event.clientY : point.y) - gesture.startPoint.y;
-      setSwipeOffset(0);
-      const direction = event.type === "pointercancel" ? 0 : swipeDirection(dx, dy);
-      if (direction !== 0) goToRef.current(indexRef.current + direction);
+      const direction = cancelled ? 0 : swipeDirection(dx, dy);
+      if (direction !== 0) {
+        const nextIdx = indexRef.current + direction;
+        if (nextIdx >= 0 && nextIdx < total) {
+          switchedImage = true;
+          ctrl.setGestureSwipeOffset(0);
+          goToRef.current(nextIdx);
+        } else {
+          ctrl.snapSwipeBack();
+        }
+      } else {
+        ctrl.snapSwipeBack();
+      }
     }
     pointers.delete(event.pointerId);
     const element = event.currentTarget;
@@ -650,6 +752,15 @@ export function ImageViewer({
       } catch {
         /* 捕获已释放 */
       }
+    }
+    if (pointers.size === 0) {
+      cachedStageRectRef.current = null;
+      gestureRef.current = null;
+      syncInteractiveDegraded();
+      if (hadPointer && !switchedImage && gesture && !(gesture.kind === "pan" && gesture.swipe)) {
+        ctrl.releasePan(bounds, cancelled || gesture.kind === "pinch");
+      }
+      return;
     }
     beginGesture();
   };
@@ -691,9 +802,9 @@ export function ImageViewer({
       tapTimerRef.current = null;
     }
     const focus = toViewerPoint(event.clientX, event.clientY, readViewportRect());
-    const now = transformRef.current;
+    const now = motionCtrlRef.current!.currentTransform;
     const nextScale = nextDoubleTapScale(now.scale, maxScale);
-    commitTransform(zoomAt(now, focus, focus, nextScale));
+    commitTransform(zoomAt(now, focus, focus, nextScale), true);
   };
 
   /** 桌面鼠标移动：唤回控件、重新计时，并按离左右边缘的距离显示翻图箭头。 */
@@ -721,20 +832,20 @@ export function ImageViewer({
   };
 
   const zoomAroundCenter = (factor: number) => {
-    const now = transformRef.current;
+    const now = motionCtrlRef.current!.currentTransform;
     const nextScale = clampScale(now.scale * factor, MIN_IMAGE_SCALE, maxScale);
-    commitTransform(zoomAt(now, { x: 0, y: 0 }, { x: 0, y: 0 }, nextScale));
+    commitTransform(zoomAt(now, { x: 0, y: 0 }, { x: 0, y: 0 }, nextScale), true);
   };
 
   /** 百分比：适配 ↔ 原始大小（1:1）。 */
   const toggleFitOrActual = () => {
-    const now = transformRef.current;
+    const now = motionCtrlRef.current!.currentTransform;
     const nextScale = fitOrActualTargetScale(now.scale, fitScale, maxScale);
     if (isAtFit(nextScale)) {
-      commitTransform({ scale: MIN_IMAGE_SCALE, x: 0, y: 0 });
+      commitTransform({ scale: MIN_IMAGE_SCALE, x: 0, y: 0 }, true);
       return;
     }
-    commitTransform(zoomAt(now, { x: 0, y: 0 }, { x: 0, y: 0 }, nextScale));
+    commitTransform(zoomAt(now, { x: 0, y: 0 }, { x: 0, y: 0 }, nextScale), true);
   };
 
   if (!image || !current) return null;
@@ -744,7 +855,6 @@ export function ImageViewer({
     "image-viewer",
     chromeVisible ? "" : "is-chrome-hidden",
     atFit ? "is-fit" : "is-zoomed",
-    swipeOffset !== 0 ? "is-swiping" : "",
   ]
     .filter(Boolean)
     .join(" ");
@@ -777,6 +887,7 @@ export function ImageViewer({
       >
         <div ref={paintSurfaceRef} className="image-viewer-paint-surface">
           <img
+            ref={imgRef}
             className="image-viewer-image"
             src={current.src}
             alt={current.alt}
@@ -784,7 +895,7 @@ export function ImageViewer({
             style={{
               width: baseWidth,
               height: baseHeight,
-              transform: `translate(${transform.x + swipeOffset}px, ${transform.y}px) rotate(${quarterTurns * 90}deg) scale(${transform.scale})`,
+              transform: formatImageTransform(transform, 0, quarterTurns * 90),
             }}
           />
         </div>

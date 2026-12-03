@@ -67,7 +67,7 @@ import {
 import { CHAPTER_KEY_ATTRIBUTE, commitContinuousGeometry } from "./continuousGeometryCommit";
 import { classifyChapterMeasurement } from "./continuousChapterGeometry";
 import type { PersistedNavigationAnchor } from "../render/navigationAnchor";
-import { DampedScrollAnimator } from "./dampedScroll";
+import { DampedScrollAnimator, WheelInputClassifier } from "./dampedScroll";
 import { createSettingsReloadDebouncer } from "./settingsReload";
 import type { ScrubToken } from "./readerProgressAxis";
 import {
@@ -489,13 +489,15 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
     const measureRetriesRef = useRef(new Map<string, number>());
     const checkVisibleChapterRef = useRef<(() => void) | null>(null);
 
-    // 宿主滚轮/视口跳转的阻尼动画（B-134 手感）
+    // 宿主滚轮/视口跳转的阻尼动画（B-134 手感，P1-03 120Hz 帧率无关化）
     const dampedScrollRef = useRef(
       new DampedScrollAnimator({
         request: (callback) => window.requestAnimationFrame(callback),
         cancel: (handle) => window.cancelAnimationFrame(handle),
+        nowMs: () => (typeof performance !== "undefined" ? performance.now() : Date.now()),
       })
     );
+    const wheelClassifierRef = useRef(new WheelInputClassifier());
 
     // 设置变更重载：已挂载章节必须用新主题/字号重新 sanitize，否则书页主题不跟随
     const settingsIdentityRef = useRef<ReaderSettings | null>(null);
@@ -2862,6 +2864,35 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
       setRibbonMarks((prev) => JSON.stringify(prev) === JSON.stringify(next) ? prev : next);
     }, [isLinearNoChapter, layout, slotUpdateNonce, props.bookmarks, viewportWidth]);
 
+    // P1-03：以原生非 passive 监听替代 React 18 被动 onWheel，修正 preventDefault 失效；
+    // 高精度触控板连续像素流与 ctrl/meta 缩放手势直接放行原生 120Hz 滚动，离散鼠标滚轮走阻尼动画。
+    useEffect(() => {
+      if (isLinearNoChapter) return;
+      const container = containerRef.current;
+      if (!container || typeof container.addEventListener !== "function") return;
+      const onWheel = (e: WheelEvent): void => {
+        if (inputPaused) {
+          e.preventDefault();
+          return;
+        }
+        if (e.ctrlKey || e.metaKey) return;
+        if (wheelClassifierRef.current.shouldUseNativeScroll(e)) {
+          dampedScrollRef.current.stop();
+          noteScrollActivity();
+          return;
+        }
+        if (e.deltaY !== 0) {
+          e.preventDefault();
+          const deltaY = continuousWheelPixels(e.deltaY, e.deltaMode, 28, V);
+          handleExternalWheelPixels(deltaY);
+        }
+      };
+      container.addEventListener("wheel", onWheel, { passive: false });
+      return () => {
+        container.removeEventListener("wheel", onWheel);
+      };
+    }, [V, handleExternalWheelPixels, inputPaused, isLinearNoChapter, noteScrollActivity]);
+
     // 若当前是 linear=no 辅助章节，展示单章临时视图
     if (isLinearNoChapter) {
       return (
@@ -2933,17 +2964,6 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
         className="reader reader-continuous"
         data-overlay-input={inputPaused ? "true" : undefined}
         onScroll={handleHostScroll}
-        onWheel={(e) => {
-          if (inputPaused) {
-            e.preventDefault();
-            return;
-          }
-          if (e.deltaY !== 0) {
-            e.preventDefault();
-            const deltaY = continuousWheelPixels(e.deltaY, e.deltaMode, 28, V);
-            handleExternalWheelPixels(deltaY);
-          }
-        }}
         style={{
           // 重排补偿由阅读器自己写入 scrollTop；浏览器 scroll anchoring 若同时
           // 生效会与补偿互相抵消，这里关闭它，也不为每张图加补偿监听。
