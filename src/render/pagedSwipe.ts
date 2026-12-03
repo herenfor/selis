@@ -39,11 +39,20 @@ export const PAGED_SWIPE_INTENT_PX = 8;
 export const PAGED_SWIPE_THRESHOLD_PX = 24;
 /** 快速轻拂触发翻页或反向取消的最小离手速度（px/ms）。 */
 export const PAGED_SWIPE_FLICK_VELOCITY = 0.35;
-/** 触发快速轻拂翻页的最小物理位移（px），防止微小抖动误翻。 */
-export const PAGED_SWIPE_MIN_FLICK_PX = 10;
-const SUPPRESS_CLICK_MS = 700;
+/** 触发快速轻拂翻页的最小物理位移（px），严格大于 plainTap 的 10px 容差，防止微小轻拂与轻点重叠。 */
+export const PAGED_SWIPE_MIN_FLICK_PX = 12;
+/** 翻页后仅对同源触摸或附近坐标的延迟兼容 click 生效的抑制窗（与 plainTap 对齐，避免误吞二合一鼠标点击）。 */
+const SUPPRESS_CLICK_MS = 350;
+const SUPPRESS_CLICK_RADIUS_PX = 24;
 /** 拖出后又往回收超过该距离，视为用户反悔，不翻页。 */
 export const PAGED_SWIPE_REVERSAL_PX = 48;
+
+const touchEventsConsumedBySwipe = new WeakSet<Event>();
+
+/** 同目标上同时安装的 plainTap 用于判断当前触摸事件是否已被横向翻页手势独占。 */
+export function isTouchEventConsumedBySwipe(event: Event): boolean {
+  return touchEventsConsumedBySwipe.has(event);
+}
 
 function isInteractiveTarget(target: EventTarget | null): boolean {
   const element = target as (Element & { closest?: (selector: string) => Element | null }) | null;
@@ -77,6 +86,8 @@ export function installPagedSwipe(target: Document | HTMLElement, handlers: Page
   let tracking = false;
   let startX = 0;
   let startY = 0;
+  let startClientX = Number.NaN;
+  let startClientY = Number.NaN;
   /** 一旦跨过横向死区并锁定为横向拖拽，touchend 严禁再复查 HORIZONTAL_RATIO。 */
   let lockedHorizontal = false;
   /** 首次跨过死区时记录的带符号死区偏移（±8px），使第 1 帧预览从 0px 平滑起步。 */
@@ -84,6 +95,10 @@ export function installPagedSwipe(target: Document | HTMLElement, handlers: Page
   let lastPreviewDx: number | null = null;
   let peakAbsDx = 0;
   let suppressClickUntil = 0;
+  let suppressStartClientX = Number.NaN;
+  let suppressStartClientY = Number.NaN;
+  let suppressEndClientX = Number.NaN;
+  let suppressEndClientY = Number.NaN;
   /** 本手势的横向意图已交给原生滚动。 */
   let native = false;
   /** 宿主要求忽略本手势（未就绪、浮层等）：原生横向滚动也必须拦下。 */
@@ -143,6 +158,8 @@ export function installPagedSwipe(target: Document | HTMLElement, handlers: Page
     tracking = true;
     startX = x(touch);
     startY = y(touch);
+    startClientX = Number.isFinite(touch.clientX) ? touch.clientX : Number.NaN;
+    startClientY = Number.isFinite(touch.clientY) ? touch.clientY : Number.NaN;
     velocityTracker.addSample(0, now());
   };
 
@@ -171,6 +188,7 @@ export function installPagedSwipe(target: Document | HTMLElement, handlers: Page
         deadzoneOffset = Math.sign(rawDx) * PAGED_SWIPE_INTENT_PX;
         if (handlers.nativeScroll?.(rawDx < 0 ? 1 : -1)) native = true;
       }
+      touchEventsConsumedBySwipe.add(event);
       if (native) {
         // 原生滚动接手：不拦截、不预览；只记录以便抬手时不再重复翻页。
         peakAbsDx = Math.max(peakAbsDx, Math.abs(rawDx));
@@ -223,6 +241,9 @@ export function installPagedSwipe(target: Document | HTMLElement, handlers: Page
       !handlers.shouldIgnore(event) &&
       horizontalEligible &&
       (qualifiedByDistance || qualifiedByFlick);
+    if (lockedHorizontal || committing) {
+      touchEventsConsumedBySwipe.add(event);
+    }
     if (!committing) {
       // 回弹前若末帧坐标有位移，先把末帧样本提交到预览，再归零释放以精确承接离手速度。
       if (lockedHorizontal && touch && lastPreviewDx !== previewDx) {
@@ -232,10 +253,18 @@ export function installPagedSwipe(target: Document | HTMLElement, handlers: Page
       return;
     }
     const commitDirNegative = previewDx !== 0 ? previewDx < 0 : rawDx < 0;
+    const savedStartClientX = startClientX;
+    const savedStartClientY = startClientY;
+    const savedEndClientX = touch && Number.isFinite(touch.clientX) ? touch.clientX : Number.NaN;
+    const savedEndClientY = touch && Number.isFinite(touch.clientY) ? touch.clientY : Number.NaN;
     clearState();
     if (handlers.onCommitPreview) handlers.onCommitPreview(previewDx);
     else handlers.onPreview?.(null);
     suppressClickUntil = Date.now() + SUPPRESS_CLICK_MS;
+    suppressStartClientX = savedStartClientX;
+    suppressStartClientY = savedStartClientY;
+    suppressEndClientX = savedEndClientX;
+    suppressEndClientY = savedEndClientY;
     if (commitDirNegative) handlers.onNext();
     else handlers.onPrev();
   };
@@ -254,7 +283,24 @@ export function installPagedSwipe(target: Document | HTMLElement, handlers: Page
   };
 
   const onClickCapture = (event: Event): void => {
-    if (Date.now() >= suppressClickUntil) return;
+    if (Date.now() >= suppressClickUntil) {
+      suppressClickUntil = 0;
+      return;
+    }
+    const pointerType = (event as PointerEvent).pointerType;
+    const capabilities = (event as UIEvent & { sourceCapabilities?: { firesTouchEvents?: boolean } }).sourceCapabilities;
+    const explicitTouch = pointerType === "touch" || capabilities?.firesTouchEvents === true;
+    if (!explicitTouch) {
+      const clickX = (event as MouseEvent).clientX;
+      const clickY = (event as MouseEvent).clientY;
+      const hasStartCoords = Number.isFinite(suppressStartClientX) && Number.isFinite(suppressStartClientY);
+      const hasEndCoords = Number.isFinite(suppressEndClientX) && Number.isFinite(suppressEndClientY);
+      if (Number.isFinite(clickX) && Number.isFinite(clickY) && (hasStartCoords || hasEndCoords)) {
+        const nearEnd = hasEndCoords && Math.hypot(clickX - suppressEndClientX, clickY - suppressEndClientY) <= SUPPRESS_CLICK_RADIUS_PX;
+        const nearStart = hasStartCoords && Math.hypot(clickX - suppressStartClientX, clickY - suppressStartClientY) <= SUPPRESS_CLICK_RADIUS_PX;
+        if (!nearEnd && !nearStart) return;
+      }
+    }
     suppressClickUntil = 0;
     event.preventDefault();
     // Image/link activation also listens on this same document in capture phase.

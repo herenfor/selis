@@ -521,7 +521,7 @@ export function useBookOpen({
             if (!restored) {
               shelfBusyRef.current = false;
               setShelfBusy(false);
-              setPhase({ phase: "idle" });
+              setPhase(activeSessionRef.current ? { phase: "ready" } : { phase: "idle" });
               setSearchNavigationBusy(false);
               return;
             }
@@ -536,7 +536,7 @@ export function useBookOpen({
             if (!selected || Array.isArray(selected)) {
               shelfBusyRef.current = false;
               setShelfBusy(false);
-              setPhase({ phase: "idle" });
+              setPhase(activeSessionRef.current ? { phase: "ready" } : { phase: "idle" });
               setSearchNavigationBusy(false);
               return;
             }
@@ -869,25 +869,12 @@ export function useBookOpen({
     let outcome = "saved";
     try {
       const lease = activeProgressLeaseRef.current;
-      if (lease) {
-        const saved = await progressWriterRef.current?.flush(lease);
-        if (saved?.status === "failed") {
-          if (!leaveUnsaved) throw saved.error;
-          // Explicit user choice after a failed save: never block leaving.
-          // The sample moves to the local checkpoint; if even that cannot
-          // run, the lane stays paused and a later open/close retries it.
-          const writer = progressWriterRef.current!;
-          if (releaseUnsavedLane(writer, lease, retainUnsavedSample(lease)) === "checkpoint") {
-            await getShelfStore().closeProgressLease?.(lease).catch(() => undefined);
-            activeProgressLeaseRef.current = null;
-          }
-          setShelfError(uiText("notice.progress.saveFailed", { error: String(saved.error) }));
-          outcome = "left-unsaved";
-        } else {
-          progressWriterRef.current?.retire(lease);
-          await getShelfStore().closeProgressLease?.(lease);
-          activeProgressLeaseRef.current = null;
-        }
+      // Phase 1: Flush the active lease FIRST without retiring or closing it yet, so
+      // if any background kept-alive tab fails to save and the user cancels leaving,
+      // the active book still retains a live, writable progress lease.
+      const activeFlush = lease ? await progressWriterRef.current?.flush(lease) : undefined;
+      if (activeFlush?.status === "failed" && !leaveUnsaved) {
+        throw activeFlush.error;
       }
       persistChapterCountCache();
       if (drainKeptTabsForLeave) {
@@ -896,6 +883,25 @@ export function useBookOpen({
           shelfBusyRef.current = false;
           setShelfBusy(false);
           return false;
+        }
+      }
+      // Phase 2: All background tabs drained (or none present); now commit active lease release.
+      if (lease) {
+        if (activeFlush?.status === "failed") {
+          // Explicit user choice after a failed save: never block leaving.
+          // The sample moves to the local checkpoint; if even that cannot
+          // run, the lane stays paused and a later open/close retries it.
+          const writer = progressWriterRef.current!;
+          if (releaseUnsavedLane(writer, lease, retainUnsavedSample(lease)) === "checkpoint") {
+            await getShelfStore().closeProgressLease?.(lease).catch(() => undefined);
+            if (activeProgressLeaseRef.current === lease) activeProgressLeaseRef.current = null;
+          }
+          setShelfError(uiText("notice.progress.saveFailed", { error: String(activeFlush.error) }));
+          outcome = "left-unsaved";
+        } else {
+          progressWriterRef.current?.retire(lease);
+          await getShelfStore().closeProgressLease?.(lease);
+          if (activeProgressLeaseRef.current === lease) activeProgressLeaseRef.current = null;
         }
       }
       recordLifecycleDiagnostic("back_to_shelf", { stage: "save", result: outcome });

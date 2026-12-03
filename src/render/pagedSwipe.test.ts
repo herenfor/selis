@@ -332,6 +332,54 @@ describe("paged swipe input", () => {
     expect(onPrev).not.toHaveBeenCalled();
     expect(onPreview).toHaveBeenLastCalledWith(null);
   });
+
+  it("同目标同时安装 pagedSwipe 与 plainTap 时，快速轻拂只翻页不触发轻点，且远端鼠标点击不被 700ms 误吞", async () => {
+    const { installPlainTap } = await import("./plainTap");
+    const { document } = parseHTML(`<html><body><p id="text">正文</p></body></html>`);
+    const text = document.getElementById("text")!;
+    Object.defineProperty(Object.getPrototypeOf(document.documentElement.style), "getPropertyPriority", {
+      value: () => "", configurable: true,
+    });
+    let clock = 0;
+    const onNext = vi.fn();
+    const onPrev = vi.fn();
+    const onTap = vi.fn();
+    installPagedSwipe(document, { onNext, onPrev, shouldIgnore: () => false, now: () => clock });
+    installPlainTap(document, { onTap });
+
+    const fireTouch = (type: string, x: number, y: number, dt = 0) => {
+      clock += dt;
+      const event = new (document.defaultView as any).Event(type, { bubbles: true, cancelable: true });
+      const pt = { clientX: x, clientY: y, screenX: x, screenY: y };
+      Object.defineProperty(event, "touches", { value: type === "touchend" ? [] : [pt] });
+      Object.defineProperty(event, "changedTouches", { value: [pt] });
+      text.dispatchEvent(event);
+    };
+
+    // 1) 10px 轻拂（<= MOVE_TOLERANCE_PX）：不构成翻页，也不双触发
+    fireTouch("touchstart", 100, 100, 0);
+    fireTouch("touchend", 90, 100, 15);
+    expect(onNext).toHaveBeenCalledTimes(0);
+
+    // 2) 14px 快速轻拂：翻页 1 次、轻点严格 0 次（即使无中间 touchmove）
+    onTap.mockClear();
+    fireTouch("touchstart", 200, 100, 100);
+    fireTouch("touchend", 186, 100, 15);
+    expect(onNext).toHaveBeenCalledTimes(1);
+    expect(onTap).toHaveBeenCalledTimes(0);
+
+    // 3) 翻页后二合一设备在远处（400, 300）真实鼠标点击不被抑制窗吞掉
+    const farClick = new (document.defaultView as any).Event("click", { bubbles: true, cancelable: true });
+    Object.assign(farClick, { clientX: 400, clientY: 300, pointerType: "mouse" });
+    text.dispatchEvent(farClick);
+    expect(farClick.defaultPrevented).toBe(false);
+
+    // 4) 同坐标（186, 100）兼容点击仍被拦截，防止翻页误激活链接
+    const nearClick = new (document.defaultView as any).Event("click", { bubbles: true, cancelable: true });
+    Object.assign(nearClick, { clientX: 186, clientY: 100 });
+    text.dispatchEvent(nearClick);
+    expect(nearClick.defaultPrevented).toBe(true);
+  });
 });
 
 describe("paged swipe handing over to native scroll-snap", () => {

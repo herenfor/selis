@@ -131,4 +131,35 @@ describe("useBookContentPermissions", () => {
       await t.dom.dispose();
     }
   });
+
+  it("isolates per-book grants so enabling network/JS on Book A never leaks back onto kept-alive Book B", async () => {
+    const t = setup();
+    const bookA = book();
+    const bookB = book();
+    try {
+      // Open Book B first with permissions off
+      await t.dom.render(createElement(Host, { book: bookB, api: t.api }));
+      expect(t.current().networkEnabled).toBe(false);
+      expect(t.current().javascriptEnabled).toBe(false);
+
+      // Switch to Book A and enable both network and JS
+      await t.dom.render(createElement(Host, { book: bookA, api: t.api }));
+      await t.dom.run(() => {
+        t.current().setNetworkEnabled(true);
+        t.current().setJavascriptEnabled(true);
+      });
+      const grantA = t.current().renderPermissions;
+      expect(grantA?.networkEnabled).toBe(true);
+      expect(grantA?.javascriptEnabled).toBe(true);
+
+      // Switch back to kept-alive Book B: Book B stays unauthorized and Book A's signal is aborted
+      await t.dom.render(createElement(Host, { book: bookB, api: t.api }));
+      expect(grantA!.signal.aborted).toBe(true);
+      expect(t.current().networkEnabled).toBe(false);
+      expect(t.current().javascriptEnabled).toBe(false);
+      expect(t.current().renderPermissions).toBeUndefined();
+    } finally {
+      await t.dom.dispose();
+    }
+  });
 });

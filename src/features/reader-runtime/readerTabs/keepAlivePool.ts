@@ -10,6 +10,7 @@
  * 3. 本模块纯 TypeScript、零 DOM／React 依赖，可直接单测所有 LRU 淘汰与所有权语义。
  */
 import type { Book } from "../../../core/types";
+import type { BookContentPermissions } from "../../../render/bookContent/permissions";
 import type { ChapterState, MediaReadingAnchor } from "../../../render/paginator";
 import type { ResourceServer } from "../../../render/resources";
 import type { ChapterCountCollection } from "../../../ui/chapterCounts";
@@ -51,6 +52,8 @@ export interface KeptAliveTabSession {
   chapterState: ChapterState;
   displayReady: boolean;
   displayedOnce: boolean;
+  /** 绑定到本标签所属 Book 的联网/脚本授权快照，杜绝跨书透传前台授权。 */
+  bookContentPermissions?: BookContentPermissions;
   readerHandle: ReaderHandle | null;
 }
 

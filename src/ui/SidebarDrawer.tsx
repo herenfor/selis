@@ -378,16 +378,11 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
     });
   };
 
+  const restoredTabsRef = useRef<Set<SidebarTab>>(new Set());
+
   useLayoutEffect(() => {
+    restoredTabsRef.current.clear();
     if (!visible) return;
-    for (const tab of SIDEBAR_TABS) {
-      const pane = paneRefs.current[tab];
-      if (!pane) continue;
-      // The TOC owns its measured window and first-open centering.
-      if (tab === "toc") continue;
-      if (memory.scrollTop[tab] !== undefined) pane.scrollTop = memory.scrollTop[tab]!;
-      memory.scrollTop[tab] = pane.scrollTop;
-    }
     const binding = installSidebarSwipe(
       viewportRef.current!,
       trackRef.current!,
@@ -402,6 +397,19 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
     motionRef.current = binding.motion;
     return () => { binding.dispose(); motionRef.current = undefined; };
   }, [visible, memory]);
+
+  // 仅在对应非目录页签首次挂载且抽屉可见时恢复一次 scrollTop，避免尚未挂载的空 pane 把已保存进度夹到 0 写回 memory。
+  useLayoutEffect(() => {
+    if (!visible) return;
+    for (const tab of SIDEBAR_TABS) {
+      if (tab === "toc" || !mountedTabs.has(tab) || restoredTabsRef.current.has(tab)) continue;
+      const pane = paneRefs.current[tab];
+      if (!pane) continue;
+      if (memory.scrollTop[tab] !== undefined) pane.scrollTop = memory.scrollTop[tab]!;
+      memory.scrollTop[tab] = pane.scrollTop;
+      restoredTabsRef.current.add(tab);
+    }
+  }, [visible, memory, mountedTabs]);
 
   useLayoutEffect(() => {
     motionRef.current?.select(SIDEBAR_TABS.indexOf(activeTab), false, false);
@@ -439,7 +447,10 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
     "aria-hidden": activeTab !== tab,
     // React 18 does not type inert; the native attribute also removes hidden controls from tab order.
     ...(activeTab !== tab ? { inert: "" } : {}),
-    onScroll: (event: React.UIEvent<HTMLDivElement>) => { memory.scrollTop[tab] = event.currentTarget.scrollTop; },
+    onScroll: (event: React.UIEvent<HTMLDivElement>) => {
+      if (!mountedTabs.has(tab)) return;
+      memory.scrollTop[tab] = event.currentTarget.scrollTop;
+    },
   });
 
   const onPreparedRef = useRef(onPrepared);

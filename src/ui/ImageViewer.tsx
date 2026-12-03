@@ -326,19 +326,26 @@ export function ImageViewer({
     resetView();
   }, [open, image, index, resetView]);
 
-  // 尺寸/横竖屏/旋转变化：保留有效缩放比例，重新约束平移。
+  // 尺寸/横竖屏/旋转变化：从控制器实时读取当前位置（含惯性/弹簧定格），避免跳回旧 transformRef。
   useEffect(() => {
-    const now = transformRef.current;
+    const ctrl = motionCtrlRef.current!;
+    if (skipNextBoundsSyncRef.current) {
+      skipNextBoundsSyncRef.current = false;
+      const now = ctrl.currentTransform;
+      const scale = clampScale(now.scale, MIN_IMAGE_SCALE, maxScale);
+      const settled = clampImagePan({ ...now, scale }, boundsWidth, boundsHeight, size.width, size.height);
+      transformRef.current = settled;
+      setTransform(settled);
+      return;
+    }
+    const idle = pointersRef.current.size === 0 && gestureRef.current === null;
+    const now = idle ? ctrl.captureLiveTransform() : ctrl.currentTransform;
     const scale = clampScale(now.scale, MIN_IMAGE_SCALE, maxScale);
     const settled = clampImagePan({ ...now, scale }, boundsWidth, boundsHeight, size.width, size.height);
     transformRef.current = settled;
     setTransform(settled);
-    if (skipNextBoundsSyncRef.current) {
-      skipNextBoundsSyncRef.current = false;
-      return;
-    }
-    if (pointersRef.current.size === 0 && gestureRef.current === null) {
-      motionCtrlRef.current!.syncState(settled, quarterTurnsRef.current * 90, 0);
+    if (idle) {
+      ctrl.syncState(settled, quarterTurnsRef.current * 90, 0);
     }
   }, [boundsWidth, boundsHeight, maxScale, size.width, size.height]);
 
@@ -587,7 +594,7 @@ export function ImageViewer({
       syncInteractiveDegraded();
       const focus = toViewerPoint(event.clientX, event.clientY, readViewportRect());
       const factor = wheelZoomFactor(event.deltaY);
-      const now = transformRef.current;
+      const now = motionCtrlRef.current!.captureLiveTransform();
       const nextScale = clampScale(now.scale * factor, MIN_IMAGE_SCALE, maxScale);
       commitTransform(zoomAt(now, focus, focus, nextScale));
     };
@@ -653,12 +660,13 @@ export function ImageViewer({
     cachedStageRectRef.current = readViewportRect();
     pointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
     draggedRef.current = false;
-    // 触屏在适配态单指横滑 = 换图；放大后单指拖动仍是平移。
+    // 起手先定格在途惯性/弹簧再判定适配态，避免 2x->1x 回缩弹簧中途按下被误判为 fit 切图。
+    const liveTransform = motionCtrlRef.current!.captureLiveTransform();
     const swipe =
       event.pointerType === "touch" &&
       pointersRef.current.size === 1 &&
       total > 1 &&
-      isAtFit(motionCtrlRef.current!.currentTransform.scale);
+      isAtFit(liveTransform.scale);
     beginGesture(swipe);
   };
 

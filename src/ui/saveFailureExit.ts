@@ -2,12 +2,12 @@ import type { ProgressLease } from "./portableState/ownedProgressSessions";
 import type { ScopedProgressWriter } from "./progressWriter";
 
 /** Where the user was going when the progress save failed. */
-export type SaveFailureExitKind = "shelf" | "window";
+export type SaveFailureExitKind = "shelf" | "window" | "close-tab";
 
-export interface SaveFailurePrompt {
-  readonly kind: SaveFailureExitKind;
-  readonly error: string;
-}
+export type SaveFailurePrompt =
+  | { readonly kind: "shelf"; readonly error: string }
+  | { readonly kind: "window"; readonly error: string }
+  | { readonly kind: "close-tab"; readonly closingId: string; readonly error: string };
 
 export type UnsavedLaneRelease = "checkpoint" | "kept";
 

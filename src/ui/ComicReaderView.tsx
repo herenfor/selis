@@ -157,7 +157,7 @@ export const ComicReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
   const syncComicDegradedRef = useRef(syncComicDegraded);
   syncComicDegradedRef.current = syncComicDegraded;
   const flushDeferredReadyRedraw = () => {
-    if (!pendingReadyRedrawRef.current) return;
+    if (owner.current?.closed || !pendingReadyRedrawRef.current) return;
     if (comicScrollActiveRef.current || comicWheelActiveRef.current || stripGesture.current || gesture.current) return;
     pendingReadyRedrawRef.current = false;
     redraw(n => n + 1);
@@ -297,6 +297,7 @@ export const ComicReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
     const z = zoom.current;
     zoom.current = null; gesture.current = null;
     syncComicDegradedRef.current();
+    flushDeferredReadyRedrawRef.current();
     if (!z) return;
     const from = z.el.style.transform;
     z.el.style.transform = ""; z.el.style.transformOrigin = ""; z.el.classList.remove("is-zooming");
@@ -509,11 +510,13 @@ export const ComicReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
     endZoom();
     screenShift.current = null;
     setIntersectingScreen(null);
-    if (!scroll && stripZoom.current !== 1) {
+    if (!scroll && (stripZoom.current !== 1 || stripGesture.current !== null)) {
+      stripZoomCtrlRef.current.cancel();
       stripZoom.current = 1; stripGesture.current = null;
       syncComicDegradedRef.current();
       track.current?.style.removeProperty("--comic-strip-zoom");
       setZoomed(false);
+      flushDeferredReadyRedrawRef.current();
     }
     alignment.current = { ...position.current };
     if (align(alignment.current) && visible().every(i => decoded.current.has(i))) alignment.current = null;
@@ -745,6 +748,11 @@ export const ComicReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
     return () => {
       zoomCtrl.cancel();
       cachedRect = null;
+      if (stripGesture.current !== null) {
+        stripGesture.current = null;
+        syncComicDegradedRef.current();
+        flushDeferredReadyRedrawRef.current();
+      }
       el.removeEventListener("touchstart", start);
       el.removeEventListener("touchmove", move);
       el.removeEventListener("touchend", end);

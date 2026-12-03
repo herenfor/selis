@@ -5,8 +5,7 @@ import type { AppPlatform } from "../config/appPlatform";
 import type { BookContentPermissions } from "../render/bookContent/permissions";
 import { readBookContentDefaults, writeBookContentDefaults, type BookContentDefaults } from "./bookContentPreferences";
 
-interface Grants {
-  book: Book;
+interface BookGrantState {
   networkEnabled: boolean;
   javascriptEnabled: boolean;
 }
@@ -23,38 +22,52 @@ export interface BookContentPermissionControls {
 export function useBookContentPermissions(book: Book | null, spineIndex: number, platform: AppPlatform): BookContentPermissionControls {
   if ((platform !== "windows" && platform !== "android") || (book?.sourceFormat ?? "epub") !== "epub") book = null;
   const chapterPath = book ? spineItemPath(book, spineIndex) : undefined;
-  // Remembered last choice seeds every newly opened book; the live grants below
-  // still belong to one book and reset when the book changes.
+  // Remembered last choice seeds every newly opened book; each opened Book
+  // keeps its own independent grant record so switching keep-alive tabs never
+  // leaks one book's authorization onto another book.
   const [defaults, setDefaults] = useState<BookContentDefaults>(readBookContentDefaults);
-  // Only update() writes the defaults, so the ref always holds the latest choice
-  // even before React commits the state update.
   const defaultsRef = useRef(defaults);
-  const [grants, setGrants] = useState<Grants | null>(null);
-  const networkEnabled = !!book && (grants?.book === book ? grants.networkEnabled : defaults.networkEnabled);
-  const javascriptEnabled = !!book && (grants?.book === book ? grants.javascriptEnabled : defaults.javascriptEnabled);
+  const grantsByBookRef = useRef<WeakMap<Book, BookGrantState>>(new WeakMap());
+  const [, setGrantRevision] = useState(0);
+
+  let bookGrant: BookGrantState | null = null;
+  if (book) {
+    bookGrant = grantsByBookRef.current.get(book) ?? null;
+    if (!bookGrant) {
+      bookGrant = {
+        networkEnabled: defaultsRef.current.networkEnabled,
+        javascriptEnabled: defaultsRef.current.javascriptEnabled,
+      };
+      grantsByBookRef.current.set(book, bookGrant);
+    }
+  }
+  const networkEnabled = Boolean(bookGrant?.networkEnabled);
+  const javascriptEnabled = Boolean(bookGrant?.javascriptEnabled);
   // The grant is book-scoped: turning a page must not abort it or change its
-  // identity, otherwise every chapter change looks like a settings change and
-  // the neighbour chapters lose their images.
+  // identity, while switching to another book aborts the previous book's
+  // controller so hidden tabs cannot continue live network fetches.
   const controller = useMemo(() => new AbortController(), [book, networkEnabled, javascriptEnabled]);
   const current = useRef(book);
   useLayoutEffect(() => {
     current.current = book;
-    setGrants(previous => previous?.book === book ? previous : null);
     return () => { current.current = null; };
   }, [book]);
   useLayoutEffect(() => () => controller.abort(), [controller]);
 
   function update(key: "networkEnabled" | "javascriptEnabled", enabled: boolean): void {
     if (!book || !chapterPath || current.current !== book) return;
-    // Persist the latest choice so the next book opens with it already on/off.
-    const next = { ...defaultsRef.current, [key]: enabled };
-    defaultsRef.current = next;
-    writeBookContentDefaults(next);
-    setDefaults(next);
-    setGrants(previous => {
-      const active = previous?.book === book ? previous : { book, ...next };
-      return active[key] === enabled ? previous : { ...active, [key]: enabled };
-    });
+    // Persist the latest choice so the next newly opened book starts with it.
+    const nextDefaults = { ...defaultsRef.current, [key]: enabled };
+    defaultsRef.current = nextDefaults;
+    writeBookContentDefaults(nextDefaults);
+    setDefaults(nextDefaults);
+    const existing = grantsByBookRef.current.get(book) ?? {
+      networkEnabled: nextDefaults.networkEnabled,
+      javascriptEnabled: nextDefaults.javascriptEnabled,
+    };
+    if (existing[key] === enabled) return;
+    grantsByBookRef.current.set(book, { ...existing, [key]: enabled });
+    setGrantRevision((n) => n + 1);
   }
 
   const renderPermissions = useMemo(() => (networkEnabled || javascriptEnabled)

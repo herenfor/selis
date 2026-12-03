@@ -204,7 +204,7 @@ export interface ShelfCardProps {
   onToggleSelected(id: string): void;
   onToggleFavorite?(entry: ShelfEntry): void;
   onRequestMenu?(target: ShelfMenuTarget, opener: ShelfMenuOpener): void;
-  onLongPress?(entry: ShelfEntry, kind: ShelfLongPress, point: { x: number; y: number }): void;
+  onLongPress?(entry: ShelfEntry, kind: ShelfLongPress, point: { x: number; y: number; pointerId?: number }): void;
 }
 
 export const ShelfCard = memo(function ShelfCard(props: ShelfCardProps) {

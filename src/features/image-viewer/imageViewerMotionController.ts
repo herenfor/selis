@@ -14,6 +14,8 @@ import {
   evaluateSpringProgress,
   highRefreshKeyframeCount,
 } from "../paged-reader/gesturePhysics";
+
+type SpringSettlePlan = ReturnType<typeof createSpringSettlePlan>;
 import {
   MIN_IMAGE_SCALE,
   clampImagePan,
@@ -105,6 +107,14 @@ export class ImageViewerMotionController {
   private paintDirty = false;
   private inertiaRaf: number | null = null;
   private activeAnimation: Animation | null = null;
+  private activeSpring: {
+    readonly kind: "transform" | "swipe" | "rotation";
+    readonly plan: SpringSettlePlan;
+    readonly duration: number;
+    readonly startTimeMs: number;
+    readonly from: ImageTransform;
+    readonly to: ImageTransform;
+  } | null = null;
   private readonly velX = new VelocityTracker({ windowMs: 36, idleMs: 60 });
   private readonly velY = new VelocityTracker({ windowMs: 36, idleMs: 60 });
 
@@ -130,9 +140,40 @@ export class ImageViewerMotionController {
     return this.rotationDeg;
   }
 
-  /** 开始新交互手势：中断所有惯性与弹簧过渡，重置速度采样器。 */
-  beginInteraction(): void {
+  /**
+   * 采样当前屏幕可见变换（若处于 WAAPI 弹簧过渡中途，按进度求值冻结当前位置；
+   * 若处于惯性滑行中途，直接定格在当前实时 `this.transform`），随后终止在途动画并返回实时变换。
+   */
+  captureLiveTransform(): ImageTransform {
+    const anim = this.activeAnimation;
+    const spring = this.activeSpring;
+    if (anim && spring && spring.kind === "transform" && anim.playState !== "finished") {
+      const ct = typeof anim.currentTime === "number" && Number.isFinite(anim.currentTime)
+        ? anim.currentTime
+        : null;
+      const nowMs = typeof performance !== "undefined" ? performance.now() : Date.now();
+      const elapsed = ct !== null ? ct : nowMs - spring.startTimeMs;
+      const midFlight = ct !== null
+        ? ct >= 0 && ct < spring.duration
+        : elapsed > 0 && elapsed < spring.duration;
+      if (midFlight && spring.duration > 0) {
+        const u = Math.max(0, Math.min(1, elapsed / spring.duration));
+        const p = evaluateSpringProgress(spring.plan, u);
+        this.transform = {
+          scale: spring.from.scale + (spring.to.scale - spring.from.scale) * p,
+          x: spring.from.x + (spring.to.x - spring.from.x) * p,
+          y: spring.from.y + (spring.to.y - spring.from.y) * p,
+        };
+      }
+    }
     this.stopAnimations();
+    this.paintNow();
+    return this.transform;
+  }
+
+  /** 开始新交互手势：采样并定格当前可见位置，中断惯性与弹簧过渡，重置速度采样器。 */
+  beginInteraction(): void {
+    this.captureLiveTransform();
     this.velX.reset();
     this.velY.reset();
   }
@@ -277,14 +318,14 @@ export class ImageViewerMotionController {
         this.transform,
         this.rotationDeg,
         this.rotationDeg,
+        "swipe",
       );
     }
   }
 
   /** 离散缩放过渡（双击放大、`+/-`、100% 适配切换）：同步写入终态并用 220ms 弹簧平滑过渡。 */
   animateTo(next: ImageTransform, bounds: ImageBounds, animate = true): ImageTransform {
-    this.stopAnimations();
-    const from = this.transform;
+    const from = this.captureLiveTransform();
     const clamped = clampImagePan(
       next,
       bounds.boundsWidth,
@@ -300,7 +341,7 @@ export class ImageViewerMotionController {
         Math.abs(clamped.x - from.x) > 0.5 ||
         Math.abs(clamped.y - from.y) > 0.5)
     ) {
-      this.runSpringTransition(from, clamped, this.rotationDeg, this.rotationDeg);
+      this.runSpringTransition(from, clamped, this.rotationDeg, this.rotationDeg, "transform");
     }
     this.callbacks.onSettled(clamped);
     return clamped;
@@ -308,15 +349,14 @@ export class ImageViewerMotionController {
 
   /** 90° 旋转弹簧过渡（沿最短方向旋转 delta * 90°，不反向转 270°）。 */
   animateRotation(nextQuarterTurns: number, deltaTurns: number): void {
-    this.stopAnimations();
-    const fromTransform = this.transform;
+    const fromTransform = this.captureLiveTransform();
     const targetDeg = nextQuarterTurns * 90;
     const startDeg = targetDeg - deltaTurns * 90;
     this.rotationDeg = targetDeg;
     this.transform = { scale: MIN_IMAGE_SCALE, x: 0, y: 0 };
     this.swipeOffset = 0;
     this.paintNow();
-    this.runSpringTransition(fromTransform, this.transform, startDeg, targetDeg);
+    this.runSpringTransition(fromTransform, this.transform, startDeg, targetDeg, "rotation");
   }
 
   /** 左右切图入场过渡（220ms 弹簧轻推 + 淡入）。 */
@@ -384,7 +424,10 @@ export class ImageViewerMotionController {
     if (this.activeAnimation) {
       const anim = this.activeAnimation;
       this.activeAnimation = null;
+      this.activeSpring = null;
       try { anim.cancel(); } catch { /* ignore */ }
+    } else {
+      this.activeSpring = null;
     }
   }
 
@@ -426,6 +469,7 @@ export class ImageViewerMotionController {
     to: ImageTransform,
     fromDeg: number,
     toDeg: number,
+    kind: "transform" | "swipe" | "rotation" = "transform",
   ): void {
     const img = this.img;
     if (!img || typeof img.animate !== "function" || prefersReducedMotion()) return;
@@ -460,10 +504,21 @@ export class ImageViewerMotionController {
     try {
       const anim = img.animate(frames, { duration, easing: "linear" });
       this.activeAnimation = anim;
-      void anim.finished?.then(
-        () => { if (this.activeAnimation === anim) this.activeAnimation = null; },
-        () => { if (this.activeAnimation === anim) this.activeAnimation = null; },
-      );
+      this.activeSpring = {
+        kind,
+        plan,
+        duration,
+        startTimeMs: typeof performance !== "undefined" ? performance.now() : Date.now(),
+        from,
+        to,
+      };
+      const clearActive = () => {
+        if (this.activeAnimation === anim) {
+          this.activeAnimation = null;
+          this.activeSpring = null;
+        }
+      };
+      void anim.finished?.then(clearActive, clearActive);
     } catch {
       /* 降级静态落位 */
     }

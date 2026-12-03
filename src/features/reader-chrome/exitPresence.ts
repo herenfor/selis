@@ -9,7 +9,9 @@
  * - 若传入 `immediate: true`（如从划词菜单直接切入笔记编辑器或关闭减少动效时时长为 0），则 0ms 立即卸载不叠层。
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+
+const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 export const POPOVER_CLOSE_MS = 120;
 export const DIALOG_CLOSE_MS = 160;
@@ -49,34 +51,53 @@ export function useExitValue<T>(
   closeMs: number | (() => number) = popoverCloseMs,
   immediate = false,
 ): ExitValueState<T> {
-  const [retained, setRetained] = useState<T | null>(value);
+  const open = value !== null;
+  const [present, setPresent] = useState(open);
+  const latestValueRef = useRef<T | null>(value);
   const closeMsRef = useRef(closeMs);
   closeMsRef.current = closeMs;
 
-  useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     if (value !== null) {
-      setRetained(value);
+      latestValueRef.current = value;
+    }
+  }, [value]);
+
+  useIsomorphicLayoutEffect(() => {
+    if (open && !present) {
+      setPresent(true);
+    }
+  }, [open, present]);
+
+  useEffect(() => {
+    if (open) return;
+    if (!present) {
+      latestValueRef.current = null;
       return;
     }
-    if (retained === null) return;
     if (immediate) {
-      setRetained(null);
+      latestValueRef.current = null;
+      setPresent(false);
       return;
     }
     const ms = typeof closeMsRef.current === "function" ? closeMsRef.current() : closeMsRef.current;
     if (!(ms > 0)) {
-      setRetained(null);
+      latestValueRef.current = null;
+      setPresent(false);
       return;
     }
-    const timer = setTimeout(() => setRetained(null), ms);
+    const timer = setTimeout(() => {
+      latestValueRef.current = null;
+      setPresent(false);
+    }, ms);
     return () => clearTimeout(timer);
-  }, [value, retained, immediate]);
+  }, [open, present, immediate]);
 
   if (value !== null) {
     return { value, closing: false };
   }
-  if (immediate || retained === null) {
+  if (immediate || !present || latestValueRef.current === null) {
     return { value: null, closing: false };
   }
-  return { value: retained, closing: true };
+  return { value: latestValueRef.current, closing: true };
 }

@@ -119,7 +119,14 @@ function usePaneVirtualSlice(
     setMeasureVersion((v) => v + 1);
   }, []);
 
-  return { windowSlice, measureItem };
+  // 在 flex-column + gap 容器内，topSpacerPx (= offsets[start]) 已含第 start-1 项后的 gap，
+  // 而 spacer 与首项之间还会产生一个 CSS flex gap，因此顶部占位扣除一次 gapPx 以保证总高与首项坐标精确守恒。
+  const topSpacerHeightPx =
+    windowSlice.virtualized && windowSlice.start > 0
+      ? Math.max(0, windowSlice.topSpacerPx - gapPx)
+      : 0;
+
+  return { windowSlice, topSpacerHeightPx, measureItem };
 }
 
 export interface SidebarBookmarkListProps {
@@ -130,6 +137,10 @@ export interface SidebarBookmarkListProps {
   onDeleteBookmark?: (id: string) => void;
   onAfterSelect?: () => void;
 }
+
+/** 与 `src/ui/sidebarDrawer.css` 中 `.sidebar-bookmark-list` / `.sidebar-notes-list` 的 flex gap 严格一致。 */
+export const SIDEBAR_BOOKMARK_GAP_PX = 4;
+export const SIDEBAR_NOTE_GAP_PX = 8;
 
 export const SidebarBookmarkList: React.FC<SidebarBookmarkListProps> = React.memo(({
   bookmarks,
@@ -142,15 +153,15 @@ export const SidebarBookmarkList: React.FC<SidebarBookmarkListProps> = React.mem
   const { t } = useUiText();
   const unknownTime = t("sidebar.unknownTime");
   const ids = useMemo(() => bookmarks.map((b) => b.id), [bookmarks]);
-  const { windowSlice, measureItem } = usePaneVirtualSlice(paneEl, ids, 68, 8, live);
+  const { windowSlice, topSpacerHeightPx, measureItem } = usePaneVirtualSlice(paneEl, ids, 68, SIDEBAR_BOOKMARK_GAP_PX, live);
   const visibleItems = windowSlice.virtualized
     ? bookmarks.slice(windowSlice.start, windowSlice.end)
     : bookmarks;
 
   return (
     <div className="sidebar-bookmark-list">
-      {windowSlice.virtualized && windowSlice.topSpacerPx > 0 && (
-        <div className="sidebar-virtual-spacer" style={{ height: windowSlice.topSpacerPx }} aria-hidden="true" />
+      {topSpacerHeightPx > 0 && (
+        <div className="sidebar-virtual-spacer" style={{ height: topSpacerHeightPx }} aria-hidden="true" />
       )}
       {visibleItems.map((b) => (
         <div
@@ -229,20 +240,21 @@ export const SidebarNoteList: React.FC<SidebarNoteListProps> = React.memo(({
   const { t } = useUiText();
   const unknownTime = t("sidebar.unknownTime");
   const ids = useMemo(() => notes.map((n) => n.id), [notes]);
-  const { windowSlice, measureItem } = usePaneVirtualSlice(paneEl, ids, 128, 10, live);
+  const { windowSlice, topSpacerHeightPx, measureItem } = usePaneVirtualSlice(paneEl, ids, 128, SIDEBAR_NOTE_GAP_PX, live);
   const visibleNotes = windowSlice.virtualized
     ? notes.slice(windowSlice.start, windowSlice.end)
     : notes;
 
   return (
     <div className="sidebar-notes-list">
-      {windowSlice.virtualized && windowSlice.topSpacerPx > 0 && (
-        <div className="sidebar-virtual-spacer" style={{ height: windowSlice.topSpacerPx }} aria-hidden="true" />
+      {topSpacerHeightPx > 0 && (
+        <div className="sidebar-virtual-spacer" style={{ height: topSpacerHeightPx }} aria-hidden="true" />
       )}
       {visibleNotes.map((note) =>
         pendingDeleteNotes.has(note.id) ? (
           <UndoPill
             key={note.id}
+            ref={windowSlice.virtualized ? (node) => measureItem(note.id, node) : undefined}
             className="sidebar-note-undo"
             message={note.content ? t("sidebar.note.deleted") : t("sidebar.highlight.deleted")}
             detail={undoDetail(note.content || note.selectedText)}

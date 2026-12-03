@@ -174,8 +174,53 @@ describe("shelfVirtualizer & Tier-0 drag/FLIP (P1-05)", () => {
     const container = {
       querySelectorAll: () => [cardA],
     } as unknown as HTMLElement;
-    const anims = playShelfCardFlip(container, new Map([["b:a", { left: 100, top: 100 }]]));
+    const settled = vi.fn();
+    const anims = playShelfCardFlip(container, new Map([["b:a", { left: 100, top: 100 }]]), 220, settled);
     expect(anims).toHaveLength(1);
     expect(animateSpy).toHaveBeenCalledTimes(1);
+    expect(cardA.dataset).toHaveProperty("shelfFlipActive", "true");
+    anims[0].onfinish?.(new Event("finish") as AnimationPlaybackEvent);
+    expect(cardA.dataset).not.toHaveProperty("shelfFlipActive");
+    expect(settled).toHaveBeenCalledTimes(1);
+  });
+
+  it("卡片 FLIP 动画进行中测量网格几何不受位移污染，rowStep 与静态布局保持一致", async () => {
+    const dom = createReactDomHarness();
+    try {
+      const container = dom.window.document.createElement("div");
+      const prefix = dom.window.document.createElement("div");
+      prefix.className = "shelf-book-prefix";
+      const grid = dom.window.document.createElement("div");
+      grid.className = "shelf-book-grid";
+      const card0 = dom.window.document.createElement("div");
+      card0.className = "shelf-card";
+      const card1 = dom.window.document.createElement("div");
+      card1.className = "shelf-card";
+      grid.appendChild(card0);
+      grid.appendChild(card1);
+      prefix.appendChild(grid);
+      container.appendChild(prefix);
+      dom.window.document.body.appendChild(container);
+
+      (dom.window as unknown as { getComputedStyle: typeof getComputedStyle }).getComputedStyle = ((el: Element) => {
+        if (el === grid) {
+          return { gridTemplateColumns: "200px", rowGap: "16px", gap: "16px", transform: "none" } as unknown as CSSStyleDeclaration;
+        }
+        return { zoom: "1", transform: "none" } as unknown as CSSStyleDeclaration;
+      }) as typeof getComputedStyle;
+      container.getBoundingClientRect = () => ({ top: 0, left: 0, width: 600, height: 800, right: 600, bottom: 800, x: 0, y: 0, toJSON() {} });
+      prefix.getBoundingClientRect = () => ({ top: 50, left: 0, width: 600, height: 400, right: 600, bottom: 450, x: 0, y: 50, toJSON() {} });
+      // 模拟 FLIP 途中两张卡片上下交叉：视觉 top 差值甚至为负 (-40px)，但卡片自身 height 仍为 180px + rowGap 16px = 196px
+      card0.dataset.shelfFlipActive = "true";
+      card0.getBoundingClientRect = () => ({ top: 200, left: 0, width: 200, height: 180, right: 200, bottom: 380, x: 0, y: 200, toJSON() {} });
+      card1.getBoundingClientRect = () => ({ top: 160, left: 0, width: 200, height: 180, right: 200, bottom: 340, x: 0, y: 160, toJSON() {} });
+
+      const { measureShelfGridGeometry } = await import("./shelfVirtualizer");
+      const geom = measureShelfGridGeometry(container);
+      expect(geom).not.toBeNull();
+      expect(geom!.rowStep).toBe(196);
+    } finally {
+      await dom.dispose();
+    }
   });
 });

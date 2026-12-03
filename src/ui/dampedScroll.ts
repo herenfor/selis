@@ -72,28 +72,28 @@ export function isPrecisionTrackpadPixelEvent(event: WheelLikeEvent): boolean {
  * 仍稳定判定为原生触控板流，不会中途切入离散滚轮阻尼造成粘滞顿挫。
  */
 export class WheelInputClassifier {
-  private trackpadUntil = 0;
+  private trackpadUntil = Number.NEGATIVE_INFINITY;
 
   shouldUseNativeScroll(event: WheelLikeEvent, now?: number): boolean {
     if (event.ctrlKey || event.metaKey) return true;
     const t = now ?? (typeof performance !== "undefined" ? performance.now() : Date.now());
     if (event.deltaMode !== 0) {
-      this.trackpadUntil = 0;
+      this.trackpadUntil = Number.NEGATIVE_INFINITY;
       return false;
     }
     if (isPrecisionTrackpadPixelEvent(event)) {
       this.trackpadUntil = t + TRACKPAD_STREAM_LEASE_MS;
       return true;
     }
+    // 仅由真实精密触控板像素流续租；普通鼠标离散滚轮刻度不得无限延长租期。
     if (t <= this.trackpadUntil) {
-      this.trackpadUntil = t + TRACKPAD_STREAM_LEASE_MS;
       return true;
     }
     return false;
   }
 
   reset(): void {
-    this.trackpadUntil = 0;
+    this.trackpadUntil = Number.NEGATIVE_INFINITY;
   }
 }
 

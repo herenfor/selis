@@ -1428,11 +1428,12 @@ export function ShelfView(props: ShelfViewProps) {
     }
     const el = levelPageRef.current;
     if (!el) return;
-    const anim = animateShelfLevelTransition(el, levelDepth < last.depth ? "back" : "forward");
+    const anim = animateShelfLevelTransition(el, levelDepth < last.depth ? "back" : "forward", virtualizer.remeasure);
     return () => {
       try { anim?.cancel(); } catch { /* noop */ }
+      delete el.dataset.shelfAnimating;
     };
-  }, [levelKey, levelDepth]);
+  }, [levelKey, levelDepth, virtualizer.remeasure]);
 
   // 点文件夹卡片在原地进入该文件夹页面，不再先开居中弹窗。
   const handleOpenFolderModal = useCallback((folderId: string) => {
@@ -1622,7 +1623,10 @@ export function ShelfView(props: ShelfViewProps) {
     () => `${levelKey}|${sort}|${visibleFolders.map((f) => f.id).join(",")}|${visible.map((b) => b.id).join(",")}`,
     [levelKey, sort, visibleFolders, visible],
   );
-  useShelfCardFlip(levelPageRef, cardFlipOrderKey, viewMode === "grid" && draggedEntry === null);
+  useShelfCardFlip(levelPageRef, cardFlipOrderKey, viewMode === "grid" && draggedEntry === null, {
+    levelKey,
+    onSettled: virtualizer.remeasure,
+  });
 
   // 拖动进行中，以及结束拖动的那一次 pointerup 所带的合成点击，不交给卡片；弹窗区域正常响应。
   // 只按手势吞掉这一次，不设时间窗，松手后的新点击立即可用。
@@ -1767,7 +1771,7 @@ export function ShelfView(props: ShelfViewProps) {
   }, [activeFolders, folderSubtreeBooksMap]);
 
   const handleBookLongPress = useCallback(
-    (entry: ShelfEntry, kind: ShelfLongPress, point: { x: number; y: number }): void => {
+    (entry: ShelfEntry, kind: ShelfLongPress, point: { x: number; y: number; pointerId?: number }): void => {
       armGestureTail();
       if (kind === "select") handleTouchLongPressSelect(entry.id);
       else if (kind === "drag") handleDragStart(entry, point);
@@ -1776,7 +1780,7 @@ export function ShelfView(props: ShelfViewProps) {
   );
 
   const handleFolderModalLongPress = useCallback(
-    (entry: ShelfEntry, kind: ShelfLongPress, point: { x: number; y: number }): void => {
+    (entry: ShelfEntry, kind: ShelfLongPress, point: { x: number; y: number; pointerId?: number }): void => {
       armGestureTail();
       if (kind === "drag") handleFolderBookDragStart(entry, point);
     },

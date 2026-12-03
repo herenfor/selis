@@ -201,7 +201,77 @@ async function decodeWithImage(
 }
 
 /** 轻量零分配图像头尺寸探测（PNG/GIF/JPEG/WebP），供 `createImageBitmap` 直接指定目标解码尺寸。 */
-function sniffImageDimensions(bytes: Uint8Array): { width: number; height: number } | null {
+/** 解析 TIFF 头中的 EXIF Orientation (0x0112)，返回 1..8；无效或缺失返回 null。 */
+function parseTiffOrientation(
+  bytes: Uint8Array,
+  view: DataView,
+  tiffStart: number,
+  limit: number,
+): number | null {
+  if (tiffStart < 0 || tiffStart + 8 > limit) return null;
+  let littleEndian: boolean;
+  if (bytes[tiffStart] === 0x49 && bytes[tiffStart + 1] === 0x49) {
+    littleEndian = true;
+  } else if (bytes[tiffStart] === 0x4d && bytes[tiffStart + 1] === 0x4d) {
+    littleEndian = false;
+  } else {
+    return null;
+  }
+  if (view.getUint16(tiffStart + 2, littleEndian) !== 0x002a) return null;
+  const ifdOffset = view.getUint32(tiffStart + 4, littleEndian);
+  const ifdStart = tiffStart + ifdOffset;
+  if (ifdStart < tiffStart || ifdStart + 2 > limit) return null;
+  const entryCount = view.getUint16(ifdStart, littleEndian);
+  for (let i = 0; i < entryCount; i++) {
+    const entryOffset = ifdStart + 2 + i * 12;
+    if (entryOffset + 12 > limit) break;
+    const tag = view.getUint16(entryOffset, littleEndian);
+    if (tag !== 0x0112) continue;
+    const type = view.getUint16(entryOffset + 2, littleEndian);
+    const count = view.getUint32(entryOffset + 4, littleEndian);
+    if (type !== 3 || count < 1) return null;
+    const orientation = view.getUint16(entryOffset + 8, littleEndian);
+    return orientation >= 1 && orientation <= 8 ? orientation : null;
+  }
+  return null;
+}
+
+function applyExifOrientation(width: number, height: number, orientation: number | null): { width: number; height: number } {
+  if (orientation !== null && orientation >= 5 && orientation <= 8) {
+    return { width: height, height: width };
+  }
+  return { width, height };
+}
+
+function readWebpExifOrientation(bytes: Uint8Array, view: DataView, len: number): number | null | "missing" {
+  let offset = 12;
+  while (offset + 8 <= len) {
+    const chunkId = String.fromCharCode(bytes[offset], bytes[offset + 1], bytes[offset + 2], bytes[offset + 3]);
+    const chunkSize = view.getUint32(offset + 4, true);
+    const payloadStart = offset + 8;
+    const payloadEnd = Math.min(len, payloadStart + chunkSize);
+    if (chunkId === "EXIF") {
+      if (payloadStart + 6 <= payloadEnd &&
+        bytes[payloadStart] === 0x45 &&
+        bytes[payloadStart + 1] === 0x78 &&
+        bytes[payloadStart + 2] === 0x69 &&
+        bytes[payloadStart + 3] === 0x66 &&
+        bytes[payloadStart + 4] === 0x00 &&
+        bytes[payloadStart + 5] === 0x00
+      ) {
+        return parseTiffOrientation(bytes, view, payloadStart + 6, payloadEnd);
+      }
+      return parseTiffOrientation(bytes, view, payloadStart, payloadEnd);
+    }
+    const padded = chunkSize + (chunkSize & 1);
+    if (padded < 0 || payloadStart + padded <= offset) break;
+    offset = payloadStart + padded;
+  }
+  return "missing";
+}
+
+/** 轻量读取 PNG/JPEG/WebP/GIF 展示宽高（自动应用 EXIF Orientation 5–8 交换），用于解码线程安全缩放。 */
+export function sniffImageDimensions(bytes: Uint8Array): { width: number; height: number } | null {
   const len = bytes.byteLength;
   if (len < 10) return null;
 
@@ -246,7 +316,15 @@ function sniffImageDimensions(bytes: Uint8Array): { width: number; height: numbe
     if (chunk === "VP8X" && len >= 30) {
       const width = 1 + (bytes[24] | (bytes[25] << 8) | (bytes[26] << 16));
       const height = 1 + (bytes[27] | (bytes[28] << 8) | (bytes[29] << 16));
-      if (width > 0 && height > 0) return { width, height };
+      if (width > 0 && height > 0) {
+        // VP8X EXIF 位（0x08）置位时解析 EXIF 方向；若无法定位 EXIF 块则放弃预缩放，避免错误宽高比。
+        if ((bytes[20] & 0x08) !== 0) {
+          const orient = readWebpExifOrientation(bytes, view, len);
+          if (orient === "missing") return null;
+          return applyExifOrientation(width, height, orient);
+        }
+        return { width, height };
+      }
     } else if (chunk === "VP8 " && len >= 30 && bytes[23] === 0x9d && bytes[24] === 0x01 && bytes[25] === 0x2a) {
       const width = view.getUint16(26, true) & 0x3fff;
       const height = view.getUint16(28, true) & 0x3fff;
@@ -260,10 +338,13 @@ function sniffImageDimensions(bytes: Uint8Array): { width: number; height: numbe
     return null;
   }
 
-  // JPEG: FF D8 ... SOF0..SOF3/SOF5..SOF7/SOF9..SOF11/SOF13..SOF15
+  // JPEG: FF D8 ... APP1 (EXIF Orientation) & SOF0..SOF15
   if (bytes[0] === 0xff && bytes[1] === 0xd8) {
     const view = new DataView(bytes.buffer, bytes.byteOffset, len);
     let offset = 2;
+    let sofWidth = 0;
+    let sofHeight = 0;
+    let orientation: number | null = null;
     while (offset + 4 < len) {
       if (bytes[offset] !== 0xff) break;
       while (offset < len && bytes[offset] === 0xff) offset++;
@@ -274,18 +355,34 @@ function sniffImageDimensions(bytes: Uint8Array): { width: number; height: numbe
       if (offset + 2 > len) break;
       const segLen = view.getUint16(offset, false);
       if (segLen < 2 || offset + segLen > len) break;
-      const isSof =
-        (marker >= 0xc0 && marker <= 0xc3) ||
-        (marker >= 0xc5 && marker <= 0xc7) ||
-        (marker >= 0xc9 && marker <= 0xcb) ||
-        (marker >= 0xcd && marker <= 0xcf);
-      if (isSof && segLen >= 7) {
-        const height = view.getUint16(offset + 3, false);
-        const width = view.getUint16(offset + 5, false);
-        if (width > 0 && height > 0) return { width, height };
-        return null;
+      if (
+        marker === 0xe1 &&
+        orientation === null &&
+        segLen >= 16 &&
+        bytes[offset + 2] === 0x45 &&
+        bytes[offset + 3] === 0x78 &&
+        bytes[offset + 4] === 0x69 &&
+        bytes[offset + 5] === 0x66 &&
+        bytes[offset + 6] === 0x00 &&
+        bytes[offset + 7] === 0x00
+      ) {
+        orientation = parseTiffOrientation(bytes, view, offset + 8, offset + segLen);
+      } else {
+        const isSof =
+          (marker >= 0xc0 && marker <= 0xc3) ||
+          (marker >= 0xc5 && marker <= 0xc7) ||
+          (marker >= 0xc9 && marker <= 0xcb) ||
+          (marker >= 0xcd && marker <= 0xcf);
+        if (isSof && segLen >= 7 && sofWidth === 0) {
+          sofHeight = view.getUint16(offset + 3, false);
+          sofWidth = view.getUint16(offset + 5, false);
+        }
       }
+      if (sofWidth > 0 && sofHeight > 0 && orientation !== null) break;
       offset += segLen;
+    }
+    if (sofWidth > 0 && sofHeight > 0) {
+      return applyExifOrientation(sofWidth, sofHeight, orientation);
     }
   }
   return null;
@@ -349,17 +446,19 @@ export async function deriveThumbnail(
     let height = 0;
     const factory = globalThis.createImageBitmap;
     if (!isSvg && typeof factory === "function") {
-      // P1-05: 探测栅格头尺寸后直接向 createImageBitmap 传入 resizeWidth/resizeHeight，
-      // 让浏览器在解码线程异步缩放到目标缩略图尺寸，避免全尺寸大图阻塞主线程。
+      // P1-05: 探测含 EXIF 方向的展示尺寸后仅按单一受限轴传入 resizeWidth 或 resizeHeight，
+      // 既在解码线程异步缩放减轻主线程负担，又从数学上杜绝双轴拉伸破坏宽高比。
       const probed = sniffImageDimensions(source.bytes);
       const preTarget = probed ? thumbnailSize(probed.width, probed.height, maxWidth, maxHeight) : null;
+      const resizeOpts: ImageBitmapOptions | null =
+        probed && preTarget && (probed.width > maxWidth || probed.height > maxHeight)
+          ? maxWidth / probed.width <= maxHeight / probed.height
+            ? { resizeWidth: preTarget.width, resizeQuality: "medium" }
+            : { resizeHeight: preTarget.height, resizeQuality: "medium" }
+          : null;
       try {
-        bitmap = preTarget
-          ? await factory(sourceBlob, {
-              resizeWidth: preTarget.width,
-              resizeHeight: preTarget.height,
-              resizeQuality: "medium",
-            })
+        bitmap = resizeOpts
+          ? await factory(sourceBlob, resizeOpts)
           : await factory(sourceBlob);
         image = bitmap;
         width = bitmap.width;

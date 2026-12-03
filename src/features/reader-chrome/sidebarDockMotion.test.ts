@@ -76,4 +76,59 @@ describe("sidebarDockMotion (P1-04)", () => {
     expect(page.animate).not.toHaveBeenCalled();
     expect(settled).toHaveBeenCalledTimes(1);
   });
+
+  it("外部 Animation.cancel() 会释放冻结样式并回调一次 onSettled；所有者 handle.cancel() 释放但不回调", () => {
+    const makePage = () => {
+      const viewport = { dataset: {} as Record<string, string | undefined> };
+      const styleStore = new Map<string, string>();
+      const cancelSpy = vi.fn();
+      const page = {
+        parentElement: viewport,
+        ownerDocument: null,
+        style: {
+          set width(v: string) { styleStore.set("width", v); },
+          set height(v: string) { styleStore.set("height", v); },
+          set willChange(v: string) { styleStore.set("will-change", v); },
+          removeProperty(name: string) { styleStore.delete(name); },
+        },
+        closest: () => null,
+        getBoundingClientRect: () => ({ left: 160, top: 38, width: 960, height: 700 }),
+        animate: vi.fn(() => ({
+          onfinish: null as (() => void) | null,
+          oncancel: null as (() => void) | null,
+          cancel: cancelSpy,
+        })),
+      } as unknown as HTMLElement;
+      return { page, viewport, styleStore, cancelSpy };
+    };
+
+    // 1) 外部取消（如浏览器 compositor 撤销）：必须释放冻结样式并通知 settled
+    const ext = makePage();
+    const extSettled = vi.fn();
+    startDockPageFlip(
+      ext.page,
+      { width: "960px", height: "700px", left: 320, top: 38, rectWidth: 960, rectHeight: 700 },
+      extSettled,
+    );
+    const extAnim = (ext.page.animate as ReturnType<typeof vi.fn>).mock.results[0].value;
+    extAnim.oncancel?.();
+    expect(ext.styleStore.size).toBe(0);
+    expect(ext.viewport.dataset.dockAnimating).toBeUndefined();
+    expect(extSettled).toHaveBeenCalledTimes(1);
+
+    // 2) 宿主主动 cancel（折返/卸载）：释放样式、不重复触发 onSettled
+    const own = makePage();
+    const ownSettled = vi.fn();
+    const handle = startDockPageFlip(
+      own.page,
+      { width: "960px", height: "700px", left: 320, top: 38, rectWidth: 960, rectHeight: 700 },
+      ownSettled,
+    );
+    const ownAnim = (own.page.animate as ReturnType<typeof vi.fn>).mock.results[0].value;
+    handle.cancel();
+    ownAnim.oncancel?.();
+    expect(own.styleStore.size).toBe(0);
+    expect(own.viewport.dataset.dockAnimating).toBeUndefined();
+    expect(ownSettled).not.toHaveBeenCalled();
+  });
 });

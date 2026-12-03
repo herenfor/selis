@@ -72,9 +72,15 @@ export function useReaderTabActions({
   closeInactiveKeptTab?: (id: string) => Promise<void>;
   closeActiveTabAndSwitch?: (
     closingId: string,
-    nextId: string,
+    resolveNextId: () => string | null,
     onClosedCommit: () => void,
-  ) => Promise<"switched" | "cold" | "cancelled">;
+    leaveUnsaved?: boolean,
+  ) => Promise<
+    | { readonly status: "switched" }
+    | { readonly status: "cold"; readonly nextId: string }
+    | { readonly status: "empty" }
+    | { readonly status: "cancelled" }
+  >;
 }) {
   const readerTabsRef = useRef(readerTabs);
   readerTabsRef.current = readerTabs;
@@ -148,7 +154,7 @@ export function useReaderTabActions({
     switchToKeptTab,
     view,
   ]);
-  const closeReaderTabById = useCallback((id: string): void => {
+  const closeReaderTabById = useCallback((id: string, leaveUnsaved = false): void => {
     if (shelfBusyRef.current) return;
     if (id !== currentShelfIdRef.current) {
       setReaderTabs((state) => closeReaderTab(state, id).state);
@@ -159,23 +165,30 @@ export function useReaderTabActions({
     const { next } = closeReaderTab(readerTabsRef.current, id);
     if (next && readerTabsVisible && view === "reader" && closeActiveTabAndSwitch) {
       void (async () => {
-        const result = await closeActiveTabAndSwitch(id, next, () => {
-          setReaderTabs((state) => closeReaderTab(state, id).state);
-        });
-        if (result === "cold") {
-          void coverTabSwitch(next);
+        const result = await closeActiveTabAndSwitch(
+          id,
+          () => closeReaderTab(readerTabsRef.current, id).next,
+          () => {
+            setReaderTabs((state) => closeReaderTab(state, id).state);
+          },
+          leaveUnsaved,
+        );
+        if (result.status === "cold") {
+          void coverTabSwitch(result.nextId);
           try {
-            await handleShelfOpen(next);
+            await handleShelfOpen(result.nextId);
           } finally {
             setTabSwitchOpening(null);
           }
+        } else if (result.status === "empty") {
+          await leaveReader(leaveUnsaved, false);
         }
       })();
       return;
     }
     const covered = coverTabSwitch(next);
     void closeReaderTabAfterLeave(readerTabsRef.current, id, async () => {
-      const left = await leaveReader(false, false, covered);
+      const left = await leaveReader(leaveUnsaved, false, covered);
       if (!left) setTabSwitchOpening(null);
       return left;
     }, ({ next: nextAfterLeave }) => {

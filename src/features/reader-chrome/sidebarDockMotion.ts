@@ -88,6 +88,8 @@ export function startDockPageFlip(
     if (running) {
       const anim = running;
       running = null;
+      anim.onfinish = null;
+      anim.oncancel = null;
       try { anim.cancel(); } catch { /* noop */ }
     }
   };
@@ -136,9 +138,13 @@ export function startDockPageFlip(
     },
   );
   running = anim;
-  anim.onfinish = () => finish();
+  anim.onfinish = () => {
+    if (running === anim) running = null;
+    finish();
+  };
   anim.oncancel = () => {
     if (running === anim) running = null;
+    finish();
   };
 
   return {

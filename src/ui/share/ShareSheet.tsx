@@ -96,7 +96,6 @@ export function ShareSheet({ draft, book, surface, closing = false, onClose, onN
   const sheetRef = useRef<HTMLDivElement>(null);
   const backdropRef = useRef<HTMLDivElement>(null);
   const asyncRendererRef = useRef<ShareCardAsyncRenderer | null>(null);
-  if (!asyncRendererRef.current) asyncRendererRef.current = new ShareCardAsyncRenderer();
 
   const isPortraitPhoneSheet = useCallback(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
@@ -125,9 +124,22 @@ export function ShareSheet({ draft, book, surface, closing = false, onClose, onN
   }, [options.ratio]);
   const [truncated, setTruncated] = useState(false);
 
+  // P1-04: StrictMode 重放 effect 时必须为每次挂载创建配对的新 renderer，避免首次 cleanup 永久 dispose。
+  useEffect(() => {
+    const renderer = new ShareCardAsyncRenderer();
+    asyncRendererRef.current = renderer;
+    return () => {
+      renderer.dispose();
+      if (asyncRendererRef.current === renderer) {
+        asyncRendererRef.current = null;
+      }
+    };
+  }, []);
+
   // P1-04: 将 1080×1440+ 大画布预览渲染移出同步 useLayoutEffect，由 rAF 异步合并绘制且只执行单次排版测算。
   useEffect(() => {
-    const renderer = asyncRendererRef.current!;
+    const renderer = asyncRendererRef.current;
+    if (!renderer) return;
     renderer.schedule(() => {
       const canvas = canvasRef.current;
       if (!canvas) return;
@@ -136,11 +148,6 @@ export function ShareSheet({ draft, book, surface, closing = false, onClose, onN
     });
     return () => renderer.cancelPending();
   }, [content, options, cover, coverTone]);
-
-  useEffect(() => {
-    const renderer = asyncRendererRef.current!;
-    return () => renderer.dispose();
-  }, []);
 
   const [copyImageFailed, setCopyImageFailed] = useState(false);
   const [busy, setBusy] = useState(false);

@@ -126,4 +126,23 @@ describe("ImageViewerMotionController (P1-03 Tier 0)", () => {
       vi.spyOn(performance, "now").mockImplementation(origNow);
     }
   });
+
+  it("samples live mid-flight spring position on captureLiveTransform instead of jumping to final target", () => {
+    const img = fakeImg();
+    const origAnimate = img.animate;
+    img.animate = (frames: Keyframe[], options: KeyframeAnimationOptions) => {
+      const anim = origAnimate(frames, options);
+      Object.assign(anim, { currentTime: 40, playState: "running" });
+      return anim;
+    };
+    const ctrl = new ImageViewerMotionController({ onSettled: vi.fn() });
+    ctrl.attach(img, null);
+    ctrl.syncState({ scale: 1, x: 0, y: 0 }, 0);
+    ctrl.animateTo({ scale: 3, x: 100, y: 0 }, BOUNDS, true);
+    const live = ctrl.captureLiveTransform();
+    expect(live.scale).toBeGreaterThan(1.1);
+    expect(live.scale).toBeLessThan(2.9);
+    expect(live.x).toBeGreaterThan(5);
+    expect(live.x).toBeLessThan(95);
+  });
 });

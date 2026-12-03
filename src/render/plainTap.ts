@@ -9,6 +9,8 @@
  * host claims as a turn: its word-selecting default is suppressed so rapid
  * clicks keep turning instead of selecting text.
  */
+import { isTouchEventConsumedBySwipe } from "./pagedSwipe";
+
 export interface PlainTapPoint {
   clientX: number;
   clientY: number;
@@ -75,6 +77,8 @@ export function installPlainTap(target: Document | HTMLElement, handlers: PlainT
   let tracking = false;
   let startX = 0;
   let startY = 0;
+  let startMoveX = 0;
+  let startMoveY = 0;
   let mouseTracking = false;
   let mouseX = 0;
   let mouseY = 0;
@@ -85,10 +89,15 @@ export function installPlainTap(target: Document | HTMLElement, handlers: PlainT
   /** Mouse/pen pointer that went down on this target and has not clicked yet. */
   let pressPointer: number | null = null;
 
+  const moveX = (touch: Touch): number => touch.screenX ?? touch.clientX;
+  const moveY = (touch: Touch): number => touch.screenY ?? touch.clientY;
+
   const reset = (): void => {
     tracking = false;
     startX = 0;
     startY = 0;
+    startMoveX = 0;
+    startMoveY = 0;
   };
   const resetMouse = (): void => {
     mouseTracking = false;
@@ -120,26 +129,33 @@ export function installPlainTap(target: Document | HTMLElement, handlers: PlainT
     tracking = true;
     startX = touch.clientX;
     startY = touch.clientY;
+    startMoveX = moveX(touch);
+    startMoveY = moveY(touch);
   };
 
   const onTouchMove = (event: TouchEvent): void => {
     if (!tracking) return;
-    if (event.touches.length !== 1) {
+    if (event.touches.length !== 1 || isTouchEventConsumedBySwipe(event)) {
       reset();
       return;
     }
     const touch = event.touches[0];
-    if (Math.hypot(touch.clientX - startX, touch.clientY - startY) > MOVE_TOLERANCE_PX) {
+    if (Math.hypot(moveX(touch) - startMoveX, moveY(touch) - startMoveY) > MOVE_TOLERANCE_PX) {
       reset();
     }
   };
 
   const onTouchEnd = (event: TouchEvent): void => {
-    const endPoint = event.changedTouches?.[0] ?? { clientX: startX, clientY: startY };
+    const endTouch = event.changedTouches?.[0];
+    const endPoint = endTouch ?? { clientX: startX, clientY: startY };
     recordTouchPoint(endPoint);
     if (event.touches.length) { reset(); return; }
     if (!tracking) return;
+    const endDistance = endTouch
+      ? Math.hypot(moveX(endTouch) - startMoveX, moveY(endTouch) - startMoveY)
+      : 0;
     reset();
+    if (isTouchEventConsumedBySwipe(event) || endDistance > MOVE_TOLERANCE_PX) return;
     if (blocked(event.target, endPoint)) return;
     handlers.onTap({ clientX: endPoint.clientX, clientY: endPoint.clientY, pointerType: "touch" });
   };

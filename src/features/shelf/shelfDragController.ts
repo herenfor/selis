@@ -45,14 +45,20 @@ export interface ShelfDragControllerOptions {
   onRequestMergeCreate(bookIds: string[], parentId: string | null): void;
 }
 
+export interface ShelfDragPoint {
+  x: number;
+  y: number;
+  pointerId?: number;
+}
+
 export interface ShelfDragControllerResult {
   draggedEntry: ShelfEntry | null;
   draggedEntryRef: RefObject<ShelfEntry | null>;
   dropTarget: ShelfDropTarget;
   ghostRef: RefObject<HTMLDivElement>;
   draggedFromFolderIdRef: RefObject<string | null>;
-  handleDragStart(entry: ShelfEntry, point: { x: number; y: number }): void;
-  handleFolderBookDragStart(entry: ShelfEntry, point: { x: number; y: number }): void;
+  handleDragStart(entry: ShelfEntry, point: ShelfDragPoint): void;
+  handleFolderBookDragStart(entry: ShelfEntry, point: ShelfDragPoint): void;
 }
 
 interface CachedScrollBounds {
@@ -94,6 +100,7 @@ export function useShelfDragController(options: ShelfDragControllerOptions): She
   const draggedEntryRef = useRef<ShelfEntry | null>(null);
   const dropTargetRef = useRef<ShelfDropTarget>(null);
   const dragPointRef = useRef<{ x: number; y: number } | null>(null);
+  const activePointerIdRef = useRef<number | null>(null);
   const isDraggingFromFolderModalRef = useRef(false);
   const draggedFromFolderIdRef = useRef<string | null>(null);
   const onApplyOrganizationRef = useRef(onApplyOrganization);
@@ -123,23 +130,28 @@ export function useShelfDragController(options: ShelfDragControllerOptions): She
     return () => window.removeEventListener("touchmove", blockScrollWhileDragging);
   }, [touchDragPossible]);
 
-  const handleDragStart = useCallback((entry: ShelfEntry, point: { x: number; y: number }): void => {
+  const startDrag = useCallback((entry: ShelfEntry, point: ShelfDragPoint, fromFolderId: string | null): void => {
     // 先同步 ref：长按触发后的第一帧 touchmove 可能早于重渲染。
+    isDraggingFromFolderModalRef.current = fromFolderId !== null;
+    draggedFromFolderIdRef.current = fromFolderId;
+    activePointerIdRef.current = typeof point.pointerId === "number" ? point.pointerId : null;
     draggedEntryRef.current = entry;
-    dragPointRef.current = point;
+    dragPointRef.current = { x: point.x, y: point.y };
     dropTargetRef.current = null;
     setDraggedEntry(entry);
     setDropTarget(null);
   }, []);
 
+  const handleDragStart = useCallback((entry: ShelfEntry, point: ShelfDragPoint): void => {
+    startDrag(entry, point, null);
+  }, [startDrag]);
+
   const handleFolderBookDragStart = useCallback(
-    (entry: ShelfEntry, pt: { x: number; y: number }) => {
+    (entry: ShelfEntry, pt: ShelfDragPoint) => {
       if (!activeFolderModalRef.current) return;
-      isDraggingFromFolderModalRef.current = true;
-      draggedFromFolderIdRef.current = activeFolderModalRef.current.folderId;
-      handleDragStart(entry, pt);
+      startDrag(entry, pt, activeFolderModalRef.current.folderId);
     },
-    [activeFolderModalRef, handleDragStart],
+    [activeFolderModalRef, startDrag],
   );
 
   // 浮层挂载首帧立即同步初始坐标，不闪烁到 (0, 0)。
@@ -158,33 +170,37 @@ export function useShelfDragController(options: ShelfDragControllerOptions): She
     };
     refreshBounds();
 
-    const resolveDropTargetAt = (x: number, y: number): void => {
+    const isActivePointer = (e: PointerEvent): boolean =>
+      activePointerIdRef.current === null || e.pointerId === activePointerIdRef.current;
+
+    const hitTestDropTarget = (x: number, y: number): ShelfDropTarget => {
+      if (typeof document.elementFromPoint !== "function") return null;
       const elem = document.elementFromPoint(x, y);
       const targetCard = elem?.closest<HTMLElement>("[data-shelf-target]");
-      if (!targetCard) {
-        updateDropTarget(null);
-        return;
-      }
+      if (!targetCard) return null;
 
       const targetType = targetCard.dataset.shelfTarget;
       if (targetType === "folder") {
         const folderId = targetCard.dataset.folderId;
-        if (folderId) {
-          updateDropTarget({ type: "folder", id: folderId });
-          return;
-        }
+        if (folderId) return { type: "folder", id: folderId };
       } else if (targetType === "book") {
         const bookId = targetCard.dataset.bookId;
         const mergeBlocked = isDraggingFromFolderModalRef.current || Boolean(mergeParentRef.current?.blocked);
         if (bookId && bookId !== draggedEntryRef.current?.id && !mergeBlocked) {
-          updateDropTarget({ type: "book", id: bookId });
-          return;
+          return { type: "book", id: bookId };
         }
       }
-      updateDropTarget(null);
+      return null;
     };
 
+    const resolveDropTargetAt = (x: number, y: number): void => {
+      updateDropTarget(hitTestDropTarget(x, y));
+    };
+
+    let reprobeFrame = 0;
+
     const handleWindowPointerMove = (e: PointerEvent): void => {
+      if (!isActivePointer(e)) return;
       const x = e.clientX;
       const y = e.clientY;
       dragPointRef.current = { x, y };
@@ -207,6 +223,15 @@ export function useShelfDragController(options: ShelfDragControllerOptions): She
         if (isOutside) {
           isDraggingFromFolderModalRef.current = false;
           onCloseFolderModal();
+          // 弹窗退场类 (.closing -> pointer-events: none) 在下一次提交后生效，补测一次真实落点高亮。
+          if (typeof window.requestAnimationFrame === "function") {
+            if (reprobeFrame) window.cancelAnimationFrame(reprobeFrame);
+            reprobeFrame = window.requestAnimationFrame(() => {
+              reprobeFrame = 0;
+              const pt = dragPointRef.current;
+              if (draggedEntryRef.current && pt) resolveDropTargetAt(pt.x, pt.y);
+            });
+          }
         }
       }
 
@@ -241,11 +266,25 @@ export function useShelfDragController(options: ShelfDragControllerOptions): She
     };
     if (canAutoScroll) autoScrollFrame = window.requestAnimationFrame(autoScrollStep);
 
-    const handleWindowPointerUp = async (): Promise<void> => {
+    const handleWindowPointerUp = async (e: PointerEvent): Promise<void> => {
+      if (!isActivePointer(e)) return;
+      if (reprobeFrame) {
+        window.cancelAnimationFrame(reprobeFrame);
+        reprobeFrame = 0;
+      }
       const dragged = draggedEntryRef.current;
+      const dropPoint =
+        Number.isFinite(e.clientX) && Number.isFinite(e.clientY)
+          ? { x: e.clientX, y: e.clientY }
+          : dragPointRef.current;
+      const currentTarget =
+        dragged && dropPoint && typeof document.elementFromPoint === "function"
+          ? hitTestDropTarget(dropPoint.x, dropPoint.y)
+          : dropTargetRef.current;
+
       draggedEntryRef.current = null;
       dragPointRef.current = null;
-      const currentTarget = dropTargetRef.current;
+      activePointerIdRef.current = null;
       dropTargetRef.current = null;
       const fromFolderId = draggedFromFolderIdRef.current;
       const wasInsideModal = isDraggingFromFolderModalRef.current;
@@ -291,10 +330,15 @@ export function useShelfDragController(options: ShelfDragControllerOptions): She
       }
     };
 
-    const handleWindowPointerCancel = (): void => {
+    const cancelDrag = (): void => {
+      if (reprobeFrame) {
+        window.cancelAnimationFrame(reprobeFrame);
+        reprobeFrame = 0;
+      }
       if (draggedEntryRef.current) markDragEnded();
       draggedEntryRef.current = null;
       dragPointRef.current = null;
+      activePointerIdRef.current = null;
       dropTargetRef.current = null;
       isDraggingFromFolderModalRef.current = false;
       draggedFromFolderIdRef.current = null;
@@ -302,8 +346,13 @@ export function useShelfDragController(options: ShelfDragControllerOptions): She
       setDropTarget(null);
     };
 
+    const handleWindowPointerCancel = (e: PointerEvent): void => {
+      if (!isActivePointer(e)) return;
+      cancelDrag();
+    };
+
     const handleHidden = (): void => {
-      if (document.visibilityState === "hidden") handleWindowPointerCancel();
+      if (document.visibilityState === "hidden") cancelDrag();
     };
 
     // P1-05: 仅注册一套 Pointer Events，彻底消除 pointermove+mousemove / pointerup+mouseup 双倍触发。
@@ -311,7 +360,7 @@ export function useShelfDragController(options: ShelfDragControllerOptions): She
     window.addEventListener("pointerup", handleWindowPointerUp);
     window.addEventListener("pointercancel", handleWindowPointerCancel);
     window.addEventListener("resize", refreshBounds, { passive: true });
-    window.addEventListener("blur", handleWindowPointerCancel);
+    window.addEventListener("blur", cancelDrag);
     document.addEventListener("visibilitychange", handleHidden);
 
     return () => {
@@ -319,8 +368,9 @@ export function useShelfDragController(options: ShelfDragControllerOptions): She
       window.removeEventListener("pointerup", handleWindowPointerUp);
       window.removeEventListener("pointercancel", handleWindowPointerCancel);
       window.removeEventListener("resize", refreshBounds);
-      window.removeEventListener("blur", handleWindowPointerCancel);
+      window.removeEventListener("blur", cancelDrag);
       document.removeEventListener("visibilitychange", handleHidden);
+      if (reprobeFrame) window.cancelAnimationFrame(reprobeFrame);
       if (canAutoScroll) window.cancelAnimationFrame(autoScrollFrame);
     };
   }, [
@@ -344,6 +394,7 @@ export function useShelfDragController(options: ShelfDragControllerOptions): She
     if (entriesByIdRef.current?.has(draggedEntry.id)) return;
     draggedEntryRef.current = null;
     dragPointRef.current = null;
+    activePointerIdRef.current = null;
     dropTargetRef.current = null;
     isDraggingFromFolderModalRef.current = false;
     draggedFromFolderIdRef.current = null;

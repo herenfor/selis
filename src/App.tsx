@@ -828,9 +828,13 @@ export default function App() {
   const sidebarNavigationMemoryRef = useRef(sidebarNavigationMemory);
   sidebarNavigationMemoryRef.current = sidebarNavigationMemory;
   const bookContentPermissions = useBookContentPermissions(view === "reader" && currentShelfId && activeShelfSpace().kind === "library" && isTauriEnv() ? book : null, spineIndex, runtime.platform);
+  const sharedTabChapterSettings = useMemo(
+    () => ({ ...chapterSettings, columnsPerView: singlePageLock ? 1 as const : chapterSettings.columnsPerView }),
+    [chapterSettings, singlePageLock],
+  );
   const readerChapterSettings = useMemo(
-    () => ({ ...chapterSettings, columnsPerView: singlePageLock ? 1 as const : chapterSettings.columnsPerView, bookContentPermissions: bookContentPermissions.renderPermissions }),
-    [chapterSettings, singlePageLock, bookContentPermissions.renderPermissions],
+    () => ({ ...sharedTabChapterSettings, bookContentPermissions: bookContentPermissions.renderPermissions }),
+    [sharedTabChapterSettings, bookContentPermissions.renderPermissions],
   );
   const canResizeSidebar = isDockedSidebarVisible && canDockSidebar &&
     responsive.layout === "wide" && !phoneChrome;
@@ -2220,6 +2224,8 @@ export default function App() {
     closeInactiveKeptTab,
     closeActiveTabAndSwitch,
     drainKeptTabsForLeave,
+    recordBackgroundPageState,
+    recordBackgroundDisplayReady,
     pruneKeptTabs,
     bindTabHandle,
     isSessionKeptAlive,
@@ -2231,6 +2237,10 @@ export default function App() {
     activeProgressLeaseRef,
     progressWriterRef,
     readerRef,
+    currentShelfIdRef,
+    shelfBusyRef,
+    setShelfBusy,
+    setShelfBusyMessage,
     readActiveSnapshot: () => {
       const session = activeSessionRef.current;
       const shelfId = currentShelfIdRef.current;
@@ -2258,6 +2268,7 @@ export default function App() {
         chapterState: chapterStateRef.current,
         displayReady: readerDisplayReadyRef.current,
         displayedOnce,
+        bookContentPermissions: bookContentPermissions.renderPermissions,
         readerHandle: readerRef.current,
       };
     },
@@ -2374,8 +2385,8 @@ export default function App() {
     switchToKeptTab, prepareColdTabSwitch, closeInactiveKeptTab, closeActiveTabAndSwitch,
   });
 
-  // 每次打开新书进入桌面阅读器时登记入 LRU 保活池；超限则自动淘汰并释放最旧标签。
-  useEffect(() => {
+  // 每次打开新书进入桌面阅读器时登记入 LRU 保活池；同步使用 useLayoutEffect 避免首次开书后一帧重挂。
+  useLayoutEffect(() => {
     if (view !== "reader" || !readerTabsVisible || !currentShelfId || !book || !server) return;
     registerOpenedTab();
   }, [book, currentShelfId, readerTabsVisible, registerOpenedTab, server, view]);
@@ -2480,8 +2491,9 @@ export default function App() {
     if (!prompt) return;
     setSaveFailurePrompt(null);
     if (prompt.kind === "window") void windowCloseRef.current?.(leaveUnsaved);
+    else if (prompt.kind === "close-tab") closeReaderTabById(prompt.closingId, leaveUnsaved);
     else void leaveReader(leaveUnsaved, true);
-  }, [leaveReader, saveFailurePrompt]);
+  }, [closeReaderTabById, leaveReader, saveFailurePrompt]);
   const dismissSaveFailurePrompt = useCallback((): void => setSaveFailurePrompt(null), []);
 
   const toggleAppearancePanel = useCallback((): void => {
@@ -3402,7 +3414,7 @@ export default function App() {
                 onClose={closeForeground}
               />
             )}
-            {ready ? (
+            {ready && (
               <>
                 <SearchNavigationBar hidden={searchOpen} {...readerSearchUi.barProps} />
                 {(searchPresence.present || warming("search")) && (
@@ -3454,77 +3466,112 @@ export default function App() {
                     </Suspense>
                   </>
                 )}
-                <ReaderTabContainer
-                  tabs={keptTabs}
-                  activeTabId={currentShelfId}
-                  activeBookKey={bookKey}
-                  activeReaderRef={readerRef}
-                  onBindTabHandle={bindTabHandle}
-                  activeViewProps={{
-                    dockedSide: isDockedSidebarVisible ? sidebarSide : null,
-                    resizing: dockResizing,
-                    onDockSettled: finishDockRestore,
-                    book: book!,
-                    server: server!,
-                    spineIndex,
-                    anchor,
-                    anchorNonce,
-                    settings: readerChapterSettings,
-                    textProjectionPreferences: readerTextProjectionPreferences,
-                    textProjection: compiledTextProjection,
-                    visualPreferences,
-                    compareOriginal: visualCompareOriginal,
-                    userFonts: renderUserFonts,
-                    notes: visibleChapterNotes,
-                    notesForChapter: visibleNotesForChapter,
-                    onSelectionContextMenu: (payload) => {
-                      if (!payload) {
-                        setForeground((current) =>
-                          current.kind === "transient" && current.transient === "selection"
-                            ? closeReaderForeground()
-                            : current
-                        );
-                        return;
-                      }
-                      openTransient("selection", payload);
-                    },
-                    onPageState,
-                    onVisibleChapterChange: handleVisibleChapterChange,
-                    onDisplayReady: handleReaderDisplayReady,
-                    onRequestChapter: handleRequestChapter,
-                    onIssues: handleIssues,
-                    onInternalLink: handleInternalNavigate,
-                    onBeforeInternalNavigate: captureReaderHistory,
-                    onInternalNavigationSettled: handleReaderDisplayReady,
-                    onNavigationUnresolved: handleReaderNavigationUnresolved,
-                    onUserReadingPositionChange: handleUserReadingPositionChange,
-                    onRestoreResult: handleReaderRestoreResult,
-                    onExternalLink: handleExternalLink,
-                    onFootnote: (payload) => openTransient("footnote", payload),
-                    onFootnoteClose: handleFootnoteClose,
-                    onImageActivation: handleImageActivation,
-                    inputPaused: imageRequest !== null,
-                    livePreview: typographyPreview && menuOpen,
-                    visualSharpenAdjusting: visualSliderRow === "sharpen",
-                    idleGate: readerIdleGate,
-                    onPlainTap: mobileChrome ? handleReaderPlainTap : undefined,
-                    tapRegions,
-                    bookmarks: currentBookmarks,
-                    bookmarkCue,
-                    onBookmarkCornerTap: mobileChrome ? handleBookmarkCornerTap : undefined,
-                    initialAnchor,
-                    initialPage,
-                    initialAlignment,
-                    restoreTicket: initialRestoreTicket,
-                    startAtEnd,
-                    preciseTarget,
-                    onPreciseNavigationStatus: handlePreciseNavigationStatus,
-                    onContentFractionSettled: handleContentFractionSettled,
-                    onContentFractionCancelled: handleContentFractionCancelled,
-                    onContentFractionFailed: handleContentFractionFailed,
-                    onUserProgressSample: handleUserProgressSample,
-                  }}
-                />
+              </>
+            )}
+            {(ready || (readerTabsVisible && keptTabs.length > 0)) && (
+              <ReaderTabContainer
+                keepAliveEnabled={readerTabsVisible}
+                tabs={keptTabs}
+                activeTabId={ready ? currentShelfId : null}
+                activeBookKey={bookKey}
+                activeGeneration={activeSessionRef.current?.generation ?? 0}
+                activeReaderRef={readerRef}
+                onBindTabHandle={bindTabHandle}
+                onBackgroundPageState={recordBackgroundPageState}
+                onBackgroundDisplayReady={recordBackgroundDisplayReady}
+                sharedViewProps={{
+                  dockedSide: isDockedSidebarVisible ? sidebarSide : null,
+                  resizing: dockResizing,
+                  settings: sharedTabChapterSettings,
+                  textProjectionPreferences: readerTextProjectionPreferences,
+                  textProjection: compiledTextProjection,
+                  visualPreferences,
+                  compareOriginal: visualCompareOriginal,
+                  userFonts: renderUserFonts,
+                  idleGate: readerIdleGate,
+                  tapRegions,
+                }}
+                activeViewProps={ready ? {
+                  dockedSide: isDockedSidebarVisible ? sidebarSide : null,
+                  resizing: dockResizing,
+                  onDockSettled: finishDockRestore,
+                  book: book!,
+                  server: server!,
+                  spineIndex,
+                  anchor,
+                  anchorNonce,
+                  settings: readerChapterSettings,
+                  textProjectionPreferences: readerTextProjectionPreferences,
+                  textProjection: compiledTextProjection,
+                  visualPreferences,
+                  compareOriginal: visualCompareOriginal,
+                  userFonts: renderUserFonts,
+                  notes: visibleChapterNotes,
+                  notesForChapter: visibleNotesForChapter,
+                  onSelectionContextMenu: (payload) => {
+                    if (!payload) {
+                      setForeground((current) =>
+                        current.kind === "transient" && current.transient === "selection"
+                          ? closeReaderForeground()
+                          : current
+                      );
+                      return;
+                    }
+                    openTransient("selection", payload);
+                  },
+                  onPageState,
+                  onVisibleChapterChange: handleVisibleChapterChange,
+                  onDisplayReady: handleReaderDisplayReady,
+                  onRequestChapter: handleRequestChapter,
+                  onIssues: handleIssues,
+                  onInternalLink: handleInternalNavigate,
+                  onBeforeInternalNavigate: captureReaderHistory,
+                  onInternalNavigationSettled: handleReaderDisplayReady,
+                  onNavigationUnresolved: handleReaderNavigationUnresolved,
+                  onUserReadingPositionChange: handleUserReadingPositionChange,
+                  onRestoreResult: handleReaderRestoreResult,
+                  onExternalLink: handleExternalLink,
+                  onFootnote: (payload) => openTransient("footnote", payload),
+                  onFootnoteClose: handleFootnoteClose,
+                  onImageActivation: handleImageActivation,
+                  inputPaused: imageRequest !== null,
+                  livePreview: typographyPreview && menuOpen,
+                  visualSharpenAdjusting: visualSliderRow === "sharpen",
+                  idleGate: readerIdleGate,
+                  onPlainTap: mobileChrome ? handleReaderPlainTap : undefined,
+                  tapRegions,
+                  bookmarks: currentBookmarks,
+                  bookmarkCue,
+                  onBookmarkCornerTap: mobileChrome ? handleBookmarkCornerTap : undefined,
+                  initialAnchor,
+                  initialPage,
+                  initialAlignment,
+                  restoreTicket: initialRestoreTicket,
+                  startAtEnd,
+                  preciseTarget,
+                  onPreciseNavigationStatus: handlePreciseNavigationStatus,
+                  onContentFractionSettled: handleContentFractionSettled,
+                  onContentFractionCancelled: handleContentFractionCancelled,
+                  onContentFractionFailed: handleContentFractionFailed,
+                  onUserProgressSample: handleUserProgressSample,
+                } : null}
+                stageOverlay={!ready ? (
+                  <div className={`placeholder ${phase.phase === "error" ? "error" : ""}`}>
+                    {phase.phase === "idle" && <div className="big">{t("appUi.preparingShelf")}</div>}
+                    {phase.phase === "loading" && <div>{t("appUi.openingFile", { name: phase.fileName })}</div>}
+                    {phase.phase === "error" && (
+                      <>
+                        <div className="big">{t("appUi.cannotOpen")}</div>
+                        <div>{phase.message}</div>
+                        <button onClick={() => void handleChooseBooks()}>{t("appUi.chooseAgain")}</button>
+                      </>
+                    )}
+                  </div>
+                ) : null}
+              />
+            )}
+            {ready && (
+              <>
                 {readerLoadFeedback?.kind === "loading" && displayedOnce && (
                   <div className="reader-load-line" role="status" aria-live="polite">
                     <span className="reader-load-line-text">{readerLoadFeedback.text}</span>
@@ -3688,7 +3735,8 @@ export default function App() {
                   </>
                 )}
               </>
-            ) : (
+            )}
+            {!ready && !(readerTabsVisible && keptTabs.length > 0) && (
               <div className={`placeholder ${phase.phase === "error" ? "error" : ""}`}>
                 {phase.phase === "idle" && <div className="big">{t("appUi.preparingShelf")}</div>}
                 {phase.phase === "loading" && <div>{t("appUi.openingFile", { name: phase.fileName })}</div>}

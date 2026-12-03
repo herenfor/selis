@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { forwardRef, useEffect, useRef, useState, type CSSProperties } from "react";
 import "./undoPill.css";
 
 export interface UndoPillProps {
@@ -22,7 +22,10 @@ export interface UndoPillProps {
  * owner places it: in the sidebar it replaces the deleted card in place;
  * the highlight menu can float the same pill over the page.
  */
-export function UndoPill({ message, detail, undoLabel, onUndo, durationMs, startedAtMs, autoFocus, className }: UndoPillProps) {
+export const UndoPill = forwardRef<HTMLDivElement, UndoPillProps>(function UndoPill(
+  { message, detail, undoLabel, onUndo, durationMs, startedAtMs, autoFocus, className },
+  ref,
+) {
   const buttonRef = useRef<HTMLButtonElement>(null);
   // Read once at mount: the drain is one CSS animation, a negative delay skips the part already spent.
   const [delayMs] = useState(() => (startedAtMs === undefined ? 0 : Math.min(0, Math.max(-durationMs, startedAtMs - Date.now()))));
@@ -30,7 +33,7 @@ export function UndoPill({ message, detail, undoLabel, onUndo, durationMs, start
     if (autoFocus) buttonRef.current?.focus({ preventScroll: true });
   }, [autoFocus]);
   return (
-    <div className={`ui-undo-pill${className ? ` ${className}` : ""}`} role="status" aria-live="polite"
+    <div ref={ref} className={`ui-undo-pill${className ? ` ${className}` : ""}`} role="status" aria-live="polite"
       style={{ "--ui-undo-ms": `${durationMs}ms`, "--ui-undo-delay": `${delayMs}ms` } as CSSProperties}>
       <span className="ui-undo-pill-text">
         {message}
@@ -40,7 +43,7 @@ export function UndoPill({ message, detail, undoLabel, onUndo, durationMs, start
       <span className="ui-undo-pill-drain" aria-hidden="true" />
     </div>
   );
-}
+});
 
 /** First characters of a text for the pill's detail, never splitting a surrogate pair. */
 export function undoDetail(text: string, chars = 10): string {

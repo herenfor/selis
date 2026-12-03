@@ -10,7 +10,7 @@
  * 3. 完整保留小数行高/起点精度、缩放换算与跨开书/返回书架的滚动位置记忆（`lastShelfScroll`）。
  */
 
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ShelfDensity } from "../../ui/ShelfView";
 
 export interface ShelfGridGeometry {
@@ -58,10 +58,26 @@ function readShelfLayoutZoom(container: HTMLElement): number {
   return Number.isFinite(value) && value > 0 ? value : 1;
 }
 
+/** 检测元素是否正处于 FLIP / 层级切页 WAAPI 变换中，避免将动画瞬时坐标污染缓存几何。 */
+function hasActiveTransform(container: HTMLElement, element: Element | null): boolean {
+  if (!element) return false;
+  const dataset = (element as HTMLElement).dataset;
+  if (dataset?.shelfAnimating === "true" || dataset?.shelfFlipActive === "true") return true;
+  const style = readShelfComputedStyle(container, element);
+  const transform = style?.transform?.trim();
+  return Boolean(transform && transform !== "none");
+}
+
+function isShelfLevelAnimating(container: HTMLElement, anchor: Element | null): boolean {
+  const levelPage = anchor?.closest?.(".shelf-level-page") ?? container.querySelector(":scope > .shelf-level-page");
+  return hasActiveTransform(container, levelPage);
+}
+
 /** 读取书籍 grid 的真实列数/行步长，以及书籍占位容器的稳定内容起点。 */
 export function measureShelfGridGeometry(container: HTMLElement): ShelfGridGeometry | null {
   const anchor = container.querySelector<HTMLElement>(".shelf-book-prefix");
   if (!anchor) return null;
+  if (isShelfLevelAnimating(container, anchor)) return null;
   const grid = anchor.querySelector<HTMLElement>(".shelf-book-grid");
   if (!grid) return null;
   const cards = grid.querySelectorAll<HTMLElement>(".shelf-card");
@@ -75,9 +91,11 @@ export function measureShelfGridGeometry(container: HTMLElement): ShelfGridGeome
   const tracks = (computed?.gridTemplateColumns ?? "").split(/\s+/).filter(Boolean);
   const columns = Math.max(1, tracks.length || 1);
   const nextRow = cards[columns];
-  const rowStep = nextRow
+  const cardsFlipping = hasActiveTransform(container, first) || (nextRow ? hasActiveTransform(container, nextRow) : false);
+  const fallbackRowStep = firstHeight + (Number.parseFloat(computed?.rowGap || computed?.gap || "") || 0);
+  const rowStep = nextRow && !cardsFlipping
     ? (nextRow.getBoundingClientRect().top - firstRect.top) / zoom
-    : firstHeight + (Number.parseFloat(computed?.rowGap || computed?.gap || "") || 0);
+    : fallbackRowStep;
   const containerRect = container.getBoundingClientRect();
   const anchorRect = anchor.getBoundingClientRect();
   const contentTop = container.scrollTop + (anchorRect.top - containerRect.top) / zoom;
@@ -96,6 +114,7 @@ export function measureShelfGridGeometry(container: HTMLElement): ShelfGridGeome
 export function measureShelfListGeometry(container: HTMLElement): ShelfGridGeometry | null {
   const start = container.querySelector<HTMLElement>(".shelf-table-book-start");
   if (!start) return null;
+  if (isShelfLevelAnimating(container, start)) return null;
   const rows = container.querySelectorAll<HTMLElement>('tr.shelf-table-row[data-shelf-target="book"]');
   const first = rows[0];
   if (!first) return null;
@@ -167,7 +186,7 @@ export function useShelfVirtualizer(
   folderCount = 0,
   threshold = 40,
   scopeKey = "",
-): VirtualizerResult & { gridGeometry: ShelfGridGeometry | null } {
+): VirtualizerResult & { gridGeometry: ShelfGridGeometry | null; remeasure: () => void } {
   const restoreKey = `${scopeKey}|${viewMode}|${density}|${folderCount}|${totalCount}`;
   const [restored] = useState(() => (lastShelfScroll?.key === restoreKey ? lastShelfScroll : null));
   const [scrollState, setScrollState] = useState(() =>
@@ -273,13 +292,15 @@ export function useShelfVirtualizer(
         observedAnchorRef.current = container.querySelector(anchorSelector);
 
         const next = measureGeometry(container);
-        geometryRef.current = next;
-        setGridGeometry((previous) => (next && previous && sameShelfGridGeometry(previous, next) ? previous : next));
+        // 若当前因层级切换动效正在变换而跳过测量，保留既有有效几何直至动画结束触发 remeasure()。
+        const effective = next ?? (isShelfLevelAnimating(container, observedAnchorRef.current) ? geometryRef.current : null);
+        geometryRef.current = effective;
+        setGridGeometry((previous) => (effective && previous && sameShelfGridGeometry(previous, effective) ? previous : effective));
 
         const scrollTop = container.scrollTop;
         const viewportHeight = container.clientHeight || 800;
         const viewportChanged = viewportHeight !== viewportHeightRef.current;
-        commitScrollWindowIfNeeded(scrollTop, viewportHeight, next, viewportChanged);
+        commitScrollWindowIfNeeded(scrollTop, viewportHeight, effective, viewportChanged);
       });
     };
 
@@ -329,6 +350,10 @@ export function useShelfVirtualizer(
     }
   });
 
+  const remeasure = useCallback(() => {
+    scheduleLayoutMeasureRef.current?.();
+  }, []);
+
   return useMemo(() => {
     const geometry = gridGeometry;
     if (totalCount < threshold) {
@@ -341,6 +366,7 @@ export function useShelfVirtualizer(
         bottomPadding: 0,
         isVirtual: false,
         gridGeometry: geometry,
+        remeasure,
       };
     }
 
@@ -355,6 +381,7 @@ export function useShelfVirtualizer(
         bottomPadding: 0,
         isVirtual: true,
         gridGeometry: null,
+        remeasure,
       };
     }
 
@@ -376,6 +403,7 @@ export function useShelfVirtualizer(
       bottomPadding: Math.max(0, (range.totalRows - range.endRow) * geometry.rowStep),
       isVirtual: true,
       gridGeometry: geometry,
+      remeasure,
     };
-  }, [totalCount, threshold, scrollState, gridGeometry]);
+  }, [totalCount, threshold, scrollState, gridGeometry, remeasure]);
 }

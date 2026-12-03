@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from "react";
 import { disposeBook } from "../../../core/book";
 import type { Book } from "../../../core/types";
+import type { BookContentPermissions } from "../../../render/bookContent/permissions";
 import type { ChapterState } from "../../../render/paginator";
 import type { ResourceServer } from "../../../render/resources";
 import type { ChapterCountCollection } from "../../../ui/chapterCounts";
@@ -52,6 +53,7 @@ export interface ActiveTabSnapshot {
   readonly chapterState: ChapterState;
   readonly displayReady: boolean;
   readonly displayedOnce: boolean;
+  readonly bookContentPermissions?: BookContentPermissions;
   readonly readerHandle: ReaderHandle | null;
 }
 
@@ -61,6 +63,10 @@ export interface KeepAliveTabHost {
   readonly activeProgressLeaseRef: MutableRefObject<ProgressLease | null>;
   readonly progressWriterRef: MutableRefObject<TabProgressWriter | null>;
   readonly readerRef: MutableRefObject<ReaderHandle | null>;
+  readonly currentShelfIdRef?: MutableRefObject<string | null>;
+  readonly shelfBusyRef?: MutableRefObject<boolean>;
+  readonly setShelfBusy?: (busy: boolean) => void;
+  readonly setShelfBusyMessage?: (message: string) => void;
   readonly readActiveSnapshot: () => ActiveTabSnapshot | null;
   readonly applyRestoredTab: (tab: KeptAliveTabSession) => void;
   readonly persistShelfProgress: (explicit?: boolean) => void;
@@ -73,6 +79,49 @@ export interface KeepAliveTabHost {
   readonly clearActiveBookBeforeColdSwitch: () => void;
 }
 
+export type CloseActiveTabOutcome =
+  | { readonly status: "switched" }
+  | { readonly status: "cold"; readonly nextId: string }
+  | { readonly status: "empty" }
+  | { readonly status: "cancelled" };
+
+async function flushTabLease(
+  lease: ProgressLease | null,
+  writer: TabProgressWriter | null,
+): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: unknown }> {
+  if (!lease) return { ok: true };
+  try {
+    const saved = await writer?.flush(lease);
+    if (saved?.status === "failed") {
+      return { ok: false, error: saved.error };
+    }
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error };
+  }
+}
+
+async function commitTabLeaseRelease(
+  lease: ProgressLease | null,
+  writer: TabProgressWriter | null,
+  flushed: { readonly ok: true } | { readonly ok: false; readonly error: unknown },
+  options: {
+    readonly retainUnsavedSample: RetainUnsavedSampleFn;
+    readonly setShelfError: KeepAliveTabHost["setShelfError"];
+  },
+): Promise<void> {
+  if (!lease) return;
+  if (flushed.ok) {
+    writer?.retire(lease);
+    await getShelfStore().closeProgressLease?.(lease);
+    return;
+  }
+  if (writer && releaseUnsavedLane(writer, lease, options.retainUnsavedSample(lease)) === "checkpoint") {
+    await getShelfStore().closeProgressLease?.(lease).catch(() => undefined);
+  }
+  options.setShelfError(uiText("notice.progress.saveFailed", { error: String(flushed.error) }));
+}
+
 async function releaseTabLease(
   lease: ProgressLease | null,
   writer: TabProgressWriter | null,
@@ -83,23 +132,12 @@ async function releaseTabLease(
   },
 ): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: unknown }> {
   if (!lease) return { ok: true };
-  try {
-    const saved = await writer?.flush(lease);
-    if (saved?.status === "failed") {
-      if (!options.leaveUnsaved) return { ok: false, error: saved.error };
-      if (writer && releaseUnsavedLane(writer, lease, options.retainUnsavedSample(lease)) === "checkpoint") {
-        await getShelfStore().closeProgressLease?.(lease).catch(() => undefined);
-      }
-      options.setShelfError(uiText("notice.progress.saveFailed", { error: String(saved.error) }));
-      return { ok: true };
-    }
-    writer?.retire(lease);
-    await getShelfStore().closeProgressLease?.(lease);
-    return { ok: true };
-  } catch (error) {
-    if (options.leaveUnsaved) return { ok: true };
-    return { ok: false, error };
+  const flushed = await flushTabLease(lease, writer);
+  if (!flushed.ok && !options.leaveUnsaved) {
+    return flushed;
   }
+  await commitTabLeaseRelease(lease, writer, flushed, options);
+  return { ok: true };
 }
 
 export function useKeepAliveTabRuntime(
@@ -205,6 +243,7 @@ export function useKeepAliveTabRuntime(
         chapterState: snap.chapterState,
         displayReady: snap.displayReady,
         displayedOnce: snap.displayedOnce,
+        bookContentPermissions: snap.bookContentPermissions,
         readerHandle: snap.readerHandle ?? existing.readerHandle,
       });
       return existing;
@@ -247,6 +286,7 @@ export function useKeepAliveTabRuntime(
         chapterState: snap.chapterState,
         displayReady: snap.displayReady,
         displayedOnce: snap.displayedOnce,
+        bookContentPermissions: snap.bookContentPermissions,
       });
       return;
     }
@@ -318,55 +358,80 @@ export function useKeepAliveTabRuntime(
 
   /**
    * 关闭当前活跃标签并直接切到下一个标签（不绕道书架）：
-   * 先确保关闭标签的进度安全刷盘；成功后再移除释放其资源，并瞬时切入 `nextId`（若在池中）
-   * 或返回 `"cold"` 由调用方在阅读视图内直接冷开 `nextId`。
+   * 1. 占用共享操作锁防止异步刷盘期间其它切签/关签抢先提交；
+   * 2. 先刷盘关闭标签；若失败，弹出定向 `kind: "close-tab"` 失败提示并完整保留原可写租约；
+   * 3. 刷盘成功后重新解析最新有效后继标签，原子移除释放关闭标签并瞬时切入后继。
    */
   const closeActiveTabAndSwitch = useCallback(async (
     closingId: string,
-    nextId: string,
+    resolveNextId: () => string | null,
     onClosedCommit: () => void,
-  ): Promise<"switched" | "cold" | "cancelled"> => {
+    leaveUnsaved = false,
+  ): Promise<CloseActiveTabOutcome> => {
     const h = hostRef.current;
     const pool = poolRef.current!;
-    h.closeImageOverlay();
-    h.persistShelfProgress(true);
-    h.persistChapterCountCache();
+    if (h.shelfBusyRef?.current) return { status: "cancelled" };
+    if (h.shelfBusyRef) h.shelfBusyRef.current = true;
+    h.setShelfBusyMessage?.(uiText("notice.progress.saving"));
+    h.setShelfBusy?.(true);
+    try {
+      h.closeImageOverlay();
+      h.persistShelfProgress(true);
+      h.persistChapterCountCache();
 
-    const activeLease = h.activeProgressLeaseRef.current;
-    const saved = await releaseTabLease(activeLease, h.progressWriterRef.current, {
-      leaveUnsaved: false,
-      retainUnsavedSample: h.retainUnsavedSample,
-      setShelfError: h.setShelfError,
-    });
-    if (!saved.ok) {
-      h.setSaveFailurePrompt({ kind: "shelf", error: String(saved.error) });
-      return "cancelled";
-    }
-    if (h.activeProgressLeaseRef.current === activeLease) {
-      h.activeProgressLeaseRef.current = null;
-    }
+      const activeLease = h.activeProgressLeaseRef.current;
+      const flushed = await flushTabLease(activeLease, h.progressWriterRef.current);
+      if (!flushed.ok && !leaveUnsaved) {
+        h.setSaveFailurePrompt({ kind: "close-tab", closingId, error: String(flushed.error) });
+        return { status: "cancelled" };
+      }
+      if (h.currentShelfIdRef && h.currentShelfIdRef.current !== closingId) {
+        return { status: "cancelled" };
+      }
 
-    const removed = pool.remove(closingId);
-    if (removed) {
-      removed.progressLease = null;
-      scheduleDisposeTabs([removed], false);
-    }
-    onClosedCommit();
+      await commitTabLeaseRelease(activeLease, h.progressWriterRef.current, flushed, {
+        retainUnsavedSample: h.retainUnsavedSample,
+        setShelfError: h.setShelfError,
+      });
+      if (h.activeProgressLeaseRef.current === activeLease) {
+        h.activeProgressLeaseRef.current = null;
+      }
 
-    const nextKept = pool.activate(nextId);
-    if (nextKept) {
-      h.closeForeground();
-      h.applyRestoredTab(nextKept);
+      const removed = pool.remove(closingId);
+      if (removed) {
+        removed.progressLease = null;
+        scheduleDisposeTabs([removed], false);
+      }
+      onClosedCommit();
+
+      const nextId = resolveNextId();
+      if (!nextId) {
+        syncKeptTabsState();
+        return { status: "empty" };
+      }
+
+      const nextKept = pool.activate(nextId);
+      if (nextKept) {
+        h.closeForeground();
+        h.applyRestoredTab(nextKept);
+        syncKeptTabsState();
+        return { status: "switched" };
+      }
+
+      h.clearActiveBookBeforeColdSwitch();
       syncKeptTabsState();
-      return "switched";
+      return { status: "cold", nextId };
+    } finally {
+      if (h.shelfBusyRef) h.shelfBusyRef.current = false;
+      h.setShelfBusy?.(false);
     }
-
-    h.clearActiveBookBeforeColdSwitch();
-    syncKeptTabsState();
-    return "cold";
   }, [scheduleDisposeTabs, syncKeptTabsState]);
 
-  /** 真正离开阅读器返回书架时：刷盘并关闭全部后台保活标签的租约，并在卸载后释放全部资源。 */
+  /**
+   * 真正离开阅读器返回书架时：采用两阶段提交（先 flush 全部后台租约、全部通过或用户显式
+   * `leaveUnsaved` 后再统一 retire/close 并清空保活池），确保任意单本保存失败取消退出时，
+   * 前台与所有后台保活标签均继续持有可写进度租约。
+   */
   const drainKeptTabsForLeave = useCallback(async (
     leaveUnsaved: boolean,
     activeId: string | null,
@@ -374,21 +439,40 @@ export function useKeepAliveTabRuntime(
     const h = hostRef.current;
     const pool = poolRef.current!;
     const all = pool.mountOrderedEntries();
+    const candidates: Array<{ readonly tab: KeptAliveTabSession; readonly lease: ProgressLease }> = [];
+    const seen = new Set<ProgressLease>();
     for (const tab of all) {
       if (tab.id === activeId) continue;
       const lease = tab.progressLease;
-      if (!lease || lease === h.activeProgressLeaseRef.current) continue;
-      const result = await releaseTabLease(lease, h.progressWriterRef.current, {
-        leaveUnsaved,
-        retainUnsavedSample: h.retainUnsavedSample,
-        setShelfError: h.setShelfError,
-      });
-      if (!result.ok) {
+      if (!lease || lease === h.activeProgressLeaseRef.current || seen.has(lease)) continue;
+      seen.add(lease);
+      candidates.push({ tab, lease });
+    }
+
+    // Phase 1: Flush every background lease before retiring or closing any lease.
+    const flushedList: Array<{
+      readonly tab: KeptAliveTabSession;
+      readonly lease: ProgressLease;
+      readonly result: { readonly ok: true } | { readonly ok: false; readonly error: unknown };
+    }> = [];
+    for (const item of candidates) {
+      const result = await flushTabLease(item.lease, h.progressWriterRef.current);
+      if (!result.ok && !leaveUnsaved) {
         h.setSaveFailurePrompt({ kind: "shelf", error: String(result.error) });
         return false;
       }
-      tab.progressLease = null;
+      flushedList.push({ ...item, result });
     }
+
+    // Phase 2: All background flushes succeeded (or user explicitly chose leaveUnsaved); commit releases.
+    for (const item of flushedList) {
+      await commitTabLeaseRelease(item.lease, h.progressWriterRef.current, item.result, {
+        retainUnsavedSample: h.retainUnsavedSample,
+        setShelfError: h.setShelfError,
+      });
+      item.tab.progressLease = null;
+    }
+
     const drained = pool.drainAll();
     const backgroundOnly = drained.filter((tab) => tab.id !== activeId);
     if (backgroundOnly.length > 0) {
@@ -397,6 +481,15 @@ export function useKeepAliveTabRuntime(
     syncKeptTabsState();
     return true;
   }, [scheduleDisposeTabs, syncKeptTabsState]);
+
+  /** 后台标签完成首次渲染或页态变更时，仅回写所属池条目，严禁触碰当前前台阅读态。 */
+  const recordBackgroundPageState = useCallback((tabId: string, state: ChapterState): void => {
+    poolRef.current!.update(tabId, { chapterState: state });
+  }, []);
+
+  const recordBackgroundDisplayReady = useCallback((tabId: string): void => {
+    poolRef.current!.update(tabId, { displayReady: true, displayedOnce: true });
+  }, []);
 
   /** 同步裁剪：剔除已不在标签栏中或窗口变窄关闭标签模式时的孤立保活标签。 */
   const pruneKeptTabs = useCallback((keep: (id: string) => boolean): void => {
@@ -441,6 +534,8 @@ export function useKeepAliveTabRuntime(
     closeInactiveKeptTab,
     closeActiveTabAndSwitch,
     drainKeptTabsForLeave,
+    recordBackgroundPageState,
+    recordBackgroundDisplayReady,
     pruneKeptTabs,
     bindTabHandle,
     isSessionKeptAlive,

@@ -264,5 +264,11 @@ describe("P1-03: WheelInputClassifier / isPrecisionTrackpadPixelEvent", () => {
     expect(classifier.shouldUseNativeScroll({ deltaX: 0, deltaY: 100, deltaMode: 0 }, 1040)).toBe(true);
     // 超过 150ms 停顿后收到离散滚轮 120px，重新归入阻尼滚动。
     expect(classifier.shouldUseNativeScroll({ deltaX: 0, deltaY: 120, deltaMode: 0 }, 1300)).toBe(false);
+
+    // P1 复核 #20：连续每 100ms 发一个离散鼠标 120px 刻度不得无限续期触控板租约。
+    classifier.reset();
+    expect(classifier.shouldUseNativeScroll({ deltaX: 0, deltaY: 6, deltaMode: 0 }, 2000)).toBe(true);
+    expect(classifier.shouldUseNativeScroll({ deltaX: 0, deltaY: 120, deltaMode: 0 }, 2100)).toBe(true);
+    expect(classifier.shouldUseNativeScroll({ deltaX: 0, deltaY: 120, deltaMode: 0 }, 2200)).toBe(false);
   });
 });
