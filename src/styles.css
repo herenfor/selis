@@ -856,12 +856,27 @@ select option {
 }
 
 /* 跨章滑动：旧章朝翻页方向滑出，新章 display-ready 后从另一侧滑入（dataset 同步切换）。 */
+/* 冷跨章交接时冻结 translate 为 0 且关闭 transition，避免与 --reader-turn-exit-from 叠出反向回弹。 */
+.reader[data-turn-exit] iframe[data-frame-active="true"] {
+  translate: 0 0;
+  transition: none;
+  will-change: transform, opacity;
+}
+
 .reader[data-turn-exit="next"] iframe[data-frame-active="true"] {
-  animation: readerChapterExitNext var(--motion-fast) var(--ease-exit) forwards;
+  animation: readerChapterExitNext var(--reader-turn-exit-duration, var(--motion-fast)) var(--ease-exit) forwards;
 }
 
 .reader[data-turn-exit="prev"] iframe[data-frame-active="true"] {
-  animation: readerChapterExitPrev var(--motion-fast) var(--ease-exit) forwards;
+  animation: readerChapterExitPrev var(--reader-turn-exit-duration, var(--motion-fast)) var(--ease-exit) forwards;
+}
+
+.reader[data-turn-exit="next"][data-turn-exit-from-swipe="true"] iframe[data-frame-active="true"] {
+  animation: readerChapterExitNext var(--reader-turn-exit-duration, var(--motion-fast)) var(--ease-emphasized) forwards;
+}
+
+.reader[data-turn-exit="prev"][data-turn-exit-from-swipe="true"] iframe[data-frame-active="true"] {
+  animation: readerChapterExitPrev var(--reader-turn-exit-duration, var(--motion-fast)) var(--ease-emphasized) forwards;
 }
 
 .reader[data-turn-enter="next"] iframe[data-frame-active="true"] {
@@ -873,11 +888,13 @@ select option {
 }
 
 @keyframes readerChapterExitNext {
-  to { transform: translate3d(-16%, 0, 0); opacity: 0; }
+  from { transform: translate3d(var(--reader-turn-exit-from, 0px), 0, 0); opacity: 1; }
+  to { transform: translate3d(var(--reader-turn-exit-to, -16%), 0, 0); opacity: 0; }
 }
 
 @keyframes readerChapterExitPrev {
-  to { transform: translate3d(16%, 0, 0); opacity: 0; }
+  from { transform: translate3d(var(--reader-turn-exit-from, 0px), 0, 0); opacity: 1; }
+  to { transform: translate3d(var(--reader-turn-exit-to, 16%), 0, 0); opacity: 0; }
 }
 
 @keyframes readerChapterEnterNext {

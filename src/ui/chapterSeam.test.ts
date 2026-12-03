@@ -4,6 +4,7 @@ import { ChapterSeam } from "./chapterSeam";
 /** Two iframe stand-ins: inline transform plus a manually finished WAAPI animation. */
 function fakeElement() {
   const styles = new Map<string, string>();
+  const attrs = new Map<string, string>();
   const speed = vi.fn();
   const runs: Array<{ finish(): void; cancelled: boolean }> = [];
   const element = {
@@ -12,6 +13,9 @@ function fakeElement() {
       getPropertyValue: (name: string) => styles.get(name) ?? "",
       removeProperty: (name: string) => { styles.delete(name); },
     },
+    setAttribute: (name: string, value: string) => { attrs.set(name, value); },
+    getAttribute: (name: string) => attrs.get(name) ?? null,
+    removeAttribute: (name: string) => { attrs.delete(name); },
     closest: () => null,
     ownerDocument: { defaultView: { getComputedStyle: () => ({ transform: "none" }) } },
     animate: () => {
@@ -26,7 +30,7 @@ function fakeElement() {
     },
   };
   return { element: element as unknown as HTMLElement, speed, transform: () => styles.get("transform") ?? null,
-    styleValue: (name: string) => styles.get(name) ?? null, runs };
+    styleValue: (name: string) => styles.get(name) ?? null, attrValue: (name: string) => attrs.get(name) ?? null, runs };
 }
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -167,37 +171,38 @@ describe("ChapterSeam", () => {
     expect(instance.settledScreen).toBeNull();
   });
 
-  it("cover keeps the next chapter underneath and slides only the current page out", () => {
+  it("cover keeps the next chapter underneath and slides only the current page out without mutating filter", () => {
     const { instance, current, neighbor } = seam(1, "ltr", "cover");
     expect(current.transform()).toBe("translate3d(0px, 0, 0)");
     expect(neighbor.transform()).toBe("translate3d(0px, 0, 0)");
     expect(current.styleValue("z-index")).toBe("2");
     expect(neighbor.styleValue("z-index")).toBe("1");
     expect(current.styleValue("background-color")).toBe("#fff");
-    expect(current.styleValue("box-shadow")).toBe("34px 0 46px rgba(0, 0, 0, .38)");
-    expect(neighbor.styleValue("filter")).toBe("brightness(0.940)");
+    expect(current.attrValue("data-cover-shadow")).toBe("next");
+    expect(current.styleValue("box-shadow")).toBeNull();
+    expect(neighbor.styleValue("filter")).toBeNull();
     const ticket = instance.beginDrag(1)!;
     instance.drag(ticket, -400);
     expect(current.transform()).toBe("translate3d(-400px, 0, 0)");
     expect(neighbor.transform()).toBe("translate3d(0px, 0, 0)");
-    expect(neighbor.styleValue("filter")).toBe("brightness(0.970)");
+    expect(neighbor.styleValue("filter")).toBeNull();
   });
 
   it("cover turns back by sliding the current chapter right over the previous one", () => {
     const { instance, current, neighbor } = seam(-1, "ltr", "cover");
     expect(current.transform()).toBe("translate3d(0px, 0, 0)");
     expect(neighbor.transform()).toBe("translate3d(0px, 0, 0)");
-    expect(current.styleValue("box-shadow")).toBe("-34px 0 46px rgba(0, 0, 0, .38)");
+    expect(current.attrValue("data-cover-shadow")).toBe("prev");
     const ticket = instance.beginDrag(-1)!;
     instance.drag(ticket, 400);
     expect(current.transform()).toBe("translate3d(400px, 0, 0)");
     expect(neighbor.transform()).toBe("translate3d(0px, 0, 0)");
-    expect(neighbor.styleValue("filter")).toBe("brightness(0.970)");
+    expect(neighbor.styleValue("filter")).toBeNull();
   });
 
   it("cover mirrors the shadow and movement for right-to-left books", () => {
     const { instance, current, neighbor } = seam(1, "rtl", "cover");
-    expect(current.styleValue("box-shadow")).toBe("-34px 0 46px rgba(0, 0, 0, .38)");
+    expect(current.attrValue("data-cover-shadow")).toBe("prev");
     const ticket = instance.beginDrag(1)!;
     instance.drag(ticket, -400);
     expect(current.transform()).toBe("translate3d(400px, 0, 0)");
@@ -215,25 +220,25 @@ describe("ChapterSeam", () => {
     expect(onSettled).toHaveBeenCalledWith(true);
     expect(current.transform()).toBe("translate3d(-800px, 0, 0)");
     expect(neighbor.transform()).toBe("translate3d(0px, 0, 0)");
-    expect(neighbor.styleValue("filter")).toBe("brightness(1.000)");
+    expect(neighbor.styleValue("filter")).toBeNull();
     instance.dispose();
     expect(current.transform()).toBeNull();
     expect(neighbor.transform()).toBeNull();
     expect(current.styleValue("z-index")).toBeNull();
-    expect(current.styleValue("box-shadow")).toBeNull();
+    expect(current.attrValue("data-cover-shadow")).toBeNull();
     expect(neighbor.styleValue("filter")).toBeNull();
   });
 
-  it("cover composes the reader's visual filter and restores it on dispose", () => {
+  it("cover preserves the reader's visual filter completely untouched without brightness()", () => {
     const current = fakeElement();
     const neighbor = fakeElement();
     neighbor.element.style.setProperty("filter", 'url("#sepia")');
     const instance = new ChapterSeam({ direction: 1, current: current.element, neighbor: neighbor.element,
       width: 800, progression: "ltr", touch: true, motion: "cover", onSettled: vi.fn(), onFault: vi.fn() });
-    expect(neighbor.styleValue("filter")).toBe('url("#sepia") brightness(0.940)');
+    expect(neighbor.styleValue("filter")).toBe('url("#sepia")');
     const ticket = instance.beginDrag(1)!;
     instance.drag(ticket, -400);
-    expect(neighbor.styleValue("filter")).toBe('url("#sepia") brightness(0.970)');
+    expect(neighbor.styleValue("filter")).toBe('url("#sepia")');
     instance.dispose();
     expect(neighbor.styleValue("filter")).toBe('url("#sepia")');
   });

@@ -185,11 +185,11 @@ describe("paginator retained motion window", () => {
     // 单页不受这条限制。
     p.spreadGeometry = geometry(1, 1000);
     expect(p.pageMotionAvailable).toBe(true);
-    // 覆盖模式用视图过渡快照，viewer 不扩窗，保持可用。
+    // 覆盖模式使用纯合成器双页层，viewer 不扩窗且不依赖 startViewTransition，全平台保持可用。
     p.spreadGeometry = geometry(2, 1000);
     p.slideMotionWanted = false;
     p.coverMotionWanted = true;
-    p.contentDoc = { startViewTransition: () => ({}) };
+    p.contentDoc = {};
     expect(p.pageMotionAvailable).toBe(true);
   });
   it("背景/缓存章立即释放；恢复前台只对已完成定位的当前章准备", () => {

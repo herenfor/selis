@@ -12,6 +12,11 @@ export interface PagedSwipeHandlers {
   shouldIgnore(event: Event): boolean;
   /** Drag feedback only; never changes the current page. null clears it. */
   onPreview?(dx: number | null): void;
+  /**
+   * 抬手且满足翻页提交条件时，取代 `onPreview(null)` 通知宿主保留当前跟手位移、
+   * 直接衔接后续翻页／跨章滑出，避免先归零回弹再反向滑出的视觉抽搐（P0-07）。
+   */
+  onCommitPreview?(dx: number): void;
   /** 单指按下（含随后被忽略的手势）：宿主可在此落定进行中的翻页动画。 */
   onGestureStart?(): void;
   /**
@@ -162,10 +167,25 @@ export function installPagedSwipe(target: Document | HTMLElement, handlers: Page
     const dx = touch ? x(touch) - startX : 0;
     const dy = touch ? y(touch) - startY : 0;
     const reversed = peakAbsDx - Math.abs(dx) > PAGED_SWIPE_REVERSAL_PX;
-    reset();
     // A slow/low-frame-rate gesture can cross the threshold at touchend.
-    if (event.touches.length || hasActiveSelection(doc) || handlers.shouldIgnore(event) ||
-        Math.abs(dx) < threshold || Math.abs(dx) <= Math.abs(dy) * HORIZONTAL_RATIO || reversed) return;
+    const committing =
+      !event.touches.length &&
+      !hasActiveSelection(doc) &&
+      !handlers.shouldIgnore(event) &&
+      Math.abs(dx) >= threshold &&
+      Math.abs(dx) > Math.abs(dy) * HORIZONTAL_RATIO &&
+      !reversed;
+    if (!committing) {
+      reset();
+      return;
+    }
+    tracking = false;
+    startX = 0;
+    startY = 0;
+    peakAbsDx = 0;
+    native = false;
+    if (handlers.onCommitPreview) handlers.onCommitPreview(dx);
+    else handlers.onPreview?.(null);
     suppressClickUntil = Date.now() + SUPPRESS_CLICK_MS;
     if (dx < 0) handlers.onNext();
     else handlers.onPrev();

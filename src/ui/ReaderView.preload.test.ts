@@ -297,7 +297,8 @@ describe("ReaderView preload settings lifecycle", () => {
     expect(animations.length).toBeGreaterThanOrEqual(2);
     expect(active.callbacks.iframe.style.zIndex).toBe("2");
     expect(next.callbacks.iframe.style.zIndex).toBe("1");
-    expect(next.callbacks.iframe.style.filter).toBe("brightness(0.940)");
+    expect(active.callbacks.iframe.getAttribute("data-cover-shadow")).toBe("next");
+    expect(next.callbacks.iframe.style.filter).not.toContain("brightness");
     expect(next.callbacks.iframe.style.pointerEvents).toBe("none");
     await act(async () => { animations.forEach(done => done()); });
     expect(props.onRequestChapter).toHaveBeenCalledWith(1);

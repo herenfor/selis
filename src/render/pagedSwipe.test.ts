@@ -231,6 +231,48 @@ describe("paged swipe input", () => {
     text.dispatchEvent(nextClick);
     expect(nextClick.defaultPrevented).toBe(false);
   });
+
+  it("invokes onCommitPreview instead of onPreview(null) on a qualifying release so cold cross-chapter handoff never snaps back", () => {
+    const { document } = parseHTML(`<html><body><p id="text">正文</p></body></html>`);
+    const text = document.getElementById("text")!;
+    Object.defineProperty(Object.getPrototypeOf(document.documentElement.style), "getPropertyPriority", {
+      value: () => "", configurable: true,
+    });
+    const order: string[] = [];
+    const onPreview = vi.fn((dx: number | null) => order.push(`preview:${dx}`));
+    const onCommitPreview = vi.fn((dx: number) => order.push(`commit:${dx}`));
+    const onNext = vi.fn(() => order.push("next"));
+    installPagedSwipe(document, {
+      onNext,
+      onPrev: vi.fn(),
+      onPreview,
+      onCommitPreview,
+      shouldIgnore: () => false,
+    });
+    const dispatch = (type: string, x: number, y: number) => {
+      const event = new (document.defaultView as any).Event(type, { bubbles: true, cancelable: true });
+      const pt = { clientX: x, clientY: y, screenX: x, screenY: y };
+      Object.defineProperty(event, "touches", { value: type === "touchend" ? [] : [pt] });
+      Object.defineProperty(event, "changedTouches", { value: [pt] });
+      text.dispatchEvent(event);
+    };
+
+    dispatch("touchstart", 300, 200);
+    dispatch("touchmove", 240, 200);
+    dispatch("touchend", 220, 200);
+    expect(onCommitPreview).toHaveBeenCalledExactlyOnceWith(-80);
+    expect(onPreview).not.toHaveBeenCalledWith(null);
+    expect(order).toEqual(["preview:-60", "commit:-80", "next"]);
+
+    // Short drag still clears preview cleanly via onPreview(null).
+    order.length = 0;
+    onCommitPreview.mockClear();
+    dispatch("touchstart", 300, 200);
+    dispatch("touchmove", 288, 200);
+    dispatch("touchend", 288, 200);
+    expect(onCommitPreview).not.toHaveBeenCalled();
+    expect(onPreview).toHaveBeenLastCalledWith(null);
+  });
 });
 
 describe("paged swipe handing over to native scroll-snap", () => {

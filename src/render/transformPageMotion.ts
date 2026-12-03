@@ -43,7 +43,7 @@ export interface MotionCompanion {
 
 /**
  * The surface a page-motion session drives. TransformPageMotion moves a
- * compositor window; ViewTransitionPageMotion animates browser snapshots.
+ * compositor window; CoverPageMotion animates a pure-compositor 2-layer cover sheet.
  * The extra members are no-ops for drivers that do not own a window.
  */
 export interface PageMotionSurfaceDriver extends PageMotionDriver {

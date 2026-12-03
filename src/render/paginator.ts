@@ -15,7 +15,7 @@ import { desktopSettlePlan, PageMotionSession, settlePlan } from "./pageMotion";
 import type { Direction as MotionDirection } from "./pageMotion";
 import { TransformPageMotion } from "./transformPageMotion";
 import type { MotionCompanion, PageMotionSurfaceDriver } from "./transformPageMotion";
-import { ViewTransitionPageMotion } from "./viewTransitionPageMotion";
+import { CoverPageMotion } from "../features/paged-reader/coverPageMotion";
 import { MotionWindowIdleLease } from "./motionWindowIdleLease";
 import { chooseNativeSwipeOwner, planPagedStep, readSnapPosition, visibleSnapColumnSampleX } from "./nativeSnapPosition";
 import type { PagedStepPlan, SnapPosition } from "./nativeSnapPosition";
@@ -1096,7 +1096,7 @@ export class ChapterPaginator {
     return Boolean(
       this.motionWindowForeground && wanted && this.viewer && !this.scrollMode && !this.disposed &&
       this.pageMotionCapable() &&
-      (!this.coverMotionWanted || ViewTransitionPageMotion.supported(this.contentDoc)) &&
+      (!this.coverMotionWanted || CoverPageMotion.supported(this.viewer)) &&
       this.pageMotionUnsupportedKey !== this.snapOffsetsCache?.key &&
       (this.coverMotionWanted || !this.motionWindowExposesNeighborColumn()),
     );
@@ -1235,7 +1235,7 @@ export class ChapterPaginator {
       if (!this.disposed && this.viewer === viewer) this.writePagedScroll(position);
     };
     const driver: PageMotionSurfaceDriver = this.coverMotionWanted
-      ? new ViewTransitionPageMotion({
+      ? new CoverPageMotion({
           viewer,
           offsets,
           step,
@@ -1850,6 +1850,9 @@ export class ChapterPaginator {
           onPrev: () => this.pagedSwipe?.onPrev(),
           shouldIgnore: (event) => this.pagedSwipe?.shouldIgnore(event) ?? true,
           onPreview: (dx) => this.pagedSwipe?.onPreview?.(dx),
+          onCommitPreview: this.pagedSwipe.onCommitPreview
+            ? (dx) => this.pagedSwipe?.onCommitPreview?.(dx)
+            : undefined,
           onGestureStart: () => {
             this.pagedSwipe?.onGestureStart?.();
             this.prepareMotion(true);
@@ -2379,11 +2382,14 @@ export class ChapterPaginator {
       this.reflowMeasureController = waitController;
     }
     try {
-      // fonts.ready 极端情况下可能挂起（字体请求异常），5s 超时兜底
-      const fonts = await waitForFontsReady(doc.fonts?.ready ?? Promise.resolve(), {
-        signal: waitController.signal,
-        timeoutMs: 5000,
-      });
+      // fonts.ready 极端情况下可能挂起（字体请求异常），5s 超时兜底；若字体已同步就绪则跳过等待。
+      const fontsAlreadyLoaded = doc.fonts?.status === "loaded";
+      const fonts = fontsAlreadyLoaded
+        ? "ready"
+        : await waitForFontsReady(doc.fonts?.ready ?? Promise.resolve(), {
+            signal: waitController.signal,
+            timeoutMs: 5000,
+          });
       if (fonts === "aborted") return false;
       if (
         expectedReflowSeq !== this.reflowSeq ||
@@ -2399,27 +2405,38 @@ export class ChapterPaginator {
       ) {
         return false;
       }
-      // 布局稳定后再读一次（rAF 同样加超时兜底）
-      const frames = await waitForDoubleRaf({
-        signal: waitController.signal,
-        timeoutMs: 2000,
-        requestAnimationFrame: doc.defaultView?.requestAnimationFrame?.bind(doc.defaultView),
-        cancelAnimationFrame: doc.defaultView?.cancelAnimationFrame?.bind(doc.defaultView),
-      });
-      if (frames === "aborted") return false;
-      if (
-        expectedReflowSeq !== this.reflowSeq ||
-        !isChapterMeasurementCurrent({
-          disposed: this.disposed,
-          loadSeq: this.loadSeq,
-          expectedLoadSeq,
-          contentDoc: this.contentDoc,
-          expectedDoc: doc,
-          viewer: this.viewer,
-          expectedViewer: viewer,
-        })
-      ) {
-        return false;
+      // 目标文档、字体与同步回流布局已就绪时跳过多余的 2 帧空等，避免冷跨章/重排额外滞后 16–33ms。
+      const layoutAlreadySettled =
+        fontsAlreadyLoaded &&
+        doc.readyState === "complete" &&
+        (this.scrollMode
+          ? viewer.scrollHeight > 0
+          : viewer.scrollWidth > 0 &&
+            viewer.clientWidth > 0 &&
+            (viewer.scrollHeight <= viewer.clientHeight + 1 || viewer.scrollWidth > viewer.clientWidth + 1));
+      if (!layoutAlreadySettled) {
+        // 布局稳定后再读一次（rAF 同样加超时兜底）
+        const frames = await waitForDoubleRaf({
+          signal: waitController.signal,
+          timeoutMs: 2000,
+          requestAnimationFrame: doc.defaultView?.requestAnimationFrame?.bind(doc.defaultView),
+          cancelAnimationFrame: doc.defaultView?.cancelAnimationFrame?.bind(doc.defaultView),
+        });
+        if (frames === "aborted") return false;
+        if (
+          expectedReflowSeq !== this.reflowSeq ||
+          !isChapterMeasurementCurrent({
+            disposed: this.disposed,
+            loadSeq: this.loadSeq,
+            expectedLoadSeq,
+            contentDoc: this.contentDoc,
+            expectedDoc: doc,
+            viewer: this.viewer,
+            expectedViewer: viewer,
+          })
+        ) {
+          return false;
+        }
       }
       // [L5-C18] fit-content 会改变最终 border-box 宽度，必须先稳定宽度再计算
       // 页面级 margin；反过来会把多栏中的异常旧宽度固化成错误横向位置。

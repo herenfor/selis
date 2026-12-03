@@ -507,6 +507,9 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
   const swipeHintRef = useRef<HTMLDivElement>(null);
   const swipePreviewRef = useRef<{ frame: number; dx: number | null }>({ frame: 0, dx: null });
   const updateSwipePreviewRef = useRef<(dx: number | null) => void>(() => {});
+  const commitSwipePreviewRef = useRef<(dx: number) => void>(() => {});
+  const coldSwipeRef = useRef<{ direction: 1 | -1; offset: number; samples: { t: number; x: number }[] } | null>(null);
+  const pendingColdCommitRef = useRef<{ offsetPx: number; velocityPxPerMs: number; consumed: boolean } | null>(null);
   const activeIframeRef = useRef<HTMLIFrameElement | null>(null);
   const visualOverlayRef = useRef<HTMLDivElement | null>(null);
   const paintHandlesRef = useRef(new Map<HTMLIFrameElement, ReaderPaintHandle>());
@@ -792,6 +795,12 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       return;
     }
     const direction = (dir * pageAxisSign(progressionNow()) === 1 ? 1 : -1) as 1 | -1;
+    if (phase !== "exit") {
+      readerContainerRef.current.style.removeProperty("--reader-turn-exit-from");
+      readerContainerRef.current.style.removeProperty("--reader-turn-exit-to");
+      readerContainerRef.current.style.removeProperty("--reader-turn-exit-duration");
+      delete readerContainerRef.current.dataset.turnExitFromSwipe;
+    }
     frameStageRef.current?.setTurnPhase(phase === null ? { kind: "idle" } : { kind: phase, direction });
     if (phase === null) {
       idleGate.endHold(chapterTurnHoldKey);
@@ -808,11 +817,51 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     }, durationMs);
   };
 
-  /** 跨章翻页：滑动模式让旧章滑出并登记滑入方向；其他模式保持原落位动画。 */
+  /** 跨章翻页：滑动/覆盖及冷跨章手势衔接让旧章平滑滑出并登记滑入方向；其他模式保持原落位动画。 */
   const beginChapterTurn = (dir: 1 | -1, targetIndex: number): void => {
-    if (resolvedTurnAnimation() !== "slide") {
+    const pendingCold = pendingColdCommitRef.current;
+    pendingColdCommitRef.current = null;
+    if (pendingCold) pendingCold.consumed = true;
+    const anim = resolvedTurnAnimation();
+    const useExitTransition = anim === "slide" || anim === "cover" || (pendingCold !== null && anim !== "none");
+    if (!useExitTransition) {
+      if (pendingCold) applySwipePreview(null);
       triggerTurnAnimation(dir);
       return;
+    }
+    const main = readerContainerRef.current;
+    if (main) {
+      if (pendingCold) {
+        const direction = (dir * pageAxisSign(progressionNow()) === 1 ? 1 : -1) as 1 | -1;
+        const screenSign = direction === 1 ? -1 : 1;
+        const startPx = pendingCold.offsetPx * screenSign > 0 ? pendingCold.offsetPx : 0;
+        const viewportW = main.clientWidth || 390;
+        const baseExitDist = Math.max(Math.round(viewportW * 0.16), 96);
+        const targetDist = Math.max(baseExitDist, Math.abs(startPx) + 64);
+        const exitToPx = screenSign * targetDist;
+        const remainingPx = Math.abs(exitToPx - startPx);
+        const forwardSpeed = Math.max(0, pendingCold.velocityPxPerMs * screenSign);
+        const durationMs = forwardSpeed > 0.05
+          ? Math.max(90, Math.min(180, Math.round(remainingPx / (forwardSpeed * 0.65))))
+          : 150;
+        main.style.setProperty("--reader-turn-exit-from", `${startPx}px`);
+        main.style.setProperty("--reader-turn-exit-to", `${exitToPx}px`);
+        main.style.setProperty("--reader-turn-exit-duration", `${durationMs}ms`);
+        main.dataset.turnExitFromSwipe = "true";
+        // 同帧原子移交：清除跟手样式并立即切入 data-turn-exit（translate 已由 CSS 锁 0 且禁 transition），
+        // 彻底避免 applySwipePreview(null) 触发 120ms 向右归零回弹与向左滑出叠加抽搐。
+        main.classList.remove("reader-swipe-dragging");
+        main.style.removeProperty("--reader-swipe-offset");
+        main.style.removeProperty("--reader-swipe-opacity");
+        delete main.dataset.swipeDirection;
+        delete main.dataset.swipeReady;
+        delete main.dataset.swipeFollow;
+      } else {
+        main.style.removeProperty("--reader-turn-exit-from");
+        main.style.removeProperty("--reader-turn-exit-to");
+        main.style.removeProperty("--reader-turn-exit-duration");
+        delete main.dataset.turnExitFromSwipe;
+      }
     }
     chapterEnterRef.current = { direction: dir, spineIndex: targetIndex, book, anchorNonce: props.anchorNonce, navigation: null };
     setChapterTurnPhase("exit", dir, 1500);
@@ -826,6 +875,8 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     idleGate.endHold(slideHoldKey, { cooldown: false });
     slideDragRef.current = null;
     motionDragRef.current = null;
+    coldSwipeRef.current = null;
+    pendingColdCommitRef.current = null;
     updateSwipePreviewRef.current(null);
     const enter = chapterEnterRef.current;
     if (enter && enter.navigation === null && enter.book === book &&
@@ -1281,6 +1332,9 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
           slot.state.status !== "ready",
         onPreview: (dx) => {
           if (isInputSlot(slot) || swipeSlotRef.current === slot) updateSwipePreviewRef.current(dx);
+        },
+        onCommitPreview: (dx) => {
+          if (isInputSlot(slot) || swipeSlotRef.current === slot) commitSwipePreviewRef.current(dx);
         },
         // 原生滚动接手前先落定进行中的 JS 翻页动画，吸附点按已提交页计算。
         // 运动层模式下按下不改任何东西：横向意图成立才接手，轻点不撤回旧命令。
@@ -3432,6 +3486,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     const main = readerContainerRef.current;
     if (!main) return;
     if (dx === null) {
+      coldSwipeRef.current = null;
       props.onBoundarySwipePreview?.(null);
       main.classList.remove("reader-swipe-dragging");
       main.style.removeProperty("--reader-swipe-offset");
@@ -3524,9 +3579,9 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       return true;
     };
     // 穿过拼接屏途中（含被新手势打断）：这次拖动交给接过运动的那一章。
-    if (followJoin()) { props.onBoundarySwipePreview?.(null); return; }
+    if (followJoin()) { coldSwipeRef.current = null; props.onBoundarySwipePreview?.(null); return; }
     // 联动进行中（含被新手势打断）：这次拖动属于联动。
-    if (followSeam()) { props.onBoundarySwipePreview?.(null); return; }
+    if (followSeam()) { coldSwipeRef.current = null; props.onBoundarySwipePreview?.(null); return; }
     if (p && isMotionTurn() && p.pageMotionAvailable) {
       let motionDrag = motionDragRef.current;
       if (!motionDrag) {
@@ -3540,6 +3595,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
         }
       }
       if (motionDrag) {
+        coldSwipeRef.current = null;
         // 运动层 1:1 跟手（只写合成层 transform）；静止于章边向外拖则走下方跨章预览。
         p.motionDrag(motionDrag.ticket, logicalDx);
         motionDrag.samples.push({ t: performance.now(), x: -logicalDx });
@@ -3559,6 +3615,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
         slideDragRef.current = drag;
       }
       if (drag) {
+        coldSwipeRef.current = null;
         // 同章相邻页已在同一多栏文档内：内容 1:1 跟手，不再平移 iframe 或显示文字提示。
         drag.scrollLeft = dragScrollLeft(drag.frame, logicalDx);
         p.previewPagedScroll(drag.scrollLeft);
@@ -3573,12 +3630,14 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     }
     // 停在拼接屏向另一章拖：另一章接过运动，当前章露出的半边跟着移出。
     if (resolvedTurnAnimation() === "slide" && startJoinMotion(direction) && followJoin()) {
+      coldSwipeRef.current = null;
       props.onBoundarySwipePreview?.(null);
       return;
     }
     if (joinMotionRef.current && !joinMotionRef.current.drag) endJoinMotion();
     // 静止在章边向外拖：相邻章已排好时两章一起跟手，否则走下方的跨章预览。
     if (isMotionTurn() && startSeam(direction) && followSeam()) {
+      coldSwipeRef.current = null;
       props.onBoundarySwipePreview?.(null);
       return;
     }
@@ -3594,10 +3653,16 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       ? uiText(direction === 1 ? "readerMisc.swipe.end" : "readerMisc.swipe.start")
       : uiText(chapterEdge ? (direction === 1 ? "readerMisc.swipe.nextChapter" : "readerMisc.swipe.prevChapter") : (direction === 1 ? "readerMisc.swipe.nextPage" : "readerMisc.swipe.prevPage")) + (ready ? uiText("readerMisc.swipe.release") : "");
     if (props.onBoundarySwipePreview) {
+      coldSwipeRef.current = null;
       props.onBoundarySwipePreview({ offset, opacity: Math.min(1, Math.abs(dx) / PAGED_SWIPE_THRESHOLD_PX),
         direction: dx < 0 ? "next" : "prev", ready, text });
       return;
     }
+    const prevCold = coldSwipeRef.current;
+    const coldSamples = prevCold && prevCold.direction === direction ? prevCold.samples : [];
+    coldSamples.push({ t: performance.now(), x: offset });
+    if (coldSamples.length > 8) coldSamples.shift();
+    coldSwipeRef.current = { direction, offset, samples: coldSamples };
     main.classList.add("reader-swipe-dragging");
     main.dataset.swipeDirection = direction === 1 ? "next" : "prev";
     main.dataset.swipeReady = String(ready);
@@ -3628,6 +3693,48 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       });
     }
   };
+  commitSwipePreviewRef.current = (dx) => {
+    const preview = swipePreviewRef.current;
+    const hadPendingFrame = preview.frame !== 0;
+    if (preview.frame) {
+      window.cancelAnimationFrame(preview.frame);
+      preview.frame = 0;
+    }
+    if (hadPendingFrame || preview.dx !== dx) {
+      applySwipePreview(dx);
+    }
+    preview.dx = null;
+    idleGate.endHold(swipePreviewHoldKey);
+    if (ribbonMotionRef.current) markRibbonMotion(450);
+
+    const cold = coldSwipeRef.current;
+    coldSwipeRef.current = null;
+    if (cold && Math.abs(cold.offset) > 0.5) {
+      // 冷跨章/书边确认松手：禁止归零回弹（不调 applySwipePreview(null)），
+      // 保留 --reader-swipe-offset 供同步紧随的 beginChapterTurn 原地接管滑出；
+      // 若同步翻页未触发跨章（如书边），由微任务兜底回弹归零。
+      const main = readerContainerRef.current;
+      if (main) {
+        main.style.removeProperty("--reader-swipe-opacity");
+        delete main.dataset.swipeDirection;
+        delete main.dataset.swipeReady;
+      }
+      const pending = {
+        offsetPx: cold.offset,
+        velocityPxPerMs: releaseVelocity(cold.samples, performance.now()),
+        consumed: false,
+      };
+      pendingColdCommitRef.current = pending;
+      queueMicrotask(() => {
+        if (pendingColdCommitRef.current === pending) {
+          pendingColdCommitRef.current = null;
+          if (!pending.consumed) applySwipePreview(null);
+        }
+      });
+      return;
+    }
+    applySwipePreview(null);
+  };
 
   // iframe events do not bubble to the host: attach the same controller to
   // the surrounding reading surface so its margins also accept a swipe.
@@ -3639,6 +3746,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       onNext: () => turnPageRef.current(pageAxisSign(progressionNow()), "ui"),
       onPrev: () => turnPageRef.current((-pageAxisSign(progressionNow())) as 1 | -1, "ui"),
       onPreview: (dx) => updateSwipePreviewRef.current(dx),
+      onCommitPreview: (dx) => commitSwipePreviewRef.current(dx),
       onGestureStart: () => {
         idleGate.beginHold(hostGestureHoldKey);
         paginatorRef.current?.prepareMotion(true);
