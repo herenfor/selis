@@ -1,9 +1,16 @@
 import type { Book, Resource } from "../core/types";
 import { disposeBook } from "../core/book";
-import { ChapterDependencies } from "./chapterDependencies";
+import { ChapterDependencies, type ChapterDependencyClosure } from "./chapterDependencies";
 import { ArchiveClosedError } from "../core/selectiveArchive";
+import { getChapterPipelineClient } from "../features/chapter-pipeline";
 import { rasterHeaderPixels, rasterHeaderSize } from "./rasterHeader";
-import { StylesheetCache, type StylesheetInputs } from "./stylesheetCache";
+import {
+  StylesheetCache,
+  type PreRewrittenStylesheet,
+  type StylesheetInputs,
+} from "./stylesheetCache";
+
+let nextBookSessionSequence = 1;
 
 /** 解压后保留在内存中的资源字节默认预算；可被 ResourceServer 选项覆盖。 */
 export const DEFAULT_MEDIA_CACHE_MAX_BYTES = 32 * 1024 * 1024;
@@ -61,6 +68,7 @@ export class ResourceServer {
   private nextHolderId = 1;
   private mediaEvictions = 0;
   private readonly mediaCacheMaxBytes: number;
+  readonly bookSessionId = `book-${nextBookSessionSequence++}`;
   private dependencies: ChapterDependencies | null;
   private resourceIssues = new Map<string, ResourceIssue>();
   private resourceIssueSnapshot: readonly ResourceIssue[] = [];
@@ -73,7 +81,11 @@ export class ResourceServer {
     private book: Book | null,
     private options: ResourceServerOptions = {}
   ) {
-    this.dependencies = book ? new ChapterDependencies(book, (path) => this.rawTextFor(path)) : null;
+    this.dependencies = book
+      ? new ChapterDependencies(book, (path) => this.rawTextFor(path), {
+          bookSessionId: this.bookSessionId,
+        })
+      : null;
     const configured = options.mediaCacheMaxBytes;
     this.mediaCacheMaxBytes =
       typeof configured === "number" && Number.isFinite(configured) && configured > 0
@@ -255,6 +267,28 @@ export class ResourceServer {
     return this.stylesheets.acquire(path, { archiveReferences: this.archiveReferences, ...options });
   }
 
+  /** Return an existing shared stylesheet lease without triggering main-thread CSS rewriting. */
+  peekStylesheet(path: string, options: StylesheetInputs = {}) {
+    if (!this.book) return undefined;
+    return this.stylesheets.peek(path, { archiveReferences: this.archiveReferences, ...options });
+  }
+
+  /** Adopt a Worker-rewritten stylesheet into this book's shared cache. */
+  storeStylesheet(path: string, rewritten: PreRewrittenStylesheet, options: StylesheetInputs = {}) {
+    if (!this.book) return undefined;
+    return this.stylesheets.store(path, rewritten, { archiveReferences: this.archiveReferences, ...options });
+  }
+
+  /** Acquired dependency + stylesheet closure for a chapter (used to build Worker sanitize inputs). */
+  chapterClosureFor(chapterPath: string): ChapterDependencyClosure | undefined {
+    return this.dependencies?.knownClosure(chapterPath);
+  }
+
+  /** Structural count already computed when the chapter was analyzed in the Worker. */
+  cachedStructuralCount(chapterPath: string): number | undefined {
+    return this.dependencies?.structuralCount(chapterPath);
+  }
+
   get stylesheetCacheStats() { return this.stylesheets.stats; }
 
   /**
@@ -403,6 +437,7 @@ export class ResourceServer {
   }
 
   revokeAll(): void {
+    getChapterPipelineClient().evictBook(this.bookSessionId);
     this.stylesheets.clear();
     for (const { url } of this.urls.values()) URL.revokeObjectURL(url);
     this.urls.clear();

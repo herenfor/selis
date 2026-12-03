@@ -2,6 +2,10 @@ import { resolveArchiveHref } from "../core/archiveReferences";
 import { isExternalUrl, isFragmentOnly } from "../core/paths";
 import type { Book } from "../core/types";
 import { childElements, localNameOf, type XmlElementLike } from "../core/xml";
+import {
+  getChapterPipelineClient,
+  type ChapterPipelineClient,
+} from "../features/chapter-pipeline";
 import { parseChapterDocument, STRIPPED_CHAPTER_TAGS } from "./chapterDocument";
 import { cssFontUsage, cssFontDeclarations, cssResourceReferences } from "./cssRewrite";
 
@@ -11,6 +15,16 @@ type ChapterTokens = {
   inlineFonts: ReturnType<typeof cssFontUsage>[];
   uncertainFonts: boolean;
 };
+
+export interface ChapterDependenciesOptions {
+  readonly bookSessionId?: string;
+  readonly pipeline?: ChapterPipelineClient;
+}
+
+export interface ChapterDependencyClosure {
+  readonly dependencies: ReadonlySet<string>;
+  readonly stylesheets: ReadonlySet<string>;
+}
 
 /**
  * Whether a selector's subject could match an element of this chapter. Only
@@ -33,10 +47,43 @@ function selectorMayMatch(selector: string, tokens: ChapterTokens): boolean {
 export class ChapterDependencies {
   private references = new Map<string, Promise<ResourceReference[]>>();
   private tokens = new Map<string, ChapterTokens>();
+  private structuralCounts = new Map<string, number>();
+  private closures = new Map<string, ChapterDependencyClosure>();
 
-  constructor(private book: Book, private getText: (path: string) => string | undefined) {}
+  constructor(
+    private book: Book,
+    private getText: (path: string) => string | undefined,
+    private options: ChapterDependenciesOptions = {},
+  ) {}
+
+  knownClosure(chapterPath: string): ChapterDependencyClosure | undefined {
+    return this.closures.get(chapterPath);
+  }
+
+  structuralCount(chapterPath: string): number | undefined {
+    return this.structuralCounts.get(chapterPath);
+  }
 
   private async documentReferences(path: string, html: string): Promise<ResourceReference[]> {
+    const pipeline = this.options.pipeline ?? getChapterPipelineClient();
+    if (pipeline.hasWorker) {
+      const analyzed = await pipeline.analyzeChapter({
+        bookSessionId: this.options.bookSessionId,
+        path,
+        html,
+        strictXml: this.book.version === 2,
+      });
+      this.tokens.set(path, {
+        tags: new Set(analyzed.tokens.tags),
+        classes: new Set(analyzed.tokens.classes),
+        ids: new Set(analyzed.tokens.ids),
+        families: new Set(analyzed.tokens.families),
+        inlineFonts: analyzed.tokens.inlineFonts,
+        uncertainFonts: analyzed.tokens.uncertainFonts,
+      });
+      this.structuralCounts.set(path, analyzed.structuralCount);
+      return analyzed.refs;
+    }
     const { doc } = await parseChapterDocument(html, this.book.version === 2);
     const refs: ResourceReference[] = [];
     const tokens: ChapterTokens = {
@@ -122,6 +169,7 @@ export class ChapterDependencies {
     };
     await visit(chapterPath, await this.referencesFor(chapterPath, false));
     this.dropUnusedFonts(chapterPath, deps, seenCss);
+    this.closures.set(chapterPath, { dependencies: deps, stylesheets: seenCss });
     return deps;
   }
 

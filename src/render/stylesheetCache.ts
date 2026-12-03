@@ -24,6 +24,13 @@ interface Entry {
   retired: boolean;
 }
 
+export interface PreRewrittenStylesheet {
+  readonly css: string;
+  readonly texts: ReadonlyArray<readonly [string, string | undefined]>;
+  readonly resources: readonly string[];
+  readonly unresolvedResources: readonly string[];
+}
+
 /** One book's external CSS only. Live leases cannot be evicted by another chapter. */
 export class StylesheetCache {
   private entries = new Map<string, Entry>();
@@ -36,6 +43,67 @@ export class StylesheetCache {
     private readonly urlFor: (path: string) => string | undefined,
     private readonly budget = { maxBytes: 4 * 1024 * 1024, maxEntries: 32 },
   ) {}
+
+  /** Return an existing valid lease without rewriting on the main thread. */
+  peek(path: string, options: StylesheetInputs = {}): StylesheetLease | undefined {
+    if (this.closed) return undefined;
+    const getText = options.getText ?? this.readText;
+    const maxEm = options.maxEm ?? TEXT_MEASURE.maxEm;
+    const previous = this.entries.get(path);
+    if (
+      previous &&
+      previous.references === options.archiveReferences &&
+      previous.maxEm === maxEm &&
+      [...previous.texts].every(([dependency, text]) => getText(dependency) === text)
+    ) {
+      this.entries.delete(path);
+      this.entries.set(path, previous);
+      return this.lease(previous);
+    }
+    return undefined;
+  }
+
+  /** Adopt a Worker-rewritten stylesheet into the shared per-book cache. */
+  store(
+    path: string,
+    rewritten: PreRewrittenStylesheet,
+    options: StylesheetInputs = {},
+  ): StylesheetLease | undefined {
+    if (this.closed) return undefined;
+    const maxEm = options.maxEm ?? TEXT_MEASURE.maxEm;
+    const existing = this.peek(path, options);
+    if (existing) return existing;
+    const previous = this.entries.get(path);
+    if (previous) this.retire(previous);
+    const texts = new Map<string, string | undefined>(rewritten.texts);
+    const resources = new Set<string>(rewritten.resources);
+    const unresolvedResources = [...rewritten.unresolvedResources];
+    const bytes =
+      rewritten.css.length * 5 +
+      [...texts.values()].reduce<number>((n, value) => n + (value?.length ?? 0) * 2, 0);
+    if (bytes > this.budget.maxBytes || this.budget.maxEntries <= 0) return undefined;
+    while (this.bytes + bytes > this.budget.maxBytes || this.live.size >= this.budget.maxEntries) {
+      const oldest = [...this.entries.values()].find((entry) => entry.users === 0);
+      if (!oldest) return undefined;
+      this.retire(oldest);
+    }
+    const entry: Entry = {
+      path,
+      url: URL.createObjectURL(new Blob([rewritten.css], { type: "text/css" })),
+      references: options.archiveReferences,
+      maxEm,
+      texts,
+      resources,
+      unresolvedResources,
+      bytes,
+      users: 0,
+      retired: false,
+    };
+    this.entries.set(path, entry);
+    this.live.add(entry);
+    this.bytes += bytes;
+    return this.lease(entry);
+  }
 
   acquire(path: string, options: StylesheetInputs = {}): StylesheetLease | undefined {
     if (this.closed) return undefined;

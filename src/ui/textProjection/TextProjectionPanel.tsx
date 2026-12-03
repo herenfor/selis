@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { getChapterPipelineClient } from "../../features/chapter-pipeline";
 import { compileTextProjection, projectText } from "../../render/textProjection/compile";
 import { duplicateRuleIds, sanitizeTextProjectionPreferences } from "../../render/textProjection/preferences";
 import {
@@ -57,20 +58,31 @@ export function TextProjectionPanel(props: TextProjectionPanelProps) {
 
   useEffect(() => {
     let current = true;
+    const controller = new AbortController();
     setPreviewBusy(true);
-    void compileTextProjection(props.preferences)
-      .then((compiled) => {
+    const pipeline = getChapterPipelineClient();
+    const run = pipeline.hasWorker
+      ? pipeline.projectTexts(props.preferences, [previewSource], controller.signal).then((res) => {
+          const entry = res.entries[previewSource];
+          return entry ? entry.display : previewSource;
+        })
+      : compileTextProjection(props.preferences).then((compiled) =>
+          projectText(previewSource, compiled),
+        );
+    void run
+      .then((display) => {
         if (!current) return;
-        setPreviewDisplay(projectText(previewSource, compiled));
+        setPreviewDisplay(display);
       })
       .catch(() => {
-        if (current) setPreviewDisplay(uiText("display.text.previewFailed"));
+        if (current && !controller.signal.aborted) setPreviewDisplay(uiText("display.text.previewFailed"));
       })
       .finally(() => {
         if (current) setPreviewBusy(false);
       });
     return () => {
       current = false;
+      controller.abort();
     };
   }, [props.preferences, previewSource]);
 

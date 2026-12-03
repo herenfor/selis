@@ -93,6 +93,7 @@ import {
   type CompiledTextProjection,
 } from "./render/textProjection/compile";
 import type { TextProjectionPreferences } from "./render/textProjection/types";
+import { getChapterPipelineClient } from "./features/chapter-pipeline";
 import { ColorAssistPanel } from "./ui/colorAssist/ColorAssistPanel";
 import { correctionMatrix, svgMatrixValues } from "./render/colorAssist/colorAssistCore";
 import { ReaderVisualSettingsPanel } from "./ui/visual/ReaderVisualSettingsPanel";
@@ -726,23 +727,15 @@ export default function App() {
   }, [textProjectionPreferences]);
 
   useEffect(() => {
-    let cancelled = false;
     if (isIdentityTextProjection(readerTextProjectionPreferences)) {
       setCompiledTextProjection(null);
       return;
     }
-    const version = textProjectionVersion(readerTextProjectionPreferences);
-    setCompiledTextProjection((previous) => previous && previous.version === version ? previous : null);
-    void compileTextProjection(readerTextProjectionPreferences)
-      .then((compiled) => {
-        if (!cancelled) setCompiledTextProjection(compiled);
-      })
-      .catch(() => {
-        if (!cancelled) setCompiledTextProjection(null);
-      });
-    return () => {
-      cancelled = true;
-    };
+    const pipeline = getChapterPipelineClient();
+    if (!pipeline.hasWorker) return;
+    const controller = new AbortController();
+    void pipeline.warmTextProjection(readerTextProjectionPreferences, controller.signal).catch(() => undefined);
+    return () => controller.abort();
   }, [readerTextProjectionPreferences]);
   // 阅读器搜索只搜当前书；全库正文搜索在书架搜索框（librarySearchRuntime）。
   const { shelfSearchMode, setShelfSearchMode } = useShelfSearchMode();
@@ -783,6 +776,32 @@ export default function App() {
   } = readerForegroundSurfaces(foreground);
   // A typography slider is held in Aa: the reader relayouts per value and holds background work.
   const [typographyPreview, setTypographyPreview] = useState(false);
+
+  // When the chapter-pipeline Web Worker handles OpenCC projection for reading,
+  // avoid compiling the 1.15 MB OpenCC Trie on the main thread unless in-book
+  // display search is actually opened or active.
+  const needsMainThreadTextProjection =
+    !getChapterPipelineClient().hasWorker ||
+    (searchView === "display" && (searchOpen || readerSearchState.searchQuery.trim().length > 0));
+  useEffect(() => {
+    let cancelled = false;
+    if (isIdentityTextProjection(readerTextProjectionPreferences) || !needsMainThreadTextProjection) {
+      setCompiledTextProjection(null);
+      return;
+    }
+    const version = textProjectionVersion(readerTextProjectionPreferences);
+    setCompiledTextProjection((previous) => (previous && previous.version === version ? previous : null));
+    void compileTextProjection(readerTextProjectionPreferences)
+      .then((compiled) => {
+        if (!cancelled) setCompiledTextProjection(compiled);
+      })
+      .catch(() => {
+        if (!cancelled) setCompiledTextProjection(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [readerTextProjectionPreferences, needsMainThreadTextProjection]);
 
   useEffect(() => {
     if (!displaySettingsOpen) setVisualCompareOriginal(false);

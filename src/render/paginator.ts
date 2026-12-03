@@ -50,10 +50,15 @@ import type { VisibleTextIndex } from "./textAnchor";
 import { compileTextProjection, isIdentityTextProjection, textProjectionVersion } from "./textProjection/compile";
 import type { CompiledTextProjection } from "./textProjection/compile";
 import { isProjectionExcludedTextNode, TextProjectionSession } from "./textProjection/session";
-import { projectFootnoteDisplay } from "./textProjection/footnoteProjection";
+import { projectFootnoteDisplay, projectFootnoteDisplayFromPrecomputed } from "./textProjection/footnoteProjection";
 import { sanitizeTextProjectionPreferences } from "./textProjection/preferences";
 import { DEFAULT_TEXT_PROJECTION_PREFERENCES } from "./textProjection/types";
 import type { TextProjectionPreferences } from "./textProjection/types";
+import {
+  getChapterPipelineClient,
+  mergePrecomputedEntries,
+  type PrecomputedChapterProjection,
+} from "../features/chapter-pipeline";
 import { continuousWheelPixels, nextWheelTarget, scrollByViewportCommand, scrollMaxTop, scrollRatio, scrollTopForRange, scrollViewerStyles } from "./scrollLayout";
 import { dampedScrollStep, WheelInputClassifier } from "../ui/dampedScroll";
 import type { ScrollMetrics } from "./scrollLayout";
@@ -271,6 +276,8 @@ export class ChapterPaginator {
   private compiledTextProjection: CompiledTextProjection | null = null;
   /** Compiled snapshot actually applied to the current document (null = identity). */
   private activeCompiledTextProjection: CompiledTextProjection | null = null;
+  /** Worker-precomputed projection entries for the current document (zero main-thread OpenCC). */
+  private precomputedTextProjection: PrecomputedChapterProjection | null = null;
   private notes: ReaderNoteForPaginator[] = [];
   /** Note groups currently registered, for clearing and theme switches. */
   private noteHighlightGroups: NoteHighlightGroup<ReaderNoteForPaginator>[] = [];
@@ -1720,6 +1727,7 @@ export class ChapterPaginator {
     // The same cleanup handles stale loads, failures and the active document.
     const ownedCssUrls = new OwnedStylesheetUrls();
     this.pendingCssUrls.add(ownedCssUrls);
+    const closure = server.chapterClosureFor?.(path);
     let sanitized;
     try {
       sanitized = await sanitizeChapter(htmlText, {
@@ -1736,6 +1744,23 @@ export class ChapterPaginator {
           ownedCssUrls.add(URL.createObjectURL(new Blob([text], { type: mediaType }))),
         fixedLayout: this.fixedLayout,
         settings: this.settings,
+        textProjection: this.textProjectionPreferences,
+        workerPipeline: closure
+          ? {
+              bookSessionId: server.bookSessionId,
+              dependencies: closure.dependencies,
+              stylesheets: closure.stylesheets,
+              peekStylesheet: (p) => {
+                const lease = server.peekStylesheet?.(p);
+                return lease ? ownedCssUrls.share(lease) : undefined;
+              },
+              storeStylesheet: (p, rewritten) => {
+                const lease = server.storeStylesheet?.(p, rewritten);
+                return lease ? ownedCssUrls.share(lease) : undefined;
+              },
+              priority: this.backgroundIdleGate ? 1 : 0,
+            }
+          : undefined,
         readScript: (p, signal) => /^(?:application|text)\/(?:x-)?(?:java|ecma)script$/i.test(server.resourceMediaType(p) ?? "")
           ? server.readTextFor(p, signal) : Promise.resolve(""),
         makeImageUrl: bytes => ownedCssUrls.add(URL.createObjectURL(new Blob([bytes]))),
@@ -1774,6 +1799,7 @@ export class ChapterPaginator {
       // iframe.src 提交是本次局部 CSS URL 转为当前章节所有权的边界。
       this.pendingCssUrls.delete(ownedCssUrls);
       this.chapterCssUrls = ownedCssUrls;
+      this.precomputedTextProjection = sanitized.precomputedProjection ?? null;
       this.blobUrl = nextBlobUrl;
       this.iframe.addEventListener("load", this.onIframeLoad);
       this.iframe.src = nextBlobUrl;
@@ -1972,25 +1998,63 @@ export class ChapterPaginator {
       }
       this.textProjectionSession = null;
       this.activeCompiledTextProjection = null;
+      this.precomputedTextProjection = null;
       this.textIndex = null;
       return true;
     }
     const version = textProjectionVersion(this.textProjectionPreferences);
+    const yieldToHost = async (): Promise<void> => {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      if (this.backgroundIdleGate) {
+        await this.waitForBackgroundDomPermission(seq);
+      }
+    };
+    const nodes = collectVisibleTextNodes(doc, viewer).filter((node) => !isProjectionExcludedTextNode(node));
+    const pipeline = getChapterPipelineClient();
+    const canUsePrecomputed =
+      this.precomputedTextProjection?.version === version ||
+      (!this.compiledTextProjection && pipeline.hasWorker);
+
+    if (canUsePrecomputed) {
+      let precomputed = this.precomputedTextProjection?.version === version
+        ? this.precomputedTextProjection
+        : null;
+      if (!precomputed) {
+        const originals = [...new Set(nodes.map((node) => previous?.projectionForNode(node)?.original ?? node.data))];
+        precomputed = await pipeline.projectTexts(this.textProjectionPreferences, originals);
+        if (!isCurrent()) return false;
+      }
+      if (previous) previous.restore(nodes);
+      const session = new TextProjectionSession();
+      const extra = await session.applyPrecomputed(
+        nodes,
+        precomputed,
+        async (missing) => {
+          const computed = await pipeline.projectTexts(this.textProjectionPreferences, missing);
+          return computed.entries;
+        },
+        { isCurrent, yieldToHost },
+      );
+      if (!isCurrent()) return false;
+      this.precomputedTextProjection = extra
+        ? mergePrecomputedEntries(precomputed, extra, version)
+        : precomputed;
+      this.textProjectionSession = session;
+      this.activeCompiledTextProjection =
+        this.compiledTextProjection?.version === version ? this.compiledTextProjection : null;
+      this.textIndex = null;
+      return true;
+    }
+
     const compiled = this.compiledTextProjection?.version === version
       ? this.compiledTextProjection
       : await compileTextProjection(this.textProjectionPreferences);
     if (!isCurrent()) return false;
-    const nodes = collectVisibleTextNodes(doc, viewer).filter((node) => !isProjectionExcludedTextNode(node));
     if (previous) previous.restore(nodes);
     const session = new TextProjectionSession();
     await session.apply(nodes, compiled, {
       isCurrent,
-      yieldToHost: async () => {
-        await new Promise<void>((resolve) => setTimeout(resolve, 0));
-        if (this.backgroundIdleGate) {
-          await this.waitForBackgroundDomPermission(seq);
-        }
-      },
+      yieldToHost,
     });
     if (!isCurrent()) return false;
     this.textProjectionSession = session;
@@ -7511,21 +7575,46 @@ export class ChapterPaginator {
     const loadSeq = this.loadSeq;
     // 自定义 CSS 变更可能解除原有隐藏规则（display:none / visibility:hidden），
     // 若当前已开启非恒等文本投影（简繁/自定义替换），对新显现的未投影文本节点增量补跑投影。
-    if (plan.customCssChanged && this.textProjectionSession && this.activeCompiledTextProjection) {
+    if (
+      plan.customCssChanged &&
+      this.textProjectionSession &&
+      (this.activeCompiledTextProjection || this.precomputedTextProjection)
+    ) {
       const session = this.textProjectionSession;
-      const compiled = this.activeCompiledTextProjection;
       const unprojected = collectVisibleTextNodes(doc, viewer).filter(
         (node) => !isProjectionExcludedTextNode(node) && !session.projectionForNode(node),
       );
       if (unprojected.length > 0) {
-        await session.apply(unprojected, compiled, {
-          isCurrent: () =>
-            !this.disposed &&
-            seq === this.reflowSeq &&
-            loadSeq === this.loadSeq &&
-            doc === this.contentDoc &&
-            viewer === this.viewer,
-        });
+        const isCurrentReflow = (): boolean =>
+          !this.disposed &&
+          seq === this.reflowSeq &&
+          loadSeq === this.loadSeq &&
+          doc === this.contentDoc &&
+          viewer === this.viewer;
+        if (this.activeCompiledTextProjection) {
+          await session.apply(unprojected, this.activeCompiledTextProjection, {
+            isCurrent: isCurrentReflow,
+          });
+        } else if (this.precomputedTextProjection) {
+          const currentPrecomputed = this.precomputedTextProjection;
+          const pipeline = getChapterPipelineClient();
+          const extra = await session.applyPrecomputed(
+            unprojected,
+            currentPrecomputed,
+            async (missing) => {
+              const computed = await pipeline.projectTexts(this.textProjectionPreferences, missing);
+              return computed.entries;
+            },
+            { isCurrent: isCurrentReflow },
+          );
+          if (extra && isCurrentReflow()) {
+            this.precomputedTextProjection = mergePrecomputedEntries(
+              currentPrecomputed,
+              extra,
+              currentPrecomputed.version,
+            );
+          }
+        }
         if (this.disposed || seq !== this.reflowSeq || loadSeq !== this.loadSeq) {
           return false;
         }
@@ -8135,8 +8224,12 @@ export class ChapterPaginator {
     this.footnoteHoverGate.show(pinned);
     const typography = footnoteTypography(info, a);
     const display = typography ? { ...info, html: typography.html } : info;
-    const projected = this.activeCompiledTextProjection && this.contentDoc
-      ? projectFootnoteDisplay(display, this.activeCompiledTextProjection, this.contentDoc)
+    const projected = this.contentDoc
+      ? this.activeCompiledTextProjection
+        ? projectFootnoteDisplay(display, this.activeCompiledTextProjection, this.contentDoc)
+        : this.precomputedTextProjection
+          ? projectFootnoteDisplayFromPrecomputed(display, this.precomputedTextProjection, this.contentDoc)
+          : null
       : null;
     const r = a.getBoundingClientRect();
     this.onFootnote?.({
@@ -8442,6 +8535,7 @@ export class ChapterPaginator {
     this.textIndex = null;
     this.textProjectionSession = null;
     this.activeCompiledTextProjection = null;
+    this.precomputedTextProjection = null;
     this.pendingFallbackPage = null;
     this.leadingColumns = 0;
     this.effectiveColumns = 1;
