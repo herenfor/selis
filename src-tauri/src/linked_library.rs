@@ -40,7 +40,6 @@ use tauri::ipc::Channel;
 use tauri::{
     AppHandle,
     Manager,
-    State,
 };
 use crate::native_zip_session::{Fault, NativeZipSession, CHUNK_BYTES};
 
@@ -75,6 +74,7 @@ pub(crate) use binding::{
 
 mod thumbnails;
 use thumbnails::*;
+pub(crate) use thumbnails::flush_thumbnail_cache;
 
 mod store;
 use store::*;
@@ -265,7 +265,7 @@ const MAX_NOTE_CONTENT_CODE_POINTS: usize = 10_000;
 static TEMP_FILE_NONCE: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Default)]
-pub struct LinkedLibraryWriteState(pub Mutex<()>);
+pub struct LinkedLibraryWriteState(pub Mutex<()>, pub(crate) ThumbnailCache);
 
 #[cfg(debug_assertions)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

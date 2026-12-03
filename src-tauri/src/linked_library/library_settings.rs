@@ -146,6 +146,90 @@ pub(crate) fn writable_books_directory(root: &Path) -> Result<PathBuf, String> {
     Ok(books)
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibrarySettingsView {
+    copy_on_import: bool,
+    /// The effective managed-book directory; metadata stays in local app data.
+    library_directory: String,
+    custom_base_directory: Option<String>,
+    available: bool,
+    recovery_pending: bool,
+    /// Settings corruption or an unavailable custom drive. The latter keeps
+    /// the saved copy preference; the UI must not silently import as linked.
+    error: Option<String>,
+}
+
+pub(super) fn library_settings_view(app: &AppHandle) -> Result<LibrarySettingsView, LinkedLibraryError> {
+    let local = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|error| format!("无法取得应用本地数据目录：{error}"))?;
+    let root = library_root(app)?;
+    let pending = library_location::recovery_pending(&root);
+    let default = root.join("books").to_string_lossy().into_owned();
+    Ok(match load_library_settings(&local) {
+        Ok(settings) => {
+            let books = managed_books_directory(&root)?;
+            let available = settings.custom_base_directory.is_none() || books.is_dir();
+            LibrarySettingsView {
+                copy_on_import: settings.copy_on_import,
+                library_directory: books.to_string_lossy().into_owned(),
+                custom_base_directory: settings.custom_base_directory,
+                available,
+                recovery_pending: pending,
+                error: (!available).then(|| "自定义书库位置不可用，请重新连接书库".into()),
+            }
+        }
+        Err(error) => LibrarySettingsView {
+            copy_on_import: false,
+            library_directory: default,
+            custom_base_directory: None,
+            available: false,
+            recovery_pending: pending,
+            error: Some(error),
+        },
+    })
+}
+
+pub(super) fn set_copy_on_import_blocking(
+    app: &AppHandle,
+    enabled: bool,
+) -> Result<LibrarySettingsView, LinkedLibraryError> {
+    let writes = app.state::<LinkedLibraryWriteState>();
+    let _guard = writes
+        .0
+        .try_lock()
+        .map_err(|_| LinkedLibraryError::new("busy", "书库任务进行中，请稍后再改设置"))?;
+    // Imports carry their own copy choice, so saving the preference while one
+    // runs (or while a folder preview holds the import gate) changes nothing
+    // underway. Only a library move would overwrite it when it commits.
+    if app
+        .try_state::<LibraryLocationState>()
+        .is_some_and(|state| state.job_active().unwrap_or(true))
+    {
+        return Err(LinkedLibraryError::new(
+            "busy",
+            "正在更改书库位置，完成后再改这个设置",
+        ));
+    }
+    let local = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|error| format!("无法取得应用本地数据目录：{error}"))?;
+    let mut settings = load_library_settings(&local)?;
+    settings.copy_on_import = enabled;
+    save_library_settings(&local, &settings)?;
+    library_settings_view(app)
+}
+
+pub(super) fn open_library_folder_blocking(app: &AppHandle) -> Result<(), LinkedLibraryError> {
+    let books = writable_books_directory(&library_root(app)?)?;
+    tauri_plugin_opener::open_path(&books, None::<&str>)
+        .map_err(|error| format!("无法打开文件资源管理器：{error}"))?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

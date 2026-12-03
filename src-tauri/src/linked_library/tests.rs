@@ -2010,3 +2010,201 @@ fn android_document_binding_is_local_and_never_resolves_as_a_path() {
     ).unwrap();
     assert!(!serde_json::to_string(&store.snapshot().unwrap()).unwrap().contains(uri));
 }
+
+#[test]
+fn thumbnail_cache_lazy_loads_once_and_avoids_disk_reread_and_readdir_on_warm_ops() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let hash_a = "a".repeat(64);
+    let hash_b = "b".repeat(64);
+    let hash_orphan = "c".repeat(64);
+    let thumbs_dir = thumbnails_root_at(root);
+    fs::create_dir_all(&thumbs_dir).unwrap();
+
+    // Seed disk with 1 valid entry, 1 unindexed orphan .thumb, and 1 .tmp leftover.
+    fs::write(thumbnail_path_at(root, &hash_a).unwrap(), b"123456").unwrap();
+    fs::write(thumbnail_path_at(root, &hash_orphan).unwrap(), b"orphan").unwrap();
+    fs::write(thumbs_dir.join(".stale.tmp"), b"tmp").unwrap();
+    save_thumbnail_index_at(
+        root,
+        &ThumbnailIndex {
+            entries: vec![ThumbnailEntry {
+                content_hash: hash_a.clone(),
+                mime: "image/webp".into(),
+                size: 6,
+                last_accessed_at_ms: 1_000,
+            }],
+        },
+    )
+    .unwrap();
+
+    let cache = ThumbnailCache::with_config(1024, std::time::Duration::ZERO);
+    // First access lazily loads and reconciles once, removing orphan and .tmp.
+    let bytes = cache.read_at_with_time(root, &hash_a, 1_500).unwrap();
+    assert_eq!(bytes, b"123456");
+    assert!(!thumbnail_path_at(root, &hash_orphan).unwrap().exists());
+    assert!(!thumbs_dir.join(".stale.tmp").exists());
+    let stats_after_cold = cache.stats();
+    assert_eq!(stats_after_cold.disk_index_reads, 1);
+    assert_eq!(stats_after_cold.reconcile_runs, 1);
+    assert_eq!(stats_after_cold.total_bytes, 6);
+
+    // Repeated reads and writes on warm cache must not re-read index.json or run reconcile/read_dir.
+    for tick in 0..8u64 {
+        assert_eq!(
+            cache.read_at_with_time(root, &hash_a, 2_000 + tick).unwrap(),
+            b"123456"
+        );
+    }
+    cache
+        .write_at_with_time(root, &hash_b, "image/jpeg", b"hello-world", 3_000)
+        .unwrap();
+    // Overwriting hash_a with a different length updates total_bytes incrementally.
+    cache
+        .write_at_with_time(root, &hash_a, "image/webp", b"xy", 3_500)
+        .unwrap();
+
+    let stats_warm = cache.stats();
+    assert_eq!(stats_warm.disk_index_reads, 1);
+    assert_eq!(stats_warm.reconcile_runs, 1);
+    assert_eq!(stats_warm.entry_count, 2);
+    assert_eq!(stats_warm.total_bytes, 2 + 11);
+    assert_eq!(cache.mime_at(root, &hash_a).unwrap(), "image/webp");
+    assert_eq!(cache.mime_at(root, &hash_b).unwrap(), "image/jpeg");
+    assert_eq!(cache.read_at_with_time(root, &hash_a, 3_600).unwrap(), b"xy");
+    assert_eq!(
+        cache.read_at_with_time(root, &hash_b, 3_600).unwrap(),
+        b"hello-world"
+    );
+}
+
+#[test]
+fn thumbnail_cache_incremental_lru_eviction_preserves_capacity_and_disk_consistency() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let hash_a = "1".repeat(64);
+    let hash_b = "2".repeat(64);
+    let hash_c = "3".repeat(64);
+    let hash_d = "4".repeat(64);
+
+    let cache = ThumbnailCache::with_config(10, std::time::Duration::ZERO);
+    cache
+        .write_at_with_time(root, &hash_a, "image/jpeg", b"aaaa", 100)
+        .unwrap();
+    cache
+        .write_at_with_time(root, &hash_b, "image/jpeg", b"bbbb", 200)
+        .unwrap();
+    // Adding C pushes total from 8 -> 12 > 10, so oldest entry A must be evicted.
+    cache
+        .write_at_with_time(root, &hash_c, "image/webp", b"cccc", 300)
+        .unwrap();
+
+    assert!(!thumbnail_path_at(root, &hash_a).unwrap().exists());
+    assert!(thumbnail_path_at(root, &hash_b).unwrap().exists());
+    assert!(thumbnail_path_at(root, &hash_c).unwrap().exists());
+    assert_eq!(cache.stats().total_bytes, 8);
+    assert_eq!(cache.stats().entry_count, 2);
+
+    // Reading B after THUMBNAIL_ACCESS_WRITE_INTERVAL_MS refreshes its LRU timestamp past C.
+    let later = 200 + THUMBNAIL_ACCESS_WRITE_INTERVAL_MS;
+    assert_eq!(cache.read_at_with_time(root, &hash_b, later).unwrap(), b"bbbb");
+    // Adding D pushes total to 12 > 10; now C (t=300) is oldest, not B.
+    cache
+        .write_at_with_time(root, &hash_d, "image/webp", b"dddd", later + 1)
+        .unwrap();
+
+    assert!(!thumbnail_path_at(root, &hash_c).unwrap().exists());
+    assert!(thumbnail_path_at(root, &hash_b).unwrap().exists());
+    assert!(thumbnail_path_at(root, &hash_d).unwrap().exists());
+    cache.flush_now().unwrap();
+
+    // Cold reload into a fresh cache sees identical state with zero reconciliation repairs.
+    let reloaded = ThumbnailCache::with_config(10, std::time::Duration::ZERO);
+    let mimes = reloaded.mimes_snapshot_at(root).unwrap();
+    assert_eq!(mimes.len(), 2);
+    assert_eq!(mimes.get(&hash_b).map(String::as_str), Some("image/jpeg"));
+    assert_eq!(mimes.get(&hash_d).map(String::as_str), Some("image/webp"));
+    let reloaded_stats = reloaded.stats();
+    assert_eq!(reloaded_stats.total_bytes, 8);
+    assert_eq!(reloaded_stats.disk_index_writes, 0);
+}
+
+#[test]
+fn thumbnail_cache_self_heals_missing_or_corrupted_file_and_updates_accounting() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let hash_a = "5".repeat(64);
+    let hash_b = "6".repeat(64);
+
+    let cache = ThumbnailCache::with_config(1024, std::time::Duration::ZERO);
+    cache
+        .write_at_with_time(root, &hash_a, "image/jpeg", b"123456", 100)
+        .unwrap();
+    cache
+        .write_at_with_time(root, &hash_b, "image/webp", b"abcdef", 200)
+        .unwrap();
+    assert_eq!(cache.stats().total_bytes, 12);
+
+    // Missing file on disk returns empty bytes and cleans entry.
+    fs::remove_file(thumbnail_path_at(root, &hash_a).unwrap()).unwrap();
+    assert!(cache.read_at_with_time(root, &hash_a, 300).unwrap().is_empty());
+    assert_eq!(cache.stats().entry_count, 1);
+    assert_eq!(cache.stats().total_bytes, 6);
+
+    // Size-mismatched file returns error, removes file, and cleans entry.
+    fs::write(thumbnail_path_at(root, &hash_b).unwrap(), b"bad").unwrap();
+    assert!(cache.read_at_with_time(root, &hash_b, 400).is_err());
+    assert!(!thumbnail_path_at(root, &hash_b).unwrap().exists());
+    assert_eq!(cache.stats().entry_count, 0);
+    assert_eq!(cache.stats().total_bytes, 0);
+}
+
+#[tokio::test]
+async fn thumbnail_cache_coalesces_async_flushes_and_flush_now_persists_immediately() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let cache = ThumbnailCache::with_config(4096, std::time::Duration::from_millis(50));
+
+    let hashes: Vec<String> = (0..5u8)
+        .map(|idx| format!("{:064x}", idx + 1))
+        .collect();
+    for (idx, hash) in hashes.iter().enumerate() {
+        cache
+            .write_at_with_time(root, hash, "image/webp", b"thumb", 1_000 + idx as u64)
+            .unwrap();
+    }
+    // Immediate reads work from memory before async flush hits disk.
+    assert_eq!(cache.stats().entry_count, 5);
+    assert_eq!(cache.stats().total_bytes, 25);
+    assert_eq!(cache.stats().disk_index_writes, 0);
+    assert_eq!(cache.read_at_with_time(root, &hashes[0], 1_010).unwrap(), b"thumb");
+
+    // Explicit flush_now persists all 5 entries in one write.
+    cache.flush_now().unwrap();
+    assert_eq!(cache.stats().disk_index_writes, 1);
+    assert_eq!(load_thumbnail_index_at(root).unwrap().entries.len(), 5);
+
+    // Burst 3 more writes and let the single-flight async flusher coalesce them.
+    let more_hashes: Vec<String> = (5..8u8)
+        .map(|idx| format!("{:064x}", idx + 1))
+        .collect();
+    for (idx, hash) in more_hashes.iter().enumerate() {
+        cache
+            .write_at_with_time(root, hash, "image/jpeg", b"more", 2_000 + idx as u64)
+            .unwrap();
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(140)).await;
+    assert_eq!(cache.stats().disk_index_writes, 2);
+    assert_eq!(load_thumbnail_index_at(root).unwrap().entries.len(), 8);
+
+    // Removing multiple hashes updates disk, memory count, and total_bytes together.
+    cache
+        .remove_many_at(root, &[hashes[0].clone(), more_hashes[0].clone()])
+        .unwrap();
+    cache.flush_now().unwrap();
+    assert_eq!(cache.stats().entry_count, 6);
+    assert_eq!(cache.stats().total_bytes, 25 - 5 + 12 - 4);
+    assert!(!thumbnail_path_at(root, &hashes[0]).unwrap().exists());
+    assert!(!thumbnail_path_at(root, &more_hashes[0]).unwrap().exists());
+    assert_eq!(load_thumbnail_index_at(root).unwrap().entries.len(), 6);
+}

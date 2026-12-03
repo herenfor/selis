@@ -1,3 +1,4 @@
+mod blocking_cmd;
 mod book_remote_images;
 mod document_formats;
 mod android_app_task;
@@ -634,6 +635,7 @@ pub fn run() {
                 koreader_import::shutdown(app);
                 linked_library::pdf_range::close_window(app, None);
                 linked_library::close_all_native_archives(app);
+                linked_library::flush_thumbnail_cache(app);
                 return;
             }
             #[cfg(desktop)]
@@ -665,6 +667,7 @@ pub fn run() {
                 cloud_sync::commands::shutdown(app);
                 readest_import::shutdown(app);
                 koreader_import::shutdown(app);
+                linked_library::flush_thumbnail_cache(app);
             }
         });
 }
