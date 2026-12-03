@@ -200,6 +200,133 @@ async function decodeWithImage(
   return { image, width, height };
 }
 
+/** 轻量零分配图像头尺寸探测（PNG/GIF/JPEG/WebP），供 `createImageBitmap` 直接指定目标解码尺寸。 */
+function sniffImageDimensions(bytes: Uint8Array): { width: number; height: number } | null {
+  const len = bytes.byteLength;
+  if (len < 10) return null;
+
+  // PNG: 89 50 4E 47 0D 0A 1A 0A + IHDR (width @ 16, height @ 20)
+  if (
+    len >= 24 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47
+  ) {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, len);
+    const width = view.getUint32(16, false);
+    const height = view.getUint32(20, false);
+    if (width > 0 && height > 0) return { width, height };
+    return null;
+  }
+
+  // GIF87a / GIF89a (width @ 6 LE, height @ 8 LE)
+  if (bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46) {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, len);
+    const width = view.getUint16(6, true);
+    const height = view.getUint16(8, true);
+    if (width > 0 && height > 0) return { width, height };
+    return null;
+  }
+
+  // WebP: RIFF .... WEBP
+  if (
+    len >= 30 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    const chunk = String.fromCharCode(bytes[12], bytes[13], bytes[14], bytes[15]);
+    const view = new DataView(bytes.buffer, bytes.byteOffset, len);
+    if (chunk === "VP8X" && len >= 30) {
+      const width = 1 + (bytes[24] | (bytes[25] << 8) | (bytes[26] << 16));
+      const height = 1 + (bytes[27] | (bytes[28] << 8) | (bytes[29] << 16));
+      if (width > 0 && height > 0) return { width, height };
+    } else if (chunk === "VP8 " && len >= 30 && bytes[23] === 0x9d && bytes[24] === 0x01 && bytes[25] === 0x2a) {
+      const width = view.getUint16(26, true) & 0x3fff;
+      const height = view.getUint16(28, true) & 0x3fff;
+      if (width > 0 && height > 0) return { width, height };
+    } else if (chunk === "VP8L" && len >= 25 && bytes[20] === 0x2f) {
+      const bits = view.getUint32(21, true);
+      const width = (bits & 0x3fff) + 1;
+      const height = ((bits >> 14) & 0x3fff) + 1;
+      if (width > 0 && height > 0) return { width, height };
+    }
+    return null;
+  }
+
+  // JPEG: FF D8 ... SOF0..SOF3/SOF5..SOF7/SOF9..SOF11/SOF13..SOF15
+  if (bytes[0] === 0xff && bytes[1] === 0xd8) {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, len);
+    let offset = 2;
+    while (offset + 4 < len) {
+      if (bytes[offset] !== 0xff) break;
+      while (offset < len && bytes[offset] === 0xff) offset++;
+      if (offset >= len) break;
+      const marker = bytes[offset++];
+      if (marker === 0xd9 || marker === 0xda) break;
+      if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue;
+      if (offset + 2 > len) break;
+      const segLen = view.getUint16(offset, false);
+      if (segLen < 2 || offset + segLen > len) break;
+      const isSof =
+        (marker >= 0xc0 && marker <= 0xc3) ||
+        (marker >= 0xc5 && marker <= 0xc7) ||
+        (marker >= 0xc9 && marker <= 0xcb) ||
+        (marker >= 0xcd && marker <= 0xcf);
+      if (isSof && segLen >= 7) {
+        const height = view.getUint16(offset + 3, false);
+        const width = view.getUint16(offset + 5, false);
+        if (width > 0 && height > 0) return { width, height };
+        return null;
+      }
+      offset += segLen;
+    }
+  }
+  return null;
+}
+
+async function encodeRasterCanvas(
+  image: CanvasImageSource,
+  width: number,
+  height: number,
+  preferredMime: string,
+  useOffscreen: boolean,
+): Promise<Blob | null> {
+  if (useOffscreen && typeof OffscreenCanvas !== "undefined") {
+    try {
+      const offscreen = new OffscreenCanvas(width, height);
+      const ctx = offscreen.getContext("2d");
+      if (ctx) {
+        ctx.drawImage(image, 0, 0, width, height);
+        let blob = await offscreen.convertToBlob({ type: preferredMime, quality: 0.82 });
+        if (!blob || blob.type !== preferredMime) {
+          blob = await offscreen.convertToBlob({ type: "image/jpeg", quality: 0.82 });
+        }
+        return blob;
+      }
+    } catch {
+      /* 回落主线程 DOM canvas */
+    }
+  }
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext("2d");
+  if (!context) return null;
+  context.drawImage(image, 0, 0, width, height);
+  let output = await canvasBlob(canvas, preferredMime);
+  if (!output || output.type !== preferredMime) {
+    output = await canvasBlob(canvas, "image/jpeg");
+  }
+  return output;
+}
+
 /** Decode and derive a bounded image, returning null for unsupported/invalid covers. */
 export async function deriveThumbnail(
   source: ThumbnailAsset,
@@ -212,6 +339,7 @@ export async function deriveThumbnail(
   // canvas; no SVG text or source URL escapes this function.
   if (!source.bytes.byteLength) return null;
   if (typeof document === "undefined" || typeof URL === "undefined" || typeof URL.createObjectURL !== "function") return null;
+  const isSvg = (source.mime || "").toLowerCase().includes("svg");
   const sourceBlob = blobFromAsset(source);
   const sourceUrl = URL.createObjectURL(sourceBlob);
   let bitmap: ImageBitmap | null = null;
@@ -220,14 +348,31 @@ export async function deriveThumbnail(
     let width = 0;
     let height = 0;
     const factory = globalThis.createImageBitmap;
-    if (typeof factory === "function") {
+    if (!isSvg && typeof factory === "function") {
+      // P1-05: 探测栅格头尺寸后直接向 createImageBitmap 传入 resizeWidth/resizeHeight，
+      // 让浏览器在解码线程异步缩放到目标缩略图尺寸，避免全尺寸大图阻塞主线程。
+      const probed = sniffImageDimensions(source.bytes);
+      const preTarget = probed ? thumbnailSize(probed.width, probed.height, maxWidth, maxHeight) : null;
       try {
-        bitmap = await factory(sourceBlob);
+        bitmap = preTarget
+          ? await factory(sourceBlob, {
+              resizeWidth: preTarget.width,
+              resizeHeight: preTarget.height,
+              resizeQuality: "medium",
+            })
+          : await factory(sourceBlob);
         image = bitmap;
         width = bitmap.width;
         height = bitmap.height;
       } catch {
-        bitmap = null;
+        try {
+          bitmap = await factory(sourceBlob);
+          image = bitmap;
+          width = bitmap.width;
+          height = bitmap.height;
+        } catch {
+          bitmap = null;
+        }
       }
     }
     if (!image) {
@@ -239,18 +384,8 @@ export async function deriveThumbnail(
     }
     const size = thumbnailSize(width, height, maxWidth, maxHeight);
     if (!size) return null;
-    const canvas = document.createElement("canvas");
-    canvas.width = size.width;
-    canvas.height = size.height;
-    const context = canvas.getContext("2d");
-    if (!context) return null;
-    context.drawImage(image, 0, 0, size.width, size.height);
-
     const preferred = thumbnailMimeFor(source.mime);
-    let output = await canvasBlob(canvas, preferred);
-    if (!output || output.type !== preferred) {
-      output = await canvasBlob(canvas, "image/jpeg");
-    }
+    const output = await encodeRasterCanvas(image, size.width, size.height, preferred, !isSvg);
     if (!output || (output.type !== "image/webp" && output.type !== "image/jpeg")) return null;
     return { bytes: new Uint8Array(await output.arrayBuffer()), mime: output.type };
   } catch {

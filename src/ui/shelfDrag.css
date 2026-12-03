@@ -126,15 +126,17 @@
   z-index: 2;
 }
 
-/* 拖拽落在任一目标上时的全景背景层：书与文件夹同一处理，只压暗不遮住书架 */
+/* P1-05: 拖拽常驻轻量遮罩（移除每帧重绘的 backdrop-filter: blur(3px)，仅以纯合成 opacity 切入/切出） */
 .shelf-drop-backdrop {
   position: fixed;
   inset: 0;
   z-index: var(--z-ui-inline);
   background: rgba(15, 23, 42, 0.24);
-  backdrop-filter: blur(3px);
-  -webkit-backdrop-filter: blur(3px);
   pointer-events: none;
   opacity: 0;
-  animation: shelf-fade-in 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  transition: opacity 160ms var(--ui-ease);
+}
+
+.shelf-drop-backdrop.is-active {
+  opacity: 1;
 }

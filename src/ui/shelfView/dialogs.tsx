@@ -622,7 +622,7 @@ export const ShelfFolderModal = memo(function ShelfFolderModal(props: ShelfFolde
                   isFavorite={isFavorite(props.organization, entry.contentHash ?? entry.id)}
                   isDragging={props.draggedEntry?.id === entry.id}
                   isDropTargetBook={false}
-                  draggedEntry={props.draggedEntry}
+                  incomingEntry={null}
                   menuOpen={props.menuBookId === entry.id}
                   canDrag
                   onOpen={props.onOpenBook}

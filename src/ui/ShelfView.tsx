@@ -1,6 +1,6 @@
 import { Segmented } from "./controls/Segmented";
 import type { ShelfLibraryView } from "./libraryLoad";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { MENU_CLOSE_MS, menuCloseMs } from "./menuMotion";
 import { createPortal } from "react-dom";
 import { getShelfMenuPortalHost } from "./shelfMenuPlacement";
@@ -16,11 +16,21 @@ import {
 import { ShelfActionMenu } from "./ShelfActionMenu";
 import type { Theme } from "../render/settings";
 import {
-  createShelfFilterModel,
+  EMPTY_SHELF_FACETS,
+  buildShelfFilterFacets,
+  buildShelfFilterIndex,
+  compareShelfNumericText,
+  filterShelfEntriesByFacets,
   sortShelfEntries,
   type ShelfEntry,
   type ShelfSort,
 } from "./shelf";
+import {
+  ShelfDragOverlay,
+  animateShelfLevelTransition,
+  useShelfCardFlip,
+  useShelfDragController,
+} from "../features/shelf";
 import {
   collectSubtreeFolderIdsBottomUp,
   folderCardSelectionState,
@@ -343,8 +353,7 @@ export interface ShelfViewProps {
 
 
 /** 拖书时距可视区上下边缘多少 CSS px 开始自动滚动，及每帧最大滚动量。 */
-const SHELF_DRAG_AUTOSCROLL_ZONE_PX = 72;
-const SHELF_DRAG_AUTOSCROLL_MAX_PX = 14;
+const EMPTY_SHELF_BOOKS: ShelfEntry[] = [];
 
 /** 书架三档密度的显示名与快捷按钮循环顺序（舒适 → 标准 → 紧凑 → 舒适）。 */
 const SHELF_DENSITY_LABEL: Record<ShelfDensity, PlainMessageKey> = {
@@ -768,24 +777,8 @@ export function ShelfView(props: ShelfViewProps) {
   const activeFolderModalRef = useRef(activeFolderModal);
   activeFolderModalRef.current = activeFolderModal;
   const folderModalRef = useRef<HTMLDivElement>(null);
-  const isDraggingFromFolderModalRef = useRef(false);
-  const draggedFromFolderIdRef = useRef<string | null>(null);
 
-  // 拖拽整理状态（类似手机端长按书本拖动整理）
-  const [draggedEntry, setDraggedEntry] = useState<ShelfEntry | null>(null);
-  const [dragCoord, setDragCoord] = useState<{ x: number; y: number } | null>(null);
-  const [dropTarget, setDropTarget] = useState<
-    | { type: "folder"; id: string }
-    | { type: "book"; id: string }
-    | null
-  >(null);
   const [pendingMergeIds, setPendingMergeIds] = useState<string[] | null>(null);
-
-  const draggedEntryRef = useRef<ShelfEntry | null>(null);
-  draggedEntryRef.current = draggedEntry;
-
-  const dropTargetRef = useRef<typeof dropTarget>(null);
-  dropTargetRef.current = dropTarget;
 
   const entriesRef = useRef(props.entries);
   entriesRef.current = props.entries;
@@ -831,7 +824,7 @@ export function ShelfView(props: ShelfViewProps) {
   const activeFolders = useMemo(() => {
     return [...folderIndex.byId.values()]
       .map((node) => ({ id: node.id, name: node.name, parentId: node.parentId, depth: node.depth }))
-      .sort((a, b) => a.name.localeCompare(b.name, "zh-Hans-CN", { numeric: true }));
+      .sort((a, b) => compareShelfNumericText(a.name, b.name));
   }, [folderIndex]);
 
   // 自愈：如果当前文件夹 scope 已被解散或不存在，自动切回根目录
@@ -984,7 +977,9 @@ export function ShelfView(props: ShelfViewProps) {
     favorites: favoriteCount,
   }), [allCount, readingCount, unreadCount, finishedCount, favoriteCount]);
 
-  const searching = query.trim() !== "";
+  // P1-05: 书架搜索框引入 useDeferredValue，输入框零卡顿、后台平滑更新匹配列表。
+  const deferredQuery = useDeferredValue(query);
+  const searching = deferredQuery.trim() !== "";
   const scopedCandidateBooks = useMemo(() => {
     switch (scope.type) {
       case "root":
@@ -995,13 +990,13 @@ export function ShelfView(props: ShelfViewProps) {
       case "favorites":
         return favoriteBooks;
       case "folder":
-        return folderBooksMap.get(scope.folderId) ?? [];
+        return folderBooksMap.get(scope.folderId) ?? EMPTY_SHELF_BOOKS;
     }
   }, [scope, searching, unclassifiedBooks, props.entries, favoriteBooks, folderBooksMap]);
 
   // 结合 Level 3 状态胶囊的分流筛选
   const statusFilteredBooks = useMemo(() => {
-    const base = scope.type === "folder" ? (folderBooksMap.get(scope.folderId) ?? []) : props.entries;
+    const base = scope.type === "folder" ? (folderBooksMap.get(scope.folderId) ?? EMPTY_SHELF_BOOKS) : props.entries;
     switch (statusTab) {
       case "reading":
         return base.filter((e) => shelfReadingStatus(e) === "reading");
@@ -1017,18 +1012,35 @@ export function ShelfView(props: ShelfViewProps) {
       default:
         return scopedCandidateBooks;
     }
-  }, [statusTab, scope.type, folderBooksMap, scopedCandidateBooks, props.entries, organization, favoriteBooks]);
+  }, [statusTab, scope.type, scope, folderBooksMap, scopedCandidateBooks, props.entries, organization, favoriteBooks]);
 
+  // P1-05: 预构建索引与按键检索解耦；搜索按键不再重跑全库 NFKC 与时间分段；筛选面板关闭且无筛选条件时跳过 facet 聚合。
+  const shelfFilterIndex = useMemo(
+    () => buildShelfFilterIndex(statusFilteredBooks),
+    [statusFilteredBooks],
+  );
+  const filterSelection = useMemo(
+    () => ({
+      authors: [...filters.authors],
+      titles: [...filters.titles],
+      timeSegments: [...filters.saved],
+      languages: [...filters.languages],
+      query: deferredQuery,
+    }),
+    [filters, deferredQuery],
+  );
+  const activeFilterCount = shelfFilterCount(filters);
+  const filteredEntries = useMemo(
+    () => filterShelfEntriesByFacets(shelfFilterIndex, filterSelection),
+    [shelfFilterIndex, filterSelection],
+  );
+  const filterFacets = useMemo(
+    () => (filterOpen || activeFilterCount > 0 ? buildShelfFilterFacets(shelfFilterIndex, filterSelection) : EMPTY_SHELF_FACETS),
+    [filterOpen, activeFilterCount, shelfFilterIndex, filterSelection],
+  );
   const filterModel = useMemo(
-    () =>
-      createShelfFilterModel(statusFilteredBooks, {
-        authors: [...filters.authors],
-        titles: [...filters.titles],
-        timeSegments: [...filters.saved],
-        languages: [...filters.languages],
-        query,
-      }),
-    [statusFilteredBooks, query, filters]
+    () => ({ index: shelfFilterIndex, entries: filteredEntries, facets: filterFacets }),
+    [shelfFilterIndex, filteredEntries, filterFacets],
   );
 
   const visible = useMemo(
@@ -1037,8 +1049,7 @@ export function ShelfView(props: ShelfViewProps) {
   );
 
   /** Status tab or drawer facets narrow the list (the query is reported separately). */
-  const narrowedByFilters = statusTab !== "all" || filters.authors.size + filters.titles.size
-    + filters.saved.size + filters.languages.size > 0;
+  const narrowedByFilters = statusTab !== "all" || activeFilterCount > 0;
   const clearShelfFilters = (): void => {
     setStatusTab("all");
     setFilters({ authors: new Set(), titles: new Set(), saved: new Set(), languages: new Set() });
@@ -1049,11 +1060,11 @@ export function ShelfView(props: ShelfViewProps) {
     if (scope.type !== "root" && scope.type !== "folder") return [];
     if (statusTab !== "all") return [];
     const parentId = scope.type === "folder" ? scope.folderId : null;
-    const q = query.trim().toLowerCase();
+    const q = deferredQuery.trim().normalize("NFKC").toLocaleLowerCase();
     const siblings = folderIndex.childrenByParent.get(parentId) ?? [];
-    const matched = q ? siblings.filter((f) => f.name.toLowerCase().includes(q)) : siblings;
+    const matched = q ? siblings.filter((f) => f.name.normalize("NFKC").toLocaleLowerCase().includes(q)) : siblings;
     return sortShelfFolders(matched, folderSubtreeBooksMap, sort);
-  }, [scope, statusTab, folderIndex, query, folderSubtreeBooksMap, sort]);
+  }, [scope, statusTab, folderIndex, deferredQuery, folderSubtreeBooksMap, sort]);
 
   // 网格视图里文件夹和书排在同一个网格：文件夹在前，书紧跟其后；列表视图的文件夹行仍在书行之前。
   const gridFolderCount = viewMode === "grid" ? visibleFolders.length : 0;
@@ -1116,7 +1127,7 @@ export function ShelfView(props: ShelfViewProps) {
     density,
     viewMode === "grid" ? 0 : visibleFolders.length,
     40,
-    `${scope.type === "folder" ? scope.folderId : "root"}|${statusTab}|${query}`
+    `${scope.type === "folder" ? scope.folderId : "root"}|${statusTab}|${deferredQuery}`
   );
 
   const renderedFolders = useMemo(() => {
@@ -1417,9 +1428,10 @@ export function ShelfView(props: ShelfViewProps) {
     }
     const el = levelPageRef.current;
     if (!el) return;
-    el.removeAttribute("data-level-nav");
-    void el.offsetWidth;
-    el.setAttribute("data-level-nav", levelDepth < last.depth ? "back" : "forward");
+    const anim = animateShelfLevelTransition(el, levelDepth < last.depth ? "back" : "forward");
+    return () => {
+      try { anim?.cancel(); } catch { /* noop */ }
+    };
   }, [levelKey, levelDepth]);
 
   // 点文件夹卡片在原地进入该文件夹页面，不再先开居中弹窗。
@@ -1577,226 +1589,40 @@ export function ShelfView(props: ShelfViewProps) {
   // 否则浏览器接管为平移并发 pointercancel 中断拖动。必须在 touchstart 前就已注册，
   // 合成器才会等主线程决定；未拖动时不拦截，上下滚动照常。
   const touchDragPossible = selectionMode || activeFolderModal !== null;
-  useEffect(() => {
-    if (!touchDragPossible) return;
-    const blockScrollWhileDragging = (e: TouchEvent): void => {
-      if (draggedEntryRef.current && e.cancelable) e.preventDefault();
-    };
-    window.addEventListener("touchmove", blockScrollWhileDragging, { passive: false });
-    return () => window.removeEventListener("touchmove", blockScrollWhileDragging);
-  }, [touchDragPossible]);
+  const handleRequestMergeCreate = useCallback((bookIds: string[], parentId: string | null) => {
+    setPendingMergeIds(bookIds);
+    setCreateFolderOpen({ parentId });
+  }, []);
 
-  const handleDragStart = useCallback(
-    (entry: ShelfEntry, point: { x: number; y: number }): void => {
-      // 先同步 ref：长按触发后的第一帧 touchmove 可能早于重渲染。
-      draggedEntryRef.current = entry;
-      setDraggedEntry(entry);
-      setDragCoord(point);
-      setDropTarget(null);
-    },
-    []
+  const {
+    draggedEntry,
+    draggedEntryRef,
+    dropTarget,
+    ghostRef,
+    draggedFromFolderIdRef,
+    handleDragStart,
+    handleFolderBookDragStart,
+  } = useShelfDragController({
+    shelfViewRef,
+    folderModalRef,
+    folderModalClosingRef,
+    activeFolderModalRef,
+    mergeParentRef,
+    entriesRef,
+    entriesByIdRef,
+    touchDragPossible,
+    onCloseFolderModal: handleCloseFolderModal,
+    markDragEnded,
+    onApplyOrganization: props.onApplyOrganization,
+    onRequestMergeCreate: handleRequestMergeCreate,
+  });
+
+  // P1-05: 卡片换位与文件夹归类变动时的纯合成 FLIP 位移动画（仅监听顺序/层级变更，不因虚拟滚动切片触发）。
+  const cardFlipOrderKey = useMemo(
+    () => `${levelKey}|${sort}|${visibleFolders.map((f) => f.id).join(",")}|${visible.map((b) => b.id).join(",")}`,
+    [levelKey, sort, visibleFolders, visible],
   );
-
-  const handleFolderBookDragStart = useCallback(
-    (entry: ShelfEntry, pt: { x: number; y: number }) => {
-      if (!activeFolderModalRef.current) return;
-      isDraggingFromFolderModalRef.current = true;
-      draggedFromFolderIdRef.current = activeFolderModalRef.current.folderId;
-      handleDragStart(entry, pt);
-    },
-    [handleDragStart]
-  );
-
-  useEffect(() => {
-    if (!draggedEntry) return;
-
-    const handleWindowPointerMove = (e: MouseEvent | PointerEvent): void => {
-      setDragCoord({ x: e.clientX, y: e.clientY });
-
-      // 1. 如果是从文件夹弹窗中长按拖拽出来的书籍，检测是否移出了弹窗容器之外
-      if (
-        isDraggingFromFolderModalRef.current &&
-        folderModalRef.current &&
-        !folderModalClosingRef.current
-      ) {
-        const modalRect = folderModalRef.current.getBoundingClientRect();
-        const padding = 8;
-        const isOutside =
-          e.clientX < modalRect.left - padding ||
-          e.clientX > modalRect.right + padding ||
-          e.clientY < modalRect.top - padding ||
-          e.clientY > modalRect.bottom + padding;
-
-        if (isOutside) {
-          isDraggingFromFolderModalRef.current = false;
-          handleCloseFolderModal();
-        }
-      }
-
-      lastDragPoint = { x: e.clientX, y: e.clientY };
-      resolveDropTargetAt(e.clientX, e.clientY);
-    };
-
-    // 指针不动但列表自动滚动时也要重新命中，所以落点判定独立成函数。
-    function resolveDropTargetAt(x: number, y: number): void {
-      const elem = document.elementFromPoint(x, y);
-      const targetCard = elem?.closest<HTMLElement>("[data-shelf-target]");
-      if (!targetCard) {
-        setDropTarget(null);
-        return;
-      }
-
-      const targetType = targetCard.dataset.shelfTarget;
-      if (targetType === "folder") {
-        const folderId = targetCard.dataset.folderId;
-        if (folderId) {
-          setDropTarget({ type: "folder", id: folderId });
-        }
-      } else if (targetType === "book") {
-        const bookId = targetCard.dataset.bookId;
-        // 文件夹弹窗内不合并；文件夹页内合并成子文件夹，第五层已到上限时不合并。
-        const mergeBlocked = isDraggingFromFolderModalRef.current || mergeParentRef.current.blocked;
-        if (
-          bookId &&
-          bookId !== draggedEntryRef.current?.id &&
-          !mergeBlocked
-        ) {
-          setDropTarget({ type: "book", id: bookId });
-        } else {
-          setDropTarget(null);
-        }
-      } else {
-        setDropTarget(null);
-      }
-    }
-
-    // 拖到书架可视区上下边缘时自动滚动（底部让出多选操作栏、顶部让出文件夹落点条）。
-    let lastDragPoint: { x: number; y: number } | null = null;
-    let autoScrollFrame = 0;
-    const autoScrollStep = (): void => {
-      autoScrollFrame = window.requestAnimationFrame(autoScrollStep);
-      const scroller = shelfViewRef.current;
-      const point = lastDragPoint;
-      if (!scroller || !point) return;
-      if (document.elementFromPoint(point.x, point.y)?.closest(".shelf-drag-folder-strip")) return;
-      const rect = scroller.getBoundingClientRect();
-      const strip = document.querySelector(".shelf-drag-folder-strip")?.getBoundingClientRect();
-      // 吸顶的书架顶栏会盖住滚动区顶部，上边缘从顶栏/落点条下沿算起。
-      const head = scroller.querySelector(".shelf-head")?.getBoundingClientRect();
-      const top = Math.max(rect.top, head ? head.bottom : rect.top, strip ? strip.bottom : rect.top);
-      const dock = document.querySelector(".shelf-floating-batch-dock")?.getBoundingClientRect();
-      const bottom = Math.min(rect.bottom, dock ? dock.top : rect.bottom);
-      const zone = SHELF_DRAG_AUTOSCROLL_ZONE_PX;
-      let delta = 0;
-      if (point.y < top + zone) delta = -((top + zone - point.y) / zone);
-      else if (point.y > bottom - zone) delta = (point.y - (bottom - zone)) / zone;
-      if (delta === 0) return;
-      const before = scroller.scrollTop;
-      // 越靠边越快；每帧至少 2px，避免刚进入边缘区时亚像素步长被取整吞掉。
-      const speed = Math.max(2, Math.min(1, Math.abs(delta)) * SHELF_DRAG_AUTOSCROLL_MAX_PX);
-      scroller.scrollTop = before + Math.sign(delta) * speed;
-      if (scroller.scrollTop !== before) resolveDropTargetAt(point.x, point.y);
-    };
-    // 无 rAF 的环境（测试 DOM）不做自动滚动，拖放本身不受影响。
-    const canAutoScroll = typeof window.requestAnimationFrame === "function";
-    if (canAutoScroll) autoScrollFrame = window.requestAnimationFrame(autoScrollStep);
-
-    const handleWindowPointerUp = async (): Promise<void> => {
-      // pointerup 与兼容 mouseup 只结算一次。
-      const dragged = draggedEntryRef.current;
-      draggedEntryRef.current = null;
-      const currentTarget = dropTargetRef.current;
-      const fromFolderId = draggedFromFolderIdRef.current;
-      const wasInsideModal = isDraggingFromFolderModalRef.current;
-
-      // 重置弹窗拖拽状态
-      isDraggingFromFolderModalRef.current = false;
-      draggedFromFolderIdRef.current = null;
-
-      if (dragged) markDragEnded();
-
-      setDraggedEntry(null);
-      setDragCoord(null);
-      setDropTarget(null);
-
-      // 以松手时书架里的真实条目为准；拖动中被删除/替换的书不再执行整理。
-      const currentDragged = dragged ? entriesByIdRef.current.get(dragged.id) : undefined;
-      if (!currentDragged) return;
-
-      if (currentTarget) {
-        if (currentTarget.type === "folder") {
-          // 如果拖回自身所在的文件夹，则无需操作
-          if (currentTarget.id !== fromFolderId) {
-            const hash = currentDragged.contentHash ?? currentDragged.id;
-            await props.onApplyOrganization?.({
-              type: "moveBooks",
-              folderId: currentTarget.id,
-              contentHashes: [hash],
-            }).catch(() => { /* App 已用书架提示报告失败 */ });
-          }
-        } else if (currentTarget.type === "book") {
-          const otherBook = entriesRef.current.find((b) => b.id === currentTarget.id);
-          if (otherBook && otherBook.id !== currentDragged.id) {
-            setPendingMergeIds([currentDragged.id, otherBook.id]);
-            setCreateFolderOpen({ parentId: mergeParentRef.current.parentId });
-          }
-        }
-      } else if (fromFolderId && !wasInsideModal) {
-        // 从文件夹弹窗拖出到外部半透明空白处松手：移出文件夹，回到根目录（未归类）
-        const hash = currentDragged.contentHash ?? currentDragged.id;
-        await props.onApplyOrganization?.({
-          type: "moveBooks",
-          folderId: null,
-          contentHashes: [hash],
-        }).catch(() => { /* App 已用书架提示报告失败 */ });
-      }
-    };
-
-    const handleWindowPointerCancel = (): void => {
-      if (draggedEntryRef.current) markDragEnded();
-      draggedEntryRef.current = null;
-      isDraggingFromFolderModalRef.current = false;
-      draggedFromFolderIdRef.current = null;
-      setDraggedEntry(null);
-      setDragCoord(null);
-      setDropTarget(null);
-    };
-
-    window.addEventListener("pointermove", handleWindowPointerMove, { passive: true });
-    window.addEventListener("mousemove", handleWindowPointerMove, { passive: true });
-    window.addEventListener("pointerup", handleWindowPointerUp);
-    window.addEventListener("mouseup", handleWindowPointerUp);
-    window.addEventListener("pointercancel", handleWindowPointerCancel);
-    // 切后台/失焦：撤销拖动，不在回来时按旧落点执行整理。
-    const handleHidden = (): void => {
-      if (document.visibilityState === "hidden") handleWindowPointerCancel();
-    };
-    window.addEventListener("blur", handleWindowPointerCancel);
-    document.addEventListener("visibilitychange", handleHidden);
-
-    return () => {
-      window.removeEventListener("blur", handleWindowPointerCancel);
-      document.removeEventListener("visibilitychange", handleHidden);
-      window.removeEventListener("pointermove", handleWindowPointerMove);
-      window.removeEventListener("mousemove", handleWindowPointerMove);
-      window.removeEventListener("pointerup", handleWindowPointerUp);
-      window.removeEventListener("mouseup", handleWindowPointerUp);
-      window.removeEventListener("pointercancel", handleWindowPointerCancel);
-      if (canAutoScroll) window.cancelAnimationFrame(autoScrollFrame);
-    };
-  }, [draggedEntry, handleCloseFolderModal, markDragEnded, props.onApplyOrganization]);
-
-  // 拖动的书在拖动中离开书架（同步/删除）：直接撤销拖动。
-  useEffect(() => {
-    if (draggedEntry && !entriesById.has(draggedEntry.id)) {
-      draggedEntryRef.current = null;
-      isDraggingFromFolderModalRef.current = false;
-      draggedFromFolderIdRef.current = null;
-      setDraggedEntry(null);
-      setDragCoord(null);
-      setDropTarget(null);
-    }
-  }, [draggedEntry, entriesById]);
+  useShelfCardFlip(levelPageRef, cardFlipOrderKey, viewMode === "grid" && draggedEntry === null);
 
   // 拖动进行中，以及结束拖动的那一次 pointerup 所带的合成点击，不交给卡片；弹窗区域正常响应。
   // 只按手势吞掉这一次，不设时间窗，松手后的新点击立即可用。
@@ -3222,11 +3048,11 @@ export function ShelfView(props: ShelfViewProps) {
                     key={folder.id}
                     id={folder.id}
                     name={folder.name}
-                    books={folderSubtreeBooksMap.get(folder.id) ?? []}
+                    books={folderSubtreeBooksMap.get(folder.id) ?? EMPTY_SHELF_BOOKS}
                     childCount={folderIndex.childrenByParent.get(folder.id)?.length ?? 0}
                     provider={thumbnailProvider}
                     selectionMode={selectionMode}
-                    selectionState={folderCardSelectionState(folder.id, folderSubtreeBooksMap.get(folder.id) ?? [], selectedIds, selectedEmptyFolderIds, canOrganize)}
+                    selectionState={folderCardSelectionState(folder.id, folderSubtreeBooksMap.get(folder.id) ?? EMPTY_SHELF_BOOKS, selectedIds, selectedEmptyFolderIds, canOrganize)}
                     isDropTarget={props.externalDropFolderId === folder.id}
                     onOpen={handleOpenFolderModal}
                     onToggleSelected={toggleFolderSelected}
@@ -3282,12 +3108,12 @@ export function ShelfView(props: ShelfViewProps) {
                   key={folder.id}
                   id={folder.id}
                   name={folder.name}
-                  books={folderSubtreeBooksMap.get(folder.id) ?? []}
+                  books={folderSubtreeBooksMap.get(folder.id) ?? EMPTY_SHELF_BOOKS}
                   childCount={folderIndex.childrenByParent.get(folder.id)?.length ?? 0}
                   provider={thumbnailProvider}
                   selectionMode={selectionMode}
                   selectionState={selectionMode
-                    ? folderCardSelectionState(folder.id, folderSubtreeBooksMap.get(folder.id) ?? [], selectedIds, selectedEmptyFolderIds, canOrganize)
+                    ? folderCardSelectionState(folder.id, folderSubtreeBooksMap.get(folder.id) ?? EMPTY_SHELF_BOOKS, selectedIds, selectedEmptyFolderIds, canOrganize)
                     : undefined}
                   onToggleSelected={toggleFolderSelected}
                   isDropTarget={(dropTarget?.type === "folder" && dropTarget.id === folder.id) || props.externalDropFolderId === folder.id}
@@ -3296,7 +3122,9 @@ export function ShelfView(props: ShelfViewProps) {
                   onRequestMenu={canOrganize ? requestMenu : undefined}
                 />
               ))}
-              {renderedBooks.map((entry) => (
+              {renderedBooks.map((entry) => {
+                const isDropTargetBook = dropTarget?.type === "book" && dropTarget.id === entry.id;
+                return (
                 <ShelfCard
                   key={entry.id}
                   entry={entry}
@@ -3306,8 +3134,8 @@ export function ShelfView(props: ShelfViewProps) {
                   provider={thumbnailProvider}
                   isFavorite={isFavorite(organization, entry.contentHash ?? entry.id)}
                   isDragging={draggedEntry?.id === entry.id}
-                  isDropTargetBook={dropTarget?.type === "book" && dropTarget.id === entry.id}
-                  draggedEntry={draggedEntry}
+                  isDropTargetBook={isDropTargetBook}
+                  incomingEntry={isDropTargetBook ? draggedEntry : null}
                   menuOpen={openMenuKey === `grid:${entry.id}`}
                   canSelect
                   canDrag={canOrganize}
@@ -3317,7 +3145,8 @@ export function ShelfView(props: ShelfViewProps) {
                   onRequestMenu={requestMenu}
                   onLongPress={handleBookLongPress}
                 />
-              ))}
+                );
+              })}
             </div>
           </div>
         </div>
@@ -3560,51 +3389,16 @@ export function ShelfView(props: ShelfViewProps) {
         );
       })()}
 
-      {/* 拖拽悬停到任一落点时的全景模糊背景层：书与文件夹同一处理 */}
-      {dropTarget && (
-        <div className="shelf-drop-backdrop" aria-hidden="true" />
-      )}
-
-      {/* 拖拽跟随时显示的半透明微缩封面浮层 */}
-      {/* 触摸拖书时顶部浮出文件夹落点条：手机网格不铺文件夹卡、平板滚动后文件夹也可能不在屏内，
-          两端都能直接拖进已有文件夹；不改变下方布局。 */}
-      {draggedEntry && coarsePointer && scope.type === "root" && !draggedFromFolderIdRef.current && activeFolders.length > 0 && (
-        <div className="shelf-drag-folder-strip" role="list" aria-label={t("shelfMain.drag.strip")}>
-          <span className="shelf-drag-folder-strip-label">{t("shelfMain.drag.stripLabel")}</span>
-          <div className="shelf-drag-folder-strip-items">
-            {activeFolders.map((folder) => (
-              <div
-                key={folder.id}
-                role="listitem"
-                className={`shelf-drag-folder-chip${dropTarget?.type === "folder" && dropTarget.id === folder.id ? " is-over" : ""}`}
-                data-shelf-target="folder"
-                data-folder-id={folder.id}
-              >
-                <FolderIcon />
-                <span>{folder.name}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {draggedEntry && dragCoord && !dropTarget && (
-        <div
-          className="shelf-drag-ghost"
-          style={{
-            left: `${dragCoord.x}px`,
-            top: `${dragCoord.y}px`,
-          }}
-          aria-hidden="true"
-        >
-          <div className="shelf-drag-ghost-cover">
-            <Cover entry={draggedEntry} provider={thumbnailProvider} />
-          </div>
-          <div className="shelf-drag-ghost-badge">
-            {draggedEntry.title}
-          </div>
-        </div>
-      )}
+      {/* Tier-0 书架拖拽遮罩、触屏文件夹落点条与 ref 驱动的 translate3d 跟手浮层 */}
+      <ShelfDragOverlay
+        draggedEntry={draggedEntry}
+        dropTarget={dropTarget}
+        ghostRef={ghostRef}
+        coarsePointer={coarsePointer}
+        showFolderStrip={scope.type === "root" && !draggedFromFolderIdRef.current}
+        activeFolders={activeFolders}
+        thumbnailProvider={thumbnailProvider}
+      />
 
       {/* 底部悬浮批量操作底坞 (Floating Batch Bar) */}
       {(selectionMode || dockClosing) && (

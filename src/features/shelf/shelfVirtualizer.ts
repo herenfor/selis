@@ -1,0 +1,381 @@
+/**
+ * 书架虚拟滚动精准门控引擎（P1-05）。
+ *
+ * 与旧版每滚 1px 就跑 `getComputedStyle` + 4 次 `getBoundingClientRect` + 全组件 `setState` 不同：
+ * 1. 几何测量（`measureShelfGridGeometry` / `measureShelfListGeometry`）严格与滚动事件解耦，
+ *    仅在 `ResizeObserver`、`MutationObserver`（缩放变化）、`window.resize`、列表结构节点替换时执行；
+ * 2. 滚动事件仅读取 `container.scrollTop` 并用缓存几何计算可见行区间 `[firstRow, endRow]`：
+ *    - 未启用虚拟化的小书架（`totalCount < threshold`）滚动期间触发 **0 次** React `setState`；
+ *    - 虚拟化大书架仅在 `[firstRow, endRow]` 真正跨越行边界时才触发一次 `setState`；
+ * 3. 完整保留小数行高/起点精度、缩放换算与跨开书/返回书架的滚动位置记忆（`lastShelfScroll`）。
+ */
+
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { ShelfDensity } from "../../ui/ShelfView";
+
+export interface ShelfGridGeometry {
+  columns: number;
+  /** 书籍行步长，已还原到书架布局 CSS px。 */
+  rowStep: number;
+  /** 书籍占位容器在滚动内容中的稳定起点，不含自身虚拟 topPadding。 */
+  contentTop: number;
+}
+
+export interface ShelfVirtualRowRange {
+  readonly firstRow: number;
+  readonly endRow: number;
+  readonly totalRows: number;
+  readonly isVirtual: boolean;
+}
+
+export interface VirtualizerResult {
+  startIndex: number;
+  endIndex: number;
+  topPadding: number;
+  bottomPadding: number;
+  isVirtual: boolean;
+}
+
+export function sameShelfGridGeometry(a: ShelfGridGeometry, b: ShelfGridGeometry): boolean {
+  return (
+    a.columns === b.columns &&
+    Math.abs(a.rowStep - b.rowStep) < 0.01 &&
+    Math.abs(a.contentTop - b.contentTop) < 0.01
+  );
+}
+
+function readShelfComputedStyle(container: HTMLElement, element: Element): CSSStyleDeclaration | null {
+  const view = container.ownerDocument?.defaultView;
+  if (view && typeof view.getComputedStyle === "function") return view.getComputedStyle(element);
+  if (typeof getComputedStyle === "function") return getComputedStyle(element);
+  return null;
+}
+
+/** 只使用书架自身已有的有效 zoom；rect 屏幕差值除以它后参与布局坐标计算。 */
+function readShelfLayoutZoom(container: HTMLElement): number {
+  const style = readShelfComputedStyle(container, container);
+  const value = style ? Number.parseFloat(style.zoom) : 1;
+  return Number.isFinite(value) && value > 0 ? value : 1;
+}
+
+/** 读取书籍 grid 的真实列数/行步长，以及书籍占位容器的稳定内容起点。 */
+export function measureShelfGridGeometry(container: HTMLElement): ShelfGridGeometry | null {
+  const anchor = container.querySelector<HTMLElement>(".shelf-book-prefix");
+  if (!anchor) return null;
+  const grid = anchor.querySelector<HTMLElement>(".shelf-book-grid");
+  if (!grid) return null;
+  const cards = grid.querySelectorAll<HTMLElement>(".shelf-card");
+  const first = cards[0];
+  if (!first) return null;
+  const zoom = readShelfLayoutZoom(container);
+  const firstRect = first.getBoundingClientRect();
+  const firstHeight = firstRect.height / zoom;
+  if (!Number.isFinite(firstHeight) || firstHeight <= 0) return null;
+  const computed = readShelfComputedStyle(container, grid);
+  const tracks = (computed?.gridTemplateColumns ?? "").split(/\s+/).filter(Boolean);
+  const columns = Math.max(1, tracks.length || 1);
+  const nextRow = cards[columns];
+  const rowStep = nextRow
+    ? (nextRow.getBoundingClientRect().top - firstRect.top) / zoom
+    : firstHeight + (Number.parseFloat(computed?.rowGap || computed?.gap || "") || 0);
+  const containerRect = container.getBoundingClientRect();
+  const anchorRect = anchor.getBoundingClientRect();
+  const contentTop = container.scrollTop + (anchorRect.top - containerRect.top) / zoom;
+  return {
+    columns,
+    rowStep: Math.max(1, rowStep),
+    contentTop: Math.max(0, contentTop),
+  };
+}
+
+/**
+ * 列表视图的同一份几何（单列）：书行步长取实际相邻两行（含封面、内边距、密度和
+ * 缩放），起点取书籍区起点行的顶边——它在文件夹行与表头之后，且不含自身的
+ * 虚拟 topPadding 高度，所以虚拟化后重测不会累计偏移。
+ */
+export function measureShelfListGeometry(container: HTMLElement): ShelfGridGeometry | null {
+  const start = container.querySelector<HTMLElement>(".shelf-table-book-start");
+  if (!start) return null;
+  const rows = container.querySelectorAll<HTMLElement>('tr.shelf-table-row[data-shelf-target="book"]');
+  const first = rows[0];
+  if (!first) return null;
+  const zoom = readShelfLayoutZoom(container);
+  const firstRect = first.getBoundingClientRect();
+  const rowStep = rows[1]
+    ? (rows[1].getBoundingClientRect().top - firstRect.top) / zoom
+    : firstRect.height / zoom;
+  if (!Number.isFinite(rowStep) || rowStep <= 0) return null;
+  const containerRect = container.getBoundingClientRect();
+  const contentTop = container.scrollTop + (start.getBoundingClientRect().top - containerRect.top) / zoom;
+  return {
+    columns: 1,
+    // Rows are often fractional (60.5px); rounding would drift by half a pixel a row.
+    rowStep: Math.max(1, rowStep),
+    contentTop: Math.max(0, contentTop),
+  };
+}
+
+/** 纯函数：基于缓存几何与当前 scrollTop 计算可见行区间 `[firstRow, endRow)`。 */
+export function computeShelfVirtualRowRange(
+  totalCount: number,
+  threshold: number,
+  geometry: ShelfGridGeometry | null,
+  scrollTop: number,
+  viewportHeight: number,
+): ShelfVirtualRowRange {
+  if (totalCount < threshold) {
+    return { firstRow: 0, endRow: totalCount, totalRows: totalCount, isVirtual: false };
+  }
+  if (!geometry) {
+    const initialEnd = Math.min(totalCount, Math.max(threshold, 1));
+    return { firstRow: 0, endRow: initialEnd, totalRows: totalCount, isVirtual: true };
+  }
+  const totalRows = Math.ceil(totalCount / geometry.columns);
+  const relativeTop = Math.min(
+    Math.max(0, scrollTop - geometry.contentTop),
+    Math.max(0, totalRows * geometry.rowStep - viewportHeight),
+  );
+  // 列表一行一本，多留几行；网格按行留两行。
+  const overscan = geometry.columns === 1 ? 5 : 2;
+  const firstRow = Math.max(0, Math.floor(relativeTop / geometry.rowStep) - overscan);
+  const endRow = Math.min(totalRows, Math.ceil((relativeTop + viewportHeight) / geometry.rowStep) + overscan);
+  return { firstRow, endRow, totalRows, isVirtual: true };
+}
+
+/**
+ * The shelf unmounts while a book is open. Its last position, with the
+ * geometry it was measured against, lets it come back where it was: the
+ * first render already has the full height, so the scroll lands before the
+ * page transition takes its snapshot. Only an identical shelf restores.
+ */
+let lastShelfScroll: {
+  key: string;
+  scrollTop: number;
+  viewportHeight: number;
+  geometry: ShelfGridGeometry | null;
+} | null = null;
+
+export function resetShelfScrollMemoryForTest(): void {
+  lastShelfScroll = null;
+}
+
+export function useShelfVirtualizer(
+  containerRef: React.RefObject<HTMLDivElement | null>,
+  totalCount: number,
+  viewMode: "grid" | "list",
+  density: ShelfDensity,
+  folderCount = 0,
+  threshold = 40,
+  scopeKey = "",
+): VirtualizerResult & { gridGeometry: ShelfGridGeometry | null } {
+  const restoreKey = `${scopeKey}|${viewMode}|${density}|${folderCount}|${totalCount}`;
+  const [restored] = useState(() => (lastShelfScroll?.key === restoreKey ? lastShelfScroll : null));
+  const [scrollState, setScrollState] = useState(() =>
+    restored
+      ? { scrollTop: restored.scrollTop, viewportHeight: restored.viewportHeight }
+      : { scrollTop: 0, viewportHeight: 800 },
+  );
+  const [gridGeometry, setGridGeometry] = useState<ShelfGridGeometry | null>(restored?.geometry ?? null);
+
+  // Refs mirror latest committed values so scroll events gate React updates with 0 DOM layout reads.
+  const geometryRef = useRef<ShelfGridGeometry | null>(gridGeometry);
+  geometryRef.current = gridGeometry;
+  const viewportHeightRef = useRef<number>(scrollState.viewportHeight);
+  const committedRangeRef = useRef<ShelfVirtualRowRange>(
+    computeShelfVirtualRowRange(totalCount, threshold, gridGeometry, scrollState.scrollTop, scrollState.viewportHeight),
+  );
+  const observedAnchorRef = useRef<Element | null>(null);
+  const scheduleLayoutMeasureRef = useRef<(() => void) | null>(null);
+
+  useLayoutEffect(() => {
+    const container = containerRef.current;
+    if (restored && container) container.scrollTop = restored.scrollTop;
+    // Mount only: later key changes are a different shelf, which starts where it is.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useLayoutEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    const measureGeometry = viewMode === "grid" ? measureShelfGridGeometry : measureShelfListGeometry;
+    const anchorSelector = viewMode === "grid" ? ".shelf-book-prefix" : ".shelf-table-book-start";
+
+    let layoutFrame: number | null = null;
+    let scrollFrame: number | null = null;
+    let observed = new Set<Element>();
+
+    const requestFrame = typeof window.requestAnimationFrame === "function"
+      ? window.requestAnimationFrame.bind(window)
+      : (callback: FrameRequestCallback) => window.setTimeout(() => callback(Date.now()), 0);
+    const cancelFrame = typeof window.cancelAnimationFrame === "function"
+      ? window.cancelAnimationFrame.bind(window)
+      : window.clearTimeout.bind(window);
+
+    const observer = typeof ResizeObserver !== "undefined"
+      ? new ResizeObserver(() => scheduleLayoutMeasure())
+      : null;
+
+    const commitScrollWindowIfNeeded = (
+      nextScrollTop: number,
+      nextViewportHeight: number,
+      geometry: ShelfGridGeometry | null,
+      forceViewportSync = false,
+    ) => {
+      viewportHeightRef.current = nextViewportHeight;
+      lastShelfScroll = {
+        key: restoreKey,
+        scrollTop: nextScrollTop,
+        viewportHeight: nextViewportHeight,
+        geometry,
+      };
+      // P1-05 核心门控：未启用虚拟化的小书架滚动期间绝不触发 React setState（0 次重渲染）。
+      if (totalCount < threshold) return;
+
+      const nextRange = computeShelfVirtualRowRange(
+        totalCount,
+        threshold,
+        geometry,
+        nextScrollTop,
+        nextViewportHeight,
+      );
+      const prev = committedRangeRef.current;
+      const rangeChanged =
+        prev.firstRow !== nextRange.firstRow ||
+        prev.endRow !== nextRange.endRow ||
+        prev.totalRows !== nextRange.totalRows ||
+        prev.isVirtual !== nextRange.isVirtual;
+
+      if (!rangeChanged && !forceViewportSync) return;
+      committedRangeRef.current = nextRange;
+      setScrollState((previous) =>
+        previous.scrollTop === nextScrollTop && previous.viewportHeight === nextViewportHeight
+          ? previous
+          : { scrollTop: nextScrollTop, viewportHeight: nextViewportHeight },
+      );
+    };
+
+    // 仅在容器/子项尺寸变化、缩放变化或节点替换时重测几何；绝不在普通滚动帧内触发。
+    const scheduleLayoutMeasure = () => {
+      if (layoutFrame !== null) return;
+      layoutFrame = requestFrame(() => {
+        layoutFrame = null;
+        const levelPage = container.querySelector(":scope > .shelf-level-page");
+        const targets = new Set<Element>([container, ...container.children, ...(levelPage?.children ?? [])]);
+        const item = container.querySelector(
+          viewMode === "grid"
+            ? ".shelf-book-grid .shelf-card"
+            : 'tr.shelf-table-row[data-shelf-target="book"]',
+        );
+        if (item) targets.add(item);
+        for (const old of observed) if (!targets.has(old)) observer?.unobserve(old);
+        for (const target of targets) if (!observed.has(target)) observer?.observe(target);
+        observed = targets;
+        observedAnchorRef.current = container.querySelector(anchorSelector);
+
+        const next = measureGeometry(container);
+        geometryRef.current = next;
+        setGridGeometry((previous) => (next && previous && sameShelfGridGeometry(previous, next) ? previous : next));
+
+        const scrollTop = container.scrollTop;
+        const viewportHeight = container.clientHeight || 800;
+        const viewportChanged = viewportHeight !== viewportHeightRef.current;
+        commitScrollWindowIfNeeded(scrollTop, viewportHeight, next, viewportChanged);
+      });
+    };
+
+    // 滚动快路径：零 getComputedStyle、零 getBoundingClientRect、零 querySelector；
+    // 仅在可见行区间 [firstRow, endRow] 变化时才向 React 提交状态。
+    const handleScroll = () => {
+      if (scrollFrame !== null) return;
+      scrollFrame = requestFrame(() => {
+        scrollFrame = null;
+        const scrollTop = container.scrollTop;
+        const viewportHeight = viewportHeightRef.current || container.clientHeight || 800;
+        commitScrollWindowIfNeeded(scrollTop, viewportHeight, geometryRef.current, false);
+      });
+    };
+
+    scheduleLayoutMeasureRef.current = scheduleLayoutMeasure;
+    scheduleLayoutMeasure();
+
+    const scaleOwner = container.closest(".app");
+    const styleObserver = typeof MutationObserver !== "undefined" && scaleOwner
+      ? new MutationObserver(scheduleLayoutMeasure)
+      : null;
+    if (scaleOwner) styleObserver?.observe(scaleOwner, { attributes: true, attributeFilter: ["style"] });
+    container.addEventListener("scroll", handleScroll, { passive: true });
+    window.addEventListener("resize", scheduleLayoutMeasure, { passive: true });
+
+    return () => {
+      scheduleLayoutMeasureRef.current = null;
+      if (layoutFrame !== null) cancelFrame(layoutFrame);
+      if (scrollFrame !== null) cancelFrame(scrollFrame);
+      observer?.disconnect();
+      styleObserver?.disconnect();
+      container.removeEventListener("scroll", handleScroll);
+      window.removeEventListener("resize", scheduleLayoutMeasure);
+    };
+  }, [containerRef, density, folderCount, viewMode, totalCount, threshold, restoreKey]);
+
+  // 仅当 React 替换了书籍锚点节点（例如 loading -> ready 重建 DOM，条目数却未变）时重新绑定观察与测量，
+  // 普通重渲染时锚点未变，直接 O(1) 短路，不再每渲染必约一帧测量。
+  useLayoutEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    const anchor = container.querySelector(viewMode === "grid" ? ".shelf-book-prefix" : ".shelf-table-book-start");
+    if (anchor !== observedAnchorRef.current) {
+      observedAnchorRef.current = anchor;
+      scheduleLayoutMeasureRef.current?.();
+    }
+  });
+
+  return useMemo(() => {
+    const geometry = gridGeometry;
+    if (totalCount < threshold) {
+      const range: ShelfVirtualRowRange = { firstRow: 0, endRow: totalCount, totalRows: totalCount, isVirtual: false };
+      committedRangeRef.current = range;
+      return {
+        startIndex: 0,
+        endIndex: totalCount,
+        topPadding: 0,
+        bottomPadding: 0,
+        isVirtual: false,
+        gridGeometry: geometry,
+      };
+    }
+
+    // 几何未测量前保留一个测量窗口；不退回旧密度/列宽估算。
+    if (!geometry) {
+      const endIndex = Math.min(totalCount, Math.max(threshold, 1));
+      committedRangeRef.current = { firstRow: 0, endRow: endIndex, totalRows: totalCount, isVirtual: true };
+      return {
+        startIndex: 0,
+        endIndex,
+        topPadding: 0,
+        bottomPadding: 0,
+        isVirtual: true,
+        gridGeometry: null,
+      };
+    }
+
+    const range = computeShelfVirtualRowRange(
+      totalCount,
+      threshold,
+      geometry,
+      scrollState.scrollTop,
+      scrollState.viewportHeight,
+    );
+    committedRangeRef.current = range;
+    const startIndex = range.firstRow * geometry.columns;
+    const endIndex = Math.min(totalCount, range.endRow * geometry.columns);
+
+    return {
+      startIndex,
+      endIndex,
+      topPadding: range.firstRow * geometry.rowStep,
+      bottomPadding: Math.max(0, (range.totalRows - range.endRow) * geometry.rowStep),
+      isVirtual: true,
+      gridGeometry: geometry,
+    };
+  }, [totalCount, threshold, scrollState, gridGeometry]);
+}

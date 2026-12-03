@@ -447,11 +447,7 @@
   z-index: 10;
 }
 
-/* 收起/展开：JS 固定旧高度后过渡到新高度，卡片真实地缩起、拉开；离场内容被裁切。 */
-.shelf-resume-stage.is-animating {
-  overflow: hidden;
-  transition: height var(--resume-motion) cubic-bezier(0.2, 0, 0, 1);
-}
+/* P1-05: 取消直接动画化 height 推挤整页网格，改为一次性布局提交 + 仅面板交叉淡入淡出。 */
 
 /* 离场层在前 24% 淡出，进场层从 22% 开始淡入：中途不空卡，也几乎不重影。 */
 .shelf-resume-pane {
