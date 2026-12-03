@@ -79,7 +79,7 @@ label.readest-row:not(.disabled) {
   max-width: 180px;
   min-height: 32px;
   border: 1px solid var(--panel-border);
-  border-radius: 999px;
+  border-radius: var(--r-full);
   background: var(--bg);
   color: var(--accent);
   font: inherit;
@@ -177,7 +177,7 @@ label.readest-row:not(.disabled) {
 .readest-bar {
   height: 6px;
   overflow: hidden;
-  border-radius: 999px;
+  border-radius: var(--r-full);
   background: var(--shelf-input-bg);
 }
 

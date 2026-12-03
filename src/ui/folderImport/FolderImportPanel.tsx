@@ -789,7 +789,7 @@ function ImportProgress({ progress }: { progress: DirectoryProgress | null }) {
       </p>
       {pct !== null && (
         <div className="folder-import-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
-          <span style={{ width: `${pct}%` }} />
+          <span style={{ transform: `scaleX(${Math.min(1, Math.max(0, pct / 100))})` }} />
         </div>
       )}
       <p className="save-file-muted">

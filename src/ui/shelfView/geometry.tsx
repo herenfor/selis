@@ -421,7 +421,7 @@ export const ShelfTableRow = memo(function ShelfTableRow({
           <div className="shelf-table-progress-track">
             <div
               className="shelf-table-progress-bar"
-              style={{ width: `${Math.min(100, entry.progressPct ?? 0)}%` }}
+              style={{ transform: `scaleX(${Math.min(1, Math.max(0, (entry.progressPct ?? 0) / 100))})` }}
             />
           </div>
           <span className="shelf-table-progress-text">{shelfProgressLabel(entry)}</span>
@@ -569,7 +569,7 @@ export const ShelfFolderTableRow = memo(function ShelfFolderTableRow(props: {
           <td>
             <div className="shelf-table-progress-wrap">
               <div className="shelf-table-progress-track">
-                <div className="shelf-table-progress-bar" style={{ width: `${Math.min(100, first.progressPct ?? 0)}%` }} />
+                <div className="shelf-table-progress-bar" style={{ transform: `scaleX(${Math.min(1, Math.max(0, (first.progressPct ?? 0) / 100))})` }} />
               </div>
               <span className="shelf-table-progress-text">{shelfProgressLabel(first)}</span>
             </div>

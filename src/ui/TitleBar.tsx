@@ -782,7 +782,7 @@ function TitleBarProgressCapsule({
           <span className="titlebar-progress-track">
             <span
               className="titlebar-progress-fill"
-              style={{ width: `${Math.min(100, Math.max(0, resolvedPct))}%` }}
+              style={{ transform: `scaleX(${Math.min(1, Math.max(0, resolvedPct / 100))})` }}
             />
           </span>
           <span className="titlebar-progress-text">{Math.round(resolvedPct)}%</span>

@@ -341,7 +341,7 @@ export const ShelfCard = memo(function ShelfCard(props: ShelfCardProps) {
           <div className="shelf-card-progress-bar" title={t("shelf.card.progress", { percent: entry.progressPct })}>
             <div
               className="shelf-card-progress-fill"
-              style={{ width: `${Math.min(100, entry.progressPct)}%` }}
+              style={{ transform: `scaleX(${Math.min(1, Math.max(0, entry.progressPct / 100))})` }}
             />
           </div>
         )}

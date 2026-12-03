@@ -232,7 +232,7 @@ export function ReadingLetterMonthlyBody({
                         t("readingLetter.monthly.bookProgress", { pct: book.progressPct }),
                       ].filter(Boolean).join(" · ")}
                 </span>
-                <div className="rl-progress"><i style={{ width: `${book.progressPct}%` }} /></div>
+                <div className="rl-progress"><i style={{ transform: `scaleX(${Math.min(1, Math.max(0, book.progressPct / 100))})` }} /></div>
               </div>
               <button
                 type="button"

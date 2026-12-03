@@ -24,7 +24,7 @@
 /* The picker's light-paper sample stays light inside a dark app. */
 .hl-paper-light .hl-c-hex { --hl-line: var(--hl-hex); --hl-fill: color-mix(in srgb, var(--hl-hex) 28%, transparent); }
 
-.hl-s-highlight { background: var(--hl-fill); border-radius: 2px; }
+.hl-s-highlight { background: var(--hl-fill); border-radius: calc(var(--r-xs) - 2px); }
 .hl-s-underline { text-decoration: underline 2px var(--hl-line); text-underline-offset: 0.18em; }
 .hl-s-squiggly { text-decoration: underline wavy 1.5px var(--hl-line); text-underline-offset: 0.2em; text-decoration-skip-ink: none; }
 
@@ -149,7 +149,7 @@
 }
 
 .hl-style-sample {
-  font-family: var(--font-book, serif);
+  font-family: var(--font-reading, serif);
   font-size: 17px;
   font-weight: 600;
   line-height: 1.25;
@@ -201,7 +201,7 @@
 .hl-picker-preview > span {
   padding: 8px 10px;
   border-radius: var(--r-sm);
-  font-family: var(--font-book, serif);
+  font-family: var(--font-reading, serif);
   font-size: calc(14px * var(--ui-scale));
 }
 

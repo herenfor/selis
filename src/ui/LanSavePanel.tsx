@@ -582,7 +582,7 @@ export function LanSavePanel(props: LanSavePanelProps) {
           aria-valuemax={100}
           aria-valuenow={view.percent ?? undefined}
         >
-          <span style={view.percent === null ? undefined : { width: `${view.percent}%` }} />
+          <span style={view.percent === null ? undefined : { transform: `scaleX(${Math.min(1, Math.max(0, view.percent / 100))})` }} />
         </div>
         <p className="lan-progress-meta">
           <span>{view.percent === null ? view.label : t("lanPanel.progress.percent", { label: view.label, percent: view.percent })}</span>

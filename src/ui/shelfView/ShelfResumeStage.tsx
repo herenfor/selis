@@ -167,9 +167,9 @@ export const ShelfResumeStage = memo(function ShelfResumeStage({
 
   if (!activeBook) return null;
 
-  const barWidth = isShelfProgressPending(activeBook)
-    ? "0%"
-    : `${Math.max(2, Math.min(100, activeBook.progressPct ?? 0))}%`;
+  const barScale = isShelfProgressPending(activeBook)
+    ? 0
+    : Math.max(0.02, Math.min(1, (activeBook.progressPct ?? 0) / 100));
   const spineIndex = activeBook.spineIndex ?? 0;
   // Same numbering as the reader footer; books never opened since this cache existed keep the raw position.
   const chapterNumber = (linearMask ? linearChapterNumber(linearMask, spineIndex) : null) ?? spineIndex + 1;
@@ -200,7 +200,7 @@ export const ShelfResumeStage = memo(function ShelfResumeStage({
               <span className="shelf-resume-compact-meta">
                 <span>{chapterLabel}</span>
                 <span className="shelf-resume-mini-track" aria-hidden="true">
-                  <span style={{ width: barWidth }} />
+                  <span style={{ transform: `scaleX(${barScale})` }} />
                 </span>
               </span>
             </span>
@@ -266,7 +266,7 @@ export const ShelfResumeStage = memo(function ShelfResumeStage({
               <div className="shelf-resume-anchor-row">
                 <div className="shelf-resume-anchor-text">{t("shelf.resume.lastAt", { place: chapterLabel })}</div>
                 <div className="shelf-resume-progress-track">
-                  <div className="shelf-resume-progress-bar" style={{ width: barWidth }} />
+                  <div className="shelf-resume-progress-bar" style={{ transform: `scaleX(${barScale})` }} />
                 </div>
               </div>
             </div>

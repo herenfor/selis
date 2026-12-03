@@ -10,9 +10,8 @@
  *   sheet    --sheet-x / --sheet-y: where it rests off screen (default 0px 100%).
  *   toast    --toast-side: 1 rises from below (default), -1 drops from above.
  *
- * Every entrance waits --motion-defer: the panel's first frame is drawn (still
- * transparent) before it starts to move, so the expensive first paint does not
- * eat the opening frames. panelPaintWarmup still draws panels ahead of time.
+ * Entrances start immediately without an artificial delay; panelPaintWarmup
+ * draws warm panels ahead of time so the first opening frame is ready.
  *
  * Dialogs, popovers and toasts animate the individual opacity / scale /
  * translate properties, so a component's own centering transform is untouched.
@@ -20,16 +19,16 @@
  */
 
 :root {
-  --dialog-enter: dialog-in var(--dialog-in) var(--ease-emphasized) var(--motion-defer) both;
+  --dialog-enter: dialog-in var(--dialog-in) var(--ease-emphasized) both;
   --dialog-exit: dialog-out var(--dialog-out) var(--ease-exit) forwards;
-  --popover-enter: popover-in var(--popover-in) var(--ease-emphasized) var(--motion-defer) both;
+  --popover-enter: popover-in var(--popover-in) var(--ease-emphasized) both;
   --popover-exit: motion-fade-out var(--popover-out) var(--ease-exit) forwards;
-  --sheet-enter: sheet-in var(--sheet-in) var(--ease-emphasized) var(--motion-defer) both;
+  --sheet-enter: sheet-in var(--sheet-in) var(--ease-emphasized) both;
   --sheet-exit: sheet-out var(--sheet-out) var(--ease-exit) forwards;
-  --toast-enter: toast-in var(--toast-in) var(--ease-emphasized) var(--motion-defer) both;
+  --toast-enter: toast-in var(--toast-in) var(--ease-emphasized) both;
   --toast-exit: motion-fade-out var(--toast-out) var(--ease-exit) forwards;
   /* The dimmed layer behind a dialog or sheet. */
-  --scrim-enter: motion-fade-in var(--scrim-in) var(--ease-standard) var(--motion-defer) both;
+  --scrim-enter: motion-fade-in var(--scrim-in) var(--ease-standard) both;
   --scrim-exit: motion-fade-out var(--scrim-out) var(--ease-exit) forwards;
 }
 

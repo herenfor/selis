@@ -451,9 +451,9 @@ function bookKeyOf(b: Book, name: string, size: number): string {
   return `${id}::${b.metadata.modified ?? ""}`;
 }
 
-// One panel per batch keeps each GPU burst short. The most used panels are
-// drawn under the opening veil, the rest once reading is quiet.
-const PANEL_WARM_VEIL_BATCHES: readonly PanelWarmBatch[] = [["aa"], ["aa-detailed"], ["toc"]];
+// One panel per batch keeps each GPU burst short. The most used panels warm
+// first, and every batch runs inside idle windows via InteractionIdleGate.
+const PANEL_WARM_PRIORITY_BATCHES: readonly PanelWarmBatch[] = [["aa"], ["aa-detailed"], ["toc"]];
 const PANEL_WARM_IDLE_BATCHES: readonly PanelWarmBatch[] = [["search"], ["reading"], ["display"], ["fonts"], ["bookmark-pages"]];
 const noopBookmarkPages = (): void => {};
 /** Q5：翻页落定后这段时间内仍算“阅读在忙”，后台准备工作不开始。 */
@@ -1949,9 +1949,25 @@ export default function App() {
       ? { ...chapterShellState, empty: chapterShellState.empty ?? false, pageCount: 1, currentPage: 0 }
       : chapterShellState,
   });
-  // 首页显示后、过渡解除前先准备 Aa，再准备目录（挂载为关闭态，留到离开阅读器）。
+  // A11：多本书标签页。只挂一个阅读器：切标签 = 走现有“返回书架”保存并释放当前书，
+  // 等会话清理 effect 提交后再走现有“从书架打开”。阅读层与分页器不感知标签。
+  // 标签条只在电脑和平板横屏显示；手机和平板竖屏宽度不够，照旧只显示书名。
+  const readerTabsVisible = useReaderTabsVisible(mobileChrome);
+  const { readerTabs, setReaderTabs, tabSwitchOpening, setTabSwitchOpening } = useReaderTabsState();
+  useEffect(() => {
+    if (phase.phase === "loading") setTabSwitchOpening(null);
+  }, [phase.phase]);
+  // 开书过渡只覆盖“解析书籍”与首次“准备阅读位置”；之后的换章只用顶部细进度线，面板准备与预热在空闲窗口完成。
+  const readerOpeningVisible =
+    phase.phase === "loading" ||
+    tabSwitchOpening !== null ||
+    (readerLoadFeedback?.kind === "loading" && !displayedOnce);
+  // 首页显示并解除开书过渡后，在交互空闲窗口依次挂载 Aa 与目录（关闭态留到离开阅读器）。
   const openingPanels = useOpeningPanelPrep(
-    view === "reader" && ready && displayedOnce && bookKey ? bookKey : null,
+    view === "reader" && ready && (displayedOnce || readerDisplayReady) && !readerOpeningVisible && bookKey
+      ? bookKey
+      : null,
+    readerIdleGate,
   );
   const prepareAaPanel = useCallback(() => openingPanels.prepared(bookKey, "aa"), [openingPanels.prepared, bookKey]);
   const openAaFonts = useCallback(() => showMenuSubview("fonts"), [showMenuSubview]);
@@ -1971,38 +1987,28 @@ export default function App() {
     void handleChooseBooks();
     closeForeground();
   }, [handleChooseBooks, closeForeground]);
-  // A11：多本书标签页。只挂一个阅读器：切标签 = 走现有“返回书架”保存并释放当前书，
-  // 等会话清理 effect 提交后再走现有“从书架打开”。阅读层与分页器不感知标签。
-  // 标签条只在电脑和平板横屏显示；手机和平板竖屏宽度不够，照旧只显示书名。
-  const readerTabsVisible = useReaderTabsVisible(mobileChrome);
-  const { readerTabs, setReaderTabs, tabSwitchOpening, setTabSwitchOpening } = useReaderTabsState();
-  useEffect(() => {
-    if (phase.phase === "loading") setTabSwitchOpening(null);
-  }, [phase.phase]);
   // 标签条的“＋”（只开一本时也有）和“+N”面板也在阅读安静时画一次（电脑和安卓都画）。
   const readerTabsWarm = readerTabsVisible && view === "reader";
-  // 安卓本次运行：Aa 与目录在首次开书过渡仍遮住时各画一次，其余面板在阅读安静时逐个画一次
-  // （几乎不可见、不可交互），之后的首次打开不再承担 GPU 首绘。
+  // 安卓本次运行：各面板与标签在阅读空闲时逐个画一次（几乎不可见、不可交互），
+  // 任何交互或动画立即让路，之后的首次打开不再承担 GPU 首绘。
   const androidRuntime = runtime.platform === "android";
   const panelWarmup = usePanelPaintWarmup(
-    view === "reader" && ready && readerDisplayReady && openingPanels.aa && openingPanels.toc &&
-      !openingPanels.pending && foreground.kind === "none" && !mobileMoreOpen && !assistantOpen,
-    androidRuntime ? PANEL_WARM_VEIL_BATCHES : [],
+    view === "reader" && ready && readerDisplayReady && !readerOpeningVisible && openingPanels.done &&
+      foreground.kind === "none" && !mobileMoreOpen && !assistantOpen,
     [
-      ...(!androidRuntime ? [] : mobileChrome ? PANEL_WARM_IDLE_BATCHES_MOBILE : PANEL_WARM_IDLE_BATCHES),
+      ...(!androidRuntime
+        ? []
+        : [
+            ...PANEL_WARM_PRIORITY_BATCHES,
+            ...(mobileChrome ? PANEL_WARM_IDLE_BATCHES_MOBILE : PANEL_WARM_IDLE_BATCHES),
+          ]),
       ...(readerTabsWarm ? PANEL_WARM_TAB_BATCHES : []),
     ],
     readerIdleGate,
   );
-  useReadingInputStart(view === "reader", panelWarmup.interrupt);
+  const noteReaderInputStart = useCallback(() => readerIdleGate.noteInput(), [readerIdleGate]);
+  useReadingInputStart(view === "reader", noteReaderInputStart);
   const warming = panelWarmup.warming;
-  // 开书过渡覆盖“解析书籍”、首次“准备阅读位置”与有限的面板准备；之后的换章只用顶部细进度线。
-  const readerOpeningVisible =
-    phase.phase === "loading" ||
-    tabSwitchOpening !== null ||
-    (readerLoadFeedback?.kind === "loading" && !displayedOnce) ||
-    openingPanels.pending ||
-    panelWarmup.pending;
   const readerOpeningTitle = phase.phase === "loading"
     ? phase.title || phase.fileName
     : tabSwitchOpening?.title ?? book?.metadata.title ?? "";
@@ -2941,6 +2947,7 @@ export default function App() {
               sessionMemory={shelfSessionMemory}
               onApplyOrganization={handleApplyOrganization}
               busy={shelfBusy}
+              returning={shelfReturn.preparing || shelfReturn.covering}
               importActive={nativeImport !== null || folderImport !== null}
               onImportFolder={libraryServices ? () => void handleOpenFolderImport() : undefined}
               saveFileActive={saveFileActive}

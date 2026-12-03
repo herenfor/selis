@@ -49,6 +49,7 @@ import type { ReaderTapPreferences } from "./readerTapRegions";
 import type { ReaderTapRegionSettings } from "./readerTapRouting";
 import { ShelfSettingsPage, type ShelfSettingsPageProps, type ShelfSettingsSection } from "./ShelfSettingsPage";
 import { PanelPaintWarmup, usePanelPaintWarmup, type PanelWarmBatch } from "./panelPaintWarmup";
+import { InteractionIdleGate } from "../features/reader-runtime/interactionIdleGate";
 import {
   EMPTY_SHELF_FILTERS,
   ShelfFilterPanel,
@@ -213,6 +214,8 @@ export interface ShelfViewProps {
   onApplyOrganization?(command: OrganizationCommand): Promise<void>;
   /** 全局忙（打开/删除等短操作），书架禁用交互防止重复操作 */
   busy: boolean;
+  /** 正在执行从阅读页返回书架的过渡动画，期间暂缓后台预热 */
+  returning?: boolean;
   /** 原生书籍导入活动期间：只禁用冲突入口，不禁用阅读与收藏/文件夹操作。 */
   importActive?: boolean;
   /** 存档文件任务活动期间：只禁用重复的文件入口，不阻塞阅读和其他书架操作。 */
@@ -356,7 +359,7 @@ const NEXT_SHELF_DENSITY: Record<ShelfDensity, ShelfDensity> = {
   compact: "comfortable",
 };
 
-/** Drawn back to back right after the shelf's first paint (no idle wait). */
+/** Drawn incrementally once the shelf has painted and interaction is idle. */
 const SETTINGS_WARM_BATCHES: readonly PanelWarmBatch[] = [["shelf-settings"], ["shelf-settings-pages"]];
 
 const SHELF_SORTS: readonly ShelfSort[] = ["recent", "added", "title", "progress"];
@@ -2229,12 +2232,79 @@ export function ShelfView(props: ShelfViewProps) {
       props.onOpenDiagnostics!();
     } : undefined,
   } satisfies Omit<ShelfSettingsPageProps, "open" | "onClose">;
-  // 安卓本次运行：书架第一次画完就把设置页（首页、再各分类页）几乎不可见地各画一次，
-  // 首次打开设置或进入分类时只播动画，不再承担 GPU 首绘。打开设置时让路，关掉后补完。
+  const [shelfIdleGate] = useState(() => new InteractionIdleGate());
+  useEffect(() => () => {
+    shelfIdleGate.endHold("shelf-touch", { cooldown: false });
+    shelfIdleGate.endHold("shelf-busy", { cooldown: false });
+    shelfIdleGate.cancel();
+  }, [shelfIdleGate]);
+  useEffect(() => {
+    const el = shelfViewRef.current;
+    if (!el) return;
+    const onInput = (): void => {
+      shelfIdleGate.noteInput();
+    };
+    const onTouchStart = (): void => {
+      shelfIdleGate.beginHold("shelf-touch");
+      shelfIdleGate.noteInput();
+    };
+    const onTouchEnd = (event: TouchEvent): void => {
+      if (event.touches && event.touches.length > 0) return;
+      shelfIdleGate.endHold("shelf-touch");
+    };
+    const onWindowBlur = (): void => {
+      shelfIdleGate.endHold("shelf-touch");
+    };
+    const inputEvents = ["pointerdown", "wheel", "keydown", "scroll"] as const;
+    for (const type of inputEvents) {
+      el.addEventListener(type, onInput, { capture: true, passive: true });
+    }
+    el.addEventListener("touchstart", onTouchStart, { capture: true, passive: true });
+    window.addEventListener("touchend", onTouchEnd, { passive: true });
+    window.addEventListener("touchcancel", onTouchEnd, { passive: true });
+    window.addEventListener("blur", onWindowBlur);
+    return () => {
+      for (const type of inputEvents) {
+        el.removeEventListener(type, onInput, { capture: true });
+      }
+      el.removeEventListener("touchstart", onTouchStart, { capture: true });
+      window.removeEventListener("touchend", onTouchEnd);
+      window.removeEventListener("touchcancel", onTouchEnd);
+      window.removeEventListener("blur", onWindowBlur);
+      shelfIdleGate.endHold("shelf-touch", { cooldown: false });
+    };
+  }, [shelfIdleGate]);
+  const shelfInteractionBusy = Boolean(
+    props.busy ||
+    props.returning ||
+    settingsOpen ||
+    menu !== null ||
+    filterOpen ||
+    bodySearchOpen ||
+    draggedEntry !== null ||
+    activeFolderModal !== null ||
+    folderMenuOpen ||
+    categoryMenuOpen ||
+    folderActiveMoreOpen ||
+    cloudUploadOpen ||
+    createFolderOpen !== null ||
+    renameFolderTarget !== null ||
+    moveFolderTarget !== null ||
+    dissolveFolderTarget !== null ||
+    moveDialogTargetIds !== null ||
+    addBooksFolder !== null ||
+    deleteTargetIds !== null ||
+    deleteTargetFolderIds !== null,
+  );
+  useEffect(() => {
+    shelfIdleGate.setHold("shelf-busy", shelfInteractionBusy);
+  }, [shelfIdleGate, shelfInteractionBusy]);
+  // 安卓本次运行：书架画完且交互空闲后，把设置页（首页、再各分类页）几乎不可见地各画一次，
+  // 首次打开设置或进入分类时只播动画，不再承担 GPU 首绘。有滚动/触控/弹层时立即让路，安静后再补完。
   const settingsWarmup = usePanelPaintWarmup(
-    shelfPainted && getRuntimeCapabilities().platform === "android" && !settingsOpen && !props.busy,
+    shelfPainted && getRuntimeCapabilities().platform === "android" && !settingsOpen && !props.busy && !props.returning,
     SETTINGS_WARM_BATCHES,
-    [],
+    shelfIdleGate,
   );
   const settingsWarm = settingsWarmup.warming("shelf-settings-pages") ? "pages"
     : settingsWarmup.warming("shelf-settings") ? "home" : undefined;

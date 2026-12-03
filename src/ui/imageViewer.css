@@ -196,7 +196,7 @@
   width: auto;
   max-width: 100%;
   padding: 0 12px;
-  border-radius: 999px;
+  border-radius: var(--r-full);
   background: var(--iv-tint);
   white-space: nowrap;
   overflow: hidden;
@@ -225,7 +225,7 @@
   place-items: center;
   padding: 0;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--r-full);
   background: var(--iv-float);
   color: var(--iv-fg);
   cursor: pointer;
@@ -267,7 +267,7 @@
   align-items: center;
   gap: 2px;
   padding: 3px;
-  border-radius: 12px;
+  border-radius: var(--r-md);
   background: var(--iv-float);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
@@ -284,7 +284,7 @@
   max-width: min(420px, calc(100vw - 32px));
   padding: 8px 16px;
   border: 1px solid var(--iv-line);
-  border-radius: 999px;
+  border-radius: var(--r-full);
   background: rgba(24, 24, 26, 0.88);
   color: var(--iv-fg);
   font-size: var(--fs-caption);
@@ -308,7 +308,7 @@
 .image-viewer-zoom .image-viewer-btn {
   width: 32px;
   height: 32px;
-  border-radius: 9px;
+  border-radius: var(--r-sm);
 }
 
 .image-viewer-percent {
@@ -316,7 +316,7 @@
   height: 32px;
   padding: 0 8px;
   border: 0;
-  border-radius: 9px;
+  border-radius: var(--r-sm);
   background: transparent;
   color: var(--iv-fg);
   font: inherit;
@@ -345,7 +345,7 @@
 .app[data-touch-ui="true"] .image-viewer-btn {
   width: 44px;
   height: 44px;
-  border-radius: 999px;
+  border-radius: var(--r-full);
 }
 
 .app[data-touch-ui="true"] .image-viewer-btn.is-text {
@@ -370,7 +370,7 @@
 .app[data-touch-ui="true"] .image-viewer-zoom {
   bottom: calc(20px + var(--iv-safe-bottom));
   padding: 0;
-  border-radius: 999px;
+  border-radius: var(--r-full);
 }
 
 .app[data-touch-ui="true"] .image-viewer-feedback {
@@ -381,7 +381,7 @@
   min-width: 64px;
   height: 44px;
   padding: 0 16px;
-  border-radius: 999px;
+  border-radius: var(--r-full);
 }
 
 @media (max-width: 520px) {
@@ -416,7 +416,7 @@
 
   .image-viewer-zoom {
     padding: 0;
-    border-radius: 999px;
+    border-radius: var(--r-full);
   }
 
   .image-viewer-feedback {
@@ -427,7 +427,7 @@
     min-width: 64px;
     height: 44px;
     padding: 0 16px;
-    border-radius: 999px;
+    border-radius: var(--r-full);
   }
 }
 

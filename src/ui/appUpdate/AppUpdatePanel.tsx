@@ -100,7 +100,7 @@ export function AppUpdateNotice() {
     </div>
     {percent !== undefined && <div className="about-update-progress" role="progressbar" aria-label={t("about.update.downloading")}
       aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent ?? undefined}>
-      <span style={{ width: `${percent ?? 8}%` }} />
+      <span style={{ transform: `scaleX(${Math.min(1, Math.max(0, (percent ?? 8) / 100))})` }} />
     </div>}
     {note && <p className="about-update-note">{note}</p>}
     <div className="about-update-links">

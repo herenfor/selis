@@ -338,7 +338,7 @@ export function SearchIndexCard({ props }: { props: SearchPanelProps }) {
         {t("search.index.current", { title: props.indexProgress?.currentBookTitle || (cancelling ? t("search.index.waiting") : t("search.index.preparing")) })}
       </div>
       <div className="search-index-progress-track" aria-hidden="true">
-        <span style={{ width: `${progress.total > 0 ? Math.min(100, (progress.completed / progress.total) * 100) : 0}%` }} />
+        <span style={{ transform: `scaleX(${progress.total > 0 ? Math.min(1, Math.max(0, progress.completed / progress.total)) : 0})` }} />
       </div>
     </div>;
   }

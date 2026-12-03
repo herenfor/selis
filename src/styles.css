@@ -1278,8 +1278,6 @@ select option {
   border: var(--hairline) solid var(--panel-border);
   border-radius: var(--r-xl);
   background: var(--panel-bg);
-  backdrop-filter: blur(24px);
-  -webkit-backdrop-filter: blur(24px);
   color: var(--fg);
   box-shadow: 0 24px 54px rgba(0, 0, 0, 0.35), 0 6px 18px rgba(0, 0, 0, 0.12);
   transform: translate(-50%, 0);
@@ -2407,10 +2405,13 @@ select option {
 }
 
 .shelf-card-progress-fill {
+  width: 100%;
   height: 100%;
   background: var(--accent);
   border-radius: 0 1px 1px 0;
-  transition: width 0.2s ease;
+  transform-origin: left center;
+  transform: scaleX(0);
+  transition: transform 0.2s ease;
 }
 
 /* 状态徽标小巧标签 */
@@ -3220,8 +3221,6 @@ select option {
   border: var(--hairline) solid var(--ui-border-control);
   border-radius: var(--r-lg);
   background: var(--panel-surface);
-  backdrop-filter: blur(24px);
-  -webkit-backdrop-filter: blur(24px);
   color: var(--fg);
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.18), 0 3px 10px rgba(0, 0, 0, 0.06);
   opacity: 1;
@@ -3501,10 +3500,13 @@ select option {
 }
 .search-index-progress-track span {
   display: block;
+  width: 100%;
   height: 100%;
   border-radius: inherit;
   background: var(--accent);
-  transition: width 180ms ease;
+  transform-origin: left center;
+  transform: scaleX(0);
+  transition: transform 180ms ease;
 }
 .search-index-card-cancelling {
   border-color: color-mix(in srgb, var(--muted) 45%, var(--panel-border));
@@ -5575,7 +5577,7 @@ select option {
   --popover-from: 1;
   --popover-travel: 0px;
   --sheet-in: 120ms;
-  --sheet-enter: motion-fade-in var(--sheet-in) var(--ease-standard) var(--motion-defer) both;
+  --sheet-enter: motion-fade-in var(--sheet-in) var(--ease-standard) both;
   --sheet-exit: motion-fade-out var(--sheet-out) var(--ease-exit) forwards;
   --toast-in: 120ms;
   --toast-out: 120ms;
@@ -5662,8 +5664,6 @@ select option {
 }
 
 .app[data-mobile-chrome="true"] .font-settings-panel {
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
   height: min(580px, calc(var(--visual-viewport-height, 100vh) - 60px - var(--ime-bottom, 0px)));
 }
 

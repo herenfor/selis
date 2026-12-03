@@ -1111,7 +1111,7 @@ describe("ReaderView preload settings lifecycle", () => {
     const idleBatches: PanelWarmBatch[] = [["reading"]];
     let warmupApi!: ReturnType<typeof usePanelPaintWarmup>;
     const Host = (p: { readerProps: ComponentProps<typeof ReaderView> }) => {
-      warmupApi = usePanelPaintWarmup(true, [], idleBatches, gate);
+      warmupApi = usePanelPaintWarmup(true, idleBatches, gate);
       return createElement(ReaderView, { ...p.readerProps, idleGate: gate });
     };
     try {
