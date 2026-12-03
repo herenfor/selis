@@ -35,6 +35,25 @@ export const RELEASES_PAGE_URL = "https://github.com/herenfor/selis/releases";
  */
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
   {
+    version: "0.4.14",
+    status: "released",
+    releasedOn: "2026-12-03",
+    items: [
+      {
+        category: "new",
+        text: "书架设置新增「快捷键与常用功能」指南；触控端显示「触控手势与常用功能」，按平台列出翻页、搜索、书签和看图等操作。",
+      },
+      {
+        category: "new",
+        text: "图片查看器新增「保存原图」：Windows 选择保存位置，Android 存入系统相册；可按 Ctrl+S，PNG/JPEG/WebP/GIF 原样保存，其他格式转为 PNG。",
+      },
+      {
+        category: "fixed",
+        text: "图片查看器的保存结果提示在窄窗口下保持单行，不再换行挤压。",
+      },
+    ],
+  },
+  {
     version: "0.4.13",
     status: "released",
     releasedOn: "2026-12-01",
