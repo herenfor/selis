@@ -327,4 +327,47 @@ describe("InteractionIdleGate", () => {
     expect(gate.isBusy()).toBe(true);
     await expect(wait).rejects.toThrow();
   });
+
+  it("emits subscribeBusy true->false edges after noteInput and endHold cooldown with zero scheduled tasks or waiters", () => {
+    const gate = new InteractionIdleGate();
+    const edges: boolean[] = [];
+    const unsubscribe = gate.subscribeBusy((busy) => edges.push(busy));
+
+    // 1) Discrete input without any scheduled tasks or waitForIdle() callers.
+    gate.noteInput();
+    expect(edges).toEqual([true]);
+
+    vi.advanceTimersByTime(DEFAULT_IDLE_COOLDOWN_MS - 1);
+    expect(edges).toEqual([true]);
+
+    vi.advanceTimersByTime(1);
+    expect(edges).toEqual([true, false]);
+
+    // 2) Hold begin/end with default cooldown, again with 0 tasks and 0 waiters.
+    gate.beginHold("seam");
+    expect(edges).toEqual([true, false, true]);
+
+    vi.advanceTimersByTime(500);
+    expect(edges).toEqual([true, false, true]);
+
+    gate.endHold("seam");
+    vi.advanceTimersByTime(DEFAULT_IDLE_COOLDOWN_MS - 1);
+    expect(edges).toEqual([true, false, true]);
+
+    vi.advanceTimersByTime(1);
+    expect(edges).toEqual([true, false, true, false]);
+
+    // 3) Subscribing mid-cooldown still observes the idle edge once cooldown completes.
+    gate.noteInput();
+    vi.advanceTimersByTime(40);
+    const lateEdges: boolean[] = [];
+    const unsubscribeLate = gate.subscribeBusy((busy) => lateEdges.push(busy));
+    vi.advanceTimersByTime(DEFAULT_IDLE_COOLDOWN_MS - 40);
+    expect(edges).toEqual([true, false, true, false, true, false]);
+    expect(lateEdges).toEqual([false]);
+
+    unsubscribeLate();
+    unsubscribe();
+    gate.dispose();
+  });
 });

@@ -302,9 +302,18 @@ export class InteractionIdleGate {
   }
 
   subscribeBusy(listener: IdleBusyListener): () => void {
+    if (!this.disposed && this.lastBusyNotified && this.holds.size === 0 && this.idleWaiters.size === 0 && this.isIdle()) {
+      this.flushIdleWaiters();
+    }
     this.busyListeners.add(listener);
+    if (!this.disposed && this.holds.size === 0 && this.lastBusyNotified && this.waiterTimer === null) {
+      this.armWaiterTimer();
+    }
     return () => {
       this.busyListeners.delete(listener);
+      if (this.idleWaiters.size === 0 && this.busyListeners.size === 0) {
+        this.clearWaiterTimer();
+      }
     };
   }
 
@@ -485,7 +494,9 @@ export class InteractionIdleGate {
         cleanup: () => {
           this.idleWaiters.delete(waiter);
           signal?.removeEventListener("abort", onAbort);
-          if (this.idleWaiters.size === 0) this.clearWaiterTimer();
+          if (this.idleWaiters.size === 0 && !(this.busyListeners.size > 0 && this.lastBusyNotified)) {
+            this.clearWaiterTimer();
+          }
         },
       };
       signal?.addEventListener("abort", onAbort, { once: true });
@@ -569,7 +580,7 @@ export class InteractionIdleGate {
       task.due = Math.max(task.due, this.cooldownUntil);
       this.armTask(task);
     }
-    if (this.idleWaiters.size > 0) {
+    if (this.idleWaiters.size > 0 || (this.busyListeners.size > 0 && this.lastBusyNotified)) {
       if (this.isIdle()) this.flushIdleWaiters();
       else this.armWaiterTimer();
     } else if (this.isIdle()) {
@@ -685,7 +696,13 @@ export class InteractionIdleGate {
 
   private armWaiterTimer(): void {
     this.clearWaiterTimer();
-    if (this.disposed || this.holds.size > 0 || this.idleWaiters.size === 0) return;
+    if (
+      this.disposed ||
+      this.holds.size > 0 ||
+      (this.idleWaiters.size === 0 && !(this.busyListeners.size > 0 && this.lastBusyNotified))
+    ) {
+      return;
+    }
     let waitMs: number;
     if (this.consumeExternalBusy()) {
       this.cooldownUntil = Math.max(this.cooldownUntil, this.now() + this.cooldownMs);

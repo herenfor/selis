@@ -137,6 +137,8 @@ export function ImageViewer({
   const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const saveNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const wheelCooldownTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const wheelDegradedRef = useRef(false);
   const saveTokenRef = useRef(0);
   const savingRef = useRef(false);
   const pointerOverControlRef = useRef(false);
@@ -181,15 +183,29 @@ export function ImageViewer({
   const totalRef = useRef(total);
   totalRef.current = total;
 
+  const syncInteractiveDegraded = useCallback(() => {
+    const gestureActive = pointersRef.current.size > 0 || gestureRef.current !== null;
+    paintHandleRef.current?.setInteractiveDegraded(gestureActive || wheelDegradedRef.current);
+  }, []);
+
   useEffect(() => {
     if (!open) return;
     const surface = paintSurfaceRef.current;
     const host = visualOverlayRef.current;
     if (!surface || !host) return;
-    const handle = attachReaderPaint(surface, host, visualPreferencesRef.current, null);
+    const handle = attachReaderPaint(surface, host, visualPreferencesRef.current, null, {
+      compareOriginal: compareOriginalRef.current,
+      interactiveDegraded:
+        pointersRef.current.size > 0 || gestureRef.current !== null || wheelDegradedRef.current,
+    });
     paintHandleRef.current = handle;
     handle.update(visualPreferencesRef.current, compareOriginalRef.current);
     return () => {
+      if (wheelCooldownTimerRef.current !== null) {
+        clearTimeout(wheelCooldownTimerRef.current);
+        wheelCooldownTimerRef.current = null;
+      }
+      wheelDegradedRef.current = false;
       handle.dispose();
       if (paintHandleRef.current === handle) paintHandleRef.current = null;
       onCompareOriginalChange?.(false);
@@ -236,12 +252,18 @@ export function ImageViewer({
   const resetView = useCallback(() => {
     pointersRef.current.clear();
     gestureRef.current = null;
+    if (wheelCooldownTimerRef.current !== null) {
+      clearTimeout(wheelCooldownTimerRef.current);
+      wheelCooldownTimerRef.current = null;
+    }
+    wheelDegradedRef.current = false;
+    syncInteractiveDegraded();
     draggedRef.current = false;
     transformRef.current = { scale: MIN_IMAGE_SCALE, x: 0, y: 0 };
     setTransform(transformRef.current);
     setQuarterTurns(0);
     setSwipeOffset(0);
-  }, []);
+  }, [syncInteractiveDegraded]);
 
   // 每次打开/换图都回到适配居中、旋转归零，并清空未完成的手势。
   useEffect(() => {
@@ -484,6 +506,16 @@ export function ImageViewer({
       event.preventDefault();
       event.stopPropagation();
       if (event.deltaY === 0) return;
+      wheelDegradedRef.current = true;
+      if (wheelCooldownTimerRef.current !== null) {
+        clearTimeout(wheelCooldownTimerRef.current);
+      }
+      wheelCooldownTimerRef.current = setTimeout(() => {
+        wheelCooldownTimerRef.current = null;
+        wheelDegradedRef.current = false;
+        syncInteractiveDegraded();
+      }, 150);
+      syncInteractiveDegraded();
       const focus = toViewerPoint(event.clientX, event.clientY, readViewportRect());
       const factor = wheelZoomFactor(event.deltaY);
       const now = transformRef.current;
@@ -491,8 +523,18 @@ export function ImageViewer({
       commitTransform(zoomAt(now, focus, focus, nextScale));
     };
     overlay.addEventListener("wheel", onWheel, { passive: false });
-    return () => overlay.removeEventListener("wheel", onWheel);
-  }, [open, readViewportRect, commitTransform, maxScale]);
+    return () => {
+      overlay.removeEventListener("wheel", onWheel);
+      if (wheelCooldownTimerRef.current !== null) {
+        clearTimeout(wheelCooldownTimerRef.current);
+        wheelCooldownTimerRef.current = null;
+      }
+      if (wheelDegradedRef.current) {
+        wheelDegradedRef.current = false;
+        syncInteractiveDegraded();
+      }
+    };
+  }, [open, readViewportRect, commitTransform, maxScale, syncInteractiveDegraded]);
 
   const beginGesture = useCallback((swipe = false) => {
     const points = Array.from(pointersRef.current.entries());
@@ -506,15 +548,18 @@ export function ImageViewer({
         startMidpoint: pointerMidpoint(first[1], second[1]),
       };
       setSwipeOffset(0);
+      syncInteractiveDegraded();
       return;
     }
     if (points.length === 1) {
       const [pointerId, startPoint] = points[0];
       gestureRef.current = { kind: "pan", pointerId, start: transformRef.current, startPoint, swipe };
+      syncInteractiveDegraded();
       return;
     }
     gestureRef.current = null;
-  }, []);
+    syncInteractiveDegraded();
+  }, [syncInteractiveDegraded]);
 
   const handlePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.pointerType === "mouse" && event.button !== 0) return;

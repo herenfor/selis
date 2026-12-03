@@ -38,8 +38,7 @@ import {
   DEFAULT_VISUAL_PREFERENCES,
   type ReaderVisualPreferences,
 } from "../render/visual/readerVisualPreferences";
-import { attachReaderPaint } from "../render/visual/readerVisualPaint";
-import type { ReaderPaintHandle } from "../render/visual/readerVisualPreferences";
+import { attachReaderPaint, type ReaderPaintHandle } from "../render/visual/readerVisualPaint";
 import {
   classifySettingsChange,
   sameLayoutSettings,
@@ -388,6 +387,8 @@ export interface ReaderViewProps {
   resolveChapterFillKind?(spineIndex: number, signal: AbortSignal): Promise<"ordinary" | "isolated">;
   /** P0-02：可选的共享交互／动画空闲门控（用于与外层面板预热等后台任务协同让路）。 */
   idleGate?: InteractionIdleGate;
+  /** 拖动锐化滑块时保持锐化实时预览。 */
+  visualSharpenAdjusting?: boolean;
 }
 
 type ReaderFrame = ReaderFrameName;
@@ -508,7 +509,20 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
   const updateSwipePreviewRef = useRef<(dx: number | null) => void>(() => {});
   const activeIframeRef = useRef<HTMLIFrameElement | null>(null);
   const visualOverlayRef = useRef<HTMLDivElement | null>(null);
-  const paintHandleRef = useRef<ReaderPaintHandle | null>(null);
+  const paintHandlesRef = useRef(new Map<HTMLIFrameElement, ReaderPaintHandle>());
+  const visualSharpenAdjustingRef = useRef(props.visualSharpenAdjusting === true);
+  visualSharpenAdjustingRef.current = props.visualSharpenAdjusting === true;
+  const refreshVisualPaintBackgrounds = (): void => {
+    for (const [iframe, handle] of paintHandlesRef.current.entries()) {
+      handle.setSurfaceBackground(readerSurfaceBackground(iframe));
+    }
+  };
+  const syncVisualPaintDegraded = useCallback((busy = idleGate.isBusy()): void => {
+    const degraded = busy && !visualSharpenAdjustingRef.current;
+    for (const handle of paintHandlesRef.current.values()) {
+      handle.setInteractiveDegraded(degraded);
+    }
+  }, [idleGate]);
   const paginatorRef = useRef<ChapterPaginator | null>(null);
   const activeSlotRef = useRef<PaginatorSlot | null>(null);
   const layoutCoordinatorRef = useRef(new PagedLayoutTransactionCoordinator());
@@ -1093,6 +1107,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     const state = paginator.getStateSnapshot();
     lastStateRef.current = state.status;
     if (state.status !== "ready") return;
+    paintHandlesRef.current.get(slot.iframe)?.setSurfaceBackground(readerSurfaceBackground(slot.iframe));
     // A16-3：当前章的精确叶数也立即报告（预备层停靠的那一章同样需要）。
     const fill = fillIndex();
     if (fill) recordFill(fill, slot);
@@ -1548,6 +1563,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
                   slot.renderSettings = { ...slot.renderSettings, theme: latest.theme };
                 }
               }
+              paintHandlesRef.current.get(slot.iframe)?.setSurfaceBackground(readerSurfaceBackground(slot.iframe));
               syncJoin();
               // 排好就记下精确叶数（预备层也报告，开书预备计划据此判断短章段在哪里结束）。
               const fill = fillIndex();
@@ -1966,9 +1982,11 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     const entry = seamRef.current;
     if (!entry) return;
     seamRef.current = null;
-    idleGate.endHold(seamHoldKey);
     if (entry.external || !entry.slot) {
       entry.external?.cancel();
+      idleGate.endHold(seamHoldKey);
+      refreshVisualPaintBackgrounds();
+      syncVisualPaintDegraded();
       return;
     }
     entry.seam.dispose();
@@ -1980,6 +1998,9 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       slot.iframe.style.setProperty("visibility", "hidden", "important");
       slot.iframe.style.zIndex = "0";
     }
+    idleGate.endHold(seamHoldKey);
+    refreshVisualPaintBackgrounds();
+    syncVisualPaintDegraded();
   };
 
   /** 外部意图（显式定位、暂停输入、退出）取消联动与待补的那一次翻页。 */
@@ -2031,11 +2052,14 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     if (!slot) {
       // 相邻是另一种显示（A13 并排组）或常驻普通视图：由外层把两层一起移动。
       if (!props.externalSeam || !seamEdgeSlot(direction)) return null;
+      idleGate.beginHold(seamHoldKey);
       const external = props.externalSeam(direction);
-      if (!external) return null;
+      if (!external) {
+        idleGate.endHold(seamHoldKey, { cooldown: false });
+        return null;
+      }
       seamRef.current = { seam: external.seam, slot: null, track: [], origin: 0, external, targetIndex: external.targetIndex,
         landed: false, drag: null, pending: null };
-      idleGate.beginHold(seamHoldKey);
       markRibbonMotion(1200);
       return external.seam;
     }
@@ -2056,22 +2080,30 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       const edge = index > track.origin ? 0 : Math.max(0, member.paginator.pageCount - 1);
       if (member.paginator.currentPage !== edge) member.paginator.setPage(edge);
     });
+    // Begin hold BEFORE creating ChapterSeam so prepareCover() reads the synchronously
+    // degraded CSS filter rather than an SVG url("#...") that is about to be emptied.
+    idleGate.beginHold(seamHoldKey);
     let seam: ChapterSeam | null = null;
-    seam = new ChapterSeam({
-      direction,
-      current: current.iframe,
-      neighbor: slot.iframe,
-      track: track.slots.map((member) => member.iframe),
-      width: current.iframe.clientWidth,
-      progression: p.pageProgression,
-      touch: prefersCoarsePointer(),
-      motion,
-      onSettled: (landed) => { if (seam) settleSeam(seam, landed); },
-      onFault: (error) => {
-        console.warn("[reader] chapter seam fault", error);
-        if (seamRef.current?.seam === seam) cancelSeam();
-      },
-    });
+    try {
+      seam = new ChapterSeam({
+        direction,
+        current: current.iframe,
+        neighbor: slot.iframe,
+        track: track.slots.map((member) => member.iframe),
+        width: current.iframe.clientWidth,
+        progression: p.pageProgression,
+        touch: prefersCoarsePointer(),
+        motion,
+        onSettled: (landed) => { if (seam) settleSeam(seam, landed); },
+        onFault: (error) => {
+          console.warn("[reader] chapter seam fault", error);
+          if (seamRef.current?.seam === seam) cancelSeam();
+        },
+      });
+    } catch (error) {
+      idleGate.endHold(seamHoldKey, { cooldown: false });
+      throw error;
+    }
     for (const member of track.slots) {
       if (member === current) continue;
       member.iframe.style.removeProperty("visibility");
@@ -2082,7 +2114,6 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     if (main) main.dataset.chapterSeam = direction === 1 ? "next" : "prev";
     seamRef.current = { seam, slot, track: track.slots, origin: track.origin, external: null, targetIndex: slot.spineIndex,
       landed: false, drag: null, pending: null };
-    idleGate.beginHold(seamHoldKey);
     markRibbonMotion(1200);
     return seam;
   };
@@ -2187,6 +2218,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     // A13-2：穿越收尾（上一章留作伴随元素）或按新的当前章重挂拼接屏；同一任务内，不闪。
     if (joinMotionRef.current) endJoinMotion();
     else syncJoin();
+    paintHandlesRef.current.get(next.iframe)?.setSurfaceBackground(readerSurfaceBackground(next.iframe));
     if (seamPending !== null) {
       const navigation = chapterNavigationRef.current;
       const timer = setTimeout(() => {
@@ -2936,7 +2968,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
             if (p.updateTheme(latest.theme)) {
               activeSlotRef.current.renderSettings = { ...activeSlotRef.current.renderSettings, theme: latest.theme };
               const surface = activeIframeRef.current;
-              paintHandleRef.current?.setSurfaceBackground(surface ? readerSurfaceBackground(surface) : null);
+              if (surface) paintHandlesRef.current.get(surface)?.setSurfaceBackground(readerSurfaceBackground(surface));
             }
           }
         }
@@ -2958,8 +2990,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
         slot.renderSettings = { ...slot.renderSettings, theme };
       }
     }
-    const surface = activeIframeRef.current;
-    paintHandleRef.current?.setSurfaceBackground(surface ? readerSurfaceBackground(surface) : null);
+    refreshVisualPaintBackgrounds();
   };
 
   // 设置变更 → 分层处理：
@@ -3040,8 +3071,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
         },
         getDesiredSettings: () => latestRenderSettingsRef.current,
         onSyncTheme: () => {
-          const surface = activeIframeRef.current;
-          paintHandleRef.current?.setSurfaceBackground(surface ? readerSurfaceBackground(surface) : null);
+          refreshVisualPaintBackgrounds();
         },
       });
     };
@@ -3140,29 +3170,63 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
   compareOriginalRef.current = props.compareOriginal === true;
 
   useEffect(() => {
-    const surface = activeIframeRef.current;
-    const host = visualOverlayRef.current;
-    if (!surface || !host) return;
-    const handle = attachReaderPaint(
-      surface,
-      host,
-      visualPreferencesRef.current,
-      readerSurfaceBackground(surface),
-    );
-    paintHandleRef.current = handle;
-    handle.update(visualPreferencesRef.current, compareOriginalRef.current);
+    const handles = paintHandlesRef.current;
     return () => {
-      handle.dispose();
-      if (paintHandleRef.current === handle) paintHandleRef.current = null;
+      for (const handle of handles.values()) handle.dispose();
+      handles.clear();
     };
-    // Reattach only when the visible active iframe changes; slider and theme updates use the second effect.
-  }, [activeFrame, book, settings.readingMode]);
+  }, [book, settings.readingMode]);
 
   useEffect(() => {
-    paintHandleRef.current?.update(visualPreferences, props.compareOriginal === true);
-    const surface = activeIframeRef.current;
-    paintHandleRef.current?.setSurfaceBackground(surface ? readerSurfaceBackground(surface) : null);
+    const host = visualOverlayRef.current;
+    if (!host) return;
+    const mounted = new Set<HTMLIFrameElement>();
+    for (const frame of LIVE_READER_FRAMES) {
+      const iframe = iframeForFrame(frame);
+      if (iframe) mounted.add(iframe);
+    }
+    for (const [iframe, handle] of paintHandlesRef.current.entries()) {
+      if (mounted.has(iframe)) continue;
+      handle.dispose();
+      paintHandlesRef.current.delete(iframe);
+    }
+    const degraded = idleGate.isBusy() && !visualSharpenAdjustingRef.current;
+    for (const iframe of mounted) {
+      if (paintHandlesRef.current.has(iframe)) continue;
+      const handle = attachReaderPaint(
+        iframe,
+        host,
+        visualPreferencesRef.current,
+        readerSurfaceBackground(iframe),
+        {
+          compareOriginal: compareOriginalRef.current,
+          interactiveDegraded: degraded,
+        },
+      );
+      handle.update(visualPreferencesRef.current, compareOriginalRef.current);
+      paintHandlesRef.current.set(iframe, handle);
+    }
+    // Keep handles mounted across activeFrame switches so seams/joins/promotions never flash.
+  }, [book, settings.readingMode, settings.preloadNextChapter, activeFrame, idleGate]);
+
+  useEffect(() => {
+    for (const handle of paintHandlesRef.current.values()) {
+      handle.update(visualPreferences, props.compareOriginal === true);
+    }
+    refreshVisualPaintBackgrounds();
   }, [visualPreferences, props.compareOriginal, settings.theme]);
+
+  useEffect(() => {
+    const unsubscribe = idleGate.subscribeBusy((busy) => {
+      syncVisualPaintDegraded(busy);
+    });
+    syncVisualPaintDegraded(idleGate.isBusy());
+    return unsubscribe;
+  }, [idleGate, syncVisualPaintDegraded]);
+
+  useEffect(() => {
+    syncVisualPaintDegraded(idleGate.isBusy());
+  }, [props.visualSharpenAdjusting, idleGate, syncVisualPaintDegraded]);
 
   // The setting is deliberately a scheduler toggle: it must not reload the
   // active chapter, but enabling it after a ready chapter should start one
@@ -4282,7 +4346,6 @@ export const ReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Rea
       return;
     }
     layerSeam.current = null;
-    idleGate.endHold("layer-seam");
     const p = latestProps.current;
     const handoff = entry.landed && entry.book === p.book && entry.nonce === p.anchorNonce &&
       entry.layout === layoutIdentityRef.current && entry.landedIndex === p.spineIndex && !p.inputPaused;
@@ -4299,6 +4362,7 @@ export const ReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Rea
     for (const element of entry.revealed) delete element.dataset.seamReveal;
     for (const handle of entry.tracked) handle.revealTrack?.(null);
     delete entry.host.dataset.chapterSeam;
+    idleGate.endHold("layer-seam");
   };
   const externalSeam = useCallback((direction: 1 | -1): ExternalSeam | null => {
     const live = layerSeam.current;
@@ -4328,40 +4392,46 @@ export const ReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Rea
       inner: (key, dir) => layerHandles.current.get(key)?.current?.trackChain?.(dir) ?? null,
       layerElement: key => layerElements.current.get(key),
     });
+    idleGate.beginHold("layer-seam");
     let seam: ChapterSeam | null = null;
-    seam = new ChapterSeam({
-      direction,
-      current: trackElements[at],
-      neighbor: trackElements[at + direction],
-      track: trackElements,
-      motion,
-      width,
-      progression: progressionRef.current,
-      touch: prefersCoarsePointer(),
-      onSettled: (landed) => {
-        const entry = layerSeam.current;
-        if (!entry || entry.seam !== seam) return;
-        const screen = landed && seam.settledScreen !== null ? screens[seam.settledScreen] : null;
-        if (!screen) {
-          clearLayerSeam(true);
-          queueMicrotask(promoteInput);
-          return;
-        }
-        entry.landed = true;
-        entry.landedIndex = screen.spineIndex;
-        const landedLayer = current.layers.find((layer) => layer.key === screen.key);
-        if (landedLayer?.kind === "paged") pagedLayerKey.current = landedLayer.key;
-        // 停在普通层里隔着的一章：先由该层就地接任，再记作它已显示这一章，App 换章时直接接管。
-        if (screen.inner && landedLayer && layerHandles.current.get(landedLayer.key)?.current?.landTrack?.(screen.spineIndex)) {
-          committed.current.layers.set(landedLayer.key, screen.spineIndex);
-        }
-        latestProps.current.onRequestChapter(screen.spineIndex, screen.atEnd ? { atEnd: true } : undefined);
-      },
-      onFault: (error) => {
-        console.warn("[reader] chapter layer seam fault", error);
-        if (layerSeam.current?.seam === seam) clearLayerSeam();
-      },
-    });
+    try {
+      seam = new ChapterSeam({
+        direction,
+        current: trackElements[at],
+        neighbor: trackElements[at + direction],
+        track: trackElements,
+        motion,
+        width,
+        progression: progressionRef.current,
+        touch: prefersCoarsePointer(),
+        onSettled: (landed) => {
+          const entry = layerSeam.current;
+          if (!entry || entry.seam !== seam) return;
+          const screen = landed && seam.settledScreen !== null ? screens[seam.settledScreen] : null;
+          if (!screen) {
+            clearLayerSeam(true);
+            queueMicrotask(promoteInput);
+            return;
+          }
+          entry.landed = true;
+          entry.landedIndex = screen.spineIndex;
+          const landedLayer = current.layers.find((layer) => layer.key === screen.key);
+          if (landedLayer?.kind === "paged") pagedLayerKey.current = landedLayer.key;
+          // 停在普通层里隔着的一章：先由该层就地接任，再记作它已显示这一章，App 换章时直接接管。
+          if (screen.inner && landedLayer && layerHandles.current.get(landedLayer.key)?.current?.landTrack?.(screen.spineIndex)) {
+            committed.current.layers.set(landedLayer.key, screen.spineIndex);
+          }
+          latestProps.current.onRequestChapter(screen.spineIndex, screen.atEnd ? { atEnd: true } : undefined);
+        },
+        onFault: (error) => {
+          console.warn("[reader] chapter layer seam fault", error);
+          if (layerSeam.current?.seam === seam) clearLayerSeam();
+        },
+      });
+    } catch (error) {
+      idleGate.endHold("layer-seam", { cooldown: false });
+      throw error;
+    }
     // 组层整层揭开；普通层只让轨道上的章各自可见（层本身不揭开、不移动）。
     const revealed = screens.filter((screen) => !screen.inner && screen.key !== current.mainKey)
       .map((screen) => layerElements.current.get(screen.key)!);
@@ -4386,7 +4456,6 @@ export const ReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Rea
     };
     layerSeam.current = { book: latestProps.current.book, nonce: latestProps.current.anchorNonce, layout: layoutIdentityRef.current,
       seam, external, revealed, tracked, host: hostElement, landed: false, landedIndex: targetIndex, pending: null };
-    idleGate.beginHold("layer-seam");
     return external;
     // Reads only refs; stable for the life of the wrapper.
   }, [idleGate, seamInput]);
@@ -4455,7 +4524,7 @@ export const ReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Rea
 
   let content;
   if (props.settings.readingMode === "scroll" && !props.book.fixedLayout) {
-    content = <ContinuousReaderView {...props} ref={ref} />;
+    content = <ContinuousReaderView {...props} ref={ref} idleGate={idleGate} />;
   } else if (plan) {
     content = plan.layers.map((layer) => {
       const main = layer.role === "main";

@@ -3,6 +3,38 @@ import {
   type ReaderPaintHandle,
   type ReaderVisualPreferences,
 } from "./readerVisualPreferences";
+import {
+  applyColorMatrixToRgba,
+  buildNativeCssFilter,
+  composeColorMatrices,
+  composeColorMatrixChain,
+  composeSRGBColorMatrix,
+  formatColorMatrix,
+  formatFilterNumber,
+  grayscaleColorMatrixValues,
+  invertColorMatrixValues,
+  multiplyColorMatrices,
+  parseColorMatrix,
+  saturationColorMatrixValues,
+} from "./colorMatrix";
+
+declare module "./readerVisualPreferences" {
+  interface ReaderPaintHandle {
+    setInteractiveDegraded(active: boolean): void;
+  }
+}
+
+export type { ReaderPaintHandle };
+export {
+  applyColorMatrixToRgba,
+  buildNativeCssFilter,
+  composeColorMatrices,
+  composeColorMatrixChain,
+  composeSRGBColorMatrix,
+  formatColorMatrix,
+  multiplyColorMatrices,
+  parseColorMatrix,
+};
 
 export type ColorAssistMatrixProvider = (
   kind: Exclude<ColorAssistKind, "off">,
@@ -14,12 +46,14 @@ export interface ReaderVisualFilterNode {
   attributes: Record<string, string>;
 }
 
+export interface AttachReaderPaintOptions {
+  compareOriginal?: boolean;
+  interactiveDegraded?: boolean;
+}
+
 const SVG_NS = "http://www.w3.org/2000/svg";
 const FILTER_CLASS = "reader-visual-filter-defs";
 const OVERLAY_CLASS = "reader-visual-dim-overlay";
-
-const SATURATION_LUMINANCE = [0.213, 0.715, 0.072] as const;
-const GRAYSCALE_LUMINANCE = [0.2126, 0.7152, 0.0722] as const;
 
 let nextFilterId = 0;
 let colorAssistMatrixProvider: ColorAssistMatrixProvider | null = null;
@@ -32,55 +66,25 @@ export function setColorAssistMatrixProvider(provider: ColorAssistMatrixProvider
   colorAssistMatrixProvider = provider;
 }
 
-function formatNumber(value: number): string {
-  if (!Number.isFinite(value)) return "0";
-  const rounded = Math.round(value * 1_000_000) / 1_000_000;
-  return Object.is(rounded, -0) ? "0" : String(rounded);
-}
-
-function matrixValues(values: readonly number[]): string {
-  return values.map(formatNumber).join(" ");
-}
-
 /** W3C CSS filter saturate() matrix. */
 export function saturationFilterMatrix(saturation: number): string {
-  const s = saturation;
-  const [r, g, b] = SATURATION_LUMINANCE;
-  return matrixValues([
-    r * (1 - s) + s, g * (1 - s), b * (1 - s), 0, 0,
-    r * (1 - s), g * (1 - s) + s, b * (1 - s), 0, 0,
-    r * (1 - s), g * (1 - s), b * (1 - s) + s, 0, 0,
-    0, 0, 0, 1, 0,
-  ]);
+  return formatColorMatrix(saturationColorMatrixValues(saturation));
 }
 
 /** W3C CSS filter grayscale() matrix. */
 export function grayscaleFilterMatrix(grayscale: number): string {
-  const g = grayscale;
-  const [r, gr, b] = GRAYSCALE_LUMINANCE;
-  const inverse = 1 - g;
-  return matrixValues([
-    inverse + r * g, gr * g, b * g, 0, 0,
-    r * g, inverse + gr * g, b * g, 0, 0,
-    r * g, gr * g, inverse + b * g, 0, 0,
-    0, 0, 0, 1, 0,
-  ]);
+  return formatColorMatrix(grayscaleColorMatrixValues(grayscale));
 }
 
 /** RGB slope=-1/intercept=1, alpha identity. */
 export function invertFilterMatrix(): string {
-  return matrixValues([
-    -1, 0, 0, 0, 1,
-    0, -1, 0, 0, 1,
-    0, 0, -1, 0, 1,
-    0, 0, 0, 1, 0,
-  ]);
+  return formatColorMatrix(invertColorMatrixValues());
 }
 
 /** Unsharp-style 3x3 kernel: [0,-q,0,-q,1+4q,-q,0,-q,0]. */
 export function sharpenFilterKernel(sharpen: number): string {
   const q = sharpen;
-  return matrixValues([0, -q, 0, -q, 1 + 4 * q, -q, 0, -q, 0]);
+  return [0, -q, 0, -q, 1 + 4 * q, -q, 0, -q, 0].map(formatFilterNumber).join(" ");
 }
 
 function activeColorAssistMatrix(preferences: ReaderVisualPreferences): string | null {
@@ -111,13 +115,22 @@ function sameReaderVisualPreferences(
 }
 
 /**
- * Build the ordered SVG primitive list shared by every viewport.
- * Order is frozen: FX-2 linearRGB matrix -> saturation -> grayscale -> invert -> sharpen.
+ * Build the ordered SVG primitive list shared by every viewport when SVG
+ * filtering is required (`colorAssist` linearRGB or `effectiveSharpen > 0`).
+ * Emits at most 3 primitives:
+ *   1. [optional] FX-2 linearRGB matrix
+ *   2. [optional] single fused sRGB matrix (`saturation -> grayscale -> invert`)
+ *   3. [optional] sRGB `feConvolveMatrix` sharpen kernel
  */
 export function readerVisualFilterNodes(
   preferences: ReaderVisualPreferences,
   colorAssistMatrix = activeColorAssistMatrix(preferences),
+  options?: { degraded?: boolean },
 ): ReaderVisualFilterNode[] {
+  const effectiveSharpen = options?.degraded ? 0 : preferences.sharpen;
+  if (!colorAssistMatrix && !(effectiveSharpen > 0)) {
+    return [];
+  }
   const nodes: ReaderVisualFilterNode[] = [];
   if (colorAssistMatrix) {
     nodes.push({
@@ -129,42 +142,23 @@ export function readerVisualFilterNodes(
       },
     });
   }
-  if (preferences.saturation !== 1) {
+  const srgbMatrix = composeSRGBColorMatrix(preferences);
+  if (srgbMatrix) {
     nodes.push({
       element: "feColorMatrix",
       attributes: {
         type: "matrix",
-        values: saturationFilterMatrix(preferences.saturation),
+        values: srgbMatrix,
         "color-interpolation-filters": "sRGB",
       },
     });
   }
-  if (preferences.grayscale > 0) {
-    nodes.push({
-      element: "feColorMatrix",
-      attributes: {
-        type: "matrix",
-        values: grayscaleFilterMatrix(preferences.grayscale),
-        "color-interpolation-filters": "sRGB",
-      },
-    });
-  }
-  if (preferences.invert) {
-    nodes.push({
-      element: "feColorMatrix",
-      attributes: {
-        type: "matrix",
-        values: invertFilterMatrix(),
-        "color-interpolation-filters": "sRGB",
-      },
-    });
-  }
-  if (preferences.sharpen > 0) {
+  if (effectiveSharpen > 0) {
     nodes.push({
       element: "feConvolveMatrix",
       attributes: {
         order: "3",
-        kernelMatrix: sharpenFilterKernel(preferences.sharpen),
+        kernelMatrix: sharpenFilterKernel(effectiveSharpen),
         divisor: "1",
         edgeMode: "duplicate",
         preserveAlpha: "true",
@@ -181,6 +175,7 @@ interface SurfaceRegistration {
   originalBackground: string;
   /** Same paper color as the visible reader background, applied only while filters are active. */
   background: string | null;
+  interactiveDegraded: boolean;
 }
 
 interface PaintGroup {
@@ -193,7 +188,9 @@ interface PaintGroup {
   surfaces: SurfaceRegistration[];
   preferences: ReaderVisualPreferences;
   compareOriginal: boolean;
+  filterValue: string;
   filterSignature: string | null;
+  effectiveDegraded: boolean;
   forceNextFlush: boolean;
   scheduled: boolean;
   pendingFrame: number | null;
@@ -211,11 +208,16 @@ function createFilterId(): string {
   return `reader-visual-${nextFilterId}`;
 }
 
+function isGroupDegraded(group: PaintGroup): boolean {
+  return group.surfaces.some((registration) => registration.interactiveDegraded);
+}
+
 function createPaintGroup(
   surface: HTMLElement,
   overlayHost: HTMLElement,
   initial: ReaderVisualPreferences,
   background: string | null,
+  options?: AttachReaderPaintOptions,
 ): PaintGroup {
   const document = overlayHost.ownerDocument ?? surface.ownerDocument;
   if (!document) throw new Error("reader visual paint surface is not in a document");
@@ -252,6 +254,7 @@ function createPaintGroup(
   ].join(";"));
   overlayHost.appendChild(overlay);
 
+  const initialDegraded = options?.interactiveDegraded === true;
   const group: PaintGroup = {
     document,
     overlayHost,
@@ -264,10 +267,13 @@ function createPaintGroup(
       originalFilter: surface.style.filter,
       originalBackground: surface.style.backgroundColor,
       background,
+      interactiveDegraded: initialDegraded,
     }],
     preferences: initial,
-    compareOriginal: false,
+    compareOriginal: options?.compareOriginal === true,
+    filterValue: "none",
     filterSignature: null,
+    effectiveDegraded: initialDegraded,
     forceNextFlush: false,
     scheduled: false,
     pendingFrame: null,
@@ -277,14 +283,16 @@ function createPaintGroup(
 }
 
 function applySurfaceState(group: PaintGroup, registration: SurfaceRegistration): void {
-  const active = group.filterSignature !== null && group.filterSignature !== "";
-  registration.surface.style.filter = group.filter.firstChild
-    ? `url("#${group.filterId}")`
-    : "none";
-  if (active && registration.background) {
-    registration.surface.style.backgroundColor = registration.background;
-  } else {
-    registration.surface.style.backgroundColor = registration.originalBackground;
+  const active = group.preferences.enabled && !group.compareOriginal;
+  if (registration.surface.style.filter !== group.filterValue) {
+    registration.surface.style.filter = group.filterValue;
+  }
+  const targetBackground =
+    active && registration.background
+      ? registration.background
+      : registration.originalBackground;
+  if (registration.surface.style.backgroundColor !== targetBackground) {
+    registration.surface.style.backgroundColor = targetBackground;
   }
 }
 
@@ -293,22 +301,27 @@ function acquirePaintGroup(
   overlayHost: HTMLElement,
   initial: ReaderVisualPreferences,
   background: string | null,
+  options?: AttachReaderPaintOptions,
 ): PaintGroup {
   const existing = paintGroups.get(overlayHost);
-  if (!existing) return createPaintGroup(surface, overlayHost, initial, background);
+  if (!existing) return createPaintGroup(surface, overlayHost, initial, background, options);
   if (surface.ownerDocument && surface.ownerDocument !== existing.document) {
     throw new Error("reader visual paint surface and overlay host must share one document");
   }
   if (existing.surfaces.some((registration) => registration.surface === surface)) {
     throw new Error("reader visual paint surface is already attached to this viewport");
   }
-  const registration = {
+  const registration: SurfaceRegistration = {
     surface,
     originalFilter: surface.style.filter,
     originalBackground: surface.style.backgroundColor,
     background,
+    interactiveDegraded: options?.interactiveDegraded === true,
   };
   existing.surfaces.push(registration);
+  if (options?.compareOriginal !== undefined) {
+    existing.compareOriginal = options.compareOriginal;
+  }
   applySurfaceState(existing, registration);
   return existing;
 }
@@ -317,15 +330,53 @@ function clearFilterNodes(group: PaintGroup): void {
   while (group.filter.firstChild) group.filter.removeChild(group.filter.firstChild);
 }
 
+function syncNodeAttributes(element: Element, target: Record<string, string>): void {
+  const attrNames = typeof element.getAttributeNames === "function"
+    ? element.getAttributeNames()
+    : Array.from(element.attributes ?? [], (attr) => attr.name);
+  for (const attrName of attrNames) {
+    if (!Object.prototype.hasOwnProperty.call(target, attrName)) {
+      element.removeAttribute(attrName);
+    }
+  }
+  for (const [name, value] of Object.entries(target)) {
+    if (element.getAttribute(name) !== value) {
+      element.setAttribute(name, value);
+    }
+  }
+}
+
 function syncFilterNodes(group: PaintGroup, nodes: readonly ReaderVisualFilterNode[]): void {
+  const existing = Array.from(group.filter.children);
+  const matchesStructure =
+    existing.length === nodes.length &&
+    existing.every((el, index) => el.tagName.toLowerCase() === nodes[index].element.toLowerCase());
+
+  if (matchesStructure) {
+    let input = "SourceGraphic";
+    nodes.forEach((node, index) => {
+      const result = `${group.filterId}-result-${index}`;
+      syncNodeAttributes(existing[index], {
+        in: input,
+        result,
+        ...node.attributes,
+      });
+      input = result;
+    });
+    return;
+  }
+
   clearFilterNodes(group);
   let input = "SourceGraphic";
   nodes.forEach((node, index) => {
     const element = group.document.createElementNS(SVG_NS, node.element);
     const result = `${group.filterId}-result-${index}`;
-    element.setAttribute("in", input);
-    element.setAttribute("result", result);
-    for (const [name, value] of Object.entries(node.attributes)) {
+    const target: Record<string, string> = {
+      in: input,
+      result,
+      ...node.attributes,
+    };
+    for (const [name, value] of Object.entries(target)) {
       element.setAttribute(name, value);
     }
     group.filter.appendChild(element);
@@ -339,19 +390,33 @@ function applyGroupPreferences(
   compareOriginal: boolean,
   force = false,
 ): void {
+  const degraded = isGroupDegraded(group);
   const effectiveChanged =
     force ||
     group.filterSignature === null ||
     group.compareOriginal !== compareOriginal ||
+    group.effectiveDegraded !== degraded ||
     !sameReaderVisualPreferences(group.preferences, preferences);
   if (!effectiveChanged) return;
 
   group.preferences = preferences;
   group.compareOriginal = compareOriginal;
+  group.effectiveDegraded = degraded;
+
   const active = preferences.enabled && !compareOriginal;
-  const nodes = active ? readerVisualFilterNodes(preferences) : [];
-  const filterValue = nodes.length > 0 ? `url("#${group.filterId}")` : "none";
-  const signature = active ? JSON.stringify(nodes) : "";
+  const colorAssistMatrix = active ? activeColorAssistMatrix(preferences) : null;
+  const nodes = active
+    ? readerVisualFilterNodes(preferences, colorAssistMatrix, { degraded })
+    : [];
+  const filterValue = !active
+    ? "none"
+    : nodes.length > 0
+      ? `url("#${group.filterId}")`
+      : buildNativeCssFilter(preferences);
+  const signature = active
+    ? `${filterValue}|${nodes.length > 0 ? JSON.stringify(nodes) : ""}`
+    : "off";
+
   if (signature !== group.filterSignature) {
     if (nodes.length > 0) {
       syncFilterNodes(group, nodes);
@@ -360,22 +425,20 @@ function applyGroupPreferences(
     }
     group.filterSignature = signature;
   }
+  group.filterValue = filterValue;
+
   for (const registration of group.surfaces) {
-    registration.surface.style.filter = filterValue;
-    if (active && registration.background) {
-      registration.surface.style.backgroundColor = registration.background;
-    } else if (registration.surface.style.backgroundColor !== registration.originalBackground) {
-      registration.surface.style.backgroundColor = registration.originalBackground;
-    }
+    applySurfaceState(group, registration);
   }
 
   const dim = active ? preferences.dim : 0;
   if (dim > 0) {
-    group.overlay.style.display = "block";
-    group.overlay.style.opacity = formatNumber(dim);
+    if (group.overlay.style.display !== "block") group.overlay.style.display = "block";
+    const opacity = formatFilterNumber(dim);
+    if (group.overlay.style.opacity !== opacity) group.overlay.style.opacity = opacity;
   } else {
-    group.overlay.style.display = "none";
-    group.overlay.style.opacity = "0";
+    if (group.overlay.style.display !== "none") group.overlay.style.display = "none";
+    if (group.overlay.style.opacity !== "0") group.overlay.style.opacity = "0";
   }
 }
 
@@ -418,7 +481,7 @@ function removePaintGroup(group: PaintGroup): void {
 }
 
 /**
- * Attach a viewport-local SVG filter and black overlay to one visible book
+ * Attach a viewport-local visual filter and black overlay to one visible book
  * paint surface. Multiple surfaces attached to the same overlay host share
  * one filter id, one defs node, and one black overlay. It reads no layout,
  * starts no polling, and only mutates the surface filter property plus the
@@ -429,9 +492,16 @@ export function attachReaderPaint(
   overlayHost: HTMLElement,
   initial: ReaderVisualPreferences,
   surfaceBackground: string | null = null,
+  options?: AttachReaderPaintOptions,
 ): ReaderPaintHandle {
-  const group = acquirePaintGroup(surface, overlayHost, initial, surfaceBackground);
-  applyGroupPreferences(group, group.preferences, group.compareOriginal);
+  const group = acquirePaintGroup(surface, overlayHost, initial, surfaceBackground, options);
+  if (isGroupDegraded(group) && !group.effectiveDegraded) {
+    cancelGroupFrame(group);
+    group.forceNextFlush = false;
+    applyGroupPreferences(group, group.preferences, group.compareOriginal, true);
+  } else {
+    applyGroupPreferences(group, group.preferences, group.compareOriginal);
+  }
   let disposed = false;
 
   return {
@@ -452,23 +522,49 @@ export function attachReaderPaint(
       if (disposed) return;
       const registration = group.surfaces.find((candidate) => candidate.surface === surface);
       if (!registration) return;
-      if (registration.background === background) return;
       registration.background = background;
-      const active = group.preferences.enabled && !group.compareOriginal;
-      if (active) {
-        registration.surface.style.backgroundColor = registration.background ?? registration.originalBackground;
+      applySurfaceState(group, registration);
+    },
+    setInteractiveDegraded(active) {
+      if (disposed) return;
+      const registration = group.surfaces.find((candidate) => candidate.surface === surface);
+      if (!registration) return;
+      const nextActive = Boolean(active);
+      if (registration.interactiveDegraded === nextActive) return;
+      const wasDegraded = group.effectiveDegraded;
+      registration.interactiveDegraded = nextActive;
+      const nextDegraded = isGroupDegraded(group);
+      if (nextDegraded && (!wasDegraded || group.scheduled)) {
+        // Synchronous flush on degradation entry: callers such as ChapterSeamDriver.prepareCover()
+        // must immediately read the already-degraded CSS filter and never snapshot an emptied SVG filter.
+        cancelGroupFrame(group);
+        group.forceNextFlush = false;
+        applyGroupPreferences(group, group.preferences, group.compareOriginal, true);
+        return;
+      }
+      if (wasDegraded && !nextDegraded) {
+        group.forceNextFlush = true;
+        scheduleGroupFlush(group);
       }
     },
     dispose() {
       if (disposed) return;
       disposed = true;
+      const wasDegraded = group.effectiveDegraded;
       const registration = group.surfaces.find((candidate) => candidate.surface === surface);
       group.surfaces = group.surfaces.filter((candidate) => candidate.surface !== surface);
       if (registration) {
         surface.style.filter = registration.originalFilter;
         surface.style.backgroundColor = registration.originalBackground;
       }
-      if (group.surfaces.length === 0) removePaintGroup(group);
+      if (group.surfaces.length === 0) {
+        removePaintGroup(group);
+        return;
+      }
+      if (wasDegraded && !isGroupDegraded(group)) {
+        group.forceNextFlush = true;
+        scheduleGroupFlush(group);
+      }
     },
   };
 }

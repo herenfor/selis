@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CUSTOM_THEME_PRESETS,
   MAX_CUSTOM_THEMES,
@@ -65,8 +65,17 @@ export interface CustomThemeControls {
   /** Copies the theme on screen and selects it; null when the limit is reached. */
   create(): string | null;
   setColors(id: string, colors: CustomThemeColors): void;
+  /** Live in-memory color preview during color-picker drag (zero localStorage writes). */
+  previewColors?(id: string, colors: CustomThemeColors): void;
+  /** Flushes any in-memory color preview to localStorage once on drag release/close. */
+  commitColors?(): void;
   rename(id: string, name: string): void;
   remove(id: string): void;
+}
+
+export interface UseCustomThemesOptions {
+  /** Notified when live color-picker preview starts/ends so host settings persistence can pause. */
+  onPreviewChange?: (active: boolean) => void;
 }
 
 /**
@@ -77,12 +86,37 @@ export function useCustomThemes(
   theme: Theme,
   changeTheme: (theme: Theme, options?: { animate?: boolean }) => void,
   defaultName: (n: number) => string,
+  options?: UseCustomThemesOptions,
 ): CustomThemeControls {
   const [state, setState] = useState<StoredCustomThemes>(readCustomThemes);
-  const commit = useCallback((next: StoredCustomThemes) => {
-    setState(next);
-    writeCustomThemes(next);
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const lastPersistedJsonRef = useRef<string>(JSON.stringify(state));
+  const previewingRef = useRef(false);
+  const onPreviewChangeRef = useRef(options?.onPreviewChange);
+  onPreviewChangeRef.current = options?.onPreviewChange;
+
+  const setPreviewActive = useCallback((active: boolean) => {
+    if (previewingRef.current === active) return;
+    previewingRef.current = active;
+    onPreviewChangeRef.current?.(active);
   }, []);
+
+  const persistIfDirty = useCallback((target: StoredCustomThemes) => {
+    const serialized = JSON.stringify(target);
+    if (serialized === lastPersistedJsonRef.current) return;
+    writeCustomThemes(target);
+    lastPersistedJsonRef.current = serialized;
+  }, []);
+
+  const commit = useCallback((next: StoredCustomThemes) => {
+    stateRef.current = next;
+    setState(next);
+    const serialized = JSON.stringify(next);
+    writeCustomThemes(next);
+    lastPersistedJsonRef.current = serialized;
+    setPreviewActive(false);
+  }, [setPreviewActive]);
 
   const activeId = useMemo(() => {
     if (!isCustomThemeKey(theme)) return null;
@@ -90,50 +124,110 @@ export function useCustomThemes(
     if (selected && customThemeKey(selected) === theme) return selected.id;
     return state.themes.find((item) => customThemeKey(item) === theme)?.id ?? null;
   }, [state, theme]);
+  const activeIdRef = useRef(activeId);
+  activeIdRef.current = activeId;
 
   const select = useCallback((id: string) => {
-    const target = state.themes.find((item) => item.id === id);
+    const current = stateRef.current;
+    const target = current.themes.find((item) => item.id === id);
     if (!target) return;
-    if (state.selectedId !== id) commit({ ...state, selectedId: id });
+    if (current.selectedId !== id || previewingRef.current) {
+      commit({ ...current, selectedId: id });
+    }
     changeTheme(customThemeKey(target));
-  }, [state, commit, changeTheme]);
+  }, [commit, changeTheme]);
 
   const create = useCallback((): string | null => {
-    if (state.themes.length >= MAX_CUSTOM_THEMES) return null;
-    const id = newCustomThemeId(state.themes.map((item) => item.id));
-    let n = state.themes.length + 1;
-    const names = new Set(state.themes.map((item) => item.name));
+    const current = stateRef.current;
+    if (current.themes.length >= MAX_CUSTOM_THEMES) return null;
+    const id = newCustomThemeId(current.themes.map((item) => item.id));
+    let n = current.themes.length + 1;
+    const names = new Set(current.themes.map((item) => item.name));
     while (names.has(defaultName(n))) n++;
     const created: CustomTheme = { id, name: clampThemeName(defaultName(n)), ...themeColorsOf(theme) };
-    commit({ themes: [...state.themes, created], selectedId: id });
+    commit({ themes: [...current.themes, created], selectedId: id });
     // Same colors as the screen: selecting it changes nothing visible.
     changeTheme(customThemeKey(created), { animate: false });
     return id;
-  }, [state, commit, changeTheme, theme, defaultName]);
+  }, [commit, changeTheme, theme, defaultName]);
 
   const setColors = useCallback((id: string, colors: CustomThemeColors) => {
-    const index = state.themes.findIndex((item) => item.id === id);
+    const current = stateRef.current;
+    const index = current.themes.findIndex((item) => item.id === id);
     if (index < 0) return;
-    const updated = { ...state.themes[index], ...colors };
-    const themes = state.themes.slice();
+    const updated = { ...current.themes[index], ...colors };
+    const themes = current.themes.slice();
     themes[index] = updated;
-    commit({ ...state, themes });
-    if (id === activeId) changeTheme(customThemeKey(updated), { animate: false });
-  }, [state, commit, activeId, changeTheme]);
+    commit({ ...current, themes });
+    if (id === activeIdRef.current) changeTheme(customThemeKey(updated), { animate: false });
+  }, [commit, changeTheme]);
+
+  const previewColors = useCallback((id: string, colors: CustomThemeColors) => {
+    const current = stateRef.current;
+    const index = current.themes.findIndex((item) => item.id === id);
+    if (index < 0) return;
+    const existing = current.themes[index];
+    if (
+      existing.background === colors.background &&
+      existing.foreground === colors.foreground &&
+      existing.accent === colors.accent
+    ) {
+      setPreviewActive(true);
+      return;
+    }
+    setPreviewActive(true);
+    const updated = { ...existing, ...colors };
+    const themes = current.themes.slice();
+    themes[index] = updated;
+    const next: StoredCustomThemes = { ...current, themes };
+    stateRef.current = next;
+    setState(next);
+    if (id === activeIdRef.current) changeTheme(customThemeKey(updated), { animate: false });
+  }, [setPreviewActive, changeTheme]);
+
+  const commitColors = useCallback(() => {
+    persistIfDirty(stateRef.current);
+    setPreviewActive(false);
+  }, [persistIfDirty, setPreviewActive]);
 
   const rename = useCallback((id: string, name: string) => {
+    const current = stateRef.current;
     // Not trimmed while typing (a space may come before the next word); storage trims on read.
     const limited = Array.from(name).slice(0, MAX_CUSTOM_THEME_NAME).join("");
-    commit({ ...state, themes: state.themes.map((item) => item.id === id ? { ...item, name: limited } : item) });
-  }, [state, commit]);
+    commit({ ...current, themes: current.themes.map((item) => item.id === id ? { ...item, name: limited } : item) });
+  }, [commit]);
 
   const remove = useCallback((id: string) => {
-    const target = state.themes.find((item) => item.id === id);
+    const current = stateRef.current;
+    const target = current.themes.find((item) => item.id === id);
     if (!target) return;
-    commit({ themes: state.themes.filter((item) => item.id !== id), selectedId: state.selectedId === id ? null : state.selectedId });
+    const wasActive = id === activeIdRef.current;
+    commit({ themes: current.themes.filter((item) => item.id !== id), selectedId: current.selectedId === id ? null : current.selectedId });
     // Deleting the theme on screen falls back to the built-in of the same darkness.
-    if (id === activeId) changeTheme(isDarkReaderTheme(customThemeKey(target)) ? "dark" : "light");
-  }, [state, commit, activeId, changeTheme]);
+    if (wasActive) changeTheme(isDarkReaderTheme(customThemeKey(target)) ? "dark" : "light");
+  }, [commit, changeTheme]);
+
+  // Lifecycle safeguard: flush any uncommitted color-picker preview on pagehide,
+  // visibilitychange (hidden), or unmount so edits are never lost.
+  useEffect(() => {
+    const flush = (): void => {
+      if (!previewingRef.current) return;
+      persistIfDirty(stateRef.current);
+      setPreviewActive(false);
+    };
+    const onVisibilityChange = (): void => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") flush();
+    };
+    const win = typeof window !== "undefined" ? window : null;
+    const doc = typeof document !== "undefined" ? document : null;
+    win?.addEventListener("pagehide", flush);
+    doc?.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      win?.removeEventListener("pagehide", flush);
+      doc?.removeEventListener("visibilitychange", onVisibilityChange);
+      flush();
+    };
+  }, [persistIfDirty, setPreviewActive]);
 
   return useMemo(() => ({
     themes: state.themes,
@@ -142,7 +236,9 @@ export function useCustomThemes(
     select,
     create,
     setColors,
+    previewColors,
+    commitColors,
     rename,
     remove,
-  }), [state.themes, activeId, select, create, setColors, rename, remove]);
+  }), [state.themes, activeId, select, create, setColors, previewColors, commitColors, rename, remove]);
 }

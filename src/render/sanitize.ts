@@ -730,7 +730,7 @@ export async function sanitizeChapter(
 #${VIEWER_ID} [data-reader-image-page="linked"] > :not([data-reader-image-page-media]) {
   flex: 0 0 auto; margin-top: 0 !important; margin-bottom: 0 !important;
 }`;
-    (doc.head ?? doc.documentElement).appendChild(linkedStyle);
+    (doc.head ?? doc.getElementsByTagName("head")[0] ?? doc.documentElement).appendChild(linkedStyle);
   }
   // 整页填充只属于分页：它把图片钉在一个页高内。滚动模式要让图片按自身比例
   // 自然流动（长图可滚动），并且不得拆掉作者的高度约束；注入整屏高度会把图
@@ -769,14 +769,14 @@ export async function sanitizeChapter(
   object-fit: contain;
 }
 #${VIEWER_ID}.fullpage-image svg { display: block; }`;
-    const headForImg = doc.head ?? doc.documentElement;
+    const headForImg = doc.head ?? doc.getElementsByTagName("head")[0] ?? doc.documentElement;
     headForImg.appendChild(imgStyle);
   }
 
   if (permission?.javascriptEnabled) await applyBookScripts(doc, scripts, permission);
 
   // 6) 安全策略先于资源，阅读器样式最后覆盖。
-  const head = doc.head ?? doc.documentElement;
+  const head = doc.head ?? doc.getElementsByTagName("head")[0] ?? doc.documentElement;
   const csp = doc.createElement("meta");
   csp.setAttribute("http-equiv", "Content-Security-Policy");
   csp.setAttribute("content", BOOK_CHAPTER_CSP);

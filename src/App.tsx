@@ -670,10 +670,39 @@ export default function App() {
     saveTextProjectionPreferences(sanitizeTextProjectionPreferences(next));
   }, []);
 
+  const [visualSliderRow, setVisualSliderRow] = useState<string | null>(null);
+  const visualSliderRowRef = useRef<string | null>(null);
+  visualSliderRowRef.current = visualSliderRow;
+  const visualPreferencesDirtyRef = useRef(false);
+
+  const flushVisualPreferences = useCallback((): void => {
+    if (!visualPreferencesDirtyRef.current) return;
+    visualPreferencesDirtyRef.current = false;
+    saveVisualPreferences(visualPreferencesRef.current);
+  }, []);
+  const flushVisualPreferencesRef = useRef(flushVisualPreferences);
+  flushVisualPreferencesRef.current = flushVisualPreferences;
+
   const updateVisualPreferences = useCallback((next: ReaderVisualPreferences): void => {
     const normalized = normalizeVisualPreferences(next);
+    visualPreferencesRef.current = normalized;
     setVisualPreferences(normalized);
+    if (visualSliderRowRef.current !== null) {
+      visualPreferencesDirtyRef.current = true;
+      return;
+    }
+    visualPreferencesDirtyRef.current = false;
     saveVisualPreferences(normalized);
+  }, []);
+
+  useEffect(() => {
+    if (visualSliderRow === null) {
+      flushVisualPreferences();
+    }
+  }, [visualSliderRow, flushVisualPreferences]);
+
+  useEffect(() => () => {
+    flushVisualPreferencesRef.current();
   }, []);
 
   useEffect(() => {
@@ -1700,7 +1729,10 @@ export default function App() {
   }, []);
 
   // ---- 设置持久化 ----
-  const flushReaderSettings = useReaderSettingsPersistence(settings, uiScale, { paused: typographyPreview });
+  const [themePreview, setThemePreview] = useState(false);
+  const flushReaderSettings = useReaderSettingsPersistence(settings, uiScale, {
+    paused: typographyPreview || themePreview,
+  });
   const flushReaderSettingsRef = useRef(flushReaderSettings);
   flushReaderSettingsRef.current = flushReaderSettings;
   // 界面文字大小（uiScale）写在根节点上：字号变量与图标都由它派生，弹层/portal 一并跟随（ER-0127）。
@@ -1710,7 +1742,9 @@ export default function App() {
   // 同步提交 React 外层、html/body 与全部在用正文宿主（见 ui/themeTransitionHost）。
   const changeTheme = themeTransition.changeTheme;
   const customThemeName = useCallback((n: number) => t("aa.customTheme.defaultName", { n }), [t]);
-  const customThemes = useCustomThemes(settings.theme, changeTheme, customThemeName);
+  const customThemes = useCustomThemes(settings.theme, changeTheme, customThemeName, {
+    onPreviewChange: setThemePreview,
+  });
 
   // 同步主题至 html 与 body，保证全屏与全端窗口背景无死角对齐（过渡提交已先行同步，这里幂等）。
   // Layout effect: a user theme's variables must exist before the first paint that selects them.
@@ -2528,6 +2562,7 @@ export default function App() {
   useEffect(() => {
     const flushForHide = (reason: "visibility-hidden" | "pagehide", stage: string): void => {
       flushReaderSettingsRef.current();
+      flushVisualPreferencesRef.current();
       onFlushProgressRef.current?.(reason, { force: true });
       persistChapterCountCache();
       recordLifecycleDiagnostic("hidden", { stage, result: "best-effort" });
@@ -2594,6 +2629,7 @@ export default function App() {
       if (closing) return;
       closing = true;
       flushReaderSettingsRef.current();
+      flushVisualPreferencesRef.current();
       persistShelfProgressRef.current(true);
       persistChapterCountCache();
       try {
@@ -2647,6 +2683,7 @@ export default function App() {
     if (updatedTo) setShelfNotice({ kind: "ok", text: uiText("about.updated", { version: updatedTo }) });
     registerAppUpdateSaveGate(async () => {
       flushReaderSettingsRef.current();
+      flushVisualPreferencesRef.current();
       persistShelfProgressRef.current(true);
       persistChapterCountCache();
       const results = await progressWriterRef.current?.flushBooks() ?? [];
@@ -3087,6 +3124,7 @@ export default function App() {
                 {(menuOpen ? displaySettingsOpen : warming("display")) ? (
                   <ReaderDisplaySettingsPopover
                     onBack={() => showMenuSubview("main")}
+                    onSliderFocusChange={setVisualSliderRow}
                   >
                     <TextProjectionPanel
                       preferences={textProjectionPreferences}
@@ -3300,6 +3338,7 @@ export default function App() {
                   onImageActivation={handleImageActivation}
                   inputPaused={imageRequest !== null}
                   livePreview={typographyPreview && menuOpen}
+                  visualSharpenAdjusting={visualSliderRow === "sharpen"}
                   idleGate={readerIdleGate}
                   onPlainTap={mobileChrome ? handleReaderPlainTap : undefined}
                   tapRegions={tapRegions}

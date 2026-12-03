@@ -13,6 +13,15 @@ export type ThemeTransitionRequest = {
    * 若为 false（例如与几何尺寸一同改变、恢复默认重排等）则直接提交，不走过渡。
    */
   animate: boolean;
+  /**
+   * 是否允许使用原生 Document.startViewTransition（默认 true）。
+   * 设为 false 时（如 Linux WebKitGTK），在满足动效条件且支持 WAAPI 时改走轻量合成层幕布渐隐降级。
+   */
+  useViewTransition?: boolean;
+  /**
+   * 切换前的背景色（供非 ViewTransition 平台的轻量幕布降级使用，避免额外 DOM 样式读取）。
+   */
+  previousBackground?: string;
 };
 
 /**
@@ -47,6 +56,10 @@ export type ThemeTransitionHost = {
   onCommitError?: (error: unknown, generation: number) => void;
 };
 
+const FALLBACK_VEIL_CLASS = "theme-transition-veil";
+const FALLBACK_DURATION_MS = 180;
+const FALLBACK_START_OPACITY = 0.78;
+
 /**
  * 判断当前环境是否支持 Document.startViewTransition API
  */
@@ -67,6 +80,8 @@ export function isViewTransitionSupported(doc?: Document): boolean {
  * 4. 中断语义（interrupt）：活宿主主动中断（用户手势、翻页、切后台），同步提交最新目标并跳过动画，
  *    提交异常向外保留，且通过 try/finally 确保彻底清理属于本次的过渡与临时样式。
  * 5. 一次收口保证：同一代次过渡只触发一次 onTransitionEnd，迟到结算不重复触发。
+ * 6. 平台降级（P0-06）：在不支持 ViewTransition 或原生禁用平台（如 Linux WebKitGTK）上，
+ *    同步提交后挂一层仅动画化 opacity 的合成层幕布平滑过渡，不阻塞主线程且尊重减弱动效。
  */
 export class ThemeTransitionController {
   private generation = 0;
@@ -74,6 +89,7 @@ export class ThemeTransitionController {
   private closedGeneration = -1;
   private pendingRequest: ThemeTransitionRequest | null = null;
   private activeTransition: { skipTransition(): void } | null = null;
+  private fallbackVeil: HTMLElement | null = null;
   private disposed = false;
   private boundVisibilityHandler: (() => void) | null = null;
 
@@ -108,14 +124,17 @@ export class ThemeTransitionController {
     }
 
     const doc = this.doc;
-    const canAnimate =
+    const motionAllowed =
       req.animate &&
       Boolean(doc) &&
-      isViewTransitionSupported(doc!) &&
       !this.isMotionReduced() &&
       !this.isBackgrounded();
+    const canUseViewTransition =
+      motionAllowed &&
+      req.useViewTransition !== false &&
+      isViewTransitionSupported(doc!);
 
-    if (!canAnimate) {
+    if (!motionAllowed) {
       // 不满足动效条件：瞬时直接同步提交
       this.interruptCurrentAnimation();
       const gen = ++this.generation;
@@ -124,6 +143,26 @@ export class ThemeTransitionController {
       try {
         req.commit();
       } finally {
+        this.cleanup(gen);
+      }
+      return;
+    }
+
+    if (!canUseViewTransition) {
+      // 平台不支持 ViewTransition 或显式禁用（如 Linux WebKitGTK）：
+      // 先采样旧背景色，同步提交主题，再挂轻量合成层 opacity 渐隐幕布。
+      this.interruptCurrentAnimation();
+      const gen = ++this.generation;
+      this.committedGeneration = gen;
+      this.pendingRequest = null;
+      const oldBackground = this.resolvePreviousBackground(doc!, req.previousBackground);
+      try {
+        req.commit();
+      } catch (err) {
+        this.cleanup(gen);
+        throw err;
+      }
+      if (!this.startFallbackVeilTransition(doc!, gen, oldBackground)) {
         this.cleanup(gen);
       }
       return;
@@ -279,6 +318,91 @@ export class ThemeTransitionController {
     return this.disposed;
   }
 
+  private resolvePreviousBackground(doc: Document, provided?: string): string {
+    if (provided && provided.trim()) return provided;
+    try {
+      const body = doc.body;
+      const win = doc.defaultView;
+      if (body && win && typeof win.getComputedStyle === "function") {
+        const bg = win.getComputedStyle(body).backgroundColor;
+        if (bg && bg !== "transparent" && bg !== "rgba(0, 0, 0, 0)") return bg;
+      }
+    } catch {
+      // Ignore partial test documents without computed styles.
+    }
+    return "";
+  }
+
+  private removeFallbackVeil(): void {
+    if (!this.fallbackVeil) return;
+    const veil = this.fallbackVeil;
+    this.fallbackVeil = null;
+    try {
+      if (typeof veil.remove === "function") veil.remove();
+      else veil.parentNode?.removeChild(veil);
+    } catch {
+      // Ignore already-detached nodes.
+    }
+  }
+
+  private startFallbackVeilTransition(doc: Document, gen: number, oldBackground: string): boolean {
+    if (this.disposed || this.generation !== gen) return false;
+    const body = doc.body;
+    if (!body || typeof doc.createElement !== "function") return false;
+    const veil = doc.createElement("div");
+    if (typeof (veil as unknown as { animate?: unknown }).animate !== "function") {
+      return false;
+    }
+    veil.className = FALLBACK_VEIL_CLASS;
+    veil.setAttribute("aria-hidden", "true");
+    if (oldBackground) {
+      veil.style.backgroundColor = oldBackground;
+    }
+    body.appendChild(veil);
+    this.fallbackVeil = veil;
+
+    let animation: Animation;
+    try {
+      animation = veil.animate(
+        [{ opacity: FALLBACK_START_OPACITY }, { opacity: 0 }],
+        {
+          duration: FALLBACK_DURATION_MS,
+          easing: "cubic-bezier(0.2, 0, 0, 1)",
+          fill: "forwards",
+        },
+      );
+    } catch {
+      this.removeFallbackVeil();
+      return false;
+    }
+
+    this.activeTransition = {
+      skipTransition: () => {
+        try {
+          animation.cancel();
+        } catch {
+          // Ignore cancellation errors.
+        }
+        this.removeFallbackVeil();
+      },
+    };
+    if (!this.disposed) {
+      this.host.onTransitionStart?.(gen);
+    }
+    if (animation && typeof animation.finished?.then === "function") {
+      animation.finished
+        .then(() => {
+          this.cleanup(gen);
+        })
+        .catch(() => {
+          this.cleanup(gen);
+        });
+    } else {
+      this.cleanup(gen);
+    }
+    return true;
+  }
+
   private interruptCurrentAnimation(): void {
     if (this.activeTransition) {
       const transition = this.activeTransition;
@@ -289,6 +413,7 @@ export class ThemeTransitionController {
         // 忽略 skipTransition 可能抛出的异常
       }
     }
+    this.removeFallbackVeil();
   }
 
   private cleanup(gen: number): void {
@@ -302,6 +427,7 @@ export class ThemeTransitionController {
     if (this.generation === gen) {
       this.activeTransition = null;
     }
+    this.removeFallbackVeil();
     this.applyTransitionScope(false);
 
     // 销毁后不再次通知宿主

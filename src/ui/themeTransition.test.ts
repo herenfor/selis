@@ -466,4 +466,104 @@ describe("ThemeTransitionController", () => {
     expect(instance.currentGeneration).toBe(0);
     expect(instance.isDisposed).toBe(false);
   });
+
+  it("falls back to compositor-only opacity veil via WAAPI when ViewTransition is disabled or unsupported", async () => {
+    const { document } = parseHTML("<html><head></head><body></body></html>");
+    let finishAnim!: () => void;
+    const cancel = vi.fn();
+    const animateSpy = vi.fn(() => ({
+      cancel,
+      finished: new Promise<void>((resolve) => { finishAnim = resolve; }),
+    }));
+    const origCreateElement = document.createElement.bind(document);
+    document.createElement = ((tag: string) => {
+      const el = origCreateElement(tag);
+      (el as unknown as { animate: unknown }).animate = animateSpy;
+      return el;
+    }) as typeof document.createElement;
+
+    const onStart = vi.fn();
+    const onEnd = vi.fn();
+    const controller = new ThemeTransitionController({
+      document,
+      isMotionReduced: () => false,
+      isBackgrounded: () => false,
+      onTransitionStart: onStart,
+      onTransitionEnd: onEnd,
+    });
+
+    const commit = vi.fn();
+    controller.request({
+      commit,
+      animate: true,
+      useViewTransition: false,
+      previousBackground: "#ffffff",
+    });
+
+    expect(commit).toHaveBeenCalledTimes(1);
+    expect(document.documentElement.hasAttribute("data-theme-transitioning")).toBe(false);
+    expect(controller.isTransitioning).toBe(true);
+    expect(onStart).toHaveBeenCalledTimes(1);
+
+    const veil = document.body.querySelector(".theme-transition-veil") as HTMLElement | null;
+    expect(veil).not.toBeNull();
+    expect(veil?.style.backgroundColor).toBe("#ffffff");
+    expect(animateSpy).toHaveBeenCalledWith(
+      [{ opacity: 0.78 }, { opacity: 0 }],
+      expect.objectContaining({ duration: 180, fill: "forwards" }),
+    );
+
+    finishAnim();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(controller.isTransitioning).toBe(false);
+    expect(document.body.querySelector(".theme-transition-veil")).toBeNull();
+    expect(onEnd).toHaveBeenCalledTimes(1);
+
+    // Interrupt immediately cancels the WAAPI veil and removes it from the DOM.
+    controller.request({
+      commit,
+      animate: true,
+      useViewTransition: false,
+      previousBackground: "#1e1e1e",
+    });
+    expect(document.body.querySelector(".theme-transition-veil")).not.toBeNull();
+    controller.interrupt();
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(controller.isTransitioning).toBe(false);
+    expect(document.body.querySelector(".theme-transition-veil")).toBeNull();
+    expect(onEnd).toHaveBeenCalledTimes(2);
+  });
+
+  it("skips fallback veil when motion is reduced or animate is false", () => {
+    const { document } = parseHTML("<html><head></head><body></body></html>");
+    const animateSpy = vi.fn(() => ({ cancel: vi.fn(), finished: Promise.resolve() }));
+    const origCreateElement = document.createElement.bind(document);
+    document.createElement = ((tag: string) => {
+      const el = origCreateElement(tag);
+      (el as unknown as { animate: unknown }).animate = animateSpy;
+      return el;
+    }) as typeof document.createElement;
+
+    const reducedController = new ThemeTransitionController({
+      document,
+      isMotionReduced: () => true,
+      isBackgrounded: () => false,
+    });
+    const commit = vi.fn();
+    reducedController.request({ commit, animate: true, useViewTransition: false, previousBackground: "#fff" });
+    expect(commit).toHaveBeenCalledTimes(1);
+    expect(animateSpy).not.toHaveBeenCalled();
+    expect(document.body.querySelector(".theme-transition-veil")).toBeNull();
+
+    const normalController = new ThemeTransitionController({
+      document,
+      isMotionReduced: () => false,
+      isBackgrounded: () => false,
+    });
+    normalController.request({ commit, animate: false, useViewTransition: false, previousBackground: "#fff" });
+    expect(commit).toHaveBeenCalledTimes(2);
+    expect(animateSpy).not.toHaveBeenCalled();
+    expect(document.body.querySelector(".theme-transition-veil")).toBeNull();
+  });
 });

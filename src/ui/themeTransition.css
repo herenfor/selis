@@ -34,8 +34,22 @@
   animation-timing-function: cubic-bezier(0.2, 0, 0, 1);
 }
 
+/* 非 ViewTransition 平台（如 Linux WebKitGTK）的合成层幕布降级：仅动画化 opacity */
+.theme-transition-veil {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: var(--z-ui-system, 1000);
+  will-change: opacity;
+}
+
 /* 系统减弱动效偏好 */
 @media (prefers-reduced-motion: reduce) {
+  .theme-transition-veil {
+    display: none !important;
+    animation: none !important;
+  }
+
   :root[data-theme-transitioning]::view-transition-group(root),
   :root[data-theme-transitioning]::view-transition-old(root),
   :root[data-theme-transitioning]::view-transition-new(root),
@@ -47,6 +61,11 @@
 }
 
 /* 应用级低动效模式 */
+:root[data-motion="reduced"] .theme-transition-veil {
+  display: none !important;
+  animation: none !important;
+}
+
 :root[data-motion="reduced"][data-theme-transitioning]::view-transition-group(root),
 :root[data-motion="reduced"][data-theme-transitioning]::view-transition-old(root),
 :root[data-motion="reduced"][data-theme-transitioning]::view-transition-new(root),

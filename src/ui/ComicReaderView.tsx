@@ -11,7 +11,7 @@ import { createReaderTapGeometry, routeReaderTap } from "./readerTapRouting";
 import { resolveReaderPalette } from "../config/readerPalette";
 import { effectivePageProgression } from "../render/settings";
 import { WheelTurnAccumulator } from "./turnIntent";
-import { attachReaderPaint } from "../render/visual/readerVisualPaint";
+import { attachReaderPaint, type ReaderPaintHandle } from "../render/visual/readerVisualPaint";
 import { DEFAULT_VISUAL_PREFERENCES } from "../render/visual/readerVisualPreferences";
 import { uiText } from "./localization/UiLanguageProvider";
 import { getAppBuildSession } from "../config/appBuildSession";
@@ -82,6 +82,19 @@ export const ComicReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
   const readyOnce = useRef(false), navigationPending = useRef(false), seek = useRef<Seek[1] | null>(null);
   const userMoved = useRef(false), pointer = useRef<{ id: number; x: number; y: number } | null>(null);
   const frame = useRef<number | null>(null), fade = useRef<Animation | null>(null);
+  const paintHandleRef = useRef<ReaderPaintHandle | null>(null);
+  const visualPrefsRef = useRef(props.visualPreferences ?? DEFAULT_VISUAL_PREFERENCES);
+  visualPrefsRef.current = props.visualPreferences ?? DEFAULT_VISUAL_PREFERENCES;
+  const compareOriginalRef = useRef(props.compareOriginal === true);
+  compareOriginalRef.current = props.compareOriginal === true;
+  const sharpenAdjustingRef = useRef(props.visualSharpenAdjusting === true);
+  sharpenAdjustingRef.current = props.visualSharpenAdjusting === true;
+  const comicIdleGateBusyRef = useRef(props.idleGate?.isBusy() ?? false);
+  const comicScrollActiveRef = useRef(false);
+  const comicWheelActiveRef = useRef(false);
+  const comicFadeActiveRef = useRef(false);
+  const comicScrollCooldownRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const comicWheelCooldownRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const wheel = useRef(new WheelTurnAccumulator());
   // In-place zoom of the visible screen (paged modes only). Any turn or layout change leaves it.
   const zoom = useRef<{ el: HTMLElement; box: DOMRect; view: ComicZoomView } | null>(null);
@@ -123,6 +136,54 @@ export const ComicReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
   };
   const rtl = effectivePageProgression(props.book.pageProgression, props.settings, true) === "rtl";
   const paper = resolveReaderPalette(props.settings.theme);
+  const paperBackgroundRef = useRef(paper.background);
+  paperBackgroundRef.current = paper.background;
+  const syncComicDegraded = () => {
+    const degraded = !sharpenAdjustingRef.current && Boolean(
+      motion.current ||
+      comicFadeActiveRef.current ||
+      comicScrollActiveRef.current ||
+      comicWheelActiveRef.current ||
+      gesture.current ||
+      stripGesture.current ||
+      pointer.current ||
+      comicIdleGateBusyRef.current
+    );
+    paintHandleRef.current?.setInteractiveDegraded(degraded);
+  };
+  const syncComicDegradedRef = useRef(syncComicDegraded);
+  syncComicDegradedRef.current = syncComicDegraded;
+  const noteComicScrollActivity = () => {
+    comicScrollActiveRef.current = true;
+    syncComicDegradedRef.current();
+    if (comicScrollCooldownRef.current !== null) clearTimeout(comicScrollCooldownRef.current);
+    comicScrollCooldownRef.current = setTimeout(() => {
+      comicScrollCooldownRef.current = null;
+      comicScrollActiveRef.current = false;
+      syncComicDegradedRef.current();
+    }, 150);
+  };
+  const noteComicWheelActivity = () => {
+    comicWheelActiveRef.current = true;
+    syncComicDegradedRef.current();
+    if (comicWheelCooldownRef.current !== null) clearTimeout(comicWheelCooldownRef.current);
+    comicWheelCooldownRef.current = setTimeout(() => {
+      comicWheelCooldownRef.current = null;
+      comicWheelActiveRef.current = false;
+      syncComicDegradedRef.current();
+    }, 150);
+  };
+  const noteComicWheelActivityRef = useRef(noteComicWheelActivity);
+  noteComicWheelActivityRef.current = noteComicWheelActivity;
+  const cancelFade = () => {
+    const active = fade.current;
+    fade.current = null;
+    active?.cancel();
+    if (comicFadeActiveRef.current) {
+      comicFadeActiveRef.current = false;
+      syncComicDegradedRef.current();
+    }
+  };
   const visible = () => scroll ? [position.current.page] : groups[groupForPage[position.current.page]];
   // CSS pixels may be fractional at OS/WebView zoom; clientWidth rounds and drifts over many pages.
   // A zoomed screen's rect includes its scale; every screen shares the unzoomed width.
@@ -222,6 +283,7 @@ export const ComicReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
   const endZoom = (springBack = false) => {
     const z = zoom.current;
     zoom.current = null; gesture.current = null;
+    syncComicDegradedRef.current();
     if (!z) return;
     const from = z.el.style.transform;
     z.el.style.transform = ""; z.el.style.transformOrigin = ""; z.el.classList.remove("is-zooming");
@@ -285,6 +347,7 @@ export const ComicReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
       setPage(p);
       alignment.current = { ...position.current };
       motion.current = false;
+      syncComicDegradedRef.current();
       setIntersectingScreen(null);
       setMoving(false);
     }
@@ -297,7 +360,7 @@ export const ComicReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
     replaceSeek();
     endZoom();
     userMoved.current = true;
-    fade.current?.cancel();
+    cancelFade();
     if (scroll) {
       alignment.current = null;
       track.current?.scrollBy({ top: direction * track.current.clientHeight * .9, behavior: "smooth" });
@@ -310,7 +373,27 @@ export const ComicReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
     alignment.current = null;
     lastDirection.current = direction;
     const animation = latest.current.settings.turnAnimation;
-    if (animation === "fade") fade.current = track.current?.animate([{ opacity: .45 }, { opacity: 1 }], { duration: 160, easing: "ease-out" }) ?? null;
+    if (animation === "fade") {
+      const anim = track.current?.animate([{ opacity: .45 }, { opacity: 1 }], { duration: 160, easing: "ease-out" }) ?? null;
+      fade.current = anim;
+      if (anim) {
+        comicFadeActiveRef.current = true;
+        syncComicDegradedRef.current();
+        const done = () => {
+          if (fade.current === anim) {
+            fade.current = null;
+            comicFadeActiveRef.current = false;
+            syncComicDegradedRef.current();
+          }
+        };
+        if (anim.finished && typeof anim.finished.then === "function") {
+          void anim.finished.then(done, done);
+        } else {
+          anim.onfinish = done;
+          anim.oncancel = done;
+        }
+      }
+    }
     locate(next[0], 0, animation === "slide" ? "smooth" : "auto");
   };
   const sample = () => {
@@ -367,6 +450,7 @@ export const ComicReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
       if (motion.current !== movingStateRef.current) {
         movingStateRef.current = motion.current;
         setMoving(motion.current);
+        syncComicDegradedRef.current();
       }
       const shown = groups[screen];
       if (zoom.current && zoom.current.el !== screenChild(screen)) endZoom();
@@ -414,6 +498,7 @@ export const ComicReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
     setIntersectingScreen(null);
     if (!scroll && stripZoom.current !== 1) {
       stripZoom.current = 1; stripGesture.current = null;
+      syncComicDegradedRef.current();
       track.current?.style.removeProperty("--comic-strip-zoom");
       setZoomed(false);
     }
@@ -514,7 +599,7 @@ export const ComicReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
       for (const lease of resources.held.values()) lease.release();
       resources.held.clear();
       if (frame.current !== null) cancelAnimationFrame(frame.current);
-      fade.current?.cancel();
+      cancelFade();
     };
   }, [props.server]);
   useEffect(() => {
@@ -565,6 +650,7 @@ export const ComicReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
         if (!event.ctrlKey) return;
         event.preventDefault();
         if (latest.current.inputPaused) return;
+        noteComicWheelActivityRef.current();
         const box = el.getBoundingClientRect(), x = event.clientX - box.left, y = event.clientY - box.top;
         actions.current.zoomStrip(stripZoom.current * Math.exp(-event.deltaY * unit * 0.002), actions.current.stripAnchor(x, y), x, y);
         actions.current.settleStrip();
@@ -574,6 +660,7 @@ export const ComicReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
       if (event.ctrlKey || zoom.current) {
         event.preventDefault();
         if (latest.current.inputPaused || !actions.current.beginZoom()) return;
+        noteComicWheelActivityRef.current();
         const z = zoom.current!;
         z.view = event.ctrlKey
           ? zoomComicAt(z.view, { x: event.clientX - z.box.left, y: event.clientY - z.box.top }, Math.exp(-event.deltaY * unit * 0.002), z.box.width, z.box.height)
@@ -587,7 +674,10 @@ export const ComicReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
       if (latest.current.inputPaused) return;
       const delta = event.deltaY * unit;
       const direction = wheel.current.push(delta);
-      if (direction) actions.current.turn(direction);
+      if (direction) {
+        noteComicWheelActivityRef.current();
+        actions.current.turn(direction);
+      }
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
@@ -612,6 +702,7 @@ export const ComicReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
       if (event.touches.length !== 2 || latest.current.inputPaused) return;
       const m = mid(event.touches);
       stripGesture.current = { distance: spread(event.touches), scale: stripZoom.current, anchor: actions.current.stripAnchor(m.x, m.y) };
+      syncComicDegradedRef.current();
     };
     const move = (event: TouchEvent) => {
       const g = stripGesture.current;
@@ -624,6 +715,7 @@ export const ComicReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
       if (!stripGesture.current || event.touches.length >= 2) return;
       if (raf !== null) { cancelAnimationFrame(raf); flush(); }
       stripGesture.current = null;
+      syncComicDegradedRef.current();
       actions.current.settleStrip();
     };
     el.addEventListener("touchstart", start, { passive: true });
@@ -651,9 +743,11 @@ export const ComicReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
         const z = zoom.current!;
         z.el.classList.add("is-zooming");
         gesture.current = { kind: "pinch", mid: mid(event.touches), distance: spread(event.touches), start: z.view };
+        syncComicDegradedRef.current();
       } else if (event.touches.length === 1 && zoom.current) {
         zoom.current.el.classList.add("is-zooming");
         gesture.current = { kind: "pan", x: event.touches[0].clientX, y: event.touches[0].clientY };
+        syncComicDegradedRef.current();
       }
     };
     const move = (event: TouchEvent) => {
@@ -680,6 +774,7 @@ export const ComicReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
       }
       if (event.touches.length > 0) return;
       gesture.current = null;
+      syncComicDegradedRef.current();
       z.el.classList.remove("is-zooming");
       actions.current.settleZoom();
     };
@@ -696,10 +791,11 @@ export const ComicReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
   }, [scroll]);
   useEffect(() => {
     if (!props.inputPaused) return;
-    fade.current?.cancel(); command.current = false; lastDirection.current = null;
+    cancelFade(); command.current = false; lastDirection.current = null;
     if (scroll) track.current?.scrollTo({ top: track.current.scrollTop, behavior: "auto" });
     else align(position.current);
     motion.current = false; setMoving(false);
+    syncComicDegradedRef.current();
   }, [props.inputPaused]);
   useEffect(() => {
     if (!props.anchor) return;
@@ -707,10 +803,65 @@ export const ComicReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
     if (match) { navigationPending.current = true; locate(Number(match[1])); }
   }, [props.anchor, props.anchorNonce]);
   useEffect(() => {
-    const paint = attachReaderPaint(track.current!, root.current!, props.visualPreferences ?? DEFAULT_VISUAL_PREFERENCES, paper.background);
-    paint.update(props.visualPreferences ?? DEFAULT_VISUAL_PREFERENCES, props.compareOriginal === true);
-    return () => paint.dispose();
-  }, [props.visualPreferences, props.compareOriginal, paper.background]);
+    const surface = track.current;
+    const host = root.current;
+    if (!surface || !host) return;
+    const paint = attachReaderPaint(surface, host, visualPrefsRef.current, paperBackgroundRef.current, {
+      compareOriginal: compareOriginalRef.current,
+      interactiveDegraded: !sharpenAdjustingRef.current && Boolean(
+        motion.current ||
+        comicFadeActiveRef.current ||
+        comicScrollActiveRef.current ||
+        comicWheelActiveRef.current ||
+        gesture.current ||
+        stripGesture.current ||
+        pointer.current ||
+        comicIdleGateBusyRef.current
+      ),
+    });
+    paintHandleRef.current = paint;
+    paint.update(visualPrefsRef.current, compareOriginalRef.current);
+    return () => {
+      if (comicScrollCooldownRef.current !== null) {
+        clearTimeout(comicScrollCooldownRef.current);
+        comicScrollCooldownRef.current = null;
+      }
+      if (comicWheelCooldownRef.current !== null) {
+        clearTimeout(comicWheelCooldownRef.current);
+        comicWheelCooldownRef.current = null;
+      }
+      comicScrollActiveRef.current = false;
+      comicWheelActiveRef.current = false;
+      paint.dispose();
+      if (paintHandleRef.current === paint) paintHandleRef.current = null;
+    };
+  }, []);
+  useEffect(() => {
+    paintHandleRef.current?.update(
+      props.visualPreferences ?? DEFAULT_VISUAL_PREFERENCES,
+      props.compareOriginal === true,
+    );
+  }, [props.visualPreferences, props.compareOriginal]);
+  useEffect(() => {
+    paintHandleRef.current?.setSurfaceBackground(paper.background);
+  }, [paper.background]);
+  useEffect(() => {
+    const gate = props.idleGate;
+    comicIdleGateBusyRef.current = gate ? gate.isBusy() : false;
+    syncComicDegradedRef.current();
+    if (!gate) return;
+    const unsubscribe = gate.subscribeBusy((busy) => {
+      comicIdleGateBusyRef.current = busy;
+      syncComicDegradedRef.current();
+    });
+    return () => {
+      unsubscribe();
+      comicIdleGateBusyRef.current = false;
+    };
+  }, [props.idleGate]);
+  useEffect(() => {
+    syncComicDegradedRef.current();
+  }, [props.visualSharpenAdjusting]);
 
   const bookmarkPages = (bookmarks: readonly RibbonBookmark[]) => visible().map((p, lane) => {
     const side = columns === 1 || (rtl ? lane === 0 : lane === 1) ? "right" as const : "left" as const;
@@ -761,7 +912,11 @@ export const ComicReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
     atScrollBoundary: d => d === 1 ? atEnd() : atStart(),
     scrollByViewport(d) { if (d === 1 ? atEnd() : atStart()) return false; turn(d); return true; },
     scrollByDelta(delta) { userMoved.current = true; track.current?.scrollBy({ top: delta }); },
-    applyTheme(theme) { root.current!.style.backgroundColor = resolveReaderPalette(theme).background; },
+    applyTheme(theme) {
+      const background = resolveReaderPalette(theme).background;
+      root.current!.style.backgroundColor = background;
+      paintHandleRef.current?.setSurfaceBackground(background);
+    },
     pageMotionIdle: () => !pointer.current && !motion.current,
   }));
   const marks: RibbonMark[] = bookmarkPages(props.bookmarks ?? []).filter(p => p.ids.length > 0)
@@ -801,12 +956,16 @@ export const ComicReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
     )), [scroll, pages, groups, image, revision, firstStripPage, stripEnd, screenStart, screenEnd]);
   return <div ref={root} className={`comic-reader${scroll ? " is-scroll" : ""}`} style={{ backgroundColor: paper.background, color: paper.foreground }}>
     <div className={`comic-track${zoomed ? " is-zoomed" : ""}`} ref={track} dir={!scroll && rtl ? "rtl" : "ltr"} style={props.inputPaused ? { touchAction: "none" } : undefined}
-      onScroll={() => { if (frame.current === null) frame.current = requestAnimationFrame(() => actions.current.sample()); }}
+      onScroll={() => {
+        noteComicScrollActivity();
+        if (frame.current === null) frame.current = requestAnimationFrame(() => actions.current.sample());
+      }}
       onPointerDown={event => {
         if (latest.current.inputPaused) return;
         replaceSeek();
-        alignment.current = null; fade.current?.cancel();
+        alignment.current = null; cancelFade();
         pointer.current = { id: event.pointerId, x: event.clientX, y: event.clientY }; userMoved.current = true;
+        syncComicDegradedRef.current();
       }} onPointerMove={event => {
         if (event.pointerType !== "mouse" || event.buttons !== 1) return;
         if (scroll) { if (stripZoom.current > 1) track.current?.scrollBy(-event.movementX, -event.movementY); return; }
@@ -814,8 +973,12 @@ export const ComicReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
         if (!z) return;
         z.view = panComicZoom(z.view, event.movementX, event.movementY, z.box.width, z.box.height);
         paintZoom();
-      }} onPointerCancel={() => { pointer.current = null; command.current = false; lastDirection.current = null; }} onPointerUp={event => {
+      }} onPointerCancel={() => {
+        pointer.current = null; command.current = false; lastDirection.current = null;
+        syncComicDegradedRef.current();
+      }} onPointerUp={event => {
         const start = pointer.current; pointer.current = null;
+        syncComicDegradedRef.current();
         if (!start || start.id !== event.pointerId || Math.hypot(event.clientX - start.x, event.clientY - start.y) > 8 || latest.current.inputPaused) return;
         const rect = root.current!.getBoundingClientRect(), taps = latest.current.tapRegions;
         const route = routeReaderTap({ device: taps?.device ?? "touch", preferences: taps?.preferences ?? { pc: { mode: "default" }, touch: { mode: "default" }, touchLeftTapForward: false, showTapHint: false }, progression: rtl ? "rtl" : "ltr", geometry: createReaderTapGeometry(rect.width, taps) }, rect.left, event.clientX, { hostTop: rect.top, clientY: event.clientY });
