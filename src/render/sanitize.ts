@@ -10,7 +10,7 @@ import { imageLayoutPolicy } from "./imageLayoutPolicy";
 import { buildThemeCss } from "./readerTheme";
 import { TEXT_MEASURE, type ReaderSettings } from "./settings";
 import {
-  BOOK_CHAPTER_CSP,
+  buildBookChapterCsp,
   externalResource,
   liveBookContentPermissions,
   remoteImageAddress,
@@ -90,6 +90,8 @@ export interface SanitizeOptions {
   makeImageUrl?: (bytes: ArrayBuffer) => string;
   /** Optional T-1 text projection preferences to precompute in the same Worker AST pass. */
   textProjection?: TextProjectionPreferences;
+  /** Optional per-session `selis://` CSP prefix for native archive streaming. */
+  protocolScopePrefix?: string;
   /** Optional Worker offload context supplied by ChapterPaginator for standard chapters. */
   workerPipeline?: WorkerSanitizePipelineContext;
 }
@@ -210,6 +212,7 @@ async function sanitizeChapterInWorker(
       cachedStylesheets,
       settings: toSerializableSettings(opts.settings),
       textProjection: opts.textProjection,
+      protocolScopePrefix: opts.protocolScopePrefix,
     },
   });
 
@@ -280,6 +283,7 @@ export async function sanitizeChapter(
       stylesheetFor: opts.stylesheetFor,
       settings: opts.settings,
       textProjection: opts.textProjection,
+      protocolScopePrefix: opts.protocolScopePrefix,
     });
   }
 
@@ -616,7 +620,7 @@ async function sanitizeChapterWithPermissions(
   const head = doc.head ?? doc.getElementsByTagName("head")[0] ?? doc.documentElement;
   const csp = doc.createElement("meta");
   csp.setAttribute("http-equiv", "Content-Security-Policy");
-  csp.setAttribute("content", BOOK_CHAPTER_CSP);
+  csp.setAttribute("content", buildBookChapterCsp(opts.protocolScopePrefix));
   head.insertBefore(csp, head.firstChild);
   if (hasMedia) {
     const mediaStyle = doc.createElement("style");

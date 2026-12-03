@@ -30,7 +30,7 @@ function stripWindowStart(page: number, count: number): number {
   return Math.max(0, Math.min(count - STRIP_WINDOW_PAGES, page - STRIP_WINDOW_PAGES / 2));
 }
 type Position = { page: number; ratio: number };
-type Lease = { url: string; blob: Blob; release(): void; pixels: number | undefined };
+type Lease = { url: string; blob?: Blob; release(): void; pixels: number | undefined };
 const ANDROID_DECODE_PIXELS = 18_000_000;
 const DESKTOP_DECODE_PIXELS = 32_000_000;
 /**
@@ -582,7 +582,14 @@ export const ComicReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
             : server.acquireResource(pages[i].path, controller.signal);
           void read.then(lease => {
             if (resources.closed || controller.signal.aborted || !resources.wanted.has(i)) { lease.release(); return; }
-            resources.held.set(i, { ...lease, pixels: props.book.pdfPage ? 4_000_000 : server.resourceRasterPixels(pages[i].path) });
+            const knownSize = dimensions.current.get(i);
+            const fallbackPixels = knownSize ? knownSize.width * knownSize.height : 4_000_000;
+            resources.held.set(i, {
+              ...lease,
+              pixels: props.book.pdfPage
+                ? 4_000_000
+                : (server.resourceRasterPixels(pages[i].path) ?? fallbackPixels),
+            });
           }).catch(error => {
             if (!resources.closed && !controller.signal.aborted) { errors.current.set(i, String(error)); redraw(n => n + 1); }
           }).finally(() => {
@@ -966,6 +973,10 @@ export const ComicReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
       {url && lease ? <ComicPageRaster key={url} url={url} blob={lease.blob} alt={`${i + 1}`} targetHeight={targetHeight} zoomed={zoomed && !scroll && groupForPage[i] === groupForPage[page]}
         onReady={size => {
           dimensions.current.set(i, size);
+          const currentLease = owner.current?.held.get(i);
+          if (currentLease && size.width > 0 && size.height > 0) {
+            currentLease.pixels = size.width * size.height;
+          }
           decoded.current.add(i);
           // P1-03：活跃滚动/缩放期间且当前可见页已解码时推迟整表重绘，待静止后合并一次提交。
           const activeMotion =

@@ -546,9 +546,7 @@ export function useBookOpen({
             );
           }
         }
-        const openArchive = isTauriEnv() && (store.archiveOnly || runtime.platform === "android" || sourceFormat(entry.fileName) !== "epub")
-          ? store.openArchive?.bind(store)
-          : undefined;
+        const openArchive = isTauriEnv() ? store.openArchive?.bind(store) : undefined;
         const chosenProjection = chosenProgressVersion
           ? projectProgressVersion(chosenProgressVersion)
           : null;
@@ -600,7 +598,7 @@ export function useBookOpen({
             await store.beginProgressSession(id, progressSelection);
           }
           openStage = "parse";
-          b = await loadSourceBook(buf, entry.fileName, { selective: true, initialSpineIndex }, textEncodingOverride || textEncodingFromPath(chosenProgressVersion ? projectProgressVersion(chosenProgressVersion).chapterPath : (entry as {chapterPath?: string}).chapterPath) || shelfSpaceStorage.getItem(`epub-reader:txt-encoding:${id}`) || undefined);
+          b = await loadSourceBook(buf, entry.fileName, { selective: true, initialSpineIndex, transferBytes: true }, textEncodingOverride || textEncodingFromPath(chosenProgressVersion ? projectProgressVersion(chosenProgressVersion).chapterPath : (entry as {chapterPath?: string}).chapterPath) || shelfSpaceStorage.getItem(`epub-reader:txt-encoding:${id}`) || undefined);
         }
         // 在 openParsedBook 正式接管前，Book 仍由本函数负责释放；
         // 后面的空 spine / 进度解析 / 目标校验等任何失败路径都不能漏掉。

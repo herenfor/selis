@@ -276,6 +276,58 @@ describe("loadBook: 未列入 OPF manifest 的图片", () => {
     expect(book.structure?.major.find((item) => item.code === "epub.resource-not-in-manifest")?.count).toBe(3);
     expect(book.structure?.minor.some((item) => item.code === "epub.resource-not-in-manifest")).toBe(false);
   });
+  it("bootstrap: native 懒加载绝不为未入清单扫描整本解压其余章节，且无未登记可渲染文件时零章节读取", async () => {
+    const cleanBytes = await buildEpub({
+      version: 3,
+      chapters: [
+        { id: "c1", href: "ch1.xhtml", content: chapterWith("<p>一</p>") },
+        { id: "c2", href: "ch2.xhtml", content: chapterWith("<p>二</p>") },
+        { id: "c3", href: "ch3.xhtml", content: chapterWith("<p>三</p>") },
+      ],
+    });
+    const cleanExtract = vi.spyOn(SelectiveEpubArchive.prototype, "extract");
+    try {
+      const cleanBook = await loadBook(cleanBytes, { selective: true, bootstrap: "native", initialSpineIndex: 1 });
+      try {
+        const extractedPaths = cleanExtract.mock.calls.flatMap(([paths]) => paths);
+        expect(extractedPaths).not.toContain("OEBPS/ch1.xhtml");
+        expect(extractedPaths).not.toContain("OEBPS/ch2.xhtml");
+        expect(extractedPaths).not.toContain("OEBPS/ch3.xhtml");
+      } finally {
+        cleanBook.archive?.close();
+      }
+    } finally {
+      cleanExtract.mockRestore();
+    }
+
+    const withUnlistedBytes = await buildEpub({
+      version: 3,
+      chapters: [
+        { id: "c1", href: "ch1.xhtml", content: chapterWith("<p>一</p>") },
+        { id: "c2", href: "ch2.xhtml", content: chapterWith('<img src="Images/extra.png"/>') },
+        { id: "c3", href: "ch3.xhtml", content: chapterWith("<p>三</p>") },
+      ],
+      extraFiles: [{ path: "Images/extra.png", data: new Uint8Array([1, 2, 3]) }],
+    });
+    const lazyExtract = vi.spyOn(SelectiveEpubArchive.prototype, "extract");
+    try {
+      const book = await loadBook(withUnlistedBytes, { selective: true, bootstrap: "native", initialSpineIndex: 1 });
+      try {
+        const extractedPaths = lazyExtract.mock.calls.flatMap(([paths]) => paths);
+        expect(extractedPaths).toContain("OEBPS/ch2.xhtml");
+        expect(extractedPaths).not.toContain("OEBPS/ch1.xhtml");
+        expect(extractedPaths).not.toContain("OEBPS/ch3.xhtml");
+        // Initial chapter bytes are reused in book.resources instead of discarded!
+        expect(book.resources.get("OEBPS/ch2.xhtml")?.loaded).toBe(true);
+        expect(book.resources.get("OEBPS/ch1.xhtml")?.loaded).toBe(false);
+        expect(book.structure?.minor.some((item) => item.code === "epub.resource-not-in-manifest")).toBe(true);
+      } finally {
+        book.archive?.close();
+      }
+    } finally {
+      lazyExtract.mockRestore();
+    }
+  });
 });
 
 describe("loadBook selective: 按需解压并发收敛", () => {

@@ -1,15 +1,15 @@
-//! M3 core prototype, NOT a registered Tauri command.
+//! Native random-access ZIP session shared by chunked IPC reads and async `selis://` streaming.
 //! Caller verifies the opened source and supplies the existing snapshot guard.
-//! Use the project's zip 2.4.2, serde and serde_json; no new ZIP decoder/unsafe.
+//! Uses the project's zip 2.4.2, flate2, serde and serde_json; zero unsafe.
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::fs::File;
-use std::io::{self, Read, Seek, SeekFrom, Take, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
-    mpsc::{self, Receiver, Sender, SyncSender},
     Arc, Mutex,
 };
 use zip::ZipArchive;
@@ -17,6 +17,8 @@ use zip::ZipArchive;
 pub const CHUNK_BYTES: usize = 512 * 1024;
 pub const DIRECTORY_PAGE_BYTES: usize = 64 * 1024;
 const DIRECTORY_PAGE_ENTRIES: usize = 512;
+const SLICE_BUFFER_BYTES: usize = 64 * 1024;
+const MAX_DEFLATED_RANGE_BYTES: u64 = 16 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fault {
@@ -38,6 +40,15 @@ pub struct Entry {
     pub expanded_bytes: u64,
 }
 
+#[derive(Clone)]
+pub struct EntryMeta {
+    pub entry: Entry,
+    pub data_offset: u64,
+    pub crc: u32,
+    pub method: zip::CompressionMethod,
+    pub encrypted: bool,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DirectoryPage {
@@ -45,14 +56,68 @@ pub struct DirectoryPage {
     pub next: Option<usize>,
 }
 
-type Reply<T> = SyncSender<Result<T, Fault>>;
+trait ReadSeekSend: Read + Seek + Send {}
+impl<T: Read + Seek + Send> ReadSeekSend for T {}
+
 type Guard = Box<dyn Fn() -> Result<(), Fault> + Send>;
 
-enum Command {
-    Directory { start: usize, reply: Reply<DirectoryPage> },
-    CompactDirectory { reply: Reply<Vec<u8>> },
-    Read { index: usize, offset: u64, reply: Reply<Vec<u8>> },
-    Close,
+struct ReaderHandle {
+    reader: Box<dyn ReadSeekSend>,
+    guard: Guard,
+}
+
+impl ReaderHandle {
+    fn read_at_checked(&mut self, offset: u64, buf: &mut [u8]) -> Result<usize, Fault> {
+        (self.guard)()?;
+        self.reader
+            .seek(SeekFrom::Start(offset))
+            .map_err(|_| Fault::Io)?;
+        let mut read_total = 0;
+        while read_total < buf.len() {
+            match self.reader.read(&mut buf[read_total..]) {
+                Ok(0) => break,
+                Ok(n) => read_total += n,
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                Err(_) => return Err(Fault::Io),
+            }
+        }
+        (self.guard)()?;
+        Ok(read_total)
+    }
+
+    fn read_exact_checked(&mut self, offset: u64, len: usize) -> Result<Vec<u8>, Fault> {
+        let mut buf = vec![0u8; len];
+        let n = self.read_at_checked(offset, &mut buf)?;
+        if n != len {
+            return Err(Fault::CorruptEntry);
+        }
+        Ok(buf)
+    }
+}
+
+struct ArchiveIndex {
+    entries: Vec<Entry>,
+    by_index: HashMap<usize, EntryMeta>,
+    by_name: HashMap<String, usize>,
+}
+
+impl ArchiveIndex {
+    fn from_metas(metas: Vec<EntryMeta>) -> Self {
+        let mut entries = Vec::with_capacity(metas.len());
+        let mut by_index = HashMap::with_capacity(metas.len());
+        let mut by_name = HashMap::with_capacity(metas.len());
+        for meta in metas {
+            entries.push(meta.entry.clone());
+            // Last-entry-wins duplicate-name semantics match NativeArchiveClient.
+            by_name.insert(meta.entry.name.clone(), meta.entry.entry_index);
+            by_index.insert(meta.entry.entry_index, meta);
+        }
+        Self {
+            entries,
+            by_index,
+            by_name,
+        }
+    }
 }
 
 const COMPACT_DIRECTORY_JSON_MAX: usize = 4 * 1024 * 1024;
@@ -62,8 +127,19 @@ const COMPACT_DIRECTORY_JSON_MAX: usize = 4 * 1024 * 1024;
 fn compact_directory(entries: &[Entry]) -> Vec<u8> {
     let mut json = vec![b'['];
     for (i, row) in entries.iter().enumerate() {
-        if i != 0 { json.push(b','); }
-        if serde_json::to_writer(&mut json, &(row.entry_index, &row.name, row.compressed_bytes, row.expanded_bytes)).is_err()
+        if i != 0 {
+            json.push(b',');
+        }
+        if serde_json::to_writer(
+            &mut json,
+            &(
+                row.entry_index,
+                &row.name,
+                row.compressed_bytes,
+                row.expanded_bytes,
+            ),
+        )
+        .is_err()
             || json.len() >= COMPACT_DIRECTORY_JSON_MAX
         {
             return Vec::new();
@@ -71,17 +147,14 @@ fn compact_directory(entries: &[Entry]) -> Vec<u8> {
     }
     json.push(b']');
     let mut writer = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
-    if writer.write_all(&json).is_err() { return Vec::new(); }
-    writer.finish().ok().filter(|bytes| bytes.len() <= CHUNK_BYTES).unwrap_or_default()
-}
-
-fn send_compact_directory(entries: &[Entry], guard: &Guard, reply: Reply<Vec<u8>>) {
-    let result = guard().and_then(|_| {
-        let bytes = compact_directory(entries);
-        guard()?;
-        Ok(bytes)
-    });
-    let _ = reply.send(result);
+    if writer.write_all(&json).is_err() {
+        return Vec::new();
+    }
+    writer
+        .finish()
+        .ok()
+        .filter(|bytes| bytes.len() <= CHUNK_BYTES)
+        .unwrap_or_default()
 }
 
 const MAX_STORED_INDEX_BYTES: usize = 8 * 1024 * 1024;
@@ -95,8 +168,11 @@ struct StoredEntry {
 
 fn load_stored_index(path: &Path, archive_size: u64) -> Option<Vec<StoredEntry>> {
     let mut bytes = Vec::new();
-    File::open(path).ok()?.take((MAX_STORED_INDEX_BYTES + 1) as u64)
-        .read_to_end(&mut bytes).ok()?;
+    File::open(path)
+        .ok()?
+        .take((MAX_STORED_INDEX_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .ok()?;
     if bytes.len() <= 32 || bytes.len() > MAX_STORED_INDEX_BYTES {
         return None;
     }
@@ -106,9 +182,16 @@ fn load_stored_index(path: &Path, archive_size: u64) -> Option<Vec<StoredEntry>>
     }
     let entries: Vec<StoredEntry> = serde_json::from_slice(json).ok()?;
     if entries.is_empty()
-        || entries.windows(2).any(|w| w[0].entry.entry_index >= w[1].entry.entry_index)
-        || entries.iter().any(|item| item.entry.compressed_bytes != item.entry.expanded_bytes
-            || item.data_offset.checked_add(item.entry.expanded_bytes).is_none_or(|end| end > archive_size))
+        || entries
+            .windows(2)
+            .any(|w| w[0].entry.entry_index >= w[1].entry.entry_index)
+        || entries.iter().any(|item| {
+            item.entry.compressed_bytes != item.entry.expanded_bytes
+                || item
+                    .data_offset
+                    .checked_add(item.entry.expanded_bytes)
+                    .is_none_or(|end| end > archive_size)
+        })
     {
         return None;
     }
@@ -125,57 +208,131 @@ fn encode_stored_index(rows: &[StoredEntry]) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-enum ArchiveEntries<R> {
-    Zip(ZipArchive<R>),
-    Stored { file: R, entries: Vec<StoredEntry> },
+/// Pulls bounded raw slices from `ReaderHandle` under a short lock per read so
+/// streaming `DeflateDecoder` / `Stored` cursors never hold the file locked
+/// across IPC chunks and never block or evict concurrent `selis://` reads.
+struct SharedSliceReader {
+    handle: Arc<Mutex<ReaderHandle>>,
+    cancelled: Arc<AtomicBool>,
+    base_offset: u64,
+    pos: u64,
+    len: u64,
+    last_fault: Option<Fault>,
 }
 
-struct StoredRead<'a, R> {
-    file: Take<&'a mut R>,
-    crc: flate2::Crc,
-    expected_crc: u32,
-}
-
-impl<R: Read> Read for StoredRead<'_, R> {
-    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
-        let n = self.file.read(bytes)?;
-        self.crc.update(&bytes[..n]);
-        if n == 0 && self.file.limit() == 0 && self.crc.sum() != self.expected_crc {
-            return Err(io::ErrorKind::InvalidData.into());
+impl SharedSliceReader {
+    fn new(
+        handle: Arc<Mutex<ReaderHandle>>,
+        cancelled: Arc<AtomicBool>,
+        base_offset: u64,
+        len: u64,
+    ) -> Self {
+        Self {
+            handle,
+            cancelled,
+            base_offset,
+            pos: 0,
+            len,
+            last_fault: None,
         }
-        Ok(n)
     }
 }
 
-impl<R: Read + Seek> ArchiveEntries<R> {
-    fn open(&mut self, index: usize) -> Result<(u64, Box<dyn Read + '_>), Fault> {
+impl Read for SharedSliceReader {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.cancelled.load(Ordering::Acquire) {
+            self.last_fault = Some(Fault::Closed);
+            return Err(io::Error::new(io::ErrorKind::BrokenPipe, "closed"));
+        }
+        let remaining = self.len.saturating_sub(self.pos);
+        if remaining == 0 || buf.is_empty() {
+            return Ok(0);
+        }
+        let want = (buf.len() as u64).min(remaining).min(SLICE_BUFFER_BYTES as u64) as usize;
+        let offset = self.base_offset.checked_add(self.pos).ok_or_else(|| {
+            self.last_fault = Some(Fault::CorruptEntry);
+            io::Error::new(io::ErrorKind::InvalidData, "offset overflow")
+        })?;
+        let mut guard = self.handle.lock().map_err(|_| {
+            self.last_fault = Some(Fault::Closed);
+            io::Error::new(io::ErrorKind::BrokenPipe, "poisoned")
+        })?;
+        match guard.read_at_checked(offset, &mut buf[..want]) {
+            Ok(0) => {
+                self.last_fault = Some(Fault::CorruptEntry);
+                Err(io::Error::new(io::ErrorKind::UnexpectedEof, "truncated"))
+            }
+            Ok(n) => {
+                self.pos += n as u64;
+                Ok(n)
+            }
+            Err(fault) => {
+                self.last_fault = Some(fault);
+                Err(io::Error::new(io::ErrorKind::Other, "fault"))
+            }
+        }
+    }
+}
+
+enum ChunkDecoder {
+    Stored(SharedSliceReader),
+    Deflated(flate2::read::DeflateDecoder<SharedSliceReader>),
+}
+
+impl ChunkDecoder {
+    fn read_exact_or_fault(&mut self, buf: &mut [u8]) -> Result<(), Fault> {
+        let mut total = 0;
+        while total < buf.len() {
+            match self.read_inner(&mut buf[total..]) {
+                Ok(0) => return Err(self.take_fault().unwrap_or(Fault::CorruptEntry)),
+                Ok(n) => total += n,
+                Err(_) => return Err(self.take_fault().unwrap_or(Fault::CorruptEntry)),
+            }
+        }
+        Ok(())
+    }
+
+    fn verify_eof(&mut self) -> Result<(), Fault> {
+        let mut extra = [0u8; 1];
+        match self.read_inner(&mut extra) {
+            Ok(0) => Ok(()),
+            Ok(_) => Err(Fault::CorruptEntry),
+            Err(_) => Err(self.take_fault().unwrap_or(Fault::CorruptEntry)),
+        }
+    }
+
+    fn read_inner(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         match self {
-            Self::Zip(zip) => {
-                let entry = zip.by_index(index).map_err(|_| Fault::InvalidArchive)?;
-                if entry.is_dir() {
-                    return Err(Fault::InvalidArchive);
-                }
-                Ok((entry.size(), Box::new(entry)))
-            }
-            Self::Stored { file, entries } => {
-                let row = entries.binary_search_by_key(&index, |row| row.entry.entry_index)
-                    .ok().and_then(|i| entries.get(i)).ok_or(Fault::InvalidArchive)?;
-                let size = row.entry.expanded_bytes;
-                file.seek(SeekFrom::Start(row.data_offset)).map_err(|_| Fault::Io)?;
-                Ok((size, Box::new(StoredRead {
-                    file: file.take(size), crc: flate2::Crc::new(), expected_crc: row.crc,
-                })))
-            }
+            Self::Stored(reader) => reader.read(buf),
+            Self::Deflated(decoder) => decoder.read(buf),
         }
     }
+
+    fn take_fault(&mut self) -> Option<Fault> {
+        match self {
+            Self::Stored(reader) => reader.last_fault.take(),
+            Self::Deflated(decoder) => decoder.get_mut().last_fault.take(),
+        }
+    }
+}
+
+struct ChunkCursor {
+    index: usize,
+    offset: u64,
+    expanded_bytes: u64,
+    expected_crc: u32,
+    crc: flate2::Crc,
+    decoder: ChunkDecoder,
 }
 
 /// Registry stores Arc<NativeZipSession> under an opaque, window-owned ID.
-/// request_gate limits this session to one outstanding native request.
+/// Chunked IPC reads keep their own sequential cursor, while `selis://` protocol
+/// reads acquire only the short raw-I/O lock and decompress in parallel.
 pub struct NativeZipSession {
-    tx: Sender<Command>,
+    index: Arc<ArchiveIndex>,
+    handle: Arc<Mutex<ReaderHandle>>,
+    chunk_cursor: Mutex<Option<ChunkCursor>>,
     cancelled: Arc<AtomicBool>,
-    request_gate: Mutex<()>,
     pub entry_count: usize,
     pub(crate) reader_search: Mutex<crate::reader_search::SearchCache>,
 }
@@ -215,15 +372,26 @@ impl NativeZipSession {
         length: Option<u64>,
     ) -> Result<Self, Fault> {
         unchanged()?;
-        let cached = index.as_ref().filter(|(_, reuse)| *reuse)
+        let cached = index
+            .as_ref()
+            .filter(|(_, reuse)| *reuse)
             .and_then(|(path, _)| load_stored_index(path, length?));
         let mut publish = None;
-        let (archive, entries) = if let Some(rows) = cached {
-            let entries = rows.iter().map(|row| row.entry.clone()).collect::<Vec<_>>();
-            (ArchiveEntries::Stored { file, entries: rows }, entries)
+        let (reader, metas): (Box<dyn ReadSeekSend>, Vec<EntryMeta>) = if let Some(rows) = cached {
+            let metas = rows
+                .into_iter()
+                .map(|row| EntryMeta {
+                    entry: row.entry,
+                    data_offset: row.data_offset,
+                    crc: row.crc,
+                    method: zip::CompressionMethod::Stored,
+                    encrypted: false,
+                })
+                .collect();
+            (Box::new(file), metas)
         } else {
             let mut zip = ZipArchive::new(file).map_err(|_| Fault::InvalidArchive)?;
-            let mut entries = Vec::new();
+            let mut metas = Vec::new();
             let mut stored = index.is_some() && zip.len() >= 512;
             let mut rows = Vec::new();
             for i in 0..zip.len() {
@@ -237,73 +405,327 @@ impl NativeZipSession {
                     compressed_bytes: entry.compressed_size(),
                     expanded_bytes: entry.size(),
                 };
-                stored &= entry.compression() == zip::CompressionMethod::Stored
-                    && !entry.encrypted() && row.compressed_bytes == row.expanded_bytes
+                let method = entry.compression();
+                let encrypted = entry.encrypted();
+                let data_offset = entry.data_start();
+                let crc = entry.crc32();
+                stored &= method == zip::CompressionMethod::Stored
+                    && !encrypted
+                    && row.compressed_bytes == row.expanded_bytes
                     && row.name != "META-INF/container.xml";
                 if stored {
-                    rows.push(StoredEntry { entry: row.clone(), data_offset: entry.data_start(), crc: entry.crc32() });
+                    rows.push(StoredEntry {
+                        entry: row.clone(),
+                        data_offset,
+                        crc,
+                    });
                 }
-                entries.push(row);
+                metas.push(EntryMeta {
+                    entry: row,
+                    data_offset,
+                    crc,
+                    method,
+                    encrypted,
+                });
             }
             if let Some((path, _)) = index.filter(|_| stored && !rows.is_empty()) {
                 publish = Some((path, rows));
             }
-            (ArchiveEntries::Zip(zip), entries)
+            (Box::new(zip.into_inner()), metas)
         };
         unchanged()?;
-        let entry_count = entries.len();
-        let (tx, rx) = mpsc::channel();
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let worker_cancel = Arc::clone(&cancelled);
-        std::thread::Builder::new()
-            .name("epub-zip".into())
-            .spawn(move || {
-                serve(archive, entries, Box::new(unchanged), rx, &worker_cancel);
-                worker_cancel.store(true, Ordering::Release);
-            })
-            .map_err(|_| Fault::Io)?;
+        let archive_index = Arc::new(ArchiveIndex::from_metas(metas));
+        let entry_count = archive_index.entries.len();
         if let Some((path, rows)) = publish {
             // This derived data never gates a reader open.
-            let _ = std::thread::Builder::new().name("comic-index-save".into()).spawn(move || {
-                if let Some(bytes) = encode_stored_index(&rows) {
-                    let _ = crate::linked_library::atomic_write_bytes(&path, &bytes);
-                }
-            });
+            let _ = std::thread::Builder::new()
+                .name("comic-index-save".into())
+                .spawn(move || {
+                    if let Some(bytes) = encode_stored_index(&rows) {
+                        let _ = crate::linked_library::atomic_write_bytes(&path, &bytes);
+                    }
+                });
         }
-        Ok(Self { tx, cancelled, request_gate: Mutex::new(()), entry_count, reader_search: Mutex::default() })
+        Ok(Self {
+            index: archive_index,
+            handle: Arc::new(Mutex::new(ReaderHandle {
+                reader,
+                guard: Box::new(unchanged),
+            })),
+            chunk_cursor: Mutex::new(None),
+            cancelled: Arc::new(AtomicBool::new(false)),
+            entry_count,
+            reader_search: Mutex::default(),
+        })
     }
 
-    fn request<T>(&self, command: impl FnOnce(Reply<T>) -> Command) -> Result<T, Fault> {
-        let _gate = self.request_gate.lock().map_err(|_| Fault::Closed)?;
+    fn check_open_and_guard(&self) -> Result<(), Fault> {
         if self.cancelled.load(Ordering::Acquire) {
             return Err(Fault::Closed);
         }
-        let (reply, result) = mpsc::sync_channel(1);
-        self.tx.send(command(reply)).map_err(|_| Fault::Closed)?;
-        result.recv().map_err(|_| Fault::Closed)?
+        let handle = self.handle.lock().map_err(|_| Fault::Closed)?;
+        (handle.guard)()?;
+        if self.cancelled.load(Ordering::Acquire) {
+            return Err(Fault::Closed);
+        }
+        Ok(())
     }
 
-    pub(crate) fn is_closed(&self) -> bool { self.cancelled.load(Ordering::Acquire) }
+    pub(crate) fn is_closed(&self) -> bool {
+        self.cancelled.load(Ordering::Acquire)
+    }
+
+    pub fn stat_entry(&self, index: usize) -> Option<EntryMeta> {
+        if self.cancelled.load(Ordering::Acquire) {
+            return None;
+        }
+        self.index.by_index.get(&index).cloned()
+    }
+
+    pub fn entry_index_by_name(&self, name: &str) -> Option<usize> {
+        if self.cancelled.load(Ordering::Acquire) {
+            return None;
+        }
+        self.index.by_name.get(name).copied()
+    }
 
     pub fn directory_page(&self, start: usize) -> Result<DirectoryPage, Fault> {
-        self.request(|reply| Command::Directory { start, reply })
+        self.check_open_and_guard()?;
+        directory_page(&self.index.entries, start)
     }
 
     pub fn compact_directory(&self) -> Result<Vec<u8>, Fault> {
-        self.request(|reply| Command::CompactDirectory { reply })
+        self.check_open_and_guard()?;
+        let bytes = compact_directory(&self.index.entries);
+        self.check_open_and_guard()?;
+        Ok(bytes)
     }
 
     /// Offset 0 starts/restarts an entry; subsequent calls must be sequential.
     /// Raw response contains exactly min(CHUNK_BYTES, declared_size - offset).
     /// The last chunk is returned ONLY after EOF/CRC and snapshot validation.
     pub fn read_chunk(&self, index: usize, offset: u64) -> Result<Vec<u8>, Fault> {
-        self.request(|reply| Command::Read { index, offset, reply })
+        if self.cancelled.load(Ordering::Acquire) {
+            return Err(Fault::Closed);
+        }
+        let mut cursor_slot = self.chunk_cursor.lock().map_err(|_| Fault::Closed)?;
+        if self.cancelled.load(Ordering::Acquire) {
+            *cursor_slot = None;
+            return Err(Fault::Closed);
+        }
+        self.check_open_and_guard()?;
+
+        if offset == 0 {
+            let meta = self
+                .index
+                .by_index
+                .get(&index)
+                .ok_or(Fault::InvalidArchive)?;
+            if meta.encrypted {
+                return Err(Fault::InvalidArchive);
+            }
+            let slice = SharedSliceReader::new(
+                Arc::clone(&self.handle),
+                Arc::clone(&self.cancelled),
+                meta.data_offset,
+                meta.entry.compressed_bytes,
+            );
+            let decoder = match meta.method {
+                zip::CompressionMethod::Stored => {
+                    if meta.entry.compressed_bytes != meta.entry.expanded_bytes {
+                        return Err(Fault::CorruptEntry);
+                    }
+                    ChunkDecoder::Stored(slice)
+                }
+                zip::CompressionMethod::Deflated => {
+                    ChunkDecoder::Deflated(flate2::read::DeflateDecoder::new(slice))
+                }
+                _ => return Err(Fault::InvalidArchive),
+            };
+            *cursor_slot = Some(ChunkCursor {
+                index,
+                offset: 0,
+                expanded_bytes: meta.entry.expanded_bytes,
+                expected_crc: meta.crc,
+                crc: flate2::Crc::new(),
+                decoder,
+            });
+        }
+
+        let Some(cursor) = cursor_slot.as_mut() else {
+            return Err(Fault::InvalidRequest);
+        };
+        if cursor.index != index || cursor.offset != offset {
+            return Err(Fault::InvalidRequest);
+        }
+
+        let remaining = cursor
+            .expanded_bytes
+            .checked_sub(offset)
+            .ok_or(Fault::InvalidRequest)?;
+        let len = remaining.min(CHUNK_BYTES as u64) as usize;
+        let mut bytes = vec![0u8; len];
+        let read_result = (|| -> Result<(), Fault> {
+            cursor.decoder.read_exact_or_fault(&mut bytes)?;
+            cursor.crc.update(&bytes);
+            if remaining == len as u64 {
+                cursor.decoder.verify_eof()?;
+                if cursor.crc.sum() != cursor.expected_crc {
+                    return Err(Fault::CorruptEntry);
+                }
+            }
+            Ok(())
+        })();
+
+        if let Err(fault) = read_result {
+            *cursor_slot = None;
+            return Err(fault);
+        }
+        self.check_open_and_guard()?;
+        cursor.offset += len as u64;
+        if cursor.offset == cursor.expanded_bytes {
+            *cursor_slot = None;
+        }
+        Ok(bytes)
     }
 
-    /// Never waits for request_gate, decoder completion or thread join.
+    /// Atomic, cursor-independent entry read used by `selis://` custom protocol.
+    /// Reads compressed payload under a short lock and inflates/CRC-verifies
+    /// outside the lock so concurrent images/fonts decode in parallel without
+    /// disturbing `read_chunk` cursors.
+    pub fn read_entry_bounded(&self, index: usize, max_bytes: u64) -> Result<Vec<u8>, Fault> {
+        if self.cancelled.load(Ordering::Acquire) {
+            return Err(Fault::Closed);
+        }
+        let meta = self
+            .index
+            .by_index
+            .get(&index)
+            .ok_or(Fault::InvalidArchive)?;
+        if meta.encrypted {
+            return Err(Fault::InvalidArchive);
+        }
+        if meta.entry.expanded_bytes > max_bytes {
+            return Err(Fault::InvalidRequest);
+        }
+        let compressed_len = usize::try_from(meta.entry.compressed_bytes)
+            .map_err(|_| Fault::InvalidRequest)?;
+        let expanded_len =
+            usize::try_from(meta.entry.expanded_bytes).map_err(|_| Fault::InvalidRequest)?;
+
+        // Bound compressed input too so malformed archives cannot OOM before inflate.
+        if meta.entry.compressed_bytes > max_bytes.saturating_add(1024 * 1024) {
+            return Err(Fault::InvalidRequest);
+        }
+
+        let compressed = {
+            let mut handle = self.handle.lock().map_err(|_| Fault::Closed)?;
+            if self.cancelled.load(Ordering::Acquire) {
+                return Err(Fault::Closed);
+            }
+            handle.read_exact_checked(meta.data_offset, compressed_len)?
+        };
+        if self.cancelled.load(Ordering::Acquire) {
+            return Err(Fault::Closed);
+        }
+
+        let bytes = match meta.method {
+            zip::CompressionMethod::Stored => {
+                if compressed.len() != expanded_len {
+                    return Err(Fault::CorruptEntry);
+                }
+                let mut crc = flate2::Crc::new();
+                crc.update(&compressed);
+                if crc.sum() != meta.crc {
+                    return Err(Fault::CorruptEntry);
+                }
+                compressed
+            }
+            zip::CompressionMethod::Deflated => {
+                let mut decoder = flate2::read::DeflateDecoder::new(compressed.as_slice());
+                let mut out = vec![0u8; expanded_len];
+                decoder
+                    .read_exact(&mut out)
+                    .map_err(|_| Fault::CorruptEntry)?;
+                let mut extra = [0u8; 1];
+                if decoder.read(&mut extra).map_err(|_| Fault::CorruptEntry)? != 0 {
+                    return Err(Fault::CorruptEntry);
+                }
+                let mut crc = flate2::Crc::new();
+                crc.update(&out);
+                if crc.sum() != meta.crc {
+                    return Err(Fault::CorruptEntry);
+                }
+                out
+            }
+            _ => return Err(Fault::InvalidArchive),
+        };
+        if self.cancelled.load(Ordering::Acquire) {
+            return Err(Fault::Closed);
+        }
+        Ok(bytes)
+    }
+
+    /// Inclusive byte-range read for `selis://` HTTP `206 Partial Content`.
+    /// Stored entries perform an O(1) direct slice seek without reading the
+    /// whole asset; Deflated entries decompress up to `MAX_DEFLATED_RANGE_BYTES`.
+    pub fn read_entry_range(
+        &self,
+        index: usize,
+        start: u64,
+        end_inclusive: u64,
+    ) -> Result<Vec<u8>, Fault> {
+        if self.cancelled.load(Ordering::Acquire) {
+            return Err(Fault::Closed);
+        }
+        let meta = self
+            .index
+            .by_index
+            .get(&index)
+            .ok_or(Fault::InvalidArchive)?;
+        if meta.encrypted {
+            return Err(Fault::InvalidArchive);
+        }
+        if meta.entry.expanded_bytes == 0
+            || start > end_inclusive
+            || end_inclusive >= meta.entry.expanded_bytes
+        {
+            return Err(Fault::InvalidRequest);
+        }
+        let range_len = usize::try_from(end_inclusive - start + 1)
+            .map_err(|_| Fault::InvalidRequest)?;
+
+        match meta.method {
+            zip::CompressionMethod::Stored => {
+                if meta.entry.compressed_bytes != meta.entry.expanded_bytes {
+                    return Err(Fault::CorruptEntry);
+                }
+                let seek_offset = meta
+                    .data_offset
+                    .checked_add(start)
+                    .ok_or(Fault::InvalidRequest)?;
+                let mut handle = self.handle.lock().map_err(|_| Fault::Closed)?;
+                if self.cancelled.load(Ordering::Acquire) {
+                    return Err(Fault::Closed);
+                }
+                handle.read_exact_checked(seek_offset, range_len)
+            }
+            zip::CompressionMethod::Deflated => {
+                let full = self.read_entry_bounded(index, MAX_DEFLATED_RANGE_BYTES)?;
+                let s = usize::try_from(start).map_err(|_| Fault::InvalidRequest)?;
+                let e = usize::try_from(end_inclusive).map_err(|_| Fault::InvalidRequest)?;
+                Ok(full[s..=e].to_vec())
+            }
+            _ => Err(Fault::InvalidArchive),
+        }
+    }
+
+    /// Non-blocking cancellation flag; drops any held cursor lazily when next
+    /// touched or dropped.
     pub fn close(&self) {
-        if !self.cancelled.swap(true, Ordering::AcqRel) {
-            let _ = self.tx.send(Command::Close);
+        self.cancelled.store(true, Ordering::Release);
+        if let Ok(mut slot) = self.chunk_cursor.try_lock() {
+            *slot = None;
         }
     }
 }
@@ -318,7 +740,10 @@ fn directory_page(entries: &[Entry], start: usize) -> Result<DirectoryPage, Faul
     if start > entries.len() {
         return Err(Fault::InvalidRequest);
     }
-    let mut page = DirectoryPage { entries: Vec::new(), next: None };
+    let mut page = DirectoryPage {
+        entries: Vec::new(),
+        next: None,
+    };
     // Reserve envelope/cursor overhead, including JSON escaping in each name.
     let mut bytes = 256;
     for entry in entries.iter().skip(start).take(DIRECTORY_PAGE_ENTRIES) {
@@ -339,128 +764,6 @@ fn directory_page(entries: &[Entry], start: usize) -> Result<DirectoryPage, Faul
     Ok(page)
 }
 
-fn send_directory(entries: &[Entry], start: usize, reply: Reply<DirectoryPage>, guard: &Guard) -> bool {
-    if let Err(error) = guard() {
-        let _ = reply.send(Err(error));
-        return false;
-    }
-    let _ = reply.send(directory_page(entries, start));
-    true
-}
-
-fn verified_chunk(
-    entry: &mut impl Read,
-    size: u64,
-    offset: u64,
-    guard: &Guard,
-    cancelled: &AtomicBool,
-) -> Result<Vec<u8>, Fault> {
-    if cancelled.load(Ordering::Acquire) {
-        return Err(Fault::Closed);
-    }
-    guard()?;
-    let remaining = size.checked_sub(offset).ok_or(Fault::InvalidRequest)?;
-    let len = remaining.min(CHUNK_BYTES as u64) as usize;
-    let mut bytes = vec![0; len];
-    entry.read_exact(&mut bytes).map_err(|_| Fault::CorruptEntry)?;
-    if remaining == len as u64 {
-        // read_exact(size) alone does NOT force ZIP's EOF/CRC validation.
-        // Also checks empty entries, trailing output and an incorrect size.
-        let mut extra = [0; 1];
-        if entry.read(&mut extra).map_err(|_| Fault::CorruptEntry)? != 0 {
-            return Err(Fault::CorruptEntry);
-        }
-    }
-    guard()?;
-    if cancelled.load(Ordering::Acquire) {
-        return Err(Fault::Closed);
-    }
-    Ok(bytes)
-}
-
-fn serve<R: Read + Seek>(
-    mut archive: ArchiveEntries<R>,
-    entries: Vec<Entry>,
-    guard: Guard,
-    rx: Receiver<Command>,
-    cancelled: &AtomicBool,
-) {
-    let mut pending = None;
-    loop {
-        let command = match pending.take().or_else(|| rx.recv().ok()) {
-            Some(command) => command,
-            None => return,
-        };
-        if cancelled.load(Ordering::Acquire) {
-            return;
-        }
-        let (index, reply) = match command {
-            Command::Close => return,
-            Command::Directory { start, reply } => {
-                if !send_directory(&entries, start, reply, &guard) { return; }
-                continue;
-            }
-            Command::CompactDirectory { reply } => {
-                send_compact_directory(&entries, &guard, reply);
-                continue;
-            }
-            Command::Read { index, offset: 0, reply } => (index, reply),
-            Command::Read { reply, .. } => {
-                let _ = reply.send(Err(Fault::InvalidRequest));
-                continue;
-            }
-        };
-        let (size, mut entry) = match archive.open(index) {
-            Ok(entry) => entry,
-            Err(error) => {
-                let _ = reply.send(Err(error));
-                return;
-            }
-        };
-        let mut offset = 0;
-        let mut current_reply = Some(reply);
-        // Borrowed ZipFile lives on this stack, not in a self-referential struct.
-        // Decoder state survives between pulls; entry/file drop on exit/close.
-        loop {
-            if let Some(reply) = current_reply.take() {
-                let chunk = match verified_chunk(&mut entry, size, offset, &guard, cancelled) {
-                    Ok(chunk) => chunk,
-                    Err(error) => { let _ = reply.send(Err(error)); return; }
-                };
-                offset += chunk.len() as u64;
-                if reply.send(Ok(chunk)).is_err() {
-                    return;
-                }
-                if offset == size {
-                    break;
-                }
-            }
-            let command = match rx.recv() { Ok(command) => command, Err(_) => return };
-            if cancelled.load(Ordering::Acquire) { return; }
-            match command {
-                Command::Close => return,
-                Command::Directory { start, reply } => {
-                    if !send_directory(&entries, start, reply, &guard) { return; }
-                }
-                Command::CompactDirectory { reply } => send_compact_directory(&entries, &guard, reply),
-                Command::Read { index: next_index, offset: 0, reply } => {
-                    // A cancelled caller can begin another resource without
-                    // exhausting the abandoned entry or writing a temp file.
-                    pending = Some(Command::Read { index: next_index, offset: 0, reply });
-                    break;
-                }
-                Command::Read { index: next_index, offset: next_offset, reply }
-                    if next_index == index && next_offset == offset => {
-                    current_reply = Some(reply);
-                }
-                Command::Read { reply, .. } => {
-                    let _ = reply.send(Err(Fault::InvalidRequest));
-                }
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -469,13 +772,31 @@ mod tests {
     use zip::write::SimpleFileOptions;
 
     fn fixture(method: zip::CompressionMethod) -> (File, std::path::PathBuf, Vec<u8>) {
-        let path = std::env::temp_dir().join(format!("m3-core-{}-{}.zip", std::process::id(),
-            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
-        let data: Vec<_> = (0..CHUNK_BYTES * 2 + 17).map(|i| (i % 251) as u8).collect();
+        static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "m3-core-{}-{}-{}.zip",
+            std::process::id(),
+            seq,
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let data: Vec<_> = (0..CHUNK_BYTES * 2 + 17)
+            .map(|i| (i % 251) as u8)
+            .collect();
         let mut writer = zip::ZipWriter::new(File::create(&path).unwrap());
-        writer.start_file("synthetic.bin", SimpleFileOptions::default().compression_method(method)).unwrap();
+        writer
+            .start_file(
+                "synthetic.bin",
+                SimpleFileOptions::default().compression_method(method),
+            )
+            .unwrap();
         writer.write_all(&data).unwrap();
-        writer.start_file("empty", SimpleFileOptions::default()).unwrap();
+        writer
+            .start_file("empty", SimpleFileOptions::default())
+            .unwrap();
         writer.finish().unwrap();
         (File::open(&path).unwrap(), path, data)
     }
@@ -488,8 +809,12 @@ mod tests {
         let mut zip = ZipArchive::new(file).unwrap();
         let entry = zip.by_index_raw(0).unwrap();
         let row = StoredEntry {
-            entry: Entry { entry_index: 0, name: entry.name().to_owned(),
-                compressed_bytes: entry.compressed_size(), expanded_bytes: entry.size() },
+            entry: Entry {
+                entry_index: 0,
+                name: entry.name().to_owned(),
+                compressed_bytes: entry.compressed_size(),
+                expanded_bytes: entry.size(),
+            },
             data_offset: entry.data_start(),
             crc: entry.crc32(),
         };
@@ -497,8 +822,11 @@ mod tests {
         drop(entry);
         std::fs::write(&index, encode_stored_index(&[row]).unwrap()).unwrap();
         let session = NativeZipSession::from_verified_file_indexed(
-            File::open(&path).unwrap(), || Ok(()), Some((index.clone(), true)),
-        ).unwrap();
+            File::open(&path).unwrap(),
+            || Ok(()),
+            Some((index.clone(), true)),
+        )
+        .unwrap();
         assert_eq!(session.entry_count, 1);
         assert_eq!(session.read_chunk(0, 0).unwrap(), data[..CHUNK_BYTES]);
         session.close();
@@ -507,18 +835,27 @@ mod tests {
         raw[offset as usize] ^= 1;
         std::fs::write(&path, raw).unwrap();
         let session = NativeZipSession::from_verified_file_indexed(
-            File::open(&path).unwrap(), || Ok(()), Some((index.clone(), true)),
-        ).unwrap();
+            File::open(&path).unwrap(),
+            || Ok(()),
+            Some((index.clone(), true)),
+        )
+        .unwrap();
         session.read_chunk(0, 0).unwrap();
         session.read_chunk(0, CHUNK_BYTES as u64).unwrap();
-        assert_eq!(session.read_chunk(0, (CHUNK_BYTES * 2) as u64), Err(Fault::CorruptEntry));
+        assert_eq!(
+            session.read_chunk(0, (CHUNK_BYTES * 2) as u64),
+            Err(Fault::CorruptEntry)
+        );
 
         let mut bad = std::fs::read(&index).unwrap();
         bad[0] ^= 1;
         std::fs::write(&index, bad).unwrap();
         let session = NativeZipSession::from_verified_file_indexed(
-            File::open(&path).unwrap(), || Ok(()), Some((index, true)),
-        ).unwrap();
+            File::open(&path).unwrap(),
+            || Ok(()),
+            Some((index, true)),
+        )
+        .unwrap();
         assert_eq!(session.entry_count, 2);
         session.close();
         std::fs::remove_file(path).unwrap();
@@ -536,7 +873,9 @@ mod tests {
         backing.write_all(&zip).unwrap();
         backing.write_all(b"suffix").unwrap();
         let mut reader = RestrictedReader::from_file(backing, 6, zip.len() as i64)
-            .unwrap().into_seekable().unwrap();
+            .unwrap()
+            .into_seekable()
+            .unwrap();
         reader.seek(SeekFrom::End(-1)).unwrap();
         let mut tail = Vec::new();
         reader.read_to_end(&mut tail).unwrap();
@@ -562,8 +901,15 @@ mod tests {
         let mut json = String::new();
         decoder.read_to_string(&mut json).unwrap();
         let rows: Vec<(usize, String, u64, u64)> = serde_json::from_str(&json).unwrap();
-        assert_eq!(rows[0], (page.entries[0].entry_index, page.entries[0].name.clone(),
-            page.entries[0].compressed_bytes, page.entries[0].expanded_bytes));
+        assert_eq!(
+            rows[0],
+            (
+                page.entries[0].entry_index,
+                page.entries[0].name.clone(),
+                page.entries[0].compressed_bytes,
+                page.entries[0].expanded_bytes
+            )
+        );
         let mut actual = Vec::new();
         while actual.len() < data.len() {
             let chunk = session.read_chunk(0, actual.len() as u64).unwrap();
@@ -583,7 +929,10 @@ mod tests {
         let session = NativeZipSession::from_verified_file(file, || Ok(())).unwrap();
         session.read_chunk(0, 0).unwrap();
         assert!(session.read_chunk(1, 0).unwrap().is_empty());
-        assert_eq!(session.read_chunk(0, CHUNK_BYTES as u64), Err(Fault::InvalidRequest));
+        assert_eq!(
+            session.read_chunk(0, CHUNK_BYTES as u64),
+            Err(Fault::InvalidRequest)
+        );
         assert_eq!(session.read_chunk(0, 0).unwrap(), data[..CHUNK_BYTES]);
         session.close();
         std::fs::remove_file(path).unwrap();
@@ -599,7 +948,10 @@ mod tests {
         let session = NativeZipSession::from_verified_file(file, || Ok(())).unwrap();
         session.read_chunk(0, 0).unwrap();
         session.read_chunk(0, CHUNK_BYTES as u64).unwrap();
-        assert_eq!(session.read_chunk(0, (CHUNK_BYTES * 2) as u64), Err(Fault::CorruptEntry));
+        assert_eq!(
+            session.read_chunk(0, (CHUNK_BYTES * 2) as u64),
+            Err(Fault::CorruptEntry)
+        );
         std::fs::remove_file(path).unwrap();
     }
 
@@ -609,11 +961,66 @@ mod tests {
         let changed = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&changed);
         let session = NativeZipSession::from_verified_file(file, move || {
-            if flag.load(Ordering::Acquire) { Err(Fault::SourceChanged) } else { Ok(()) }
-        }).unwrap();
+            if flag.load(Ordering::Acquire) {
+                Err(Fault::SourceChanged)
+            } else {
+                Ok(())
+            }
+        })
+        .unwrap();
         session.read_chunk(0, 0).unwrap();
         changed.store(true, Ordering::Release);
-        assert_eq!(session.read_chunk(0, CHUNK_BYTES as u64), Err(Fault::SourceChanged));
+        assert_eq!(
+            session.read_chunk(0, CHUNK_BYTES as u64),
+            Err(Fault::SourceChanged)
+        );
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn protocol_entry_and_range_reads_do_not_disturb_active_chunk_cursor() {
+        let (file, path, data) = fixture(zip::CompressionMethod::Deflated);
+        let session = NativeZipSession::from_verified_file(file, || Ok(())).unwrap();
+        // Start a multi-chunk deflated IPC read on entry 0.
+        assert_eq!(session.read_chunk(0, 0).unwrap(), data[..CHUNK_BYTES]);
+        // Interleave full protocol read and byte-range reads (including another entry).
+        assert_eq!(
+            session.read_entry_bounded(0, (data.len() + 64) as u64).unwrap(),
+            data
+        );
+        assert_eq!(session.read_entry_bounded(1, 64).unwrap(), Vec::<u8>::new());
+        assert_eq!(session.read_entry_range(0, 10, 25).unwrap(), data[10..=25]);
+        assert_eq!(session.entry_index_by_name("synthetic.bin"), Some(0));
+        // The interrupted chunked IPC stream continues cleanly to EOF/CRC!
+        assert_eq!(
+            session.read_chunk(0, CHUNK_BYTES as u64).unwrap(),
+            data[CHUNK_BYTES..CHUNK_BYTES * 2]
+        );
+        assert_eq!(
+            session.read_chunk(0, (CHUNK_BYTES * 2) as u64).unwrap(),
+            data[CHUNK_BYTES * 2..]
+        );
+        session.close();
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn stored_range_read_and_crc_verification() {
+        let (file, path, data) = fixture(zip::CompressionMethod::Stored);
+        let session = NativeZipSession::from_verified_file(file, || Ok(())).unwrap();
+        assert_eq!(
+            session.read_entry_range(0, 100, 299).unwrap(),
+            data[100..=299]
+        );
+        assert_eq!(
+            session.read_entry_range(0, data.len() as u64, data.len() as u64),
+            Err(Fault::InvalidRequest)
+        );
+        assert_eq!(
+            session.read_entry_bounded(0, (data.len() - 1) as u64),
+            Err(Fault::InvalidRequest)
+        );
+        session.close();
         std::fs::remove_file(path).unwrap();
     }
 }

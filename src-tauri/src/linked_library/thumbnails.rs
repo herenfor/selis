@@ -383,15 +383,39 @@ impl ThumbnailCache {
     }
 
     pub(super) fn read_at(&self, root: &Path, hash: &str) -> Result<Vec<u8>, String> {
-        self.read_at_with_time(root, hash, now_ms())
+        Ok(self
+            .read_with_mime_at_with_time(root, hash, now_ms())?
+            .map(|(bytes, _)| bytes)
+            .unwrap_or_default())
     }
 
+    pub(super) fn read_with_mime_at(
+        &self,
+        root: &Path,
+        hash: &str,
+    ) -> Result<Option<(Vec<u8>, String)>, String> {
+        self.read_with_mime_at_with_time(root, hash, now_ms())
+    }
+
+    #[cfg(test)]
     pub(super) fn read_at_with_time(
         &self,
         root: &Path,
         hash: &str,
         now: u64,
     ) -> Result<Vec<u8>, String> {
+        Ok(self
+            .read_with_mime_at_with_time(root, hash, now)?
+            .map(|(bytes, _)| bytes)
+            .unwrap_or_default())
+    }
+
+    pub(super) fn read_with_mime_at_with_time(
+        &self,
+        root: &Path,
+        hash: &str,
+        now: u64,
+    ) -> Result<Option<(Vec<u8>, String)>, String> {
         let path = thumbnail_path_at(root, hash)?;
         let io_read = self.acquire_loaded_read_io(root)?;
         let lookup = {
@@ -419,13 +443,13 @@ impl ThumbnailCache {
                         .map_err(|error| format!("无法清理孤立封面缓存：{error}"))?;
                 }
             }
-            return Ok(Vec::new());
+            return Ok(None);
         };
 
         if !matches!(mime.as_str(), "image/jpeg" | "image/webp") {
             drop(io_read);
             self.evict_stale_entry_at(root, hash, seq, true)?;
-            return Ok(Vec::new());
+            return Ok(None);
         }
 
         let mut file = match File::open(&path) {
@@ -433,7 +457,7 @@ impl ThumbnailCache {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 drop(io_read);
                 self.evict_stale_entry_at(root, hash, seq, false)?;
-                return Ok(Vec::new());
+                return Ok(None);
             }
             Err(error) => return Err(format!("无法读取封面缓存属性：{error}")),
         };
@@ -488,7 +512,7 @@ impl ThumbnailCache {
         if should_flush {
             self.schedule_async_flush();
         }
-        Ok(bytes)
+        Ok(Some((bytes, mime)))
     }
 
     pub(super) fn evict_stale_entry_at(
@@ -906,6 +930,14 @@ pub(super) fn read_thumbnail_blocking(
     let root = library_root(app)?;
     let bytes = thumbnail_cache(app).read_at(&root, content_hash)?;
     Ok(tauri::ipc::Response::new(bytes))
+}
+
+pub(crate) fn read_thumbnail_with_mime(
+    app: &AppHandle,
+    content_hash: &str,
+) -> Result<Option<(Vec<u8>, String)>, String> {
+    let root = library_root(app)?;
+    thumbnail_cache(app).read_with_mime_at(&root, content_hash)
 }
 
 pub(super) fn write_thumbnail_blocking(

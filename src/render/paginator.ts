@@ -59,6 +59,7 @@ import {
   mergePrecomputedEntries,
   type PrecomputedChapterProjection,
 } from "../features/chapter-pipeline";
+import { isLocalBookResourceUrl } from "../platform/selisProtocol";
 import { continuousWheelPixels, nextWheelTarget, scrollByViewportCommand, scrollMaxTop, scrollRatio, scrollTopForRange, scrollViewerStyles } from "./scrollLayout";
 import { dampedScrollStep, WheelInputClassifier } from "../ui/dampedScroll";
 import type { ScrollMetrics } from "./scrollLayout";
@@ -1745,6 +1746,7 @@ export class ChapterPaginator {
         fixedLayout: this.fixedLayout,
         settings: this.settings,
         textProjection: this.textProjectionPreferences,
+        protocolScopePrefix: server.protocolScopePrefix,
         workerPipeline: closure
           ? {
               bookSessionId: server.bookSessionId,
@@ -6589,9 +6591,9 @@ export class ChapterPaginator {
   private mediaSignature(el: Element): string {
     const rawSrc =
       el.getAttribute("src") ?? el.getAttribute("href") ?? el.getAttribute("xlink:href") ?? "";
-    // ResourceServer 会话每次重启都会生成新的 blob URL；blob 地址不是可持久化
-    // 媒体身份，必须排除，否则同一图片在书架重开后无法恢复。
-    const src = /^blob:/i.test(rawSrc) ? "" : rawSrc;
+    // ResourceServer 会话每次重启都会生成新的 blob / selis 会话 URL；会话地址
+    // 不是可持久化媒体身份，必须排除，否则同一图片在书架重开后无法恢复。
+    const src = isLocalBookResourceUrl(rawSrc) ? "" : rawSrc;
     return [
       el.tagName.toLowerCase(),
       el.getAttribute("id") ?? "",

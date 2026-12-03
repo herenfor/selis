@@ -932,7 +932,7 @@ export default function App() {
           surface,
           bookTitle: bookRef.current?.metadata.title,
           galleryIndex: context.total > 1 ? context.index : undefined,
-          lookupResource: (src) => serverRef.current?.resourceForUrl(src),
+          lookupResource: (src) => serverRef.current?.resolveResourceForUrl(src),
           labels: {
             dialogTitle: uiText("imageViewer.save.dialogTitle"),
             filterName: uiText("imageViewer.save.filter"),

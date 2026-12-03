@@ -6,7 +6,7 @@ import { parseNav, isUsableHref } from "./nav";
 import { findElements } from "./xml";
 import { parseXmlText, hasParserError } from "./parseXml";
 import { normalizePath, resolvePath, isExternalUrl, isFragmentOnly, splitHref } from "./paths";
-import { isFontMediaType, guessMediaType } from "./mime";
+import { isFontMediaType, isProtocolStreamableMediaType, guessMediaType } from "./mime";
 import { deobfuscateFont } from "./fonts";
 import { createArchiveClient, type ArchiveClient } from "./selectiveArchive";
 import { archiveBootstrapPaths } from "./archiveBootstrapPaths";
@@ -22,7 +22,11 @@ import {
   type ManifestResource,
   type UnlistedResource,
 } from "./epubValidation";
-import { findUnlistedResources, type ScannableDocument } from "./chapterResourceScan";
+import {
+  findUnlistedResources,
+  hasUnlistedRenderableEntries,
+  type ScannableDocument,
+} from "./chapterResourceScan";
 import type {
   Book,
   BookIssue,
@@ -407,7 +411,9 @@ export async function loadBookSelective(
   bytes: Uint8Array,
   options: BookOptions = {}
 ): Promise<Book> {
-  const archiveClient = await createArchiveClient(bytes);
+  const archiveClient = await createArchiveClient(bytes, {
+    transfer: options.transferBytes === true,
+  });
   return loadBookSelectiveWithArchive(archiveClient, options);
 }
 
@@ -634,6 +640,17 @@ export async function loadBookSelectiveWithArchive(
 
     const { fixedLayout, viewport } = renditionInfo(parsed.metaPairs, parsed.manifest);
 
+    const protocolUrlFor = archiveClient.protocolUrlFor
+      ? (path: string): string | undefined => {
+          const res = resources.get(path);
+          if (!res) return undefined;
+          // Obfuscated EPUB fonts must stay on JS de-obfuscation + blob URLs.
+          if (obfuscatedFonts.has(path)) return undefined;
+          if (!isProtocolStreamableMediaType(res.mediaType, path)) return undefined;
+          return archiveClient.protocolUrlFor?.(path);
+        }
+      : undefined;
+
     const book: Book = {
       version: parsed.version,
       opfPath,
@@ -652,14 +669,17 @@ export async function loadBookSelectiveWithArchive(
       drmProtected: false,
       ensureResources,
       readResource,
+      protocolUrlFor,
+      protocolScopePrefix: protocolUrlFor ? archiveClient.protocolScopePrefix : undefined,
       scanChapters: archiveClient.scanChapters?.bind(archiveClient),
       archive: { close: () => archiveClient.close() },
     };
+    const archiveKeys = new Set(archiveClient.directory.keys());
     const mimetypeBytes = initFiles.get("mimetype");
     const baseStructure = inspectBookStructure(
       structureInput(
         book,
-        new Set(archiveClient.directory.keys()),
+        archiveKeys,
         mimetypeBytes ? bytesToText(mimetypeBytes) : null,
         parsed,
         opfPath,
@@ -673,38 +693,64 @@ export async function loadBookSelectiveWithArchive(
     // 章节/样式表引用了 ZIP 里存在、但未写进 OPF manifest 的图片时，
     // resources 没有条目，sanitize 只能移除 src。这里在 fatal 判定后做一次
     // 只读扫描；扫描失败不能阻止开书，最多退回基础结构报告。
+    // P2-02: 先以零 I/O 目录预筛排除 99% 无未登记可渲染资源的书；在
+    // `bootstrap: "native"` 懒加载路径严禁为扫未登记资源而整本解压全部章节
+    // （最多只按需预读初始章节并复用进 resources，其余章节惰性读取）。
     let unlisted: UnlistedResource[] = [];
-    try {
-      const scan = scanPaths(parsed, opfPath, references);
-      const scanSet = new Set(scan.documents);
-      const texts = new Map<string, string>();
-      for (const [path, data] of extractedTextMap) {
-        if (scanSet.has(path)) texts.set(path, bytesToText(data));
-      }
-      if (options.bootstrap === "native") {
-        const missing = scan.documents.filter(
-          (path) => !texts.has(path) && archiveClient.directory.has(path),
-        );
-        if (missing.length > 0) {
-          const extra = await archiveClient.extract(missing);
-          for (const [path, data] of extra) texts.set(path, bytesToText(data));
+    if (options.scanUnlistedResources !== false) {
+      try {
+        const scan = scanPaths(parsed, opfPath, references);
+        if (hasUnlistedRenderableEntries(scan.manifestPaths, archiveKeys)) {
+          const scanSet = new Set(scan.documents);
+          const texts = new Map<string, string>();
+          for (const [path, data] of extractedTextMap) {
+            if (scanSet.has(path)) texts.set(path, bytesToText(data));
+          }
+          if (options.bootstrap === "native") {
+            const clampedIdx =
+              typeof options.initialSpineIndex === "number" &&
+              Number.isInteger(options.initialSpineIndex) &&
+              options.initialSpineIndex >= 0 &&
+              options.initialSpineIndex < parsed.spine.length
+                ? options.initialSpineIndex
+                : Math.max(0, parsed.spine.findIndex((item) => item.linear !== false));
+            const initialPath = spineItemPath(book, clampedIdx) ?? scan.documents[0];
+            if (
+              initialPath &&
+              scanSet.has(initialPath) &&
+              !texts.has(initialPath) &&
+              archiveClient.directory.has(initialPath)
+            ) {
+              const extracted = await archiveClient.extract([initialPath]);
+              const data = extracted.get(initialPath);
+              if (data !== undefined) {
+                texts.set(initialPath, bytesToText(data));
+                // Cache the initial chapter into `resources` so first render reuses it with 0 extra IPC!
+                const res = resources.get(initialPath);
+                if (res && res.loaded === false) {
+                  res.data = data;
+                  res.loaded = true;
+                }
+              }
+            }
+          }
+          unlisted = findUnlistedResources(
+            scanDocuments(scan.documents, (path) => texts.get(path)),
+            scan.manifestPaths,
+            archiveKeys,
+            references,
+          );
         }
+      } catch {
+        unlisted = [];
       }
-      unlisted = findUnlistedResources(
-        scanDocuments(scan.documents, (path) => texts.get(path)),
-        scan.manifestPaths,
-        new Set(archiveClient.directory.keys()),
-        references,
-      );
-    } catch {
-      unlisted = [];
     }
 
     const structure = unlisted.length > 0
       ? inspectBookStructure(
           structureInput(
             book,
-            new Set(archiveClient.directory.keys()),
+            archiveKeys,
             mimetypeBytes ? bytesToText(mimetypeBytes) : null,
             parsed,
             opfPath,
@@ -862,16 +908,21 @@ export async function loadBook(bytes: Uint8Array, options: BookOptions = {}): Pr
   // 只读扫描：引用存在但未列入 manifest 的图片/样式资源。普通加载所有文本
   // 已在 files 中，不需要额外解压；扫描失败只退回基础报告。
   let unlisted: UnlistedResource[] = [];
-  try {
-    const scan = scanPaths(parsed, opfPath, references);
-    unlisted = findUnlistedResources(
-      scanDocuments(scan.documents, (path) => getText(files, path)),
-      scan.manifestPaths,
-      new Set(files.keys()),
-      references,
-    );
-  } catch {
-    unlisted = [];
+  if (options.scanUnlistedResources !== false) {
+    try {
+      const fileKeys = new Set(files.keys());
+      const scan = scanPaths(parsed, opfPath, references);
+      if (hasUnlistedRenderableEntries(scan.manifestPaths, fileKeys)) {
+        unlisted = findUnlistedResources(
+          scanDocuments(scan.documents, (path) => getText(files, path)),
+          scan.manifestPaths,
+          fileKeys,
+          references,
+        );
+      }
+    } catch {
+      unlisted = [];
+    }
   }
 
   const structure = unlisted.length > 0

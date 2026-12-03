@@ -29,6 +29,7 @@ mod ipc_bytes;
 mod lan_save;
 pub(crate) mod native_zip_session;
 mod reader_search;
+mod selis_protocol;
 pub(crate) mod transfer_policy;
 mod portable_state_commands;
 mod private_shelf;
@@ -619,6 +620,7 @@ pub fn run() {
     // or load the ONNX Runtime at all.
     #[cfg(feature = "ai")]
     let builder = builder.manage(ai::embedding_gateway::SemanticEmbedding::default());
+    let builder = builder.register_asynchronous_uri_scheme_protocol("selis", selis_protocol::handle);
 
     configure_invoke_handler!(builder)
         .build(context)

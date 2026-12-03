@@ -23,6 +23,32 @@ export const BOOK_CHAPTER_CSP = [
   "object-src 'none'", "frame-src 'none'", "base-uri 'none'", "form-action 'none'",
 ].join("; ");
 
+/**
+ * Build the chapter iframe CSP. When a native Tauri `selis://` archive session
+ * is active, allow ONLY that exact session's `<origin>/archive/<sessionId>/`
+ * prefix for `img-src`, `font-src`, and `media-src`, preventing untrusted book
+ * content from accessing `/thumbnail/` or any other open tab's archive session.
+ */
+export function buildBookChapterCsp(protocolScopePrefix?: string): string {
+  const scope = protocolScopePrefix?.trim();
+  if (!scope || !/^(?:selis:\/\/localhost\/archive\/|https?:\/\/selis\.localhost\/archive\/)[^\s;,'"]+$/i.test(scope)) {
+    return BOOK_CHAPTER_CSP;
+  }
+  return [
+    "default-src 'none'",
+    "style-src 'unsafe-inline' blob:",
+    `img-src blob: data: ${scope}`,
+    `font-src blob: data: ${scope}`,
+    `media-src blob: ${scope}`,
+    "script-src 'none'",
+    "connect-src 'none'",
+    "object-src 'none'",
+    "frame-src 'none'",
+    "base-uri 'none'",
+    "form-action 'none'",
+  ].join("; ");
+}
+
 export function remoteImageAddress(raw: string): string | undefined {
   if (raw.length > 4096 || !/^(?:https:)?\/\//i.test(raw)) return;
   try {

@@ -51,6 +51,8 @@ export interface ResourceIssue {
  */
 export class ResourceServer {
   private urls = new Map<string, { url: string; blob: Blob }>();
+  private protocolUrls = new Map<string, string>();
+  private protocolUrlToPath = new Map<string, string>();
   private textCache = new Map<string, { text: string; bytes: number }>();
   private textCacheBytes = 0;
   private textCacheHits = 0;
@@ -105,6 +107,11 @@ export class ResourceServer {
   /** The same per-book resolver used by dependency preparation and rendering. */
   get archiveReferences() {
     return this.book?.archiveReferences;
+  }
+
+  /** Session-scoped `selis://` CSP prefix when streaming native archive assets. */
+  get protocolScopePrefix(): string | undefined {
+    return this.book?.protocolScopePrefix;
   }
 
   readonly getResourceIssues = (): readonly ResourceIssue[] => this.resourceIssueSnapshot;
@@ -166,6 +173,27 @@ export class ResourceServer {
     return undefined;
   }
 
+  /**
+   * Async resource lookup supporting both `blob:` URLs and zero-copy `selis://`
+   * protocol URLs (reading raw bytes on demand only when the user exports/saves
+   * an original image).
+   */
+  async resolveResourceForUrl(
+    url: string,
+  ): Promise<{ path: string; blob: Blob; mediaType?: string } | undefined> {
+    const syncHit = this.resourceForUrl(url);
+    if (syncHit) return syncHit;
+    const clean = url.split("#", 1)[0];
+    const path = clean ? this.protocolUrlToPath.get(clean) : undefined;
+    const book = this.book;
+    if (!path || !book) return undefined;
+    const mediaType = book.resources.get(path)?.mediaType;
+    const data = book.readResource ? await book.readResource(path) : book.resources.get(path)?.data;
+    if (!data || this.book !== book) return undefined;
+    const blob = new Blob([data as BlobPart], { type: mediaType || "application/octet-stream" });
+    return { path, blob, mediaType };
+  }
+
   /** Metadata only: checking playback support must not extract media. */
   resourceMediaType(path: string): string | undefined {
     return this.book?.resources.get(path)?.mediaType;
@@ -183,12 +211,20 @@ export class ResourceServer {
   }
 
   /** One user-requested media entry, pinned until its decoder is detached. */
-  async acquireResource(path: string, signal?: AbortSignal): Promise<{ url: string; blob: Blob; release(): void }> {
+  async acquireResource(
+    path: string,
+    signal?: AbortSignal,
+  ): Promise<{ url: string; blob?: Blob; release(): void }> {
     const book = this.book;
     if (!book) throw new ArchiveClosedError();
     if (!book.resources.has(path)) {
       this.reportUnresolvedResources([path]);
       throw new Error("书内资源不存在");
+    }
+    signal?.throwIfAborted();
+    const protocolUrl = this.protocolUrlFor(path);
+    if (protocolUrl) {
+      return { url: protocolUrl, release: () => {} };
     }
     const holderId = this.nextHolderId++;
     this.heldDependencies.set(holderId, []);
@@ -207,7 +243,19 @@ export class ResourceServer {
     }
   }
 
+  private protocolUrlFor(path: string): string | undefined {
+    const cached = this.protocolUrls.get(path);
+    if (cached) return cached;
+    const url = this.book?.protocolUrlFor?.(path);
+    if (!url) return undefined;
+    this.protocolUrls.set(path, url);
+    this.protocolUrlToPath.set(url, path);
+    return url;
+  }
+
   private resourceUrl(path: string, enforceBudget = false): string | undefined {
+    const protocolUrl = this.protocolUrlFor(path);
+    if (protocolUrl) return protocolUrl;
     const cached = this.urls.get(path);
     if (cached) {
       this.touchMedia(path);
@@ -373,11 +421,16 @@ export class ResourceServer {
           return holderId;
         }
         for (const path of batch) attempted.add(path);
-        await this.ensureResources(batch);
-        if (this.book !== book) throw new ArchiveClosedError();
-        for (const path of batch) {
-          const resource = book.resources.get(path);
-          if (!resource || !isLoadedResource(resource)) throw new Error(`书内资源读取未完成：${path}`);
+        // Binary assets backed by Tauri's `selis://` custom protocol stream
+        // directly to WebView without inflating bytes into JS heap.
+        const toExtract = batch.filter((path) => !this.protocolUrlFor(path));
+        if (toExtract.length > 0) {
+          await this.ensureResources(toExtract);
+          if (this.book !== book) throw new ArchiveClosedError();
+          for (const path of toExtract) {
+            const resource = book.resources.get(path);
+            if (!resource || !isLoadedResource(resource)) throw new Error(`书内资源读取未完成：${path}`);
+          }
         }
         const discovered = await dependencies.collect(chapterPath);
         // Parsing can yield too: a closed book must never acquire new holders.
@@ -441,6 +494,8 @@ export class ResourceServer {
     this.stylesheets.clear();
     for (const { url } of this.urls.values()) URL.revokeObjectURL(url);
     this.urls.clear();
+    this.protocolUrls.clear();
+    this.protocolUrlToPath.clear();
     this.textCache.clear();
     this.textCacheBytes = 0;
     this.countedMediaPaths.clear();

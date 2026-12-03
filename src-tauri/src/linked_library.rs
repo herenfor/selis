@@ -74,9 +74,10 @@ pub(crate) use binding::{
 
 mod thumbnails;
 use thumbnails::*;
-pub(crate) use thumbnails::flush_thumbnail_cache;
+pub(crate) use thumbnails::{flush_thumbnail_cache, read_thumbnail_with_mime};
 #[cfg(mobile)]
 pub(crate) use thumbnails::flush_thumbnail_cache_async;
+pub(crate) use archive::native_archive_session;
 
 mod store;
 use store::*;

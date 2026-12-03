@@ -22,7 +22,7 @@ export function createShelfBookAccess(options: ReaderBookAccessOptions = {}): Re
       if (isTauriEnv() && options.openNativeArchive) {
         const owned = await options.openNativeArchive(entry.contentHash ?? entry.id, signal);
         archive = owned.archive; released = owned.released;
-      } else archive = isTauriEnv() && store.openArchive ? await store.openArchive(bookId) : await createArchiveClient(await store.readBook(bookId)); }
+      } else archive = isTauriEnv() && store.openArchive ? await store.openArchive(bookId) : await createArchiveClient(await store.readBook(bookId), { transfer: true }); }
     catch { signal.throwIfAborted(); throw new ReaderToolError("SOURCE_UNAVAILABLE", "原书当前不可读取，请检查来源"); }
     const close = () => archive.close();
     signal.addEventListener("abort", close, { once: true });

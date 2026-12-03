@@ -2,6 +2,7 @@ import type { FootnoteInfo } from "./footnotes";
 import { DEFAULT_SETTINGS } from "./settings";
 import { mapCssUrls } from "./cssRewrite";
 import { DEFAULT_FONT_FAMILY, escapeCssString } from "./sanitize";
+import { isLocalBookResourceUrl } from "../platform/selisProtocol";
 
 const contentTags = new Set("a b bdi bdo blockquote br cite code dd div dl dt em figcaption figure i img kbd li mark ol p pre q rp rt ruby s samp small span strong sub sup table tbody td th tr u ul wbr".split(" "));
 const ignoredTags = new Set(["style", "link", "script", "template"]);
@@ -16,7 +17,7 @@ function familyKey(value: string): string {
 function embeddedSources(style: CSSStyleDeclaration): string {
   const urls: string[] = [];
   mapCssUrls(style.getPropertyValue("src"), (token, href) => {
-    if (/^(?:blob:|data:)/i.test(href)) urls.push(`url("${escapeCssString(href)}")`);
+    if (isLocalBookResourceUrl(href) || /^data:/i.test(href)) urls.push(`url("${escapeCssString(href)}")`);
     return token;
   });
   return urls.join(", ");
@@ -108,7 +109,7 @@ export function footnoteTypography(info: FootnoteInfo, marker: HTMLAnchorElement
     }
     if (tag === "img") {
       const src = source.getAttribute("src") ?? "";
-      if (/^(?:blob:|data:image\/|https?:)/i.test(src)) el.setAttribute("src", src);
+      if (isLocalBookResourceUrl(src) || /^(?:data:image\/|https?:)/i.test(src)) el.setAttribute("src", src);
       el.setAttribute("alt", source.getAttribute("alt") ?? "");
     }
     if (source.classList.contains("duokan-footnote-content")) el.className = "duokan-footnote-content";

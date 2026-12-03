@@ -1,7 +1,7 @@
 import { ArchiveReferences, resolveArchiveHref } from "../../core/archiveReferences";
 import { isExternalUrl, isFragmentOnly, resolvePath, splitHref } from "../../core/paths";
 import { childElements } from "../../core/xml";
-import { BOOK_CHAPTER_CSP, externalResource } from "../../render/bookContent/permissions";
+import { buildBookChapterCsp, externalResource } from "../../render/bookContent/permissions";
 import { imageCandidates } from "../../render/bookContent/remoteImages";
 import { STRIPPED_CHAPTER_TAGS } from "../../render/chapterDocument";
 import {
@@ -116,6 +116,7 @@ export interface SanitizeChapterDataInput {
   >;
   readonly settings: SerializableReaderSettings;
   readonly textProjection?: TextProjectionPreferences;
+  readonly protocolScopePrefix?: string;
 }
 
 export interface SanitizeChapterDataOutput {
@@ -142,6 +143,7 @@ export interface SanitizeAstCallbackOptions {
   ) => { readonly url: string; readonly unresolvedResources: readonly string[] } | undefined;
   readonly settings: ReaderSettings;
   readonly textProjection?: TextProjectionPreferences;
+  readonly protocolScopePrefix?: string;
 }
 
 export interface SanitizeAstResult {
@@ -792,7 +794,7 @@ export async function sanitizeChapterAst(
   // 6) CSP & reader style layers (exact cascade order)
   const csp = createP5Element("meta");
   setP5Attr(csp, "http-equiv", "Content-Security-Policy");
-  setP5Attr(csp, "content", BOOK_CHAPTER_CSP);
+  setP5Attr(csp, "content", buildBookChapterCsp(opts.protocolScopePrefix));
   insertP5Before(head, csp, head.childNodes[0] ?? null);
 
   if (hasMedia) {
@@ -942,6 +944,7 @@ export async function sanitizeChapterFromData(
     stylesheetFor: (cssPath) => makePlaceholder(cssPath),
     settings: input.settings,
     textProjection: input.textProjection,
+    protocolScopePrefix: input.protocolScopePrefix,
   });
 
   return {

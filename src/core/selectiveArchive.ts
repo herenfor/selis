@@ -85,8 +85,20 @@ export interface ArchiveClient {
   scanChapters?: ScanChapters;
   readonly openTimings?: { verifyMs: number; directoryMs: number; directoryTransferMs: number };
   readonly directory: ReadonlyMap<string, ArchiveEntry>;
+  readonly protocolScopePrefix?: string;
+  protocolUrlFor?(path: string): string | undefined;
   extract(paths: readonly string[], signal?: AbortSignal): Promise<Map<string, Uint8Array>>;
   close(): void;
+}
+
+export interface CreateArchiveClientOptions {
+  /**
+   * When true, transfer `[bytes.buffer]` to the archive Worker with zero copy
+   * if `bytes` owns the entire standalone `ArrayBuffer` (`byteOffset === 0 &&
+   * byteLength === bytes.buffer.byteLength`). Callers must not read `bytes`
+   * after enabling this option.
+   */
+  transfer?: boolean;
 }
 
 export class SyncArchiveClient implements ArchiveClient {
@@ -167,14 +179,31 @@ export class WorkerArchiveClient implements ArchiveClient {
   }
 }
 
-export async function createArchiveClient(bytes: Uint8Array): Promise<ArchiveClient> {
-  return createZipArchiveClient(bytes);
+class ArchiveWorkerParseError extends Error {}
+
+export function canTransferArchiveBytes(bytes: Uint8Array): boolean {
+  return (
+    bytes.buffer instanceof ArrayBuffer &&
+    bytes.byteOffset === 0 &&
+    bytes.byteLength === bytes.buffer.byteLength
+  );
 }
 
-export async function createZipArchiveClient(bytes: Uint8Array): Promise<ArchiveClient> {
+export async function createArchiveClient(
+  bytes: Uint8Array,
+  options: CreateArchiveClientOptions = {},
+): Promise<ArchiveClient> {
+  return createZipArchiveClient(bytes, options);
+}
+
+export async function createZipArchiveClient(
+  bytes: Uint8Array,
+  options: CreateArchiveClientOptions = {},
+): Promise<ArchiveClient> {
   if (typeof Worker !== "undefined") {
     try {
       const worker = new Worker(new URL("./archiveWorker.ts", import.meta.url), { type: "module" });
+      const transfer = options.transfer === true && canTransferArchiveBytes(bytes);
       const initPromise = new Promise<ArchiveClient>((resolve, reject) => {
         const timeout = setTimeout(() => {
           worker.terminate();
@@ -184,6 +213,9 @@ export async function createZipArchiveClient(bytes: Uint8Array): Promise<Archive
           clearTimeout(timeout);
           if (e.data?.type === "init:ok") {
             resolve(new WorkerArchiveClient(worker, e.data.directory));
+          } else if (e.data?.type === "init:error") {
+            worker.terminate();
+            reject(new ArchiveWorkerParseError(e.data?.error || "归档解析失败"));
           } else {
             worker.terminate();
             reject(new Error(e.data?.error || "Worker 初始化失败"));
@@ -194,11 +226,20 @@ export async function createZipArchiveClient(bytes: Uint8Array): Promise<Archive
           worker.terminate();
           reject(new Error(e.message || "Worker 创建错误"));
         };
-        worker.postMessage({ id: 0, type: "init", bytes });
+        if (transfer) {
+          worker.postMessage({ id: 0, type: "init", bytes }, [bytes.buffer]);
+        } else {
+          worker.postMessage({ id: 0, type: "init", bytes });
+        }
       });
       return await initPromise;
-    } catch {
-      // Fallback to sync
+    } catch (error) {
+      // A genuine ZIP parse error reported by the Worker must propagate instead
+      // of retrying on a detached 0-byte buffer.
+      if (error instanceof ArchiveWorkerParseError || bytes.byteLength === 0) {
+        throw error;
+      }
+      // Worker creation/startup unavailable: fall back to synchronous parsing.
     }
   }
   return new SyncArchiveClient(bytes);

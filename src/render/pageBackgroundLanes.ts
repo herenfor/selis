@@ -147,8 +147,13 @@ export function preparePageBackground(doc: Document): Promise<void> | undefined 
     if (!source) return;
     image = win.getComputedStyle(source).backgroundImage;
   }
-  // Computed styles serialize CSS URLs with double quotes. ResourceServer supplies blob URLs.
-  const urls = new Set(Array.from(image.matchAll(/url\("(blob:[^"\s]+)"\)/g), (match) => match[1]));
+  // Computed styles serialize CSS URLs with double quotes. ResourceServer supplies blob or selis URLs.
+  const urls = new Set(
+    Array.from(
+      image.matchAll(/url\("((?:blob:|selis:\/\/localhost\/|https?:\/\/selis\.localhost\/)[^"\s]+)"\)/gi),
+      (match) => match[1],
+    ),
+  );
   if (!urls.size) return;
   const decoding = Array.from(urls, (url) => {
     const probe = doc.createElement("img");

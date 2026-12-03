@@ -1,10 +1,11 @@
 import type { ScanChapters, ScannedChapter, NativeResultRequest } from "../core/readerSearchSource";
-/** Native Android archive session client used by the reader and corpus Worker. */
+/** Native archive session client used by desktop/Android reader and corpus Worker. */
 import {
   ArchiveClosedError,
   type ArchiveClient,
   type ArchiveEntry,
 } from "../core/selectiveArchive";
+import { selisArchiveEntryUrl, selisArchiveScopePrefix } from "./selisProtocol";
 
 export type ArchiveInvoke = <T>(command: string, args: Record<string, unknown>) => Promise<T>;
 
@@ -43,10 +44,11 @@ export async function createNativeArchiveClient(
   signal?: AbortSignal,
   textEncoding?: string,
   readerSearch = false,
+  protocolOrigin?: string,
 ): Promise<ArchiveClient> {
   if (signal?.aborted) throw new ArchiveClosedError();
   const info = await invoke<OpenInfo>("linked_library_archive_open", { contentHash, ...(textEncoding ? { textEncoding } : {}) });
-  const client = new NativeArchiveClient(info, invoke, signal);
+  const client = new NativeArchiveClient(info, invoke, signal, protocolOrigin);
   if (readerSearch) client.scanChapters = client.scan.bind(client);
   try {
     if (info.protocolVersion !== 1 || info.chunkBytes !== CHUNK_BYTES) {
@@ -63,6 +65,7 @@ export async function createNativeArchiveClient(
 class NativeArchiveClient implements ArchiveClient {
   readonly directory = new Map<string, NativeEntry>();
   openTimings?: ArchiveClient["openTimings"];
+  readonly protocolScopePrefix?: string;
 
   private closed = false;
   private tail: Promise<void> = Promise.resolve();
@@ -74,7 +77,11 @@ class NativeArchiveClient implements ArchiveClient {
     private readonly info: OpenInfo,
     private readonly invoke: ArchiveInvoke,
     private readonly signal?: AbortSignal,
+    private readonly protocolOrigin?: string,
   ) {
+    this.protocolScopePrefix = protocolOrigin
+      ? selisArchiveScopePrefix(info.sessionId, protocolOrigin)
+      : undefined;
     this.shutdown = new Promise((_, reject) => {
       this.rejectShutdown = reject;
     });
@@ -82,6 +89,13 @@ class NativeArchiveClient implements ArchiveClient {
     void this.shutdown.catch(() => undefined);
     signal?.addEventListener("abort", this.onAbort, { once: true });
     if (signal?.aborted) this.close();
+  }
+
+  protocolUrlFor(path: string): string | undefined {
+    if (this.closed || !this.protocolOrigin) return undefined;
+    const entry = this.directory.get(path);
+    if (!entry) return undefined;
+    return selisArchiveEntryUrl(this.info.sessionId, entry.entryIndex, entry.name, this.protocolOrigin);
   }
 
   private requireOpen(): void {

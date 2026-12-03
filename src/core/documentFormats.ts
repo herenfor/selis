@@ -3,7 +3,7 @@ import type { ArchiveClient } from "./selectiveArchive";
 import { createZipArchiveClient } from "./selectiveArchive";
 import { loadBook, loadBookFromArchive } from "./book";
 import { detectArchiveReferences } from "./archiveReferences";
-import { guessMediaType } from "./mime";
+import { guessMediaType, isProtocolStreamableMediaType } from "./mime";
 import type { Book, BookOptions } from "./types";
 import { MOBI_FORMAT_ENABLED } from "../config/mobiFormat";
 export type SourceFormat = "epub" | "txt" | "comic-zip" | "fb2" | "mobi" | "azw3" | "pdf";
@@ -82,6 +82,14 @@ function baseBook(title: string): Book {
 }
 function installArchiveResources(book: Book, archive: ArchiveClient): void {
     book.scanChapters = archive.scanChapters?.bind(archive);
+    if (archive.protocolUrlFor) {
+        book.protocolUrlFor = (path) => {
+            const res = book.resources.get(path);
+            if (!res || !isProtocolStreamableMediaType(res.mediaType, path)) return undefined;
+            return archive.protocolUrlFor?.(path);
+        };
+        book.protocolScopePrefix = archive.protocolScopePrefix;
+    }
     let closed = false;
     book.archive = { close() { if (closed)
             return; closed = true; archive.close(); } };
@@ -314,14 +322,17 @@ export async function loadSourceBook(bytes: Uint8Array, fileName: string, option
     if (format === "txt")
         return loadTextBytes(bytes, fileName.replace(/\.txt$/i, ""), encoding);
     if (format === "comic-zip")
-        return loadComicArchive(await createZipArchiveClient(bytes), fileName.replace(/\.(?:cbz|zip)$/i, ""));
+        return loadComicArchive(
+            await createZipArchiveClient(bytes, { transfer: options.transferBytes === true }),
+            fileName.replace(/\.(?:cbz|zip)$/i, ""),
+        );
     return loadBook(bytes, options);
 }
 export async function loadSourceArchive(archive: ArchiveClient, fileName: string, options: BookOptions = {}): Promise<Book> {
     const format = sourceFormat(fileName);
     if (format === "pdf") { archive.close(); throw new Error("PDF 需要按范围读取原书"); }
     if (format === "fb2") {
-        const book = await loadBookFromArchive(archive, options);
+        const book = await loadBookFromArchive(archive, { ...options, scanUnlistedResources: false });
         book.sourceFormat = "fb2";
         // FB2/MOBI 的阅读归档是转换产物，不套用 EPUB 结构提示。
         book.structure = undefined;
@@ -330,7 +341,7 @@ export async function loadSourceArchive(archive: ArchiveClient, fileName: string
     if (format === "mobi" || format === "azw3") {
         // The native adapter already produced the deterministic reading EPUB;
         // keep the original Kindle identity for progress/export decisions.
-        const book = await loadBookFromArchive(archive, options);
+        const book = await loadBookFromArchive(archive, { ...options, scanUnlistedResources: false });
         book.sourceFormat = format;
         book.structure = undefined;
         return book;

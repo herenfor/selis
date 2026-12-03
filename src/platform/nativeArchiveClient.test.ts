@@ -112,4 +112,40 @@ describe("native Android archive client", () => {
       createNativeArchiveClient(HASH, invoke as unknown as ArchiveInvoke),
     ).rejects.toThrow(/游标错误|目录不完整/);
   });
+
+  it("exposes session-scoped selis protocol URLs only when protocolOrigin is supplied and revokes on close", async () => {
+    const invoke = vi.fn(async (command: string) => {
+      if (command === "linked_library_archive_open") {
+        return { protocolVersion: 1, sessionId: "session-proto", entryCount: 1, chunkBytes: CHUNK };
+      }
+      if (command === "linked_library_archive_directory") {
+        return {
+          entries: [{ entryIndex: 5, name: "OEBPS/Images/pic.webp", compressedBytes: 10, expandedBytes: 10 }],
+          next: null,
+        };
+      }
+      return undefined;
+    });
+
+    const withoutProtocol = await createNativeArchiveClient(HASH, invoke as unknown as ArchiveInvoke);
+    expect(withoutProtocol.protocolScopePrefix).toBeUndefined();
+    expect(withoutProtocol.protocolUrlFor?.("OEBPS/Images/pic.webp")).toBeUndefined();
+    withoutProtocol.close();
+
+    const withProtocol = await createNativeArchiveClient(
+      HASH,
+      invoke as unknown as ArchiveInvoke,
+      undefined,
+      undefined,
+      true,
+      "http://selis.localhost",
+    );
+    expect(withProtocol.protocolScopePrefix).toBe("http://selis.localhost/archive/session-proto/");
+    expect(withProtocol.protocolUrlFor?.("OEBPS/Images/pic.webp")).toBe(
+      "http://selis.localhost/archive/session-proto/i/5/pic.webp",
+    );
+    expect(withProtocol.protocolUrlFor?.("OEBPS/Images/missing.webp")).toBeUndefined();
+    withProtocol.close();
+    expect(withProtocol.protocolUrlFor?.("OEBPS/Images/pic.webp")).toBeUndefined();
+  });
 });

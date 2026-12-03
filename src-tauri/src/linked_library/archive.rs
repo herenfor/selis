@@ -22,7 +22,7 @@ pub(super) fn archive_fault_error(fault: Fault) -> LinkedLibraryError {
     }
 }
 
-pub(super) fn native_archive_session(
+pub(crate) fn native_archive_session(
     app: &AppHandle,
     owner: &str,
     session_id: &str,

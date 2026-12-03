@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 type Size = { width: number; height: number };
 type Props = {
   url: string;
-  blob: Blob;
+  blob?: Blob;
   alt: string;
   targetHeight?: number;
   zoomed: boolean;
@@ -33,8 +33,13 @@ export function ComicPageRaster({ url, blob, alt, targetHeight, zoomed, onReady,
     if (!targetHeight) return;
     const controller = new AbortController();
     void (async () => {
+      const sourceBlob: Blob = blob ?? (await fetch(url, { signal: controller.signal }).then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.blob();
+      }));
+      if (controller.signal.aborted) return;
       // A single resize dimension preserves the decoder's orientation-aware aspect ratio.
-      const bitmap = await createImageBitmap(blob, { resizeHeight: targetHeight, resizeQuality: "medium" });
+      const bitmap = await createImageBitmap(sourceBlob, { resizeHeight: targetHeight, resizeQuality: "medium" });
       try {
         if (controller.signal.aborted || !canvas.current) return;
         const element = canvas.current;
@@ -55,7 +60,7 @@ export function ComicPageRaster({ url, blob, alt, targetHeight, zoomed, onReady,
       }
     })().catch(() => { if (!controller.signal.aborted) setFallback(true); });
     return () => controller.abort();
-  }, [blob, targetHeight]);
+  }, [blob, targetHeight, url]);
   useEffect(() => {
     if (!zoomed) setOriginalReady(false);
   }, [zoomed]);

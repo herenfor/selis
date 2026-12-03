@@ -34,6 +34,7 @@ self.onmessage = (e: MessageEvent) => {
   } catch (err: any) {
     self.postMessage({
       id,
+      type: type === "init" ? "init:error" : "error",
       error: err?.message || String(err),
     });
   }
