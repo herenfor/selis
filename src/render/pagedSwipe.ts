@@ -5,6 +5,7 @@
  * not calculate columns, chapter boundaries or page numbers.
  */
 import { holdInteractionBusy } from "../platform/cloudSyncActivity";
+import { VelocityTracker } from "../features/paged-reader/gesturePhysics";
 
 export interface PagedSwipeHandlers {
   onNext(): void;
@@ -29,11 +30,17 @@ export interface PagedSwipeHandlers {
   gestureSurface?: HTMLElement;
   /** CSS pixels. Kept local to this input path; no settings/config system. */
   thresholdPx?: number;
+  /** 可选时钟注入（ms），默认 `performance.now()`，便于离手速度单测。 */
+  now?: () => number;
 }
 
 const HORIZONTAL_RATIO = 1.2;
-const INTENT_THRESHOLD_PX = 8;
+export const PAGED_SWIPE_INTENT_PX = 8;
 export const PAGED_SWIPE_THRESHOLD_PX = 24;
+/** 快速轻拂触发翻页或反向取消的最小离手速度（px/ms）。 */
+export const PAGED_SWIPE_FLICK_VELOCITY = 0.35;
+/** 触发快速轻拂翻页的最小物理位移（px），防止微小抖动误翻。 */
+export const PAGED_SWIPE_MIN_FLICK_PX = 10;
 const SUPPRESS_CLICK_MS = 700;
 /** 拖出后又往回收超过该距离，视为用户反悔，不翻页。 */
 export const PAGED_SWIPE_REVERSAL_PX = 48;
@@ -65,9 +72,16 @@ export function installPagedSwipe(target: Document | HTMLElement, handlers: Page
   // Native vertical pan and multi-touch gestures remain available.
   surface.style.setProperty("touch-action", "pan-y pinch-zoom", "important");
   const threshold = handlers.thresholdPx ?? PAGED_SWIPE_THRESHOLD_PX;
+  const now = handlers.now ?? (() => (typeof performance !== "undefined" ? performance.now() : Date.now()));
+  const velocityTracker = new VelocityTracker();
   let tracking = false;
   let startX = 0;
   let startY = 0;
+  /** 一旦跨过横向死区并锁定为横向拖拽，touchend 严禁再复查 HORIZONTAL_RATIO。 */
+  let lockedHorizontal = false;
+  /** 首次跨过死区时记录的带符号死区偏移（±8px），使第 1 帧预览从 0px 平滑起步。 */
+  let deadzoneOffset = 0;
+  let lastPreviewDx: number | null = null;
   let peakAbsDx = 0;
   let suppressClickUntil = 0;
   /** 本手势的横向意图已交给原生滚动。 */
@@ -81,12 +95,20 @@ export function installPagedSwipe(target: Document | HTMLElement, handlers: Page
     releaseBusy = null;
   };
 
-  const reset = (): void => {
+  const clearState = (): void => {
     tracking = false;
     startX = 0;
     startY = 0;
+    lockedHorizontal = false;
+    deadzoneOffset = 0;
+    lastPreviewDx = null;
     peakAbsDx = 0;
     native = false;
+    velocityTracker.reset();
+  };
+
+  const reset = (): void => {
+    clearState();
     handlers.onPreview?.(null);
   };
 
@@ -117,9 +139,11 @@ export function installPagedSwipe(target: Document | HTMLElement, handlers: Page
       return;
     }
     const touch = event.touches[0];
+    clearState();
     tracking = true;
     startX = x(touch);
     startY = y(touch);
+    velocityTracker.addSample(0, now());
   };
 
   const onTouchMove = (event: TouchEvent): void => {
@@ -132,24 +156,31 @@ export function installPagedSwipe(target: Document | HTMLElement, handlers: Page
       return;
     }
     const touch = event.touches[0];
-    const dx = x(touch) - startX;
+    const rawDx = x(touch) - startX;
     const dy = y(touch) - startY;
-    // 只在尚未取得横向意图时判纵向。已横拖的手指往回越过起点时 dx 会接近零，
-    // 不能因此把少量 dy 误判成新纵向手势，提前回弹并丢弃余下的 touchmove。
-    if (peakAbsDx === 0 && Math.abs(dy) > Math.abs(dx) * HORIZONTAL_RATIO && Math.abs(dy) > INTENT_THRESHOLD_PX) {
+    velocityTracker.addSample(rawDx, now());
+    // 只在尚未取得横向意图时判纵向。已横拖的手指往回越过起点或单手拇指画弧时，
+    // 不能因此把纵移误判成新纵向手势，提前回弹并丢弃余下的 touchmove。
+    if (!lockedHorizontal && Math.abs(dy) > Math.abs(rawDx) * HORIZONTAL_RATIO && Math.abs(dy) > PAGED_SWIPE_INTENT_PX) {
       reset();
       return;
     }
-    if (peakAbsDx > 0 || (Math.abs(dx) >= INTENT_THRESHOLD_PX && Math.abs(dx) > Math.abs(dy) * HORIZONTAL_RATIO)) {
-      if (peakAbsDx === 0 && handlers.nativeScroll?.(dx < 0 ? 1 : -1)) native = true;
+    if (lockedHorizontal || (Math.abs(rawDx) >= PAGED_SWIPE_INTENT_PX && Math.abs(rawDx) > Math.abs(dy) * HORIZONTAL_RATIO)) {
+      if (!lockedHorizontal) {
+        lockedHorizontal = true;
+        deadzoneOffset = Math.sign(rawDx) * PAGED_SWIPE_INTENT_PX;
+        if (handlers.nativeScroll?.(rawDx < 0 ? 1 : -1)) native = true;
+      }
       if (native) {
         // 原生滚动接手：不拦截、不预览；只记录以便抬手时不再重复翻页。
-        peakAbsDx = Math.max(peakAbsDx, Math.abs(dx));
+        peakAbsDx = Math.max(peakAbsDx, Math.abs(rawDx));
         return;
       }
       if (event.cancelable) event.preventDefault();
-      peakAbsDx = Math.max(peakAbsDx, Math.abs(dx));
-      handlers.onPreview?.(dx);
+      const previewDx = rawDx - deadzoneOffset;
+      peakAbsDx = Math.max(peakAbsDx, Math.abs(previewDx));
+      lastPreviewDx = previewDx;
+      handlers.onPreview?.(previewDx);
     }
   };
 
@@ -164,30 +195,48 @@ export function installPagedSwipe(target: Document | HTMLElement, handlers: Page
       return;
     }
     const touch = event.changedTouches[0];
-    const dx = touch ? x(touch) - startX : 0;
+    const rawDx = touch ? x(touch) - startX : 0;
     const dy = touch ? y(touch) - startY : 0;
-    const reversed = peakAbsDx - Math.abs(dx) > PAGED_SWIPE_REVERSAL_PX;
-    // A slow/low-frame-rate gesture can cross the threshold at touchend.
+    const endTime = now();
+    // 松手前先提交末帧触点样本再结算速度，确保快速轻拂与反向轻拂不被漏采样。
+    if (touch) velocityTracker.addSample(rawDx, endTime);
+    const releaseVelocityPxPerMs = velocityTracker.velocity(endTime);
+    const previewDx = lockedHorizontal ? rawDx - deadzoneOffset : rawDx;
+    const dxSign = Math.sign(previewDx !== 0 ? previewDx : rawDx);
+    const reversedByDistance = peakAbsDx - Math.abs(previewDx) > PAGED_SWIPE_REVERSAL_PX;
+    const reversedByFlick =
+      dxSign !== 0 && releaseVelocityPxPerMs * dxSign <= -PAGED_SWIPE_FLICK_VELOCITY;
+    // 一旦锁定横向拖拽，严禁在 touchend 再次校验 HORIZONTAL_RATIO（修复单手拇指弧线误回弹）；
+    // 仅在事件合并导致未曾锁定横向时仍验证方向比以防纵向划动误翻页。
+    const horizontalEligible =
+      lockedHorizontal || Math.abs(rawDx) > Math.abs(dy) * HORIZONTAL_RATIO;
+    const qualifiedByDistance =
+      Math.abs(rawDx) >= threshold && !reversedByDistance && !reversedByFlick;
+    const qualifiedByFlick =
+      Math.abs(releaseVelocityPxPerMs) >= PAGED_SWIPE_FLICK_VELOCITY &&
+      Math.abs(rawDx) >= PAGED_SWIPE_MIN_FLICK_PX &&
+      (dxSign === 0 || Math.sign(releaseVelocityPxPerMs) === dxSign) &&
+      !reversedByDistance;
     const committing =
       !event.touches.length &&
       !hasActiveSelection(doc) &&
       !handlers.shouldIgnore(event) &&
-      Math.abs(dx) >= threshold &&
-      Math.abs(dx) > Math.abs(dy) * HORIZONTAL_RATIO &&
-      !reversed;
+      horizontalEligible &&
+      (qualifiedByDistance || qualifiedByFlick);
     if (!committing) {
+      // 回弹前若末帧坐标有位移，先把末帧样本提交到预览，再归零释放以精确承接离手速度。
+      if (lockedHorizontal && touch && lastPreviewDx !== previewDx) {
+        handlers.onPreview?.(previewDx);
+      }
       reset();
       return;
     }
-    tracking = false;
-    startX = 0;
-    startY = 0;
-    peakAbsDx = 0;
-    native = false;
-    if (handlers.onCommitPreview) handlers.onCommitPreview(dx);
+    const commitDirNegative = previewDx !== 0 ? previewDx < 0 : rawDx < 0;
+    clearState();
+    if (handlers.onCommitPreview) handlers.onCommitPreview(previewDx);
     else handlers.onPreview?.(null);
     suppressClickUntil = Date.now() + SUPPRESS_CLICK_MS;
-    if (dx < 0) handlers.onNext();
+    if (commitDirNegative) handlers.onNext();
     else handlers.onPrev();
   };
 

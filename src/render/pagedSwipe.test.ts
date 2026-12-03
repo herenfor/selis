@@ -118,11 +118,11 @@ describe("paged swipe input", () => {
     expect(onPrev).not.toHaveBeenCalled();
   });
 
-  it("shows feedback before committing and clears it on a short drag", () => {
+  it("shows feedback before committing (subtracting the 8px deadzone) and clears it on a short drag", () => {
     const { onNext, onPreview, touchEvent } = setup();
     touchEvent("touchstart", 300, 200);
     touchEvent("touchmove", 288, 202);
-    expect(onPreview).toHaveBeenLastCalledWith(-12);
+    expect(onPreview).toHaveBeenLastCalledWith(-4);
     expect(onNext).not.toHaveBeenCalled();
     touchEvent("touchend", 288, 202);
     expect(onPreview).toHaveBeenLastCalledWith(null);
@@ -143,11 +143,11 @@ describe("paged swipe input", () => {
   it("keeps an acquired horizontal drag across its origin until the finger lifts", () => {
     const { onNext, onPrev, onPreview, touchEvent } = setup();
     touchEvent("touchstart", 300, 200);
-    touchEvent("touchmove", 220, 202); // 横向手势已成立
-    touchEvent("touchmove", 299, 215); // dx≈0，少量纵移不能取消已成立的横拖
-    expect(onPreview).toHaveBeenLastCalledWith(-1);
-    touchEvent("touchmove", 340, 216); // 同一根手指仍能反向拖
-    expect(onPreview).toHaveBeenLastCalledWith(40);
+    touchEvent("touchmove", 220, 202); // 横向手势已成立（死区偏移 -8px）
+    touchEvent("touchmove", 299, 215); // rawDx=-1 → previewDx=+7，少量纵移不能取消已成立的横拖
+    expect(onPreview).toHaveBeenLastCalledWith(7);
+    touchEvent("touchmove", 340, 216); // 同一根手指仍能反向拖（rawDx=+40 → previewDx=+48）
+    expect(onPreview).toHaveBeenLastCalledWith(48);
     expect(onPreview.mock.calls.some(([dx]) => dx === null)).toBe(false);
     touchEvent("touchend", 340, 216);
     expect(onPreview).toHaveBeenLastCalledWith(null);
@@ -167,7 +167,7 @@ describe("paged swipe input", () => {
     const { text, onNext, onPreview, touchEvent } = setup();
     touchEvent("touchstart", 100, 100, text, { x: 300, y: 200 });
     touchEvent("touchmove", 100, 100, text, { x: 270, y: 202 });
-    expect(onPreview).toHaveBeenLastCalledWith(-30);
+    expect(onPreview).toHaveBeenLastCalledWith(-22);
     touchEvent("touchend", 100, 100, text, { x: 260, y: 202 });
     expect(onNext).toHaveBeenCalledTimes(1);
   });
@@ -260,9 +260,9 @@ describe("paged swipe input", () => {
     dispatch("touchstart", 300, 200);
     dispatch("touchmove", 240, 200);
     dispatch("touchend", 220, 200);
-    expect(onCommitPreview).toHaveBeenCalledExactlyOnceWith(-80);
+    expect(onCommitPreview).toHaveBeenCalledExactlyOnceWith(-72);
     expect(onPreview).not.toHaveBeenCalledWith(null);
-    expect(order).toEqual(["preview:-60", "commit:-80", "next"]);
+    expect(order).toEqual(["preview:-52", "commit:-72", "next"]);
 
     // Short drag still clears preview cleanly via onPreview(null).
     order.length = 0;
@@ -271,6 +271,65 @@ describe("paged swipe input", () => {
     dispatch("touchmove", 288, 200);
     dispatch("touchend", 288, 200);
     expect(onCommitPreview).not.toHaveBeenCalled();
+    expect(onPreview).toHaveBeenLastCalledWith(null);
+  });
+
+  it("P1-01: does not re-check HORIZONTAL_RATIO on touchend after locking horizontal (fixes one-hand thumb arc)", () => {
+    const { onNext, onPrev, touchEvent } = setup();
+    touchEvent("touchstart", 300, 400);
+    // Initial move crosses 8px deadzone horizontally and locks horizontal drag.
+    touchEvent("touchmove", 280, 402);
+    // Thumb sweeps in an arc: dx=-80, dy=+110 (|dx| < |dy| * 1.2) — must still commit!
+    touchEvent("touchmove", 250, 455);
+    touchEvent("touchmove", 220, 510);
+    touchEvent("touchend", 220, 510);
+    expect(onNext).toHaveBeenCalledTimes(1);
+    expect(onPrev).not.toHaveBeenCalled();
+  });
+
+  it("P1-01: subtracts 8px deadzone so first preview frame starts smoothly from ~0px, and supports fast flick + reverse-flick cancel", () => {
+    const { document } = parseHTML(`<html><body><p id="text">正文</p></body></html>`);
+    const text = document.getElementById("text")!;
+    Object.defineProperty(Object.getPrototypeOf(document.documentElement.style), "getPropertyPriority", {
+      value: () => "", configurable: true,
+    });
+    let clock = 0;
+    const onNext = vi.fn();
+    const onPrev = vi.fn();
+    const onPreview = vi.fn();
+    installPagedSwipe(document, {
+      onNext,
+      onPrev,
+      onPreview,
+      shouldIgnore: () => false,
+      now: () => clock,
+    });
+    const fire = (type: string, x: number, y: number, dt = 0) => {
+      clock += dt;
+      const event = new (document.defaultView as any).Event(type, { bubbles: true, cancelable: true });
+      const pt = { clientX: x, clientY: y, screenX: x, screenY: y };
+      Object.defineProperty(event, "touches", { value: type === "touchend" ? [] : [pt] });
+      Object.defineProperty(event, "changedTouches", { value: [pt] });
+      text.dispatchEvent(event);
+    };
+
+    // 1) Deadzone subtraction: rawDx = -9px → previewDx = -1px (no 9px jump!)
+    //    Fast flick below 24px distance threshold (rawDx = -18px in 18ms → -1.0 px/ms) commits!
+    fire("touchstart", 300, 200, 0);
+    fire("touchmove", 291, 200, 9);
+    expect(onPreview).toHaveBeenLastCalledWith(-1);
+    fire("touchend", 282, 200, 9);
+    expect(onNext).toHaveBeenCalledTimes(1);
+
+    // 2) Reverse flick cancels even when rawDx=-60 (>=24) and reversal=30 (<48)
+    onNext.mockClear();
+    onPreview.mockClear();
+    fire("touchstart", 300, 200, 100);
+    fire("touchmove", 210, 200, 20); // rawDx=-90
+    fire("touchmove", 225, 200, 10); // moving back right at +1.5 px/ms
+    fire("touchend", 240, 200, 10);  // rawDx=-60, velocity=+1.5 px/ms opposite to left
+    expect(onNext).not.toHaveBeenCalled();
+    expect(onPrev).not.toHaveBeenCalled();
     expect(onPreview).toHaveBeenLastCalledWith(null);
   });
 });
@@ -327,7 +386,7 @@ describe("paged swipe handing over to native scroll-snap", () => {
     const move = touch("touchmove", 250);
     touch("touchend", 180);
     expect(move.defaultPrevented).toBe(true);
-    expect(onPreview).toHaveBeenCalledWith(-50);
+    expect(onPreview).toHaveBeenCalledWith(-42);
     expect(onNext).toHaveBeenCalledTimes(1);
   });
 

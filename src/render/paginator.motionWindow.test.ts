@@ -627,6 +627,18 @@ describe("paginator retained motion window", () => {
       expect(p.pageMotion.session.state).toEqual({ kind: "idle", page: 0 });
       expect(p.metrics.currentPage).toBe(0);
       expect(p.pageMotionLivePage).toBeNull();
+
+      // 4) P1-01: 1500ms 空闲租约到期后自动将 5× 合成层缩回 1×，下次触摸按下无感恢复。
+      p.pageMotion.lease.settled();
+      vi.advanceTimersByTime(1499);
+      expect(p.pageMotion.driver.active).toBe(true);
+      vi.advanceTimersByTime(1);
+      expect(p.pageMotion.driver.active).toBe(false);
+      expect(viewer.style.getPropertyValue("width")).toBe("100px");
+      p.prepareMotion(true);
+      expect(p.pageMotion.driver.active).toBe(true);
+      expect(p.pageMotion.driver.read().position).toBe(0);
+      p.endMotionContact();
     } finally {
       if (savedMatrix === undefined) delete globalObj.DOMMatrixReadOnly;
       else globalObj.DOMMatrixReadOnly = savedMatrix;

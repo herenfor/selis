@@ -178,4 +178,34 @@ describe("input surface that becomes hit-testable mid-touch", () => {
     fire("click", 1100, { pointerId: 1 });
     expect(onTap).toHaveBeenCalledTimes(1);
   });
+
+  it("P1-01: narrows touch ghost-click guard to <=350ms AND <=24px so 2-in-1 mouse clicks work immediately", () => {
+    vi.useFakeTimers();
+    try {
+      const { onTap, touch, click } = setup();
+      vi.setSystemTime(1000);
+      touch("touchstart", 100, 100);
+      touch("touchend", 100, 100);
+      expect(onTap).toHaveBeenCalledTimes(1);
+
+      // Synthetic ghost mouse click within 350ms AND <=24px is still filtered out.
+      vi.setSystemTime(1120);
+      click(108, 106, { pointerType: "mouse" });
+      expect(onTap).toHaveBeenCalledTimes(1);
+
+      // Real mouse click >24px away immediately after touch succeeds on 2-in-1 devices.
+      vi.setSystemTime(1140);
+      click(420, 260, { pointerType: "mouse" });
+      expect(onTap).toHaveBeenCalledTimes(2);
+      expect(onTap).toHaveBeenLastCalledWith({ clientX: 420, clientY: 260, pointerType: "mouse" });
+
+      // Real mouse click even at the exact same coordinates succeeds after >350ms (no 800ms dead zone).
+      vi.setSystemTime(1380);
+      click(100, 100, { pointerType: "mouse" });
+      expect(onTap).toHaveBeenCalledTimes(3);
+      expect(onTap).toHaveBeenLastCalledWith({ clientX: 100, clientY: 100, pointerType: "mouse" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

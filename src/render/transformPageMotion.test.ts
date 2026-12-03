@@ -387,4 +387,13 @@ describe("transform page motion driver", () => {
     expect(viewer.style.getPropertyValue("width")).toBe("100px");
     expect(driver.read().position).toBe(400);
   });
+
+  it("P1-01: samples non-desktop spring curves at high-refresh WAAPI keyframe density (>=48 segments)", () => {
+    const viewer = fakeViewer();
+    const driver = new TransformPageMotion(viewer as unknown as HTMLElement, layout, 300, () => {});
+    driver.animateTo(400, { durationMs: 320, tauMs: 42 }, () => {});
+    expect(viewer.animations).toHaveLength(1);
+    expect(viewer.animations[0].frames.length).toBeGreaterThanOrEqual(49);
+    expect(viewer.animations[0].frames.length).toBeLessThanOrEqual(121);
+  });
 });

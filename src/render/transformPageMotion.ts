@@ -14,9 +14,9 @@ import type { InterruptResult, MotionSample, PageMotionDriver, SettlePlan } from
 import { settleProgress } from "./pageMotion";
 import { pageAxisSign, readPageScroll, writePageScroll, type PageProgression } from "./pagedDirection";
 import { holdInteractionBusy } from "../platform/cloudSyncActivity";
+import { highRefreshKeyframeCount } from "../features/paged-reader/gesturePhysics";
 
 const WINDOW_SCREENS = 5;
-const KEYFRAMES = 32;
 const WINDOW_PROPERTIES = ["width", "margin-left", "column-count", "transform", "will-change"] as const;
 
 export interface TransformMotionLayout {
@@ -162,12 +162,13 @@ export class TransformPageMotion implements PageMotionSurfaceDriver {
     }
     const frames: Keyframe[] = [];
     const desktop = plan.curve === "ease-out-cubic";
+    const keyframeSegments = desktop ? 1 : highRefreshKeyframeCount(plan.durationMs);
     if (desktop) {
       frames.push({ transform: this.transformFor(from) }, { transform: this.transformFor(position) });
     } else {
-      for (let k = 0; k <= KEYFRAMES; k++) {
-        const progress = settleProgress(plan, k / KEYFRAMES);
-        frames.push({ transform: this.transformFor(from + (position - from) * progress), offset: k / KEYFRAMES });
+      for (let k = 0; k <= keyframeSegments; k++) {
+        const progress = settleProgress(plan, k / keyframeSegments);
+        frames.push({ transform: this.transformFor(from + (position - from) * progress), offset: k / keyframeSegments });
       }
     }
     let animation: Animation;
@@ -187,7 +188,7 @@ export class TransformPageMotion implements PageMotionSurfaceDriver {
     }
     this.animation = animation;
     this.animateCompanions(frames.map((frame, index) => {
-      const progress = desktop ? index : settleProgress(plan, index / KEYFRAMES);
+      const progress = desktop ? index : settleProgress(plan, index / keyframeSegments);
       return { position: from + (position - from) * progress, offset: frame.offset as number | undefined };
     }), plan.durationMs, desktop);
     void animation.finished.then(() => {

@@ -106,7 +106,7 @@ describe("release continuation", () => {
   });
 
   it("ignores movement away from the target and a finger that stopped", () => {
-    expect(releaseSlidePlan(-500, 1200, 3).durationMs).toBe(slideDurationMs(-500, 1200));
+    expect(releaseSlidePlan(-500, 1200, 3).durationMs).toBe(releaseSlidePlan(-500, 1200, 0).durationMs);
     expect(hermiteEase(0.5)(0)).toBe(0);
     expect(releaseVelocity([{ t: 0, x: 0 }, { t: 16, x: 32 }], 20)).toBeCloseTo(2);
     expect(releaseVelocity([{ t: 0, x: 0 }, { t: 16, x: 32 }], 200)).toBe(0);

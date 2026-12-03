@@ -29,8 +29,13 @@ export interface PlainTapHandlers {
 }
 
 const MOVE_TOLERANCE_PX = 10;
-/** Compatibility mouse events trail a touch; never count them as a second tap. */
-const TOUCH_MOUSE_GUARD_MS = 800;
+/**
+ * 触摸后浏览器合成的幽灵点击过滤窗（P1-01）：
+ * 仅过滤时间差 <= 350ms 且落点距离上次触控 <= 24px 的合成鼠标事件，
+ * 不再一刀切屏蔽 800ms 内的所有真实鼠标/触控板点击（修复二合一设备点击失灵）。
+ */
+const TOUCH_GHOST_CLICK_MS = 350;
+const TOUCH_GHOST_CLICK_RADIUS_PX = 24;
 
 /**
  * A click synthesized from a touch. Its hit target is computed after touchend,
@@ -75,6 +80,8 @@ export function installPlainTap(target: Document | HTMLElement, handlers: PlainT
   let mouseY = 0;
   let lastPointerType = "";
   let lastTouchAt = Number.NEGATIVE_INFINITY;
+  let lastTouchX = Number.NaN;
+  let lastTouchY = Number.NaN;
   /** Mouse/pen pointer that went down on this target and has not clicked yet. */
   let pressPointer: number | null = null;
 
@@ -86,13 +93,25 @@ export function installPlainTap(target: Document | HTMLElement, handlers: PlainT
   const resetMouse = (): void => {
     mouseTracking = false;
   };
+  const recordTouchPoint = (point: PlainTapPoint | undefined): void => {
+    lastTouchAt = Date.now();
+    if (point) {
+      lastTouchX = point.clientX;
+      lastTouchY = point.clientY;
+    }
+  };
+  const isSyntheticGhostClick = (point: PlainTapPoint): boolean => {
+    if (Date.now() - lastTouchAt > TOUCH_GHOST_CLICK_MS) return false;
+    if (!Number.isFinite(lastTouchX) || !Number.isFinite(lastTouchY)) return true;
+    return Math.hypot(point.clientX - lastTouchX, point.clientY - lastTouchY) <= TOUCH_GHOST_CLICK_RADIUS_PX;
+  };
   const blocked = (target: EventTarget | null, point: PlainTapPoint): boolean =>
     (isInteractiveTarget(target) && !handlers.isBlankImageTap?.(target as Element, point)) ||
     hasActiveSelection(doc) ||
     handlers.shouldIgnore?.() === true;
 
   const onTouchStart = (event: TouchEvent): void => {
-    lastTouchAt = Date.now();
+    recordTouchPoint(event.touches[0]);
     if (event.touches.length !== 1 || blocked(event.target, event.touches[0])) {
       reset();
       return;
@@ -116,10 +135,10 @@ export function installPlainTap(target: Document | HTMLElement, handlers: PlainT
   };
 
   const onTouchEnd = (event: TouchEvent): void => {
-    lastTouchAt = Date.now();
+    const endPoint = event.changedTouches?.[0] ?? { clientX: startX, clientY: startY };
+    recordTouchPoint(endPoint);
     if (event.touches.length) { reset(); return; }
     if (!tracking) return;
-    const endPoint = event.changedTouches?.[0] ?? { clientX: startX, clientY: startY };
     reset();
     if (blocked(event.target, endPoint)) return;
     handlers.onTap({ clientX: endPoint.clientX, clientY: endPoint.clientY, pointerType: "touch" });
@@ -135,12 +154,12 @@ export function installPlainTap(target: Document | HTMLElement, handlers: PlainT
     pressPointer = lastPointerType === "mouse" || lastPointerType === "pen" ? pointer.pointerId ?? 0 : null;
   };
 
-  const fromMouse = (): boolean =>
-    (lastPointerType === "mouse" || lastPointerType === "pen") && Date.now() - lastTouchAt > TOUCH_MOUSE_GUARD_MS;
+  const fromMouse = (point: PlainTapPoint): boolean =>
+    (lastPointerType === "mouse" || lastPointerType === "pen") && !isSyntheticGhostClick(point);
 
   const onMouseDown = (event: MouseEvent): void => {
     resetMouse();
-    if (pressPointer === null || !fromMouse() || event.button !== 0 || blocked(event.target, event)) return;
+    if (pressPointer === null || !fromMouse(event) || event.button !== 0 || blocked(event.target, event)) return;
     if (event.detail >= 2 && handlers.claimsRepeatClick?.(event) === true) event.preventDefault();
     mouseTracking = true;
     mouseX = event.clientX;
@@ -162,7 +181,7 @@ export function installPlainTap(target: Document | HTMLElement, handlers: PlainT
     const pointerId = (event as PointerEvent).pointerId;
     if (isTouchCompatClick(event) || (typeof pointerId === "number" && pointerId > 0 && press !== null && press > 0 &&
       pointerId !== press)) return;
-    if (!fromMouse() || event.button !== 0 || blocked(event.target, event)) return;
+    if (!fromMouse(event) || event.button !== 0 || blocked(event.target, event)) return;
     if (Math.hypot(event.clientX - mouseX, event.clientY - mouseY) > MOVE_TOLERANCE_PX) return;
     handlers.onTap({
       clientX: event.clientX,

@@ -1276,7 +1276,7 @@ export class ChapterPaginator {
       canExitIdleWindow: () => !this.disposed && this.viewer === viewer &&
         this.pageMotion?.session === session && driver.active && session.state.kind === "idle",
       exitIdleWindow: () => this.exitIdlePageMotionWindow(),
-    }, null);
+    }, 1500);
     this.pageMotion = { session, driver, lease, key, viewer };
     if (this.motionCompanions.length) driver.setCompanions(this.resolvedMotionCompanions(offsets));
     return this.pageMotion;

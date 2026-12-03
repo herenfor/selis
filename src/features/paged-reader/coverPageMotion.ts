@@ -16,8 +16,8 @@ import { settleProgress } from "../../render/pageMotion";
 import { pageAxisSign, writePageScroll, type PageProgression } from "../../render/pagedDirection";
 import { expediteChapterHandoff } from "../../render/chapterHandoffMotion";
 import type { MotionCompanion, PageMotionSurfaceDriver } from "../../render/transformPageMotion";
+import { highRefreshKeyframeCount } from "./gesturePhysics";
 
-const KEYFRAMES = 32;
 const COVER_LAYER_ATTR = "data-reader-cover-layer";
 const COVER_SHADOW_ATTR = "data-reader-cover-shadow";
 const SHADOW_WIDTH_PX = 28;
@@ -175,6 +175,7 @@ export class CoverPageMotion implements PageMotionSurfaceDriver {
     }
 
     const desktop = plan.curve === "ease-out-cubic";
+    const keyframeSegments = desktop ? 1 : highRefreshKeyframeCount(plan.durationMs);
     const frames: Keyframe[] = [];
     if (desktop) {
       frames.push(
@@ -182,11 +183,11 @@ export class CoverPageMotion implements PageMotionSurfaceDriver {
         { transform: this.transformFor(turn.origin, clampedTarget) },
       );
     } else {
-      for (let k = 0; k <= KEYFRAMES; k++) {
-        const progress = settleProgress(plan, k / KEYFRAMES);
+      for (let k = 0; k <= keyframeSegments; k++) {
+        const progress = settleProgress(plan, k / keyframeSegments);
         frames.push({
           transform: this.transformFor(turn.origin, from + (clampedTarget - from) * progress),
-          offset: k / KEYFRAMES,
+          offset: k / keyframeSegments,
         });
       }
     }

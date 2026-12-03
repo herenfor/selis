@@ -7,6 +7,11 @@
  * 则从当前画面续到 C；每个独立输入只改变一屏。
  */
 import { readSnapPosition } from "./nativeSnapPosition";
+import {
+  createSpringSettlePlan,
+  evaluateSpringProgress,
+  type SpringPlan,
+} from "../features/paged-reader/gesturePhysics";
 
 export type Direction = -1 | 1;
 export interface MotionSample { readonly position: number }
@@ -15,15 +20,17 @@ export type InterruptResult =
   | { readonly kind: "unsupported"; readonly sample: MotionSample };
 
 /**
- * 收尾曲线。点按：截断指数。松手漂移：起速接上手指的四次缓出（matched-ease）。
- * 桌面：缓出三次。三者终点速度都趋于零，不在结尾硬停。
+ * 收尾曲线。触控点按/松手：严格单调临界阻尼弹簧（承接初速度 v0，零过冲、无 602ms 长尾）。
+ * 桌面：缓出三次。保留 matched-ease 与截断指数分支以兼容显式构造的计划。
  */
 export interface SettlePlan {
   readonly durationMs: number;
   readonly tauMs: number;
-  readonly curve?: "matched-ease" | "ease-out-cubic";
+  readonly curve?: "spring" | "matched-ease" | "ease-out-cubic";
   /** matched-ease 的起始斜率（进度/时间比例），= 松手速度 × 时长 / 剩余距离，限 0–4。 */
   readonly startSlope?: number;
+  /** 临界阻尼弹簧参数（curve === "spring"）。 */
+  readonly spring?: SpringPlan;
 }
 
 /**
@@ -58,12 +65,8 @@ export type DragStartResult =
   | { readonly kind: "unsupported"; readonly sample: MotionSample }
   | { readonly kind: "disposed" };
 
-/** 点按（无初速度）时的衰减常数。 */
+/** 点按（无初速度）时的兼容衰减常数。 */
 export const SETTLE_TAP_TAU_MS = 90;
-const SETTLE_MIN_MS = 180;
-const SETTLE_MAX_MS = 700;
-/** 距目标小于该值视为已落定（不再值得一段动画）。 */
-const SETTLE_REST_PX = 0.5;
 /** 四次缓出保持单调的最大起始斜率；3 即缓出三次。 */
 const MATCHED_EASE_MAX_SLOPE = 4;
 const MATCHED_EASE_SLOPE = 3;
@@ -80,34 +83,26 @@ export function desktopSettlePlan(distance: number, span: number): SettlePlan {
 }
 
 /**
- * 松手/点按的收尾。velocity 为位置单位的 px/ms；方向与剩余距离一致时让初速度接上手指，
- * 否则用点按的截断指数。
- *
- * 松手漂移用四次缓出 p(t) = 1 − (1−t)³(1 + (3−a)t)：起始斜率 a 由松手速度决定（起步严格
- * 接上手指），终点速度与减速度同时为零，不会在快结束时“顿”一下。时长按 a≈3 取
- * 3×剩余/速度，限 180–700ms；被限时 a 随之变化，超过 4 时取 4（极快的甩动略慢于手指）。
+ * 松手/点按的临界阻尼弹簧收尾（P1-01）。
+ * velocity 为位置单位的 px/ms；方向与剩余距离一致时真实承接初速度 v0，
+ * 反向或 null 时以 0 起步（不反向拉扯）。剩余位移 <= 0.5px 时返回 durationMs = 0，
+ * 立即结算并释放 pageMotionIdle，彻底消除 602–686ms 长尾。
  */
 export function settlePlan(distance: number, velocity: number | null): SettlePlan {
-  const remaining = Math.abs(distance);
-  const drifting = velocity !== null && Math.abs(velocity) > 0.05 && Math.sign(velocity) === Math.sign(distance);
-  if (remaining <= SETTLE_REST_PX) return { durationMs: 0, tauMs: SETTLE_TAP_TAU_MS };
-  if (drifting) {
-    const speed = Math.abs(velocity!);
-    const durationMs = Math.round(Math.min(SETTLE_MAX_MS,
-      Math.max(SETTLE_MIN_MS, MATCHED_EASE_SLOPE * remaining / speed)));
-    const startSlope = Math.min(MATCHED_EASE_MAX_SLOPE, speed * durationMs / remaining);
-    return { durationMs, tauMs: remaining / speed, curve: "matched-ease", startSlope };
-  }
-  const tauMs = SETTLE_TAP_TAU_MS;
-  const durationMs = Math.round(Math.min(SETTLE_MAX_MS,
-    Math.max(SETTLE_MIN_MS, tauMs * Math.log(remaining / SETTLE_REST_PX))));
-  return { durationMs, tauMs };
+  const spring = createSpringSettlePlan(distance, velocity);
+  return {
+    durationMs: spring.durationMs,
+    tauMs: Math.round(1000 / spring.omega),
+    curve: "spring",
+    spring,
+  };
 }
 
 /** 收尾进度 0..1（t 为 0..1 的时间比例），在 t=1 恰好为 1。 */
 export function settleProgress(plan: SettlePlan, t: number): number {
   if (plan.durationMs <= 0) return 1;
   const clamped = Math.max(0, Math.min(1, t));
+  if (plan.curve === "spring" && plan.spring) return evaluateSpringProgress(plan.spring, clamped);
   if (plan.curve === "ease-out-cubic") return 1 - (1 - clamped) ** 3;
   if (plan.curve === "matched-ease") {
     const a = Math.max(0, Math.min(MATCHED_EASE_MAX_SLOPE, plan.startSlope ?? MATCHED_EASE_SLOPE));

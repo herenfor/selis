@@ -7,6 +7,26 @@
  */
 export { CoverPageMotion, type CoverPageMotionOptions } from "./coverPageMotion";
 export {
+  VelocityTracker,
+  computeReleaseVelocity,
+  createSpringSettlePlan,
+  evaluateSpringProgress,
+  highRefreshKeyframeCount,
+  DEFAULT_VELOCITY_WINDOW_MS,
+  DEFAULT_VELOCITY_IDLE_MS,
+  MIN_VELOCITY_SPAN_MS,
+  DEFAULT_SPRING_OMEGA,
+  DEFAULT_SPRING_MAX_OMEGA,
+  DEFAULT_SPRING_REST_PX,
+  DEFAULT_SPRING_REST_VELOCITY,
+  DEFAULT_SPRING_MIN_MS,
+  DEFAULT_SPRING_MAX_MS,
+  type VelocitySample,
+  type VelocityTrackerOptions,
+  type SpringConfig,
+  type SpringPlan,
+} from "./gesturePhysics";
+export {
   TransformPageMotion,
   type MotionCompanion,
   type PageMotionSurfaceDriver,

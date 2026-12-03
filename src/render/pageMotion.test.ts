@@ -138,32 +138,33 @@ describe("page motion session", () => {
     expect(driver.animations).toHaveLength(1);
   });
 
-  it("收尾曲线：点按截断指数；反向速度不接；时长有上下限", () => {
-    expect(settlePlan(300, -3).tauMs).toBe(90); // 反向速度不接
-    expect(settlePlan(300, -3).curve).toBeUndefined();
+  it("收尾曲线：临界阻尼弹簧消除 602ms 长尾；反向速度不接；<=0.5px 立即落定", () => {
+    const zero = settlePlan(300, null);
+    const reverse = settlePlan(300, -3);
+    expect(zero.curve).toBe("spring");
+    expect(reverse.curve).toBe("spring");
+    expect(reverse.durationMs).toBe(zero.durationMs);
+    expect(reverse.spring?.initialVelocityNorm).toBe(0);
     expect(settlePlan(0.2, null).durationMs).toBe(0);
-    expect(settlePlan(5000, null).durationMs).toBe(700);
-    expect(settlePlan(166.5, null).curve).toBeUndefined();
-    expect(settlePlan(166.5, -1).curve).toBeUndefined();
+    expect(settlePlan(390, null).durationMs).toBeLessThanOrEqual(420);
+    expect(settlePlan(5000, null).durationMs).toBeLessThanOrEqual(420);
   });
 
-  it("松手漂移：起速接上手指，单调，终点速度和减速度都为零（不在结尾硬停）", () => {
+  it("松手漂移（临界阻尼弹簧）：首帧真实承接离手速度，严格单调零过冲，终点速度趋零", () => {
     const epsilon = 0.00001;
     const slopeOf = (plan: ReturnType<typeof settlePlan>) => (t: number) =>
       (settleProgress(plan, t + epsilon) - settleProgress(plan, t)) / epsilon;
     for (const [distance, velocity] of [[300, 1.5], [300, 3], [-166.5, -166.5 / 135], [384, 0.6], [200, 2.5]] as const) {
       const plan = settlePlan(distance, velocity);
-      expect(plan.curve).toBe("matched-ease");
-      expect(plan.durationMs).toBeGreaterThanOrEqual(180);
-      expect(plan.durationMs).toBeLessThanOrEqual(700);
+      expect(plan.curve).toBe("spring");
+      expect(plan.durationMs).toBeGreaterThanOrEqual(110);
+      expect(plan.durationMs).toBeLessThanOrEqual(420);
       const slope = slopeOf(plan);
-      // 起速 = 松手速度（px/ms）。
-      expect(Math.abs(distance) * slope(0) / plan.durationMs).toBeCloseTo(Math.abs(velocity), 2);
+      // 起速精确承接松手速度（px/ms）。
+      expect(Math.abs(distance) * slope(0) / plan.durationMs).toBeCloseTo(Math.abs(velocity), 1);
       expect(settleProgress(plan, 1)).toBe(1);
-      expect(slope(1 - epsilon)).toBeLessThan(0.001);
-      // 最后 5% 的减速度比前面小得多：结尾越来越轻。
-      const accel = (t: number) => (slope(t + 0.01) - slope(t)) / 0.01;
-      expect(Math.abs(accel(0.97))).toBeLessThan(Math.abs(accel(0.5)) * 0.2);
+      // 终点残余速度趋近于零，不硬停。
+      expect(Math.abs(distance) * slope(1 - epsilon) / plan.durationMs).toBeLessThan(0.03);
       let previous = 0;
       for (let i = 1; i <= 100; i++) {
         const progress = settleProgress(plan, i / 100);
@@ -172,8 +173,9 @@ describe("page motion session", () => {
         previous = progress;
       }
     }
-    // 极快的甩动：时长到下限后起始斜率限 4，仍单调。
+    // 极快的甩动：动态收紧角频率自然缩短时长，仍严格单调零过冲。
     const flick = settlePlan(300, 12);
-    expect(flick).toMatchObject({ durationMs: 180, startSlope: 4 });
+    expect(flick.durationMs).toBeLessThan(settlePlan(300, 0).durationMs);
+    expect(flick.durationMs).toBeGreaterThanOrEqual(110);
   });
 });

@@ -1174,12 +1174,20 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       setChapterTurnPhase("enter", enter.direction, 280);
     }
     onDisplayReadyRef.current(slot.restoreTicket ?? null);
-    turnIntentRef.current.markReady();
+    const queuedTurn = turnIntentRef.current.markReady();
     outerWheelRef.current.reset();
     outerScrollWheelRef.current.reset();
     paginator.resetWheelAccumulator?.();
     // 让出当前显示任务；离章边近时，下一章的准备不必等输入停止。
     queueAdjacentPreloads(500);
+    // P1-01：消费加载期间排队的最后一次翻页意图，避免快速连续翻章时输入被吞。
+    if (queuedTurn !== null && !inputPausedRef.current) {
+      queueMicrotask(() => {
+        if (activeSlotRef.current === slot && !inputPausedRef.current && turnIntentRef.current.isReady) {
+          turnPageRef.current(queuedTurn, "ui");
+        }
+      });
+    }
   };
 
   const buildPaginator = (slot: PaginatorSlot, background = false): ChapterPaginator => {
@@ -3681,10 +3689,17 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       idleGate.endHold(swipePreviewHoldKey);
       if (ribbonMotionRef.current) markRibbonMotion(450);
     }
+    const pendingDx = preview.frame !== 0 ? preview.dx : null;
     preview.dx = dx;
     if (dx === null) {
-      if (preview.frame) window.cancelAnimationFrame(preview.frame);
-      preview.frame = 0;
+      if (preview.frame) {
+        window.cancelAnimationFrame(preview.frame);
+        preview.frame = 0;
+        // 松手回弹前先落定未执行的末帧触点样本，确保离手速度与最终位置一致（P1-01）。
+        if (pendingDx !== null && (motionDragRef.current || slideDragRef.current || liveSeam()?.drag || joinMotionRef.current?.drag)) {
+          applySwipePreview(pendingDx);
+        }
+      }
       applySwipePreview(null);
     } else if (!preview.frame) {
       preview.frame = window.requestAnimationFrame(() => {
