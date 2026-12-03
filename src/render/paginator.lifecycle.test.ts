@@ -9,6 +9,10 @@ vi.mock("./sanitize", () => ({
 }));
 
 import { ChapterPaginator } from "./paginator";
+import {
+  DEFAULT_IDLE_COOLDOWN_MS,
+  InteractionIdleGate,
+} from "../features/reader-runtime/interactionIdleGate";
 
 function fakeStyle(): CSSStyleDeclaration {
   const values = new Map<string, string>();
@@ -229,5 +233,140 @@ describe("ChapterPaginator CSS Blob URL lifecycle", () => {
     paginator.dispose();
     expect(revoke).toHaveBeenCalledWith("blob:test/2");
     expect(revoke).toHaveBeenCalledWith("blob:test/3");
+  });
+
+  it("P0-02: 后台邻章 acquireChapter 返回时若正处动画，挂起 sanitize 与 iframe.src 直到落定并冷却，且不重复加载", async () => {
+    vi.useFakeTimers();
+    try {
+      const gate = new InteractionIdleGate();
+      const acquireGate = deferred<number>();
+      const acquireChapter = vi.fn(() => acquireGate.promise);
+      const releaseHolder = vi.fn();
+      const iframe = fakeIframe();
+      const onState = vi.fn();
+      const server = {
+        textFor: () => "<html/>",
+        urlFor: () => undefined,
+        acquireChapter,
+        releaseHolder,
+        acquireStylesheet: () => undefined,
+        resourceMediaType: () => undefined,
+        readTextFor: async () => "",
+      };
+      const paginator = new ChapterPaginator({
+        iframe,
+        server: server as unknown as ConstructorParameters<typeof ChapterPaginator>[0]["server"],
+        settings: DEFAULT_SETTINGS,
+        strictXml: false,
+        onState,
+        backgroundIdleGate: gate,
+      });
+
+      const loadPromise = paginator.load("neighbor.xhtml");
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(acquireChapter).toHaveBeenCalledTimes(1);
+
+      // 资源异步返回前，用户开始翻页动画。
+      gate.beginHold("turn-anim");
+      acquireGate.resolve(42);
+      await Promise.resolve();
+      await Promise.resolve();
+      vi.advanceTimersByTime(500);
+      await Promise.resolve();
+
+      // 动画期间不得执行同步 HTML 清洗或提交隐藏 iframe.src。
+      expect(sanitizeMock).not.toHaveBeenCalled();
+      expect(iframe.src).toBe("about:blank");
+
+      // 动画落定但仍在 120ms 冷却期内：仍挂起。
+      gate.endHold("turn-anim");
+      vi.advanceTimersByTime(DEFAULT_IDLE_COOLDOWN_MS - 1);
+      await Promise.resolve();
+      expect(sanitizeMock).not.toHaveBeenCalled();
+      expect(iframe.src).toBe("about:blank");
+
+      // 冷却结束后在同一槽上继续完成，不触发二次 acquireChapter。
+      vi.advanceTimersByTime(1);
+      await loadPromise;
+      expect(acquireChapter).toHaveBeenCalledTimes(1);
+      expect(sanitizeMock).toHaveBeenCalledTimes(1);
+      expect(iframe.src).toBe("blob:test/2");
+
+      // 若 iframe load 触发时动画再次启动，测量阶段同样挂起，落定冷却后进入 measuring。
+      gate.beginHold("turn-anim-2");
+      const doc = { URL: iframe.src, querySelectorAll: () => [], getElementById: () => null, removeEventListener: () => {} };
+      fireLoad(iframe, doc);
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+      expect(onState).not.toHaveBeenCalledWith(expect.objectContaining({ status: "error" }));
+      expect(onState).not.toHaveBeenCalledWith(expect.objectContaining({ status: "measuring" }));
+
+      gate.endHold("turn-anim-2");
+      vi.advanceTimersByTime(DEFAULT_IDLE_COOLDOWN_MS);
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+      expect(onState).toHaveBeenCalledWith(expect.objectContaining({ status: "error", message: "章节缺少阅读器容器" }));
+
+      paginator.dispose();
+      gate.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("P0-02: 隐藏预备层或已挂起邻章升格为前台（setBackgroundIdleGate(null)）时零等待立刻放行", async () => {
+    vi.useFakeTimers();
+    try {
+      const gate = new InteractionIdleGate();
+      const sanitizeGate = deferred<{ html: string; issues: string[]; unresolvedResources: string[]; downgraded: boolean }>();
+      sanitizeMock.mockImplementationOnce(() => sanitizeGate.promise);
+      const iframe = fakeIframe();
+      const server = {
+        textFor: () => "<html/>",
+        urlFor: () => undefined,
+        acquireChapter: vi.fn(async () => 7),
+        releaseHolder: vi.fn(),
+        acquireStylesheet: () => undefined,
+        resourceMediaType: () => undefined,
+        readTextFor: async () => "",
+      };
+      const paginator = new ChapterPaginator({
+        iframe,
+        server: server as unknown as ConstructorParameters<typeof ChapterPaginator>[0]["server"],
+        settings: DEFAULT_SETTINGS,
+        strictXml: false,
+        onState: vi.fn(),
+        backgroundIdleGate: gate,
+      });
+
+      // 场景 1：动画期挂载的 standby 层，在 load() 开始阶段即挂起，不抢先触发 acquireChapter。
+      gate.beginHold("layer-seam");
+      const standbyLoad = paginator.load("standby.xhtml");
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(server.acquireChapter).not.toHaveBeenCalled();
+
+      // 放行进入 sanitize，但再次遇到动画导致 iframe.src 提交阶段挂起。
+      gate.endHold("layer-seam");
+      vi.advanceTimersByTime(DEFAULT_IDLE_COOLDOWN_MS);
+      for (let i = 0; i < 8; i += 1) await Promise.resolve();
+      expect(server.acquireChapter).toHaveBeenCalledTimes(1);
+      expect(sanitizeMock).toHaveBeenCalledTimes(1);
+
+      gate.beginHold("turn-anim");
+      sanitizeGate.resolve({ html: "<html><body/></html>", issues: [], unresolvedResources: [], downgraded: false });
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(iframe.src).toBe("about:blank");
+
+      // 用户显式切到该章：升格前台立即唤醒，不等待动画或 120ms 冷却。
+      paginator.setBackgroundIdleGate(null);
+      await standbyLoad;
+      expect(iframe.src).toBe("blob:test/1");
+
+      paginator.dispose();
+      gate.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

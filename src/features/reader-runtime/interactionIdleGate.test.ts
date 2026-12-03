@@ -3,13 +3,16 @@ import {
   DEFAULT_IDLE_COOLDOWN_MS,
   DomPreparationLane,
   InteractionIdleGate,
-  readCandidatesInSlices,
   type PreparationContext,
 } from "./interactionIdleGate";
 import {
   ChapterPreloadSchedule,
   NEAR_EDGE_IDLE_DELAY_MS,
 } from "../../ui/chapterPreloadSchedule";
+import {
+  holdInteractionBusy,
+  onInteractionBusyChange,
+} from "../../platform/cloudSyncActivity";
 
 describe("InteractionIdleGate", () => {
   beforeEach(() => {
@@ -94,7 +97,7 @@ describe("InteractionIdleGate", () => {
     gate.dispose();
   });
 
-  it("eventually runs even when an external busy probe flips back silently without syncExternalBusy", () => {
+  it("enforces a full >= 120ms quiet cooldown even when a pull-only external busy probe flips false 1ms before poll", () => {
     let busy = true;
     const gate = new InteractionIdleGate({ externalBusyPollMs: 120 });
     gate.setBusyProbe("external", () => busy);
@@ -102,13 +105,52 @@ describe("InteractionIdleGate", () => {
     const run = vi.fn();
     gate.scheduleWhenIdle("warmup", run, { delayMs: 120 });
 
-    vi.advanceTimersByTime(240);
+    // t = 239ms: busy ends just 1ms before the t = 240ms poll.
+    vi.advanceTimersByTime(239);
+    expect(run).not.toHaveBeenCalled();
+    busy = false;
+
+    // t = 240ms: poll observes false for the first time and starts a fresh 120ms cooldown.
+    vi.advanceTimersByTime(1);
     expect(run).not.toHaveBeenCalled();
 
-    busy = false;
-    vi.advanceTimersByTime(120);
+    // Still inside the guaranteed >= 120ms quiet window (t = 359ms).
+    vi.advanceTimersByTime(DEFAULT_IDLE_COOLDOWN_MS - 1);
+    expect(run).not.toHaveBeenCalled();
+
+    // Full quiet window completes at t = 360ms.
+    vi.advanceTimersByTime(1);
     expect(run).toHaveBeenCalledTimes(1);
     gate.dispose();
+  });
+
+  it("propagates interactionBusy edges to multiple subscribers simultaneously", () => {
+    const gate = new InteractionIdleGate();
+    const otherListener = vi.fn();
+    const stopOther = onInteractionBusyChange(otherListener);
+    const stopGate = onInteractionBusyChange((busy) => gate.setHold("activity", busy));
+    const run = vi.fn();
+
+    try {
+      const release = holdInteractionBusy();
+      expect(otherListener).toHaveBeenLastCalledWith(true);
+      expect(gate.isBusy()).toBe(true);
+
+      gate.scheduleWhenIdle("preload", run, { delayMs: 0 });
+      vi.advanceTimersByTime(500);
+      expect(run).not.toHaveBeenCalled();
+
+      release();
+      expect(otherListener).toHaveBeenLastCalledWith(false);
+      vi.advanceTimersByTime(DEFAULT_IDLE_COOLDOWN_MS - 1);
+      expect(run).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(run).toHaveBeenCalledTimes(1);
+    } finally {
+      stopGate();
+      stopOther();
+      gate.dispose();
+    }
   });
 
   it("emits immediate yield signals and increments epoch on input or hold start", () => {
@@ -181,57 +223,49 @@ describe("InteractionIdleGate", () => {
     }
   });
 
-  it("suspends DomPreparationLane and 6ms readCandidatesInSlices while busy, resuming cleanly once idle", async () => {
+  it("suspends consecutive DomPreparationLane steps when animation starts mid-yield, resuming cleanly once idle", async () => {
     const gate = new InteractionIdleGate();
-    let fakeNow = 0;
     const yieldResolvers: Array<() => void> = [];
     const lane = new DomPreparationLane({
       gate,
       yieldTurn: () => new Promise<void>((resolve) => { yieldResolvers.push(resolve); }),
     });
 
-    const processed: number[] = [];
+    const executed: string[] = [];
     const controller = new AbortController();
-    const context: PreparationContext = { signal: controller.signal, priority: () => 2 };
+    const context: PreparationContext = { signal: controller.signal, priority: () => 1 };
 
-    // Each item simulates 4ms of work; with a 6ms budget, each slice processes 2 items then yields.
-    const workPromise = readCandidatesInSlices(
-      [1, 2, 3, 4],
-      context,
-      lane,
-      (item) => {
-        processed.push(item);
-        fakeNow += 4;
-        if (item === 2) {
-          // User starts a page-turn animation right after slice 1 finishes.
-          gate.beginHold("turn-anim");
-        }
-      },
-      { gate, budgetMs: 6, now: () => fakeNow },
-    );
+    // Hold initially so both steps enter the queue together before drain runs step-1.
+    gate.beginHold("init");
+    const p1 = lane.run(context, () => {
+      executed.push("step-1");
+      gate.beginHold("turn-anim");
+    });
+    const p2 = lane.run(context, () => {
+      executed.push("step-2");
+    });
+    gate.endHold("init", { cooldown: false });
 
-    await Promise.resolve();
-    await Promise.resolve();
-    // Slice 1 processed [1, 2] within the 6ms budget, then yielded before slice 2.
-    expect(processed).toEqual([1, 2]);
+    await p1;
+    expect(executed).toEqual(["step-1"]);
     expect(yieldResolvers).toHaveLength(1);
 
-    // Even after the yield turn fires, the active turn animation keeps slice 2 suspended.
+    // Even after the inter-step yield resolves, the active turn animation keeps step 2 suspended.
     yieldResolvers.shift()!();
     await Promise.resolve();
     await Promise.resolve();
-    expect(processed).toEqual([1, 2]);
+    expect(executed).toEqual(["step-1"]);
 
     // Animation ends, cooldown hasn't finished yet -> still suspended.
     gate.endHold("turn-anim");
     vi.advanceTimersByTime(DEFAULT_IDLE_COOLDOWN_MS - 1);
     await Promise.resolve();
-    expect(processed).toEqual([1, 2]);
+    expect(executed).toEqual(["step-1"]);
 
-    // Cooldown completes -> slice 2 runs [3, 4] and resolves.
+    // Cooldown completes -> step 2 runs and resolves cleanly.
     vi.advanceTimersByTime(1);
-    await workPromise;
-    expect(processed).toEqual([1, 2, 3, 4]);
+    await p2;
+    expect(executed).toEqual(["step-1", "step-2"]);
     gate.dispose();
   });
 

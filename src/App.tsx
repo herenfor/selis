@@ -49,6 +49,7 @@ import { SidebarDrawer } from "./ui/SidebarDrawer";
 import { AaPopover } from "./ui/AaPopover";
 import { useOpeningPanelPrep } from "./ui/openingPanelPrep";
 import { PanelPaintWarmup, usePanelPaintWarmup, type PanelWarmBatch } from "./ui/panelPaintWarmup";
+import { InteractionIdleGate } from "./features/reader-runtime/interactionIdleGate";
 import { resolveReaderLoadFeedback } from "./ui/loadingFeedback";
 import { WhisperFooter, type WhisperFooterChapterTick } from "./ui/WhisperFooter";
 import { BatteryIndicator } from "./ui/BatteryIndicator";
@@ -914,15 +915,31 @@ export default function App() {
   }, [aiRuntime]);
 
   const readerRef = useRef<ReaderHandle>(null);
-  // Q5：翻页在动、或刚落定不到半秒时，后台准备工作（面板首绘预热、全书统计）让路，
+  const [readerIdleGate] = useState(() => new InteractionIdleGate());
+  // Q5 / P0-02：翻页在动、或刚落定不到半秒时，后台准备工作（面板首绘预热、全书统计）让路，
   // 否则 GPU 首绘会压在松手动画上掉帧。安静期从落定算起，不从按下算起。
   const lastPageSettleAtRef = useRef(0);
   useEffect(() => {
-    if (chapterState.status === "ready" && !chapterState.transient) lastPageSettleAtRef.current = performance.now();
-  }, [chapterState]);
+    if (chapterState.status === "ready" && !chapterState.transient) {
+      lastPageSettleAtRef.current = performance.now();
+      readerIdleGate.syncExternalBusy();
+    }
+  }, [chapterState, readerIdleGate]);
+  useEffect(() => {
+    readerIdleGate.setHold("app-image-viewer", imageRequest !== null);
+  }, [readerIdleGate, imageRequest]);
+  useEffect(() => {
+    readerIdleGate.setBusyProbe("app-page-motion", () => readerRef.current?.pageMotionIdle?.() === false);
+    return () => {
+      readerIdleGate.setBusyProbe("app-page-motion", null);
+      readerIdleGate.endHold("app-image-viewer", { cooldown: false });
+      readerIdleGate.cancel();
+    };
+  }, [readerIdleGate]);
   const readerBusy = useCallback((): boolean =>
+    readerIdleGate.isBusy() ||
     readerRef.current?.pageMotionIdle?.() === false ||
-    performance.now() - lastPageSettleAtRef.current < READER_SETTLE_QUIET_MS, []);
+    performance.now() - lastPageSettleAtRef.current < READER_SETTLE_QUIET_MS, [readerIdleGate]);
   // 主题过渡判定用的最新提交值；busy 在算出 ready 后每次渲染更新。
   const committedThemeRef = useRef(settings.theme);
   committedThemeRef.current = settings.theme;
@@ -1993,7 +2010,7 @@ export default function App() {
       ...(!androidRuntime ? [] : mobileChrome ? PANEL_WARM_IDLE_BATCHES_MOBILE : PANEL_WARM_IDLE_BATCHES),
       ...(readerTabsWarm ? PANEL_WARM_TAB_BATCHES : []),
     ],
-    readerBusy,
+    readerIdleGate,
   );
   useReadingInputStart(view === "reader", panelWarmup.interrupt);
   const warming = panelWarmup.warming;
@@ -3260,6 +3277,7 @@ export default function App() {
                   onImageActivation={handleImageActivation}
                   inputPaused={imageRequest !== null}
                   livePreview={typographyPreview && menuOpen}
+                  idleGate={readerIdleGate}
                   onPlainTap={mobileChrome ? handleReaderPlainTap : undefined}
                   tapRegions={tapRegions}
                   bookmarks={currentBookmarks}

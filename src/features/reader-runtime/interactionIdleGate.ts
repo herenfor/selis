@@ -14,7 +14,6 @@
  */
 
 export const DEFAULT_IDLE_COOLDOWN_MS = 120;
-export const DEFAULT_SLICE_BUDGET_MS = 6;
 
 export type PreparationPriority = 0 | 1 | 2; // 0: 显式目标, 1: 可见/紧邻, 2: 远处
 
@@ -224,42 +223,6 @@ export class DomPreparationLane {
   }
 }
 
-/**
- * 按 6ms 时间片分批处理互不依赖的纯读/准备任务；若绑定了 `InteractionIdleGate`，
- * 遇到新用户输入或动画激活会立即在当前切片内让路并挂起，待空闲后继续完成。
- */
-export async function readCandidatesInSlices<T>(
-  candidates: readonly T[],
-  context: PreparationContext,
-  lane: DomPreparationLane,
-  read: (candidate: T) => void,
-  options?: {
-    gate?: InteractionIdleGate;
-    budgetMs?: number;
-    now?: () => number;
-  },
-): Promise<void> {
-  const budgetMs = Math.max(1, options?.budgetMs ?? DEFAULT_SLICE_BUDGET_MS);
-  const now = options?.now ?? (() => (typeof performance !== "undefined" ? performance.now() : Date.now()));
-  const gate = options?.gate;
-  let cursor = 0;
-  while (cursor < candidates.length) {
-    if (context.signal.aborted) throw cancelledError();
-    const yieldBefore = cursor > 0;
-    await lane.run(
-      context,
-      () => {
-        const until = now() + budgetMs;
-        do {
-          if (context.signal.aborted || gate?.isBusy()) break;
-          read(candidates[cursor++]);
-        } while (cursor < candidates.length && now() < until);
-      },
-      { yieldBefore },
-    );
-  }
-}
-
 export class InteractionIdleGate {
   readonly cooldownMs: number;
   readonly externalBusyPollMs: number;
@@ -319,7 +282,9 @@ export class InteractionIdleGate {
 
   isBusy(): boolean {
     if (this.disposed) return true;
-    return this.holds.size > 0 || this.hasExternalBusy() || this.remainingCooldownMs() > 0;
+    if (this.holds.size > 0) return true;
+    if (this.consumeExternalBusy()) return true;
+    return this.remainingCooldownMs() > 0;
   }
 
   isIdle(): boolean {
@@ -439,16 +404,17 @@ export class InteractionIdleGate {
     }
     if (this.externalBusyObserved || options?.forceCooldown) {
       this.externalBusyObserved = false;
+      const now = this.now();
       if (this.cooldownMs > 0) {
-        const now = this.now();
         this.cooldownUntil = Math.max(this.cooldownUntil, now + this.cooldownMs);
       }
       if (this.holds.size === 0) {
-        // Pull back busy-retry poll timers to fire right after the fresh cooldown
-        // without shortening any task's original requested delay.
+        // Pull back busy-retry poll timers to fire after the fresh quiet delay
+        // without shortening any task's requested delay from settle.
         for (const task of this.tasks.values()) {
           if (task.retryingBusy) {
             task.retryingBusy = false;
+            task.baseDue = Math.max(task.baseDue, now + task.delayMs);
             task.due = Math.max(task.baseDue, this.cooldownUntil);
           }
         }
@@ -622,10 +588,21 @@ export class InteractionIdleGate {
     }, delay);
   }
 
+  private consumeExternalBusy(): boolean {
+    if (this.hasExternalBusy()) return true;
+    if (this.externalBusyObserved) {
+      this.externalBusyObserved = false;
+      if (this.cooldownMs > 0) {
+        this.cooldownUntil = Math.max(this.cooldownUntil, this.now() + this.cooldownMs);
+      }
+    }
+    return false;
+  }
+
   private onTaskTimerFired(task: ScheduledTask): void {
     if (this.disposed || this.tasks.get(task.key) !== task) return;
     if (this.holds.size > 0) return;
-    if (this.hasExternalBusy()) {
+    if (this.consumeExternalBusy()) {
       const now = this.now();
       this.cooldownUntil = Math.max(this.cooldownUntil, now + this.cooldownMs);
       task.due = now + task.busyRetryMs;
@@ -654,7 +631,7 @@ export class InteractionIdleGate {
       task.idleKind = null;
       if (this.disposed || this.tasks.get(task.key) !== task) return;
       if (this.holds.size > 0) return;
-      if (this.hasExternalBusy()) {
+      if (this.consumeExternalBusy()) {
         const now = this.now();
         this.cooldownUntil = Math.max(this.cooldownUntil, now + this.cooldownMs);
         task.due = now + task.busyRetryMs;
@@ -710,7 +687,7 @@ export class InteractionIdleGate {
     this.clearWaiterTimer();
     if (this.disposed || this.holds.size > 0 || this.idleWaiters.size === 0) return;
     let waitMs: number;
-    if (this.hasExternalBusy()) {
+    if (this.consumeExternalBusy()) {
       this.cooldownUntil = Math.max(this.cooldownUntil, this.now() + this.cooldownMs);
       waitMs = this.externalBusyPollMs;
     } else {

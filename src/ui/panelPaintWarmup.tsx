@@ -1,8 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import {
-  DEFAULT_IDLE_COOLDOWN_MS,
-  InteractionIdleGate,
-} from "../features/reader-runtime/interactionIdleGate";
+import { InteractionIdleGate } from "../features/reader-runtime/interactionIdleGate";
 import "./panelPaintWarmup.css";
 
 /**
@@ -80,7 +77,10 @@ export function usePanelPaintWarmup(
     if (!ready) return;
     const ownsGate = externalGate === null;
     const gate = externalGate ?? new InteractionIdleGate({
-      cooldownMs: DEFAULT_IDLE_COOLDOWN_MS,
+      // Legacy `() => boolean` callers already apply their own settle quiet window
+      // and retry cadence (`PANEL_WARM_IDLE_DELAY_MS`); shared InteractionIdleGate
+      // callers enforce the full >= 120ms gate cooldown + immediate yield edge.
+      cooldownMs: 0,
       externalBusyPollMs: PANEL_WARM_IDLE_DELAY_MS,
     });
     if (ownsGate) {
@@ -121,6 +121,8 @@ export function usePanelPaintWarmup(
       const next = nextPanelWarmBatch(idleBatches, warmedThisRun);
       if (next) draw(next, () => scheduleIdle(PANEL_WARM_IDLE_GAP_MS));
     };
+    // Veil batches run only while the opening veil still covers the first book;
+    // decoupling `<ReaderOpening>` from veil panel warmup is scoped to P0-04.
     const runVeil = (): void => {
       const next = nextPanelWarmBatch(veilBatches, warmedThisRun);
       if (next) draw(next, () => { timer = window.setTimeout(runVeil, 0); });
