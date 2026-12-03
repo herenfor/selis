@@ -32,11 +32,11 @@ pub async fn linked_library_import_documents(
 
     #[cfg(target_os = "android")]
     {
-        let job = reserve_import(&app, &request_id)?;
-        let task_guard = ImportTaskGuard::new(app.clone(), job);
-        send_import_progress(&on_progress, &request_id, "preparing", 0, documents.len());
         crate::blocking_cmd::run_blocking_cmd(
             move || {
+                let job = reserve_import(&app, &request_id)?;
+                let task_guard = ImportTaskGuard::new(app.clone(), job);
+                send_import_progress(&on_progress, &request_id, "preparing", 0, documents.len());
                 if original {
                     run_import_originals(
                         app,

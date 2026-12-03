@@ -667,7 +667,7 @@ pub fn run() {
                 cloud_sync::commands::shutdown(app);
                 readest_import::shutdown(app);
                 koreader_import::shutdown(app);
-                linked_library::flush_thumbnail_cache(app);
+                linked_library::flush_thumbnail_cache_async(app);
             }
         });
 }

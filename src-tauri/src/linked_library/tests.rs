@@ -2039,7 +2039,9 @@ fn thumbnail_cache_lazy_loads_once_and_avoids_disk_reread_and_readdir_on_warm_op
     .unwrap();
 
     let cache = ThumbnailCache::with_config(1024, std::time::Duration::ZERO);
-    // First access lazily loads and reconciles once, removing orphan and .tmp.
+    // First list_records-style access lazily loads and reconciles once, removing orphan and .tmp.
+    let mimes = cache.reconcile_and_mimes_snapshot_at(root).unwrap();
+    assert_eq!(mimes.get(&hash_a).map(String::as_str), Some("image/webp"));
     let bytes = cache.read_at_with_time(root, &hash_a, 1_500).unwrap();
     assert_eq!(bytes, b"123456");
     assert!(!thumbnail_path_at(root, &hash_orphan).unwrap().exists());
@@ -2049,7 +2051,8 @@ fn thumbnail_cache_lazy_loads_once_and_avoids_disk_reread_and_readdir_on_warm_op
     assert_eq!(stats_after_cold.reconcile_runs, 1);
     assert_eq!(stats_after_cold.total_bytes, 6);
 
-    // Repeated reads and writes on warm cache must not re-read index.json or run reconcile/read_dir.
+    // Repeated list_records, reads, and writes on warm cache must not re-read index.json or run reconcile/read_dir.
+    assert_eq!(cache.reconcile_and_mimes_snapshot_at(root).unwrap().len(), 1);
     for tick in 0..8u64 {
         assert_eq!(
             cache.read_at_with_time(root, &hash_a, 2_000 + tick).unwrap(),
@@ -2120,7 +2123,7 @@ fn thumbnail_cache_incremental_lru_eviction_preserves_capacity_and_disk_consiste
 
     // Cold reload into a fresh cache sees identical state with zero reconciliation repairs.
     let reloaded = ThumbnailCache::with_config(10, std::time::Duration::ZERO);
-    let mimes = reloaded.mimes_snapshot_at(root).unwrap();
+    let mimes = reloaded.reconcile_and_mimes_snapshot_at(root).unwrap();
     assert_eq!(mimes.len(), 2);
     assert_eq!(mimes.get(&hash_b).map(String::as_str), Some("image/jpeg"));
     assert_eq!(mimes.get(&hash_d).map(String::as_str), Some("image/webp"));
@@ -2207,4 +2210,287 @@ async fn thumbnail_cache_coalesces_async_flushes_and_flush_now_persists_immediat
     assert!(!thumbnail_path_at(root, &hashes[0]).unwrap().exists());
     assert!(!thumbnail_path_at(root, &more_hashes[0]).unwrap().exists());
     assert_eq!(load_thumbnail_index_at(root).unwrap().entries.len(), 6);
+}
+
+#[test]
+fn portable_progress_update_serializes_with_concurrent_visibility_hide() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_path_buf();
+    let hash_a = "a".repeat(64);
+    let hash_b = "b".repeat(64);
+    let mut store = crate::portable_state::PortableStore::open_in_memory().unwrap();
+    store
+        .publish_linked_records_snapshot(
+            vec![
+                serde_json::to_value(bk2_record(&hash_a, 10)).unwrap(),
+                serde_json::to_value(bk2_record(&hash_b, 20)).unwrap(),
+            ],
+            vec![hash_a.clone(), hash_b.clone()],
+            vec![],
+        )
+        .unwrap();
+    let shared_store = Arc::new(Mutex::new(store));
+
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    let (resume_tx, resume_rx) = std::sync::mpsc::channel();
+    let store_for_progress = Arc::clone(&shared_store);
+    let root_for_progress = root.clone();
+    let hash_a_for_progress = hash_a.clone();
+    let progress_thread = std::thread::spawn(move || {
+        let mut guard = store_for_progress.lock().unwrap();
+        mutate_portable_record_in_store(
+            &mut guard,
+            &root_for_progress,
+            &hash_a_for_progress,
+            false,
+            |record| {
+                entered_tx.send(()).unwrap();
+                resume_rx.recv().unwrap();
+                apply_progress_update(record, 9_999, 2, 7, 55, None, None, None, None, None);
+            },
+        )
+        .unwrap()
+        .unwrap()
+    });
+
+    // Wait until progress update has read the snapshot and is holding the store lock.
+    entered_rx.recv().unwrap();
+
+    let hide_completed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let hide_completed_worker = Arc::clone(&hide_completed);
+    let store_for_hide = Arc::clone(&shared_store);
+    let hash_b_for_hide = hash_b.clone();
+    let hide_thread = std::thread::spawn(move || {
+        let mut guard = store_for_hide.lock().unwrap();
+        guard.set_local_visible(&hash_b_for_hide, false).unwrap();
+        hide_completed_worker.store(true, Ordering::SeqCst);
+    });
+
+    // While progress update is mid-mutation, visibility hide cannot interleave.
+    std::thread::sleep(std::time::Duration::from_millis(25));
+    assert!(!hide_completed.load(Ordering::SeqCst));
+
+    resume_tx.send(()).unwrap();
+    let (updated_a, _) = progress_thread.join().unwrap();
+    hide_thread.join().unwrap();
+
+    assert_eq!(updated_a.content_hash, hash_a);
+    assert_eq!(updated_a.progress_pct, 55);
+    let visible = shared_store.lock().unwrap().local_visible_hashes().unwrap();
+    assert_eq!(visible, vec![hash_a]);
+}
+
+#[tokio::test]
+async fn legacy_delete_under_exclusive_disk_index_cannot_be_overwritten_by_background_flush() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_path_buf();
+    let hash_a = "a".repeat(64);
+    let hash_b = "b".repeat(64);
+    let cache = ThumbnailCache::with_config(4096, std::time::Duration::from_millis(15));
+    cache
+        .write_at_with_time(&root, &hash_a, "image/webp", b"thumb-a", 1_000)
+        .unwrap();
+    cache
+        .write_at_with_time(&root, &hash_b, "image/webp", b"thumb-b", 1_000)
+        .unwrap();
+    cache.flush_now().unwrap();
+
+    // Hold disk_write_lock to stall any queued background flush.
+    let disk_guard = cache.lock_disk_write_for_test();
+    let refreshed_ts = 1_000 + THUMBNAIL_ACCESS_WRITE_INTERVAL_MS;
+    assert_eq!(
+        cache.read_at_with_time(&root, &hash_b, refreshed_ts).unwrap(),
+        b"thumb-b"
+    );
+    // Give the 15ms async flusher time to wake up and block on disk_write_lock.
+    tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+
+    let cache_for_delete = cache.clone();
+    let root_for_delete = root.clone();
+    let hash_a_for_delete = hash_a.clone();
+    let delete_handle = tokio::task::spawn_blocking(move || {
+        cache_for_delete.with_exclusive_disk_index(
+            &root_for_delete,
+            std::slice::from_ref(&hash_a_for_delete),
+            || {
+                let mut index = load_thumbnail_index_at(&root_for_delete)?;
+                remove_thumbnail_at(&root_for_delete, &mut index, &hash_a_for_delete)?;
+                save_thumbnail_index_at(&root_for_delete, &index)
+            },
+        )
+    });
+
+    // Release the stalled disk write lock and let both the background flusher and delete finish.
+    drop(disk_guard);
+    delete_handle.await.unwrap().unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+    // Inspect raw index.json directly before any reconciliation: A is gone and B keeps refreshed_ts.
+    let raw_index = load_thumbnail_index_at(&root).unwrap();
+    assert_eq!(raw_index.entries.len(), 1);
+    assert_eq!(raw_index.entries[0].content_hash, hash_b);
+    assert_eq!(raw_index.entries[0].last_accessed_at_ms, refreshed_ts);
+    assert!(!thumbnail_path_at(&root, &hash_a).unwrap().exists());
+}
+
+#[test]
+fn batch_thumbnail_remove_partial_failure_still_deducts_deleted_file_from_total_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let hash_a = "c".repeat(64);
+    let hash_b = "d".repeat(64);
+    let cache = ThumbnailCache::with_config(4096, std::time::Duration::ZERO);
+    cache
+        .write_at_with_time(root, &hash_a, "image/jpeg", b"1234", 100)
+        .unwrap();
+    cache
+        .write_at_with_time(root, &hash_b, "image/jpeg", b"123456", 200)
+        .unwrap();
+    assert_eq!(cache.stats().total_bytes, 10);
+
+    // Replace B's .thumb with a non-empty directory so fs::remove_file fails on the 2nd item.
+    let path_b = thumbnail_path_at(root, &hash_b).unwrap();
+    fs::remove_file(&path_b).unwrap();
+    fs::create_dir_all(&path_b).unwrap();
+    fs::write(path_b.join("blocker"), b"x").unwrap();
+
+    assert!(cache
+        .remove_many_at(root, &[hash_a.clone(), hash_b.clone()])
+        .is_err());
+    assert!(!thumbnail_path_at(root, &hash_a).unwrap().exists());
+    assert_eq!(cache.stats().entry_count, 1);
+    assert_eq!(cache.stats().total_bytes, 6);
+}
+
+#[tokio::test]
+async fn same_length_format_overwrite_flushes_immediately_and_reconcile_rejects_cross_format_mismatch()
+{
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let hash = "e".repeat(64);
+    let jpeg_bytes = b"\xFF\xD8\xFF\xE00123456789ab"; // 16 bytes
+    let webp_bytes = b"RIFF\x08\x00\x00\x00WEBP1234"; // 16 bytes
+
+    // Use a long flush delay so ordinary writes stay deferred, while MIME flip must flush immediately.
+    let cache = ThumbnailCache::with_config(4096, std::time::Duration::from_secs(5));
+    cache
+        .write_at_with_time(root, &hash, "image/jpeg", jpeg_bytes, 1_000)
+        .unwrap();
+    cache.flush_now().unwrap();
+    assert_eq!(load_thumbnail_index_at(root).unwrap().entries[0].mime, "image/jpeg");
+
+    cache
+        .write_at_with_time(root, &hash, "image/webp", webp_bytes, 2_000)
+        .unwrap();
+    let disk_index = load_thumbnail_index_at(root).unwrap();
+    assert_eq!(disk_index.entries.len(), 1);
+    assert_eq!(disk_index.entries[0].mime, "image/webp");
+
+    // Simulate a hard crash between file replace and index commit: stale JPEG index + same-size WebP file.
+    save_thumbnail_index_at(
+        root,
+        &ThumbnailIndex {
+            entries: vec![ThumbnailEntry {
+                content_hash: hash.clone(),
+                mime: "image/jpeg".into(),
+                size: webp_bytes.len() as u64,
+                last_accessed_at_ms: 1_000,
+            }],
+        },
+    )
+    .unwrap();
+    let restarted = ThumbnailCache::with_config(4096, std::time::Duration::ZERO);
+    let mimes = restarted.reconcile_and_mimes_snapshot_at(root).unwrap();
+    assert!(mimes.is_empty());
+    assert!(!thumbnail_path_at(root, &hash).unwrap().exists());
+}
+
+#[test]
+fn flush_for_shutdown_waits_for_in_flight_write_before_flushing() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_path_buf();
+    let hash = "f".repeat(64);
+    let cache = ThumbnailCache::with_config(4096, std::time::Duration::from_secs(5));
+    cache.ensure_reconciled_at(&root).unwrap();
+
+    // Hold io_lock.write() to simulate a writer between atomic_write_bytes and mark_dirty.
+    let io_guard = cache.lock_io_write_for_test();
+    let finished = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let finished_worker = Arc::clone(&finished);
+    let cache_for_shutdown = cache.clone();
+    let shutdown_thread = std::thread::spawn(move || {
+        cache_for_shutdown.flush_for_shutdown().unwrap();
+        finished_worker.store(true, Ordering::SeqCst);
+    });
+
+    std::thread::sleep(std::time::Duration::from_millis(25));
+    assert!(!finished.load(Ordering::SeqCst));
+
+    // Complete the simulated in-flight write and release io_lock.
+    atomic_write_bytes(&thumbnail_path_at(&root, &hash).unwrap(), b"payload").unwrap();
+    cache.record_dirty_entry_for_test(hash.clone(), "image/webp".into(), 7, 5_000);
+    drop(io_guard);
+
+    shutdown_thread.join().unwrap();
+    assert!(finished.load(Ordering::SeqCst));
+    let disk_index = load_thumbnail_index_at(&root).unwrap();
+    assert_eq!(disk_index.entries.len(), 1);
+    assert_eq!(disk_index.entries[0].content_hash, hash);
+}
+
+#[test]
+fn cold_thumbnail_read_reports_size_anomaly_and_cold_mime_lookup_skips_reconcile() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let hash_good = "1".repeat(64);
+    let hash_bad_size = "2".repeat(64);
+    let hash_bad_dir = "3".repeat(64);
+    fs::create_dir_all(thumbnails_root_at(root)).unwrap();
+
+    fs::write(thumbnail_path_at(root, &hash_good).unwrap(), b"good1234").unwrap();
+    fs::write(thumbnail_path_at(root, &hash_bad_size).unwrap(), b"bad").unwrap();
+    let dir_path = thumbnail_path_at(root, &hash_bad_dir).unwrap();
+    fs::create_dir_all(&dir_path).unwrap();
+    fs::write(dir_path.join("nested"), b"x").unwrap();
+
+    save_thumbnail_index_at(
+        root,
+        &ThumbnailIndex {
+            entries: vec![
+                ThumbnailEntry {
+                    content_hash: hash_good.clone(),
+                    mime: "image/webp".into(),
+                    size: 8,
+                    last_accessed_at_ms: 100,
+                },
+                ThumbnailEntry {
+                    content_hash: hash_bad_size.clone(),
+                    mime: "image/jpeg".into(),
+                    size: 10,
+                    last_accessed_at_ms: 100,
+                },
+                ThumbnailEntry {
+                    content_hash: hash_bad_dir.clone(),
+                    mime: "image/jpeg".into(),
+                    size: 5,
+                    last_accessed_at_ms: 100,
+                },
+            ],
+        },
+    )
+    .unwrap();
+
+    // Cold MIME lookup (e.g. after update_progress) must not run reconcile or fail on unrelated bad_dir.
+    let cache_for_mime = ThumbnailCache::with_config(4096, std::time::Duration::ZERO);
+    assert_eq!(cache_for_mime.mime_at(root, &hash_good).unwrap(), "image/webp");
+    assert_eq!(cache_for_mime.stats().reconcile_runs, 0);
+
+    // Cold thumbnail_read on a size-mismatched file still returns the baseline anomaly error and deletes it.
+    let cache_for_read = ThumbnailCache::with_config(4096, std::time::Duration::ZERO);
+    let err = cache_for_read
+        .read_at_with_time(root, &hash_bad_size, 200)
+        .unwrap_err();
+    assert_eq!(err, "封面缓存大小异常，已删除");
+    assert!(!thumbnail_path_at(root, &hash_bad_size).unwrap().exists());
+    assert_eq!(cache_for_read.stats().reconcile_runs, 0);
 }

@@ -1,10 +1,11 @@
 //! Device-local linked library thumbnails operations and in-memory index cache.
 //!
-//! `ThumbnailCache` lazily loads and reconciles `thumbnails/index.json` once
-//! per library root, tracks cumulative cache bytes incrementally for O(1) fast
+//! `ThumbnailCache` lazily loads `thumbnails/index.json` once per library root,
+//! runs `reconcile_thumbnail_cache_at` once on the first `list_records` or
+//! thumbnail write, tracks cumulative cache bytes incrementally for O(1) fast
 //! path writes/LRU checks, allows concurrent file reads under a shared I/O
 //! lock, and persists `index.json` updates via a single-flight coalesced
-//! background flusher (with synchronous flush on shutdown/suspend).
+//! background flusher (with immediate flush on MIME change and shutdown).
 
 use super::*;
 use std::sync::RwLock;
@@ -45,6 +46,7 @@ struct CachedThumbnailEntry {
 #[derive(Default)]
 struct ThumbnailCacheInner {
     root: Option<PathBuf>,
+    reconciled: bool,
     entries: HashMap<String, CachedThumbnailEntry>,
     total_bytes: u64,
     next_seq: u64,
@@ -71,6 +73,24 @@ impl ThumbnailCacheInner {
                 })
                 .collect(),
         }
+    }
+
+    fn load_from_index(&mut self, root: PathBuf, index: ThumbnailIndex, reconciled: bool) {
+        self.root = Some(root);
+        self.reconciled = reconciled;
+        self.entries.clear();
+        self.total_bytes = 0;
+        self.next_seq = 0;
+        for entry in index.entries {
+            self.insert_entry(
+                entry.content_hash,
+                entry.mime,
+                entry.size,
+                entry.last_accessed_at_ms,
+            );
+        }
+        self.dirty_gen = 0;
+        self.flushed_gen = 0;
     }
 
     fn insert_entry(&mut self, hash: String, mime: String, size: u64, last_accessed_at_ms: u64) {
@@ -104,7 +124,14 @@ impl ThumbnailCacheInner {
         let mut candidates: Vec<(&str, u64, u64, u64)> = self
             .entries
             .iter()
-            .map(|(hash, entry)| (hash.as_str(), entry.last_accessed_at_ms, entry.seq, entry.size))
+            .map(|(hash, entry)| {
+                (
+                    hash.as_str(),
+                    entry.last_accessed_at_ms,
+                    entry.seq,
+                    entry.size,
+                )
+            })
             .collect();
         candidates.sort_by_key(|&(_, last_accessed, seq, _)| (last_accessed, seq));
         let mut projected = self.total_bytes;
@@ -180,7 +207,15 @@ impl ThumbnailCache {
             .map_err(|_| "缩略图读写锁已损坏".to_string())
     }
 
-    /// Ensures the cache has been lazily loaded and reconciled once for `root`.
+    fn lock_disk_write(&self) -> Result<std::sync::MutexGuard<'_, ()>, String> {
+        self.disk_write_lock
+            .lock()
+            .map_err(|_| "缩略图索引落盘锁已损坏".to_string())
+    }
+
+    /// Lazily loads `thumbnails/index.json` once for `root` without running
+    /// directory reconciliation (so read-only queries and committed record
+    /// mutations never delete unrelated files or fail due to stray cache state).
     pub(super) fn ensure_loaded_at(&self, root: &Path) -> Result<(), String> {
         {
             let inner = self.lock_inner()?;
@@ -189,6 +224,7 @@ impl ThumbnailCache {
             }
         }
         let _io_guard = self.write_io()?;
+        let _disk_guard = self.lock_disk_write()?;
         let needs_old_flush = {
             let inner = self.lock_inner()?;
             if inner.root.as_deref() == Some(root) {
@@ -197,44 +233,72 @@ impl ThumbnailCache {
             inner.root.is_some() && inner.flushed_gen < inner.dirty_gen
         };
         if needs_old_flush {
-            self.flush_now_inner(false)?;
+            self.flush_under_disk_lock(false)?;
         }
 
-        let _disk_guard = self
-            .disk_write_lock
-            .lock()
-            .map_err(|_| "缩略图索引落盘锁已损坏".to_string())?;
+        let index = load_thumbnail_index_at(root)?;
+        let mut inner = self.lock_inner()?;
+        inner.load_from_index(root.to_path_buf(), index, false);
+        inner.disk_index_reads += 1;
+        Ok(())
+    }
+
+    /// Ensures the cache is loaded and reconciled once per `root` (matching
+    /// the two baseline reconciliation sites: `list_records` and `write_raw`).
+    pub(super) fn ensure_reconciled_at(&self, root: &Path) -> Result<(), String> {
         {
             let inner = self.lock_inner()?;
-            if inner.root.as_deref() == Some(root) {
+            if inner.root.as_deref() == Some(root) && inner.reconciled {
                 return Ok(());
             }
         }
+        let _io_guard = self.write_io()?;
+        let _disk_guard = self.lock_disk_write()?;
 
-        let mut index = load_thumbnail_index_at(root)?;
-        let reconciled = reconcile_thumbnail_cache_at(root, &mut index, self.max_cache_bytes)?;
-        if reconciled {
+        let (already_loaded_this_root, was_dirty, needs_old_flush, loaded_snapshot) = {
+            let inner = self.lock_inner()?;
+            if inner.root.as_deref() == Some(root) {
+                if inner.reconciled {
+                    return Ok(());
+                }
+                (
+                    true,
+                    inner.flushed_gen < inner.dirty_gen,
+                    false,
+                    Some(inner.snapshot_index()),
+                )
+            } else {
+                (
+                    false,
+                    false,
+                    inner.root.is_some() && inner.flushed_gen < inner.dirty_gen,
+                    None,
+                )
+            }
+        };
+
+        if needs_old_flush {
+            self.flush_under_disk_lock(false)?;
+        }
+
+        let mut index = match loaded_snapshot {
+            Some(snapshot) => snapshot,
+            None => load_thumbnail_index_at(root)?,
+        };
+        let reconciled_changed =
+            reconcile_thumbnail_cache_at(root, &mut index, self.max_cache_bytes)?;
+        let should_persist = reconciled_changed || was_dirty;
+        if should_persist {
             save_thumbnail_index_at(root, &index)?;
         }
 
         let mut inner = self.lock_inner()?;
-        inner.root = Some(root.to_path_buf());
-        inner.entries.clear();
-        inner.total_bytes = 0;
-        inner.next_seq = 0;
-        for entry in index.entries {
-            inner.insert_entry(
-                entry.content_hash,
-                entry.mime,
-                entry.size,
-                entry.last_accessed_at_ms,
-            );
+        inner.load_from_index(root.to_path_buf(), index, true);
+        if !already_loaded_this_root {
+            inner.disk_index_reads += 1;
         }
-        inner.dirty_gen = 0;
-        inner.flushed_gen = 0;
-        inner.disk_index_reads += 1;
         inner.reconcile_runs += 1;
-        if reconciled {
+        if should_persist {
             inner.disk_index_writes += 1;
         }
         Ok(())
@@ -260,6 +324,19 @@ impl ThumbnailCache {
             .collect())
     }
 
+    pub(super) fn reconcile_and_mimes_snapshot_at(
+        &self,
+        root: &Path,
+    ) -> Result<ThumbnailMimeMap, String> {
+        self.ensure_reconciled_at(root)?;
+        let inner = self.lock_inner()?;
+        Ok(inner
+            .entries
+            .iter()
+            .map(|(hash, entry)| (hash.clone(), entry.mime.clone()))
+            .collect())
+    }
+
     pub(super) fn read_at(&self, root: &Path, hash: &str) -> Result<Vec<u8>, String> {
         self.read_at_with_time(root, hash, now_ms())
     }
@@ -276,10 +353,14 @@ impl ThumbnailCache {
         let io_read = self.read_io()?;
         let lookup = {
             let inner = self.lock_inner()?;
-            inner
-                .entries
-                .get(hash)
-                .map(|entry| (entry.mime.clone(), entry.size, entry.last_accessed_at_ms, entry.seq))
+            inner.entries.get(hash).map(|entry| {
+                (
+                    entry.mime.clone(),
+                    entry.size,
+                    entry.last_accessed_at_ms,
+                    entry.seq,
+                )
+            })
         };
 
         let Some((mime, expected_size, last_accessed_at_ms, seq)) = lookup else {
@@ -341,7 +422,12 @@ impl ThumbnailCache {
                     && now.saturating_sub(entry.last_accessed_at_ms)
                         >= THUMBNAIL_ACCESS_WRITE_INTERVAL_MS
                 {
-                    entry.last_accessed_at_ms = now;
+                    let next_seq = inner.next_seq;
+                    inner.next_seq = inner.next_seq.saturating_add(1);
+                    if let Some(entry) = inner.entries.get_mut(hash) {
+                        entry.last_accessed_at_ms = now;
+                        entry.seq = next_seq;
+                    }
                     inner.mark_dirty();
                     should_flush = true;
                 }
@@ -418,16 +504,20 @@ impl ThumbnailCache {
         now: u64,
     ) -> Result<(), String> {
         let path = thumbnail_path_at(root, hash)?;
-        self.ensure_loaded_at(root)?;
+        self.ensure_reconciled_at(root)?;
 
         let _io_write = self.write_io()?;
         atomic_write_bytes(&path, bytes)?;
 
-        let evict_hashes = {
+        let (evict_hashes, mime_changed) = {
             let mut inner = self.lock_inner()?;
+            let mime_changed = inner
+                .entries
+                .get(hash)
+                .is_some_and(|previous| previous.mime != mime);
             inner.insert_entry(hash.to_owned(), mime.to_owned(), bytes.len() as u64, now);
             inner.mark_dirty();
-            inner.plan_evictions(self.max_cache_bytes)
+            (inner.plan_evictions(self.max_cache_bytes), mime_changed)
         };
 
         let mut evicted = Vec::with_capacity(evict_hashes.len());
@@ -456,9 +546,20 @@ impl ThumbnailCache {
             }
             inner.mark_dirty();
         }
+
+        // Format-flipping an existing hash (e.g. JPEG -> WebP) flushes immediately
+        // on this blocking worker so crash recovery cannot observe stale MIME.
+        let immediate_flush_result = if mime_changed {
+            self.flush_now_inner(false)
+        } else {
+            Ok(())
+        };
         drop(_io_write);
 
-        self.schedule_async_flush();
+        if !mime_changed {
+            self.schedule_async_flush();
+        }
+        immediate_flush_result?;
         if let Some(error) = evict_error {
             return Err(error);
         }
@@ -512,27 +613,64 @@ impl ThumbnailCache {
         self.remove_many_at(root, &[hash.to_owned()])
     }
 
-    /// Keeps the in-memory cache coherent when legacy `delete_records_at`
-    /// removes entries directly on disk.
-    pub(super) fn drop_cached_hashes_at(&self, root: &Path, hashes: &[String]) {
-        if let Ok(mut inner) = self.inner.lock() {
-            if inner.root.as_deref() != Some(root) {
-                return;
+    /// Runs a legacy disk-mutating operation (such as `delete_records_at`) while
+    /// holding exclusive thumbnail I/O and index-flush locks so concurrent reads
+    /// and background flushes cannot interleave with or overwrite the disk commit.
+    pub(super) fn with_exclusive_disk_index<T>(
+        &self,
+        root: &Path,
+        removed_hashes: &[String],
+        work: impl FnOnce() -> Result<T, String>,
+    ) -> Result<T, String> {
+        let _io_write = self.write_io()?;
+        let _disk_guard = self.lock_disk_write()?;
+        self.flush_under_disk_lock(false)?;
+        match work() {
+            Ok(value) => {
+                let mut inner = self.lock_inner()?;
+                if inner.root.as_deref() == Some(root) {
+                    for hash in removed_hashes {
+                        inner.remove_entry(hash);
+                    }
+                    // `io_lock.write()` blocked concurrent mutations and we flushed above.
+                    inner.flushed_gen = inner.dirty_gen;
+                }
+                Ok(value)
             }
-            for hash in hashes {
-                inner.remove_entry(hash);
+            Err(error) => {
+                // `work` may have partially updated disk files/index before failing;
+                // drop the cached view so the next access re-syncs cleanly from disk.
+                if let Ok(mut inner) = self.inner.lock() {
+                    if inner.root.as_deref() == Some(root) {
+                        inner.root = None;
+                        inner.reconciled = false;
+                        inner.entries.clear();
+                        inner.total_bytes = 0;
+                        inner.dirty_gen = 0;
+                        inner.flushed_gen = 0;
+                    }
+                }
+                Err(error)
             }
-            inner.flushed_gen = inner.dirty_gen;
         }
     }
 
+    #[cfg(test)]
     pub(super) fn flush_now(&self) -> Result<(), String> {
+        self.flush_now_inner(false)
+    }
+
+    /// Waits for any in-flight thumbnail write/delete (via `io_lock.write()`)
+    /// before flushing all dirty index updates to disk.
+    pub(super) fn flush_for_shutdown(&self) -> Result<(), String> {
+        let _io_write = self.write_io()?;
         self.flush_now_inner(false)
     }
 
     fn drain_dirty_flushes(&self) -> Result<(), String> {
         let result = self.flush_now_inner(true);
-        if result.is_err() {
+        if let Err(error) = &result {
+            eprintln!("缩略图索引异步落盘失败：{error}");
             if let Ok(mut inner) = self.inner.lock() {
                 inner.flush_running = false;
             }
@@ -541,10 +679,11 @@ impl ThumbnailCache {
     }
 
     fn flush_now_inner(&self, clear_running: bool) -> Result<(), String> {
-        let _disk_guard = self
-            .disk_write_lock
-            .lock()
-            .map_err(|_| "缩略图索引落盘锁已损坏".to_string())?;
+        let _disk_guard = self.lock_disk_write()?;
+        self.flush_under_disk_lock(clear_running)
+    }
+
+    fn flush_under_disk_lock(&self, clear_running: bool) -> Result<(), String> {
         loop {
             let pending = {
                 let mut inner = self.lock_inner()?;
@@ -626,6 +765,29 @@ impl ThumbnailCache {
             disk_index_writes: inner.disk_index_writes,
         }
     }
+
+    #[cfg(test)]
+    pub(super) fn lock_disk_write_for_test(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.disk_write_lock.lock().expect("disk write lock")
+    }
+
+    #[cfg(test)]
+    pub(super) fn lock_io_write_for_test(&self) -> std::sync::RwLockWriteGuard<'_, ()> {
+        self.io_lock.write().expect("io write lock")
+    }
+
+    #[cfg(test)]
+    pub(super) fn record_dirty_entry_for_test(
+        &self,
+        hash: String,
+        mime: String,
+        size: u64,
+        last_accessed_at_ms: u64,
+    ) {
+        let mut inner = self.inner.lock().expect("thumbnail cache lock");
+        inner.insert_entry(hash, mime, size, last_accessed_at_ms);
+        inner.mark_dirty();
+    }
 }
 
 pub(super) fn thumbnail_cache(app: &AppHandle) -> ThumbnailCache {
@@ -635,6 +797,13 @@ pub(super) fn thumbnail_cache(app: &AppHandle) -> ThumbnailCache {
 pub(super) fn thumbnail_mimes_snapshot(app: &AppHandle) -> Result<ThumbnailMimeMap, String> {
     let root = library_root(app)?;
     thumbnail_cache(app).mimes_snapshot_at(&root)
+}
+
+pub(super) fn reconcile_and_thumbnail_mimes_snapshot(
+    app: &AppHandle,
+) -> Result<ThumbnailMimeMap, String> {
+    let root = library_root(app)?;
+    thumbnail_cache(app).reconcile_and_mimes_snapshot_at(&root)
 }
 
 pub(super) fn thumbnail_mime_for(app: &AppHandle, hash: &str) -> Result<String, String> {
@@ -652,10 +821,23 @@ pub(super) fn remove_thumbnails_cached(app: &AppHandle, hashes: &[String]) -> Re
     thumbnail_cache(app).remove_many_at(&root, hashes)
 }
 
-/// Flushes any pending thumbnail index writes before exit or mobile suspend.
+/// Synchronously waits for in-flight thumbnail writes and flushes pending index
+/// updates before process exit.
 pub(crate) fn flush_thumbnail_cache(app: &AppHandle) {
     if let Some(state) = app.try_state::<LinkedLibraryWriteState>() {
-        let _ = state.1.flush_now();
+        let _ = state.1.flush_for_shutdown();
+    }
+}
+
+/// Immediately flushes pending thumbnail index updates on a blocking worker so
+/// mobile suspend callbacks never stall the native UI event loop.
+#[cfg(mobile)]
+pub(crate) fn flush_thumbnail_cache_async(app: &AppHandle) {
+    if let Some(state) = app.try_state::<LinkedLibraryWriteState>() {
+        let cache = state.1.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let _ = cache.flush_for_shutdown();
+        });
     }
 }
 
@@ -748,6 +930,27 @@ pub(super) fn thumbnail_hash_from_file_name(name: &str) -> Option<&str> {
     valid_content_hash(hash).then_some(hash)
 }
 
+/// Detects cross-format JPEG/WebP mismatches after an interrupted same-length
+/// overwrite so restart reconciliation drops the stale entry instead of serving
+/// mismatched bytes under the previous MIME.
+fn file_conflicts_with_mime(path: &Path, mime: &str) -> bool {
+    let Ok(mut file) = File::open(path) else {
+        return false;
+    };
+    let mut header = [0u8; 12];
+    let mut read = 0usize;
+    while read < header.len() {
+        match file.read(&mut header[read..]) {
+            Ok(0) => break,
+            Ok(n) => read += n,
+            Err(_) => return false,
+        }
+    }
+    let is_jpeg = read >= 3 && header[0] == 0xFF && header[1] == 0xD8 && header[2] == 0xFF;
+    let is_webp = read >= 12 && &header[0..4] == b"RIFF" && &header[8..12] == b"WEBP";
+    (mime == "image/jpeg" && is_webp) || (mime == "image/webp" && is_jpeg)
+}
+
 /// Repair the regenerable cache after an interrupted file/index commit.
 /// Unindexed `.thumb` files and atomic-write `.tmp` leftovers must not escape
 /// the 100 MiB accounting boundary across restarts.
@@ -778,7 +981,8 @@ pub(super) fn reconcile_thumbnail_cache_at(
                     && !metadata.file_type().is_symlink()
                     && metadata.len() == entry.size
             })
-            .unwrap_or(false);
+            .unwrap_or(false)
+            && !file_conflicts_with_mime(&path, &entry.mime);
         if valid_file {
             retained.push(entry);
         } else {

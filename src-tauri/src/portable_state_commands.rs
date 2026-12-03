@@ -334,17 +334,29 @@ fn parse_release_target(
     }
 }
 
+fn activate_join_error(error: String) -> PortableError {
+    storage_error(format!("资料库激活工作线程失败：{error}")).with_legacy_fallback(false)
+}
+
+fn parse_merge_state(state: serde_json::Value) -> PortableResult<PortableStateV3> {
+    serde_json::from_value(state)
+        .map_err(|error| PortableError::invalid_data(format!("invalid-data：{error}")))
+}
+
 #[tauri::command]
 pub async fn portable_state_activate(app: AppHandle) -> PortableResult<PortableActivationResult> {
-    run_portable_blocking(app, "资料库激活工作线程失败", |app, _manager| {
-        activate_store(app).map_err(|error| {
-            if error.legacy_fallback_allowed.is_some() {
-                error
-            } else {
-                error.with_legacy_fallback(false)
-            }
-        })
-    })
+    run_blocking_cmd(
+        move || {
+            activate_store(&app).map_err(|error| {
+                if error.legacy_fallback_allowed.is_some() {
+                    error
+                } else {
+                    error.with_legacy_fallback(false)
+                }
+            })
+        },
+        activate_join_error,
+    )
     .await
 }
 
@@ -452,10 +464,11 @@ pub async fn portable_state_merge_state(
     migration_mark: Option<String>,
 ) -> PortableResult<PortableStateV3> {
     let _ = (apply_preferences, migration_mark);
-    run_portable_store_blocking(app, "资料合并工作线程失败", move |store| {
-        let incoming: PortableStateV3 = serde_json::from_value(state)
-            .map_err(|error| PortableError::invalid_data(format!("invalid-data：{error}")))?;
-        store.merge_validated_state(incoming)
+    // Parse and validate before touching `PortableStateManager` so malformed
+    // payloads return `invalid-data` without opening or migrating SQLite.
+    run_portable_blocking(app, "资料合并工作线程失败", move |app, manager| {
+        let incoming = parse_merge_state(state)?;
+        with_store_ref(app, manager, |store| store.merge_validated_state(incoming))
     })
     .await
 }
@@ -638,5 +651,29 @@ mod tests {
             },
         );
         assert!(invalid_delete.is_err());
+    }
+
+    #[test]
+    fn merge_state_rejects_malformed_payload_before_activating_store() {
+        let manager = PortableStateManager::default();
+        let err = parse_merge_state(serde_json::json!({})).unwrap_err();
+        assert_eq!(err.code, "invalid-data");
+        assert!(manager.store.lock().unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn activate_worker_panic_forbids_legacy_fallback() {
+        let err = run_blocking_cmd(
+            || -> PortableResult<PortableActivationResult> {
+                panic!("simulated activation panic");
+            },
+            activate_join_error,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code, "storage-error");
+        assert_eq!(err.legacy_fallback_allowed, Some(false));
+        let wire = serde_json::to_value(err).unwrap();
+        assert_eq!(wire["legacyFallbackAllowed"], false);
     }
 }

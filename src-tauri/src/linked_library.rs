@@ -75,6 +75,8 @@ pub(crate) use binding::{
 mod thumbnails;
 use thumbnails::*;
 pub(crate) use thumbnails::flush_thumbnail_cache;
+#[cfg(mobile)]
+pub(crate) use thumbnails::flush_thumbnail_cache_async;
 
 mod store;
 use store::*;

@@ -409,18 +409,98 @@ pub(super) fn delete_records_portable(app: &AppHandle, content_hashes: &[String]
     Ok(())
 }
 
+pub(super) fn load_portable_records_from_store(
+    store: &crate::portable_state::PortableStore,
+) -> crate::portable_state::PortableResult<Vec<LinkedLibraryRecord>> {
+    let projection = store.project_shelf()?;
+    let visible: HashSet<String> = store.local_visible_hashes()?.into_iter().collect();
+    let binding_hashes: HashSet<String> = store.bindings_raw()?.into_keys().collect();
+    let is_new: HashSet<String> = store.local_is_new_hashes()?.into_iter().collect();
+    Ok(linked_records_from_projection(
+        &projection,
+        &visible,
+        &binding_hashes,
+        &is_new,
+    ))
+}
+
+pub(super) fn load_portable_binding_from_store(
+    store: &crate::portable_state::PortableStore,
+    root: &Path,
+    content_hash: &str,
+) -> crate::portable_state::PortableResult<Option<DeviceBinding>> {
+    let Some(raw) = store.binding_raw(content_hash)? else {
+        return Ok(None);
+    };
+    let binding: DeviceBinding = serde_json::from_str(&raw)
+        .map_err(|error| PortableError::storage_error(format!("设备绑定损坏：{error}")))?;
+    if binding.content_hash != content_hash {
+        return Err(PortableError::storage_error(
+            "device_bindings 行内容指纹与键不一致",
+        ));
+    }
+    validate_binding_sources(std::slice::from_ref(&binding), root)
+        .map_err(PortableError::storage_error)?;
+    Ok(Some(binding))
+}
+
+pub(super) fn save_portable_records_in_store(
+    store: &mut crate::portable_state::PortableStore,
+    records: &[LinkedLibraryRecord],
+) -> crate::portable_state::PortableResult<()> {
+    let values: Vec<serde_json::Value> = records
+        .iter()
+        .map(serde_json::to_value)
+        .collect::<Result<_, _>>()
+        .map_err(|error| PortableError::storage_error(format!("无法序列化书库记录：{error}")))?;
+    let visible_hashes: Vec<String> = records
+        .iter()
+        .map(|record| record.content_hash.clone())
+        .collect();
+    let is_new_hashes: Vec<String> = records
+        .iter()
+        .filter(|record| record.is_new)
+        .map(|record| record.content_hash.clone())
+        .collect();
+    store
+        .publish_linked_records_snapshot(values, visible_hashes, is_new_hashes)
+        .map(|_| ())
+}
+
+/// Atomically reads, mutates, and persists a single linked-library record while
+/// holding the portable SQLite store mutex across the entire read-modify-write,
+/// preventing concurrent `portable_state_set_local_visible` updates from being
+/// overwritten by a stale visibility snapshot.
+pub(super) fn mutate_portable_record_in_store(
+    store: &mut crate::portable_state::PortableStore,
+    root: &Path,
+    content_hash: &str,
+    persist_only_is_new: bool,
+    mutate: impl FnOnce(&mut LinkedLibraryRecord),
+) -> crate::portable_state::PortableResult<Result<(LinkedLibraryRecord, Option<DeviceBinding>), String>>
+{
+    let mut records = load_portable_records_from_store(store)?;
+    observe_records_read("v3", records.len());
+    let Some(record) = records
+        .iter_mut()
+        .find(|record| record.content_hash == content_hash)
+    else {
+        return Ok(Err("书库中没有这本书".to_string()));
+    };
+    mutate(record);
+    let updated = record.clone();
+    if persist_only_is_new {
+        store.set_local_is_new(content_hash, false)?;
+    } else {
+        save_portable_records_in_store(store, &records)?;
+    }
+    let binding = load_portable_binding_from_store(store, root, content_hash)?;
+    Ok(Ok((updated, binding)))
+}
+
 pub(super) fn load_portable_records(app: &AppHandle) -> Result<Option<Vec<LinkedLibraryRecord>>, String> {
     crate::portable_state_commands::with_existing_store(app, |store| {
-        let projection = store.project_shelf()?;
-        let visible: HashSet<String> = store.local_visible_hashes()?.into_iter().collect();
-        let binding_hashes: HashSet<String> = store.bindings_raw()?.into_keys().collect();
-        let is_new: HashSet<String> = store.local_is_new_hashes()?.into_iter().collect();
-        Ok(linked_records_from_projection(
-            &projection,
-            &visible,
-            &binding_hashes,
-            &is_new,
-        ))
+        load_portable_records_from_store(store)
     })
     .map_err(|error| error.to_string())
 }
@@ -464,24 +544,8 @@ pub(super) fn save_portable_bindings(app: &AppHandle, bindings: &[DeviceBinding]
 }
 
 pub(super) fn save_portable_records(app: &AppHandle, records: &[LinkedLibraryRecord]) -> Result<Option<()>, String> {
-    let values: Vec<serde_json::Value> = records
-        .iter()
-        .map(|record| serde_json::to_value(record))
-        .collect::<Result<_, _>>()
-        .map_err(|error| format!("无法序列化书库记录：{error}"))?;
-    let visible_hashes: Vec<String> = records
-        .iter()
-        .map(|record| record.content_hash.clone())
-        .collect();
-    let is_new_hashes: Vec<String> = records
-        .iter()
-        .filter(|record| record.is_new)
-        .map(|record| record.content_hash.clone())
-        .collect();
     crate::portable_state_commands::with_existing_store(app, |store| {
-        store
-            .publish_linked_records_snapshot(values, visible_hashes, is_new_hashes)
-            .map(|_| ())
+        save_portable_records_in_store(store, records)
     })
     .map(|result| result.map(|_| ()))
     .map_err(|error| error.to_string())
@@ -708,7 +772,7 @@ pub(super) fn list_records_blocking(app: AppHandle) -> Result<Vec<LinkedLibraryR
     if bindings_changed {
         save_bindings(&app, &bindings)?;
     }
-    let thumbnails = thumbnail_mimes_snapshot(&app)?;
+    let thumbnails = reconcile_and_thumbnail_mimes_snapshot(&app)?;
     Ok(records
         .into_iter()
         .map(|record| {
@@ -794,42 +858,101 @@ pub(super) fn relink_blocking(
         .map_err(|_| "链接书库写入锁已损坏".to_string())?;
     ensure_import_idle(app)?;
     let root = library_root(app)?;
-    let records = load_records(app)?;
-    if !records
-        .iter()
-        .any(|record| record.content_hash == content_hash)
-    {
-        return Err("书库中没有这本书".into());
-    }
-    let mut bindings = load_bindings(app)?;
-    if let Some(existing) = bindings
-        .iter()
-        .find(|binding| binding.content_hash == content_hash)
-    {
-        if existing.storage_kind != StorageKind::Linked {
-            return Err("请通过 Android 系统选择器重新连接或导入原书".into());
+    let new_binding = make_binding(content_hash.clone(), &path, final_snapshot, &metadata);
+    let portable_result = crate::portable_state_commands::with_existing_store(app, |store| {
+        let records = load_portable_records_from_store(store)?;
+        observe_records_read("v3", records.len());
+        let Some(record) = records
+            .into_iter()
+            .find(|record| record.content_hash == content_hash)
+        else {
+            return Ok(Err(LinkedLibraryError::from("书库中没有这本书")));
+        };
+        if let Some(existing) = load_portable_binding_from_store(store, &root, &content_hash)? {
+            if existing.storage_kind != StorageKind::Linked {
+                return Ok(Err(LinkedLibraryError::from(
+                    "请通过 Android 系统选择器重新连接或导入原书",
+                )));
+            }
         }
-    }
-    upsert_binding(
-        &mut bindings,
-        make_binding(content_hash.clone(), &path, final_snapshot, &metadata),
-    );
-    save_bindings(app, &bindings)?;
+        let raw = serde_json::to_string(&new_binding).map_err(|error| {
+            PortableError::storage_error(format!("无法序列化设备绑定：{error}"))
+        })?;
+        store.save_binding_raw(&content_hash, &raw)?;
+        Ok(Ok((record, new_binding.clone())))
+    })
+    .map_err(|error| LinkedLibraryError::from(error.to_string()))?;
+
+    let (record, binding) = match portable_result {
+        Some(result) => result?,
+        None => {
+            let records = load_records_at(&root)?;
+            observe_records_read("legacy-json", records.len());
+            let Some(record) = records
+                .into_iter()
+                .find(|record| record.content_hash == content_hash)
+            else {
+                return Err("书库中没有这本书".into());
+            };
+            let mut bindings = load_bindings_at(&root)?;
+            if let Some(existing) = bindings
+                .iter()
+                .find(|binding| binding.content_hash == content_hash)
+            {
+                if existing.storage_kind != StorageKind::Linked {
+                    return Err("请通过 Android 系统选择器重新连接或导入原书".into());
+                }
+            }
+            upsert_binding(&mut bindings, new_binding.clone());
+            save_bindings_at(&root, &bindings)?;
+            (record, new_binding)
+        }
+    };
     let thumbnail_mime = thumbnail_mime_for(app, &content_hash)?;
-    records
-        .into_iter()
-        .find(|record| record.content_hash == content_hash)
-        .map(|record| {
-            binding_view(
-                record,
-                bindings
-                    .iter()
-                    .find(|binding| binding.content_hash == content_hash),
-                thumbnail_mime,
-                &root,
-            )
-        })
-        .ok_or_else(|| "重新定位后无法读取书籍记录".into())
+    Ok(binding_view(record, Some(&binding), thumbnail_mime, &root))
+}
+
+fn mutate_record_blocking(
+    app: &AppHandle,
+    content_hash: &str,
+    persist_only_is_new: bool,
+    mutate: impl FnOnce(&mut LinkedLibraryRecord),
+) -> Result<LinkedLibraryRecordView, String> {
+    let state = app.state::<LinkedLibraryWriteState>();
+    let _guard = state
+        .0
+        .lock()
+        .map_err(|_| "链接书库写入锁已损坏".to_string())?;
+    let root = library_root(app)?;
+    let mut mutate = Some(mutate);
+    let portable_result = crate::portable_state_commands::with_existing_store(app, |store| {
+        let mutate_fn = mutate.take().expect("mutate closure called once");
+        mutate_portable_record_in_store(store, &root, content_hash, persist_only_is_new, mutate_fn)
+    })
+    .map_err(|error| error.to_string())?;
+
+    let (updated, binding) = match portable_result {
+        Some(result) => result?,
+        None => {
+            let mut records = load_records_at(&root)?;
+            observe_records_read("legacy-json", records.len());
+            let record = records
+                .iter_mut()
+                .find(|record| record.content_hash == content_hash)
+                .ok_or_else(|| "书库中没有这本书".to_string())?;
+            let mutate_fn = mutate.take().expect("mutate closure called once");
+            mutate_fn(record);
+            let updated = record.clone();
+            save_records_at(&root, &records)?;
+            let bindings = load_bindings_at(&root)?;
+            let binding = bindings
+                .into_iter()
+                .find(|binding| binding.content_hash == content_hash);
+            (updated, binding)
+        }
+    };
+    let thumbnail_mime = thumbnail_mime_for(app, content_hash)?;
+    Ok(binding_view(updated, binding.as_ref(), thumbnail_mime, &root))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -846,88 +969,29 @@ pub(super) fn update_progress_blocking(
     anchor_text_snippet: Option<String>,
     media_anchor: Option<LinkedLibraryMediaAnchor>,
 ) -> Result<LinkedLibraryRecordView, String> {
-    let state = app.state::<LinkedLibraryWriteState>();
-    let _guard = state
-        .0
-        .lock()
-        .map_err(|_| "链接书库写入锁已损坏".to_string())?;
-    let root = library_root(app)?;
-    let mut records = load_records(app)?;
-    let record = records
-        .iter_mut()
-        .find(|record| record.content_hash == content_hash)
-        .ok_or_else(|| "书库中没有这本书".to_string())?;
-    apply_progress_update(
-        record,
-        last_read_at_ms,
-        spine_index,
-        page,
-        progress_pct,
-        anchor_index,
-        anchor_ratio,
-        anchor_text_offset,
-        anchor_text_snippet,
-        media_anchor,
-    );
-    save_records(app, &records)?;
-    let bindings = load_bindings(app)?;
-    let thumbnail_mime = thumbnail_mime_for(app, &content_hash)?;
-    records
-        .into_iter()
-        .find(|record| record.content_hash == content_hash)
-        .map(|record| {
-            binding_view(
-                record,
-                bindings
-                    .iter()
-                    .find(|binding| binding.content_hash == content_hash),
-                thumbnail_mime,
-                &root,
-            )
-        })
-        .ok_or_else(|| "更新进度后无法读取书籍记录".into())
+    mutate_record_blocking(app, &content_hash, false, move |record| {
+        apply_progress_update(
+            record,
+            last_read_at_ms,
+            spine_index,
+            page,
+            progress_pct,
+            anchor_index,
+            anchor_ratio,
+            anchor_text_offset,
+            anchor_text_snippet,
+            media_anchor,
+        );
+    })
 }
 
 pub(super) fn mark_opened_blocking(
     app: &AppHandle,
     content_hash: String,
 ) -> Result<LinkedLibraryRecordView, String> {
-    let state = app.state::<LinkedLibraryWriteState>();
-    let _guard = state
-        .0
-        .lock()
-        .map_err(|_| "链接书库写入锁已损坏".to_string())?;
-    let root = library_root(app)?;
-    let mut records = load_records(app)?;
-    let record = records
-        .iter_mut()
-        .find(|record| record.content_hash == content_hash)
-        .ok_or_else(|| "书库中没有这本书".to_string())?;
-    record.is_new = false;
-    if crate::portable_state_commands::with_existing_store(app, |store| {
-        store.set_local_is_new(&content_hash, false)
+    mutate_record_blocking(app, &content_hash, true, |record| {
+        record.is_new = false;
     })
-    .map_err(|error| error.to_string())?
-    .is_none()
-    {
-        save_records_at(&root, &records)?;
-    }
-    let bindings = load_bindings(app)?;
-    let thumbnail_mime = thumbnail_mime_for(app, &content_hash)?;
-    records
-        .into_iter()
-        .find(|record| record.content_hash == content_hash)
-        .map(|record| {
-            binding_view(
-                record,
-                bindings
-                    .iter()
-                    .find(|binding| binding.content_hash == content_hash),
-                thumbnail_mime,
-                &root,
-            )
-        })
-        .ok_or_else(|| "更新打开状态后无法读取书籍记录".into())
 }
 
 pub(super) fn update_bookmarks_blocking(
@@ -935,35 +999,9 @@ pub(super) fn update_bookmarks_blocking(
     content_hash: String,
     bookmarks: Vec<LinkedLibraryBookmark>,
 ) -> Result<LinkedLibraryRecordView, String> {
-    let state = app.state::<LinkedLibraryWriteState>();
-    let _guard = state
-        .0
-        .lock()
-        .map_err(|_| "链接书库写入锁已损坏".to_string())?;
-    let root = library_root(app)?;
-    let mut records = load_records(app)?;
-    let record = records
-        .iter_mut()
-        .find(|record| record.content_hash == content_hash)
-        .ok_or_else(|| "书库中没有这本书".to_string())?;
-    record.bookmarks = bookmarks;
-    save_records(app, &records)?;
-    let bindings = load_bindings(app)?;
-    let thumbnail_mime = thumbnail_mime_for(app, &content_hash)?;
-    records
-        .into_iter()
-        .find(|record| record.content_hash == content_hash)
-        .map(|record| {
-            binding_view(
-                record,
-                bindings
-                    .iter()
-                    .find(|binding| binding.content_hash == content_hash),
-                thumbnail_mime,
-                &root,
-            )
-        })
-        .ok_or_else(|| "更新书签后无法读取书籍记录".into())
+    mutate_record_blocking(app, &content_hash, false, move |record| {
+        record.bookmarks = bookmarks;
+    })
 }
 
 pub(super) fn update_notes_blocking(
@@ -971,35 +1009,9 @@ pub(super) fn update_notes_blocking(
     content_hash: String,
     notes: Vec<LinkedLibraryNote>,
 ) -> Result<LinkedLibraryRecordView, String> {
-    let state = app.state::<LinkedLibraryWriteState>();
-    let _guard = state
-        .0
-        .lock()
-        .map_err(|_| "链接书库写入锁已损坏".to_string())?;
-    let root = library_root(app)?;
-    let mut records = load_records(app)?;
-    let record = records
-        .iter_mut()
-        .find(|record| record.content_hash == content_hash)
-        .ok_or_else(|| "书库中没有这本书".to_string())?;
-    record.notes = notes;
-    save_records(app, &records)?;
-    let bindings = load_bindings(app)?;
-    let thumbnail_mime = thumbnail_mime_for(app, &content_hash)?;
-    records
-        .into_iter()
-        .find(|record| record.content_hash == content_hash)
-        .map(|record| {
-            binding_view(
-                record,
-                bindings
-                    .iter()
-                    .find(|binding| binding.content_hash == content_hash),
-                thumbnail_mime,
-                &root,
-            )
-        })
-        .ok_or_else(|| "更新笔记后无法读取书籍记录".into())
+    mutate_record_blocking(app, &content_hash, false, move |record| {
+        record.notes = notes;
+    })
 }
 
 pub(super) fn replace_records_blocking(
@@ -1206,12 +1218,12 @@ pub(super) fn delete_records(app: &AppHandle, content_hashes: Vec<String>) -> Re
     if portable_store_active(app)? {
         delete_records_portable(app, &content_hashes)?;
     } else {
-        state.1.flush_now()?;
-        delete_records_at(&root, &content_hashes, |target_hashes| {
-            app.state::<AiState>()
-                .cleanup_books_if_present(app, target_hashes)
+        state.1.with_exclusive_disk_index(&root, &content_hashes, || {
+            delete_records_at(&root, &content_hashes, |target_hashes| {
+                app.state::<AiState>()
+                    .cleanup_books_if_present(app, target_hashes)
+            })
         })?;
-        state.1.drop_cached_hashes_at(&root, &content_hashes);
     }
     for hash in &content_hashes {
         let receipt = super::archive_stamp::receipt_path(&root, hash);
