@@ -459,6 +459,36 @@ describe("reader visual paint", () => {
     expect(surface.style.backgroundColor).toBe("transparent");
   });
 
+  it("synchronizes compareOriginal=true across existing surfaces and dim overlay when attaching a new surface", () => {
+    const { host, surface } = setup();
+    const secondSurface = host.ownerDocument.createElement("iframe");
+    host.appendChild(secondSurface);
+    const activePrefs = preferences({ enabled: true, invert: true, dim: 0.35 });
+
+    const first = attachReaderPaint(surface, host, activePrefs, "rgb(255, 255, 255)", { compareOriginal: false });
+    expect(surface.style.filter).toBe("invert(1)");
+    const overlay = host.querySelector(".reader-visual-dim-overlay") as HTMLElement | null;
+    expect(overlay?.style.display).toBe("block");
+
+    // 挂载第二表面时直接携带 compareOriginal=true：不得提前改写状态导致短路，两个表面与调暗层均必须立即清除
+    const second = attachReaderPaint(secondSurface, host, activePrefs, "rgb(255, 255, 255)", { compareOriginal: true });
+    first.update(activePrefs, true);
+    second.update(activePrefs, true);
+    expect(surface.style.filter).toBe("none");
+    expect(secondSurface.style.filter).toBe("none");
+    expect(overlay?.style.display).toBe("none");
+
+    // 退出原图对比后全部恢复
+    first.update(activePrefs, false);
+    expect(surface.style.filter).toBe("invert(1)");
+    expect(secondSurface.style.filter).toBe("invert(1)");
+    expect(overlay?.style.display).toBe("block");
+
+    first.dispose();
+    second.dispose();
+    expect(host.querySelectorAll(".reader-visual-dim-overlay")).toHaveLength(0);
+  });
+
   it("synchronously suspends sharpen on setInteractiveDegraded(true) and restores via rAF on false", () => {
     const rafCallbacks: Array<() => void> = [];
     const cancelledFrames: number[] = [];

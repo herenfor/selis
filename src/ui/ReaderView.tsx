@@ -110,6 +110,7 @@ import { pageRibbonLeft, type RibbonBookmark, type RibbonCue, type RibbonMark, t
 export interface ReaderHandle {
   /** Carry an ongoing host gesture across prepared-layer promotion. */
   previewSwipe?(dx: number | null): void;
+  commitSwipePreview?(dx: number): void;
   nextPage(): void;
   prevPage(): void;
   setPage(i: number): void;
@@ -824,6 +825,8 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     const pendingCold = pendingColdCommitRef.current;
     pendingColdCommitRef.current = null;
     if (pendingCold) pendingCold.consumed = true;
+    // 图片双页容器通过 onBoundarySwipePreview 整体托管跨组位移，不在单个叶视图叠加独立滑出。
+    if (props.onBoundarySwipePreview) return;
     const anim = resolvedTurnAnimation();
     const useExitTransition = anim === "slide" || anim === "cover" || (pendingCold !== null && anim !== "none");
     if (!useExitTransition) {
@@ -3693,17 +3696,16 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     const text = !canTurn
       ? uiText(direction === 1 ? "readerMisc.swipe.end" : "readerMisc.swipe.start")
       : uiText(chapterEdge ? (direction === 1 ? "readerMisc.swipe.nextChapter" : "readerMisc.swipe.prevChapter") : (direction === 1 ? "readerMisc.swipe.nextPage" : "readerMisc.swipe.prevPage")) + (ready ? uiText("readerMisc.swipe.release") : "");
-    if (props.onBoundarySwipePreview) {
-      coldSwipeRef.current = null;
-      props.onBoundarySwipePreview({ offset, opacity: Math.min(1, Math.abs(dx) / PAGED_SWIPE_THRESHOLD_PX),
-        direction: dx < 0 ? "next" : "prev", ready, text });
-      return;
-    }
     const prevCold = coldSwipeRef.current;
     const coldSamples = prevCold && prevCold.direction === direction ? prevCold.samples : [];
     coldSamples.push({ t: performance.now(), x: offset });
     if (coldSamples.length > 8) coldSamples.shift();
     coldSwipeRef.current = { direction, offset, samples: coldSamples };
+    if (props.onBoundarySwipePreview) {
+      props.onBoundarySwipePreview({ offset, opacity: Math.min(1, Math.abs(dx) / PAGED_SWIPE_THRESHOLD_PX),
+        direction: dx < 0 ? "next" : "prev", ready, text });
+      return;
+    }
     main.classList.add("reader-swipe-dragging");
     main.dataset.swipeDirection = direction === 1 ? "next" : "prev";
     main.dataset.swipeReady = String(ready);
@@ -3759,13 +3761,23 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     coldSwipeRef.current = null;
     if (cold && Math.abs(cold.offset) > 0.5) {
       // 冷跨章/书边确认松手：禁止归零回弹（不调 applySwipePreview(null)），
-      // 保留 --reader-swipe-offset 供同步紧随的 beginChapterTurn 原地接管滑出；
+      // 保留位移供同步紧随的 beginChapterTurn 或整组 ImageSpreadReaderView 原地接管；
       // 若同步翻页未触发跨章（如书边），由微任务兜底回弹归零。
-      const main = readerContainerRef.current;
-      if (main) {
-        main.style.removeProperty("--reader-swipe-opacity");
-        delete main.dataset.swipeDirection;
-        delete main.dataset.swipeReady;
+      if (props.onBoundarySwipePreview) {
+        props.onBoundarySwipePreview({
+          offset: cold.offset,
+          opacity: 0,
+          direction: cold.direction === 1 ? "next" : "prev",
+          ready: false,
+          text: "",
+        });
+      } else {
+        const main = readerContainerRef.current;
+        if (main) {
+          main.style.removeProperty("--reader-swipe-opacity");
+          delete main.dataset.swipeDirection;
+          delete main.dataset.swipeReady;
+        }
       }
       const pending = {
         offsetPx: cold.offset,
@@ -3840,6 +3852,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
         applyThemeInPlaceRef.current(theme);
       },
       previewSwipe(dx) { updateSwipePreviewRef.current(dx); },
+      commitSwipePreview(dx) { commitSwipePreviewRef.current(dx); },
       nextPage() {
         turnPageRef.current(1);
       },
@@ -4097,7 +4110,8 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
           else turnPageRef.current(route.direction);
         }}
         onWheel={(event) => {
-          if (overlayInputActive) return;
+          if (overlayInputActive || event.ctrlKey || event.metaKey) return;
+          if (event.deltaY === 0) return;
           // 输入到达优先：先取消未发布的后台任务；具体翻页仍由后面路径决定。
           pauseBackgroundWarmupForInput();
           if (latestRenderSettingsRef.current.readingMode === "scroll") {

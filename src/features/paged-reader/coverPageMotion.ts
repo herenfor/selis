@@ -115,9 +115,15 @@ export class CoverPageMotion implements PageMotionSurfaceDriver {
       if (Math.abs(position - current) < 0.5) return;
       turn = this.beginTurn(position > current ? 1 : -1, current);
       if (!turn) return;
-    } else if (!turn.animation && (position - turn.origin) * (turn.target - turn.origin) < -0.5) {
-      // 拖动中越过起点页向反方向继续拖：原地复用克隆层切换目标页与阴影侧，无闪烁、无重克隆。
-      this.retargetTurn(turn, position > turn.origin ? 1 : -1, turn.origin);
+    } else if (!turn.animation) {
+      const dir = Math.sign(turn.target - turn.origin);
+      if ((position - turn.origin) * dir < -0.5) {
+        // 拖动中越过起点页向反方向继续拖：原地复用克隆层切换目标页与阴影侧，无闪烁、无重克隆。
+        this.retargetTurn(turn, position > turn.origin ? 1 : -1, turn.origin);
+      } else if ((position - turn.target) * dir > 0.5) {
+        // 中断近终点动画后继续同向拖动越过目标屏：向前推进覆盖区间。
+        this.retargetTurn(turn, position > turn.target ? 1 : -1, turn.target);
+      }
     }
     const low = Math.min(turn.origin, turn.target);
     const high = Math.max(turn.origin, turn.target);
@@ -141,36 +147,91 @@ export class CoverPageMotion implements PageMotionSurfaceDriver {
         done();
         return;
       }
-    } else {
-      // 连续快速翻页跨过当前目标屏：在已克隆的覆盖层上直接推进起点到原目标屏、
-      // 底层前进到下一屏，零重新克隆、零闪烁。
-      const requested = this.nearestPage(position);
-      const targetPage = this.nearestPage(turn.target);
-      if (
-        requested !== targetPage &&
-        Math.sign(position - turn.target) === Math.sign(turn.target - turn.origin)
-      ) {
-        this.retargetTurn(turn, requested > targetPage ? 1 : -1, turn.target);
+    }
+
+    // 先采样并取消在途动画，再按真实采样点与请求目标判断是否越出当前区间（同向或反向）。
+    const sampledFrom = turn.animation ? this.read().position : turn.held;
+    const previous = turn.animation;
+    turn.animation = null;
+    turn.held = sampledFrom;
+    this.applyTransform(turn, sampledFrom);
+    previous?.cancel();
+
+    const dir = Math.sign(turn.target - turn.origin);
+    const crossedPastOrigin = dir !== 0 && (position - turn.origin) * dir < -0.5;
+    const crossedPastTarget = dir !== 0 && (position - turn.target) * dir > 0.5;
+    const ticket = ++this.generation;
+
+    if (crossedPastOrigin || crossedPastTarget) {
+      const seamPos = crossedPastOrigin ? turn.origin : turn.target;
+      const destPage = this.nearestPage(position);
+      const seamPage = this.nearestPage(seamPos);
+      if (destPage !== seamPage) {
+        const nextDir = (destPage > seamPage ? 1 : -1) as 1 | -1;
+        const nextOriginPage = destPage - nextDir;
+        const nextOriginOffset = this.options.offsets[nextOriginPage];
+        const finalTarget = this.options.offsets[destPage];
+
+        const launchPhase2 = (phase2DurationMs: number): void => {
+          if (this.disposed || this.turn !== turn || ticket !== this.generation) return;
+          this.retargetTurn(turn, nextDir, nextOriginOffset);
+          this.runSegmentAnimation(
+            turn,
+            nextOriginOffset,
+            finalTarget,
+            { ...plan, durationMs: phase2DurationMs },
+            ticket,
+            () => {
+              this.finishTurn(turn, true, finalTarget, done);
+            },
+          );
+        };
+
+        // 采样点尚未到达接缝边界：先平滑走完当前区间的剩余位移到 0% 或 100% 全遮挡接缝，
+        // 在无视觉跳变的接缝处再切换底层页并启动第二段。
+        if (Math.abs(sampledFrom - seamPos) > 0.5 && plan.durationMs > 0) {
+          const totalDist = Math.abs(seamPos - sampledFrom) + Math.abs(finalTarget - nextOriginOffset);
+          const ratio = totalDist > 0 ? Math.abs(seamPos - sampledFrom) / totalDist : 0.4;
+          const phase1Ms = Math.max(16, Math.min(Math.round(plan.durationMs * 0.6), Math.round(plan.durationMs * ratio)));
+          const phase2Ms = Math.max(16, plan.durationMs - phase1Ms);
+          this.runSegmentAnimation(
+            turn,
+            sampledFrom,
+            seamPos,
+            { ...plan, durationMs: phase1Ms },
+            ticket,
+            () => launchPhase2(phase2Ms),
+          );
+          return;
+        }
+
+        launchPhase2(plan.durationMs);
+        return;
       }
     }
 
     const low = Math.min(turn.origin, turn.target);
     const high = Math.max(turn.origin, turn.target);
     const clampedTarget = Math.max(low, Math.min(high, position));
-    const from = turn.animation ? this.read().position : turn.held;
     const completed = Math.abs(clampedTarget - turn.target) <= Math.abs(clampedTarget - turn.origin);
 
-    const previous = turn.animation;
-    turn.animation = null;
-    turn.held = from;
-    this.applyTransform(turn, from);
-    previous?.cancel();
-
-    const ticket = ++this.generation;
-    if (Math.abs(clampedTarget - from) < 0.5 || plan.durationMs <= 0) {
-      turn.held = clampedTarget;
-      this.applyTransform(turn, clampedTarget);
+    this.runSegmentAnimation(turn, sampledFrom, clampedTarget, plan, ticket, () => {
       this.finishTurn(turn, completed, clampedTarget, done);
+    });
+  }
+
+  private runSegmentAnimation(
+    turn: ActiveCoverTurn,
+    from: number,
+    to: number,
+    plan: SettlePlan,
+    ticket: number,
+    onSegmentComplete: () => void,
+  ): void {
+    if (Math.abs(to - from) < 0.5 || plan.durationMs <= 0) {
+      turn.held = to;
+      this.applyTransform(turn, to);
+      onSegmentComplete();
       return;
     }
 
@@ -180,13 +241,13 @@ export class CoverPageMotion implements PageMotionSurfaceDriver {
     if (desktop) {
       frames.push(
         { transform: this.transformFor(turn.origin, from) },
-        { transform: this.transformFor(turn.origin, clampedTarget) },
+        { transform: this.transformFor(turn.origin, to) },
       );
     } else {
       for (let k = 0; k <= keyframeSegments; k++) {
         const progress = settleProgress(plan, k / keyframeSegments);
         frames.push({
-          transform: this.transformFor(turn.origin, from + (clampedTarget - from) * progress),
+          transform: this.transformFor(turn.origin, from + (to - from) * progress),
           offset: k / keyframeSegments,
         });
       }
@@ -200,7 +261,7 @@ export class CoverPageMotion implements PageMotionSurfaceDriver {
         fill: "both",
       });
     } catch (error) {
-      this.teardownTurn(turn, completed ? clampedTarget : turn.origin);
+      this.teardownTurn(turn, to);
       this.options.onFault(error);
       return;
     }
@@ -210,10 +271,10 @@ export class CoverPageMotion implements PageMotionSurfaceDriver {
       () => {
         if (this.disposed || this.turn !== turn || ticket !== this.generation) return;
         turn.animation = null;
-        turn.held = clampedTarget;
-        this.applyTransform(turn, clampedTarget);
+        turn.held = to;
+        this.applyTransform(turn, to);
         animation.cancel();
-        this.finishTurn(turn, completed, clampedTarget, done);
+        onSegmentComplete();
       },
       (error) => {
         if (this.disposed || this.turn !== turn || ticket !== this.generation) return;
@@ -277,9 +338,12 @@ export class CoverPageMotion implements PageMotionSurfaceDriver {
     const physicalNext = direction * this.sign === 1;
     const pageBg = this.pageBackground();
 
-    const layer = this.doc.createElement("div");
+    // 使用自定义标签（非 div）避免作者 CSS 中的 `div p` / `div img` 意外命中覆盖层副本，
+    // 并将 body 的 padding/border 精确同步到 clipBox 以保持与真实 #epub-viewer 完全一致的几何偏移。
+    const layer = this.doc.createElement("epub-cover-layer");
     layer.setAttribute(COVER_LAYER_ATTR, "1");
     layer.setAttribute("aria-hidden", "true");
+    layer.style.setProperty("display", "block");
     layer.style.setProperty("position", "fixed");
     layer.style.setProperty("inset", "0");
     layer.style.setProperty("z-index", "2");
@@ -288,20 +352,30 @@ export class CoverPageMotion implements PageMotionSurfaceDriver {
     layer.style.setProperty("will-change", "transform");
     layer.style.setProperty("background-color", pageBg);
 
-    const clipBox = this.doc.createElement("div");
+    const clipBox = this.doc.createElement("epub-cover-clip");
+    clipBox.style.setProperty("display", "block");
     clipBox.style.setProperty("position", "absolute");
     clipBox.style.setProperty("inset", "0");
+    clipBox.style.setProperty("box-sizing", "border-box");
     clipBox.style.setProperty("overflow", "hidden");
     clipBox.style.setProperty("background-color", pageBg);
+    this.syncBodyBoxInsets(clipBox, host);
 
     const clone = this.options.viewer.cloneNode(true) as HTMLElement;
     clone.setAttribute("aria-hidden", "true");
     clone.style.setProperty("pointer-events", "none");
+    if (typeof clone.querySelectorAll === "function") {
+      const media = clone.querySelectorAll("video, audio");
+      for (let i = 0; i < media.length; i += 1) {
+        media[i].removeAttribute("autoplay");
+      }
+    }
     clipBox.appendChild(clone);
 
-    const shadow = this.doc.createElement("div");
+    const shadow = this.doc.createElement("epub-cover-shadow");
     shadow.setAttribute(COVER_SHADOW_ATTR, physicalNext ? "next" : "prev");
     shadow.setAttribute("aria-hidden", "true");
+    shadow.style.setProperty("display", "block");
     this.configureShadow(shadow, physicalNext);
 
     layer.appendChild(clipBox);
@@ -327,6 +401,27 @@ export class CoverPageMotion implements PageMotionSurfaceDriver {
     this.applyTransform(turn, origin);
     this.turn = turn;
     return turn;
+  }
+
+  private syncBodyBoxInsets(clipBox: HTMLElement, host: HTMLElement): void {
+    const view = this.doc.defaultView;
+    if (!view || typeof view.getComputedStyle !== "function") return;
+    try {
+      const style = view.getComputedStyle(host);
+      if (!style) return;
+      const sumInset = (pad: string, border: string): string => {
+        const p = Number.parseFloat(pad) || 0;
+        const b = Number.parseFloat(border) || 0;
+        const total = p + b;
+        return total > 0 ? `${total}px` : "0px";
+      };
+      clipBox.style.setProperty("padding-top", sumInset(style.paddingTop, style.borderTopWidth));
+      clipBox.style.setProperty("padding-right", sumInset(style.paddingRight, style.borderRightWidth));
+      clipBox.style.setProperty("padding-bottom", sumInset(style.paddingBottom, style.borderBottomWidth));
+      clipBox.style.setProperty("padding-left", sumInset(style.paddingLeft, style.borderLeftWidth));
+    } catch {
+      /* 降级无 body 内边距同步 */
+    }
   }
 
   private retargetTurn(turn: ActiveCoverTurn, direction: 1 | -1, nextOrigin: number): void {

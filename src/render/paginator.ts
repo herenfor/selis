@@ -6742,7 +6742,7 @@ export class ChapterPaginator {
         this.adoptedPageUncommitted = false;
         this.metrics.currentPage = target;
         this.emit(this.readyState(false));
-        this.scheduleAnchorSample();
+        if (moved) this.scheduleAnchorSample();
         if (options?.userInitiated && moved) this.notifyUserCommit();
         this.syncPageBackgroundSafe();
         return;
@@ -6764,11 +6764,11 @@ export class ChapterPaginator {
       this.clearSearchHighlightForDocument();
       const res = commitSpreadPosition(this.viewportPort, this.spreadLayout, target);
       if (!res.ok) return;
+      const moved = res.page !== previousPage || Math.abs(res.scrollLeft - previousLeft) > 0.5 || adopted;
       this.adoptedPageUncommitted = false;
       this.metrics.currentPage = res.page;
       this.emit(this.readyState(false));
-      this.scheduleAnchorSample();
-      const moved = res.page !== previousPage || Math.abs(res.scrollLeft - previousLeft) > 0.5 || adopted;
+      if (moved) this.scheduleAnchorSample();
       if (options?.userInitiated && moved) this.notifyUserCommit();
       if (this.isDisplayReady) this.prepareMotion();
       return;
@@ -7509,6 +7509,29 @@ export class ChapterPaginator {
     this.reflowMeasureController = null;
     const seq = ++this.reflowSeq;
     const loadSeq = this.loadSeq;
+    // 自定义 CSS 变更可能解除原有隐藏规则（display:none / visibility:hidden），
+    // 若当前已开启非恒等文本投影（简繁/自定义替换），对新显现的未投影文本节点增量补跑投影。
+    if (plan.customCssChanged && this.textProjectionSession && this.activeCompiledTextProjection) {
+      const session = this.textProjectionSession;
+      const compiled = this.activeCompiledTextProjection;
+      const unprojected = collectVisibleTextNodes(doc, viewer).filter(
+        (node) => !isProjectionExcludedTextNode(node) && !session.projectionForNode(node),
+      );
+      if (unprojected.length > 0) {
+        await session.apply(unprojected, compiled, {
+          isCurrent: () =>
+            !this.disposed &&
+            seq === this.reflowSeq &&
+            loadSeq === this.loadSeq &&
+            doc === this.contentDoc &&
+            viewer === this.viewer,
+        });
+        if (this.disposed || seq !== this.reflowSeq || loadSeq !== this.loadSeq) {
+          return false;
+        }
+        this.textIndex = null;
+      }
+    }
     const targetW = this.iframe.clientWidth;
     const targetH = this.iframe.clientHeight;
     this.measuringViewport = { loadSeq, width: targetW, height: targetH };

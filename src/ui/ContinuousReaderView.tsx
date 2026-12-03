@@ -526,6 +526,8 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
     const auxPaginatorRef = useRef<ChapterPaginator | null>(null);
     const auxIframeRef = useRef<HTMLIFrameElement | null>(null);
     const auxRenderSettingsRef = useRef<ReaderSettings | null>(null);
+    const auxReloadSeqRef = useRef(0);
+    const auxReloadInFlightRef = useRef(false);
 
     // 重排补偿：上次稳定阅读位置、待用锚点与合并重测的帧调度
     const lastStableSpotRef = useRef<ReadingSpot | null>(null);
@@ -1965,6 +1967,8 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
         auxPaginatorRef.current = null;
         auxIframeRef.current = null;
         auxRenderSettingsRef.current = null;
+        auxReloadSeqRef.current += 1;
+        auxReloadInFlightRef.current = false;
       };
     }, [clearScrollCooldownTimer]);
 
@@ -2109,7 +2113,6 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
       const debouncer = settingsReloadDebouncerRef.current;
       if (!debouncer) return;
       const reload = (): void => {
-        const latest = desiredSettingsRef.current;
         const projected = new Set(projectionsRef.current.map((projection) => projection.box.key));
         // 等宽/字体重排期间若仍有旧阻尼在跑，它的目标基于旧几何，会把位置拉回。
         dampedScrollRef.current.stop();
@@ -2122,26 +2125,48 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
         }
         const aux = auxPaginatorRef.current;
         if (aux) {
-          const auxPlan = auxRenderSettingsRef.current
-            ? classifySettingsUpdate(auxRenderSettingsRef.current, latest)
-            : plan;
-          if (auxPlan.action === "theme-only") {
-            if (aux.updateTheme(latest.theme)) {
-              auxRenderSettingsRef.current = { ...(auxRenderSettingsRef.current ?? latest), theme: latest.theme };
+          const runAuxSync = (): void => {
+            const currentAux = auxPaginatorRef.current;
+            if (!currentAux) return;
+            const targetSettings = desiredSettingsRef.current;
+            const auxPlan = auxRenderSettingsRef.current
+              ? classifySettingsUpdate(auxRenderSettingsRef.current, targetSettings)
+              : plan;
+            // 若已有在途异步重排（例如 A -> B 尚未提交时又切回 A），不可因与旧已提交值相同而短路为 none，
+            // 必须用最新设置发起接管重排以取消在途 B，避免过期回调将 B 提交到 DOM。
+            if (auxPlan.action === "none" && !auxReloadInFlightRef.current) return;
+            if (auxPlan.action === "theme-only" && !auxReloadInFlightRef.current) {
+              if (currentAux.updateTheme(targetSettings.theme)) {
+                auxRenderSettingsRef.current = { ...(auxRenderSettingsRef.current ?? targetSettings), theme: targetSettings.theme };
+              }
+              return;
             }
-          } else if (auxPlan.action === "style-reflow" && typeof aux.updateSettingsInPlace === "function") {
-            void aux.updateSettingsInPlace(latest).then((ok) => {
-              if (ok && auxPaginatorRef.current === aux) {
-                auxRenderSettingsRef.current = { ...latest };
-              }
-            });
-          } else if (auxPlan.action !== "none") {
-            void aux.reloadWithSettingsAndWaitForDisplay(latest).then((ok) => {
-              if (ok && auxPaginatorRef.current === aux) {
-                auxRenderSettingsRef.current = { ...latest };
-              }
-            });
-          }
+            const seq = ++auxReloadSeqRef.current;
+            auxReloadInFlightRef.current = true;
+            const useInPlace =
+              (auxPlan.action === "style-reflow" || auxPlan.action === "none" || auxPlan.action === "theme-only") &&
+              typeof currentAux.updateSettingsInPlace === "function";
+            const task = useInPlace
+              ? currentAux.updateSettingsInPlace(targetSettings)
+              : currentAux.reloadWithSettingsAndWaitForDisplay(targetSettings);
+            void task.then(
+              (ok) => {
+                if (seq !== auxReloadSeqRef.current || auxPaginatorRef.current !== currentAux) return;
+                auxReloadInFlightRef.current = false;
+                if (ok) {
+                  auxRenderSettingsRef.current = { ...targetSettings };
+                  const newest = desiredSettingsRef.current;
+                  if (classifySettingsUpdate(auxRenderSettingsRef.current, newest).action !== "none") {
+                    runAuxSync();
+                  }
+                }
+              },
+              () => {
+                if (seq === auxReloadSeqRef.current) auxReloadInFlightRef.current = false;
+              },
+            );
+          };
+          runAuxSync();
         }
         scheduleLayoutRemeasure(pendingSpotRef.current);
       };
@@ -2828,6 +2853,8 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
           auxPaginatorRef.current = null;
           auxIframeRef.current = null;
           auxRenderSettingsRef.current = null;
+          auxReloadSeqRef.current += 1;
+          auxReloadInFlightRef.current = false;
         }
         return;
       }
@@ -2909,6 +2936,8 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
               auxIframeRef.current = node;
               // 切换 linear=no 章节时 key 变化并重建 iframe，这里显式销毁上一份 paginator
               auxPaginatorRef.current?.dispose();
+              auxReloadSeqRef.current += 1;
+              auxReloadInFlightRef.current = false;
               const paginator = new ChapterPaginator({
                 mediaText: readerMediaPlaybackText,
                 iframe: node,

@@ -574,7 +574,12 @@ export async function sanitizeChapter(
     const text = stEl.textContent;
     if (text) {
       authorCssTexts.push(text);
-      const rewritten = rewriteCssUrls(text, opts.basePath, urlFor, { archiveReferences: opts.archiveReferences, remoteImageFor, blockExternalImports: true });
+      const rewritten = rewriteCssUrls(text, opts.basePath, urlFor, {
+        archiveReferences: opts.archiveReferences,
+        getText: opts.getText,
+        remoteImageFor,
+        blockExternalImports: true,
+      });
       while (stEl.firstChild) stEl.removeChild(stEl.firstChild);
       stEl.appendChild(doc.createTextNode(rewritten));
     }

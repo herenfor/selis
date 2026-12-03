@@ -371,32 +371,83 @@ function stripPseudoElements(selector: string): string {
   }).trim();
 }
 
+interface CssRuleLike {
+  readonly type?: number;
+  readonly selectorText?: string;
+  readonly style?: CSSStyleDeclaration;
+  readonly cssRules?: ArrayLike<CSSRule>;
+  readonly styleSheet?: CSSStyleSheet | null;
+}
+
+function classifyRuleStyle(style: CSSStyleDeclaration): { hasColor: boolean; hasBg: boolean } {
+  const getProp = (prop: string): string =>
+    typeof style.getPropertyValue === "function" ? style.getPropertyValue(prop) : "";
+  const hasAll = getProp("all").trim() !== "";
+  const hasColor = hasAll || getProp("color").trim() !== "";
+  const hasBg =
+    hasAll ||
+    getProp("background").trim() !== "" ||
+    getProp("background-color").trim() !== "" ||
+    getProp("background-image").trim() !== "" ||
+    getProp("opacity").trim() !== "" ||
+    getProp("display").trim() !== "" ||
+    getProp("visibility").trim() !== "";
+  return { hasColor, hasBg };
+}
+
+/** 检测嵌套在 CSSStyleRule 内部的子规则（CSS Nesting / CSSNestedDeclarations）是否含颜色或背景声明。 */
+function hasNestedContrastDeclarations(rules: ArrayLike<CSSRule>): boolean {
+  for (let i = 0; i < rules.length; i++) {
+    const rule = rules[i] as CssRuleLike | null;
+    if (!rule) continue;
+    if (rule.style) {
+      const { hasColor, hasBg } = classifyRuleStyle(rule.style);
+      if (hasColor || hasBg) return true;
+    }
+    if (rule.cssRules && rule.cssRules.length > 0 && hasNestedContrastDeclarations(rule.cssRules)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function collectCssRuleSelectors(
   rules: ArrayLike<CSSRule>,
   colorSelectors: Set<string>,
   bgSelectors: Set<string>,
+  visitedSheets: Set<CSSStyleSheet>,
+  state: { uncacheable: boolean },
 ): boolean {
   for (let i = 0; i < rules.length; i++) {
-    const rule = rules[i] as CSSRule & {
-      selectorText?: string;
-      style?: CSSStyleDeclaration;
-      cssRules?: ArrayLike<CSSRule>;
-    };
+    const rule = rules[i] as CssRuleLike | null;
     if (!rule) continue;
+    // CSSImportRule: 递归遍历其 styleSheet.cssRules（防循环），不可读或尚未就绪时保守回退全树扫描。
+    if ("styleSheet" in rule || rule.type === 3) {
+      let imported: CSSStyleSheet | null | undefined;
+      try {
+        imported = rule.styleSheet;
+      } catch {
+        return true;
+      }
+      if (!imported) {
+        state.uncacheable = true;
+        return true;
+      }
+      if (!visitedSheets.has(imported)) {
+        visitedSheets.add(imported);
+        try {
+          const importedRules = imported.cssRules;
+          if (importedRules && collectCssRuleSelectors(importedRules, colorSelectors, bgSelectors, visitedSheets, state)) {
+            return true;
+          }
+        } catch {
+          return true;
+        }
+      }
+      continue;
+    }
     if (typeof rule.selectorText === "string" && rule.style) {
-      const style = rule.style;
-      const getProp = (prop: string): string =>
-        typeof style.getPropertyValue === "function" ? style.getPropertyValue(prop) : "";
-      const hasAll = getProp("all").trim() !== "";
-      const hasColor = hasAll || getProp("color").trim() !== "";
-      const hasBg =
-        hasAll ||
-        getProp("background").trim() !== "" ||
-        getProp("background-color").trim() !== "" ||
-        getProp("background-image").trim() !== "" ||
-        getProp("opacity").trim() !== "" ||
-        getProp("display").trim() !== "" ||
-        getProp("visibility").trim() !== "";
+      const { hasColor, hasBg } = classifyRuleStyle(rule.style);
       if (hasColor || hasBg) {
         for (const rawPart of rule.selectorText.split(",")) {
           const cleaned = stripPseudoElements(rawPart);
@@ -406,10 +457,14 @@ function collectCssRuleSelectors(
           if (hasBg) bgSelectors.add(cleaned);
         }
       }
+      // CSS Nesting: 处理完外层样式规则后继续检查嵌套子规则（& / 相对选择器不可直接交给 querySelectorAll）。
+      if (rule.cssRules && rule.cssRules.length > 0) {
+        if (hasNestedContrastDeclarations(rule.cssRules)) return true;
+      }
       continue;
     }
     if (rule.cssRules && rule.cssRules.length > 0) {
-      if (collectCssRuleSelectors(rule.cssRules, colorSelectors, bgSelectors)) {
+      if (collectCssRuleSelectors(rule.cssRules, colorSelectors, bgSelectors, visitedSheets, state)) {
         return true;
       }
     }
@@ -426,11 +481,13 @@ function extractSheetSelectors(sheet: CSSStyleSheet): ExtractedSheetSelectors {
   }
   const colorSet = new Set<string>();
   const bgSet = new Set<string>();
+  const visitedSheets = new Set<CSSStyleSheet>([sheet]);
+  const state = { uncacheable: false };
   let requiresFullWalk = false;
   try {
     const rules = sheet.cssRules;
     if (rules) {
-      requiresFullWalk = collectCssRuleSelectors(rules, colorSet, bgSet);
+      requiresFullWalk = collectCssRuleSelectors(rules, colorSet, bgSet, visitedSheets, state);
     }
   } catch {
     // Cross-origin / inaccessible CSSOM: fall back to full 2-phase walk safely.
@@ -441,7 +498,7 @@ function extractSheetSelectors(sheet: CSSStyleSheet): ExtractedSheetSelectors {
     bgSelectors: Array.from(bgSet),
     requiresFullWalk,
   };
-  if (!isMutableUserCss) {
+  if (!isMutableUserCss && !state.uncacheable) {
     sheetSelectorCache.set(sheet, result);
   }
   return result;
@@ -532,9 +589,83 @@ function commitPendingRepairs(
   return fixed;
 }
 
+interface InheritedRepairState {
+  readonly original: Rgba;
+  readonly repaired: Rgba;
+}
+
+function rgbaEqual(a: Rgba, b: Rgba): boolean {
+  return a.r === b.r && a.g === b.g && a.b === b.b && Math.abs(a.a - b.a) < 1e-4;
+}
+
+function hasExplicitInlineOrLegacyColor(element: Element): boolean {
+  if (element.hasAttribute("color") || element.hasAttribute("text")) return true;
+  const inlineStyle = element.getAttribute("style");
+  return Boolean(inlineStyle && INLINE_COLOR_RE.test(inlineStyle));
+}
+
+function evaluateFullWalkNode(
+  element: Element,
+  style: DarkThemeComputedStyle,
+  background: BackgroundState,
+  inheritedRepair: InheritedRepairState | null,
+  themeForeground: string,
+  themeForegroundRgba: Rgba,
+  adapter: DarkThemeStyleAdapter,
+  options: DarkThemeContrastOptions,
+  pendingRepairs: PendingRepair[],
+): InheritedRepairState | null {
+  if (background.unsafe || element.getAttribute(DARK_THEME_MARKER) === "1") {
+    return null;
+  }
+  const foreground = parseRgba(style.color);
+  if (!foreground) return inheritedRepair;
+
+  const explicitColor = hasExplicitInlineOrLegacyColor(element);
+  const inheritsAncestorRepair =
+    inheritedRepair !== null && !explicitColor && rgbaEqual(foreground, inheritedRepair.original);
+
+  let repair: { color: string; rgba: Rgba } | null = null;
+  if (hasNonWhitespaceText(element)) {
+    // 1) 先按 Phase-1 实际读到的前景色判定（保留 `* { color:#000 }` 与自定义 adapter 语义）。
+    repair = chooseDarkThemeTextRepair({
+      foreground,
+      background: background.color,
+      themeForeground,
+      themeForegroundRgba,
+      userOwnsColor: options.userOwnsColor?.(element) ?? false,
+    });
+    // 2) 若当前未触发修补，但祖先即将被批量改色且本元素继承了该前景色（如黑字祖先下有白底子框），
+    //    按祖先即将写入的新前景色二次复核对比度，防止浅字落到白底子框上失明。
+    if (repair === null && inheritsAncestorRepair && inheritedRepair) {
+      repair = chooseDarkThemeTextRepair({
+        foreground: inheritedRepair.repaired,
+        background: background.color,
+        themeForeground,
+        themeForegroundRgba,
+        userOwnsColor: options.userOwnsColor?.(element) ?? false,
+      });
+    }
+    if (repair !== null) {
+      pendingRepairs.push({
+        element,
+        repaired: repair.color,
+        ...snapshotOriginalColor(element, adapter),
+      });
+    }
+  }
+
+  if (repair !== null) {
+    return { original: foreground, repaired: repair.rgba };
+  }
+  return inheritsAncestorRepair ? inheritedRepair : null;
+}
+
 /**
  * Full-tree 2-phase walk:
- * - Phase 1: Pure read-only top-down DFS (reads `getComputedStyle` once per element).
+ * - Phase 1: Pure read-only top-down DFS (reads `getComputedStyle` once per element)
+ *   with top-down inherited-repair propagation so light child boxes inside a repaired
+ *   dark-text ancestor are also protected.
  * - Phase 2: Pure write batch (zero `getComputedStyle` after first write).
  */
 function applyTwoPhaseFullWalk(
@@ -544,40 +675,253 @@ function applyTwoPhaseFullWalk(
   themeForegroundRgba: Rgba,
   adapter: DarkThemeStyleAdapter,
   options: DarkThemeContrastOptions,
+  preReadBodyStyle?: DarkThemeComputedStyle,
 ): number {
   const pendingRepairs: PendingRepair[] = [];
 
-  const visit = (element: Element, inheritedBackground: BackgroundState): void => {
-    const style = adapter.getComputedStyle(element);
+  const visit = (
+    element: Element,
+    inheritedBackground: BackgroundState,
+    inheritedRepair: InheritedRepairState | null,
+    styleOverride?: DarkThemeComputedStyle,
+  ): void => {
+    const style = styleOverride ?? adapter.getComputedStyle(element);
     if (style.display === "none" || style.visibility === "hidden") return;
     const background = extendBackground(inheritedBackground, style);
-    if (!background.unsafe && element.getAttribute(DARK_THEME_MARKER) !== "1") {
-      const foreground = parseRgba(style.color);
-      if (foreground && hasNonWhitespaceText(element)) {
-        const repair = chooseDarkThemeTextRepair({
-          foreground,
-          background: background.color,
-          themeForeground,
-          themeForegroundRgba,
-          userOwnsColor: options.userOwnsColor?.(element) ?? false,
-        });
-        if (repair !== null) {
-          const snapshot = snapshotOriginalColor(element, adapter);
-          pendingRepairs.push({
-            element,
-            repaired: repair.color,
-            ...snapshot,
-          });
-        }
-      }
-    }
+    const nextInheritedRepair = evaluateFullWalkNode(
+      element,
+      style,
+      background,
+      inheritedRepair,
+      themeForeground,
+      themeForegroundRgba,
+      adapter,
+      options,
+      pendingRepairs,
+    );
     for (let child = element.firstElementChild; child; child = child.nextElementSibling) {
-      visit(child, background);
+      visit(child, background, nextInheritedRepair);
     }
   };
 
-  visit(body, rootBackground);
+  visit(body, rootBackground, null, preReadBodyStyle);
   return commitPendingRepairs(pendingRepairs, adapter, options.records);
+}
+
+interface VisibleBand {
+  readonly minX: number;
+  readonly maxX: number;
+  readonly minY: number;
+  readonly maxY: number;
+}
+
+const PROGRESSIVE_SYNC_THRESHOLD = 150;
+const PROGRESSIVE_SLICE_BUDGET_MS = 4;
+
+function computeVisibleBand(doc: Document): { readonly frameHidden: boolean; readonly band: VisibleBand | null } {
+  const win = doc.defaultView;
+  if (!win) return { frameHidden: false, band: null };
+  const frameEl = win.frameElement as HTMLElement | null;
+  if (frameEl) {
+    const inlineVis = frameEl.style?.visibility;
+    const inlineDisplay = frameEl.style?.display;
+    if (inlineVis === "hidden" || inlineDisplay === "none") {
+      return { frameHidden: true, band: null };
+    }
+  }
+  const vw = win.innerWidth || doc.documentElement?.clientWidth || 0;
+  const vh = win.innerHeight || doc.documentElement?.clientHeight || 0;
+  if (vw <= 0 || vh <= 0) return { frameHidden: false, band: null };
+
+  let minX = 0;
+  let maxX = vw;
+  let minY = 0;
+  let maxY = vh;
+
+  if (frameEl && typeof frameEl.getBoundingClientRect === "function") {
+    const hostWin = frameEl.ownerDocument?.defaultView;
+    const hostW = hostWin?.innerWidth || 0;
+    const hostH = hostWin?.innerHeight || 0;
+    if (hostW > 0 && hostH > 0) {
+      const fRect = frameEl.getBoundingClientRect();
+      minX = Math.max(0, -fRect.left);
+      maxX = Math.min(vw, hostW - fRect.left);
+      minY = Math.max(0, -fRect.top);
+      maxY = Math.min(vh, hostH - fRect.top);
+      if (maxX <= minX || maxY <= minY) {
+        return { frameHidden: true, band: null };
+      }
+    }
+  }
+
+  // ±1 视口余量：确保当前屏与紧邻上一/下一页立即可见，无翻页闪色。
+  const padX = Math.max(vw, 320);
+  const padY = Math.max(vh, 320);
+  return {
+    frameHidden: false,
+    band: {
+      minX: minX - padX,
+      maxX: maxX + padX,
+      minY: minY - padY,
+      maxY: maxY + padY,
+    },
+  };
+}
+
+function intersectsVisibleBand(element: Element, band: VisibleBand): boolean {
+  if (typeof element.getBoundingClientRect !== "function") return true;
+  const rect = element.getBoundingClientRect();
+  if (rect.width === 0 && rect.height === 0) return false;
+  return rect.right >= band.minX && rect.left <= band.maxX && rect.bottom >= band.minY && rect.top <= band.maxY;
+}
+
+export interface ProgressiveDarkContrastHandle {
+  readonly appliedSync: number;
+  cancel(): void;
+}
+
+function applyProgressiveFullWalk(
+  doc: Document,
+  body: Element,
+  rootBackground: BackgroundState,
+  bodyStyle: DarkThemeComputedStyle,
+  themeForeground: string,
+  themeForegroundRgba: Rgba,
+  adapter: DarkThemeStyleAdapter,
+  options: DarkThemeContrastOptions,
+  frameHidden: boolean,
+  band: VisibleBand | null,
+): ProgressiveDarkContrastHandle {
+  const win = doc.defaultView;
+  const canSchedule = Boolean(win && typeof win.requestAnimationFrame === "function");
+  if (!canSchedule || (!frameHidden && (!band || body.getElementsByTagName("*").length <= PROGRESSIVE_SYNC_THRESHOLD))) {
+    return {
+      appliedSync: applyTwoPhaseFullWalk(
+        body,
+        rootBackground,
+        themeForeground,
+        themeForegroundRgba,
+        adapter,
+        options,
+        bodyStyle,
+      ),
+      cancel: () => {},
+    };
+  }
+
+  interface WalkFrame {
+    readonly element: Element;
+    readonly inheritedBackground: BackgroundState;
+    readonly inheritedRepair: InheritedRepairState | null;
+    readonly styleOverride?: DarkThemeComputedStyle;
+  }
+
+  const deferredStack: WalkFrame[] = [];
+  const syncRepairs: PendingRepair[] = [];
+
+  if (frameHidden) {
+    deferredStack.push({ element: body, inheritedBackground: rootBackground, inheritedRepair: null, styleOverride: bodyStyle });
+  } else {
+    const syncStack: WalkFrame[] = [
+      { element: body, inheritedBackground: rootBackground, inheritedRepair: null, styleOverride: bodyStyle },
+    ];
+    while (syncStack.length > 0) {
+      const frame = syncStack.pop()!;
+      if (frame.element !== body && band && !intersectsVisibleBand(frame.element, band)) {
+        deferredStack.push(frame);
+        continue;
+      }
+      const style = frame.styleOverride ?? adapter.getComputedStyle(frame.element);
+      if (style.display === "none" || style.visibility === "hidden") continue;
+      const background = extendBackground(frame.inheritedBackground, style);
+      const nextInheritedRepair = evaluateFullWalkNode(
+        frame.element,
+        style,
+        background,
+        frame.inheritedRepair,
+        themeForeground,
+        themeForegroundRgba,
+        adapter,
+        options,
+        syncRepairs,
+      );
+      const children: Element[] = [];
+      for (let child = frame.element.firstElementChild; child; child = child.nextElementSibling) {
+        children.push(child);
+      }
+      for (let i = children.length - 1; i >= 0; i--) {
+        syncStack.push({
+          element: children[i],
+          inheritedBackground: background,
+          inheritedRepair: nextInheritedRepair,
+        });
+      }
+    }
+  }
+
+  const appliedSync = commitPendingRepairs(syncRepairs, adapter, options.records);
+  if (deferredStack.length === 0) {
+    return { appliedSync, cancel: () => {} };
+  }
+
+  let cancelled = false;
+  let rafId: number | null = null;
+  const nowMs = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
+
+  const runSlice = (): void => {
+    rafId = null;
+    if (cancelled || !doc.body?.isConnected) return;
+    const deadline = nowMs() + PROGRESSIVE_SLICE_BUDGET_MS;
+    const sliceRepairs: PendingRepair[] = [];
+    let processed = 0;
+    while (deferredStack.length > 0 && (processed === 0 || nowMs() < deadline) && processed < 200) {
+      const frame = deferredStack.pop()!;
+      if (!frame.element.isConnected) continue;
+      const style = frame.styleOverride ?? adapter.getComputedStyle(frame.element);
+      if (style.display === "none" || style.visibility === "hidden") continue;
+      const background = extendBackground(frame.inheritedBackground, style);
+      const nextInheritedRepair = evaluateFullWalkNode(
+        frame.element,
+        style,
+        background,
+        frame.inheritedRepair,
+        themeForeground,
+        themeForegroundRgba,
+        adapter,
+        options,
+        sliceRepairs,
+      );
+      const children: Element[] = [];
+      for (let child = frame.element.firstElementChild; child; child = child.nextElementSibling) {
+        children.push(child);
+      }
+      for (let i = children.length - 1; i >= 0; i--) {
+        deferredStack.push({
+          element: children[i],
+          inheritedBackground: background,
+          inheritedRepair: nextInheritedRepair,
+        });
+      }
+      processed += 1;
+    }
+    commitPendingRepairs(sliceRepairs, adapter, options.records);
+    if (!cancelled && deferredStack.length > 0 && doc.body?.isConnected) {
+      rafId = win!.requestAnimationFrame(runSlice);
+    }
+  };
+
+  rafId = win!.requestAnimationFrame(runSlice);
+  return {
+    appliedSync,
+    cancel: () => {
+      cancelled = true;
+      deferredStack.length = 0;
+      if (rafId !== null && typeof win?.cancelAnimationFrame === "function") {
+        win.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+    },
+  };
 }
 
 /**
@@ -594,66 +938,46 @@ function applyNarrowedRealDomContrast(
   themeForegroundRgba: Rgba,
   adapter: DarkThemeStyleAdapter,
   options: DarkThemeContrastOptions,
-): number {
+  progressive = false,
+): ProgressiveDarkContrastHandle {
   const bodyStyle = adapter.getComputedStyle(body);
-  if (bodyStyle.display === "none" || bodyStyle.visibility === "hidden") return 0;
+  if (bodyStyle.display === "none" || bodyStyle.visibility === "hidden") {
+    return { appliedSync: 0, cancel: () => {} };
+  }
   const bodyBackground = extendBackground(rootBackground, bodyStyle);
-  if (bodyBackground.unsafe) return 0;
+  if (bodyBackground.unsafe) {
+    return { appliedSync: 0, cancel: () => {} };
+  }
 
+  const visibility = progressive ? computeVisibleBand(doc) : { frameHidden: false, band: null };
   const extracted = collectAuthorStyleSelectors(doc);
   if (extracted.requiresFullWalk) {
-    // Reuse already-read bodyStyle by running a full 2-phase walk starting at body's children.
-    const pendingRepairs: PendingRepair[] = [];
-    if (body.getAttribute(DARK_THEME_MARKER) !== "1") {
-      const bodyFg = parseRgba(bodyStyle.color);
-      if (bodyFg && hasNonWhitespaceText(body)) {
-        const bodyRepair = chooseDarkThemeTextRepair({
-          foreground: bodyFg,
-          background: bodyBackground.color,
-          themeForeground,
-          themeForegroundRgba,
-          userOwnsColor: options.userOwnsColor?.(body) ?? false,
-        });
-        if (bodyRepair !== null) {
-          pendingRepairs.push({
-            element: body,
-            repaired: bodyRepair.color,
-            ...snapshotOriginalColor(body, adapter),
-          });
-        }
-      }
+    if (progressive) {
+      return applyProgressiveFullWalk(
+        doc,
+        body,
+        rootBackground,
+        bodyStyle,
+        themeForeground,
+        themeForegroundRgba,
+        adapter,
+        options,
+        visibility.frameHidden,
+        visibility.band,
+      );
     }
-    const visit = (element: Element, inheritedBackground: BackgroundState): void => {
-      const style = adapter.getComputedStyle(element);
-      if (style.display === "none" || style.visibility === "hidden") return;
-      const background = extendBackground(inheritedBackground, style);
-      if (!background.unsafe && element.getAttribute(DARK_THEME_MARKER) !== "1") {
-        const foreground = parseRgba(style.color);
-        if (foreground && hasNonWhitespaceText(element)) {
-          const repair = chooseDarkThemeTextRepair({
-            foreground,
-            background: background.color,
-            themeForeground,
-            themeForegroundRgba,
-            userOwnsColor: options.userOwnsColor?.(element) ?? false,
-          });
-          if (repair !== null) {
-            pendingRepairs.push({
-              element,
-              repaired: repair.color,
-              ...snapshotOriginalColor(element, adapter),
-            });
-          }
-        }
-      }
-      for (let child = element.firstElementChild; child; child = child.nextElementSibling) {
-        visit(child, background);
-      }
+    return {
+      appliedSync: applyTwoPhaseFullWalk(
+        body,
+        rootBackground,
+        themeForeground,
+        themeForegroundRgba,
+        adapter,
+        options,
+        bodyStyle,
+      ),
+      cancel: () => {},
     };
-    for (let child = body.firstElementChild; child; child = child.nextElementSibling) {
-      visit(child, bodyBackground);
-    }
-    return commitPendingRepairs(pendingRepairs, adapter, options.records);
   }
 
   // Collect narrowed candidate sets in a single DOM query pass.
@@ -747,15 +1071,18 @@ function applyNarrowedRealDomContrast(
   const pendingRepairs: PendingRepair[] = [];
   const repairedColorByElement = new Map<Element, Rgba>();
 
-  const evaluateCandidate = (element: Element, hasExplicitColorSource: boolean): void => {
+  const evaluateCandidate = (
+    element: Element,
+    hasExplicitColorSource: boolean,
+    outRepairs: PendingRepair[],
+  ): void => {
     const state = readNodeState(element);
     if (state.hidden || state.bg.unsafe) return;
     if (element.getAttribute(DARK_THEME_MARKER) === "1") return;
     if (!hasNonWhitespaceText(element)) return;
 
     // Simulate top-down CSS color inheritance from already-scheduled ancestor repairs:
-    // if an element has no explicit color source of its own, it will inherit its
-    // repaired ancestor's color once Phase 2 commits, avoiding redundant inline writes.
+    // stop at any intermediate ancestor that declared its own explicit color.
     let effectiveForeground = parseRgba(state.style.color);
     if (!hasExplicitColorSource) {
       for (let ancestor = element.parentElement; ancestor; ancestor = ancestor.parentElement) {
@@ -764,6 +1091,7 @@ function applyNarrowedRealDomContrast(
           effectiveForeground = inheritedRepair;
           break;
         }
+        if (colorCandidates.has(ancestor)) break;
         if (ancestor === body) break;
       }
     }
@@ -778,7 +1106,7 @@ function applyNarrowedRealDomContrast(
     });
     if (repair !== null) {
       repairedColorByElement.set(element, repair.rgba);
-      pendingRepairs.push({
+      outRepairs.push({
         element,
         repaired: repair.color,
         ...snapshotOriginalColor(element, adapter),
@@ -786,42 +1114,105 @@ function applyNarrowedRealDomContrast(
     }
   };
 
-  evaluateCandidate(body, true);
+  evaluateCandidate(body, true, pendingRepairs);
 
   // Order candidates top-down (shallowest depth first) so parent repairs are
   // visible to descendants during inheritance simulation.
-  if (checkSet.size > 0) {
-    const ordered = Array.from(checkSet);
-    if (ordered.length > 1) {
-      const depthCache = new Map<Element, number>();
-      const depthOf = (el: Element): number => {
-        const cached = depthCache.get(el);
-        if (cached !== undefined) return cached;
-        let d = 0;
-        for (let cur = el.parentElement; cur && cur !== body; cur = cur.parentElement) d++;
-        depthCache.set(el, d);
-        return d;
-      };
-      ordered.sort((a, b) => depthOf(a) - depthOf(b));
-    }
-    for (const el of ordered) {
-      if (el === body) continue;
-      evaluateCandidate(el, colorCandidates.has(el));
-    }
+  const ordered = checkSet.size > 0 ? Array.from(checkSet) : [];
+  if (ordered.length > 1) {
+    const depthCache = new Map<Element, number>();
+    const depthOf = (el: Element): number => {
+      const cached = depthCache.get(el);
+      if (cached !== undefined) return cached;
+      let d = 0;
+      for (let cur = el.parentElement; cur && cur !== body; cur = cur.parentElement) d++;
+      depthCache.set(el, d);
+      return d;
+    };
+    ordered.sort((a, b) => depthOf(a) - depthOf(b));
   }
 
-  // Phase 2: Pure write batch (zero getComputedStyle calls after first write).
-  return commitPendingRepairs(pendingRepairs, adapter, options.records);
+  const win = doc.defaultView;
+  const shouldSlice =
+    progressive &&
+    Boolean(win && typeof win.requestAnimationFrame === "function") &&
+    (visibility.frameHidden || (visibility.band !== null && ordered.length > PROGRESSIVE_SYNC_THRESHOLD));
+
+  if (!shouldSlice) {
+    for (const el of ordered) {
+      if (el === body) continue;
+      evaluateCandidate(el, colorCandidates.has(el), pendingRepairs);
+    }
+    return {
+      appliedSync: commitPendingRepairs(pendingRepairs, adapter, options.records),
+      cancel: () => {},
+    };
+  }
+
+  const deferredQueue: Element[] = [];
+  for (const el of ordered) {
+    if (el === body) continue;
+    if (visibility.frameHidden || (visibility.band && !intersectsVisibleBand(el, visibility.band))) {
+      deferredQueue.push(el);
+    } else {
+      evaluateCandidate(el, colorCandidates.has(el), pendingRepairs);
+    }
+  }
+  const appliedSync = commitPendingRepairs(pendingRepairs, adapter, options.records);
+  if (deferredQueue.length === 0) {
+    return { appliedSync, cancel: () => {} };
+  }
+
+  let cancelled = false;
+  let rafId: number | null = null;
+  let cursor = 0;
+  const nowMs = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
+
+  const runSlice = (): void => {
+    rafId = null;
+    if (cancelled || !doc.body?.isConnected) return;
+    const deadline = nowMs() + PROGRESSIVE_SLICE_BUDGET_MS;
+    const sliceRepairs: PendingRepair[] = [];
+    let processed = 0;
+    while (cursor < deferredQueue.length && (processed === 0 || nowMs() < deadline) && processed < 200) {
+      const el = deferredQueue[cursor++];
+      if (!el.isConnected) continue;
+      evaluateCandidate(el, colorCandidates.has(el), sliceRepairs);
+      processed += 1;
+    }
+    commitPendingRepairs(sliceRepairs, adapter, options.records);
+    if (!cancelled && cursor < deferredQueue.length && doc.body?.isConnected) {
+      rafId = win!.requestAnimationFrame(runSlice);
+    }
+  };
+
+  rafId = win!.requestAnimationFrame(runSlice);
+  return {
+    appliedSync,
+    cancel: () => {
+      cancelled = true;
+      deferredQueue.length = 0;
+      if (rafId !== null && typeof win?.cancelAnimationFrame === "function") {
+        win.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+    },
+  };
 }
 
-/** Apply conservative dark-theme contrast fixes once to one loaded chapter. */
-export function applyDarkThemeContrast(doc: Document, options: DarkThemeContrastOptions): number {
-  if (options.theme !== "dark" && options.theme !== "gray") return 0;
+function runDarkThemeContrastInternal(
+  doc: Document,
+  options: DarkThemeContrastOptions,
+  progressive: boolean,
+): ProgressiveDarkContrastHandle {
+  if (options.theme !== "dark" && options.theme !== "gray") {
+    return { appliedSync: 0, cancel: () => {} };
+  }
   const themeForeground = options.foreground ?? (options.theme === "gray" ? "#d4d4d8" : "#d4d4d4");
   const themeForegroundRgba = parseRgba(themeForeground);
-  if (!themeForegroundRgba) return 0;
+  if (!themeForegroundRgba) return { appliedSync: 0, cancel: () => {} };
   const adapter = options.adapter ?? defaultAdapter(doc);
-  if (!adapter || !doc.body) return 0;
+  if (!adapter || !doc.body) return { appliedSync: 0, cancel: () => {} };
 
   // Compute the html ancestor baseline once (Phase 1 read).
   const ancestors: Element[] = [];
@@ -832,21 +1223,26 @@ export function applyDarkThemeContrast(doc: Document, options: DarkThemeContrast
   };
   for (const ancestor of ancestors) {
     const style = adapter.getComputedStyle(ancestor);
-    if (style.display === "none" || style.visibility === "hidden") return 0;
+    if (style.display === "none" || style.visibility === "hidden") {
+      return { appliedSync: 0, cancel: () => {} };
+    }
     rootBackground = extendBackground(rootBackground, style);
   }
 
   // Custom adapters (unit test mocks) traverse the full tree in 2 strict phases so
   // mock style maps without real CSS rules/attributes keep exact read parity.
   if (options.adapter) {
-    return applyTwoPhaseFullWalk(
-      doc.body,
-      rootBackground,
-      themeForeground,
-      themeForegroundRgba,
-      adapter,
-      options,
-    );
+    return {
+      appliedSync: applyTwoPhaseFullWalk(
+        doc.body,
+        rootBackground,
+        themeForeground,
+        themeForegroundRgba,
+        adapter,
+        options,
+      ),
+      cancel: () => {},
+    };
   }
 
   return applyNarrowedRealDomContrast(
@@ -857,7 +1253,26 @@ export function applyDarkThemeContrast(doc: Document, options: DarkThemeContrast
     themeForegroundRgba,
     adapter,
     options,
+    progressive,
   );
+}
+
+/** Apply conservative dark-theme contrast fixes once synchronously to one loaded chapter. */
+export function applyDarkThemeContrast(doc: Document, options: DarkThemeContrastOptions): number {
+  return runDarkThemeContrastInternal(doc, options, false).appliedSync;
+}
+
+/**
+ * Progressive dark-theme contrast repair for live theme switches:
+ * patches viewport-visible + ±1 viewport elements synchronously (avoiding flash),
+ * defers hidden spare frames and large off-screen tails to ≤4ms rAF slices, and
+ * returns a `cancel()` handle invoked on theme reversal, takeover, or chapter unload.
+ */
+export function applyDarkThemeContrastProgressive(
+  doc: Document,
+  options: DarkThemeContrastOptions,
+): ProgressiveDarkContrastHandle {
+  return runDarkThemeContrastInternal(doc, options, true);
 }
 
 /**

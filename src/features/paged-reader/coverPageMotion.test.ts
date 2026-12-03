@@ -12,7 +12,7 @@ interface FakeAnimationRun {
   updatePlaybackRate: ReturnType<typeof vi.fn>;
 }
 
-function createFixture(options: { progression?: "ltr" | "rtl"; width?: number; pages?: number } = {}) {
+function createFixture(options: { progression?: "ltr" | "rtl"; width?: number; pages?: number; initial?: number } = {}) {
   const { document } = parseHTML('<html><head></head><body><epub-viewer id="epub-viewer"><p>Hello world</p></epub-viewer></body></html>');
   const viewer = document.getElementById("epub-viewer") as HTMLElement;
   const width = options.width ?? 800;
@@ -84,7 +84,7 @@ function createFixture(options: { progression?: "ltr" | "rtl"; width?: number; p
     return el;
   }) as typeof document.createElement;
 
-  let currentScroll = 0;
+  let currentScroll = options.initial ?? 0;
   const preview = vi.fn((pos: number) => {
     currentScroll = pos;
   });
@@ -241,26 +241,66 @@ describe("CoverPageMotion (pure compositor driver)", () => {
     expect(f.document.querySelector("[data-reader-cover-layer]")).toBeNull();
   });
 
-  it("reuses the cover clone across rapid consecutive forward turns without re-cloning DOM", async () => {
+  it("reuses the cover clone across rapid consecutive forward turns without re-cloning DOM or mid-flight visual jumps", async () => {
     const f = createFixture({ progression: "ltr", width: 800, pages: 4 });
     cleanups.push(f.cleanup);
 
     f.driver.animateTo(800, desktopSettlePlan(800, 800), vi.fn());
     const initialLayer = f.document.querySelector("[data-reader-cover-layer]");
     expect(initialLayer).not.toBeNull();
+    expect(initialLayer!.tagName.toLowerCase()).toBe("epub-cover-layer");
 
-    // Rapid second forward command to page 2 (1600) while page 0 -> 1 is in flight.
+    // Simulate mid-flight at -300px, then issue rapid forward command to page 2 (1600).
+    f.setComputedTransform("translate3d(-300px, 0, 0)");
     const secondDone = vi.fn();
-    f.driver.animateTo(1600, desktopSettlePlan(800, 800), secondDone);
+    f.driver.animateTo(1600, desktopSettlePlan(1300, 800), secondDone);
     expect(f.document.querySelector("[data-reader-cover-layer]")).toBe(initialLayer);
-    expect(f.preview).toHaveBeenLastCalledWith(1600);
     expect(f.runs).toHaveLength(2);
     expect(f.runs[0].cancelled).toBe(true);
+    // Phase 1 finishes sliding page 0 smoothly from -300px to the -800px offscreen seam (no snap!).
+    expect(f.runs[1].frames[0].transform).toBe("translate3d(-300px, 0, 0)");
+    expect(f.runs[1].frames.at(-1)?.transform).toBe("translate3d(-800px, 0, 0)");
 
     f.runs[1].finish();
     await flush();
+    // At the invisible offscreen seam, retargets to page 1 -> 2 and starts Phase 2.
+    expect(f.preview).toHaveBeenLastCalledWith(1600);
+    expect(f.runs).toHaveLength(3);
+    expect(f.runs[2].frames[0].transform).toBe("translate3d(0px, 0, 0)");
+    expect(f.runs[2].frames.at(-1)?.transform).toBe("translate3d(-800px, 0, 0)");
+
+    f.runs[2].finish();
+    await flush();
     expect(secondDone).toHaveBeenCalledTimes(1);
     expect(f.writeRest).toHaveBeenLastCalledWith(1600);
+    expect(f.document.querySelector("[data-reader-cover-layer]")).toBeNull();
+  });
+
+  it("handles mid-flight double reversal (next -> prev -> prev) crossing past old origin to page 0", async () => {
+    const f = createFixture({ progression: "ltr", width: 400, pages: 4, initial: 400 });
+    cleanups.push(f.cleanup);
+
+    // Page 1 (400) -> Page 2 (800)
+    f.driver.animateTo(800, desktopSettlePlan(400, 400), vi.fn());
+    expect(f.runs).toHaveLength(1);
+    f.setComputedTransform("translate3d(-150px, 0, 0)"); // live pos = 550
+
+    // Reverse once -> Page 1 (400), then reverse again -> Page 0 (0) across old origin (400)
+    const finalDone = vi.fn();
+    f.driver.animateTo(0, desktopSettlePlan(-550, 400), finalDone);
+    // Phase 1 closes page 1 back to 0px (400), Phase 2 slides page 1 offscreen right to reveal page 0 (0)
+    expect(f.runs).toHaveLength(2);
+    expect(f.runs[1].frames.at(-1)?.transform).toBe("translate3d(0px, 0, 0)");
+
+    f.runs[1].finish();
+    await flush();
+    expect(f.preview).toHaveBeenLastCalledWith(0);
+    expect(f.runs).toHaveLength(3);
+
+    f.runs[2].finish();
+    await flush();
+    expect(finalDone).toHaveBeenCalledTimes(1);
+    expect(f.writeRest).toHaveBeenLastCalledWith(0);
     expect(f.document.querySelector("[data-reader-cover-layer]")).toBeNull();
   });
 });

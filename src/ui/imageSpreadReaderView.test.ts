@@ -186,7 +186,8 @@ it("routes blank-leaf taps and swipes through the existing owner without consumi
     props.onRequestChapter.mockClear();
     await touch("touchstart", 850);
     await touch("touchmove", 750);
-    expect(previewSwipe).toHaveBeenCalledWith(-100);
+    // P1-01: 横向死区（8px）锁定后扣除死区偏移，rawDx=-100 -> previewDx=-92。
+    expect(previewSwipe).toHaveBeenCalledWith(-92);
     await touch("touchend", 750);
     await compatClick(750);
     expect(props.onRequestChapter).toHaveBeenCalledExactlyOnceWith(2, undefined);

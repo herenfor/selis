@@ -366,4 +366,73 @@ describe("dark theme contrast repair", () => {
     expect(lightBox.hasAttribute(DARK_THEME_MARKER)).toBe(false);
     expect(lightBox.style.color).toBe("");
   });
+
+  it("handles CSS nesting rules, CSSImportRule recursion, and full-tree white-box child inheritance safely", () => {
+    const { document } = parseHTML(`
+      <html><body>
+        <article id="art">暗底黑字祖先<aside id="box">白底继承子框</aside></article>
+        <p id="nested">嵌套黑字</p>
+      </body></html>
+    `);
+    const article = document.getElementById("art")!;
+    const aside = document.getElementById("box")!;
+    const nested = document.getElementById("nested")!;
+
+    // 1) CSS Nesting & CSSImportRule in document.styleSheets trigger full walk (zero skipped dark text)
+    const importedRule = {
+      selectorText: "#art",
+      style: { getPropertyValue: (p: string) => (p === "color" ? "#000" : "") },
+    };
+    const outerNestedRule = {
+      selectorText: "article",
+      style: { getPropertyValue: () => "" },
+      cssRules: [
+        {
+          selectorText: "& .nested",
+          style: { getPropertyValue: (p: string) => (p === "color" ? "#000" : "") },
+        },
+      ],
+    };
+    const fakeSheet = {
+      ownerNode: null,
+      cssRules: [
+        { type: 3, styleSheet: { cssRules: [importedRule] } },
+        outerNestedRule,
+      ],
+    };
+    Object.defineProperty(document, "styleSheets", { value: [fakeSheet], configurable: true });
+
+    const styles = new Map<Element, { color: string; backgroundColor: string }>([
+      [document.documentElement, { color: "rgb(212, 212, 212)", backgroundColor: "rgb(18, 18, 18)" }],
+      [document.body, { color: "rgb(212, 212, 212)", backgroundColor: "rgb(18, 18, 18)" }],
+      [article, { color: "rgb(0, 0, 0)", backgroundColor: "rgba(0, 0, 0, 0)" }],
+      // aside 继承 article 的 rgb(0, 0, 0)，但在白底上；article 修成浅色后 aside 也必须修回深字！
+      [aside, { color: "rgb(0, 0, 0)", backgroundColor: "rgb(255, 255, 255)" }],
+      [nested, { color: "rgb(0, 0, 0)", backgroundColor: "rgba(0, 0, 0, 0)" }],
+    ]);
+
+    Object.defineProperty(document, "defaultView", {
+      value: {
+        getComputedStyle: (el: Element) => {
+          const s = styles.get(el) ?? { color: "rgb(212, 212, 212)", backgroundColor: "rgba(0, 0, 0, 0)" };
+          return {
+            color: s.color,
+            backgroundColor: s.backgroundColor,
+            backgroundImage: "none",
+            opacity: "1",
+            display: "block",
+            visibility: "visible",
+          };
+        },
+      },
+      configurable: true,
+    });
+
+    const records: DarkThemeContrastRecord[] = [];
+    const fixed = applyDarkThemeContrast(document, { theme: "dark", records });
+    expect(fixed).toBe(3);
+    expect(article.style.color).toBe("#d4d4d4");
+    expect(aside.style.color).toBe(DARK_THEME_CANDIDATE);
+    expect(nested.style.color).toBe("#d4d4d4");
+  });
 });

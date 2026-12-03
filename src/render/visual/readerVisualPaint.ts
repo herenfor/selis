@@ -319,9 +319,6 @@ function acquirePaintGroup(
     interactiveDegraded: options?.interactiveDegraded === true,
   };
   existing.surfaces.push(registration);
-  if (options?.compareOriginal !== undefined) {
-    existing.compareOriginal = options.compareOriginal;
-  }
   applySurfaceState(existing, registration);
   return existing;
 }
@@ -495,12 +492,17 @@ export function attachReaderPaint(
   options?: AttachReaderPaintOptions,
 ): ReaderPaintHandle {
   const group = acquirePaintGroup(surface, overlayHost, initial, surfaceBackground, options);
-  if (isGroupDegraded(group) && !group.effectiveDegraded) {
+  const targetCompareOriginal =
+    options?.compareOriginal !== undefined ? options.compareOriginal : group.compareOriginal;
+  if (
+    (isGroupDegraded(group) && !group.effectiveDegraded) ||
+    group.compareOriginal !== targetCompareOriginal
+  ) {
     cancelGroupFrame(group);
     group.forceNextFlush = false;
-    applyGroupPreferences(group, group.preferences, group.compareOriginal, true);
+    applyGroupPreferences(group, group.preferences, targetCompareOriginal, true);
   } else {
-    applyGroupPreferences(group, group.preferences, group.compareOriginal);
+    applyGroupPreferences(group, group.preferences, targetCompareOriginal);
   }
   let disposed = false;
 

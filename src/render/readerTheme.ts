@@ -1,6 +1,6 @@
 import { isBuiltinTheme, isDarkReaderTheme, resolveReaderPalette } from "../config/readerPalette";
 import {
-  applyDarkThemeContrast,
+  applyDarkThemeContrastProgressive,
   revertDarkThemeContrast,
   type DarkThemeContrastRecord,
   type DarkThemeStyleAdapter,
@@ -146,6 +146,7 @@ interface DocThemeState {
   ownerId: number;
   currentTheme: ReaderThemeKind;
   contrastRecords: DarkThemeContrastRecord[];
+  cancelPendingContrast: (() => void) | null;
   authorBgColor: string | null;
   styleEl: HTMLStyleElement | null;
 }
@@ -246,6 +247,7 @@ export function createReaderTheme(options: ReaderThemeOptions): ReaderThemeContr
   const ownerId = ++nextOwnerId;
   let currentTheme: ReaderThemeKind = options.theme;
   let contrastRecords: DarkThemeContrastRecord[] = existingState ? existingState.contrastRecords : [];
+  let cancelPendingContrast: (() => void) | null = existingState?.cancelPendingContrast ?? null;
   let disposed = false;
 
   let styleEl: HTMLStyleElement | null =
@@ -262,11 +264,14 @@ export function createReaderTheme(options: ReaderThemeOptions): ReaderThemeContr
         ownerId,
         currentTheme,
         contrastRecords,
+        cancelPendingContrast,
         authorBgColor,
         styleEl,
       });
     } else {
-      // 全新创建或接管并切换主题
+      // 全新创建或接管并切换主题：先取消前任未完成的离屏切片，再撤销旧修补。
+      cancelPendingContrast?.();
+      cancelPendingContrast = null;
       if (contrastRecords.length > 0) {
         revertDarkThemeContrast(contrastRecords, adapter);
         contrastRecords = [];
@@ -275,17 +280,19 @@ export function createReaderTheme(options: ReaderThemeOptions): ReaderThemeContr
         styleEl.textContent = buildThemeCss(currentTheme, authorBgColor);
       }
       if (isDarkReaderTheme(currentTheme)) {
-        applyDarkThemeContrast(doc, {
+        const handle = applyDarkThemeContrastProgressive(doc, {
           ...darkContrastTheme(currentTheme),
           adapter,
           userOwnsColor,
           records: contrastRecords,
         });
+        cancelPendingContrast = handle.cancel;
       }
       activeDocStates.set(doc, {
         ownerId,
         currentTheme,
         contrastRecords,
+        cancelPendingContrast,
         authorBgColor,
         styleEl,
       });
@@ -305,7 +312,10 @@ export function createReaderTheme(options: ReaderThemeOptions): ReaderThemeContr
       if (!state || state.ownerId !== ownerId) return;
       if (theme === currentTheme) return;
 
-      // 1. 先撤销旧修补，保证 DOM 恢复作者原色
+      // 1. 先取消未完成的离屏切片并撤销旧修补，保证 DOM 恢复作者原色且旧任务绝不迟到回写。
+      state.cancelPendingContrast?.();
+      cancelPendingContrast = null;
+      state.cancelPendingContrast = null;
       if (contrastRecords.length > 0) {
         revertDarkThemeContrast(contrastRecords, adapter);
         contrastRecords = [];
@@ -317,19 +327,21 @@ export function createReaderTheme(options: ReaderThemeOptions): ReaderThemeContr
       }
       styleEl.textContent = buildThemeCss(theme, authorBgColor);
 
-      // 3. 进入深色/灰色时应用新修补
+      // 3. 进入深色/灰色时应用新修补（可见区同步，离屏切片异步可取消）
       if (isDarkReaderTheme(theme)) {
-        applyDarkThemeContrast(doc, {
+        const handle = applyDarkThemeContrastProgressive(doc, {
           ...darkContrastTheme(theme),
           adapter,
           userOwnsColor,
           records: contrastRecords,
         });
+        cancelPendingContrast = handle.cancel;
       }
 
       currentTheme = theme;
       state.currentTheme = theme;
       state.contrastRecords = contrastRecords;
+      state.cancelPendingContrast = cancelPendingContrast;
       state.styleEl = styleEl;
     },
     dispose() {
@@ -339,6 +351,8 @@ export function createReaderTheme(options: ReaderThemeOptions): ReaderThemeContr
       if (doc) {
         const state = activeDocStates.get(doc);
         if (state && state.ownerId === ownerId) {
+          state.cancelPendingContrast?.();
+          cancelPendingContrast = null;
           activeDocStates.delete(doc);
 
           if (contrastRecords.length > 0) {
@@ -352,6 +366,7 @@ export function createReaderTheme(options: ReaderThemeOptions): ReaderThemeContr
         }
       }
 
+      cancelPendingContrast = null;
       contrastRecords = [];
       styleEl = null;
       doc = null;
@@ -371,12 +386,42 @@ export function samePageMargins(
   return true;
 }
 
+function sameCustomFonts(
+  a: ReaderSettings["customFonts"],
+  b: ReaderSettings["customFonts"],
+): boolean {
+  if (a === b) return true;
+  const listA = a ?? [];
+  const listB = b ?? [];
+  if (listA.length !== listB.length) return false;
+  for (let i = 0; i < listA.length; i += 1) {
+    const left = listA[i];
+    const right = listB[i];
+    if (left.family !== right.family || left.url !== right.url) return false;
+  }
+  return true;
+}
+
+function sameBookContentPermissionsOption(
+  a: ReaderSettings["bookContentPermissions"],
+  b: ReaderSettings["bookContentPermissions"],
+): boolean {
+  if (a === b) return true;
+  const aNet = a?.networkEnabled === true;
+  const bNet = b?.networkEnabled === true;
+  const aJs = a?.javascriptEnabled === true;
+  const bJs = b?.javascriptEnabled === true;
+  if (!aNet && !aJs && !bNet && !bJs) return true;
+  if (!a || !b) return false;
+  return aNet === bNet && aJs === bJs && a.signal === b.signal;
+}
+
 /**
  * 比较两份阅读设置中影响几何排版/分栏/字号/字体的属性（不含纯主题颜色与预加载等纯调度属性）。
  */
 export function sameLayoutSettings(a: ReaderSettings, b: ReaderSettings): boolean {
   return (
-    a.bookContentPermissions === b.bookContentPermissions &&
+    sameBookContentPermissionsOption(a.bookContentPermissions, b.bookContentPermissions) &&
     a.fontSizePx === b.fontSizePx &&
     a.fontFamily === b.fontFamily &&
     a.customFontName === b.customFontName &&
@@ -387,8 +432,8 @@ export function sameLayoutSettings(a: ReaderSettings, b: ReaderSettings): boolea
     a.headingFontName === b.headingFontName &&
     a.headingFontSource === b.headingFontSource &&
     a.headingFontId === b.headingFontId &&
-    a.customFonts === b.customFonts &&
-    a.customCss === b.customCss &&
+    sameCustomFonts(a.customFonts, b.customFonts) &&
+    (a.customCss ?? "") === (b.customCss ?? "") &&
     a.gapPx === b.gapPx &&
     a.readingMode === b.readingMode &&
     a.columnsPerView === b.columnsPerView &&
