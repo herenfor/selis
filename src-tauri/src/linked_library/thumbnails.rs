@@ -80,7 +80,8 @@ impl ThumbnailCacheInner {
         self.reconciled = reconciled;
         self.entries.clear();
         self.total_bytes = 0;
-        self.next_seq = 0;
+        // Never reset `next_seq`: keeping it monotonic across reloads/reconciliations
+        // ensures a delayed `evict_stale_entry_at` can never collide with a rewritten entry.
         for entry in index.entries {
             self.insert_entry(
                 entry.content_hash,
@@ -304,8 +305,47 @@ impl ThumbnailCache {
         Ok(())
     }
 
+    fn acquire_loaded_read_io(
+        &self,
+        root: &Path,
+    ) -> Result<std::sync::RwLockReadGuard<'_, ()>, String> {
+        loop {
+            self.ensure_loaded_at(root)?;
+            let guard = self.read_io()?;
+            let loaded = {
+                let inner = self.lock_inner()?;
+                inner.root.as_deref() == Some(root)
+            };
+            if loaded {
+                return Ok(guard);
+            }
+        }
+    }
+
+    fn acquire_loaded_write_io(
+        &self,
+        root: &Path,
+        require_reconciled: bool,
+    ) -> Result<std::sync::RwLockWriteGuard<'_, ()>, String> {
+        loop {
+            if require_reconciled {
+                self.ensure_reconciled_at(root)?;
+            } else {
+                self.ensure_loaded_at(root)?;
+            }
+            let guard = self.write_io()?;
+            let ready = {
+                let inner = self.lock_inner()?;
+                inner.root.as_deref() == Some(root) && (!require_reconciled || inner.reconciled)
+            };
+            if ready {
+                return Ok(guard);
+            }
+        }
+    }
+
     pub(super) fn mime_at(&self, root: &Path, hash: &str) -> Result<String, String> {
-        self.ensure_loaded_at(root)?;
+        let _io_read = self.acquire_loaded_read_io(root)?;
         let inner = self.lock_inner()?;
         Ok(inner
             .entries
@@ -315,7 +355,7 @@ impl ThumbnailCache {
     }
 
     pub(super) fn mimes_snapshot_at(&self, root: &Path) -> Result<ThumbnailMimeMap, String> {
-        self.ensure_loaded_at(root)?;
+        let _io_read = self.acquire_loaded_read_io(root)?;
         let inner = self.lock_inner()?;
         Ok(inner
             .entries
@@ -328,13 +368,18 @@ impl ThumbnailCache {
         &self,
         root: &Path,
     ) -> Result<ThumbnailMimeMap, String> {
-        self.ensure_reconciled_at(root)?;
-        let inner = self.lock_inner()?;
-        Ok(inner
-            .entries
-            .iter()
-            .map(|(hash, entry)| (hash.clone(), entry.mime.clone()))
-            .collect())
+        loop {
+            self.ensure_reconciled_at(root)?;
+            let _io_read = self.read_io()?;
+            let inner = self.lock_inner()?;
+            if inner.root.as_deref() == Some(root) && inner.reconciled {
+                return Ok(inner
+                    .entries
+                    .iter()
+                    .map(|(hash, entry)| (hash.clone(), entry.mime.clone()))
+                    .collect());
+            }
+        }
     }
 
     pub(super) fn read_at(&self, root: &Path, hash: &str) -> Result<Vec<u8>, String> {
@@ -348,9 +393,7 @@ impl ThumbnailCache {
         now: u64,
     ) -> Result<Vec<u8>, String> {
         let path = thumbnail_path_at(root, hash)?;
-        self.ensure_loaded_at(root)?;
-
-        let io_read = self.read_io()?;
+        let io_read = self.acquire_loaded_read_io(root)?;
         let lookup = {
             let inner = self.lock_inner()?;
             inner.entries.get(hash).map(|entry| {
@@ -369,7 +412,7 @@ impl ThumbnailCache {
                 let _io_write = self.write_io()?;
                 let still_missing = {
                     let inner = self.lock_inner()?;
-                    !inner.entries.contains_key(hash)
+                    inner.root.as_deref() == Some(root) && !inner.entries.contains_key(hash)
                 };
                 if still_missing && path.exists() {
                     fs::remove_file(&path)
@@ -413,23 +456,31 @@ impl ThumbnailCache {
             self.evict_stale_entry_at(root, hash, seq, true)?;
             return Err("封面缓存大小异常，已删除".into());
         }
+        if bytes_conflict_with_mime(&bytes, &mime) {
+            drop(file);
+            drop(io_read);
+            self.evict_stale_entry_at(root, hash, seq, true)?;
+            return Err("封面缓存格式异常，已删除".into());
+        }
 
         let mut should_flush = false;
         if now.saturating_sub(last_accessed_at_ms) >= THUMBNAIL_ACCESS_WRITE_INTERVAL_MS {
             let mut inner = self.lock_inner()?;
-            if let Some(entry) = inner.entries.get_mut(hash) {
-                if entry.seq == seq
-                    && now.saturating_sub(entry.last_accessed_at_ms)
-                        >= THUMBNAIL_ACCESS_WRITE_INTERVAL_MS
-                {
-                    let next_seq = inner.next_seq;
-                    inner.next_seq = inner.next_seq.saturating_add(1);
-                    if let Some(entry) = inner.entries.get_mut(hash) {
-                        entry.last_accessed_at_ms = now;
-                        entry.seq = next_seq;
+            if inner.root.as_deref() == Some(root) {
+                if let Some(entry) = inner.entries.get(hash) {
+                    if entry.seq == seq
+                        && now.saturating_sub(entry.last_accessed_at_ms)
+                            >= THUMBNAIL_ACCESS_WRITE_INTERVAL_MS
+                    {
+                        let next_seq = inner.next_seq;
+                        inner.next_seq = inner.next_seq.saturating_add(1);
+                        if let Some(entry) = inner.entries.get_mut(hash) {
+                            entry.last_accessed_at_ms = now;
+                            entry.seq = next_seq;
+                        }
+                        inner.mark_dirty();
+                        should_flush = true;
                     }
-                    inner.mark_dirty();
-                    should_flush = true;
                 }
             }
         }
@@ -440,7 +491,7 @@ impl ThumbnailCache {
         Ok(bytes)
     }
 
-    fn evict_stale_entry_at(
+    pub(super) fn evict_stale_entry_at(
         &self,
         root: &Path,
         hash: &str,
@@ -450,10 +501,11 @@ impl ThumbnailCache {
         let _io_write = self.write_io()?;
         let matches = {
             let inner = self.lock_inner()?;
-            inner
-                .entries
-                .get(hash)
-                .is_some_and(|entry| entry.seq == expected_seq)
+            inner.root.as_deref() == Some(root)
+                && inner
+                    .entries
+                    .get(hash)
+                    .is_some_and(|entry| entry.seq == expected_seq)
         };
         if !matches {
             return Ok(());
@@ -467,10 +519,11 @@ impl ThumbnailCache {
         }
         let changed = {
             let mut inner = self.lock_inner()?;
-            if inner
-                .entries
-                .get(hash)
-                .is_some_and(|entry| entry.seq == expected_seq)
+            if inner.root.as_deref() == Some(root)
+                && inner
+                    .entries
+                    .get(hash)
+                    .is_some_and(|entry| entry.seq == expected_seq)
             {
                 inner.remove_entry(hash);
                 inner.mark_dirty();
@@ -504,9 +557,7 @@ impl ThumbnailCache {
         now: u64,
     ) -> Result<(), String> {
         let path = thumbnail_path_at(root, hash)?;
-        self.ensure_reconciled_at(root)?;
-
-        let _io_write = self.write_io()?;
+        let _io_write = self.acquire_loaded_write_io(root, true)?;
         atomic_write_bytes(&path, bytes)?;
 
         let (evict_hashes, mime_changed) = {
@@ -571,9 +622,7 @@ impl ThumbnailCache {
         for hash in hashes {
             paths.push((hash.as_str(), thumbnail_path_at(root, hash)?));
         }
-        self.ensure_loaded_at(root)?;
-
-        let _io_write = self.write_io()?;
+        let _io_write = self.acquire_loaded_write_io(root, false)?;
         let mut removed_hashes = Vec::with_capacity(paths.len());
         let mut remove_error = None;
         for (hash, path) in paths {
@@ -788,6 +837,15 @@ impl ThumbnailCache {
         inner.insert_entry(hash, mime, size, last_accessed_at_ms);
         inner.mark_dirty();
     }
+    #[cfg(test)]
+    pub(super) fn entry_seq_for_test(&self, hash: &str) -> Option<u64> {
+        self.inner
+            .lock()
+            .expect("thumbnail cache lock")
+            .entries
+            .get(hash)
+            .map(|entry| entry.seq)
+    }
 }
 
 pub(super) fn thumbnail_cache(app: &AppHandle) -> ThumbnailCache {
@@ -931,8 +989,14 @@ pub(super) fn thumbnail_hash_from_file_name(name: &str) -> Option<&str> {
 }
 
 /// Detects cross-format JPEG/WebP mismatches after an interrupted same-length
-/// overwrite so restart reconciliation drops the stale entry instead of serving
-/// mismatched bytes under the previous MIME.
+/// overwrite so both direct cold reads and restart reconciliation reject
+/// mismatched bytes instead of serving them under the stale MIME.
+fn bytes_conflict_with_mime(bytes: &[u8], mime: &str) -> bool {
+    let is_jpeg = bytes.len() >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF;
+    let is_webp = bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP";
+    (mime == "image/jpeg" && is_webp) || (mime == "image/webp" && is_jpeg)
+}
+
 fn file_conflicts_with_mime(path: &Path, mime: &str) -> bool {
     let Ok(mut file) = File::open(path) else {
         return false;
@@ -946,9 +1010,7 @@ fn file_conflicts_with_mime(path: &Path, mime: &str) -> bool {
             Err(_) => return false,
         }
     }
-    let is_jpeg = read >= 3 && header[0] == 0xFF && header[1] == 0xD8 && header[2] == 0xFF;
-    let is_webp = read >= 12 && &header[0..4] == b"RIFF" && &header[8..12] == b"WEBP";
-    (mime == "image/jpeg" && is_webp) || (mime == "image/webp" && is_jpeg)
+    bytes_conflict_with_mime(&header[..read], mime)
 }
 
 /// Repair the regenerable cache after an interrupted file/index commit.

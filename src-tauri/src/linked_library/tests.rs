@@ -2387,22 +2387,42 @@ async fn same_length_format_overwrite_flushes_immediately_and_reconcile_rejects_
     assert_eq!(disk_index.entries[0].mime, "image/webp");
 
     // Simulate a hard crash between file replace and index commit: stale JPEG index + same-size WebP file.
-    save_thumbnail_index_at(
-        root,
-        &ThumbnailIndex {
-            entries: vec![ThumbnailEntry {
-                content_hash: hash.clone(),
-                mime: "image/jpeg".into(),
-                size: webp_bytes.len() as u64,
-                last_accessed_at_ms: 1_000,
-            }],
-        },
-    )
-    .unwrap();
+    // Case 1: direct cold thumbnail_read as the first entry point must reject mismatched bytes and clean up.
+    let seed_crash = |target_root: &Path| {
+        fs::create_dir_all(thumbnails_root_at(target_root)).unwrap();
+        fs::write(thumbnail_path_at(target_root, &hash).unwrap(), webp_bytes).unwrap();
+        save_thumbnail_index_at(
+            target_root,
+            &ThumbnailIndex {
+                entries: vec![ThumbnailEntry {
+                    content_hash: hash.clone(),
+                    mime: "image/jpeg".into(),
+                    size: webp_bytes.len() as u64,
+                    last_accessed_at_ms: 1_000,
+                }],
+            },
+        )
+        .unwrap();
+    };
+    let dir_cold_read = tempfile::tempdir().unwrap();
+    seed_crash(dir_cold_read.path());
+    let cold_reader = ThumbnailCache::with_config(4096, std::time::Duration::ZERO);
+    let cold_err = cold_reader
+        .read_at_with_time(dir_cold_read.path(), &hash, 3_000)
+        .unwrap_err();
+    assert_eq!(cold_err, "封面缓存格式异常，已删除");
+    assert!(!thumbnail_path_at(dir_cold_read.path(), &hash).unwrap().exists());
+    assert_eq!(cold_reader.stats().entry_count, 0);
+
+    // Case 2: list_records reconciliation as the first entry point also removes the mismatched entry.
+    let dir_reconcile = tempfile::tempdir().unwrap();
+    seed_crash(dir_reconcile.path());
     let restarted = ThumbnailCache::with_config(4096, std::time::Duration::ZERO);
-    let mimes = restarted.reconcile_and_mimes_snapshot_at(root).unwrap();
+    let mimes = restarted
+        .reconcile_and_mimes_snapshot_at(dir_reconcile.path())
+        .unwrap();
     assert!(mimes.is_empty());
-    assert!(!thumbnail_path_at(root, &hash).unwrap().exists());
+    assert!(!thumbnail_path_at(dir_reconcile.path(), &hash).unwrap().exists());
 }
 
 #[test]
@@ -2493,4 +2513,141 @@ fn cold_thumbnail_read_reports_size_anomaly_and_cold_mime_lookup_skips_reconcile
     assert_eq!(err, "封面缓存大小异常，已删除");
     assert!(!thumbnail_path_at(root, &hash_bad_size).unwrap().exists());
     assert_eq!(cache_for_read.stats().reconcile_runs, 0);
+}
+
+#[test]
+fn portable_progress_update_preserves_hidden_flag_of_bound_book() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let hash_a = "a".repeat(64);
+    let hash_b = "b".repeat(64);
+    let book_b = root.join("books").join(format!("{hash_b}.epub"));
+    fs::create_dir_all(book_b.parent().unwrap()).unwrap();
+    fs::write(&book_b, b"book b bytes").unwrap();
+    let snap_b = snapshot(&book_b).unwrap();
+
+    let mut store = crate::portable_state::PortableStore::open_in_memory().unwrap();
+    store
+        .publish_linked_records_snapshot(
+            vec![
+                serde_json::to_value(bk2_record(&hash_a, 10)).unwrap(),
+                serde_json::to_value(bk2_record(&hash_b, 20)).unwrap(),
+            ],
+            vec![hash_a.clone(), hash_b.clone()],
+            vec![],
+        )
+        .unwrap();
+    let binding_b = sample_managed_binding(&hash_b, snap_b);
+    store
+        .save_binding_raw(&hash_b, &serde_json::to_string(&binding_b).unwrap())
+        .unwrap();
+    store.set_local_visible(&hash_b, false).unwrap();
+    assert_eq!(store.local_visible_hashes().unwrap(), vec![hash_a.clone()]);
+
+    // Updating A must NOT re-add bound-but-hidden B into local_visible_hashes.
+    mutate_portable_record_in_store(&mut store, root, &hash_a, false, |record| {
+        apply_progress_update(record, 5_000, 1, 3, 40, None, None, None, None, None);
+    })
+    .unwrap()
+    .unwrap();
+    assert_eq!(store.local_visible_hashes().unwrap(), vec![hash_a]);
+}
+
+#[test]
+fn failed_legacy_delete_invalidation_never_causes_concurrent_read_to_delete_other_thumbnail() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_path_buf();
+    let hash_a = "a".repeat(64);
+    let hash_b = "b".repeat(64);
+    let cache = ThumbnailCache::with_config(4096, std::time::Duration::ZERO);
+    cache
+        .write_at_with_time(&root, &hash_a, "image/webp", b"thumb-a", 1_000)
+        .unwrap();
+    cache
+        .write_at_with_time(&root, &hash_b, "image/webp", b"thumb-b", 1_000)
+        .unwrap();
+    cache.flush_now().unwrap();
+
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    let (resume_tx, resume_rx) = std::sync::mpsc::channel();
+    let cache_for_delete = cache.clone();
+    let root_for_delete = root.clone();
+    let hash_a_for_delete = hash_a.clone();
+    let delete_thread = std::thread::spawn(move || {
+        cache_for_delete.with_exclusive_disk_index(
+            &root_for_delete,
+            std::slice::from_ref(&hash_a_for_delete),
+            || {
+                entered_tx.send(()).unwrap();
+                resume_rx.recv().unwrap();
+                Err::<(), String>("simulated legacy delete failure".into())
+            },
+        )
+    });
+
+    // Wait until legacy delete holds io_lock.write().
+    entered_rx.recv().unwrap();
+
+    // Concurrent read of B passes ensure_loaded_at (root matches) and blocks on io_lock.read().
+    let cache_for_read = cache.clone();
+    let root_for_read = root.clone();
+    let hash_b_for_read = hash_b.clone();
+    let read_thread = std::thread::spawn(move || {
+        cache_for_read.read_at_with_time(&root_for_read, &hash_b_for_read, 1_500)
+    });
+
+    std::thread::sleep(std::time::Duration::from_millis(25));
+    // Now let legacy delete fail (which clears inner.root and inner.entries) and release io_lock.
+    resume_tx.send(()).unwrap();
+
+    assert!(delete_thread.join().unwrap().is_err());
+    let bytes_b = read_thread.join().unwrap().unwrap();
+    assert_eq!(bytes_b, b"thumb-b");
+    assert!(thumbnail_path_at(&root, &hash_b).unwrap().exists());
+    assert!(load_thumbnail_index_at(&root)
+        .unwrap()
+        .entries
+        .iter()
+        .any(|entry| entry.content_hash == hash_b));
+}
+
+#[test]
+fn delayed_cold_read_self_heal_never_deletes_rewritten_thumbnail_after_reconcile() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let hash_a = "9".repeat(64);
+    fs::create_dir_all(thumbnails_root_at(root)).unwrap();
+    fs::write(thumbnail_path_at(root, &hash_a).unwrap(), b"bad").unwrap();
+    save_thumbnail_index_at(
+        root,
+        &ThumbnailIndex {
+            entries: vec![ThumbnailEntry {
+                content_hash: hash_a.clone(),
+                mime: "image/jpeg".into(),
+                size: 10,
+                last_accessed_at_ms: 100,
+            }],
+        },
+    )
+    .unwrap();
+
+    let cache = ThumbnailCache::with_config(4096, std::time::Duration::ZERO);
+    // Cold load observes A's initial seq (simulating a cold read detecting size mismatch and dropping io_read).
+    cache.ensure_loaded_at(root).unwrap();
+    let old_seq = cache.entry_seq_for_test(&hash_a).unwrap();
+
+    // Before the delayed self-heal acquires io_write, a writer reconciles (clearing bad A) and writes fresh valid A.
+    cache
+        .write_at_with_time(root, &hash_a, "image/webp", b"fixed-valid", 2_000)
+        .unwrap();
+    let new_seq = cache.entry_seq_for_test(&hash_a).unwrap();
+    assert!(new_seq > old_seq, "seq must stay monotonic across reconcile reload");
+
+    // Delayed self-heal with old_seq must be a no-op and leave fresh valid A intact.
+    cache.evict_stale_entry_at(root, &hash_a, old_seq, true).unwrap();
+    assert!(thumbnail_path_at(root, &hash_a).unwrap().exists());
+    assert_eq!(
+        cache.read_at_with_time(root, &hash_a, 2_100).unwrap(),
+        b"fixed-valid"
+    );
 }

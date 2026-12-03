@@ -165,6 +165,35 @@ pub(crate) fn with_existing_store<R: Runtime, T>(
     }
 }
 
+fn with_store_or_legacy_for_manager<T, E>(
+    manager: &PortableStateManager,
+    work: impl FnOnce(Option<&mut PortableStore>) -> Result<T, E>,
+) -> Result<T, E>
+where
+    E: From<String>,
+{
+    let mut guard = manager
+        .store
+        .lock()
+        .map_err(|_| E::from(storage_error("可移植资料仓储锁已损坏").to_string()))?;
+    work(guard.as_mut())
+}
+
+/// Runs either the portable SQLite branch or the legacy JSON branch while
+/// holding the `PortableStateManager` mutex across the entire operation, so
+/// concurrent `portable_state_activate` cannot migrate past an in-flight legacy
+/// JSON write.
+pub(crate) fn with_store_or_legacy<R: Runtime, T, E>(
+    app: &AppHandle<R>,
+    work: impl FnOnce(Option<&mut PortableStore>) -> Result<T, E>,
+) -> Result<T, E>
+where
+    E: From<String>,
+{
+    let manager = app.state::<PortableStateManager>();
+    with_store_or_legacy_for_manager(&manager, work)
+}
+
 fn with_store_ref<R: Runtime, T>(
     app: &AppHandle<R>,
     manager: &PortableStateManager,
@@ -675,5 +704,98 @@ mod tests {
         assert_eq!(err.legacy_fallback_allowed, Some(false));
         let wire = serde_json::to_value(err).unwrap();
         assert_eq!(wire["legacyFallbackAllowed"], false);
+    }
+
+    #[test]
+    fn with_store_or_legacy_serializes_legacy_write_before_activation_migration() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        let hash = "a".repeat(64);
+        let initial = serde_json::json!([{
+            "contentHash": hash,
+            "title": "Book A",
+            "creator": "",
+            "language": "",
+            "fileName": "a.epub",
+            "addedAtMs": 1000,
+            "lastReadAtMs": 0,
+            "spineIndex": 0,
+            "page": 0,
+            "progressPct": 0,
+            "anchorIndex": null,
+            "anchorRatio": null,
+            "bookmarks": [],
+            "notes": [],
+            "isNew": true
+        }]);
+        std::fs::write(
+            root.join("library-records.json"),
+            serde_json::to_vec(&initial).unwrap(),
+        )
+        .unwrap();
+
+        let manager = std::sync::Arc::new(PortableStateManager::default());
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (resume_tx, resume_rx) = std::sync::mpsc::channel();
+
+        let manager_legacy = std::sync::Arc::clone(&manager);
+        let root_legacy = root.clone();
+        let hash_legacy = hash.clone();
+        let legacy_thread = std::thread::spawn(move || {
+            with_store_or_legacy_for_manager::<(), String>(&manager_legacy, |store| {
+                assert!(store.is_none(), "store must still be uninitialized");
+                entered_tx.send(()).unwrap();
+                resume_rx.recv().unwrap();
+                let updated = serde_json::json!([{
+                    "contentHash": hash_legacy,
+                    "title": "Book A",
+                    "creator": "",
+                    "language": "",
+                    "fileName": "a.epub",
+                    "addedAtMs": 1000,
+                    "lastReadAtMs": 0,
+                    "spineIndex": 0,
+                    "page": 0,
+                    "progressPct": 0,
+                    "anchorIndex": null,
+                    "anchorRatio": null,
+                    "bookmarks": [],
+                    "notes": [],
+                    "isNew": false
+                }]);
+                std::fs::write(
+                    root_legacy.join("library-records.json"),
+                    serde_json::to_vec(&updated).unwrap(),
+                )
+                .map_err(|error| error.to_string())
+            })
+            .unwrap();
+        });
+
+        entered_rx.recv().unwrap();
+
+        let activated = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let activated_worker = std::sync::Arc::clone(&activated);
+        let manager_activate = std::sync::Arc::clone(&manager);
+        let root_activate = root.clone();
+        let activate_thread = std::thread::spawn(move || {
+            let mut guard = manager_activate.store.lock().unwrap();
+            let mut store = PortableStore::open(&root_activate.join("library.sqlite3")).unwrap();
+            store.migrate_legacy(&root_activate).unwrap();
+            *guard = Some(store);
+            activated_worker.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+
+        // Activation must wait until the in-flight legacy JSON write finishes.
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        assert!(!activated.load(std::sync::atomic::Ordering::SeqCst));
+
+        resume_tx.send(()).unwrap();
+        legacy_thread.join().unwrap();
+        activate_thread.join().unwrap();
+
+        let guard = manager.store.lock().unwrap();
+        let store = guard.as_ref().unwrap();
+        assert!(store.local_is_new_hashes().unwrap().is_empty());
     }
 }
