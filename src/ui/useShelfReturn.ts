@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { canPageTransition, runPageTransition } from "./pageTransition";
 import "./shelfReturn.css";
 
@@ -53,11 +53,11 @@ export function useShelfReturn(view: "shelf" | "reader"): ShelfReturn {
       setPhase("idle");
     }
   }, []);
-  return {
+  return useMemo(() => ({
     preparing: phase === "preparing",
     covering: phase === "covering",
     visible: view === "shelf" || phase !== "idle",
     chromeView: phase === "covering" ? "shelf" : view,
     run,
-  };
+  }), [phase, run, view]);
 }

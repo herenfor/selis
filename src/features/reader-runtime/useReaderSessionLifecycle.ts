@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import { disposeBook } from "../../core/book";
 import type { Stamp } from "../../core/portableState/portable-register-core";
 import type { ChapterState } from "../../render/paginator";
@@ -283,14 +283,14 @@ export function useReaderSessionLifecycle({
     firstSampleFailureRecordedRef,
   } = progressRuntime;
 
-  const readerLoadFeedback = resolveReaderLoadFeedback({
+  const readerLoadFeedback = useMemo(() => resolveReaderLoadFeedback({
     visible: view === "reader" && ready,
     displayReady: readerDisplayReady,
     displayedOnce,
     chapter: chapterShellState.status === "ready"
       ? { ...chapterShellState, empty: chapterShellState.empty ?? false, pageCount: 1, currentPage: 0 }
       : chapterShellState,
-  });
+  }), [view, ready, readerDisplayReady, displayedOnce, chapterShellState]);
 
   // A11：多本书标签页。只挂一个阅读器：切标签 = 走现有“返回书架”保存并释放当前书，
   // 等会话清理 effect 提交后再走现有“从书架打开”。阅读层与分页器不感知标签。
@@ -314,8 +314,9 @@ export function useReaderSessionLifecycle({
       : null,
     readerIdleGate,
   );
-  const prepareAaPanel = useCallback(() => openingPanels.prepared(bookKey, "aa"), [openingPanels, bookKey]);
-  const prepareTocPanel = useCallback(() => openingPanels.prepared(bookKey, "toc"), [openingPanels, bookKey]);
+  const openingPanelsPrepared = openingPanels.prepared;
+  const prepareAaPanel = useCallback(() => openingPanelsPrepared(bookKey, "aa"), [openingPanelsPrepared, bookKey]);
+  const prepareTocPanel = useCallback(() => openingPanelsPrepared(bookKey, "toc"), [openingPanelsPrepared, bookKey]);
 
   // 标签条的“＋”（只开一本时也有）和“+N”面板也在阅读安静时画一次（电脑和安卓都画）。
   const readerTabsWarm = readerTabsVisible && view === "reader";

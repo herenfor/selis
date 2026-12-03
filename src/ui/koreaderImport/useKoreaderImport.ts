@@ -4,7 +4,7 @@
  * native session; a reply that arrives after the dialog moved on is dropped.
  * Parsing and XPointer conversion come from render/interop/koreaderProgress.
  */
-import { useCallback, useEffect, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import type { Locator, ProgressValue } from "../../core/portableState/portable-state-types";
 import type { Version } from "../../core/portableState/portable-register-core";
 import {
@@ -340,5 +340,8 @@ export function useKoreaderImport({ shelfEntriesRef, refreshShelfProjection, set
     end();
   }, [end, state]);
 
-  return { state, active: state.kind !== "idle", start, choose, next, back, confirm, cancel };
+  return useMemo(
+    () => ({ state, active: state.kind !== "idle", start, choose, next, back, confirm, cancel }),
+    [back, cancel, choose, confirm, next, start, state],
+  );
 }

@@ -36,13 +36,20 @@ export interface RuntimeCapabilities {
   supportsPrivateShelf: boolean;
 }
 
+let cachedSessionRef: ReturnType<typeof getAppBuildSession> | undefined;
+let cachedCapabilities: RuntimeCapabilities | null = null;
+
 export function getRuntimeCapabilities(): RuntimeCapabilities {
   const session = getAppBuildSession();
+  if (cachedCapabilities && session === cachedSessionRef) {
+    return cachedCapabilities;
+  }
   const platform = session?.platform ?? APP_PLATFORM;
   const shell = session?.shell ?? APP_SHELL;
   const androidNativeSession = session?.source === "desktop" && platform === "android";
   const linuxNativeSession = session?.source === "desktop" && platform === "linux";
-  return {
+  cachedSessionRef = session;
+  cachedCapabilities = {
     platform,
     shell,
     hasDesktopWindowChrome: shell === "desktop",
@@ -61,4 +68,5 @@ export function getRuntimeCapabilities(): RuntimeCapabilities {
     supportsFolderWatch: session?.source === "desktop" && (platform === "windows" || platform === "android"),
     supportsPrivateShelf: session?.source === "desktop" && (platform === "windows" || platform === "android"),
   };
+  return cachedCapabilities;
 }

@@ -122,13 +122,16 @@ export function useOpeningPanelPrep(session: string | null, gate?: InteractionId
     });
   }, [owner]);
 
-  return {
+  const aa = current !== null && current.stage !== "waiting";
+  const toc = current !== null && (current.stage === "toc" || current.stage === "done");
+  const done = current !== null && current.stage === "done";
+  return useMemo(() => ({
     /** Aa is mounted (closed) for this session. */
-    aa: current !== null && current.stage !== "waiting",
+    aa,
     /** The contents drawer is mounted (closed) for this session. */
-    toc: current !== null && (current.stage === "toc" || current.stage === "done"),
+    toc,
     /** Incremental panel mounting has completed for this session. */
-    done: current !== null && current.stage === "done",
+    done,
     prepared,
-  };
+  }), [aa, toc, done, prepared]);
 }

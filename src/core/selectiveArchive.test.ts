@@ -198,6 +198,11 @@ describe("ArchiveClient close convergence", () => {
     class FakeWorker {
       onmessage: ((e: MessageEvent) => void) | null = null;
       onerror: ((e: ErrorEvent) => void) | null = null;
+      constructor() {
+        queueMicrotask(() => {
+          this.onmessage?.({ data: { type: "ready" } } as MessageEvent);
+        });
+      }
       postMessage(data: unknown, transfer?: unknown[]) {
         calls.push({ data, transfer });
         queueMicrotask(() => {
@@ -216,6 +221,40 @@ describe("ArchiveClient close convergence", () => {
       const initCalls = calls.filter((c) => (c.data as { type?: string })?.type === "init");
       expect(initCalls[0].transfer).toBeUndefined();
       expect(initCalls[1].transfer).toEqual([buf.buffer]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("does not detach bytes.buffer when a transfer:true Worker fails asynchronously before ready", async () => {
+    const zipBytes = zipSync({
+      "OEBPS/ch1.xhtml": strToU8('<html xmlns="http://www.w3.org/1999/xhtml"><body>Hello</body></html>'),
+    });
+    const originalLength = zipBytes.byteLength;
+    let postedInit = false;
+
+    class BrokenModuleWorker {
+      onmessage: ((e: MessageEvent) => void) | null = null;
+      onerror: ((e: ErrorEvent) => void) | null = null;
+      constructor() {
+        queueMicrotask(() => {
+          this.onerror?.({ message: "module worker failed to load" } as ErrorEvent);
+        });
+      }
+      postMessage(_data: unknown, _transfer?: unknown[]) {
+        postedInit = true;
+      }
+      terminate() {}
+    }
+
+    vi.stubGlobal("Worker", BrokenModuleWorker);
+    try {
+      const client = await createZipArchiveClient(zipBytes, { transfer: true });
+      expect(postedInit).toBe(false);
+      expect(zipBytes.byteLength).toBe(originalLength);
+      const extracted = await client.extract(["OEBPS/ch1.xhtml"]);
+      expect(new TextDecoder().decode(extracted.get("OEBPS/ch1.xhtml")!)).toContain("Hello");
+      client.close();
     } finally {
       vi.unstubAllGlobals();
     }

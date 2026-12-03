@@ -93,16 +93,21 @@ export class ChapterPipelineClient {
     if (this.worker) return this.worker;
     try {
       const worker = this.workerFactory();
+      this.worker = worker;
+      this.workerConfirmed = false;
       worker.addEventListener("message", (event) => {
+        if (this.worker !== worker) return;
         this.handleWorkerMessage(event.data);
       });
       worker.addEventListener("error", (event) => {
+        if (this.worker !== worker) return;
         const message = event?.message || "章节处理 Worker 异常终止";
-        this.handleWorkerCrash(new Error(message));
+        this.handleWorkerCrash(worker, new Error(message));
       });
-      this.worker = worker;
       return worker;
     } catch {
+      this.worker = null;
+      this.workerConfirmed = false;
       this.workerBroken = true;
       return null;
     }
@@ -122,18 +127,20 @@ export class ChapterPipelineClient {
     this.pumpQueue();
   }
 
-  private handleWorkerCrash(error: Error): void {
-    const crashed = this.worker;
+  private handleWorkerCrash(crashed: ChapterPipelineWorkerLike, error: Error): void {
+    if (this.worker !== crashed) return;
+    const confirmed = this.workerConfirmed;
     this.worker = null;
+    this.workerConfirmed = false;
     try {
-      crashed?.terminate();
+      crashed.terminate();
     } catch {
       // ignore
     }
-    // If the Worker never successfully processed a single message (e.g. CSP or
-    // unsupported module worker in an embedded WebView), permanently switch to
-    // the in-process fallback so subsequent chapters never stall.
-    if (!this.workerConfirmed) {
+    // If this Worker instance never successfully processed a single message
+    // (including a replacement instance failing on startup), permanently switch
+    // to the in-process fallback so active and subsequent chapters never stall.
+    if (!confirmed) {
       this.workerBroken = true;
     }
     const active = [...this.inflight.values()];

@@ -39,3 +39,7 @@ self.onmessage = (e: MessageEvent) => {
     });
   }
 };
+
+// Signal module load completion before the main thread transfers ownership of
+// `bytes.buffer`, ensuring async module load errors never detach the fallback buffer.
+self.postMessage({ type: "ready" });

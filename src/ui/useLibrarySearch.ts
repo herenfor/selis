@@ -79,8 +79,20 @@ export function useLibrarySearchRuntime(isTauriEnv: () => boolean, readerPriorit
     librarySearchRuntime.setConcurrency(effectiveCorpusConcurrency);
     saveCorpusConcurrencyPreference(corpusConcurrencyPreference);
   }, [corpusConcurrencyPreference, effectiveCorpusConcurrency, librarySearchRuntime]);
-  return { librarySearchRuntime, librarySearchSnapshot, logicalCores,
-    corpusConcurrencyPreference, setCorpusConcurrencyPreference, recommendedCorpusConcurrency };
+  return useMemo(() => ({
+    librarySearchRuntime,
+    librarySearchSnapshot,
+    logicalCores,
+    corpusConcurrencyPreference,
+    setCorpusConcurrencyPreference,
+    recommendedCorpusConcurrency,
+  }), [
+    corpusConcurrencyPreference,
+    librarySearchRuntime,
+    librarySearchSnapshot,
+    logicalCores,
+    recommendedCorpusConcurrency,
+  ]);
 }
 
 export function useLibrarySearchBooks({ runtime, librarySearchRuntime, shelfEntries, txtEncodingRevision = 0 }: {

@@ -1,6 +1,7 @@
 import { createElement, memo, useState, useSyncExternalStore } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import appSource from "../../App.tsx?raw";
+import { getRuntimeCapabilities } from "../../platform/runtimeCapabilities";
 import { createReactDomHarness } from "../../test/reactDomHarness";
 import { useReadingProgressState } from "./readingProgressController";
 import type { ReadingProgressStore } from "./readingProgressStore";
@@ -11,6 +12,12 @@ import { ReaderStageShell } from "../reader-chrome/ReaderStageShell";
 import { ReaderFooterAndPanelsHost } from "../reader-chrome/ReaderFooterAndPanelsHost";
 import { AppToastHost } from "../reader-chrome/AppToastHost";
 import { useExitPresence } from "../../ui/menuMotion";
+import { useShelfReturn } from "../../ui/useShelfReturn";
+import { useOpeningPanelPrep } from "../../ui/openingPanelPrep";
+import { usePanelPaintWarmup } from "../../ui/panelPaintWarmup";
+import { useBookContentPermissions } from "../../ui/useBookContentPermissions";
+import { useBookStructureWarning } from "../../ui/bookStructure";
+import { useSaveFileJob } from "../../ui/useSaveFileJob";
 
 const REACT_MEMO_TYPE = Symbol.for("react.memo");
 
@@ -182,6 +189,109 @@ describe("P2-03 App assembly shell & rerender boundaries", () => {
       expect(siblingRenders).toBe(1);
       expect(overlayRenders).toBeGreaterThanOrEqual(3);
       expect(harness.container.querySelector('[data-testid="overlay"]')).toBeNull();
+    } finally {
+      await harness.dispose();
+    }
+  });
+
+  it("keeps runtime capabilities and shell hook props referentially stable across unrelated toast updates (P2-03 #01)", async () => {
+    expect(getRuntimeCapabilities()).toBe(getRuntimeCapabilities());
+
+    const harness = createReactDomHarness();
+    let rootRenders = 0;
+    let siblingRenders = 0;
+    let setNotice: ((next: { kind: "ok"; text: string } | null) => void) | null = null;
+    const noop = () => {};
+
+    const MemoSiblingShell = memo(function MemoSiblingShell(_props: {
+      runtime: ReturnType<typeof getRuntimeCapabilities>;
+      shelfReturn: ReturnType<typeof useShelfReturn>;
+      openingPanels: ReturnType<typeof useOpeningPanelPrep>;
+      panelWarmup: ReturnType<typeof usePanelPaintWarmup>;
+      bookContentPermissions: ReturnType<typeof useBookContentPermissions>;
+      bookWarning: ReturnType<typeof useBookStructureWarning>;
+      saveFileJob: ReturnType<typeof useSaveFileJob>;
+    }) {
+      siblingRenders += 1;
+      return createElement("div", { "data-testid": "memo-sibling" }, "ok");
+    });
+
+    function AssemblyToastHarness() {
+      rootRenders += 1;
+      const [shelfNotice, setShelfNotice] = useState<{ kind: "ok"; text: string } | null>(null);
+      setNotice = setShelfNotice;
+
+      const runtime = getRuntimeCapabilities();
+      const shelfReturn = useShelfReturn("shelf");
+      const openingPanels = useOpeningPanelPrep(null);
+      const panelWarmup = usePanelPaintWarmup(false, []);
+      const bookContentPermissions = useBookContentPermissions(null, 0, runtime.platform);
+      const bookWarning = useBookStructureWarning({
+        book: null,
+        bookKey: "",
+        identity: null,
+        view: "shelf",
+        ready: false,
+        displayedOnce: false,
+        openingVisible: false,
+        restoreSettled: false,
+        shelfBusy: false,
+        shelfReturning: false,
+        foregroundKind: "none",
+        open: noop,
+        closeForeground: noop,
+      });
+      const saveFileJob = useSaveFileJob();
+
+      return createElement(
+        "div",
+        null,
+        createElement(MemoSiblingShell, {
+          runtime,
+          shelfReturn,
+          openingPanels,
+          panelWarmup,
+          bookContentPermissions,
+          bookWarning,
+          saveFileJob,
+        }),
+        createElement(AppToastHost, {
+          shelfNotice,
+          shelfNoticeFading: false,
+          readerNotice: null,
+          readerNoticeFading: false,
+          exitBackHint: false,
+          annotations: {
+            showNoteUndo: false,
+            floatingDelete: null,
+            floatingDeletedNote: null,
+            undoNoteDelete: noop,
+            bookmarkUndoToast: null,
+            undoBookmarkRemoval: () => false,
+            bookmarkToast: null,
+          },
+        }),
+      );
+    }
+
+    try {
+      await harness.render(createElement(AssemblyToastHarness));
+      const rootAfterMount = rootRenders;
+      const siblingAfterMount = siblingRenders;
+
+      await harness.run(() => {
+        setNotice!({ kind: "ok", text: "Saved!" });
+      });
+      expect(rootRenders).toBe(rootAfterMount + 1);
+      // Every hook object passed into the memoized sibling shell kept referential identity -> 0 sibling rerenders!
+      expect(siblingRenders).toBe(siblingAfterMount);
+      expect(harness.container.textContent).toContain("Saved!");
+
+      await harness.run(() => {
+        setNotice!(null);
+      });
+      expect(rootRenders).toBe(rootAfterMount + 2);
+      expect(siblingRenders).toBe(siblingAfterMount);
     } finally {
       await harness.dispose();
     }

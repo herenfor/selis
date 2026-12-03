@@ -90,13 +90,18 @@ export function useReadingLetterHost({
     void persistReadingLetterState(nextState);
   }, []);
 
-  return {
+  const slip = useMemo(
+    () => (libraryServices && pendingLetter ? { letter: pendingLetter, onOpen: openLetter } : undefined),
+    [libraryServices, openLetter, pendingLetter],
+  );
+
+  return useMemo(() => ({
     log: snapshot.log,
     letterState: snapshot.state,
     activeLetter,
-    slip: libraryServices && pendingLetter ? { letter: pendingLetter, onOpen: openLetter } : undefined,
+    slip,
     closeLetter,
     switchPreviewMode,
     updateLetterState,
-  };
+  }), [activeLetter, closeLetter, slip, snapshot.log, snapshot.state, switchPreviewMode, updateLetterState]);
 }

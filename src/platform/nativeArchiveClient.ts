@@ -5,7 +5,11 @@ import {
   type ArchiveClient,
   type ArchiveEntry,
 } from "../core/selectiveArchive";
-import { selisArchiveEntryUrl, selisArchiveScopePrefix } from "./selisProtocol";
+import {
+  isSelisProtocolEligibleEntry,
+  selisArchiveEntryUrl,
+  selisArchiveScopePrefix,
+} from "./selisProtocol";
 
 export type ArchiveInvoke = <T>(command: string, args: Record<string, unknown>) => Promise<T>;
 
@@ -21,6 +25,7 @@ interface OpenInfo {
 
 interface NativeEntry extends ArchiveEntry {
   entryIndex: number;
+  stored?: boolean;
 }
 
 interface DirectoryPage {
@@ -94,7 +99,7 @@ class NativeArchiveClient implements ArchiveClient {
   protocolUrlFor(path: string): string | undefined {
     if (this.closed || !this.protocolOrigin) return undefined;
     const entry = this.directory.get(path);
-    if (!entry) return undefined;
+    if (!entry || !isSelisProtocolEligibleEntry(entry)) return undefined;
     return selisArchiveEntryUrl(this.info.sessionId, entry.entryIndex, entry.name, this.protocolOrigin);
   }
 
@@ -128,12 +133,16 @@ class NativeArchiveClient implements ArchiveClient {
     const rows: unknown = JSON.parse(text + decoder.decode());
     if (!Array.isArray(rows) || rows.length !== this.info.entryCount) throw new Error("归档目录不完整");
     for (const row of rows) {
-      if (!Array.isArray(row) || row.length !== 4 || typeof row[1] !== "string" ||
-          [row[0], row[2], row[3]].some(value => !Number.isSafeInteger(value) || value < 0)) {
+      if (!Array.isArray(row) || (row.length !== 4 && row.length !== 5) || typeof row[1] !== "string" ||
+          [row[0], row[2], row[3]].some(value => !Number.isSafeInteger(value) || value < 0) ||
+          (row.length === 5 && typeof row[4] !== "boolean")) {
         throw new Error("原生归档压缩目录格式错误");
       }
       const [entryIndex, name, compressedBytes, expandedBytes] = row;
-      this.directory.set(name, { entryIndex, name, compressedBytes, expandedBytes });
+      const stored = row.length === 5 ? (row[4] as boolean) : undefined;
+      this.directory.set(name, stored === undefined
+        ? { entryIndex, name, compressedBytes, expandedBytes }
+        : { entryIndex, name, compressedBytes, expandedBytes, stored });
     }
     return true;
   }

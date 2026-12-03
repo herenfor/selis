@@ -33,6 +33,7 @@ const MAX_COUNT_CACHE_ENTRIES = 512;
 export class ChapterPipelineRuntime {
   private readonly astCache = new Map<string, CachedAstEntry>();
   private readonly countCache = new Map<string, number>();
+  private readonly activeRequests = new Set<number>();
   private readonly cancelled = new Set<number>();
 
   private cacheKey(bookSessionId: string, path: string): string {
@@ -91,7 +92,9 @@ export class ChapterPipelineRuntime {
   }
 
   cancel(requestId: number): void {
-    this.cancelled.add(requestId);
+    if (this.activeRequests.has(requestId)) {
+      this.cancelled.add(requestId);
+    }
   }
 
   evictBook(bookSessionId: string): void {
@@ -115,6 +118,7 @@ export class ChapterPipelineRuntime {
     }
 
     const { requestId } = request;
+    this.activeRequests.add(requestId);
     try {
       if (request.type === "analyze") {
         const analyzed = analyzeChapterMarkup(request.html, request.strictXml);
@@ -231,6 +235,7 @@ export class ChapterPipelineRuntime {
         error: error instanceof Error ? error.message : String(error),
       };
     } finally {
+      this.activeRequests.delete(requestId);
       this.cancelled.delete(requestId);
     }
   }

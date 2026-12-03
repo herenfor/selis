@@ -6,6 +6,53 @@ export { isProtocolStreamableMediaType };
 const SELIS_PROTOCOL_SCHEME = "selis";
 const SELIS_URL_RE = /^(?:selis:\/\/localhost\/|https?:\/\/selis\.localhost\/)/i;
 
+/** Must stay aligned with `src-tauri/src/selis_protocol.rs` & `native_zip_session.rs`. */
+export const MAX_SELIS_PROTOCOL_ENTRY_BYTES = 64 * 1024 * 1024;
+export const MAX_SELIS_DEFLATED_RANGE_BYTES = 16 * 1024 * 1024;
+
+const SELIS_ALLOWED_EXTENSIONS = new Set([
+  "jpg", "jpeg", "jpe", "png", "webp", "gif", "svg", "svgz", "avif", "bmp", "ico",
+  "woff2", "woff", "ttf", "otf",
+  "mp3", "m4a", "aac", "ogg", "oga", "opus", "wav", "flac",
+  "mp4", "m4v", "webm", "ogv", "vtt",
+]);
+
+const SELIS_RANGE_MEDIA_EXTENSIONS = new Set([
+  "mp3", "m4a", "aac", "ogg", "oga", "opus", "wav", "flac",
+  "mp4", "m4v", "webm", "ogv",
+]);
+
+function lowercaseExtension(name: string): string {
+  const base = name.split("/").pop() ?? name;
+  const dot = base.lastIndexOf(".");
+  if (dot <= 0 || dot === base.length - 1) return "";
+  return base.slice(dot + 1).toLowerCase();
+}
+
+/**
+ * Checks whether a native ZIP entry can be served reliably over `selis://`
+ * without hitting Rust MIME-allowlist 403 or Range/GET 413 limits (P2-02 #01, #03).
+ * Ineligible entries seamlessly fall back to the existing chunked IPC + Blob path.
+ */
+export function isSelisProtocolEligibleEntry(entry: {
+  readonly name: string;
+  readonly expandedBytes: number;
+  readonly stored?: boolean;
+}): boolean {
+  if (!Number.isSafeInteger(entry.expandedBytes) || entry.expandedBytes <= 0) return false;
+  if (entry.expandedBytes > MAX_SELIS_PROTOCOL_ENTRY_BYTES) return false;
+  const ext = lowercaseExtension(entry.name);
+  if (!ext || !SELIS_ALLOWED_EXTENSIONS.has(ext)) return false;
+  if (
+    SELIS_RANGE_MEDIA_EXTENSIONS.has(ext) &&
+    entry.stored !== true &&
+    entry.expandedBytes > MAX_SELIS_DEFLATED_RANGE_BYTES
+  ) {
+    return false;
+  }
+  return true;
+}
+
 let cachedOrigin: string | null | undefined;
 
 function isTauriRuntime(): boolean {

@@ -205,11 +205,25 @@ export async function createZipArchiveClient(
       const worker = new Worker(new URL("./archiveWorker.ts", import.meta.url), { type: "module" });
       const transfer = options.transfer === true && canTransferArchiveBytes(bytes);
       const initPromise = new Promise<ArchiveClient>((resolve, reject) => {
+        let initPosted = false;
+        const postInit = () => {
+          if (initPosted) return;
+          initPosted = true;
+          if (transfer) {
+            worker.postMessage({ id: 0, type: "init", bytes }, [bytes.buffer]);
+          } else {
+            worker.postMessage({ id: 0, type: "init", bytes });
+          }
+        };
         const timeout = setTimeout(() => {
           worker.terminate();
           reject(new Error("Worker 初始化超时"));
         }, 5000);
         worker.onmessage = (e: MessageEvent) => {
+          if (e.data?.type === "ready") {
+            postInit();
+            return;
+          }
           clearTimeout(timeout);
           if (e.data?.type === "init:ok") {
             resolve(new WorkerArchiveClient(worker, e.data.directory));
@@ -226,10 +240,11 @@ export async function createZipArchiveClient(
           worker.terminate();
           reject(new Error(e.message || "Worker 创建错误"));
         };
-        if (transfer) {
-          worker.postMessage({ id: 0, type: "init", bytes }, [bytes.buffer]);
-        } else {
-          worker.postMessage({ id: 0, type: "init", bytes });
+        // For non-transfer callers `bytes` is cloned so posting immediately stays
+        // compatible with mocks; for `transfer: true`, wait for the Worker's
+        // `"ready"` signal so module load failure/timeout never detaches `bytes.buffer` (P2-02 #07).
+        if (!transfer) {
+          postInit();
         }
       });
       return await initPromise;

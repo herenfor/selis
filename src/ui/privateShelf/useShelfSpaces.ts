@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type MutableRefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import { PrivateShelfError, privateShelfError, privateShelfNative, type PrivateShelfMoveDirection } from "../../platform/privateShelf";
 import { noteCloudSyncChange } from "../cloudSync/cloudSyncStore";
 import { clearUnheldCoverUrls, forgetCoverUrls } from "../coverUrlCache";
@@ -211,18 +211,34 @@ export function useShelfSpaces(deps: {
     depsRef.current.setShelfNotice({ kind: "ok", text: uiText("shelfMain.private.reset.done") });
   }, []);
 
-  return {
+  const lock = useCallback(() => {
+    void leave();
+  }, [leave]);
+
+  return useMemo(() => ({
     space: snapshot.space,
     token: snapshot.token,
     privateConfigured,
     dialog,
     setDialog,
     select,
-    lock: () => void leave(),
+    lock,
     leave,
     openPrivate,
     onReset,
     requestMove,
     runMove,
-  };
+  }), [
+    dialog,
+    leave,
+    lock,
+    onReset,
+    openPrivate,
+    privateConfigured,
+    requestMove,
+    runMove,
+    select,
+    snapshot.space,
+    snapshot.token,
+  ]);
 }

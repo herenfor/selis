@@ -53,6 +53,9 @@ export class ResourceServer {
   private urls = new Map<string, { url: string; blob: Blob }>();
   private protocolUrls = new Map<string, string>();
   private protocolUrlToPath = new Map<string, string>();
+  private probedRasterSizes = new Map<string, { width: number; height: number } | null>();
+  private pendingRasterProbes = new Map<string, Promise<{ width: number; height: number } | undefined>>();
+  private transientExportPaths = new Map<string, number>();
   private textCache = new Map<string, { text: string; bytes: number }>();
   private textCacheBytes = 0;
   private textCacheHits = 0;
@@ -174,9 +177,26 @@ export class ResourceServer {
   }
 
   /**
+   * True iff `url` belongs strictly to THIS book's ResourceServer: either a
+   * `blob:` URL issued by this server or a `selis://` URL within this session's
+   * exact archive scope prefix (P2-02 #02).
+   */
+  ownsResourceUrl(url: string): boolean {
+    const clean = url.trim().split("#", 1)[0];
+    if (!clean) return false;
+    if (this.protocolUrlToPath.has(clean)) return true;
+    const scope = this.protocolScopePrefix;
+    if (scope && clean.startsWith(scope)) return true;
+    for (const entry of this.urls.values()) {
+      if (entry.url === clean) return true;
+    }
+    return false;
+  }
+
+  /**
    * Async resource lookup supporting both `blob:` URLs and zero-copy `selis://`
    * protocol URLs (reading raw bytes on demand only when the user exports/saves
-   * an original image).
+   * an original image, without leaking uncounted bytes into `book.resources`).
    */
   async resolveResourceForUrl(
     url: string,
@@ -187,11 +207,42 @@ export class ResourceServer {
     const path = clean ? this.protocolUrlToPath.get(clean) : undefined;
     const book = this.book;
     if (!path || !book) return undefined;
-    const mediaType = book.resources.get(path)?.mediaType;
-    const data = book.readResource ? await book.readResource(path) : book.resources.get(path)?.data;
-    if (!data || this.book !== book) return undefined;
-    const blob = new Blob([data as BlobPart], { type: mediaType || "application/octet-stream" });
-    return { path, blob, mediaType };
+    const resource = book.resources.get(path);
+    if (!resource) return undefined;
+    const mediaType = resource.mediaType;
+    if (isLoadedResource(resource)) {
+      const blob = new Blob([resource.data as BlobPart], { type: mediaType || "application/octet-stream" });
+      return { path, blob, mediaType };
+    }
+    // P2-02 #05: Go through ResourceServer holder + ensureResources so media
+    // bytes stay tracked under LRU budget, and immediately drop transient
+    // protocol-backed bytes once the export Blob owns its copy (even while an
+    // active chapter holds a protocol-only pin with no Blob URL).
+    const holderId = this.nextHolderId++;
+    this.heldDependencies.set(holderId, []);
+    this.pinPaths(holderId, [path]);
+    this.transientExportPaths.set(path, (this.transientExportPaths.get(path) ?? 0) + 1);
+    try {
+      await this.ensureResources([path]);
+      if (this.book !== book) return undefined;
+      const loaded = book.resources.get(path);
+      if (!loaded || !isLoadedResource(loaded)) return undefined;
+      const blob = new Blob([loaded.data as BlobPart], { type: mediaType || "application/octet-stream" });
+      return { path, blob, mediaType };
+    } finally {
+      this.releaseHolder(holderId);
+      const remaining = (this.transientExportPaths.get(path) ?? 1) - 1;
+      if (remaining <= 0) this.transientExportPaths.delete(path);
+      else this.transientExportPaths.set(path, remaining);
+      if (
+        remaining <= 0 &&
+        this.book === book &&
+        this.protocolUrlFor(path) &&
+        !this.urls.has(path)
+      ) {
+        this.evictMedia(path);
+      }
+    }
   }
 
   /** Metadata only: checking playback support must not extract media. */
@@ -199,15 +250,62 @@ export class ResourceServer {
     return this.book?.resources.get(path)?.mediaType;
   }
 
-  /** Inspect already loaded bytes without fetching or decoding another image. */
+  /** Inspect already loaded bytes (or a cached bounded header probe) without full decoding. */
   resourceRasterPixels(path: string): number | undefined {
+    const size = this.resourceRasterSize(path);
+    if (size) return size.width * size.height;
     const resource = this.book?.resources.get(path);
     if (resource && isLoadedResource(resource)) return rasterHeaderPixels(resource.data);
+    return undefined;
   }
 
-  resourceRasterSize(path: string) {
+  resourceRasterSize(path: string): { width: number; height: number } | undefined {
     const resource = this.book?.resources.get(path);
     if (resource && isLoadedResource(resource)) return rasterHeaderSize(resource.data);
+    return this.probedRasterSizes.get(path) ?? undefined;
+  }
+
+  /**
+   * Bounded 64 KiB `Range` header probe for protocol-backed raster images so
+   * ComicReaderView keeps exact pixel budgets and `targetHeight` downsampling
+   * on first display without inflating the whole image into JS heap (P2-02 #04).
+   */
+  async probeResourceRasterSize(
+    path: string,
+    signal?: AbortSignal,
+  ): Promise<{ width: number; height: number } | undefined> {
+    const existing = this.resourceRasterSize(path);
+    if (existing) return existing;
+    if (this.probedRasterSizes.has(path)) return undefined;
+    const book = this.book;
+    if (!book) return undefined;
+    const protocolUrl = this.protocolUrlFor(path);
+    if (!protocolUrl || typeof fetch !== "function") return undefined;
+    const inflight = this.pendingRasterProbes.get(path);
+    if (inflight) return inflight;
+    let probe: Promise<{ width: number; height: number } | undefined> | null = null;
+    probe = (async () => {
+      try {
+        const response = await fetch(protocolUrl, {
+          headers: { Range: "bytes=0-65535" },
+          signal,
+        });
+        if (!response.ok || this.book !== book) return undefined;
+        const buf = new Uint8Array(await response.arrayBuffer());
+        if (this.book !== book) return undefined;
+        const size = rasterHeaderSize(buf) ?? null;
+        this.probedRasterSizes.set(path, size);
+        return size ?? undefined;
+      } catch {
+        return undefined;
+      } finally {
+        if (this.pendingRasterProbes.get(path) === probe) {
+          this.pendingRasterProbes.delete(path);
+        }
+      }
+    })();
+    this.pendingRasterProbes.set(path, probe);
+    return probe;
   }
 
   /** One user-requested media entry, pinned until its decoder is detached. */
@@ -496,6 +594,9 @@ export class ResourceServer {
     this.urls.clear();
     this.protocolUrls.clear();
     this.protocolUrlToPath.clear();
+    this.probedRasterSizes.clear();
+    this.pendingRasterProbes.clear();
+    this.transientExportPaths.clear();
     this.textCache.clear();
     this.textCacheBytes = 0;
     this.countedMediaPaths.clear();
@@ -580,7 +681,9 @@ export class ResourceServer {
     const res = this.book?.resources.get(path);
     if (!res || !isLoadedResource(res)) return;
     const bytes = res.data.byteLength;
-    this.stylesheets.invalidateResource(path);
+    if (!this.protocolUrls.has(path) || this.urls.has(path) || this.textCache.has(path)) {
+      this.stylesheets.invalidateResource(path);
+    }
     const url = this.urls.get(path);
     if (url) {
       URL.revokeObjectURL(url.url);

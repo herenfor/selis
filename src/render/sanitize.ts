@@ -60,10 +60,12 @@ export interface WorkerSanitizePipelineContext {
   readonly stylesheets?: ReadonlySet<string>;
   readonly peekStylesheet?: (
     path: string,
+    availableUrlFor?: (dep: string) => string | undefined,
   ) => { readonly url: string; readonly unresolvedResources: readonly string[] } | undefined;
   readonly storeStylesheet?: (
     path: string,
     rewritten: RewrittenStylesheetOutput,
+    availableUrlFor?: (dep: string) => string | undefined,
   ) => { readonly url: string; readonly unresolvedResources: readonly string[] } | undefined;
   readonly priority?: ChapterPipelinePriority;
   readonly signal?: AbortSignal;
@@ -154,21 +156,17 @@ async function sanitizeChapterInWorker(
 
   const deps = ctx.dependencies;
   const stylesheets = ctx.stylesheets;
+  const cssCandidates = new Set<string>();
+  // Pass 1: collect all chapter resource URLs and stylesheet texts first so
+  // shared-stylesheet cache checks know every URL available to THIS chapter.
   if (deps) {
     for (const path of deps) {
       if (path === opts.basePath) continue;
       const isCss = stylesheets?.has(path) === true || path.toLowerCase().endsWith(".css");
       if (isCss) {
+        cssCandidates.add(path);
         const css = opts.getText?.(path);
         if (css !== undefined) cssTexts[path] = css;
-        const hit = ctx.peekStylesheet?.(path);
-        if (hit) {
-          cachedStylesheets[path] = {
-            url: hit.url,
-            unresolvedResources: [...hit.unresolvedResources],
-          };
-          continue;
-        }
       }
       const url = opts.urlFor(path);
       if (url) resourceUrls[path] = url;
@@ -176,23 +174,28 @@ async function sanitizeChapterInWorker(
   }
   if (stylesheets) {
     for (const cssPath of stylesheets) {
+      cssCandidates.add(cssPath);
       if (!Object.prototype.hasOwnProperty.call(cssTexts, cssPath)) {
         const css = opts.getText?.(cssPath);
         if (css !== undefined) cssTexts[cssPath] = css;
-      }
-      if (!Object.prototype.hasOwnProperty.call(cachedStylesheets, cssPath)) {
-        const hit = ctx.peekStylesheet?.(cssPath);
-        if (hit) {
-          cachedStylesheets[cssPath] = {
-            url: hit.url,
-            unresolvedResources: [...hit.unresolvedResources],
-          };
-        }
       }
       if (!Object.prototype.hasOwnProperty.call(resourceUrls, cssPath)) {
         const url = opts.urlFor(cssPath);
         if (url) resourceUrls[cssPath] = url;
       }
+    }
+  }
+  const availableUrlFor = (dep: string): string | undefined => resourceUrls[dep];
+  // Pass 2: reuse shared stylesheets only when none of their previously
+  // unresolved dependencies (e.g. chapter-scoped native protocol fonts) now
+  // have a URL in this chapter's closure.
+  for (const cssPath of cssCandidates) {
+    const hit = ctx.peekStylesheet?.(cssPath, availableUrlFor);
+    if (hit) {
+      cachedStylesheets[cssPath] = {
+        url: hit.url,
+        unresolvedResources: [...hit.unresolvedResources],
+      };
     }
   }
 
@@ -219,7 +222,7 @@ async function sanitizeChapterInWorker(
   let html = output.html;
   const unresolved = new Set<string>(output.unresolvedResources);
   for (const rewritten of output.rewrittenStylesheets) {
-    const shared = ctx.storeStylesheet?.(rewritten.path, rewritten);
+    const shared = ctx.storeStylesheet?.(rewritten.path, rewritten, availableUrlFor);
     const url = shared?.url ?? opts.makeUrl?.(rewritten.css, "text/css") ?? opts.urlFor(rewritten.path);
     if (shared) {
       for (const p of shared.unresolvedResources) unresolved.add(p);

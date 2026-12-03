@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { spineItemPath } from "../core/book";
 import type { Book } from "../core/types";
 import type { AppPlatform } from "../config/appPlatform";
@@ -54,7 +54,7 @@ export function useBookContentPermissions(book: Book | null, spineIndex: number,
   }, [book]);
   useLayoutEffect(() => () => controller.abort(), [controller]);
 
-  function update(key: "networkEnabled" | "javascriptEnabled", enabled: boolean): void {
+  const update = useCallback((key: "networkEnabled" | "javascriptEnabled", enabled: boolean): void => {
     if (!book || !chapterPath || current.current !== book) return;
     // Persist the latest choice so the next newly opened book starts with it.
     const nextDefaults = { ...defaultsRef.current, [key]: enabled };
@@ -68,17 +68,26 @@ export function useBookContentPermissions(book: Book | null, spineIndex: number,
     if (existing[key] === enabled) return;
     grantsByBookRef.current.set(book, { ...existing, [key]: enabled });
     setGrantRevision((n) => n + 1);
-  }
+  }, [book, chapterPath]);
 
+  const setNetworkEnabled = useCallback((enabled: boolean) => {
+    update("networkEnabled", enabled);
+  }, [update]);
+
+  const setJavascriptEnabled = useCallback((enabled: boolean) => {
+    update("javascriptEnabled", enabled);
+  }, [update]);
+
+  const available = !!book && !!chapterPath;
   const renderPermissions = useMemo(() => (networkEnabled || javascriptEnabled)
     ? { networkEnabled, javascriptEnabled, signal: controller.signal } : undefined,
   [networkEnabled, javascriptEnabled, controller]);
-  return {
-    available: !!book && !!chapterPath,
+  return useMemo(() => ({
+    available,
     networkEnabled,
     javascriptEnabled,
-    setNetworkEnabled: enabled => update("networkEnabled", enabled),
-    setJavascriptEnabled: enabled => update("javascriptEnabled", enabled),
+    setNetworkEnabled,
+    setJavascriptEnabled,
     renderPermissions,
-  };
+  }), [available, networkEnabled, javascriptEnabled, setNetworkEnabled, setJavascriptEnabled, renderPermissions]);
 }

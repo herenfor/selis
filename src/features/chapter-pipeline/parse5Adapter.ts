@@ -296,13 +296,20 @@ export function isStrictXmlWellFormed(xml: string): boolean {
     return xml.slice(start, i);
   };
 
+  let nextAmp = xml.indexOf("&", 0);
+  let nextLt = xml.indexOf("<", 0);
+
   const checkEntitiesInRange = (start: number, end: number): boolean => {
-    let idx = xml.indexOf("&", start);
+    if (nextAmp >= 0 && nextAmp < start) {
+      nextAmp = xml.indexOf("&", start);
+    }
+    let idx = nextAmp;
     while (idx >= 0 && idx < end) {
       if (!XML_ENTITY_REF.test(xml.slice(idx, Math.min(end, idx + 48)))) {
         return false;
       }
-      idx = xml.indexOf("&", idx + 1);
+      nextAmp = xml.indexOf("&", idx + 1);
+      idx = nextAmp;
     }
     return true;
   };
@@ -418,7 +425,10 @@ export function isStrictXmlWellFormed(xml: string): boolean {
       const valStart = i;
       const valEnd = xml.indexOf(quote, valStart);
       if (valEnd < 0) return false;
-      if (xml.indexOf("<", valStart) >= 0 && xml.indexOf("<", valStart) < valEnd) {
+      if (nextLt >= 0 && nextLt < valStart) {
+        nextLt = xml.indexOf("<", valStart);
+      }
+      if (nextLt >= 0 && nextLt < valEnd) {
         return false;
       }
       if (!checkEntitiesInRange(valStart, valEnd)) return false;
@@ -430,18 +440,46 @@ export function isStrictXmlWellFormed(xml: string): boolean {
   return rootCount === 1 && stack.length === 0;
 }
 
+function decodeXmlCharRefs(text: string): string {
+  if (!text.includes("&")) return text;
+  return text.replace(/&(?:#x([0-9a-fA-F]+)|#([0-9]+)|(amp|lt|gt|quot|apos));/g, (match, hex, dec, named) => {
+    if (named) {
+      switch (named) {
+        case "amp": return "&";
+        case "lt": return "<";
+        case "gt": return ">";
+        case "quot": return '"';
+        case "apos": return "'";
+        default: return match;
+      }
+    }
+    const code = hex ? Number.parseInt(hex, 16) : Number.parseInt(dec, 10);
+    if (!Number.isFinite(code) || code <= 0 || code > 0x10ffff) return match;
+    try {
+      return String.fromCodePoint(code);
+    } catch {
+      return match;
+    }
+  });
+}
+
 /**
- * Unwrap bare `<![CDATA[ ... ]]>` sections inside `<style>` text nodes when
- * an EPUB 2 XHTML chapter was valid XML, matching XML parser behavior.
+ * In valid XHTML, `<style>` content is parsed under XML rules rather than HTML
+ * raw-text rules: CDATA sections remain literal, while text outside CDATA has
+ * XML character/entity references (e.g. `cover&amp;art.png`) decoded.
  */
-function unwrapStyleCdata(doc: P5Document): void {
+function normalizeStrictXmlStyleNodes(doc: P5Document): void {
   const styles = collectP5Elements(doc, "style");
   for (const styleEl of styles) {
     for (const child of styleEl.childNodes) {
       if (!isP5Text(child)) continue;
-      if (child.value.includes("<![CDATA[")) {
-        child.value = child.value.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1");
-      }
+      if (!child.value.includes("<![CDATA[") && !child.value.includes("&")) continue;
+      const parts = child.value.split(/(<!\[CDATA\[[\s\S]*?\]\]>)/g);
+      child.value = parts
+        .map((part) => (part.startsWith("<![CDATA[") && part.endsWith("]]>")
+          ? part.slice(9, -3)
+          : decodeXmlCharRefs(part)))
+        .join("");
     }
   }
 }
@@ -454,7 +492,7 @@ export function parseChapterAst(
   const downgraded = strictXml ? !isStrictXmlWellFormed(normalized) : false;
   const doc = parse5Parse(normalized, { scriptingEnabled: false });
   if (strictXml && !downgraded) {
-    unwrapStyleCdata(doc);
+    normalizeStrictXmlStyleNodes(doc);
   }
   return { doc, downgraded };
 }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   acceptLanSave,
   cancelLanSaveTransfer,
@@ -884,7 +884,7 @@ export function useLanSaveSession(options: UseLanSaveSessionOptions): UseLanSave
     };
   }, [close]);
 
-  return {
+  return useMemo(() => ({
     state,
     active: state.busy || state.closing || [
       "startingHost", "hostReady", "joining", "connected", "sending",
@@ -897,5 +897,5 @@ export function useLanSaveSession(options: UseLanSaveSessionOptions): UseLanSave
     cancelTransfer,
     commit,
     close,
-  };
+  }), [state, startHost, join, send, accept, cancelTransfer, commit, close]);
 }

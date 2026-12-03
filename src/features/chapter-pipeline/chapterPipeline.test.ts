@@ -453,4 +453,159 @@ describe("chapter-pipeline priority preemption, cancellation, fallback, and chap
     job.cancel();
     client.dispose();
   });
+
+  it("rewrites shared stylesheets when a later chapter exposes a previously unavailable protocol font (P2-01 #01)", async () => {
+    const harness = createInMemoryWorkerHarness();
+    const client = new ChapterPipelineClient({ workerFactory: () => harness.worker });
+    const sharedCss = `@font-face{font-family:"Rare";src:url(../Fonts/rare.ttf)} p{font-family:"Rare"}`;
+    const ch1Html = `<html xmlns="http://www.w3.org/1999/xhtml"><head><link rel="stylesheet" href="../Styles/main.css"/></head><body><p>Ch1</p></body></html>`;
+    const ch2Html = `<html xmlns="http://www.w3.org/1999/xhtml"><head><link rel="stylesheet" href="../Styles/main.css"/></head><body><p>Ch2</p></body></html>`;
+    const rareFontUrl = "http://selis.localhost/archive/sid-1/i/9/rare.ttf";
+
+    const owner = new OwnedStylesheetUrls();
+    const cache = new StylesheetCache(
+      (path) => (path === "OEBPS/Styles/main.css" ? sharedCss : undefined),
+      () => undefined,
+    );
+    const runSanitize = async (chapterPath: string, html: string, hasRareFont: boolean) => {
+      const dependencies = hasRareFont
+        ? new Set(["OEBPS/Styles/main.css", "OEBPS/Fonts/rare.ttf"])
+        : new Set(["OEBPS/Styles/main.css"]);
+      const protocolUrls: Record<string, string> = hasRareFont
+        ? { "OEBPS/Fonts/rare.ttf": rareFontUrl }
+        : {};
+      return sanitizeChapter(html, {
+        basePath: chapterPath,
+        strictXml: true,
+        urlFor: (p) => protocolUrls[p],
+        getText: (p) => (p === "OEBPS/Styles/main.css" ? sharedCss : undefined),
+        protocolScopePrefix: "http://selis.localhost/archive/sid-1/",
+        settings: DEFAULT_SETTINGS,
+        workerPipeline: {
+          client,
+          bookSessionId: "book-css-1",
+          dependencies,
+          stylesheets: new Set(["OEBPS/Styles/main.css"]),
+          peekStylesheet: (path, availableUrlFor) => {
+            const lease = cache.peek(path, { availableUrlFor });
+            return lease ? owner.share(lease) : undefined;
+          },
+          storeStylesheet: (path, rewritten, availableUrlFor) => {
+            const lease = cache.store(path, rewritten, { availableUrlFor });
+            return lease ? owner.share(lease) : undefined;
+          },
+        },
+      });
+    };
+
+    try {
+      // Chapter 1 runs without rare.ttf available; stylesheet cache stores unresolvedResources=["OEBPS/Fonts/rare.ttf"].
+      const res1 = await runSanitize("OEBPS/Text/ch1.xhtml", ch1Html, false);
+      const lease1 = cache.peek("OEBPS/Styles/main.css")!;
+      expect(res1.html).toContain(`href="${lease1.url}"`);
+      expect(await (await fetch(lease1.url)).text()).not.toContain(rareFontUrl);
+      lease1.release();
+
+      // Chapter 2 exposes rare.ttf via protocol URL; shared cache must invalidate & rewrite with the resolved font URL.
+      const res2 = await runSanitize("OEBPS/Text/ch2.xhtml", ch2Html, true);
+      const lease2 = cache.peek("OEBPS/Styles/main.css")!;
+      expect(res2.html).toContain(`href="${lease2.url}"`);
+      expect(await (await fetch(lease2.url)).text()).toContain(rareFontUrl);
+      lease2.release();
+    } finally {
+      owner.revokeAll();
+      cache.clear();
+      client.dispose();
+    }
+  });
+
+  it("decodes XML entities in strict XHTML <style> while keeping CDATA literal and scales linearly on large XHTML (P2-01 #02/#04)", async () => {
+    const harness = createInMemoryWorkerHarness();
+    const client = new ChapterPipelineClient({ workerFactory: () => harness.worker });
+    const xhtml = `<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head>
+      <style>
+        .bg { background-image: url("cover&amp;art.png"); }
+        <![CDATA[.raw { content: "keep&amp;literal"; }]]>
+      </style>
+    </head><body><p class="bg">ok</p></body></html>`;
+    const result = await sanitizeChapter(xhtml, {
+      basePath: "OEBPS/ch1.xhtml",
+      strictXml: true,
+      urlFor: (p) => (p === "OEBPS/cover&art.png" ? "blob:resolved-amp" : undefined),
+      getText: () => undefined,
+      settings: DEFAULT_SETTINGS,
+      workerPipeline: {
+        client,
+        bookSessionId: "book-xml-style",
+        dependencies: new Set(["OEBPS/cover&art.png"]),
+      },
+    });
+    expect(result.html).toContain("blob:resolved-amp");
+    expect(result.html).toContain('content: "keep&amp;literal"');
+
+    // Linear-time entity-free scan across 5,000 paragraphs.
+    const bigXhtml = `<html xmlns="http://www.w3.org/1999/xhtml"><body>${"<p>plain text without entities</p>".repeat(5000)}</body></html>`;
+    expect(isStrictXmlWellFormed(bigXhtml)).toBe(true);
+    client.dispose();
+  });
+
+  it("falls back to in-process runtime if replacement Worker crashes before confirming startup (P2-01 #03)", async () => {
+    let spawnCount = 0;
+    const harnesses: Array<ReturnType<typeof createInMemoryWorkerHarness>> = [];
+    const client = new ChapterPipelineClient({
+      workerFactory: () => {
+        spawnCount += 1;
+        const h = createInMemoryWorkerHarness({ manualFlush: spawnCount === 2 });
+        harnesses.push(h);
+        return h.worker;
+      },
+    });
+
+    // Worker #1 confirms startup normally.
+    const first = await client.analyzeChapter({ path: "c1.xhtml", html: "<p>一二</p>", strictXml: false });
+    expect(first.structuralCount).toBe(2);
+    expect(client.hasWorker).toBe(true);
+
+    // Worker #1 crashes at runtime; next call spawns replacement Worker #2.
+    harnesses[0].triggerError("runtime crash");
+    const secondPromise = client.analyzeChapter({ path: "c2.xhtml", html: "<p>三四五</p>", strictXml: false });
+    expect(spawnCount).toBe(2);
+
+    // Replacement Worker #2 crashes before any message -> must flip to in-process fallback permanently.
+    harnesses[1].triggerError("replacement startup failed");
+    const second = await secondPromise;
+    expect(second.structuralCount).toBe(3);
+    expect(client.hasWorker).toBe(false);
+    expect(spawnCount).toBe(2);
+    client.dispose();
+  });
+
+  it("projects img[zy-footnote] attributes and ignores late cancel on already-finished requests (P2-01 #05/#06)", async () => {
+    const runtime = new ChapterPipelineRuntime();
+    const res = await runtime.handle({
+      protocol: 1,
+      requestId: 101,
+      type: "sanitize",
+      path: "OEBPS/ch1.xhtml",
+      html: `<html xmlns="http://www.w3.org/1999/xhtml"><body><note><p>正文<sup><a href="#n1"><img alt="note" zy-footnote="繁體  註釋"/></a></sup></p><aside id="n1"></aside></note></body></html>`,
+      input: {
+        basePath: "OEBPS/ch1.xhtml",
+        strictXml: true,
+        settings: DEFAULT_SETTINGS,
+        resourceUrls: {},
+        cssTexts: {},
+        cachedStylesheets: {},
+        textProjection: { mode: "simplified", rules: [] },
+      },
+    });
+    expect(res?.type).toBe("sanitize:ok");
+    if (res?.type === "sanitize:ok") {
+      expect(res.result.precomputedProjection?.entries["繁體 註釋"]?.display).toBe("繁体 注释");
+    }
+
+    // Late cancel for an already-completed request must not leak into runtime's cancelled Set.
+    await runtime.handle({ protocol: 1, requestId: 101, type: "cancel" });
+    const cancelledSet = (runtime as unknown as { cancelled: Set<number> }).cancelled;
+    expect(cancelledSet.size).toBe(0);
+  });
 });

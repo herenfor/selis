@@ -10,7 +10,7 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
-    Arc, Mutex,
+    Arc, Mutex, RwLock,
 };
 use zip::ZipArchive;
 
@@ -38,6 +38,8 @@ pub struct Entry {
     pub name: String,
     pub compressed_bytes: u64,
     pub expanded_bytes: u64,
+    #[serde(default)]
+    pub stored: bool,
 }
 
 #[derive(Clone)]
@@ -137,6 +139,7 @@ fn compact_directory(entries: &[Entry]) -> Vec<u8> {
                 &row.name,
                 row.compressed_bytes,
                 row.expanded_bytes,
+                row.stored,
             ),
         )
         .is_err()
@@ -332,6 +335,7 @@ pub struct NativeZipSession {
     index: Arc<ArchiveIndex>,
     handle: Arc<Mutex<ReaderHandle>>,
     chunk_cursor: Mutex<Option<ChunkCursor>>,
+    verified_mimes: RwLock<HashMap<usize, &'static str>>,
     cancelled: Arc<AtomicBool>,
     pub entry_count: usize,
     pub(crate) reader_search: Mutex<crate::reader_search::SearchCache>,
@@ -380,12 +384,15 @@ impl NativeZipSession {
         let (reader, metas): (Box<dyn ReadSeekSend>, Vec<EntryMeta>) = if let Some(rows) = cached {
             let metas = rows
                 .into_iter()
-                .map(|row| EntryMeta {
-                    entry: row.entry,
-                    data_offset: row.data_offset,
-                    crc: row.crc,
-                    method: zip::CompressionMethod::Stored,
-                    encrypted: false,
+                .map(|mut row| {
+                    row.entry.stored = true;
+                    EntryMeta {
+                        entry: row.entry,
+                        data_offset: row.data_offset,
+                        crc: row.crc,
+                        method: zip::CompressionMethod::Stored,
+                        encrypted: false,
+                    }
                 })
                 .collect();
             (Box::new(file), metas)
@@ -399,14 +406,15 @@ impl NativeZipSession {
                 if entry.is_dir() {
                     continue;
                 }
+                let method = entry.compression();
+                let encrypted = entry.encrypted();
                 let row = Entry {
                     entry_index: i,
                     name: entry.name().to_owned(),
                     compressed_bytes: entry.compressed_size(),
                     expanded_bytes: entry.size(),
+                    stored: method == zip::CompressionMethod::Stored,
                 };
-                let method = entry.compression();
-                let encrypted = entry.encrypted();
                 let data_offset = entry.data_start();
                 let crc = entry.crc32();
                 stored &= method == zip::CompressionMethod::Stored
@@ -453,6 +461,7 @@ impl NativeZipSession {
                 guard: Box::new(unchanged),
             })),
             chunk_cursor: Mutex::new(None),
+            verified_mimes: RwLock::new(HashMap::new()),
             cancelled: Arc::new(AtomicBool::new(false)),
             entry_count,
             reader_search: Mutex::default(),
@@ -480,6 +489,73 @@ impl NativeZipSession {
             return None;
         }
         self.index.by_index.get(&index).cloned()
+    }
+
+    pub fn cached_verified_mime(&self, index: usize) -> Option<&'static str> {
+        if self.cancelled.load(Ordering::Acquire) {
+            return None;
+        }
+        self.verified_mimes
+            .read()
+            .ok()
+            .and_then(|map| map.get(&index).copied())
+    }
+
+    pub fn cache_verified_mime(&self, index: usize, mime: &'static str) {
+        if self.cancelled.load(Ordering::Acquire) {
+            return;
+        }
+        if let Ok(mut map) = self.verified_mimes.write() {
+            map.insert(index, mime);
+        }
+    }
+
+    /// Reads up to `max_len` leading uncompressed bytes from offset 0 without
+    /// decompressing the whole entry, used for consistent MIME sniffing across
+    /// HEAD, GET and non-zero Range requests.
+    pub fn peek_entry_prefix(&self, index: usize, max_len: usize) -> Result<Vec<u8>, Fault> {
+        if self.cancelled.load(Ordering::Acquire) {
+            return Err(Fault::Closed);
+        }
+        let meta = self
+            .index
+            .by_index
+            .get(&index)
+            .ok_or(Fault::InvalidArchive)?;
+        if meta.encrypted {
+            return Err(Fault::InvalidArchive);
+        }
+        let want = usize::try_from(meta.entry.expanded_bytes)
+            .unwrap_or(max_len)
+            .min(max_len);
+        if want == 0 {
+            return Ok(Vec::new());
+        }
+        match meta.method {
+            zip::CompressionMethod::Stored => {
+                if meta.entry.compressed_bytes != meta.entry.expanded_bytes {
+                    return Err(Fault::CorruptEntry);
+                }
+                let mut handle = self.handle.lock().map_err(|_| Fault::Closed)?;
+                if self.cancelled.load(Ordering::Acquire) {
+                    return Err(Fault::Closed);
+                }
+                handle.read_exact_checked(meta.data_offset, want)
+            }
+            zip::CompressionMethod::Deflated => {
+                let slice_reader = SharedSliceReader::new(
+                    Arc::clone(&self.handle),
+                    Arc::clone(&self.cancelled),
+                    meta.data_offset,
+                    meta.entry.compressed_bytes,
+                );
+                let mut decoder = ChunkDecoder::Deflated(flate2::read::DeflateDecoder::new(slice_reader));
+                let mut out = vec![0u8; want];
+                decoder.read_exact_or_fault(&mut out)?;
+                Ok(out)
+            }
+            _ => Err(Fault::InvalidArchive),
+        }
     }
 
     pub fn entry_index_by_name(&self, name: &str) -> Option<usize> {
@@ -700,6 +776,11 @@ impl NativeZipSession {
                 if meta.entry.compressed_bytes != meta.entry.expanded_bytes {
                     return Err(Fault::CorruptEntry);
                 }
+                // P2-02 #06: When a Range covers the entire Stored entry, verify
+                // CRC identically to a full GET so corrupted archives are rejected.
+                if start == 0 && end_inclusive + 1 == meta.entry.expanded_bytes {
+                    return self.read_entry_bounded(index, meta.entry.expanded_bytes);
+                }
                 let seek_offset = meta
                     .data_offset
                     .checked_add(start)
@@ -814,6 +895,7 @@ mod tests {
                 name: entry.name().to_owned(),
                 compressed_bytes: entry.compressed_size(),
                 expanded_bytes: entry.size(),
+                stored: true,
             },
             data_offset: entry.data_start(),
             crc: entry.crc32(),
@@ -900,14 +982,15 @@ mod tests {
         let mut decoder = flate2::read::ZlibDecoder::new(compact.as_slice());
         let mut json = String::new();
         decoder.read_to_string(&mut json).unwrap();
-        let rows: Vec<(usize, String, u64, u64)> = serde_json::from_str(&json).unwrap();
+        let rows: Vec<(usize, String, u64, u64, bool)> = serde_json::from_str(&json).unwrap();
         assert_eq!(
             rows[0],
             (
                 page.entries[0].entry_index,
                 page.entries[0].name.clone(),
                 page.entries[0].compressed_bytes,
-                page.entries[0].expanded_bytes
+                page.entries[0].expanded_bytes,
+                page.entries[0].stored
             )
         );
         let mut actual = Vec::new();
@@ -1019,6 +1102,30 @@ mod tests {
         assert_eq!(
             session.read_entry_bounded(0, (data.len() - 1) as u64),
             Err(Fault::InvalidRequest)
+        );
+        assert_eq!(
+            session.peek_entry_prefix(0, 16).unwrap(),
+            data[..16]
+        );
+        session.close();
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn full_range_read_on_corrupt_stored_entry_verifies_crc() {
+        let (file, path, data) = fixture(zip::CompressionMethod::Stored);
+        let mut raw = std::fs::read(&path).unwrap();
+        let central = raw.windows(4).position(|w| w == b"PK\x01\x02").unwrap();
+        raw[central + 16] ^= 1; // Corrupt central-directory CRC.
+        std::fs::write(&path, raw).unwrap();
+        let session = NativeZipSession::from_verified_file(file, || Ok(())).unwrap();
+        assert_eq!(
+            session.read_entry_bounded(0, data.len() as u64),
+            Err(Fault::CorruptEntry)
+        );
+        assert_eq!(
+            session.read_entry_range(0, 0, (data.len() - 1) as u64),
+            Err(Fault::CorruptEntry)
         );
         session.close();
         std::fs::remove_file(path).unwrap();

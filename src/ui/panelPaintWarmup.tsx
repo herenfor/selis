@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { InteractionIdleGate } from "../features/reader-runtime/interactionIdleGate";
 import "./panelPaintWarmup.css";
 
@@ -157,10 +157,11 @@ export function usePanelPaintWarmup(
     // The batch list is read through its key: callers may pass fresh arrays.
   }, [ready, key, externalGate]);
   const interrupt = useCallback(() => restartRef.current(), []);
-  return {
-    warming: (stage: PanelWarmStage): boolean => batch?.includes(stage) ?? false,
+  const warming = useCallback((stage: PanelWarmStage): boolean => batch?.includes(stage) ?? false, [batch]);
+  return useMemo(() => ({
+    warming,
     interrupt,
-  };
+  }), [warming, interrupt]);
 }
 
 /**

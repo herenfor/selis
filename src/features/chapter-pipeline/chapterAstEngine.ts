@@ -347,6 +347,9 @@ export function collectChapterProjectionTexts(doc: P5Document): string[] {
     if (tag === "a") {
       const title = getP5Attr(node, "title")?.trim();
       if (title) unique.add(title);
+    } else if (tag === "img") {
+      const zyFootnote = getP5Attr(node, "zy-footnote")?.replace(/\s+/g, " ").trim();
+      if (zyFootnote) unique.add(zyFootnote);
     }
     for (const child of node.childNodes) walk(child);
   };

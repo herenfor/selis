@@ -15,7 +15,7 @@
 //!   WebView2 deferrals and Android's synchronous IO wait never stall.
 
 use crate::linked_library::{self, valid_content_hash};
-use crate::native_zip_session::Fault;
+use crate::native_zip_session::{Fault, NativeZipSession};
 use std::sync::OnceLock;
 use tauri::http::{header, Method, Request, Response, StatusCode};
 use tauri::{AppHandle, UriSchemeContext, UriSchemeResponder};
@@ -125,7 +125,7 @@ fn parse_single_byte_range(header_value: &str, total: u64) -> Result<ByteRange, 
     let (start_str, end_str) = spec
         .split_once('-')
         .ok_or(StatusCode::RANGE_NOT_SATISFIABLE)?;
-    let (start, mut end) = if start_str.is_empty() {
+    if start_str.is_empty() {
         let suffix = end_str
             .trim()
             .parse::<u64>()
@@ -133,30 +133,33 @@ fn parse_single_byte_range(header_value: &str, total: u64) -> Result<ByteRange, 
         if suffix == 0 {
             return Err(StatusCode::RANGE_NOT_SATISFIABLE);
         }
-        let start = total.saturating_sub(suffix);
-        (start, total - 1)
+        // P2-02 #08: Preserve suffix semantics when capping to MAX_RANGE_CHUNK_BYTES
+        // so clients reading trailing metadata always receive the actual end of file.
+        let capped = suffix.min(total).min(MAX_RANGE_CHUNK_BYTES);
+        return Ok(ByteRange {
+            start: total - capped,
+            end: total - 1,
+        });
+    }
+    let start = start_str
+        .trim()
+        .parse::<u64>()
+        .map_err(|_| StatusCode::RANGE_NOT_SATISFIABLE)?;
+    if start >= total {
+        return Err(StatusCode::RANGE_NOT_SATISFIABLE);
+    }
+    let mut end = if end_str.trim().is_empty() {
+        total - 1
     } else {
-        let start = start_str
+        end_str
             .trim()
             .parse::<u64>()
-            .map_err(|_| StatusCode::RANGE_NOT_SATISFIABLE)?;
-        if start >= total {
-            return Err(StatusCode::RANGE_NOT_SATISFIABLE);
-        }
-        let end = if end_str.trim().is_empty() {
-            total - 1
-        } else {
-            end_str
-                .trim()
-                .parse::<u64>()
-                .map_err(|_| StatusCode::RANGE_NOT_SATISFIABLE)?
-                .min(total - 1)
-        };
-        if end < start {
-            return Err(StatusCode::RANGE_NOT_SATISFIABLE);
-        }
-        (start, end)
+            .map_err(|_| StatusCode::RANGE_NOT_SATISFIABLE)?
+            .min(total - 1)
     };
+    if end < start {
+        return Err(StatusCode::RANGE_NOT_SATISFIABLE);
+    }
     let max_end = start
         .saturating_add(MAX_RANGE_CHUNK_BYTES.saturating_sub(1))
         .min(total - 1);
@@ -292,6 +295,34 @@ fn resolve_asset_mime(entry_name: &str, bytes: Option<&[u8]>) -> Result<&'static
     ext_mime.ok_or(StatusCode::FORBIDDEN)
 }
 
+fn resolve_session_asset_mime(
+    session: &NativeZipSession,
+    entry_index: usize,
+    entry_name: &str,
+    inline_prefix: Option<&[u8]>,
+) -> Result<&'static str, StatusCode> {
+    if is_blocked_extension(entry_name) {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    if let Some(cached) = session.cached_verified_mime(entry_index) {
+        return Ok(cached);
+    }
+    let resolved = if let Some(prefix) = inline_prefix {
+        resolve_asset_mime(entry_name, Some(prefix))?
+    } else if let Some(ext_mime) = mime_for_extension(entry_name) {
+        ext_mime
+    } else {
+        // P2-02 #03: Sniff a bounded prefix for extensionless assets on HEAD and
+        // non-zero Range requests so GET, HEAD and Range agree on verified MIME.
+        let prefix = session
+            .peek_entry_prefix(entry_index, 512)
+            .map_err(fault_to_status)?;
+        resolve_asset_mime(entry_name, Some(&prefix))?
+    };
+    session.cache_verified_mime(entry_index, resolved);
+    Ok(resolved)
+}
+
 fn is_forbidden_fetch_metadata(request: &Request<Vec<u8>>) -> bool {
     if let Some(mode) = request.headers().get("sec-fetch-mode").and_then(|v| v.to_str().ok()) {
         if mode.eq_ignore_ascii_case("navigate") {
@@ -409,7 +440,7 @@ fn serve_blocking_wry(
 
             let total = meta.entry.expanded_bytes;
             if is_head {
-                let mime = match resolve_asset_mime(&meta.entry.name, None) {
+                let mime = match resolve_session_asset_mime(&session, entry_index, &meta.entry.name, None) {
                     Ok(mime) => mime,
                     Err(status) => return empty_status(status),
                 };
@@ -431,7 +462,9 @@ fn serve_blocking_wry(
                     Ok(slice) => slice,
                     Err(fault) => return empty_status(fault_to_status(fault)),
                 };
-                let mime = match resolve_asset_mime(
+                let mime = match resolve_session_asset_mime(
+                    &session,
+                    entry_index,
                     &meta.entry.name,
                     if range.start == 0 { Some(&slice) } else { None },
                 ) {
@@ -456,7 +489,7 @@ fn serve_blocking_wry(
                 Ok(bytes) => bytes,
                 Err(fault) => return empty_status(fault_to_status(fault)),
             };
-            let mime = match resolve_asset_mime(&meta.entry.name, Some(&bytes)) {
+            let mime = match resolve_session_asset_mime(&session, entry_index, &meta.entry.name, Some(&bytes)) {
                 Ok(mime) => mime,
                 Err(status) => return empty_status(status),
             };
@@ -600,6 +633,22 @@ mod tests {
             parse_single_byte_range("bytes=-50", 1000),
             Ok(ByteRange { start: 950, end: 999 })
         );
+        // P2-02 #08: Suffix larger than MAX_RANGE_CHUNK_BYTES preserves the file tail.
+        let eight_mib = 8 * 1024 * 1024;
+        assert_eq!(
+            parse_single_byte_range("bytes=-4194304", eight_mib),
+            Ok(ByteRange {
+                start: eight_mib - MAX_RANGE_CHUNK_BYTES,
+                end: eight_mib - 1,
+            })
+        );
+        assert_eq!(
+            parse_single_byte_range("bytes=-1024", eight_mib),
+            Ok(ByteRange {
+                start: eight_mib - 1024,
+                end: eight_mib - 1,
+            })
+        );
         assert_eq!(
             parse_single_byte_range("bytes=0-", 10 * 1024 * 1024),
             Ok(ByteRange {
@@ -625,5 +674,33 @@ mod tests {
         assert_eq!(resp.headers().get(header::CONTENT_SECURITY_POLICY).unwrap(), HARDENED_CSP);
         assert_eq!(resp.headers().get(header::ACCESS_CONTROL_ALLOW_ORIGIN).unwrap(), "*");
         assert_eq!(resp.headers().get(header::CONTENT_TYPE).unwrap(), "image/webp");
+    }
+
+    #[test]
+    fn extensionless_png_resolves_consistently_across_head_range_and_get() {
+        use std::io::{Cursor, Write};
+        let mut buf = Vec::new();
+        {
+            let mut zw = zip::ZipWriter::new(Cursor::new(&mut buf));
+            let opts = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated);
+            zw.start_file("illustrations/cover", opts).unwrap();
+            let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+            png.extend_from_slice(&[0u8; 64]);
+            zw.write_all(&png).unwrap();
+            zw.finish().unwrap();
+        }
+        let session = NativeZipSession::from_verified_reader(Cursor::new(buf), || Ok(())).unwrap();
+        // HEAD / non-zero Range (inline_prefix = None) sniffs & caches image/png.
+        assert_eq!(
+            resolve_session_asset_mime(&session, 0, "illustrations/cover", None),
+            Ok("image/png")
+        );
+        assert_eq!(session.cached_verified_mime(0), Some("image/png"));
+        // Subsequent GET / Range uses the same verified MIME.
+        assert_eq!(
+            resolve_session_asset_mime(&session, 0, "illustrations/cover", Some(b"\x89PNG\r\n\x1a\n")),
+            Ok("image/png")
+        );
     }
 }

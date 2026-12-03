@@ -580,10 +580,17 @@ export const ComicReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
                 return { blob, url, release: () => URL.revokeObjectURL(url) };
               })
             : server.acquireResource(pages[i].path, controller.signal);
-          void read.then(lease => {
+          void read.then(async lease => {
             if (resources.closed || controller.signal.aborted || !resources.wanted.has(i)) { lease.release(); return; }
+            if (!props.book.pdfPage && !lease.blob && !server.resourceRasterSize(pages[i].path)) {
+              await server.probeResourceRasterSize(pages[i].path, controller.signal);
+              if (resources.closed || controller.signal.aborted || !resources.wanted.has(i)) { lease.release(); return; }
+            }
             const knownSize = dimensions.current.get(i);
-            const fallbackPixels = knownSize ? knownSize.width * knownSize.height : 4_000_000;
+            // Conservative default budget for protocol pages whose header could not be probed.
+            const fallbackPixels = knownSize
+              ? knownSize.width * knownSize.height
+              : (!props.book.pdfPage && !lease.blob ? 12_000_000 : 4_000_000);
             resources.held.set(i, {
               ...lease,
               pixels: props.book.pdfPage

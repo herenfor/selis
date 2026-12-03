@@ -9,7 +9,10 @@ export interface StylesheetLease {
   release(): void;
 }
 
-export type StylesheetInputs = Pick<CssRewriteOptions, "archiveReferences" | "getText" | "maxEm">;
+export type StylesheetInputs = Pick<CssRewriteOptions, "archiveReferences" | "getText" | "maxEm"> & {
+  /** Optional chapter-scoped URL resolver used to check if previously unresolved deps are now available. */
+  readonly availableUrlFor?: (path: string) => string | undefined;
+};
 
 interface Entry {
   path: string;
@@ -44,18 +47,30 @@ export class StylesheetCache {
     private readonly budget = { maxBytes: 4 * 1024 * 1024, maxEntries: 32 },
   ) {}
 
+  private isEntryValid(
+    previous: Entry | undefined,
+    getText: (path: string) => string | undefined,
+    options: StylesheetInputs,
+    maxEm: number,
+    fallbackResolver?: (path: string) => string | undefined,
+  ): previous is Entry {
+    if (!previous) return false;
+    if (previous.references !== options.archiveReferences || previous.maxEm !== maxEm) return false;
+    if (![...previous.texts].every(([dependency, text]) => getText(dependency) === text)) return false;
+    const resolveUrl = options.availableUrlFor ?? fallbackResolver;
+    if (resolveUrl && previous.unresolvedResources.some((dependency) => resolveUrl(dependency) !== undefined)) {
+      return false;
+    }
+    return true;
+  }
+
   /** Return an existing valid lease without rewriting on the main thread. */
   peek(path: string, options: StylesheetInputs = {}): StylesheetLease | undefined {
     if (this.closed) return undefined;
     const getText = options.getText ?? this.readText;
     const maxEm = options.maxEm ?? TEXT_MEASURE.maxEm;
     const previous = this.entries.get(path);
-    if (
-      previous &&
-      previous.references === options.archiveReferences &&
-      previous.maxEm === maxEm &&
-      [...previous.texts].every(([dependency, text]) => getText(dependency) === text)
-    ) {
+    if (this.isEntryValid(previous, getText, options, maxEm)) {
       this.entries.delete(path);
       this.entries.set(path, previous);
       return this.lease(previous);
@@ -110,8 +125,7 @@ export class StylesheetCache {
     const getText = options.getText ?? this.readText;
     const maxEm = options.maxEm ?? TEXT_MEASURE.maxEm;
     const previous = this.entries.get(path);
-    if (previous && previous.references === options.archiveReferences && previous.maxEm === maxEm &&
-        [...previous.texts].every(([dependency, text]) => getText(dependency) === text)) {
+    if (this.isEntryValid(previous, getText, options, maxEm, this.urlFor)) {
       this.entries.delete(path);
       this.entries.set(path, previous);
       return this.lease(previous);

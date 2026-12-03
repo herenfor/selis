@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, type MutableRefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, type MutableRefObject } from "react";
 import type { ExternalOpenRequest } from "../platform/externalOpenBridge";
 import type { getRuntimeCapabilities } from "../platform/runtimeCapabilities";
 import type { ExternalOpenOutcome } from "./externalOpenPump";
@@ -100,5 +100,8 @@ export function useExternalOpenFlow({
   useEffect(() => {
     kickExternalOpen();
   }, [kickExternalOpen, libraryLoad.status, shelfBusy, nativeImport, view, saveFailurePrompt, shelfEntries]);
-  return { failed: externalOpen.failed, retry: externalOpen.retry, dismiss: externalOpen.dismiss };
+  return useMemo(
+    () => ({ failed: externalOpen.failed, retry: externalOpen.retry, dismiss: externalOpen.dismiss }),
+    [externalOpen.dismiss, externalOpen.failed, externalOpen.retry],
+  );
 }

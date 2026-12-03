@@ -1752,12 +1752,12 @@ export class ChapterPaginator {
               bookSessionId: server.bookSessionId,
               dependencies: closure.dependencies,
               stylesheets: closure.stylesheets,
-              peekStylesheet: (p) => {
-                const lease = server.peekStylesheet?.(p);
+              peekStylesheet: (p, availableUrlFor) => {
+                const lease = server.peekStylesheet?.(p, availableUrlFor ? { availableUrlFor } : undefined);
                 return lease ? ownedCssUrls.share(lease) : undefined;
               },
-              storeStylesheet: (p, rewritten) => {
-                const lease = server.storeStylesheet?.(p, rewritten);
+              storeStylesheet: (p, rewritten, availableUrlFor) => {
+                const lease = server.storeStylesheet?.(p, rewritten, availableUrlFor ? { availableUrlFor } : undefined);
                 return lease ? ownedCssUrls.share(lease) : undefined;
               },
               priority: this.backgroundIdleGate ? 1 : 0,
@@ -8224,7 +8224,9 @@ export class ChapterPaginator {
     this.lastFootnoteInfo = info;
     this.footnotePinned = pinned;
     this.footnoteHoverGate.show(pinned);
-    const typography = footnoteTypography(info, a);
+    const typography = footnoteTypography(info, a, {
+      isAllowedFontUrl: (url) => this.server.ownsResourceUrl(url),
+    });
     const display = typography ? { ...info, html: typography.html } : info;
     const projected = this.contentDoc
       ? this.activeCompiledTextProjection
