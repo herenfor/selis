@@ -97,7 +97,24 @@ export function isSafeColor(v: string): boolean {
 
 export const DEFAULT_FONT_FAMILY = `"Segoe UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", "Source Han Sans SC", sans-serif`;
 
-function buildOverrideCss(s: ReaderSettings): string {
+export function buildFontFallbackCss(s: ReaderSettings): string {
+  const fallbackFamily = s.customFontName
+    ? `"${escapeCssString(s.customFontName)}", ${DEFAULT_FONT_FAMILY}`
+    : DEFAULT_FONT_FAMILY;
+  const headingFallbackFamily = s.splitHeadingFont === true && s.headingFontName
+    ? `"${escapeCssString(s.headingFontName)}", ${DEFAULT_FONT_FAMILY}`
+    : null;
+  return `@layer epub-reader-font-fallback { :where(html) { font-family: ${fallbackFamily}; }${headingFallbackFamily
+    ? ` :where(h1, h2, h3, h4, h5, h6) { font-family: ${headingFallbackFamily}; }`
+    : ""} :where(html[data-reader-sample-fonts]) { font-family: ${DEFAULT_FONT_FAMILY}; } :where(html[data-reader-sample-fonts]) :where(h1,h2,h3,h4,h5,h6) { font-family: inherit; } }`;
+}
+
+export function buildUserCss(customCss?: string): string {
+  if (!customCss) return "";
+  return `/* [L2] 用户自定义 CSS（允许覆盖） */\n${customCss}`;
+}
+
+export function buildOverrideCss(s: ReaderSettings): string {
   const maxEm = TEXT_MEASURE.maxEm;
 
   // ---- L1 安全/阅读器底线：脚注 aside 必须从正文流隐藏 ----
@@ -300,6 +317,7 @@ html, body, #${VIEWER_ID},
     : "";
   const typographyCss = [
     `html { font-size: ${s.fontSizePx}px !important; }`,
+    `html { font-size: var(--reader-font-size, ${s.fontSizePx}px) !important; }`,
     s.fontFamily ? `html:where(:not([data-reader-sample-fonts])) { font-family: ${s.fontFamily}; }` : "",
     `html[data-reader-sample-fonts] { font-size: ${DEFAULT_SETTINGS.fontSizePx}px !important; }`,
     fontFaceCss,
@@ -868,15 +886,7 @@ ${VIEWER_TAG}#${VIEWER_ID}::-webkit-scrollbar {
   // Keep it separate from explicit font overrides and the user CSS below.
   const fontFallback = doc.createElement("style");
   fontFallback.setAttribute("data-reader", "font-fallback");
-  const fallbackFamily = opts.settings.customFontName
-    ? `"${escapeCssString(opts.settings.customFontName)}", ${DEFAULT_FONT_FAMILY}`
-    : DEFAULT_FONT_FAMILY;
-  const headingFallbackFamily = opts.settings.splitHeadingFont === true && opts.settings.headingFontName
-    ? `"${escapeCssString(opts.settings.headingFontName)}", ${DEFAULT_FONT_FAMILY}`
-    : null;
-  fontFallback.textContent = `@layer epub-reader-font-fallback { :where(html) { font-family: ${fallbackFamily}; }${headingFallbackFamily
-    ? ` :where(h1, h2, h3, h4, h5, h6) { font-family: ${headingFallbackFamily}; }`
-    : ""} :where(html[data-reader-sample-fonts]) { font-family: ${DEFAULT_FONT_FAMILY}; } :where(html[data-reader-sample-fonts]) :where(h1,h2,h3,h4,h5,h6) { font-family: inherit; } }`;
+  fontFallback.textContent = buildFontFallbackCss(opts.settings);
   // XML documents (including the Node parser) do not expose HTMLDocument.head.
   const fontHead = doc.getElementsByTagName("head")[0] ?? head;
   const firstStylesheet = Array.from(fontHead.childNodes)
@@ -907,10 +917,11 @@ ${VIEWER_TAG}#${VIEWER_ID}::-webkit-scrollbar {
 
   // 用户自定义 CSS 单独成表，顺序仍在阅读器覆盖样式之后；来源标记只用于
   // 主题对比度修复识别用户明确的 color 意图，不改变 CSS 层叠顺序。
-  if (opts.settings.customCss) {
+  const userCss = buildUserCss(opts.settings.customCss);
+  if (userCss) {
     const userStyleEl = doc.createElement("style");
     userStyleEl.setAttribute("data-reader", "user-css");
-    userStyleEl.textContent = `/* [L2] 用户自定义 CSS（允许覆盖） */\n${opts.settings.customCss}`;
+    userStyleEl.textContent = userCss;
     head.appendChild(userStyleEl);
   }
 

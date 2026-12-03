@@ -62,4 +62,73 @@ describe("touch slider look", () => {
     expect(renderToStaticMarkup(createElement(TouchSlider, { ...props, auto: true }))).toContain("data-auto");
     expect(renderToStaticMarkup(createElement(TouchSlider, props))).not.toContain("data-auto");
   });
+
+  it("coalesces rapid pointermove bursts to at most one trailing rAF emission per frame and flushes synchronously on pointerup", async () => {
+    vi.useFakeTimers();
+    const { createElement } = await import("react");
+    const { createReactDomHarness } = await import("../test/reactDomHarness");
+    const { TouchSlider } = await import("./TouchSlider");
+    const dom = createReactDomHarness({ animationFrames: 16 });
+    const onChange = vi.fn();
+    const pointer = (type: string, x: number, y = 10) =>
+      Object.assign(new dom.window.Event(type, { bubbles: true, cancelable: true }), {
+        pointerId: 5,
+        pointerType: "touch",
+        button: 0,
+        clientX: x,
+        clientY: y,
+      });
+    try {
+      await dom.render(
+        createElement(TouchSlider, {
+          min: 0,
+          max: 100,
+          step: 1,
+          value: 50,
+          onChange,
+          label: "字号",
+          valueText: "50",
+        }),
+      );
+      const slider = dom.container.querySelector('[role="slider"]') as HTMLElement;
+      dom.rect(slider, { width: 228, height: 40 }); // trackWidth = 228 - 2*14 = 200 (2px per step)
+
+      await dom.dispatch(slider, pointer("pointerdown", 100));
+      // Cross drag slop: startX resets to 120 with value still 50 (no change yet).
+      await dom.dispatch(slider, pointer("pointermove", 120));
+      expect(onChange).not.toHaveBeenCalled();
+
+      // Leading edge emits immediately on first changed value, then coalesces same-frame bursts.
+      await dom.dispatch(slider, pointer("pointermove", 122));
+      expect(onChange).toHaveBeenCalledTimes(1);
+      expect(onChange).toHaveBeenLastCalledWith(51);
+
+      await dom.dispatch(slider, pointer("pointermove", 124));
+      await dom.dispatch(slider, pointer("pointermove", 130));
+      await dom.dispatch(slider, pointer("pointermove", 140));
+      expect(onChange).toHaveBeenCalledTimes(1);
+
+      // Next animation frame flushes only the latest coalesced value (60).
+      await dom.run(() => { vi.advanceTimersByTime(16); });
+      expect(onChange).toHaveBeenCalledTimes(2);
+      expect(onChange).toHaveBeenLastCalledWith(60);
+
+      // Second burst in the next frame followed by pointerup flushes synchronously on release.
+      await dom.dispatch(slider, pointer("pointermove", 144));
+      await dom.dispatch(slider, pointer("pointermove", 150));
+      await dom.dispatch(slider, pointer("pointermove", 160));
+      expect(onChange).toHaveBeenCalledTimes(2);
+
+      await dom.dispatch(slider, pointer("pointerup", 160));
+      expect(onChange).toHaveBeenCalledTimes(3);
+      expect(onChange).toHaveBeenLastCalledWith(70);
+
+      // Pending rAF was cancelled on pointerup; advancing time emits nothing more.
+      await dom.run(() => { vi.advanceTimersByTime(64); });
+      expect(onChange).toHaveBeenCalledTimes(3);
+    } finally {
+      await dom.dispose();
+      vi.useRealTimers();
+    }
+  });
 });

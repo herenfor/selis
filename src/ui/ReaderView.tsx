@@ -46,6 +46,10 @@ import {
   sameRenderingSettings,
   samePageMargins,
 } from "../render/readerTheme";
+import {
+  buildLayoutIdentityKey,
+  classifySettingsUpdate,
+} from "../features/reader-chrome/settingsUpdatePolicy";
 import { PagedLayoutTransactionCoordinator } from "./pagedLayoutTransaction";
 import { createLatestReloadRunner, createSettingsReloadDebouncer } from "./settingsReload";
 import { TurnIntentBuffer, WheelTurnAccumulator } from "./turnIntent";
@@ -512,6 +516,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
   // Spare slots are never allowed to emit UI callbacks; their state is only
   // used by the cache scheduler.
   const spareSlotsRef = useRef<PaginatorSlot[]>([]);
+  const sparesStaleFromPreviewRef = useRef(false);
   const [activeFrame, setActiveFrame] = useState<ReaderFrame>("primary");
   const activeFrameRef = useRef<ReaderFrame>("primary");
   /** 换章显示的唯一写入者：帧可见性、aria-hidden、动画阶段同帧落地。 */
@@ -1335,6 +1340,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
   };
 
   const disposeSpareSlots = (): void => {
+    sparesStaleFromPreviewRef.current = false;
     clearPreloadTimer();
     for (const slot of [...spareSlotsRef.current]) disposeSpareSlot(slot);
   };
@@ -2672,9 +2678,19 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
   }
   /** A standby layer's reload held back during a drag; it runs once the drag ends. */
   const previewDeferredReloadRef = useRef<(() => Promise<void>) | null>(null);
+  const previewReflowRafRef = useRef<number>(0);
+  const previewPendingReloadRef = useRef<(() => Promise<void>) | null>(null);
+  const cancelPreviewReflowRaf = (): void => {
+    if (previewReflowRafRef.current !== 0 && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(previewReflowRafRef.current);
+    }
+    previewReflowRafRef.current = 0;
+  };
   const cancelSettingsReloads = (): void => {
     settingsReloadDebouncerRef.current?.cancel();
     settingsReloadRunnerRef.current?.cancel();
+    cancelPreviewReflowRaf();
+    previewPendingReloadRef.current = null;
     previewDeferredReloadRef.current = null;
   };
   const latestRenderSettingsRef = useRef(renderSettings);
@@ -2956,14 +2972,14 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       return;
     }
     const prevEff = effectiveReaderSettings(previous.settings, book.fixedLayout);
-    const changeType = classifySettingsChange(
+    const plan = classifySettingsUpdate(
       prevEff,
       effSettings,
       previous.userFonts,
       props.userFonts,
     );
 
-    if (changeType === "none") {
+    if (plan.action === "none") {
       if (preloadAllowedRef.current) {
         if (!preloadSchedule.hasPending()) queueAdjacentPreloads(150);
       } else {
@@ -2974,15 +2990,24 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       return;
     }
 
-    if (changeType === "theme-only") {
+    if (plan.action === "theme-only") {
       settingsIdentityRef.current = { settings, userFonts: props.userFonts };
       applyThemeInPlaceRef.current(effSettings.theme);
       return;
     }
 
     // 布局代次变化：取消旧 epoch 的临时测量队列和近邻缓存。
-    resetFullBookWarmup();
-    disposeSpareSlots();
+    if (plan.action === "document-reload" || !livePreviewRef.current) {
+      sparesStaleFromPreviewRef.current = false;
+      resetFullBookWarmup();
+      disposeSpareSlots();
+    } else {
+      if (!sparesStaleFromPreviewRef.current) {
+        sparesStaleFromPreviewRef.current = true;
+        resetFullBookWarmup();
+      }
+      pauseBackgroundWarmupForInput();
+    }
     settingsIdentityRef.current = { settings, userFonts: props.userFonts };
     const p = paginatorRef.current;
     const active = activeSlotRef.current;
@@ -2992,11 +3017,13 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     const targetPath = active.path;
     const targetSpineIndex = active.spineIndex;
     const targetGeneration = active.generation;
+    const reloadMode = plan.action === "document-reload" ? "document-reload" : "style-reflow";
 
     const reload = async (): Promise<void> => {
       await layoutCoordinatorRef.current.runTransaction({
         epoch,
         slot: active,
+        mode: reloadMode,
         isCurrent: () => {
           const curActive = activeSlotRef.current;
           const curP = paginatorRef.current;
@@ -3021,14 +3048,33 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     // The debounce only decides when; every reload runs through the one runner.
     const runReload = (): void => settingsReloadRunnerRef.current?.run(reload);
     if (!livePreviewRef.current) {
+      cancelPreviewReflowRaf();
+      previewPendingReloadRef.current = null;
       settingsReloadDebouncerRef.current?.schedule(runReload);
       return;
     }
-    // Drag preview: the visible chapter reloads now, one reload at a time with
-    // the latest value; a hidden standby layer waits for the drag to end.
+    // Drag preview: the visible chapter reloads now, coalesced onto one rAF
+    // per frame with the latest value; a hidden standby layer waits for the drag to end.
     settingsReloadDebouncerRef.current?.cancel();
-    if (presentationStandbyRef.current) previewDeferredReloadRef.current = reload;
-    else settingsReloadRunnerRef.current?.run(reload);
+    if (presentationStandbyRef.current) {
+      cancelPreviewReflowRaf();
+      previewPendingReloadRef.current = null;
+      previewDeferredReloadRef.current = reload;
+    } else {
+      cancelPreviewReflowRaf();
+      previewPendingReloadRef.current = reload;
+      if (typeof requestAnimationFrame === "function") {
+        previewReflowRafRef.current = requestAnimationFrame(() => {
+          previewReflowRafRef.current = 0;
+          const pending = previewPendingReloadRef.current;
+          previewPendingReloadRef.current = null;
+          if (pending) settingsReloadRunnerRef.current?.run(pending);
+        });
+      } else {
+        previewPendingReloadRef.current = null;
+        settingsReloadRunnerRef.current?.run(reload);
+      }
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- Reload only for settings/fonts; current paginator and desired settings are read through refs.
   }, [settings, props.userFonts]);
 
@@ -3045,6 +3091,18 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     }
     if (!livePreviewSeenRef.current) return;
     livePreviewSeenRef.current = false;
+    if (sparesStaleFromPreviewRef.current) {
+      sparesStaleFromPreviewRef.current = false;
+      disposeSpareSlots();
+    }
+    if (previewReflowRafRef.current !== 0) {
+      cancelPreviewReflowRaf();
+      const pending = previewPendingReloadRef.current;
+      previewPendingReloadRef.current = null;
+      if (pending && !presentationStandbyRef.current) {
+        settingsReloadRunnerRef.current?.run(pending);
+      }
+    }
     const deferred = previewDeferredReloadRef.current;
     previewDeferredReloadRef.current = null;
     if (deferred) settingsReloadDebouncerRef.current?.schedule(() => settingsReloadRunnerRef.current?.run(deferred));
@@ -3993,8 +4051,7 @@ export const ReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Rea
   // 版式身份变了（窗口高宽、字号、行距、页边距、字体……）：退回过单章的组下次进入时重新确认。
   // 只换主题颜色不影响排版，不算。
   const [height, setHeight] = useState(0);
-  const { theme: _theme, ...layoutSettings } = props.settings;
-  const layoutIdentity = `${width}x${height}|${JSON.stringify(layoutSettings)}`;
+  const layoutIdentity = buildLayoutIdentityKey(width, height, props.settings, props.userFonts);
   const previousImageLayout = useRef(layoutIdentity);
   useEffect(() => {
     const element = host.current;

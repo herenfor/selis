@@ -79,11 +79,10 @@ import {
   type ReadingPositionSnapshot,
 } from "./bookmarkReadingPosition";
 import { resolveReaderPalette } from "../config/readerPalette";
+import { classifySettingsUpdate } from "../features/reader-chrome/settingsUpdatePolicy";
 import {
-  classifySettingsChange,
   effectiveReaderSettings,
   sameLayoutSettings,
-  sameRenderingSettings,
   type ReaderHandle,
 } from "./ReaderView";
 import { useUiText } from "./localization/UiLanguageProvider";
@@ -500,11 +499,20 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
     }
     const reloadingRef = useRef(new Set<string>());
     const desiredSettingsRef = useRef(renderSettings);
+    const previewReflowRafRef = useRef<number>(0);
+    const previewPendingReloadRef = useRef<(() => void) | null>(null);
+    const cancelPreviewReflowRaf = (): void => {
+      if (previewReflowRafRef.current !== 0 && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(previewReflowRafRef.current);
+      }
+      previewReflowRafRef.current = 0;
+    };
     const reloadSlotSettingsRef = useRef<(slot: ActiveSlot) => Promise<void>>(async () => {});
     const projectionsRef = useRef<ChapterProjection[]>([]);
-    // linear=no 辅助章节的单章 paginator（设置变更时用 key 重建，需显式销毁旧的）
+    // linear=no 辅助章节的单章 paginator（设置更改原地更新，切离或卸载时显式销毁）
     const auxPaginatorRef = useRef<ChapterPaginator | null>(null);
     const auxIframeRef = useRef<HTMLIFrameElement | null>(null);
+    const auxRenderSettingsRef = useRef<ReaderSettings | null>(null);
 
     // 重排补偿：上次稳定阅读位置、待用锚点与合并重测的帧调度
     const lastStableSpotRef = useRef<ReadingSpot | null>(null);
@@ -1866,6 +1874,11 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
       return () => {
         animator.stop();
         debouncer?.cancel();
+        if (previewReflowRafRef.current !== 0 && typeof cancelAnimationFrame === "function") {
+          cancelAnimationFrame(previewReflowRafRef.current);
+          previewReflowRafRef.current = 0;
+        }
+        previewPendingReloadRef.current = null;
         if (layoutRemeasureFrameRef.current !== null) {
           window.cancelAnimationFrame(layoutRemeasureFrameRef.current);
           layoutRemeasureFrameRef.current = null;
@@ -1893,21 +1906,28 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
         auxPaginatorRef.current?.dispose();
         auxPaginatorRef.current = null;
         auxIframeRef.current = null;
+        auxRenderSettingsRef.current = null;
       };
     }, []);
+
+    const syncSlotSurfaceTheme = (slot: ActiveSlot, theme: ReaderSettings["theme"]): void => {
+      const handle = paintHandlesRef.current.get(slot.iframe);
+      if (handle) {
+        handle.setSurfaceBackground(continuousSurfaceBackground(slot.iframe));
+      }
+      backdropPaintRef.current?.setSurfaceBackground(resolveReaderPalette(theme).background);
+    };
 
     /** 每个槽位只重载一次；进行中的设置变化合并成下一轮最新设置。 */
     reloadSlotSettingsRef.current = async (slot: ActiveSlot) => {
       if (slot.unmounted || slot.status !== "ready" || reloadingRef.current.has(slot.key)) return;
-      if (sameRenderingSettings(slot.renderSettings, desiredSettingsRef.current)) return;
+      const initialPlan = classifySettingsUpdate(slot.renderSettings, desiredSettingsRef.current);
+      if (initialPlan.action === "none") return;
       // 若几何已一致，仅差主题，则直接原位更新，不启动重量级重载
-      if (sameLayoutSettings(slot.renderSettings, desiredSettingsRef.current)) {
+      if (initialPlan.action === "theme-only") {
         if (slot.paginator.updateTheme(desiredSettingsRef.current.theme)) {
           slot.renderSettings = { ...slot.renderSettings, theme: desiredSettingsRef.current.theme };
-          const handle = paintHandlesRef.current.get(slot.iframe);
-          if (handle) {
-            handle.setSurfaceBackground(continuousSurfaceBackground(slot.iframe));
-          }
+          syncSlotSurfaceTheme(slot, desiredSettingsRef.current.theme);
           return;
         }
       }
@@ -1919,29 +1939,48 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
       try {
         do {
           const target = desiredSettingsRef.current;
-          const ready = await slot.paginator.reloadWithSettingsAndWaitForDisplay(target);
+          const plan = classifySettingsUpdate(slot.renderSettings, target);
+          if (plan.action === "none") break;
+          if (plan.action === "theme-only") {
+            if (slot.paginator.updateTheme(target.theme)) {
+              slot.renderSettings = { ...slot.renderSettings, theme: target.theme };
+              syncSlotSurfaceTheme(slot, target.theme);
+              break;
+            }
+          }
+          const useInPlace =
+            plan.action === "style-reflow" &&
+            typeof slot.paginator.updateSettingsInPlace === "function";
+          const ready = useInPlace
+            ? await slot.paginator.updateSettingsInPlace(target)
+            : await slot.paginator.reloadWithSettingsAndWaitForDisplay(target);
           if (slot.unmounted || slotsRef.current.get(slot.key) !== slot) return;
           if (!ready) {
+            if (useInPlace) {
+              if (classifySettingsUpdate(target, desiredSettingsRef.current).action !== "none") {
+                continue;
+              }
+              break;
+            }
             slot.status = "error";
             break;
           }
           slot.renderSettings = { ...target };
-          const latest = desiredSettingsRef.current;
-          if (sameRenderingSettings(slot.renderSettings, latest)) {
-            break;
+          if (useInPlace && plan.themeChanged) {
+            syncSlotSurfaceTheme(slot, target.theme);
           }
+          const latest = desiredSettingsRef.current;
+          const postPlan = classifySettingsUpdate(slot.renderSettings, latest);
+          if (postPlan.action === "none") break;
           // 比较该 slot 与最新 desired：仅差主题就原位更新，避免第二次无必要的布局重载
-          if (sameLayoutSettings(slot.renderSettings, latest)) {
+          if (postPlan.action === "theme-only") {
             if (slot.paginator.updateTheme(latest.theme)) {
               slot.renderSettings = { ...slot.renderSettings, theme: latest.theme };
-              const handle = paintHandlesRef.current.get(slot.iframe);
-              if (handle) {
-                handle.setSurfaceBackground(continuousSurfaceBackground(slot.iframe));
-              }
+              syncSlotSurfaceTheme(slot, latest.theme);
               break;
             }
           }
-        } while (!sameRenderingSettings(slot.renderSettings, desiredSettingsRef.current));
+        } while (classifySettingsUpdate(slot.renderSettings, desiredSettingsRef.current).action !== "none");
       } catch {
         if (!slot.unmounted) slot.status = "error";
       } finally {
@@ -1966,7 +2005,9 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
           slot.renderSettings = { ...slot.renderSettings, theme };
         }
       }
-      auxPaginatorRef.current?.updateTheme(theme);
+      if (auxPaginatorRef.current?.updateTheme(theme) && auxRenderSettingsRef.current) {
+        auxRenderSettingsRef.current = { ...auxRenderSettingsRef.current, theme };
+      }
       for (const [iframe, handle] of paintHandlesRef.current.entries()) {
         handle.setSurfaceBackground(continuousSurfaceBackground(iframe));
       }
@@ -1995,11 +2036,11 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
         settingsIdentityRef.current = current;
         return;
       }
-      const changeType = classifySettingsChange(previous, current);
-      if (changeType === "none") return;
+      const plan = classifySettingsUpdate(previous, current);
+      if (plan.action === "none") return;
       settingsIdentityRef.current = current;
 
-      if (changeType === "theme-only") {
+      if (plan.action === "theme-only") {
         applyThemeInPlaceRef.current(current.theme);
         return;
       }
@@ -2007,6 +2048,7 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
       const debouncer = settingsReloadDebouncerRef.current;
       if (!debouncer) return;
       const reload = (): void => {
+        const latest = desiredSettingsRef.current;
         const projected = new Set(projectionsRef.current.map((projection) => projection.box.key));
         // 等宽/字体重排期间若仍有旧阻尼在跑，它的目标基于旧几何，会把位置拉回。
         dampedScrollRef.current.stop();
@@ -2017,15 +2059,64 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
         for (const [key, slot] of slotsRef.current.entries()) {
           if (projected.has(key)) void reloadSlotSettingsRef.current(slot);
         }
+        const aux = auxPaginatorRef.current;
+        if (aux) {
+          const auxPlan = auxRenderSettingsRef.current
+            ? classifySettingsUpdate(auxRenderSettingsRef.current, latest)
+            : plan;
+          if (auxPlan.action === "theme-only") {
+            if (aux.updateTheme(latest.theme)) {
+              auxRenderSettingsRef.current = { ...(auxRenderSettingsRef.current ?? latest), theme: latest.theme };
+            }
+          } else if (auxPlan.action === "style-reflow" && typeof aux.updateSettingsInPlace === "function") {
+            void aux.updateSettingsInPlace(latest).then((ok) => {
+              if (ok && auxPaginatorRef.current === aux) {
+                auxRenderSettingsRef.current = { ...latest };
+              }
+            });
+          } else if (auxPlan.action !== "none") {
+            void aux.reloadWithSettingsAndWaitForDisplay(latest).then((ok) => {
+              if (ok && auxPaginatorRef.current === aux) {
+                auxRenderSettingsRef.current = { ...latest };
+              }
+            });
+          }
+        }
         scheduleLayoutRemeasure(pendingSpotRef.current);
       };
-      // Drag preview: each slot already reloads one at a time and loops to the
-      // latest settings, so start now; a slot still reloading is skipped.
+      // Drag preview: coalesce rapid updates onto a single rAF; each slot
+      // still reloads one at a time and loops to the latest settings.
       if (livePreviewRef.current) {
         debouncer.cancel();
-        reload();
-      } else debouncer.schedule(reload);
+        cancelPreviewReflowRaf();
+        previewPendingReloadRef.current = reload;
+        if (typeof requestAnimationFrame === "function") {
+          previewReflowRafRef.current = requestAnimationFrame(() => {
+            previewReflowRafRef.current = 0;
+            const pending = previewPendingReloadRef.current;
+            previewPendingReloadRef.current = null;
+            pending?.();
+          });
+        } else {
+          previewPendingReloadRef.current = null;
+          reload();
+        }
+      } else {
+        cancelPreviewReflowRaf();
+        previewPendingReloadRef.current = null;
+        debouncer.schedule(reload);
+      }
     }, [captureReadingSpot, scheduleLayoutRemeasure, renderSettings]);
+
+    useEffect(() => {
+      if (props.livePreview) return;
+      if (previewReflowRafRef.current !== 0) {
+        cancelPreviewReflowRaf();
+        const pending = previewPendingReloadRef.current;
+        previewPendingReloadRef.current = null;
+        pending?.();
+      }
+    }, [props.livePreview]);
 
     // T-1 配置变化：所有存活槽位统一换版本，按同一阅读点重载并重测章节高度。
     // 同一 version 只更新 latest ref；compiled 稍后抵达不会先取消再跳过。
@@ -2643,6 +2734,14 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
       [V, handleExternalViewportStep, handleExternalWheelPixels, props]
     );
 
+    useEffect(() => {
+      if (isLinearNoChapter || !auxPaginatorRef.current) return;
+      auxPaginatorRef.current.dispose();
+      auxPaginatorRef.current = null;
+      auxIframeRef.current = null;
+      auxRenderSettingsRef.current = null;
+    }, [isLinearNoChapter]);
+
     useLayoutEffect(() => {
       // Auxiliary chapters render a separate iframe, but must keep the same hook order.
       if (isLinearNoChapter) return;
@@ -2655,7 +2754,7 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
       return (
         <div className="reader" style={{ position: "relative", width: "100%", height: "100%" }}>
           <iframe
-            key={`${spineIndex}:${JSON.stringify(renderSettings)}`}
+            key={spineIndex}
             ref={(node) => {
               if (!node) return;
               // React rebinds this inline ref on UI updates. The same iframe
@@ -2664,7 +2763,7 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
               const path = spineItemPath(book, spineIndex);
               if (!path) return;
               auxIframeRef.current = node;
-              // 设置变更会让 key 变化并重建 iframe，这里显式销毁上一份 paginator
+              // 切换 linear=no 章节时 key 变化并重建 iframe，这里显式销毁上一份 paginator
               auxPaginatorRef.current?.dispose();
               const paginator = new ChapterPaginator({
                 mediaText: readerMediaPlaybackText,
@@ -2686,6 +2785,7 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
                 onDisplayReady: () => props.onDisplayReady?.(restoreTicketRef.current)
               });
               auxPaginatorRef.current = paginator;
+              auxRenderSettingsRef.current = { ...renderSettings };
               paginator.setEndText(endTextRef.current);
               const latestProjection = projectionReloadCoordinatorRef.current?.current();
               paginator.setTextProjectionPreferences?.(

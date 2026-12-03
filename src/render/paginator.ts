@@ -8,7 +8,8 @@ import { createPercentageSpacingSession } from "./percentageSpacing";
 import { createFloatWidthSession, createTrailingFloatSession } from "./floatCompensation";
 import { restoreInlineStyleProperty, snapshotInlineStyleProperty } from "./inlineStyleSnapshot";
 import type { InlineStyleValue } from "./inlineStyleSnapshot";
-import { sanitizeChapter, VIEWER_ID } from "./sanitize";
+import { buildFontFallbackCss, buildOverrideCss, buildUserCss, sanitizeChapter, VIEWER_ID } from "./sanitize";
+import { classifySettingsUpdate } from "../features/reader-chrome/settingsUpdatePolicy";
 import { planCenteredTitleBody } from "./titlePageLayout";
 import { desktopSettlePlan, PageMotionSession, settlePlan } from "./pageMotion";
 import type { Direction as MotionDirection } from "./pageMotion";
@@ -6687,6 +6688,57 @@ export class ChapterPaginator {
    */
   setPage(i: number, options?: { userInitiated?: boolean }): void {
     if (!this.viewer) return;
+    if (
+      !this.scrollMode &&
+      this.pageMotion &&
+      this.pageMotion.driver instanceof TransformPageMotion &&
+      this.pageMotion.driver.active &&
+      this.pageMotion.session.state.kind !== "disposed"
+    ) {
+      const { pageCount } = this.metrics;
+      const target = Math.max(0, Math.min(pageCount - 1, Math.floor(i)));
+      const sessionOffset =
+        target < this.pageMotion.session.pageCount
+          ? this.pageMotion.session.offsetOf(target)
+          : undefined;
+      const targetOffset = Number.isFinite(sessionOffset)
+        ? (sessionOffset as number)
+        : this.spreadLayout
+          ? spreadStart(this.spreadLayout, target)
+          : target * this.viewStepPx;
+      const previousPage = this.metrics.currentPage;
+      const previousLeft = this.pageMotion.driver.read().position;
+      const adopted = this.adoptedPageUncommitted || this.pageMotionLivePage !== null;
+      this.pageMotion.lease.endContact();
+      if (this.pageMotion.session.state.kind !== "idle") {
+        this.pageMotion.session.halt();
+      }
+      this.pageMotionPendingChapter = null;
+      this.pageMotionLivePage = null;
+      if (
+        Number.isFinite(targetOffset) &&
+        this.pageMotion.driver.jumpInWindow(targetOffset) &&
+        this.pageMotion.session.jumpTo(target)
+      ) {
+        this.syncExpectedPagedScroll();
+        this.pageMotion.lease.settled();
+        const moved =
+          target !== previousPage ||
+          Math.abs(targetOffset - previousLeft) > 0.5 ||
+          adopted;
+        if (moved) {
+          this.closeFootnoteForNavigation();
+          this.clearSearchHighlightForDocument();
+        }
+        this.adoptedPageUncommitted = false;
+        this.metrics.currentPage = target;
+        this.emit(this.readyState(false));
+        this.scheduleAnchorSample();
+        if (options?.userInitiated && moved) this.notifyUserCommit();
+        this.syncPageBackgroundSafe();
+        return;
+      }
+    }
     this.haltPageMotion();
     const { pageCount } = this.metrics;
     const target = Math.max(0, Math.min(pageCount - 1, Math.floor(i)));
@@ -7223,6 +7275,256 @@ export class ChapterPaginator {
       }
     }
     return false;
+  }
+
+  private findReaderStyleElement(doc: Document, marker: string): HTMLStyleElement | null {
+    if (typeof doc.querySelector === "function") {
+      const found = doc.querySelector<HTMLStyleElement>(`style[data-reader="${marker}"]`);
+      if (found) return found;
+    }
+    const styles = typeof doc.getElementsByTagName === "function"
+      ? Array.from(doc.getElementsByTagName("style"))
+      : [];
+    return (styles.find((el) => el.getAttribute?.("data-reader") === marker) as HTMLStyleElement | undefined) ?? null;
+  }
+
+  private ensureReaderStyleElement(
+    doc: Document,
+    marker: "font-fallback" | "overrides" | "user-css",
+  ): HTMLStyleElement | null {
+    const existing = this.findReaderStyleElement(doc, marker);
+    if (existing) return existing;
+    const head =
+      doc.head ??
+      (typeof doc.getElementsByTagName === "function" ? doc.getElementsByTagName("head")[0] : undefined) ??
+      doc.documentElement;
+    if (!head || typeof doc.createElement !== "function") return null;
+    const styleEl = doc.createElement("style");
+    styleEl.setAttribute("data-reader", marker);
+    if (marker === "font-fallback") {
+      const firstStylesheet = Array.from(head.childNodes ?? [])
+        .filter((node): node is Element => node.nodeType === 1)
+        .find((el) =>
+          el.localName === "style" ||
+          (el.localName === "link" && /\bstylesheet\b/iu.test(el.getAttribute?.("rel") ?? ""))
+        ) ?? null;
+      if (typeof head.insertBefore === "function") {
+        head.insertBefore(styleEl, firstStylesheet);
+      } else if (typeof head.appendChild === "function") {
+        head.appendChild(styleEl);
+      }
+      return styleEl;
+    }
+    if (marker === "overrides") {
+      const target =
+        this.findReaderStyleElement(doc, "multi-image-groups") ??
+        this.findReaderStyleElement(doc, "theme") ??
+        this.findReaderStyleElement(doc, "user-css");
+      if (target?.parentNode && typeof target.parentNode.insertBefore === "function") {
+        target.parentNode.insertBefore(styleEl, target);
+      } else if (typeof head.appendChild === "function") {
+        head.appendChild(styleEl);
+      }
+      return styleEl;
+    }
+    const themeEl = this.findReaderStyleElement(doc, "theme");
+    if (themeEl?.parentNode && typeof themeEl.parentNode.insertBefore === "function") {
+      themeEl.parentNode.insertBefore(styleEl, themeEl.nextSibling ?? null);
+    } else if (typeof head.appendChild === "function") {
+      head.appendChild(styleEl);
+    }
+    return styleEl;
+  }
+
+  /**
+   * 原位分级更新阅读设置（P0-05）：
+   * - `"none"`：仅刷新设置对象；
+   * - `"theme-only"`：仅原位切换主题样式；
+   * - `"style-reflow"`：保留粘性锚点后原位更新 CSS 变量 / 阅读器 `<style>` 并执行可中止重排；
+   * - `"document-reload"` 或未就绪 / 带锚点跳转：回退到 `reloadWithSettingsAndWaitForDisplay`。
+   */
+  async updateSettingsInPlace(settings: ReaderSettings, anchor?: string): Promise<boolean> {
+    if (this.disposed) return false;
+    const plan = classifySettingsUpdate(this.settings, settings);
+
+    if (plan.action === "none" && anchor === undefined) {
+      this.settings = settings;
+      return true;
+    }
+
+    if (plan.action === "theme-only" && anchor === undefined) {
+      const updated = this.updateTheme(settings.theme);
+      this.settings = settings;
+      return updated || !this.currentPath || this.isDisplayReady;
+    }
+
+    const path = this.currentPath;
+    if (!path) {
+      this.settings = settings;
+      return true;
+    }
+
+    const doc = this.contentDoc;
+    const viewer = this.viewer;
+    if (
+      plan.action === "document-reload" ||
+      !doc ||
+      !viewer ||
+      !this.isDisplayReady ||
+      anchor !== undefined
+    ) {
+      return this.reloadWithSettingsAndWaitForDisplay(settings, anchor);
+    }
+
+    // Step A — Preserve sticky reading anchor BEFORE mutating any styles.
+    if (this.scrollMode) {
+      if (
+        !this.anchor ||
+        this.anchorPath !== path ||
+        Math.abs(viewer.scrollTop - this.lastScrollTop) > 1
+      ) {
+        this.captureScrollAnchor();
+        this.cancelScrollFrame();
+      }
+      this.pendingRestoreAnchor = this.anchor && this.anchorPath === path ? { ...this.anchor } : null;
+      this.pendingFallbackPage = this.metrics.currentPage;
+    } else {
+      const position = this.readVisualPosition();
+      const transient = position && (
+        position.page !== this.metrics.currentPage ||
+        !position.aligned ||
+        (this.pageMotion && this.pageMotion.session.state.kind !== "idle")
+      );
+      if (position && (transient || (this.pageMotion?.driver.active && this.pendingAnchorFrame != null))) {
+        const sampled = this.sampleAnchorAtVisualPosition(position);
+        this.takeOverNativePaging();
+        this.cancelPendingAnchorSample?.();
+        if (sampled) {
+          this.anchor = sampled;
+          this.anchorPath = path;
+        }
+      } else if (this.pendingAnchorFrame != null) {
+        this.flushReadingAnchor();
+      } else if (!this.anchor || this.anchorPath !== path) {
+        this.captureAnchor();
+      }
+      this.pendingFallbackPage = this.metrics.currentPage;
+    }
+    this.closeFootnoteForNavigation();
+
+    // Step B — Mutate CSS variables and reader <style> elements in place.
+    const prev = this.settings;
+    this.settings = settings;
+
+    const rootStyle = doc.documentElement?.style as (CSSStyleDeclaration & Record<string, string>) | undefined;
+    if (rootStyle) {
+      if (typeof rootStyle.setProperty === "function") {
+        rootStyle.setProperty("--reader-font-size", `${settings.fontSizePx}px`);
+      } else {
+        rootStyle["--reader-font-size"] = `${settings.fontSizePx}px`;
+      }
+    }
+
+    const nextFallbackCss = buildFontFallbackCss(settings);
+    const existingFallback = this.findReaderStyleElement(doc, "font-fallback");
+    if (buildFontFallbackCss(prev) !== nextFallbackCss || !existingFallback) {
+      const fallbackEl = existingFallback ?? this.ensureReaderStyleElement(doc, "font-fallback");
+      if (fallbackEl && fallbackEl.textContent !== nextFallbackCss) {
+        fallbackEl.textContent = nextFallbackCss;
+      }
+    }
+
+    const existingOverrides = this.findReaderStyleElement(doc, "overrides");
+    const nonFontSizeOverrideChanged =
+      buildOverrideCss({ ...prev, fontSizePx: settings.fontSizePx }) !== buildOverrideCss(settings);
+    const missingFontSizeVar =
+      existingOverrides !== null && !(existingOverrides.textContent ?? "").includes("--reader-font-size");
+    if (nonFontSizeOverrideChanged || !existingOverrides || missingFontSizeVar) {
+      const nextOverrideCss = buildOverrideCss(settings);
+      const overridesEl = existingOverrides ?? this.ensureReaderStyleElement(doc, "overrides");
+      if (overridesEl && overridesEl.textContent !== nextOverrideCss) {
+        overridesEl.textContent = nextOverrideCss;
+      }
+    }
+
+    if (plan.customCssChanged) {
+      const nextUserCss = buildUserCss(settings.customCss);
+      const existingUserCss = this.findReaderStyleElement(doc, "user-css");
+      if (!nextUserCss) {
+        existingUserCss?.parentNode?.removeChild(existingUserCss);
+      } else {
+        const userStyleEl = existingUserCss ?? this.ensureReaderStyleElement(doc, "user-css");
+        if (userStyleEl && userStyleEl.textContent !== nextUserCss) {
+          userStyleEl.textContent = nextUserCss;
+        }
+      }
+      this.themeController?.dispose();
+      try {
+        this.themeController = createReaderTheme({
+          doc,
+          theme: settings.theme,
+          userOwnsColor: this.userOwnsColorForDocument(doc),
+        });
+      } catch {
+        this.themeController = null;
+      }
+      if (plan.themeChanged && this.noteHighlightGroups.length > 0) {
+        writeNoteHighlightStyle(doc, buildNoteHighlightCss(this.noteHighlightGroups, settings.theme));
+      }
+    } else if (plan.themeChanged) {
+      try {
+        if (this.themeController) {
+          this.themeController.update(settings.theme);
+        } else {
+          this.themeController = createReaderTheme({
+            doc,
+            theme: settings.theme,
+            userOwnsColor: this.userOwnsColorForDocument(doc),
+          });
+        }
+        if (this.noteHighlightGroups.length > 0) {
+          writeNoteHighlightStyle(doc, buildNoteHighlightCss(this.noteHighlightGroups, settings.theme));
+        }
+      } catch {
+        // Keep reflow proceeding on partial test documents.
+      }
+    }
+
+    // Step C — Serialized abortable measure() + rebuildTextIndex + recompute(true).
+    this.clearViewportReflowTimers?.();
+    this.deferredViewportReflowLoadSeq = -1;
+    this.chapterFill = null;
+    this.fillViewport = null;
+    this.recomputeRetries = 0;
+    this.reflowMeasureController?.abort();
+    this.reflowMeasureController = null;
+    const seq = ++this.reflowSeq;
+    const loadSeq = this.loadSeq;
+    const targetW = this.iframe.clientWidth;
+    const targetH = this.iframe.clientHeight;
+    this.measuringViewport = { loadSeq, width: targetW, height: targetH };
+    let measured = false;
+    try {
+      measured = await this.measure(loadSeq);
+    } finally {
+      if (this.measuringViewport?.loadSeq === loadSeq && seq === this.reflowSeq) {
+        this.measuringViewport = null;
+      }
+    }
+    if (!measured || this.disposed || seq !== this.reflowSeq || loadSeq !== this.loadSeq) {
+      return false;
+    }
+    if (!this.verticalMode && !this.scrollMode) {
+      this.rebuildTextIndexForCurrentDoc();
+    }
+    const recomputed = await this.recompute(true, loadSeq);
+    if (!recomputed || this.disposed || seq !== this.reflowSeq || loadSeq !== this.loadSeq) {
+      return false;
+    }
+    if (this.iframe.clientWidth !== targetW || this.iframe.clientHeight !== targetH) {
+      this.reflow();
+    }
+    return true;
   }
 
   /** 设置变更（字号/主题/阅读方式）后整体重载（保留阅读位置）。 */

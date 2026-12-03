@@ -263,6 +263,16 @@ export class PageMotionSession {
     return stopped.sample;
   }
 
+  /** 立即重置为目标页 idle 状态（供保持 5x 窗口的外部跳页复用）。 */
+  jumpTo(page: number): boolean {
+    if (this.current.kind === "disposed" || this.offsets.length === 0) return false;
+    const target = Math.max(0, Math.min(this.offsets.length - 1, Math.floor(page)));
+    ++this.epoch;
+    this.pendingTarget = null;
+    this.current = { kind: "idle", page: target };
+    return true;
+  }
+
   /** 布局改变/关闭：调用方须先保存只读快照再销毁。 */
   dispose(): void {
     if (this.current.kind === "disposed") return;

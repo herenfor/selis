@@ -7,9 +7,9 @@ import { useThemeTransition } from "./themeTransitionHost";
 import { useReaderSettings, useReaderSettingsPersistence } from "./useReaderSettings";
 
 type SettingsApi = ReturnType<typeof useReaderSettings>;
-type Api = SettingsApi & { transition: ReturnType<typeof useThemeTransition> };
+type Api = SettingsApi & { transition: ReturnType<typeof useThemeTransition>; flushNow: () => void };
 
-function Host(props: { api: { current: Api | null }; unrelated?: number }) {
+function Host(props: { api: { current: Api | null }; unrelated?: number; paused?: boolean }) {
   const state = useReaderSettings();
   const theme = useRef(state.settings.theme);
   theme.current = state.settings.theme;
@@ -21,20 +21,23 @@ function Host(props: { api: { current: Api | null }; unrelated?: number }) {
     onError: (error) => { throw error; },
     host: { document, isMotionReduced: () => false, isBackgrounded: () => false },
   });
-  useReaderSettingsPersistence(state.settings, state.uiScale);
-  props.api.current = { ...state, transition };
+  const flushNow = useReaderSettingsPersistence(state.settings, state.uiScale, { paused: props.paused });
+  props.api.current = { ...state, transition, flushNow };
   return createElement("div", { "data-theme": state.settings.theme }, props.unrelated);
 }
 
 function setup() {
   const dom = createReactDomHarness();
   const values = new Map<string, string>();
+  const setItem = vi.fn((key: string, value: string) => {
+    values.set(key, value);
+  });
   vi.stubGlobal("localStorage", {
     getItem: (key: string) => values.get(key) ?? null,
-    setItem: (key: string, value: string) => values.set(key, value),
+    setItem,
   });
   const api: { current: Api | null } = { current: null };
-  return { dom, values, api, current: () => api.current! };
+  return { dom, values, setItem, api, current: () => api.current! };
 }
 
 describe("reader settings extracted from App", () => {
@@ -138,6 +141,86 @@ describe("reader settings extracted from App", () => {
       expect(t.current().settings).toMatchObject({ theme: "sepia", fontSizePx: 24, lineHeight: 2.8, wordSpacingPx: 7 });
       await t.dom.run(() => t.current().settingsActions.applyPortablePreferences({ fontSizePx: 100, lineHeight: 4 }));
       expect(t.current().settings).toMatchObject({ fontSizePx: 24, lineHeight: 2.8 });
+    } finally {
+      await t.dom.dispose();
+    }
+  });
+
+  it("pauses localStorage writes during live preview drag and commits once on release", async () => {
+    const t = setup();
+    try {
+      await t.dom.render(createElement(Host, { api: t.api, paused: false }));
+      t.setItem.mockClear();
+
+      await t.dom.render(createElement(Host, { api: t.api, paused: true }));
+      for (let i = 0; i < 10; i++) {
+        await t.dom.run(() => {
+          t.current().settingsActions.setFontSize(14 + i);
+          t.current().settingsActions.setLineHeight(1.3 + i * 0.05);
+          t.current().settingsActions.setPageMargins({ top: 10 + i, bottom: 10 + i, left: 20 + i, right: 20 + i });
+        });
+      }
+      expect(t.setItem).not.toHaveBeenCalled();
+
+      await t.dom.render(createElement(Host, { api: t.api, paused: false }));
+      expect(t.setItem).toHaveBeenCalledTimes(1);
+      expect(readSavedSettings()).toMatchObject({
+        fontSizePx: 23,
+        lineHeight: 1.75,
+        pageMarginsPx: { top: 19, bottom: 19, left: 29, right: 29 },
+      });
+    } finally {
+      await t.dom.dispose();
+    }
+  });
+
+  it("skips redundant localStorage write when paused flips true -> false without net change", async () => {
+    const t = setup();
+    try {
+      await t.dom.render(createElement(Host, { api: t.api, paused: false }));
+      t.setItem.mockClear();
+
+      await t.dom.render(createElement(Host, { api: t.api, paused: true }));
+      const originalFontSize = t.current().settings.fontSizePx;
+      await t.dom.run(() => t.current().settingsActions.setFontSize(25));
+      await t.dom.run(() => t.current().settingsActions.setFontSize(originalFontSize));
+      expect(t.setItem).not.toHaveBeenCalled();
+
+      await t.dom.render(createElement(Host, { api: t.api, paused: false }));
+      expect(t.setItem).not.toHaveBeenCalled();
+    } finally {
+      await t.dom.dispose();
+    }
+  });
+
+  it("flushes paused settings immediately on flushNow(), pagehide, and visibilitychange hidden", async () => {
+    const t = setup();
+    try {
+      await t.dom.render(createElement(Host, { api: t.api, paused: true }));
+      t.setItem.mockClear();
+
+      await t.dom.run(() => t.current().settingsActions.setFontSize(22));
+      expect(t.setItem).not.toHaveBeenCalled();
+      t.current().flushNow();
+      expect(t.setItem).toHaveBeenCalledTimes(1);
+      expect(readSavedSettings().fontSizePx).toBe(22);
+
+      await t.dom.run(() => t.current().settingsActions.setFontSize(24));
+      expect(t.setItem).toHaveBeenCalledTimes(1);
+      await t.dom.run(() => {
+        t.dom.window.dispatchEvent(new t.dom.window.Event("pagehide"));
+      });
+      expect(t.setItem).toHaveBeenCalledTimes(2);
+      expect(readSavedSettings().fontSizePx).toBe(24);
+
+      await t.dom.run(() => t.current().settingsActions.setFontSize(26));
+      expect(t.setItem).toHaveBeenCalledTimes(2);
+      await t.dom.run(() => {
+        t.dom.define(t.dom.window.document, "visibilityState", { value: "hidden" });
+        t.dom.window.document.dispatchEvent(new t.dom.window.Event("visibilitychange"));
+      });
+      expect(t.setItem).toHaveBeenCalledTimes(3);
+      expect(readSavedSettings().fontSizePx).toBe(26);
     } finally {
       await t.dom.dispose();
     }

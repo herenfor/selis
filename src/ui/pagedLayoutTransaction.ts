@@ -1,9 +1,11 @@
 import type { ReaderSettings } from "../render/settings";
 import { sameLayoutSettings, sameRenderingSettings } from "../render/readerTheme";
+import { classifySettingsUpdate } from "../features/reader-chrome/settingsUpdatePolicy";
 
 export interface PagedLayoutSlotTarget {
   paginator: {
     reloadWithSettingsAndWaitForDisplay(settings: ReaderSettings, anchor?: string): Promise<boolean>;
+    updateSettingsInPlace?(settings: ReaderSettings, anchor?: string): Promise<boolean>;
     updateTheme(theme: ReaderSettings["theme"]): boolean;
   } | null;
   path: string | null;
@@ -15,6 +17,7 @@ export interface PagedLayoutSlotTarget {
 export interface RunLayoutReloadOptions {
   epoch: number;
   slot: PagedLayoutSlotTarget;
+  mode?: "style-reflow" | "document-reload";
   isCurrent: () => boolean;
   getDesiredSettings: () => ReaderSettings;
   onCommitLayout?: (settings: ReaderSettings) => void;
@@ -64,13 +67,20 @@ export class PagedLayoutTransactionCoordinator {
     do {
       if (!isCurrent() || this.currentEpoch !== epoch) return false;
       const target = getDesiredSettings();
+      const plan = classifySettingsUpdate(slot.renderSettings, target);
+      const useInPlace =
+        options.mode !== "document-reload" &&
+        plan.action !== "document-reload" &&
+        typeof paginator.updateSettingsInPlace === "function";
 
       // A layout request must replace any older load, even when it returns to
       // the last committed settings. That record may describe the document
       // before an in-flight reload, rather than the document being displayed.
       // Theme-only requests are handled by the host without entering here.
       // 等待本次事务在 paginator 内部对应代次的最终 display-ready
-      const ready = await paginator.reloadWithSettingsAndWaitForDisplay(target);
+      const ready = useInPlace
+        ? await paginator.updateSettingsInPlace!(target)
+        : await paginator.reloadWithSettingsAndWaitForDisplay(target);
 
       // 关键代次与身份检查：
       // - 代次是否已被新请求废弃（如旧 24 晚于新 26 完成）
@@ -82,6 +92,9 @@ export class PagedLayoutTransactionCoordinator {
       // 真正完成排版且代次有效，才提交实际 layout 设置
       slot.renderSettings = { ...target };
       onCommitLayout?.(target);
+      if (useInPlace && plan.themeChanged) {
+        onSyncTheme?.(target.theme);
+      }
 
       // 检查进行中是否发生了纯主题变更：仅差主题就原位协调，无需触发第二次整章重载
       const latest = getDesiredSettings();

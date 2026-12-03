@@ -224,6 +224,26 @@ export class TransformPageMotion implements PageMotionSurfaceDriver {
   }
 
   /**
+   * 立即在已展开的窗口内跳到指定位置（不触发 5x→1x→5x 退窗再扩窗）。
+   * 若驱动已释放或未开窗则返回 false，由宿主回退常规路径。
+   */
+  jumpInWindow(position: number): boolean {
+    if (this.disposed || this.windowStart === null) return false;
+    ++this.generation;
+    const previous = this.animation;
+    this.animation = null;
+    this.held = position;
+    if (!this.ensureWindow(position, position)) {
+      previous?.cancel();
+      return false;
+    }
+    this.applyTransform();
+    this.holdCompanions(position);
+    previous?.cancel();
+    return true;
+  }
+
+  /**
    * 收尾：撤窗口、恢复原内联几何，并把正常滚动位置停在 position。同一任务内
    * 完成，屏幕只会看到同一位置（不闪回、不残留旧惯性）。
    */

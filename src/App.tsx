@@ -1700,7 +1700,9 @@ export default function App() {
   }, []);
 
   // ---- 设置持久化 ----
-  useReaderSettingsPersistence(settings, uiScale);
+  const flushReaderSettings = useReaderSettingsPersistence(settings, uiScale, { paused: typographyPreview });
+  const flushReaderSettingsRef = useRef(flushReaderSettings);
+  flushReaderSettingsRef.current = flushReaderSettings;
   // 界面文字大小（uiScale）写在根节点上：字号变量与图标都由它派生，弹层/portal 一并跟随（ER-0127）。
   useUiScaleRoot(uiScale);
 
@@ -2525,6 +2527,7 @@ export default function App() {
   // 切到后台或 pagehide 时立即同步冲刷未提交进度；Tauri 关闭窗口时等待最后位置落盘后再销毁窗口。
   useEffect(() => {
     const flushForHide = (reason: "visibility-hidden" | "pagehide", stage: string): void => {
+      flushReaderSettingsRef.current();
       onFlushProgressRef.current?.(reason, { force: true });
       persistChapterCountCache();
       recordLifecycleDiagnostic("hidden", { stage, result: "best-effort" });
@@ -2590,6 +2593,7 @@ export default function App() {
     const closeWindow = async (leaveUnsaved: boolean): Promise<void> => {
       if (closing) return;
       closing = true;
+      flushReaderSettingsRef.current();
       persistShelfProgressRef.current(true);
       persistChapterCountCache();
       try {
@@ -2642,6 +2646,7 @@ export default function App() {
     const updatedTo = startAppUpdates({ isReading: () => viewRef.current === "reader" });
     if (updatedTo) setShelfNotice({ kind: "ok", text: uiText("about.updated", { version: updatedTo }) });
     registerAppUpdateSaveGate(async () => {
+      flushReaderSettingsRef.current();
       persistShelfProgressRef.current(true);
       persistChapterCountCache();
       const results = await progressWriterRef.current?.flushBooks() ?? [];
