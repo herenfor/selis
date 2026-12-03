@@ -700,7 +700,7 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
       const box = layout.boxFor(`${spineIndex}:${path}`);
       return box ? layout.clampScrollTop(box.top, V) : 0;
     }, [book, layout, spineIndex, V]);
-    const [currentScrollTop, setCurrentScrollTop] = useState(initialTargetScrollTop);
+    const [projectionTick, setProjectionTick] = useState(0);
     const scrollTopRef = useRef(initialTargetScrollTop);
     const lastProjectionSigRef = useRef("");
 
@@ -711,8 +711,9 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
     }, [initialTargetScrollTop]);
 
     const projections = useMemo(() => {
+      void projectionTick;
       return layout.project(scrollTopRef.current, V, overscan, frameBleed);
-    }, [layout, V, overscan, frameBleed, currentScrollTop]);
+    }, [layout, V, overscan, frameBleed, projectionTick]);
     projectionsRef.current = projections;
     lastProjectionSigRef.current = projectionWindowSignature(projections);
 
@@ -883,10 +884,6 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
         // 章节已就绪与能否采到文本/媒体锚点是两回事：作者留白也要结束 loading。
         const state = slot.paginator.getStateSnapshot();
         if (state.status !== "ready") return;
-        if (lastVisibleKeyRef.current !== activeKey) {
-          lastVisibleKeyRef.current = activeKey;
-          onVisibleChapterChange?.(slot.spineIndex, sample.fine ? sample.fine.anchor : null);
-        }
         const maxS = layoutRef.current.maxScrollTop(V);
         const totalProgress = maxS > 0 ? Math.min(1, Math.max(0, S / maxS)) : 0;
         const isAtScrollEnd = maxS > 0 ? S >= maxS - 2 : false;
@@ -902,6 +899,8 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
           chapterFraction = (sample.media.anchor.index + sample.media.anchor.ratio) / M;
         }
 
+        // 先发布当前章页态（含最新 atEnd / scrollProgress），再通知跨章边界切换，
+        // 避免跨章立即刷盘时把旧章页态（如末章 atEnd=true）与新章锚点混成同一条进度。
         onPageState?.({
           status: "ready",
           pageCount: 1,
@@ -915,6 +914,11 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
           totalScrollProgress: totalProgress,
           atEnd,
         });
+
+        if (lastVisibleKeyRef.current !== activeKey) {
+          lastVisibleKeyRef.current = activeKey;
+          onVisibleChapterChange?.(slot.spineIndex, sample.fine ? sample.fine.anchor : null);
+        }
 
         if (chapterFraction !== null) {
           props.onUserProgressSample?.({
@@ -979,7 +983,7 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
             const nextProjections = layoutRef.current.project(scrollTopRef.current, V, overscan, frameBleed);
             const nextSig = projectionWindowSignature(nextProjections);
             if (nextSig !== lastProjectionSigRef.current) {
-              setCurrentScrollTop(scrollTopRef.current);
+              setProjectionTick((n) => n + 1);
             }
             checkVisibleChapterRef.current?.();
           });
@@ -2380,9 +2384,59 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
             .flatMap((mark) => mark.ids);
           return { kind: "scroll", columns: 1, pages: [{ lane: 0, side: "right", spineIndex: -1, ids }] };
         },
-        // 连续滚动没有原生吸附：宿主沿用已发布状态 + 上面的滚动锚点组装位置。
-        readPositionSnapshot() {
-          return null;
+        // 同一次滚动几何采样给出章节路径、页态与阅读锚点，避免切章/隐藏发生在
+        // scroll 事件与 rAF 之间时把旧章 atEnd 与新章锚点混配。
+        readPositionSnapshot(this: ReaderHandle, options?: { withText?: boolean }) {
+          const el = containerRef.current;
+          const S = el?.scrollTop ?? scrollTopRef.current;
+          const activeExplicit =
+            readingPositionRef.current &&
+            readingPositionRef.current.session === bookSessionRef.current &&
+            readingPositionRef.current.source === "explicit"
+              ? readingPositionRef.current.value
+              : null;
+          const liveAnchor = layoutRef.current.anchorAt(S, V, READING_LINE_RATIO * V);
+          const targetKey = activeExplicit?.key ?? liveAnchor?.key ?? null;
+          if (!targetKey) return null;
+          const slot = slotsRef.current.get(targetKey);
+          if (!slot || slot.status !== "ready") return null;
+          const slotState = slot.paginator.getStateSnapshot();
+          if (slotState.status !== "ready") return null;
+
+          const box = layoutRef.current.boxFor(targetKey);
+          const activeOffset = activeExplicit
+            ? activeExplicit.offset
+            : liveAnchor && liveAnchor.key === targetKey
+              ? liveAnchor.offset
+              : 0;
+          const maxS = layoutRef.current.maxScrollTop(V);
+          const totalProgress = maxS > 0 ? Math.min(1, Math.max(0, S / maxS)) : 0;
+          const isAtScrollEnd = maxS > 0 ? S >= maxS - 2 : false;
+          const isLastLinear = linearItems.length > 0 && linearItems[linearItems.length - 1].key === slot.key;
+          const atEnd = isLastLinear && isAtScrollEnd;
+          const rawAnchor = this.getReadingAnchor();
+          const readingAnchor =
+            rawAnchor && rawAnchor.path === slot.path
+              ? { ...rawAnchor, mediaAnchor: rawAnchor.mediaAnchor ?? null }
+              : null;
+
+          return {
+            chapterPath: slot.path,
+            state: {
+              status: "ready" as const,
+              pageCount: 1,
+              currentPage: 0,
+              empty: slotState.empty,
+              mode: "scroll" as const,
+              scrollProgress: box && box.height > 0
+                ? Math.min(1, Math.max(0, activeOffset / box.height))
+                : 0,
+              totalScrollProgress: totalProgress,
+              atEnd,
+            },
+            readingAnchor,
+            anchorText: options?.withText ? this.getAnchorText() : null,
+          };
         },
         jumpToAnchor(anchorStr) {
           this.navigateWithinCurrentChapter({ fragment: anchorStr });

@@ -970,11 +970,12 @@ export default function App() {
   });
   const persistShelfProgressRef = useRef<(explicit?: boolean) => void>(() => {});
 
+  const [txtEncodingRevision, setTxtEncodingRevision] = useState(0);
   // Preserve session → library candidates → query effect ordering.
   const readerSearchContext = { ...readerSearchState, ...readerSearchRefs,
     view, book, server, searchView, compiledTextProjection };
   useReaderSearchSession(readerSearchContext);
-  useLibrarySearchBooks({ runtime, librarySearchRuntime, shelfEntries });
+  useLibrarySearchBooks({ runtime, librarySearchRuntime, shelfEntries, txtEncodingRevision });
   useReaderSearchQuery(readerSearchContext);
 
   const applyCount = useCallback(
@@ -1527,6 +1528,7 @@ export default function App() {
       showReaderNotice(uiText("notice.reader.noteAnchorNotFound"), "warn");
       return;
     }
+    onFlushProgressRef.current?.("chapter-switch", { force: false });
     captureReaderHistory(archiveHref(book.archiveReferences, note.chapterPath));
     beginExplicitNavigation();
     setInitialPage(null);
@@ -1725,19 +1727,26 @@ export default function App() {
     if (foregroundRef.current.kind !== "transient" || foregroundRef.current.transient !== "footnote") return;
     const r = readerRef.current?.getFootnoteMarkerRect();
     if (r) {
-      setForeground((current) =>
-        current.kind === "transient" && current.transient === "footnote"
-          ? { ...current, payload: { ...current.payload, rect: r } }
-          : current
-      );
+      setForeground((current) => {
+        if (current.kind !== "transient" || current.transient !== "footnote") return current;
+        const prev = current.payload.rect;
+        if (
+          prev.top === r.top &&
+          prev.left === r.left &&
+          prev.right === r.right &&
+          prev.bottom === r.bottom
+        ) {
+          return current;
+        }
+        return { ...current, payload: { ...current.payload, rect: r } };
+      });
     } else {
       handleFootnoteClose(); // 文档被替换（字号变化等）：关闭弹层
     }
   }, [handleFootnoteClose]);
   useEffect(() => {
-    if (!footnote) return;
     repositionOpenFootnote();
-  }, [chapterShellState, uiScale, footnote, repositionOpenFootnote]);
+  }, [chapterShellState, uiScale, repositionOpenFootnote]);
 
   useEffect(() => {
     if (view !== "reader") return;
@@ -2129,6 +2138,10 @@ export default function App() {
     }
   };
   onDisplayReadyProgressRef.current = (state, readingAnchor) => {
+    const jump = bookmarkJumpRef.current;
+    if (jump && jump.landedAt === null && !navigationPendingRef.current && readerDisplayReadyRef.current) {
+      jump.landedAt = performance.now();
+    }
     const committed = flushProgressNow("display-ready", { force: true, preSampled: { state, readingAnchor } });
     if (!committed) {
       syncDerivedFromAnchor(state, readingAnchor, { writePlaceLabel: false });
@@ -3628,7 +3641,12 @@ export default function App() {
             textEncoding={book?.sourceFormat === "txt" ? book.textEncoding || "auto" : undefined}
             onTextEncodingChange={encoding => {
               if (!currentShelfId) return;
-              try { shelfSpaceStorage.setItem(`epub-reader:txt-encoding:${currentShelfId}`, encoding); closePanel("reading"); void handleShelfOpen(currentShelfId, undefined, undefined, undefined, encoding); }
+              try {
+                shelfSpaceStorage.setItem(`epub-reader:txt-encoding:${currentShelfId}`, encoding);
+                setTxtEncodingRevision((n) => n + 1);
+                closePanel("reading");
+                void handleShelfOpen(currentShelfId, undefined, undefined, undefined, encoding);
+              }
               catch (error) { showReaderNotice(String(error), "warn"); }
             }}
             open={readingSettingsOpen || warming("reading")}

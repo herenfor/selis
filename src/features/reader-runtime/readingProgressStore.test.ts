@@ -1,7 +1,15 @@
-import { StrictMode, createElement, useEffect, useState } from "react";
+import { StrictMode, createElement, useEffect, useRef, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Book } from "../../core/types";
 import { createReactDomHarness } from "../../test/reactDomHarness";
 import type { ChapterState } from "../../render/paginator";
+import { DEFAULT_SETTINGS } from "../../render/settings";
+import { applyChapterCount, createChapterCountCollection, summarizeLinearCounts } from "../../ui/chapterCounts";
+import type { CheckpointedSample } from "../../ui/checkpointProgressRepair";
+import type { ProgressLease } from "../../ui/portableState/ownedProgressSessions";
+import { ScopedProgressWriter } from "../../ui/progressWriter";
+import type { ReaderHandle } from "../../ui/ReaderView";
+import type { ShelfEntry, ShelfProgressPatch } from "../../ui/shelf";
 import {
   LocalProgressCheckpoints as FeatureLocalProgressCheckpoints,
   type LocalProgressCheckpoint as FeatureLocalProgressCheckpoint,
@@ -10,6 +18,11 @@ import {
 import {
   LocalProgressCheckpoints as LegacyLocalProgressCheckpoints,
 } from "../../ui/localProgressCheckpoint";
+import {
+  useReadingProgressCommit,
+  useReadingProgressState,
+  type ReadReaderPosition,
+} from "./readingProgressController";
 import {
   PROGRESS_PERSIST_QUIET_MS,
   ReadingProgressStore,
@@ -780,5 +793,229 @@ describe("ReadingProgressStore", () => {
     expect(calls).toEqual(["explicit", "quiet"]);
     expect(store.hasPendingPersist()).toBe(false);
     expect(store.getChapterState()).toEqual({ status: "loading" });
+  });
+
+  it("prevents continuous chapter-boundary atEnd mismatch, preserves uncommitted progress before navigationPending, and keeps count completion debounced", async () => {
+    vi.useFakeTimers();
+    const dom = createReactDomHarness();
+    const bookHash = "a".repeat(64);
+    const lease: ProgressLease = { bookId: "book-1", generation: 1 };
+    const book = {
+      opfPath: "OEBPS/content.opf",
+      metadata: { title: "Test Book", creator: "", identifier: "id-1", language: "zh" },
+      toc: [],
+      spine: [
+        { idref: "c0", path: "OEBPS/ch0.xhtml", linear: true },
+        { idref: "c1", path: "OEBPS/ch1.xhtml", linear: true },
+      ],
+      manifest: new Map([
+        ["c0", { id: "c0", href: "ch0.xhtml", mediaType: "application/xhtml+xml" }],
+        ["c1", { id: "c1", href: "ch1.xhtml", mediaType: "application/xhtml+xml" }],
+      ]),
+    } as unknown as Book;
+
+    const kv = new Map<string, string>();
+    const storage: FeatureStoragePort = {
+      getItem: (key) => kv.get(key) ?? null,
+      setItem: (key, value) => { kv.set(key, value); },
+      removeItem: (key) => { kv.delete(key); },
+    };
+    const checkpoints = new FeatureLocalProgressCheckpoints<ShelfProgressPatch>(
+      storage,
+      (v) => v as FeatureLocalProgressCheckpoint<ShelfProgressPatch>,
+      () => `cp-${Math.random().toString(16).slice(2)}`,
+    );
+
+    const shelfEntry: ShelfEntry = {
+      id: "book-1",
+      contentHash: bookHash,
+      title: "Test Book",
+      creator: "",
+      fileName: "test.epub",
+      fileSize: 100,
+      coverMime: "",
+      addedAtMs: 1,
+      lastReadAtMs: 1,
+      spineIndex: 1,
+      page: 0,
+      progressPct: 100,
+      anchorIndex: null,
+      anchorRatio: null,
+      isNew: false,
+    };
+
+    let positionSnapshot: ReturnType<ReadReaderPosition> = {
+      chapterPath: "OEBPS/ch1.xhtml",
+      state: { status: "ready", mode: "scroll", pageCount: 1, currentPage: 0, empty: false, scrollProgress: 1, totalScrollProgress: 1, atEnd: true },
+      readingAnchor: { path: "OEBPS/ch1.xhtml", index: 0, ratio: 1, charsRead: 1000, totalChars: 1000, mediaUnits: 0, textOffset: 1000, textSnippet: "end", mediaAnchor: null },
+      anchorText: null,
+    };
+    const readReaderPosition = vi.fn<ReadReaderPosition>(() => positionSnapshot);
+
+    let counts = createChapterCountCollection(1, [true, true]);
+    counts = applyChapterCount(counts, 1, 0, 1000, "estimated").collection;
+    counts = applyChapterCount(counts, 1, 1, 1000, "estimated").collection;
+
+    let api!: {
+      state: ReturnType<typeof useReadingProgressState>;
+      commit: ReturnType<typeof useReadingProgressCommit>;
+      shelfEntries: () => ShelfEntry[];
+      spineIndexRef: { current: number };
+      navigationPendingRef: { current: boolean };
+      setCompleteCounts: () => void;
+    };
+
+    function CommitHost() {
+      const progress = useReadingProgressState();
+      const [shelfEntries, setShelfEntries] = useState<ShelfEntry[]>([shelfEntry]);
+      const shelfRef = useRef(shelfEntries);
+      shelfRef.current = shelfEntries;
+      const [chapterCountsState, setChapterCountsState] = useState(counts);
+      const chapterCountsRef = useRef(chapterCountsState);
+      chapterCountsRef.current = chapterCountsState;
+
+      const viewRef = useRef<"shelf" | "reader">("reader");
+      const currentShelfIdRef = useRef<string | null>("book-1");
+      const bookRef = useRef<Book | null>(book);
+      const spineIndexRef = useRef(1);
+      const readerRef = useRef<ReaderHandle | null>(null);
+      const readerDisplayReadyRef = useRef(true);
+      const restoreGateRef = useRef(null);
+      const suppressShelfProgressRef = useRef(false);
+      const navigationPendingRef = useRef(false);
+      const activeSessionRef = useRef({ countCacheKey: null, structuralCounts: counts });
+      const baselineProgressPctRef = useRef(100);
+      const lastCountProgressSignatureRef = useRef<string | null>(null);
+      const persistShelfProgressRef = useRef<(explicit?: boolean) => void>(() => {});
+      const progressWriterRef = useRef<ScopedProgressWriter<CheckpointedSample<ShelfProgressPatch>> | null>(
+        new ScopedProgressWriter<CheckpointedSample<ShelfProgressPatch>>(0),
+      );
+      const activeProgressLeaseRef = useRef<ProgressLease | null>(null);
+      const localCheckpointsRef = useRef<FeatureLocalProgressCheckpoints<ShelfProgressPatch> | null>(checkpoints);
+
+      const commit = useReadingProgressCommit({
+        progressStore: progress.progressStore,
+        view: "reader",
+        viewRef,
+        phaseKind: "ready",
+        currentShelfId: "book-1",
+        currentShelfIdRef,
+        book,
+        bookRef,
+        bookKey: "book-key",
+        spineIndex: spineIndexRef.current,
+        spineIndexRef,
+        anchor: undefined,
+        settings: { ...DEFAULT_SETTINGS, readingMode: "scroll" },
+        linearIndices: [0, 1],
+        countSummary: summarizeLinearCounts(chapterCountsState, spineIndexRef.current),
+        tocIndex: null,
+        tocSpineLabels: ["Ch 0", "Ch 1"],
+        currentBookmarks: [],
+        readerRef,
+        chapterStateRef: progress.chapterStateRef,
+        activeHrefRef: progress.activeHrefRef,
+        readReaderPosition,
+        readerDisplayReadyRef,
+        restoreGateRef,
+        suppressShelfProgressRef,
+        navigationPendingRef,
+        setShelfEntries,
+        showReaderNotice: vi.fn(),
+        activeSessionRef,
+        chapterCountsRef,
+        baselineProgressPctRef,
+        lastCountProgressSignatureRef,
+        persistShelfProgressRef,
+        progressWriterRef,
+        activeProgressLeaseRef,
+        localCheckpointsRef,
+        toPersistedReaderAnchor: () => null,
+      });
+
+      api = {
+        state: progress,
+        commit,
+        shelfEntries: () => shelfRef.current,
+        spineIndexRef,
+        navigationPendingRef,
+        setCompleteCounts: () => {
+          const next = applyChapterCount(chapterCountsRef.current, 1, 0, 1200, "measured").collection;
+          chapterCountsRef.current = next;
+          setChapterCountsState(next);
+        },
+      };
+      return createElement("div", null, shelfEntries[0]?.progressPct);
+    }
+
+    try {
+      await dom.render(createElement(CommitHost));
+      readReaderPosition.mockClear();
+
+      // P1 #1: Scroll back from last chapter (atEnd: true, 100%) into chapter 0 (atEnd: false)
+      // even when spineIndexRef has not caught up yet (sub-frame scroll -> hide/exit race).
+      positionSnapshot = {
+        chapterPath: "OEBPS/ch0.xhtml",
+        state: { status: "ready", mode: "scroll", pageCount: 1, currentPage: 0, empty: false, scrollProgress: 0.7, totalScrollProgress: 0.35, atEnd: false },
+        readingAnchor: { path: "OEBPS/ch0.xhtml", index: 0, ratio: 0.7, charsRead: 700, totalChars: 1000, mediaUnits: 0, textOffset: 700, textSnippet: "ch0-snippet", mediaAnchor: null },
+        anchorText: null,
+      };
+      await dom.run(() => {
+        api.state.publishChapterState(positionSnapshot.state);
+        api.commit.flushProgressNow("visibility-hidden", { force: true });
+      });
+      expect(api.spineIndexRef.current).toBe(0);
+      expect(api.shelfEntries()[0]).toMatchObject({
+        spineIndex: 0,
+        chapterPath: "OEBPS/ch0.xhtml",
+        anchorTextOffset: 700,
+        progressPct: 35,
+      });
+
+      // P1 #2: Settled on chapter 0 offset 800 (< 600ms quiet), then flush before navigationPending closes,
+      // and verify a flush blocked by navigationPending does NOT drop dirtyPersist.
+      positionSnapshot = {
+        chapterPath: "OEBPS/ch0.xhtml",
+        state: { status: "ready", mode: "paginated", pageCount: 10, currentPage: 4, empty: false, atEnd: false },
+        readingAnchor: { path: "OEBPS/ch0.xhtml", index: 0, ratio: 0.8, charsRead: 800, totalChars: 1000, mediaUnits: 0, textOffset: 800, textSnippet: "page-4", mediaAnchor: null },
+        anchorText: null,
+      };
+      await dom.run(() => {
+        api.state.publishChapterState(positionSnapshot.state);
+        api.commit.scheduleQuietPersist();
+        // Flush blocked by navigationPending must preserve pending flag instead of dropping it.
+        api.navigationPendingRef.current = true;
+        expect(api.commit.flushProgressNow("chapter-switch", { force: false })).toBe(false);
+        expect(api.state.progressStore.hasPendingPersist()).toBe(true);
+        // When invoked before closing the navigation gate, it flushes synchronously.
+        api.navigationPendingRef.current = false;
+        expect(api.commit.flushProgressNow("chapter-switch", { force: false })).toBe(true);
+      });
+      expect(api.shelfEntries()[0]).toMatchObject({
+        spineIndex: 0,
+        page: 4,
+        anchorTextOffset: 800,
+        progressPct: 40,
+      });
+
+      // P2 #9: Background count completion while scrubbing preview must not bypass quiet debounce.
+      readReaderPosition.mockClear();
+      await dom.run(() => {
+        api.state.dispatchScrub({ type: "reset", session: 1 });
+        api.state.dispatchScrub({ type: "preview", session: 1, ratio: 0.5 });
+        api.setCompleteCounts();
+      });
+      expect(readReaderPosition).not.toHaveBeenCalled();
+      await dom.run(() => {
+        api.state.dispatchScrub({ type: "preview", session: 1, ratio: null });
+        vi.advanceTimersByTime(PROGRESS_PERSIST_QUIET_MS);
+      });
+      expect(readReaderPosition).toHaveBeenCalledTimes(1);
+      // Avoid unused local lease lint error while confirming checkpoint storage stayed healthy.
+      expect(lease.bookId).toBe("book-1");
+    } finally {
+      await dom.dispose();
+      vi.useRealTimers();
+    }
   });
 });

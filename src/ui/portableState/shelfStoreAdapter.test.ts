@@ -1200,4 +1200,112 @@ describe("CP-I portable ShelfStore facade", () => {
     expect(opened.id).toBe("local-only");
     expect(opened.isNew).toBe(false);
   });
+
+  test("stale list resolution cannot resurrect deleted cache, partial deleteBooks evicts deleted items, thumbnail MIME syncs, and active session reflects new notes", async () => {
+    const hash2 = "d".repeat(64);
+    const first = entry({ id: LOCAL_ID, contentHash: HASH });
+    const second = entry({ id: "local-book-2", contentHash: hash2 });
+    const legacy = new FakeLegacyStore([first, second]);
+    const service = new PortableStateService(new MemoryPortableStateStorage());
+    await activatePortableShelfStore(legacy, service);
+    const store = new PortableShelfStore(legacy, service);
+
+    // Prime cache via list().
+    await store.list();
+
+    // 1. Stale in-flight list() finishing after deleteBook() must not resurrect deleted cache entry.
+    let resolveDelayedList!: (rows: ShelfEntry[]) => void;
+    const origList = legacy.list.bind(legacy);
+    let delayNext = true;
+    legacy.list = async () => {
+      if (delayNext) {
+        delayNext = false;
+        const staleSnapshot = await origList();
+        return new Promise<ShelfEntry[]>((resolve) => {
+          resolveDelayedList = () => resolve(staleSnapshot);
+        });
+      }
+      return origList();
+    };
+    const pendingList = store.list();
+    await store.deleteBook(LOCAL_ID);
+    resolveDelayedList([first, second]);
+    await pendingList;
+    await expect(store.prepareProgressSession(LOCAL_ID, { kind: "empty" })).rejects.toThrow("书架中没有这本书");
+
+    // 2. writeThumbnail / deleteThumbnail keep cached thumbnailMime synchronized.
+    const initial2 = latestVersion((await service.snapshot()).books[hash2].progress.versions)!;
+    const lease2 = await store.prepareProgressSession("local-book-2", { kind: "chosen", stamp: initial2.stamp });
+    store.activateProgressSession(lease2);
+    await store.writeThumbnail(hash2, { mime: "image/webp", bytes: new Uint8Array([1, 2]) });
+    const afterThumbWrite = await store.updateProgressForSession(lease2, { ...progressPatch(), page: 2, progressPct: 20 });
+    expect(afterThumbWrite.status).toBe("saved");
+    if (afterThumbWrite.status === "saved") {
+      expect(afterThumbWrite.entry.thumbnailMime).toBe("image/webp");
+    }
+    await store.deleteThumbnail(hash2);
+    const afterThumbDelete = await store.updateProgressForSession(lease2, { ...progressPatch(), page: 3, progressPct: 25 });
+    expect(afterThumbDelete.status).toBe("saved");
+    if (afterThumbDelete.status === "saved") {
+      expect(afterThumbDelete.entry.thumbnailMime).toBeUndefined();
+    }
+
+    // 3. Creating a note while a progress session is active refreshes the session's annotation projection.
+    const liveNoteId = "11111111-1111-4111-8111-111111111111";
+    const createdNote = {
+      id: liveNoteId,
+      spineIndex: 0,
+      chapterPath: "OEBPS/ch0.xhtml",
+      startTextOffset: 10,
+      endTextOffset: 20,
+      startTextSnippet: "hello",
+      endTextSnippet: "world",
+      selectedText: "hello world",
+      content: "fresh note",
+      createdAtMs: 500,
+      updatedAtMs: 500,
+    };
+    await store.createNote("local-book-2", createdNote);
+    const afterNoteProgress = await store.updateProgressForSession(lease2, { ...progressPatch(), page: 4, progressPct: 30 });
+    expect(afterNoteProgress.status).toBe("saved");
+    if (afterNoteProgress.status === "saved") {
+      expect(afterNoteProgress.entry.notes?.map((n) => n.id)).toEqual([liveNoteId]);
+    }
+    await store.closeProgressLease(lease2);
+
+    // 4. Partial failure in sequential deleteBooks still evicts the item deleted before the error.
+    const third = entry({ id: "local-book-3", contentHash: "e".repeat(64) });
+    legacy.entries.push(third);
+    await store.list();
+    const origDeleteBook = legacy.deleteBook.bind(legacy);
+    legacy.deleteBook = async (id: string) => {
+      if (id === "local-book-3") throw new Error("disk locked");
+      return origDeleteBook(id);
+    };
+    await expect(store.deleteBooks(["local-book-2", "local-book-3"])).rejects.toThrow("disk locked");
+    await expect(store.prepareProgressSession("local-book-2", { kind: "empty" })).rejects.toThrow("书架中没有这本书");
+  });
+
+  test("compat updateProgress throws deleted-entity error when rebind discovers bookMissing", async () => {
+    const legacy = new FakeLegacyStore([entry()]);
+    const service = new PortableStateService(new MemoryPortableStateStorage());
+    await activatePortableShelfStore(legacy, service);
+    const store = new PortableShelfStore(legacy, service);
+    const initial = latestVersion((await service.snapshot()).books[HASH].progress.versions)!;
+    await store.beginProgressSession(LOCAL_ID, { kind: "chosen", stamp: initial.stamp });
+
+    const origWrite = service.write.bind(service);
+    const origRead = service.read.bind(service);
+    service.write = async () => {
+      throw new PortableStateError("stale-basis", "stale");
+    };
+    service.read = async () => ({ readId: "read-missing", book: null });
+    try {
+      await expect(store.updateProgress(LOCAL_ID, progressPatch())).rejects.toMatchObject({ code: "deleted-entity" });
+    } finally {
+      service.write = origWrite;
+      service.read = origRead;
+      await store.closeProgressSession(LOCAL_ID);
+    }
+  });
 });

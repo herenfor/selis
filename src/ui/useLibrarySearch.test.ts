@@ -53,14 +53,15 @@ function setup() {
     const mode = useShelfSearchMode();
     const library = useLibrarySearchRuntime(() => true, priority);
     const [shelfEntries, setShelfEntries] = useState<ShelfEntry[]>([]);
+    const [txtEncodingRevision, setTxtEncodingRevision] = useState(0);
     const [searchNavigationBusy, setSearchNavigationBusy] = useState(false);
     const entriesByHash = useRef(new Map<string, ShelfEntry>());
     entriesByHash.current = new Map(shelfEntries.filter((e) => e.contentHash).map((e) => [e.contentHash!, e]));
-    useLibrarySearchBooks({ runtime: platform, librarySearchRuntime: library.librarySearchRuntime, shelfEntries });
+    useLibrarySearchBooks({ runtime: platform, librarySearchRuntime: library.librarySearchRuntime, shelfEntries, txtEncodingRevision });
     const results = useLibrarySearchResults(library.librarySearchSnapshot, entriesByHash,
       shelfEntries.map((e) => `${e.id}:${e.contentHash ?? ""}:${e.available === false ? 0 : 1}`).join("|"));
     const actions = useLibrarySearchActions({ ...library, setShelfSearchMode: mode.setShelfSearchMode, setSearchNavigationBusy });
-    return { ...mode, ...library, ...actions, results, setShelfEntries, searchNavigationBusy };
+    return { ...mode, ...library, ...actions, results, setShelfEntries, setTxtEncodingRevision, searchNavigationBusy };
   }
   let api!: ReturnType<typeof useHost>;
   function Host() { api = useHost(); return createElement("div", {}, api.shelfSearchMode); }
@@ -161,6 +162,27 @@ describe("library search host extraction", () => {
       await t.dom.run(resolve);
       expect(t.current().searchNavigationBusy).toBe(false);
       expect(ports.create).toHaveBeenCalledTimes(1);
+    } finally { await t.dispose(); }
+  });
+
+  it("skips setBooks on progress-only shelf updates but resyncs when txtEncodingRevision changes", async () => {
+    const t = setup();
+    try {
+      await t.render();
+      const txtEntry: ShelfEntry = { ...entry("txt1"), fileName: "novel.txt" };
+      await t.dom.run(() => t.current().setShelfEntries([txtEntry]));
+      const callsAfterInit = t.runtime.setBooks.mock.calls.length;
+      expect((t.runtime.setBooks.mock.calls.at(-1)![0] as LibrarySearchBook[])[0].textEncoding).toBeUndefined();
+
+      // Progress-only update does not rebuild search book list.
+      await t.dom.run(() => t.current().setShelfEntries([{ ...txtEntry, page: 12, progressPct: 45, lastReadAtMs: 999 }]));
+      expect(t.runtime.setBooks.mock.calls.length).toBe(callsAfterInit);
+
+      // Updating localStorage TXT encoding + bumping txtEncodingRevision immediately resyncs candidates.
+      t.values.set("epub-reader:txt-encoding:txt1", "gb18030");
+      await t.dom.run(() => t.current().setTxtEncodingRevision((n) => n + 1));
+      expect(t.runtime.setBooks.mock.calls.length).toBe(callsAfterInit + 1);
+      expect((t.runtime.setBooks.mock.calls.at(-1)![0] as LibrarySearchBook[])[0].textEncoding).toBe("gb18030");
     } finally { await t.dispose(); }
   });
 });

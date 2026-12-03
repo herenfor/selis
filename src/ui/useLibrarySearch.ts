@@ -83,8 +83,8 @@ export function useLibrarySearchRuntime(isTauriEnv: () => boolean, readerPriorit
     corpusConcurrencyPreference, setCorpusConcurrencyPreference, recommendedCorpusConcurrency };
 }
 
-export function useLibrarySearchBooks({ runtime, librarySearchRuntime, shelfEntries }: {
-  runtime: RuntimeCapabilities; librarySearchRuntime: LibrarySearchRuntime; shelfEntries: ShelfEntry[];
+export function useLibrarySearchBooks({ runtime, librarySearchRuntime, shelfEntries, txtEncodingRevision = 0 }: {
+  runtime: RuntimeCapabilities; librarySearchRuntime: LibrarySearchRuntime; shelfEntries: ShelfEntry[]; txtEncodingRevision?: number;
 }) {
   const shelfEntriesRef = useRef(shelfEntries);
   shelfEntriesRef.current = shelfEntries;
@@ -92,6 +92,7 @@ export function useLibrarySearchBooks({ runtime, librarySearchRuntime, shelfEntr
     runtime: LibrarySearchRuntime;
     platform: RuntimeCapabilities["platform"];
     signature: string;
+    txtEncodingRevision: number;
   } | null>(null);
   const candidateSignature = useMemo(() => {
     const rows: Array<readonly [string, string, string, string, string, string, string, number, number]> = [];
@@ -120,7 +121,8 @@ export function useLibrarySearchBooks({ runtime, librarySearchRuntime, shelfEntr
     if (
       lastSyncedRef.current?.runtime === librarySearchRuntime &&
       lastSyncedRef.current.platform === runtime.platform &&
-      lastSyncedRef.current.signature === candidateSignature
+      lastSyncedRef.current.signature === candidateSignature &&
+      lastSyncedRef.current.txtEncodingRevision === txtEncodingRevision
     ) {
       return;
     }
@@ -148,8 +150,9 @@ export function useLibrarySearchBooks({ runtime, librarySearchRuntime, shelfEntr
       runtime: librarySearchRuntime,
       platform: runtime.platform,
       signature: candidateSignature,
+      txtEncodingRevision,
     };
-  }, [librarySearchRuntime, runtime.platform, candidateSignature]);
+  }, [librarySearchRuntime, runtime.platform, candidateSignature, txtEncodingRevision]);
 }
 
 export function useLibrarySearchResults(librarySearchSnapshot: LibrarySearchSnapshot,

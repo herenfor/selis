@@ -436,7 +436,10 @@ describe("WhisperFooter Tier 0 拖拽合批与 Tier 1 Store 订阅交互", () =>
     const dom = createReactDomHarness({ animationFrames: 16 });
     const store = new ReadingProgressStore();
     const onRender = vi.fn();
-    const onPreviewChange = vi.fn();
+    const onPreviewChange = vi.fn((ratio: number | null) => {
+      store.dispatchScrub({ type: "preview", session: 2, ratio });
+    });
+    const onCommitSeek = vi.fn();
     try {
       store.resetSession(2, { progressPct: 24, activeHref: "c1.xhtml", chapterLabel: "第二章" });
       store.setChapterState({
@@ -460,6 +463,7 @@ describe("WhisperFooter Tier 0 拖拽合批与 Tier 1 Store 订阅交互", () =>
             totalChapters: 10,
             progressStore: store,
             onPreviewChange,
+            onCommitSeek,
           })
         )
       );
@@ -501,7 +505,7 @@ describe("WhisperFooter Tier 0 拖拽合批与 Tier 1 Store 订阅交互", () =>
       });
       expect(onRender.mock.calls.length).toBe(rendersBeforeUnrelated);
 
-      // 拖拽期间 pointermove + rAF 必须 0 次 React 重渲染
+      // 拖拽期间即使真实调用 store.dispatchScrub("preview")，pointermove + rAF 也必须 0 次 Footer 重渲染
       const track = dom.container.querySelector(".whisper-scrubber-track") as HTMLDivElement;
       dom.rect(track, { left: 0, top: 700, width: 200, height: 4 });
       await dom.dispatch(track, makePointerEvent(dom.window, "pointerdown", { button: 0, pointerId: 9, clientX: 50, clientY: 702 }));
@@ -513,7 +517,14 @@ describe("WhisperFooter Tier 0 拖拽合批与 Tier 1 Store 订阅交互", () =>
 
       expect(onRender.mock.calls.length).toBe(rendersAfterDown);
       expect(onPreviewChange).toHaveBeenLastCalledWith(0.85);
+      expect(store.getScrubUiState().preview).toBe(0.85);
       expect(fill.style.transform).toBe("scaleX(0.85)");
+
+      // 拖拽中途窗口尺寸改变（200px -> 100px），松手按新几何比例提交
+      dom.rect(track, { left: 0, top: 700, width: 100, height: 4 });
+      await dom.run(() => { dom.window.dispatchEvent(new dom.window.Event("resize")); });
+      await dom.dispatch(track, makePointerEvent(dom.window, "pointerup", { button: 0, pointerId: 9, clientX: 75, clientY: 702 }));
+      expect(onCommitSeek).toHaveBeenCalledWith(0.75);
     } finally {
       await dom.dispose();
       vi.useRealTimers();

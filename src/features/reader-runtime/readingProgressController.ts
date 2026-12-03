@@ -8,7 +8,7 @@ import {
   type SetStateAction,
 } from "react";
 import { archiveHref } from "../../core/archiveReferences";
-import { nextLinearIndex, spineItemPath } from "../../core/book";
+import { nextLinearIndex, spineIndexForEntryKey, spineItemPath } from "../../core/book";
 import { splitHref } from "../../core/paths";
 import type { Book } from "../../core/types";
 import type { ChapterState, ReadingAnchor } from "../../render/paginator";
@@ -609,7 +609,7 @@ export function useReadingProgressCommit({
         return false;
       }
       const currentBook = bookRef.current;
-      const targetSpineIndex = spineIndexRef.current;
+      let targetSpineIndex = spineIndexRef.current;
       const position = preSampled
         ? {
             chapterPath: preSampled.readingAnchor?.path ?? null,
@@ -621,14 +621,24 @@ export function useReadingProgressCommit({
       const state = position.state;
       if (state.status !== "ready") return false;
       if (state.transient === true && !explicit) return false;
+      const a = position.readingAnchor;
+      const effectiveChapterPath = position.chapterPath ?? a?.path ?? null;
+      // 连续滚动下若退出/隐藏发生在原生 scroll 与可见章 rAF 之间，原子快照的 chapterPath
+      // 已指向新章：同步校正 targetSpineIndex，避免把新章锚点写到旧章号上或丢弃该次保存。
+      if (state.mode === "scroll" && effectiveChapterPath !== null && currentBook) {
+        const resolved = spineIndexForEntryKey(currentBook, effectiveChapterPath);
+        if (resolved >= 0 && resolved !== targetSpineIndex) {
+          targetSpineIndex = resolved;
+          spineIndexRef.current = resolved;
+        }
+      }
       if (
-        position.chapterPath !== null &&
+        effectiveChapterPath !== null &&
         currentBook &&
-        position.chapterPath !== spineItemPath(currentBook, targetSpineIndex)
+        effectiveChapterPath !== spineItemPath(currentBook, targetSpineIndex)
       ) {
         return false;
       }
-      const a = position.readingAnchor;
       const { exactProgressPct } = computeProgressFromState(
         state,
         targetSpineIndex,
@@ -774,19 +784,31 @@ export function useReadingProgressCommit({
         };
       },
     ): boolean => {
+      const explicit = reason !== "quiet" && reason !== "display-ready";
       if (options?.preSampled) {
-        progressStore.cancelPendingPersist();
-        return commitActiveProgress(reason !== "quiet" && reason !== "display-ready", reason, options.preSampled);
+        const committed = commitActiveProgress(explicit, reason, options.preSampled);
+        if (committed) progressStore.cancelPendingPersist();
+        return committed;
       }
-      let committed = false;
       const hadPending = progressStore.hasPendingPersist();
-      if (hadPending || (options?.force ?? true)) {
+      if (!hadPending && !(options?.force ?? true)) {
+        return false;
+      }
+      const committed = commitActiveProgress(explicit, reason);
+      if (committed) {
         progressStore.cancelPendingPersist();
-        committed = commitActiveProgress(reason !== "quiet" && reason !== "display-ready", reason);
+      } else if (
+        viewRef.current !== "reader" ||
+        (restoreGateRef.current !== null && !mayCommitRestoredProgress(restoreGateRef.current))
+      ) {
+        progressStore.cancelPendingPersist();
+      } else if (hadPending) {
+        // 门控暂时拒绝（如导航中/瞬态动画）时保留待保存标记，避免静默丢失未提交样本。
+        progressStore.scheduleQuietPersist();
       }
       return committed;
     },
-    [commitActiveProgress, progressStore],
+    [commitActiveProgress, progressStore, restoreGateRef, viewRef],
   );
 
   const scheduleQuietPersist = useCallback((): void => {
@@ -837,16 +859,21 @@ export function useReadingProgressCommit({
     if (lastCountProgressSignatureRef.current === countProgressSignature) return;
     lastCountProgressSignatureRef.current = countProgressSignature;
     syncDerivedFromChapterState(chapterStateRef.current);
-    persistShelfProgressRef.current(false);
+    // 复用静置队列而非绕过防抖直写，避免后台字数扫描完成时打断活跃滚动或进度条擦洗。
+    if (viewRef.current === "reader" && readerDisplayReadyRef.current) {
+      scheduleQuietPersist();
+    }
     if (countSummary.complete) persistChapterCountCache();
   }, [
     countProgressSignature,
     countSummary.complete,
     persistChapterCountCache,
     syncDerivedFromChapterState,
+    scheduleQuietPersist,
     chapterStateRef,
     lastCountProgressSignatureRef,
-    persistShelfProgressRef,
+    readerDisplayReadyRef,
+    viewRef,
   ]);
 
   return {

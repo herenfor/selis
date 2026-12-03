@@ -364,6 +364,9 @@ export function useReaderNavigation({
       session: scrubSessionRef.current,
       request: scrubRequestIdRef.current,
     };
+    // 必须在 begin-scrub 置位 navigationPending 之前同步刷出旧章已落定的未提交进度，
+    // 否则目标章未就绪就返回书架/隐藏/刷新时会丢失旧章最后阅读位置。
+    onFlushProgressRef?.current?.("chapter-switch", { force: false });
     dispatchReaderSession({ type: "begin-scrub" });
     releaseRestoreForExplicitNavigation();
     dispatchScrub({ type: "begin", token, ratio: r });

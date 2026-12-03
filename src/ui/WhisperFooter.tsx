@@ -87,13 +87,24 @@ interface WhisperFooterLiveProgress {
   readonly leafRange: { first: number; last: number; total: number } | null;
   readonly scrollProgress: number;
   readonly totalScrollProgress: number | undefined;
-  readonly scrubState: ScrubUiState | undefined;
+  readonly scrubActualRatio: number | null;
+  readonly scrubActualAtEnd: boolean;
+  readonly scrubPendingRatio: number | null;
   readonly bookProgressPct: number | undefined;
   readonly chapterLabel: string;
 }
 
+/**
+ * 仅订阅离散/已落定的阅读进度切片，刻意排除高频拖拽中的 `scrubUiState.preview`：
+ * 拖拽期间由 Tier 0 rAF 直写 DOM Ref，`onPreviewChange` 更新 Store 仅用于通知持久化防抖，
+ * 不会在每一帧触发 `<WhisperFooter>` 或 `<App />` 的 React 重渲染。
+ */
 function selectWhisperFooterProgress(s: ReadingProgressSnapshot): WhisperFooterLiveProgress {
   const cs = s.chapterState;
+  const actual = s.scrubUiState.actual;
+  const scrubActualRatio = actual ? actual.ratio : null;
+  const scrubActualAtEnd = actual ? actual.atEnd : false;
+  const scrubPendingRatio = s.scrubUiState.pending ? s.scrubUiState.pending.ratio : null;
   if (cs.status === "ready") {
     return {
       currentPage: cs.currentPage,
@@ -101,7 +112,9 @@ function selectWhisperFooterProgress(s: ReadingProgressSnapshot): WhisperFooterL
       leafRange: cs.leafRange ?? null,
       scrollProgress: cs.scrollProgress ?? 0,
       totalScrollProgress: cs.totalScrollProgress,
-      scrubState: s.scrubUiState,
+      scrubActualRatio,
+      scrubActualAtEnd,
+      scrubPendingRatio,
       bookProgressPct: s.progressPct,
       chapterLabel: s.chapterLabel,
     };
@@ -112,7 +125,9 @@ function selectWhisperFooterProgress(s: ReadingProgressSnapshot): WhisperFooterL
     leafRange: null,
     scrollProgress: 0,
     totalScrollProgress: undefined,
-    scrubState: s.scrubUiState,
+    scrubActualRatio,
+    scrubActualAtEnd,
+    scrubPendingRatio,
     bookProgressPct: s.progressPct,
     chapterLabel: s.chapterLabel,
   };
@@ -277,7 +292,9 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
       leafRange: propLeafRange ?? null,
       scrollProgress: propScrollProgress,
       totalScrollProgress: propTotalScrollProgress,
-      scrubState: propScrubState,
+      scrubActualRatio: propScrubState?.actual?.ratio ?? null,
+      scrubActualAtEnd: propScrubState?.actual?.atEnd ?? false,
+      scrubPendingRatio: propScrubState?.pending?.ratio ?? null,
       bookProgressPct: propBookProgressPct,
       chapterLabel: "",
     }),
@@ -302,7 +319,15 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
   const leafRange = liveProgress.leafRange;
   const scrollProgress = liveProgress.scrollProgress;
   const totalScrollProgress = liveProgress.totalScrollProgress;
-  const scrubState = progressStore ? liveProgress.scrubState : propScrubState;
+  const scrubActual = progressStore
+    ? (liveProgress.scrubActualRatio !== null
+        ? { ratio: liveProgress.scrubActualRatio, atEnd: liveProgress.scrubActualAtEnd }
+        : null)
+    : (propScrubState?.actual ?? null);
+  const scrubPendingRatio = progressStore
+    ? liveProgress.scrubPendingRatio
+    : (propScrubState?.pending?.ratio ?? null);
+  const hasScrubMode = Boolean(progressStore || propScrubState);
   const bookProgressPct = progressStore ? liveProgress.bookProgressPct : propBookProgressPct;
   const chapterTitle = progressStore ? (liveProgress.chapterLabel || propChapterTitle) : propChapterTitle;
   const chapterNamed = progressStore ? liveProgress.chapterLabel !== "" : propChapterNamed;
@@ -442,10 +467,14 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
     }
   };
 
-  // 窗口尺寸变化使悬停缓存几何失效；全局失焦时清理拖拽状态与拦截罩；卸载取消未决动画帧
+  // 窗口尺寸变化使悬停/拖拽缓存几何失效并实时刷新；全局失焦时清理拖拽状态与拦截罩；卸载取消未决动画帧
   useEffect(() => {
     const handleResize = () => {
       hoverTrackRectRef.current = null;
+      if (isDraggingRef.current && trackRef.current) {
+        const rect = trackRef.current.getBoundingClientRect();
+        dragTrackRectRef.current = rect.width > 0 ? rect : null;
+      }
     };
     const handleBlur = () => {
       if (pointerIdRef.current !== null || isDraggingRef.current) {
@@ -507,16 +536,40 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
     return currentChapterProgressPct;
   })();
 
-  // 核心展示百分比：由 scrubState 唯一驱动
-  const activeRatio = scrubState ? displayedScrubRatio(scrubState) : fallbackWholeBookPct / 100;
+  // 核心展示百分比：由 scrub 状态驱动（progressStore 路径下 preview 由 Tier 0 DOM 直写，不触发重渲染）
+  const activeRatio = progressStore
+    ? (scrubPendingRatio ?? scrubActual?.ratio ?? null)
+    : propScrubState
+      ? displayedScrubRatio(propScrubState)
+      : fallbackWholeBookPct / 100;
   const activePct = activeRatio !== null ? Math.max(0, Math.min(100, activeRatio * 100)) : 0;
   const activeScale = Number((activePct / 100).toFixed(6));
 
   useEffect(() => {
     if (!isDragging) {
-      applyBarDom(activePct / 100);
+      const externalPreview = progressStore?.getScrubUiState().preview ?? null;
+      applyBarDom(externalPreview !== null ? externalPreview : activePct / 100);
     }
-  }, [isDragging, activePct, applyBarDom]);
+  }, [isDragging, activePct, applyBarDom, progressStore]);
+
+  // 非拖拽态下若有外部直接更新 store.scrubUiState.preview，以命令式 DOM 同步，不触发 React 重渲染。
+  useEffect(() => {
+    if (!progressStore) return;
+    let lastPreview = progressStore.getScrubUiState().preview;
+    return progressStore.subscribe(() => {
+      const nextPreview = progressStore.getScrubUiState().preview;
+      if (nextPreview === lastPreview) return;
+      lastPreview = nextPreview;
+      if (isDraggingRef.current) return;
+      if (nextPreview !== null) {
+        applyBarDom(nextPreview);
+      } else {
+        const currentScrub = progressStore.getScrubUiState();
+        const settledRatio = currentScrub.pending?.ratio ?? currentScrub.actual?.ratio ?? 0;
+        applyBarDom(settledRatio);
+      }
+    });
+  }, [progressStore, applyBarDom]);
 
   // 根据进度比率计算 tooltip 文本与目标信息
   const computeTooltip = (ratio: number) => {
@@ -782,8 +835,8 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
   };
 
   const wholeBookLabel = (): string => {
-    if (!scrubState) return `${Math.round(fallbackWholeBookPct)}%`;
-    if (scrubState.actual) return `${labelProgressPct(scrubState.actual)}%`;
+    if (!hasScrubMode) return `${Math.round(fallbackWholeBookPct)}%`;
+    if (scrubActual) return `${labelProgressPct(scrubActual)}%`;
     if (activeRatio === null) return "…";
     const atEnd = typeof bookProgressPct === "number" && bookProgressPct >= 100;
     return `${atEnd ? 100 : Math.min(99, Math.round(activeRatio * 100))}%`;
@@ -821,9 +874,9 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
       parts.push(t("footer.chapters", { current: chapterNumber, total: chapterCount }));
     }
 
-    if (scrubState) {
-      if (scrubState.actual) {
-        parts.push(t("footer.book", { progress: `${labelProgressPct(scrubState.actual)}%` }));
+    if (hasScrubMode) {
+      if (scrubActual) {
+        parts.push(t("footer.book", { progress: `${labelProgressPct(scrubActual)}%` }));
       } else if (activeRatio !== null) {
         const atEnd = typeof bookProgressPct === "number" && bookProgressPct >= 100;
         parts.push(t("footer.book", { progress: `${atEnd ? 100 : Math.min(99, Math.round(activeRatio * 100))}%` }));
