@@ -132,6 +132,35 @@ export function drawShareCard(
   makePath: (d: string) => Path2D = (d) => new Path2D(d),
 ): ShareCardDrawResult {
   const plan = planShareCard(ctx, content, options, assets);
+  return drawShareCardWithPlan(ctx, content, options, plan, makePath);
+}
+
+/**
+ * 单次 `planShareCard` 完成画布定高与绘制（P1-04），
+ * 消除长图模式下 `shareCardHeight` + `drawShareCard` 重复运行两遍排版测算的开销。
+ */
+export function renderShareCardToCanvas(
+  canvas: HTMLCanvasElement,
+  content: ShareCardContent,
+  options: ShareCardOptions,
+  assets: ShareCardAssets = {},
+  makePath: (d: string) => Path2D = (d) => new Path2D(d),
+): ShareCardDrawResult | null {
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+  const plan = planShareCard(ctx, content, options, assets);
+  if (canvas.width !== plan.W) canvas.width = plan.W;
+  if (canvas.height !== plan.H) canvas.height = plan.H;
+  return drawShareCardWithPlan(ctx, content, options, plan, makePath);
+}
+
+function drawShareCardWithPlan(
+  ctx: ShareCardContext,
+  content: ShareCardContent,
+  options: ShareCardOptions,
+  plan: ReturnType<typeof planShareCard>,
+  makePath: (d: string) => Path2D,
+): ShareCardDrawResult {
   const { W, H, cq, pad, contentW, palette, cover, footerH, bodyTop, bodyH, template } = plan;
 
   ctx.save();

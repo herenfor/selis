@@ -352,18 +352,12 @@ export function useReaderSidebar({
     }
   }, [activeSidebarTab, sidebarTab, openPanel, closeForeground, foregroundRef, clearAutoCollapse, suppressAutoCollapse]);
 
-  const handleSidebarClose = useCallback(() => {
-    clearAutoCollapse();
-    if (canDock && sidebarMode === "docked") {
-      setSidebarPinned(false);
-    }
-    closeForeground();
-  }, [closeForeground, canDock, sidebarMode, clearAutoCollapse]);
-
-  /** A drag past the arm line slides the dock out, then releases the pin without locking single-page layout. */
+  /** A drag past the arm line or closing a docked sidebar slides the dock out cleanly via compositor,
+   *  then releases the pin without locking single-page layout or leaving a 320px white pit. */
   const requestDockCollapse = useCallback(() => {
     if (!isDockedSidebar) {
-      handleSidebarClose();
+      clearAutoCollapse();
+      closeForeground();
       return;
     }
     window.clearTimeout(dockExitTimerRef.current);
@@ -384,7 +378,19 @@ export function useReaderSidebar({
         closeForeground();
       }
     }, 320);
-  }, [isDockedSidebar, handleSidebarClose, foregroundRef, closeForeground]);
+  }, [isDockedSidebar, clearAutoCollapse, foregroundRef, closeForeground]);
+
+  const handleSidebarClose = useCallback(() => {
+    if (isDockedSidebar && !autoCollapsed) {
+      requestDockCollapse();
+      return;
+    }
+    clearAutoCollapse();
+    if (canDock && sidebarMode === "docked") {
+      setSidebarPinned(false);
+    }
+    closeForeground();
+  }, [isDockedSidebar, autoCollapsed, requestDockCollapse, closeForeground, canDock, sidebarMode, clearAutoCollapse]);
 
   /** 键盘/返回键关闭当前可见层；模态（笔记、分享）先关，笔记先走统一 dirty 确认。 */
   const requestCloseCurrentSurface = useCallback((): void => {

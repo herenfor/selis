@@ -12,6 +12,8 @@ interface Props {
   onClose(): void;
   /** 只为预热画一次（见 panelPaintWarmup）：不定位、不聚焦、不挂关闭监听。 */
   warm?: boolean;
+  /** P1-04: 退场淡出缩放动效状态 */
+  closing?: boolean;
 }
 
 /** 预热用的两页：一页有书签、一页没有，两种小页都画到。不对应真实书签。 */
@@ -31,7 +33,7 @@ const POPOVER_FALLBACK_TOP_PX = 60;
  * 双页书签“缩略书页”：两个并排的小页对应真实的左右页。实心丝带 = 有书签（点了删除这一页
  * 全部书签），虚线丝带 + ＋ = 没有（点了添加）。文字只在悬停提示和读屏标签里。
  */
-export function BookmarkPagesPopover({ screen, onRemove, onAdd, onHint, onClose, warm = false }: Props) {
+export function BookmarkPagesPopover({ screen, onRemove, onAdd, onHint, onClose, warm = false, closing = false }: Props) {
   const { t } = useUiText();
   const ref = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState<{ top: number; right: number }>({ top: POPOVER_FALLBACK_TOP_PX, right: 10 });
@@ -47,7 +49,7 @@ export function BookmarkPagesPopover({ screen, onRemove, onAdd, onHint, onClose,
   }, [warm]);
 
   useEffect(() => {
-    if (warm) return;
+    if (warm || closing) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
@@ -71,7 +73,7 @@ export function BookmarkPagesPopover({ screen, onRemove, onAdd, onHint, onClose,
       document.removeEventListener("pointerdown", onPointer, true);
       window.removeEventListener("blur", onBlur);
     };
-  }, [onClose, warm]);
+  }, [onClose, warm, closing]);
 
   // 物理左右顺序；双页末屏没有第二页时补一张空白小页。
   const tiles = (["left", "right"] as const).map((side) => ({
@@ -82,7 +84,7 @@ export function BookmarkPagesPopover({ screen, onRemove, onAdd, onHint, onClose,
 
   return <div
     ref={ref}
-    className="bookmark-pages-popover"
+    className={`bookmark-pages-popover${closing ? " is-closing" : ""}`}
     role="group"
     aria-label={t("titlebar.bookmark.spread")}
     style={{ top: position.top, right: position.right, width: tileCount * TILE_WIDTH_PX + (tileCount - 1) * 2 + 16 }}

@@ -1,4 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+export {
+  DIALOG_CLOSE_MS,
+  POPOVER_CLOSE_MS,
+  dialogCloseMs,
+  popoverCloseMs,
+  useExitValue,
+  type ExitValueState,
+} from "../features/reader-chrome/exitPresence";
 
 /** Full-motion defaults; CSS-aware exits use menuCloseMs() below. */
 export const MENU_OPEN_MS = 300;

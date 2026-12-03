@@ -11,6 +11,7 @@ import {
 } from "../platform/cacheStorage";
 import "./cacheStoragePanel.css";
 import { currentUiLocale, uiText, useUiText } from "./localization/UiLanguageProvider";
+import { formatCachedDate } from "../features/reader-chrome/dateFormatCache";
 
 interface CacheStoragePanelProps {
   open: boolean;
@@ -28,7 +29,7 @@ export function formatBytes(bytes: number | null | undefined): string {
 function formatTimestamp(value: number): string {
   if (!Number.isFinite(value) || value <= 0) return "—";
   try {
-    return new Date(value).toLocaleString(currentUiLocale());
+    return formatCachedDate(value, currentUiLocale(), "fullDateTime");
   } catch {
     return "—";
   }

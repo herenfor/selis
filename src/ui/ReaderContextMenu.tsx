@@ -93,6 +93,8 @@ export interface ReaderContextMenuProps {
   onWebSearch?(text: string): void;
   onClose(): void;
   highlight?: ReaderHighlightMenu;
+  /** P1-04: 退场淡出缩放动效状态 */
+  closing?: boolean;
 }
 
 /** Long press on the custom slot opens its panel, like right click on desktop. */
@@ -131,7 +133,7 @@ export function ReaderContextMenu(props: ReaderContextMenuProps) {
   }, [props.position.x, props.position.y, props.selection, expanded, picking, props.highlight?.target]);
 
   useEffect(() => {
-    if (!isUsableSelection(props.selection)) return;
+    if (!isUsableSelection(props.selection) || props.closing) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
@@ -147,7 +149,7 @@ export function ReaderContextMenu(props: ReaderContextMenuProps) {
       document.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("pointerdown", onPointerDown);
     };
-  }, [props.onClose, props.selection]);
+  }, [props.onClose, props.selection, props.closing]);
 
   if (!isUsableSelection(props.selection)) return null;
   const selection = props.selection;
@@ -189,7 +191,7 @@ export function ReaderContextMenu(props: ReaderContextMenuProps) {
     return (
       <div
         ref={menuRef}
-        className={`reader-context-menu is-${placement.horizontal} is-${placement.vertical}`}
+        className={`reader-context-menu is-${placement.horizontal} is-${placement.vertical}${props.closing ? " is-closing" : ""}`}
         role="menu"
         aria-label={t("readerMisc.selection")}
         style={{ left: placement.x, top: placement.y }}
@@ -354,7 +356,7 @@ export function ReaderContextMenu(props: ReaderContextMenuProps) {
   return (
     <div
       ref={menuRef}
-      className={`reader-context-menu has-highlight is-${placement.horizontal} is-${placement.vertical}`}
+      className={`reader-context-menu has-highlight is-${placement.horizontal} is-${placement.vertical}${props.closing ? " is-closing" : ""}`}
       role="menu"
       aria-label={t("readerMisc.selection")}
       style={{ left: placement.x, top: placement.y }}

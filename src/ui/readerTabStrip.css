@@ -80,6 +80,13 @@
   transform: none;
 }
 
+.reader-tab-panel.is-closing {
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(-4px) scale(0.97);
+  transition: opacity var(--popover-close) var(--ease-exit), transform var(--popover-close) var(--ease-exit);
+}
+
 .reader-tab-panel-group {
   display: flex;
   flex-direction: column;

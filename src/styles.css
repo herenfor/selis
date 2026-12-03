@@ -255,6 +255,7 @@ select option {
   display: flex;
   flex-direction: column;
   height: 100%;
+  overflow-x: clip;
   background: var(--bg);
   color: var(--fg);
 }
@@ -1182,6 +1183,12 @@ select option {
   border-radius: var(--r-md);
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
   padding: 10px 14px 12px;
+  animation: var(--popover-enter);
+}
+
+.footnote-pop.is-closing .footnote-card {
+  pointer-events: none;
+  animation: var(--popover-exit);
 }
 
 .footnote-head {
@@ -1308,6 +1315,16 @@ select option {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   font-size: var(--fs-body);
+}
+
+.log-backdrop.is-closing {
+  pointer-events: none;
+  animation: var(--scrim-exit);
+}
+
+.log-panel.is-closing {
+  pointer-events: none;
+  animation: var(--dialog-exit);
 }
 
 .log-panel .log-head {
@@ -3689,6 +3706,10 @@ select option {
   -webkit-backdrop-filter: blur(20px);
   animation: var(--popover-enter);
 }
+.reader-context-menu.is-closing {
+  pointer-events: none;
+  animation: var(--popover-exit);
+}
 .reader-context-menu button {
   border: 0;
   border-radius: var(--r-sm);
@@ -3718,6 +3739,12 @@ select option {
   background: var(--panel-bg);
   box-shadow: 0 12px 36px rgba(0, 0, 0, .28);
   transform: translate(-50%, -50%);
+  transform-origin: 0 0;
+  animation: var(--dialog-enter);
+}
+.note-composer.is-closing {
+  pointer-events: none;
+  animation: var(--dialog-exit);
 }
 .note-composer-backdrop {
   /* A note editor owns the whole foreground. Cover the toolbar/status bar as
@@ -3727,6 +3754,11 @@ select option {
   inset: 0;
   z-index: calc(var(--z-ui-inline) + 1);
   background: rgba(0, 0, 0, .28);
+  animation: var(--scrim-enter);
+}
+.note-composer-backdrop.is-closing {
+  pointer-events: none;
+  animation: var(--scrim-exit);
 }
 .note-composer-head { display: flex; align-items: center; gap: 8px; font-size: var(--fs-emph); font-weight: 600; }
 .note-composer-head > span { flex: 1; min-width: 0; }
@@ -5157,6 +5189,12 @@ select option {
   inset: 0;
   z-index: var(--z-ui-opening);
   background: rgba(0, 0, 0, 0.3);
+  animation: var(--scrim-enter);
+}
+
+.mobile-more-backdrop.is-closing {
+  pointer-events: none;
+  animation: var(--scrim-exit);
 }
 
 .mobile-more-sheet {
@@ -5259,6 +5297,12 @@ select option {
   max-height: min(82vh, calc(var(--visual-viewport-height, 100vh) * 0.84));
   border-radius: var(--r-lg) var(--r-lg) 0 0;
   transform: none;
+  transform-origin: bottom center;
+  animation: var(--sheet-enter);
+}
+
+.app[data-mobile-chrome="true"] .note-composer.is-closing {
+  animation: var(--sheet-exit);
 }
 
 .app[data-mobile-chrome="true"] .note-composer-input {
@@ -5484,6 +5528,11 @@ select option {
   transform: none;
   --sheet-y: calc(100% + 12px + env(safe-area-inset-bottom, 0px));
   animation: var(--sheet-enter);
+}
+
+.app[data-mobile-chrome="true"] .log-panel.is-closing {
+  pointer-events: none;
+  animation: var(--sheet-exit);
 }
 
 .app[data-mobile-chrome="true"] .log-panel .tb-close {

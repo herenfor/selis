@@ -25,6 +25,8 @@ export interface FootnotePopProps {
   onAnchor?(anchor: string): void;
   /** 指针进入/离开浮层：供阅读器暂停翻页键等全局输入 */
   onHoverChange(over: boolean): void;
+  /** P1-04: 退场淡出缩放状态 */
+  closing?: boolean;
 }
 
 /**
@@ -81,7 +83,7 @@ export function FootnotePop(props: FootnotePopProps) {
   });
 
   return (
-    <div className={`footnote-pop${props.pinned ? " pinned" : ""}`} onWheel={(e) => e.stopPropagation()}>
+    <div className={`footnote-pop${props.pinned ? " pinned" : ""}${props.closing ? " is-closing" : ""}`} onWheel={(e) => e.stopPropagation()}>
       <div
         ref={cardRef}
         className="footnote-card"

@@ -137,6 +137,7 @@
   border: var(--hairline) solid transparent;
   border-right-color: var(--panel-border);
   border-radius: 0;
+  transform: translate3d(0, 0, 0);
   animation: var(--sheet-enter);
 }
 
@@ -146,6 +147,7 @@
   border: var(--hairline) solid transparent;
   border-left-color: var(--panel-border);
   border-radius: 0;
+  transform: translate3d(0, 0, 0);
   animation: var(--sheet-enter);
 }
 
@@ -153,35 +155,27 @@
   display: none;
 }
 
-/* A narrow window keeps the drawer mounted but off-screen while its pin intent
-   stays alive. The main column returns to full width in the same transition. */
+/* A narrow window or dock exit keeps the drawer mounted and slides it off-screen
+   purely on the compositor (`transform: translate3d`), in lockstep with the main
+   viewport FLIP slide. Zero layout reflows and zero 320px white gap. */
 .sidebar-drawer.is-docked.is-closed.is-auto-collapsed {
   display: flex;
   pointer-events: none;
+  animation: none;
 }
 
 .sidebar-drawer.is-docked.side-left.is-auto-collapsed {
-  left: calc(-1 * var(--sidebar-dock-width, 320px));
+  transform: translate3d(-100%, 0, 0);
 }
 
 .sidebar-drawer.is-docked.side-right.is-auto-collapsed {
-  right: calc(-1 * var(--sidebar-dock-width, 320px));
+  transform: translate3d(100%, 0, 0);
 }
 
-/* Pinning and unpinning an open drawer: the floating island and the docked
-   column are the same element, so its box glides between the two shapes
-   instead of jumping. Phones never dock. */
+/* P1-04: Pure compositor transition only (`transform`), never per-frame layout
+   properties (`top`/`bottom`/`left`/`right`/`width`/`border-radius`/`box-shadow`). */
 .sidebar-drawer:not(.is-compact) {
-  transition:
-    top var(--ui-dock) var(--ease-emphasized),
-    bottom var(--ui-dock) var(--ease-emphasized),
-    left var(--ui-dock) var(--ease-emphasized),
-    right var(--ui-dock) var(--ease-emphasized),
-    width var(--ui-dock) var(--ease-emphasized),
-    transform var(--ui-dock) var(--ease-emphasized),
-    border-radius var(--ui-dock) var(--ease-emphasized),
-    border-color var(--ui-dock) var(--ease-emphasized),
-    box-shadow var(--ui-dock) var(--ease-emphasized);
+  transition: transform var(--ui-dock) var(--ease-emphasized);
 }
 
 /* 抽屉顶部头部 */
@@ -697,10 +691,11 @@
 }
 
 
-/* 驻留模式对正文容器的影响：正文版心自适应收缩。过渡写在常驻规则上，
-   取消固定或关闭时正文同样滑回，而不是只有固定时才有动画。 */
-.app .main {
-  transition: margin var(--ui-dock) var(--ease-emphasized);
+/* 驻留模式对正文容器的影响：P1-04 取消 .main 逐帧 margin 布局过渡，
+   改由 SidebarDockViewport 纯合成 FLIP translate3d 与侧栏同频滑入/滑出，动画落定后单次重排。 */
+.sidebar-virtual-spacer {
+  flex: none;
+  pointer-events: none;
 }
 
 .app.has-docked-sidebar.docked-side-left .main,

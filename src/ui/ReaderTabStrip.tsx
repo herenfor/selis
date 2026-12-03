@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useUiText } from "./localization/UiLanguageProvider";
+import { popoverCloseMs, useExitValue } from "./menuMotion";
 import { PanelPaintWarmup } from "./panelPaintWarmup";
 import {
   TAB_ACTIVE_MIN_PX,
@@ -98,6 +99,8 @@ export function ReaderTabStrip(props: ReaderTabStripProps) {
     setMenu((current) => (current?.kind === kind ? null : { kind, anchor }));
   const close = () => setMenu(null);
 
+  const menuPresence = useExitValue(menu, popoverCloseMs);
+  const shownMenu = menuPresence.value;
   return (
     <>
       <div ref={stripRef} className={single ? "titlebar-reader-single" : "titlebar-reader-tabs"}
@@ -169,14 +172,14 @@ export function ReaderTabStrip(props: ReaderTabStripProps) {
           </svg>
         </button>
       </div>
-      {menu && (
-        <TabMenuPortal anchor={menu.anchor} host={stripRef.current}>
-          {menu.kind === "new"
-            ? <NewTabPanel {...props} onDone={close} anchor={menu.anchor} />
-            : <TabListPanel {...props} hidden={fit.hidden} onDone={close} anchor={menu.anchor} />}
+      {shownMenu && (
+        <TabMenuPortal anchor={shownMenu.anchor} host={stripRef.current}>
+          {shownMenu.kind === "new"
+            ? <NewTabPanel {...props} onDone={close} anchor={shownMenu.anchor} closing={menuPresence.closing} />
+            : <TabListPanel {...props} hidden={fit.hidden} onDone={close} anchor={shownMenu.anchor} closing={menuPresence.closing} />}
         </TabMenuPortal>
       )}
-      {props.warm && !menu && (
+      {props.warm && !shownMenu && (
         <TabMenuPortal anchor={null} host={stripRef.current}>
           <PanelPaintWarmup active>
             <NewTabPanel {...props} onDone={noop} anchor={null} warm />
@@ -208,6 +211,7 @@ interface PanelProps extends ReaderTabStripProps {
   anchor: HTMLElement | null;
   onDone(): void;
   warm?: boolean;
+  closing?: boolean;
 }
 
 /**
@@ -218,7 +222,7 @@ function usePanel(props: PanelProps, width: number) {
   const ref = useRef<HTMLDivElement>(null);
   const [shown, setShown] = useState(Boolean(props.warm));
   const [position, setPosition] = useState({ top: 44, left: 8 });
-  const { anchor, onDone, warm } = props;
+  const { anchor, onDone, warm, closing = false } = props;
 
   useLayoutEffect(() => {
     if (warm || !anchor) return;
@@ -228,7 +232,7 @@ function usePanel(props: PanelProps, width: number) {
   }, [anchor, warm, width]);
 
   useEffect(() => {
-    if (warm) return;
+    if (warm || closing) return;
     const frame = requestAnimationFrame(() => setShown(true));
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
@@ -254,11 +258,11 @@ function usePanel(props: PanelProps, width: number) {
       document.removeEventListener("pointerdown", onPointer, true);
       window.removeEventListener("blur", onBlur);
     };
-  }, [anchor, onDone, warm]);
+  }, [anchor, onDone, warm, closing]);
 
   return {
     ref,
-    className: `reader-tab-panel${shown ? " is-shown" : ""}`,
+    className: `reader-tab-panel${shown && !closing ? " is-shown" : ""}${closing ? " is-closing" : ""}`,
     style: warm ? { width } : { top: position.top, left: position.left, width },
   };
 }

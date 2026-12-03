@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useUiText } from "../localization/UiLanguageProvider";
+import { formatCachedDate } from "../../features/reader-chrome/dateFormatCache";
 import type { ActiveLetterDescriptor } from "./letterSchedule";
 import "./readingLetter.css";
 
@@ -22,7 +23,7 @@ export function ShelfLetterSlip({ letter, onOpen }: ShelfLetterSlipProps) {
   const periodLabel = letter.kind === "annual"
     ? String(letter.year)
     : t("readingLetter.common.yearMonthHeading", { year: letter.year, month: letter.month ?? 1 });
-  const graceEnd = new Intl.DateTimeFormat(locale, { month: "numeric", day: "numeric" }).format(letter.graceEndDate);
+  const graceEnd = formatCachedDate(letter.graceEndDate.getTime(), locale, "monthDayNumeric");
 
   const handleLater = () => {
     setFolding(true);

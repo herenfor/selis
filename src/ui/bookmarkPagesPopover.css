@@ -17,6 +17,11 @@
   animation: var(--popover-enter);
 }
 
+.bookmark-pages-popover.is-closing {
+  pointer-events: none;
+  animation: var(--popover-exit);
+}
+
 [data-tone="dark"] .bookmark-pages-popover {
   --bookmark-ribbon: #e0645c;
 }

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { cloudSyncNative, type CloudSyncProgressSource } from "../../platform/cloudSyncNative";
 import { currentUiLocale, useUiText } from "../localization/UiLanguageProvider";
+import { formatCachedRelativeYearDate } from "../../features/reader-chrome/dateFormatCache";
 import { cloudSyncSupported } from "./cloudSyncStore";
 import "./cloudSync.css";
 
@@ -14,15 +15,7 @@ export interface ProgressSourceCandidate {
 }
 
 function formatWhen(ms: number): string {
-  const date = new Date(ms);
-  const sameYear = date.getFullYear() === new Date().getFullYear();
-  return new Intl.DateTimeFormat(currentUiLocale(), {
-    ...(sameYear ? {} : { year: "numeric" }),
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(date);
+  return formatCachedRelativeYearDate(ms, currentUiLocale(), "syncSameYear", "syncOtherYear");
 }
 
 /**

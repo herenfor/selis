@@ -1,4 +1,5 @@
 import { currentUiLocale, useUiText } from "../localization/UiLanguageProvider";
+import { formatCachedRelativeYearDate } from "../../features/reader-chrome/dateFormatCache";
 import "../saveFileDialogs.css";
 import "../readestImport/readestImport.css";
 import "./koreaderImport.css";
@@ -44,15 +45,7 @@ function Shell(props: { title: string; subtitle?: string; children: React.ReactN
 }
 
 function formatWhen(ms: number): string {
-  const date = new Date(ms);
-  const sameYear = date.getFullYear() === new Date().getFullYear();
-  return new Intl.DateTimeFormat(currentUiLocale(), {
-    ...(sameYear ? {} : { year: "numeric" }),
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(date);
+  return formatCachedRelativeYearDate(ms, currentUiLocale(), "syncSameYear", "syncOtherYear");
 }
 
 function positionText(t: T, position: KoreaderPosition): string {

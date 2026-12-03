@@ -27,6 +27,8 @@ export interface NoteComposerProps {
   onCancel(): void;
   /** 报告未保存编辑，供根 Back 协调者确认后再关闭。 */
   onDirtyChange?(dirty: boolean): void;
+  /** P1-04: 退场动效状态 */
+  closing?: boolean;
 }
 
 export function NoteComposer(props: NoteComposerProps) {
@@ -67,7 +69,7 @@ export function NoteComposer(props: NoteComposerProps) {
   };
 
   return (
-    <div className="note-composer" role="dialog" aria-modal="true" aria-label={title}>
+    <div className={`note-composer${props.closing ? " is-closing" : ""}`} role="dialog" aria-modal="true" aria-label={title}>
       <div className="note-composer-head"><span>{title}</span><button type="button" className="tb-btn" onClick={props.onCancel} aria-label={t("notes.closeTitled", { title })}>✕</button></div>
       <div className="note-selected-text" title={props.selectedText}>{props.selectedText}</div>
       <textarea

@@ -50,7 +50,8 @@ import {
 import type { ProgressFlushReason } from "./features/reader-runtime/readingProgressStore";
 import { useReaderTabActions, useReaderTabsState } from "./ui/useReaderTabs";
 import { useAndroidBack } from "./platform/useAndroidBack";
-import { useExitPresence } from "./ui/menuMotion";
+import { dialogCloseMs, popoverCloseMs, useExitPresence, useExitValue } from "./ui/menuMotion";
+import { MobileMoreSheet } from "./features/reader-chrome/MobileMoreSheet";
 import { useReaderCursorIdle } from "./ui/readerCursorIdle";
 import { SidebarDrawer } from "./ui/SidebarDrawer";
 import { AaPopover } from "./ui/AaPopover";
@@ -149,8 +150,7 @@ import { privateShelfNative } from "./platform/privateShelf";
 import { emptyOrganization } from "./ui/libraryOrganization";
 import { ExternalOpenFailureDialog } from "./ui/ExternalOpenFailureDialog";
 import { OriginalImportRetryDialog } from "./ui/OriginalImportRetryDialog";
-import { ReaderReadingSettings, SettingsSwitch } from "./ui/ReadingSettings";
-import { ChevronRightIcon } from "./ui/readerIcons";
+import { ReaderReadingSettings } from "./ui/ReadingSettings";
 import { NativeImportPanel } from "./ui/NativeImportPanel";
 import {
   FolderImportPanel,
@@ -1981,6 +1981,14 @@ export default function App() {
     !saveFailurePrompt && !progressChoice && imageRequest === null);
   const moreSheetPresence = useExitPresence(mobileChrome && view === "reader" && ready && mobileMoreOpen);
   const lanSavePresence = useExitPresence(lanSaveOpen && runtime.supportsLanTransfer);
+  // P1-04: 脚注气泡、划词菜单、笔记编辑器、分享面板、日志面板与双页书签弹窗统一接入 120–160ms 退场淡出缩放动效。
+  const footnotePresence = useExitValue(footnote, popoverCloseMs);
+  const selectionPresence = useExitValue(selectionContext, popoverCloseMs, Boolean(noteComposer || shareDraft));
+  const noteComposerPresence = useExitValue(noteComposer, dialogCloseMs);
+  const shareDraftPresence = useExitValue(shareDraft, dialogCloseMs);
+  const logPresence = useExitPresence(logOpen, dialogCloseMs);
+  const activeBookmarkPagesScreen = bookmarkPagesScreen?.kind === "paged" && bookmarkPagesScreen.columns === 2 ? bookmarkPagesScreen : null;
+  const bookmarkPagesPresence = useExitValue(activeBookmarkPagesScreen, popoverCloseMs);
   const readerLoadFeedback = resolveReaderLoadFeedback({
     visible: view === "reader" && ready,
     displayReady: readerDisplayReady,
@@ -3561,25 +3569,27 @@ export default function App() {
                     if (resolved) handleTocNavigate(archiveHref(book?.archiveReferences, resolved, anchor));
                   }}
                 />
-                {selectionContext && (() => {
+                {selectionPresence.value && (() => {
+                  const activeSelection = selectionPresence.value;
                   // 双页拼接屏上选的可能是另一章的半页：笔记按选中文字所在的章记。
-                  const selectedEntry = book ? spineIndexForEntryKey(book, selectionContext.chapterPath) : -1;
+                  const selectedEntry = book ? spineIndexForEntryKey(book, activeSelection.chapterPath) : -1;
                   const selectedIndex = selectedEntry >= 0 ? selectedEntry : spineIndex;
                   const hidden = new Set(hiddenNoteIds);
                   const target = highlightAtSelection(
-                    currentNotes.filter((note) => !hidden.has(note.id)), selectionContext, selectedIndex);
+                    currentNotes.filter((note) => !hidden.has(note.id)), activeSelection, selectedIndex);
                   const endSelection = () => {
                     setForeground(closeReaderForeground());
                     readerRef.current?.clearTextSelection();
                   };
                   return (
                   <ReaderContextMenu
+                    closing={selectionPresence.closing}
                     highlight={{
                       target,
                       preferences: highlightPreferences,
                       onHighlight: (style, color) => {
                         updateHighlightPreferences({ style, color });
-                        void createHighlight(selectionContext, selectedIndex, { style, color });
+                        void createHighlight(activeSelection, selectedIndex, { style, color });
                         endSelection();
                       },
                       onRestyle: (note, patch) => {
@@ -3597,11 +3607,11 @@ export default function App() {
                       },
                     }}
                     selection={{
-                      ...selectionContext,
-                      text: selectionContext.selectedText,
-                      originalText: selectionContext.originalSelectedText,
+                      ...activeSelection,
+                      text: activeSelection.selectedText,
+                      originalText: activeSelection.originalSelectedText,
                     }}
-                    position={{ x: selectionContext.rect.right + 6, y: selectionContext.rect.bottom + 6 }}
+                    position={{ x: activeSelection.rect.right + 6, y: activeSelection.rect.bottom + 6 }}
                     onCopy={(text) => {
                       void navigator.clipboard.writeText(text).catch((error) =>
                         setRuntimeIssues((issues) => [...issues, uiText("appUi.issue.copyFailed", { error: String(error) })])
@@ -3617,7 +3627,7 @@ export default function App() {
                       readerRef.current?.clearTextSelection();
                     }}
                     onAddNote={() => {
-                      openComposer({ mode: "create", selection: selectionContext, spineIndex: selectedIndex });
+                      openComposer({ mode: "create", selection: activeSelection, spineIndex: selectedIndex });
                       readerRef.current?.clearTextSelection();
                     }}
                     onWebSearch={(text) => {
@@ -3626,7 +3636,7 @@ export default function App() {
                       readerRef.current?.clearTextSelection();
                     }}
                     onShare={(_, target) => {
-                      const draft = shareDraftForSelection(selectionContext, selectedIndex, currentNotes, hidden, target?.id);
+                      const draft = shareDraftForSelection(activeSelection, selectedIndex, currentNotes, hidden, target?.id);
                       if (draft.quote.trim()) openShare(draft);
                       else closeForeground();
                       readerRef.current?.clearTextSelection();
@@ -3635,14 +3645,15 @@ export default function App() {
                   />
                   );
                 })()}
-                {shareDraft && book && (
+                {shareDraftPresence.value && book && (
                   <ShareSheet
-                    key={`${shareDraft.spineIndex}:${shareDraft.quote}`}
-                    draft={shareDraft}
+                    key={`${shareDraftPresence.value.spineIndex}:${shareDraftPresence.value.quote}`}
+                    draft={shareDraftPresence.value}
+                    closing={shareDraftPresence.closing}
                     book={{
                       title: book.metadata.title,
                       author: book.metadata.creator,
-                      chapter: chapterLabelForIndex(book, shareDraft.spineIndex) || undefined,
+                      chapter: chapterLabelForIndex(book, shareDraftPresence.value.spineIndex) || undefined,
                       coverUrl: shareCoverUrl(shelfEntries.find((entry) => entry.id === currentShelfId)),
                     }}
                     surface={runtime.platform === "android" ? "android" : isTauriEnv() ? "desktop" : "browser"}
@@ -3660,15 +3671,16 @@ export default function App() {
                     onOpenLog={() => setForeground(openReaderPanel(closeReaderForeground(), "log"))}
                   />
                 )}
-                {noteComposer && (
+                {noteComposerPresence.value && (
                   <>
-                    <div className="note-composer-backdrop" aria-hidden="true" />
+                    <div className={`note-composer-backdrop${noteComposerPresence.closing ? " is-closing" : ""}`} aria-hidden="true" />
                     <NoteComposer
-                      mode={noteComposer.mode}
-                      selectedText={noteComposer.mode === "create"
-                        ? (noteComposer.selection.originalSelectedText ?? noteComposer.selection.selectedText)
-                        : noteComposer.note.selectedText}
-                      initialContent={noteComposer.mode === "edit" ? noteComposer.note.content : undefined}
+                      mode={noteComposerPresence.value.mode}
+                      closing={noteComposerPresence.closing}
+                      selectedText={noteComposerPresence.value.mode === "create"
+                        ? (noteComposerPresence.value.selection.originalSelectedText ?? noteComposerPresence.value.selection.selectedText)
+                        : noteComposerPresence.value.note.selectedText}
+                      initialContent={noteComposerPresence.value.mode === "edit" ? noteComposerPresence.value.note.content : undefined}
                       onSave={(content) => void handleSaveNote(content)}
                       onCancel={requestCloseForeground}
                       onDirtyChange={(dirty) => { noteComposerDirtyRef.current = dirty; }}
@@ -3693,17 +3705,18 @@ export default function App() {
             )}
           </>
         )}
-        {footnote && (
+        {footnotePresence.value && (
           <FootnotePop
-            text={footnote.text}
-            html={footnote.html}
-            fontFaceCss={footnote.fontFaceCss}
+            text={footnotePresence.value.text}
+            html={footnotePresence.value.html}
+            fontFaceCss={footnotePresence.value.fontFaceCss}
             fontSizePx={settings.fontSizePx}
             fontSource={settings.footnoteFontSource}
             fontName={settings.footnoteFontName}
             importedFontUrl={footnoteFontUrl}
-            pinned={footnote.pinned}
-            rect={footnote.rect}
+            pinned={footnotePresence.value.pinned}
+            rect={footnotePresence.value.rect}
+            closing={footnotePresence.closing}
             onClose={handleFootnoteClose}
             onPin={mobileChrome ? () => readerRef.current?.pinFootnote() : undefined}
             onExternalLink={handleExternalLink}
@@ -3789,61 +3802,26 @@ export default function App() {
       )}
       {(moreSheetPresence.present || warming("more")) && (
         <PanelPaintWarmup active={!moreSheetPresence.present}>
-          <div
-            className={`mobile-more-backdrop${moreSheetPresence.closing ? " is-closing" : ""}`}
-            onClick={() => setMobileMoreOpen(false)}
-            aria-hidden="true"
+          <MobileMoreSheet
+            closing={moreSheetPresence.closing}
+            onClose={() => setMobileMoreOpen(false)}
+            supportsKeepScreenOn={runtime.supportsReaderKeepScreenOn}
+            keepScreenOn={keepScreenOnWhileReading}
+            onKeepScreenOnChange={changeKeepScreenOnWhileReading}
+            supportsSystemStatusBar={runtime.supportsReaderSystemStatusBar}
+            hideSystemStatusBar={hideReaderSystemStatusBar}
+            onHideSystemStatusBarChange={changeHideReaderSystemStatusBar}
+            onOpenReadingSettings={() => {
+              // 先收起“更多”，阅读设置关闭后直接回到正文。
+              setMobileMoreOpen(false);
+              openPanel("reading");
+            }}
+            showAiAssistant={IS_AI_EDITION && Boolean(libraryServices)}
+            onOpenAiAssistant={() => {
+              openPanel("assistant");
+              setMobileMoreOpen(false);
+            }}
           />
-          <div className={`mobile-more-sheet${moreSheetPresence.closing ? " is-closing" : ""}`} role="dialog" aria-modal="true" aria-label={t("appUi.more.dialog")}>
-            <div className="mobile-more-title">{t("appUi.more.title")}</div>
-            {/* 书签/笔记在“目录”页签；诊断日志和关于在 书架 › 设置 › 关于。 */}
-            <div className="mobile-more-list">
-              {runtime.supportsReaderKeepScreenOn && (
-                <SettingsSwitch
-                  label={t("shelfMenu.keepScreenOn")}
-                  checked={keepScreenOnWhileReading}
-                  onChange={changeKeepScreenOnWhileReading}
-                />
-              )}
-              {runtime.supportsReaderSystemStatusBar && (
-                <SettingsSwitch
-                  label={t("shelfMenu.statusBar.tip")}
-                  checked={hideReaderSystemStatusBar}
-                  onChange={changeHideReaderSystemStatusBar}
-                />
-              )}
-              <button
-                type="button"
-                className="shelf-settings-row"
-                onClick={() => {
-                  // 先收起“更多”，阅读设置关闭后直接回到正文。
-                  setMobileMoreOpen(false);
-                  openPanel("reading");
-                }}
-              >
-                <span className="shelf-settings-row-text">
-                  <strong>{t("tapRegions.title")}</strong>
-                  <small>{t("appUi.more.tapRegions.detail")}</small>
-                </span>
-                <ChevronRightIcon size={15} className="shelf-settings-row-chevron" />
-              </button>
-              {IS_AI_EDITION && libraryServices && (
-                <button
-                  type="button"
-                  className="shelf-settings-row"
-                  onClick={() => {
-                    openPanel("assistant");
-                    setMobileMoreOpen(false);
-                  }}
-                >
-                  <span className="shelf-settings-row-text">
-                    <strong>{t("appUi.more.ai")}</strong>
-                  </span>
-                  <ChevronRightIcon size={15} className="shelf-settings-row-chevron" />
-                </button>
-              )}
-            </div>
-          </div>
         </PanelPaintWarmup>
       )}
       {view === "reader" && (
@@ -3886,10 +3864,11 @@ export default function App() {
           />
         </PanelPaintWarmup>
       )}
-      {logOpen && (
+      {logPresence.present && (
         <LogPanel
           items={logItems}
           diagText={diagText}
+          closing={logPresence.closing}
           onRefresh={refreshLogDiagnostics}
           onClose={() => {
             closePanel("log");
@@ -3961,9 +3940,10 @@ export default function App() {
             onRemove={noopBookmarkPages} onAdd={noopBookmarkPages} onHint={noopBookmarkPages} onClose={noopBookmarkPages} />
         </PanelPaintWarmup>
       )}
-      {bookmarkPagesScreen?.kind === "paged" && bookmarkPagesScreen.columns === 2 && (
+      {bookmarkPagesPresence.value && (
         <BookmarkPagesPopover
-          screen={bookmarkPagesScreen}
+          screen={bookmarkPagesPresence.value}
+          closing={bookmarkPagesPresence.closing}
           onRemove={(ids) => removeBookmarks(ids, { animate: true })}
           onAdd={(lane) => { addBookmark(lane); }}
           onHint={hintBookmarks}

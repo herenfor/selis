@@ -3,6 +3,7 @@
 import { sanitizePersistedTextAnchor } from "../../render/textAnchor";
 import { normalizeReaderNotes } from "../notes";
 import { currentUiLocale } from "../localization/UiLanguageProvider";
+import { formatCachedRelativeYearDate } from "../../features/reader-chrome/dateFormatCache";
 import type { MediaReadingAnchor } from "../../render/paginator";
 import type { ShelfEntry, ShelfProgressPatch, Bookmark } from "./types";
 
@@ -430,13 +431,8 @@ export function markShelfEntryOpened(entries: ShelfEntry[], id: string): ShelfEn
 
 export function formatShelfTime(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return "";
-  const d = new Date(ms);
-  const now = new Date();
-  const sameYear = d.getFullYear() === now.getFullYear();
   // zh-CN renders "10月10日" / "2025/03/04"; other UI languages get their own order.
-  return sameYear
-    ? new Intl.DateTimeFormat(currentUiLocale(), { month: "short", day: "numeric" }).format(d)
-    : new Intl.DateTimeFormat(currentUiLocale(), { year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+  return formatCachedRelativeYearDate(ms, currentUiLocale(), "shelfSameYear", "shelfOtherYear");
 }
 
 // ---- IndexedDB（浏览器 dev / 非 Tauri 环境回退） ----

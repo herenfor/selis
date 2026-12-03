@@ -9,6 +9,12 @@
   overflow: clip;
 }
 
+/* P1-04: During compositor FLIP slide, allow the frozen page to extend cleanly
+   behind the sliding opaque sidebar so no frame-0 gap appears; outer .app clips horizontally. */
+.sidebar-dock-viewport[data-dock-animating="true"] {
+  overflow: visible;
+}
+
 .sidebar-dock-page {
   display: flex;
   position: relative;
