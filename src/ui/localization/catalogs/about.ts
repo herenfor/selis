@@ -1,6 +1,6 @@
 import { defineMessages } from "../defineMessages";
 
-/** About section (shelf drawer and phone reader "more" layer). Release note bodies are not in this catalog. */
+/** About section labels. Release note bullets live in the releaseNotes catalog. */
 export const about = defineMessages("about", {
   "about.webPreview": { zh: "Web 预览", note: "Runtime channel: running in a browser preview." },
   "about.native": { zh: "{platform} 原生", note: "Runtime channel, e.g. 'Android native'. {platform} is a product name." },

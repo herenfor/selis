@@ -1,0 +1,74 @@
+{
+  "releaseNotes.0.4.14.readerGuide": "書架設定新增「快捷鍵與常用功能」指南；觸控裝置會顯示「觸控手勢與常用功能」，依平台列出翻頁、搜尋、書籤與檢視圖片等操作。",
+  "releaseNotes.0.4.14.saveImage": "圖片檢視器新增「儲存原圖」：在 Windows 可選擇儲存位置，在 Android 則存入系統相簿。可按 Ctrl+S；PNG、JPEG、WebP、GIF 會以原格式儲存，其他格式會轉為 PNG。",
+  "releaseNotes.0.4.14.saveResult": "圖片檢視器的儲存結果提示在窄視窗中會維持單行，不再因換行而擠壓畫面。",
+
+  "releaseNotes.0.4.13.structureWarnings": "開啟結構不符標準的 EPUB 時，會說明缺少的章節或圖片，以及無法開啟的原因；可選擇不再顯示該書的提示。",
+  "releaseNotes.0.4.13.unlistedResources": "章節或樣式表引用的圖片或其他資源若未列入 OPF 清單，現在會顯示提示，而不只顯示載入失敗。",
+  "releaseNotes.0.4.13.mimetype": "mimetype 檔案缺少或內容有誤時，只要書籍仍可閱讀，就會顯示結構提示，而非直接拒絕開啟。",
+
+  "releaseNotes.0.4.12.preloadTransition": "啟用高效能預讀時，滑動、覆蓋與淡入換章不再先閃現新章節再跳回；新章節會和進場動畫在同一畫格開始顯示。",
+  "releaseNotes.0.4.12.titleFont": "啟用「標題與內文分開」後，標題預設使用書籍內建字型，不再被內文字型覆蓋；「標題」分頁的「跟隨內文」改為「跟隨書籍」。",
+  "releaseNotes.0.4.12.columnGap": "滑動模式下調整雙欄中縫時，頁面邊距內不再露出下一屏的一欄。",
+  "releaseNotes.0.4.12.shelfTransition": "返回書架時，轉場動畫會顯示書架，而不是書籍畫面。",
+  "releaseNotes.0.4.12.titleFontMigration": "原先將標題設為「跟隨內文」的使用者，升級後會改用書籍內建字型；若書籍沒有獨立的標題字型，則沿用目前的內文字型。",
+
+  "releaseNotes.0.4.11.bookPermissions": "開啟「書籍聯網」或「JavaScript 執行」前會先顯示風險說明，確認後才生效；升級後先前的選擇需要重新確認一次。",
+  "releaseNotes.0.4.11.shelfTransition": "首次開啟書籍後，返回書架更順暢：書架會預先就緒，閱讀器會在轉場動畫結束後才卸載，儲存進度的提示也不再遮住動畫。",
+  "releaseNotes.0.4.11.reducedMotion": "啟用「簡化介面動畫」時跳過整窗轉場快照，返回書架更輕快。",
+  "releaseNotes.0.4.11.remoteImages": "修正部分遠端圖片因回應標頭不一致而被捨棄，導致圖片在翻頁或預讀時消失的問題。",
+  "releaseNotes.0.4.11.consentFocus": "同意對話框預設焦點在「取消」，按 Tab 不會跳到背景；使用鍵盤確認須主動移到「同意並開啟」。",
+
+  "releaseNotes.0.4.10.installerLanguage": "Windows 安裝精靈支援簡體中文和英文，會自動沿用系統語言，並更新了頁首與側邊欄的外觀。",
+  "releaseNotes.0.4.10.uninstallData": "解除安裝時新增「是否同時刪除應用資料」詢問，預設保留；確認後會刪除書架、閱讀進度、筆記、書籤、設定與字型等本機資料。應用內更新與靜默解除安裝不會刪除資料。",
+  "releaseNotes.0.4.10.startupWindow": "Windows 啟動時會直接使用上次的視窗大小，不再先顯示預設大小而造成閃爍；深色模式下也不再短暫閃現白底。",
+  "releaseNotes.0.4.10.sidebarCollapse": "雙頁模式下，拖曳目錄內側邊緣以收合時，不會再短暫顯示單頁。即使在動畫期間重新開啟目錄、切換面板或離開閱讀器，也會維持正確狀態。",
+
+  "releaseNotes.0.4.9.bookPermissions": "「書籍聯網」與「JavaScript 執行」開關會記住最後一次選擇：開啟過一次後，後續開啟的書籍預設開啟；關閉同樣會記住，隨時可在閱讀設定中改回。",
+  "releaseNotes.0.4.9.resizeLayout": "調整視窗大小、固定目錄或收合／展開側邊欄後，內文會重新排版，不再裁切右側或底部的文字。翻頁動畫期間若調整視窗大小，動畫結束後也會重新排版。",
+  "releaseNotes.0.4.9.scriptFallback": "啟用 JavaScript 後，書中的 <noscript> 和 <canvas> 替代內容不再顯示；停用時，<noscript> 中的遠端圖片仍可正常載入。",
+  "releaseNotes.0.4.9.wideContent": "過寬的表格、圖片與固定寬度區塊不再把內文擠出頁面；在窄螢幕上使用大字級時，也不再發生分頁錯誤。",
+  "releaseNotes.0.4.9.searchClear": "書架搜尋欄與側邊欄的目錄篩選欄只會顯示一個清除按鈕，不再出現兩個 X。",
+  "releaseNotes.0.4.9.svgLayout": "SVG 圖片載入完成後會重新排版，避免圖片尺寸變化造成空白或位置錯亂。",
+
+  "releaseNotes.0.4.8.coverAnimation": "新增「覆蓋」翻頁動畫：目前頁面滑出而露出下一頁，滑動前緣帶有陰影。支援跟隨手勢、中途取消和反向翻頁，跨章節、雙頁模式與並排圖片章節也適用。預設仍為「滑動」，可在 Aa 面板的「翻頁動畫」中切換。",
+  "releaseNotes.0.4.8.pdfReading": "可直接從書架開啟 PDF 檔案並離線閱讀，使用相同的閱讀頁尾控制項翻頁。PDF 支援仍屬實驗性，部分版面或掃描頁可能無法正常顯示。",
+  "releaseNotes.0.4.8.bookPermissions": "閱讀設定新增「書籍聯網」與「JavaScript 執行」開關，預設關閉；僅對本次開啟的書籍生效，關閉重開後重設。",
+  "releaseNotes.0.4.8.chapterBackground": "有本機整頁背景的章節（如目錄）會先解碼背景圖片，再與內文一起顯示。",
+  "releaseNotes.0.4.8.imagePagination": "多看圖庫章節的多圖組按圖片逐頁分頁，雙頁模式依閱讀順序以 1–2／3–4 配對；圖說、連結與作者指定尺寸的圖片不再被誤轉換或裁切。",
+  "releaseNotes.0.4.8.coverTransition": "跨章節、雙頁模式與並排圖片章節首次使用覆蓋翻頁時，不再退回一般換章動畫或直接切換。",
+
+  "releaseNotes.0.4.7.searchRetention": "內文搜尋會保留書中的所有符合結果，不再限於前 100 筆。關閉搜尋面板後會保留結果、選取項目和位置；使用相同關鍵字重新開啟時，不會重新掃描。",
+  "releaseNotes.0.4.7.searchNavigation": "閱讀頁底部新增搜尋導覽列：顯示目前位置與總數，可操作「上一條／下一條／返回結果」；跨章節符合項目會在落點確認後才前進。",
+  "releaseNotes.0.4.7.searchScanning": "掃描時會即時更新符合項目數量。清單只載入可見項目，即使有數千筆結果也能順暢捲動。掃描可暫停後從中斷處繼續；讀取失敗的章節也可重試。",
+  "releaseNotes.0.4.7.searchOriginal": "「搜尋原文」整合成單一開關並移至搜尋面板標題列，僅在書籍使用繁簡轉換或自訂文字轉換時顯示。",
+  "releaseNotes.0.4.7.sidebarScrollbars": "目錄、書籤及筆記面板恢復細捲軸，可直接拖曳捲軸瀏覽較長的目錄。",
+  "releaseNotes.0.4.7.imagePagination": "多看 duokan-image-single 容器內有多張圖片時按圖片逐頁分頁，雙頁模式依閱讀順序以 1–2／3–4 配對；圖說與作者指定尺寸的圖片不再被誤轉換。",
+
+  "releaseNotes.0.4.6.sidebarResize": "可拖曳固定的目錄、書籤和筆記面板內側邊緣來調整寬度，也可用方向鍵、Home/End 或按兩下調整或重設。視窗太窄時會自動收合，視窗變寬後會恢復。",
+  "releaseNotes.0.4.6.androidFileImport": "在 Android 檔案管理器中使用「以其他應用程式開啟」，即可把 TXT 和 EPUB 檔案直接匯入 SeLis。",
+  "releaseNotes.0.4.6.dockedSidebar": "固定目錄與內文相接的一側改為直角。目錄、書籤和筆記面板不再顯示捲軸軌道，開啟或收合目錄時內文也不再先跳動。",
+  "releaseNotes.0.4.6.popupNoteFont": "彈註優先使用書籍內建字型與相對字級；Aa 新增「彈註」字型選項，可單獨選擇，字級仍跟隨內文。",
+  "releaseNotes.0.4.6.rubySearch": "含 Ruby 注音的內文現在可以正確搜尋、跳轉與標示，包括橫跨注音區段和相鄰句子的結果。",
+
+  "releaseNotes.0.4.5.shareAnnotations": "分享書摘時可附帶書內的螢光標示，也能單獨替分享圖更換重點色；與摘錄部分重疊的筆記也可逐條選入圖中。",
+  "releaseNotes.0.4.5.shareRange": "分享時可在原文逐句增刪摘錄的開頭與結尾，螢光標示與筆記會隨範圍同步更新。",
+  "releaseNotes.0.4.5.shareRuby": "含 Ruby 注音的書摘在橫排與直排分享圖片中都會保留注音；複製文字時仍只會複製內文。",
+  "releaseNotes.0.4.5.rapidPageTurns": "快速連續翻頁時跨章節更順暢，經過短篇彩頁章節也不再卡頓。修正快速連翻或全螢幕滑動偶爾跳回本章首頁的問題。",
+
+  "releaseNotes.0.4.4.separateFonts": "字型設定新增獨立開關，可分別選擇標題與內文的字型；原有的強制覆蓋與補齊缺少字型兩種模式保持不變。",
+  "releaseNotes.0.4.4.titleSpread": "雙頁模式下，含兩張圖片的書名頁現在會正確與封面配對，不再留下半頁空白。",
+  "releaseNotes.0.4.4.folderDrag": "拖曳書籍建立資料夾或移入資料夾的高亮與放置提示已統一；資料夾匯入預覽與過長資料夾名稱的顯示也更整齊。",
+  "releaseNotes.0.4.4.miscFixes": "修正部分 SVG 封面白屏、雙頁背景圖翻頁錯位、往回翻上一章落在章首，以及批次刪除後殘留空資料夾等問題；缺少樣式表或機排書籍的相容性仍在持續改進，此版本尚未支援 PDF。",
+
+  "releaseNotes.0.4.3.crossPageCopy": "修正跨頁複製問題（機排書籍暫未支援，預計於後續版本嘗試修正）。",
+
+  "releaseNotes.0.4.2.repositoryMove": "專案儲存庫已移至 herenfor/selis，應用程式內檢查更新與發行頁面的網址也同步更新。",
+  "releaseNotes.0.4.2.imageViewer": "圖片檢視器支援旋轉、切換同章前後圖片、1:1 原始大小切換，以及觸控連點兩下、雙指縮放與拖曳。",
+  "releaseNotes.0.4.2.traditionalChinese": "新增繁體中文介面，可跟隨系統語言或手動切換，重新啟動後仍會保留選擇。",
+  "releaseNotes.0.4.2.shelfFolders": "書架上的資料夾與書籍可混合排列，資料夾使用堆疊卡片，進出資料夾會保留捲動位置。",
+  "releaseNotes.0.4.2.noteRecovery": "連續刪除的筆記可逐筆復原，也可從「最近刪除」找回筆記。",
+  "releaseNotes.0.4.2.selectionLookup": "選取文字的選單新增網頁搜尋與查詞功能。",
+  "releaseNotes.0.4.2.mobileShelf": "手機書架清單會顯示封面與作者，固定目錄時也新增轉場動畫。",
+  "releaseNotes.0.4.2.miscFixes": "修正圖片檢視器觸控 1:1 入口、頂部工具列首次點擊、手機語言選項溢出等一批問題。"
+}

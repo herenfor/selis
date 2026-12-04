@@ -30,6 +30,7 @@ import { aa } from "./catalogs/aa";
 import { fonts } from "./catalogs/fonts";
 import { display } from "./catalogs/display";
 import { about } from "./catalogs/about";
+import { releaseNotes } from "./catalogs/releaseNotes";
 import { cache } from "./catalogs/cache";
 import { libraryLocation } from "./catalogs/libraryLocation";
 import { saveFile } from "./catalogs/saveFile";
@@ -71,6 +72,7 @@ import aaEn from "./en/aa.json";
 import fontsEn from "./en/fonts.json";
 import displayEn from "./en/display.json";
 import aboutEn from "./en/about.json";
+import releaseNotesEn from "./en/releaseNotes.json";
 import cacheEn from "./en/cache.json";
 import libraryLocationEn from "./en/libraryLocation.json";
 import saveFileEn from "./en/saveFile.json";
@@ -112,6 +114,7 @@ import aaZhTW from "./zh-TW/aa.json";
 import fontsZhTW from "./zh-TW/fonts.json";
 import displayZhTW from "./zh-TW/display.json";
 import aboutZhTW from "./zh-TW/about.json";
+import releaseNotesZhTW from "./zh-TW/releaseNotes.json";
 import cacheZhTW from "./zh-TW/cache.json";
 import libraryLocationZhTW from "./zh-TW/libraryLocation.json";
 import saveFileZhTW from "./zh-TW/saveFile.json";
@@ -144,7 +147,7 @@ declare const __APP_EDITION__: "core" | "ai";
 // tooling runs outside Vite and must still see every catalog.
 const includeAi = typeof __APP_EDITION__ === "undefined" || __APP_EDITION__ === "ai";
 
-export const CATALOGS = [common, folder, language, reader, startup, titlebar, footer, sidebar, notes, imageViewer, search, aa, fonts, display, about, cache, libraryLocation, saveFile, bookExport, readestImport, koreaderImport, share, importProgress, lan, lanPanel, folderImport, shelf, shelfFolder, shelfMenu, shelfMain, shelfSettings, notice, appUi, readerMisc, tapRegions, log, cloudSync, readingLetter, bookStructure, readerGuide, ...(includeAi ? [ai] : [])] as const;
+export const CATALOGS = [common, folder, language, reader, startup, titlebar, footer, sidebar, notes, imageViewer, search, aa, fonts, display, about, releaseNotes, cache, libraryLocation, saveFile, bookExport, readestImport, koreaderImport, share, importProgress, lan, lanPanel, folderImport, shelf, shelfFolder, shelfMenu, shelfMain, shelfSettings, notice, appUi, readerMisc, tapRegions, log, cloudSync, readingLetter, bookStructure, readerGuide, ...(includeAi ? [ai] : [])] as const;
 
 export const zhCN = {
   ...common.zh,
@@ -162,6 +165,7 @@ export const zhCN = {
   ...fonts.zh,
   ...display.zh,
   ...about.zh,
+  ...releaseNotes.zh,
   ...cache.zh,
   ...libraryLocation.zh,
   ...saveFile.zh,
@@ -210,6 +214,7 @@ export const en: Partial<Record<MessageKey, string>> = {
   ...fontsEn,
   ...displayEn,
   ...aboutEn,
+  ...releaseNotesEn,
   ...cacheEn,
   ...libraryLocationEn,
   ...saveFileEn,
@@ -255,6 +260,7 @@ export const EN_FILES: Readonly<Record<string, Readonly<Record<string, string>>>
   fonts: fontsEn,
   display: displayEn,
   about: aboutEn,
+  releaseNotes: releaseNotesEn,
   cache: cacheEn,
   libraryLocation: libraryLocationEn,
   saveFile: saveFileEn,
@@ -300,6 +306,7 @@ export const zhTW: Partial<Record<MessageKey, string>> = {
   ...fontsZhTW,
   ...displayZhTW,
   ...aboutZhTW,
+  ...releaseNotesZhTW,
   ...cacheZhTW,
   ...libraryLocationZhTW,
   ...saveFileZhTW,
@@ -345,6 +352,7 @@ export const ZH_TW_FILES: Readonly<Record<string, Readonly<Record<string, string
   fonts: fontsZhTW,
   display: displayZhTW,
   about: aboutZhTW,
+  releaseNotes: releaseNotesZhTW,
   cache: cacheZhTW,
   libraryLocation: libraryLocationZhTW,
   saveFile: saveFileZhTW,
