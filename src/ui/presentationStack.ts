@@ -31,6 +31,10 @@ export interface PresentationPlan {
   prevIndex: number;
   /** One bounded visual group beyond the immediate neighbour to classify. */
   lookaheadIndex: number;
+  /** First unresolved/ordinary chapter beyond the directional image run. */
+  exitIndex: number;
+  /** Only this exit and the immediate directional neighbour get handoff priority. */
+  exitKey: string | null;
 }
 
 export const PAGED_LAYER = "paged";
@@ -132,8 +136,9 @@ export function planPresentationLayers(
   peek: (index: number) => SingleLeafSpread | null | undefined,
   resident?: {
     key: PagedLayerKey; spineIndex: number; warmDirection?: -1 | 0 | 1;
-    /** Cover only needs the immediate neighbour in each direction. */
+    /** Cover does not keep additional image screens or ordinary runs resident. */
     immediateOnly?: boolean;
+    previous?: readonly PresentationLayer[];
     /**
      * A16-3：开书预备计划（frontRunPlan）的正向各屏，第一项是当前屏；waitingFor 是计划还在等
      * 叶数的普通章，也排进它那一段，排好后才能知道段在哪里结束。
@@ -148,12 +153,26 @@ export function planPresentationLayers(
   const prevIndex = nextLinearIndex(book, first, -1);
   const nextPair = nextIndex >= 0 ? peek(nextIndex) ?? null : null;
   const prevPair = prevIndex >= 0 ? peek(prevIndex) ?? null : null;
+  const warm = resident?.warmDirection ?? 0;
+  const adjacent = warm === 1 ? nextPair : warm === -1 ? prevPair : null;
+  let exitIndex = -1;
+  if (warm && (current || adjacent)) {
+    let at = warm === 1 ? nextIndex : prevIndex;
+    for (let step = 0; at >= 0 && step < PARK_SEARCH_LIMIT; step++) {
+      const spread = peek(at);
+      if (!spread) {
+        exitIndex = at;
+        break;
+      }
+      at = nextLinearIndex(book, warm === 1 ? spread.right ?? spread.left : spread.left, warm);
+    }
+  }
 
   // 显示并排组时，普通视图停在这一段并排组之后的第一个普通章（向后读完前置章节时直接接上）。
   let parked = spineIndex;
   if (current) {
     let index = nextIndex;
-    for (let step = 0; !resident?.immediateOnly && index >= 0 && step < PARK_SEARCH_LIMIT; step++) {
+    for (let step = 0; resident?.warmDirection === undefined && !resident?.immediateOnly && index >= 0 && step < PARK_SEARCH_LIMIT; step++) {
       const spread = peek(index);
       if (!spread) break;
       index = nextLinearIndex(book, spread.right ?? spread.left, 1);
@@ -188,6 +207,27 @@ export function planPresentationLayers(
   if (prevPair) layers.push({ key: pairLayerKey(prevPair), kind: "pair", spread: prevPair, spineIndex: prevIndex, role: "standby" });
   if (current) layers.push({ key: pairLayerKey(current), kind: "pair", spread: current, spineIndex, role: "main" });
   if (nextPair) layers.push({ key: pairLayerKey(nextPair), kind: "pair", spread: nextPair, spineIndex: nextIndex, role: "standby" });
+
+  const exitEdge = warm === -1 ? "end" : "start";
+  const exit = exitIndex >= 0 && peek(exitIndex) === null;
+  let exitLayer = exit ? layers.find((layer) => layer.kind === "paged" && layer.role === "standby" &&
+    layer.spineIndex === exitIndex && layer.edge === exitEdge) : undefined;
+  if (exit) {
+    const previous = resident?.previous?.find((layer) => layer.kind === "paged" &&
+      layer.spineIndex === exitIndex && layer.edge === exitEdge && layer.role === "standby");
+    const preferred = previous?.key ?? (current && resident?.spineIndex === exitIndex ? pagedKey :
+      `paged-run:${exitIndex}${exitEdge === "end" ? ":end" : ""}`);
+    if (!layers.some((layer) => layer !== exitLayer && layer.key === preferred)) {
+      if (exitLayer && previous) {
+        if (nextPagedKey === exitLayer.key) nextPagedKey = preferred;
+        if (prevPagedKey === exitLayer.key) prevPagedKey = preferred;
+        exitLayer.key = preferred;
+      } else if (!exitLayer) {
+        exitLayer = { key: preferred, kind: "paged", spineIndex: exitIndex, role: "standby", edge: exitEdge };
+        layers.unshift(exitLayer);
+      }
+    }
+  }
 
   // Short front-matter chapters can be consumed faster than a cold iframe
   // prepares. Keep just one extra pair ahead of the recent reading direction,
@@ -259,6 +299,8 @@ export function planPresentationLayers(
     prevKey: prevPair ? pairLayerKey(prevPair) : prevPagedKey,
     prevIndex,
     lookaheadIndex,
+    exitIndex,
+    exitKey: exitLayer?.key ?? null,
   };
 }
 

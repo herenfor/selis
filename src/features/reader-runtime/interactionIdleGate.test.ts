@@ -23,6 +23,36 @@ describe("InteractionIdleGate", () => {
     vi.useRealTimers();
   });
 
+  it("wakes handoff work after drag/animation despite 16ms wheel pulses, leaving speculative work idle-gated", async () => {
+    const gate = new InteractionIdleGate();
+    let moving = true;
+    gate.setBusyProbe("page", () => moving);
+    gate.beginHold("drag");
+    const handoff = vi.fn();
+    const speculative = vi.fn();
+    const scheduled = vi.fn();
+    const pulse = setInterval(() => gate.noteInput(), 16);
+    void gate.waitForHandoff().then(handoff);
+    void gate.waitForIdle().then(speculative);
+    gate.scheduleWhenIdle("warmup", scheduled);
+    await vi.advanceTimersByTimeAsync(160);
+    expect(handoff).not.toHaveBeenCalled();
+    gate.endHold("drag");
+    await vi.advanceTimersByTimeAsync(160);
+    expect(handoff).not.toHaveBeenCalled();
+    moving = false;
+    // Even a pull-only probe is observed without wheel indefinitely moving its poll.
+    await vi.advanceTimersByTimeAsync(120);
+    expect(handoff).toHaveBeenCalledTimes(1);
+    expect(speculative).not.toHaveBeenCalled();
+    expect(scheduled).not.toHaveBeenCalled();
+    clearInterval(pulse);
+    await vi.advanceTimersByTimeAsync(120);
+    expect(speculative).toHaveBeenCalledTimes(1);
+    expect(scheduled).toHaveBeenCalledTimes(1);
+    gate.dispose();
+  });
+
   it("postpones due on every new input and enforces >= 120ms quiet cooldown", () => {
     const gate = new InteractionIdleGate();
     const run = vi.fn();

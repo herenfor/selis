@@ -430,6 +430,7 @@ export class ChapterPaginator {
   private motionCompanions: readonly { element: HTMLElement; page: number }[] = [];
   /** P0-02：后台预载/预备层的空闲门控；前台可见章为 null。 */
   private backgroundIdleGate: InteractionIdleGate | null = null;
+  private backgroundHandoff = false;
   private backgroundGateWaiters = new Set<() => void>();
 
   private nativeSnapLiveFrame: number | null = null;
@@ -1554,7 +1555,13 @@ export class ChapterPaginator {
   setBackgroundIdleGate(gate: InteractionIdleGate | null): void {
     if (this.backgroundIdleGate === gate) return;
     this.backgroundIdleGate = gate;
-    if (gate === null) this.wakeBackgroundGateWaiters();
+    this.wakeBackgroundGateWaiters();
+  }
+
+  setBackgroundHandoff(active: boolean): void {
+    if (this.backgroundHandoff === active) return;
+    this.backgroundHandoff = active;
+    this.wakeBackgroundGateWaiters();
   }
 
   private wakeBackgroundGateWaiters(): void {
@@ -1582,7 +1589,9 @@ export class ChapterPaginator {
       const waiters = (this.backgroundGateWaiters ??= new Set());
       waiters.add(wake);
       try {
-        if (gate.isBusy()) {
+        if (this.backgroundHandoff) {
+          await gate.waitForHandoff(controller.signal);
+        } else if (gate.isBusy()) {
           await gate.waitForIdle(controller.signal);
         } else {
           await gate.preparationLane.run(
@@ -1604,7 +1613,8 @@ export class ChapterPaginator {
         waiters.delete(wake);
       }
       if (seq !== this.loadSeq || this.disposed) return false;
-      if (!this.backgroundIdleGate || !this.backgroundIdleGate.isBusy()) return true;
+      if (!this.backgroundIdleGate || (this.backgroundHandoff
+        ? !this.backgroundIdleGate.isBusyForHandoff() : !this.backgroundIdleGate.isBusy())) return true;
     }
     return false;
   }
@@ -8092,10 +8102,6 @@ export class ChapterPaginator {
     }
 
     if (e.deltaY === 0) return;
-    if (this.lastState.status === "loading" || this.lastState.status === "measuring") {
-      this.wheelAcc = 0;
-      return;
-    }
     const pageDeltaY = e.deltaMode === 1
       ? e.deltaY * 28
       : e.deltaMode === 2

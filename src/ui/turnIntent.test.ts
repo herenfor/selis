@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { normalizeWheelDeltaY, TurnIntentBuffer, WheelTurnAccumulator } from "./turnIntent";
+import { normalizeWheelDeltaY, PAGED_WHEEL_TURN_MIN_INTERVAL_MS, TurnIntentBuffer, WheelTurnAccumulator,
+  WheelTurnRateLimiter } from "./turnIntent";
 
 describe("normalizeWheelDeltaY", () => {
   it("keeps pixel mode unchanged and scales line/page deltaMode into CSS pixels", () => {
@@ -35,7 +36,63 @@ describe("WheelTurnAccumulator", () => {
   });
 });
 
+describe("WheelTurnRateLimiter", () => {
+  it("drops same-direction pulses before 80ms without extending the window or queuing a turn", () => {
+    expect(PAGED_WHEEL_TURN_MIN_INTERVAL_MS).toBe(80);
+    let now = 0;
+    const limiter = new WheelTurnRateLimiter(() => now);
+    expect(limiter.allow(1)).toBe(true);
+    for (now of [0, 16, 32, 48, 64, 79]) expect(limiter.allow(1)).toBe(false);
+    now = 80;
+    expect(limiter.allow(1)).toBe(true);
+    expect(limiter.allow(1)).toBe(false);
+    now = 1000;
+    expect(limiter.allow(1)).toBe(true);
+    expect(limiter.allow(1)).toBe(false);
+  });
+
+  it("accepts an immediate reversal and resets the cadence for the new direction", () => {
+    const limiter = new WheelTurnRateLimiter(() => 0);
+    expect(limiter.allow(1)).toBe(true);
+    expect(limiter.allow(-1)).toBe(true);
+    expect(limiter.allow(-1)).toBe(false);
+    expect(limiter.allow(1)).toBe(true);
+    expect(limiter.allow(1)).toBe(false);
+    limiter.reset();
+    expect(limiter.allow(1)).toBe(true);
+  });
+});
+
 describe("TurnIntentBuffer", () => {
+  it("coalesces one intent per epoch and rejects stale requests and ready callbacks", () => {
+    const buffer = new TurnIntentBuffer();
+    buffer.bind(1);
+    buffer.markReady(1);
+    buffer.markLoading(1);
+    for (let pulse = 0; pulse < 40; pulse++) buffer.request(1, 1);
+    expect(buffer.pendingDirection).toBe(1);
+    buffer.bind(2);
+    expect(buffer.request(1, 1)).toBeNull();
+    expect(buffer.markReady(1)).toBeNull();
+    expect(buffer.isReady).toBe(false);
+    expect(buffer.pendingDirection).toBeNull();
+    buffer.request(-1, 2);
+    expect(buffer.markReady(2)).toBe(-1);
+    expect(buffer.markReady(2)).toBeNull();
+  });
+
+  it("cancels on reversal, or replaces when requested explicitly", () => {
+    const buffer = new TurnIntentBuffer();
+    const epoch = {};
+    buffer.bind(epoch);
+    buffer.defer(1, epoch);
+    buffer.defer(-1, epoch);
+    expect(buffer.markReady(epoch)).toBeNull();
+    buffer.defer(1, epoch);
+    buffer.defer(-1, epoch, true);
+    expect(buffer.markReady(epoch)).toBe(-1);
+    expect(buffer.markReady(epoch)).toBeNull();
+  });
   it("首次显示前丢弃所有输入，首次 ready 只解锁不回放", () => {
     const buffer = new TurnIntentBuffer();
     expect(buffer.request(1)).toBeNull();

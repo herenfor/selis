@@ -25,6 +25,12 @@ import { expediteChapterHandoff } from "../render/chapterHandoffMotion";
 import { surfaceBackground } from "./readerSurfaceBackground";
 
 const KEYFRAMES = 32;
+/** A cross-layer discrete handoff leaves time for display promotion within 200ms. */
+const HANDOFF_SETTLE_MS = 150;
+const MAX_SETTLE_MS = 420;
+const SETTLE_GRACE_MS = 50;
+/** Time for the host to acknowledge a cross-layer chapter request, not to lay it out. */
+export const LAYER_COMMIT_BUDGET_MS = 200;
 const COVER_SHADOW_ATTR = "data-cover-shadow";
 const COVER_SHADOW_WIDTH_PX = 28;
 const COVER_SHADOW_GRADIENT_NEXT =
@@ -55,6 +61,7 @@ export class ChapterSeamDriver implements PageMotionDriver {
   private releaseBusy: (() => void) | null = null;
   private held: number;
   private generation = 0;
+  private deadline: ReturnType<typeof setTimeout> | undefined;
   private disposed = false;
   private readonly sign: 1 | -1;
   private readonly cover: boolean;
@@ -110,6 +117,7 @@ export class ChapterSeamDriver implements PageMotionDriver {
   interrupt(): InterruptResult {
     const sample = this.read();
     ++this.generation;
+    clearTimeout(this.deadline);
     const previous = this.animations;
     this.animations = [];
     // 先写同位置的底层样式再撤动画呈现，同一任务内完成，不跳到旧目标。
@@ -171,28 +179,30 @@ export class ChapterSeamDriver implements PageMotionDriver {
     } catch (error) {
       // 只建成一部分时先收回；宿主在 onFault 里撤销整个联动（此后 done 不再有效）。
       for (const animation of animations) animation.cancel();
+      for (const animation of animations) void animation.finished.catch(() => {});
       this.onFault(error);
-      if (this.disposed || ticket !== this.generation) return;
-      this.held = position;
-      this.apply(position);
-      done();
       return;
     }
     this.animations = animations;
+    const fail = (error: unknown) => {
+      if (this.disposed || ticket !== this.generation) return;
+      ++this.generation;
+      clearTimeout(this.deadline);
+      this.animations = [];
+      for (const animation of animations) animation.cancel();
+      this.onFault(error);
+    };
+    this.deadline = setTimeout(() => fail(new Error("Chapter seam settlement exceeded its budget")),
+      plan.durationMs + SETTLE_GRACE_MS);
     void Promise.all(animations.map((animation) => animation.finished)).then(() => {
       if (this.disposed || ticket !== this.generation) return;
+      clearTimeout(this.deadline);
       this.held = position;
       this.apply(position);
       this.animations = [];
       for (const animation of animations) animation.cancel();
       done();
-    }, (error) => {
-      // cancel 会使 finished 拒绝：只有当前这一轮的拒绝才是真故障。
-      if (this.disposed || ticket !== this.generation) return;
-      this.animations = [];
-      for (const animation of animations) animation.cancel();
-      this.onFault(error);
-    });
+    }, fail);
   }
 
   /** A further turn already needs the next track. Finish this hand-off without jumping the visible strip. */
@@ -205,6 +215,7 @@ export class ChapterSeamDriver implements PageMotionDriver {
     if (this.disposed) return;
     this.disposed = true;
     ++this.generation;
+    clearTimeout(this.deadline);
     for (const animation of this.animations) animation.cancel();
     this.animations = [];
     if (this.coverShadowEl) {
@@ -309,13 +320,14 @@ export interface ChapterSeamOptions {
   progression: PageProgression;
   /** 触屏用松手曲线，桌面用与章内相同的缓出。 */
   touch: boolean;
+  handoff?: boolean;
   /** 章边联动的呈现；默认沿用滑动。 */
   motion?: SeamMotion;
   /** 宿主已缓存的纸面底色（覆盖模式跳过首帧 getComputedStyle）。 */
   surfaceBackground?: string | null;
   /** 落定：landed=true 停在别的屏（见 settledScreen），false 回到当前章。 */
   onSettled(landed: boolean): void;
-  onFault(error: unknown): void;
+  onFault(error: unknown, targetScreen: number | null): void;
 }
 
 export type SeamTurnResult = "moving" | "beyond" | "duplicate";
@@ -356,7 +368,15 @@ export class ChapterSeam {
       this.currentPage,
       (page) => this.settled(page),
       (sample) => this.settled(Math.max(0, Math.min(this.screenCount - 1, Math.round(sample.position / width)))),
-      (distance, velocity) => options.touch ? settlePlan(distance, velocity) : desktopSettlePlan(distance, width),
+      (distance, velocity) => {
+        const plan = options.touch ? settlePlan(distance, velocity) : desktopSettlePlan(distance, width);
+        // An over-budget spring falls back to the existing cubic; shortening
+        // the spring itself would leave its final keyframe short of the target.
+        if (plan.durationMs > MAX_SETTLE_MS || (options.handoff && !options.touch && plan.durationMs > HANDOFF_SETTLE_MS)) {
+          return { ...desktopSettlePlan(distance, width), durationMs: options.handoff && !options.touch ? HANDOFF_SETTLE_MS : MAX_SETTLE_MS };
+        }
+        return plan;
+      },
     );
   }
 
@@ -426,7 +446,10 @@ export class ChapterSeam {
   }
 
   private fault(error: unknown): void {
-    this.options.onFault(error);
+    const state = this.session.state;
+    const target = state.kind === "settling" && state.targetPage !== this.currentPage ? state.targetPage : null;
+    this.dispose();
+    this.options.onFault(error, target);
   }
 }
 

@@ -28,12 +28,37 @@ const summary = (spineIndex: number, current: SingleLeafSpread | null) => {
 };
 
 describe("planPresentationLayers", () => {
-  it("cover prepares adjacent spreads without parking a paged reader beyond them", () => {
+  it("cover prepares adjacent spreads plus one directional ordinary exit", () => {
     const plan = planPresentationLayers(book, 0, cover, peek, {
       key: "paged", spineIndex: 0, immediateOnly: true, warmDirection: 1,
     });
-    expect(plan.layers.map(layer => layer.key)).toEqual(["pair:0:1", "pair:2:3"]);
+    expect(plan.layers.map(layer => layer.key)).toEqual(["paged-run:4", "pair:0:1", "pair:2:3"]);
     expect(plan.lookaheadIndex).toBe(-1);
+    expect(plan.exitIndex).toBe(4);
+  });
+
+  it.each([true, false])("reuses solo and paired exits across promotion and drops them on reversal (cover=%s)", (immediateOnly) => {
+    for (const right of [null, 3]) {
+      const leaf = { left: 2, right };
+      const exit = (right ?? 2) + 1;
+      const classify = (i: number) => i >= 2 && i < exit ? leaf : null;
+      const options = { key: "paged", spineIndex: 1, immediateOnly, warmDirection: 1 as const };
+      const ahead = planPresentationLayers(book, 1, null, classify, options);
+      expect(ahead.exitIndex).toBe(exit);
+      expect(ahead.layers.filter(layer => layer.role === "standby" && layer.kind === "paged")).toHaveLength(1);
+      const inside = planPresentationLayers(book, 2, leaf, classify, { ...options, previous: ahead.layers });
+      expect(inside.nextKey).toBe(ahead.exitKey);
+      expect(inside.prevKey).toBe("paged");
+      const reverse = planPresentationLayers(book, exit, null, classify, { ...options,
+        key: inside.nextKey!, spineIndex: exit, warmDirection: -1, previous: inside.layers });
+      expect(reverse.exitKey).toBe(inside.prevKey);
+      const turned = planPresentationLayers(book, exit, null, classify, { ...options,
+        key: inside.nextKey!, spineIndex: exit, previous: reverse.layers });
+      expect(turned.layers.some(layer => layer.spineIndex === 1)).toBe(false);
+      const pending = planPresentationLayers(book, 1, null, (i) => i === exit ? undefined : classify(i), options);
+      expect(pending.exitIndex).toBe(exit);
+      expect(pending.exitKey).toBeNull();
+    }
   });
   it("keeps one extra pair ahead for rapid turns, reuses it on promotion and respects the budget gate", () => {
     const longer = { spine: Array.from({ length: 10 }, (_, i) => ({ idref: String(i), linear: true })) } as unknown as Book;

@@ -128,6 +128,30 @@ describe("ChapterSeam", () => {
     expect(current.transform()).toBeNull();
   });
 
+  it.each(["cover", "slide"] as const)("fails a stalled %s handoff once and ignores late animation callbacks", async (motion) => {
+    vi.useFakeTimers();
+    try {
+      const current = fakeElement();
+      const neighbor = fakeElement();
+      const onFault = vi.fn();
+      const onSettled = vi.fn();
+      const instance = new ChapterSeam({ direction: 1, current: current.element, neighbor: neighbor.element,
+        width: 800, progression: "ltr", motion, handoff: true, touch: false, onSettled, onFault });
+      expect(instance.turn(1, 1)).toBe("moving");
+      await vi.advanceTimersByTimeAsync(199);
+      expect(onFault).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(onFault).toHaveBeenCalledExactlyOnceWith(expect.any(Error), 1);
+      expect(instance.done).toBe(true);
+      expect(current.transform()).toBeNull();
+      expect(neighbor.transform()).toBeNull();
+      for (const run of [...current.runs, ...neighbor.runs]) run.finish();
+      await Promise.resolve();
+      expect(onSettled).not.toHaveBeenCalled();
+      expect(onFault).toHaveBeenCalledTimes(1);
+    } finally { vi.useRealTimers(); }
+  });
+
   it("brings the previous chapter in from its last screen when turning back", async () => {
     const { instance, current, neighbor, onSettled, finishAll } = seam(-1);
     expect(current.transform()).toBe("translate3d(0px, 0, 0)");

@@ -313,6 +313,47 @@ describe("ChapterPaginator CSS Blob URL lifecycle", () => {
     }
   });
 
+  it("wakes only the directional paginator under continuous wheel, and demotes it without unlocking later DOM stages", async () => {
+    vi.useFakeTimers();
+    const gate = new InteractionIdleGate();
+    const pulse = setInterval(() => gate.noteInput(), 16);
+    const iframe = fakeIframe();
+    const acquire = deferred<number>();
+    const server = {
+      textFor: () => "<html/>", urlFor: () => undefined, acquireChapter: vi.fn(() => acquire.promise),
+      releaseHolder: vi.fn(), acquireStylesheet: () => undefined, resourceMediaType: () => undefined, readTextFor: async () => "",
+    };
+    const paginator = new ChapterPaginator({ iframe, settings: DEFAULT_SETTINGS, strictXml: false, onState: vi.fn(),
+      server: server as unknown as ConstructorParameters<typeof ChapterPaginator>[0]["server"], backgroundIdleGate: gate });
+    try {
+      gate.noteInput();
+      const load = paginator.load("exit.xhtml");
+      await vi.advanceTimersByTimeAsync(160);
+      expect(server.acquireChapter).not.toHaveBeenCalled();
+      gate.beginHold("pointer");
+      paginator.setBackgroundHandoff(true);
+      await vi.advanceTimersByTimeAsync(32);
+      expect(server.acquireChapter).not.toHaveBeenCalled();
+      gate.endHold("pointer");
+      await vi.advanceTimersByTimeAsync(16);
+      expect(server.acquireChapter).toHaveBeenCalledTimes(1);
+      paginator.setBackgroundHandoff(false);
+      acquire.resolve(1);
+      await vi.advanceTimersByTimeAsync(160);
+      expect(sanitizeMock).not.toHaveBeenCalled();
+      expect(iframe.src).toBe("about:blank");
+      paginator.setBackgroundHandoff(true);
+      await load;
+      expect(sanitizeMock).toHaveBeenCalledTimes(1);
+      expect(iframe.src).not.toBe("about:blank");
+    } finally {
+      clearInterval(pulse);
+      paginator.dispose();
+      gate.dispose();
+      vi.useRealTimers();
+    }
+  });
+
   it("P0-02: 隐藏预备层或已挂起邻章升格为前台（setBackgroundIdleGate(null)）时零等待立刻放行", async () => {
     vi.useFakeTimers();
     try {
