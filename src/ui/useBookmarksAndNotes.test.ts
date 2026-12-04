@@ -387,4 +387,44 @@ describe("annotation responsibilities extracted from App", () => {
       finally { vi.useRealTimers(); }
     }
   });
+
+  it("never calls getReadingAnchor synchronously during useBookmarkProjection render", async () => {
+    const dom = createReactDomHarness();
+    let rendering = false;
+    let calledDuringRender = false;
+    const getReadingAnchor = vi.fn(() => {
+      if (rendering) calledDuringRender = true;
+      return { index: 0, ratio: 0.3, charsRead: 30, totalChars: 100, textOffset: 30, textSnippet: "text" } as ReadingAnchor;
+    });
+    const scrollState: ChapterState = { status: "ready", mode: "scroll", pageCount: 1, currentPage: 0, empty: false };
+    const shelfEntries = [{ ...entry, bookmarks: [bookmark("n30", 30)] }];
+    let matched = false;
+    function Probe({ deferMatch }: { deferMatch: boolean }) {
+      rendering = true;
+      const readerRef = useRef({ getReadingAnchor } as unknown as ReaderHandle);
+      const projection = useBookmarkProjection({
+        currentShelfId: "book",
+        shelfEntries,
+        chapterState: scrollState,
+        readerRef,
+        spineIndex: 0,
+        book,
+        deferMatch,
+      });
+      matched = projection.isCurrentPageBookmarked;
+      rendering = false;
+      return createElement("div", {}, projection.currentBookmarks.length);
+    }
+    try {
+      await dom.render(createElement(Probe, { deferMatch: false }));
+      expect(calledDuringRender).toBe(false);
+      expect(matched).toBe(true);
+      getReadingAnchor.mockClear();
+      await dom.render(createElement(Probe, { deferMatch: true }));
+      expect(calledDuringRender).toBe(false);
+      expect(getReadingAnchor).not.toHaveBeenCalled();
+    } finally {
+      await dom.dispose();
+    }
+  });
 });

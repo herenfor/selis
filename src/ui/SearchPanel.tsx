@@ -338,7 +338,7 @@ export function SearchIndexCard({ props }: { props: SearchPanelProps }) {
         {t("search.index.current", { title: props.indexProgress?.currentBookTitle || (cancelling ? t("search.index.waiting") : t("search.index.preparing")) })}
       </div>
       <div className="search-index-progress-track" aria-hidden="true">
-        <span style={{ width: `${progress.total > 0 ? Math.min(100, (progress.completed / progress.total) * 100) : 0}%` }} />
+        <span style={{ transform: `scaleX(${progress.total > 0 ? Math.min(1, Math.max(0, progress.completed / progress.total)) : 0})` }} />
       </div>
     </div>;
   }
@@ -581,12 +581,30 @@ export function SearchPanel(props: SearchPanelProps) {
   //   panel's own native scrolling is never claimed;
   // - centered panel (desktop window, touch wide screen): free move, as before.
   const panelRef = useRef<HTMLDivElement>(null);
+  const backdropRef = useRef<HTMLDivElement>(null);
   const isPhoneSheet = () => Boolean(panelRef.current?.closest('.app[data-mobile-chrome="true"][data-layout="compact"]'));
-  const sheet = useSheetDrag({ sheetRef: panelRef, disabled: props.closing || props.docked, onDismiss: props.onClose });
+  const sheet = useSheetDrag({ sheetRef: panelRef, backdropRef, disabled: props.closing || props.docked, onDismiss: props.onClose });
 
-  const [dragOffset, setDragOffset] = useState<{ x: number; y: number } | null>(null);
+  // P1-04: 桌面居中浮窗自由拖拽改走 ref 直写 transform，拖动全程 0 次 React 重渲染。
+  const dragOffsetRef = useRef<{ x: number; y: number } | null>(null);
   const freeMoveRef = useRef<{ pointerId: number; element: HTMLElement; startX: number; startY: number; initX: number; initY: number } | null>(null);
   const headModeRef = useRef<"sheet" | "move" | null>(null);
+
+  const applyDesktopDragTransform = useCallback((offset: { x: number; y: number } | null) => {
+    const el = panelRef.current;
+    if (!el) return;
+    if (!offset || props.docked) {
+      el.style.removeProperty("transform");
+      el.style.removeProperty("animation");
+      return;
+    }
+    el.style.transform = `translate3d(calc(-50% + ${offset.x}px), calc(-50% + ${offset.y}px), 0)`;
+    el.style.animation = "none";
+  }, [props.docked]);
+
+  useEffect(() => {
+    applyDesktopDragTransform(dragOffsetRef.current);
+  }, [applyDesktopDragTransform]);
 
   // Single end for a free move: release, cancel, lost capture, closing, backgrounding.
   const endFreeMove = useCallback(() => {
@@ -629,8 +647,8 @@ export function SearchPanel(props: SearchPanelProps) {
         element: e.currentTarget,
         startX: e.clientX,
         startY: e.clientY,
-        initX: dragOffset?.x ?? 0,
-        initY: dragOffset?.y ?? 0,
+        initX: dragOffsetRef.current?.x ?? 0,
+        initY: dragOffsetRef.current?.y ?? 0,
       };
       try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* synthetic events */ }
     },
@@ -638,7 +656,9 @@ export function SearchPanel(props: SearchPanelProps) {
       if (headModeRef.current === "sheet") { sheet.grip.onPointerMove(e); return; }
       const state = freeMoveRef.current;
       if (!state || state.pointerId !== e.pointerId) return;
-      setDragOffset({ x: state.initX + e.clientX - state.startX, y: state.initY + e.clientY - state.startY });
+      const next = { x: state.initX + e.clientX - state.startX, y: state.initY + e.clientY - state.startY };
+      dragOffsetRef.current = next;
+      applyDesktopDragTransform(next);
     },
     onPointerUp(e: React.PointerEvent<HTMLElement>) {
       if (headModeRef.current === "sheet") { headModeRef.current = null; sheet.grip.onPointerUp(e); return; }
@@ -663,7 +683,7 @@ export function SearchPanel(props: SearchPanelProps) {
 
   return (
     <>
-      <div className={`search-backdrop${props.docked ? " is-docked" : ""}${props.closing ? " is-closing" : ""}`} aria-hidden="true" onClick={props.onClose} />
+      <div ref={backdropRef} className={`search-backdrop${props.docked ? " is-docked" : ""}${props.closing ? " is-closing" : ""}`} aria-hidden="true" onClick={props.onClose} />
       <div
         ref={panelRef}
         className={`search-panel${props.docked ? " is-docked" : ""}${props.closing ? " is-closing" : ""}${sheet.dragging ? " is-dragging" : ""}`}
@@ -671,10 +691,6 @@ export function SearchPanel(props: SearchPanelProps) {
         aria-modal="true"
         aria-label={t("search.dialog")}
         onKeyDown={handleKeyDown}
-        style={dragOffset && !props.docked ? {
-          transform: `translate(calc(-50% + ${dragOffset.x}px), calc(-50% + ${dragOffset.y}px))`,
-          animation: "none",
-        } : undefined}
       >
         {!props.docked && <div
           className="drawer-drag-handle search-drag-handle"

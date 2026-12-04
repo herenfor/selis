@@ -225,4 +225,214 @@ describe("dark theme contrast repair", () => {
     expect(target.style.color).toBe("blue"); // 保留外部值
     expect(target.hasAttribute(DARK_THEME_MARKER)).toBe(false); // marker 移除
   });
+
+  it("batches all getComputedStyle reads before the first DOM write (zero interleaved thrashing)", () => {
+    const { document } = parseHTML(
+      '<html><body><div id="a"><p id="b">one</p><p id="c">two</p><p id="d">three</p></div></body></html>',
+    );
+    const body = document.body;
+    const b = document.querySelector("#b")!;
+    const c = document.querySelector("#c")!;
+    const d = document.querySelector("#d")!;
+    const styles = new Map<Element, DarkThemeComputedStyle>([
+      [body, style({ backgroundColor: "rgb(30, 30, 30)" })],
+      [b, style({ color: "rgb(20, 20, 20)" })],
+      [c, style({ color: "rgb(35, 35, 35)" })],
+      [d, style({ color: "rgb(50, 50, 50)" })],
+    ]);
+
+    const events: string[] = [];
+    const trackingAdapter: DarkThemeStyleAdapter = {
+      getComputedStyle: (el) => {
+        events.push("read");
+        return styles.get(el) ?? style();
+      },
+      setColor: (el, color) => {
+        events.push("write");
+        styles.set(el, { ...(styles.get(el) ?? style()), color });
+      },
+      mark: (el) => {
+        events.push("mark");
+        el.setAttribute(DARK_THEME_MARKER, "1");
+      },
+    };
+
+    const count = applyDarkThemeContrast(document as unknown as Document, {
+      theme: "dark",
+      adapter: trackingAdapter,
+    });
+    expect(count).toBe(3);
+    const firstWriteIndex = events.findIndex((e) => e === "write" || e === "mark");
+    const lastReadIndex = events.lastIndexOf("read");
+    expect(firstWriteIndex).toBeGreaterThan(0);
+    expect(lastReadIndex).toBeLessThan(firstWriteIndex);
+  });
+
+  it("narrows real-DOM inspection to inline/legacy/author-rule candidates and skips hundreds of plain nodes", () => {
+    const plainParagraphs = Array.from({ length: 180 }, (_, idx) => `<p class="plain">row ${idx}</p>`).join("");
+    const { document } = parseHTML(
+      `<html><head></head><body>${plainParagraphs}` +
+        `<p id="dark-inline" style="color: #111111">dark inline</p>` +
+        `<p id="indent-only" style="text-indent: 2em">indent only</p>` +
+        `<font id="legacy-dark" color="#000000">legacy font</font>` +
+        `<p id="author-dark" class="book-dark">author rule</p>` +
+        `<div id="light-box" class="callout"><span id="light-box-text">callout text</span></div>` +
+      `</body></html>`,
+    );
+    const body = document.body;
+    const darkInline = document.querySelector("#dark-inline") as HTMLElement;
+    const indentOnly = document.querySelector("#indent-only") as HTMLElement;
+    const legacyDark = document.querySelector("#legacy-dark") as HTMLElement;
+    const authorDark = document.querySelector("#author-dark") as HTMLElement;
+    const lightBox = document.querySelector("#light-box") as HTMLElement;
+    const lightBoxText = document.querySelector("#light-box-text") as HTMLElement;
+
+    // Provide a mock CSSOM styleSheet representing author rules (without touching reader sheets)
+    // and a real-DOM defaultView.getComputedStyle spy.
+    Object.defineProperty(document, "styleSheets", {
+      configurable: true,
+      value: [
+        {
+          ownerNode: null,
+          cssRules: [
+            {
+              selectorText: ".book-dark",
+              style: { getPropertyValue: (p: string) => (p === "color" ? "#111111" : "") },
+            },
+            {
+              selectorText: ".callout",
+              style: { getPropertyValue: (p: string) => (p === "background-color" ? "#ffffff" : "") },
+            },
+          ],
+        },
+      ],
+    });
+
+    const computedMap = new Map<Element, DarkThemeComputedStyle>([
+      [document.documentElement, style({ backgroundColor: "rgb(30, 30, 30)" })],
+      [body, style({ backgroundColor: "rgb(30, 30, 30)", color: "rgb(212, 212, 212)" })],
+      [darkInline, style({ color: "rgb(17, 17, 17)" })],
+      [indentOnly, style({ color: "rgb(212, 212, 212)" })],
+      [legacyDark, style({ color: "rgb(0, 0, 0)" })],
+      [authorDark, style({ color: "rgb(17, 17, 17)" })],
+      [lightBox, style({ backgroundColor: "rgb(255, 255, 255)", color: "rgb(212, 212, 212)" })],
+      [lightBoxText, style({ color: "rgb(212, 212, 212)" })],
+    ]);
+
+    let reads = 0;
+    let firstWriteSeen = false;
+    let readAfterWrite = false;
+    Object.defineProperty(document, "defaultView", {
+      configurable: true,
+      value: {
+        getComputedStyle: (el: Element) => {
+          reads++;
+          if (firstWriteSeen) readAfterWrite = true;
+          return computedMap.get(el) ?? style();
+        },
+      },
+    });
+    const origSetAttr = darkInline.setAttribute.bind(darkInline);
+    darkInline.setAttribute = (k: string, v: string) => {
+      if (k === DARK_THEME_MARKER) firstWriteSeen = true;
+      origSetAttr(k, v);
+    };
+
+    const records: DarkThemeContrastRecord[] = [];
+    const fixed = applyDarkThemeContrast(document as unknown as Document, {
+      theme: "dark",
+      records,
+    });
+
+    // Repaired: darkInline, legacyDark, authorDark, lightBox (lightBoxText inherits lightBox's #1a1a1a!).
+    expect(fixed).toBe(4);
+    expect(readAfterWrite).toBe(false);
+    // Out of 185+ elements, candidate narrowing only inspected html + body + 4 candidates + 1 child!
+    expect(reads).toBeLessThan(15);
+    expect(darkInline.getAttribute(DARK_THEME_MARKER)).toBe("1");
+    expect(legacyDark.getAttribute(DARK_THEME_MARKER)).toBe("1");
+    expect(authorDark.getAttribute(DARK_THEME_MARKER)).toBe("1");
+    expect(lightBox.getAttribute(DARK_THEME_MARKER)).toBe("1");
+    expect(indentOnly.hasAttribute(DARK_THEME_MARKER)).toBe(false);
+    expect(lightBoxText.hasAttribute(DARK_THEME_MARKER)).toBe(false);
+    expect(lightBox.style.color).toBe(DARK_THEME_CANDIDATE);
+    expect(darkInline.style.color).toBe("#d4d4d4");
+
+    // Full revert restores original inline styles and removes markers.
+    const reverted = revertDarkThemeContrast(records);
+    expect(reverted).toBe(4);
+    expect(darkInline.hasAttribute(DARK_THEME_MARKER)).toBe(false);
+    expect(darkInline.style.color).toBe("#111111");
+    expect(lightBox.hasAttribute(DARK_THEME_MARKER)).toBe(false);
+    expect(lightBox.style.color).toBe("");
+  });
+
+  it("handles CSS nesting rules, CSSImportRule recursion, and full-tree white-box child inheritance safely", () => {
+    const { document } = parseHTML(`
+      <html><body>
+        <article id="art">暗底黑字祖先<aside id="box">白底继承子框</aside></article>
+        <p id="nested">嵌套黑字</p>
+      </body></html>
+    `);
+    const article = document.getElementById("art")!;
+    const aside = document.getElementById("box")!;
+    const nested = document.getElementById("nested")!;
+
+    // 1) CSS Nesting & CSSImportRule in document.styleSheets trigger full walk (zero skipped dark text)
+    const importedRule = {
+      selectorText: "#art",
+      style: { getPropertyValue: (p: string) => (p === "color" ? "#000" : "") },
+    };
+    const outerNestedRule = {
+      selectorText: "article",
+      style: { getPropertyValue: () => "" },
+      cssRules: [
+        {
+          selectorText: "& .nested",
+          style: { getPropertyValue: (p: string) => (p === "color" ? "#000" : "") },
+        },
+      ],
+    };
+    const fakeSheet = {
+      ownerNode: null,
+      cssRules: [
+        { type: 3, styleSheet: { cssRules: [importedRule] } },
+        outerNestedRule,
+      ],
+    };
+    Object.defineProperty(document, "styleSheets", { value: [fakeSheet], configurable: true });
+
+    const styles = new Map<Element, { color: string; backgroundColor: string }>([
+      [document.documentElement, { color: "rgb(212, 212, 212)", backgroundColor: "rgb(18, 18, 18)" }],
+      [document.body, { color: "rgb(212, 212, 212)", backgroundColor: "rgb(18, 18, 18)" }],
+      [article, { color: "rgb(0, 0, 0)", backgroundColor: "rgba(0, 0, 0, 0)" }],
+      // aside 继承 article 的 rgb(0, 0, 0)，但在白底上；article 修成浅色后 aside 也必须修回深字！
+      [aside, { color: "rgb(0, 0, 0)", backgroundColor: "rgb(255, 255, 255)" }],
+      [nested, { color: "rgb(0, 0, 0)", backgroundColor: "rgba(0, 0, 0, 0)" }],
+    ]);
+
+    Object.defineProperty(document, "defaultView", {
+      value: {
+        getComputedStyle: (el: Element) => {
+          const s = styles.get(el) ?? { color: "rgb(212, 212, 212)", backgroundColor: "rgba(0, 0, 0, 0)" };
+          return {
+            color: s.color,
+            backgroundColor: s.backgroundColor,
+            backgroundImage: "none",
+            opacity: "1",
+            display: "block",
+            visibility: "visible",
+          };
+        },
+      },
+      configurable: true,
+    });
+
+    const records: DarkThemeContrastRecord[] = [];
+    const fixed = applyDarkThemeContrast(document, { theme: "dark", records });
+    expect(fixed).toBe(3);
+    expect(article.style.color).toBe("#d4d4d4");
+    expect(aside.style.color).toBe(DARK_THEME_CANDIDATE);
+    expect(nested.style.color).toBe("#d4d4d4");
+  });
 });

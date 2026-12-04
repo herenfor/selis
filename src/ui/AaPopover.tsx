@@ -3,7 +3,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useMenuClose } from "./menuMotion";
 import { useSheetDrag } from "./sheetDrag";
 import type { PageDirectionSetting, Theme, TurnAnimation } from "../render/settings";
-import type { AppliedTextInsets, PageMarginsPx, ReadingMode, SpreadGapMode } from "../render/pageLayout";
+import { DEFAULT_PAGE_GAP_PX, type AppliedTextInsets, type PageMarginsPx, type ReadingMode, type SpreadGapMode } from "../render/pageLayout";
 import {
   presentationPatch,
   readingPresentation,
@@ -669,7 +669,7 @@ export const AaPopover = React.memo(function AaPopover({
           <>
             {sliderRow("gap", t("aa.gap"),
               <StopSlider stops={SPREAD_GAP_STOPS} value={spreadGapMode === "manual" ? gapPx : undefined}
-                autoAt={spreadArea?.gapPx ?? gapPx}
+                autoAt={spreadArea?.gapPx ?? DEFAULT_PAGE_GAP_PX}
                 label={t("aa.gap")} valueText={gapText}
                 onChange={(next) => onGapPxChange?.(next)} />,
               spreadGapMode === "manual" ? `${gapPx}px` : t("aa.auto"),

@@ -21,6 +21,7 @@ import type { PagedSwipeHandlers } from "../pagedSwipe";
 import type { PlainTapInfo } from "../plainTap";
 import type { ImageViewGallery } from "../imageActivation";
 import type { MediaPlaybackText } from "../mediaPlayback";
+import type { InteractionIdleGate } from "../../features/reader-runtime/interactionIdleGate";
 
 
 
@@ -2350,4 +2351,9 @@ export interface ChapterPaginatorOptions {
   onPlainTap?: (tap: PlainTapInfo) => void;
   /** 普通轻点是否当前应忽略；由调用方检查活动章/输入暂停/ready 状态。 */
   shouldIgnorePlainTap?: () => boolean;
+  /**
+   * P0-02: 后台槽位（邻章预载、填充测量、隐藏预备层）绑定的交互空闲门控；
+   * 同步 DOM 阶段在门控忙时自动挂起，升格前台时通过 `setBackgroundIdleGate(null)` 立即放行。
+   */
+  backgroundIdleGate?: InteractionIdleGate | null;
 }

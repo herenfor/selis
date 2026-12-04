@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { formatListKey } from "../bookFormatText";
+import { compareShelfText } from "../shelf";
 import { MENU_CLOSE_MS, useExitPresence } from "../menuMotion";
 import { useUiText } from "../localization/UiLanguageProvider";
 import { shortTabTitle } from "../readerTabs";
@@ -571,7 +572,7 @@ export function getInitialLetter(str: string): string {
   if (/[a-zA-Z]/.test(ch)) return ch.toUpperCase();
   if (/[\u4e00-\u9fa5]/.test(ch)) {
     for (let i = PINYIN_BOUNDS.length - 1; i >= 0; i--) {
-      if (ch.localeCompare(PINYIN_BOUNDS[i].char, "zh-Hans-CN") >= 0) {
+      if (compareShelfText(ch, PINYIN_BOUNDS[i].char) >= 0) {
         return PINYIN_BOUNDS[i].letter;
       }
     }

@@ -224,4 +224,53 @@ describe("document theme", () => {
     expect(document.documentElement.hasAttribute("data-tone")).toBe(false);
     expect(document.getElementById("custom-theme-tokens")?.textContent).toBe("");
   });
+
+  it("uses the lightweight WAAPI veil fallback on Linux WebKitGTK without invoking startViewTransition", async () => {
+    setAppBuildSession({
+      source: "desktop",
+      buildInfo: {
+        version: "0.4.1",
+        edition: "core",
+        protocolVersion: 1,
+        target: "x86_64-unknown-linux-gnu",
+        profile: "release",
+        debug: false,
+      },
+    });
+    const reader = { applyTheme: vi.fn() } as unknown as ReaderHandle;
+    const t = await mount({ reader });
+    let finishVeil!: () => void;
+    const animateSpy = vi.fn(() => ({
+      cancel: vi.fn(),
+      finished: new Promise<void>((resolve) => { finishVeil = resolve; }),
+    }));
+    const origCreateElement = t.doc.createElement.bind(t.doc);
+    t.doc.createElement = ((tag: string) => {
+      const el = origCreateElement(tag);
+      (el as unknown as { animate: unknown }).animate = animateSpy;
+      return el;
+    }) as typeof t.doc.createElement;
+
+    try {
+      await t.dom.run(() => t.api().transition.changeTheme("dark"));
+      expect(t.transitions).toHaveLength(0);
+      expect(t.app().getAttribute("data-theme")).toBe("dark");
+      expect(reader.applyTheme).toHaveBeenCalledExactlyOnceWith("dark");
+      expect(t.doc.documentElement.hasAttribute("data-theme-transitioning")).toBe(false);
+      expect(animateSpy).toHaveBeenCalledTimes(1);
+      const veil = t.doc.body.querySelector(".theme-transition-veil") as HTMLElement | null;
+      expect(veil).not.toBeNull();
+      expect(veil?.style.backgroundColor).toBeTruthy();
+
+      await t.dom.run(async () => {
+        finishVeil();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(t.doc.body.querySelector(".theme-transition-veil")).toBeNull();
+    } finally {
+      await t.dom.dispose();
+      clearAppBuildSession();
+    }
+  });
 });

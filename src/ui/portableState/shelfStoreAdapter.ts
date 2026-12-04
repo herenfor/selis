@@ -275,17 +275,81 @@ interface ProgressReadingSessionValue {
   chosenStamp: Stamp | null;
   invalid: boolean;
   repositoryGeneration: string;
+  localEntry: ShelfEntry;
+  bookSnapshot: PortableBook;
+  bookMissing: boolean;
 }
 
 export class PortableShelfStore implements ShelfStore {
   private readonly progressSessions = new OwnedProgressSessions<ProgressReadingSessionValue>();
   private readonly compatibilityProgressLeases = new Map<string, ProgressLease>();
   private readonly observedAnnotationIds = new Map<string, ObservedAnnotationIds>();
+  private readonly localEntriesById = new Map<string, ShelfEntry>();
+  private readonly localIdByHash = new Map<string, string>();
+  private localCacheEpoch = 0;
 
   constructor(
     private readonly legacy: ShelfStore,
     private readonly data: PortableStateDataService,
   ) {}
+
+  private cacheLocalEntry(entry: ShelfEntry): void {
+    this.localCacheEpoch += 1;
+    const previous = this.localEntriesById.get(entry.id);
+    if (previous) {
+      const previousHash = hashForLocalEntry(previous);
+      if (previousHash && this.localIdByHash.get(previousHash) === entry.id) {
+        this.localIdByHash.delete(previousHash);
+      }
+    }
+    this.localEntriesById.set(entry.id, entry);
+    const hash = hashForLocalEntry(entry);
+    if (hash) {
+      this.localIdByHash.set(hash, entry.id);
+    }
+  }
+
+  private cacheLocalEntries(entries: readonly ShelfEntry[]): void {
+    this.localCacheEpoch += 1;
+    this.localEntriesById.clear();
+    this.localIdByHash.clear();
+    for (const entry of entries) {
+      this.localEntriesById.set(entry.id, entry);
+      const hash = hashForLocalEntry(entry);
+      if (hash) {
+        this.localIdByHash.set(hash, entry.id);
+      }
+    }
+  }
+
+  private evictLocalEntry(id: string): void {
+    this.localCacheEpoch += 1;
+    const target = this.cachedLocalEntryFor(id);
+    if (target) {
+      const hash = hashForLocalEntry(target);
+      if (hash && this.localIdByHash.get(hash) === target.id) {
+        this.localIdByHash.delete(hash);
+      }
+      this.localEntriesById.delete(target.id);
+    }
+    this.localEntriesById.delete(id);
+    if (this.localIdByHash.get(id) === (target?.id ?? id)) {
+      this.localIdByHash.delete(id);
+    }
+  }
+
+  private cachedLocalEntryFor(id: string): ShelfEntry | undefined {
+    const direct = this.localEntriesById.get(id);
+    if (direct) return direct;
+    const mappedId = this.localIdByHash.get(id);
+    return mappedId !== undefined ? this.localEntriesById.get(mappedId) : undefined;
+  }
+
+  private async cacheLegacyResult(promise: Promise<ShelfEntry>): Promise<ShelfEntry> {
+    const entry = await promise;
+    this.cacheLocalEntry(entry);
+    return entry;
+  }
 
   private async readSnapshot(hash: string): Promise<PortableBook> {
     const read = await this.data.read({ bookHash: hash });
@@ -296,10 +360,18 @@ export class PortableShelfStore implements ShelfStore {
   }
 
   private async localEntries(): Promise<ShelfEntry[]> {
-    return this.legacy.list();
+    const epoch = this.localCacheEpoch;
+    const entries = await this.legacy.list();
+    // 并发写/删已推进缓存代数时拒绝用迟到的旧列表快照覆盖缓存，避免复活已删条目。
+    if (this.localCacheEpoch === epoch) {
+      this.cacheLocalEntries(entries);
+    }
+    return entries;
   }
 
   private async localEntryFor(id: string): Promise<ShelfEntry | undefined> {
+    const cached = this.cachedLocalEntryFor(id);
+    if (cached) return cached;
     const entries = await this.localEntries();
     return entries.find((entry) => entry.id === id || entry.contentHash === id);
   }
@@ -346,7 +418,25 @@ export class PortableShelfStore implements ShelfStore {
   /** One book's state; a repository without a cheap whole snapshot reads just this book. */
   private async bookState(hash: string): Promise<PortableBook | undefined> {
     if (this.data.bookSnapshot) return this.data.bookSnapshot(hash);
-    return (await this.data.snapshot()).books[hash];
+    const read = await this.data.read({ bookHash: hash });
+    try {
+      return read.book ?? undefined;
+    } finally {
+      await this.data.release({ readId: read.readId }).catch(() => undefined);
+    }
+  }
+
+  private syncActiveSessionAnnotations(hash: string, book: PortableBook, localId?: string): void {
+    const resolvedId = localId ?? this.localIdByHash.get(hash);
+    if (!resolvedId) return;
+    const activeLease = this.progressSessions.current(resolvedId);
+    if (!activeLease) return;
+    const activeSession = this.progressSessions.payload(activeLease);
+    if (!activeSession || activeSession.bookHash !== hash) return;
+    activeSession.bookSnapshot = {
+      ...book,
+      progress: activeSession.bookSnapshot.progress,
+    };
   }
 
   private async currentProjectedEntry(hash: string): Promise<ShelfEntry> {
@@ -356,6 +446,7 @@ export class PortableShelfStore implements ShelfStore {
       if (!local) throw new Error("资料库与本地绑定中都不存在这本书");
       return local;
     }
+    this.syncActiveSessionAnnotations(hash, book, local?.id);
     if (!local) {
       // An archive-imported "waiting for source" row has no byte binding yet.
       return { ...projectShelfEntry(hash, book, undefined), id: hash, available: false };
@@ -398,6 +489,7 @@ export class PortableShelfStore implements ShelfStore {
 
   async save(input: ShelfSaveInput): Promise<ShelfSaveResult> {
     const result = await this.legacy.save(input);
+    this.cacheLocalEntry(result.entry);
     // Duplicate imports may be legacy rows that never entered v3.
     await this.mergeEntries([result.entry]);
     const hash = hashForLocalEntry(result.entry);
@@ -410,6 +502,9 @@ export class PortableShelfStore implements ShelfStore {
     const records = batch.results
       .filter((item) => item.record && (item.status === "saved" || item.status === "duplicate"))
       .map((item) => item.record!);
+    for (const record of records) {
+      this.cacheLocalEntry(record);
+    }
     if (records.length > 0) await this.mergeEntries(records);
     const projected = new Map<string, ShelfEntry>();
     for (const record of records) {
@@ -429,6 +524,9 @@ export class PortableShelfStore implements ShelfStore {
 
   async importRecords(records: ShelfEntry[]): Promise<ShelfEntry[]> {
     if (records.length === 0) return [];
+    for (const record of records) {
+      this.cacheLocalEntry(record);
+    }
     await this.mergeEntries(records);
     const state = await this.data.snapshot();
     return records.map((record) => {
@@ -481,6 +579,7 @@ export class PortableShelfStore implements ShelfStore {
 
   async setContentHash(id: string, contentHash: string): Promise<ShelfEntry> {
     const entry = await this.legacy.setContentHash(id, contentHash);
+    this.cacheLocalEntry(entry);
     await this.mergeEntries([entry]);
     const hash = hashForLocalEntry(entry);
     if (!hash) return entry;
@@ -537,6 +636,9 @@ export class PortableShelfStore implements ShelfStore {
           chosenStamp: selection.kind === "chosen" ? selection.stamp : null,
           invalid: false,
           repositoryGeneration: status.repositoryGeneration,
+          localEntry: entry,
+          bookSnapshot: read.book,
+          bookMissing: false,
         };
       } catch (error) {
         await this.data.release({ readId: read.readId }).catch(() => undefined);
@@ -627,8 +729,13 @@ export class PortableShelfStore implements ShelfStore {
     if (!read.book) {
       await this.data.release({ readId: read.readId }).catch(() => undefined);
       session.invalid = true;
+      session.bookMissing = true;
       return;
     }
+    session.bookMissing = false;
+    session.bookSnapshot = read.book;
+    const cachedLocal = this.cachedLocalEntryFor(session.localEntry.id) ?? this.cachedLocalEntryFor(session.bookHash);
+    if (cachedLocal) session.localEntry = cachedLocal;
     const selection: PortableProgressSelection = session.chosenStamp
       ? { kind: "chosen", stamp: session.chosenStamp }
       : { kind: "empty" };
@@ -688,7 +795,13 @@ export class PortableShelfStore implements ShelfStore {
             result.state.versions as readonly Version<ProgressValue>[], value, updatedAtMs,
           );
         }
-        const entry = await this.currentProjectedEntry(session.bookHash);
+        const local = this.cachedLocalEntryFor(session.localEntry.id) ?? session.localEntry;
+        session.localEntry = local;
+        session.bookSnapshot = {
+          ...session.bookSnapshot,
+          progress: result.state as PortableBook["progress"],
+        };
+        const entry = projectShelfEntry(session.bookHash, session.bookSnapshot, local);
         return { status: "saved", entry, shownStamp: session.chosenStamp } as const;
       } catch (error) {
         if (
@@ -733,20 +846,32 @@ export class PortableShelfStore implements ShelfStore {
       // Compatibility path only: a first-rebind failure may return the current
       // projection as before. Product writers must use updateProgressForSession
       // and must not infer saved status from this wrapper.
+      const session = this.progressSessions.payload(lease);
+      if (session) {
+        if (session.bookMissing) {
+          throw new PortableStateError("deleted-entity", "可移植资料库中没有这本书");
+        }
+        const local = this.cachedLocalEntryFor(session.localEntry.id) ?? session.localEntry;
+        session.localEntry = local;
+        return projectShelfEntry(session.bookHash, session.bookSnapshot, local);
+      }
       const entry = await this.localEntryFor(id);
       const hash = entry ? hashForLocalEntry(entry) : null;
-      if (!hash) return entry ?? (await this.legacy.updateProgress(id, patch));
+      if (!hash) {
+        return entry ?? this.cacheLegacyResult(this.legacy.updateProgress(id, patch));
+      }
       return this.currentProjectedEntry(hash);
     }
     const entry = await this.localEntryFor(id);
     if (!entry) throw new Error("书架中没有这本书");
     const hash = hashForLocalEntry(entry);
-    if (!hash) return this.legacy.updateProgress(id, patch);
+    if (!hash) return this.cacheLegacyResult(this.legacy.updateProgress(id, patch));
     throw new Error("阅读进度会话未开始");
   }
 
   async markOpened(id: string): Promise<ShelfEntry> {
     const entry = await this.legacy.markOpened(id);
+    this.cacheLocalEntry(entry);
     const hash = hashForLocalEntry(entry);
     if (!hash) return entry;
     return this.currentProjectedEntry(hash);
@@ -793,7 +918,7 @@ export class PortableShelfStore implements ShelfStore {
     const hash = await this.hashForId(id);
     if (!hash) {
       const current = await this.localEntryFor(id);
-      return this.legacy.setBookmarks(id, [...(current?.bookmarks ?? []), bookmark]);
+      return this.cacheLegacyResult(this.legacy.setBookmarks(id, [...(current?.bookmarks ?? []), bookmark]));
     }
     const created = await this.data.createAnnotation({
       bookHash: hash,
@@ -810,7 +935,9 @@ export class PortableShelfStore implements ShelfStore {
     const hash = await this.hashForId(id);
     if (!hash) {
       const current = await this.localEntryFor(id);
-      return this.legacy.setBookmarks(id, (current?.bookmarks ?? []).filter((bookmark) => bookmark.id !== bookmarkId));
+      return this.cacheLegacyResult(
+        this.legacy.setBookmarks(id, (current?.bookmarks ?? []).filter((bookmark) => bookmark.id !== bookmarkId)),
+      );
     }
     await this.data.deleteAnnotation({ entity: { bookHash: hash, kind: "bookmark", id: bookmarkId } });
     return this.currentProjectedEntry(hash);
@@ -820,7 +947,7 @@ export class PortableShelfStore implements ShelfStore {
     const hash = await this.hashForId(id);
     if (!hash) {
       const current = await this.localEntryFor(id);
-      return this.legacy.setNotes(id, [...(current?.notes ?? []), note]);
+      return this.cacheLegacyResult(this.legacy.setNotes(id, [...(current?.notes ?? []), note]));
     }
     const created = await this.data.createAnnotation({
       bookHash: hash,
@@ -883,7 +1010,9 @@ export class PortableShelfStore implements ShelfStore {
     const hash = await this.hashForId(id);
     if (!hash) {
       const current = await this.localEntryFor(id);
-      return this.legacy.setNotes(id, (current?.notes ?? []).filter((note) => note.id !== noteId));
+      return this.cacheLegacyResult(
+        this.legacy.setNotes(id, (current?.notes ?? []).filter((note) => note.id !== noteId)),
+      );
     }
     await this.data.deleteAnnotation({ entity: { bookHash: hash, kind: "note", id: noteId } });
     return this.currentProjectedEntry(hash);
@@ -891,7 +1020,7 @@ export class PortableShelfStore implements ShelfStore {
 
   async setBookmarks(id: string, bookmarks: Bookmark[]): Promise<ShelfEntry> {
     const hash = await this.hashForId(id);
-    if (!hash) return this.legacy.setBookmarks(id, bookmarks);
+    if (!hash) return this.cacheLegacyResult(this.legacy.setBookmarks(id, bookmarks));
     const read = await this.data.read({ bookHash: hash });
     if (!read.book) throw new Error("可移植资料库中没有这本书");
     const incoming = new Set(bookmarks.map((bookmark) => bookmark.id));
@@ -932,7 +1061,7 @@ export class PortableShelfStore implements ShelfStore {
 
   async setNotes(id: string, notes: ReaderNote[]): Promise<ShelfEntry> {
     const hash = await this.hashForId(id);
-    if (!hash) return this.legacy.setNotes(id, notes);
+    if (!hash) return this.cacheLegacyResult(this.legacy.setNotes(id, notes));
     const read = await this.data.read({ bookHash: hash });
     if (!read.book) throw new Error("可移植资料库中没有这本书");
     const incoming = new Set(notes.map((note) => note.id));
@@ -978,6 +1107,7 @@ export class PortableShelfStore implements ShelfStore {
 
   async relink(id: string, sourcePath: string): Promise<ShelfEntry> {
     const entry = await this.legacy.relink(id, sourcePath);
+    this.cacheLocalEntry(entry);
     await this.mergeEntries([entry]);
     // R4 short fix: relinking returns the v3 projection for this hash, so a
     // rebound book never opens with the legacy JSON's stale position.
@@ -1004,11 +1134,20 @@ export class PortableShelfStore implements ShelfStore {
   }
 
   async writeThumbnail(contentHash: string, asset: ThumbnailAsset): Promise<void> {
-    return this.legacy.writeThumbnail(contentHash, asset);
+    await this.legacy.writeThumbnail(contentHash, asset);
+    const cached = this.cachedLocalEntryFor(contentHash);
+    if (cached && cached.thumbnailMime !== asset.mime) {
+      this.cacheLocalEntry({ ...cached, thumbnailMime: asset.mime });
+    }
   }
 
   async deleteThumbnail(contentHash: string): Promise<void> {
-    return this.legacy.deleteThumbnail(contentHash);
+    await this.legacy.deleteThumbnail(contentHash);
+    const cached = this.cachedLocalEntryFor(contentHash);
+    if (cached && cached.thumbnailMime !== undefined) {
+      const { thumbnailMime: _removed, ...rest } = cached;
+      this.cacheLocalEntry(rest);
+    }
   }
 
   async deleteBook(id: string): Promise<void> {
@@ -1017,6 +1156,7 @@ export class PortableShelfStore implements ShelfStore {
     // book can reappear from the same record.
     const hash = await this.hashForId(id);
     await this.legacy.deleteBook(id);
+    this.evictLocalEntry(id);
     if (hash) await this.data.setLocalVisible(hash, false).catch(() => undefined);
   }
 
@@ -1026,8 +1166,12 @@ export class PortableShelfStore implements ShelfStore {
     );
     if (this.legacy.deleteBooks) {
       await this.legacy.deleteBooks(ids);
+      for (const id of ids) this.evictLocalEntry(id);
     } else {
-      for (const id of ids) await this.legacy.deleteBook(id);
+      for (const id of ids) {
+        await this.legacy.deleteBook(id);
+        this.evictLocalEntry(id);
+      }
     }
     for (const hash of hashes) await this.data.setLocalVisible(hash, false).catch(() => undefined);
   }

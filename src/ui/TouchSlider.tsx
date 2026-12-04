@@ -74,6 +74,21 @@ export function TouchSlider({ min, max, step, value, onChange, label, valueText,
 
   useEffect(() => {
     const element = ref.current!;
+    const view = element.ownerDocument.defaultView;
+    const doc = element.ownerDocument;
+    const scheduleFrame =
+      typeof view?.requestAnimationFrame === "function"
+        ? (callback: FrameRequestCallback) => view.requestAnimationFrame(callback)
+        : typeof requestAnimationFrame === "function"
+          ? (callback: FrameRequestCallback) => requestAnimationFrame(callback)
+          : null;
+    const cancelFrame =
+      typeof view?.cancelAnimationFrame === "function"
+        ? (id: number) => view.cancelAnimationFrame(id)
+        : typeof cancelAnimationFrame === "function"
+          ? (id: number) => cancelAnimationFrame(id)
+          : null;
+
     let gesture: {
       pointerId: number;
       startX: number;
@@ -83,11 +98,57 @@ export function TouchSlider({ min, max, step, value, onChange, label, valueText,
       token: number | null;
       releaseBusy?: () => void;
     } | null = null;
+    let rafId = 0;
+    let pendingValue: number | null = null;
+    let lastEmitted: number | null = null;
+
+    const clearPendingFrame = (): void => {
+      if (rafId !== 0) {
+        cancelFrame?.(rafId);
+        rafId = 0;
+      }
+    };
+    const isGestureAlive = (): boolean => {
+      const token = gesture?.token ?? null;
+      return token === null || !latest.current.host || latest.current.host.alive(token);
+    };
     const trackWidth = (): number => element.getBoundingClientRect().width - 2 * THUMB_INSET_PX;
     const emit = (next: number): void => {
-      const token = gesture?.token ?? null;
-      if (token !== null && latest.current.host && !latest.current.host.alive(token)) return;
-      if (next !== latest.current.value) latest.current.onChange(next);
+      if (!isGestureAlive()) return;
+      if (next !== latest.current.value && next !== lastEmitted) {
+        lastEmitted = next;
+        latest.current.onChange(next);
+      }
+    };
+    const flushFrame = (): void => {
+      rafId = 0;
+      if (!gesture || !isGestureAlive()) {
+        pendingValue = null;
+        return;
+      }
+      if (pendingValue === null) return;
+      const next = pendingValue;
+      pendingValue = null;
+      emit(next);
+      if (scheduleFrame && gesture && isGestureAlive()) {
+        rafId = scheduleFrame(flushFrame);
+      }
+    };
+    const emitDuringDrag = (next: number): void => {
+      if (!gesture || !isGestureAlive()) return;
+      if (!scheduleFrame) {
+        emit(next);
+        return;
+      }
+      if (rafId === 0) {
+        if (next === latest.current.value || next === lastEmitted) return;
+        emit(next);
+        if (gesture && isGestureAlive()) {
+          rafId = scheduleFrame(flushFrame);
+        }
+        return;
+      }
+      pendingValue = next;
     };
     const startDrag = (): void => {
       if (!gesture) return;
@@ -100,6 +161,11 @@ export function TouchSlider({ min, max, step, value, onChange, label, valueText,
     };
     const finish = (): void => {
       if (!gesture) return;
+      clearPendingFrame();
+      const pending = pendingValue;
+      pendingValue = null;
+      if (pending !== null) emit(pending);
+      lastEmitted = null;
       const { token, pointerId, releaseBusy } = gesture;
       gesture = null;
       releaseBusy?.();
@@ -123,7 +189,7 @@ export function TouchSlider({ min, max, step, value, onChange, label, valueText,
         const landed = sliderDragValue(at, 0, width, lo, hi, st);
         gesture.startValue = landed;
         startDrag();
-        emit(landed);
+        emitDuringDrag(landed);
         event.preventDefault();
       }
     };
@@ -144,9 +210,13 @@ export function TouchSlider({ min, max, step, value, onChange, label, valueText,
         gesture.startX = event.clientX;
       }
       if (gesture.state !== "drag") return;
+      if (!isGestureAlive()) {
+        finish();
+        return;
+      }
       event.preventDefault();
       const { min: lo, max: hi, step: st } = latest.current;
-      emit(sliderDragValue(gesture.startValue, event.clientX - gesture.startX, trackWidth(), lo, hi, st));
+      emitDuringDrag(sliderDragValue(gesture.startValue, event.clientX - gesture.startX, trackWidth(), lo, hi, st));
     };
     const up = (event: PointerEvent): void => {
       if (gesture && event.pointerId === gesture.pointerId) finish();
@@ -156,8 +226,6 @@ export function TouchSlider({ min, max, step, value, onChange, label, valueText,
     const lost = (event: PointerEvent): void => {
       if (event.target === element) up(event);
     };
-    const view = element.ownerDocument.defaultView;
-    const doc = element.ownerDocument;
     const visibility = (): void => { if (doc.visibilityState === "hidden") finish(); };
     element.addEventListener("pointerdown", down);
     element.addEventListener("pointermove", move);
@@ -175,6 +243,7 @@ export function TouchSlider({ min, max, step, value, onChange, label, valueText,
       view?.removeEventListener("blur", finish);
       doc.removeEventListener("visibilitychange", visibility);
       finish();
+      clearPendingFrame();
     };
   }, []);
 

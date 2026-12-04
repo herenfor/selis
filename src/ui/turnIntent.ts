@@ -1,5 +1,19 @@
 export type TurnDirection = 1 | -1;
 
+const WHEEL_LINE_PX = 28;
+const DEFAULT_WHEEL_PAGE_PX = 600;
+
+/** 把不同 deltaMode（像素/行/页）统一折算为 CSS 像素，避免行模式鼠标滚轮卡滞。 */
+export function normalizeWheelDeltaY(
+  deltaY: number,
+  deltaMode: number | undefined,
+  pageHeight = DEFAULT_WHEEL_PAGE_PX,
+): number {
+  if (deltaMode === 1) return deltaY * WHEEL_LINE_PX;
+  if (deltaMode === 2) return deltaY * Math.max(1, pageHeight);
+  return deltaY;
+}
+
 /** 把滚轮/触控板的连续 delta 累积为离散翻页方向。 */
 export class WheelTurnAccumulator {
   private amount = 0;

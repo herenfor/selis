@@ -1,9 +1,16 @@
 import type { Book, Resource } from "../core/types";
 import { disposeBook } from "../core/book";
-import { ChapterDependencies } from "./chapterDependencies";
+import { ChapterDependencies, type ChapterDependencyClosure } from "./chapterDependencies";
 import { ArchiveClosedError } from "../core/selectiveArchive";
+import { getChapterPipelineClient } from "../features/chapter-pipeline";
 import { rasterHeaderPixels, rasterHeaderSize } from "./rasterHeader";
-import { StylesheetCache, type StylesheetInputs } from "./stylesheetCache";
+import {
+  StylesheetCache,
+  type PreRewrittenStylesheet,
+  type StylesheetInputs,
+} from "./stylesheetCache";
+
+let nextBookSessionSequence = 1;
 
 /** 解压后保留在内存中的资源字节默认预算；可被 ResourceServer 选项覆盖。 */
 export const DEFAULT_MEDIA_CACHE_MAX_BYTES = 32 * 1024 * 1024;
@@ -44,6 +51,11 @@ export interface ResourceIssue {
  */
 export class ResourceServer {
   private urls = new Map<string, { url: string; blob: Blob }>();
+  private protocolUrls = new Map<string, string>();
+  private protocolUrlToPath = new Map<string, string>();
+  private probedRasterSizes = new Map<string, { width: number; height: number } | null>();
+  private pendingRasterProbes = new Map<string, Promise<{ width: number; height: number } | undefined>>();
+  private transientExportPaths = new Map<string, number>();
   private textCache = new Map<string, { text: string; bytes: number }>();
   private textCacheBytes = 0;
   private textCacheHits = 0;
@@ -61,6 +73,7 @@ export class ResourceServer {
   private nextHolderId = 1;
   private mediaEvictions = 0;
   private readonly mediaCacheMaxBytes: number;
+  readonly bookSessionId = `book-${nextBookSessionSequence++}`;
   private dependencies: ChapterDependencies | null;
   private resourceIssues = new Map<string, ResourceIssue>();
   private resourceIssueSnapshot: readonly ResourceIssue[] = [];
@@ -73,7 +86,11 @@ export class ResourceServer {
     private book: Book | null,
     private options: ResourceServerOptions = {}
   ) {
-    this.dependencies = book ? new ChapterDependencies(book, (path) => this.rawTextFor(path)) : null;
+    this.dependencies = book
+      ? new ChapterDependencies(book, (path) => this.rawTextFor(path), {
+          bookSessionId: this.bookSessionId,
+        })
+      : null;
     const configured = options.mediaCacheMaxBytes;
     this.mediaCacheMaxBytes =
       typeof configured === "number" && Number.isFinite(configured) && configured > 0
@@ -93,6 +110,11 @@ export class ResourceServer {
   /** The same per-book resolver used by dependency preparation and rendering. */
   get archiveReferences() {
     return this.book?.archiveReferences;
+  }
+
+  /** Session-scoped `selis://` CSP prefix when streaming native archive assets. */
+  get protocolScopePrefix(): string | undefined {
+    return this.book?.protocolScopePrefix;
   }
 
   readonly getResourceIssues = (): readonly ResourceIssue[] => this.resourceIssueSnapshot;
@@ -154,29 +176,153 @@ export class ResourceServer {
     return undefined;
   }
 
+  /**
+   * True iff `url` belongs strictly to THIS book's ResourceServer: either a
+   * `blob:` URL issued by this server or a `selis://` URL within this session's
+   * exact archive scope prefix (P2-02 #02).
+   */
+  ownsResourceUrl(url: string): boolean {
+    const clean = url.trim().split("#", 1)[0];
+    if (!clean) return false;
+    if (this.protocolUrlToPath.has(clean)) return true;
+    const scope = this.protocolScopePrefix;
+    if (scope && clean.startsWith(scope)) return true;
+    for (const entry of this.urls.values()) {
+      if (entry.url === clean) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Async resource lookup supporting both `blob:` URLs and zero-copy `selis://`
+   * protocol URLs (reading raw bytes on demand only when the user exports/saves
+   * an original image, without leaking uncounted bytes into `book.resources`).
+   */
+  async resolveResourceForUrl(
+    url: string,
+  ): Promise<{ path: string; blob: Blob; mediaType?: string } | undefined> {
+    const syncHit = this.resourceForUrl(url);
+    if (syncHit) return syncHit;
+    const clean = url.split("#", 1)[0];
+    const path = clean ? this.protocolUrlToPath.get(clean) : undefined;
+    const book = this.book;
+    if (!path || !book) return undefined;
+    const resource = book.resources.get(path);
+    if (!resource) return undefined;
+    const mediaType = resource.mediaType;
+    if (isLoadedResource(resource)) {
+      const blob = new Blob([resource.data as BlobPart], { type: mediaType || "application/octet-stream" });
+      return { path, blob, mediaType };
+    }
+    // P2-02 #05: Go through ResourceServer holder + ensureResources so media
+    // bytes stay tracked under LRU budget, and immediately drop transient
+    // protocol-backed bytes once the export Blob owns its copy (even while an
+    // active chapter holds a protocol-only pin with no Blob URL).
+    const holderId = this.nextHolderId++;
+    this.heldDependencies.set(holderId, []);
+    this.pinPaths(holderId, [path]);
+    this.transientExportPaths.set(path, (this.transientExportPaths.get(path) ?? 0) + 1);
+    try {
+      await this.ensureResources([path]);
+      if (this.book !== book) return undefined;
+      const loaded = book.resources.get(path);
+      if (!loaded || !isLoadedResource(loaded)) return undefined;
+      const blob = new Blob([loaded.data as BlobPart], { type: mediaType || "application/octet-stream" });
+      return { path, blob, mediaType };
+    } finally {
+      this.releaseHolder(holderId);
+      const remaining = (this.transientExportPaths.get(path) ?? 1) - 1;
+      if (remaining <= 0) this.transientExportPaths.delete(path);
+      else this.transientExportPaths.set(path, remaining);
+      if (
+        remaining <= 0 &&
+        this.book === book &&
+        this.protocolUrlFor(path) &&
+        !this.urls.has(path)
+      ) {
+        this.evictMedia(path);
+      }
+    }
+  }
+
   /** Metadata only: checking playback support must not extract media. */
   resourceMediaType(path: string): string | undefined {
     return this.book?.resources.get(path)?.mediaType;
   }
 
-  /** Inspect already loaded bytes without fetching or decoding another image. */
+  /** Inspect already loaded bytes (or a cached bounded header probe) without full decoding. */
   resourceRasterPixels(path: string): number | undefined {
+    const size = this.resourceRasterSize(path);
+    if (size) return size.width * size.height;
     const resource = this.book?.resources.get(path);
     if (resource && isLoadedResource(resource)) return rasterHeaderPixels(resource.data);
+    return undefined;
   }
 
-  resourceRasterSize(path: string) {
+  resourceRasterSize(path: string): { width: number; height: number } | undefined {
     const resource = this.book?.resources.get(path);
     if (resource && isLoadedResource(resource)) return rasterHeaderSize(resource.data);
+    return this.probedRasterSizes.get(path) ?? undefined;
+  }
+
+  /**
+   * Bounded 64 KiB `Range` header probe for protocol-backed raster images so
+   * ComicReaderView keeps exact pixel budgets and `targetHeight` downsampling
+   * on first display without inflating the whole image into JS heap (P2-02 #04).
+   */
+  async probeResourceRasterSize(
+    path: string,
+    signal?: AbortSignal,
+  ): Promise<{ width: number; height: number } | undefined> {
+    const existing = this.resourceRasterSize(path);
+    if (existing) return existing;
+    if (this.probedRasterSizes.has(path)) return undefined;
+    const book = this.book;
+    if (!book) return undefined;
+    const protocolUrl = this.protocolUrlFor(path);
+    if (!protocolUrl || typeof fetch !== "function") return undefined;
+    const inflight = this.pendingRasterProbes.get(path);
+    if (inflight) return inflight;
+    let probe: Promise<{ width: number; height: number } | undefined> | null = null;
+    probe = (async () => {
+      try {
+        const response = await fetch(protocolUrl, {
+          headers: { Range: "bytes=0-65535" },
+          signal,
+        });
+        if (!response.ok || this.book !== book) return undefined;
+        const buf = new Uint8Array(await response.arrayBuffer());
+        if (this.book !== book) return undefined;
+        const size = rasterHeaderSize(buf) ?? null;
+        this.probedRasterSizes.set(path, size);
+        return size ?? undefined;
+      } catch {
+        return undefined;
+      } finally {
+        if (this.pendingRasterProbes.get(path) === probe) {
+          this.pendingRasterProbes.delete(path);
+        }
+      }
+    })();
+    this.pendingRasterProbes.set(path, probe);
+    return probe;
   }
 
   /** One user-requested media entry, pinned until its decoder is detached. */
-  async acquireResource(path: string, signal?: AbortSignal): Promise<{ url: string; blob: Blob; release(): void }> {
+  async acquireResource(
+    path: string,
+    signal?: AbortSignal,
+  ): Promise<{ url: string; blob?: Blob; release(): void }> {
     const book = this.book;
     if (!book) throw new ArchiveClosedError();
     if (!book.resources.has(path)) {
       this.reportUnresolvedResources([path]);
       throw new Error("书内资源不存在");
+    }
+    signal?.throwIfAborted();
+    const protocolUrl = this.protocolUrlFor(path);
+    if (protocolUrl) {
+      return { url: protocolUrl, release: () => {} };
     }
     const holderId = this.nextHolderId++;
     this.heldDependencies.set(holderId, []);
@@ -195,7 +341,19 @@ export class ResourceServer {
     }
   }
 
+  private protocolUrlFor(path: string): string | undefined {
+    const cached = this.protocolUrls.get(path);
+    if (cached) return cached;
+    const url = this.book?.protocolUrlFor?.(path);
+    if (!url) return undefined;
+    this.protocolUrls.set(path, url);
+    this.protocolUrlToPath.set(url, path);
+    return url;
+  }
+
   private resourceUrl(path: string, enforceBudget = false): string | undefined {
+    const protocolUrl = this.protocolUrlFor(path);
+    if (protocolUrl) return protocolUrl;
     const cached = this.urls.get(path);
     if (cached) {
       this.touchMedia(path);
@@ -253,6 +411,28 @@ export class ResourceServer {
   acquireStylesheet(path: string, options: StylesheetInputs = {}) {
     if (!this.book) return undefined;
     return this.stylesheets.acquire(path, { archiveReferences: this.archiveReferences, ...options });
+  }
+
+  /** Return an existing shared stylesheet lease without triggering main-thread CSS rewriting. */
+  peekStylesheet(path: string, options: StylesheetInputs = {}) {
+    if (!this.book) return undefined;
+    return this.stylesheets.peek(path, { archiveReferences: this.archiveReferences, ...options });
+  }
+
+  /** Adopt a Worker-rewritten stylesheet into this book's shared cache. */
+  storeStylesheet(path: string, rewritten: PreRewrittenStylesheet, options: StylesheetInputs = {}) {
+    if (!this.book) return undefined;
+    return this.stylesheets.store(path, rewritten, { archiveReferences: this.archiveReferences, ...options });
+  }
+
+  /** Acquired dependency + stylesheet closure for a chapter (used to build Worker sanitize inputs). */
+  chapterClosureFor(chapterPath: string): ChapterDependencyClosure | undefined {
+    return this.dependencies?.knownClosure(chapterPath);
+  }
+
+  /** Structural count already computed when the chapter was analyzed in the Worker. */
+  cachedStructuralCount(chapterPath: string): number | undefined {
+    return this.dependencies?.structuralCount(chapterPath);
   }
 
   get stylesheetCacheStats() { return this.stylesheets.stats; }
@@ -339,11 +519,16 @@ export class ResourceServer {
           return holderId;
         }
         for (const path of batch) attempted.add(path);
-        await this.ensureResources(batch);
-        if (this.book !== book) throw new ArchiveClosedError();
-        for (const path of batch) {
-          const resource = book.resources.get(path);
-          if (!resource || !isLoadedResource(resource)) throw new Error(`书内资源读取未完成：${path}`);
+        // Binary assets backed by Tauri's `selis://` custom protocol stream
+        // directly to WebView without inflating bytes into JS heap.
+        const toExtract = batch.filter((path) => !this.protocolUrlFor(path));
+        if (toExtract.length > 0) {
+          await this.ensureResources(toExtract);
+          if (this.book !== book) throw new ArchiveClosedError();
+          for (const path of toExtract) {
+            const resource = book.resources.get(path);
+            if (!resource || !isLoadedResource(resource)) throw new Error(`书内资源读取未完成：${path}`);
+          }
         }
         const discovered = await dependencies.collect(chapterPath);
         // Parsing can yield too: a closed book must never acquire new holders.
@@ -403,9 +588,15 @@ export class ResourceServer {
   }
 
   revokeAll(): void {
+    getChapterPipelineClient().evictBook(this.bookSessionId);
     this.stylesheets.clear();
     for (const { url } of this.urls.values()) URL.revokeObjectURL(url);
     this.urls.clear();
+    this.protocolUrls.clear();
+    this.protocolUrlToPath.clear();
+    this.probedRasterSizes.clear();
+    this.pendingRasterProbes.clear();
+    this.transientExportPaths.clear();
     this.textCache.clear();
     this.textCacheBytes = 0;
     this.countedMediaPaths.clear();
@@ -490,7 +681,9 @@ export class ResourceServer {
     const res = this.book?.resources.get(path);
     if (!res || !isLoadedResource(res)) return;
     const bytes = res.data.byteLength;
-    this.stylesheets.invalidateResource(path);
+    if (!this.protocolUrls.has(path) || this.urls.has(path) || this.textCache.has(path)) {
+      this.stylesheets.invalidateResource(path);
+    }
     const url = this.urls.get(path);
     if (url) {
       URL.revokeObjectURL(url.url);

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isValidUiScale } from "./uiScale";
 import type { PortablePreferences } from "../core/portableState/portable-state-types";
 import { normalizePageOptions } from "../render/pageLayout";
@@ -159,9 +159,53 @@ export function useReaderSettings() {
   return { settings, setSettings, uiScale, settingsActions };
 }
 
+export interface ReaderSettingsPersistenceOptions {
+  /** Pause synchronous localStorage writes during live slider preview drags. */
+  paused?: boolean;
+}
+
 /** Called at the host's original persistence position to retain effect ordering. */
-export function useReaderSettingsPersistence(settings: ReaderSettings, uiScale: number): void {
+export function useReaderSettingsPersistence(
+  settings: ReaderSettings,
+  uiScale: number,
+  options?: ReaderSettingsPersistenceOptions,
+): () => void {
+  const paused = options?.paused === true;
+  const latestRef = useRef({ settings, uiScale });
+  latestRef.current = { settings, uiScale };
+  const lastPersistedJsonRef = useRef<string | null>(null);
+
+  const flushNow = useCallback((): void => {
+    const current = latestRef.current;
+    const saved = toSavedReaderSettings(current.settings, current.uiScale);
+    const serialized = JSON.stringify(saved);
+    if (serialized === lastPersistedJsonRef.current) return;
+    writeSavedSettings(saved);
+    lastPersistedJsonRef.current = serialized;
+  }, []);
+
   useEffect(() => {
-    writeSavedSettings(toSavedReaderSettings(settings, uiScale));
-  }, [settings, uiScale]);
+    if (paused) return;
+    flushNow();
+  }, [settings, uiScale, paused, flushNow]);
+
+  useEffect(() => {
+    const onPageHide = (): void => flushNow();
+    const onVisibilityChange = (): void => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+        flushNow();
+      }
+    };
+    const win = typeof window !== "undefined" ? window : null;
+    const doc = typeof document !== "undefined" ? document : null;
+    win?.addEventListener("pagehide", onPageHide);
+    doc?.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      win?.removeEventListener("pagehide", onPageHide);
+      doc?.removeEventListener("visibilitychange", onVisibilityChange);
+      flushNow();
+    };
+  }, [flushNow]);
+
+  return flushNow;
 }

@@ -1,12 +1,14 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Segmented } from "../controls/Segmented";
 import { CloseIcon, HistoryBackIcon, ShareIcon } from "../readerIcons";
 import { useScrollEdgeFade } from "../scrollEdgeFade";
+import { useSheetDrag } from "../sheetDrag";
 import { useUiText } from "../localization/UiLanguageProvider";
 import type { ShareDraft } from "../readerForeground";
+import { ShareCardAsyncRenderer } from "../../features/reader-chrome/shareCardAsyncRenderer";
 import { coverToneFromImage } from "./coverTone";
 import type { ShareCardContent, ShareCardOptions } from "./shareCardModel";
-import { drawShareCard, shareCardHeight, shareCardPng } from "./shareCardRenderer";
+import { renderShareCardToCanvas, shareCardPng } from "./shareCardRenderer";
 import { useShareOptions } from "./shareOptions";
 import {
   canCopyImage, copyShareImage, copyShareText, saveShareImage, saveShareImageToGallery, shareActions, shareFileName,
@@ -31,6 +33,7 @@ export interface ShareSheetProps {
   draft: ShareDraft;
   book: ShareSheetBook;
   surface: ShareSurface;
+  closing?: boolean;
   onClose(): void;
   onNotice(text: string, kind: "ok" | "warn" | "error"): void;
 }
@@ -40,7 +43,7 @@ export interface ShareSheetProps {
  * that exports the PNG, the card choices, and the platform's share actions.
  * A centred dialog on desktop, a bottom sheet on phones (CSS only).
  */
-export function ShareSheet({ draft, book, surface, onClose, onNotice }: ShareSheetProps) {
+export function ShareSheet({ draft, book, surface, closing = false, onClose, onNotice }: ShareSheetProps) {
   const { t } = useUiText();
   const { shareOptions: options, updateShareOptions } = useShareOptions();
   const source = useMemo(() => createShareSource(draft), [draft]);
@@ -90,21 +93,60 @@ export function ShareSheet({ draft, book, surface, onClose, onNotice }: ShareShe
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
+  const sheetRef = useRef<HTMLDivElement>(null);
+  const backdropRef = useRef<HTMLDivElement>(null);
+  const asyncRendererRef = useRef<ShareCardAsyncRenderer | null>(null);
+
+  const isPortraitPhoneSheet = useCallback(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
+    return window.matchMedia("(max-width: 620px) and (orientation: portrait)").matches;
+  }, []);
+
+  const sheetDrag = useSheetDrag({
+    sheetRef,
+    backdropRef,
+    disabled: closing,
+    onDismiss: onClose,
+  });
+
+  const headGrip = {
+    ...sheetDrag.grip,
+    onPointerDown(event: React.PointerEvent<HTMLElement>) {
+      if (!isPortraitPhoneSheet()) return;
+      if ((event.target as HTMLElement | null)?.closest("button, input, select, textarea")) return;
+      sheetDrag.grip.onPointerDown(event);
+    },
+  };
+
   useScrollEdgeFade(stageRef, long);
   useLayoutEffect(() => {
     if (stageRef.current) stageRef.current.scrollTop = 0;
   }, [options.ratio]);
   const [truncated, setTruncated] = useState(false);
-  useLayoutEffect(() => {
-    const canvas = canvasRef.current;
-    const ctx = canvas?.getContext("2d");
-    if (!canvas || !ctx) return;
-    const assets = { cover, coverTone };
-    const height = shareCardHeight(ctx, content, options, assets);
-    if (canvas.width !== 1080) canvas.width = 1080;
-    if (canvas.height !== height) canvas.height = height;
-    const result = drawShareCard(ctx, content, options, assets);
-    setTruncated(result.truncated);
+
+  // P1-04: StrictMode 重放 effect 时必须为每次挂载创建配对的新 renderer，避免首次 cleanup 永久 dispose。
+  useEffect(() => {
+    const renderer = new ShareCardAsyncRenderer();
+    asyncRendererRef.current = renderer;
+    return () => {
+      renderer.dispose();
+      if (asyncRendererRef.current === renderer) {
+        asyncRendererRef.current = null;
+      }
+    };
+  }, []);
+
+  // P1-04: 将 1080×1440+ 大画布预览渲染移出同步 useLayoutEffect，由 rAF 异步合并绘制且只执行单次排版测算。
+  useEffect(() => {
+    const renderer = asyncRendererRef.current;
+    if (!renderer) return;
+    renderer.schedule(() => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const result = renderShareCardToCanvas(canvas, content, options, { cover, coverTone });
+      if (result) setTruncated(result.truncated);
+    });
+    return () => renderer.cancelPending();
   }, [content, options, cover, coverTone]);
 
   const [copyImageFailed, setCopyImageFailed] = useState(false);
@@ -116,6 +158,8 @@ export function ShareSheet({ draft, book, surface, onClose, onNotice }: ShareShe
     setBusy(true);
     try {
       const fileName = shareFileName(book.title);
+      // 若预览帧仍在排队，导出 PNG 前同步冲刷最新画布，确保导出绝不为空或旧图。
+      if (action !== "copyText") asyncRendererRef.current?.flush();
       const png = action === "copyText" ? null : await shareCardPng(canvasRef.current!);
       switch (action) {
         case "copyText":
@@ -158,15 +202,22 @@ export function ShareSheet({ draft, book, surface, onClose, onNotice }: ShareShe
   const identity = [book.title, book.author].filter(Boolean).join(" · ");
   const availableRecent = recent && intersectShareRange(recent, excerpt.bounds);
   return <>
-    <div className="share-backdrop" aria-hidden="true" onClick={onClose} />
-    <div className="share-sheet" role="dialog" aria-modal="true" aria-labelledby="share-sheet-title" onKeyDown={(event) => {
-      if (event.key !== "Tab") return;
-      const focusable = [...event.currentTarget.querySelectorAll<HTMLElement>("button:not(:disabled), [tabindex='0']")].filter((el) => el.tabIndex >= 0 && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden");
-      const target = event.shiftKey ? focusable[focusable.length - 1] : focusable[0];
-      const boundary = event.shiftKey ? focusable[0] : focusable[focusable.length - 1];
-      if (event.target === boundary && target) { event.preventDefault(); target.focus(); }
-    }}>
-      <header className="share-head">
+    <div ref={backdropRef} className={`share-backdrop${closing ? " is-closing" : ""}`} aria-hidden="true" onClick={onClose} />
+    <div
+      ref={sheetRef}
+      className={`share-sheet${closing ? " is-closing" : ""}${sheetDrag.dragging ? " is-dragging" : ""}`}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="share-sheet-title"
+      onKeyDown={(event) => {
+        if (event.key !== "Tab") return;
+        const focusable = [...event.currentTarget.querySelectorAll<HTMLElement>("button:not(:disabled), [tabindex='0']")].filter((el) => el.tabIndex >= 0 && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden");
+        const target = event.shiftKey ? focusable[focusable.length - 1] : focusable[0];
+        const boundary = event.shiftKey ? focusable[0] : focusable[focusable.length - 1];
+        if (event.target === boundary && target) { event.preventDefault(); target.focus(); }
+      }}
+    >
+      <header className="share-head" {...headGrip}>
         <span className="share-grabber" aria-hidden="true" />
         <div className="share-title-group"><h1 id="share-sheet-title">{t("share.title")}</h1><span>{identity}</span></div>
         <button type="button" autoFocus className="ui-quiet-btn share-close" aria-label={t("share.close")} title={t("share.close")} onClick={onClose}><CloseIcon /></button>

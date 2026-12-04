@@ -37,7 +37,7 @@ function hostOf(url: string): string {
 
 function Bar({ value, total }: { value: number; total: number }) {
   const ratio = total > 0 ? Math.min(1, Math.max(0, value / total)) : 0;
-  return <div className="cloud-upload-bar" role="presentation"><span style={{ width: `${(ratio * 100).toFixed(1)}%` }} /></div>;
+  return <div className="cloud-upload-bar" role="presentation"><span style={{ transform: `scaleX(${ratio})` }} /></div>;
 }
 
 function Spinner() {

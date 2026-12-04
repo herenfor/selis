@@ -39,12 +39,12 @@ export function SaveFailureDialog(props: SaveFailureDialogProps) {
     return () => window.removeEventListener("keydown", onKey, true);
   }, [onDismiss]);
 
-  const leaveLabel = props.prompt.kind === "window"
-    ? t("notice.saveExit.closeWindow")
-    : t("notice.saveExit.leaveShelf");
-  const hint = props.prompt.kind === "window"
-    ? t("notice.saveExit.window.hint")
-    : t("notice.saveExit.shelf.hint");
+  const leaveLabel = props.prompt.kind === "shelf"
+    ? t("notice.saveExit.leaveShelf")
+    : t("notice.saveExit.closeWindow");
+  const hint = props.prompt.kind === "shelf"
+    ? t("notice.saveExit.shelf.hint")
+    : t("notice.saveExit.window.hint");
 
   return (
     <div className="shelf-confirm-backdrop" onClick={onDismiss}>

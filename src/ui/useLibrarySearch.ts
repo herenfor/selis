@@ -79,20 +79,67 @@ export function useLibrarySearchRuntime(isTauriEnv: () => boolean, readerPriorit
     librarySearchRuntime.setConcurrency(effectiveCorpusConcurrency);
     saveCorpusConcurrencyPreference(corpusConcurrencyPreference);
   }, [corpusConcurrencyPreference, effectiveCorpusConcurrency, librarySearchRuntime]);
-  return { librarySearchRuntime, librarySearchSnapshot, logicalCores,
-    corpusConcurrencyPreference, setCorpusConcurrencyPreference, recommendedCorpusConcurrency };
+  return useMemo(() => ({
+    librarySearchRuntime,
+    librarySearchSnapshot,
+    logicalCores,
+    corpusConcurrencyPreference,
+    setCorpusConcurrencyPreference,
+    recommendedCorpusConcurrency,
+  }), [
+    corpusConcurrencyPreference,
+    librarySearchRuntime,
+    librarySearchSnapshot,
+    logicalCores,
+    recommendedCorpusConcurrency,
+  ]);
 }
 
-export function useLibrarySearchBooks({ runtime, librarySearchRuntime, shelfEntries }: {
-  runtime: RuntimeCapabilities; librarySearchRuntime: LibrarySearchRuntime; shelfEntries: ShelfEntry[];
+export function useLibrarySearchBooks({ runtime, librarySearchRuntime, shelfEntries, txtEncodingRevision = 0 }: {
+  runtime: RuntimeCapabilities; librarySearchRuntime: LibrarySearchRuntime; shelfEntries: ShelfEntry[]; txtEncodingRevision?: number;
 }) {
+  const shelfEntriesRef = useRef(shelfEntries);
+  shelfEntriesRef.current = shelfEntries;
+  const lastSyncedRef = useRef<{
+    runtime: LibrarySearchRuntime;
+    platform: RuntimeCapabilities["platform"];
+    signature: string;
+    txtEncodingRevision: number;
+  } | null>(null);
+  const candidateSignature = useMemo(() => {
+    const rows: Array<readonly [string, string, string, string, string, string, string, number, number]> = [];
+    for (const entry of shelfEntries) {
+      if (!entry.contentHash || /\.(?:cbz|zip|pdf)$/i.test(entry.fileName)) continue;
+      rows.push([
+        entry.id,
+        entry.fileName,
+        textEncodingFromPath(entry.chapterPath) ?? "",
+        entry.contentHash,
+        entry.title,
+        entry.creator,
+        entry.language ?? "",
+        entry.available !== false ? 1 : 0,
+        entry.fileSize,
+      ]);
+    }
+    return JSON.stringify(rows);
+  }, [shelfEntries]);
+
   // 全库搜索属于应用级运行时：两个 UI 入口只订阅，不以面板生命周期
   // 启停任务。书架变化只更新候选，下次状态检查/续建会精确补齐。
   useEffect(() => {
     // Another shelf's books are never index candidates; the library's set stays as it was.
     if (!activeShelfSpace().policy.libraryServices) return;
+    if (
+      lastSyncedRef.current?.runtime === librarySearchRuntime &&
+      lastSyncedRef.current.platform === runtime.platform &&
+      lastSyncedRef.current.signature === candidateSignature &&
+      lastSyncedRef.current.txtEncodingRevision === txtEncodingRevision
+    ) {
+      return;
+    }
     const nativeArchive = isTauriEnv() && Boolean(getShelfStore().openArchive);
-    librarySearchRuntime.setBooks(shelfEntries
+    librarySearchRuntime.setBooks(shelfEntriesRef.current
       .filter((entry): entry is ShelfEntry & { contentHash: string } => Boolean(entry.contentHash) && !/\.(?:cbz|zip|pdf)$/i.test(entry.fileName))
       .map((entry) => ({
         id: entry.id,
@@ -111,7 +158,13 @@ export function useLibrarySearchBooks({ runtime, librarySearchRuntime, shelfEntr
           ? { openArchiveInput: () => createShelfBookArchiveInput(entry.contentHash!, textEncodingFromPath(entry.chapterPath) || localStorage.getItem(`epub-reader:txt-encoding:${entry.id}`) || undefined) }
           : {}),
       })));
-  }, [librarySearchRuntime, shelfEntries]);
+    lastSyncedRef.current = {
+      runtime: librarySearchRuntime,
+      platform: runtime.platform,
+      signature: candidateSignature,
+      txtEncodingRevision,
+    };
+  }, [librarySearchRuntime, runtime.platform, candidateSignature, txtEncodingRevision]);
 }
 
 export function useLibrarySearchResults(librarySearchSnapshot: LibrarySearchSnapshot,

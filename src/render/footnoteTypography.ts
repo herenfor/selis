@@ -2,6 +2,7 @@ import type { FootnoteInfo } from "./footnotes";
 import { DEFAULT_SETTINGS } from "./settings";
 import { mapCssUrls } from "./cssRewrite";
 import { DEFAULT_FONT_FAMILY, escapeCssString } from "./sanitize";
+import { isLocalBookResourceUrl } from "../platform/selisProtocol";
 
 const contentTags = new Set("a b bdi bdo blockquote br cite code dd div dl dt em figcaption figure i img kbd li mark ol p pre q rp rt ruby s samp small span strong sub sup table tbody td th tr u ul wbr".split(" "));
 const ignoredTags = new Set(["style", "link", "script", "template"]);
@@ -12,11 +13,22 @@ function familyKey(value: string): string {
   return value.trim().replace(/^(["'])(.*)\1$/, "$2").toLowerCase();
 }
 
+export interface FootnoteTypographyOptions {
+  /** Optional book-scoped predicate limiting copied `@font-face` URLs to THIS book's ResourceServer. */
+  readonly isAllowedFontUrl?: (url: string) => boolean;
+}
+
 /** Only carry font data the chapter could load under its own font-src policy. */
-function embeddedSources(style: CSSStyleDeclaration): string {
+function embeddedSources(
+  style: CSSStyleDeclaration,
+  isAllowedFontUrl?: (url: string) => boolean,
+): string {
   const urls: string[] = [];
   mapCssUrls(style.getPropertyValue("src"), (token, href) => {
-    if (/^(?:blob:|data:)/i.test(href)) urls.push(`url("${escapeCssString(href)}")`);
+    const allowed = isAllowedFontUrl
+      ? (isAllowedFontUrl(href) || /^data:/i.test(href))
+      : (isLocalBookResourceUrl(href) || /^data:/i.test(href));
+    if (allowed) urls.push(`url("${escapeCssString(href)}")`);
     return token;
   });
   return urls.join(", ");
@@ -51,7 +63,11 @@ function chapterFaces(doc: Document): Map<string, CSSStyleDeclaration[]> {
 }
 
 /** Make a display copy while the source note still has its authored cascade and live blob URLs. */
-export function footnoteTypography(info: FootnoteInfo, marker: HTMLAnchorElement): { html: string; fontFaceCss: string } | undefined {
+export function footnoteTypography(
+  info: FootnoteInfo,
+  marker: HTMLAnchorElement,
+  options?: FootnoteTypographyOptions,
+): { html: string; fontFaceCss: string } | undefined {
   const doc = info.target.ownerDocument;
   const view = doc.defaultView;
   if (!view?.getComputedStyle || !doc.styleSheets) return;
@@ -71,7 +87,7 @@ export function footnoteTypography(info: FootnoteInfo, marker: HTMLAnchorElement
         alias = `selis-footnote-${scope}-${aliases.size}`;
         aliases.set(key, alias);
         for (const entry of entries) {
-          const src = embeddedSources(entry);
+          const src = embeddedSources(entry, options?.isAllowedFontUrl);
           if (!src) continue;
           const descriptors = faceDescriptors.filter((name) => entry.getPropertyValue(name))
             .map((name) => `${name}: ${entry.getPropertyValue(name)};`).join(" ");
@@ -108,7 +124,7 @@ export function footnoteTypography(info: FootnoteInfo, marker: HTMLAnchorElement
     }
     if (tag === "img") {
       const src = source.getAttribute("src") ?? "";
-      if (/^(?:blob:|data:image\/|https?:)/i.test(src)) el.setAttribute("src", src);
+      if (isLocalBookResourceUrl(src) || /^(?:data:image\/|https?:)/i.test(src)) el.setAttribute("src", src);
       el.setAttribute("alt", source.getAttribute("alt") ?? "");
     }
     if (source.classList.contains("duokan-footnote-content")) el.className = "duokan-footnote-content";

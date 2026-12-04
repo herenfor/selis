@@ -5,7 +5,7 @@
   left: 0;
   right: 0;
   z-index: 35;
-  height: 26px;
+  height: 38px;
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
@@ -41,7 +41,6 @@
 }
 
 .whisper-footer.is-hovered {
-  height: 38px;
   background: color-mix(in srgb, var(--bg, #ffffff) 92%, transparent);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
@@ -54,17 +53,20 @@
   position: relative;
   width: 100%;
   max-width: 520px;
-  margin: 0 auto;
-  height: 0;
+  margin: 0 auto 3px;
+  height: 12px;
   opacity: 0;
+  pointer-events: none;
   overflow: visible;
-  transition: opacity 180ms ease, height 180ms cubic-bezier(0.16, 1, 0.3, 1), margin-bottom 180ms ease;
+  transform: translate3d(0, 4px, 0) scaleY(0.75);
+  transform-origin: bottom center;
+  transition: opacity 180ms ease, transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .whisper-footer.is-hovered .whisper-scrubber-wrap {
-  height: 12px;
   opacity: 1;
-  margin-bottom: 3px;
+  pointer-events: auto;
+  transform: translate3d(0, 0, 0) scaleY(1);
 }
 
 /* 拖拽专属全屏透明拦截罩：捕获鼠标并彻底屏蔽划词、点击与其它界面事件 */
@@ -83,11 +85,8 @@
   position: relative;
   width: 100%;
   height: 4px;
-  background: color-mix(in srgb, var(--fg) 14%, transparent);
-  border-radius: var(--r-xs);
   cursor: pointer;
   margin-top: 4px;
-  transition: height 120ms ease;
   touch-action: none;
 }
 
@@ -112,20 +111,28 @@
   transform: scaleX(-1);
 }
 
-.whisper-scrubber-track:hover {
-  height: 6px;
-  margin-top: 3px;
+.whisper-scrubber-rail {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--r-xs);
+  background: color-mix(in srgb, var(--fg) 14%, transparent);
+  overflow: hidden;
+  transition: transform 120ms ease;
+}
+
+.whisper-scrubber-track:hover .whisper-scrubber-rail {
+  transform: scaleY(1.5);
 }
 
 .whisper-scrubber-fill {
   position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
+  inset: 0;
+  width: 100%;
   background: var(--accent, #6366f1);
   border-radius: var(--r-xs);
   pointer-events: none;
-  transition: width 100ms ease-out;
+  transform-origin: left center;
+  transition: transform 100ms ease-out;
 }
 
 /* 章节刻度点：以进度轴中线定位，悬停时轴变粗也保持上下居中。 */
@@ -136,19 +143,28 @@
   height: 6px;
   background: color-mix(in srgb, var(--fg) 35%, transparent);
   border-radius: 1px;
-  transform: translate(-50%, -50%);
+  transform: translate3d(-50%, -50%, 0);
   pointer-events: none;
   transition: transform 120ms ease, background-color 120ms ease;
 }
 
 .whisper-chapter-tick.current {
   background: var(--accent, #6366f1);
-  height: 8px;
+  transform: translate3d(-50%, -50%, 0) scaleY(1.33);
+}
+
+/* 拖拽指示滑块定位槽（百分比 translate3d 随轨道同宽缩放） */
+.whisper-scrubber-thumb-slot {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  transition: transform 100ms ease-out;
 }
 
 /* 拖拽指示滑块 */
 .whisper-scrubber-thumb {
   position: absolute;
+  left: 0;
   top: 50%;
   width: 12px;
   height: 12px;
@@ -156,26 +172,35 @@
   background: #ffffff;
   border: 2px solid var(--accent, #6366f1);
   box-shadow: 0 1px 5px rgba(0, 0, 0, 0.3);
-  transform: translate(-50%, -50%);
+  transform: translate3d(-50%, -50%, 0);
   pointer-events: none;
   transition: transform 100ms ease, box-shadow 100ms ease;
 }
 
 .whisper-scrubber-track:hover .whisper-scrubber-thumb,
 .whisper-scrubber-thumb.is-dragging {
-  transform: translate(-50%, -50%) scale(1.3);
+  transform: translate3d(-50%, -50%, 0) scale(1.3);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
 }
 
 /* 拖拽中禁用平滑过渡，实现跟手零延迟 */
 .whisper-scrubber-track.is-dragging .whisper-scrubber-fill,
+.whisper-scrubber-track.is-dragging .whisper-scrubber-thumb-slot,
 .whisper-scrubber-thumb.is-dragging {
   transition: none !important;
+}
+
+/* 悬停提示浮层定位槽 */
+.whisper-scrub-tooltip-slot {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
 }
 
 /* 悬停提示浮层 */
 .whisper-scrub-tooltip {
   position: absolute;
+  left: 0;
   bottom: 16px;
   transform: translateX(-50%);
   padding: 3px 8px;
@@ -188,7 +213,14 @@
   white-space: nowrap;
   pointer-events: none;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+  opacity: 0;
+  visibility: hidden;
   --popover-side: 1; /* above the bar */
+}
+
+.whisper-scrub-tooltip.is-visible {
+  opacity: 1;
+  visibility: visible;
   animation: var(--popover-enter);
 }
 
@@ -273,6 +305,8 @@
   height: auto;
   max-width: none;
   opacity: 1;
+  pointer-events: auto;
+  transform: none;
   margin-bottom: 0;
 }
 

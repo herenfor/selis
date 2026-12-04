@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
 import { createReactDomHarness } from "../test/reactDomHarness";
+import { InteractionIdleGate } from "../features/reader-runtime/interactionIdleGate";
 import {
   nextPanelWarmBatch,
   PanelPaintWarmup,
@@ -27,49 +28,54 @@ describe("panel paint warm-up", () => {
     expect(nextPanelWarmBatch(batches, new Set<PanelWarmStage>(["aa", "toc", "aa-detailed"]))).toBeNull();
   });
 
-  it("draws veil batches back to back holding the veil, then idle batches on quiet reading, never twice in a run", async () => {
+  it("draws formerly-veil and idle batches strictly on idle, aborts on interrupt, and never warms twice in a run", async () => {
     vi.useFakeTimers();
     const dom = createReactDomHarness({ animationFrames: FRAME });
     let api!: ReturnType<typeof usePanelPaintWarmup>;
-    const veil: PanelWarmBatch[] = [["search"]];
-    const idle: PanelWarmBatch[] = [["reading"], ["fonts"]];
-    const Probe = (props: { ready: boolean }) => { api = usePanelPaintWarmup(props.ready, veil.map((b) => [...b]), idle.map((b) => [...b])); return null; };
+    const batches: PanelWarmBatch[] = [["aa"], ["toc"], ["reading"], ["fonts"]];
+    const Probe = (props: { ready: boolean }) => {
+      api = usePanelPaintWarmup(props.ready, batches.map((b) => [...b]));
+      return null;
+    };
     const advance = (ms: number) => dom.run(() => { vi.advanceTimersByTime(ms); });
-    const drawn = () => (["search", "reading", "fonts"] as const).filter((s) => api.warming(s));
+    const drawn = () => (["aa", "toc", "reading", "fonts"] as const).filter((s) => api.warming(s));
     const hold = (batch: PanelWarmBatch) => 2 * FRAME + panelWarmHold(batch);
     try {
       await dom.render(createElement(Probe, { ready: false }));
-      expect(api.pending).toBe(false);
-
-      // Veil batch: holds the veil and ignores reading input.
-      await dom.render(createElement(Probe, { ready: true }));
-      expect(drawn()).toEqual(["search"]);
-      expect(api.pending).toBe(true);
-      await dom.run(() => api.interrupt());
-      expect(drawn()).toEqual(["search"]);
-      // Not ready any more (a panel opened): the batch ends and the veil is not held.
-      await dom.render(createElement(Probe, { ready: false }));
       expect(drawn()).toEqual([]);
-      expect(api.pending).toBe(false);
-      await dom.render(createElement(Probe, { ready: true }));
-      await advance(hold(veil[0]));
-      expect(drawn()).toEqual([]);
-      expect(api.pending).toBe(false);
 
-      // Idle batches wait for quiet reading (after the next tick); input mid-batch defers it.
-      await advance(PANEL_WARM_IDLE_DELAY_MS + 1);
-      expect(drawn()).toEqual(["reading"]);
+      // No uninterruptible veil path: ready=true waits for quiet idle delay before warming "aa".
+      await dom.render(createElement(Probe, { ready: true }));
+      expect(drawn()).toEqual([]);
+      await advance(PANEL_WARM_IDLE_DELAY_MS - 1);
+      expect(drawn()).toEqual([]);
+      await advance(1);
+      expect(drawn()).toEqual(["aa"]);
+
+      // Interrupt mid-batch aborts immediately and defers for the quiet delay.
       await dom.run(() => api.interrupt());
       expect(drawn()).toEqual([]);
       await advance(PANEL_WARM_IDLE_DELAY_MS - 1);
       expect(drawn()).toEqual([]);
       await advance(1);
+      expect(drawn()).toEqual(["aa"]);
+
+      // Completes "aa", observes idle gap, then warms "toc", "reading", "fonts".
+      await advance(hold(batches[0]));
+      expect(drawn()).toEqual([]);
+      await advance(PANEL_WARM_IDLE_GAP_MS - 1);
+      expect(drawn()).toEqual([]);
+      await advance(1);
+      expect(drawn()).toEqual(["toc"]);
+      await advance(hold(batches[1]));
+      expect(drawn()).toEqual([]);
+      await advance(PANEL_WARM_IDLE_GAP_MS);
       expect(drawn()).toEqual(["reading"]);
-      await advance(hold(idle[0]));
+      await advance(hold(batches[2]));
       expect(drawn()).toEqual([]);
       await advance(PANEL_WARM_IDLE_GAP_MS);
       expect(drawn()).toEqual(["fonts"]);
-      await advance(hold(idle[1]));
+      await advance(hold(batches[3]));
       expect(drawn()).toEqual([]);
 
       // Drawn batches are not drawn again in this run.
@@ -77,9 +83,52 @@ describe("panel paint warm-up", () => {
       await dom.render(createElement(Probe, { ready: true }));
       await advance(5000);
       expect(drawn()).toEqual([]);
-      expect(api.pending).toBe(false);
     } finally {
       await dom.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("defers and aborts warming on InteractionIdleGate holds and inputs without disposing the shared gate", async () => {
+    vi.useFakeTimers();
+    const dom = createReactDomHarness({ animationFrames: FRAME });
+    const gate = new InteractionIdleGate();
+    let api!: ReturnType<typeof usePanelPaintWarmup>;
+    const batches: PanelWarmBatch[] = [["aa-detailed"], ["more"]];
+    const Probe = (props: { ready: boolean }) => {
+      api = usePanelPaintWarmup(props.ready, batches, gate);
+      return null;
+    };
+    const advance = (ms: number) => dom.run(() => { vi.advanceTimersByTime(ms); });
+    const hold = (batch: PanelWarmBatch) => 2 * FRAME + panelWarmHold(batch);
+    try {
+      gate.beginHold("opening-anim");
+      await dom.render(createElement(Probe, { ready: true }));
+      await advance(PANEL_WARM_IDLE_DELAY_MS * 3);
+      expect(api.warming("aa-detailed")).toBe(false);
+
+      await dom.run(() => gate.endHold("opening-anim"));
+      await advance(PANEL_WARM_IDLE_DELAY_MS - 1);
+      expect(api.warming("aa-detailed")).toBe(false);
+      await advance(1);
+      expect(api.warming("aa-detailed")).toBe(true);
+
+      await dom.run(() => gate.noteInput());
+      expect(api.warming("aa-detailed")).toBe(false);
+      await advance(PANEL_WARM_IDLE_DELAY_MS);
+      expect(api.warming("aa-detailed")).toBe(true);
+      await advance(hold(batches[0]));
+      expect(api.warming("aa-detailed")).toBe(false);
+
+      await advance(PANEL_WARM_IDLE_GAP_MS);
+      expect(api.warming("more")).toBe(true);
+      await advance(hold(batches[1]));
+      expect(api.warming("more")).toBe(false);
+
+      await dom.dispose();
+      expect(gate.isBusy()).toBe(false);
+    } finally {
+      gate.dispose();
       vi.useRealTimers();
     }
   });

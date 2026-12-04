@@ -25,8 +25,12 @@ import { expediteChapterHandoff } from "../render/chapterHandoffMotion";
 import { surfaceBackground } from "./readerSurfaceBackground";
 
 const KEYFRAMES = 32;
-const COVER_SHADOW = "34px 0 46px rgba(0, 0, 0, .38)";
-const COVER_SHADOW_PREV = "-34px 0 46px rgba(0, 0, 0, .38)";
+const COVER_SHADOW_ATTR = "data-cover-shadow";
+const COVER_SHADOW_WIDTH_PX = 28;
+const COVER_SHADOW_GRADIENT_NEXT =
+  "linear-gradient(to right, rgba(0, 0, 0, 0.24), rgba(0, 0, 0, 0.07) 45%, transparent)";
+const COVER_SHADOW_GRADIENT_PREV =
+  "linear-gradient(to left, rgba(0, 0, 0, 0.24), rgba(0, 0, 0, 0.07) 45%, transparent)";
 
 type SeamElement = HTMLElement;
 
@@ -42,8 +46,9 @@ export type SeamMotion = "slide" | "cover";
  * 第 k 屏平移 s·(k·W − p)（s 为阅读方向，RTL 为 −1），p 为阅读偏移。两屏时即原来的
  * lead（−s·p）与 trail（s·(W−p)）。
  *
- * 覆盖模式只移动当前章那一屏：相邻章停在原位从下方露出，当前章带前缘阴影滑出，
- * 露出的目标页随进度由 0.94 提亮到 1；位置仍是同一阅读偏移，拖动/中断/落定不变。
+ * 覆盖模式只移动当前章那一屏：相邻章停在原位从下方露出，当前章带静态渐变前缘阴影
+ * 在合成层滑出（不再使用全屏动态 `filter: brightness()`，避免每帧重算整屏滤镜）；
+ * 位置仍是同一阅读偏移，拖动/中断/落定不变。
  */
 export class ChapterSeamDriver implements PageMotionDriver {
   private running: Animation[] = [];
@@ -55,8 +60,9 @@ export class ChapterSeamDriver implements PageMotionDriver {
   private readonly cover: boolean;
   private readonly origin: number;
   private readonly target: number;
-  private readonly coverRestore: Array<{ screen: SeamElement; background: string; filter: string }> = [];
-  private targetBaseFilter = "";
+  private readonly physicalNext: boolean;
+  private readonly coverRestore: Array<{ screen: SeamElement; background: string }> = [];
+  private coverShadowEl: HTMLElement | null = null;
 
   /** The running seam turn; while one runs, background sync waits. */
   private get animations(): Animation[] {
@@ -80,11 +86,13 @@ export class ChapterSeamDriver implements PageMotionDriver {
     private readonly onFault: (error: unknown) => void,
     motion: SeamMotion = "slide",
     origin = 0,
+    private readonly cachedSurfaceBackground: string | null = null,
   ) {
     this.sign = pageAxisSign(progression);
     this.origin = origin;
     this.target = screens.length === 2 ? 1 - origin : -1;
     this.cover = motion === "cover" && this.target >= 0;
+    this.physicalNext = (this.target > this.origin ? 1 : -1) * this.sign === 1;
     this.held = initialPosition;
     if (this.cover) this.prepareCover();
     this.apply(initialPosition);
@@ -129,19 +137,24 @@ export class ChapterSeamDriver implements PageMotionDriver {
     }
     const desktop = plan.curve === "ease-out-cubic";
     const frames: Keyframe[][] = this.screens.map(() => []);
+    const shadowFrames: Keyframe[] = [];
     const steps = desktop ? 1 : KEYFRAMES;
     for (let k = 0; k <= steps; k++) {
       const progress = desktop ? k : settleProgress(plan, k / KEYFRAMES);
       const at = from + (position - from) * progress;
       const offset = desktop ? undefined : k / KEYFRAMES;
-      const coverProgress = this.coverProgress(at);
       this.screens.forEach((_, index) => {
         const frame: Keyframe = this.cover && index === this.target
-          ? { transform: this.transform(index, index * this.width), filter: this.coverFilter(coverProgress) }
+          ? { transform: this.transform(index, index * this.width) }
           : { transform: this.transform(index, at) };
         if (offset !== undefined) frame.offset = offset;
         frames[index].push(frame);
       });
+      if (this.coverShadowEl) {
+        const frame: Keyframe = { transform: this.shadowTransform(at) };
+        if (offset !== undefined) frame.offset = offset;
+        shadowFrames.push(frame);
+      }
     }
     const timing: KeyframeAnimationOptions = {
       duration: plan.durationMs,
@@ -152,6 +165,9 @@ export class ChapterSeamDriver implements PageMotionDriver {
     try {
       // 同一任务内创建：各段动画同帧开始，同一时长与曲线，始终严丝合缝。
       this.screens.forEach((screen, index) => animations.push(screen.animate(frames[index], timing)));
+      if (this.coverShadowEl && typeof this.coverShadowEl.animate === "function") {
+        animations.push(this.coverShadowEl.animate(shadowFrames, timing));
+      }
     } catch (error) {
       // 只建成一部分时先收回；宿主在 onFault 里撤销整个联动（此后 done 不再有效）。
       for (const animation of animations) animation.cancel();
@@ -191,18 +207,25 @@ export class ChapterSeamDriver implements PageMotionDriver {
     ++this.generation;
     for (const animation of this.animations) animation.cancel();
     this.animations = [];
+    if (this.coverShadowEl) {
+      try {
+        if (typeof this.coverShadowEl.remove === "function") this.coverShadowEl.remove();
+        else this.coverShadowEl.parentNode?.removeChild(this.coverShadowEl);
+      } catch {
+        // Ignore already-detached nodes.
+      }
+      this.coverShadowEl = null;
+    }
     for (const screen of this.screens) {
       screen.style.removeProperty("transform");
       if (!this.cover) continue;
       screen.style.removeProperty("z-index");
-      screen.style.removeProperty("box-shadow");
+      screen.removeAttribute?.(COVER_SHADOW_ATTR);
     }
-    // 页面底色与滤镜可能来自阅读器的视觉滤镜；只撤掉本次叠加的部分。
+    // 页面底色可能来自阅读器的视觉滤镜；只撤掉本次叠加的部分（不触碰 filter）。
     for (const entry of this.coverRestore) {
       if (entry.background) entry.screen.style.setProperty("background-color", entry.background);
       else entry.screen.style.removeProperty("background-color");
-      if (entry.filter) entry.screen.style.setProperty("filter", entry.filter);
-      else entry.screen.style.removeProperty("filter");
     }
     this.coverRestore.length = 0;
   }
@@ -211,49 +234,65 @@ export class ChapterSeamDriver implements PageMotionDriver {
     return `translate3d(${this.sign * (index * this.width - position)}px, 0, 0)`;
   }
 
-  /** 覆盖模式：当前章滑出，相邻章停在原位；只写这两屏的呈现。 */
+  private shadowTransform(position: number): string {
+    const movingX = this.sign * (this.origin * this.width - position);
+    const edgeOffset = this.physicalNext ? this.width : -COVER_SHADOW_WIDTH_PX;
+    return `translate3d(${movingX + edgeOffset}px, 0, 0)`;
+  }
+
+  /** 覆盖模式：当前章与静态渐变前缘阴影同步滑出，相邻章停在原位且不改 filter。 */
   private apply(position: number): void {
     if (this.cover) {
-      const progress = this.coverProgress(position);
       this.screens[this.origin].style.setProperty("transform", this.transform(this.origin, position));
       this.screens[this.target].style.setProperty("transform", this.transform(this.target, this.target * this.width));
-      this.screens[this.target].style.setProperty("filter", this.coverFilter(progress));
+      if (this.coverShadowEl) {
+        this.coverShadowEl.style.setProperty("transform", this.shadowTransform(position));
+      }
       return;
     }
     this.screens.forEach((screen, index) => screen.style.setProperty("transform", this.transform(index, position)));
   }
 
-  /** 覆盖模式只在开始时摆一次：层级、页面底色、前缘阴影与目标页初始亮度。 */
+  /** 覆盖模式只在开始时摆一次：层级、页面底色与静态渐变前缘阴影层（零动态 brightness()）。 */
   private prepareCover(): void {
     const moving = this.screens[this.origin];
     const revealed = this.screens[this.target];
-    const page = surfaceBackground(moving, ".reader") ?? "#fff";
-    const physicalNext = (this.target > this.origin ? 1 : -1) * this.sign === 1;
+    const page = this.cachedSurfaceBackground || surfaceBackground(moving, ".reader") || "#fff";
+    const side = this.physicalNext ? "next" : "prev";
     for (const screen of [moving, revealed]) {
       this.coverRestore.push({
         screen,
         background: screen.style.getPropertyValue("background-color"),
-        filter: screen.style.getPropertyValue("filter"),
       });
     }
     moving.style.setProperty("z-index", "2");
     revealed.style.setProperty("z-index", "1");
     if (isTransparent(moving.style.getPropertyValue("background-color"))) moving.style.setProperty("background-color", page);
     if (isTransparent(revealed.style.getPropertyValue("background-color"))) revealed.style.setProperty("background-color", page);
-    moving.style.setProperty("box-shadow", physicalNext ? COVER_SHADOW : COVER_SHADOW_PREV);
-    this.targetBaseFilter = revealed.style.getPropertyValue("filter");
-    revealed.style.setProperty("filter", this.coverFilter(0));
-  }
+    moving.setAttribute?.(COVER_SHADOW_ATTR, side);
 
-  private coverProgress(position: number): number {
-    if (!this.cover) return 0;
-    return Math.max(0, Math.min(1, Math.abs(position - this.origin * this.width) / this.width));
-  }
-
-  private coverFilter(progress: number): string {
-    const brightness = `brightness(${(0.94 + 0.06 * progress).toFixed(3)})`;
-    const base = this.targetBaseFilter.trim();
-    return base && base !== "none" ? `${base} ${brightness}` : brightness;
+    const doc = moving.ownerDocument;
+    const host = moving.parentElement;
+    if (doc && host && typeof doc.createElement === "function" && typeof host.appendChild === "function") {
+      const shadow = doc.createElement("div");
+      shadow.className = "reader-cover-seam-shadow";
+      shadow.setAttribute(COVER_SHADOW_ATTR, side);
+      shadow.setAttribute("aria-hidden", "true");
+      shadow.style.setProperty("position", "absolute");
+      shadow.style.setProperty("top", "0");
+      shadow.style.setProperty("bottom", "0");
+      shadow.style.setProperty("left", "0");
+      shadow.style.setProperty("width", `${COVER_SHADOW_WIDTH_PX}px`);
+      shadow.style.setProperty("z-index", "2");
+      shadow.style.setProperty("pointer-events", "none");
+      shadow.style.setProperty("will-change", "transform");
+      shadow.style.setProperty(
+        "background",
+        this.physicalNext ? COVER_SHADOW_GRADIENT_NEXT : COVER_SHADOW_GRADIENT_PREV,
+      );
+      host.appendChild(shadow);
+      this.coverShadowEl = shadow;
+    }
   }
 }
 
@@ -272,6 +311,8 @@ export interface ChapterSeamOptions {
   touch: boolean;
   /** 章边联动的呈现；默认沿用滑动。 */
   motion?: SeamMotion;
+  /** 宿主已缓存的纸面底色（覆盖模式跳过首帧 getComputedStyle）。 */
+  surfaceBackground?: string | null;
   /** 落定：landed=true 停在别的屏（见 settledScreen），false 回到当前章。 */
   onSettled(landed: boolean): void;
   onFault(error: unknown): void;
@@ -308,7 +349,7 @@ export class ChapterSeam {
     this.screenCount = screens.length;
     const start = this.currentPage * width;
     this.driver = new ChapterSeamDriver(screens, width, options.progression, start, (error) => this.fault(error),
-      motion, this.currentPage);
+      motion, this.currentPage, options.surfaceBackground ?? null);
     this.session = new PageMotionSession(
       this.driver,
       screens.map((_, index) => index * width),

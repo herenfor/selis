@@ -67,6 +67,8 @@ export interface FootnoteInfo {
   target: HTMLElement;
 }
 
+import { isLocalBookResourceUrl } from "../platform/selisProtocol";
+
 const FOOTNOTE_MARKUP = new Set(["a", "b", "br", "div", "em", "i", "img", "li", "ol", "p", "rp", "rt", "ruby", "small", "span", "strong", "sub", "sup", "u", "ul"]);
 const FOOTNOTE_ATTRIBUTES = new Set(["alt", "title", "lang", "dir", "width", "height"]);
 
@@ -81,7 +83,10 @@ function footnoteMarkup(target: HTMLElement): string {
     if (!FOOTNOTE_MARKUP.has(tag)) return;
     const next = output.ownerDocument.createElement(tag === "a" ? "span" : tag);
     for (const attr of Array.from(element.attributes)) {
-      if (FOOTNOTE_ATTRIBUTES.has(attr.name) || (tag === "img" && attr.name === "src" && /^(?:blob:|data:image\/)/i.test(attr.value))) {
+      if (
+        FOOTNOTE_ATTRIBUTES.has(attr.name) ||
+        (tag === "img" && attr.name === "src" && (isLocalBookResourceUrl(attr.value) || /^data:image\//i.test(attr.value)))
+      ) {
         next.setAttribute(attr.name, attr.value);
       }
     }

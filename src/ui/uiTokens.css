@@ -81,9 +81,8 @@
   --page-lift: 1.04;
   --page-under: 0.98;
 
-  /* The other kinds (motionKinds.css). Entrances start --motion-defer late,
-     after the panel's first frame is drawn. */
-  --motion-defer: 16ms;
+  /* The other kinds (motionKinds.css); --motion-defer stays 0ms so entrances start immediately. */
+  --motion-defer: 0ms;
   --dialog-in: 240ms;
   --dialog-out: 160ms;
   --dialog-from: 0.96;

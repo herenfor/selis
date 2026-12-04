@@ -104,6 +104,22 @@ function isRenderableResource(mediaType: string): boolean {
 }
 
 /**
+ * Zero-I/O directory pre-filter: `findUnlistedResources` can only ever report
+ * an archive entry that is absent from OPF manifest AND has a renderable media
+ * type. When this returns false, opening a book needs zero document scans.
+ */
+export function hasUnlistedRenderableEntries(
+  manifestPaths: ReadonlySet<string>,
+  archiveEntries: ReadonlySet<string>,
+): boolean {
+  for (const entry of archiveEntries) {
+    if (manifestPaths.has(entry)) continue;
+    if (isRenderableResource(guessMediaType(entry))) return true;
+  }
+  return false;
+}
+
+/**
  * Find referenced files that exist in the archive but are absent from the OPF
  * manifest. Those files cannot become reader resources, so the browser drops
  * their `src`/CSS URL and the reader shows a broken image. Only files that are

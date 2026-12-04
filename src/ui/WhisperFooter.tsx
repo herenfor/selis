@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MenuHamburgerIcon, ReaderBarContentsIcon, SearchIcon } from "./readerIcons";
 import "./whisperFooter.css";
 import { FOOTER_REVEAL_EDGE_PX, useBottomEdgePointer } from "./readerPointerEdge";
@@ -10,6 +10,12 @@ import {
 } from "./readerProgressAxis";
 import { useUiText } from "./localization/UiLanguageProvider";
 import { linearChapterNumber, linearChapterTotal } from "../core/book";
+import {
+  ReadingProgressStore,
+  shallowEqual,
+  useReadingProgressSelector,
+  type ReadingProgressSnapshot,
+} from "../features/reader-runtime/readingProgressStore";
 
 export interface WhisperFooterChapterTick {
   spineIndex: number;
@@ -20,8 +26,8 @@ export interface WhisperFooterChapterTick {
 }
 
 export interface WhisperFooterProps {
-  currentPage: number;
-  pageCount: number;
+  currentPage?: number;
+  pageCount?: number;
   readingMode: "paginated" | "scroll";
   scrollProgress?: number; // 0 到 1
   /** 叶页范围，如 { first: 3, last: 4, total: 5 } */
@@ -57,6 +63,9 @@ export interface WhisperFooterProps {
   onCommitSeek?: (ratio: number) => void;
   onPreviewChange?: (ratio: number | null) => void;
 
+  /** Tier 1 外部阅读进度 Store（可选，传入时以细粒度订阅驱动页码/进度/擦洗态） */
+  progressStore?: ReadingProgressStore;
+
   /** 触摸优先布局：底部条与顶栏共享 toolsVisible，进度轴直接可拖。 */
   mobile?: boolean;
   toolsVisible?: boolean;
@@ -70,6 +79,58 @@ export interface WhisperFooterProps {
   moreOpen?: boolean;
   /** 状态行尾部的平台附件（如 Android 电量），随底栏显隐。 */
   statusAccessory?: React.ReactNode;
+}
+
+interface WhisperFooterLiveProgress {
+  readonly currentPage: number;
+  readonly pageCount: number;
+  readonly leafRange: { first: number; last: number; total: number } | null;
+  readonly scrollProgress: number;
+  readonly totalScrollProgress: number | undefined;
+  readonly scrubActualRatio: number | null;
+  readonly scrubActualAtEnd: boolean;
+  readonly scrubPendingRatio: number | null;
+  readonly bookProgressPct: number | undefined;
+  readonly chapterLabel: string;
+}
+
+/**
+ * 仅订阅离散/已落定的阅读进度切片，刻意排除高频拖拽中的 `scrubUiState.preview`：
+ * 拖拽期间由 Tier 0 rAF 直写 DOM Ref，`onPreviewChange` 更新 Store 仅用于通知持久化防抖，
+ * 不会在每一帧触发 `<WhisperFooter>` 或 `<App />` 的 React 重渲染。
+ */
+function selectWhisperFooterProgress(s: ReadingProgressSnapshot): WhisperFooterLiveProgress {
+  const cs = s.chapterState;
+  const actual = s.scrubUiState.actual;
+  const scrubActualRatio = actual ? actual.ratio : null;
+  const scrubActualAtEnd = actual ? actual.atEnd : false;
+  const scrubPendingRatio = s.scrubUiState.pending ? s.scrubUiState.pending.ratio : null;
+  if (cs.status === "ready") {
+    return {
+      currentPage: cs.currentPage,
+      pageCount: cs.pageCount,
+      leafRange: cs.leafRange ?? null,
+      scrollProgress: cs.scrollProgress ?? 0,
+      totalScrollProgress: cs.totalScrollProgress,
+      scrubActualRatio,
+      scrubActualAtEnd,
+      scrubPendingRatio,
+      bookProgressPct: s.progressPct,
+      chapterLabel: s.chapterLabel,
+    };
+  }
+  return {
+    currentPage: 0,
+    pageCount: 1,
+    leafRange: null,
+    scrollProgress: 0,
+    totalScrollProgress: undefined,
+    scrubActualRatio,
+    scrubActualAtEnd,
+    scrubPendingRatio,
+    bookProgressPct: s.progressPct,
+    chapterLabel: s.chapterLabel,
+  };
 }
 
 const HIDE_DELAY_MS = 1800;
@@ -86,8 +147,15 @@ const READING_KEYS = new Set([
  */
 function useDesktopFooterReveal(enabled: boolean) {
   const [revealed, setRevealed] = useState(false);
+  const revealedRef = useRef(false);
   const heldRef = useRef({ focused: false, dragging: false });
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const commitRevealed = useCallback((next: boolean) => {
+    if (revealedRef.current === next) return;
+    revealedRef.current = next;
+    setRevealed(next);
+  }, []);
 
   const clearHideTimer = useCallback(() => {
     if (timerRef.current !== null) clearTimeout(timerRef.current);
@@ -100,54 +168,54 @@ function useDesktopFooterReveal(enabled: boolean) {
     timerRef.current = setTimeout(() => {
       timerRef.current = null;
       if (!heldRef.current.focused && !heldRef.current.dragging) {
-        setRevealed(false);
+        commitRevealed(false);
       }
     }, HIDE_DELAY_MS);
-  }, [enabled, clearHideTimer]);
+  }, [enabled, clearHideTimer, commitRevealed]);
 
   const reveal = useCallback(() => {
     if (!enabled) return;
-    setRevealed(true);
+    commitRevealed(true);
     scheduleHide();
-  }, [enabled, scheduleHide]);
+  }, [enabled, commitRevealed, scheduleHide]);
 
   const hide = useCallback(() => {
     clearHideTimer();
     if (!heldRef.current.focused && !heldRef.current.dragging) {
-      setRevealed(false);
+      commitRevealed(false);
     }
-  }, [clearHideTimer]);
+  }, [clearHideTimer, commitRevealed]);
 
   const setFocused = useCallback((focused: boolean) => {
     heldRef.current.focused = focused;
     if (focused) {
       clearHideTimer();
-      if (enabled) setRevealed(true);
+      if (enabled) commitRevealed(true);
     } else {
       scheduleHide();
     }
-  }, [enabled, clearHideTimer, scheduleHide]);
+  }, [enabled, clearHideTimer, commitRevealed, scheduleHide]);
 
   const setDragging = useCallback((dragging: boolean) => {
     heldRef.current.dragging = dragging;
     if (dragging) {
       clearHideTimer();
-      if (enabled) setRevealed(true);
+      if (enabled) commitRevealed(true);
     } else {
       scheduleHide();
     }
-  }, [enabled, clearHideTimer, scheduleHide]);
+  }, [enabled, clearHideTimer, commitRevealed, scheduleHide]);
 
   const reset = useCallback(() => {
     clearHideTimer();
     heldRef.current.focused = false;
     heldRef.current.dragging = false;
-    setRevealed(false);
-  }, [clearHideTimer]);
+    commitRevealed(false);
+  }, [clearHideTimer, commitRevealed]);
 
   useEffect(() => {
     clearHideTimer();
-    setRevealed(false);
+    commitRevealed(false);
     if (!enabled) return;
 
     const onMouseMove = (event: MouseEvent) => {
@@ -173,35 +241,36 @@ function useDesktopFooterReveal(enabled: boolean) {
       window.removeEventListener("keydown", onKeyDown);
       clearHideTimer();
     };
-  }, [enabled, clearHideTimer, reveal, scheduleHide, hide]);
+  }, [enabled, clearHideTimer, commitRevealed, reveal, scheduleHide, hide]);
 
   return { revealed, reveal, setFocused, setDragging, reset };
 }
 
 export const WhisperFooter: React.FC<WhisperFooterProps> = ({
-  currentPage,
-  pageCount,
+  currentPage: propCurrentPage = 0,
+  pageCount: propPageCount = 1,
   readingMode,
-  scrollProgress = 0,
-  leafRange,
-  totalScrollProgress,
-  chapterTitle,
+  scrollProgress: propScrollProgress = 0,
+  leafRange: propLeafRange,
+  totalScrollProgress: propTotalScrollProgress,
+  chapterTitle: propChapterTitle,
   experimental,
   chapterIndex,
   totalChapters,
   linearSpine,
-  chapterNamed = false,
+  chapterNamed: propChapterNamed = false,
   rtl = false,
-  bookProgressPct,
+  bookProgressPct: propBookProgressPct,
   onSeekPage,
   onSeekChapter,
   onSeekRatio,
   chapterTicks = [],
   zenMode = false,
-  scrubState,
+  scrubState: propScrubState,
   contentAxis,
   onCommitSeek,
   onPreviewChange,
+  progressStore,
   mobile = false,
   toolsVisible = true,
   onToggleSidebar,
@@ -215,6 +284,54 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
   statusAccessory,
 }) => {
   const { t } = useUiText();
+
+  const fallbackProgress = useMemo<WhisperFooterLiveProgress>(
+    () => ({
+      currentPage: propCurrentPage,
+      pageCount: propPageCount,
+      leafRange: propLeafRange ?? null,
+      scrollProgress: propScrollProgress,
+      totalScrollProgress: propTotalScrollProgress,
+      scrubActualRatio: propScrubState?.actual?.ratio ?? null,
+      scrubActualAtEnd: propScrubState?.actual?.atEnd ?? false,
+      scrubPendingRatio: propScrubState?.pending?.ratio ?? null,
+      bookProgressPct: propBookProgressPct,
+      chapterLabel: "",
+    }),
+    [
+      propCurrentPage,
+      propPageCount,
+      propLeafRange,
+      propScrollProgress,
+      propTotalScrollProgress,
+      propScrubState,
+      propBookProgressPct,
+    ],
+  );
+  const liveProgress = useReadingProgressSelector(
+    progressStore,
+    selectWhisperFooterProgress,
+    fallbackProgress,
+    shallowEqual,
+  );
+  const currentPage = liveProgress.currentPage;
+  const pageCount = liveProgress.pageCount;
+  const leafRange = liveProgress.leafRange;
+  const scrollProgress = liveProgress.scrollProgress;
+  const totalScrollProgress = liveProgress.totalScrollProgress;
+  const scrubActual = progressStore
+    ? (liveProgress.scrubActualRatio !== null
+        ? { ratio: liveProgress.scrubActualRatio, atEnd: liveProgress.scrubActualAtEnd }
+        : null)
+    : (propScrubState?.actual ?? null);
+  const scrubPendingRatio = progressStore
+    ? liveProgress.scrubPendingRatio
+    : (propScrubState?.pending?.ratio ?? null);
+  const hasScrubMode = Boolean(progressStore || propScrubState);
+  const bookProgressPct = progressStore ? liveProgress.bookProgressPct : propBookProgressPct;
+  const chapterTitle = progressStore ? (liveProgress.chapterLabel || propChapterTitle) : propChapterTitle;
+  const chapterNamed = progressStore ? liveProgress.chapterLabel !== "" : propChapterNamed;
+
   // Without a linear mask fall back to raw spine positions.
   const chapterNumber = linearSpine ? linearChapterNumber(linearSpine, chapterIndex) : chapterIndex + 1;
   const chapterCount = linearSpine ? linearChapterTotal(linearSpine) : totalChapters;
@@ -223,52 +340,168 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
   const [isHovered, setIsHovered] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
 
-  // 独立的 hover 与 drag 预览
-  const [hoverTooltip, setHoverTooltip] = useState<{
-    pct: number;
-    text: string;
-  } | null>(null);
-  const [dragTooltip, setDragTooltip] = useState<{
-    pct: number;
-    text: string;
-  } | null>(null);
-
   const footerRef = useRef<HTMLElement>(null);
   const footerReveal = useDesktopFooterReveal(!mobile && zenMode);
   // 底部 40px 内移动鼠标即唤出底栏，正文 iframe 上也算（它不把指针事件冒泡给窗口）。
   useBottomEdgePointer(!mobile && zenMode, FOOTER_REVEAL_EDGE_PX, footerReveal.reveal);
   const trackRef = useRef<HTMLDivElement>(null);
+  const fillRef = useRef<HTMLDivElement>(null);
+  const thumbSlotRef = useRef<HTMLDivElement>(null);
+  const tooltipSlotRef = useRef<HTMLDivElement | null>(null);
+  const tooltipRef = useRef<HTMLDivElement | null>(null);
   const pointerIdRef = useRef<number | null>(null);
+  const isDraggingRef = useRef(false);
+  const isHoveredRef = useRef(false);
+  const dragTrackRectRef = useRef<DOMRect | null>(null);
+  const hoverTrackRectRef = useRef<DOMRect | null>(null);
+  const moveRafRef = useRef<number | null>(null);
+  const pendingMoveRef = useRef<{ type: "drag" | "hover"; clientX: number } | null>(null);
+  const pendingTooltipVisualRef = useRef<{ pct: number; text: string } | null>(null);
+
+  const rtlRef = useRef(rtl);
+  rtlRef.current = rtl;
+  const onPreviewChangeRef = useRef(onPreviewChange);
+  onPreviewChangeRef.current = onPreviewChange;
+  const resetRevealRef = useRef(footerReveal.reset);
+  resetRevealRef.current = footerReveal.reset;
+
+  const cancelMoveRaf = useCallback(() => {
+    if (moveRafRef.current !== null) {
+      cancelAnimationFrame(moveRafRef.current);
+      moveRafRef.current = null;
+    }
+    pendingMoveRef.current = null;
+  }, []);
+
+  const applyBarDom = useCallback((ratio: number) => {
+    const pct = Math.max(0, Math.min(1, ratio)) * 100;
+    const scale = Number((pct / 100).toFixed(6));
+    if (fillRef.current) {
+      fillRef.current.style.transform = `scaleX(${scale})`;
+    }
+    if (thumbSlotRef.current) {
+      thumbSlotRef.current.style.transform = `translate3d(${pct}%,0,0)`;
+    }
+    if (trackRef.current) {
+      trackRef.current.setAttribute("aria-valuenow", String(Math.round(pct)));
+    }
+  }, []);
+
+  const applyTooltipDom = useCallback((tip: { pct: number; text: string }) => {
+    const visualPct = rtlRef.current ? 100 - tip.pct : tip.pct;
+    if (tooltipSlotRef.current) {
+      tooltipSlotRef.current.style.transform = `translate3d(${visualPct}%,0,0)`;
+    }
+    if (tooltipRef.current) {
+      tooltipRef.current.textContent = tip.text;
+      tooltipRef.current.style.opacity = "1";
+      tooltipRef.current.style.visibility = "visible";
+      tooltipRef.current.classList.add("is-visible");
+    }
+  }, []);
+
+  const hideTooltipDom = useCallback(() => {
+    pendingTooltipVisualRef.current = null;
+    if (tooltipRef.current) {
+      tooltipRef.current.style.opacity = "0";
+      tooltipRef.current.style.visibility = "hidden";
+      tooltipRef.current.classList.remove("is-visible");
+    }
+  }, []);
+
+  const attachTooltipSlot = useCallback((node: HTMLDivElement | null) => {
+    tooltipSlotRef.current = node;
+    const tip = pendingTooltipVisualRef.current;
+    if (node && tip) {
+      const visualPct = rtlRef.current ? 100 - tip.pct : tip.pct;
+      node.style.transform = `translate3d(${visualPct}%,0,0)`;
+    }
+  }, []);
+
+  const attachTooltip = useCallback((node: HTMLDivElement | null) => {
+    tooltipRef.current = node;
+    const tip = pendingTooltipVisualRef.current;
+    if (node && tip) {
+      node.textContent = tip.text;
+      node.style.opacity = "1";
+      node.style.visibility = "visible";
+      node.classList.add("is-visible");
+    }
+  }, []);
+
+  const abortDrag = useCallback((clearHover: boolean) => {
+    cancelMoveRaf();
+    dragTrackRectRef.current = null;
+    pointerIdRef.current = null;
+    isDraggingRef.current = false;
+    setIsDragging(false);
+    if (clearHover) {
+      hoverTrackRectRef.current = null;
+      isHoveredRef.current = false;
+      setIsHovered(false);
+    }
+    hideTooltipDom();
+    footerReveal.setDragging(false);
+    onPreviewChangeRef.current?.(null);
+  }, [cancelMoveRaf, footerReveal, hideTooltipDom]);
 
   // Entering is not movement: the footer (or the sensor) appearing under a
   // resting pointer must not re-arm itself, or it would flash every cycle.
   const handleMouseEnter = () => {
+    isHoveredRef.current = true;
     setIsHovered(true);
+    const track = trackRef.current;
+    if (track) {
+      const rect = track.getBoundingClientRect();
+      hoverTrackRectRef.current = rect.width > 0 ? rect : null;
+    }
   };
 
   const handleMouseLeave = () => {
+    isHoveredRef.current = false;
+    hoverTrackRectRef.current = null;
     setIsHovered(false);
-    setHoverTooltip(null);
+    if (!isDraggingRef.current) {
+      cancelMoveRaf();
+      hideTooltipDom();
+    }
   };
 
-  // 全局失去焦点时清理拖拽状态与拦截罩
+  // 窗口尺寸变化使悬停/拖拽缓存几何失效并实时刷新；全局失焦时清理拖拽状态与拦截罩；卸载取消未决动画帧
   useEffect(() => {
-    const handleBlur = () => {
-      if (pointerIdRef.current !== null) {
-        pointerIdRef.current = null;
-        setIsDragging(false);
-        setDragTooltip(null);
-        onPreviewChange?.(null);
+    const handleResize = () => {
+      hoverTrackRectRef.current = null;
+      if (isDraggingRef.current && trackRef.current) {
+        const rect = trackRef.current.getBoundingClientRect();
+        dragTrackRectRef.current = rect.width > 0 ? rect : null;
       }
-      setIsHovered(false);
-      setHoverTooltip(null);
-      footerReveal.reset();
     };
+    const handleBlur = () => {
+      if (pointerIdRef.current !== null || isDraggingRef.current) {
+        abortDrag(true);
+      } else {
+        cancelMoveRaf();
+        hoverTrackRectRef.current = null;
+        isHoveredRef.current = false;
+        setIsHovered(false);
+        hideTooltipDom();
+      }
+      resetRevealRef.current();
+    };
+    window.addEventListener("resize", handleResize);
     window.addEventListener("blur", handleBlur);
     return () => {
+      window.removeEventListener("resize", handleResize);
       window.removeEventListener("blur", handleBlur);
     };
-  }, [onPreviewChange, footerReveal.reset]);
+  }, [abortDrag, cancelMoveRaf, hideTooltipDom]);
+
+  useEffect(() => () => {
+    cancelMoveRaf();
+    dragTrackRectRef.current = null;
+    hoverTrackRectRef.current = null;
+    pendingTooltipVisualRef.current = null;
+  }, [cancelMoveRaf]);
 
   // ---- 准确宏观与微观进度计算 ----
   const intraProgress =
@@ -303,9 +536,40 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
     return currentChapterProgressPct;
   })();
 
-  // 核心展示百分比：由 scrubState 唯一驱动
-  const activeRatio = scrubState ? displayedScrubRatio(scrubState) : fallbackWholeBookPct / 100;
+  // 核心展示百分比：由 scrub 状态驱动（progressStore 路径下 preview 由 Tier 0 DOM 直写，不触发重渲染）
+  const activeRatio = progressStore
+    ? (scrubPendingRatio ?? scrubActual?.ratio ?? null)
+    : propScrubState
+      ? displayedScrubRatio(propScrubState)
+      : fallbackWholeBookPct / 100;
   const activePct = activeRatio !== null ? Math.max(0, Math.min(100, activeRatio * 100)) : 0;
+  const activeScale = Number((activePct / 100).toFixed(6));
+
+  useEffect(() => {
+    if (!isDragging) {
+      const externalPreview = progressStore?.getScrubUiState().preview ?? null;
+      applyBarDom(externalPreview !== null ? externalPreview : activePct / 100);
+    }
+  }, [isDragging, activePct, applyBarDom, progressStore]);
+
+  // 非拖拽态下若有外部直接更新 store.scrubUiState.preview，以命令式 DOM 同步，不触发 React 重渲染。
+  useEffect(() => {
+    if (!progressStore) return;
+    let lastPreview = progressStore.getScrubUiState().preview;
+    return progressStore.subscribe(() => {
+      const nextPreview = progressStore.getScrubUiState().preview;
+      if (nextPreview === lastPreview) return;
+      lastPreview = nextPreview;
+      if (isDraggingRef.current) return;
+      if (nextPreview !== null) {
+        applyBarDom(nextPreview);
+      } else {
+        const currentScrub = progressStore.getScrubUiState();
+        const settledRatio = currentScrub.pending?.ratio ?? currentScrub.actual?.ratio ?? 0;
+        applyBarDom(settledRatio);
+      }
+    });
+  }, [progressStore, applyBarDom]);
 
   // 根据进度比率计算 tooltip 文本与目标信息
   const computeTooltip = (ratio: number) => {
@@ -388,7 +652,40 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
     return rtl ? 1 - ratio : ratio;
   };
 
-  // Pointer Events: 原生 pointer capture 机制
+  const computeTooltipRef = useRef(computeTooltip);
+  computeTooltipRef.current = computeTooltip;
+  const pointerRatioRef = useRef(pointerRatio);
+  pointerRatioRef.current = pointerRatio;
+
+  const flushPendingMove = useCallback(() => {
+    moveRafRef.current = null;
+    const pending = pendingMoveRef.current;
+    pendingMoveRef.current = null;
+    if (!pending || !trackRef.current) return;
+
+    if (pending.type === "drag") {
+      if (!isDraggingRef.current) return;
+      const rect = dragTrackRectRef.current;
+      if (!rect || rect.width <= 0) return;
+      const ratio = pointerRatioRef.current(pending.clientX, rect);
+      const tip = computeTooltipRef.current(ratio);
+      pendingTooltipVisualRef.current = tip;
+      applyBarDom(ratio);
+      applyTooltipDom(tip);
+      onPreviewChangeRef.current?.(ratio);
+      return;
+    }
+
+    if (isDraggingRef.current || !isHoveredRef.current) return;
+    const rect = hoverTrackRectRef.current;
+    if (!rect || rect.width <= 0) return;
+    const ratio = pointerRatioRef.current(pending.clientX, rect);
+    const tip = computeTooltipRef.current(ratio);
+    pendingTooltipVisualRef.current = tip;
+    applyTooltipDom(tip);
+  }, [applyBarDom, applyTooltipDom]);
+
+  // Pointer Events: 原生 pointer capture 机制 + Tier 0 单帧合批
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     const track = trackRef.current;
@@ -399,56 +696,81 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
     e.preventDefault();
     e.stopPropagation();
 
+    cancelMoveRaf();
+    dragTrackRectRef.current = rect;
     pointerIdRef.current = e.pointerId;
+    isDraggingRef.current = true;
     footerReveal.setDragging(true);
     try {
       track.setPointerCapture(e.pointerId);
     } catch {
       // 容错
     }
-    setIsDragging(true);
 
     const ratio = pointerRatio(e.clientX, rect);
     const tooltip = computeTooltip(ratio);
-    setDragTooltip(tooltip);
+    pendingTooltipVisualRef.current = tooltip;
+    applyBarDom(ratio);
+    applyTooltipDom(tooltip);
+    setIsDragging(true);
     onPreviewChange?.(ratio);
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const track = trackRef.current;
     if (!track) return;
-    const rect = track.getBoundingClientRect();
-    if (rect.width <= 0) return;
-    const ratio = pointerRatio(e.clientX, rect);
 
-    if (isDragging && pointerIdRef.current === e.pointerId) {
+    if (isDraggingRef.current && pointerIdRef.current === e.pointerId) {
       e.preventDefault();
       e.stopPropagation();
-      const tooltip = computeTooltip(ratio);
-      setDragTooltip(tooltip);
-      onPreviewChange?.(ratio);
-    } else if (!isDragging) {
-      const tooltip = computeTooltip(ratio);
-      setHoverTooltip(tooltip);
+      const rect = dragTrackRectRef.current;
+      if (!rect || rect.width <= 0) return;
+      pendingMoveRef.current = { type: "drag", clientX: e.clientX };
+      if (moveRafRef.current === null) {
+        moveRafRef.current = requestAnimationFrame(flushPendingMove);
+      }
+      return;
+    }
+
+    if (isDraggingRef.current || mobile || !isHoveredRef.current) return;
+    if (!hoverTrackRectRef.current) {
+      const rect = track.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      hoverTrackRectRef.current = rect;
+    }
+    pendingMoveRef.current = { type: "hover", clientX: e.clientX };
+    if (moveRafRef.current === null) {
+      moveRafRef.current = requestAnimationFrame(flushPendingMove);
     }
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!isDragging || pointerIdRef.current !== e.pointerId) return;
+    if (!isDraggingRef.current || pointerIdRef.current !== e.pointerId) return;
     e.preventDefault();
     e.stopPropagation();
 
+    cancelMoveRaf();
     const track = trackRef.current;
-    const footerRect = footerRef.current!.getBoundingClientRect();
-    const overFooter =
-      e.clientX >= footerRect.left &&
-      e.clientX <= footerRect.right &&
-      e.clientY >= footerRect.top &&
-      e.clientY <= footerRect.bottom;
+    const rect = dragTrackRectRef.current ?? track?.getBoundingClientRect();
+    dragTrackRectRef.current = null;
 
+    const footerRect = footerRef.current?.getBoundingClientRect();
+    const overFooter = footerRect
+      ? e.clientX >= footerRect.left &&
+        e.clientX <= footerRect.right &&
+        e.clientY >= footerRect.top &&
+        e.clientY <= footerRect.bottom
+      : false;
+
+    const nextHover = !mobile && overFooter;
     pointerIdRef.current = null;
+    isDraggingRef.current = false;
+    isHoveredRef.current = nextHover;
+    if (!nextHover) {
+      hoverTrackRectRef.current = null;
+    }
     setIsDragging(false);
-    setIsHovered(overFooter);
+    setIsHovered(nextHover);
     footerReveal.setDragging(false);
 
     if (track) {
@@ -458,9 +780,8 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
         // 容错
       }
     }
-    setDragTooltip(null);
+    hideTooltipDom();
 
-    const rect = track?.getBoundingClientRect();
     if (rect && rect.width > 0) {
       const ratio = pointerRatio(e.clientX, rect);
       commitSeek(ratio);
@@ -471,11 +792,7 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
   const handlePointerCancel = (e: React.PointerEvent<HTMLDivElement>) => {
     if (pointerIdRef.current !== e.pointerId) return;
     const track = trackRef.current;
-    pointerIdRef.current = null;
-    setIsDragging(false);
-    setIsHovered(false);
-    setDragTooltip(null);
-    footerReveal.setDragging(false);
+    abortDrag(true);
     if (track) {
       try {
         track.releasePointerCapture(e.pointerId);
@@ -483,17 +800,11 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
         // 容错
       }
     }
-    onPreviewChange?.(null);
   };
 
   const handleLostPointerCapture = (e: React.PointerEvent<HTMLDivElement>) => {
     if (pointerIdRef.current !== e.pointerId) return;
-    pointerIdRef.current = null;
-    setIsDragging(false);
-    setIsHovered(false);
-    setDragTooltip(null);
-    footerReveal.setDragging(false);
-    onPreviewChange?.(null);
+    abortDrag(true);
   };
 
   // 键盘无障碍跳页
@@ -524,8 +835,8 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
   };
 
   const wholeBookLabel = (): string => {
-    if (!scrubState) return `${Math.round(fallbackWholeBookPct)}%`;
-    if (scrubState.actual) return `${labelProgressPct(scrubState.actual)}%`;
+    if (!hasScrubMode) return `${Math.round(fallbackWholeBookPct)}%`;
+    if (scrubActual) return `${labelProgressPct(scrubActual)}%`;
     if (activeRatio === null) return "…";
     const atEnd = typeof bookProgressPct === "number" && bookProgressPct >= 100;
     return `${atEnd ? 100 : Math.min(99, Math.round(activeRatio * 100))}%`;
@@ -563,9 +874,9 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
       parts.push(t("footer.chapters", { current: chapterNumber, total: chapterCount }));
     }
 
-    if (scrubState) {
-      if (scrubState.actual) {
-        parts.push(t("footer.book", { progress: `${labelProgressPct(scrubState.actual)}%` }));
+    if (hasScrubMode) {
+      if (scrubActual) {
+        parts.push(t("footer.book", { progress: `${labelProgressPct(scrubActual)}%` }));
       } else if (activeRatio !== null) {
         const atEnd = typeof bookProgressPct === "number" && bookProgressPct >= 100;
         parts.push(t("footer.book", { progress: `${atEnd ? 100 : Math.min(99, Math.round(activeRatio * 100))}%` }));
@@ -582,7 +893,6 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
   const isVisible = mobile
     ? toolsVisible
     : (!zenMode || footerReveal.revealed || isDragging);
-  const activeTooltip = isDragging ? dragTooltip : isHovered ? hoverTooltip : null;
 
   return (
     <>
@@ -633,10 +943,13 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
             tabIndex={0}
           >
             {/* 全书进度填色 */}
-            <div
-              className="whisper-scrubber-fill"
-              style={{ width: `${activePct}%` }}
-            />
+            <div className="whisper-scrubber-rail">
+              <div
+                ref={fillRef}
+                className="whisper-scrubber-fill"
+                style={{ transform: `scaleX(${activeScale})` }}
+              />
+            </div>
 
             {/* 章节刻度点（仅展示，点击穿透至 track 由单一 commit 入口提交） */}
             {/* 触摸底栏章节过多时刻度挤成一条虚线，只保留填色与滑块。 */}
@@ -652,19 +965,27 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
 
             {/* 滑块按钮（指示当前位置并可拖拽） */}
             <div
-              className={`whisper-scrubber-thumb${isDragging ? " is-dragging" : ""}`}
-              style={{ left: `${activePct}%` }}
+              ref={thumbSlotRef}
+              className="whisper-scrubber-thumb-slot"
+              style={{ transform: `translate3d(${activePct}%,0,0)` }}
               aria-hidden="true"
-            />
+            >
+              <div
+                className={`whisper-scrubber-thumb${isDragging ? " is-dragging" : ""}`}
+              />
+            </div>
           </div>
 
           {/* 悬停/拖拽预览浮窗提示 */}
-          {(isHovered || isDragging) && activeTooltip && (
+          {(isHovered || isDragging) && (
             <div
-              className="whisper-scrub-tooltip"
-              style={{ left: `${rtl ? 100 - activeTooltip.pct : activeTooltip.pct}%` }}
+              ref={attachTooltipSlot}
+              className="whisper-scrub-tooltip-slot"
             >
-              {activeTooltip.text}
+              <div
+                ref={attachTooltip}
+                className="whisper-scrub-tooltip"
+              />
             </div>
           )}
         </div>

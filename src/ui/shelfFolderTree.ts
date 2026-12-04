@@ -1,3 +1,4 @@
+import { compareShelfNumericText } from "./shelf/entries";
 import {
   MAX_FOLDER_DEPTH,
   effectiveFolderAncestors,
@@ -22,7 +23,7 @@ export interface ShelfFolderIndex {
 }
 
 function compareNames(a: ShelfFolderNode, b: ShelfFolderNode): number {
-  return a.name.localeCompare(b.name, "zh-Hans-CN", { numeric: true }) || a.id.localeCompare(b.id);
+  return compareShelfNumericText(a.name, b.name) || a.id.localeCompare(b.id);
 }
 
 /**

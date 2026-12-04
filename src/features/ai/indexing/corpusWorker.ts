@@ -52,7 +52,7 @@ async function build(request: CorpusWorkerStartMessage): Promise<void> {
   try {
     const nativeArchive = request.input.kind === "archive";
     if (request.input.kind === "bytes") {
-      book = await loadSourceBook(new Uint8Array(request.input.bytes), request.input.fileName ?? "book.epub", {}, request.input.textEncoding);
+      book = await loadSourceBook(new Uint8Array(request.input.bytes), request.input.fileName ?? "book.epub", { transferBytes: true, scanUnlistedResources: false }, request.input.textEncoding);
     } else {
       archiveTransport = createArchivePortInvoke(request.input.port);
       const archive = await createNativeArchiveClient(request.book.contentHash, archiveTransport.invoke);

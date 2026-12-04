@@ -255,6 +255,7 @@ select option {
   display: flex;
   flex-direction: column;
   height: 100%;
+  overflow-x: clip;
   background: var(--bg);
   color: var(--fg);
 }
@@ -856,12 +857,27 @@ select option {
 }
 
 /* 跨章滑动：旧章朝翻页方向滑出，新章 display-ready 后从另一侧滑入（dataset 同步切换）。 */
+/* 冷跨章交接时冻结 translate 为 0 且关闭 transition，避免与 --reader-turn-exit-from 叠出反向回弹。 */
+.reader[data-turn-exit] iframe[data-frame-active="true"] {
+  translate: 0 0;
+  transition: none;
+  will-change: transform, opacity;
+}
+
 .reader[data-turn-exit="next"] iframe[data-frame-active="true"] {
-  animation: readerChapterExitNext var(--motion-fast) var(--ease-exit) forwards;
+  animation: readerChapterExitNext var(--reader-turn-exit-duration, var(--motion-fast)) var(--ease-exit) forwards;
 }
 
 .reader[data-turn-exit="prev"] iframe[data-frame-active="true"] {
-  animation: readerChapterExitPrev var(--motion-fast) var(--ease-exit) forwards;
+  animation: readerChapterExitPrev var(--reader-turn-exit-duration, var(--motion-fast)) var(--ease-exit) forwards;
+}
+
+.reader[data-turn-exit="next"][data-turn-exit-from-swipe="true"] iframe[data-frame-active="true"] {
+  animation: readerChapterExitNext var(--reader-turn-exit-duration, var(--motion-fast)) var(--ease-emphasized) forwards;
+}
+
+.reader[data-turn-exit="prev"][data-turn-exit-from-swipe="true"] iframe[data-frame-active="true"] {
+  animation: readerChapterExitPrev var(--reader-turn-exit-duration, var(--motion-fast)) var(--ease-emphasized) forwards;
 }
 
 .reader[data-turn-enter="next"] iframe[data-frame-active="true"] {
@@ -873,11 +889,13 @@ select option {
 }
 
 @keyframes readerChapterExitNext {
-  to { transform: translate3d(-16%, 0, 0); opacity: 0; }
+  from { transform: translate3d(var(--reader-turn-exit-from, 0px), 0, 0); opacity: 1; }
+  to { transform: translate3d(var(--reader-turn-exit-to, -16%), 0, 0); opacity: 0; }
 }
 
 @keyframes readerChapterExitPrev {
-  to { transform: translate3d(16%, 0, 0); opacity: 0; }
+  from { transform: translate3d(var(--reader-turn-exit-from, 0px), 0, 0); opacity: 1; }
+  to { transform: translate3d(var(--reader-turn-exit-to, 16%), 0, 0); opacity: 0; }
 }
 
 @keyframes readerChapterEnterNext {
@@ -1165,6 +1183,12 @@ select option {
   border-radius: var(--r-md);
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
   padding: 10px 14px 12px;
+  animation: var(--popover-enter);
+}
+
+.footnote-pop.is-closing .footnote-card {
+  pointer-events: none;
+  animation: var(--popover-exit);
 }
 
 .footnote-head {
@@ -1278,8 +1302,6 @@ select option {
   border: var(--hairline) solid var(--panel-border);
   border-radius: var(--r-xl);
   background: var(--panel-bg);
-  backdrop-filter: blur(24px);
-  -webkit-backdrop-filter: blur(24px);
   color: var(--fg);
   box-shadow: 0 24px 54px rgba(0, 0, 0, 0.35), 0 6px 18px rgba(0, 0, 0, 0.12);
   transform: translate(-50%, 0);
@@ -1293,6 +1315,16 @@ select option {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   font-size: var(--fs-body);
+}
+
+.log-backdrop.is-closing {
+  pointer-events: none;
+  animation: var(--scrim-exit);
+}
+
+.log-panel.is-closing {
+  pointer-events: none;
+  animation: var(--dialog-exit);
 }
 
 .log-panel .log-head {
@@ -2334,7 +2366,6 @@ select option {
   overflow: hidden;
   box-shadow: var(--shelf-card-shadow);
   transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.18s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.18s ease;
-  will-change: transform;
 }
 
 @media (hover: hover) {
@@ -2407,10 +2438,13 @@ select option {
 }
 
 .shelf-card-progress-fill {
+  width: 100%;
   height: 100%;
   background: var(--accent);
   border-radius: 0 1px 1px 0;
-  transition: width 0.2s ease;
+  transform-origin: left center;
+  transform: scaleX(0);
+  transition: transform 0.2s ease;
 }
 
 /* 状态徽标小巧标签 */
@@ -3220,8 +3254,6 @@ select option {
   border: var(--hairline) solid var(--ui-border-control);
   border-radius: var(--r-lg);
   background: var(--panel-surface);
-  backdrop-filter: blur(24px);
-  -webkit-backdrop-filter: blur(24px);
   color: var(--fg);
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.18), 0 3px 10px rgba(0, 0, 0, 0.06);
   opacity: 1;
@@ -3501,10 +3533,13 @@ select option {
 }
 .search-index-progress-track span {
   display: block;
+  width: 100%;
   height: 100%;
   border-radius: inherit;
   background: var(--accent);
-  transition: width 180ms ease;
+  transform-origin: left center;
+  transform: scaleX(0);
+  transition: transform 180ms ease;
 }
 .search-index-card-cancelling {
   border-color: color-mix(in srgb, var(--muted) 45%, var(--panel-border));
@@ -3670,6 +3705,10 @@ select option {
   -webkit-backdrop-filter: blur(20px);
   animation: var(--popover-enter);
 }
+.reader-context-menu.is-closing {
+  pointer-events: none;
+  animation: var(--popover-exit);
+}
 .reader-context-menu button {
   border: 0;
   border-radius: var(--r-sm);
@@ -3699,6 +3738,12 @@ select option {
   background: var(--panel-bg);
   box-shadow: 0 12px 36px rgba(0, 0, 0, .28);
   transform: translate(-50%, -50%);
+  transform-origin: 0 0;
+  animation: var(--dialog-enter);
+}
+.note-composer.is-closing {
+  pointer-events: none;
+  animation: var(--dialog-exit);
 }
 .note-composer-backdrop {
   /* A note editor owns the whole foreground. Cover the toolbar/status bar as
@@ -3708,6 +3753,11 @@ select option {
   inset: 0;
   z-index: calc(var(--z-ui-inline) + 1);
   background: rgba(0, 0, 0, .28);
+  animation: var(--scrim-enter);
+}
+.note-composer-backdrop.is-closing {
+  pointer-events: none;
+  animation: var(--scrim-exit);
 }
 .note-composer-head { display: flex; align-items: center; gap: 8px; font-size: var(--fs-emph); font-weight: 600; }
 .note-composer-head > span { flex: 1; min-width: 0; }
@@ -4427,19 +4477,26 @@ select option {
 
 .shelf-drag-ghost {
   position: fixed;
+  left: 0;
+  top: 0;
   z-index: var(--z-ui-image-drag);
   pointer-events: none;
   width: 86px;
   height: 124px;
-  transform: translate(-50%, -50%) rotate(4deg) scale(1.05);
+  transform: translate3d(0, 0, 0) translate(-50%, -50%) rotate(4deg) scale(1.05);
   border-radius: var(--r-sm);
   box-shadow: 0 16px 36px rgba(0, 0, 0, 0.35), 0 4px 12px rgba(0, 0, 0, 0.2);
   border: 2px solid var(--accent);
   background: var(--shelf-card-bg, #fff);
   overflow: hidden;
-  transition: transform 0.05s ease-out;
+  will-change: transform;
+  transition: opacity 120ms var(--ui-ease);
   display: flex;
   flex-direction: column;
+}
+
+.shelf-drag-ghost.is-over-target {
+  opacity: 0;
 }
 
 /* 悬停落点时由目标卡片自己显示预览与胶囊，跟手小卡整体让开，避免盖住提示。 */
@@ -5138,6 +5195,12 @@ select option {
   inset: 0;
   z-index: var(--z-ui-opening);
   background: rgba(0, 0, 0, 0.3);
+  animation: var(--scrim-enter);
+}
+
+.mobile-more-backdrop.is-closing {
+  pointer-events: none;
+  animation: var(--scrim-exit);
 }
 
 .mobile-more-sheet {
@@ -5240,6 +5303,12 @@ select option {
   max-height: min(82vh, calc(var(--visual-viewport-height, 100vh) * 0.84));
   border-radius: var(--r-lg) var(--r-lg) 0 0;
   transform: none;
+  transform-origin: bottom center;
+  animation: var(--sheet-enter);
+}
+
+.app[data-mobile-chrome="true"] .note-composer.is-closing {
+  animation: var(--sheet-exit);
 }
 
 .app[data-mobile-chrome="true"] .note-composer-input {
@@ -5467,6 +5536,11 @@ select option {
   animation: var(--sheet-enter);
 }
 
+.app[data-mobile-chrome="true"] .log-panel.is-closing {
+  pointer-events: none;
+  animation: var(--sheet-exit);
+}
+
 .app[data-mobile-chrome="true"] .log-panel .tb-close {
   width: 48px;
   height: 48px;
@@ -5575,7 +5649,7 @@ select option {
   --popover-from: 1;
   --popover-travel: 0px;
   --sheet-in: 120ms;
-  --sheet-enter: motion-fade-in var(--sheet-in) var(--ease-standard) var(--motion-defer) both;
+  --sheet-enter: motion-fade-in var(--sheet-in) var(--ease-standard) both;
   --sheet-exit: motion-fade-out var(--sheet-out) var(--ease-exit) forwards;
   --toast-in: 120ms;
   --toast-out: 120ms;
@@ -5662,8 +5736,6 @@ select option {
 }
 
 .app[data-mobile-chrome="true"] .font-settings-panel {
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
   height: min(580px, calc(var(--visual-viewport-height, 100vh) - 60px - var(--ime-bottom, 0px)));
 }
 
@@ -6117,12 +6189,22 @@ select option {
   overflow-wrap: anywhere;
 }
 
-/* A16 章边联动：两章 iframe 一起平移，视口外的部分裁掉；章边预览的 translate 不参与。 */
-.reader[data-chapter-seam] { overflow: clip; }
+/* A16 章边联动：仅对实际参与平移或临边预热的帧开启 GPU 合成层，避免 6 帧全量提层与滚轮分流。 */
+.reader[data-chapter-seam],
+.reader[data-seam-prewarm] { overflow: clip; }
 .reader[data-chapter-seam] iframe {
   translate: none !important;
   transition: none !important;
+  pointer-events: none !important;
+}
+.reader iframe[data-seam-member="true"],
+.reader iframe[data-seam-prewarm="true"] {
+  translate: none !important;
+  transition: none !important;
   will-change: transform;
+}
+.reader iframe[data-seam-prewarm="true"] {
+  pointer-events: none !important;
 }
 
 /*

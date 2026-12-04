@@ -91,8 +91,8 @@ function ReleaseNoteItems({ note }: { note: ReleaseNote }) {
           <div className="about-release-group" key={category}>
             <div className="about-release-group-title">{t(RELEASE_CATEGORY_KEYS[category])}</div>
             <ul className="about-release-list">
-              {items.map((item, index) => (
-                <li key={`${category}-${index}`}>{item.text}</li>
+              {items.map(({ textKey }) => (
+                <li key={textKey}>{t(textKey)}</li>
               ))}
             </ul>
           </div>

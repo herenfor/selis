@@ -699,9 +699,11 @@ describe("CP-I portable ShelfStore facade", () => {
     // Inject a concurrent device version after the transactional write and
     // before its returned shelf projection. It has never been displayed.
     const snapshot = service.snapshot.bind(service);
+    const write = service.write.bind(service);
     const remoteId = "00000000-0000-4000-8000-000000000099";
     let injectRemote = true;
-    service.snapshot = async () => {
+    service.write = async (input) => {
+      const result = await write(input);
       if (injectRemote) {
         injectRemote = false;
         const incoming = JSON.parse(JSON.stringify(await snapshot()));
@@ -713,7 +715,7 @@ describe("CP-I portable ShelfStore facade", () => {
         }];
         await service.mergeValidatedState(incoming);
       }
-      return snapshot();
+      return result;
     };
     await oldSession.updateProgress(LOCAL_ID, { ...progressPatch(), page: 8, anchorTextOffset: 8 });
     const ownVersion = (await snapshot()).books[HASH].progress.versions
@@ -1038,5 +1040,272 @@ describe("CP-I portable ShelfStore facade", () => {
 
     expect(await store.resolveProgressChoice(LOCAL_ID, local, shownStamps)).toBeNull();
     expect((await service.snapshot()).books[HASH].progress.versions).toEqual(before);
+  });
+
+  test("updateProgressForSession and updateProgress perform zero legacy.list and zero service.snapshot calls", async () => {
+    const legacy = new FakeLegacyStore([
+      entry({ originalLocation: true, thumbnailMime: "image/webp", isNew: true }),
+    ]);
+    const service = new PortableStateService(new MemoryPortableStateStorage());
+    await activatePortableShelfStore(legacy, service);
+    const store = new PortableShelfStore(legacy, service);
+
+    const listed = await store.list();
+    expect(listed).toHaveLength(1);
+    const initial = latestVersion((listed[0] as PortableShelfEntry).portableProgressVersions)!;
+
+    const lease = await store.prepareProgressSession(LOCAL_ID, { kind: "chosen", stamp: initial.stamp });
+    store.activateProgressSession(lease);
+    await store.markOpened(LOCAL_ID);
+
+    const listSpy = vi.spyOn(legacy, "list");
+    const snapshotSpy = vi.spyOn(service, "snapshot");
+    const readSpy = vi.spyOn(service, "read");
+    const writeSpy = vi.spyOn(service, "write");
+
+    const saved = await store.updateProgressForSession(lease, {
+      ...progressPatch(),
+      spineIndex: 5,
+      page: 12,
+      progressPct: 62,
+      chapterPath: "OEBPS/ch2.xhtml",
+    });
+
+    expect(listSpy).not.toHaveBeenCalled();
+    expect(snapshotSpy).not.toHaveBeenCalled();
+    expect(readSpy).not.toHaveBeenCalled();
+    expect(writeSpy).toHaveBeenCalledTimes(1);
+    expect(saved.status).toBe("saved");
+    if (saved.status === "saved") {
+      const projected = saved.entry as PortableShelfEntry;
+      expect(projected).toMatchObject({
+        id: LOCAL_ID,
+        contentHash: HASH,
+        fileName: "book.epub",
+        fileSize: 42,
+        coverMime: "image/jpeg",
+        thumbnailMime: "image/webp",
+        originalLocation: true,
+        isNew: false,
+        progressPct: 62,
+        page: 0,
+        spineIndex: 5,
+        anchorTextOffset: 9,
+        anchorTextSnippet: "anchor",
+        chapterPath: "OEBPS/ch2.xhtml",
+        portableProgressConflict: false,
+      });
+      expect(projected.portableLocator).toMatchObject({
+        locatorVersion: 1,
+        chapterPath: "OEBPS/ch2.xhtml",
+        spineIndexHint: 5,
+      });
+      expect(projected.portableProgressVersions).toHaveLength(1);
+      expect(projected.portableProgressVersions[0].value?.progressPctHint).toBe(62);
+    }
+
+    // bookState fallback in annotation mutations uses single-book read, never snapshot().
+    await store.createBookmark(LOCAL_ID, {
+      id: generateFolderId(),
+      spineIndex: 5,
+      page: 12,
+      anchorIndex: null,
+      anchorRatio: null,
+      chapterPath: "OEBPS/ch2.xhtml",
+      text: "bm",
+      createdAtMs: 50,
+    });
+    expect(listSpy).not.toHaveBeenCalled();
+    expect(snapshotSpy).not.toHaveBeenCalled();
+
+    await store.closeProgressLease(lease);
+
+    // Compatibility updateProgress wrapper (including first-rebind projection) also avoids list() & snapshot().
+    const compatStore = new PortableShelfStore(legacy, service);
+    const otherStore = new PortableShelfStore(legacy, service);
+    const afterBookmark = (await compatStore.list())[0] as PortableShelfEntry;
+    const currentVersion = latestVersion(afterBookmark.portableProgressVersions)!;
+    await compatStore.beginProgressSession(LOCAL_ID, { kind: "chosen", stamp: currentVersion.stamp });
+
+    listSpy.mockClear();
+    snapshotSpy.mockClear();
+
+    const compatSaved = await compatStore.updateProgress(LOCAL_ID, {
+      ...progressPatch(),
+      spineIndex: 6,
+      page: 14,
+      progressPct: 71,
+    }) as PortableShelfEntry;
+    expect(listSpy).not.toHaveBeenCalled();
+    expect(snapshotSpy).not.toHaveBeenCalled();
+    expect(compatSaved).toMatchObject({
+      progressPct: 71,
+      page: 14,
+      spineIndex: 6,
+      chapterPath: null,
+      originalLocation: true,
+    });
+
+    // Trigger stale-basis first-rebind inside compat updateProgress: projects from session without snapshot()/list().
+    const afterCompatSave = latestVersion(compatSaved.portableProgressVersions)!;
+    await otherStore.beginProgressSession(LOCAL_ID, { kind: "chosen", stamp: afterCompatSave.stamp });
+    await otherStore.updateProgress(LOCAL_ID, {
+      ...progressPatch(),
+      spineIndex: 9,
+      page: 30,
+      progressPct: 88,
+      chapterPath: "OEBPS/ch9.xhtml",
+    });
+    listSpy.mockClear();
+    snapshotSpy.mockClear();
+
+    const reboundCompat = await compatStore.updateProgress(LOCAL_ID, {
+      ...progressPatch(),
+      spineIndex: 1,
+      page: 2,
+      progressPct: 10,
+      chapterPath: "OEBPS/ch1.xhtml",
+    }) as PortableShelfEntry;
+    expect(listSpy).not.toHaveBeenCalled();
+    expect(snapshotSpy).not.toHaveBeenCalled();
+    expect(reboundCompat).toMatchObject({
+      progressPct: 88,
+      page: 0,
+      spineIndex: 9,
+      chapterPath: "OEBPS/ch9.xhtml",
+      originalLocation: true,
+    });
+
+    await compatStore.closeProgressSession(LOCAL_ID);
+    await otherStore.closeProgressSession(LOCAL_ID);
+
+    // Deleting a book evicts it from the local cache.
+    await compatStore.deleteBook(LOCAL_ID);
+    listSpy.mockClear();
+    await expect(compatStore.prepareProgressSession(LOCAL_ID, { kind: "empty" })).rejects.toThrow("书架中没有这本书");
+    expect(listSpy).toHaveBeenCalledTimes(1);
+  });
+
+  test("bookState single-book read returns undefined cleanly when portable book is missing", async () => {
+    const missingHash = "c".repeat(64);
+    const localOnly = entry({ id: "local-only", contentHash: missingHash });
+    const legacy = new FakeLegacyStore([localOnly]);
+    const service = new PortableStateService(new MemoryPortableStateStorage());
+    const store = new PortableShelfStore(legacy, service);
+    const snapshotSpy = vi.spyOn(service, "snapshot");
+
+    // Not migrated to portable DB yet: markOpened hits currentProjectedEntry -> bookState -> read({bookHash}) -> null -> returns local entry.
+    const opened = await store.markOpened("local-only");
+    expect(snapshotSpy).not.toHaveBeenCalled();
+    expect(opened.id).toBe("local-only");
+    expect(opened.isNew).toBe(false);
+  });
+
+  test("stale list resolution cannot resurrect deleted cache, partial deleteBooks evicts deleted items, thumbnail MIME syncs, and active session reflects new notes", async () => {
+    const hash2 = "d".repeat(64);
+    const first = entry({ id: LOCAL_ID, contentHash: HASH });
+    const second = entry({ id: "local-book-2", contentHash: hash2 });
+    const legacy = new FakeLegacyStore([first, second]);
+    const service = new PortableStateService(new MemoryPortableStateStorage());
+    await activatePortableShelfStore(legacy, service);
+    const store = new PortableShelfStore(legacy, service);
+
+    // Prime cache via list().
+    await store.list();
+
+    // 1. Stale in-flight list() finishing after deleteBook() must not resurrect deleted cache entry.
+    let resolveDelayedList!: (rows: ShelfEntry[]) => void;
+    const origList = legacy.list.bind(legacy);
+    let delayNext = true;
+    legacy.list = async () => {
+      if (delayNext) {
+        delayNext = false;
+        const staleSnapshot = await origList();
+        return new Promise<ShelfEntry[]>((resolve) => {
+          resolveDelayedList = () => resolve(staleSnapshot);
+        });
+      }
+      return origList();
+    };
+    const pendingList = store.list();
+    await store.deleteBook(LOCAL_ID);
+    resolveDelayedList([first, second]);
+    await pendingList;
+    await expect(store.prepareProgressSession(LOCAL_ID, { kind: "empty" })).rejects.toThrow("书架中没有这本书");
+
+    // 2. writeThumbnail / deleteThumbnail keep cached thumbnailMime synchronized.
+    const initial2 = latestVersion((await service.snapshot()).books[hash2].progress.versions)!;
+    const lease2 = await store.prepareProgressSession("local-book-2", { kind: "chosen", stamp: initial2.stamp });
+    store.activateProgressSession(lease2);
+    await store.writeThumbnail(hash2, { mime: "image/webp", bytes: new Uint8Array([1, 2]) });
+    const afterThumbWrite = await store.updateProgressForSession(lease2, { ...progressPatch(), page: 2, progressPct: 20 });
+    expect(afterThumbWrite.status).toBe("saved");
+    if (afterThumbWrite.status === "saved") {
+      expect(afterThumbWrite.entry.thumbnailMime).toBe("image/webp");
+    }
+    await store.deleteThumbnail(hash2);
+    const afterThumbDelete = await store.updateProgressForSession(lease2, { ...progressPatch(), page: 3, progressPct: 25 });
+    expect(afterThumbDelete.status).toBe("saved");
+    if (afterThumbDelete.status === "saved") {
+      expect(afterThumbDelete.entry.thumbnailMime).toBeUndefined();
+    }
+
+    // 3. Creating a note while a progress session is active refreshes the session's annotation projection.
+    const liveNoteId = "11111111-1111-4111-8111-111111111111";
+    const createdNote = {
+      id: liveNoteId,
+      spineIndex: 0,
+      chapterPath: "OEBPS/ch0.xhtml",
+      startTextOffset: 10,
+      endTextOffset: 20,
+      startTextSnippet: "hello",
+      endTextSnippet: "world",
+      selectedText: "hello world",
+      content: "fresh note",
+      createdAtMs: 500,
+      updatedAtMs: 500,
+    };
+    await store.createNote("local-book-2", createdNote);
+    const afterNoteProgress = await store.updateProgressForSession(lease2, { ...progressPatch(), page: 4, progressPct: 30 });
+    expect(afterNoteProgress.status).toBe("saved");
+    if (afterNoteProgress.status === "saved") {
+      expect(afterNoteProgress.entry.notes?.map((n) => n.id)).toEqual([liveNoteId]);
+    }
+    await store.closeProgressLease(lease2);
+
+    // 4. Partial failure in sequential deleteBooks still evicts the item deleted before the error.
+    const third = entry({ id: "local-book-3", contentHash: "e".repeat(64) });
+    legacy.entries.push(third);
+    await store.list();
+    const origDeleteBook = legacy.deleteBook.bind(legacy);
+    legacy.deleteBook = async (id: string) => {
+      if (id === "local-book-3") throw new Error("disk locked");
+      return origDeleteBook(id);
+    };
+    await expect(store.deleteBooks(["local-book-2", "local-book-3"])).rejects.toThrow("disk locked");
+    await expect(store.prepareProgressSession("local-book-2", { kind: "empty" })).rejects.toThrow("书架中没有这本书");
+  });
+
+  test("compat updateProgress throws deleted-entity error when rebind discovers bookMissing", async () => {
+    const legacy = new FakeLegacyStore([entry()]);
+    const service = new PortableStateService(new MemoryPortableStateStorage());
+    await activatePortableShelfStore(legacy, service);
+    const store = new PortableShelfStore(legacy, service);
+    const initial = latestVersion((await service.snapshot()).books[HASH].progress.versions)!;
+    await store.beginProgressSession(LOCAL_ID, { kind: "chosen", stamp: initial.stamp });
+
+    const origWrite = service.write.bind(service);
+    const origRead = service.read.bind(service);
+    service.write = async () => {
+      throw new PortableStateError("stale-basis", "stale");
+    };
+    service.read = async () => ({ readId: "read-missing", book: null });
+    try {
+      await expect(store.updateProgress(LOCAL_ID, progressPatch())).rejects.toMatchObject({ code: "deleted-entity" });
+    } finally {
+      service.write = origWrite;
+      service.read = origRead;
+      await store.closeProgressSession(LOCAL_ID);
+    }
   });
 });

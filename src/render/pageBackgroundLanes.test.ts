@@ -1,6 +1,6 @@
 import { parseHTML } from "linkedom";
 import { describe, expect, it, vi } from "vitest";
-import { createSpreadGeometry, createSpreadLayout } from "./pagedSpread";
+import { createSpreadGeometry, createSpreadLayout, type SpreadGeometry } from "./pagedSpread";
 import { ChapterPaginator } from "./paginator";
 import {
   PAGE_BACKGROUND_LANE_TAG,
@@ -140,6 +140,8 @@ describe("page background lanes (A12)", () => {
 
 function paginatorWithMotion(opts: {
   progression?: "ltr" | "rtl";
+  geometry?: SpreadGeometry;
+  viewportWidth?: number;
   viewerLeft?: number;
   viewerRight?: number;
   paddingLeft?: number;
@@ -150,6 +152,9 @@ function paginatorWithMotion(opts: {
   currentPage: number;
 }) {
   const doc = chapter("background-image: url(cover-bg.png); background-size: cover");
+  if (opts.viewportWidth !== undefined) {
+    Object.defineProperty(doc.documentElement, "clientWidth", { value: opts.viewportWidth });
+  }
   const paddingLeft = opts.paddingLeft ?? 53.25;
   const paddingRight = opts.paddingRight ?? 53.25;
   const progression = opts.progression ?? "ltr";
@@ -192,7 +197,7 @@ function paginatorWithMotion(opts: {
       getPropertyValue: (p: string) => htmlEl.style?.getPropertyValue(p) ?? "",
     };
   };
-  const geometry = createSpreadGeometry(868.5, 106.5, 2, 280);
+  const geometry = opts.geometry ?? createSpreadGeometry(868.5, 106.5, 2, 280);
   const spreadLayout = createSpreadLayout(geometry, { first: 0, last: opts.lastColumn });
   const driver = {
     get active() { return active; },
@@ -315,5 +320,49 @@ describe("ER-0207 dual-page background sync with compositor motion window", () =
     expect(left.style.getPropertyValue("display")).toBe("none");
     expect(right.style.getPropertyValue("left")).toBe("487.5px");
     expect(right.style.getPropertyValue("display")).toBe("block");
+  });
+});
+
+describe("single-leaf spread backgrounds", () => {
+  it.each([
+    { progression: "ltr", side: "right", shift: 600, visible: 1, hidden: 0 },
+    { progression: "rtl", side: "left", shift: -600, visible: 0, hidden: 1 },
+  ] as const)("covers the shifted physical $side half in $progression", ({ progression, side, shift, visible, hidden }) => {
+    const { doc, paginator } = paginatorWithMotion({
+      progression,
+      viewportWidth: 1707,
+      geometry: createSpreadGeometry(1112, 88, 2), // 512px column, 600px step (< 853.5px half-screen).
+      viewerLeft: 297.5,
+      viewerRight: 1409.5,
+      paddingLeft: 0,
+      paddingRight: 0,
+      visualPosition: 0,
+      lastColumn: 0,
+      currentPage: 0,
+    });
+    const body = doc.body;
+    body.style.setProperty("background-color", "#f9ccc7", "important");
+
+    // The iframe finishes paginating before its parent commits the leaf shift.
+    paginator.emit({ status: "ready", pageCount: 1, currentPage: 0, empty: false });
+    paginator.setLeafSlot({ side, shift });
+    const lanes = lanesOf(doc);
+    expect(lanes[0].style.getPropertyValue("left")).toBe("0");
+    expect(lanes[0].style.getPropertyValue("width")).toBe("853.5px");
+    expect(lanes[1].style.getPropertyValue("left")).toBe("853.5px");
+    expect(lanes[1].style.getPropertyValue("right")).toBe("0");
+    expect(lanes[visible].style.getPropertyValue("display")).toBe("block");
+    expect(lanes[visible].style.getPropertyValue("transform")).toBe(`translateX(${-shift}px)`);
+    expect(lanes[hidden].style.getPropertyValue("display")).toBe("none");
+    expect(body.style.getPropertyValue("background-color")).toBe("#f9ccc7");
+
+    // A new layout can move the leaf again without emitting a pagination state.
+    paginator.setLeafSlot({ side, shift: shift * 1.25 });
+    expect(lanes[visible].style.getPropertyValue("transform")).toBe(`translateX(${-shift * 1.25}px)`);
+
+    paginator.setLeafSlot(undefined);
+    expect(lanes[hidden].style.getPropertyValue("display")).toBe("block");
+    expect(lanes[hidden].style.getPropertyValue("transform")).toBe("none");
+    expect(lanes[visible].style.getPropertyValue("display")).toBe("none");
   });
 });

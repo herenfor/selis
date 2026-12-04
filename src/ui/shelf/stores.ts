@@ -2,6 +2,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { createNativeArchiveClient as createNativeLinkedArchiveClient } from "../../platform/nativeArchiveClient";
+import { selisProtocolOrigin } from "../../platform/selisProtocol";
 import { applyDirectoryPlacementBatch } from "../folderImport/placementBatch";
 import { hasDuplicateReaderNoteIds, normalizeReaderNotes } from "../notes";
 import { applyCommand, emptyOrganization, mergeIntoEnvelope, validateEnvelope, validateOrganization } from "../libraryOrganization";
@@ -528,7 +529,14 @@ export class TauriShelfStore implements ShelfStore {
   }
 
   async openArchive(id: string, textEncoding?: string): Promise<ArchiveClient> {
-    return createNativeLinkedArchiveClient(id, invoke, undefined, textEncoding, true);
+    return createNativeLinkedArchiveClient(
+      id,
+      invoke,
+      undefined,
+      textEncoding,
+      true,
+      selisProtocolOrigin(),
+    );
   }
 
   async readCover(id: string): Promise<Uint8Array | null> {

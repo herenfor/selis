@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { InteractionIdleGate } from "../features/reader-runtime/interactionIdleGate";
 import "./panelPaintWarmup.css";
 
 /**
@@ -10,9 +11,8 @@ import "./panelPaintWarmup.css";
  *
  * Mounting a panel hidden is not enough: a `visibility: hidden` or
  * `opacity: 0` subtree is never drawn. Small batches keep each GPU burst
- * short: the most used panels are drawn while the opening veil still covers
- * the first book of a run (and hold it), the rest one by one once reading
- * is quiet, giving way to any reading input.
+ * short and every batch runs through `InteractionIdleGate`, yielding
+ * immediately whenever reading or shelf interaction/animation starts.
  */
 export type PanelWarmStage =
   | "aa" | "aa-detailed" | "toc" | "more" | "search" | "reading" | "display" | "fonts" | "bookmark-pages"
@@ -30,11 +30,12 @@ export const PANEL_WARM_HOLD_MS = 150;
 export const PANEL_WARM_HOLD_PER_PANEL_MS = 50;
 export const panelWarmHold = (batch: PanelWarmBatch): number =>
   Math.max(PANEL_WARM_HOLD_MS, PANEL_WARM_HOLD_PER_PANEL_MS * batch.length);
-/** Quiet reading time before the after-veil batches start or resume. */
+/** Quiet time before idle warmup batches start or resume after interruption. */
 export const PANEL_WARM_IDLE_DELAY_MS = 500;
-/** Pause between two after-veil batches. */
+/** Pause between two idle warmup batches. */
 export const PANEL_WARM_IDLE_GAP_MS = 250;
 
+const PANEL_WARM_TASK_KEY = "panel-paint-warmup";
 const warmedThisRun = new Set<PanelWarmStage>();
 
 export function nextPanelWarmBatch(
@@ -45,37 +46,60 @@ export function nextPanelWarmBatch(
 }
 
 /**
- * `ready`: the first page is shown and nothing is open. `pending` holds the
- * veil while veil batches remain in this run; it is never true while `ready`
- * is false, so the veil cannot wait on a stopped warm-up. `interrupt` is fed
- * reading input: it ends an after-veil batch unfinished and waits for quiet.
+ * `ready`: the host view is displayed and idle warmup may run. All batches
+ * run through `InteractionIdleGate`, yielding immediately on any user input,
+ * active touch/drag, or animation hold, and resuming after quiet delay.
  */
 export function usePanelPaintWarmup(
   ready: boolean,
-  veilBatches: readonly PanelWarmBatch[],
-  idleBatches: readonly PanelWarmBatch[],
+  batches: readonly PanelWarmBatch[],
   /**
-   * Q5: reading is still busy (a page turn in flight or just settled). A GPU
-   * first draw during a turn's release animation drops frames, so after-veil
-   * batches wait until this is false; read when a batch would start.
+   * Either a shared `InteractionIdleGate` or a legacy busy predicate
+   * (`() => boolean`).
    */
-  isBusy?: () => boolean,
-) {
+  busyOrGate?: (() => boolean) | InteractionIdleGate,
+): { warming: (stage: PanelWarmStage) => boolean; interrupt: () => void } {
   const [batch, setBatch] = useState<PanelWarmBatch | null>(null);
   const restartRef = useRef<() => void>(() => {});
-  const isBusyRef = useRef(isBusy);
-  isBusyRef.current = isBusy;
-  const key = [veilBatches, idleBatches].map((list) => list.map((b) => b.join("+")).join(",")).join("|");
+  const externalGate = busyOrGate instanceof InteractionIdleGate ? busyOrGate : null;
+  const isBusyRef = useRef<(() => boolean) | undefined>(
+    typeof busyOrGate === "function" ? busyOrGate : undefined,
+  );
+  isBusyRef.current = typeof busyOrGate === "function" ? busyOrGate : undefined;
+  const key = batches.map((b) => b.join("+")).join(",");
   useEffect(() => {
     setBatch(null);
     if (!ready) return;
+    const ownsGate = externalGate === null;
+    const gate = externalGate ?? new InteractionIdleGate({
+      // Legacy `() => boolean` callers rely on the warmup delay/retry cadence
+      // (`PANEL_WARM_IDLE_DELAY_MS`); shared InteractionIdleGate callers enforce
+      // their own cooldown + immediate yield edge.
+      cooldownMs: 0,
+      externalBusyPollMs: PANEL_WARM_IDLE_DELAY_MS,
+    });
+    if (ownsGate) {
+      gate.setBusyProbe("panel-warmup-busy", () => Boolean(isBusyRef.current?.()));
+    }
+    let disposed = false;
     let timer = 0;
     let frame = 0;
+    const clearActiveDraw = (): void => {
+      clearTimeout(timer);
+      cancelAnimationFrame(frame);
+      timer = 0;
+      frame = 0;
+    };
     const draw = (next: PanelWarmBatch, after: () => void): void => {
+      clearActiveDraw();
       setBatch(next);
       frame = requestAnimationFrame(() => {
+        if (disposed) return;
         frame = requestAnimationFrame(() => {
+          if (disposed) return;
           timer = window.setTimeout(() => {
+            timer = 0;
+            if (disposed) return;
             for (const stage of next) warmedThisRun.add(stage);
             setBatch(null);
             after();
@@ -83,44 +107,61 @@ export function usePanelPaintWarmup(
         });
       });
     };
-    const scheduleIdle = (delay: number): void => {
-      clearTimeout(timer);
-      cancelAnimationFrame(frame);
-      timer = window.setTimeout(runIdle, delay);
-    };
-    const runIdle = (): void => {
-      if (isBusyRef.current?.()) {
-        scheduleIdle(PANEL_WARM_IDLE_DELAY_MS);
+    const scheduleIdle = (delayMs: number): void => {
+      clearActiveDraw();
+      if (disposed) return;
+      if (!nextPanelWarmBatch(batches, warmedThisRun)) {
+        gate.cancel(PANEL_WARM_TASK_KEY);
         return;
       }
-      const next = nextPanelWarmBatch(idleBatches, warmedThisRun);
+      gate.scheduleWhenIdle(PANEL_WARM_TASK_KEY, runIdle, {
+        delayMs,
+        busyRetryMs: PANEL_WARM_IDLE_DELAY_MS,
+      });
+    };
+    const runIdle = (): void => {
+      if (disposed) return;
+      const next = nextPanelWarmBatch(batches, warmedThisRun);
       if (next) draw(next, () => scheduleIdle(PANEL_WARM_IDLE_GAP_MS));
     };
-    const runVeil = (): void => {
-      const next = nextPanelWarmBatch(veilBatches, warmedThisRun);
-      if (next) draw(next, () => { timer = window.setTimeout(runVeil, 0); });
-      else scheduleIdle(PANEL_WARM_IDLE_DELAY_MS);
-    };
-    restartRef.current = () => {
-      // The veil covers its batches; input only defers the after-veil ones.
-      if (nextPanelWarmBatch(veilBatches, warmedThisRun)) return;
+    const defer = (): void => {
+      if (disposed) return;
+      clearActiveDraw();
       setBatch(null);
       scheduleIdle(PANEL_WARM_IDLE_DELAY_MS);
     };
-    runVeil();
+    let interrupting = false;
+    const unsubscribeYield = gate.subscribeYield(() => {
+      if (interrupting) return;
+      defer();
+    });
+    restartRef.current = () => {
+      if (disposed) return;
+      interrupting = true;
+      try {
+        gate.noteInput();
+        defer();
+      } finally {
+        interrupting = false;
+      }
+    };
+    scheduleIdle(PANEL_WARM_IDLE_DELAY_MS);
     return () => {
-      clearTimeout(timer);
-      cancelAnimationFrame(frame);
+      disposed = true;
+      unsubscribeYield();
+      clearActiveDraw();
+      gate.cancel(PANEL_WARM_TASK_KEY);
+      if (ownsGate) gate.dispose();
       restartRef.current = () => {};
     };
-    // The batch lists are read through their key: callers may pass fresh arrays.
-  }, [ready, key]);
+    // The batch list is read through its key: callers may pass fresh arrays.
+  }, [ready, key, externalGate]);
   const interrupt = useCallback(() => restartRef.current(), []);
-  return {
-    warming: (stage: PanelWarmStage): boolean => batch?.includes(stage) ?? false,
-    pending: ready && nextPanelWarmBatch(veilBatches, warmedThisRun) !== null,
+  const warming = useCallback((stage: PanelWarmStage): boolean => batch?.includes(stage) ?? false, [batch]);
+  return useMemo(() => ({
+    warming,
     interrupt,
-  };
+  }), [warming, interrupt]);
 }
 
 /**

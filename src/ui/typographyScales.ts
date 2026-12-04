@@ -26,6 +26,7 @@ export const LETTER_SPACING_STOPS: SettingStops = [undefined, ...range(0, 8, 1)]
 export const WORD_SPACING_STOPS: SettingStops = [undefined, ...range(0, 16, 2)];
 /** One page side; the old stepper moved 4px at a time up to 120px. */
 export const SIDE_MARGIN_STOPS: SettingStops = [undefined, ...range(0, 120, 4)];
+/** Keep uniform stops across the full manual range so folded auto gaps land in place. */
 export const SPREAD_GAP_STOPS: SettingStops = [undefined, ...range(0, PAGE_GAP_MAX_PX, 4)];
 
 /** Index of the stop shown for a value: the unset stop, or the nearest number. */

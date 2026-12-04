@@ -4,6 +4,7 @@ import { MAX_CUSTOM_THEMES, customThemeKey } from "../config/customThemes";
 import type { Theme } from "../render/settings";
 import { createReactDomHarness } from "../test/reactDomHarness";
 import { readCustomThemes, useCustomThemes, type CustomThemeControls } from "./useCustomThemes";
+import { CustomThemeEditor } from "./controls/CustomThemeEditor";
 
 describe("custom theme store", () => {
   const memory = new Map<string, string>();
@@ -69,6 +70,126 @@ describe("custom theme store", () => {
       expect(box.controls!.themes).toHaveLength(0);
       expect(box.theme).toBe("dark");
     } finally {
+      await dom.dispose();
+    }
+  });
+
+  it("defers localStorage writes during live previewColors and commits once on commitColors or pagehide", async () => {
+    const dom = createReactDomHarness();
+    const previewEvents: boolean[] = [];
+    const setItemSpy = vi.spyOn(globalThis.localStorage, "setItem");
+    const box: { controls: CustomThemeControls | null; theme: Theme } = { controls: null, theme: "dark" };
+    function Host() {
+      const [theme, setTheme] = useState<Theme>("dark");
+      box.theme = theme;
+      box.controls = useCustomThemes(
+        theme,
+        (next) => { setTheme(next); },
+        (n) => `我的主题 ${n}`,
+        { onPreviewChange: (active) => previewEvents.push(active) },
+      );
+      return null;
+    }
+    await dom.render(createElement(Host));
+    try {
+      await dom.run(() => { box.controls!.create(); });
+      const id = box.controls!.activeId!;
+      setItemSpy.mockClear();
+
+      // Rapid live previews produce 0 localStorage writes while updating screen theme immediately.
+      await dom.run(() => {
+        box.controls!.previewColors!(id, { background: "#111111", foreground: "#eeeeee", accent: "#3366ff" });
+        box.controls!.previewColors!(id, { background: "#121212", foreground: "#eeeeee", accent: "#3366ff" });
+        box.controls!.previewColors!(id, { background: "#131313", foreground: "#eeeeee", accent: "#3366ff" });
+      });
+      expect(setItemSpy).not.toHaveBeenCalled();
+      expect(box.theme).toBe("c:131313eeeeee3366ff");
+      expect(previewEvents).toEqual([true]);
+
+      // Committing persists exactly once and notifies preview end.
+      await dom.run(() => { box.controls!.commitColors!(); });
+      expect(setItemSpy).toHaveBeenCalledTimes(1);
+      expect(readCustomThemes().themes[0].background).toBe("#131313");
+      expect(previewEvents).toEqual([true, false]);
+
+      // Uncommitted preview is also flushed automatically on pagehide.
+      setItemSpy.mockClear();
+      await dom.run(() => {
+        box.controls!.previewColors!(id, { background: "#191919", foreground: "#eeeeee", accent: "#3366ff" });
+      });
+      expect(setItemSpy).not.toHaveBeenCalled();
+      await dom.run(() => {
+        dom.window.dispatchEvent(new dom.window.Event("pagehide"));
+      });
+      expect(setItemSpy).toHaveBeenCalledTimes(1);
+      expect(readCustomThemes().themes[0].background).toBe("#191919");
+    } finally {
+      await dom.dispose();
+    }
+  });
+
+  it("CustomThemeEditor coalesces color-picker drags via rAF and commits once on native change", async () => {
+    const dom = createReactDomHarness({ animationFrames: 0 });
+    const pendingFrames: FrameRequestCallback[] = [];
+    const rafSpy = vi.spyOn(globalThis, "requestAnimationFrame").mockImplementation((cb) => {
+      pendingFrames.push(cb);
+      return pendingFrames.length;
+    });
+    const cafSpy = vi.spyOn(globalThis, "cancelAnimationFrame").mockImplementation(() => {});
+
+    const previewColors = vi.fn();
+    const commitColors = vi.fn();
+    const setColors = vi.fn();
+    const theme = { id: "t1", name: "Night", background: "#101010", foreground: "#e0e0e0", accent: "#6ea8dc" };
+    const controls: CustomThemeControls = {
+      themes: [theme],
+      activeId: "t1",
+      canCreate: true,
+      select: vi.fn(),
+      create: vi.fn(() => null),
+      setColors,
+      previewColors,
+      commitColors,
+      rename: vi.fn(),
+      remove: vi.fn(),
+    };
+
+    try {
+      await dom.render(
+        createElement(CustomThemeEditor, { theme, index: 0, controls, onDone: vi.fn() }),
+      );
+      const picker = dom.container.querySelector('input[type="color"]') as HTMLInputElement;
+      expect(picker).not.toBeNull();
+
+      // Simulate 3 rapid drag input ticks within a single frame -> coalesced into 1 rAF preview!
+      const dispatchInput = async (hex: string) => {
+        picker.value = hex;
+        await dom.dispatch(picker, new dom.window.Event("input", { bubbles: true }));
+      };
+      await dispatchInput("#111111");
+      await dispatchInput("#121212");
+      await dispatchInput("#131313");
+      expect(previewColors).not.toHaveBeenCalled();
+      expect(pendingFrames).toHaveLength(1);
+
+      await dom.run(() => {
+        pendingFrames.shift()?.(16);
+      });
+      expect(previewColors).toHaveBeenCalledTimes(1);
+      expect(previewColors).toHaveBeenLastCalledWith("t1", {
+        background: "#131313",
+        foreground: "#e0e0e0",
+        accent: "#6ea8dc",
+      });
+      expect(commitColors).not.toHaveBeenCalled();
+
+      // Native change commits the picker session once.
+      await dom.dispatch(picker, new dom.window.Event("change", { bubbles: true }));
+      expect(commitColors).toHaveBeenCalledTimes(1);
+      expect(setColors).not.toHaveBeenCalled();
+    } finally {
+      rafSpy.mockRestore();
+      cafSpy.mockRestore();
       await dom.dispose();
     }
   });

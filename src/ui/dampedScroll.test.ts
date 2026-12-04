@@ -3,6 +3,8 @@ import {
   accumulateWheelTarget,
   dampedScrollStep,
   DampedScrollAnimator,
+  isPrecisionTrackpadPixelEvent,
+  WheelInputClassifier,
   type FrameScheduler,
 } from "./dampedScroll";
 
@@ -204,5 +206,69 @@ describe("DampedScrollAnimator", () => {
     scheduler.tick(16.7);
     expect(position).toBeGreaterThan(3400);
     expect(position).toBeLessThan(3600);
+  });
+
+  it("P1-03: 120Hz 首帧按真实 elapsed 计算且帧率无关（两帧 8.35ms 与一帧 16.7ms 速度一致）", () => {
+    let clockNow = 1000;
+    const queue = new Map<number, (t: number) => void>();
+    let nextId = 1;
+    const scheduler: FrameScheduler = {
+      request: (cb) => {
+        const id = nextId++;
+        queue.set(id, cb);
+        return id;
+      },
+      cancel: (id) => { queue.delete(id); },
+      nowMs: () => clockNow,
+    };
+    const tick = (ms: number) => {
+      clockNow += ms;
+      const items = [...queue.values()];
+      queue.clear();
+      items.forEach((cb) => cb(clockNow));
+    };
+
+    const anim120 = new DampedScrollAnimator(scheduler);
+    let pos120 = 0;
+    anim120.addDelta(360, () => ({ current: pos120, maxScrollTop: 10000 }), (p) => { pos120 = p; });
+    tick(8.35);
+    const firstFrame120 = pos120;
+    // 120Hz 首帧位移应约等于 1 - e^(-8.35/25) ≈ 28.4%（不再按硬编码 16.7ms 跳到 48.7%！）
+    expect(firstFrame120).toBeCloseTo(360 * (1 - Math.exp(-8.35 / 25)), 2);
+    tick(8.35);
+    // 两帧 120Hz（共 16.7ms）累计位移精确等价于一帧 60Hz（16.7ms）！
+    expect(pos120).toBeCloseTo(360 * (1 - Math.exp(-16.7 / 25)), 2);
+
+    // 末端极小步长同样按 dt 线性缩放，120Hz 不加速截断。
+    const step60 = dampedScrollStep({ current: 0, target: 2, deltaMs: 16.7 });
+    const step120a = dampedScrollStep({ current: 0, target: 2, deltaMs: 8.35 });
+    const step120b = dampedScrollStep({ current: step120a.position, target: 2, deltaMs: 8.35 });
+    expect(step120b.position).toBeCloseTo(step60.position, 2);
+  });
+});
+
+describe("P1-03: WheelInputClassifier / isPrecisionTrackpadPixelEvent", () => {
+  it("放行高精度触控板连续像素流与 ctrl/meta 缩放，仅对离散鼠标滚轮启用阻尼", () => {
+    expect(isPrecisionTrackpadPixelEvent({ deltaX: 0, deltaY: 120, deltaMode: 0 })).toBe(false);
+    expect(isPrecisionTrackpadPixelEvent({ deltaX: 0, deltaY: -100, deltaMode: 0 })).toBe(false);
+    expect(isPrecisionTrackpadPixelEvent({ deltaX: 0, deltaY: 3, deltaMode: 1 })).toBe(false);
+    expect(isPrecisionTrackpadPixelEvent({ deltaX: 0, deltaY: 12.5, deltaMode: 0 })).toBe(true);
+    expect(isPrecisionTrackpadPixelEvent({ deltaX: 0, deltaY: 8, deltaMode: 0 })).toBe(true);
+    expect(isPrecisionTrackpadPixelEvent({ deltaX: 2, deltaY: 48, deltaMode: 0 })).toBe(true);
+    expect(isPrecisionTrackpadPixelEvent({ deltaX: 0, deltaY: -120, deltaMode: 0, ctrlKey: true })).toBe(true);
+    expect(isPrecisionTrackpadPixelEvent({ deltaX: 0, deltaY: -120, deltaMode: 0, metaKey: true })).toBe(true);
+
+    const classifier = new WheelInputClassifier();
+    // 触控板小微步起手后，即使快甩瞬间 deltaY 命中 100px 仍在 150ms 租约内放行原生滚动。
+    expect(classifier.shouldUseNativeScroll({ deltaX: 0, deltaY: 6, deltaMode: 0 }, 1000)).toBe(true);
+    expect(classifier.shouldUseNativeScroll({ deltaX: 0, deltaY: 100, deltaMode: 0 }, 1040)).toBe(true);
+    // 超过 150ms 停顿后收到离散滚轮 120px，重新归入阻尼滚动。
+    expect(classifier.shouldUseNativeScroll({ deltaX: 0, deltaY: 120, deltaMode: 0 }, 1300)).toBe(false);
+
+    // P1 复核 #20：连续每 100ms 发一个离散鼠标 120px 刻度不得无限续期触控板租约。
+    classifier.reset();
+    expect(classifier.shouldUseNativeScroll({ deltaX: 0, deltaY: 6, deltaMode: 0 }, 2000)).toBe(true);
+    expect(classifier.shouldUseNativeScroll({ deltaX: 0, deltaY: 120, deltaMode: 0 }, 2100)).toBe(true);
+    expect(classifier.shouldUseNativeScroll({ deltaX: 0, deltaY: 120, deltaMode: 0 }, 2200)).toBe(false);
   });
 });

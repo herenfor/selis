@@ -1,0 +1,74 @@
+{
+  "releaseNotes.0.4.14.readerGuide": "Bookshelf settings now include a Shortcuts and key features guide. On touch devices, it appears as Gestures and key features. The guide covers page turns, search, bookmarks, and viewing images on your platform.",
+  "releaseNotes.0.4.14.saveImage": "The image viewer now offers Save Original Image (Ctrl+S). Choose where to save on Windows, or save to Photos on Android. PNG, JPEG, WebP, and GIF files are saved as-is; other formats are converted to PNG.",
+  "releaseNotes.0.4.14.saveResult": "The image viewer’s save message now stays on one line in narrow windows instead of wrapping and crowding the controls.",
+
+  "releaseNotes.0.4.13.structureWarnings": "When you open an EPUB with a nonstandard structure, SeLis reports missing chapters or images and explains why a book cannot be opened. You can dismiss future warnings for that book.",
+  "releaseNotes.0.4.13.unlistedResources": "If chapters or stylesheets reference images or other resources not listed in the OPF manifest, SeLis now explains the problem instead of just reporting a load failure.",
+  "releaseNotes.0.4.13.mimetype": "Readable books with a missing or invalid mimetype file now open with a structure warning instead of being rejected.",
+
+  "releaseNotes.0.4.12.preloadTransition": "With high-performance preloading enabled, slide, cover, and fade chapter transitions no longer flash the new chapter before jumping back. The new chapter appears on the same frame that its entrance animation starts.",
+  "releaseNotes.0.4.12.titleFont": "When Separate heading font is enabled, headings use the book’s own font by default instead of the body font. In the Heading tab, “Follow Body” is now “Follow Book”.",
+  "releaseNotes.0.4.12.columnGap": "Adjusting the gap between columns in slide mode no longer exposes a column from the next spread in the page margin.",
+  "releaseNotes.0.4.12.shelfTransition": "When returning to the bookshelf, the transition now shows the bookshelf itself instead of the book view.",
+  "releaseNotes.0.4.12.titleFontMigration": "If headings were previously set to “Follow Body”, they now use the book’s own heading font after upgrading, falling back to the current body font when the book has none.",
+
+  "releaseNotes.0.4.11.bookPermissions": "SeLis explains the risks and asks for confirmation before enabling book network access or JavaScript. After upgrading, previous choices need to be confirmed once.",
+  "releaseNotes.0.4.11.shelfTransition": "Returning to the bookshelf after opening a book for the first time is smoother. The bookshelf loads ahead of time, the reader stays mounted until the transition ends, and the progress-saved message no longer covers the animation.",
+  "releaseNotes.0.4.11.reducedMotion": "With Reduce Interface Motion enabled, returning to the bookshelf skips the full-window transition snapshot for a lighter transition.",
+  "releaseNotes.0.4.11.remoteImages": "Fixed remote images disappearing during page turns or preloading because of inconsistent response headers.",
+  "releaseNotes.0.4.11.consentFocus": "Confirmation dialogs focus Cancel by default and keep Tab focus inside the dialog. To confirm with the keyboard, move focus to “Agree and turn on” first.",
+
+  "releaseNotes.0.4.10.installerLanguage": "The Windows setup wizard now supports Simplified Chinese and English, follows the system language, and has an updated header and sidebar.",
+  "releaseNotes.0.4.10.uninstallData": "The uninstaller now asks whether to remove local app data, which is kept by default. Confirming removes your bookshelf, reading progress, notes, bookmarks, settings, and fonts. In-app updates and silent uninstalls leave that data intact.",
+  "releaseNotes.0.4.10.startupWindow": "On Windows, the app opens at its remembered size without flickering or briefly showing the default size. Dark mode no longer flashes a white background on startup.",
+  "releaseNotes.0.4.10.sidebarCollapse": "In two-page mode, dragging the inner edge of the contents panel to collapse it no longer briefly shows a single page. The layout stays correct if you reopen contents, switch panels, or leave the reader during the animation.",
+
+  "releaseNotes.0.4.9.bookPermissions": "Book network access and JavaScript settings now remember your last choice for books you open later, whether enabled or disabled. You can change them at any time in reading settings.",
+  "releaseNotes.0.4.9.resizeLayout": "Text now reflows when you resize the window, pin the contents, or collapse or expand the sidebar, so it no longer gets cut off on the right or bottom. If you resize during a page turn, it reflows once the animation ends.",
+  "releaseNotes.0.4.9.scriptFallback": "When JavaScript is enabled, fallback content in <noscript> and <canvas> stays hidden. When JavaScript is disabled, remote images inside <noscript> still load normally.",
+  "releaseNotes.0.4.9.wideContent": "Wide tables, images, and fixed-width blocks no longer push text off the page. Pagination is now correct when using large text on narrow screens.",
+  "releaseNotes.0.4.9.searchClear": "The bookshelf search and contents filter now show only one clear button instead of two.",
+  "releaseNotes.0.4.9.svgLayout": "Pages now reflow when SVG images finish loading, preventing blank spaces or misplaced content when image sizes change.",
+
+  "releaseNotes.0.4.8.coverAnimation": "Added the Cover page-turn animation: the current page slides away to reveal the next with a shadow along the leading edge. It follows your gesture, supports canceling mid-turn and reversing direction, and works across chapter boundaries, two-page spreads, and side-by-side image chapters. Slide remains the default; switch under Page Turn in the Aa panel.",
+  "releaseNotes.0.4.8.pdfReading": "Open PDF files directly from the bookshelf and read them offline using the same footer controls. PDF support is experimental; some layouts or scanned pages may not display correctly.",
+  "releaseNotes.0.4.8.bookPermissions": "Reading settings now include switches for book network access and JavaScript. Both are off by default and reset when you close and reopen a book.",
+  "releaseNotes.0.4.8.chapterBackground": "Chapters with local full-page backgrounds, such as a table of contents, decode the background image before appearing so that it loads alongside the text.",
+  "releaseNotes.0.4.8.imagePagination": "Duokan gallery groups now display one image per page, paired 1–2 / 3–4 in reading order in two-page mode. Captions, links, and author-sized images are no longer wrongly converted into full-page images or cropped.",
+  "releaseNotes.0.4.8.coverTransition": "The first Cover page turn across a chapter boundary, in a two-page spread, or in a chapter with side-by-side images no longer falls back to a standard chapter transition or an instant cut.",
+
+  "releaseNotes.0.4.7.searchRetention": "In-book search keeps every match, not just the first 100. Closing the search panel preserves results, the selected match, and your position. Reopening it with the same query does not start another scan.",
+  "releaseNotes.0.4.7.searchNavigation": "The new search bar at the bottom of the reader shows the current match and total, with Previous, Next, and Back to results controls. Cross-chapter jumps wait until the destination is confirmed before advancing.",
+  "releaseNotes.0.4.7.searchScanning": "The match count updates as you search. Only visible rows are rendered, so thousands of results still scroll smoothly. You can pause and resume scanning and retry chapters that failed to load.",
+  "releaseNotes.0.4.7.searchOriginal": "“Original text” is now a single switch in the search panel header, shown only when the book uses Simplified/Traditional conversion or custom text replacement rules.",
+  "releaseNotes.0.4.7.sidebarScrollbars": "Thin scrollbars are back in the contents, bookmarks, and notes panels. You can drag the scrollbar to navigate a long table of contents.",
+  "releaseNotes.0.4.7.imagePagination": "Duokan duokan-image-single containers with multiple images now show one image per page, paired 1–2 / 3–4 in reading order in two-page mode. Captions and author-sized images are no longer wrongly converted into full-page images.",
+
+  "releaseNotes.0.4.6.sidebarResize": "Resize docked contents, bookmarks, and notes panels by dragging their inner edge or using the arrow keys, Home/End, or double-click to adjust or reset them. They collapse automatically when the window is too narrow and return when it gets wider.",
+  "releaseNotes.0.4.6.androidFileImport": "On Android, you can import TXT and EPUB files into SeLis directly from a file manager using “Open with”.",
+  "releaseNotes.0.4.6.dockedSidebar": "The docked contents panel now meets the reading area with square corners. Contents, bookmarks, and notes no longer show scrollbar tracks, and the text no longer jumps when opening or collapsing contents.",
+  "releaseNotes.0.4.6.popupNoteFont": "Pop-up footnotes prefer the book’s font and relative size. Font settings now include a separate Footnote font option; its size still follows the body text.",
+  "releaseNotes.0.4.6.rubySearch": "Search now finds, jumps to, and highlights text with ruby annotations correctly, including matches that span annotations or adjacent sentences.",
+
+  "releaseNotes.0.4.5.shareAnnotations": "Shared quote cards can include your highlights, with a separate accent color for the card. You can also choose which notes overlapping the excerpt to include.",
+  "releaseNotes.0.4.5.shareRange": "When sharing a quote, you can add or remove sentences at either end of the excerpt. Highlights and notes update as you change the range.",
+  "releaseNotes.0.4.5.shareRuby": "Quote cards retain ruby annotations in both horizontal and vertical layouts; copying text still copies only the main text.",
+  "releaseNotes.0.4.5.rapidPageTurns": "Rapid page turns across chapters are smoother and no longer stall on short illustrated chapters. Fixed fast page turns or full-screen swipes sometimes jumping back to the start of the chapter.",
+
+  "releaseNotes.0.4.4.separateFonts": "Font settings now include a switch to choose heading and body fonts separately. The existing override and fill-missing modes are unchanged.",
+  "releaseNotes.0.4.4.titleSpread": "In two-page mode, a two-image title page now pairs correctly with the cover instead of leaving half the spread blank.",
+  "releaseNotes.0.4.4.folderDrag": "Drag-to-create and drag-to-add folders now use consistent highlights and drop hints. Folder import previews and long folder names are also tidier.",
+  "releaseNotes.0.4.4.miscFixes": "Fixed blank SVG covers, misaligned backgrounds when turning two-page spreads, backward chapter turns landing on the first page, and empty folders left by bulk deletion. Support for books with missing stylesheets or machine-typeset layouts is still in progress. This release does not yet support PDF.",
+
+  "releaseNotes.0.4.3.crossPageCopy": "Fixed copying text across pages (machine-typeset books are not yet supported and will be addressed in a future release).",
+
+  "releaseNotes.0.4.2.repositoryMove": "The project moved to herenfor/selis. The in-app update checker and release page link now point there.",
+  "releaseNotes.0.4.2.imageViewer": "The image viewer now supports rotation, browsing images in the same chapter, toggling actual size, and double-tap, pinch, and drag gestures.",
+  "releaseNotes.0.4.2.traditionalChinese": "Added a Traditional Chinese interface. You can follow the system language or choose manually; your preference is kept after restarting.",
+  "releaseNotes.0.4.2.shelfFolders": "Folders and books now appear together on the bookshelf. Folders use stacked cards, and scroll position is preserved when you enter or leave a folder.",
+  "releaseNotes.0.4.2.noteRecovery": "Undo successive note deletions one at a time or recover notes from Recently Deleted.",
+  "releaseNotes.0.4.2.selectionLookup": "The text selection menu now offers web search and word lookup.",
+  "releaseNotes.0.4.2.mobileShelf": "The mobile bookshelf list now shows covers and authors, and pinning the contents panel is animated.",
+  "releaseNotes.0.4.2.miscFixes": "Fixed the image viewer’s touch control for actual size, the first click on the top toolbar, and language settings overflowing on mobile, among other issues."
+}

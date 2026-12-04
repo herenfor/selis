@@ -8,13 +8,14 @@ import { createPercentageSpacingSession } from "./percentageSpacing";
 import { createFloatWidthSession, createTrailingFloatSession } from "./floatCompensation";
 import { restoreInlineStyleProperty, snapshotInlineStyleProperty } from "./inlineStyleSnapshot";
 import type { InlineStyleValue } from "./inlineStyleSnapshot";
-import { sanitizeChapter, VIEWER_ID } from "./sanitize";
+import { buildFontFallbackCss, buildOverrideCss, buildUserCss, sanitizeChapter, VIEWER_ID } from "./sanitize";
+import { classifySettingsUpdate } from "../features/reader-chrome/settingsUpdatePolicy";
 import { planCenteredTitleBody } from "./titlePageLayout";
 import { desktopSettlePlan, PageMotionSession, settlePlan } from "./pageMotion";
 import type { Direction as MotionDirection } from "./pageMotion";
 import { TransformPageMotion } from "./transformPageMotion";
 import type { MotionCompanion, PageMotionSurfaceDriver } from "./transformPageMotion";
-import { ViewTransitionPageMotion } from "./viewTransitionPageMotion";
+import { CoverPageMotion } from "../features/paged-reader/coverPageMotion";
 import { MotionWindowIdleLease } from "./motionWindowIdleLease";
 import { chooseNativeSwipeOwner, planPagedStep, readSnapPosition, visibleSnapColumnSampleX } from "./nativeSnapPosition";
 import type { PagedStepPlan, SnapPosition } from "./nativeSnapPosition";
@@ -49,20 +50,27 @@ import type { VisibleTextIndex } from "./textAnchor";
 import { compileTextProjection, isIdentityTextProjection, textProjectionVersion } from "./textProjection/compile";
 import type { CompiledTextProjection } from "./textProjection/compile";
 import { isProjectionExcludedTextNode, TextProjectionSession } from "./textProjection/session";
-import { projectFootnoteDisplay } from "./textProjection/footnoteProjection";
+import { projectFootnoteDisplay, projectFootnoteDisplayFromPrecomputed } from "./textProjection/footnoteProjection";
 import { sanitizeTextProjectionPreferences } from "./textProjection/preferences";
 import { DEFAULT_TEXT_PROJECTION_PREFERENCES } from "./textProjection/types";
 import type { TextProjectionPreferences } from "./textProjection/types";
+import {
+  getChapterPipelineClient,
+  mergePrecomputedEntries,
+  type PrecomputedChapterProjection,
+} from "../features/chapter-pipeline";
+import { isLocalBookResourceUrl } from "../platform/selisProtocol";
 import { continuousWheelPixels, nextWheelTarget, scrollByViewportCommand, scrollMaxTop, scrollRatio, scrollTopForRange, scrollViewerStyles } from "./scrollLayout";
+import { dampedScrollStep, WheelInputClassifier } from "../ui/dampedScroll";
 import type { ScrollMetrics } from "./scrollLayout";
-import { autoPageMarginsPx, COMPACT_PAGE_WIDTH_PX, MIN_COLUMN_WIDTH_PX, wideAutoSideMarginPx } from "./pageLayout";
+import { autoPageMarginsPx, COMPACT_PAGE_WIDTH_PX, DEFAULT_PAGE_GAP_PX, MIN_COLUMN_WIDTH_PX, resolveLegacyPagedGeometry, wideAutoSideMarginPx } from "./pageLayout";
 import type { AppliedTextInsets } from "./pageLayout";
 import { installPagedSwipe } from "./pagedSwipe";
 import type { PagedSwipeHandlers } from "./pagedSwipe";
 import { installPlainTap } from "./plainTap";
 import type { PlainTapInfo, PlainTapPoint } from "./plainTap";
 import { clientXToColumnX, columnForContentPoint, commitSpreadPosition, createSpreadGeometry, createSpreadLayout, bookmarkPageFrames, laneForColumn, occupiedColumns, spreadForColumn, spreadStart, visibleColumnInterval, visibleLeafRange } from "./pagedSpread";
-import type { BookmarkPageFrame, PagedViewportPort, SpreadGeometry, SpreadLayout } from "./pagedSpread";
+import type { BookmarkPageFrame, PagedViewportPort, SpreadGeometry, SpreadLayout, SpreadLeafSlot } from "./pagedSpread";
 import {
   preparePageBackground, releasePageBackgroundSlot,
   resolveStationarySpreadOrigin,
@@ -79,6 +87,7 @@ import type { VerticalWritingMode } from "./basicVertical";
 import { VerticalPageGaps } from "./vertical/pageGaps";
 import { installChapterMediaPlayback } from "./mediaPlayback";
 import type { ChapterMediaPlayback, MediaPlaybackText } from "./mediaPlayback";
+import type { InteractionIdleGate } from "../features/reader-runtime/interactionIdleGate";
 import { DEFAULT_READER_END_TEXT, INITIAL_RENDER_GATE_TIMEOUT_MS, NATIVE_SNAP_SETTLE_MS, SPREAD_AREA_ROOT_STYLE_PROPERTIES, isChapterMeasurementCurrent, cloneSearchOccurrence, cloneExactTextHits, cloneDisplayTarget, visibleSamplePoints, captureAnchorAtPoint, verticalAnchorPoints, captureFirstAnchor, captureVisibleAnchor, hasModernReadingAnchor, hasSemanticRestoreTarget, resolveRestoredPage, columnToView, fragmentOffsetCache, getFragmentNavigation, syncFragmentHash, getBorderBoxWidth, hasPercentageHorizontalMargin, hasAuthoredHorizontalMargin, hasAuthoredSizingIntent, shouldApplyBookMarginCompensation, isMeaningfulHorizontalMargin, shouldProbeAuthoredHorizontalMargin, hasComputedPercentageHorizontalMargin, resolvedMarginKind, planAutoBlockBox, resolveBlockContainingContentWidth, readComputedHorizontalMarginSpecifiedValues, getActiveCssCondition, getAuthoredPercentageWidth, getPercentageFloatGroupMembers, getSafePercentageFloatGroupMembers, getPercentageFloatGroupTargetWidths, isPercentageFloatGroupGeometryValid, hasPercentageHorizontalMarginInRules, isPercentageMarginLayout, planColumnIndentMargins, shouldKeepContainingBlockMarginsWhenBaseWouldOverflow, isSymmetricHorizontalMargin, getReaderTopUaSymmetricInsetMaxWidth, isAutoLikeHorizontalMargin, shouldKeepSymmetricMarginsCentered, shouldKeepCenteredAuthorMargins, getReaderTopFloatLayoutMargins, getReaderAutoBlockInsets, getReaderTopFloatContainmentMargins, shouldRestoreReaderTopAutoMargin, createAutoMarginBatch, isAuthorFullWidthValue, hasAuthoredFullWidthIntentInRules, hasAuthorFullWidthIntent, hasAuthorMediaBreakoutIntent, isInsideAny, horizontalPaddingBorder, writeContentFitStyles, restoreContentFitStyles, hasTrailingManualPaddingWhitespace, hasVisibleInlineBox, shouldApplyInlineBoxOverflowFix } from "./paginator/helpers";
 import type { ReaderEndText, SpreadAreaSnapshot, ChapterState, ChapterMeasurementToken, FootnotePayload, ReaderNoteForPaginator, SelectionContextPayload, ImageActivationPayload, LoadOptions, RestoreReportTicket, RestoreReportResult, WithinChapterNavigationOptions, ReadingAnchor, ExternalScrollAdapter, ReadingAnchorAndContentY, MediaReadingAnchor, MediaAnchorAndContentY, ResolvedContentFraction, PreciseNavigationRequest, SearchHighlightTarget, PendingPreciseNavigation, VisibleSamplePoint, AnchorSampleOptions, VisibleMediaSample, PreciseNavigationStatus, ResolvedAnchorColumn, BookmarkPlacementInput, FragmentNavigation, AuthoredHorizontalMarginResult, AuthoredSizingIntentResult, BoxSizing, PercentageFloatGroupEntry, PercentageFloatGroupRect, ReaderTopUaSymmetricInsetInput, CenteredAuthorMarginInput, ReaderTopFloatContainmentInput, ReaderTopFloatLayoutInput, ReaderTopAutoMarginRestoreInput, AutoMarginFix, ContentFitWrite, ContentFitFix, CenteredTitleCandidate, CenteredTitleFix, ChapterPaginatorOptions } from "./paginator/helpers";
 
@@ -115,6 +124,7 @@ export class ChapterPaginator {
   private contentDoc: Document | null = null;
   /** A12：本文档双页时的分页背景层；lanes 为 null 表示书没有整页背景图。 */
   private pageBackground: PageBackgroundSlot | null = null;
+  private leafSlot?: SpreadLeafSlot;
   private step = 0;
   private pageWidth = 0;
   /** 本次布局的分栏几何（B 的 computePagedGeometry 结果）。 */
@@ -226,6 +236,7 @@ export class ChapterPaginator {
   };
   private linkHandler = (e: Event): void => this.handleLinkClick(e);
   private wheelHandler = (e: WheelEvent): void => this.handleWheel(e);
+  private wheelClassifier?: WheelInputClassifier;
   private wheelAcc = 0;
   private scrollWheelAcc = 0;
   private scrollWheelResetTimer: number | undefined;
@@ -267,6 +278,8 @@ export class ChapterPaginator {
   private compiledTextProjection: CompiledTextProjection | null = null;
   /** Compiled snapshot actually applied to the current document (null = identity). */
   private activeCompiledTextProjection: CompiledTextProjection | null = null;
+  /** Worker-precomputed projection entries for the current document (zero main-thread OpenCC). */
+  private precomputedTextProjection: PrecomputedChapterProjection | null = null;
   private notes: ReaderNoteForPaginator[] = [];
   /** Note groups currently registered, for clearing and theme switches. */
   private noteHighlightGroups: NoteHighlightGroup<ReaderNoteForPaginator>[] = [];
@@ -415,6 +428,9 @@ export class ChapterPaginator {
   private routeLinksToHost = false;
   /** A13-2：随本章内容移动的另一章 iframe（宿主在章边拼接屏附近设置）。 */
   private motionCompanions: readonly { element: HTMLElement; page: number }[] = [];
+  /** P0-02：后台预载/预备层的空闲门控；前台可见章为 null。 */
+  private backgroundIdleGate: InteractionIdleGate | null = null;
+  private backgroundGateWaiters = new Set<() => void>();
 
   private nativeSnapLiveFrame: number | null = null;
   private readonly nativeSnapScrollEndHandler = (): void => this.commitNativeSnap();
@@ -589,8 +605,10 @@ export class ChapterPaginator {
     pagedSwipe,
     onPlainTap,
     shouldIgnorePlainTap,
+    backgroundIdleGate = null,
   }: ChapterPaginatorOptions) {
     this.iframe = iframe;
+    this.backgroundIdleGate = backgroundIdleGate;
     this.stopFrameResizeObserver = observeFrameResize(iframe, () => this.scheduleFrameResizeReflow());
     iframe.setAttribute?.("sandbox", "allow-same-origin");
     this.server = server;
@@ -1072,15 +1090,21 @@ export class ChapterPaginator {
   }
 
   /**
-   * 居中版心（手动双栏中缝）的屏步长小于 iframe 宽：合成层窗口把 viewer 扩成
-   * 多屏后，右侧页边距会露出下一屏第一列（Issue #28 后续）。这种布局不用
+   * 居中版心（手动双栏中缝）的屏步长小于 iframe 宽，或外边距大于中缝时：合成层窗口
+   * 把 viewer 扩成多屏后，页边距区域会露出相邻屏的列（Issue #28 后续）。这种布局不用
    * TransformPageMotion，退回 JS 滑动：viewer 保持版心宽并由自身裁剪，和覆盖
    * 模式的视图过渡快照同一几何。折叠版心（自动中缝）屏步长等于视口宽，不受影响。
    */
   private motionWindowExposesNeighborColumn(): boolean {
     const geometry = this.spreadGeometry;
     if (!geometry || geometry.columns !== 2) return false;
-    return geometry.spreadStep + 0.5 < this.iframe.clientWidth;
+    if (geometry.spreadStep + 0.5 < this.iframe.clientWidth) return true;
+    const area = this.spreadArea;
+    return Boolean(
+      area &&
+      area.viewerBorderBoxWidth + 0.5 < this.iframe.clientWidth &&
+      (area.marginLeftPx - geometry.gap > 0.5 || area.marginRightPx - geometry.gap > 0.5),
+    );
   }
 
   /** 同章滑动共用运动会话；指针类型只决定曲线，不决定是否走合成驱动。 */
@@ -1089,7 +1113,7 @@ export class ChapterPaginator {
     return Boolean(
       this.motionWindowForeground && wanted && this.viewer && !this.scrollMode && !this.disposed &&
       this.pageMotionCapable() &&
-      (!this.coverMotionWanted || ViewTransitionPageMotion.supported(this.contentDoc)) &&
+      (!this.coverMotionWanted || CoverPageMotion.supported(this.viewer)) &&
       this.pageMotionUnsupportedKey !== this.snapOffsetsCache?.key &&
       (this.coverMotionWanted || !this.motionWindowExposesNeighborColumn()),
     );
@@ -1228,7 +1252,7 @@ export class ChapterPaginator {
       if (!this.disposed && this.viewer === viewer) this.writePagedScroll(position);
     };
     const driver: PageMotionSurfaceDriver = this.coverMotionWanted
-      ? new ViewTransitionPageMotion({
+      ? new CoverPageMotion({
           viewer,
           offsets,
           step,
@@ -1269,7 +1293,7 @@ export class ChapterPaginator {
       canExitIdleWindow: () => !this.disposed && this.viewer === viewer &&
         this.pageMotion?.session === session && driver.active && session.state.kind === "idle",
       exitIdleWindow: () => this.exitIdlePageMotionWindow(),
-    }, null);
+    }, 1500);
     this.pageMotion = { session, driver, lease, key, viewer };
     if (this.motionCompanions.length) driver.setCompanions(this.resolvedMotionCompanions(offsets));
     return this.pageMotion;
@@ -1482,8 +1506,12 @@ export class ChapterPaginator {
   }
 
 
+  private effectiveLegacyGapPx(): number {
+    return this.settings.spreadGapMode === "auto" ? DEFAULT_PAGE_GAP_PX : this.settings.gapPx;
+  }
+
   private get effectiveColumnStep(): number {
-    return this.spreadGeometry?.columnStep ?? this.step ?? this.pageWidth + this.settings.gapPx;
+    return this.spreadGeometry?.columnStep ?? this.step ?? this.pageWidth + this.effectiveLegacyGapPx();
   }
 
   private get effectiveViewStep(): number {
@@ -1519,6 +1547,68 @@ export class ChapterPaginator {
     return result;
   }
 
+  /**
+   * P0-02：切换后台预载/预备层的空闲门控。传入 `null` 代表升格为前台可见章，
+   * 会立即唤醒所有因动画/冷却挂起的后台 DOM 阶段（零等待继续完成）。
+   */
+  setBackgroundIdleGate(gate: InteractionIdleGate | null): void {
+    if (this.backgroundIdleGate === gate) return;
+    this.backgroundIdleGate = gate;
+    if (gate === null) this.wakeBackgroundGateWaiters();
+  }
+
+  private wakeBackgroundGateWaiters(): void {
+    const set = this.backgroundGateWaiters;
+    if (!set?.size) return;
+    const waiters = Array.from(set);
+    set.clear();
+    for (const wake of waiters) wake();
+  }
+
+  /**
+   * 后台槽位进入同步 DOM 阶段（卸载/清洗/提交 iframe/测量/重算）前必须取得门控许可；
+   * 忙时原位挂起（不销毁槽位、不触发二次加载），升格前台时立刻放行。
+   */
+  private async waitForBackgroundDomPermission(seq: number, priority: 1 | 2 = 1): Promise<boolean> {
+    while (seq === this.loadSeq && !this.disposed) {
+      const gate = this.backgroundIdleGate;
+      if (!gate) return true;
+      const controller = new AbortController();
+      let promoted = false;
+      const wake = (): void => {
+        promoted = true;
+        controller.abort();
+      };
+      const waiters = (this.backgroundGateWaiters ??= new Set());
+      waiters.add(wake);
+      try {
+        if (gate.isBusy()) {
+          await gate.waitForIdle(controller.signal);
+        } else {
+          await gate.preparationLane.run(
+            { signal: controller.signal, priority: () => priority },
+            () => {},
+          );
+        }
+      } catch {
+        if (seq !== this.loadSeq || this.disposed) return false;
+        if (promoted) continue;
+        // 门控已销毁且仍处于后台：结束当前后台加载避免挂死。
+        if (this.backgroundIdleGate === gate) {
+          this.finishDisplayReady(seq, false);
+          this.displayGate.release(seq);
+          return false;
+        }
+        continue;
+      } finally {
+        waiters.delete(wake);
+      }
+      if (seq !== this.loadSeq || this.disposed) return false;
+      if (!this.backgroundIdleGate || !this.backgroundIdleGate.isBusy()) return true;
+    }
+    return false;
+  }
+
   async load(path: string, opts: LoadOptions = {}): Promise<void> {
     this.disposePageMotion();
     this.pendingWheelTarget = null;
@@ -1537,6 +1627,7 @@ export class ChapterPaginator {
     this.reflowMeasureController = null;
     this.abortMeasureWaits();
     const seq = ++this.loadSeq;
+    this.wakeBackgroundGateWaiters();
     this.cancelPendingAnchorSample?.();
     this.displayReadySeq = -1;
     this.displayReadyResult = false;
@@ -1577,6 +1668,10 @@ export class ChapterPaginator {
     this.displayGate.hold(seq);
     this.emit({ status: "loading" });
     this.iframe.removeEventListener("load", this.onIframeLoad);
+    if (this.backgroundIdleGate) {
+      if (!(await this.waitForBackgroundDomPermission(seq))) return;
+      this.displayGate.hold(seq);
+    }
     this.cleanupDoc();
     this.chapterFill = opts.chapterFill ? { ...opts.chapterFill } : null;
     this.fillViewport = null;
@@ -1623,6 +1718,14 @@ export class ChapterPaginator {
     }
     this.resourceHolderId = holderId;
 
+    if (this.backgroundIdleGate) {
+      if (!(await this.waitForBackgroundDomPermission(seq))) {
+        this.releaseResourceHolder(holderId);
+        return;
+      }
+      this.displayGate.hold(seq);
+    }
+
     const htmlText = this.server.textFor(path);
     if (htmlText === undefined) {
       this.releaseResourceHolder(holderId);
@@ -1636,6 +1739,7 @@ export class ChapterPaginator {
     // The same cleanup handles stale loads, failures and the active document.
     const ownedCssUrls = new OwnedStylesheetUrls();
     this.pendingCssUrls.add(ownedCssUrls);
+    const closure = server.chapterClosureFor?.(path);
     let sanitized;
     try {
       sanitized = await sanitizeChapter(htmlText, {
@@ -1652,6 +1756,24 @@ export class ChapterPaginator {
           ownedCssUrls.add(URL.createObjectURL(new Blob([text], { type: mediaType }))),
         fixedLayout: this.fixedLayout,
         settings: this.settings,
+        textProjection: this.textProjectionPreferences,
+        protocolScopePrefix: server.protocolScopePrefix,
+        workerPipeline: closure
+          ? {
+              bookSessionId: server.bookSessionId,
+              dependencies: closure.dependencies,
+              stylesheets: closure.stylesheets,
+              peekStylesheet: (p, availableUrlFor) => {
+                const lease = server.peekStylesheet?.(p, availableUrlFor ? { availableUrlFor } : undefined);
+                return lease ? ownedCssUrls.share(lease) : undefined;
+              },
+              storeStylesheet: (p, rewritten, availableUrlFor) => {
+                const lease = server.storeStylesheet?.(p, rewritten, availableUrlFor ? { availableUrlFor } : undefined);
+                return lease ? ownedCssUrls.share(lease) : undefined;
+              },
+              priority: this.backgroundIdleGate ? 1 : 0,
+            }
+          : undefined,
         readScript: (p, signal) => /^(?:application|text)\/(?:x-)?(?:java|ecma)script$/i.test(server.resourceMediaType(p) ?? "")
           ? server.readTextFor(p, signal) : Promise.resolve(""),
         makeImageUrl: bytes => ownedCssUrls.add(URL.createObjectURL(new Blob([bytes]))),
@@ -1673,6 +1795,15 @@ export class ChapterPaginator {
       ownedCssUrls.revokeAll();
       return;
     }
+    if (this.backgroundIdleGate) {
+      if (!(await this.waitForBackgroundDomPermission(seq))) {
+        this.releaseResourceHolder(holderId);
+        this.pendingCssUrls.delete(ownedCssUrls);
+        ownedCssUrls.revokeAll();
+        return;
+      }
+      this.displayGate.hold(seq);
+    }
     let nextBlobUrl: string | undefined;
     try {
       nextBlobUrl = URL.createObjectURL(
@@ -1681,6 +1812,7 @@ export class ChapterPaginator {
       // iframe.src 提交是本次局部 CSS URL 转为当前章节所有权的边界。
       this.pendingCssUrls.delete(ownedCssUrls);
       this.chapterCssUrls = ownedCssUrls;
+      this.precomputedTextProjection = sanitized.precomputedProjection ?? null;
       this.blobUrl = nextBlobUrl;
       this.iframe.addEventListener("load", this.onIframeLoad);
       this.iframe.src = nextBlobUrl;
@@ -1732,109 +1864,123 @@ export class ChapterPaginator {
       this.displayGate.release(seq);
       return;
     }
-    this.contentDoc = doc;
-    this.imageHitCleanup?.();
-    this.imageHitCleanup = prepareImageHitAreas(doc);
-    const viewer = doc.getElementById(VIEWER_ID);
-    if (!viewer) {
-      this.emit({ status: "error", message: "章节缺少阅读器容器" });
-      this.finishDisplayReady(seq, false);
-      this.displayGate.release(seq);
+    const runDocumentReady = (): void => {
+      if (seq !== this.loadSeq || this.disposed || !this.blobUrl || this.iframe.src !== this.blobUrl) return;
+      if (this.iframe.contentDocument !== doc) return;
+      this.contentDoc = doc;
+      this.imageHitCleanup?.();
+      this.imageHitCleanup = prepareImageHitAreas(doc);
+      const viewer = doc.getElementById(VIEWER_ID);
+      if (!viewer) {
+        this.emit({ status: "error", message: "章节缺少阅读器容器" });
+        this.finishDisplayReady(seq, false);
+        this.displayGate.release(seq);
+        return;
+      }
+      this.viewer = viewer;
+      this.mediaPlayback = installChapterMediaPlayback(doc, this.server, {
+        text: this.mediaText,
+        onMetadata: () => this.scheduleReflow(),
+      });
+      this.identifyCenteredTitleCandidate();
+      this.applyExternalScrollOwnership();
+      if (this.pagedSwipe && !this.scrollMode) {
+        this.pagedSwipeCleanup?.();
+        this.pagedSwipeCleanup = installPagedSwipe(doc, {
+          onNext: () => this.pagedSwipe?.onNext(),
+          onPrev: () => this.pagedSwipe?.onPrev(),
+          shouldIgnore: (event) => this.pagedSwipe?.shouldIgnore(event) ?? true,
+          onPreview: (dx) => this.pagedSwipe?.onPreview?.(dx),
+          onCommitPreview: this.pagedSwipe.onCommitPreview
+            ? (dx) => this.pagedSwipe?.onCommitPreview?.(dx)
+            : undefined,
+          onGestureStart: () => {
+            this.pagedSwipe?.onGestureStart?.();
+            this.prepareMotion(true);
+            this.beginNativeSnapGesture();
+          },
+          nativeScroll: (direction) => this.canNativeScroll(direction),
+          onGestureEnd: () => this.endNativeSnapGesture(),
+          gestureSurface: viewer,
+        });
+      }
+      this.applyCompositedPagedScroll();
+      if (this.onPlainTap) {
+        this.plainTapCleanup?.();
+        this.plainTapCleanup = installPlainTap(doc, {
+          onTap: (tap) => this.onPlainTap?.(tap),
+          isBlankImageTap: isImageBlankAtPoint,
+          claimsRepeatClick: (point) => this.plainTapRepeatClaim?.(point) ?? false,
+          // The host claims taps on its turn bands; prepare the motion window on
+          // press, as the old edge overlay did, so the first turn is not cold.
+          onPress: (point) => { if (this.plainTapRepeatClaim?.(point)) this.prepareMotion(); },
+          shouldIgnore: () => this.shouldIgnorePlainTap?.() ?? false,
+        });
+      }
+      const atEnd = this.pendingStartAtEnd;
+      // 从真实 iframe load 重新开始兜底计时。显示门挂在 iframe 而非 viewer，
+      // 可保证 blob 文档的第一帧也不会漏出，同时 visibility:hidden 仍可测量。
+      this.displayGate.hold(seq);
+      this.emit({ status: "measuring" });
+      this.themeController?.dispose();
+      try {
+        this.themeController = createReaderTheme({
+          doc,
+          theme: this.settings.theme,
+          userOwnsColor: this.userOwnsColorForDocument(doc),
+        });
+      } catch {
+        this.themeController = null;
+      }
+      doc.addEventListener("load", this.imgHandler, true);
+      // 拦截书内链接：防止 iframe 自身导航导致内容丢失
+      doc.addEventListener("click", this.linkHandler, true);
+      // 固定脚注：点击正文空白处关闭（标记点击由 linkHandler 处理）
+      doc.addEventListener("click", this.handleDocClick, true);
+      // 桌面 hover 弹注（script.js 的鼠标行为）；移动端无 hover，走 click/touch
+      doc.addEventListener("mouseover", this.footnoteHoverInHandler, true);
+      doc.addEventListener("mouseout", this.footnoteHoverOutHandler, true);
+      // 滚轮翻页（内容不可滚动，事件冒泡到文档即可捕获）
+      doc.addEventListener("wheel", this.wheelHandler, { passive: false });
+      // 键盘翻页：焦点在书页内时，方向键事件不会冒泡到主窗口，需在此监听
+      doc.addEventListener("keydown", this.keyHandler);
+      // 滚动模式：viewer 自身滚动，一帧一次更新位置；真实 pointerdown 关闭弹注。
+      doc.addEventListener("scroll", this.scrollHandler, true);
+      doc.addEventListener("scrollend", this.scrollEndHandler, true);
+      doc.addEventListener("pointerdown", this.pointerDownHandler, true);
+      // 原生菜单只放行文本编辑区域；只有有效正文选区才回调阅读器 UI。
+      doc.addEventListener("contextmenu", this.contextMenuHandler);
+      doc.addEventListener("selectionchange", this.selectionChangeHandler);
+      void Promise.all([this.prepareChapterForDisplay(seq, atEnd), preparePageBackground(doc)])
+        .then(([prepared]) => {
+          if (!prepared || seq !== this.loadSeq || this.disposed) {
+            if (seq === this.loadSeq && this.disposed === false) this.finishDisplayReady(seq, false);
+            return;
+          }
+          // 先解除显示门，再通知 UI 消费加载期输入；这样缓冲翻页不会在
+          // 锚点/章末定位之前执行，也不会依赖中途的 ready 状态事件。
+          this.displayGate.release(seq);
+          this.finishDisplayReady(seq, true);
+          this.onDisplayReady?.();
+        })
+        .catch((error: unknown) => {
+          if (seq === this.loadSeq && !this.disposed) {
+            this.emit({
+              status: "error",
+              message: `章节布局失败：${error instanceof Error ? error.message : String(error)}`,
+            });
+            this.finishDisplayReady(seq, false);
+          }
+        })
+        .finally(() => this.displayGate.release(seq));
+    };
+    if (this.backgroundIdleGate) {
+      void this.waitForBackgroundDomPermission(seq).then((allowed) => {
+        if (allowed) runDocumentReady();
+      });
       return;
     }
-    this.viewer = viewer;
-    this.mediaPlayback = installChapterMediaPlayback(doc, this.server, {
-      text: this.mediaText,
-      onMetadata: () => this.scheduleReflow(),
-    });
-    this.identifyCenteredTitleCandidate();
-    this.applyExternalScrollOwnership();
-    if (this.pagedSwipe && !this.scrollMode) {
-      this.pagedSwipeCleanup?.();
-      this.pagedSwipeCleanup = installPagedSwipe(doc, {
-        onNext: () => this.pagedSwipe?.onNext(),
-        onPrev: () => this.pagedSwipe?.onPrev(),
-        shouldIgnore: (event) => this.pagedSwipe?.shouldIgnore(event) ?? true,
-        onPreview: (dx) => this.pagedSwipe?.onPreview?.(dx),
-        onGestureStart: () => {
-          this.pagedSwipe?.onGestureStart?.();
-          this.prepareMotion(true);
-          this.beginNativeSnapGesture();
-        },
-        nativeScroll: (direction) => this.canNativeScroll(direction),
-        onGestureEnd: () => this.endNativeSnapGesture(),
-        gestureSurface: viewer,
-      });
-    }
-    this.applyCompositedPagedScroll();
-    if (this.onPlainTap) {
-      this.plainTapCleanup?.();
-      this.plainTapCleanup = installPlainTap(doc, {
-        onTap: (tap) => this.onPlainTap?.(tap),
-        isBlankImageTap: isImageBlankAtPoint,
-        claimsRepeatClick: (point) => this.plainTapRepeatClaim?.(point) ?? false,
-        // The host claims taps on its turn bands; prepare the motion window on
-        // press, as the old edge overlay did, so the first turn is not cold.
-        onPress: (point) => { if (this.plainTapRepeatClaim?.(point)) this.prepareMotion(); },
-        shouldIgnore: () => this.shouldIgnorePlainTap?.() ?? false,
-      });
-    }
-    const atEnd = this.pendingStartAtEnd;
-    // 从真实 iframe load 重新开始兜底计时。显示门挂在 iframe 而非 viewer，
-    // 可保证 blob 文档的第一帧也不会漏出，同时 visibility:hidden 仍可测量。
-    this.displayGate.hold(seq);
-    this.emit({ status: "measuring" });
-    this.themeController?.dispose();
-    try {
-      this.themeController = createReaderTheme({
-        doc,
-        theme: this.settings.theme,
-        userOwnsColor: this.userOwnsColorForDocument(doc),
-      });
-    } catch {
-      this.themeController = null;
-    }
-    doc.addEventListener("load", this.imgHandler, true);
-    // 拦截书内链接：防止 iframe 自身导航导致内容丢失
-    doc.addEventListener("click", this.linkHandler, true);
-    // 固定脚注：点击正文空白处关闭（标记点击由 linkHandler 处理）
-    doc.addEventListener("click", this.handleDocClick, true);
-    // 桌面 hover 弹注（script.js 的鼠标行为）；移动端无 hover，走 click/touch
-    doc.addEventListener("mouseover", this.footnoteHoverInHandler, true);
-    doc.addEventListener("mouseout", this.footnoteHoverOutHandler, true);
-    // 滚轮翻页（内容不可滚动，事件冒泡到文档即可捕获）
-    doc.addEventListener("wheel", this.wheelHandler, { passive: false });
-    // 键盘翻页：焦点在书页内时，方向键事件不会冒泡到主窗口，需在此监听
-    doc.addEventListener("keydown", this.keyHandler);
-    // 滚动模式：viewer 自身滚动，一帧一次更新位置；真实 pointerdown 关闭弹注。
-    doc.addEventListener("scroll", this.scrollHandler, true);
-    doc.addEventListener("scrollend", this.scrollEndHandler, true);
-    doc.addEventListener("pointerdown", this.pointerDownHandler, true);
-    // 原生菜单只放行文本编辑区域；只有有效正文选区才回调阅读器 UI。
-    doc.addEventListener("contextmenu", this.contextMenuHandler);
-    doc.addEventListener("selectionchange", this.selectionChangeHandler);
-    void Promise.all([this.prepareChapterForDisplay(seq, atEnd), preparePageBackground(doc)])
-      .then(([prepared]) => {
-        if (!prepared || seq !== this.loadSeq || this.disposed) {
-          if (seq === this.loadSeq && this.disposed === false) this.finishDisplayReady(seq, false);
-          return;
-        }
-        // 先解除显示门，再通知 UI 消费加载期输入；这样缓冲翻页不会在
-        // 锚点/章末定位之前执行，也不会依赖中途的 ready 状态事件。
-        this.displayGate.release(seq);
-        this.finishDisplayReady(seq, true);
-        this.onDisplayReady?.();
-      })
-      .catch((error: unknown) => {
-        if (seq === this.loadSeq && !this.disposed) {
-          this.emit({
-            status: "error",
-            message: `章节布局失败：${error instanceof Error ? error.message : String(error)}`,
-          });
-          this.finishDisplayReady(seq, false);
-        }
-      })
-      .finally(() => this.displayGate.release(seq));
+    runDocumentReady();
   };
 
   /**
@@ -1865,20 +2011,63 @@ export class ChapterPaginator {
       }
       this.textProjectionSession = null;
       this.activeCompiledTextProjection = null;
+      this.precomputedTextProjection = null;
       this.textIndex = null;
       return true;
     }
     const version = textProjectionVersion(this.textProjectionPreferences);
+    const yieldToHost = async (): Promise<void> => {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      if (this.backgroundIdleGate) {
+        await this.waitForBackgroundDomPermission(seq);
+      }
+    };
+    const nodes = collectVisibleTextNodes(doc, viewer).filter((node) => !isProjectionExcludedTextNode(node));
+    const pipeline = getChapterPipelineClient();
+    const canUsePrecomputed =
+      this.precomputedTextProjection?.version === version ||
+      (!this.compiledTextProjection && pipeline.hasWorker);
+
+    if (canUsePrecomputed) {
+      let precomputed = this.precomputedTextProjection?.version === version
+        ? this.precomputedTextProjection
+        : null;
+      if (!precomputed) {
+        const originals = [...new Set(nodes.map((node) => previous?.projectionForNode(node)?.original ?? node.data))];
+        precomputed = await pipeline.projectTexts(this.textProjectionPreferences, originals);
+        if (!isCurrent()) return false;
+      }
+      if (previous) previous.restore(nodes);
+      const session = new TextProjectionSession();
+      const extra = await session.applyPrecomputed(
+        nodes,
+        precomputed,
+        async (missing) => {
+          const computed = await pipeline.projectTexts(this.textProjectionPreferences, missing);
+          return computed.entries;
+        },
+        { isCurrent, yieldToHost },
+      );
+      if (!isCurrent()) return false;
+      this.precomputedTextProjection = extra
+        ? mergePrecomputedEntries(precomputed, extra, version)
+        : precomputed;
+      this.textProjectionSession = session;
+      this.activeCompiledTextProjection =
+        this.compiledTextProjection?.version === version ? this.compiledTextProjection : null;
+      this.textIndex = null;
+      return true;
+    }
+
     const compiled = this.compiledTextProjection?.version === version
       ? this.compiledTextProjection
       : await compileTextProjection(this.textProjectionPreferences);
     if (!isCurrent()) return false;
-    const nodes = collectVisibleTextNodes(doc, viewer).filter((node) => !isProjectionExcludedTextNode(node));
     if (previous) previous.restore(nodes);
     const session = new TextProjectionSession();
     await session.apply(nodes, compiled, {
       isCurrent,
-      yieldToHost: () => new Promise<void>((resolve) => setTimeout(resolve, 0)),
+      yieldToHost,
     });
     if (!isCurrent()) return false;
     this.textProjectionSession = session;
@@ -1898,10 +2087,18 @@ export class ChapterPaginator {
    */
   private async prepareChapterForDisplay(seq: number, atEnd: boolean): Promise<boolean> {
     if (!(await this.prepareTextProjection(seq))) return false;
+    if (this.backgroundIdleGate) {
+      if (!(await this.waitForBackgroundDomPermission(seq))) return false;
+      this.displayGate.hold(seq);
+    }
     if (!(await this.measure(seq))) return false;
     if (seq !== this.loadSeq || this.disposed) return false;
     if (!this.scrollMode && !this.verticalMode) {
       this.rebuildTextIndexForCurrentDoc();
+    }
+    if (this.backgroundIdleGate) {
+      if (!(await this.waitForBackgroundDomPermission(seq))) return false;
+      this.displayGate.hold(seq);
     }
     const ready = await this.recompute(true, seq);
     if (!ready || seq !== this.loadSeq || this.disposed) return false;
@@ -2166,12 +2363,9 @@ export class ChapterPaginator {
       geometry = comfortArea.geometry;
       w = comfortArea.viewerBorderBoxWidth;
       this.spreadArea = comfortArea;
-    } else if (comfortEligible) {
-      // 普通横排但预算不足：走既有单页回退，不改保存的双页偏好。
-      geometry = createSpreadGeometry(legacyW, gap, 1, MIN_COLUMN_WIDTH_PX);
-      this.spreadArea = null;
     } else {
-      geometry = createSpreadGeometry(legacyW, gap, requestedColumns, MIN_COLUMN_WIDTH_PX);
+      // If the comfort budget failed, keep the single-page fallback.
+      geometry = resolveLegacyPagedGeometry(legacyW, this.effectiveLegacyGapPx(), comfortEligible ? 1 : requestedColumns);
       this.spreadArea = null;
     }
     // 单页分页的左右边距属于“每一页”：viewer 撑满整屏，边距写成 viewer 的
@@ -2264,11 +2458,14 @@ export class ChapterPaginator {
       this.reflowMeasureController = waitController;
     }
     try {
-      // fonts.ready 极端情况下可能挂起（字体请求异常），5s 超时兜底
-      const fonts = await waitForFontsReady(doc.fonts?.ready ?? Promise.resolve(), {
-        signal: waitController.signal,
-        timeoutMs: 5000,
-      });
+      // fonts.ready 极端情况下可能挂起（字体请求异常），5s 超时兜底；若字体已同步就绪则跳过等待。
+      const fontsAlreadyLoaded = doc.fonts?.status === "loaded";
+      const fonts = fontsAlreadyLoaded
+        ? "ready"
+        : await waitForFontsReady(doc.fonts?.ready ?? Promise.resolve(), {
+            signal: waitController.signal,
+            timeoutMs: 5000,
+          });
       if (fonts === "aborted") return false;
       if (
         expectedReflowSeq !== this.reflowSeq ||
@@ -2284,27 +2481,38 @@ export class ChapterPaginator {
       ) {
         return false;
       }
-      // 布局稳定后再读一次（rAF 同样加超时兜底）
-      const frames = await waitForDoubleRaf({
-        signal: waitController.signal,
-        timeoutMs: 2000,
-        requestAnimationFrame: doc.defaultView?.requestAnimationFrame?.bind(doc.defaultView),
-        cancelAnimationFrame: doc.defaultView?.cancelAnimationFrame?.bind(doc.defaultView),
-      });
-      if (frames === "aborted") return false;
-      if (
-        expectedReflowSeq !== this.reflowSeq ||
-        !isChapterMeasurementCurrent({
-          disposed: this.disposed,
-          loadSeq: this.loadSeq,
-          expectedLoadSeq,
-          contentDoc: this.contentDoc,
-          expectedDoc: doc,
-          viewer: this.viewer,
-          expectedViewer: viewer,
-        })
-      ) {
-        return false;
+      // 目标文档、字体与同步回流布局已就绪时跳过多余的 2 帧空等，避免冷跨章/重排额外滞后 16–33ms。
+      const layoutAlreadySettled =
+        fontsAlreadyLoaded &&
+        doc.readyState === "complete" &&
+        (this.scrollMode
+          ? viewer.scrollHeight > 0
+          : viewer.scrollWidth > 0 &&
+            viewer.clientWidth > 0 &&
+            (viewer.scrollHeight <= viewer.clientHeight + 1 || viewer.scrollWidth > viewer.clientWidth + 1));
+      if (!layoutAlreadySettled) {
+        // 布局稳定后再读一次（rAF 同样加超时兜底）
+        const frames = await waitForDoubleRaf({
+          signal: waitController.signal,
+          timeoutMs: 2000,
+          requestAnimationFrame: doc.defaultView?.requestAnimationFrame?.bind(doc.defaultView),
+          cancelAnimationFrame: doc.defaultView?.cancelAnimationFrame?.bind(doc.defaultView),
+        });
+        if (frames === "aborted") return false;
+        if (
+          expectedReflowSeq !== this.reflowSeq ||
+          !isChapterMeasurementCurrent({
+            disposed: this.disposed,
+            loadSeq: this.loadSeq,
+            expectedLoadSeq,
+            contentDoc: this.contentDoc,
+            expectedDoc: doc,
+            viewer: this.viewer,
+            expectedViewer: viewer,
+          })
+        ) {
+          return false;
+        }
       }
       // [L5-C18] fit-content 会改变最终 border-box 宽度，必须先稳定宽度再计算
       // 页面级 margin；反过来会把多栏中的异常旧宽度固化成错误横向位置。
@@ -4737,11 +4945,10 @@ export class ChapterPaginator {
     }
     this.bookmarkSpreadCache.clear();
 
-    let geometry = this.spreadGeometry ?? createSpreadGeometry(
+    let geometry = this.spreadGeometry ?? resolveLegacyPagedGeometry(
       this.pageWidth,
-      this.settings.gapPx,
+      this.effectiveLegacyGapPx(),
       this.fixedLayout ? 1 : this.settings.columnsPerView === 2 ? 2 : 1,
-      MIN_COLUMN_WIDTH_PX,
     );
     this.spreadGeometry = geometry;
     this.effectiveColumns = geometry.columns;
@@ -6014,40 +6221,30 @@ export class ChapterPaginator {
     this.pendingWheelTarget = target;
     if (typeof this.scrollAnimFrame === "number") return;
 
-    let lastTime: number | null = null;
+    const startNow = typeof win?.performance?.now === "function" ? win.performance.now() : null;
+    let lastTime: number | null = startNow !== null && Number.isFinite(startNow) ? startNow : null;
     const step = (now: number): void => {
       if (!this.viewer || this.pendingWheelTarget === null) {
         this.scrollAnimFrame = null;
         this.pendingWheelTarget = null;
         return;
       }
-      const dt = lastTime === null ? 16.7 : Math.min(32, Math.max(1, now - lastTime));
+      const elapsed =
+        lastTime !== null && Number.isFinite(now) && now > lastTime && now - lastTime <= 100
+          ? now - lastTime
+          : null;
       lastTime = now;
       const current = this.viewer.scrollTop;
-      const diff = this.pendingWheelTarget - current;
-      if (Math.abs(diff) < 1) {
-        this.viewer.scrollTop = this.pendingWheelTarget;
-        this.scrollAnimFrame = null;
-        this.pendingWheelTarget = null;
-        this.syncScrollMetrics(true);
-        return;
-      }
-
-      // 快速衰减常数（~25ms）：
-      // 在 60Hz（dt ≈ 16.7ms）下单帧完成 48.7% 步长，零启动迟滞（无慢速启动）；
-      // 4~6 帧（80~100ms）内位移覆盖超 96%，残余 <1.5px 时直接吸附停定（无慢速漂移）。
-      // 完美贴合普通桌面网页滚轮的干脆与顺滑手感。
-      const decay = 1 - Math.exp(-dt / 25);
-      const stepDelta = diff * decay;
-      const minStep = 1.2;
-      const applied = Math.abs(stepDelta) < minStep ? Math.sign(diff) * minStep : stepDelta;
-
-      if (Math.abs(applied) >= Math.abs(diff)) {
-        this.viewer.scrollTop = this.pendingWheelTarget;
+      const result = dampedScrollStep({
+        current,
+        target: this.pendingWheelTarget,
+        deltaMs: elapsed,
+      });
+      this.viewer.scrollTop = result.position;
+      if (result.settled) {
         this.scrollAnimFrame = null;
         this.pendingWheelTarget = null;
       } else {
-        this.viewer.scrollTop = current + applied;
         this.scrollAnimFrame = raf(step);
       }
       this.syncScrollMetrics(true);
@@ -6401,9 +6598,9 @@ export class ChapterPaginator {
   private mediaSignature(el: Element): string {
     const rawSrc =
       el.getAttribute("src") ?? el.getAttribute("href") ?? el.getAttribute("xlink:href") ?? "";
-    // ResourceServer 会话每次重启都会生成新的 blob URL；blob 地址不是可持久化
-    // 媒体身份，必须排除，否则同一图片在书架重开后无法恢复。
-    const src = /^blob:/i.test(rawSrc) ? "" : rawSrc;
+    // ResourceServer 会话每次重启都会生成新的 blob / selis 会话 URL；会话地址
+    // 不是可持久化媒体身份，必须排除，否则同一图片在书架重开后无法恢复。
+    const src = isLocalBookResourceUrl(rawSrc) ? "" : rawSrc;
     return [
       el.tagName.toLowerCase(),
       el.getAttribute("id") ?? "",
@@ -6573,6 +6770,57 @@ export class ChapterPaginator {
    */
   setPage(i: number, options?: { userInitiated?: boolean }): void {
     if (!this.viewer) return;
+    if (
+      !this.scrollMode &&
+      this.pageMotion &&
+      this.pageMotion.driver instanceof TransformPageMotion &&
+      this.pageMotion.driver.active &&
+      this.pageMotion.session.state.kind !== "disposed"
+    ) {
+      const { pageCount } = this.metrics;
+      const target = Math.max(0, Math.min(pageCount - 1, Math.floor(i)));
+      const sessionOffset =
+        target < this.pageMotion.session.pageCount
+          ? this.pageMotion.session.offsetOf(target)
+          : undefined;
+      const targetOffset = Number.isFinite(sessionOffset)
+        ? (sessionOffset as number)
+        : this.spreadLayout
+          ? spreadStart(this.spreadLayout, target)
+          : target * this.viewStepPx;
+      const previousPage = this.metrics.currentPage;
+      const previousLeft = this.pageMotion.driver.read().position;
+      const adopted = this.adoptedPageUncommitted || this.pageMotionLivePage !== null;
+      this.pageMotion.lease.endContact();
+      if (this.pageMotion.session.state.kind !== "idle") {
+        this.pageMotion.session.halt();
+      }
+      this.pageMotionPendingChapter = null;
+      this.pageMotionLivePage = null;
+      if (
+        Number.isFinite(targetOffset) &&
+        this.pageMotion.driver.jumpInWindow(targetOffset) &&
+        this.pageMotion.session.jumpTo(target)
+      ) {
+        this.syncExpectedPagedScroll();
+        this.pageMotion.lease.settled();
+        const moved =
+          target !== previousPage ||
+          Math.abs(targetOffset - previousLeft) > 0.5 ||
+          adopted;
+        if (moved) {
+          this.closeFootnoteForNavigation();
+          this.clearSearchHighlightForDocument();
+        }
+        this.adoptedPageUncommitted = false;
+        this.metrics.currentPage = target;
+        this.emit(this.readyState(false));
+        if (moved) this.scheduleAnchorSample();
+        if (options?.userInitiated && moved) this.notifyUserCommit();
+        this.syncPageBackgroundSafe();
+        return;
+      }
+    }
     this.haltPageMotion();
     const { pageCount } = this.metrics;
     const target = Math.max(0, Math.min(pageCount - 1, Math.floor(i)));
@@ -6589,11 +6837,11 @@ export class ChapterPaginator {
       this.clearSearchHighlightForDocument();
       const res = commitSpreadPosition(this.viewportPort, this.spreadLayout, target);
       if (!res.ok) return;
+      const moved = res.page !== previousPage || Math.abs(res.scrollLeft - previousLeft) > 0.5 || adopted;
       this.adoptedPageUncommitted = false;
       this.metrics.currentPage = res.page;
       this.emit(this.readyState(false));
-      this.scheduleAnchorSample();
-      const moved = res.page !== previousPage || Math.abs(res.scrollLeft - previousLeft) > 0.5 || adopted;
+      if (moved) this.scheduleAnchorSample();
       if (options?.userInitiated && moved) this.notifyUserCommit();
       if (this.isDisplayReady) this.prepareMotion();
       return;
@@ -6737,7 +6985,7 @@ export class ChapterPaginator {
    * 宿主按 iframe 的布局位置挂丝带，不能叠加 iframe 翻页动画中的屏幕位移。
    * 滚动、固定版式或尚无布局时返回 null。
    */
-  bookmarkPageFrames(slot?: { side: "left" | "right"; shift: number }): { top: number; columns: 1 | 2; frames: BookmarkPageFrame[] } | null {
+  bookmarkPageFrames(slot?: SpreadLeafSlot): { top: number; columns: 1 | 2; frames: BookmarkPageFrame[] } | null {
     const spread = this.visualSpreadOrigin();
     const doc = this.contentDoc;
     const viewer = this.viewer;
@@ -7111,6 +7359,304 @@ export class ChapterPaginator {
     return false;
   }
 
+  private findReaderStyleElement(doc: Document, marker: string): HTMLStyleElement | null {
+    if (typeof doc.querySelector === "function") {
+      const found = doc.querySelector<HTMLStyleElement>(`style[data-reader="${marker}"]`);
+      if (found) return found;
+    }
+    const styles = typeof doc.getElementsByTagName === "function"
+      ? Array.from(doc.getElementsByTagName("style"))
+      : [];
+    return (styles.find((el) => el.getAttribute?.("data-reader") === marker) as HTMLStyleElement | undefined) ?? null;
+  }
+
+  private ensureReaderStyleElement(
+    doc: Document,
+    marker: "font-fallback" | "overrides" | "user-css",
+  ): HTMLStyleElement | null {
+    const existing = this.findReaderStyleElement(doc, marker);
+    if (existing) return existing;
+    const head =
+      doc.head ??
+      (typeof doc.getElementsByTagName === "function" ? doc.getElementsByTagName("head")[0] : undefined) ??
+      doc.documentElement;
+    if (!head || typeof doc.createElement !== "function") return null;
+    const styleEl = doc.createElement("style");
+    styleEl.setAttribute("data-reader", marker);
+    if (marker === "font-fallback") {
+      const firstStylesheet = Array.from(head.childNodes ?? [])
+        .filter((node): node is Element => node.nodeType === 1)
+        .find((el) =>
+          el.localName === "style" ||
+          (el.localName === "link" && /\bstylesheet\b/iu.test(el.getAttribute?.("rel") ?? ""))
+        ) ?? null;
+      if (typeof head.insertBefore === "function") {
+        head.insertBefore(styleEl, firstStylesheet);
+      } else if (typeof head.appendChild === "function") {
+        head.appendChild(styleEl);
+      }
+      return styleEl;
+    }
+    if (marker === "overrides") {
+      const target =
+        this.findReaderStyleElement(doc, "multi-image-groups") ??
+        this.findReaderStyleElement(doc, "theme") ??
+        this.findReaderStyleElement(doc, "user-css");
+      if (target?.parentNode && typeof target.parentNode.insertBefore === "function") {
+        target.parentNode.insertBefore(styleEl, target);
+      } else if (typeof head.appendChild === "function") {
+        head.appendChild(styleEl);
+      }
+      return styleEl;
+    }
+    const themeEl = this.findReaderStyleElement(doc, "theme");
+    if (themeEl?.parentNode && typeof themeEl.parentNode.insertBefore === "function") {
+      themeEl.parentNode.insertBefore(styleEl, themeEl.nextSibling ?? null);
+    } else if (typeof head.appendChild === "function") {
+      head.appendChild(styleEl);
+    }
+    return styleEl;
+  }
+
+  /**
+   * 原位分级更新阅读设置（P0-05）：
+   * - `"none"`：仅刷新设置对象；
+   * - `"theme-only"`：仅原位切换主题样式；
+   * - `"style-reflow"`：保留粘性锚点后原位更新 CSS 变量 / 阅读器 `<style>` 并执行可中止重排；
+   * - `"document-reload"` 或未就绪 / 带锚点跳转：回退到 `reloadWithSettingsAndWaitForDisplay`。
+   */
+  async updateSettingsInPlace(settings: ReaderSettings, anchor?: string): Promise<boolean> {
+    if (this.disposed) return false;
+    const plan = classifySettingsUpdate(this.settings, settings);
+
+    if (plan.action === "none" && anchor === undefined) {
+      this.settings = settings;
+      return true;
+    }
+
+    if (plan.action === "theme-only" && anchor === undefined) {
+      const updated = this.updateTheme(settings.theme);
+      this.settings = settings;
+      return updated || !this.currentPath || this.isDisplayReady;
+    }
+
+    const path = this.currentPath;
+    if (!path) {
+      this.settings = settings;
+      return true;
+    }
+
+    const doc = this.contentDoc;
+    const viewer = this.viewer;
+    if (
+      plan.action === "document-reload" ||
+      !doc ||
+      !viewer ||
+      !this.isDisplayReady ||
+      anchor !== undefined
+    ) {
+      return this.reloadWithSettingsAndWaitForDisplay(settings, anchor);
+    }
+
+    // Step A — Preserve sticky reading anchor BEFORE mutating any styles.
+    if (this.scrollMode) {
+      if (
+        !this.anchor ||
+        this.anchorPath !== path ||
+        Math.abs(viewer.scrollTop - this.lastScrollTop) > 1
+      ) {
+        this.captureScrollAnchor();
+        this.cancelScrollFrame();
+      }
+      this.pendingRestoreAnchor = this.anchor && this.anchorPath === path ? { ...this.anchor } : null;
+      this.pendingFallbackPage = this.metrics.currentPage;
+    } else {
+      const position = this.readVisualPosition();
+      const transient = position && (
+        position.page !== this.metrics.currentPage ||
+        !position.aligned ||
+        (this.pageMotion && this.pageMotion.session.state.kind !== "idle")
+      );
+      if (position && (transient || (this.pageMotion?.driver.active && this.pendingAnchorFrame != null))) {
+        const sampled = this.sampleAnchorAtVisualPosition(position);
+        this.takeOverNativePaging();
+        this.cancelPendingAnchorSample?.();
+        if (sampled) {
+          this.anchor = sampled;
+          this.anchorPath = path;
+        }
+      } else if (this.pendingAnchorFrame != null) {
+        this.flushReadingAnchor();
+      } else if (!this.anchor || this.anchorPath !== path) {
+        this.captureAnchor();
+      }
+      this.pendingFallbackPage = this.metrics.currentPage;
+    }
+    this.closeFootnoteForNavigation();
+
+    // Step B — Mutate CSS variables and reader <style> elements in place.
+    const prev = this.settings;
+    this.settings = settings;
+
+    const rootStyle = doc.documentElement?.style as (CSSStyleDeclaration & Record<string, string>) | undefined;
+    if (rootStyle) {
+      if (typeof rootStyle.setProperty === "function") {
+        rootStyle.setProperty("--reader-font-size", `${settings.fontSizePx}px`);
+      } else {
+        rootStyle["--reader-font-size"] = `${settings.fontSizePx}px`;
+      }
+    }
+
+    const nextFallbackCss = buildFontFallbackCss(settings);
+    const existingFallback = this.findReaderStyleElement(doc, "font-fallback");
+    if (buildFontFallbackCss(prev) !== nextFallbackCss || !existingFallback) {
+      const fallbackEl = existingFallback ?? this.ensureReaderStyleElement(doc, "font-fallback");
+      if (fallbackEl && fallbackEl.textContent !== nextFallbackCss) {
+        fallbackEl.textContent = nextFallbackCss;
+      }
+    }
+
+    const existingOverrides = this.findReaderStyleElement(doc, "overrides");
+    const nonFontSizeOverrideChanged =
+      buildOverrideCss({ ...prev, fontSizePx: settings.fontSizePx }) !== buildOverrideCss(settings);
+    const missingFontSizeVar =
+      existingOverrides !== null && !(existingOverrides.textContent ?? "").includes("--reader-font-size");
+    if (nonFontSizeOverrideChanged || !existingOverrides || missingFontSizeVar) {
+      const nextOverrideCss = buildOverrideCss(settings);
+      const overridesEl = existingOverrides ?? this.ensureReaderStyleElement(doc, "overrides");
+      if (overridesEl && overridesEl.textContent !== nextOverrideCss) {
+        overridesEl.textContent = nextOverrideCss;
+      }
+    }
+
+    if (plan.customCssChanged) {
+      const nextUserCss = buildUserCss(settings.customCss);
+      const existingUserCss = this.findReaderStyleElement(doc, "user-css");
+      if (!nextUserCss) {
+        existingUserCss?.parentNode?.removeChild(existingUserCss);
+      } else {
+        const userStyleEl = existingUserCss ?? this.ensureReaderStyleElement(doc, "user-css");
+        if (userStyleEl && userStyleEl.textContent !== nextUserCss) {
+          userStyleEl.textContent = nextUserCss;
+        }
+      }
+      this.themeController?.dispose();
+      try {
+        this.themeController = createReaderTheme({
+          doc,
+          theme: settings.theme,
+          userOwnsColor: this.userOwnsColorForDocument(doc),
+        });
+      } catch {
+        this.themeController = null;
+      }
+      if (plan.themeChanged && this.noteHighlightGroups.length > 0) {
+        writeNoteHighlightStyle(doc, buildNoteHighlightCss(this.noteHighlightGroups, settings.theme));
+      }
+    } else if (plan.themeChanged) {
+      try {
+        if (this.themeController) {
+          this.themeController.update(settings.theme);
+        } else {
+          this.themeController = createReaderTheme({
+            doc,
+            theme: settings.theme,
+            userOwnsColor: this.userOwnsColorForDocument(doc),
+          });
+        }
+        if (this.noteHighlightGroups.length > 0) {
+          writeNoteHighlightStyle(doc, buildNoteHighlightCss(this.noteHighlightGroups, settings.theme));
+        }
+      } catch {
+        // Keep reflow proceeding on partial test documents.
+      }
+    }
+
+    // Step C — Serialized abortable measure() + rebuildTextIndex + recompute(true).
+    this.clearViewportReflowTimers?.();
+    this.deferredViewportReflowLoadSeq = -1;
+    this.chapterFill = null;
+    this.fillViewport = null;
+    this.recomputeRetries = 0;
+    this.reflowMeasureController?.abort();
+    this.reflowMeasureController = null;
+    const seq = ++this.reflowSeq;
+    const loadSeq = this.loadSeq;
+    // 自定义 CSS 变更可能解除原有隐藏规则（display:none / visibility:hidden），
+    // 若当前已开启非恒等文本投影（简繁/自定义替换），对新显现的未投影文本节点增量补跑投影。
+    if (
+      plan.customCssChanged &&
+      this.textProjectionSession &&
+      (this.activeCompiledTextProjection || this.precomputedTextProjection)
+    ) {
+      const session = this.textProjectionSession;
+      const unprojected = collectVisibleTextNodes(doc, viewer).filter(
+        (node) => !isProjectionExcludedTextNode(node) && !session.projectionForNode(node),
+      );
+      if (unprojected.length > 0) {
+        const isCurrentReflow = (): boolean =>
+          !this.disposed &&
+          seq === this.reflowSeq &&
+          loadSeq === this.loadSeq &&
+          doc === this.contentDoc &&
+          viewer === this.viewer;
+        if (this.activeCompiledTextProjection) {
+          await session.apply(unprojected, this.activeCompiledTextProjection, {
+            isCurrent: isCurrentReflow,
+          });
+        } else if (this.precomputedTextProjection) {
+          const currentPrecomputed = this.precomputedTextProjection;
+          const pipeline = getChapterPipelineClient();
+          const extra = await session.applyPrecomputed(
+            unprojected,
+            currentPrecomputed,
+            async (missing) => {
+              const computed = await pipeline.projectTexts(this.textProjectionPreferences, missing);
+              return computed.entries;
+            },
+            { isCurrent: isCurrentReflow },
+          );
+          if (extra && isCurrentReflow()) {
+            this.precomputedTextProjection = mergePrecomputedEntries(
+              currentPrecomputed,
+              extra,
+              currentPrecomputed.version,
+            );
+          }
+        }
+        if (this.disposed || seq !== this.reflowSeq || loadSeq !== this.loadSeq) {
+          return false;
+        }
+        this.textIndex = null;
+      }
+    }
+    const targetW = this.iframe.clientWidth;
+    const targetH = this.iframe.clientHeight;
+    this.measuringViewport = { loadSeq, width: targetW, height: targetH };
+    let measured = false;
+    try {
+      measured = await this.measure(loadSeq);
+    } finally {
+      if (this.measuringViewport?.loadSeq === loadSeq && seq === this.reflowSeq) {
+        this.measuringViewport = null;
+      }
+    }
+    if (!measured || this.disposed || seq !== this.reflowSeq || loadSeq !== this.loadSeq) {
+      return false;
+    }
+    if (!this.verticalMode && !this.scrollMode) {
+      this.rebuildTextIndexForCurrentDoc();
+    }
+    const recomputed = await this.recompute(true, loadSeq);
+    if (!recomputed || this.disposed || seq !== this.reflowSeq || loadSeq !== this.loadSeq) {
+      return false;
+    }
+    if (this.iframe.clientWidth !== targetW || this.iframe.clientHeight !== targetH) {
+      this.reflow();
+    }
+    return true;
+  }
+
   /** 设置变更（字号/主题/阅读方式）后整体重载（保留阅读位置）。 */
   async reloadWithSettings(settings: ReaderSettings, anchor?: string): Promise<void> {
     const path = this.currentPath;
@@ -7427,8 +7973,12 @@ export class ChapterPaginator {
   /** 滚轮翻页：分页模式累积翻页；滚动模式到章首/章末边界时累积切换上一章/下一章。 */
   private handleWheel(e: WheelEvent): void {
     if ((e.target as Element | null)?.closest?.("audio,video,[data-reader-media-player]")) return;
+    // P1-03：ctrl/meta 缩放手势一律放行给浏览器原生处理，绝不劫持为垂直滚轮或翻页。
+    if (e.ctrlKey || e.metaKey) return;
     if (this.externalScroll) {
       if (!this.viewer || e.deltaY === 0) return;
+      // 高精度触控板连续像素流不拦截，交给外层连续容器走原生 120Hz 合成滚动。
+      if ((this.wheelClassifier ??= new WheelInputClassifier()).shouldUseNativeScroll(e)) return;
       const deltaY = continuousWheelPixels(
         e.deltaY,
         e.deltaMode,
@@ -7451,12 +8001,16 @@ export class ChapterPaginator {
         : e.deltaMode === 2
           ? e.deltaY * Math.max(1, this.viewer.clientHeight - 2 * this.continuousBleedPx)
           : e.deltaY;
+      const nativeTrackpad = (this.wheelClassifier ??= new WheelInputClassifier()).shouldUseNativeScroll(e);
 
       if (deltaY > 0) {
-        // 向下滚动：若尚未到底部（容差 2px），主动滚动正文并阻止默认行为。
-        // （必须由分页器主动滚动，避免跨章重建文档时 Chromium compositor 在途手势失效导致连续滚动停滞）
+        // 向下滚动：若尚未到底部（容差 2px），高精度触控板放行原生 120Hz 滚动，离散鼠标滚轮走阻尼平滑滚动。
         if (currentTop < maxTop - 2) {
           this.scrollWheelAcc = 0;
+          if (nativeTrackpad) {
+            this.cancelScrollAnimation();
+            return;
+          }
           this.scrollByDelta(deltaY);
           e.preventDefault();
           return;
@@ -7492,9 +8046,13 @@ export class ChapterPaginator {
           this.onWheelNavigate?.(1);
         }
       } else {
-        // 向上滚动：若尚未到顶部（容差 2px），主动滚动正文并阻止默认行为。
+        // 向上滚动：若尚未到顶部（容差 2px），高精度触控板放行原生 120Hz 滚动，离散鼠标滚轮走阻尼平滑滚动。
         if (currentTop > 2) {
           this.scrollWheelAcc = 0;
+          if (nativeTrackpad) {
+            this.cancelScrollAnimation();
+            return;
+          }
           this.scrollByDelta(deltaY);
           e.preventDefault();
           return;
@@ -7538,7 +8096,12 @@ export class ChapterPaginator {
       this.wheelAcc = 0;
       return;
     }
-    this.wheelAcc += e.deltaY;
+    const pageDeltaY = e.deltaMode === 1
+      ? e.deltaY * 28
+      : e.deltaMode === 2
+        ? e.deltaY * Math.max(1, this.viewer?.clientHeight ?? 600)
+        : e.deltaY;
+    this.wheelAcc += pageDeltaY;
     const threshold = 80;
     if (this.wheelAcc >= threshold) {
       this.wheelAcc = 0;
@@ -7673,10 +8236,16 @@ export class ChapterPaginator {
     this.lastFootnoteInfo = info;
     this.footnotePinned = pinned;
     this.footnoteHoverGate.show(pinned);
-    const typography = footnoteTypography(info, a);
+    const typography = footnoteTypography(info, a, {
+      isAllowedFontUrl: (url) => this.server.ownsResourceUrl(url),
+    });
     const display = typography ? { ...info, html: typography.html } : info;
-    const projected = this.activeCompiledTextProjection && this.contentDoc
-      ? projectFootnoteDisplay(display, this.activeCompiledTextProjection, this.contentDoc)
+    const projected = this.contentDoc
+      ? this.activeCompiledTextProjection
+        ? projectFootnoteDisplay(display, this.activeCompiledTextProjection, this.contentDoc)
+        : this.precomputedTextProjection
+          ? projectFootnoteDisplayFromPrecomputed(display, this.precomputedTextProjection, this.contentDoc)
+          : null
       : null;
     const r = a.getBoundingClientRect();
     this.onFootnote?.({
@@ -7982,6 +8551,7 @@ export class ChapterPaginator {
     this.textIndex = null;
     this.textProjectionSession = null;
     this.activeCompiledTextProjection = null;
+    this.precomputedTextProjection = null;
     this.pendingFallbackPage = null;
     this.leadingColumns = 0;
     this.effectiveColumns = 1;
@@ -8015,6 +8585,8 @@ export class ChapterPaginator {
       this.pendingPrecise = null;
     }
     this.loadSeq++;
+    this.backgroundIdleGate = null;
+    this.wakeBackgroundGateWaiters();
     this.resolveDisplayReady?.(false);
     this.resolveDisplayReady = null;
     this.clearViewportReflowTimers();
@@ -8041,6 +8613,12 @@ export class ChapterPaginator {
     this.pageBackground = releasePageBackgroundSlot(this.pageBackground);
   }
 
+  setLeafSlot(slot?: SpreadLeafSlot): void {
+    if (this.leafSlot?.side === slot?.side && this.leafSlot?.shift === slot?.shift) return;
+    this.leafSlot = slot;
+    this.syncPageBackgroundSafe();
+  }
+
   private syncPageBackgroundSafe(targetPage?: number): void {
     try {
       this.pageBackground = syncDualPageBackground(this.pageBackground, {
@@ -8053,6 +8631,7 @@ export class ChapterPaginator {
         contentOrigin: () => this.contentClientOrigin(),
         visualOffset: this.visualOffset(),
         scrollOffset: this.readPagedScroll(),
+        leafSlot: this.leafSlot,
       });
     } catch {
       // 背景层只影响观感；读不到几何时保持上一状态，不拦截阅读状态。

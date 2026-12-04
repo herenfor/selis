@@ -15,7 +15,7 @@ import { IS_AI_EDITION } from "../config/edition";
 import type { Book } from "../core/types";
 import type { ResolvedCrossBookSearchHit } from "../features/ai/indexing/indexStore";
 import { getRuntimeCapabilities } from "../platform/runtimeCapabilities";
-import type { ChapterState, MediaReadingAnchor } from "../render/paginator";
+import type { MediaReadingAnchor } from "../render/paginator";
 import { ResourceServer } from "../render/resources";
 import { bookOpenErrorMessage, describeBookOpenFailure, type BookOpenFailure } from "./bookOpenFailure";
 import { mobiBookBlocked } from "./kindleFormatNotice";
@@ -43,9 +43,8 @@ import type { useBookImport } from "./useBookImport";
 import type { useProgressRuntime } from "./useProgressRuntime";
 import type { useReaderForeground } from "./useReaderForeground";
 import type { ReaderSessionHost } from "./useReaderSession";
-import type { useScrubState } from "./useScrubState";
+import type { ReadingProgressStateHost, useReadingProgressCommit } from "../features/reader-runtime/readingProgressController";
 import type { useShelfNoticeState } from "./useShelfLibrary";
-import type { useShelfProgressCommit } from "./useShelfProgressCommit";
 
 type AppPhase =
   | { phase: "idle" }
@@ -87,8 +86,8 @@ type PortableProgressChoiceCandidate = ProgressSourceCandidate & {
 };
 
 type ProgressRuntime = ReturnType<typeof useProgressRuntime>;
-type ProgressCommit = ReturnType<typeof useShelfProgressCommit>;
-type ScrubState = ReturnType<typeof useScrubState>;
+type ProgressCommit = ReturnType<typeof useReadingProgressCommit>;
+type ScrubState = ReadingProgressStateHost;
 type BookImport = ReturnType<typeof useBookImport>;
 type ShelfNoticeSetter = ReturnType<typeof useShelfNoticeState>["setShelfNotice"];
 
@@ -123,7 +122,7 @@ export function useBookOpen({
   activeSessionRef, sessionGenerationRef, chapterCountsRef, setChapterCountsState,
   chapterCountJobRef, baselineProgressPctRef, lastCountProgressSignatureRef,
   setContentAxis, contentAxisRef,
-  setChapterState, setAnchor, setInitialAnchor, setInitialPage, setSpineIndex,
+  resetProgressSession, setAnchor, setInitialAnchor, setInitialPage, setSpineIndex,
   setCurrentShelfId, setReaderHistory, setView, setPhase, setRuntimeIssues, setSearchQuery, returnToShelf,
   setSearchNavigationBusy, setPreciseTarget, setNoteBusy, setDiagText, setForeground,
   setShelfBusy, setShelfBusyMessage, setShelfEntries, setShelfError, setShelfNotice,
@@ -132,12 +131,13 @@ export function useBookOpen({
   latestPreciseRequestRef, preciseRequestRef, progressChoiceResolverRef, localCheckpointResolverRef,
   scrubSessionRef, tocFollowSeekRef, sidebarNavigationMemoryRef, lastStablePositionRef,
   activeProgressLeaseRef, localCheckpointsRef, firstSampleFailureRecordedRef, progressWriterRef,
-  closeForeground, closeImageOverlay, dispatchReaderSession, startRestore, dispatchScrub,
+  closeForeground, closeImageOverlay, dispatchReaderSession, startRestore,
   ensureProgressRuntimeReady, retainUnsavedSample, recordLifecycleDiagnostic,
   persistShelfProgress, persistChapterCountCache, reimportAndroidMissing, showReaderNotice,
   runtime, isTauriEnv, toPersistedReaderAnchor, bookKeyOf, firstLinear, clamp,
   legacySavedProgress, savedProgressFromPortableLocator, savedProgressFromShelfEntry,
   savedProgressFromVersion, mergeProgressProjection, portableProgressVersions, sameCheckpointPatchValue,
+  isSessionKeptAlive, isLeaseKeptAlive, drainKeptTabsForLeave,
 }: {
   setBook: BookSession["setBook"];
   bookRef: BookSession["bookRef"];
@@ -152,7 +152,7 @@ export function useBookOpen({
   lastCountProgressSignatureRef: BookSession["lastCountProgressSignatureRef"];
   setContentAxis: BookSession["setContentAxis"];
   contentAxisRef: BookSession["contentAxisRef"];
-  setChapterState: Dispatch<SetStateAction<ChapterState>>;
+  resetProgressSession: ScrubState["resetProgressSession"];
   setAnchor: Dispatch<SetStateAction<string | undefined>>;
   setInitialAnchor: Dispatch<SetStateAction<PersistedReaderAnchor | null>>;
   setInitialPage: Dispatch<SetStateAction<number | null>>;
@@ -198,7 +198,6 @@ export function useBookOpen({
   closeImageOverlay: () => void;
   dispatchReaderSession: ReaderSessionHost["dispatchReaderSession"];
   startRestore: ReaderSessionHost["startRestore"];
-  dispatchScrub: ScrubState["dispatchScrub"];
   ensureProgressRuntimeReady: ProgressRuntime["ensureProgressRuntimeReady"];
   retainUnsavedSample: ProgressRuntime["retainUnsavedSample"];
   recordLifecycleDiagnostic: ProgressRuntime["recordLifecycleDiagnostic"];
@@ -219,6 +218,10 @@ export function useBookOpen({
   mergeProgressProjection: (entry: ShelfEntry, written: ShelfEntry) => ShelfEntry;
   portableProgressVersions: (entry: ShelfEntry) => readonly Version<ProgressValue>[];
   sameCheckpointPatchValue: (patch: ShelfProgressPatch, version: Version<ProgressValue>) => boolean;
+  /** P1-02：判断前一个会话/进度租约是否由多标签 LRU 保活池托管（托管中不提前销毁）。 */
+  isSessionKeptAlive?: (session: { readonly book: Book; readonly server: ResourceServer }) => boolean;
+  isLeaseKeptAlive?: (lease: ProgressLease, openingBookId: string) => boolean;
+  drainKeptTabsForLeave?: (leaveUnsaved: boolean, activeId: string | null) => Promise<boolean>;
 }): BookOpenActions {
   // ---- 打开书（书架导入/书架打开共用；只承载阅读器状态，不改渲染核心） ----
   const openParsedBook = useCallback(
@@ -233,7 +236,11 @@ export function useBookOpen({
       baselineProgressPct: number,
       freshTextProfile = false
     ) => {
-      if (activeSessionRef.current && activeSessionRef.current.server !== srv) {
+      if (
+        activeSessionRef.current &&
+        activeSessionRef.current.server !== srv &&
+        !isSessionKeptAlive?.(activeSessionRef.current)
+      ) {
         activeSessionRef.current.server.revokeAll();
         disposeBook(activeSessionRef.current.book);
       }
@@ -273,13 +280,12 @@ export function useBookOpen({
       scrubSessionRef.current += 1;
       tocFollowSeekRef.current = null;
       sidebarNavigationMemoryRef.current.tocFollow = undefined;
-      dispatchScrub({ type: "reset", session: scrubSessionRef.current });
+      resetProgressSession(scrubSessionRef.current, { progressPct: baselineProgressPctRef.current });
       const start = clamp(saved?.spineIndex ?? firstLinear(b), 0, b.spine.length - 1);
       setBook(b);
       setServer(srv);
       setBookKey(key);
       setRuntimeIssues([]);
-      setChapterState({ status: "loading" });
       setSpineIndex(start);
       setAnchor(undefined);
       setInitialPage(saved?.page ?? 0);
@@ -515,7 +521,7 @@ export function useBookOpen({
             if (!restored) {
               shelfBusyRef.current = false;
               setShelfBusy(false);
-              setPhase({ phase: "idle" });
+              setPhase(activeSessionRef.current ? { phase: "ready" } : { phase: "idle" });
               setSearchNavigationBusy(false);
               return;
             }
@@ -530,7 +536,7 @@ export function useBookOpen({
             if (!selected || Array.isArray(selected)) {
               shelfBusyRef.current = false;
               setShelfBusy(false);
-              setPhase({ phase: "idle" });
+              setPhase(activeSessionRef.current ? { phase: "ready" } : { phase: "idle" });
               setSearchNavigationBusy(false);
               return;
             }
@@ -540,9 +546,7 @@ export function useBookOpen({
             );
           }
         }
-        const openArchive = isTauriEnv() && (store.archiveOnly || runtime.platform === "android" || sourceFormat(entry.fileName) !== "epub")
-          ? store.openArchive?.bind(store)
-          : undefined;
+        const openArchive = isTauriEnv() ? store.openArchive?.bind(store) : undefined;
         const chosenProjection = chosenProgressVersion
           ? projectProgressVersion(chosenProgressVersion)
           : null;
@@ -594,7 +598,7 @@ export function useBookOpen({
             await store.beginProgressSession(id, progressSelection);
           }
           openStage = "parse";
-          b = await loadSourceBook(buf, entry.fileName, { selective: true, initialSpineIndex }, textEncodingOverride || textEncodingFromPath(chosenProgressVersion ? projectProgressVersion(chosenProgressVersion).chapterPath : (entry as {chapterPath?: string}).chapterPath) || shelfSpaceStorage.getItem(`epub-reader:txt-encoding:${id}`) || undefined);
+          b = await loadSourceBook(buf, entry.fileName, { selective: true, initialSpineIndex, transferBytes: true }, textEncodingOverride || textEncodingFromPath(chosenProgressVersion ? projectProgressVersion(chosenProgressVersion).chapterPath : (entry as {chapterPath?: string}).chapterPath) || shelfSpaceStorage.getItem(`epub-reader:txt-encoding:${id}`) || undefined);
         }
         // 在 openParsedBook 正式接管前，Book 仍由本函数负责释放；
         // 后面的空 spine / 进度解析 / 目标校验等任何失败路径都不能漏掉。
@@ -665,24 +669,24 @@ export function useBookOpen({
               // acknowledge or clear the old checkpoint here.
               stageCheckpointSample(checkpoints, handoffHash, handoffStamp, sample.patch);
             });
-            await store.closeProgressLease?.(targetHandoffLease);
             if (activeProgressLeaseRef.current === targetHandoffLease) {
               activeProgressLeaseRef.current = null;
             }
+            await store.closeProgressLease?.(targetHandoffLease);
           }
           if (targetSavedLease) {
             writer!.retire(targetSavedLease);
-            await store.closeProgressLease?.(targetSavedLease);
             if (activeProgressLeaseRef.current === targetSavedLease) {
               activeProgressLeaseRef.current = null;
             }
+            await store.closeProgressLease?.(targetSavedLease);
           }
-          if (previousSavedLease) {
+          if (previousSavedLease && !isLeaseKeptAlive?.(previousSavedLease, id)) {
             writer!.retire(previousSavedLease);
-            await store.closeProgressLease?.(previousSavedLease);
             if (activeProgressLeaseRef.current === previousSavedLease) {
               activeProgressLeaseRef.current = null;
             }
+            await store.closeProgressLease?.(previousSavedLease);
           }
           store.activateProgressSession?.(candidateLease);
           const sessionBookHash = store.progressSessionBookHash?.(candidateLease) ?? (entry.contentHash ?? id);
@@ -863,27 +867,53 @@ export function useBookOpen({
     let outcome = "saved";
     try {
       const lease = activeProgressLeaseRef.current;
+      // Phase 1: Flush the active lease FIRST without retiring or closing it yet, so
+      // if any background kept-alive tab fails to save and the user cancels leaving,
+      // the active book still retains a live, writable progress lease.
+      const activeFlush = lease ? await progressWriterRef.current?.flush(lease) : undefined;
+      if (activeFlush?.status === "failed" && !leaveUnsaved) {
+        throw activeFlush.error;
+      }
+      persistChapterCountCache();
+      if (drainKeptTabsForLeave) {
+        const drained = await drainKeptTabsForLeave(leaveUnsaved, lease?.bookId ?? null);
+        if (!drained) {
+          shelfBusyRef.current = false;
+          setShelfBusy(false);
+          return false;
+        }
+      }
+      // Phase 2: All background tabs drained (or none present); now commit active lease release.
       if (lease) {
-        const saved = await progressWriterRef.current?.flush(lease);
-        if (saved?.status === "failed") {
-          if (!leaveUnsaved) throw saved.error;
+        let finalFlush = activeFlush;
+        const writer = progressWriterRef.current;
+        // A quiet/count/display-ready commit may have enqueued a fresh sample while
+        // background tabs were draining; flush once more before retiring the lane.
+        if (finalFlush?.status !== "failed" && writer?.hasUnsaved(lease)) {
+          finalFlush = await writer.flush(lease);
+          if (finalFlush.status === "failed" && !leaveUnsaved) {
+            throw finalFlush.error;
+          }
+        }
+        if (finalFlush?.status === "failed") {
           // Explicit user choice after a failed save: never block leaving.
           // The sample moves to the local checkpoint; if even that cannot
           // run, the lane stays paused and a later open/close retries it.
-          const writer = progressWriterRef.current!;
-          if (releaseUnsavedLane(writer, lease, retainUnsavedSample(lease)) === "checkpoint") {
+          const detached = releaseUnsavedLane(writer!, lease, retainUnsavedSample(lease)) === "checkpoint";
+          if (detached) {
+            if (activeProgressLeaseRef.current === lease) activeProgressLeaseRef.current = null;
             await getShelfStore().closeProgressLease?.(lease).catch(() => undefined);
-            activeProgressLeaseRef.current = null;
           }
-          setShelfError(uiText("notice.progress.saveFailed", { error: String(saved.error) }));
+          setShelfError(uiText("notice.progress.saveFailed", { error: String(finalFlush.error) }));
           outcome = "left-unsaved";
         } else {
-          progressWriterRef.current?.retire(lease);
+          writer?.retire(lease);
+          // Clear activeProgressLeaseRef synchronously on retire BEFORE awaiting
+          // closeProgressLease so late display/quiet callbacks can never enqueue on a retired lane.
+          if (activeProgressLeaseRef.current === lease) activeProgressLeaseRef.current = null;
           await getShelfStore().closeProgressLease?.(lease);
-          activeProgressLeaseRef.current = null;
         }
       }
-      persistChapterCountCache();
       recordLifecycleDiagnostic("back_to_shelf", { stage: "save", result: outcome });
     } catch (error) {
       recordLifecycleDiagnostic("back_to_shelf", {

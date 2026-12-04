@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, type RefObject } from "react";
 import { prefersReducedMotion } from "./pagedSlide";
 import { RIBBON_WIDTH_PX, type RibbonCue, type RibbonMark } from "./bookmarkRibbons";
 import "./bookmarkRibbons.css";
@@ -15,13 +15,15 @@ const ANIMATION_MS: Record<RibbonCue["kind"], number> = { drop: 1250, lift: 900,
 interface Props {
   marks: readonly RibbonMark[];
   cue: (RibbonCue & { at: number }) | null;
-  /** 翻页途中先淡出。 */
+  /** 翻页途中先淡出。省略时由宿主通过 layerRef 直接切换 data-motion，避免翻页首帧触发 React 重渲染。 */
   motion?: boolean;
+  layerRef?: RefObject<HTMLDivElement>;
 }
 
 /** 纯显示层：不接收点击，不参与排版；位置由视图算好传入。 */
-export function BookmarkRibbonLayer({ marks, cue, motion }: Props) {
-  const layerRef = useRef<HTMLDivElement>(null);
+export function BookmarkRibbonLayer({ marks, cue, motion, layerRef: externalLayerRef }: Props) {
+  const internalLayerRef = useRef<HTMLDivElement>(null);
+  const layerRef = externalLayerRef ?? internalLayerRef;
   const playedRef = useRef(new Set<string>());
   const runningRef = useRef(new Map<string, { cls: string; until: number }>());
 
@@ -42,14 +44,19 @@ export function BookmarkRibbonLayer({ marks, cue, motion }: Props) {
       runningRef.current.set(mark.key, { cls: `ribbon-${cue.kind}`, until: Date.now() + ANIMATION_MS[cue.kind] });
       if (cue.kind === "peek" && !prefersReducedMotion()) addGlow(layer, mark);
     }
-  }, [cue, marks]);
+  }, [cue, marks, layerRef]);
 
   const animated = (mark: RibbonMark) => {
     const running = runningRef.current.get(mark.key);
     return running && Date.now() < running.until ? running.cls : "";
   };
 
-  return <div ref={layerRef} className="bookmark-ribbon-layer" aria-hidden="true" data-motion={motion ? "true" : undefined}>
+  return <div
+    ref={layerRef}
+    className="bookmark-ribbon-layer"
+    aria-hidden="true"
+    {...(motion === undefined ? {} : { "data-motion": motion ? "true" : undefined })}
+  >
     {marks.map((mark) => <div
       key={mark.key}
       data-ribbon-key={mark.key}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { BookStructureReport } from "../../core/epubValidation";
 import { structureIssueCount } from "../../core/epubValidation";
 import type { Book } from "../../core/types";
@@ -134,5 +134,8 @@ export function useBookStructureWarning(options: BookStructureWarningOptions): B
     ? report
     : null;
 
-  return { banner, dontAsk, setDontAsk, close, dismissBanner, openDetails };
+  return useMemo(
+    () => ({ banner, dontAsk, setDontAsk, close, dismissBanner, openDetails }),
+    [banner, close, dismissBanner, dontAsk, openDetails],
+  );
 }

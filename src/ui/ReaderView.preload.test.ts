@@ -116,6 +116,8 @@ vi.mock("../render/paginator", () => ({
   ChapterPaginator: class { constructor(options: ChapterPaginatorOptions) { return new MockPaginator(options); } },
 }));
 import { ReaderView, type ReaderHandle } from "./ReaderView";
+import { InteractionIdleGate } from "../features/reader-runtime/interactionIdleGate";
+import { PANEL_WARM_IDLE_DELAY_MS, usePanelPaintWarmup, type PanelWarmBatch } from "./panelPaintWarmup";
 
 function classifiedNext(container: HTMLElement, index: number): boolean {
   const reader = container.querySelector(".reader") as (HTMLElement & Record<string, unknown>) | null;
@@ -295,7 +297,8 @@ describe("ReaderView preload settings lifecycle", () => {
     expect(animations.length).toBeGreaterThanOrEqual(2);
     expect(active.callbacks.iframe.style.zIndex).toBe("2");
     expect(next.callbacks.iframe.style.zIndex).toBe("1");
-    expect(next.callbacks.iframe.style.filter).toBe("brightness(0.940)");
+    expect(active.callbacks.iframe.getAttribute("data-cover-shadow")).toBe("next");
+    expect(next.callbacks.iframe.style.filter).not.toContain("brightness");
     expect(next.callbacks.iframe.style.pointerEvents).toBe("none");
     await act(async () => { animations.forEach(done => done()); });
     expect(props.onRequestChapter).toHaveBeenCalledWith(1);
@@ -711,7 +714,7 @@ describe("ReaderView preload settings lifecycle", () => {
     expect(instances[1].path).toBe("1.xhtml");
   });
 
-  it("seamless turns keep the near-edge deadline and promote the in-flight neighbour without a second load", async () => {
+  it("seamless turns postpone near-edge preload across input/cooldown, then promote the in-flight neighbour without a second load", async () => {
     const handle = createRef<ReaderHandle>();
     props = { ...props, settings: { ...props.settings, seamlessChapterTurn: true, columnsPerView: 1 } };
     const show = () => dom.render(createElement(ReaderView, { ...props, ref: handle }));
@@ -719,9 +722,15 @@ describe("ReaderView preload settings lifecycle", () => {
     const active = instances[0];
     await act(async () => { active.finish(); });
     expect(instances).toHaveLength(1);
-    // A page turn inside the short chapter must not postpone its original 16 ms deadline.
+    // P0-02: A page turn must postpone the near-edge preload deadline instead of preempting at 16ms.
     await act(async () => { vi.advanceTimersByTime(10); handle.current!.nextPage(); });
     await act(async () => { vi.advanceTimersByTime(6); });
+    expect(instances).toHaveLength(1);
+    // Still inside the >= 120ms post-input quiet cooldown.
+    await act(async () => { vi.advanceTimersByTime(113); });
+    expect(instances).toHaveLength(1);
+    // Once the 120ms quiet cooldown elapses, the neighbour preload starts cleanly.
+    await act(async () => { vi.advanceTimersByTime(1); });
     const next = instances[1];
     expect(next.path).toBe("1.xhtml");
     props = { ...props, spineIndex: 1, startAtEnd: { nonce: 1, atEnd: false } };
@@ -729,8 +738,418 @@ describe("ReaderView preload settings lifecycle", () => {
     await act(async () => { next.finish(); });
     expect(active.load).toHaveBeenCalledTimes(1);
     expect(next.load).toHaveBeenCalledTimes(1);
+    // Next chapter's near-edge preload also waits for >= 120ms idle, never 16ms, and does not starve.
     await act(async () => { vi.advanceTimersByTime(16); });
+    expect(instances.some(p => p.path === "2.xhtml")).toBe(false);
+    await act(async () => { vi.advanceTimersByTime(104); });
     expect(instances.some(p => p.path === "2.xhtml")).toBe(true);
+  });
+
+  it("blocks neighbor preload and full-book warmup while pageMotionIdle is false, then resumes after settle + 120ms cooldown", async () => {
+    const handle = createRef<ReaderHandle>();
+    const longBook = {
+      ...props.book,
+      spine: Array.from({ length: 7 }, (_, i) => ({ idref: String(i), linear: true })),
+      manifest: new Map(Array.from({ length: 7 }, (_, i) => [String(i), { href: `${i}.xhtml` }])),
+    } as Book;
+    const idleWindow = window as unknown as { requestIdleCallback?: unknown };
+    delete idleWindow.requestIdleCallback;
+    props = {
+      ...props,
+      book: longBook,
+      spineIndex: 3,
+      settings: { ...props.settings, seamlessChapterTurn: true, columnsPerView: 1 },
+    };
+    await dom.render(createElement(ReaderView, { ...props, ref: handle }));
+    const active = instances[0];
+    Object.assign(active, { pageMotionIdle: false });
+    await act(async () => { active.finish(); });
+
+    // While pageMotionIdle is false, neither neighbor preloads nor far-chapter warmup may start.
+    await act(async () => { vi.advanceTimersByTime(1000); });
+    expect(instances).toHaveLength(1);
+    expect(props.server.textFor).not.toHaveBeenCalledWith("6.xhtml");
+
+    // Motion settles: emits non-transient ready with pageMotionIdle = true.
+    Object.assign(active, { pageMotionIdle: true });
+    await act(async () => {
+      (active.callbacks.onState as Function)({
+        status: "ready",
+        empty: false,
+        pageCount: active.pageCount,
+        currentPage: active.currentPage,
+      });
+    });
+
+    // Respects >= 120ms quiet cooldown after settle.
+    await act(async () => { vi.advanceTimersByTime(119); });
+    expect(instances).toHaveLength(1);
+    await act(async () => { vi.advanceTimersByTime(1); });
+    expect(instances).toHaveLength(2);
+    expect(instances[1].path).toBe("4.xhtml");
+
+    // Finish the remaining live window slots; far-chapter warmup also resumes without starvation.
+    for (let i = 0; i < 3; i += 1) {
+      const current = instances.at(-1)!;
+      await act(async () => { current.finish(); });
+      await act(async () => { vi.advanceTimersByTime(150); });
+    }
+    expect(instances).toHaveLength(5);
+    await act(async () => { instances.at(-1)!.finish(); });
+    await act(async () => { vi.advanceTimersByTime(150); });
+    await act(async () => { vi.advanceTimersByTime(500); });
+    await act(async () => { vi.advanceTimersByTime(1); });
+    expect(props.server.textFor).toHaveBeenCalledWith("6.xhtml");
+  });
+
+  it("holds adjacent preloads during an active swipe preview and resumes after release + cooldown", async () => {
+    dom.animationFrames();
+    const handle = createRef<ReaderHandle>();
+    props = { ...props, settings: { ...props.settings, seamlessChapterTurn: true, columnsPerView: 1 } };
+    await dom.render(createElement(ReaderView, { ...props, ref: handle }));
+    const active = instances[0];
+    await act(async () => { active.finish(); });
+
+    // Finger starts dragging before the quiet window elapses.
+    await act(async () => {
+      vi.advanceTimersByTime(50);
+      handle.current!.previewSwipe?.(-24);
+    });
+    await act(async () => { vi.advanceTimersByTime(1000); });
+    expect(instances).toHaveLength(1);
+
+    // Finger lifts: waits full >= 120ms cooldown, then preloads cleanly.
+    await act(async () => { handle.current!.previewSwipe?.(null); });
+    await act(async () => { vi.advanceTimersByTime(119); });
+    expect(instances).toHaveLength(1);
+    await act(async () => { vi.advanceTimersByTime(1); });
+    expect(instances).toHaveLength(2);
+    expect(instances[1].path).toBe("1.xhtml");
+  });
+
+  it("aborts in-flight fill measurement before loading a warmup iframe when user input arrives", async () => {
+    const handle = createRef<ReaderHandle>();
+    const longBook = {
+      ...props.book,
+      spine: Array.from({ length: 6 }, (_, i) => ({ idref: String(i), linear: true })),
+      manifest: new Map(Array.from({ length: 6 }, (_, i) => [String(i), { href: `${i}.xhtml` }])),
+    } as Book;
+    const idleWindow = window as unknown as { requestIdleCallback?: unknown };
+    delete idleWindow.requestIdleCallback;
+
+    let abortedOnInput = false;
+    let resolveChapterSource!: (html: string) => void;
+    const readTextFor = vi.fn((path: string, signal?: AbortSignal) => {
+      if (path === "4.xhtml") {
+        signal?.addEventListener("abort", () => { abortedOnInput = true; }, { once: true });
+        return new Promise<string>((resolve) => { resolveChapterSource = resolve; });
+      }
+      return Promise.resolve(`<html><body><p>${"字".repeat(700)}</p></body></html>`);
+    });
+    const textFor = vi.fn((path: string) => (path === "4.xhtml" ? undefined : "<html></html>"));
+
+    props = {
+      ...props,
+      book: longBook,
+      spineIndex: 0,
+      server: {
+        revokeAll: vi.fn(),
+        textFor,
+        readTextFor,
+      } as unknown as ComponentProps<typeof ReaderView>["server"],
+      settings: {
+        ...props.settings,
+        columnsPerView: 2,
+        turnAnimation: "slide",
+        seamlessChapterTurn: true,
+      },
+    };
+    await dom.render(createElement(ReaderView, { ...props, ref: handle }));
+    const active = instances.find((p) => !p.disposed && p.path === "0.xhtml")!;
+    Object.defineProperties(active.callbacks.iframe, {
+      clientWidth: { configurable: true, value: 800 },
+      clientHeight: { configurable: true, value: 600 },
+    });
+    Object.assign(active, {
+      chapterFillRequested: true,
+      contentLeafLayout: { leadingBlankColumns: 0, contentLeafCount: 2, joinable: true },
+    });
+    await act(async () => { active.finish(); });
+    // Complete all resident chapters in the live window [0, 1, 2, 3].
+    await act(async () => { vi.advanceTimersByTime(120); });
+    for (let i = 0; i < 6; i += 1) {
+      const pending = instances.find((p) => !p.disposed && !p.isDisplayReady);
+      if (!pending) break;
+      Object.assign(pending, {
+        chapterFillRequested: true,
+        contentLeafLayout: { leadingBlankColumns: 0, contentLeafCount: 2, joinable: true },
+      });
+      await act(async () => { pending.finish(); });
+      await act(async () => { vi.advanceTimersByTime(150); });
+    }
+    expect(instances.filter((p) => p.path === "4.xhtml")).toHaveLength(0);
+
+    // Full-book warmup enters runFillMeasurement for chapter 4 and awaits readTextFor("4.xhtml", signal).
+    await act(async () => { vi.advanceTimersByTime(500); });
+    await act(async () => { vi.advanceTimersByTime(1); });
+    expect(readTextFor).toHaveBeenCalledWith("4.xhtml", expect.any(AbortSignal));
+
+    // User turns a page mid-measurement -> immediately aborts the slice and prevents warmup iframe load.
+    await act(async () => { handle.current!.nextPage(); });
+    expect(abortedOnInput).toBe(true);
+    await act(async () => { resolveChapterSource("<html><body><p>ok</p></body></html>"); await Promise.resolve(); });
+    expect(instances.filter((p) => p.path === "4.xhtml")).toHaveLength(0);
+  });
+
+  it("retries fill measurement after overlay inputPaused interrupts it, without disposing resident neighbor slots", async () => {
+    const handle = createRef<ReaderHandle>();
+    const longBook = {
+      ...props.book,
+      spine: Array.from({ length: 6 }, (_, i) => ({ idref: String(i), linear: true })),
+      manifest: new Map(Array.from({ length: 6 }, (_, i) => [String(i), { href: `${i}.xhtml` }])),
+    } as Book;
+    const idleWindow = window as unknown as { requestIdleCallback?: unknown };
+    delete idleWindow.requestIdleCallback;
+
+    let firstSignal: AbortSignal | undefined;
+    let callsFor4 = 0;
+    const readTextFor = vi.fn((path: string, signal?: AbortSignal) => {
+      if (path === "4.xhtml") {
+        callsFor4 += 1;
+        if (callsFor4 === 1) {
+          firstSignal = signal;
+          return new Promise<string>(() => {});
+        }
+        return Promise.resolve(`<html><body><p>${"字".repeat(700)}</p></body></html>`);
+      }
+      return Promise.resolve(`<html><body><p>${"字".repeat(700)}</p></body></html>`);
+    });
+    const textFor = vi.fn((path: string) => (path === "4.xhtml" ? undefined : "<html></html>"));
+
+    props = {
+      ...props,
+      book: longBook,
+      spineIndex: 0,
+      server: {
+        revokeAll: vi.fn(),
+        textFor,
+        readTextFor,
+      } as unknown as ComponentProps<typeof ReaderView>["server"],
+      settings: {
+        ...props.settings,
+        columnsPerView: 2,
+        turnAnimation: "slide",
+        seamlessChapterTurn: true,
+      },
+    };
+    const show = () => dom.render(createElement(ReaderView, { ...props, ref: handle }));
+    await show();
+    const active = instances.find((p) => !p.disposed && p.path === "0.xhtml")!;
+    Object.defineProperties(active.callbacks.iframe, {
+      clientWidth: { configurable: true, value: 800 },
+      clientHeight: { configurable: true, value: 600 },
+    });
+    Object.assign(active, {
+      chapterFillRequested: true,
+      contentLeafLayout: { leadingBlankColumns: 0, contentLeafCount: 2, joinable: true },
+    });
+    await act(async () => { active.finish(); });
+    await act(async () => { vi.advanceTimersByTime(120); });
+    for (let i = 0; i < 6; i += 1) {
+      const pending = instances.find((p) => !p.disposed && !p.isDisplayReady);
+      if (!pending) break;
+      Object.assign(pending, {
+        chapterFillRequested: true,
+        contentLeafLayout: { leadingBlankColumns: 0, contentLeafCount: 2, joinable: true },
+      });
+      await act(async () => { pending.finish(); });
+      await act(async () => { vi.advanceTimersByTime(150); });
+    }
+    const residentSpares = instances.filter((p) => !p.disposed && p !== active);
+    expect(residentSpares.length).toBeGreaterThanOrEqual(3);
+
+    // Fill measurement starts for chapter 4 and suspends on readTextFor("4.xhtml").
+    await act(async () => { vi.advanceTimersByTime(500); });
+    await act(async () => { vi.advanceTimersByTime(1); });
+    expect(callsFor4).toBe(1);
+
+    // Opening an overlay (e.g. ImageViewer) sets inputPaused=true -> aborts measurement without dropping spares.
+    props = { ...props, inputPaused: true };
+    await show();
+    expect(firstSignal?.aborted).toBe(true);
+    expect(residentSpares.every((p) => !p.disposed)).toBe(true);
+
+    // Closing the overlay without any page turn automatically resumes and retries chapter 4.
+    props = { ...props, inputPaused: false };
+    await show();
+    await act(async () => { vi.advanceTimersByTime(500); });
+    await act(async () => { vi.advanceTimersByTime(1); });
+    expect(callsFor4).toBe(2);
+    expect(residentSpares.every((p) => !p.disposed)).toBe(true);
+  });
+
+  it("keeps layer-seam swipe release turn, short-drag preview reset, and touchcancel intact on motionSurface", async () => {
+    dom.computedStyle(() => ({ transform: "none" }));
+    vi.stubGlobal("DOMParser", dom.window.DOMParser);
+    const resizeCallbacks: Array<() => void> = [];
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(callback: () => void) { resizeCallbacks.push(callback); }
+      observe() {} unobserve() {} disconnect() {}
+    });
+    const textBook = {
+      ...props.book,
+      spine: [0, 1, 2, 3].map((i) => ({ idref: String(i), linear: true })),
+      manifest: new Map([0, 1, 2, 3].map((i) => [String(i), { href: `${i}.xhtml` }])),
+    } as Book;
+    const readTextFor = vi.fn(async (path: string) =>
+      path === "1.xhtml" || path === "2.xhtml"
+        ? `<html><body><img src="${path}.jpg" /></body></html>`
+        : `<html><body><p>${"字".repeat(700)}</p></body></html>`
+    );
+    const handle = createRef<ReaderHandle>();
+    props = {
+      ...props,
+      book: textBook,
+      server: {
+        revokeAll: vi.fn(),
+        textFor: vi.fn(() => "<html></html>"),
+        readTextFor,
+      } as unknown as ComponentProps<typeof ReaderView>["server"],
+      settings: { ...props.settings, columnsPerView: 2, turnAnimation: "slide", seamlessChapterTurn: true },
+    };
+    const show = () => dom.render(createElement(ReaderView, { ...props, ref: handle }));
+    await show();
+    const host = dom.container.querySelector(".reader-presentation-host") as HTMLElement;
+    dom.metrics(host, { clientWidth: 1080, clientHeight: 671 });
+    await act(async () => { for (const callback of resizeCallbacks) callback(); });
+    for (let i = 0; i < 40; i += 1) {
+      await act(async () => { await vi.advanceTimersByTimeAsync(20); await Promise.resolve(); });
+      if (dom.container.querySelectorAll(".reader-layer").length >= 2) break;
+    }
+    expect(dom.container.querySelectorAll(".reader-layer").length).toBeGreaterThanOrEqual(2);
+
+    const animations: Array<() => void> = [];
+    for (const p of instances) {
+      if (p.disposed) continue;
+      if (p.path === "1.xhtml" || p.path === "2.xhtml") {
+        p.pageCount = 1;
+        Object.assign(p, { spreadLayoutSnapshot: { geometry: { columns: 2, columnStep: 520 } } });
+      }
+      Object.assign(p, { pageMotionIdle: true, pageProgression: "ltr", flowsVertically: false });
+      await act(async () => {
+        if (p.path === "1.xhtml" || p.path === "2.xhtml") {
+          p.isDisplayReady = true;
+          p.state = { status: "ready", empty: false, pageCount: 1, currentPage: 0, effectiveColumns: 2 } as typeof p.state;
+          (p.callbacks.onState as Function)(p.state);
+          (p.callbacks.onDisplayReady as Function)();
+          p.complete?.();
+          p.flushReadyWaiters(true);
+        } else {
+          p.finish();
+        }
+      });
+    }
+    for (const el of Array.from(dom.container.querySelectorAll<HTMLElement>(".reader-layer, iframe"))) {
+      Object.defineProperties(el, {
+        clientWidth: { configurable: true, value: 1080 },
+        clientHeight: { configurable: true, value: 671 },
+        animate: { configurable: true, value: () => {
+          let resolve!: () => void;
+          const finished = new Promise<void>((done) => { resolve = done; });
+          animations.push(resolve);
+          return { finished, cancel: vi.fn() };
+        } },
+      });
+    }
+    const active = instances.find((p) => !p.disposed && p.path === "0.xhtml")!;
+    active.currentPage = active.pageCount - 1;
+    // Enter outer layer seam from chapter 0 to pair [1, 2].
+    await act(async () => { handle.current!.nextPage(); });
+    expect(host.dataset.chapterSeam).toBe("next");
+    expect(handle.current!.pageMotionIdle?.()).toBe(false);
+
+    const surface = dom.container.querySelector(".reader-seam-input") as HTMLElement;
+    const dispatchTouch = (type: "touchstart" | "touchmove" | "touchend" | "touchcancel", x: number, y: number) => {
+      const event = new (dom.window as unknown as { Event: typeof Event }).Event(type, { bubbles: true, cancelable: true });
+      const touch = { clientX: x, clientY: y, screenX: x, screenY: y };
+      Object.defineProperty(event, "touches", { value: type === "touchend" || type === "touchcancel" ? [] : [touch] });
+      Object.defineProperty(event, "changedTouches", { value: [touch] });
+      surface.dispatchEvent(event);
+    };
+
+    // Short drag bounce-back: onPreview(null) still runs after onGestureEnd and animates back without freezing.
+    const animCountBeforeShort = animations.length;
+    await act(async () => {
+      dispatchTouch("touchstart", 300, 200);
+      dispatchTouch("touchmove", 280, 200);
+      dispatchTouch("touchend", 280, 200);
+    });
+    expect(animations.length).toBeGreaterThan(animCountBeforeShort);
+
+    // Full left swipe (300 -> 180) on the layer seam: touchend must NOT drop onNext turn after onGestureEnd.
+    const animCountBeforeSwipe = animations.length;
+    await act(async () => {
+      dispatchTouch("touchstart", 300, 200);
+      dispatchTouch("touchmove", 180, 200);
+      dispatchTouch("touchend", 180, 200);
+    });
+    expect(animations.length).toBeGreaterThan(animCountBeforeSwipe);
+
+    // Settle the seam animations -> lands on chapter 1 cleanly.
+    await act(async () => { animations.splice(0).forEach((done) => done()); });
+    expect(props.onRequestChapter).toHaveBeenCalledWith(1, undefined);
+
+    // Touch cancel also releases any layer-gesture hold cleanly.
+    await act(async () => {
+      dispatchTouch("touchstart", 300, 200);
+      dispatchTouch("touchcancel", 300, 200);
+    });
+  });
+
+  it("shares InteractionIdleGate with usePanelPaintWarmup so reader inputPaused immediately yields mid-batch", async () => {
+    dom.animationFrames(16);
+    const gate = new InteractionIdleGate();
+    const idleBatches: PanelWarmBatch[] = [["reading"]];
+    let warmupApi!: ReturnType<typeof usePanelPaintWarmup>;
+    const Host = (p: { readerProps: ComponentProps<typeof ReaderView> }) => {
+      warmupApi = usePanelPaintWarmup(true, idleBatches, gate);
+      return createElement(ReaderView, { ...p.readerProps, idleGate: gate });
+    };
+    try {
+      await dom.render(createElement(Host, { readerProps: props }));
+      await act(async () => { instances[0].finish(); });
+      await act(async () => { vi.advanceTimersByTime(PANEL_WARM_IDLE_DELAY_MS); });
+      expect(warmupApi.warming("reading")).toBe(true);
+
+      // Opening ImageViewer sets inputPaused=true on ReaderView -> immediately yields the active panel warmup batch.
+      await dom.render(createElement(Host, { readerProps: { ...props, inputPaused: true } }));
+      expect(warmupApi.warming("reading")).toBe(false);
+      await act(async () => { vi.advanceTimersByTime(PANEL_WARM_IDLE_DELAY_MS * 3); });
+      expect(warmupApi.warming("reading")).toBe(false);
+
+      // Closing ImageViewer resumes panel warmup after quiet delay.
+      await dom.render(createElement(Host, { readerProps: { ...props, inputPaused: false } }));
+      await act(async () => { vi.advanceTimersByTime(PANEL_WARM_IDLE_DELAY_MS); });
+      expect(warmupApi.warming("reading")).toBe(true);
+    } finally {
+      gate.dispose();
+    }
+  });
+
+  it("keeps pageMotionIdle true when fallback startSlideTurn finishes synchronously (from === to)", async () => {
+    const handle = createRef<ReaderHandle>();
+    props = { ...props, settings: { ...props.settings, preloadNextChapter: false, turnAnimation: "slide" } };
+    await dom.render(createElement(ReaderView, { ...props, ref: handle }));
+    const active = instances[0];
+    await act(async () => { active.finish(); });
+
+    // Equal endpoints make animateValue() finish synchronously inside startSlideTurn.
+    vi.spyOn(active, "planPagedTurn").mockReturnValue({ kind: "page", page: 1, from: 100, to: 100 });
+    const setPageSpy = vi.spyOn(active, "setPage");
+    await act(async () => { handle.current!.nextPage(); });
+
+    expect(setPageSpy).toHaveBeenCalledWith(1, { userInitiated: true });
+    expect(handle.current!.pageMotionIdle?.()).toBe(true);
   });
 
   it("在预加载空闲等待期内再次切章，会自动取消旧预加载任务", async () => {
@@ -925,6 +1344,340 @@ describe("ReaderView preload settings lifecycle", () => {
     });
     expect(landed).toBe(true);
     expect(prev.currentPage).toBe(2);
+  });
+
+  it("seamless chapter seam imposes zero wheel lockout after landing and handles line-mode wheel events immediately", async () => {
+    props = { ...props, settings: { ...props.settings, columnsPerView: 1, turnAnimation: "slide", seamlessChapterTurn: true } };
+    const handle = createRef<ReaderHandle>();
+    const renderReader = () => dom.render(createElement(ReaderView, { ...props, ref: handle }));
+    await renderReader();
+    const active = instances[0];
+    await finish(active);
+    for (let i = 0; i < 20 && !instances.some((p) => p.path === "1.xhtml"); i++) {
+      await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+    }
+    const next = instances.find((p) => p.path === "1.xhtml")!;
+    next.pageCount = 4;
+    await finish(next);
+    const animations: Array<() => void> = [];
+    for (const p of instances) {
+      Object.assign(p, {
+        pageMotionIdle: true,
+        pageProgression: "ltr",
+        flowsVertically: false,
+        pageMotionAvailable: true,
+        motionTurn: vi.fn((dir: 1 | -1) => {
+          const target = p.currentPage + dir;
+          if (target < 0 || target >= p.pageCount) return "chapter";
+          p.currentPage = target;
+          return "moving";
+        }),
+      });
+      Object.defineProperties(p.callbacks.iframe, {
+        clientWidth: { configurable: true, value: 800 },
+        clientHeight: { configurable: true, value: 600 },
+        animate: { configurable: true, value: () => {
+          let resolve!: () => void;
+          const finished = new Promise<void>((done) => { resolve = done; });
+          animations.push(resolve);
+          return { finished, cancel: vi.fn(), currentTime: 0, playbackRate: 1, effect: { getComputedTiming: () => ({ endTime: 280 }) }, updatePlaybackRate: vi.fn() };
+        } },
+      });
+    }
+    active.currentPage = active.pageCount - 1;
+    // Wheel triggers seamless cross-chapter slide.
+    const reader = dom.container.querySelector(".reader") as HTMLElement;
+    const fireWheel = (target: Element, deltaY: number, deltaMode = 0) => {
+      const event = new (dom.window as unknown as { Event: typeof Event }).Event("wheel", { bubbles: true, cancelable: true });
+      Object.assign(event, { deltaY, deltaMode, ctrlKey: false, metaKey: false });
+      target.dispatchEvent(event);
+      return event;
+    };
+    await act(async () => { fireWheel(reader, 100); });
+    expect(animations.length).toBeGreaterThanOrEqual(2);
+    // Complete seam and promote chapter 1.
+    await act(async () => { animations.splice(0).forEach((done) => done()); });
+    expect(props.onRequestChapter).toHaveBeenCalledWith(1);
+    props = { ...props, spineIndex: 1, startAtEnd: { nonce: 1, atEnd: false } };
+    await renderReader();
+    expect(next.currentPage).toBe(0);
+    // Immediately (0ms after landing — no 120ms/300ms blackout!) send a line-mode wheel tick (deltaMode=1, deltaY=3 => 84px).
+    await act(async () => { fireWheel(reader, 3, 1); });
+    expect(next.currentPage).toBe(1);
+    // Immediately reverse with wheel (0ms — no 250ms reverse lockout!).
+    await act(async () => { fireWheel(reader, -100, 0); });
+    expect(next.currentPage).toBe(0);
+  });
+
+  it("routes wheel events through .reader-seam-input during an outer layer seam instead of swallowing them", async () => {
+    // Simulate mid-slide transform (-300px) so reverse wheel interrupts at 300px and animates back to 0px.
+    dom.computedStyle(() => ({ transform: "matrix(1, 0, 0, 1, -300, 0)" }));
+    vi.stubGlobal("DOMMatrixReadOnly", class {
+      m41: number;
+      constructor(value: string) {
+        this.m41 = Number(/matrix\([^,]+,[^,]+,[^,]+,[^,]+,\s*([-\d.e]+)/.exec(value)?.[1] ?? 0);
+      }
+    });
+    vi.stubGlobal("DOMParser", dom.window.DOMParser);
+    const resizeCallbacks: Array<() => void> = [];
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(callback: () => void) { resizeCallbacks.push(callback); }
+      observe() {} unobserve() {} disconnect() {}
+    });
+    const textBook = {
+      ...props.book,
+      spine: [0, 1, 2, 3].map((i) => ({ idref: String(i), linear: true })),
+      manifest: new Map([0, 1, 2, 3].map((i) => [String(i), { href: `${i}.xhtml` }])),
+    } as Book;
+    const readTextFor = vi.fn(async (path: string) =>
+      path === "1.xhtml" || path === "2.xhtml"
+        ? `<html><body><img src="${path}.jpg" /></body></html>`
+        : `<html><body><p>${"字".repeat(700)}</p></body></html>`
+    );
+    const handle = createRef<ReaderHandle>();
+    props = {
+      ...props,
+      book: textBook,
+      server: {
+        revokeAll: vi.fn(),
+        textFor: vi.fn(() => "<html></html>"),
+        readTextFor,
+      } as unknown as ComponentProps<typeof ReaderView>["server"],
+      settings: { ...props.settings, columnsPerView: 2, turnAnimation: "slide", seamlessChapterTurn: true },
+    };
+    await dom.render(createElement(ReaderView, { ...props, ref: handle }));
+    const host = dom.container.querySelector(".reader-presentation-host") as HTMLElement;
+    dom.metrics(host, { clientWidth: 1080, clientHeight: 671 });
+    await act(async () => { for (const callback of resizeCallbacks) callback(); });
+    for (let i = 0; i < 40; i += 1) {
+      await act(async () => { await vi.advanceTimersByTimeAsync(20); await Promise.resolve(); });
+      if (dom.container.querySelectorAll(".reader-layer").length >= 2) break;
+    }
+    const animations: Array<() => void> = [];
+    for (const p of instances) {
+      if (p.disposed) continue;
+      if (p.path === "1.xhtml" || p.path === "2.xhtml") {
+        p.pageCount = 1;
+        Object.assign(p, { spreadLayoutSnapshot: { geometry: { columns: 2, columnStep: 520 } } });
+      }
+      Object.assign(p, { pageMotionIdle: true, pageProgression: "ltr", flowsVertically: false });
+      await act(async () => {
+        if (p.path === "1.xhtml" || p.path === "2.xhtml") {
+          p.isDisplayReady = true;
+          p.state = { status: "ready", empty: false, pageCount: 1, currentPage: 0, effectiveColumns: 2 } as typeof p.state;
+          (p.callbacks.onState as Function)(p.state);
+          (p.callbacks.onDisplayReady as Function)();
+          p.complete?.();
+          p.flushReadyWaiters(true);
+        } else {
+          p.finish();
+        }
+      });
+    }
+    for (const el of Array.from(dom.container.querySelectorAll<HTMLElement>(".reader-layer, iframe"))) {
+      Object.defineProperties(el, {
+        clientWidth: { configurable: true, value: 1080 },
+        clientHeight: { configurable: true, value: 671 },
+        animate: { configurable: true, value: () => {
+          let resolve!: () => void;
+          const finished = new Promise<void>((done) => { resolve = done; });
+          animations.push(resolve);
+          return { finished, cancel: vi.fn(), currentTime: 10, playbackRate: 1, effect: { getComputedTiming: () => ({ endTime: 280 }) }, updatePlaybackRate: vi.fn() };
+        } },
+      });
+    }
+    const active = instances.find((p) => !p.disposed && p.path === "0.xhtml")!;
+    active.currentPage = active.pageCount - 1;
+    await act(async () => { handle.current!.nextPage(); });
+    expect(host.dataset.chapterSeam).toBe("next");
+
+    const surface = dom.container.querySelector(".reader-seam-input") as HTMLElement;
+    const animBefore = animations.length;
+    const wheelEvent = new (dom.window as unknown as { Event: typeof Event }).Event("wheel", { bubbles: true, cancelable: true });
+    Object.assign(wheelEvent, { deltaY: -120, deltaMode: 0, ctrlKey: false, metaKey: false });
+    await act(async () => { surface.dispatchEvent(wheelEvent); });
+    expect(wheelEvent.defaultPrevented).toBe(true);
+    // Reverse wheel on .reader-seam-input retargets back to chapter 0 instead of dropping the event.
+    expect(animations.length).toBeGreaterThan(animBefore);
+    await act(async () => { animations.splice(0).forEach((done) => done()); });
+    expect(props.onRequestChapter).not.toHaveBeenCalled();
+    expect(host.dataset.chapterSeam).toBeUndefined();
+  });
+
+  it("recovers from an uncommitted landed seam via watchdog instead of deadlocking wheel/turns", async () => {
+    props = { ...props, settings: { ...props.settings, columnsPerView: 1, turnAnimation: "slide", seamlessChapterTurn: true } };
+    const handle = createRef<ReaderHandle>();
+    await dom.render(createElement(ReaderView, { ...props, ref: handle }));
+    const active = instances[0];
+    await finish(active);
+    for (let i = 0; i < 20 && !instances.some((p) => p.path === "1.xhtml"); i++) {
+      await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+    }
+    const next = instances.find((p) => p.path === "1.xhtml")!;
+    await finish(next);
+    const animations: Array<() => void> = [];
+    for (const p of instances) {
+      Object.assign(p, { pageMotionIdle: true, pageProgression: "ltr", flowsVertically: false });
+      Object.defineProperties(p.callbacks.iframe, {
+        clientWidth: { configurable: true, value: 800 },
+        clientHeight: { configurable: true, value: 600 },
+        animate: { configurable: true, value: () => {
+          let resolve!: () => void;
+          const finished = new Promise<void>((done) => { resolve = done; });
+          animations.push(resolve);
+          return { finished, cancel: vi.fn() };
+        } },
+      });
+    }
+    active.currentPage = active.pageCount - 1;
+    await act(async () => { handle.current!.nextPage(); });
+    await act(async () => { animations.splice(0).forEach((done) => done()); });
+    expect(props.onRequestChapter).toHaveBeenCalledTimes(1);
+    const reader = dom.container.querySelector(".reader") as HTMLElement;
+    expect(reader.dataset.chapterSeam).toBe("next");
+    // Host never updates spineIndex -> 1200ms watchdog recovers cleanly so future turns work.
+    await act(async () => { vi.advanceTimersByTime(1200); });
+    expect(reader.dataset.chapterSeam).toBeUndefined();
+    expect(next.callbacks.iframe.style.pointerEvents).not.toBe("none");
+    await act(async () => { handle.current!.nextPage(); });
+    expect(animations.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("prewarms the immediate neighbour offscreen when approaching edge and scopes data-seam-member to moving frames", async () => {
+    props = { ...props, settings: { ...props.settings, columnsPerView: 1, turnAnimation: "slide", seamlessChapterTurn: true } };
+    const handle = createRef<ReaderHandle>();
+    const renderReader = () => dom.render(createElement(ReaderView, { ...props, ref: handle }));
+    await renderReader();
+    const active = instances[0];
+    Object.defineProperties(active.callbacks.iframe, {
+      clientWidth: { configurable: true, value: 800 },
+      clientHeight: { configurable: true, value: 600 },
+    });
+    Object.assign(active, { pageMotionIdle: true, pageProgression: "ltr", flowsVertically: false });
+    await finish(active);
+    for (let i = 0; i < 20 && !instances.some((p) => p.path === "1.xhtml"); i++) {
+      await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+    }
+    const next = instances.find((p) => p.path === "1.xhtml")!;
+    Object.defineProperties(next.callbacks.iframe, {
+      clientWidth: { configurable: true, value: 800 },
+      clientHeight: { configurable: true, value: 600 },
+    });
+    Object.assign(next, { pageMotionIdle: true, pageProgression: "ltr", flowsVertically: false });
+    await finish(next);
+    // Active chapter has 2 pages (at page 0 => remaining = 1 <= 2, approaching edge).
+    const reader = dom.container.querySelector(".reader") as HTMLElement;
+    expect(reader.dataset.seamPrewarm).toBe("true");
+    expect(next.callbacks.iframe.dataset.seamPrewarm).toBe("true");
+    expect(next.callbacks.iframe.style.visibility).toBe("visible");
+    expect(next.callbacks.iframe.style.transform).toBe("translate3d(800px, 0, 0)");
+
+    // Starting the seam hands off directly into data-seam-member on only the moving frames.
+    const animations: Array<() => void> = [];
+    for (const p of instances) {
+      Object.defineProperties(p.callbacks.iframe, {
+        animate: { configurable: true, value: () => {
+          let resolve!: () => void;
+          const finished = new Promise<void>((done) => { resolve = done; });
+          animations.push(resolve);
+          return { finished, cancel: vi.fn() };
+        } },
+      });
+    }
+    active.currentPage = active.pageCount - 1;
+    await act(async () => { handle.current!.nextPage(); });
+    expect(reader.dataset.seamPrewarm).toBeUndefined();
+    expect(active.callbacks.iframe.dataset.seamMember).toBe("true");
+    expect(next.callbacks.iframe.dataset.seamMember).toBe("true");
+    const idleFrames = Array.from(reader.querySelectorAll("iframe"))
+      .filter((el) => el !== active.callbacks.iframe && el !== next.callbacks.iframe);
+    expect(idleFrames.every((el) => el.dataset.seamMember === undefined)).toBe(true);
+    await act(async () => { animations.splice(0).forEach((done) => done()); });
+    props = { ...props, spineIndex: 1, startAtEnd: { nonce: 1, atEnd: false } };
+    await renderReader();
+    expect(active.callbacks.iframe.dataset.seamMember).toBeUndefined();
+    expect(next.callbacks.iframe.dataset.seamMember).toBeUndefined();
+    expect(next.callbacks.iframe.dataset.seamPrewarm).toBeUndefined();
+  });
+
+  it("does not mount a duplicate paged-run layer or double-load the next chapter on ordinary 2-column novels", async () => {
+    vi.stubGlobal("DOMParser", dom.window.DOMParser);
+    const resizeCallbacks: Array<() => void> = [];
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(callback: () => void) { resizeCallbacks.push(callback); }
+      observe() {} unobserve() {} disconnect() {}
+    });
+    props = {
+      ...props,
+      settings: { ...props.settings, columnsPerView: 2, turnAnimation: "slide", seamlessChapterTurn: true },
+    };
+    await render();
+    const host = dom.container.querySelector(".reader-presentation-host") as HTMLElement;
+    dom.metrics(host, { clientWidth: 1080, clientHeight: 671 });
+    await act(async () => { for (const callback of resizeCallbacks) callback(); });
+    const active = instances.find((p) => !p.disposed && p.path === "0.xhtml")!;
+    Object.defineProperties(active.callbacks.iframe, {
+      clientWidth: { configurable: true, value: 1080 },
+      clientHeight: { configurable: true, value: 671 },
+    });
+    Object.assign(active, {
+      chapterFillRequested: true,
+      contentLeafLayout: { leadingBlankColumns: 0, contentLeafCount: 8, joinable: true },
+    });
+    await finish(active);
+    for (let i = 0; i < 20; i += 1) {
+      await act(async () => { await vi.advanceTimersByTimeAsync(50); await Promise.resolve(); });
+    }
+    expect(dom.container.querySelectorAll(".reader-layer")).toHaveLength(1);
+    const chapter1Loads = instances.filter((p) => !p.disposed && p.path === "1.xhtml");
+    expect(chapter1Loads.length).toBeLessThanOrEqual(1);
+  });
+
+  it("skips full-book warmup iframe crawling when opening deep in a book (>8 unmeasured predecessors)", async () => {
+    const deepBook = {
+      ...props.book,
+      spine: Array.from({ length: 16 }, (_, i) => ({ idref: String(i), linear: true })),
+      manifest: new Map(Array.from({ length: 16 }, (_, i) => [String(i), { href: `${i}.xhtml` }])),
+    } as Book;
+    const idleWindow = window as unknown as { requestIdleCallback?: unknown };
+    delete idleWindow.requestIdleCallback;
+    const readTextFor = vi.fn(async () => `<html><body><p>${"字".repeat(700)}</p></body></html>`);
+    props = {
+      ...props,
+      book: deepBook,
+      spineIndex: 12,
+      server: {
+        revokeAll: vi.fn(),
+        textFor: vi.fn(() => "<html></html>"),
+        readTextFor,
+      } as unknown as ComponentProps<typeof ReaderView>["server"],
+      settings: { ...props.settings, columnsPerView: 2, turnAnimation: "slide", seamlessChapterTurn: true },
+    };
+    await render();
+    const active = instances.find((p) => !p.disposed && p.path === "12.xhtml")!;
+    Object.defineProperties(active.callbacks.iframe, {
+      clientWidth: { configurable: true, value: 800 },
+      clientHeight: { configurable: true, value: 600 },
+    });
+    Object.assign(active, {
+      chapterFillRequested: true,
+      contentLeafLayout: { leadingBlankColumns: 0, contentLeafCount: 4, joinable: true },
+    });
+    await act(async () => { active.finish(); });
+    await act(async () => { vi.advanceTimersByTime(120); });
+    for (let i = 0; i < 6; i += 1) {
+      const pending = instances.find((p) => !p.disposed && !p.isDisplayReady);
+      if (!pending) break;
+      Object.assign(pending, {
+        chapterFillRequested: true,
+        contentLeafLayout: { leadingBlankColumns: 0, contentLeafCount: 4, joinable: true },
+      });
+      await act(async () => { pending.finish(); });
+      await act(async () => { vi.advanceTimersByTime(150); });
+    }
+    await act(async () => { vi.advanceTimersByTime(2000); });
+    // Chapter 0 must NEVER be loaded into warmupIframe after jumping directly to chapter 12.
+    expect(instances.some((p) => p.path === "0.xhtml")).toBe(false);
   });
 
 });

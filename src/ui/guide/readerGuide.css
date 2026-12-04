@@ -86,7 +86,7 @@
   padding: 0 6px;
   box-sizing: border-box;
   border: 1px solid color-mix(in srgb, var(--panel-border) 85%, transparent);
-  border-radius: var(--r-xs, 5px);
+  border-radius: var(--r-xs);
   background: color-mix(in srgb, var(--fg) 5%, var(--bg));
   color: var(--fg);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;

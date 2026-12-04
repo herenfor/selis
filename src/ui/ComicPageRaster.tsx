@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 type Size = { width: number; height: number };
 type Props = {
   url: string;
-  blob: Blob;
+  blob?: Blob;
   alt: string;
   targetHeight?: number;
   zoomed: boolean;
@@ -17,17 +17,29 @@ type Props = {
 export function ComicPageRaster({ url, blob, alt, targetHeight, zoomed, onReady, onError, onGone }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const ready = useRef(onReady), gone = useRef(onGone);
+  const mountedRef = useRef(true);
   ready.current = onReady;
   gone.current = onGone;
-  useEffect(() => () => gone.current(), []);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      gone.current();
+    };
+  }, []);
   const [fallback, setFallback] = useState(false);
   const [originalReady, setOriginalReady] = useState(false);
   useEffect(() => {
     if (!targetHeight) return;
     const controller = new AbortController();
     void (async () => {
+      const sourceBlob: Blob = blob ?? (await fetch(url, { signal: controller.signal }).then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.blob();
+      }));
+      if (controller.signal.aborted) return;
       // A single resize dimension preserves the decoder's orientation-aware aspect ratio.
-      const bitmap = await createImageBitmap(blob, { resizeHeight: targetHeight, resizeQuality: "medium" });
+      const bitmap = await createImageBitmap(sourceBlob, { resizeHeight: targetHeight, resizeQuality: "medium" });
       try {
         if (controller.signal.aborted || !canvas.current) return;
         const element = canvas.current;
@@ -48,7 +60,7 @@ export function ComicPageRaster({ url, blob, alt, targetHeight, zoomed, onReady,
       }
     })().catch(() => { if (!controller.signal.aborted) setFallback(true); });
     return () => controller.abort();
-  }, [blob, targetHeight]);
+  }, [blob, targetHeight, url]);
   useEffect(() => {
     if (!zoomed) setOriginalReady(false);
   }, [zoomed]);
@@ -59,8 +71,18 @@ export function ComicPageRaster({ url, blob, alt, targetHeight, zoomed, onReady,
     {(!useDisplayRaster || zoomed) && <img src={url} alt={alt} draggable={false} decoding="async"
       hidden={useDisplayRaster && !originalReady}
       onLoad={event => {
-        setOriginalReady(true);
-        ready.current({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight });
+        const img = event.currentTarget;
+        const size = { width: img.naturalWidth, height: img.naturalHeight };
+        const commit = () => {
+          if (!mountedRef.current) return;
+          setOriginalReady(true);
+          ready.current(size);
+        };
+        if (typeof img.decode === "function") {
+          void img.decode().then(commit, commit);
+        } else {
+          commit();
+        }
       }}
       onError={() => { if (!useDisplayRaster) onError(); }}/>}
   </>;

@@ -124,6 +124,26 @@ export class ChapterFillIndex {
     return this.result(target !== undefined, target === undefined ? 0 : parity);
   }
 
+  has(chapter: number): boolean {
+    return this.measurements.has(chapter);
+  }
+
+  /** Number of unmeasured non-isolated chapters in the prefix run before `chapter`. */
+  unmeasuredBeforeCount(chapter: number, skip?: (chapter: number) => boolean): number {
+    const at = this.positions.get(chapter);
+    if (at === undefined) return 0;
+    let start = at;
+    while (start > 0 && !this.boundary(start - 1)) start--;
+    let missing = 0;
+    for (let i = start; i < at; i++) {
+      const candidate = this.entries[i].chapter;
+      if (!this.entries[i].isolated && !this.measurements.has(candidate) && !skip?.(candidate)) {
+        missing += 1;
+      }
+    }
+    return missing;
+  }
+
   /** A real consumer may restore far-chapter measurement; never mark resource-only work measured. */
   nextUnmeasured(skip?: (chapter: number) => boolean): number | null {
     return this.entries.find((entry) => !entry.isolated && !this.measurements.has(entry.chapter) &&

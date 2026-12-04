@@ -17,7 +17,7 @@
 }
 
 .reader-opening.is-leaving {
-  animation: readerOpeningOut var(--motion-base) var(--ease-exit) forwards;
+  animation: readerOpeningOut var(--page-out) var(--ease-exit) forwards;
   pointer-events: none;
 }
 

@@ -1,0 +1,306 @@
+import { parseHTML } from "linkedom";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { CoverPageMotion } from "./coverPageMotion";
+import { desktopSettlePlan, settlePlan } from "../../render/pageMotion";
+
+interface FakeAnimationRun {
+  frames: Keyframe[];
+  options: KeyframeAnimationOptions;
+  cancelled: boolean;
+  finish(): void;
+  fail(error: unknown): void;
+  updatePlaybackRate: ReturnType<typeof vi.fn>;
+}
+
+function createFixture(options: { progression?: "ltr" | "rtl"; width?: number; pages?: number; initial?: number } = {}) {
+  const { document } = parseHTML('<html><head></head><body><epub-viewer id="epub-viewer"><p>Hello world</p></epub-viewer></body></html>');
+  const viewer = document.getElementById("epub-viewer") as HTMLElement;
+  const width = options.width ?? 800;
+  const pages = options.pages ?? 4;
+  const offsets = Array.from({ length: pages }, (_, i) => i * width);
+  const runs: FakeAnimationRun[] = [];
+  let computedTransform = "none";
+
+  // Mock DOMMatrixReadOnly in Node test env if needed.
+  const origDOMMatrix = globalThis.DOMMatrixReadOnly;
+  (globalThis as unknown as { DOMMatrixReadOnly: unknown }).DOMMatrixReadOnly = class {
+    m41 = 0;
+    constructor(value: string) {
+      const m = /translate(?:3d|X)\(\s*(-?[\d.]+)px/.exec(value);
+      this.m41 = m ? Number(m[1]) : 0;
+    }
+  };
+
+  Object.defineProperty(document, "defaultView", {
+    configurable: true,
+    value: {
+      getComputedStyle: (el: Element) => ({
+        backgroundColor: el === document.body ? "rgb(250, 248, 240)" : "transparent",
+        transform: computedTransform,
+      }),
+    },
+  });
+
+  const attachAnimate = (el: HTMLElement) => {
+    (el as unknown as { animate: unknown }).animate = (
+      frames: Keyframe[],
+      animOptions: KeyframeAnimationOptions,
+    ) => {
+      let resolve!: () => void;
+      let reject!: (error: unknown) => void;
+      const finished = new Promise<void>((ok, fail) => {
+        resolve = ok;
+        reject = fail;
+      });
+      finished.catch(() => {});
+      const run: FakeAnimationRun = {
+        frames,
+        options: animOptions,
+        cancelled: false,
+        finish: () => resolve(),
+        fail: (err) => reject(err),
+        updatePlaybackRate: vi.fn(),
+      };
+      runs.push(run);
+      return {
+        finished,
+        cancel: () => {
+          run.cancelled = true;
+          reject(new Error("cancelled"));
+        },
+        currentTime: 20,
+        playbackRate: 1,
+        effect: { getComputedTiming: () => ({ endTime: Number(animOptions.duration ?? 240) }) },
+        updatePlaybackRate: run.updatePlaybackRate,
+      };
+    };
+  };
+
+  attachAnimate(viewer);
+  const origCreateElement = document.createElement.bind(document);
+  document.createElement = ((tag: string) => {
+    const el = origCreateElement(tag);
+    attachAnimate(el as unknown as HTMLElement);
+    return el;
+  }) as typeof document.createElement;
+
+  let currentScroll = options.initial ?? 0;
+  const preview = vi.fn((pos: number) => {
+    currentScroll = pos;
+  });
+  const writeRest = vi.fn((pos: number) => {
+    currentScroll = pos;
+  });
+  const onFault = vi.fn();
+
+  const driver = new CoverPageMotion({
+    viewer,
+    offsets,
+    step: width,
+    progression: options.progression ?? "ltr",
+    preview,
+    writeRest,
+    read: () => currentScroll,
+    onFault,
+  });
+
+  return {
+    document,
+    viewer,
+    driver,
+    runs,
+    preview,
+    writeRest,
+    onFault,
+    getScroll: () => currentScroll,
+    setScroll: (pos: number) => {
+      currentScroll = pos;
+    },
+    setComputedTransform: (t: string) => {
+      computedTransform = t;
+    },
+    cleanup: () => {
+      (globalThis as unknown as { DOMMatrixReadOnly: unknown }).DOMMatrixReadOnly = origDOMMatrix;
+    },
+  };
+}
+
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+describe("CoverPageMotion (pure compositor driver)", () => {
+  let cleanups: Array<() => void> = [];
+  afterEach(() => {
+    for (const fn of cleanups) fn();
+    cleanups = [];
+  });
+
+  it("slides current page left over stationary next page in LTR with static right-edge gradient shadow, zero startViewTransition or brightness()", async () => {
+    const f = createFixture({ progression: "ltr", width: 800 });
+    cleanups.push(f.cleanup);
+
+    expect(CoverPageMotion.supported(f.viewer)).toBe(true);
+    expect(f.document.querySelector("[data-reader-cover-layer]")).toBeNull();
+    // Zero ::view-transition stylesheets injected into chapter doc.
+    expect(f.document.getElementById("reader-page-turn-transition")).toBeNull();
+
+    // Drag halfway to page 1.
+    f.driver.write(300);
+    expect(f.driver.active).toBe(true);
+    expect(f.preview).toHaveBeenCalledWith(800);
+
+    const layer = f.document.querySelector("[data-reader-cover-layer]") as HTMLElement;
+    const shadow = f.document.querySelector("[data-reader-cover-shadow]") as HTMLElement;
+    expect(layer).not.toBeNull();
+    expect(layer.style.getPropertyValue("transform")).toBe("translate3d(-300px, 0, 0)");
+    expect(layer.style.getPropertyValue("background-color")).toBe("rgb(250, 248, 240)");
+    expect(shadow.getAttribute("data-reader-cover-shadow")).toBe("next");
+    expect(shadow.style.getPropertyValue("left")).toBe("100%");
+    expect(shadow.style.getPropertyValue("background")).toContain("linear-gradient(to right");
+    // No brightness() filter anywhere on viewer or cover layer.
+    expect(f.viewer.style.getPropertyValue("filter")).toBe("");
+    expect(layer.style.getPropertyValue("filter")).toBe("");
+
+    // Release -> pure WAAPI compositor animation finishes cleanly and detaches cover layer.
+    const done = vi.fn();
+    f.driver.animateTo(800, settlePlan(500, 1.0), done);
+    expect(f.runs).toHaveLength(1);
+    expect(f.runs[0].frames[0].transform).toBe("translate3d(-300px, 0, 0)");
+    expect(f.runs[0].frames.at(-1)?.transform).toBe("translate3d(-800px, 0, 0)");
+
+    f.runs[0].finish();
+    await flush();
+    expect(done).toHaveBeenCalledTimes(1);
+    expect(f.driver.active).toBe(false);
+    expect(f.writeRest).toHaveBeenLastCalledWith(800);
+    expect(f.document.querySelector("[data-reader-cover-layer]")).toBeNull();
+  });
+
+  it("mirrors slide direction and static shadow side for LTR prev and RTL next/prev", () => {
+    // LTR prev: page 1 -> page 0 slides RIGHT with LEFT-edge shadow.
+    const ltrPrev = createFixture({ progression: "ltr", width: 800 });
+    cleanups.push(ltrPrev.cleanup);
+    ltrPrev.setScroll(800);
+    ltrPrev.driver.write(500);
+    const ltrLayer = ltrPrev.document.querySelector("[data-reader-cover-layer]") as HTMLElement;
+    const ltrShadow = ltrPrev.document.querySelector("[data-reader-cover-shadow]") as HTMLElement;
+    expect(ltrLayer.style.getPropertyValue("transform")).toBe("translate3d(300px, 0, 0)");
+    expect(ltrShadow.getAttribute("data-reader-cover-shadow")).toBe("prev");
+    expect(ltrShadow.style.getPropertyValue("right")).toBe("100%");
+    expect(ltrShadow.style.getPropertyValue("background")).toContain("linear-gradient(to left");
+
+    // RTL next: page 0 -> page 1 slides RIGHT with LEFT-edge shadow.
+    const rtlNext = createFixture({ progression: "rtl", width: 800 });
+    cleanups.push(rtlNext.cleanup);
+    rtlNext.driver.write(300);
+    const rtlLayer = rtlNext.document.querySelector("[data-reader-cover-layer]") as HTMLElement;
+    const rtlShadow = rtlNext.document.querySelector("[data-reader-cover-shadow]") as HTMLElement;
+    expect(rtlLayer.style.getPropertyValue("transform")).toBe("translate3d(300px, 0, 0)");
+    expect(rtlShadow.getAttribute("data-reader-cover-shadow")).toBe("prev");
+    expect(rtlShadow.style.getPropertyValue("right")).toBe("100%");
+
+    // RTL prev: page 1 -> page 0 slides LEFT with RIGHT-edge shadow.
+    const rtlPrev = createFixture({ progression: "rtl", width: 800 });
+    cleanups.push(rtlPrev.cleanup);
+    rtlPrev.setScroll(800);
+    rtlPrev.driver.write(500);
+    const rtlPrevLayer = rtlPrev.document.querySelector("[data-reader-cover-layer]") as HTMLElement;
+    const rtlPrevShadow = rtlPrev.document.querySelector("[data-reader-cover-shadow]") as HTMLElement;
+    expect(rtlPrevLayer.style.getPropertyValue("transform")).toBe("translate3d(-300px, 0, 0)");
+    expect(rtlPrevShadow.getAttribute("data-reader-cover-shadow")).toBe("next");
+    expect(rtlPrevShadow.style.getPropertyValue("left")).toBe("100%");
+  });
+
+  it("supports mid-flight interrupt reading live compositor matrix and smooth reversal back to origin", async () => {
+    const f = createFixture({ progression: "ltr", width: 800 });
+    cleanups.push(f.cleanup);
+
+    const firstDone = vi.fn();
+    f.driver.animateTo(800, desktopSettlePlan(800, 800), firstDone);
+    expect(f.runs).toHaveLength(1);
+
+    // Simulate compositor mid-flight at -420px and interrupt cleanly.
+    f.setComputedTransform("translate3d(-420px, 0, 0)");
+    const interrupted = f.driver.interrupt();
+    expect(interrupted).toEqual({ kind: "held", sample: { position: 420 } });
+    expect(f.runs[0].cancelled).toBe(true);
+    const layer = f.document.querySelector("[data-reader-cover-layer]") as HTMLElement;
+    expect(layer.style.getPropertyValue("transform")).toBe("translate3d(-420px, 0, 0)");
+
+    // Reverse smoothly back to origin (page 0).
+    const reverseDone = vi.fn();
+    f.driver.animateTo(0, desktopSettlePlan(-420, 800), reverseDone);
+    expect(f.runs).toHaveLength(2);
+    expect(f.runs[1].frames[0].transform).toBe("translate3d(-420px, 0, 0)");
+    expect(f.runs[1].frames.at(-1)?.transform).toBe("translate3d(0px, 0, 0)");
+
+    f.runs[1].finish();
+    await flush();
+    expect(reverseDone).toHaveBeenCalledTimes(1);
+    expect(firstDone).not.toHaveBeenCalled();
+    expect(f.writeRest).toHaveBeenLastCalledWith(0);
+    expect(f.document.querySelector("[data-reader-cover-layer]")).toBeNull();
+  });
+
+  it("reuses the cover clone across rapid consecutive forward turns without re-cloning DOM or mid-flight visual jumps", async () => {
+    const f = createFixture({ progression: "ltr", width: 800, pages: 4 });
+    cleanups.push(f.cleanup);
+
+    f.driver.animateTo(800, desktopSettlePlan(800, 800), vi.fn());
+    const initialLayer = f.document.querySelector("[data-reader-cover-layer]");
+    expect(initialLayer).not.toBeNull();
+    expect(initialLayer!.tagName.toLowerCase()).toBe("epub-cover-layer");
+
+    // Simulate mid-flight at -300px, then issue rapid forward command to page 2 (1600).
+    f.setComputedTransform("translate3d(-300px, 0, 0)");
+    const secondDone = vi.fn();
+    f.driver.animateTo(1600, desktopSettlePlan(1300, 800), secondDone);
+    expect(f.document.querySelector("[data-reader-cover-layer]")).toBe(initialLayer);
+    expect(f.runs).toHaveLength(2);
+    expect(f.runs[0].cancelled).toBe(true);
+    // Phase 1 finishes sliding page 0 smoothly from -300px to the -800px offscreen seam (no snap!).
+    expect(f.runs[1].frames[0].transform).toBe("translate3d(-300px, 0, 0)");
+    expect(f.runs[1].frames.at(-1)?.transform).toBe("translate3d(-800px, 0, 0)");
+
+    f.runs[1].finish();
+    await flush();
+    // At the invisible offscreen seam, retargets to page 1 -> 2 and starts Phase 2.
+    expect(f.preview).toHaveBeenLastCalledWith(1600);
+    expect(f.runs).toHaveLength(3);
+    expect(f.runs[2].frames[0].transform).toBe("translate3d(0px, 0, 0)");
+    expect(f.runs[2].frames.at(-1)?.transform).toBe("translate3d(-800px, 0, 0)");
+
+    f.runs[2].finish();
+    await flush();
+    expect(secondDone).toHaveBeenCalledTimes(1);
+    expect(f.writeRest).toHaveBeenLastCalledWith(1600);
+    expect(f.document.querySelector("[data-reader-cover-layer]")).toBeNull();
+  });
+
+  it("handles mid-flight double reversal (next -> prev -> prev) crossing past old origin to page 0", async () => {
+    const f = createFixture({ progression: "ltr", width: 400, pages: 4, initial: 400 });
+    cleanups.push(f.cleanup);
+
+    // Page 1 (400) -> Page 2 (800)
+    f.driver.animateTo(800, desktopSettlePlan(400, 400), vi.fn());
+    expect(f.runs).toHaveLength(1);
+    f.setComputedTransform("translate3d(-150px, 0, 0)"); // live pos = 550
+
+    // Reverse once -> Page 1 (400), then reverse again -> Page 0 (0) across old origin (400)
+    const finalDone = vi.fn();
+    f.driver.animateTo(0, desktopSettlePlan(-550, 400), finalDone);
+    // Phase 1 closes page 1 back to 0px (400), Phase 2 slides page 1 offscreen right to reveal page 0 (0)
+    expect(f.runs).toHaveLength(2);
+    expect(f.runs[1].frames.at(-1)?.transform).toBe("translate3d(0px, 0, 0)");
+
+    f.runs[1].finish();
+    await flush();
+    expect(f.preview).toHaveBeenLastCalledWith(0);
+    expect(f.runs).toHaveLength(3);
+
+    f.runs[2].finish();
+    await flush();
+    expect(finalDone).toHaveBeenCalledTimes(1);
+    expect(f.writeRest).toHaveBeenLastCalledWith(0);
+    expect(f.document.querySelector("[data-reader-cover-layer]")).toBeNull();
+  });
+});

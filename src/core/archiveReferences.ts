@@ -16,10 +16,17 @@ function decodeOnce(value: string): string {
 /** Created only when actual ZIP names contain URI-significant characters. */
 export class ArchiveReferences {
   private readonly entries: ReadonlySet<string>;
+  private cachedKeys?: string[];
 
   constructor(entries: ReadonlyMap<string, unknown>) {
     // Retain names only: this index must never pin decompressed resource bytes.
     this.entries = new Set(entries.keys());
+  }
+
+  /** Serializable entry keys for Worker-side ArchiveReferences reconstruction. */
+  entryKeys(): readonly string[] {
+    if (!this.cachedKeys) this.cachedKeys = [...this.entries];
+    return this.cachedKeys;
   }
 
   resolve(base: string, href: string): ArchiveReference {

@@ -55,12 +55,14 @@ export interface SaveOriginalImageAdapters {
   rasterizeToPng?: (blob: Blob, fallbackWidth: number, fallbackHeight: number) => Promise<Blob>;
 }
 
+import { isLocalBookResourceUrl } from "../platform/selisProtocol";
+
 export interface SaveOriginalImageOptions {
   surface: ShareSurface;
   bookTitle?: string;
   /** 0-based index when viewing a multi-image gallery; used as a fallback discriminator if the resource has no file name. */
   galleryIndex?: number;
-  lookupResource?: (src: string) => ResourceImageEntry | undefined;
+  lookupResource?: (src: string) => ResourceImageEntry | undefined | Promise<ResourceImageEntry | undefined>;
   labels: {
     dialogTitle: string;
     filterName: string;
@@ -385,10 +387,10 @@ async function defaultRasterizeToPng(blob: Blob, fallbackWidth: number, fallback
 
 async function readOriginalImagePayload(
   src: string,
-  lookupResource?: (src: string) => ResourceImageEntry | undefined,
+  lookupResource?: (src: string) => ResourceImageEntry | undefined | Promise<ResourceImageEntry | undefined>,
   fetchBlob: (src: string) => Promise<Blob> = defaultFetchBlob,
 ): Promise<{ bytes: Uint8Array; path?: string; hintMime?: string }> {
-  const resource = lookupResource?.(src);
+  const resource = await lookupResource?.(src);
   if (resource) {
     const bytes = new Uint8Array(await resource.blob.arrayBuffer());
     return {
@@ -405,8 +407,8 @@ async function readOriginalImagePayload(
     return { bytes: decoded.bytes, hintMime: decoded.mime };
   }
 
-  // Only local blob: URLs (book resources or already-authorized remote image blobs) may be read.
-  if (!/^blob:/i.test(trimmed)) {
+  // Only local blob: or selis:// archive URLs (book resources or authorized remote image blobs) may be read.
+  if (!isLocalBookResourceUrl(trimmed)) {
     throw new ImageSaveError("io", "unsupported image source");
   }
 

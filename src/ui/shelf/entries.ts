@@ -3,10 +3,23 @@
 import { sanitizePersistedTextAnchor } from "../../render/textAnchor";
 import { normalizeReaderNotes } from "../notes";
 import { currentUiLocale } from "../localization/UiLanguageProvider";
+import { formatCachedRelativeYearDate } from "../../features/reader-chrome/dateFormatCache";
 import type { MediaReadingAnchor } from "../../render/paginator";
 import type { ShelfEntry, ShelfProgressPatch, Bookmark } from "./types";
 
 export type ShelfSort = "recent" | "added" | "title" | "progress";
+
+/** P1-05: 预编译排序器单例，消除每次排序/按键搜索在 O(N log N) 比较器内重复构造 ICU localeCompare。 */
+export const SHELF_COLLATOR = new Intl.Collator("zh-Hans-CN");
+export const SHELF_NUMERIC_COLLATOR = new Intl.Collator("zh-Hans-CN", { numeric: true });
+
+export function compareShelfText(a: string, b: string): number {
+  return SHELF_COLLATOR.compare(a, b);
+}
+
+export function compareShelfNumericText(a: string, b: string): number {
+  return SHELF_NUMERIC_COLLATOR.compare(a, b);
+}
 
 export function sortShelfEntries(entries: ShelfEntry[], sort: ShelfSort): ShelfEntry[] {
   const list = [...entries];
@@ -14,9 +27,7 @@ export function sortShelfEntries(entries: ShelfEntry[], sort: ShelfSort): ShelfE
     case "added":
       return list.sort((a, b) => b.addedAtMs - a.addedAtMs);
     case "title":
-      return list.sort((a, b) =>
-        a.title.localeCompare(b.title, "zh-Hans-CN", { numeric: true })
-      );
+      return list.sort((a, b) => SHELF_NUMERIC_COLLATOR.compare(a.title, b.title));
     case "progress":
       return list.sort((a, b) => (b.progressPct ?? 0) - (a.progressPct ?? 0));
     case "recent":
@@ -29,11 +40,9 @@ export function sortShelfEntries(entries: ShelfEntry[], sort: ShelfSort): ShelfE
 }
 
 export function filterShelfEntries(entries: ShelfEntry[], query: string): ShelfEntry[] {
-  const q = query.trim().toLowerCase();
+  const q = query.trim().normalize("NFKC").toLocaleLowerCase();
   if (!q) return entries;
-  return entries.filter(
-    (e) => e.title.toLowerCase().includes(q) || e.creator.toLowerCase().includes(q)
-  );
+  return entries.filter((e) => getCachedShelfEntryNorm(e).searchText.includes(q));
 }
 
 /**
@@ -47,13 +56,12 @@ export function filterShelfEntries(entries: ShelfEntry[], query: string): ShelfE
  */
 export const UNKNOWN_SHELF_AUTHOR = "未知作者";
 
+const CJK_INNER_SPACE_RE =
+  /(?<=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])[\p{White_Space}\p{Cf}]+(?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])/gu;
+
 export function normalizeShelfAuthor(value: string): string {
   const normalized = value.normalize("NFKC");
-  const cjk = "\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}";
-  const compact = normalized.replace(
-    new RegExp(`(?<=[${cjk}])[\\p{White_Space}\\p{Cf}]+(?=[${cjk}])`, "gu"),
-    "",
-  );
+  const compact = normalized.replace(CJK_INNER_SPACE_RE, "");
   return compact.trim() || UNKNOWN_SHELF_AUTHOR;
 }
 
@@ -62,34 +70,72 @@ export const normalizeShelfCreator = normalizeShelfAuthor;
 
 export const UNKNOWN_SHELF_LANGUAGE = "未知语言";
 
+const LANGUAGE_GROUPS: Readonly<Record<string, string>> = {
+  zh: "中文",
+  zho: "中文",
+  chi: "中文",
+  ja: "日语",
+  jpn: "日语",
+  en: "英语",
+  eng: "英语",
+  ko: "韩语",
+  kor: "韩语",
+  fr: "法语",
+  fra: "法语",
+  fre: "法语",
+  de: "德语",
+  deu: "德语",
+  ger: "德语",
+  es: "西班牙语",
+  spa: "西班牙语",
+  ru: "俄语",
+  rus: "俄语",
+};
+
 /** Collapse BCP-47 language tags into stable, user-facing shelf groups. */
 export function normalizeShelfLanguage(value?: string | null): string {
   const raw = value?.trim();
   if (!raw) return UNKNOWN_SHELF_LANGUAGE;
   const normalized = raw.replace(/_/g, "-");
   const primary = normalized.split("-", 1)[0].toLowerCase();
-  const groups: Record<string, string> = {
-    zh: "中文",
-    zho: "中文",
-    chi: "中文",
-    ja: "日语",
-    jpn: "日语",
-    en: "英语",
-    eng: "英语",
-    ko: "韩语",
-    kor: "韩语",
-    fr: "法语",
-    fra: "法语",
-    fre: "法语",
-    de: "德语",
-    deu: "德语",
-    ger: "德语",
-    es: "西班牙语",
-    spa: "西班牙语",
-    ru: "俄语",
-    rus: "俄语",
+  return LANGUAGE_GROUPS[primary] ?? normalized;
+}
+
+interface CachedShelfEntryNorm {
+  readonly title: string;
+  readonly creator: string;
+  readonly language?: string;
+  readonly author: string;
+  readonly normalizedLanguage: string;
+  readonly searchText: string;
+}
+
+/** P1-05: 预缓存每本不可变书目的归一化作者、语言与 NFKC 检索键，避免每次按键重跑全库 NFKC。 */
+const entryNormCache = new WeakMap<ShelfEntry, CachedShelfEntryNorm>();
+
+function getCachedShelfEntryNorm(entry: ShelfEntry): CachedShelfEntryNorm {
+  const hit = entryNormCache.get(entry);
+  if (
+    hit &&
+    hit.title === entry.title &&
+    hit.creator === entry.creator &&
+    hit.language === entry.language
+  ) {
+    return hit;
+  }
+  const author = normalizeShelfAuthor(entry.creator);
+  const normalizedLanguage = normalizeShelfLanguage(entry.language);
+  const searchText = `${entry.title} ${entry.creator}`.normalize("NFKC").toLocaleLowerCase();
+  const computed: CachedShelfEntryNorm = {
+    title: entry.title,
+    creator: entry.creator,
+    language: entry.language,
+    author,
+    normalizedLanguage,
+    searchText,
   };
-  return groups[primary] ?? normalized;
+  entryNormCache.set(entry, computed);
+  return computed;
 }
 
 export type ShelfTimeSegment = "today" | "last7Days" | "last30Days" | "thisYear" | "older";
@@ -116,17 +162,37 @@ export function startOfLocalDay(ms: number): number {
   return date.getTime();
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+interface TimeBoundaries {
+  readonly today: number;
+  readonly last7: number;
+  readonly last30: number;
+  readonly yearStart: number;
+}
+
+function computeTimeBoundaries(nowMs: number): TimeBoundaries {
+  const today = startOfLocalDay(nowMs);
+  return {
+    today,
+    last7: today - 6 * DAY_MS,
+    last30: today - 29 * DAY_MS,
+    yearStart: new Date(new Date(nowMs).getFullYear(), 0, 1).getTime(),
+  };
+}
+
+function classifyTimeSegment(addedAtMs: number, bounds: TimeBoundaries): ShelfTimeSegment {
+  if (!Number.isFinite(addedAtMs) || addedAtMs <= 0) return "older";
+  if (addedAtMs >= bounds.today) return "today";
+  if (addedAtMs >= bounds.last7) return "last7Days";
+  if (addedAtMs >= bounds.last30) return "last30Days";
+  if (addedAtMs >= bounds.yearStart) return "thisYear";
+  return "older";
+}
+
 /** Assign a save time to one mutually-exclusive, display-friendly segment. */
 export function shelfTimeSegment(addedAtMs: number, nowMs = Date.now()): ShelfTimeSegment {
-  if (!Number.isFinite(addedAtMs) || addedAtMs <= 0) return "older";
-  const today = startOfLocalDay(nowMs);
-  if (addedAtMs >= today) return "today";
-  const day = 24 * 60 * 60 * 1000;
-  if (addedAtMs >= today - 6 * day) return "last7Days";
-  if (addedAtMs >= today - 29 * day) return "last30Days";
-  const yearStart = new Date(new Date(nowMs).getFullYear(), 0, 1).getTime();
-  if (addedAtMs >= yearStart) return "thisYear";
-  return "older";
+  return classifyTimeSegment(addedAtMs, computeTimeBoundaries(nowMs));
 }
 
 /** Alias using the field name used in some consumers. */
@@ -160,6 +226,14 @@ export interface ShelfFilterFacets {
   languages: ShelfFacet;
 }
 
+const EMPTY_FACET: ShelfFacet = { options: [], counts: {} };
+export const EMPTY_SHELF_FACETS: ShelfFilterFacets = {
+  authors: EMPTY_FACET,
+  titles: EMPTY_FACET,
+  timeSegments: EMPTY_FACET,
+  languages: EMPTY_FACET,
+};
+
 export interface IndexedShelfEntry {
   entry: ShelfEntry;
   author: string;
@@ -175,16 +249,16 @@ export interface ShelfFilterIndex {
 }
 
 export function indexShelfEntries(entries: ShelfEntry[], nowMs: number): IndexedShelfEntry[] {
+  const bounds = computeTimeBoundaries(nowMs);
   return entries.map((entry) => {
-    const author = normalizeShelfAuthor(entry.creator);
-    const language = normalizeShelfLanguage(entry.language);
+    const norm = getCachedShelfEntryNorm(entry);
     return {
       entry,
-      author,
+      author: norm.author,
       title: entry.title,
-      timeSegment: shelfTimeSegment(entry.addedAtMs, nowMs),
-      language,
-      searchText: `${entry.title} ${entry.creator}`.toLocaleLowerCase(),
+      timeSegment: classifyTimeSegment(entry.addedAtMs, bounds),
+      language: norm.normalizedLanguage,
+      searchText: norm.searchText,
     };
   });
 }
@@ -212,7 +286,7 @@ export function compileSelection(selection: ShelfFilterSelection): CompiledShelf
     titles: selectedSet(selection.titles),
     timeSegments: new Set(selection.timeSegments ?? []),
     languages: selectedSet(selection.languages, normalizeShelfLanguage),
-    query: selection.query?.trim().toLocaleLowerCase() ?? "",
+    query: selection.query?.trim().normalize("NFKC").toLocaleLowerCase() ?? "",
   };
 }
 
@@ -287,10 +361,10 @@ export function buildShelfFilterFacets(
     if (matchesCompiledSelection(item, compiled, "languages")) languageCounts.set(item.language, (languageCounts.get(item.language) ?? 0) + 1);
   }
   return {
-    authors: facetFromValues([...authorValues].sort((a, b) => a.localeCompare(b, "zh-Hans-CN")), authorCounts),
-    titles: facetFromValues([...titleValues].sort((a, b) => a.localeCompare(b, "zh-Hans-CN", { numeric: true })), titleCounts),
+    authors: facetFromValues([...authorValues].sort(compareShelfText), authorCounts),
+    titles: facetFromValues([...titleValues].sort(compareShelfNumericText), titleCounts),
     timeSegments: facetFromValues(SHELF_TIME_SEGMENTS.filter((value) => timeValues.has(value)), timeCounts, (value) => SHELF_TIME_SEGMENT_LABELS[value as ShelfTimeSegment]),
-    languages: facetFromValues([...languageValues].sort((a, b) => a.localeCompare(b, "zh-Hans-CN")), languageCounts),
+    languages: facetFromValues([...languageValues].sort(compareShelfText), languageCounts),
   };
 }
 
@@ -430,13 +504,8 @@ export function markShelfEntryOpened(entries: ShelfEntry[], id: string): ShelfEn
 
 export function formatShelfTime(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return "";
-  const d = new Date(ms);
-  const now = new Date();
-  const sameYear = d.getFullYear() === now.getFullYear();
   // zh-CN renders "10月10日" / "2025/03/04"; other UI languages get their own order.
-  return sameYear
-    ? new Intl.DateTimeFormat(currentUiLocale(), { month: "short", day: "numeric" }).format(d)
-    : new Intl.DateTimeFormat(currentUiLocale(), { year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+  return formatCachedRelativeYearDate(ms, currentUiLocale(), "shelfSameYear", "shelfOtherYear");
 }
 
 // ---- IndexedDB（浏览器 dev / 非 Tauri 环境回退） ----

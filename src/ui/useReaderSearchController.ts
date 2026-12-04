@@ -157,5 +157,5 @@ export function useReaderSearchController(options: ReaderSearchControllerOptions
   }), [goToIndex, openResultsAt, resolving, searchCount, searchCurrentIndex, searchNavigationBusy,
     searchStatus, waiting]);
 
-  return { panelProps, barProps };
+  return useMemo(() => ({ panelProps, barProps }), [panelProps, barProps]);
 }

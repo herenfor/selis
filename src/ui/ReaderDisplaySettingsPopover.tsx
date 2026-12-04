@@ -11,6 +11,8 @@ import { useUiText } from "./localization/UiLanguageProvider";
 export interface ReaderDisplaySettingsPopoverProps {
   /** 回到 Aa 主面板（Aa 原位恢复，不重放入场）。 */
   onBack(): void;
+  open?: boolean;
+  onSliderFocusChange?: (row: string | null) => void;
   children: ReactNode;
 }
 
@@ -19,14 +21,19 @@ export interface ReaderDisplaySettingsPopoverProps {
  * 位置、高度、把手与标题栏。把手下拉和左上返回都回到 Aa 主页，不关闭整个 Aa；
  * 遮罩用 Aa 菜单共用的那层。
  */
-export function ReaderDisplaySettingsPopover({ onBack, children }: ReaderDisplaySettingsPopoverProps) {
+export function ReaderDisplaySettingsPopover({
+  onBack,
+  open = true,
+  onSliderFocusChange,
+  children,
+}: ReaderDisplaySettingsPopoverProps) {
   const { t } = useUiText();
   const panelRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const { dragging, grip } = useSheetDrag({ sheetRef: panelRef, onDismiss: onBack });
   useScrollEdgeFade(bodyRef);
   // Brightness, dim and the other filter sliders: hold one and only its row stays.
-  const sliderHost = useSliderFocus(panelRef);
+  const sliderHost = useSliderFocus(panelRef, onSliderFocusChange, open);
 
   return (
     <div

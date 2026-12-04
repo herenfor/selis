@@ -147,8 +147,6 @@
   background: transparent;
   border-color: transparent;
   box-shadow: none;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
 }
 
 .font-settings-panel [data-slider-focused] {

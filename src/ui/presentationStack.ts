@@ -218,15 +218,23 @@ export function planPresentationLayers(
       if (nextLinearIndex(book, lastChapter, 1) === waiting) steps.push({ kind: "paged", at: waiting });
     }
     let segments = 0;
+    // When the current main layer is already a paged reader, any immediately
+    // consecutive ordinary chapters before the first pair are already owned by
+    // that main PagedReaderView's 5-slot cache. Never mount a duplicate standby
+    // `paged-run:*` PagedReaderView for them (which would double-load 6 extra
+    // iframes on every ordinary chapter turn).
+    let seenPairInRun = current !== null;
     for (let i = 0; i < steps.length; i++) {
       const step = steps[i];
       if (step.kind === "pair") {
         if (!step.spread) break;
+        seenPairInRun = true;
         if (!layers.some((layer) => layer.key === pairLayerKey(step.spread))) {
           layers.push({ key: pairLayerKey(step.spread), kind: "pair", spread: step.spread, spineIndex: step.at, role: "standby" });
         }
         continue;
       }
+      if (!seenPairInRun) continue;
       let through = step.at;
       while (i + 1 < steps.length && steps[i + 1].kind === "paged" && steps[i + 1].at === nextLinearIndex(book, through, 1) &&
         through !== nextLinearIndex(book, nextLinearIndex(book, step.at, 1), 1)) {

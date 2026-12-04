@@ -90,3 +90,22 @@ export function isFontMediaType(mt: string): boolean {
     mt === "application/font-sfnt"
   );
 }
+
+const BLOCKED_PROTOCOL_EXT_RE = /\.(?:html?|xhtml|mjs|cjs|js|xml|opf|ncx|css|php|aspx?)$/i;
+
+/**
+ * Only binary non-document assets may bypass JS extraction and stream directly
+ * over Tauri's `selis://` custom protocol. HTML/XHTML/CSS/XML/JS always remain
+ * on JS/Worker text paths, and obfuscated fonts stay on JS de-obfuscation.
+ */
+export function isProtocolStreamableMediaType(mediaType: string, path?: string): boolean {
+  if (path && BLOCKED_PROTOCOL_EXT_RE.test(path)) return false;
+  const lower = mediaType.trim().toLowerCase();
+  return (
+    lower.startsWith("image/") ||
+    lower.startsWith("audio/") ||
+    lower.startsWith("video/") ||
+    lower === "text/vtt" ||
+    isFontMediaType(lower)
+  );
+}

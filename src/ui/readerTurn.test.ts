@@ -308,7 +308,7 @@ describe("Zen UI Packet C: 硬件加速平滑翻页与边缘翻页交互契约",
     await act(async () => { vi.advanceTimersByTime(16); });
     expect(active.motionBeginDrag).toHaveBeenCalledWith(1);
     expect(active.pagedSlideFrame).toHaveBeenCalledWith(1);
-    expect(active.previewPagedScroll).toHaveBeenLastCalledWith(40);
+    expect(active.previewPagedScroll).toHaveBeenLastCalledWith(32);
     expect(reader.dataset.swipeFollow).toBe("true");
     expect(reader.dataset.swipeDirection).toBeUndefined();
     expect(props.onRequestChapter).not.toHaveBeenCalled();
@@ -349,5 +349,109 @@ describe("Zen UI Packet C: 硬件加速平滑翻页与边缘翻页交互契约",
     const readerEl = dom.container.querySelector(".reader");
     expect(readerEl?.getAttribute("data-turn-anim")).toBeNull();
     expect(props.onRequestChapter).not.toHaveBeenCalled();
+  });
+
+  it("冷跨章手势松手直接从跟手位移衔接滑出（不归零回弹），且覆盖模式同样衔接滑出", async () => {
+    dom.animationFrames();
+    for (const turnAnimation of ["slide", "cover"] as const) {
+      props = {
+        ...props,
+        spineIndex: 0,
+        onRequestChapter: vi.fn(),
+        settings: { ...props.settings, turnAnimation, preloadNextChapter: false },
+      };
+      await render();
+      const active = await finishActive();
+      active.currentPage = 4;
+      active.pageCount = 5;
+      active.pagedSlideFrame.mockReturnValue(null);
+      active.motionBeginDrag.mockReturnValue(null);
+      const reader = dom.container.querySelector(".reader") as HTMLElement;
+
+      const touch = async (type: string, x: number, changed = false) => {
+        const event = new (window as unknown as { Event: typeof Event }).Event(type, { bubbles: true, cancelable: true });
+        const pt = [{ screenX: x, screenY: 100, clientX: x, clientY: 100 }];
+        Object.assign(event, changed ? { touches: [], changedTouches: pt } : { touches: pt, changedTouches: pt });
+        await dom.dispatch(reader, event);
+      };
+
+      await touch("touchstart", 260);
+      await touch("touchmove", 180);
+      await act(async () => { vi.advanceTimersByTime(16); });
+      expect(reader.classList.contains("reader-swipe-dragging")).toBe(true);
+      expect(reader.style.getPropertyValue("--reader-swipe-offset")).toBe("-28.8px");
+
+      await touch("touchend", 180, true);
+      expect(props.onRequestChapter).toHaveBeenCalledWith(1);
+      expect(reader.dataset.turnExit).toBe("next");
+      expect(reader.dataset.turnExitFromSwipe).toBe("true");
+      expect(reader.style.getPropertyValue("--reader-turn-exit-from")).toBe("-28.8px");
+      const exitTo = parseFloat(reader.style.getPropertyValue("--reader-turn-exit-to"));
+      expect(exitTo).toBeLessThan(-28.8);
+      expect(reader.classList.contains("reader-swipe-dragging")).toBe(false);
+      expect(reader.style.getPropertyValue("--reader-swipe-offset")).toBe("");
+    }
+  });
+
+  it("P1-01: 章节加载期间收到的翻页意图会在 display-ready 后由 turnIntent.markReady 自动消费一次", async () => {
+    props = {
+      ...props,
+      spineIndex: 0,
+      settings: { ...props.settings, turnAnimation: "none", preloadNextChapter: false },
+    };
+    await render();
+    const first = await finishActive();
+    expect(first.currentPage).toBe(0);
+
+    // 切到下一章：处于 loading 期间（尚未 display-ready），用户提前点一次下一页。
+    props = { ...props, spineIndex: 1 };
+    await render();
+    await act(async () => {
+      ref.current?.nextPage();
+    });
+    const nextPaginator = instances[instances.length - 1];
+    expect(nextPaginator.setPage).not.toHaveBeenCalled();
+
+    // display-ready 落地后，微任务自动消费队列里的 1 次翻页意图。
+    await finishActive();
+    await act(async () => { await Promise.resolve(); });
+    expect(nextPaginator.setPage).toHaveBeenCalledTimes(1);
+    expect(nextPaginator.setPage).toHaveBeenCalledWith(1, { userInitiated: true });
+  });
+
+  it("书边（末章末页）冷手势松手未触发跨章时，微任务兜底清掉拖拽态并回弹归零", async () => {
+    dom.animationFrames();
+    props = {
+      ...props,
+      spineIndex: 2,
+      onRequestChapter: vi.fn(),
+      settings: { ...props.settings, turnAnimation: "slide", preloadNextChapter: false },
+    };
+    await render();
+    const active = await finishActive();
+    active.currentPage = 4;
+    active.pageCount = 5;
+    active.pagedSlideFrame.mockReturnValue(null);
+    active.motionBeginDrag.mockReturnValue(null);
+    const reader = dom.container.querySelector(".reader") as HTMLElement;
+
+    const touch = async (type: string, x: number, changed = false) => {
+      const event = new (window as unknown as { Event: typeof Event }).Event(type, { bubbles: true, cancelable: true });
+      const pt = [{ screenX: x, screenY: 100, clientX: x, clientY: 100 }];
+      Object.assign(event, changed ? { touches: [], changedTouches: pt } : { touches: pt, changedTouches: pt });
+      await dom.dispatch(reader, event);
+    };
+
+    await touch("touchstart", 260);
+    await touch("touchmove", 180);
+    await act(async () => { vi.advanceTimersByTime(16); });
+    expect(reader.classList.contains("reader-swipe-dragging")).toBe(true);
+
+    await touch("touchend", 180, true);
+    await act(async () => { await Promise.resolve(); });
+    expect(props.onRequestChapter).not.toHaveBeenCalled();
+    expect(reader.dataset.turnExit).toBeUndefined();
+    expect(reader.classList.contains("reader-swipe-dragging")).toBe(false);
+    expect(reader.style.getPropertyValue("--reader-swipe-offset")).toBe("");
   });
 });

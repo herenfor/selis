@@ -1,18 +1,21 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { SIDEBAR_TABS, createSidebarNavigationMemory, installSidebarSwipe, type SidebarNavigationMemory, type SidebarSwipeMotion } from "./sidebarSwipe";
 import { useMenuClose } from "./menuMotion";
 import type { TocNode } from "../core/types";
-import { limitNotes, TOC_EXPAND_ALL_LIMIT, type NoteViewModel } from "./sidebarModel";
+import { sortNotesNewestFirst, TOC_EXPAND_ALL_LIMIT, type NoteViewModel } from "./sidebarModel";
 import { activeTocEntry, indexToc, visibleTocRows, type IndexedTocNode } from "./sidebarToc";
 import { SidebarTocList } from "./SidebarTocList";
 import type { Bookmark } from "./shelf";
-import { ArrowLeftIcon, BookmarkIcon, CloseIcon, PencilIcon, PinIcon, ShareIcon, TrashIcon } from "./readerIcons";
+import { ArrowLeftIcon, CloseIcon, PinIcon, TrashIcon } from "./readerIcons";
 import "./sidebarDrawer.css";
-import { UndoPill, undoDetail } from "./controls/UndoPill";
 import { highlightColorProps } from "./highlightModel";
 import "./highlightMenu.css";
-import { NOTE_UNDO_MS } from "./pendingNoteDelete";
-import { currentUiLocale, uiText, useUiText } from "./localization/UiLanguageProvider";
+import { useUiText } from "./localization/UiLanguageProvider";
+import {
+  SidebarBookmarkList,
+  SidebarNoteList,
+  formatSidebarDate,
+} from "../features/reader-chrome/SidebarVirtualLists";
 import {
   DOCK_DEFAULT_WIDTH,
   DOCK_MAX_WIDTH,
@@ -22,6 +25,11 @@ import {
   dockDragMax,
   rubberbandDockWidth,
 } from "./sidebarDock";
+import {
+  ReadingProgressStore,
+  useReadingProgressSelector,
+  type ReadingProgressSnapshot,
+} from "../features/reader-runtime/readingProgressStore";
 
 export type SidebarTab = "toc" | "bookmarks" | "notes";
 export type SidebarMode = "overlay" | "docked";
@@ -64,6 +72,8 @@ export interface SidebarDrawerProps {
   toc: TocNode[];
   activeHref?: string;
   onNavigateToc: (href: string) => void;
+  /** Tier 1 外部阅读进度 Store（可选，仅订阅 activeHref 以免滚动/翻页触发抽屉重绘） */
+  progressStore?: ReadingProgressStore;
 
   // 书签数据
   bookmarks: Array<Bookmark & { chapterLabel?: string }>;
@@ -87,11 +97,7 @@ export interface SidebarDrawerProps {
 
 const NO_PENDING_DELETES: ReadonlyMap<string, number> = new Map();
 const NO_DELETED_NOTES: readonly NoteViewModel[] = [];
-
-function formatDate(timestamp: number): string {
-  if (!Number.isFinite(timestamp)) return uiText("sidebar.unknownTime");
-  return new Intl.DateTimeFormat(currentUiLocale(), { dateStyle: "short", timeStyle: "short" }).format(new Date(timestamp));
-}
+const selectSidebarActiveHref = (s: ReadingProgressSnapshot): string | undefined => s.activeHref;
 
 export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
   open,
@@ -118,6 +124,7 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
   toc,
   activeHref,
   onNavigateToc,
+  progressStore,
   bookmarks,
   onSelectBookmark,
   onDeleteBookmark,
@@ -132,8 +139,10 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
   onUndoDeleteNote,
 }) => {
   const { t } = useUiText();
+  const storeActiveHref = useReadingProgressSelector(progressStore, selectSidebarActiveHref, activeHref);
+  const resolvedActiveHref = progressStore && storeActiveHref !== undefined ? storeActiveHref : activeHref;
   const tocIndex = useMemo(() => indexToc(toc), [toc]);
-  const activeEntry = useMemo(() => activeTocEntry(tocIndex, activeHref), [tocIndex, activeHref]);
+  const activeEntry = useMemo(() => activeTocEntry(tocIndex, resolvedActiveHref), [tocIndex, resolvedActiveHref]);
   const [tocFilter, setTocFilter] = useState(navigationMemory?.tocFilter ?? "");
   const { isClosing, requestClose, cancelClose } = useMenuClose(onClose, open);
   // 浮层模式打开时焦点进入抽屉；停靠模式是阅读的一部分，不抢焦点。
@@ -314,10 +323,30 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
   const viewportRef = useRef<HTMLDivElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
   const paneRefs = useRef<Partial<Record<SidebarTab, HTMLDivElement>>>({});
+  const [bookmarksPaneEl, setBookmarksPaneEl] = useState<HTMLDivElement | null>(null);
+  const [notesPaneEl, setNotesPaneEl] = useState<HTMLDivElement | null>(null);
   const motionRef = useRef<SidebarSwipeMotion>();
   const onTabChangeRef = useRef(onTabChange);
   onTabChangeRef.current = onTabChange;
   const visible = open || isClosing;
+
+  // P1-04: 非激活标签页按需惰性挂载；外层三个 .sidebar-pane 容器常驻以维持滑道与无障碍结构。
+  const [mountedTabs, setMountedTabs] = useState<ReadonlySet<SidebarTab>>(() => new Set([activeTab]));
+  if (!mountedTabs.has(activeTab)) {
+    const next = new Set(mountedTabs);
+    next.add(activeTab);
+    setMountedTabs(next);
+  }
+  const revealTab = useCallback((tab: SidebarTab) => {
+    setMountedTabs((prev) => {
+      if (prev.has(tab)) return prev;
+      const next = new Set(prev);
+      next.add(tab);
+      return next;
+    });
+  }, []);
+  const revealTabRef = useRef(revealTab);
+  revealTabRef.current = revealTab;
   const [tocExpanded, setTocExpanded] = useState<ReadonlySet<string>>(
     () => memory.tocExpanded ?? new Set(tocIndex.entries.length <= TOC_EXPAND_ALL_LIMIT
       ? tocIndex.entries.filter(entry => entry.children.length > 0).map(entry => entry.key) : []),
@@ -349,21 +378,38 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
     });
   };
 
+  const restoredTabsRef = useRef<Set<SidebarTab>>(new Set());
+
   useLayoutEffect(() => {
+    restoredTabsRef.current.clear();
     if (!visible) return;
-    for (const tab of SIDEBAR_TABS) {
-      const pane = paneRefs.current[tab];
-      if (!pane) continue;
-      // The TOC owns its measured window and first-open centering.
-      if (tab === "toc") continue;
-      if (memory.scrollTop[tab] !== undefined) pane.scrollTop = memory.scrollTop[tab]!;
-      memory.scrollTop[tab] = pane.scrollTop;
-    }
-    const binding = installSidebarSwipe(viewportRef.current!, trackRef.current!, SIDEBAR_TABS.indexOf(activeTab),
-      index => onTabChangeRef.current(SIDEBAR_TABS[index]));
+    const binding = installSidebarSwipe(
+      viewportRef.current!,
+      trackRef.current!,
+      SIDEBAR_TABS.indexOf(activeTab),
+      index => onTabChangeRef.current(SIDEBAR_TABS[index]),
+      SIDEBAR_TABS.length,
+      adjacentIndex => {
+        const adjacentTab = SIDEBAR_TABS[adjacentIndex];
+        if (adjacentTab) revealTabRef.current(adjacentTab);
+      },
+    );
     motionRef.current = binding.motion;
     return () => { binding.dispose(); motionRef.current = undefined; };
   }, [visible, memory]);
+
+  // 仅在对应非目录页签首次挂载且抽屉可见时恢复一次 scrollTop，避免尚未挂载的空 pane 把已保存进度夹到 0 写回 memory。
+  useLayoutEffect(() => {
+    if (!visible) return;
+    for (const tab of SIDEBAR_TABS) {
+      if (tab === "toc" || !mountedTabs.has(tab) || restoredTabsRef.current.has(tab)) continue;
+      const pane = paneRefs.current[tab];
+      if (!pane) continue;
+      if (memory.scrollTop[tab] !== undefined) pane.scrollTop = memory.scrollTop[tab]!;
+      memory.scrollTop[tab] = pane.scrollTop;
+      restoredTabsRef.current.add(tab);
+    }
+  }, [visible, memory, mountedTabs]);
 
   useLayoutEffect(() => {
     motionRef.current?.select(SIDEBAR_TABS.indexOf(activeTab), false, false);
@@ -371,18 +417,40 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
 
   const selectTab = (tab: SidebarTab) => {
     cancelClose();
+    revealTab(tab);
     if (motionRef.current) motionRef.current.select(SIDEBAR_TABS.indexOf(tab), true);
     else onTabChange(tab);
   };
 
+  const handleCloseAction = useCallback(() => {
+    // 停靠模式下直接触发纯合成同频滑出，不经 useMenuClose 200ms 延迟以免留出 320px 白坑。
+    if (mode === "docked") {
+      cancelClose();
+      onClose();
+      return;
+    }
+    requestClose();
+  }, [mode, cancelClose, onClose, requestClose]);
+
+  const closeIfOverlay = useCallback(() => {
+    if (mode === "overlay") requestClose();
+  }, [mode, requestClose]);
+
   const paneProps = (tab: SidebarTab) => ({
-    ref: (pane: HTMLDivElement | null) => { if (pane) paneRefs.current[tab] = pane; },
+    ref: (pane: HTMLDivElement | null) => {
+      if (pane) paneRefs.current[tab] = pane;
+      if (tab === "bookmarks") setBookmarksPaneEl((prev) => (prev === pane ? prev : pane));
+      if (tab === "notes") setNotesPaneEl((prev) => (prev === pane ? prev : pane));
+    },
     role: "tabpanel",
     "aria-label": tab === "toc" ? t("sidebar.tab.toc") : tab === "bookmarks" ? t("sidebar.tab.bookmarks") : t("sidebar.tab.notes"),
     "aria-hidden": activeTab !== tab,
     // React 18 does not type inert; the native attribute also removes hidden controls from tab order.
     ...(activeTab !== tab ? { inert: "" } : {}),
-    onScroll: (event: React.UIEvent<HTMLDivElement>) => { memory.scrollTop[tab] = event.currentTarget.scrollTop; },
+    onScroll: (event: React.UIEvent<HTMLDivElement>) => {
+      if (!mountedTabs.has(tab)) return;
+      memory.scrollTop[tab] = event.currentTarget.scrollTop;
+    },
   });
 
   const onPreparedRef = useRef(onPrepared);
@@ -408,7 +476,7 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
   }
 
   const tocRows = useMemo(() => visibleTocRows(tocIndex, tocExpanded, tocFilter), [tocIndex, tocExpanded, tocFilter]);
-  const sortedNotes = useMemo(() => limitNotes(notes, 200).items, [notes]);
+  const sortedNotes = useMemo(() => sortNotesNewestFirst(notes), [notes]);
   const shownNoteCount = notes.reduce((count, note) => count + (pendingDeleteNotes.has(note.id) ? 0 : 1), 0);
   // 最近删除列表：离开笔记页签或列表清空后回到笔记。
   const [binOpen, setBinOpen] = useState(false);
@@ -491,7 +559,7 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
             <button
               type="button"
               className="sidebar-icon-btn sidebar-close-btn"
-              onClick={requestClose}
+              onClick={handleCloseAction}
               title={t("sidebar.close.tip")}
               aria-label={t("sidebar.close")}
             >
@@ -505,240 +573,152 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
           <div className="sidebar-track" ref={trackRef}>
           {/* TAB 1: 目录 */}
             <div className="sidebar-pane sidebar-toc-pane" {...paneProps("toc")}>
-              {tocCount > 8 && (
-                <div className="sidebar-toc-filter-wrap">
-                  <input
-                    type="search"
-                    className="sidebar-toc-filter-input"
-                    placeholder={t("sidebar.toc.filter")}
-                    value={tocFilter}
-                    onChange={(e) => { memory.tocFilter = e.target.value; setTocFilter(e.target.value); }}
-                    aria-label={t("sidebar.toc.filter.label")}
-                  />
-                  {tocFilter && (
-                    <button
-                      type="button"
-                      className="sidebar-toc-filter-clear"
-                      onClick={() => { memory.tocFilter = ""; setTocFilter(""); }}
-                      title={t("sidebar.toc.filter.clear")}
-                      aria-label={t("sidebar.toc.filter.clear")}
-                    >
-                      <CloseIcon size={11} />
-                    </button>
+              {mountedTabs.has("toc") && (
+                <>
+                  {tocCount > 8 && (
+                    <div className="sidebar-toc-filter-wrap">
+                      <input
+                        type="search"
+                        className="sidebar-toc-filter-input"
+                        placeholder={t("sidebar.toc.filter")}
+                        value={tocFilter}
+                        onChange={(e) => { memory.tocFilter = e.target.value; setTocFilter(e.target.value); }}
+                        aria-label={t("sidebar.toc.filter.label")}
+                      />
+                      {tocFilter && (
+                        <button
+                          type="button"
+                          className="sidebar-toc-filter-clear"
+                          onClick={() => { memory.tocFilter = ""; setTocFilter(""); }}
+                          title={t("sidebar.toc.filter.clear")}
+                          aria-label={t("sidebar.toc.filter.clear")}
+                        >
+                          <CloseIcon size={11} />
+                        </button>
+                      )}
+                    </div>
                   )}
-                </div>
-              )}
-              {tocCount === 0 ? (
-                <div className="sidebar-empty">{t("sidebar.toc.empty")}</div>
-              ) : tocRows.length === 0 ? (
-                <div className="sidebar-empty">{t("sidebar.toc.noMatch")}</div>
-              ) : (
-                <SidebarTocList
-                  rows={tocRows}
-                  activeKey={activeEntry?.key}
-                  nested={tocIndex.nested}
-                  filtering={Boolean(tocFilter.trim())}
-                  memory={memory}
-                  live={visible}
-                  follow={tocFollow}
-                  onToggle={toggleTocBranch}
-                  onNavigate={(href) => {
-                    onNavigateToc(href);
-                    if (mode === "overlay") requestClose();
-                  }}
-                />
+                  {tocCount === 0 ? (
+                    <div className="sidebar-empty">{t("sidebar.toc.empty")}</div>
+                  ) : tocRows.length === 0 ? (
+                    <div className="sidebar-empty">{t("sidebar.toc.noMatch")}</div>
+                  ) : (
+                    <SidebarTocList
+                      rows={tocRows}
+                      activeKey={activeEntry?.key}
+                      nested={tocIndex.nested}
+                      filtering={Boolean(tocFilter.trim())}
+                      memory={memory}
+                      live={visible}
+                      follow={tocFollow}
+                      onToggle={toggleTocBranch}
+                      onNavigate={(href) => {
+                        onNavigateToc(href);
+                        closeIfOverlay();
+                      }}
+                    />
+                  )}
+                </>
               )}
             </div>
 
 
           {/* TAB 2: 书签 */}
             <div className="sidebar-pane sidebar-bookmarks-pane" {...paneProps("bookmarks")}>
-              {bookmarks.length === 0 ? (
-                <div className="sidebar-empty">
-                  <span>{t("sidebar.bookmarks.empty")}</span>
-                  <span className="sidebar-empty-tip">{t("sidebar.bookmarks.emptyTip")}</span>
-                </div>
-              ) : (
-                <div className="sidebar-bookmark-list">
-                  {bookmarks.map((b) => (
-                    <div key={b.id} className="sidebar-bookmark-row">
-                      <button
-                        type="button"
-                        className="sidebar-bookmark-card"
-                        onClick={() => {
-                          onSelectBookmark(b.id);
-                          if (mode === "overlay") requestClose();
-                        }}
-                        title={b.text}
-                      >
-                        <span className="sidebar-bookmark-icon">
-                          <BookmarkIcon size={14} active={true} />
-                        </span>
-                        <span className="sidebar-bookmark-meta">
-                          <span className="sidebar-bookmark-text">{b.text || t("sidebar.bookmark.noText")}</span>
-                          <span className="sidebar-bookmark-chapter">
-                            {b.chapterLabel ? `${b.chapterLabel} · ` : ""}
-                            {t("sidebar.bookmark.addedAt", { time: formatDate(b.createdAtMs) })}
-                          </span>
-                        </span>
-                      </button>
-                      {onDeleteBookmark && (
-                        <button
-                          type="button"
-                          className="sidebar-bookmark-del-btn"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onDeleteBookmark(b.id);
-                          }}
-                          title={t("sidebar.bookmark.delete.tip")}
-                          aria-label={t("sidebar.bookmark.delete")}
-                        >
-                          <CloseIcon size={12} />
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                </div>
+              {mountedTabs.has("bookmarks") && (
+                bookmarks.length === 0 ? (
+                  <div className="sidebar-empty">
+                    <span>{t("sidebar.bookmarks.empty")}</span>
+                    <span className="sidebar-empty-tip">{t("sidebar.bookmarks.emptyTip")}</span>
+                  </div>
+                ) : (
+                  <SidebarBookmarkList
+                    bookmarks={bookmarks}
+                    paneEl={bookmarksPaneEl}
+                    live={visible && activeTab === "bookmarks"}
+                    onSelectBookmark={onSelectBookmark}
+                    onDeleteBookmark={onDeleteBookmark}
+                    onAfterSelect={closeIfOverlay}
+                  />
+                )
               )}
             </div>
 
 
           {/* TAB 3: 笔记 */}
             <div className="sidebar-pane sidebar-notes-pane" {...paneProps("notes")}>
-              {showBin ? (
-                <div className="sidebar-notes-bin">
-                  <div className="sidebar-notes-bin-head">
-                    <button type="button" className="sidebar-notes-bin-back" onClick={() => setBinOpen(false)}
-                      aria-label={t("sidebar.notes.bin.back")} title={t("sidebar.notes.bin.back")}>
-                      <ArrowLeftIcon size={16} />
-                    </button>
-                    <span>{t("sidebar.notes.bin")}</span>
-                  </div>
-                  <p className="sidebar-notes-bin-hint">{t("sidebar.notes.bin.hint")}</p>
-                  <div className="sidebar-notes-list">
-                    {deletedNotes.map((note) => {
-                      const tone = highlightColorProps(note.color);
-                      return (
-                        <article className={`sidebar-note-card ${tone.className}`} style={tone.style} key={note.id}>
-                          <span className="sidebar-note-bar" aria-hidden="true" />
-                          <div className="sidebar-note-main is-static">
-                            {note.content ? (
-                              <span className="sidebar-note-content">{note.content}</span>
-                            ) : (
-                              <span className="sidebar-note-content is-quote" title={note.selectedText}>
-                                {t("sidebar.note.quote", { text: note.selectedText })}
-                              </span>
-                            )}
-                            <span className="sidebar-note-meta">
-                              {note.chapterTitle} · {formatDate(note.createdAtMs)}
-                            </span>
-                            {note.content && (
-                              <span className="sidebar-note-selection" title={note.selectedText}>
-                                {t("sidebar.note.quote", { text: note.selectedText })}
-                              </span>
-                            )}
-                          </div>
-                          <div className="sidebar-note-actions">
-                            <button type="button" className="sidebar-note-act" onClick={() => onRestoreDeletedNote?.(note.id)}>
-                              {t("sidebar.notes.bin.restore")}
-                            </button>
-                          </div>
-                        </article>
-                      );
-                    })}
-                  </div>
-                </div>
-              ) : sortedNotes.length === 0 ? (
-                <div className="sidebar-empty">
-                  <span>{t("sidebar.notes.empty")}</span>
-                  <span className="sidebar-empty-tip">{t("sidebar.notes.emptyTip")}</span>
-                </div>
-              ) : (
-                <div className="sidebar-notes-list">
-                  {sortedNotes.map((note) => pendingDeleteNotes.has(note.id) ? (
-                    <UndoPill
-                      key={note.id}
-                      className="sidebar-note-undo"
-                      message={note.content ? t("sidebar.note.deleted") : t("sidebar.highlight.deleted")}
-                      detail={undoDetail(note.content || note.selectedText)}
-                      undoLabel={t("sidebar.note.undo")}
-                      onUndo={() => onUndoDeleteNote?.(note.id)}
-                      durationMs={NOTE_UNDO_MS}
-                      startedAtMs={pendingDeleteNotes.get(note.id)}
-                      autoFocus
-                    />
-                  ) : (() => {
-                    const tone = highlightColorProps(note.color);
-                    return (
-                    <article className={`sidebar-note-card ${tone.className}`} style={tone.style} key={note.id}>
-                      <span className="sidebar-note-bar" aria-hidden="true" />
-                      <button
-                        type="button"
-                        className="sidebar-note-main"
-                        onClick={() => {
-                          onNavigateNote(note);
-                          if (mode === "overlay") requestClose();
-                        }}
-                      >
-                        {note.content ? (
-                          <span className="sidebar-note-content">{note.content}</span>
-                        ) : (
-                          <span className="sidebar-note-content is-quote" title={note.selectedText}>
-                            {t("sidebar.note.quote", { text: note.selectedText })}
-                          </span>
-                        )}
-                        <span className="sidebar-note-meta">
-                          {note.chapterTitle} · {formatDate(note.createdAtMs)}
-                        </span>
-                        {note.content && (
-                          <span className="sidebar-note-selection" title={note.selectedText}>
-                            {t("sidebar.note.quote", { text: note.selectedText })}
-                          </span>
-                        )}
-                      </button>
-                      <div className="sidebar-note-actions">
-                        {onEditNote && (
-                          <button
-                            type="button"
-                            className="sidebar-note-act"
-                            onClick={() => onEditNote(note)}
-                          >
-                            <PencilIcon size={14} />
-                            {note.content ? t("sidebar.note.edit") : t("sidebar.note.add")}
-                          </button>
-                        )}
-                        {onShareNote && (
-                          <button
-                            type="button"
-                            className="sidebar-note-act"
-                            onClick={() => onShareNote(note)}
-                          >
-                            <ShareIcon size={14} />
-                            {t("share.menu")}
-                          </button>
-                        )}
-                        {onDeleteNote && (
-                          <button
-                            type="button"
-                            className="sidebar-note-act danger"
-                            onClick={() => onDeleteNote(note)}
-                          >
-                            <TrashIcon size={14} />
-                            {t("sidebar.note.delete")}
-                          </button>
-                        )}
+              {mountedTabs.has("notes") && (
+                <>
+                  {showBin ? (
+                    <div className="sidebar-notes-bin">
+                      <div className="sidebar-notes-bin-head">
+                        <button type="button" className="sidebar-notes-bin-back" onClick={() => setBinOpen(false)}
+                          aria-label={t("sidebar.notes.bin.back")} title={t("sidebar.notes.bin.back")}>
+                          <ArrowLeftIcon size={16} />
+                        </button>
+                        <span>{t("sidebar.notes.bin")}</span>
                       </div>
-                    </article>
-                    );
-                  })())}
-                </div>
-              )}
-              {!showBin && deletedNotes.length > 0 && (
-                <button type="button" className="sidebar-notes-bin-entry" onClick={() => setBinOpen(true)}>
-                  <TrashIcon size={14} />
-                  <span>{t("sidebar.notes.bin")}</span>
-                  <span className="sidebar-notes-bin-count">{deletedNotes.length}</span>
-                </button>
+                      <p className="sidebar-notes-bin-hint">{t("sidebar.notes.bin.hint")}</p>
+                      <div className="sidebar-notes-list">
+                        {deletedNotes.map((note) => {
+                          const tone = highlightColorProps(note.color);
+                          return (
+                            <article className={`sidebar-note-card ${tone.className}`} style={tone.style} key={note.id}>
+                              <span className="sidebar-note-bar" aria-hidden="true" />
+                              <div className="sidebar-note-main is-static">
+                                {note.content ? (
+                                  <span className="sidebar-note-content">{note.content}</span>
+                                ) : (
+                                  <span className="sidebar-note-content is-quote" title={note.selectedText}>
+                                    {t("sidebar.note.quote", { text: note.selectedText })}
+                                  </span>
+                                )}
+                                <span className="sidebar-note-meta">
+                                  {note.chapterTitle} · {formatSidebarDate(note.createdAtMs, t("sidebar.unknownTime"))}
+                                </span>
+                                {note.content && (
+                                  <span className="sidebar-note-selection" title={note.selectedText}>
+                                    {t("sidebar.note.quote", { text: note.selectedText })}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="sidebar-note-actions">
+                                <button type="button" className="sidebar-note-act" onClick={() => onRestoreDeletedNote?.(note.id)}>
+                                  {t("sidebar.notes.bin.restore")}
+                                </button>
+                              </div>
+                            </article>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ) : sortedNotes.length === 0 ? (
+                    <div className="sidebar-empty">
+                      <span>{t("sidebar.notes.empty")}</span>
+                      <span className="sidebar-empty-tip">{t("sidebar.notes.emptyTip")}</span>
+                    </div>
+                  ) : (
+                    <SidebarNoteList
+                      notes={sortedNotes}
+                      paneEl={notesPaneEl}
+                      live={visible && activeTab === "notes"}
+                      pendingDeleteNotes={pendingDeleteNotes}
+                      onNavigateNote={onNavigateNote}
+                      onAfterNavigate={closeIfOverlay}
+                      onEditNote={onEditNote}
+                      onShareNote={onShareNote}
+                      onDeleteNote={onDeleteNote}
+                      onUndoDeleteNote={onUndoDeleteNote}
+                    />
+                  )}
+                  {!showBin && deletedNotes.length > 0 && (
+                    <button type="button" className="sidebar-notes-bin-entry" onClick={() => setBinOpen(true)}>
+                      <TrashIcon size={14} />
+                      <span>{t("sidebar.notes.bin")}</span>
+                      <span className="sidebar-notes-bin-count">{deletedNotes.length}</span>
+                    </button>
+                  )}
+                </>
               )}
             </div>
           </div>

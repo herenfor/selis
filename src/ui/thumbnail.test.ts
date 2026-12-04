@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   ThumbnailTaskQueue,
   deriveThumbnail,
+  sniffImageDimensions,
   thumbnailMimeFor,
   thumbnailSize,
 } from "./thumbnail";
@@ -19,6 +20,52 @@ describe("thumbnailMimeFor", () => {
   it("uses JPEG for JPEG sources and WebP otherwise", () => {
     expect(thumbnailMimeFor("image/jpeg")).toBe("image/jpeg");
     expect(thumbnailMimeFor("image/png")).toBe("image/webp");
+  });
+});
+
+function buildSyntheticJpeg(width: number, height: number, orientation?: number, littleEndian = true): Uint8Array {
+  const chunks: number[] = [0xff, 0xd8]; // SOI
+  if (orientation !== undefined) {
+    // APP1 EXIF segment: length(2) + "Exif\0\0"(6) + TIFF(8) + IFD0 count(2) + 1 entry(12) + nextIFD(4) = 34 bytes
+    const segLen = 34;
+    chunks.push(0xff, 0xe1, (segLen >> 8) & 0xff, segLen & 0xff);
+    chunks.push(0x45, 0x78, 0x69, 0x66, 0x00, 0x00); // Exif\0\0
+    const tiff = new Uint8Array(26);
+    const view = new DataView(tiff.buffer);
+    if (littleEndian) {
+      tiff[0] = 0x49;
+      tiff[1] = 0x49;
+    } else {
+      tiff[0] = 0x4d;
+      tiff[1] = 0x4d;
+    }
+    view.setUint16(2, 0x002a, littleEndian);
+    view.setUint32(4, 8, littleEndian); // IFD0 starts at byte 8
+    view.setUint16(8, 1, littleEndian); // 1 entry
+    view.setUint16(10, 0x0112, littleEndian); // Orientation tag
+    view.setUint16(12, 3, littleEndian); // SHORT
+    view.setUint32(14, 1, littleEndian); // count = 1
+    view.setUint16(18, orientation, littleEndian);
+    view.setUint32(22, 0, littleEndian); // next IFD = 0
+    chunks.push(...tiff);
+  }
+  // SOF0 segment: length=11 (2 + 1 precision + 2 height + 2 width + 1 components + 3 comp)
+  chunks.push(
+    0xff, 0xc0, 0x00, 0x0b, 0x08,
+    (height >> 8) & 0xff, height & 0xff,
+    (width >> 8) & 0xff, width & 0xff,
+    0x01, 0x01, 0x11, 0x00,
+    0xff, 0xd9, // EOI
+  );
+  return new Uint8Array(chunks);
+}
+
+describe("sniffImageDimensions EXIF orientation", () => {
+  it("applies EXIF Orientation 5-8 dimension swap for little-endian and big-endian JPEGs", () => {
+    expect(sniffImageDimensions(buildSyntheticJpeg(800, 400, 1, true))).toEqual({ width: 800, height: 400 });
+    expect(sniffImageDimensions(buildSyntheticJpeg(800, 400, 6, true))).toEqual({ width: 400, height: 800 });
+    expect(sniffImageDimensions(buildSyntheticJpeg(800, 400, 8, false))).toEqual({ width: 400, height: 800 });
+    expect(sniffImageDimensions(buildSyntheticJpeg(800, 400, 3, false))).toEqual({ width: 800, height: 400 });
   });
 });
 

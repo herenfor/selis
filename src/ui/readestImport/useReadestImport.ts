@@ -5,7 +5,7 @@
  * native session; an open that returns after the dialog was abandoned is
  * closed, not shown.
  */
-import { useCallback, useEffect, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import {
   closeReadestBackup,
@@ -454,5 +454,22 @@ export function useReadestImport({ shelfEntriesRef, refreshShelfProjection, setS
     end();
   }, [end, state.kind]);
 
-  return { state, active: state.kind !== "idle", open, tryStart, pickBackup, pickFolder, startFound, updateRows, setRule, back, run, stop, cancel };
+  return useMemo(
+    () => ({
+      state,
+      active: state.kind !== "idle",
+      open,
+      tryStart,
+      pickBackup,
+      pickFolder,
+      startFound,
+      updateRows,
+      setRule,
+      back,
+      run,
+      stop,
+      cancel,
+    }),
+    [back, cancel, open, pickBackup, pickFolder, run, setRule, startFound, state, stop, tryStart, updateRows],
+  );
 }

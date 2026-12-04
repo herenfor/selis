@@ -117,6 +117,20 @@ describe("planPresentationLayers", () => {
       prev: ["pair:2:3", 3],
     });
   });
+
+  it("never mounts a duplicate paged-run standby layer for consecutive ordinary chapters", () => {
+    const novel = { spine: Array.from({ length: 8 }, (_, i) => ({ idref: String(i), linear: true })) } as unknown as Book;
+    const ordinary = () => null;
+    const run = runOf(novel, 2, ordinary, { 2: 10 }, { 2: false, 3: false });
+    const plan = planPresentationLayers(novel, 2, null, ordinary, {
+      key: "paged",
+      spineIndex: 2,
+      warmDirection: 1,
+      run,
+    });
+    expect(plan.layers.map((layer) => `${layer.key}@${layer.spineIndex}:${layer.role}`)).toEqual(["paged@2:main"]);
+    expect(plan.nextKey).toBeNull();
+  });
 });
 
 describe("standbyReaderProps", () => {

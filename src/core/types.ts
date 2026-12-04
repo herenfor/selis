@@ -107,6 +107,10 @@ export interface Book {
   ensureResources?: (paths: Iterable<string>, signal?: AbortSignal) => Promise<void>;
   /** 读取指定路径的资源字节（若未加载则按需解压） */
   readResource?: (path: string) => Promise<Uint8Array | undefined>;
+  /** 原生 Tauri `selis://` 流式资源地址（存在时图片/字体/媒体直接走原生协议，零 JS 拷贝） */
+  protocolUrlFor?: (path: string) => string | undefined;
+  /** 本书专属的 `selis://` 会话前缀，用于按会话收紧章节 iframe CSP */
+  protocolScopePrefix?: string;
   scanChapters?: ScanChapters;
   /** 选择性归档句柄，关书时释放 */
   archive?: { close: () => void };
@@ -126,4 +130,8 @@ export interface BookOptions {
   bootstrap?: "full" | "native";
   /** Preload the cover candidate after parsing (default true). */
   preloadCover?: boolean;
+  /** Transfer owned `bytes.buffer` to archive Worker with zero copy (caller must not reuse `bytes`). */
+  transferBytes?: boolean;
+  /** Whether to scan chapters for unlisted ZIP resources on open (default true for EPUB). */
+  scanUnlistedResources?: boolean;
 }

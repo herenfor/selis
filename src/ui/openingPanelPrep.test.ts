@@ -1,75 +1,243 @@
 import { describe, expect, it, vi } from "vitest";
-import { createElement } from "react";
+import { createElement, StrictMode } from "react";
 import { createReactDomHarness } from "../test/reactDomHarness";
-import { panelPrepReducer, PANEL_PREP_BUDGET_MS, useOpeningPanelPrep } from "./openingPanelPrep";
+import { InteractionIdleGate } from "../features/reader-runtime/interactionIdleGate";
+import {
+  panelPrepReducer,
+  PANEL_PREP_BUDGET_MS,
+  PANEL_PREP_IDLE_DELAY_MS,
+  PANEL_PREP_STAGE_GAP_MS,
+  useOpeningPanelPrep,
+} from "./openingPanelPrep";
+import { ReaderOpening } from "./ReaderOpening";
+import { PAGE_CLOSE_MS } from "./menuMotion";
 import { AaPopover, type AaPopoverProps } from "./AaPopover";
 import { SidebarDrawer, type SidebarDrawerProps } from "./SidebarDrawer";
 import { createSidebarNavigationMemory } from "./sidebarSwipe";
 import type { TocNode } from "../core/types";
 
 describe("opening panel preparation session", () => {
-  it("lets no late or stale completion advance another book's preparation", () => {
+  it("transitions cleanly across waiting -> aa -> waiting-toc -> toc -> done and ignores stale or out-of-order events", () => {
     let state = panelPrepReducer(null, { type: "start", key: "old" });
-    expect(state).toEqual({ key: "old", stage: "aa" });
-    // A newer book replaces the session; the old book's completions are ignored.
+    expect(state).toEqual({ key: "old", stage: "waiting" });
+    expect(panelPrepReducer(state, { type: "start", key: "old" })).toBe(state);
+    // A newer book replaces the session; the old book's events are ignored.
     state = panelPrepReducer(state, { type: "start", key: "new" });
+    expect(state).toEqual({ key: "new", stage: "waiting" });
+    expect(panelPrepReducer(state, { type: "mount", key: "old", stage: "aa" })).toBe(state);
     expect(panelPrepReducer(state, { type: "prepared", key: "old", stage: "aa" })).toBe(state);
     expect(panelPrepReducer(state, { type: "expire", key: "old" })).toBe(state);
-    // A stage already passed does not skip the next one.
+    // Out-of-order mounts and completions are rejected.
+    expect(panelPrepReducer(state, { type: "mount", key: "new", stage: "toc" })).toBe(state);
+    expect(panelPrepReducer(state, { type: "prepared", key: "new", stage: "aa" })).toBe(state);
+
+    state = panelPrepReducer(state, { type: "mount", key: "new", stage: "aa" });
+    expect(state).toEqual({ key: "new", stage: "aa" });
     expect(panelPrepReducer(state, { type: "prepared", key: "new", stage: "toc" })).toBe(state);
+
     state = panelPrepReducer(state, { type: "prepared", key: "new", stage: "aa" });
+    expect(state).toEqual({ key: "new", stage: "waiting-toc" });
+    expect(panelPrepReducer(state, { type: "mount", key: "new", stage: "aa" })).toBe(state);
+
+    state = panelPrepReducer(state, { type: "mount", key: "new", stage: "toc" });
     expect(state).toEqual({ key: "new", stage: "toc" });
+    expect(panelPrepReducer(state, { type: "prepared", key: "new", stage: "aa" })).toBe(state);
+
     state = panelPrepReducer(state, { type: "prepared", key: "new", stage: "toc" });
     expect(state).toEqual({ key: "new", stage: "done" });
+    expect(panelPrepReducer(state, { type: "expire", key: "new" })).toBe(state);
+
+    // Expire jumps any non-done stage for the current key to done.
+    const mid = panelPrepReducer({ key: "exp", stage: "waiting-toc" }, { type: "expire", key: "exp" });
+    expect(mid).toEqual({ key: "exp", stage: "done" });
     expect(panelPrepReducer(state, { type: "release" })).toBeNull();
   });
 
-  it("lifts the veil at the budget even if a panel never reports, and releases on leaving", async () => {
+  it("defers incrementally through InteractionIdleGate without blocking opening, and respects holds/inputs", async () => {
     vi.useFakeTimers();
-    const dom = createReactDomHarness({ animationFrames: true });
+    const dom = createReactDomHarness({ animationFrames: 16 });
+    const gate = new InteractionIdleGate();
     let api!: ReturnType<typeof useOpeningPanelPrep>;
-    const Probe = (props: { session: string | null }) => { api = useOpeningPanelPrep(props.session); return null; };
+    const Probe = (props: { session: string | null }) => {
+      api = useOpeningPanelPrep(props.session, gate);
+      return null;
+    };
+    const advance = (ms: number) => dom.run(() => { vi.advanceTimersByTime(ms); });
+    try {
+      gate.beginHold("opening-anim");
+      await dom.render(createElement(Probe, { session: "book-a" }));
+      // Never mounts panels synchronously on session start.
+      expect(api).toMatchObject({ aa: false, toc: false, done: false });
+      await advance(PANEL_PREP_IDLE_DELAY_MS * 3);
+      expect(api).toMatchObject({ aa: false, toc: false, done: false });
+
+      // Gate release waits for PANEL_PREP_IDLE_DELAY_MS before mounting Aa.
+      await dom.run(() => gate.endHold("opening-anim"));
+      await advance(PANEL_PREP_IDLE_DELAY_MS - 1);
+      expect(api).toMatchObject({ aa: false, toc: false, done: false });
+      await advance(1);
+      expect(api).toMatchObject({ aa: true, toc: false, done: false });
+
+      // Aa finishes preparing -> frame yields -> waits PANEL_PREP_STAGE_GAP_MS before TOC.
+      api.prepared("book-a", "aa");
+      await advance(16);
+      expect(api).toMatchObject({ aa: true, toc: false, done: false });
+
+      // Mid-gap user input immediately postpones TOC mount by PANEL_PREP_STAGE_GAP_MS.
+      await advance(PANEL_PREP_STAGE_GAP_MS - 20);
+      await dom.run(() => gate.noteInput());
+      await advance(PANEL_PREP_STAGE_GAP_MS - 1);
+      expect(api).toMatchObject({ aa: true, toc: false, done: false });
+      await advance(1);
+      expect(api).toMatchObject({ aa: true, toc: true, done: false });
+
+      api.prepared("book-a", "toc");
+      await advance(16);
+      expect(api).toMatchObject({ aa: true, toc: true, done: true });
+
+      // Leaving reader releases panels cleanly.
+      await dom.render(createElement(Probe, { session: null }));
+      expect(api).toMatchObject({ aa: false, toc: false, done: false });
+
+      // Unmount never disposes the shared external gate.
+      await dom.dispose();
+      expect(gate.isBusy()).toBe(false);
+    } finally {
+      gate.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("advances via per-stage fallback budget if prepared never fires and ignores stale book completions", async () => {
+    vi.useFakeTimers();
+    const dom = createReactDomHarness({ animationFrames: 16 });
+    const gate = new InteractionIdleGate({ cooldownMs: 0 });
+    let api!: ReturnType<typeof useOpeningPanelPrep>;
+    const Probe = (props: { session: string | null }) => {
+      api = useOpeningPanelPrep(props.session, gate);
+      return null;
+    };
+    const advance = (ms: number) => dom.run(() => { vi.advanceTimersByTime(ms); });
     try {
       await dom.render(createElement(Probe, { session: "book-a" }));
-      expect(api).toMatchObject({ aa: true, toc: false, pending: true });
-      // book-a reports late, after the reader moved on to book-b.
+      await advance(PANEL_PREP_IDLE_DELAY_MS);
+      expect(api).toMatchObject({ aa: true, toc: false, done: false });
+      // book-a reports late after moving to book-b.
       api.prepared("book-a", "aa");
       await dom.render(createElement(Probe, { session: "book-b" }));
-      await dom.run(() => { vi.advanceTimersByTime(20); });
-      expect(api).toMatchObject({ aa: true, toc: false, pending: true });
-      await dom.run(() => { vi.advanceTimersByTime(PANEL_PREP_BUDGET_MS); });
-      expect(api).toMatchObject({ aa: true, toc: true, pending: false });
-      await dom.render(createElement(Probe, { session: null }));
-      expect(api).toMatchObject({ aa: false, toc: false, pending: false });
+      expect(api).toMatchObject({ aa: false, toc: false, done: false });
+      await advance(PANEL_PREP_IDLE_DELAY_MS);
+      expect(api).toMatchObject({ aa: true, toc: false, done: false });
+
+      // Fallback advances aa -> waiting-toc -> toc -> done without prepared().
+      await advance(PANEL_PREP_BUDGET_MS);
+      expect(api).toMatchObject({ aa: true, toc: false, done: false });
+      await advance(PANEL_PREP_STAGE_GAP_MS);
+      expect(api).toMatchObject({ aa: true, toc: true, done: false });
+      await advance(PANEL_PREP_BUDGET_MS);
+      expect(api).toMatchObject({ aa: true, toc: true, done: true });
+    } finally {
+      gate.dispose();
+      await dom.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("a late old visit cannot cancel the current visit's prepared frame, even for the same book, and stays StrictMode safe", async () => {
+    vi.useFakeTimers();
+    const dom = createReactDomHarness({ animationFrames: 16 });
+    let api!: ReturnType<typeof useOpeningPanelPrep>;
+    const Probe = (props: { session: string | null }) => {
+      api = useOpeningPanelPrep(props.session);
+      return null;
+    };
+    const advance = (ms: number) => dom.run(() => { vi.advanceTimersByTime(ms); });
+    try {
+      await dom.render(createElement(StrictMode, null, createElement(Probe, { session: "same-book" })));
+      await advance(PANEL_PREP_IDLE_DELAY_MS);
+      expect(api).toMatchObject({ aa: true, toc: false, done: false });
+      const oldPrepared = api.prepared;
+
+      await dom.render(createElement(StrictMode, null, createElement(Probe, { session: null })));
+      await dom.render(createElement(StrictMode, null, createElement(Probe, { session: "same-book" })));
+      await advance(PANEL_PREP_IDLE_DELAY_MS);
+      expect(api).toMatchObject({ aa: true, toc: false, done: false });
+
+      api.prepared("same-book", "aa");
+      oldPrepared("same-book", "aa");
+      await advance(16);
+      await advance(PANEL_PREP_STAGE_GAP_MS);
+      expect(api).toMatchObject({ aa: true, toc: true, done: false });
+
+      api.prepared("same-book", "toc");
+      oldPrepared("same-book", "aa");
+      await advance(16);
+      expect(api).toMatchObject({ aa: true, toc: true, done: true });
     } finally {
       await dom.dispose();
       vi.useRealTimers();
     }
   });
-  it("a late old visit cannot cancel the current visit's prepared frame, even for the same book", async () => {
+});
+
+describe("ReaderOpening veil timing", () => {
+  it("lifts on visible=false without resetting exit timers when title or stage changes, and schedules nothing when initially hidden", async () => {
     vi.useFakeTimers();
-    const dom = createReactDomHarness({ animationFrames: true });
-    let api!: ReturnType<typeof useOpeningPanelPrep>;
-    const Probe = (props: { session: string | null }) => { api = useOpeningPanelPrep(props.session); return null; };
+    const dom = createReactDomHarness({
+      computedStyle: () => ({ "--page-out": `${PAGE_CLOSE_MS}ms` } as unknown as Partial<CSSStyleDeclaration>),
+    });
+    const advance = (ms: number) => dom.run(() => { vi.advanceTimersByTime(ms); });
     try {
-      await dom.render(createElement(Probe, { session: "same-book" }));
-      const oldPrepared = api.prepared;
-      await dom.render(createElement(Probe, { session: null }));
-      await dom.render(createElement(Probe, { session: "same-book" }));
-      api.prepared("same-book", "aa");
-      oldPrepared("same-book", "aa");
-      await dom.run(() => { vi.advanceTimersByTime(20); });
-      expect(api).toMatchObject({ aa: true, toc: true, pending: true });
-      api.prepared("same-book", "toc");
-      oldPrepared("same-book", "aa");
-      await dom.run(() => { vi.advanceTimersByTime(20); });
-      expect(api.pending).toBe(false);
+      // Initially hidden: mounts nothing and schedules no leave/unmount timers.
+      await dom.render(createElement(ReaderOpening, { visible: false, title: "", stage: "" }));
+      expect(dom.container.querySelector(".reader-opening")).toBeNull();
+      expect(vi.getTimerCount()).toBe(0);
+
+      // Opening visible: renders title and stage.
+      await dom.render(createElement(ReaderOpening, { visible: true, title: "Book One", creator: "Author", stage: "Opening" }));
+      const veil = () => dom.container.querySelector(".reader-opening");
+      expect(veil()).not.toBeNull();
+      expect(veil()?.className).not.toContain("is-leaving");
+
+      // First page ready -> visible=false starts 16ms debounce + 240ms leave transition.
+      await dom.render(createElement(ReaderOpening, { visible: false, title: "Book One", creator: "Author", stage: "Ready" }));
+      await advance(15);
+      expect(veil()?.className).not.toContain("is-leaving");
+      await advance(1);
+      expect(veil()?.className).toContain("is-leaving");
+      // Leaving keeps frozen title & stage text from while visible.
+      expect(dom.container.querySelector(".reader-opening-title")?.textContent).toBe("Book One");
+      expect(dom.container.querySelector(".reader-opening-stage")?.textContent).toBe("Opening");
+
+      // Mutating title/stage/creator while visible=false must NOT cancel/restart the unmount timer.
+      await advance(100);
+      await dom.render(createElement(ReaderOpening, { visible: false, title: "", creator: undefined, stage: "Mutated" }));
+      await advance(PAGE_CLOSE_MS - 101);
+      expect(veil()).not.toBeNull();
+      await advance(1);
+      expect(veil()).toBeNull();
     } finally {
       await dom.dispose();
       vi.useRealTimers();
     }
   });
 
+  it("unmounts immediately when --page-out / pageCloseMs() is 0ms (prefers-reduced-motion)", async () => {
+    vi.useFakeTimers();
+    const dom = createReactDomHarness({
+      computedStyle: () => ({ "--page-out": "0ms" } as unknown as Partial<CSSStyleDeclaration>),
+    });
+    try {
+      await dom.render(createElement(ReaderOpening, { visible: true, title: "Reduced Motion Book", stage: "Opening" }));
+      expect(dom.container.querySelector(".reader-opening")).not.toBeNull();
+
+      await dom.render(createElement(ReaderOpening, { visible: false, title: "Reduced Motion Book", stage: "Ready" }));
+      expect(dom.container.querySelector(".reader-opening")).toBeNull();
+    } finally {
+      await dom.dispose();
+      vi.useRealTimers();
+    }
+  });
 });
 
 // The panels only need observers and frames to exist.

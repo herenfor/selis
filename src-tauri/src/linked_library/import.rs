@@ -591,12 +591,12 @@ pub(super) fn build_no_commit_results(prepared: Vec<PreparedItem>) -> ImportBatc
     }
 }
 
-pub(super) fn build_committed_results(
+pub(super) fn build_committed_results<T: ThumbnailMimeLookup + ?Sized>(
     prepared: Vec<PreparedItem>,
     outcome: PublishOutcome,
     records: &[LinkedLibraryRecord],
     bindings: &[DeviceBinding],
-    thumbnails: &ThumbnailIndex,
+    thumbnails: &T,
     root: &Path,
 ) -> ImportBatchResult {
     let mut reported_new_hashes = HashSet::new();
@@ -765,7 +765,7 @@ pub(super) fn run_import_documents_blocking(
     let root = library_root(&app).map_err(NativeImportError::storage_error)?;
     let mut records = load_records(&app).map_err(NativeImportError::storage_error)?;
     let mut bindings = load_bindings(&app).map_err(NativeImportError::storage_error)?;
-    let thumbnails = load_thumbnail_index(&app).map_err(NativeImportError::storage_error)?;
+    let thumbnails = thumbnail_mimes_snapshot(&app).map_err(NativeImportError::storage_error)?;
 
     let permit = match gate.begin_commit() {
         Some(permit) => permit,
@@ -823,7 +823,7 @@ pub(super) fn run_import_originals(
     let root = library_root(&app).map_err(NativeImportError::storage_error)?;
     let mut records = load_records(&app).map_err(NativeImportError::storage_error)?;
     let mut bindings = load_bindings(&app).map_err(NativeImportError::storage_error)?;
-    let thumbnails = load_thumbnail_index(&app).map_err(NativeImportError::storage_error)?;
+    let thumbnails = thumbnail_mimes_snapshot(&app).map_err(NativeImportError::storage_error)?;
     let permit = gate.begin_commit();
     if permit.is_none() { gate.finish_preparing(); }
     else { send_import_progress(&on_progress, &request_id, "committing", total, total); }
@@ -889,5 +889,171 @@ pub(super) fn run_import_originals(
         for grant in grants { grant.commit(); }
         document_source::release_unreferenced_documents(&app, &bindings, retired_uris);
     }
+    Ok(ImportBatchResult { results })
+}
+
+pub(super) fn import_paths_blocking(
+    app: AppHandle,
+    paths: Vec<String>,
+    copy_to_library: Option<bool>,
+) -> Result<ImportBatchResult, String> {
+    let state = app.state::<LinkedLibraryWriteState>();
+    // A34: Windows imports copy into the library unless the user unticked it.
+    let copy_to_library = copy_to_library.unwrap_or(false);
+    let _guard = state
+        .0
+        .lock()
+        .map_err(|_| "链接书库写入锁已损坏".to_string())?;
+    ensure_import_idle(&app)?;
+    let _activity = acquire_import_activity(&app, "linked-library-import-paths".to_string())?;
+    let root = library_root(&app)?;
+    let mut records = load_records(&app)?;
+    let mut bindings = load_bindings(&app)?;
+    let thumbnails = thumbnail_mimes_snapshot(&app)?;
+    let mut copy_names = if copy_to_library {
+        let mut reserved = bindings.clone();
+        reserved.extend(crate::private_shelf::managed_library_copies(&root)?);
+        reserved
+    } else {
+        Vec::new()
+    };
+    if copy_to_library {
+        let total = paths
+            .iter()
+            .filter_map(|path| fs::metadata(path).ok())
+            .map(|meta| meta.len())
+            .sum();
+        ensure_library_space(&root, total)?;
+    }
+    let mut results = Vec::with_capacity(paths.len());
+    let mut bindings_changed = false;
+    let mut records_changed = false;
+    for (input_index, raw_path) in paths.into_iter().enumerate() {
+        let result = (|| -> Result<(String, ImportedMetadata, PathBuf, FileSnapshot), String> {
+            let path = canonical_epub_path(&raw_path)?;
+            let (hash, hashed_snapshot) = hash_file(&path)?;
+            let metadata = inspect_epub(&path)?;
+            if metadata.spine.is_empty() {
+                return Err("EPUB OPF 没有可阅读的 spine 条目".into());
+            }
+            let final_snapshot = snapshot(&path)?;
+            if final_snapshot.size != hashed_snapshot.size
+                || final_snapshot.mtime_ns != hashed_snapshot.mtime_ns
+            {
+                return Err("源 EPUB 在解析元数据期间发生了变化，请重新导入".into());
+            }
+            Ok((hash, metadata, path, final_snapshot))
+        })();
+        match result {
+            Ok((hash, metadata, path, file_snapshot)) => {
+                if copy_to_library {
+                    // A book already on the shelf keeps a working binding; only
+                    // a new or broken one gets a library copy.
+                    let keeps_binding =
+                        matches!(reveal_target(&root, &bindings, &hash), RevealTarget::File(_))
+                            && records.iter().any(|record| record.content_hash == hash);
+                    if !keeps_binding {
+                        let original = path.file_name().and_then(|name| name.to_str()).unwrap_or("");
+                        let wanted = library_file_name(original, &metadata.title);
+                        match copy_into_library(&root, &path, &hash, &wanted, &copy_names) {
+                            Ok((name, copied)) => {
+                                let binding = make_managed_binding(hash.clone(), copied, &metadata)
+                                    .with_managed_file_name(name);
+                                copy_names.push(binding.clone());
+                                upsert_binding(&mut bindings, binding);
+                                bindings_changed = true;
+                            }
+                            Err(error) => {
+                                results.push(ImportItemResult {
+                                    input_index,
+                                    status: "failed".into(),
+                                    content_hash: None,
+                                    record: None,
+                                    error: Some(error),
+                                });
+                                continue;
+                            }
+                        }
+                    }
+                } else {
+                    let binding = make_binding(hash.clone(), &path, file_snapshot, &metadata);
+                    upsert_binding(&mut bindings, binding);
+                    bindings_changed = true;
+                }
+                if records.iter().any(|record| record.content_hash == hash) {
+                    results.push(ImportItemResult {
+                        input_index,
+                        status: "duplicate".into(),
+                        content_hash: Some(hash.clone()),
+                        record: view_by_hash(&records, &bindings, &thumbnails, &hash, &root),
+                        error: None,
+                    });
+                } else {
+                    let record = LinkedLibraryRecord {
+                        content_hash: hash.clone(),
+                        title: if metadata.title.is_empty() {
+                            path.file_stem()
+                                .and_then(|name| name.to_str())
+                                .unwrap_or("未命名书籍")
+                                .to_string()
+                        } else {
+                            metadata.title.clone()
+                        },
+                        creator: metadata.creator.clone(),
+                        language: metadata.language.clone(),
+                        file_name: path
+                            .file_name()
+                            .and_then(|name| name.to_str())
+                            .unwrap_or("book.epub")
+                            .to_string(),
+                        added_at_ms: now_ms(),
+                        // Import time is not a reading event.  The UI falls
+                        // back to added_at_ms for recent sorting until the
+                        // first stable position is saved.
+                        last_read_at_ms: 0,
+                        spine_index: 0,
+                        page: 0,
+                        progress_pct: 0,
+                        anchor_index: None,
+                        anchor_ratio: None,
+                        anchor_text_offset: None,
+                        anchor_text_snippet: None,
+                        media_anchor: None,
+                        bookmarks: Vec::new(),
+                        notes: Vec::new(),
+                        is_new: true,
+                    };
+                    records.push(record);
+                    records_changed = true;
+                    results.push(ImportItemResult {
+                        input_index,
+                        status: "saved".into(),
+                        content_hash: Some(hash.clone()),
+                        record: view_by_hash(&records, &bindings, &thumbnails, &hash, &root),
+                        error: None,
+                    });
+                }
+            }
+            Err(error) => results.push(ImportItemResult {
+                input_index,
+                status: "failed".into(),
+                content_hash: None,
+                record: None,
+                error: Some(error),
+            }),
+        }
+    }
+    persist_import_indexes_for_app(
+        &app,
+        &root,
+        &PublishOutcome {
+            bindings_changed,
+            records_changed,
+            ..Default::default()
+        },
+        &records,
+        &bindings,
+    )
+    .map_err(|error| error.message)?;
     Ok(ImportBatchResult { results })
 }

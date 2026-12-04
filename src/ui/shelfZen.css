@@ -447,11 +447,7 @@
   z-index: 10;
 }
 
-/* 收起/展开：JS 固定旧高度后过渡到新高度，卡片真实地缩起、拉开；离场内容被裁切。 */
-.shelf-resume-stage.is-animating {
-  overflow: hidden;
-  transition: height var(--resume-motion) cubic-bezier(0.2, 0, 0, 1);
-}
+/* P1-05: 取消直接动画化 height 推挤整页网格，改为一次性布局提交 + 仅面板交叉淡入淡出。 */
 
 /* 离场层在前 24% 淡出，进场层从 22% 开始淡入：中途不空卡，也几乎不重影。 */
 .shelf-resume-pane {
@@ -570,9 +566,12 @@
 
 .shelf-resume-mini-track > span {
   display: block;
+  width: 100%;
   height: 100%;
   border-radius: inherit;
   background: var(--accent, #2563eb);
+  transform-origin: left center;
+  transform: scaleX(0);
 }
 
 .shelf-resume-collapsed-right {
@@ -796,10 +795,13 @@
 }
 
 .shelf-resume-progress-bar {
+  width: 100%;
   height: 100%;
   border-radius: var(--r-full);
   background: linear-gradient(90deg, var(--accent, #3b82f6), color-mix(in srgb, var(--accent, #3b82f6) 80%, #60a5fa));
-  transition: width 0.3s ease;
+  transform-origin: left center;
+  transform: scaleX(0);
+  transition: transform 0.3s ease;
 }
 
 /* 续读右侧操作区 */
@@ -1637,9 +1639,12 @@
 }
 
 .shelf-table-progress-bar {
+  width: 100%;
   height: 100%;
   border-radius: var(--r-full);
   background: var(--accent, #2563eb);
+  transform-origin: left center;
+  transform: scaleX(0);
 }
 
 .shelf-table-progress-text {

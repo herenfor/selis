@@ -127,4 +127,50 @@ describe("shelf library host extraction", () => {
       expect(t.current().isBusy).toBe(false);
     } finally { await t.dom.dispose(); }
   });
+
+  it("memoizes useShelfContentHashes on unchanged shelfEntries and updates/prunes when shelfEntries changes", async () => {
+    const t = setup();
+    try {
+      await t.render();
+      const entryA = entry("a");
+      const entryB = entry("b");
+      await t.dom.run(() => t.current().entries.setShelfEntries([entryA, entryB]));
+
+      const { contentHashByIdRef, entryByContentHashRef } = t.current().hashes;
+      expect(contentHashByIdRef.current.get("a")).toBe("a".repeat(64));
+      expect(contentHashByIdRef.current.get("b")).toBe("b".repeat(64));
+      expect(entryByContentHashRef.current.get("a".repeat(64))).toBe(entryA);
+
+      // Simulate imperative registration done by useBookImport before shelfEntries updates.
+      const pending = entry("p");
+      contentHashByIdRef.current.set(pending.id, pending.contentHash!);
+      entryByContentHashRef.current.set(pending.contentHash!, pending);
+
+      const mapSetSpy = vi.spyOn(contentHashByIdRef.current, "set");
+      const mapDeleteSpy = vi.spyOn(contentHashByIdRef.current, "delete");
+
+      // Unrelated state update with identical shelfEntries reference must not re-run prune/sync.
+      await t.dom.run(() => t.current().notices.setShelfNotice({ kind: "ok", text: "unrelated" }));
+      expect(mapSetSpy).not.toHaveBeenCalled();
+      expect(mapDeleteSpy).not.toHaveBeenCalled();
+      expect(t.current().hashes.contentHashByIdRef).toBe(contentHashByIdRef);
+      expect(t.current().hashes.entryByContentHashRef).toBe(entryByContentHashRef);
+      expect(contentHashByIdRef.current.get("p")).toBe("p".repeat(64));
+      expect(entryByContentHashRef.current.get("p".repeat(64))).toBe(pending);
+
+      // Updating shelfEntries prunes removed/stale entries and updates remaining/added entries.
+      const updatedB: ShelfEntry = { ...entryB, progressPct: 95 };
+      const entryC = entry("c");
+      await t.dom.run(() => t.current().entries.setShelfEntries([updatedB, entryC]));
+
+      expect(contentHashByIdRef.current.has("a")).toBe(false);
+      expect(entryByContentHashRef.current.has("a".repeat(64))).toBe(false);
+      expect(contentHashByIdRef.current.has("p")).toBe(false);
+      expect(entryByContentHashRef.current.has("p".repeat(64))).toBe(false);
+      expect(contentHashByIdRef.current.get("b")).toBe("b".repeat(64));
+      expect(entryByContentHashRef.current.get("b".repeat(64))).toBe(updatedB);
+      expect(contentHashByIdRef.current.get("c")).toBe("c".repeat(64));
+      expect(entryByContentHashRef.current.get("c".repeat(64))).toBe(entryC);
+    } finally { await t.dom.dispose(); }
+  });
 });

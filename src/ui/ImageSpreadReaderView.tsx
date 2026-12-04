@@ -9,7 +9,7 @@ import type { BoundarySwipePreview, ReaderHandle, ReaderViewProps } from "./Read
 import type { SingleLeafSpread } from "./singleLeafSpreads";
 import { EdgeTurnZone } from "./EdgeTurnZone";
 import { edgeFeedbackKeyOf, edgeTurnZoneSpecs, ReaderTurnOwnerContext, routeHostBlankTurn, routeReaderTap, useReaderTapRouting } from "./readerTapRouting";
-import { WheelTurnAccumulator } from "./turnIntent";
+import { normalizeWheelDeltaY, WheelTurnAccumulator } from "./turnIntent";
 import type { ExternalSeam } from "./chapterSeam";
 
 interface Props extends ReaderViewProps {
@@ -33,9 +33,17 @@ export const ImageSpreadReaderView = forwardRef<ReaderHandle, Props>(function Im
   const swipeSurface = useRef<HTMLDivElement>(null);
   const blankSurface = useRef<HTMLDivElement>(null);
   const swipeHint = useRef<HTMLDivElement>(null);
+  const coldTurnTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearColdTurnTimer = () => {
+    if (coldTurnTimerRef.current !== null) {
+      clearTimeout(coldTurnTimerRef.current);
+      coldTurnTimerRef.current = null;
+    }
+  };
   // Leaves keep the existing gesture/release controller; only the visual
   // fallback is projected onto the whole spread, never an individual iframe.
   const boundaryPreview = (preview: BoundarySwipePreview | null) => {
+    clearColdTurnTimer();
     const surface = swipeSurface.current;
     const hint = swipeHint.current;
     if (surface) {
@@ -56,7 +64,20 @@ export const ImageSpreadReaderView = forwardRef<ReaderHandle, Props>(function Im
   const [ready, setReady] = useState(false);
   const readyRef = useRef(false);
   const show = (value: boolean) => {
-    if (!value) boundaryPreview(null);
+    if (!value) {
+      // 隐藏旧组准备切入新组时先移除 translate 再清 is-dragging，避免触发 120ms 反向回弹过渡。
+      clearColdTurnTimer();
+      const surface = swipeSurface.current;
+      if (surface) {
+        surface.style.removeProperty("translate");
+        surface.classList.remove("is-dragging");
+      }
+      const hint = swipeHint.current;
+      if (hint) {
+        hint.style.opacity = "0";
+        hint.textContent = "";
+      }
+    }
     readyRef.current = value;
     setReady(value);
   };
@@ -92,18 +113,22 @@ export const ImageSpreadReaderView = forwardRef<ReaderHandle, Props>(function Im
   const turn = (dir: 1 | -1) => {
     const p = latest.current;
     if (p.inputPaused || displayed.current.size < (p.spread.right === null ? 1 : 2)) return;
-    boundaryPreview(null);
     // 联动进行中：命令改变目标或反向；越界的同向命令不再连跨。
     const live = livePairSeam();
     if (live) {
+      boundaryPreview(null);
       live.input.turn(dir);
       return;
     }
     const target = neighbor(dir);
-    if (target < 0) return;
+    if (target < 0) {
+      boundaryPreview(null);
+      return;
+    }
     // 相邻显示已在外层排好：两层一起滑过去，落定后由外层提交换章。
     const external = p.externalSeam?.(dir) ?? null;
     if (external) {
+      boundaryPreview(null);
       const result = external.input.turn(dir);
       if (result === "moving") {
         pairSeam.current = external;
@@ -111,6 +136,16 @@ export const ImageSpreadReaderView = forwardRef<ReaderHandle, Props>(function Im
       }
       if (!external.fresh) return;
       external.cancel();
+    }
+    // 冷跨组换章：保留当前整组跟手位移与 is-dragging（不触发 120ms 反向回弹），
+    // 若目标章加载失败/取消未卸载本组，1500ms 兜底复位。
+    const surface = swipeSurface.current;
+    if (surface?.classList.contains("is-dragging")) {
+      clearColdTurnTimer();
+      coldTurnTimerRef.current = setTimeout(() => {
+        coldTurnTimerRef.current = null;
+        boundaryPreview(null);
+      }, 1500);
     }
     p.onRequestChapter(target, dir === -1 ? { atEnd: true } : undefined);
   };
@@ -146,6 +181,7 @@ export const ImageSpreadReaderView = forwardRef<ReaderHandle, Props>(function Im
     const removeSwipe = installPagedSwipe(surface, {
       shouldIgnore: paused,
       onPreview: (dx) => leftHandle.current?.previewSwipe?.(dx),
+      onCommitPreview: (dx) => leftHandle.current?.commitSwipePreview?.(dx),
       onNext: () => release(axis()),
       onPrev: () => release((-axis()) as 1 | -1),
     });
@@ -177,6 +213,7 @@ export const ImageSpreadReaderView = forwardRef<ReaderHandle, Props>(function Im
       rightHandle.current?.applyTheme(theme);
     },
     previewSwipe: (dx) => active()?.previewSwipe?.(dx),
+    commitSwipePreview: (dx) => active()?.commitSwipePreview?.(dx),
     nextPage: () => turn(1),
     prevPage: () => turn(-1),
     setPage: (page) => { cancelPairSeam(); active()?.setPage(page); },
@@ -327,15 +364,13 @@ export const ImageSpreadReaderView = forwardRef<ReaderHandle, Props>(function Im
     onWheel={(event) => {
       // A leaf's ReaderView already owns its wheel events. Only fill the
       // blank leaf, gutter and outer-band paths without counting input twice.
-      if (event.defaultPrevented || event.ctrlKey ||
+      if (event.defaultPrevented || event.ctrlKey || event.metaKey ||
         (event.target instanceof Element && event.target.closest(".reader"))) return;
       if (props.inputPaused || !ready) {
         outerWheel.current.reset();
         return;
       }
-      const delta = event.deltaMode === 1 ? event.deltaY * 28
-        : event.deltaMode === 2 ? event.deltaY * event.currentTarget.clientHeight
-        : event.deltaY;
+      const delta = normalizeWheelDeltaY(event.deltaY, event.deltaMode, event.currentTarget.clientHeight);
       const direction = outerWheel.current.push(delta);
       if (direction === null) return;
       event.preventDefault();

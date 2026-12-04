@@ -49,10 +49,10 @@ pub(super) fn binding_view(
     }
 }
 
-pub(super) fn view_by_hash(
+pub(super) fn view_by_hash<T: ThumbnailMimeLookup + ?Sized>(
     records: &[LinkedLibraryRecord],
     bindings: &[DeviceBinding],
-    thumbnails: &ThumbnailIndex,
+    thumbnails: &T,
     hash: &str,
     library_root: &Path,
 ) -> Option<LinkedLibraryRecordView> {
@@ -64,12 +64,7 @@ pub(super) fn view_by_hash(
             binding_view(
                 record,
                 bindings.iter().find(|binding| binding.content_hash == hash),
-                thumbnails
-                    .entries
-                    .iter()
-                    .find(|entry| entry.content_hash == hash)
-                    .map(|entry| entry.mime.clone())
-                    .unwrap_or_default(),
+                thumbnails.thumbnail_mime(hash),
                 library_root,
             )
         })

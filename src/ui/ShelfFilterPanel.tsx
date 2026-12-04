@@ -4,7 +4,7 @@ import { useExitPresence } from "./menuMotion";
 import { useSheetDrag } from "./sheetDrag";
 import { useUiText, type Translate } from "./localization/UiLanguageProvider";
 import { localizeFacetOptions, type ShelfFacetKind } from "./shelfFacetLabels";
-import type { ShelfFilterFacets, ShelfSort, ShelfTimeSegment } from "./shelf";
+import { compareShelfText, type ShelfFilterFacets, type ShelfSort, type ShelfTimeSegment } from "./shelf";
 import "./shelfSettings.css";
 
 /** Facet selection of the shelf. Titles stay in the model but are no longer offered: search covers them. */
@@ -51,7 +51,7 @@ export function orderFacetValues(options: readonly ShelfFacetValue[], selected: 
 } {
   const needle = query.trim().toLocaleLowerCase();
   const matches = needle ? options.filter((option) => option.label.toLocaleLowerCase().includes(needle)) : options;
-  const byCount = (a: ShelfFacetValue, b: ShelfFacetValue) => b.count - a.count || a.label.localeCompare(b.label, "zh-Hans-CN");
+  const byCount = (a: ShelfFacetValue, b: ShelfFacetValue) => b.count - a.count || compareShelfText(a.label, b.label);
   return {
     picked: matches.filter((option) => selected.has(option.value)).sort(byCount),
     others: matches.filter((option) => !selected.has(option.value)).sort(byCount),

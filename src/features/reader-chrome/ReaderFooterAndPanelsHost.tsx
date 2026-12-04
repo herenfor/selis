@@ -1,0 +1,387 @@
+import { memo, useCallback, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
+import { spineItemHref } from "../../core/book";
+import type { Book } from "../../core/types";
+import type { ReaderSettings } from "../../render/settings";
+import type { RuntimeCapabilities } from "../../platform/runtimeCapabilities";
+import { IS_AI_EDITION } from "../../config/edition";
+import type { ReadingProgressStore } from "../reader-runtime/readingProgressStore";
+import { noopBookmarkPages, type AppPhase } from "../reader-runtime/portableProgressHelpers";
+import type { useReaderChromeRuntime } from "../reader-runtime/useReaderChromeRuntime";
+import type { useReaderInteractionControls } from "../reader-runtime/useReaderInteractionControls";
+import { MobileMoreSheet } from "./MobileMoreSheet";
+import { BookOpenFailureView } from "../../ui/bookStructure";
+import { WhisperFooter, type WhisperFooterChapterTick } from "../../ui/WhisperFooter";
+import { BatteryIndicator } from "../../ui/BatteryIndicator";
+import { ReaderReturnControl } from "../../ui/ReaderReturnControl";
+import { ReaderReadingSettings } from "../../ui/ReadingSettings";
+import { LogPanel, type LogItem } from "../../ui/LogPanel";
+import { BookmarkPagesPopover, WARM_BOOKMARK_PAGES_SCREEN } from "../../ui/BookmarkPagesPopover";
+import { ReaderOpening } from "../../ui/ReaderOpening";
+import { PanelPaintWarmup, type PanelWarmStage } from "../../ui/panelPaintWarmup";
+import { dialogCloseMs, popoverCloseMs, useExitPresence, useExitValue } from "../../ui/menuMotion";
+import { shelfSpaceStorage } from "../../ui/shelfSpaces";
+import type { ContentAxis } from "../../ui/readerProgressAxis";
+import type { ReaderHandle } from "../../ui/ReaderView";
+import type { SidebarSide } from "../../ui/SidebarDrawer";
+import type { ReaderPanelId } from "../../ui/readerForeground";
+import type { BookContentPermissionControls } from "../../ui/useBookContentPermissions";
+import type { useReaderSettings } from "../../ui/useReaderSettings";
+import type { useBookOpen } from "../../ui/useBookOpen";
+import type { ReaderLoadFeedback } from "../../ui/loadingFeedback";
+import { useUiText } from "../../ui/localization/UiLanguageProvider";
+
+type PlatformPrefs = ReturnType<typeof useReaderChromeRuntime>["platformPrefs"];
+type FooterControls = ReturnType<typeof useReaderInteractionControls>["footerControls"];
+type ReaderSettingsActions = ReturnType<typeof useReaderSettings>["settingsActions"];
+type BookmarkPagesProps = Parameters<typeof BookmarkPagesPopover>[0];
+type BookmarkPagesScreen = BookmarkPagesProps["screen"];
+
+export interface ReaderFooterAndPanelsHostProps {
+  readonly runtime: RuntimeCapabilities;
+  readonly view: "shelf" | "reader";
+  readonly ready: boolean;
+  readonly phase: AppPhase;
+  readonly setPhase: Dispatch<SetStateAction<AppPhase>>;
+  readonly setView: Dispatch<SetStateAction<"shelf" | "reader">>;
+  readonly setShelfError: Dispatch<SetStateAction<string | null>>;
+  readonly hasExternalOpenFailure: boolean;
+  readonly onDismissExternalOpenFailure: () => void;
+  readonly book: Book | null;
+  readonly currentShelfId: string | null;
+  readonly spineIndex: number;
+  readonly spineLinear: readonly boolean[];
+  readonly chapterBaseLabel: string;
+  readonly baselineProgressPct: number;
+  readonly contentAxis: ContentAxis | null;
+  readonly chapterTicks: WhisperFooterChapterTick[];
+  readonly progressStore: ReadingProgressStore;
+  readonly settings: ReaderSettings;
+  readonly settingsActions: ReaderSettingsActions;
+  readonly readerRef: MutableRefObject<ReaderHandle | null>;
+  readonly onTocNavigate: (href: string) => boolean;
+  readonly onCommitSeek: (ratio: number) => void;
+  readonly onScrubPreviewChange: (ratio: number | null) => void;
+  readonly mobileChrome: boolean;
+  readonly readerToolsVisible: boolean;
+  readonly readerZenMode: boolean;
+  readonly onReaderZenModeChange: (zen: boolean) => void;
+  readonly isFullscreen: boolean;
+  readonly isSidebarOpen: boolean;
+  readonly onToggleSidebar: (side?: SidebarSide) => void;
+  readonly searchOpen: boolean;
+  readonly menuOpen: boolean;
+  readonly mobileMoreOpen: boolean;
+  readonly setMobileMoreOpen: Dispatch<SetStateAction<boolean>>;
+  readonly footerControls: FooterControls;
+  readonly platformPrefs: PlatformPrefs;
+  readonly libraryServices: boolean;
+  readonly readingSettingsOpen: boolean;
+  readonly bookContentPermissions: BookContentPermissionControls;
+  readonly setTxtEncodingRevision: Dispatch<SetStateAction<number>>;
+  readonly onShelfOpen: ReturnType<typeof useBookOpen>["handleShelfOpen"];
+  readonly showReaderNotice: (text: string, kind?: "ok" | "warn" | "error") => void;
+  readonly openPanel: (panel: ReaderPanelId) => void;
+  readonly closePanel: (panel: ReaderPanelId) => void;
+  readonly logOpen: boolean;
+  readonly logItems: LogItem[];
+  readonly diagText: string | null;
+  readonly setDiagText: Dispatch<SetStateAction<string | null>>;
+  readonly onRefreshLogDiagnostics: () => void;
+  readonly warming: (id: PanelWarmStage) => boolean;
+  readonly activeBookmarkPagesScreen: BookmarkPagesScreen | null;
+  readonly onRemoveBookmarks: (ids: string[], options?: { animate?: boolean }) => void;
+  readonly onAddBookmark: (lane?: 0 | 1) => boolean;
+  readonly onHintBookmarks: BookmarkPagesProps["onHint"];
+  readonly onCloseBookmarkPages: () => void;
+  readonly readerOpeningVisible: boolean;
+  readonly readerOpeningTitle: string;
+  readonly readerOpeningCreator: string | undefined;
+  readonly readerLoadFeedback: ReaderLoadFeedback | null;
+}
+
+export const ReaderFooterAndPanelsHost = memo(function ReaderFooterAndPanelsHost({
+  runtime,
+  view,
+  ready,
+  phase,
+  setPhase,
+  setView,
+  setShelfError,
+  hasExternalOpenFailure,
+  onDismissExternalOpenFailure,
+  book,
+  currentShelfId,
+  spineIndex,
+  spineLinear,
+  chapterBaseLabel,
+  baselineProgressPct,
+  contentAxis,
+  chapterTicks,
+  progressStore,
+  settings,
+  settingsActions,
+  readerRef,
+  onTocNavigate,
+  onCommitSeek,
+  onScrubPreviewChange,
+  mobileChrome,
+  readerToolsVisible,
+  readerZenMode,
+  onReaderZenModeChange,
+  isFullscreen,
+  isSidebarOpen,
+  onToggleSidebar,
+  searchOpen,
+  menuOpen,
+  mobileMoreOpen,
+  setMobileMoreOpen,
+  footerControls,
+  platformPrefs,
+  libraryServices,
+  readingSettingsOpen,
+  bookContentPermissions,
+  setTxtEncodingRevision,
+  onShelfOpen,
+  showReaderNotice,
+  openPanel,
+  closePanel,
+  logOpen,
+  logItems,
+  diagText,
+  setDiagText,
+  onRefreshLogDiagnostics,
+  warming,
+  activeBookmarkPagesScreen,
+  onRemoveBookmarks,
+  onAddBookmark,
+  onHintBookmarks,
+  onCloseBookmarkPages,
+  readerOpeningVisible,
+  readerOpeningTitle,
+  readerOpeningCreator,
+  readerLoadFeedback,
+}: ReaderFooterAndPanelsHostProps) {
+  const { t } = useUiText();
+
+  const moreSheetPresence = useExitPresence(mobileChrome && view === "reader" && ready && mobileMoreOpen);
+  const logPresence = useExitPresence(logOpen, dialogCloseMs);
+  const bookmarkPagesPresence = useExitValue(activeBookmarkPagesScreen, popoverCloseMs);
+
+  const handleCloseFailureView = useCallback(() => {
+    // 外部打开失败时，错误页替代“没能打开这本书”对话框；返回时一并放行队列。
+    if (hasExternalOpenFailure) onDismissExternalOpenFailure();
+    setPhase({ phase: "idle" });
+    setView("shelf");
+    setShelfError(null);
+  }, [hasExternalOpenFailure, onDismissExternalOpenFailure, setPhase, setShelfError, setView]);
+
+  const handleSeekPage = useCallback((targetPage: number) => {
+    readerRef.current?.setPage(targetPage);
+  }, [readerRef]);
+
+  const handleSeekChapter = useCallback((targetSpineIndex: number) => {
+    if (book && targetSpineIndex >= 0 && targetSpineIndex < book.spine.length) {
+      const href = spineItemHref(book, targetSpineIndex);
+      if (href) onTocNavigate(href);
+    }
+  }, [book, onTocNavigate]);
+
+  const handleFooterToggleSidebar = useCallback(() => {
+    onToggleSidebar("left");
+  }, [onToggleSidebar]);
+
+  const handleCloseMoreSheet = useCallback(() => {
+    setMobileMoreOpen(false);
+  }, [setMobileMoreOpen]);
+
+  const handleOpenReadingSettingsFromMore = useCallback(() => {
+    // 先收起“更多”，阅读设置关闭后直接回到正文。
+    setMobileMoreOpen(false);
+    openPanel("reading");
+  }, [openPanel, setMobileMoreOpen]);
+
+  const handleOpenAiAssistantFromMore = useCallback(() => {
+    openPanel("assistant");
+    setMobileMoreOpen(false);
+  }, [openPanel, setMobileMoreOpen]);
+
+  const handleCloseReadingSettings = useCallback(() => closePanel("reading"), [closePanel]);
+
+  const handleTextEncodingChange = useCallback((encoding: string) => {
+    if (!currentShelfId) return;
+    try {
+      shelfSpaceStorage.setItem(`epub-reader:txt-encoding:${currentShelfId}`, encoding);
+      setTxtEncodingRevision((n) => n + 1);
+      closePanel("reading");
+      void onShelfOpen(currentShelfId, undefined, undefined, undefined, encoding);
+    } catch (error) {
+      showReaderNotice(String(error), "warn");
+    }
+  }, [closePanel, currentShelfId, onShelfOpen, setTxtEncodingRevision, showReaderNotice]);
+
+  const handleCloseLog = useCallback(() => {
+    closePanel("log");
+    setDiagText(null);
+  }, [closePanel, setDiagText]);
+
+  const handleRemoveBookmarkPages = useCallback(
+    (ids: string[]) => onRemoveBookmarks(ids, { animate: true }),
+    [onRemoveBookmarks],
+  );
+
+  const handleAddBookmarkPage = useCallback(
+    (lane: 0 | 1) => {
+      onAddBookmark(lane);
+    },
+    [onAddBookmark],
+  );
+
+  return (
+    <>
+      {phase.phase === "error" && phase.failure?.format && (
+        <BookOpenFailureView
+          title={phase.failure.title || t("appUi.cannotOpen")}
+          code={phase.failure.format.code}
+          detail={phase.failure.format.detail}
+          onBack={handleCloseFailureView}
+        />
+      )}
+      {view === "reader" && ready && book && (
+        <WhisperFooter
+          progressStore={progressStore}
+          currentPage={0}
+          pageCount={1}
+          leafRange={null}
+          readingMode={settings.readingMode === "scroll" ? "scroll" : "paginated"}
+          scrollProgress={0}
+          chapterTitle={chapterBaseLabel || book.metadata.title}
+          experimental={book.sourceFormat === "pdf"}
+          chapterIndex={spineIndex}
+          totalChapters={book.spine.length}
+          linearSpine={spineLinear}
+          chapterNamed={chapterBaseLabel !== ""}
+          rtl={footerControls.pageProgression === "rtl"}
+          bookProgressPct={baselineProgressPct}
+          onSeekPage={handleSeekPage}
+          onSeekChapter={handleSeekChapter}
+          onSeekRatio={onCommitSeek}
+          chapterTicks={chapterTicks}
+          zenMode={view === "reader" && !mobileChrome && (readerZenMode || isFullscreen)}
+          contentAxis={contentAxis}
+          onCommitSeek={onCommitSeek}
+          onPreviewChange={onScrubPreviewChange}
+          mobile={mobileChrome}
+          toolsVisible={readerToolsVisible}
+          onToggleSidebar={handleFooterToggleSidebar}
+          sidebarOpen={isSidebarOpen}
+          onOpenSearch={!book.fixedLayout ? footerControls.toggleSearchPanel : undefined}
+          searchOpen={searchOpen}
+          onToggleAppearance={footerControls.toggleAppearancePanel}
+          appearanceOpen={menuOpen}
+          onOpenMore={footerControls.handleOpenMobileMore}
+          moreOpen={mobileMoreOpen}
+          statusAccessory={
+            // 唯一电量订阅：工具栏仅用 CSS 隐藏仍挂载，必须传实际可见态以释放 receiver。
+            <BatteryIndicator enabled={platformPrefs.batteryIndicatorEnabled && (!mobileChrome || readerToolsVisible)} />
+          }
+        />
+      )}
+      {view === "reader" && ready && footerControls.returnControlVisible && (
+        <ReaderReturnControl
+          back={footerControls.historyBackPlace}
+          forward={footerControls.historyForwardPlace}
+          onBack={footerControls.goHistoryBack}
+          onForward={footerControls.goHistoryForward}
+          placement={mobileChrome ? "phone" : "desktop"}
+          raised={mobileChrome && readerToolsVisible}
+        />
+      )}
+      {(moreSheetPresence.present || warming("more")) && (
+        <PanelPaintWarmup active={!moreSheetPresence.present}>
+          <MobileMoreSheet
+            closing={moreSheetPresence.closing}
+            onClose={handleCloseMoreSheet}
+            supportsKeepScreenOn={runtime.supportsReaderKeepScreenOn}
+            keepScreenOn={platformPrefs.keepScreenOnWhileReading}
+            onKeepScreenOnChange={platformPrefs.changeKeepScreenOnWhileReading}
+            supportsSystemStatusBar={runtime.supportsReaderSystemStatusBar}
+            hideSystemStatusBar={platformPrefs.hideReaderSystemStatusBar}
+            onHideSystemStatusBarChange={platformPrefs.changeHideReaderSystemStatusBar}
+            onOpenReadingSettings={handleOpenReadingSettingsFromMore}
+            showAiAssistant={IS_AI_EDITION && Boolean(libraryServices)}
+            onOpenAiAssistant={handleOpenAiAssistantFromMore}
+          />
+        </PanelPaintWarmup>
+      )}
+      {view === "reader" && (
+        <PanelPaintWarmup active={warming("reading") && !readingSettingsOpen}>
+          <ReaderReadingSettings
+            bookContentPermissions={bookContentPermissions}
+            textEncoding={book?.sourceFormat === "txt" ? book.textEncoding || "auto" : undefined}
+            onTextEncodingChange={handleTextEncodingChange}
+            open={readingSettingsOpen || warming("reading")}
+            presentation={mobileChrome ? "page" : "dialog"}
+            onClose={handleCloseReadingSettings}
+            tapRegions={footerControls.readerTapRegions}
+            onTapRegionsChange={platformPrefs.changeTapRegionPreferences}
+            tapRegionsScrollMode={settings.readingMode === "scroll"}
+            keepScreenOnWhileReading={runtime.supportsReaderKeepScreenOn ? platformPrefs.keepScreenOnWhileReading : undefined}
+            onKeepScreenOnWhileReadingChange={platformPrefs.changeKeepScreenOnWhileReading}
+            volumeKeyTurn={runtime.supportsVolumeKeyTurn ? platformPrefs.volumeKeyTurn : undefined}
+            onVolumeKeyTurnChange={platformPrefs.changeVolumeKeyTurn}
+            volumeKeyReverse={runtime.supportsVolumeKeyTurn ? platformPrefs.volumeKeyReverse : undefined}
+            onVolumeKeyReverseChange={platformPrefs.changeVolumeKeyReverse}
+            hideReaderSystemStatusBar={runtime.supportsReaderSystemStatusBar ? platformPrefs.hideReaderSystemStatusBar : undefined}
+            onHideReaderSystemStatusBarChange={platformPrefs.changeHideReaderSystemStatusBar}
+            batteryIndicatorEnabled={runtime.platform === "android" ? platformPrefs.batteryIndicatorEnabled : undefined}
+            onBatteryIndicatorChange={runtime.platform === "android" ? platformPrefs.changeBatteryIndicatorEnabled : undefined}
+            titlebarAutoHide={mobileChrome ? undefined : readerZenMode}
+            onTitlebarAutoHideChange={onReaderZenModeChange}
+            preloadNextChapter={settings.preloadNextChapter === true}
+            preloadNextChapterDisabled={book?.fixedLayout === true}
+            onPreloadNextChapterChange={settingsActions.setPreloadNextChapter}
+            seamlessChapterTurn={settings.seamlessChapterTurn === true}
+            onSeamlessChapterTurnChange={settingsActions.setSeamlessChapterTurn}
+          />
+        </PanelPaintWarmup>
+      )}
+      {logPresence.present && (
+        <LogPanel
+          items={logItems}
+          diagText={diagText}
+          closing={logPresence.closing}
+          onRefresh={onRefreshLogDiagnostics}
+          onClose={handleCloseLog}
+        />
+      )}
+      {view === "reader" && warming("bookmark-pages") && (
+        <PanelPaintWarmup active>
+          <BookmarkPagesPopover
+            warm
+            screen={WARM_BOOKMARK_PAGES_SCREEN}
+            onRemove={noopBookmarkPages}
+            onAdd={noopBookmarkPages}
+            onHint={noopBookmarkPages}
+            onClose={noopBookmarkPages}
+          />
+        </PanelPaintWarmup>
+      )}
+      {bookmarkPagesPresence.value && (
+        <BookmarkPagesPopover
+          screen={bookmarkPagesPresence.value}
+          closing={bookmarkPagesPresence.closing}
+          onRemove={handleRemoveBookmarkPages}
+          onAdd={handleAddBookmarkPage}
+          onHint={onHintBookmarks}
+          onClose={onCloseBookmarkPages}
+        />
+      )}
+      <ReaderOpening
+        visible={readerOpeningVisible}
+        title={readerOpeningTitle}
+        creator={readerOpeningCreator}
+        stage={phase.phase === "loading" ? t("notice.open.opening") : readerLoadFeedback?.text ?? t("notice.loading.position")}
+      />
+    </>
+  );
+});

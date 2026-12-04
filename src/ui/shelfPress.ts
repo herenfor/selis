@@ -56,9 +56,15 @@ export interface ShelfPressPointer {
   clientY: number;
 }
 
+export interface ShelfPressPoint {
+  x: number;
+  y: number;
+  pointerId?: number;
+}
+
 export interface ShelfPressCallbacks {
   longPressKind(pointerType: string): ShelfLongPress | null;
-  onLongPress(kind: ShelfLongPress, point: { x: number; y: number }): void;
+  onLongPress(kind: ShelfLongPress, point: ShelfPressPoint): void;
   setPhase(phase: ShelfPressPhase | null): void;
 }
 
@@ -179,7 +185,7 @@ export class ShelfPressGesture {
     this.consumed = true;
     this.clearTimers();
     this.callbacks.setPhase(null);
-    this.callbacks.onLongPress(kind, { x: press.x, y: press.y });
+    this.callbacks.onLongPress(kind, { x: press.x, y: press.y, pointerId: press.pointerId });
   }
 
   private finish(pointerId: number, cancelled: boolean): void {
@@ -241,7 +247,7 @@ export class ShelfGestureTail {
 
 export interface ShelfPressOptions {
   longPressKind(pointerType: string): ShelfLongPress | null;
-  onLongPress(kind: ShelfLongPress, point: { x: number; y: number }, element: HTMLElement): void;
+  onLongPress(kind: ShelfLongPress, point: ShelfPressPoint, element: HTMLElement): void;
 }
 
 export interface ShelfPressBindings {

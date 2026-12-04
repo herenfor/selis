@@ -14,7 +14,7 @@ export interface SheetDriver {
   /** Cancel any running motion and pin the sheet at `offset`. */
   hold(offset: number): void;
   /** Animate from → to; `done` runs only if this animation finished (not canceled). */
-  animate(from: number, to: number, kind: SheetSettle, done: () => void): void;
+  animate(from: number, to: number, kind: SheetSettle, done: () => void, velocityPxPerMs?: number): void;
   /** Back at rest: drop the motion's own styles and animations. */
   rest(): void;
   /** Offset that puts the sheet's top where the collapsed layout will put it (measured on the current layout). */
@@ -25,7 +25,7 @@ export interface SheetDriver {
    */
   commitLayout(expanded: boolean, ready: (offset: number) => void): void;
   /** Start the logical close (closing state, backdrop) and play the exit from `from`. */
-  dismiss(from: number): void;
+  dismiss(from: number, velocityPxPerMs?: number): void;
   /** Stop everything for good (unmount): cancel animations and clear styles. */
   release(): void;
 }
@@ -56,40 +56,45 @@ export class SheetMotion {
     this.driver.hold(this.origin + offset);
   }
 
-  settle(ticket: number, kind: SheetSettle): void {
+  settle(ticket: number, kind: SheetSettle, velocityPxPerMs = 0): void {
     if (ticket !== this.generation || !this.dragging) return;
     this.dragging = false;
     const from = this.driver.readOffset();
     this.driver.hold(from);
     const completion = ++this.generation;
     const current = () => completion === this.generation;
-    const springTo0 = (offset: number) => {
+    const callAnimate = (start: number, to: number, k: SheetSettle, done: () => void, v: number) => {
+      if (v !== 0) this.driver.animate(start, to, k, done, v);
+      else this.driver.animate(start, to, k, done);
+    };
+    const springTo0 = (offset: number, v = 0) => {
       if (!current()) return;
       if (Math.abs(offset) < 0.5) {
         this.driver.rest();
         return;
       }
       this.driver.hold(offset);
-      this.driver.animate(offset, 0, kind, () => { if (current()) this.driver.rest(); });
+      callAnimate(offset, 0, kind, () => { if (current()) this.driver.rest(); }, v);
     };
     switch (kind) {
       case "stay":
-        springTo0(from);
+        springTo0(from, velocityPxPerMs);
         return;
       case "dismiss":
-        this.driver.dismiss(from);
+        if (velocityPxPerMs !== 0) this.driver.dismiss(from, velocityPxPerMs);
+        else this.driver.dismiss(from);
         return;
       case "expand":
         // Taller layout first; it is held at the old visual top and eased up.
-        this.driver.commitLayout(true, springTo0);
+        this.driver.commitLayout(true, (offset) => springTo0(offset, velocityPxPerMs));
         return;
       case "collapse": {
         // Move down on the tall layout, then commit the short one where it already is;
         // the sheet never lifts off the bottom edge in between.
         const target = this.driver.collapsedOffset();
-        this.driver.animate(from, target, kind, () => {
-          if (current()) this.driver.commitLayout(false, springTo0);
-        });
+        callAnimate(from, target, kind, () => {
+          if (current()) this.driver.commitLayout(false, (offset) => springTo0(offset, 0));
+        }, velocityPxPerMs);
         return;
       }
     }

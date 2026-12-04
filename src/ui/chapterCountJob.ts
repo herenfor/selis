@@ -1,7 +1,12 @@
-import { parseInertHtml } from "../core/inertHtml";
 import { resolveArchiveHref } from "../core/archiveReferences";
 import { resolvePath } from "../core/paths";
 import type { Book } from "../core/types";
+import {
+  countStructuralMarkup,
+  getChapterPipelineClient,
+  type ChapterPipelineClient,
+  type CountChapterItem,
+} from "../features/chapter-pipeline";
 import { normalizeChapterMarkup } from "../render/chapterDocument";
 import {
   hasStructurallyExcludedAncestor,
@@ -43,9 +48,12 @@ export function createDefaultIdleScheduler(): IdleScheduler {
 }
 
 export interface ChapterCountJobServer {
+  readonly bookSessionId?: string;
   textFor(path: string): string | undefined;
   /** On-demand read for lazily decompressed archives; preferred when present. */
   readTextFor?(path: string, signal?: AbortSignal): Promise<string>;
+  /** Structural count already computed when this chapter was analyzed in the Worker. */
+  cachedStructuralCount?(path: string): number | undefined;
 }
 
 export interface ChapterCountJobOptions {
@@ -63,6 +71,8 @@ export interface ChapterCountJobOptions {
   maxPerSlice?: number;
   /** HTML parser; it receives markup already normalized like the rendered chapter. */
   parse?: (text: string) => Document;
+  /** Optional chapter-pipeline Worker client override (for tests). */
+  pipeline?: ChapterPipelineClient;
   onCount(index: number, value: number): void;
   onCounts?(counts: Array<[number, number]>): void;
   onError?(index: number): void;
@@ -108,6 +118,9 @@ export function createChapterCountJob(options: ChapterCountJobOptions): { cancel
   let scheduled: number | null = null;
   // Async reads go one chapter per idle slice so foreground chapter loads keep priority.
   const asyncRead = typeof options.server.readTextFor === "function";
+  const pipeline = options.pipeline ?? getChapterPipelineClient();
+  const useWorkerBatch = !options.parse && pipeline.hasWorker;
+  const asyncSlice = asyncRead || useWorkerBatch;
   const maxPerSlice = Math.max(1, Math.min(4, Math.floor(options.maxPerSlice ?? (asyncRead ? 1 : 4))));
   /** Exactly one slice runs at a time; a new idle callback is requested only after it settles. */
   let running = false;
@@ -119,29 +132,49 @@ export function createChapterCountJob(options: ChapterCountJobOptions): { cancel
   const readText = (path: string): string | undefined | Promise<string> =>
     asyncRead ? options.server.readTextFor!(path, controller.signal) : options.server.textFor(path);
 
-  /** Runs synchronously for a sync server; only a real async read yields. */
+  const reportError = (index: number, issue?: string): void => {
+    // A failed read stays an error (incomplete weights), never a counted 0.
+    options.onError?.(index);
+    if (issue) options.onIssue?.(issue);
+  };
+
+  /** Runs synchronously for a sync server without Worker; async reads & Worker batches yield cleanly. */
   const runSlice = async (): Promise<void> => {
     const counts: Array<[number, number]> = [];
+    const workerItems: CountChapterItem[] = [];
     for (let processed = 0; processed < maxPerSlice && cursor < indices.length; processed++) {
       const index = indices[cursor++];
       let value: number | null = null;
       let issue: string | undefined;
+      let queuedForWorker = false;
       try {
         const item = options.book.spine[index];
         const manifest = options.book.manifest.get(item.idref);
         if (!manifest) {
           issue = `chapter ${index}: manifest item missing`;
         } else {
-          const path = options.book.archiveReferences ? resolveArchiveHref(options.book.archiveReferences, options.book.opfPath, manifest.href).path : resolvePath(options.book.opfPath, manifest.href);
-          const raw = readText(path);
-          const text = typeof raw === "string" || raw === undefined ? raw : await raw;
-          if (!current()) return;
-          if (text === undefined) {
-            issue = `chapter ${index}: text resource missing (${path})`;
+          const path = options.book.archiveReferences
+            ? resolveArchiveHref(options.book.archiveReferences, options.book.opfPath, manifest.href).path
+            : resolvePath(options.book.opfPath, manifest.href);
+          const cached = !options.parse ? options.server.cachedStructuralCount?.(path) : undefined;
+          if (cached !== undefined) {
+            value = cached;
           } else {
-            // Same self-closing normalization as the rendered chapter: a raw
-            // `<script/>` would otherwise swallow the body and count as 0.
-            value = countStructuralChapter((options.parse ?? parseInertHtml)(normalizeChapterMarkup(text)));
+            const raw = readText(path);
+            const text = typeof raw === "string" || raw === undefined ? raw : await raw;
+            if (!current()) return;
+            if (text === undefined) {
+              issue = `chapter ${index}: text resource missing (${path})`;
+            } else if (options.parse) {
+              // Same self-closing normalization as the rendered chapter: a raw
+              // `<script/>` would otherwise swallow the body and count as 0.
+              value = countStructuralChapter(options.parse(normalizeChapterMarkup(text)));
+            } else if (useWorkerBatch) {
+              workerItems.push({ index, path, html: text });
+              queuedForWorker = true;
+            } else {
+              value = countStructuralMarkup(text);
+            }
           }
         }
       } catch (error) {
@@ -149,15 +182,40 @@ export function createChapterCountJob(options: ChapterCountJobOptions): { cancel
         issue = `chapter ${index}: ${error instanceof Error ? error.message : String(error)}`;
       }
       if (!current()) return;
+      if (queuedForWorker) continue;
       if (value === null) {
-        // A failed read stays an error (incomplete weights), never a counted 0.
-        options.onError?.(index);
-        if (issue) options.onIssue?.(issue);
+        reportError(index, issue);
       } else {
         counts.push([index, value]);
         if (!options.onCounts) options.onCount(index, value);
       }
     }
+
+    if (workerItems.length > 0) {
+      try {
+        const batchResults = await pipeline.countBatch({
+          bookSessionId: options.server.bookSessionId,
+          items: workerItems,
+          signal: controller.signal,
+        });
+        if (!current()) return;
+        for (const item of batchResults) {
+          if (item.value === undefined) {
+            reportError(item.index, item.error ? `chapter ${item.index}: ${item.error}` : undefined);
+          } else {
+            counts.push([item.index, item.value]);
+            if (!options.onCounts) options.onCount(item.index, item.value);
+          }
+        }
+      } catch (error) {
+        if (!current()) return;
+        const message = error instanceof Error ? error.message : String(error);
+        for (const item of workerItems) {
+          reportError(item.index, `chapter ${item.index}: ${message}`);
+        }
+      }
+    }
+
     if (!current()) return;
     if (counts.length > 0 && options.onCounts) options.onCounts(counts);
   };
@@ -176,7 +234,7 @@ export function createChapterCountJob(options: ChapterCountJobOptions): { cancel
         running = false;
         schedule();
       };
-      if (!asyncRead) {
+      if (!asyncSlice) {
         // Sync source: the whole slice already ran inside runSlice's first tick.
         void runSlice().catch(() => undefined);
         settle();

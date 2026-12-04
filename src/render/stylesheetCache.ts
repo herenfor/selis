@@ -9,7 +9,10 @@ export interface StylesheetLease {
   release(): void;
 }
 
-export type StylesheetInputs = Pick<CssRewriteOptions, "archiveReferences" | "getText" | "maxEm">;
+export type StylesheetInputs = Pick<CssRewriteOptions, "archiveReferences" | "getText" | "maxEm"> & {
+  /** Optional chapter-scoped URL resolver used to check if previously unresolved deps are now available. */
+  readonly availableUrlFor?: (path: string) => string | undefined;
+};
 
 interface Entry {
   path: string;
@@ -22,6 +25,13 @@ interface Entry {
   bytes: number;
   users: number;
   retired: boolean;
+}
+
+export interface PreRewrittenStylesheet {
+  readonly css: string;
+  readonly texts: ReadonlyArray<readonly [string, string | undefined]>;
+  readonly resources: readonly string[];
+  readonly unresolvedResources: readonly string[];
 }
 
 /** One book's external CSS only. Live leases cannot be evicted by another chapter. */
@@ -37,13 +47,85 @@ export class StylesheetCache {
     private readonly budget = { maxBytes: 4 * 1024 * 1024, maxEntries: 32 },
   ) {}
 
+  private isEntryValid(
+    previous: Entry | undefined,
+    getText: (path: string) => string | undefined,
+    options: StylesheetInputs,
+    maxEm: number,
+    fallbackResolver?: (path: string) => string | undefined,
+  ): previous is Entry {
+    if (!previous) return false;
+    if (previous.references !== options.archiveReferences || previous.maxEm !== maxEm) return false;
+    if (![...previous.texts].every(([dependency, text]) => getText(dependency) === text)) return false;
+    const resolveUrl = options.availableUrlFor ?? fallbackResolver;
+    if (resolveUrl && previous.unresolvedResources.some((dependency) => resolveUrl(dependency) !== undefined)) {
+      return false;
+    }
+    return true;
+  }
+
+  /** Return an existing valid lease without rewriting on the main thread. */
+  peek(path: string, options: StylesheetInputs = {}): StylesheetLease | undefined {
+    if (this.closed) return undefined;
+    const getText = options.getText ?? this.readText;
+    const maxEm = options.maxEm ?? TEXT_MEASURE.maxEm;
+    const previous = this.entries.get(path);
+    if (this.isEntryValid(previous, getText, options, maxEm)) {
+      this.entries.delete(path);
+      this.entries.set(path, previous);
+      return this.lease(previous);
+    }
+    return undefined;
+  }
+
+  /** Adopt a Worker-rewritten stylesheet into the shared per-book cache. */
+  store(
+    path: string,
+    rewritten: PreRewrittenStylesheet,
+    options: StylesheetInputs = {},
+  ): StylesheetLease | undefined {
+    if (this.closed) return undefined;
+    const maxEm = options.maxEm ?? TEXT_MEASURE.maxEm;
+    const existing = this.peek(path, options);
+    if (existing) return existing;
+    const previous = this.entries.get(path);
+    if (previous) this.retire(previous);
+    const texts = new Map<string, string | undefined>(rewritten.texts);
+    const resources = new Set<string>(rewritten.resources);
+    const unresolvedResources = [...rewritten.unresolvedResources];
+    const bytes =
+      rewritten.css.length * 5 +
+      [...texts.values()].reduce<number>((n, value) => n + (value?.length ?? 0) * 2, 0);
+    if (bytes > this.budget.maxBytes || this.budget.maxEntries <= 0) return undefined;
+    while (this.bytes + bytes > this.budget.maxBytes || this.live.size >= this.budget.maxEntries) {
+      const oldest = [...this.entries.values()].find((entry) => entry.users === 0);
+      if (!oldest) return undefined;
+      this.retire(oldest);
+    }
+    const entry: Entry = {
+      path,
+      url: URL.createObjectURL(new Blob([rewritten.css], { type: "text/css" })),
+      references: options.archiveReferences,
+      maxEm,
+      texts,
+      resources,
+      unresolvedResources,
+      bytes,
+      users: 0,
+      retired: false,
+    };
+    this.entries.set(path, entry);
+    this.live.add(entry);
+    this.bytes += bytes;
+    return this.lease(entry);
+  }
+
   acquire(path: string, options: StylesheetInputs = {}): StylesheetLease | undefined {
     if (this.closed) return undefined;
     const getText = options.getText ?? this.readText;
     const maxEm = options.maxEm ?? TEXT_MEASURE.maxEm;
     const previous = this.entries.get(path);
-    if (previous && previous.references === options.archiveReferences && previous.maxEm === maxEm &&
-        [...previous.texts].every(([dependency, text]) => getText(dependency) === text)) {
+    if (this.isEntryValid(previous, getText, options, maxEm, this.urlFor)) {
       this.entries.delete(path);
       this.entries.set(path, previous);
       return this.lease(previous);

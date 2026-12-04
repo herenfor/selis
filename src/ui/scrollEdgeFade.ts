@@ -9,21 +9,28 @@ export function scrollEdgeState(element: Pick<HTMLElement, "scrollTop" | "client
 }
 
 const EDGE_FADE_LAYOUT_PROPS = {
-  "--edge-fade-gap": (style: CSSStyleDeclaration) => style.display.includes("flex") || style.display.includes("grid") ? style.rowGap : "",
-  "--edge-fade-pad-top": (style: CSSStyleDeclaration) => style.paddingTop,
-  "--edge-fade-pad-bottom": (style: CSSStyleDeclaration) => style.paddingBottom,
-  "--edge-fade-pad-left": (style: CSSStyleDeclaration) => style.paddingLeft,
-  "--edge-fade-pad-right": (style: CSSStyleDeclaration) => style.paddingRight,
+  "--edge-fade-gap": (style: CSSStyleDeclaration) => {
+    const display = style.display ?? "";
+    const flexDirection = style.flexDirection ?? "";
+    return (display.includes("flex") && flexDirection !== "row") || display.includes("grid")
+      ? (style.rowGap || "0px")
+      : "";
+  },
+  "--edge-fade-pad-top": (style: CSSStyleDeclaration) => style.paddingTop || "0px",
+  "--edge-fade-pad-bottom": (style: CSSStyleDeclaration) => style.paddingBottom || "0px",
+  "--edge-fade-pad-left": (style: CSSStyleDeclaration) => style.paddingLeft || "0px",
+  "--edge-fade-pad-right": (style: CSSStyleDeclaration) => style.paddingRight || "0px",
 } as const;
 
 /**
- * The scroller's gap and padding, for the touch fade bars that sit in its
+ * The scroller's gap and padding, for the sticky fade bars that sit in its
  * flow (scrollEdgeFade.css). Read on attach and resize, never while scrolling.
  */
 function writeEdgeFadeLayout(element: HTMLElement): void {
   const view = element.ownerDocument.defaultView;
   if (typeof view?.getComputedStyle !== "function") return;
   const style = view.getComputedStyle(element);
+  if (!style) return;
   for (const [name, read] of Object.entries(EDGE_FADE_LAYOUT_PROPS)) {
     const value = read(style);
     const length = value && value !== "normal" ? value : "0px";

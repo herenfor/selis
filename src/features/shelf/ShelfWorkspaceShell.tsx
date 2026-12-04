@@ -1,0 +1,370 @@
+import { memo, useCallback, useMemo, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
+import type { ReaderSettings, Theme } from "../../render/settings";
+import type { RuntimeCapabilities } from "../../platform/runtimeCapabilities";
+import { isTauriEnv } from "../reader-runtime/portableProgressHelpers";
+import type { useReaderChromeRuntime } from "../reader-runtime/useReaderChromeRuntime";
+import type { useShelfImportsAndLibrary } from "./useShelfImportsAndLibrary";
+import type { CorpusConcurrencyPreference } from "../ai/indexing/corpusConcurrencyPreference";
+import { ShelfView, type createShelfSessionMemory } from "../../ui/ShelfView";
+import { ReadingLetterView } from "../../ui/readingLetter/ReadingLetterView";
+import { paperToneForAppTheme } from "../../ui/readingLetter/ReadingLetterTitlePreview";
+import type { useReadingLetterHost } from "../../ui/readingLetter/useReadingLetterHost";
+import type { useShelfSpaces } from "../../ui/privateShelf/useShelfSpaces";
+import type { useShelfEntriesState, ShelfNotice } from "../../ui/useShelfLibrary";
+import type { LibraryOrganization, ShelfScope } from "../../ui/libraryOrganization";
+import { shelfLibraryView } from "../../ui/libraryLoad";
+import { shelfThumbnailProvider, type ShelfEntry } from "../../ui/shelf";
+import type { ShelfReturn } from "../../ui/useShelfReturn";
+import type { ImportFolderTarget } from "../../ui/useBookImport";
+import { importEntryCopyChoiceSupported, libraryCopyChoice } from "../../ui/librarySettings";
+import type { useCustomThemes } from "../../ui/useCustomThemes";
+import type { useReaderSettings } from "../../ui/useReaderSettings";
+import type { useReaderTabActions } from "../../ui/useReaderTabs";
+import type { useBookOpen } from "../../ui/useBookOpen";
+import type { useLibrarySearchRuntime, useLibrarySearchResults } from "../../ui/useLibrarySearch";
+import type { ReaderPanelId } from "../../ui/readerForeground";
+import type { documentThemeAttributes } from "../../ui/themeTransitionHost";
+import { useUiText } from "../../ui/localization/UiLanguageProvider";
+
+type ShelfSessionMemory = ReturnType<typeof createShelfSessionMemory>;
+type ReadingLetterHost = ReturnType<typeof useReadingLetterHost>;
+type ShelfSpacesController = ReturnType<typeof useShelfSpaces>;
+type LibraryLoadState = ReturnType<typeof useShelfEntriesState>["libraryLoad"];
+type CustomThemesController = ReturnType<typeof useCustomThemes>;
+type PlatformPrefs = ReturnType<typeof useReaderChromeRuntime>["platformPrefs"];
+type WorkspaceLibrary = ReturnType<typeof useShelfImportsAndLibrary>["workspaceLibrary"];
+type ReaderSettingsActions = ReturnType<typeof useReaderSettings>["settingsActions"];
+type ShelfReaderTabsProp = ReturnType<typeof useReaderTabActions>["shelfReaderTabs"];
+type LibrarySearchRuntimeResult = ReturnType<typeof useLibrarySearchRuntime>;
+type CrossBookResults = ReturnType<typeof useLibrarySearchResults>;
+type AppThemeAttributes = ReturnType<typeof documentThemeAttributes>;
+
+export interface ShelfWorkspaceShellProps {
+  readonly runtime: RuntimeCapabilities;
+  readonly phoneChrome: boolean;
+  readonly mobileChrome: boolean;
+  readonly activeLetter: ReadingLetterHost["activeLetter"];
+  readonly readingLetter: ReadingLetterHost;
+  readonly appThemeAttributes: AppThemeAttributes;
+  readonly shelfReturn: ShelfReturn;
+  readonly shelfError: string | null;
+  readonly shelfSpaces: ShelfSpacesController;
+  readonly libraryServices: boolean;
+  readonly shelfEntries: ShelfEntry[];
+  readonly entryByContentHashRef: MutableRefObject<Map<string, ShelfEntry>>;
+  readonly organization: LibraryOrganization;
+  readonly organizationSettled: boolean;
+  readonly shelfScope: ShelfScope;
+  readonly setShelfScope: Dispatch<SetStateAction<ShelfScope>>;
+  readonly shelfSessionMemory: ShelfSessionMemory;
+  readonly workspaceLibrary: WorkspaceLibrary;
+  readonly settings: ReaderSettings;
+  readonly onThemeChange: (theme: Theme, options?: { animate?: boolean }) => void;
+  readonly customThemes: CustomThemesController;
+  readonly platformPrefs: PlatformPrefs;
+  readonly readerZenMode: boolean;
+  readonly onReaderZenModeChange: (zen: boolean) => void;
+  readonly settingsActions: ReaderSettingsActions;
+  readonly uiScale: number;
+  readonly openPanel: (panel: ReaderPanelId) => void;
+  readonly libraryLoad: LibraryLoadState;
+  readonly onOpenFromShelf: (id: string) => void;
+  readonly shelfReaderTabs: ShelfReaderTabsProp;
+  readonly registerShelfBackHandler: (handler: (() => boolean) | null) => void;
+  readonly reportShelfBackActive: (active: boolean) => void;
+  readonly shelfSearchMode: "metadata" | "body";
+  readonly onShelfSearchModeChange: (mode: "metadata" | "body") => void;
+  readonly librarySearch: LibrarySearchRuntimeResult;
+  readonly crossBookPanelResults: CrossBookResults;
+  readonly searchNavigationBusy: boolean;
+  readonly onLibrarySearchQueryChange: (query: string) => void;
+  readonly onStartLibraryIndex: () => void;
+  readonly onDeferLibraryIndex: () => void;
+  readonly onCancelLibraryIndex: () => void;
+  readonly onRebuildTextIndex: () => void;
+  readonly onClearTextIndex: () => void;
+  readonly onCorpusConcurrencyChange: (mode: CorpusConcurrencyPreference["mode"], concurrency: number) => void;
+  readonly onShelfOpen: ReturnType<typeof useBookOpen>["handleShelfOpen"];
+  readonly setShelfNotice: Dispatch<SetStateAction<ShelfNotice | null>>;
+}
+
+export const ShelfWorkspaceShell = memo(function ShelfWorkspaceShell({
+  runtime,
+  phoneChrome,
+  mobileChrome,
+  activeLetter,
+  readingLetter,
+  appThemeAttributes,
+  shelfReturn,
+  shelfError,
+  shelfSpaces,
+  libraryServices,
+  shelfEntries,
+  entryByContentHashRef,
+  organization,
+  organizationSettled,
+  shelfScope,
+  setShelfScope,
+  shelfSessionMemory,
+  workspaceLibrary,
+  settings,
+  onThemeChange,
+  customThemes,
+  platformPrefs,
+  readerZenMode,
+  onReaderZenModeChange,
+  settingsActions,
+  uiScale,
+  openPanel,
+  libraryLoad,
+  onOpenFromShelf,
+  shelfReaderTabs,
+  registerShelfBackHandler,
+  reportShelfBackActive,
+  shelfSearchMode,
+  onShelfSearchModeChange,
+  librarySearch,
+  crossBookPanelResults,
+  searchNavigationBusy,
+  onLibrarySearchQueryChange,
+  onStartLibraryIndex,
+  onDeferLibraryIndex,
+  onCancelLibraryIndex,
+  onRebuildTextIndex,
+  onClearTextIndex,
+  onCorpusConcurrencyChange,
+  onShelfOpen,
+  setShelfNotice,
+}: ShelfWorkspaceShellProps) {
+  const { t } = useUiText();
+  const {
+    librarySearchSnapshot,
+    logicalCores,
+    corpusConcurrencyPreference,
+    recommendedCorpusConcurrency,
+  } = librarySearch;
+
+  const handleLetterNotice = useCallback(
+    (text: string) => setShelfNotice({ kind: "ok", text }),
+    [setShelfNotice],
+  );
+  const handleImportFolder = useCallback(() => {
+    void workspaceLibrary.handleOpenFolderImport();
+  }, [workspaceLibrary]);
+  const handleOpenDiagnostics = useCallback(() => openPanel("log"), [openPanel]);
+  const handleImport = useCallback(() => {
+    void workspaceLibrary.handleChooseBooks();
+  }, [workspaceLibrary]);
+  const handleImportIntoFolder = useCallback((target: ImportFolderTarget) => {
+    void workspaceLibrary.handleChooseBooks(target);
+  }, [workspaceLibrary]);
+  const handleExportBooks = useCallback((entries?: ShelfEntry[]) => {
+    void workspaceLibrary.startBookSourceExport(entries);
+  }, [workspaceLibrary]);
+  const handleImportKoreader = useCallback(() => {
+    void workspaceLibrary.startKoreaderImport();
+  }, [workspaceLibrary]);
+  const handleImportLegacyArchive = useCallback(() => {
+    void workspaceLibrary.handleLegacyImportArchive();
+  }, [workspaceLibrary]);
+
+  const shelfSwitch = useMemo(() => (
+    runtime.supportsPrivateShelf
+      ? {
+          active: shelfSpaces.space.kind,
+          spaces: ["private"] as const,
+          privateConfigured: shelfSpaces.privateConfigured,
+          onSelect: (kind: "library" | "private") => {
+            void shelfSpaces.select(kind);
+          },
+          onLock: shelfSpaces.lock,
+        }
+      : undefined
+  ), [runtime.supportsPrivateShelf, shelfSpaces]);
+
+  const shelfMove = useMemo(() => (
+    runtime.supportsPrivateShelf
+      ? {
+          direction: (shelfSpaces.space.kind === "private" ? "toLibrary" : "toPrivate") as "toLibrary" | "toPrivate",
+          onMove: (entry: ShelfEntry) => {
+            void shelfSpaces.requestMove(entry);
+          },
+        }
+      : undefined
+  ), [runtime.supportsPrivateShelf, shelfSpaces]);
+
+  const bodySearch = useMemo(() => {
+    if (!libraryServices) return undefined;
+    return {
+      query: librarySearchSnapshot.query,
+      onQueryChange: onLibrarySearchQueryChange,
+      results: crossBookPanelResults,
+      status: librarySearchSnapshot.searchStatus,
+      processed: librarySearchSnapshot.indexSummary.indexed,
+      total: librarySearchSnapshot.indexSummary.total,
+      truncated: librarySearchSnapshot.results.length > 100,
+      errorMessage: librarySearchSnapshot.searchError,
+      navigationBusy: searchNavigationBusy,
+      indexStatus: librarySearchSnapshot.indexState,
+      indexProgress: {
+        total: librarySearchSnapshot.indexState === "indexing" || librarySearchSnapshot.indexState === "cancelling"
+          ? librarySearchSnapshot.indexProgress.total
+          : librarySearchSnapshot.indexSummary.total,
+        completed: librarySearchSnapshot.indexState === "indexing" || librarySearchSnapshot.indexState === "cancelling"
+          ? librarySearchSnapshot.indexProgress.completed
+          : librarySearchSnapshot.indexSummary.indexed,
+        pending: librarySearchSnapshot.indexSummary.pending,
+        currentBookTitle: librarySearchSnapshot.indexProgress.titles.join(t("notice.listSep")) || undefined,
+      },
+      indexErrorMessage: librarySearchSnapshot.rebuildRequested
+        ? t("notice.index.rebuildWarning")
+        : librarySearchSnapshot.indexError,
+      onStartIndex: onStartLibraryIndex,
+      onDeferIndex: onDeferLibraryIndex,
+      onCancelIndex: onCancelLibraryIndex,
+      onRebuildIndex: onRebuildTextIndex,
+      onClearIndex: onClearTextIndex,
+      concurrencyMode: corpusConcurrencyPreference.mode,
+      concurrency: corpusConcurrencyPreference.maxConcurrency,
+      detectedCores: logicalCores,
+      recommendedConcurrency: recommendedCorpusConcurrency,
+      onConcurrencyChange: onCorpusConcurrencyChange,
+      onSelect: (panelResult: { readonly id: string }) => {
+        const result = crossBookPanelResults.find((candidate) => candidate.id === panelResult.id);
+        if (!result) return;
+        const entry = entryByContentHashRef.current.get(result.hit.contentHash);
+        if (entry) void onShelfOpen(entry.id, result.hit, result.textHits, result.occurrence);
+      },
+    };
+  }, [
+    corpusConcurrencyPreference.maxConcurrency,
+    corpusConcurrencyPreference.mode,
+    crossBookPanelResults,
+    entryByContentHashRef,
+    librarySearchSnapshot,
+    libraryServices,
+    logicalCores,
+    onCancelLibraryIndex,
+    onClearTextIndex,
+    onCorpusConcurrencyChange,
+    onDeferLibraryIndex,
+    onLibrarySearchQueryChange,
+    onRebuildTextIndex,
+    onShelfOpen,
+    onStartLibraryIndex,
+    recommendedCorpusConcurrency,
+    searchNavigationBusy,
+    t,
+  ]);
+
+  if (activeLetter) {
+    return (
+      <ReadingLetterView
+        key={activeLetter.periodKey}
+        letter={activeLetter}
+        paper={paperToneForAppTheme(appThemeAttributes.theme, appThemeAttributes.tone)}
+        log={readingLetter.log}
+        letterState={readingLetter.letterState}
+        onLetterStateChange={readingLetter.updateLetterState}
+        entries={shelfEntries}
+        thumbnailProvider={shelfThumbnailProvider}
+        platform={runtime.platform}
+        onBack={readingLetter.closeLetter}
+        onNotice={handleLetterNotice}
+      />
+    );
+  }
+
+  if (!shelfReturn.visible) return null;
+
+  const isNativeDesktopOrAndroid = runtime.platform !== "web" && isTauriEnv();
+
+  return (
+    <div
+      className={`shelf-stack${shelfReturn.preparing ? " is-preparing" : ""}${shelfReturn.covering ? " is-covering" : ""}`}
+      aria-hidden={shelfReturn.preparing || undefined}
+      {...(shelfReturn.preparing ? { inert: "" } : {})}
+    >
+      {shelfError && (
+        <div className="shelf-error" role="alert">
+          {shelfError}
+        </div>
+      )}
+      <ShelfView
+        key={shelfSpaces.token ?? "library"}
+        shelfSwitch={shelfSwitch}
+        libraryServices={libraryServices}
+        compact={phoneChrome}
+        entries={workspaceLibrary.shelfDisplayEntries}
+        organization={organization}
+        scope={shelfScope}
+        onScopeChange={setShelfScope}
+        sessionMemory={shelfSessionMemory}
+        onApplyOrganization={workspaceLibrary.handleApplyOrganization}
+        busy={workspaceLibrary.shelfBusy}
+        returning={shelfReturn.preparing || shelfReturn.covering}
+        importActive={workspaceLibrary.importActive}
+        onImportFolder={libraryServices ? handleImportFolder : undefined}
+        saveFileActive={workspaceLibrary.saveFileActive}
+        lanTransferActive={workspaceLibrary.lanTransferActive}
+        // Android keeps originals only for 导入书, so its one switch lives in settings.
+        copyToLibrary={libraryServices && importEntryCopyChoiceSupported() ? libraryCopyChoice(workspaceLibrary.librarySettings) : undefined}
+        onCopyToLibraryChange={workspaceLibrary.handleCopyToLibraryChange}
+        onLibraryLocationChanged={workspaceLibrary.handleLibraryLocationChanged}
+        onOpenLanTransfer={runtime.supportsLanTransfer && libraryServices ? workspaceLibrary.handleOpenLanSave : undefined}
+        theme={settings.theme}
+        onThemeChange={onThemeChange}
+        customThemes={customThemes}
+        hideReaderSystemStatusBar={runtime.supportsReaderSystemStatusBar ? platformPrefs.hideReaderSystemStatusBar : undefined}
+        onHideReaderSystemStatusBarChange={platformPrefs.changeHideReaderSystemStatusBar}
+        keepScreenOnWhileReading={runtime.supportsReaderKeepScreenOn ? platformPrefs.keepScreenOnWhileReading : undefined}
+        onKeepScreenOnWhileReadingChange={platformPrefs.changeKeepScreenOnWhileReading}
+        volumeKeyTurn={runtime.supportsVolumeKeyTurn ? platformPrefs.volumeKeyTurn : undefined}
+        onVolumeKeyTurnChange={platformPrefs.changeVolumeKeyTurn}
+        volumeKeyReverse={runtime.supportsVolumeKeyTurn ? platformPrefs.volumeKeyReverse : undefined}
+        onVolumeKeyReverseChange={platformPrefs.changeVolumeKeyReverse}
+        batteryIndicatorEnabled={runtime.platform === "android" ? platformPrefs.batteryIndicatorEnabled : undefined}
+        onBatteryIndicatorChange={runtime.platform === "android" ? platformPrefs.changeBatteryIndicatorEnabled : undefined}
+        titlebarAutoHide={mobileChrome ? undefined : readerZenMode}
+        onTitlebarAutoHideChange={onReaderZenModeChange}
+        preloadNextChapter={settings.preloadNextChapter === true}
+        onPreloadNextChapterChange={settingsActions.setPreloadNextChapter}
+        seamlessChapterTurn={settings.seamlessChapterTurn === true}
+        onSeamlessChapterTurnChange={settingsActions.setSeamlessChapterTurn}
+        uiScale={uiScale}
+        onUiScaleChange={settingsActions.setUiScale}
+        tapRegions={platformPrefs.tapRegions}
+        onTapRegionsChange={platformPrefs.changeTapRegionPreferences}
+        tapRegionsScrollMode={settings.readingMode === "scroll"}
+        touchUi={mobileChrome}
+        onOpenDiagnostics={libraryServices ? handleOpenDiagnostics : undefined}
+        libraryState={shelfLibraryView(libraryLoad, shelfEntries.length > 0, organizationSettled)}
+        onRetryLibraryLoad={workspaceLibrary.retryLibraryLoad}
+        onOpen={onOpenFromShelf}
+        readerTabs={shelfReaderTabs}
+        onImport={handleImport}
+        onImportIntoFolder={handleImportIntoFolder}
+        onImportContextChange={workspaceLibrary.handleImportContextChange}
+        externalDropFolderId={workspaceLibrary.dropFolderId}
+        onDelete={workspaceLibrary.handleShelfDelete}
+        onDeleteMany={workspaceLibrary.handleShelfDeleteMany}
+        registerBackHandler={registerShelfBackHandler}
+        onBackAvailabilityChange={reportShelfBackActive}
+        onExportArchive={libraryServices ? workspaceLibrary.handleExportArchive : undefined}
+        onExportBooks={isNativeDesktopOrAndroid && libraryServices ? handleExportBooks : undefined}
+        onRevealSource={runtime.supportsRevealSource && libraryServices ? workspaceLibrary.handleRevealSource : undefined}
+        cloudUpload={runtime.supportsCloudSync && libraryServices && shelfSpaces.space.kind !== "private"}
+        shelfMove={shelfMove}
+        onImportArchive={workspaceLibrary.handleImportArchive}
+        onImportKoreader={isNativeDesktopOrAndroid ? handleImportKoreader : undefined}
+        onImportReadest={isNativeDesktopOrAndroid ? workspaceLibrary.openReadestImport : undefined}
+        onImportLegacyArchive={isNativeDesktopOrAndroid && libraryServices ? handleImportLegacyArchive : undefined}
+        readingLetterSlip={readingLetter.slip}
+        thumbnailProvider={shelfThumbnailProvider}
+        searchMode={libraryServices ? shelfSearchMode : "metadata"}
+        onSearchModeChange={libraryServices ? onShelfSearchModeChange : undefined}
+        bodySearch={bodySearch}
+      />
+    </div>
+  );
+});

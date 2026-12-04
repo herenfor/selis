@@ -3,7 +3,7 @@ import { flushSync } from "react-dom";
 import type { ReaderSettings, Theme } from "../render/settings";
 import type { ReaderHandle } from "./ReaderView";
 import { createThemeTransitionController, type ThemeTransitionController, type ThemeTransitionHost } from "./themeTransition";
-import { isDarkReaderTheme } from "../config/readerPalette";
+import { isDarkReaderTheme, resolveReaderPalette } from "../config/readerPalette";
 import { customThemeTokens, isCustomThemeKey, parseCustomThemeKey } from "../config/customThemes";
 import { getRuntimeCapabilities } from "../platform/runtimeCapabilities";
 
@@ -113,9 +113,15 @@ export function useThemeTransition(wiring: ThemeTransitionWiring) {
   const changeTheme = useCallback((theme: Theme, options?: { animate?: boolean }) => {
     guarded((controller) => {
       const current = wiringRef.current;
+      const previousTheme = current.committedTheme();
+      const shouldAnimate =
+        options?.animate !== false &&
+        previousTheme !== theme &&
+        !current.busy();
       controller.request({
-        animate: options?.animate !== false && getRuntimeCapabilities().supportsThemeViewTransition &&
-          current.committedTheme() !== theme && !current.busy(),
+        animate: shouldAnimate,
+        useViewTransition: getRuntimeCapabilities().supportsThemeViewTransition,
+        previousBackground: shouldAnimate ? resolveReaderPalette(previousTheme).background : undefined,
         commit: () => {
           const latest = wiringRef.current;
           flushSync(() => latest.setSettings((s) => (s.theme === theme ? s : { ...s, theme })));

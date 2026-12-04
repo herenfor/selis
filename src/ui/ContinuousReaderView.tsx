@@ -46,8 +46,8 @@ import {
   DEFAULT_VISUAL_PREFERENCES,
   type ReaderVisualPreferences,
 } from "../render/visual/readerVisualPreferences";
-import { attachReaderPaint } from "../render/visual/readerVisualPaint";
-import type { ReaderPaintHandle } from "../render/visual/readerVisualPreferences";
+import { attachReaderPaint, type ReaderPaintHandle } from "../render/visual/readerVisualPaint";
+import type { InteractionIdleGate } from "../features/reader-runtime/interactionIdleGate";
 import {
   ProjectionReloadCoordinator,
   type ProjectionReloadSnapshot,
@@ -67,7 +67,7 @@ import {
 import { CHAPTER_KEY_ATTRIBUTE, commitContinuousGeometry } from "./continuousGeometryCommit";
 import { classifyChapterMeasurement } from "./continuousChapterGeometry";
 import type { PersistedNavigationAnchor } from "../render/navigationAnchor";
-import { DampedScrollAnimator } from "./dampedScroll";
+import { DampedScrollAnimator, WheelInputClassifier } from "./dampedScroll";
 import { createSettingsReloadDebouncer } from "./settingsReload";
 import type { ScrubToken } from "./readerProgressAxis";
 import {
@@ -79,11 +79,10 @@ import {
   type ReadingPositionSnapshot,
 } from "./bookmarkReadingPosition";
 import { resolveReaderPalette } from "../config/readerPalette";
+import { classifySettingsUpdate } from "../features/reader-chrome/settingsUpdatePolicy";
 import {
-  classifySettingsChange,
   effectiveReaderSettings,
   sameLayoutSettings,
-  sameRenderingSettings,
   type ReaderHandle,
 } from "./ReaderView";
 import { useUiText } from "./localization/UiLanguageProvider";
@@ -118,6 +117,10 @@ export interface ContinuousReaderViewProps {
   inputPaused?: boolean;
   /** A typography slider is held: reload the shown chapters at once instead of after 150ms quiet. */
   livePreview?: boolean;
+  /** P0-02：可选的共享交互／动画空闲门控。 */
+  idleGate?: InteractionIdleGate;
+  /** 拖动锐化滑块时保持锐化实时预览。 */
+  visualSharpenAdjusting?: boolean;
   /** 手机普通轻点：显隐阅读工具；连续模式不在 iframe 内阻止默认行为。 */
   onPlainTap?: () => void;
   /** A15：本书书签与丝带动画提示。 */
@@ -202,6 +205,18 @@ export function nextHostViewportHeight(prev: number, observed: number): number {
  */
 export function nextHostViewportWidth(prev: number, observed: number): number {
   return observed > 0 && observed !== prev ? observed : prev;
+}
+
+/** 连续滚动窗口签名：仅当挂载的章节集合、可见性或包围盒发生变动时才触发 React 重渲染。 */
+export function projectionWindowSignature(list: readonly ChapterProjection[]): string {
+  if (list.length === 0) return "";
+  let sig = "";
+  for (let i = 0; i < list.length; i++) {
+    const p = list[i];
+    if (i > 0) sig += ";";
+    sig += `${p.box.key}:${p.visible ? 1 : 0}:${p.box.top}:${p.box.height}`;
+  }
+  return sig;
 }
 
 /** 视口上方 20% 是连续阅读的“阅读线”，锚点采样与状态展示共用同一位置。 */
@@ -336,6 +351,8 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
     inputPausedRef.current = inputPaused === true;
     const livePreviewRef = useRef(props.livePreview === true);
     livePreviewRef.current = props.livePreview === true;
+    const visualSharpenAdjustingRef = useRef(props.visualSharpenAdjusting === true);
+    visualSharpenAdjustingRef.current = props.visualSharpenAdjusting === true;
     const onPlainTapRef = useRef(props.onPlainTap);
     onPlainTapRef.current = props.onPlainTap;
     const onBookmarkCornerTapRef = useRef(props.onBookmarkCornerTap);
@@ -452,6 +469,8 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
     const slotsRef = useRef(new Map<string, ActiveSlot>());
     const retryCountersRef = useRef(new Map<string, number>());
     const visualOverlayRef = useRef<HTMLDivElement | null>(null);
+    const auxVisualOverlayRef = useRef<HTMLDivElement | null>(null);
+    const auxPaintHandleRef = useRef<ReaderPaintHandle | null>(null);
     const paintHandlesRef = useRef(new Map<HTMLIFrameElement, ReaderPaintHandle>());
     // Viewport-sized page background under the chapter slots: the gaps between
     // chapters show the scroller's own background, which must be filtered with
@@ -459,6 +478,9 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
     const paintBackdropRef = useRef<HTMLDivElement | null>(null);
     const backdropPaintRef = useRef<ReaderPaintHandle | null>(null);
     const syncVisualPaintRef = useRef<() => void>(() => {});
+    const scrollActiveRef = useRef(false);
+    const scrollCooldownTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const idleGateBusyRef = useRef(props.idleGate?.isBusy() ?? false);
     const [slotUpdateNonce, setSlotUpdateNonce] = useState(0);
 
     // 章节高度测量重试：容器可见后重测，避免把 0 高度提交进布局
@@ -467,13 +489,15 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
     const measureRetriesRef = useRef(new Map<string, number>());
     const checkVisibleChapterRef = useRef<(() => void) | null>(null);
 
-    // 宿主滚轮/视口跳转的阻尼动画（B-134 手感）
+    // 宿主滚轮/视口跳转的阻尼动画（B-134 手感，P1-03 120Hz 帧率无关化）
     const dampedScrollRef = useRef(
       new DampedScrollAnimator({
         request: (callback) => window.requestAnimationFrame(callback),
         cancel: (handle) => window.cancelAnimationFrame(handle),
+        nowMs: () => (typeof performance !== "undefined" ? performance.now() : Date.now()),
       })
     );
+    const wheelClassifierRef = useRef(new WheelInputClassifier());
 
     // 设置变更重载：已挂载章节必须用新主题/字号重新 sanitize，否则书页主题不跟随
     const settingsIdentityRef = useRef<ReaderSettings | null>(null);
@@ -488,11 +512,22 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
     }
     const reloadingRef = useRef(new Set<string>());
     const desiredSettingsRef = useRef(renderSettings);
+    const previewReflowRafRef = useRef<number>(0);
+    const previewPendingReloadRef = useRef<(() => void) | null>(null);
+    const cancelPreviewReflowRaf = (): void => {
+      if (previewReflowRafRef.current !== 0 && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(previewReflowRafRef.current);
+      }
+      previewReflowRafRef.current = 0;
+    };
     const reloadSlotSettingsRef = useRef<(slot: ActiveSlot) => Promise<void>>(async () => {});
     const projectionsRef = useRef<ChapterProjection[]>([]);
-    // linear=no 辅助章节的单章 paginator（设置变更时用 key 重建，需显式销毁旧的）
+    // linear=no 辅助章节的单章 paginator（设置更改原地更新，切离或卸载时显式销毁）
     const auxPaginatorRef = useRef<ChapterPaginator | null>(null);
     const auxIframeRef = useRef<HTMLIFrameElement | null>(null);
+    const auxRenderSettingsRef = useRef<ReaderSettings | null>(null);
+    const auxReloadSeqRef = useRef(0);
+    const auxReloadInFlightRef = useRef(false);
 
     // 重排补偿：上次稳定阅读位置、待用锚点与合并重测的帧调度
     const lastStableSpotRef = useRef<ReadingSpot | null>(null);
@@ -627,11 +662,46 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
     visualPreferencesRef.current = visualPreferences;
     const compareOriginalRef = useRef(props.compareOriginal === true);
     compareOriginalRef.current = props.compareOriginal === true;
+    const isContinuousDegraded = useCallback((): boolean => {
+      if (visualSharpenAdjustingRef.current) return false;
+      return (
+        scrollActiveRef.current ||
+        dampedScrollRef.current.isAnimating() ||
+        livePreviewRef.current ||
+        idleGateBusyRef.current
+      );
+    }, []);
+    const syncContinuousDegraded = useCallback((): void => {
+      const degraded = isContinuousDegraded();
+      backdropPaintRef.current?.setInteractiveDegraded(degraded);
+      for (const handle of paintHandlesRef.current.values()) {
+        handle.setInteractiveDegraded(degraded);
+      }
+      auxPaintHandleRef.current?.setInteractiveDegraded(degraded);
+    }, [isContinuousDegraded]);
+    const clearScrollCooldownTimer = useCallback((): void => {
+      if (scrollCooldownTimerRef.current !== null) {
+        clearTimeout(scrollCooldownTimerRef.current);
+        scrollCooldownTimerRef.current = null;
+      }
+    }, []);
+    const noteScrollActivity = useCallback((): void => {
+      const wasActive = scrollActiveRef.current;
+      scrollActiveRef.current = true;
+      clearScrollCooldownTimer();
+      if (!wasActive) syncContinuousDegraded();
+      scrollCooldownTimerRef.current = setTimeout(() => {
+        scrollCooldownTimerRef.current = null;
+        scrollActiveRef.current = false;
+        syncContinuousDegraded();
+      }, 150);
+    }, [clearScrollCooldownTimer, syncContinuousDegraded]);
     syncVisualPaintRef.current = () => {
       const host = visualOverlayRef.current;
       const container = containerRef.current;
       if (!host || !container) return;
       const scrollTop = container.scrollTop;
+      const degraded = isContinuousDegraded();
       // The host is an absolute child of the scrolling root; translate it back
       // by the current scroll offset so the black overlay stays viewport-fixed.
       host.style.transform = `translateY(${scrollTop}px)`;
@@ -646,6 +716,7 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
             host,
             visualPreferencesRef.current,
             continuousSurfaceBackground(backdrop),
+            { compareOriginal: compareOriginalRef.current, interactiveDegraded: degraded },
           );
           handle.update(visualPreferencesRef.current, compareOriginalRef.current);
           backdropPaintRef.current = handle;
@@ -663,13 +734,13 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
         const existing = paintHandlesRef.current.get(slot.iframe);
         if (existing) {
           existing.update(preferences, compare);
-          existing.setSurfaceBackground(continuousSurfaceBackground(slot.iframe));
         } else {
           const handle = attachReaderPaint(
             slot.iframe,
             host,
             preferences,
             continuousSurfaceBackground(slot.iframe),
+            { compareOriginal: compare, interactiveDegraded: degraded },
           );
           handle.update(preferences, compare);
           paintHandlesRef.current.set(slot.iframe, handle);
@@ -688,8 +759,9 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
       const box = layout.boxFor(`${spineIndex}:${path}`);
       return box ? layout.clampScrollTop(box.top, V) : 0;
     }, [book, layout, spineIndex, V]);
-    const [currentScrollTop, setCurrentScrollTop] = useState(initialTargetScrollTop);
+    const [projectionTick, setProjectionTick] = useState(0);
     const scrollTopRef = useRef(initialTargetScrollTop);
+    const lastProjectionSigRef = useRef("");
 
     useLayoutEffect(() => {
       if (initialTargetScrollTop > 0 && containerRef.current && containerRef.current.scrollTop === 0) {
@@ -698,9 +770,11 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
     }, [initialTargetScrollTop]);
 
     const projections = useMemo(() => {
+      void projectionTick;
       return layout.project(scrollTopRef.current, V, overscan, frameBleed);
-    }, [layout, V, overscan, frameBleed, currentScrollTop]);
+    }, [layout, V, overscan, frameBleed, projectionTick]);
     projectionsRef.current = projections;
+    lastProjectionSigRef.current = projectionWindowSignature(projections);
 
     // 同步投影更新到活动 iframe DOM（不等待 React 渲染，确保 60fps 零延迟）
     const syncProjectionDoms = useCallback((projList: ChapterProjection[]) => {
@@ -869,10 +943,6 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
         // 章节已就绪与能否采到文本/媒体锚点是两回事：作者留白也要结束 loading。
         const state = slot.paginator.getStateSnapshot();
         if (state.status !== "ready") return;
-        if (lastVisibleKeyRef.current !== activeKey) {
-          lastVisibleKeyRef.current = activeKey;
-          onVisibleChapterChange?.(slot.spineIndex, sample.fine ? sample.fine.anchor : null);
-        }
         const maxS = layoutRef.current.maxScrollTop(V);
         const totalProgress = maxS > 0 ? Math.min(1, Math.max(0, S / maxS)) : 0;
         const isAtScrollEnd = maxS > 0 ? S >= maxS - 2 : false;
@@ -888,6 +958,8 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
           chapterFraction = (sample.media.anchor.index + sample.media.anchor.ratio) / M;
         }
 
+        // 先发布当前章页态（含最新 atEnd / scrollProgress），再通知跨章边界切换，
+        // 避免跨章立即刷盘时把旧章页态（如末章 atEnd=true）与新章锚点混成同一条进度。
         onPageState?.({
           status: "ready",
           pageCount: 1,
@@ -901,6 +973,11 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
           totalScrollProgress: totalProgress,
           atEnd,
         });
+
+        if (lastVisibleKeyRef.current !== activeKey) {
+          lastVisibleKeyRef.current = activeKey;
+          onVisibleChapterChange?.(slot.spineIndex, sample.fine ? sample.fine.anchor : null);
+        }
 
         if (chapterFraction !== null) {
           props.onUserProgressSample?.({
@@ -960,7 +1037,13 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
             scrollRafRef.current = null;
             // 合并帧必须消费排入时之后可能更新的位置：同一帧里 resize 补偿
             // 提交的新 S 若被排入时捕获的旧值覆盖，React 会把位置拉回去。
-            setCurrentScrollTop(scrollTopRef.current);
+            // 仅当投影窗口（章节集合/可见性/盒坐标）变化时才触发 React 重渲染；
+            // iframe.style.top 与 innerScrollTop 已在上面同步直写 DOM。
+            const nextProjections = layoutRef.current.project(scrollTopRef.current, V, overscan, frameBleed);
+            const nextSig = projectionWindowSignature(nextProjections);
+            if (nextSig !== lastProjectionSigRef.current) {
+              setProjectionTick((n) => n + 1);
+            }
             checkVisibleChapterRef.current?.();
           });
         }
@@ -971,8 +1054,9 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
     const handleHostScroll = useCallback(() => {
       const el = containerRef.current;
       if (!el) return;
+      noteScrollActivity();
       syncToScrollTop(el.scrollTop, true);
-    }, [syncToScrollTop]);
+    }, [noteScrollActivity, syncToScrollTop]);
 
     /**
      * 采样当前阅读位置。布局表尚未提交时它仍描述旧几何，因此必须在改动
@@ -1456,30 +1540,34 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
       if (inputPaused) return;
       const el = containerRef.current;
       if (!el) return;
+      noteScrollActivity();
       dampedScrollRef.current.addDelta(
         deltaY,
         () => ({ current: el.scrollTop, maxScrollTop: Math.max(0, el.scrollHeight - el.clientHeight) }),
         (position) => {
+          noteScrollActivity();
           el.scrollTop = position;
           syncToScrollTop(el.scrollTop, true);
         }
       );
-    }, [inputPaused, syncToScrollTop]);
+    }, [inputPaused, noteScrollActivity, syncToScrollTop]);
 
     const handleExternalViewportStep = useCallback((direction: 1 | -1) => {
       if (inputPaused) return;
       const el = containerRef.current;
       if (!el) return;
+      noteScrollActivity();
       // 约 0.9 屏的视口跳转同样走阻尼，保持与滚轮一致的网页级手感。
       dampedScrollRef.current.addDelta(
         direction * Math.round(0.9 * V),
         () => ({ current: el.scrollTop, maxScrollTop: Math.max(0, el.scrollHeight - el.clientHeight) }),
         (position) => {
+          noteScrollActivity();
           el.scrollTop = position;
           syncToScrollTop(el.scrollTop, true);
         }
       );
-    }, [V, inputPaused, syncToScrollTop]);
+    }, [V, inputPaused, noteScrollActivity, syncToScrollTop]);
 
     // 外部滚轮适配器只注册一次；转发到最新实现，避免 resize 后仍用旧 V 计算视口步长。
     externalScrollHandlersRef.current = {
@@ -1841,7 +1929,14 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
       const debouncer = settingsReloadDebouncerRef.current;
       return () => {
         animator.stop();
+        clearScrollCooldownTimer();
+        scrollActiveRef.current = false;
         debouncer?.cancel();
+        if (previewReflowRafRef.current !== 0 && typeof cancelAnimationFrame === "function") {
+          cancelAnimationFrame(previewReflowRafRef.current);
+          previewReflowRafRef.current = 0;
+        }
+        previewPendingReloadRef.current = null;
         if (layoutRemeasureFrameRef.current !== null) {
           window.cancelAnimationFrame(layoutRemeasureFrameRef.current);
           layoutRemeasureFrameRef.current = null;
@@ -1864,26 +1959,37 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
         paintHandlesRef.current.clear();
         backdropPaintRef.current?.dispose();
         backdropPaintRef.current = null;
+        auxPaintHandleRef.current?.dispose();
+        auxPaintHandleRef.current = null;
         gateRef.current.reset();
         reloadingRef.current.clear();
         auxPaginatorRef.current?.dispose();
         auxPaginatorRef.current = null;
         auxIframeRef.current = null;
+        auxRenderSettingsRef.current = null;
+        auxReloadSeqRef.current += 1;
+        auxReloadInFlightRef.current = false;
       };
-    }, []);
+    }, [clearScrollCooldownTimer]);
+
+    const syncSlotSurfaceTheme = (slot: ActiveSlot, theme: ReaderSettings["theme"]): void => {
+      const handle = paintHandlesRef.current.get(slot.iframe);
+      if (handle) {
+        handle.setSurfaceBackground(continuousSurfaceBackground(slot.iframe));
+      }
+      backdropPaintRef.current?.setSurfaceBackground(resolveReaderPalette(theme).background);
+    };
 
     /** 每个槽位只重载一次；进行中的设置变化合并成下一轮最新设置。 */
     reloadSlotSettingsRef.current = async (slot: ActiveSlot) => {
       if (slot.unmounted || slot.status !== "ready" || reloadingRef.current.has(slot.key)) return;
-      if (sameRenderingSettings(slot.renderSettings, desiredSettingsRef.current)) return;
+      const initialPlan = classifySettingsUpdate(slot.renderSettings, desiredSettingsRef.current);
+      if (initialPlan.action === "none") return;
       // 若几何已一致，仅差主题，则直接原位更新，不启动重量级重载
-      if (sameLayoutSettings(slot.renderSettings, desiredSettingsRef.current)) {
+      if (initialPlan.action === "theme-only") {
         if (slot.paginator.updateTheme(desiredSettingsRef.current.theme)) {
           slot.renderSettings = { ...slot.renderSettings, theme: desiredSettingsRef.current.theme };
-          const handle = paintHandlesRef.current.get(slot.iframe);
-          if (handle) {
-            handle.setSurfaceBackground(continuousSurfaceBackground(slot.iframe));
-          }
+          syncSlotSurfaceTheme(slot, desiredSettingsRef.current.theme);
           return;
         }
       }
@@ -1895,29 +2001,48 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
       try {
         do {
           const target = desiredSettingsRef.current;
-          const ready = await slot.paginator.reloadWithSettingsAndWaitForDisplay(target);
+          const plan = classifySettingsUpdate(slot.renderSettings, target);
+          if (plan.action === "none") break;
+          if (plan.action === "theme-only") {
+            if (slot.paginator.updateTheme(target.theme)) {
+              slot.renderSettings = { ...slot.renderSettings, theme: target.theme };
+              syncSlotSurfaceTheme(slot, target.theme);
+              break;
+            }
+          }
+          const useInPlace =
+            plan.action === "style-reflow" &&
+            typeof slot.paginator.updateSettingsInPlace === "function";
+          const ready = useInPlace
+            ? await slot.paginator.updateSettingsInPlace(target)
+            : await slot.paginator.reloadWithSettingsAndWaitForDisplay(target);
           if (slot.unmounted || slotsRef.current.get(slot.key) !== slot) return;
           if (!ready) {
+            if (useInPlace) {
+              if (classifySettingsUpdate(target, desiredSettingsRef.current).action !== "none") {
+                continue;
+              }
+              break;
+            }
             slot.status = "error";
             break;
           }
           slot.renderSettings = { ...target };
-          const latest = desiredSettingsRef.current;
-          if (sameRenderingSettings(slot.renderSettings, latest)) {
-            break;
+          if (plan.themeChanged) {
+            syncSlotSurfaceTheme(slot, target.theme);
           }
+          const latest = desiredSettingsRef.current;
+          const postPlan = classifySettingsUpdate(slot.renderSettings, latest);
+          if (postPlan.action === "none") break;
           // 比较该 slot 与最新 desired：仅差主题就原位更新，避免第二次无必要的布局重载
-          if (sameLayoutSettings(slot.renderSettings, latest)) {
+          if (postPlan.action === "theme-only") {
             if (slot.paginator.updateTheme(latest.theme)) {
               slot.renderSettings = { ...slot.renderSettings, theme: latest.theme };
-              const handle = paintHandlesRef.current.get(slot.iframe);
-              if (handle) {
-                handle.setSurfaceBackground(continuousSurfaceBackground(slot.iframe));
-              }
+              syncSlotSurfaceTheme(slot, latest.theme);
               break;
             }
           }
-        } while (!sameRenderingSettings(slot.renderSettings, desiredSettingsRef.current));
+        } while (classifySettingsUpdate(slot.renderSettings, desiredSettingsRef.current).action !== "none");
       } catch {
         if (!slot.unmounted) slot.status = "error";
       } finally {
@@ -1942,7 +2067,12 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
           slot.renderSettings = { ...slot.renderSettings, theme };
         }
       }
-      auxPaginatorRef.current?.updateTheme(theme);
+      if (auxPaginatorRef.current?.updateTheme(theme) && auxRenderSettingsRef.current) {
+        auxRenderSettingsRef.current = { ...auxRenderSettingsRef.current, theme };
+      }
+      if (auxIframeRef.current) {
+        auxPaintHandleRef.current?.setSurfaceBackground(continuousSurfaceBackground(auxIframeRef.current));
+      }
       for (const [iframe, handle] of paintHandlesRef.current.entries()) {
         handle.setSurfaceBackground(continuousSurfaceBackground(iframe));
       }
@@ -1971,11 +2101,11 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
         settingsIdentityRef.current = current;
         return;
       }
-      const changeType = classifySettingsChange(previous, current);
-      if (changeType === "none") return;
+      const plan = classifySettingsUpdate(previous, current);
+      if (plan.action === "none") return;
       settingsIdentityRef.current = current;
 
-      if (changeType === "theme-only") {
+      if (plan.action === "theme-only") {
         applyThemeInPlaceRef.current(current.theme);
         return;
       }
@@ -1993,15 +2123,86 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
         for (const [key, slot] of slotsRef.current.entries()) {
           if (projected.has(key)) void reloadSlotSettingsRef.current(slot);
         }
+        const aux = auxPaginatorRef.current;
+        if (aux) {
+          const runAuxSync = (): void => {
+            const currentAux = auxPaginatorRef.current;
+            if (!currentAux) return;
+            const targetSettings = desiredSettingsRef.current;
+            const auxPlan = auxRenderSettingsRef.current
+              ? classifySettingsUpdate(auxRenderSettingsRef.current, targetSettings)
+              : plan;
+            // 若已有在途异步重排（例如 A -> B 尚未提交时又切回 A），不可因与旧已提交值相同而短路为 none，
+            // 必须用最新设置发起接管重排以取消在途 B，避免过期回调将 B 提交到 DOM。
+            if (auxPlan.action === "none" && !auxReloadInFlightRef.current) return;
+            if (auxPlan.action === "theme-only" && !auxReloadInFlightRef.current) {
+              if (currentAux.updateTheme(targetSettings.theme)) {
+                auxRenderSettingsRef.current = { ...(auxRenderSettingsRef.current ?? targetSettings), theme: targetSettings.theme };
+              }
+              return;
+            }
+            const seq = ++auxReloadSeqRef.current;
+            auxReloadInFlightRef.current = true;
+            const useInPlace =
+              (auxPlan.action === "style-reflow" || auxPlan.action === "none" || auxPlan.action === "theme-only") &&
+              typeof currentAux.updateSettingsInPlace === "function";
+            const task = useInPlace
+              ? currentAux.updateSettingsInPlace(targetSettings)
+              : currentAux.reloadWithSettingsAndWaitForDisplay(targetSettings);
+            void task.then(
+              (ok) => {
+                if (seq !== auxReloadSeqRef.current || auxPaginatorRef.current !== currentAux) return;
+                auxReloadInFlightRef.current = false;
+                if (ok) {
+                  auxRenderSettingsRef.current = { ...targetSettings };
+                  const newest = desiredSettingsRef.current;
+                  if (classifySettingsUpdate(auxRenderSettingsRef.current, newest).action !== "none") {
+                    runAuxSync();
+                  }
+                }
+              },
+              () => {
+                if (seq === auxReloadSeqRef.current) auxReloadInFlightRef.current = false;
+              },
+            );
+          };
+          runAuxSync();
+        }
         scheduleLayoutRemeasure(pendingSpotRef.current);
       };
-      // Drag preview: each slot already reloads one at a time and loops to the
-      // latest settings, so start now; a slot still reloading is skipped.
+      // Drag preview: coalesce rapid updates onto a single rAF; each slot
+      // still reloads one at a time and loops to the latest settings.
       if (livePreviewRef.current) {
         debouncer.cancel();
-        reload();
-      } else debouncer.schedule(reload);
+        cancelPreviewReflowRaf();
+        previewPendingReloadRef.current = reload;
+        if (typeof requestAnimationFrame === "function") {
+          previewReflowRafRef.current = requestAnimationFrame(() => {
+            previewReflowRafRef.current = 0;
+            const pending = previewPendingReloadRef.current;
+            previewPendingReloadRef.current = null;
+            pending?.();
+          });
+        } else {
+          previewPendingReloadRef.current = null;
+          reload();
+        }
+      } else {
+        cancelPreviewReflowRaf();
+        previewPendingReloadRef.current = null;
+        debouncer.schedule(reload);
+      }
     }, [captureReadingSpot, scheduleLayoutRemeasure, renderSettings]);
+
+    useEffect(() => {
+      if (props.livePreview) return;
+      if (previewReflowRafRef.current !== 0) {
+        cancelPreviewReflowRaf();
+        const pending = previewPendingReloadRef.current;
+        previewPendingReloadRef.current = null;
+        pending?.();
+      }
+    }, [props.livePreview]);
 
     // T-1 配置变化：所有存活槽位统一换版本，按同一阅读点重载并重测章节高度。
     // 同一 version 只更新 latest ref；compiled 稍后抵达不会先取消再跳过。
@@ -2061,15 +2262,41 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
     }, [notes]);
 
     useEffect(() => {
+      if (isLinearNoChapter) {
+        auxPaintHandleRef.current?.update(visualPreferences, props.compareOriginal === true);
+        return;
+      }
       syncVisualPaintRef.current();
-    }, [layout, slotUpdateNonce, V, props.compareOriginal, props.visualPreferences]);
+    }, [isLinearNoChapter, layout, slotUpdateNonce, V, props.compareOriginal, visualPreferences]);
 
     useEffect(() => {
       for (const [iframe, handle] of paintHandlesRef.current.entries()) {
         handle.setSurfaceBackground(continuousSurfaceBackground(iframe));
       }
       backdropPaintRef.current?.setSurfaceBackground(resolveReaderPalette(settings.theme).background);
+      if (auxIframeRef.current) {
+        auxPaintHandleRef.current?.setSurfaceBackground(continuousSurfaceBackground(auxIframeRef.current));
+      }
     }, [settings.theme]);
+
+    useEffect(() => {
+      const gate = props.idleGate;
+      idleGateBusyRef.current = gate ? gate.isBusy() : false;
+      syncContinuousDegraded();
+      if (!gate) return;
+      const unsubscribe = gate.subscribeBusy((busy) => {
+        idleGateBusyRef.current = busy;
+        syncContinuousDegraded();
+      });
+      return () => {
+        unsubscribe();
+        idleGateBusyRef.current = false;
+      };
+    }, [props.idleGate, syncContinuousDegraded]);
+
+    useEffect(() => {
+      syncContinuousDegraded();
+    }, [props.livePreview, props.visualSharpenAdjusting, syncContinuousDegraded]);
 
     // 显式导航响应（TOC / 搜索 / 笔记 / 书签 / 历史返回 / 打开书）
     const lastNavigatedNonceRef = useRef<number>(-1);
@@ -2360,9 +2587,59 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
             .flatMap((mark) => mark.ids);
           return { kind: "scroll", columns: 1, pages: [{ lane: 0, side: "right", spineIndex: -1, ids }] };
         },
-        // 连续滚动没有原生吸附：宿主沿用已发布状态 + 上面的滚动锚点组装位置。
-        readPositionSnapshot() {
-          return null;
+        // 同一次滚动几何采样给出章节路径、页态与阅读锚点，避免切章/隐藏发生在
+        // scroll 事件与 rAF 之间时把旧章 atEnd 与新章锚点混配。
+        readPositionSnapshot(this: ReaderHandle, options?: { withText?: boolean }) {
+          const el = containerRef.current;
+          const S = el?.scrollTop ?? scrollTopRef.current;
+          const activeExplicit =
+            readingPositionRef.current &&
+            readingPositionRef.current.session === bookSessionRef.current &&
+            readingPositionRef.current.source === "explicit"
+              ? readingPositionRef.current.value
+              : null;
+          const liveAnchor = layoutRef.current.anchorAt(S, V, READING_LINE_RATIO * V);
+          const targetKey = activeExplicit?.key ?? liveAnchor?.key ?? null;
+          if (!targetKey) return null;
+          const slot = slotsRef.current.get(targetKey);
+          if (!slot || slot.status !== "ready") return null;
+          const slotState = slot.paginator.getStateSnapshot();
+          if (slotState.status !== "ready") return null;
+
+          const box = layoutRef.current.boxFor(targetKey);
+          const activeOffset = activeExplicit
+            ? activeExplicit.offset
+            : liveAnchor && liveAnchor.key === targetKey
+              ? liveAnchor.offset
+              : 0;
+          const maxS = layoutRef.current.maxScrollTop(V);
+          const totalProgress = maxS > 0 ? Math.min(1, Math.max(0, S / maxS)) : 0;
+          const isAtScrollEnd = maxS > 0 ? S >= maxS - 2 : false;
+          const isLastLinear = linearItems.length > 0 && linearItems[linearItems.length - 1].key === slot.key;
+          const atEnd = isLastLinear && isAtScrollEnd;
+          const rawAnchor = this.getReadingAnchor();
+          const readingAnchor =
+            rawAnchor && rawAnchor.path === slot.path
+              ? { ...rawAnchor, mediaAnchor: rawAnchor.mediaAnchor ?? null }
+              : null;
+
+          return {
+            chapterPath: slot.path,
+            state: {
+              status: "ready" as const,
+              pageCount: 1,
+              currentPage: 0,
+              empty: slotState.empty,
+              mode: "scroll" as const,
+              scrollProgress: box && box.height > 0
+                ? Math.min(1, Math.max(0, activeOffset / box.height))
+                : 0,
+              totalScrollProgress: totalProgress,
+              atEnd,
+            },
+            readingAnchor,
+            anchorText: options?.withText ? this.getAnchorText() : null,
+          };
         },
         jumpToAnchor(anchorStr) {
           this.navigateWithinCurrentChapter({ fragment: anchorStr });
@@ -2569,6 +2846,44 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
       [V, handleExternalViewportStep, handleExternalWheelPixels, props]
     );
 
+    useEffect(() => {
+      if (!isLinearNoChapter) {
+        if (auxPaginatorRef.current) {
+          auxPaginatorRef.current.dispose();
+          auxPaginatorRef.current = null;
+          auxIframeRef.current = null;
+          auxRenderSettingsRef.current = null;
+          auxReloadSeqRef.current += 1;
+          auxReloadInFlightRef.current = false;
+        }
+        return;
+      }
+      for (const handle of paintHandlesRef.current.values()) handle.dispose();
+      paintHandlesRef.current.clear();
+      backdropPaintRef.current?.dispose();
+      backdropPaintRef.current = null;
+
+      const iframe = auxIframeRef.current;
+      const host = auxVisualOverlayRef.current;
+      if (!iframe || !host) return;
+      const handle = attachReaderPaint(
+        iframe,
+        host,
+        visualPreferencesRef.current,
+        continuousSurfaceBackground(iframe),
+        {
+          compareOriginal: compareOriginalRef.current,
+          interactiveDegraded: isContinuousDegraded(),
+        },
+      );
+      auxPaintHandleRef.current = handle;
+      handle.update(visualPreferencesRef.current, compareOriginalRef.current);
+      return () => {
+        handle.dispose();
+        if (auxPaintHandleRef.current === handle) auxPaintHandleRef.current = null;
+      };
+    }, [isLinearNoChapter, spineIndex, isContinuousDegraded]);
+
     useLayoutEffect(() => {
       // Auxiliary chapters render a separate iframe, but must keep the same hook order.
       if (isLinearNoChapter) return;
@@ -2576,12 +2891,41 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
       setRibbonMarks((prev) => JSON.stringify(prev) === JSON.stringify(next) ? prev : next);
     }, [isLinearNoChapter, layout, slotUpdateNonce, props.bookmarks, viewportWidth]);
 
+    // P1-03：以原生非 passive 监听替代 React 18 被动 onWheel，修正 preventDefault 失效；
+    // 高精度触控板连续像素流与 ctrl/meta 缩放手势直接放行原生 120Hz 滚动，离散鼠标滚轮走阻尼动画。
+    useEffect(() => {
+      if (isLinearNoChapter) return;
+      const container = containerRef.current;
+      if (!container || typeof container.addEventListener !== "function") return;
+      const onWheel = (e: WheelEvent): void => {
+        if (inputPaused) {
+          e.preventDefault();
+          return;
+        }
+        if (e.ctrlKey || e.metaKey) return;
+        if (wheelClassifierRef.current.shouldUseNativeScroll(e)) {
+          dampedScrollRef.current.stop();
+          noteScrollActivity();
+          return;
+        }
+        if (e.deltaY !== 0) {
+          e.preventDefault();
+          const deltaY = continuousWheelPixels(e.deltaY, e.deltaMode, 28, V);
+          handleExternalWheelPixels(deltaY);
+        }
+      };
+      container.addEventListener("wheel", onWheel, { passive: false });
+      return () => {
+        container.removeEventListener("wheel", onWheel);
+      };
+    }, [V, handleExternalWheelPixels, inputPaused, isLinearNoChapter, noteScrollActivity]);
+
     // 若当前是 linear=no 辅助章节，展示单章临时视图
     if (isLinearNoChapter) {
       return (
         <div className="reader" style={{ position: "relative", width: "100%", height: "100%" }}>
           <iframe
-            key={`${spineIndex}:${JSON.stringify(renderSettings)}`}
+            key={spineIndex}
             ref={(node) => {
               if (!node) return;
               // React rebinds this inline ref on UI updates. The same iframe
@@ -2590,8 +2934,10 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
               const path = spineItemPath(book, spineIndex);
               if (!path) return;
               auxIframeRef.current = node;
-              // 设置变更会让 key 变化并重建 iframe，这里显式销毁上一份 paginator
+              // 切换 linear=no 章节时 key 变化并重建 iframe，这里显式销毁上一份 paginator
               auxPaginatorRef.current?.dispose();
+              auxReloadSeqRef.current += 1;
+              auxReloadInFlightRef.current = false;
               const paginator = new ChapterPaginator({
                 mediaText: readerMediaPlaybackText,
                 iframe: node,
@@ -2609,9 +2955,13 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
                 onFootnote: props.onFootnote,
                 onFootnoteClose: props.onFootnoteClose,
                 onExternalLink: props.onExternalLink,
-                onDisplayReady: () => props.onDisplayReady?.(restoreTicketRef.current)
+                onDisplayReady: () => {
+                  auxPaintHandleRef.current?.setSurfaceBackground(continuousSurfaceBackground(node));
+                  props.onDisplayReady?.(restoreTicketRef.current);
+                }
               });
               auxPaginatorRef.current = paginator;
+              auxRenderSettingsRef.current = { ...renderSettings };
               paginator.setEndText(endTextRef.current);
               const latestProjection = projectionReloadCoordinatorRef.current?.current();
               paginator.setTextProjectionPreferences?.(
@@ -2628,6 +2978,11 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
             title="linear=no auxiliary chapter"
             style={{ width: "100%", height: "100%", border: "none" }}
           />
+          <div
+            ref={auxVisualOverlayRef}
+            className="reader-visual-overlay-host"
+            aria-hidden="true"
+          />
         </div>
       );
     }
@@ -2638,17 +2993,6 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
         className="reader reader-continuous"
         data-overlay-input={inputPaused ? "true" : undefined}
         onScroll={handleHostScroll}
-        onWheel={(e) => {
-          if (inputPaused) {
-            e.preventDefault();
-            return;
-          }
-          if (e.deltaY !== 0) {
-            e.preventDefault();
-            const deltaY = continuousWheelPixels(e.deltaY, e.deltaMode, 28, V);
-            handleExternalWheelPixels(deltaY);
-          }
-        }}
         style={{
           // 重排补偿由阅读器自己写入 scrollTop；浏览器 scroll anchoring 若同时
           // 生效会与补偿互相抵消，这里关闭它，也不为每张图加补偿监听。

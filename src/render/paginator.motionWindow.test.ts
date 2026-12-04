@@ -179,17 +179,28 @@ describe("paginator retained motion window", () => {
     });
     // 居中版心：屏步长 1000 < 视口 1080，合成层窗口会露出下一屏一列 → 回退 JS 滑动。
     expect(p.pageMotionAvailable).toBe(false);
+    // 非对称外边距大于中缝时，即使屏步长 >= 视口宽，扩窗也会在外边距露出相邻页 → 回退 JS 滑动。
+    p.spreadGeometry = { viewportWidth: 940, columns: 2, gap: 120, columnWidth: 410, columnStep: 530, spreadStep: 1080 };
+    p.spreadArea = { viewerBorderBoxWidth: 940, marginLeftPx: 140, marginRightPx: 0 };
+    expect(p.pageMotionAvailable).toBe(false);
+    // 对称宽中缝居中版心：外边距 <= 中缝且屏步长 >= 视口宽 → 可安全使用合成层窗口。
+    p.iframe = { clientWidth: 1707 };
+    p.spreadGeometry = { viewportWidth: 1376, columns: 2, gap: 352, columnWidth: 512, columnStep: 864, spreadStep: 1728 };
+    p.spreadArea = { viewerBorderBoxWidth: 1376, marginLeftPx: 165.5, marginRightPx: 165.5 };
+    expect(p.pageMotionAvailable).toBe(true);
+    p.iframe = { clientWidth: 1080 };
+    p.spreadArea = null;
     // 折叠版心（自动中缝）：屏步长等于视口宽 → 仍用合成层窗口。
     p.spreadGeometry = geometry(2, 1080);
     expect(p.pageMotionAvailable).toBe(true);
     // 单页不受这条限制。
     p.spreadGeometry = geometry(1, 1000);
     expect(p.pageMotionAvailable).toBe(true);
-    // 覆盖模式用视图过渡快照，viewer 不扩窗，保持可用。
+    // 覆盖模式使用纯合成器双页层，viewer 不扩窗且不依赖 startViewTransition，全平台保持可用。
     p.spreadGeometry = geometry(2, 1000);
     p.slideMotionWanted = false;
     p.coverMotionWanted = true;
-    p.contentDoc = { startViewTransition: () => ({}) };
+    p.contentDoc = {};
     expect(p.pageMotionAvailable).toBe(true);
   });
   it("背景/缓存章立即释放；恢复前台只对已完成定位的当前章准备", () => {
@@ -490,5 +501,158 @@ describe("paginator retained motion window", () => {
     p.handleScroll();
     expect(viewer.scrollLeft).toBe(windowScroll);
     expect(p.pageMotion.driver.read().position).toBe(390);
+  });
+
+  it("setPage() 在 5x 窗口激活时原位跳页（窗内与跨窗 >5 页均不触发 5x->1x->5x 重排）", () => {
+    const events: string[] = [];
+    const styleMap = new Map<string, { value: string; priority: string }>([
+      ["width", { value: "100px", priority: "" }],
+    ]);
+    let widthPx = 100;
+    let scrollLeft = 200;
+    const animations: Array<{ cancelled: boolean; reject: (err: unknown) => void }> = [];
+    const viewer = {
+      clientWidth: 100,
+      clientLeft: 0,
+      get scrollWidth() { return Math.max(1000, widthPx); },
+      get scrollLeft() { return scrollLeft; },
+      set scrollLeft(v: number) {
+        events.push(`scrollLeft=${v}`);
+        scrollLeft = v;
+      },
+      style: {
+        getPropertyValue: (n: string) => styleMap.get(n)?.value ?? "",
+        getPropertyPriority: (n: string) => styleMap.get(n)?.priority ?? "",
+        setProperty: (n: string, v: string, p = "") => {
+          events.push(`set:${n}=${v}`);
+          styleMap.set(n, { value: v, priority: p });
+          if (n === "width") widthPx = Number.parseFloat(v) || 100;
+        },
+        removeProperty: (n: string) => {
+          events.push(`remove:${n}`);
+          styleMap.delete(n);
+        },
+      },
+      animate: () => {
+        let reject!: (err: unknown) => void;
+        const finished = new Promise<void>((_ok, fail) => { reject = fail; });
+        const anim = {
+          cancelled: false,
+          reject,
+          finished,
+          cancel() { anim.cancelled = true; reject(new Error("AbortError")); },
+          finish() {},
+        };
+        animations.push(anim);
+        return anim as unknown as Animation;
+      },
+      getBoundingClientRect: () => ({ left: 0, top: 0 }),
+      ownerDocument: {
+        defaultView: {
+          getComputedStyle: () => {
+            const raw = styleMap.get("transform")?.value ?? "";
+            const matrix = raw.replace(/translateX\(([-\d.e]+)px\)/, "matrix(1, 0, 0, 1, $1, 0)") || "none";
+            return { columnCount: "1", paddingLeft: "0", transform: matrix };
+          },
+        },
+      },
+    };
+    const p = Object.create(ChapterPaginator.prototype) as Pager;
+    Object.assign(p, {
+      viewer,
+      contentDoc: { documentElement: { scrollLeft: 0, scrollTop: 0, clientWidth: 100 }, body: { scrollLeft: 0, scrollTop: 0 }, defaultView: viewer.ownerDocument.defaultView },
+      loadSeq: 1, displayReadySeq: 1, displayReadyResult: true,
+      disposed: false, verticalMode: null,
+      flowProgression: "ltr", nativeSnapArmed: false,
+      settings: { readingMode: "paginated" },
+      metrics: { currentPage: 2, pageCount: 10 },
+      effectiveColumns: 1, step: 100, pageWidth: 100,
+      motionWindowForeground: true, slideMotionWanted: true,
+      pageMotionUnsupportedKey: "", motionCompanions: [],
+      snapOffsetsCache: { key: "10p-jump", offsets: Array.from({ length: 10 }, (_, i) => i * 100) },
+      nativeSnapOffsets: () => p.snapOffsetsCache.offsets,
+      pageMotionCapable: () => true,
+      prefersTouchPaging: () => false,
+      closeFootnoteForNavigation: vi.fn(), clearSearchHighlightForDocument: vi.fn(),
+      cancelPendingAnchorSample: vi.fn(), scheduleAnchorSample: vi.fn(),
+      notifyUserCommit: vi.fn(), emit: vi.fn(), syncPageBackgroundSafe: vi.fn(),
+      readyState: (_e: boolean, page = p.metrics.currentPage) => ({ status: "ready", pageCount: 10, currentPage: page, empty: false }),
+    });
+
+    const globalObj = globalThis as Record<string, unknown>;
+    const savedMatrix = globalObj.DOMMatrixReadOnly;
+    globalObj.DOMMatrixReadOnly = class {
+      m41: number;
+      constructor(value: string) {
+        this.m41 = Number(/matrix\([^,]+,[^,]+,[^,]+,[^,]+,\s*([-\d.e]+)/.exec(value)?.[1] ?? 0);
+      }
+    };
+
+    try {
+      p.writePagedScroll(200);
+      p.prepareMotion();
+      expect(p.pageMotion.driver).toBeInstanceOf(TransformPageMotion);
+      expect(p.pageMotion.driver.active).toBe(true);
+
+      const settleSpy = vi.spyOn(p.pageMotion.driver, "settleTo");
+      const prepareSpy = vi.spyOn(p, "prepareMotion");
+      events.length = 0;
+
+      // 1) Within the open 5x window [0..400]: zero geometry/scrollLeft writes!
+      p.setPage(4, { userInitiated: true });
+      expect(settleSpy).not.toHaveBeenCalled();
+      expect(prepareSpy).not.toHaveBeenCalled();
+      expect(events.filter((e) => /(?:width|margin-left|column-count|scrollLeft)/.test(e))).toEqual([]);
+      expect(p.pageMotion.driver.active).toBe(true);
+      expect(p.pageMotion.driver.read().position).toBe(400);
+      expect(p.pageMotion.session.state).toEqual({ kind: "idle", page: 4 });
+      expect(p.metrics.currentPage).toBe(4);
+      expect(p.emit).toHaveBeenLastCalledWith({ status: "ready", pageCount: 10, currentPage: 4, empty: false });
+      expect(p.scheduleAnchorSample).toHaveBeenCalledTimes(1);
+      expect(p.notifyUserCommit).toHaveBeenCalledTimes(1);
+      expect(p.closeFootnoteForNavigation).toHaveBeenCalledTimes(1);
+      expect(p.clearSearchHighlightForDocument).toHaveBeenCalledTimes(1);
+
+      // 2) Jump >5 pages away (4 -> 9): shifts scrollLeft + transform inside 5x window, NEVER tears down geometry.
+      events.length = 0;
+      p.setPage(9, { userInitiated: true });
+      expect(settleSpy).not.toHaveBeenCalled();
+      expect(prepareSpy).not.toHaveBeenCalled();
+      expect(events.filter((e) => /(?:width|margin-left|column-count)/.test(e))).toEqual([]);
+      expect(p.pageMotion.driver.active).toBe(true);
+      expect(p.pageMotion.driver.read().position).toBe(900);
+      expect(p.pageMotion.session.state).toEqual({ kind: "idle", page: 9 });
+      expect(p.metrics.currentPage).toBe(9);
+
+      // 3) Jump back to page 0 and verify in-flight animation interruption also avoids settleTo.
+      expect(p.motionTurn(-1, 1, false)).toBe("moving");
+      expect(p.pageMotion.session.state.kind).toBe("settling");
+      events.length = 0;
+      p.setPage(0, { userInitiated: true });
+      expect(settleSpy).not.toHaveBeenCalled();
+      expect(prepareSpy).not.toHaveBeenCalled();
+      expect(events.filter((e) => /(?:width|margin-left|column-count)/.test(e))).toEqual([]);
+      expect(animations[0].cancelled).toBe(true);
+      expect(p.pageMotion.driver.active).toBe(true);
+      expect(p.pageMotion.driver.read().position).toBe(0);
+      expect(p.pageMotion.session.state).toEqual({ kind: "idle", page: 0 });
+      expect(p.metrics.currentPage).toBe(0);
+      expect(p.pageMotionLivePage).toBeNull();
+
+      // 4) P1-01: 1500ms 空闲租约到期后自动将 5× 合成层缩回 1×，下次触摸按下无感恢复。
+      p.pageMotion.lease.settled();
+      vi.advanceTimersByTime(1499);
+      expect(p.pageMotion.driver.active).toBe(true);
+      vi.advanceTimersByTime(1);
+      expect(p.pageMotion.driver.active).toBe(false);
+      expect(viewer.style.getPropertyValue("width")).toBe("100px");
+      p.prepareMotion(true);
+      expect(p.pageMotion.driver.active).toBe(true);
+      expect(p.pageMotion.driver.read().position).toBe(0);
+      p.endMotionContact();
+    } finally {
+      if (savedMatrix === undefined) delete globalObj.DOMMatrixReadOnly;
+      else globalObj.DOMMatrixReadOnly = savedMatrix;
+    }
   });
 });

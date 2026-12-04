@@ -1,7 +1,25 @@
 import { describe, expect, it, vi } from "vitest";
-import { createElement } from "react";
+import { Profiler, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { WhisperFooter, type WhisperFooterProps } from "./WhisperFooter";
+import { createReactDomHarness } from "../test/reactDomHarness";
+import { ReadingProgressStore } from "../features/reader-runtime/readingProgressStore";
+
+function makePointerEvent(win: Window, type: string, init: PointerEventInit = {}): Event {
+  const WindowEvent = (win as unknown as { Event: typeof Event }).Event;
+  const event = new WindowEvent(type, { bubbles: true, cancelable: true });
+  for (const [key, value] of Object.entries(init)) {
+    Object.defineProperty(event, key, { value });
+  }
+  return event;
+}
+
+function makeMouseCrossingEvent(win: Window, type: "mouseover" | "mouseout", relatedTarget: EventTarget): Event {
+  const WindowEvent = (win as unknown as { Event: typeof Event }).Event;
+  const event = new WindowEvent(type, { bubbles: true, cancelable: true });
+  Object.defineProperty(event, "relatedTarget", { value: relatedTarget });
+  return event;
+}
 
 describe("Zen UI WhisperFooter 微提示状态栏与跳页器契约（Packet B）", () => {
   const baseProps: WhisperFooterProps = {
@@ -92,8 +110,9 @@ describe("Zen UI WhisperFooter 微提示状态栏与跳页器契约（Packet B�
         bookProgressPct: 0, // 模拟切章加载瞬间
       })
     );
-    // 第二章刻度起始为 50%，fill 宽度应为 50% 而不是 0%
-    expect(html).toContain('style="width:50%"');
+    // 第二章刻度起始为 50%，fill 与滑块定位槽分别使用 scaleX(0.5) 与 translate3d(50%,0,0)
+    expect(html).toContain('style="transform:scaleX(0.5)"');
+    expect(html).toContain('style="transform:translate3d(50%,0,0)"');
   });
 
   it("连续滚动模式下，优先以实际整书几何比例 totalScrollProgress 渲染，彻底防止鼠标移开重进后归零", () => {
@@ -108,7 +127,8 @@ describe("Zen UI WhisperFooter 微提示状态栏与跳页器契约（Packet B�
       })
     );
     // 即使 bookProgressPct 为 0，也应精准锁定在 68%
-    expect(html).toContain('style="width:68%"');
+    expect(html).toContain('style="transform:scaleX(0.68)"');
+    expect(html).toContain('style="transform:translate3d(68%,0,0)"');
     expect(html).toContain("全书 68%");
   });
 
@@ -139,5 +159,375 @@ describe("Zen UI WhisperFooter 微提示状态栏与跳页器契约（Packet B�
       createElement(WhisperFooter, { ...baseProps, mobile: true, currentPage: 5, pageCount: 11, chapterIndex: 436, totalChapters: 1382 })
     );
     expect(html).toContain("本章 6/11 页 · 437/1382 章 · 全书");
+  });
+});
+
+describe("WhisperFooter Tier 0 拖拽合批与 Tier 1 Store 订阅交互", () => {
+  it("拖拽期间仅在 pointerdown 读取一次 track.getBoundingClientRect()，后续 pointermove 零额外测量", async () => {
+    vi.useFakeTimers();
+    const dom = createReactDomHarness({ animationFrames: 16 });
+    const onPreviewChange = vi.fn();
+    const onCommitSeek = vi.fn();
+    try {
+      await dom.render(
+        createElement(WhisperFooter, {
+          currentPage: 0,
+          pageCount: 10,
+          readingMode: "paginated",
+          chapterTitle: "第一章",
+          chapterIndex: 0,
+          totalChapters: 5,
+          onPreviewChange,
+          onCommitSeek,
+        })
+      );
+
+      const track = dom.container.querySelector(".whisper-scrubber-track") as HTMLDivElement;
+      const getRectSpy = vi.fn(() => ({
+        left: 100,
+        top: 700,
+        width: 200,
+        height: 4,
+        right: 300,
+        bottom: 704,
+        x: 100,
+        y: 700,
+        toJSON: () => ({}),
+      } as DOMRect));
+      dom.define(track, "getBoundingClientRect", { writable: true, value: getRectSpy });
+
+      await dom.dispatch(track, makePointerEvent(dom.window, "pointerdown", { button: 0, pointerId: 1, clientX: 150, clientY: 702 }));
+      expect(getRectSpy).toHaveBeenCalledTimes(1);
+
+      await dom.dispatch(track, makePointerEvent(dom.window, "pointermove", { pointerId: 1, clientX: 180, clientY: 702 }));
+      await dom.dispatch(track, makePointerEvent(dom.window, "pointermove", { pointerId: 1, clientX: 220, clientY: 702 }));
+      await dom.dispatch(track, makePointerEvent(dom.window, "pointermove", { pointerId: 1, clientX: 250, clientY: 702 }));
+      await dom.run(async () => { vi.advanceTimersByTime(16); });
+
+      expect(getRectSpy).toHaveBeenCalledTimes(1);
+
+      await dom.dispatch(track, makePointerEvent(dom.window, "pointerup", { button: 0, pointerId: 1, clientX: 260, clientY: 702 }));
+      expect(getRectSpy).toHaveBeenCalledTimes(1);
+      expect(onCommitSeek).toHaveBeenCalledWith(0.8);
+    } finally {
+      await dom.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("单帧内多次 pointermove 合批为 1 次 rAF 更新 fill/thumbSlot/tooltip 与 onPreviewChange", async () => {
+    vi.useFakeTimers();
+    const dom = createReactDomHarness({ animationFrames: 16 });
+    const onPreviewChange = vi.fn();
+    try {
+      await dom.render(
+        createElement(WhisperFooter, {
+          currentPage: 0,
+          pageCount: 10,
+          readingMode: "paginated",
+          chapterTitle: "第一章",
+          chapterIndex: 0,
+          totalChapters: 5,
+          onPreviewChange,
+        })
+      );
+
+      const track = dom.container.querySelector(".whisper-scrubber-track") as HTMLDivElement;
+      const fill = dom.container.querySelector(".whisper-scrubber-fill") as HTMLDivElement;
+      const thumbSlot = dom.container.querySelector(".whisper-scrubber-thumb-slot") as HTMLDivElement;
+      dom.rect(track, { left: 0, top: 700, width: 200, height: 4 });
+
+      await dom.dispatch(track, makePointerEvent(dom.window, "pointerdown", { button: 0, pointerId: 2, clientX: 50, clientY: 702 }));
+      expect(onPreviewChange).toHaveBeenCalledTimes(1);
+      expect(onPreviewChange).toHaveBeenLastCalledWith(0.25);
+      expect(fill.style.transform).toBe("scaleX(0.25)");
+      expect(thumbSlot.style.transform).toBe("translate3d(25%,0,0)");
+
+      const tooltipAfterDown = dom.container.querySelector(".whisper-scrub-tooltip") as HTMLDivElement | null;
+      expect(tooltipAfterDown).not.toBeNull();
+      expect(tooltipAfterDown!.classList.contains("is-visible")).toBe(true);
+
+      // 同一动画帧内连续三次 pointermove，只应合并为 1 次 rAF 更新并落到最终 75%
+      await dom.dispatch(track, makePointerEvent(dom.window, "pointermove", { pointerId: 2, clientX: 80, clientY: 702 }));
+      await dom.dispatch(track, makePointerEvent(dom.window, "pointermove", { pointerId: 2, clientX: 120, clientY: 702 }));
+      await dom.dispatch(track, makePointerEvent(dom.window, "pointermove", { pointerId: 2, clientX: 150, clientY: 702 }));
+
+      // rAF 尚未触发前保持 pointerdown 时的 0.25，未触发中间回调
+      expect(onPreviewChange).toHaveBeenCalledTimes(1);
+
+      await dom.run(async () => { vi.advanceTimersByTime(16); });
+
+      expect(onPreviewChange).toHaveBeenCalledTimes(2);
+      expect(onPreviewChange).toHaveBeenLastCalledWith(0.75);
+      expect(fill.style.transform).toBe("scaleX(0.75)");
+      expect(thumbSlot.style.transform).toBe("translate3d(75%,0,0)");
+      expect(track.getAttribute("aria-valuenow")).toBe("75");
+
+      const tooltipSlot = dom.container.querySelector(".whisper-scrub-tooltip-slot") as HTMLDivElement;
+      const tooltip = dom.container.querySelector(".whisper-scrub-tooltip") as HTMLDivElement;
+      expect(tooltipSlot.style.transform).toBe("translate3d(75%,0,0)");
+      expect(tooltip.textContent).toContain("75%");
+    } finally {
+      await dom.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("pointerup 立即取消待执行的 pointermove rAF，避免释放后触发过期预览", async () => {
+    vi.useFakeTimers();
+    const dom = createReactDomHarness({ animationFrames: 16 });
+    const onPreviewChange = vi.fn();
+    const onCommitSeek = vi.fn();
+    try {
+      await dom.render(
+        createElement(WhisperFooter, {
+          currentPage: 0,
+          pageCount: 10,
+          readingMode: "paginated",
+          chapterTitle: "第一章",
+          chapterIndex: 0,
+          totalChapters: 5,
+          onPreviewChange,
+          onCommitSeek,
+        })
+      );
+
+      const track = dom.container.querySelector(".whisper-scrubber-track") as HTMLDivElement;
+      dom.rect(track, { left: 0, top: 700, width: 200, height: 4 });
+
+      await dom.dispatch(track, makePointerEvent(dom.window, "pointerdown", { button: 0, pointerId: 3, clientX: 40, clientY: 702 }));
+      await dom.dispatch(track, makePointerEvent(dom.window, "pointermove", { pointerId: 3, clientX: 120, clientY: 702 }));
+      await dom.dispatch(track, makePointerEvent(dom.window, "pointerup", { button: 0, pointerId: 3, clientX: 160, clientY: 702 }));
+
+      // pointerdown(0.2) + pointerup(null) = 2 次，后续推进帧不能再触发 0.6 的陈旧回调
+      expect(onPreviewChange).toHaveBeenCalledTimes(2);
+      expect(onPreviewChange).toHaveBeenLastCalledWith(null);
+      expect(onCommitSeek).toHaveBeenCalledWith(0.8);
+
+      await dom.run(async () => { vi.advanceTimersByTime(32); });
+      expect(onPreviewChange).toHaveBeenCalledTimes(2);
+    } finally {
+      await dom.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("悬停移动复用 cached rect 并通过 rAF 直接更新 tooltip DOM，resize 使悬停缓存失效", async () => {
+    vi.useFakeTimers();
+    const dom = createReactDomHarness({ animationFrames: 16 });
+    try {
+      await dom.render(
+        createElement(WhisperFooter, {
+          currentPage: 0,
+          pageCount: 10,
+          readingMode: "paginated",
+          chapterTitle: "第一章",
+          chapterIndex: 0,
+          totalChapters: 5,
+        })
+      );
+
+      const footer = dom.container.querySelector("footer") as HTMLElement;
+      const track = dom.container.querySelector(".whisper-scrubber-track") as HTMLDivElement;
+      const getRectSpy = vi.fn(() => ({
+        left: 0,
+        top: 700,
+        width: 200,
+        height: 4,
+        right: 200,
+        bottom: 704,
+        x: 0,
+        y: 700,
+        toJSON: () => ({}),
+      } as DOMRect));
+      dom.define(track, "getBoundingClientRect", { writable: true, value: getRectSpy });
+
+      await dom.dispatch(footer, makeMouseCrossingEvent(dom.window, "mouseover", dom.window.document.body));
+      expect(getRectSpy).toHaveBeenCalledTimes(1);
+
+      const tooltipBeforeMove = dom.container.querySelector(".whisper-scrub-tooltip") as HTMLDivElement;
+      expect(tooltipBeforeMove).not.toBeNull();
+      expect(tooltipBeforeMove.classList.contains("is-visible")).toBe(false);
+
+      await dom.dispatch(track, makePointerEvent(dom.window, "pointermove", { clientX: 60, clientY: 702 }));
+      await dom.dispatch(track, makePointerEvent(dom.window, "pointermove", { clientX: 100, clientY: 702 }));
+      await dom.run(async () => { vi.advanceTimersByTime(16); });
+
+      expect(getRectSpy).toHaveBeenCalledTimes(1);
+      const tooltipSlot = dom.container.querySelector(".whisper-scrub-tooltip-slot") as HTMLDivElement;
+      expect(tooltipSlot.style.transform).toBe("translate3d(50%,0,0)");
+      expect(tooltipBeforeMove.classList.contains("is-visible")).toBe(true);
+      expect(tooltipBeforeMove.textContent).toContain("50%");
+
+      // resize 清除 hover 缓存，下一次 pointermove 仅重新测量 1 次
+      await dom.dispatch(dom.window as unknown as Element, new dom.window.Event("resize"));
+      await dom.dispatch(track, makePointerEvent(dom.window, "pointermove", { clientX: 140, clientY: 702 }));
+      await dom.dispatch(track, makePointerEvent(dom.window, "pointermove", { clientX: 160, clientY: 702 }));
+      await dom.run(async () => { vi.advanceTimersByTime(16); });
+
+      expect(getRectSpy).toHaveBeenCalledTimes(2);
+      expect(tooltipSlot.style.transform).toBe("translate3d(80%,0,0)");
+      expect(tooltipBeforeMove.textContent).toContain("80%");
+    } finally {
+      await dom.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("接入 progressStore 后从 Store 直接响应页码、滚动进度与擦洗预览更新", async () => {
+    const dom = createReactDomHarness();
+    const store = new ReadingProgressStore();
+    try {
+      store.resetSession(1, { progressPct: 12, chapterLabel: "第一章 初遇" });
+      store.setChapterState({
+        status: "ready",
+        pageCount: 20,
+        currentPage: 3,
+        empty: false,
+        mode: "paginated",
+      });
+      store.dispatchScrub({ type: "sample", session: 1, actual: { ratio: 0.12, atEnd: false } });
+
+      await dom.render(
+        createElement(WhisperFooter, {
+          readingMode: "paginated",
+          chapterIndex: 0,
+          totalChapters: 10,
+          progressStore: store,
+        })
+      );
+
+      const textEl = dom.container.querySelector(".whisper-calm-text") as HTMLSpanElement;
+      const fill = dom.container.querySelector(".whisper-scrubber-fill") as HTMLDivElement;
+      expect(textEl.textContent).toContain("本章 4 / 20 页");
+      expect(textEl.textContent).toContain("全书 12%");
+      expect(textEl.title).toBe("第一章 初遇");
+      expect(fill.style.transform).toBe("scaleX(0.12)");
+
+      // 页码与擦洗预览从 Store 更新
+      await dom.run(() => {
+        store.setChapterState({
+          status: "ready",
+          pageCount: 20,
+          currentPage: 9,
+          empty: false,
+          mode: "paginated",
+        });
+        store.dispatchScrub({ type: "preview", session: 1, ratio: 0.64 });
+      });
+
+      expect(textEl.textContent).toContain("本章 10 / 20 页");
+      expect(fill.style.transform).toBe("scaleX(0.64)");
+      const thumbSlot = dom.container.querySelector(".whisper-scrubber-thumb-slot") as HTMLDivElement;
+      expect(thumbSlot.style.transform).toBe("translate3d(64%,0,0)");
+
+      // Store chapterLabel 清空时回退到 chapterTitle prop 且 chapterNamed=false
+      await dom.run(() => {
+        store.patchDerived({ chapterLabel: "" });
+      });
+      expect(textEl.textContent).toContain("第 1/10 章");
+    } finally {
+      await dom.dispose();
+    }
+  });
+
+  it("连续滚动模式下响应 Store 的 scrollProgress/totalScrollProgress，且无关字段（书签/activeHref）变化及拖拽合批帧零重渲染", async () => {
+    vi.useFakeTimers();
+    const dom = createReactDomHarness({ animationFrames: 16 });
+    const store = new ReadingProgressStore();
+    const onRender = vi.fn();
+    const onPreviewChange = vi.fn((ratio: number | null) => {
+      store.dispatchScrub({ type: "preview", session: 2, ratio });
+    });
+    const onCommitSeek = vi.fn();
+    try {
+      store.resetSession(2, { progressPct: 24, activeHref: "c1.xhtml", chapterLabel: "第二章" });
+      store.setChapterState({
+        status: "ready",
+        pageCount: 1,
+        currentPage: 0,
+        empty: false,
+        mode: "scroll",
+        scrollProgress: 0.35,
+        totalScrollProgress: 0.42,
+      });
+      store.dispatchScrub({ type: "sample", session: 2, actual: { ratio: 0.42, atEnd: false } });
+
+      await dom.render(
+        createElement(
+          Profiler,
+          { id: "footer", onRender },
+          createElement(WhisperFooter, {
+            readingMode: "scroll",
+            chapterIndex: 1,
+            totalChapters: 10,
+            progressStore: store,
+            onPreviewChange,
+            onCommitSeek,
+          })
+        )
+      );
+
+      const textEl = dom.container.querySelector(".whisper-calm-text") as HTMLSpanElement;
+      const fill = dom.container.querySelector(".whisper-scrubber-fill") as HTMLDivElement;
+      expect(textEl.textContent).toContain("本章 35%");
+      expect(textEl.textContent).toContain("全书 42%");
+      expect(fill.style.transform).toBe("scaleX(0.42)");
+
+      const rendersAfterMount = onRender.mock.calls.length;
+
+      // 仅更新 scrollProgress（单次 store 通知 -> 仅 1 次重渲染）
+      await dom.run(() => {
+        store.setChapterState({
+          status: "ready",
+          pageCount: 1,
+          currentPage: 0,
+          empty: false,
+          mode: "scroll",
+          scrollProgress: 0.6,
+          totalScrollProgress: 0.55,
+        });
+      });
+      expect(textEl.textContent).toContain("本章 60%");
+      expect(onRender.mock.calls.length).toBe(rendersAfterMount + 1);
+
+      // 更新采样进度
+      await dom.run(() => {
+        store.dispatchScrub({ type: "sample", session: 2, actual: { ratio: 0.55, atEnd: false } });
+      });
+      expect(textEl.textContent).toContain("全书 55%");
+      expect(onRender.mock.calls.length).toBe(rendersAfterMount + 2);
+
+      // 仅变更 isCurrentPageBookmarked 与 activeHref：WhisperFooter 不应重渲染
+      const rendersBeforeUnrelated = onRender.mock.calls.length;
+      await dom.run(() => {
+        store.patchDerived({ isCurrentPageBookmarked: true, activeHref: "c2.xhtml" });
+      });
+      expect(onRender.mock.calls.length).toBe(rendersBeforeUnrelated);
+
+      // 拖拽期间即使真实调用 store.dispatchScrub("preview")，pointermove + rAF 也必须 0 次 Footer 重渲染
+      const track = dom.container.querySelector(".whisper-scrubber-track") as HTMLDivElement;
+      dom.rect(track, { left: 0, top: 700, width: 200, height: 4 });
+      await dom.dispatch(track, makePointerEvent(dom.window, "pointerdown", { button: 0, pointerId: 9, clientX: 50, clientY: 702 }));
+      const rendersAfterDown = onRender.mock.calls.length;
+
+      await dom.dispatch(track, makePointerEvent(dom.window, "pointermove", { pointerId: 9, clientX: 120, clientY: 702 }));
+      await dom.dispatch(track, makePointerEvent(dom.window, "pointermove", { pointerId: 9, clientX: 170, clientY: 702 }));
+      await dom.run(async () => { vi.advanceTimersByTime(16); });
+
+      expect(onRender.mock.calls.length).toBe(rendersAfterDown);
+      expect(onPreviewChange).toHaveBeenLastCalledWith(0.85);
+      expect(store.getScrubUiState().preview).toBe(0.85);
+      expect(fill.style.transform).toBe("scaleX(0.85)");
+
+      // 拖拽中途窗口尺寸改变（200px -> 100px），松手按新几何比例提交
+      dom.rect(track, { left: 0, top: 700, width: 100, height: 4 });
+      await dom.run(() => { dom.window.dispatchEvent(new dom.window.Event("resize")); });
+      await dom.dispatch(track, makePointerEvent(dom.window, "pointerup", { button: 0, pointerId: 9, clientX: 75, clientY: 702 }));
+      expect(onCommitSeek).toHaveBeenCalledWith(0.75);
+    } finally {
+      await dom.dispose();
+      vi.useRealTimers();
+    }
   });
 });

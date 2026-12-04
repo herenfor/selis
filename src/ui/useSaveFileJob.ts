@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   cancelSaveFile,
   commitSaveFileImport,
@@ -319,7 +319,7 @@ export function useSaveFileJob(): UseSaveFileJobResult {
     return "noop";
   }, [finish, isCurrent, replaceState]);
 
-  return {
+  return useMemo(() => ({
     state,
     active: state.kind !== "idle",
     beginExport,
@@ -327,5 +327,5 @@ export function useSaveFileJob(): UseSaveFileJobResult {
     beginPrepare,
     commit,
     cancelCurrent,
-  };
+  }), [state, beginExport, beginBookExport, beginPrepare, commit, cancelCurrent]);
 }

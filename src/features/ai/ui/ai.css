@@ -12,8 +12,6 @@
   overflow-y: auto;
   scrollbar-gutter: stable;
   background: var(--panel-bg);
-  backdrop-filter: blur(24px);
-  -webkit-backdrop-filter: blur(24px);
   border: 1px solid var(--panel-border);
   border-radius: 20px;
   color: var(--fg);

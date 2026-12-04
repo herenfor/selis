@@ -5,6 +5,13 @@
  * 帧调度，不读写分页状态。页码提交仍由调用方在结束时 setPage() 完成。
  */
 import { DESKTOP_SLIDE_FULL_MS, desktopSettlePlan } from "../render/pageMotion";
+import {
+  DEFAULT_VELOCITY_IDLE_MS,
+  DEFAULT_VELOCITY_WINDOW_MS,
+  computeReleaseVelocity,
+  createSpringSettlePlan,
+  evaluateSpringProgress,
+} from "../features/paged-reader/gesturePhysics";
 
 export interface SlideFrame {
   /** 当前页 scrollLeft */
@@ -15,7 +22,6 @@ export interface SlideFrame {
 
 /** 完整翻过一页的时长；剩余距离越短越快，下限保证仍可见。 */
 export const SLIDE_FULL_MS = DESKTOP_SLIDE_FULL_MS;
-const SLIDE_MIN_MS = 90;
 
 /**
  * 手指位移 dx（向左为负 = 下一页）映射为视觉 scrollLeft，1:1 跟手并限制在
@@ -37,39 +43,25 @@ export function easeOutCubic(t: number): number {
   return 1 - x * x * x;
 }
 
-/** 松手续接时初速度的上限（归一化斜率）；三次 Hermite 在斜率 ≤3 时单调不过冲。 */
-const RELEASE_MAX_SLOPE = 2.5;
-/** 手指几乎停住时仍以平均速度的一半起步，避免松手后先“停一下”。 */
-const RELEASE_MIN_SLOPE = 0.5;
-
 /**
- * 松手后的续接动画：以手指离手速度为起始速度、到达终点速度为 0 的三次 Hermite
- * 曲线。easeOutCubic 的起始速度是平均速度的 3 倍，慢拖松手时第一帧会跳出几十
- * 像素，看上去像掉帧；这里让速度从手指处连续衔接。
+ * 松手后的续接动画（P1-01）：使用严格单调的临界阻尼弹簧承接离手初速度 `velocityPxPerMs`，
+ * 替换旧三阶 Hermite 慢拖中段加速曲线，既保证首帧无缝承接手指速度，又无过冲与拖沓长尾。
  *
  * velocityPxPerMs 为 scrollLeft 方向的离手速度（与 remainingPx 同号才算顺向）。
  */
 export function releaseSlidePlan(
   remainingPx: number,
-  spanPx: number,
+  _spanPx: number,
   velocityPxPerMs: number,
 ): { durationMs: number; ease: (t: number) => number } {
-  const durationMs = slideDurationMs(remainingPx, spanPx);
-  const distance = Math.abs(remainingPx);
-  const along = Math.sign(remainingPx) * velocityPxPerMs;
-  if (!(durationMs > 0) || !(distance > 0) || !(along > 0)) {
-    return { durationMs, ease: hermiteEase(RELEASE_MIN_SLOPE) };
-  }
-  // 快速一划：缩短时长使起始斜率不超过上限，速度仍与手指一致。
-  let duration = durationMs;
-  if ((along * duration) / distance > RELEASE_MAX_SLOPE) {
-    duration = Math.max(SLIDE_MIN_MS, (RELEASE_MAX_SLOPE * distance) / along);
-  }
-  const slope = Math.max(RELEASE_MIN_SLOPE, Math.min(RELEASE_MAX_SLOPE, (along * duration) / distance));
-  return { durationMs: Math.round(duration), ease: hermiteEase(slope) };
+  const spring = createSpringSettlePlan(remainingPx, velocityPxPerMs);
+  return {
+    durationMs: spring.durationMs,
+    ease: (t: number) => evaluateSpringProgress(spring, t),
+  };
 }
 
-/** 起点斜率 m、终点斜率 0 的归一化三次 Hermite：p(0)=0, p(1)=1。 */
+/** 起点斜率 m、终点斜率 0 的归一化三次 Hermite：p(0)=0, p(1)=1（保留纯数学导出以兼容外部调用）。 */
 export function hermiteEase(m: number): (t: number) => number {
   return (t: number): number => {
     const s = Math.max(0, Math.min(1, t));
@@ -79,23 +71,14 @@ export function hermiteEase(m: number): (t: number) => number {
   };
 }
 
-/** 由最近的拖动采样估计离手速度（px/ms）；手指停住超过 idleMs 视为 0。 */
+/** 由最近的拖动采样估计离手速度（px/ms）；默认 36ms 滑动窗口、停住超 60ms 视为 0。 */
 export function releaseVelocity(
   samples: ReadonlyArray<{ t: number; x: number }>,
   now: number,
-  windowMs = 80,
-  idleMs = 60,
+  windowMs = DEFAULT_VELOCITY_WINDOW_MS,
+  idleMs = DEFAULT_VELOCITY_IDLE_MS,
 ): number {
-  if (samples.length < 2) return 0;
-  const last = samples[samples.length - 1];
-  if (now - last.t > idleMs) return 0;
-  let first = last;
-  for (let i = samples.length - 2; i >= 0; i--) {
-    if (last.t - samples[i].t > windowMs) break;
-    first = samples[i];
-  }
-  const dt = last.t - first.t;
-  return dt > 0 ? (last.x - first.x) / dt : 0;
+  return computeReleaseVelocity(samples, now, windowMs, idleMs);
 }
 
 export interface ValueAnimation {

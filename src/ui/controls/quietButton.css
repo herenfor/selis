@@ -113,23 +113,89 @@
   transition-duration: 0s;
 }
 
-:is(.ui-quiet-btn, .sidebar-note-act, .sidebar-bookmark-del-btn)[data-pressed] {
+:is(
+  .ui-quiet-btn,
+  .sidebar-note-act,
+  .sidebar-bookmark-del-btn,
+  .sidebar-tab,
+  .sidebar-icon-btn,
+  .titlebar-action-btn,
+  .titlebar-back-btn,
+  .tb-btn,
+  .sm-btn,
+  .share-action,
+  [data-press-feedback]
+)[data-pressed] {
   scale: 0.95;
+  transition-duration: 0s;
+}
+
+:is(.sidebar-toc-item, .sidebar-bookmark-card, .sidebar-note-main, .mobile-more-list .shelf-settings-row)[data-pressed] {
+  scale: 0.985;
+  transition-duration: 0s;
 }
 
 /* On touch the press fades out slowly enough to be seen after a quick tap. */
-.app[data-touch-ui="true"] :is(.ui-quiet-btn, .sidebar-note-act, .sidebar-bookmark-del-btn):not([data-pressed]) {
+.app[data-touch-ui="true"] :is(
+  .ui-quiet-btn,
+  .sidebar-note-act,
+  .sidebar-bookmark-del-btn,
+  .sidebar-tab,
+  .sidebar-icon-btn,
+  .sidebar-toc-item,
+  .sidebar-bookmark-card,
+  .sidebar-note-main,
+  .titlebar-action-btn,
+  .titlebar-back-btn,
+  .tb-btn,
+  .sm-btn,
+  .share-action,
+  .mobile-more-list .shelf-settings-row,
+  [data-press-feedback]
+):not([data-pressed]) {
   transition-property: background-color, color, opacity, scale;
   transition-duration: 180ms;
   transition-timing-function: var(--ui-ease);
 }
 
-:root[data-motion="reduced"] :is(.ui-quiet-btn, .sidebar-note-act, .sidebar-bookmark-del-btn)[data-pressed] {
+:root[data-motion="reduced"] :is(
+  .ui-quiet-btn,
+  .sidebar-note-act,
+  .sidebar-bookmark-del-btn,
+  .sidebar-tab,
+  .sidebar-icon-btn,
+  .sidebar-toc-item,
+  .sidebar-bookmark-card,
+  .sidebar-note-main,
+  .titlebar-action-btn,
+  .titlebar-back-btn,
+  .tb-btn,
+  .sm-btn,
+  .share-action,
+  .mobile-more-list .shelf-settings-row,
+  [data-press-feedback]
+)[data-pressed] {
   scale: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  :is(.ui-quiet-btn, .sidebar-note-act, .sidebar-bookmark-del-btn)[data-pressed] {
+  :is(
+    .ui-quiet-btn,
+    .sidebar-note-act,
+    .sidebar-bookmark-del-btn,
+    .sidebar-tab,
+    .sidebar-icon-btn,
+    .sidebar-toc-item,
+    .sidebar-bookmark-card,
+    .sidebar-note-main,
+    .titlebar-action-btn,
+    .titlebar-back-btn,
+    .tb-btn,
+    .sm-btn,
+    .share-action,
+    .mobile-more-list .shelf-settings-row,
+    [data-press-feedback]
+  )[data-pressed] {
     scale: none;
   }
 }

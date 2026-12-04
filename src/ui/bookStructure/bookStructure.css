@@ -274,7 +274,7 @@
   white-space: nowrap;
   background: transparent;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   cursor: pointer;
 }
 
@@ -293,7 +293,7 @@
   color: var(--muted);
   background: transparent;
   border: 0;
-  border-radius: 6px;
+  border-radius: calc(var(--r-sm) - 2px);
   cursor: pointer;
 }
 
@@ -383,7 +383,7 @@
   color: var(--muted);
   background: var(--panel-bg);
   border: var(--hairline) solid var(--panel-border);
-  border-radius: 5px;
+  border-radius: var(--r-xs);
 }
 
 .book-open-failure-explain {

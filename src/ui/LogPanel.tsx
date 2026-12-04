@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { copyAppDiagnostics, type CopyAppDiagnosticsOutcome } from "../platform/appDiagnostics";
 import { CloseIcon } from "./readerIcons";
+import { useSheetDrag } from "./sheetDrag";
 import { useUiText } from "./localization/UiLanguageProvider";
 
 export interface LogItem {
@@ -14,6 +15,7 @@ export interface LogPanelProps {
   items: LogItem[];
   /** 渲染诊断文本（可选） */
   diagText?: string | null;
+  closing?: boolean;
   onRefresh?(): void;
   onClose(): void;
   /** Collects and copies the whitelisted environment facts; injectable for tests. */
@@ -34,6 +36,33 @@ export function LogPanel(props: LogPanelProps) {
   const [copyState, setCopyState] = useState<"busy" | CopyAppDiagnosticsOutcome | null>(null);
   const copyingRef = useRef(false);
   const mountedRef = useRef(true);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const backdropRef = useRef<HTMLDivElement>(null);
+
+  const isMobileSheet = useCallback(
+    () => Boolean(panelRef.current?.closest('.app[data-mobile-chrome="true"]')),
+    [],
+  );
+
+  const sheet = useSheetDrag({
+    sheetRef: panelRef,
+    contentRef: bodyRef,
+    backdropRef,
+    contentDragEnabled: isMobileSheet,
+    disabled: props.closing,
+    onDismiss: props.onClose,
+  });
+
+  const headGrip = {
+    ...sheet.grip,
+    onPointerDown(event: React.PointerEvent<HTMLElement>) {
+      if (!isMobileSheet()) return;
+      if ((event.target as HTMLElement | null)?.closest("button, input, select, textarea")) return;
+      sheet.grip.onPointerDown(event);
+    },
+  };
+
   useEffect(() => {
     mountedRef.current = true;
     return () => { mountedRef.current = false; };
@@ -52,12 +81,19 @@ export function LogPanel(props: LogPanelProps) {
     copyingRef.current = false;
     if (mountedRef.current) setCopyState(outcome);
   };
+  const closingClass = props.closing ? " is-closing" : "";
   return (
     <>
-      <div className="log-backdrop" onClick={props.onClose} aria-hidden="true" />
-      <div className="log-panel" role="dialog" aria-modal="true" aria-label={t("log.title")}>
-        <div className="drawer-drag-handle" aria-hidden="true" />
-        <div className="log-head">
+      <div ref={backdropRef} className={`log-backdrop${closingClass}`} onClick={props.onClose} aria-hidden="true" />
+      <div
+        ref={panelRef}
+        className={`log-panel${closingClass}${sheet.dragging ? " is-dragging" : ""}`}
+        role="dialog"
+        aria-modal="true"
+        aria-label={t("log.title")}
+      >
+        <div className="drawer-drag-handle" aria-hidden="true" {...headGrip} />
+        <div className="log-head" {...headGrip}>
           <div className="drawer-title-wrap">
             <span>{t("log.title")}</span>
             <span className={`log-badge${issueCount > 0 ? " has-issues" : ""}`}>
@@ -69,7 +105,7 @@ export function LogPanel(props: LogPanelProps) {
             <CloseIcon size={14} />
           </button>
         </div>
-        <div className="log-body">
+        <div className="log-body" ref={bodyRef}>
           <div className="log-copy-diag">
             <div className="log-copy-diag-text">
               <span className="log-copy-diag-hint">{t("log.copyDiagnostics.hint")}</span>

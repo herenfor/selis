@@ -14,9 +14,9 @@ import type { InterruptResult, MotionSample, PageMotionDriver, SettlePlan } from
 import { settleProgress } from "./pageMotion";
 import { pageAxisSign, readPageScroll, writePageScroll, type PageProgression } from "./pagedDirection";
 import { holdInteractionBusy } from "../platform/cloudSyncActivity";
+import { highRefreshKeyframeCount } from "../features/paged-reader/gesturePhysics";
 
 const WINDOW_SCREENS = 5;
-const KEYFRAMES = 32;
 const WINDOW_PROPERTIES = ["width", "margin-left", "column-count", "transform", "will-change"] as const;
 
 export interface TransformMotionLayout {
@@ -43,7 +43,7 @@ export interface MotionCompanion {
 
 /**
  * The surface a page-motion session drives. TransformPageMotion moves a
- * compositor window; ViewTransitionPageMotion animates browser snapshots.
+ * compositor window; CoverPageMotion animates a pure-compositor 2-layer cover sheet.
  * The extra members are no-ops for drivers that do not own a window.
  */
 export interface PageMotionSurfaceDriver extends PageMotionDriver {
@@ -162,12 +162,13 @@ export class TransformPageMotion implements PageMotionSurfaceDriver {
     }
     const frames: Keyframe[] = [];
     const desktop = plan.curve === "ease-out-cubic";
+    const keyframeSegments = desktop ? 1 : highRefreshKeyframeCount(plan.durationMs);
     if (desktop) {
       frames.push({ transform: this.transformFor(from) }, { transform: this.transformFor(position) });
     } else {
-      for (let k = 0; k <= KEYFRAMES; k++) {
-        const progress = settleProgress(plan, k / KEYFRAMES);
-        frames.push({ transform: this.transformFor(from + (position - from) * progress), offset: k / KEYFRAMES });
+      for (let k = 0; k <= keyframeSegments; k++) {
+        const progress = settleProgress(plan, k / keyframeSegments);
+        frames.push({ transform: this.transformFor(from + (position - from) * progress), offset: k / keyframeSegments });
       }
     }
     let animation: Animation;
@@ -187,7 +188,7 @@ export class TransformPageMotion implements PageMotionSurfaceDriver {
     }
     this.animation = animation;
     this.animateCompanions(frames.map((frame, index) => {
-      const progress = desktop ? index : settleProgress(plan, index / KEYFRAMES);
+      const progress = desktop ? index : settleProgress(plan, index / keyframeSegments);
       return { position: from + (position - from) * progress, offset: frame.offset as number | undefined };
     }), plan.durationMs, desktop);
     void animation.finished.then(() => {
@@ -221,6 +222,26 @@ export class TransformPageMotion implements PageMotionSurfaceDriver {
     else this.writeSettledScroll(position);
     this.holdCompanions(position);
     previous?.cancel();
+  }
+
+  /**
+   * 立即在已展开的窗口内跳到指定位置（不触发 5x→1x→5x 退窗再扩窗）。
+   * 若驱动已释放或未开窗则返回 false，由宿主回退常规路径。
+   */
+  jumpInWindow(position: number): boolean {
+    if (this.disposed || this.windowStart === null) return false;
+    ++this.generation;
+    const previous = this.animation;
+    this.animation = null;
+    this.held = position;
+    if (!this.ensureWindow(position, position)) {
+      previous?.cancel();
+      return false;
+    }
+    this.applyTransform();
+    this.holdCompanions(position);
+    previous?.cancel();
+    return true;
   }
 
   /**
@@ -338,9 +359,16 @@ export class TransformPageMotion implements PageMotionSurfaceDriver {
       };
       // The last column has no trailing gap. Multiplying step by K adds that
       // gap to the window and changes column width in ordinary single-page layouts.
+      // Preserve any centering margin-left (e.g. wide manual-gap spreads) so the
+      // retained compositor window keeps the exact stationary visual origin.
+      const computedMarginLeft = viewer.ownerDocument?.defaultView?.getComputedStyle?.(viewer)?.marginLeft;
+      const rawMarginLeft = computedMarginLeft && computedMarginLeft !== ""
+        ? computedMarginLeft
+        : viewer.style.getPropertyValue("margin-left");
+      const baseMarginLeft = Number.parseFloat(rawMarginLeft || "0") || 0;
       viewer.style.setProperty("width", `${width + (this.windowScreens - 1) * step}px`);
       const physicalMid = this.progression === "rtl" ? this.windowScreens - 1 - this.windowMid : this.windowMid;
-      viewer.style.setProperty("margin-left", `${-physicalMid * step}px`);
+      viewer.style.setProperty("margin-left", `${baseMarginLeft - physicalMid * step}px`);
       if (!this.layout.nativeVerticalFlow) {
         viewer.style.setProperty("column-count", String(this.windowScreens * columnsPerScreen));
       }

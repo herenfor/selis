@@ -60,4 +60,32 @@ describe("scroll edge fade", () => {
       await dom.dispose();
     }
   });
+
+  it("never uses @property or animates mask-image / --edge-fade-* in CSS", async () => {
+    const fs: { readFileSync(path: URL, encoding: "utf8"): string } = await import("node:" + "fs");
+    const css = fs.readFileSync(new URL("./scrollEdgeFade.css", import.meta.url), "utf8");
+    expect(css).not.toMatch(/@property\b/);
+    expect(css).not.toMatch(/transition\s*:[^;]*(?:--edge-fade-top|--edge-fade-bottom|mask-image)/);
+    expect(css).not.toContain("edge-fade-hold");
+  });
+
+  it("does not throw when getComputedStyle returns undefined display or null", async () => {
+    const dom = createReactDomHarness({
+      resizeObserver: true,
+      animationFrames: 0,
+      computedStyle: () => ({} as CSSStyleDeclaration),
+    });
+    const { document } = dom.window;
+    try {
+      const list = document.createElement("div");
+      document.body.appendChild(list);
+      const detach = attachScrollEdgeFade(list);
+      expect(list.style.getPropertyValue("--edge-fade-gap")).toBe("0px");
+      expect(list.style.getPropertyValue("--edge-fade-pad-top")).toBe("0px");
+      expect(list.style.getPropertyValue("--edge-fade-pad-bottom")).toBe("0px");
+      detach();
+    } finally {
+      await dom.dispose();
+    }
+  });
 });

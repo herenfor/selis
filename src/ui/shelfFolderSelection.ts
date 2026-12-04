@@ -1,4 +1,4 @@
-import { sortShelfEntries, type ShelfEntry, type ShelfSort } from "./shelf";
+import { compareShelfNumericText, sortShelfEntries, type ShelfEntry, type ShelfSort } from "./shelf";
 
 /**
  * Batch selection of folders is derived from the one selected-book set: a
@@ -84,7 +84,7 @@ export function sortShelfFolders<F extends { id: string; name: string }>(
   sort: ShelfSort,
 ): F[] {
   const byName = [...folders].sort((a, b) =>
-    a.name.localeCompare(b.name, "zh-Hans-CN", { numeric: true }) || a.id.localeCompare(b.id));
+    compareShelfNumericText(a.name, b.name) || a.id.localeCompare(b.id));
   if (sort === "title") return byName;
   const filled = byName.filter((folder) => (books.get(folder.id)?.length ?? 0) > 0);
   const empty = byName.filter((folder) => (books.get(folder.id)?.length ?? 0) === 0);

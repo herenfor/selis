@@ -122,7 +122,7 @@ export function createLibraryIndexer(options: LibraryIndexerOptions): LibraryInd
         try {
           const bytes = await item.read();
           throwIfAborted(abort.signal);
-          const book = ownedBook = await (options.parseBook ? options.parseBook(bytes) : loadSourceBook(bytes, item.fileName ?? "book.epub", {}, item.textEncoding));
+          const book = ownedBook = await (options.parseBook ? options.parseBook(bytes) : loadSourceBook(bytes, item.fileName ?? "book.epub", { transferBytes: true, scanUnlistedResources: false }, item.textEncoding));
           throwIfAborted(abort.signal);
           if (book.fixedLayout) {
             result.unavailableBooks++;

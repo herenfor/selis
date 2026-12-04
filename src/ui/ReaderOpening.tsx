@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useLayoutEffect, useState } from "react";
+import { pageCloseMs } from "./menuMotion";
 import { BookOpenIcon } from "./readerIcons";
 import "./readerOpening.css";
 
@@ -11,9 +12,8 @@ export interface ReaderOpeningProps {
   stage: string;
 }
 
-const LEAVE_MS = 240;
 /** 解析完成到阅读页挂载之间可能有一两帧两个条件都不成立；短暂空档不触发离场。 */
-const HIDE_DEBOUNCE_MS = 80;
+const HIDE_DEBOUNCE_MS = 16;
 
 /**
  * 开书过渡：一个主题色画面贯穿“解析书籍 → 准备阅读位置”两段，
@@ -24,23 +24,40 @@ export const ReaderOpening: React.FC<ReaderOpeningProps> = ({ visible, title, cr
   const [leaving, setLeaving] = useState(false);
   const [shown, setShown] = useState({ title, creator, stage });
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (visible) {
       setMounted(true);
       setLeaving(false);
-      // 离场期间保留最后一帧文案，避免淡出时闪成空白标题。
-      if (title) setShown({ title, creator, stage });
+    }
+  }, [visible]);
+
+  useEffect(() => {
+    // 离场期间保留最后一帧文案，避免淡出时闪成空白标题。
+    if (visible && title) setShown({ title, creator, stage });
+  }, [visible, title, creator, stage]);
+
+  useEffect(() => {
+    if (visible || !mounted) return;
+    const leaveMs = pageCloseMs();
+    if (leaveMs <= 0) {
+      setLeaving(false);
+      setMounted(false);
       return;
     }
     const leaveTimer = window.setTimeout(() => setLeaving(true), HIDE_DEBOUNCE_MS);
-    const unmountTimer = window.setTimeout(() => setMounted(false), HIDE_DEBOUNCE_MS + LEAVE_MS);
+    const unmountTimer = window.setTimeout(() => {
+      setLeaving(false);
+      setMounted(false);
+    }, HIDE_DEBOUNCE_MS + leaveMs);
     return () => {
       window.clearTimeout(leaveTimer);
       window.clearTimeout(unmountTimer);
     };
-  }, [visible, title, creator, stage]);
+  }, [visible, mounted]);
 
   if (!mounted) return null;
+
+  const display = visible && title ? { title, creator, stage } : shown;
 
   return (
     <div
@@ -53,10 +70,10 @@ export const ReaderOpening: React.FC<ReaderOpeningProps> = ({ visible, title, cr
         <div className="reader-opening-mark" aria-hidden="true">
           <BookOpenIcon size={30} />
         </div>
-        <div className="reader-opening-title" title={shown.title}>{shown.title}</div>
-        {shown.creator && <div className="reader-opening-creator">{shown.creator}</div>}
+        <div className="reader-opening-title" title={display.title}>{display.title}</div>
+        {display.creator && <div className="reader-opening-creator">{display.creator}</div>}
         <div className="reader-opening-progress" aria-hidden="true" />
-        <div className="reader-opening-stage">{shown.stage}</div>
+        <div className="reader-opening-stage">{display.stage}</div>
       </div>
     </div>
   );

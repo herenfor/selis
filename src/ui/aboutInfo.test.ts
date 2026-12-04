@@ -1,6 +1,10 @@
+import { createElement } from "react";
 import { describe, expect, it } from "vitest";
-import type { AppBuildSession } from "../config/appBuildSession";
-import { projectAboutInfo } from "./AboutInfo";
+import { clearAppBuildSession, setAppBuildSession, type AppBuildSession } from "../config/appBuildSession";
+import { createReactDomHarness } from "../test/reactDomHarness";
+import { AboutInfo, projectAboutInfo } from "./AboutInfo";
+import { UiLanguageProvider } from "./localization/UiLanguageProvider";
+import { createUiLanguageStore } from "./localization/core";
 
 const nativeSession: AppBuildSession = {
   source: "desktop",
@@ -52,4 +56,45 @@ describe("about info projection", () => {
     expect(projectAboutInfo(null, { version: "0.2.8", edition: "core" })).toBeNull();
     expect(projectAboutInfo({ ...nativeSession, buildInfo: null } as AppBuildSession, { version: "0.2.8", edition: "core" })).toBeNull();
   });
+});
+
+it("updates the open 0.4.14 release notes when the UI language changes", async () => {
+  const dom = createReactDomHarness();
+  const store = createUiLanguageStore({ read: () => "zh-CN", write: () => {}, systemLanguages: () => [] });
+  setAppBuildSession({
+    source: "desktop",
+    buildInfo: { ...nativeSession.buildInfo!, version: "0.4.14", target: "x86_64-pc-windows-msvc" },
+  });
+  try {
+    await dom.render(createElement(UiLanguageProvider, { store, children: createElement(AboutInfo) }));
+    const disclosure = dom.container.querySelector('button[aria-expanded="false"]')!;
+    await dom.click(disclosure);
+    const panel = dom.container.querySelector(".about-release-panel")!;
+    const bullets = () => Array.from(panel.querySelectorAll("li"), (item) => item.textContent);
+    const simplified = bullets();
+    expect(simplified).toHaveLength(3);
+    expect(simplified[0]).toContain("书架设置新增");
+
+    await dom.run(() => store.setPreference("en"));
+    expect(disclosure.querySelector("strong")?.textContent).toBe("What’s New");
+    expect(dom.container.querySelector(".about-release-panel")).toBe(panel);
+    expect(bullets()).toEqual([
+      expect.stringContaining("Shortcuts and key features"),
+      expect.stringContaining("Save Original Image"),
+      expect.stringContaining("on one line"),
+    ]);
+
+    await dom.run(() => store.setPreference("zh-TW"));
+    expect(bullets()).toEqual([
+      expect.stringContaining("書架設定新增"),
+      expect.stringContaining("儲存原圖"),
+      expect.stringContaining("維持單行"),
+    ]);
+
+    await dom.run(() => store.setPreference("zh-CN"));
+    expect(bullets()).toEqual(simplified);
+  } finally {
+    clearAppBuildSession();
+    await dom.dispose();
+  }
 });

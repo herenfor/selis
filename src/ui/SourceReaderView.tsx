@@ -2,6 +2,12 @@ import { Component, createRef, forwardRef, type ReactNode } from "react";
 import { ComicReaderView } from "./ComicReaderView";
 import { ReaderView, type ReaderHandle, type ReaderViewProps } from "./ReaderView";
 import { notifyDockSizeSettled } from "./pagedReaderResize";
+import {
+  captureDockPageSnapshot,
+  startDockPageFlip,
+  type DockFlipHandle,
+  type DockPageSnapshot,
+} from "../features/reader-chrome/sidebarDockMotion";
 import "./sidebarDockViewport.css";
 
 interface Props {
@@ -12,38 +18,40 @@ interface Props {
   children: ReactNode;
 }
 
-interface PageSize {
-  width: string;
-  height: string;
-}
-
 /** The book keeps its live layout and scroll anchor while the surrounding
- * space moves. Only the final size reaches the reader's resize observers. */
-class SidebarDockViewport extends Component<Props, object, PageSize | null> {
+ * space moves. Only the final size reaches the reader's resize observers.
+ * P1-04: desktop dock open/close/auto-collapse glides via compositor-only FLIP
+ * `translate3d` instead of per-frame `.main` margin reflows. */
+class SidebarDockViewport extends Component<Props, object, DockPageSnapshot | null> {
   private page = createRef<HTMLDivElement>();
-  private pending: PageSize | null = null;
+  private pending: DockPageSnapshot | null = null;
+  private activeFlip: DockFlipHandle | null = null;
 
-  getSnapshotBeforeUpdate(previous: Props): PageSize | null {
+  getSnapshotBeforeUpdate(previous: Props): DockPageSnapshot | null {
     const page = this.page.current;
     if (!page) return null;
     if (previous.dockedSide === this.props.dockedSide && previous.resizing === this.props.resizing) return null;
-    const style = getComputedStyle(page);
-    return { width: style.width, height: style.height };
+    // Capture live visual rect (including mid-flight WAAPI transform) before commit so reversals never teleport.
+    return captureDockPageSnapshot(page);
   }
 
-  componentDidUpdate(previous: Props, _state: object, size: PageSize | null) {
+  componentDidUpdate(previous: Props, _state: object, snapshot: DockPageSnapshot | null) {
     const page = this.page.current;
     if (!page) return;
     // A drag freezes the page at its starting size; pointer moves only change
     // the surrounding CSS width, so no update reaches the paginator.
     if (this.props.resizing) {
-      if (!size) return;
-      this.pending = size;
-      page.style.width = size.width;
-      page.style.height = size.height;
+      if (!snapshot) return;
+      this.activeFlip?.cancel();
+      this.activeFlip = null;
+      this.pending = snapshot;
+      if (snapshot.width) page.style.width = snapshot.width;
+      if (snapshot.height) page.style.height = snapshot.height;
       return;
     }
     if (previous.resizing && !this.props.resizing && previous.dockedSide === this.props.dockedSide) {
+      this.activeFlip?.cancel();
+      this.activeFlip = null;
       this.pending = null;
       page.style.removeProperty("width");
       page.style.removeProperty("height");
@@ -51,32 +59,25 @@ class SidebarDockViewport extends Component<Props, object, PageSize | null> {
       this.props.onDockSettled?.();
       return;
     }
-    if (!size) return;
-    this.pending = size;
-    const transitions = page.closest(".main")?.getAnimations?.().filter(animation =>
-      "transitionProperty" in animation &&
-      (animation.transitionProperty === "margin-left" || animation.transitionProperty === "margin-right" ||
-        animation.transitionProperty === "margin-top")
-    ) ?? [];
+    if (!snapshot) return;
+    // Cancel any older FLIP handle after capturing its visual position above.
+    this.activeFlip?.cancel();
+    this.activeFlip = null;
+    this.pending = snapshot;
     const release = () => {
       // A reversal owns its own transition, even if an older one just settled.
-      if (this.pending !== size) return;
+      if (this.pending !== snapshot) return;
       this.pending = null;
-      page.style.removeProperty("width");
-      page.style.removeProperty("height");
+      this.activeFlip = null;
       notifyDockSizeSettled(page);
       this.props.onDockSettled?.();
     };
-    if (!transitions.length) {
-      release();
-      return;
-    }
-    page.style.width = size.width;
-    page.style.height = size.height;
-    void Promise.allSettled(transitions.map(transition => transition.finished)).then(release);
+    this.activeFlip = startDockPageFlip(page, snapshot, release);
   }
 
   componentWillUnmount() {
+    this.activeFlip?.cancel();
+    this.activeFlip = null;
     this.pending = null;
   }
 

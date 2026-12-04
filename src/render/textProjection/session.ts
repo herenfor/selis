@@ -1,6 +1,15 @@
 import type { CompiledTextProjection } from "./compile";
-import { createNodeProjection, type NodeProjection } from "./nodeProjection";
+import {
+  createIdentityNodeProjection,
+  createNodeProjection,
+  createNodeProjectionFromRuns,
+  type NodeProjection,
+} from "./nodeProjection";
 import { utf16Boundaries } from "./core";
+import type {
+  PrecomputedChapterProjection,
+  PrecomputedTextEntry,
+} from "../../features/chapter-pipeline/projectionPayload";
 
 const PROJECTION_EXCLUDED_TAGS = new Set(["pre", "code", "kbd", "samp", "svg", "script", "style"]);
 
@@ -32,13 +41,14 @@ const DEFAULT_BATCH_SIZE = 2000;
  */
 export class TextProjectionSession {
   private compiled: CompiledTextProjection | null = null;
+  private precomputedVersion: string | null = null;
   private readonly nodes = new WeakMap<Text, NodeProjection>();
   private readonly pieces = new WeakMap<NodeProjection, {
     root: NodeProjection; sourceStart: number; displayStart: number;
   }>();
 
   get version(): string | null {
-    return this.compiled?.version ?? null;
+    return this.compiled?.version ?? this.precomputedVersion;
   }
 
   get nodeMap(): WeakMap<Text, NodeProjection> {
@@ -90,6 +100,7 @@ export class TextProjectionSession {
   ): Promise<void> {
     const batchSize = Math.max(1, Math.floor(options.batchSize ?? DEFAULT_BATCH_SIZE));
     this.compiled = compiled;
+    this.precomputedVersion = compiled?.version ?? null;
     for (let index = 0; index < nodes.length; index++) {
       if (options.isCurrent && !options.isCurrent()) return;
       const node = nodes[index];
@@ -106,6 +117,65 @@ export class TextProjectionSession {
         await yieldToHost();
       }
     }
+  }
+
+  /**
+   * Hydrate live Text nodes from Worker-precomputed stage runs. Any rare cache
+   * misses (e.g. merged text nodes after stripping `<script>` or newly revealed
+   * nodes after custom CSS updates) are resolved in one batched callback.
+   */
+  async applyPrecomputed(
+    nodes: readonly Text[],
+    precomputed: PrecomputedChapterProjection,
+    resolveMissing?: (
+      missingTexts: readonly string[],
+    ) => Promise<Readonly<Record<string, PrecomputedTextEntry | null>>>,
+    options: ApplyProjectionOptions = {},
+  ): Promise<Readonly<Record<string, PrecomputedTextEntry | null>> | null> {
+    const batchSize = Math.max(1, Math.floor(options.batchSize ?? DEFAULT_BATCH_SIZE));
+    this.compiled = null;
+    this.precomputedVersion = precomputed.version;
+    const originals: string[] = new Array(nodes.length);
+    const missingSet = new Set<string>();
+    for (let index = 0; index < nodes.length; index++) {
+      const node = nodes[index];
+      if (!node) continue;
+      const previous = this.nodes.get(node);
+      const original = previous?.original ?? node.data;
+      originals[index] = original;
+      if (!Object.prototype.hasOwnProperty.call(precomputed.entries, original)) {
+        missingSet.add(original);
+      }
+    }
+
+    let extraEntries: Readonly<Record<string, PrecomputedTextEntry | null>> | null = null;
+    if (missingSet.size > 0 && resolveMissing) {
+      extraEntries = await resolveMissing([...missingSet]);
+      if (options.isCurrent && !options.isCurrent()) return null;
+    }
+
+    for (let index = 0; index < nodes.length; index++) {
+      if (options.isCurrent && !options.isCurrent()) return null;
+      const node = nodes[index];
+      if (!node) continue;
+      const original = originals[index];
+      const hasPrecomputed = Object.prototype.hasOwnProperty.call(precomputed.entries, original);
+      const entry = hasPrecomputed
+        ? precomputed.entries[original]
+        : (extraEntries && Object.prototype.hasOwnProperty.call(extraEntries, original)
+          ? extraEntries[original]
+          : null);
+      const projection = entry
+        ? createNodeProjectionFromRuns(original, entry.display, entry.stageRuns)
+        : createIdentityNodeProjection(original);
+      this.nodes.set(node, projection);
+      if (node.data !== projection.display) node.data = projection.display;
+      if ((index + 1) % batchSize === 0 && index + 1 < nodes.length) {
+        const yieldToHost = options.yieldToHost ?? defaultYield;
+        await yieldToHost();
+      }
+    }
+    return extraEntries;
   }
 
   restore(nodes: readonly Text[]): void {

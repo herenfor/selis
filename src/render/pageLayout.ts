@@ -47,7 +47,7 @@ export interface NormalizedPageOptions extends PageOptionsValue {
 }
 
 export * from "./pagedSpread";
-import { createSpreadGeometry } from "./pagedSpread";
+import { createSpreadGeometry, type SpreadGeometry } from "./pagedSpread";
 
 export interface PagedGeometry {
   columns: 1 | 2;
@@ -60,8 +60,10 @@ export interface PagedGeometry {
 export const MIN_COLUMN_WIDTH_PX = 320;
 /** 四边距设置上限（CSS px）。 */
 export const PAGE_MARGIN_MAX_PX = 160;
-/** 列间距设置上限（CSS px）。 */
-export const PAGE_GAP_MAX_PX = 96;
+/** Manual spread gap limit, large enough to bracket folded desktop auto gaps. */
+export const PAGE_GAP_MAX_PX = 512;
+/** Keep legacy single-page spacing separate from the wider spread setting. */
+const SINGLE_PAGE_GAP_MAX_PX = 96;
 /** 列间距默认值，与 ReaderSettings.gapPx 现有默认一致。 */
 export const DEFAULT_PAGE_GAP_PX = 24;
 /** 边距与列间距的调节步进（CSS px）。 */
@@ -161,6 +163,34 @@ function compactSideMarginPx(fontSizePx: number): number {
 export function wideAutoSideMarginPx(fontSizePx: number, pageWidthPx: number): number {
   const side = compactSideMarginPx(fontSizePx);
   return (pageWidthPx - TEXT_MEASURE.maxEm * fontSizePx) / 2 >= side ? 0 : side;
+}
+
+/** Fit a manual gap without taking either column below its minimum width. */
+export function fitSpreadGapPx(
+  availableWidth: number,
+  gapPx: number,
+  minimumColumnWidth: number,
+  autoGapPx: number,
+): number | null {
+  const maxGapPx = availableWidth - 2 * minimumColumnWidth;
+  if (gapPx <= maxGapPx) return gapPx;
+  // An oversized preference should not make a viewport too narrow for auto
+  // start showing a spread. An explicit small gap can still fit on its own.
+  return autoGapPx <= maxGapPx ? maxGapPx : null;
+}
+
+/** Non-comfort pagination (e.g. image leaves), also used for the host's early width check. */
+export function resolveLegacyPagedGeometry(
+  availableWidth: number,
+  gapPx: number,
+  requestedColumns: 1 | 2,
+): SpreadGeometry {
+  const gap = requestedColumns === 2
+    ? fitSpreadGapPx(availableWidth, gapPx, MIN_COLUMN_WIDTH_PX, DEFAULT_PAGE_GAP_PX)
+    : null;
+  return gap === null
+    ? createSpreadGeometry(availableWidth, Math.min(gapPx, SINGLE_PAGE_GAP_MAX_PX), 1, MIN_COLUMN_WIDTH_PX)
+    : createSpreadGeometry(availableWidth, gap, 2, MIN_COLUMN_WIDTH_PX);
 }
 
 /**
