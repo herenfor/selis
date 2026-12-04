@@ -253,4 +253,46 @@ describe("ChapterSeam", () => {
     expect(screens[1].transform()).toBe("translate3d(0px, 0, 0)");
     instance.dispose();
   });
+
+  it("expedites handoff even when WAAPI animation currentTime is null on the first frame", () => {
+    const current = fakeElement();
+    const neighbor = fakeElement();
+    const makeNullTimeAnimate = (speed: ReturnType<typeof vi.fn>) => () => {
+      const finished = new Promise<void>(() => {});
+      return {
+        finished,
+        cancel: vi.fn(),
+        currentTime: null,
+        playbackRate: 1,
+        effect: { getComputedTiming: () => ({ endTime: 280 }) },
+        updatePlaybackRate: speed,
+      };
+    };
+    (current.element as unknown as { animate: unknown }).animate = makeNullTimeAnimate(current.speed);
+    (neighbor.element as unknown as { animate: unknown }).animate = makeNullTimeAnimate(neighbor.speed);
+    const instance = new ChapterSeam({
+      direction: 1, current: current.element, neighbor: neighbor.element, width: 800,
+      progression: "ltr", touch: false, onSettled: vi.fn(), onFault: vi.fn(),
+    });
+    expect(instance.turn(1, 1)).toBe("moving");
+    expect(instance.turn(2, 1)).toBe("beyond");
+    expect(current.speed).toHaveBeenCalledWith(17.5);
+    expect(neighbor.speed).toHaveBeenCalledWith(17.5);
+    instance.dispose();
+  });
+
+  it("uses cached surfaceBackground in cover mode without reading getComputedStyle on frame 0", () => {
+    const current = fakeElement();
+    const neighbor = fakeElement();
+    const getComputedStyle = vi.fn(() => ({ backgroundColor: "rgb(1, 2, 3)", transform: "none" }));
+    (current.element as unknown as { ownerDocument: unknown }).ownerDocument = { defaultView: { getComputedStyle } };
+    const instance = new ChapterSeam({
+      direction: 1, current: current.element, neighbor: neighbor.element, width: 800,
+      progression: "ltr", touch: false, motion: "cover", surfaceBackground: "rgb(250, 245, 235)",
+      onSettled: vi.fn(), onFault: vi.fn(),
+    });
+    expect(getComputedStyle).not.toHaveBeenCalled();
+    expect(current.styleValue("background-color")).toBe("rgb(250, 245, 235)");
+    instance.dispose();
+  });
 });

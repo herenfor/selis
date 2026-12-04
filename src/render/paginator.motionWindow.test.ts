@@ -179,6 +179,17 @@ describe("paginator retained motion window", () => {
     });
     // 居中版心：屏步长 1000 < 视口 1080，合成层窗口会露出下一屏一列 → 回退 JS 滑动。
     expect(p.pageMotionAvailable).toBe(false);
+    // 非对称外边距大于中缝时，即使屏步长 >= 视口宽，扩窗也会在外边距露出相邻页 → 回退 JS 滑动。
+    p.spreadGeometry = { viewportWidth: 940, columns: 2, gap: 120, columnWidth: 410, columnStep: 530, spreadStep: 1080 };
+    p.spreadArea = { viewerBorderBoxWidth: 940, marginLeftPx: 140, marginRightPx: 0 };
+    expect(p.pageMotionAvailable).toBe(false);
+    // 对称宽中缝居中版心：外边距 <= 中缝且屏步长 >= 视口宽 → 可安全使用合成层窗口。
+    p.iframe = { clientWidth: 1707 };
+    p.spreadGeometry = { viewportWidth: 1376, columns: 2, gap: 352, columnWidth: 512, columnStep: 864, spreadStep: 1728 };
+    p.spreadArea = { viewerBorderBoxWidth: 1376, marginLeftPx: 165.5, marginRightPx: 165.5 };
+    expect(p.pageMotionAvailable).toBe(true);
+    p.iframe = { clientWidth: 1080 };
+    p.spreadArea = null;
     // 折叠版心（自动中缝）：屏步长等于视口宽 → 仍用合成层窗口。
     p.spreadGeometry = geometry(2, 1080);
     expect(p.pageMotionAvailable).toBe(true);

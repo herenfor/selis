@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { TurnIntentBuffer, WheelTurnAccumulator } from "./turnIntent";
+import { normalizeWheelDeltaY, TurnIntentBuffer, WheelTurnAccumulator } from "./turnIntent";
+
+describe("normalizeWheelDeltaY", () => {
+  it("keeps pixel mode unchanged and scales line/page deltaMode into CSS pixels", () => {
+    expect(normalizeWheelDeltaY(100, 0, 800)).toBe(100);
+    expect(normalizeWheelDeltaY(3, 1, 800)).toBe(84);
+    expect(normalizeWheelDeltaY(-3, 1, 800)).toBe(-84);
+    expect(normalizeWheelDeltaY(1, 2, 800)).toBe(800);
+    expect(normalizeWheelDeltaY(1, 2, 0)).toBe(1);
+  });
+});
 
 describe("WheelTurnAccumulator", () => {
   it("小 delta 累积到阈值后只产生一次翻页", () => {

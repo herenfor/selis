@@ -39,8 +39,11 @@ export class ChapterPreloadSchedule {
     const back = nextLinearIndex(book, current, opposite);
     const next2 = next < 0 ? -1 : nextLinearIndex(book, next, direction);
     const back2 = back < 0 ? -1 : nextLinearIndex(book, back, opposite);
-    const next3 = approaching && next2 >= 0 ? nextLinearIndex(book, next2, direction) : -1;
-    const neighbors = [next, back, next2, next3 >= 0 ? next3 : back2];
+    // Only spend the 4th spare slot on next3 when back2 does not exist (e.g. start of book);
+    // otherwise keep [next, back, next2, back2] stable so approaching a chapter edge never
+    // evicts a live cache slot and triggers a surprise iframe load right before turning.
+    const next3 = approaching && back2 < 0 && next2 >= 0 ? nextLinearIndex(book, next2, direction) : -1;
+    const neighbors = [next, back, next2, back2 >= 0 ? back2 : next3];
     return [current, ...neighbors.filter((index) => index >= 0)];
   }
 

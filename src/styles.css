@@ -6189,12 +6189,22 @@ select option {
   overflow-wrap: anywhere;
 }
 
-/* A16 章边联动：两章 iframe 一起平移，视口外的部分裁掉；章边预览的 translate 不参与。 */
-.reader[data-chapter-seam] { overflow: clip; }
+/* A16 章边联动：仅对实际参与平移或临边预热的帧开启 GPU 合成层，避免 6 帧全量提层与滚轮分流。 */
+.reader[data-chapter-seam],
+.reader[data-seam-prewarm] { overflow: clip; }
 .reader[data-chapter-seam] iframe {
   translate: none !important;
   transition: none !important;
+  pointer-events: none !important;
+}
+.reader iframe[data-seam-member="true"],
+.reader iframe[data-seam-prewarm="true"] {
+  translate: none !important;
+  transition: none !important;
   will-change: transform;
+}
+.reader iframe[data-seam-prewarm="true"] {
+  pointer-events: none !important;
 }
 
 /*

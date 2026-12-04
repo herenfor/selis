@@ -396,4 +396,47 @@ describe("transform page motion driver", () => {
     expect(viewer.animations[0].frames.length).toBeGreaterThanOrEqual(49);
     expect(viewer.animations[0].frames.length).toBeLessThanOrEqual(121);
   });
+
+  it("preserves non-zero centering margin-left when opening and settling a wide-gap spread window", () => {
+    // 1707px viewport, gap=352px, columnWidth=512px -> viewerW=1376px, marginLeft=165.5px, spreadStep=1728px.
+    const step = 1728;
+    const viewerW = 1376;
+    const baseMarginLeft = 165.5;
+    const offsets = [0, step, 2 * step, 3 * step, 4 * step];
+    const totalScrollWidth = viewerW + 4 * step;
+    const viewer = fakeViewer({ scrollWidth: () => totalScrollWidth });
+    viewer.style.setProperty("width", `${viewerW}px`);
+    viewer.style.setProperty("margin-left", `${baseMarginLeft}px`);
+    viewer.scrollLeft = 0;
+
+    const faults: unknown[] = [];
+    const driver = new TransformPageMotion(
+      viewer as unknown as HTMLElement,
+      { offsets, step, columnsPerScreen: 2, progression: "ltr" },
+      0,
+      (error) => faults.push(error),
+    );
+
+    const readVisualViewerLeft = () => {
+      const ml = Number.parseFloat(viewer.style.getPropertyValue("margin-left") || "0");
+      const tf = viewer.style.getPropertyValue("transform");
+      const tx = Number(/translateX\(([-\d.e]+)px\)/.exec(tf)?.[1] ?? 0);
+      return ml + tx;
+    };
+
+    driver.write(0);
+    expect(faults).toEqual([]);
+    expect(driver.active).toBe(true);
+    // Page 0 must stay centered at +165.5px instead of slamming to x=0 while the motion window is open.
+    expect(readVisualViewerLeft()).toBeCloseTo(baseMarginLeft, 6);
+
+    driver.holdSettledAt(step);
+    // Page 1 starts at +step inside viewer, so its visual left on screen must also stay at +165.5px.
+    expect(readVisualViewerLeft() + step).toBeCloseTo(baseMarginLeft, 6);
+
+    driver.settleTo(step);
+    expect(driver.active).toBe(false);
+    expect(viewer.style.getPropertyValue("margin-left")).toBe(`${baseMarginLeft}px`);
+    expect(viewer.scrollLeft).toBe(step);
+  });
 });

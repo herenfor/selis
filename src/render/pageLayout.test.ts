@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_PAGE_GAP_PX,
+  PAGE_GAP_MAX_PX,
   autoPageMarginsPx,
   computePagedGeometry,
   normalizePageOptions,
+  resolveLegacyPagedGeometry,
   wideAutoSideMarginPx,
 } from "./pageLayout";
 
@@ -21,7 +23,7 @@ describe("normalizePageOptions", () => {
     expect(normalizePageOptions({ gapPx: 40 }).spreadGapMode).toBe("manual");
     expect(normalizePageOptions({ gapPx: 40, spreadGapMode: "auto" }).spreadGapMode).toBe("auto");
     expect(normalizePageOptions({ gapPx: 24, spreadGapMode: "manual" }).spreadGapMode).toBe("manual");
-    expect(normalizePageOptions({ gapPx: 200 }).spreadGapMode).toBe("auto");
+    expect(normalizePageOptions({ gapPx: PAGE_GAP_MAX_PX + 1 }).spreadGapMode).toBe("auto");
   });
 
   it("keeps legal zero margins, gap zero and both column preferences", () => {
@@ -31,7 +33,7 @@ describe("normalizePageOptions", () => {
 
   it("drops out-of-range and non-finite values instead of clamping", () => {
     const value = normalizePageOptions({
-      gapPx: 200,
+      gapPx: PAGE_GAP_MAX_PX + 1,
       readingMode: "scroll",
       pageMarginsPx: { top: 161, bottom: -2, left: 160, right: Number.NaN },
       columnsPerView: 3,
@@ -44,8 +46,8 @@ describe("normalizePageOptions", () => {
   });
 
   it("keeps inclusive upper bounds and finite decimals", () => {
-    expect(normalizePageOptions({ gapPx: 96, pageMarginsPx: { top: 160, right: 12.5 } }))
-      .toEqual({ gapPx: 96, pageMarginsPx: { top: 160, right: 12.5 }, spreadGapMode: "manual" });
+    expect(normalizePageOptions({ gapPx: PAGE_GAP_MAX_PX, pageMarginsPx: { top: 160, right: 12.5 } }))
+      .toEqual({ gapPx: PAGE_GAP_MAX_PX, pageMarginsPx: { top: 160, right: 12.5 }, spreadGapMode: "manual" });
   });
 
   it("ignores non-object input and non-number fields", () => {
@@ -117,5 +119,17 @@ describe("computePagedGeometry", () => {
     expect(screens).toBe(3);
     // 末屏起点（最后一屏的 viewStep 偏移）：2 * 1024
     expect(geometry.viewStep * (screens - 1)).toBe(2048);
+  });
+});
+
+describe("legacy paged geometry", () => {
+  it("fits large gutters for non-comfort spreads, including image pairs", () => {
+    expect(resolveLegacyPagedGeometry(1280, 480, 2)).toMatchObject({ columns: 2, gap: 480, columnWidth: 400 });
+    expect(resolveLegacyPagedGeometry(1024, 480, 2)).toMatchObject({ columns: 2, gap: 384, columnWidth: 320 });
+  });
+
+  it("does not force a spread when even the default gap does not fit", () => {
+    expect(resolveLegacyPagedGeometry(640, 480, 2)).toMatchObject({ columns: 1, gap: 96 });
+    expect(resolveLegacyPagedGeometry(640, 0, 2)).toMatchObject({ columns: 2, gap: 0 });
   });
 });

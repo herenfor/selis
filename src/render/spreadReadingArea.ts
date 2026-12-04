@@ -3,6 +3,7 @@
  * 输入来自设置边界与实测正文 BODY 内容宽；不写 DOM、不持有分页状态。
  */
 import { createSpreadGeometry, type SpreadGeometry } from "./pagedSpread";
+import { fitSpreadGapPx } from "./pageLayout";
 
 export const COMFORTABLE_SPREAD = {
   outerRatio: 0.05,
@@ -55,16 +56,16 @@ export function resolveSpreadReadingArea(input: SpreadAreaInput): SpreadReadingA
   const autoOuter = clamp(input.availableWidth * p.outerRatio, p.outerMinPx, p.outerMaxPx);
   const left = input.leftPx ?? autoOuter;
   const right = input.rightPx ?? autoOuter;
-  const gap = input.gapPx ?? clamp(input.availableWidth * p.gapRatio, p.gapMinPx, p.gapMaxPx);
   const viewerInsets = input.viewerInsetLeft + input.viewerInsetRight;
-  const columnBudget = (input.availableWidth - left - right - viewerInsets - gap) / 2;
   const minimum = Math.max(p.minColumnPx, p.minColumnEm * input.fontSizePx);
-  if (columnBudget < minimum) return null;
+  const contentBudget = input.availableWidth - left - right - viewerInsets;
+  const autoGap = clamp(input.availableWidth * p.gapRatio, p.gapMinPx, p.gapMaxPx);
+  const gap = fitSpreadGapPx(contentBudget, input.gapPx ?? autoGap, minimum, autoGap);
+  if (gap === null) return null;
 
   // The cap constrains real CSS columns, not only a subset of paragraphs.
   const maxColumnWidth = p.maxColumnEm * input.fontSizePx;
-  const columnWidth = Math.min(columnBudget, maxColumnWidth);
-  const contentWidth = 2 * columnWidth + gap;
+  const contentWidth = Math.min(contentBudget, 2 * maxColumnWidth + gap);
   const viewerBorderBoxWidth = contentWidth + viewerInsets;
   const extra = (input.availableWidth - left - right - viewerBorderBoxWidth) / 2;
   const marginLeftPx = left + extra;

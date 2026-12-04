@@ -237,6 +237,12 @@ export interface BookmarkPageFrame {
   readonly outerX: number;
 }
 
+/** A single-leaf chapter clipped to one physical half after a host-side translation. */
+export interface SpreadLeafSlot {
+  readonly side: "left" | "right";
+  readonly shift: number;
+}
+
 /**
  * 只读已提交的几何：这一屏第一栏的左缘、栏宽和正文限宽（单页正文在栏内居中，
  * 不超过限宽）。页外缘 = 版心外侧再留最多 56px，不超出可见视口。
@@ -257,7 +263,7 @@ export function bookmarkPageFrames(input: {
    * 丝带挂在那一格的外缘；结果仍在本章自己的坐标里（显示时整体再挪 shift）。
    * 单栏时只用 side。默认：单页挂外侧（右）。
    */
-  readonly slot?: { readonly side: "left" | "right"; readonly shift: number };
+  readonly slot?: SpreadLeafSlot;
 }): BookmarkPageFrame[] {
   const { contentLeft, geometry, rtl, present } = input;
   const text = Math.min(geometry.columnWidth, Math.max(0, input.measure) || geometry.columnWidth);

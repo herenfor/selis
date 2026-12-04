@@ -316,6 +316,20 @@ describe("InteractionIdleGate", () => {
     gate.dispose();
   });
 
+  it("ChapterPreloadSchedule.indices keeps [next, back, next2, back2] stable mid-book without evicting back2 near edge", () => {
+    const gate = new InteractionIdleGate();
+    const schedule = new ChapterPreloadSchedule(gate);
+    const book = {
+      spine: Array.from({ length: 10 }, (_, i) => ({ idref: String(i), linear: true })),
+    } as unknown as import("../../core/types").Book;
+    // Mid-book (back2 exists): approaching chapter edge does NOT swap out chapter 3 for chapter 8.
+    expect(schedule.indices(book, 5, false)).toEqual([5, 6, 4, 7, 3]);
+    expect(schedule.indices(book, 5, true)).toEqual([5, 6, 4, 7, 3]);
+    // Start of book (no back2): spare slot is still utilized for next3 when approaching edge.
+    expect(schedule.indices(book, 0, true)).toEqual([0, 1, 2, 3]);
+    gate.dispose();
+  });
+
   it("rejects waitForIdle and aborts yieldSignal on dispose", async () => {
     const gate = new InteractionIdleGate();
     gate.beginHold("gesture");

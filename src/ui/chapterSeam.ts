@@ -86,6 +86,7 @@ export class ChapterSeamDriver implements PageMotionDriver {
     private readonly onFault: (error: unknown) => void,
     motion: SeamMotion = "slide",
     origin = 0,
+    private readonly cachedSurfaceBackground: string | null = null,
   ) {
     this.sign = pageAxisSign(progression);
     this.origin = origin;
@@ -256,7 +257,7 @@ export class ChapterSeamDriver implements PageMotionDriver {
   private prepareCover(): void {
     const moving = this.screens[this.origin];
     const revealed = this.screens[this.target];
-    const page = surfaceBackground(moving, ".reader") ?? "#fff";
+    const page = this.cachedSurfaceBackground || surfaceBackground(moving, ".reader") || "#fff";
     const side = this.physicalNext ? "next" : "prev";
     for (const screen of [moving, revealed]) {
       this.coverRestore.push({
@@ -310,6 +311,8 @@ export interface ChapterSeamOptions {
   touch: boolean;
   /** 章边联动的呈现；默认沿用滑动。 */
   motion?: SeamMotion;
+  /** 宿主已缓存的纸面底色（覆盖模式跳过首帧 getComputedStyle）。 */
+  surfaceBackground?: string | null;
   /** 落定：landed=true 停在别的屏（见 settledScreen），false 回到当前章。 */
   onSettled(landed: boolean): void;
   onFault(error: unknown): void;
@@ -346,7 +349,7 @@ export class ChapterSeam {
     this.screenCount = screens.length;
     const start = this.currentPage * width;
     this.driver = new ChapterSeamDriver(screens, width, options.progression, start, (error) => this.fault(error),
-      motion, this.currentPage);
+      motion, this.currentPage, options.surfaceBackground ?? null);
     this.session = new PageMotionSession(
       this.driver,
       screens.map((_, index) => index * width),

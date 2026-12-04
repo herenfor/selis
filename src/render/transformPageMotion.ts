@@ -359,9 +359,16 @@ export class TransformPageMotion implements PageMotionSurfaceDriver {
       };
       // The last column has no trailing gap. Multiplying step by K adds that
       // gap to the window and changes column width in ordinary single-page layouts.
+      // Preserve any centering margin-left (e.g. wide manual-gap spreads) so the
+      // retained compositor window keeps the exact stationary visual origin.
+      const computedMarginLeft = viewer.ownerDocument?.defaultView?.getComputedStyle?.(viewer)?.marginLeft;
+      const rawMarginLeft = computedMarginLeft && computedMarginLeft !== ""
+        ? computedMarginLeft
+        : viewer.style.getPropertyValue("margin-left");
+      const baseMarginLeft = Number.parseFloat(rawMarginLeft || "0") || 0;
       viewer.style.setProperty("width", `${width + (this.windowScreens - 1) * step}px`);
       const physicalMid = this.progression === "rtl" ? this.windowScreens - 1 - this.windowMid : this.windowMid;
-      viewer.style.setProperty("margin-left", `${-physicalMid * step}px`);
+      viewer.style.setProperty("margin-left", `${baseMarginLeft - physicalMid * step}px`);
       if (!this.layout.nativeVerticalFlow) {
         viewer.style.setProperty("column-count", String(this.windowScreens * columnsPerScreen));
       }

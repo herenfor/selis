@@ -63,14 +63,14 @@ import { isLocalBookResourceUrl } from "../platform/selisProtocol";
 import { continuousWheelPixels, nextWheelTarget, scrollByViewportCommand, scrollMaxTop, scrollRatio, scrollTopForRange, scrollViewerStyles } from "./scrollLayout";
 import { dampedScrollStep, WheelInputClassifier } from "../ui/dampedScroll";
 import type { ScrollMetrics } from "./scrollLayout";
-import { autoPageMarginsPx, COMPACT_PAGE_WIDTH_PX, MIN_COLUMN_WIDTH_PX, wideAutoSideMarginPx } from "./pageLayout";
+import { autoPageMarginsPx, COMPACT_PAGE_WIDTH_PX, DEFAULT_PAGE_GAP_PX, MIN_COLUMN_WIDTH_PX, resolveLegacyPagedGeometry, wideAutoSideMarginPx } from "./pageLayout";
 import type { AppliedTextInsets } from "./pageLayout";
 import { installPagedSwipe } from "./pagedSwipe";
 import type { PagedSwipeHandlers } from "./pagedSwipe";
 import { installPlainTap } from "./plainTap";
 import type { PlainTapInfo, PlainTapPoint } from "./plainTap";
 import { clientXToColumnX, columnForContentPoint, commitSpreadPosition, createSpreadGeometry, createSpreadLayout, bookmarkPageFrames, laneForColumn, occupiedColumns, spreadForColumn, spreadStart, visibleColumnInterval, visibleLeafRange } from "./pagedSpread";
-import type { BookmarkPageFrame, PagedViewportPort, SpreadGeometry, SpreadLayout } from "./pagedSpread";
+import type { BookmarkPageFrame, PagedViewportPort, SpreadGeometry, SpreadLayout, SpreadLeafSlot } from "./pagedSpread";
 import {
   preparePageBackground, releasePageBackgroundSlot,
   resolveStationarySpreadOrigin,
@@ -124,6 +124,7 @@ export class ChapterPaginator {
   private contentDoc: Document | null = null;
   /** A12：本文档双页时的分页背景层；lanes 为 null 表示书没有整页背景图。 */
   private pageBackground: PageBackgroundSlot | null = null;
+  private leafSlot?: SpreadLeafSlot;
   private step = 0;
   private pageWidth = 0;
   /** 本次布局的分栏几何（B 的 computePagedGeometry 结果）。 */
@@ -1089,15 +1090,21 @@ export class ChapterPaginator {
   }
 
   /**
-   * 居中版心（手动双栏中缝）的屏步长小于 iframe 宽：合成层窗口把 viewer 扩成
-   * 多屏后，右侧页边距会露出下一屏第一列（Issue #28 后续）。这种布局不用
+   * 居中版心（手动双栏中缝）的屏步长小于 iframe 宽，或外边距大于中缝时：合成层窗口
+   * 把 viewer 扩成多屏后，页边距区域会露出相邻屏的列（Issue #28 后续）。这种布局不用
    * TransformPageMotion，退回 JS 滑动：viewer 保持版心宽并由自身裁剪，和覆盖
    * 模式的视图过渡快照同一几何。折叠版心（自动中缝）屏步长等于视口宽，不受影响。
    */
   private motionWindowExposesNeighborColumn(): boolean {
     const geometry = this.spreadGeometry;
     if (!geometry || geometry.columns !== 2) return false;
-    return geometry.spreadStep + 0.5 < this.iframe.clientWidth;
+    if (geometry.spreadStep + 0.5 < this.iframe.clientWidth) return true;
+    const area = this.spreadArea;
+    return Boolean(
+      area &&
+      area.viewerBorderBoxWidth + 0.5 < this.iframe.clientWidth &&
+      (area.marginLeftPx - geometry.gap > 0.5 || area.marginRightPx - geometry.gap > 0.5),
+    );
   }
 
   /** 同章滑动共用运动会话；指针类型只决定曲线，不决定是否走合成驱动。 */
@@ -1499,8 +1506,12 @@ export class ChapterPaginator {
   }
 
 
+  private effectiveLegacyGapPx(): number {
+    return this.settings.spreadGapMode === "auto" ? DEFAULT_PAGE_GAP_PX : this.settings.gapPx;
+  }
+
   private get effectiveColumnStep(): number {
-    return this.spreadGeometry?.columnStep ?? this.step ?? this.pageWidth + this.settings.gapPx;
+    return this.spreadGeometry?.columnStep ?? this.step ?? this.pageWidth + this.effectiveLegacyGapPx();
   }
 
   private get effectiveViewStep(): number {
@@ -2352,12 +2363,9 @@ export class ChapterPaginator {
       geometry = comfortArea.geometry;
       w = comfortArea.viewerBorderBoxWidth;
       this.spreadArea = comfortArea;
-    } else if (comfortEligible) {
-      // 普通横排但预算不足：走既有单页回退，不改保存的双页偏好。
-      geometry = createSpreadGeometry(legacyW, gap, 1, MIN_COLUMN_WIDTH_PX);
-      this.spreadArea = null;
     } else {
-      geometry = createSpreadGeometry(legacyW, gap, requestedColumns, MIN_COLUMN_WIDTH_PX);
+      // If the comfort budget failed, keep the single-page fallback.
+      geometry = resolveLegacyPagedGeometry(legacyW, this.effectiveLegacyGapPx(), comfortEligible ? 1 : requestedColumns);
       this.spreadArea = null;
     }
     // 单页分页的左右边距属于“每一页”：viewer 撑满整屏，边距写成 viewer 的
@@ -4937,11 +4945,10 @@ export class ChapterPaginator {
     }
     this.bookmarkSpreadCache.clear();
 
-    let geometry = this.spreadGeometry ?? createSpreadGeometry(
+    let geometry = this.spreadGeometry ?? resolveLegacyPagedGeometry(
       this.pageWidth,
-      this.settings.gapPx,
+      this.effectiveLegacyGapPx(),
       this.fixedLayout ? 1 : this.settings.columnsPerView === 2 ? 2 : 1,
-      MIN_COLUMN_WIDTH_PX,
     );
     this.spreadGeometry = geometry;
     this.effectiveColumns = geometry.columns;
@@ -6978,7 +6985,7 @@ export class ChapterPaginator {
    * 宿主按 iframe 的布局位置挂丝带，不能叠加 iframe 翻页动画中的屏幕位移。
    * 滚动、固定版式或尚无布局时返回 null。
    */
-  bookmarkPageFrames(slot?: { side: "left" | "right"; shift: number }): { top: number; columns: 1 | 2; frames: BookmarkPageFrame[] } | null {
+  bookmarkPageFrames(slot?: SpreadLeafSlot): { top: number; columns: 1 | 2; frames: BookmarkPageFrame[] } | null {
     const spread = this.visualSpreadOrigin();
     const doc = this.contentDoc;
     const viewer = this.viewer;
@@ -8089,7 +8096,12 @@ export class ChapterPaginator {
       this.wheelAcc = 0;
       return;
     }
-    this.wheelAcc += e.deltaY;
+    const pageDeltaY = e.deltaMode === 1
+      ? e.deltaY * 28
+      : e.deltaMode === 2
+        ? e.deltaY * Math.max(1, this.viewer?.clientHeight ?? 600)
+        : e.deltaY;
+    this.wheelAcc += pageDeltaY;
     const threshold = 80;
     if (this.wheelAcc >= threshold) {
       this.wheelAcc = 0;
@@ -8601,6 +8613,12 @@ export class ChapterPaginator {
     this.pageBackground = releasePageBackgroundSlot(this.pageBackground);
   }
 
+  setLeafSlot(slot?: SpreadLeafSlot): void {
+    if (this.leafSlot?.side === slot?.side && this.leafSlot?.shift === slot?.shift) return;
+    this.leafSlot = slot;
+    this.syncPageBackgroundSafe();
+  }
+
   private syncPageBackgroundSafe(targetPage?: number): void {
     try {
       this.pageBackground = syncDualPageBackground(this.pageBackground, {
@@ -8613,6 +8631,7 @@ export class ChapterPaginator {
         contentOrigin: () => this.contentClientOrigin(),
         visualOffset: this.visualOffset(),
         scrollOffset: this.readPagedScroll(),
+        leafSlot: this.leafSlot,
       });
     } catch {
       // 背景层只影响观感；读不到几何时保持上一状态，不拦截阅读状态。

@@ -50,10 +50,22 @@ export function useSeamPreparation(options: SeamPreparationOptions): (index: num
     const wanted = [nextLinearIndex(book, last, 1), nextLinearIndex(book, first, -1), parkedIndex, lookaheadIndex];
     // The front-run plan waits for one chapter's classification at a time.
     if (frontRunWaiting >= 0) wanted.push(frontRunWaiting);
+    let notified = false;
+    const notifyClassified = () => {
+      if (notified || controller.signal.aborted) return;
+      notified = true;
+      queueMicrotask(() => {
+        notified = false;
+        if (!controller.signal.aborted) onClassified();
+      });
+    };
+    const seen = new Set<number>();
     for (const index of wanted) {
-      if (index >= 0 && imageSpreads.peek(index) === undefined) {
+      if (index < 0 || seen.has(index)) continue;
+      seen.add(index);
+      if (imageSpreads.peek(index) === undefined) {
         void imageSpreads.resolve(index, controller.signal).then(() => {
-          if (!controller.signal.aborted) onClassified();
+          notifyClassified();
         }, () => {});
       }
     }

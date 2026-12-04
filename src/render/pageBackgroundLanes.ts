@@ -12,7 +12,7 @@
  */
 
 import { pageAxisSign, type PageProgression } from "./pagedDirection";
-import { visibleColumnInterval, type SpreadLayout } from "./pagedSpread";
+import { visibleColumnInterval, type SpreadLayout, type SpreadLeafSlot } from "./pagedSpread";
 
 export const PAGE_BACKGROUND_LANE_TAG = "epub-page-background";
 /** 背景图已被搬走的根元素；深色主题对比度修补仍应把它当作有背景图。 */
@@ -69,6 +69,7 @@ export function syncDualPageBackground(
     readonly contentOrigin: () => number;
     readonly visualOffset: number;
     readonly scrollOffset: number;
+    readonly leafSlot?: SpreadLeafSlot;
   },
 ): PageBackgroundSlot | null {
   const { doc, viewer, layout } = input;
@@ -80,6 +81,21 @@ export function syncDualPageBackground(
   if (!slot) slot = { doc, lanes: installPageBackgroundLanes(doc) };
   const lanes = slot.lanes;
   if (!lanes) return slot;
+  const first = !layout.empty && visibleColumnInterval(layout, input.page, 0) !== null;
+  if (input.leafSlot) {
+    // The host clips the translated iframe to this physical half. Paint that
+    // half in host coordinates, cancelling the column step inside the iframe.
+    const { side, shift } = input.leafSlot;
+    const viewportWidth = doc.documentElement.clientWidth || doc.defaultView?.innerWidth || 0;
+    if (viewportWidth <= 0) return slot;
+    lanes.update({
+      splitX: viewportWidth / 2,
+      offsetX: -shift,
+      leftFilled: first && side === "left",
+      rightFilled: first && side === "right",
+    });
+    return slot;
+  }
   const geometry = layout.geometry;
   const origin = resolveStationarySpreadOrigin({
     contentOrigin: input.contentOrigin(),
@@ -92,7 +108,6 @@ export function syncDualPageBackground(
   });
   const splitX = origin.contentLeft + (geometry.columnWidth + geometry.columnStep) / 2;
   if (!Number.isFinite(splitX)) return slot;
-  const first = !layout.empty && visibleColumnInterval(layout, input.page, 0) !== null;
   const second = !layout.empty && visibleColumnInterval(layout, input.page, 1) !== null;
   lanes.update({ splitX, leftFilled: origin.rtl ? second : first, rightFilled: origin.rtl ? first : second });
   return slot;
@@ -110,6 +125,8 @@ const COPIED_PROPERTIES = [
 export interface PageBackgroundLaneState {
   /** iframe 视口坐标：左右两页的分界线。 */
   readonly splitX: number;
+  /** Translate both lanes from their split position (e.g. to cancel the host leaf shift). */
+  readonly offsetX?: number;
   readonly leftFilled: boolean;
   readonly rightFilled: boolean;
 }
@@ -213,12 +230,15 @@ export function installPageBackgroundLanes(doc: Document): PageBackgroundLanes |
   let last = "";
   return {
     doc,
-    update({ splitX, leftFilled, rightFilled }) {
-      if (!Number.isFinite(splitX)) return;
-      const key = `${splitX}|${leftFilled}|${rightFilled}`;
+    update({ splitX, offsetX = 0, leftFilled, rightFilled }) {
+      if (!Number.isFinite(splitX) || !Number.isFinite(offsetX)) return;
+      const key = `${splitX}|${offsetX}|${leftFilled}|${rightFilled}`;
       if (key === last) return;
       last = key;
       const [left, right] = lanes;
+      const transform = offsetX ? `translateX(${offsetX}px)` : "none";
+      left.style.setProperty("transform", transform, "important");
+      right.style.setProperty("transform", transform, "important");
       left.style.setProperty("left", "0", "important");
       left.style.setProperty("width", `${Math.max(0, splitX)}px`, "important");
       left.style.setProperty("display", leftFilled ? "block" : "none", "important");

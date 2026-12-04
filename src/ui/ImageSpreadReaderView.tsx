@@ -9,7 +9,7 @@ import type { BoundarySwipePreview, ReaderHandle, ReaderViewProps } from "./Read
 import type { SingleLeafSpread } from "./singleLeafSpreads";
 import { EdgeTurnZone } from "./EdgeTurnZone";
 import { edgeFeedbackKeyOf, edgeTurnZoneSpecs, ReaderTurnOwnerContext, routeHostBlankTurn, routeReaderTap, useReaderTapRouting } from "./readerTapRouting";
-import { WheelTurnAccumulator } from "./turnIntent";
+import { normalizeWheelDeltaY, WheelTurnAccumulator } from "./turnIntent";
 import type { ExternalSeam } from "./chapterSeam";
 
 interface Props extends ReaderViewProps {
@@ -370,9 +370,7 @@ export const ImageSpreadReaderView = forwardRef<ReaderHandle, Props>(function Im
         outerWheel.current.reset();
         return;
       }
-      const delta = event.deltaMode === 1 ? event.deltaY * 28
-        : event.deltaMode === 2 ? event.deltaY * event.currentTarget.clientHeight
-        : event.deltaY;
+      const delta = normalizeWheelDeltaY(event.deltaY, event.deltaMode, event.currentTarget.clientHeight);
       const direction = outerWheel.current.push(delta);
       if (direction === null) return;
       event.preventDefault();
