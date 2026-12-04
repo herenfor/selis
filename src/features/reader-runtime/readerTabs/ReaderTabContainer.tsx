@@ -197,15 +197,46 @@ export function ReaderTabContainer({
   const shared = sharedViewProps ?? activeViewProps;
   const activeKeyInPool = activeTabId !== null && tabs.some((tab) => tab.id === activeTabId);
   const pendingActivePaneKey = activeTabId ?? (activeBookKey || "active-reader");
+  // Keep pooled tabs and any not-yet-pooled / leaving active pane inside ONE keyed array
+  // so entering the pool (initial open) or draining the pool (returning to shelf) never
+  // shifts the active pane across sibling JSX slots and remounts <SourceReaderView />.
+  const panes: Array<
+    | { readonly kind: "tab"; readonly key: string; readonly tab: KeptAliveTabSession }
+    | { readonly kind: "pending"; readonly key: string }
+  > = tabs.map((tab) => ({ kind: "tab", key: tab.id, tab }));
+  if (activeViewProps && !activeKeyInPool) {
+    panes.push({ kind: "pending", key: pendingActivePaneKey });
+  }
 
   return (
     <div className="reader-tab-stage">
-      {tabs.map((tab) => {
+      {panes.map((entry) => {
+        if (entry.kind === "pending") {
+          if (!activeViewProps) return null;
+          return (
+            <div
+              key={entry.key}
+              className="reader-tab-pane"
+              data-tab-id={activeTabId ?? undefined}
+              data-tab-active="true"
+              aria-hidden={false}
+            >
+              <SourceReaderView
+                key={`${entry.key}::${activeGeneration}`}
+                ref={activeTabId ? getTabRefCallback(activeTabId) : activeReaderRef}
+                {...activeViewProps}
+                tabSuspended={false}
+              />
+            </div>
+          );
+        }
+
+        const { tab } = entry;
         const isActive = Boolean(activeViewProps) && tab.id === activeTabId;
         if (isActive && activeViewProps) {
           return (
             <div
-              key={tab.id}
+              key={entry.key}
               className="reader-tab-pane"
               data-tab-id={tab.id}
               data-tab-active="true"
@@ -230,7 +261,7 @@ export function ReaderTabContainer({
 
         return (
           <div
-            key={tab.id}
+            key={entry.key}
             className="reader-tab-pane"
             data-tab-id={tab.id}
             data-tab-active="false"
@@ -278,22 +309,6 @@ export function ReaderTabContainer({
           </div>
         );
       })}
-      {activeViewProps && !activeKeyInPool && (
-        <div
-          key={pendingActivePaneKey}
-          className="reader-tab-pane"
-          data-tab-id={activeTabId ?? undefined}
-          data-tab-active="true"
-          aria-hidden={false}
-        >
-          <SourceReaderView
-            key={`${pendingActivePaneKey}::${activeGeneration}`}
-            ref={activeTabId ? getTabRefCallback(activeTabId) : activeReaderRef}
-            {...activeViewProps}
-            tabSuspended={false}
-          />
-        </div>
-      )}
       {stageOverlay && (
         <div className="reader-tab-stage-overlay">{stageOverlay}</div>
       )}

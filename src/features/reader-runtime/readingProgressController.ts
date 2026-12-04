@@ -675,14 +675,20 @@ export function useReadingProgressCommit({
       const shelfId = currentShelfIdRef.current;
       const lease = activeProgressLeaseRef.current;
       if (shelfId) {
+        const validAnchorIndex =
+          a && Number.isFinite(a.index) && a.index >= 0 ? a.index : null;
+        const validAnchorRatio =
+          validAnchorIndex !== null && typeof a?.ratio === "number" && Number.isFinite(a.ratio)
+            ? a.ratio
+            : null;
         const patch: ShelfProgressPatch = {
           lastReadAtMs: Date.now(),
           spineIndex: targetSpineIndex,
           page: state.currentPage,
           progressPct: finalProgressPct,
           // -1 is an internal text-only anchor sentinel, never persisted.
-          anchorIndex: a && a.index >= 0 ? a.index : null,
-          anchorRatio: a && a.index >= 0 ? a.ratio : null,
+          anchorIndex: validAnchorIndex,
+          anchorRatio: validAnchorRatio,
           anchorTextOffset: a?.textOffset ?? null,
           anchorTextSnippet: a?.textSnippet ?? null,
           mediaAnchor: a?.mediaAnchor ?? null,
@@ -693,26 +699,43 @@ export function useReadingProgressCommit({
         // 先更新内存态：即使用户立刻返回并重新打开，也不会读到旧位置。
         setShelfEntries((prev) => applyShelfProgressPatch(prev, shelfId, patch));
         if (lease) {
-          const store = getShelfStore();
-          const bookHash = store.progressSessionBookHash?.(lease);
-          const shownStamp = store.progressSessionChosenStamp?.(lease) ?? null;
-          const checkpoints = localCheckpointsRef.current;
-          if (bookHash && checkpoints) {
-            try {
-              // Stage the local recovery record before enqueueing any native IPC.
-              const sample = stageCheckpointSample(checkpoints, bookHash, shownStamp, patch);
-              progressWriterRef.current?.enqueue(lease, sample);
-              if (
-                reason === "visibility-hidden" ||
-                reason === "pagehide" ||
-                reason === "chapter-switch"
-              ) {
-                void progressWriterRef.current?.flush(lease).catch(() => {
-                  /* Best effort on hide/switch; explicit close/reopen surfaces errors. */
-                });
+          const writer = progressWriterRef.current;
+          // Drop late/re-entrant commits if the lease has already been retired from the writer:
+          // never stage an orphaned local checkpoint or misreport a closed session as storage I/O failure.
+          const leaseOwnedByWriter =
+            !writer || typeof writer.current !== "function" || writer.current(lease.bookId) === lease;
+          if (leaseOwnedByWriter) {
+            const store = getShelfStore();
+            const bookHash = store.progressSessionBookHash?.(lease);
+            const shownStamp = store.progressSessionChosenStamp?.(lease) ?? null;
+            const checkpoints = localCheckpointsRef.current;
+            if (bookHash && checkpoints) {
+              let sample: CheckpointedSample<ShelfProgressPatch> | null = null;
+              try {
+                // Stage the local recovery record before enqueueing any native IPC.
+                sample = stageCheckpointSample(checkpoints, bookHash, shownStamp, patch);
+              } catch {
+                showReaderNoticeRef.current(uiText("notice.progress.localWriteFailed"), "error");
               }
-            } catch {
-              showReaderNoticeRef.current(uiText("notice.progress.localWriteFailed"), "error");
+              if (sample) {
+                try {
+                  writer?.enqueue(lease, sample);
+                  if (
+                    reason === "visibility-hidden" ||
+                    reason === "pagehide" ||
+                    reason === "chapter-switch"
+                  ) {
+                    void writer?.flush(lease).catch(() => {
+                      /* Best effort on hide/switch; explicit close/reopen surfaces errors. */
+                    });
+                  }
+                } catch (error) {
+                  showReaderNoticeRef.current(
+                    uiText("notice.progress.saveFailed", { error: String(error) }),
+                    "error",
+                  );
+                }
+              }
             }
           }
         }

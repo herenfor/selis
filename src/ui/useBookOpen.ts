@@ -669,24 +669,24 @@ export function useBookOpen({
               // acknowledge or clear the old checkpoint here.
               stageCheckpointSample(checkpoints, handoffHash, handoffStamp, sample.patch);
             });
-            await store.closeProgressLease?.(targetHandoffLease);
             if (activeProgressLeaseRef.current === targetHandoffLease) {
               activeProgressLeaseRef.current = null;
             }
+            await store.closeProgressLease?.(targetHandoffLease);
           }
           if (targetSavedLease) {
             writer!.retire(targetSavedLease);
-            await store.closeProgressLease?.(targetSavedLease);
             if (activeProgressLeaseRef.current === targetSavedLease) {
               activeProgressLeaseRef.current = null;
             }
+            await store.closeProgressLease?.(targetSavedLease);
           }
           if (previousSavedLease && !isLeaseKeptAlive?.(previousSavedLease, id)) {
             writer!.retire(previousSavedLease);
-            await store.closeProgressLease?.(previousSavedLease);
             if (activeProgressLeaseRef.current === previousSavedLease) {
               activeProgressLeaseRef.current = null;
             }
+            await store.closeProgressLease?.(previousSavedLease);
           }
           store.activateProgressSession?.(candidateLease);
           const sessionBookHash = store.progressSessionBookHash?.(candidateLease) ?? (entry.contentHash ?? id);
@@ -885,21 +885,33 @@ export function useBookOpen({
       }
       // Phase 2: All background tabs drained (or none present); now commit active lease release.
       if (lease) {
-        if (activeFlush?.status === "failed") {
+        let finalFlush = activeFlush;
+        const writer = progressWriterRef.current;
+        // A quiet/count/display-ready commit may have enqueued a fresh sample while
+        // background tabs were draining; flush once more before retiring the lane.
+        if (finalFlush?.status !== "failed" && writer?.hasUnsaved(lease)) {
+          finalFlush = await writer.flush(lease);
+          if (finalFlush.status === "failed" && !leaveUnsaved) {
+            throw finalFlush.error;
+          }
+        }
+        if (finalFlush?.status === "failed") {
           // Explicit user choice after a failed save: never block leaving.
           // The sample moves to the local checkpoint; if even that cannot
           // run, the lane stays paused and a later open/close retries it.
-          const writer = progressWriterRef.current!;
-          if (releaseUnsavedLane(writer, lease, retainUnsavedSample(lease)) === "checkpoint") {
-            await getShelfStore().closeProgressLease?.(lease).catch(() => undefined);
+          const detached = releaseUnsavedLane(writer!, lease, retainUnsavedSample(lease)) === "checkpoint";
+          if (detached) {
             if (activeProgressLeaseRef.current === lease) activeProgressLeaseRef.current = null;
+            await getShelfStore().closeProgressLease?.(lease).catch(() => undefined);
           }
-          setShelfError(uiText("notice.progress.saveFailed", { error: String(activeFlush.error) }));
+          setShelfError(uiText("notice.progress.saveFailed", { error: String(finalFlush.error) }));
           outcome = "left-unsaved";
         } else {
-          progressWriterRef.current?.retire(lease);
-          await getShelfStore().closeProgressLease?.(lease);
+          writer?.retire(lease);
+          // Clear activeProgressLeaseRef synchronously on retire BEFORE awaiting
+          // closeProgressLease so late display/quiet callbacks can never enqueue on a retired lane.
           if (activeProgressLeaseRef.current === lease) activeProgressLeaseRef.current = null;
+          await getShelfStore().closeProgressLease?.(lease);
         }
       }
       recordLifecycleDiagnostic("back_to_shelf", { stage: "save", result: outcome });

@@ -1,4 +1,4 @@
-import { act, createElement, forwardRef, useImperativeHandle } from "react";
+import { act, createElement, forwardRef, useEffect, useImperativeHandle } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createRoot } from "react-dom/client";
 import { parseHTML } from "linkedom";
@@ -21,13 +21,13 @@ vi.mock("../../../ui/SourceReaderView", () => ({
       useImperativeHandle(ref, () => ({
         diagnose: () => id,
       } as unknown as ReaderHandle), [id]);
+      useEffect(() => {
+        mountedMounts.set(id, (mountedMounts.get(id) ?? 0) + 1);
+      }, [id]);
       return createElement("div", {
         "data-mock-book": id,
         "data-suspended": String(props.tabSuspended === true),
         "data-input-paused": String(props.inputPaused === true),
-        ref: (node: HTMLElement | null) => {
-          if (node) mountedMounts.set(id, (mountedMounts.get(id) ?? 0) + 1);
-        },
       });
     },
   ),
@@ -172,5 +172,85 @@ describe("ReaderTabContainer (P1-02)", () => {
     expect(onPageState).not.toHaveBeenCalled();
     renderedProps.get("book-b")?.onPageState({ status: "ready", currentPage: 3, pageCount: 10, empty: false });
     expect(onPageState).toHaveBeenCalledTimes(1);
+  });
+
+  it("never remounts the active SourceReaderView when entering or draining the keep-alive pool", () => {
+    const { container, root } = mountDom();
+    const tabA = makeTab("book-a");
+    const activeReaderRef: { current: ReaderHandle | null } = { current: null };
+    const onBindTabHandle = vi.fn();
+    const activeViewProps = {
+      dockedSide: null as "left" | "right" | null,
+      book: tabA.book,
+      server: tabA.server,
+      spineIndex: 0,
+      anchorNonce: 0,
+      settings: DEFAULT_SETTINGS,
+      notes: [],
+      userFonts: [],
+      onPageState: vi.fn(),
+      onDisplayReady: vi.fn(),
+      onRequestChapter: vi.fn(),
+      onIssues: vi.fn(),
+      onInternalLink: vi.fn(),
+      onBeforeInternalNavigate: vi.fn(),
+      onInternalNavigationSettled: vi.fn(),
+      onExternalLink: vi.fn(),
+      onFootnote: vi.fn(),
+      onFootnoteClose: vi.fn(),
+      inputPaused: false,
+      startAtEnd: { nonce: 0, atEnd: false },
+    };
+
+    // 1) Initial open before registerOpenedTab populates `tabs`:
+    act(() => {
+      root.render(createElement(ReaderTabContainer, {
+        keepAliveEnabled: true,
+        tabs: [],
+        activeTabId: tabA.id,
+        activeBookKey: tabA.bookKey,
+        activeGeneration: tabA.generation,
+        activeReaderRef,
+        onBindTabHandle,
+        activeViewProps,
+      }));
+    });
+    const paneBeforePool = container.querySelector('[data-tab-id="book-a"]') as HTMLElement;
+    const readerNodeBeforePool = paneBeforePool.firstElementChild;
+    expect(mountedMounts.get("book-a")).toBe(1);
+
+    // 2) registerOpenedTab adds tabA into `tabs`:
+    act(() => {
+      root.render(createElement(ReaderTabContainer, {
+        keepAliveEnabled: true,
+        tabs: [tabA],
+        activeTabId: tabA.id,
+        activeBookKey: tabA.bookKey,
+        activeGeneration: tabA.generation,
+        activeReaderRef,
+        onBindTabHandle,
+        activeViewProps,
+      }));
+    });
+    expect(container.querySelector('[data-tab-id="book-a"]')).toBe(paneBeforePool);
+    expect(paneBeforePool.firstElementChild).toBe(readerNodeBeforePool);
+    expect(mountedMounts.get("book-a")).toBe(1);
+
+    // 3) leaveReader drains `tabs` back to [] before view switches to shelf:
+    act(() => {
+      root.render(createElement(ReaderTabContainer, {
+        keepAliveEnabled: true,
+        tabs: [],
+        activeTabId: tabA.id,
+        activeBookKey: tabA.bookKey,
+        activeGeneration: tabA.generation,
+        activeReaderRef,
+        onBindTabHandle,
+        activeViewProps,
+      }));
+    });
+    expect(container.querySelector('[data-tab-id="book-a"]')).toBe(paneBeforePool);
+    expect(paneBeforePool.firstElementChild).toBe(readerNodeBeforePool);
+    expect(mountedMounts.get("book-a")).toBe(1);
   });
 });

@@ -108,15 +108,18 @@ async function commitTabLeaseRelease(
   options: {
     readonly retainUnsavedSample: RetainUnsavedSampleFn;
     readonly setShelfError: KeepAliveTabHost["setShelfError"];
+    readonly onBeforeClose?: () => void;
   },
 ): Promise<void> {
   if (!lease) return;
   if (flushed.ok) {
     writer?.retire(lease);
+    options.onBeforeClose?.();
     await getShelfStore().closeProgressLease?.(lease);
     return;
   }
   if (writer && releaseUnsavedLane(writer, lease, options.retainUnsavedSample(lease)) === "checkpoint") {
+    options.onBeforeClose?.();
     await getShelfStore().closeProgressLease?.(lease).catch(() => undefined);
   }
   options.setShelfError(uiText("notice.progress.saveFailed", { error: String(flushed.error) }));
@@ -392,10 +395,12 @@ export function useKeepAliveTabRuntime(
       await commitTabLeaseRelease(activeLease, h.progressWriterRef.current, flushed, {
         retainUnsavedSample: h.retainUnsavedSample,
         setShelfError: h.setShelfError,
+        onBeforeClose: () => {
+          if (h.activeProgressLeaseRef.current === activeLease) {
+            h.activeProgressLeaseRef.current = null;
+          }
+        },
       });
-      if (h.activeProgressLeaseRef.current === activeLease) {
-        h.activeProgressLeaseRef.current = null;
-      }
 
       const removed = pool.remove(closingId);
       if (removed) {

@@ -1018,4 +1018,143 @@ describe("ReadingProgressStore", () => {
       vi.useRealTimers();
     }
   });
+
+  it("ignores late display-ready commits after lease retirement without staging orphan checkpoints or showing localWriteFailed", async () => {
+    const dom = createReactDomHarness();
+    const memory = new Map<string, string>();
+    const storage = {
+      getItem: (k: string) => memory.get(k) ?? null,
+      setItem: (k: string, v: string) => { memory.set(k, v); },
+      removeItem: (k: string) => { memory.delete(k); },
+    };
+    const checkpoints = new FeatureLocalProgressCheckpoints<ShelfProgressPatch>(
+      storage,
+      (value) => value as ReturnType<FeatureLocalProgressCheckpoints<ShelfProgressPatch>["put"]>,
+      () => "cp-late-1",
+    );
+    const lease: ProgressLease = { bookId: "book-1", generation: 1 };
+    const writer = new ScopedProgressWriter<CheckpointedSample<ShelfProgressPatch>>(0);
+    writer.register(lease, async () => {});
+    const showReaderNotice = vi.fn();
+
+    const book: Book = {
+      version: 3,
+      opfPath: "OEBPS/content.opf",
+      metadata: { title: "t", identifier: "t", language: "zh" },
+      manifest: new Map([["c0", { id: "c0", href: "ch0.xhtml", mediaType: "application/xhtml+xml", properties: [] }]]),
+      spine: [{ idref: "c0", linear: true }],
+      guide: [],
+      toc: [],
+      resources: new Map(),
+      fixedLayout: false,
+      issues: [],
+      drmProtected: false,
+    };
+
+    let commitApi: ReturnType<typeof useReadingProgressCommit> | null = null;
+    function RetiredLeaseHost() {
+      const progress = useReadingProgressState();
+      const [shelfEntries, setShelfEntries] = useState<ShelfEntry[]>([
+        {
+          id: "book-1",
+          title: "Book",
+          creator: "",
+          fileName: "book.epub",
+          fileSize: 1,
+          coverMime: "",
+          addedAtMs: 1,
+          lastReadAtMs: 1,
+          progressPct: 0,
+          spineIndex: 0,
+          page: 0,
+          anchorIndex: null,
+          anchorRatio: null,
+          isNew: false,
+        },
+      ]);
+      const viewRef = useRef<"shelf" | "reader">("reader");
+      const currentShelfIdRef = useRef<string | null>("book-1");
+      const bookRef = useRef<Book | null>(book);
+      const spineIndexRef = useRef(0);
+      const readerRef = useRef<ReaderHandle | null>(null);
+      const readerDisplayReadyRef = useRef(true);
+      const restoreGateRef = useRef(null);
+      const suppressShelfProgressRef = useRef(false);
+      const navigationPendingRef = useRef(false);
+      const counts = createChapterCountCollection(1, [true]);
+      const chapterCountsRef = useRef(counts);
+      const activeSessionRef = useRef({ countCacheKey: null, structuralCounts: counts });
+      const baselineProgressPctRef = useRef(0);
+      const lastCountProgressSignatureRef = useRef<string | null>(null);
+      const persistShelfProgressRef = useRef<(explicit?: boolean) => void>(() => {});
+      const progressWriterRef = useRef<ScopedProgressWriter<CheckpointedSample<ShelfProgressPatch>> | null>(writer);
+      const activeProgressLeaseRef = useRef<ProgressLease | null>(lease);
+      const localCheckpointsRef = useRef<FeatureLocalProgressCheckpoints<ShelfProgressPatch> | null>(checkpoints);
+
+      commitApi = useReadingProgressCommit({
+        progressStore: progress.progressStore,
+        view: "reader",
+        viewRef,
+        phaseKind: "ready",
+        currentShelfId: "book-1",
+        currentShelfIdRef,
+        book,
+        bookRef,
+        bookKey: "book-key",
+        spineIndex: 0,
+        spineIndexRef,
+        anchor: undefined,
+        settings: DEFAULT_SETTINGS,
+        linearIndices: [0],
+        countSummary: summarizeLinearCounts(counts, 0),
+        tocIndex: null,
+        tocSpineLabels: ["Cover"],
+        currentBookmarks: [],
+        readerRef,
+        chapterStateRef: progress.chapterStateRef,
+        activeHrefRef: progress.activeHrefRef,
+        readReaderPosition: () => ({
+          chapterPath: "OEBPS/ch0.xhtml",
+          state: { status: "ready", mode: "paginated", pageCount: 1, currentPage: 0, empty: false, atEnd: false },
+          readingAnchor: { path: "OEBPS/ch0.xhtml", index: 0, ratio: 0, charsRead: 0, totalChars: 0, mediaUnits: 1, textOffset: null, textSnippet: null, mediaAnchor: null },
+          anchorText: null,
+        }),
+        readerDisplayReadyRef,
+        restoreGateRef,
+        suppressShelfProgressRef,
+        navigationPendingRef,
+        setShelfEntries,
+        showReaderNotice,
+        activeSessionRef,
+        chapterCountsRef,
+        baselineProgressPctRef,
+        lastCountProgressSignatureRef,
+        persistShelfProgressRef,
+        progressWriterRef,
+        activeProgressLeaseRef,
+        localCheckpointsRef,
+        toPersistedReaderAnchor: () => null,
+      });
+      return createElement("div", null, shelfEntries[0]?.progressPct);
+    }
+
+    try {
+      await dom.render(createElement(RetiredLeaseHost));
+      // Simulate leaveReader having retired the lease while an async closeProgressLease is in flight.
+      writer.retire(lease);
+      await dom.run(() => {
+        commitApi!.flushProgressNow("display-ready", {
+          force: true,
+          preSampled: {
+            state: { status: "ready", mode: "paginated", pageCount: 1, currentPage: 0, empty: false, atEnd: false },
+            readingAnchor: { path: "OEBPS/ch0.xhtml", index: 0, ratio: 0, charsRead: 0, totalChars: 0, mediaUnits: 1, textOffset: null, textSnippet: null, mediaAnchor: null },
+          },
+        });
+      });
+      expect(showReaderNotice).not.toHaveBeenCalled();
+      expect(memory.size).toBe(0);
+    } finally {
+      await dom.dispose();
+    }
+  });
 });
