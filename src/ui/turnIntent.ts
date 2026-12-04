@@ -1,7 +1,30 @@
 export type TurnDirection = 1 | -1;
+export type TurnEpoch = object | number;
 
+export const PAGED_WHEEL_TURN_MIN_INTERVAL_MS = 80;
 const WHEEL_LINE_PX = 28;
 const DEFAULT_WHEEL_PAGE_PX = 600;
+
+/** Pace same-direction wheel turns without buffering or delaying a pulse. */
+export class WheelTurnRateLimiter {
+  private lastDirection: TurnDirection | null = null;
+  private lastAcceptedAt = 0;
+
+  constructor(private readonly now: () => number = () => performance.now()) {}
+
+  allow(direction: TurnDirection): boolean {
+    const at = this.now();
+    if (direction === this.lastDirection && at - this.lastAcceptedAt < PAGED_WHEEL_TURN_MIN_INTERVAL_MS) return false;
+    this.lastDirection = direction;
+    this.lastAcceptedAt = at;
+    return true;
+  }
+
+  reset(): void {
+    this.lastDirection = null;
+    this.lastAcceptedAt = 0;
+  }
+}
 
 /** 把不同 deltaMode（像素/行/页）统一折算为 CSS 像素，避免行模式鼠标滚轮卡滞。 */
 export function normalizeWheelDeltaY(
@@ -49,30 +72,51 @@ export class TurnIntentBuffer {
   private ready = false;
   private pending: TurnDirection | null = null;
   private displayedOnce = false;
+  private epoch?: TurnEpoch;
+
+  /** Bind to a new owner. A stale request/ready callback cannot unlock it. */
+  bind(epoch: TurnEpoch): void {
+    if (this.epoch === epoch) return;
+    this.epoch = epoch;
+    this.reset();
+  }
 
   /** 进入章节加载/最终定位阶段；已有待执行方向继续保留。 */
-  markLoading(): void {
+  markLoading(epoch = this.epoch): void {
+    if (epoch !== this.epoch) return;
     this.ready = false;
   }
 
   /** ready 时返回立即执行方向；否则覆盖单槽并返回 null。 */
-  request(direction: TurnDirection): TurnDirection | null {
+  request(direction: TurnDirection, epoch = this.epoch): TurnDirection | null {
+    if (epoch !== this.epoch) return null;
     if (this.ready) return direction;
     // The first display-ready is an unlock boundary, not a replay boundary:
     // input received while the book is initially hidden/loading is stale.
-    if (!this.displayedOnce) return null;
-    this.pending = direction;
+    if (this.displayedOnce) this.defer(direction, epoch);
     return null;
   }
 
+  /** Reserve one turn while blocked. In a bound slot an opposite impulse
+   * withdraws the reservation; callers may explicitly choose replacement. */
+  defer(direction: TurnDirection, epoch = this.epoch, replace = epoch === undefined): void {
+    if (epoch !== this.epoch) return;
+    this.pending = !replace && this.pending === -direction ? null : direction;
+  }
+
+  clear(): void {
+    this.pending = null;
+  }
+
+  get pendingDirection(): TurnDirection | null {
+    return this.pending;
+  }
+
   /** 最终显示准备完成；取出且清空唯一待执行方向。 */
-  markReady(): TurnDirection | null {
+  markReady(epoch = this.epoch): TurnDirection | null {
+    if (epoch !== this.epoch) return null;
     this.ready = true;
-    if (!this.displayedOnce) {
-      this.displayedOnce = true;
-      this.pending = null;
-      return null;
-    }
+    this.displayedOnce = true;
     const direction = this.pending;
     this.pending = null;
     return direction;

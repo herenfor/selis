@@ -109,6 +109,8 @@ class MockPaginator {
   closeForNavigation() {}
   clearSearchHighlight() {}
   resetWheelAccumulator() {}
+  setBackgroundHandoff = vi.fn();
+  setBackgroundIdleGate = vi.fn();
   reflow = vi.fn();
   dispose() { this.disposed = true; this.complete?.(); this.flushReadyWaiters(false); }
 }
@@ -116,8 +118,18 @@ vi.mock("../render/paginator", () => ({
   ChapterPaginator: class { constructor(options: ChapterPaginatorOptions) { return new MockPaginator(options); } },
 }));
 import { ReaderView, type ReaderHandle } from "./ReaderView";
+import { LAYER_COMMIT_BUDGET_MS } from "./chapterSeam";
+import { readerHandoffTrace } from "./handoffTrace";
+import { PAGED_WHEEL_TURN_MIN_INTERVAL_MS } from "./turnIntent";
 import { InteractionIdleGate } from "../features/reader-runtime/interactionIdleGate";
 import { PANEL_WARM_IDLE_DELAY_MS, usePanelPaintWarmup, type PanelWarmBatch } from "./panelPaintWarmup";
+
+function dispatchWheel(target: Element, deltaY: number, deltaMode = 0): Event {
+  const event = new window.Event("wheel", { bubbles: true, cancelable: true });
+  Object.assign(event, { deltaY, deltaMode });
+  target.dispatchEvent(event);
+  return event;
+}
 
 function classifiedNext(container: HTMLElement, index: number): boolean {
   const reader = container.querySelector(".reader") as (HTMLElement & Record<string, unknown>) | null;
@@ -165,7 +177,7 @@ describe("ReaderView preload settings lifecycle", () => {
       onExternalLink: vi.fn(), onFootnote: vi.fn(), onFootnoteClose: vi.fn(),
     };
   });
-  afterEach(async () => { await dom.dispose(); vi.useRealTimers(); });
+  afterEach(async () => { readerHandoffTrace.stop(); await dom.dispose(); vi.useRealTimers(); });
   const render = () => dom.render(createElement(ReaderView, props));
   const finish = async (p: MockPaginator) => {
     // Display-ready resolves the reload transaction before a later idle timer runs.
@@ -988,6 +1000,247 @@ describe("ReaderView preload settings lifecycle", () => {
     expect(residentSpares.every((p) => !p.disposed)).toBe(true);
   });
 
+  it.each([
+    ["cover", null], ["cover", 3], ["slide", null], ["slide", 3],
+  ] as const)("retains a preparing leaf's wheel and reuses the in-flight %s exit (right=%s)", async (turnAnimation, right) => {
+    vi.stubGlobal("DOMParser", dom.window.DOMParser);
+    const resize: Array<() => void> = [];
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(callback: () => void) { resize.push(callback); }
+      observe() {} disconnect() {}
+    });
+    const indices = [0, 1, 2, 3, 4, 5, 6];
+    const exitIndex = (right ?? 2) + 1;
+    const isImage = (path: string) => path === "2.xhtml" || path === `${right}.xhtml`;
+    const gate = new InteractionIdleGate();
+    props = {
+      ...props,
+      idleGate: gate,
+      spineIndex: 1,
+      book: { ...props.book, spine: indices.map(i => ({ idref: String(i), linear: true })),
+        manifest: new Map(indices.map(i => [String(i), { href: `${i}.xhtml` }])) } as Book,
+      server: { ...props.server, readTextFor: vi.fn(async (path: string) => isImage(path)
+        ? '<html><body><img src="plate.jpg" /></body></html>'
+        : `<html><body><p>${"字".repeat(700)}</p></body></html>`) } as unknown as typeof props.server,
+      settings: { ...props.settings, columnsPerView: 2, seamlessChapterTurn: true, turnAnimation },
+    };
+    await render();
+    const host = dom.container.querySelector<HTMLElement>(".reader-presentation-host")!;
+    dom.metrics(host, { clientWidth: 1080, clientHeight: 671 });
+    await act(async () => { resize.slice().forEach(callback => callback()); });
+    const find = (index: number) => instances.find(p => !p.disposed && p.path === `${index}.xhtml`)!;
+    const exit = find(exitIndex);
+    expect(exit).toBeDefined();
+    expect(exit.setBackgroundHandoff).toHaveBeenLastCalledWith(true);
+    expect(exit.callbacks.backgroundIdleGate).toBe(gate);
+    await finish(find(1));
+    props = { ...props, spineIndex: 2, startAtEnd: { nonce: 1, atEnd: false } };
+    await render();
+    expect(find(exitIndex)).toBe(exit);
+    expect(exit.load).toHaveBeenCalledTimes(1);
+    const leafReader = dom.container.querySelector('[data-role="main"] .reader-image-spread .reader')!;
+    expect(leafReader.getAttribute("data-overlay-input")).toBe("true");
+    const noteInput = vi.spyOn(gate, "noteInput");
+    await act(async () => { expect(dispatchWheel(leafReader, 120).defaultPrevented).toBe(true); });
+    expect(props.onRequestChapter).not.toHaveBeenCalled();
+    expect(noteInput).not.toHaveBeenCalled();
+    for (const index of right === null ? [2] : [2, right]) {
+      const leaf = find(index);
+      Object.assign(leaf, { pageCount: 1, spreadLayoutSnapshot: { geometry: { columns: 2, columnStep: 520 } } });
+      await act(async () => {
+        leaf.state = { status: "ready", empty: false, pageCount: 1, currentPage: 0, effectiveColumns: 2 } as typeof leaf.state;
+        leaf.callbacks.onState?.(leaf.state as Parameters<NonNullable<ChapterPaginatorOptions["onState"]>>[0]);
+        leaf.callbacks.onDisplayReady?.();
+      });
+    }
+    // The leaf turn was retained by the spread, then consumed on readiness.
+    expect(props.onRequestChapter).toHaveBeenCalledExactlyOnceWith(exitIndex, undefined);
+    const ready = vi.mocked(props.onDisplayReady);
+    ready.mockClear();
+    const pulseCount = 12;
+    await act(async () => {
+      for (let pulse = 0; pulse < pulseCount; pulse++) {
+        dispatchWheel(leafReader, 120);
+        await vi.advanceTimersByTimeAsync(16);
+      }
+    });
+    expect(props.onRequestChapter).toHaveBeenCalledExactlyOnceWith(exitIndex, undefined);
+    expect(noteInput).toHaveBeenCalledTimes(1);
+    // Host never committed the first request. The ignored pulses did not
+    // extend the deadline, and expiry alone does not replay any of them.
+    await act(async () => { await vi.advanceTimersByTimeAsync(LAYER_COMMIT_BUDGET_MS - pulseCount * 16); });
+    expect(props.onRequestChapter).toHaveBeenCalledTimes(1);
+    await act(async () => { dispatchWheel(leafReader, 120); });
+    expect(props.onRequestChapter).toHaveBeenCalledTimes(2);
+    expect(props.onRequestChapter).toHaveBeenLastCalledWith(exitIndex, undefined);
+    props = { ...props, spineIndex: exitIndex, startAtEnd: { nonce: 2, atEnd: false } };
+    await render();
+    expect(find(exitIndex)).toBe(exit);
+    expect(exit.load).toHaveBeenCalledTimes(1);
+    expect(exit.setBackgroundIdleGate).toHaveBeenLastCalledWith(null);
+    expect(ready).not.toHaveBeenCalled();
+    noteInput.mockClear();
+    readerHandoffTrace.start();
+    await act(async () => {
+      for (let pulse = 0; pulse < 10; pulse++) {
+        dispatchWheel(host, 120);
+        await vi.advanceTimersByTimeAsync(16);
+      }
+    });
+    expect(noteInput).not.toHaveBeenCalled();
+    expect(readerHandoffTrace.snapshot()).toContainEqual(expect.objectContaining({ chapter: exitIndex, surface: "host", reason: "rate-limited" }));
+    exit.pageCount = 8;
+    await finish(exit);
+    expect(ready).toHaveBeenCalledTimes(1);
+    expect(exit.currentPage).toBe(1);
+    const reader = dom.container.querySelector('[data-role="main"] .reader')!;
+    noteInput.mockClear();
+    readerHandoffTrace.start();
+    await act(async () => {
+      dispatchWheel(host, 120);
+      dispatchWheel(reader, 120);
+      exit.callbacks.onWheelNavigate?.(1);
+    });
+    expect(exit.currentPage).toBe(2);
+    expect(noteInput).toHaveBeenCalledTimes(1);
+    expect(readerHandoffTrace.snapshot().filter(entry => entry.reason === "rate-limited").map(entry => entry.surface))
+      .toEqual(["reader", "iframe"]);
+    await act(async () => {
+      exit.callbacks.onKeyNavigate?.(1, "ArrowRight");
+      exit.callbacks.onKeyNavigate?.(1, "ArrowRight");
+    });
+    expect(exit.currentPage).toBe(4);
+    await act(async () => { await vi.advanceTimersByTimeAsync(PAGED_WHEEL_TURN_MIN_INTERVAL_MS); });
+    expect(exit.currentPage).toBe(4); // Dropped pulses never replay.
+    await act(async () => { exit.callbacks.onWheelNavigate?.(1); });
+    expect(exit.currentPage).toBe(5);
+
+    props = { ...props, anchorNonce: props.anchorNonce + 1 };
+    await render();
+    const afterAnchor = find(exitIndex);
+    afterAnchor.currentPage = 0;
+    afterAnchor.pageCount = 8;
+    await act(async () => { afterAnchor.finish(); });
+    await act(async () => { afterAnchor.callbacks.onWheelNavigate?.(1); });
+    expect(afterAnchor.currentPage).toBe(1); // Explicit navigation resets cadence immediately.
+  });
+
+  it.each(["cover", "slide"] as const)("keeps immediate layers but skips the directional exit over media budget (%s)", async (turnAnimation) => {
+    vi.stubGlobal("DOMParser", dom.window.DOMParser);
+    const resize: Array<() => void> = [];
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(callback: () => void) { resize.push(callback); }
+      observe() {} disconnect() {}
+    });
+    const readTextFor = vi.fn(async (path: string) => path === "1.xhtml"
+      ? '<html><body><img src="plate.jpg" /></body></html>'
+      : `<html><body><p>${"字".repeat(700)}</p></body></html>`);
+    props = { ...props,
+      server: { ...props.server, readTextFor, mediaCacheBudgetExceeded: true } as unknown as typeof props.server,
+      settings: { ...props.settings, columnsPerView: 2, seamlessChapterTurn: true, turnAnimation },
+    };
+    await render();
+    dom.metrics(dom.container.querySelector<HTMLElement>(".reader-presentation-host")!, { clientWidth: 1080, clientHeight: 671 });
+    await act(async () => { resize.slice().forEach(callback => callback()); });
+    expect(dom.container.querySelector('[data-role="standby"] .reader-image-spread')).not.toBeNull();
+    expect(instances.some(p => p.path === "2.xhtml")).toBe(false);
+  });
+
+  it("does not pace scroll-mode wheel input in the fixed-layout reader", async () => {
+    props = { ...props, book: { ...props.book, fixedLayout: true }, settings: { ...props.settings, readingMode: "scroll" } };
+    await render();
+    const active = instances[0];
+    const scrollByDelta = vi.fn();
+    const scrollByViewport = vi.fn(() => true);
+    Object.assign(active, { atScrollBoundary: () => false, scrollByDelta, scrollByViewport });
+    await finish(active);
+    const reader = dom.container.querySelector(".reader")!;
+    await act(async () => {
+      dispatchWheel(reader, 120);
+      dispatchWheel(reader, 120);
+      active.callbacks.onWheelNavigate?.(1);
+      active.callbacks.onWheelNavigate?.(1);
+    });
+    expect(scrollByDelta.mock.calls).toEqual([[120], [120]]);
+    expect(scrollByViewport.mock.calls).toEqual([[1], [1]]);
+  });
+
+  it("resets wheel cadence on same-chapter anchor jumps without restarting the chapter", async () => {
+    const ref = createRef<ReaderHandle>();
+    props = { ...props, settings: { ...props.settings, columnsPerView: 1, preloadNextChapter: false } };
+    await dom.render(createElement(ReaderView, { ...props, ref }));
+    const active = instances[0];
+    active.pageCount = 8;
+    await finish(active);
+
+    const jumpToAnchor = vi.fn(() => { active.currentPage = 2; });
+    const navigateWithinCurrentChapter = vi.fn(() => false);
+    const navigateToSearchTarget = vi.fn<ReaderHandle["navigateToSearchTarget"]>(() => "unresolved");
+    Object.assign(active, { jumpToAnchor, navigateWithinCurrentChapter, navigateToSearchTarget });
+    const wheel = () => dom.run(() => active.callbacks.onWheelNavigate?.(1));
+
+    await wheel();
+    expect(active.currentPage).toBe(1);
+    await dom.run(() => {
+      expect(ref.current!.navigateWithinCurrentChapter({ fragment: "missing" })).toBe(false);
+      expect(ref.current!.navigateToSearchTarget({ requestId: 1, kind: "search" })).toBe("unresolved");
+    });
+    await wheel();
+    expect(active.currentPage).toBe(1); // Failed resolutions did not clear the cap.
+
+    await dom.run(() => ref.current!.jumpToAnchor("section"));
+    expect(jumpToAnchor).toHaveBeenCalledExactlyOnceWith("section");
+    await wheel();
+    expect(active.currentPage).toBe(3);
+
+    navigateWithinCurrentChapter.mockImplementation(() => { active.currentPage = 0; return true; });
+    await dom.run(() => { expect(ref.current!.navigateWithinCurrentChapter({ fragment: "intro" })).toBe(true); });
+    await wheel();
+    expect(active.currentPage).toBe(1);
+
+    navigateToSearchTarget.mockImplementation(() => { active.currentPage = 4; return "located"; });
+    await dom.run(() => { expect(ref.current!.navigateToSearchTarget({ requestId: 2, kind: "search" })).toBe("located"); });
+    await wheel();
+    expect(active.currentPage).toBe(5);
+
+    await dom.run(() => { active.currentPage = 0; active.callbacks.onInternalNavigationSettled?.(); });
+    await wheel();
+    expect(active.currentPage).toBe(1);
+    expect(active.load).toHaveBeenCalledTimes(1);
+    expect(props.onRequestChapter).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { preload: false, direction: 1 }, { preload: false, direction: -1 }, { preload: true, direction: 1 },
+  ] as const)("accepts an immediate wheel reversal after a non-seamless paginated turn ($preload, $direction)", async ({ preload, direction }) => {
+    const origin = direction === 1 ? 0 : 1;
+    const destination = origin + direction;
+    props = { ...props, spineIndex: origin, settings: { ...props.settings, columnsPerView: 1,
+      preloadNextChapter: preload, seamlessChapterTurn: false } };
+    await render();
+    const active = instances[0];
+    await finish(active);
+    const next = preload ? instances.find(p => p.path === `${destination}.xhtml`)! : active;
+    if (preload) await dom.run(() => next.finish());
+    active.currentPage = direction === 1 ? active.pageCount - 1 : 0;
+    const reader = dom.container.querySelector(".reader")!;
+    await dom.run(() => { dispatchWheel(reader, direction * 120); });
+    expect(props.onRequestChapter).toHaveBeenCalledTimes(1);
+
+    props = { ...props, spineIndex: destination, startAtEnd: { nonce: 1, atEnd: direction === -1 } };
+    await render();
+    if (!preload) await dom.run(() => {
+      next.currentPage = next.loadOptions.startAtEnd ? next.pageCount - 1 : 0;
+      next.finish();
+    });
+    expect(next.callbacks.iframe.getAttribute("data-frame-active")).toBe("true");
+    await dom.run(() => { dispatchWheel(reader, -direction * 120); });
+
+    expect(props.onRequestChapter).toHaveBeenCalledTimes(2);
+    if (direction === 1) expect(props.onRequestChapter).toHaveBeenLastCalledWith(origin, { atEnd: true });
+    else expect(props.onRequestChapter).toHaveBeenLastCalledWith(origin);
+  });
+
   it("keeps layer-seam swipe release turn, short-drag preview reset, and touchcancel intact on motionSurface", async () => {
     dom.computedStyle(() => ({ transform: "none" }));
     vi.stubGlobal("DOMParser", dom.window.DOMParser);
@@ -1030,7 +1283,7 @@ describe("ReaderView preload settings lifecycle", () => {
 
     const animations: Array<() => void> = [];
     for (const p of instances) {
-      if (p.disposed) continue;
+      if (p.disposed || p.path === "3.xhtml") continue; // Exercise a two-screen track; the prepared exit is still loading.
       if (p.path === "1.xhtml" || p.path === "2.xhtml") {
         p.pageCount = 1;
         Object.assign(p, { spreadLayoutSnapshot: { geometry: { columns: 2, columnStep: 520 } } });
@@ -1346,7 +1599,7 @@ describe("ReaderView preload settings lifecycle", () => {
     expect(prev.currentPage).toBe(2);
   });
 
-  it("seamless chapter seam imposes zero wheel lockout after landing and handles line-mode wheel events immediately", async () => {
+  it("keeps the 80ms cadence across a chapter commit without a separate line-mode or reversal lock", async () => {
     props = { ...props, settings: { ...props.settings, columnsPerView: 1, turnAnimation: "slide", seamlessChapterTurn: true } };
     const handle = createRef<ReaderHandle>();
     const renderReader = () => dom.render(createElement(ReaderView, { ...props, ref: handle }));
@@ -1387,13 +1640,7 @@ describe("ReaderView preload settings lifecycle", () => {
     active.currentPage = active.pageCount - 1;
     // Wheel triggers seamless cross-chapter slide.
     const reader = dom.container.querySelector(".reader") as HTMLElement;
-    const fireWheel = (target: Element, deltaY: number, deltaMode = 0) => {
-      const event = new (dom.window as unknown as { Event: typeof Event }).Event("wheel", { bubbles: true, cancelable: true });
-      Object.assign(event, { deltaY, deltaMode, ctrlKey: false, metaKey: false });
-      target.dispatchEvent(event);
-      return event;
-    };
-    await act(async () => { fireWheel(reader, 100); });
+    await act(async () => { dispatchWheel(reader, 100); });
     expect(animations.length).toBeGreaterThanOrEqual(2);
     // Complete seam and promote chapter 1.
     await act(async () => { animations.splice(0).forEach((done) => done()); });
@@ -1401,15 +1648,18 @@ describe("ReaderView preload settings lifecycle", () => {
     props = { ...props, spineIndex: 1, startAtEnd: { nonce: 1, atEnd: false } };
     await renderReader();
     expect(next.currentPage).toBe(0);
-    // Immediately (0ms after landing — no 120ms/300ms blackout!) send a line-mode wheel tick (deltaMode=1, deltaY=3 => 84px).
-    await act(async () => { fireWheel(reader, 3, 1); });
+    await act(async () => { dispatchWheel(reader, 3, 1); });
+    expect(next.currentPage).toBe(0);
+    await act(async () => { await vi.advanceTimersByTimeAsync(PAGED_WHEEL_TURN_MIN_INTERVAL_MS); });
+    // Line mode (3 lines = 84px) is accepted at the cadence boundary.
+    await act(async () => { dispatchWheel(reader, 3, 1); });
     expect(next.currentPage).toBe(1);
     // Immediately reverse with wheel (0ms — no 250ms reverse lockout!).
-    await act(async () => { fireWheel(reader, -100, 0); });
+    await act(async () => { dispatchWheel(reader, -100); });
     expect(next.currentPage).toBe(0);
   });
 
-  it("routes wheel events through .reader-seam-input during an outer layer seam instead of swallowing them", async () => {
+  it("shares the host cadence with .reader-seam-input and turns back immediately", async () => {
     // Simulate mid-slide transform (-300px) so reverse wheel interrupts at 300px and animates back to 0px.
     dom.computedStyle(() => ({ transform: "matrix(1, 0, 0, 1, -300, 0)" }));
     vi.stubGlobal("DOMMatrixReadOnly", class {
@@ -1488,15 +1738,15 @@ describe("ReaderView preload settings lifecycle", () => {
     }
     const active = instances.find((p) => !p.disposed && p.path === "0.xhtml")!;
     active.currentPage = active.pageCount - 1;
-    await act(async () => { handle.current!.nextPage(); });
+    await act(async () => { dispatchWheel(host, 120); });
     expect(host.dataset.chapterSeam).toBe("next");
 
     const surface = dom.container.querySelector(".reader-seam-input") as HTMLElement;
     const animBefore = animations.length;
-    const wheelEvent = new (dom.window as unknown as { Event: typeof Event }).Event("wheel", { bubbles: true, cancelable: true });
-    Object.assign(wheelEvent, { deltaY: -120, deltaMode: 0, ctrlKey: false, metaKey: false });
-    await act(async () => { surface.dispatchEvent(wheelEvent); });
-    expect(wheelEvent.defaultPrevented).toBe(true);
+    readerHandoffTrace.start();
+    await act(async () => { dispatchWheel(surface, 120); });
+    expect(readerHandoffTrace.snapshot()).toContainEqual(expect.objectContaining({ surface: "motion", reason: "rate-limited" }));
+    await act(async () => { expect(dispatchWheel(surface, -120).defaultPrevented).toBe(true); });
     // Reverse wheel on .reader-seam-input retargets back to chapter 0 instead of dropping the event.
     expect(animations.length).toBeGreaterThan(animBefore);
     await act(async () => { animations.splice(0).forEach((done) => done()); });

@@ -1,9 +1,11 @@
 import { pageAxisSign, type PageProgression } from "../render/pagedDirection";
 import { releaseVelocity } from "./pagedSlide";
 import type { ChapterSeam, SeamInputPort, SeamTurnResult } from "./chapterSeam";
+import type { TurnIntentBuffer } from "./turnIntent";
 
 interface Options {
-  live(): { seam: ChapterSeam; landed: boolean; pending: 1 | -1 | null } | null;
+  live(): ({ seam: ChapterSeam; landed: boolean } &
+    ({ pending: 1 | -1 | null } | { intent: TurnIntentBuffer })) | null;
   progression(): PageProgression;
   previewCurrent(dx: number | null): void;
   turnCurrent(direction: 1 | -1): void;
@@ -70,7 +72,8 @@ export class SeamGestureInput implements SeamInputPort {
     }
     // A→B→C then back requests B: when C could only be reserved, the opposite
     // command withdraws that reservation instead of reversing the motion.
-    if (live.pending === -direction) {
+    const pending = "intent" in live ? live.intent.pendingDirection : live.pending;
+    if (pending === -direction) {
       this.options.pending(null);
       if (live.landed) this.carriedPreview = null;
       return "moving";

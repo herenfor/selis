@@ -2,15 +2,17 @@ import { effectivePageProgression } from "../render/settings";
 import { pageAxisSign } from "../render/pagedDirection";
 import { installPagedSwipe } from "../render/pagedSwipe";
 import { installPlainTap } from "../render/plainTap";
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type ForwardRefExoticComponent, type RefAttributes } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ForwardRefExoticComponent, type RefAttributes } from "react";
 import { nextLinearIndex } from "../core/book";
 import type { ChapterState } from "../render/paginator";
 import type { BoundarySwipePreview, ReaderHandle, ReaderViewProps } from "./ReaderView";
 import type { SingleLeafSpread } from "./singleLeafSpreads";
 import { EdgeTurnZone } from "./EdgeTurnZone";
 import { edgeFeedbackKeyOf, edgeTurnZoneSpecs, ReaderTurnOwnerContext, routeHostBlankTurn, routeReaderTap, useReaderTapRouting } from "./readerTapRouting";
-import { normalizeWheelDeltaY, WheelTurnAccumulator } from "./turnIntent";
-import type { ExternalSeam } from "./chapterSeam";
+import { normalizeWheelDeltaY, TurnIntentBuffer, WheelTurnAccumulator } from "./turnIntent";
+import { traceHandoff, type WheelHitSurface } from "./handoffTrace";
+import { allowPagedWheelTurn, useWheelTurnRateLimiter } from "./wheelTurnRouting";
+import { LAYER_COMMIT_BUDGET_MS, type ExternalSeam } from "./chapterSeam";
 
 interface Props extends ReaderViewProps {
   spread: SingleLeafSpread;
@@ -27,6 +29,7 @@ interface Props extends ReaderViewProps {
  * 排完才重新拼接，其间遮住，不拿一新一旧的几何拼屏。
  */
 export const ImageSpreadReaderView = forwardRef<ReaderHandle, Props>(function ImageSpreadReaderView(props, ref) {
+  const wheelTurnLimiter = useWheelTurnRateLimiter(props);
   const rtl = effectivePageProgression(props.book.pageProgression, props.settings, props.book.fixedLayout) === "rtl";
   const leftHandle = useRef<ReaderHandle>(null);
   const rightHandle = useRef<ReaderHandle>(null);
@@ -61,6 +64,22 @@ export const ImageSpreadReaderView = forwardRef<ReaderHandle, Props>(function Im
   const states = useRef(new Map<number, ChapterState>());
   const displayed = useRef(new Set<number>());
   const outerWheel = useRef(new WheelTurnAccumulator());
+  const intent = useRef(new TurnIntentBuffer());
+  const { book, server, spineIndex, anchorNonce, presentationLayout, startAtEnd: { nonce }, spread: { left, right } } = props;
+  const epoch = useMemo(() => ({ book, server, spineIndex, anchorNonce, presentationLayout, nonce, left, right }),
+    [book, server, spineIndex, anchorNonce, presentationLayout, nonce, left, right]);
+  const currentEpoch = useRef<object | null>(epoch);
+  const requested = useRef<{ epoch: object; deadline: number } | null>(null);
+  if (currentEpoch.current !== epoch) {
+    currentEpoch.current = epoch;
+    outerWheel.current.reset();
+  }
+  intent.current.bind(epoch);
+  if (props.inputPaused || props.tabSuspended) intent.current.clear();
+  useLayoutEffect(() => {
+    currentEpoch.current = epoch;
+    return () => { if (currentEpoch.current === epoch) currentEpoch.current = null; };
+  }, [epoch]);
   const [ready, setReady] = useState(false);
   const readyRef = useRef(false);
   const show = (value: boolean) => {
@@ -79,6 +98,7 @@ export const ImageSpreadReaderView = forwardRef<ReaderHandle, Props>(function Im
       }
     }
     readyRef.current = value;
+    if (!value) intent.current.markLoading(epoch);
     setReady(value);
   };
   /** 有叶子报告了 display-ready、还没对外转发（另一叶未排完时延到拼好再报）。 */
@@ -110,9 +130,36 @@ export const ImageSpreadReaderView = forwardRef<ReaderHandle, Props>(function Im
     pairSeam.current = null;
     seam?.cancel();
   };
-  const turn = (dir: 1 | -1) => {
+  const turn = (dir: 1 | -1, wheelSurface?: WheelHitSurface) => {
     const p = latest.current;
-    if (p.inputPaused || displayed.current.size < (p.spread.right === null ? 1 : 2)) return;
+    const activeEpoch = currentEpoch.current;
+    if (!activeEpoch || p.inputPaused || p.tabSuspended) {
+      if (wheelSurface) traceHandoff?.({ event: "intent", chapter: p.spineIndex, direction: dir, reason: "paused-or-no-owner" });
+      return;
+    }
+    const target = neighbor(dir);
+    if (target < 0) {
+      boundaryPreview(null);
+      if (wheelSurface) traceHandoff?.({ event: "intent", chapter: p.spineIndex, direction: dir, reason: "book-edge" });
+      return;
+    }
+    // Suppress residuals while this cold request awaits a host commit. If it
+    // never commits, the next fresh input can retry; no timer replays a turn.
+    const request = requested.current;
+    if (readyRef.current && request?.epoch === activeEpoch && performance.now() < request.deadline) {
+      if (wheelSurface) traceHandoff?.({ event: "intent", chapter: p.spineIndex, target, direction: dir, reason: "navigation-requested" });
+      return;
+    }
+    if (wheelSurface && p.settings.readingMode !== "scroll" &&
+      !allowPagedWheelTurn(wheelTurnLimiter, dir, p.spineIndex, wheelSurface)) return;
+    p.presentationInput?.direction(dir);
+    if (!readyRef.current) {
+      if (wheelSurface) {
+        if (p.presentationInput) p.presentationInput.defer(dir);
+        else intent.current.request(dir, activeEpoch);
+      }
+      return;
+    }
     // 联动进行中：命令改变目标或反向；越界的同向命令不再连跨。
     const live = livePairSeam();
     if (live) {
@@ -120,11 +167,8 @@ export const ImageSpreadReaderView = forwardRef<ReaderHandle, Props>(function Im
       live.input.turn(dir);
       return;
     }
-    const target = neighbor(dir);
-    if (target < 0) {
-      boundaryPreview(null);
-      return;
-    }
+    p.idleGate?.noteInput();
+    traceHandoff?.({ event: "intent", chapter: p.spineIndex, target, direction: dir, reason: "chapter-boundary" });
     // 相邻显示已在外层排好：两层一起滑过去，落定后由外层提交换章。
     const external = p.externalSeam?.(dir) ?? null;
     if (external) {
@@ -147,6 +191,7 @@ export const ImageSpreadReaderView = forwardRef<ReaderHandle, Props>(function Im
         boundaryPreview(null);
       }, 1500);
     }
+    if (p.presentationInput) requested.current = { epoch: activeEpoch, deadline: performance.now() + LAYER_COMMIT_BUDGET_MS };
     p.onRequestChapter(target, dir === -1 ? { atEnd: true } : undefined);
   };
   useEffect(() => {
@@ -216,6 +261,7 @@ export const ImageSpreadReaderView = forwardRef<ReaderHandle, Props>(function Im
     commitSwipePreview: (dx) => active()?.commitSwipePreview?.(dx),
     nextPage: () => turn(1),
     prevPage: () => turn(-1),
+    wheelTurn: (direction) => turnRef.current(direction, "host"),
     setPage: (page) => { cancelPairSeam(); active()?.setPage(page); },
     scrollToRatio: (ratio) => active()?.scrollToRatio?.(ratio),
     seekContentFraction: (target, token) => { cancelPairSeam(); return active()?.seekContentFraction?.(target, token); },
@@ -280,6 +326,10 @@ export const ImageSpreadReaderView = forwardRef<ReaderHandle, Props>(function Im
       owesDisplayReady.current = false;
       p.onDisplayReady(p.restoreTicket ?? null);
     }
+    const pending = intent.current.markReady(epoch);
+    if (pending !== null) queueMicrotask(() => {
+      if (currentEpoch.current === epoch && readyRef.current) turnRef.current(pending);
+    });
   };
   const page = (index: number, side: "left" | "right") => {
     const selected = index === props.spineIndex;
@@ -307,8 +357,11 @@ export const ImageSpreadReaderView = forwardRef<ReaderHandle, Props>(function Im
         adoptedNavigation={selected ? props.adoptedNavigation : props.adoptedNavigation &&
           { spineIndex: index, anchorNonce: 0, startNonce: 0 }}
         externalSeam={props.externalSeam ? leafExternalSeam : undefined}
+        imageSpreadWheel={turn}
+        wheelTurnLimiter={wheelTurnLimiter}
         inputPaused={props.inputPaused || !ready}
         onPageState={(state) => {
+          if (currentEpoch.current !== epoch) return;
           states.current.set(index, state);
           // Raw XHTML eligibility is not a page-count measurement. Author
           // CSS that produces multiple/empty leaves must keep the normal
@@ -326,11 +379,12 @@ export const ImageSpreadReaderView = forwardRef<ReaderHandle, Props>(function Im
           } else if (readyRef.current && selected) latest.current.onPageState(spreadState(state));
         }}
         onDisplayReady={() => {
+          if (currentEpoch.current !== epoch) return;
           displayed.current.add(index);
           owesDisplayReady.current = true;
           commit();
         }}
-        onLayoutSettled={commit}
+        onLayoutSettled={() => { if (currentEpoch.current === epoch) commit(); }}
         chapterNeighbor={(_, dir) => neighbor(dir)}
         onBoundarySwipePreview={boundaryPreview}
         onRequestChapter={(target, options) => {
@@ -366,7 +420,10 @@ export const ImageSpreadReaderView = forwardRef<ReaderHandle, Props>(function Im
       // blank leaf, gutter and outer-band paths without counting input twice.
       if (event.defaultPrevented || event.ctrlKey || event.metaKey ||
         (event.target instanceof Element && event.target.closest(".reader"))) return;
-      if (props.inputPaused || !ready) {
+      if (!event.deltaY) return;
+      traceHandoff?.({ event: "wheel", chapter: props.spineIndex, surface: "image-spread",
+        reason: props.inputPaused || props.tabSuspended ? "paused" : !ready ? "preparing" : undefined });
+      if (props.inputPaused || props.tabSuspended) {
         outerWheel.current.reset();
         return;
       }
@@ -374,7 +431,7 @@ export const ImageSpreadReaderView = forwardRef<ReaderHandle, Props>(function Im
       const direction = outerWheel.current.push(delta);
       if (direction === null) return;
       event.preventDefault();
-      turn(direction);
+      turn(direction, "image-spread");
     }}
     >
     <div ref={swipeSurface} className="reader-image-spread-pages">

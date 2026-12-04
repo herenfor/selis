@@ -76,6 +76,7 @@ interface ScheduledTask {
 }
 
 interface IdleWaiter {
+  handoff: boolean;
   resolve: () => void;
   reject: (error: unknown) => void;
   cleanup: () => void;
@@ -280,11 +281,14 @@ export class InteractionIdleGate {
     return Math.max(0, this.cooldownUntil - this.now());
   }
 
-  isBusy(): boolean {
+  isBusyForHandoff(): boolean {
     if (this.disposed) return true;
     if (this.holds.size > 0) return true;
-    if (this.consumeExternalBusy()) return true;
-    return this.remainingCooldownMs() > 0;
+    return this.consumeExternalBusy();
+  }
+
+  isBusy(): boolean {
+    return this.isBusyForHandoff() || this.remainingCooldownMs() > 0;
   }
 
   isIdle(): boolean {
@@ -395,7 +399,9 @@ export class InteractionIdleGate {
       task.retryingBusy = false;
       if (this.holds.size === 0) this.armTask(task);
     }
-    if (this.holds.size === 0) this.armWaiterTimer();
+    // An existing wake will recheck cooldown; wheel pulses must not postpone
+    // a handoff waiter's next check for a released external animation hold.
+    if (this.holds.size === 0 && this.waiterTimer === null) this.armWaiterTimer();
   }
 
   /**
@@ -472,9 +478,18 @@ export class InteractionIdleGate {
   }
 
   waitForIdle(signal?: AbortSignal): Promise<void> {
+    return this.waitForPermission(false, signal);
+  }
+
+  /** Only a bounded directional display target may ignore the input cooldown. */
+  waitForHandoff(signal?: AbortSignal): Promise<void> {
+    return this.waitForPermission(true, signal);
+  }
+
+  private waitForPermission(handoff: boolean, signal?: AbortSignal): Promise<void> {
     if (this.disposed || signal?.aborted) return Promise.reject(cancelledError());
-    if (this.isIdle()) {
-      this.notifyBusyEdge(false);
+    if (handoff ? !this.isBusyForHandoff() : this.isIdle()) {
+      if (!handoff) this.notifyBusyEdge(false);
       return Promise.resolve();
     }
     return new Promise<void>((resolve, reject) => {
@@ -483,6 +498,7 @@ export class InteractionIdleGate {
         reject(cancelledError());
       };
       const waiter: IdleWaiter = {
+        handoff,
         resolve: () => {
           waiter.cleanup();
           resolve();
@@ -708,6 +724,9 @@ export class InteractionIdleGate {
       this.cooldownUntil = Math.max(this.cooldownUntil, this.now() + this.cooldownMs);
       waitMs = this.externalBusyPollMs;
     } else {
+      for (const waiter of this.idleWaiters) {
+        if (waiter.handoff) waiter.resolve();
+      }
       waitMs = this.remainingCooldownMs();
     }
     if (waitMs <= 0) {

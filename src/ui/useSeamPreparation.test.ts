@@ -20,6 +20,7 @@ async function probe(
   },
 ): Promise<{ eligible: () => boolean }> {
   const state = { eligible: () => false };
+  const navigation = {};
   function Probe() {
     const [revision, setRevision] = useState(0);
     const check = useSeamPreparation({
@@ -29,7 +30,8 @@ async function probe(
       seamTurnPossible: options.seamTurnPossible ?? true,
       imageSpreads: { peek: options.peek, resolve: options.resolve } as unknown as SingleLeafSpreads,
       pair: null,
-      parkedIndex: -1,
+      exitIndex: -1,
+      navigation,
       lookaheadIndex: -1,
       frontRunWaiting: -1,
       revision,

@@ -9,6 +9,7 @@ import type { BoundarySwipePreview, ReaderHandle, ReaderViewProps } from "./Read
 import { createReaderTapGeometry, ReaderTapRoutingContext } from "./readerTapRouting";
 import { DEFAULT_READER_TAP_PREFERENCES } from "./readerTapRegions";
 import { EdgeTurnFeedback } from "./edgeTurnFeedback";
+import { PAGED_WHEEL_TURN_MIN_INTERVAL_MS, WheelTurnRateLimiter } from "./turnIntent";
 
 // The original chapter view owns leaf wheel input; the production spread
 // must add only the missing outer/blank paths, preserving that ownership.
@@ -71,6 +72,7 @@ it("projects boundary drag feedback onto both leaves and one outer hint in eithe
 
 it("turns the blank leaf, gutter and edge once while preserving leaf, pause and book-boundary ownership", async () => {
   const dom = createReactDomHarness();
+  let now = 0;
   const onRequestChapter = vi.fn();
   const props = {
     book: { spine: [0, 1, 2].map((id) => ({ idref: String(id), linear: true })) } as Book,
@@ -78,6 +80,7 @@ it("turns the blank leaf, gutter and edge once while preserving leaf, pause and 
     settings: { ...DEFAULT_SETTINGS, columnsPerView: 2 as const },
     userFonts: [], notes: [], anchorNonce: 0, startAtEnd: { nonce: 0, atEnd: false },
     onRequestChapter, onPageState: vi.fn(), onDisplayReady: vi.fn(),
+    wheelTurnLimiter: new WheelTurnRateLimiter(() => now),
     onUnsupported: vi.fn(), Page,
     server: {} as ReaderViewProps["server"], initialPage: 0,
     onIssues: vi.fn(), onInternalLink: vi.fn(), onBeforeInternalNavigate: vi.fn(),
@@ -99,8 +102,10 @@ it("turns the blank leaf, gutter and edge once while preserving leaf, pause and 
     await wheel(blank, 40);
     expect(onRequestChapter).toHaveBeenCalledTimes(1);
     expect(onRequestChapter).toHaveBeenLastCalledWith(1, undefined);
+    now += PAGED_WHEEL_TURN_MIN_INTERVAL_MS;
     await wheel(spread, 120);
     expect(onRequestChapter).toHaveBeenCalledTimes(2);
+    now += PAGED_WHEEL_TURN_MIN_INTERVAL_MS;
     await wheel(dom.container.querySelector(".edge-turn-next")!, 120);
     expect(onRequestChapter).toHaveBeenCalledTimes(3);
     await wheel(dom.container.querySelector(".leaf-content")!, 120);
@@ -116,11 +121,122 @@ it("turns the blank leaf, gutter and edge once while preserving leaf, pause and 
     expect((dom.container.querySelector("[data-image-chapter='0']") as HTMLElement).style.clipPath).toBe("inset(0 0 0 50%)");
     expect(dom.container.querySelector("[data-image-chapter='0']")?.getAttribute("data-image-side")).toBe("right");
     expect(dom.container.querySelector(".is-empty")?.getAttribute("data-image-side")).toBe("left");
+    now += PAGED_WHEEL_TURN_MIN_INTERVAL_MS;
     await wheel(dom.container.querySelector(".is-empty")!, 120);
+    expect(onRequestChapter).toHaveBeenCalledTimes(5);
     expect(onRequestChapter).toHaveBeenLastCalledWith(1, undefined);
   } finally {
     await dom.dispose();
   }
+});
+
+it("applies one cadence check across spread and delegated leaf wheels, with instant reversal", async () => {
+  const dom = createReactDomHarness();
+  let now = 0;
+  const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+  const onRequestChapter = vi.fn();
+  const Leaf = forwardRef<ReaderHandle, ReaderViewProps>(function Leaf(props, _ref) {
+    useEffect(() => {
+      props.onPageState({ status: "ready", pageCount: 1, currentPage: 0, empty: false, effectiveColumns: 2 } as ChapterState);
+      props.onDisplayReady(null);
+    }, []);
+    return createElement("div", { className: "reader", onWheel: () => props.imageSpreadWheel?.(1, "reader") });
+  });
+  const wheel = (target: Element, deltaY: number) => {
+    const event = new window.Event("wheel", { bubbles: true, cancelable: true });
+    Object.assign(event, { deltaY, deltaMode: 0 });
+    return dom.dispatch(target, event);
+  };
+  try {
+    await dom.render(createElement(ImageSpreadReaderView, {
+      book: { spine: [0, 1, 2].map(i => ({ idref: String(i), linear: true })) } as Book,
+      spineIndex: 1, spread: { left: 1, right: null },
+      settings: { ...DEFAULT_SETTINGS, columnsPerView: 2 },
+      userFonts: [], notes: [], anchorNonce: 0, startAtEnd: { nonce: 0, atEnd: false },
+      onRequestChapter, onDisplayReady: vi.fn(), onPageState: vi.fn(), onUnsupported: vi.fn(), Page: Leaf,
+      server: {} as ReaderViewProps["server"], initialPage: 0,
+      onIssues: vi.fn(), onInternalLink: vi.fn(), onBeforeInternalNavigate: vi.fn(),
+      onInternalNavigationSettled: vi.fn(), onExternalLink: vi.fn(), onFootnote: vi.fn(), onFootnoteClose: vi.fn(),
+    }));
+    const spread = dom.container.querySelector(".reader-image-spread")!;
+    const leaf = spread.querySelector(".reader")!;
+    await wheel(leaf, 120);
+    await wheel(spread, 120);
+    expect(onRequestChapter.mock.calls).toEqual([[2, undefined]]);
+    await wheel(spread, -120);
+    await wheel(spread, -120);
+    expect(onRequestChapter.mock.calls).toEqual([[2, undefined], [0, { atEnd: true }]]);
+    now = PAGED_WHEEL_TURN_MIN_INTERVAL_MS - 1;
+    await wheel(spread, -120);
+    expect(onRequestChapter).toHaveBeenCalledTimes(2);
+    now++;
+    await wheel(spread, -120);
+    expect(onRequestChapter).toHaveBeenCalledTimes(3);
+  } finally {
+    clock.mockRestore();
+    await dom.dispose();
+  }
+});
+
+it.each([null, 2])("replays at most one wheel on real geometry readiness and rejects stale callbacks (right=%s)", async (right) => {
+  const dom = createReactDomHarness();
+  let now = 0;
+  const callbacks = new Map<number, ReaderViewProps>();
+  const Leaf = forwardRef<ReaderHandle, ReaderViewProps>(function Leaf(props, _ref) {
+    callbacks.set(props.spineIndex, props);
+    return createElement("div", { className: "reader" });
+  });
+  const onRequestChapter = vi.fn();
+  const onDisplayReady = vi.fn();
+  const props = {
+    book: { spine: [0, 1, 2, 3, 4].map(i => ({ idref: String(i), linear: true })) } as Book,
+    spineIndex: 1, spread: { left: 1, right },
+    settings: { ...DEFAULT_SETTINGS, columnsPerView: 2 as const },
+    userFonts: [], notes: [], anchorNonce: 0, startAtEnd: { nonce: 0, atEnd: false },
+    onRequestChapter, onDisplayReady, onPageState: vi.fn(), onUnsupported: vi.fn(), Page: Leaf,
+    wheelTurnLimiter: new WheelTurnRateLimiter(() => now),
+    server: {} as ReaderViewProps["server"], initialPage: 0,
+    onIssues: vi.fn(), onInternalLink: vi.fn(), onBeforeInternalNavigate: vi.fn(),
+    onInternalNavigationSettled: vi.fn(), onExternalLink: vi.fn(), onFootnote: vi.fn(), onFootnoteClose: vi.fn(),
+  };
+  const render = (anchorNonce: number) => dom.render(createElement(ImageSpreadReaderView, { ...props, anchorNonce }));
+  const ready = (leaf: ReaderViewProps) => {
+    leaf.onPageState({ status: "ready", pageCount: 1, currentPage: 0, empty: false, effectiveColumns: 2 } as ChapterState);
+    leaf.onDisplayReady(null);
+  };
+  const finish = () => dom.run(() => { for (const leaf of [...callbacks.values()]) ready(leaf); });
+  const load = () => dom.run(() => callbacks.get(1)!.onPageState({ status: "measuring" } as ChapterState));
+  const wheel = (deltaY: number) => {
+    const spread = dom.container.querySelector(".reader-image-spread")!;
+    const event = new window.Event("wheel", { bubbles: true, cancelable: true });
+    Object.assign(event, { deltaY, deltaMode: 0 });
+    return dom.dispatch(spread, event);
+  };
+  try {
+    await render(0);
+    await finish();
+    await load();
+    for (let i = 0; i < 6; i++) await wheel(100);
+    expect(onRequestChapter).not.toHaveBeenCalled();
+    await finish();
+    expect(onRequestChapter).toHaveBeenCalledExactlyOnceWith((right ?? 1) + 1, undefined);
+    onRequestChapter.mockClear();
+    now += PAGED_WHEEL_TURN_MIN_INTERVAL_MS;
+    await load();
+    await wheel(100);
+    await wheel(-100);
+    await finish();
+    expect(onRequestChapter).not.toHaveBeenCalled();
+    await load();
+    await wheel(100);
+    const stale = callbacks.get(1)!;
+    await render(1);
+    onDisplayReady.mockClear();
+    await dom.run(() => ready(stale));
+    expect(onDisplayReady).not.toHaveBeenCalled();
+    await finish();
+    expect(onRequestChapter).not.toHaveBeenCalled();
+  } finally { await dom.dispose(); }
 });
 
 // T7: after a window resize each leaf reflows on its own; the pair is rebuilt
