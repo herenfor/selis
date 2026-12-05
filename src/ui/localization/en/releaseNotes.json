@@ -1,4 +1,6 @@
 {
+  "releaseNotes.0.4.15.rapidWheelHandoff": "Rapid scrolling across chapter boundaries could occasionally pause for several seconds on illustration pages. Chapter handoffs now prioritize pages that are already prepared, so fast page turns stay responsive.",
+
   "releaseNotes.0.4.14.readerGuide": "Bookshelf settings now include a Shortcuts and key features guide. On touch devices, it appears as Gestures and key features. The guide covers page turns, search, bookmarks, and viewing images on your platform.",
   "releaseNotes.0.4.14.saveImage": "The image viewer now offers Save Original Image (Ctrl+S). Choose where to save on Windows, or save to Photos on Android. PNG, JPEG, WebP, and GIF files are saved as-is; other formats are converted to PNG.",
   "releaseNotes.0.4.14.saveResult": "The image viewer’s save message now stays on one line in narrow windows instead of wrapping and crowding the controls.",

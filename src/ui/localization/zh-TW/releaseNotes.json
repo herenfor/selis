@@ -1,4 +1,6 @@
 {
+  "releaseNotes.0.4.15.rapidWheelHandoff": "快速連續滾輪翻頁跨章節時，經過插圖頁偶爾會停頓數秒才繼續；現在章節交接會優先使用已就緒的頁面，快速翻頁更順暢。",
+
   "releaseNotes.0.4.14.readerGuide": "書架設定新增「快捷鍵與常用功能」指南；觸控裝置會顯示「觸控手勢與常用功能」，依平台列出翻頁、搜尋、書籤與檢視圖片等操作。",
   "releaseNotes.0.4.14.saveImage": "圖片檢視器新增「儲存原圖」：在 Windows 可選擇儲存位置，在 Android 則存入系統相簿。可按 Ctrl+S；PNG、JPEG、WebP、GIF 會以原格式儲存，其他格式會轉為 PNG。",
   "releaseNotes.0.4.14.saveResult": "圖片檢視器的儲存結果提示在窄視窗中會維持單行，不再因換行而擠壓畫面。",
