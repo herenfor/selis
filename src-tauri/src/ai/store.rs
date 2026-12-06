@@ -4,9 +4,11 @@ use super::models::{
     ModelPackageFileRecord, ModelPackageManifest, ModelPackageRecord, ModelPackageScanStatus,
     ModelPackageSourceRecord,
 };
+#[cfg(any(feature = "ai", test))]
+use super::AiStorageStatus;
 use super::{
     AiCacheStatus, AiIndexBookInput, AiIndexChunkInput, AiIndexStageAppendInput,
-    AiIndexStageBeginInput, AiIndexStatus, AiJob, AiSearchHit, AiSearchInput, AiStorageStatus,
+    AiIndexStageBeginInput, AiIndexStatus, AiJob, AiSearchHit, AiSearchInput,
 };
 use crate::ai::task::{next_state, TaskState, TaskTransition};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
@@ -18,9 +20,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Rebuildable cache schema.  Core and AI builds both use v7 after the
-/// persistent metadata split; Core still does not compile model inference or
-/// download code, but it can safely preserve a database written by AI.
+// v3 has the complete FTS/staging schema. v4–6 added legacy model
+// tables; v7 marks their successful migration to durable AI storage.
+// Core must not stamp a fresh cache as having completed that migration.
+#[cfg(not(feature = "ai"))]
+pub(crate) const SCHEMA_VERSION: u32 = 3;
+#[cfg(feature = "ai")]
 pub(crate) const SCHEMA_VERSION: u32 = 7;
 pub(crate) const MAX_SUPPORTED_SCHEMA_VERSION: u32 = 7;
 const ROOT_NAME: &str = "ai";
@@ -55,6 +60,7 @@ fn is_reparse_point(_metadata: &std::fs::Metadata) -> bool {
 pub(crate) struct AiStore {
     root: PathBuf,
     connection: Mutex<Connection>,
+    #[cfg(feature = "ai")]
     metadata_connection: Mutex<Connection>,
 }
 
@@ -67,39 +73,39 @@ impl AiStore {
         cache_directory.as_ref().join(DATABASE_NAME)
     }
 
+    #[cfg(any(feature = "ai", test))]
     pub(crate) fn database_path(app_data_dir: impl AsRef<Path>) -> PathBuf {
         Self::database_path_in(Self::default_cache_directory(app_data_dir))
     }
 
+    #[cfg(feature = "ai")]
     pub(crate) fn metadata_path(app_data_dir: impl AsRef<Path>) -> PathBuf {
         super::metadata_store::database_path(app_data_dir.as_ref())
     }
 
+    #[cfg(test)]
     pub(crate) fn open(app_data_dir: impl AsRef<Path>) -> Result<Self, String> {
-        Self::open_default(app_data_dir)
+        Self::open_with_cache_directory(&app_data_dir, Self::default_cache_directory(&app_data_dir))
     }
 
     /// Open the rebuildable cache from an explicit runtime directory.  Durable
     /// metadata still belongs under `app_data_dir`; selecting a custom cache
     /// directory must never move `metadata.sqlite3` with it.
     pub(crate) fn open_with_cache_directory(
-        app_data_dir: impl AsRef<Path>,
+        _app_data_dir: impl AsRef<Path>,
         cache_directory: impl AsRef<Path>,
     ) -> Result<Self, String> {
-        let app_data_dir = app_data_dir.as_ref();
-        let cache_directory = cache_directory.as_ref();
-        if cache_directory == Self::default_cache_directory(app_data_dir) {
-            return Self::open_default(app_data_dir);
+        let root = cache_directory.as_ref();
+        #[cfg(feature = "ai")]
+        let app_data_dir = _app_data_dir.as_ref();
+        #[cfg(feature = "ai")]
+        let custom = root != Self::default_cache_directory(app_data_dir);
+        #[cfg(feature = "ai")]
+        if custom {
+            Self::ensure_metadata_ready_for_custom_cache(app_data_dir, root)?;
         }
-        Self::open_custom(app_data_dir, cache_directory)
-    }
-
-    fn open_default(app_data_dir: impl AsRef<Path>) -> Result<Self, String> {
-        let root = app_data_dir.as_ref().join(ROOT_NAME);
-        std::fs::create_dir_all(&root).map_err(|error| format!("无法创建 AI 数据目录：{error}"))?;
-        let database_path = Self::database_path(app_data_dir.as_ref());
-        let metadata_path = Self::metadata_path(app_data_dir.as_ref());
-        let mut connection = Connection::open(&database_path)
+        std::fs::create_dir_all(root).map_err(|error| format!("无法创建索引目录：{error}"))?;
+        let connection = Connection::open(Self::database_path_in(root))
             .map_err(|error| format!("无法打开 AI SQLite 数据库：{error}"))?;
         connection
             .pragma_update(None, "foreign_keys", true)
@@ -108,44 +114,30 @@ impl AiStore {
             .busy_timeout(std::time::Duration::from_millis(5000))
             .map_err(|error| format!("设置 SQLite 等待上限失败：{error}"))?;
 
-        let pre_migration_version = user_version(&connection)?;
-        if pre_migration_version > MAX_SUPPORTED_SCHEMA_VERSION {
-            return Err(format!(
-                "AI 数据库版本 {pre_migration_version} 高于当前支持的版本 {MAX_SUPPORTED_SCHEMA_VERSION}"
-            ));
+        let pre_migration_version = checked_cache_version(&connection)?;
+        if pre_migration_version != 0 {
+            migrate_legacy_cache(&connection, pre_migration_version)?;
         }
-        let fresh_cache = pre_migration_version == 0;
-        let metadata_connection;
-        if fresh_cache {
-            // Initialize durable storage first.  If creating the empty cache
-            // schema then fails, the next start sees user_version 0 plus a
-            // completed metadata marker and can retry cleanly instead of
-            // entering the "cache v7 but metadata missing" error state.
-            metadata_connection = super::metadata_store::open(
-                &metadata_path,
-                &mut connection,
-                true,
-            )?;
-            create_cache_schema_v7(&connection)?;
-        } else {
-            // Old cache versions must be normalized before the target import
-            // and only pruned after the metadata transaction has committed.
-            migrate_legacy_cache(&connection)?;
-            let cache_version = user_version(&connection)?;
-            let source_available = cache_version < SCHEMA_VERSION;
-            metadata_connection = super::metadata_store::open(
-                &metadata_path,
-                &mut connection,
-                source_available,
-            )?;
-            if cache_version < SCHEMA_VERSION {
-                finalize_cache_after_metadata_import(&connection)?;
-            }
+        #[cfg(feature = "ai")]
+        let mut connection = connection;
+        #[cfg(feature = "ai")]
+        let metadata_connection = super::metadata_store::open(
+            &Self::metadata_path(app_data_dir),
+            &mut connection,
+            !custom && pre_migration_version < SCHEMA_VERSION,
+        )?;
+        if pre_migration_version == 0 {
+            create_cache_schema(&connection)?;
+        }
+        #[cfg(feature = "ai")]
+        if (1..SCHEMA_VERSION).contains(&pre_migration_version) {
+            finalize_cache_after_metadata_import(&connection)?;
         }
 
         let store = Self {
-            root,
+            root: root.to_path_buf(),
             connection: Mutex::new(connection),
+            #[cfg(feature = "ai")]
             metadata_connection: Mutex::new(metadata_connection),
         };
         store.reclaim_active_jobs();
@@ -155,64 +147,7 @@ impl AiStore {
         Ok(store)
     }
 
-    /// Open a selected runtime cache directory.  Metadata is bootstrapped from
-    /// the old default cache first when needed, so an empty custom cache can
-    /// never become the only migration source.
-    fn open_custom(app_data_dir: &Path, cache_directory: &Path) -> Result<Self, String> {
-        Self::ensure_metadata_ready_for_custom_cache(app_data_dir, cache_directory)?;
-        std::fs::create_dir_all(cache_directory)
-            .map_err(|error| format!("无法创建自定义缓存目录：{error}"))?;
-        let database_path = Self::database_path_in(cache_directory);
-        let metadata_path = Self::metadata_path(app_data_dir);
-        let mut connection = Connection::open(&database_path)
-            .map_err(|error| format!("无法打开 AI SQLite 数据库：{error}"))?;
-        connection
-            .pragma_update(None, "foreign_keys", true)
-            .map_err(|error| format!("启用 AI SQLite 外键约束失败：{error}"))?;
-        connection
-            .busy_timeout(std::time::Duration::from_millis(5000))
-            .map_err(|error| format!("设置 SQLite 等待上限失败：{error}"))?;
-
-        let pre_migration_version = user_version(&connection)?;
-        if pre_migration_version > MAX_SUPPORTED_SCHEMA_VERSION {
-            return Err(format!(
-                "AI 数据库版本 {pre_migration_version} 高于当前支持的版本 {MAX_SUPPORTED_SCHEMA_VERSION}"
-            ));
-        }
-        let fresh_cache = pre_migration_version == 0;
-        let metadata_connection;
-        if fresh_cache {
-            metadata_connection = super::metadata_store::open(
-                &metadata_path,
-                &mut connection,
-                false,
-            )?;
-            create_cache_schema_v7(&connection)?;
-        } else {
-            migrate_legacy_cache(&connection)?;
-            let cache_version = user_version(&connection)?;
-            metadata_connection = super::metadata_store::open(
-                &metadata_path,
-                &mut connection,
-                false,
-            )?;
-            if cache_version < SCHEMA_VERSION {
-                finalize_cache_after_metadata_import(&connection)?;
-            }
-        }
-
-        let store = Self {
-            root: cache_directory.to_path_buf(),
-            connection: Mutex::new(connection),
-            metadata_connection: Mutex::new(metadata_connection),
-        };
-        store.reclaim_active_jobs();
-        #[cfg(feature = "ai")]
-        store.pause_all_model_downloads();
-        store.reclaim_staging();
-        Ok(store)
-    }
-
+    #[cfg(feature = "ai")]
     fn ensure_metadata_ready_for_custom_cache(
         app_data_dir: &Path,
         custom_cache_directory: &Path,
@@ -247,6 +182,7 @@ impl AiStore {
         Ok(())
     }
 
+    #[cfg(feature = "ai")]
     fn import_metadata_from_cache(metadata_path: &Path, cache_path: &Path) -> Result<(), String> {
         let mut legacy = Connection::open(cache_path)
             .map_err(|error| format!("无法打开旧 AI 缓存数据库：{error}"))?;
@@ -256,12 +192,7 @@ impl AiStore {
         legacy
             .busy_timeout(std::time::Duration::from_millis(5000))
             .map_err(|error| format!("设置旧 AI 缓存等待上限失败：{error}"))?;
-        let version = user_version(&legacy)?;
-        if version > MAX_SUPPORTED_SCHEMA_VERSION {
-            return Err(format!(
-                "AI 数据库版本 {version} 高于当前支持的版本 {MAX_SUPPORTED_SCHEMA_VERSION}"
-            ));
-        }
+        let version = checked_cache_version(&legacy)?;
         if version == SCHEMA_VERSION {
             // A v7 cache is not a valid legacy source.  If metadata is missing
             // this returns the existing "refuse to rebuild empty" error.
@@ -269,7 +200,7 @@ impl AiStore {
             return Ok(());
         }
         if version > 0 {
-            migrate_legacy_cache(&legacy)?;
+            migrate_legacy_cache(&legacy, version)?;
         }
         let _ = super::metadata_store::open(metadata_path, &mut legacy, true)?;
         if version > 0 {
@@ -315,6 +246,7 @@ impl AiStore {
         }
     }
 
+    #[cfg(any(feature = "ai", test))]
     pub(crate) fn status(&self) -> Result<AiStorageStatus, String> {
         // Count the two stores in separate lock scopes.  Never hold the cache
         // connection while acquiring the metadata connection.
@@ -333,12 +265,7 @@ impl AiStore {
             ))
         })?;
         #[cfg(not(feature = "ai"))]
-        let (provider_models, model_packages) = {
-            // Core does not expose model entries, but the durable tables are
-            // still initialized/preserved by AiStore::open.
-            let _ = &self.metadata_connection;
-            (0, 0)
-        };
+        let (provider_models, model_packages) = (0, 0);
         let root_name = self
             .root
             .file_name()
@@ -1431,6 +1358,7 @@ impl AiStore {
         })
     }
 
+    #[cfg(any(feature = "ai", test))]
     pub(crate) fn delete_book_derived_data(&self, content_hash: &str) -> Result<(), String> {
         self.delete_books_derived_data(&[content_hash.to_string()])
     }
@@ -1495,6 +1423,7 @@ impl AiStore {
         })
     }
 
+    #[cfg(any(feature = "ai", test))]
     pub(crate) fn clear_all_derived_data(&self) -> Result<(), String> {
         self.with_connection(|connection| {
             let transaction = connection
@@ -2040,6 +1969,7 @@ impl AiStore {
         })
     }
 
+    #[cfg(any(feature = "ai", test))]
     pub(crate) fn enqueue_task(
         &self,
         kind: String,
@@ -2177,61 +2107,102 @@ impl AiStore {
         });
     }
 
+    pub(super) fn update_text_index_task(
+        &self,
+        id: &str,
+        update: super::TextIndexUpdate,
+    ) -> Result<AiJob, String> {
+        use super::TextIndexUpdate::*;
+        self.with_job(id, |connection, job| {
+            if job.kind != LIBRARY_TEXT_INDEX_TASK_KIND
+                && !(cfg!(feature = "ai") && job.kind == "reader-text-index")
+            {
+                return Err("任务不是全文索引任务".into());
+            }
+            match update {
+                Progress { progress } => Self::write_progress(connection, job, progress),
+                Complete => Self::write_transition(connection, job, TaskTransition::Complete),
+                Cancel => Self::write_transition(connection, job, TaskTransition::Cancel),
+                Fail { error } => Self::write_transition(connection, job, TaskTransition::Fail(error)),
+            }
+        })
+    }
+
+    fn with_job(
+        &self,
+        id: &str,
+        update: impl FnOnce(&Connection, &AiJob) -> Result<(), String>,
+    ) -> Result<AiJob, String> {
+        validate_job_id(id)?;
+        self.with_connection(|connection| {
+            update(connection, &read_job(connection, id)?)?;
+            read_job(connection, id)
+        })
+    }
+
+    #[cfg(any(test, feature = "ai"))]
     pub(crate) fn transition_task(
         &self,
         id: &str,
         transition: TaskTransition,
     ) -> Result<AiJob, String> {
-        validate_job_id(id)?;
-        self.with_connection(|connection| {
-            let current = read_job(connection, id)?;
-            let next = next_state(current.state, &transition)?;
-            let (error, cancel_requested, progress) = match &transition {
-                TaskTransition::Fail(error) => (Some(error.as_str()), false, current.progress),
-                TaskTransition::Cancel => (Some("任务已取消"), true, current.progress),
-                TaskTransition::Complete => (None, false, 1.0),
-                _ => (current.error.as_deref(), current.cancel_requested, current.progress),
-            };
-            connection
-                .execute(
-                    "UPDATE jobs SET state = ?1, progress = ?2, error = ?3, cancel_requested = ?4, updated_at_ms = ?5 WHERE id = ?6",
-                    params![next.as_str(), progress, error, cancel_requested as i64, now_ms() as i64, id],
-                )
-                .map_err(|error| format!("更新 AI 任务状态失败：{error}"))?;
-            read_job(connection, id)
-        })
+        self.with_job(id, |connection, job| Self::write_transition(connection, job, transition))
     }
 
+    fn write_transition(connection: &Connection, current: &AiJob, transition: TaskTransition) -> Result<(), String> {
+        if let TaskTransition::Fail(error) = &transition {
+            if error.trim().is_empty() || error.chars().count() > 4096 {
+                return Err("任务错误信息必须非空且不超过 4096 个字符".into());
+            }
+        }
+        let next = next_state(current.state, &transition)?;
+        let (error, cancel_requested, progress) = match &transition {
+            TaskTransition::Fail(error) => (Some(error.as_str()), false, current.progress),
+            TaskTransition::Cancel => (Some("任务已取消"), true, current.progress),
+            TaskTransition::Complete => (None, false, 1.0),
+            _ => (current.error.as_deref(), current.cancel_requested, current.progress),
+        };
+        connection.execute(
+            "UPDATE jobs SET state = ?1, progress = ?2, error = ?3, cancel_requested = ?4, updated_at_ms = ?5 WHERE id = ?6",
+            params![next.as_str(), progress, error, cancel_requested as i64, now_ms() as i64, current.id],
+        ).map_err(|error| format!("更新 AI 任务状态失败：{error}"))?;
+        Ok(())
+    }
+
+    #[cfg(any(test, feature = "ai"))]
     pub(crate) fn update_task_progress(&self, id: &str, progress: f64) -> Result<AiJob, String> {
-        validate_job_id(id)?;
+        self.with_job(id, |connection, job| Self::write_progress(connection, job, progress))
+    }
+
+    fn write_progress(connection: &Connection, current: &AiJob, progress: f64) -> Result<(), String> {
         if !progress.is_finite() || !(0.0..=1.0).contains(&progress) {
             return Err("任务进度必须是 0 到 1 之间的有限数值".into());
         }
-        self.with_connection(|connection| {
-            let current = read_job(connection, id)?;
-            if !matches!(current.state, TaskState::Running | TaskState::Paused) {
-                return Err("只有 running 或 paused 任务可以更新进度".into());
-            }
-            connection
-                .execute(
-                    "UPDATE jobs SET progress = ?1, updated_at_ms = ?2 WHERE id = ?3",
-                    params![progress, now_ms() as i64, id],
-                )
-                .map_err(|error| format!("更新 AI 任务进度失败：{error}"))?;
-            read_job(connection, id)
-        })
+        if !matches!(current.state, TaskState::Running | TaskState::Paused) {
+            return Err("只有 running 或 paused 任务可以更新进度".into());
+        }
+        connection.execute(
+            "UPDATE jobs SET progress = ?1, updated_at_ms = ?2 WHERE id = ?3",
+            params![progress, now_ms() as i64, current.id],
+        ).map_err(|error| format!("更新 AI 任务进度失败：{error}"))?;
+        Ok(())
     }
 
+    #[cfg(any(test, feature = "ai"))]
     pub(crate) fn list_tasks(&self) -> Result<Vec<AiJob>, String> {
+        self.list_tasks_of_kind(None)
+    }
+
+    pub(super) fn list_tasks_of_kind(&self, kind: Option<&str>) -> Result<Vec<AiJob>, String> {
         self.with_connection(|connection| {
             let mut statement = connection
                 .prepare(
                     "SELECT id, kind, content_hash, state, progress, error, cancel_requested, created_at_ms, updated_at_ms
-                     FROM jobs ORDER BY created_at_ms ASC, id ASC",
+                     FROM jobs WHERE ?1 IS NULL OR kind = ?1 ORDER BY created_at_ms ASC, id ASC",
                 )
                 .map_err(|error| format!("读取 AI 任务失败：{error}"))?;
             let rows = statement
-                .query_map([], read_job_row)
+                .query_map([kind], read_job_row)
                 .map_err(|error| format!("读取 AI 任务失败：{error}"))?;
             rows.map(|row| row.map_err(|error| format!("解析 AI 任务失败：{error}")))
                 .collect()
@@ -2292,6 +2263,7 @@ impl AiStore {
         operation(&mut connection)
     }
 
+    #[cfg(feature = "ai")]
     pub(super) fn with_metadata_connection<T>(
         &self,
         operation: impl FnOnce(&mut Connection) -> Result<T, String>,
@@ -2306,16 +2278,20 @@ impl AiStore {
 
 pub(crate) const FULL_TEXT_INDEX_CACHE_KIND: &str = "full-text-index";
 
-fn user_version(connection: &Connection) -> Result<u32, String> {
-    connection
-        .query_row("PRAGMA user_version", [], |row| row.get(0))
-        .map_err(|error| format!("读取 AI schema 版本失败：{error}"))
+fn checked_cache_version(connection: &Connection) -> Result<u32, String> {
+    let version = connection.query_row("PRAGMA user_version", [], |row| row.get(0))
+        .map_err(|error| format!("读取 AI schema 版本失败：{error}"))?;
+    if version > MAX_SUPPORTED_SCHEMA_VERSION {
+        return Err(format!("AI 数据库版本 {version} 高于当前支持的版本 {MAX_SUPPORTED_SCHEMA_VERSION}"));
+    }
+    Ok(version)
 }
 
 /// After the metadata target has committed, remove the old durable tables from
 /// the cache database and mark it as the new v7 cache schema.  Child tables are
 /// dropped before their parent so foreign-key enforcement in the cache
 /// connection does not make the cleanup order-sensitive.
+#[cfg(feature = "ai")]
 fn finalize_cache_after_metadata_import(connection: &Connection) -> Result<(), String> {
     let transaction = connection
         .unchecked_transaction()
@@ -2342,7 +2318,7 @@ fn finalize_cache_after_metadata_import(connection: &Connection) -> Result<(), S
         .map_err(|error| format!("提交旧 AI 持久表清理事务失败：{error}"))
 }
 
-fn create_cache_schema_v7(connection: &Connection) -> Result<(), String> {
+fn create_cache_schema(connection: &Connection) -> Result<(), String> {
     connection
         .execute_batch(&format!(
             "BEGIN;
@@ -2417,45 +2393,14 @@ fn create_cache_schema_v7(connection: &Connection) -> Result<(), String> {
              PRAGMA user_version = {SCHEMA_VERSION};
              COMMIT;"
         ))
-        .map_err(|error| format!("创建 AI cache v7 schema 失败：{error}"))
+        .map_err(|error| format!("创建全文索引 schema 失败：{error}"))
 }
 
-fn migrate_legacy_cache(connection: &Connection) -> Result<(), String> {
-    let mut version: u32 = connection
-        .query_row("PRAGMA user_version", [], |row| row.get(0))
-        .map_err(|error| format!("读取 AI schema 版本失败：{error}"))?;
-    if version > MAX_SUPPORTED_SCHEMA_VERSION {
-        return Err(format!(
-            "AI 数据库版本 {version} 高于当前支持的版本 {MAX_SUPPORTED_SCHEMA_VERSION}"
-        ));
-    }
-    if version == SCHEMA_VERSION {
+fn migrate_legacy_cache(connection: &Connection, version: u32) -> Result<(), String> {
+    if version >= SCHEMA_VERSION {
         return Ok(());
     }
-    if version == 0 {
-        return Err("内部错误：新空缓存必须直接初始化为 v7；旧库迁移不处理版本 0".into());
-    }
-    // Core-created v3 databases intentionally omit provider/model tables.
-    // During a split, legacy durable tables are normalized here before the
-    // metadata import, then removed from the cache after the target commits.
-    connection
-        .execute_batch(
-            "CREATE TABLE IF NOT EXISTS provider_models (
-               provider_id TEXT NOT NULL,
-               model_id TEXT NOT NULL,
-               provider_version TEXT NOT NULL,
-               model_digest TEXT NOT NULL,
-               model_format TEXT NOT NULL,
-               dimensions INTEGER CHECK(dimensions IS NULL OR dimensions > 0),
-               context_window INTEGER CHECK(context_window IS NULL OR context_window > 0),
-               transport TEXT NOT NULL,
-               capabilities_json TEXT NOT NULL,
-               is_enabled INTEGER NOT NULL DEFAULT 1 CHECK(is_enabled IN (0,1)),
-               updated_at_ms INTEGER NOT NULL,
-               PRIMARY KEY(provider_id, model_id)
-             );",
-        )
-        .map_err(|error| format!("创建 AI provider schema 失败：{error}"))?;
+    debug_assert!(version > 0);
     if version == 1 {
         connection
             .execute_batch(&format!(
@@ -2470,9 +2415,8 @@ fn migrate_legacy_cache(connection: &Connection) -> Result<(), String> {
                  COMMIT;",
             ))
             .map_err(|error| format!("升级 AI schema v2 失败：{error}"))?;
-        version = 2;
     }
-    if version == 2 {
+    if version <= 2 {
         connection
             .execute_batch(
                 "BEGIN;
@@ -2510,8 +2454,27 @@ fn migrate_legacy_cache(connection: &Connection) -> Result<(), String> {
                  COMMIT;",
             )
             .map_err(|error| format!("升级 AI schema v3 失败：{error}"))?;
-        version = 3;
     }
+    #[cfg(feature = "ai")]
+    migrate_legacy_model_tables(connection, version.max(3))?;
+    Ok(())
+}
+
+#[cfg(feature = "ai")]
+fn migrate_legacy_model_tables(connection: &Connection, mut version: u32) -> Result<(), String> {
+    // A Core-created v3 cache has no provider table. Normalize before
+    // importing the legacy model tables, never on a Core open.
+    connection.execute_batch(
+        "CREATE TABLE IF NOT EXISTS provider_models (
+           provider_id TEXT NOT NULL, model_id TEXT NOT NULL, provider_version TEXT NOT NULL,
+           model_digest TEXT NOT NULL, model_format TEXT NOT NULL,
+           dimensions INTEGER CHECK(dimensions IS NULL OR dimensions > 0),
+           context_window INTEGER CHECK(context_window IS NULL OR context_window > 0),
+           transport TEXT NOT NULL, capabilities_json TEXT NOT NULL,
+           is_enabled INTEGER NOT NULL DEFAULT 1 CHECK(is_enabled IN (0,1)), updated_at_ms INTEGER NOT NULL,
+           PRIMARY KEY(provider_id, model_id)
+         );",
+    ).map_err(|error| format!("创建 AI provider schema 失败：{error}"))?;
     if version == 3 {
         connection
             .execute_batch(
@@ -2917,6 +2880,7 @@ fn read_job_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AiJob> {
     })
 }
 
+#[cfg(any(feature = "ai", test))]
 fn validate_task_kind(kind: &str) -> Result<String, String> {
     let kind = kind.trim();
     if kind.is_empty() || kind.chars().count() > 128 || !kind.chars().all(|c| !c.is_control()) {

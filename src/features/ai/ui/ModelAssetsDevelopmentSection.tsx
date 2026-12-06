@@ -54,7 +54,7 @@ export function ModelAssetsDevelopmentSection({ allowDevelopmentActions }: { all
         <button disabled={controlsDisabled} onClick={() => void controller.refresh()}>{t("ai.assets.refresh")}</button>
         <button disabled={controlsDisabled} onClick={() => void execute(async () => { const path = await pickDirectorySafely(); if (path) await controller.setLibraryPath(path); })}>{t("ai.assets.chooseLibrary")}</button>
         <button disabled={controlsDisabled} onClick={() => void execute(async () => { const path = await pickDirectorySafely(); if (path) await controller.registerLinked(path); })}>{t("ai.assets.importLinked")}</button>
-        {allowDevelopmentActions && <button disabled={controlsDisabled} onClick={() => void controller.registerDevelopmentCatalog()}>{t("ai.assets.registerTest")}</button>}
+        {import.meta.env.DEV && allowDevelopmentActions && <button disabled={controlsDisabled} onClick={() => void controller.registerDevelopmentCatalog()}>{t("ai.assets.registerTest")}</button>}
       </div>
       <div className="model-assets-root">{t("ai.assets.library", { path: state.library?.path ?? t("ai.assets.notSet") })}</div>
       <div className="model-assets-list">

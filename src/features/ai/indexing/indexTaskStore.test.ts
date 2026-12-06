@@ -40,8 +40,8 @@ describe("library index persistent task bridge", () => {
     invokeMock.mockResolvedValue(task());
     await updateLibraryIndexTask("job-1", 2);
     await completeLibraryIndexTask("job-1");
-    expect(invokeMock).toHaveBeenNthCalledWith(1, "ai_task_update_progress", { id: "job-1", progress: 1 });
-    expect(invokeMock).toHaveBeenNthCalledWith(2, "ai_task_complete", { id: "job-1" });
+    expect(invokeMock).toHaveBeenNthCalledWith(1, "text_index_task_update", { id: "job-1", update: { type: "progress", progress: 1 } });
+    expect(invokeMock).toHaveBeenNthCalledWith(2, "text_index_task_update", { id: "job-1", update: { type: "complete" } });
   });
 
   it("filters task kinds and detects the latest startup-reclaimed run", async () => {
@@ -49,6 +49,7 @@ describe("library index persistent task bridge", () => {
     const latest = task({ id: "new", state: "cancelled", cancelRequested: true, error: "app-exit", updatedAtMs: 4 });
     invokeMock.mockResolvedValue([older, task({ id: "other", kind: "embedding" }), latest]);
     const tasks = await listLibraryIndexTasks();
+    expect(invokeMock).toHaveBeenCalledWith("text_index_task_list");
     expect(tasks).toHaveLength(2);
     expect(latestInterruptedLibraryIndexTask(tasks)?.id).toBe("new");
     expect(latestInterruptedLibraryIndexTask([...tasks, task({ id: "done", state: "completed", updatedAtMs: 5 })])).toBeUndefined();

@@ -1,3 +1,4 @@
+import { lazy, Suspense } from "react";
 import {
   AI_CAPABILITIES,
   getCapability,
@@ -14,7 +15,11 @@ import { getAppBuildSession, isAiDevelopmentActionsAllowed } from "../../../conf
 import { CloseIcon } from "../../../ui/readerIcons";
 import { useUiText, type Translate } from "../../../ui/localization/UiLanguageProvider";
 import type { PlainMessageKey } from "../../../ui/localization/core";
-import { CompanionPanel, type CompanionPanelProps } from "../companion/CompanionPanel";
+import type { CompanionPanelProps } from "../companion/CompanionPanel";
+
+const CompanionPanel = import.meta.env.DEV
+  ? lazy(() => import("../companion/CompanionPanel").then(({ CompanionPanel }) => ({ default: CompanionPanel })))
+  : null;
 
 const CAPABILITY_LABELS: Record<AiCapability, PlainMessageKey> = {
   embedding: "ai.capability.embedding",
@@ -43,7 +48,7 @@ export interface AiFoundationPanelProps {
 /** Development-only companion, AI assets and legacy mock diagnostics. */
 export function AiFoundationPanel({ snapshot, onEnable, onDisable, onClose, preparation, semantic, companion }: AiFoundationPanelProps) {
   const { t, locale } = useUiText();
-  const developmentActionsAllowed = isAiDevelopmentActionsAllowed();
+  const developmentActionsAllowed = import.meta.env.DEV && isAiDevelopmentActionsAllowed();
   const desktopDevelopmentActionsAllowed = developmentActionsAllowed && getAppBuildSession()?.source === "desktop";
   const companionAllowed = developmentActionsAllowed && companion && (getAppBuildSession()?.source === "browser" || getAppBuildSession()?.platform === "windows");
   const health = t(snapshot.status === "disabled"
@@ -70,8 +75,8 @@ export function AiFoundationPanel({ snapshot, onEnable, onDisable, onClose, prep
           <CloseIcon size={14} />
         </button>
       </div>
-      {companionAllowed && <CompanionPanel {...companion} />}
-      <details className="companion-settings"><summary>{t("ai.panel.title")}</summary>
+      {CompanionPanel && companionAllowed && <Suspense fallback={null}><CompanionPanel {...companion} /></Suspense>}
+      <details className={companionAllowed ? "companion-settings" : undefined}><summary>{t("ai.panel.title")}</summary>
       <div className="ai-foundation-note">
         {developmentActionsAllowed
           ? desktopDevelopmentActionsAllowed

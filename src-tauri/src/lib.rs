@@ -233,6 +233,8 @@ macro_rules! configure_invoke_handler {
             ai::ai_task_cancel,
             ai::ai_task_update_progress,
             ai::ai_task_list,
+            ai::text_index_task_list,
+            ai::text_index_task_update,
             ai::ai_model_library_path_get,
             ai::ai_model_library_path_set,
             ai::ai_model_scan,
@@ -422,9 +424,6 @@ macro_rules! configure_invoke_handler {
             system_fonts::system_fonts_list,
             build_info::app_build_info,
             app_diagnostics::app_diagnostics,
-            ai::ai_initialize,
-            ai::ai_cleanup_book,
-            ai::ai_cleanup_all,
             ai::ai_index_clear_all,
             ai::ai_index_replace,
             ai::ai_index_begin,
@@ -438,16 +437,9 @@ macro_rules! configure_invoke_handler {
             ai::cache_storage_set_directory,
             ai::cache_storage_reset_indexes,
             ai::ai_search,
-            ai::ai_task_enqueue,
             ai::ai_task_acquire_library_index,
-            ai::ai_task_start,
-            ai::ai_task_pause,
-            ai::ai_task_resume,
-            ai::ai_task_complete,
-            ai::ai_task_fail,
-            ai::ai_task_cancel,
-            ai::ai_task_update_progress,
-            ai::ai_task_list
+            ai::text_index_task_list,
+            ai::text_index_task_update
         ])
     };
 }

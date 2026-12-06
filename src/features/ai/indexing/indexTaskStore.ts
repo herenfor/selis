@@ -21,26 +21,25 @@ export async function createLibraryIndexTask(): Promise<NativeIndexTask> {
 }
 
 export function updateLibraryIndexTask(id: string, progress: number): Promise<NativeIndexTask> {
-  return invoke<NativeIndexTask>("ai_task_update_progress", {
-    id,
-    progress: Math.max(0, Math.min(1, progress)),
+  return invoke<NativeIndexTask>("text_index_task_update", {
+    id, update: { type: "progress", progress: Math.max(0, Math.min(1, progress)) },
   });
 }
 
 export function completeLibraryIndexTask(id: string): Promise<NativeIndexTask> {
-  return invoke<NativeIndexTask>("ai_task_complete", { id });
+  return invoke<NativeIndexTask>("text_index_task_update", { id, update: { type: "complete" } });
 }
 
 export function failLibraryIndexTask(id: string, error: string): Promise<NativeIndexTask> {
-  return invoke<NativeIndexTask>("ai_task_fail", { id, error });
+  return invoke<NativeIndexTask>("text_index_task_update", { id, update: { type: "fail", error } });
 }
 
 export function cancelLibraryIndexTask(id: string): Promise<NativeIndexTask> {
-  return invoke<NativeIndexTask>("ai_task_cancel", { id });
+  return invoke<NativeIndexTask>("text_index_task_update", { id, update: { type: "cancel" } });
 }
 
 export function listLibraryIndexTasks(): Promise<NativeIndexTask[]> {
-  return invoke<NativeIndexTask[]>("ai_task_list").then((tasks) =>
+  return invoke<NativeIndexTask[]>("text_index_task_list").then((tasks) =>
     tasks.filter((task) => task.kind === LIBRARY_TEXT_INDEX_TASK_KIND),
   );
 }

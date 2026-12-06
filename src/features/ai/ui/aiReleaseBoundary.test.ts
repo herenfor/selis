@@ -10,7 +10,8 @@ describe("AI release development-action boundary", () => {
   it("keeps the panel action gate tied to the immutable build session", async () => {
     const source = await readSource("./AiFoundationPanel.tsx");
     expect(source).toContain("isAiDevelopmentActionsAllowed");
-    expect(source).toContain("const developmentActionsAllowed = isAiDevelopmentActionsAllowed();");
+    expect(source).toContain("const developmentActionsAllowed = import.meta.env.DEV && isAiDevelopmentActionsAllowed();");
+    expect(source).toMatch(/CompanionPanel = import\.meta\.env\.DEV\s*\? lazy\(\(\) => import\("\.\.\/companion\/CompanionPanel"\)/);
     expect(source).toContain("{developmentActionsAllowed && <div className=\"ai-foundation-actions\">");
     expect(source).toContain("<ModelAssetsDevelopmentSection allowDevelopmentActions={developmentActionsAllowed} />");
   });
@@ -18,7 +19,7 @@ describe("AI release development-action boundary", () => {
   it("only exposes test catalog registration when development actions are allowed", async () => {
     const source = await readSource("./ModelAssetsDevelopmentSection.tsx");
     expect(source).toContain("allowDevelopmentActions: boolean");
-    expect(source).toContain("{allowDevelopmentActions && <button");
+    expect(source).toContain("{import.meta.env.DEV && allowDevelopmentActions && <button");
     expect(source).toContain("controller.registerDevelopmentCatalog()");
     expect(source).toContain('t("ai.assets.chooseLibrary")');
     expect(source).toContain('t("ai.assets.importLinked")');
