@@ -387,16 +387,17 @@ mod tests {
 
     #[test]
     fn status_probe_does_not_activate_unowned_service() {
-        zbus::block_on(async {
-            let Ok(connection) = connect().await else {
-                return;
-            };
-            if name_has_owner(&connection).await {
-                return;
-            }
-            assert!(!prepare(false));
-            assert!(!name_has_owner(&connection).await);
-        });
+        let Some(connection) = zbus::block_on(async {
+            let connection = connect().await.ok()?;
+            (!name_has_owner(&connection).await).then_some(connection)
+        }) else {
+            return;
+        };
+        *LAST_PROBE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        assert!(!prepare(false));
+        assert!(!zbus::block_on(name_has_owner(&connection)));
     }
 
     #[test]

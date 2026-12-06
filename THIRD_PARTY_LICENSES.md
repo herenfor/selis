@@ -15,7 +15,7 @@ Each component remains subject to its respective license.
 | React | 18.3.1 | MIT | https://github.com/facebook/react |
 | React DOM | 18.3.1 | MIT | https://github.com/facebook/react |
 | parse5 (inert chapter parsing) | 8.1.1 | MIT | https://github.com/inikulin/parse5 |
-| entities (parse5) | 7.0.1 | BSD-2-Clause | https://github.com/fb55/entities |
+| entities (parse5) | 9.0.0 | BSD-2-Clause | https://github.com/fb55/entities |
 | QuickJS and quickjs-emscripten (book-script worker) | 0.32.0 JS package | MIT | https://github.com/justjake/quickjs-emscripten |
 | imagesize (remote book image headers) | 0.15.0 | MIT | https://crates.io/crates/imagesize |
 | fflate | 0.8.3 | MIT | https://github.com/101arrowz/fflate |
@@ -34,30 +34,30 @@ Each component remains subject to its respective license.
 | tauri-plugin-single-instance | 2.5.5 | MIT OR Apache-2.0 | https://github.com/tauri-apps/plugins-workspace |
 | tauri-plugin-updater (Windows) | 2.14.1 | MIT OR Apache-2.0 | https://github.com/tauri-apps/plugins-workspace |
 | minisign-verify (Windows updater signatures) | 0.3.0 | MIT | https://github.com/jedisct1/rust-minisign-verify |
-| winreg (Windows installation identity) | 0.55.0 | MIT | https://github.com/gentoo90/winreg-rs |
+| winreg (Windows installation identity) | 0.56.0 | MIT | https://github.com/gentoo90/winreg-rs |
 | serde | 1.0.229 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde |
-| serde_json | 1.0.151 | MIT OR Apache-2.0 | https://github.com/serde-rs/json |
-| sha2 | 0.10.9 | MIT OR Apache-2.0 | https://github.com/RustCrypto/hashes |
-| rustls | 0.23.43 | Apache-2.0 OR ISC OR MIT | https://github.com/rustls/rustls |
-| tokio-rustls | 0.26.4 | MIT OR Apache-2.0 | https://github.com/rustls/tokio-rustls |
-| rcgen | 0.14.10 | MIT OR Apache-2.0 | https://github.com/rustls/rcgen |
+| serde_json | 1.0.154 | MIT OR Apache-2.0 | https://github.com/serde-rs/json |
+| sha2 | 0.11.3 | MIT OR Apache-2.0 | https://github.com/RustCrypto/hashes |
+| rustls | 0.23.48 | Apache-2.0 OR ISC OR MIT | https://github.com/rustls/rustls |
+| tokio-rustls | 0.26.6 | MIT OR Apache-2.0 | https://github.com/rustls/tokio-rustls |
+| rcgen | 0.14.11 | MIT OR Apache-2.0 | https://github.com/rustls/rcgen |
 | ring | 0.17.14 | Apache-2.0 AND ISC | https://github.com/briansmith/ring |
 | subtle | 2.6.1 | BSD-3-Clause | https://github.com/dalek-cryptography/subtle |
-| getrandom | 0.3.4 | MIT OR Apache-2.0 | https://github.com/rust-random/getrandom |
-| quick-xml | 0.41.0 | MIT | https://github.com/tafia/quick-xml |
+| getrandom | 0.4.3 | MIT OR Apache-2.0 | https://github.com/rust-random/getrandom |
+| quick-xml | 0.42.0 | MIT | https://github.com/tafia/quick-xml |
 | roxmltree (reader search) | 0.21.2 | MIT OR Apache-2.0 | https://github.com/RazrFalcon/roxmltree |
 | memchr (reader search) | 2.8.3 | Unlicense OR MIT | https://github.com/BurntSushi/memchr |
-| icu_normalizer (reader search) | 2.3.0 | Unicode-3.0 | https://github.com/unicode-org/icu4x |
-| encoding_rs (TXT decoding) | 0.8.44 | Apache-2.0 OR MIT OR BSD-3-Clause | https://github.com/hsivonen/encoding_rs |
-| chardetng (TXT encoding detection) | 0.1.17 | Apache-2.0 OR MIT | https://github.com/hsivonen/chardetng |
+| icu_normalizer (reader search) | 2.4.0 | Unicode-3.0 | https://github.com/unicode-org/icu4x |
+| encoding_rs (TXT decoding) | 0.8.44 | (Apache-2.0 OR MIT) AND BSD-3-Clause | https://github.com/hsivonen/encoding_rs |
+| chardetng (TXT encoding detection) | 1.0.0 | Apache-2.0 OR MIT | https://github.com/hsivonen/chardetng |
 | tempfile (anonymous TXT reading resources) | 3.27.0 | MIT OR Apache-2.0 | https://github.com/Stebalien/tempfile |
-| zip | 2.4.2 | MIT | https://github.com/zip-rs/zip2 |
-| rusqlite | 0.32.1 | MIT | https://github.com/rusqlite/rusqlite |
-| libsqlite3-sys | 0.30.1 | MIT | https://github.com/rusqlite/rusqlite/tree/master/libsqlite3-sys |
-| SQLite (bundled) | 3.x | Public Domain | https://www.sqlite.org/copyright.html |
-| windows (Windows target) | 0.61.3 | MIT OR Apache-2.0 | https://crates.io/crates/windows |
-| reqwest (Rust, blocking + rustls) | 0.13.4 | MIT OR Apache-2.0 | https://github.com/seanmonstar/reqwest |
-| fs2 (Rust disk-space checks) | 0.4.3 | MIT OR Apache-2.0 | https://github.com/danburkert/fs2-rs |
+| zip | 9.9.0 | MIT | https://github.com/zip-rs/zip2 |
+| rusqlite | 0.43.0 | MIT | https://github.com/rusqlite/rusqlite |
+| libsqlite3-sys | 0.40.0 | MIT | https://github.com/rusqlite/rusqlite/tree/master/libsqlite3-sys |
+| SQLite (bundled) | 3.54.1 | Public Domain | https://www.sqlite.org/copyright.html |
+| windows (Windows target) | 0.101.0 | MIT OR Apache-2.0 | https://crates.io/crates/windows |
+| reqwest (Rust, blocking + rustls) | 0.13.5 | MIT OR Apache-2.0 | https://github.com/seanmonstar/reqwest |
+| fs4 (Rust file locks and disk-space checks) | 1.1.1 | MIT OR Apache-2.0 | https://github.com/al8n/fs4 |
 
 The Android target adds `com.journeyapps:zxing-android-embedded:4.3.0`
 (Apache-2.0) with its transitive `com.google.zxing:core:3.4.1` (Apache-2.0)
@@ -65,7 +65,7 @@ only for the optional camera QR-scan entry. The scanner is offline and does
 not require Google Play services; the camera permission is requested only
 after the user taps the scan action.
 
-The Windows target dependency `windows` 0.61.3 is used for DirectWrite system
+The Windows target dependency `windows` 0.101.0 is used for DirectWrite system
 font enumeration and native LAN adapter selection, and is recorded under its MIT OR Apache-2.0 terms. This
 feature adds no GPL dependency. Android system-font enumeration is not
 implemented in this release; only the frontend interface space is reserved.
@@ -75,19 +75,19 @@ feature. `rusqlite` and `libsqlite3-sys` are MIT licensed; the bundled SQLite
 amalgamation is dedicated to the public domain. This does not add a GPL
 dependency or change the license of the project's original code.
 
-RAG C-57 directly uses `reqwest` 0.13.4 (`MIT OR Apache-2.0`) for the isolated
-blocking/rustls download worker and `fs2` 0.4.3 (`MIT/Apache-2.0`, recorded here
+RAG C-57 directly uses `reqwest` 0.13.5 (`MIT OR Apache-2.0`) for the isolated
+blocking/rustls download worker and `fs4` 1.1.1 (`MIT/Apache-2.0`, recorded here
 as the equivalent dual-license choice) for disk-space checks. The repository
 and license values above were checked against the local crate Cargo metadata.
-Core and AI also use `fs2` for archive and LAN-transfer disk-space checks.
-This is a direct-dependency notice, not a complete Cargo.lock transitive
-license, copyright, NOTICE, SBOM, or target-platform audit; that audit remains
-explicitly deferred.
+Core and AI also use `fs4` for whole-file locks and archive and LAN-transfer
+disk-space checks. This is a direct-dependency notice, not a complete Cargo.lock
+transitive license, copyright, NOTICE, SBOM, or target-platform audit; that
+audit remains explicitly deferred.
 
 ### Android runtime (Android build only)
 
 The Android package additionally bundles the following Java/Kotlin libraries,
-resolved from the release runtime classpath. All of them are licensed under
+resolved from the release runtime classpath. All of them are available under
 Apache-2.0, whose full text is in `third-party-licenses/Apache-2.0.txt`.
 
 | Component | Version | License | Source |
@@ -101,7 +101,7 @@ Apache-2.0, whose full text is in `third-party-licenses/Apache-2.0.txt`.
 | JSpecify | 1.0.0 | Apache-2.0 | https://github.com/jspecify/jspecify |
 | Guava ListenableFuture | 1.0 | Apache-2.0 | https://github.com/google/guava |
 | Error Prone annotations | 2.15.0 | Apache-2.0 | https://github.com/google/error-prone |
-| rustls-platform-verifier (Android JVM component) | 0.2.0 | MIT OR Apache-2.0 | https://github.com/rustls/rustls-platform-verifier |
+| rustls-platform-verifier-android (Android JVM component; this version is the `org.rustls:rustls-platform-verifier` Maven artifact version used by `app/build.gradle.kts`) | 0.2.0 | MIT OR Apache-2.0 | https://github.com/rustls/rustls-platform-verifier |
 
 The Tauri Android runtime (`tauri-android`) and the Android parts of the
 official dialog, fs and opener plugins are covered by the Tauri rows above.
@@ -113,17 +113,18 @@ feature, so it does not compile or link any of the following.
 
 | Component | Version | License | Source |
 |---|---:|---|---|
-| ort (Rust bindings) | 2.0.0-rc.13 | MIT OR Apache-2.0 | https://github.com/pykeio/ort |
-| ort-sys | 2.0.0-rc.13 | MIT OR Apache-2.0 | https://github.com/pykeio/ort |
-| ONNX Runtime (prebuilt, linked statically) | 1.28.0 | MIT | https://github.com/microsoft/onnxruntime |
-| tokenizers (Rust) | 0.21.4 | Apache-2.0 | https://github.com/huggingface/tokenizers |
-| esaxx-rs (tokenizers backend) | 0.1.10 | Apache-2.0 | https://github.com/huggingface/tokenizers |
+| ort (Rust bindings) | 2.0.0-rc.15 | MIT OR Apache-2.0 | https://github.com/pykeio/ort |
+| ort-sys | 2.0.0-rc.15 | MIT OR Apache-2.0 | https://github.com/pykeio/ort |
+| ONNX Runtime (prebuilt, linked statically) | 1.31.0 | MIT | https://github.com/microsoft/onnxruntime |
+| tokenizers (Rust) | 0.23.2 | Apache-2.0 | https://github.com/huggingface/tokenizers |
+| esaxx-rs (tokenizers backend) | 0.1.10 | Apache-2.0 | https://github.com/Narsil/esaxx-rs |
 
 The Windows DirectML build of ONNX Runtime is fetched at build time by
 `ort-sys` from a hash-pinned Microsoft distribution
-(`ms@1.28.0/x86_64-pc-windows-msvc+directml.tar.lzma2`, SHA-256
-`f7c654b3729cb9e5ad2a36a0c38e5b48e63bf4eed22968931aed33a0ad0b527d`) and linked
-statically. `DirectML.dll` is copied next to the executable by the
+(`https://cdn.pyke.io/0/pyke:ort-rs/ms@1.31.0/x86_64-pc-windows-msvc+directml.tar.lzma2`,
+SHA-256 `f99aaef23f12986abb05924c944d8433521263ad756b462df762a5a982c98405`, the
+`directml` row of the crate's `build/download/dist.tsv` distribution table) and
+linked statically. `DirectML.dll` is copied next to the executable by the
 `copy-dylibs` feature and is redistributed under Microsoft's DirectML terms;
 it is not open-source software and its redistribution terms must be confirmed
 before any installer ships it. This batch records the dependency and the real
@@ -176,31 +177,38 @@ documented in `src-tauri/crates/mobi-adapter/vendor/libmobi/PATCHES.md`.
 | Component | Version | License | Source |
 |---|---:|---|---|
 | TypeScript | 5.9.3 | Apache-2.0 | https://github.com/microsoft/TypeScript |
-| Vite | 6.4.3 | MIT | https://github.com/vitejs/vite |
-| Vitest | 3.2.7 | MIT | https://github.com/vitest-dev/vitest |
-| Playwright | 1.62.1 | Apache-2.0 | https://github.com/microsoft/playwright |
-| tsx | 4.23.12 | MIT | https://github.com/privatenumber/tsx |
-| linkedom | 0.18.13 | ISC | https://github.com/WebReflection/linkedom |
-| @xmldom/xmldom | 0.8.14 | MIT | https://github.com/xmldom/xmldom |
+| Vite | 8.4.1 | MIT | https://github.com/vitejs/vite |
+| @vitejs/plugin-react | 6.3.1 | MIT | https://github.com/vitejs/vite-plugin-react |
+| Vitest | 5.1.2 | MIT | https://github.com/vitest-dev/vitest |
+| Playwright | 1.65.2 | Apache-2.0 | https://github.com/microsoft/playwright |
+| ESLint | 10.16.0 | MIT | https://github.com/eslint/eslint |
+| eslint-plugin-react-hooks | 7.1.1 | MIT | https://github.com/facebook/react |
+| @typescript-eslint/parser | 8.74.0 | MIT | https://github.com/typescript-eslint/typescript-eslint |
+| @tauri-apps/cli | 2.13.0 | MIT OR Apache-2.0 | https://github.com/tauri-apps/tauri |
+| tsx | 4.23.15 | MIT | https://github.com/privatenumber/tsx |
+| linkedom | 0.18.15 | ISC | https://github.com/WebReflection/linkedom |
+| @xmldom/xmldom | 0.9.12 | MIT | https://github.com/xmldom/xmldom |
 
 ## MPL-2.0 components
 
-The following components are available under the Mozilla Public License 2.0:
+The following transitive components are available under the Mozilla Public
+License 2.0; the list and versions are exactly the MPL-2.0 entries resolved in
+`src-tauri/Cargo.lock`:
 
-- cssparser 0.36.0
-- cssparser-macros 0.6.1
+- cssparser 0.38.0
+- cssparser-macros 0.7.1
 - dtoa-short 0.3.5
 - option-ext 0.2.0
-- selectors 0.36.1
+- selectors 0.41.0
 
 Their corresponding source code is available from crates.io / docs.rs
 at the exact versions listed above:
 
-- https://crates.io/crates/cssparser/0.36.0
-- https://crates.io/crates/cssparser-macros/0.6.1
+- https://crates.io/crates/cssparser/0.38.0
+- https://crates.io/crates/cssparser-macros/0.7.1
 - https://crates.io/crates/dtoa-short/0.3.5
 - https://crates.io/crates/option-ext/0.2.0
-- https://crates.io/crates/selectors/0.36.1
+- https://crates.io/crates/selectors/0.41.0
 
 许可证全文见 [third-party-licenses/MPL-2.0.txt](third-party-licenses/MPL-2.0.txt)。
 
@@ -222,18 +230,20 @@ from their respective LICENSE files:
 - **fflate** — Copyright (c) 2026 Arjun Barrett (MIT)
 - **qrcode** — Copyright (c) 2012 Ryan Day (MIT)
 - **ZXing Android Embedded / ZXing core** — Copyright (c) 2012-2024 ZXing authors (Apache-2.0)
-- **Tauri 及其官方插件** — Copyright (c) 2019-2025 Tauri Programme within The Commons Conservancy (MIT OR Apache-2.0)
-- **Tauri updater** — Copyright (c) 2017 - Present Tauri Apps Contributors (MIT OR Apache-2.0)
+- **Tauri / Tauri 官方插件 (incl. updater)** — Copyright (c) 2017 - Present Tauri Apps Contributors (MIT OR Apache-2.0)
 - **minisign-verify** — Copyright (c) 2019-2025 Frank Denis (MIT)
 - **winreg** — Copyright (c) 2015 Igor Shaula (MIT)
 - **serde / serde_json** — Copyright (c) 2019 Serde Authors (MIT OR Apache-2.0)
-- **quick-xml** — Copyright (c) 2016 the quick-xml authors (MIT)
+- **quick-xml** — Copyright (c) 2016 Johann Tuffe (MIT)
 - **libmobi** — Copyright (c) Bartek Fabiszewski and contributors (LGPL-3.0-or-later)
-- **zip** — Copyright (c) 2023 zip-rs team (MIT)
+- **zip** — Copyright (c) 2014 Mathijs van de Nes (MIT)
 - **rusqlite / libsqlite3-sys** — Copyright (c) 2014 The rusqlite developers (MIT)
-- **rustls / tokio-rustls / rcgen** — Copyright (c) 2016-2026 the rustls and rcgen contributors (Apache-2.0 OR ISC OR MIT / MIT OR Apache-2.0)
-- **ring** — Copyright (c) 2015-2026 Brian Smith and contributors (Apache-2.0 AND ISC)
-- **subtle** — Copyright (c) 2016-2026 Isis Lovecruft, Henry de Valence (BSD-3-Clause)
+- **fs4** — Copyright (c) 2015 The Rust Project Developers (MIT OR Apache-2.0)
+- **rustls** — Copyright (c) 2016 Joseph Birr-Pixton (Apache-2.0 OR ISC OR MIT)
+- **tokio-rustls** — Copyright (c) 2017 quininer kel (MIT OR Apache-2.0)
+- **rcgen** — Copyright (c) 2019-2026 est31 and contributors (MIT OR Apache-2.0)
+- **ring** — Copyright 2015-2025 Brian Smith and contributors (Apache-2.0 AND ISC)
+- **subtle** — Copyright (c) 2016-2017 Isis Agora Lovecruft, Henry de Valence; 2016-2024 Isis Agora Lovecruft (BSD-3-Clause)
 - **AndroidX / Material Components for Android** — Copyright (c) The Android Open Source Project (Apache-2.0)
 - **Kotlin / kotlinx.coroutines / JetBrains Java annotations** — Copyright (c) JetBrains s.r.o. and Kotlin Programming Language contributors (Apache-2.0)
 - **Jackson** — Copyright (c) FasterXML, LLC (Apache-2.0)
