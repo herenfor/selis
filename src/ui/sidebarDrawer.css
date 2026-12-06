@@ -282,6 +282,16 @@
   min-height: 0;
 }
 
+.sidebar-toc-tab {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 100%;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
 .sidebar-pane {
   display: flex;
   flex-direction: column;
@@ -310,8 +320,13 @@
 
 .sidebar-pane > * { flex-shrink: 0; }
 
-/* The virtual tree's offsetTop is measured in this native scroll container. */
-.sidebar-toc-pane { position: relative; overflow-anchor: none; padding-top: 0; }
+/* Only the list scrolls and fades; the toolbar is outside this offset parent. */
+.sidebar-toc-pane {
+  flex: 1 1 auto;
+  height: auto;
+  position: relative;
+  overflow-anchor: none;
+}
 
 .sidebar-empty {
   display: flex;
@@ -332,9 +347,7 @@
 
 /* Keep Locate and the filter within reach even deep in the virtual list. */
 .sidebar-toc-toolbar {
-  position: sticky;
-  top: 0;
-  z-index: 1;
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: flex-end;

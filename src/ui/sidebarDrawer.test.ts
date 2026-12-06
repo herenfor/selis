@@ -3,6 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { SidebarDrawer, type SidebarDrawerProps } from "./SidebarDrawer";
 import { createSidebarNavigationMemory } from "./sidebarSwipe";
+import { installMenuEdgeFades } from "./scrollEdgeFade";
 import { createReactDomHarness } from "../test/reactDomHarness";
 import type { TocNode } from "../core/types";
 
@@ -299,14 +300,13 @@ describe("Zen UI SidebarDrawer 组件与交互契约（Packet B）", () => {
     ] }];
     const sectionHref = "c140.xhtml#section";
     const sectionKey = "140.0.0";
-    const paneHeight = 600, toolbarHeight = 44, rowHeight = 32;
-    // Row midpoint (in pane coordinates) minus midpoint of the unobscured viewport.
-    const centered = (index: number) => toolbarHeight + (index + 0.5) * rowHeight - (toolbarHeight + paneHeight) / 2;
+    const paneHeight = 600, listInset = 8, rowHeight = 32;
+    const centered = (index: number) => listInset + (index + 0.5) * rowHeight - paneHeight / 2;
 
     function setup() {
       const getStyle = vi.fn(() => ({ height: `${rowHeight}px`, boxSizing: "border-box", transform: "none" }));
       const dom = createReactDomHarness({ resizeObserver: true, animationFrames: 0, computedStyle: getStyle, matchMedia: () => true });
-      dom.metrics(dom.window.HTMLElement.prototype, { clientHeight: paneHeight, offsetTop: toolbarHeight });
+      dom.metrics(dom.window.HTMLElement.prototype, { clientHeight: paneHeight, offsetTop: listInset });
       // linkedom doesn't track document.activeElement when an element is focused.
       let focused: HTMLElement | null = null;
       dom.define(dom.window.document, "activeElement", { get: () => focused });
@@ -318,16 +318,99 @@ describe("Zen UI SidebarDrawer 组件与交互契约（Packet B）", () => {
       const render = (overrides: Partial<SidebarDrawerProps> = {}) => dom.render(createElement(SidebarDrawer, {
         ...baseProps, warm: true, compact: true, navigationMemory: memory, toc, activeHref: "c120.xhtml", onNavigateToc, ...overrides,
       }));
+      const tab = () => dom.container.querySelector<HTMLElement>(".sidebar-toc-tab")!;
       const pane = () => dom.container.querySelector<HTMLElement>(".sidebar-toc-pane")!;
       const active = () => pane().querySelector('[aria-current="location"]')?.getAttribute("data-toc-key");
-      const locate = () => pane().querySelector<HTMLButtonElement>(".sidebar-toc-locate")!;
-      const input = () => pane().querySelector<HTMLInputElement>(".sidebar-toc-filter-input")!;
+      const locate = () => tab().querySelector<HTMLButtonElement>(".sidebar-toc-locate")!;
+      const input = () => tab().querySelector<HTMLInputElement>(".sidebar-toc-filter-input")!;
       const scroll = (top: number) => {
         pane().scrollTop = top;
         return dom.dispatch(pane(), new dom.window.Event("scroll"));
       };
-      return { dom, memory, onNavigateToc, render, pane, active, locate, input, scroll, getStyle };
+      return { dom, memory, onNavigateToc, render, tab, pane, active, locate, input, scroll, getStyle };
     }
+
+    it("keeps the toolbar outside the edge-fading scroller and hides both under one tabpanel", async () => {
+      const { dom, render, tab, pane, locate, input, scroll } = setup();
+      dom.frames();
+      vi.useFakeTimers();
+      let stopFades: (() => void) | undefined;
+      try {
+        await render({ activeTab: "bookmarks" });
+        const scroller = pane();
+        expect(scroller.parentElement).toBe(tab());
+        expect(tab().querySelector(".sidebar-toc-toolbar")).toBeNull();
+
+        await render();
+        const toolbar = tab().querySelector(".sidebar-toc-toolbar")!;
+        expect(tab().firstElementChild).toBe(toolbar);
+        expect(toolbar.nextElementSibling).toBe(scroller);
+        expect(toolbar.contains(input())).toBe(true);
+        expect(toolbar.contains(locate())).toBe(true);
+        expect(scroller.querySelector('[role="tree"]')).not.toBeNull();
+        expect(tab().getAttribute("role")).toBe("tabpanel");
+        expect(tab().getAttribute("aria-label")).toBe("目录");
+        expect(tab().getAttribute("aria-hidden")).toBe("false");
+        expect(tab().hasAttribute("inert")).toBe(false);
+        expect(scroller.hasAttribute("role")).toBe(false);
+
+        const scrollHeight = toc.length * rowHeight + 2 * listInset;
+        dom.metrics(scroller, { scrollHeight });
+        stopFades = installMenuEdgeFades(dom.container);
+        for (const [top, state] of [[0, "bottom"], [200, "top bottom"], [scrollHeight - paneHeight, "top"]] as const) {
+          await scroll(top);
+          await dom.run(() => { vi.advanceTimersByTime(16); });
+          expect(scroller.getAttribute("data-edge-fade")).toBe(state);
+          expect(toolbar.closest("[data-edge-fade]")).toBeNull();
+        }
+
+        await render({ activeTab: "bookmarks" });
+        expect(tab().getAttribute("aria-hidden")).toBe("true");
+        expect(tab().hasAttribute("inert")).toBe(true);
+        expect(tab().firstElementChild).toBe(toolbar);
+        expect(pane()).toBe(scroller);
+      } finally {
+        stopFades?.();
+        await dom.dispose();
+        vi.useRealTimers();
+      }
+    });
+
+    it("scrolls keyboard focus to a virtual row only when it is outside the list viewport", async () => {
+      const { dom, render, memory, pane, scroll } = setup();
+      const press = (target: Element, key: string) => dom.dispatch(target,
+        Object.assign(new dom.window.Event("keydown", { bubbles: true, cancelable: true }), { key }));
+      const row = (key: number) => pane().querySelector<HTMLElement>(`[data-toc-key="${key}"]`)!;
+      try {
+        await render();
+        await press(row(120), "End");
+        expect(document.activeElement).toBe(row(199));
+        expect(memory.scrollTop.toc).toBe(listInset + toc.length * rowHeight - paneHeight);
+
+        await press(row(199), "Home");
+        expect(document.activeElement).toBe(row(0));
+        expect(pane().scrollTop).toBe(listInset);
+        await scroll(listInset - 1);
+        await press(row(0), "Home");
+        expect(pane().scrollTop).toBe(listInset - 1);
+      } finally {
+        await dom.dispose();
+      }
+    });
+
+    it("anchors row-height changes to the first visible row after accounting for the list inset", async () => {
+      const { dom, render, pane, scroll, getStyle } = setup();
+      try {
+        await render();
+        // Past one row height in pane coordinates, but still inside row zero.
+        await scroll(rowHeight + listInset - 1);
+        getStyle.mockReturnValue({ height: "40px", boxSizing: "border-box", transform: "none" });
+        await render({ activeHref: "c121.xhtml" });
+        expect(pane().scrollTop).toBe(rowHeight + listInset - 1);
+      } finally {
+        await dom.dispose();
+      }
+    });
 
     it("clears a no-match filter, expands every ancestor and re-centers repeatedly on the same virtual row", async () => {
       const { dom, memory, onNavigateToc, render, pane, active, locate, input, scroll } = setup();
@@ -438,7 +521,7 @@ describe("Zen UI SidebarDrawer 组件与交互契约（Packet B）", () => {
     });
 
     it("keeps a prepared TOC unmeasured and defers auto-center behind a preserved filter", async () => {
-      const { dom, memory, render, pane, active, input, getStyle } = setup();
+      const { dom, memory, render, tab, pane, active, input, getStyle } = setup();
       try {
         memory.tocFilter = "Chapter 120";
         await render({ open: false, activeHref: sectionHref });
@@ -451,7 +534,7 @@ describe("Zen UI SidebarDrawer 组件与交互契约（Packet B）", () => {
         expect(input().value).toBe("Chapter 120");
         expect(active()).toBeUndefined();
         expect(pane().scrollTop).toBe(0);
-        await dom.click(pane().querySelector(".sidebar-toc-filter-clear")!);
+        await dom.click(tab().querySelector(".sidebar-toc-filter-clear")!);
         expect(active()).toBe(sectionKey);
         expect(document.activeElement).toBe(pane().querySelector('[role="treeitem"][aria-current="location"]'));
         expect(pane().scrollTop).toBe(centered(142));

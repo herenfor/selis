@@ -49,10 +49,8 @@ export function SidebarTocList({ rows, activeKey, nested, filtering, memory, liv
   const syncWindow = (force = false) => {
     const list = root.current, pane = list?.closest<HTMLDivElement>(".sidebar-toc-pane");
     if (!list || !pane || !current.current.virtual) return;
-    // Row offsets start below the sticky toolbar. The first unobscured pixel
-    // of the list is at scrollTop in that coordinate system.
-    const top = Math.max(0, pane.scrollTop);
-    const height = Math.max(0, pane.clientHeight - list.offsetTop);
+    const top = Math.max(0, pane.scrollTop - list.offsetTop);
+    const height = pane.clientHeight;
     const visible = tocWindow(current.current.offsets, top, height, 0);
     const old = current.current.rendered;
     // Keep a buffer so most native scroll frames do no React work at all.
@@ -106,12 +104,12 @@ export function SidebarTocList({ rows, activeKey, nested, filtering, memory, liv
     if (centerOnFirstOpen.current) {
       // The pane itself clamps the first and last entries to its scroll range.
       if (active !== undefined) {
-        const visibleHeight = pane.clientHeight - list.offsetTop;
         const rowHeight = offsets[active + 1] - offsets[active];
-        pane.scrollTop = Math.max(0, offsets[active] - (visibleHeight - rowHeight) / 2);
+        pane.scrollTop = Math.max(0, list.offsetTop + offsets[active] - (pane.clientHeight - rowHeight) / 2);
       }
-    } else if (old !== offsets && old.length === offsets.length && pane.scrollTop > 0) {
-      const first = tocWindow(old, pane.scrollTop, 0, 0).start;
+    } else if (old !== offsets && old.length === offsets.length && pane.scrollTop > list.offsetTop) {
+      const top = pane.scrollTop - list.offsetTop;
+      const first = tocWindow(old, top, 0, 0).start;
       pane.scrollTop += offsets[first] - old[first];
     }
     memory.scrollTop.toc = pane.scrollTop;
@@ -154,7 +152,7 @@ export function SidebarTocList({ rows, activeKey, nested, filtering, memory, liv
     focusedKey.current = key;
     pendingFocus.current = key;
     const top = list.offsetTop + offsets[at], bottom = list.offsetTop + offsets[at + 1];
-    if (top < pane.scrollTop + list.offsetTop) pane.scrollTop = top - list.offsetTop;
+    if (top < pane.scrollTop) pane.scrollTop = top;
     else if (bottom > pane.scrollTop + pane.clientHeight) pane.scrollTop = bottom - pane.clientHeight;
     memory.scrollTop.toc = pane.scrollTop;
     const mounted = list.querySelector<HTMLElement>(`[data-toc-key="${key}"]`);
