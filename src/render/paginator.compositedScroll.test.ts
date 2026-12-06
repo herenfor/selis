@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ChapterPaginator } from "./paginator";
 
 class FakeStyle {
@@ -26,7 +26,7 @@ class FakeStyle {
 }
 
 const internals = ChapterPaginator.prototype as unknown as {
-  applyCompositedPagedScroll(this: unknown): void;
+  applyCompositedPagedScroll(this: unknown, preserveOffset?: boolean): void;
   restoreCompositedPagedScroll(this: unknown): void;
 };
 
@@ -63,6 +63,31 @@ describe("touch paged viewer composited scrolling", () => {
       expect(style.getPropertyValue("overflow-x")).toBe("");
       expect(style.getPropertyValue("touch-action")).toBe("");
     }
+  });
+
+  it("installs the initial scroll styles without reading or writing a fresh viewer's offset", () => {
+    const { ctx, viewer, style } = context();
+    const read = vi.fn(() => 0);
+    const write = vi.fn();
+    Object.defineProperty(viewer, "scrollLeft", { get: read, set: write });
+    internals.applyCompositedPagedScroll.call(ctx, false);
+    expect(style.getPropertyValue("overflow-x")).toBe("scroll");
+    expect(read).not.toHaveBeenCalled();
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it.each(["scroll mode", "disabled swipe"])("restores the live viewer on switching to %s", (mode) => {
+    const { ctx, viewer, style } = context();
+    style.setProperty("overflow-x", "hidden", "important");
+    internals.applyCompositedPagedScroll.call(ctx);
+    viewer.scrollLeft = 2400;
+    if (mode === "scroll mode") ctx.settings = { readingMode: "scroll" };
+    else ctx.pagedSwipe = undefined;
+    internals.applyCompositedPagedScroll.call(ctx);
+    expect(style.getPropertyValue("overflow-x")).toBe("hidden");
+    expect(style.getPropertyPriority("overflow-x")).toBe("important");
+    expect(style.getPropertyValue("touch-action")).toBe("");
+    expect(viewer.scrollLeft).toBe(2400);
   });
 
   it("restores the original inline values and keeps the current page offset", () => {

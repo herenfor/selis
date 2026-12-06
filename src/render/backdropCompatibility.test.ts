@@ -172,11 +172,14 @@ describe("backdrop compatibility", () => {
   it("session restores after apply and tolerates repeated restore", () => {
     const { doc, viewer, element, attributes } = fakeContext();
     const session = createBackdropCompatibilitySession();
+    expect(session.applied).toBe(false);
     session.apply(doc, viewer, geometry);
+    expect(session.applied).toBe(true);
     expect(attributes.get("style")).toContain("break-inside: avoid-column !important");
     expect(element.getAttribute("data-reader-backdrop-break")).toBe("applied");
 
     session.restore();
+    expect(session.applied).toBe(false);
     expect(attributes.get("style")).toBe(
       "background-color:red;-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(25px)"
     );
@@ -187,6 +190,16 @@ describe("backdrop compatibility", () => {
       "background-color:red;-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(25px)"
     );
     expect(element.getAttribute("data-reader-backdrop-break")).toBeNull();
+  });
+
+  it("does not report applied compensation for a rolled-back candidate", () => {
+    const { doc, viewer } = fakeContext({
+      fittedRect: rect(520, 67, 1100, 300),
+      textRect: rect(520, 67, 1100, 300),
+    });
+    const session = createBackdropCompatibilitySession();
+    session.apply(doc, viewer, { pageWidth: 500, step: 600 });
+    expect(session.applied).toBe(false);
   });
 
   it("a later apply undoes the previous transaction before applying", () => {

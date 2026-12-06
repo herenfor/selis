@@ -1614,9 +1614,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       if (path) wantedPaths.set(index, path);
     }
 
-    // 回收已离开窗口的章节；全文摘要不能代替可显示的槽。
-    // 显式跳到已缓存的相邻章会走普通加载，留下与当前章或彼此重复的槽：它们占着
-    // 缓存位，真正缺的邻章就排不进来，也一并淘汰。
+    // Evict out-of-window, stale and duplicate slots before filling missing neighbors.
     const kept = new Set<number>([active.spineIndex]);
     for (const slot of [...spareSlotsRef.current]) {
       // A moving track owns its visible frames through landing, even if input has reversed.
@@ -2476,13 +2474,25 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     return false;
   };
 
-  const promotePreparedChapter = (path: string, targetIndex: number, atEnd: boolean, fromTrack = false): boolean => {
+  const cacheDepartingChapter = (slot: PaginatorSlot): void => {
+    slot.paginator?.closeForNavigation();
+    slot.paginator?.clearSearchHighlight();
+    slot.paginator?.setMotionCompanions?.([]);
+    slot.paginator?.setBackgroundIdleGate?.(idleGate);
+    slot.restoreTicket = null;
+    spareSlotsRef.current.push(slot);
+  };
+
+  const promotePreparedChapter = (path: string, targetIndex: number, atEnd: boolean, options?: {
+    fromTrack?: boolean;
+    explicit?: boolean;
+  }): boolean => {
     const current = activeSlotRef.current;
     const next = spareSlotsRef.current.find((slot) => slot.path === path && slot.spineIndex === targetIndex);
     // A13-2：穿过拼接屏落定在这一章，它已停在要显示的那一屏。
     const joinLanded = next !== undefined && joinLandingRef.current === next;
     // A16-3：联动轨道落定在这一章（可能隔着一章），它已在屏上的最终位置。
-    const trackLanded = next !== undefined && (fromTrack || (seamRef.current?.landed === true && seamRef.current.slot === next));
+    const trackLanded = next !== undefined && (options?.fromTrack || (seamRef.current?.landed === true && seamRef.current.slot === next));
     if (next && next.paginator && sameLayoutSettings(next.renderSettings, latestRenderSettingsRef.current)) {
       if (next.renderSettings.theme !== latestRenderSettingsRef.current.theme) {
         if (next.paginator.updateTheme(latestRenderSettingsRef.current.theme)) {
@@ -2494,8 +2504,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       !current ||
       !sameRenderingSettings(current.renderSettings, latestRenderSettingsRef.current) ||
       current.spineIndex === null ||
-      (!trackLanded && targetIndex !== nextLinearIndex(book, current.spineIndex, 1) &&
-        targetIndex !== nextLinearIndex(book, current.spineIndex, -1)) ||
+      current.spineIndex === targetIndex ||
       !next ||
       !sameRenderingSettings(next.renderSettings, latestRenderSettingsRef.current) ||
       !next.paginator ||
@@ -2511,18 +2520,23 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     const state = next.paginator.getStateSnapshot();
     if (state.status !== "ready") return false;
     const seamlessHandoff = joinLanded || trackLanded;
-    // The old active slot is being demoted to cache; close its transient UI
-    // and clear its search highlight while it still owns the active identity.
-    current.paginator?.closeForNavigation();
-    current.paginator?.clearSearchHighlight();
-    current.paginator?.setMotionCompanions?.([]);
-    current.paginator?.setBackgroundIdleGate?.(idleGate);
+    // Position an explicit jump while the cache is still hidden. A failed
+    // modern semantic target starts at page zero, not at a stale saved page.
+    if (options?.explicit && !state.empty) {
+      const p = next.paginator;
+      const initialPage = props.initialPage ?? 0;
+      const fallbackPage = Number.isSafeInteger(initialPage) && initialPage >= 0 ? initialPage : null;
+      const located = (props.initialAnchor || fallbackPage !== null) && p.navigateWithinCurrentChapter({
+        readingAnchor: props.initialAnchor,
+        fallbackPage,
+      });
+      if (!located) p.navigateWithinCurrentChapter({ toStart: true });
+      if (props.anchor) p.jumpToAnchor(props.anchor);
+    }
     next.paginator.setBackgroundIdleGate?.(presentationStandbyRef.current ? idleGate : null);
     joinLandingRef.current = null;
     spareSlotsRef.current = spareSlotsRef.current.filter((slot) => slot !== next);
-    // Retain the old current chapter as the adjacent back/forward cache.  The
-    // scheduler below will evict the now-distant spare and warm the new edge.
-    spareSlotsRef.current.push(current);
+    cacheDepartingChapter(current);
     activeSlotRef.current = next;
     paginatorRef.current = next.paginator;
     activeIframeRef.current = next.iframe;
@@ -2540,8 +2554,8 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       scrollReverseDirRef.current = 0;
       scrollReverseLockUntilRef.current = 0;
     }
-    if (joinLanded || trackLanded) {
-      // 停在穿越/轨道落定的那一屏。
+    if (seamlessHandoff || options?.explicit) {
+      // Already at the final position, either via a landed track or a cached jump.
     } else if (atEnd) {
       if (latestRenderSettingsRef.current.readingMode === "scroll") {
         next.paginator.scrollToEnd();
@@ -2594,6 +2608,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     lastStateRef.current = promotedState.status;
     lastReadyEmptyRef.current = promotedState.empty;
     onPageStateRef.current(promotedState);
+    if (options?.explicit) props.onFlowProgression?.(next.paginator.pageProgression);
     refreshRibbonsRef.current();
     // B-151：空章缓存被提升时也要走同一自动前进规则；末章空章才发布 ready。
     if (promotedState.empty && next.spineIndex !== null) {
@@ -3257,8 +3272,8 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       // Promotion intentionally happens in this effect, after React has
       // committed the new spineIndex.  This keeps App's synchronous refs and
       // progress writer on the promoted chapter before ready is published.
-      // Exact targets use the normal load path so resolution/highlight occur
-      // inside the display gate instead of being applied to a visible cache.
+      // Exact targets and ticketed restores use the normal display gate and
+      // its one-shot resolution/reporting, never a background load's result.
       const seam = seamRef.current;
       const seamLanding = Boolean(seam && seam.landed && seam.targetIndex === spineIndex && !preciseTarget && !explicitNavigation);
       if (seam && !seamLanding) abortSeam();
@@ -3271,8 +3286,9 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
         outerWheelRef.current.reset();
         turnIntentRef.current.reset();
       }
-      if (!preciseTarget && !explicitNavigation) {
-        if (promotePreparedChapter(path, spineIndex, startAtEnd)) {
+      if (!preciseTarget && !props.restoreTicket && origin !== spineIndex) {
+        const promotion = { explicit: explicitNavigation };
+        if (promotePreparedChapter(path, spineIndex, startAtEnd, promotion)) {
           nonces.commit();
           return;
         }
@@ -3282,6 +3298,8 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
         if (
           inFlight &&
           inFlight.paginator &&
+          !inFlight.paginator.isDisplayReady &&
+          (inFlight.state.status === "loading" || inFlight.state.status === "measuring" || inFlight.state.status === "ready") &&
           sameLayoutSettings(inFlight.renderSettings, latestRenderSettingsRef.current)
         ) {
           if (inFlight.renderSettings.theme !== latestRenderSettingsRef.current.theme) {
@@ -3290,19 +3308,20 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
             }
           }
           // 显式切到该在途邻章：立即解除后台门控，零等待完成升格。
-          if (!presentationStandbyRef.current) inFlight.paginator.setBackgroundIdleGate?.(null);
-          const ready = await inFlight.paginator.waitForDisplayReady();
+          const preparing = inFlight.paginator;
+          if (!presentationStandbyRef.current) preparing.setBackgroundIdleGate?.(null);
+          const ready = await preparing.waitForDisplayReady();
           if (!isCurrentNavigation()) {
-            if (spareSlotsRef.current.includes(inFlight)) inFlight.paginator.setBackgroundIdleGate?.(idleGate);
+            if (spareSlotsRef.current.includes(inFlight)) preparing.setBackgroundIdleGate?.(idleGate);
             return;
           }
           if (ready && activeSlotRef.current?.spineIndex !== spineIndex) {
-            if (promotePreparedChapter(path, spineIndex, startAtEnd)) {
+            if (promotePreparedChapter(path, spineIndex, startAtEnd, promotion)) {
               nonces.commit();
               return;
             }
           }
-          if (spareSlotsRef.current.includes(inFlight)) inFlight.paginator.setBackgroundIdleGate?.(idleGate);
+          if (spareSlotsRef.current.includes(inFlight)) preparing.setBackgroundIdleGate?.(idleGate);
         }
       }
       if (!isCurrentNavigation()) return;
@@ -3315,26 +3334,21 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
         outerWheelRef.current.reset();
         turnIntentRef.current.reset();
       }
-      const activeSlot = activeSlotRef.current;
-      const p = activeSlot?.paginator;
-      if (!activeSlot || !p) return;
-      const oldIndex = activeSlot.spineIndex;
-      const settingsChanged = !sameRenderingSettings(activeSlot.renderSettings, latestRenderSettingsRef.current);
+      const departed = activeSlotRef.current;
+      if (!departed?.paginator) return;
+      const oldIndex = departed.spineIndex;
+      const settingsChanged = !sameRenderingSettings(departed.renderSettings, latestRenderSettingsRef.current);
       // 先按索引冻结这一章的空栏（索引收录当前各槽时，当前槽仍是旧章）。
       const chapterFill = fillOptionFor(spineIndex);
-      activeSlot.fillAsked = chapterFill?.leadingBlankColumns;
-      activeSlot.path = path;
-      activeSlot.spineIndex = spineIndex;
-      activeSlot.renderSettings = latestRenderSettingsRef.current;
-      activeSlot.restoreTicket = props.restoreTicket ?? null;
+      const nextLiveWindow = oldIndex !== spineIndex ? liveWindowIndices(spineIndex) : [];
       // Retain valid cached slots in the new live window; only evict distant or stale slots.
       if (settingsChanged) {
         disposeSpareSlots();
       } else if (oldIndex !== spineIndex) {
-        const nextLiveWindow = liveWindowIndices(spineIndex);
         for (const slot of [...spareSlotsRef.current]) {
           if (
             slot.spineIndex === null ||
+            slot.spineIndex === spineIndex ||
             !nextLiveWindow.includes(slot.spineIndex) ||
             !sameRenderingSettings(slot.renderSettings, latestRenderSettingsRef.current)
           ) {
@@ -3342,6 +3356,36 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
           }
         }
       }
+      let activeSlot = departed;
+      if (explicitNavigation && preloadAllowedRef.current && !presentationStandbyRef.current && !settingsChanged &&
+        oldIndex !== null && oldIndex !== spineIndex && nextLiveWindow.includes(oldIndex) &&
+        (!props.seamTargetEligible || props.seamTargetEligible(oldIndex)) &&
+        departed.ready && departed.state.status === "ready" && departed.paginator.isDisplayReady &&
+        departed.path === departed.paginator.getCurrentPath() && !fillStale(departed)) {
+        const frame = LIVE_READER_FRAMES.find((candidate) => candidate !== departed.frame &&
+          !spareSlotsRef.current.some((slot) => slot.frame === candidate));
+        const iframe = frame && iframeForFrame(frame);
+        if (frame && iframe) {
+          activeSlot = {
+            frame, iframe, paginator: null, path, spineIndex, state: { status: "loading" }, ready: false,
+            generation: 0, renderSettings: latestRenderSettingsRef.current, restoreTicket: props.restoreTicket ?? null,
+          };
+          const paginator = buildPaginator(activeSlot);
+          cacheDepartingChapter(departed);
+          activeSlotRef.current = activeSlot;
+          paginatorRef.current = paginator;
+          activeIframeRef.current = iframe;
+          paginator.setNotes(props.notes);
+          setActiveFrameVisual(frame);
+        }
+      }
+      const p = activeSlot.paginator;
+      if (!p) return;
+      activeSlot.fillAsked = chapterFill?.leadingBlankColumns;
+      activeSlot.path = path;
+      activeSlot.spineIndex = spineIndex;
+      activeSlot.renderSettings = latestRenderSettingsRef.current;
+      activeSlot.restoreTicket = props.restoreTicket ?? null;
       turnIntentRef.current.reset();
       p.resetWheelAccumulator?.();
       // Text/media targets are modern semantic identities: a failed resolve
@@ -4355,7 +4399,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
         if (active?.spineIndex === spineIndex) return true;
         const slot = spareSlotsRef.current.find((candidate) => candidate.spineIndex === spineIndex);
         if (!slot?.path) return false;
-        const promoted = promotePreparedChapter(slot.path, spineIndex, false, true);
+         const promoted = promotePreparedChapter(slot.path, spineIndex, false, { fromTrack: true });
         // 本层成为当前显示（同一次提交里 revealTrack(null)）之前，接任的章保持显式可见。
         if (promoted) slot.iframe.style.setProperty("visibility", "visible", "important");
         return promoted;

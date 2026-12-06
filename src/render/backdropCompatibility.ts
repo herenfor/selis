@@ -315,6 +315,8 @@ function splitTallBoxes(boxes: readonly HTMLElement[]): Array<() => void> {
 }
 
 export interface BackdropCompatibilitySession {
+  /** Whether the last transaction left column-affecting changes in the document. */
+  readonly applied: boolean;
   /** Apply one transaction, first undoing the previous one so its handle is never lost. */
   apply(
     doc: Document | null | undefined,
@@ -333,6 +335,7 @@ export interface BackdropCompatibilitySession {
 export function createBackdropCompatibilitySession(): BackdropCompatibilitySession {
   let restoreHandle: (() => void) | null = null;
   return {
+    get applied() { return restoreHandle !== null; },
     apply(doc, viewer, geometry) {
       restoreHandle?.();
       restoreHandle = applyBackdropCompatibility(doc, viewer, geometry);

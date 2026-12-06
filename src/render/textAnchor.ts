@@ -633,7 +633,7 @@ export function buildVisibleTextIndex(
     const rawEnds: number[] = [];
     let rawOffset = 0;
     let normalized = "";
-    for (const codePoint of Array.from(sourceText)) {
+    for (const codePoint of sourceText) {
       if (!isWhitespace(codePoint)) {
         rawStarts.push(rawOffset);
         rawEnds.push(rawOffset + codePoint.length);
@@ -656,7 +656,7 @@ export function buildVisibleTextIndex(
   }
   const mediaTags = new Set(["img", "video", "audio", "canvas", "svg", "object", "embed"]);
   let mediaUnits = 0;
-  const allElements = Array.from(viewer.querySelectorAll("*:not([data-reader-page-gap])"));
+  const allElements = viewer.querySelectorAll("*:not([data-reader-page-gap])");
   const elementIndexMap = new Map<Element, number>();
   for (let i = 0; i < allElements.length; i++) {
     const element = allElements[i];

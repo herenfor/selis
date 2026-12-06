@@ -3392,6 +3392,7 @@ describe("contained table fit", () => {
     Object.assign(context, {
       contentDoc: { styleSheets: [], defaultView: { getComputedStyle: () => tableCs } },
       viewer,
+      step: 318,
       fixedLayout: false,
       containedTableFixes: [],
       containedMediaFixes: [],
@@ -3509,6 +3510,110 @@ describe("contained table fit", () => {
 });
 
 describe("contained block and media min-width clamping", () => {
+  it.each([
+    "uninterrupted", "background-gated", "backdrop-compensated",
+  ])("uses current content fit on %s entry and refits on standalone recompute", async (entry) => {
+    const background = entry === "background-gated";
+    const backdrop = entry === "backdrop-compensated";
+    const viewer = { children: [{}], scrollWidth: 640, scrollHeight: 700, clientWidth: 320, clientHeight: 700 };
+    const fittedWidths: number[] = [];
+    const fit = () => { fittedWidths.push(viewer.scrollWidth); };
+    const backdropCompatibilitySession = { applied: false };
+    let enteredWait!: () => void;
+    let releaseWait!: (allowed: boolean) => void;
+    const waiting = new Promise<void>((resolve) => { enteredWait = resolve; });
+    const permission = new Promise<boolean>((resolve) => { releaseWait = resolve; });
+    const paginator = Object.assign(Object.create(ChapterPaginator.prototype), {
+      settings: { readingMode: "paginated" }, loadSeq: 1, step: 320,
+      viewer,
+      backgroundIdleGate: background ? {} : null,
+      displayGate: { hold: vi.fn() },
+      waitForBackgroundDomPermission: vi.fn()
+        .mockResolvedValueOnce(true)
+        .mockImplementationOnce(() => { enteredWait(); return permission; }),
+      prepareTextProjection: async () => true,
+      backdropCompatibilitySession,
+      measure: async () => {
+        fit();
+        if (backdrop) {
+          backdropCompatibilitySession.applied = true;
+          viewer.scrollWidth = 960;
+        }
+        return true;
+      },
+      applyContainedContentFit: fit,
+      rebuildTextIndexForCurrentDoc: vi.fn(), recomputeInner: vi.fn(),
+      applyPendingPreciseNavigation: () => null, syncExpectedPagedScroll: vi.fn(), prepareMotion: vi.fn(),
+    }) as {
+      backgroundIdleGate: object | null;
+      prepareChapterForDisplay(seq: number, atEnd: boolean): Promise<boolean>;
+      recompute(useAnchor: boolean, seq: number): Promise<boolean>;
+    };
+
+    const ready = paginator.prepareChapterForDisplay(1, false);
+    if (background) {
+      await waiting;
+      expect(fittedWidths).toEqual([640]);
+      viewer.scrollWidth = 960; // An image changes layout before the idle wait resumes.
+      paginator.backgroundIdleGate = null; // Foreground promotion releases the wait.
+      releaseWait(true);
+    }
+    await expect(ready).resolves.toBe(true);
+    const expected = background || backdrop ? [640, 960] : [640];
+    expect(fittedWidths).toEqual(expected);
+
+    viewer.scrollWidth = 1280;
+    await expect(paginator.recompute(false, 1)).resolves.toBe(true);
+    expect(fittedWidths).toEqual([...expected, 1280]);
+  });
+
+  it("indexes a fragmented list once per fit wave and still clamps its overflowing item", () => {
+    const columns = 83;
+    const step = 360;
+    const { document } = parseHTML(`<main><ol>${"<li><a>Entry</a></li>".repeat(1800)}</ol></main>`);
+    const viewer = document.querySelector("main")!;
+    const list = document.querySelector("ol")!;
+    const last = list.lastElementChild as HTMLElement;
+    const listRects = vi.fn(() => Array.from({ length: columns }, (_, col) => ({
+      left: col * step + 10, right: col * step + 290, width: 280,
+    })));
+    Object.defineProperty(list, "getClientRects", { value: listRects });
+    Object.defineProperty(last, "style", {
+      value: new Proxy(last.style, {
+        get(target, property) {
+          if (property === "getPropertyPriority") return () => "";
+          const value = Reflect.get(target, property);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      }),
+    });
+    Array.from(list.children).forEach((item, index) => {
+      const left = Math.floor(index * columns / 1800) * step + 30;
+      Object.defineProperty(item, "getClientRects", { value: () => [{ left, right: left + 260, width: 260 }] });
+    });
+    const paginator = Object.assign(Object.create(ChapterPaginator.prototype), {
+      settings: { readingMode: "paginated" }, step, pageWidth: 320, viewer, flowProgression: "ltr",
+      contentDoc: { styleSheets: [], defaultView: { getComputedStyle: (el: HTMLElement) => ({
+        display: el.localName === "a" ? "inline" : el === list ? "block" : "list-item",
+        width: el === list ? "260px" : el === last ? "300px" : "260px",
+        paddingLeft: el === list ? "20px" : "0px", paddingRight: "0px",
+        visibility: "visible", writingMode: "horizontal-tb", position: "static", transform: "none",
+        float: "none", direction: "ltr", boxSizing: "content-box", marginLeft: "0px", marginRight: "0px",
+        minWidth: "0px",
+      }) } },
+      contentLeafFor: ({ left }: { left: number }) => {
+        const start = Math.floor(left / step) * step;
+        return { left: start, right: start + 320 };
+      },
+    }) as { applyContainedBlockWidth(): void };
+
+    paginator.applyContainedBlockWidth();
+
+    expect(listRects).toHaveBeenCalledTimes(2); // one read per wave, not one per item
+    expect(last.style.getPropertyValue("max-width")).toBe("260px");
+    expect((list.firstElementChild as HTMLElement).style.getPropertyValue("max-width")).toBe("");
+  });
+
   it("clamps wide blocks with min-width in waves, skips ineligible subtrees, and restores", () => {
     const { document } = parseHTML(`
       <html><body>
@@ -3593,6 +3698,7 @@ describe("contained block and media min-width clamping", () => {
     Object.assign(context, {
       contentDoc: doc,
       viewer,
+      step: 294,
       fixedLayout: false,
       flowProgression: "ltr",
       containedBlockFixes: [],
