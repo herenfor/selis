@@ -5,7 +5,10 @@
 //! the app-local bridge and never splits a content URI into a fake path.
 
 use super::types::{EntrySource, ImportRoot, ScannedEntry, ScannedEpub};
-use std::path::Path;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+
+const MAX_DEPTH: usize = 64;
 
 #[derive(Debug, Clone)]
 pub struct ScanOutput {
@@ -36,13 +39,6 @@ pub fn path_source_root_key(canonical_root: &Path) -> String {
     format!("path:{}", canonical_root.to_string_lossy())
 }
 
-fn is_candidate_epub(file_name: &str) -> bool {
-    file_name
-        .rsplit_once('.')
-        .map(|(_, extension)| matches!(extension.to_ascii_lowercase().as_str(), "epub" | "txt" | "cbz" | "zip" | "fb2" | "mobi" | "azw3" | "pdf"))
-        .unwrap_or(false)
-}
-
 #[cfg(windows)]
 fn is_reparse_point(metadata: &std::fs::Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
@@ -58,6 +54,7 @@ fn is_reparse_point(metadata: &std::fs::Metadata) -> bool {
 fn scan_directory(
     directory: &Path,
     relative_segments: &[String],
+    visited: &mut HashSet<PathBuf>,
     output: &mut ScanOutput,
     cancelled: &dyn Fn() -> bool,
 ) -> bool {
@@ -101,14 +98,26 @@ fn scan_directory(
         }
 
         if metadata.is_dir() {
+            if relative_segments.len() >= MAX_DEPTH {
+                output.skipped_directory_count += 1;
+                continue;
+            }
+            let Ok(path) = path.canonicalize() else {
+                output.unreadable_directory_count += 1;
+                continue;
+            };
+            if !visited.insert(path.clone()) {
+                output.skipped_directory_count += 1;
+                continue;
+            }
             let mut next_segments = relative_segments.to_vec();
             next_segments.push(file_name);
-            if scan_directory(&path, &next_segments, output, cancelled) {
+            if scan_directory(&path, &next_segments, visited, output, cancelled) {
                 return true;
             }
             continue;
         }
-        if !metadata.is_file() || !is_candidate_epub(&file_name) {
+        if !metadata.is_file() || !crate::document_formats::supported(&file_name) {
             continue;
         }
 
@@ -146,16 +155,21 @@ fn scan_directory(
 /// Scans a canonical Windows/Unix directory.  The caller has already resolved
 /// the user-selected root and produced `root_name`.
 pub fn scan_path_root(canonical_root: &Path, root_name: String) -> Result<ScanOutput, String> {
-    scan_path_root_cancellable(canonical_root, root_name, &|| false)
+    scan_path_root_cancellable(canonical_root, root_name, None, &|| false)
 }
 
 pub fn scan_path_root_cancellable(
     canonical_root: &Path,
     root_name: String,
+    library_root: Option<&Path>,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<ScanOutput, String> {
     let canonical_root = std::fs::canonicalize(canonical_root)
         .map_err(|error| format!("无法解析所选目录：{error}"))?;
+    if let Some(root) = library_root {
+        crate::linked_library::check_import_directory(&canonical_root, root)
+            .map_err(|error| error.to_string())?;
+    }
     let metadata = std::fs::metadata(&canonical_root)
         .map_err(|error| format!("无法读取所选目录属性：{error}"))?;
     if !metadata.is_dir() {
@@ -165,7 +179,8 @@ pub fn scan_path_root_cancellable(
         source_root_key: path_source_root_key(&canonical_root),
         name: root_name,
     });
-    output.cancelled = scan_directory(&canonical_root, &[], &mut output, cancelled);
+    let mut visited = HashSet::from([canonical_root.clone()]);
+    output.cancelled = scan_directory(&canonical_root, &[], &mut visited, &mut output, cancelled);
     Ok(output)
 }
 
@@ -181,13 +196,13 @@ pub struct AndroidEntry {
 }
 
 pub trait AndroidTreeBridge {
-    /// Returns this directory's display name and its direct children.  Cursors
+    /// Returns this directory's document ID, display name and direct children. Cursors
     /// must be closed by the implementation before returning.
     fn query_directory(
         &self,
         tree_uri: &str,
         parent_document_id: Option<&str>,
-    ) -> Result<(String, Vec<AndroidEntry>), String>;
+    ) -> Result<(String, String, Vec<AndroidEntry>), String>;
 }
 
 pub fn scan_android_tree(
@@ -213,7 +228,7 @@ pub fn scan_android_tree_cancellable(
         output.cancelled = true;
         return Ok(output);
     }
-    let (root_name, root_children) = bridge.query_directory(tree_uri, None)?;
+    let (root_id, root_name, root_children) = bridge.query_directory(tree_uri, None)?;
     if cancelled() {
         output.cancelled = true;
         return Ok(output);
@@ -224,6 +239,7 @@ pub fn scan_android_tree_cancellable(
         tree_uri,
         &root_children,
         &[],
+        &mut HashSet::from([root_id]),
         &mut output,
         cancelled,
     )?;
@@ -235,6 +251,7 @@ fn scan_android_children(
     tree_uri: &str,
     children: &[AndroidEntry],
     relative_segments: &[String],
+    visited: &mut HashSet<String>,
     output: &mut ScanOutput,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<bool, String> {
@@ -244,6 +261,10 @@ fn scan_android_children(
             return Ok(true);
         }
         if child.is_directory {
+            if relative_segments.len() >= MAX_DEPTH || !visited.insert(child.document_id.clone()) {
+                output.skipped_directory_count += 1;
+                continue;
+            }
             let mut next_segments = relative_segments.to_vec();
             next_segments.push(child.display_name.clone());
             let result = bridge.query_directory(tree_uri, Some(&child.document_id));
@@ -252,12 +273,13 @@ fn scan_android_children(
                 return Ok(true);
             }
             match result {
-                Ok((_name, grandchildren)) => {
+                Ok((_, _, grandchildren)) => {
                     if scan_android_children(
                         bridge,
                         tree_uri,
                         &grandchildren,
                         &next_segments,
+                        visited,
                         output,
                         cancelled,
                     )? {
@@ -272,7 +294,7 @@ fn scan_android_children(
         }
 
         if !child.mime_type.eq_ignore_ascii_case("application/epub+zip")
-            && !is_candidate_epub(&child.display_name)
+            && !crate::document_formats::supported(&child.display_name)
         {
             continue;
         }
@@ -295,6 +317,39 @@ fn scan_android_children(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn path_scan_skips_deeper_directories() {
+        let root = tempfile::tempdir().unwrap();
+        let limit = (0..MAX_DEPTH).fold(root.path().to_owned(), |path, _| path.join("d"));
+        std::fs::create_dir_all(limit.join("deeper")).unwrap();
+        std::fs::write(limit.join("keep.epub"), []).unwrap();
+        std::fs::write(limit.join("deeper/skip.epub"), []).unwrap();
+        let output = scan_path_root(root.path(), "root".into()).unwrap();
+        assert_eq!(output.skipped_directory_count, 1);
+        assert_eq!(output.entries.len(), 1);
+        assert_eq!(output.entries[0].epub.file_name, "keep.epub");
+    }
+
+    #[test]
+    fn saf_skips_root_cycles_and_stops_at_depth_limit() {
+        struct Tree;
+        impl AndroidTreeBridge for Tree {
+            fn query_directory(&self, _: &str, parent: Option<&str>) -> Result<(String, String, Vec<AndroidEntry>), String> {
+                let depth = parent.map_or(0, |id| id.parse::<usize>().unwrap());
+                assert!(depth <= MAX_DEPTH);
+                let dir = |document_id: String| AndroidEntry {
+                    document_id, display_name: "dir".into(), uri: String::new(),
+                    is_directory: true, mime_type: String::new(), size: None, modified: None,
+                };
+                // A back edge to the root and an unbounded chain of fresh IDs.
+                Ok((depth.to_string(), "dir".into(), vec![dir("0".into()), dir((depth + 1).to_string())]))
+            }
+        }
+        let output = scan_android_tree(&Tree, "content://tree").unwrap();
+        assert_eq!(output.skipped_directory_count, MAX_DEPTH + 2);
+        assert_eq!(output.unreadable_directory_count, 0);
+    }
 
     #[test]
     fn path_scan_keeps_supported_books_and_preserves_parent_segments() {
@@ -369,7 +424,7 @@ mod tests {
         std::fs::write(root.join("a.epub"), b"a").unwrap();
         std::fs::write(root.join("deep").join("b.epub"), b"b").unwrap();
 
-        let output = scan_path_root_cancellable(&root, "root".to_string(), &|| true).unwrap();
+        let output = scan_path_root_cancellable(&root, "root".to_string(), None, &|| true).unwrap();
         assert!(output.cancelled);
         assert!(output.entries.is_empty());
 

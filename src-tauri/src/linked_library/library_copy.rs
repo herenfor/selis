@@ -377,7 +377,7 @@ mod tests {
                 .count(),
             MAX_NAME_CHARS + ".epub".len()
         );
-        for name in ["a.epub", "贵族 01 (2).epub"] {
+        for name in ["a.epub", "a.txt", "贵族 01 (2).epub"] {
             assert!(valid_library_file_name(name), "{name}");
         }
         for name in [
@@ -386,7 +386,7 @@ mod tests {
             "sub\\a.epub",
             "C:a.epub",
             ".epub",
-            "a.txt",
+            "a.exe",
             ".hidden.epub",
         ] {
             assert!(!valid_library_file_name(name), "{name}");

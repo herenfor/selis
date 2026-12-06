@@ -11,6 +11,7 @@ use super::types::{
     CancelStatus, DirectoryBinding, DirectoryCancelReply, DirectorySource, ImportIssue, InputPage,
     IssuePage, ScanResult, ScannedEntry, ScannedEpub, PAGE_MAX_ITEMS, PAGE_MAX_JSON_BYTES,
 };
+use crate::MainPage;
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex};
@@ -54,7 +55,7 @@ pub struct DirectoryWorkerGuard(Arc<DirectoryImportJob>);
 
 impl Drop for DirectoryWorkerGuard {
     fn drop(&mut self) {
-        let mut lifecycle = self.0.lifecycle.lock().unwrap();
+        let mut lifecycle = self.0.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
         lifecycle.phase = Phase::Idle;
         self.0.worker_done.notify_all();
     }
@@ -92,9 +93,9 @@ impl DirectoryImportJob {
     }
 
     pub fn wait_for_workers(&self) {
-        let mut lifecycle = self.lifecycle.lock().unwrap();
+        let mut lifecycle = self.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
         while lifecycle.phase != Phase::Idle {
-            lifecycle = self.worker_done.wait(lifecycle).unwrap();
+            lifecycle = self.worker_done.wait(lifecycle).unwrap_or_else(|e| e.into_inner());
         }
     }
 
@@ -164,7 +165,8 @@ impl DirectoryImportJob {
     }
 
     pub fn request_dispose(&self) {
-        self.lifecycle.lock().unwrap().disposing = true;
+        self.lifecycle.lock().unwrap_or_else(|e| e.into_inner()).disposing = true;
+        self.gate.cancel();
     }
 
     pub fn set_result(&self, result: super::types::DirectoryImportResult) {
@@ -327,16 +329,22 @@ impl DirectoryImportState {
 
     pub fn register(
         &self,
+        page: &MainPage,
+        generation: u64,
         job_id: &str,
         source: DirectorySource,
     ) -> Result<Arc<DirectoryImportJob>, String> {
         if job_id.trim().is_empty() {
             return Err("jobId 不能为空".to_string());
         }
+        let mut jobs = self.jobs.lock().map_err(|_| "目录导入作业表已损坏")?;
+        // Teardown advances the generation before draining under this lock.
+        if generation != page.generation() {
+            return Err("目录导入页面已关闭".into());
+        }
         let activity = self
             .activity
             .try_acquire(format!("directory-import:{job_id}"))?;
-        let mut jobs = self.jobs.lock().map_err(|_| "目录导入作业表已损坏")?;
         if jobs.contains_key(job_id) {
             return Err("该目录导入作业已注册".to_string());
         }
@@ -367,6 +375,14 @@ impl DirectoryImportState {
         let mut jobs = self.jobs.lock().map_err(|_| "目录导入作业表已损坏")?;
         Ok(jobs.remove(job_id))
     }
+
+    pub fn close_page(&self) {
+        // Detach previews immediately. Admitted workers retain their own Arc
+        // (and the activity guard) until cancellation and staging cleanup finish.
+        for (_, job) in self.jobs.lock().unwrap_or_else(|e| e.into_inner()).drain() {
+            job.request_dispose();
+        }
+    }
 }
 
 pub fn cancel_reply(gate: &super::policy::DirectoryJobGate) -> DirectoryCancelReply {
@@ -392,13 +408,14 @@ impl AndroidTreeBridge for AppAndroidTreeBridge<'_> {
         &self,
         tree_uri: &str,
         parent_document_id: Option<&str>,
-    ) -> Result<(String, Vec<super::scanner::AndroidEntry>), String> {
+    ) -> Result<(String, String, Vec<super::scanner::AndroidEntry>), String> {
         let response = crate::android_uri_bridge::query_tree_directory(
             self.app,
             tree_uri,
             parent_document_id,
         )?;
         Ok((
+            response.parent_document_id,
             response.parent_display_name,
             response
                 .entries
@@ -450,7 +467,8 @@ pub fn scan_job(
     }
     let target_snapshots = target_snapshots.unwrap_or_default();
     let cancelled = || job.gate().cancelled();
-    let output = scan_source(app, job.source(), &cancelled)?;
+    let root = crate::linked_library::library_root(app)?;
+    let output = scan_source(app, job.source(), Some(&root), &cancelled)?;
     if output.cancelled {
         return Err("目录扫描已取消".to_string());
     }
@@ -462,6 +480,7 @@ pub fn scan_job(
 pub(super) fn scan_source(
     app: &AppHandle,
     source: &DirectorySource,
+    library_root: Option<&std::path::Path>,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<ScanOutput, String> {
     let _ = app;
@@ -474,7 +493,7 @@ pub(super) fn scan_source(
                 .filter(|name| !name.trim().is_empty())
                 .unwrap_or("所选文件夹")
                 .to_string();
-            scan_path_root_cancellable(&path, name, cancelled)
+            scan_path_root_cancellable(&path, name, library_root, cancelled)
         }
         DirectorySource::TreeUri { uri } => {
             #[cfg(target_os = "android")]
@@ -592,8 +611,11 @@ mod tests {
         assert_eq!(parse_cursor(None).unwrap(), 0);
     }
     fn registered_job() -> Arc<DirectoryImportJob> {
+        let page = MainPage::default();
         DirectoryImportState::default()
             .register(
+                &page,
+                page.generation(),
                 "job-1",
                 DirectorySource::Path {
                     path: "/tmp/books".to_string(),
@@ -634,6 +656,52 @@ mod tests {
     }
 
     #[test]
+    fn closing_page_detaches_job_without_releasing_a_running_worker() {
+        let state = DirectoryImportState::default();
+        let page = MainPage::default();
+        let source = DirectorySource::Path { path: "books".into() };
+        let job = state.register(&page, page.generation(), "old", source).unwrap();
+        let worker = job.begin_scan().unwrap();
+        page.advance();
+        state.close_page();
+        assert!(state.get("old").unwrap().is_none());
+        assert!(job.gate.cancelled());
+        drop(job);
+        assert!(state.import_activity_busy().unwrap());
+        drop(worker);
+        assert!(!state.import_activity_busy().unwrap());
+    }
+
+    #[test]
+    fn scan_queued_before_teardown_cannot_register_on_the_new_page() {
+        let state = DirectoryImportState::default();
+        let page = MainPage::default();
+        let source = DirectorySource::Path { path: "books".into() };
+        let queued = page.generation();
+        page.advance();
+        state.close_page();
+
+        assert!(state.register(&page, queued, "late", source.clone()).is_err());
+        assert!(state.get("late").unwrap().is_none());
+        assert!(!state.import_activity_busy().unwrap());
+        assert!(state.register(&page, page.generation(), "new", source).is_ok());
+    }
+
+    #[test]
+    fn unwinding_worker_releases_poisoned_lifecycle() {
+        let job = registered_job();
+        let worker = job.begin_scan().unwrap();
+        let other = job.clone();
+        let thread = std::thread::spawn(move || {
+            let _worker = worker;
+            let _lock = other.lifecycle.lock().unwrap();
+            panic!("worker failed");
+        });
+        assert!(thread.join().is_err());
+        job.wait_for_workers();
+    }
+
+    #[test]
     fn dispose_waits_for_admitted_work_even_before_the_thread_starts() {
         use std::sync::mpsc;
         use std::time::Duration;
@@ -671,11 +739,14 @@ mod tests {
     #[test]
     fn register_shares_the_activity_gate_and_remove_releases_it() {
         let state = DirectoryImportState::default();
+        let page = MainPage::default();
         let legacy = state
             .try_acquire_import_activity("legacy:test".to_string())
             .unwrap();
         assert!(state
             .register(
+                &page,
+                page.generation(),
                 "job-blocked",
                 DirectorySource::Path {
                     path: "/tmp/books".to_string(),
@@ -685,6 +756,8 @@ mod tests {
         drop(legacy);
         let job = state
             .register(
+                &page,
+                page.generation(),
                 "job-1",
                 DirectorySource::Path {
                     path: "/tmp/books".to_string(),

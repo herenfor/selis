@@ -43,7 +43,7 @@ pub(crate) fn native_archive_session(
 
 pub(crate) fn archive_open_blocking(
     app: AppHandle,
-    owner: String,
+    owner: PageOwner,
     content_hash: String,
     text_encoding: Option<String>,
 ) -> Result<ArchiveOpenView, LinkedLibraryError> {
@@ -146,30 +146,27 @@ pub(crate) fn archive_open_blocking(
     register_archive(&app, owner, session, verify_ms, directory_ms, managed_comic && entry_count >= 2048)
 }
 
-pub(crate) fn register_archive(
-    app: &AppHandle, owner: String, session: NativeZipSession,
+pub(crate) fn register_archive<R: tauri::Runtime>(
+    app: &AppHandle<R>, owner: PageOwner, session: NativeZipSession,
     verify_ms: u64, directory_ms: u64, compact_directory: bool,
 ) -> Result<ArchiveOpenView, LinkedLibraryError> {
     let entry_count = session.entry_count;
-    if app.get_webview_window(&owner).is_none() {
-        session.close();
-        return Err("打开原生归档的窗口已关闭".into());
-    }
-
     let session_id = random_uuid_v4()?;
-    {
+    let evicted = {
         let state = app.state::<NativeArchiveState>();
         let mut sessions = state
             .0
             .lock()
             .map_err(|_| "原生归档会话表已损坏".to_string())?;
-        sessions.insert(
-            session_id.clone(),
-            NativeArchiveSession {
-                owner,
-                session: Arc::new(session),
-            },
-        );
+        if !owner.is_current(app) {
+            return Err("打开原生归档的窗口已关闭".into());
+        }
+        insert_session(&mut sessions, session_id.clone(), NativeArchiveSession {
+            owner: owner.label, session: Arc::new(session),
+        })
+    };
+    if let Some(entry) = evicted {
+        entry.session.close();
     }
     Ok(ArchiveOpenView {
         protocol_version: 1,
@@ -182,35 +179,15 @@ pub(crate) fn register_archive(
     })
 }
 
-pub(crate) fn close_native_archive_window(app: &AppHandle, owner: &str) {
+pub(crate) fn close_native_archives<R: tauri::Runtime>(app: &AppHandle<R>, owner: Option<&str>) {
     let removed = {
         let state = app.state::<NativeArchiveState>();
-        let Ok(mut sessions) = state.0.lock() else {
-            return;
-        };
-        let ids: Vec<String> = sessions
-            .iter()
-            .filter(|(_, entry)| entry.owner == owner)
-            .map(|(id, _)| id.clone())
-            .collect();
-        ids.into_iter()
-            .filter_map(|id| sessions.remove(&id))
+        let mut sessions = state.0.lock().unwrap_or_else(|e| e.into_inner());
+        sessions
+            .extract_if(.., |_, entry| owner.is_none_or(|label| entry.owner == label))
             .collect::<Vec<_>>()
     };
-    for entry in removed {
-        entry.session.close();
-    }
-}
-
-pub(crate) fn close_all_native_archives(app: &AppHandle) {
-    let removed = {
-        let state = app.state::<NativeArchiveState>();
-        let Ok(mut sessions) = state.0.lock() else {
-            return;
-        };
-        sessions.drain().map(|(_, entry)| entry).collect::<Vec<_>>()
-    };
-    for entry in removed {
+    for (_, entry) in removed {
         entry.session.close();
     }
 }
@@ -222,8 +199,41 @@ pub(crate) fn close_tool_archives(app: &AppHandle, ids: Vec<String>) {
         let state = app.state::<NativeArchiveState>();
         let Ok(mut sessions) = state.0.lock() else { return };
         ids.into_iter().filter_map(|id| {
-            if sessions.get(&id).is_some_and(|entry| entry.owner == "main") { sessions.remove(&id) } else { None }
+            if sessions.get(&id).is_some_and(|entry| entry.owner == "main") { sessions.shift_remove(&id) } else { None }
         }).collect::<Vec<_>>()
     };
     for entry in removed { entry.session.close(); }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn archive_cap_closes_oldest_and_reload_rejects_late_open() {
+        let app = tauri::test::mock_app();
+        app.manage(crate::MainPage::default());
+        app.manage(NativeArchiveState::default());
+        let window = tauri::WebviewWindowBuilder::new(&app, "main", Default::default()).build().unwrap();
+        let page = || PageOwner::new(app.handle(), window.label());
+        let zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new())).finish().unwrap();
+        let open = |page| {
+            let session = NativeZipSession::from_verified_reader(zip.clone(), || Ok(())).unwrap();
+            register_archive(app.handle(), page, session, 0, 0, false)
+        };
+        let first = open(page()).unwrap().session_id;
+        let state = app.state::<NativeArchiveState>();
+        let retained = state.0.lock().unwrap()[&first].session.clone();
+        for _ in 0..MAX_OPEN_SESSIONS {
+            open(page()).unwrap();
+        }
+        assert_eq!(state.0.lock().unwrap().len(), MAX_OPEN_SESSIONS);
+        assert!(!state.0.lock().unwrap().contains_key(&first));
+        assert!(matches!(retained.directory_page(0), Err(Fault::Closed)));
+        let stale = page();
+        app.state::<crate::MainPage>().advance();
+        close_native_archives(app.handle(), Some("main"));
+        assert!(open(stale).is_err());
+        assert!(state.0.lock().unwrap().is_empty());
+    }
 }

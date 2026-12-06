@@ -14,16 +14,13 @@ pub(super) async fn serve(listener: std::net::TcpListener, host: Arc<Host>) {
         host.stop();
         return;
     };
-    let mut stopped = host.stopped.subscribe();
+    let stopped = host.wait_stopped();
+    tokio::pin!(stopped);
     loop {
-        // A fast Off may arrive before this task subscribes to the watch channel.
-        if *stopped.borrow_and_update() {
-            break;
-        }
         tokio::select! {
-            _ = stopped.changed() => break,
-            accepted = listener.accept() => {
-                let Ok((stream, peer)) = accepted else { break };
+            biased;
+            _ = &mut stopped => break,
+            (stream, peer) = accept_with_retry(|| listener.accept()) => {
                 if !peer.ip().is_loopback() { continue; }
                 let Ok(permit) = host.connections.clone().try_acquire_owned() else { continue };
                 let host = host.clone();
@@ -31,7 +28,19 @@ pub(super) async fn serve(listener: std::net::TcpListener, host: Arc<Host>) {
             }
         }
     }
-    host.stop();
+}
+
+async fn accept_with_retry<T, F>(mut accept: impl FnMut() -> F) -> T
+where
+    F: std::future::Future<Output = std::io::Result<T>>,
+{
+    loop {
+        if let Ok(connection) = accept().await {
+            return connection;
+        }
+        // Back off on resource pressure; the shutdown branch can still wake us.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 }
 
 struct Request {
@@ -39,6 +48,7 @@ struct Request {
     authorization: String,
     body: Value,
 }
+
 async fn read_request(stream: &mut TcpStream) -> Result<Request, ()> {
     let mut bytes = Vec::new();
     let header_end = loop {
@@ -203,11 +213,10 @@ async fn handle(mut stream: TcpStream, host: Arc<Host>) -> Result<(), ()> {
         .await;
     }
     let mut probe = [0u8; 1];
-    let mut stopped = host.stopped.subscribe();
     let permit = tokio::select! {
         permit = host.serial.acquire() => permit.map_err(|_| ())?,
         _ = stream.read(&mut probe) => return Ok(()),
-        _ = stopped.changed() => return Ok(()),
+        _ = host.wait_stopped() => return Ok(()),
         _ = tokio::time::sleep(Duration::from_secs(120)) => return respond(&mut stream, 503, failure(request_id, "BUSY", "阅读工具队列繁忙，请稍后重试", true)).await,
     };
     let (id, mut reply) = match host.dispatch(&owner, input.clone(), &client.grant) {
@@ -218,7 +227,7 @@ async fn handle(mut stream: TcpStream, host: Arc<Host>) -> Result<(), ()> {
         reply = &mut reply => {
             respond(&mut stream, 200, reply.unwrap_or_else(|_| failure(request_id, "READER_DISCONNECTED", "阅读工具提供方已断开", true))).await?;
         }
-        _ = stopped.changed() => return Ok(()),
+        _ = host.wait_stopped() => return Ok(()),
         _ = stream.read(&mut probe) => {
             host.cancel(&owner, &id);
             let _ = reply.await; // Archive/staging teardown acknowledgement owns the serial slot.
@@ -231,4 +240,14 @@ async fn handle(mut stream: TcpStream, host: Arc<Host>) -> Result<(), ()> {
     }
     drop(permit);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[tokio::test]
+    async fn transient_accept_error_does_not_stop_listener() {
+        let mut attempts = [Err(std::io::ErrorKind::ConnectionAborted.into()), Ok(42)].into_iter();
+        let next = super::accept_with_retry(|| std::future::ready(attempts.next().unwrap()));
+        assert_eq!(next.await, 42);
+    }
 }

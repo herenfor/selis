@@ -1282,6 +1282,7 @@ dependencies = [
  "http-body",
  "icu_normalizer",
  "imagesize",
+ "indexmap 2.14.0",
  "jni 0.22.4",
  "md-5",
  "memchr",

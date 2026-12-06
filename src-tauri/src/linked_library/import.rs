@@ -9,8 +9,8 @@ pub(super) fn import_busy_message() -> String {
 /// Acquire the process-wide import activity token shared with directory
 /// import.  A missing `DirectoryImportState` only happens in isolated unit
 /// tests that do not build the full Tauri app; production always registers it.
-pub(super) fn acquire_import_activity(
-    app: &AppHandle,
+pub(super) fn acquire_import_activity<R: tauri::Runtime>(
+    app: &AppHandle<R>,
     owner: String,
 ) -> Result<Option<ImportActivityGuard>, String> {
     match app.try_state::<DirectoryImportState>() {

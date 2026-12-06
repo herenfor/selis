@@ -153,6 +153,7 @@ pub async fn readest_staged_archive_open(
     session_id: String,
     readest_hash: String,
 ) -> PortableResult<library::ArchiveOpenView> {
+    let owner = library::PageOwner::new(window.app_handle(), window.label());
     tauri::async_runtime::spawn_blocking(move || {
         let owned = session(&window, &session_id)?;
         let prepared = owned
@@ -186,7 +187,7 @@ pub async fn readest_staged_archive_open(
                 Ok(())
             })
             .map_err(fault)?;
-        library::register_archive(&app, window.label().into(), archive, 0, 0, false)
+        library::register_archive(&app, owner, archive, 0, 0, false)
             .map_err(storage)
     })
     .await

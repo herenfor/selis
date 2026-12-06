@@ -132,7 +132,7 @@ use library_settings::*;
 pub(crate) use library_settings::{managed_books_directory, writable_books_directory};
 
 mod library_location;
-pub(crate) use library_location::source_lease;
+pub(crate) use library_location::{check_import_directory, source_lease};
 pub use library_location::{
     LibraryLocationState,
     linked_library_location_plan, linked_library_location_start,
@@ -150,10 +150,7 @@ pub(crate) use library_location::{
 mod archive;
 pub(crate) use archive::register_archive;
 use archive::*;
-pub(crate) use archive::{
-    close_native_archive_window,
-    close_all_native_archives,
-};
+pub(crate) use archive::close_native_archives;
 
 mod organization;
 use organization::*;
@@ -309,7 +306,35 @@ pub(crate) fn records_read_diagnostic() -> Option<RecordsReadDiagnostic> {
 /// held while looking up/inserting/removing; decoding and hashing happen on
 /// blocking threads without the library write lock.
 #[derive(Default)]
-pub struct NativeArchiveState(Mutex<HashMap<String, NativeArchiveSession>>);
+pub struct NativeArchiveState(Mutex<indexmap::IndexMap<String, NativeArchiveSession>>);
+
+const MAX_OPEN_SESSIONS: usize = 32;
+
+fn insert_session<T>(sessions: &mut indexmap::IndexMap<String, T>, id: String, entry: T) -> Option<T> {
+    sessions.insert(id, entry);
+    if sessions.len() > MAX_OPEN_SESSIONS {
+        return sessions.shift_remove_index(0).map(|(_, oldest)| oldest);
+    }
+    None
+}
+
+/// Capture before queueing a blocking open. A reloaded WebView can reuse the
+/// same label; check the generation under the registry lock before publishing.
+pub(crate) struct PageOwner {
+    label: String,
+    generation: u64,
+}
+
+impl PageOwner {
+    pub(crate) fn new<R: tauri::Runtime>(app: &AppHandle<R>, label: &str) -> Self {
+        Self { label: label.into(), generation: app.state::<crate::MainPage>().generation() }
+    }
+
+    fn is_current<R: tauri::Runtime>(&self, app: &AppHandle<R>) -> bool {
+        (self.label != "main" || self.generation == app.state::<crate::MainPage>().generation())
+            && app.get_webview_window(&self.label).is_some()
+    }
+}
 
 struct NativeArchiveSession {
     owner: String,
@@ -370,12 +395,9 @@ impl Drop for ImportTaskGuard {
             let _ = fs::remove_file(path);
         }
         if let Some(active) = self.app.try_state::<ManagedImportState>() {
-            if let Ok(mut slot) = active.0.lock() {
-                if let Some(current) = slot.as_ref() {
-                    if Arc::ptr_eq(current, &self.job) {
-                        *slot = None;
-                    }
-                }
+            let mut slot = active.0.lock().unwrap_or_else(|e| e.into_inner());
+            if slot.as_ref().is_some_and(|current| Arc::ptr_eq(current, &self.job)) {
+                *slot = None;
             }
         }
     }

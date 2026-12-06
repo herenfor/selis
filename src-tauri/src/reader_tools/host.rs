@@ -62,7 +62,7 @@ pub(super) struct Host {
     pub clients: Vec<Client>,
     pub serial: Semaphore,
     pub connections: Arc<Semaphore>,
-    pub stopped: watch::Sender<bool>,
+    stopped: watch::Sender<bool>,
     state: Mutex<State>,
     sources: RwLock<()>,
     cleanup: Box<dyn Fn(Vec<String>, Vec<String>) + Send + Sync>,
@@ -364,6 +364,11 @@ impl Host {
             }
         }
         Ok(())
+    }
+
+    pub async fn wait_stopped(&self) {
+        // Off may already have been requested before the listener/connection subscribed.
+        let _ = self.stopped.subscribe().wait_for(|off| *off).await;
     }
 
     pub fn stop(&self) {

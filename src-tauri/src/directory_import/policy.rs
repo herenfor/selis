@@ -164,7 +164,7 @@ pub enum CancelReply {
 
 impl DirectoryJobGate {
     pub fn cancel(&self) -> CancelReply {
-        let mut state = self.0.lock().unwrap();
+        let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
         if state.finished {
             return CancelReply::AlreadyFinished;
         }

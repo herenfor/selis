@@ -12,6 +12,11 @@ use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 
 #[tauri::command]
+pub fn directory_import_page_generation(page: State<'_, crate::MainPage>) -> u64 {
+    page.generation()
+}
+
+#[tauri::command]
 pub async fn directory_import_pick(app: AppHandle) -> Result<Option<DirectoryPickResult>, String> {
     #[cfg(not(target_os = "android"))]
     {
@@ -51,14 +56,15 @@ pub async fn directory_import_pick(app: AppHandle) -> Result<Option<DirectoryPic
 pub async fn directory_import_scan(
     app: AppHandle,
     state: State<'_, DirectoryImportState>,
+    page_generation: u64,
     job_id: String,
     source: DirectorySource,
     anchor: Option<ImportAnchor>,
     on_progress: Channel<DirectoryProgress>,
 ) -> Result<ScanResult, String> {
-    let job = state.register(&job_id, source)?;
+    let job = state.register(&app.state::<crate::MainPage>(), page_generation, &job_id, source)?;
     let Some(worker) = job.begin_scan() else {
-        let _ = state.remove(&job_id);
+        // Only page teardown/dispose can close admission on a newly registered job.
         return Err("该目录导入作业当前不可扫描".to_string());
     };
     let worker_job = Arc::clone(&job);
@@ -81,7 +87,7 @@ pub async fn directory_import_scan(
 }
 
 #[tauri::command]
-pub fn directory_import_page(
+pub async fn directory_import_page(
     app: AppHandle,
     state: State<'_, DirectoryImportState>,
     job_id: String,
@@ -90,7 +96,9 @@ pub fn directory_import_page(
     let job = state
         .get(&job_id)?
         .ok_or_else(|| "目录导入作业不存在或已释放".to_string())?;
-    job.page(cursor.as_deref(), &app)
+    tauri::async_runtime::spawn_blocking(move || job.page(cursor.as_deref(), &app))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -177,7 +185,6 @@ pub async fn directory_import_dispose(
         return Ok(());
     };
     job.request_dispose();
-    let _ = job.gate().cancel();
     tauri::async_runtime::spawn_blocking(move || {
         job.wait_for_workers();
         job.gate().finish();

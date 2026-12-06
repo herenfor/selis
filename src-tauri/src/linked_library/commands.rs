@@ -143,7 +143,7 @@ pub async fn linked_library_archive_open(
     content_hash: String,
     text_encoding: Option<String>,
 ) -> Result<ArchiveOpenView, LinkedLibraryError> {
-    let owner = window.label().to_string();
+    let owner = PageOwner::new(&app, window.label());
     run_blocking_with_context("原生归档打开工作线程失败", move || {
         archive::archive_open_blocking(app, owner, content_hash, text_encoding)
     })
@@ -232,7 +232,7 @@ pub async fn linked_library_archive_close(
             .lock()
             .map_err(|_| "原生归档会话表已损坏".to_string())?;
         match sessions.get(&session_id) {
-            Some(entry) if entry.owner == owner => sessions.remove(&session_id),
+            Some(entry) if entry.owner == owner => sessions.shift_remove(&session_id),
             Some(_) => return Err("原生归档会话不属于当前窗口".to_string()),
             None => None,
         }

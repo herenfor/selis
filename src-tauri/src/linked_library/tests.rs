@@ -1233,7 +1233,7 @@
                 .error
                 .as_deref()
                 .unwrap_or("")
-                .contains("无法发布正式副本"));
+                .contains("无法安全发布书库副本"));
         }
         assert!(records.is_empty());
         assert!(bindings.is_empty());

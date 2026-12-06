@@ -316,7 +316,7 @@ fn archive_version_probe_rejects_future_and_old_combinations_early() {
         (
             "new-schema",
             1_u32,
-            9_u64,
+            u64::MAX,
             true,
             "需要较新版本",
             Some("不支持此存档格式"),

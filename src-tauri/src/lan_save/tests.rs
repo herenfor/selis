@@ -439,6 +439,16 @@ fn lan_session_slots_are_identity_scoped() {
 }
 
 #[tokio::test]
+async fn panicking_worker_releases_its_lease_while_unwinding() {
+    let owner = Arc::new(super::session::WorkerOwner::default());
+    let lease = owner.enter().unwrap();
+    let worker = std::thread::spawn(move || lease.while_open(|| panic!("worker failed")));
+    assert!(worker.join().is_err());
+    owner.request_close();
+    tokio::time::timeout(Duration::from_secs(1), owner.drain_closed()).await.unwrap();
+}
+
+#[tokio::test]
 async fn lan_worker_owner_blocks_cleanup_until_blocking_worker_exits() {
     let owner = Arc::new(super::session::WorkerOwner::default());
     let command = owner.enter().unwrap();

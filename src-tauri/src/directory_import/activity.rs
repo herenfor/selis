@@ -48,10 +48,9 @@ impl ImportActivityState {
 
 impl Drop for ImportActivityGuard {
     fn drop(&mut self) {
-        if let Ok(mut slot) = self.slot.lock() {
-            if slot.as_deref() == Some(self.owner.as_str()) {
-                *slot = None;
-            }
+        let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.as_deref() == Some(self.owner.as_str()) {
+            *slot = None;
         }
     }
 }
