@@ -1,4 +1,5 @@
 //! Provider-neutral WebDAV I/O for bounded sync metadata, not whole EPUBs.
+use crate::digest_hex;
 use super::{codec, dav_xml, parse_space, Space, SyncError};
 use reqwest::{header, Client, Method, RequestBuilder, Response, StatusCode, Url};
 use serde::{Deserialize, Serialize};
@@ -360,7 +361,7 @@ impl WebDavRemote {
         hasher.update(self.root.as_str().as_bytes());
         hasher.update(b"\0");
         hasher.update(self.credentials.username.as_bytes());
-        format!("{:x}", hasher.finalize())
+        digest_hex::encode(&hasher.finalize())
     }
 
     fn url(&self, path: &RemotePath, collection: bool) -> Url {
@@ -515,7 +516,7 @@ impl WebDavRemote {
         if received != expected_bytes {
             return Ok(HashCheck::Mismatch);
         }
-        Ok(if format!("{:x}", hasher.finalize()) == expected_hash {
+        Ok(if digest_hex::encode(&hasher.finalize()) == expected_hash {
             HashCheck::Match
         } else {
             HashCheck::Mismatch

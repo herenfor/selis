@@ -1,5 +1,6 @@
 //! Streaming book sources and Android document ownership.
 
+use crate::digest_hex;
 use sha2::{Digest, Sha256};
 use std::{
     fs::File,
@@ -24,7 +25,7 @@ pub(crate) fn hash_original_document(
             return Err(io::Error::from(io::ErrorKind::Interrupted));
         }
         match reader.read(&mut buffer) {
-            Ok(0) => return Ok((format!("{:x}", digest.finalize()), bytes)),
+            Ok(0) => return Ok((digest_hex::encode(&digest.finalize()), bytes)),
             Ok(count) => {
                 digest.update(&buffer[..count]);
                 bytes += count as u64;

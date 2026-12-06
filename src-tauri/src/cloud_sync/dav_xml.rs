@@ -52,10 +52,10 @@ fn xml_tree(bytes: &[u8]) -> Result<Node, RemoteError> {
                     return Err(invalid());
                 }
                 let name = match namespace {
-                    ResolveResult::Bound(namespace) if namespace.as_ref() == b"DAV:" => {
-                        std::str::from_utf8(event.local_name().as_ref())
-                            .map_err(|_| invalid())?
-                            .to_owned()
+                    // quick-xml 0.42 keeps names as `&str`, so no decoding step
+                    // stands between the reader and this comparison.
+                    ResolveResult::Bound(namespace) if namespace.as_ref() == "DAV:" => {
+                        event.local_name().as_ref().to_owned()
                     }
                     ResolveResult::Unknown(_) => return Err(invalid()),
                     _ => String::new(),
@@ -72,26 +72,21 @@ fn xml_tree(bytes: &[u8]) -> Result<Node, RemoteError> {
                 let node = stack.pop().unwrap();
                 stack.last_mut().unwrap().children.push(node);
             }
-            Event::Text(text) => stack
-                .last_mut()
-                .unwrap()
-                .text
-                .push_str(&text.decode().map_err(|_| invalid())?),
-            Event::CData(text) => stack
-                .last_mut()
-                .unwrap()
-                .text
-                .push_str(&text.decode().map_err(|_| invalid())?),
+            // Text and CDATA events carry `str` already; entity references
+            // arrive as separate `GeneralRef` events below, so no decoding or
+            // unescaping happens here.
+            Event::Text(text) => stack.last_mut().unwrap().text.push_str(&text),
+            Event::CData(text) => stack.last_mut().unwrap().text.push_str(&text),
             Event::GeneralRef(reference) => {
                 let ch = reference
                     .resolve_char_ref()
                     .map_err(|_| invalid())?
                     .or_else(|| match &reference[..] {
-                        b"amp" => Some('&'),
-                        b"lt" => Some('<'),
-                        b"gt" => Some('>'),
-                        b"quot" => Some('"'),
-                        b"apos" => Some('\''),
+                        "amp" => Some('&'),
+                        "lt" => Some('<'),
+                        "gt" => Some('>'),
+                        "quot" => Some('"'),
+                        "apos" => Some('\''),
                         _ => None,
                     })
                     .ok_or_else(invalid)?;

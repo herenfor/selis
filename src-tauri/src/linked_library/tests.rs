@@ -1291,7 +1291,7 @@
         let mut records = Vec::new();
         let mut bindings = Vec::new();
         let good = bk2_prepared_document(&root, &good_hash, 0, b"good", "Good");
-        let mut bad = bk2_prepared_document(&root, &bad_hash, 1, b"bad", "Bad");
+        let bad = bk2_prepared_document(&root, &bad_hash, 1, b"bad", "Bad");
         fs::remove_file(&bad.staging_path).unwrap();
 
         let outcome = publish_prepared_documents(

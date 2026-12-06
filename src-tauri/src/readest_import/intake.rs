@@ -1,4 +1,5 @@
 //! Session-owned originals: prepared off-shelf, published with records only at commit.
+use crate::digest_hex;
 use super::{
     commands::{scoped, session},
     state::*,
@@ -295,7 +296,7 @@ pub(super) fn verify_original(
         }
         sha.update(&buffer[..n]);
     }
-    let hash = format!("{:x}", sha.finalize());
+    let hash = digest_hex::encode(&sha.finalize());
     let snapshot = library::snapshot_file(&file).map_err(storage)?;
     if before != snapshot {
         return Err(error("source-changed", "原书在校验期间变化"));

@@ -1,8 +1,8 @@
 [package]
 name = "mobi-adapter"
 version = "0.1.0"
-edition = "2021"
-rust-version = "1.85"
+edition = "2024"
+rust-version = "1.92"
 license = "GPL-3.0-only"
 publish = false
 description = "Standalone MOBI6/KF8 parsing and temporary reading-EPUB adapter (vendored libmobi)"
@@ -18,7 +18,11 @@ path = "src/lib.rs"
 
 [dependencies]
 tempfile = "=3.27.0"
-zip = { version = "=2.4.2", default-features = false, features = ["deflate"] }
+# `deflate-flate2-zlib-rs` is zip 9's minimal DEFLATE feature: it keeps the
+# archive format support the adapter needs without pulling zopfli (zip's
+# `deflate` umbrella feature) and selects flate2's pure-Rust zlib backend, which
+# needs no C toolchain when this crate is built for Android or Windows.
+zip = { version = "=9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [build-dependencies]
-cc = "=1.4.3"
+cc = "=1.13.0"

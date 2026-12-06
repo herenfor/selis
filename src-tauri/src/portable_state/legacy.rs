@@ -612,7 +612,7 @@ fn fill_random_bytes(buffer: &mut [u8]) -> PortableResult<()> {
 #[cfg(windows)]
 fn fill_random_bytes(buffer: &mut [u8]) -> PortableResult<()> {
     #[link(name = "bcrypt")]
-    extern "system" {
+    unsafe extern "system" {
         fn BCryptGenRandom(
             algorithm: *mut core::ffi::c_void,
             buffer: *mut u8,

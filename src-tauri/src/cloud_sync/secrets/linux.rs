@@ -4,13 +4,17 @@
 //! identifier plus the cloud connection UUID. This is deliberately not a
 //! file/environment fallback. The service is reached over the session D-Bus;
 //! every call here is blocking and must remain on a worker thread.
+//!
+//! zbus 6 dropped the blocking client and the blocking proxies, so each public
+//! operation hands its whole D-Bus session to one `zbus::block_on`: the
+//! connection is built and used on the calling worker thread, and no D-Bus
+//! future is ever polled from inside an async task or another runtime.
 use super::*;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-use zbus::blocking::Connection;
-use zbus::zvariant::{OwnedObjectPath, OwnedValue, Type, Value};
+use zbus::{Connection, OwnedObjectPath, OwnedVariant, Type, Variant};
 
 const SERVICE_NAME: &str = "org.freedesktop.secrets";
 const DEFAULT_COLLECTION: &str = "default";
@@ -76,8 +80,8 @@ trait SecretService {
     fn open_session(
         &self,
         algorithm: &str,
-        input: &Value<'_>,
-    ) -> zbus::Result<(OwnedValue, OwnedObjectPath)>;
+        input: &Variant<'_>,
+    ) -> zbus::Result<(OwnedVariant, OwnedObjectPath)>;
     fn read_alias(&self, name: &str) -> zbus::Result<OwnedObjectPath>;
 }
 
@@ -88,7 +92,7 @@ trait SecretService {
 trait SecretCollection {
     fn create_item(
         &self,
-        properties: HashMap<&str, Value<'_>>,
+        properties: HashMap<&str, Variant<'_>>,
         secret: Secret,
         replace: bool,
     ) -> zbus::Result<(OwnedObjectPath, OwnedObjectPath)>;
@@ -115,25 +119,30 @@ fn mark_unavailable() {
     READY.store(false, Ordering::Release);
 }
 
-fn connect() -> Result<Connection> {
+async fn connect() -> Result<Connection> {
     // zbus defaults to no method deadline. A keyring that owns the bus name
     // but never replies must not wedge status/connect/upload preparation.
-    zbus::blocking::connection::Builder::session()
-        .and_then(|builder| builder.method_timeout(METHOD_TIMEOUT).build())
+    zbus::connection::Builder::session()
+        .method_timeout(METHOD_TIMEOUT)
+        .build()
+        .await
         .map_err(|_| {
             mark_unavailable();
             failure()
         })
 }
 
-fn name_has_owner(connection: &Connection) -> bool {
-    let Ok(reply) = connection.call_method(
-        Some("org.freedesktop.DBus"),
-        "/org/freedesktop/DBus",
-        Some("org.freedesktop.DBus"),
-        "NameHasOwner",
-        &SERVICE_NAME,
-    ) else {
+async fn name_has_owner(connection: &Connection) -> bool {
+    let Ok(reply) = connection
+        .call_method(
+            Some("org.freedesktop.DBus"),
+            "/org/freedesktop/DBus",
+            Some("org.freedesktop.DBus"),
+            "NameHasOwner",
+            &SERVICE_NAME,
+        )
+        .await
+    else {
         return false;
     };
     matches!(reply.body().deserialize::<bool>(), Ok(true))
@@ -143,13 +152,18 @@ fn name_has_owner(connection: &Connection) -> bool {
 /// credential operations and force preparation; status probes keep it false so
 /// a registered-but-stopped keyring is not launched just because the UI reads
 /// status. Calling `ReadAlias` itself is what lets D-Bus activate the service.
-fn default_collection(connection: &Connection, allow_activation: bool) -> Result<OwnedObjectPath> {
-    if !allow_activation && !name_has_owner(connection) {
+async fn default_collection(
+    connection: &Connection,
+    allow_activation: bool,
+) -> Result<OwnedObjectPath> {
+    if !allow_activation && !name_has_owner(connection).await {
         mark_unavailable();
         return Err(failure());
     }
-    let service = SecretServiceProxyBlocking::new(connection).map_err(|_| failure())?;
-    let collection = service.read_alias(DEFAULT_COLLECTION).map_err(|_| {
+    let service = SecretServiceProxy::new(connection)
+        .await
+        .map_err(|_| failure())?;
+    let collection = service.read_alias(DEFAULT_COLLECTION).await.map_err(|_| {
         mark_unavailable();
         failure()
     })?;
@@ -161,18 +175,23 @@ fn default_collection(connection: &Connection, allow_activation: bool) -> Result
     Ok(collection)
 }
 
-fn collection_proxy(
+async fn collection_proxy(
     connection: &Connection,
     path: OwnedObjectPath,
-) -> Result<SecretCollectionProxyBlocking<'_>> {
-    SecretCollectionProxyBlocking::new(connection, path).map_err(|_| failure())
+) -> Result<SecretCollectionProxy<'_>> {
+    SecretCollectionProxy::new(connection, path)
+        .await
+        .map_err(|_| failure())
 }
 
-fn open_session(connection: &Connection) -> Result<(OwnedObjectPath, OwnedObjectPath)> {
-    let collection = default_collection(connection, true)?;
-    let service = SecretServiceProxyBlocking::new(connection).map_err(|_| failure())?;
+async fn open_session(connection: &Connection) -> Result<(OwnedObjectPath, OwnedObjectPath)> {
+    let collection = default_collection(connection, true).await?;
+    let service = SecretServiceProxy::new(connection)
+        .await
+        .map_err(|_| failure())?;
     let (_, session) = service
-        .open_session("plain", &Value::from(""))
+        .open_session("plain", &Variant::from(""))
+        .await
         .map_err(|_| {
             mark_unavailable();
             failure()
@@ -193,9 +212,11 @@ fn secret(session: &OwnedObjectPath, password: &str) -> Secret {
     }
 }
 
-fn delete_item(connection: &Connection, path: OwnedObjectPath) -> Result<()> {
-    let item = SecretItemProxyBlocking::new(connection, path).map_err(|_| failure())?;
-    let prompt = item.delete().map_err(|_| failure())?;
+async fn delete_item(connection: &Connection, path: OwnedObjectPath) -> Result<()> {
+    let item = SecretItemProxy::new(connection, path)
+        .await
+        .map_err(|_| failure())?;
+    let prompt = item.delete().await.map_err(|_| failure())?;
     if prompt.as_str() == "/" {
         Ok(())
     } else {
@@ -210,11 +231,11 @@ pub fn available() -> bool {
 /// Probe the service without unlocking it or causing an unlock prompt. A
 /// failed probe is cached briefly; explicit commands use `prepare_force` to
 /// retry immediately and may activate a registered-but-stopped service.
-fn probe(force: bool) -> bool {
-    let Ok(connection) = connect() else {
+async fn probe(force: bool) -> bool {
+    let Ok(connection) = connect().await else {
         return false;
     };
-    default_collection(&connection, force).is_ok()
+    default_collection(&connection, force).await.is_ok()
 }
 
 pub fn prepare(force: bool) -> bool {
@@ -231,7 +252,7 @@ pub fn prepare(force: bool) -> bool {
             }
         }
     }
-    let ok = probe(force);
+    let ok = zbus::block_on(probe(force));
     *last = Some((Instant::now(), ok));
     if ok {
         READY.store(true, Ordering::Release);
@@ -248,36 +269,41 @@ pub fn save<R: tauri::Runtime>(
         return Err(Failure::new(FailureCode::InvalidConfig));
     }
     let identifier = &app.config().identifier;
-    let save_attrs = attributes(identifier, connection_id);
-    let connection = connect()?;
-    let (collection_path, session) = open_session(&connection)?;
-    let collection = collection_proxy(&connection, collection_path)?;
-    if collection.locked().map_err(|_| failure())? {
-        return Err(failure());
-    }
-    let existing = collection
-        .search_items(save_attrs.clone())
-        .map_err(|_| failure())?;
-    for extra in existing.iter().skip(1) {
-        delete_item(&connection, extra.clone())?;
-    }
-    let value = secret(&session, password);
-    if let Some(item) = existing.first() {
-        let item =
-            SecretItemProxyBlocking::new(&connection, item.clone()).map_err(|_| failure())?;
-        item.set_secret(value).map_err(|_| failure())?;
-        return Ok(());
-    }
-    let mut properties: HashMap<&str, Value<'_>> = HashMap::new();
-    properties.insert(LABEL_ATTRIBUTE, Value::from(label(connection_id)));
-    properties.insert(ATTRIBUTES_ATTRIBUTE, Value::from(save_attrs));
-    let (_, prompt) = collection
-        .create_item(properties, value, false)
-        .map_err(|_| failure())?;
-    if prompt.as_str() != "/" {
-        return Err(failure());
-    }
-    Ok(())
+    zbus::block_on(async {
+        let save_attrs = attributes(identifier, connection_id);
+        let connection = connect().await?;
+        let (collection_path, session) = open_session(&connection).await?;
+        let collection = collection_proxy(&connection, collection_path).await?;
+        if collection.locked().await.map_err(|_| failure())? {
+            return Err(failure());
+        }
+        let existing = collection
+            .search_items(save_attrs.clone())
+            .await
+            .map_err(|_| failure())?;
+        for extra in existing.iter().skip(1) {
+            delete_item(&connection, extra.clone()).await?;
+        }
+        let value = secret(&session, password);
+        if let Some(item) = existing.first() {
+            let item = SecretItemProxy::new(&connection, item.clone())
+                .await
+                .map_err(|_| failure())?;
+            item.set_secret(value).await.map_err(|_| failure())?;
+            return Ok(());
+        }
+        let mut properties: HashMap<&str, Variant<'_>> = HashMap::new();
+        properties.insert(LABEL_ATTRIBUTE, Variant::from(label(connection_id)));
+        properties.insert(ATTRIBUTES_ATTRIBUTE, Variant::from(save_attrs));
+        let (_, prompt) = collection
+            .create_item(properties, value, false)
+            .await
+            .map_err(|_| failure())?;
+        if prompt.as_str() != "/" {
+            return Err(failure());
+        }
+        Ok(())
+    })
 }
 
 pub fn load<R: tauri::Runtime>(app: &tauri::AppHandle<R>, connection_id: &str) -> Result<String> {
@@ -285,21 +311,28 @@ pub fn load<R: tauri::Runtime>(app: &tauri::AppHandle<R>, connection_id: &str) -
         return Err(Failure::new(FailureCode::InvalidConfig));
     }
     let identifier = &app.config().identifier;
-    let attrs = attributes(identifier, connection_id);
-    let connection = connect()?;
-    let (collection_path, session) = open_session(&connection)?;
-    let collection = collection_proxy(&connection, collection_path)?;
-    if collection.locked().map_err(|_| failure())? {
-        return Err(failure());
-    }
-    let items = collection.search_items(attrs).map_err(|_| failure())?;
-    let item_path = items.first().cloned().ok_or_else(failure)?;
-    let item = SecretItemProxyBlocking::new(&connection, item_path).map_err(|_| failure())?;
-    let mut value = item.get_secret(session).map_err(|_| failure())?;
-    if value.content_type != CONTENT_TYPE || value.value.is_empty() {
-        return Err(failure());
-    }
-    String::from_utf8(std::mem::take(&mut value.value)).map_err(|_| failure())
+    zbus::block_on(async {
+        let attrs = attributes(identifier, connection_id);
+        let connection = connect().await?;
+        let (collection_path, session) = open_session(&connection).await?;
+        let collection = collection_proxy(&connection, collection_path).await?;
+        if collection.locked().await.map_err(|_| failure())? {
+            return Err(failure());
+        }
+        let items = collection
+            .search_items(attrs)
+            .await
+            .map_err(|_| failure())?;
+        let item_path = items.first().cloned().ok_or_else(failure)?;
+        let item = SecretItemProxy::new(&connection, item_path)
+            .await
+            .map_err(|_| failure())?;
+        let mut value = item.get_secret(session).await.map_err(|_| failure())?;
+        if value.content_type != CONTENT_TYPE || value.value.is_empty() {
+            return Err(failure());
+        }
+        String::from_utf8(std::mem::take(&mut value.value)).map_err(|_| failure())
+    })
 }
 
 pub fn delete<R: tauri::Runtime>(app: &tauri::AppHandle<R>, connection_id: &str) -> Result<()> {
@@ -307,18 +340,23 @@ pub fn delete<R: tauri::Runtime>(app: &tauri::AppHandle<R>, connection_id: &str)
         return Err(Failure::new(FailureCode::InvalidConfig));
     }
     let identifier = &app.config().identifier;
-    let attrs = attributes(identifier, connection_id);
-    let connection = connect()?;
-    let collection_path = default_collection(&connection, true)?;
-    let collection = collection_proxy(&connection, collection_path)?;
-    if collection.locked().map_err(|_| failure())? {
-        return Err(failure());
-    }
-    let items = collection.search_items(attrs).map_err(|_| failure())?;
-    for item in items {
-        delete_item(&connection, item)?;
-    }
-    Ok(())
+    zbus::block_on(async {
+        let attrs = attributes(identifier, connection_id);
+        let connection = connect().await?;
+        let collection_path = default_collection(&connection, true).await?;
+        let collection = collection_proxy(&connection, collection_path).await?;
+        if collection.locked().await.map_err(|_| failure())? {
+            return Err(failure());
+        }
+        let items = collection
+            .search_items(attrs)
+            .await
+            .map_err(|_| failure())?;
+        for item in items {
+            delete_item(&connection, item).await?;
+        }
+        Ok(())
+    })
 }
 
 #[cfg(test)]
@@ -349,14 +387,16 @@ mod tests {
 
     #[test]
     fn status_probe_does_not_activate_unowned_service() {
-        let Ok(connection) = connect() else {
-            return;
-        };
-        if name_has_owner(&connection) {
-            return;
-        }
-        assert!(!prepare(false));
-        assert!(!name_has_owner(&connection));
+        zbus::block_on(async {
+            let Ok(connection) = connect().await else {
+                return;
+            };
+            if name_has_owner(&connection).await {
+                return;
+            }
+            assert!(!prepare(false));
+            assert!(!name_has_owner(&connection).await);
+        });
     }
 
     #[test]

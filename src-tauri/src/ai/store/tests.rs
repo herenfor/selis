@@ -1,3 +1,5 @@
+#[cfg(feature = "ai")]
+use crate::digest_hex;
 use super::*;
 #[cfg(feature = "ai")]
 use crate::ai::models::{ModelDownloadMirror, ModelManifestFile, ModelPackageManifest};
@@ -30,7 +32,7 @@ fn simple_model_manifest(package_id: &str, requires_acceptance: bool) -> ModelPa
         files: vec![ModelManifestFile {
             relative_path: "weights.gguf".into(),
             size_bytes: bytes.len() as u64,
-            sha256: format!("{:x}", Sha256::digest(bytes)),
+            sha256: digest_hex::encode(&Sha256::digest(bytes)),
             purpose: "weights".into(),
         }],
         dimensions: None,
@@ -781,7 +783,7 @@ fn model_manifest_registration_is_normalized_into_related_tables() {
     let package_dir = model_root.join("default");
     fs::create_dir_all(&package_dir).unwrap();
     let bytes = b"weights";
-    let sha256 = format!("{:x}", Sha256::digest(bytes));
+    let sha256 = digest_hex::encode(&Sha256::digest(bytes));
     fs::write(package_dir.join("weights.gguf"), bytes).unwrap();
     store
         .set_model_library_path(model_root.to_str().unwrap())
@@ -855,7 +857,7 @@ fn license_acceptance_expires_when_manifest_license_changes() {
         files: vec![ModelManifestFile {
             relative_path: "weights.gguf".into(),
             size_bytes: bytes.len() as u64,
-            sha256: format!("{:x}", Sha256::digest(bytes)),
+            sha256: digest_hex::encode(&Sha256::digest(bytes)),
             purpose: "weights".into(),
         }],
         dimensions: None,

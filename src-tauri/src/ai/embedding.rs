@@ -13,6 +13,7 @@
 //! * tokenizer, model, dimension, pooling and prefix all belong to one identity,
 //!   and a mismatch is refused instead of silently re-encoded;
 //! * token overflow is rejected, never truncated.
+use crate::digest_hex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
@@ -485,7 +486,7 @@ fn digest_files(paths: &[(String, PathBuf)]) -> Result<String, EmbeddingError> {
         hasher.update((bytes.len() as u64).to_le_bytes());
         hasher.update(&bytes);
     }
-    Ok(format!("{:x}", hasher.finalize()))
+    Ok(digest_hex::encode(&hasher.finalize()))
 }
 
 /// Resolves one registered package into loadable paths.  The caller must hold

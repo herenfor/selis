@@ -7,6 +7,7 @@
 //! reads files from that configured root and never accepts an arbitrary path
 //! from the frontend.
 
+use crate::digest_hex;
 use super::model_locks::ModelLock;
 use super::AiState;
 use serde::{Deserialize, Serialize};
@@ -867,7 +868,7 @@ fn sha256_file(path: &Path) -> Result<String, String> {
         }
         hasher.update(&buffer[..read]);
     }
-    Ok(format!("{:x}", hasher.finalize()))
+    Ok(digest_hex::encode(&hasher.finalize()))
 }
 
 fn issue(code: &str, message: &str) -> ModelPackageIssue {

@@ -4,6 +4,7 @@
 //! that forgets to close a session cannot leave a driver running: every
 //! request is validated against the live session ID and the session is
 //! disposed through Rust before admission is released.
+use crate::digest_hex;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -587,7 +588,7 @@ fn probe_once(
     for value in vector {
         <sha2::Sha256 as sha2::Digest>::update(&mut hasher, (*value as f32).to_le_bytes());
     }
-    let vector_digest = format!("{:x}", <sha2::Sha256 as sha2::Digest>::finalize(hasher));
+    let vector_digest = digest_hex::encode(&<sha2::Sha256 as sha2::Digest>::finalize(hasher));
     let other = passage
         .vectors
         .first()

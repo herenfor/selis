@@ -1,6 +1,6 @@
 //! Local SQLite structure identity, independent of portable JSON/LAN versions.
 use super::error::{PortableError, PortableResult};
-use rusqlite::{Connection, DatabaseName, OpenFlags, TransactionBehavior};
+use rusqlite::{Connection, OpenFlags, TransactionBehavior, MAIN_DB};
 use std::path::Path;
 
 // Local SQLite versions (not program, portable JSON, organization or LAN versions):
@@ -180,7 +180,13 @@ fn backup_before_version(path: &Path, target: i64) -> PortableResult<()> {
         .create_new(true)
         .open(&destination)
         .map_err(|e| PortableError::storage_error(format!("转换前备份无法创建：{e}")))?;
-    if let Err(error) = source.backup(DatabaseName::Main, &destination, None) {
+    // rusqlite 0.43 replaced the `DatabaseName` enum with the `Name` trait and
+    // the `MAIN_DB` constant; both name the same source database.
+    if let Err(error) = source.backup(
+        MAIN_DB,
+        &destination,
+        None::<fn(rusqlite::backup::Progress)>,
+    ) {
         let _ = std::fs::remove_file(&destination);
         return Err(PortableError::storage_error(format!(
             "转换前 SQLite 备份失败：{error}"

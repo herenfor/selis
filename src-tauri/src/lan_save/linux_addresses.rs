@@ -44,7 +44,8 @@ struct SockAddr {
     sa_data: [u8; 14],
 }
 
-extern "C" {
+// Edition 2024 requires the `unsafe` marker on every extern block.
+unsafe extern "C" {
     fn getifaddrs(ifap: *mut *mut IfAddrs) -> c_int;
     fn freeifaddrs(ifa: *mut IfAddrs);
 }

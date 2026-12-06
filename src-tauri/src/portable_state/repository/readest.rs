@@ -137,10 +137,8 @@ fn apply_confirmed_progress(
     if revision != target.progress_revision {
         return Err(PortableError::stale_basis("本机进度已变化，请重新预览"));
     }
-    let fingerprint = format!(
-        "{:x}",
-        Sha256::digest(serialize_json(&value.locator)?.as_bytes())
-    );
+    let fingerprint =
+        crate::digest_hex::encode(&Sha256::digest(serialize_json(&value.locator)?.as_bytes()));
     let prior: Option<String> = load_meta_json(transaction, receipt_key)?;
     let unchanged = prior.as_ref() == Some(&fingerprint)
         || (current.versions.len() == 1

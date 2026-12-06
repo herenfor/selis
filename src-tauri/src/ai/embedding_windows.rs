@@ -6,8 +6,10 @@
 //! `Cargo.lock` (hash-verified download); `DirectML.dll` is copied next to the
 //! executable by `copy-dylibs`.
 
+use ort::environment::Environment;
 use ort::session::Session as OrtSession;
 use ort::value::Tensor;
+use std::sync::OnceLock;
 use tokenizers::Tokenizer as HfTokenizer;
 
 // Included through `embedding_platform/platform_windows.rs`, so the crate
@@ -75,6 +77,33 @@ pub(crate) fn create(
     Ok((Box::new(boxed), Box::new(runtime), device))
 }
 
+/// The one ONNX Runtime environment of this process.
+///
+/// `ort` 2.0.0-rc.15 creates sessions from an explicit [`Environment`] and
+/// allows a single environment per process, so it is built once under a lock
+/// and kept for the whole run instead of being recreated per session.
+fn environment() -> Result<&'static Environment, EmbeddingError> {
+    static ENVIRONMENT: OnceLock<Environment> = OnceLock::new();
+    static INIT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    if let Some(environment) = ENVIRONMENT.get() {
+        return Ok(environment);
+    }
+    let _guard = INIT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(environment) = ENVIRONMENT.get() {
+        return Ok(environment);
+    }
+    let environment = ort::init()
+        .with_name("epub-reader")
+        .build()
+        .map_err(|e| EmbeddingError::failed(format!("无法初始化 ONNX Runtime 环境：{e}")))?;
+    let _ = ENVIRONMENT.set(environment);
+    ENVIRONMENT
+        .get()
+        .ok_or_else(|| EmbeddingError::failed("ONNX Runtime 环境初始化失败"))
+}
+
 /// `onnxruntime-<version>+directml`, where the version comes from the runtime
 /// build string (`rel-1.28.0`, ...) rather than a hand-written constant.
 fn runtime_identity() -> String {
@@ -108,7 +137,7 @@ impl OnnxRuntime {
         tokenizer_limit: usize,
     ) -> Result<Self, EmbeddingError> {
         let device = resolve_device(device_luid)?;
-        let mut builder = OrtSession::builder()
+        let mut builder = OrtSession::builder(environment()?)
             .map_err(|e| EmbeddingError::failed(format!("无法创建 ONNX Runtime 会话：{e}")))?;
         builder = builder
             .with_execution_providers([ort::ep::DirectML::default()

@@ -5,6 +5,7 @@
 //! files are downloaded below `.staging`, verified, then renamed into a new
 //! package directory.  No downloaded bytes are passed through WebView IPC.
 
+use crate::digest_hex;
 use super::models::{
     is_reparse_point, is_supported_model_file, resolve_model_file, validate_relative_path,
     ModelDownloadTaskRecord, ModelManifestFile, ModelPackageManifest, ModelPackageRecord,
@@ -46,7 +47,7 @@ pub(crate) struct FsDiskSpace;
 
 impl DiskSpace for FsDiskSpace {
     fn available_bytes(&self, path: &Path) -> Result<Option<u64>, String> {
-        fs2::available_space(path)
+        fs4::available_space(path)
             .map(Some)
             .map_err(|error| format!("读取模型库剩余磁盘空间失败：{error}"))
     }
@@ -1284,7 +1285,7 @@ fn verify_file_with_control(
         }
         hasher.update(&buffer[..count]);
     }
-    let actual = format!("{:x}", hasher.finalize());
+    let actual = digest_hex::encode(&hasher.finalize());
     if !actual.eq_ignore_ascii_case(&expected.sha256) {
         return Err("模型临时文件 SHA-256 校验失败".into());
     }

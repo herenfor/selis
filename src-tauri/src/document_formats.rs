@@ -179,10 +179,19 @@ pub(crate) fn inspect_reader<R: Read + Seek + Send>(
     let mut cover: Option<String> = None;
     for i in 0..zip.len() {
         let file = zip.by_index_raw(i).map_err(|error| error.to_string())?;
-        if !file.is_dir() && image(file.name())
-            && cover.as_ref().is_none_or(|first| natural_cmp(file.name(), first).is_lt())
+        // zip 9 reports an entry whose name it cannot decode instead of
+        // substituting a mangled one; such an entry cannot be a cover this
+        // shelf shows, so it is skipped rather than failing the whole import.
+        let Ok(name) = file.name() else {
+            continue;
+        };
+        if !file.is_dir()
+            && image(&name)
+            && cover
+                .as_ref()
+                .is_none_or(|first| natural_cmp(&name, first).is_lt())
         {
-            cover = Some(file.name().to_owned());
+            cover = Some(name.into_owned());
         }
     }
     let cover = cover.ok_or("漫画压缩包内没有支持的图片")?;
@@ -401,9 +410,13 @@ pub fn text_archive(
     {
         UTF_16BE
     } else {
-        let mut detector = chardetng::EncodingDetector::new();
+        // chardetng 1.0 made both implicit 0.x switches explicit. Keep the 0.1
+        // verdict exactly: ISO-2022-JP stays a candidate (plain text reading,
+        // not web content) and a UTF-8 guess stays allowed.
+        let mut detector =
+            chardetng::EncodingDetector::new(chardetng::Iso2022JpDetection::Allow);
         detector.feed(&sample, n < 65536);
-        detector.guess(None, true)
+        detector.guess(None, chardetng::Utf8Detection::Allow)
     };
     source.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
     let label = encoding.name().to_ascii_lowercase();

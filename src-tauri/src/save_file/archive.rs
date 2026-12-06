@@ -1,3 +1,4 @@
+use crate::digest_hex;
 use super::version_policy::{select_archive_reader, ArchiveReader, VersionError};
 use super::{
     available_space_for, hex_digest, now_ms, valid_hash, LocalBinding,
@@ -456,7 +457,7 @@ pub(crate) fn write_export_archive<R: tauri::Runtime>(
             copied = copied.saturating_add(read as u64);
             reporter.add(read as u64);
         }
-        let actual_hash = format!("{:x}", hasher.finalize());
+        let actual_hash = digest_hex::encode(&hasher.finalize());
         if copied != plan.bytes {
             return Err(SaveFileError::invalid_data(format!(
                 "书籍 {} 在导出期间长度发生变化",
@@ -892,7 +893,7 @@ pub(crate) fn validate_and_extract_with_expectation(
                 entry.path
             )));
         }
-        let actual_hash = format!("{:x}", hasher.finalize());
+        let actual_hash = digest_hex::encode(&hasher.finalize());
         if actual_hash != content_hash || actual_hash != entry.sha256 {
             return Err(SaveFileError::invalid_data(format!(
                 "附带书籍内容指纹校验失败：{}",
@@ -958,3 +959,5 @@ pub(crate) fn imported_progress_conflicts(
 
 #[cfg(test)]
 mod tests;
+
+// probe

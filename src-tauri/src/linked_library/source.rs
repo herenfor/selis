@@ -1,5 +1,6 @@
 //! Device-local linked library source operations.
 
+use crate::digest_hex;
 use super::*;
 
 pub(crate) fn snapshot(path: &Path) -> Result<FileSnapshot, String> {
@@ -71,11 +72,11 @@ pub(super) fn hash_source_file(path: &Path) -> Result<(String, FileSnapshot), Li
     if before.size != after.size || before.mtime_ns != after.mtime_ns {
         return Err(LinkedLibraryError::changed("源 EPUB 在计算指纹期间发生了变化，请重新导入"));
     }
-    Ok((format!("{:x}", digest.finalize()), after))
+    Ok((digest_hex::encode(&digest.finalize()), after))
 }
 
 pub(super) fn hash_bytes(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    digest_hex::encode(&Sha256::digest(bytes))
 }
 
 pub(super) fn source_open_error(error: std::io::Error) -> LinkedLibraryError {
@@ -160,7 +161,7 @@ pub(crate) fn hash_opened_file(file: &File) -> Result<(String, FileSnapshot), Li
     if before.size != after.size || before.mtime_ns != after.mtime_ns {
         return Err(LinkedLibraryError::changed("源 EPUB 在验证封面期间发生了变化"));
     }
-    Ok((format!("{:x}", digest.finalize()), after))
+    Ok((digest_hex::encode(&digest.finalize()), after))
 }
 
 /// Reads exactly one cover ZIP entry.  If the opened handle still has the
@@ -490,3 +491,5 @@ pub(super) fn reveal_target(root: &Path, bindings: &[DeviceBinding], content_has
         _ => RevealTarget::Missing,
     }
 }
+
+// probe

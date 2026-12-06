@@ -10,6 +10,7 @@
 //! Objects live at `books/<sha[0..2]>/<sha>.<ext>` with a small `<sha>.ok`
 //! marker; this job is one batch, one source stream, and one pending path.
 
+use crate::digest_hex;
 use super::{
     commands, engine,
     model::{Failure, FailureCode, Result},
@@ -834,7 +835,7 @@ fn source_body<R: Runtime>(
                 progress.emit("uploading", sent, false);
             }
         }
-        if sent != expected_bytes || format!("{:x}", hasher.finalize()) != expected_hash {
+        if sent != expected_bytes || digest_hex::encode(&hasher.finalize()) != expected_hash {
             send_body_error(
                 &sender,
                 &state_for_thread,

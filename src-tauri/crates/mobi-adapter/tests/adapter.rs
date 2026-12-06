@@ -102,7 +102,7 @@ fn convert_mobi6_to_loading_epub() {
 
     let mut archive = zip::ZipArchive::new(File::open(&out).unwrap()).unwrap();
     let first = archive.by_index(0).unwrap();
-    assert_eq!(first.name(), "mimetype");
+    assert_eq!(first.name().unwrap(), "mimetype");
     assert_eq!(first.compression(), CompressionMethod::Stored);
     drop(first);
     let mut mimetype = String::new();
@@ -232,7 +232,7 @@ fn kf8_removes_unresolved_srcset_from_every_markup_part() {
     let mut checked = 0;
     for index in 0..archive.len() {
         let mut entry = archive.by_index(index).unwrap();
-        let name = entry.name().to_string();
+        let name = entry.name().unwrap().to_string();
         if !name.ends_with(".html") {
             continue;
         }
@@ -444,8 +444,9 @@ fn embedded_font_is_decoded_and_preserved() {
     let mut font_name = String::new();
     for index in 0..archive.len() {
         let entry = archive.by_index(index).unwrap();
-        if entry.name().ends_with(".otf") || entry.name().ends_with(".ttf") {
-            font_name = entry.name().to_string();
+        let name = entry.name().unwrap();
+        if name.ends_with(".otf") || name.ends_with(".ttf") {
+            font_name = name.to_string();
             font_size = entry.size();
         }
     }

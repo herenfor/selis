@@ -12,6 +12,7 @@ mod android_lan_network;
 mod android_lan_scan;
 mod android_uri_bridge;
 mod build_info;
+mod digest_hex;
 mod app_diagnostics;
 mod app_update;
 #[cfg(target_os = "linux")]
@@ -882,7 +883,7 @@ fn fonts_import_paths(
         if bytes.is_empty() {
             continue;
         }
-        let hash = format!("{:x}", Sha256::digest(&bytes));
+        let hash = digest_hex::encode(&Sha256::digest(&bytes));
         let file_name = p
             .file_name()
             .and_then(|s| s.to_str())

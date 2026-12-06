@@ -1,3 +1,4 @@
+use crate::digest_hex;
 use super::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -28,7 +29,7 @@ fn valid_manifest(package: &str, size: usize, sha: &str) -> String {
 fn scans_valid_multifile_package_and_resolves_default_only_when_ready() {
     let root = temp_root();
     let bytes = b"weights";
-    let hash = format!("{:x}", Sha256::digest(bytes));
+    let hash = digest_hex::encode(&Sha256::digest(bytes));
     write_package(
         &root,
         "default",
@@ -72,7 +73,7 @@ fn invalid_manifest_does_not_hide_valid_sibling() {
     let root = temp_root();
     write_package(&root, "bad", "{", b"bad");
     let bytes = b"weights";
-    let hash = format!("{:x}", Sha256::digest(bytes));
+    let hash = digest_hex::encode(&Sha256::digest(bytes));
     write_package(
         &root,
         "good",
@@ -121,7 +122,7 @@ fn scans_linked_external_package_without_copying() {
     let package = root.join("external");
     fs::create_dir_all(&package).unwrap();
     let bytes = b"weights";
-    let hash = format!("{:x}", Sha256::digest(bytes));
+    let hash = digest_hex::encode(&Sha256::digest(bytes));
     fs::write(
         package.join("model.json"),
         valid_manifest("linked", bytes.len(), &hash),

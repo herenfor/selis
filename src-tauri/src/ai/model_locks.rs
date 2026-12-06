@@ -2,7 +2,7 @@
 //! let a new inode bypass a live holder. Each guard owns distinct OS handles;
 //! never clone handles, upgrade locks, or wait while holding an AiStore mutex.
 use super::models::{is_reparse_point, validate_relative_path};
-use fs2::FileExt;
+use fs4::FileExt;
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
@@ -100,16 +100,13 @@ impl ModelLock {
             .map_err(|e| format!("打开模型锁文件失败：{e}"))?;
         ordinary(&path, false)?;
         let result = if exclusive {
-            FileExt::try_lock_exclusive(&file)
+            FileExt::try_lock(&file)
         } else {
             FileExt::try_lock_shared(&file)
         };
-        result.map_err(|e| {
-            if e.raw_os_error() == fs2::lock_contended_error().raw_os_error() {
-                BUSY.to_string()
-            } else {
-                format!("取得模型文件锁失败：{e}")
-            }
+        result.map_err(|error| match error {
+            fs4::TryLockError::WouldBlock => BUSY.to_string(),
+            fs4::TryLockError::Error(e) => format!("取得模型文件锁失败：{e}"),
         })?;
         self.files.push(file);
         Ok(())
@@ -145,9 +142,13 @@ impl ModelLock {
                 key.push('/');
             }
             key.push_str(&part.to_lowercase());
+            // Same lowercase, two-characters-per-byte hex that sha2 0.10's
+            // `{:x}` produced, so a lock name stays stable across versions and
+            // an older build still sees the same file.
+            let digest = crate::digest_hex::encode(&Sha256::digest(key.as_bytes()));
             guard.take(
                 &directory,
-                &format!("{:x}.lock", Sha256::digest(key.as_bytes())),
+                &format!("{digest}.lock"),
                 exclusive && index + 1 == parts.len(),
             )?;
         }
@@ -186,7 +187,10 @@ impl ModelLock {
         // the final directory. Protect both namespaces with the same guard.
         guard.take(
             &lock_directory(root)?,
-            &format!("staging-{:x}.lock", Sha256::digest(package_id.as_bytes())),
+            &format!(
+                "staging-{}.lock",
+                crate::digest_hex::encode(&Sha256::digest(package_id.as_bytes()))
+            ),
             true,
         )?;
         Ok(guard)

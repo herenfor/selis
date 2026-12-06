@@ -4,17 +4,16 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use quick_xml::{events::Event, Reader, XmlVersion};
 use std::io::{BufReader, SeekFrom};
 
-fn attrs<R: BufRead>(
-    reader: &Reader<R>,
-    start: &quick_xml::events::BytesStart<'_>,
-) -> Result<Attrs> {
+fn attrs(start: &quick_xml::events::BytesStart<'_>) -> Result<Attrs> {
     start
         .attributes()
         .map(|a| {
             let a = a.map_err(error)?;
             Ok((
                 local(a.key.as_ref())?,
-                a.decoded_and_normalized_value(XmlVersion::Implicit1_0, reader.decoder())
+                // quick-xml 0.42 stores attribute values as normalized UTF-8,
+                // so the decoder argument (and `Reader::decoder`) is gone.
+                a.normalized_value(XmlVersion::Implicit1_0)
                     .map_err(error)?
                     .into_owned(),
             ))
@@ -58,7 +57,8 @@ pub(super) fn xml_source<R: Read + Seek>(mut source: R) -> Result<XmlSource<R>> 
         let mut probe = Reader::from_reader(&sample[..n]);
         match probe.read_event() {
             Ok(Event::Decl(d)) => match d.encoding() {
-                Some(label) => Encoding::for_label(&label.map_err(error)?)
+                // quick-xml 0.42 exposes declaration values as UTF-8 text.
+                Some(label) => Encoding::for_label(label.map_err(error)?.as_bytes())
                     .ok_or_else(|| error("不支持的 XML 编码"))?,
                 None => UTF_8,
             },
@@ -162,7 +162,7 @@ pub(super) fn walk(source: &mut (impl Read + Seek), visitor: &mut impl Visitor) 
     let mut binary_end = false;
     loop {
         let event = reader.read_event_into(&mut buffer).map_err(error)?;
-        if binary_end && !matches!(&event, Event::End(e) if e.local_name().as_ref() == b"binary") {
+        if binary_end && !matches!(&event, Event::End(e) if e.local_name().as_ref() == "binary") {
             return Err(error("binary 内含非 base64 标记"));
         }
         let empty = matches!(event, Event::Empty(_));
@@ -172,7 +172,7 @@ pub(super) fn walk(source: &mut (impl Read + Seek), visitor: &mut impl Visitor) 
                     return Err(error("binary 内含非 base64 标记"));
                 }
                 let name = local(e.name().as_ref())?;
-                let attributes = attrs(&reader, &e)?;
+                let attributes = attrs(&e)?;
                 if depth == 0 {
                     roots += 1;
                     if roots != 1 || name != "FictionBook" {
@@ -215,17 +215,14 @@ pub(super) fn walk(source: &mut (impl Read + Seek), visitor: &mut impl Visitor) 
                     .ok_or_else(|| error("多余的结束标签"))?;
                 visitor.end(&name)?;
             }
-            Event::Text(e) => {
-                visitor.text(&e.xml_content(XmlVersion::Implicit1_0).map_err(error)?)?
-            }
-            Event::CData(e) => {
-                visitor.text(&e.xml_content(XmlVersion::Implicit1_0).map_err(error)?)?
-            }
+            // quick-xml 0.42 yields already-decoded UTF-8 text.
+            Event::Text(e) => visitor.text(&e.xml_content(XmlVersion::Implicit1_0))?,
+            Event::CData(e) => visitor.text(&e.xml_content(XmlVersion::Implicit1_0))?,
             Event::GeneralRef(e) => {
                 if let Some(ch) = e.resolve_char_ref().map_err(error)? {
                     visitor.text(&ch.to_string())?;
                 } else {
-                    let entity = e.decode().map_err(error)?;
+                    let entity = e.into_inner();
                     visitor.text(
                         quick_xml::escape::resolve_xml_entity(&entity)
                             .ok_or_else(|| error("不支持的 XML 实体"))?,

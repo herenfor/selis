@@ -13,6 +13,7 @@
 //! cargo test --manifest-path src-tauri/Cargo.toml --locked --no-default-features `
 //!   --features ai ai::c58b_probe_tests -- --ignored --nocapture
 //! ```
+use crate::digest_hex;
 use std::path::PathBuf;
 
 use super::embedding::{self, new_session_owner, DeviceReport, PreparedModel, Purpose};
@@ -106,7 +107,7 @@ fn digest_group(files: &[(String, PathBuf)]) -> String {
         hasher.update([0]);
         hasher.update(std::fs::read(path).expect("asset readable"));
     }
-    format!("{:x}", hasher.finalize())
+    digest_hex::encode(&hasher.finalize())
 }
 
 /// Opens one real session through the same admission and read-lock path the
@@ -146,7 +147,7 @@ fn vector_digest(vector: &[f64]) -> String {
     for value in vector {
         hasher.update((*value as f32).to_le_bytes());
     }
-    format!("{:x}", hasher.finalize())
+    digest_hex::encode(&hasher.finalize())
 }
 
 #[test]

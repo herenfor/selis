@@ -1,5 +1,6 @@
 //! Managed-book relocation. Settings are the single durable commit point;
 //! copies/journal can be recovered without rewriting bindings or the database.
+use crate::digest_hex;
 use super::*;
 use std::time::{Duration, Instant};
 
@@ -373,7 +374,7 @@ fn hash_checked(path: &Path, file: &BookFile, gate: &ImportGate) -> Result<()> {
         }
         digest.update(&buffer[..count]);
     }
-    if format!("{:x}", digest.finalize()) != file.hash || snapshot(path)? != before {
+    if digest_hex::encode(&digest.finalize()) != file.hash || snapshot(path)? != before {
         return Err(Error::new(
             "library-verification-failed",
             format!("副本内容校验失败：{}", file.name),

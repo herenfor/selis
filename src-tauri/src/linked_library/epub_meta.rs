@@ -81,27 +81,25 @@ fn percent_decode_path(value: &str) -> String {
     String::from_utf8(decoded).unwrap_or_else(|_| value.to_string())
 }
 
-fn xml_name(name: &[u8]) -> &str {
-    let text = std::str::from_utf8(name).unwrap_or("");
-    text.rsplit(':').next().unwrap_or(text)
+/// Local part of an XML name. quick-xml 0.42 delivers names as UTF-8 text, so
+/// the previous byte-level validation is gone.
+fn xml_name(name: &str) -> &str {
+    name.rsplit(':').next().unwrap_or(name)
 }
 
 fn xml_attr(
-    reader: &Reader<&[u8]>,
     event: &quick_xml::events::BytesStart<'_>,
     wanted: &str,
 ) -> Option<String> {
     event.attributes().flatten().find_map(|attribute| {
-        (xml_name(attribute.key.as_ref()) == wanted)
-            .then(|| {
-                attribute
-                    // Kept for XML 1.0-compatible EPUB metadata; quick-xml's
-                    // replacement additionally requires an explicit version.
-                    .decoded_and_normalized_value(XmlVersion::Implicit1_0, reader.decoder())
-                    .ok()
-                    .map(|value| value.into_owned())
-            })
-            .flatten()
+        (xml_name(attribute.key.as_ref()) == wanted).then(|| {
+            attribute
+                // XML 1.0-compatible EPUB metadata; the value is already
+                // decoded UTF-8 in 0.42, only normalization is left.
+                .normalized_value(XmlVersion::Implicit1_0)
+                .ok()
+                .map(|value| value.into_owned())
+        })?
     })
 }
 
@@ -112,9 +110,9 @@ fn parse_container(xml: &[u8]) -> Result<String, String> {
     loop {
         match reader.read_event_into(&mut buffer) {
             Ok(Event::Start(event)) | Ok(Event::Empty(event))
-                if xml_name(event.name().as_ref()) == "rootfile" =>
+                if xml_name(event.name().into_inner()) == "rootfile" =>
             {
-                return xml_attr(&reader, &event, "full-path")
+                return xml_attr(&event, "full-path")
                     .ok_or_else(|| "EPUB container.xml 缺少 rootfile 路径".into())
             }
             Ok(Event::Eof) => return Err("EPUB container.xml 没有 rootfile".into()),
@@ -146,7 +144,7 @@ fn parse_opf(xml: &[u8], opf_path: &str) -> Result<ParsedOpfMetadata, String> {
         match reader.read_event_into(&mut buffer) {
             Ok(Event::Start(event)) => {
                 let event_name = event.name();
-                let name = xml_name(event_name.as_ref());
+                let name = xml_name(event_name.into_inner());
                 capture = match name {
                     "title" if title.is_empty() => Some("title"),
                     "creator" if creator.is_empty() => Some("creator"),
@@ -155,12 +153,12 @@ fn parse_opf(xml: &[u8], opf_path: &str) -> Result<ParsedOpfMetadata, String> {
                 };
                 if name == "item" {
                     if let (Some(id), Some(href)) = (
-                        xml_attr(&reader, &event, "id"),
-                        xml_attr(&reader, &event, "href"),
+                        xml_attr(&event, "id"),
+                        xml_attr(&event, "href"),
                     ) {
-                        let media = xml_attr(&reader, &event, "media-type").unwrap_or_default();
+                        let media = xml_attr(&event, "media-type").unwrap_or_default();
                         let properties =
-                            xml_attr(&reader, &event, "properties").unwrap_or_default();
+                            xml_attr(&event, "properties").unwrap_or_default();
                         let index = manifest.len();
                         manifest.push(OpfManifestItem {
                             id: id.clone(),
@@ -171,28 +169,28 @@ fn parse_opf(xml: &[u8], opf_path: &str) -> Result<ParsedOpfMetadata, String> {
                         manifest_indexes.insert(id, index);
                     }
                 } else if name == "itemref" {
-                    if let Some(idref) = xml_attr(&reader, &event, "idref") {
-                        if xml_attr(&reader, &event, "linear").as_deref() != Some("no") {
+                    if let Some(idref) = xml_attr(&event, "idref") {
+                        if xml_attr(&event, "linear").as_deref() != Some("no") {
                             spine_ids.push(idref);
                         }
                     }
                 } else if name == "meta"
-                    && xml_attr(&reader, &event, "name").as_deref() == Some("cover")
+                    && xml_attr(&event, "name").as_deref() == Some("cover")
                 {
-                    epub2_cover_id = xml_attr(&reader, &event, "content");
+                    epub2_cover_id = xml_attr(&event, "content");
                 }
             }
             Ok(Event::Empty(event)) => {
                 let event_name = event.name();
-                let name = xml_name(event_name.as_ref());
+                let name = xml_name(event_name.into_inner());
                 if name == "item" {
                     if let (Some(id), Some(href)) = (
-                        xml_attr(&reader, &event, "id"),
-                        xml_attr(&reader, &event, "href"),
+                        xml_attr(&event, "id"),
+                        xml_attr(&event, "href"),
                     ) {
-                        let media = xml_attr(&reader, &event, "media-type").unwrap_or_default();
+                        let media = xml_attr(&event, "media-type").unwrap_or_default();
                         let properties =
-                            xml_attr(&reader, &event, "properties").unwrap_or_default();
+                            xml_attr(&event, "properties").unwrap_or_default();
                         let index = manifest.len();
                         manifest.push(OpfManifestItem {
                             id: id.clone(),
@@ -203,27 +201,29 @@ fn parse_opf(xml: &[u8], opf_path: &str) -> Result<ParsedOpfMetadata, String> {
                         manifest_indexes.insert(id, index);
                     }
                 } else if name == "itemref" {
-                    if let Some(idref) = xml_attr(&reader, &event, "idref") {
-                        if xml_attr(&reader, &event, "linear").as_deref() != Some("no") {
+                    if let Some(idref) = xml_attr(&event, "idref") {
+                        if xml_attr(&event, "linear").as_deref() != Some("no") {
                             spine_ids.push(idref);
                         }
                     }
                 } else if name == "meta"
-                    && xml_attr(&reader, &event, "name").as_deref() == Some("cover")
+                    && xml_attr(&event, "name").as_deref() == Some("cover")
                 {
-                    epub2_cover_id = xml_attr(&reader, &event, "content");
+                    epub2_cover_id = xml_attr(&event, "content");
                 }
             }
             Ok(event @ (Event::Text(_) | Event::CData(_) | Event::GeneralRef(_))) => {
                 if let Some(kind) = capture {
+                    // quick-xml 0.42 decodes text, CDATA and references to
+                    // UTF-8 up front, so the fallible `decode()` steps are gone.
                     let value = match event {
-                        Event::Text(text) => text.decode().map_err(|e| e.to_string())?.into_owned(),
-                        Event::CData(text) => text.decode().map_err(|e| e.to_string())?.into_owned(),
+                        Event::Text(text) => text.xml_content(XmlVersion::Implicit1_0).into_owned(),
+                        Event::CData(text) => text.xml_content(XmlVersion::Implicit1_0).into_owned(),
                         Event::GeneralRef(reference) => match reference.resolve_char_ref().ok().flatten() {
                             Some(ch) => ch.to_string(),
                             // Preserve the existing treatment of unsupported
                             // custom entities; don't add a new admission error.
-                            None => quick_xml::escape::resolve_xml_entity(&reference.decode().map_err(|e| e.to_string())?).unwrap_or("").to_owned(),
+                            None => quick_xml::escape::resolve_xml_entity(&reference.into_inner()).unwrap_or("").to_owned(),
                         },
                         _ => unreachable!(),
                     };
@@ -482,7 +482,7 @@ mod tests {
 
     #[test]
     fn missing_mimetype_is_not_an_import_error() {
-        use std::io::{Cursor, Seek, Write};
+        use std::io::{Cursor, Write};
         let mut bytes = Cursor::new(Vec::new());
         {
             let mut zip = zip::ZipWriter::new(&mut bytes);
@@ -504,7 +504,7 @@ mod tests {
 
     #[test]
     fn missing_container_is_rejected_with_a_clear_message() {
-        use std::io::{Cursor, Seek, Write};
+        use std::io::{Cursor, Write};
         let mut bytes = Cursor::new(Vec::new());
         {
             let mut zip = zip::ZipWriter::new(&mut bytes);

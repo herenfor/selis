@@ -296,6 +296,7 @@ fn cover(source: Source, limit: u64) -> Result<Vec<u8>, Failure> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::digest_hex;
 
     fn fixture(variable: &str) -> Option<String> {
         std::env::var(variable)
@@ -422,9 +423,9 @@ mod tests {
             entry.read_to_end(&mut bytes).unwrap();
             let size = bytes.len() as u64;
             entries.push((
-                entry.name().to_owned(),
+                entry.name().unwrap().into_owned(),
                 size,
-                format!("{:x}", Sha256::digest(&bytes)),
+                digest_hex::encode(&Sha256::digest(&bytes)),
             ));
         }
         entries.sort();

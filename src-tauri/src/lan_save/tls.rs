@@ -14,6 +14,20 @@ use sha2::{Digest, Sha256};
 use std::net::Ipv4Addr;
 use std::sync::Arc;
 
+/// The *ring* provider both ends of a LAN session use.
+///
+/// rustls 0.23.48 deprecates `ring::default_provider()` only because that
+/// provider has no post-quantum key exchange; post-quantum groups need
+/// aws-lc-rs, whose C toolchain is deliberately kept out of the Android and
+/// Windows builds, and this pinned local connection does not need them. The
+/// deprecated call is therefore the supported way to keep the *ring* suite set.
+#[allow(deprecated)]
+fn provider() -> Arc<CryptoProvider> {
+    // The provider is immutable and cheap to build; each config keeps its own
+    // handle instead of depending on process-wide installation order.
+    Arc::new(rustls::crypto::ring::default_provider())
+}
+
 #[derive(Debug)]
 pub(crate) struct TlsIdentity {
     cert_der: CertificateDer<'static>,
@@ -39,7 +53,7 @@ impl TlsIdentity {
     }
 
     pub(crate) fn server_config(&self) -> Result<ServerConfig, LanSaveError> {
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = provider();
         let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(self.key_der.clone()));
         ServerConfig::builder_with_provider(provider.clone())
             .with_protocol_versions(&[&rustls::version::TLS13])
@@ -61,7 +75,7 @@ impl PinnedServerVerifier {
         let expected = decode_hex_32(fingerprint_hex)?;
         Ok(Self {
             expected,
-            provider: Arc::new(rustls::crypto::ring::default_provider()),
+            provider: provider(),
         })
     }
 

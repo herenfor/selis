@@ -128,7 +128,7 @@ pub(crate) fn publish_android_managed_copy(
 /// Refuses the whole copy batch up front when the library drive cannot hold it.
 pub(crate) fn ensure_library_space(root: &Path, total_bytes: u64) -> Result<(), String> {
     let books = writable_books_directory(root)?;
-    let available = fs2::available_space(&books)
+    let available = fs4::available_space(&books)
         .map_err(|error| format!("无法读取书库所在磁盘的可用空间：{error}"))?;
     if total_bytes.saturating_add(FREE_SPACE_MARGIN) > available {
         return Err(format!(

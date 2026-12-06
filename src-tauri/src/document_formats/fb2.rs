@@ -24,13 +24,10 @@ type Attrs = HashMap<String, String>;
 fn error(e: impl std::fmt::Display) -> String {
     format!("FB2：{e}")
 }
-fn local(name: &[u8]) -> Result<String> {
-    Ok(std::str::from_utf8(name)
-        .map_err(error)?
-        .rsplit(':')
-        .next()
-        .unwrap_or("")
-        .into())
+/// Local part of an XML name. quick-xml 0.42 hands names over as UTF-8 text,
+/// so no byte-level validation is needed here anymore.
+fn local(name: &str) -> Result<String> {
+    Ok(name.rsplit(':').next().unwrap_or("").into())
 }
 fn key(value: &str) -> String {
     value

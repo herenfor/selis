@@ -1,4 +1,5 @@
 //! Bounded original-byte copying; no EPUB parsing or rewriting here.
+use crate::digest_hex;
 use crate::save_file::{SaveFileError, SkippedBook, COPY_BUFFER_BYTES};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -111,7 +112,7 @@ fn copy_verified(
         copied += read as u64;
         progress(read as u64);
     }
-    if copied != book.bytes || format!("{:x}", hasher.finalize()) != book.hash {
+    if copied != book.bytes || digest_hex::encode(&hasher.finalize()) != book.hash {
         return Err(SaveFileError::new(
             "source-changed",
             "源书籍与书架中的内容指纹不一致",
@@ -212,7 +213,7 @@ mod tests {
             Self(path)
         }
         fn book(&self, name: &str, bytes: &[u8]) -> SourceBook {
-            let hash = format!("{:x}", Sha256::digest(bytes));
+            let hash = digest_hex::encode(&Sha256::digest(bytes));
             let path = self.0.join(&hash);
             std::fs::write(&path, bytes).unwrap();
             SourceBook {
@@ -268,11 +269,11 @@ mod tests {
         for i in 0..2 {
             let mut entry = zip.by_index(i).unwrap();
             assert_eq!(entry.compression(), CompressionMethod::Stored);
-            assert!(entry.name().ends_with(".epub"));
+            assert!(entry.name().unwrap().ends_with(".epub"));
             let mut bytes = Vec::new();
             entry.read_to_end(&mut bytes).unwrap();
             assert_eq!(
-                format!("{:x}", Sha256::digest(bytes)),
+                digest_hex::encode(&Sha256::digest(bytes)),
                 written.books[i].content_hash
             );
         }

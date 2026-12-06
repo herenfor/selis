@@ -1,3 +1,4 @@
+use crate::digest_hex;
 use super::*;
 use std::io::Cursor;
 
@@ -34,7 +35,7 @@ fn expected(data: &[u8]) -> ModelManifestFile {
     ModelManifestFile {
         relative_path: "weights.gguf".into(),
         size_bytes: data.len() as u64,
-        sha256: format!("{:x}", Sha256::digest(data)),
+        sha256: digest_hex::encode(&Sha256::digest(data)),
         purpose: "weights".into(),
     }
 }
@@ -505,7 +506,7 @@ fn atomic_install_supports_multiple_files_without_overwrite() {
             ModelManifestFile {
                 relative_path: "nested/tokenizer.json".into(),
                 size_bytes: second.len() as u64,
-                sha256: format!("{:x}", Sha256::digest(second)),
+                sha256: digest_hex::encode(&Sha256::digest(second)),
                 purpose: "tokenizer".into(),
             },
         ],

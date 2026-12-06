@@ -14,8 +14,10 @@ pub(crate) fn requested(args: impl IntoIterator<Item = impl AsRef<OsStr>>) -> bo
 
 pub(crate) fn prepare() {
     if requested(std::env::args_os()) {
-        // Run before GTK/WebKit or any Tauri plugins are initialized.
-        std::env::set_var(DISABLE_DMABUF, "1");
+        // Run before GTK/WebKit or any Tauri plugins are initialized, and
+        // before another thread can read the environment; edition 2024 makes
+        // `set_var` unsafe for exactly that reason.
+        unsafe { std::env::set_var(DISABLE_DMABUF, "1") };
     }
 }
 

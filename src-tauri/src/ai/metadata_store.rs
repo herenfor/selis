@@ -274,9 +274,10 @@ fn copy_legacy_metadata(target: &Transaction<'_>, legacy: &mut Connection) -> Re
             .prepare(&format!("SELECT * FROM {table}"))
             .map_err(|error| format!("读取旧 AI 持久表 {table} 失败：{error}"))?;
         let count = select.column_count();
+        // rusqlite 0.43 returns the column names as an iterator instead of a
+        // slice, so they are consumed directly.
         let columns = select
             .column_names()
-            .iter()
             .map(|name| format!("\"{}\"", name.replace('"', "\"\"")))
             .collect::<Vec<_>>()
             .join(",");

@@ -410,12 +410,17 @@ impl NativeZipSession {
                 let encrypted = entry.encrypted();
                 let row = Entry {
                     entry_index: i,
-                    name: entry.name().to_owned(),
+                    // `by_index_raw` parsed the local header already, so the
+                    // name and data offset of this entry are both known.
+                    name: entry
+                        .name()
+                        .map_err(|_| Fault::InvalidArchive)?
+                        .into_owned(),
                     compressed_bytes: entry.compressed_size(),
                     expanded_bytes: entry.size(),
                     stored: method == zip::CompressionMethod::Stored,
                 };
-                let data_offset = entry.data_start();
+                let data_offset = entry.data_start().ok_or(Fault::InvalidArchive)?;
                 let crc = entry.crc32();
                 stored &= method == zip::CompressionMethod::Stored
                     && !encrypted
@@ -892,12 +897,12 @@ mod tests {
         let row = StoredEntry {
             entry: Entry {
                 entry_index: 0,
-                name: entry.name().to_owned(),
+                name: entry.name().unwrap().into_owned(),
                 compressed_bytes: entry.compressed_size(),
                 expanded_bytes: entry.size(),
                 stored: true,
             },
-            data_offset: entry.data_start(),
+            data_offset: entry.data_start().unwrap(),
             crc: entry.crc32(),
         };
         let offset = row.data_offset;

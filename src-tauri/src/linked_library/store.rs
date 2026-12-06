@@ -704,7 +704,7 @@ pub(crate) fn replace_file_atomically(source: &Path, target: &Path) -> std::io::
 pub(crate) fn replace_file_atomically(source: &Path, target: &Path) -> std::io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     #[link(name = "kernel32")]
-    extern "system" {
+    unsafe extern "system" {
         fn MoveFileExW(
             existing_file_name: *const u16,
             new_file_name: *const u16,

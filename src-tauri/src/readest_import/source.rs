@@ -1,3 +1,4 @@
+use crate::digest_hex;
 use super::*;
 use crate::{
     linked_library::DeviceBinding,
@@ -229,7 +230,7 @@ pub(super) fn partial(
             .map_err(|_| error("source-changed", "原书读取不完整"))?;
         digest.update(&buffer[..count]);
     }
-    Ok(format!("{:x}", digest.finalize()))
+    Ok(digest_hex::encode(&digest.finalize()))
 }
 pub(crate) fn candidate(
     app: &AppHandle,

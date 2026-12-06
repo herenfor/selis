@@ -52,7 +52,9 @@ impl Default for RawPart {
 
 enum OpaqueHandle {}
 
-extern "C" {
+// Rust 2024 requires the `unsafe` marker: every function here crosses the
+// libmobi C ABI with raw pointers and no Rust-side guarantees.
+unsafe extern "C" {
     fn mobi_adapter_open_handle(handle: isize, error_out: *mut c_int) -> *mut OpaqueHandle;
     fn mobi_adapter_close(adapter: *mut OpaqueHandle);
     fn mobi_adapter_info_get(adapter: *const OpaqueHandle, out: *mut RawInfo) -> c_int;

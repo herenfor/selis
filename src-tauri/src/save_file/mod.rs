@@ -11,6 +11,7 @@ pub(crate) mod version_policy;
 
 pub use commands::SaveFileManager;
 
+use crate::digest_hex;
 use crate::portable_state::{PortableError, MAX_SAFE_COUNTER};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -356,7 +357,7 @@ pub(crate) fn available_space_for(path: &Path) -> Result<u64, SaveFileError> {
     let mut probe = path;
     loop {
         if probe.exists() {
-            return fs2::available_space(probe).map_err(|error| {
+            return fs4::available_space(probe).map_err(|error| {
                 SaveFileError::storage_error(format!("无法读取目标卷可用空间：{error}"))
             });
         }
@@ -561,13 +562,13 @@ pub(crate) fn sha256_file_cancellable(
         }
         hasher.update(&buffer[..read]);
     }
-    Ok(format!("{:x}", hasher.finalize()))
+    Ok(digest_hex::encode(&hasher.finalize()))
 }
 
 pub(crate) fn hex_digest(bytes: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(bytes);
-    format!("{:x}", hasher.finalize())
+    digest_hex::encode(&hasher.finalize())
 }
 
 pub(crate) fn copy_reader_with_progress<R: Read, W: Write>(
@@ -602,7 +603,7 @@ pub(crate) fn atomic_replace(source: &Path, target: &Path) -> std::io::Result<()
     {
         use std::os::windows::ffi::OsStrExt;
         #[link(name = "kernel32")]
-        extern "system" {
+        unsafe extern "system" {
             fn MoveFileExW(
                 existing_file_name: *const u16,
                 new_file_name: *const u16,

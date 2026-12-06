@@ -12,6 +12,7 @@
 #[cfg(feature = "ai")]
 pub(crate) use archive::{archive_open_blocking as open_tool_archive, close_tool_archives};
 
+use crate::digest_hex;
 use crate::ai::AiState;
 use crate::linked_library_error::LinkedLibraryError;
 use crate::android_uri_bridge::{RestrictedReadError, RestrictedReader};
@@ -882,7 +883,7 @@ impl<W> HashingWriter<W> {
     }
 
     fn hash_hex(&self) -> String {
-        format!("{:x}", self.digest.clone().finalize())
+        digest_hex::encode(&self.digest.clone().finalize())
     }
 }
 

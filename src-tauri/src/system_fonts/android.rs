@@ -22,7 +22,7 @@ fn configured_families(xml: &str, known: &BTreeSet<String>) -> Result<BTreeSet<S
                 if depth == 0 {
                     known_root = matches!(
                         element.name().as_ref(),
-                        b"familyset" | b"fonts-modification"
+                        "familyset" | "fonts-modification"
                     );
                     if !known_root {
                         return Err("未知 Android 字体配置格式".into());
@@ -33,20 +33,20 @@ fn configured_families(xml: &str, known: &BTreeSet<String>) -> Result<BTreeSet<S
                     for attribute in element.attributes() {
                         let attribute = attribute.map_err(|error| error.to_string())?;
                         let value = attribute
-                            .decoded_and_normalized_value(XmlVersion::Implicit1_0, reader.decoder())
+                            .normalized_value(XmlVersion::Implicit1_0)
                             .map_err(|error| error.to_string())?;
                         match attribute.key.as_ref() {
-                            b"name" => name = Some(value.trim().to_owned()),
-                            b"to" => target = Some(value.trim().to_owned()),
+                            "name" => name = Some(value.trim().to_owned()),
+                            "to" => target = Some(value.trim().to_owned()),
                             _ => {}
                         }
                     }
                     if let Some(name) = name.filter(|name| !name.is_empty()) {
                         match element.name().as_ref() {
-                            b"family" => {
+                            "family" => {
                                 families.insert(name);
                             }
-                            b"alias" => {
+                            "alias" => {
                                 if let Some(target) = target {
                                     aliases.push((name, target));
                                 }

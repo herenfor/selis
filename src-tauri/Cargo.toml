@@ -4,7 +4,7 @@ version = "0.4.16"
 description = "EPUB 阅读器（EPUB 2/3）"
 license = "GPL-3.0-only"
 authors = ["HeRenFor"]
-edition = "2021"
+edition = "2024"
 
 [features]
 # Core is the safe default when no edition is selected.  Release scripts must
@@ -23,36 +23,44 @@ pkg-config = "0.3"
 
 [dependencies]
 roxmltree = "0.21"
-memchr = "2"
-icu_normalizer = "2"
+memchr = "2.8"
+icu_normalizer = "2.4"
 tauri = { version = "2.13", features = [] }
 tauri-plugin-dialog = "2.9"
 tauri-plugin-fs = "2.8"
 tauri-plugin-opener = "2.7"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-sha2 = "0.10"
-bytes = "1"
+serde_json = "1.0.154"
+sha2 = "0.11"
+bytes = "1.12"
 http-body = "1"
-md-5 = "=0.10.6"
-getrandom = "0.3"
+md-5 = "=0.11.0"
+getrandom = "0.4"
 ring = "0.17"
 subtle = "2.6"
-tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "rt", "sync", "time"] }
-tokio-rustls = { version = "0.26", default-features = false, features = ["logging", "ring"] }
-rustls = { version = "0.23", default-features = false, features = ["logging", "ring", "std"] }
-rcgen = { version = "0.14", default-features = false, features = ["ring"] }
-quick-xml = "0.41"
-zip = { version = "2.4", default-features = false, features = ["deflate"] }
-rusqlite = { version = "0.32", features = ["bundled", "backup"] }
-fs2 = "0.4.3"
-reqwest = { version = "0.13.4", default-features = false, features = ["rustls", "system-proxy"] }
+tokio = { version = "1.54", features = ["fs", "io-util", "macros", "net", "rt", "sync", "time"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["logging", "ring"] }
+rustls = { version = "0.23.48", default-features = false, features = ["logging", "ring", "std"] }
+rcgen = { version = "0.14.11", default-features = false, features = ["ring"] }
+quick-xml = "0.42"
+# `deflate-flate2-zlib-rs` is zip 9's minimal DEFLATE feature: flate2's
+# pure-Rust zlib backend covers both reading and writing Deflated entries
+# without zopfli (zip's `deflate` umbrella feature) or a C toolchain.
+zip = { version = "9.9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+# `fallible_uint` keeps the checked `FromSql for u64/usize` implementations
+# that were unconditional before 0.43; SQLite still stores them as INTEGER and
+# out-of-range values must fail instead of truncating.
+rusqlite = { version = "0.43", features = ["bundled", "backup", "fallible_uint"] }
+# fs4 replaces the unmaintained fs2 for whole-file locks and free-space
+# queries; it uses the same flock/LockFileEx primitives on every target.
+fs4 = "1.1"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "system-proxy"] }
 imagesize = "0.15.0"
-indexmap = "2"
-flate2 = "1"
+indexmap = "2.14"
+flate2 = "1.1"
 encoding_rs = "0.8"
-base64 = "0.22"
-chardetng = "0.1"
+base64 = "0.23"
+chardetng = "1.0"
 tempfile = "3"
 # Vendored libmobi 0.12 (LGPL-3.0-or-later) behind an opaque Rust adapter.
 # The crate is a nested package with its own Cargo.lock; see THIRD_PARTY.md.
@@ -60,7 +68,7 @@ mobi-adapter = { path = "crates/mobi-adapter" }
 
 [dev-dependencies]
 tauri = { version = "2.13", features = ["test"] }
-tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "time"] }
+tokio = { version = "1.54", features = ["fs", "io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "time"] }
 
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
 tauri-plugin-single-instance = "2.5.5"
@@ -73,7 +81,7 @@ webkit2gtk = { version = "3.1", features = ["v2_34"] }
 # Linux WebDAV credentials use the Secret Service API over the session bus.
 # zbus is already present through the Linux Tauri plugins; the direct dependency
 # keeps the blocking client API available to the credential backend.
-zbus = "5.19.0"
+zbus = "6.6"
 
 # WebDAV sync on Android: the platform certificate verifier that reqwest's
 # rustls already uses needs the application context once (versions as locked).
@@ -83,10 +91,10 @@ rustls-platform-verifier = "0.7.1"
 
 [target.'cfg(windows)'.dependencies]
 tauri-plugin-updater = { version = "=2.14.1", default-features = false, features = ["rustls-tls", "system-proxy"] }
-winreg = "0.55"
+winreg = "0.56"
 # Official windows-rs bindings (MIT OR Apache-2.0): DirectWrite font metadata
 # plus the Win32 IpHelper/Ndis network-adapter snapshot for LAN host selection.
-windows = { version = "0.61.3", features = [
+windows = { version = "0.101", features = [
   "Win32_Foundation",
   "Win32_Graphics_DirectWrite",
   "Win32_NetworkManagement_IpHelper",
@@ -100,10 +108,10 @@ windows = { version = "0.61.3", features = [
 # (MIT) and `download-binaries` fetches a hash-pinned Microsoft build with the
 # DirectML EP at build time; `copy-dylibs` places DirectML.dll next to the
 # executable.  Core never enables the `ai` feature, so it never compiles this.
-ort = { optional = true, version = "=2.0.0-rc.13", features = ["directml"] }
+ort = { optional = true, version = "=2.0.0-rc.15", features = ["directml"] }
 # HuggingFace tokenizer.json reader (Apache-2.0).  Tokenizers stay in Rust so a
 # front end never re-implements tokenization and cannot drift from the model.
-tokenizers = { optional = true, version = "0.21.4", default-features = false, features = ["fancy-regex"] }
+tokenizers = { optional = true, version = "0.23.2", default-features = false, features = ["fancy-regex"] }
 
 [profile.release]
 codegen-units = 1
