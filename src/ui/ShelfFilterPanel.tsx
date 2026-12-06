@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useDismissLayer } from "./useDismissLayer";
 import { Segmented as SegmentedControl } from "./controls/Segmented";
 import { useExitPresence } from "./menuMotion";
 import { useSheetDrag } from "./sheetDrag";
@@ -219,6 +220,7 @@ export interface ShelfFilterPanelProps {
 }
 
 export function ShelfFilterPanel(props: ShelfFilterPanelProps) {
+  useDismissLayer(props.open, props.onClose);
   const { t, tn } = useUiText();
   const { present, closing } = useExitPresence(props.open);
   const available = DIMENSIONS.filter((dimension) => props.facets[dimension.facet].options.length > 0);
@@ -238,15 +240,6 @@ export function ShelfFilterPanel(props: ShelfFilterPanelProps) {
     window.addEventListener("resize", place);
     return () => window.removeEventListener("resize", place);
   }, [props.open, props.anchor, sheet]);
-
-  useEffect(() => {
-    if (!props.open) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") props.onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [props.open, props.onClose]);
 
   if (!present) return null;
   let controls: ReactNode = null;

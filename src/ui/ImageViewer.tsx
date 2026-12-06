@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { isComposingKey } from "./keyboard";
 const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from "react";
 import type { ImageViewRequest } from "../render/imageActivation";
@@ -484,6 +485,7 @@ export function ImageViewer({
     if (!doc) return;
 
     const onKeyDown = (event: KeyboardEvent) => {
+      if (isComposingKey(event)) return;
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();

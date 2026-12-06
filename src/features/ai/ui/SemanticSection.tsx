@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { isComposingKey } from "../../../ui/keyboard";
 import type { Book } from "../../../core/types";
 import type { SearchResult } from "../../../core/search";
 import { iterateBookChunkBatches, textForBookResource } from "../../../core/bookCorpusIndex";
@@ -160,7 +161,7 @@ export function SemanticSection({ book, fingerprint, readingBusy, onNavigate }: 
     </div>
     <label>{t("ai.sem.query")}<input value={question} disabled={disabled} placeholder={t("ai.sem.queryPlaceholder")}
       onChange={(event) => setQuestion(event.target.value)}
-      onKeyDown={(event) => { if (event.key === "Enter") void search(); }} /></label>
+      onKeyDown={(event) => { if (event.key === "Enter" && !isComposingKey(event.nativeEvent)) void search(); }} /></label>
     <label>Top-K <select value={topK} disabled={disabled} onChange={(event) => setTopK(Number(event.target.value))}>
       {[3, 5, 8, 10].map((value) => <option key={value} value={value}>{value}</option>)}
     </select></label>

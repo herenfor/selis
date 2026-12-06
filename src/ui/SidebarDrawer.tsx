@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { SIDEBAR_TABS, createSidebarNavigationMemory, installSidebarSwipe, type SidebarNavigationMemory, type SidebarSwipeMotion } from "./sidebarSwipe";
 import { useMenuClose } from "./menuMotion";
+import { isComposingKey } from "./keyboard";
 import type { TocNode } from "../core/types";
 import { sortNotesNewestFirst, TOC_EXPAND_ALL_LIMIT, type NoteViewModel } from "./sidebarModel";
 import { activeTocEntry, indexToc, visibleTocRows, type IndexedTocNode } from "./sidebarToc";
@@ -265,7 +266,7 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
   };
 
   const handleResizeKey = (event: React.KeyboardEvent<HTMLDivElement>): void => {
-    if (!resizable || mode !== "docked") return;
+    if (isComposingKey(event.nativeEvent) || !resizable || mode !== "docked") return;
     const key = event.key;
     if (!["ArrowLeft", "ArrowRight", "Home", "End", "Escape"].includes(key)) return;
     event.preventDefault();

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useDismissLayer } from "./useDismissLayer";
 import type { PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import { useUiText } from "./localization/UiLanguageProvider";
 import { NOTE_COLOR_NAMES, NOTE_STYLES, type NoteColor, type NoteStyle } from "./notes";
@@ -132,21 +133,18 @@ export function ReaderContextMenu(props: ReaderContextMenuProps) {
     return () => window.removeEventListener("resize", update);
   }, [props.position.x, props.position.y, props.selection, expanded, picking, props.highlight?.target]);
 
+  useDismissLayer(isUsableSelection(props.selection) && !props.closing, () => {
+    if (picking) setPicking(false);
+    else if (expanded) setExpanded(false);
+    else props.onClose();
+  });
   useEffect(() => {
     if (!isUsableSelection(props.selection) || props.closing) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        props.onClose();
-      }
-    };
     const onPointerDown = (event: PointerEvent) => {
       if (!menuRef.current?.contains(event.target as Node)) props.onClose();
     };
-    document.addEventListener("keydown", onKeyDown);
     document.addEventListener("pointerdown", onPointerDown);
     return () => {
-      document.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("pointerdown", onPointerDown);
     };
   }, [props.onClose, props.selection, props.closing]);

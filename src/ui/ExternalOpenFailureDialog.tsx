@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { useDismissLayer } from "./useDismissLayer";
 import { useUiText } from "./localization/UiLanguageProvider";
 
 export interface ExternalOpenFailureDialogProps {
@@ -17,22 +18,11 @@ export function ExternalOpenFailureDialog(props: ExternalOpenFailureDialogProps)
   const { t } = useUiText();
   const retryRef = useRef<HTMLButtonElement>(null);
   const { onClose } = props;
+  useDismissLayer(true, onClose);
 
   useEffect(() => {
     retryRef.current?.focus();
   }, []);
-
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent): void => {
-      event.stopPropagation();
-      if (event.key === "Escape") {
-        event.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [onClose]);
 
   return (
     <div className="shelf-confirm-backdrop">

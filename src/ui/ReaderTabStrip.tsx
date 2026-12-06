@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { useDismissLayer } from "./useDismissLayer";
 import { useUiText } from "./localization/UiLanguageProvider";
 import { popoverCloseMs, useExitValue } from "./menuMotion";
 import { PanelPaintWarmup } from "./panelPaintWarmup";
@@ -231,16 +232,13 @@ function usePanel(props: PanelProps, width: number) {
     setPosition({ top: rect.bottom + 6, left: Math.max(8, Math.min(rect.left - 8, viewport - width - 8)) });
   }, [anchor, warm, width]);
 
+  useDismissLayer(!warm && !closing, () => {
+    onDone();
+    anchor?.focus({ preventScroll: true });
+  });
   useEffect(() => {
     if (warm || closing) return;
     const frame = requestAnimationFrame(() => setShown(true));
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
-      onDone();
-      anchor?.focus({ preventScroll: true });
-    };
     const onPointer = (event: PointerEvent) => {
       const target = event.target as Node | null;
       if (target && (ref.current?.contains(target) || anchor?.contains(target))) return;
@@ -248,13 +246,11 @@ function usePanel(props: PanelProps, width: number) {
     };
     // 点正文时焦点进入 iframe，宿主只收到 blur。
     const onBlur = () => onDone();
-    window.addEventListener("keydown", onKey, true);
     document.addEventListener("pointerdown", onPointer, true);
     window.addEventListener("blur", onBlur);
     ref.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({ preventScroll: true });
     return () => {
       cancelAnimationFrame(frame);
-      window.removeEventListener("keydown", onKey, true);
       document.removeEventListener("pointerdown", onPointer, true);
       window.removeEventListener("blur", onBlur);
     };

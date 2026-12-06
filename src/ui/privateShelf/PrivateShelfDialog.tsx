@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useDismissLayer } from "../useDismissLayer";
 import { useUiText } from "../localization/UiLanguageProvider";
 import { privateShelfError, type PrivateShelfNative } from "../../platform/privateShelf";
 
@@ -71,13 +72,7 @@ export function PrivateShelfDialog(props: {
     inputRef.current?.focus();
   }, [props.mode]);
 
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !busyRef.current) props.onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [props.onClose]);
+  useDismissLayer(true, () => { if (!busyRef.current) props.onClose(); });
 
   const run = async (action: () => Promise<void>) => {
     if (busyRef.current) return;

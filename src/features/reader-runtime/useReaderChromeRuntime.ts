@@ -42,7 +42,6 @@ import type { ReaderHandle } from "../../ui/ReaderView";
 import { activeShelfSpace } from "../../ui/shelfSpaces";
 import {
   closeReaderForeground,
-  openReaderPanel,
   type ReaderForeground,
   type ReaderPanelId,
 } from "../../ui/readerForeground";
@@ -460,22 +459,16 @@ export function useReaderChromeRuntime({
   }, [lifecycleDiagnosticsRef, readerRef, setDiagText]);
 
   const handleToggleLog = useCallback(() => {
-    setForeground((current) => {
-      if (current.kind === "modal") return current;
-      if (current.kind === "panel" && current.panel === "log") {
-        setDiagText(null);
-        return closeReaderForeground();
-      }
-      if (current.kind === "transient" && current.transient === "footnote") {
-        overlayHoverRef.current = false;
-        readerRef.current?.dismissFootnote();
-      } else if (current.kind === "transient" && current.transient === "selection") {
-        readerRef.current?.clearTextSelection();
-      }
+    const current = foregroundRef.current;
+    if (current.kind === "modal") return;
+    if (current.kind === "panel" && current.panel === "log") {
+      closeForeground();
+      setDiagText(null);
+    } else {
       refreshLogDiagnostics();
-      return openReaderPanel(current, "log");
-    });
-  }, [overlayHoverRef, readerRef, refreshLogDiagnostics, setDiagText, setForeground]);
+      openPanel("log");
+    }
+  }, [closeForeground, foregroundRef, openPanel, refreshLogDiagnostics, setDiagText]);
 
   const handleFootnoteClose = useCallback(() => {
     setForeground((current) =>

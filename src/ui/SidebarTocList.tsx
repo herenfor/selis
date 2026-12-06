@@ -1,5 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { ChevronRightIcon, WarningCircleIcon } from "./readerIcons";
+import { isComposingKey } from "./keyboard";
 import { useUiText } from "./localization/UiLanguageProvider";
 import type { SidebarNavigationMemory } from "./sidebarSwipe";
 import { tocOffsets, tocWindow, type TocRow } from "./sidebarToc";
@@ -145,6 +146,7 @@ export function SidebarTocList({ rows, activeKey, nested, filtering, memory, liv
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (isComposingKey(event.nativeEvent)) return;
     const at = rowByKey.get(focusedKey.current ?? activeKey ?? "") ?? 0;
     const row = rows[at];
     if (!row || event.altKey || event.ctrlKey || event.metaKey) return;

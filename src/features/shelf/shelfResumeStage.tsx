@@ -8,6 +8,8 @@
 
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useUiText } from "../../ui/localization/UiLanguageProvider";
+import { isComposingKey } from "../../ui/keyboard";
+import { hasDismissOverlay, useDismissLayer } from "../../ui/useDismissLayer";
 import type { ShelfEntry } from "../../ui/shelf";
 import type { ThumbnailProvider } from "../../ui/thumbnail";
 import { uiMotionReduced } from "../../ui/motionPreference";
@@ -16,11 +18,10 @@ import { readCachedLinearMask } from "../../ui/chapterCountCache";
 import { readShelfPlaceLabel } from "../../ui/shelfPlaceCache";
 import { linearChapterNumber } from "../../core/book";
 import { ArrowRightIcon, BookOpenIcon, ChevronDownIcon, ChevronUpIcon } from "../../ui/shelfView/icons";
-import { useShelfSubmenuBack, type ShelfSubmenuBackProps } from "../../ui/shelfView/submenuBack";
 import { Cover, formatRelativeTime } from "./shelfCards";
 import { SHELF_FLIP_DURATION_MS, SHELF_FLIP_EASING } from "./shelfFlipController";
 
-export interface ShelfResumeStageProps extends ShelfSubmenuBackProps {
+export interface ShelfResumeStageProps {
   entries: ShelfEntry[];
   provider: ThumbnailProvider;
   busy?: boolean;
@@ -34,8 +35,6 @@ export const ShelfResumeStage = memo(function ShelfResumeStage({
   busy,
   compact,
   onOpen,
-  registerSubmenuBackHandler,
-  onSubmenuBackActiveChange,
 }: ShelfResumeStageProps) {
   const { t } = useUiText();
   const readingBooks = useMemo(() => {
@@ -49,10 +48,7 @@ export const ShelfResumeStage = memo(function ShelfResumeStage({
   const [moreOpen, setMoreOpen] = useState(false);
   const moreDropdownRef = useRef<HTMLDivElement>(null);
 
-  useShelfSubmenuBack(moreOpen, () => setMoreOpen(false), {
-    registerSubmenuBackHandler,
-    onSubmenuBackActiveChange,
-  });
+  useDismissLayer(moreOpen, () => setMoreOpen(false));
 
   useEffect(() => {
     if (!moreOpen) return;
@@ -61,16 +57,9 @@ export const ShelfResumeStage = memo(function ShelfResumeStage({
         setMoreOpen(false);
       }
     };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setMoreOpen(false);
-      }
-    };
     window.addEventListener("pointerdown", onDown);
-    window.addEventListener("keydown", onKey);
     return () => {
       window.removeEventListener("pointerdown", onDown);
-      window.removeEventListener("keydown", onKey);
     };
   }, [moreOpen]);
 
@@ -154,6 +143,7 @@ export const ShelfResumeStage = memo(function ShelfResumeStage({
   useEffect(() => {
     if (!activeBook) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (isComposingKey(e) || hasDismissOverlay()) return;
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
       if (tag === "input" || tag === "textarea" || tag === "select" || target?.isContentEditable) {

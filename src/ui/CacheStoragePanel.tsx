@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { useDismissLayer } from "./useDismissLayer";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { getRuntimeCapabilities } from "../platform/runtimeCapabilities";
 import {
@@ -96,14 +97,7 @@ export function CacheStoragePanel(props: CacheStoragePanelProps) {
     }
   }, [props.open, refresh]);
 
-  useEffect(() => {
-    if (!props.open) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") props.onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [props.open, props.onClose]);
+  useDismissLayer(props.open, props.onClose);
 
   const chooseDirectory = useCallback(async (): Promise<void> => {
     if (!capabilities.supportsCustomCacheDirectory || busy) return;

@@ -1,4 +1,5 @@
 import { currentUiLocale, useUiText } from "../localization/UiLanguageProvider";
+import { useDismissLayer } from "../useDismissLayer";
 import { formatCachedRelativeYearDate } from "../../features/reader-chrome/dateFormatCache";
 import "../saveFileDialogs.css";
 import "../readestImport/readestImport.css";
@@ -185,6 +186,7 @@ function WorkingStep(props: KoreaderImportDialogProps & { state: Extract<Koreade
 
 export function KoreaderImportDialog(props: KoreaderImportDialogProps) {
   const { state } = props;
+  useDismissLayer(state.kind !== "idle", state.kind === "preview" ? props.onBack : props.onCancel);
   if (state.kind === "choose") return <ChooseStep {...props} state={state} />;
   if (state.kind === "preview") return <PreviewStep {...props} state={state} />;
   if (state.kind === "working") return <WorkingStep {...props} state={state} />;

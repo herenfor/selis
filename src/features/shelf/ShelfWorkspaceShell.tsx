@@ -22,7 +22,6 @@ import type { useReaderSettings } from "../../ui/useReaderSettings";
 import type { useReaderTabActions } from "../../ui/useReaderTabs";
 import type { useBookOpen } from "../../ui/useBookOpen";
 import type { useLibrarySearchRuntime, useLibrarySearchResults } from "../../ui/useLibrarySearch";
-import type { ReaderPanelId } from "../../ui/readerForeground";
 import type { documentThemeAttributes } from "../../ui/themeTransitionHost";
 import { useUiText } from "../../ui/localization/UiLanguageProvider";
 
@@ -66,12 +65,10 @@ export interface ShelfWorkspaceShellProps {
   readonly onReaderZenModeChange: (zen: boolean) => void;
   readonly settingsActions: ReaderSettingsActions;
   readonly uiScale: number;
-  readonly openPanel: (panel: ReaderPanelId) => void;
+  readonly onOpenDiagnostics: () => void;
   readonly libraryLoad: LibraryLoadState;
   readonly onOpenFromShelf: (id: string) => void;
   readonly shelfReaderTabs: ShelfReaderTabsProp;
-  readonly registerShelfBackHandler: (handler: (() => boolean) | null) => void;
-  readonly reportShelfBackActive: (active: boolean) => void;
   readonly shelfSearchMode: "metadata" | "body";
   readonly onShelfSearchModeChange: (mode: "metadata" | "body") => void;
   readonly librarySearch: LibrarySearchRuntimeResult;
@@ -115,12 +112,10 @@ export const ShelfWorkspaceShell = memo(function ShelfWorkspaceShell({
   onReaderZenModeChange,
   settingsActions,
   uiScale,
-  openPanel,
+  onOpenDiagnostics,
   libraryLoad,
   onOpenFromShelf,
   shelfReaderTabs,
-  registerShelfBackHandler,
-  reportShelfBackActive,
   shelfSearchMode,
   onShelfSearchModeChange,
   librarySearch,
@@ -151,7 +146,6 @@ export const ShelfWorkspaceShell = memo(function ShelfWorkspaceShell({
   const handleImportFolder = useCallback(() => {
     void workspaceLibrary.handleOpenFolderImport();
   }, [workspaceLibrary]);
-  const handleOpenDiagnostics = useCallback(() => openPanel("log"), [openPanel]);
   const handleImport = useCallback(() => {
     void workspaceLibrary.handleChooseBooks();
   }, [workspaceLibrary]);
@@ -337,7 +331,7 @@ export const ShelfWorkspaceShell = memo(function ShelfWorkspaceShell({
         onTapRegionsChange={platformPrefs.changeTapRegionPreferences}
         tapRegionsScrollMode={settings.readingMode === "scroll"}
         touchUi={mobileChrome}
-        onOpenDiagnostics={libraryServices ? handleOpenDiagnostics : undefined}
+        onOpenDiagnostics={libraryServices ? onOpenDiagnostics : undefined}
         libraryState={shelfLibraryView(libraryLoad, shelfEntries.length > 0, organizationSettled)}
         onRetryLibraryLoad={workspaceLibrary.retryLibraryLoad}
         onOpen={onOpenFromShelf}
@@ -348,8 +342,6 @@ export const ShelfWorkspaceShell = memo(function ShelfWorkspaceShell({
         externalDropFolderId={workspaceLibrary.dropFolderId}
         onDelete={workspaceLibrary.handleShelfDelete}
         onDeleteMany={workspaceLibrary.handleShelfDeleteMany}
-        registerBackHandler={registerShelfBackHandler}
-        onBackAvailabilityChange={reportShelfBackActive}
         onExportArchive={libraryServices ? workspaceLibrary.handleExportArchive : undefined}
         onExportBooks={isNativeDesktopOrAndroid && libraryServices ? handleExportBooks : undefined}
         onRevealSource={runtime.supportsRevealSource && libraryServices ? workspaceLibrary.handleRevealSource : undefined}

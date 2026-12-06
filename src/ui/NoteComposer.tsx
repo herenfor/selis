@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import type { ChangeEvent, KeyboardEvent } from "react";
+import type { KeyboardEvent } from "react";
+import { isComposingKey } from "./keyboard";
 import { useUiText } from "./localization/UiLanguageProvider";
 
 export const NOTE_CONTENT_MAX_CODE_POINTS = 10_000;
@@ -9,11 +10,11 @@ export function countCodePoints(value: string): number {
 }
 
 export function isNoteContentSavable(value: string): boolean {
-  return value.trim().length > 0 && countCodePoints(value) <= NOTE_CONTENT_MAX_CODE_POINTS;
+  return getNoteContentError(value) === null;
 }
 
-export function getNoteContentError(value: string): "empty" | "too-long" | null {
-  if (countCodePoints(value) > NOTE_CONTENT_MAX_CODE_POINTS) return "too-long";
+export function getNoteContentError(value: string, count = countCodePoints(value)): "empty" | "too-long" | null {
+  if (count > NOTE_CONTENT_MAX_CODE_POINTS) return "too-long";
   if (value.trim().length === 0) return "empty";
   return null;
 }
@@ -36,10 +37,10 @@ export function NoteComposer(props: NoteComposerProps) {
   const [content, setContent] = useState(() => props.initialContent ?? "");
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const count = countCodePoints(content);
-  const valid = isNoteContentSavable(content);
   const editing = props.mode === "edit" || (props.mode === undefined && props.initialContent !== undefined);
   const title = props.title ?? (editing ? t("notes.edit") : t("notes.add"));
-  const contentError = getNoteContentError(content);
+  const contentError = getNoteContentError(content, count);
+  const valid = contentError === null;
   const dirty = content !== (props.initialContent ?? "");
 
   useEffect(() => {
@@ -50,14 +51,11 @@ export function NoteComposer(props: NoteComposerProps) {
     props.onDirtyChange?.(dirty);
   }, [dirty, props.onDirtyChange]);
 
-  const handleChange = (event: ChangeEvent<HTMLTextAreaElement>) => {
-    const next = event.target.value;
-    if (countCodePoints(next) <= NOTE_CONTENT_MAX_CODE_POINTS) setContent(next);
-  };
   const save = () => {
     if (valid) props.onSave(content.trim());
   };
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (isComposingKey(event.nativeEvent)) return;
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
@@ -76,7 +74,7 @@ export function NoteComposer(props: NoteComposerProps) {
         ref={textareaRef}
         className="note-composer-input"
         value={content}
-        onChange={handleChange}
+        onChange={(event) => setContent(event.target.value)}
         onKeyDown={handleKeyDown}
         placeholder={t("notes.placeholder")}
         aria-label={t("notes.content")}

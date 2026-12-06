@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { isComposingKey } from "./keyboard";
 import { MenuHamburgerIcon, ReaderBarContentsIcon, SearchIcon } from "./readerIcons";
 import "./whisperFooter.css";
 import { FOOTER_REVEAL_EDGE_PX, useBottomEdgePointer } from "./readerPointerEdge";
@@ -229,7 +230,7 @@ function useDesktopFooterReveal(enabled: boolean) {
       if (event.deltaY > 10) hide();
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (READING_KEYS.has(event.key)) hide();
+      if (!isComposingKey(event) && READING_KEYS.has(event.key)) hide();
     };
 
     window.addEventListener("mousemove", onMouseMove, { passive: true });
@@ -809,6 +810,7 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
 
   // 键盘无障碍跳页
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (isComposingKey(e.nativeEvent)) return;
     const current = activeRatio ?? 0;
     let step = 0;
     if ((e.key === "ArrowLeft" && !rtl) || (e.key === "ArrowRight" && rtl) || e.key === "ArrowDown") {

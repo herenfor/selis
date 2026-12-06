@@ -1,5 +1,7 @@
 import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
+import { useDismissLayer } from "./useDismissLayer";
+import { isComposingKey } from "./keyboard";
 import { useUiText } from "./localization/UiLanguageProvider";
 
 export type BookContentConsentKind = "network" | "javascript";
@@ -23,6 +25,7 @@ export function BookContentConsentDialog(props: BookContentConsentDialogProps) {
   const cancelRef = useRef<HTMLButtonElement>(null);
   const confirmRef = useRef<HTMLButtonElement>(null);
   const { onCancel } = props;
+  useDismissLayer(true, onCancel);
 
   // The safe action owns the initial focus: Enter cancels, and granting the
   // capability needs a deliberate Tab to Confirm (or a click).
@@ -33,12 +36,7 @@ export function BookContentConsentDialog(props: BookContentConsentDialogProps) {
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
       event.stopPropagation();
-      if (event.key === "Escape") {
-        event.preventDefault();
-        onCancel();
-        return;
-      }
-      if (event.key !== "Tab") return;
+      if (event.key !== "Tab" || isComposingKey(event)) return;
       // Keep focus inside the alert: Tab and Shift+Tab cycle the two actions
       // instead of reaching the settings controls behind the backdrop.
       event.preventDefault();

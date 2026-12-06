@@ -5,6 +5,7 @@ import { ShelfView, type ShelfViewProps } from "./ShelfView";
 import type { ShelfEntry } from "./shelf";
 import { createReactDomHarness } from "../test/reactDomHarness";
 import { MENU_CLOSE_MS, PAGE_CLOSE_MS } from "./menuMotion";
+import { dismissTopLayer } from "./useDismissLayer";
 
 function makeEntry(id: string, title: string): ShelfEntry {
   return {
@@ -55,8 +56,6 @@ function pointerEvent(win: Window, type: string, init: PointerEventInit): Event 
 describe("第三步补修：书架触摸长按与子菜单 Back", () => {
   it("文件夹范围先回到书架根层，菜单和选择模式仍先消费 Back", async () => {
     const dom = createReactDomHarness();
-    let back: (() => boolean) | null = null;
-    const availability: boolean[] = [];
     const organization = {
       ...emptyOrganization(),
       folders: { f1: { name: { value: "测试文件夹", stamp: { counter: 1, deviceId: "test" } } } },
@@ -65,24 +64,20 @@ describe("第三步补修：书架触摸长按与子菜单 Back", () => {
       await dom.render(createElement(ShelfView, {
         ...makeProps([makeEntry("b1", "第一本")]),
         organization,
-        registerBackHandler: (handler: (() => boolean) | null) => { back = handler; },
-        onBackAvailabilityChange: (active: boolean) => { availability.push(active); },
       }));
       await dom.click(dom.container.querySelector(".shelf-folder-dropdown-btn") as HTMLElement);
       const folder = [...dom.container.querySelectorAll(".shelf-folder-menu-item")]
         .find((item) => item.textContent?.includes("测试文件夹")) as HTMLElement;
       await dom.click(folder);
       expect(dom.container.querySelector(".shelf-folder-path-bar")).not.toBeNull();
-      expect(availability.at(-1)).toBe(true);
       await dom.click(dom.container.querySelector(".shelf-manage-toggle-btn") as HTMLElement);
-      await dom.run(() => { expect(back?.()).toBe(true); });
+      await dom.run(() => { expect(dismissTopLayer()).toBe(true); });
       await dom.run(() => new Promise<void>((resolve) => setTimeout(resolve, MENU_CLOSE_MS + 20)));
       expect(dom.container.querySelector(".shelf-view.selection-mode")).toBeNull();
       expect(dom.container.querySelector(".shelf-folder-path-bar")).not.toBeNull();
-      await dom.run(() => { expect(back?.()).toBe(true); });
+      await dom.run(() => { expect(dismissTopLayer()).toBe(true); });
       expect(dom.container.querySelector(".shelf-folder-path-bar")).toBeNull();
-      expect(availability.at(-1)).toBe(false);
-      await dom.run(() => { expect(back?.()).toBe(false); });
+      expect(dismissTopLayer()).toBe(false);
     } finally {
       await dom.dispose();
     }
@@ -90,13 +85,11 @@ describe("第三步补修：书架触摸长按与子菜单 Back", () => {
 
   it("触屏设置页：外观留首页，数据与备份等是下一层，Back 先回首页再关闭", async () => {
     const dom = createReactDomHarness();
-    let back: (() => boolean) | null = null;
     try {
       await dom.render(createElement(ShelfView, {
         ...makeProps([makeEntry("b1", "第一本")]),
         compact: true,
         touchUi: true,
-        registerBackHandler: (handler: (() => boolean) | null) => { back = handler; },
       }));
       await dom.click(dom.container.querySelector('.shelf-normal-bar-mobile [aria-label="设置"]') as HTMLElement);
       expect(dom.container.querySelectorAll(".shelf-settings-sheet")).toHaveLength(1);
@@ -118,19 +111,19 @@ describe("第三步补修：书架触摸长按与子菜单 Back", () => {
       expect(dom.container.querySelector(".shelf-settings-sheet.is-home")?.className).toContain("is-covered");
 
       // Back leaves the sub page first; the home underneath was never remounted.
-      await dom.run(() => { expect(back?.()).toBe(true); });
+      await dom.run(() => { expect(dismissTopLayer()).toBe(true); });
       expect(dom.container.querySelector(".shelf-settings-sheet.is-sub")?.className).toContain("is-leaving");
       await dom.run(() => new Promise<void>((resolve) => setTimeout(resolve, PAGE_CLOSE_MS + 20)));
       expect(dom.container.querySelector(".shelf-settings-sheet.is-sub")).toBeNull();
       expect(dom.container.querySelector(".shelf-settings-sheet.is-home .shelf-settings-scroll")).toBe(scroll);
       expect(dom.container.querySelector(".shelf-settings-layer")?.className).not.toContain("is-closing");
 
-      await dom.run(() => { expect(back?.()).toBe(true); });
+      await dom.run(() => { expect(dismissTopLayer()).toBe(true); });
       expect(dom.container.querySelector(".shelf-settings-layer")?.className).toContain("is-closing");
       // The phone settings page leaves as a page, on the page exit time.
       await dom.run(() => new Promise<void>((resolve) => setTimeout(resolve, PAGE_CLOSE_MS + 20)));
       expect(dom.container.querySelector(".shelf-settings-layer")).toBeNull();
-      await dom.run(() => { expect(back?.()).toBe(false); });
+      expect(dismissTopLayer()).toBe(false);
     } finally {
       await dom.dispose();
     }
@@ -241,25 +234,14 @@ describe("第三步补修：书架触摸长按与子菜单 Back", () => {
 
   it("最高层书卡菜单先被同一个书架 Back 协调者关闭", async () => {
     const dom = createReactDomHarness();
-    const backHandlers: Array<(() => boolean) | null> = [];
-    const availability: boolean[] = [];
-    const props = {
-      ...makeProps([makeEntry("b1", "第一本")]),
-      registerBackHandler: (handler: (() => boolean) | null) => { backHandlers.push(handler); },
-      onBackAvailabilityChange: (active: boolean) => { availability.push(active); },
-    };
+    const props = makeProps([makeEntry("b1", "第一本")]);
     try {
       await dom.render(createElement(ShelfView, props));
       const more = dom.container.querySelector(".shelf-card-more-btn") as HTMLElement;
       expect(more).not.toBeNull();
       await dom.click(more);
       await dom.run(() => {});
-      expect(availability.at(-1)).toBe(true);
-      const handler = backHandlers.at(-1);
-      expect(handler).toBeTypeOf("function");
-      let consumed = false;
-      await dom.run(() => { consumed = handler?.() === true; });
-      expect(consumed).toBe(true);
+      await dom.run(() => { expect(dismissTopLayer()).toBe(true); });
       // 前一用例的触屏 matchMedia 可能仍在；返回协调与呈现外壳无关，两种外壳都算。
       const menu = dom.container.ownerDocument.querySelector(".shelf-action-popover, .shelf-action-sheet");
       expect(menu).not.toBeNull();

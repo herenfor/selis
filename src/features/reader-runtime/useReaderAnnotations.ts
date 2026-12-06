@@ -20,12 +20,10 @@ import type { ReaderNote } from "../../ui/notes";
 import {
   chapterLabelForIndex,
   useBookmarkToast,
-  useBookmarkToastCleanup,
   useNoteProjection,
   useNoteActions,
   useBookmarkProjection,
   useBookmarkSidebarToggle,
-  useBookmarkActions,
   useBookmarkRibbonActions,
   useNoteEditRelease,
   type useNoteBusyState,
@@ -161,8 +159,7 @@ export function useReaderAnnotations({
   setMobileMoreOpen,
   setReaderToolsVisible,
 }: UseReaderAnnotationsOptions) {
-  const { bookmarkToast, bookmarkToastTimerRef, showBookmarkToast } = useBookmarkToast();
-  useBookmarkToastCleanup(bookmarkToastTimerRef);
+  const { bookmarkToast, showBookmarkToast } = useBookmarkToast(currentShelfId);
 
   const noteShareRequestRef = useRef(0);
   const { noteBusy } = noteBusyState;
@@ -202,7 +199,7 @@ export function useReaderAnnotations({
     return result;
   }, [deleteNoteIn, rememberDeleted, shelfEntriesRef]);
   const { pendingDeletes, hiddenNoteIds, requestDelete: requestNoteDelete, undoDelete: undoNoteDelete } =
-    usePendingNoteDelete({ currentShelfId, commitDelete: commitNoteDelete });
+    usePendingNoteDelete({ currentShelfId, noteBusyRef: noteBusyState.noteBusyRef, commitDelete: commitNoteDelete });
   const { visibleChapterNotes, visibleNotesForChapter } =
     useVisibleChapterNotes(currentChapterNotes, notesForChapter, hiddenNoteIds);
 
@@ -371,17 +368,6 @@ export function useReaderAnnotations({
     handleSidebarClose,
     handleOpenBookmarks,
   });
-  const { handleToggleBookmark } = useBookmarkActions({
-    currentShelfId,
-    readReaderPosition,
-    currentBookmarks,
-    spineIndex,
-    book,
-    readerRef,
-    showBookmarkToast,
-    setShelfEntries,
-    setShelfError,
-  });
   const {
     bookmarkCue,
     cueBookmarks,
@@ -403,7 +389,6 @@ export function useReaderAnnotations({
     showBookmarkToast,
     setShelfEntries,
     setShelfError,
-    legacyToggle: handleToggleBookmark,
   });
 
   // 书签列表逐条删除也可撤销；丝带在屏上时一样先收回。

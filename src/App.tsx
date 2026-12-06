@@ -272,7 +272,7 @@ export default function App() {
     isSidebarOpen: chrome.isSidebarOpen, sidebarNavigationMemoryRef: chrome.sidebarNavigationMemoryRef,
     bookContentPermissions: chrome.bookContentPermissions, foreground, foregroundRef, setForeground,
     assistantOpen: surfaces.assistantOpen, mobileMoreOpen, overlayHoverRef,
-    closeForeground: foregroundActions.closeForeground, closeImageOverlay: chrome.closeImageOverlay,
+    closeForeground: foregroundActions.closeForeground, confirmNoteDiscard: foregroundActions.confirmNoteDiscard, closeImageOverlay: chrome.closeImageOverlay,
     readerHistory, setReaderHistory, lastStablePositionRef, setRuntimeIssues,
     setSearchQuery: searchCore.readerSearchState.setSearchQuery,
     setSearchNavigationBusy: searchCore.readerSearchState.setSearchNavigationBusy, setPreciseTarget,
@@ -326,10 +326,8 @@ export default function App() {
     runtime, view, viewRef, ready, book, currentShelfId, spineIndex, spineLinear: countsAndAxis.spineLinear,
     tocSpineLabels: countsAndAxis.tocSpineLabels, settings, tapRegions: chrome.tapRegions, mobileChrome,
     readerToolsVisible, setReaderToolsVisible, setMobileMoreOpen, foreground, foregroundRef,
-    menuOpen: surfaces.menuOpen, fontSettingsOpen: surfaces.fontSettingsOpen, tocOpen: surfaces.tocOpen,
-    bookmarkMenuOpen: surfaces.bookmarkMenuOpen, searchOpen: surfaces.searchOpen, notesOpen: surfaces.notesOpen,
-    logOpen: surfaces.logOpen, assistantOpen: surfaces.assistantOpen, readingSettingsOpen: surfaces.readingSettingsOpen,
-    noteComposer: surfaces.noteComposer, shareDraft: surfaces.shareDraft, isSidebarOpen: chrome.isSidebarOpen,
+    menuOpen: surfaces.menuOpen, mobileMoreOpen, searchOpen: surfaces.searchOpen, assistantOpen: surfaces.assistantOpen,
+    readingSettingsOpen: surfaces.readingSettingsOpen, isSidebarOpen: chrome.isSidebarOpen,
     imageRequest: chrome.imageRequest, imageRequestRef: chrome.imageRequestRef, saveFailurePrompt, progressChoice,
     isFullscreen: chrome.isFullscreen, fullscreenBusy: chrome.fullscreenBusy, readerHistory,
     readerDisplayReady: readerSession.readerDisplayReady, readerDisplayReadyRef: readerSession.readerDisplayReadyRef,
@@ -343,21 +341,19 @@ export default function App() {
     handleHistoryBack: navigation.handleHistoryBack, handleHistoryForward: navigation.handleHistoryForward,
     handleBookmarkButton: annotations.handleBookmarkButton, undoBookmarkRemoval: annotations.undoBookmarkRemoval,
     handleToggleBookmarks: annotations.handleToggleBookmarks, handleToggleSidebar: chrome.handleToggleSidebar,
-    handleSidebarClose: chrome.handleSidebarClose, requestCloseCurrentSurface: chrome.requestCloseCurrentSurface,
     toggleFullscreen: chrome.toggleFullscreen, handleTocNavigate: navigation.handleTocNavigate, t,
   });
   const lifecycle = useAppLifecyclePersistence({
-    runtime, responsive, view, viewRef, foreground, foregroundRef, isSidebarOpen: chrome.isSidebarOpen,
-    imageRequest: chrome.imageRequest, imageRequestRef: chrome.imageRequestRef, mobileMoreOpen, setMobileMoreOpen,
-    shelfBackActive: spaces.shelfBackActive, shelfBackHandlerRef: spaces.shelfBackHandlerRef,
+    runtime, responsive, view, viewRef, foreground, isSidebarOpen: chrome.isSidebarOpen,
+    imageRequest: chrome.imageRequest, mobileMoreOpen, setMobileMoreOpen,
     folderImport: shelfImports.folderImport, setFolderImportCloseSignal: shelfImports.setFolderImportCloseSignal,
     lanSaveOpen: shelfImports.lanSaveOpen, setLanSaveOpen: shelfImports.setLanSaveOpen,
     lanSaveSessionActive: shelfImports.lanSaveSession.active, closeLanSavePanel: shelfImports.closeLanSavePanel,
-    saveFileActive: shelfImports.saveFileActive, saveFileExportSetup: shelfImports.saveFileExportSetup,
+    saveFileExportSetup: shelfImports.saveFileExportSetup,
     saveFileJobActive: shelfImports.saveFileJob.active, closeSaveFileUi: shelfImports.closeSaveFileUi,
     closeImageOverlay: chrome.closeImageOverlay, requestCloseCurrentSurface: chrome.requestCloseCurrentSurface,
     handleBackToShelf: session.handleBackToShelf, leaveReader: session.leaveReader,
-    closeReaderTabById: session.closeReaderTabById, readingLetter: spaces.readingLetter,
+    closeReaderTabById: session.closeReaderTabById,
     saveFailurePrompt, setSaveFailurePrompt, saveFailurePromptRef, setProgressChoice, progressChoiceResolverRef,
     setLocalCheckpointConflict, localCheckpointResolverRef,
     flushReaderSettingsRef: displayPrefs.flushReaderSettingsRef,
@@ -448,9 +444,8 @@ export default function App() {
           settings={settings} onThemeChange={displayPrefs.changeTheme} customThemes={displayPrefs.customThemes}
           platformPrefs={chrome.platformPrefs} readerZenMode={chrome.readerZenMode}
           onReaderZenModeChange={chrome.changeReaderZenMode} settingsActions={settingsActions} uiScale={uiScale}
-          openPanel={foregroundActions.openPanel} libraryLoad={shelfState.libraryLoad}
+          onOpenDiagnostics={chrome.handleToggleLog} libraryLoad={shelfState.libraryLoad}
           onOpenFromShelf={session.openFromShelf} shelfReaderTabs={session.shelfReaderTabs}
-          registerShelfBackHandler={spaces.registerShelfBackHandler} reportShelfBackActive={spaces.reportShelfBackActive}
           shelfSearchMode={searchCore.shelfSearchMode} onShelfSearchModeChange={spaces.handleShelfSearchModeChange}
           librarySearch={searchCore.librarySearch} crossBookPanelResults={spaces.crossBookPanelResults}
           searchNavigationBusy={searchCore.readerSearchState.searchNavigationBusy}

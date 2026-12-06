@@ -34,6 +34,7 @@ export function useReaderTabsState() {
 }
 
 export function useReaderTabActions({
+  confirmNoteDiscard,
   view,
   currentShelfId,
   libraryLoad,
@@ -53,6 +54,7 @@ export function useReaderTabActions({
   closeInactiveKeptTab,
   closeActiveTabAndSwitch,
 }: {
+  confirmNoteDiscard(): boolean;
   view: "shelf" | "reader";
   currentShelfId: string | null;
   libraryLoad: LibraryLoadState;
@@ -117,7 +119,7 @@ export function useReaderTabActions({
     return Promise.resolve();
   }, [setTabSwitchOpening, shelfEntriesRef]);
   const switchReaderTab = useCallback(async (id: string | null): Promise<void> => {
-    if (id === currentShelfIdRef.current || shelfBusyRef.current) return;
+    if (id === currentShelfIdRef.current || shelfBusyRef.current || !confirmNoteDiscard()) return;
     // P1-02 路径 1：池内已保活标签 → 阅读视图内 < 16ms 瞬时切换（零 setView("shelf")、零 336ms 定时、零重解 Book）。
     if (id && readerTabsVisible && view === "reader" && switchToKeptTab?.(id)) {
       pendingNewTabRef.current = null;
@@ -142,6 +144,7 @@ export function useReaderTabActions({
     }
     pendingTabOpenRef.current = id;
   }, [
+    confirmNoteDiscard,
     coverTabSwitch,
     currentShelfIdRef,
     handleShelfOpen,
@@ -162,6 +165,7 @@ export function useReaderTabActions({
       void closeInactiveKeptTab?.(id);
       return;
     }
+    if (!confirmNoteDiscard()) return;
     const { next } = closeReaderTab(readerTabsRef.current, id);
     if (next && readerTabsVisible && view === "reader" && closeActiveTabAndSwitch) {
       void (async () => {
@@ -198,6 +202,7 @@ export function useReaderTabActions({
   }, [
     closeActiveTabAndSwitch,
     closeInactiveKeptTab,
+    confirmNoteDiscard,
     coverTabSwitch,
     currentShelfIdRef,
     handleShelfOpen,
@@ -214,11 +219,11 @@ export function useReaderTabActions({
     void switchReaderTab(id);
   }, [switchReaderTab]);
   const pickReaderTabFromShelf = useCallback(async (): Promise<void> => {
-    if (shelfBusyRef.current) return;
+    if (shelfBusyRef.current || !confirmNoteDiscard()) return;
     const returnId = currentShelfIdRef.current;
     if (!(await leaveReader(false))) return;
     setTabPick({ returnId });
-  }, [leaveReader]);
+  }, [confirmNoteDiscard, leaveReader]);
   const openFromShelf = useCallback((id: string): void => {
     if (tabPick) pendingNewTabRef.current = id;
     void handleShelfOpen(id);

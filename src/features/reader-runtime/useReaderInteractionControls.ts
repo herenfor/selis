@@ -8,7 +8,7 @@ import { useReaderCursorIdle } from "../../ui/readerCursorIdle";
 import { useReaderShortcuts } from "../../ui/useReaderShortcuts";
 import type { ReaderHandle } from "../../ui/ReaderView";
 import type { ReaderNavigationHistory, ReaderNavigationPosition } from "../../ui/readerNavigationHistory";
-import type { MenuSubview, NoteComposerDraft, ReaderForeground, ReaderPanelId, ShareDraft } from "../../ui/readerForeground";
+import type { MenuSubview, ReaderForeground, ReaderPanelId } from "../../ui/readerForeground";
 import type { SidebarSide } from "../../ui/SidebarDrawer";
 import type { SaveFailurePrompt } from "../../ui/saveFailureExit";
 import type { ShelfNotice } from "../../ui/useShelfLibrary";
@@ -39,16 +39,10 @@ export interface UseReaderInteractionControlsOptions {
   readonly foreground: ReaderForeground;
   readonly foregroundRef: MutableRefObject<ReaderForeground>;
   readonly menuOpen: boolean;
-  readonly fontSettingsOpen: boolean;
-  readonly tocOpen: boolean;
-  readonly bookmarkMenuOpen: boolean;
+  readonly mobileMoreOpen: boolean;
   readonly searchOpen: boolean;
-  readonly notesOpen: boolean;
-  readonly logOpen: boolean;
   readonly assistantOpen: boolean;
   readonly readingSettingsOpen: boolean;
-  readonly noteComposer: NoteComposerDraft | null;
-  readonly shareDraft: ShareDraft | null;
   readonly isSidebarOpen: boolean;
   readonly imageRequest: ImageViewRequest | null;
   readonly imageRequestRef: MutableRefObject<ImageViewRequest | null>;
@@ -80,8 +74,6 @@ export interface UseReaderInteractionControlsOptions {
   readonly undoBookmarkRemoval: () => boolean;
   readonly handleToggleBookmarks: () => void;
   readonly handleToggleSidebar: (side?: SidebarSide) => void;
-  readonly handleSidebarClose: () => void;
-  readonly requestCloseCurrentSurface: () => void;
   readonly toggleFullscreen: () => Promise<void>;
   readonly handleTocNavigate: (href: string) => boolean;
   readonly t: UiTextFn;
@@ -106,16 +98,10 @@ export function useReaderInteractionControls({
   foreground,
   foregroundRef,
   menuOpen,
-  fontSettingsOpen,
-  tocOpen,
-  bookmarkMenuOpen,
+  mobileMoreOpen,
   searchOpen,
-  notesOpen,
-  logOpen,
   assistantOpen,
   readingSettingsOpen,
-  noteComposer,
-  shareDraft,
   isSidebarOpen,
   imageRequest,
   imageRequestRef,
@@ -147,8 +133,6 @@ export function useReaderInteractionControls({
   undoBookmarkRemoval,
   handleToggleBookmarks,
   handleToggleSidebar,
-  handleSidebarClose,
-  requestCloseCurrentSurface,
   toggleFullscreen,
   handleTocNavigate,
   t,
@@ -238,18 +222,7 @@ export function useReaderInteractionControls({
     if (foreground.kind !== "none" || imageRequest !== null) setMobileMoreOpen(false);
   }, [foreground.kind, imageRequest, setMobileMoreOpen]);
 
-  const isReaderPanelOpen = Boolean(
-    menuOpen ||
-    fontSettingsOpen ||
-    tocOpen ||
-    searchOpen ||
-    notesOpen ||
-    logOpen ||
-    assistantOpen ||
-    readingSettingsOpen ||
-    noteComposer !== null ||
-    shareDraft !== null,
-  );
+  const isReaderPanelOpen = foreground.kind !== "none" || mobileMoreOpen;
 
   /** 跳转历史目标的位置名：本章为空串，其他章用目录名或“第 N 章”；无目标为 null。 */
   const historyPlaceLabel = useCallback((position: ReaderNavigationPosition | undefined): string | null => {
@@ -279,7 +252,7 @@ export function useReaderInteractionControls({
 
   // Android volume keys share the keyboard page-turn guards: panels, the
   // bookmark menu and the image viewer own input while they are open.
-  const volumeKeyInputBlocked = isReaderPanelOpen || bookmarkMenuOpen || imageRequest !== null;
+  const volumeKeyInputBlocked = isReaderPanelOpen || imageRequest !== null;
   useReaderShortcuts({
     runtime,
     view,
@@ -289,18 +262,11 @@ export function useReaderInteractionControls({
     pageProgression,
     spineIndex,
     searchOpen,
-    tocOpen,
-    menuOpen,
-    bookmarkMenuOpen,
-    noteComposer,
     isFullscreen,
     fullscreenBusy,
     readerHistory,
     readerDisplayReady,
-    isReaderPanelOpen,
-    imageRequest,
     navigationPendingRef,
-    isSidebarOpen,
     volumeKeyInputBlocked,
     volumeKeyTurn,
     volumeKeyReverse,
@@ -309,15 +275,12 @@ export function useReaderInteractionControls({
     showReaderNotice,
     readerRef,
     overlayHoverRef,
-    closeForeground,
     handleHistoryBack,
     handleHistoryForward,
     handleBookmarkButton,
     undoBookmarkRemoval,
     handleToggleBookmarks,
     handleToggleSidebar,
-    handleSidebarClose,
-    requestCloseCurrentSurface,
     toggleFullscreen,
     openPanel,
     closePanel,

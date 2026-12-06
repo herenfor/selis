@@ -68,6 +68,7 @@ describe("search result presentation helpers", () => {
     expect(markup).toContain('type="search"');
     expect(markup).toContain(`value="${query}"`);
     expect(markup).toContain('class="search-clear"');
+    expect(markup.match(/class="search-backdrop/g)).toHaveLength(1);
     expect(markup).toContain('aria-label="清空搜索"');
   });
 

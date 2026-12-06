@@ -1,4 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useDismissLayer } from "./useDismissLayer";
+import { isComposingKey } from "./keyboard";
 import { placeShelfMenu, type ShelfMenuAnchorRect, type ShelfMenuPlacementResult } from "./shelfMenuPlacement";
 import type { ShelfActionGroup, ShelfActionId } from "./shelfActions";
 import { useSheetDrag } from "./sheetDrag";
@@ -98,27 +100,12 @@ function useInitialFocus(root: React.RefObject<HTMLElement>, focusFirstItem: boo
   }, [focusFirstItem, ready, root]);
 }
 
-/** The menu is the top layer: Escape closes it before any dialog below sees the key, wherever focus is. */
-function useEscapeDismiss(closing: boolean, onDismiss: () => void): void {
-  useEffect(() => {
-    if (closing) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
-      onDismiss();
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [closing, onDismiss]);
-}
-
 function ShelfActionPopover(props: ShelfActionMenuProps) {
   const ref = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState<ShelfMenuPlacementResult | null>(null);
   const fresh = useFreshPress();
   useInitialFocus(ref, props.focusFirstItem, place !== null);
-  useEscapeDismiss(props.closing, props.onDismiss);
+  useDismissLayer(!props.closing, props.onDismiss);
 
   useLayoutEffect(() => {
     const element = ref.current;
@@ -166,6 +153,7 @@ function ShelfActionPopover(props: ShelfActionMenuProps) {
         ? { left: place.left, top: place.top, maxWidth: place.width, maxHeight: place.maxHeight }
         : { left: -9999, top: -9999, visibility: "hidden" }}
       onKeyDown={(event) => {
+        if (isComposingKey(event.nativeEvent)) return;
         if (event.key === "Tab") {
           event.stopPropagation();
           props.onDismiss();
@@ -188,7 +176,7 @@ function ShelfActionSheet(props: ShelfActionMenuProps) {
   const ref = useRef<HTMLDivElement>(null);
   const fresh = useFreshPress();
   useInitialFocus(ref, props.focusFirstItem, true);
-  useEscapeDismiss(props.closing, props.onDismiss);
+  useDismissLayer(!props.closing, props.onDismiss);
   const { dragging, grip } = useSheetDrag({ sheetRef: ref, disabled: props.closing, onDismiss: props.onDismiss });
 
   return <>
@@ -201,6 +189,7 @@ function ShelfActionSheet(props: ShelfActionMenuProps) {
       onPointerDownCapture={fresh.arm}
       className={`shelf-action-sheet${props.closing ? " is-closing" : ""}${dragging ? " is-dragging" : ""}`}
       onKeyDown={(event) => {
+        if (isComposingKey(event.nativeEvent)) return;
         if (moveFocus(ref.current, event.key)) {
           event.preventDefault();
           event.stopPropagation();

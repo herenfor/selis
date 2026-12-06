@@ -638,10 +638,6 @@ export const ReaderStageShell = memo(function ReaderStageShell({
               <SearchNavigationBar hidden={searchOpen} {...readerSearchUi.barProps} />
               {(searchPresence.present || warming("search")) && (
                 <PanelPaintWarmup active={!searchPresence.present}>
-                  <div
-                    className={`search-backdrop${!mobileChrome ? " is-docked" : ""}${searchPresence.closing ? " is-closing" : ""}`}
-                    onClick={() => closePanel("search")}
-                  />
                   <ReaderSearchPanel
                     ui={readerSearchUi}
                     closing={searchPresence.closing}

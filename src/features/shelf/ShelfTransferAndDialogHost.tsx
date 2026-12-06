@@ -22,6 +22,7 @@ import { SaveFailureDialog } from "../../ui/SaveFailureDialog";
 import type { SaveFailurePrompt } from "../../ui/saveFailureExit";
 import { folderImportCopyChoice } from "../../ui/librarySettings";
 import { useExitPresence } from "../../ui/menuMotion";
+import { useDismissLayer } from "../../ui/useDismissLayer";
 import { uiPlural, useUiText } from "../../ui/localization/UiLanguageProvider";
 
 type TransferFlows = ReturnType<typeof useShelfImportsAndLibrary>["transferFlows"];
@@ -66,6 +67,9 @@ export const ShelfTransferAndDialogHost = memo(function ShelfTransferAndDialogHo
 }: ShelfTransferAndDialogHostProps) {
   const { t } = useUiText();
   const lanSavePresence = useExitPresence(transfers.lanSaveOpen && runtime.supportsLanTransfer);
+  useDismissLayer(localCheckpointConflict !== null, () => onResolveLocalCheckpointConflict(null));
+  useDismissLayer(progressChoice !== null, () => onResolveProgressChoice(null));
+  useDismissLayer(Boolean(transfers.nativeImport && !transfers.nativeImport.collapsed), transfers.handleToggleNativeImportCollapsed);
 
   return (
     <>

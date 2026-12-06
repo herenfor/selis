@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useDismissLayer } from "./useDismissLayer";
 import { useUiText } from "./localization/UiLanguageProvider";
 import type { ScreenBookmarks } from "./bookmarkRibbons";
 import "./bookmarkPagesPopover.css";
@@ -48,15 +49,9 @@ export function BookmarkPagesPopover({ screen, onRemove, onAdd, onHint, onClose,
     }
   }, [warm]);
 
+  useDismissLayer(!warm && !closing, onClose);
   useEffect(() => {
     if (warm || closing) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        onClose();
-      }
-    };
     const onPointer = (event: PointerEvent) => {
       const target = event.target as Element | null;
       if (target?.closest?.(".bookmark-pages-popover, .titlebar-bookmark-btn")) return;
@@ -64,12 +59,10 @@ export function BookmarkPagesPopover({ screen, onRemove, onAdd, onHint, onClose,
     };
     // 点正文时焦点进入 iframe，宿主只收到 blur。
     const onBlur = () => onClose();
-    window.addEventListener("keydown", onKey, true);
     document.addEventListener("pointerdown", onPointer, true);
     window.addEventListener("blur", onBlur);
     ref.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({ preventScroll: true });
     return () => {
-      window.removeEventListener("keydown", onKey, true);
       document.removeEventListener("pointerdown", onPointer, true);
       window.removeEventListener("blur", onBlur);
     };
