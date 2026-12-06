@@ -245,6 +245,8 @@ export interface ShelfViewProps {
   /** Android 阅读栏电量显示（本机偏好）；未提供时不显示该设置。 */
   batteryIndicatorEnabled?: boolean;
   onBatteryIndicatorChange?(enabled: boolean): void;
+  returnPromptAutoHide?: boolean;
+  onReturnPromptAutoHideChange?(enabled: boolean): void;
   titlebarAutoHide?: boolean;
   onTitlebarAutoHideChange?(enabled: boolean): void;
   preloadNextChapter?: boolean;
@@ -2032,6 +2034,8 @@ export function ShelfView(props: ShelfViewProps) {
     onVolumeKeyReverseChange: props.onVolumeKeyReverseChange,
     batteryIndicatorEnabled: props.batteryIndicatorEnabled,
     onBatteryIndicatorChange: props.onBatteryIndicatorChange,
+    returnPromptAutoHide: props.returnPromptAutoHide,
+    onReturnPromptAutoHideChange: props.onReturnPromptAutoHideChange,
     titlebarAutoHide: props.titlebarAutoHide,
     onTitlebarAutoHideChange: props.onTitlebarAutoHideChange,
     preloadNextChapter: props.preloadNextChapter,

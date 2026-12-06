@@ -43,6 +43,21 @@ function renderBookContent(dom: ReturnType<typeof createReactDomHarness>, overri
   }));
 }
 
+it("lets the reader disable the five-second return prompt timeout", async () => {
+  const dom = createReactDomHarness();
+  const onReturnPromptAutoHideChange = vi.fn();
+  try {
+    await dom.render(createElement(ReaderReadingSettings, {
+      open: true, presentation: "page", onClose: vi.fn(), returnPromptAutoHide: true, onReturnPromptAutoHideChange,
+    }));
+    const input = switchInputFor(dom.container, "自动收起返回提示");
+    expect(input.checked).toBe(true);
+    expect(input.closest("label")?.textContent).toContain("跳转后 5 秒收起提示，保留跳转历史。");
+    await toggleSwitch(dom, input);
+    expect(onReturnPromptAutoHideChange).toHaveBeenCalledWith(false);
+  } finally { await dom.dispose(); }
+});
+
 describe("ReaderReadingSettings book content permissions", () => {
   it("hides book network and JavaScript switches when omitted or unavailable", () => {
     const omitted = renderToStaticMarkup(createElement(ReaderReadingSettings, {

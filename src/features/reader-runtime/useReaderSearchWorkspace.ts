@@ -21,6 +21,7 @@ import {
 import { useShelfSearchMode, useLibrarySearchRuntime, useLibrarySearchBooks } from "../../ui/useLibrarySearch";
 import type { ShelfEntry } from "../../ui/shelf";
 import type { ReaderPanelId } from "../../ui/readerForeground";
+import type { ReaderHandle } from "../../ui/ReaderView";
 
 export interface UseReaderSearchStateCoreOptions {
   readonly view: "shelf" | "reader";
@@ -103,6 +104,7 @@ export function useReaderSearchSessionEffects({
 }
 
 export interface UseReaderSearchControllerWiringOptions {
+  readonly readerRef: MutableRefObject<ReaderHandle | null>;
   readonly core: ReaderSearchStateCore;
   readonly chapterShellStatus: ChapterState["status"];
   readonly readerTextProjectionPreferences: TextProjectionPreferences;
@@ -114,6 +116,7 @@ export interface UseReaderSearchControllerWiringOptions {
 }
 
 export function useReaderSearchControllerWiring({
+  readerRef,
   core,
   chapterShellStatus,
   readerTextProjectionPreferences,
@@ -146,6 +149,7 @@ export function useReaderSearchControllerWiring({
   });
 
   const openSearchResults = useCallback(() => openPanel("search"), [openPanel]);
+  const clearSearchHighlight = useCallback(() => readerRef.current?.clearSearchHighlight?.(), [readerRef]);
 
   return useReaderSearchController({
     ...core.readerSearchState,
@@ -160,6 +164,7 @@ export function useReaderSearchControllerWiring({
     searchOriginsAvailable: !isIdentityTextProjection(readerTextProjectionPreferences),
     onNavigate: handleSearchNavigate,
     openResults: openSearchResults,
+    clearSearchHighlight,
     showNotice: showReaderNotice,
     settleRef: core.searchSettleRef,
   });

@@ -35,6 +35,8 @@ export interface ReadingSettingsProps {
   onHideReaderSystemStatusBarChange?(hidden: boolean): void;
   batteryIndicatorEnabled?: boolean;
   onBatteryIndicatorChange?(enabled: boolean): void;
+  returnPromptAutoHide?: boolean;
+  onReturnPromptAutoHideChange?(enabled: boolean): void;
   /** Desktop only: the reader's top bar hides until the pointer reaches it. */
   titlebarAutoHide?: boolean;
   onTitlebarAutoHideChange?(enabled: boolean): void;
@@ -66,6 +68,7 @@ export function useReadingSettingsTitles(props: ReadingSettingsProps): string[] 
   }
   if (props.hideReaderSystemStatusBar !== undefined && props.onHideReaderSystemStatusBarChange) titles.push(t("shelfMenu.statusBar"));
   if (props.batteryIndicatorEnabled !== undefined && props.onBatteryIndicatorChange) titles.push(t("shelfMenu.battery"));
+  if (props.returnPromptAutoHide !== undefined && props.onReturnPromptAutoHideChange) titles.push(t("shelfMenu.returnPromptAutoHide"));
   if (props.titlebarAutoHide !== undefined && props.onTitlebarAutoHideChange) titles.push(t("shelfMenu.titlebarAutoHide"));
   return titles;
 }
@@ -113,6 +116,10 @@ export function ReadingSettingsContent(props: ReadingSettingsProps) {
   }
   if (props.batteryIndicatorEnabled !== undefined && props.onBatteryIndicatorChange) {
     switches.push(<SettingsSwitchRow key="battery" title={t("shelfMenu.battery.tip")} checked={props.batteryIndicatorEnabled} onChange={props.onBatteryIndicatorChange} />);
+  }
+  if (props.returnPromptAutoHide !== undefined && props.onReturnPromptAutoHideChange) {
+    switches.push(<SettingsSwitchRow key="returnPrompt" title={t("shelfMenu.returnPromptAutoHide")} detail={t("shelfMenu.returnPromptAutoHide.detail")}
+      checked={props.returnPromptAutoHide} onChange={props.onReturnPromptAutoHideChange} />);
   }
   const bookContent = props.bookContentPermissions?.available ? props.bookContentPermissions : undefined;
   const tapReset = props.tapRegions ? tapRegionsReset(props.tapRegions.preferences, props.tapRegions.device) : null;

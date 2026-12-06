@@ -288,6 +288,10 @@ export const ImageSpreadReaderView = forwardRef<ReaderHandle, Props>(function Im
     jumpToAnchor: (anchor) => { cancelPairSeam(); active()?.jumpToAnchor(anchor); },
     navigateWithinCurrentChapter: (options) => { cancelPairSeam(); return active()?.navigateWithinCurrentChapter(options) ?? false; },
     navigateToSearchTarget: (request) => { cancelPairSeam(); return active()?.navigateToSearchTarget(request) ?? "unresolved"; },
+    clearSearchHighlight: () => {
+      leftHandle.current?.clearSearchHighlight?.();
+      rightHandle.current?.clearSearchHighlight?.();
+    },
     getFootnoteMarkerRect: () => null,
     dismissFootnote: () => active()?.dismissFootnote(),
     pinFootnote: () => active()?.pinFootnote(),

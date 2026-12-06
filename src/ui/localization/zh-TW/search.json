@@ -49,6 +49,7 @@
   "search.count.one": "{count} 條",
   "search.none": "無結果",
   "search.close": "關閉搜尋",
+  "search.nav.exit": "結束搜尋並清除結果",
   "search.view.originalSwitch": "搜尋原文",
   "search.status.paused": "搜尋已暫停",
   "search.resume": "繼續搜尋",

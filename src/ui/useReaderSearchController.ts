@@ -12,8 +12,9 @@ import type { SearchNavigationOutcome } from "./useReaderNavigation";
  */
 export interface ReaderSearchControllerOptions {
   searchQuery: string;
-  searchGenerationRef: { readonly current: number };
+  searchGenerationRef: { current: number };
   setSearchQuery(value: string): void;
+  clearSearchHighlight(): void;
   searchView: "display" | "original";
   /** Only a book with an active text projection has a meaningful original/display choice. */
   searchOriginsAvailable: boolean;
@@ -50,12 +51,13 @@ export interface ReaderSearchController {
     onPrevious(): void;
     onNext(): void;
     onBackToResults(): void;
+    onClose(): void;
   };
 }
 
 export function useReaderSearchController(options: ReaderSearchControllerOptions): ReaderSearchController {
   const {
-    searchQuery, setSearchQuery, searchView, searchOriginsAvailable, handleSearchViewChange,
+    searchQuery, setSearchQuery, clearSearchHighlight, searchView, searchOriginsAvailable, handleSearchViewChange,
     searchStatus, searchCount, searchGenerationRef,
     searchProgress, searchError, searchCurrentIndex, setSearchCurrentIndex, searchNavigationBusy,
     searchPanelRowAt, ensureSearchRows, resolveSearchIndex, handleSearchCancel, handleSearchResume,
@@ -64,15 +66,16 @@ export function useReaderSearchController(options: ReaderSearchControllerOptions
 
   const [waiting, setWaiting] = useState(false);
   const [resolving, setResolving] = useState(false);
-  const pendingRef = useRef<{ index: number; requestId: number; generation: number } | null>(null);
+  const pendingRef = useRef<{ index: number; requestId: number; generation: number; dismissed: boolean } | null>(null);
 
   // Cross-chapter clicks commit their index only once the precise target settled.
   const settle = useCallback((requestId: number, located: boolean): void => {
     const pending = pendingRef.current;
     if (!pending || pending.requestId !== requestId) return;
     pendingRef.current = null;
-    if (located && pending.generation === searchGenerationRef.current) setSearchCurrentIndex(pending.index);
-  }, [searchGenerationRef, setSearchCurrentIndex]);
+    if (pending.dismissed) clearSearchHighlight(); // The chapter may have painted the hit after Exit.
+    else if (located && pending.generation === searchGenerationRef.current) setSearchCurrentIndex(pending.index);
+  }, [clearSearchHighlight, searchGenerationRef, setSearchCurrentIndex]);
   useEffect(() => {
     settleRef.current = settle;
     return () => { settleRef.current = null; };
@@ -103,7 +106,7 @@ export function useReaderSearchController(options: ReaderSearchControllerOptions
         setWaiting(false);
         setSearchCurrentIndex(index);
       } else if (outcome.status === "pending") {
-        pendingRef.current = { index, requestId: outcome.requestId, generation };
+        pendingRef.current = { index, requestId: outcome.requestId, generation, dismissed: false };
       }
     } finally {
       setResolving(false);
@@ -115,6 +118,15 @@ export function useReaderSearchController(options: ReaderSearchControllerOptions
     searchScrollTopRef.current = Math.max(0, (searchCurrentIndex ?? 0) - 3) * SEARCH_RESULT_ROW_HEIGHT;
     openResults();
   }, [openResults, searchCurrentIndex, searchScrollTopRef]);
+
+  const exitSearch = useCallback(() => {
+    // Invalidate outstanding row lookups immediately. The empty-query effect
+    // cancels the scan and releases its results (the panel's Cancel only pauses it).
+    searchGenerationRef.current++;
+    if (pendingRef.current) pendingRef.current.dismissed = true;
+    clearSearchHighlight();
+    setSearchQuery("");
+  }, [clearSearchHighlight, searchGenerationRef, setSearchQuery]);
 
   const panelProps = useMemo<ReaderSearchController["panelProps"]>(() => ({
     query: searchQuery,
@@ -154,7 +166,8 @@ export function useReaderSearchController(options: ReaderSearchControllerOptions
     onPrevious: () => { if (searchCurrentIndex !== null) void goToIndex(searchCurrentIndex - 1); },
     onNext: () => { void goToIndex((searchCurrentIndex ?? -1) + 1); },
     onBackToResults: openResultsAt,
-  }), [goToIndex, openResultsAt, resolving, searchCount, searchCurrentIndex, searchNavigationBusy,
+    onClose: exitSearch,
+  }), [exitSearch, goToIndex, openResultsAt, resolving, searchCount, searchCurrentIndex, searchNavigationBusy,
     searchStatus, waiting]);
 
   return useMemo(() => ({ panelProps, barProps }), [panelProps, barProps]);

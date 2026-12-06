@@ -4,8 +4,13 @@
   left: 50%;
   bottom: max(16px, env(safe-area-inset-bottom, 0px));
   transform: translateX(-50%);
-  z-index: var(--z-ui-inline);
+  width: max-content;
+  max-width: calc(100vw - 24px);
+  box-sizing: border-box;
+  z-index: calc(var(--z-ui-mobile-bar) + 10);
   display: flex;
+  flex-flow: row nowrap;
+  white-space: nowrap;
   align-items: center;
   gap: 6px;
   padding: 6px 10px;
@@ -18,13 +23,18 @@
   color: var(--fg);
 }
 .search-nav-position {
-  min-width: 3.5em;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   padding: 0 4px;
   color: var(--muted);
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
 .search-nav-btn {
+  flex: none;
+  min-height: 32px;
+  white-space: nowrap;
   padding: 5px 10px;
   border: 1px solid transparent;
   border-radius: var(--r-full);
@@ -33,6 +43,25 @@
   font-size: var(--fs-caption);
   cursor: pointer;
 }
+.search-nav-btn.is-close {
+  display: grid;
+  place-items: center;
+  min-width: 36px;
+}
+.search-nav-bar.is-phone {
+  height: var(--phone-search-nav-height);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 20px);
+  gap: 3px;
+  padding: 3px 5px;
+}
+.search-nav-bar.is-phone.is-raised { bottom: var(--reader-raised-bottom); }
+.search-nav-bar.is-phone .search-nav-btn { min-width: 36px; min-height: 42px; padding: 0 6px; }
+.search-nav-action > svg { display: none; }
+/* Keep room for the full result position at large UI text sizes on narrow phones. */
+@media (max-width: 480px) {
+  .search-nav-bar.is-phone .search-nav-btn { display: grid; place-items: center; width: 42px; }
+  .search-nav-bar.is-phone .search-nav-action > span { display: none; }
+  .search-nav-bar.is-phone .search-nav-action > svg { display: block; }
+}
 .search-nav-btn:hover:not(:disabled) { background: var(--btn-tint-hover); }
 .search-nav-btn:disabled { opacity: 0.45; cursor: default; }
-.search-nav-waiting { padding: 0 6px; color: var(--muted); }

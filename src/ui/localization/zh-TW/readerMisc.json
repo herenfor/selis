@@ -27,6 +27,7 @@
   "readerMisc.highlight.cancel": "取消",
   "readerMisc.highlight.use": "使用",
   "readerMisc.return.group": "跳轉歷史",
+  "readerMisc.return.dismiss": "收起返回提示",
   "readerMisc.return.back": "返回",
   "readerMisc.return.backTo": "返回 {place}",
   "readerMisc.return.back.tip": "回到跳轉前的位置（Alt+←）",

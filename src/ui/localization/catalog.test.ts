@@ -40,6 +40,15 @@ describe("UI message catalogs", () => {
     }
   });
 
+  it("translates both floating-bar dismiss actions and the return prompt setting", () => {
+    for (const files of [EN_FILES, ZH_TW_FILES]) {
+      expect(files.readerMisc["readerMisc.return.dismiss"]).toBeTruthy();
+      expect(files.search["search.nav.exit"]).toBeTruthy();
+      expect(files.shelfMenu["shelfMenu.returnPromptAutoHide"]).toBeTruthy();
+      expect(files.shelfMenu["shelfMenu.returnPromptAutoHide.detail"]).toBeTruthy();
+    }
+  });
+
   it("keeps the render and core layers free of the UI language module", async () => {
     // @ts-expect-error The project intentionally does not include @types/node.
     const { readdir, readFile } = await import("node:fs/promises");

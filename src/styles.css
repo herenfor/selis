@@ -4742,6 +4742,8 @@ select option {
 .app[data-mobile-reader="true"] {
   --mobile-reader-topbar: 56px;
   --mobile-reader-bottombar: 112px;
+  --reader-raised-bottom: calc(env(safe-area-inset-bottom, 0px) + var(--mobile-reader-bottombar) + 10px);
+  --phone-search-nav-height: 52px;
   box-sizing: border-box;
   padding-top: env(safe-area-inset-top, 0px);
   padding-bottom: env(safe-area-inset-bottom, 0px);

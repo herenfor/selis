@@ -2,11 +2,19 @@
 .reader-return {
   position: fixed;
   z-index: calc(var(--z-ui-mobile-bar) + 10); /* 正文与底栏之上，各面板（≥ 200）之下 */
-  display: flex;
-  gap: 6px;
+  width: max-content;
   max-width: calc(100vw - 24px);
   pointer-events: none;
   animation: var(--toast-enter);
+}
+
+.reader-return-pill {
+  display: flex;
+  gap: 4px;
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  transition: transform var(--ui-control-quick) var(--ui-ease-out), opacity var(--ui-control-quick);
 }
 
 .reader-return.is-phone {
@@ -16,7 +24,12 @@
 }
 
 .reader-return.is-phone.is-raised {
-  bottom: calc(env(safe-area-inset-bottom, 0px) + var(--mobile-reader-bottombar, 112px) + 10px);
+  bottom: var(--reader-raised-bottom);
+}
+
+.reader-return.is-phone.is-above-search-nav {
+  --toast-side: -1;
+  bottom: calc(var(--reader-raised-bottom) + var(--phone-search-nav-height) + 8px);
 }
 
 .reader-return.is-desktop {
@@ -47,6 +60,14 @@
   min-height: 44px;
   font-size: var(--fs-emph);
 }
+
+.reader-return-btn.is-dismiss {
+  flex: none;
+  justify-content: center;
+  min-width: 36px;
+  padding: 0;
+}
+.reader-return.is-phone .is-dismiss { min-width: 44px; }
 
 .reader-return-label {
   overflow: hidden;

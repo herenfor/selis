@@ -1,0 +1,126 @@
+import { createElement, useState } from "react";
+import { describe, expect, it, vi } from "vitest";
+import { createReactDomHarness } from "../../test/reactDomHarness";
+import { ReaderReturnControl } from "../../ui/ReaderReturnControl";
+import { emptyReaderNavigationHistory, recordReaderNavigation } from "../../ui/readerNavigationHistory";
+import { useReaderFloatingNavigation } from "./useReaderFloatingNavigation";
+
+function setup() {
+  const dom = createReactDomHarness();
+  vi.useFakeTimers();
+  const history = recordReaderNavigation(emptyReaderNavigationHistory(), { spineIndex: 1, page: 2, anchor: null });
+  let props = { history, autoHide: true, toolsRevealed: false, blocked: false, search: { count: 0, scanning: false } };
+  let promptShown = false, searchVisible = false;
+  function Host() {
+    const [shown, setShown] = useState(false);
+    const ui = useReaderFloatingNavigation({ ...props, shown, setShown });
+    promptShown = shown;
+    searchVisible = ui.searchNavVisible;
+    return ui.returnControlVisible && createElement(ReaderReturnControl, {
+      back: "", forward: null, onBack: vi.fn(), onForward: vi.fn(), onDismiss: ui.dismiss,
+      placement: "phone", raised: props.toolsRevealed, aboveSearchNav: ui.searchNavVisible, onInteractionChange: ui.setInteracting,
+    });
+  }
+  return {
+    dom, history, shown: () => promptShown, search: () => searchVisible,
+    button: () => dom.container.querySelector<HTMLButtonElement>(".is-back"),
+    dismiss: () => dom.click(dom.container.querySelector(".is-dismiss")!),
+    render: async (next: Partial<typeof props> = {}) => { props = { ...props, ...next }; await dom.render(createElement(Host)); },
+    tick: (ms: number) => dom.run(() => { vi.advanceTimersByTime(ms); }),
+    dispose: async () => { await dom.dispose(); vi.useRealTimers(); },
+  };
+}
+
+describe("floating reader navigation", () => {
+  it("times out the prompt, not history; each jump and re-enabling the setting get a full five seconds", async () => {
+    const t = setup();
+    try {
+      await t.render();
+      await t.tick(4999);
+      expect(t.shown()).toBe(true);
+      const history = recordReaderNavigation(t.history, { spineIndex: 3, page: 1, anchor: null });
+      await t.render({ history });
+      await t.tick(4999);
+      expect(t.shown()).toBe(true);
+      await t.tick(1);
+      expect(t.shown()).toBe(false);
+      expect(t.button()).toBeNull();
+      expect(history.back.map(p => p.spineIndex)).toEqual([1, 3]);
+      await t.render({ toolsRevealed: true });
+      expect(t.button()).not.toBeNull();
+      await t.render({ toolsRevealed: false, history: t.history, autoHide: false });
+      await t.tick(10000);
+      expect(t.shown()).toBe(true);
+      await t.render({ autoHide: true });
+      await t.tick(4999);
+      expect(t.shown()).toBe(true);
+      await t.tick(1);
+      expect(t.shown()).toBe(false);
+    } finally { await t.dispose(); }
+  });
+
+  it("gives tools their own reveal/dismiss lifetime, including jumps while tools stay open", async () => {
+    const t = setup();
+    try {
+      await t.render();
+      await t.dismiss();
+      expect(t.button()).toBeNull();
+      await t.render({ toolsRevealed: true });
+      expect(t.button()).not.toBeNull();
+      await t.dismiss();
+      expect(t.button()).toBeNull();
+      await t.render({ toolsRevealed: false });
+      expect(t.button()).toBeNull();
+      await t.render({ toolsRevealed: true });
+      expect(t.button()).not.toBeNull();
+      await t.dismiss();
+      await t.render({ history: recordReaderNavigation(t.history, { spineIndex: 2, page: 1, anchor: null }) });
+      expect(t.button()).not.toBeNull();
+      await t.tick(6000);
+      expect(t.shown()).toBe(true);
+      await t.render({ toolsRevealed: false });
+      expect(t.button()).toBeNull(); // the prompt expired during this reveal
+    } finally { await t.dispose(); }
+  });
+
+  it("holds while hovered, dragging or keyboard focused and resets when interaction ends", async () => {
+    const t = setup();
+    try {
+      await t.render();
+      const button = t.button()!;
+      // linkedom has no input-modality detection; emulate a keyboard focus ring.
+      t.dom.define(button, "matches", { value: (sel: string) => sel === ":focus-visible" || Element.prototype.matches.call(button, sel) });
+      const event = (type: string, pointerType = "mouse") => t.dom.dispatch(button,
+        Object.assign(new t.dom.window.Event(type, { bubbles: true }), { pointerType, button: 0, pointerId: 1, clientX: 0, clientY: 0 }));
+      for (const [begin, end] of [["pointerover", "pointerout"], ["pointerdown", "pointercancel"], ["focusin", "focusout"]]) {
+        await t.tick(4900);
+        await event(begin);
+        await t.tick(9000);
+        expect(t.shown(), begin).toBe(true);
+        await event(end);
+      }
+      await t.tick(5000);
+      expect(t.shown()).toBe(false);
+    } finally { await t.dispose(); }
+  });
+
+  it("gives hits and scanning precedence while immersive, stacks on reveal, and hides both under blocking surfaces", async () => {
+    const t = setup();
+    try {
+      for (const search of [{ count: 2, scanning: false }, { count: 0, scanning: true }]) {
+        await t.render({ search, toolsRevealed: false });
+        expect(t.search()).toBe(true);
+        expect(t.button()).toBeNull();
+        await t.render({ toolsRevealed: true });
+        expect(t.button()?.closest(".is-raised.is-above-search-nav")).not.toBeNull();
+        await t.render({ blocked: true });
+        expect(t.search()).toBe(false);
+        expect(t.button()).toBeNull();
+        await t.render({ blocked: false });
+      }
+      await t.render({ search: { count: 0, scanning: false }, toolsRevealed: false });
+      expect(t.search()).toBe(false);
+      expect(t.button()).not.toBeNull();
+    } finally { await t.dispose(); }
+  });
+});

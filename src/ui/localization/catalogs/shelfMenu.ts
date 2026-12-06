@@ -27,6 +27,8 @@ export const shelfMenu = defineMessages("shelfMenu", {
   "shelfMenu.motion.reduce.detail": { zh: "只用淡入淡出，时间更短", note: "Detail under the reduce-motion switch." },
   "shelfMenu.battery": "阅读电量",
   "shelfMenu.battery.tip": "阅读栏显示电量",
+  "shelfMenu.returnPromptAutoHide": "自动收起返回提示",
+  "shelfMenu.returnPromptAutoHide.detail": "跳转后 5 秒收起提示，保留跳转历史。",
   "shelfMenu.titlebarAutoHide": "顶栏自动隐藏",
   "shelfMenu.titlebarAutoHide.tip": "阅读时顶栏自动隐藏，鼠标移到顶部时出现",
   "shelfMenu.statusBar": "阅读时系统状态栏",

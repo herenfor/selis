@@ -635,7 +635,8 @@ export const ReaderStageShell = memo(function ReaderStageShell({
           )}
           {ready && (
             <>
-              <SearchNavigationBar hidden={searchOpen} {...readerSearchUi.barProps} />
+              <SearchNavigationBar {...readerSearchUi.barProps} hidden={!stageControls.searchNavVisible}
+                placement={mobileChrome ? "phone" : "desktop"} raised={stageControls.toolsRevealed} />
               {(searchPresence.present || warming("search")) && (
                 <PanelPaintWarmup active={!searchPresence.present}>
                   <div
