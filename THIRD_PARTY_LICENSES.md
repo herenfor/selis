@@ -23,17 +23,17 @@ Each component remains subject to its respective license.
 | pixi-live2d-display (AI experimental avatar only) | 0.4.0 | MIT; bundled Cubism framework has its own license | https://github.com/guansss/pixi-live2d-display |
 | qrcode | 1.5.4 | MIT | https://github.com/soldair/node-qrcode |
 | LXGW WenKai Lite (subsetted WOFF2 under `src/assets/fonts/`) | 1.530 | SIL OFL 1.1 | https://github.com/lxgw/LxgwWenKai-Lite |
-| @tauri-apps/api | 2.11.1 | MIT OR Apache-2.0 | https://github.com/tauri-apps/tauri |
-| @tauri-apps/plugin-dialog | 2.7.2 | MIT OR Apache-2.0 | https://github.com/tauri-apps/plugins-workspace |
-| @tauri-apps/plugin-fs | 2.5.1 | MIT OR Apache-2.0 | https://github.com/tauri-apps/plugins-workspace |
-| @tauri-apps/plugin-opener | 2.5.4 | MIT OR Apache-2.0 | https://github.com/tauri-apps/plugins-workspace |
-| Tauri (Rust) | 2.11.5 | MIT OR Apache-2.0 | https://github.com/tauri-apps/tauri |
-| tauri-plugin-dialog | 2.7.2 | MIT OR Apache-2.0 | https://github.com/tauri-apps/plugins-workspace |
-| tauri-plugin-fs | 2.5.1 | MIT OR Apache-2.0 | https://github.com/tauri-apps/plugins-workspace |
-| tauri-plugin-opener | 2.5.4 | MIT OR Apache-2.0 | https://github.com/tauri-apps/plugins-workspace |
-| tauri-plugin-single-instance | 2.4.3 | MIT OR Apache-2.0 | https://github.com/tauri-apps/plugins-workspace |
-| tauri-plugin-updater (Windows) | 2.11.0 | MIT OR Apache-2.0 | https://github.com/tauri-apps/plugins-workspace |
-| minisign-verify (Windows updater signatures) | 0.2.5 | MIT | https://github.com/jedisct1/rust-minisign-verify |
+| @tauri-apps/api | 2.13.0 | MIT OR Apache-2.0 | https://github.com/tauri-apps/tauri |
+| @tauri-apps/plugin-dialog | 2.9.0 | MIT OR Apache-2.0 | https://github.com/tauri-apps/plugins-workspace |
+| @tauri-apps/plugin-fs | 2.8.0 | MIT OR Apache-2.0 | https://github.com/tauri-apps/plugins-workspace |
+| @tauri-apps/plugin-opener | 2.7.3 | MIT OR Apache-2.0 | https://github.com/tauri-apps/plugins-workspace |
+| Tauri (Rust) | 2.13.0 | MIT OR Apache-2.0 | https://github.com/tauri-apps/tauri |
+| tauri-plugin-dialog | 2.9.0 | MIT OR Apache-2.0 | https://github.com/tauri-apps/plugins-workspace |
+| tauri-plugin-fs | 2.8.0 | MIT OR Apache-2.0 | https://github.com/tauri-apps/plugins-workspace |
+| tauri-plugin-opener | 2.7.3 | MIT OR Apache-2.0 | https://github.com/tauri-apps/plugins-workspace |
+| tauri-plugin-single-instance | 2.5.5 | MIT OR Apache-2.0 | https://github.com/tauri-apps/plugins-workspace |
+| tauri-plugin-updater (Windows) | 2.14.1 | MIT OR Apache-2.0 | https://github.com/tauri-apps/plugins-workspace |
+| minisign-verify (Windows updater signatures) | 0.3.0 | MIT | https://github.com/jedisct1/rust-minisign-verify |
 | winreg (Windows installation identity) | 0.55.0 | MIT | https://github.com/gentoo90/winreg-rs |
 | serde | 1.0.229 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde |
 | serde_json | 1.0.151 | MIT OR Apache-2.0 | https://github.com/serde-rs/json |
@@ -92,15 +92,16 @@ Apache-2.0, whose full text is in `third-party-licenses/Apache-2.0.txt`.
 
 | Component | Version | License | Source |
 |---|---:|---|---|
-| AndroidX (activity, annotation, appcompat, core, fragment, lifecycle, webkit and their transitive AndroidX modules) | webkit 1.14.0, appcompat 1.7.1, activity 1.10.1, lifecycle 2.10.0, core 1.13.1 | Apache-2.0 | https://developer.android.com/jetpack/androidx |
-| Material Components for Android | 1.13.0 | Apache-2.0 | https://github.com/material-components/material-components-android |
-| Kotlin standard library | 2.0.21 | Apache-2.0 | https://github.com/JetBrains/kotlin |
+| AndroidX (activity, annotation, appcompat, core, fragment, lifecycle, webkit and their transitive AndroidX modules) | webkit 1.18.0, appcompat 1.8.0, activity 1.13.0, lifecycle 2.11.1, core 1.18.0 | Apache-2.0 | https://developer.android.com/jetpack/androidx |
+| Material Components for Android | 1.14.0 | Apache-2.0 | https://github.com/material-components/material-components-android |
+| Kotlin standard library | 2.4.21 | Apache-2.0 | https://github.com/JetBrains/kotlin |
 | kotlinx.coroutines | 1.9.0 | Apache-2.0 | https://github.com/Kotlin/kotlinx.coroutines |
 | Jackson (core, annotations, databind) | 2.15.3 | Apache-2.0 | https://github.com/FasterXML/jackson |
 | JetBrains Java annotations | 23.0.0 | Apache-2.0 | https://github.com/JetBrains/java-annotations |
 | JSpecify | 1.0.0 | Apache-2.0 | https://github.com/jspecify/jspecify |
 | Guava ListenableFuture | 1.0 | Apache-2.0 | https://github.com/google/guava |
 | Error Prone annotations | 2.15.0 | Apache-2.0 | https://github.com/google/error-prone |
+| rustls-platform-verifier (Android JVM component) | 0.2.0 | MIT OR Apache-2.0 | https://github.com/rustls/rustls-platform-verifier |
 
 The Tauri Android runtime (`tauri-android`) and the Android parts of the
 official dialog, fs and opener plugins are covered by the Tauri rows above.

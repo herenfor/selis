@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Dev builds load the Vite dev server over http://localhost:5173 and may talk
+     to LAN http endpoints, which is why the debug manifest placeholder sets
+     usesCleartextTraffic. Since rustls-platform-verifier 0.2.0 its AAR manifest
+     contributes a network security config, and a config overrides
+     usesCleartextTraffic; this debug-only resource keeps Dev permissive.
+     Release builds keep the library config (cleartext only to the certificate
+     revocation hosts the Android certificate verifier fetches lists from). -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

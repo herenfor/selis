@@ -1,4 +1,5 @@
 import java.util.Properties
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     id("com.android.application")
@@ -78,11 +79,18 @@ android {
             )
         }
     }
-    kotlinOptions {
-        jvmTarget = "1.8"
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
     buildFeatures {
         buildConfig = true
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget = JvmTarget.JVM_17
     }
 }
 
@@ -91,9 +99,11 @@ rust {
 }
 
 // WebDAV sync checks HTTPS certificates with Android's own verifier through
-// rustls-platform-verifier. Its small Kotlin part ships inside that Rust crate
-// as a local Maven repository; cargo metadata finds the locked copy.
-val rustlsPlatformVerifierMaven: File by lazy {
+// rustls-platform-verifier. Since 0.7.1 its Kotlin half no longer ships inside
+// the crate; it is published as `org.rustls:rustls-platform-verifier` in the
+// project's Maven archive. The published artifact version must match the locked
+// `rustls-platform-verifier-android` crate, so read that version from cargo.
+val rustlsPlatformVerifierVersion: String by lazy {
     val metadata = providers.exec {
         workingDir = rootProject.projectDir
         commandLine(
@@ -104,25 +114,24 @@ val rustlsPlatformVerifierMaven: File by lazy {
     }.standardOutput.asText.get()
     @Suppress("UNCHECKED_CAST")
     val packages = (groovy.json.JsonSlurper().parseText(metadata) as Map<String, Any?>)["packages"] as List<Map<String, Any?>>
-    val manifest = packages.first { it["name"] == "rustls-platform-verifier-android" }["manifest_path"] as String
-    File(File(manifest).parentFile, "maven")
+    packages.first { it["name"] == "rustls-platform-verifier-android" }["version"] as String
 }
 
 repositories {
     maven {
-        url = uri(rustlsPlatformVerifierMaven)
+        url = uri("https://github.com/rustls/rustls-platform-verifier/raw/maven-archive/android-release-support/maven/")
         metadataSources { mavenPom() }
     }
 }
 
 dependencies {
-    implementation("androidx.webkit:webkit:1.14.0")
-    implementation("androidx.appcompat:appcompat:1.7.1")
+    implementation("androidx.webkit:webkit:1.18.0")
+    implementation("androidx.appcompat:appcompat:1.8.0")
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
-    implementation("androidx.activity:activity-ktx:1.10.1")
-    implementation("com.google.android.material:material:1.12.0")
-    implementation("androidx.lifecycle:lifecycle-process:2.10.0")
-    implementation("rustls:rustls-platform-verifier:0.1.1")
+    implementation("androidx.activity:activity-ktx:1.13.0")
+    implementation("com.google.android.material:material:1.14.0")
+    implementation("androidx.lifecycle:lifecycle-process:2.11.1")
+    implementation("org.rustls:rustls-platform-verifier:$rustlsPlatformVerifierVersion")
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.1.4")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.5.0")
