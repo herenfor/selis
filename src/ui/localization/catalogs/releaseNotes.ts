@@ -2,6 +2,14 @@ import { defineMessages } from "../defineMessages";
 
 /** Release note bullets, referenced by version in config/releaseNotes. */
 export const releaseNotes = defineMessages("releaseNotes", {
+  "releaseNotes.0.4.16.mobileChapterNavigation": "手机端底栏进度条两侧新增上一章/下一章按钮；目录新增「定位到当前章节」，章节变化后重新打开目录会自动聚焦当前章。",
+  "releaseNotes.0.4.16.chapterLoadReuse": "显式跳转章节时复用已缓存的预加载内容，减少重复排版；大目录和普通章节的加载反馈更快，跳转后更准确地落在目标页。",
+  "releaseNotes.0.4.16.coreRuntimeSlimming": "Windows Core 版不再打包未使用的闭源 DirectML/ONNX 运行时，安装包更小，也消除了相应的许可证合规风险。",
+  "releaseNotes.0.4.16.touchDoubleTurn": "修复手机端触摸兼容点击造成的双翻页与落章跳页，单次点击或滑动只翻一页。",
+  "releaseNotes.0.4.16.floatingControlsLayout": "修复跳转返回浮标遮挡正文、无法关闭，以及搜索导航条在窄屏被挤到右侧的问题；浮标可关闭、滑动收起或自动隐藏，目录顶部渐变也不再遮住筛选和定位工具栏。",
+  "releaseNotes.0.4.16.keyboardModalRouting": "修复中文输入法按 Esc 误关面板、空格键误触书架按钮，以及嵌套弹窗被重复关闭的问题。",
+  "releaseNotes.0.4.16.storageCrashRecovery": "修复目录导入卡在 busy、Rust 资源释放时二次崩溃，以及大历史记录触发 localStorage 配额导致白屏；异常时可用错误边界重试或返回书架，长历史已迁移到 IndexedDB。",
+
   "releaseNotes.0.4.15.rapidWheelHandoff": "快速连续滚轮翻页跨章节时，经过插图页偶尔会停顿数秒才继续；现在章节交接会优先使用已就绪的页面，快速翻页更顺畅。",
 
   "releaseNotes.0.4.14.readerGuide": "书架设置新增「快捷键与常用功能」指南；触控端显示「触控手势与常用功能」，按平台列出翻页、搜索、书签和看图等操作。",

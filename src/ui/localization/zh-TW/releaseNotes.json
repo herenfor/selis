@@ -1,4 +1,12 @@
 {
+  "releaseNotes.0.4.16.mobileChapterNavigation": "手機版底欄進度條兩側新增上一章／下一章按鈕；目錄新增「定位到目前章節」，章節變更後重新開啟目錄會自動聚焦目前章節。",
+  "releaseNotes.0.4.16.chapterLoadReuse": "明確跳轉章節時重複使用已快取的預載內容，減少重複排版；大型目錄與一般章節的載入回饋更快，跳轉後更準確落在目標頁。",
+  "releaseNotes.0.4.16.coreRuntimeSlimming": "Windows Core 版不再封裝未使用的閉源 DirectML／ONNX 執行階段，安裝包更小，也消除相應的授權條款合規風險。",
+  "releaseNotes.0.4.16.touchDoubleTurn": "修正手機版觸控相容點擊造成的雙翻頁與落章跳頁，單次點擊或滑動只翻一頁。",
+  "releaseNotes.0.4.16.floatingControlsLayout": "修正跳轉返回浮標遮住內文、無法關閉，以及搜尋導覽列在窄螢幕被擠到右側的問題；浮標可關閉、滑動收起或自動隱藏，目錄頂部漸層也不再遮住篩選與定位工具列。",
+  "releaseNotes.0.4.16.keyboardModalRouting": "修正中文輸入法按 Esc 誤關面板、空白鍵誤觸書架按鈕，以及巢狀對話框被重複關閉的問題。",
+  "releaseNotes.0.4.16.storageCrashRecovery": "修正目錄匯入卡在 busy、Rust 資源釋放時二次崩潰，以及大型歷史記錄觸發 localStorage 配額導致白屏；異常時可用錯誤邊界重試或返回書架，大型歷史已遷移至 IndexedDB。",
+
   "releaseNotes.0.4.15.rapidWheelHandoff": "快速連續滾輪翻頁跨章節時，經過插圖頁偶爾會停頓數秒才繼續；現在章節交接會優先使用已就緒的頁面，快速翻頁更順暢。",
 
   "releaseNotes.0.4.14.readerGuide": "書架設定新增「快捷鍵與常用功能」指南；觸控裝置會顯示「觸控手勢與常用功能」，依平台列出翻頁、搜尋、書籤與檢視圖片等操作。",

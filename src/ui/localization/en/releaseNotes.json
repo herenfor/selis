@@ -1,4 +1,12 @@
 {
+  "releaseNotes.0.4.16.mobileChapterNavigation": "On phones, the reader footer now has Previous and Next chapter buttons beside the progress bar. The table of contents adds a Locate current chapter control and focuses the current chapter when you reopen it after a chapter change.",
+  "releaseNotes.0.4.16.chapterLoadReuse": "Explicit chapter jumps now reuse cached preloaded content and avoid redundant layout work. Large contents pages and regular chapters show loading feedback sooner, and jumps land on the intended page more reliably.",
+  "releaseNotes.0.4.16.coreRuntimeSlimming": "The Windows Core build no longer bundles the unused proprietary DirectML/ONNX runtime, reducing the installer size and removing the related license-compliance risk.",
+  "releaseNotes.0.4.16.touchDoubleTurn": "Fixed double page turns and skipped pages caused by touch compatibility clicks on phones. A single tap or swipe now turns one page.",
+  "releaseNotes.0.4.16.floatingControlsLayout": "Fixed the jump-back bubble covering the text and refusing to dismiss, and the search navigation bar being squeezed to the right on narrow screens. The bubble can now be closed, swiped away, or hidden automatically, and the contents fade no longer covers the filter and locate toolbar.",
+  "releaseNotes.0.4.16.keyboardModalRouting": "Fixed Esc closing panels while a Chinese input method is composing, Space accidentally activating bookshelf buttons, and nested dialogs being dismissed twice.",
+  "releaseNotes.0.4.16.storageCrashRecovery": "Fixed directory imports getting stuck in a busy state, a second Rust panic during resource release, and white screens when large histories exhausted localStorage. An error boundary can now retry or return to the bookshelf, and large histories move to IndexedDB.",
+
   "releaseNotes.0.4.15.rapidWheelHandoff": "Rapid scrolling across chapter boundaries could occasionally pause for several seconds on illustration pages. Chapter handoffs now prioritize pages that are already prepared, so fast page turns stay responsive.",
 
   "releaseNotes.0.4.14.readerGuide": "Bookshelf settings now include a Shortcuts and key features guide. On touch devices, it appears as Gestures and key features. The guide covers page turns, search, bookmarks, and viewing images on your platform.",

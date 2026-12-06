@@ -33,6 +33,20 @@ export const RELEASES_PAGE_URL = "https://github.com/herenfor/selis/releases";
 /** Bundled notes by version. About shows only the installed version's notes. */
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
   {
+    version: "0.4.16",
+    status: "released",
+    releasedOn: "2026-12-06",
+    items: [
+      { category: "new", textKey: "releaseNotes.0.4.16.mobileChapterNavigation" },
+      { category: "improved", textKey: "releaseNotes.0.4.16.chapterLoadReuse" },
+      { category: "improved", textKey: "releaseNotes.0.4.16.coreRuntimeSlimming" },
+      { category: "fixed", textKey: "releaseNotes.0.4.16.touchDoubleTurn" },
+      { category: "fixed", textKey: "releaseNotes.0.4.16.floatingControlsLayout" },
+      { category: "fixed", textKey: "releaseNotes.0.4.16.keyboardModalRouting" },
+      { category: "fixed", textKey: "releaseNotes.0.4.16.storageCrashRecovery" },
+    ],
+  },
+  {
     version: "0.4.15",
     status: "released",
     releasedOn: "2026-12-05",
