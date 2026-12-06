@@ -1,7 +1,7 @@
 import { effectivePageProgression } from "../render/settings";
 import { pageAxisSign } from "../render/pagedDirection";
 import { installPagedSwipe } from "../render/pagedSwipe";
-import { installPlainTap } from "../render/plainTap";
+import { installPlainTap, type PlainTapHandlers } from "../render/plainTap";
 import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ForwardRefExoticComponent, type RefAttributes } from "react";
 import { nextLinearIndex } from "../core/book";
 import type { ChapterState } from "../render/paginator";
@@ -33,6 +33,7 @@ export const ImageSpreadReaderView = forwardRef<ReaderHandle, Props>(function Im
   const rtl = effectivePageProgression(props.book.pageProgression, props.settings, props.book.fixedLayout) === "rtl";
   const leftHandle = useRef<ReaderHandle>(null);
   const rightHandle = useRef<ReaderHandle>(null);
+  const spreadSurface = useRef<HTMLDivElement>(null);
   const swipeSurface = useRef<HTMLDivElement>(null);
   const blankSurface = useRef<HTMLDivElement>(null);
   const swipeHint = useRef<HTMLDivElement>(null);
@@ -210,6 +211,26 @@ export const ImageSpreadReaderView = forwardRef<ReaderHandle, Props>(function Im
   const tapRouting = useReaderTapRouting();
   const tapRoutingRef = useRef(tapRouting);
   tapRoutingRef.current = tapRouting;
+  // Gutter and outer bands accept their own taps, never clicks retargeted from a leaf.
+  useEffect(() => {
+    const surface = spreadSurface.current;
+    const pages = swipeSurface.current;
+    if (!surface || !pages) return;
+    const handlers: PlainTapHandlers = {
+      selfOnly: true,
+      shouldIgnore: () => latest.current.inputPaused === true || latest.current.tabSuspended === true || !readyRef.current,
+      onTap: (tap) => {
+        const routing = tapRoutingRef.current;
+        const route = routeHostBlankTurn(routing, tap.clientX, tap.clientY);
+        if (!route || !routing) return;
+        routing.feedback.hold(edgeFeedbackKeyOf(route.side));
+        turnRef.current(route.direction);
+      },
+    };
+    const removeOuterTap = installPlainTap(surface, handlers);
+    const removeGutterTap = installPlainTap(pages, handlers);
+    return () => { removeGutterTap(); removeOuterTap(); };
+  }, []);
   // An empty leaf has no chapter iframe to own input. Give only this surface
   // the same detectors and preview path as a real leaf; iframe input stays local.
   useEffect(() => {
@@ -407,18 +428,7 @@ export const ImageSpreadReaderView = forwardRef<ReaderHandle, Props>(function Im
       </div>
     </div>;
   };
-  return <div className="reader-image-spread" data-image-spread-ready={ready}
-    onClick={(event) => {
-      // Real and empty leaves own their physical input. Only the remaining
-      // outer surface uses this click path, never their compatibility clicks.
-      if (event.target instanceof Element && event.target.closest(".reader, .reader-image-leaf.is-empty")) return;
-      // Same gate as the leaves and the wheel: no turn and no arrow while paused or not ready.
-      if (props.inputPaused || !ready) return;
-      const route = routeHostBlankTurn(tapRouting, event.clientX, event.clientY);
-      if (!route || !tapRouting) return;
-      tapRouting.feedback.hold(edgeFeedbackKeyOf(route.side));
-      turn(route.direction);
-    }}
+  return <div ref={spreadSurface} className="reader-image-spread" data-image-spread-ready={ready}
     onWheel={(event) => {
       // A leaf's ReaderView already owns its wheel events. Only fill the
       // blank leaf, gutter and outer-band paths without counting input twice.

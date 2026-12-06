@@ -125,6 +125,38 @@ describe("ChapterPaginator CSS Blob URL lifecycle", () => {
     expect(server.revokeAll).not.toHaveBeenCalled();
   });
 
+  it.each(["replace", "dispose"])("does not restore composited styles or touch scrollLeft on a dying viewer (%s)", async (action) => {
+    const { paginator, iframe } = makePaginator();
+    await paginator.load("old.xhtml");
+    const style = fakeStyle();
+    const read = vi.fn(() => 1200);
+    const write = vi.fn();
+    const viewer = Object.defineProperty({ style, querySelector: () => null }, "scrollLeft", { get: read, set: write });
+    const internals = Object.assign(paginator, {
+      viewer,
+      contentDoc: { defaultView: { matchMedia: () => ({ matches: true }) }, removeEventListener: vi.fn() },
+      pagedSwipe: {},
+    }) as unknown as { applyCompositedPagedScroll(preserveOffset: boolean): void };
+    internals.applyCompositedPagedScroll(false);
+    const setStyle = vi.spyOn(style, "setProperty");
+    const removeStyle = vi.spyOn(style, "removeProperty");
+
+    if (action === "replace") {
+      const loading = paginator.load("new.xhtml");
+      expect(iframe.src).toBe("about:blank");
+      await loading;
+    } else {
+      paginator.dispose();
+      expect(iframe.src).toBe("about:blank");
+    }
+
+    expect(read).not.toHaveBeenCalled();
+    expect(write).not.toHaveBeenCalled();
+    expect(setStyle).not.toHaveBeenCalled();
+    expect(removeStyle).not.toHaveBeenCalled();
+    if (action === "replace") paginator.dispose();
+  });
+
   it("sanitize 抛错时撤销已创建的局部 CSS URL，不留下 HTML URL", async () => {
     sanitizeMock.mockImplementationOnce(async (_html: string, opts: { makeUrl?: (text: string, mediaType: string) => string }) => {
       opts.makeUrl?.("failed css", "text/css");

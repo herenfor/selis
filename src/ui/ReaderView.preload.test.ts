@@ -1,4 +1,4 @@
-import type { ChapterPaginatorOptions } from "../render/paginator";
+import type { ChapterPaginatorOptions, WithinChapterNavigationOptions } from "../render/paginator";
 import { act, createElement, createRef, StrictMode, type ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_SETTINGS, type ReaderSettings } from "../render/settings";
@@ -105,6 +105,14 @@ class MockPaginator {
   getCurrentPath() { return this.path; }
   setNotes() {}
   setPage(page: number) { this.currentPage = page; }
+  navigateWithinCurrentChapter = vi.fn((options: WithinChapterNavigationOptions) => {
+    const page = options.toStart ? 0 : options.fallbackPage;
+    if (page == null) return false;
+    this.currentPage = page;
+    this.state = { ...this.state, currentPage: page };
+    return true;
+  });
+  jumpToAnchor = vi.fn();
   navigateToSearchTarget() { return "unresolved" as const; }
   closeForNavigation() {}
   clearSearchHighlight() {}
@@ -186,6 +194,82 @@ describe("ReaderView preload settings lifecycle", () => {
       vi.advanceTimersByTime(500);
     });
   };
+
+  it("promotes a ready non-adjacent TOC target and applies the fragment before publishing ready", async () => {
+    await render();
+    const active = instances[0];
+    await finish(active);
+    await finish(instances[1]);
+    const target = instances.find((p) => p.path === "2.xhtml")!;
+    await act(async () => { target.finish(); });
+    vi.mocked(props.onPageState).mockClear();
+    vi.mocked(props.onDisplayReady).mockClear();
+
+    props = { ...props, spineIndex: 2, anchorNonce: 1, anchor: "toc-section" };
+    await render();
+
+    expect(target.jumpToAnchor).toHaveBeenCalledWith("toc-section");
+    expect(target.callbacks.iframe.dataset.frameActive).toBe("true");
+    expect(target.load).toHaveBeenCalledTimes(1);
+    expect(active.load).toHaveBeenCalledTimes(1);
+    expect(props.onPageState).toHaveBeenCalledTimes(1);
+    expect(props.onPageState).toHaveBeenCalledWith(expect.objectContaining({ status: "ready" }));
+    expect(props.onDisplayReady).toHaveBeenCalledExactlyOnceWith(null);
+  });
+
+  it("finishes an in-flight explicit target in its existing slot", async () => {
+    await render();
+    const active = instances[0];
+    await finish(active);
+    const target = instances[1];
+
+    props = { ...props, spineIndex: 1, anchorNonce: 1 };
+    await render();
+    expect(target.setBackgroundIdleGate).toHaveBeenLastCalledWith(null);
+    await act(async () => { target.finish(); });
+
+    expect(target.callbacks.iframe.dataset.frameActive).toBe("true");
+    expect(target.load).toHaveBeenCalledTimes(1);
+    expect(active.load).toHaveBeenCalledTimes(1);
+  });
+
+  it("retains the departed TOC across a cold jump and returns to its saved position without reloading", async () => {
+    await render();
+    const toc = instances[0];
+    toc.pageCount = 83;
+    await act(async () => { toc.finish(); });
+    props = { ...props, spineIndex: 2, anchorNonce: 1 };
+    await render();
+    const target = instances.find((p) => p.path === "2.xhtml")!;
+    expect(target).not.toBe(toc);
+    await finish(target);
+    expect(toc.disposed).toBe(false);
+    expect(toc.load).toHaveBeenCalledTimes(1);
+    expect(instances.filter((p) => p.path === "0.xhtml")).toEqual([toc]);
+
+    const initialAnchor = { index: 17, ratio: 0.4, anchorTextOffset: 55, anchorTextSnippet: "entry" };
+    props = { ...props, spineIndex: 0, anchorNonce: 2, initialPage: 17, initialAnchor };
+    await render();
+    expect(toc.navigateWithinCurrentChapter).toHaveBeenCalledWith({ readingAnchor: initialAnchor, fallbackPage: 17 });
+    expect(toc.callbacks.iframe.dataset.frameActive).toBe("true");
+    expect(toc.currentPage).toBe(17);
+    expect(toc.load).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a ticketed restore on the load path even when a cached copy is ready", async () => {
+    await render();
+    await finish(instances[0]);
+    const spare = instances[1];
+    await act(async () => { spare.finish(); });
+    const ticket = { session: 8, request: 12, chapterPath: "1.xhtml" };
+
+    props = { ...props, spineIndex: 1, anchorNonce: 1, restoreTicket: ticket };
+    await render();
+
+    expect(spare.disposed).toBe(true);
+    const target = instances.find((p) => p.path === "1.xhtml" && !p.disposed)!;
+    expect(target.loadOptions).toMatchObject({ restoreTicket: ticket, reportRestore: true });
+  });
 
   it("书签回翻：目录反向滑入结束后恢复丝带，并保持容器内右侧位置", async () => {
     const handle = createRef<ReaderHandle>();

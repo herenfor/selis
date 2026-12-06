@@ -725,7 +725,7 @@ export class ChapterPaginator {
     }
   }
 
-  private applyCompositedPagedScroll(): void {
+  private applyCompositedPagedScroll(preserveOffset = true): void {
     const viewer = this.viewer;
     const coarse = this.prefersTouchPaging();
     if (!viewer || !this.pagedSwipe || this.scrollMode || !coarse) {
@@ -738,17 +738,17 @@ export class ChapterPaginator {
     }
     // 换章后旧 viewer 随旧文档丢弃，快照不再回写。
     this.compositedPagedScrollRestore = null;
-    const properties = ["overflow-x", "scrollbar-width", "touch-action"] as const;
+    const properties = ["overflow-x", "scrollbar-width", "touch-action", "overscroll-behavior-x"] as const;
     const snapshot = properties.map((property) => ({
       property,
       value: viewer.style.getPropertyValue(property),
       priority: viewer.style.getPropertyPriority(property),
     }));
-    const scrollLeft = viewer.scrollLeft;
+    const scrollLeft = preserveOffset ? viewer.scrollLeft : null;
     viewer.style.setProperty("overflow-x", "scroll", "important");
     viewer.style.setProperty("scrollbar-width", "none");
     viewer.style.setProperty("touch-action", "pan-y pinch-zoom");
-    viewer.scrollLeft = scrollLeft;
+    if (scrollLeft !== null) viewer.scrollLeft = scrollLeft;
     this.compositedPagedScrollRestore = () => {
       const left = viewer.scrollLeft;
       for (const item of snapshot) {
@@ -761,9 +761,9 @@ export class ChapterPaginator {
     this.syncNativeSnapViewer();
   }
 
-  private restoreCompositedPagedScroll(): void {
-    this.teardownNativeSnap();
-    if (this.compositedPagedScrollViewer === this.viewer) this.compositedPagedScrollRestore?.();
+  private restoreCompositedPagedScroll(discardDocument = false): void {
+    this.teardownNativeSnap(discardDocument);
+    if (!discardDocument && this.compositedPagedScrollViewer === this.viewer) this.compositedPagedScrollRestore?.();
     this.compositedPagedScrollRestore = null;
     this.compositedPagedScrollViewer = null;
   }
@@ -893,11 +893,11 @@ export class ChapterPaginator {
     this.nativeSnapListenersViewer = null;
   }
 
-  private teardownNativeSnap(): void {
-    this.disarmNativeSnap();
+  private teardownNativeSnap(discardDocument = false): void {
+    this.disarmNativeSnap(discardDocument);
     this.nativeGestureOrigin = null;
     this.removeNativeSnapListeners();
-    this.nativeSnapLayer?.remove();
+    if (!discardDocument) this.nativeSnapLayer?.remove();
     this.nativeSnapLayer = null;
     this.nativeSnapKey = "";
   }
@@ -1048,14 +1048,16 @@ export class ChapterPaginator {
     this.nativeSnapLivePage = null;
   }
 
-  private disarmNativeSnap(): void {
+  private disarmNativeSnap(discardDocument = false): void {
     this.clearNativeSnapSettle();
     this.clearNativeSnapLivePage();
     if (!this.nativeSnapArmed) return;
     this.nativeSnapArmed = false;
     this.nativeSnapScrolled = false;
-    this.nativeSnapListenersViewer?.style.removeProperty("scroll-snap-type");
-    this.viewer?.style.removeProperty("scroll-snap-type");
+    if (!discardDocument) {
+      this.nativeSnapListenersViewer?.style.removeProperty("scroll-snap-type");
+      this.viewer?.style.removeProperty("scroll-snap-type");
+    }
   }
 
   /**
@@ -1914,7 +1916,6 @@ export class ChapterPaginator {
           gestureSurface: viewer,
         });
       }
-      this.applyCompositedPagedScroll();
       if (this.onPlainTap) {
         this.plainTapCleanup?.();
         this.plainTapCleanup = installPlainTap(doc, {
@@ -2106,11 +2107,14 @@ export class ChapterPaginator {
     if (!this.scrollMode && !this.verticalMode) {
       this.rebuildTextIndexForCurrentDoc();
     }
-    if (this.backgroundIdleGate) {
+    // Images can change geometry while the background stage is suspended,
+    // even if promotion to the foreground is what releases the wait.
+    const contentFitFresh = !this.backgroundIdleGate;
+    if (!contentFitFresh) {
       if (!(await this.waitForBackgroundDomPermission(seq))) return false;
       this.displayGate.hold(seq);
     }
-    const ready = await this.recompute(true, seq);
+    const ready = await this.recompute(true, seq, { contentFitFresh });
     if (!ready || seq !== this.loadSeq || this.disposed) return false;
 
     // Exact search/note targets must be resolved before the display gate is
@@ -2424,7 +2428,6 @@ export class ChapterPaginator {
     }
     viewer.style.paddingTop = `${padTop}px`;
     viewer.style.paddingBottom = `${padBottom}px`;
-    this.applyCompositedPagedScroll();
     if (scrollMode || this.verticalMode) {
       viewer.style.columnCount = "auto";
       viewer.style.columnWidth = "auto";
@@ -2460,6 +2463,9 @@ export class ChapterPaginator {
     } else {
       viewer.style.removeProperty?.("--reader-page-height");
     }
+    // Install overflow alongside column CSS. A new viewer has no page offset
+    // to preserve, so its first layout can wait for the scrollWidth read.
+    this.applyCompositedPagedScroll(this.isDisplayReady);
     // 同步回流一次，确保 scrollWidth 反映新布局
     void viewer.scrollWidth;
     const waitController = new AbortController();
@@ -3308,7 +3314,12 @@ export class ChapterPaginator {
    * 元素 border-box 在当前叶里的可用宽：叶与各级块包含盒内容区求交，再减自身
    * 左右 margin（auto 按 0）。不能只信最近父盒——它自己可能已越出页面。
    */
-  private inlineBudgetFor(el: HTMLElement, leaf: InlineContentBounds, win: Window): number {
+  private inlineBudgetFor(
+    el: HTMLElement,
+    leaf: InlineContentBounds,
+    win: Window,
+    fragmentFor?: (el: Element, leaf: InlineContentBounds) => InlineContentBounds | null,
+  ): number {
     const viewer = this.viewer;
     const rtl = !this.scrollMode && this.flowProgression === "rtl";
     const boxes: InlineContentBounds[] = [];
@@ -3316,7 +3327,7 @@ export class ChapterPaginator {
       const cs = win.getComputedStyle(node);
       const display = cs.display.trim().toLowerCase();
       if (display === "inline" || display === "contents" || display === "ruby" || display === "ruby-text") continue;
-      const fragment = this.fragmentInLeaf(node, leaf);
+      const fragment = fragmentFor ? fragmentFor(node, leaf) : this.fragmentInLeaf(node, leaf);
       if (!fragment) continue;
       const startInset = rtl
         ? (parseFloat(cs.borderRightWidth) || 0) + (parseFloat(cs.paddingRight) || 0)
@@ -3331,6 +3342,67 @@ export class ChapterPaginator {
     const marginLeft = margins?.left === "auto" ? 0 : Math.max(0, parseFloat(cs.marginLeft) || 0);
     const marginRight = margins?.right === "auto" ? 0 : Math.max(0, parseFloat(cs.marginRight) || 0);
     return resolveAvailableInlineWidth(leaf, boxes, marginLeft + marginRight);
+  }
+
+  /** One read of each ancestor's fragments per write-free block-fit wave. */
+  private blockFitFragmentLookup(): (el: Element, leaf: InlineContentBounds) => InlineContentBounds | null {
+    const step = this.scrollMode ? 0 : this.effectiveColumnStep;
+    if (this.scrollMode) {
+      // Scroll mode has a single, stable leaf.
+      const cache = new WeakMap<Element, InlineContentBounds | null>();
+      return (el, leaf) => {
+        if (!cache.has(el)) cache.set(el, this.fragmentInLeaf(el, leaf));
+        return cache.get(el) ?? null;
+      };
+    }
+    if (!(step > 0) || !Number.isFinite(step)) return (el, leaf) => this.fragmentInLeaf(el, leaf);
+    type Fragment = { rect: InlineContentBounds; order: number };
+    const cache = new WeakMap<Element, { columns: Map<number, Fragment>; wide: Fragment[] }>();
+    let origin: number | undefined;
+    const overlap = (rect: InlineContentBounds, left: number, right: number) =>
+      Math.min(rect.right, right) - Math.max(rect.left, left);
+    return (el, leaf) => {
+      const start = origin ??= leaf.left;
+      const column = Math.round((leaf.left - start) / step);
+      let index = cache.get(el);
+      if (!index) {
+        const width = leaf.right - leaf.left;
+        const columns = new Map<number, Fragment>();
+        const wide: Fragment[] = [];
+        const rects = el.getClientRects();
+        for (let order = 0; order < rects.length; order++) {
+          const raw = rects[order];
+          if (!(raw.width > 0)) continue;
+          const rect = this.axisClientRect(raw);
+          if (rect.right - rect.left > 4 * step) {
+            // Do not allocate an entry for every column of a huge author box.
+            wide.push({ rect, order });
+            continue;
+          }
+          const first = Math.floor((rect.left - width - start) / step) + 1;
+          const last = Math.ceil((rect.right - start) / step) - 1;
+          for (let col = first; col <= last; col++) {
+            const left = start + col * step;
+            const best = columns.get(col);
+            if (!best || overlap(rect, left, left + width) > overlap(best.rect, left, left + width)) {
+              columns.set(col, { rect, order });
+            }
+          }
+        }
+        index = { columns, wide };
+        cache.set(el, index);
+      }
+      let best = index.columns.get(column);
+      let bestOverlap = best ? overlap(best.rect, leaf.left, leaf.right) : 0;
+      for (const candidate of index.wide) {
+        const amount = overlap(candidate.rect, leaf.left, leaf.right);
+        if (amount > bestOverlap || (amount > 0 && amount === bestOverlap && best && candidate.order < best.order)) {
+          best = candidate;
+          bestOverlap = amount;
+        }
+      }
+      return bestOverlap > 0 ? best!.rect : null;
+    };
   }
 
   /**
@@ -3431,6 +3503,7 @@ export class ChapterPaginator {
 
     for (let wave = 0; wave < 4; wave++) {
       const writes: ContentFitWrite[] = [];
+      const fragmentFor = this.blockFitFragmentLookup();
       const walk = (parent: Element): void => {
         for (const child of Array.from(parent.children ?? [])) {
           const el = child as HTMLElement;
@@ -3456,19 +3529,23 @@ export class ChapterPaginator {
               if (borderBoxW > 0.5) {
                 let fastSkip = false;
                 if (el.parentElement === viewer && !this.scrollMode && this.effectiveColumnWidth > 0) {
-                  const margins = readComputedHorizontalMarginSpecifiedValues(el);
-                  const ml = margins?.left === "auto" ? 0 : Math.max(0, parseFloat(cs.marginLeft) || 0);
-                  const mr = margins?.right === "auto" ? 0 : Math.max(0, parseFloat(cs.marginRight) || 0);
-                  if (borderBoxW + ml + mr <= this.effectiveColumnWidth + 0.5) {
-                    fastSkip = true;
+                  const ml = Math.max(0, parseFloat(cs.marginLeft) || 0);
+                  const mr = Math.max(0, parseFloat(cs.marginRight) || 0);
+                  const limit = this.effectiveColumnWidth + 0.5;
+                  fastSkip = borderBoxW + ml + mr <= limit;
+                  if (!fastSkip && borderBoxW <= limit) {
+                    const margins = readComputedHorizontalMarginSpecifiedValues(el);
+                    fastSkip = borderBoxW + (margins?.left === "auto" ? 0 : ml) + (margins?.right === "auto" ? 0 : mr) <= limit;
                   }
                 }
                 if (!fastSkip) {
-                  const rects = Array.from(el.getClientRects()).filter((rect) => rect.width > 0);
-                  if (rects.length > 0) {
-                    const leaf = this.contentLeafFor(this.leafAnchorFragment(this.axisClientRect(rects[0]), cs.float));
+                  const rects = el.getClientRects();
+                  let first = 0;
+                  while (first < rects.length && !(rects[first].width > 0)) first++;
+                  if (first < rects.length) {
+                    const leaf = this.contentLeafFor(this.leafAnchorFragment(this.axisClientRect(rects[first]), cs.float));
                     if (leaf) {
-                      const budget = this.inlineBudgetFor(el, leaf, win);
+                      const budget = this.inlineBudgetFor(el, leaf, win, fragmentFor);
                       const plan = planBlockWidthFit({
                         authoredBorderBoxWidth: borderBoxW,
                         availableBorderBoxWidth: budget,
@@ -4776,7 +4853,8 @@ export class ChapterPaginator {
 
   private async recompute(
     useAnchor: boolean,
-    loadSeq: number = this.loadSeq
+    loadSeq: number = this.loadSeq,
+    options?: { contentFitFresh: boolean },
   ): Promise<boolean> {
     // 章节代号校验：切章后旧章的延迟重排（图片加载防抖等）一律丢弃，
     // 否则旧 DOM 的锚点/页数会污染新章（表现：卡死在上一章末页）
@@ -4809,20 +4887,21 @@ export class ChapterPaginator {
         if (!(await this.measure(loadSeq))) return false;
         if (this.disposed || loadSeq !== this.loadSeq) return false;
         this.rebuildTextIndexForCurrentDoc();
-        return this.recompute(useAnchor, loadSeq);
+        return this.recompute(useAnchor, loadSeq, { contentFitFresh: true });
       }
     }
+    // Backdrop compensation runs after the fit in measure() and can change
+    // column fragments. Refit against that layout even without an idle wait.
+    if (!this.fixedLayout && (!options?.contentFitFresh || this.verticalMode || this.backdropCompatibilitySession?.applied)) {
+      this.applyContainedContentFit();
+    }
     if (this.scrollMode) {
-      if (!this.fixedLayout) this.applyContainedContentFit();
       this.recomputeScroll();
       const settled = !this.disposed && loadSeq === this.loadSeq;
       // 只有已稳定且仍属当前代次时才通知，过期结果不得触发宿主重测
       if (settled) this.onLayoutSettled?.();
       return settled;
     }
-    // 图片晚加载后的既有 recompute 链也要套用同一叶内适配，入口先还原上一轮
-    // 写入再量，不把补丁当成新的作者尺寸。
-    if (!this.fixedLayout) this.applyContainedContentFit();
     const sw = viewer.scrollWidth;
     const hasContent =
       viewer.children.length > 0 || (viewer.textContent ?? "").trim().length > 0;
@@ -4846,7 +4925,7 @@ export class ChapterPaginator {
         if (!(await this.measure(loadSeq))) return false;
         if (this.disposed || loadSeq !== this.loadSeq) return false;
         this.rebuildTextIndexForCurrentDoc();
-        return this.recompute(useAnchor, loadSeq);
+        return this.recompute(useAnchor, loadSeq, { contentFitFresh: true });
       }
     }
     this.recomputeInner(useAnchor, loadSeq);
@@ -5100,10 +5179,13 @@ export class ChapterPaginator {
     }
 
     if (this.textIndex) {
-      for (const range of this.textIndex.collectTextRanges(doc)) {
+      let range: Range | undefined;
+      for (const { node } of this.textIndex.nodes) {
         try {
-          const parent = range.startContainer.parentElement;
+          const parent = node.parentElement;
           if (parent?.closest?.('[data-reader="tail-spacer"]')) continue;
+          range ??= doc.createRange();
+          range.selectNodeContents(node);
           const rects = range.getClientRects();
           const clip = parent ? clipBounds.get(parent) : undefined;
           for (let i = 0; i < rects.length; i++) {
@@ -8527,7 +8609,9 @@ export class ChapterPaginator {
     this.cancelScrollAnimation();
     this.restoreScrollView();
     this.restoreExternalScrollOwnership();
-    this.restoreCompositedPagedScroll();
+    // Both callers replace this document with about:blank. Drop the scroll
+    // snapshot/listeners without a synchronous scrollLeft read/write on it.
+    this.restoreCompositedPagedScroll(true);
     this.pagedSwipeCleanup?.();
     this.pagedSwipeCleanup = null;
     this.plainTapCleanup?.();
@@ -8645,9 +8729,12 @@ export class ChapterPaginator {
   }
 
   private emit(s: ChapterState): void {
-    this.mediaPlayback?.stopIfOutsideViewport();
-    const targetPage = s.status === "ready" && typeof s.currentPage === "number" ? s.currentPage : undefined;
-    this.syncPageBackgroundSafe(targetPage);
+    // A loading state precedes cleanup of the previous iframe. Do not sample
+    // that document's viewport just to update media or a background it is losing.
+    if (s.status !== "loading") {
+      this.mediaPlayback?.stopIfOutsideViewport();
+      this.syncPageBackgroundSafe(s.status === "ready" ? s.currentPage : undefined);
+    }
     this.lastState = s;
     if (!this.disposed) this.onState(s);
   }

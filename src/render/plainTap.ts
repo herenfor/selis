@@ -22,6 +22,8 @@ export interface PlainTapInfo extends PlainTapPoint {
 
 export interface PlainTapHandlers {
   onTap(tap: PlainTapInfo): void;
+  /** Only handle presses and releases hit-tested directly on the installed surface. */
+  selfOnly?: boolean;
   shouldIgnore?: () => boolean;
   isBlankImageTap?: (target: Element | null, point: PlainTapPoint) => boolean;
   /** A double/triple click here turns pages, so it must not select a word. */
@@ -40,10 +42,10 @@ const TOUCH_GHOST_CLICK_MS = 350;
 const TOUCH_GHOST_CLICK_RADIUS_PX = 24;
 
 /**
- * A click synthesized from a touch. Its hit target is computed after touchend,
+ * A mouse event synthesized from a touch. Its hit target is computed after touchend,
  * so it can land on a different document than the one that owned the touch.
  */
-function isTouchCompatClick(event: MouseEvent): boolean {
+function isTouchCompatMouseEvent(event: MouseEvent): boolean {
   const pointerType = (event as PointerEvent).pointerType;
   if (pointerType === "touch") return true;
   return (event as MouseEvent & { sourceCapabilities?: { firesTouchEvents?: boolean } | null })
@@ -114,12 +116,16 @@ export function installPlainTap(target: Document | HTMLElement, handlers: PlainT
     if (!Number.isFinite(lastTouchX) || !Number.isFinite(lastTouchY)) return true;
     return Math.hypot(point.clientX - lastTouchX, point.clientY - lastTouchY) <= TOUCH_GHOST_CLICK_RADIUS_PX;
   };
-  const blocked = (target: EventTarget | null, point: PlainTapPoint): boolean =>
-    (isInteractiveTarget(target) && !handlers.isBlankImageTap?.(target as Element, point)) ||
+  const ownsTarget = (hit: EventTarget | null): boolean => !handlers.selfOnly || hit === target;
+  const blocked = (hit: EventTarget | null, point: PlainTapPoint): boolean =>
+    !ownsTarget(hit) ||
+    (isInteractiveTarget(hit) && !handlers.isBlankImageTap?.(hit as Element, point)) ||
     hasActiveSelection(doc) ||
     handlers.shouldIgnore?.() === true;
 
   const onTouchStart = (event: TouchEvent): void => {
+    resetMouse();
+    pressPointer = null;
     recordTouchPoint(event.touches[0]);
     if (event.touches.length !== 1 || blocked(event.target, event.touches[0])) {
       reset();
@@ -166,8 +172,10 @@ export function installPlainTap(target: Document | HTMLElement, handlers: PlainT
 
   const onPointerDown = (event: Event): void => {
     const pointer = event as PointerEvent;
+    resetMouse();
     lastPointerType = pointer.pointerType ?? "";
-    pressPointer = lastPointerType === "mouse" || lastPointerType === "pen" ? pointer.pointerId ?? 0 : null;
+    pressPointer = ownsTarget(event.target) && (lastPointerType === "mouse" || lastPointerType === "pen")
+      ? pointer.pointerId ?? 0 : null;
   };
 
   const fromMouse = (point: PlainTapPoint): boolean =>
@@ -175,7 +183,8 @@ export function installPlainTap(target: Document | HTMLElement, handlers: PlainT
 
   const onMouseDown = (event: MouseEvent): void => {
     resetMouse();
-    if (pressPointer === null || !fromMouse(event) || event.button !== 0 || blocked(event.target, event)) return;
+    if (pressPointer === null || isTouchCompatMouseEvent(event) || !fromMouse(event) || event.button !== 0 ||
+      blocked(event.target, event)) return;
     if (event.detail >= 2 && handlers.claimsRepeatClick?.(event) === true) event.preventDefault();
     mouseTracking = true;
     mouseX = event.clientX;
@@ -189,14 +198,25 @@ export function installPlainTap(target: Document | HTMLElement, handlers: PlainT
     }
   };
 
+  const matchesPointer = (event: MouseEvent, press: number): boolean => {
+    const pointerId = (event as PointerEvent).pointerId;
+    return !(pointerId > 0 && press > 0 && pointerId !== press);
+  };
+
+  const onMouseRelease = (event: MouseEvent): void => {
+    if (pressPointer === null || event.button !== 0 || isTouchCompatMouseEvent(event) ||
+      !matchesPointer(event, pressPointer)) return;
+    if (ownsTarget(event.target) && target.contains(event.target as Node | null)) return;
+    resetMouse();
+    pressPointer = null;
+  };
+
   const onClick = (event: MouseEvent): void => {
     if (!mouseTracking) return;
     resetMouse();
     const press = pressPointer;
     pressPointer = null;
-    const pointerId = (event as PointerEvent).pointerId;
-    if (isTouchCompatClick(event) || (typeof pointerId === "number" && pointerId > 0 && press !== null && press > 0 &&
-      pointerId !== press)) return;
+    if (press === null || isTouchCompatMouseEvent(event) || !matchesPointer(event, press)) return;
     if (!fromMouse(event) || event.button !== 0 || blocked(event.target, event)) return;
     if (Math.hypot(event.clientX - mouseX, event.clientY - mouseY) > MOVE_TOLERANCE_PX) return;
     handlers.onTap({
@@ -220,6 +240,12 @@ export function installPlainTap(target: Document | HTMLElement, handlers: PlainT
   target.addEventListener("mousedown", onMouseDown as EventListener, true);
   target.addEventListener("mousemove", onMouseMove as EventListener, { capture: true, passive: true });
   target.addEventListener("click", onClick as EventListener, true);
+  // An off-surface release may not deliver a click here to consume the press.
+  // Observe it at document capture so a later orphan click cannot borrow it.
+  if (target !== doc) {
+    doc.addEventListener("pointerup", onMouseRelease, true);
+    doc.addEventListener("mouseup", onMouseRelease, true);
+  }
 
   return () => {
     target.removeEventListener("touchstart", onTouchStart as EventListener, true);
@@ -231,5 +257,9 @@ export function installPlainTap(target: Document | HTMLElement, handlers: PlainT
     target.removeEventListener("mousedown", onMouseDown as EventListener, true);
     target.removeEventListener("mousemove", onMouseMove as EventListener, true);
     target.removeEventListener("click", onClick as EventListener, true);
+    if (target !== doc) {
+      doc.removeEventListener("pointerup", onMouseRelease, true);
+      doc.removeEventListener("mouseup", onMouseRelease, true);
+    }
   };
 }
