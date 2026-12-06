@@ -49,6 +49,7 @@
   "search.count.one": "{count} result",
   "search.none": "No results",
   "search.close": "Close Search",
+  "search.nav.exit": "Exit search and clear results",
   "search.view.originalSwitch": "Original text",
   "search.status.paused": "Search paused",
   "search.resume": "Resume search",

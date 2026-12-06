@@ -27,6 +27,7 @@ import {
 import type { RuntimeCapabilities } from "../platform/runtimeCapabilities";
 import type { ReaderSettings } from "../render/settings";
 import { readBatteryIndicatorEnabled, writeBatteryIndicatorEnabled } from "./batteryPreferences";
+import { readReturnPromptAutoHide, writeReturnPromptAutoHide } from "./returnPromptPreferences";
 import { uiText } from "./localization/UiLanguageProvider";
 import type { ReaderTapPreferences } from "./readerTapRegions";
 import { readTapRegionPreferences, writeTapRegionPreferences } from "./tapRegionPreferences";
@@ -51,6 +52,11 @@ export function useReaderPlatformPreferences({
   setShelfNotice,
   showReaderNotice,
 }: ReaderPlatformPreferencesDeps) {
+  const [returnPromptAutoHide, setReturnPromptAutoHide] = useState(readReturnPromptAutoHide);
+  const changeReturnPromptAutoHide = useCallback((enabled: boolean) => {
+    setReturnPromptAutoHide(enabled);
+    writeReturnPromptAutoHide(enabled);
+  }, []);
   const [batteryIndicatorEnabled, setBatteryIndicatorEnabled] = useState(readBatteryIndicatorEnabled);
   const changeBatteryIndicatorEnabled = useCallback((enabled: boolean) => {
     setBatteryIndicatorEnabled(enabled);
@@ -176,6 +182,8 @@ export function useReaderPlatformPreferences({
   }, [runtime.supportsVolumeKeyTurn, volumeKeyModes, volumeKeyGate]);
 
   return {
+    returnPromptAutoHide,
+    changeReturnPromptAutoHide,
     batteryIndicatorEnabled,
     changeBatteryIndicatorEnabled,
     changeTapRegionPreferences,

@@ -16,6 +16,7 @@ import type { useReaderPlatformPreferences } from "../../ui/useReaderPlatformPre
 import type { useUiText } from "../../ui/localization/UiLanguageProvider";
 import type { PortableProgressChoiceCandidate } from "./portableProgressHelpers";
 import type { ImportFolderTarget } from "../../ui/useBookImport";
+import { useReaderFloatingNavigation, type SearchActivity } from "./useReaderFloatingNavigation";
 
 type UiTextFn = ReturnType<typeof useUiText>["t"];
 type PlatformPreferences = ReturnType<typeof useReaderPlatformPreferences>;
@@ -61,6 +62,10 @@ export interface UseReaderInteractionControlsOptions {
   readonly readerDisplayReadyRef: Readonly<MutableRefObject<boolean>>;
   readonly navigationPendingRef: Readonly<MutableRefObject<boolean>>;
   readonly returnPromptShown: boolean;
+  readonly setReturnPromptShown: (shown: boolean) => void;
+  readonly returnPromptAutoHide: boolean;
+  readonly searchBar: SearchActivity;
+  readonly otherOverlayOpen: boolean;
   readonly volumeKeyTurn: boolean;
   readonly volumeKeyReverse: boolean;
   readonly volumeKeyGate: PlatformPreferences["volumeKeyGate"];
@@ -128,6 +133,10 @@ export function useReaderInteractionControls({
   readerDisplayReadyRef,
   navigationPendingRef,
   returnPromptShown,
+  setReturnPromptShown,
+  returnPromptAutoHide,
+  searchBar,
+  otherOverlayOpen,
   volumeKeyTurn,
   volumeKeyReverse,
   volumeKeyGate,
@@ -271,11 +280,13 @@ export function useReaderInteractionControls({
     handleHistoryForward();
   }, [handleHistoryForward, navigationPendingRef, readerDisplayReadyRef]);
 
-  // 手机：跳转后自动出现，或随阅读工具一起出现；PC：跳转后自动出现，常驻入口在标题栏。
-  const returnControlVisible =
-    (historyBackPlace !== null || historyForwardPlace !== null) &&
-    !isReaderPanelOpen && !isSidebarOpen && imageRequest === null &&
-    (returnPromptShown || (mobileChrome && readerToolsVisible));
+  const toolsRevealed = mobileChrome && readerToolsVisible;
+  const { searchNavVisible, returnControlVisible, dismiss, setInteracting } = useReaderFloatingNavigation({
+    history: readerHistory, shown: returnPromptShown, setShown: setReturnPromptShown,
+    autoHide: returnPromptAutoHide, toolsRevealed, search: searchBar,
+    blocked: view !== "reader" || !ready || foreground.kind !== "none" || isSidebarOpen ||
+      imageRequest !== null || otherOverlayOpen || Boolean(saveFailurePrompt || progressChoice),
+  });
 
   // Android volume keys share the keyboard page-turn guards: panels, the
   // bookmark menu and the image viewer own input while they are open.
@@ -325,6 +336,8 @@ export function useReaderInteractionControls({
   });
 
   const stageControls = useMemo(() => ({
+    searchNavVisible,
+    toolsRevealed,
     openAaFonts,
     openAaDisplay,
     changeAaColumns,
@@ -332,6 +345,8 @@ export function useReaderInteractionControls({
     chooseBookFromAa,
     handleReaderPlainTap,
   }), [
+    searchNavVisible,
+    toolsRevealed,
     openAaFonts,
     openAaDisplay,
     changeAaColumns,
@@ -341,6 +356,9 @@ export function useReaderInteractionControls({
   ]);
 
   const footerControls = useMemo(() => ({
+    searchNavVisible,
+    dismissReturnPrompt: dismiss,
+    setReturnControlInteracting: setInteracting,
     pageProgression,
     readerTapRegions,
     toggleSearchPanel,
@@ -352,6 +370,9 @@ export function useReaderInteractionControls({
     goHistoryBack,
     goHistoryForward,
   }), [
+    searchNavVisible,
+    dismiss,
+    setInteracting,
     pageProgression,
     readerTapRegions,
     toggleSearchPanel,

@@ -19,6 +19,7 @@
   "sidebar.toc.filter": "Filter chapters...",
   "sidebar.toc.filter.label": "Filter chapters",
   "sidebar.toc.filter.clear": "Clear filter",
+  "sidebar.toc.locate": "Locate current chapter",
   "sidebar.toc.empty": "No table of contents",
   "sidebar.toc.noMatch": "No matching chapters",
   "sidebar.toc.expand": "Expand subsections",

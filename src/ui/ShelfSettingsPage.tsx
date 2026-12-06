@@ -46,6 +46,8 @@ export interface ShelfSettingsPageProps {
   customThemes?: CustomThemeControls;
   batteryIndicatorEnabled?: boolean;
   onBatteryIndicatorChange?(enabled: boolean): void;
+  returnPromptAutoHide?: boolean;
+  onReturnPromptAutoHideChange?(enabled: boolean): void;
   titlebarAutoHide?: boolean;
   onTitlebarAutoHideChange?(enabled: boolean): void;
   preloadNextChapter?: boolean;
@@ -318,6 +320,8 @@ export function ShelfSettingsPage(props: ShelfSettingsPageProps) {
     onHideReaderSystemStatusBarChange: props.onHideReaderSystemStatusBarChange,
     batteryIndicatorEnabled: props.batteryIndicatorEnabled,
     onBatteryIndicatorChange: props.onBatteryIndicatorChange,
+    returnPromptAutoHide: props.returnPromptAutoHide,
+    onReturnPromptAutoHideChange: props.onReturnPromptAutoHideChange,
     titlebarAutoHide: props.titlebarAutoHide,
     onTitlebarAutoHideChange: props.onTitlebarAutoHideChange,
     preloadNextChapter: props.preloadNextChapter,

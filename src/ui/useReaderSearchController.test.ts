@@ -9,11 +9,13 @@ function setup(outcomes: Array<"committed" | "pending" | "failed">) {
   const dom = createReactDomHarness();
   const settleRef: { current: ((requestId: number, located: boolean) => void) | null } = { current: null };
   const openResults = vi.fn();
+  const clearSearchHighlight = vi.fn();
+  const setSearchQuery = vi.fn();
   const searchGenerationRef = { current: 1 };
   let state = { current: null as number | null, requests: 0 };
   let api!: ReturnType<typeof useReaderSearchController>;
   const base: Omit<ReaderSearchControllerOptions, "setSearchCurrentIndex" | "searchCurrentIndex"> = {
-    searchGenerationRef, searchQuery: "Alice", setSearchQuery: () => undefined,
+    searchGenerationRef, searchQuery: "Alice", setSearchQuery, clearSearchHighlight,
     searchView: "display", searchOriginsAvailable: false, handleSearchViewChange: () => undefined,
     searchStatus: "complete", searchCount: 20,
     searchProgress: { processed: 3, total: 3 },
@@ -40,7 +42,7 @@ function setup(outcomes: Array<"committed" | "pending" | "failed">) {
     return createElement("div", {}, String(state.current));
   }
   return {
-    dom, settleRef, openResults, searchGenerationRef,
+    dom, settleRef, openResults, searchGenerationRef, setSearchQuery, clearSearchHighlight,
     publishCount: async (count: number) => { base.searchCount = count; await dom.render(createElement(Host)); },
     current: () => api,
     currentIndex: () => state.current,
@@ -50,6 +52,21 @@ function setup(outcomes: Array<"committed" | "pending" | "failed">) {
 }
 
 describe("ER-0228 result navigation commit timing", () => {
+  it("exits search without reopening results, even if a pending chapter paints a late highlight", async () => {
+    const t = setup(["pending"]);
+    try {
+      await t.render();
+      await t.dom.run(() => t.current().barProps.onNext());
+      await t.dom.run(() => t.current().barProps.onClose());
+      expect(t.setSearchQuery).toHaveBeenCalledWith("");
+      expect(t.clearSearchHighlight).toHaveBeenCalledOnce();
+      await t.dom.run(() => t.settleRef.current?.(1, true));
+      expect(t.clearSearchHighlight).toHaveBeenCalledTimes(2);
+      expect(t.currentIndex()).toBeNull();
+      expect(t.openResults).not.toHaveBeenCalled();
+    } finally { await t.dispose(); }
+  });
+
   it("commits only what the reader confirmed, and waits for cross-chapter settle", async () => {
     const t = setup(["committed", "pending", "failed"]);
     try {

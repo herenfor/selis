@@ -311,7 +311,7 @@
 .sidebar-pane > * { flex-shrink: 0; }
 
 /* The virtual tree's offsetTop is measured in this native scroll container. */
-.sidebar-toc-pane { position: relative; overflow-anchor: none; }
+.sidebar-toc-pane { position: relative; overflow-anchor: none; padding-top: 0; }
 
 .sidebar-empty {
   display: flex;
@@ -330,12 +330,41 @@
   opacity: 0.7;
 }
 
-/* 目录快速过滤 */
+/* Keep Locate and the filter within reach even deep in the virtual list. */
+.sidebar-toc-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  padding: 4px 12px;
+  background: var(--panel-bg);
+  border-bottom: var(--hairline) solid var(--ui-border-subtle);
+}
+
 .sidebar-toc-filter-wrap {
   position: relative;
-  padding: 8px 12px 6px;
-  border-bottom: var(--hairline) solid var(--ui-border-subtle);
-  flex-shrink: 0;
+  flex: 1;
+  min-width: 0;
+}
+
+.sidebar-icon-btn.sidebar-toc-locate {
+  flex: none;
+  width: 36px;
+  height: 36px;
+}
+
+.sidebar-icon-btn.sidebar-toc-locate:disabled {
+  opacity: 0.35;
+  background: transparent;
+  cursor: default;
+}
+
+.sidebar-toc-locate:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .sidebar-toc-filter-input {
@@ -369,7 +398,7 @@
 
 .sidebar-toc-filter-clear {
   position: absolute;
-  right: 18px;
+  right: 5px;
   top: 50%;
   transform: translateY(-50%);
   border: none;

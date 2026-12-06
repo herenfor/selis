@@ -422,6 +422,8 @@ export function useReaderChromeRuntime({
   }, []);
 
   const {
+    returnPromptAutoHide,
+    changeReturnPromptAutoHide,
     batteryIndicatorEnabled,
     changeBatteryIndicatorEnabled,
     changeTapRegionPreferences,
@@ -633,6 +635,8 @@ export function useReaderChromeRuntime({
   ]);
 
   const platformPrefs = useMemo(() => ({
+    returnPromptAutoHide,
+    changeReturnPromptAutoHide,
     batteryIndicatorEnabled,
     changeBatteryIndicatorEnabled,
     changeTapRegionPreferences,
@@ -647,6 +651,8 @@ export function useReaderChromeRuntime({
     changeVolumeKeyReverse,
     volumeKeyGate,
   }), [
+    returnPromptAutoHide,
+    changeReturnPromptAutoHide,
     batteryIndicatorEnabled,
     changeBatteryIndicatorEnabled,
     changeTapRegionPreferences,

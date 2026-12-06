@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { MenuHamburgerIcon, ReaderBarContentsIcon, SearchIcon } from "./readerIcons";
+import { ChevronRightIcon, MenuHamburgerIcon, ReaderBarContentsIcon, SearchIcon } from "./readerIcons";
 import "./whisperFooter.css";
 import { FOOTER_REVEAL_EDGE_PX, useBottomEdgePointer } from "./readerPointerEdge";
 import {
@@ -894,6 +894,31 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
     ? toolsVisible
     : (!zenMode || footerReveal.revealed || isDragging);
 
+  const chapterJumpButton = (side: "left" | "right") => {
+    const previous = (side === "left") !== rtl;
+    const step = previous ? -1 : 1;
+    const label = t(previous ? "footer.chapter.previous" : "footer.chapter.next");
+    let target: number | undefined;
+    for (let i = chapterIndex + step; i >= 0 && i < totalChapters; i += step) {
+      if (!linearSpine || chapterCount === 0 || linearSpine[i]) {
+        target = i;
+        break;
+      }
+    }
+    return (
+      <button
+        type="button"
+        className="whisper-chapter-jump"
+        aria-label={label}
+        title={label}
+        disabled={target === undefined || !onSeekChapter}
+        onClick={() => { if (target !== undefined) onSeekChapter?.(target); }}
+      >
+        <ChevronRightIcon size={20} style={side === "left" ? { transform: "scaleX(-1)" } : undefined} />
+      </button>
+    );
+  };
+
   return (
     <>
       {/* 拖动专属全屏拦截罩：屏蔽所有其他选择、点击与交互，杜绝拖拽时抽搐或失焦 */}
@@ -925,7 +950,8 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
         aria-label={mobile ? t("footer.region.mobile") : t("footer.region.desktop")}
       >
         {/* 悬停展开的 Scrubber 互动条（24px 宽幅热区） */}
-        <div className="whisper-scrubber-wrap">
+        <div className="whisper-scrubber-wrap" dir={mobile ? "ltr" : undefined}>
+          {mobile && chapterJumpButton("left")}
           <div
             ref={trackRef}
             className={`whisper-scrubber-track${isDragging ? " is-dragging" : ""}${rtl ? " is-rtl" : ""}`}
@@ -975,6 +1001,7 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
               />
             </div>
           </div>
+          {mobile && chapterJumpButton("right")}
 
           {/* 悬停/拖拽预览浮窗提示 */}
           {(isHovered || isDragging) && (

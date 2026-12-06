@@ -27,6 +27,7 @@
   "readerMisc.highlight.cancel": "Cancel",
   "readerMisc.highlight.use": "Use",
   "readerMisc.return.group": "Jump history",
+  "readerMisc.return.dismiss": "Dismiss return prompt",
   "readerMisc.return.back": "Back",
   "readerMisc.return.backTo": "Back to {place}",
   "readerMisc.return.back.tip": "Return to where you were before the jump (Alt+←)",

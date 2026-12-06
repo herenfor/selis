@@ -14,6 +14,8 @@
   "footer.region.mobile": "Reading tools & progress",
   "footer.region.desktop": "Reading progress & navigation",
   "footer.scrubber": "Book reading progress",
+  "footer.chapter.previous": "Previous chapter",
+  "footer.chapter.next": "Next chapter",
   "footer.progress": "Reading progress",
   "footer.actions": "Reading tools",
   "footer.action.toc.label": "Contents, Bookmarks & Notes",

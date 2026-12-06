@@ -325,6 +325,8 @@ export const ShelfWorkspaceShell = memo(function ShelfWorkspaceShell({
         onVolumeKeyReverseChange={platformPrefs.changeVolumeKeyReverse}
         batteryIndicatorEnabled={runtime.platform === "android" ? platformPrefs.batteryIndicatorEnabled : undefined}
         onBatteryIndicatorChange={runtime.platform === "android" ? platformPrefs.changeBatteryIndicatorEnabled : undefined}
+        returnPromptAutoHide={platformPrefs.returnPromptAutoHide}
+        onReturnPromptAutoHideChange={platformPrefs.changeReturnPromptAutoHide}
         titlebarAutoHide={mobileChrome ? undefined : readerZenMode}
         onTitlebarAutoHideChange={onReaderZenModeChange}
         preloadNextChapter={settings.preloadNextChapter === true}

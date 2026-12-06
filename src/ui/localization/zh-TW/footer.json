@@ -14,6 +14,8 @@
   "footer.region.mobile": "閱讀工具與進度",
   "footer.region.desktop": "閱讀進度與導覽",
   "footer.scrubber": "全書閱讀進度",
+  "footer.chapter.previous": "上一章",
+  "footer.chapter.next": "下一章",
   "footer.progress": "閱讀進度",
   "footer.actions": "閱讀工具",
   "footer.action.toc.label": "目錄、書籤與筆記",

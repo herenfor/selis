@@ -6,12 +6,17 @@ import { tocOffsets, tocWindow, type TocRow } from "./sidebarToc";
 
 const WINDOW_THRESHOLD = 80;
 
+export interface TocLocateRequest {
+  key: string;
+  focusRow: boolean;
+}
+
 /**
  * Only this list updates its window. Scrolling never rebuilds the TOC or the drawer.
  * While not `live` (drawer closed or only prepared) it keeps its rows but does
  * not scroll, center, measure or write the remembered position.
  */
-export function SidebarTocList({ rows, activeKey, nested, filtering, memory, live = true, follow, onToggle, onNavigate }: {
+export function SidebarTocList({ rows, activeKey, nested, filtering, memory, live = true, follow, locate, onLocate, onToggle, onNavigate }: {
   rows: readonly TocRow[];
   activeKey?: string;
   nested: boolean;
@@ -20,6 +25,9 @@ export function SidebarTocList({ rows, activeKey, nested, filtering, memory, liv
   live?: boolean;
   /** Generation of memory.tocFollow to center on activeKey once; kept pending while a filter hides it. */
   follow?: number;
+  /** Local follow request from Locate or a changed chapter on reopen. */
+  locate?: TocLocateRequest;
+  onLocate(): void;
   onToggle(key: string, expand: boolean): void;
   onNavigate(href: string): void;
 }) {
@@ -41,13 +49,16 @@ export function SidebarTocList({ rows, activeKey, nested, filtering, memory, liv
   const syncWindow = (force = false) => {
     const list = root.current, pane = list?.closest<HTMLDivElement>(".sidebar-toc-pane");
     if (!list || !pane || !current.current.virtual) return;
-    const top = Math.max(0, pane.scrollTop - list.offsetTop);
-    const visible = tocWindow(current.current.offsets, top, pane.clientHeight, 0);
+    // Row offsets start below the sticky toolbar. The first unobscured pixel
+    // of the list is at scrollTop in that coordinate system.
+    const top = Math.max(0, pane.scrollTop);
+    const height = Math.max(0, pane.clientHeight - list.offsetTop);
+    const visible = tocWindow(current.current.offsets, top, height, 0);
     const old = current.current.rendered;
     // Keep a buffer so most native scroll frames do no React work at all.
     if (!force && (old.start === 0 || visible.start >= old.start + 3) &&
         (old.end === current.current.offsets.length - 1 || visible.end <= old.end - 3)) return;
-    const next = tocWindow(current.current.offsets, top, pane.clientHeight);
+    const next = tocWindow(current.current.offsets, top, height);
     const focused = document.activeElement?.closest<HTMLElement>("[data-toc-key]");
     const at = focused && list.contains(focused) ? current.current.rowByKey.get(focused.dataset.tocKey!) : undefined;
     if (at !== undefined && (at < next.start || at >= next.end)) list.focus({ preventScroll: true });
@@ -59,11 +70,7 @@ export function SidebarTocList({ rows, activeKey, nested, filtering, memory, liv
   useLayoutEffect(() => {
     if (!live) return;
     const list = root.current!, pane = list.closest<HTMLDivElement>(".sidebar-toc-pane")!;
-    const active = current.current.rowByKey.get(activeKey ?? "");
-    pane.scrollTop = memory.scrollTop.toc ?? (active === undefined ? 0 : Math.max(0,
-      list.offsetTop + current.current.offsets[active] - (pane.clientHeight - heights[Math.min(rows[active].entry.level, 3)]) / 2));
-    memory.scrollTop.toc = pane.scrollTop;
-    syncRef.current(true);
+    pane.scrollTop = memory.scrollTop.toc ?? 0;
     let frame = 0;
     const scroll = () => {
       memory.scrollTop.toc = pane.scrollTop;
@@ -79,24 +86,35 @@ export function SidebarTocList({ rows, activeKey, nested, filtering, memory, liv
     if (!live) return;
     const list = root.current!, pane = list.closest<HTMLDivElement>(".sidebar-toc-pane")!;
     const old = previousOffsets.current;
-    // A landed progress jump re-centers like a first open, including after re-measurement.
-    if (follow !== undefined && memory.tocFollow?.generation === follow && rowByKey.has(activeKey ?? "")) {
-      memory.tocFollow = undefined;
-      centerOnFirstOpen.current = true;
+    const active = rowByKey.get(activeKey ?? "");
+    // Both follow sources use the same centering path, including re-measurement.
+    // If the filter hides the entry, leave the request pending.
+    if (active !== undefined) {
+      if (follow !== undefined && memory.tocFollow?.generation === follow) {
+        memory.tocFollow = undefined;
+        centerOnFirstOpen.current = true;
+      }
+      if (locate && locate.key === activeKey) {
+        // On reopen the row may still be outside the virtual window. Use the
+        // same post-mount, preventScroll focus path as keyboard navigation.
+        if (locate.focusRow) pendingFocus.current = locate.key;
+        onLocate();
+        centerOnFirstOpen.current = true;
+      }
     }
     // A newly measured height must not move the visible row under the user's finger.
     if (centerOnFirstOpen.current) {
-      const active = rowByKey.get(activeKey ?? "");
       // The pane itself clamps the first and last entries to its scroll range.
-      if (active !== undefined) pane.scrollTop = Math.max(0, list.offsetTop + offsets[active]
-        - (pane.clientHeight - (offsets[active + 1] - offsets[active])) / 2);
-      memory.scrollTop.toc = pane.scrollTop;
-    } else if (old !== offsets && old.length === offsets.length && pane.scrollTop > list.offsetTop) {
-      const top = pane.scrollTop - list.offsetTop;
-      const first = tocWindow(old, top, 0, 0).start;
+      if (active !== undefined) {
+        const visibleHeight = pane.clientHeight - list.offsetTop;
+        const rowHeight = offsets[active + 1] - offsets[active];
+        pane.scrollTop = Math.max(0, offsets[active] - (visibleHeight - rowHeight) / 2);
+      }
+    } else if (old !== offsets && old.length === offsets.length && pane.scrollTop > 0) {
+      const first = tocWindow(old, pane.scrollTop, 0, 0).start;
       pane.scrollTop += offsets[first] - old[first];
-      memory.scrollTop.toc = pane.scrollTop;
     }
+    memory.scrollTop.toc = pane.scrollTop;
     previousOffsets.current = offsets;
     syncRef.current(true);
     const pending = pendingFocus.current;
@@ -128,7 +146,7 @@ export function SidebarTocList({ rows, activeKey, nested, filtering, memory, liv
       if (!observed.has(row.dataset.tocLevel!)) { observed.add(row.dataset.tocLevel!); observer.observe(row); }
     }
     return () => observer.disconnect();
-  }, [offsets, rendered.start, rendered.end, heights, memory, live, follow, activeKey, rowByKey]);
+  }, [offsets, rendered.start, rendered.end, heights, memory, live, follow, locate, onLocate, activeKey, rowByKey]);
 
   const focusRow = (at: number) => {
     const list = root.current!, pane = list.closest<HTMLDivElement>(".sidebar-toc-pane")!;
@@ -136,7 +154,7 @@ export function SidebarTocList({ rows, activeKey, nested, filtering, memory, liv
     focusedKey.current = key;
     pendingFocus.current = key;
     const top = list.offsetTop + offsets[at], bottom = list.offsetTop + offsets[at + 1];
-    if (top < pane.scrollTop) pane.scrollTop = top;
+    if (top < pane.scrollTop + list.offsetTop) pane.scrollTop = top - list.offsetTop;
     else if (bottom > pane.scrollTop + pane.clientHeight) pane.scrollTop = bottom - pane.clientHeight;
     memory.scrollTop.toc = pane.scrollTop;
     const mounted = list.querySelector<HTMLElement>(`[data-toc-key="${key}"]`);
@@ -145,6 +163,7 @@ export function SidebarTocList({ rows, activeKey, nested, filtering, memory, liv
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (!live) return;
     const at = rowByKey.get(focusedKey.current ?? activeKey ?? "") ?? 0;
     const row = rows[at];
     if (!row || event.altKey || event.ctrlKey || event.metaKey) return;

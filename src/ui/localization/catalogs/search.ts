@@ -53,6 +53,7 @@ export const search = defineMessages("search", {
   "search.count.one": { zh: "{count} 条", note: "Singular result count.", max: 12 },
   "search.none": { zh: "无结果", max: 12 },
   "search.close": "关闭搜索",
+  "search.nav.exit": "退出搜索并清除结果",
   "search.view.originalSwitch": { zh: "搜索原文", note: "Single switch replacing the old display/original segmented control: on = search the book's original text, off = search the displayed (converted) text.", max: 12 },
   "search.status.paused": "搜索已暂停",
   "search.resume": "继续搜索",

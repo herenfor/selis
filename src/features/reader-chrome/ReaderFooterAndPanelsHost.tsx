@@ -292,6 +292,9 @@ export const ReaderFooterAndPanelsHost = memo(function ReaderFooterAndPanelsHost
           forward={footerControls.historyForwardPlace}
           onBack={footerControls.goHistoryBack}
           onForward={footerControls.goHistoryForward}
+          onDismiss={footerControls.dismissReturnPrompt}
+          onInteractionChange={footerControls.setReturnControlInteracting}
+          aboveSearchNav={footerControls.searchNavVisible}
           placement={mobileChrome ? "phone" : "desktop"}
           raised={mobileChrome && readerToolsVisible}
         />
@@ -335,6 +338,8 @@ export const ReaderFooterAndPanelsHost = memo(function ReaderFooterAndPanelsHost
             onHideReaderSystemStatusBarChange={platformPrefs.changeHideReaderSystemStatusBar}
             batteryIndicatorEnabled={runtime.platform === "android" ? platformPrefs.batteryIndicatorEnabled : undefined}
             onBatteryIndicatorChange={runtime.platform === "android" ? platformPrefs.changeBatteryIndicatorEnabled : undefined}
+            returnPromptAutoHide={platformPrefs.returnPromptAutoHide}
+            onReturnPromptAutoHideChange={platformPrefs.changeReturnPromptAutoHide}
             titlebarAutoHide={mobileChrome ? undefined : readerZenMode}
             onTitlebarAutoHideChange={onReaderZenModeChange}
             preloadNextChapter={settings.preloadNextChapter === true}

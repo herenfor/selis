@@ -2738,6 +2738,9 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
           checkVisibleChapterRef.current?.();
           return true;
         },
+        clearSearchHighlight() {
+          for (const slot of slotsRef.current.values()) slot.paginator.clearSearchHighlight();
+        },
         navigateToSearchTarget(request) {
           const chapterPath = (request as { chapterPath?: string }).chapterPath;
           const el = containerRef.current;

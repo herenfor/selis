@@ -9,6 +9,7 @@ import { useReaderSearchView, useReaderSearchState, useReaderSearchRefs,
   useReaderSearchSession, useReaderSearchQuery, useReaderSearchPanel } from "./useReaderSearch";
 
 import { SearchResultWindowList } from "./SearchPanel";
+import { useReaderSearchController } from "./useReaderSearchController";
 
 const ports = vi.hoisted(() => ({ create: vi.fn() }));
 vi.mock("../render/textProjection/displaySearch", () => ({ createTextSearchSession: ports.create }));
@@ -48,6 +49,8 @@ function setup(renderWindow = false) {
   vi.useFakeTimers();
   const queries: Array<ReturnType<typeof fakeQuery> & { text: string; options: { onUpdate?(s: ReaderQuerySnapshot): void } }> = [];
   const sessions: Array<{ startQuery: ReturnType<typeof vi.fn>; dispose: ReturnType<typeof vi.fn> }> = [];
+  const clearSearchHighlight = vi.fn();
+  const settleRef = { current: null };
   ports.create.mockReset().mockImplementation(() => {
     const session = {
       startQuery: vi.fn((text: string, options: { onUpdate?(s: ReaderQuerySnapshot): void }) => {
@@ -73,7 +76,10 @@ function setup(renderWindow = false) {
     useReaderSearchSession(options);
     useReaderSearchQuery(options);
     const panel = useReaderSearchPanel({ ...state, ...refs, setSearchView: searchView.setSearchView });
-    return { ...searchView, ...state, ...refs, ...panel };
+    const { barProps } = useReaderSearchController({ ...options, ...panel, searchOriginsAvailable: false,
+      settleRef, clearSearchHighlight, onNavigate: () => ({ status: "committed", requestId: 1 }), openResults() {}, showNotice() {},
+    });
+    return { ...searchView, ...state, ...refs, ...panel, barProps };
   }
   let api!: ReturnType<typeof useHost>;
   function Host() {
@@ -84,7 +90,7 @@ function setup(renderWindow = false) {
       onSelect: () => undefined,
     });
   }
-  return { dom, queries, sessions, current: () => api,
+  return { dom, queries, sessions, clearSearchHighlight, current: () => api,
     render: () => dom.render(createElement(Host)),
     change: async (next: Partial<typeof context>) => { context = { ...context, ...next }; await dom.render(createElement(Host)); },
     advance: (ms: number) => dom.run(async () => { await vi.advanceTimersByTimeAsync(ms); }),
@@ -93,6 +99,33 @@ function setup(renderWindow = false) {
 }
 
 describe("current-book search: streaming query and retained results", () => {
+  it("Exit cancels a live scan, clears the painted hit, and ignores late results until a new query", async () => {
+    const t = setup();
+    try {
+      await t.render();
+      await t.dom.run(() => t.current().setSearchQuery("Alice"));
+      await t.advance(180);
+      const { query, publish } = t.queries[0];
+      await t.dom.run(() => publish({ status: "scanning", completed: 1, total: 3, count: 12 }));
+      await t.dom.run(() => t.current().ensureSearchRows(0, 4));
+      await t.dom.run(() => t.current().barProps.onNext());
+      expect(t.current().barProps.current).toBe(0);
+      await t.dom.run(() => t.current().barProps.onClose());
+      expect(query.cancel).toHaveBeenCalledOnce();
+      expect(t.clearSearchHighlight).toHaveBeenCalledOnce();
+      await t.dom.run(() => publish({ status: "complete", completed: 3, total: 3, count: 20 }));
+      await t.advance(1000);
+      expect(t.current().searchQuery).toBe("");
+      expect(t.current().searchPanelRowAt(0)).toBeUndefined();
+      expect(t.current().barProps).toMatchObject({ count: 0, scanning: false, current: null });
+      expect(t.queries).toHaveLength(1);
+      await t.dom.run(() => t.current().setSearchQuery("Alice"));
+      await t.advance(180);
+      expect(t.queries).toHaveLength(2);
+      expect(t.current().barProps.scanning).toBe(true);
+    } finally { await t.dispose(); }
+  });
+
   it("starts one query after the debounce and loads snippet windows on demand", async () => {
     const t = setup();
     try {

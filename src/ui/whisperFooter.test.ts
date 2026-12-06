@@ -83,6 +83,7 @@ describe("Zen UI WhisperFooter 微提示状态栏与跳页器契约（Packet B�
     const html = renderToStaticMarkup(createElement(WhisperFooter, baseProps));
     expect(html).toContain("whisper-scrubber-wrap");
     expect(html).toContain("whisper-scrubber-track");
+    expect(html).not.toContain("whisper-chapter-jump");
     expect(html).toContain("whisper-scrubber-fill");
     expect(html).toContain("whisper-chapter-tick");
     expect(html).toContain("序章");
@@ -159,6 +160,77 @@ describe("Zen UI WhisperFooter 微提示状态栏与跳页器契约（Packet B�
       createElement(WhisperFooter, { ...baseProps, mobile: true, currentPage: 5, pageCount: 11, chapterIndex: 436, totalChapters: 1382 })
     );
     expect(html).toContain("本章 6/11 页 · 437/1382 章 · 全书");
+  });
+});
+
+describe("mobile chapter quick-jump", () => {
+  const props: WhisperFooterProps = {
+    mobile: true, readingMode: "paginated", chapterIndex: 3, totalChapters: 7,
+    linearSpine: [false, true, false, false, false, true, false],
+  };
+
+  it.each([
+    { rtl: false, readingMode: "paginated", labels: ["上一章", "下一章"], targets: [1, 5] },
+    { rtl: true, readingMode: "scroll", labels: ["下一章", "上一章"], targets: [5, 1] },
+  ] as const)("flanks the track in $readingMode mode (rtl: $rtl) without starting a scrub", async ({ rtl, readingMode, labels, targets }) => {
+    const dom = createReactDomHarness();
+    const onSeekChapter = vi.fn(), onPreviewChange = vi.fn(), onCommitSeek = vi.fn();
+    try {
+      await dom.render(createElement(WhisperFooter, { ...props, rtl, readingMode, onSeekChapter, onPreviewChange, onCommitSeek }));
+      const row = dom.container.querySelector(".whisper-scrubber-wrap")!;
+      const [left, track, right] = Array.from(row.children);
+      expect(row.getAttribute("dir")).toBe("ltr"); // DOM order is visual order in both book directions.
+      expect(track.getAttribute("role")).toBe("slider");
+      expect(track.classList.contains("is-rtl")).toBe(rtl);
+      expect(left.querySelector("svg")?.style.transform).toBe("scaleX(-1)");
+      expect(right.querySelector("svg")?.style.transform).toBeFalsy();
+      dom.rect(track, { left: 54, width: 252, height: 4 });
+      const capture = vi.fn();
+      dom.define(track, "setPointerCapture", { value: capture });
+      for (const [i, button] of [left, right].entries()) {
+        expect(button.getAttribute("aria-label")).toBe(labels[i]);
+        expect(button.getAttribute("title")).toBe(labels[i]);
+        expect(button.hasAttribute("disabled")).toBe(false);
+        for (const event of ["pointerdown", "pointerup"]) {
+          await dom.dispatch(button, makePointerEvent(dom.window, event, { button: 0, pointerId: 1, clientX: 36 }));
+        }
+        await dom.click(button);
+      }
+      expect(onSeekChapter.mock.calls).toEqual(targets.map(index => [index]));
+      expect(capture).not.toHaveBeenCalled();
+      expect(onPreviewChange).not.toHaveBeenCalled();
+      expect(onCommitSeek).not.toHaveBeenCalled();
+    } finally {
+      await dom.dispose();
+    }
+  });
+
+  it.each([
+    { chapterIndex: 1, enabled: [5] },
+    { chapterIndex: 5, enabled: [1] },
+    { chapterIndex: 0, enabled: [1] }, // non-linear cover
+    { chapterIndex: 6, enabled: [5] }, // non-linear tail
+    { chapterIndex: 3, totalChapters: 5, enabled: [1] },
+    { chapterIndex: 3, linearSpine: undefined, enabled: [2, 4] },
+    { chapterIndex: 3, linearSpine: [false, false], enabled: [2, 4] },
+    { chapterIndex: 0, totalChapters: 1, linearSpine: undefined, enabled: [] },
+  ])("enables only reachable chapters ($chapterIndex → $enabled)", async ({ enabled, ...overrides }) => {
+    const dom = createReactDomHarness();
+    const onSeekChapter = vi.fn();
+    try {
+      await dom.render(createElement(WhisperFooter, { ...props, ...overrides, onSeekChapter }));
+      const buttons = [...dom.container.querySelectorAll<HTMLButtonElement>(".whisper-chapter-jump")];
+      expect(buttons.filter(button => !button.disabled)).toHaveLength(enabled.length);
+      for (const button of buttons) await dom.click(button);
+      expect(onSeekChapter.mock.calls).toEqual(enabled.map(index => [index]));
+    } finally {
+      await dom.dispose();
+    }
+  });
+
+  it("disables both buttons without a chapter seek handler", () => {
+    const html = renderToStaticMarkup(createElement(WhisperFooter, props));
+    expect(html.match(/class="whisper-chapter-jump"[^>]+ disabled=""/g)).toHaveLength(2);
   });
 });
 

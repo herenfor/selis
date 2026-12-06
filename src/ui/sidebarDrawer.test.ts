@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { SidebarDrawer, type SidebarDrawerProps } from "./SidebarDrawer";
+import { createSidebarNavigationMemory } from "./sidebarSwipe";
+import { createReactDomHarness } from "../test/reactDomHarness";
 import type { TocNode } from "../core/types";
 
 const sampleToc: TocNode[] = [
@@ -288,5 +290,174 @@ describe("Zen UI SidebarDrawer 组件与交互契约（Packet B）", () => {
     );
     expect(html).toContain("sidebar-bookmark-del-btn");
     expect(html).toContain("删除此书签");
+  });
+
+  describe("TOC locate and reopen", () => {
+    const toc: TocNode[] = Array.from({ length: 200 }, (_, i) => ({ label: `Chapter ${i}`, href: `c${i}.xhtml`, children: [] }));
+    toc[140].children = [{ label: "Part", href: "c140.xhtml#part", children: [
+      { label: "Section", href: "c140.xhtml#section", children: [] },
+    ] }];
+    const sectionHref = "c140.xhtml#section";
+    const sectionKey = "140.0.0";
+    const paneHeight = 600, toolbarHeight = 44, rowHeight = 32;
+    // Row midpoint (in pane coordinates) minus midpoint of the unobscured viewport.
+    const centered = (index: number) => toolbarHeight + (index + 0.5) * rowHeight - (toolbarHeight + paneHeight) / 2;
+
+    function setup() {
+      const getStyle = vi.fn(() => ({ height: `${rowHeight}px`, boxSizing: "border-box", transform: "none" }));
+      const dom = createReactDomHarness({ resizeObserver: true, animationFrames: 0, computedStyle: getStyle, matchMedia: () => true });
+      dom.metrics(dom.window.HTMLElement.prototype, { clientHeight: paneHeight, offsetTop: toolbarHeight });
+      // linkedom doesn't track document.activeElement when an element is focused.
+      let focused: HTMLElement | null = null;
+      dom.define(dom.window.document, "activeElement", { get: () => focused });
+      dom.define(dom.window.HTMLElement.prototype, "focus", {
+        value(this: HTMLElement) { focused = this; },
+      });
+      const memory = createSidebarNavigationMemory();
+      const onNavigateToc = vi.fn();
+      const render = (overrides: Partial<SidebarDrawerProps> = {}) => dom.render(createElement(SidebarDrawer, {
+        ...baseProps, warm: true, compact: true, navigationMemory: memory, toc, activeHref: "c120.xhtml", onNavigateToc, ...overrides,
+      }));
+      const pane = () => dom.container.querySelector<HTMLElement>(".sidebar-toc-pane")!;
+      const active = () => pane().querySelector('[aria-current="location"]')?.getAttribute("data-toc-key");
+      const locate = () => pane().querySelector<HTMLButtonElement>(".sidebar-toc-locate")!;
+      const input = () => pane().querySelector<HTMLInputElement>(".sidebar-toc-filter-input")!;
+      const scroll = (top: number) => {
+        pane().scrollTop = top;
+        return dom.dispatch(pane(), new dom.window.Event("scroll"));
+      };
+      return { dom, memory, onNavigateToc, render, pane, active, locate, input, scroll, getStyle };
+    }
+
+    it("clears a no-match filter, expands every ancestor and re-centers repeatedly on the same virtual row", async () => {
+      const { dom, memory, onNavigateToc, render, pane, active, locate, input, scroll } = setup();
+      try {
+        await render({ activeHref: sectionHref });
+        for (const key of ["140.0", "140"]) {
+          await dom.click(pane().querySelector(`[data-toc-key="${key}"] .sidebar-toc-toggle`)!);
+        }
+        expect(memory.tocExpanded?.size).toBe(0);
+        // linkedom: use the native value setter and a key event for React's input change.
+        const filter = input();
+        Object.assign(filter, { attachEvent() {}, detachEvent() {} });
+        await dom.dispatch(filter, new dom.window.Event("focusin", { bubbles: true }));
+        Object.getOwnPropertyDescriptor(Object.getPrototypeOf(filter), "value")!.set!.call(filter, "no matches");
+        await dom.dispatch(filter, new dom.window.Event("keyup", { bubbles: true }));
+        expect(memory.tocFilter).toBe("no matches");
+        expect(active()).toBeUndefined();
+        expect(locate().title).toBe("定位当前章节");
+        expect(locate().getAttribute("aria-label")).toBe(locate().title);
+
+        await dom.click(locate());
+        expect(input().value).toBe("");
+        expect(memory.tocFilter).toBe("");
+        expect(memory.tocExpanded).toEqual(new Set(["140", "140.0"]));
+        expect(active()).toBe(sectionKey);
+        expect(pane().scrollTop).toBe(centered(142));
+        expect(memory.scrollTop.toc).toBe(centered(142));
+        expect(pane().querySelectorAll('[role="treeitem"]').length).toBeLessThan(45);
+
+        await scroll(280.5);
+        expect(memory.scrollTop.toc).toBe(280.5);
+        await dom.click(locate());
+        expect(pane().scrollTop).toBe(centered(142));
+        expect(onNavigateToc).not.toHaveBeenCalled();
+      } finally {
+        await dom.dispose();
+      }
+    });
+
+    it("is disabled without an active TOC entry and absent if the TOC is empty", async () => {
+      const { dom, render, locate } = setup();
+      try {
+        await render({ toc: sampleToc, activeHref: "not-in-toc.xhtml" });
+        expect(locate().disabled).toBe(true);
+        await render({ toc: [] });
+        expect(locate()).toBeNull();
+      } finally {
+        await dom.dispose();
+      }
+    });
+
+    it("reveals the active branch again on same-chapter reopen without re-centering", async () => {
+      const { dom, render, memory, pane, scroll } = setup();
+      try {
+        await render({ activeHref: sectionHref });
+        await dom.click(pane().querySelector('[data-toc-key="140"] .sidebar-toc-toggle')!);
+        expect(memory.tocExpanded?.has("140")).toBe(false);
+        await scroll(180.5);
+        await render({ open: false, activeHref: sectionHref });
+        await render({ activeHref: sectionHref });
+        expect(memory.tocExpanded?.has("140")).toBe(true);
+        expect(memory.scrollTop.toc).toBe(180.5);
+        expect(pane().scrollTop).toBe(180.5);
+      } finally {
+        await dom.dispose();
+      }
+    });
+
+    it.each(["drawer", "tab"] as const)("centers and focuses the active row only after the chapter changes while away from the TOC %s", async away => {
+      const { dom, memory, render, pane, active, scroll } = setup();
+      const inactive: Partial<SidebarDrawerProps> = away === "drawer" ? { open: false } : { activeTab: "bookmarks" };
+      try {
+        await render();
+        expect(pane().scrollTop).toBe(centered(120));
+        await scroll(123.5);
+        const tabButton = dom.container.querySelector<HTMLElement>('[role="tab"]')!;
+        tabButton.focus();
+        await render(inactive);
+        await render();
+        expect(document.activeElement).toBe(tabButton);
+        expect(pane().scrollTop).toBe(123.5);
+        expect(memory.scrollTop.toc).toBe(123.5);
+
+        await render(inactive);
+        await render({ ...inactive, activeHref: sectionHref });
+        await scroll(16); // an inactive pane must not record a scroll event
+        expect(memory.tocLastActiveKey).toBe("120");
+        expect(memory.tocExpanded?.size).toBe(0);
+        expect(memory.scrollTop.toc).toBe(123.5);
+        expect(document.activeElement).toBe(tabButton);
+        await render({ activeHref: sectionHref });
+        expect(memory.tocLastActiveKey).toBe(sectionKey);
+        expect(active()).toBe(sectionKey);
+        expect(document.activeElement).toBe(pane().querySelector('[role="treeitem"][aria-current="location"]'));
+        expect(pane().scrollTop).toBe(centered(142));
+        expect(memory.scrollTop.toc).toBe(centered(142));
+
+        // A regular chapter change while continuously live doesn't pull the TOC away.
+        await scroll(80.25);
+        await render();
+        expect(memory.scrollTop.toc).toBe(80.25);
+        await render(inactive);
+        await render();
+        expect(pane().scrollTop).toBe(80.25);
+      } finally {
+        await dom.dispose();
+      }
+    });
+
+    it("keeps a prepared TOC unmeasured and defers auto-center behind a preserved filter", async () => {
+      const { dom, memory, render, pane, active, input, getStyle } = setup();
+      try {
+        memory.tocFilter = "Chapter 120";
+        await render({ open: false, activeHref: sectionHref });
+        expect(memory).toEqual({ scrollTop: {}, tocFilter: "Chapter 120" });
+        expect(getStyle).not.toHaveBeenCalled();
+        await render();
+
+        await render({ open: false });
+        await render({ activeHref: sectionHref });
+        expect(input().value).toBe("Chapter 120");
+        expect(active()).toBeUndefined();
+        expect(pane().scrollTop).toBe(0);
+        await dom.click(pane().querySelector(".sidebar-toc-filter-clear")!);
+        expect(active()).toBe(sectionKey);
+        expect(document.activeElement).toBe(pane().querySelector('[role="treeitem"][aria-current="location"]'));
+        expect(pane().scrollTop).toBe(centered(142));
+      } finally {
+        await dom.dispose();
+      }
+    });
   });
 });

@@ -125,9 +125,6 @@ export default function App() {
 
   const [readerHistory, setReaderHistory] = useState<ReaderNavigationHistory>(emptyReaderNavigationHistory);
   const [returnPromptShown, setReturnPromptShown] = useState(false);
-  useEffect(() => {
-    setReturnPromptShown(readerHistory.back.length > 0 || readerHistory.forward.length > 0);
-  }, [readerHistory]);
   const lastStablePositionRef = useRef<ReaderHistoryPosition>({ spineIndex: 0, page: 0, anchor: null });
   const persistShelfProgressRef = useRef<(explicit?: boolean) => void>(() => {});
   const onPageStatePublishedRef = useRef<((state: ChapterState) => void) | null>(null);
@@ -303,7 +300,7 @@ export default function App() {
   }, [handleShelfOpen, view]);
 
   const readerSearchUi = useReaderSearchControllerWiring({
-    core: searchCore, chapterShellStatus: chapterShellState.status,
+    core: searchCore, readerRef, chapterShellStatus: chapterShellState.status,
     readerTextProjectionPreferences: displayPrefs.readerTextProjectionPreferences,
     handleSearchNavigate: navigation.handleSearchNavigate, openPanel: foregroundActions.openPanel,
     showReaderNotice: chrome.showReaderNotice, setPreciseTarget, latestPreciseRequestRef,
@@ -333,7 +330,9 @@ export default function App() {
     imageRequest: chrome.imageRequest, imageRequestRef: chrome.imageRequestRef, saveFailurePrompt, progressChoice,
     isFullscreen: chrome.isFullscreen, fullscreenBusy: chrome.fullscreenBusy, readerHistory,
     readerDisplayReady: readerSession.readerDisplayReady, readerDisplayReadyRef: readerSession.readerDisplayReadyRef,
-    navigationPendingRef: readerSession.navigationPendingRef, returnPromptShown,
+    navigationPendingRef: readerSession.navigationPendingRef, returnPromptShown, setReturnPromptShown,
+    returnPromptAutoHide: chrome.platformPrefs.returnPromptAutoHide, searchBar: readerSearchUi.barProps,
+    otherOverlayOpen: Boolean(mobileMoreOpen || annotations.activeBookmarkPagesScreen || spaces.activeLetter || localCheckpointConflict),
     volumeKeyTurn: chrome.volumeKeyTurn, volumeKeyReverse: chrome.volumeKeyReverse,
     volumeKeyGate: chrome.volumeKeyGate, setShelfNotice: shelfNotices.setShelfNotice,
     showReaderNotice: chrome.showReaderNotice, readerRef, overlayHoverRef,

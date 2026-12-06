@@ -20,6 +20,8 @@
   "shelfMenu.motion.reduce.detail": "只用淡入淡出，時間更短",
   "shelfMenu.battery": "閱讀電量",
   "shelfMenu.battery.tip": "閱讀欄顯示電量",
+  "shelfMenu.returnPromptAutoHide": "自動收起返回提示",
+  "shelfMenu.returnPromptAutoHide.detail": "跳轉後 5 秒收起提示，保留跳轉歷史。",
   "shelfMenu.titlebarAutoHide": "頂欄自動隱藏",
   "shelfMenu.titlebarAutoHide.tip": "閱讀時頂欄自動隱藏，滑鼠移到頂部時出現",
   "shelfMenu.statusBar": "閱讀時系統狀態列",

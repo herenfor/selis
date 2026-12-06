@@ -20,6 +20,8 @@ export const footer = defineMessages("footer", {
   "footer.region.mobile": "阅读工具与进度",
   "footer.region.desktop": "阅读进度与导览",
   "footer.scrubber": "全书阅读进度",
+  "footer.chapter.previous": "上一章",
+  "footer.chapter.next": "下一章",
   "footer.progress": "阅读进度",
   "footer.actions": "阅读工具",
   "footer.action.toc.label": "目录、书签与笔记",

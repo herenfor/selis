@@ -20,6 +20,8 @@
   "shelfMenu.motion.reduce.detail": "Fades only, and shorter",
   "shelfMenu.battery": "Battery",
   "shelfMenu.battery.tip": "Show battery level in reading bar",
+  "shelfMenu.returnPromptAutoHide": "Auto-hide return prompt",
+  "shelfMenu.returnPromptAutoHide.detail": "Hide the prompt 5 seconds after a jump. Your jump history is kept.",
   "shelfMenu.titlebarAutoHide": "Auto-Hide Top Bar",
   "shelfMenu.titlebarAutoHide.tip": "Hide the top bar while reading; it shows when the pointer reaches the top",
   "shelfMenu.statusBar": "Status Bar",

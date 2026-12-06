@@ -30,6 +30,7 @@ export const readerMisc = defineMessages("readerMisc", {
   "readerMisc.highlight.cancel": { zh: "取消", max: 8 },
   "readerMisc.highlight.use": { zh: "使用", note: "Save the custom color and apply it.", max: 8 },
   "readerMisc.return.group": "跳转历史",
+  "readerMisc.return.dismiss": "收起返回提示",
   "readerMisc.return.back": { zh: "返回", max: 8 },
   "readerMisc.return.backTo": { zh: "返回 {place}", note: "Go back to where a jump started; {place} is a chapter name.", max: 24 },
   "readerMisc.return.back.tip": "回到跳转前的位置（Alt+←）",

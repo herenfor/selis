@@ -198,6 +198,8 @@ export interface ReaderHandle {
   navigateToSearchTarget(
     request: PreciseNavigationRequest & { chapterPath?: string },
   ): PreciseNavigationStatus;
+  /** Exit text search without moving the reader (not needed for non-text hosts). */
+  clearSearchHighlight?(): void;
   /** 脚注标记当前矩形（阅读区坐标系），弹层随重排重定位用。 */
   getFootnoteMarkerRect(): {
     left: number;
@@ -4393,6 +4395,9 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
           wheelTurnLimiter.reset();
         }
         return status;
+      },
+      clearSearchHighlight() {
+        paginatorRef.current?.clearSearchHighlight();
       },
       getFootnoteMarkerRect() {
         const owner = uiSlot();
