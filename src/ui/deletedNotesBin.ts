@@ -1,5 +1,7 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { deviceHistory } from "./deviceHistory";
 import { validateReaderNote, type ReaderNote } from "./notes";
+import type { ShelfSpaceSnapshot } from "./shelfSpaces";
 
 /** Notes and highlights kept per book after their delete was written. */
 export const DELETED_NOTES_PER_BOOK = 10;
@@ -24,7 +26,7 @@ function parseBin(raw: string | null): Bin {
   }
   if (!value || typeof value !== "object" || Array.isArray(value)) return {};
   const bin: Bin = {};
-  for (const [shelfId, list] of Object.entries(value)) {
+  for (const [shelfId, list] of Object.entries(value).slice(-DELETED_NOTES_BOOKS)) {
     if (!Array.isArray(list)) continue;
     const items = list.filter((item): item is DeletedNote =>
       Boolean(item) && Number.isFinite(item.deletedAtMs) && validateReaderNote(item.note).valid);
@@ -34,21 +36,7 @@ function parseBin(raw: string | null): Bin {
 }
 
 /** Recently deleted notes live on this device only (ER-0180): never synced. */
-export function readDeletedNotes(): Bin {
-  try {
-    return parseBin(localStorage.getItem(KEY));
-  } catch {
-    return {};
-  }
-}
-
-function writeDeletedNotes(bin: Bin): void {
-  try {
-    localStorage.setItem(KEY, JSON.stringify(bin));
-  } catch {
-    // Storage full or blocked: the list still works until the app closes.
-  }
-}
+export const updateDeletedNotes = deviceHistory(KEY, parseBin);
 
 /** Newest first, capped per book; the book just touched moves to the end of the object. */
 export function withDeletedNote(bin: Bin, shelfId: string, note: ReaderNote, deletedAtMs: number): Bin {
@@ -70,25 +58,31 @@ export function withoutDeletedNote(bin: Bin, shelfId: string, noteId: string): B
 }
 
 const NONE: readonly DeletedNote[] = [];
+// Each unlock gets its own snapshot. Closing it drops access to its in-memory bin.
+const privateBins = new WeakMap<ShelfSpaceSnapshot, Bin>();
 
-export function useDeletedNotes(currentShelfId: string | null) {
-  const [bin, setBin] = useState<Bin>(readDeletedNotes);
-  const update = useCallback((change: (bin: Bin) => Bin) => {
-    setBin((previous) => {
-      const next = change(previous);
-      if (next !== previous) writeDeletedNotes(next);
-      return next;
-    });
-  }, []);
+export function useDeletedNotes(currentShelfId: string | null, shelf: ShelfSpaceSnapshot) {
+  const current = useRef(shelf);
+  current.current = shelf;
+  const [snapshot, setSnapshot] = useState<{ shelf: ShelfSpaceSnapshot; bin: Bin }>();
+  const update = useCallback(async (change: (bin: Bin) => Bin = bin => bin) => {
+    let bin: Bin;
+    if (shelf.space.policy.persistsBrowserState) {
+      bin = await updateDeletedNotes(change);
+    } else {
+      bin = change(privateBins.get(shelf) ?? {});
+      privateBins.set(shelf, bin);
+    }
+    if (current.current === shelf) setSnapshot({ shelf, bin });
+  }, [shelf]);
+  useEffect(() => { void update(); }, [update]);
   const rememberDeleted = useCallback((shelfId: string, note: ReaderNote) => {
-    update((previous) => withDeletedNote(previous, shelfId, note, Date.now()));
+    const at = Date.now();
+    void update(bin => withDeletedNote(bin, shelfId, note, at));
   }, [update]);
   const forgetDeleted = useCallback((shelfId: string, noteId: string) => {
-    update((previous) => withoutDeletedNote(previous, shelfId, noteId));
+    void update(bin => withoutDeletedNote(bin, shelfId, noteId));
   }, [update]);
-  const deletedNotes = useMemo(
-    () => (currentShelfId ? bin[currentShelfId] ?? NONE : NONE),
-    [bin, currentShelfId],
-  );
+  const deletedNotes = currentShelfId && snapshot?.shelf === shelf ? snapshot.bin[currentShelfId] ?? NONE : NONE;
   return { deletedNotes, rememberDeleted, forgetDeleted };
 }

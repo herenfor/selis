@@ -1,4 +1,8 @@
 {
+  "startup.renderFailure": "This view could not be displayed",
+  "startup.retry": "Retry",
+  "startup.resetReader": "Reset reader settings",
+  "startup.storageFull": "Device storage is full. This change could not be saved.",
   "startup.mismatch.title": "Release Component Mismatch",
   "startup.mismatch.body": "The frontend and native backend are from different releases. Application startup has stopped.",
   "startup.failed.title": "Unable to Verify Release Components",

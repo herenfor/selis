@@ -31,6 +31,7 @@ import {
 } from "../../ui/useBookmarksAndNotes";
 import { usePendingNoteDelete, useVisibleChapterNotes } from "../../ui/pendingNoteDelete";
 import { useDeletedNotes } from "../../ui/deletedNotesBin";
+import { useActiveShelfSpace } from "../../ui/shelfSpaces";
 import { useHighlightPreferences } from "../../ui/highlightPreferences";
 import { uiText } from "../../ui/localization/UiLanguageProvider";
 import type { ReaderHandle } from "../../ui/ReaderView";
@@ -191,7 +192,8 @@ export function useReaderAnnotations({
   });
 
   // 最近删除（ER-0180）：删除真正写入后记到本机，可从侧栏恢复。
-  const { deletedNotes, rememberDeleted, forgetDeleted } = useDeletedNotes(currentShelfId);
+  const shelfSpace = useActiveShelfSpace();
+  const { deletedNotes, rememberDeleted, forgetDeleted } = useDeletedNotes(currentShelfId, shelfSpace);
   const commitNoteDelete = useCallback(async (shelfId: string, noteId: string) => {
     const note = shelfEntriesRef.current.find((entry) => entry.id === shelfId)?.notes?.find((item) => item.id === noteId);
     const result = await deleteNoteIn(shelfId, noteId);

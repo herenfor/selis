@@ -1,4 +1,5 @@
-import { shelfSpaceStorage } from "../shelfSpaces";
+import { safeLocalStorage } from "../../platform/safeLocalStorage";
+import { activeShelfSpace, shelfSpaceStorage } from "../shelfSpaces";
 
 /**
  * 「这本书不再提示」的设备本地记录。按书（contentHash，缺失时退回 bookKey）
@@ -32,7 +33,6 @@ export function dismissBookWarning(
 }
 
 /** 生产存储：跟随当前书架空间的持久化策略。 */
-export const bookWarningStorage: WarningStorage = {
-  getItem: (key) => shelfSpaceStorage.getItem(key),
-  setItem: (key, value) => shelfSpaceStorage.setItem(key, value),
-};
+export function bookWarningStorage(): WarningStorage {
+  return activeShelfSpace().policy.persistsBrowserState ? safeLocalStorage : shelfSpaceStorage;
+}

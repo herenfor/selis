@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useSyncExternalStore, type ReactNode } from "react";
 import type { MessageKey } from "./catalog";
+import { safeLocalStorage } from "../../platform/safeLocalStorage";
 import {
   createUiLanguageStore,
   translate,
@@ -23,10 +24,8 @@ function systemLanguages(): readonly string[] {
 export function createAppUiLanguageStore(): UiLanguageStore {
   return createUiLanguageStore({
     // A host that refuses storage follows the system language; writes then fail visibly.
-    read: () => {
-      try { return localStorage.getItem(UI_LANGUAGE_STORAGE_KEY); } catch { return null; }
-    },
-    write: (preference) => localStorage.setItem(UI_LANGUAGE_STORAGE_KEY, preference),
+    read: () => safeLocalStorage.getItem(UI_LANGUAGE_STORAGE_KEY),
+    write: (preference) => safeLocalStorage.setItem(UI_LANGUAGE_STORAGE_KEY, preference),
     systemLanguages,
   });
 }
@@ -59,8 +58,7 @@ export interface UiText extends UiLanguageSnapshot {
   t: Translate;
   /** Count-dependent text: tn("search.results", n, { count: n }). */
   tn: TranslatePlural;
-  /** Throws when the choice cannot be stored; callers show that failure. */
-  setPreference(preference: UiLanguagePreference): void;
+  setPreference(preference: UiLanguagePreference): boolean;
 }
 
 /** Subscribe a component to the UI language. Every component that renders app text calls this. */

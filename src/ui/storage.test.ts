@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { safeLocalStorage, STORAGE_QUOTA_NOTICE } from "../platform/safeLocalStorage";
 import { readSavedSettings, savedTheme, toSavedReaderSettings, writeSavedSettings } from "./storage";
 import { DEFAULT_SETTINGS } from "../render/settings";
 
@@ -24,6 +25,22 @@ afterEach(() => {
 });
 
 describe("saved reader settings", () => {
+  it.each(["null", "[]", "true", "17", '"dark"', "{", '{"fontSizePx":NaN}'])("defaults malformed settings: %s", raw => {
+    installStorage().set("epub-reader:settings", raw);
+    expect(readSavedSettings()).toEqual({});
+  });
+
+  it("validates each field independently, including numeric overflow and nested margin sides", () => {
+    installStorage().set("epub-reader:settings", `{
+      "fontSizePx":1e999, "uiScale":0.2, "fontWeight":901, "wordSpacingPx":-1, "lineHeight":1.75,
+      "fontSource":"book", "customCss":true, "headingFontName":7, "theme":"sepia", "themeColors":"bad",
+      "txtIndent":"false", "pageDirection":"rtl", "turnAnimation":{}, "readingMode":"vertical",
+      "columnsPerView":2, "gapPx":999, "pageMarginsPx":{"top":null,"bottom":-5,"left":0,"right":20},
+      "customFonts":["blob:stale"]
+    }`);
+    expect(readSavedSettings()).toEqual({ theme: "sepia", lineHeight: 1.75, columnsPerView: 2,
+      gapPx: 24, spreadGapMode: "auto", pageMarginsPx: { left: 0, right: 20 } });
+  });
   it("round-trips advanced choices without retaining resolved fonts or session resources", () => {
     const values = installStorage();
     const settings = {
@@ -116,5 +133,42 @@ describe("saved reader settings", () => {
     expect(savedTheme(dark)).toBe("c:141b26a9b8c96ea8dc");
     expect(savedTheme({ theme: "gray" })).toBe("gray");
     expect(savedTheme({ theme: "solarized" as never, themeColors: "c:bad" as never })).toBeUndefined();
+  });
+});
+
+describe("best-effort localStorage", () => {
+  const full = () => { throw new DOMException("Full", "QuotaExceededError"); };
+
+  it("evicts only rebuildable caches and retries the original write once", () => {
+    const values = installStorage();
+    for (const key of ["epub-reader-chapter-counts-v1", "epub-reader-shelf-place-v1", "epub-reader:deleted-notes", "selis:reading-log:v1"]) values.set(key, "keep");
+    localStorage.removeItem = key => { values.delete(key); };
+    const set = vi.spyOn(localStorage, "setItem").mockImplementationOnce(full);
+    expect(writeSavedSettings({ theme: "gray" })).toBe(true);
+    expect(set).toHaveBeenCalledTimes(2);
+    expect([...values.keys()]).toEqual(["epub-reader:deleted-notes", "selis:reading-log:v1", "epub-reader:settings"]);
+    expect(readSavedSettings().theme).toBe("gray");
+  });
+
+  it("notifies without throwing when eviction is not enough", () => {
+    installStorage();
+    localStorage.removeItem = vi.fn();
+    const set = vi.spyOn(localStorage, "setItem").mockImplementation(full);
+    const events = Object.assign(new EventTarget(), { Event });
+    const notify = vi.fn();
+    events.addEventListener(STORAGE_QUOTA_NOTICE, notify);
+    vi.stubGlobal("window", events);
+    try {
+      expect(writeSavedSettings({})).toBe(false);
+      expect(set).toHaveBeenCalledTimes(2);
+      expect(notify).toHaveBeenCalledTimes(1);
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it("tolerates SecurityError even when accessing the storage property", () => {
+    Object.defineProperty(globalThis, "localStorage", { configurable: true, get() { throw new DOMException("Blocked", "SecurityError"); } });
+    expect(readSavedSettings()).toEqual({});
+    expect(writeSavedSettings({})).toBe(false);
+    expect(() => safeLocalStorage.removeItem("test")).not.toThrow();
   });
 });

@@ -39,6 +39,8 @@ import { useResponsiveEnvironment } from "./ui/responsiveEnvironment";
 import { useBookSession } from "./ui/useBookSession";
 import { useReaderSession } from "./ui/useReaderSession";
 import { useReaderSettings } from "./ui/useReaderSettings";
+import { ErrorBoundary } from "./ui/ErrorBoundary";
+import type { SavedSettings } from "./ui/storage";
 import { useShelfReturn } from "./ui/useShelfReturn";
 import { useProgressRuntime } from "./ui/useProgressRuntime";
 import { useReaderNavigation } from "./ui/useReaderNavigation";
@@ -55,7 +57,7 @@ import { useUiText } from "./ui/localization/UiLanguageProvider";
 import "./ui/readerDisplaySettings.css";
 import "./ui/themeTransition.css";
 
-export default function App() {
+export default function App({ savedSettings }: { savedSettings: SavedSettings }) {
   const { t } = useUiText();
   const runtime = getRuntimeCapabilities();
   const responsive = useResponsiveEnvironment();
@@ -77,7 +79,7 @@ export default function App() {
   const { progressStore, chapterShellState, chapterStateRef } = progressState;
   const readerSession = useReaderSession(() => activeSessionRef.current?.generation);
   const { dispatchReaderSession } = readerSession;
-  const { settings, setSettings, uiScale, settingsActions } = useReaderSettings();
+  const { settings, setSettings, uiScale, settingsActions } = useReaderSettings(savedSettings);
 
   const [spineIndex, setSpineIndex] = useState(0);
   const spineIndexRef = useRef(spineIndex);
@@ -455,59 +457,61 @@ export default function App() {
           onClearTextIndex={spaces.handleClearTextIndex} onCorpusConcurrencyChange={spaces.handleCorpusConcurrencyChange}
           onShelfOpen={handleShelfOpen} setShelfNotice={shelfNotices.setShelfNotice}
         />
-        <ReaderStageShell
-          runtime={runtime} view={view} hasActiveLetter={spaces.activeLetter !== null} ready={ready} phase={phase}
-          mobileChrome={mobileChrome} phoneChrome={phoneChrome} book={book} server={server} bookKey={bookKey}
-          currentShelfId={currentShelfId} spineIndex={spineIndex} anchor={anchor} anchorNonce={anchorNonce}
-          startAtEnd={startAtEnd} initialAnchor={initialAnchor} initialPage={initialPage}
-          initialAlignment={initialAlignment} initialRestoreTicket={readerSession.initialRestoreTicket}
-          preciseTarget={preciseTarget} displayedOnce={readerSession.displayedOnce}
-          readerLoadFeedback={session.readerLoadFeedback} chapterShellState={chapterShellState}
-          settings={settings} settingsActions={settingsActions}
-          sharedTabChapterSettings={chrome.sharedTabChapterSettings} readerChapterSettings={chrome.readerChapterSettings}
-          displayPrefs={displayPrefs.stageDisplayPrefs} stageControls={interactions.stageControls}
-          onPresentationChange={navigation.handlePresentationChange} onChooseBooks={shelfImports.handleChooseBooks}
-          menuOpen={surfaces.menuOpen} displaySettingsOpen={surfaces.displaySettingsOpen}
-          fontSettingsOpen={surfaces.fontSettingsOpen} searchOpen={surfaces.searchOpen}
-          assistantOpen={surfaces.assistantOpen} selectionContext={surfaces.selectionContext}
-          footnote={surfaces.footnote} noteComposer={surfaces.noteComposer} shareDraft={surfaces.shareDraft}
-          bookWarning={session.bookWarning} bookWarningReport={session.bookWarningReport}
-          openingAa={session.openingPanels.aa} onPrepareAaPanel={session.prepareAaPanel} warming={session.warming}
-          onToggleLog={chrome.handleToggleLog} logItemCount={chrome.logItems.length} setForeground={setForeground}
-          openTransient={foregroundActions.openTransient} openComposer={foregroundActions.openComposer}
-          openShare={foregroundActions.openShare} closePanel={foregroundActions.closePanel}
-          closeForeground={foregroundActions.closeForeground}
-          requestCloseForeground={foregroundActions.requestCloseForeground}
-          showMenuSubview={foregroundActions.showMenuSubview} fontLibrary={chrome.fontLibrary}
-          fontNativeDragActive={fontNativeDragActive} readerSearchUi={readerSearchUi}
-          aiRuntimeSnapshot={chrome.aiRuntimeSnapshot} enableAi={chrome.enableAi} disableAi={chrome.disableAi}
-          contentHashByIdRef={contentHashByIdRef} shelfEntries={shelfState.shelfEntries}
-          readerPriorityBusyRef={searchCore.readerPriorityBusyRef} onSearchNavigate={navigation.handleSearchNavigate}
-          onShelfOpen={handleShelfOpen} readerTabsVisible={session.readerTabsVisible} keptTabs={session.keptTabs}
-          activeGeneration={activeSessionRef.current?.generation ?? 0} readerRef={readerRef}
-          onBindTabHandle={session.bindTabHandle} onBackgroundPageState={session.recordBackgroundPageState}
-          onBackgroundDisplayReady={session.recordBackgroundDisplayReady} sidebarDock={chrome.sidebarDock}
-          readerIdleGate={chrome.readerIdleGate} tapRegions={chrome.tapRegions}
-          onPageState={chapterCallbacks.onPageState} onVisibleChapterChange={chapterCallbacks.handleVisibleChapterChange}
-          onReaderDisplayReady={chapterCallbacks.handleReaderDisplayReady}
-          onRequestChapter={chapterCallbacks.handleRequestChapter} onIssues={chrome.handleIssues}
-          onInternalNavigate={navigation.handleInternalNavigate} onCaptureReaderHistory={navigation.captureReaderHistory}
-          onReaderNavigationUnresolved={chapterCallbacks.handleReaderNavigationUnresolved}
-          onUserReadingPositionChange={chapterCallbacks.handleUserReadingPositionChange}
-          onReaderRestoreResult={chapterCallbacks.handleReaderRestoreResult} onExternalLink={chrome.handleExternalLink}
-          onFootnoteClose={chrome.handleFootnoteClose} onFootnoteAnchor={navigation.handleFootnoteAnchor}
-          overlayHoverRef={overlayHoverRef} onImageActivation={chrome.handleImageActivation}
-          imageRequest={chrome.imageRequest} onCloseImageOverlay={chrome.closeImageOverlay}
-          onSaveViewerImage={chrome.handleSaveViewerImage} currentReaderPosition={navigation.currentReaderPosition}
-          commitReaderHistorySnapshot={navigation.commitReaderHistorySnapshot} onTocNavigate={navigation.handleTocNavigate}
-          onPreciseNavigationStatus={chapterCallbacks.handlePreciseNavigationStatus}
-          onContentFractionSettled={navigation.handleContentFractionSettled}
-          onContentFractionCancelled={navigation.handleContentFractionCancelled}
-          onContentFractionFailed={navigation.handleContentFractionFailed}
-          onUserProgressSample={navigation.handleUserProgressSample} annotations={annotations.stageAnnotations}
-          noteComposerDirtyRef={noteComposerDirtyRef} setRuntimeIssues={setRuntimeIssues}
-          showReaderNotice={chrome.showReaderNotice}
-        />
+        <ErrorBoundary resetKey={view} onReset={displayPrefs.resetDefaults} onBackToShelf={session.handleBackToShelf}>
+          <ReaderStageShell
+            runtime={runtime} view={view} hasActiveLetter={spaces.activeLetter !== null} ready={ready} phase={phase}
+            mobileChrome={mobileChrome} phoneChrome={phoneChrome} book={book} server={server} bookKey={bookKey}
+            currentShelfId={currentShelfId} spineIndex={spineIndex} anchor={anchor} anchorNonce={anchorNonce}
+            startAtEnd={startAtEnd} initialAnchor={initialAnchor} initialPage={initialPage}
+            initialAlignment={initialAlignment} initialRestoreTicket={readerSession.initialRestoreTicket}
+            preciseTarget={preciseTarget} displayedOnce={readerSession.displayedOnce}
+            readerLoadFeedback={session.readerLoadFeedback} chapterShellState={chapterShellState}
+            settings={settings} settingsActions={settingsActions}
+            sharedTabChapterSettings={chrome.sharedTabChapterSettings} readerChapterSettings={chrome.readerChapterSettings}
+            displayPrefs={displayPrefs.stageDisplayPrefs} stageControls={interactions.stageControls}
+            onPresentationChange={navigation.handlePresentationChange} onChooseBooks={shelfImports.handleChooseBooks}
+            menuOpen={surfaces.menuOpen} displaySettingsOpen={surfaces.displaySettingsOpen}
+            fontSettingsOpen={surfaces.fontSettingsOpen} searchOpen={surfaces.searchOpen}
+            assistantOpen={surfaces.assistantOpen} selectionContext={surfaces.selectionContext}
+            footnote={surfaces.footnote} noteComposer={surfaces.noteComposer} shareDraft={surfaces.shareDraft}
+            bookWarning={session.bookWarning} bookWarningReport={session.bookWarningReport}
+            openingAa={session.openingPanels.aa} onPrepareAaPanel={session.prepareAaPanel} warming={session.warming}
+            onToggleLog={chrome.handleToggleLog} logItemCount={chrome.logItems.length} setForeground={setForeground}
+            openTransient={foregroundActions.openTransient} openComposer={foregroundActions.openComposer}
+            openShare={foregroundActions.openShare} closePanel={foregroundActions.closePanel}
+            closeForeground={foregroundActions.closeForeground}
+            requestCloseForeground={foregroundActions.requestCloseForeground}
+            showMenuSubview={foregroundActions.showMenuSubview} fontLibrary={chrome.fontLibrary}
+            fontNativeDragActive={fontNativeDragActive} readerSearchUi={readerSearchUi}
+            aiRuntimeSnapshot={chrome.aiRuntimeSnapshot} enableAi={chrome.enableAi} disableAi={chrome.disableAi}
+            contentHashByIdRef={contentHashByIdRef} shelfEntries={shelfState.shelfEntries}
+            readerPriorityBusyRef={searchCore.readerPriorityBusyRef} onSearchNavigate={navigation.handleSearchNavigate}
+            onShelfOpen={handleShelfOpen} readerTabsVisible={session.readerTabsVisible} keptTabs={session.keptTabs}
+            activeGeneration={activeSessionRef.current?.generation ?? 0} readerRef={readerRef}
+            onBindTabHandle={session.bindTabHandle} onBackgroundPageState={session.recordBackgroundPageState}
+            onBackgroundDisplayReady={session.recordBackgroundDisplayReady} sidebarDock={chrome.sidebarDock}
+            readerIdleGate={chrome.readerIdleGate} tapRegions={chrome.tapRegions}
+            onPageState={chapterCallbacks.onPageState} onVisibleChapterChange={chapterCallbacks.handleVisibleChapterChange}
+            onReaderDisplayReady={chapterCallbacks.handleReaderDisplayReady}
+            onRequestChapter={chapterCallbacks.handleRequestChapter} onIssues={chrome.handleIssues}
+            onInternalNavigate={navigation.handleInternalNavigate} onCaptureReaderHistory={navigation.captureReaderHistory}
+            onReaderNavigationUnresolved={chapterCallbacks.handleReaderNavigationUnresolved}
+            onUserReadingPositionChange={chapterCallbacks.handleUserReadingPositionChange}
+            onReaderRestoreResult={chapterCallbacks.handleReaderRestoreResult} onExternalLink={chrome.handleExternalLink}
+            onFootnoteClose={chrome.handleFootnoteClose} onFootnoteAnchor={navigation.handleFootnoteAnchor}
+            overlayHoverRef={overlayHoverRef} onImageActivation={chrome.handleImageActivation}
+            imageRequest={chrome.imageRequest} onCloseImageOverlay={chrome.closeImageOverlay}
+            onSaveViewerImage={chrome.handleSaveViewerImage} currentReaderPosition={navigation.currentReaderPosition}
+            commitReaderHistorySnapshot={navigation.commitReaderHistorySnapshot} onTocNavigate={navigation.handleTocNavigate}
+            onPreciseNavigationStatus={chapterCallbacks.handlePreciseNavigationStatus}
+            onContentFractionSettled={navigation.handleContentFractionSettled}
+            onContentFractionCancelled={navigation.handleContentFractionCancelled}
+            onContentFractionFailed={navigation.handleContentFractionFailed}
+            onUserProgressSample={navigation.handleUserProgressSample} annotations={annotations.stageAnnotations}
+            noteComposerDirtyRef={noteComposerDirtyRef} setRuntimeIssues={setRuntimeIssues}
+            showReaderNotice={chrome.showReaderNotice}
+          />
+        </ErrorBoundary>
       </div>
       <ReaderFooterAndPanelsHost
         runtime={runtime} view={view} ready={ready} phase={phase} setPhase={setPhase} setView={setView}

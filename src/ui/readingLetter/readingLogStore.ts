@@ -1,9 +1,11 @@
 import type { ShelfEntry } from "../shelf/types";
+import { deviceHistory } from "../deviceHistory";
 
 export const READING_LOG_STORAGE_KEY = "selis:reading-log:v1";
 export const MAX_DELTA_SECONDS = 180;
 export const MIN_DELTA_SECONDS = 5;
 const MAX_LOG_DAYS = 800;
+const MAX_LOG_BOOKS = 4096;
 
 export interface DayReadingRecord {
   books: Record<string, number>;
@@ -112,13 +114,21 @@ export function toMonthKey(year: number, month: number): string {
   return `${year}-${String(month).padStart(2, "0")}`;
 }
 
-function pruneOldDays(days: Record<string, DayReadingRecord>): Record<string, DayReadingRecord> {
-  const keys = Object.keys(days).sort();
-  if (keys.length <= MAX_LOG_DAYS) return days;
-  const keep = keys.slice(keys.length - MAX_LOG_DAYS);
-  const next: Record<string, DayReadingRecord> = {};
-  for (const k of keep) next[k] = days[k];
-  return next;
+/** Evict oldest dates, or oldest inserted metadata for books without a date key. */
+function bounded<T>(records: Record<string, T>, limit: number, byDate = false): Record<string, T> {
+  const keys = Object.keys(records);
+  if (keys.length <= limit) return records;
+  if (byDate) keys.sort();
+  return Object.fromEntries(keys.slice(-limit).map(key => [key, records[key]]));
+}
+
+function boundLog(log: ReadingLogData): ReadingLogData {
+  return {
+    version: 1,
+    days: bounded(log.days, MAX_LOG_DAYS, true),
+    bookMeta: bounded(log.bookMeta, MAX_LOG_BOOKS),
+    longestByMonth: bounded(log.longestByMonth, MAX_LOG_DAYS, true),
+  };
 }
 
 /** Records a small verified reading-time increment into a pure ReadingLogData snapshot. */
@@ -155,12 +165,12 @@ export function recordReadingDelta(
     ? { day: input.now.getDate(), bookKey: input.bookKey, seconds: candidateSession }
     : prevLongest;
 
-  return {
+  return boundLog({
     version: 1,
-    days: pruneOldDays({ ...log.days, [dk]: nextDay }),
+    days: { ...log.days, [dk]: nextDay },
     bookMeta: { ...log.bookMeta, [input.bookKey]: nextMeta },
     longestByMonth: { ...log.longestByMonth, [mk]: nextLongest },
-  };
+  });
 }
 
 /** Marks a book as finished during the month of `now` if not already recorded. */
@@ -175,7 +185,7 @@ export function markBookFinishedInLog(
   const prev = log.bookMeta[bookKey];
   const mk = toMonthKey(now.getFullYear(), now.getMonth() + 1);
   if (prev?.finishedMonth) return log;
-  return {
+  return boundLog({
     ...log,
     bookMeta: {
       ...log.bookMeta,
@@ -185,7 +195,7 @@ export function markBookFinishedInLog(
         finishedMonth: mk,
       },
     },
-  };
+  });
 }
 
 function buildEntryIndex(entries: readonly ShelfEntry[]): Map<string, ShelfEntry> {
@@ -398,27 +408,20 @@ export function buildAnnualLetterData(
   };
 }
 
-export function readReadingLog(storage: Pick<Storage, "getItem"> = localStorage): ReadingLogData {
+function parseLegacyLog(raw: string | null): ReadingLogData {
   try {
-    const raw = storage.getItem(READING_LOG_STORAGE_KEY);
     if (!raw) return emptyReadingLog();
     const parsed = JSON.parse(raw) as Partial<ReadingLogData>;
     if (parsed.version !== 1 || typeof parsed.days !== "object" || !parsed.days) return emptyReadingLog();
-    return {
+    return boundLog({
       version: 1,
       days: parsed.days,
       bookMeta: parsed.bookMeta ?? {},
       longestByMonth: parsed.longestByMonth ?? {},
-    };
+    });
   } catch {
     return emptyReadingLog();
   }
 }
 
-export function writeReadingLog(log: ReadingLogData, storage: Pick<Storage, "setItem"> = localStorage): void {
-  try {
-    storage.setItem(READING_LOG_STORAGE_KEY, JSON.stringify(log));
-  } catch {
-    /* ignore storage quota failures */
-  }
-}
+export const updateReadingLog = deviceHistory(READING_LOG_STORAGE_KEY, parseLegacyLog);

@@ -1,3 +1,4 @@
+import { safeLocalStorage } from "../../platform/safeLocalStorage";
 import type { ShelfEntry } from "../shelf/types";
 import { toDateKey, toMonthKey, type ReadingLogData } from "./readingLogStore";
 
@@ -144,7 +145,7 @@ export function saveAnnualChoice(
   };
 }
 
-export function readLetterState(storage: Pick<Storage, "getItem"> = localStorage): ReadingLetterState {
+export function readLetterState(storage: Pick<Storage, "getItem"> = safeLocalStorage): ReadingLetterState {
   try {
     const raw = storage.getItem(LETTER_STATE_STORAGE_KEY);
     if (!raw) return emptyLetterState();
@@ -161,7 +162,7 @@ export function readLetterState(storage: Pick<Storage, "getItem"> = localStorage
   }
 }
 
-export function writeLetterState(state: ReadingLetterState, storage: Pick<Storage, "setItem"> = localStorage): void {
+export function writeLetterState(state: ReadingLetterState, storage: Pick<Storage, "setItem"> = safeLocalStorage): void {
   try {
     storage.setItem(LETTER_STATE_STORAGE_KEY, JSON.stringify(state));
   } catch {
@@ -172,7 +173,7 @@ export function writeLetterState(state: ReadingLetterState, storage: Pick<Storag
 export function readLetterPreviewOverride(): LetterPreviewMode | null {
   try {
     const param = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("letterPreview") : null;
-    const raw = param || (typeof localStorage !== "undefined" ? localStorage.getItem(LETTER_PREVIEW_STORAGE_KEY) : null);
+    const raw = param || safeLocalStorage.getItem(LETTER_PREVIEW_STORAGE_KEY);
     if (raw === "monthly" || raw === "annual" || raw === "empty") return raw;
     return null;
   } catch {

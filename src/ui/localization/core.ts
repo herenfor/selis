@@ -80,7 +80,7 @@ export interface UiLanguageSnapshot {
 
 export interface UiLanguagePorts {
   read(): unknown;
-  write(preference: UiLanguagePreference): void;
+  write(preference: UiLanguagePreference): boolean | void;
   systemLanguages(): readonly string[];
 }
 
@@ -101,11 +101,12 @@ export function createUiLanguageStore(ports: UiLanguagePorts) {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
     },
-    setPreference(next: UiLanguagePreference): void {
-      if (next === preference) return;
-      ports.write(next); // Failed persistence must not be reported as a saved choice.
+    setPreference(next: UiLanguagePreference): boolean {
+      if (next === preference) return true;
+      if (ports.write(next) === false) return false;
       preference = next;
       publish();
+      return true;
     },
     refreshSystemLanguages: publish,
   };

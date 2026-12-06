@@ -2,15 +2,15 @@ import { createElement, useRef } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { DEFAULT_SETTINGS } from "../render/settings";
 import { createReactDomHarness } from "../test/reactDomHarness";
-import { readSavedSettings, toSavedReaderSettings, writeSavedSettings } from "./storage";
+import { readSavedSettings, toSavedReaderSettings, writeSavedSettings, type SavedSettings } from "./storage";
 import { useThemeTransition } from "./themeTransitionHost";
 import { useReaderSettings, useReaderSettingsPersistence } from "./useReaderSettings";
 
 type SettingsApi = ReturnType<typeof useReaderSettings>;
 type Api = SettingsApi & { transition: ReturnType<typeof useThemeTransition>; flushNow: () => void };
 
-function Host(props: { api: { current: Api | null }; unrelated?: number; paused?: boolean }) {
-  const state = useReaderSettings();
+function Host(props: { api: { current: Api | null }; saved?: SavedSettings; unrelated?: number; paused?: boolean }) {
+  const state = useReaderSettings(props.saved ?? {});
   const theme = useRef(state.settings.theme);
   theme.current = state.settings.theme;
   const transition = useThemeTransition({
@@ -45,7 +45,7 @@ describe("reader settings extracted from App", () => {
     const t = setup();
     try {
       writeSavedSettings({ customFontName: "Body", fontSource: "system", footnoteFontName: "Notes", footnoteFontSource: "system" });
-      await t.dom.render(createElement(Host, { api: t.api }));
+      await t.dom.render(createElement(Host, { api: t.api, saved: readSavedSettings() }));
       expect(t.current().settings.footnoteFontName).toBe("Notes");
       await t.dom.run(() => t.current().settingsActions.selectImportedFootnoteFont({ id: "font-id", family: "Imported" }));
       expect(readSavedSettings()).toMatchObject({ customFontName: "Body", footnoteFontId: "font-id", footnoteFontName: "Imported" });
@@ -92,7 +92,7 @@ describe("reader settings extracted from App", () => {
     const t = setup();
     try {
       writeSavedSettings({ theme: "sepia", fontSizePx: 22, uiScale: 1.15, readingMode: "scroll", gapPx: 36, spreadGapMode: "manual" });
-      await t.dom.render(createElement(Host, { api: t.api }));
+      await t.dom.render(createElement(Host, { api: t.api, saved: readSavedSettings() }));
       expect(t.current().settings).toMatchObject({ theme: "sepia", fontSizePx: 22, readingMode: "scroll", gapPx: 36 });
       expect(t.current().uiScale).toBe(1.15);
       await t.dom.run(() => {
@@ -106,7 +106,7 @@ describe("reader settings extracted from App", () => {
       expect(t.values.get("epub-reader:settings")).not.toContain("blob:");
       expect(saved).not.toHaveProperty("fontFamily");
       await t.dom.render(null);
-      await t.dom.render(createElement(Host, { api: t.api }));
+      await t.dom.render(createElement(Host, { api: t.api, saved: readSavedSettings() }));
       expect(toSavedReaderSettings(t.current().settings, t.current().uiScale)).toEqual(saved);
     } finally {
       await t.dom.dispose();

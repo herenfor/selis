@@ -1,5 +1,8 @@
-import { describe, expect, it } from "vitest";
-import { DELETED_NOTES_PER_BOOK, withDeletedNote, withoutDeletedNote } from "./deletedNotesBin";
+import { createElement } from "react";
+import { describe, expect, it, vi } from "vitest";
+import { createReactDomHarness } from "../test/reactDomHarness";
+import { DELETED_NOTES_PER_BOOK, useDeletedNotes, withDeletedNote, withoutDeletedNote } from "./deletedNotesBin";
+import { SHELF_SPACES, type ShelfSpaceSnapshot } from "./shelfSpaces";
 import type { ReaderNote } from "./notes";
 
 const note = (id: string): ReaderNote => ({
@@ -9,6 +12,39 @@ const note = (id: string): ReaderNote => ({
 });
 
 describe("recently deleted notes", () => {
+  it("isolates private deletes by unlock, including a delete that finishes after locking", async () => {
+    const dom = createReactDomHarness();
+    const open = vi.fn(() => { throw new DOMException("Blocked", "SecurityError"); });
+    const getItem = vi.fn(() => JSON.stringify(withDeletedNote({}, "book", note("public"), 1)));
+    vi.stubGlobal("indexedDB", { open });
+    vi.stubGlobal("localStorage", { getItem });
+    let api!: ReturnType<typeof useDeletedNotes>;
+    function Host({ shelf }: { shelf: ShelfSpaceSnapshot }) {
+      api = useDeletedNotes("book", shelf);
+      return null;
+    }
+    const ids = () => api.deletedNotes.map(({ note }) => note.id);
+    const unlocked = { space: SHELF_SPACES.private, token: "first" };
+    const library = { space: SHELF_SPACES.library, token: null };
+    try {
+      await dom.render(createElement(Host, { shelf: unlocked }));
+      const privateDelete = api.rememberDeleted;
+      await dom.run(() => { privateDelete("book", note("secret")); privateDelete("book", note("restored")); });
+      await dom.run(() => api.forgetDeleted("book", "restored"));
+      expect(ids()).toEqual(["secret"]);
+      expect(open).not.toHaveBeenCalled();
+      expect(getItem).not.toHaveBeenCalled();
+
+      await dom.render(createElement(Host, { shelf: library }));
+      await dom.run(() => privateDelete("book", note("late")));
+      expect(ids()).toEqual(["public"]);
+      await dom.render(createElement(Host, { shelf: { ...unlocked, token: "second" } }));
+      expect(ids()).toEqual([]);
+      await dom.render(createElement(Host, { shelf: library }));
+      expect(ids()).toEqual(["public"]);
+    } finally { await dom.dispose(); }
+  });
+
   it("keeps the newest ten per book, newest first", () => {
     let bin = {};
     for (let i = 0; i < DELETED_NOTES_PER_BOOK + 3; i++) bin = withDeletedNote(bin, "book", note(`n${i}`), i);

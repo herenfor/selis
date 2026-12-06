@@ -1,10 +1,14 @@
 import { sanitizePersistedTextAnchor } from "../render/textAnchor";
+import { normalizePageOptions } from "../render/pageLayout";
+import { safeLocalStorage } from "../platform/safeLocalStorage";
+import { isValidUiScale } from "./uiScale";
 import type { MediaReadingAnchor } from "../render/paginator";
 import { normalizePageDirection, normalizeTurnAnimation, type BuiltinTheme, type PageMarginsPx, type ReadingMode, type ReaderSettings, type SpreadGapMode, type Theme } from "../render/settings";
 import { isBuiltinTheme, isDarkReaderTheme } from "../config/readerPalette";
 import { isCustomThemeKey, type CustomThemeKey } from "../config/customThemes";
 
 const PREFIX = "epub-reader:";
+export const READER_SETTINGS_KEY = PREFIX + "settings";
 
 export interface SavedProgress {
   spineIndex: number;
@@ -22,7 +26,7 @@ export interface SavedProgress {
 
 export function readProgress(key: string): SavedProgress | null {
   try {
-    const raw = localStorage.getItem(PREFIX + "progress:" + key);
+    const raw = safeLocalStorage.getItem(PREFIX + "progress:" + key);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as SavedProgress;
     if (typeof parsed.spineIndex !== "number" || typeof parsed.page !== "number") return null;
@@ -46,11 +50,7 @@ export function readProgress(key: string): SavedProgress | null {
 }
 
 export function writeProgress(key: string, p: SavedProgress): void {
-  try {
-    localStorage.setItem(PREFIX + "progress:" + key, JSON.stringify(p));
-  } catch {
-    /* 存储不可用时静默失败 */
-  }
+  safeLocalStorage.setItem(PREFIX + "progress:" + key, JSON.stringify(p));
 }
 
 export interface SavedSettings {
@@ -150,19 +150,36 @@ export function savedTheme(saved: SavedSettings): Theme | undefined {
   return isBuiltinTheme(saved.theme) ? saved.theme : undefined;
 }
 
+const inRange = (min: number, max: number) => (v: unknown) => typeof v === "number" && v >= min && v <= max;
+const text = (v: unknown) => typeof v === "string";
+const flag = (v: unknown) => typeof v === "boolean";
+const fontSource = (v: unknown) => v === "system" || v === "imported";
+const settingsFields = {
+  fontSizePx: inRange(12, 32), uiScale: isValidUiScale, lineHeight: inRange(1, 3),
+  fontWeight: inRange(100, 900), letterSpacingPx: inRange(0, 32), wordSpacingPx: inRange(0, 64),
+  theme: isBuiltinTheme, themeColors: isCustomThemeKey,
+  customFontName: text, customFontId: text, fontSource, customCss: text,
+  headingFontName: text, headingFontId: text, headingFontSource: fontSource,
+  footnoteFontName: text, footnoteFontId: text, footnoteFontSource: fontSource,
+  forceFontOverride: flag, splitHeadingFont: flag, forceHorizontal: flag, txtIndent: flag,
+  preloadNextChapter: flag, seamlessChapterTurn: flag,
+  turnAnimation: (v) => normalizeTurnAnimation(v) === v,
+  pageDirection: (v) => normalizePageDirection(v) === v,
+} satisfies Record<Exclude<keyof SavedSettings, keyof ReturnType<typeof normalizePageOptions>>, (value: unknown) => boolean>;
+
 export function readSavedSettings(): SavedSettings {
   try {
-    const raw = localStorage.getItem(PREFIX + "settings");
-    return raw ? (JSON.parse(raw) as SavedSettings) : {};
+    const source = JSON.parse(safeLocalStorage.getItem(READER_SETTINGS_KEY) ?? "null");
+    if (!source || typeof source !== "object" || Array.isArray(source)) return {};
+    return {
+      ...Object.fromEntries(Object.entries(settingsFields).flatMap(([key, valid]) => valid(source[key]) ? [[key, source[key]]] : [])),
+      ...normalizePageOptions(source),
+    };
   } catch {
     return {};
   }
 }
 
-export function writeSavedSettings(s: SavedSettings): void {
-  try {
-    localStorage.setItem(PREFIX + "settings", JSON.stringify(s));
-  } catch {
-    /* ignore */
-  }
+export function writeSavedSettings(s: SavedSettings): boolean {
+  return safeLocalStorage.setItem(READER_SETTINGS_KEY, JSON.stringify(s));
 }
