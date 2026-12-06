@@ -22,6 +22,7 @@ export const sidebar = defineMessages("sidebar", {
   "sidebar.toc.filter": { zh: "过滤章节...", note: "Placeholder of the chapter filter input." },
   "sidebar.toc.filter.label": "过滤目录章节",
   "sidebar.toc.filter.clear": "清除过滤",
+  "sidebar.toc.locate": "定位当前章节",
   "sidebar.toc.empty": "本书暂无目录",
   "sidebar.toc.noMatch": "无匹配章节",
   "sidebar.toc.expand": "展开子章节",

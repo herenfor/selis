@@ -147,6 +147,27 @@ export function ChevronRightIcon({ size = 13, className = "", ...props }: IconPr
   );
 }
 
+export function LocateIcon({ size = 17, className = "", ...props }: IconProps) {
+  return (
+    <svg
+      className={`reader-svg-icon ${className}`.trim()}
+      viewBox="0 0 20 20"
+      width={size}
+      height={size}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.5}
+      strokeLinecap="round"
+      aria-hidden="true"
+      {...props}
+    >
+      <circle cx="10" cy="10" r="5.5" />
+      <circle cx="10" cy="10" r="1.25" fill="currentColor" stroke="none" />
+      <path d="M10 2v2.5m0 11V18M2 10h2.5m11 0H18" />
+    </svg>
+  );
+}
+
 export function BookOpenIcon({ size = 19, className = "", ...props }: IconProps) {
   return (
     <svg

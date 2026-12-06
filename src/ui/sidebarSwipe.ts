@@ -7,6 +7,8 @@ import {
 /** Navigation drawer motion is local UI state; it never calls the reader's page executor. */
 export const SIDEBAR_TABS = ["toc", "bookmarks", "notes"] as const;
 export type SidebarNavigationMemory = { scrollTop: Partial<Record<typeof SIDEBAR_TABS[number], number>>; tocFilter?: string; tocExpanded?: ReadonlySet<string>; tocRowHeights?: readonly number[];
+  /** Last active entry seen on the live TOC tab; null means it was open without a matching entry. */
+  tocLastActiveKey?: string | null;
   /**
    * A landed progress-bar jump the TOC has not centered yet: fromHref is where the reader was
    * before it, toHref where it landed (filled in once the landing has rendered).

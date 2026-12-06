@@ -4,9 +4,9 @@ import { useMenuClose } from "./menuMotion";
 import type { TocNode } from "../core/types";
 import { sortNotesNewestFirst, TOC_EXPAND_ALL_LIMIT, type NoteViewModel } from "./sidebarModel";
 import { activeTocEntry, indexToc, visibleTocRows, type IndexedTocNode } from "./sidebarToc";
-import { SidebarTocList } from "./SidebarTocList";
+import { SidebarTocList, type TocLocateRequest } from "./SidebarTocList";
 import type { Bookmark } from "./shelf";
-import { ArrowLeftIcon, CloseIcon, PinIcon, TrashIcon } from "./readerIcons";
+import { ArrowLeftIcon, CloseIcon, LocateIcon, PinIcon, TrashIcon } from "./readerIcons";
 import "./sidebarDrawer.css";
 import { highlightColorProps } from "./highlightModel";
 import "./highlightMenu.css";
@@ -99,6 +99,14 @@ const NO_PENDING_DELETES: ReadonlyMap<string, number> = new Map();
 const NO_DELETED_NOTES: readonly NoteViewModel[] = [];
 const selectSidebarActiveHref = (s: ReadingProgressSnapshot): string | undefined => s.activeHref;
 
+function expandTocAncestors(expanded: ReadonlySet<string>, entry?: IndexedTocNode): ReadonlySet<string> {
+  let next: Set<string> | undefined;
+  for (let parent = entry?.parent; parent; parent = parent.parent) {
+    if (!expanded.has(parent.key)) (next ??= new Set(expanded)).add(parent.key);
+  }
+  return next ?? expanded;
+}
+
 export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
   open,
   navigationMemory,
@@ -143,8 +151,10 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
   const resolvedActiveHref = progressStore && storeActiveHref !== undefined ? storeActiveHref : activeHref;
   const tocIndex = useMemo(() => indexToc(toc), [toc]);
   const activeEntry = useMemo(() => activeTocEntry(tocIndex, resolvedActiveHref), [tocIndex, resolvedActiveHref]);
+  const activeKey = activeEntry?.key;
   const [tocFilter, setTocFilter] = useState(navigationMemory?.tocFilter ?? "");
   const { isClosing, requestClose, cancelClose } = useMenuClose(onClose, open);
+  const tocLive = open && !isClosing && activeTab === "toc";
   // 浮层模式打开时焦点进入抽屉；停靠模式是阅读的一部分，不抢焦点。
   const drawerRef = useRef<HTMLElement>(null);
   const resizeHandleRef = useRef<HTMLDivElement>(null);
@@ -351,31 +361,58 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
     () => memory.tocExpanded ?? new Set(tocIndex.entries.length <= TOC_EXPAND_ALL_LIMIT
       ? tocIndex.entries.filter(entry => entry.children.length > 0).map(entry => entry.key) : []),
   );
-  // Each time the drawer opens or the current chapter changes, reveal the
-  // current entry's branch before the scroll-to-active layout effect runs.
-  // Adjusting state during render keeps that in the same commit.
-  const revealTarget = visible ? activeEntry ?? null : null;
-  const [revealedTarget, setRevealedTarget] = useState<IndexedTocNode | null>(null);
+  // Reveal the active branch on entry and on chapter changes, independently
+  // of whether the list should center or restore its remembered position.
+  const revealTarget = tocLive ? activeEntry : undefined;
+  const [revealedTarget, setRevealedTarget] = useState<IndexedTocNode>();
   if (revealTarget !== revealedTarget) {
     setRevealedTarget(revealTarget);
-    const ancestors: string[] = [];
-    for (let parent = revealTarget?.parent; parent; parent = parent.parent) ancestors.push(parent.key);
-    if (ancestors.some((key) => !tocExpanded.has(key))) {
-      const next = new Set(tocExpanded);
-      for (const key of ancestors) next.add(key);
-      memory.tocExpanded = next;
-      setTocExpanded(next);
-    }
+    if (revealTarget) setTocExpanded(expandTocAncestors(tocExpanded, revealTarget));
   }
+  useLayoutEffect(() => {
+    if (tocLive) memory.tocExpanded = tocExpanded;
+  }, [memory, tocLive, tocExpanded]);
+
   const toggleTocBranch = (key: string, expand: boolean): void => {
+    if (!tocLive) return;
     setTocExpanded((previous) => {
       if (previous.has(key) === expand) return previous;
       const next = new Set(previous);
       if (expand) next.add(key);
       else next.delete(key);
-      memory.tocExpanded = next;
       return next;
     });
+  };
+
+  const updateTocFilter = (value: string) => {
+    if (!tocLive) return;
+    memory.tocFilter = value;
+    setTocFilter(value);
+  };
+
+  // Each request has its own identity, even for two consecutive clicks on the
+  // same chapter. Keep it separate from the reader's pending scrub landing.
+  const [tocLocate, setTocLocate] = useState<TocLocateRequest>();
+  const didLocateToc = useCallback(() => setTocLocate(undefined), []);
+  const wasTocLive = useRef(false);
+  useLayoutEffect(() => {
+    const entering = tocLive && !wasTocLive.current;
+    wasTocLive.current = tocLive;
+    if (!tocLive) return;
+    const lastKey = memory.tocLastActiveKey;
+    if (entering && activeKey !== undefined && lastKey !== undefined && activeKey !== lastKey) {
+      setTocLocate({ key: activeKey, focusRow: true });
+    } else {
+      setTocLocate(previous => previous?.key === activeKey ? previous : undefined);
+    }
+    memory.tocLastActiveKey = activeKey ?? null;
+  }, [memory, tocLive, activeKey]);
+
+  const locateCurrentToc = () => {
+    if (!tocLive || !activeEntry) return;
+    updateTocFilter("");
+    setTocExpanded(previous => expandTocAncestors(previous, activeEntry));
+    setTocLocate({ key: activeEntry.key, focusRow: false });
   };
 
   const restoredTabsRef = useRef<Set<SidebarTab>>(new Set());
@@ -448,7 +485,7 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
     // React 18 does not type inert; the native attribute also removes hidden controls from tab order.
     ...(activeTab !== tab ? { inert: "" } : {}),
     onScroll: (event: React.UIEvent<HTMLDivElement>) => {
-      if (!mountedTabs.has(tab)) return;
+      if (!mountedTabs.has(tab) || (tab === "toc" && !tocLive)) return;
       memory.scrollTop[tab] = event.currentTarget.scrollTop;
     },
   });
@@ -468,7 +505,7 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
   // Without a matching entry nothing is guessed from the ratio, and once the reader has moved
   // off the landed entry (a page turn, bookmark or TOC tap) the old jump is not followed.
   let tocFollow: number | undefined;
-  if (memory.tocFollow && visible && activeTab === "toc") {
+  if (memory.tocFollow && tocLive) {
     const { generation, fromHref, toHref } = memory.tocFollow;
     if (!activeEntry || activeTocEntry(tocIndex, fromHref)?.key === activeEntry.key
       || (toHref !== undefined && activeTocEntry(tocIndex, toHref)?.key !== activeEntry.key)) memory.tocFollow = undefined;
@@ -487,6 +524,7 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
   }
 
   const tocCount = tocIndex.entries.length;
+  const locateLabel = t("sidebar.toc.locate");
 
   return (
     <>
@@ -575,27 +613,41 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
             <div className="sidebar-pane sidebar-toc-pane" {...paneProps("toc")}>
               {mountedTabs.has("toc") && (
                 <>
-                  {tocCount > 8 && (
-                    <div className="sidebar-toc-filter-wrap">
-                      <input
-                        type="search"
-                        className="sidebar-toc-filter-input"
-                        placeholder={t("sidebar.toc.filter")}
-                        value={tocFilter}
-                        onChange={(e) => { memory.tocFilter = e.target.value; setTocFilter(e.target.value); }}
-                        aria-label={t("sidebar.toc.filter.label")}
-                      />
-                      {tocFilter && (
-                        <button
-                          type="button"
-                          className="sidebar-toc-filter-clear"
-                          onClick={() => { memory.tocFilter = ""; setTocFilter(""); }}
-                          title={t("sidebar.toc.filter.clear")}
-                          aria-label={t("sidebar.toc.filter.clear")}
-                        >
-                          <CloseIcon size={11} />
-                        </button>
+                  {tocCount > 0 && (
+                    <div className="sidebar-toc-toolbar" data-sheet-drag="off">
+                      {tocCount > 8 && (
+                        <div className="sidebar-toc-filter-wrap">
+                          <input
+                            type="search"
+                            className="sidebar-toc-filter-input"
+                            placeholder={t("sidebar.toc.filter")}
+                            value={tocFilter}
+                            onChange={event => updateTocFilter(event.target.value)}
+                            aria-label={t("sidebar.toc.filter.label")}
+                          />
+                          {tocFilter && (
+                            <button
+                              type="button"
+                              className="sidebar-toc-filter-clear"
+                              onClick={() => updateTocFilter("")}
+                              title={t("sidebar.toc.filter.clear")}
+                              aria-label={t("sidebar.toc.filter.clear")}
+                            >
+                              <CloseIcon size={11} />
+                            </button>
+                          )}
+                        </div>
                       )}
+                      <button
+                        type="button"
+                        className="sidebar-icon-btn sidebar-toc-locate"
+                        onClick={locateCurrentToc}
+                        disabled={activeKey === undefined}
+                        aria-label={locateLabel}
+                        title={locateLabel}
+                      >
+                        <LocateIcon size={17} />
+                      </button>
                     </div>
                   )}
                   {tocCount === 0 ? (
@@ -605,12 +657,14 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
                   ) : (
                     <SidebarTocList
                       rows={tocRows}
-                      activeKey={activeEntry?.key}
+                      activeKey={activeKey}
                       nested={tocIndex.nested}
                       filtering={Boolean(tocFilter.trim())}
                       memory={memory}
-                      live={visible}
+                      live={tocLive}
                       follow={tocFollow}
+                      locate={tocLocate}
+                      onLocate={didLocateToc}
                       onToggle={toggleTocBranch}
                       onNavigate={(href) => {
                         onNavigateToc(href);

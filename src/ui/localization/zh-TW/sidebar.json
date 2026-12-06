@@ -19,6 +19,7 @@
   "sidebar.toc.filter": "過濾章節...",
   "sidebar.toc.filter.label": "過濾目錄章節",
   "sidebar.toc.filter.clear": "清除過濾",
+  "sidebar.toc.locate": "定位目前章節",
   "sidebar.toc.empty": "本書暫無目錄",
   "sidebar.toc.noMatch": "無匹配章節",
   "sidebar.toc.expand": "展開子章節",

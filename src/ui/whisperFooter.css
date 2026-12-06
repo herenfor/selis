@@ -302,6 +302,10 @@
 }
 
 .whisper-footer.is-mobile .whisper-scrubber-wrap {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) 36px;
+  align-items: center;
+  gap: 8px;
   height: auto;
   max-width: none;
   opacity: 1;
@@ -312,8 +316,8 @@
 
 /* 展开工具时进度轴真实命中高至少 48 CSS px；拖动仍走 pointer capture。 */
 .whisper-footer.is-mobile .whisper-scrubber-track {
-  height: 4px;
-  margin: 16px 4px;
+  grid-area: 1 / 2;
+  margin: 0;
   border-radius: var(--r-xs);
 }
 
@@ -327,6 +331,41 @@
 .whisper-footer.is-mobile .whisper-scrubber-thumb {
   width: 16px;
   height: 16px;
+}
+
+.whisper-footer.is-mobile .whisper-scrub-tooltip-slot {
+  position: relative;
+  grid-area: 1 / 2;
+  align-self: stretch;
+}
+
+.whisper-chapter-jump {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: none;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--fg);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.whisper-chapter-jump:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.whisper-chapter-jump:active:not(:disabled) {
+  background: var(--btn-tint-hover);
+  color: var(--accent);
+}
+
+.whisper-chapter-jump:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 /* 状态行附件（Android 电量）：文字先省略收缩，附件保持固定宽度不挤出状态行。 */
@@ -443,10 +482,6 @@
   grid-column: 3;
   grid-row: 1;
   padding: 0 12px;
-}
-
-.app[data-layout="wide"] .whisper-footer.is-mobile .whisper-scrubber-track {
-  margin: 14px 4px 10px;
 }
 
 .app[data-layout="wide"] .whisper-footer.is-mobile .whisper-meta-line {

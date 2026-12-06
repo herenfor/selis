@@ -32,6 +32,14 @@ describe("UI message catalogs", () => {
     }
   });
 
+  it("translates the icon-only mobile chapter jumps and TOC locate control in every locale", () => {
+    for (const files of [EN_FILES, ZH_TW_FILES]) {
+      expect(files.footer["footer.chapter.previous"]).toBeTruthy();
+      expect(files.footer["footer.chapter.next"]).toBeTruthy();
+      expect(files.sidebar["sidebar.toc.locate"]).toBeTruthy();
+    }
+  });
+
   it("keeps the render and core layers free of the UI language module", async () => {
     // @ts-expect-error The project intentionally does not include @types/node.
     const { readdir, readFile } = await import("node:fs/promises");

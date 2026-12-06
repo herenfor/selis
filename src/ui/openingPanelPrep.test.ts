@@ -454,11 +454,14 @@ describe("prepared panels are reused by the first real opening", () => {
       await dom.render(createElement(SidebarDrawer, { ...props, activeHref: "c40.xhtml" }));
       await dom.render(createElement(SidebarDrawer, { ...props, open: true, activeHref: "c40.xhtml" }));
       expect(memory.tocFollow).toBeUndefined();
-      expect(pane.scrollTop).toBe(0);
+      // Reopen follows the current entry C, not the stale progress landing B.
+      const currentTop = 40 * 32 - (600 - 32) / 2;
+      expect(pane.scrollTop).toBe(currentTop);
+      expect(pane.querySelector('[aria-current="location"]')?.textContent).toContain("Chapter 41");
 
       // Still on the landed entry: the same pending jump is followed.
       await dom.render(createElement(SidebarDrawer, { ...props, activeHref: "c150.xhtml" }));
-      expect(pane.scrollTop).toBe(0);
+      expect(pane.scrollTop).toBe(currentTop);
       memory.tocFollow = { generation: 2, fromHref: "c10.xhtml", toHref: "c150.xhtml" };
       await dom.render(createElement(SidebarDrawer, { ...props, open: true, activeHref: "c150.xhtml" }));
       expect(memory.tocFollow).toBeUndefined();
