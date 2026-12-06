@@ -341,7 +341,7 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
   onTabChangeRef.current = onTabChange;
   const visible = open || isClosing;
 
-  // P1-04: 非激活标签页按需惰性挂载；外层三个 .sidebar-pane 容器常驻以维持滑道与无障碍结构。
+  // Keep the three tab panels and their scrollers in the track; mount their contents lazily.
   const [mountedTabs, setMountedTabs] = useState<ReadonlySet<SidebarTab>>(() => new Set([activeTab]));
   if (!mountedTabs.has(activeTab)) {
     const next = new Set(mountedTabs);
@@ -474,17 +474,20 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
     if (mode === "overlay") requestClose();
   }, [mode, requestClose]);
 
+  const tabPanelProps = (tab: SidebarTab) => ({
+    role: "tabpanel",
+    "aria-label": tab === "toc" ? t("sidebar.tab.toc") : tab === "bookmarks" ? t("sidebar.tab.bookmarks") : t("sidebar.tab.notes"),
+    "aria-hidden": activeTab !== tab,
+    // React 18 does not type inert; the native attribute also removes hidden controls from tab order.
+    ...(activeTab !== tab ? { inert: "" } : {}),
+  });
+
   const paneProps = (tab: SidebarTab) => ({
     ref: (pane: HTMLDivElement | null) => {
       if (pane) paneRefs.current[tab] = pane;
       if (tab === "bookmarks") setBookmarksPaneEl((prev) => (prev === pane ? prev : pane));
       if (tab === "notes") setNotesPaneEl((prev) => (prev === pane ? prev : pane));
     },
-    role: "tabpanel",
-    "aria-label": tab === "toc" ? t("sidebar.tab.toc") : tab === "bookmarks" ? t("sidebar.tab.bookmarks") : t("sidebar.tab.notes"),
-    "aria-hidden": activeTab !== tab,
-    // React 18 does not type inert; the native attribute also removes hidden controls from tab order.
-    ...(activeTab !== tab ? { inert: "" } : {}),
     onScroll: (event: React.UIEvent<HTMLDivElement>) => {
       if (!mountedTabs.has(tab) || (tab === "toc" && !tocLive)) return;
       memory.scrollTop[tab] = event.currentTarget.scrollTop;
@@ -611,47 +614,47 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
         <div className="sidebar-body" ref={viewportRef}>
           <div className="sidebar-track" ref={trackRef}>
           {/* TAB 1: 目录 */}
-            <div className="sidebar-pane sidebar-toc-pane" {...paneProps("toc")}>
-              {mountedTabs.has("toc") && (
-                <>
-                  {tocCount > 0 && (
-                    <div className="sidebar-toc-toolbar" data-sheet-drag="off">
-                      {tocCount > 8 && (
-                        <div className="sidebar-toc-filter-wrap">
-                          <input
-                            type="search"
-                            className="sidebar-toc-filter-input"
-                            placeholder={t("sidebar.toc.filter")}
-                            value={tocFilter}
-                            onChange={event => updateTocFilter(event.target.value)}
-                            aria-label={t("sidebar.toc.filter.label")}
-                          />
-                          {tocFilter && (
-                            <button
-                              type="button"
-                              className="sidebar-toc-filter-clear"
-                              onClick={() => updateTocFilter("")}
-                              title={t("sidebar.toc.filter.clear")}
-                              aria-label={t("sidebar.toc.filter.clear")}
-                            >
-                              <CloseIcon size={11} />
-                            </button>
-                          )}
-                        </div>
+            <div className="sidebar-toc-tab" {...tabPanelProps("toc")}>
+              {mountedTabs.has("toc") && tocCount > 0 && (
+                <div className="sidebar-toc-toolbar" data-sheet-drag="off">
+                  {tocCount > 8 && (
+                    <div className="sidebar-toc-filter-wrap">
+                      <input
+                        type="search"
+                        className="sidebar-toc-filter-input"
+                        placeholder={t("sidebar.toc.filter")}
+                        value={tocFilter}
+                        onChange={event => updateTocFilter(event.target.value)}
+                        aria-label={t("sidebar.toc.filter.label")}
+                      />
+                      {tocFilter && (
+                        <button
+                          type="button"
+                          className="sidebar-toc-filter-clear"
+                          onClick={() => updateTocFilter("")}
+                          title={t("sidebar.toc.filter.clear")}
+                          aria-label={t("sidebar.toc.filter.clear")}
+                        >
+                          <CloseIcon size={11} />
+                        </button>
                       )}
-                      <button
-                        type="button"
-                        className="sidebar-icon-btn sidebar-toc-locate"
-                        onClick={locateCurrentToc}
-                        disabled={activeKey === undefined}
-                        aria-label={locateLabel}
-                        title={locateLabel}
-                      >
-                        <LocateIcon size={17} />
-                      </button>
                     </div>
                   )}
-                  {tocCount === 0 ? (
+                  <button
+                    type="button"
+                    className="sidebar-icon-btn sidebar-toc-locate"
+                    onClick={locateCurrentToc}
+                    disabled={activeKey === undefined}
+                    aria-label={locateLabel}
+                    title={locateLabel}
+                  >
+                    <LocateIcon size={17} />
+                  </button>
+                </div>
+              )}
+              <div className="sidebar-pane sidebar-toc-pane" {...paneProps("toc")}>
+                {mountedTabs.has("toc") && (
+                  tocCount === 0 ? (
                     <div className="sidebar-empty">{t("sidebar.toc.empty")}</div>
                   ) : tocRows.length === 0 ? (
                     <div className="sidebar-empty">{t("sidebar.toc.noMatch")}</div>
@@ -672,14 +675,14 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
                         closeIfOverlay();
                       }}
                     />
-                  )}
-                </>
-              )}
+                  )
+                )}
+              </div>
             </div>
 
 
           {/* TAB 2: 书签 */}
-            <div className="sidebar-pane sidebar-bookmarks-pane" {...paneProps("bookmarks")}>
+            <div className="sidebar-pane sidebar-bookmarks-pane" {...tabPanelProps("bookmarks")} {...paneProps("bookmarks")}>
               {mountedTabs.has("bookmarks") && (
                 bookmarks.length === 0 ? (
                   <div className="sidebar-empty">
@@ -701,7 +704,7 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
 
 
           {/* TAB 3: 笔记 */}
-            <div className="sidebar-pane sidebar-notes-pane" {...paneProps("notes")}>
+            <div className="sidebar-pane sidebar-notes-pane" {...tabPanelProps("notes")} {...paneProps("notes")}>
               {mountedTabs.has("notes") && (
                 <>
                   {showBin ? (
