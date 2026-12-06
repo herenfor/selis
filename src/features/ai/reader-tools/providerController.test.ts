@@ -22,7 +22,7 @@ describe("app-owned reader provider lifecycle", () => {
     });
     const port: ProviderControlPort = {
       status: async () => snapshot(1),
-      listen: async listener => { receive = listener; return vi.fn(); },
+      listen: async listener => { receive = listener; return vi.fn<() => void>(); },
       connect, disconnect, reportError: vi.fn(async () => {}),
     };
     const control = await createProviderController(port);
@@ -64,7 +64,7 @@ describe("app-owned reader provider lifecycle", () => {
       .mockResolvedValue({ sessionId: "new-session", stop: vi.fn(async () => {}) });
     const control = await createProviderController({
       status: async () => snapshot(1),
-      listen: async listener => { receive = listener; return vi.fn(); },
+      listen: async listener => { receive = listener; return vi.fn<() => void>(); },
       connect, disconnect, reportError: vi.fn(async () => {}),
     });
     receive(snapshot(2, { service: "off", serviceInstance: null }));

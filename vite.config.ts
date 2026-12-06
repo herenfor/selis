@@ -78,7 +78,12 @@ export default defineConfig(({ mode }) => {
       target: "es2022",
       outDir: frontendOutDir(edition, platform),
       emptyOutDir: true,
-      rollupOptions: {
+      rolldownOptions: {
+        // Rolldown keeps dead dynamic-import edges from the AI edition branch.
+        // Core never loads this module, so keep its AI-only chunk out of dist.
+        external: edition === "core"
+          ? [/\/src\/features\/ai\/preparation\/browserStore(?:\.ts)?$/]
+          : undefined,
         output: {
           assetFileNames: "assets/[name]-[hash][extname]",
         },

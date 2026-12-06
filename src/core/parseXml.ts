@@ -1,25 +1,44 @@
-import { parseInertHtml } from "./inertHtml";
+import { parseInertHtml, parseInertHtmlInto } from "./inertHtml";
 
 /**
  * 跨环境 XML 解析：浏览器用 DOMParser，Node（测试）用 @xmldom/xmldom。
  * 解析失败的检测由调用方通过 hasParserError 完成。
  */
 
-type ParserCtor = new (
-  options?: { errorHandler?: Record<string, () => void> }
-) => { parseFromString(xml: string, mimeType?: string): Document };
+type XmlErrorLevel = "warning" | "error" | "fatalError";
 
-let nodeParser: ParserCtor | null = null;
+/**
+ * xmldom 0.9 rejects an undeclared prefix as a fatal NamespaceError. EPUB
+ * fragments in this code base (and older xmldom releases) treat the standard
+ * EPUB/OPF prefixes as implicitly bound, so seed their canonical namespaces;
+ * declarations in the document still take precedence.
+ */
+const DEFAULT_XMLNS = {
+  epub: "http://www.idpf.org/2007/ops",
+  xlink: "http://www.w3.org/1999/xlink",
+  svg: "http://www.w3.org/2000/svg",
+  math: "http://www.w3.org/1998/Math/MathML",
+  dc: "http://purl.org/dc/elements/1.1/",
+  opf: "http://www.idpf.org/2007/opf",
+};
 
-async function getParser(): Promise<ParserCtor> {
-  if (typeof DOMParser !== "undefined") {
-    return DOMParser as unknown as ParserCtor;
-  }
-  if (!nodeParser) {
-    const mod = await import("@xmldom/xmldom");
-    nodeParser = mod.DOMParser as unknown as ParserCtor;
-  }
-  return nodeParser;
+interface XmlDomModule {
+  DOMParser: new (options?: {
+    xmlns?: Readonly<Record<string, string>>;
+    onError?: (level: XmlErrorLevel, message: string, context: { doc?: Document }) => void;
+  }) => { parseFromString(xml: string, mimeType?: string): Document };
+  DOMImplementation: new () => {
+    createDocument(namespace: string | null, qualifiedName: string): Document;
+    createHTMLDocument(title?: string | false): Document;
+  };
+  XMLSerializer: new () => { serializeToString(node: unknown): string };
+}
+
+let nodeModule: Promise<XmlDomModule> | null = null;
+
+function getNodeModule(): Promise<XmlDomModule> {
+  nodeModule ??= import("@xmldom/xmldom") as Promise<unknown> as Promise<XmlDomModule>;
+  return nodeModule;
 }
 
 /**
@@ -33,23 +52,35 @@ export async function parseXmlText(
   if (mime === "text/html" && typeof document !== "undefined" && typeof document.implementation?.createHTMLDocument === "function") {
     return parseInertHtml(xml);
   }
-  const Parser = await getParser();
   if (typeof DOMParser !== "undefined") {
     // 浏览器：DOMParser 失败时原生注入 <parsererror>
     return new DOMParser().parseFromString(xml, mime as DOMParserSupportedType);
   }
-  // Node：xmldom 需要自行捕获 fatalError 并注入 <parsererror>
+  const mod = await getNodeModule();
+  // Node：xmldom 0.9 的 onError 回调取代了旧的 errorHandler 对象；fatalError
+  // 之后 parseFromString 必定抛出 ParseError，但 context.doc 保留了失败前的树。
   let failed = false;
-  const parser = new Parser({
-    errorHandler: {
-      warning: () => {},
-      error: () => {},
-      fatalError: () => {
-        failed = true;
-      },
+  let partial: Document | undefined;
+  const parser = new mod.DOMParser({
+    xmlns: DEFAULT_XMLNS,
+    onError(level, _message, context) {
+      if (level !== "fatalError") return;
+      failed = true;
+      partial = context?.doc;
     },
   });
-  const doc = parser.parseFromString(xml, mime);
+  let doc: Document;
+  try {
+    doc = parser.parseFromString(xml, mime);
+  } catch (error) {
+    if (!failed) throw error;
+    doc = partial ?? new mod.DOMImplementation().createDocument(null, "");
+  }
+  if (failed && mime === "text/html") {
+    // xmldom 0.9 no longer recovers from malformed HTML. Rebuild the loose
+    // path with the same parse5 tree the browser uses so content is retained.
+    doc = parseInertHtmlInto(new mod.DOMImplementation().createHTMLDocument(false), xml);
+  }
   if (failed) {
     // xmldom 不注入 <parsererror>，用标记属性代替（hasParserError 会检查）
     try {
@@ -75,7 +106,7 @@ export async function getSerializer(): Promise<{ serializeToString(node: unknown
     return new XMLSerializer();
   }
   if (!nodeSerializer) {
-    const mod = await import("@xmldom/xmldom");
+    const mod = await getNodeModule();
     nodeSerializer = new mod.XMLSerializer();
   }
   return nodeSerializer;

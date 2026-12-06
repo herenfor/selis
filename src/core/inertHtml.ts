@@ -2,8 +2,13 @@ import { parse, type DefaultTreeAdapterTypes } from "parse5";
 
 /** HTML tree building without starting image loads or creating browsing contexts. */
 export function parseInertHtml(source: string): Document {
-  const doc = document.implementation.createHTMLDocument("");
-  doc.replaceChildren();
+  return parseInertHtmlInto(document.implementation.createHTMLDocument(""), source);
+}
+
+/** Build an inert HTML document into an existing empty document implementation. */
+export function parseInertHtmlInto(doc: Document, source: string): Document {
+  if (typeof doc.replaceChildren === "function") doc.replaceChildren();
+  else while (doc.firstChild) doc.removeChild(doc.firstChild);
   function append(parent: Node, child: DefaultTreeAdapterTypes.ChildNode): void {
     if ("tagName" in child) {
       let node: Element;
