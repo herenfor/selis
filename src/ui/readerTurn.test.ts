@@ -1,6 +1,8 @@
 import type { ChapterPaginatorOptions } from "../render/paginator";
 import { act, createElement, createRef, type ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { parseHTML } from "linkedom";
+import { installPlainTap } from "../render/plainTap";
 import { DEFAULT_SETTINGS, type ReaderSettings } from "../render/settings";
 import type { Book } from "../core/types";
 import { createReactDomHarness } from "../test/reactDomHarness";
@@ -15,7 +17,7 @@ class MockPaginator {
   pageCount = 5;
   pageMotionAvailable = false;
   motionBeginDrag = vi.fn(() => null);
-  prepareMotion() {}
+  prepareMotion = vi.fn();
   setMotionWindowForeground = vi.fn();
   endMotionContact() {}
   path = "";
@@ -134,13 +136,26 @@ describe("Zen UI Packet C: 硬件加速平滑翻页与边缘翻页交互契约",
   });
 
   const render = () => dom.render(createElement(ReaderView, { ...props, ref }));
+  const reader = () => dom.container.querySelector(".reader")!;
+  const mouse = (target: Element, type: "pointerdown" | "mousedown" | "pointerup" | "mouseup" | "click", x: number,
+    fields: Partial<Pick<PointerEvent, "pointerType" | "pointerId">> & { sourceCapabilities?: { firesTouchEvents: boolean } } = {}) => {
+    const event = new dom.window.Event(type, { bubbles: true, cancelable: true });
+    Object.assign(event, { clientX: x, clientY: 400, button: 0, ...fields });
+    return dom.dispatch(target, event);
+  };
+  const touch = (target: Element, type: "touchstart" | "touchmove" | "touchend", x: number) => {
+    const event = new dom.window.Event(type, { bubbles: true, cancelable: true });
+    const point = { clientX: x, clientY: 400, screenX: x, screenY: 400 };
+    Object.assign(event, { touches: type === "touchend" ? [] : [point], changedTouches: [point] });
+    return dom.dispatch(target, event);
+  };
   // The edge bands only draw feedback; a tap on the reading surface outside the
   // chapter frame turns by the shared tap geometry (1000px wide host at x=0).
   const tapEdge = async (side: "left" | "right") => {
-    const reader = dom.container.querySelector(".reader") as HTMLElement;
-    const event = new (window as unknown as { Event: typeof Event }).Event("click", { bubbles: true, cancelable: true });
-    Object.assign(event, { clientX: side === "left" ? 10 : 990, clientY: 400, button: 0 });
-    await dom.dispatch(reader, event);
+    const x = side === "left" ? 10 : 990;
+    await mouse(reader(), "pointerdown", x, { pointerType: "mouse", pointerId: 1 });
+    await mouse(reader(), "mousedown", x);
+    await mouse(reader(), "click", x, { pointerType: "mouse", pointerId: 1 });
   };
   const finishActive = async () => {
     const active = instances[0];
@@ -227,19 +242,130 @@ describe("Zen UI Packet C: 硬件加速平滑翻页与边缘翻页交互契约",
     expect(readerEl?.getAttribute("data-turn-anim")).toBeNull();
   });
 
-  it("输入暂停时宿主空白点击不翻页、不亮箭头；解除后照常翻页", async () => {
+  it.each(["mouse", "touch"])("输入暂停时宿主空白点击不翻页、不亮箭头；解除后照常翻页 (%s)", async (input) => {
     props = { ...props, inputPaused: true };
     await render();
     const active = await finishActive();
+    const tap = async () => {
+      if (input === "mouse") return tapEdge("right");
+      await touch(reader(), "touchstart", 990);
+      await touch(reader(), "touchend", 990);
+    };
 
-    await tapEdge("right");
+    expect(reader().getAttribute("data-overlay-input")).toBe("true");
+    await tap();
     expect(active.setPage).not.toHaveBeenCalled();
     expect(dom.container.querySelector(".edge-turn-zone.is-holding")).toBeNull();
 
     props = { ...props, inputPaused: false };
     await render();
-    await tapEdge("right");
+    await tap();
     expect(active.setPage).toHaveBeenCalledWith(1, { userInitiated: true });
+  });
+
+  it.each([
+    { source: "touch pointerType", fields: { pointerType: "touch", pointerId: 7 }, pageCount: 1 },
+    { source: "firesTouchEvents", fields: { sourceCapabilities: { firesTouchEvents: true } }, pageCount: 5 },
+    { source: "unmarked orphan", fields: {}, pageCount: 5 },
+  ])("ER-0276: ignores a $source click retargeted to the host after an iframe touch turns a chapter", async ({ fields, pageCount }) => {
+    props = { ...props, settings: { ...props.settings, turnAnimation: "none", preloadNextChapter: false } };
+    await render();
+    const active = instances[0];
+    active.pageCount = pageCount;
+    active.currentPage = pageCount - 1;
+    await finishActive();
+
+    // linkedom doesn't create iframe documents or hit-test. Drive the real
+    // detector in an isolated chapter document, then deliver WebView's click
+    // to the host while the requested chapter is still loading.
+    const { document: chapter } = parseHTML("<html><body><p>Chapter text</p></body></html>");
+    dom.rect(active.callbacks.iframe, { width: 1000, height: 800 });
+    const removeTap = installPlainTap(chapter, {
+      shouldIgnore: active.callbacks.shouldIgnorePlainTap,
+      onTap: active.callbacks.onPlainTap!,
+    });
+    try {
+      await touch(chapter.body, "touchstart", 990);
+      expect(props.onRequestChapter).not.toHaveBeenCalled();
+      await touch(chapter.body, "touchend", 990);
+      expect(props.onRequestChapter).toHaveBeenCalledExactlyOnceWith(1);
+
+      props = { ...props, spineIndex: 1 };
+      await render();
+      const next = instances.find((p) => p.path === "1.xhtml")!;
+      expect(next.isDisplayReady).toBe(false);
+      next.currentPage = 0;
+      next.pageCount = pageCount;
+      next.setPage.mockClear();
+      await dom.run(() => { vi.advanceTimersByTime(7); });
+      await mouse(reader(), "click", 990, fields);
+      await dom.run(() => next.finish());
+
+      expect(next.currentPage).toBe(0);
+      expect(next.setPage).not.toHaveBeenCalled();
+      expect(props.onRequestChapter).toHaveBeenCalledExactlyOnceWith(1);
+    } finally {
+      removeTap();
+    }
+  });
+
+  it("ER-0276: turns once on touchend on a fixed-layout margin, with edge feedback", async () => {
+    props = { ...props, book: { ...props.book, fixedLayout: true, viewport: "width=600,height=800" } };
+    await render();
+    const active = await finishActive();
+    await touch(reader(), "touchstart", 990);
+    expect(active.setPage).not.toHaveBeenCalled();
+    await touch(reader(), "touchend", 990);
+    expect(active.setPage).toHaveBeenCalledExactlyOnceWith(1, { userInitiated: true });
+    expect(reader().querySelector(".edge-turn-next.is-holding")).not.toBeNull();
+    await mouse(reader(), "click", 990, { pointerType: "touch" });
+    expect(active.setPage).toHaveBeenCalledTimes(1);
+  });
+
+  it("ER-0276: prepares on a mouse press on the margin and turns once on its matching click", async () => {
+    await render();
+    const active = await finishActive();
+    active.prepareMotion.mockClear();
+    await mouse(reader(), "pointerdown", 990, { pointerType: "mouse", pointerId: 1 });
+    await mouse(reader(), "mousedown", 990);
+    expect(active.prepareMotion).toHaveBeenCalledTimes(1);
+    expect(active.setPage).not.toHaveBeenCalled();
+    await mouse(reader(), "click", 990, { pointerType: "mouse", pointerId: 1 });
+    await mouse(reader(), "click", 990, { pointerType: "mouse", pointerId: 1 });
+    expect(active.setPage).toHaveBeenCalledExactlyOnceWith(1, { userInitiated: true });
+    expect(reader().querySelector(".edge-turn-next.is-holding")).not.toBeNull();
+  });
+
+  it("ER-0276: ignores an unmarked click after the margin press was released outside .reader", async () => {
+    await render();
+    const active = await finishActive();
+    const pointer = { pointerType: "mouse", pointerId: 1 };
+    await mouse(reader(), "pointerdown", 990, pointer);
+    await mouse(reader(), "mousedown", 990);
+    await mouse(dom.container, "pointerup", 991, pointer);
+    await mouse(dom.container, "mouseup", 991);
+    await mouse(reader(), "click", 990);
+    expect(active.setPage).not.toHaveBeenCalled();
+    expect(reader().querySelector(".edge-turn-next.is-holding")).toBeNull();
+
+    await tapEdge("right");
+    expect(active.setPage).toHaveBeenCalledExactlyOnceWith(1, { userInitiated: true });
+  });
+
+  it.each([900, 981])("ER-0276: a host swipe from x=%i does not also tap at release or on click", async (startX) => {
+    dom.animationFrames();
+    await render();
+    const active = await finishActive();
+    active.currentPage = 2;
+
+    await touch(reader(), "touchstart", startX);
+    // Even 9px of horizontal movement (inside the tap tolerance) belongs to swipe.
+    await touch(reader(), "touchmove", 990);
+    await touch(reader(), "touchend", 990);
+    await mouse(reader(), "click", 990, { sourceCapabilities: { firesTouchEvents: true } });
+
+    if (startX === 900) expect(active.setPage).toHaveBeenCalledExactlyOnceWith(1, { userInitiated: true });
+    else expect(active.setPage).not.toHaveBeenCalled();
   });
 
   it("通过 ReaderHandle 接口 setPage(i) 调用正确派发动向动画", async () => {

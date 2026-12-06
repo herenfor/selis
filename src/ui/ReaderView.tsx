@@ -3702,6 +3702,8 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
   // 翻页逻辑（滚轮与按钮/键盘共用）
   const turnPageRef = useRef<(dir: 1 | -1, source?: "wheel" | "key" | "ui", surface?: WheelHitSurface) => void>(() => {});
   const tapRouting = useReaderTapRouting();
+  const tapRoutingRef = useRef(tapRouting);
+  tapRoutingRef.current = tapRouting;
   const turnOwner = useContext(ReaderTurnOwnerContext);
   const routeTap = (clientX: number, clientY?: number) => {
     const hostLeft = tapRouting?.hostLeft();
@@ -4159,13 +4161,14 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     applySwipePreview(null);
   };
 
-  // iframe events do not bubble to the host: attach the same controller to
-  // the surrounding reading surface so its margins also accept a swipe.
+  // The host margins own their own presses, not compatibility clicks retargeted
+  // here after touchend moved or hid the chapter iframe (ER-0276).
   useEffect(() => {
     const main = readerContainerRef.current;
-    if (!main || settings.readingMode === "scroll") return;
-    main.dataset.swipeInput = "true";
-    const cleanup = installPagedSwipe(main, {
+    if (!main) return;
+    const paged = settings.readingMode !== "scroll";
+    if (paged) main.dataset.swipeInput = "true";
+    const removeSwipe = paged ? installPagedSwipe(main, {
       onNext: () => turnPageRef.current(pageAxisSign(progressionNow()), "ui"),
       onPrev: () => turnPageRef.current((-pageAxisSign(progressionNow())) as 1 | -1, "ui"),
       onPreview: (dx) => updateSwipePreviewRef.current(dx),
@@ -4180,14 +4183,34 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       },
       shouldIgnore: () => inputPausedRef.current || activeSlotRef.current?.state.status !== "ready" ||
         Boolean(activeIframeRef.current?.contentWindow?.getSelection()?.toString()),
+    }) : undefined;
+    // Install after swipe so it can mark the touch event as consumed first.
+    const removeTap = installPlainTap(main, {
+      selfOnly: true,
+      shouldIgnore: () => inputPausedRef.current,
+      onPress: (point) => {
+        if (!routeHostBlankTurn(tapRoutingRef.current, point.clientX, point.clientY)) return;
+        idleGate.noteInput();
+        paginatorRef.current?.prepareMotion?.();
+      },
+      onTap: (tap) => {
+        const routing = tapRoutingRef.current;
+        const route = routeHostBlankTurn(routing, tap.clientX, tap.clientY);
+        if (!route || !routing) return;
+        routing.feedback.hold(edgeFeedbackKeyOf(route.side));
+        if (turnOwner) turnOwner(route.direction);
+        else turnPageRef.current(route.direction);
+      },
     });
     return () => {
-      cleanup();
+      removeTap();
+      if (!removeSwipe) return;
+      removeSwipe();
       idleGate.endHold(hostGestureHoldKey, { cooldown: false });
       updateSwipePreviewRef.current(null);
       delete main.dataset.swipeInput;
     };
-  }, [book, settings.readingMode, idleGate, hostGestureHoldKey]);
+  }, [book, settings.readingMode, idleGate, hostGestureHoldKey, turnOwner]);
 
   useEffect(() => {
     if (!props.inputPaused) return;
@@ -4462,24 +4485,6 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
         ref={readerContainerRef}
         className="reader"
         data-overlay-input={overlayInputActive ? "true" : undefined}
-        // 正文点击在 iframe 里由 plainTap 路由；这里只接 iframe 之外的空白（隐藏的
-        // 帧、固定版式留边）。翻页带不再接收点击，按同一几何翻页并亮反馈。
-        onPointerDown={(event) => {
-          if (event.target === event.currentTarget && !inputPausedRef.current &&
-            routeHostBlankTurn(tapRouting, event.clientX, event.clientY)) {
-            idleGate.noteInput();
-            paginatorRef.current?.prepareMotion?.();
-          }
-        }}
-        onClick={(event) => {
-          // 输入暂停（图片查看等）时 iframe 不接点击，点击会落到这里：同样不翻页、不亮箭头。
-          if (event.target !== event.currentTarget || inputPausedRef.current) return;
-          const route = routeHostBlankTurn(tapRouting, event.clientX, event.clientY);
-          if (!route || !tapRouting) return;
-          tapRouting.feedback.hold(edgeFeedbackKeyOf(route.side));
-          if (turnOwner) turnOwner(route.direction);
-          else turnPageRef.current(route.direction);
-        }}
          onWheel={(event) => {
            if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.deltaY === 0) return;
            traceHandoff?.({ event: "wheel", chapter: spineIndexRef.current, surface: "reader",

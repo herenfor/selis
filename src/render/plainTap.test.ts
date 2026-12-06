@@ -119,11 +119,12 @@ describe("plain mouse click", () => {
 
 describe("input surface that becomes hit-testable mid-touch", () => {
   function surface() {
-    const { document } = parseHTML(`<html><body><div id="surface"></div></body></html>`);
+    const { document } = parseHTML(`<html><body><div id="surface"><span>child</span></div></body></html>`);
     const element = document.getElementById("surface")! as unknown as HTMLElement;
     const onTap = vi.fn();
-    const cleanup = installPlainTap(element, { onTap });
-    const fire = (type: string, x: number, options: Record<string, unknown> = {}) => {
+    const onPress = vi.fn();
+    const cleanup = installPlainTap(element, { selfOnly: true, onTap, onPress });
+    const fire = (type: string, x: number, options: Record<string, unknown> = {}, target: Element = element) => {
       const event = new (document.defaultView as any).Event(type, { bubbles: true, cancelable: true });
       const point = { clientX: x, clientY: 300 };
       const fields: Record<string, unknown> = { clientX: x, clientY: 300, button: 0, detail: 1, ...options };
@@ -132,9 +133,9 @@ describe("input surface that becomes hit-testable mid-touch", () => {
         fields.changedTouches = [point];
       }
       for (const [key, value] of Object.entries(fields)) Object.defineProperty(event, key, { value });
-      element.dispatchEvent(event);
+      target.dispatchEvent(event);
     };
-    return { onTap, cleanup, fire };
+    return { onTap, onPress, cleanup, fire, child: element.firstElementChild!, outside: document.body };
   }
 
   it("does not turn on the compatibility click of a touch that went down in a leaf document", () => {
@@ -177,6 +178,66 @@ describe("input surface that becomes hit-testable mid-touch", () => {
     fire("mousedown", 1100);
     fire("click", 1100, { pointerId: 1 });
     expect(onTap).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["pointerup", "mouseup"])("does not reuse a press after %s outside the surface", (release) => {
+    const { onTap, onPress, cleanup, fire, outside } = surface();
+    const pointer = { pointerType: "mouse", pointerId: 1 };
+    try {
+      fire("pointerdown", 1100, pointer);
+      fire("mousedown", 1100);
+      fire(release, 1101, release === "pointerup" ? pointer : {}, outside);
+      fire("click", 1100);
+      // Trailing mouse events also must not be able to re-arm the old pointerdown.
+      fire("mousedown", 1100);
+      fire("click", 1100);
+      expect(onPress).toHaveBeenCalledTimes(1);
+      expect(onTap).not.toHaveBeenCalled();
+
+      fire("pointerdown", 1100, pointer);
+      fire("mousedown", 1100);
+      fire(release, 1100, release === "pointerup" ? pointer : {});
+      fire("click", 1100);
+      expect(onTap).toHaveBeenCalledExactlyOnceWith({ clientX: 1100, clientY: 300, pointerType: "mouse" });
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("rejects touch-marked mouse events even when the surface has a matching pointerdown", () => {
+    const { onTap, onPress, fire } = surface();
+    fire("pointerdown", 1100, { pointerType: "mouse", pointerId: 1 });
+    fire("mousedown", 1100, { sourceCapabilities: { firesTouchEvents: true } });
+    expect(onPress).not.toHaveBeenCalled();
+    fire("click", 1100, { pointerId: 1 });
+    fire("pointerdown", 1100, { pointerType: "mouse", pointerId: 1 });
+    fire("mousedown", 1100);
+    expect(onPress).toHaveBeenCalledTimes(1);
+    fire("click", 1100, { pointerId: 1, sourceCapabilities: { firesTouchEvents: true } });
+    expect(onTap).not.toHaveBeenCalled();
+  });
+
+  it("does not borrow a child's press or release for a self-only surface", () => {
+    const { onTap, onPress, fire, child } = surface();
+    fire("touchstart", 1100, {}, child);
+    fire("touchend", 1100);
+    fire("touchstart", 1100);
+    fire("touchend", 1100, {}, child);
+    fire("pointerdown", 40, { pointerType: "mouse", pointerId: 1 }, child);
+    fire("mousedown", 40);
+    fire("click", 40, { pointerId: 1 });
+    expect(onPress).not.toHaveBeenCalled();
+
+    fire("pointerdown", 40, { pointerType: "mouse", pointerId: 1 });
+    fire("mousedown", 40, {}, child);
+    fire("click", 40, { pointerId: 1 });
+    expect(onPress).not.toHaveBeenCalled();
+
+    fire("pointerdown", 40, { pointerType: "mouse", pointerId: 1 });
+    fire("mousedown", 40);
+    fire("click", 40, { pointerId: 1 }, child);
+    expect(onPress).toHaveBeenCalledTimes(1);
+    expect(onTap).not.toHaveBeenCalled();
   });
 
   it("P1-01: narrows touch ghost-click guard to <=350ms AND <=24px so 2-in-1 mouse clicks work immediately", () => {

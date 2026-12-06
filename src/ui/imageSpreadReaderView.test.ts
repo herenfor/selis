@@ -241,7 +241,7 @@ it.each([null, 2])("replays at most one wheel on real geometry readiness and rej
 
 // T7: after a window resize each leaf reflows on its own; the pair is rebuilt
 // only from both leaves' committed geometry, each leaf placed by its own step.
-it("routes blank-leaf taps and swipes through the existing owner without consuming compatibility clicks", async () => {
+it("routes blank-leaf, gutter and outer taps through their own surfaces without consuming compatibility clicks", async () => {
   const dom = createReactDomHarness();
   const feedback = new EdgeTurnFeedback();
   const previewSwipe = vi.fn();
@@ -276,19 +276,28 @@ it("routes blank-leaf taps and swipes through the existing owner without consumi
   const render = (inputPaused = false) => dom.render(createElement(ReaderTapRoutingContext.Provider,
     { value: routing }, createElement(ImageSpreadReaderView, { ...props, inputPaused })));
   const blank = () => dom.container.querySelector(".is-empty")!;
-  const touch = async (type: string, x: number) => {
+  const touch = async (type: string, x: number, target = blank()) => {
     const event = new window.Event(type, { bubbles: true, cancelable: true });
     const point = { clientX: x, clientY: 200, screenX: x, screenY: 200 };
     Object.assign(event, { touches: type === "touchend" || type === "touchcancel" ? [] : [point], changedTouches: [point] });
-    await dom.dispatch(blank(), event);
+    await dom.dispatch(target, event);
   };
-  const compatClick = async (x: number) => {
-    const event = new window.Event("click", { bubbles: true, cancelable: true });
-    Object.assign(event, { clientX: x, clientY: 200, pointerType: "touch" });
-    await dom.dispatch(blank(), event);
+  const mouse = (target: Element, type: string, x: number, fields: Record<string, unknown> = {}) => {
+    const event = new window.Event(type, { bubbles: true, cancelable: true });
+    Object.assign(event, { clientX: x, clientY: 200, button: 0, ...fields });
+    return dom.dispatch(target, event);
   };
+  const compatClick = (x: number) => mouse(blank(), "click", x, { pointerType: "touch" });
   try {
     await render();
+    const outer = dom.container.querySelector(".reader-image-spread")!;
+    const gutter = outer.querySelector(".reader-image-spread-pages")!;
+    await mouse(outer, "pointerdown", 980, { pointerType: "mouse", pointerId: 1 });
+    await mouse(outer, "mousedown", 980);
+    await mouse(outer, "click", 980, { pointerType: "mouse", pointerId: 1 });
+    expect(props.onRequestChapter).toHaveBeenCalledExactlyOnceWith(2, undefined);
+
+    props.onRequestChapter.mockClear();
     await touch("touchstart", 750);
     await touch("touchend", 750);
     await compatClick(750);
@@ -297,6 +306,15 @@ it("routes blank-leaf taps and swipes through the existing owner without consumi
     await touch("touchstart", 980);
     await touch("touchend", 980);
     await compatClick(980);
+    await mouse(outer, "click", 980, { pointerType: "touch" });
+    await mouse(gutter, "click", 980, { sourceCapabilities: { firesTouchEvents: true } });
+    await mouse(outer, "click", 980); // unmarked orphan
+    expect(props.onRequestChapter).toHaveBeenCalledExactlyOnceWith(2, undefined);
+
+    props.onRequestChapter.mockClear();
+    await touch("touchstart", 980, gutter);
+    await touch("touchend", 980, gutter);
+    await mouse(gutter, "click", 980, { pointerType: "touch" });
     expect(props.onRequestChapter).toHaveBeenCalledExactlyOnceWith(2, undefined);
 
     props.onRequestChapter.mockClear();
