@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useDismissLayer } from "../useDismissLayer";
 import type { AppPlatform } from "../../config/platformValue";
 import { useUiText } from "../localization/UiLanguageProvider";
 import { ICON_BOX, ICON_PAGES_PATH, ICON_RADIUS } from "../share/brandMark";
@@ -108,15 +109,7 @@ export function ReadingLetterView({
     };
   }, [keepsake]);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      if (keepsake) setKeepsake(null);
-      else onBack();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [keepsake, onBack]);
+  useDismissLayer(true, keepsake ? () => setKeepsake(null) : onBack, "panel");
 
   const handleUnwrap = () => {
     if (opening) return;

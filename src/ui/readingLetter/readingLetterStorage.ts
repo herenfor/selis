@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { safeLocalStorage } from "../../platform/safeLocalStorage";
 import { isTauriEnv } from "../shelf";
 import {
   emptyLetterState,
@@ -10,11 +11,11 @@ import {
 } from "./letterSchedule";
 import {
   markBookFinishedInLog,
-  readReadingLog,
+  READING_LOG_STORAGE_KEY,
   recordReadingDelta,
   toDateKey,
   toMonthKey,
-  writeReadingLog,
+  updateReadingLog,
   type ReadingLogData,
 } from "./readingLogStore";
 
@@ -26,38 +27,17 @@ export interface ReadingLetterSnapshot {
 
 /**
  * Loads Reading Letter activity + state from native SQLite (`v10`) when running
- * inside Tauri, falling back to browser `localStorage` in Web dev mode.
+ * inside Tauri, with a device-local IndexedDB activity log for web/fallback.
  */
 export async function loadReadingLetterSnapshot(): Promise<ReadingLetterSnapshot> {
   const localPreview = readLetterPreviewOverride();
-  if (!isTauriEnv()) {
-    return {
-      log: readReadingLog(),
-      state: readLetterState(),
-      previewMode: localPreview,
-    };
-  }
-  try {
-    const snap = await invoke<{
-      log: ReadingLogData;
-      state: ReadingLetterState;
-      previewMode?: string | null;
-    }>("reading_letter_load");
-    const dbPreview = snap.previewMode === "monthly" || snap.previewMode === "annual" || snap.previewMode === "empty"
-      ? snap.previewMode
-      : null;
-    return {
-      log: snap.log,
-      state: snap.state ?? emptyLetterState(),
-      previewMode: localPreview ?? dbPreview,
-    };
-  } catch {
-    return {
-      log: readReadingLog(),
-      state: readLetterState(),
-      previewMode: localPreview,
-    };
-  }
+  const snap = isTauriEnv() ? await invoke<ReadingLetterSnapshot>("reading_letter_load").catch(() => null) : null;
+  if (!snap) return { log: await updateReadingLog(), state: readLetterState(), previewMode: localPreview };
+  // Migrate the old native mirror without loading a second log on subsequent shelf visits.
+  if (safeLocalStorage.getItem(READING_LOG_STORAGE_KEY) !== null) void updateReadingLog();
+  const dbPreview = snap.previewMode === "monthly" || snap.previewMode === "annual" || snap.previewMode === "empty"
+    ? snap.previewMode : null;
+  return { log: snap.log, state: snap.state ?? emptyLetterState(), previewMode: localPreview ?? dbPreview };
 }
 
 export async function recordReadingActivityDelta(input: {
@@ -68,10 +48,8 @@ export async function recordReadingActivityDelta(input: {
   sessionSeconds: number;
   now: Date;
 }): Promise<void> {
-  const nextLog = recordReadingDelta(readReadingLog(), input);
-  writeReadingLog(nextLog);
-  if (!isTauriEnv()) return;
-  try {
+  const local = updateReadingLog(log => recordReadingDelta(log, input));
+  if (isTauriEnv()) {
     await invoke("reading_letter_record_delta", {
       input: {
         dateKey: toDateKey(input.now),
@@ -85,10 +63,9 @@ export async function recordReadingActivityDelta(input: {
         seconds: Math.floor(input.seconds),
         sessionSeconds: Math.floor(input.sessionSeconds),
       },
-    });
-  } catch {
-    /* keep local cache without interrupting active reading */
+    }).catch(() => { /* The device copy still records this delta. */ });
   }
+  await local;
 }
 
 export async function markReadingBookFinished(
@@ -97,11 +74,8 @@ export async function markReadingBookFinished(
   creator: string,
   now: Date,
 ): Promise<void> {
-  const current = readReadingLog();
-  const updated = markBookFinishedInLog(current, bookKey, title, creator, now);
-  if (updated !== current) writeReadingLog(updated);
-  if (!isTauriEnv()) return;
-  try {
+  const local = updateReadingLog(log => markBookFinishedInLog(log, bookKey, title, creator, now));
+  if (isTauriEnv()) {
     await invoke("reading_letter_mark_finished", {
       input: {
         bookKey,
@@ -109,10 +83,9 @@ export async function markReadingBookFinished(
         creator,
         monthKey: toMonthKey(now.getFullYear(), now.getMonth() + 1),
       },
-    });
-  } catch {
-    /* non-fatal */
+    }).catch(() => { /* The device copy still records completion. */ });
   }
+  await local;
 }
 
 export async function persistReadingLetterState(state: ReadingLetterState): Promise<void> {

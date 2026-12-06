@@ -1,4 +1,5 @@
 import { sourceFormat, textEncodingFromPath } from "../core/documentFormats";
+import { safeLocalStorage } from "../platform/safeLocalStorage";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore,
   type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -65,8 +66,9 @@ export function useLibrarySearchRuntime(isTauriEnv: () => boolean, readerPriorit
   );
   const logicalCores = useMemo(() => detectedLogicalCores(), []);
   const [corpusConcurrencyPreference, setCorpusConcurrencyPreference] = useState(
-    () => loadCorpusConcurrencyPreference(undefined, logicalCores),
+    () => normalizeCorpusConcurrencyPreference(undefined, logicalCores),
   );
+  useEffect(() => { setCorpusConcurrencyPreference(loadCorpusConcurrencyPreference(undefined, logicalCores)); }, [logicalCores]);
   const recommendedCorpusConcurrency = useMemo(
     () => resolveCorpusConcurrency({ mode: "automatic", maxConcurrency: 1 }, logicalCores),
     [logicalCores],
@@ -77,8 +79,7 @@ export function useLibrarySearchRuntime(isTauriEnv: () => boolean, readerPriorit
   );
   useEffect(() => {
     librarySearchRuntime.setConcurrency(effectiveCorpusConcurrency);
-    saveCorpusConcurrencyPreference(corpusConcurrencyPreference);
-  }, [corpusConcurrencyPreference, effectiveCorpusConcurrency, librarySearchRuntime]);
+  }, [effectiveCorpusConcurrency, librarySearchRuntime]);
   return useMemo(() => ({
     librarySearchRuntime,
     librarySearchSnapshot,
@@ -144,7 +145,7 @@ export function useLibrarySearchBooks({ runtime, librarySearchRuntime, shelfEntr
       .map((entry) => ({
         id: entry.id,
         fileName: entry.fileName,
-        textEncoding: textEncodingFromPath(entry.chapterPath) || localStorage.getItem(`epub-reader:txt-encoding:${entry.id}`) || undefined,
+        textEncoding: textEncodingFromPath(entry.chapterPath) || safeLocalStorage.getItem(`epub-reader:txt-encoding:${entry.id}`) || undefined,
         contentHash: entry.contentHash,
         title: entry.title,
         creator: entry.creator,
@@ -155,7 +156,7 @@ export function useLibrarySearchBooks({ runtime, librarySearchRuntime, shelfEntr
         // Android reads every book through the archive channel; desktop needs it for
         // non-EPUB sources (TXT, FB2) whose raw bytes the worker cannot parse.
         ...(nativeArchive && (runtime.platform === "android" || sourceFormat(entry.fileName) !== "epub")
-          ? { openArchiveInput: () => createShelfBookArchiveInput(entry.contentHash!, textEncodingFromPath(entry.chapterPath) || localStorage.getItem(`epub-reader:txt-encoding:${entry.id}`) || undefined) }
+          ? { openArchiveInput: () => createShelfBookArchiveInput(entry.contentHash!, textEncodingFromPath(entry.chapterPath) || safeLocalStorage.getItem(`epub-reader:txt-encoding:${entry.id}`) || undefined) }
           : {}),
       })));
     lastSyncedRef.current = {
@@ -201,10 +202,12 @@ export function useLibrarySearchActions({ librarySearchRuntime, setSearchNavigat
     if (mode === "body") void librarySearchRuntime.checkIndex();
   }, [setShelfSearchMode, librarySearchRuntime]);
   const handleCorpusConcurrencyChange = useCallback((mode: "automatic" | "manual", value?: number) => {
-    setCorpusConcurrencyPreference(normalizeCorpusConcurrencyPreference({
+    const next = normalizeCorpusConcurrencyPreference({
       mode,
       maxConcurrency: value ?? corpusConcurrencyPreference.maxConcurrency,
-    }, logicalCores));
+    }, logicalCores);
+    setCorpusConcurrencyPreference(next);
+    saveCorpusConcurrencyPreference(next);
   }, [setCorpusConcurrencyPreference, corpusConcurrencyPreference, logicalCores]);
   const handleLibrarySearchQueryChange = useMemo(() => librarySearchRuntime.setQuery.bind(librarySearchRuntime), [librarySearchRuntime]);
   return { handleStartLibraryIndex, handleCancelLibraryIndex, handleDeferLibraryIndex, handleRebuildTextIndex,

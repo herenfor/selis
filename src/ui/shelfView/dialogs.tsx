@@ -1,5 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { FolderNameField } from "../FolderNameField";
+import { useDismissLayer } from "../useDismissLayer";
 import { validateFolderNameDraft, folderNameDraftError } from "../folderNameDraft";
 import { MENU_CLOSE_MS } from "../menuMotion";
 import { useUiText } from "../localization/UiLanguageProvider";
@@ -22,7 +23,6 @@ import {
 import { ShelfCard } from "./cards";
 import { ShelfSelect } from "./chrome";
 import { buttonMenuOpener, type ShelfMenuOpener, type ShelfMenuTarget } from "./menuTarget";
-import type { ShelfSubmenuBackProps } from "./submenuBack";
 
 /* =========================================================================
  * 文件夹管理弹窗（新建、重命名、解散、移动选择器）
@@ -47,6 +47,7 @@ export function ShelfCreateFolderDialog(props: ShelfCreateFolderDialogProps) {
     setIsClosing(true);
     window.setTimeout(props.onCancel, MENU_CLOSE_MS);
   };
+  useDismissLayer(!isClosing, handleCancel);
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -123,6 +124,7 @@ export function ShelfRenameDialog(props: ShelfRenameDialogProps) {
     setIsClosing(true);
     window.setTimeout(props.onCancel, MENU_CLOSE_MS);
   };
+  useDismissLayer(!isClosing, handleCancel);
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -195,6 +197,7 @@ export function ShelfDissolveDialog(props: ShelfDissolveDialogProps) {
     setIsClosing(true);
     window.setTimeout(props.onCancel, MENU_CLOSE_MS);
   };
+  useDismissLayer(!isClosing, handleCancel);
 
   return (
     <div className={`shelf-confirm-backdrop${isClosing ? " is-closing" : ""}`} onClick={handleCancel}>
@@ -254,6 +257,7 @@ export function ShelfMoveDialog(props: ShelfMoveDialogProps) {
     setIsClosing(true);
     window.setTimeout(props.onCancel, MENU_CLOSE_MS);
   };
+  useDismissLayer(!isClosing, handleCancel);
 
   const rows = useMemo(() => {
     const byParent = new Map<string | null, typeof props.folders>();
@@ -281,6 +285,8 @@ export function ShelfMoveDialog(props: ShelfMoveDialogProps) {
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const cancelCreate = () => { setCreating(false); setNewName(""); setError(null); };
+  useDismissLayer(creating, cancelCreate);
 
   const blockFor = (targetFolderId: string | null): MoveBlock | null => {
     if (folderKind && movingFolder) {
@@ -391,11 +397,7 @@ export function ShelfMoveDialog(props: ShelfMoveDialogProps) {
                 <button
                   className="shelf-selection-cancel"
                   type="button"
-                  onClick={() => {
-                    setCreating(false);
-                    setNewName("");
-                    setError(null);
-                  }}
+                  onClick={cancelCreate}
                 >
                   {t("shelfFolder.cancel")}
                 </button>
@@ -445,7 +447,7 @@ export function ShelfMoveDialog(props: ShelfMoveDialogProps) {
  * 手机拟物居中文件夹弹窗组件（Folder Modal）
  * ========================================================================= */
 
-interface ShelfFolderModalProps extends ShelfSubmenuBackProps {
+interface ShelfFolderModalProps {
   folder: { id: string; name: string };
   /** Already in the folder sort order. */
   books: ShelfEntry[];
@@ -484,20 +486,8 @@ const noopToggle = (): void => {};
 export const ShelfFolderModal = memo(function ShelfFolderModal(props: ShelfFolderModalProps) {
   const { t, tn } = useUiText();
   const { folder, books, closing, modalRef } = props;
-  const closeRef = useRef(props.onClose);
-  closeRef.current = props.onClose;
   const morePressedWith = useRef("");
-
-  useEffect(() => {
-    const handleKey = (e: KeyboardEvent): void => {
-      // An action menu above the dialog consumes its own Escape first.
-      if (e.key === "Escape" && !e.defaultPrevented) {
-        closeRef.current();
-      }
-    };
-    window.addEventListener("keydown", handleKey);
-    return () => window.removeEventListener("keydown", handleKey);
-  }, []);
+  useDismissLayer(!closing, props.onClose, "panel");
 
   return (
     <div
@@ -523,8 +513,6 @@ export const ShelfFolderModal = memo(function ShelfFolderModal(props: ShelfFolde
           </div>
           <div className="shelf-folder-modal-sort">
             <ShelfSelect
-              registerSubmenuBackHandler={props.registerSubmenuBackHandler}
-              onSubmenuBackActiveChange={props.onSubmenuBackActiveChange}
               value={props.sort}
               busy={props.sortDisabled}
               title={t("shelfFolder.modal.sort")}

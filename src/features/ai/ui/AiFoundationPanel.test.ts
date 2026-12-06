@@ -1,9 +1,17 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Book } from "../../../core/types";
 import { clearAppBuildSession, setAppBuildSession } from "../../../config/appBuildSession";
 import { AiFoundationPanel } from "./AiFoundationPanel";
+
+// This isolated AI panel render also runs in the default Core Vitest build,
+// where the real AI catalog is intentionally absent from the registry.
+vi.mock("../../../ui/localization/catalog", async (original) => {
+  const catalog = await original<typeof import("../../../ui/localization/catalog")>();
+  const { ai } = await import("../../../ui/localization/catalogs/ai");
+  return { ...catalog, zhCN: { ...catalog.zhCN, ...ai.zh } };
+});
 
 const renderPanel = () => renderToStaticMarkup(createElement(AiFoundationPanel, {
   snapshot: { status: "disabled", manifest: null, health: null, error: null },

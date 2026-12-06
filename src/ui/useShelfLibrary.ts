@@ -3,6 +3,7 @@ import { getShelfStore, deleteShelfBooks, type ShelfEntry, type ShelfProgressPat
 import { emptyOrganization, type LibraryOrganization, type OrganizationCommand, type ShelfScope } from "./libraryOrganization";
 import { createLibraryReader, LIBRARY_LOADING, LibraryReadInterruptedError, libraryReadFailed, libraryReadSucceeded, type LibraryLoadState } from "./libraryLoad";
 import { uiText, uiPlural } from "./localization/UiLanguageProvider";
+import { STORAGE_QUOTA_NOTICE } from "../platform/safeLocalStorage";
 import { sha256Hex } from "./importBooks";
 import type { RuntimeCapabilities } from "../platform/runtimeCapabilities";
 import type { LocalProgressCheckpoints } from "./localProgressCheckpoint";
@@ -28,6 +29,11 @@ export function useShelfEntriesState() {
 export function useShelfNoticeState() {
   const [shelfNotice, setShelfNotice] = useState<ShelfNotice>(null);
   const [shelfNoticeFading, setShelfNoticeFading] = useState(false);
+  useEffect(() => {
+    const notify = () => setShelfNotice({ kind: "warn", text: uiText("startup.storageFull") });
+    window.addEventListener(STORAGE_QUOTA_NOTICE, notify);
+    return () => window.removeEventListener(STORAGE_QUOTA_NOTICE, notify);
+  }, []);
   return { shelfNotice, setShelfNotice, shelfNoticeFading, setShelfNoticeFading };
 }
 

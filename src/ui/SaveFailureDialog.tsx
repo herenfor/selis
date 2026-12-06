@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { useDismissLayer } from "./useDismissLayer";
 import { useUiText } from "./localization/UiLanguageProvider";
 import type { SaveFailurePrompt } from "./saveFailureExit";
 
@@ -19,25 +20,11 @@ export function SaveFailureDialog(props: SaveFailureDialogProps) {
   const { t } = useUiText();
   const retryRef = useRef<HTMLButtonElement>(null);
   const { onDismiss } = props;
+  useDismissLayer(true, onDismiss);
 
   useEffect(() => {
     retryRef.current?.focus();
   }, []);
-
-  useEffect(() => {
-    // Capture on window so reader shortcuts (page turns, Esc handling) never
-    // act underneath the dialog; button activation is a default action and
-    // still happens.
-    const onKey = (event: KeyboardEvent): void => {
-      event.stopPropagation();
-      if (event.key === "Escape") {
-        event.preventDefault();
-        onDismiss();
-      }
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [onDismiss]);
 
   const leaveLabel = props.prompt.kind === "shelf"
     ? t("notice.saveExit.leaveShelf")

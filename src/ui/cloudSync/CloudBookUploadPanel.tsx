@@ -1,6 +1,7 @@
 import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 import type { CloudBookUploadItem, CloudBookUploadPreviewBook, CloudBookUploadResult } from "../../platform/cloudBookUploadNative";
 import { useUiText } from "../localization/UiLanguageProvider";
+import { useDismissLayer } from "../useDismissLayer";
 import { useScrollEdgeFade } from "../scrollEdgeFade";
 import { cloudSyncFailureText } from "./CloudSyncPanel";
 import {
@@ -273,16 +274,7 @@ export function CloudBookUploadLayer({ onOpenSync }: { onOpenSync(): void }) {
   useEffect(() => {
     if (panel.kind === "confirm") void refreshCloudSyncStatus();
   }, [panel.kind]);
-  useEffect(() => {
-    if (panel.kind === "closed" || collapsed || typeof document === "undefined") return;
-    const onKey = (event: KeyboardEvent): void => {
-      if (event.key !== "Escape") return;
-      event.stopPropagation();
-      closeCloudBookUpload();
-    };
-    document.addEventListener("keydown", onKey, true);
-    return () => document.removeEventListener("keydown", onKey, true);
-  }, [panel.kind, collapsed]);
+  useDismissLayer(panel.kind !== "closed" && !collapsed, closeCloudBookUpload);
 
   if (panel.kind === "closed") return null;
   if (collapsed) return <FloatCard />;

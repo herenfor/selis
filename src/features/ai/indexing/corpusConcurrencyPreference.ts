@@ -1,4 +1,5 @@
 import { calculateCorpusConcurrency } from "./corpusConcurrency";
+import { safeLocalStorage } from "../../../platform/safeLocalStorage";
 
 export const CORPUS_CONCURRENCY_STORAGE_KEY = "epub-reader:corpus-concurrency:v1";
 export type CorpusConcurrencyPreferenceMode = "automatic" | "manual";
@@ -36,10 +37,9 @@ export function resolveCorpusConcurrency(
 }
 
 export function loadCorpusConcurrencyPreference(
-  storage: Pick<Storage, "getItem"> | undefined = typeof localStorage === "undefined" ? undefined : localStorage,
+  storage: Pick<Storage, "getItem"> = safeLocalStorage,
   logicalCores = detectedLogicalCores(),
 ): CorpusConcurrencyPreference {
-  if (!storage) return normalizeCorpusConcurrencyPreference(undefined, logicalCores);
   try {
     return normalizeCorpusConcurrencyPreference(JSON.parse(storage.getItem(CORPUS_CONCURRENCY_STORAGE_KEY) ?? "null"), logicalCores);
   } catch {
@@ -49,7 +49,7 @@ export function loadCorpusConcurrencyPreference(
 
 export function saveCorpusConcurrencyPreference(
   preference: CorpusConcurrencyPreference,
-  storage: Pick<Storage, "setItem"> | undefined = typeof localStorage === "undefined" ? undefined : localStorage,
+  storage: Pick<Storage, "setItem"> = safeLocalStorage,
 ): void {
-  storage?.setItem(CORPUS_CONCURRENCY_STORAGE_KEY, JSON.stringify(preference));
+  storage.setItem(CORPUS_CONCURRENCY_STORAGE_KEY, JSON.stringify(preference));
 }

@@ -8,9 +8,9 @@ import type { ReaderNote } from "./notes";
 import type { ReaderHandle } from "./ReaderView";
 import { useShelfEntriesState } from "./useShelfLibrary";
 import { readerForegroundSurfaces, useReaderForeground, useReaderForegroundState } from "./useReaderForeground";
-import { useNoteEditRef, replaceNoteEditContext, useBookmarkToast, useBookmarkToastCleanup,
+import { useNoteEditRef, replaceNoteEditContext, useBookmarkToast,
   useNoteBusyState, useNoteProjection, useNoteActions, useBookmarkProjection,
-  useBookmarkSidebarToggle, useBookmarkActions, useNoteEditRelease } from "./useBookmarksAndNotes";
+  useBookmarkSidebarToggle, useBookmarkRibbonActions, useNoteEditRelease } from "./useBookmarksAndNotes";
 import { NOTE_UNDO_MS, usePendingNoteDelete, useVisibleChapterNotes } from "./pendingNoteDelete";
 
 const ports = vi.hoisted(() => ({ store: vi.fn() }));
@@ -73,7 +73,7 @@ function setup() {
   const dirty = { current: false }, overlay = { current: false };
   const closeSidebar = vi.fn(), openBookmarks = vi.fn();
   let sidebarOpen = false;
-  function useHost() {
+  function useHost(currentShelfId: string) {
     const editRef = useNoteEditRef();
     const shelf = useShelfEntriesState();
     const [foreground, setForeground] = useReaderForegroundState();
@@ -81,34 +81,33 @@ function setup() {
     foregroundRef.current = foreground;
     const shelfRef = useRef(shelf.shelfEntries);
     shelfRef.current = shelf.shelfEntries;
-    const toast = useBookmarkToast();
+    const toast = useBookmarkToast(currentShelfId);
     const busy = useNoteBusyState();
     const [issues, setRuntimeIssues] = useState<string[]>([]);
     const commands = useReaderForeground({ foregroundRef, setForeground, overlayHoverRef: overlay,
       reader: () => reader, beforeOpenComposer: (draft) => replaceNoteEditContext(draft, editRef), noteComposerDirtyRef: dirty });
     const { noteComposer } = readerForegroundSurfaces(foreground);
-    useBookmarkToastCleanup(toast.bookmarkToastTimerRef);
-    const notes = useNoteProjection(shelf.shelfEntries, "book", book, 0);
-    const noteActions = useNoteActions({ ...busy, ...notes, currentShelfId: "book", book, setShelfEntries: shelf.setShelfEntries,
+    const notes = useNoteProjection(shelf.shelfEntries, currentShelfId, book, 0);
+    const noteActions = useNoteActions({ ...busy, ...notes, currentShelfId, book, setShelfEntries: shelf.setShelfEntries,
       setRuntimeIssues, noteComposer, setForeground, shelfEntriesRef: shelfRef, openComposer: commands.openComposer });
     const readerRef = useRef(reader as unknown as ReaderHandle);
-    const bookmarks = useBookmarkProjection({ currentShelfId: "book", shelfEntries: shelf.shelfEntries,
+    const bookmarks = useBookmarkProjection({ currentShelfId, shelfEntries: shelf.shelfEntries,
       chapterState: position.state, readerRef, spineIndex: 0, book });
     const toggleSidebar = useBookmarkSidebarToggle({ isSidebarOpen: sidebarOpen, sidebarSide: "right", activeSidebarTab: "bookmarks",
       handleSidebarClose: closeSidebar, handleOpenBookmarks: openBookmarks });
-    const bookmarkActions = useBookmarkActions({ currentShelfId: "book", readReaderPosition: readPosition,
+    const bookmarkActions = useBookmarkRibbonActions({ currentShelfId, readReaderPosition: readPosition,
       ...bookmarks, spineIndex: 0, book, readerRef, showBookmarkToast: toast.showBookmarkToast,
       setShelfEntries: shelf.setShelfEntries, setShelfError: shelf.setShelfError });
     useNoteEditRelease({ noteComposer, noteComposerDirtyRef: dirty, activeNoteEditContextRef: editRef });
-    const pendingDelete = usePendingNoteDelete({ currentShelfId: "book", commitDelete: noteActions.deleteNoteIn });
+    const pendingDelete = usePendingNoteDelete({ currentShelfId, noteBusyRef: busy.noteBusyRef, commitDelete: noteActions.deleteNoteIn });
     const visible = useVisibleChapterNotes(notes.currentChapterNotes, notes.notesForChapter, pendingDelete.hiddenNoteIds);
     return { ...shelf, ...toast, ...busy, ...notes, ...noteActions, ...bookmarks, ...bookmarkActions,
       ...pendingDelete, ...visible, editRef, foreground, commands, issues, toggleSidebar };
   }
   let api!: ReturnType<typeof useHost>;
-  function Host() { api = useHost(); return createElement("div", {}, api.currentBookmarks.length); }
+  function Host({ id }: { id: string }) { api = useHost(id); return null; }
   return { dom, store, reader, readPosition, dirty, closeSidebar, openBookmarks, current: () => api,
-    render: () => dom.render(createElement(Host)),
+    render: (id = "book") => dom.render(createElement(Host, { id })),
     setPosition: (patch: Partial<typeof position>) => { position = { ...position, ...patch }; },
     sidebar: (value: boolean) => { sidebarOpen = value; },
     advance: (ms: number) => dom.run(async () => { await vi.advanceTimersByTimeAsync(ms); }),
@@ -117,6 +116,42 @@ function setup() {
 }
 
 describe("annotation responsibilities extracted from App", () => {
+  it("queues a fixed-layout toggle behind the preceding write without rolling back the visible state", async () => {
+    const t = setup();
+    try {
+      await t.render();
+      await t.dom.run(() => t.current().setShelfEntries([entry]));
+      const create = deferred<ShelfEntry>();
+      t.store.createBookmark.mockReturnValueOnce(create.promise);
+      await t.dom.run(() => t.current().handleBookmarkButton());
+      const added = t.current().currentBookmarks[0];
+      await t.dom.run(() => t.current().handleBookmarkButton());
+      expect(t.current().currentBookmarks).toEqual([]);
+      expect(t.store.deleteBookmark).not.toHaveBeenCalled();
+      await t.dom.run(() => create.resolve({ ...entry, bookmarks: [added] }));
+      expect(t.store.deleteBookmark).toHaveBeenCalledExactlyOnceWith("book", added.id);
+      expect(t.current().currentBookmarks).toEqual([]);
+    } finally { await t.dispose(); }
+  });
+
+  it("switching books ends note undo windows and cancels ribbon feedback; unmount keeps pending notes", async () => {
+    const t = setup();
+    try {
+      await t.render();
+      await t.dom.run(() => t.current().setShelfEntries([ { ...entry, notes: [note], bookmarks: [bookmark("b", 0)] },
+        { ...entry, id: "other", notes: [note] } ]));
+      await t.dom.run(() => { t.current().removeBookmarks(["b"], { animate: true }); t.current().requestDelete(note.id); });
+      await t.render("other");
+      expect(t.store.deleteNote).toHaveBeenCalledExactlyOnceWith("book", note.id);
+      expect(t.store.deleteBookmark).not.toHaveBeenCalled();
+      expect(t.current().bookmarkCue).toBeNull();
+      expect(vi.getTimerCount()).toBe(0);
+      await t.dom.run(() => t.current().requestDelete(note.id));
+      await t.dom.render(null);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(t.store.deleteNote).toHaveBeenCalledTimes(1);
+    } finally { await t.dispose(); }
+  });
   it("confirms only bookmark fields from a delayed write and preserves newer progress and notes on failure", async () => {
     const t = setup();
     try {
@@ -124,7 +159,7 @@ describe("annotation responsibilities extracted from App", () => {
       await t.dom.run(() => t.current().setShelfEntries([{ ...entry, notes: [note] }]));
       const write = deferred<ShelfEntry>();
       t.store.createBookmark.mockReturnValueOnce(write.promise);
-      await t.dom.run(() => t.current().handleToggleBookmark());
+      await t.dom.run(() => t.current().handleBookmarkButton());
       const added = t.current().currentBookmarks[0];
       expect(added).toMatchObject({ page: 3, anchorTextOffset: 30, chapterPath: "c0.xhtml", text: "text" });
       expect(t.readPosition).toHaveBeenCalledExactlyOnceWith(true);
@@ -134,7 +169,7 @@ describe("annotation responsibilities extracted from App", () => {
       await t.dom.run(() => write.resolve({ ...entry, bookmarks: [added], portableBookmarkAnnotations: annotations } as ShelfEntry));
       expect(t.current().shelfEntries[0]).toMatchObject({ progressPct: 80, page: 8, notes: [note], portableBookmarkAnnotations: annotations });
       t.store.deleteBookmark.mockRejectedValueOnce(new Error("locked"));
-      await t.dom.run(() => t.current().handleDeleteBookmark(added.id));
+      await t.dom.run(() => t.current().removeBookmarks([added.id]));
       expect(t.current().currentBookmarks).toEqual([added]);
       expect(t.current().shelfEntries[0].progressPct).toBe(80);
       expect(t.current().shelfError).toContain("locked");
@@ -149,21 +184,21 @@ describe("annotation responsibilities extracted from App", () => {
       t.setPosition({ state: { status: "ready", mode: "scroll", pageCount: 1, currentPage: 0, empty: false } });
       await t.render();
       expect(t.current().isCurrentPageBookmarked).toBe(true);
-      await t.dom.run(() => t.current().handleToggleBookmark());
+      await t.dom.run(() => t.current().handleBookmarkButton());
       expect(t.store.deleteBookmark).toHaveBeenLastCalledWith("book", "n30");
       expect(t.current().currentBookmarks.map((b) => b.id)).toEqual(["n20"]);
       const media = { index: 0, tag: "img", signature: "image", ratio: 0.4 };
       t.setPosition({ readingAnchor: { index: -1, ratio: 0, charsRead: 0, totalChars: 0, textOffset: null, textSnippet: null, mediaAnchor: media } });
       await t.dom.run(() => t.current().setShelfEntries([{ ...entry, bookmarks: [{ ...bookmark("media", 0), anchorTextOffset: null, mediaAnchor: media }] }]));
       expect(t.current().isCurrentPageBookmarked).toBe(true);
-      await t.dom.run(() => t.current().handleToggleBookmark());
+      await t.dom.run(() => t.current().handleBookmarkButton());
       expect(t.store.deleteBookmark).toHaveBeenLastCalledWith("book", "media");
       t.setPosition({ state: { status: "ready", mode: "paginated", pageCount: 10, currentPage: 3, empty: false },
         readingAnchor: { index: 0, ratio: 0, charsRead: 30, totalChars: 100, textOffset: 30, textSnippet: "text" } });
       t.reader.resolveBookmarkPage.mockReturnValue(3);
       await t.dom.run(() => t.current().setShelfEntries([{ ...entry, bookmarks: [bookmark("earlier", 20), bookmark("exact", 30)] }]));
       expect(t.current().isCurrentPageBookmarked).toBe(true);
-      await t.dom.run(() => t.current().handleToggleBookmark());
+      await t.dom.run(() => t.current().handleBookmarkButton());
       expect(t.store.deleteBookmark).toHaveBeenLastCalledWith("book", "exact");
       expect(t.current().currentBookmarks.map((b) => b.id)).toEqual(["earlier"]);
     } finally { await t.dispose(); }

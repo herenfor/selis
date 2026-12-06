@@ -1,11 +1,8 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { ReaderNoteForPaginator } from "../render/paginator";
 
 /** How long a deleted note can be undone; the undo pill drains over the same time. */
 export const NOTE_UNDO_MS = 5000;
-/** A commit blocked by another note write retries this often, a bounded number of times. */
-const BUSY_RETRY_MS = 250;
-const BUSY_RETRIES = 20;
 
 export type NoteDeleteResult = "done" | "busy" | "failed";
 
@@ -20,7 +17,6 @@ export interface PendingNoteDelete {
   atMs: number;
 }
 
-const NO_IDS: readonly string[] = [];
 const NO_PENDING: readonly PendingNoteDelete[] = [];
 
 /**
@@ -31,19 +27,17 @@ const NO_PENDING: readonly PendingNoteDelete[] = [];
  * its own (ER-0180). Leaving the book commits them all at once; quitting the
  * app inside the window keeps the notes.
  */
-export function usePendingNoteDelete({ currentShelfId, commitDelete }: {
+export function usePendingNoteDelete({ currentShelfId, noteBusyRef, commitDelete }: {
   currentShelfId: string | null;
+  noteBusyRef: RefObject<boolean>;
   commitDelete(shelfId: string, noteId: string): Promise<NoteDeleteResult>;
 }) {
   const [pending, setPending] = useState<readonly PendingNoteDelete[]>(NO_PENDING);
   /** Notes whose delete is being written: still hidden until the write settles. */
-  const [committing, setCommitting] = useState<readonly string[]>(NO_IDS);
+  const [committing, setCommitting] = useState<readonly PendingNoteDelete[]>(NO_PENDING);
+  const writing = useRef(false);
   const pendingRef = useRef<readonly PendingNoteDelete[]>(NO_PENDING);
   const timersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
-  const commitRef = useRef(commitDelete);
-  useLayoutEffect(() => {
-    commitRef.current = commitDelete;
-  });
 
   /** Takes one waiting delete out of the list; null when it is no longer waiting. */
   const take = useCallback((noteId: string): PendingNoteDelete | null => {
@@ -58,20 +52,20 @@ export function usePendingNoteDelete({ currentShelfId, commitDelete }: {
 
   const commit = useCallback((noteId: string) => {
     const item = take(noteId);
-    if (!item) return;
-    setCommitting((ids) => [...ids, item.noteId]);
-    const settle = () => setCommitting((ids) => ids.filter((id) => id !== item.noteId));
-    const attempt = (tries: number): void => {
-      void commitRef.current(item.shelfId, item.noteId).then(
-        (result) => {
-          if (result === "busy" && tries < BUSY_RETRIES) setTimeout(() => attempt(tries + 1), BUSY_RETRY_MS);
-          else settle();
-        },
-        settle,
-      );
-    };
-    attempt(0);
+    if (item) setCommitting((items) => [...items, item]);
   }, [take]);
+
+  // Drain against the latest committed shelf projection when the note write gate opens.
+  useEffect(() => {
+    const item = committing[0];
+    if (!item || writing.current || noteBusyRef.current) return;
+    writing.current = true;
+    const settle = () => {
+      writing.current = false;
+      setCommitting((items) => items.slice(1));
+    };
+    void commitDelete(item.shelfId, item.noteId).then(settle, settle);
+  });
 
   const requestDelete = useCallback((noteId: string, origin: NoteDeleteOrigin = "sidebar") => {
     if (!currentShelfId) return;
@@ -108,8 +102,8 @@ export function usePendingNoteDelete({ currentShelfId, commitDelete }: {
     [pending, currentShelfId],
   );
   const hiddenNoteIds = useMemo(
-    () => (pendingDeletes.length ? [...committing, ...pendingDeletes.map((item) => item.noteId)] : committing),
-    [committing, pendingDeletes],
+    () => [...committing.filter((item) => item.shelfId === currentShelfId), ...pendingDeletes].map((item) => item.noteId),
+    [committing, currentShelfId, pendingDeletes],
   );
   return { pendingDeletes, hiddenNoteIds, requestDelete, undoDelete };
 }

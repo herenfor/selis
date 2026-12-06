@@ -17,9 +17,9 @@ import {
   NewTabIcon,
   PlusIcon,
 } from "./icons";
-import { useShelfSubmenuBack, type ShelfSubmenuBackProps } from "./submenuBack";
+import { useDismissLayer } from "../useDismissLayer";
 
-interface ShelfImportButtonProps extends ShelfSubmenuBackProps {
+interface ShelfImportButtonProps {
   compact: boolean;
   disabled: boolean;
   /** Drag-and-drop works only with a mouse; hide the hint on touch. */
@@ -50,21 +50,16 @@ export function ShelfImportButton(props: ShelfImportButtonProps) {
   const { present, closing } = useExitPresence(open);
   const wrapRef = useRef<HTMLDivElement>(null);
 
-  useShelfSubmenuBack(open, () => setOpen(false), props);
+  useDismissLayer(open, () => setOpen(false));
 
   useEffect(() => {
     if (!open) return;
     const onDown = (event: PointerEvent) => {
       if (!wrapRef.current?.contains(event.target as Node)) setOpen(false);
     };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
-    };
     window.addEventListener("pointerdown", onDown);
-    window.addEventListener("keydown", onKey);
     return () => {
       window.removeEventListener("pointerdown", onDown);
-      window.removeEventListener("keydown", onKey);
     };
   }, [open]);
 
@@ -201,26 +196,21 @@ export interface ShelfSwitchProps {
  * lists the library and each other shelf, and a locked shelf adds a 锁定
  * button beside the title that returns to the library.
  */
-export function ShelfBrand(props: { switcher?: ShelfSwitchProps; disabled: boolean } & ShelfSubmenuBackProps) {
+export function ShelfBrand(props: { switcher?: ShelfSwitchProps; disabled: boolean }) {
   const { t } = useUiText();
   const switcher = props.switcher;
   const [open, setOpen] = useState(false);
   const { present, closing } = useExitPresence(open);
   const wrapRef = useRef<HTMLDivElement>(null);
-  useShelfSubmenuBack(open, () => setOpen(false), props);
+  useDismissLayer(open, () => setOpen(false));
   useEffect(() => {
     if (!open) return;
     const onDown = (event: PointerEvent) => {
       if (!wrapRef.current?.contains(event.target as Node)) setOpen(false);
     };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
-    };
     window.addEventListener("pointerdown", onDown);
-    window.addEventListener("keydown", onKey);
     return () => {
       window.removeEventListener("pointerdown", onDown);
-      window.removeEventListener("keydown", onKey);
     };
   }, [open]);
   useEffect(() => {
@@ -298,15 +288,7 @@ export function ShelfTabPickBar(props: {
 }) {
   const { t } = useUiText();
   const { onCancel } = props.pick;
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
-      event.preventDefault();
-      onCancel();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onCancel]);
+  useDismissLayer(true, onCancel, "workspace");
   const escape = (id: string) => (typeof CSS !== "undefined" && CSS.escape ? CSS.escape(id) : id.replace(/["\\]/g, "\\$&"));
   const badge = [...props.openIds].map((id) => `.shelf-view.is-tab-pick [data-book-id="${escape(id)}"]`).join(",");
   return <>
@@ -346,7 +328,7 @@ export interface ShelfSelectOption {
   disabled?: boolean;
 }
 
-export function ShelfSelect(props: ShelfSubmenuBackProps & {
+export function ShelfSelect(props: {
   value: string;
   options: ShelfSelectOption[];
   onChange(value: string): void;
@@ -375,7 +357,7 @@ export function ShelfSelect(props: ShelfSubmenuBackProps & {
     }, MENU_CLOSE_MS);
   }, [open, closing]);
 
-  useShelfSubmenuBack(open, closeDropdown, props);
+  useDismissLayer(open, closeDropdown);
 
   const updatePortalPosition = useCallback(() => {
     if (!props.portal || !ref.current || typeof window === "undefined") {
@@ -436,13 +418,6 @@ export function ShelfSelect(props: ShelfSubmenuBackProps & {
       if (!target) return;
       if (!ref.current?.contains(target) && !popRef.current?.contains(target)) closeDropdown();
     };
-    // Capture and claim Escape so a dialog around the dropdown stays open.
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key !== "Escape") return;
-      e.preventDefault();
-      e.stopPropagation();
-      closeDropdown();
-    };
     const onScroll = (e: Event): void => {
       if (!props.portal) return;
       const target = e.target as Node | null;
@@ -450,14 +425,12 @@ export function ShelfSelect(props: ShelfSubmenuBackProps & {
       updatePortalPosition();
     };
     window.addEventListener("pointerdown", onDown);
-    window.addEventListener("keydown", onKey, true);
     if (props.portal) {
       window.addEventListener("scroll", onScroll, true);
       window.addEventListener("resize", updatePortalPosition);
     }
     return () => {
       window.removeEventListener("pointerdown", onDown);
-      window.removeEventListener("keydown", onKey, true);
       if (props.portal) {
         window.removeEventListener("scroll", onScroll, true);
         window.removeEventListener("resize", updatePortalPosition);

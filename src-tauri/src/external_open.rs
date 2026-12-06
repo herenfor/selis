@@ -98,12 +98,7 @@ fn book_arguments(args: impl IntoIterator<Item = OsString>, cwd: &Path) -> Vec<P
             } else {
                 PathBuf::from(&arg)
             };
-            if !path.extension().is_some_and(|ext| {
-                matches!(
-                    ext.to_string_lossy().to_ascii_lowercase().as_str(),
-                    "epub" | "mobi" | "azw3" | "pdf"
-                )
-            }) {
+            if !path.file_name().is_some_and(|name| crate::document_formats::supported(&name.to_string_lossy())) {
                 return None;
             }
             Some(if path.is_absolute() {
@@ -237,6 +232,10 @@ mod external_open_tests {
             "reader",
             "--inspect",
             "file.txt",
+            "comic.CBZ",
+            "book.fb2",
+            "paper.pdf",
+            "notes.doc",
             "https://host/book.epub",
             "../next.epub",
             "../next.mobi",
@@ -248,6 +247,10 @@ mod external_open_tests {
         assert_eq!(
             book_arguments(args, &cwd),
             vec![
+                cwd.join("file.txt"),
+                cwd.join("comic.CBZ"),
+                cwd.join("book.fb2"),
+                cwd.join("paper.pdf"),
                 cwd.join("../next.epub"),
                 cwd.join("../next.mobi"),
                 cwd.join("../next.azw3"),

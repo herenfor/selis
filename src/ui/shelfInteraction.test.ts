@@ -6,6 +6,7 @@ import type { ShelfEntry } from "./shelf";
 import { groupShelfActions, shelfBookActions, shelfMenuPresentation } from "./shelfActions";
 import { ShelfGestureTail, ShelfPressGesture, shelfLongPressKind, type ShelfPressPhase } from "./shelfPress";
 import { ShelfView, type ShelfViewProps } from "./ShelfView";
+import { dismissTopLayer } from "./useDismissLayer";
 
 function fakeClock() {
   let now = 0;
@@ -308,11 +309,10 @@ describe("shelf menu and gesture lifecycle", () => {
   });
 
   it("a menu reopened while the old one closes is not unmounted by the old timer", async () => {
-    let back: (() => boolean) | null = null;
-    const shelf = await mount({ registerBackHandler: (handler) => { back = handler; } });
+    const shelf = await mount();
     try {
       await shelf.openMenu("b1");
-      await shelf.dom.run(() => { expect(back?.()).toBe(true); });
+      await shelf.dom.run(() => { expect(dismissTopLayer()).toBe(true); });
       expect(shelf.menu()?.className).toContain("is-closing");
       await shelf.dom.run(() => { vi.advanceTimersByTime(100); });
       await shelf.openMenu("b2");
@@ -391,11 +391,9 @@ describe("shelf menu and gesture lifecycle", () => {
   });
 
   it("Back leaves a folder page one level up and keeps the root folder cards in place", async () => {
-    let back: (() => boolean) | null = null;
     const shelf = await mount({
       compact: true,
       organization: folderOrganization(["b1"]),
-      registerBackHandler: (handler) => { back = handler; },
     });
     try {
       // The phone shelf shows its folder cards by default.
@@ -403,11 +401,11 @@ describe("shelf menu and gesture lifecycle", () => {
       expect(shelf.dom.container.querySelector(".shelf-folder-path-bar")).not.toBeNull();
       // The folder page lists its direct books in the same grid.
       expect(shelf.dom.container.querySelector("[data-book-id='b1']")).not.toBeNull();
-      await shelf.dom.run(() => { expect(back?.()).toBe(true); });
+      await shelf.dom.run(() => { expect(dismissTopLayer()).toBe(true); });
       expect(shelf.dom.container.querySelector(".shelf-folder-path-bar")).toBeNull();
       // Folders are the root shelf's normal state, not a layer: Back leaves them alone.
       expect(shelf.dom.container.querySelector(".shelf-folder-card")).not.toBeNull();
-      await shelf.dom.run(() => { expect(back?.()).toBe(false); });
+      await shelf.dom.run(() => { expect(dismissTopLayer()).toBe(false); });
       expect(shelf.dom.container.querySelector(".shelf-folder-card")).not.toBeNull();
     } finally {
       await shelf.dom.dispose();
@@ -415,13 +413,11 @@ describe("shelf menu and gesture lifecycle", () => {
   });
 
   it("the phone folder page keeps its actions in the folder menu", async () => {
-    let back: (() => boolean) | null = null;
     const onExportBooks = vi.fn();
     const shelf = await mount({
       compact: true,
       organization: folderOrganization(["b1"]),
       onExportBooks,
-      registerBackHandler: (handler) => { back = handler; },
     });
     try {
       await shelf.dom.click(shelf.dom.container.querySelector(".shelf-folder-card")!);
@@ -433,11 +429,11 @@ describe("shelf menu and gesture lifecycle", () => {
       expect(labels).not.toContain("打开文件夹");
       expect(more.getAttribute("aria-expanded")).toBe("true");
       // Back closes the menu first, then goes up one level.
-      await shelf.dom.run(() => { expect(back?.()).toBe(true); });
+      await shelf.dom.run(() => { expect(dismissTopLayer()).toBe(true); });
       await shelf.dom.run(() => { vi.advanceTimersByTime(1000); });
       expect(more.getAttribute("aria-expanded")).toBe("false");
       expect(shelf.dom.container.querySelector(".shelf-folder-path-bar")).not.toBeNull();
-      await shelf.dom.run(() => { expect(back?.()).toBe(true); });
+      await shelf.dom.run(() => { expect(dismissTopLayer()).toBe(true); });
       expect(shelf.dom.container.querySelector(".shelf-folder-path-bar")).toBeNull();
     } finally {
       await shelf.dom.dispose();

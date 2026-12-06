@@ -1,4 +1,5 @@
 import { createElement } from "react";
+import { Simulate } from "react-dom/test-utils";
 import { describe, expect, it, vi } from "vitest";
 import { createReactDomHarness } from "../test/reactDomHarness";
 import { countCodePoints, getNoteContentError, isNoteContentSavable, NoteComposer, NOTE_CONTENT_MAX_CODE_POINTS } from "./NoteComposer";
@@ -25,6 +26,25 @@ describe("NoteComposer helpers", () => {
 
 
 describe("NoteComposer 关闭边界", () => {
+  it("preserves an oversized paste for correction and ignores IME save/cancel keys", async () => {
+    const dom = createReactDomHarness();
+    const onCancel = vi.fn(), onSave = vi.fn();
+    try {
+      await dom.render(createElement(NoteComposer, { selectedText: "正文", initialContent: "草稿", onCancel, onSave }));
+      const input = dom.container.querySelector("textarea")!;
+      for (const init of [{ key: "Escape", isComposing: true }, { key: "Enter", ctrlKey: true, keyCode: 229 }]) {
+        const nativeEvent = Object.assign(new dom.window.Event("keydown"), init);
+        await dom.run(() => Simulate.keyDown(input, { ...init, nativeEvent }));
+      }
+      expect(onCancel).not.toHaveBeenCalled();
+      expect(onSave).not.toHaveBeenCalled();
+      const pasted = "草稿" + "😀".repeat(NOTE_CONTENT_MAX_CODE_POINTS);
+      await dom.run(() => { input.value = pasted; Simulate.change(input); });
+      expect(input.value).toBe(pasted);
+      expect(dom.container.querySelector(".note-composer-error")?.textContent).toContain(String(NOTE_CONTENT_MAX_CODE_POINTS));
+      expect(dom.container.querySelector<HTMLButtonElement>(".note-composer-actions .active")!.disabled).toBe(true);
+    } finally { await dom.dispose(); }
+  });
   it("点击取消通过同一 onCancel 入口，组件不再独立确认", async () => {
     const dom = createReactDomHarness();
     const onCancel = vi.fn();

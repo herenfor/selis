@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
+import { useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import type { useBookImport } from "../../ui/useBookImport";
 import type { useBookOpen } from "../../ui/useBookOpen";
 import type { RuntimeCapabilities } from "../../platform/runtimeCapabilities";
@@ -101,15 +101,6 @@ export function useShelfSpacesAndSearch({
   t,
 }: UseShelfSpacesAndSearchOptions) {
   const { progressWriterRef, localCheckpointsRef } = progressRuntime;
-
-  const [shelfBackActive, setShelfBackActive] = useState(false);
-  const shelfBackHandlerRef = useRef<(() => boolean) | null>(null);
-  const registerShelfBackHandler = useCallback((handler: (() => boolean) | null): void => {
-    shelfBackHandlerRef.current = handler;
-  }, []);
-  const reportShelfBackActive = useCallback((active: boolean): void => {
-    setShelfBackActive(active);
-  }, []);
 
   // ---- ER-0044 书架切换：普通书架与隐私书架（以后的多书架走同一入口） ----
   /** The library's tabs while another shelf is open; restored when it closes. */
@@ -219,10 +210,6 @@ export function useShelfSpacesAndSearch({
     : "";
 
   return {
-    shelfBackActive,
-    shelfBackHandlerRef,
-    registerShelfBackHandler,
-    reportShelfBackActive,
     shelfSessionMemory,
     shelfSpaces,
     libraryServices,

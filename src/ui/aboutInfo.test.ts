@@ -75,7 +75,7 @@ it("updates the open 0.4.14 release notes when the UI language changes", async (
     expect(simplified).toHaveLength(3);
     expect(simplified[0]).toContain("书架设置新增");
 
-    await dom.run(() => store.setPreference("en"));
+    await dom.run(() => { store.setPreference("en"); });
     expect(disclosure.querySelector("strong")?.textContent).toBe("What’s New");
     expect(dom.container.querySelector(".about-release-panel")).toBe(panel);
     expect(bullets()).toEqual([
@@ -84,14 +84,14 @@ it("updates the open 0.4.14 release notes when the UI language changes", async (
       expect.stringContaining("on one line"),
     ]);
 
-    await dom.run(() => store.setPreference("zh-TW"));
+    await dom.run(() => { store.setPreference("zh-TW"); });
     expect(bullets()).toEqual([
       expect.stringContaining("書架設定新增"),
       expect.stringContaining("儲存原圖"),
       expect.stringContaining("維持單行"),
     ]);
 
-    await dom.run(() => store.setPreference("zh-CN"));
+    await dom.run(() => { store.setPreference("zh-CN"); });
     expect(bullets()).toEqual(simplified);
   } finally {
     clearAppBuildSession();

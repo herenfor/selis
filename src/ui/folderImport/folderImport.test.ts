@@ -516,6 +516,7 @@ describe("native directory registration ownership", () => {
       return { promise, resolve };
     }
     const pick = deferred<{ kind: "path"; path: string }>();
+    const picking = deferred<void>();
     const invoked = deferred<void>();
     const registered = deferred<void>();
     const disposed = deferred<void>();
@@ -525,7 +526,11 @@ describe("native directory registration ownership", () => {
     nativeInvoke.mockReset();
     nativeInvoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
       calls.push(command);
-      if (command === "directory_import_pick") return pick.promise;
+      if (command === "directory_import_page_generation") return 7;
+      if (command === "directory_import_pick") {
+        picking.resolve();
+        return pick.promise;
+      }
       if (command === "directory_import_scan") {
         invoked.resolve();
         await registered.promise;
@@ -554,17 +559,20 @@ describe("native directory registration ownership", () => {
     const scan = port.scan((event) => {
       if (owner.adopt(token, event.jobId)) updateUI(event);
     });
+    await picking.promise;
     owner.close();
     pick.resolve({ kind: "path", path: "/anonymous" });
     await invoked.promise;
-    expect(calls).toEqual(["directory_import_pick", "directory_import_scan"]);
+    expect(calls).toEqual(["directory_import_page_generation", "directory_import_pick", "directory_import_scan"]);
+    expect(nativeInvoke).toHaveBeenCalledWith("directory_import_scan", expect.objectContaining({ pageGeneration: 7 }));
     registered.resolve();
     const result = await scan;
     if (result) expect(owner.adopt(token, result.jobId)).toBe(false);
     expect(cancelled).toBe(true);
     expect(exists).toBe(false);
     expect(calls).toEqual([
-      "directory_import_pick", "directory_import_scan", "directory_import_cancel", "directory_import_dispose",
+      "directory_import_page_generation", "directory_import_pick", "directory_import_scan",
+      "directory_import_cancel", "directory_import_dispose",
     ]);
     expect(updateUI).not.toHaveBeenCalled();
   });
@@ -636,8 +644,10 @@ describe("dropped folder source", () => {
     nativeInvoke.mockReset();
     nativeInvoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
       calls.push([command, args?.source]);
+      if (command === "directory_import_page_generation") return 3;
       if (command === "directory_import_pick") return { kind: "path", path: "D:\\Picked" };
       if (command === "directory_import_scan") {
+        expect(args!.pageGeneration).toBe(3);
         return { jobId: args!.jobId, root, inputCount: 0, skippedDirectoryCount: 0, unreadableDirectoryCount: 0 };
       }
     });
@@ -645,7 +655,9 @@ describe("dropped folder source", () => {
     await port.scan(() => {});
     await port.scan(() => {});
     expect(calls).toEqual([
+      ["directory_import_page_generation", undefined],
       ["directory_import_scan", { kind: "path", path: "D:\\Dropped" }],
+      ["directory_import_page_generation", undefined],
       ["directory_import_pick", undefined],
       ["directory_import_scan", { kind: "path", path: "D:\\Picked" }],
     ]);

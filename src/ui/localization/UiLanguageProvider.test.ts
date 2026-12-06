@@ -1,9 +1,9 @@
 import { createElement, useState } from "react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createReactDomHarness } from "../../test/reactDomHarness";
 import { en } from "./catalog";
 import { createUiLanguageStore, translatePlural } from "./core";
-import { UiLanguageProvider, useUiText } from "./UiLanguageProvider";
+import { createAppUiLanguageStore, UiLanguageProvider, useUiText } from "./UiLanguageProvider";
 
 function Probe() {
   const { t } = useUiText();
@@ -12,6 +12,16 @@ function Probe() {
 }
 
 describe("UI language provider", () => {
+  it("uses the system locale and reports an unsaved choice when storage is blocked", () => {
+    const denied = () => { throw new DOMException("Blocked", "SecurityError"); };
+    vi.stubGlobal("localStorage", { getItem: denied, setItem: denied });
+    try {
+      const store = createAppUiLanguageStore();
+      expect(store.setPreference("en")).toBe(false);
+      expect(store.getSnapshot().preference).toBe("system");
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it("switches text in place without remounting and mirrors the app lang", async () => {
     const dom = createReactDomHarness();
     const store = createUiLanguageStore({ read: () => "zh-CN", write: () => {}, systemLanguages: () => ["en-US"] });
@@ -21,7 +31,7 @@ describe("UI language provider", () => {
       await dom.click(button);
       expect(button.textContent).toBe("取消:1");
       expect(document.documentElement.lang).toBe("zh-CN");
-      await dom.run(() => store.setPreference("en"));
+      await dom.run(() => { store.setPreference("en"); });
       expect(dom.container.querySelector("button")).toBe(button);
       expect(button.textContent).toBe("Cancel:1");
       expect(document.documentElement.lang).toBe("en");

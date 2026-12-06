@@ -163,7 +163,7 @@ export function replaceNoteEditContext(draft: NoteComposerDraft, activeNoteEditC
   }
 }
 
-export function useBookmarkToast() {
+export function useBookmarkToast(currentShelfId: string | null) {
   const [bookmarkToast, setBookmarkToast] = useState<{
     /** 每条新提示一个编号：作为 key 重新挂载，播自己的进场，不在旧节点上换字。 */
     id: number;
@@ -195,17 +195,13 @@ export function useBookmarkToast() {
       }, BOOKMARK_TOAST_EXIT_MS);
     }, undo ? BOOKMARK_UNDO_MS : BOOKMARK_TOAST_MS);
   }, []);
-  return { bookmarkToast, bookmarkToastTimerRef, showBookmarkToast };
-}
-
-export function useBookmarkToastCleanup(bookmarkToastTimerRef: MutableRefObject<number | null>) {
   useEffect(() => {
+    setBookmarkToast(null);
     return () => {
-      if (bookmarkToastTimerRef.current) {
-        window.clearTimeout(bookmarkToastTimerRef.current);
-      }
+      if (bookmarkToastTimerRef.current !== null) window.clearTimeout(bookmarkToastTimerRef.current);
     };
-  }, []);
+  }, [currentShelfId]);
+  return { bookmarkToast, showBookmarkToast };
 }
 
 export function useNoteBusyState() {
@@ -648,143 +644,12 @@ export function useBookmarkSidebarToggle({ isSidebarOpen, sidebarSide, activeSid
   return handleToggleBookmarks;
 }
 
-export function useBookmarkActions({ currentShelfId, readReaderPosition, currentBookmarks, spineIndex, book,
-  readerRef, showBookmarkToast, setShelfEntries, setShelfError,
-}: {
-  currentShelfId: string | null;
-  readReaderPosition(withText?: boolean): { state: ChapterState; readingAnchor: ReadingAnchor | null; anchorText: string | null };
-  currentBookmarks: Bookmark[];
-  spineIndex: number;
-  book: Book | null;
-  readerRef: MutableRefObject<ReaderHandle | null>;
-  showBookmarkToast(text: string, action: "add" | "remove", options?: { undo?: boolean }): void;
-  setShelfEntries: Dispatch<SetStateAction<ShelfEntry[]>>;
-  setShelfError: Dispatch<SetStateAction<string | null>>;
-}) {
-  const handleToggleBookmark = useCallback(() => {
-    if (!currentShelfId) return;
-    // 页号、锚点与书签文字取同一次读数；原生滑动途中按视觉屏记录。
-    const position = readReaderPosition(true);
-    const chapterState = position.state;
-    if (chapterState.status !== "ready") return;
-    const anchor = position.readingAnchor;
-    const previous = currentBookmarks;
-    let next: Bookmark[];
-    let added: Bookmark | null = null;
-    let removedId: string | null = null;
-    const makeBookmark = (): Bookmark => {
-      const text = position.anchorText ?? "";
-      return {
-        id: generateFolderId(),
-        spineIndex,
-        page: chapterState.currentPage,
-        anchorIndex: anchor && anchor.index >= 0 ? anchor.index : null,
-        anchorRatio: anchor && anchor.index >= 0 ? anchor.ratio : null,
-        anchorTextOffset: anchor?.textOffset ?? null,
-        anchorTextSnippet: anchor?.textSnippet ?? null,
-        mediaAnchor: anchor?.mediaAnchor ?? null,
-        chapterPath: book ? spineItemPath(book, spineIndex) ?? null : null,
-        text: text.slice(0, 80),
-        createdAtMs: Date.now(),
-      };
-    };
-    if (chapterState.mode === "scroll") {
-      const existing = currentBookmarks.find((bookmark) =>
-        bookmarkMatchesPosition(bookmark, spineIndex, chapterState, anchor)
-      );
-      if (existing) {
-        removedId = existing.id;
-        next = currentBookmarks.filter((bookmark) => bookmark.id !== existing.id);
-      } else {
-        added = makeBookmark();
-        next = [...currentBookmarks, added];
-      }
-    } else {
-      const resolvePage = (bm: Bookmark) =>
-        readerRef.current?.resolveBookmarkPage?.(bm) ?? bm.page;
-      const pageBookmarks = currentBookmarks.filter(
-        (bm) => bm.spineIndex === spineIndex && resolvePage(bm) === chapterState.currentPage
-      );
-      if (pageBookmarks.length > 0) {
-        const exactMatch = pageBookmarks.find((bm) => isExactBookmarkMatch(bm, anchor));
-        const targetToDelete =
-          exactMatch ??
-          [...pageBookmarks].sort((a, b) => {
-            const aPos = a.anchorTextOffset ?? a.anchorIndex ?? 0;
-            const bPos = b.anchorTextOffset ?? b.anchorIndex ?? 0;
-            if (aPos !== bPos) return aPos - bPos;
-            return a.createdAtMs - b.createdAtMs;
-          })[0];
-        removedId = targetToDelete.id;
-        next = currentBookmarks.filter((bm) => bm.id !== targetToDelete.id);
-      } else {
-        added = makeBookmark();
-        next = [...currentBookmarks, added];
-      }
-    }
-    const isAdded = added !== null;
-    const addedBookmark = added;
-    const removedBookmarkId = removedId;
-    showBookmarkToast(isAdded ? uiText("notice.bookmark.added") : uiText("notice.bookmark.removed"), isAdded ? "add" : "remove");
-    setShelfEntries((prev) =>
-      prev.map((entry) => (entry.id === currentShelfId ? { ...entry, bookmarks: next } : entry))
-    );
-    const store = getShelfStore();
-    const commit: Promise<ShelfEntry> = addedBookmark && store.createBookmark
-      ? store.createBookmark(currentShelfId, addedBookmark)
-      : removedBookmarkId && store.deleteBookmark
-        ? store.deleteBookmark(currentShelfId, removedBookmarkId)
-        : store.setBookmarks(currentShelfId, next);
-    void commit
-      .then((written) =>
-        setShelfEntries((prev) =>
-          // 后端返回的是写入时刻的完整记录；期间用户可能已经翻页，
-          // 因此这里只确认书签字段及其可移植注解，不用旧快照覆盖进度。
-          prev.map((entry) =>
-            entry.id === currentShelfId ? mergeBookmarkProjection(entry, written, next) : entry
-          )
-        )
-      )
-      .catch((error) => {
-        setShelfEntries((prev) =>
-          prev.map((entry) => (entry.id === currentShelfId ? { ...entry, bookmarks: previous } : entry))
-        );
-        setShelfError(uiText("notice.bookmark.saveFailed", { error: String(error) }));
-      });
-  }, [currentShelfId, currentBookmarks, spineIndex, readReaderPosition, showBookmarkToast, book]);
-
-  const handleDeleteBookmark = useCallback(
-    (bookmarkId: string) => {
-      if (!currentShelfId) return;
-      const previous = currentBookmarks;
-      const next = currentBookmarks.filter((bookmark) => bookmark.id !== bookmarkId);
-      showBookmarkToast(uiText("notice.bookmark.removed"), "remove");
-      setShelfEntries((prev) =>
-        prev.map((entry) => (entry.id === currentShelfId ? { ...entry, bookmarks: next } : entry))
-      );
-      const store = getShelfStore();
-      const commit = store.deleteBookmark
-        ? store.deleteBookmark(currentShelfId, bookmarkId)
-        : store.setBookmarks(currentShelfId, next);
-      void commit
-        .then((written) =>
-          setShelfEntries((prev) =>
-            prev.map((entry) =>
-              entry.id === currentShelfId ? mergeBookmarkProjection(entry, written, next) : entry
-            )
-          )
-        )
-        .catch((error) => {
-          setShelfEntries((prev) =>
-            prev.map((entry) => (entry.id === currentShelfId ? { ...entry, bookmarks: previous } : entry))
-          );
-          setShelfError(uiText("notice.bookmark.deleteFailed", { error: String(error) }));
-        });
-    },
-    [currentShelfId, currentBookmarks, showBookmarkToast]
-  );
-
-  return { handleToggleBookmark, handleDeleteBookmark };
+function bookmarkAtPosition(bookmarks: Bookmark[], spineIndex: number, state: Extract<ChapterState, { status: "ready" }>,
+  anchor: ReadingAnchor | null, reader: ReaderHandle | null) {
+  if (state.mode === "scroll") return bookmarks.find((bm) => bookmarkMatchesPosition(bm, spineIndex, state, anchor));
+  const matches = bookmarks.filter((bm) => bm.spineIndex === spineIndex && (reader?.resolveBookmarkPage?.(bm) ?? bm.page) === state.currentPage);
+  return matches.find((bm) => isExactBookmarkMatch(bm, anchor)) ?? matches.sort((a, b) =>
+    (a.anchorTextOffset ?? a.anchorIndex ?? 0) - (b.anchorTextOffset ?? b.anchorIndex ?? 0) || a.createdAtMs - b.createdAtMs)[0];
 }
 
 export function useNoteEditRelease({ noteComposer, noteComposerDirtyRef, activeNoteEditContextRef }: {
@@ -811,7 +676,7 @@ export function useNoteEditRelease({ noteComposer, noteComposerDirtyRef, activeN
  * 书签数据格式不变；撤销用新 id 重新创建，不复活已删除的注解。
  */
 export function useBookmarkRibbonActions({ currentShelfId, readReaderPosition, currentBookmarks, spineIndex, book,
-  readerRef, showBookmarkToast, setShelfEntries, setShelfError, legacyToggle,
+  readerRef, showBookmarkToast, setShelfEntries, setShelfError,
 }: {
   currentShelfId: string | null;
   readReaderPosition(withText?: boolean): { state: ChapterState; readingAnchor: ReadingAnchor | null; anchorText: string | null };
@@ -822,12 +687,11 @@ export function useBookmarkRibbonActions({ currentShelfId, readReaderPosition, c
   showBookmarkToast(text: string, action: "add" | "remove", options?: { undo?: boolean }): void;
   setShelfEntries: Dispatch<SetStateAction<ShelfEntry[]>>;
   setShelfError: Dispatch<SetStateAction<string | null>>;
-  /** 固定版式等没有丝带的视图沿用原来的切换。 */
-  legacyToggle(): void;
 }) {
   const [bookmarkCue, setBookmarkCue] = useState<(RibbonCue & { at: number }) | null>(null);
   const [bookmarkPagesOpen, setBookmarkPagesOpen] = useState(false);
   const cueNonceRef = useRef(0);
+  const liftTimers = useRef(new Set<number>());
   const bookmarksRef = useRef(currentBookmarks);
   bookmarksRef.current = currentBookmarks;
   const undoRef = useRef<{ shelfId: string; bookmarks: Bookmark[]; at: number } | null>(null);
@@ -869,6 +733,7 @@ export function useBookmarkRibbonActions({ currentShelfId, readReaderPosition, c
 
   const createAll = useCallback((shelfId: string, created: Bookmark[]) => {
     const ids = new Set(created.map((bookmark) => bookmark.id));
+    const previous = bookmarksRef.current;
     const store = getShelfStore();
     write(
       shelfId,
@@ -879,7 +744,7 @@ export function useBookmarkRibbonActions({ currentShelfId, readReaderPosition, c
         for (const bookmark of created) {
           written = store.createBookmark
             ? await store.createBookmark(shelfId, bookmark)
-            : await store.setBookmarks(shelfId, [...bookmarksRef.current.filter((item) => !ids.has(item.id)), ...created]);
+            : await store.setBookmarks(shelfId, [...previous, ...created]);
           if (!store.createBookmark) break;
         }
         return written!;
@@ -888,7 +753,7 @@ export function useBookmarkRibbonActions({ currentShelfId, readReaderPosition, c
     );
   }, [write]);
 
-  const makeBookmark = (
+  const makeBookmark = useCallback((
     at: { spineIndex: number; page: number; anchor: ReadingAnchor | null; text: string | null },
   ): Bookmark => ({
     id: generateFolderId(),
@@ -902,7 +767,7 @@ export function useBookmarkRibbonActions({ currentShelfId, readReaderPosition, c
     chapterPath: book ? spineItemPath(book, at.spineIndex) ?? null : null,
     text: (at.text ?? "").slice(0, 80),
     createdAtMs: Date.now(),
-  });
+  }), [book]);
 
   /**
    * lane 给了（分页）：放在这一屏第 lane 页的第一行，书签记“这一页从哪里开始”；
@@ -928,8 +793,7 @@ export function useBookmarkRibbonActions({ currentShelfId, readReaderPosition, c
     cue("drop", [bookmark.id]);
     showBookmarkToast(uiText("notice.bookmark.added"), "add");
     return true;
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- makeBookmark captures book (already a dependency); readerRef is a stable host handle read at click time.
-  }, [currentShelfId, spineIndex, book, readReaderPosition, createAll, cue, showBookmarkToast]);
+  }, [currentShelfId, spineIndex, makeBookmark, readerRef, readReaderPosition, createAll, cue, showBookmarkToast]);
 
   /** 一次删掉这些书签（一页的全部或本屏全部）；丝带先收回，删除可撤销。 */
   const removeBookmarks = useCallback((ids: readonly string[], options: { animate?: boolean } = {}) => {
@@ -938,6 +802,7 @@ export function useBookmarkRibbonActions({ currentShelfId, readReaderPosition, c
     const removed = bookmarksRef.current.filter((bookmark) => ids.includes(bookmark.id));
     if (removed.length === 0) return;
     const finish = () => {
+      const previous = bookmarksRef.current;
       const gone = new Set(removed.map((bookmark) => bookmark.id));
       const store = getShelfStore();
       write(
@@ -946,7 +811,7 @@ export function useBookmarkRibbonActions({ currentShelfId, readReaderPosition, c
         (bookmarks) => [...bookmarks, ...removed.filter((bookmark) => !bookmarks.some((item) => item.id === bookmark.id))],
         async () => {
           if (!store.deleteBookmark) {
-            return store.setBookmarks(shelfId, bookmarksRef.current.filter((bookmark) => !gone.has(bookmark.id)));
+            return store.setBookmarks(shelfId, previous.filter((bookmark) => !gone.has(bookmark.id)));
           }
           let written: ShelfEntry | null = null;
           for (const bookmark of removed) written = await store.deleteBookmark(shelfId, bookmark.id);
@@ -965,7 +830,8 @@ export function useBookmarkRibbonActions({ currentShelfId, readReaderPosition, c
     };
     if (options.animate && !prefersReducedMotion()) {
       cue("lift", removed.map((bookmark) => bookmark.id));
-      window.setTimeout(finish, RIBBON_LIFT_MS);
+      const timer = window.setTimeout(() => { liftTimers.current.delete(timer); finish(); }, RIBBON_LIFT_MS);
+      liftTimers.current.add(timer);
     } else {
       finish();
     }
@@ -988,7 +854,15 @@ export function useBookmarkRibbonActions({ currentShelfId, readReaderPosition, c
     if (!currentShelfId) return;
     const screen = readerRef.current?.screenBookmarks?.(bookmarksRef.current) ?? null;
     if (!screen) {
-      legacyToggle();
+      const { state, readingAnchor, anchorText } = readReaderPosition(true);
+      if (state.status !== "ready") return;
+      const match = bookmarkAtPosition(bookmarksRef.current, spineIndex, state, readingAnchor, readerRef.current);
+      if (match) removeBookmarks([match.id]);
+      else {
+        undoRef.current = null;
+        createAll(currentShelfId, [makeBookmark({ spineIndex, page: state.currentPage, anchor: readingAnchor, text: anchorText })]);
+        showBookmarkToast(uiText("notice.bookmark.added"), "add");
+      }
       return;
     }
     const action = bookmarkButtonAction(screen);
@@ -1003,7 +877,7 @@ export function useBookmarkRibbonActions({ currentShelfId, readReaderPosition, c
     }
     if (action.kind === "add") addBookmark(screen.kind === "paged" ? 0 : undefined);
     else removeBookmarks(action.ids, { animate: true });
-  }, [currentShelfId, bookmarkPagesOpen, legacyToggle, addBookmark, removeBookmarks]);
+  }, [currentShelfId, bookmarkPagesOpen, addBookmark, removeBookmarks, readReaderPosition, spineIndex, readerRef, createAll, makeBookmark, showBookmarkToast]);
 
   /**
    * 手机/平板顶部看不见的角落：直接增删所点的那一页（双页按物理左右），与
@@ -1026,7 +900,10 @@ export function useBookmarkRibbonActions({ currentShelfId, readReaderPosition, c
   // 换书后撤销不跨书。
   useEffect(() => {
     undoRef.current = null;
+    setBookmarkCue(null);
     setBookmarkPagesOpen(false);
+    const timers = liftTimers.current;
+    return () => { timers.forEach(clearTimeout); timers.clear(); };
   }, [currentShelfId]);
 
   return {

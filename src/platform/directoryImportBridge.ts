@@ -43,6 +43,7 @@ export function createNativeDirectoryImportPort(initialSource?: NativeDirectoryS
     async scan(onProgress, anchor): Promise<ScanResult | null> {
       const preset = pending;
       pending = undefined;
+      const pageGeneration = await invoke<number>("directory_import_page_generation");
       const source = preset ?? await invoke<NativeDirectorySource | null>("directory_import_pick");
       if (!source) return null;
       const jobId = newJobId();
@@ -50,6 +51,7 @@ export function createNativeDirectoryImportPort(initialSource?: NativeDirectoryS
       // admitted. A synthetic event here could release a not-yet-existing job.
       return invoke<ScanResult>("directory_import_scan", {
         jobId,
+        pageGeneration,
         source,
         ...(anchor === undefined ? {} : { anchor }),
         onProgress: progressChannel(jobId, onProgress),

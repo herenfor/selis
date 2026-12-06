@@ -1249,7 +1249,7 @@ mod tests {
         assert_eq!(reply.published.as_ref().unwrap().total, 3);
         assert_eq!(reply.published.as_ref().unwrap().generation, 1);
         assert!(reply.job.is_none());
-        assert_eq!(reply.schema, 6);
+        assert_eq!(reply.schema, super::super::store::SCHEMA_VERSION);
         drop(store);
         std::fs::remove_dir_all(dir).unwrap();
     }

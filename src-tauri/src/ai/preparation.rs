@@ -182,7 +182,7 @@ fn reply(
             complete,
             sqlite_version: db(c.query_row("SELECT sqlite_version()", [], |r| r.get(0)))?,
             database_schema: db(c.query_row("PRAGMA user_version", [], |r| r.get(0)))?,
-            supported_database_schema: 6,
+            supported_database_schema: super::MAX_SUPPORTED_SCHEMA_VERSION,
             component_version: COMPONENT_VERSION,
             busy_timeout_ms: db(c.query_row("PRAGMA busy_timeout", [], |r| r.get(0)))?,
         },
@@ -570,7 +570,7 @@ mod tests {
         let dir = root();
         let store = AiStore::open(&dir).unwrap();
         let status = begin(&store, "owner-old", 100, false).unwrap().status;
-        assert_eq!(status.database_schema, 6);
+        assert_eq!(status.database_schema, super::super::store::SCHEMA_VERSION);
         assert_eq!(status.component_version, 1);
         assert_eq!(status.busy_timeout_ms, 5000);
         assert!(!status.sqlite_version.is_empty());

@@ -13,13 +13,7 @@ export function useUiLanguageChoice() {
     { value: "system", label: t("language.system") },
   ];
   const choose = (value: UiLanguagePreference): void => {
-    try {
-      setPreference(value);
-      setError(null);
-    } catch (cause) {
-      // The previous language stays active; never imply the choice was saved.
-      setError(t("language.saveFailed", { error: String(cause) }));
-    }
+    setError(setPreference(value) ? null : t("language.saveFailed"));
   };
   return { label: t("language.setting"), preference, options, choose, error };
 }

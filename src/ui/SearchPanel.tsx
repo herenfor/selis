@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { MENU_CLOSE_MS } from "./menuMotion";
+import { useDismissLayer } from "./useDismissLayer";
+import { isComposingKey } from "./keyboard";
 import { useSheetDrag } from "./sheetDrag";
 import type { KeyboardEvent } from "react";
 import { CloseIcon } from "./readerIcons";
@@ -232,19 +234,15 @@ function ConcurrencySelect(props: {
     }
   }, [open, closing, closeDropdown, props.disabled]);
 
+  useDismissLayer(open, closeDropdown);
   useEffect(() => {
     if (!open || closing) return;
     const onDown = (e: PointerEvent): void => {
       if (!ref.current?.contains(e.target as Node)) closeDropdown();
     };
-    const onKey = (e: globalThis.KeyboardEvent): void => {
-      if (e.key === "Escape") closeDropdown();
-    };
     window.addEventListener("pointerdown", onDown);
-    window.addEventListener("keydown", onKey);
     return () => {
       window.removeEventListener("pointerdown", onDown);
-      window.removeEventListener("keydown", onKey);
     };
   }, [open, closing, closeDropdown]);
 
@@ -675,7 +673,7 @@ export function SearchPanel(props: SearchPanelProps) {
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === "Escape") {
+    if (event.key === "Escape" && !isComposingKey(event.nativeEvent)) {
       event.preventDefault();
       props.onClose();
     }

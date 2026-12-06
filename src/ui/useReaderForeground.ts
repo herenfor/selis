@@ -137,20 +137,18 @@ export function useReaderForeground({
     reader()?.dismissFootnote();
   }, []);
 
-  /** 统一前景关闭入口：笔记未保存时确认放弃，其他层直接关闭。 */
+  const confirmNoteDiscard = useCallback(() => !shouldConfirmNoteDiscard(foregroundRef.current, noteComposerDirtyRef.current)
+    || window.confirm(uiText("notice.discardNote")), [foregroundRef, noteComposerDirtyRef]);
+
   const requestCloseForeground = useCallback((): void => {
-    const current = foregroundRef.current;
-    if (shouldConfirmNoteDiscard(current, noteComposerDirtyRef.current)) {
-      if (typeof window !== "undefined" && !window.confirm(uiText("notice.discardNote"))) return;
-    }
-    closeForeground();
-  }, [closeForeground]);
+    if (confirmNoteDiscard()) closeForeground();
+  }, [closeForeground, confirmNoteDiscard]);
 
   const showMenuSubview = useCallback((view: MenuSubview): void => {
     setForeground((current) => setMenuSubview(current, view));
   }, []);
 
-  return { openPanel, openTransient, openComposer, openShare, closePanel, closeForeground, requestCloseForeground, showMenuSubview };
+  return { openPanel, openTransient, openComposer, openShare, closePanel, closeForeground, confirmNoteDiscard, requestCloseForeground, showMenuSubview };
 }
 
 interface SidebarWiring {
@@ -405,7 +403,7 @@ export function useReaderSidebar({
       setForeground(stepped);
       return;
     }
-    if (isSidebarOpen) {
+    if (isSidebarOpen && (current.kind === "none" || (current.kind === "panel" && ["toc", "notes", "bookmarks"].includes(current.panel)))) {
       handleSidebarClose();
       return;
     }

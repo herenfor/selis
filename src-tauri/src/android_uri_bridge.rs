@@ -70,12 +70,12 @@ fn command_error(code: &str, message: impl fmt::Display) -> String {
 /// return `too_large` without matching error strings.
 struct LimitedVec {
     bytes: Vec<u8>,
-    max_bytes: Option<u64>,
+    max_bytes: u64,
     overflowed: bool,
 }
 
 impl LimitedVec {
-    fn new(max_bytes: Option<u64>) -> Self {
+    fn new(max_bytes: u64) -> Self {
         Self {
             bytes: Vec::new(),
             max_bytes,
@@ -94,12 +94,9 @@ impl LimitedVec {
 
 impl Write for LimitedVec {
     fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
-        if let Some(max_bytes) = self.max_bytes {
-            let current = self.bytes.len() as u64;
-            if current.saturating_add(buffer.len() as u64) > max_bytes {
-                self.overflowed = true;
-                return Err(io::Error::new(io::ErrorKind::Other, "maxBytes exceeded"));
-            }
+        if (self.bytes.len() as u64).saturating_add(buffer.len() as u64) > self.max_bytes {
+            self.overflowed = true;
+            return Err(io::Error::other("maxBytes exceeded"));
         }
         self.bytes.extend_from_slice(buffer);
         Ok(buffer.len())
@@ -110,24 +107,21 @@ impl Write for LimitedVec {
     }
 }
 
+const MAX_URI_BYTES: u64 = 64 * 1024 * 1024;
+
 fn read_restricted_vec(
     reader: &mut RestrictedReader,
     max_bytes: Option<u64>,
 ) -> Result<Vec<u8>, LimitedReadError> {
-    if let Some(max_bytes) = max_bytes {
-        if let Some(declared_length) = reader.declared_length() {
-            if declared_length > max_bytes {
-                return Err(LimitedReadError::TooLarge { max: max_bytes });
-            }
-        }
+    let max_bytes = max_bytes.unwrap_or(MAX_URI_BYTES).min(MAX_URI_BYTES);
+    if reader.declared_length().is_some_and(|len| len > max_bytes) {
+        return Err(LimitedReadError::TooLarge { max: max_bytes });
     }
 
     let mut output = LimitedVec::new(max_bytes);
     if let Err(error) = reader.copy_limited_to(&mut output, &|| false) {
         if output.overflowed() {
-            return Err(LimitedReadError::TooLarge {
-                max: max_bytes.unwrap_or(0),
-            });
+            return Err(LimitedReadError::TooLarge { max: max_bytes });
         }
         return Err(LimitedReadError::Read(error));
     }
@@ -527,6 +521,7 @@ mod android {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     pub(crate) struct TreeDirectoryResponse {
+        pub parent_document_id: String,
         pub parent_display_name: String,
         pub entries: Vec<TreeEntryResponse>,
     }
@@ -947,6 +942,17 @@ mod tests {
             RestrictedReader::from_raw_fd(file.into_raw_fd(), start_offset, declared_length)
                 .unwrap();
         (path, reader)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn omitted_or_excessive_uri_limit_still_caps_the_read() {
+        let (path, mut reader) = local_reader(b"", 0, MAX_URI_BYTES as i64 + 1);
+        for requested in [None, Some(u64::MAX)] {
+            assert!(matches!(read_restricted_vec(&mut reader, requested),
+                Err(LimitedReadError::TooLarge { max: MAX_URI_BYTES })));
+        }
+        fs::remove_file(path).unwrap();
     }
 
     #[cfg(unix)]

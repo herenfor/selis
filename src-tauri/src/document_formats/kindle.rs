@@ -228,9 +228,7 @@ impl Drop for ReadingArchive {
 fn convert(source: Source, temp_root: &Path) -> Result<ReadingArchive, Failure> {
     let _gate = conversion_guard();
     std::fs::create_dir_all(temp_root).map_err(|error| Failure::io("创建临时阅读目录", error))?;
-    let directory = tempfile::Builder::new()
-        .prefix("kindle-reading-")
-        .tempdir_in(temp_root)
+    let directory = tempfile::tempdir_in(temp_root)
         .map_err(|error| Failure::io("创建临时阅读目录", error))?;
     let destination = directory.path().join("reading.epub");
     let cancel = CancelToken::new();

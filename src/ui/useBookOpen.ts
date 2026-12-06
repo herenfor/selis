@@ -1,5 +1,5 @@
 import { attachSearchArchive } from "../core/readerSearchSource";
-import { useCallback, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
+import { useCallback, useEffect, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import { formatListKey } from "./bookFormatText";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { disposeBook, spineIndexForEntryKey, spineItemPath } from "../core/book";
@@ -223,6 +223,13 @@ export function useBookOpen({
   isLeaseKeptAlive?: (lease: ProgressLease, openingBookId: string) => boolean;
   drainKeptTabsForLeave?: (leaveUnsaved: boolean, activeId: string | null) => Promise<boolean>;
 }): BookOpenActions {
+  const openAttempt = useRef(0);
+  const cancelProgressChoice = useCallback(() => {
+    openAttempt.current++;
+    progressChoiceResolverRef.current?.(null);
+    localCheckpointResolverRef.current?.(null);
+  }, [progressChoiceResolverRef, localCheckpointResolverRef]);
+  useEffect(() => cancelProgressChoice, [cancelProgressChoice]);
   // ---- 打开书（书架导入/书架打开共用；只承载阅读器状态，不改渲染核心） ----
   const openParsedBook = useCallback(
     (
@@ -331,6 +338,7 @@ export function useBookOpen({
       // Acquire the single-operation guard before the first await, including
       // readiness recovery and any user position-choice dialog.
       shelfBusyRef.current = true;
+      const attempt = ++openAttempt.current;
       setShelfBusyMessage(uiText("notice.open.opening"));
       setShelfBusy(true);
       let preparationStage = "check";
@@ -369,6 +377,7 @@ export function useBookOpen({
           return entry;
         },
         choose: async (originalEntry) => {
+          if (attempt !== openAttempt.current) return null;
           preparationStage = "choose";
           // B3: bind a specific progress version even when there is only one
           // candidate. The same selection is adopted against the repository read
@@ -408,7 +417,7 @@ export function useBookOpen({
               });
               localCheckpointResolverRef.current = null;
               setLocalCheckpointConflict(null);
-              if (!choice) return null;
+              if (!choice || attempt !== openAttempt.current) return null;
               explicitPositionChoice = true;
               if (choice === "local") {
                 checkpointPatchToRestore = checkpointForOpen;
@@ -445,7 +454,7 @@ export function useBookOpen({
               });
               progressChoiceResolverRef.current = null;
               setProgressChoice(null);
-              if (!selectedStamp) return null;
+              if (!selectedStamp || attempt !== openAttempt.current) return null;
               chosenProgressVersion = versionForStamp(progressVersions, selectedStamp);
               if (!chosenProgressVersion) {
                 setShelfNotice({ kind: "error", text: uiText("notice.open.versionGone") });
@@ -470,7 +479,7 @@ export function useBookOpen({
             checkpointPatchToRestore, explicitPositionChoice };
         },
       });
-      if (!openPlan) return;
+      if (!openPlan || attempt !== openAttempt.current) return;
       const originalEntry = openPlan.entry;
       const { chosenProgressVersion, progressSelection, checkpointAckPending,
         checkpointPatchToRestore } = openPlan.decision;
@@ -848,8 +857,10 @@ export function useBookOpen({
         });
         setShelfNotice({ kind: "error", text: uiText("notice.open.failed", { error: describeBookOpenFailure(error).message }) });
       } finally {
-        shelfBusyRef.current = false;
-        setShelfBusy(false);
+        if (attempt === openAttempt.current) {
+          shelfBusyRef.current = false;
+          setShelfBusy(false);
+        }
       }
     },
     [openParsedBook, reimportAndroidMissing, recordLifecycleDiagnostic, showReaderNotice, ensureProgressRuntimeReady]
@@ -857,6 +868,7 @@ export function useBookOpen({
 
   /** `animate`: the user is going back to the library, not switching books through it. */
   const leaveReader = useCallback(async (leaveUnsaved: boolean, animate = false, covered?: Promise<void>): Promise<boolean> => {
+    cancelProgressChoice();
     // 返回书架前先关浮层，再释放整本书的 ResourceServer。
     closeImageOverlay();
     persistShelfProgress(true);
@@ -960,7 +972,7 @@ export function useBookOpen({
     if (animate) await returnToShelf(switchToShelf);
     else switchToShelf();
     return true;
-  }, [persistShelfProgress, persistChapterCountCache, closeForeground, closeImageOverlay, retainUnsavedSample, returnToShelf]);
+  }, [cancelProgressChoice, persistShelfProgress, persistChapterCountCache, closeForeground, closeImageOverlay, retainUnsavedSample, returnToShelf]);
 
   return { openParsedBook, handleShelfOpen, leaveReader };
 }

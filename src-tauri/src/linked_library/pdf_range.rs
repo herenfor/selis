@@ -7,13 +7,19 @@ trait PdfInput: Read + Seek + Send {}
 impl<T: Read + Seek + Send> PdfInput for T {}
 
 struct Session {
-    owner: String,
+    owner: PageOwner,
     length: u64,
     closed: AtomicBool,
     input: Mutex<(Box<dyn PdfInput>, Box<dyn Fn() -> Result<(), Error> + Send>)>,
 }
 #[derive(Default)]
-pub(crate) struct PdfRanges(Mutex<HashMap<String, Arc<Session>>>);
+pub(crate) struct PdfRanges(Mutex<indexmap::IndexMap<String, Arc<Session>>>);
+
+impl PdfRanges {
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
+    }
+}
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Opened {
@@ -23,8 +29,7 @@ pub(crate) struct Opened {
 const MAX_BYTES: u64 = 512 * 1024 * 1024;
 const CHUNK: u64 = 256 * 1024;
 
-fn open_source(app: &AppHandle, owner: String, hash: &str) -> Result<Session, Error> {
-    let _lease = library_location::source_lease(app)?;
+fn open_source(app: &AppHandle, owner: PageOwner, hash: &str) -> Result<Session, Error> {
     if !valid_content_hash(hash) {
         return Err("无效书籍指纹".into());
     }
@@ -93,25 +98,28 @@ pub(crate) async fn pdf_range_open(
     window: tauri::Window,
     content_hash: String,
 ) -> Result<Opened, Error> {
-    let owner = window.label().to_owned();
+    let owner = PageOwner::new(&app, window.label());
     tauri::async_runtime::spawn_blocking(move || {
-        let session = open_source(&app, owner.clone(), &content_hash)?;
-        let length = session.length;
-        check_length(length)?;
-        let id = random_uuid_v4()?;
-        let state = app.state::<PdfRanges>();
-        let mut sessions = state.0.lock().map_err(|_| "PDF 会话不可用")?;
-        if app.get_webview_window(&owner).is_none() {
-            return Err("阅读窗口已关闭".into());
-        }
-        sessions.insert(id.clone(), Arc::new(session));
-        Ok(Opened {
-            session_id: id,
-            length,
-        })
+        // Cover registration too: reserve must see either this reader or its session.
+        let _lease = library_location::source_lease(&app)?;
+        register(&app, open_source(&app, owner, &content_hash)?)
     })
     .await
     .map_err(|e| e.to_string())?
+}
+fn register<R: tauri::Runtime>(app: &AppHandle<R>, session: Session) -> Result<Opened, Error> {
+    let length = session.length;
+    check_length(length)?;
+    let id = random_uuid_v4()?;
+    let state = app.state::<PdfRanges>();
+    let mut sessions = state.0.lock().map_err(|_| "PDF 会话不可用")?;
+    if !session.owner.is_current(app) {
+        return Err("阅读窗口已关闭".into());
+    }
+    if let Some(oldest) = insert_session(&mut sessions, id.clone(), Arc::new(session)) {
+        oldest.closed.store(true, Ordering::Release);
+    }
+    Ok(Opened { session_id: id, length })
 }
 #[tauri::command]
 pub(crate) async fn pdf_range_read(
@@ -127,7 +135,7 @@ pub(crate) async fn pdf_range_read(
         .lock()
         .map_err(|_| "PDF 会话不可用")?
         .get(&session_id)
-        .filter(|s| s.owner == window.label())
+        .filter(|s| s.owner.label == window.label())
         .cloned()
         .ok_or("PDF 已关闭")?;
     tauri::async_runtime::spawn_blocking(move || {
@@ -160,17 +168,56 @@ pub(crate) fn pdf_range_close(app: AppHandle, window: tauri::Window, session_id:
         id == session_id && owner == window.label()
     });
 }
-pub(crate) fn close_window(app: &AppHandle, owner: Option<&str>) {
+pub(crate) fn close_window<R: tauri::Runtime>(app: &AppHandle<R>, owner: Option<&str>) {
     close_matching(app, |_, label| owner.is_none_or(|value| label == value));
 }
-fn close_matching(app: &AppHandle, matches: impl Fn(&str, &str) -> bool) {
+fn close_matching<R: tauri::Runtime>(app: &AppHandle<R>, matches: impl Fn(&str, &str) -> bool) {
     let state = app.state::<PdfRanges>();
     let mut sessions = state.0.lock().unwrap_or_else(|e| e.into_inner());
     sessions.retain(|id, s| {
-        if !matches(id, &s.owner) {
+        if !matches(id, &s.owner.label) {
             return true;
         }
         s.closed.store(true, Ordering::Release);
         false
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pdf_cap_closes_oldest_and_relocation_waits_for_readers() {
+        let app = tauri::test::mock_app();
+        app.manage(crate::MainPage::default());
+        app.manage(LibraryLocationState::default());
+        app.manage(LinkedLibraryWriteState::default());
+        app.manage(ManagedImportState::default());
+        app.manage(NativeArchiveState::default());
+        app.manage(PdfRanges::default());
+        app.manage(crate::save_file::SaveFileManager::default());
+        let window = tauri::WebviewWindowBuilder::new(&app, "main", Default::default()).build().unwrap();
+        let session = || Session {
+            owner: PageOwner::new(app.handle(), window.label()), length: 1, closed: false.into(),
+            input: Mutex::new((Box::new(std::io::Cursor::new([0])), Box::new(|| Ok(())))),
+        };
+        let first = register(app.handle(), session()).unwrap().session_id;
+        let state = app.state::<PdfRanges>();
+        let retained = state.0.lock().unwrap()[&first].clone();
+        for _ in 0..MAX_OPEN_SESSIONS {
+            register(app.handle(), session()).unwrap();
+        }
+        assert_eq!(state.0.lock().unwrap().len(), MAX_OPEN_SESSIONS);
+        assert!(!state.0.lock().unwrap().contains_key(&first));
+        assert!(retained.closed.load(Ordering::Acquire));
+        let id = random_uuid_v4().unwrap();
+        let reserve = || library_location::reserve(app.handle(), &id, Default::default());
+        assert_eq!(reserve().err().unwrap().code, "busy");
+        let late = session();
+        app.state::<crate::MainPage>().advance();
+        close_window(app.handle(), Some("main"));
+        assert!(register(app.handle(), late).is_err());
+        assert!(reserve().is_ok());
+    }
 }

@@ -134,12 +134,9 @@ fn external_directory(app: &AppHandle, path: &Path) -> Result<PathBuf, String> {
         .canonicalize()
         .map_err(|error| format!("无法打开扫描目录：{error}"))?;
     let root = crate::linked_library::library_root(app)?;
-    let managed = crate::linked_library::managed_books_directory(&root)?;
-    let managed = managed.canonicalize().unwrap_or(managed);
+    crate::linked_library::check_import_directory(&path, &root).map_err(|e| e.to_string())?;
     let local = root.canonicalize().unwrap_or(root);
     if !path.is_dir()
-        || path.starts_with(&managed)
-        || managed.starts_with(&path)
         || path.starts_with(&local)
         || local.starts_with(&path)
     {
@@ -295,7 +292,8 @@ fn scan(app: &AppHandle) -> Result<WatchResult, String> {
         };
         Ok(source)
     })?;
-    let mut output = scan_source(app, job.source(), &|| false)?;
+    // Watch roots have already been validated above, including the explicit Inbox exception.
+    let mut output = scan_source(app, job.source(), None, &|| false)?;
     let mut result = WatchResult {
         scanned: output.entries.len(),
         unreadable_directories: output.unreadable_directory_count,

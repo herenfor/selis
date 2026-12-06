@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useDismissLayer } from "./useDismissLayer";
 import type { Theme } from "../render/settings";
 import { getRuntimeCapabilities } from "../platform/runtimeCapabilities";
 import { AboutInfo, aboutVersion } from "./AboutInfo";
@@ -87,8 +88,6 @@ export interface ShelfSettingsPageProps {
   libraryServices?: boolean;
   /** After a library location change (finished or not): the host re-reads the shelf. */
   onLibraryLocationChanged?(): void;
-  /** The shelf's single back slot: the page answers Android back for its own levels. */
-  registerSubmenuBackHandler?(handler: (() => boolean) | null): void;
   onClose(): void;
   /**
    * A copy drawn once inside PanelPaintWarmup so the first real opening is
@@ -269,34 +268,11 @@ export function ShelfSettingsPage(props: ShelfSettingsPageProps) {
     if (props.open && !dialog && !props.warm && syncRow) void refreshCloudSyncStatus();
   }, [props.open, dialog, props.warm, syncRow]);
 
-  // Android back and Esc walk the same levels: library location (consumed
-  // while it runs) → cache panel → sub page (touch) → close.
-  const stepBack = useCallback((): boolean => {
-    if (locationOpen) {
-      if (!locationRunningRef.current) setLocationOpen(false);
-      return true;
-    }
-    if (cacheOpen) { setCacheOpen(false); return true; }
-    if (!dialog && section !== null) { setSection(null); return true; }
-    return false;
-  }, [cacheOpen, dialog, locationOpen, section]);
-  const stepBackRef = useRef(stepBack);
-  stepBackRef.current = stepBack;
-  const register = props.registerSubmenuBackHandler;
-  useEffect(() => {
-    if (!props.open || !register || props.warm) return;
-    register(() => stepBackRef.current());
-    return () => register(null);
-  }, [props.open, register, props.warm]);
-  useEffect(() => {
-    if (!props.open || props.warm) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || cacheOpen) return;
-      if (!stepBackRef.current()) props.onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [props.open, props.onClose, cacheOpen, props.warm]);
+  useDismissLayer(props.open && !props.warm, () => {
+    if (!dialog && section !== null) setSection(null);
+    else props.onClose();
+  }, "panel");
+  useDismissLayer(locationOpen, () => { if (!locationRunningRef.current) setLocationOpen(false); });
 
   if (!present) return null;
 

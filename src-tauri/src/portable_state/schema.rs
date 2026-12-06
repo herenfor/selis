@@ -195,26 +195,11 @@ mod schema_version_tests {
     use super::*;
     use crate::portable_state::PortableStore;
     use std::path::PathBuf;
-    use std::sync::atomic::{AtomicU64, Ordering};
 
-    struct TestDb(PathBuf);
-    impl TestDb {
-        fn new() -> Self {
-            static NEXT: AtomicU64 = AtomicU64::new(0);
-            Self(std::env::temp_dir().join(format!(
-                "epub-schema-{}-{}.sqlite",
-                std::process::id(),
-                NEXT.fetch_add(1, Ordering::Relaxed)
-            )))
-        }
-    }
-    impl Drop for TestDb {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_file(&self.0);
-            for path in backups(&self.0) {
-                let _ = std::fs::remove_file(path);
-            }
-        }
+    fn test_db() -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.sqlite");
+        (dir, path)
     }
 
     fn backups(path: &Path) -> Vec<PathBuf> {
@@ -235,8 +220,8 @@ mod schema_version_tests {
     #[test]
     fn kindle_prior_versions_are_backed_up_without_purging_records() {
         for prior_version in [2, 3, 4, 5, 6, 7, 8, 9] {
-        let db = TestDb::new();
-        let connection = Connection::open(&db.0).unwrap();
+        let (_dir, db) = test_db();
+        let connection = Connection::open(&db).unwrap();
         connection
             .execute_batch(include_str!("testdata/local-schema-v1.sql"))
             .unwrap();
@@ -244,7 +229,7 @@ mod schema_version_tests {
         let before: String = connection
             .query_row("SELECT json FROM organization", [], |row| row.get(0))
             .unwrap();
-        drop(PortableStore::open(&db.0).unwrap());
+        drop(PortableStore::open(&db).unwrap());
         assert_eq!(
             connection
                 .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
@@ -265,8 +250,8 @@ mod schema_version_tests {
                 .unwrap(),
             before
         );
-        let prefix = format!("{}.before-v{SCHEMA_VERSION}-", db.0.file_name().unwrap().to_string_lossy());
-        let copies: Vec<_> = std::fs::read_dir(db.0.parent().unwrap())
+        let prefix = format!("{}.before-v{SCHEMA_VERSION}-", db.file_name().unwrap().to_string_lossy());
+        let copies: Vec<_> = std::fs::read_dir(db.parent().unwrap())
             .unwrap()
             .filter_map(Result::ok)
             .map(|entry| entry.path())
@@ -285,7 +270,7 @@ mod schema_version_tests {
                 .unwrap(),
             prior_version
         );
-        drop(PortableStore::open(&db.0).unwrap());
+        drop(PortableStore::open(&db).unwrap());
         assert_eq!(
             connection
                 .query_row("SELECT count(*) FROM book_meta", [], |row| row
@@ -293,7 +278,7 @@ mod schema_version_tests {
                 .unwrap(),
             3
         );
-        let copies_after = std::fs::read_dir(db.0.parent().unwrap())
+        let copies_after = std::fs::read_dir(db.parent().unwrap())
             .unwrap()
             .filter_map(Result::ok)
             .filter(|entry| entry.file_name().to_string_lossy().starts_with(&prefix))
@@ -306,8 +291,8 @@ mod schema_version_tests {
 
     #[test]
     fn version_one_conversion_keeps_bound_missing_book_and_backs_up_wal() {
-        let db = TestDb::new();
-        let connection = Connection::open(&db.0).unwrap();
+        let (_dir, db) = test_db();
+        let connection = Connection::open(&db).unwrap();
         connection
             .execute_batch(include_str!("testdata/local-schema-v1.sql"))
             .unwrap();
@@ -317,7 +302,7 @@ mod schema_version_tests {
                 "PRAGMA journal_mode=WAL; UPDATE local_meta SET json='8' WHERE key='counter';",
             )
             .unwrap();
-        let store = PortableStore::open(&db.0).unwrap();
+        let store = PortableStore::open(&db).unwrap();
         let state = store.snapshot().unwrap();
         let retained = "c".repeat(64);
         assert_eq!(state.books.keys().collect::<Vec<_>>(), vec![&retained]);
@@ -345,7 +330,7 @@ mod schema_version_tests {
             2
         );
         assert_eq!(store.local_is_new_hashes().unwrap(), vec![retained]);
-        let paths = backups(&db.0);
+        let paths = backups(&db);
         assert_eq!(paths.len(), 1);
         let backup = Connection::open(&paths[0]).unwrap();
         assert_eq!(
@@ -369,8 +354,8 @@ mod schema_version_tests {
         );
         drop(backup);
         drop(store);
-        drop(PortableStore::open(&db.0).unwrap());
-        assert_eq!(backups(&db.0), paths);
+        drop(PortableStore::open(&db).unwrap());
+        assert_eq!(backups(&db), paths);
         assert_eq!(
             connection
                 .pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
@@ -381,8 +366,8 @@ mod schema_version_tests {
 
     #[test]
     fn version_one_failure_rolls_back_and_can_retry() {
-        let db = TestDb::new();
-        let connection = Connection::open(&db.0).unwrap();
+        let (_dir, db) = test_db();
+        let connection = Connection::open(&db).unwrap();
         connection
             .execute_batch(include_str!("testdata/local-schema-v1.sql"))
             .unwrap();
@@ -397,7 +382,7 @@ mod schema_version_tests {
             .query_row("SELECT json FROM organization", [], |r| r.get(0))
             .unwrap();
         assert_eq!(
-            PortableStore::open(&db.0).err().unwrap().code,
+            PortableStore::open(&db).err().unwrap().code,
             "storage-error"
         );
         assert_eq!(
@@ -419,14 +404,14 @@ mod schema_version_tests {
                 .unwrap(),
             before
         );
-        assert_eq!(backups(&db.0).len(), 1);
+        assert_eq!(backups(&db).len(), 1);
         connection
             .execute(
                 "UPDATE local_meta SET json='[]' WHERE key='isNewHashes'",
                 [],
             )
             .unwrap();
-        drop(PortableStore::open(&db.0).unwrap());
+        drop(PortableStore::open(&db).unwrap());
         assert_eq!(
             connection
                 .pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
@@ -437,14 +422,14 @@ mod schema_version_tests {
 
     #[test]
     fn unmarked_legacy_is_recognized_and_marked() {
-        let db = TestDb::new();
-        let connection = Connection::open(&db.0).unwrap();
+        let (_dir, db) = test_db();
+        let connection = Connection::open(&db).unwrap();
         connection
             .execute_batch(include_str!("testdata/legacy-schema-v0.sql"))
             .unwrap();
         drop(connection);
-        drop(PortableStore::open(&db.0).unwrap());
-        let connection = Connection::open(&db.0).unwrap();
+        drop(PortableStore::open(&db).unwrap());
+        let connection = Connection::open(&db).unwrap();
         assert_eq!(
             connection
                 .pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
@@ -473,15 +458,15 @@ mod schema_version_tests {
             0
         );
         // An unknown schema cannot be hidden by creating the known tables.
-        let unknown = TestDb::new();
-        let connection = Connection::open(&unknown.0).unwrap();
+        let (_other_dir, unknown) = test_db();
+        let connection = Connection::open(&unknown).unwrap();
         connection
             .execute_batch(
                 "CREATE TABLE private_data (value TEXT); INSERT INTO private_data VALUES ('keep');",
             )
             .unwrap();
         assert_eq!(
-            PortableStore::open(&unknown.0).err().unwrap().code,
+            PortableStore::open(&unknown).err().unwrap().code,
             "unrecognized-database-format"
         );
         assert_eq!(
@@ -504,17 +489,17 @@ mod schema_version_tests {
 
     #[test]
     fn marked_highlight_database_reopens_idempotently() {
-        let db = TestDb::new();
-        drop(PortableStore::open(&db.0).unwrap());
-        let connection = Connection::open(&db.0).unwrap();
+        let (_dir, db) = test_db();
+        drop(PortableStore::open(&db).unwrap());
+        let connection = Connection::open(&db).unwrap();
         connection
             .execute("INSERT INTO local_meta VALUES ('counter','9')", [])
             .unwrap();
         drop(connection);
         for _ in 0..2 {
-            drop(PortableStore::open(&db.0).unwrap());
+            drop(PortableStore::open(&db).unwrap());
         }
-        let connection = Connection::open(&db.0).unwrap();
+        let connection = Connection::open(&db).unwrap();
         assert_eq!(
             connection
                 .query_row("SELECT json FROM local_meta WHERE key='counter'", [], |r| r
@@ -532,11 +517,11 @@ mod schema_version_tests {
 
     #[test]
     fn highlight_newer_database_is_rejected_without_changes() {
-        let db = TestDb::new();
-        let connection = Connection::open(&db.0).unwrap();
+        let (_dir, db) = test_db();
+        let connection = Connection::open(&db).unwrap();
         connection.execute_batch(&format!("PRAGMA user_version={}; CREATE TABLE future_data (value TEXT); INSERT INTO future_data VALUES ('keep');", SCHEMA_VERSION + 1)).unwrap();
         assert_eq!(
-            PortableStore::open(&db.0).err().unwrap().code,
+            PortableStore::open(&db).err().unwrap().code,
             "unsupported-database-version"
         );
         assert_eq!(

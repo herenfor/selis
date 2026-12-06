@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useDismissLayer } from "../useDismissLayer";
 import { Segmented } from "../controls/Segmented";
 import { useUiText } from "../localization/UiLanguageProvider";
 import "../saveFileDialogs.css";
@@ -263,6 +264,7 @@ function DoneStep({ state, onCancel }: { state: Of<"done">; onCancel(): void }) 
 
 export function ReadestImportDialog(props: ReadestImportDialogProps) {
   const { state } = props;
+  useDismissLayer(state.kind !== "idle", state.kind === "list" ? props.onBack : state.kind === "importing" ? props.onStop : props.onCancel);
   switch (state.kind) {
     case "idle": return null;
     case "source": return <SourceStep {...props} state={state} />;

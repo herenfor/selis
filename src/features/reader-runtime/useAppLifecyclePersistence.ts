@@ -4,6 +4,7 @@ import type { Stamp } from "../../core/portableState/portable-register-core";
 import type { ImageViewRequest } from "../../render/imageActivation";
 import type { RuntimeCapabilities } from "../../platform/runtimeCapabilities";
 import { useAndroidBack } from "../../platform/useAndroidBack";
+import { dismissTopLayer, useDismissLayer } from "../../ui/useDismissLayer";
 import type { ProgressFlushReason } from "./readingProgressStore";
 import type { PortableProgressChoiceCandidate } from "./portableProgressHelpers";
 import { registerAppUpdateSaveGate, startAppUpdates } from "../../ui/appUpdate/appUpdateStore";
@@ -16,11 +17,9 @@ import type { ReaderForeground } from "../../ui/readerForeground";
 import type { useProgressRuntime } from "../../ui/useProgressRuntime";
 import type { ProgressLease } from "../../ui/portableState/ownedProgressSessions";
 import type { ShelfNotice } from "../../ui/useShelfLibrary";
-import type { useReadingLetterHost } from "../../ui/readingLetter/useReadingLetterHost";
 import type { useBookOpen } from "../../ui/useBookOpen";
 
 type ProgressRuntime = ReturnType<typeof useProgressRuntime>;
-type ReadingLetterHost = ReturnType<typeof useReadingLetterHost>;
 
 export interface UseAppLifecyclePersistenceOptions {
   readonly runtime: RuntimeCapabilities;
@@ -28,21 +27,16 @@ export interface UseAppLifecyclePersistenceOptions {
   readonly view: "shelf" | "reader";
   readonly viewRef: MutableRefObject<"shelf" | "reader">;
   readonly foreground: ReaderForeground;
-  readonly foregroundRef: MutableRefObject<ReaderForeground>;
   readonly isSidebarOpen: boolean;
   readonly imageRequest: ImageViewRequest | null;
-  readonly imageRequestRef: MutableRefObject<ImageViewRequest | null>;
   readonly mobileMoreOpen: boolean;
   readonly setMobileMoreOpen: Dispatch<SetStateAction<boolean>>;
-  readonly shelfBackActive: boolean;
-  readonly shelfBackHandlerRef: MutableRefObject<(() => boolean) | null>;
   readonly folderImport: unknown;
   readonly setFolderImportCloseSignal: Dispatch<SetStateAction<number>>;
   readonly lanSaveOpen: boolean;
   readonly setLanSaveOpen: Dispatch<SetStateAction<boolean>>;
   readonly lanSaveSessionActive: boolean;
   readonly closeLanSavePanel: () => void;
-  readonly saveFileActive: boolean;
   readonly saveFileExportSetup: unknown;
   readonly saveFileJobActive: boolean;
   readonly closeSaveFileUi: () => Promise<void>;
@@ -51,7 +45,6 @@ export interface UseAppLifecyclePersistenceOptions {
   readonly handleBackToShelf: () => void;
   readonly leaveReader: ReturnType<typeof useBookOpen>["leaveReader"];
   readonly closeReaderTabById: (id: string, leaveUnsaved?: boolean) => void;
-  readonly readingLetter: ReadingLetterHost;
   readonly saveFailurePrompt: SaveFailurePrompt | null;
   readonly setSaveFailurePrompt: Dispatch<SetStateAction<SaveFailurePrompt | null>>;
   readonly saveFailurePromptRef: MutableRefObject<SaveFailurePrompt | null>;
@@ -84,21 +77,16 @@ export function useAppLifecyclePersistence({
   view,
   viewRef,
   foreground,
-  foregroundRef,
   isSidebarOpen,
   imageRequest,
-  imageRequestRef,
   mobileMoreOpen,
   setMobileMoreOpen,
-  shelfBackActive,
-  shelfBackHandlerRef,
   folderImport,
   setFolderImportCloseSignal,
   lanSaveOpen,
   setLanSaveOpen,
   lanSaveSessionActive,
   closeLanSavePanel,
-  saveFileActive,
   saveFileExportSetup,
   saveFileJobActive,
   closeSaveFileUi,
@@ -107,7 +95,6 @@ export function useAppLifecyclePersistence({
   handleBackToShelf,
   leaveReader,
   closeReaderTabById,
-  readingLetter,
   saveFailurePrompt,
   setSaveFailurePrompt,
   saveFailurePromptRef,
@@ -345,14 +332,15 @@ export function useAppLifecyclePersistence({
     clearExitBackHint,
   } = useShelfExitBack(view);
 
-  const handleAndroidBack = useCallback((): void => {
-    if (saveFailurePromptRef.current) {
-      setSaveFailurePrompt(null);
-      return;
-    }
-    const activeElement = typeof document !== "undefined"
-      ? document.activeElement as HTMLElement | null
-      : null;
+  useDismissLayer(foreground.kind !== "none" || (view === "reader" && isSidebarOpen), requestCloseCurrentSurface, "panel");
+  useDismissLayer(mobileMoreOpen, () => setMobileMoreOpen(false), "panel");
+  useDismissLayer(imageRequest !== null, closeImageOverlay);
+  useDismissLayer(Boolean(saveFileExportSetup || saveFileJobActive), () => void closeSaveFileUi());
+  useDismissLayer(lanSaveOpen, closeLanSavePanel);
+  useDismissLayer(Boolean(folderImport), () => setFolderImportCloseSignal((value) => value + 1));
+
+  useAndroidBack(runtime.usesAndroidBack, () => {
+    const activeElement = document.activeElement as HTMLElement | null;
     const editingField = activeElement && (
       activeElement.tagName === "INPUT" ||
       activeElement.tagName === "TEXTAREA" ||
@@ -362,13 +350,8 @@ export function useAppLifecyclePersistence({
       activeElement.blur();
       return;
     }
-    if (folderImport) {
-      // The panel closes itself unless an import is running.
-      setFolderImportCloseSignal((value) => value + 1);
-      return;
-    }
-    if (lanSaveOpen) {
-      closeLanSavePanel();
+    if (dismissTopLayer()) {
+      clearExitBackHint();
       return;
     }
     if (lanSaveSessionActive) {
@@ -377,82 +360,12 @@ export function useAppLifecyclePersistence({
       setLanSaveOpen(true);
       return;
     }
-    if (saveFileExportSetup || saveFileJobActive) {
-      void closeSaveFileUi();
-      return;
-    }
-    if (imageRequestRef.current) {
-      closeImageOverlay();
-      return;
-    }
-    if (mobileMoreOpen) {
-      setMobileMoreOpen(false);
-      return;
-    }
-    const current = foregroundRef.current;
-    if (current.kind !== "none" || isSidebarOpen) {
-      requestCloseCurrentSurface();
-      return;
-    }
     if (view === "reader") {
       void handleBackToShelf();
       return;
     }
-    if (readingLetter.activeLetter) {
-      readingLetter.closeLetter();
-      return;
-    }
-    if (view === "shelf") {
-      if (shelfBackHandlerRef.current?.()) {
-        clearExitBackHint();
-        return;
-      }
-      handleShelfRootBack();
-    }
-  }, [
-    clearExitBackHint,
-    closeImageOverlay,
-    closeLanSavePanel,
-    closeSaveFileUi,
-    folderImport,
-    foregroundRef,
-    handleBackToShelf,
-    handleShelfRootBack,
-    imageRequestRef,
-    isSidebarOpen,
-    lanSaveOpen,
-    lanSaveSessionActive,
-    mobileMoreOpen,
-    readingLetter,
-    requestCloseCurrentSurface,
-    responsive.imeBottom,
-    saveFailurePromptRef,
-    saveFileExportSetup,
-    saveFileJobActive,
-    setFolderImportCloseSignal,
-    setLanSaveOpen,
-    setMobileMoreOpen,
-    setSaveFailurePrompt,
-    shelfBackHandlerRef,
-    view,
-  ]);
-
-  useAndroidBack(
-    runtime.usesAndroidBack && (
-      readingLetter.activeLetter !== null ||
-      view === "reader" ||
-      view === "shelf" ||
-      foreground.kind !== "none" ||
-      imageRequest !== null ||
-      shelfBackActive ||
-      folderImport !== null ||
-      saveFileActive ||
-      lanSaveOpen ||
-      lanSaveSessionActive ||
-      mobileMoreOpen
-    ),
-    handleAndroidBack,
-  );
+    handleShelfRootBack();
+  });
 
   return {
     exitBackHint,

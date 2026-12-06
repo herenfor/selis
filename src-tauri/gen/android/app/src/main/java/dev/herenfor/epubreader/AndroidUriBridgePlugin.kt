@@ -505,6 +505,7 @@ class AndroidUriBridgePlugin(private val activity: Activity) : Plugin(activity) 
                 }
             }
             val response = JSObject().apply {
+                put("parentDocumentId", parentDocumentId)
                 put("parentDisplayName", parentDisplayName)
                 put("entries", entries)
             }

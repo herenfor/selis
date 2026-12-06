@@ -79,6 +79,7 @@ macro_rules! configure_invoke_handler {
             linked_library::linked_library_import_paths,
             linked_library::linked_library_list_records,
             linked_library::linked_library_import_documents,
+            directory_import::commands::directory_import_page_generation,
             directory_import::commands::directory_import_pick,
             directory_import::commands::directory_import_scan,
             directory_import::commands::directory_import_page,
@@ -233,6 +234,8 @@ macro_rules! configure_invoke_handler {
             ai::ai_task_cancel,
             ai::ai_task_update_progress,
             ai::ai_task_list,
+            ai::text_index_task_list,
+            ai::text_index_task_update,
             ai::ai_model_library_path_get,
             ai::ai_model_library_path_set,
             ai::ai_model_scan,
@@ -294,6 +297,7 @@ macro_rules! configure_invoke_handler {
             linked_library::linked_library_import_paths,
             linked_library::linked_library_list_records,
             linked_library::linked_library_import_documents,
+            directory_import::commands::directory_import_page_generation,
             directory_import::commands::directory_import_pick,
             directory_import::commands::directory_import_scan,
             directory_import::commands::directory_import_page,
@@ -422,9 +426,6 @@ macro_rules! configure_invoke_handler {
             system_fonts::system_fonts_list,
             build_info::app_build_info,
             app_diagnostics::app_diagnostics,
-            ai::ai_initialize,
-            ai::ai_cleanup_book,
-            ai::ai_cleanup_all,
             ai::ai_index_clear_all,
             ai::ai_index_replace,
             ai::ai_index_begin,
@@ -438,16 +439,9 @@ macro_rules! configure_invoke_handler {
             ai::cache_storage_set_directory,
             ai::cache_storage_reset_indexes,
             ai::ai_search,
-            ai::ai_task_enqueue,
             ai::ai_task_acquire_library_index,
-            ai::ai_task_start,
-            ai::ai_task_pause,
-            ai::ai_task_resume,
-            ai::ai_task_complete,
-            ai::ai_task_fail,
-            ai::ai_task_cancel,
-            ai::ai_task_update_progress,
-            ai::ai_task_list
+            ai::text_index_task_list,
+            ai::text_index_task_update
         ])
     };
 }
@@ -462,16 +456,6 @@ pub fn run() {
         context.config().product_name.as_deref(),
     );
     let builder = tauri::Builder::default().manage(install_kind);
-    #[cfg(target_os = "linux")]
-    let builder = builder.plugin(linux_webview_recovery::init());
-    #[cfg(not(target_os = "android"))]
-    let builder = builder.manage(external_open::ExternalOpenState::default());
-    #[cfg(windows)]
-    let builder = if install_kind == app_update::InstallKind::Installer {
-        builder.plugin(tauri_plugin_updater::Builder::new().build())
-    } else {
-        builder
-    };
     #[cfg(desktop)]
     let single_instance = tauri_plugin_single_instance::Builder::new();
     // A Flatpak has its own library. Do not forward its file opens to a deb
@@ -518,6 +502,16 @@ pub fn run() {
             })
             .build(),
     );
+    #[cfg(target_os = "linux")]
+    let builder = builder.plugin(linux_webview_recovery::init());
+    #[cfg(not(target_os = "android"))]
+    let builder = builder.manage(external_open::ExternalOpenState::default());
+    #[cfg(windows)]
+    let builder = if install_kind == app_update::InstallKind::Installer {
+        builder.plugin(tauri_plugin_updater::Builder::new().build())
+    } else {
+        builder
+    };
 
     #[cfg(feature = "ai")]
     let builder = builder.manage(reader_tools::ReaderToolsState::default());
@@ -526,6 +520,7 @@ pub fn run() {
     let builder = builder.manage(window_state::WindowSizeState::default());
 
     let builder = builder
+        .manage(MainPage::default())
         .manage(FontWriteState::default())
         .manage(book_remote_images::RemoteImageRequests::default())
         .manage(LinkedLibraryWriteState::default())
@@ -546,15 +541,11 @@ pub fn run() {
         .setup(|app| {
             #[cfg(target_os = "android")]
             {
-                // Rust's std temp dir falls back to /data/local/tmp on Android,
-                // which an app process cannot write. Point TMPDIR at the app
-                // cache before any FB2/TXT/kindle temporary stream is created.
-                if let Ok(cache) = app.path().app_cache_dir() {
-                    let temporary = cache.join("tmp");
-                    if std::fs::create_dir_all(&temporary).is_ok() {
-                        std::env::set_var("TMPDIR", &temporary);
-                    }
-                }
+                // Anonymous TXT/FB2 and libmobi streams also need a writable
+                // default. Configure tempfile, not the process environment.
+                let temporary = app.path().app_cache_dir()?.join("tmp");
+                std::fs::create_dir_all(&temporary)?;
+                let _ = tempfile::env::override_temp_dir(&temporary);
             }
             #[cfg(desktop)]
             external_open::capture_arguments(
@@ -599,6 +590,14 @@ pub fn run() {
                 .capture_startup_cache_choice(app.handle());
             Ok(())
         })
+        .on_page_load(|webview, payload| {
+            if webview.label() == "main" && payload.event() == tauri::webview::PageLoadEvent::Started {
+                let app = webview.app_handle();
+                if app.state::<MainPage>().advance() != 0 {
+                    close_window_resources(app, Some("main"));
+                }
+            }
+        })
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_opener::init());
@@ -635,8 +634,8 @@ pub fn run() {
                 cloud_sync::commands::shutdown(app);
                 readest_import::shutdown(app);
                 koreader_import::shutdown(app);
-                linked_library::pdf_range::close_window(app, None);
-                linked_library::close_all_native_archives(app);
+                app.state::<MainPage>().advance();
+                close_window_resources(app, None);
                 linked_library::flush_thumbnail_cache(app);
                 return;
             }
@@ -653,11 +652,11 @@ pub fn run() {
             } = &event
             {
                 if label == "main" {
+                    app.state::<MainPage>().advance();
                     readest_import::shutdown(app);
-                koreader_import::shutdown(app);
+                    koreader_import::shutdown(app);
                 }
-                linked_library::pdf_range::close_window(app, Some(label));
-                linked_library::close_native_archive_window(app, label);
+                close_window_resources(app, Some(label));
             }
             #[cfg(mobile)]
             if let tauri::RunEvent::WindowEvent {
@@ -672,6 +671,27 @@ pub fn run() {
                 linked_library::flush_thumbnail_cache_async(app);
             }
         });
+}
+
+#[derive(Default)]
+struct MainPage(std::sync::atomic::AtomicU64);
+
+impl MainPage {
+    fn advance(&self) -> u64 {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::AcqRel)
+    }
+
+    fn generation(&self) -> u64 {
+        self.0.load(std::sync::atomic::Ordering::Acquire)
+    }
+}
+
+fn close_window_resources(app: &AppHandle, label: Option<&str>) {
+    if label.is_none_or(|owner| owner == "main") {
+        app.state::<directory_import::job::DirectoryImportState>().close_page();
+    }
+    linked_library::pdf_range::close_window(app, label);
+    linked_library::close_native_archives(app, label);
 }
 
 #[cfg(desktop)]

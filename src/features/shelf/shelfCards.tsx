@@ -9,6 +9,7 @@
  */
 
 import { memo, useEffect, useRef, useState } from "react";
+import { isComposingKey } from "../../ui/keyboard";
 import { formatShelfTime, type ShelfEntry } from "../../ui/shelf";
 import { shelfProgressLabel, shelfReadingStatus } from "../../ui/shelfProgressDisplay";
 import { uiPlural, uiText, useUiText } from "../../ui/localization/UiLanguageProvider";
@@ -255,6 +256,7 @@ export const ShelfCard = memo(function ShelfCard(props: ShelfCardProps) {
         requestMenu(contextMenuOpener(e, moreRef.current ?? e.currentTarget));
       }}
       onKeyDown={(e) => {
+        if (isComposingKey(e.nativeEvent)) return;
         if (isShelfCardActionTarget(e.target, e.currentTarget)) return;
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
@@ -457,6 +459,7 @@ export const ShelfFolderCard = memo(function ShelfFolderCard(props: ShelfFolderC
         requestMenu(contextMenuOpener(e, moreRef.current ?? e.currentTarget));
       }}
       onKeyDown={(e) => {
+        if (isComposingKey(e.nativeEvent)) return;
         if (isShelfCardActionTarget(e.target, e.currentTarget)) return;
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();

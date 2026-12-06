@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import { disposeBook } from "../../core/book";
+import { isComposingKey } from "../../ui/keyboard";
+import { hasDismissOverlay } from "../../ui/useDismissLayer";
 import type { Stamp } from "../../core/portableState/portable-register-core";
 import type { ChapterState } from "../../render/paginator";
 import type { ReaderSettings } from "../../render/settings";
@@ -130,6 +132,7 @@ export interface UseReaderSessionLifecycleOptions {
   readonly mobileMoreOpen: boolean;
   readonly overlayHoverRef: MutableRefObject<boolean>;
   readonly closeForeground: () => void;
+  readonly confirmNoteDiscard: () => boolean;
   readonly closeImageOverlay: () => void;
   readonly readerHistory: ReaderNavigationHistory;
   readonly setReaderHistory: Dispatch<SetStateAction<ReaderNavigationHistory>>;
@@ -230,6 +233,7 @@ export function useReaderSessionLifecycle({
   mobileMoreOpen,
   overlayHoverRef,
   closeForeground,
+  confirmNoteDiscard,
   closeImageOverlay,
   readerHistory,
   setReaderHistory,
@@ -678,8 +682,8 @@ export function useReaderSessionLifecycle({
       closeBookWarning();
       return;
     }
-    void leaveReader(false, true);
-  }, [closeBookWarning, foregroundRef, leaveReader]);
+    if (confirmNoteDiscard()) void leaveReader(false, true);
+  }, [closeBookWarning, confirmNoteDiscard, foregroundRef, leaveReader]);
 
   const {
     readerTabsRef,
@@ -691,6 +695,7 @@ export function useReaderSessionLifecycle({
     readerTabStrip,
     takePendingOpen,
   } = useReaderTabActions({
+    confirmNoteDiscard,
     view,
     currentShelfId,
     libraryLoad,
@@ -734,16 +739,16 @@ export function useReaderSessionLifecycle({
   useEffect(() => {
     if (!readerTabsVisible || view !== "reader") return;
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (!event.ctrlKey || event.altKey || event.metaKey) return;
+      if (isComposingKey(event) || !event.ctrlKey || event.altKey || event.metaKey) return;
       if (event.key === "Tab") {
         event.preventDefault();
         const next = cycleReaderTab(readerTabsRef.current, event.shiftKey ? -1 : 1);
-        if (next) void switchReaderTab(next);
+        if (next && !hasDismissOverlay()) void switchReaderTab(next);
       } else if (event.key.toLowerCase() === "w" && !event.shiftKey) {
         const id = currentShelfIdRef.current;
         if (!id) return;
         event.preventDefault();
-        closeReaderTabById(id);
+        if (!hasDismissOverlay()) closeReaderTabById(id);
       }
     };
     window.addEventListener("keydown", onKeyDown, true);

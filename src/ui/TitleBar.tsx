@@ -3,6 +3,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getRuntimeCapabilities } from "../platform/runtimeCapabilities";
 import { IS_AI_EDITION } from "../config/edition";
 import { PinIcon } from "./readerIcons";
+import { isComposingKey } from "./keyboard";
 import { ReaderTabStrip, type ReaderTabStripProps } from "./ReaderTabStrip";
 import "./titleBar.css";
 import { useUiText } from "./localization/UiLanguageProvider";
@@ -185,6 +186,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
     if (pointerOverTitlebarRef.current) setIsZenRevealed(true);
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (isComposingKey(e)) return;
       if (e.key === "Alt") {
         clearZenTimer();
         setIsZenRevealed((prev) => !prev);

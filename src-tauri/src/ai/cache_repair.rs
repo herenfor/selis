@@ -1,5 +1,5 @@
 //! Explicit reset of rebuildable caches. Durable metadata must already be safe.
-use super::{metadata_store, AiStore};
+use super::AiStore;
 use rusqlite::{Connection, OpenFlags};
 use std::fs;
 use std::path::Path;
@@ -19,31 +19,18 @@ pub(super) fn reset(app_data: &Path, directory: &Path) -> Result<AiStore, String
 }
 
 fn reset_with(
-    app_data: &Path,
+    _app_data: &Path,
     directory: &Path,
     open: impl FnOnce() -> Result<AiStore, String>,
 ) -> Result<AiStore, String> {
     // Never discard a pre-split database until its durable data was imported.
-    if !metadata_store::is_ready(&AiStore::metadata_path(app_data))? {
+    #[cfg(feature = "ai")]
+    if !super::metadata_store::is_ready(&AiStore::metadata_path(_app_data))? {
         return Err("持久配置尚未安全迁移，不能重置索引缓存；请先完成旧库升级".into());
     }
     let database = AiStore::database_path_in(directory);
-    // A corrupt file is precisely what reset repairs. A readable newer file
-    // belongs to a newer application and must not be replaced by a downgrade.
-    if database.exists() {
-        if let Ok(connection) =
-            Connection::open_with_flags(&database, OpenFlags::SQLITE_OPEN_READ_ONLY)
-        {
-            if let Ok(version) =
-                connection.query_row("PRAGMA user_version", [], |row| row.get::<_, u32>(0))
-            {
-                if version > super::store::MAX_SUPPORTED_SCHEMA_VERSION {
-                    return Err(format!(
-                        "索引数据库版本 {version} 高于当前支持版本，请使用新版应用，不能重置"
-                    ));
-                }
-            }
-        }
+    if database.try_exists().map_err(|error| format!("无法检查索引数据库：{error}"))? {
+        verify_reset_source(&database)?;
     }
     fs::create_dir_all(directory).map_err(|error| format!("无法访问索引缓存目录：{error}"))?;
     let backup = directory.join(format!(
@@ -109,6 +96,32 @@ fn reset_with(
     }
 }
 
+fn verify_reset_source(database: &Path) -> Result<(), String> {
+    let inspected = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .and_then(|connection| {
+            let version = connection.query_row("PRAGMA user_version", [], |row| row.get::<_, u32>(0))?;
+            Ok((connection, version))
+        });
+    // AI has already verified the separate durable metadata store, so it
+    // can repair an unreadable cache. Core has no such proof: leave it in place.
+    #[cfg(feature = "ai")]
+    let Ok((_, version)) = inspected else { return Ok(()) };
+    #[cfg(not(feature = "ai"))]
+    let (connection, version) = inspected.map_err(|error| format!("无法确认旧库版本，不能重置索引缓存：{error}"))?;
+
+    if version > super::store::MAX_SUPPORTED_SCHEMA_VERSION {
+        return Err(format!("索引数据库版本 {version} 高于当前支持版本，请使用新版应用，不能重置"));
+    }
+    #[cfg(not(feature = "ai"))]
+    if version < 7 && connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND (name='provider_models' OR name GLOB 'model_*'))",
+        [], |row| row.get::<_, bool>(0),
+    ).map_err(|error| error.to_string())? {
+        return Err("持久配置尚未安全迁移，不能重置索引缓存".into());
+    }
+    Ok(())
+}
+
 fn finish_backups(directory: &Path) -> Result<(), String> {
     let finish = || -> std::io::Result<()> {
         for entry in fs::read_dir(directory)? {
@@ -154,16 +167,22 @@ mod tests {
         root
     }
     #[test]
-    fn index_cache_reset_repairs_corrupt_cache_without_changing_metadata() {
+    fn index_cache_reset_cleans_backups_without_changing_metadata() {
         let root = fixture();
+        #[cfg(feature = "ai")]
         let metadata = fs::read(AiStore::metadata_path(&root)).unwrap();
         let interrupted = root.join("ai/.index-reset-111-222");
         fs::create_dir(&interrupted).unwrap();
         fs::write(interrupted.join("ai.sqlite3"), b"old reset backup").unwrap();
+        // Only AI can discard a corrupt cache, after verifying durable metadata.
+        #[cfg(feature = "ai")]
         fs::write(AiStore::database_path(&root), b"broken cache database").unwrap();
         let store = reset(&root, &AiStore::default_cache_directory(&root)).unwrap();
         assert_eq!(store.status().unwrap().books, 0);
+        #[cfg(feature = "ai")]
         assert_eq!(metadata, fs::read(AiStore::metadata_path(&root)).unwrap());
+        #[cfg(not(feature = "ai"))]
+        assert!(!root.join("ai/metadata.sqlite3").exists());
         assert!(!fs::read_dir(root.join("ai")).unwrap().any(|item| item
             .unwrap()
             .file_name()
@@ -185,12 +204,15 @@ mod tests {
             .unwrap()
             .contains("版本"));
         assert_eq!(before, fs::read(&database).unwrap());
-        fs::remove_file(AiStore::metadata_path(&root)).unwrap();
-        assert!(reset(&root, &root.join("ai"))
-            .err()
-            .unwrap()
-            .contains("迁移"));
-        assert_eq!(before, fs::read(&database).unwrap());
+        #[cfg(feature = "ai")]
+        {
+            fs::remove_file(AiStore::metadata_path(&root)).unwrap();
+            assert!(reset(&root, &root.join("ai"))
+                .err()
+                .unwrap()
+                .contains("迁移"));
+            assert_eq!(before, fs::read(&database).unwrap());
+        }
         fs::remove_dir_all(root).unwrap();
     }
     #[test]
@@ -205,5 +227,48 @@ mod tests {
         assert!(result.err().unwrap().contains("原库已还原"));
         assert_eq!(before, fs::read(database).unwrap());
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(not(feature = "ai"))]
+    #[test]
+    fn core_refuses_reset_before_moving_an_unverifiable_database() {
+        let root = tempfile::tempdir().unwrap();
+        let directory = AiStore::default_cache_directory(root.path());
+        let database = AiStore::database_path_in(&directory);
+        fs::create_dir(&directory).unwrap();
+        // A directory in place of the database fails the read-only SQLite open.
+        fs::create_dir(&database).unwrap();
+        let refuse = || {
+            let result = reset_with(root.path(), &directory, || panic!("must not open a replacement"));
+            assert!(result.err().unwrap().contains("不能重置"));
+            assert_eq!(fs::read_dir(&directory).unwrap().count(), 1);
+        };
+        refuse();
+        fs::remove_dir(&database).unwrap();
+
+        // A damaged SQLite header can open successfully but fail user_version.
+        let original = b"damaged database with potentially recoverable model data";
+        fs::write(&database, original).unwrap();
+        refuse();
+        assert_eq!(fs::read(&database).unwrap(), original);
+    }
+
+    #[cfg(not(feature = "ai"))]
+    #[test]
+    fn core_keeps_pre_split_model_data_available_for_ai_migration() {
+        let root = tempfile::tempdir().unwrap();
+        let directory = AiStore::default_cache_directory(root.path());
+        drop(AiStore::open(root.path()).unwrap());
+        let path = AiStore::database_path_in(&directory);
+        let legacy = Connection::open(&path).unwrap();
+        legacy.execute_batch("CREATE TABLE model_library_config(path TEXT); INSERT INTO model_library_config VALUES ('legacy'); PRAGMA user_version=6;").unwrap();
+        drop(legacy);
+
+        drop(AiStore::open(root.path()).unwrap());
+        assert!(reset(root.path(), &directory).err().unwrap().contains("迁移"));
+        let legacy = Connection::open(path).unwrap();
+        assert_eq!(legacy.query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0)).unwrap(), 6);
+        assert_eq!(legacy.query_row("SELECT path FROM model_library_config", [], |r| r.get::<_, String>(0)).unwrap(), "legacy");
+        assert!(!directory.join("metadata.sqlite3").exists());
     }
 }

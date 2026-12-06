@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   bookWarningStorageKey,
+  bookWarningStorage,
   dismissBookWarning,
   isBookWarningDismissed,
   type WarningStorage,
@@ -18,6 +19,16 @@ function memoryStorage(): WarningStorage & { data: Map<string, string> } {
 }
 
 describe("book structure warning dismissal", () => {
+  it("does not interrupt dialog dismissal when the device refuses storage", () => {
+    const denied = () => { throw new DOMException("Blocked", "SecurityError"); };
+    vi.stubGlobal("localStorage", { getItem: denied, setItem: denied });
+    try {
+      const storage = bookWarningStorage();
+      expect(isBookWarningDismissed(storage, "book")).toBe(false);
+      expect(() => dismissBookWarning(storage, "book")).not.toThrow();
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it("keys the choice by book identity under one prefix", () => {
     expect(bookWarningStorageKey("abc123")).toBe("epub-reader:epub-warning-dismissed:abc123");
   });

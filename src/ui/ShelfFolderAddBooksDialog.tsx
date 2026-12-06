@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { useDismissLayer } from "./useDismissLayer";
 import { MENU_CLOSE_MS } from "./menuMotion";
 import { effectiveFolderId, type LibraryOrganization } from "./libraryOrganization";
 import type { ShelfEntry } from "./shelf";
@@ -79,11 +80,12 @@ export function ShelfFolderAddBooksDialog(props: ShelfFolderAddBooksDialogProps)
   const allFilteredChosen = filtered.length > 0 && filtered.every((candidate) => selected.has(candidate.entry.id));
 
   const handleCancel = () => {
-    if (saving) return;
+    if (saving || isClosing) return;
     setIsClosing(true);
     window.setTimeout(props.onCancel, MENU_CLOSE_MS);
   };
 
+  useDismissLayer(true, handleCancel);
   const toggle = (id: string) => {
     setSelected((current) => {
       const next = new Set(current);
@@ -124,12 +126,6 @@ export function ShelfFolderAddBooksDialog(props: ShelfFolderAddBooksDialogProps)
         aria-modal="true"
         aria-label={t("shelfFolder.addBooks.title", { name: props.folder.name })}
         onClick={(e) => e.stopPropagation()}
-        onKeyDown={(e) => {
-          if (e.key === "Escape") {
-            e.preventDefault();
-            handleCancel();
-          }
-        }}
       >
         <div className="shelf-confirm-title">{t("shelfFolder.addBooks.title", { name: props.folder.name })}</div>
         {candidates.length === 0 ? (

@@ -33,9 +33,7 @@ impl LibraryLocationState {
 pub(crate) struct SourceLease(Arc<Mutex<Slot>>);
 impl Drop for SourceLease {
     fn drop(&mut self) {
-        if let Ok(mut slot) = self.0.lock() {
-            slot.readers -= 1;
-        }
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).readers -= 1;
     }
 }
 pub(crate) fn source_lease(app: &AppHandle) -> Result<Option<SourceLease>> {
@@ -55,10 +53,9 @@ struct JobLease {
 }
 impl Drop for JobLease {
     fn drop(&mut self) {
-        if let Ok(mut slot) = self.slot.lock() {
-            if slot.job.as_ref().is_some_and(|(id, _)| id == &self.id) {
-                slot.job = None;
-            }
+        let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.job.as_ref().is_some_and(|(id, _)| id == &self.id) {
+            slot.job = None;
         }
     }
 }
@@ -204,6 +201,14 @@ fn paths_overlap(a: &Path, b: &Path) -> bool {
         PathBuf::from(b.to_string_lossy().to_lowercase()),
     );
     a.starts_with(&b) || b.starts_with(&a)
+}
+
+pub(crate) fn check_import_directory(canonical_path: &Path, root: &Path) -> Result<()> {
+    let books = managed_books_directory(root)?;
+    if paths_overlap(canonical_path, &resolved(&books)?) {
+        return Err(invalid("所选目录不能与托管书库目录重叠"));
+    }
+    Ok(())
 }
 fn book_files(bindings: &[DeviceBinding]) -> Result<Vec<BookFile>> {
     let mut names = HashSet::new();
@@ -770,18 +775,18 @@ fn recover_at(root: &Path) -> Result<LocationResult> {
     })
 }
 
-struct Reservation {
-    app: AppHandle,
+pub(super) struct Reservation<R: tauri::Runtime> {
+    app: AppHandle<R>,
     task: Arc<crate::save_file::commands::FileTask>,
     _activity: Option<ImportActivityGuard>,
     _job: JobLease,
 }
-impl Drop for Reservation {
+impl<R: tauri::Runtime> Drop for Reservation<R> {
     fn drop(&mut self) {
         crate::save_file::commands::finish_task(&self.app, &self.task);
     }
 }
-fn reserve(app: &AppHandle, id: &str, gate: Arc<ImportGate>) -> Result<Reservation> {
+pub(super) fn reserve<R: tauri::Runtime>(app: &AppHandle<R>, id: &str, gate: Arc<ImportGate>) -> Result<Reservation<R>> {
     let writes = app.state::<LinkedLibraryWriteState>();
     let _guard = writes.0.try_lock().map_err(|_| busy())?;
     ensure_import_idle(app).map_err(|_| busy())?;
@@ -796,6 +801,7 @@ fn reserve(app: &AppHandle, id: &str, gate: Arc<ImportGate>) -> Result<Reservati
         .lock()
         .map_err(|_| busy())?
         .is_empty()
+        || !app.state::<pdf_range::PdfRanges>().is_empty()
     {
         return Err(busy());
     }
@@ -927,6 +933,28 @@ pub async fn linked_library_location_recover(app: AppHandle) -> Result<LocationR
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn manual_import_rejects_managed_books_and_overlapping_roots() {
+        use crate::directory_import::scanner::scan_path_root_cancellable;
+        let sandbox = tempfile::tempdir().unwrap();
+        let root = sandbox.path().join("library");
+        let books = root.join("books");
+        fs::create_dir_all(books.join("Inbox")).unwrap();
+        let scan = |selected: &Path| scan_path_root_cancellable(selected, "selected".into(), Some(&root), &|| false);
+        for selected in [&root, &books, &books.join("Inbox")] {
+            assert!(scan(selected).is_err());
+        }
+        #[cfg(unix)]
+        {
+            let alias = sandbox.path().join("alias");
+            std::os::unix::fs::symlink(&books, &alias).unwrap();
+            assert!(scan(&alias).is_err());
+        }
+        let external = root.join("bookshelf");
+        fs::create_dir(&external).unwrap();
+        assert!(scan(&external).is_ok());
+    }
 
     #[test]
     fn job_active_follows_the_reserved_move_only() {

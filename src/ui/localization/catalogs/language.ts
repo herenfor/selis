@@ -6,5 +6,5 @@ export const language = defineMessages("language", {
   "language.zh-CN": { zh: "简体中文", note: "Always shown in its own script; do not translate." },
   "language.zh-TW": { zh: "繁體中文", note: "Always shown in its own script; do not translate." },
   "language.en": { zh: "English", note: "Always shown in its own script; do not translate." },
-  "language.saveFailed": "界面语言保存失败：{error}",
+  "language.saveFailed": "无法保存界面语言。",
 });

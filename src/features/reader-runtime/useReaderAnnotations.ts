@@ -20,12 +20,10 @@ import type { ReaderNote } from "../../ui/notes";
 import {
   chapterLabelForIndex,
   useBookmarkToast,
-  useBookmarkToastCleanup,
   useNoteProjection,
   useNoteActions,
   useBookmarkProjection,
   useBookmarkSidebarToggle,
-  useBookmarkActions,
   useBookmarkRibbonActions,
   useNoteEditRelease,
   type useNoteBusyState,
@@ -33,6 +31,7 @@ import {
 } from "../../ui/useBookmarksAndNotes";
 import { usePendingNoteDelete, useVisibleChapterNotes } from "../../ui/pendingNoteDelete";
 import { useDeletedNotes } from "../../ui/deletedNotesBin";
+import { useActiveShelfSpace } from "../../ui/shelfSpaces";
 import { useHighlightPreferences } from "../../ui/highlightPreferences";
 import { uiText } from "../../ui/localization/UiLanguageProvider";
 import type { ReaderHandle } from "../../ui/ReaderView";
@@ -161,8 +160,7 @@ export function useReaderAnnotations({
   setMobileMoreOpen,
   setReaderToolsVisible,
 }: UseReaderAnnotationsOptions) {
-  const { bookmarkToast, bookmarkToastTimerRef, showBookmarkToast } = useBookmarkToast();
-  useBookmarkToastCleanup(bookmarkToastTimerRef);
+  const { bookmarkToast, showBookmarkToast } = useBookmarkToast(currentShelfId);
 
   const noteShareRequestRef = useRef(0);
   const { noteBusy } = noteBusyState;
@@ -194,7 +192,8 @@ export function useReaderAnnotations({
   });
 
   // 最近删除（ER-0180）：删除真正写入后记到本机，可从侧栏恢复。
-  const { deletedNotes, rememberDeleted, forgetDeleted } = useDeletedNotes(currentShelfId);
+  const shelfSpace = useActiveShelfSpace();
+  const { deletedNotes, rememberDeleted, forgetDeleted } = useDeletedNotes(currentShelfId, shelfSpace);
   const commitNoteDelete = useCallback(async (shelfId: string, noteId: string) => {
     const note = shelfEntriesRef.current.find((entry) => entry.id === shelfId)?.notes?.find((item) => item.id === noteId);
     const result = await deleteNoteIn(shelfId, noteId);
@@ -202,7 +201,7 @@ export function useReaderAnnotations({
     return result;
   }, [deleteNoteIn, rememberDeleted, shelfEntriesRef]);
   const { pendingDeletes, hiddenNoteIds, requestDelete: requestNoteDelete, undoDelete: undoNoteDelete } =
-    usePendingNoteDelete({ currentShelfId, commitDelete: commitNoteDelete });
+    usePendingNoteDelete({ currentShelfId, noteBusyRef: noteBusyState.noteBusyRef, commitDelete: commitNoteDelete });
   const { visibleChapterNotes, visibleNotesForChapter } =
     useVisibleChapterNotes(currentChapterNotes, notesForChapter, hiddenNoteIds);
 
@@ -371,17 +370,6 @@ export function useReaderAnnotations({
     handleSidebarClose,
     handleOpenBookmarks,
   });
-  const { handleToggleBookmark } = useBookmarkActions({
-    currentShelfId,
-    readReaderPosition,
-    currentBookmarks,
-    spineIndex,
-    book,
-    readerRef,
-    showBookmarkToast,
-    setShelfEntries,
-    setShelfError,
-  });
   const {
     bookmarkCue,
     cueBookmarks,
@@ -403,7 +391,6 @@ export function useReaderAnnotations({
     showBookmarkToast,
     setShelfEntries,
     setShelfError,
-    legacyToggle: handleToggleBookmark,
   });
 
   // 书签列表逐条删除也可撤销；丝带在屏上时一样先收回。

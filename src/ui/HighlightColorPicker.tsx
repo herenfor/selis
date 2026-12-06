@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { isComposingKey } from "./keyboard";
 import { useUiText } from "./localization/UiLanguageProvider";
 import { CUSTOM_COLOR_PRESETS, highlightColorProps, parseHexInput } from "./highlightModel";
 import type { NoteColor } from "./notes";
@@ -34,7 +35,7 @@ export function HighlightColorPicker({ initial, onUse, onCancel }: HighlightColo
         <input value={text} spellCheck={false} autoComplete="off" maxLength={7}
           aria-invalid={hex === null}
           onChange={(event) => setText(event.target.value)}
-          onKeyDown={(event) => { if (event.key === "Enter" && hex) onUse(hex); }} />
+          onKeyDown={(event) => { if (event.key === "Enter" && !isComposingKey(event.nativeEvent) && hex) onUse(hex); }} />
       </label>
       <div className="hl-picker-preview" aria-hidden="true">
         <span className="hl-paper-light"><span className={`hl-s-highlight ${sample.className}`} style={sample.style}>{t("readerMisc.highlight.previewLight")}</span></span>

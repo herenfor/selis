@@ -1191,6 +1191,7 @@ fn clearing_full_text_index_reclaims_disk_space_and_can_index_again() {
         })
         .unwrap();
     let unrelated = store.enqueue_task("other-job".into(), None).unwrap();
+    #[cfg(feature = "ai")]
     let metadata_before = fs::read(AiStore::metadata_path(&root)).unwrap();
     // Emulate the old release: logical deletion succeeded, but FTS
     // segments and free database pages were never reclaimed.
@@ -1233,6 +1234,7 @@ fn clearing_full_text_index_reclaims_disk_space_and_can_index_again() {
             .kind,
         "other-job"
     );
+    #[cfg(feature = "ai")]
     assert_eq!(
         fs::read(AiStore::metadata_path(&root)).unwrap(),
         metadata_before
@@ -1344,6 +1346,51 @@ fn index_input(hash_char: char, text: &str, content_type: &str) -> AiIndexBookIn
             anchor_json: r#"{"textOffset":0,"textSnippet":"测试"}"#.into(),
         }],
     }
+}
+
+#[test]
+fn fts_lifecycle_uses_only_edition_storage() {
+    for custom in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join(if custom { "custom" } else { "ai" });
+        let metadata = root.path().join("ai/metadata.sqlite3");
+        let store = AiStore::open_with_cache_directory(root.path(), &directory).unwrap();
+        assert_eq!(metadata.is_file(), cfg!(feature = "ai"));
+        store.replace_book_index(index_input('a', "chapter text", "body")).unwrap();
+        let query = || serde_json::from_value(serde_json::json!({"query": "chapter"})).unwrap();
+        assert_eq!(store.search(query()).unwrap()[0].chunk_id, "chunk-a");
+        drop(store);
+
+        // Shelf cleanup must also work as the *first* opener in a new session.
+        let state = super::super::AiState::default();
+        state.cleanup_books_if_present_in(root.path(), &directory, &["a".repeat(64)]).unwrap();
+        let store = state.ensure_store_in(root.path(), &directory).unwrap();
+        assert!(store.search(query()).unwrap().is_empty());
+        assert_eq!(metadata.is_file(), cfg!(feature = "ai"));
+        if custom {
+            assert!(!directory.join("metadata.sqlite3").exists());
+        }
+        store.with_connection(|c| {
+            let tables: u32 = c.query_row("SELECT count(*) FROM sqlite_master WHERE type='table' AND (name='provider_models' OR name GLOB 'model_*')", [], |r| r.get(0)).unwrap();
+            assert_eq!(tables, 0);
+            Ok(())
+        }).unwrap();
+    }
+}
+
+#[test]
+fn index_task_ipc_cannot_list_or_modify_unrelated_jobs() {
+    use super::super::TextIndexUpdate;
+    let (store, root) = test_store();
+    let other = store.enqueue_task("embedding".into(), None).unwrap();
+    let job = store.acquire_library_index_task().unwrap();
+    let jobs = store.list_tasks_of_kind(Some(LIBRARY_TEXT_INDEX_TASK_KIND)).unwrap();
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(jobs[0].id, job.id);
+    assert!(store.update_text_index_task(&other.id, TextIndexUpdate::Cancel).is_err());
+    assert_eq!(store.update_text_index_task(&job.id, TextIndexUpdate::Complete).unwrap().state, TaskState::Completed);
+    drop(store);
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]

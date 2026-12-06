@@ -1,11 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { isValidUiScale } from "./uiScale";
 import type { PortablePreferences } from "../core/portableState/portable-state-types";
-import { normalizePageOptions } from "../render/pageLayout";
 import {
   DEFAULT_SETTINGS,
-  normalizePageDirection,
-  normalizeTurnAnimation,
   type PageDirectionSetting,
   type PageMarginsPx,
   type ReaderSettings,
@@ -13,57 +9,19 @@ import {
   type TurnAnimation,
 } from "../render/settings";
 import type { UserFont } from "./fontStore";
-import { readSavedSettings, savedTheme, toSavedReaderSettings, writeSavedSettings } from "./storage";
+import { toSavedReaderSettings, writeSavedSettings, type SavedSettings } from "./storage";
 
 function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v));
 }
 
 /** Settings state and stable operations; navigation and theme transactions stay with the host. */
-export function useReaderSettings() {
+export function useReaderSettings(saved: SavedSettings) {
   const [settings, setSettings] = useState<ReaderSettings>(() => {
-    const saved = readSavedSettings();
-    return {
-      ...DEFAULT_SETTINGS,
-      fontSizePx: saved.fontSizePx ?? DEFAULT_SETTINGS.fontSizePx,
-      theme: savedTheme(saved) ?? DEFAULT_SETTINGS.theme,
-      lineHeight: saved.lineHeight,
-      fontWeight: saved.fontWeight,
-      letterSpacingPx: saved.letterSpacingPx,
-      wordSpacingPx: saved.wordSpacingPx,
-      customFontName: saved.customFontName,
-      fontSource: saved.fontSource === "system" || saved.fontSource === "imported" ? saved.fontSource : undefined,
-      customFontId: saved.customFontId,
-      forceFontOverride: saved.forceFontOverride === true,
-      splitHeadingFont: saved.splitHeadingFont === true,
-      headingFontName: saved.headingFontName,
-      headingFontSource: saved.headingFontSource === "system" || saved.headingFontSource === "imported" ? saved.headingFontSource : undefined,
-      headingFontId: saved.headingFontId,
-      footnoteFontSource: saved.footnoteFontSource === "system" || saved.footnoteFontSource === "imported" ? saved.footnoteFontSource : undefined,
-      footnoteFontName: typeof saved.footnoteFontName === "string" ? saved.footnoteFontName : undefined,
-      footnoteFontId: typeof saved.footnoteFontId === "string" ? saved.footnoteFontId : undefined,
-      customCss: saved.customCss,
-      forceHorizontal: saved.forceHorizontal === true,
-      txtIndent: saved.txtIndent === true,
-      preloadNextChapter: saved.preloadNextChapter === true,
-      seamlessChapterTurn: saved.seamlessChapterTurn === true,
-      turnAnimation: normalizeTurnAnimation(saved.turnAnimation),
-      pageDirection: normalizePageDirection(saved.pageDirection),
-      // Normalize page options only at the saved-settings boundary.
-      ...normalizePageOptions({
-        readingMode: saved.readingMode,
-        pageMarginsPx: saved.pageMarginsPx,
-        columnsPerView: saved.columnsPerView,
-        gapPx: saved.gapPx,
-        spreadGapMode: saved.spreadGapMode,
-      }),
-    };
+    const { uiScale: _scale, themeColors, theme, ...reader } = saved;
+    return { ...DEFAULT_SETTINGS, ...reader, theme: themeColors ?? theme ?? DEFAULT_SETTINGS.theme };
   });
-  // UI scale is independent of the book's font size.
-  const [uiScale, setUiScale] = useState<number>(() => {
-    const saved = readSavedSettings();
-    return isValidUiScale(saved.uiScale) ? saved.uiScale : 1;
-  });
+  const [uiScale, setUiScale] = useState(saved.uiScale ?? 1);
 
   const settingsActions = useMemo(() => {
     const adjustFont = (delta: number): void => {
@@ -180,8 +138,7 @@ export function useReaderSettingsPersistence(
     const saved = toSavedReaderSettings(current.settings, current.uiScale);
     const serialized = JSON.stringify(saved);
     if (serialized === lastPersistedJsonRef.current) return;
-    writeSavedSettings(saved);
-    lastPersistedJsonRef.current = serialized;
+    if (writeSavedSettings(saved)) lastPersistedJsonRef.current = serialized;
   }, []);
 
   useEffect(() => {

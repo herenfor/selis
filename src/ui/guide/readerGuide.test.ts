@@ -3,6 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createReactDomHarness } from "../../test/reactDomHarness";
 import { ShelfSettingsPage } from "../ShelfSettingsPage";
+import { dismissTopLayer } from "../useDismissLayer";
 import { ReaderGuidePanel } from "./ReaderGuidePanel";
 import { buildReaderGuide } from "./readerGuideModel";
 
@@ -98,7 +99,6 @@ describe("ReaderGuidePanel 与 ShelfSettingsPage 集成", () => {
   it("在书架设置手机二级页中可打开“使用说明”并支持返回栈回退", async () => {
     const touchHarness = createReactDomHarness();
     activeHarnesses.push(touchHarness);
-    let backHandler: (() => boolean) | null = null;
     await touchHarness.render(
       createElement(ShelfSettingsPage, {
         open: true,
@@ -109,7 +109,6 @@ describe("ReaderGuidePanel 与 ShelfSettingsPage 集成", () => {
         onThemeChange: vi.fn(),
         onImportArchive: vi.fn(),
         onExportArchive: vi.fn(),
-        registerSubmenuBackHandler: (handler) => { backHandler = handler; },
         onClose: vi.fn(),
       }),
     );
@@ -120,6 +119,7 @@ describe("ReaderGuidePanel 与 ShelfSettingsPage 集成", () => {
     await touchHarness.click(guideRow!);
     expect(touchHarness.container.querySelector(".shelf-settings-sheet.is-sub .reader-guide")).not.toBeNull();
     expect(touchHarness.container.textContent).toContain("手势与触控操作");
-    expect(backHandler).not.toBeNull();
+    await touchHarness.run(() => { expect(dismissTopLayer()).toBe(true); });
+    expect(touchHarness.container.querySelector(".shelf-settings-sheet.is-sub")?.classList.contains("is-leaving")).toBe(true);
   });
 });

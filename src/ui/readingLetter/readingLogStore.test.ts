@@ -31,6 +31,17 @@ function makeEntry(overrides: Partial<ShelfEntry> = {}): ShelfEntry {
 }
 
 describe("readingLogStore", () => {
+  it("keeps the newest 800 activity days on rollover", () => {
+    const log = emptyReadingLog();
+    for (let i = 0; i < 800; i++) {
+      const key = new Date(Date.UTC(2020, 0, i + 1)).toISOString().slice(0, 10);
+      log.days[key] = { books: { book: 5 }, hours: { "12": 5 } };
+    }
+    const next = recordReadingDelta(log, { bookKey: "book", title: "", creator: "", seconds: 5, now: new Date(2026, 0, 1) });
+    expect(Object.keys(next.days)).toHaveLength(800);
+    expect(next.days["2020-01-01"]).toBeUndefined();
+    expect(next.days["2026-01-01"].books.book).toBe(5);
+  });
   it("clamps large deltas and ignores sub-threshold increments", () => {
     let log = emptyReadingLog();
     const t0 = new Date(2026, 9, 12, 21, 35);

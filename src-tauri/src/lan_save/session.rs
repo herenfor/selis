@@ -83,7 +83,7 @@ pub(crate) struct WorkerLease {
 
 impl WorkerOwner {
     pub(crate) fn enter(self: &Arc<Self>) -> Result<WorkerLease, WorkerClosed> {
-        let mut state = self.state.lock().expect("worker ownership lock");
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if state.closing {
             return Err(WorkerClosed);
         }
@@ -94,7 +94,7 @@ impl WorkerOwner {
     }
 
     pub(crate) fn request_close(&self) -> bool {
-        let mut state = self.state.lock().expect("worker ownership lock");
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let first = !state.closing;
         state.closing = true;
         drop(state);
@@ -108,7 +108,7 @@ impl WorkerOwner {
             tokio::pin!(notified);
             notified.as_mut().enable();
             {
-                let state = self.state.lock().expect("worker ownership lock");
+                let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
                 if state.closing && state.running == 0 {
                     return;
                 }
@@ -120,7 +120,7 @@ impl WorkerOwner {
 
 impl WorkerLease {
     pub(crate) fn while_open<T>(&self, operation: impl FnOnce() -> T) -> Result<T, WorkerClosed> {
-        let state = self.owner.state.lock().expect("worker ownership lock");
+        let state = self.owner.state.lock().unwrap_or_else(|e| e.into_inner());
         if state.closing {
             return Err(WorkerClosed);
         }
@@ -136,7 +136,7 @@ impl WorkerLease {
 
 impl Drop for WorkerLease {
     fn drop(&mut self) {
-        let mut state = self.owner.state.lock().expect("worker ownership lock");
+        let mut state = self.owner.state.lock().unwrap_or_else(|e| e.into_inner());
         state.running -= 1;
         let drained = state.closing && state.running == 0;
         drop(state);

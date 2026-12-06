@@ -8,14 +8,18 @@ import { AppBuildMismatchError, validateAppBuildInfo } from "./config/appBuildIn
 import { clearAppBuildSession, getAppBuildSession, setAppBuildSession } from "./config/appBuildSession";
 import { canUseNativeReaderTools } from "./config/readerToolsSupport";
 import { createAppUiLanguageStore, UiLanguageProvider, useUiText } from "./ui/localization/UiLanguageProvider";
+import { ErrorBoundary } from "./ui/ErrorBoundary";
+import { readSavedSettings, READER_SETTINGS_KEY, type SavedSettings } from "./ui/storage";
+import { safeLocalStorage } from "./platform/safeLocalStorage";
 
-type AppModule = { default: ComponentType };
+type AppComponent = ComponentType<{ savedSettings: SavedSettings }>;
+type AppModule = { default: AppComponent };
 
 export interface AppBootstrapDependencies {
   isNativeHost(): boolean;
   readBuildInfo(): Promise<unknown>;
   loadApp(): Promise<AppModule>;
-  mountApp(root: HTMLElement, app: ComponentType): void;
+  mountApp(root: HTMLElement, app: AppComponent): void;
   mountFailure(root: HTMLElement, error: unknown): void;
 }
 
@@ -32,16 +36,20 @@ async function loadApp(): Promise<AppModule> {
   return import("./App");
 }
 
-function mountApp(root: HTMLElement, App: ComponentType): void {
+function mountApp(root: HTMLElement, App: AppComponent): void {
   // One UI-language store for the app's lifetime; switching never remounts App.
   const language = createAppUiLanguageStore();
-  createRoot(root).render(
+  const appRoot = createRoot(root);
+  const render = (savedSettings = readSavedSettings()) => appRoot.render(
     <StrictMode>
       <UiLanguageProvider store={language}>
-        <App />
+        <ErrorBoundary onRetry={render} onReset={() => { safeLocalStorage.removeItem(READER_SETTINGS_KEY); render({}); }}>
+          <App savedSettings={savedSettings} />
+        </ErrorBoundary>
       </UiLanguageProvider>
     </StrictMode>,
   );
+  render();
 }
 
 export function StartupFailurePage({ error }: { error: unknown }) {

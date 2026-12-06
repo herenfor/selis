@@ -60,7 +60,7 @@ export function useBookStructureWarning(options: BookStructureWarningOptions): B
     shelfBusy, shelfReturning, foregroundKind, open, closeForeground,
   } = options;
   const report = book?.structure ?? null;
-  const [dismissed, setDismissed] = useState(() => isBookWarningDismissed(bookWarningStorage, identity));
+  const [dismissed, setDismissed] = useState(false);
   const [bannerDismissed, setBannerDismissed] = useState(false);
   const [dontAsk, setDontAsk] = useState(false);
   const shownRef = useRef<string | null>(null);
@@ -70,7 +70,7 @@ export function useBookStructureWarning(options: BookStructureWarningOptions): B
     shownRef.current = null;
     setDontAsk(false);
     setBannerDismissed(false);
-    setDismissed(isBookWarningDismissed(bookWarningStorage, identity));
+    setDismissed(isBookWarningDismissed(bookWarningStorage(), identity));
   }, [bookKey, identity]);
 
   // 同一本书重开时 displayedOnce 会先回到 false；下一次首屏显示允许再弹。
@@ -117,7 +117,7 @@ export function useBookStructureWarning(options: BookStructureWarningOptions): B
 
   const close = useCallback(() => {
     if (dontAsk) {
-      dismissBookWarning(bookWarningStorage, identity);
+      dismissBookWarning(bookWarningStorage(), identity);
       setDismissed(true);
     }
     setDontAsk(false);

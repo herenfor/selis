@@ -1,4 +1,8 @@
 {
+  "startup.renderFailure": "無法顯示此畫面",
+  "startup.retry": "重試",
+  "startup.resetReader": "重設閱讀設定",
+  "startup.storageFull": "本機儲存空間已滿，無法儲存這次變更。",
   "startup.mismatch.title": "發行元件不相符",
   "startup.mismatch.body": "前端與原生後端不是同一發行版，應用程式已停止啟動。",
   "startup.failed.title": "無法驗證發行元件",

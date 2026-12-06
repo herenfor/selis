@@ -3802,6 +3802,8 @@ select option {
   font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
 }
 .startup-failure h1 { margin: 0 0 12px; font-size: calc(22px * var(--ui-scale)); }
+.render-failure { position: relative; flex: 1; z-index: calc(var(--z-ui-opening) + 1); overflow: auto; user-select: text; }
+.render-failure button { margin: 0 8px 8px 0; }
 .startup-failure p { margin: 0 0 16px; color: var(--muted); line-height: 1.6; }
 .startup-failure code { display: block; max-width: 720px; padding: 10px 12px; overflow-wrap: anywhere; color: var(--error); background: var(--panel-bg); border: 1px solid var(--panel-border); border-radius: var(--r-sm); white-space: pre-wrap; }
 

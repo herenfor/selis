@@ -1,4 +1,5 @@
-import { memo, useCallback, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
+import { memo, useCallback, useEffect, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
+import { useDismissLayer } from "../../ui/useDismissLayer";
 import { spineItemHref } from "../../core/book";
 import type { Book } from "../../core/types";
 import type { ReaderSettings } from "../../render/settings";
@@ -189,6 +190,7 @@ export const ReaderFooterAndPanelsHost = memo(function ReaderFooterAndPanelsHost
   const handleFooterToggleSidebar = useCallback(() => {
     onToggleSidebar("left");
   }, [onToggleSidebar]);
+  useDismissLayer(phase.phase === "error" && Boolean(phase.failure?.format), handleCloseFailureView);
 
   const handleCloseMoreSheet = useCallback(() => {
     setMobileMoreOpen(false);
@@ -223,6 +225,10 @@ export const ReaderFooterAndPanelsHost = memo(function ReaderFooterAndPanelsHost
     closePanel("log");
     setDiagText(null);
   }, [closePanel, setDiagText]);
+
+  useEffect(() => {
+    if (logOpen) onRefreshLogDiagnostics();
+  }, [logOpen, onRefreshLogDiagnostics]);
 
   const handleRemoveBookmarkPages = useCallback(
     (ids: string[]) => onRemoveBookmarks(ids, { animate: true }),

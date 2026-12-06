@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { isComposingKey } from "../keyboard";
+import { useDismissLayer } from "../useDismissLayer";
 import { useUiText } from "../localization/UiLanguageProvider";
 import { highlightColorProps } from "../highlightModel";
 import { useScrollEdgeFade } from "../scrollEdgeFade";
@@ -143,9 +145,8 @@ export function ShareSourceFolio({ book, source, excerpt, inks, recent, recall, 
   const inkAtSelection = active && inks.find((item) => item.start <= active.start && active.end <= item.end)?.ink;
   const hasInk = active && inks.some((item) => intersectShareRange(item, active));
   const meta = [book.author, book.chapter].filter(Boolean).join(" · ");
-  return <div ref={workspace} className="share-source-workspace" onKeyDownCapture={(event) => {
-    if (event.key === "Escape" && active) { event.stopPropagation(); event.preventDefault(); close(true); }
-  }}>
+  useDismissLayer(active !== null, () => close(true));
+  return <div ref={workspace} className="share-source-workspace">
     <div ref={scroller} className="share-source-scroll scrollbar-hidden" aria-label={t("share.source")}>
       <article className="share-folio">
         <header className="share-folio-head"><div><h2>{book.title}</h2>{meta && <small>{meta}</small>}</div><span>{t("share.source.hint")}</span></header>
@@ -159,7 +160,7 @@ export function ShareSourceFolio({ book, source, excerpt, inks, recent, recall, 
               const edge = index < range.first ? "first" : "last";
               return <span key={index} role="button" tabIndex={0} className="share-faded-sentence"
                 onClick={(event) => { event.stopPropagation(); trim(edge, index - range[edge]); }}
-                onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); trim(edge, index - range[edge]); } }}>
+                onKeyDown={(event) => { if (!isComposingKey(event.nativeEvent) && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); trim(edge, index - range[edge]); } }}>
                 {segments.map(({ start, end, reading }) => reading
                   ? <ruby key={start}>{source.passage.slice(start, end)}<rt>{reading}</rt></ruby>
                   : source.passage.slice(start, end))}

@@ -639,10 +639,6 @@ export const ReaderStageShell = memo(function ReaderStageShell({
                 placement={mobileChrome ? "phone" : "desktop"} raised={stageControls.toolsRevealed} />
               {(searchPresence.present || warming("search")) && (
                 <PanelPaintWarmup active={!searchPresence.present}>
-                  <div
-                    className={`search-backdrop${!mobileChrome ? " is-docked" : ""}${searchPresence.closing ? " is-closing" : ""}`}
-                    onClick={() => closePanel("search")}
-                  />
                   <ReaderSearchPanel
                     ui={readerSearchUi}
                     closing={searchPresence.closing}
@@ -657,7 +653,7 @@ export const ReaderStageShell = memo(function ReaderStageShell({
                   <Suspense fallback={<aside className="ai-foundation-panel" role="status">{t("appUi.aiLoading")}</aside>}>
                     <LazyAiFoundationPanel
                       snapshot={aiRuntimeSnapshot}
-                      companion={book && currentShelfId ? {
+                      companion={import.meta.env.DEV && book && currentShelfId ? {
                         book,
                         context: {
                           bookHash: contentHashByIdRef.current.get(currentShelfId) ?? currentShelfId,
@@ -682,13 +678,13 @@ export const ReaderStageShell = memo(function ReaderStageShell({
                           }
                         },
                       } : undefined}
-                      preparation={book && currentShelfId ? {
+                      preparation={import.meta.env.DEV && book && currentShelfId ? {
                         book,
                         fingerprint: contentHashByIdRef.current.get(currentShelfId) ?? currentShelfId,
                         readingBusy: readerPriorityBusyRef.current,
                         onNavigate: onSearchNavigate,
                       } : undefined}
-                      semantic={book && currentShelfId ? {
+                      semantic={import.meta.env.DEV && book && currentShelfId ? {
                         book,
                         fingerprint: contentHashByIdRef.current.get(currentShelfId) ?? currentShelfId,
                         readingBusy: readerPriorityBusyRef.current,

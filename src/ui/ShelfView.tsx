@@ -81,7 +81,7 @@ import { useAppUpdateDot } from "./appUpdate/appUpdateStore";
 import { useCloudSyncAttention } from "./cloudSync/cloudSyncStore";
 import { CloudBookUploadLayer } from "./cloudSync/CloudBookUploadPanel";
 import { useBatchDockFit } from "./batchDockFit";
-import { cloudBookUploadBusy, closeCloudBookUpload, requestCloudBookUpload, useCloudBookUpload } from "./cloudSync/cloudBookUploadStore";
+import { cloudBookUploadBusy, requestCloudBookUpload, useCloudBookUpload } from "./cloudSync/cloudBookUploadStore";
 import { uiText, useUiText } from "./localization/UiLanguageProvider";
 import type { PlainMessageKey } from "./localization/core";
 import {
@@ -131,7 +131,8 @@ import {
   ShelfMoveDialog,
   ShelfRenameDialog,
 } from "./shelfView/dialogs";
-import { useShelfSubmenuBack } from "./shelfView/submenuBack";
+import { isComposingKey } from "./keyboard";
+import { hasDismissOverlay, useDismissLayer } from "./useDismissLayer";
 export type { ShelfSwitchProps } from "./shelfView/chrome";
 import {
   ShelfFolderTableRow,
@@ -341,10 +342,6 @@ export interface ShelfViewProps {
   onOpenFolder?(folderId: string): void;
   /** 预留接口：批量移动书籍至目标文件夹 */
   onMoveToFolder?(entryIds: string[], targetFolderId: string | null): void;
-  /** Android Back 根协调：书架注册当前前台层退出器；返回 false 表示无层可退。 */
-  registerBackHandler?(handler: (() => boolean) | null): void;
-  /** 书架是否存在可被 Back 消费的前景层，供 App 决定是否接管系统 Back。 */
-  onBackAvailabilityChange?(active: boolean): void;
   /** Optional non-intrusive Option B Reading Letter slip for the normal library shelf. */
   readingLetterSlip?: { letter: ActiveLetterDescriptor; onOpen(): void };
 }
@@ -446,14 +443,9 @@ export function ShelfView(props: ShelfViewProps) {
         setFolderMenuOpen(false);
       }
     };
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setFolderMenuOpen(false);
-    };
     document.addEventListener("mousedown", handleClickOutside);
-    document.addEventListener("keydown", handleKeyDown);
     return () => {
       document.removeEventListener("mousedown", handleClickOutside);
-      document.removeEventListener("keydown", handleKeyDown);
     };
   }, [folderMenuOpen]);
 
@@ -506,16 +498,6 @@ export function ShelfView(props: ShelfViewProps) {
   const toastTimerRef = useRef<number | null>(null);
   const pendingLetterTargetRef = useRef<{ targetIndex: number; targetId: string | null } | null>(null);
   const shelfViewRef = useRef<HTMLDivElement | null>(null);
-  const [submenuBackActive, setSubmenuBackActive] = useState(false);
-  const submenuBackHandlerRef = useRef<(() => boolean) | null>(null);
-
-  const registerSubmenuBackHandler = useCallback((handler: (() => boolean) | null): void => {
-    submenuBackHandlerRef.current = handler;
-  }, []);
-
-  const reportSubmenuBackActive = useCallback((active: boolean): void => {
-    setSubmenuBackActive(active);
-  }, []);
 
   const isCompactMobile = !!props.compact;
   // ER-0158: the desktop dock steps down (no count, then compact buttons) instead of running off a narrow window.
@@ -579,20 +561,9 @@ export function ShelfView(props: ShelfViewProps) {
     });
   }, []);
 
-  useShelfSubmenuBack(categoryMenuOpen, () => setCategoryMenuOpen(false), {
-    registerSubmenuBackHandler,
-    onSubmenuBackActiveChange: reportSubmenuBackActive,
-  });
-
-  useShelfSubmenuBack(folderMenuOpen, () => setFolderMenuOpen(false), {
-    registerSubmenuBackHandler,
-    onSubmenuBackActiveChange: reportSubmenuBackActive,
-  });
-
-  useShelfSubmenuBack(folderActiveMoreOpen, () => setFolderActiveMoreOpen(false), {
-    registerSubmenuBackHandler,
-    onSubmenuBackActiveChange: reportSubmenuBackActive,
-  });
+  useDismissLayer(categoryMenuOpen, () => setCategoryMenuOpen(false));
+  useDismissLayer(folderMenuOpen, () => setFolderMenuOpen(false));
+  useDismissLayer(folderActiveMoreOpen, () => setFolderActiveMoreOpen(false));
 
 
   useEffect(() => {
@@ -602,14 +573,9 @@ export function ShelfView(props: ShelfViewProps) {
         setCategoryMenuOpen(false);
       }
     };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setCategoryMenuOpen(false);
-    };
     document.addEventListener("pointerdown", onDown);
-    document.addEventListener("keydown", onKey);
     return () => {
       document.removeEventListener("pointerdown", onDown);
-      document.removeEventListener("keydown", onKey);
     };
   }, [categoryMenuOpen]);
 
@@ -620,14 +586,9 @@ export function ShelfView(props: ShelfViewProps) {
         setFolderActiveMoreOpen(false);
       }
     };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setFolderActiveMoreOpen(false);
-    };
     document.addEventListener("pointerdown", onDown);
-    document.addEventListener("keydown", onKey);
     return () => {
       document.removeEventListener("pointerdown", onDown);
-      document.removeEventListener("keydown", onKey);
     };
   }, [folderActiveMoreOpen]);
 
@@ -734,10 +695,10 @@ export function ShelfView(props: ShelfViewProps) {
     setDeleteTargetFolderIds(folderIds.length > 0 ? folderIds : null);
   }, []);
 
-  // 全局快捷键：按 / 键聚焦快速书名过滤框，按 Esc 退出批量选择模式
-  const exitSelectionRef = useRef<() => void>(() => {});
+  // 全局快捷键：按 / 键聚焦快速书名过滤框。
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (isComposingKey(e) || hasDismissOverlay()) return;
       if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey) {
         const target = e.target as HTMLElement | null;
         const tag = target?.tagName?.toLowerCase();
@@ -747,13 +708,10 @@ export function ShelfView(props: ShelfViewProps) {
           quickInputRef.current?.select();
         }
       }
-      if (e.key === "Escape" && selectionMode && !deleteTargetIds && !deleteTargetFolderIds) {
-        exitSelectionRef.current();
-      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [selectionMode, deleteTargetIds, deleteTargetFolderIds]);
+  }, []);
 
   const setDensity = useCallback((next: ShelfDensity) => {
     setDensityState(next);
@@ -1320,7 +1278,6 @@ export function ShelfView(props: ShelfViewProps) {
       setSelectedEmptyFolderIds(new Set());
     }, menuCloseMs());
   }, []);
-  exitSelectionRef.current = exitSelection;
 
   const closeSettings = useCallback((): void => {
     setSettingsOpen(false);
@@ -1455,138 +1412,11 @@ export function ShelfView(props: ShelfViewProps) {
     }, MENU_CLOSE_MS);
   }, []);
 
-  const handleRootBack = useCallback((): boolean => {
-    // 原书上传面板在设置之上：返回先收起它（任务进行中只收起，不取消）。
-    if (cloudUploadOpen) {
-      closeCloudBookUpload();
-      return true;
-    }
-    // 操作菜单总在最上层（包括文件夹弹窗之上），先关它。
-    if (menuRef.current && menuCloseTimerRef.current === null) {
-      closeMenu();
-      return true;
-    }
-    if (submenuBackHandlerRef.current?.()) return true;
-    if (deleteTargets || deleteTargetFolders) {
-      handleCancelDelete();
-      return true;
-    }
-    if (createFolderOpen) {
-      setCreateFolderOpen(null);
-      setPendingMergeIds(null);
-      return true;
-    }
-    if (pendingMergeBooks) {
-      setPendingMergeIds(null);
-      return true;
-    }
-    if (moveDialogTargets) {
-      setMoveDialogTargetIds(null);
-      return true;
-    }
-    if (renameFolderTarget) {
-      setRenameFolderTarget(null);
-      return true;
-    }
-    if (moveFolderTarget) {
-      setMoveFolderTarget(null);
-      return true;
-    }
-    if (dissolveFolderTarget) {
-      setDissolveFolderTarget(null);
-      return true;
-    }
-    if (activeFolderModal) {
-      handleCloseFolderModal();
-      return true;
-    }
-    if (settingsOpen) {
-      closeSettings();
-      return true;
-    }
-    if (filterOpen) {
-      closeFilter();
-      return true;
-    }
-    if (bodySearchOpen) {
-      leaveBodySearch();
-      return true;
-    }
-    if (folderMenuOpen) {
-      setFolderMenuOpen(false);
-      return true;
-    }
-    if (selectionMode) {
-      exitSelection();
-      return true;
-    }
-    if (scope.type === "folder") {
-      setScope(currentFolderParentId === null
-        ? { type: "root" }
-        : { type: "folder", folderId: currentFolderParentId });
-      return true;
-    }
-    return false;
-  }, [
-    activeFolderModal,
-    cloudUploadOpen,
-    closeMenu,
-    closeSettings,
-    closeFilter,
-    filterOpen,
-    bodySearchOpen,
-    leaveBodySearch,
-    createFolderOpen,
-    deleteTargets,
-    deleteTargetFolders,
-    dissolveFolderTarget,
-    settingsOpen,
-    exitSelection,
-    folderMenuOpen,
-    handleCancelDelete,
-    handleCloseFolderModal,
-    currentFolderParentId,
-    moveDialogTargets,
-    moveFolderTarget,
-    pendingMergeBooks,
-    renameFolderTarget,
-    scope.type,
-    selectionMode,
-    setScope,
-  ]);
-
-  const shelfBackHandlerRef = useRef(handleRootBack);
-  shelfBackHandlerRef.current = handleRootBack;
-  const shelfBackActive = Boolean(
-    cloudUploadOpen ||
-    (menu && !menuClosing) ||
-    deleteTargets ||
-    deleteTargetFolders ||
-    pendingMergeBooks ||
-    moveDialogTargets ||
-    createFolderOpen ||
-    moveFolderTarget ||
-    renameFolderTarget ||
-    dissolveFolderTarget ||
-    activeFolderModal ||
-    settingsOpen ||
-    filterOpen ||
-    bodySearchOpen ||
-    folderMenuOpen ||
-    selectionMode ||
-    submenuBackActive ||
-    scope.type === "folder"
-  );
-
-  useEffect(() => {
-    props.registerBackHandler?.(() => shelfBackHandlerRef.current());
-    return () => props.registerBackHandler?.(null);
-  }, [props.registerBackHandler]);
-
-  useEffect(() => {
-    props.onBackAvailabilityChange?.(shelfBackActive);
-    return () => props.onBackAvailabilityChange?.(false);
-  }, [props.onBackAvailabilityChange, shelfBackActive]);
+  useDismissLayer(scope.type === "folder", () => setScope(currentFolderParentId === null
+    ? { type: "root" } : { type: "folder", folderId: currentFolderParentId }), "workspace");
+  useDismissLayer(selectionMode, exitSelection, "workspace");
+  useDismissLayer(bodySearchOpen, leaveBodySearch, "panel");
+  useDismissLayer(Boolean(deleteTargets || deleteTargetFolders), handleCancelDelete);
 
   // 触摸拖书只在多选状态或文件夹弹窗内由长按发起：此时挂一个非被动 touchmove，拖动中阻止页面滚动，
   // 否则浏览器接管为平移并发 pointercancel 中断拖动。必须在 touchstart 前就已注册，
@@ -2219,8 +2049,7 @@ export function ShelfView(props: ShelfViewProps) {
           <div className="shelf-normal-bar-mobile-wrap">
             <div className="shelf-normal-bar-mobile">
               {/* Level 1 左侧：应用 LOGO；总数已在“全部 N”筛选上显示，不再重复 */}
-              <ShelfBrand switcher={props.shelfSwitch} disabled={Boolean(props.busy || props.importActive || props.saveFileActive || props.lanTransferActive)}
-                registerSubmenuBackHandler={registerSubmenuBackHandler} onSubmenuBackActiveChange={reportSubmenuBackActive} />
+              <ShelfBrand switcher={props.shelfSwitch} disabled={Boolean(props.busy || props.importActive || props.saveFileActive || props.lanTransferActive)} />
 
               {/* Level 1 右侧：导入图书主按钮、设置/更多 */}
               <div className="shelf-actions-zone-zen shelf-actions-zone-mobile">
@@ -2235,8 +2064,6 @@ export function ShelfView(props: ShelfViewProps) {
                   lanTransferDisabled={lanTransferImportDisabled}
                   copyToLibrary={props.copyToLibrary}
                   onCopyToLibraryChange={props.onCopyToLibraryChange}
-                  registerSubmenuBackHandler={registerSubmenuBackHandler}
-                  onSubmenuBackActiveChange={reportSubmenuBackActive}
                 />
 
                 <button
@@ -2292,8 +2119,7 @@ export function ShelfView(props: ShelfViewProps) {
           /* 常态操作栏：Level 1 全局顶栏极净化 */
           <div className="shelf-normal-bar shelf-normal-bar-zen">
             {/* Level 1 左侧：应用 LOGO；总数已在“全部 N”筛选上显示，不再重复 */}
-            <ShelfBrand switcher={props.shelfSwitch} disabled={Boolean(props.busy || props.importActive || props.saveFileActive || props.lanTransferActive)}
-              registerSubmenuBackHandler={registerSubmenuBackHandler} onSubmenuBackActiveChange={reportSubmenuBackActive} />
+            <ShelfBrand switcher={props.shelfSwitch} disabled={Boolean(props.busy || props.importActive || props.saveFileActive || props.lanTransferActive)} />
 
             {/* Level 1 中间：书架搜索框，范围切换“书名作者 | 正文”；正文结果在框下展开 */}
             <div className="shelf-quick-filter-anchor" ref={searchBoxRef}>
@@ -2367,8 +2193,6 @@ export function ShelfView(props: ShelfViewProps) {
                 lanTransferDisabled={lanTransferImportDisabled}
                 copyToLibrary={props.copyToLibrary}
                 onCopyToLibraryChange={props.onCopyToLibraryChange}
-                registerSubmenuBackHandler={registerSubmenuBackHandler}
-                onSubmenuBackActiveChange={reportSubmenuBackActive}
               />
 
               {/* 视图切换 [⊞/☰] */}
@@ -2434,7 +2258,7 @@ export function ShelfView(props: ShelfViewProps) {
       )}
 
       {/* 设置页：PC 对话框，触屏全屏页 */}
-      <ShelfSettingsPage {...settingsPageProps} open={settingsOpen} registerSubmenuBackHandler={registerSubmenuBackHandler} onClose={closeSettings} />
+      <ShelfSettingsPage {...settingsPageProps} open={settingsOpen} onClose={closeSettings} />
       {props.cloudUpload && <CloudBookUploadLayer onOpenSync={() => openSettings("sync")} />}
       {settingsWarm && <PanelPaintWarmup active>
         <ShelfSettingsPage {...settingsPageProps} initialSection={undefined} open warm={settingsWarm} onClose={closeSettings} />
@@ -2475,8 +2299,6 @@ export function ShelfView(props: ShelfViewProps) {
         provider={thumbnailProvider}
         busy={props.busy}
         onOpen={props.onOpen}
-        registerSubmenuBackHandler={registerSubmenuBackHandler}
-        onSubmenuBackActiveChange={reportSubmenuBackActive}
       />
 
       {props.libraryServices && props.readingLetterSlip && (
@@ -2693,8 +2515,6 @@ export function ShelfView(props: ShelfViewProps) {
           <div className="shelf-nav-rail-right">
             <div className="shelf-sort-select-container" style={{ position: "relative" }}>
               <ShelfSelect
-                registerSubmenuBackHandler={registerSubmenuBackHandler}
-                onSubmenuBackActiveChange={reportSubmenuBackActive}
                 value={sort}
                 busy={props.busy}
                 title={scope.type === "folder" ? t("shelfFolder.modal.sort") : t("shelfMain.sort")}
@@ -3260,8 +3080,6 @@ export function ShelfView(props: ShelfViewProps) {
             sort={folderSort}
             sortDisabled={props.busy}
             onSortChange={chooseFolderSort}
-            registerSubmenuBackHandler={registerSubmenuBackHandler}
-            onSubmenuBackActiveChange={reportSubmenuBackActive}
             provider={thumbnailProvider}
             originRect={activeFolderModal.originRect}
             closing={folderModalClosing}

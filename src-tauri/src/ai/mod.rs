@@ -1,7 +1,5 @@
-//! AI/RAG storage and task lifecycle foundation.
-//!
-//! This module deliberately contains no model, embedding, network, or reader
-//! code. It owns only the derived-data boundary under `<app data>/ai`.
+//! Shared SQLite full-text index/cache (under the historical `ai` path).
+//! Durable model storage, inference and generic AI task IPC are AI-only.
 
 mod cache_settings;
 mod cache_repair;
@@ -17,6 +15,7 @@ pub(crate) mod embedding_gateway;
 mod embedding_platform;
 #[cfg(feature = "ai")]
 pub(crate) mod hardware;
+#[cfg(feature = "ai")]
 mod metadata_store;
 #[cfg(feature = "ai")]
 mod model_locks;
@@ -32,12 +31,16 @@ mod task;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager};
+#[cfg(feature = "ai")]
+use tauri::State;
 
 #[cfg(feature = "ai")]
 pub(crate) use store::MAX_SUPPORTED_SCHEMA_VERSION;
 pub(crate) use store::{normalize_content_hash, AiStore};
-pub(crate) use task::{TaskState, TaskTransition};
+pub(crate) use task::TaskState;
+#[cfg(any(feature = "ai", test))]
+use task::TaskTransition;
 
 /// Lazily initialized so command registration does not require an app path
 /// during builder construction. This is never part of linked-library state.
@@ -587,6 +590,7 @@ pub(crate) fn ai_model_license_accept(
     download::ai_model_license_accept_impl(app, state, package_id)
 }
 
+#[cfg(any(feature = "ai", test))]
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct AiStorageStatus {
@@ -729,6 +733,7 @@ pub(crate) struct AiSearchHit {
     pub anchor_json: String,
 }
 
+#[cfg(feature = "ai")]
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct EnqueueTaskInput {
@@ -736,27 +741,36 @@ pub(crate) struct EnqueueTaskInput {
     pub content_hash: Option<String>,
 }
 
-#[tauri::command]
-pub(crate) fn ai_initialize(
+async fn with_store<T: Send + 'static>(
     app: AppHandle,
-    state: State<'_, AiState>,
-) -> Result<AiStorageStatus, String> {
-    state.ensure(&app)?.status()
+    work: impl FnOnce(&AiStore) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    crate::blocking_cmd::run_blocking_with_context("索引存储任务失败", move || {
+        let store = app.state::<AiState>().ensure(&app)?;
+        work(&store)
+    }).await
 }
 
+#[cfg(feature = "ai")]
 #[tauri::command]
-pub(crate) fn ai_cleanup_book(
+pub(crate) async fn ai_initialize(app: AppHandle) -> Result<AiStorageStatus, String> {
+    with_store(app, AiStore::status).await
+}
+
+#[cfg(feature = "ai")]
+#[tauri::command]
+pub(crate) async fn ai_cleanup_book(
     app: AppHandle,
-    state: State<'_, AiState>,
     content_hash: String,
 ) -> Result<(), String> {
     let hash = normalize_content_hash(&content_hash)?;
-    state.ensure(&app)?.delete_book_derived_data(&hash)
+    with_store(app, move |store| store.delete_book_derived_data(&hash)).await
 }
 
+#[cfg(feature = "ai")]
 #[tauri::command]
-pub(crate) fn ai_cleanup_all(app: AppHandle, state: State<'_, AiState>) -> Result<(), String> {
-    state.ensure(&app)?.clear_all_derived_data()
+pub(crate) async fn ai_cleanup_all(app: AppHandle) -> Result<(), String> {
+    with_store(app, AiStore::clear_all_derived_data).await
 }
 
 #[tauri::command]
@@ -769,64 +783,53 @@ pub(crate) async fn ai_index_clear_all(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub(crate) fn ai_index_replace(
+pub(crate) async fn ai_index_replace(
     app: AppHandle,
-    state: State<'_, AiState>,
     input: AiIndexBookInput,
 ) -> Result<u64, String> {
-    state.ensure(&app)?.replace_book_index(input)
+    with_store(app, move |store| store.replace_book_index(input)).await
 }
 
 #[tauri::command]
-pub(crate) fn ai_index_begin(
+pub(crate) async fn ai_index_begin(
     app: AppHandle,
-    state: State<'_, AiState>,
     input: AiIndexStageBeginInput,
 ) -> Result<String, String> {
-    state.ensure(&app)?.begin_index_stage(input)
+    with_store(app, move |store| store.begin_index_stage(input)).await
 }
 
 #[tauri::command]
-pub(crate) fn ai_index_append(
+pub(crate) async fn ai_index_append(
     app: AppHandle,
-    state: State<'_, AiState>,
     input: AiIndexStageAppendInput,
 ) -> Result<u64, String> {
-    state.ensure(&app)?.append_index_stage(input)
+    with_store(app, move |store| store.append_index_stage(input)).await
 }
 
 #[tauri::command]
-pub(crate) fn ai_index_commit(
+pub(crate) async fn ai_index_commit(
     app: AppHandle,
-    state: State<'_, AiState>,
     staging_id: String,
 ) -> Result<u64, String> {
-    state.ensure(&app)?.commit_index_stage(&staging_id)
+    with_store(app, move |store| store.commit_index_stage(&staging_id)).await
 }
 
 #[tauri::command]
-pub(crate) fn ai_index_abort(
+pub(crate) async fn ai_index_abort(
     app: AppHandle,
-    state: State<'_, AiState>,
     staging_id: String,
 ) -> Result<(), String> {
-    state.ensure(&app)?.abort_index_stage(&staging_id)
+    with_store(app, move |store| store.abort_index_stage(&staging_id)).await
 }
 
 #[tauri::command]
-pub(crate) fn ai_index_status(
-    app: AppHandle,
-    state: State<'_, AiState>,
-) -> Result<Vec<AiIndexStatus>, String> {
-    state.ensure(&app)?.list_index_status()
+pub(crate) async fn ai_index_status(app: AppHandle) -> Result<Vec<AiIndexStatus>, String> {
+    with_store(app, AiStore::list_index_status).await
 }
 
 #[tauri::command]
-pub(crate) fn ai_cache_status(
-    app: AppHandle,
-    state: State<'_, AiState>,
-) -> Result<Vec<AiCacheStatus>, String> {
-    state.ensure(&app)?.list_cache_statuses()
+pub(crate) async fn ai_cache_status(app: AppHandle) -> Result<Vec<AiCacheStatus>, String> {
+    with_store(app, AiStore::list_cache_statuses).await
 }
 
 #[tauri::command]
@@ -880,119 +883,104 @@ pub(crate) async fn cache_storage_set_directory(
 }
 
 #[tauri::command]
-pub(crate) fn ai_search(
+pub(crate) async fn ai_search(
     app: AppHandle,
-    state: State<'_, AiState>,
     input: AiSearchInput,
 ) -> Result<Vec<AiSearchHit>, String> {
-    state.ensure(&app)?.search(input)
+    with_store(app, move |store| store.search(input)).await
 }
 
+#[cfg(feature = "ai")]
 #[tauri::command]
-pub(crate) fn ai_task_enqueue(
+pub(crate) async fn ai_task_enqueue(
     app: AppHandle,
-    state: State<'_, AiState>,
     input: EnqueueTaskInput,
 ) -> Result<AiJob, String> {
-    state
-        .ensure(&app)?
-        .enqueue_task(input.kind, input.content_hash)
+    with_store(app, move |store| store.enqueue_task(input.kind, input.content_hash)).await
 }
 
 #[tauri::command]
-pub(crate) fn ai_task_acquire_library_index(
-    app: AppHandle,
-    state: State<'_, AiState>,
-) -> Result<AiJob, String> {
-    state.ensure(&app)?.acquire_library_index_task()
+pub(crate) async fn ai_task_acquire_library_index(app: AppHandle) -> Result<AiJob, String> {
+    with_store(app, AiStore::acquire_library_index_task).await
 }
 
+#[tauri::command]
+pub(crate) async fn text_index_task_list(app: AppHandle) -> Result<Vec<AiJob>, String> {
+    with_store(app, |store| store.list_tasks_of_kind(Some(store::LIBRARY_TEXT_INDEX_TASK_KIND))).await
+}
 
-fn transition(
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub(crate) enum TextIndexUpdate {
+    Progress { progress: f64 },
+    Complete,
+    Fail { error: String },
+    Cancel,
+}
+
+#[tauri::command]
+pub(crate) async fn text_index_task_update(
     app: AppHandle,
-    state: State<'_, AiState>,
     id: String,
-    transition: TaskTransition,
+    update: TextIndexUpdate,
 ) -> Result<AiJob, String> {
-    state.ensure(&app)?.transition_task(&id, transition)
+    with_store(app, move |store| store.update_text_index_task(&id, update)).await
 }
 
+#[cfg(feature = "ai")]
 #[tauri::command]
-pub(crate) fn ai_task_start(
-    app: AppHandle,
-    state: State<'_, AiState>,
-    id: String,
-) -> Result<AiJob, String> {
-    transition(app, state, id, TaskTransition::Start)
+pub(crate) async fn ai_task_start(app: AppHandle, id: String) -> Result<AiJob, String> {
+    with_store(app, move |store| store.transition_task(&id, TaskTransition::Start)).await
 }
 
+#[cfg(feature = "ai")]
 #[tauri::command]
-pub(crate) fn ai_task_pause(
-    app: AppHandle,
-    state: State<'_, AiState>,
-    id: String,
-) -> Result<AiJob, String> {
-    transition(app, state, id, TaskTransition::Pause)
+pub(crate) async fn ai_task_pause(app: AppHandle, id: String) -> Result<AiJob, String> {
+    with_store(app, move |store| store.transition_task(&id, TaskTransition::Pause)).await
 }
 
+#[cfg(feature = "ai")]
 #[tauri::command]
-pub(crate) fn ai_task_resume(
-    app: AppHandle,
-    state: State<'_, AiState>,
-    id: String,
-) -> Result<AiJob, String> {
-    transition(app, state, id, TaskTransition::Resume)
+pub(crate) async fn ai_task_resume(app: AppHandle, id: String) -> Result<AiJob, String> {
+    with_store(app, move |store| store.transition_task(&id, TaskTransition::Resume)).await
 }
 
+#[cfg(feature = "ai")]
 #[tauri::command]
-pub(crate) fn ai_task_complete(
-    app: AppHandle,
-    state: State<'_, AiState>,
-    id: String,
-) -> Result<AiJob, String> {
-    transition(app, state, id, TaskTransition::Complete)
+pub(crate) async fn ai_task_complete(app: AppHandle, id: String) -> Result<AiJob, String> {
+    with_store(app, move |store| store.transition_task(&id, TaskTransition::Complete)).await
 }
 
+#[cfg(feature = "ai")]
 #[tauri::command]
-pub(crate) fn ai_task_fail(
+pub(crate) async fn ai_task_fail(
     app: AppHandle,
-    state: State<'_, AiState>,
     id: String,
     error: String,
 ) -> Result<AiJob, String> {
-    if error.trim().is_empty() || error.chars().count() > 4096 {
-        return Err("任务错误信息必须非空且不超过 4096 个字符".into());
-    }
-    state
-        .ensure(&app)?
-        .transition_task(&id, TaskTransition::Fail(error))
+    with_store(app, move |store| store.transition_task(&id, TaskTransition::Fail(error))).await
 }
 
+#[cfg(feature = "ai")]
 #[tauri::command]
-pub(crate) fn ai_task_cancel(
-    app: AppHandle,
-    state: State<'_, AiState>,
-    id: String,
-) -> Result<AiJob, String> {
-    transition(app, state, id, TaskTransition::Cancel)
+pub(crate) async fn ai_task_cancel(app: AppHandle, id: String) -> Result<AiJob, String> {
+    with_store(app, move |store| store.transition_task(&id, TaskTransition::Cancel)).await
 }
 
+#[cfg(feature = "ai")]
 #[tauri::command]
-pub(crate) fn ai_task_update_progress(
+pub(crate) async fn ai_task_update_progress(
     app: AppHandle,
-    state: State<'_, AiState>,
     id: String,
     progress: f64,
 ) -> Result<AiJob, String> {
-    state.ensure(&app)?.update_task_progress(&id, progress)
+    with_store(app, move |store| store.update_task_progress(&id, progress)).await
 }
 
+#[cfg(feature = "ai")]
 #[tauri::command]
-pub(crate) fn ai_task_list(
-    app: AppHandle,
-    state: State<'_, AiState>,
-) -> Result<Vec<AiJob>, String> {
-    state.ensure(&app)?.list_tasks()
+pub(crate) async fn ai_task_list(app: AppHandle) -> Result<Vec<AiJob>, String> {
+    with_store(app, AiStore::list_tasks).await
 }
 
 /// Real semantic index storage.  Building and querying additionally require a
@@ -1176,7 +1164,7 @@ mod tests {
         let state = AiState::default();
         let store = state.ensure_store_in(&root, &custom).unwrap();
         assert!(AiStore::database_path(&root).is_file());
-        assert!(AiStore::metadata_path(&root).is_file());
+        assert_eq!(root.join("ai/metadata.sqlite3").exists(), cfg!(feature = "ai"));
         let runtime = state.cache_settings.lock().unwrap();
         assert_eq!(
             runtime.active.as_ref().unwrap().directory,
