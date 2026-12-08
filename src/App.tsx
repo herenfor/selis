@@ -54,6 +54,7 @@ import type { ReaderHandle } from "./ui/ReaderView";
 import type { ShelfEntry } from "./ui/shelf";
 import type { SaveFailurePrompt } from "./ui/saveFailureExit";
 import { useUiText } from "./ui/localization/UiLanguageProvider";
+import { useShelfWhatsNew } from "./features/shelf/whatsNew/useShelfWhatsNew";
 import "./ui/readerDisplaySettings.css";
 import "./ui/themeTransition.css";
 
@@ -364,6 +365,28 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
     setShelfNotice: shelfNotices.setShelfNotice, setReaderNotice: chrome.setReaderNotice,
   });
 
+  const whatsNew = useShelfWhatsNew({
+    view,
+    phase,
+    launchContext: lifecycle.launchContext,
+    blocked: session.readerOpeningVisible
+      || Boolean(spaces.shelfSpaces.dialog)
+      || spaces.externalOpen.failed !== null
+      || saveFailurePrompt !== null
+      || localCheckpointConflict !== null
+      || progressChoice !== null
+      || Boolean(shelfImports.transferFlows.saveFileExportSetup)
+      || shelfImports.transferFlows.saveFileJobState.kind !== "idle"
+      || Boolean(shelfImports.transferFlows.folderImport)
+      || Boolean(shelfImports.transferFlows.nativeImport)
+      || shelfImports.transferFlows.lanSaveOpen
+      || spaces.activeLetter !== null
+      || shelfImports.transferFlows.readestImport.state.kind !== "idle"
+      || shelfImports.transferFlows.koreaderImport.state.kind !== "idle"
+      || Boolean(shelfImports.transferFlows.originalRetry)
+      || shelfImports.shelfBusy,
+  });
+
   return (
     <div
       ref={appRootRef}
@@ -446,6 +469,8 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
           platformPrefs={chrome.platformPrefs} readerZenMode={chrome.readerZenMode}
           onReaderZenModeChange={chrome.changeReaderZenMode} settingsActions={settingsActions} uiScale={uiScale}
           onOpenDiagnostics={chrome.handleToggleLog} libraryLoad={shelfState.libraryLoad}
+          settingsOpenRequest={whatsNew.settingsOpenRequest} onSettingsOpenRequestHandled={whatsNew.clearSettingsOpenRequest}
+          onReopenWhatsNew={whatsNew.reopen}
           onOpenFromShelf={session.openFromShelf} shelfReaderTabs={session.shelfReaderTabs}
           shelfSearchMode={searchCore.shelfSearchMode} onShelfSearchModeChange={spaces.handleShelfSearchModeChange}
           librarySearch={searchCore.librarySearch} crossBookPanelResults={spaces.crossBookPanelResults}
@@ -551,6 +576,9 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
         externalOpen={spaces.externalOpen} saveFailurePrompt={saveFailurePrompt}
         onResolveSaveFailurePrompt={lifecycle.resolveSaveFailurePrompt}
         onDismissSaveFailurePrompt={lifecycle.dismissSaveFailurePrompt}
+        whatsNew={whatsNew.presentation} whatsNewOpen={whatsNew.open} whatsNewVersion={whatsNew.version}
+        whatsNewReleaseNote={whatsNew.releaseNote} onAcknowledgeWhatsNew={whatsNew.acknowledge}
+        onViewAllSponsors={whatsNew.viewAllSponsors}
       />
     </div>
   );

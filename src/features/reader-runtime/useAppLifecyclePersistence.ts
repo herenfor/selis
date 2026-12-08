@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
+import { useCallback, useEffect, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { Stamp } from "../../core/portableState/portable-register-core";
 import type { ImageViewRequest } from "../../render/imageActivation";
@@ -7,10 +7,15 @@ import { useAndroidBack } from "../../platform/useAndroidBack";
 import { dismissTopLayer, useDismissLayer } from "../../ui/useDismissLayer";
 import type { ProgressFlushReason } from "./readingProgressStore";
 import type { PortableProgressChoiceCandidate } from "./portableProgressHelpers";
-import { registerAppUpdateSaveGate, startAppUpdates } from "../../ui/appUpdate/appUpdateStore";
+import { APP_UPDATE_STORAGE_KEY, readStoredUpdateState, registerAppUpdateSaveGate, startAppUpdates } from "../../ui/appUpdate/appUpdateStore";
 import { useShelfExitBack } from "../../ui/useShelfExitBack";
 import { releaseUnsavedLane, type SaveFailurePrompt } from "../../ui/saveFailureExit";
 import { getShelfStore } from "../../ui/shelf";
+import { APP_VERSION } from "../../config/appVersion";
+import { getAppBuildSession } from "../../config/appBuildSession";
+import { findReleaseNote } from "../../config/releaseNotes";
+import { readStoredWhatsNewVersion, resolveWhatsNewDecision } from "../../config/whatsNew";
+import { safeLocalStorage } from "../../platform/safeLocalStorage";
 import { uiText } from "../../ui/localization/UiLanguageProvider";
 import type { ResponsiveEnvironment } from "../../ui/responsiveEnvironment";
 import type { ReaderForeground } from "../../ui/readerForeground";
@@ -113,6 +118,16 @@ export function useAppLifecyclePersistence({
   setReaderNotice,
 }: UseAppLifecyclePersistenceOptions) {
   const windowCloseRef = useRef<((leaveUnsaved: boolean) => Promise<void>) | null>(null);
+  /** Resolved once on mount: the launch version and what the update marker said before it was overwritten. */
+  const [launchContext, setLaunchContext] = useState<{
+    readonly currentVersion: string;
+    readonly previousLaunchedVersion?: string;
+  } | null>(null);
+  /** StrictMode re-runs the setup effect; keep the marker read from before the first overwrite. */
+  const launchContextRef = useRef<{
+    readonly currentVersion: string;
+    readonly previousLaunchedVersion?: string;
+  } | null>(null);
 
   const lifecycleLatestRef = useRef({
     runtime,
@@ -285,10 +300,29 @@ export function useAppLifecyclePersistence({
 
   // App update: background check (never while reading) and the full save an install waits for.
   useEffect(() => {
+    // Read the marker before startAppUpdates records the running version: the
+    // What's New dialog needs to know what this install upgraded from. StrictMode
+    // runs this setup twice, after the first one already overwrote the marker.
+    if (!launchContextRef.current) {
+      launchContextRef.current = {
+        currentVersion: getAppBuildSession()?.buildInfo?.version ?? APP_VERSION,
+        previousLaunchedVersion: readStoredUpdateState(
+          safeLocalStorage.getItem(APP_UPDATE_STORAGE_KEY),
+        ).lastLaunchedVersion,
+      };
+    }
+    const launch = launchContextRef.current;
     const updatedTo = startAppUpdates({ isReading: () => lifecycleLatestRef.current.viewRef.current === "reader" });
-    if (updatedTo) {
+    const whatsNewHandlesUpdate = updatedTo !== null && resolveWhatsNewDecision({
+      currentVersion: launch.currentVersion,
+      releaseNote: findReleaseNote(launch.currentVersion) ?? undefined,
+      storedWhatsNewVersion: readStoredWhatsNewVersion(),
+      previousLaunchedVersion: launch.previousLaunchedVersion,
+    }).show;
+    if (updatedTo && !whatsNewHandlesUpdate) {
       lifecycleLatestRef.current.setShelfNotice({ kind: "ok", text: uiText("about.updated", { version: updatedTo }) });
     }
+    setLaunchContext(launch);
     registerAppUpdateSaveGate(async () => {
       const latest = lifecycleLatestRef.current;
       latest.flushReaderSettingsRef.current();
@@ -369,6 +403,7 @@ export function useAppLifecyclePersistence({
 
   return {
     exitBackHint,
+    launchContext,
     resolveSaveFailurePrompt,
     dismissSaveFailurePrompt,
     resolveProgressChoice,

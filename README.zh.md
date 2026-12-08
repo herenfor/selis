@@ -198,13 +198,16 @@ bash scripts/build-linux.sh --bundles deb    # 本地 Debian 安装包
 
 ## 赞助支持
 
+<p align="center"><a href="https://afdian.com/a/herenfor"><img src=".github/readme/sponsors.svg" width="860" alt="SeLis 赞助致谢名单（爱发电支持者）"></a></p>
+
 SeLis 是一款免费、开源的阅读器，无广告、无追踪，所有功能均向所有人开放。
 
-如果 SeLis 为你的日常阅读带来了一点安静与便利，且你愿意支持它的持续开发与维护，欢迎通过爱发电赞助本项目：
+如果 SeLis 为你的日常阅读带来了一方安静与便利，且你愿意支持它的持续打磨与维护，欢迎通过爱发电赞助本项目：
 
 [![在爱发电赞助 SeLis](https://img.shields.io/badge/%E7%88%B1%E5%8F%91%E7%94%B5-%E8%B5%9E%E5%8A%A9%20SeLis-946ce6?style=for-the-badge)](https://afdian.com/a/herenfor)
 
 - **爱发电**：[https://afdian.com/a/herenfor](https://afdian.com/a/herenfor)
+- **鸣谢收录说明**：上方鸣谢名单每日通过爱发电接口自动同步，并随每个发行版静态收录于阅读器「设置 → 关于 → 致谢与赞助」中（赞助满 88 元的读者将置顶于特别鸣谢区，按赞助时间倒序排列；当年度特别鸣谢亦会展示于版本更新弹窗底部）。
 
 赞助完全自愿。为仓库点亮 Star、向身边的朋友推荐 SeLis，或在 Issues 中提交问题反馈与改进建议，同样是对项目莫大的支持。
 

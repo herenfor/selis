@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { APP_EDITION, appNameForEdition } from "../config/edition";
 import type { AppEdition } from "../config/editionValue";
 import { APP_VERSION } from "../config/appVersion";
@@ -13,6 +13,7 @@ import "./aboutInfo.css";
 import { AppUpdateNotice, AppUpdateRows } from "./appUpdate/AppUpdatePanel";
 import { openExternalPage } from "./appUpdate/appUpdateStore";
 import { CHEVRON, Icon, SettingsRow } from "./settingsRows";
+import { SponsorsPanel } from "../features/shelf/whatsNew/SponsorsPanel";
 import { uiText, useUiText } from "./localization/UiLanguageProvider";
 import type { PlainMessageKey } from "./localization/core";
 
@@ -104,6 +105,7 @@ function ReleaseNoteItems({ note }: { note: ReleaseNote }) {
 
 const ICONS = {
   notes: <Icon><path d="M8 6h11M8 12h11M8 18h7" /><path d="M4 6h.01M4 12h.01M4 18h.01" /></Icon>,
+  sponsors: <Icon><path d="M12 20s-7-4.4-7-9.5A4.5 4.5 0 0 1 12 7a4.5 4.5 0 0 1 7 3.5C19 15.6 12 20 12 20z" /></Icon>,
   releases: <Icon><path d="M4 7.5 12 3l8 4.5v9L12 21l-8-4.5z" /><path d="M4 7.5 12 12l8-4.5M12 12v9" /></Icon>,
 };
 
@@ -120,17 +122,39 @@ export function aboutVersion(): string | null {
 /**
  * The About section: one card names the app and carries the update notice,
  * one list holds every action (check, auto check, this version's notes,
- * all releases, plus any rows the page adds, such as diagnostics).
+ * thanks & sponsors, all releases, plus any rows the page adds, such as
+ * diagnostics).
  */
-export function AboutInfo({ children }: { children?: ReactNode }) {
+export interface AboutInfoProps {
+  children?: ReactNode;
+  /** Open the Thanks & Sponsors panel on mount (the What's New dialog's credits action). */
+  initialSponsorsOpen?: boolean;
+  /** A later request to expand the same panel; each new nonce opens it again. */
+  sponsorsOpenRequestNonce?: number;
+  /** Replays the current release's What's New dialog; absent hides the row. */
+  onReopenWhatsNew?: () => void;
+}
+
+export function AboutInfo({ children, initialSponsorsOpen = false, sponsorsOpenRequestNonce, onReopenWhatsNew }: AboutInfoProps) {
   const { t } = useUiText();
   const [releaseNotesOpen, setReleaseNotesOpen] = useState(false);
+  const [sponsorsOpen, setSponsorsOpen] = useState(initialSponsorsOpen);
   const releaseNotesPanelId = useId();
+  const sponsorsPanelId = useId();
+
+  useEffect(() => {
+    if (initialSponsorsOpen) setSponsorsOpen(true);
+  }, [initialSponsorsOpen]);
+  useEffect(() => {
+    if (sponsorsOpenRequestNonce !== undefined && sponsorsOpenRequestNonce > 0) setSponsorsOpen(true);
+  }, [sponsorsOpenRequestNonce]);
+
   const projection = projectAboutInfo(getAppBuildSession(), {
     version: APP_VERSION,
     edition: APP_EDITION,
   });
   const currentRelease = projection ? findReleaseNote(projection.version) : undefined;
+  const hasReleaseNotes = Boolean(currentRelease && currentRelease.items.length > 0);
   const meta = projection ? [t("about.version", { version: projection.version }), projection.edition, projection.channel] : [];
 
   return <>
@@ -159,6 +183,15 @@ export function AboutInfo({ children }: { children?: ReactNode }) {
       {releaseNotesOpen && <div className="about-release-panel" id={releaseNotesPanelId}>
         {currentRelease ? <ReleaseNoteItems note={currentRelease} /> : <p className="about-release-empty">{t("about.notesEmpty")}</p>}
       </div>}
+      <SettingsRow icon={ICONS.sponsors} title={t("about.sponsors.rowTitle")} detail={t("about.sponsors.rowDetail")}
+        expanded={sponsorsOpen}
+        trailing={<span className={`about-disclosure${sponsorsOpen ? " is-open" : ""}`}>{CHEVRON}</span>}
+        onClick={() => setSponsorsOpen((open) => !open)} />
+      {sponsorsOpen && <div className="about-sponsors-panel" id={sponsorsPanelId} role="region" aria-label={t("about.sponsors.dialogTitle")}>
+        <SponsorsPanel />
+      </div>}
+      {onReopenWhatsNew && hasReleaseNotes && <SettingsRow icon={ICONS.notes} title={t("about.whatsNew.reopen")}
+        detail={t("about.whatsNew.reopen.detail")} onClick={onReopenWhatsNew} />}
       <SettingsRow icon={ICONS.releases} title={t("about.allVersions")} detail={t("about.allVersions.detail")}
         trailing={EXTERNAL} onClick={() => openExternalPage()} />
       {children}

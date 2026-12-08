@@ -28,6 +28,8 @@
     "pack": "node scripts/pack-epub.mjs",
     "check": "tsx scripts/check-book.ts",
     "pw-fonts": "node scripts/setup-pw-fonts.mjs",
+    "sponsors:sync": "node scripts/sync-sponsors.mjs",
+    "sponsors:render": "node scripts/sync-sponsors.mjs --render-only",
     "tauri": "tauri",
     "i18n:export": "tsx scripts/i18n/export-translation.ts",
     "i18n:import": "tsx scripts/i18n/import-translation.ts"

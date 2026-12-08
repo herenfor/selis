@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="242" viewBox="0 0 860 242" role="img" aria-label="SeLis sponsors — featured supporters and Afdian backers" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif">
+  <title>SeLis sponsors — featured supporters and Afdian backers</title>
+  <defs>
+    <style>
+    .card { fill: #faf8f4; stroke: #e6dfd3; stroke-width: 1; }
+    .ink { fill: #1f2328; }
+    .muted { fill: #6f6a60; }
+    .accent { fill: #9a6700; }
+    .violet { fill: #7c5cbf; }
+    .featured-badge { fill: #fdf7e8; stroke: #e8dcc0; stroke-width: 1; }
+    .featured-monogram-bg { fill: #9a6700; }
+    .featured-monogram { fill: #fffdf7; font-size: 16px; font-weight: 700; }
+    .featured-name { fill: #1f2328; font-size: 15px; font-weight: 600; }
+    .pill { fill: #f2eee5; stroke: #e6dfd3; stroke-width: 1; }
+    .pill-name { fill: #1f2328; font-size: 13px; }
+    .empty-card { fill: #fbf9f5; stroke: #e6dfd3; stroke-width: 1; stroke-dasharray: 5 5; }
+    .empty-title { fill: #1f2328; font-size: 16px; font-weight: 600; }
+    .empty-sub { fill: #6f6a60; font-size: 12.5px; }
+    @media (prefers-color-scheme: dark) {
+      .card { fill: #16181d; stroke: #2d3139; }
+      .ink { fill: #e6edf3; }
+      .muted { fill: #9aa4b2; }
+      .accent { fill: #e3b341; }
+      .violet { fill: #b392f0; }
+      .featured-badge { fill: #1d2027; stroke: #333844; }
+      .featured-monogram-bg { fill: #e3b341; }
+      .featured-monogram { fill: #16181d; }
+      .featured-name { fill: #e6edf3; }
+      .pill { fill: #1d2027; stroke: #2d3139; }
+      .pill-name { fill: #e6edf3; }
+      .empty-card { fill: #191c22; stroke: #2d3139; }
+      .empty-title { fill: #e6edf3; }
+      .empty-sub { fill: #9aa4b2; }
+    }
+    </style>
+  </defs>
+  <rect class="card" x="0.5" y="0.5" width="859" height="241" rx="18"/>
+  <text class="ink" x="36" y="46" font-size="22" font-weight="700">赞助致谢 · Sponsors</text>
+  <text class="muted" x="36" y="72" font-size="12.5">感谢每一位在爱发电支持 SeLis 持续开发与维护的读者（按赞助时间倒序）</text>
+  <rect class="empty-card" x="36" y="96" width="788" height="112" rx="16"/>
+  <text class="empty-title" x="430" y="144" text-anchor="middle">虚位以待 · 每一份在爱发电的支持都会在每日自动同步后收录于此</text>
+  <text class="empty-sub" x="430" y="174" text-anchor="middle">Every supporter on Afdian will be listed here automatically.</text>
+</svg>

@@ -24,6 +24,7 @@ import type { useBookOpen } from "../../ui/useBookOpen";
 import type { useLibrarySearchRuntime, useLibrarySearchResults } from "../../ui/useLibrarySearch";
 import type { documentThemeAttributes } from "../../ui/themeTransitionHost";
 import { useUiText } from "../../ui/localization/UiLanguageProvider";
+import type { ShelfSettingsOpenRequest } from "../../ui/ShelfSettingsPage";
 
 type ShelfSessionMemory = ReturnType<typeof createShelfSessionMemory>;
 type ReadingLetterHost = ReturnType<typeof useReadingLetterHost>;
@@ -66,6 +67,11 @@ export interface ShelfWorkspaceShellProps {
   readonly settingsActions: ReaderSettingsActions;
   readonly uiScale: number;
   readonly onOpenDiagnostics: () => void;
+  /** What's New → View Full Credits: open Settings › About with Thanks & Sponsors expanded. */
+  readonly settingsOpenRequest?: ShelfSettingsOpenRequest | null;
+  readonly onSettingsOpenRequestHandled?: () => void;
+  /** Replay the current release's What's New card from Settings › About. */
+  readonly onReopenWhatsNew?: () => void;
   readonly libraryLoad: LibraryLoadState;
   readonly onOpenFromShelf: (id: string) => void;
   readonly shelfReaderTabs: ShelfReaderTabsProp;
@@ -113,6 +119,9 @@ export const ShelfWorkspaceShell = memo(function ShelfWorkspaceShell({
   settingsActions,
   uiScale,
   onOpenDiagnostics,
+  settingsOpenRequest,
+  onSettingsOpenRequestHandled,
+  onReopenWhatsNew,
   libraryLoad,
   onOpenFromShelf,
   shelfReaderTabs,
@@ -334,6 +343,9 @@ export const ShelfWorkspaceShell = memo(function ShelfWorkspaceShell({
         tapRegionsScrollMode={settings.readingMode === "scroll"}
         touchUi={mobileChrome}
         onOpenDiagnostics={libraryServices ? onOpenDiagnostics : undefined}
+        settingsOpenRequest={settingsOpenRequest}
+        onSettingsOpenRequestHandled={onSettingsOpenRequestHandled}
+        onReopenWhatsNew={onReopenWhatsNew}
         libraryState={shelfLibraryView(libraryLoad, shelfEntries.length > 0, organizationSettled)}
         onRetryLibraryLoad={workspaceLibrary.retryLibraryLoad}
         onOpen={onOpenFromShelf}

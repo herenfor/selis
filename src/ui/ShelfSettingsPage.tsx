@@ -30,6 +30,15 @@ import "./shelfSettings.css";
 
 export type ShelfSettingsSection = "appearance" | "reading" | "data" | "sync" | "storage" | "guide" | "about";
 
+/** External "open Settings" request, e.g. the What's New card's View Full Credits action. */
+export interface ShelfSettingsOpenRequest {
+  readonly section: ShelfSettingsSection;
+  /** Expand Thanks & Sponsors inside the About section. */
+  readonly sponsorsOpen?: boolean;
+  /** A new request always opens again, even when the section is already mounted. */
+  readonly nonce: number;
+}
+
 export interface ShelfSettingsPageProps {
   open: boolean;
   /**
@@ -88,6 +97,12 @@ export interface ShelfSettingsPageProps {
   libraryServices?: boolean;
   /** After a library location change (finished or not): the host re-reads the shelf. */
   onLibraryLocationChanged?(): void;
+  /** Open Thanks & Sponsors on mount (What's New → View Full Credits). */
+  initialSponsorsOpen?: boolean;
+  /** Re-open the panel on later requests while About is already mounted. */
+  sponsorsOpenRequestNonce?: number;
+  /** Replay this release's What's New dialog from About; absent hides the row. */
+  onReopenWhatsNew?(): void;
   onClose(): void;
   /**
    * A copy drawn once inside PanelPaintWarmup so the first real opening is
@@ -415,7 +430,9 @@ export function ShelfSettingsPage(props: ShelfSettingsPageProps) {
     ),
   });
   sections.push({ id: "about", title: t("shelfSettings.section.about"),
-    content: <AboutInfo>
+    content: <AboutInfo initialSponsorsOpen={props.initialSponsorsOpen}
+      sponsorsOpenRequestNonce={props.sponsorsOpenRequestNonce}
+      onReopenWhatsNew={props.onReopenWhatsNew}>
       {props.onOpenDiagnostics && libraryServices && <SettingsRow icon={ROW_ICONS.log} title={t("shelfSettings.diagnostics")}
         detail={t("shelfSettings.diagnostics.detail")} onClick={props.onOpenDiagnostics} />}
     </AboutInfo> });

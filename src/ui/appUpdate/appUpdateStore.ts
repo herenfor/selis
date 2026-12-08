@@ -29,6 +29,8 @@ import {
  */
 
 const STORAGE_KEY = "epub-reader:app-update-v1";
+/** Read before startAppUpdates overwrites lastLaunchedVersion (What's New upgrade detection). */
+export const APP_UPDATE_STORAGE_KEY = STORAGE_KEY;
 const FIRST_CHECK_DELAY_MS = 10_000;
 const RECHECK_INTERVAL_MS = 10 * 60_000;
 const FETCH_TIMEOUT_MS = 15_000;

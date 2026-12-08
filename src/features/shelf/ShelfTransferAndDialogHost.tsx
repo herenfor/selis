@@ -24,6 +24,8 @@ import { folderImportCopyChoice } from "../../ui/librarySettings";
 import { useExitPresence } from "../../ui/menuMotion";
 import { useDismissLayer } from "../../ui/useDismissLayer";
 import { uiPlural, useUiText } from "../../ui/localization/UiLanguageProvider";
+import { WhatsNewDialog, type WhatsNewPresentation } from "./whatsNew/WhatsNewDialog";
+import type { ReleaseNote } from "../../config/releaseNotes";
 
 type TransferFlows = ReturnType<typeof useShelfImportsAndLibrary>["transferFlows"];
 type ShelfSpacesController = ReturnType<typeof useShelfSpaces>;
@@ -47,6 +49,13 @@ export interface ShelfTransferAndDialogHostProps {
   readonly saveFailurePrompt: SaveFailurePrompt | null;
   readonly onResolveSaveFailurePrompt: (leaveUnsaved: boolean) => void;
   readonly onDismissSaveFailurePrompt: () => void;
+  /** Queued startup release overview; rendered above the other dialogs. */
+  readonly whatsNew: WhatsNewPresentation | null;
+  readonly whatsNewOpen: boolean;
+  readonly whatsNewVersion: string;
+  readonly whatsNewReleaseNote: ReleaseNote | null;
+  readonly onAcknowledgeWhatsNew: () => void;
+  readonly onViewAllSponsors: () => void;
 }
 
 export const ShelfTransferAndDialogHost = memo(function ShelfTransferAndDialogHost({
@@ -64,6 +73,12 @@ export const ShelfTransferAndDialogHost = memo(function ShelfTransferAndDialogHo
   saveFailurePrompt,
   onResolveSaveFailurePrompt,
   onDismissSaveFailurePrompt,
+  whatsNew,
+  whatsNewOpen,
+  whatsNewVersion,
+  whatsNewReleaseNote,
+  onAcknowledgeWhatsNew,
+  onViewAllSponsors,
 }: ShelfTransferAndDialogHostProps) {
   const { t } = useUiText();
   const lanSavePresence = useExitPresence(transfers.lanSaveOpen && runtime.supportsLanTransfer);
@@ -263,6 +278,17 @@ export const ShelfTransferAndDialogHost = memo(function ShelfTransferAndDialogHo
           onDismiss={onDismissSaveFailurePrompt}
         />
       )}
+      {/* Always mounted: closing keeps the card on screen for its exit motion. */}
+      <WhatsNewDialog
+        open={whatsNew !== null && whatsNewOpen}
+        kind={whatsNew?.kind ?? "manual"}
+        version={whatsNewVersion}
+        releaseNote={whatsNewReleaseNote}
+        fromVersion={whatsNew?.fromVersion}
+        onAcknowledge={onAcknowledgeWhatsNew}
+        onClose={onAcknowledgeWhatsNew}
+        onViewAllSponsors={onViewAllSponsors}
+      />
     </>
   );
 });

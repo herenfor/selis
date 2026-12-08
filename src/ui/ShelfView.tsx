@@ -57,7 +57,7 @@ import { ShelfLetterSlip } from "./readingLetter/ShelfLetterSlip";
 import type { ActiveLetterDescriptor } from "./readingLetter/letterSchedule";
 import type { ReaderTapPreferences } from "./readerTapRegions";
 import type { ReaderTapRegionSettings } from "./readerTapRouting";
-import { ShelfSettingsPage, type ShelfSettingsPageProps, type ShelfSettingsSection } from "./ShelfSettingsPage";
+import { ShelfSettingsPage, type ShelfSettingsOpenRequest, type ShelfSettingsPageProps, type ShelfSettingsSection } from "./ShelfSettingsPage";
 import { PanelPaintWarmup, usePanelPaintWarmup, type PanelWarmBatch } from "./panelPaintWarmup";
 import { InteractionIdleGate } from "../features/reader-runtime/interactionIdleGate";
 import {
@@ -273,6 +273,11 @@ export interface ShelfViewProps {
   touchUi?: boolean;
   /** 设置 › 关于 › 诊断日志；未提供时不显示。 */
   onOpenDiagnostics?(): void;
+  /** External request to open a settings section (What's New → View Full Credits). */
+  settingsOpenRequest?: ShelfSettingsOpenRequest | null;
+  onSettingsOpenRequestHandled?(): void;
+  /** Replay this release's What's New card from About; absent hides the row. */
+  onReopenWhatsNew?(): void;
   /** The library read itself (App owns it): loading and failure replace the empty-shelf invitation. */
   libraryState?: ShelfLibraryView;
   onRetryLibraryLoad?(): void;
@@ -471,6 +476,8 @@ export function ShelfView(props: ShelfViewProps) {
   const settingsLabel = [t("shelfSettings.title"), ...(appUpdateDot ? [t("about.update.dot")] : []),
     ...(syncAttention ? [t("cloudSync.attention")] : [])].join(" · ");
   const [settingsSection, setSettingsSection] = useState<ShelfSettingsSection | undefined>(undefined);
+  // The What's New card may ask for Settings › About with Thanks & Sponsors already open.
+  const [sponsorsOpenRequest, setSponsorsOpenRequest] = useState<{ sponsorsOpen: boolean; nonce: number } | null>(null);
   const [filterOpen, setFilterOpen] = useState(false);
   const [bodySearchOpen, setBodySearchOpen] = useState(false);
   const filterButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -1281,6 +1288,7 @@ export function ShelfView(props: ShelfViewProps) {
 
   const closeSettings = useCallback((): void => {
     setSettingsOpen(false);
+    setSponsorsOpenRequest(null);
     menuButtonRef.current?.focus();
   }, []);
   const openSettings = useCallback((section?: ShelfSettingsSection): void => {
@@ -1289,6 +1297,14 @@ export function ShelfView(props: ShelfViewProps) {
     setSettingsSection(section);
     setSettingsOpen(true);
   }, []);
+  const settingsOpenRequest = props.settingsOpenRequest;
+  const onSettingsOpenRequestHandled = props.onSettingsOpenRequestHandled;
+  useEffect(() => {
+    if (!settingsOpenRequest) return;
+    setSponsorsOpenRequest({ sponsorsOpen: settingsOpenRequest.sponsorsOpen === true, nonce: settingsOpenRequest.nonce });
+    openSettings(settingsOpenRequest.section);
+    onSettingsOpenRequestHandled?.();
+  }, [settingsOpenRequest, onSettingsOpenRequestHandled, openSettings]);
   const closeFilter = useCallback((): void => {
     setFilterOpen(false);
     filterButtonRef.current?.focus();
@@ -1849,6 +1865,9 @@ export function ShelfView(props: ShelfViewProps) {
   const settingsPageProps = {
     presentation: props.touchUi || isCompactMobile ? "page" : "dialog",
     initialSection: settingsSection,
+    initialSponsorsOpen: sponsorsOpenRequest?.sponsorsOpen === true,
+    sponsorsOpenRequestNonce: sponsorsOpenRequest?.nonce,
+    onReopenWhatsNew: props.onReopenWhatsNew,
     busy: Boolean(props.busy),
     bookCount: props.entries.length,
     theme: props.theme,
