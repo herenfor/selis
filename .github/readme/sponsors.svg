@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="860" height="242" viewBox="0 0 860 242" role="img" aria-label="SeLis sponsors — featured supporters and Afdian backers" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="200" viewBox="0 0 860 200" role="img" aria-label="SeLis sponsors — featured supporters and Afdian backers" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif">
   <title>SeLis sponsors — featured supporters and Afdian backers</title>
   <defs>
     <style>
@@ -35,10 +35,10 @@
     }
     </style>
   </defs>
-  <rect class="card" x="0.5" y="0.5" width="859" height="241" rx="18"/>
+  <rect class="card" x="0.5" y="0.5" width="859" height="199" rx="18"/>
   <text class="ink" x="36" y="46" font-size="22" font-weight="700">赞助致谢 · Sponsors</text>
   <text class="muted" x="36" y="72" font-size="12.5">感谢每一位在爱发电支持 SeLis 持续开发与维护的读者（按赞助时间倒序）</text>
-  <rect class="empty-card" x="36" y="96" width="788" height="112" rx="16"/>
-  <text class="empty-title" x="430" y="144" text-anchor="middle">虚位以待 · 每一份在爱发电的支持都会在每日自动同步后收录于此</text>
-  <text class="empty-sub" x="430" y="174" text-anchor="middle">Every supporter on Afdian will be listed here automatically.</text>
+  <text class="violet" x="36" y="114" font-size="15" font-weight="650">发电支持 · Supporters</text>
+  <rect class="pill" x="36" y="126" width="142" height="34" rx="17"/>
+  <text class="pill-name" x="53" y="148">爱发电用户_TKSm</text>
 </svg>

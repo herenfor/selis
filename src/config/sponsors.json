@@ -1,6 +1,13 @@
 {
   "schemaVersion": 1,
-  "syncedOn": null,
+  "syncedOn": "2026-12-09",
   "featuredThresholdCny": 88,
-  "sponsors": []
+  "sponsors": [
+    {
+      "id": "e3e88cabfe4ff6b8",
+      "name": "爱发电用户_TKSm",
+      "tier": "supporter",
+      "lastSponsoredAt": "2026-12-08T12:56:25.000Z"
+    }
+  ]
 }
