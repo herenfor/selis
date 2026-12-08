@@ -3,9 +3,10 @@
  * Afdian sponsor wall sync.
  *
  * Reads the public sponsor list and the owner's paid orders from the Afdian
- * OpenAPI, writes one privacy-safe snapshot (src/config/sponsors.json) and the
- * README SVG (.github/readme/sponsors.svg). Raw Afdian user ids, order ids and
- * exact money amounts never leave this process.
+ * OpenAPI, writes one privacy-safe snapshot (src/config/sponsors.json), the
+ * README SVG (.github/readme/sponsors.svg, capped to the newest slice) and the
+ * full honor roll (SPONSORS.md). Raw Afdian user ids, order ids and exact money
+ * amounts never leave this process.
  *
  *   node scripts/sync-sponsors.mjs                 # sync + render (needs secrets)
  *   node scripts/sync-sponsors.mjs --render-only   # re-render from the bundled JSON
@@ -27,6 +28,11 @@ export const PAGE_SIZE = 100;
 export const SPONSORS_JSON_PATH = "src/config/sponsors.json";
 export const SPONSORS_OVERRIDES_PATH = "src/config/sponsors-overrides.json";
 export const SPONSORS_SVG_PATH = ".github/readme/sponsors.svg";
+export const SPONSORS_MD_PATH = "SPONSORS.md";
+
+/** The README card only shows a recent slice; SPONSORS.md keeps every entry. */
+export const SVG_MAX_FEATURED = 12;
+export const SVG_MAX_SUPPORTERS = 24;
 
 const SCRIPT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const TZ_OFFSET_SECONDS = 8 * 60 * 60;
@@ -396,7 +402,15 @@ const SECTION_TAIL = 22;
 const PILL_HEIGHT = 34;
 const PILL_GAP_X = 10;
 const PILL_GAP_Y = 10;
+
+/** The one-line hint shown below a capped README card. */
+function overflowNote(hiddenCount) {
+  return `… 及另外 ${hiddenCount} 位支持者 · 点击卡片查看完整鸣谢名册 (SPONSORS.md) →`;
+}
+
 const EMPTY_HEIGHT = 128;
+/** Extra band appended below the card content when the roster is capped. */
+const OVERFLOW_HEIGHT = 42;
 
 function pillWidth(name) {
   return Math.min(250, Math.max(96, Math.ceil(estimateTextWidth(name, 13) + 40)));
@@ -423,7 +437,8 @@ function layoutPills(names) {
 function creditsFor(snapshot) {
   const featured = [];
   const supporters = [];
-  for (const sponsor of snapshot.sponsors) {
+  const sponsors = Array.isArray(snapshot?.sponsors) ? snapshot.sponsors : [];
+  for (const sponsor of sponsors) {
     if (sponsor.tier === "title" || sponsor.tier === "featured") featured.push(sponsor);
     else if (sponsor.tier === "supporter") supporters.push(sponsor);
   }
@@ -464,19 +479,36 @@ const SVG_STYLE = `
       .empty-sub { fill: #9aa4b2; }
     }`;
 
+/** Only emitted when the roster is capped, so small rosters stay byte-identical. */
+const SVG_OVERFLOW_STYLE = `
+    .overflow-rule { stroke: #e6dfd3; stroke-width: 1; }
+    .overflow-note { fill: #6f6a60; font-size: 12.5px; font-weight: 600; }
+    @media (prefers-color-scheme: dark) {
+      .overflow-rule { stroke: #2d3139; }
+      .overflow-note { fill: #9aa4b2; }
+    }`;
+
 /** Pure renderer: the same snapshot always produces the same SVG. */
-export function renderSponsorsSvg(snapshot) {
+export function renderSponsorsSvg(
+  snapshot,
+  { maxFeatured = SVG_MAX_FEATURED, maxSupporters = SVG_MAX_SUPPORTERS } = {},
+) {
   const { featured, supporters } = creditsFor(snapshot);
-  const featuredRows = Math.ceil(featured.length / FEATURED_COLUMNS);
-  const featuredHeight = featured.length > 0
+  const visibleFeatured = featured.slice(0, Math.max(0, maxFeatured));
+  const visibleSupporters = supporters.slice(0, Math.max(0, maxSupporters));
+  const hiddenCount = Math.max(0, featured.length - visibleFeatured.length)
+    + Math.max(0, supporters.length - visibleSupporters.length);
+  const featuredRows = Math.ceil(visibleFeatured.length / FEATURED_COLUMNS);
+  const featuredHeight = visibleFeatured.length > 0
     ? SECTION_HEAD + featuredRows * FEATURED_BADGE_HEIGHT + (featuredRows - 1) * FEATURED_GAP + SECTION_TAIL
     : 0;
-  const supporterRows = layoutPills(supporters.map((sponsor) => sponsor.name));
+  const supporterRows = layoutPills(visibleSupporters.map((sponsor) => sponsor.name));
   const supportersHeight = supporterRows.length > 0
     ? SECTION_HEAD + supporterRows.length * PILL_HEIGHT + (supporterRows.length - 1) * PILL_GAP_Y + SECTION_TAIL
     : 0;
   const emptyHeight = featured.length === 0 && supporters.length === 0 ? EMPTY_HEIGHT : 0;
-  const height = HEADER_HEIGHT + featuredHeight + supportersHeight + emptyHeight + 18;
+  const overflowHeight = hiddenCount > 0 ? OVERFLOW_HEIGHT : 0;
+  const height = HEADER_HEIGHT + featuredHeight + supportersHeight + emptyHeight + 18 + overflowHeight;
 
   const body = [];
   body.push(`<rect class="card" x="0.5" y="0.5" width="${SVG_WIDTH - 1}" height="${height - 1}" rx="18"/>`);
@@ -484,10 +516,10 @@ export function renderSponsorsSvg(snapshot) {
   body.push(`<text class="muted" x="${SVG_PADDING}" y="72" font-size="12.5">感谢每一位在爱发电支持 SeLis 持续开发与维护的读者（按赞助时间倒序）</text>`);
 
   let cursor = HEADER_HEIGHT;
-  if (featured.length > 0) {
+  if (visibleFeatured.length > 0) {
     body.push(`<text class="accent" x="${SVG_PADDING}" y="${cursor + 18}" font-size="15" font-weight="650">✦ 特别鸣谢 · Featured Sponsors</text>`);
     const badgesTop = cursor + SECTION_HEAD;
-    featured.forEach((sponsor, index) => {
+    visibleFeatured.forEach((sponsor, index) => {
       const column = index % FEATURED_COLUMNS;
       const row = Math.floor(index / FEATURED_COLUMNS);
       const x = SVG_PADDING + column * (FEATURED_BADGE_WIDTH + FEATURED_GAP);
@@ -527,13 +559,19 @@ export function renderSponsorsSvg(snapshot) {
     body.push(`<text class="empty-sub" x="${SVG_WIDTH / 2}" y="${y + 78}" text-anchor="middle">Every supporter on Afdian will be listed here automatically.</text>`);
   }
 
+  if (hiddenCount > 0) {
+    const ruleY = height - OVERFLOW_HEIGHT + 0.5;
+    body.push(`<line class="overflow-rule" x1="${SVG_PADDING}" y1="${ruleY}" x2="${SVG_WIDTH - SVG_PADDING}" y2="${ruleY}"/>`);
+    body.push(`<text class="overflow-note" x="${SVG_WIDTH / 2}" y="${height - 16}" text-anchor="middle">${escapeXml(overflowNote(hiddenCount))}</text>`);
+  }
+
   const label = "SeLis sponsors — featured supporters and Afdian backers";
   return [
     `<?xml version="1.0" encoding="UTF-8"?>`,
     `<svg xmlns="http://www.w3.org/2000/svg" width="${SVG_WIDTH}" height="${height}" viewBox="0 0 ${SVG_WIDTH} ${height}" role="img" aria-label="${escapeXml(label)}" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif">`,
     `  <title>${escapeXml(label)}</title>`,
     `  <defs>`,
-    `    <style>${SVG_STYLE}`,
+    `    <style>${hiddenCount > 0 ? SVG_STYLE + SVG_OVERFLOW_STYLE : SVG_STYLE}`,
     `    </style>`,
     `  </defs>`,
     ...body.map((line) => `  ${line}`),
@@ -548,10 +586,77 @@ export async function writeSponsorsSvg(rootDir, snapshot) {
   await writeFile(path, renderSponsorsSvg(snapshot), "utf8");
 }
 
+/* ---- SPONSORS.md ---- */
+
+/**
+ * Escapes an arbitrary Afdian nickname for a Markdown inline context: line
+ * breaks and tabs collapse to single spaces, then Markdown/HTML metacharacters
+ * are backslash-escaped so a nickname can never break the list or inject HTML.
+ */
+export function escapeMarkdownInline(value) {
+  return String(value)
+    .replace(/[\r\n\t]+/g, " ")
+    .trim()
+    .replace(/[\\`*_{}\[\]<>#|~]/g, (character) => `\\${character}`);
+}
+
+function markdownBullet(sponsor) {
+  const date = utc8DateString(new Date(Date.parse(sponsor.lastSponsoredAt)));
+  return `- **${escapeMarkdownInline(sponsor.name)}** · \`${date}\``;
+}
+
+/**
+ * The full, uncapped honor roll. Unlike the README card this never truncates:
+ * every featured sponsor and supporter is listed, newest first.
+ */
+export function renderSponsorsMarkdown(snapshot) {
+  const { featured, supporters } = creditsFor(snapshot);
+  const syncedOn = text(snapshot?.syncedOn);
+  const bulletList = (sponsors, emptyLine) => (sponsors.length > 0
+    ? sponsors.map(markdownBullet).join("\n")
+    : emptyLine);
+
+  return [
+    `# 赞助与致谢名册 · Sponsors & Credits`,
+    ``,
+    `感谢每一位在 [爱发电 (Afdian)](${AFDIAN_SPONSOR_URL}) 支持 **SeLis** 持续开发与维护的读者，也感谢协助测试与反馈问题的社区贡献者。`,
+    ``,
+    `Thank you to every reader supporting the ongoing craft and maintenance of **SeLis** on [Afdian](${AFDIAN_SPONSOR_URL}), and to the community contributors helping test and improve each release.`,
+    ``,
+    `> 本名册由 GitHub Actions 每日自爱发电自动同步生成，仅记录展示昵称、档位与最近赞助日期（按时间倒序排列，后赞助者排在上方），不收集或公开任何原始账号 ID、订单号与具体金额。`,
+    `>`,
+    `> Automatically synced daily from Afdian in reverse chronological order (newest first). Raw account IDs, order numbers, and exact amounts are never stored or published.`,
+    ``,
+    `## ✦ 特别鸣谢 · Featured Sponsors`,
+    ``,
+    bulletList(featured, `_暂无特别鸣谢记录（累计赞助满 88 元将置顶收录于此） · None yet (cumulative sponsorship of ¥88 or more is featured here)._`),
+    ``,
+    `## 发电支持 · Supporters`,
+    ``,
+    bulletList(supporters, `_虚位以待 · Every supporter on Afdian will be listed here automatically._`),
+    ``,
+    `## 贡献与测试致谢 · Contributors & Testing`,
+    ``,
+    `- [**mcss1314**](https://github.com/mcss1314) — 主要测试人员（Primary Tester），持续承担版本测试、问题复现，并提供详细反馈与改进建议。`,
+    ``,
+    `---`,
+    ``,
+    `${syncedOn ? `最近同步日期 · Last synced: \`${syncedOn}\` · ` : ""}[前往爱发电支持 SeLis · Support SeLis on Afdian](${AFDIAN_SPONSOR_URL}) · [中文说明](README.zh.md) · [English README](README.md)`,
+    ``,
+  ].join("\n");
+}
+
+export async function writeSponsorsMarkdown(rootDir, snapshot) {
+  const path = join(rootDir, SPONSORS_MD_PATH);
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, renderSponsorsMarkdown(snapshot), "utf8");
+}
+
 /** --render-only: no network, no secrets; the bundled snapshot is the source. */
 export async function renderOnly(rootDir = SCRIPT_ROOT) {
   const snapshot = await readSponsorsSnapshot(rootDir);
   await writeSponsorsSvg(rootDir, snapshot);
+  await writeSponsorsMarkdown(rootDir, snapshot);
   return snapshot;
 }
 
@@ -580,6 +685,7 @@ export async function syncSponsors({
   const snapshot = buildSponsorsSnapshot({ sponsors, orders, overrides, now });
   await writeSponsorsSnapshot(rootDir, snapshot);
   await writeSponsorsSvg(rootDir, snapshot);
+  await writeSponsorsMarkdown(rootDir, snapshot);
   return snapshot;
 }
 
@@ -588,7 +694,7 @@ async function main() {
   if (process.argv.includes("--render-only")) {
     const snapshot = await renderOnly(rootDir);
     const { featured, supporters } = creditsFor(snapshot);
-    console.log(`sponsors: rendered ${SPONSORS_SVG_PATH} (${featured.length} featured, ${supporters.length} supporters)`);
+    console.log(`sponsors: rendered ${SPONSORS_SVG_PATH} + ${SPONSORS_MD_PATH} (${featured.length} featured, ${supporters.length} supporters)`);
     return;
   }
   const snapshot = await syncSponsors({ rootDir });

@@ -49,13 +49,13 @@ jobs:
       - name: Commit the refreshed wall
         if: steps.credentials.outputs.enabled == 'true'
         run: |
-          if git diff --quiet -- src/config/sponsors.json .github/readme/sponsors.svg; then
+          if git diff --quiet -- src/config/sponsors.json .github/readme/sponsors.svg SPONSORS.md; then
             echo "::notice::Sponsor wall is already up to date."
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add src/config/sponsors.json .github/readme/sponsors.svg
+          git add src/config/sponsors.json .github/readme/sponsors.svg SPONSORS.md
           git commit -m "chore(sponsors): sync Afdian sponsor wall"
           git push
 

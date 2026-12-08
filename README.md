@@ -198,7 +198,7 @@ Bugs and suggestions are welcome in [Issues](https://github.com/herenfor/selis/i
 
 ## Sponsor
 
-<p align="center"><a href="https://afdian.com/a/herenfor"><img src=".github/readme/sponsors.svg" width="860" alt="SeLis Sponsors — Featured supporters and Afdian backers"></a></p>
+<p align="center"><a href="SPONSORS.md"><img src=".github/readme/sponsors.svg" width="860" alt="SeLis Sponsors — Featured supporters and Afdian backers"></a></p>
 
 SeLis is free and open-source software — all features are open to everyone with no ads or tracking.
 
@@ -207,7 +207,7 @@ If SeLis has brought a quiet corner to your daily reading and you would like to 
 [![Sponsor on Afdian](https://img.shields.io/badge/Afdian-Sponsor%20SeLis-946ce6?style=for-the-badge)](https://afdian.com/a/herenfor)
 
 - **Afdian (爱发电)**: [https://afdian.com/a/herenfor](https://afdian.com/a/herenfor)
-- **Sponsor wall**: Updated automatically from Afdian every day and bundled into each release under *Settings → About → Thanks & Sponsors* (generous sponsors of ¥88 or more are featured at the top in reverse chronological order).
+- **Sponsor wall**: Updated automatically from Afdian every day — the card above showcases recent sponsors (`¥88+` featured at the top in reverse chronological order), the complete honor roll lives in [`SPONSORS.md`](SPONSORS.md), and each release bundles a static snapshot under *Settings → About → Thanks & Sponsors*.
 
 Sponsorship is completely voluntary. Starring the repository, sharing SeLis with friends, or submitting bug reports and suggestions helps just as much.
 

@@ -10,26 +10,35 @@ import { DOMParser } from "@xmldom/xmldom";
 import {
   FEATURED_THRESHOLD_CNY,
   SPONSORS_JSON_PATH,
+  SPONSORS_MD_PATH,
   SPONSORS_SVG_PATH,
+  SVG_MAX_FEATURED,
+  SVG_MAX_SUPPORTERS,
   afdianRequest,
   afdianSign,
   afdianSignInput,
   aggregateFeaturedYears,
   anonymizeUserId,
   buildSponsorsSnapshot,
+  escapeMarkdownInline,
   escapeXml,
   estimateTextWidth,
   md5Hex,
   parseSponsorsSnapshot,
   readSponsorsSnapshot,
   renderOnly,
+  renderSponsorsMarkdown,
   renderSponsorsSvg,
+  syncSponsors,
   utc8DateString,
   utc8Year,
+  writeSponsorsMarkdown,
 } from "./sync-sponsors.mjs";
 
 const scriptPath = resolve(dirname(fileURLToPath(import.meta.url)), "sync-sponsors.mjs");
 const seconds = (iso) => Math.floor(Date.parse(iso) / 1000);
+const DAY_MS = 24 * 60 * 60 * 1000;
+const daysBefore = (iso, days) => new Date(Date.parse(iso) - days * DAY_MS).toISOString();
 
 function sponsorItem({ userId = "raw-user", name = "Reader", amount = "100.00", lastPay = "2025-05-01T04:00:00Z" }) {
   return {
@@ -384,6 +393,191 @@ describe("SVG rendering", () => {
     const many = parseSvg(renderSponsorsSvg(snapshot(Array.from({ length: 9 }, (_, index) => featured({ id: String(index), name: `Reader ${index}` })))));
     assert.ok(Number(many.documentElement.getAttribute("height")) > Number(one.documentElement.getAttribute("height")));
   });
+
+  it("documents the README card caps", () => {
+    assert.equal(SVG_MAX_FEATURED, 12);
+    assert.equal(SVG_MAX_SUPPORTERS, 24);
+    assert.equal(SPONSORS_MD_PATH, "SPONSORS.md");
+  });
+
+  it("renders rosters at or under the cap exactly like an uncapped card", () => {
+    const atCap = snapshot([
+      ...Array.from({ length: SVG_MAX_FEATURED }, (_, index) => featured({ id: String(index), name: `Featured ${index}`, lastSponsoredAt: daysBefore("2025-06-01T00:00:00.000Z", index) })),
+      ...Array.from({ length: SVG_MAX_SUPPORTERS }, (_, index) => supporter({ id: String(index), name: `Supporter ${index}`, lastSponsoredAt: daysBefore("2025-04-01T00:00:00.000Z", index) })),
+    ]);
+    const source = renderSponsorsSvg(atCap);
+    parseSvg(source);
+    assert.equal(source, renderSponsorsSvg(atCap, { maxFeatured: 500, maxSupporters: 500 }));
+    assert.ok(!source.includes("overflow-rule"));
+    assert.ok(!source.includes("overflow-note"));
+    assert.ok(!source.includes("及另外"));
+    assert.ok(source.includes("Featured 11"));
+    assert.ok(source.includes("Supporter 23"));
+  });
+
+  it("caps oversized rosters and summarizes the overflow in a footer band", () => {
+    const allFeatured = Array.from({ length: 14 }, (_, index) => featured({
+      id: String(index),
+      name: `Featured ${index}`,
+      lastSponsoredAt: daysBefore("2025-06-01T00:00:00.000Z", index),
+    }));
+    const allSupporters = Array.from({ length: 30 }, (_, index) => supporter({
+      id: String(index),
+      name: `Supporter ${index}`,
+      lastSponsoredAt: daysBefore("2025-05-01T00:00:00.000Z", index),
+    }));
+    const source = renderSponsorsSvg(snapshot([...allFeatured, ...allSupporters]));
+    const document = parseSvg(source);
+
+    // Only the newest 12 featured badges and 24 supporter pills are drawn.
+    const featuredGroups = Array.from(document.getElementsByTagName("g"), (node) => node.getAttribute("class"));
+    assert.deepEqual(featuredGroups, Array(SVG_MAX_FEATURED).fill("featured"));
+    const pills = Array.from(document.getElementsByTagName("rect"), (node) => node.getAttribute("class"))
+      .filter((className) => className === "pill");
+    assert.equal(pills.length, SVG_MAX_SUPPORTERS);
+    assert.ok(source.includes("Featured 11"));
+    assert.ok(!source.includes("Featured 12"));
+    assert.ok(!source.includes("Featured 13"));
+    assert.ok(source.includes("Supporter 23"));
+    assert.ok(!source.includes("Supporter 24"));
+    assert.ok(!source.includes("Supporter 29"));
+
+    // 2 hidden featured + 6 hidden supporters = 8, with the verbatim caption.
+    const overflowNote = Array.from(document.getElementsByTagName("text"))
+      .find((node) => node.getAttribute("class") === "overflow-note");
+    assert.ok(overflowNote, "expected an overflow note");
+    assert.equal(overflowNote.getAttribute("text-anchor"), "middle");
+    assert.equal(overflowNote.textContent, "… 及另外 8 位支持者 · 点击卡片查看完整鸣谢名册 (SPONSORS.md) →");
+    const rules = Array.from(document.getElementsByTagName("line"), (node) => node.getAttribute("class"));
+    assert.deepEqual(rules, ["overflow-rule"]);
+    assert.ok(source.includes("stroke: #e6dfd3"));
+    assert.ok(source.includes("stroke: #2d3139"));
+    assert.ok(source.includes(".overflow-note { fill: #6f6a60; font-size: 12.5px; font-weight: 600; }"));
+    assert.ok(source.includes(".overflow-note { fill: #9aa4b2; }"));
+
+    // The footer band adds exactly 42px over the same visible roster.
+    const visibleOnly = renderSponsorsSvg(snapshot([...allFeatured.slice(0, SVG_MAX_FEATURED), ...allSupporters.slice(0, SVG_MAX_SUPPORTERS)]));
+    const overflowHeight = Number(document.documentElement.getAttribute("height"))
+      - Number(parseSvg(visibleOnly).documentElement.getAttribute("height"));
+    assert.equal(overflowHeight, 42);
+  });
+});
+
+describe("SPONSORS.md honor roll", () => {
+  const featuredEntry = (index, overrides = {}) => ({
+    id: `featured-${index}`,
+    name: `Featured ${index}`,
+    tier: "featured",
+    lastSponsoredAt: daysBefore("2025-06-01T00:00:00.000Z", index),
+    ...overrides,
+  });
+  const supporterEntry = (index, overrides = {}) => ({
+    id: `supporter-${index}`,
+    name: `Supporter ${index}`,
+    tier: "supporter",
+    lastSponsoredAt: daysBefore("2025-05-01T00:00:00.000Z", index),
+    ...overrides,
+  });
+  const markdownOf = (sponsors, overrides = {}) => renderSponsorsMarkdown({
+    schemaVersion: 1,
+    syncedOn: "2025-06-01",
+    featuredThresholdCny: FEATURED_THRESHOLD_CNY,
+    sponsors,
+    ...overrides,
+  });
+
+  it("lists every featured sponsor and supporter uncapped, newest first, in UTC+8", () => {
+    const featured = Array.from({ length: 14 }, (_, index) => featuredEntry(index));
+    const supporters = [
+      ...Array.from({ length: 30 }, (_, index) => supporterEntry(index)),
+      // 00:30 on Jan 1 in Shanghai (16:30 UTC on Dec 31).
+      supporterEntry(99, { id: "boundary", name: "Boundary Reader", lastSponsoredAt: "2024-12-31T16:30:00.000Z" }),
+      // 23:59 on Dec 31 in Shanghai (15:59 UTC).
+      supporterEntry(98, { id: "late", name: "Late Reader", lastSponsoredAt: "2024-12-31T15:59:59.000Z" }),
+    ];
+    const markdown = markdownOf([...supporters, ...featured]);
+
+    // 14 featured + 32 supporters plus the contributors bullet, and no truncation hint.
+    assert.equal(markdown.match(/^- /gm)?.length, 47);
+    assert.ok(!markdown.includes("及另外"));
+    for (const sponsor of [...featured, ...supporters]) {
+      assert.ok(markdown.includes(`- **${sponsor.name}** ·`), `missing ${sponsor.name}`);
+    }
+
+    // UTC+8 dates.
+    assert.ok(markdown.includes("- **Featured 0** · `2025-06-01`"));
+    assert.ok(markdown.includes("- **Supporter 0** · `2025-05-01`"));
+    assert.ok(markdown.includes("- **Boundary Reader** · `2025-01-01`"));
+    assert.ok(markdown.includes("- **Late Reader** · `2024-12-31`"));
+
+    // Reverse chronological order inside each section, featured before supporters.
+    const order = [
+      "## ✦ 特别鸣谢 · Featured Sponsors",
+      "- **Featured 0** ·",
+      "- **Featured 13** ·",
+      "## 发电支持 · Supporters",
+      "- **Supporter 0** ·",
+      "- **Supporter 29** ·",
+      "- **Boundary Reader** ·",
+      "- **Late Reader** ·",
+      "## 贡献与测试致谢 · Contributors & Testing",
+      "- [**mcss1314**](https://github.com/mcss1314) — 主要测试人员（Primary Tester），持续承担版本测试、问题复现，并提供详细反馈与改进建议。",
+    ].map((needle) => markdown.indexOf(needle));
+    assert.deepEqual([...order].sort((left, right) => left - right), order);
+    assert.ok(order.every((position) => position > 0));
+
+    // Verbatim template and a single trailing newline.
+    assert.ok(markdown.startsWith("# 赞助与致谢名册 · Sponsors & Credits\n"));
+    assert.ok(markdown.includes("> 本名册由 GitHub Actions 每日自爱发电自动同步生成，仅记录展示昵称、档位与最近赞助日期（按时间倒序排列，后赞助者排在上方），不收集或公开任何原始账号 ID、订单号与具体金额。"));
+    assert.ok(markdown.includes("最近同步日期 · Last synced: `2025-06-01` · [前往爱发电支持 SeLis · Support SeLis on Afdian](https://afdian.com/a/herenfor) · [中文说明](README.zh.md) · [English README](README.md)"));
+    assert.ok(markdown.endsWith("[English README](README.md)\n") && !markdown.endsWith("\n\n"));
+  });
+
+  it("escapes hostile nicknames so they cannot break Markdown or inject HTML", () => {
+    const hostile = "<script>alert(1)</script> *bold* [x](y) | a";
+    assert.equal(
+      escapeMarkdownInline(hostile),
+      "\\<script\\>alert(1)\\</script\\> \\*bold\\* \\[x\\](y) \\| a",
+    );
+    // CR/LF/tabs collapse to single spaces and the ends are trimmed.
+    assert.equal(escapeMarkdownInline("  line\r\nbreak\tand  spaces  "), "line break and  spaces");
+    assert.equal(escapeMarkdownInline("a\\b`c{d}e_f#g~h"), "a\\\\b\\`c\\{d\\}e\\_f\\#g\\~h");
+
+    const markdown = markdownOf([
+      featuredEntry(0, { name: hostile, lastSponsoredAt: "2025-02-01T00:00:00.000Z" }),
+      supporterEntry(0, { name: hostile, lastSponsoredAt: "2025-01-01T00:00:00.000Z" }),
+    ]);
+    assert.ok(!markdown.includes("<script>"));
+    assert.ok(markdown.includes("- **\\<script\\>alert(1)\\</script\\> \\*bold\\* \\[x\\](y) \\| a** · `2025-02-01`"));
+    assert.ok(markdown.includes("- **\\<script\\>alert(1)\\</script\\> \\*bold\\* \\[x\\](y) \\| a** · `2025-01-01`"));
+  });
+
+  it("renders the empty placeholders and omits a missing sync date", () => {
+    const markdown = markdownOf([], { syncedOn: null });
+    assert.ok(markdown.includes("_暂无特别鸣谢记录（累计赞助满 88 元将置顶收录于此） · None yet (cumulative sponsorship of ¥88 or more is featured here)._"));
+    assert.ok(markdown.includes("_虚位以待 · Every supporter on Afdian will be listed here automatically._"));
+    assert.ok(!markdown.includes("最近同步日期"));
+    assert.ok(markdown.endsWith("[English README](README.md)\n"));
+  });
+
+  it("writes SPONSORS.md to disk", async () => {
+    const root = await mkdtemp(join(tmpdir(), "selis-sponsors-md-write-"));
+    try {
+      const snapshot = {
+        schemaVersion: 1,
+        syncedOn: "2025-06-01",
+        featuredThresholdCny: FEATURED_THRESHOLD_CNY,
+        sponsors: [featuredEntry(0), supporterEntry(0)],
+      };
+      await writeSponsorsMarkdown(root, snapshot);
+      const markdown = await readFile(join(root, SPONSORS_MD_PATH), "utf8");
+      assert.equal(markdown, renderSponsorsMarkdown(snapshot));
+      assert.ok(markdown.includes("- **Featured 0** · `2025-06-01`"));
+      assert.ok(markdown.includes("- **Supporter 0** · `2025-05-01`"));
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("snapshot reading and --render-only", () => {
@@ -435,6 +629,57 @@ describe("snapshot reading and --render-only", () => {
       assert.ok(svg.includes("New Featured"));
       assert.ok(svg.includes("Quiet Supporter"));
       assert.equal(await readFile(jsonPath, "utf8"), before);
+
+      const markdown = await readFile(join(root, SPONSORS_MD_PATH), "utf8");
+      assert.ok(markdown.includes("- **New Featured** · `2025-05-01`"));
+      assert.ok(markdown.includes("- **Quiet Supporter** · `2025-04-01`"));
+      assert.ok(markdown.includes("最近同步日期 · Last synced: `2025-06-01`"));
+      assert.ok(markdown.endsWith("\n") && !markdown.endsWith("\n\n"));
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("writes SPONSORS.md during a network sync", async () => {
+    const root = await mkdtemp(join(tmpdir(), "selis-sponsors-sync-md-"));
+    try {
+      const requested = [];
+      const fetchImpl = async (url) => {
+        requested.push(url);
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ec: 200,
+            em: "",
+            data: {
+              list: url.endsWith("/query-sponsor")
+                ? [sponsorItem({ userId: "raw-md-user", name: "Synced Reader", amount: "120.00", lastPay: "2025-05-31T20:30:00Z" })]
+                : [],
+              total_page: 1,
+            },
+          }),
+        };
+      };
+      const snapshot = await syncSponsors({
+        rootDir: root,
+        env: { AFDIAN_USER_ID: "user-1", AFDIAN_TOKEN: "token" },
+        now: new Date("2025-06-01T00:00:00Z"),
+        fetchImpl,
+      });
+      assert.deepEqual(requested.sort(), [
+        "https://afdian.com/api/open/query-order",
+        "https://afdian.com/api/open/query-sponsor",
+      ]);
+      assert.equal(snapshot.sponsors.length, 1);
+
+      const markdown = await readFile(join(root, SPONSORS_MD_PATH), "utf8");
+      // 2025-05-31T20:30Z is already 2025-06-01 in Shanghai.
+      assert.ok(markdown.includes("- **Synced Reader** · `2025-06-01`"));
+      assert.ok(markdown.includes("最近同步日期 · Last synced: `2025-06-01` · "));
+      assert.ok(!markdown.includes("raw-md-user"));
+      assert.ok((await readFile(join(root, SPONSORS_SVG_PATH), "utf8")).includes("Synced Reader"));
+      assert.equal(JSON.parse(await readFile(join(root, SPONSORS_JSON_PATH), "utf8")).syncedOn, "2025-06-01");
     } finally {
       await rm(root, { recursive: true, force: true });
     }
