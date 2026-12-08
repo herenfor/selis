@@ -328,6 +328,8 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
     readerToolsVisible, setReaderToolsVisible, setMobileMoreOpen, foreground, foregroundRef,
     menuOpen: surfaces.menuOpen, mobileMoreOpen, searchOpen: surfaces.searchOpen, assistantOpen: surfaces.assistantOpen,
     readingSettingsOpen: surfaces.readingSettingsOpen, isSidebarOpen: chrome.isSidebarOpen,
+    // Desktop reads beside the pinned drawer; phone chrome keeps its overlay behavior.
+    dockedSidebarVisible: chrome.isDockedSidebarVisible && !mobileChrome,
     imageRequest: chrome.imageRequest, imageRequestRef: chrome.imageRequestRef, saveFailurePrompt, progressChoice,
     isFullscreen: chrome.isFullscreen, fullscreenBusy: chrome.fullscreenBusy, readerHistory,
     readerDisplayReady: readerSession.readerDisplayReady, readerDisplayReadyRef: readerSession.readerDisplayReadyRef,
@@ -549,6 +551,8 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
         mobileChrome={mobileChrome} readerToolsVisible={readerToolsVisible} readerZenMode={chrome.readerZenMode}
         onReaderZenModeChange={chrome.changeReaderZenMode} isFullscreen={chrome.isFullscreen}
         isSidebarOpen={chrome.isSidebarOpen} onToggleSidebar={chrome.handleToggleSidebar} searchOpen={surfaces.searchOpen}
+        dockedSidebarSide={chrome.isDockedSidebarVisible ? chrome.sidebarSide : null}
+        dockedSidebarWidth={chrome.sidebarWidth}
         menuOpen={surfaces.menuOpen} mobileMoreOpen={mobileMoreOpen} setMobileMoreOpen={setMobileMoreOpen}
         footerControls={interactions.footerControls} platformPrefs={chrome.platformPrefs}
         libraryServices={spaces.libraryServices} readingSettingsOpen={surfaces.readingSettingsOpen}

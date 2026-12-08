@@ -1,8 +1,14 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { useUiText } from "./localization/UiLanguageProvider";
 import { CloseIcon } from "./readerIcons";
 import { useReturnControlGesture } from "./useReturnControlGesture";
+import { DOCK_DEFAULT_WIDTH, clampDockWidth } from "./sidebarDock";
 import "./readerReturn.css";
+
+interface ReaderReturnDockStyle extends CSSProperties {
+  "--reader-return-dock-left": string;
+  "--reader-return-dock-right": string;
+}
 
 export interface ReaderReturnControlProps {
   /** Where "back" returns to: a chapter name, "" for the current chapter, null when there is nothing to return to. */
@@ -16,6 +22,10 @@ export interface ReaderReturnControlProps {
   placement: "phone" | "desktop";
   raised?: boolean;
   aboveSearchNav?: boolean;
+  /** Desktop: edge occupied by a visible docked sidebar, if any. */
+  dockedSide?: "left" | "right" | null;
+  /** Desktop: committed dock width; the live `--sidebar-dock-width` wins during a resize drag. */
+  dockedWidth?: number;
 }
 
 /**
@@ -36,11 +46,21 @@ export function ReaderReturnControl(props: ReaderReturnControlProps) {
     return () => onInteractionChange?.(false);
   }, [interacting, onInteractionChange]);
   if (props.back === null && props.forward === null) return null;
+  // CSS reads the app root's live dock width so a pointer resize moves the
+  // prompt in the same frame; the committed width is only the fallback before
+  // that variable exists (and the deterministic value used by tests).
+  const dockedSide = props.placement === "desktop" ? props.dockedSide ?? null : null;
+  const dockWidth = clampDockWidth(props.dockedWidth ?? DOCK_DEFAULT_WIDTH);
+  const dockStyle: ReaderReturnDockStyle | undefined = props.placement === "desktop" ? {
+    "--reader-return-dock-left": dockedSide === "left" ? `var(--sidebar-dock-width, ${dockWidth}px)` : "0px",
+    "--reader-return-dock-right": dockedSide === "right" ? `var(--sidebar-dock-width, ${dockWidth}px)` : "0px",
+  } : undefined;
   return (
     <div
       className={`reader-return is-${props.placement}${props.raised ? " is-raised" : ""}${props.aboveSearchNav ? " is-above-search-nav" : ""}`}
       role="group"
       aria-label={t("readerMisc.return.group")}
+      style={dockStyle}
     >
       <div className="reader-return-pill" {...handlers}
         style={drag ? {

@@ -5,14 +5,19 @@ import type { ReaderSearchController } from "../../ui/useReaderSearchController"
 export type SearchActivity = Pick<ReaderSearchController["barProps"], "count" | "scanning">;
 
 /** The post-jump prompt and the tools-reveal shortcut share history, not a lifetime. */
-export function useReaderFloatingNavigation({ history, shown, setShown, autoHide, toolsRevealed, blocked, search }: {
+export function useReaderFloatingNavigation({ history, shown, setShown, autoHide, toolsRevealed, blocked, search, sidebarOpen = false, sidebarDocked = false }: {
   history: ReaderNavigationHistory;
   shown: boolean;
   setShown(shown: boolean): void;
   autoHide: boolean;
   toolsRevealed: boolean;
+  /** Blocking surfaces such as dialogs, the image viewer or the docked search. */
   blocked: boolean;
   search: SearchActivity;
+  /** The contents drawer (or another sidebar surface) is visible. */
+  sidebarOpen?: boolean;
+  /** The visible sidebar sits beside the reading area instead of covering it. */
+  sidebarDocked?: boolean;
 }) {
   const [dismissedHistory, setDismissedHistory] = useState<ReaderNavigationHistory | null>(null);
   const [interacting, setInteracting] = useState(false);
@@ -38,8 +43,12 @@ export function useReaderFloatingNavigation({ history, shown, setShown, autoHide
     return () => window.clearTimeout(timer);
   }, [autoHide, shown, history, toolsRevealed, usingPrompt, setShown]);
 
-  const searchNavVisible = !blocked && (search.count > 0 || search.scanning);
-  const returnControlVisible = !blocked && hasHistory && (toolsRevealed
+  // A pinned/docked sidebar is part of the reading layout: it must not hide the
+  // return prompt (which positions itself beside it). Only an overlay sidebar
+  // covers the page and blocks the prompt.
+  const surfaceBlocked = blocked || (sidebarOpen && !sidebarDocked);
+  const searchNavVisible = !surfaceBlocked && (search.count > 0 || search.scanning);
+  const returnControlVisible = !surfaceBlocked && hasHistory && (toolsRevealed
     ? dismissedHistory !== history
     : shown && !searchNavVisible);
   return { searchNavVisible, returnControlVisible, dismiss, setInteracting };

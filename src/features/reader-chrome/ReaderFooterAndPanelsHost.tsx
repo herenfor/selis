@@ -69,6 +69,9 @@ export interface ReaderFooterAndPanelsHostProps {
   readonly isFullscreen: boolean;
   readonly isSidebarOpen: boolean;
   readonly onToggleSidebar: (side?: SidebarSide) => void;
+  /** Visible pinned sidebar: which edge it occupies and its committed width. */
+  readonly dockedSidebarSide: SidebarSide | null;
+  readonly dockedSidebarWidth: number;
   readonly searchOpen: boolean;
   readonly menuOpen: boolean;
   readonly mobileMoreOpen: boolean;
@@ -132,6 +135,8 @@ export const ReaderFooterAndPanelsHost = memo(function ReaderFooterAndPanelsHost
   isFullscreen,
   isSidebarOpen,
   onToggleSidebar,
+  dockedSidebarSide,
+  dockedSidebarWidth,
   searchOpen,
   menuOpen,
   mobileMoreOpen,
@@ -302,6 +307,8 @@ export const ReaderFooterAndPanelsHost = memo(function ReaderFooterAndPanelsHost
           onInteractionChange={footerControls.setReturnControlInteracting}
           aboveSearchNav={footerControls.searchNavVisible}
           placement={mobileChrome ? "phone" : "desktop"}
+          dockedSide={mobileChrome ? null : dockedSidebarSide}
+          dockedWidth={dockedSidebarWidth}
           raised={mobileChrome && readerToolsVisible}
         />
       )}

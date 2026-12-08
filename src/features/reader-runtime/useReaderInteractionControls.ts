@@ -45,6 +45,8 @@ export interface UseReaderInteractionControlsOptions {
   readonly assistantOpen: boolean;
   readonly readingSettingsOpen: boolean;
   readonly isSidebarOpen: boolean;
+  /** The open contents sidebar is pinned into the layout, not covering the page. */
+  readonly dockedSidebarVisible: boolean;
   readonly imageRequest: ImageViewRequest | null;
   readonly imageRequestRef: MutableRefObject<ImageViewRequest | null>;
   readonly saveFailurePrompt: SaveFailurePrompt | null;
@@ -108,6 +110,7 @@ export function useReaderInteractionControls({
   assistantOpen,
   readingSettingsOpen,
   isSidebarOpen,
+  dockedSidebarVisible,
   imageRequest,
   imageRequestRef,
   saveFailurePrompt,
@@ -257,7 +260,8 @@ export function useReaderInteractionControls({
   const { searchNavVisible, returnControlVisible, dismiss, setInteracting } = useReaderFloatingNavigation({
     history: readerHistory, shown: returnPromptShown, setShown: setReturnPromptShown,
     autoHide: returnPromptAutoHide, toolsRevealed, search: searchBar,
-    blocked: view !== "reader" || !ready || foreground.kind !== "none" || isSidebarOpen ||
+    sidebarOpen: isSidebarOpen, sidebarDocked: dockedSidebarVisible,
+    blocked: view !== "reader" || !ready || foreground.kind !== "none" ||
       imageRequest !== null || otherOverlayOpen || Boolean(saveFailurePrompt || progressChoice),
   });
 

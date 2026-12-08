@@ -33,8 +33,28 @@
 }
 
 .reader-return.is-desktop {
+  /*
+   * The docked sidebar owns an edge of the reading area. ReaderReturnControl
+   * publishes which edge and the committed width as custom properties; the
+   * live --sidebar-dock-width set on the app root wins during a pointer drag,
+   * so the prompt follows the edge without a React render.
+   *
+   * Only transform changes: left/right/width/margin never enter the animation
+   * pipeline. The toast entrance animates the individual `translate` property,
+   * so this transform stays free (and the pill's drag transform is separate).
+   */
+  --reader-return-dock-left: 0px;
+  --reader-return-dock-right: 0px;
   left: 20px;
   bottom: 56px;
+  max-width: calc(100vw - 24px - var(--reader-return-dock-left) - var(--reader-return-dock-right));
+  transform: translate3d(var(--reader-return-dock-left), 0, 0);
+  transition: transform var(--ui-dock) var(--ease-emphasized);
+}
+
+/* A pointer drag owns the dock edge; smoothing the prompt would make it lag. */
+.app.is-dock-resizing .reader-return.is-desktop {
+  transition: none;
 }
 
 .reader-return-btn {

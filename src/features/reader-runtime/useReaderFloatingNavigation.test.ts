@@ -3,27 +3,37 @@ import { describe, expect, it, vi } from "vitest";
 import { createReactDomHarness } from "../../test/reactDomHarness";
 import { ReaderReturnControl } from "../../ui/ReaderReturnControl";
 import { emptyReaderNavigationHistory, recordReaderNavigation } from "../../ui/readerNavigationHistory";
+import { DOCK_DEFAULT_WIDTH } from "../../ui/sidebarDock";
 import { useReaderFloatingNavigation } from "./useReaderFloatingNavigation";
 
 function setup() {
   const dom = createReactDomHarness();
   vi.useFakeTimers();
   const history = recordReaderNavigation(emptyReaderNavigationHistory(), { spineIndex: 1, page: 2, anchor: null });
-  let props = { history, autoHide: true, toolsRevealed: false, blocked: false, search: { count: 0, scanning: false } };
+  let props = {
+    history, autoHide: true, toolsRevealed: false, blocked: false, search: { count: 0, scanning: false },
+    sidebarOpen: false, sidebarDocked: false, placement: "phone" as "phone" | "desktop", dockedWidth: DOCK_DEFAULT_WIDTH,
+  };
   let promptShown = false, searchVisible = false;
   function Host() {
     const [shown, setShown] = useState(false);
-    const ui = useReaderFloatingNavigation({ ...props, shown, setShown });
+    const ui = useReaderFloatingNavigation({
+      history: props.history, autoHide: props.autoHide, toolsRevealed: props.toolsRevealed, blocked: props.blocked,
+      search: props.search, sidebarOpen: props.sidebarOpen, sidebarDocked: props.sidebarDocked, shown, setShown,
+    });
     promptShown = shown;
     searchVisible = ui.searchNavVisible;
     return ui.returnControlVisible && createElement(ReaderReturnControl, {
       back: "", forward: null, onBack: vi.fn(), onForward: vi.fn(), onDismiss: ui.dismiss,
-      placement: "phone", raised: props.toolsRevealed, aboveSearchNav: ui.searchNavVisible, onInteractionChange: ui.setInteracting,
+      placement: props.placement, raised: props.placement === "phone" && props.toolsRevealed,
+      aboveSearchNav: ui.searchNavVisible, dockedSide: props.sidebarDocked ? "left" : null,
+      dockedWidth: props.dockedWidth, onInteractionChange: ui.setInteracting,
     });
   }
   return {
     dom, history, shown: () => promptShown, search: () => searchVisible,
     button: () => dom.container.querySelector<HTMLButtonElement>(".is-back"),
+    root: () => dom.container.querySelector<HTMLElement>(".reader-return"),
     dismiss: () => dom.click(dom.container.querySelector(".is-dismiss")!),
     render: async (next: Partial<typeof props> = {}) => { props = { ...props, ...next }; await dom.render(createElement(Host)); },
     tick: (ms: number) => dom.run(() => { vi.advanceTimersByTime(ms); }),
@@ -121,6 +131,40 @@ describe("floating reader navigation", () => {
       await t.render({ search: { count: 0, scanning: false }, toolsRevealed: false });
       expect(t.search()).toBe(false);
       expect(t.button()).not.toBeNull();
+    } finally { await t.dispose(); }
+  });
+
+  it("keeps the prompt beside a pinned sidebar but hides it under an overlay one", async () => {
+    const t = setup();
+    try {
+      await t.render();
+      expect(t.button()).not.toBeNull();
+      await t.render({ sidebarOpen: true });
+      expect(t.button()).toBeNull();
+      await t.render({ sidebarOpen: true, sidebarDocked: true });
+      expect(t.button()).not.toBeNull();
+      await t.render({ sidebarOpen: false, sidebarDocked: true });
+      expect(t.button()).not.toBeNull();
+    } finally { await t.dispose(); }
+  });
+
+  it("moves the desktop prompt beside a docked sidebar as it resizes and releases it on close", async () => {
+    const t = setup();
+    try {
+      await t.render({
+        placement: "desktop", sidebarOpen: true, sidebarDocked: true, dockedWidth: DOCK_DEFAULT_WIDTH,
+      });
+      const dockLeft = () => t.root()!.style.getPropertyValue("--reader-return-dock-left");
+      expect(t.root()!.className).toContain("is-desktop");
+      expect(dockLeft()).toBe("var(--sidebar-dock-width, 320px)");
+
+      await t.render({ dockedWidth: 420 });
+      expect(dockLeft()).toBe("var(--sidebar-dock-width, 420px)");
+
+      // Unpinned/closed: the prompt returns to its normal left inset.
+      await t.render({ sidebarOpen: false, sidebarDocked: false });
+      expect(dockLeft()).toBe("0px");
+      expect(t.root()!.style.getPropertyValue("--reader-return-dock-right")).toBe("0px");
     } finally { await t.dispose(); }
   });
 });
