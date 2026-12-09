@@ -178,6 +178,18 @@ body,
   overscroll-behavior: none;
 }
 
+/* The shelf is an app surface, not document text: dragging across it must not
+ * start a selection. Keep real inputs selectable for search and settings. */
+.shelf-view {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.shelf-view :is(input, textarea, [contenteditable="true"], [contenteditable="plaintext-only"]) {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
 body {
   font-family: var(--font-ui);
   -webkit-font-smoothing: antialiased;
