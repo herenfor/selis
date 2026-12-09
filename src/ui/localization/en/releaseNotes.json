@@ -1,4 +1,9 @@
 {
+  "releaseNotes.0.4.17.sponsorWall": "The About page now includes an Afdian sponsor wall and acknowledgements. The first launch after updating shows What's New.",
+  "releaseNotes.0.4.17.toolchainUpgrade": "Upgraded to Tauri 2.13, Rust 2024, and the current frontend toolchain, and fixed the Windows taskbar icon compatibility issue for more reliable desktop and mobile builds.",
+  "releaseNotes.0.4.17.returnPromptOffset": "With the contents panel pinned, the reader's jump-back prompt now stays inside the visible reading area instead of being covered by the panel.",
+  "releaseNotes.0.4.17.shelfTextSelection": "Dragging across the bookshelf no longer selects interface text; search and settings inputs remain selectable.",
+
   "releaseNotes.0.4.16.mobileChapterNavigation": "On phones, the reader footer now has Previous and Next chapter buttons beside the progress bar. The table of contents adds a Locate current chapter control and focuses the current chapter when you reopen it after a chapter change.",
   "releaseNotes.0.4.16.chapterLoadReuse": "Explicit chapter jumps now reuse cached preloaded content and avoid redundant layout work. Large contents pages and regular chapters show loading feedback sooner, and jumps land on the intended page more reliably.",
   "releaseNotes.0.4.16.coreRuntimeSlimming": "The Windows Core build no longer bundles the unused proprietary DirectML/ONNX runtime, reducing the installer size and removing the related license-compliance risk.",

@@ -1,4 +1,9 @@
 {
+  "releaseNotes.0.4.17.sponsorWall": "關於頁新增愛發電贊助鳴謝與贊助牆；更新後首次啟動會顯示本次更新說明。",
+  "releaseNotes.0.4.17.toolchainUpgrade": "升級 Tauri 2.13、Rust 2024 與前端工具鏈，並修正 Windows 工作列圖示的相容性問題，改善桌面與行動端的建置穩定性。",
+  "releaseNotes.0.4.17.returnPromptOffset": "固定目錄展開時，閱讀頁的跳轉返回提示不再被目錄遮住，會顯示在可見的內文區域內。",
+  "releaseNotes.0.4.17.shelfTextSelection": "書架頁長按或拖曳不再選取介面文字；搜尋框與設定輸入框仍可正常選取。",
+
   "releaseNotes.0.4.16.mobileChapterNavigation": "手機版底欄進度條兩側新增上一章／下一章按鈕；目錄新增「定位到目前章節」，章節變更後重新開啟目錄會自動聚焦目前章節。",
   "releaseNotes.0.4.16.chapterLoadReuse": "明確跳轉章節時重複使用已快取的預載內容，減少重複排版；大型目錄與一般章節的載入回饋更快，跳轉後更準確落在目標頁。",
   "releaseNotes.0.4.16.coreRuntimeSlimming": "Windows Core 版不再封裝未使用的閉源 DirectML／ONNX 執行階段，安裝包更小，也消除相應的授權條款合規風險。",

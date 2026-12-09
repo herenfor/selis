@@ -2,6 +2,11 @@ import { defineMessages } from "../defineMessages";
 
 /** Release note bullets, referenced by version in config/releaseNotes. */
 export const releaseNotes = defineMessages("releaseNotes", {
+  "releaseNotes.0.4.17.sponsorWall": "关于页新增爱发电赞助鸣谢与赞助墙；更新后首次启动会显示本次更新说明。",
+  "releaseNotes.0.4.17.toolchainUpgrade": "升级 Tauri 2.13、Rust 2024 与前端工具链，并修复 Windows 任务栏图标的兼容问题，改善桌面与移动端的构建稳定性。",
+  "releaseNotes.0.4.17.returnPromptOffset": "固定目录展开时，阅读页的跳转返回提示不再被目录遮挡，会显示在可见的正文区域内。",
+  "releaseNotes.0.4.17.shelfTextSelection": "书架页长按或拖动不再选中界面文字；搜索框和设置输入框仍可正常选中。",
+
   "releaseNotes.0.4.16.mobileChapterNavigation": "手机端底栏进度条两侧新增上一章/下一章按钮；目录新增「定位到当前章节」，章节变化后重新打开目录会自动聚焦当前章。",
   "releaseNotes.0.4.16.chapterLoadReuse": "显式跳转章节时复用已缓存的预加载内容，减少重复排版；大目录和普通章节的加载反馈更快，跳转后更准确地落在目标页。",
   "releaseNotes.0.4.16.coreRuntimeSlimming": "Windows Core 版不再打包未使用的闭源 DirectML/ONNX 运行时，安装包更小，也消除了相应的许可证合规风险。",
