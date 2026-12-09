@@ -560,7 +560,7 @@ pub fn run() {
                 use windows::Win32::UI::WindowsAndMessaging::{
                     SendMessageW, ICON_BIG, ICON_SMALL2, WM_GETICON, WM_SETICON,
                 };
-                let hwnd = window.hwnd()?;
+                let hwnd = windows::Win32::Foundation::HWND(window.hwnd()?.0);
                 // Tao owns the configured small icon for this window's lifetime.
                 // Tauri sets only ICON_SMALL; Windows also needs ICON_BIG for the taskbar.
                 // Reuse that handle so both slots share the same asset and ownership.
