@@ -1,5 +1,6 @@
 import { attachSearchArchive } from "../core/readerSearchSource";
 import { useCallback, useEffect, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
+import { flushSync } from "react-dom";
 import { formatListKey } from "./bookFormatText";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { disposeBook, spineIndexForEntryKey, spineItemPath } from "../core/book";
@@ -113,6 +114,39 @@ export interface BookOpenActions {
   leaveReader: (leaveUnsaved: boolean, animate?: boolean, covered?: Promise<void>) => Promise<boolean>;
 }
 
+/** How long a save may run before the frosted-glass "saving" overlay is shown. */
+const BUSY_OVERLAY_DELAY_MS = 400;
+
+interface DeferredBusyOverlay {
+  /** Shows the overlay once the save has run for `delayMs`. */
+  schedule(): void;
+  /** Cancels a pending timer; true when the overlay already reached the screen. */
+  stop(): boolean;
+}
+
+/**
+ * Defers the busy overlay so a fast save never flashes frosted glass, and keeps
+ * a pending timer from firing once the save phase is over.
+ */
+function deferBusyOverlay(show: () => void, delayMs = BUSY_OVERLAY_DELAY_MS): DeferredBusyOverlay {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let shown = false;
+  return {
+    schedule: () => {
+      timer = setTimeout(() => {
+        timer = null;
+        shown = true;
+        show();
+      }, delayMs);
+    },
+    stop: () => {
+      if (timer !== null) clearTimeout(timer);
+      timer = null;
+      return shown;
+    },
+  };
+}
+
 /**
  * C6：开书、离开与资源接管。
  * 只含 useCallback；book/server/计数组等状态由 useBookSession 所有。
@@ -224,6 +258,9 @@ export function useBookOpen({
   drainKeptTabsForLeave?: (leaveUnsaved: boolean, activeId: string | null) => Promise<boolean>;
 }): BookOpenActions {
   const openAttempt = useRef(0);
+  // A second return request while the first is saving must not run the save and
+  // the view switch twice; every exit path releases it again.
+  const leavingRef = useRef(false);
   const cancelProgressChoice = useCallback(() => {
     openAttempt.current++;
     progressChoiceResolverRef.current?.(null);
@@ -866,17 +903,25 @@ export function useBookOpen({
     [openParsedBook, reimportAndroidMissing, recordLifecycleDiagnostic, showReaderNotice, ensureProgressRuntimeReady]
   );
 
-  /** `animate`: the user is going back to the library, not switching books through it. */
-  const leaveReader = useCallback(async (leaveUnsaved: boolean, animate = false, covered?: Promise<void>): Promise<boolean> => {
+  /** Saves the open book, then reveals the shelf; `leaveReader` owns the re-entrancy guard. */
+  const saveAndLeaveReader = useCallback(async (leaveUnsaved: boolean, animate: boolean, covered?: Promise<void>): Promise<boolean> => {
     cancelProgressChoice();
     // 返回书架前先关浮层，再释放整本书的 ResourceServer。
     closeImageOverlay();
     persistShelfProgress(true);
     recordLifecycleDiagnostic("back_to_shelf", { stage: "save", result: leaveUnsaved ? "leave-unsaved" : "begin" });
+    // Imperative callers block conflicting actions at once; the frosted glass
+    // only appears if the save really stalls.
     shelfBusyRef.current = true;
-    setShelfBusyMessage(uiText("notice.progress.saving"));
-    setShelfBusy(true);
+    const showSavingOverlay = (): void => {
+      setShelfBusyMessage(uiText("notice.progress.saving"));
+      setShelfBusy(true);
+    };
+    const savingOverlay = animate ? deferBusyOverlay(showSavingOverlay) : null;
+    if (savingOverlay) savingOverlay.schedule();
+    else showSavingOverlay();
     let outcome = "saved";
+    let overlayShown = false;
     try {
       const lease = activeProgressLeaseRef.current;
       // Phase 1: Flush the active lease FIRST without retiring or closing it yet, so
@@ -937,12 +982,20 @@ export function useBookOpen({
       shelfBusyRef.current = false;
       setShelfBusy(false);
       return false;
+    } finally {
+      // The save phase is over: a pending overlay timer must never fire later,
+      // whether this leave continues, fails into the dialog, or is abandoned.
+      overlayShown = savingOverlay?.stop() === true;
     }
     // The save is done; the return transition is not a busy operation. Clear
     // the saving overlay before the shelf is revealed, otherwise it stays over
     // the shelf for the whole animation (ER-0260 defers switchToShelf).
     shelfBusyRef.current = false;
-    setShelfBusy(false);
+    // A stalled save already painted the frosted glass: commit its removal
+    // synchronously so `.app-busy` is never baked into the snapshot of the old
+    // page that the return transition captures.
+    if (overlayShown) flushSync(() => setShelfBusy(false));
+    else setShelfBusy(false);
     const switchToShelf = (): void => {
       closeForeground();
       setSearchQuery("");
@@ -973,6 +1026,18 @@ export function useBookOpen({
     else switchToShelf();
     return true;
   }, [cancelProgressChoice, persistShelfProgress, persistChapterCountCache, closeForeground, closeImageOverlay, retainUnsavedSample, returnToShelf]);
+
+  /** `animate`: the user is going back to the library, not switching books through it. */
+  const leaveReader = useCallback(async (leaveUnsaved: boolean, animate = false, covered?: Promise<void>): Promise<boolean> => {
+    // One return at a time: a second press must not save and switch twice. The
+    // guard is released on every exit path, so retrying after the save-failure
+    // dialog always works.
+    if (leavingRef.current) return false;
+    leavingRef.current = true;
+    return saveAndLeaveReader(leaveUnsaved, animate, covered).finally(() => {
+      leavingRef.current = false;
+    });
+  }, [saveAndLeaveReader]);
 
   return { openParsedBook, handleShelfOpen, leaveReader };
 }

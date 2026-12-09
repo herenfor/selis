@@ -1,23 +1,45 @@
-/* Animated return to the shelf (useShelfReturn): the shelf is mounted hidden
-   over the reader, revealed inside the view transition, and the reader is
-   unmounted after the animation. Kept out of styles.css; the overlay needs the
-   main area's positioning context (.main is position: relative). */
-.shelf-stack.is-preparing {
-  position: absolute;
+/* Animated return to the shelf (useShelfReturn): the shelf is mounted over the
+   reader, revealed inside the view transition, and the reader is unmounted
+   after the animation. Kept out of styles.css.
+
+   The stack is anchored to the viewport, not to .main: the mobile reader shell
+   pads .app for the safe areas (.app[data-mobile-reader="true"]) and a docked
+   sidebar squeezes .main, so an absolute stack inside .main sat below the top
+   of the final shelf and jumped the moment the view switched. */
+.shelf-stack.is-preparing,
+.shelf-stack.is-covering {
+  position: fixed;
   inset: 0;
-  visibility: hidden;
+}
+
+/* Desktop window chrome draws the 38px titlebar above .main, so the overlay
+   starts below it and matches the final shelf geometry. Mobile compact
+   titlebars and the plain shell keep the full viewport, which is also where
+   the final mobile shelf lands. */
+.app:has(> .titlebar:not(.is-mobile-compact)) .shelf-stack.is-preparing,
+.app:has(> .titlebar:not(.is-mobile-compact)) .shelf-stack.is-covering {
+  top: 38px;
+}
+
+.shelf-stack.is-preparing {
+  /* Rendered but invisible: hiding the stack made Chromium and the Android
+     WebView skip decoding the cover bitmaps, so the transition snapshot showed
+     empty cover boxes. Out of hit testing and off the paint order instead,
+     with layout and paint contained to this subtree. */
+  opacity: 0;
   pointer-events: none;
+  z-index: -1;
+  contain: layout paint;
 }
 
 .shelf-stack.is-covering {
-  position: absolute;
-  inset: 0;
-  /* The reader is rendered after this stack in the DOM and its iframe, visual
-     overlay, bookmark ribbon and return control use local z-index 1–110. At
-     z-index 1 the reader painted over the shelf, so the view transition's new
-     snapshot was the book and the shelf only appeared when the transition
-     ended (ER-0268). Cover the reader UI for the whole snapshot. */
-  z-index: var(--z-ui-opening);
+  /* The reader renders after this stack and its iframe, floating bars,
+     bookmark/undo pills (320) and the Android panel warmups (400) all paint
+     above it. At a lower z-index the reader painted over the shelf, so the
+     view transition's new snapshot was the book and the shelf only appeared
+     when the transition ended (ER-0268). Stay above every reader layer for the
+     whole snapshot. */
+  z-index: calc(var(--z-ui-warmup) + 10);
   /* Opaque: the still-mounted reader must not show through the shelf. */
   background: var(--bg);
 }

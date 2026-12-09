@@ -87,6 +87,9 @@ export const Cover = memo(function Cover({
   // A cover seen before shows on the first frame, so coming back from a book
   // does not flash the fallback.
   const [url, setUrl] = useState<string | null>(() => peekCoverUrl(cacheKey));
+  // A cached URL is an already decoded bitmap: decode it synchronously on
+  // mount so the reader-to-shelf snapshot never captures an empty cover box.
+  const [fromCache, setFromCache] = useState(() => url !== null);
   const loadedFor = useRef<string>(url ? entry.id : "");
 
   useEffect(() => {
@@ -95,12 +98,14 @@ export const Cover = memo(function Cover({
     if (cached) {
       loadedFor.current = entry.id;
       setUrl(cached.url);
+      setFromCache(true);
       return cached.release;
     }
     let held: HeldCoverUrl | null = null;
     const controller = new AbortController();
     loadedFor.current = entry.id;
     setUrl(null);
+    setFromCache(false);
     void thumbnailTaskQueue
       .enqueue(
         (signal) => loadThumbnailAsset(provider, descriptorForEntry(entry), signal),
@@ -152,7 +157,15 @@ export const Cover = memo(function Cover({
       </div>
     );
   }
-  return <img className="shelf-cover" src={url} alt={entry.title} decoding="async" draggable={false} />;
+  return (
+    <img
+      className="shelf-cover"
+      src={url}
+      alt={entry.title}
+      decoding={fromCache ? "sync" : "async"}
+      draggable={false}
+    />
+  );
 });
 
 export function formatRelativeTime(ms: number): string {

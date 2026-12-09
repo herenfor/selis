@@ -1467,11 +1467,12 @@ export function ShelfView(props: ShelfViewProps) {
   });
 
   // P1-05: 卡片换位与文件夹归类变动时的纯合成 FLIP 位移动画（仅监听顺序/层级变更，不因虚拟滚动切片触发）。
+  // 返回过渡期间关闭：否则会与阅读页退场同时播放 220ms 卡片换位动画。
   const cardFlipOrderKey = useMemo(
     () => `${levelKey}|${sort}|${visibleFolders.map((f) => f.id).join(",")}|${visible.map((b) => b.id).join(",")}`,
     [levelKey, sort, visibleFolders, visible],
   );
-  useShelfCardFlip(levelPageRef, cardFlipOrderKey, viewMode === "grid" && draggedEntry === null, {
+  useShelfCardFlip(levelPageRef, cardFlipOrderKey, viewMode === "grid" && draggedEntry === null && !props.returning, {
     levelKey,
     onSettled: virtualizer.remeasure,
   });

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { canPageTransition, runPageTransition } from "./pageTransition";
 import "./shelfReturn.css";
 
@@ -28,30 +28,77 @@ export interface ShelfReturn {
   run(switchToShelf: () => void): Promise<void>;
 }
 
-/** Two frames: the hidden shelf has been laid out and painted, so the transition update is cheap. */
-function nextPaint(): Promise<void> {
+/** Longest the snapshot waits for the mounted covers to decode. */
+const PREPARED_SHELF_DECODE_MS = 64;
+
+/** One animation frame: pending style/layout work is committed and painted. */
+function nextFrame(): Promise<void> {
   return new Promise(resolve => {
-    requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+    requestAnimationFrame(() => resolve());
   });
+}
+
+/**
+ * Covers already laid out in the preparing stack that still have to decode.
+ * Without them the new snapshot captured `<img>` elements that had not decoded
+ * a bitmap yet, so the shelf briefly showed blank cover boxes.
+ */
+function pendingCoverDecodes(): Promise<unknown>[] {
+  if (typeof document === "undefined" || typeof document.querySelectorAll !== "function") return [];
+  const images = document.querySelectorAll<HTMLImageElement>(".shelf-stack.is-preparing img.shelf-cover");
+  const pending: Promise<unknown>[] = [];
+  for (const image of Array.from(images)) {
+    if (image.complete || typeof image.decode !== "function") continue;
+    // A broken cover rejects; it must not hold the return back.
+    pending.push(Promise.resolve(image.decode()).catch(() => undefined));
+  }
+  return pending;
+}
+
+/**
+ * Two frames with the cover decodes in between: React commits `preparing`, the
+ * stack gets its layout, the bitmaps decode, and only then is the snapshot
+ * taken. The wait is bounded, so one slow or broken cover never delays the
+ * return.
+ */
+async function waitForPreparedShelf(maxDecodeMs = PREPARED_SHELF_DECODE_MS): Promise<void> {
+  await nextFrame();
+  const pending = pendingCoverDecodes();
+  if (pending.length > 0) {
+    await Promise.race([
+      Promise.allSettled(pending),
+      new Promise<void>(resolve => { setTimeout(resolve, maxDecodeMs); }),
+    ]);
+  }
+  await nextFrame();
 }
 
 export function useShelfReturn(view: "shelf" | "reader"): ShelfReturn {
   const [phase, setPhase] = useState<ShelfReturnPhase>("idle");
-  const run = useCallback(async (switchToShelf: () => void): Promise<void> => {
+  // One return at a time: a second press joins the running transition instead
+  // of starting a second view transition or switching the view twice.
+  const inFlightRef = useRef<Promise<void> | null>(null);
+  const run = useCallback((switchToShelf: () => void): Promise<void> => {
+    if (inFlightRef.current) return inFlightRef.current;
     if (!canPageTransition()) {
       switchToShelf();
-      return;
+      return Promise.resolve();
     }
-    setPhase("preparing");
-    await nextPaint();
-    try {
-      await runPageTransition("back", () => setPhase("covering"), { awaitAnimation: true });
-    } catch {
-      /* The switch below still lands on the shelf. */
-    } finally {
-      switchToShelf();
-      setPhase("idle");
-    }
+    const task = (async (): Promise<void> => {
+      setPhase("preparing");
+      try {
+        await waitForPreparedShelf();
+        await runPageTransition("back", () => setPhase("covering"), { awaitAnimation: true });
+      } catch {
+        /* The switch below still lands on the shelf. */
+      } finally {
+        switchToShelf();
+        setPhase("idle");
+        inFlightRef.current = null;
+      }
+    })();
+    inFlightRef.current = task;
+    return task;
   }, []);
   return useMemo(() => ({
     preparing: phase === "preparing",

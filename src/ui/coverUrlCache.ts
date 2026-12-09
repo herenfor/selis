@@ -2,10 +2,11 @@
  * Shelf cover object URLs kept across shelf remounts. The shelf unmounts while
  * a book is open; without this every cover reads its cached thumbnail again on
  * return and shows the fallback for a moment. Thumbnails are bounded
- * (240x360), so a small byte budget holds a few screens of covers. A URL still
- * shown by a mounted cover is never revoked.
+ * (240x360), so a 12MB budget holds several screens of a medium or large
+ * library warm across reader round-trips. A URL still shown by a mounted cover
+ * is never revoked.
  */
-const COVER_URL_BUDGET_BYTES = 3 * 1024 * 1024;
+const COVER_URL_BUDGET_BYTES = 12 * 1024 * 1024;
 
 interface CoverUrlEntry {
   url: string;

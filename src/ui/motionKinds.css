@@ -89,12 +89,14 @@
   to { opacity: 0; transform: scale(var(--page-lift)); }
 }
 
+/* Transform only: a brightness filter re-rasterized the whole snapshot every
+   frame and could not run on the compositor. */
 @keyframes page-step-back {
-  to { transform: scale(var(--page-under)); filter: brightness(0.9); }
+  to { transform: scale(var(--page-under)); }
 }
 
 @keyframes page-step-forward {
-  from { transform: scale(var(--page-under)); filter: brightness(0.9); }
+  from { transform: scale(var(--page-under)); }
 }
 
 /* View transitions snapshot the whole window; the title bar keeps its place

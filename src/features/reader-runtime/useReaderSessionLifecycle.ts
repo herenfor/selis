@@ -312,8 +312,11 @@ export function useReaderSessionLifecycle({
     (readerLoadFeedback?.kind === "loading" && !displayedOnce);
 
   // 首页显示并解除开书过渡后，在交互空闲窗口依次挂载 Aa 与目录（关闭态留到离开阅读器）。
+  // 返回书架期间不挂载也不预热面板：它们的绘制会和过渡快照争用同一帧。
+  const shelfReturning = shelfReturn.preparing || shelfReturn.covering;
   const openingPanels = useOpeningPanelPrep(
-    view === "reader" && ready && (displayedOnce || readerDisplayReady) && !readerOpeningVisible && bookKey
+    view === "reader" && ready && (displayedOnce || readerDisplayReady) && !readerOpeningVisible && bookKey &&
+      !shelfReturning
       ? bookKey
       : null,
     readerIdleGate,
@@ -329,7 +332,7 @@ export function useReaderSessionLifecycle({
   const androidRuntime = runtime.platform === "android";
   const panelWarmup = usePanelPaintWarmup(
     view === "reader" && ready && readerDisplayReady && !readerOpeningVisible && openingPanels.done &&
-      foreground.kind === "none" && !mobileMoreOpen && !assistantOpen,
+      foreground.kind === "none" && !mobileMoreOpen && !assistantOpen && !shelfReturning,
     [
       ...(!androidRuntime
         ? []
@@ -364,7 +367,7 @@ export function useReaderSessionLifecycle({
     openingVisible: readerOpeningVisible,
     restoreSettled,
     shelfBusy,
-    shelfReturning: shelfReturn.preparing || shelfReturn.covering,
+    shelfReturning,
     foregroundKind: foreground.kind,
     open: openBookWarningForeground,
     closeForeground,
