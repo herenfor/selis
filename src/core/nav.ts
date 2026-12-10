@@ -143,37 +143,21 @@ function epubTypeValue(nav: XmlElementLike): string {
  * 按文档序提取所有 <a>，用祖先元素深度重建层级。
  */
 function parseAnchorsFlat(container: XmlNodeLike): TocNode[] {
-  const anchors = findElements(container, "a").filter((a) => firstText(a));
-  if (anchors.length === 0) return [];
-  // 目标元素在 container 子树中的元素深度
-  const depthOf = (target: XmlNodeLike): number => {
-    let depth = -1;
-    const walk = (n: XmlNodeLike, d: number): void => {
-      if (n === target) {
-        depth = d;
-        return;
-      }
-      const kids = n.childNodes;
-      if (kids) {
-        for (let i = 0; i < kids.length && depth < 0; i++) walk(kids[i], d + 1);
-      }
-    };
-    walk(container, 0);
-    return depth;
-  };
   const root: TocNode = { label: "", href: "", children: [] };
   const stack: Array<{ depth: number; node: TocNode }> = [{ depth: -1, node: root }];
-  for (const a of anchors) {
-    const d = depthOf(a);
-    const node: TocNode = {
-      label: firstText(a),
-      href: a.getAttribute("href") ?? "",
-      children: [],
-    };
-    while (stack.length > 1 && stack[stack.length - 1].depth >= d) stack.pop();
-    stack[stack.length - 1].node.children.push(node);
-    stack.push({ depth: d, node });
-  }
+  const walk = (element: XmlNodeLike, depth: number): void => {
+    if (isElement(element) && localNameOf(element) === "a") {
+      const label = firstText(element);
+      if (label) {
+        const node: TocNode = { label, href: element.getAttribute("href") ?? "", children: [] };
+        while (stack[stack.length - 1].depth >= depth) stack.pop();
+        stack[stack.length - 1].node.children.push(node);
+        stack.push({ depth, node });
+      }
+    }
+    for (const child of childElements(element)) walk(child, depth + 1);
+  };
+  walk(container, 0);
   return root.children;
 }
 

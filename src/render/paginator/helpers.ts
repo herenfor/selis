@@ -218,13 +218,7 @@ export interface WithinChapterNavigationOptions {
   /** Encoded fragment without the leading `#`; empty string clears :target. */
   fragment?: string;
   /** Persisted content anchor to restore in the current chapter. */
-  readingAnchor?: {
-    index: number;
-    ratio: number;
-    anchorTextOffset: number | null;
-    anchorTextSnippet: string | null;
-    mediaAnchor?: MediaReadingAnchor | null;
-  } | null;
+  readingAnchor?: PersistedNavigationAnchor | null;
   /** 纯图片页的媒体身份锚点；连续宿主优先用文本，无文本时使用它。 */
   mediaAnchor?: MediaReadingAnchor | null;
   /** Page fallback used only when content/legacy anchors cannot be resolved. */

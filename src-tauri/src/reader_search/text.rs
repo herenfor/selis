@@ -64,7 +64,7 @@ impl Visible {
         }
         self.boundary_pending = false;
     }
-    fn walk(&mut self, node: Node, depth: usize) -> Option<()> {
+    fn walk(&mut self, node: Node, depth: usize, in_note: bool) -> Option<()> {
         if depth > 128 {
             return None;
         }
@@ -93,7 +93,8 @@ impl Visible {
         if matches!(
             tag.as_str(),
             "script" | "style" | "noscript" | "template" | "head" | "rt" | "rp" | "rtc"
-        ) || node.has_attribute("hidden")
+        ) || (in_note && tag == "aside")
+            || node.has_attribute("hidden")
             || node
                 .attribute("aria-hidden")
                 .is_some_and(|v| v.trim().eq_ignore_ascii_case("true"))
@@ -111,8 +112,9 @@ impl Visible {
         if is_block {
             self.boundary_pending = true;
         }
+        let in_note = in_note || tag == "note";
         for child in node.children() {
-            self.walk(child, depth + 1)?;
+            self.walk(child, depth + 1, in_note)?;
         }
         if is_block {
             self.boundary_pending = true;
@@ -140,7 +142,7 @@ impl Chapter {
         )
         .ok()?;
         let mut visible = Visible::default();
-        visible.walk(doc.root_element(), 0)?;
+        visible.walk(doc.root_element(), 0, false)?;
         let text = visible.text;
         let mut normalized = String::with_capacity(text.len());
         for_normalized(&text, |point, _| normalized.push(point));
@@ -179,5 +181,19 @@ fn for_normalized(text: &str, mut emit: impl FnMut(char, [u32; 2])) {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Chapter;
+
+    #[test]
+    fn note_asides_do_not_interrupt_visible_text_or_shift_utf16_offsets() {
+        let xml = "<body><p>甲<note>标<span><aside>隐藏</aside></span></note>乙</p><aside>旁白</aside><p>😀末</p></body>";
+        let chapter = Chapter::parse(xml.as_bytes()).unwrap();
+        assert_eq!(chapter.text, "甲标乙\0旁白\0😀末");
+        assert_eq!(chapter.normalized, chapter.text);
+        assert_eq!(chapter.raw_byte_spans().last(), Some(&[9, 10]));
     }
 }

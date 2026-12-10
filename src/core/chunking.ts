@@ -1,5 +1,7 @@
 import {
+  BLOCK_BOUNDARY,
   CORPUS_NORMALIZER_VERSION,
+  anchorSnippet,
   type CorpusChapter,
   type CorpusBlock,
   type TextAnchor,
@@ -78,9 +80,9 @@ export interface ChunkingOptions {
 interface Unit {
   text: string;
   contentType: CorpusBlock["contentType"];
-  anchor: TextAnchor;
-  sourceStart: number;
-  sourceEnd: number;
+  codePoints: number;
+  anchorStart: number;
+  anchorEnd: number;
 }
 
 function fnv1a64(value: string): string {
@@ -92,21 +94,6 @@ function fnv1a64(value: string): string {
   return hash.toString(16).padStart(16, "0");
 }
 
-function nonWhitespaceLength(value: string): number {
-  return Array.from(value).filter((point) => !/\p{White_Space}/u.test(point)).length;
-}
-
-function anchorSnippet(value: string): string {
-  return Array.from(value).filter((point) => !/\p{White_Space}/u.test(point)).slice(0, 32).join("");
-}
-
-function anchorFor(block: CorpusBlock, rawStart: number, rawEnd: number): TextAnchor {
-  const prefix = block.originalText.slice(0, rawStart);
-  const text = block.originalText.slice(rawStart, rawEnd);
-  const start = block.textAnchor.start + nonWhitespaceLength(prefix);
-  return { start, end: start + nonWhitespaceLength(text), snippet: anchorSnippet(text) };
-}
-
 /** Split a block only at sentence punctuation when it exceeds the target size. */
 function splitBlock(block: CorpusBlock, maxCodePoints: number): Unit[] {
   const points = Array.from(block.originalText);
@@ -114,43 +101,37 @@ function splitBlock(block: CorpusBlock, maxCodePoints: number): Unit[] {
     return [{
       text: block.originalText,
       contentType: block.contentType,
-      anchor: block.textAnchor,
-      sourceStart: 0,
-      sourceEnd: block.originalText.length,
+      codePoints: points.length,
+      anchorStart: block.textAnchor.start,
+      anchorEnd: block.textAnchor.end,
     }];
   }
-  // Array.from gives code-point boundaries while this prefix table converts
-  // them back to the UTF-16 offsets used by DOM ranges in linear time.
-  const utf16Offsets = new Array<number>(points.length + 1);
-  utf16Offsets[0] = 0;
-  for (let i = 0; i < points.length; i++) {
-    utf16Offsets[i + 1] = utf16Offsets[i] + points[i].length;
-  }
   const units: Unit[] = [];
-  let startPoint = 0;
+  let startPoint = 0, scan = 0, sentenceEnd = 0;
+  let sourceStart = 0, anchorStart = block.textAnchor.start;
   while (startPoint < points.length) {
     const hardEnd = Math.min(points.length, startPoint + maxCodePoints);
-    let endPoint = hardEnd;
-    // Prefer the last sentence boundary in this window. If none exists, the
-    // hard limit is still a deterministic and safe fallback for long tokens.
-    for (let i = hardEnd - 1; i >= startPoint; i--) {
-      if (/[。！？!?；;.!?]/u.test(points[i])) {
-        endPoint = i + 1;
-        break;
-      }
+    // Keep the last boundary as the window advances; don't rescan its suffix.
+    for (; scan < hardEnd; scan++) {
+      if (/[。！？!?；;.!]/u.test(points[scan])) sentenceEnd = scan + 1;
     }
-    if (endPoint <= startPoint) endPoint = hardEnd;
-    const sourceStart = utf16Offsets[startPoint];
-    const sourceEnd = utf16Offsets[endPoint];
-    const text = block.originalText.slice(sourceStart, sourceEnd);
+    const endPoint = sentenceEnd > startPoint ? sentenceEnd : hardEnd;
+    let sourceEnd = sourceStart, anchorEnd = anchorStart;
+    for (let i = startPoint; i < endPoint; i++) {
+      const point = points[i];
+      sourceEnd += point.length;
+      if (point !== BLOCK_BOUNDARY && !/\p{White_Space}/u.test(point)) anchorEnd++;
+    }
     units.push({
-      text,
+      text: block.originalText.slice(sourceStart, sourceEnd),
       contentType: block.contentType,
-      anchor: anchorFor(block, sourceStart, sourceEnd),
-      sourceStart,
-      sourceEnd,
+      codePoints: endPoint - startPoint,
+      anchorStart,
+      anchorEnd,
     });
     startPoint = endPoint;
+    sourceStart = sourceEnd;
+    anchorStart = anchorEnd;
   }
   return units;
 }
@@ -188,7 +169,7 @@ function chunkChapter(chapter: CorpusChapter, input: ChunkingOptions): DocumentC
     let end = start;
     let size = 0;
     while (end < units.length) {
-      const added = Array.from(units[end].text).length + (end > start ? 1 : 0);
+      const added = units[end].codePoints + (end > start ? 1 : 0);
       if (end > start && size + added > maxCodePoints) break;
       size += added;
       end++;
@@ -200,8 +181,8 @@ function chunkChapter(chapter: CorpusChapter, input: ChunkingOptions): DocumentC
     const last = selected[selected.length - 1];
     const contentTypes = new Set(selected.map((unit) => unit.contentType));
     const textAnchor: TextAnchor = {
-      start: first.anchor.start,
-      end: last.anchor.end,
+      start: first.anchorStart,
+      end: last.anchorEnd,
       snippet: anchorSnippet(originalText),
     };
     result.push({
@@ -225,7 +206,7 @@ function chunkChapter(chapter: CorpusChapter, input: ChunkingOptions): DocumentC
     let nextStart = end;
     while (nextStart > start && overlapSize < overlap) {
       const candidate = units[nextStart - 1];
-      const added = Array.from(candidate.text).length + (nextStart < end ? 1 : 0);
+      const added = candidate.codePoints + (nextStart < end ? 1 : 0);
       if (overlapSize + added > overlap && nextStart < end - 1) break;
       overlapSize += added;
       nextStart--;

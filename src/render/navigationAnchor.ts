@@ -9,6 +9,8 @@ export interface PersistedNavigationAnchor {
   ratio: number;
   anchorTextOffset: number | null;
   anchorTextSnippet: string | null;
+  /** Only set on an in-flight navigation from corpus/search results. */
+  textCoordinates?: TextAnchorData["textCoordinates"];
   /** B-155/R4：纯图片/媒体身份；仅文本/legacy 均不可用时作为语义目标。 */
   mediaAnchor?: MediaReadingAnchor | null;
 }
@@ -45,6 +47,7 @@ export function adaptNavigationAnchor(
   if (text.textOffset === null && !legacyValid && !mediaAnchor) return null;
   return {
     ...text,
+    ...(text.textOffset !== null && source.textCoordinates === "corpus" ? { textCoordinates: source.textCoordinates } : {}),
     index: legacyValid ? source.index : -1,
     ratio: legacyValid ? source.ratio : (mediaAnchor?.ratio ?? 0),
     charsRead: text.textOffset ?? 0,

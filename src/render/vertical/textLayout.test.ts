@@ -21,9 +21,9 @@ function fixture(text = "甲😀乙丙丁") {
       setEnd(n: Text, e: number) { node = n; end = e; },
       getClientRects() {
         const rawPrefix = Array.from(node.data.slice(0, start)).length;
-        return Array.from(node.data.slice(start, end), (_, n) => {
+        return Array.from(node.data.slice(start, end), (point, n) => {
           const logical = Math.floor((rawPrefix + n) / 2) * 60;
-          return { right: 500 - logical - root.scrollLeft, left: 480 - logical - root.scrollLeft, width: 20, height: 18 };
+          return { right: 500 - logical - root.scrollLeft, left: 480 - logical - root.scrollLeft, width: 20, height: /\s/u.test(point) ? 0 : 18 };
         });
       },
     } as unknown as Range;
@@ -105,6 +105,13 @@ describe("vertical canonical location", () => {
     expect(layout.locate({ textOffset: 4, textSnippet: "共享" })).toMatchObject({ status: "located", page: 1, anchor: { textOffset: 4 } });
     expect(layout.locate({ textOffset: 4, textSnippet: "不存在" }).status).toBe("unresolved");
     expect(layout.locate({ textOffset: index.totalChars, textSnippet: null }).status).toBe("located");
+  });
+
+  it.each(["甲乙丙丁😀\n \t", "甲乙丙😀丁"])("locates the last glyph for a chapter-end boundary: %j", (text) => {
+    const { root, index } = fixture(text);
+    const anchor = { textOffset: index.totalChars, textSnippet: null };
+    expect(new VerticalTextLayout(root, index, 60).locate(anchor))
+      .toEqual({ status: "located", page: 2, logicalOffset: 120, anchor });
   });
 
   it("resolves original identities after one source character expands into several displayed glyphs", async () => {

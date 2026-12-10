@@ -1,49 +1,22 @@
 import { resolveExactTextHits, type RawTextRange } from "../core/exactTextHits";
 import { RUBY_ANNOTATION_SELECTOR } from "../core/rubyText";
-import { resolveSearchOccurrence, type SearchOccurrence } from "../core/searchOccurrence";
+import { resolveSearchOccurrence } from "../core/searchOccurrence";
 import type { PreciseNavigationRequest } from "./paginator/helpers";
-import { buildVisibleTextIndex, type IndexedTextNode, type VisibleTextIndex } from "./textAnchor";
-
-interface BodySpan {
-  entry: IndexedTextNode;
-  start: number;
-  end: number;
-}
-
-interface RubySearchIndex {
-  points: string[];
-  spans: BodySpan[];
-}
-
-// The paginator replaces the visible index when the chapter or projection changes.
-const rubyIndexes = new WeakMap<VisibleTextIndex, RubySearchIndex>();
-
-function rubySearchIndex(index: VisibleTextIndex): RubySearchIndex {
-  const cached = rubyIndexes.get(index);
-  if (cached) return cached;
-  const points: string[] = [];
-  const spans: BodySpan[] = [];
-  for (const entry of index.nodes) {
-    if (entry.node.parentElement?.closest(RUBY_ANNOTATION_SELECTOR)) continue;
-    const start = points.length;
-    for (let i = entry.start; i < entry.end; i++) points.push(index.codePoints[i]);
-    spans.push({ entry, start, end: points.length });
-  }
-  const result = { points, spans };
-  rubyIndexes.set(index, result);
-  return result;
-}
+import { buildVisibleTextIndex, rubySearchIndex, type IndexedTextNode, type VisibleTextIndex } from "./textAnchor";
 
 interface Match extends RawTextRange {
   /** When crossing ruby, each piece ends inside its own base text node. */
   entry?: IndexedTextNode;
 }
 
-function resolveOccurrence(index: VisibleTextIndex, occurrence: SearchOccurrence, hasRuby: boolean): Match[] | null {
-  if (!hasRuby) return resolveSearchOccurrence(index.codePoints, occurrence);
-  const body = rubySearchIndex(index);
-  const hits = resolveSearchOccurrence(body.points, occurrence);
-  if (!hits) return null;
+function resolveMatches(
+  index: VisibleTextIndex,
+  hasRuby: boolean,
+  resolve: (points: readonly string[]) => RawTextRange[] | null,
+): Match[] | null {
+  const body = hasRuby ? rubySearchIndex(index) : null;
+  const hits = resolve(body?.points ?? index.codePoints);
+  if (!body || !hits) return hits;
   const matches: Match[] = [];
   let firstSpan = 0;
   for (const hit of hits) {
@@ -99,17 +72,18 @@ export function resolveSearchTarget(
   request: SearchTargetRequest,
   projectionVersion?: string,
 ): { anchorOffset: number; ranges: Range[] | null } | null {
-  if (request.displayTarget && request.displayTarget.projectionVersion !== projectionVersion) return null;
-  const hasRuby = Boolean((request.occurrence || request.displayTarget) && viewer.querySelector(RUBY_ANNOTATION_SELECTOR));
-  const canonical = request.occurrence
-    ? resolveOccurrence(index, request.occurrence, hasRuby)
-    : resolveExactTextHits(index.codePoints, request.textHits ?? []);
+  const { occurrence, textHits, displayTarget } = request;
+  if (displayTarget && displayTarget.projectionVersion !== projectionVersion) return null;
+  const hasRuby = Boolean(viewer.querySelector?.(RUBY_ANNOTATION_SELECTOR));
+  const canonical = resolveMatches(index, hasRuby, (points) => occurrence
+    ? resolveSearchOccurrence(points, occurrence)
+    : resolveExactTextHits(points, textHits ?? []));
   if (!canonical?.length) return null;
   let paintIndex = index;
   let matches: Match[] = canonical;
-  if (request.displayTarget) {
+  if (displayTarget) {
     paintIndex = buildVisibleTextIndex(doc, viewer);
-    const display = resolveOccurrence(paintIndex, request.displayTarget.occurrence, hasRuby);
+    const display = resolveMatches(paintIndex, hasRuby, (points) => resolveSearchOccurrence(points, displayTarget.occurrence));
     if (!display) return null;
     matches = display;
   }

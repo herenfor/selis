@@ -9,6 +9,7 @@ import {
   type ParsedCfi,
 } from "./epubCfi";
 import { CHAPTER_1, CHAPTER_2, OPF } from "./epubCfi.fixture";
+import { buildVisibleTextIndex, resolveTextAnchorOffset } from "../textAnchor";
 
 // Generated from these exact fixtures by Readest v0.12.20's pinned foliate-js
 // (readest/foliate-js b34a0aa, epubcfi.js fromElements/fromRange/joinIndir).
@@ -109,6 +110,19 @@ describe("CFI → visible-codepoints-no-whitespace-v1", () => {
     const moved = resolveCfiInDocument(chapters[1], collapseCfi(parseEpubCfi("epubcfi(/6/4!/4/99[p2]/1:11)")!)[1]);
     expect(moved?.idCorrected).toBe(true);
     expect(new ChapterTextIndex(chapters[1]).offsetAt(moved!.point)).toBe(11);
+  });
+
+  it("restores a CFI-derived bookmark past the live chapter length after the reader hides text", () => {
+    const html = '<html><head/><body><p>开头</p><p class="hidden">这里最后被隐藏</p><p>😀尾声</p></body></html>';
+    const doc = xml(html, "application/xhtml+xml");
+    const cfi = parseEpubCfi("epubcfi(/6/2!/4/6/1:2)")!;
+    const imported = new ChapterTextIndex(doc);
+    const point = resolveCfiInDocument(doc, collapseCfi(cfi)[1])!.point;
+    const offset = imported.offsetAt(point)!;
+    doc.querySelector(".hidden")!.setAttribute("hidden", "");
+    const live = buildVisibleTextIndex(doc, doc.querySelector("body")!);
+    expect(offset).toBeGreaterThan(live.totalChars);
+    expect(resolveTextAnchorOffset(live, { textOffset: offset, textSnippet: imported.snippetAt(offset) })).toBe(3);
   });
 
   it("returns nothing for missing nodes or offsets past the text instead of clamping", () => {

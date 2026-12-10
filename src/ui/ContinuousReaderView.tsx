@@ -139,14 +139,7 @@ export interface ContinuousReaderViewProps {
   onNavigationUnresolved?(reported: boolean, ticket: RestoreReportTicket | null): void;
   /** 通知宿主恢复失败定位后的进度保存，不通过采样比例推断用户输入。 */
   onUserReadingPositionChange?(ticket: RestoreReportTicket | null): void;
-  initialAnchor?: {
-    index: number;
-    ratio: number;
-    anchorTextOffset: number | null;
-    anchorTextSnippet: string | null;
-    /** B-155：纯图片页可选的媒体身份锚点，与文本锚点二选一优先文本。 */
-    mediaAnchor?: MediaReadingAnchor | null;
-  } | null;
+  initialAnchor?: PersistedNavigationAnchor | null;
   initialPage?: number | null;
   /** 本次打开/恢复的不可变身份；没有显式恢复时为 null。 */
   restoreTicket?: RestoreReportTicket | null;
@@ -1387,6 +1380,10 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
       // 宿主几何；R2：搜索不再调用会改内部 scrollTop/采样/提前通知的完整
       // navigateToSearchTarget，只应用同一份 ranges。
       let preciseStatus: PreciseNavigationStatus | null = null;
+      const requestedAnchor = ticket.target.kind === "anchor" || ticket.target.kind === "note" ? ticket.target.anchor : null;
+      const readingAnchor = requestedAnchor?.textCoordinates === "corpus"
+        ? slot.paginator.resolveCorpusNavigationAnchor(requestedAnchor)
+        : requestedAnchor;
       if (ticket.target.kind === "search") {
         preciseStatus = slot.paginator.applySearchTargetHighlight(ticket.target.request);
         if (preciseStatus !== "located" && preciseStatus !== "unsupported-highlight") {
@@ -1395,11 +1392,8 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
         }
       } else if (ticket.target.kind === "fragment") {
         slot.paginator.navigateWithinCurrentChapter({ fragment: ticket.target.fragment });
-      } else if (
-        (ticket.target.kind === "anchor" || ticket.target.kind === "note") &&
-        ticket.target.anchor
-      ) {
-        slot.paginator.setReadingAnchor(slot.path, ticket.target.anchor);
+      } else if (readingAnchor) {
+        slot.paginator.setReadingAnchor(slot.path, readingAnchor);
       } else if (ticket.target.kind === "content-fraction" && contentFractionResult) {
         slot.paginator.setReadingAnchor(slot.path, contentFractionResult.anchor);
       }
@@ -1412,12 +1406,7 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
       });
       pendingSpotRef.current = null;
       const screenY = box.top + contentY - accepted;
-      const targetAnchor =
-        (ticket.target.kind === "anchor" || ticket.target.kind === "note")
-          ? ticket.target.anchor
-          : ticket.target.kind === "content-fraction" && contentFractionResult
-            ? contentFractionResult.anchor
-            : null;
+      const targetAnchor = readingAnchor ?? contentFractionResult?.anchor;
       const text = targetAnchor && targetAnchor.anchorTextOffset !== null
         ? {
             index: targetAnchor.index,
@@ -2643,18 +2632,21 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
           const box = layoutRef.current.boxFor(slot.key);
           if (!box) return false;
 
+          let readingAnchor = options.readingAnchor;
           const hasSemanticTextAnchor = Boolean(
-            options.readingAnchor &&
-              (options.readingAnchor.anchorTextOffset !== null ||
-                options.readingAnchor.anchorTextSnippet !== null),
+            readingAnchor &&
+              (readingAnchor.anchorTextOffset !== null || readingAnchor.anchorTextSnippet !== null),
           );
           const semanticTarget = hasSemanticTextAnchor || Boolean(options.mediaAnchor);
           let contentY: number | null = null;
           if (options.toStart) contentY = 0;
           else if (options.fragment !== undefined) {
             contentY = slot.paginator.resolveFragmentContentY(options.fragment);
-          } else if (options.readingAnchor) {
-            contentY = slot.paginator.resolvePersistedAnchorContentY(options.readingAnchor);
+          } else if (readingAnchor) {
+            if (readingAnchor.textCoordinates === "corpus") {
+              readingAnchor = slot.paginator.resolveCorpusNavigationAnchor(readingAnchor);
+            }
+            if (readingAnchor) contentY = slot.paginator.resolvePersistedAnchorContentY(readingAnchor);
           }
           if (contentY === null && options.mediaAnchor) {
             contentY = slot.paginator.resolveMediaAnchorContentY(options.mediaAnchor);
@@ -2692,19 +2684,19 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
             slot.paginator.navigateWithinCurrentChapter({ toStart: true });
           } else if (options.fragment !== undefined) {
             slot.paginator.navigateWithinCurrentChapter({ fragment: options.fragment });
-          } else if (options.readingAnchor) {
-            slot.paginator.setReadingAnchor(slot.path, options.readingAnchor);
+          } else if (readingAnchor) {
+            slot.paginator.setReadingAnchor(slot.path, readingAnchor);
           }
           const screenY = box.top + contentY - accepted;
-          const text = options.readingAnchor && options.readingAnchor.anchorTextOffset !== null
+          const text = readingAnchor && readingAnchor.anchorTextOffset !== null
             ? {
-                index: options.readingAnchor.index,
-                ratio: options.readingAnchor.ratio,
-                charsRead: options.readingAnchor.anchorTextOffset,
+                index: readingAnchor.index,
+                ratio: readingAnchor.ratio,
+                charsRead: readingAnchor.anchorTextOffset,
                 totalChars: slot.paginator.totalChars,
                 mediaUnits: 0,
-                textOffset: options.readingAnchor.anchorTextOffset,
-                textSnippet: options.readingAnchor.anchorTextSnippet,
+                textOffset: readingAnchor.anchorTextOffset,
+                textSnippet: readingAnchor.anchorTextSnippet,
               }
             : null;
           const media = options.mediaAnchor ?? null;

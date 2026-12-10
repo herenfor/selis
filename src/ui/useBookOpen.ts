@@ -16,6 +16,7 @@ import { IS_AI_EDITION } from "../config/edition";
 import type { Book } from "../core/types";
 import type { ResolvedCrossBookSearchHit } from "../features/ai/indexing/indexStore";
 import { getRuntimeCapabilities } from "../platform/runtimeCapabilities";
+import type { PersistedNavigationAnchor as PersistedReaderAnchor } from "../render/navigationAnchor";
 import type { MediaReadingAnchor } from "../render/paginator";
 import { ResourceServer } from "../render/resources";
 import { bookOpenErrorMessage, describeBookOpenFailure, type BookOpenFailure } from "./bookOpenFailure";
@@ -54,15 +55,6 @@ type AppPhase =
   | { phase: "ready" };
 
 type ReaderHistoryPosition = ReaderNavigationPosition;
-
-type PersistedReaderAnchor = {
-  index: number;
-  ratio: number;
-  anchorTextOffset: number | null;
-  anchorTextSnippet: string | null;
-  /** B-155：纯图片页的可选媒体身份/比例；旧记录可读，缺省即低精度。 */
-  mediaAnchor?: MediaReadingAnchor | null;
-};
 
 type ToPersistedReaderAnchor = (value: {
   index?: number | null;
@@ -278,7 +270,8 @@ export function useBookOpen({
       shelfId: string | null,
       countCacheKey: string | null,
       baselineProgressPct: number,
-      freshTextProfile = false
+      freshTextProfile = false,
+      openAtCorpusAnchor = false,
     ) => {
       if (
         activeSessionRef.current &&
@@ -333,13 +326,15 @@ export function useBookOpen({
       setSpineIndex(start);
       setAnchor(undefined);
       setInitialPage(saved?.page ?? 0);
-      setInitialAnchor(toPersistedReaderAnchor(saved?.anchor));
+      const initialAnchor = toPersistedReaderAnchor(saved?.anchor);
+      setInitialAnchor(initialAnchor && openAtCorpusAnchor ? { ...initialAnchor, textCoordinates: "corpus" } : initialAnchor);
       // 没有正文/元素/媒体目标（新书、章首、旧页码、固定版式）：按正常开章结算。
-      startRestore(generation, spineItemPath(b, start) ?? "", b.fixedLayout || !toPersistedReaderAnchor(saved?.anchor));
+      startRestore(generation, spineItemPath(b, start) ?? "", b.fixedLayout || !initialAnchor);
       lastStablePositionRef.current = {
         spineIndex: start,
         page: saved?.page ?? 0,
-        anchor: toPersistedReaderAnchor(saved?.anchor),
+        // Search offsets aren't reading positions until the renderer maps them.
+        anchor: openAtCorpusAnchor ? null : initialAnchor,
       };
       dispatchReaderSession({ type: "open" });
       setCurrentShelfId(shelfId);
@@ -794,6 +789,7 @@ export function useBookOpen({
             entry.progressPct,
           ),
           textEncodingOverride !== undefined,
+          preciseRequestId !== null,
         );
         if (candidateLease) {
           activeProgressLeaseRef.current = candidateLease;

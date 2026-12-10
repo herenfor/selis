@@ -27,6 +27,7 @@ import {
   type RestoreReportTicket,
 } from "../render/paginator";
 import type { ResourceServer } from "../render/resources";
+import type { PersistedNavigationAnchor } from "../render/navigationAnchor";
 import { chapterPaginatorDefaults, iframeRectToHost } from "./chapterPaginatorConfig";
 import { arrowKeyDirection, effectivePageProgression, normalizeTurnAnimation, type ReaderSettings, type TurnAnimation } from "../render/settings";
 import { textProjectionVersion, type CompiledTextProjection } from "../render/textProjection/compile";
@@ -349,14 +350,7 @@ export interface ReaderViewProps {
     exact: boolean;
   }): void;
   /** 打开书时恢复的阅读锚点（可选，页码之外的精确定位） */
-  initialAnchor?: {
-    index: number;
-    ratio: number;
-    anchorTextOffset: number | null;
-    anchorTextSnippet: string | null;
-    /** B-155：纯图片页可选的媒体身份/比例；文本锚点优先。 */
-    mediaAnchor?: MediaReadingAnchor | null;
-  } | null;
+  initialAnchor?: PersistedNavigationAnchor | null;
   /** Legacy page fallback; paginator consumes it only after both anchors fail. */
   initialPage?: number | null;
   /** 连续模式恢复初始对齐：reading-line 对齐到 20% 阅读线（书签恢复专用），context 对齐到顶部微小 inset（默认） */

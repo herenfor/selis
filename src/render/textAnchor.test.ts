@@ -66,6 +66,43 @@ describe("visible text anchor index", () => {
     expect(resolveTextAnchorOffset(index, { textOffset: 5, textSnippet: "不存在" })).toBeNull();
   });
 
+  it("maps corpus snippets across ruby without changing native anchor coordinates", () => {
+    const { document, viewer } = chapter("<p>甲<ruby>律<rt>りつ</rt></ruby>乙<ruby>法<rt>ほう</rt></ruby>丙</p>");
+    const index = buildVisibleTextIndex(document, viewer);
+    expect(resolveTextAnchorOffset(index, { textOffset: 2, textSnippet: "乙法丙", textCoordinates: "corpus" })).toBe(4);
+    expect(resolveTextAnchorOffset(index, { textOffset: 3, textSnippet: "乙法丙", textCoordinates: "corpus" })).toBe(4);
+    expect(resolveTextAnchorOffset(index, { textOffset: 2, textSnippet: index.snippetAt(2) })).toBe(2);
+  });
+
+  it("relocates native bookmarks in DOM coordinates even if the corpus offset matches exactly", () => {
+    const { document, viewer } = chapter("<p>甲<ruby>乙<rt>同前</rt></ruby>丙同</p>");
+    const index = buildVisibleTextIndex(document, viewer);
+    const bookmark = { textOffset: 3, textSnippet: "同" };
+    expect(resolveTextAnchorOffset(index, bookmark)).toBe(2);
+    expect(resolveTextRangeOffsets(index, {
+      startTextOffset: 3, startTextSnippet: "同", endTextOffset: 4, endTextSnippet: "同",
+    })).toEqual({ start: 2, end: 3 });
+    expect(resolveTextAnchorOffset(index, { ...bookmark, textCoordinates: "corpus" })).toBe(5);
+  });
+
+  it("does not accept a ruby reading as a corpus snippet or offset-only target", () => {
+    const { document, viewer } = chapter("<p>甲<ruby>乙<rt>同</rt></ruby>同<ruby>丙<rt>末</rt></ruby></p>");
+    const index = buildVisibleTextIndex(document, viewer);
+    const corpus = { textOffset: 2, textSnippet: "同", textCoordinates: "corpus" } as const;
+    expect(resolveTextAnchorOffset(index, corpus)).toBe(3);
+    expect(resolveTextAnchorOffset(index, { ...corpus, textSnippet: "末" })).toBeNull();
+    expect(resolveTextAnchorOffset(index, { ...corpus, textSnippet: null })).toBe(3);
+    expect(resolveTextAnchorOffset(index, { ...corpus, textOffset: 4, textSnippet: null })).toBe(4);
+  });
+
+  it("relocates a bookmark whose old offset lies past the visible chapter end", () => {
+    const { document, viewer } = chapter("<p>前文</p><note><aside>隐藏注释</aside></note><p>尾声</p>");
+    const index = buildVisibleTextIndex(document, viewer);
+    expect(index.text).toBe("前文尾声");
+    expect(resolveTextAnchorOffset(index, { textOffset: 6, textSnippet: "尾声" })).toBe(2);
+    expect(resolveTextAnchorOffset(index, { textOffset: 6, textSnippet: "缺失" })).toBeNull();
+  });
+
   it("stores an exclusive range with a backward end snippet and recovers after bounded drift", () => {
     const { document, viewer } = chapter("<p><span>甲😀乙</span><span>丙丁</span></p>");
     const index = buildVisibleTextIndex(document, viewer);
@@ -88,6 +125,15 @@ describe("visible text anchor index", () => {
     expect(index.text).toBe("甲😀乙");
     expect(index.totalChars).toBe(3);
     expect(index.snippetBefore(3)).toBe("甲😀乙");
+  });
+
+  it("recovers chapter-end ranges from snippets or a quote despite stale offsets", () => {
+    const { document, viewer } = chapter(`<p>前文</p><note><aside>${"注".repeat(5000)}</aside></note><p>😀尾声</p>`);
+    const index = buildVisibleTextIndex(document, viewer);
+    const anchor = { startTextOffset: 5002, endTextOffset: 5005, startTextSnippet: "😀尾声", endTextSnippet: "😀尾声" };
+    expect(resolveTextRangeOffsets(index, anchor)).toEqual({ start: 2, end: 5 });
+    expect(resolveTextRangeOffsets(index, { ...anchor, startTextSnippet: "旧内容" }, "😀 尾声")).toEqual({ start: 2, end: 5 });
+    expect(resolveTextRangeOffsets(index, { ...anchor, endTextSnippet: null })).toBeNull();
   });
 
   it("rejects both raw and normalized selections beyond the storage limit", () => {
