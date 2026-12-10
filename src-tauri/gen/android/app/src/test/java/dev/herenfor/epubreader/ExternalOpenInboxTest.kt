@@ -9,14 +9,14 @@ class ExternalOpenInboxTest {
   @Test
   fun acceptsEpubByMimeOrExtension() {
     assertTrue(isSupportedExternalOpen(Intent.ACTION_VIEW, "content", "application/epub+zip", null))
-    assertTrue(isSupportedExternalOpen(Intent.ACTION_VIEW, "file", null, "/storage/Books/Novel.EPUB"))
+    assertTrue(isSupportedExternalOpen(Intent.ACTION_VIEW, "content", null, "Novel.EPUB"))
   }
 
   @Test
   fun acceptsTxtByMimeOrExtension() {
     assertTrue(isSupportedExternalOpen(Intent.ACTION_VIEW, "content", "text/plain", "42"))
     assertTrue(isSupportedExternalOpen(Intent.ACTION_VIEW, "content", "text/plain; charset=utf-8", null))
-    assertTrue(isSupportedExternalOpen(Intent.ACTION_VIEW, "file", null, "/storage/Download/Novel.TXT"))
+    assertTrue(isSupportedExternalOpen(Intent.ACTION_VIEW, "content", null, "Novel.TXT"))
   }
 
   @Test
@@ -35,5 +35,6 @@ class ExternalOpenInboxTest {
     assertFalse(isSupportedExternalOpen(Intent.ACTION_VIEW, "content", "application/octet-stream", "book.bin"))
     assertFalse(isSupportedExternalOpen(Intent.ACTION_VIEW, "file", null, "/storage/Download/notes.log"))
     assertFalse(isSupportedExternalOpen(Intent.ACTION_VIEW, "file", null, null))
+    assertFalse(isSupportedExternalOpen(Intent.ACTION_VIEW, "file", "text/plain", "Novel.TXT"))
   }
 }

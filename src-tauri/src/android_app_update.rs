@@ -1,9 +1,9 @@
 //! Android in-app update bridge.
 //!
 //! The Kotlin `AppUpdatePlugin` downloads with `DownloadManager`, checks the
-//! file (SHA-256, package name, signing certificate, higher versionCode) and
-//! hands it to the system installer. This side only forwards a fixed set of
-//! actions and refuses download addresses outside this app's GitHub releases
+//! app-private copy (SHA-256, package name, signing certificate, higher
+//! versionCode) and hands that copy to the system installer. This side only
+//! forwards fixed actions and accepts addresses from this app's GitHub releases
 //! (an update test build may add its compiled-in test base).
 
 const ACTIONS: &[&str] = &[

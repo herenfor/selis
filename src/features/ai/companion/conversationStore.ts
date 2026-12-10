@@ -15,6 +15,8 @@ export interface MemoryEntry {
 export interface ConversationSegment {
   id: string;
   version: 1;
+  /** Set only on segments derived in single-book mode. */
+  bookHash?: string;
   createdAt: number;
   sources: Array<{ exchangeId: string; revision: number }>;
   through: [number, string];
@@ -45,9 +47,9 @@ export async function putExchange(exchange: SavedExchange): Promise<void> {
       if (!entry) return;
       const segment = entry.value as ConversationSegment;
       const old = previous.result as SavedExchange;
-      if (segment.through[0] > old.createdAt || segment.through[0] === old.createdAt && segment.through[1] >= old.id
-        || segment.sources.some(source => source.exchangeId === exchange.id
-          && source.revision !== (exchange.revision ?? 1))) entry.delete();
+      if ((segment.bookHash === undefined || segment.bookHash === old.context?.bookHash
+        || segment.bookHash === exchange.context?.bookHash)
+        && (segment.through[0] > old.createdAt || segment.through[0] === old.createdAt && segment.through[1] >= old.id)) entry.delete();
       entry.continue();
     };
   };
@@ -58,7 +60,8 @@ export async function putExchange(exchange: SavedExchange): Promise<void> {
 
 /** Each record is separate; UI pagination and request budgets never prune disk history. */
 export async function readExchanges(options: { before?: ConversationCursor; after?: ConversationCursor;
-  limit?: number; tokenBudget?: number; oldestFirst?: boolean; completedOnly?: boolean; query?: string } = {}): Promise<SavedExchange[]> {
+  limit?: number; tokenBudget?: number; oldestFirst?: boolean; completedOnly?: boolean; query?: string;
+  bookHash?: string } = {}): Promise<SavedExchange[]> {
   const db = await openCompanionDatabase();
   return new Promise((resolve, reject) => {
     const tx = db.transaction("exchanges");
@@ -71,6 +74,7 @@ export async function readExchanges(options: { before?: ConversationCursor; afte
       const entry = cursor.result;
       if (!entry) return;
       const exchange = entry.value as SavedExchange;
+      if (options.bookHash !== undefined && exchange.context?.bookHash !== options.bookHash) { entry.continue(); return; }
       if (options.completedOnly && exchange.interrupted) { entry.continue(); return; }
       if (options.query && !`${exchange.question}\n${exchange.interrupted ? "" : exchange.answer}`.toLocaleLowerCase()
         .includes(options.query.toLocaleLowerCase())) { entry.continue(); return; }
@@ -83,11 +87,11 @@ export async function readExchanges(options: { before?: ConversationCursor; afte
     tx.onerror = tx.onabort = () => reject(tx.error);
   });
 }
-export async function readSegments(): Promise<ConversationSegment[]> {
+export async function readSegments(bookHash?: string): Promise<ConversationSegment[]> {
   const db = await openCompanionDatabase();
   return new Promise((resolve, reject) => {
     const request = db.transaction("segments").objectStore("segments").getAll();
-    request.onsuccess = () => resolve((request.result as ConversationSegment[]).sort((a, b) =>
+    request.onsuccess = () => resolve((request.result as ConversationSegment[]).filter(segment => segment.bookHash === bookHash).sort((a, b) =>
       a.through[0] - b.through[0] || a.through[1].localeCompare(b.through[1])));
     request.onerror = () => reject(request.error);
   });
@@ -104,7 +108,8 @@ export async function publishSegment(segment: ConversationSegment): Promise<bool
     const request = tx.objectStore("exchanges").get(source.exchangeId);
     request.onsuccess = () => {
       const exchange = request.result as SavedExchange | undefined;
-      valid &&= !!exchange && !exchange.interrupted && (exchange.revision ?? 1) === source.revision;
+      valid &&= !!exchange && !exchange.interrupted && (exchange.revision ?? 1) === source.revision
+        && (segment.bookHash === undefined || exchange.context?.bookHash === segment.bookHash);
       if (--remaining === 0 && valid) tx.objectStore("segments").put(segment);
     };
   }

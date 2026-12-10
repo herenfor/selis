@@ -1,12 +1,15 @@
 package dev.herenfor.epubreader
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import android.os.Process
 import android.provider.DocumentsContract
+import android.system.Os
 import androidx.activity.result.ActivityResult
-import androidx.core.content.FileProvider
 import app.tauri.annotation.ActivityCallback
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
@@ -27,10 +30,8 @@ class OpenReadOnlyArgs {
     lateinit var uri: String
 }
 
-@InvokeArg
-class StagedBookUriArgs {
-    lateinit var path: String
-}
+internal fun isOwnFileProvider(context: Context, uri: Uri): Boolean =
+    uri.authority?.substringAfter('@') == "${context.packageName}.fileprovider"
 
 @InvokeArg
 class WriteTextArgs {
@@ -88,7 +89,8 @@ class AndroidUriBridgePlugin(private val activity: Activity) : Plugin(activity) 
                     addCategory(Intent.CATEGORY_OPENABLE)
                     type = "*/*"
                     putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                        Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
                 }
                 startActivityForResult(invoke, intent, "linkDocumentsResult")
             } catch (error: Exception) {
@@ -114,7 +116,7 @@ class AndroidUriBridgePlugin(private val activity: Activity) : Plugin(activity) 
         ioExecutor.execute {
             val documents = JSONArray()
             for (uri in uris) {
-                if (uri.scheme != "content") continue
+                if (uri.scheme != "content" || isOwnFileProvider(activity, uri)) continue
                 documents.put(JSObject().apply {
                     put("uri", uri.toString())
                     queryDisplayName(uri)?.let { put("fileName", it) }
@@ -199,6 +201,38 @@ class AndroidUriBridgePlugin(private val activity: Activity) : Plugin(activity) 
     private fun hasPersistedDocumentRead(uri: Uri): Boolean =
         activity.contentResolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission }
 
+    private fun canDeleteBoundDocument(uri: Uri): Boolean {
+        val write = Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        if (uri.scheme != "content" || !DocumentsContract.isDocumentUri(activity, uri) ||
+            activity.checkUriPermission(uri, Process.myPid(), Process.myUid(), write) != PackageManager.PERMISSION_GRANTED) {
+            return false
+        }
+        val mime = DocumentsContract.Document.COLUMN_MIME_TYPE
+        val flags = DocumentsContract.Document.COLUMN_FLAGS
+        return activity.contentResolver.query(uri, arrayOf(mime, flags), null, null, null)?.use { cursor ->
+            cursor.moveToFirst() && cursor.getString(0)?.let { it != DocumentsContract.Document.MIME_TYPE_DIR } == true &&
+                (cursor.getInt(1) and DocumentsContract.Document.FLAG_SUPPORTS_DELETE) != 0
+        } ?: false
+    }
+
+    @Command
+    fun boundDocumentDeletable(invoke: Invoke) = checkBoundDocumentDelete(invoke, false)
+
+    @Command
+    fun deleteBoundDocument(invoke: Invoke) = checkBoundDocumentDelete(invoke, true)
+
+    private fun checkBoundDocumentDelete(invoke: Invoke, delete: Boolean) {
+        val uri = Uri.parse(invoke.parseArgs(OpenReadOnlyArgs::class.java).uri)
+        ioExecutor.execute {
+            val ok = try {
+                canDeleteBoundDocument(uri) && (!delete || DocumentsContract.deleteDocument(activity.contentResolver, uri))
+            } catch (_: Exception) {
+                false
+            }
+            postResponse { invoke.resolve(JSObject().apply { put("ok", ok) }) }
+        }
+    }
+
     @Command
     fun retainDocumentRead(invoke: Invoke) {
         val uri = Uri.parse(invoke.parseArgs(OpenReadOnlyArgs::class.java).uri)
@@ -206,7 +240,12 @@ class AndroidUriBridgePlugin(private val activity: Activity) : Plugin(activity) 
             try {
                 val existed = hasPersistedDocumentRead(uri)
                 if (!existed) {
-                    activity.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    val read = Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    try {
+                        activity.contentResolver.takePersistableUriPermission(uri, read or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                    } catch (_: SecurityException) {
+                        activity.contentResolver.takePersistableUriPermission(uri, read)
+                    }
                 }
                 postResponse { invoke.resolve(JSObject().apply { put("newlyRetained", !existed) }) }
             } catch (error: SecurityException) {
@@ -219,10 +258,12 @@ class AndroidUriBridgePlugin(private val activity: Activity) : Plugin(activity) 
     fun releaseDocumentRead(invoke: Invoke) {
         val uri = Uri.parse(invoke.parseArgs(OpenReadOnlyArgs::class.java).uri)
         ioExecutor.execute {
-            try {
-                activity.contentResolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            } catch (_: SecurityException) {
-                // Revoked outside the app.
+            for (mode in listOf(Intent.FLAG_GRANT_READ_URI_PERMISSION, Intent.FLAG_GRANT_WRITE_URI_PERMISSION)) {
+                try {
+                    activity.contentResolver.releasePersistableUriPermission(uri, mode)
+                } catch (_: SecurityException) {
+                    // Missing or revoked outside the app.
+                }
             }
             postResponse { invoke.resolve(JSObject()) }
         }
@@ -240,28 +281,6 @@ class AndroidUriBridgePlugin(private val activity: Activity) : Plugin(activity) 
         }
     }
 
-    /**
-     * A content URI for a book extracted from a Readest backup, so the document
-     * importer reads it like a picked file. Only files under this app's own
-     * readest-staging cache folder are accepted.
-     */
-    @Command
-    fun stagedBookUri(invoke: Invoke) {
-        val args = invoke.parseArgs(StagedBookUriArgs::class.java)
-        try {
-            val root = File(activity.cacheDir, "readest-staging").canonicalFile
-            val file = File(args.path).canonicalFile
-            if (!file.isFile || !file.path.startsWith(root.path + File.separator)) {
-                invoke.reject("not a staged book")
-                return
-            }
-            val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", file)
-            invoke.resolve(JSObject().apply { put("uri", uri.toString()) })
-        } catch (error: Throwable) {
-            invoke.reject(error.message ?: "unable to share staged book")
-        }
-    }
-
     @Command
     fun openReadOnly(invoke: Invoke) {
         val args = invoke.parseArgs(OpenReadOnlyArgs::class.java)
@@ -274,7 +293,7 @@ class AndroidUriBridgePlugin(private val activity: Activity) : Plugin(activity) 
         var rawFd = -1
         try {
             val parsedUri = Uri.parse(uri)
-            val displayName = queryDisplayName(parsedUri)
+            requireExternalContentUri(parsedUri)
             val afd = activity.contentResolver.openAssetFileDescriptor(
                 parsedUri,
                 "r"
@@ -282,6 +301,10 @@ class AndroidUriBridgePlugin(private val activity: Activity) : Plugin(activity) 
             try {
                 val pfd = afd.parcelFileDescriptor
                     ?: throw IOException("content provider returned no parcel file descriptor")
+                if (Os.fstat(pfd.fileDescriptor).st_uid == Process.myUid()) {
+                    throw SecurityException("app-owned file descriptors are not accepted")
+                }
+                val displayName = queryDisplayName(parsedUri)
                 val startOffset = afd.startOffset
                 val declaredLength = afd.declaredLength
                 rawFd = pfd.detachFd()
@@ -313,6 +336,12 @@ class AndroidUriBridgePlugin(private val activity: Activity) : Plugin(activity) 
         }
     }
 
+    private fun requireExternalContentUri(uri: Uri) {
+        if (uri.scheme != "content" || isOwnFileProvider(activity, uri)) {
+            throw SecurityException("only external content URIs are accepted")
+        }
+    }
+
     // Display names are metadata, not URI paths. Some providers omit the
     // column; that must not prevent an otherwise readable document import.
     private fun queryDisplayName(uri: Uri): String? = try {
@@ -336,7 +365,9 @@ class AndroidUriBridgePlugin(private val activity: Activity) : Plugin(activity) 
     private fun writeTextOnWorker(invoke: Invoke, uri: String, text: String) {
         try {
             val bytes = text.toByteArray(Charsets.UTF_8)
-            val pfd = activity.contentResolver.openFileDescriptor(Uri.parse(uri), "wt")
+            val target = Uri.parse(uri)
+            requireExternalContentUri(target)
+            val pfd = activity.contentResolver.openFileDescriptor(target, "wt")
                 ?: throw IOException("content provider returned no write descriptor")
             // AutoCloseOutputStream owns the fd and close errors must propagate
             // before the invoke is resolved as successful.
@@ -364,7 +395,7 @@ class AndroidUriBridgePlugin(private val activity: Activity) : Plugin(activity) 
         ioExecutor.execute {
             try {
                 val uri = Uri.parse(args.uri)
-                if (uri.scheme != "content") throw IOException("only content URIs are accepted")
+                requireExternalContentUri(uri)
                 val deleted = if (DocumentsContract.isDocumentUri(activity, uri)) {
                     DocumentsContract.deleteDocument(activity.contentResolver, uri)
                 } else {
@@ -402,7 +433,9 @@ class AndroidUriBridgePlugin(private val activity: Activity) : Plugin(activity) 
                 throw IOException("staged source is not a regular file")
             }
             FileInputStream(source).use { input ->
-                val pfd = activity.contentResolver.openFileDescriptor(Uri.parse(uri), "wt")
+                val target = Uri.parse(uri)
+                requireExternalContentUri(target)
+                val pfd = activity.contentResolver.openFileDescriptor(target, "wt")
                     ?: throw IOException("content provider returned no write descriptor")
                 // AutoCloseOutputStream owns the fd; close failures must reject
                 // before Rust can treat the destination as complete.
@@ -436,6 +469,7 @@ class AndroidUriBridgePlugin(private val activity: Activity) : Plugin(activity) 
     ) {
         try {
             val tree = Uri.parse(treeUri)
+            requireExternalContentUri(tree)
             val parentDocumentId = requestedParentDocumentId
                 ?.takeIf { it.isNotBlank() }
                 ?: DocumentsContract.getTreeDocumentId(tree)

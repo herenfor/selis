@@ -635,6 +635,36 @@ describe("CP-I portable ShelfStore facade", () => {
     expect(after.books[HASH].progress.versions[0].value?.progressPctHint).toBe(40);
     expect(after.organization.folders[folderId].name.value).toBe("箱");
   });
+  test.each(["single", "batch"] as const)("%s deletion purges archive-only books and their visibility flags", async (mode) => {
+    const legacy = new FakeLegacyStore([]);
+    const service = new PortableStateService(new MemoryPortableStateStorage());
+    await activatePortableShelfStore(legacy, service);
+    const store = new PortableShelfStore(legacy, service);
+    const hashes = [HASH, "b".repeat(64), "c".repeat(64)];
+    const targets = hashes.slice(0, mode === "single" ? 1 : 2);
+    const remaining = hashes.slice(targets.length);
+    const records = hashes.map((contentHash) => ({
+      ...entry(), contentHash, anchorTextOffset: 5, anchorTextSnippet: "hello", bookmarks: [],
+    }));
+
+    const imported = await store.replacePortableRecords(records);
+    expect(await legacy.list()).toEqual([]);
+    expect(imported.entries).toHaveLength(hashes.length);
+    for (const hash of hashes) {
+      expect(imported.entries).toContainEqual(expect.objectContaining({ id: hash, available: false, progressPct: 25 }));
+    }
+    await store.applyOrganization({ type: "setFavorite", contentHashes: hashes, value: true });
+
+    if (mode === "single") await store.deleteBook(targets[0]);
+    else await store.deleteBooks(targets);
+
+    expect((await store.list()).map(({ id }) => id).sort()).toEqual(remaining);
+    expect(await service.listLocalVisibleHashes()).toEqual(remaining);
+    const state = await service.snapshot();
+    expect(Object.keys(state.books).sort()).toEqual(remaining);
+    expect(Object.keys(state.organization.books).sort()).toEqual(remaining);
+  });
+
   test("review_stale progress samples preserve the newer position and allow exit", async () => {
     const legacy = new FakeLegacyStore([entry()]);
     const service = new PortableStateService(new MemoryPortableStateStorage());
@@ -1181,6 +1211,7 @@ describe("CP-I portable ShelfStore facade", () => {
 
     // Deleting a book evicts it from the local cache.
     await compatStore.deleteBook(LOCAL_ID);
+    expect((await service.snapshot()).books[HASH]).toBeUndefined();
     listSpy.mockClear();
     await expect(compatStore.prepareProgressSession(LOCAL_ID, { kind: "empty" })).rejects.toThrow("书架中没有这本书");
     expect(listSpy).toHaveBeenCalledTimes(1);

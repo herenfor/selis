@@ -1,6 +1,7 @@
 use super::address_selection::{collect_local_addresses, LanAddressInfo, LocalAddress};
 use super::bulk_policy::{
     validate_inventory_reply, CompactCommit, PolicyError, RemotePhase, SpaceBudget, INVENTORY_CHUNK,
+    LAN_TRANSFER_BYTE_LIMIT,
 };
 use super::connection::{LanConnection, LanIo};
 use super::error::LanSaveError;
@@ -25,11 +26,13 @@ use std::collections::HashMap;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use subtle::ConstantTimeEq;
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Manager, Runtime};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::Semaphore;
+use tokio::task::JoinSet;
 use tokio_rustls::{TlsAcceptor, TlsConnector};
 mod rounds;
 pub(crate) use rounds::cancel_transfer;
@@ -37,6 +40,8 @@ pub(crate) use rounds::cancel_transfer;
 const PAIRING_TIMEOUT: Duration = Duration::from_secs(3 * 60);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_PENDING_HANDSHAKES: usize = 8;
+const MAX_INVENTORY_CHUNKS: usize = 512;
 const ACCEPT_WAIT_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const JS_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 
@@ -382,65 +387,71 @@ async fn host_accept_loop<R: Runtime>(
     session: Arc<LanSession>,
     lease: &WorkerLease,
 ) -> Result<(), LanSaveError> {
-    let deadline = Instant::now() + PAIRING_TIMEOUT;
-    loop {
-        if session.is_close_requested() {
-            return Err(LanSaveError::cancelled());
+    let acceptor = TlsAcceptor::from(Arc::new(identity.server_config()?));
+    let connection = await_pairing(listener, acceptor, &session).await?;
+    lease
+        .while_open(|| -> Result<(), LanSaveError> {
+            session.set_connection(connection.clone())?;
+            session.gate().paired()
+        })
+        .map_err(|_| LanSaveError::cancelled())??;
+    let transfer_id = session.transfer_id()?;
+    let paired = ControlMessage::Paired {
+        session_id: session.session_id.clone(),
+        transfer_id: transfer_id.clone(),
+    };
+    tokio::select! {
+        _ = session.wait_until_closed() => return Err(LanSaveError::cancelled()),
+        result = tokio::time::timeout(HANDSHAKE_TIMEOUT, connection.write_control(&paired)) => {
+            result.map_err(|_| LanSaveError::expired("发送配对确认超时"))??;
         }
-        let remaining = deadline
-            .checked_duration_since(Instant::now())
-            .ok_or_else(|| LanSaveError::expired("等待扫码配对超时"))?;
-        let accepted = tokio::select! {
-            _ = session.wait_until_closed() => return Err(LanSaveError::cancelled()),
-            result = tokio::time::timeout(remaining, listener.accept()) => result,
-        };
-        let (tcp, _peer) = match accepted {
-            Ok(Ok(value)) => value,
-            Ok(Err(error)) => {
-                return Err(LanSaveError::network(format!("接受 TLS 连接失败：{error}")));
-            }
-            Err(_) => return Err(LanSaveError::expired("等待扫码配对超时")),
-        };
-        let connected = tokio::select! {
+    }
+    session.emit_event("paired", Some(&transfer_id), None, None, None);
+    spawn_control_reader(app, session, connection);
+    Ok(())
+}
+
+async fn await_pairing(
+    listener: TcpListener,
+    acceptor: TlsAcceptor,
+    session: &Arc<LanSession>,
+) -> Result<Arc<LanConnection>, LanSaveError> {
+    let slots = Arc::new(Semaphore::new(MAX_PENDING_HANDSHAKES));
+    let mut handshakes = JoinSet::new();
+    let deadline = tokio::time::sleep(PAIRING_TIMEOUT);
+    tokio::pin!(deadline);
+    loop {
+        tokio::select! {
             biased;
             _ = session.wait_until_closed() => return Err(LanSaveError::cancelled()),
-            result = tokio::time::timeout(HANDSHAKE_TIMEOUT, accept_peer(tcp, &identity, &session)) => result,
-        };
-        match connected {
-            Ok(Ok(connection)) => {
-                lease
-                    .while_open(|| -> Result<(), LanSaveError> {
-                        session.set_connection(connection.clone())?;
-                        session.gate().paired()
-                    })
-                    .map_err(|_| LanSaveError::cancelled())??;
-                let transfer_id = session.transfer_id()?;
-                connection
-                    .write_control(&ControlMessage::Paired {
-                        session_id: session.session_id.clone(),
-                        transfer_id: transfer_id.clone(),
-                    })
-                    .await?;
-                session.emit_event("paired", Some(&transfer_id), None, None, None);
-                spawn_control_reader(app, session, connection);
-                return Ok(());
+            _ = &mut deadline => return Err(LanSaveError::expired("等待扫码配对超时")),
+            result = handshakes.join_next(), if !handshakes.is_empty() => {
+                if let Some(Ok(Some(connection))) = result {
+                    // Dropping the set cancels all losing handshakes.
+                    return Ok(connection);
+                }
             }
-            Ok(Err(_error)) => {
-                // A failed handshake/token does not consume the one pairing
-                // opportunity. Keep the listener and code alive until timeout.
-                continue;
+            accepted = listener.accept(), if slots.available_permits() > 0 => {
+                let (tcp, _) = accepted.map_err(|error| LanSaveError::network(format!("接受 TLS 连接失败：{error}")))?;
+                // Only the listener acquires slots; workers release them.
+                let permit = slots.clone().try_acquire_owned().expect("available handshake slot");
+                let acceptor = acceptor.clone();
+                let session = session.clone();
+                handshakes.spawn(async move {
+                    let _permit = permit;
+                    tokio::time::timeout(HANDSHAKE_TIMEOUT, accept_peer(tcp, &acceptor, &session))
+                        .await.ok().and_then(Result::ok)
+                });
             }
-            Err(_) => continue,
         }
     }
 }
 
 async fn accept_peer(
     tcp: TcpStream,
-    identity: &TlsIdentity,
+    acceptor: &TlsAcceptor,
     session: &Arc<LanSession>,
 ) -> Result<Arc<LanConnection>, LanSaveError> {
-    let acceptor = TlsAcceptor::from(Arc::new(identity.server_config()?));
     let tls = acceptor
         .accept(tcp)
         .await
@@ -690,12 +701,7 @@ fn handle_offer(session: &Arc<LanSession>, message: ControlMessage) -> Result<()
     else {
         return Err(LanSaveError::protocol("预期 Offer"));
     };
-    if archive_bytes == 0 || archive_bytes > JS_SAFE_INTEGER {
-        return Err(LanSaveError::protocol("Offer archiveBytes 超出范围"));
-    }
-    if book_bytes > JS_SAFE_INTEGER {
-        return Err(LanSaveError::protocol("Offer bookBytes 超出范围"));
-    }
+    transfer_budget(archive_bytes, book_bytes)?;
     if attached_book_count > JS_SAFE_INTEGER as usize
         || reused_book_count > JS_SAFE_INTEGER as usize
         || skipped_book_count > JS_SAFE_INTEGER as usize
@@ -916,6 +922,14 @@ fn lan_library_root<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, LanSaveEr
         .map_err(|error| LanSaveError::storage(format!("无法取得应用本地数据目录：{error}")))
 }
 
+fn check_inventory_limit(index: u64, last: bool) -> Result<(), LanSaveError> {
+    let limit = MAX_INVENTORY_CHUNKS as u64;
+    if index >= limit || (index == limit - 1 && !last) {
+        return Err(LanSaveError::protocol("InventoryQuery 超出单批块数上限"));
+    }
+    Ok(())
+}
+
 fn start_inventory_query<R: Runtime>(
     app: &AppHandle<R>,
     session: &Arc<LanSession>,
@@ -943,6 +957,7 @@ fn start_inventory_query<R: Runtime>(
     if *query_index != expected_index {
         return Err(LanSaveError::protocol("InventoryQuery 序号不连续"));
     }
+    check_inventory_limit(*query_index, *last)?;
     if hashes.is_empty() || hashes.len() > super::bulk_policy::INVENTORY_CHUNK {
         return Err(LanSaveError::protocol("InventoryQuery 块大小非法"));
     }
@@ -1353,6 +1368,9 @@ async fn send_inner<R: Runtime>(
 
     let mut receiver_missing = std::collections::BTreeSet::new();
     if include_books && !selected_hashes.is_empty() {
+        if selected_hashes.len().div_ceil(INVENTORY_CHUNK) > MAX_INVENTORY_CHUNKS {
+            return Err(LanSaveError::invalid_request("选书数量超出单批传送上限"));
+        }
         session.arm_remote_wait(RemotePhase::Checking)?;
         for (index, chunk) in selected_hashes.chunks(INVENTORY_CHUNK).enumerate() {
             let query_index = index as u64;
@@ -1442,6 +1460,7 @@ async fn send_inner<R: Runtime>(
 
     heartbeat.stop().await;
 
+    transfer_budget(export.archive_bytes, export.book_bytes)?;
     let offer = ControlMessage::Offer {
         session_id: session.session_id.clone(),
         transfer_id: transfer_id.clone(),
@@ -1753,6 +1772,15 @@ fn build_send_result(
         code,
         message,
     }
+}
+
+fn transfer_budget(archive_bytes: u64, book_bytes: u64) -> Result<SpaceBudget, LanSaveError> {
+    SpaceBudget::receiving(archive_bytes, book_bytes).map_err(|_| {
+        LanSaveError::invalid_request(format!(
+            "存档或附带书籍超出单批传送范围（上限 {} GiB）",
+            LAN_TRANSFER_BYTE_LIMIT >> 30,
+        ))
+    })
 }
 
 fn space_policy_error(error: PolicyError) -> LanSaveError {
@@ -2339,6 +2367,46 @@ pub(crate) async fn host_with_bind_ip<R: Runtime>(
 #[cfg(test)]
 mod c6_wire_tests {
     use super::*;
+    #[test]
+    fn lan_enforces_transfer_and_inventory_limits() {
+        assert!(transfer_budget(LAN_TRANSFER_BYTE_LIMIT, LAN_TRANSFER_BYTE_LIMIT).is_ok());
+        assert!(transfer_budget(LAN_TRANSFER_BYTE_LIMIT + 1, 0).is_err());
+        assert!(transfer_budget(1, LAN_TRANSFER_BYTE_LIMIT + 1).is_err());
+        let last = MAX_INVENTORY_CHUNKS as u64 - 1;
+        assert!(check_inventory_limit(last - 1, false).is_ok());
+        assert!(check_inventory_limit(last, true).is_ok());
+        assert!(check_inventory_limit(last, false).is_err());
+        assert!(check_inventory_limit(last + 1, true).is_err());
+    }
+
+    #[tokio::test]
+    async fn lan_idle_tcp_peer_does_not_block_pairing() {
+        let host = Ipv4Addr::LOCALHOST;
+        let listener = TcpListener::bind((host, 0)).await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let identity = TlsIdentity::generate(host).unwrap();
+        let acceptor = TlsAcceptor::from(Arc::new(identity.server_config().unwrap()));
+        let connector = TlsConnector::from(Arc::new(client_config(&identity.fingerprint).unwrap()));
+        let session = Arc::new(LanSession::new_host(
+            new_uuid().unwrap(), random_hex_32().unwrap(), new_uuid().unwrap(), Arc::new(|_| {}),
+        ));
+        let _idle = TcpStream::connect(address).await.unwrap();
+        let authenticate = async {
+            let tcp = TcpStream::connect(address).await.unwrap();
+            let tls = connector.connect(server_name(host), tcp).await.unwrap();
+            let peer = LanConnection::new(LanIo::Client(tls));
+            peer.write_control(&ControlMessage::Hello {
+                session_id: session.session_id.clone(),
+                token: session.host_token().unwrap().to_owned(),
+            }).await.unwrap();
+            peer
+        };
+        let (paired, _peer) = tokio::time::timeout(Duration::from_secs(3), async {
+            tokio::join!(await_pairing(listener, acceptor, &session), authenticate)
+        }).await.expect("a stalled connection should not delay the valid peer");
+        assert!(paired.is_ok());
+    }
+
     #[test]
     fn c6_skipped_books_preserve_v2_summary_contract() {
         let result = SaveFileCommitResult {

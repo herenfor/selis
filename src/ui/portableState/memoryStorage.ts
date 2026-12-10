@@ -102,6 +102,14 @@ class MemoryTransaction implements PortableStateTransaction {
       .map(clone);
   }
 
+  async deleteBookRows(hash: string): Promise<void> {
+    this.state.metadata.delete(hash);
+    this.state.progress.delete(hash);
+    for (const [key, row] of this.state.annotations) {
+      if (row.hash === hash) this.state.annotations.delete(key);
+    }
+  }
+
   async getMeta(key: string): Promise<unknown> {
     const value = this.state.meta.get(key);
     return value === undefined ? undefined : clone(value);

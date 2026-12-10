@@ -65,6 +65,7 @@ export interface UseReaderChromeRuntimeOptions {
   readonly server: ResourceServer | null;
   readonly serverRef: MutableRefObject<ResourceServer | null>;
   readonly currentShelfId: string | null;
+  readonly contentHash?: string;
   readonly spineIndex: number;
   readonly settings: ReaderSettings;
   readonly setSettings: Dispatch<SetStateAction<ReaderSettings>>;
@@ -107,6 +108,7 @@ export function useReaderChromeRuntime({
   server,
   serverRef,
   currentShelfId,
+  contentHash,
   spineIndex,
   settings,
   setSettings,
@@ -202,6 +204,7 @@ export function useReaderChromeRuntime({
     view === "reader" && currentShelfId && activeShelfSpace().kind === "library" && isTauriEnv() ? book : null,
     spineIndex,
     runtime.platform,
+    contentHash,
   );
   const sharedTabChapterSettings = useMemo(
     () => ({ ...chapterSettings, columnsPerView: singlePageLock ? 1 as const : chapterSettings.columnsPerView }),

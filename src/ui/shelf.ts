@@ -21,24 +21,29 @@ export { EMPTY_SHELF_FACETS, SHELF_COLLATOR, SHELF_NUMERIC_COLLATOR, compareShel
 export async function deleteShelfBooks(
   store: Pick<ShelfStore, "deleteBook" | "deleteBooks">,
   ids: string[],
-): Promise<{ deleted: string[]; failed: Array<{ id: string; error: string }> }> {
+  deleteSourceFiles = false,
+): Promise<{ deleted: string[]; failed: Array<{ id: string; error: string }>; skippedFiles?: string[] }> {
   const uniqueIds = [...new Set(ids)];
   if (uniqueIds.length === 0) return { deleted: [], failed: [] };
   if (store.deleteBooks) {
     try {
-      await store.deleteBooks(uniqueIds);
-      return { deleted: uniqueIds, failed: [] };
+      const skippedFiles = await store.deleteBooks(uniqueIds, deleteSourceFiles);
+      return { deleted: uniqueIds, failed: [], ...(skippedFiles?.length ? { skippedFiles } : {}) };
     } catch (error) {
       return { deleted: [], failed: uniqueIds.map((id) => ({ id, error: String(error) })) };
     }
   }
   const deleted: string[] = [];
   const failed: Array<{ id: string; error: string }> = [];
+  const skippedFiles: string[] = [];
   for (const id of uniqueIds) {
-    try { await store.deleteBook(id); deleted.push(id); }
+    try {
+      skippedFiles.push(...(await store.deleteBook(id, deleteSourceFiles) ?? []));
+      deleted.push(id);
+    }
     catch (error) { failed.push({ id, error: String(error) }); }
   }
-  return { deleted, failed };
+  return { deleted, failed, ...(skippedFiles.length ? { skippedFiles } : {}) };
 }
 
 export function isTauriEnv(): boolean {

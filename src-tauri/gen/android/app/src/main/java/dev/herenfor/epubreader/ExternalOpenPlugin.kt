@@ -2,6 +2,8 @@ package dev.herenfor.epubreader
 
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Process
 import android.webkit.WebView
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
@@ -22,8 +24,7 @@ private val EXTERNAL_OPEN_EXTENSIONS = listOf(".epub", ".txt")
  *
  * MIME is the primary signal for content:// URIs whose last path segment is
  * opaque; the import pipeline still inspects the actual bytes/name and rejects
- * non-book files. The extension fallback keeps file:// and providers that omit
- * a type working without accepting unrelated binary formats.
+ * non-book files. The extension fallback supports providers that omit a type.
  */
 internal fun isSupportedExternalOpen(
     action: String?,
@@ -32,7 +33,7 @@ internal fun isSupportedExternalOpen(
     lastPathSegment: String?,
 ): Boolean {
     if (action != Intent.ACTION_VIEW) return false
-    if (scheme != "content" && scheme != "file") return false
+    if (scheme != "content") return false
     val type = mimeType?.substringBefore(';')?.trim()?.lowercase()
     if (type == EPUB_MIME || type == TEXT_MIME) return true
     val name = lastPathSegment?.lowercase() ?: return false
@@ -46,12 +47,12 @@ class ExternalOpenAckArgs {
 
 /** Metadata only: URI bytes continue through the existing bounded import bridge. */
 internal object ExternalOpenInbox {
-    private data class Request(val id: String, val kind: String, val value: String) {
+    private data class Request(val id: String, val uri: String) {
         fun json(): JSObject = JSObject().apply {
             put("requestId", id)
             put("source", JSObject().apply {
-                put("kind", kind)
-                put(if (kind == "path") "path" else "uri", value)
+                put("kind", "contentUri")
+                put("uri", uri)
             })
             // The provider display name is queried by the existing import worker.
             put("fileName", JSONObject.NULL)
@@ -64,14 +65,16 @@ internal object ExternalOpenInbox {
     fun attach(value: ExternalOpenPlugin) { plugin = WeakReference(value) }
 
     @Synchronized
-    fun capture(intent: Intent?) {
+    fun capture(activity: Activity, intent: Intent?) {
         if (intent?.action != Intent.ACTION_VIEW) return
         val uri = intent.data ?: return
         if (!isSupportedExternalOpen(intent.action, uri.scheme, intent.type, uri.lastPathSegment)) return
-        val kind = if (uri.scheme == "content") "contentUri" else "path"
-        val value = if (kind == "path") uri.path ?: return else uri.toString()
-        if (pending.any { it.kind == kind && it.value == value }) return
-        pending.addLast(Request(UUID.randomUUID().toString(), kind, value))
+        if (isOwnFileProvider(activity, uri)) return
+        if (activity.checkUriPermission(uri, Process.myPid(), Process.myUid(),
+                Intent.FLAG_GRANT_READ_URI_PERMISSION) != PackageManager.PERMISSION_GRANTED) return
+        val value = uri.toString()
+        if (pending.any { it.uri == value }) return
+        pending.addLast(Request(UUID.randomUUID().toString(), value))
         plugin.get()?.signalPending()
     }
 

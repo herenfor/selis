@@ -6,6 +6,7 @@ export type PrivateShelfStatus = "unconfigured" | "locked" | "unlocked";
 /** `locked` also means the session token was revoked by a lock or reset. */
 export type PrivateShelfErrorCode =
   | "wrong-password"
+  | "unlock-cooldown"
   | "invalid-password"
   | "confirmation-required"
   | "already-configured"
@@ -43,7 +44,7 @@ export interface PrivateShelfNative {
   setup(password: string): Promise<PrivateShelfStatus>;
   unlock(password: string): Promise<{ status: "unlocked"; sessionId: string }>;
   lock(): Promise<void>;
-  /** Clears private metadata and the password; original books stay. */
+  /** Deletes private metadata, isolated book copies and the password; linked originals stay. */
   reset(): Promise<PrivateShelfStatus>;
   library<T>(sessionId: string, operation: PrivateShelfOperation): Promise<T>;
   archiveRead(sessionId: string, archiveId: string, entryIndex: number, offset: number): Promise<ArrayBuffer>;

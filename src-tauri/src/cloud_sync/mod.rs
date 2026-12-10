@@ -11,7 +11,7 @@ mod secrets;
 mod sources;
 #[cfg(target_os = "android")]
 pub(crate) use secrets::plugin as android_plugin;
-mod storage;
+pub(crate) mod storage;
 use crate::portable_state::{
     merge_portable_states, select_local_import, valid_canonical_uuid, validate_portable_state,
     PortableStateV3,

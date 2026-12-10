@@ -3003,6 +3003,14 @@ select option {
   line-height: 1.5;
 }
 
+.shelf-confirm-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  font-size: var(--fs-body);
+}
+
 /* 保存失败原因是原始技术文本，可能是不带空格的长路径。 */
 .save-failure-reason {
   overflow-wrap: anywhere;

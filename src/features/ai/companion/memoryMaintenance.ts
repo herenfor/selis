@@ -1,7 +1,7 @@
 import { estimateTokens, exchangeTokens } from "./contextBudget";
 import { publishSegment, readExchanges, readSegments, type ConversationSegment, type MemoryEntry,
   type MessageSource } from "./conversationStore";
-import type { ChatTransport, SavedExchange } from "./types";
+import type { ChatSettings, ChatTransport, SavedExchange } from "./types";
 import { selectMemoryContext } from "./memoryContext";
 import { recordCompanionEvent } from "./eventLog";
 
@@ -21,14 +21,18 @@ function messagesFor(exchanges: readonly SavedExchange[]) {
   ]));
 }
 /** A schema/provenance gate, not a claim that the model's interpretation is true. */
-export function parseSegment(text: string, exchanges: readonly SavedExchange[], existing: readonly MemoryEntry[] = []): ConversationSegment {
+export function parseSegment(text: string, exchanges: readonly SavedExchange[], existing: readonly MemoryEntry[] = [],
+  bookHash?: string): ConversationSegment {
   const value = JSON.parse(text) as Record<string, unknown>;
   if (!value || typeof value.summary !== "string" || !value.summary.trim() || estimateTokens(value.summary) > 3000
     || !Array.isArray(value.openTopics) || value.openTopics.length > 8
     || !value.openTopics.every(item => typeof item === "string" && item.length <= 300)
     || !Array.isArray(value.memories) || value.memories.length > 16 || !exchanges.length) throw new Error("摘要格式不完整，保留原话等待下次整理");
   const last = exchanges[exchanges.length - 1];
-  const id = `segment:${exchanges[0].id}:${last.id}`;
+  if (bookHash !== undefined && exchanges.some(exchange => exchange.context?.bookHash !== bookHash)) {
+    throw new Error("摘要书籍来源不匹配");
+  }
+  const id = `${bookHash === undefined ? "segment" : `book-segment:${bookHash}`}:${exchanges[0].id}:${last.id}`;
   const known = new Map<string, MessageSource>();
   for (const exchange of exchanges) for (const role of ["user", "assistant"] as const) {
     known.set(`${exchange.id}:${role}`, { exchangeId: exchange.id, revision: exchange.revision ?? 1, role });
@@ -46,10 +50,10 @@ export function parseSegment(text: string, exchanges: readonly SavedExchange[], 
     if (item.supersedesId !== undefined && (typeof item.supersedesId !== "string"
       || !existing.some(entry => entry.id === item.supersedesId) || !sources.some(source => source.role === "user"))) throw new Error("记忆更正目标或用户来源无效");
     return { id: `${id}:memory:${index}`, kind: item.kind as MemoryEntry["kind"], content: item.content,
-      sources, ...(typeof item.bookHash === "string" ? { bookHash: item.bookHash } : {}),
+      sources, bookHash: bookHash ?? (typeof item.bookHash === "string" ? item.bookHash : undefined),
       ...(typeof item.supersedesId === "string" ? { supersedesId: item.supersedesId } : {}) };
   });
-  return { id, version: 1, createdAt: Date.now(), through: [last.createdAt, last.id],
+  return { id, version: 1, bookHash, createdAt: Date.now(), through: [last.createdAt, last.id],
     sources: exchanges.map(exchange => ({ exchangeId: exchange.id, revision: exchange.revision ?? 1 })),
     summary: value.summary, openTopics: value.openTopics as string[], memories };
 }
@@ -62,16 +66,17 @@ export function cancelMemoryMaintenance(): void {
 }
 /** One event-driven job, never a timer or a separate always-on agent. Foreground
  * sends cancel it. Only a successful, still-valid result advances the watermark. */
-export async function maintainConversation(transport: ChatTransport): Promise<"idle" | "published" | "cancelled"> {
+export async function maintainConversation(transport: ChatTransport, scope: ChatSettings["scope"], activeBookHash: string): Promise<"idle" | "published" | "cancelled"> {
   if (active) return "idle";
   const controller = new AbortController(); active = controller;
   const jobId = crypto.randomUUID(); activeJobId = jobId;
   const { signal } = controller;
   try {
-    const segments = await readSegments();
+    const bookHash = scope === "book" ? activeBookHash : undefined;
+    const segments = await readSegments(bookHash);
     const latest = segments[segments.length - 1];
     const pending = await readExchanges({ after: latest?.through, oldestFirst: true, limit: 64,
-      tokenBudget: 32000, completedOnly: true });
+      tokenBudget: 32000, completedOnly: true, bookHash });
     const tokens = pending.reduce((sum, exchange) => sum + exchangeTokens(exchange), 0);
     // Precompute small immutable segments as the memory batch becomes eligible;
     // they do not replace recent raw conversation until the request needs space.
@@ -90,7 +95,7 @@ export async function maintainConversation(transport: ChatTransport): Promise<"i
     ], [], signal, () => {});
     signal.throwIfAborted();
     if (reply.tool_calls?.length) throw new Error("整理任务返回了不适用的工具调用");
-    const segment = parseSegment(reply.content ?? "", pending, existing);
+    const segment = parseSegment(reply.content ?? "", pending, existing, bookHash);
     signal.throwIfAborted();
     const published = await publishSegment(segment);
     recordCompanionEvent(published ? "memory.published" : "memory.discarded", { jobId, sourceCount: pending.length,

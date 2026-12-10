@@ -23,7 +23,7 @@ export function createReadingLibrary(book: Book, context: ReadingContext, shelf:
     return Boolean(entry && (settings.allowLaterChapters || spineIndex <= entry.spineIndex));
   };
   return {
-    context, books, canRead, chapters: () => current.chapters,
+    context, scope: settings.scope, books, canRead, chapters: () => current.chapters,
     async search(inputQueries, bookHash, signal) {
       const queries = prepareQueries(inputQueries);
       if (!queries.length) return [];

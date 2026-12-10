@@ -1,12 +1,12 @@
 //! The private shelf uses the same causal repository and bounded ZIP reader
 //! as the public shelf, with no route into the public app managers.
-use super::{run, PrivateShelfStatus, ShelfError};
+use super::{recover_managed_move, run, source_files, PrivateShelfStatus, ShelfError};
 use crate::{
     library_organization::OrganizationCommand,
     linked_library::{self, DeviceBinding},
     native_zip_session::{Fault, NativeZipSession, CHUNK_BYTES},
     portable_state::{
-        AdoptSelection, BookmarkValue, EntityRef, NoteValue, PortableError, PortableStore, ProgressValue,
+        AdoptSelection, BookmarkValue, EntityRef, NoteValue, PortableError, PortableResult, PortableStore, ProgressValue,
         ReleaseTarget, WriteIntent,
     },
 };
@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
-    fs::File,
+    fs::{self, File},
     io::{Seek, SeekFrom},
     path::Path,
     sync::atomic::Ordering,
@@ -260,7 +260,7 @@ fn import_book(
                     .display_name()
                     .ok_or_else(|| ShelfError::new("invalid-source", "无法取得文件名"))?
                     .to_owned();
-                let sources = root.join("sources");
+                let sources = root.join(super::SOURCES);
                 std::fs::create_dir_all(&sources).map_err(ShelfError::storage)?;
                 // The temporary directory owns partial bytes. It is separate
                 // from both databases and is removed on failure or cancellation.
@@ -306,17 +306,17 @@ fn import_book(
         let library_root =
             linked_library::library_root(window.app_handle()).map_err(ShelfError::storage)?;
         if binding.document_uri().is_some()
-            || (binding.is_managed_library_copy()
-                && linked_library::verify_binding_for_list_refresh(&mut binding, &library_root)
-                    .map_err(ShelfError::storage)?.available)
+            || linked_library::verify_binding_for_list_refresh(&mut binding, &library_root)
+                .is_ok_and(|source| source.available)
         {
             return Ok(json!({ "bookHash": hash, "duplicate": true }));
         }
     }
     #[cfg(target_os = "android")]
-    let path = {
-        let target = root.join("sources").join(format!("{hash}.book"));
-        if target.exists() {
+    {
+        let library_root = linked_library::library_root(window.app_handle()).map_err(ShelfError::storage)?;
+        let target = linked_library::private_copy_path(&library_root, &hash).map_err(ShelfError::storage)?;
+        let created = if target.exists() {
             let (actual, _) = linked_library::hash_file(&target).map_err(ShelfError::storage)?;
             if actual != hash {
                 return Err(ShelfError::new(
@@ -324,11 +324,18 @@ fn import_book(
                     "已有私密书籍副本的内容不一致",
                 ));
             }
+            false
         } else {
             std::fs::rename(&path, &target).map_err(ShelfError::storage)?;
+            true
+        };
+        let result = publish_import(store, &target, file_name, hash, &meta, current);
+        if result.is_err() && created {
+            fs::remove_file(target).map_err(ShelfError::storage)?;
         }
-        target
-    };
+        return result;
+    }
+    #[cfg(not(target_os = "android"))]
     publish_import(store, &path, file_name, hash, &meta, current)
 }
 
@@ -366,6 +373,34 @@ fn publish_import(
         )
         .map_err(ShelfError::storage)?;
     Ok(json!({ "bookHash": hash, "duplicate": duplicate }))
+}
+
+fn delete_book(
+    store: &mut PortableStore,
+    root: &Path,
+    book_hash: &str,
+    public: impl Fn() -> Result<Vec<DeviceBinding>, String>,
+) -> PortableResult<()> {
+    if let Some(raw) = store.binding_raw(book_hash)? {
+        let binding: DeviceBinding = serde_json::from_str(&raw)
+            .map_err(|error| PortableError::storage_error(error.to_string()))?;
+        if binding.content_hash != book_hash {
+            return Err(PortableError::invalid_data("原书绑定与书籍身份不一致"));
+        }
+        if binding.document_uri().is_none() {
+            let path = binding.local_file(root).map_err(PortableError::storage_error)?;
+            let sources = super::sources_directory(root).map_err(PortableError::storage_error)?;
+            if binding.is_managed_library_copy() {
+                let public = public().map_err(PortableError::storage_error)?;
+                source_files::remove_public_copy(root, &path, book_hash, &public)
+                    .map_err(PortableError::storage_error)?;
+            } else if path.parent() == Some(sources.as_path()) {
+                source_files::remove_file(&path)
+                    .map_err(|error| PortableError::storage_error(error.to_string()))?;
+            }
+        }
+    }
+    store.hide_linked_record(book_hash)
 }
 
 fn open_archive(
@@ -495,20 +530,28 @@ pub async fn private_shelf_library(
                 import_book(store, source, root, &invoking_window, &current)
             }
             LibraryOperation::Delete { book_hash } => {
-                #[cfg(target_os = "android")]
-                if let Some(raw) = store.binding_raw(&book_hash).map_err(ShelfError::storage)? {
-                    let binding: DeviceBinding = serde_json::from_str(&raw).map_err(ShelfError::storage)?;
-                    if let Some(uri) = binding.document_uri() {
-                        let app = invoking_window.app_handle();
-                        return linked_library::with_document_binding_lock(app, || {
+                let app = invoking_window.app_handle();
+                app.state::<crate::ai::AiState>()
+                    .cleanup_books_if_present(app, std::slice::from_ref(&book_hash))
+                    .map_err(ShelfError::storage)?;
+                session.archives.clear();
+                let library_root = linked_library::library_root(app).map_err(ShelfError::storage)?;
+                linked_library::with_binding_lock(app, || {
+                    let _lease = linked_library::source_lease(app).map_err(ShelfError::storage)?;
+                    let public = || source_files::public_bindings(app, &library_root);
+                    recover_managed_move(&library_root, public).map_err(ShelfError::storage)?;
+                    #[cfg(target_os = "android")]
+                    if let Some(raw) = store.binding_raw(&book_hash).map_err(ShelfError::storage)? {
+                        let binding: DeviceBinding = serde_json::from_str(&raw).map_err(ShelfError::storage)?;
+                        if let Some(uri) = binding.document_uri() {
                             let bindings = linked_library::load_bindings(app).map_err(ShelfError::storage)?;
                             let result = repository(store.hide_linked_record(&book_hash))?;
                             linked_library::document_source::release_unreferenced_documents(app, &bindings, [uri.to_owned()]);
-                            Ok(result)
-                        }).map_err(ShelfError::storage)?;
+                            return Ok(result);
+                        }
                     }
-                }
-                repository(store.hide_linked_record(&book_hash))
+                    repository(delete_book(store, &library_root, &book_hash, public))
+                }).map_err(ShelfError::storage)?
             }
             LibraryOperation::Organize { command } => {
                 repository(store.apply_organization_command(&command))
@@ -675,34 +718,55 @@ pub enum MoveDirection {
     ToLibrary,
 }
 
-#[cfg(any(target_os = "android", test))]
-pub(crate) fn move_android_private_copy(
+pub(crate) fn move_book(
     source: &mut PortableStore,
     destination: &mut PortableStore,
     binding: DeviceBinding,
     root: &Path,
+    direction: MoveDirection,
     current: impl FnOnce() -> bool,
-) -> crate::portable_state::PortableResult<()> {
+) -> PortableResult<()> {
+    let storage = PortableError::storage_error;
     let hash = binding.content_hash.clone();
-    let private_file =
-        linked_library::private_copy_path(root, &hash).map_err(PortableError::storage_error)?;
-    let reservations =
-        super::managed_library_copies(root).map_err(PortableError::storage_error)?;
-    // Keep the private source until the two databases commit. Android does
-    // not allow the app to hard-link files in its own data directory.
-    let (name, snapshot) = linked_library::copy_into_library(
-        root, &private_file, &hash, &format!("{hash}.epub"), &reservations,
-    ).map_err(PortableError::storage_error)?;
-    let target = linked_library::managed_named_path(root, &name).map_err(PortableError::storage_error)?;
-    let binding = binding.into_managed_library_copy(name, snapshot);
-    let moved = serde_json::to_string(&binding)
-        .map_err(|error| PortableError::storage_error(error.to_string()))
-        .and_then(|raw| source.move_local_book(destination, &hash, &raw, current));
-    let obsolete = if moved.is_ok() { private_file } else { target };
-    if std::fs::remove_file(obsolete).is_err() {
-        eprintln!("Could not remove the obsolete copy after a private shelf move");
+    let encode = |binding: &DeviceBinding| serde_json::to_string(binding).map_err(|e| storage(e.to_string()));
+    let binding = binding.into_shelf_move_binding(root).map_err(storage)?;
+    if binding.document_uri().is_some() {
+        return source.move_local_book(destination, &hash, &encode(&binding)?, current);
     }
-    moved
+    let path = binding.local_file(root).map_err(storage)?;
+    let sources = super::sources_directory(root).map_err(storage)?;
+    match direction {
+        MoveDirection::ToPrivate if binding.is_managed_library_copy() => {
+            let pending = source_files::ManagedMove::begin(root, path, hash.clone()).map_err(storage)?;
+            let moved = (|| {
+                let (target, snapshot) = pending.copy(root).map_err(storage)?;
+                let raw = encode(&binding.into_isolated_copy(&target, snapshot))?;
+                source.move_local_book(destination, &hash, &raw, current)
+            })();
+            pending.finish(root, moved.is_ok(), || {
+                linked_library::load_portable_bindings_from_store(source, root).map_err(|e| e.to_string())
+            }).map_err(storage)?;
+            moved
+        }
+        MoveDirection::ToLibrary if path.parent() == Some(sources.as_path()) => {
+            let (read_id, book) = source.read(&hash)?;
+            source.release(ReleaseTarget::ReadId(read_id))?;
+            let metadata = book.ok_or_else(|| PortableError::invalid_entity("源书架中没有这本书"))?.metadata.value;
+            let wanted = linked_library::library_file_name(&metadata.file_name, &metadata.title);
+            let mut reservations = super::managed_library_copies(root).map_err(storage)?;
+            for raw in destination.bindings_raw()?.values() {
+                reservations.push(serde_json::from_str(raw).map_err(|e| storage(e.to_string()))?);
+            }
+            let (name, snapshot) = linked_library::copy_into_library(root, &path, &hash, &wanted, &reservations)
+                .map_err(storage)?;
+            let target = linked_library::managed_named_path(root, &name).map_err(storage)?;
+            let moved = encode(&binding.into_managed_library_copy(name, snapshot))
+                .and_then(|raw| source.move_local_book(destination, &hash, &raw, current));
+            fs::remove_file(if moved.is_ok() { path } else { target }).map_err(|e| storage(e.to_string()))?;
+            moved
+        }
+        _ => source.move_local_book(destination, &hash, &encode(&binding)?, current),
+    }
 }
 
 #[tauri::command]
@@ -712,7 +776,6 @@ pub async fn private_shelf_move(
     book_hash: String,
     direction: MoveDirection,
 ) -> Result<(), ShelfError> {
-
     if !linked_library::valid_content_hash(&book_hash) {
         return Err(ShelfError::new("invalid-book", "无效的书籍内容指纹"));
     }
@@ -720,7 +783,10 @@ pub async fn private_shelf_move(
         .lock_epoch
         .load(Ordering::Acquire);
     let app = window.app_handle().clone();
+    let sync = crate::cloud_sync::commands::lock_for_local_delete(&app).await
+        .map_err(|error| ShelfError::new("busy", format!("无法暂停本机同步：{:?}", error.code)))?;
     run(window, move |shelf, _, state| {
+        let _sync = sync;
         let current = || state.lock_epoch.load(Ordering::Acquire) == epoch;
         let private = shelf
             .unlocked
@@ -737,7 +803,14 @@ pub async fn private_shelf_move(
             .try_acquire_import_activity("private-shelf-move".into())
             .map_err(|err| ShelfError::new("busy", err))?;
         let root = linked_library::library_root(&app).map_err(ShelfError::storage)?;
+        let _lease = linked_library::source_lease(&app).map_err(ShelfError::storage)?;
+        if matches!(direction, MoveDirection::ToLibrary) {
+            private.archives.clear();
+        }
         crate::portable_state_commands::with_existing_store(&app, |library| {
+            recover_managed_move(&root, || {
+                linked_library::load_portable_bindings_from_store(library, &root).map_err(|e| e.to_string())
+            }).map_err(PortableError::storage_error)?;
             let (source, destination) = match direction {
                 MoveDirection::ToPrivate => (library, &mut private.store),
                 MoveDirection::ToLibrary => (&mut private.store, library),
@@ -755,30 +828,14 @@ pub async fn private_shelf_move(
             if binding.content_hash != book_hash {
                 return Err(PortableError::invalid_data("原书绑定与书籍身份不一致"));
             }
-            let binding = binding
-                .into_shelf_move_binding(&root)
-                .map_err(PortableError::storage_error)?;
             if matches!(direction, MoveDirection::ToPrivate) {
                 linked_library::clear_shelf_move_cache(&app, &book_hash)
                     .map_err(PortableError::storage_error)?;
             }
-            #[cfg(target_os = "android")]
-            if matches!(direction, MoveDirection::ToLibrary) && binding.document_uri().is_none() {
-                let private_copy = linked_library::private_copy_path(&root, &book_hash)
-                    .map_err(PortableError::storage_error)?;
-                if binding.local_file(&root).map_err(PortableError::storage_error)? == private_copy {
-                    return move_android_private_copy(source, destination, binding, &root, current);
-                }
-            }
-            let raw = serde_json::to_string(&binding)
-                .map_err(|error| PortableError::storage_error(error.to_string()))?;
-            source.move_local_book(destination, &book_hash, &raw, current)
+            move_book(source, destination, binding, &root, direction, current)
         })
         .map_err(|err| ShelfError::new(err.code, err.message))?
         .ok_or_else(|| ShelfError::new("library-unavailable", "普通书架资料尚未就绪"))?;
-        if matches!(direction, MoveDirection::ToLibrary) {
-            private.archives.clear();
-        }
         Ok(())
     })
     .await
@@ -788,26 +845,111 @@ pub async fn private_shelf_move(
 mod tests {
     use super::*;
 
+    fn managed_book(root: &Path, name: &str) -> (std::path::PathBuf, DeviceBinding, Value) {
+        let path = linked_library::writable_books_directory(root).unwrap().join(name);
+        fs::write(&path, format!("第一章 {name}")).unwrap();
+        let (hash, snapshot) = linked_library::hash_file(&path).unwrap();
+        let metadata = linked_library::epub_meta::inspect_book(&path, name).unwrap();
+        let record = json!(linked_library::make_managed_record(hash.clone(), name.into(), &metadata));
+        let binding = linked_library::make_managed_binding(hash, snapshot, &metadata)
+            .with_managed_file_name(name.into());
+        (path, binding, record)
+    }
+
     #[test]
-    fn moving_a_book_is_atomic_and_keeps_the_original_bytes() {
+    fn interrupted_managed_move_recovers_on_either_side_of_commit() {
+        for committed in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().join("linked-library");
+            let private_root = dir.path().join("private-shelf");
+            let database = root.join("library.sqlite3");
+            let mut public = PortableStore::open(&database).unwrap();
+            let mut private = super::super::open_store(&private_root).unwrap();
+            let (path, binding, record) = managed_book(&root, "book.txt");
+            let hash = binding.content_hash.clone();
+            let original = fs::read(&path).unwrap();
+            public.publish_linked_imports(
+                vec![record], vec![(hash.clone(), serde_json::to_string(&binding).unwrap())],
+                vec![hash.clone()], vec![],
+            ).unwrap();
+            let pending = source_files::ManagedMove::begin(&root, path.clone(), hash.clone()).unwrap();
+            let (copy, snapshot) = pending.copy(&root).unwrap();
+            assert_eq!(fs::read(&path).unwrap(), original);
+            if committed {
+                let isolated = binding.into_isolated_copy(&copy, snapshot);
+                public.move_local_book(&mut private, &hash, &serde_json::to_string(&isolated).unwrap(), || true).unwrap();
+            }
+            // Both files exist at the interruption, with the journal left on disk.
+            drop(private);
+            drop(public);
+            let public = PortableStore::open(&database).unwrap();
+            let bindings = || linked_library::load_portable_bindings_from_store(&public, &root)
+                .map_err(|e| e.to_string());
+            if committed {
+                recover_managed_move(&root, bindings).unwrap();
+                assert_eq!(fs::read(&copy).unwrap(), original);
+                assert!(!path.exists());
+            } else {
+                super::super::Shelf::default().reset(&private_root, &root, true, bindings).unwrap();
+                assert_eq!(fs::read(&path).unwrap(), original);
+                assert!(!copy.exists());
+            }
+            recover_managed_move(&root, bindings).unwrap();
+            assert_eq!(public.binding_raw(&hash).unwrap().is_some(), !committed);
+        }
+    }
+
+    #[test]
+    fn private_delete_and_reset_remove_only_unshared_legacy_managed_copies() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("linked-library");
+        let private_root = dir.path().join("private-shelf");
+        let mut private = super::super::open_store(&private_root).unwrap();
+        let (deleted_path, deleted, _) = managed_book(&root, "delete.txt");
+        let (reset_path, reset, _) = managed_book(&root, "reset.txt");
+        let (kept_path, kept, _) = managed_book(&root, "shared.txt");
+        for binding in [&deleted, &reset, &kept] {
+            private.save_binding_raw(&binding.content_hash, &serde_json::to_string(binding).unwrap()).unwrap();
+        }
+        let public = || Ok(vec![kept.clone()]);
+        delete_book(&mut private, &root, &deleted.content_hash, public).unwrap();
+        assert!(!deleted_path.exists());
+        assert!(private.binding_raw(&deleted.content_hash).unwrap().is_none());
+        let external = dir.path().join("linked.txt");
+        fs::write(&external, b"external").unwrap();
+        let (hash, stamp) = linked_library::hash_file(&external).unwrap();
+        let metadata = linked_library::epub_meta::inspect_book(&external, "linked.txt").unwrap();
+        let linked = linked_library::make_binding(hash.clone(), &external, stamp, &metadata);
+        private.save_binding_raw(&hash, &serde_json::to_string(&linked).unwrap()).unwrap();
+        drop(private);
+
+        super::super::Shelf::default().reset(&private_root, &root, true, public).unwrap();
+        assert!(!reset_path.exists());
+        assert!(kept_path.is_file());
+        assert_eq!(fs::read(external).unwrap(), b"external");
+    }
+
+    #[test]
+    fn moving_a_managed_book_preserves_bytes_cover_notes_and_progress() {
         let sandbox = tempfile::tempdir().unwrap();
-        let root = sandbox.path();
+        let root = sandbox.path().join("linked-library");
+        let books = linked_library::writable_books_directory(&root).unwrap();
         let mut normal = PortableStore::open(&root.join("normal.sqlite3")).unwrap();
-        let mut private = PortableStore::open(&root.join("private.sqlite3")).unwrap();
-        let path = root.join("book.txt");
-        let original = "第一章 原书";
-        std::fs::write(&path, original).unwrap();
-        let (hash, _) = linked_library::hash_file(&path).unwrap();
-        let meta = linked_library::epub_meta::inspect_book(&path, "book.txt").unwrap();
-        publish_import(
-            &mut normal,
-            &path,
-            "book.txt".into(),
-            hash.clone(),
-            &meta,
-            &|| true,
-        )
-        .unwrap();
+        let mut private = super::super::open_store(&sandbox.path().join("private-shelf")).unwrap();
+        let path = books.join("book.epub");
+        let original = include_bytes!("../../../samples/moby-dick.epub");
+        fs::write(&path, original).unwrap();
+        let (hash, stamp) = linked_library::hash_file(&path).unwrap();
+        let meta = linked_library::epub_meta::inspect_epub(&path).unwrap();
+        let binding = linked_library::make_managed_binding(hash.clone(), stamp, &meta)
+            .with_managed_file_name("book.epub".into());
+        let cover = binding.read_local_cover(&root).unwrap();
+        assert!(!cover.is_empty());
+        normal.publish_linked_imports(
+            vec![json!(linked_library::make_managed_record(hash.clone(), "book.epub".into(), &meta))],
+            vec![(hash.clone(), serde_json::to_string(&binding).unwrap())],
+            vec![hash.clone()], vec![hash.clone()],
+        ).unwrap();
         normal
             .apply_organization_command(&OrganizationCommand::SetFavorite {
                 content_hashes: vec![hash.clone()],
@@ -837,6 +979,13 @@ mod tests {
                 10,
             )
             .unwrap();
+        normal.create_note(&hash, &new_id().unwrap(), NoteValue {
+            chapter_path: "OPS/chapter_001.xhtml".into(), spine_index_hint: 0,
+            text_profile: "visible-codepoints-no-whitespace-v1".into(),
+            start_text_offset: 0, end_text_offset: 4, start_text_snippet: "Call".into(),
+            end_text_snippet: "Call".into(), selected_text: "Call".into(), content: "A note".into(),
+            style: None, color: None, created_at_ms: 10,
+        }, 10).unwrap();
         let (read_id, snapshot) = normal.read(&hash).unwrap();
         let stamp = snapshot
             .unwrap()
@@ -866,44 +1015,45 @@ mod tests {
                 12,
             )
             .unwrap();
-        let binding = normal.binding_raw(&hash).unwrap().unwrap();
         let book = normal.snapshot().unwrap().books[&hash].clone();
-
-        assert!(normal
-            .move_local_book(&mut private, &hash, &binding, || false)
-            .is_err());
+        let move_in = |normal: &mut PortableStore, private: &mut PortableStore, authorized| {
+            move_book(normal, private, binding.clone(), &root, MoveDirection::ToPrivate, || authorized)
+        };
+        assert!(move_in(&mut normal, &mut private, false).is_err());
         assert!(private.snapshot().unwrap().books.is_empty());
         assert_eq!(normal.snapshot().unwrap().books[&hash], book);
+        assert_eq!(fs::read(&path).unwrap(), original);
 
-        normal
-            .move_local_book(&mut private, &hash, &binding, || true)
-            .unwrap();
+        move_in(&mut normal, &mut private, true).unwrap();
+        assert!(!path.exists());
         assert!(normal.snapshot().unwrap().books.is_empty());
         assert!(normal.binding_raw(&hash).unwrap().is_none());
         assert_eq!(private.snapshot().unwrap().books[&hash], book);
         assert!(private.project_shelf().unwrap().books[0].favorite);
         assert!(private.local_is_new_hashes().unwrap().contains(&hash));
+        assert!(super::super::private_book_hashes(sandbox.path()).unwrap().contains(&hash));
+        let isolated: DeviceBinding = serde_json::from_str(&private.binding_raw(&hash).unwrap().unwrap()).unwrap();
+        let isolated_path = isolated.local_file(&root).unwrap();
+        assert_eq!(isolated_path.parent().unwrap(), super::super::sources_directory(&root).unwrap());
+        assert_eq!(fs::read(&isolated_path).unwrap(), original);
+        assert_eq!(isolated.read_local_cover(&root).unwrap(), cover);
 
-        publish_import(
-            &mut normal,
-            &path,
-            "book.txt".into(),
-            hash.clone(),
-            &meta,
-            &|| true,
-        )
-        .unwrap();
-        assert!(private
-            .move_local_book(&mut normal, &hash, &binding, || true)
-            .is_err());
-        assert_eq!(private.snapshot().unwrap().books[&hash], book);
-        normal.hide_linked_record(&hash).unwrap();
-        private
-            .move_local_book(&mut normal, &hash, &binding, || true)
-            .unwrap();
+        fs::write(&path, b"another file").unwrap();
+        assert!(move_book(&mut private, &mut normal, isolated.clone(), &root, MoveDirection::ToLibrary, || false).is_err());
+        assert!(isolated_path.is_file());
+        move_book(&mut private, &mut normal, isolated, &root, MoveDirection::ToLibrary, || true).unwrap();
+        assert!(!isolated_path.exists());
+        assert_eq!(fs::read(&path).unwrap(), b"another file");
         assert!(private.snapshot().unwrap().books.is_empty());
         assert_eq!(normal.snapshot().unwrap().books[&hash], book);
-        assert_eq!(std::fs::read_to_string(path).unwrap(), original);
+        let returned: DeviceBinding = serde_json::from_str(&normal.binding_raw(&hash).unwrap().unwrap()).unwrap();
+        assert!(returned.is_managed_library_copy());
+        assert_eq!(returned.read_local_cover(&root).unwrap(), cover);
+        assert_eq!(fs::read(returned.local_file(&root).unwrap()).unwrap(), original);
+        move_book(&mut normal, &mut private, returned, &root, MoveDirection::ToPrivate, || true).unwrap();
+        delete_book(&mut private, &root, &hash, || Ok(vec![])).unwrap();
+        assert_eq!(fs::read_dir(super::super::sources_directory(&root).unwrap()).unwrap().count(), 0);
+        assert!(private.snapshot().unwrap().books.is_empty());
     }
 
     #[test]
@@ -1004,7 +1154,7 @@ mod tests {
         private.archives.remove(session_id);
         assert!(private.archive(session_id).is_err());
 
-        private.store.hide_linked_record(&hash).unwrap();
+        delete_book(&mut private.store, &sandbox.path().join("linked-library"), &hash, || Ok(vec![])).unwrap();
         assert!(private.store.project_shelf().unwrap().books.is_empty());
         assert_eq!(std::fs::read_to_string(path).unwrap(), "第一章 私密内容");
         drop(private);

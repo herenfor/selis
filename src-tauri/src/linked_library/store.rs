@@ -123,8 +123,7 @@ pub(crate) fn private_copy_path(library_root: &Path, content_hash: &str) -> Resu
     if !valid_content_hash(content_hash) {
         return Err("私密托管绑定缺少规范小写内容指纹".into());
     }
-    let local = library_root.parent().ok_or("书库根目录无效")?;
-    Ok(local.join("private-shelf").join("sources").join(format!("{content_hash}.book")))
+    Ok(crate::private_shelf::sources_directory(library_root)?.join(format!("{content_hash}.book")))
 }
 
 /// A library copy with a readable name (A34). The name is a single plain file
@@ -348,57 +347,57 @@ pub(super) fn linked_records_from_projection(
         .collect()
 }
 
+#[cfg(target_os = "android")]
 pub(super) fn portable_store_active(app: &AppHandle) -> Result<bool, String> {
     crate::portable_state_commands::with_existing_store(app, |_store| Ok(()))
         .map(|result| result.is_some())
         .map_err(|error| error.to_string())
 }
 
-pub(super) fn delete_records_portable(app: &AppHandle, content_hashes: &[String]) -> Result<(), String> {
-    let records = load_records(app)?;
-    let mut target_hashes = Vec::new();
+fn selected_hashes(records: &[LinkedLibraryRecord], hashes: &[String]) -> Vec<String> {
+    let known: HashSet<_> = records.iter().map(|record| record.content_hash.as_str()).collect();
     let mut seen = HashSet::new();
-    for hash in content_hashes {
-        if records.iter().any(|record| &record.content_hash == hash) && seen.insert(hash.clone()) {
-            target_hashes.push(hash.clone());
-        }
-    }
+    hashes.iter()
+        .filter(|hash| known.contains(hash.as_str()) && seen.insert(hash.as_str()))
+        .cloned().collect()
+}
+
+fn delete_records_portable(
+    app: &AppHandle,
+    store: &mut crate::portable_state::PortableStore,
+    root: &Path,
+    content_hashes: &[String],
+    delete_source_files: bool,
+) -> Result<Vec<String>, String> {
+    let records = load_portable_records_from_store(store).map_err(|e| e.to_string())?;
+    let target_hashes = selected_hashes(&records, content_hashes);
     if target_hashes.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
-
-    let bindings = load_bindings(app)?;
-    let root = library_root(app)?;
-    let mut managed_paths = Vec::new();
-    for hash in &target_hashes {
-        for binding in bindings
-            .iter()
-            .filter(|binding| &binding.content_hash == hash)
-        {
-            if binding.storage_kind == StorageKind::Managed {
-                let path = binding.resolve_source(&root)?.path().to_owned();
-                managed_paths.push(path);
-            }
-        }
-    }
-
-    app.state::<AiState>()
-        .cleanup_books_if_present(app, &target_hashes)?;
-
-    for path in managed_paths {
-        match fs::remove_file(&path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(format!("无法删除托管书籍源文件：{error}")),
-        }
-    }
-
+    let bindings = if delete_source_files || cfg!(target_os = "android") {
+        load_portable_bindings_from_store(store, root).map_err(|e| e.to_string())?
+    } else {
+        Vec::new()
+    };
+    cleanup_deleted_books(app, &target_hashes)?;
     remove_thumbnails_cached(app, &target_hashes)?;
-    crate::portable_state_commands::with_existing_store(app, |store| {
-        store.hide_linked_records(&target_hashes)
-    })
-    .map_err(|error| error.to_string())?
-    .ok_or_else(|| "可移植资料仓储未激活".to_string())?;
+    store.hide_linked_records(&target_hashes).map_err(|error| error.to_string())?;
+
+    let mut skipped = Vec::new();
+    if delete_source_files {
+        skipped = remove_source_files(&records, &bindings, &target_hashes, |binding| {
+            #[cfg(target_os = "android")]
+            if let Some(uri) = binding.document_uri() {
+                let still_bound = bindings.iter().any(|other| {
+                    other.document_uri() == Some(uri) && !target_hashes.contains(&other.content_hash)
+                });
+                return !still_bound && writable_document(app, uri)
+                    && document_source::verified_document(app, uri, &binding.content_hash).is_ok()
+                    && crate::android_uri_bridge::delete_bound_document(app, uri);
+            }
+            source_deletion::delete(binding, root)
+        });
+    }
     #[cfg(target_os = "android")]
     {
         let (removed, remaining): (Vec<_>, Vec<_>) = bindings.into_iter()
@@ -406,7 +405,7 @@ pub(super) fn delete_records_portable(app: &AppHandle, content_hashes: &[String]
         document_source::release_unreferenced_documents(app, &remaining,
             removed.into_iter().filter_map(|binding| binding.document_uri().map(str::to_owned)));
     }
-    Ok(())
+    Ok(skipped)
 }
 
 pub(super) fn load_portable_records_from_store(
@@ -527,23 +526,28 @@ pub(super) fn load_portable_records(app: &AppHandle) -> Result<Option<Vec<Linked
 pub(super) fn load_portable_bindings(app: &AppHandle) -> Result<Option<Vec<DeviceBinding>>, String> {
     crate::portable_state_commands::with_existing_store(app, |store| {
         let root = library_root(app).map_err(PortableError::storage_error)?;
-        let raw_bindings = store.bindings_raw()?;
-        let mut bindings = Vec::with_capacity(raw_bindings.len());
-        for (hash, raw) in raw_bindings {
-            let binding: DeviceBinding = serde_json::from_str(&raw).map_err(|error| {
-                PortableError::storage_error(format!("设备绑定损坏：{error}"))
-            })?;
-            if binding.content_hash != hash {
-                return Err(PortableError::storage_error(
-                    "device_bindings 行内容指纹与键不一致",
-                ));
-            }
-            bindings.push(binding);
-        }
-        validate_binding_sources(&bindings, &root).map_err(PortableError::storage_error)?;
-        Ok(bindings)
+        load_portable_bindings_from_store(store, &root)
     })
     .map_err(|error| error.to_string())
+}
+
+pub(crate) fn load_portable_bindings_from_store(
+    store: &crate::portable_state::PortableStore,
+    root: &Path,
+) -> crate::portable_state::PortableResult<Vec<DeviceBinding>> {
+    let raw_bindings = store.bindings_raw()?;
+    let mut bindings = Vec::with_capacity(raw_bindings.len());
+    for (hash, raw) in raw_bindings {
+        let binding: DeviceBinding = serde_json::from_str(&raw).map_err(|error| {
+            PortableError::storage_error(format!("设备绑定损坏：{error}"))
+        })?;
+        if binding.content_hash != hash {
+            return Err(PortableError::storage_error("device_bindings 行内容指纹与键不一致"));
+        }
+        bindings.push(binding);
+    }
+    validate_binding_sources(&bindings, root).map_err(PortableError::storage_error)?;
+    Ok(bindings)
 }
 
 pub(super) fn save_portable_bindings(app: &AppHandle, bindings: &[DeviceBinding]) -> Result<Option<()>, String> {
@@ -1146,96 +1150,106 @@ pub(super) fn validate_portable_records(records: &[LinkedLibraryRecord]) -> Resu
 pub(super) fn delete_records_at<F>(
     root: &Path,
     content_hashes: &[String],
+    delete_source_files: bool,
     cleanup_derived_data: F,
-) -> Result<(), String>
+) -> Result<Vec<String>, String>
 where
     F: FnOnce(&[String]) -> Result<(), String>,
 {
     let records = load_records_at(root)?;
-
-    // Deduplicate while keeping the caller's order.  It is not enough to see
-    // one hash once in a HashSet: the file-deletion loop below must be
-    // deterministic so a partially deleted batch can be retried predictably.
-    let mut target_hashes = Vec::new();
-    let mut seen = HashSet::new();
-    for hash in content_hashes {
-        if records.iter().any(|record| &record.content_hash == hash) && seen.insert(hash.clone()) {
-            target_hashes.push(hash.clone());
-        }
-    }
+    let target_hashes = selected_hashes(&records, content_hashes);
     if target_hashes.is_empty() {
-        // Every requested record is already gone.  Missing targets are a
-        // no-op on retry, not a reason to reject the whole batch.
-        return Ok(());
+        return Ok(Vec::new());
     }
 
-    let mut bindings = load_bindings_at(root)?;
-
-    // Resolve ownership before deleting anything.  A record without a binding
-    // is still cleaned up later, but a managed path is derived only from an
-    // actual managed binding; never from a bare hash and never by scanning
-    // the books directory.
-    let mut managed_paths = Vec::new();
-    for hash in &target_hashes {
-        for binding in bindings
-            .iter()
-            .filter(|binding| &binding.content_hash == hash)
-        {
-            if binding.storage_kind == StorageKind::Managed {
-                let path = binding.resolve_source(root)?.path().to_owned();
-                managed_paths.push(path);
-            }
-        }
-    }
-
-    // Reuse the existing derived-data cleanup and keep the existing lock
-    // order: the library write lock is already held by the caller.
+    let bindings = load_bindings_at(root)?;
+    let mut thumbnails = load_thumbnail_index_at(root)?;
+    let organization_path = root.join("library-organization.json");
+    let organization = load_organization_file(&organization_path)?;
     cleanup_derived_data(&target_hashes)
         .map_err(|error| format!("删除书籍前清理派生数据失败：{error}"))?;
 
-    // Files first: remove owned copies before any index commit.  NotFound is
-    // completion (a previous attempt may have deleted the file already); all
-    // other I/O errors keep the indexes for a retry.
-    for path in managed_paths {
-        match fs::remove_file(&path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
-                return Err(format!("无法删除托管书籍源文件：{error}"));
-            }
-        }
-    }
-
-    let mut thumbnails = load_thumbnail_index_at(root)?;
     let target_set: HashSet<&str> = target_hashes.iter().map(String::as_str).collect();
-    let mut remaining_records = records;
-    remaining_records.retain(|record| !target_set.contains(record.content_hash.as_str()));
-    bindings.retain(|binding| !target_set.contains(binding.content_hash.as_str()));
     for hash in &target_hashes {
         remove_thumbnail_at(root, &mut thumbnails, hash)?;
     }
-
-    // Keep the existing commit order: bindings / thumbnail index / records.
-    // A crash or I/O failure after bindings are saved leaves a record without
-    // a binding; the next retry removes that record without touching a file.
-    save_bindings_at(root, &bindings)?;
     save_thumbnail_index_at(root, &thumbnails)?;
-    save_records_at(root, &remaining_records)
+    // Keep organization and bindings intact if the shelf record write fails.
+    let (removed_records, remaining_records): (Vec<_>, Vec<_>) = records.into_iter()
+        .partition(|record| target_set.contains(record.content_hash.as_str()));
+    save_records_at(root, &remaining_records)?;
+    if let Some(mut organization) = organization {
+        organization.state.books.retain(|hash, _| !target_set.contains(hash.as_str()));
+        save_organization_file(&organization_path, &organization)?;
+    }
+    let remaining_bindings: Vec<_> = bindings.iter().filter(|binding| !target_set.contains(binding.content_hash.as_str())).cloned().collect();
+    save_bindings_at(root, &remaining_bindings)?;
+    Ok(if delete_source_files {
+        remove_source_files(&removed_records, &bindings, &target_hashes, |binding| source_deletion::delete(binding, root))
+    } else {
+        Vec::new()
+    })
+}
+
+fn remove_source_files(
+    records: &[LinkedLibraryRecord],
+    bindings: &[DeviceBinding],
+    hashes: &[String],
+    mut remove: impl FnMut(&DeviceBinding) -> bool,
+) -> Vec<String> {
+    let targets: HashSet<_> = hashes.iter().map(String::as_str).collect();
+    let mut skipped = HashSet::new();
+    for binding in bindings.iter().filter(|b| targets.contains(b.content_hash.as_str())) {
+        if !remove(binding) {
+            skipped.insert(binding.content_hash.as_str());
+        }
+    }
+    records.iter().filter(|record| skipped.contains(record.content_hash.as_str()))
+        .map(|record| record.file_name.clone()).collect()
+}
+
+#[cfg(target_os = "android")]
+fn writable_document(app: &AppHandle, uri: &str) -> bool {
+    crate::android_uri_bridge::bound_document_deletable(app, uri)
+        && app.path().app_local_data_dir().ok().is_some_and(|root| {
+            document_source::private_document_uris(&root.join("private-shelf"))
+                .is_ok_and(|uris| !uris.contains(uri))
+        })
+}
+
+pub(super) fn deletable_sources(app: &AppHandle, hashes: &[String]) -> Result<Vec<String>, String> {
+    let targets: HashSet<_> = hashes.iter().map(String::as_str).collect();
+    let root = library_root(app)?;
+    let _lease = source_lease(app).map_err(|error| error.message)?;
+    Ok(load_bindings(app)?.into_iter().filter(|binding| {
+        if !targets.contains(binding.content_hash.as_str()) { return false; }
+        #[cfg(target_os = "android")]
+        if let Some(uri) = binding.document_uri() {
+            return writable_document(app, uri);
+        }
+        source_deletion::can_delete(binding, &root)
+    }).map(|binding| binding.content_hash).collect())
+}
+
+fn cleanup_deleted_books(app: &AppHandle, hashes: &[String]) -> Result<(), String> {
+    app.state::<AiState>().cleanup_books_if_present(app, hashes)?;
+    crate::cloud_sync::commands::forget_local_books(app, hashes)
+        .map_err(|error| format!("无法清理本机云同步缓存：{:?}", error.code))
 }
 
 pub(crate) fn clear_shelf_move_cache(app: &AppHandle, hash: &str) -> Result<(), String> {
-    app.state::<AiState>()
-        .cleanup_books_if_present(app, &[hash.to_owned()])?;
+    cleanup_deleted_books(app, &[hash.to_owned()])?;
     remove_thumbnail_cached(app, hash)
 }
 
-pub(super) fn delete_records(app: &AppHandle, content_hashes: Vec<String>) -> Result<(), String> {
+pub(super) fn delete_records(app: &AppHandle, content_hashes: Vec<String>, delete_source_files: bool) -> Result<Vec<String>, String> {
     if content_hashes.iter().any(|hash| !valid_content_hash(hash)) {
         return Err("无效的书籍内容指纹".into());
     }
     if content_hashes.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
+    let _lease = source_lease(app).map_err(|error| error.message)?;
     let state = app.state::<LinkedLibraryWriteState>();
     let _guard = state
         .0
@@ -1243,22 +1257,20 @@ pub(super) fn delete_records(app: &AppHandle, content_hashes: Vec<String>) -> Re
         .map_err(|_| "链接书库写入锁已损坏".to_string())?;
     ensure_import_idle(app)?;
     let root = library_root(app)?;
-    if portable_store_active(app)? {
-        delete_records_portable(app, &content_hashes)?;
-    } else {
-        state.1.with_exclusive_disk_index(&root, &content_hashes, || {
-            delete_records_at(&root, &content_hashes, |target_hashes| {
-                app.state::<AiState>()
-                    .cleanup_books_if_present(app, target_hashes)
+    let skipped = crate::portable_state_commands::with_store_or_legacy(app, |store| match store {
+        Some(store) => delete_records_portable(app, store, &root, &content_hashes, delete_source_files),
+        None => state.1.with_exclusive_disk_index(&root, &content_hashes, || {
+            delete_records_at(&root, &content_hashes, delete_source_files, |target_hashes| {
+                cleanup_deleted_books(app, target_hashes)
             })
-        })?;
-    }
+        }),
+    })?;
     for hash in &content_hashes {
         let receipt = super::archive_stamp::receipt_path(&root, hash);
-        let _ = fs::remove_file(receipt.with_extension("zip-index-v1"));
-        let _ = fs::remove_file(receipt);
+        let _ = source_deletion::remove_cache_file(&receipt.with_extension("zip-index-v1"), &root);
+        let _ = source_deletion::remove_cache_file(&receipt, &root);
     }
-    Ok(())
+    Ok(skipped)
 }
 
 #[cfg(test)]

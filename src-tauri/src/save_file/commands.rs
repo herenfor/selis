@@ -25,6 +25,7 @@ use tauri::{AppHandle, Manager, Runtime};
 #[derive(Default)]
 pub struct SaveFileManager {
     active: Mutex<Option<Arc<FileTask>>>,
+    export_destination: Mutex<Option<SaveFileLocation>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -320,27 +321,70 @@ pub(crate) fn export_temp_path<R: Runtime>(
     }
 }
 
-pub(crate) fn destination_path(destination: &SaveFileLocation) -> Result<PathBuf, SaveFileError> {
-    match destination {
-        SaveFileLocation::Path { path } => {
-            let path = PathBuf::from(path);
-            if path.as_os_str().is_empty() {
-                return Err(SaveFileError::invalid_request("目标路径不能为空"));
-            }
-            if path.is_dir() {
-                return Err(SaveFileError::invalid_request("目标路径不能是目录"));
-            }
-            Ok(path)
-        }
-        SaveFileLocation::Uri { uri } => {
-            if !uri.starts_with("content://") {
-                return Err(SaveFileError::invalid_request(
-                    "Android 目标必须是 content:// URI",
-                ));
-            }
-            Ok(PathBuf::new())
-        }
+fn take_export_destination(
+    selected: &mut Option<SaveFileLocation>,
+    requested: &SaveFileLocation,
+) -> Result<(), SaveFileError> {
+    if selected.as_ref() != Some(requested) {
+        return Err(SaveFileError::invalid_request("请先在系统对话框选择导出目标"));
     }
+    selected.take();
+    Ok(())
+}
+
+pub(crate) fn authorize_export_destination(
+    app: &AppHandle,
+    destination: &SaveFileLocation,
+) -> Result<(), SaveFileError> {
+    let manager = app.state::<SaveFileManager>();
+    let mut selected = manager.export_destination.lock().map_err(|_| lock_error())?;
+    take_export_destination(&mut selected, destination)
+}
+
+#[tauri::command]
+pub async fn save_file_pick_export_destination(
+    window: tauri::Window,
+    title: String,
+    file_name: String,
+    filter_name: String,
+    extension: String,
+) -> Result<Option<SaveFileLocation>, SaveFileError> {
+    use tauri_plugin_dialog::{DialogExt, FilePath};
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let dialog = window.dialog().file()
+            .set_title(title)
+            .set_file_name(file_name)
+            .add_filter(filter_name, &[&extension]);
+        #[cfg(desktop)]
+        let dialog = dialog.set_parent(&window);
+        let Some(picked) = dialog.blocking_save_file() else {
+            return Ok(None);
+        };
+        let destination = match picked {
+            #[cfg(not(target_os = "android"))]
+            FilePath::Path(path) if path.is_absolute() && !path.is_dir() => {
+                let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+                    return Err(SaveFileError::invalid_request("目标缺少文件名"));
+                };
+                let path = parent.canonicalize()?.join(name);
+                SaveFileLocation::Path {
+                    path: path.into_os_string().into_string()
+                        .map_err(|_| SaveFileError::invalid_request("目标路径不是有效的 UTF-8"))?,
+                }
+            }
+            #[cfg(target_os = "android")]
+            FilePath::Url(uri) if uri.scheme() == "content" => {
+                SaveFileLocation::Uri { uri: uri.into() }
+            }
+            _ => return Err(SaveFileError::invalid_request("无效的导出目标")),
+        };
+        let manager = window.state::<SaveFileManager>();
+        *manager.export_destination.lock().map_err(|_| lock_error())? = Some(destination.clone());
+        Ok(Some(destination))
+    })
+    .await
+    .map_err(|error| SaveFileError::storage_error(error.to_string()))?
 }
 
 fn run_export(
@@ -1089,7 +1133,7 @@ pub async fn save_file_export(
     include_books: bool,
     on_progress: Channel<SaveFileProgress>,
 ) -> Result<SaveFileExportResult, SaveFileError> {
-    let _ = destination_path(&destination)?;
+    authorize_export_destination(&app, &destination)?;
     let task = reserve_job(&app, &job_id)?;
     let worker_app = app.clone();
     let worker_task = task.clone();
@@ -1202,6 +1246,18 @@ pub async fn save_file_cancel(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn export_requires_the_exact_selected_destination_once() {
+        let path = |path: &str| SaveFileLocation::Path { path: path.into() };
+        let target = path("/chosen/books.epubsave");
+        assert!(take_export_destination(&mut None, &target).is_err());
+        let mut selected = Some(target.clone());
+        assert!(take_export_destination(&mut selected, &path("/chosen/other.epubsave")).is_err());
+        assert!(take_export_destination(&mut selected, &SaveFileLocation::Uri { uri: "content://other/document".into() }).is_err());
+        assert!(take_export_destination(&mut selected, &target).is_ok());
+        assert!(take_export_destination(&mut selected, &target).is_err());
+    }
 
     #[test]
     fn readable_managed_binding_keeps_its_name_across_save_and_export() {

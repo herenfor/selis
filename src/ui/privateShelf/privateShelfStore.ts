@@ -26,6 +26,7 @@ import {
 } from "../portableState/service";
 import { nativeError } from "../portableState/tauriService";
 import { PortableShelfStore } from "../portableState/shelfStoreAdapter";
+import { purgeBookCaches } from "../shelf/purgeBookCaches";
 import type { ProgressRuntimeStatus } from "../portableState/progressRuntimeGate";
 
 /** The part of the native ShelfProjection this store reads. */
@@ -315,6 +316,7 @@ export class PrivateLocalStore implements ShelfStore {
   }
 
   async deleteBook(id: string): Promise<void> {
+    await purgeBookCaches([id]);
     await this.route.call({ kind: "delete", bookHash: id });
     this.thumbnails.delete(id);
   }

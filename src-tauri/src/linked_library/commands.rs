@@ -108,6 +108,12 @@ pub async fn linked_library_import_paths(
     paths: Vec<String>,
     copy_to_library: Option<bool>,
 ) -> Result<ImportBatchResult, String> {
+    #[cfg(target_os = "android")]
+    {
+        let _ = (app, paths, copy_to_library);
+        return Err("Android 导入必须使用系统文档 URI".into());
+    }
+    #[cfg(not(target_os = "android"))]
     run_blocking_with_context("书籍导入工作线程失败", move || {
         import_paths_blocking(app, paths, copy_to_library)
     })
@@ -424,21 +430,38 @@ pub async fn linked_library_replace_records(
 }
 
 #[tauri::command]
+pub async fn linked_library_deletable_sources(
+    app: AppHandle,
+    content_hashes: Vec<String>,
+) -> Result<Vec<String>, String> {
+    run_blocking_with_context("检查本地书籍文件失败", move || {
+        deletable_sources(&app, &content_hashes)
+    }).await
+}
+
+#[tauri::command]
 pub async fn linked_library_delete_record(
     app: AppHandle,
     content_hash: String,
-) -> Result<(), String> {
-    linked_library_delete_records(app, vec![content_hash]).await
+    delete_source_files: Option<bool>,
+) -> Result<Vec<String>, String> {
+    linked_library_delete_records(app, vec![content_hash], delete_source_files).await
 }
 
 #[tauri::command]
 pub async fn linked_library_delete_records(
     app: AppHandle,
     content_hashes: Vec<String>,
-) -> Result<(), String> {
-    // SQLite FTS deletion and file writes must not run on the UI thread.
+    delete_source_files: Option<bool>,
+) -> Result<Vec<String>, String> {
+    if content_hashes.is_empty() {
+        return Ok(Vec::new());
+    }
+    let sync = crate::cloud_sync::commands::lock_for_local_delete(&app).await
+        .map_err(|error| format!("无法暂停本机同步：{:?}", error.code))?;
     run_blocking_with_context("删除书籍任务失败", move || {
-        delete_records(&app, content_hashes)
+        let _sync = sync;
+        delete_records(&app, content_hashes, delete_source_files.unwrap_or_default())
     })
     .await
 }

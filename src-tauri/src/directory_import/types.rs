@@ -254,7 +254,7 @@ pub struct ScannedEntry {
     pub source: EntrySource,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum DirectorySource {
     Path { path: String },

@@ -40,6 +40,15 @@ describe("application update policy", () => {
     expect(pickUpdateAsset(noDigest, "installer")).not.toBeNull(); // Windows verifies the updater signature.
   });
 
+  it("passes a canonical SHA-256 digest to Android staging and rejects malformed digests", () => {
+    const withDigest = (digest: string) => parseLatestRelease({
+      ...fixture, assets: [{ ...fixture.assets[0], digest }, ...fixture.assets.slice(1)],
+    })!;
+    expect(pickUpdateAsset(withDigest(`SHA256:${"AB".repeat(32)}`), "android")?.sha256).toBe("ab".repeat(32));
+    expect(pickUpdateAsset(withDigest(`sha256:${"ab".repeat(31)}`), "android")).toBeNull();
+    expect(pickUpdateAsset(withDigest(`sha256:${"zz".repeat(32)}`), "android")).toBeNull();
+  });
+
   it("accepts renamed release URLs without mixing repositories", () => {
     const rename = (url: string) => url.replace("/herenfor/epub-read/", "/herenfor/selis/");
     const renamed = {

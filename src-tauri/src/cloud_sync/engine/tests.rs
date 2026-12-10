@@ -248,12 +248,12 @@ impl SyncRemote for Remote {
 }
 
 #[derive(Clone)]
-struct Local(Arc<Mutex<PortableStore>>);
+struct Local(Arc<Mutex<PortableStore>>, Arc<Mutex<BTreeSet<String>>>);
 
 impl Local {
     fn new(temp: &Temp, name: &str, state: PortableStateV3) -> Self {
         let store = PortableStore::open(&temp.0.join(format!("{name}.sqlite3"))).unwrap();
-        let result = Self(Arc::new(Mutex::new(store)));
+        let result = Self(Arc::new(Mutex::new(store)), Default::default());
         result.seed(state);
         result
     }
@@ -274,11 +274,13 @@ impl Local {
 impl Repository for Local {
     async fn snapshot(&self) -> Result<LocalSnapshot> {
         let store = self.0.clone();
+        let private = self.1.lock().unwrap().clone();
         blocking(move || {
             let store = store.lock().unwrap();
             Ok(LocalSnapshot {
                 state: store.snapshot()?,
                 bound: store.locally_bound_hashes()?,
+                private,
                 event_device_id: store.installation_id()?,
             })
         })
@@ -286,6 +288,7 @@ impl Repository for Local {
     }
     async fn apply(&self, full: PortableStateV3) -> Result<Applied> {
         let store = self.0.clone();
+        let private = self.1.lock().unwrap().clone();
         blocking(move || {
             let mut store = store.lock().unwrap();
             let before = store.snapshot()?;
@@ -297,6 +300,7 @@ impl Repository for Local {
                 snapshot: LocalSnapshot {
                     state: after,
                     bound: store.locally_bound_hashes()?,
+                    private,
                     event_device_id: store.installation_id()?,
                 },
             })
@@ -631,6 +635,66 @@ async fn source_failure_keeps_backups_and_cleans_only_owned_pending() {
     for (name, bytes) in before.iter().filter(|(name, _)| name.contains(".v2.")) {
         assert_eq!(memory.files.get(name), Some(bytes));
     }
+}
+
+#[tokio::test]
+async fn local_shelf_deletion_does_not_publish_a_tombstone_or_restore_an_unbound_book() {
+    let temp = Temp::new();
+    let remote = Remote::new();
+    let hash = "a".repeat(64);
+    let book = book(A, &hash, 2, 20);
+    let local = Local::new(&temp, "local", book.clone());
+    let peer = Local::new(&temp, "peer", book.clone());
+    let disk = temp.disk("sync");
+    let cancel = Cancel::default();
+    run(&remote, &local, &disk, session(), identity(A), activity(), &cancel).await.unwrap();
+    let before = remote.0.lock().unwrap().files.clone();
+
+    local.0.lock().unwrap().hide_linked_record(&hash).unwrap();
+    disk.forget_books(std::slice::from_ref(&hash)).unwrap();
+    let cached = disk.load(&cancel).unwrap().unwrap();
+    assert!(!cached.remote_view.as_ref().unwrap().books.contains_key(&hash));
+    assert_eq!(remote.0.lock().unwrap().files, before);
+
+    run(&remote, &local, &disk, cached, identity(A), activity(), &cancel).await.unwrap();
+    assert!(local.snapshot().await.unwrap().state.books.is_empty());
+    assert_eq!(remote.0.lock().unwrap().files, before);
+    let peer_disk = temp.disk("peer-sync");
+    run(&remote, &peer, &peer_disk, session(), identity(B), activity(), &cancel).await.unwrap();
+    assert_eq!(peer.snapshot().await.unwrap().state.books, book.books);
+}
+
+#[tokio::test]
+async fn private_books_stay_out_of_cached_and_new_cloud_generations() {
+    let temp = Temp::new();
+    let remote = Remote::new();
+    let hash = "a".repeat(64);
+    let public = "b".repeat(64);
+    let state = book(A, &hash, 2, 20);
+    let local = Local::new(&temp, "local", state.clone());
+    let disk = temp.disk("sync");
+    let cancel = Cancel::default();
+    run(&remote, &local, &disk, session(), identity(A), activity(), &cancel).await.unwrap();
+
+    let peer = Local::new(&temp, "peer", book(B, &public, 2, 30));
+    run(&remote, &peer, &temp.disk("peer-sync"), session(), identity(B), activity(), &cancel).await.unwrap();
+    local.0.lock().unwrap().hide_linked_record(&hash).unwrap();
+    local.1.lock().unwrap().insert(hash.clone());
+    disk.forget_books(std::slice::from_ref(&hash)).unwrap();
+
+    for _ in 0..2 {
+        let cached = disk.load(&cancel).unwrap().unwrap();
+        assert!(!cached.remote_view.as_ref().unwrap().books.contains_key(&hash));
+        let outcome = run(&remote, &local, &disk, cached, identity(A), activity(), &cancel).await.unwrap();
+        assert_eq!(outcome.session.remote_view.unwrap().books.keys().collect::<Vec<_>>(), [&public]);
+        assert!(local.snapshot().await.unwrap().state.books.is_empty());
+    }
+
+    local.1.lock().unwrap().clear();
+    local.seed(state);
+    let cached = disk.load(&cancel).unwrap().unwrap();
+    let outcome = run(&remote, &local, &disk, cached, identity(A), activity(), &cancel).await.unwrap();
+    assert!(outcome.session.remote_view.unwrap().books.contains_key(&hash));
 }
 
 #[tokio::test]
@@ -1133,7 +1197,7 @@ async fn live_two_device_metadata_roundtrip() {
     assert_eq!(config.remote_root, "EPUBReader-Test");
     let credentials = Credentials {
         username: config.username.clone(),
-        app_password: config.app_password,
+        app_password: config.app_password.into(),
     };
     let parent =
         WebDavRemote::new(&config.base_url, &config.remote_root, credentials.clone()).unwrap();

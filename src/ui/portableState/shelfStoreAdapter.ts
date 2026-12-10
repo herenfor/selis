@@ -1150,30 +1150,26 @@ export class PortableShelfStore implements ShelfStore {
     }
   }
 
-  async deleteBook(id: string): Promise<void> {
-    // Local binding/visibility only. The portable record and any incoming
-    // tombstones stay intact; if a future sync re-creates the binding the
-    // book can reappear from the same record.
-    const hash = await this.hashForId(id);
-    await this.legacy.deleteBook(id);
-    this.evictLocalEntry(id);
-    if (hash) await this.data.setLocalVisible(hash, false).catch(() => undefined);
+  deletableSources(ids: string[]): Promise<string[]> {
+    return this.legacy.deletableSources?.(ids) ?? Promise.resolve([]);
   }
 
-  async deleteBooks(ids: string[]): Promise<void> {
-    const hashes = (await Promise.all(ids.map((id) => this.hashForId(id)))).filter(
-      (hash): hash is string => hash !== null,
-    );
+  async deleteBook(id: string, deleteSourceFiles = false): Promise<void | string[]> {
+    // Archive entries without a legacy row are projected with their hash as the ID.
+    const hash = this.data.purgeLocalBooks ? (await this.hashForId(id)) ?? hashForLocalEntry({ id }) : null;
+    const skippedFiles = await this.legacy.deleteBook(id, deleteSourceFiles);
+    this.evictLocalEntry(id);
+    if (hash) await this.data.purgeLocalBooks?.([hash]);
+    return skippedFiles;
+  }
+
+  async deleteBooks(ids: string[], deleteSourceFiles = false): Promise<void | string[]> {
     if (this.legacy.deleteBooks) {
-      await this.legacy.deleteBooks(ids);
+      const skippedFiles = await this.legacy.deleteBooks(ids, deleteSourceFiles);
       for (const id of ids) this.evictLocalEntry(id);
-    } else {
-      for (const id of ids) {
-        await this.legacy.deleteBook(id);
-        this.evictLocalEntry(id);
-      }
+      return skippedFiles;
     }
-    for (const hash of hashes) await this.data.setLocalVisible(hash, false).catch(() => undefined);
+    for (const id of ids) await this.deleteBook(id, deleteSourceFiles);
   }
 
   async runtimeStatus(): Promise<ProgressRuntimeStatus> {

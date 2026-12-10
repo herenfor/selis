@@ -189,9 +189,10 @@ export interface ShelfStore {
   readThumbnail(contentHash: string, mime?: string): Promise<ThumbnailAsset | null>;
   writeThumbnail(contentHash: string, asset: ThumbnailAsset): Promise<void>;
   deleteThumbnail(contentHash: string): Promise<void>;
-  deleteBook(id: string): Promise<void>;
-  /** Native batch cleanup shares one index transaction and one metadata write. */
-  deleteBooks?(ids: string[]): Promise<void>;
+  deletableSources?(ids: string[]): Promise<string[]>;
+  /** Returns the names of any requested local files that could not be deleted. */
+  deleteBook(id: string, deleteSourceFiles?: boolean): Promise<void | string[]>;
+  deleteBooks?(ids: string[], deleteSourceFiles?: boolean): Promise<void | string[]>;
   getOrganization(): Promise<LibraryOrganization>;
   applyOrganization(command: OrganizationCommand): Promise<LibraryOrganization>;
   mergeOrganization(incoming: LibraryOrganization): Promise<LibraryOrganization>;

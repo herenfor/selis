@@ -156,9 +156,6 @@ export function useLanSaveSession(options: UseLanSaveSessionOptions): UseLanSave
   const busyRef = useRef(false);
   const launchPendingRef = useRef(false);
   const operationRef = useRef<"send" | "accept" | "commit" | "cancel" | null>(null);
-  /** The transferId already auto-accepted; each real offer is accepted once. */
-  const autoAcceptedRef = useRef<string | null>(null);
-  const acceptRef = useRef<() => Promise<void>>(async () => undefined);
   const closeFinishedRef = useRef(false);
   const peerEndedRef = useRef(false);
   const mountedRef = useRef(true);
@@ -175,21 +172,6 @@ export function useLanSaveSession(options: UseLanSaveSessionOptions): UseLanSave
     };
     stateRef.current = next;
     if (mountedRef.current) setState(next);
-  }, []);
-
-  // L1: an offer goes straight to receiving and the import preview, whose
-  // 确认导入 stays the only confirmation. Runs at most once per transferId;
-  // a failed (busy) accept leaves the offer for the manual 接收 button.
-  const scheduleAutoAccept = useCallback((): void => {
-    queueMicrotask(() => {
-      const transferId = transferIdRef.current;
-      const current = stateRef.current;
-      if (!transferId || !current.offer || current.status !== "receiving") return;
-      if (autoAcceptedRef.current === transferId) return;
-      if (busyRef.current || launchPendingRef.current || cancelWantedRef.current) return;
-      autoAcceptedRef.current = transferId;
-      void acceptRef.current();
-    });
   }, []);
 
   /** Whether the batch an invoke started for still owns the screen. */
@@ -233,7 +215,6 @@ export function useLanSaveSession(options: UseLanSaveSessionOptions): UseLanSave
     busyRef.current = false;
     closeFinishedRef.current = false;
     peerEndedRef.current = false;
-    autoAcceptedRef.current = null;
     stateRef.current = INITIAL_STATE;
     if (mountedRef.current) setState(INITIAL_STATE);
   }, []);
@@ -360,7 +341,6 @@ export function useLanSaveSession(options: UseLanSaveSessionOptions): UseLanSave
               errorCode: null,
               notice: null,
             });
-            scheduleAutoAccept();
           }
           break;
         }
@@ -431,7 +411,7 @@ export function useLanSaveSession(options: UseLanSaveSessionOptions): UseLanSave
           break;
       }
     };
-  }, [requestCloseForSession, scheduleAutoAccept, updateState]);
+  }, [requestCloseForSession, updateState]);
 
   const failToIdle = useCallback((error: unknown): void => {
     const code = lanSaveErrorCode(error);
@@ -445,7 +425,6 @@ export function useLanSaveSession(options: UseLanSaveSessionOptions): UseLanSave
     cancelWantedRef.current = false;
     closeRef.current = null;
     busyRef.current = false;
-    autoAcceptedRef.current = null;
     const next: LanSaveSessionState = {
       ...INITIAL_STATE,
       error: message,
@@ -465,7 +444,6 @@ export function useLanSaveSession(options: UseLanSaveSessionOptions): UseLanSave
     closeRef.current = null;
     sessionIdRef.current = null;
     transferIdRef.current = null;
-    autoAcceptedRef.current = null;
     const generation = generationRef.current + 1;
     generationRef.current = generation;
     updateState({
@@ -513,10 +491,9 @@ export function useLanSaveSession(options: UseLanSaveSessionOptions): UseLanSave
         launchPendingRef.current = false;
         busyRef.current = false;
         if (cancelWantedRef.current && (closeFinishedRef.current || !sessionIdRef.current)) resetToIdle();
-        else scheduleAutoAccept();
       }
     }
-  }, [failToIdle, makeEventHandler, requestCloseForSession, resetToIdle, scheduleAutoAccept, updateState]);
+  }, [failToIdle, makeEventHandler, requestCloseForSession, resetToIdle, updateState]);
 
   const join = useCallback(async (pairingInfo: string): Promise<void> => {
     if (busyRef.current || stateRef.current.status !== "idle") return;
@@ -534,7 +511,6 @@ export function useLanSaveSession(options: UseLanSaveSessionOptions): UseLanSave
     closeRef.current = null;
     sessionIdRef.current = null;
     transferIdRef.current = null;
-    autoAcceptedRef.current = null;
     const generation = generationRef.current + 1;
     generationRef.current = generation;
     updateState({
@@ -581,10 +557,9 @@ export function useLanSaveSession(options: UseLanSaveSessionOptions): UseLanSave
         launchPendingRef.current = false;
         busyRef.current = false;
         if (cancelWantedRef.current && (closeFinishedRef.current || !sessionIdRef.current)) resetToIdle();
-        else scheduleAutoAccept();
       }
     }
-  }, [failToIdle, makeEventHandler, requestCloseForSession, resetToIdle, scheduleAutoAccept, updateState]);
+  }, [failToIdle, makeEventHandler, requestCloseForSession, resetToIdle, updateState]);
 
   const send = useCallback(async (
     scopeChoice: "all" | "selected",
@@ -660,21 +635,22 @@ export function useLanSaveSession(options: UseLanSaveSessionOptions): UseLanSave
           updateState({ status: "closed", busy: false, preview: null, offer: null });
         }
         if (cancelWantedRef.current && closeFinishedRef.current) resetToIdle();
-        else scheduleAutoAccept();
       }
     }
-  }, [resetToIdle, scheduleAutoAccept, finishBatch, ownsScreen, updateState]);
+  }, [resetToIdle, finishBatch, ownsScreen, updateState]);
 
+  const { transferId: displayedTransferId, offer: displayedOffer } = state;
   const accept = useCallback(async (): Promise<void> => {
     if (busyRef.current || launchPendingRef.current || cancelWantedRef.current) return;
     const previous = stateRef.current;
     const sessionId = sessionIdRef.current;
-    const transferId = transferIdRef.current;
-    if (!sessionId || !transferId || !previous.offer) return;
+    const transferId = displayedTransferId;
+    // A click can arrive before React renders the next batch. Only accept
+    // the offer that was actually on screen when this handler was rendered.
+    if (!sessionId || !transferId || !ownsScreen(transferId) || !displayedOffer || previous.offer !== displayedOffer) return;
 
     busyRef.current = true;
     operationRef.current = "accept";
-    autoAcceptedRef.current = transferId;
     const generation = generationRef.current;
     updateState({
       status: "receiving",
@@ -693,6 +669,7 @@ export function useLanSaveSession(options: UseLanSaveSessionOptions): UseLanSave
         updateState({ status: "closed", busy: false, preview: null, offer: null });
         return;
       }
+      if (!ownsScreen(transferId)) { updateState({ busy: false }); return; }
       updateState({
         status: "preview",
         preview,
@@ -704,6 +681,7 @@ export function useLanSaveSession(options: UseLanSaveSessionOptions): UseLanSave
     } catch (error) {
       if (generationRef.current !== generation) return;
       if (cancelWantedRef.current) return;
+      if (!ownsScreen(transferId) && !peerEndedRef.current) { updateState({ busy: false }); return; }
       const retry = (lanSaveErrorCode(error) === "busy") && !peerEndedRef.current;
       updateState({
         status: retry ? previous.status : "closed",
@@ -724,8 +702,7 @@ export function useLanSaveSession(options: UseLanSaveSessionOptions): UseLanSave
         if (cancelWantedRef.current && closeFinishedRef.current) resetToIdle();
       }
     }
-  }, [resetToIdle, updateState]);
-  acceptRef.current = accept;
+  }, [displayedOffer, displayedTransferId, ownsScreen, resetToIdle, updateState]);
 
   const cancelTransfer = useCallback(async (): Promise<void> => {
     if (busyRef.current || launchPendingRef.current || cancelWantedRef.current) return;
@@ -779,10 +756,9 @@ export function useLanSaveSession(options: UseLanSaveSessionOptions): UseLanSave
         operationRef.current = null;
         busyRef.current = false;
         if (cancelWantedRef.current && closeFinishedRef.current) resetToIdle();
-        else scheduleAutoAccept();
       }
     }
-  }, [resetToIdle, scheduleAutoAccept, finishBatch, ownsScreen, updateState]);
+  }, [resetToIdle, finishBatch, ownsScreen, updateState]);
 
   const commit = useCallback(async (applyPreferences: boolean): Promise<void> => {
     if (busyRef.current || launchPendingRef.current || cancelWantedRef.current) return;
@@ -856,10 +832,9 @@ export function useLanSaveSession(options: UseLanSaveSessionOptions): UseLanSave
         operationRef.current = null;
         busyRef.current = false;
         if (cancelWantedRef.current && closeFinishedRef.current) resetToIdle();
-        else scheduleAutoAccept();
       }
     }
-  }, [resetToIdle, scheduleAutoAccept, finishBatch, ownsScreen, updateState]);
+  }, [resetToIdle, finishBatch, ownsScreen, updateState]);
 
   const close = useCallback(async (): Promise<void> => {
     if (stateRef.current.status === "idle") return;

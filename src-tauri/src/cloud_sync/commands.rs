@@ -6,7 +6,7 @@ use super::{
     remote::*,
     scheduler::Schedule,
     secrets,
-    storage::{Disk, Identity, Session},
+    storage::{exclude_books, Disk, Identity, Session},
     Space, FORMAT_VERSION, SPACE_FORMAT,
 };
 use std::{
@@ -15,12 +15,13 @@ use std::{
 };
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::{watch, OwnedMutexGuard};
+use zeroize::Zeroizing;
 
 struct Ticket {
     preview: ConnectionPreview,
     created: Instant,
     settings: Settings,
-    password: String,
+    password: Zeroizing<String>,
 }
 
 struct Control {
@@ -83,6 +84,10 @@ fn disk(app: &AppHandle) -> Result<Disk> {
             .map_err(|_| Failure::new(FailureCode::StorageError))?
             .join("cloud-sync"),
     })
+}
+
+pub(crate) fn forget_local_books(app: &AppHandle, hashes: &[String]) -> Result<()> {
+    disk(app)?.forget_books(hashes)
 }
 
 /// Apply a completed metadata round only when it still belongs to the current
@@ -312,7 +317,7 @@ pub(super) async fn load_once(app: &AppHandle) -> Result<()> {
     Ok(())
 }
 
-struct Administrative {
+pub(crate) struct Administrative {
     app: AppHandle,
     gate: Option<OwnedMutexGuard<()>>,
     cancel: Cancel,
@@ -329,7 +334,20 @@ impl Drop for Administrative {
     }
 }
 
-async fn administration(app: &AppHandle, cancel_round: bool) -> Result<Administrative> {
+#[derive(PartialEq)]
+enum AdminMode {
+    Wait,
+    ReplaceConnection,
+    LocalDelete,
+}
+
+/// Cancel just the metadata round: it can be waiting for the shelf to go idle
+/// while holding the gate. File uploads and the remote side are not modified.
+pub(crate) async fn lock_for_local_delete(app: &AppHandle) -> Result<Administrative> {
+    administration(app, AdminMode::LocalDelete).await
+}
+
+async fn administration(app: &AppHandle, mode: AdminMode) -> Result<Administrative> {
     let manager = app.state::<CloudSyncManager>();
     {
         let mut control = manager.lock()?;
@@ -338,7 +356,10 @@ async fn administration(app: &AppHandle, cancel_round: bool) -> Result<Administr
         }
         control.admin_busy = true;
         control.timer_cancel.cancel();
-        if cancel_round {
+        if mode == AdminMode::LocalDelete && control.schedule.running {
+            control.round_cancel.cancel();
+        }
+        if mode == AdminMode::ReplaceConnection {
             control.round_cancel.cancel();
             control.epoch = control.epoch.wrapping_add(1);
             control.schedule.cancel();
@@ -350,7 +371,7 @@ async fn administration(app: &AppHandle, cancel_round: bool) -> Result<Administr
     // The job slot may have been claimed after the caller's early
     // cancel_active and before admin_busy became visible. admin_busy now
     // rejects new registrations, so cancel any token that already exists.
-    if cancel_round {
+    if mode == AdminMode::ReplaceConnection {
         super::books::cancel_active(app);
     }
     // Construct before waiting: a dropped invocation cannot strand admin_busy.
@@ -363,7 +384,9 @@ async fn administration(app: &AppHandle, cancel_round: bool) -> Result<Administr
     if !manager.activity.borrow().foreground {
         operation.cancel.cancel();
     }
-    manager.lock()?.round_cancel = operation.cancel.clone();
+    if mode != AdminMode::LocalDelete {
+        manager.lock()?.round_cancel = operation.cancel.clone();
+    }
     Ok(operation)
 }
 
@@ -445,34 +468,46 @@ fn arm(app: &AppHandle) {
 
 struct AppRepository(AppHandle);
 
+fn snapshot(
+    app: &AppHandle,
+    store: &crate::portable_state::PortableStore,
+) -> crate::portable_state::PortableResult<LocalSnapshot> {
+    let local = app.path().app_local_data_dir()
+        .map_err(|error| crate::portable_state::PortableError::storage_error(error.to_string()))?;
+    let private = crate::private_shelf::private_book_hashes(&local)
+        .map_err(crate::portable_state::PortableError::storage_error)?;
+    Ok(LocalSnapshot {
+        state: store.snapshot()?,
+        bound: store.locally_bound_hashes()?,
+        private,
+        event_device_id: store.installation_id()?,
+    })
+}
+
 impl Repository for AppRepository {
     async fn snapshot(&self) -> Result<LocalSnapshot> {
         let app = self.0.clone();
         engine::blocking(move || {
-            crate::portable_state_commands::with_existing_store(&app, |store| {
-                Ok(LocalSnapshot {
-                    state: store.snapshot()?,
-                    bound: store.locally_bound_hashes()?,
-                    event_device_id: store.installation_id()?,
-                })
-            })?
-            .ok_or_else(|| Failure::new(FailureCode::RepositoryNotReady))
+            crate::portable_state_commands::with_existing_store(&app, |store| snapshot(&app, store))?
+                .ok_or_else(|| Failure::new(FailureCode::RepositoryNotReady))
         })
         .await
     }
 
-    async fn apply(&self, full: crate::portable_state::PortableStateV3) -> Result<Applied> {
+    async fn apply(&self, mut full: crate::portable_state::PortableStateV3) -> Result<Applied> {
         let app = self.0.clone();
         let result = engine::blocking(move || {
             crate::portable_state_commands::with_existing_store(&app, |store| {
-                let before = store.snapshot()?;
+                let before = snapshot(&app, store)?;
+                exclude_books(&mut full, &before.private);
                 let outcome =
                     store.merge_local_import_ref(&full, Vec::new(), &Default::default(), false)?;
-                let changed = before != outcome.state;
+                let changed = before.state != outcome.state;
                 Ok(Applied {
                     snapshot: LocalSnapshot {
                         state: outcome.state,
                         bound: store.locally_bound_hashes()?,
+                        private: before.private,
                         event_device_id: store.installation_id()?,
                     },
                     changed,
@@ -539,11 +574,12 @@ pub async fn cloud_sync_test_connection(
     app: AppHandle,
     input: ConnectionInput,
 ) -> Result<ConnectionPreview> {
+    let password = Zeroizing::new(input.app_password);
     if !native_ready_force(&app).await {
         return Err(Failure::new(FailureCode::NativeBridgeUnavailable));
     }
     load_once(&app).await?;
-    let admin = administration(&app, false).await?;
+    let admin = administration(&app, AdminMode::Wait).await?;
     app.state::<CloudSyncManager>().lock()?.ticket = None;
     let settings = Settings {
         base_url: input.base_url.trim().into(),
@@ -553,7 +589,7 @@ pub async fn cloud_sync_test_connection(
     if settings.base_url.len() > 4096
         || settings.remote_root.len() > 2048
         || settings.username.len() > 512
-        || input.app_password.len() > 2560
+        || password.len() > 2560
     {
         return Err(Failure::new(FailureCode::InvalidConfig));
     }
@@ -562,7 +598,7 @@ pub async fn cloud_sync_test_connection(
         &settings.remote_root,
         Credentials {
             username: settings.username.clone(),
-            app_password: input.app_password.clone(),
+            app_password: password.clone(),
         },
     )?;
     let cancel = admin.cancel.clone();
@@ -583,7 +619,7 @@ pub async fn cloud_sync_test_connection(
         preview: preview.clone(),
         created: Instant::now(),
         settings,
-        password: input.app_password,
+        password,
     });
     let expiry_app = app.clone();
     let probe_id = preview.probe_id.clone();
@@ -614,7 +650,7 @@ pub async fn cloud_sync_connect(
         return Err(Failure::new(FailureCode::NativeBridgeUnavailable));
     }
     load_once(&app).await?;
-    let admin = administration(&app, true).await?;
+    let admin = administration(&app, AdminMode::ReplaceConnection).await?;
     let ticket = {
         let manager = app.state::<CloudSyncManager>();
         let mut control = manager.lock()?;
@@ -825,7 +861,7 @@ pub async fn cloud_sync_cancel(app: AppHandle) -> Result<Status> {
 pub async fn cloud_sync_disconnect(app: AppHandle) -> Result<Status> {
     super::books::cancel_active(&app);
     load_once(&app).await?;
-    let _admin = administration(&app, true).await?;
+    let _admin = administration(&app, AdminMode::ReplaceConnection).await?;
     let store = disk(&app)?;
     let saved_app = app.clone();
     let recovered = engine::blocking(move || {
@@ -858,7 +894,7 @@ pub async fn cloud_sync_disconnect(app: AppHandle) -> Result<Status> {
 pub async fn cloud_sync_reset_identity(app: AppHandle) -> Result<Status> {
     super::books::cancel_active(&app);
     load_once(&app).await?;
-    let admin = administration(&app, true).await?;
+    let admin = administration(&app, AdminMode::ReplaceConnection).await?;
     let store = disk(&app)?;
     engine::blocking(move || {
         store.identity()?;
@@ -919,7 +955,7 @@ pub async fn cloud_sync_cloud_books(app: AppHandle) -> Result<Vec<CloudBook>> {
     Ok(full
         .books
         .into_iter()
-        .filter(|(hash, _)| !local.bound.contains(hash))
+        .filter(|(hash, _)| !local.bound.contains(hash) && !local.private.contains(hash))
         .map(|(hash, book)| CloudBook {
             content_hash: hash,
             title: book.metadata.value.title,

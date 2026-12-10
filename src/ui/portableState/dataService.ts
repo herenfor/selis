@@ -46,6 +46,8 @@ export interface PortableStateDataService extends PortableStateCommandService {
   /** Local visibility rows created by an archive import without a byte binding. */
   listLocalVisibleHashes(): Promise<readonly string[]>;
   setLocalVisible(hash: string, visible: boolean): Promise<void>;
+  /** Web only: native shelf deletion already purges the repository. */
+  purgeLocalBooks?(hashes: string[]): Promise<void>;
   getOrganization(): Promise<LibraryOrganization>;
   applyOrganization(command: OrganizationCommand): Promise<LibraryOrganization>;
   mergeOrganization(incoming: LibraryOrganization): Promise<LibraryOrganization>;

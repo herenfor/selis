@@ -1176,6 +1176,22 @@ export class PortableStateService implements PortableStateCommandService {
     }));
   }
 
+  async purgeLocalBooks(hashes: string[]): Promise<void> {
+    await this.withStorage(() => this.storage.transaction(async (tx) => {
+      const visible = await localVisibleHashesFromTx(tx);
+      const envelope = await tx.getEnvelope();
+      const books = { ...envelope?.state.books };
+      for (const hash of hashes) {
+        await tx.deleteBookRows(hash);
+        visible.delete(hash);
+        delete books[hash];
+      }
+      await tx.putMeta(META_LOCAL_VISIBLE, [...visible].sort());
+      if (envelope) await tx.putEnvelope({ ...envelope, state: { ...envelope.state, books } });
+    }));
+    for (const bookHash of hashes) await this.release({ bookHash });
+  }
+
   async setLocalVisible(hash: string, visible: boolean): Promise<void> {
     const bookHash = validateBookHash(hash);
     await this.withStorage(async () => this.storage.transaction(async (tx) => {

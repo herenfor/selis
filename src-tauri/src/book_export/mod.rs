@@ -5,7 +5,8 @@ use crate::directory_import::job::DirectoryImportState;
 use crate::linked_library::LinkedLibraryWriteState;
 use crate::portable_state_commands::with_existing_store;
 use crate::save_file::commands::{
-    begin_publication, destination_path, export_temp_path, finish_task, reserve_job, FileTask,
+    authorize_export_destination, begin_publication, export_temp_path, finish_task, reserve_job,
+    FileTask,
 };
 use crate::save_file::{
     available_space_for, new_uuid, parse_bindings, valid_hash, ProgressReporter, SaveExportScope,
@@ -267,11 +268,7 @@ pub async fn book_source_export(
     destination_is_new: Option<bool>,
     on_progress: Channel<SaveFileProgress>,
 ) -> Result<BookExportResult, BookExportError> {
-    destination_path(&destination)?;
-    #[cfg(not(target_os = "android"))]
-    if matches!(&destination, SaveFileLocation::Uri { .. }) {
-        return Err(SaveFileError::unsupported_platform("content URI仅支持Android").into());
-    }
+    authorize_export_destination(&app, &destination)?;
     let task = match reserve_job(&app, &job_id) {
         Ok(task) => task,
         Err(error) => {

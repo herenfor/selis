@@ -203,7 +203,7 @@ fn development_catalog_is_fixed_small_and_local_only() {
     );
     assert_eq!(
         manifest.download_mirrors[0].url,
-        "http://localhost:5173/c57-dev-probe"
+        "http://localhost:5175/c57-dev-probe"
     );
     assert!(manifest.requires_acceptance);
     assert!(cfg!(debug_assertions));

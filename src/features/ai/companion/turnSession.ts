@@ -26,10 +26,13 @@ export function createTurnSession(input: ConversationInput, runtime: "direct" | 
   const { library, transport, signal } = input;
   const policy = input.contextPolicy ?? { softLimit: 200000, outputTokens: transport.requestInfo?.maxTokens ?? 8192 };
   const evidence = new EvidenceRegistry(library);
-  const selected = recentWithinBudget(input.history, policy.softLimit * 0.95);
+  const bookHash = library.scope === "book" ? library.context.bookHash : undefined;
+  const scopedHistory = bookHash === undefined ? input.history : input.history.filter(exchange => exchange.context?.bookHash === bookHash);
+  const selected = recentWithinBudget(scopedHistory, policy.softLimit * 0.95);
   const history = evidence.history(selected, policy.softLimit * 0.2);
   const historicalPassages = evidence.all();
-  const memory = selectMemoryContext(input.segments ?? [], input.question, library.context.bookHash, policy.softLimit);
+  const memory = selectMemoryContext(input.segments?.filter(segment => segment.bookHash === bookHash) ?? [],
+    input.question, library.context.bookHash, policy.softLimit);
   const prepareRequest = (protocol: ChatMessage[]) => {
     const build = () => {
       const rawIds = new Set(history.map(exchange => exchange.id));

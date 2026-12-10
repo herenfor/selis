@@ -5,7 +5,7 @@
   "identifier": "dev.epubreader.app",
   "build": {
     "beforeDevCommand": "pnpm dev",
-    "devUrl": "http://localhost:5173",
+    "devUrl": "http://localhost:5175",
     "beforeBuildCommand": "pnpm build:core",
     "frontendDist": "../dist/core"
   },
@@ -23,7 +23,22 @@
       }
     ],
     "security": {
-      "csp": null
+      "csp": {
+        "default-src": "'self'",
+        "script-src": "'self' 'wasm-unsafe-eval'",
+        "style-src": "'self' 'unsafe-inline' blob: selis: http://selis.localhost https://selis.localhost",
+        "connect-src": "'self' blob: data: ipc: http://ipc.localhost https://ipc.localhost selis: http://selis.localhost https://selis.localhost https://api.github.com/repos/herenfor/selis/releases/latest",
+        "img-src": "'self' blob: data: selis: http://selis.localhost https://selis.localhost",
+        "font-src": "'self' blob: data: selis: http://selis.localhost https://selis.localhost",
+        "media-src": "'self' blob: data: selis: http://selis.localhost https://selis.localhost",
+        "frame-src": "'self' blob: selis: http://selis.localhost https://selis.localhost",
+        "worker-src": "'self' blob:",
+        "object-src": "'none'",
+        "base-uri": "'none'",
+        "form-action": "'none'",
+        "frame-ancestors": "'none'"
+      },
+      "dangerousDisableAssetCspModification": ["style-src"]
     }
   },
   "bundle": {

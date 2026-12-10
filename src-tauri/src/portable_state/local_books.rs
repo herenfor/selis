@@ -55,7 +55,7 @@ pub(super) fn purge(connection: &Connection, hashes: &[String]) -> PortableResul
             [format!("readest-import:{hash}:*")],
         )?;
     }
-    Ok(())
+    crate::reading_letter::purge_books(connection, &removed)
 }
 
 /// A binding makes a book visible in the real shelf projection even when its

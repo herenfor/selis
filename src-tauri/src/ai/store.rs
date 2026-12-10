@@ -30,6 +30,17 @@ pub(crate) const SCHEMA_VERSION: u32 = 7;
 pub(crate) const MAX_SUPPORTED_SCHEMA_VERSION: u32 = 7;
 const ROOT_NAME: &str = "ai";
 const DATABASE_NAME: &str = "ai.sqlite3";
+const OPTIONAL_DERIVED_TABLES: &[&str] = &[
+    "rag_prep_staging",
+    "rag_prep_jobs",
+    "rag_prep_chunks",
+    "rag_prep_indexes",
+    "semantic_staging",
+    "semantic_jobs",
+    "semantic_snapshots",
+    "semantic_vectors",
+    "semantic_generations",
+];
 const CHUNK_FTS_SCHEMA: &str = "CREATE VIRTUAL TABLE chunk_fts USING fts5(
     normalized_text, content_hash UNINDEXED, chunk_id UNINDEXED, tokenize='trigram'
 );";
@@ -1413,9 +1424,17 @@ impl AiStore {
                     &format!("DELETE FROM {table} WHERE content_hash IN (SELECT content_hash FROM reader_delete_books)"), [],
                 ).map_err(|error| format!("删除书籍派生数据 {table} 失败：{error}"))?;
             }
-            for table in ["rag_prep_staging", "rag_prep_jobs", "rag_prep_chunks", "rag_prep_indexes"] {
-                let exists: bool = transaction.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)", [table], |r| r.get(0)).map_err(|e| e.to_string())?;
-                if exists { transaction.execute(&format!("DELETE FROM {table} WHERE book IN (SELECT content_hash FROM reader_delete_books)"), []).map_err(|e| e.to_string())?; }
+            // These optional tables may exist even when running the Core edition.
+            for &table in OPTIONAL_DERIVED_TABLES {
+                let exists: bool = transaction.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",
+                    [table], |row| row.get(0),
+                ).map_err(|e| e.to_string())?;
+                if exists {
+                    transaction.execute(
+                        &format!("DELETE FROM {table} WHERE book IN (SELECT content_hash FROM reader_delete_books)"), [],
+                    ).map_err(|error| format!("删除书籍派生数据 {table} 失败：{error}"))?;
+                }
             }
             transaction.execute_batch("DROP TABLE reader_delete_books;")
                 .map_err(|error| format!("清理书籍临时集合失败：{error}"))?;
@@ -1441,12 +1460,7 @@ impl AiStore {
                     .execute(&format!("DELETE FROM {table}"), [])
                     .map_err(|error| format!("清理 AI {table} 失败：{error}"))?;
             }
-            for table in [
-                "rag_prep_staging",
-                "rag_prep_jobs",
-                "rag_prep_chunks",
-                "rag_prep_indexes",
-            ] {
+            for &table in OPTIONAL_DERIVED_TABLES {
                 let exists: bool = transaction
                     .query_row(
                         "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",

@@ -10,6 +10,7 @@ import type { PortablePreferences } from "../core/portableState/portable-state-t
 import type { BookSourceExportError } from "../platform/bookExportNativeBridge";
 import { readContentUriText, writeTextContentUri } from "../platform/androidNativeBridge";
 import {
+  pickExportDestination,
   saveFileErrorCode,
   saveFileErrorMessage,
   type SaveExportScope,
@@ -106,22 +107,9 @@ export function useSaveFileFlows({
 }: SaveFileFlowsDeps) {
   const chooseSaveFileDestination = useCallback(async (): Promise<SaveFileLocation | null> => {
     const defaultName = `SeLis-${new Date().toISOString().slice(0, 10)}.epubsave`;
-    if (runtime.platform === "android") {
-      const selected = await saveFileDialog({
-        title: uiText("notice.archive.exportTitle"),
-        defaultPath: defaultName,
-      });
-      if (typeof selected !== "string" || selected.length === 0) return null;
-      return { kind: "uri", uri: selected };
-    }
     if (!isTauriEnv()) return null;
-    const selected = await saveFileDialog({
-      title: uiText("notice.archive.exportTitle"),
-      defaultPath: defaultName,
-      filters: [{ name: uiText("notice.archive.filter"), extensions: ["epubsave"] }],
-    });
-    if (typeof selected !== "string" || selected.length === 0) return null;
-    return { kind: "path", path: selected };
+    return pickExportDestination(uiText("notice.archive.exportTitle"), defaultName,
+      uiText("notice.archive.filter"), runtime.platform === "android" ? "application/octet-stream" : "epubsave");
   }, [runtime.platform]);
 
   const chooseSaveFileSource = useCallback(async (): Promise<{
@@ -296,16 +284,9 @@ export function useSaveFileFlows({
         return;
       }
       try {
-        const selected = await saveFileDialog({
-          title: uiText("bookExport.dialogTitle"),
-          defaultPath,
-          filters: [zip
-            ? { name: uiText("bookExport.filter.zip"), extensions: [runtime.platform === "android" ? "application/zip" : "zip"] }
-            : { name: uiText("bookExport.filter.epub"), extensions: [runtime.platform === "android" ? bookExportMimeType(defaultPath) : defaultPath.split(".").pop()!] }],
-        });
-        if (typeof selected === "string" && selected.length > 0) {
-          destination = runtime.platform === "android" ? { kind: "uri", uri: selected } : { kind: "path", path: selected };
-        }
+        destination = await pickExportDestination(uiText("bookExport.dialogTitle"), defaultPath,
+          uiText(zip ? "bookExport.filter.zip" : "bookExport.filter.epub"),
+          runtime.platform === "android" ? (zip ? "application/zip" : bookExportMimeType(defaultPath)) : defaultPath.split(".").pop()!);
       } catch (error) {
         setShelfNotice({ kind: "error", text: uiText("notice.archive.savePickerFailed", { error: saveFileErrorMessage(error) }) });
         return;

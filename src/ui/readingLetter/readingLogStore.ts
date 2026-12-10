@@ -1,7 +1,9 @@
 import type { ShelfEntry } from "../shelf/types";
 import { deviceHistory } from "../deviceHistory";
+import { safeLocalStorage } from "../../platform/safeLocalStorage";
 
 export const READING_LOG_STORAGE_KEY = "selis:reading-log:v1";
+export const READING_BOOKS_PURGED = "selis:reading-books-purged";
 export const MAX_DELTA_SECONDS = 180;
 export const MIN_DELTA_SECONDS = 5;
 const MAX_LOG_DAYS = 800;
@@ -196,6 +198,21 @@ export function markBookFinishedInLog(
       },
     },
   });
+}
+
+export function withoutReadingBooks(log: ReadingLogData, hashes: ReadonlySet<string>): ReadingLogData {
+  const days: ReadingLogData["days"] = {};
+  for (const [key, day] of Object.entries(log.days)) {
+    const books = Object.entries(day.books).filter(([hash]) => !hashes.has(hash));
+    if (books.length === Object.keys(day.books).length) days[key] = day;
+    // Old browser logs aggregate hours and times across books; they cannot be attributed.
+    else if (books.length) days[key] = { books: Object.fromEntries(books), hours: {} };
+  }
+  return {
+    ...log, days,
+    bookMeta: Object.fromEntries(Object.entries(log.bookMeta).filter(([hash]) => !hashes.has(hash))),
+    longestByMonth: Object.fromEntries(Object.entries(log.longestByMonth).filter(([, session]) => !hashes.has(session.bookKey))),
+  };
 }
 
 function buildEntryIndex(entries: readonly ShelfEntry[]): Map<string, ShelfEntry> {
@@ -425,3 +442,11 @@ function parseLegacyLog(raw: string | null): ReadingLogData {
 }
 
 export const updateReadingLog = deviceHistory(READING_LOG_STORAGE_KEY, parseLegacyLog);
+
+export async function purgeReadingLog(hashes: ReadonlySet<string>): Promise<void> {
+  const scrub = (log: ReadingLogData) => withoutReadingBooks(log, hashes);
+  await updateReadingLog(scrub);
+  // The legacy row can survive if the IndexedDB migration was blocked.
+  const raw = safeLocalStorage.getItem(READING_LOG_STORAGE_KEY);
+  if (raw !== null) safeLocalStorage.setItem(READING_LOG_STORAGE_KEY, JSON.stringify(scrub(parseLegacyLog(raw))));
+}

@@ -380,7 +380,8 @@ mod tests {
         let bad = dir.path().join("bad.cbz");
         fs::write(&ok, "one").unwrap();
         fs::write(&bad, "broken").unwrap();
-        let read = || scan_path_root(dir.path(), "test".into()).unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let read = || scan_path_root(&root, "test".into()).unwrap();
         let mut initial = read();
         let (_, mut candidates) = select_candidates(&mut initial, &Fingerprints::new());
         assert_eq!(candidates.len(), 2);

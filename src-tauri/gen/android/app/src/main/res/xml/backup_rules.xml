@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Android 6–11 auto backup. Cloud sync identity and connection state stay on
      this install: a restored copy would publish as the same writer as the
-     original device. The sealed WebDAV password is already in no_backup. -->
+     original device. Private shelf data stays on this device too. Tauri's
+     Android app_local_data_dir is Context.dataDir (the root domain). -->
 <full-backup-content>
     <exclude domain="root" path="cloud-sync/" />
+    <exclude domain="root" path="private-shelf/" />
 </full-backup-content>

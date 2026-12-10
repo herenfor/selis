@@ -16,6 +16,7 @@ import type { ShelfStore, ShelfEntry, ShelfSaveInput, ShelfSaveResult, LinkedImp
 import { normalizeBookmarkTextAnchor, normalizeShelfEntryTextAnchors } from "./entries";
 
 import { IS_AI_EDITION } from "../../config/edition";
+import { purgeBookCaches } from "./purgeBookCaches";
 
 // Keep the optional module out of the Core import graph, including dynamic chunks.
 const cleanupBrowserPreparation = IS_AI_EDITION
@@ -344,10 +345,9 @@ export class IndexedDbShelfStore implements ShelfStore {
   async deleteBook(id: string): Promise<void> {
     const db = await openDb();
     try {
-      if (cleanupBrowserPreparation) {
-        const entry = await reqAsPromise<ShelfEntry | undefined>(db.transaction("meta").objectStore("meta").get(id));
-        await cleanupBrowserPreparation(entry?.contentHash ?? id);
-      }
+      const entry = await reqAsPromise<ShelfEntry | undefined>(db.transaction("meta").objectStore("meta").get(id));
+      await purgeBookCaches([entry?.contentHash ?? id, id]);
+      await cleanupBrowserPreparation?.(entry?.contentHash ?? id);
       const tx = db.transaction(["meta", "books", "covers"], "readwrite");
       tx.objectStore("meta").delete(id);
       tx.objectStore("books").delete(id);
@@ -620,12 +620,18 @@ export class TauriShelfStore implements ShelfStore {
     await invoke("linked_library_thumbnail_delete", { contentHash });
   }
 
-  async deleteBook(id: string): Promise<void> {
-    await invoke("linked_library_delete_record", { contentHash: id });
+  async deletableSources(ids: string[]): Promise<string[]> {
+    return invoke("linked_library_deletable_sources", { contentHashes: ids });
   }
 
-  async deleteBooks(ids: string[]): Promise<void> {
-    await invoke("linked_library_delete_records", { contentHashes: ids });
+  async deleteBook(id: string, deleteSourceFiles = false): Promise<string[]> {
+    await purgeBookCaches([id]);
+    return invoke("linked_library_delete_record", { contentHash: id, deleteSourceFiles });
+  }
+
+  async deleteBooks(ids: string[], deleteSourceFiles = false): Promise<string[]> {
+    await purgeBookCaches(ids);
+    return invoke("linked_library_delete_records", { contentHashes: ids, deleteSourceFiles });
   }
 
   async getOrganization(): Promise<LibraryOrganization> {

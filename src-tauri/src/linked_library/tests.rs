@@ -96,7 +96,7 @@
     #[test]
     fn shelf_move_keeps_copy_ownership_and_external_files() {
         use crate::portable_state::PortableStore;
-        use crate::private_shelf::operations::move_android_private_copy;
+        use crate::private_shelf::operations::{move_book, MoveDirection::*};
         let sandbox = tempfile::tempdir().unwrap();
         let root = sandbox.path().join("linked-library");
         fs::create_dir_all(root.join("books")).unwrap();
@@ -126,26 +126,24 @@
                 vec![hash.clone()],
                 vec![],
             ).unwrap();
-            normal.move_local_book(&mut private, &hash, &raw, || true).unwrap();
+            move_book(&mut normal, &mut private, binding, &root, ToPrivate, || true).unwrap();
+            assert_eq!(source.exists(), kind != "managed");
+            let binding: DeviceBinding = serde_json::from_str(&private.binding_raw(&hash).unwrap().unwrap()).unwrap();
             if kind == "private-copy" {
-                assert!(move_android_private_copy(&mut private, &mut normal, binding.clone(), &root, || false).is_err());
+                assert!(move_book(&mut private, &mut normal, binding.clone(), &root, ToLibrary, || false).is_err());
                 assert!(source.exists());
-                assert!(!managed_source_path(&root, &hash).unwrap().exists());
-                move_android_private_copy(&mut private, &mut normal, binding, &root, || true).unwrap();
-                assert!(!source.exists());
-            } else {
-                private.move_local_book(&mut normal, &hash, &raw, || true).unwrap();
             }
+            move_book(&mut private, &mut normal, binding, &root, ToLibrary, || true).unwrap();
+            if kind == "private-copy" { assert!(!source.exists()); }
             drop(normal);
             normal = PortableStore::open(&normal_path).unwrap();
             let moved: DeviceBinding = serde_json::from_str(&normal.binding_raw(&hash).unwrap().unwrap()).unwrap();
             let path = moved.local_file(&root).unwrap();
             assert_eq!(fs::read_to_string(&path).unwrap(), kind);
             assert_eq!(moved.is_managed_library_copy(), kind != "linked");
-            if kind == "managed" { assert_eq!(path, source); }
             save_records_at(&root, &[record]).unwrap();
             save_bindings_at(&root, &[moved]).unwrap();
-            delete_records_at(&root, &[hash], |_| Ok(())).unwrap();
+            delete_records_at(&root, &[hash], kind != "linked", |_| Ok(())).unwrap();
             assert_eq!(path.exists(), kind == "linked");
         }
     }
@@ -1726,9 +1724,9 @@
     }
 
     #[test]
-    fn bk4_managed_delete_removes_file_then_indexes_and_missing_targets_are_noop() {
+    fn managed_delete_with_consent_removes_source_and_records() {
         let root = organization_temp_dir("bk4-managed-delete");
-        let hash = "1".repeat(64);
+        let hash = hash_bytes(b"managed-bytes");
         let missing_hash = "f".repeat(64);
         let books = root.join("books");
         fs::create_dir_all(&books).unwrap();
@@ -1740,16 +1738,91 @@
 
         // The already-missing target is a no-op; the remaining record must
         // still be deleted instead of rejecting the whole batch.
-        delete_records_at(&root, &[missing_hash.clone(), hash.clone()], |_| Ok(())).unwrap();
+        assert!(delete_records_at(&root, &[missing_hash, hash.clone()], true, |_| Ok(())).unwrap().is_empty());
         assert!(!source.exists());
         assert!(load_records_at(&root).unwrap().is_empty());
         assert!(load_bindings_at(&root).unwrap().is_empty());
 
         // All requested records are gone now. Retrying the command is a
         // successful no-op, not the old "书库中没有所选书籍" error.
-        delete_records_at(&root, &[hash.clone()], |_| Ok(())).unwrap();
+        delete_records_at(&root, &[hash.clone()], true, |_| Ok(())).unwrap();
         assert!(!source.exists());
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn record_only_delete_keeps_managed_file_and_prunes_local_sync_cache() {
+        use crate::cloud_sync::{remote::Cancel, storage::{Disk, Session}};
+        use crate::portable_state::PortableStore;
+        let temp = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(temp.path()).unwrap();
+        let hash = hash_bytes(b"managed-bytes");
+        let retained = "b".repeat(64);
+        let source = managed_source_path(&root, &hash).unwrap();
+        fs::create_dir_all(source.parent().unwrap()).unwrap();
+        fs::write(&source, b"managed-bytes").unwrap();
+        let record = bk2_record(&hash, 5);
+        save_records_at(&root, &[record.clone()]).unwrap();
+        save_bindings_at(&root, &[sample_managed_binding(&hash, snapshot(&source).unwrap())]).unwrap();
+        let thumbnails = ThumbnailCache::default();
+        thumbnails.write_at(&root, &hash, "image/webp", b"thumb").unwrap();
+        thumbnails.flush_now().unwrap();
+
+        let mut portable = PortableStore::open(&root.join("fixture.sqlite3")).unwrap();
+        portable.publish_linked_imports(
+            vec![serde_json::to_value(record).unwrap(), serde_json::to_value(bk2_record(&retained, 6)).unwrap()],
+            vec![], vec![hash.clone(), retained.clone()], vec![],
+        ).unwrap();
+        let mut remote_view = portable.snapshot().unwrap();
+        assert!(remote_view.books.contains_key(&hash));
+        remote_view.organization = sample_organization(7, &hash, true).state;
+        let disk = Disk { root: root.join("cloud-sync") };
+        let session: Session = serde_json::from_value(serde_json::json!({
+            "schemaVersion": 1, "connectionId": TEST_DEVICE_ID, "deviceLabel": "Test",
+            "settings": {"baseUrl": "https://example.invalid/", "remoteRoot": "books", "username": "test"},
+            "space": {"format": "epub-reader-sync-space", "formatVersion": 2, "spaceId": TEST_DEVICE_ID, "createdAtMs": 1},
+            "capabilities": {"moveFile": true, "conditionalCreate": false, "moveNoReplace": true},
+            "remoteView": remote_view, "devices": [], "cloudOnlyBookCount": 1, "seen": {}, "pendingUpload": false,
+        })).unwrap();
+        let cancel = Cancel::default();
+        disk.save(&session, &cancel).unwrap();
+        delete_records_at(&root, std::slice::from_ref(&hash), false, |hashes| {
+            disk.forget_books(hashes).map_err(|e| format!("{e:?}"))
+        }).unwrap();
+
+        assert_eq!(fs::read(source).unwrap(), b"managed-bytes");
+        assert!(load_records_at(&root).unwrap().is_empty());
+        assert!(load_bindings_at(&root).unwrap().is_empty());
+        assert!(!thumbnail_path_at(&root, &hash).unwrap().exists());
+        let cached = disk.load(&cancel).unwrap().unwrap();
+        assert!(!cached.pending_upload);
+        let view = cached.remote_view.unwrap();
+        assert!(!view.books.contains_key(&hash));
+        assert!(!view.organization.books.contains_key(&hash));
+        assert!(view.books.contains_key(&retained));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn opt_in_never_follows_a_replaced_source_or_parent_symlink() {
+        use std::os::unix::fs::symlink;
+        let temp = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(temp.path()).unwrap();
+        let bytes = b"book";
+        let hash = hash_bytes(bytes);
+        let books = root.join("books");
+        let outside = root.join("outside");
+        fs::create_dir(&outside).unwrap();
+        let target = outside.join(format!("{hash}.epub"));
+        fs::write(&target, bytes).unwrap();
+        let binding = sample_managed_binding(&hash, snapshot(&target).unwrap());
+        symlink(&outside, &books).unwrap();
+        assert!(!source_deletion::delete(&binding, &root));
+        fs::remove_file(&books).unwrap();
+        fs::create_dir(&books).unwrap();
+        symlink(&target, managed_source_path(&root, &hash).unwrap()).unwrap();
+        assert!(!source_deletion::delete(&binding, &root));
+        assert_eq!(fs::read(target).unwrap(), bytes);
     }
 
     #[test]
@@ -1795,7 +1868,7 @@
         )
         .unwrap();
 
-        delete_records_at(&root, &[hash.clone()], |_| Ok(())).unwrap();
+        delete_records_at(&root, &[hash.clone()], true, |_| Ok(())).unwrap();
         assert!(!managed_source_path(&root, &hash).unwrap().exists());
         assert!(load_records_at(&root).unwrap().is_empty());
         assert!(load_bindings_at(&root).unwrap().is_empty());
@@ -1803,10 +1876,10 @@
     }
 
     #[test]
-    fn bk4_linked_source_file_is_never_deleted() {
+    fn linked_source_is_deleted_only_with_consent() {
         let root = organization_temp_dir("bk4-linked-source");
-        let hash = "3".repeat(64);
-        let source = root.join("user-book.epub");
+        let hash = hash_bytes(b"linked-bytes");
+        let source = fs::canonicalize(&root).unwrap().join("user-book.epub");
         fs::write(&source, b"linked-bytes").unwrap();
         let source_snapshot = snapshot(&source).unwrap();
         save_records_at(&root, &[bk2_record(&hash, 1)]).unwrap();
@@ -1816,10 +1889,14 @@
         )
         .unwrap();
 
-        delete_records_at(&root, &[hash.clone()], |_| Ok(())).unwrap();
+        delete_records_at(&root, &[hash.clone()], false, |_| Ok(())).unwrap();
         assert!(source.exists());
         assert!(load_records_at(&root).unwrap().is_empty());
         assert!(load_bindings_at(&root).unwrap().is_empty());
+        save_records_at(&root, &[bk2_record(&hash, 1)]).unwrap();
+        save_bindings_at(&root, &[sample_linked_binding(&hash, &source, snapshot(&source).unwrap())]).unwrap();
+        assert!(delete_records_at(&root, &[hash], true, |_| Ok(())).unwrap().is_empty());
+        assert!(!source.exists());
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -1833,7 +1910,7 @@
         fs::write(&bare_hash_file, b"not-owned-without-binding").unwrap();
         save_records_at(&root, &[bk2_record(&hash, 1)]).unwrap();
 
-        delete_records_at(&root, &[hash.clone()], |_| Ok(())).unwrap();
+        delete_records_at(&root, &[hash.clone()], true, |_| Ok(())).unwrap();
         assert!(bare_hash_file.exists());
         assert!(load_records_at(&root).unwrap().is_empty());
         assert!(load_bindings_at(&root).unwrap().is_empty());
@@ -1841,9 +1918,9 @@
     }
 
     #[test]
-    fn bk4_batch_file_failure_keeps_indexes_for_retry() {
+    fn batch_reports_non_deletable_source_without_removing_directory() {
         let root = organization_temp_dir("bk4-batch-file-failure");
-        let hash_a = "a".repeat(64);
+        let hash_a = hash_bytes(b"managed-a");
         let hash_b = "b".repeat(64);
         let books = root.join("books");
         fs::create_dir_all(&books).unwrap();
@@ -1869,33 +1946,19 @@
         )
         .unwrap();
 
-        let error =
-            delete_records_at(&root, &[hash_a.clone(), hash_b.clone()], |_| Ok(())).unwrap_err();
-        assert!(
-            error.contains("无法删除托管书籍源文件"),
-            "unexpected error: {error}"
-        );
+        let skipped = delete_records_at(&root, &[hash_a, hash_b.clone()], true, |_| Ok(())).unwrap();
+        assert_eq!(skipped, vec![bk2_record(&hash_b, 2).file_name]);
         assert!(!source_a.exists());
-        assert!(source_b.exists());
-        assert_eq!(load_records_at(&root).unwrap().len(), 2);
-        assert_eq!(load_bindings_at(&root).unwrap().len(), 2);
-
-        // Fix the second target and retry: the first missing file is now
-        // NotFound (accepted), and the batch converges without stale indexes.
-        fs::remove_dir(&source_b).unwrap();
-        fs::write(&source_b, b"managed-b").unwrap();
-        delete_records_at(&root, &[hash_a.clone(), hash_b.clone()], |_| Ok(())).unwrap();
-        assert!(!source_a.exists());
-        assert!(!source_b.exists());
+        assert!(source_b.is_dir());
         assert!(load_records_at(&root).unwrap().is_empty());
         assert!(load_bindings_at(&root).unwrap().is_empty());
         let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
-    fn bk4_partial_index_commit_retry_removes_record_and_keeps_organization() {
+    fn failed_record_commit_preserves_source_binding_and_organization_for_retry() {
         let root = organization_temp_dir("bk4-partial-index-retry");
-        let hash = "5".repeat(64);
+        let hash = hash_bytes(b"managed-bytes");
         let books = root.join("books");
         fs::create_dir_all(&books).unwrap();
         let source = books.join(format!("{hash}.epub"));
@@ -1930,14 +1993,11 @@
             });
         let organization_path = root.join("library-organization.json");
         save_organization_file(&organization_path, &organization).unwrap();
-        let organization_before = fs::read(&organization_path).unwrap();
 
         let records_path = records_path_at(&root);
         let records_backup = root.join("library-records.json.bak");
-        let error = delete_records_at(&root, &[hash.clone()], |_| {
-            // The callback runs after records/bindings are loaded but before
-            // the source file and index commits.  Make the records atomic
-            // replacement fail exactly at the final commit step.
+        let error = delete_records_at(&root, &[hash.clone()], true, |_| {
+            // Make the atomic record replacement fail after the records were loaded.
             fs::rename(&records_path, &records_backup)
                 .map_err(|error| format!("无法备份测试 records：{error}"))?;
             fs::create_dir(&records_path)
@@ -1946,31 +2006,25 @@
         })
         .unwrap_err();
         assert!(error.contains("原子替换"), "unexpected error: {error}");
-        assert!(!source.exists());
+        assert!(source.exists());
         assert!(records_path.is_dir());
         let backup_records =
             load_json_or_default::<Vec<LinkedLibraryRecord>>(&records_backup, "测试记录备份")
                 .unwrap();
         assert_eq!(backup_records.len(), 1);
         assert_eq!(backup_records[0].content_hash, hash);
-        assert!(load_bindings_at(&root).unwrap().is_empty());
-        assert_eq!(fs::read(&organization_path).unwrap(), organization_before);
-        assert_eq!(
-            load_organization_file(&organization_path).unwrap(),
-            Some(organization.clone())
-        );
+        assert_eq!(load_bindings_at(&root).unwrap().len(), 1);
+        assert_eq!(load_organization_file(&organization_path).unwrap().as_ref(), Some(&organization));
 
-        // Undo only the test fault injection, then run the same production
-        // deletion path again.  The already-committed bindings are gone, so
-        // the retry removes the remaining record without touching any file.
+        // Undo only the test fault injection and retry with the same binding.
         fs::remove_dir(&records_path).unwrap();
         fs::rename(&records_backup, &records_path).unwrap();
-        delete_records_at(&root, &[hash.clone()], |_| Ok(())).unwrap();
+        delete_records_at(&root, &[hash.clone()], true, |_| Ok(())).unwrap();
 
         assert!(!source.exists());
         assert!(load_records_at(&root).unwrap().is_empty());
         assert!(load_bindings_at(&root).unwrap().is_empty());
-        assert_eq!(fs::read(&organization_path).unwrap(), organization_before);
+        organization.state.books.remove(&hash);
         assert_eq!(
             load_organization_file(&organization_path).unwrap(),
             Some(organization)

@@ -164,6 +164,7 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
   const chrome = useReaderChromeRuntime({
     appRootRef, runtime, responsive, mobileChrome, phoneChrome, view, viewRef, book, bookRef, bookKey,
     server, serverRef, currentShelfId, spineIndex, settings, setSettings, settingsActions, uiScale,
+    contentHash: shelfState.shelfEntries.find(entry => entry.id === currentShelfId)?.contentHash,
     chapterShellState, progressStore, foreground, foregroundRef, setForeground,
     openPanel: foregroundActions.openPanel, closeForeground: foregroundActions.closeForeground,
     requestCloseForeground: foregroundActions.requestCloseForeground,

@@ -60,14 +60,14 @@ if (Test-Path -LiteralPath $probeScript) {
     Write-Host "模型包准备脚本：$probeScript（需先选择模型库目录并注册）" -ForegroundColor Yellow
 }
 
-# Reuse the AI Web preview already running in WSL; do not compete for port 5173.
-$request = [Net.HttpWebRequest]::Create('http://127.0.0.1:5173/')
+# Reuse the AI Web preview already running in WSL; do not compete for port 5175.
+$request = [Net.HttpWebRequest]::Create('http://127.0.0.1:5175/')
 $request.Proxy = $null
 $request.Timeout = 10000
 $response = $request.GetResponse()
 try {
-    if ([int]$response.StatusCode -ne 200) { throw 'WSL Web preview is unavailable on port 5173.' }
+    if ([int]$response.StatusCode -ne 200) { throw 'WSL Web preview is unavailable on port 5175.' }
 } finally { $response.Close() }
 New-Item -ItemType Directory -Force '.cache' | Out-Null
-[IO.File]::WriteAllText("$TestDirectory\.cache\windows-preview.json", '{"build":{"beforeDevCommand":null,"devUrl":"http://127.0.0.1:5173"}}', (New-Object System.Text.UTF8Encoding($false)))
+[IO.File]::WriteAllText("$TestDirectory\.cache\windows-preview.json", '{"build":{"beforeDevCommand":null,"devUrl":"http://127.0.0.1:5175"}}', (New-Object System.Text.UTF8Encoding($false)))
 Invoke-Checked $node @('node_modules/@tauri-apps/cli/tauri.js', 'dev', '--features', 'ai', '--config', 'src-tauri/tauri.ai.conf.json', '--config', '.cache/windows-preview.json')

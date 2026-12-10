@@ -19,6 +19,8 @@ import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import java.io.File
 import java.security.MessageDigest
+import java.util.concurrent.Executors
+import java.util.concurrent.FutureTask
 import org.json.JSONObject
 
 @InvokeArg
@@ -34,7 +36,8 @@ class StartUpdateArgs {
  *
  * The package goes to the app's own external files (`updates/`, no storage
  * permission) through DownloadManager, which also shows progress in the
- * notification shade. Before the installer sees it, the file must match the
+ * notification shade. Only an internal cache copy is verified and shared
+ * with the installer. It must match the
  * release digest, carry this app's package name, be signed by the certificate
  * this install was signed with, and have a higher versionCode; otherwise it
  * is deleted. Nothing here installs without the user's tap and the system's
@@ -55,15 +58,14 @@ class AppUpdatePlugin(private val activity: Activity) : Plugin(activity) {
         prefs.edit().clear().apply()
     }
 
-    /** Off the plugin's calling thread: hashing and package parsing take a moment. */
-    private fun background(invoke: Invoke, work: () -> JSObject?) {
-        Thread {
+    private fun background(invoke: Invoke, work: () -> JSObject) {
+        executor.execute {
             try {
-                work()?.let { invoke.resolve(it) }
+                invoke.resolve(work())
             } catch (error: Throwable) {
                 invoke.reject(error.message?.takeIf { it.isNotBlank() } ?: error.toString())
             }
-        }.start()
+        }
     }
 
     @Command
@@ -145,31 +147,46 @@ class AppUpdatePlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun cancel(invoke: Invoke) {
         background(invoke) {
-            val id = currentDownloadId()
-            if (id >= 0) downloads.remove(id)
-            prefs.getString(KEY_VERSION, null)?.let { packageFile(it)?.delete() }
-            clearRecord()
+            discard()
             JSObject()
         }
     }
 
-    /** Null when the downloaded file may be installed, else the reason it may not. */
-    private fun check(): String? {
-        val id = currentDownloadId()
-        val version = prefs.getString(KEY_VERSION, null)
-        val expected = prefs.getString(KEY_SHA256, null)
-        if (id < 0 || version == null || expected == null) return "missing"
-        if (query(id)?.state != "done") return "missing"
-        val file = packageFile(version)
-        if (file == null || !file.isFile) return "missing"
+    /** Verify exactly the private bytes that the installer will read. */
+    private fun check(file: File, expected: String): String? {
         if (sha256(file) != expected) return "sha256"
         val archive = archiveInfo(file) ?: return "package"
         if (archive.packageName != activity.packageName) return "package"
         val installed = installedInfo()
-        val archiveSigners = signerDigests(archive)
-        if (archiveSigners.isNullOrEmpty() || archiveSigners != signerDigests(installed)) return "certificate"
+        if (!sameSigner(archive, installed)) return "certificate"
         if (PackageInfoCompat.getLongVersionCode(archive) <= PackageInfoCompat.getLongVersionCode(installed)) return "version"
         return null
+    }
+
+    private fun stagingDir() = File(activity.cacheDir, UPDATES_DIR)
+
+    private fun checkStaged(install: ((File) -> Unit)? = null): String? {
+        val id = currentDownloadId()
+        val version = prefs.getString(KEY_VERSION, null) ?: return "missing"
+        val expected = prefs.getString(KEY_SHA256, null) ?: return "missing"
+        if (id < 0 || query(id)?.state != "done") return "missing"
+        val downloaded = packageFile(version)?.takeIf { it.isFile } ?: return "missing"
+        val directory = stagingDir().apply { mkdirs() }
+        val staged = File.createTempFile("update-", ".apk", directory)
+        var handedOff = false
+        try {
+            downloaded.copyTo(staged, overwrite = true)
+            val reason = check(staged, expected)
+            if (reason != null) discard()
+            else if (install != null) {
+                install(staged)
+                handedOff = true
+            }
+            return reason
+        } finally {
+            // Never overwrite a path already handed to the system installer.
+            if (!handedOff) staged.delete()
+        }
     }
 
     private fun discard() {
@@ -182,8 +199,7 @@ class AppUpdatePlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun verify(invoke: Invoke) {
         background(invoke) {
-            val reason = check()
-            if (reason != null && reason != "missing") discard()
+            val reason = checkStaged()
             JSObject().apply {
                 put("ok", reason == null)
                 if (reason != null) put("reason", reason)
@@ -224,27 +240,19 @@ class AppUpdatePlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun install(invoke: Invoke) {
         background(invoke) {
-            // Checked again here: the file must still be the one that passed.
-            val reason = check()
+            val reason = checkStaged { file ->
+                val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", file)
+                val intent = Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(uri, APK_MIME)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                val launch = FutureTask<Unit> { activity.startActivity(intent) }
+                activity.runOnUiThread(launch)
+                launch.get()
+            }
             if (reason != null) {
-                if (reason != "missing") discard()
                 throw IllegalStateException("update package refused: $reason")
             }
-            val file = packageFile(prefs.getString(KEY_VERSION, null)!!)!!
-            val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", file)
-            val intent = Intent(Intent.ACTION_VIEW)
-                .setDataAndType(uri, APK_MIME)
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-            activity.runOnUiThread {
-                try {
-                    activity.startActivity(intent)
-                    invoke.resolve(JSObject())
-                } catch (error: Exception) {
-                    invoke.reject(error.message?.takeIf { it.isNotBlank() } ?: error.toString())
-                }
-            }
-            // The UI-thread launch resolves or rejects this invocation.
-            null
+            JSObject()
         }
     }
 
@@ -253,16 +261,19 @@ class AppUpdatePlugin(private val activity: Activity) : Plugin(activity) {
     fun cleanup(invoke: Invoke) {
         background(invoke) {
             val installed = PackageInfoCompat.getLongVersionCode(installedInfo())
+            val cutoff = System.currentTimeMillis() - STAGED_MAX_AGE_MS
+            fun isStale(file: File): Boolean {
+                val archive = activity.packageManager.getPackageArchiveInfo(file.absolutePath, 0)
+                return archive == null || PackageInfoCompat.getLongVersionCode(archive) <= installed
+            }
+            stagingDir().listFiles()?.forEach { file ->
+                if (file.lastModified() < cutoff || isStale(file)) file.delete()
+            }
+            val current = prefs.getString(KEY_VERSION, null)?.let(::packageFile)
             updatesDir()?.listFiles()?.forEach { file ->
-                val archive = if (file.isFile) archiveInfo(file) else null
-                if (archive == null || PackageInfoCompat.getLongVersionCode(archive) <= installed) {
-                    if (file.name == prefs.getString(KEY_VERSION, null)?.let { "epub-reader-$it.apk" }) {
-                        val id = currentDownloadId()
-                        if (id >= 0 && query(id)?.state == "running") return@forEach
-                        if (id >= 0) downloads.remove(id)
-                        clearRecord()
-                    }
-                    file.delete()
+                if (file != current) file.delete()
+                else if (query(currentDownloadId())?.state == "done" && isStale(file)) {
+                    discard()
                 }
             }
             JSObject()
@@ -284,7 +295,8 @@ class AppUpdatePlugin(private val activity: Activity) : Plugin(activity) {
 
     @Suppress("DEPRECATION")
     private fun signingFlags(): Int =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) PackageManager.GET_SIGNING_CERTIFICATES
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
+            PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES
         else PackageManager.GET_SIGNATURES
 
     @Suppress("DEPRECATION")
@@ -296,19 +308,18 @@ class AppUpdatePlugin(private val activity: Activity) : Plugin(activity) {
         activity.packageManager.getPackageInfo(activity.packageName, signingFlags())
 
     @Suppress("DEPRECATION")
-    private fun signerDigests(info: PackageInfo): Set<String>? {
-        val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            info.signingInfo?.apkContentsSigners
-        } else {
-            info.signatures
-        } ?: return null
-        val digest = MessageDigest.getInstance("SHA-256")
-        return signatures.map { signature ->
-            digest.digest(signature.toByteArray()).joinToString("") { "%02x".format(it) }
-        }.toSet()
+    private fun sameSigner(archive: PackageInfo, installed: PackageInfo): Boolean {
+        val incoming = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) archive.signingInfo else null
+        val trusted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) installed.signingInfo else null
+        return updateSignersMatch(
+            incoming?.apkContentsSigners, incoming?.signingCertificateHistory, archive.signatures,
+            trusted?.apkContentsSigners, installed.signatures,
+        )
     }
 
     private companion object {
+        val executor = Executors.newSingleThreadExecutor()
+        const val STAGED_MAX_AGE_MS = 24 * 60 * 60 * 1000L
         const val UPDATES_DIR = "updates"
         const val APK_MIME = "application/vnd.android.package-archive"
         const val KEY_ID = "downloadId"
@@ -317,4 +328,21 @@ class AppUpdatePlugin(private val activity: Activity) : Plugin(activity) {
         val VERSION_RE = Regex("""^\d+\.\d+\.\d+$""")
         val SHA256_RE = Regex("""^[0-9a-fA-F]{64}$""")
     }
+}
+
+internal fun <T> updateSignersMatch(
+    archiveCurrent: Array<out T>?, archiveHistory: Array<out T>?, archiveLegacy: Array<out T>?,
+    installedCurrent: Array<out T>?, installedLegacy: Array<out T>?,
+): Boolean {
+    fun sameSet(a: Array<out T>?, b: Array<out T>?): Boolean =
+        !a.isNullOrEmpty() && !b.isNullOrEmpty() && a.toSet() == b.toSet()
+
+    // API 28–32 can omit archive signingInfo. Compare legacy to legacy: both
+    // report the oldest signer after rotation. The system installer still checks the lineage.
+    if (archiveCurrent == null || installedCurrent == null) return sameSet(archiveLegacy, installedLegacy)
+    if (archiveCurrent.size > 1 || installedCurrent.size > 1) return sameSet(archiveCurrent, installedCurrent)
+    // With modern data, only the installed current signer may authorize rotation.
+    val current = installedCurrent.singleOrNull() ?: return false
+    val incoming = archiveCurrent.singleOrNull() ?: return false
+    return incoming == current || archiveHistory?.contains(current) == true
 }

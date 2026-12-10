@@ -64,6 +64,7 @@ export interface PortableStateTransaction {
   putBookmarkAnnotation(row: BookmarkAnnotationRow): Promise<void>;
   putNoteAnnotation(row: NoteAnnotationRow): Promise<void>;
   listAnnotations(hash?: string): Promise<readonly AnnotationRow[]>;
+  deleteBookRows(hash: string): Promise<void>;
 
   getMeta(key: string): Promise<unknown>;
   putMeta(key: string, value: unknown): Promise<void>;

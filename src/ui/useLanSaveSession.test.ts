@@ -206,9 +206,10 @@ describe("useLanSaveSession", () => {
       });
       await flushMicrotasks();
     });
-    // The offer is accepted automatically (L1), straight into the preview.
+    expect(bridge.acceptLanSave).not.toHaveBeenCalled();
+    expect(latest!.state.offer).toMatchObject({ bookCount: 2, archiveBytes: 1024 });
+    await dom.run(async () => { await latest!.accept(); });
     expect(bridge.acceptLanSave).toHaveBeenCalledWith("session-1", "transfer-1");
-    expect(latest!.state.incoming?.bookCount).toBe(2);
     expect(latest!.state.status).toBe("preview");
 
     const pendingCommit = deferred<SaveFileCommitResult>();
@@ -295,7 +296,9 @@ describe("useLanSaveSession", () => {
     expect(bridge.acceptLanSave).not.toHaveBeenCalled();
     await dom.run(async () => { joining.resolve({ sessionId: "early" }); await flushMicrotasks(); await flushMicrotasks(); });
     expect(latest!.state.status).toBe("receiving");
-    expect(latest!.state.incoming?.bookCount).toBe(1);
+    expect(latest!.state.offer?.bookCount).toBe(1);
+    expect(bridge.acceptLanSave).not.toHaveBeenCalled();
+    await dom.run(() => { void latest!.accept(); });
     expect(bridge.acceptLanSave).toHaveBeenCalledTimes(1);
     expect(bridge.acceptLanSave).toHaveBeenCalledWith("early", "t1");
   });
@@ -330,11 +333,12 @@ describe("useLanSaveSession", () => {
       includeBooks: false, hasPreferences: false, skippedBookCount: 0,
     } });
     const joinAndOffer = async () => {
-      await dom.run(async () => { await latest!.join("raw"); offer(); await flushMicrotasks(); await flushMicrotasks(); });
+      await dom.run(async () => { await latest!.join("raw"); offer(); });
     };
     await dom.render(createElement(Probe));
     bridge.acceptLanSave.mockResolvedValueOnce(preview("receive"));
     await joinAndOffer();
+    await dom.run(async () => { await latest!.accept(); });
     expect(latest!.state.preview).not.toBeNull();
     await dom.run(() => { emit({ event: "closed", sessionId: "receive", code: "cancelled" }); });
     expect(latest!.state.status).toBe("closed");
@@ -343,6 +347,7 @@ describe("useLanSaveSession", () => {
     await dom.run(async () => { await latest!.close(); });
     bridge.acceptLanSave.mockRejectedValueOnce(Object.assign(new Error("存档损坏"), { code: "invalid-data" }));
     await joinAndOffer();
+    await dom.run(async () => { await latest!.accept(); });
     expect(latest!.state.status).toBe("closed");
     expect(latest!.state.offer).toBeNull();
     expect(latest!.active).toBe(false);
@@ -350,6 +355,7 @@ describe("useLanSaveSession", () => {
     const receiving = deferred<SaveFilePrepareResult>();
     bridge.acceptLanSave.mockReturnValueOnce(receiving.promise);
     await joinAndOffer();
+    await dom.run(() => { void latest!.accept(); });
     expect(latest!.state.status).toBe("receiving");
     await dom.run(() => { emit({ event: "closed", sessionId: "receive", code: "cancelled" }); });
     await dom.run(async () => { receiving.resolve(preview("already-discarded")); await flushMicrotasks(); await flushMicrotasks(); });
@@ -413,6 +419,8 @@ describe("useLanSaveSession", () => {
       emit({ event: "offered", sessionId: "reuse", transferId: "t2", summary: offerSummary });
       await settle();
     });
+    expect(bridge.acceptLanSave).not.toHaveBeenCalled();
+    await dom.run(async () => { await latest!.accept(); });
     expect(bridge.acceptLanSave).toHaveBeenCalledTimes(1);
     expect(bridge.acceptLanSave).toHaveBeenCalledWith("reuse", "t2");
     expect(latest!.state.status).toBe("preview");
@@ -430,7 +438,7 @@ describe("useLanSaveSession", () => {
     expect(bridge.closeLanSave).not.toHaveBeenCalled();
   });
 
-  it("ready 先于发送结果到达：迟到结果只记上一批，不覆盖新的 Offer，空闲后再自动接收", async () => {
+  it("ready 先于发送结果到达：迟到结果保留新的 Offer，空闲后仍须手动接收", async () => {
     const emit = await joinPaired("race");
     const sending = deferred<LanSendResult>();
     bridge.sendLanSave.mockReturnValueOnce(sending.promise);
@@ -449,7 +457,10 @@ describe("useLanSaveSession", () => {
 
     await dom.run(async () => { sending.resolve(sendResult("completed")); await sent; await settle(); });
     expect(latest!.state.status).toBe("receiving");
+    expect(latest!.state.offer?.archiveBytes).toBe(4096);
     expect(latest!.state.lastResult?.kind).toBe("sent");
+    expect(bridge.acceptLanSave).not.toHaveBeenCalled();
+    await dom.run(() => { void latest!.accept(); });
     expect(bridge.acceptLanSave).toHaveBeenCalledTimes(1);
     expect(bridge.acceptLanSave).toHaveBeenCalledWith("race", "t2");
   });
@@ -483,10 +494,10 @@ describe("useLanSaveSession", () => {
   it("ready 先于提交结果到达时回到已连接，而不是停在本批收尾", async () => {
     const emit = await joinPaired("commit-race");
     bridge.acceptLanSave.mockResolvedValueOnce(preview("c"));
-    await dom.run(async () => {
+    await dom.run(() => {
       emit({ event: "offered", sessionId: "commit-race", transferId: "t1", summary: offerSummary });
-      await settle();
     });
+    await dom.run(async () => { await latest!.accept(); });
     const committing = deferred<SaveFileCommitResult>();
     bridge.commitLanSave.mockReturnValueOnce(committing.promise);
     let committed!: Promise<void>;
@@ -508,21 +519,24 @@ describe("useLanSaveSession", () => {
     expect(latest!.state.status).toBe("receiving");
     expect(latest!.state.incoming?.bookCount).toBe(5);
     expect(latest!.state.lastResult?.kind).toBe("imported");
-    expect(latest!.state.busy).toBe(true);
+    expect(latest!.state.busy).toBe(false);
+    expect(bridge.acceptLanSave).toHaveBeenCalledTimes(1);
+    await dom.run(() => { void latest!.accept(); });
     expect(bridge.acceptLanSave).toHaveBeenCalledTimes(2);
     expect(bridge.acceptLanSave).toHaveBeenLastCalledWith("commit-race", "t2");
     expect(onImportCommitted).toHaveBeenCalledTimes(1);
   });
 
-  it("旧批次取消迟到返回时保住下一批 Offer，并按当前编号自动接收", async () => {
+  it("旧批次取消迟到返回时保住下一批 Offer，等待手动接收", async () => {
     const emit = await joinPaired("cancel-race");
     bridge.acceptLanSave
       .mockResolvedValueOnce(preview("first"))
       .mockResolvedValueOnce(preview("second"));
-    await dom.run(async () => {
+    await dom.run(() => {
       emit({ event: "offered", sessionId: "cancel-race", transferId: "t1", summary: offerSummary });
-      await settle();
     });
+    const acceptFirst = latest!.accept;
+    await dom.run(async () => { await acceptFirst(); });
     expect(latest!.state.preview?.jobId).toBe("first");
     const cancellation = deferred<{ status: "cancelled" }>();
     bridge.cancelLanSaveTransfer.mockReturnValueOnce(cancellation.promise);
@@ -546,17 +560,21 @@ describe("useLanSaveSession", () => {
       accepts: bridge.acceptLanSave.mock.calls.length,
       transferId: latest!.state.transferId,
       lastResult: latest!.state.lastResult?.kind,
-    }).toEqual({ status: "preview", preview: "second", accepts: 2, transferId: "t2", lastResult: "importCancelled" });
+    }).toEqual({ status: "receiving", preview: null, accepts: 1, transferId: "t2", lastResult: "importCancelled" });
+    await dom.run(async () => { await acceptFirst(); });
+    expect(bridge.acceptLanSave).toHaveBeenCalledTimes(1);
+    await dom.run(async () => { await latest!.accept(); });
+    expect(latest!.state.preview?.jobId).toBe("second");
     expect(bridge.acceptLanSave).toHaveBeenLastCalledWith("cancel-race", "t2");
   });
 
   it("预览里取消只取消本批，连接保持；提交已开始时取消显示为等待结果", async () => {
     const emit = await joinPaired("cancel");
     bridge.acceptLanSave.mockResolvedValue(preview("p"));
-    await dom.run(async () => {
+    await dom.run(() => {
       emit({ event: "offered", sessionId: "cancel", transferId: "t1", summary: offerSummary });
-      await settle();
     });
+    await dom.run(async () => { await latest!.accept(); });
     expect(latest!.state.status).toBe("preview");
 
     bridge.cancelLanSaveTransfer.mockResolvedValueOnce({ status: "cancelled" });
@@ -570,11 +588,11 @@ describe("useLanSaveSession", () => {
     expect(latest!.state.preview).toBeNull();
     expect(latest!.state.lastResult?.kind).toBe("importCancelled");
 
-    await dom.run(async () => {
+    await dom.run(() => {
       emit({ event: "ready", sessionId: "cancel", transferId: "t2", summary: { previousTransferId: "t1" } });
       emit({ event: "offered", sessionId: "cancel", transferId: "t2", summary: offerSummary });
-      await settle();
     });
+    await dom.run(async () => { await latest!.accept(); });
     expect(latest!.state.status).toBe("preview");
     bridge.cancelLanSaveTransfer.mockResolvedValueOnce({ status: "too-late" });
     await dom.run(async () => { await latest!.cancelTransfer(); });
@@ -584,7 +602,7 @@ describe("useLanSaveSession", () => {
     expect(latest!.state.lastResult?.kind).not.toBe("importCancelled");
   });
 
-  it("自动接收每批只试一次：忙时留下 Offer 给手动接收或不接收", async () => {
+  it("手动接收遇忙时保留 Offer，不会自动重试", async () => {
     const emit = await joinPaired("busy-accept");
     bridge.acceptLanSave
       .mockRejectedValueOnce(Object.assign(new Error("已有任务"), { code: "busy" }))
@@ -593,6 +611,8 @@ describe("useLanSaveSession", () => {
       emit({ event: "offered", sessionId: "busy-accept", transferId: "t1", summary: offerSummary });
       await settle();
     });
+    expect(bridge.acceptLanSave).not.toHaveBeenCalled();
+    await dom.run(async () => { await latest!.accept(); });
     expect(bridge.acceptLanSave).toHaveBeenCalledTimes(1);
     expect(latest!.state.status).toBe("receiving");
     expect(latest!.state.offer?.bookCount).toBe(3);

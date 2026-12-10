@@ -5,11 +5,15 @@ use std::env;
 
 fn main() {
     // This is the application target, not the build-script host: an Android
-    // build running on Linux must never link the host's Fontconfig library.
+    // build running on Linux must never link the host's native libraries.
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
         pkg_config::Config::new()
             .probe("fontconfig")
             .expect("Install the Fontconfig development package to enumerate Linux system fonts");
+        pkg_config::Config::new()
+            .atleast_version("1.1.1")
+            .probe("libcrypto")
+            .expect("Install the OpenSSL development package (libcrypto >= 1.1.1) for Linux Secret Service");
     }
     println!("cargo:rerun-if-changed=src/build_info_contract.rs");
     println!("cargo:rerun-if-env-changed=EPUB_READER_EXPECTED_EDITION");

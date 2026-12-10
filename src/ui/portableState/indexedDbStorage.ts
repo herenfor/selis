@@ -157,6 +157,15 @@ class IndexedDbPortableTransaction implements PortableStateTransaction {
     return requestAsPromise<AnnotationRow[]>(this.store("portable_annotations").index("byBook").getAll(hash));
   }
 
+  async deleteBookRows(hash: string): Promise<void> {
+    await requestAsPromise(this.store("portable_books").delete(hash));
+    await requestAsPromise(this.store("portable_progress").delete(hash));
+    const annotations = this.store("portable_annotations");
+    for (const key of await requestAsPromise(annotations.index("byBook").getAllKeys(hash))) {
+      await requestAsPromise(annotations.delete(key));
+    }
+  }
+
   async getMeta(key: string): Promise<unknown> {
     const row = await requestAsPromise<{ key: string; value: unknown } | undefined>(
       this.store("portable_meta").get(key),

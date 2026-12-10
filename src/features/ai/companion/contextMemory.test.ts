@@ -1,17 +1,63 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { answerWithBooks } from "./conversation";
 import { estimateTokens } from "./contextBudget";
-import { parseSegment } from "./memoryMaintenance";
+import { maintainConversation, parseSegment } from "./memoryMaintenance";
+import * as conversationStore from "./conversationStore";
 import { selectMemoryContext } from "./memoryContext";
 import { companionDiagnostics } from "./diagnostics";
 import type { ReadingLibrary } from "./retrieval";
 import type { ChatMessage, SavedExchange } from "./types";
 
 const context = { bookHash: "book-a", title: "甲书", creator: "", spineIndex: 0 };
-const library: ReadingLibrary = { context, books: [], canRead: () => false, chapters: () => [],
+const library: ReadingLibrary = { context, scope: "library", books: [], canRead: () => false, chapters: () => [],
   search: async () => [], read: async () => ({ hits: [], offset: 0, nextOffset: null }) };
 const exchange = (id: string, question: string): SavedExchange => ({ id, question, answer: "我们讨论过。",
   evidence: [], createdAt: Number(id) || 1, revision: 1, context });
+
+it("book mode excludes other-book history and all summaries without matching book provenance", async () => {
+  const older = exchange("0", "older-history");
+  const current = exchange("1", "book-a-history");
+  const other = { ...exchange("2", "book-b-history"), context: { ...context, bookHash: "book-b" } };
+  const summary = (text: string) => JSON.stringify({ summary: text, openTopics: [], memories: [] });
+  const a = parseSegment(summary("book-a-summary"), [older], [], context.bookHash);
+  const b = parseSegment(summary("book-b-summary"), [other], [], other.context.bookHash);
+  const mixed = parseSegment(summary("mixed-summary"), [current, other]);
+  expect(() => parseSegment(summary("mixed-summary"), [current, other], [], context.bookHash)).toThrow();
+  let supplied = "";
+  await answerWithBooks({ question: "继续", history: [current, other], segments: [a, b, mixed], memories: "", grounded: false,
+    library: { ...library, scope: "book" }, signal: new AbortController().signal, onUpdate() {},
+    transport: { complete: async messages => { supplied = JSON.stringify(messages); return { role: "assistant", content: "继续。" }; } },
+  });
+  expect(supplied).toContain("book-a-history");
+  expect(supplied).toContain("book-a-summary");
+  expect(supplied).not.toMatch(/book-b-history|book-b-summary|mixed-summary/);
+});
+
+it("automatic maintenance uses only the selected book's records and watermark", async () => {
+  const { bookHash } = context;
+  const older = exchange("1", "existing discussion");
+  const previous = parseSegment(JSON.stringify({ summary: "existing summary", openTopics: [], memories: [] }), [older], [], bookHash);
+  const pending = Array.from({ length: 24 }, (_, i) => exchange(String(i + 2), "new discussion"));
+  const segments = vi.spyOn(conversationStore, "readSegments").mockResolvedValue([previous]);
+  const exchanges = vi.spyOn(conversationStore, "readExchanges").mockResolvedValue(pending);
+  const publish = vi.spyOn(conversationStore, "publishSegment").mockResolvedValue(true);
+  try {
+    const complete = vi.fn(async (messages: ChatMessage[]): Promise<ChatMessage> => {
+      const input = JSON.parse(messages[1].content!);
+      expect(input.messages).toHaveLength(48);
+      expect(input.messages.every((message: { context: typeof context }) => message.context.bookHash === bookHash)).toBe(true);
+      return { role: "assistant", content: JSON.stringify({ summary: "new summary", openTopics: [], memories: [
+        { kind: "sharedDiscussion", content: "new discussion", sourceMessageIds: ["2:user"] },
+      ] }) };
+    });
+    expect(await maintainConversation({ complete }, "book", bookHash)).toBe("published");
+    expect(segments).toHaveBeenCalledWith(bookHash);
+    expect(exchanges).toHaveBeenCalledWith(expect.objectContaining({ bookHash, after: previous.through, completedOnly: true }));
+    expect(publish).toHaveBeenCalledWith(expect.objectContaining({ bookHash, memories: [expect.objectContaining({ bookHash })] }));
+  } finally {
+    segments.mockRestore(); exchanges.mockRestore(); publish.mockRestore();
+  }
+});
 
 it("continuous input exceeds six exchanges, survives book changes and accounts for each protocol round", async () => {
   const history = Array.from({ length: 12 }, (_, index) => exchange(String(index + 1), `旧书的第${index}句话`));

@@ -32,6 +32,19 @@ describe("UI message catalogs", () => {
     }
   });
 
+  it("describes the private shelf as password-protected, not encrypted", () => {
+    for (const [catalog, protection, encryption] of [
+      [zhCN, "密码保护", "不加密"],
+      [EN_FILES.shelfMain, "password-protected", "not encrypted"],
+      [ZH_TW_FILES.shelfMain, "密碼保護", "未加密"],
+    ] as const) {
+      expect(catalog["shelfMain.private.setup.hint"]).toContain(protection);
+      expect(catalog["shelfMain.private.setup.hint"]).toContain(encryption);
+      expect(catalog["shelfMain.private.cooldown"]).toBeTruthy();
+      expect(catalog["shelfMain.private.delete.hint"]).toBeTruthy();
+    }
+  });
+
   it("translates the icon-only mobile chapter jumps and TOC locate control in every locale", () => {
     for (const files of [EN_FILES, ZH_TW_FILES]) {
       expect(files.footer["footer.chapter.previous"]).toBeTruthy();
