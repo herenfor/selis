@@ -13,6 +13,10 @@ if ! pkg-config --exists gtk+-3.0 webkit2gtk-4.1 fontconfig; then
   echo 'Install the GTK 3, WebKitGTK 4.1 and Fontconfig development packages for your distribution.' >&2
   exit 1
 fi
+if ! pkg-config --exists 'libcrypto >= 1.1.1'; then
+  echo 'Install the OpenSSL development package (libcrypto >= 1.1.1, e.g. libssl-dev or openssl-devel).' >&2
+  exit 1
+fi
 export VITE_EDITION=core
 export VITE_APP_PLATFORM=linux
 export EPUB_READER_EXPECTED_EDITION=core

@@ -4,6 +4,7 @@ use std::io::{self, Write};
 use std::time::Duration;
 
 pub const INVENTORY_CHUNK: usize = 128;
+pub const LAN_TRANSFER_BYTE_LIMIT: u64 = 16 * 1024 * 1024 * 1024;
 pub const STATE_JSON_LIMIT: u64 = 64 * 1024 * 1024;
 pub const MANIFEST_JSON_LIMIT: u64 = 16 * 1024 * 1024;
 pub const CONTROL_LIMIT: usize = 64 * 1024;
@@ -51,9 +52,11 @@ impl SpaceBudget {
     }
 
     /// Before Accept: one archive plus the declared attached EPUB bytes.
-    /// No second archive copy is allowed in the owned LAN prepare path.
+    /// Bound both the network payload and its extracted books independently.
     pub fn receiving(archive_bytes: u64, book_bytes: u64) -> Result<Self, PolicyError> {
-        if archive_bytes == 0 {
+        if !(1..=LAN_TRANSFER_BYTE_LIMIT).contains(&archive_bytes)
+            || book_bytes > LAN_TRANSFER_BYTE_LIMIT
+        {
             return Err(PolicyError::InvalidSize);
         }
         Self::for_incremental(add(archive_bytes, book_bytes)?)

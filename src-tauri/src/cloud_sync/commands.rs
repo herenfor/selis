@@ -15,12 +15,13 @@ use std::{
 };
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::{watch, OwnedMutexGuard};
+use zeroize::Zeroizing;
 
 struct Ticket {
     preview: ConnectionPreview,
     created: Instant,
     settings: Settings,
-    password: String,
+    password: Zeroizing<String>,
 }
 
 struct Control {
@@ -561,6 +562,7 @@ pub async fn cloud_sync_test_connection(
     app: AppHandle,
     input: ConnectionInput,
 ) -> Result<ConnectionPreview> {
+    let password = Zeroizing::new(input.app_password);
     if !native_ready_force(&app).await {
         return Err(Failure::new(FailureCode::NativeBridgeUnavailable));
     }
@@ -575,7 +577,7 @@ pub async fn cloud_sync_test_connection(
     if settings.base_url.len() > 4096
         || settings.remote_root.len() > 2048
         || settings.username.len() > 512
-        || input.app_password.len() > 2560
+        || password.len() > 2560
     {
         return Err(Failure::new(FailureCode::InvalidConfig));
     }
@@ -584,7 +586,7 @@ pub async fn cloud_sync_test_connection(
         &settings.remote_root,
         Credentials {
             username: settings.username.clone(),
-            app_password: input.app_password.clone(),
+            app_password: password.clone(),
         },
     )?;
     let cancel = admin.cancel.clone();
@@ -605,7 +607,7 @@ pub async fn cloud_sync_test_connection(
         preview: preview.clone(),
         created: Instant::now(),
         settings,
-        password: input.app_password,
+        password,
     });
     let expiry_app = app.clone();
     let probe_id = preview.probe_id.clone();

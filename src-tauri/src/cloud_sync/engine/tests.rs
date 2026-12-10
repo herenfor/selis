@@ -1160,7 +1160,7 @@ async fn live_two_device_metadata_roundtrip() {
     assert_eq!(config.remote_root, "EPUBReader-Test");
     let credentials = Credentials {
         username: config.username.clone(),
-        app_password: config.app_password,
+        app_password: config.app_password.into(),
     };
     let parent =
         WebDavRemote::new(&config.base_url, &config.remote_root, credentials.clone()).unwrap();

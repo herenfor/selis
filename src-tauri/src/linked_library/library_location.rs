@@ -1,7 +1,7 @@
-//! Managed-book relocation. Settings are the single durable commit point;
-//! copies/journal can be recovered without rewriting bindings or the database.
-use crate::digest_hex;
+//! Managed-book relocation. The settings switch is the durable commit point;
+//! the journal lets recovery finish applying destination mtimes afterward.
 use super::*;
+use crate::digest_hex;
 use std::time::{Duration, Instant};
 
 type Error = LinkedLibraryError;
@@ -9,6 +9,7 @@ type Result<T> = std::result::Result<T, Error>;
 const JOURNAL: &str = "library-move.json";
 const OWNER: &str = ".reader-library-move";
 const MARGIN: u64 = 64 * 1024 * 1024;
+const FAT32_MTIME_STEP_NS: u64 = 2_000_000_000;
 
 #[derive(Default)]
 pub struct LibraryLocationState(Arc<Mutex<Slot>>);
@@ -109,6 +110,8 @@ struct BookFile {
     hash: String,
     size: u64,
     mtime_ns: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    destination_mtime_ns: Option<u64>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -118,6 +121,8 @@ struct Journal {
     source_base: Option<String>,
     target_base: Option<String>,
     files: Vec<BookFile>,
+    #[serde(default)]
+    reconnect: bool,
 }
 impl Journal {
     fn paths(&self, root: &Path) -> Result<(PathBuf, PathBuf, PathBuf)> {
@@ -126,7 +131,13 @@ impl Journal {
             || self
                 .files
                 .iter()
-                .any(|f| !valid_content_hash(&f.hash) || !valid_library_file_name(&f.name))
+                .any(|f| {
+                    !valid_content_hash(&f.hash)
+                        || !valid_library_file_name(&f.name)
+                        || f.destination_mtime_ns.is_some_and(|actual| {
+                            actual.abs_diff(f.mtime_ns) >= FAT32_MTIME_STEP_NS
+                        })
+                })
             || [self.source_base.as_deref(), self.target_base.as_deref()]
                 .into_iter()
                 .flatten()
@@ -232,6 +243,7 @@ fn book_files(bindings: &[DeviceBinding]) -> Result<Vec<BookFile>> {
                 hash: b.content_hash.clone(),
                 size: b.file_size,
                 mtime_ns: b.source_mtime_ns,
+                destination_mtime_ns: None,
             })
         })
         .collect()
@@ -382,7 +394,17 @@ fn hash_checked(path: &Path, file: &BookFile, gate: &ImportGate) -> Result<()> {
     }
     Ok(())
 }
-fn preserve_binding_time(path: &Path, file: &BookFile) -> Result<()> {
+fn read_binding_time(path: &Path, file: &mut BookFile) -> Result<()> {
+    let actual = snapshot(path)?.mtime_ns;
+    // exFAT may lose 10 ms precision and FAT32 stores mtimes in 2 s steps.
+    if actual.abs_diff(file.mtime_ns) >= FAT32_MTIME_STEP_NS {
+        return Err(io_error("目标文件系统无法保留副本修改时间，未切换位置"));
+    }
+    file.destination_mtime_ns = (actual != file.mtime_ns).then_some(actual);
+    Ok(())
+}
+
+fn preserve_binding_time(path: &Path, file: &mut BookFile) -> Result<()> {
     let time = UNIX_EPOCH + Duration::from_nanos(file.mtime_ns);
     OpenOptions::new()
         .write(true)
@@ -392,12 +414,7 @@ fn preserve_binding_time(path: &Path, file: &BookFile) -> Result<()> {
             f.sync_all()
         })
         .map_err(|e| io_error(format!("无法保留副本修改时间：{e}")))?;
-    if snapshot(path)?.mtime_ns != file.mtime_ns {
-        return Err(io_error(
-            "目标文件系统无法保留当前书库所需的时间精度，未切换位置",
-        ));
-    }
-    Ok(())
+    read_binding_time(path, file)
 }
 struct Progress<'a> {
     value: LocationProgress,
@@ -416,7 +433,7 @@ impl Progress<'_> {
 fn copy_one(
     source: &Path,
     target: &Path,
-    file: &BookFile,
+    file: &mut BookFile,
     gate: &ImportGate,
     progress: &mut Progress<'_>,
 ) -> Result<()> {
@@ -453,6 +470,7 @@ fn copy_one(
         progress.emit("copying", false);
     }
     output.sync_all().map_err(|e| io_error(e.to_string()))?;
+    drop(output);
     if snapshot(source)? != before {
         return Err(Error::new(
             "library-verification-failed",
@@ -462,6 +480,58 @@ fn copy_one(
     progress.emit("verifying", true);
     hash_checked(target, file, gate)?;
     preserve_binding_time(target, file)
+}
+
+fn write_journal(root: &Path, journal: &Journal) -> Result<()> {
+    atomic_write_bytes(
+        &journal_path(root)?,
+        &serde_json::to_vec(journal).map_err(|e| io_error(e.to_string()))?,
+    )?;
+    Ok(())
+}
+
+fn commit_binding_times(root: &Path, app: Option<&AppHandle>, journal: &Journal) -> Result<()> {
+    let times: HashMap<_, _> = journal
+        .files
+        .iter()
+        .filter_map(|file| file.destination_mtime_ns.map(|time| (file.hash.as_str(), (file, time))))
+        .collect();
+    if times.is_empty() {
+        return Ok(());
+    }
+    let writes = app.map(|app| app.state::<LinkedLibraryWriteState>());
+    let _guard = writes
+        .as_ref()
+        .map(|writes| writes.0.lock().map_err(|_| busy()))
+        .transpose()?;
+    let mut bindings = if let Some(app) = app {
+        load_bindings(app)?
+    } else {
+        load_bindings_at(root)?
+    };
+    let mut changed = false;
+    for binding in &mut bindings {
+        if let Some(&(file, actual)) = times.get(binding.content_hash.as_str())
+            && binding.storage_kind == StorageKind::Managed
+            && binding.managed_file_name.as_deref().map_or_else(
+                || file.name == format!("{}.epub", binding.content_hash),
+                |name| file.name == name,
+            )
+            && binding.file_size == file.size
+            && binding.source_mtime_ns == file.mtime_ns
+        {
+            binding.source_mtime_ns = actual;
+            changed = true;
+        }
+    }
+    if changed {
+        if let Some(app) = app {
+            save_bindings(app, &bindings)?;
+        } else {
+            save_bindings_at(root, &bindings)?;
+        }
+    }
+    Ok(())
 }
 
 fn owned(directory: &Path, journal: &Journal) -> bool {
@@ -589,6 +659,7 @@ fn publish_directory(_: &Path, _: &Path) -> std::io::Result<()> {
 
 fn run_at(
     root: &Path,
+    app: Option<&AppHandle>,
     bindings: &[DeviceBinding],
     id: &str,
     base: Option<String>,
@@ -617,8 +688,16 @@ fn run_at(
         last: Instant::now(),
         sink,
     };
-    if mode == LocationMode::Reconnect {
-        for file in &files {
+    let mut journal = Journal {
+        version: 1,
+        job_id: id.into(),
+        source_base: load_library_settings(local(root)?)?.custom_base_directory,
+        target_base: settings.custom_base_directory.clone(),
+        files,
+        reconnect: mode == LocationMode::Reconnect,
+    };
+    if journal.reconnect {
+        for file in &mut journal.files {
             progress.emit("verifying", true);
             hash_checked(&target.join(&file.name), file, gate)?;
             preserve_binding_time(&target.join(&file.name), file)?;
@@ -627,27 +706,25 @@ fn run_at(
         }
         let _permit = gate.begin_commit().ok_or_else(cancelled)?;
         progress.emit("committing", true);
+        let update_bindings = journal.files.iter().any(|f| f.destination_mtime_ns.is_some());
+        if update_bindings {
+            write_journal(root, &journal)?;
+        }
         save_library_settings(local(root)?, &settings)?;
+        if update_bindings {
+            commit_binding_times(root, app, &journal)?;
+            remove_journal(root)?;
+        }
         return Ok(LocationResult {
             job_id: id.into(),
             status: "completed",
             library_directory: plan.target_directory,
-            book_count: files.len(),
+            book_count: journal.files.len(),
             cleanup_pending_count: 0,
         });
     }
-    let journal = Journal {
-        version: 1,
-        job_id: id.into(),
-        source_base: load_library_settings(local(root)?)?.custom_base_directory,
-        target_base: settings.custom_base_directory.clone(),
-        files,
-    };
     let (_, _, stage) = journal.paths(root)?;
-    atomic_write_bytes(
-        &journal_path(root)?,
-        &serde_json::to_vec(&journal).map_err(|e| io_error(e.to_string()))?,
-    )?;
+    write_journal(root, &journal)?;
     let prepare = (|| {
         fs::create_dir_all(stage.parent().unwrap()).map_err(|e| io_error(e.to_string()))?;
         fs::create_dir(&stage).map_err(|e| io_error(e.to_string()))?;
@@ -660,7 +737,7 @@ fn run_at(
             .write_all(id.as_bytes())
             .and_then(|_| owner.sync_all())
             .map_err(|e| io_error(e.to_string()))?;
-        for file in &journal.files {
+        for file in &mut journal.files {
             progress.emit("copying", true);
             copy_one(
                 &source.join(&file.name),
@@ -670,6 +747,9 @@ fn run_at(
                 &mut progress,
             )?;
             progress.value.completed_books += 1;
+        }
+        if journal.files.iter().any(|f| f.destination_mtime_ns.is_some()) {
+            write_journal(root, &journal)?;
         }
         Ok(())
     })();
@@ -703,6 +783,7 @@ fn run_at(
     publish_directory(&stage, &target)
         .map_err(|e| io_error(format!("无法发布新书库，旧位置保留：{e}")))?;
     save_library_settings(local(root)?, &settings)?;
+    commit_binding_times(root, app, &journal)?;
     progress.emit("cleaning", true);
     let pending = clean_old(&source, &target, &journal);
     if pending == 0 {
@@ -721,7 +802,7 @@ fn run_at(
     })
 }
 
-fn recover_at(root: &Path) -> Result<LocationResult> {
+fn recover_at(root: &Path, app: Option<&AppHandle>) -> Result<LocationResult> {
     let path = journal_path(root)?;
     let bytes = fs::read(&path).map_err(|e| io_error(format!("无法读取迁移日志：{e}")))?;
     let journal: Journal = serde_json::from_slice(&bytes)
@@ -730,13 +811,11 @@ fn recover_at(root: &Path) -> Result<LocationResult> {
     let current = load_library_settings(local(root)?)?;
     // A disconnected drive is not proof that its temporary/old files are
     // gone. Retain the journal until both participating locations return.
-    if [
-        journal.source_base.as_deref(),
-        journal.target_base.as_deref(),
-    ]
-    .into_iter()
-    .flatten()
-    .any(|base| !Path::new(base).is_dir())
+    if !journal.reconnect
+        && [journal.source_base.as_deref(), journal.target_base.as_deref()]
+            .into_iter()
+            .flatten()
+            .any(|base| !Path::new(base).is_dir())
     {
         return Ok(LocationResult {
             job_id: journal.job_id,
@@ -749,9 +828,18 @@ fn recover_at(root: &Path) -> Result<LocationResult> {
         });
     }
     let pending = if current.custom_base_directory == journal.target_base {
-        clean_old(&source, &target, &journal)
+        commit_binding_times(root, app, &journal)?;
+        if journal.reconnect {
+            0
+        } else {
+            clean_old(&source, &target, &journal)
+        }
     } else if current.custom_base_directory == journal.source_base {
-        clean_prepared(&stage, &journal, true) + clean_prepared(&target, &journal, false)
+        if journal.reconnect {
+            0
+        } else {
+            clean_prepared(&stage, &journal, true) + clean_prepared(&target, &journal, false)
+        }
     } else {
         return Err(Error::new(
             "library-recovery-required",
@@ -877,6 +965,7 @@ pub async fn linked_library_location_start(
         let root = library_root(&app)?;
         let result = run_at(
             &root,
+            Some(&app),
             &location_bindings(&app, &root)?,
             &job_id,
             base_directory,
@@ -925,7 +1014,7 @@ pub async fn linked_library_location_recover(app: AppHandle) -> Result<LocationR
     let reservation = reserve(&app, &id, Arc::new(ImportGate::default()))?;
     tauri::async_runtime::spawn_blocking(move || {
         let _reservation = reservation;
-        recover_at(&library_root(&app)?)
+        recover_at(&library_root(&app)?, Some(&app))
     })
     .await
     .map_err(|e| io_error(e.to_string()))?
@@ -1034,6 +1123,7 @@ mod tests {
         ) -> Result<LocationResult> {
             run_at(
                 &self.root,
+                None,
                 &self.bindings,
                 &random_uuid_v4().unwrap(),
                 self.base_arg(),
@@ -1047,6 +1137,54 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.dir);
         }
+    }
+
+    #[test]
+    fn location_accepts_timestamp_truncation_and_recovers_binding_commit() {
+        let mut f = Fixture::new();
+        fs::create_dir_all(f.target()).unwrap();
+        // Simulate coarse destination timestamps without requiring removable media.
+        let mut files = book_files(&f.bindings).unwrap();
+        for (index, granularity) in [10_000_000, 2_000_000_000].into_iter().enumerate() {
+            let file = &mut files[index];
+            let path = f.target().join(&file.name);
+            fs::copy(f.root.join("books").join(&file.name), &path).unwrap();
+            file.mtime_ns = 1_700_000_000_000_000_000 + granularity - 1;
+            f.bindings[index].source_mtime_ns = file.mtime_ns;
+            let truncated = file.mtime_ns / granularity * granularity;
+            OpenOptions::new()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_times(fs::FileTimes::new().set_modified(UNIX_EPOCH + Duration::from_nanos(truncated)))
+                .unwrap();
+            read_binding_time(&path, file).unwrap();
+            assert_eq!(file.destination_mtime_ns, Some(truncated));
+            let mut unrelated = file.clone();
+            unrelated.mtime_ns = truncated + FAT32_MTIME_STEP_NS;
+            assert!(read_binding_time(&path, &mut unrelated).is_err());
+        }
+        save_bindings_at(&f.root, &f.bindings).unwrap();
+        let settings = selected_settings(&f.root, f.base_arg()).unwrap();
+        let journal = Journal {
+            version: 1,
+            job_id: random_uuid_v4().unwrap(),
+            source_base: None,
+            target_base: settings.custom_base_directory.clone(),
+            files,
+            reconnect: true,
+        };
+        write_journal(&f.root, &journal).unwrap();
+        save_library_settings(local(&f.root).unwrap(), &settings).unwrap();
+        // Crash after the settings switch but before updating bindings.
+        assert_eq!(recover_at(&f.root, None).unwrap().status, "completed");
+        for mut binding in load_bindings_at(&f.root).unwrap() {
+            let path = binding.local_file(&f.root).unwrap();
+            assert_eq!(binding.source_mtime_ns, snapshot(&path).unwrap().mtime_ns);
+            assert!(verify_binding_for_list_refresh(&mut binding, &f.root).unwrap().available);
+        }
+        assert!(f.root.join("books/原书 (2).epub").is_file());
+        assert!(!recovery_pending(&f.root));
     }
 
     #[test]
@@ -1188,6 +1326,7 @@ mod tests {
         fs::create_dir_all(f.root.join("books/.staging")).unwrap();
         let restore = run_at(
             &f.root,
+            None,
             &f.bindings,
             &random_uuid_v4().unwrap(),
             None,
@@ -1269,6 +1408,7 @@ mod tests {
             source_base: None,
             target_base: f.base_arg(),
             files: book_files(&f.bindings).unwrap(),
+            reconnect: false,
         };
         let (_, _, stage) = journal.paths(&f.root).unwrap();
         fs::create_dir_all(&stage).unwrap();
@@ -1288,14 +1428,14 @@ mod tests {
         publish_directory(&stage, &f.target()).unwrap();
         let offline = f.dir.join("offline-drive");
         fs::rename(&f.base, &offline).unwrap();
-        assert_eq!(recover_at(&f.root).unwrap().status, "cleanup-pending");
+        assert_eq!(recover_at(&f.root, None).unwrap().status, "cleanup-pending");
         assert!(recovery_pending(&f.root));
         fs::rename(&offline, &f.base).unwrap();
         fs::write(f.target().join("foreign.txt"), b"keep").unwrap();
-        assert_eq!(recover_at(&f.root).unwrap().status, "cleanup-pending");
+        assert_eq!(recover_at(&f.root, None).unwrap().status, "cleanup-pending");
         assert_eq!(fs::read(f.target().join("foreign.txt")).unwrap(), b"keep");
         fs::remove_file(f.target().join("foreign.txt")).unwrap();
-        assert_eq!(recover_at(&f.root).unwrap().status, "completed");
+        assert_eq!(recover_at(&f.root, None).unwrap().status, "completed");
         assert!(!f.target().exists());
         assert!(f.root.join("books/原书 (2).epub").exists());
         // A modified source at cleanup is retained; new settings are already committed.
@@ -1314,9 +1454,9 @@ mod tests {
             original
         );
         assert_eq!(fs::read(&old).unwrap(), b"external change");
-        assert_eq!(recover_at(&f.root).unwrap().status, "cleanup-pending");
+        assert_eq!(recover_at(&f.root, None).unwrap().status, "cleanup-pending");
         fs::write(&old, original).unwrap();
-        assert_eq!(recover_at(&f.root).unwrap().status, "completed");
+        assert_eq!(recover_at(&f.root, None).unwrap().status, "completed");
         assert!(!old.exists());
         assert!(!recovery_pending(&f.root));
     }

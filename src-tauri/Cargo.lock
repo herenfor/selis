@@ -1302,6 +1302,7 @@ dependencies = [
  "windows 0.101.0",
  "winreg 0.56.0",
  "zbus 6.6.0",
+ "zeroize",
  "zip",
 ]
 

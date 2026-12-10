@@ -1,6 +1,7 @@
 //! Strict, bounded DAV multistatus parsing. A partial/foreign listing must never
 //! be mistaken for an empty directory by the state planner.
 use super::remote::{RemoteEntry, RemoteError, RemoteErrorCode};
+use icu_normalizer::ComposingNormalizer;
 use quick_xml::{events::Event, name::ResolveResult, reader::NsReader};
 use reqwest::Url;
 use std::collections::BTreeMap;
@@ -162,7 +163,9 @@ fn decoded_segments(url: &Url) -> Result<Vec<String>, RemoteError> {
 
 pub(super) fn listing(bytes: &[u8], directory: &Url) -> Result<Vec<RemoteEntry>, RemoteError> {
     let root = xml_tree(bytes)?;
+    let nfc = ComposingNormalizer::new_nfc();
     let expected = decoded_segments(directory)?;
+    let expected: Vec<_> = expected.iter().map(|part| nfc.normalize(part)).collect();
     let mut found_self = false;
     let mut entries = BTreeMap::new();
     for response in root.children("response") {
@@ -180,7 +183,9 @@ pub(super) fn listing(bytes: &[u8], directory: &Url) -> Result<Vec<RemoteEntry>,
             return Err(invalid());
         }
         let parts = decoded_segments(&url)?;
-        if !parts.starts_with(&expected) || parts.len() > expected.len() + 1 {
+        if !(expected.len()..=expected.len() + 1).contains(&parts.len())
+            || !parts.iter().zip(&expected).all(|(a, b)| nfc.normalize(a) == *b)
+        {
             return Err(invalid());
         }
         if let Some(node) = response.one("status")? {
@@ -225,17 +230,46 @@ pub(super) fn listing(bytes: &[u8], directory: &Url) -> Result<Vec<RemoteEntry>,
         if !resource_type {
             return Err(invalid());
         }
-        if parts == expected {
+        if parts.len() == expected.len() {
             if found_self || !entry.is_collection {
                 return Err(invalid());
             }
             found_self = true;
-        } else if entries.insert(entry.name.clone(), entry).is_some() {
-            return Err(invalid());
+        } else {
+            // Compare canonically, but retain the actual server spelling for requests.
+            let name = nfc.normalize(&entry.name).into_owned();
+            if entries.insert(name, entry).is_some() {
+                return Err(invalid());
+            }
         }
     }
     if !found_self {
         return Err(invalid());
     }
     Ok(entries.into_values().collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn response(href: &str, resource_type: &str) -> String {
+        format!("<d:response><d:href>{href}</d:href><d:propstat><d:prop><d:resourcetype>{resource_type}</d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>")
+    }
+
+    #[test]
+    fn listing_matches_nfc_and_nfd_roots_without_rewriting_child_urls() {
+        for (root, href) in [("caf%C3%A9", "cafe%CC%81"), ("cafe%CC%81", "café")] {
+            let url = Url::parse(&format!("https://example.test/{root}/")).unwrap();
+            let self_entry = response(&format!("/{href}/"), "<d:collection/>");
+            let child = response(&format!("/{href}/e%CC%81.json"), "");
+            let xml = format!("<d:multistatus xmlns:d='DAV:'>{self_entry}{child}</d:multistatus>");
+            let entries = listing(xml.as_bytes(), &url).unwrap();
+            assert_eq!(entries.len(), 1);
+            assert_eq!(entries[0].name, "e\u{301}.json");
+            let alias = response(&format!("/{href}/%C3%A9.json"), "");
+            let xml = format!("<d:multistatus xmlns:d='DAV:'>{self_entry}{child}{alias}</d:multistatus>");
+            assert!(listing(xml.as_bytes(), &url).is_err());
+        }
+    }
 }

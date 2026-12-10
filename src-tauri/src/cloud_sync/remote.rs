@@ -7,6 +7,7 @@ use sha2::{Digest, Sha256};
 use std::future::Future;
 use std::time::Duration;
 use tokio::sync::watch;
+use zeroize::Zeroizing;
 
 pub const LIST_LIMIT: usize = 2 * 1024 * 1024;
 pub const SPACE_LIMIT: usize = 16 * 1024;
@@ -173,7 +174,7 @@ impl RemotePath {
 #[derive(Clone)]
 pub struct Credentials {
     pub username: String,
-    pub app_password: String,
+    pub app_password: Zeroizing<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -393,7 +394,7 @@ impl WebDavRemote {
             .request(method, self.url(path, collection))
             .basic_auth(
                 &self.credentials.username,
-                Some(&self.credentials.app_password),
+                Some(self.credentials.app_password.as_str()),
             )
             .header(header::ACCEPT_ENCODING, "identity")
     }

@@ -318,7 +318,7 @@ impl Server {
             "test dir",
             Credentials {
                 username: "test".into(),
-                app_password: "test".into(),
+                app_password: "test".to_owned().into(),
             },
             true,
         )
@@ -333,6 +333,23 @@ fn space(id: &str) -> Space {
         space_id: id.into(),
         created_at_ms: 1,
     }
+}
+
+#[test]
+fn dav_basic_auth_uses_the_wrapped_password() {
+    let remote = WebDavRemote::new(
+        "https://example.test/",
+        "test",
+        Credentials {
+            username: "reader".into(),
+            app_password: "clé".to_owned().into(),
+        },
+    )
+    .unwrap();
+    let request = remote.request(Method::GET, &RemotePath::root(), true).build().unwrap();
+    let auth = &request.headers()[header::AUTHORIZATION];
+    assert_eq!(auth, "Basic cmVhZGVyOmNsw6k=");
+    assert!(auth.is_sensitive());
 }
 
 #[tokio::test]
@@ -523,7 +540,7 @@ fn dav_xml_paths_and_gzip_do_not_turn_invalid_input_into_empty_state() {
             "books",
             Credentials {
                 username: "user".into(),
-                app_password: "test".into()
+                app_password: "test".to_owned().into()
             }
         )
         .is_err());
@@ -576,7 +593,7 @@ async fn live_webdav_probe() {
         &config.remote_root,
         Credentials {
             username: config.username,
-            app_password: config.app_password,
+            app_password: config.app_password.into(),
         },
     )
     .expect("invalid connection configuration");

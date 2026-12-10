@@ -1,5 +1,6 @@
 //! Native credential backend. No filesystem plaintext fallback in the product.
 use super::model::{Failure, FailureCode, Result};
+use zeroize::Zeroizing;
 
 /// Whether this process can store credentials and reach a WebDAV server.
 /// Android answers true only after `prepare` has found the Keystore and set
@@ -79,14 +80,14 @@ pub fn save(app: &tauri::AppHandle, connection_id: &str, password: &str) -> Resu
     }
 }
 
-pub fn load(app: &tauri::AppHandle, connection_id: &str) -> Result<String> {
+pub fn load(app: &tauri::AppHandle, connection_id: &str) -> Result<Zeroizing<String>> {
     #[cfg(windows)]
     {
-        windows::load(&app.config().identifier, connection_id)
+        windows::load(&app.config().identifier, connection_id).map(Zeroizing::new)
     }
     #[cfg(target_os = "android")]
     {
-        android::load(app, connection_id)
+        android::load(app, connection_id).map(Zeroizing::new)
     }
     #[cfg(target_os = "linux")]
     {
