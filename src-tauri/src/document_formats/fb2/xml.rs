@@ -4,6 +4,41 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use quick_xml::{events::Event, Reader, XmlVersion};
 use std::io::{BufReader, SeekFrom};
 
+pub(super) const MAX_DEPTH: usize = 256;
+pub(super) const MAX_EVENT_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_BYTES: u64 = 256 * 1024 * 1024;
+
+pub(super) struct BoundedOutput<W> {
+    pub inner: W,
+    remaining: u64,
+}
+impl<W> BoundedOutput<W> {
+    pub(super) fn new(inner: W) -> Self {
+        Self::with_limit(inner, MAX_BYTES)
+    }
+    pub(super) fn with_limit(inner: W, remaining: u64) -> Self {
+        Self { inner, remaining }
+    }
+}
+impl<W: Write> Write for BoundedOutput<W> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if bytes.len() as u64 > self.remaining {
+            return Err(io::Error::other("FB2 输出超出大小限制"));
+        }
+        let written = self.inner.write(bytes)?;
+        self.remaining -= written as u64;
+        Ok(written)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
+}
+impl<W: Seek> Seek for BoundedOutput<W> {
+    fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
+        self.inner.seek(position)
+    }
+}
+
 fn attrs(start: &quick_xml::events::BytesStart<'_>) -> Result<Attrs> {
     start
         .attributes()
@@ -45,16 +80,24 @@ impl<R: Seek> Seek for XmlSource<R> {
 }
 pub(super) fn xml_source<R: Read + Seek>(mut source: R) -> Result<XmlSource<R>> {
     use encoding_rs::{Encoding, UTF_16BE, UTF_16LE, UTF_8};
-    let mut sample = [0; 4096];
-    let n = source.read(&mut sample).map_err(error)?;
-    let encoding = if let Some((encoding, _)) = Encoding::for_bom(&sample[..n]) {
+    if source.seek(SeekFrom::End(0)).map_err(error)? > MAX_BYTES {
+        return Err(error("XML 超出大小限制"));
+    }
+    source.rewind().map_err(error)?;
+    let mut sample = Vec::new();
+    (&mut source).take(4096).read_to_end(&mut sample).map_err(error)?;
+    let starts_utf16 = |decode: fn([u8; 2]) -> u16| {
+        sample.chunks_exact(2).map(|pair| decode([pair[0], pair[1]]))
+            .find(|u| !matches!(u, 9 | 10 | 13 | 32)) == Some(u16::from(b'<'))
+    };
+    let encoding = if let Some((encoding, _)) = Encoding::for_bom(&sample) {
         encoding
-    } else if sample[..n].starts_with(&[b'<', 0, b'?', 0]) {
+    } else if starts_utf16(u16::from_le_bytes) {
         UTF_16LE
-    } else if sample[..n].starts_with(&[0, b'<', 0, b'?']) {
+    } else if starts_utf16(u16::from_be_bytes) {
         UTF_16BE
     } else {
-        let mut probe = Reader::from_reader(&sample[..n]);
+        let mut probe = Reader::from_reader(sample.trim_ascii_start());
         match probe.read_event() {
             Ok(Event::Decl(d)) => match d.encoding() {
                 // quick-xml 0.42 exposes declaration values as UTF-8 text.
@@ -70,7 +113,7 @@ pub(super) fn xml_source<R: Read + Seek>(mut source: R) -> Result<XmlSource<R>> 
     if encoding == UTF_8 {
         return Ok(XmlSource::Original(source));
     }
-    let mut output = tempfile::tempfile().map_err(error)?;
+    let mut output = BoundedOutput::new(tempfile::tempfile().map_err(error)?);
     let mut decoder = encoding.new_decoder_with_bom_removal();
     let mut input = [0; 65536];
     let mut decoded = String::with_capacity(262144);
@@ -95,7 +138,7 @@ pub(super) fn xml_source<R: Read + Seek>(mut source: R) -> Result<XmlSource<R>> 
         }
     }
     output.rewind().map_err(error)?;
-    Ok(XmlSource::Converted(output))
+    Ok(XmlSource::Converted(output.inner))
 }
 
 /// FB2 base64 contains XML whitespace, but no markup. Stop before the closing
@@ -152,24 +195,30 @@ pub(super) trait Visitor {
     fn start(&mut self, name: &str, attrs: &Attrs, node: usize) -> Result<()>;
     fn text(&mut self, text: &str) -> Result<()>;
     fn end(&mut self, name: &str) -> Result<()>;
-    fn binary(&mut self, attrs: &Attrs, reader: &mut dyn BufRead) -> Result<bool>;
+    fn binary(&mut self, attrs: &Attrs, node: usize, reader: &mut dyn BufRead) -> Result<bool>;
 }
 pub(super) fn walk(source: &mut (impl Read + Seek), visitor: &mut impl Visitor) -> Result<()> {
     source.rewind().map_err(error)?;
-    let mut reader = Reader::from_reader(BufReader::new(source));
+    let mut reader = Reader::from_reader(BufReader::new(source).take(0));
     let mut buffer = Vec::new();
     let (mut depth, mut node, mut roots) = (0usize, 0usize, 0usize);
     let mut binary_end = false;
     loop {
-        let event = reader.read_event_into(&mut buffer).map_err(error)?;
+        // Limit what quick-xml can buffer, rather than checking after allocation.
+        reader.get_mut().set_limit(MAX_EVENT_BYTES + 1);
+        let event = reader.read_event_into(&mut buffer);
+        if reader.get_ref().limit() == 0 {
+            return Err(error("XML 事件超出大小限制"));
+        }
+        let event = event.map_err(error)?;
         if binary_end && !matches!(&event, Event::End(e) if e.local_name().as_ref() == "binary") {
             return Err(error("binary 内含非 base64 标记"));
         }
         let empty = matches!(event, Event::Empty(_));
         match event {
             Event::Start(e) | Event::Empty(e) => {
-                if binary_end {
-                    return Err(error("binary 内含非 base64 标记"));
+                if depth == MAX_DEPTH {
+                    return Err(error("XML 嵌套过深"));
                 }
                 let name = local(e.name().as_ref())?;
                 let attributes = attrs(&e)?;
@@ -190,9 +239,10 @@ pub(super) fn walk(source: &mut (impl Read + Seek), visitor: &mut impl Visitor) 
                         return Err(error("binary 必须位于根元素下"));
                     }
                     let stop = if empty {
-                        visitor.binary(&attributes, &mut io::Cursor::new(b"<"))?
+                        visitor.binary(&attributes, node, &mut io::Cursor::new(b"<"))?
                     } else {
-                        visitor.binary(&attributes, reader.get_mut())?
+                        reader.get_mut().set_limit(u64::MAX);
+                        visitor.binary(&attributes, node, reader.get_mut())?
                     };
                     if stop {
                         return Ok(());

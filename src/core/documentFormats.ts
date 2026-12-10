@@ -235,6 +235,47 @@ function splitTextHeading(text: string, next: string): string | undefined {
     }
     return count <= 120 ? textHeading(joined) : undefined;
 }
+function utf16WithoutBom(bytes: Uint8Array): string | undefined {
+    const windowSize = 65536;
+    const maxProbeBytes = 1024 * 1024;
+    if (bytes.length < 4) return;
+    const head = bytes.subarray(0, Math.min(bytes.length, windowSize));
+    if (!head.includes(0)) {
+        if (bytes.length < windowSize) return;
+        try {
+            new TextDecoder("utf-8", { fatal: true }).decode(head, { stream: true });
+            return;
+        } catch { /* Not valid UTF-8 prefix; continue probing UTF-16. */ }
+    }
+    const encodings = ["utf-16be", "utf-16le"];
+    const decoders = encodings.map<TextDecoder | undefined>(encoding => new TextDecoder(encoding, { fatal: true, ignoreBOM: true }));
+    const limit = Math.min(bytes.length, maxProbeBytes);
+    // Match the native probe: stream past a long first line without losing
+    // validation of surrogate pairs split across windows.
+    for (let start = 0; start < limit; start += windowSize) {
+        const sample = bytes.subarray(start, Math.min(start + windowSize, limit));
+        const last = start + sample.length >= limit;
+        const zeros = [0, 0];
+        for (let i = 0; i < sample.length; i++) if (sample[i] === 0) zeros[i % 2]++;
+        const [be, le] = decoders.map((decoder, parity) => {
+            if (!decoder) return 0;
+            try {
+                const text = decoder.decode(sample, { stream: !last });
+                if (!/[\u0000-\u0008\u000b\u000e-\u001f\u007f-\u009f\ufffe\uffff]/.test(text)) {
+                    const lines = text.match(/[\r\n]/g)?.length ?? 0;
+                    const high = zeros[parity];
+                    return lines > 0 || (start === 0 && high > sample.length / 5 && high > zeros[1 - parity])
+                        ? lines * sample.length + high : 0;
+                }
+            } catch { /* Ill-formed UTF-16. */ }
+            decoders[parity] = undefined;
+            return 0;
+        });
+        if (be !== le) return encodings[le > be ? 1 : 0];
+        if (decoders.every(decoder => !decoder)) return;
+    }
+}
+
 /** Browser fallback. Native apps perform this decoding in Rust with a bounded stream. */
 export async function loadTextBytes(bytes: Uint8Array, title: string, requested?: string): Promise<Book> {
     let encoding = requested && requested !== "auto" ? requested : undefined;
@@ -243,8 +284,11 @@ export async function loadTextBytes(bytes: Uint8Array, title: string, requested?
             encoding = "utf-16le";
         else if (bytes[0] === 0xfe && bytes[1] === 0xff)
             encoding = "utf-16be";
+        else if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf)
+            encoding = "utf-8";
         else {
-            try {
+            encoding = utf16WithoutBom(bytes);
+            if (!encoding) try {
                 new TextDecoder("utf-8", { fatal: true }).decode(bytes);
                 encoding = "utf-8";
             }

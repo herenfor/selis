@@ -206,11 +206,12 @@ export const ComicReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
     ? stripEnd === pages.length && !!track.current && track.current.scrollTop + track.current.clientHeight >= track.current.scrollHeight - 1
     : groupForPage[position.current.page] === groups.length - 1;
   const atStart = () => scroll ? firstStripPage === 0 && (track.current?.scrollTop ?? 0) <= 1 : groupForPage[position.current.page] === 0;
+  const pageReady = useCallback((i: number) => decoded.current.has(i) || (props.book.pdfPage && errors.current.has(i)), [props.book.pdfPage]);
   const state = (): ChapterState => {
     const shown = visible();
     const failed = shown.map(i => errors.current.get(i)).find(Boolean);
-    if (failed) return { status: "error", message: failed };
-    if ((scroll ? !stripChild(position.current.page) : !screenChild(groupForPage[position.current.page])) || shown.some(i => !urls[i] || !decoded.current.has(i))) return { status: "loading" };
+    if (failed && !props.book.pdfPage) return { status: "error", message: failed };
+    if ((scroll ? !stripChild(position.current.page) : !screenChild(groupForPage[position.current.page])) || !shown.every(pageReady)) return { status: "loading" };
     return {
       status: "ready", empty: false, mode: scroll ? "scroll" : "paginated", effectiveColumns: columns,
       pageCount: scroll ? pages.length : groups.length,
@@ -534,10 +535,10 @@ export const ComicReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
       screenShift.current = null;
       el.scrollTo({ left: (rtl ? -1 : 1) * (horizontalShift.screen - screenStart) * pitch(), behavior: "instant" });
     }
-    if (alignment.current && align(alignment.current) && visible().every(i => decoded.current.has(i))) {
+    if (alignment.current && align(alignment.current) && visible().every(pageReady)) {
       alignment.current = null;
     }
-  }, [revision, urls, stripStart, screenStart]);
+  }, [revision, urls, stripStart, screenStart, pageReady]);
   useEffect(() => {
     const server = props.server;
     const session = getAppBuildSession();
@@ -977,7 +978,9 @@ export const ComicReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
       : undefined;
     return <div className="comic-page" key={pages[i].path} data-comic-page={scroll ? i : undefined}
       style={scroll ? { aspectRatio: dimensions.current.has(i) ? `${dimensions.current.get(i)!.width}/${dimensions.current.get(i)!.height}` : "3/4" } : undefined}>
-      {url && lease ? <ComicPageRaster key={url} url={url} blob={lease.blob} alt={`${i + 1}`} targetHeight={targetHeight} zoomed={zoomed && !scroll && groupForPage[i] === groupForPage[page]}
+      {props.book.pdfPage && errors.current.has(i)
+        ? <div className="comic-placeholder" role="status">{errors.current.get(i)}</div>
+        : url && lease ? <ComicPageRaster key={url} url={url} blob={lease.blob} alt={`${i + 1}`} targetHeight={targetHeight} zoomed={zoomed && !scroll && groupForPage[i] === groupForPage[page]}
         onReady={size => {
           dimensions.current.set(i, size);
           const currentLease = owner.current?.held.get(i);
@@ -1009,7 +1012,7 @@ export const ComicReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
         }}/>
         : <div className="comic-placeholder"/>}
     </div>;
-  }, [pages, scroll, urls, props.server, width, height, columns, zoomed, groupForPage, page]);
+  }, [pages, scroll, urls, props.server, props.book.pdfPage, width, height, columns, zoomed, groupForPage, page]);
   const strip = useMemo(() => scroll ? pages.slice(firstStripPage, stripEnd).map((_, i) => image(firstStripPage + i))
     : groups.slice(screenStart, screenEnd).map((group, i) => (
       <div className="comic-screen" key={screenStart + i} data-comic-screen={screenStart + i}>{group.map(image)}</div>

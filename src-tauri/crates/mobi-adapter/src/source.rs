@@ -1,11 +1,8 @@
 //! Bounded source windows and one-shot materialization.
 //!
-//! The adapter never accepts a whole-book `Vec<u8>` from JavaScript. It owns a
-//! byte-bounded reader (a whole regular file, an Android-style `base + length`
-//! window, or a caller-provided reader) and copies exactly that window to an
-//! owned anonymous temporary stream. libmobi then reads that stream through a
-//! platform handle, so Windows never receives a narrow Unicode path and a
-//! sliced source can never read past its explicit length.
+//! libmobi reads a platform handle, not a narrow Unicode path. Whole files are
+//! passed through directly; other readers are copied once to an anonymous file
+//! so libmobi can seek without reading outside the declared window.
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -23,9 +20,14 @@ use crate::Limits;
 /// bounded stream; it reads exactly `length` bytes and fails if the stream ends
 /// early.
 pub struct Source {
-    reader: Box<dyn Read + Send>,
+    input: Input,
     length: u64,
     label: String,
+}
+
+enum Input {
+    File(File),
+    Reader(Box<dyn Read + Send>),
 }
 
 impl std::fmt::Debug for Source {
@@ -55,7 +57,7 @@ impl Source {
         file.seek(SeekFrom::Start(0))
             .map_err(|error| MobiError::io("rewind source", error))?;
         Ok(Self {
-            reader: Box::new(file),
+            input: Input::File(file),
             length,
             label: "regular file".to_string(),
         })
@@ -91,7 +93,7 @@ impl Source {
         file.seek(SeekFrom::Start(offset))
             .map_err(|error| MobiError::io("seek source window", error))?;
         Ok(Self {
-            reader: Box::new(file),
+            input: Input::Reader(Box::new(file)),
             length,
             label: format!("file window {offset}..{end}"),
         })
@@ -104,7 +106,7 @@ impl Source {
             return Err(MobiError::source("bounded reader length is zero"));
         }
         Ok(Self {
-            reader,
+            input: Input::Reader(reader),
             length,
             label: "bounded reader".to_string(),
         })
@@ -119,17 +121,24 @@ impl Source {
         self.length == 0
     }
 
-    /// Copy exactly the declared window to an owned anonymous temp file.
-    ///
-    /// The temp file is deleted by the OS when the returned `File` is dropped.
-    /// No whole-book `Vec` is created here.
-    pub(crate) fn materialize(mut self, limits: &Limits) -> Result<File> {
+    /// Pass a whole file through, or copy exactly the declared window once.
+    pub(crate) fn materialize(self, limits: &Limits) -> Result<File> {
         if self.length > limits.max_source_bytes {
             return Err(MobiError::budget(format!(
                 "source is {} bytes, limit is {} bytes",
                 self.length, limits.max_source_bytes
             )));
         }
+        let mut reader = match self.input {
+            Input::File(mut file) => {
+                if file.metadata().map_err(|e| MobiError::io("read source metadata", e))?.len() != self.length {
+                    return Err(MobiError::source("source length changed"));
+                }
+                file.rewind().map_err(|e| MobiError::io("rewind source", e))?;
+                return Ok(file);
+            }
+            Input::Reader(reader) => reader,
+        };
         let mut temp = tempfile::tempfile()
             .map_err(|error| MobiError::io("create anonymous source stream", error))?;
         let mut remaining = self.length;
@@ -137,8 +146,7 @@ impl Source {
         while remaining > 0 {
             let want = usize::try_from(remaining.min(buffer.len() as u64))
                 .map_err(|_| MobiError::internal("source chunk conversion"))?;
-            let read = self
-                .reader
+            let read = reader
                 .read(&mut buffer[..want])
                 .map_err(|error| MobiError::io("read bounded source", error))?;
             if read == 0 {
@@ -194,5 +202,22 @@ impl CancelToken {
         } else {
             Ok(())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn whole_file_probe_uses_the_original_handle_not_another_temp_copy() {
+        let mut file = tempfile::tempfile().unwrap();
+        file.write_all(b"source").unwrap();
+        let mut witness = file.try_clone().unwrap();
+        let source = Source::from_file(file).unwrap();
+        let mut materialized = source.materialize(&Limits::default()).unwrap();
+        assert_eq!(materialized.stream_position().unwrap(), 0);
+        materialized.seek(SeekFrom::Start(3)).unwrap();
+        assert_eq!(witness.stream_position().unwrap(), 3);
     }
 }
