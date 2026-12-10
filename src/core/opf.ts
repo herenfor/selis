@@ -27,7 +27,6 @@ export interface ParsedOpf {
 
 const DC_FIELDS = [
   "title",
-  "identifier",
   "language",
   "creator",
   "publisher",
@@ -67,6 +66,8 @@ export function parseOpf(root: XmlNodeLike): ParsedOpf {
   // ---- metadata ----
   const metaEl = findElements(packageEl, "metadata")[0];
   if (metaEl) {
+    const uid = attr(packageEl, "unique-identifier");
+    let uniqueIdentifier: string | undefined;
     for (const child of childElements(metaEl)) {
       const name = localNameOf(child);
       if (name === "meta") {
@@ -83,11 +84,16 @@ export function parseOpf(root: XmlNodeLike): ParsedOpf {
         }
         continue;
       }
+      if (name === "identifier") {
+        const text = (child.textContent ?? "").replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
+        if (uid && attr(child, "id") === uid) uniqueIdentifier ??= text;
+        metadata.identifier ||= text;
+        continue;
+      }
       if ((DC_FIELDS as readonly string[]).includes(name)) {
         const text = (child.textContent ?? "").trim();
         if (text) {
           if (name === "title") metadata.title = text;
-          else if (name === "identifier") metadata.identifier = text;
           // Keep browser and native linked-import metadata deterministic when
           // an OPF contains more than one dc:language: both use the first
           // non-empty declaration.
@@ -96,15 +102,7 @@ export function parseOpf(root: XmlNodeLike): ParsedOpf {
         }
       }
     }
-    if (!metadata.identifier) {
-      const uid = attr(packageEl, "unique-identifier");
-      if (uid) {
-        const idEl = findElements(metaEl, "identifier").find(
-          (el) => attr(el, "id") === uid
-        );
-        if (idEl) metadata.identifier = (idEl.textContent ?? "").trim();
-      }
-    }
+    metadata.identifier = uniqueIdentifier ?? metadata.identifier;
   }
 
   // ---- manifest ----

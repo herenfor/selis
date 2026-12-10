@@ -5,8 +5,8 @@
  * 1. 这个文件还能不能读（fatal）；
  * 2. 能读的话，哪些结构问题会让内容缺失（major 弹窗 / minor 提示条）。
  *
- * 不解析 XML、不读 ZIP 字节、不依赖 DOM/React/文案；调用方把已经解析出的
- * 目录、manifest、spine 路径传进来。这样 Windows/Android/Web 三条开书路径
+ * 除解析 container.xml 外，不读 ZIP 字节、不依赖 React/文案；调用方把已经
+ * 解析出的目录、manifest、spine 路径传进来。这样 Windows/Android/Web 三条开书路径
  * 可以用同一份判断，导入侧的 Rust 只负责把最明显的坏文件挡在书架外。
  *
  * 分级口径（2026-11-30 与用户确认）：
@@ -14,6 +14,7 @@
  * - major：缺章节/缺关键资源/结构声明失效，首次打开弹窗；
  * - minor：目录回退、缺 viewport 等，顶部提示条即可。
  */
+import { hasParserError, parseXmlText } from "./parseXml";
 
 export type EpubIssueCode =
   // 无法打开
@@ -86,18 +87,19 @@ export function epubFormatError(code: EpubIssueCode, detail: string, count = 1):
   return new EpubFormatError(code, detail, count);
 }
 
-/** 解析 container.xml 的 rootfile full-path；结构固定，正则足够稳健。 */
-export function parseContainerRootfile(xml: string): string {
-  const match = /<rootfile\b[^>]*\bfull-path\s*=\s*["']([^"']+)["']/i.exec(xml);
-  return match ? match[1] : "";
+/** 路径保留百分号编码，由 archiveRootPath 解析为 ZIP 键。 */
+export async function parseContainerRootfile(xml: string): Promise<string> {
+  const doc = await parseXmlText(xml);
+  if (hasParserError(doc)) return "";
+  return doc.getElementsByTagNameNS("*", "rootfile").item(0)?.getAttribute("full-path") ?? "";
 }
 
 /** 没有 container.xml / 没有 rootfile 时抛出可识别的 fatal 错误。 */
-export function assertContainer(containerXml: string | null | undefined): string {
+export async function assertContainer(containerXml: string | null | undefined): Promise<string> {
   if (containerXml === null || containerXml === undefined) {
     throw new EpubFormatError("epub.missing-container", "META-INF/container.xml");
   }
-  const opfPath = parseContainerRootfile(containerXml);
+  const opfPath = await parseContainerRootfile(containerXml);
   if (!opfPath) {
     throw new EpubFormatError("epub.bad-container", "container.xml 没有 rootfile full-path");
   }

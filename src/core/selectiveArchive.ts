@@ -1,53 +1,13 @@
 import type { ScanChapters } from "./readerSearchSource";
-import { unzipSync } from "fflate";
+import { BudgetedZip as SelectiveEpubArchive, type ArchiveEntry } from "./zipBudget";
+
+export { SelectiveEpubArchive };
+export type { ArchiveEntry } from "./zipBudget";
 
 export class ArchiveClosedError extends Error {
   constructor(message = "归档已关闭") {
     super(message);
     this.name = "ArchiveClosedError";
-  }
-}
-
-export interface ArchiveEntry {
-  name: string; // ZIP 原始路径。调用方沿用项目现有路径规范化映射。
-  compressedBytes: number;
-  expandedBytes: number;
-}
-
-export class SelectiveEpubArchive {
-  readonly directory = new Map<string, ArchiveEntry>();
-  private bytes: Uint8Array;
-
-  constructor(bytes: Uint8Array) {
-    this.bytes = bytes;
-    // filter false 读取目录但不 inflate；不能把“尚未取出”误报为资源不存在。
-    unzipSync(bytes, {
-      filter: (entry) => {
-        if (!entry.name.endsWith("/")) {
-          this.directory.set(entry.name, {
-            name: entry.name,
-            compressedBytes: entry.size,
-            expandedBytes: entry.originalSize,
-          });
-        }
-        return false;
-      },
-    });
-  }
-
-  extract(paths: readonly string[]): Map<string, Uint8Array> {
-    const wanted = new Set(paths);
-    for (const path of wanted) {
-      if (!this.directory.has(path)) throw new Error(`EPUB 资源不存在：${path}`);
-    }
-    if (!wanted.size) return new Map();
-    const files = unzipSync(this.bytes, { filter: (entry) => wanted.has(entry.name) });
-    return new Map(Object.entries(files));
-  }
-
-  close(): void {
-    this.bytes = new Uint8Array(0);
-    this.directory.clear();
   }
 }
 

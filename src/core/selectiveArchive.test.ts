@@ -10,6 +10,112 @@ import {
   outputTransferList,
 } from "./selectiveArchive";
 import { ChapterPreparationRegistry } from "../render/chapterPreparation";
+import { unzipEpub } from "./zip";
+
+describe("ZIP decompression budgets", () => {
+  const container = "META-INF/container.xml";
+  const limits = { entries: 3, entryBytes: 512, totalBytes: 700 };
+
+  it.each([false, true])("enforces all limits (selective: %s)", (selective) => {
+    const extract = (bytes: Uint8Array, paths: string[]) => selective
+      ? new SelectiveEpubArchive(bytes, limits).extract(paths)
+      : unzipEpub(bytes, limits);
+    const base = { [container]: strToU8("<container/>") };
+    const entry = new Uint8Array(400);
+    expect(() => extract(zipSync({ ...base, a: entry, b: entry, c: entry }), ["a"]))
+      .toThrow(/条目数量/);
+    expect(() => extract(zipSync({ ...base, a: [new Uint8Array(513), { level: 0 }] }), ["a"]))
+      .toThrow(/单个条目/);
+    expect(() => extract(zipSync({ ...base, a: entry, b: entry }), ["a", "b"]))
+      .toThrow(/总大小/);
+    expect(extract(zipSync({ ...base, a: entry }), ["a"]).has("a")).toBe(true);
+  });
+
+  it.each([false, true])("rejects an undercounted directory (size also forged: %s)", (shorten) => {
+    const data = strToU8("<container/>");
+    const bytes = zipSync({ [container]: data, a: data, b: data, c: data });
+    const view = new DataView(bytes.buffer);
+    const eocd = bytes.length - 22;
+    view.setUint16(eocd + 8, 1, true);
+    view.setUint16(eocd + 10, 1, true);
+    if (shorten) view.setUint32(eocd + 12, 46 + container.length, true);
+
+    expect(() => unzipEpub(bytes, limits)).toThrow(/ZIP 目录无效/);
+    expect(() => new SelectiveEpubArchive(bytes, limits)).toThrow(/ZIP 目录无效/);
+  });
+
+  it("ignores a ZIP64 locator signature inside an ordinary entry comment", () => {
+    const data = strToU8("<container/>");
+    const bytes = zipSync({ [container]: [data, { comment: "PK\x06\x07" + "x".repeat(16) }] });
+
+    expect(unzipEpub(bytes).get(container)?.data).toEqual(data);
+    expect(new SelectiveEpubArchive(bytes).extract([container]).get(container)).toEqual(data);
+  });
+
+  it("checks the extent of a genuine ZIP64 directory", () => {
+    const data = strToU8("<container/>");
+    const classic = zipSync({ [container]: data, a: data });
+    const record = classic.length - 22;
+    const locator = record + 56;
+    const footer = locator + 20;
+    const bytes = new Uint8Array(footer + 22);
+    bytes.set(classic.subarray(0, record));
+    bytes.set(classic.subarray(record), footer);
+    const view = new DataView(bytes.buffer);
+    view.setUint32(record, 0x06064b50, true);
+    view.setBigUint64(record + 4, 44n, true);
+    view.setBigUint64(record + 24, 2n, true);
+    view.setBigUint64(record + 32, 2n, true);
+    view.setBigUint64(record + 40, BigInt(view.getUint32(footer + 12, true)), true);
+    view.setBigUint64(record + 48, BigInt(view.getUint32(footer + 16, true)), true);
+    view.setUint32(locator, 0x07064b50, true);
+    view.setBigUint64(locator + 8, BigInt(record), true);
+    view.setUint32(locator + 16, 1, true);
+
+    expect(unzipEpub(bytes, limits).get(container)?.data).toEqual(data);
+    view.setBigUint64(record + 24, 1n, true);
+    view.setBigUint64(record + 32, 1n, true);
+    expect(() => unzipEpub(bytes, limits)).toThrow(/ZIP 目录无效/);
+    expect(() => new SelectiveEpubArchive(bytes, limits)).toThrow(/ZIP 目录无效/);
+  });
+
+  it("checks actual Deflate output even when the declared expanded size is zero", () => {
+    const bytes = zipSync({ [container]: new Uint8Array(4096) }, { level: 6 });
+    const view = new DataView(bytes.buffer);
+    const eocd = bytes.length - 22;
+    const directory = view.getUint32(eocd + 16, true);
+    expect(view.getUint16(directory + 10, true)).toBe(8);
+    view.setUint32(directory + 24, 0, true);
+    view.setUint32(22, 0, true);
+
+    expect(() => unzipEpub(bytes, limits)).toThrow(/单个条目/);
+    const archive = new SelectiveEpubArchive(bytes, limits);
+    expect(archive.directory.get(container)?.expandedBytes).toBe(0);
+    expect(() => archive.extract([container])).toThrow(/单个条目/);
+    expect(unzipEpub(bytes).get(container)?.data).toEqual(new Uint8Array(4096));
+  });
+
+  it("accumulates output from multiple Deflate chunks", () => {
+    const entry = new Uint8Array(32 * 1024);
+    let seed = 1;
+    for (let i = 0; i < entry.length; i++) {
+      seed = Math.imul(seed, 1664525) + 1013904223;
+      entry[i] = seed >>> 24;
+    }
+    const bytes = zipSync({ [container]: entry }, { level: 6 });
+    const archive = new SelectiveEpubArchive(bytes, { ...limits, entryBytes: entry.length, totalBytes: entry.length });
+    expect(archive.directory.get(container)!.compressedBytes).toBeGreaterThan(4096);
+    expect(archive.extract([container]).get(container)).toEqual(entry);
+  });
+
+  it("charges selective reads across batches but does not double-charge rereads", () => {
+    const entry = new Uint8Array(400);
+    const archive = new SelectiveEpubArchive(zipSync({ a: entry, b: entry }), limits);
+    expect(archive.extract(["a"]).get("a")).toEqual(entry);
+    expect(archive.extract(["a"]).get("a")).toEqual(entry);
+    expect(() => archive.extract(["b"])).toThrow(/总大小/);
+  });
+});
 
 describe("SelectiveEpubArchive & ArchiveClient", () => {
   function makeMockEpub(): Uint8Array {
