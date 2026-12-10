@@ -77,6 +77,8 @@ fn folder_plan(hash: &str, path: &[&str]) -> ReadestBookImport {
 #[test]
 fn readest_folders_preserve_five_levels_and_repeat_without_reclassifying_local_books() {
     let mut store = store();
+    store.reserve_stamps(1000).unwrap();
+    let reading_counter = store.counter().unwrap();
     let book = folder_plan(HASH, &["Root", "Child", "3", "4", "5"]);
     let outcome = commit(&mut store, book.clone());
     assert_eq!(outcome.imported_books, 1);
@@ -84,6 +86,8 @@ fn readest_folders_preserve_five_levels_and_repeat_without_reclassifying_local_b
     let state = store.snapshot().unwrap();
     let leaf = crate::library_organization::effective_folder_id(&state.organization, HASH).unwrap();
     assert_eq!(state.organization.folders.len(), 5);
+    assert_eq!(state.organization.books[HASH].folder_id.as_ref().unwrap().stamp.counter, 6);
+    assert_eq!(store.counter().unwrap(), reading_counter);
     assert_eq!(crate::library_organization::effective_folder_depth(&state.organization, leaf), Some(5));
     assert_eq!(commit(&mut store, book).imported_books, 0);
     // An existing local assignment wins even when a later Readest import differs.

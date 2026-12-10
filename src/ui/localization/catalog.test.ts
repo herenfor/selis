@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { CATALOGS, EN_FILES, ZH_TW_FILES, zhCN } from "./catalog";
+import { CATALOGS, EN_FILES, ZH_TW_FILES, en, zhCN, zhTW } from "./catalog";
+import { translate } from "./core";
+import { NATIVE_ERROR_KEYS, nativeErrorText } from "./nativeErrorText";
 
 const placeholders = (text: string) => [...text.matchAll(/\{(\w+)\}/g)].map((match) => match[1]).sort();
 
@@ -62,8 +64,25 @@ describe("UI message catalogs", () => {
     }
   });
 
+  it("translates book-end text and common native errors in every locale", () => {
+    for (const [locale, messages] of [
+      ["zh-CN", zhCN],
+      ["en", en],
+      ["zh-TW", zhTW],
+    ] as const) {
+      expect(messages["readerMisc.bookEnd"]).toBeTruthy();
+      expect(messages["readerMisc.bookEnd.hint"]).toBeTruthy();
+      for (const [code, key] of Object.entries(NATIVE_ERROR_KEYS)) {
+        const message = messages[key];
+        expect(message, `${locale}: ${key}`).toBeTruthy();
+        expect(nativeErrorText({ code, message: "raw native detail" }, (key, ...args) => translate(locale, key, ...args))).toBe(message);
+      }
+    }
+    expect(nativeErrorText("busy")).toBe(zhCN["common.error.busy"]);
+    expect(nativeErrorText({ code: "unknown", message: "Specific detail" })).toBe("Specific detail");
+  });
+
   it("keeps the render and core layers free of the UI language module", async () => {
-    // @ts-expect-error The project intentionally does not include @types/node.
     const { readdir, readFile } = await import("node:fs/promises");
     const offenders: string[] = [];
     for (const dir of ["src/render", "src/core"]) {

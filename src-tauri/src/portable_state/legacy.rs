@@ -77,7 +77,7 @@ pub(crate) struct LegacyRecord {
     last_read_at_ms: u64,
     spine_index: u64,
     page: u64,
-    progress_pct: u64,
+    progress_pct: f64,
     anchor_index: Option<u64>,
     anchor_ratio: Option<f64>,
     #[serde(default)]
@@ -116,12 +116,15 @@ pub(crate) struct MigrationPlan {
 pub(crate) struct MigrationMarker {
     pub status: String,
     pub version: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mark: Option<String>,
 }
 
 pub(crate) fn completed_marker() -> MigrationMarker {
     MigrationMarker {
         status: "complete".to_string(),
         version: 1,
+        mark: None,
     }
 }
 
@@ -320,7 +323,7 @@ fn convert_record(
     {
         return Err(PortableError::invalid_data("旧资料损坏：数值超出安全范围"));
     }
-    if record.progress_pct > 100 {
+    if !(0.0..=100.0).contains(&record.progress_pct) {
         return Err(PortableError::invalid_data(
             "旧资料损坏：progressPct 必须在 0 到 100 之间",
         ));
@@ -357,7 +360,7 @@ fn convert_record(
     )?;
     let progress_value: ProgressValue = Some(Progress {
         locator,
-        progress_pct_hint: record.progress_pct,
+        progress_pct_hint: record.progress_pct.round() as u64,
     });
     let progress = ProgressState {
         versions: vec![version(

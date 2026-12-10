@@ -81,7 +81,7 @@ export function createNativeFullscreenController(
       if (unmaximizedForEntry && !(await win.isFullscreen())) {
         try {
           await win.maximize();
-        } catch {}
+        } catch { /* Preserve the original fullscreen error if recovery fails. */ }
         restoreMaximized = false;
       }
       throw error;

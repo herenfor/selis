@@ -3,5 +3,12 @@
   "common.confirm": "Confirm",
   "common.save": "Save",
   "common.close": "Close",
-  "common.failed": "Operation failed"
+  "common.failed": "Operation failed",
+  "common.error.storage": "Could not read or write stored data.",
+  "common.error.locked": "The bookshelf is locked. Unlock it and try again.",
+  "common.error.busy": "Another operation is in progress. Try again shortly.",
+  "common.error.notFound": "The requested item could not be found.",
+  "common.error.invalidRequest": "The request is invalid.",
+  "common.error.cancelled": "The operation was cancelled.",
+  "common.error.permission": "You don’t have permission to perform this operation."
 }

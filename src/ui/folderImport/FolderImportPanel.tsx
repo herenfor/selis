@@ -455,7 +455,7 @@ export function FolderImportPanel(props: FolderImportPanelProps) {
   useEffect(() => {
     if (props.closeSignal === initialCloseSignal.current) return;
     initialCloseSignal.current = props.closeSignal;
-    closeRef.current();
+    void closeRef.current();
   }, [props.closeSignal]);
 
   const setChoice = (groupKey: string, value: string) => {

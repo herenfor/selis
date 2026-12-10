@@ -72,6 +72,14 @@ function seeded() {
 }
 
 describe("Web portable-state service", () => {
+  test("organization allocations do not inherit the reading counter", async () => {
+    const { service } = seeded();
+    await service.reserveStamps(1000);
+    const organization = await service.applyOrganization({ type: "setFavorite", contentHashes: [HASH], value: true });
+    expect(organization.books[HASH].favorite?.stamp.counter).toBe(1);
+    expect((await service.reserveStamps(1)).counter).toBe(1004);
+  });
+
   test("background merge keeps unseen branch and a stale basis is rejected", async () => {
     const { service } = seeded();
     const read = await service.read({ bookHash: HASH });
@@ -196,7 +204,7 @@ describe("Web portable-state service", () => {
         lastReadAtMs: 50,
         spineIndex: 0,
         page: 3,
-        progressPct: 12,
+        progressPct: 12.5,
         anchorIndex: null,
         anchorRatio: null,
         anchorTextOffset: 4,
@@ -217,6 +225,7 @@ describe("Web portable-state service", () => {
       { id: "local-2", title: "No hash" },
     ]);
     expect(plan.ready[0].localEntryId).toBe("local-1");
+    expect(plan.ready[0].source.progress?.progressPctHint).toBe(13);
     expect(plan.ready[0].source.bookmarks?.[0].id).toBe("bm_old");
     expect(plan.pendingHash).toHaveLength(1);
     expect(plan.pendingHash[0].localEntryId).toBe("local-2");

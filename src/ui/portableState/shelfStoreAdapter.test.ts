@@ -208,6 +208,75 @@ async function beginLatestProgress(
 }
 
 describe("CP-I portable ShelfStore facade", () => {
+  test("syncs bookmark additions, edits and deletions without touching unchanged versions", async () => {
+    const bookmark = (text: string): Bookmark => ({
+      id: generateFolderId(), spineIndex: 1, page: 2, anchorIndex: null, anchorRatio: null,
+      text, createdAtMs: 1,
+    });
+    const [keep, edit, remove, add] = ["Keep", "Edit", "Remove", "Add"].map(bookmark);
+    const legacy = new FakeLegacyStore([entry({ bookmarks: [keep, edit, remove] })]);
+    const service = new PortableStateService(new MemoryPortableStateStorage());
+    await activatePortableShelfStore(legacy, service);
+    const store = new PortableShelfStore(legacy, service);
+    const [projected] = await store.list();
+    const before = (await service.snapshot()).books[HASH].bookmarks;
+    const create = vi.spyOn(service, "createAnnotation");
+    const write = vi.spyOn(service, "write");
+    const removeAnnotation = vi.spyOn(service, "deleteAnnotation");
+    const read = vi.spyOn(service, "read");
+    const snapshot = vi.spyOn(service, "snapshot");
+    const release = vi.spyOn(service, "release");
+    await store.setBookmarks(LOCAL_ID, [
+      ...projected.bookmarks!.filter((item) => item.id !== remove.id)
+        .map((item) => item.id === edit.id ? { ...item, text: "Edited" } : item),
+      add,
+    ]);
+    expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: add.id }));
+    expect(write).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ value: expect.objectContaining({ text: "Edited" }) }));
+    expect(removeAnnotation).toHaveBeenCalledExactlyOnceWith({ entity: { bookHash: HASH, kind: "bookmark", id: remove.id } });
+    expect(snapshot).not.toHaveBeenCalled();
+    expect(read).toHaveBeenCalledTimes(2);
+    for (const call of [create, write]) {
+      expect(release).toHaveBeenCalledWith({ basisId: (await call.mock.results[0].value).nextBasisId });
+    }
+    for (const result of read.mock.results) {
+      expect(release).toHaveBeenCalledWith({ readId: (await result.value).readId });
+    }
+    expect((await service.snapshot()).books[HASH].bookmarks[keep.id]).toEqual(before[keep.id]);
+  });
+
+  test("note sync leaves unchanged notes alone and releases handles when a later edit fails", async () => {
+    const [keep, edit, add] = ["Keep", "Edit", "Add"].map((content) => readerNote(generateFolderId(), content));
+    const legacy = new FakeLegacyStore([entry({ notes: [keep, edit] })]);
+    const service = new PortableStateService(new MemoryPortableStateStorage());
+    await activatePortableShelfStore(legacy, service);
+    const store = new PortableShelfStore(legacy, service);
+    const read = vi.spyOn(service, "read");
+    const adopt = vi.spyOn(service, "adopt");
+    const create = vi.spyOn(service, "createAnnotation");
+    const write = vi.spyOn(service, "write").mockRejectedValueOnce(new Error("write failed"));
+    const release = vi.spyOn(service, "release");
+    await expect(store.setNotes(LOCAL_ID, [keep, add, { ...edit, content: "Edited" }])).rejects.toThrow("write failed");
+    expect(adopt).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ entity: { bookHash: HASH, kind: "note", id: edit.id } }));
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(release.mock.calls).toEqual([
+      [{ basisId: (await create.mock.results[0].value).nextBasisId }],
+      [{ basisId: (await adopt.mock.results[0].value).basisId }],
+      [{ readId: (await read.mock.results[0].value).readId }],
+    ]);
+    const updated = await store.setNotes(LOCAL_ID, [keep, add, { ...edit, content: "Edited" }]);
+    expect(updated.notes?.find(({ id }) => id === edit.id)?.content).toBe("Edited");
+  });
+
+  test("annotation sync releases the read handle even when the book is missing", async () => {
+    const service = new PortableStateService(new MemoryPortableStateStorage());
+    const store = new PortableShelfStore(new FakeLegacyStore([entry()]), service);
+    const read = vi.spyOn(service, "read");
+    const release = vi.spyOn(service, "release");
+    await expect(store.setNotes(LOCAL_ID, [])).rejects.toThrow("可移植资料库中没有这本书");
+    expect(release).toHaveBeenCalledExactlyOnceWith({ readId: (await read.mock.results[0].value).readId });
+  });
+
   test("forwards the copy-on-import choice through the portable facade", async () => {
     const legacy = new FakeLegacyStore();
     const imported = vi.spyOn(legacy, "importPaths");

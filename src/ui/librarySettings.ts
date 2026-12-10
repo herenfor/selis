@@ -18,8 +18,8 @@ export interface LibrarySettingsView {
   available: boolean;
   /** A location change left work to finish or clean up. */
   recoveryPending: boolean;
-  /** Why the settings or the location cannot be used right now. */
-  error: string | null;
+  /** An error code or native rejection, translated when displayed. */
+  error: unknown;
 }
 
 const UNREADABLE: Omit<LibrarySettingsView, "error"> = {
@@ -36,9 +36,12 @@ function publish(next: LibrarySettingsView): LibrarySettingsView {
   return next;
 }
 
-function errorText(error: unknown): string {
-  const message = (error as { message?: unknown } | null)?.message;
-  return typeof message === "string" && message ? message : String(error);
+function publishSettings(next: LibrarySettingsView): LibrarySettingsView {
+  // A successful response can still describe an unreadable file or a disconnected drive.
+  if (next?.error && !next.available) {
+    return publish({ ...next, error: next.customBaseDirectory === null ? "library-settings-unreadable" : "library-folder-unavailable" });
+  }
+  return publish(next);
 }
 
 /**
@@ -62,7 +65,7 @@ export function ensureLibrarySettings(): Promise<LibrarySettingsView | null> {
   if (view) return Promise.resolve(view);
   // A failed read is remembered as an error view, so a render never re-asks in a loop.
   loading ??= invoke<LibrarySettingsView>("linked_library_settings_get")
-    .then(publish, (error: unknown) => publish({ ...UNREADABLE, error: errorText(error) }))
+    .then(publishSettings, (error: unknown) => publish({ ...UNREADABLE, error: error ?? { code: "failed" } }))
     .finally(() => { loading = null; });
   return loading;
 }
@@ -71,9 +74,9 @@ export function ensureLibrarySettings(): Promise<LibrarySettingsView | null> {
 export async function refreshLibrarySettings(): Promise<LibrarySettingsView | null> {
   if (!librarySettingsSupported()) return null;
   try {
-    return publish(await invoke<LibrarySettingsView>("linked_library_settings_get"));
+    return publishSettings(await invoke<LibrarySettingsView>("linked_library_settings_get"));
   } catch (error) {
-    return publish({ ...(view ?? UNREADABLE), error: errorText(error) });
+    return publish({ ...(view ?? UNREADABLE), error: error ?? { code: "failed" } });
   }
 }
 
@@ -123,12 +126,13 @@ export async function copyOnImportNow(): Promise<boolean | null> {
 export async function keepOriginalOnImportNow(): Promise<boolean | null> {
   const current = await ensureLibrarySettings();
   if (!current) return false;
-  return current.error ? null : !current.copyOnImport;
+  return current.error == null ? !current.copyOnImport : null;
 }
 
 function isBusy(error: unknown): boolean {
   const code = (error as { code?: unknown } | null)?.code;
-  return code === "busy" || errorText(error).startsWith("busy:");
+  const message = typeof error === "string" ? error : (error as { message?: unknown } | null)?.message;
+  return code === "busy" || (typeof message === "string" && message.startsWith("busy:"));
 }
 
 /**
@@ -139,21 +143,17 @@ function isBusy(error: unknown): boolean {
  */
 export async function setCopyOnImport(enabled: boolean): Promise<"saved" | "busy" | "failed"> {
   try {
-    publish(await invoke<LibrarySettingsView>("linked_library_settings_set_copy", { enabled }));
+    publishSettings(await invoke<LibrarySettingsView>("linked_library_settings_set_copy", { enabled }));
     return "saved";
   } catch (error) {
     if (isBusy(error)) return "busy";
-    publish({ ...(view ?? UNREADABLE), error: errorText(error) });
+    publish({ ...(view ?? UNREADABLE), error: error ?? { code: "failed" } });
     return "failed";
   }
 }
 
-export async function openLibraryFolder(): Promise<void> {
-  try {
-    await invoke("linked_library_open_folder");
-  } catch (error) {
-    throw new Error(errorText(error));
-  }
+export function openLibraryFolder(): Promise<void> {
+  return invoke("linked_library_open_folder");
 }
 
 function subscribe(listener: () => void): () => void {

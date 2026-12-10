@@ -47,6 +47,7 @@ import {
   applyCommand,
   emptyOrganization,
   generateFolderId,
+  maxObservedCounter,
   mergeIntoEnvelope,
   validCanonicalUuid,
   validContentHash,
@@ -69,6 +70,7 @@ import type { ProgressRuntimeStatus } from "./progressRuntimeGate";
 import {
   META_LOCAL_VISIBLE,
   META_MIGRATION,
+  META_ORGANIZATION_COUNTER,
   META_PENDING_PREFERENCES,
   META_PREFERENCES,
   type AnnotationRow,
@@ -291,6 +293,11 @@ async function localVisibleHashesFromTx(
   const raw = await tx.getMeta(META_LOCAL_VISIBLE);
   if (!Array.isArray(raw)) return new Set();
   return new Set(raw.filter(validLocalVisibilityEntry));
+}
+
+async function organizationCounter(tx: PortableStateTransaction): Promise<number> {
+  const counter = await tx.getMeta(META_ORGANIZATION_COUNTER);
+  return typeof counter === "number" ? counter : 0;
 }
 
 function buildLegacyImportState(
@@ -1005,8 +1012,10 @@ export class PortableStateService implements PortableStateCommandService {
     return this.withStorage(async () => this.storage.transaction(async (tx) => {
       const envelope = await this.requireEnvelope(tx);
       const knownHashes = new Set((await tx.listMetadata()).map((row) => row.hash));
-      const next = applyCommand(envelope, command, knownHashes);
-      await tx.putEnvelope(next);
+      const counter = await organizationCounter(tx);
+      const next = applyCommand({ ...envelope, counter }, command, knownHashes);
+      await tx.putEnvelope({ ...envelope, state: next.state });
+      await tx.putMeta(META_ORGANIZATION_COUNTER, next.counter);
       return next.state;
     }));
   }
@@ -1020,8 +1029,13 @@ export class PortableStateService implements PortableStateCommandService {
     return this.withStorage(async () => this.storage.transaction(async (tx) => {
       const envelope = await this.requireEnvelope(tx);
       const knownHashes = new Set((await tx.listMetadata()).map((row) => row.hash));
-      const applied = applyDirectoryPlacementBatch(envelope, batch, knownHashes);
-      if (applied.envelope !== envelope) await tx.putEnvelope(applied.envelope);
+      const counter = await organizationCounter(tx);
+      const organization = { ...envelope, counter };
+      const applied = applyDirectoryPlacementBatch(organization, batch, knownHashes);
+      if (applied.envelope !== organization) {
+        await tx.putEnvelope({ ...envelope, state: applied.envelope.state });
+        await tx.putMeta(META_ORGANIZATION_COUNTER, applied.envelope.counter);
+      }
       return applied.result;
     }));
   }
@@ -1031,8 +1045,10 @@ export class PortableStateService implements PortableStateCommandService {
     const validated = validateOrganization(incoming);
     return this.withStorage(async () => this.storage.transaction(async (tx) => {
       const envelope = await this.requireEnvelope(tx);
-      const next = mergeIntoEnvelope(envelope, validated);
-      await tx.putEnvelope(next);
+      const counter = await organizationCounter(tx);
+      const next = mergeIntoEnvelope({ ...envelope, counter }, validated);
+      await tx.putEnvelope({ ...envelope, state: next.state });
+      await tx.putMeta(META_ORGANIZATION_COUNTER, next.counter);
       return next.state;
     }));
   }
@@ -1187,7 +1203,11 @@ export class PortableStateService implements PortableStateCommandService {
         delete books[hash];
       }
       await tx.putMeta(META_LOCAL_VISIBLE, [...visible].sort());
-      if (envelope) await tx.putEnvelope({ ...envelope, state: { ...envelope.state, books } });
+      if (envelope) {
+        const previous = await organizationCounter(tx);
+        await tx.putMeta(META_ORGANIZATION_COUNTER, Math.max(previous, maxObservedCounter(envelope.state)));
+        await tx.putEnvelope({ ...envelope, state: { ...envelope.state, books } });
+      }
     }));
     for (const bookHash of hashes) await this.release({ bookHash });
   }

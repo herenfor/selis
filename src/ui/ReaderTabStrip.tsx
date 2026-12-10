@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useDismissLayer } from "./useDismissLayer";
+import { navigateByArrow } from "./controls/arrowNavigation";
 import { useUiText } from "./localization/UiLanguageProvider";
 import { popoverCloseMs, useExitValue } from "./menuMotion";
 import { PanelPaintWarmup } from "./panelPaintWarmup";
@@ -93,6 +94,7 @@ export function ReaderTabStrip(props: ReaderTabStripProps) {
 
   const ids = props.tabs.map((tab) => tab.id);
   const fit = fitReaderTabs(ids, props.activeId, budget, { plus: PLUS_PX, more: MORE_PX, gap: GAP_PX });
+  const focusId = fit.visible.find((id) => id === props.activeId) ?? fit.visible[0];
   const byId = new Map(props.tabs.map((tab) => [tab.id, tab] as const));
   const full = props.tabs.length >= props.max;
 
@@ -106,6 +108,7 @@ export function ReaderTabStrip(props: ReaderTabStripProps) {
     <>
       <div ref={stripRef} className={single ? "titlebar-reader-single" : "titlebar-reader-tabs"}
         role={single ? undefined : "tablist"} aria-label={single ? undefined : t("titlebar.tabs")}
+        onKeyDown={(event) => navigateByArrow(event, '[role="tab"]')?.click()}
         style={!single && budget > 0 ? { maxWidth: budget } : undefined}>
         {single ? props.children : fit.visible.map((id) => {
           const tab = byId.get(id)!;
@@ -123,6 +126,7 @@ export function ReaderTabStrip(props: ReaderTabStripProps) {
                 type="button"
                 role="tab"
                 aria-selected={active}
+                tabIndex={id === focusId ? 0 : -1}
                 className="titlebar-reader-tab-label"
                 title={t("titlebar.tabs.tip", { title: tab.title })}
                 onClick={() => props.onSelect(id)}
@@ -312,7 +316,8 @@ function TabListPanel(props: PanelProps & { hidden: readonly string[] }) {
     props.tabs.filter((tab) => hidden.has(tab.id)),
   ];
   return (
-    <div ref={panel.ref} className={panel.className} style={panel.style} role="menu" aria-label={t("titlebar.tabs")}>
+    <div ref={panel.ref} className={panel.className} style={panel.style} role="menu" aria-label={t("titlebar.tabs")}
+      onKeyDown={(event) => navigateByArrow(event, '[role="menuitem"]', true)}>
       <div className="reader-tab-panel-label">{t("titlebar.tabs.count", { count: props.tabs.length, max: props.max })}</div>
       {groups.map((group, index) => group.length > 0 && (
         <div key={index} className="reader-tab-panel-group">

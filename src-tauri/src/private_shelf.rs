@@ -19,7 +19,7 @@ use tauri::{Manager, WebviewWindow};
 
 pub(crate) mod operations;
 mod source_files;
-pub(crate) use source_files::recover_managed_move;
+pub(crate) use source_files::recover_shelf_move;
 
 const ITERATIONS: NonZeroU32 = NonZeroU32::new(600_000).unwrap();
 const AUTH: &str = "auth.json";
@@ -38,7 +38,7 @@ fn read_private_index(local: &Path) -> Result<Option<rusqlite::Connection>, Stri
     if !path.try_exists().map_err(|error| error.to_string())? {
         return Ok(None);
     }
-    rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+    crate::portable_state::open_sqlite(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map(Some)
         .map_err(|error| error.to_string())
 }
@@ -252,7 +252,6 @@ impl Shelf {
             ));
         }
         self.lock();
-        recover_managed_move(library_root, &public_bindings).map_err(ShelfError::storage)?;
         // As with Android URI bookkeeping, corrupt private metadata must not
         // prevent reset. Only remove shared-directory files with known ownership.
         if let Ok(copies) = managed_library_copies(library_root) && !copies.is_empty() {
@@ -336,6 +335,7 @@ pub async fn private_shelf_unlock(
     password: String,
 ) -> Result<operations::UnlockReply, ShelfError> {
     let epoch = main_state(&window)?.lock_epoch.load(Ordering::Acquire);
+    let app = window.app_handle().clone();
     run(window, move |shelf, root, state| {
         if state.lock_epoch.load(Ordering::Acquire) != epoch {
             return Err(ShelfError::new("unlock-cancelled", "解锁请求已取消"));
@@ -353,7 +353,16 @@ pub async fn private_shelf_unlock(
             return Err(ShelfError::new("unlock-cancelled", "解锁请求已取消"));
         }
         let status = result?;
+        let library_root = crate::linked_library::library_root(&app).map_err(ShelfError::storage)?;
         let session = shelf.unlocked.as_mut().ok_or_else(operations::locked)?;
+        if let Err(error) = source_files::recover_with_app(&app, &library_root, Some(&mut session.store)) {
+            shelf.lock();
+            return Err(ShelfError::storage(error));
+        }
+        if state.lock_epoch.load(Ordering::Acquire) != epoch {
+            shelf.lock();
+            return Err(ShelfError::new("unlock-cancelled", "解锁请求已取消"));
+        }
         session.epoch = epoch;
         let session_id = session.id.clone();
         Ok(operations::UnlockReply { status, session_id })
@@ -393,6 +402,7 @@ pub async fn private_shelf_reset(
         }
         library::with_binding_lock(&app, || {
             let _lease = library::source_lease(&app).map_err(ShelfError::storage)?;
+            source_files::recover_with_app(&app, &library_root, None).map_err(ShelfError::storage)?;
             #[cfg(target_os = "android")]
             let uris = library::document_source::private_document_uris(root).ok();
             let status = shelf.reset(root, &library_root, true, public)?;
@@ -408,6 +418,22 @@ pub async fn private_shelf_reset(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn locked_private_index_sees_uncheckpointed_wal() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("private-shelf");
+        let mut store = open_store(&root).unwrap();
+        let hash = "a".repeat(64);
+        store.with_connection_mut(|db| {
+            db.execute("INSERT INTO book_meta(hash, json) VALUES(?1, '{}')", [&hash])?;
+            Ok(())
+        }).unwrap();
+        let reader = read_private_index(dir.path()).unwrap().unwrap();
+        assert_eq!(reader.pragma_query_value(None, "journal_mode", |r| r.get::<_, String>(0)).unwrap(), "wal");
+        assert_eq!(reader.pragma_query_value(None, "busy_timeout", |r| r.get::<_, i64>(0)).unwrap(), 5000);
+        assert_eq!(private_book_hashes(dir.path()).unwrap(), BTreeSet::from([hash]));
+    }
 
     #[test]
     fn android_backup_and_transfer_exclude_the_local_private_root() {

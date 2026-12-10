@@ -9,10 +9,12 @@ interface InlineVisibility {
   priority: string;
 }
 
+type Timer = number | ReturnType<typeof globalThis.setTimeout>;
+
 interface ActiveGate {
   token: number;
   original: InlineVisibility;
-  timer: number;
+  timer: Timer;
 }
 
 /**
@@ -67,16 +69,16 @@ export class VisibilityGate {
     if (this.active) this.release(this.active.token);
   }
 
-  private setTimer(callback: () => void, timeoutMs: number): number {
+  private setTimer(callback: () => void, timeoutMs: number): Timer {
     const view = this.element.ownerDocument?.defaultView;
     return view
       ? view.setTimeout(callback, timeoutMs)
       : globalThis.setTimeout(callback, timeoutMs);
   }
 
-  private clearTimer(timer: number): void {
+  private clearTimer(timer: Timer): void {
     const view = this.element.ownerDocument?.defaultView;
-    if (view) view.clearTimeout(timer);
+    if (view && typeof timer === "number") view.clearTimeout(timer);
     else globalThis.clearTimeout(timer);
   }
 }

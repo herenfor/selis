@@ -135,25 +135,24 @@ fn assert_version<T>(version: &Version<T>) -> PortableResult<()> {
     Ok(())
 }
 
-/// Union minus causally superseded versions.  Same stamp with different
-/// clock/value/time is corruption, never an import-order decision.
-pub fn merge_versions<T: Clone + PartialEq>(
+/// Union minus causally superseded versions. Reused stamps with distinct
+/// clocks are separate candidates: joining their clocks before pruning would
+/// make the result depend on which replica pruned an event first.
+pub fn merge_versions<T: Clone + PartialEq + Serialize>(
     states: &[&[Version<T>]],
 ) -> PortableResult<Vec<Version<T>>> {
-    let mut unique: BTreeMap<(String, u64), Version<T>> = BTreeMap::new();
+    let mut unique = BTreeMap::<_, Version<T>>::new();
     for state in states {
         for version in *state {
             assert_version(version)?;
-            let key = (version.stamp.device_id.clone(), version.stamp.counter);
-            if let Some(previous) = unique.get(&key) {
-                if previous.clock != version.clock
-                    || previous.value != version.value
-                    || previous.updated_at_ms != version.updated_at_ms
-                {
-                    return Err(PortableError::invalid_data("event-collision"));
+            let key = (&version.stamp.device_id, version.stamp.counter, &version.clock);
+            if let Some(previous) = unique.get_mut(&key) {
+                if compare_payload(version, previous)?.is_gt() {
+                    *previous = version.clone();
                 }
+            } else {
+                unique.insert(key, version.clone());
             }
-            unique.insert(key, version.clone());
         }
     }
     let all: Vec<Version<T>> = unique.into_values().collect();
@@ -170,22 +169,55 @@ pub fn merge_versions<T: Clone + PartialEq>(
     Ok(result)
 }
 
-pub fn same_event_frontier<T: Clone + PartialEq>(
+fn compare_payload<T: PartialEq + Serialize>(left: &Version<T>, right: &Version<T>) -> PortableResult<Ordering> {
+    let time = left.updated_at_ms.cmp(&right.updated_at_ms);
+    if time.is_eq() && left.value != right.value {
+        return json_order(&left.value, &right.value);
+    }
+    Ok(time)
+}
+
+/// UI choices are addressed by stamp. Pick one payload per stamp, but keep the
+/// actual clocks separate in persisted and synced state.
+pub(crate) fn visible_versions<T: Clone + PartialEq + Serialize>(
+    versions: &[Version<T>],
+) -> PortableResult<Vec<Version<T>>> {
+    let mut visible: Vec<Version<T>> = Vec::new();
+    for version in merge_versions(&[versions])? {
+        if let Some(previous) = visible.last_mut().filter(|last| last.stamp == version.stamp) {
+            if compare_payload(&version, previous)?.is_gt() {
+                *previous = version;
+            }
+        } else {
+            visible.push(version);
+        }
+    }
+    Ok(visible)
+}
+
+fn json_order<T: Serialize>(left: &T, right: &T) -> PortableResult<Ordering> {
+    let encode = |value| {
+        serde_json::to_value(value)
+            .and_then(|value| serde_json::to_string(&value))
+            .map_err(|error| PortableError::invalid_data(error.to_string()))
+    };
+    let left = encode(left)?;
+    let right = encode(right)?;
+    Ok(left.encode_utf16().cmp(right.encode_utf16()))
+}
+
+pub fn same_event_frontier<T: Clone + PartialEq + Serialize>(
     left: &[Version<T>],
     right: &[Version<T>],
 ) -> PortableResult<bool> {
     let left = merge_versions(&[left])?;
     let right = merge_versions(&[right])?;
-    Ok(left.len() == right.len()
-        && left
-            .iter()
-            .zip(right.iter())
-            .all(|(left, right)| left.stamp == right.stamp))
+    Ok(left == right)
 }
 
 /// Persist a local event whose observed context is trusted caller state.  The
 /// repository must allocate `stamp` and commit clock+value atomically.
-pub fn write_observed<T: Clone + PartialEq>(
+pub fn write_observed<T: Clone + PartialEq + Serialize>(
     current: &[Version<T>],
     observed: &[Version<T>],
     stamp: Stamp,
@@ -224,7 +256,7 @@ pub fn write_observed<T: Clone + PartialEq>(
     merge_versions(&[current, std::slice::from_ref(&next)])
 }
 
-pub fn merge_annotation<T: Clone + PartialEq>(
+pub fn merge_annotation<T: Clone + PartialEq + Serialize>(
     left: &Annotation<T>,
     right: &Annotation<T>,
 ) -> PortableResult<Annotation<T>> {
@@ -257,7 +289,7 @@ pub fn merge_annotation<T: Clone + PartialEq>(
     })
 }
 
-pub fn merge_register<T: Clone + PartialEq>(
+pub fn merge_register<T: Clone + PartialEq + Serialize>(
     left: Option<&Register<T>>,
     right: Option<&Register<T>>,
 ) -> PortableResult<Option<Register<T>>> {
@@ -271,8 +303,10 @@ pub fn merge_register<T: Clone + PartialEq>(
         (None, None) => Ok(None),
         (Some(register), None) | (None, Some(register)) => Ok(Some(register.clone())),
         (Some(left), Some(right)) => match compare_stamps(&left.stamp, &right.stamp) {
-            Ordering::Equal if left.value != right.value => {
-                Err(PortableError::invalid_data("event-collision"))
+            Ordering::Equal
+                if left.value != right.value && json_order(&left.value, &right.value)?.is_lt() =>
+            {
+                Ok(Some(right.clone()))
             }
             Ordering::Greater | Ordering::Equal => Ok(Some(left.clone())),
             Ordering::Less => Ok(Some(right.clone())),
@@ -280,7 +314,7 @@ pub fn merge_register<T: Clone + PartialEq>(
     }
 }
 
-fn merge_annotation_map<T: Clone + PartialEq>(
+fn merge_annotation_map<T: Clone + PartialEq + Serialize>(
     left: &BTreeMap<String, Annotation<T>>,
     right: &BTreeMap<String, Annotation<T>>,
 ) -> PortableResult<BTreeMap<String, Annotation<T>>> {
@@ -352,7 +386,7 @@ pub fn merge_portable_states(
     })
 }
 
-pub fn capture_read_basis<T: Clone + PartialEq>(
+pub fn capture_read_basis<T: Clone + PartialEq + Serialize>(
     entity: EntityRef,
     current: &[Version<T>],
     local_revision: u64,
@@ -375,17 +409,15 @@ pub fn capture_read_basis<T: Clone + PartialEq>(
         }
         AdoptSelection::Chosen { stamp } => {
             validate_stamp(&stamp)?;
-            let selected: Vec<Version<T>> = frontier
-                .iter()
-                .filter(|version| version.stamp == stamp)
-                .cloned()
-                .collect();
-            if selected.len() != 1 {
+            let selected: Vec<Version<T>> = frontier.into_iter().filter(|version| version.stamp == stamp).collect();
+            let Some(mut choice) = visible_versions(&selected)?.pop() else {
                 return Err(PortableError::invalid_choice(
                     "invalid-choice：所选版本不在可信候选中",
                 ));
-            }
-            (selected, BasisSelection::Chosen)
+            };
+            // The basis is local to this edit, not a merged wire event.
+            choice.clock = join_clocks(&selected.into_iter().map(|version| version.clock).collect::<Vec<_>>());
+            (vec![choice], BasisSelection::Chosen)
         }
         AdoptSelection::ShownAll => (frontier, BasisSelection::ShownAll),
     };

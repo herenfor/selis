@@ -53,6 +53,7 @@
   "libraryLocation.error.busy": "其他書庫任務正在進行，請稍後再試。",
   "libraryLocation.error.unsupported-platform": "這個平臺不能更換書庫位置。",
   "libraryLocation.error.invalid-request": "所選的位置不能用作書庫。",
+  "libraryLocation.error.settings-unreadable": "無法讀取書庫設定。",
   "libraryLocation.error.library-folder-unavailable": "書庫位置不可用，請確認磁碟已連線。",
   "libraryLocation.error.library-target-overlap": "新位置不能在現在的書庫裡面，現在的書庫也不能在新位置裡面。",
   "libraryLocation.error.library-target-not-empty": "新位置裡已經有書庫檔案。如果那是以前的書庫，請用「連線已有書庫」。",

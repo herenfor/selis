@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
+import process from "node:process";
 import { CATALOGS, EN_FILES, ZH_TW_FILES } from "../../src/ui/localization/catalog";
 
 export const ROOT = join(import.meta.dirname, "../..");

@@ -163,12 +163,12 @@ export const TitleBar: React.FC<TitleBarProps> = ({
       const unlistenPromise = win.onResized(async () => {
         try {
           setIsMaximized(await win.isMaximized());
-        } catch {}
+        } catch { /* The window may have closed during the query. */ }
       });
       return () => {
         void unlistenPromise.then((unlisten) => unlisten()).catch(() => {});
       };
-    } catch {}
+    } catch { /* No native window to observe. */ }
   }, [desktopChrome]);
 
   // 当有子菜单/抽屉打开时，必须保持顶栏可见，不触发沉浸收起

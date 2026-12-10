@@ -33,7 +33,7 @@ describe("current-book search core", () => {
 
   it("extracts visible text, excludes non-content elements and preserves block boundaries", async () => {
     const text = extractVisibleText(await (await import("./parseXml")).parseXmlText(
-      "<html><head>头</head><body><p>甲<span>乙</span></p><script>坏</script><p>丙</p><aside epub:type='footnote'>注</aside><style>坏</style></body></html>",
+      "<html><head><title>头</title></head><body><p>甲<span>乙</span></p><script>坏</script><p>丙</p><aside epub:type='footnote'>注</aside><style>坏</style></body></html>",
       "text/html",
     ));
     expect(text.replaceAll("\u0000", "\n")).toBe("甲乙\n丙");

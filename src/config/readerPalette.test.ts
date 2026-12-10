@@ -9,7 +9,6 @@ const themes: Theme[] = ["light", "sepia", "gray", "dark"];
 
 describe("reader palette boundaries", () => {
   it("keeps application colors and Aa previews aligned with their semantic palette", async () => {
-    // @ts-expect-error The project intentionally does not include @types/node.
     const { readFile } = await import("node:fs/promises");
     const css = await readFile(new URL("../styles.css", import.meta.url), "utf8");
     for (const theme of themes) {

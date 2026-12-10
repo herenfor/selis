@@ -3,8 +3,10 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { createReactDomHarness } from "../test/reactDomHarness";
 import type { LibraryLocationProgress } from "../platform/libraryLocationBridge";
 import { LibraryLocationPanel, type LibraryLocationPanelProps } from "./LibraryLocationPanel";
-import { displayPath, resetLibrarySettingsForTest, type LibrarySettingsView } from "./librarySettings";
+import { copyOnImportNow, displayPath, keepOriginalOnImportNow, refreshLibrarySettings, resetLibrarySettingsForTest, setCopyOnImport, type LibrarySettingsView } from "./librarySettings";
 import { ShelfSettingsPage } from "./ShelfSettingsPage";
+import { createUiLanguageStore } from "./localization/core";
+import { UiLanguageProvider } from "./localization/UiLanguageProvider";
 
 const { invoke, pickFolder, channels, capabilities } = vi.hoisted(() => ({
   invoke: vi.fn(),
@@ -207,4 +209,37 @@ it("显示路径去掉扩展前缀，传给原生的路径不变", () => {
   expect(displayPath("\\\\?\\D:\\书库\\app\\books-v1")).toBe("D:\\书库\\app\\books-v1");
   expect(displayPath("\\\\?\\UNC\\server\\share\\书")).toBe("\\\\server\\share\\书");
   expect(displayPath("C:\\Users\\me")).toBe("C:\\Users\\me");
+});
+
+it("localizes errors in successful settings responses without changing the import choice", async () => {
+  const unreadable = { ...library, available: false, copyOnImport: false, error: "书库设置文件已损坏：invalid JSON" };
+  const offline = { ...library, available: false, customBaseDirectory: "E:\\书", error: "自定义书库位置不可用，请重新连接书库" };
+  invoke.mockImplementation(async (command: string) => command === "linked_library_settings_get" ? unreadable : null);
+  const dom = createReactDomHarness();
+  const store = createUiLanguageStore({ read: () => "en", write: () => {}, systemLanguages: () => [] });
+  try {
+    await dom.render(createElement(UiLanguageProvider, { store, children: createElement(ShelfSettingsPage, {
+      open: true, presentation: "dialog", initialSection: "storage", busy: false, bookCount: 0, theme: "light",
+      onThemeChange: () => {}, onImportArchive: () => {}, onExportArchive: () => {}, onClose: () => {},
+    }) }));
+    const error = () => dom.container.querySelector(".shelf-settings-error")?.textContent;
+    expect(error()).toBe("Could not read the library settings.");
+    await expect(copyOnImportNow()).resolves.toBeNull();
+    await expect(keepOriginalOnImportNow()).resolves.toBeNull();
+
+    invoke.mockResolvedValue(offline);
+    await dom.run(async () => { await refreshLibrarySettings(); });
+    expect(error()).toBe("The library location is unavailable; make sure the drive is connected.");
+    await expect(copyOnImportNow()).resolves.toBe(true);
+    await dom.run(() => { store.setPreference("zh-TW"); });
+    expect(error()).toBe("書庫位置不可用，請確認磁碟已連線。");
+
+    invoke.mockResolvedValue({ ...offline, copyOnImport: false });
+    await dom.run(async () => { expect(await setCopyOnImport(false)).toBe("saved"); });
+    expect(error()).toBe("書庫位置不可用，請確認磁碟已連線。");
+    await expect(copyOnImportNow()).resolves.toBe(false);
+  } finally {
+    await dom.run(() => { store.setPreference("zh-CN"); });
+    await dom.dispose();
+  }
 });

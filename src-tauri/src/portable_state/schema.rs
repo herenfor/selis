@@ -1,7 +1,7 @@
 //! Local SQLite structure identity, independent of portable JSON/LAN versions.
 use super::error::{PortableError, PortableResult};
 use rusqlite::{Connection, OpenFlags, TransactionBehavior, MAIN_DB};
-use std::path::Path;
+use std::{path::Path, time::Duration};
 
 // Local SQLite versions (not program, portable JSON, organization or LAN versions):
 // 0: known historical six/seven-table unmarked DB; recognize first, then convert.
@@ -87,7 +87,19 @@ fn normalized_ddl(sql: &str) -> String {
         .to_ascii_lowercase()
 }
 
+pub(crate) fn open_sqlite(path: impl AsRef<Path>, flags: OpenFlags) -> rusqlite::Result<Connection> {
+    let connection = Connection::open_with_flags(path, flags)?;
+    connection.busy_timeout(Duration::from_secs(5))?;
+    // Read-only connections read the live WAL but cannot change the journal mode
+    // of a legacy database they may inspect before its first writable open.
+    if !flags.contains(OpenFlags::SQLITE_OPEN_READ_ONLY) {
+        connection.pragma_update(None, "journal_mode", "WAL")?;
+    }
+    Ok(connection)
+}
+
 pub(super) fn initialize(connection: &mut Connection) -> PortableResult<()> {
+    connection.set_transaction_behavior(TransactionBehavior::Immediate);
     connection.execute_batch("PRAGMA foreign_keys = ON;")?;
     let database_path = connection
         .path()
@@ -168,7 +180,7 @@ fn backup_before_version(path: &Path, target: i64) -> PortableResult<()> {
     // The caller holds BEGIN IMMEDIATE: other writers cannot change the source.
     // A separate read connection sees the last committed DB including WAL;
     // backing up the caller's write transaction itself would be SQLITE_LOCKED.
-    let source = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let source = open_sqlite(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     let mut name = path.as_os_str().to_os_string();
     name.push(format!(
         ".before-v{target}-{}.sqlite",
@@ -180,8 +192,8 @@ fn backup_before_version(path: &Path, target: i64) -> PortableResult<()> {
         .create_new(true)
         .open(&destination)
         .map_err(|e| PortableError::storage_error(format!("转换前备份无法创建：{e}")))?;
-    // rusqlite 0.43 replaced the `DatabaseName` enum with the `Name` trait and
-    // the `MAIN_DB` constant; both name the same source database.
+    // Let the Backup API initialize the standalone destination. Putting an
+    // empty destination into WAL first would pin its page size before copying.
     if let Err(error) = source.backup(
         MAIN_DB,
         &destination,
@@ -206,6 +218,49 @@ mod schema_version_tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("library.sqlite");
         (dir, path)
+    }
+
+    #[test]
+    fn wal_readers_see_committed_snapshots_while_writers_wait_and_commit() {
+        let (_dir, path) = test_db();
+        let mut writer = PortableStore::open(&path).unwrap();
+        writer.reserve_stamps(1).unwrap();
+        writer.with_connection_mut(|connection| {
+            let mode: String = connection.pragma_query_value(None, "journal_mode", |r| r.get(0))?;
+            let timeout: u32 = connection.pragma_query_value(None, "busy_timeout", |r| r.get(0))?;
+            assert_eq!((mode.as_str(), timeout), ("wal", 5000));
+            Ok(())
+        }).unwrap();
+        let mut contender = PortableStore::open(&path).unwrap();
+        let mut reader = open_sqlite(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let mode: String = reader.pragma_query_value(None, "journal_mode", |r| r.get(0)).unwrap();
+        let timeout: u32 = reader.pragma_query_value(None, "busy_timeout", |r| r.get(0)).unwrap();
+        assert_eq!((mode.as_str(), timeout), ("wal", 5000));
+        let snapshot = reader.transaction().unwrap();
+        let counter = |db: &Connection| db.query_row(
+            "SELECT CAST(json AS INTEGER) FROM local_meta WHERE key='counter'", [], |r| r.get::<_, u64>(0),
+        ).unwrap();
+        assert_eq!(counter(&snapshot), 1);
+        let (ready, started) = std::sync::mpsc::channel();
+        let (finished, done) = std::sync::mpsc::channel();
+        writer.with_connection_mut(|db| {
+            let tx = db.transaction()?;
+            tx.execute("UPDATE local_meta SET json='2' WHERE key='counter'", [])?;
+            let worker = std::thread::spawn(move || {
+                ready.send(()).unwrap();
+                finished.send(contender.reserve_stamps(1)).unwrap();
+            });
+            started.recv().unwrap();
+            assert!(matches!(done.recv_timeout(Duration::from_millis(50)), Err(std::sync::mpsc::RecvTimeoutError::Timeout)));
+            assert_eq!(counter(&snapshot), 1);
+            tx.commit()?;
+            worker.join().unwrap();
+            assert_eq!(done.recv().unwrap()?.counter, 3);
+            Ok(())
+        }).unwrap();
+        assert_eq!(counter(&snapshot), 1);
+        snapshot.commit().unwrap();
+        assert_eq!(counter(&reader), 3);
     }
 
     fn backups(path: &Path) -> Vec<PathBuf> {
@@ -262,10 +317,8 @@ mod schema_version_tests {
             .filter_map(Result::ok)
             .map(|entry| entry.path())
             .filter(|path| {
-                path.file_name()
-                    .unwrap()
-                    .to_string_lossy()
-                    .starts_with(&prefix)
+                let name = path.file_name().unwrap().to_string_lossy();
+                name.starts_with(&prefix) && name.ends_with(".sqlite")
             })
             .collect();
         assert_eq!(copies.len(), 1);
@@ -287,7 +340,11 @@ mod schema_version_tests {
         let copies_after = std::fs::read_dir(db.parent().unwrap())
             .unwrap()
             .filter_map(Result::ok)
-            .filter(|entry| entry.file_name().to_string_lossy().starts_with(&prefix))
+            .filter(|entry| {
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                name.starts_with(&prefix) && name.ends_with(".sqlite")
+            })
             .count();
         assert_eq!(copies_after, 1);
         drop(backup);

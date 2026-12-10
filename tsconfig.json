@@ -17,5 +17,10 @@
     "noEmit": true,
     "types": ["vite/client"]
   },
-  "include": ["src", "vite.config.ts"]
+  "include": ["src", "scripts/**/*.ts", "vite.config.ts"],
+  "exclude": [
+    // Shelved AI tests still expect Node declarations to be unavailable.
+    "src/features/ai/semantic/digest.test.ts",
+    "src/features/ai/ui/aiReleaseBoundary.test.ts"
+  ]
 }

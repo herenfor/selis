@@ -47,6 +47,7 @@ class MockPaginator {
   getStateSnapshot() { return this.state; }
   getCurrentPath() { return this.path; }
   setNotes() {}
+  setEndText() {}
   pagedSlideFrame = vi.fn(() => null);
   planPagedTurn = vi.fn((direction: 1 | -1, hasAdjacentChapter: boolean) => {
     const target = this.currentPage + direction;

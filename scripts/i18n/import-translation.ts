@@ -7,6 +7,7 @@
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import process from "node:process";
 import { CATALOGS } from "../../src/ui/localization/catalog";
 import { placeholdersOf, takeLocale, TARGETS } from "./catalogTools";
 

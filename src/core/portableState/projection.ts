@@ -5,7 +5,7 @@
  * candidates and deterministic display versions for annotations; callers are
  * still responsible for creating a chosen/`shown-all` basis before writing.
  */
-import { compareStamp, type Annotation, type Json, type Stamp, type Version } from "./portable-register-core";
+import { compareStamp, visibleVersions, type Annotation, type Json, type Stamp, type Version } from "./portable-register-core";
 import type { LegacyLocator, Locator, ModernLocator, ProgressValue } from "./portable-state-types";
 
 export interface MediaAnchorProjection {
@@ -57,7 +57,7 @@ export function versionForStamp<T extends Json>(
 export function annotationDisplayVersion<T extends Json>(
   annotation: Annotation<T>,
 ): Version<T> | null {
-  return annotation.deleted ? null : latestVersion(annotation.versions);
+  return annotation.deleted ? null : visibleVersions(annotation.versions).at(-1) ?? null;
 }
 
 export function projectLocator(locator: Locator): Omit<ReadingProjection, "locator"> {

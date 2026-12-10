@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useDismissLayer } from "./useDismissLayer";
-import type { PointerEvent as ReactPointerEvent, ReactNode } from "react";
+import { navigateByArrow } from "./controls/arrowNavigation";
+import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import { useUiText } from "./localization/UiLanguageProvider";
 import { NOTE_COLOR_NAMES, NOTE_STYLES, type NoteColor, type NoteStyle } from "./notes";
 import { highlightColorProps, type HighlightTarget } from "./highlightModel";
@@ -152,6 +153,9 @@ export function ReaderContextMenu(props: ReaderContextMenuProps) {
   if (!isUsableSelection(props.selection)) return null;
   const selection = props.selection;
   const handlePointerDown = (event: ReactPointerEvent) => event.stopPropagation();
+  const handleMenuKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (!picking && !props.closing) navigateByArrow(event, '[role="menuitem"], [role="menuitemradio"]', true);
+  };
   const copy = () => {
     if (props.onCopy) props.onCopy(selection.text);
     else void navigator.clipboard?.writeText(selection.text);
@@ -194,6 +198,7 @@ export function ReaderContextMenu(props: ReaderContextMenuProps) {
         aria-label={t("readerMisc.selection")}
         style={{ left: placement.x, top: placement.y }}
         onPointerDown={handlePointerDown}
+        onKeyDown={handleMenuKey}
       >
         {copyButton}
         {copyOriginal}
@@ -336,7 +341,7 @@ export function ReaderContextMenu(props: ReaderContextMenuProps) {
           onClick={() => { if (!tips.consumePress()) highlight.onHighlight(preferences.style, preferences.color); }}>
           <HighlighterIcon />
         </button>
-        <button type="button" className="sm-btn hl-menu-chevron" aria-expanded={false}
+        <button type="button" role="menuitem" className="sm-btn hl-menu-chevron" aria-expanded={false}
           aria-label={t("readerMisc.highlight.expand")} {...tips.bind(t("readerMisc.highlight.expand"))}
           onClick={() => { if (!tips.consumePress()) setExpanded(true); }}>
           <ChevronDownIcon size={16} />
@@ -359,6 +364,7 @@ export function ReaderContextMenu(props: ReaderContextMenuProps) {
       aria-label={t("readerMisc.selection")}
       style={{ left: placement.x, top: placement.y }}
       onPointerDown={handlePointerDown}
+      onKeyDown={handleMenuKey}
     >
       {body}
       {picking ? null : bubble}

@@ -23,7 +23,6 @@ pub const ORGANIZATION_SCHEMA_VERSION: u8 = 2;
 pub const ORGANIZATION_LEGACY_SCHEMA_VERSION: u8 = 1;
 pub const MAX_FOLDER_DEPTH: usize = 5;
 
-const STAMP_COLLISION: &str = "收藏与文件夹数据冲突：同一字段的同一事件出现不同取值";
 const CLOCK_EXHAUSTED: &str = "本机逻辑时钟已达上限，无法继续保存收藏与文件夹";
 
 /// 字段必须出现：缺字段直接报错；字段存在时按自身类型解码，所以 `Option<T>`
@@ -246,9 +245,10 @@ pub fn compare_stamp(a: &Stamp, b: &Stamp) -> Ordering {
         .then_with(|| a.device_id.as_bytes().cmp(b.device_id.as_bytes()))
 }
 
-fn merge_register<T: Clone + PartialEq>(
+fn merge_register<T: Clone>(
     a: Option<&Register<T>>,
     b: Option<&Register<T>>,
+    compare_value: impl FnOnce(&T, &T) -> Ordering,
 ) -> Result<Option<Register<T>>, String> {
     let (left, right) = match (a, b) {
         (None, None) => return Ok(None),
@@ -256,9 +256,8 @@ fn merge_register<T: Clone + PartialEq>(
         (None, Some(right)) => return Ok(Some(right.clone())),
         (Some(left), Some(right)) => (left, right),
     };
-    match compare_stamp(&left.stamp, &right.stamp) {
-        // Same event, different value is corrupt data; never pick by import order.
-        Ordering::Equal if left.value != right.value => Err(STAMP_COLLISION.to_string()),
+    // A restored device may reuse a stamp. Break ties by the register value.
+    match compare_stamp(&left.stamp, &right.stamp).then_with(|| compare_value(&left.value, &right.value)) {
         Ordering::Equal | Ordering::Greater => Ok(Some(left.clone())),
         Ordering::Less => Ok(Some(right.clone())),
     }
@@ -278,16 +277,18 @@ fn merge_deletion(a: Option<&Stamp>, b: Option<&Stamp>) -> Option<Stamp> {
 
 fn merge_folder(a: &FolderState, b: &FolderState) -> Result<FolderState, String> {
     Ok(FolderState {
-        name: merge_register(Some(&a.name), Some(&b.name))?.expect("folder names are required"),
-        parent_id: merge_register(a.parent_id.as_ref(), b.parent_id.as_ref())?,
+        // Match JavaScript string ordering (UTF-16 code units).
+        name: merge_register(Some(&a.name), Some(&b.name), |a, b| a.encode_utf16().cmp(b.encode_utf16()))?
+            .expect("folder names are required"),
+        parent_id: merge_register(a.parent_id.as_ref(), b.parent_id.as_ref(), Ord::cmp)?,
         deleted: merge_deletion(a.deleted.as_ref(), b.deleted.as_ref()),
     })
 }
 
 fn merge_book(a: &BookOrganization, b: &BookOrganization) -> Result<BookOrganization, String> {
     Ok(BookOrganization {
-        favorite: merge_register(a.favorite.as_ref(), b.favorite.as_ref())?,
-        folder_id: merge_register(a.folder_id.as_ref(), b.folder_id.as_ref())?,
+        favorite: merge_register(a.favorite.as_ref(), b.favorite.as_ref(), Ord::cmp)?,
+        folder_id: merge_register(a.folder_id.as_ref(), b.folder_id.as_ref(), Ord::cmp)?,
     })
 }
 
@@ -369,7 +370,10 @@ pub fn merge_into_envelope(
     let state = merge_organization(&local.state, incoming)?;
     Ok(OrganizationEnvelope {
         device_id: local.device_id.clone(),
-        counter: local.counter.max(max_observed_counter(&state)),
+        counter: local
+            .counter
+            .max(max_observed_counter(&local.state))
+            .max(max_observed_counter(incoming)),
         state,
     })
 }

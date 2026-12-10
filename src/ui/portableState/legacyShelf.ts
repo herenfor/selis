@@ -77,9 +77,10 @@ export function legacyShelfEntryToCandidate(
     };
   }
 
+  const pct = entry.progressPct ?? 0;
   const oldProgress = {
     ...readingFields(entry, options),
-    progressPctHint: typeof entry.progressPct === "number" ? entry.progressPct : 0,
+    progressPctHint: pct >= 0 && pct <= 100 ? Math.round(pct) : pct,
     updatedAtMs: typeof entry.lastReadAtMs === "number" ? entry.lastReadAtMs : entry.addedAtMs ?? 0,
   };
 

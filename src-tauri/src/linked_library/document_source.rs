@@ -234,7 +234,7 @@ pub(crate) fn private_document_uris(
         Err(error) => return Err(error.to_string()),
     }
     let db =
-        rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        crate::portable_state::open_sqlite(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(|error| error.to_string())?;
     let mut query = db
         .prepare("SELECT json FROM device_bindings")

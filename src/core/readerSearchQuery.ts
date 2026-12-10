@@ -164,7 +164,11 @@ export function startReaderQuery(sources: QuerySources, query: Query, options: R
     return row;
   }
   if (options.signal?.aborted) { cancel(); finished = Promise.resolve({ ...state }); }
-  else { options.signal?.addEventListener('abort', cancel, { once: true }); resume(); }
+  else {
+    options.signal?.addEventListener('abort', cancel, { once: true });
+    // The caller can still observe any rejection through `finished`.
+    resume().catch(() => {});
+  }
   return {
     snapshot: () => ({ ...state }), get finished() { return finished; }, cancel, resume,
     pause() {

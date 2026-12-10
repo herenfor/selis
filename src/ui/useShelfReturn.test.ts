@@ -190,7 +190,6 @@ describe("return transition stylesheet", () => {
   let motionKinds = "";
 
   beforeAll(async () => {
-    // @ts-expect-error The project intentionally does not include @types/node.
     const { readFile } = await import("node:fs/promises");
     css = await readFile(new URL("./shelfReturn.css", import.meta.url), "utf8");
     motionKinds = await readFile(new URL("./motionKinds.css", import.meta.url), "utf8");

@@ -130,7 +130,7 @@ export function useReaderShortcuts({
         // Bubble after the focused control, but before the paginator's document listener.
         // Stopping propagation here preserves the control's handlers and native default.
         doc.documentElement.addEventListener("keydown", handleIframeKey);
-      } catch {}
+      } catch { /* Ignore inaccessible iframe documents. */ }
     };
 
     const scanAndAttach = () => {

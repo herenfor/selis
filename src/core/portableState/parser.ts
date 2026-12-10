@@ -581,7 +581,7 @@ function parseProgressValueInput(raw: unknown, path: string, failures: PortableS
   if (typeof rawPct !== "number" || !Number.isFinite(rawPct) || rawPct < 0 || rawPct > 100) {
     return fail(failures, `${path}.progressPctHint`, "invalid-range", "progressPctHint must be between 0 and 100");
   }
-  return { locator, progressPctHint: rawPct };
+  return { locator, progressPctHint: Math.round(rawPct) };
 }
 
 function parseBookmarkValueInput(raw: unknown, path: string, failures: PortableStateIssue[]): Result<BookmarkValue> {
@@ -700,13 +700,16 @@ function parsePreferences(raw: unknown, path: string, failures: PortableStateIss
   };
   for (const [key, min, max] of [
     ["fontSizePx", 12, 32],
-    ["lineHeight", 1, 3],
-    ["fontWeight", 100, 900],
-    ["letterSpacingPx", 0, 32],
-    ["wordSpacingPx", 0, 64],
+    ["lineHeight", 1.2, 2.4],
+    ["fontWeight", 300, 700],
+    ["letterSpacingPx", 0, 8],
+    ["wordSpacingPx", 0, 16],
   ] as const) {
     const result = numeric(key, min, max);
     if (isBad(result)) return BAD;
+  }
+  if (out.fontWeight !== undefined && out.fontWeight % 100 !== 0) {
+    return fail(failures, `${path}.fontWeight`, "invalid-preference", "fontWeight must be a multiple of 100");
   }
   return out;
 }

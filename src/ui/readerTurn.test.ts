@@ -48,6 +48,7 @@ class MockPaginator {
   getStateSnapshot() { return this.state; }
   getCurrentPath() { return this.path; }
   setNotes() {}
+  setEndText() {}
   pagedSlideFrame = vi.fn((direction: 1 | -1) => {
     const target = this.currentPage + direction;
     if (target < 0 || target >= this.pageCount) return null;

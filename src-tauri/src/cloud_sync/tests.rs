@@ -311,7 +311,7 @@ fn corrupt_files_are_isolated_but_future_versions_and_own_identity_block_writes(
 }
 
 #[test]
-fn conflicting_remote_event_does_not_discard_other_devices() {
+fn reused_remote_event_is_reconciled_without_discarding_devices() {
     let hash = "a".repeat(64);
     let first = book(A, &hash, 10);
     let mut conflicting = first.clone();
@@ -321,9 +321,9 @@ fn conflicting_remote_event_does_not_discard_other_devices() {
         .unwrap()
         .metadata
         .value
-        .title = "Conflicting event".into();
+        .title = "Updated title".into();
     let a = file(A, first.clone());
-    let b = file(B, conflicting);
+    let b = file(B, conflicting.clone());
     let c = file(C, book(C, &"b".repeat(64), 50));
     let me = "00000000-0000-4000-8000-000000000004";
     let plan = plan_round(
@@ -348,16 +348,10 @@ fn conflicting_remote_event_does_not_discard_other_devices() {
         ],
     )
     .unwrap();
-    assert_eq!(
-        plan.issues,
-        [FileIssue {
-            installation_id: B.into(),
-            code: SyncError::EventCollision
-        }]
-    );
+    assert!(plan.issues.is_empty());
     assert_eq!(plan.full.books.len(), 2);
-    assert_eq!(plan.full.books[&hash], first.books[&hash]);
-    assert_eq!(plan.accepted_devices, [A, C]);
+    assert_eq!(plan.full.books[&hash], conflicting.books[&hash]);
+    assert_eq!(plan.accepted_devices, [A, B, C]);
     let against_local = plan_round(
         &writer(me),
         None,
@@ -378,7 +372,7 @@ fn conflicting_remote_event_does_not_discard_other_devices() {
     .unwrap();
     assert_eq!(against_local.issues, plan.issues);
     assert_eq!(against_local.full, plan.full);
-    assert_eq!(against_local.accepted_devices, [C]);
+    assert_eq!(against_local.accepted_devices, [B, C]);
 }
 
 #[test]

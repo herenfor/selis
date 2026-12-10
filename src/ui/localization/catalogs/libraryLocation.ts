@@ -56,6 +56,7 @@ export const libraryLocation = defineMessages("libraryLocation", {
   "libraryLocation.error.busy": "其他书库任务正在进行，请稍后再试。",
   "libraryLocation.error.unsupported-platform": "这个平台不能更换书库位置。",
   "libraryLocation.error.invalid-request": "所选的位置不能用作书库。",
+  "libraryLocation.error.settings-unreadable": "无法读取书库设置。",
   "libraryLocation.error.library-folder-unavailable": "书库位置不可用，请确认磁盘已连接。",
   "libraryLocation.error.library-target-overlap": "新位置不能在现在的书库里面，现在的书库也不能在新位置里面。",
   "libraryLocation.error.library-target-not-empty": "新位置里已经有书库文件。如果那是以前的书库，请用“连接已有书库”。",

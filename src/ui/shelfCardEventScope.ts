@@ -1,6 +1,6 @@
 /** Only controls owned by this card suppress its default open/select action. */
 const CARD_ACTION_SELECTOR = [
-  "button", "input", "select", "textarea", "a[href]",
+  "button:not(.shelf-card-primary)", "input", "select", "textarea", "a[href]",
   ".shelf-card-actions-wrap", ".shelf-card-star-btn",
   ".shelf-confirm-backdrop", ".shelf-confirm", "dialog", "[role='dialog']",
 ].join(", ");

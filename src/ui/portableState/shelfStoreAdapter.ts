@@ -37,7 +37,7 @@ import {
   modernTextLocator,
   portableBookFromLegacySource,
 } from "../../core/portableState/legacy";
-import { latestVersion } from "../../core/portableState/projection";
+import { annotationDisplayVersion } from "../../core/portableState/projection";
 import type {
   BookmarkValue,
   Locator,
@@ -46,10 +46,10 @@ import type {
   PortableStateV3,
   ProgressValue,
 } from "../../core/portableState/portable-state-types";
-import type { Stamp, Version } from "../../core/portableState/portable-register-core";
+import { sameJsonValue, visibleVersions, type Stamp, type Version } from "../../core/portableState/portable-register-core";
 import { planLegacyShelfMigration } from "./legacyShelf";
-import { projectShelfEntriesFromState, projectShelfEntry } from "./projection";
-import { PortableStateError, type PortableAdoptSelection } from "./service";
+import { projectBookmarkAnnotation, projectShelfEntriesFromState, projectShelfEntry } from "./projection";
+import { PortableStateError } from "./service";
 import type { PortableActivationResult, PortableMergeOptions, PortableStateDataService } from "./dataService";
 import type { ArchiveClient } from "../../core/selectiveArchive";
 import { OwnedProgressSessions, type ProgressLease } from "./ownedProgressSessions";
@@ -187,7 +187,7 @@ export function progressValueFromPatch(patch: ShelfProgressPatch): ProgressValue
       anchorTextSnippet: patch.anchorTextSnippet,
       mediaAnchor: patch.mediaAnchor ?? null,
     }, patch.chapterPath ?? null),
-    progressPctHint: patch.progressPct,
+    progressPctHint: Math.round(patch.progressPct),
   };
 }
 
@@ -665,7 +665,7 @@ export class PortableShelfStore implements ShelfStore {
     if (!hash) return null;
     const read = await this.data.read({ bookHash: hash });
     try {
-      const current = read.book?.progress.versions ?? [];
+      const current = visibleVersions(read.book?.progress.versions ?? []);
       const key = (stamp: Stamp) => `${stamp.deviceId}:${stamp.counter}`;
       const shownKeys = new Set(shown.map(key));
       if (current.length !== shownKeys.size || !current.every((version) => shownKeys.has(key(version.stamp)))
@@ -877,41 +877,26 @@ export class PortableShelfStore implements ShelfStore {
     return this.currentProjectedEntry(hash);
   }
 
-  private async writeAnnotation<T extends "bookmark" | "note">(
+  private async writeAnnotation(
     readId: string,
-    entity: { bookHash: string; kind: T; id: string },
+    entity: { bookHash: string; kind: "bookmark" | "note"; id: string },
+    stamp: Stamp,
     value: BookmarkValue | NoteValue,
     updatedAtMs: number,
   ): Promise<void> {
-    const current: readonly Version<BookmarkValue | NoteValue>[] = entity.kind === "bookmark"
-      ? (await this.currentAnnotationVersions(entity)) as readonly Version<BookmarkValue>[]
-      : (await this.currentAnnotationVersions(entity)) as readonly Version<NoteValue>[];
-    const latest = latestVersion(current);
-    const selection: PortableAdoptSelection = latest ? { kind: "chosen", stamp: latest.stamp } : { kind: "empty" };
-    const adopted = await this.data.adopt({ readId, entity, selection });
+    const adopted = await this.data.adopt({ readId, entity, selection: { kind: "chosen", stamp } });
+    let basisId = adopted.basisId;
     try {
-      await this.data.write({
-        basisId: adopted.basisId,
+      const result = await this.data.write({
+        basisId,
         intent: "edit",
         value,
         updatedAtMs,
       });
+      basisId = result.nextBasisId;
     } finally {
-      await this.data.release({ basisId: adopted.basisId }).catch(() => undefined);
+      await this.data.release({ basisId }).catch(() => undefined);
     }
-  }
-
-  private async currentAnnotationVersions(entity: {
-    readonly bookHash: string;
-    readonly kind: "bookmark" | "note";
-    readonly id: string;
-  }): Promise<readonly Version<BookmarkValue | NoteValue>[]> {
-    const book = await this.bookState(entity.bookHash);
-    if (!book) return [];
-    if (entity.kind === "bookmark") {
-      return (book.bookmarks[entity.id]?.versions ?? []) as readonly Version<BookmarkValue>[];
-    }
-    return (book.notes[entity.id]?.versions ?? []) as readonly Version<NoteValue>[];
   }
 
   async createBookmark(id: string, bookmark: Bookmark): Promise<ShelfEntry> {
@@ -1021,84 +1006,66 @@ export class PortableShelfStore implements ShelfStore {
   async setBookmarks(id: string, bookmarks: Bookmark[]): Promise<ShelfEntry> {
     const hash = await this.hashForId(id);
     if (!hash) return this.cacheLegacyResult(this.legacy.setBookmarks(id, bookmarks));
-    const read = await this.data.read({ bookHash: hash });
-    if (!read.book) throw new Error("可移植资料库中没有这本书");
-    const incoming = new Set(bookmarks.map((bookmark) => bookmark.id));
-    const observed = this.observedAnnotationIds.get(hash)?.bookmarks
-      ?? new Set(Object.keys(read.book.bookmarks));
-    try {
-      for (const bookmark of bookmarks) {
-        const entity = { bookHash: hash, kind: "bookmark" as const, id: bookmark.id };
-        const value = bookmarkValueFromBookmark(bookmark);
-        if (!read.book.bookmarks[bookmark.id]) {
-          await this.data.createAnnotation({
-            bookHash: hash,
-            kind: "bookmark",
-            id: bookmark.id,
-            value,
-            updatedAtMs: Math.max(bookmark.createdAtMs, Date.now()),
-          });
-        } else {
-          await this.writeAnnotation(read.readId, entity, value, Math.max(bookmark.createdAtMs, Date.now()));
-        }
+    return this.syncAnnotations(hash, "bookmark", bookmarks, (bookmark, current) => {
+      // A projected bookmark carries the original locator (including legacy
+      // hints). Don't turn a projection round-trip into a location edit.
+      const value = bookmarkValueFromBookmark(bookmark);
+      let locator = value.locator;
+      if (current && "locator" in current.value) {
+        const projected = projectBookmarkAnnotation(bookmark.id, { versions: [{ ...current, value: current.value }] });
+        if (projected && sameJsonValue(locator, bookmarkValueFromBookmark(projected).locator)) locator = current.value.locator;
       }
-      for (const currentId of Object.keys(read.book.bookmarks)) {
-        if (!incoming.has(currentId) && observed.has(currentId)) {
-          await this.data.deleteAnnotation({
-            entity: { bookHash: hash, kind: "bookmark", id: currentId },
-          });
-        }
-      }
-      this.observedAnnotationIds.set(hash, {
-        bookmarks: incoming,
-        notes: this.observedAnnotationIds.get(hash)?.notes ?? new Set(Object.keys(read.book.notes)),
-      });
-    } finally {
-      await this.data.release({ readId: read.readId }).catch(() => undefined);
-    }
-    return this.currentProjectedEntry(hash);
+      return { value: { ...value, locator }, updatedAtMs: Math.max(bookmark.createdAtMs, Date.now()) };
+    });
   }
 
   async setNotes(id: string, notes: ReaderNote[]): Promise<ShelfEntry> {
     const hash = await this.hashForId(id);
     if (!hash) return this.cacheLegacyResult(this.legacy.setNotes(id, notes));
+    return this.syncAnnotations(hash, "note", notes, (note) => ({
+      value: noteValueFromNote(note),
+      updatedAtMs: Math.max(note.createdAtMs, note.updatedAtMs ?? note.createdAtMs),
+    }));
+  }
+
+  private async syncAnnotations<T extends { id: string }>(
+    hash: string,
+    kind: "bookmark" | "note",
+    items: T[],
+    encode: (item: T, current: Version<BookmarkValue | NoteValue> | null) => {
+      value: BookmarkValue | NoteValue;
+      updatedAtMs: number;
+    },
+  ): Promise<ShelfEntry> {
     const read = await this.data.read({ bookHash: hash });
-    if (!read.book) throw new Error("可移植资料库中没有这本书");
-    const incoming = new Set(notes.map((note) => note.id));
-    const observed = this.observedAnnotationIds.get(hash)?.notes
-      ?? new Set(Object.keys(read.book.notes));
     try {
-      for (const note of notes) {
-        const entity = { bookHash: hash, kind: "note" as const, id: note.id };
-        const value = noteValueFromNote(note);
-        if (!read.book.notes[note.id]) {
-          await this.data.createAnnotation({
-            bookHash: hash,
-            kind: "note",
-            id: note.id,
-            value,
-            updatedAtMs: Math.max(note.createdAtMs, note.updatedAtMs ?? note.createdAtMs),
-          });
-        } else {
-          await this.writeAnnotation(
-            read.readId,
-            entity,
-            value,
-            Math.max(note.createdAtMs, note.updatedAtMs ?? note.createdAtMs),
-          );
+      if (!read.book) throw new Error("可移植资料库中没有这本书");
+      const key = kind === "bookmark" ? "bookmarks" : "notes";
+      const annotations = read.book[key];
+      const observed = this.observedAnnotationIds.get(hash) ?? {
+        bookmarks: new Set(Object.keys(read.book.bookmarks)),
+        notes: new Set(Object.keys(read.book.notes)),
+      };
+      const incoming = new Set(items.map(({ id }) => id));
+      for (const item of items) {
+        const entity = { bookHash: hash, kind, id: item.id };
+        const annotation = annotations[item.id];
+        if (annotation?.deleted) continue;
+        const current = annotation ? annotationDisplayVersion<BookmarkValue | NoteValue>(annotation) : null;
+        const { value, updatedAtMs } = encode(item, current);
+        if (!current) {
+          const { nextBasisId } = await this.data.createAnnotation({ ...entity, value, updatedAtMs });
+          await this.data.release({ basisId: nextBasisId }).catch(() => undefined);
+        } else if (!sameJsonValue(current.value, value)) {
+          await this.writeAnnotation(read.readId, entity, current.stamp, value, updatedAtMs);
         }
       }
-      for (const currentId of Object.keys(read.book.notes)) {
-        if (!incoming.has(currentId) && observed.has(currentId)) {
-          await this.data.deleteAnnotation({
-            entity: { bookHash: hash, kind: "note", id: currentId },
-          });
+      for (const id of observed[key]) {
+        if (!incoming.has(id) && annotations[id] && !annotations[id].deleted) {
+          await this.data.deleteAnnotation({ entity: { bookHash: hash, kind, id } });
         }
       }
-      this.observedAnnotationIds.set(hash, {
-        bookmarks: this.observedAnnotationIds.get(hash)?.bookmarks ?? new Set(Object.keys(read.book.bookmarks)),
-        notes: incoming,
-      });
+      this.observedAnnotationIds.set(hash, { ...observed, [key]: incoming });
     } finally {
       await this.data.release({ readId: read.readId }).catch(() => undefined);
     }

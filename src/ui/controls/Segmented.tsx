@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { navigateByArrow } from "./arrowNavigation";
 
 export interface SegmentedOption<T extends string> {
   value: T;
@@ -28,10 +29,13 @@ export interface SegmentedProps<T extends string> {
  */
 export function Segmented<T extends string>({ label, value, options, onChange, disabled, variant, className }: SegmentedProps<T>) {
   const classes = ["ui-segmented", variant ? `is-${variant}` : "", className ?? ""].filter(Boolean).join(" ");
-  return <div className={classes} role="radiogroup" aria-label={label}>
+  const tabbable = options.find((option) => !option.disabled && option.value === value) ?? options.find((option) => !option.disabled);
+  return <div className={classes} role="radiogroup" aria-label={label}
+    onKeyDown={(event) => navigateByArrow(event, '[role="radio"]', true)?.click()}>
     {options.map((option) => {
       const checked = option.value === value;
       return <button key={option.value} type="button" role="radio" aria-checked={checked}
+        tabIndex={!disabled && option === tabbable ? 0 : -1}
         className={checked ? "active" : undefined} title={option.title}
         disabled={disabled || option.disabled} onClick={() => onChange(option.value)}>
         {option.label}

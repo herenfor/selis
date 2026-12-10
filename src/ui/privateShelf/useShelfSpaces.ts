@@ -4,6 +4,7 @@ import { noteCloudSyncChange } from "../cloudSync/cloudSyncStore";
 import { clearUnheldCoverUrls, forgetCoverUrls } from "../coverUrlCache";
 import type { ShelfEntry } from "../shelf";
 import { uiText } from "../localization/UiLanguageProvider";
+import { nativeErrorText } from "../localization/nativeErrorText";
 import {
   SHELF_SPACES,
   activeShelfSpaceToken,
@@ -82,7 +83,7 @@ export function useShelfSpaces(deps: {
 
   const refresh = useCallback(() => {
     void depsRef.current.refreshShelf().catch((error: unknown) => {
-      depsRef.current.setShelfNotice({ kind: "error", text: uiText("shelfMain.private.failed", { error: error instanceof Error ? error.message : String(error) }) });
+      depsRef.current.setShelfNotice({ kind: "error", text: uiText("shelfMain.private.failed", { error: nativeErrorText(error) }) });
     });
   }, []);
 
@@ -202,7 +203,7 @@ export function useShelfSpaces(deps: {
       // The card is gone after this render; its cover URL goes with it.
       requestAnimationFrame(() => forgetCoverUrls(`${target.entry.id}|`));
     }, (error: unknown) => {
-      depsRef.current.setShelfNotice({ kind: "error", text: uiText("shelfMain.private.failed", { error: error instanceof Error ? error.message : String(error) }) });
+      depsRef.current.setShelfNotice({ kind: "error", text: uiText("shelfMain.private.failed", { error: nativeErrorText(error) }) });
     });
   }, [leave]);
 

@@ -14,7 +14,7 @@ describe("Segmented", () => {
   it("is one radio group on the shared look, the choice marked checked", () => {
     const html = renderToStaticMarkup(createElement(Segmented, { label: "排版方式", value: "spread", options, onChange: vi.fn(), variant: "compact", className: "x-place" }));
     expect(html).toMatch(/^<div class="ui-segmented is-compact x-place" role="radiogroup" aria-label="排版方式">/);
-    expect(html).toMatch(/role="radio" aria-checked="true" class="active"[^>]*>双页</);
+    expect(html).toMatch(/role="radio" aria-checked="true" tabindex="0" class="active"[^>]*>双页</);
     expect(html).toMatch(/role="radio" aria-checked="false"[^>]*>单页</);
     expect(html).toMatch(/disabled=""[^>]*>滚动</);
   });
@@ -30,5 +30,23 @@ describe("Segmented", () => {
     } finally {
       await dom.dispose();
     }
+  });
+
+  it("moves focus and selection with arrows and Home/End, skipping disabled choices", async () => {
+    const onChange = vi.fn();
+    const dom = createReactDomHarness({ trackFocus: true });
+    try {
+      await dom.render(createElement(Segmented, { label: "Mode", value: "single", options, onChange }));
+      const [single, spread, scroll] = dom.container.querySelectorAll("button");
+      single.focus();
+      expect(await dom.key(single, "ArrowLeft")).toBe(true);
+      expect(document.activeElement).toBe(spread);
+      expect(onChange).toHaveBeenLastCalledWith("spread");
+      await dom.key(spread, "Home");
+      expect(document.activeElement).toBe(single);
+      await dom.key(single, "End");
+      expect(document.activeElement).toBe(spread);
+      expect(scroll.getAttribute("tabindex")).toBe("-1");
+    } finally { await dom.dispose(); }
   });
 });

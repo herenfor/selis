@@ -1,6 +1,6 @@
 /** Design core: the repository owns bases and commits the result atomically. */
 import {
-  mergeVersions, sameJsonValue, writeObserved,
+  joinClocks, mergeVersions, sameJsonValue, visibleVersions, writeObserved,
   type Json, type Stamp, type Version,
 } from "./portable-register-core";
 
@@ -25,7 +25,8 @@ function sameEvents<T extends Json>(a: readonly Version<T>[], b: readonly Versio
   const left = mergeVersions(a);
   const right = mergeVersions(b);
   return left.length === right.length && left.every((v, i) =>
-    v.stamp.deviceId === right[i].stamp.deviceId && v.stamp.counter === right[i].stamp.counter);
+    v.stamp.deviceId === right[i].stamp.deviceId && v.stamp.counter === right[i].stamp.counter &&
+    v.updatedAtMs === right[i].updatedAtMs && sameJsonValue(v.clock, right[i].clock) && sameJsonValue(v.value, right[i].value));
 }
 
 /** Capture from a verified repository read, never from caller-supplied clocks. */
@@ -41,9 +42,10 @@ export function captureReadBasis<T extends Json>(input: {
     const selected = input.selection.stamp;
     observed = selected ? frontier.filter((v) =>
       v.stamp.deviceId === selected.deviceId && v.stamp.counter === selected.counter) : [];
-    if (selected ? observed.length !== 1 : frontier.length !== 0) {
+    if (selected ? observed.length === 0 : frontier.length !== 0) {
       throw new Error("invalid-choice");
     }
+    if (selected) observed = [{ ...visibleVersions(observed)[0], clock: joinClocks(observed.map((v) => v.clock)) }];
   }
   return { entity: input.entity, localRevision: input.localRevision,
     selection: input.selection.kind, observed };

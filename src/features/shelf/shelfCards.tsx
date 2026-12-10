@@ -9,7 +9,6 @@
  */
 
 import { memo, useEffect, useRef, useState } from "react";
-import { isComposingKey } from "../../ui/keyboard";
 import { formatShelfTime, type ShelfEntry } from "../../ui/shelf";
 import { shelfProgressLabel, shelfReadingStatus } from "../../ui/shelfProgressDisplay";
 import { uiPlural, uiText, useUiText } from "../../ui/localization/UiLanguageProvider";
@@ -252,8 +251,6 @@ export const ShelfCard = memo(function ShelfCard(props: ShelfCardProps) {
   return (
     <div
       className={`shelf-card${props.selected ? " selected" : ""}${entry.available === false ? " unavailable" : ""}${props.isDragging ? " is-dragging" : ""}${props.isDropTargetBook ? " drag-over-book is-drop-target" : ""}${props.menuOpen ? " menu-open" : ""}`}
-      role="button"
-      tabIndex={0}
       data-shelf-target="book"
       data-book-id={entry.id}
       {...press.handlers}
@@ -268,16 +265,10 @@ export const ShelfCard = memo(function ShelfCard(props: ShelfCardProps) {
         e.preventDefault();
         requestMenu(contextMenuOpener(e, moreRef.current ?? e.currentTarget));
       }}
-      onKeyDown={(e) => {
-        if (isComposingKey(e.nativeEvent)) return;
-        if (isShelfCardActionTarget(e.target, e.currentTarget)) return;
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          activate();
-        }
-      }}
       title={`${entry.title}${entry.creator ? ` · ${entry.creator}` : ""}`}
     >
+      <button type="button" className="shelf-card-primary" aria-label={entry.title}
+        aria-pressed={props.selectionMode ? props.selected : undefined} />
       <div className="shelf-cover-box">
         <Cover entry={entry} provider={props.provider} />
 
@@ -452,17 +443,13 @@ export const ShelfFolderCard = memo(function ShelfFolderCard(props: ShelfFolderC
     <div
       ref={cardRef}
       className={`shelf-card shelf-folder-card${props.isDropTarget ? " is-drop-target" : ""}${props.menuOpen ? " menu-open" : ""}${props.selectionMode && checked ? " selected" : ""}`}
-      role={props.selectionMode ? "checkbox" : "button"}
-      aria-checked={props.selectionMode ? (mixed ? "mixed" : checked) : undefined}
-      aria-disabled={props.selectionMode && !selectable ? true : undefined}
-      aria-label={props.selectionMode ? selectLabel : undefined}
-      tabIndex={0}
       data-shelf-target="folder"
       data-folder-id={props.id}
       {...press.handlers}
       onClick={(e) => {
         if (isShelfCardActionTarget(e.target, e.currentTarget)) return;
         if (press.swallowClick(e)) return;
+        if (!props.selectionMode) e.currentTarget.querySelector<HTMLButtonElement>(".shelf-card-primary")?.focus({ preventScroll: true });
         handleCardClick();
       }}
       onDragStart={(e) => e.preventDefault()}
@@ -471,18 +458,15 @@ export const ShelfFolderCard = memo(function ShelfFolderCard(props: ShelfFolderC
         e.preventDefault();
         requestMenu(contextMenuOpener(e, moreRef.current ?? e.currentTarget));
       }}
-      onKeyDown={(e) => {
-        if (isComposingKey(e.nativeEvent)) return;
-        if (isShelfCardActionTarget(e.target, e.currentTarget)) return;
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          handleCardClick();
-        }
-      }}
       title={props.selectionMode
         ? (selectable ? selectLabel : t("shelfFolder.select.empty"))
         : tn("shelfFolder.card.tip", props.books.length, { name: props.name, count: props.books.length })}
     >
+      <button type="button" className="shelf-card-primary"
+        role={props.selectionMode ? "checkbox" : undefined}
+        aria-checked={props.selectionMode ? (mixed ? "mixed" : checked) : undefined}
+        aria-disabled={props.selectionMode && !selectable ? true : undefined}
+        aria-label={props.selectionMode ? selectLabel : props.name} />
       <div className="shelf-cover-box shelf-folder-cover-box">
         {props.selectionMode && (
           <div className={`shelf-card-checkbox${checked ? " checked" : ""}${mixed ? " mixed" : ""}${selectable ? "" : " disabled"}`} aria-hidden="true">

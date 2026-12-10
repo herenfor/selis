@@ -15,6 +15,8 @@ import {
 } from "./continuousProjectionReload";
 import { ContinuousReaderView, nextHostViewportHeight, nextHostViewportWidth, type ContinuousReaderViewProps } from "./ContinuousReaderView";
 import type { ReaderHandle } from "./ReaderView";
+import { createUiLanguageStore } from "./localization/core";
+import { UiLanguageProvider } from "./localization/UiLanguageProvider";
 
 describe("ContinuousReaderView layout and projection integration", () => {
   it("projects single host scroll position across multiple linear chapters without chapter reload", () => {
@@ -245,7 +247,7 @@ class MockPaginator {
   navigateWithinCurrentChapter = vi.fn(() => true);
   dispose = vi.fn();
   setLayoutSettledHandler() {}
-  setEndText() {}
+  setEndText = vi.fn();
   projectContinuousScroll() {}
   closeForNavigation() {}
   isMeasuredForViewport() { return true; }
@@ -315,6 +317,25 @@ describe("ContinuousReaderView chapter interactions", () => {
   afterEach(async () => {
     await dom.dispose();
     vi.useRealTimers();
+  });
+
+  it("updates mounted chapter frames when the UI language changes without reloading the book", async () => {
+    const store = createUiLanguageStore({ read: () => "en", write: () => {}, systemLanguages: () => [] });
+    await dom.render(createElement(UiLanguageProvider, { store, children: createElement(ContinuousReaderView, readerProps()) }));
+    const frames = [...dom.container.querySelectorAll("iframe")];
+    expect(frames).toHaveLength(2);
+    for (const paginator of paginators) {
+      expect(paginator.setEndText).toHaveBeenLastCalledWith({ title: "The End", hint: "Finished reading all chapters" });
+    }
+    await dom.run(() => { store.setPreference("zh-TW"); });
+    expect([...dom.container.querySelectorAll("iframe")]).toEqual(frames);
+    for (const paginator of paginators) {
+      expect(paginator.setEndText).toHaveBeenLastCalledWith({ title: "全書完", hint: "已讀完全部章節" });
+      expect(paginator.load).toHaveBeenCalledOnce();
+    }
+    await dom.render(null);
+    expect(dom.container.querySelector("iframe")).toBeNull();
+    expect(paginators.every((paginator) => paginator.dispose.mock.calls.length === 1)).toBe(true);
   });
 
   it("loads and updates notes by spine index without wiping the neighboring chapter", async () => {
