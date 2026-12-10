@@ -210,7 +210,7 @@ impl PortableStore {
             .ok_or_else(|| import_error("source-unbound", "本机没有原书绑定"))?;
         let (progress, revision) = load_progress_row(&self.connection, hash)?
             .unwrap_or((ProgressState { versions: vec![] }, 0));
-        let versions = super::super::merge::merge_versions(&[&progress.versions])?;
+        let versions = super::super::merge::visible_versions(&progress.versions)?;
         let display = versions.last().cloned();
         Ok(ReadestTarget {
             book_hash: hash.into(),
@@ -406,7 +406,7 @@ impl PortableStore {
         let classified = super::readest_folders::apply(
             &transaction, books.iter().filter_map(|(_, book)| {
                 book.folder_path.as_deref().map(|path| (book.book_hash.as_str(), path))
-            }), &device_id, &mut counter,
+            }), &device_id,
         )?;
         outcome.books_classified = classified.len();
         changed.extend(classified);
@@ -476,7 +476,7 @@ impl PortableStore {
         }
         let (progress, _) = load_progress_row(&transaction, &book.book_hash)?
             .unwrap_or((ProgressState { versions: vec![] }, 0));
-        if super::super::merge::merge_versions(&[&progress.versions])?.len() > 1 {
+        if super::super::merge::visible_versions(&progress.versions)?.len() > 1 {
             return Err(import_error(
                 "progress-conflict",
                 "本机进度存在冲突，请先选择保留的版本",

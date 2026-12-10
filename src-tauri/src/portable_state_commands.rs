@@ -62,12 +62,8 @@ fn open_and_activate<R: Runtime>(
     let mut store =
         PortableStore::open(&path).map_err(|error| error.with_legacy_fallback(!existed))?;
     if store.migration_completed()? {
-        if let Err(error) = crate::private_shelf::recover_managed_move(&root, || {
-            crate::linked_library::load_portable_bindings_from_store(&store, &root)
-                .map_err(|e| e.to_string())
-        }) {
-            eprintln!("Private shelf move cleanup pending: {error}");
-        }
+        crate::private_shelf::recover_shelf_move(&root, &mut store, None)
+            .map_err(storage_error)?;
         let state = store.snapshot()?;
         let annotations = state
             .books
@@ -498,12 +494,17 @@ pub async fn portable_state_merge_state(
     apply_preferences: Option<bool>,
     migration_mark: Option<String>,
 ) -> PortableResult<PortableStateV3> {
-    let _ = (apply_preferences, migration_mark);
     // Parse and validate before touching `PortableStateManager` so malformed
     // payloads return `invalid-data` without opening or migrating SQLite.
     run_portable_blocking(app, "资料合并工作线程失败", move |app, manager| {
         let incoming = parse_merge_state(state)?;
-        with_store_ref(app, manager, |store| store.merge_validated_state(incoming))
+        with_store_ref(app, manager, |store| {
+            store.merge_validated_state(
+                incoming,
+                apply_preferences.unwrap_or(false),
+                migration_mark.as_deref(),
+            )
+        })
     })
     .await
 }

@@ -162,7 +162,7 @@ pub struct PortablePreferences {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_present"
+        deserialize_with = "deserialize_font_weight"
     )]
     pub font_weight: Option<u16>,
     #[serde(
@@ -177,6 +177,27 @@ pub struct PortablePreferences {
         deserialize_with = "deserialize_present"
     )]
     pub word_spacing_px: Option<f64>,
+}
+
+fn deserialize_font_weight<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<u16>, D::Error> {
+    let weight = f64::deserialize(deserializer)?;
+    if !(300.0..=700.0).contains(&weight) || weight % 100.0 != 0.0 {
+        return Err(serde::de::Error::custom("fontWeight must be 300–700 in increments of 100"));
+    }
+    Ok(Some(weight as u16))
+}
+
+impl PortablePreferences {
+    pub(super) fn overlay(self, incoming: &Self) -> Self {
+        Self {
+            theme: incoming.theme.clone().or(self.theme),
+            font_size_px: incoming.font_size_px.or(self.font_size_px),
+            line_height: incoming.line_height.or(self.line_height),
+            font_weight: incoming.font_weight.or(self.font_weight),
+            letter_spacing_px: incoming.letter_spacing_px.or(self.letter_spacing_px),
+            word_spacing_px: incoming.word_spacing_px.or(self.word_spacing_px),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -260,7 +281,16 @@ impl<'de> Deserialize<'de> for Locator {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Progress {
     pub locator: Locator,
+    #[serde(deserialize_with = "deserialize_progress_pct")]
     pub progress_pct_hint: u64,
+}
+
+fn deserialize_progress_pct<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> {
+    let value = f64::deserialize(deserializer)?;
+    if !(0.0..=100.0).contains(&value) {
+        return Err(serde::de::Error::custom("progressPctHint must be between 0 and 100"));
+    }
+    Ok(value.round() as u64)
 }
 
 /// The frozen wire uses explicit `null` for progress reset.
@@ -642,9 +672,9 @@ pub fn validate_locator(locator: &Locator) -> PortableResult<()> {
 pub fn validate_progress(value: &ProgressValue) -> PortableResult<()> {
     if let Some(progress) = value {
         validate_locator(&progress.locator)?;
-        if !valid_safe_non_negative(progress.progress_pct_hint) {
+        if progress.progress_pct_hint > 100 {
             return Err(PortableError::invalid_data(
-                "invalid-data：progressPctHint 超出安全范围",
+                "invalid-data：progressPctHint 必须在 0 到 100 之间",
             ));
         }
     }

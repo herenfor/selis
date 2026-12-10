@@ -1,6 +1,8 @@
 //! Receiving policy only; archive DTOs and transport versions stay unchanged.
 use super::{PortableResult, PortableStateV3};
-use crate::library_organization::{folder_stored_lineage, merge_organization, normalize_organization};
+use crate::library_organization::{
+    folder_stored_lineage, max_observed_counter, merge_organization, normalize_organization,
+};
 use serde::Serialize;
 use std::collections::BTreeSet;
 
@@ -17,6 +19,8 @@ pub struct SkippedImportBook {
 pub struct LocalImportSelection {
     pub state: PortableStateV3,
     pub skipped_books: Vec<SkippedImportBook>,
+    pub received_counter: u64,
+    pub received_organization_counter: u64,
 }
 
 /// `eligible` is proven from local book+binding rows or bindings published by
@@ -27,6 +31,8 @@ pub fn select_local_import(
     eligible: &BTreeSet<String>,
     failed_attachments: &BTreeSet<String>,
 ) -> PortableResult<LocalImportSelection> {
+    let received_counter = super::maximum_received_counter_from_state(incoming)?;
+    let received_organization_counter = max_observed_counter(&incoming.organization);
     let mut skipped_books = Vec::new();
     let books = incoming
         .books
@@ -54,6 +60,12 @@ pub fn select_local_import(
         .collect::<std::collections::BTreeMap<_, _>>();
     let mut organization = normalize_organization(incoming.organization.clone())
         .map_err(super::PortableError::invalid_data)?;
+    let occupied: BTreeSet<_> = organization
+        .books
+        .values()
+        .filter_map(|book| book.folder_id.as_ref()?.value.as_deref())
+        .flat_map(|id| folder_stored_lineage(&organization, id))
+        .collect();
     organization
         .books
         .retain(|hash, _| books.contains_key(hash));
@@ -64,7 +76,7 @@ pub fn select_local_import(
     // Keep the raw folder reference and every stored ancestor, including a
     // tombstoned folder: promotion to a live ancestor without that tombstone
     // would change where the retained book lands.
-    let needed: BTreeSet<String> = local
+    let mut needed: BTreeSet<String> = local
         .books
         .keys()
         .chain(books.keys())
@@ -78,6 +90,15 @@ pub fn select_local_import(
                 .unwrap_or_default()
         })
         .collect();
+    // Preserve genuinely empty folders and their stored hierarchy, even when
+    // none of the books in the import are eligible locally.
+    needed.extend(
+        organization
+            .folders
+            .keys()
+            .filter(|id| !occupied.contains(*id))
+            .flat_map(|id| folder_stored_lineage(&projected, id)),
+    );
     organization
         .folders
         .retain(|id, _| local.organization.folders.contains_key(id) || needed.contains(id));
@@ -89,5 +110,7 @@ pub fn select_local_import(
             preferences: incoming.preferences.clone(),
         },
         skipped_books,
+        received_counter,
+        received_organization_counter,
     })
 }

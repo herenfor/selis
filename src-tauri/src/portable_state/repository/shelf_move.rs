@@ -1,36 +1,16 @@
 use super::*;
-use rusqlite::{OpenFlags, TransactionBehavior};
+use serde::Deserialize;
 
-fn target_meta<T: DeserializeOwned>(
-    connection: &Connection,
-    key: &str,
-) -> PortableResult<Option<T>> {
-    let raw: Option<String> = connection
-        .query_row(
-            "SELECT json FROM target.local_meta WHERE key=?1",
-            [key],
-            |row| row.get(0),
-        )
-        .optional()?;
-    raw.map(|raw| parse_json(&raw, key)).transpose()
-}
+pub(crate) const SHELF_MOVE_RECEIPT: &str = "incomingShelfMove";
 
-fn write_target_meta<T: Serialize>(
-    connection: &Connection,
-    key: &str,
-    value: &T,
-) -> PortableResult<()> {
-    connection.execute(
-        "INSERT INTO target.local_meta(key,json) VALUES(?1,?2)
-         ON CONFLICT(key) DO UPDATE SET json=excluded.json",
-        params![key, serialize_json(value)?],
-    )?;
-    Ok(())
+#[derive(Deserialize, Serialize)]
+pub(crate) struct ShelfMoveReceipt {
+    pub hash: String,
+    pub source_binding: Option<String>,
 }
 
 impl PortableStore {
-    /// Called with both repositories exclusively borrowed. A short-lived
-    /// connection ensures the attachment never becomes visible to other code.
+    /// Called with both repositories exclusively borrowed.
     pub(crate) fn move_local_book(
         &mut self,
         destination: &mut PortableStore,
@@ -51,82 +31,60 @@ impl PortableStore {
             .path()
             .filter(|path| !path.is_empty() && *path != source)
             .ok_or_else(|| PortableError::storage_error("目标资料库必须是另一个本机文件"))?;
-        let mut connection =
-            Connection::open_with_flags(source, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-        connection.execute("ATTACH DATABASE ?1 AS target", [target])?;
-        // SQLite only guarantees cross-file crash atomicity with rollback
-        // journals. Do not change an existing library's journal settings.
-        for database in ["main", "target"] {
-            let mode: String =
-                connection.query_row(&format!("PRAGMA {database}.journal_mode"), [], |row| {
-                    row.get(0)
-                })?;
-            if !mode.eq_ignore_ascii_case("delete") {
-                return Err(PortableError::storage_error(
-                    "当前数据库日志模式不支持安全移动",
-                ));
-            }
-        }
-        connection
-            .execute_batch("PRAGMA main.synchronous=FULL; PRAGMA target.synchronous=FULL;")?;
-        let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let duplicate: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM target.book_meta WHERE hash=?1)",
-            [hash],
-            |row| row.get(0),
-        )?;
-        if duplicate {
+        let source_first = source < target;
+        // ATTACH with WAL doesn't guarantee cross-file crash atomicity or which
+        // shelf commits first. Commit the destination and a recovery receipt
+        // together before removing the source.
+        self.connection.pragma_update(None, "synchronous", "FULL")?;
+        destination.connection.pragma_update(None, "synchronous", "FULL")?;
+        let (source, target) = if source_first {
+            let source = self.connection.transaction()?;
+            (source, destination.connection.transaction()?)
+        } else {
+            let target = destination.connection.transaction()?;
+            (self.connection.transaction()?, target)
+        };
+        if book_meta_exists(&target, hash)? {
             return Err(PortableError::invalid_entity(
                 "目标书架已有同一本书，未移动",
             ));
         }
-        let inserted = tx.execute(
-            "INSERT INTO target.book_meta SELECT * FROM main.book_meta WHERE hash=?1",
-            [hash],
-        )?;
-        if inserted != 1 {
-            return Err(PortableError::invalid_entity("源书架中没有这本书"));
+        if load_meta_json::<ShelfMoveReceipt>(&target, SHELF_MOVE_RECEIPT)?.is_some() {
+            return Err(PortableError::storage_error("请先完成上次书籍移动的清理"));
         }
-        for table in ["progress", "annotations"] {
-            tx.execute(
-                &format!("INSERT INTO target.{table} SELECT * FROM main.{table} WHERE hash=?1"),
-                [hash],
-            )?;
-        }
-        tx.execute(
-            "INSERT INTO target.device_bindings(hash,json) VALUES(?1,?2)",
+        let source_binding = source
+            .query_row("SELECT json FROM device_bindings WHERE hash=?1", [hash], |row| row.get(0))
+            .optional()?;
+        let snapshot = load_read_snapshot(&source, hash)?;
+        let book = snapshot
+            .book
+            .ok_or_else(|| PortableError::invalid_entity("源书架中没有这本书"))?;
+        store_book_shape(&target, hash, &book, &snapshot.revisions)?;
+        target.execute(
+            "INSERT INTO device_bindings(hash,json) VALUES(?1,?2)",
             params![hash, binding],
         )?;
-        let mut visible: BTreeSet<String> =
-            target_meta(&tx, KEY_LOCAL_VISIBLE)?.unwrap_or_default();
+        let mut visible = load_local_visible_hashes(&target)?;
         visible.insert(hash.to_owned());
-        write_target_meta(&tx, KEY_LOCAL_VISIBLE, &visible)?;
-        let mut new: BTreeSet<String> = target_meta(&tx, KEY_LOCAL_IS_NEW)?.unwrap_or_default();
-        if load_local_is_new_hashes(&tx)?.contains(hash) {
+        save_local_visible_hashes(&target, &visible)?;
+        let mut new = load_local_is_new_hashes(&target)?;
+        if load_local_is_new_hashes(&source)?.contains(hash) {
             new.insert(hash.to_owned());
         }
-        write_target_meta(&tx, KEY_LOCAL_IS_NEW, &new)?;
-        let counter = load_counter(&tx)?.max(target_meta::<u64>(&tx, KEY_COUNTER)?.unwrap_or(0));
-        write_target_meta(&tx, KEY_COUNTER, &counter)?;
+        save_local_is_new_hashes(&target, &new)?;
+        store_counter(&target, load_counter(&source)?.max(load_counter(&target)?))?;
 
         // Folder ids belong to their original shelf. Only the book-level
         // favorite follows the book.
-        if let Some(favorite) = load_organization(&tx)?
+        let mut source_organization = load_organization(&source)?;
+        store_organization_counter(&source, max_observed_counter(&source_organization))?;
+        if let Some(favorite) = source_organization
             .books
             .remove(hash)
             .and_then(|entry| entry.favorite)
         {
-            let raw: Option<String> = tx
-                .query_row(
-                    "SELECT json FROM target.organization WHERE key='state'",
-                    [],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            let mut organization: LibraryOrganization = raw
-                .map(|raw| parse_json(&raw, "organization"))
-                .transpose()?
-                .unwrap_or_else(empty_organization);
+            let mut organization = load_organization(&target)?;
+            store_organization_counter(&target, favorite.stamp.counter)?;
             organization.books.insert(
                 hash.to_owned(),
                 crate::library_organization::BookOrganization {
@@ -134,20 +92,95 @@ impl PortableStore {
                     folder_id: None,
                 },
             );
-            tx.execute(
-                "INSERT INTO target.organization(key,json) VALUES('state',?1)
-                 ON CONFLICT(key) DO UPDATE SET json=excluded.json",
-                [serialize_json(&organization)?],
-            )?;
+            store_organization(&target, &organization)?;
         }
 
-        super::super::local_books::purge(&tx, &[hash.to_owned()])?;
+        super::super::local_books::purge(&source, &[hash.to_owned()])?;
         if !still_authorized() {
             return Err(PortableError::invalid_entity("隐私书架已锁定，未移动"));
         }
-        tx.commit()?;
-        self.release(ReleaseTarget::BookHash(hash.to_owned()))?;
+        put_meta_json(
+            &target,
+            SHELF_MOVE_RECEIPT,
+            &ShelfMoveReceipt { hash: hash.into(), source_binding },
+        )?;
+        target.commit()?;
+        let removed = source.commit();
         destination.release(ReleaseTarget::BookHash(hash.to_owned()))?;
+        removed?;
+        self.release(ReleaseTarget::BookHash(hash.to_owned()))?;
         Ok(())
+    }
+
+    pub(crate) fn pending_shelf_move(&self) -> PortableResult<Option<ShelfMoveReceipt>> {
+        load_meta_json(&self.connection, SHELF_MOVE_RECEIPT)
+    }
+
+    pub(crate) fn finish_shelf_move_source(&mut self, receipt: &ShelfMoveReceipt) -> PortableResult<()> {
+        self.connection.pragma_update(None, "synchronous", "FULL")?;
+        let tx = self.connection.transaction()?;
+        if book_meta_exists(&tx, &receipt.hash)? {
+            let binding: Option<String> = tx.query_row(
+                "SELECT json FROM device_bindings WHERE hash=?1", [&receipt.hash], |row| row.get(0),
+            ).optional()?;
+            if binding != receipt.source_binding {
+                return Err(PortableError::storage_error("源书绑定已更改，无法完成上次移动"));
+            }
+            store_organization_counter(&tx, max_observed_counter(&load_organization(&tx)?))?;
+            super::super::local_books::purge(&tx, std::slice::from_ref(&receipt.hash))?;
+        }
+        tx.commit()?;
+        self.release(ReleaseTarget::BookHash(receipt.hash.clone()))
+    }
+
+    pub(crate) fn clear_shelf_move(&mut self) -> PortableResult<()> {
+        remove_meta(&self.connection, SHELF_MOVE_RECEIPT)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{sync::mpsc, thread, time::Duration};
+
+    #[test]
+    fn shelf_move_waits_for_writer_and_does_not_block_wal_reader() {
+        let dir = tempfile::tempdir().unwrap();
+        let source_path = dir.path().join("source.sqlite3");
+        let target_path = dir.path().join("target.sqlite3");
+        let hash = "a".repeat(64);
+        let mut source = PortableStore::open(&source_path).unwrap();
+        let mut target = PortableStore::open(&target_path).unwrap();
+        source.publish_directory_import_batch(vec![serde_json::json!({
+            "contentHash": hash, "title": "Book", "creator": "", "fileName": "book.epub",
+            "addedAtMs": 1, "lastReadAtMs": 1, "spineIndex": 0, "page": 0, "progressPct": 0, "isNew": false,
+        })], vec![(hash.clone(), "{}".into())], vec![], vec![]).unwrap();
+        assert!(source.move_local_book(&mut target, &hash, "{}", || false).is_err());
+        assert!(source.binding_raw(&hash).unwrap().is_some());
+        assert!(target.binding_raw(&hash).unwrap().is_none());
+
+        let mut attached = super::super::super::open_sqlite(&source_path, OpenFlags::SQLITE_OPEN_READ_WRITE).unwrap();
+        attached.execute("ATTACH DATABASE ? AS target", [target_path.to_str().unwrap()]).unwrap();
+        assert_eq!(attached.query_row("PRAGMA target.journal_mode", [], |r| r.get::<_, String>(0)).unwrap(), "wal");
+        assert_eq!(attached.query_row("PRAGMA busy_timeout", [], |r| r.get::<_, u32>(0)).unwrap(), 5000);
+        let write = attached.transaction_with_behavior(TransactionBehavior::Immediate).unwrap();
+        let mut reader = super::super::super::open_sqlite(&target_path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let snapshot = reader.transaction().unwrap();
+        assert!(!book_meta_exists(&snapshot, &hash).unwrap());
+
+        let (send, done) = mpsc::channel();
+        let moved_hash = hash.clone();
+        let worker = thread::spawn(move || {
+            send.send(source.move_local_book(&mut target, &moved_hash, "{}", || true)).unwrap();
+            assert!(source.binding_raw(&moved_hash).unwrap().is_none());
+            assert!(target.binding_raw(&moved_hash).unwrap().is_some());
+        });
+        assert!(matches!(done.recv_timeout(Duration::from_millis(50)), Err(mpsc::RecvTimeoutError::Timeout)));
+        write.commit().unwrap();
+        done.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        worker.join().unwrap();
+        assert!(!book_meta_exists(&snapshot, &hash).unwrap());
+        snapshot.commit().unwrap();
+        assert!(book_meta_exists(&reader, &hash).unwrap());
     }
 }

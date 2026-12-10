@@ -10,9 +10,9 @@ import { portableSchemaVersion } from "./portable-state-types";
 import { mergeOrganization, type LibraryOrganization, type Register } from "../../ui/libraryOrganization";
 import {
   compareStamp,
+  compareJsonValue,
   mergeAnnotation,
   mergeVersions,
-  sameJsonValue,
   type Annotation,
   type Json,
   type Stamp,
@@ -21,20 +21,12 @@ import {
 import type { BookMetadata, PortableBook, PortablePreferences, PortableStateV3 } from "./portable-state-types";
 import { maximumReceivedCounter } from "./portable-write-core";
 
-export const REGISTER_COLLISION = "portable register collision";
-
-function registerValueEqual<T extends Json>(a: T, b: T): boolean {
-  return sameJsonValue(a, b);
-}
-
 /**
  * Same deterministic rule as the existing organization registers:
- * larger `(counter, deviceId ASCII)` wins; the same stamp with a different
- * value is corruption and must not be decided by argument order.
+ * larger `(counter, deviceId ASCII)` wins, with a stable value tie-break.
  */
 export function mergeRegister<T extends Json>(a: Register<T>, b: Register<T>): Register<T> {
-  const order = compareStamp(a.stamp, b.stamp);
-  if (order === 0 && !registerValueEqual(a.value, b.value)) throw new Error(REGISTER_COLLISION);
+  const order = compareStamp(a.stamp, b.stamp) || compareJsonValue(a.value, b.value);
   return order >= 0 ? a : b;
 }
 

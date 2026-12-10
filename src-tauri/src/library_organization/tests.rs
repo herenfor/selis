@@ -321,11 +321,11 @@ fn import_advances_local_counter_without_taking_over_device_id() {
 }
 
 #[test]
-fn same_stamp_different_value_is_a_collision_while_shared_stamps_across_fields_are_legal() {
+fn same_stamp_collision_converges_and_cross_field_stamp_sharing_is_legal() {
     let favorite_true = state(vec![], vec![(HASH_H1, book_favorite(true, 5, DEVICE_A))]);
     let favorite_false = state(vec![], vec![(HASH_H1, book_favorite(false, 5, DEVICE_A))]);
-    assert!(merge_organization(&favorite_true, &favorite_false).is_err());
-    assert!(merge_organization(&favorite_false, &favorite_true).is_err());
+    assert_eq!(merge_organization(&favorite_true, &favorite_false).unwrap(), favorite_true);
+    assert_eq!(merge_organization(&favorite_false, &favorite_true).unwrap(), favorite_true);
     // Sharing one stamp across favorite and folderId is not a conflict, and a
     // different value on a different field must not be treated as one either.
     let folder_f = state(
@@ -339,6 +339,14 @@ fn same_stamp_different_value_is_a_collision_while_shared_stamps_across_fields_a
         shared.books[HASH_H1].folder_id.as_ref().unwrap().stamp
     );
     assert!(merge_organization(&favorite_false, &folder_null).is_ok());
+}
+
+#[test]
+fn folder_name_collision_uses_javascript_utf16_order() {
+    let supplementary = state(vec![(FOLDER_F, folder("𐀀", 5, DEVICE_A))], vec![]);
+    let bmp = state(vec![(FOLDER_F, folder("\u{e000}", 5, DEVICE_A))], vec![]);
+    assert_eq!(merge_organization(&supplementary, &bmp).unwrap(), bmp);
+    assert_eq!(merge_organization(&bmp, &supplementary).unwrap(), bmp);
 }
 
 #[test]
@@ -567,7 +575,8 @@ fn parent_registers_merge_by_stamp_and_advance_the_local_clock() {
         })],
         vec![],
     );
-    assert!(merge_organization(&a, &b).is_err());
+    assert_eq!(merge_organization(&a, &b).unwrap().folders[FOLDER_F].parent_id,
+        b.folders[FOLDER_F].parent_id);
     let merged = merge_organization(&a, &state(vec![(FOLDER_G, folder("G", 9, DEVICE_A))], vec![])).unwrap();
     assert_eq!(merged.folders[FOLDER_F].parent_id.as_ref().unwrap().value, None);
     assert_eq!(max_observed_counter(&merged), 9);

@@ -11,6 +11,8 @@ mod legacy;
 mod merge;
 mod repository;
 mod schema;
+pub(crate) use schema::open_sqlite;
+pub(crate) use repository::SHELF_MOVE_RECEIPT;
 mod import_selection;
 mod local_books;
 
@@ -270,6 +272,25 @@ mod tests {
     }
 
     #[test]
+    fn dto_preferences_and_progress_use_portable_bounds() {
+        let mut state = state_json_with_one_book();
+        state["preferences"] = json!({"lineHeight":2.4, "fontWeight":700.0, "letterSpacingPx":8, "wordSpacingPx":16});
+        for (raw, rounded) in [(0.0, 0), (42.5, 43), (99.9, 100), (100.0, 100)] {
+            state["books"][HASH]["progress"]["versions"][0]["value"]["progressPctHint"] = json!(raw);
+            let parsed = parse_portable_state_value(state.clone()).unwrap();
+            assert_eq!(parsed.books[HASH].progress.versions[0].value.as_ref().unwrap().progress_pct_hint, rounded);
+        }
+        for bad in [json!({"lineHeight":1.1}), json!({"fontWeight":350}), json!({"fontWeight":800}),
+            json!({"letterSpacingPx":9}), json!({"wordSpacingPx":17})] {
+            let mut invalid = state.clone();
+            invalid["preferences"] = bad;
+            assert!(parse_portable_state_value(invalid).is_err());
+        }
+        state["books"][HASH]["progress"]["versions"][0]["value"]["progressPctHint"] = json!(100.1);
+        assert!(parse_portable_state_value(state).is_err());
+    }
+
+    #[test]
     fn dto_allows_legacy_wall_clock_rollback_in_note_versions() {
         let mut value = state_json_with_one_book();
         value["books"][HASH]["notes"] = json!({
@@ -505,39 +526,65 @@ mod tests {
     }
 
     #[test]
-    fn repository_merge_is_idempotent_and_collision_rolls_back() {
-        let mut store = PortableStore::open_in_memory().unwrap();
-        let incoming: PortableStateV3 = serde_json::from_value(state_json_with_one_book()).unwrap();
-        let merged = store.merge_validated_state(incoming.clone()).unwrap();
-        assert_eq!(merged.books.len(), 1);
-        let once = store.snapshot().unwrap();
-        store.merge_validated_state(incoming.clone()).unwrap();
-        assert_eq!(store.snapshot().unwrap(), once);
+    fn reused_stamps_with_distinct_contexts_converge_in_every_merge_order() {
+        let version = |stamp, clock, value, updated_at_ms| Version { stamp, clock, value, updated_at_ms };
+        let a = test_stamp(A, 5);
+        let short = version(a.clone(), [(A.into(), 5)].into(), "newer payload", 10);
+        let long = version(a.clone(), [(A.into(), 5), (B.into(), 2)].into(), "longer context", 5);
+        let later = version(test_stamp(C, 6), [(A.into(), 5), (C.into(), 6)].into(), "later event", 15);
+        let inputs = [[short], [long.clone()], [later.clone()]];
+        for [i, j, k] in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
+            let first = merge_versions(&[&inputs[i], &inputs[j]]).unwrap();
+            assert_eq!(merge_versions(&[&first, &inputs[k]]).unwrap(), [long.clone(), later.clone()]);
+        }
+        let frontier = merge_versions(&[&inputs[0], &inputs[1]]).unwrap();
+        let basis = capture_read_basis(EntityRef::Progress { book_hash: HASH.into() }, &frontier, 0,
+            AdoptSelection::Chosen { stamp: a }).unwrap();
+        assert_eq!(basis.observed[0].value, "longer context");
+        let written = write_observed(&frontier, &basis.observed, test_stamp(A, 7), "after restore", 20).unwrap();
+        assert_eq!(written.len(), 1);
+        assert_eq!(written[0].clock[B], 2);
+    }
 
-        let mut collision = incoming;
-        let progress = collision
-            .books
-            .get_mut(HASH)
-            .unwrap()
-            .progress
-            .versions
-            .first_mut()
-            .unwrap();
-        progress.value = Some(Progress {
-            locator: progress.value.as_ref().unwrap().locator.clone(),
-            progress_pct_hint: 99,
-        });
-        let before = store.snapshot().unwrap();
-        let error = store.merge_validated_state(collision).unwrap_err();
-        assert_eq!(error.code, "invalid-data");
-        assert_eq!(store.snapshot().unwrap(), before);
+    #[test]
+    fn repository_recovers_reused_event_after_backup_restore() {
+        let dir = tempfile::tempdir().unwrap();
+        let backup = dir.path().join("restored.sqlite3");
+        let mut original = PortableStore::open_in_memory().unwrap();
+        let seed = parse_portable_state_value(state_json_with_one_book()).unwrap();
+        original.merge_validated_state(seed, false, None).unwrap();
+        original.with_connection_mut(|db| {
+            db.backup(rusqlite::MAIN_DB, &backup, None::<fn(rusqlite::backup::Progress)>)?;
+            Ok(())
+        }).unwrap();
+        let mut restored = PortableStore::open(&backup).unwrap();
+        let turn_page = |store: &mut PortableStore, pct, time| {
+            let (read, book) = store.read(HASH).unwrap();
+            let version = &book.unwrap().progress.versions[0];
+            let basis = store.adopt(&read, EntityRef::Progress { book_hash: HASH.into() },
+                AdoptSelection::Chosen { stamp: version.stamp.clone() }).unwrap();
+            let mut progress = version.value.clone().unwrap();
+            progress.progress_pct_hint = pct;
+            store.write_progress(&basis, WriteIntent::Auto, Some(progress), time).unwrap().state
+        };
+        let before = turn_page(&mut original, 45, 3_000);
+        let collision = turn_page(&mut restored, 60, 4_000);
+        assert_eq!(before.versions[0].stamp, collision.versions[0].stamp);
+        let before = original.snapshot().unwrap();
+        let incoming = restored.snapshot().unwrap();
+        let merged = original.merge_validated_state(incoming.clone(), false, None).unwrap();
+        assert_eq!(restored.merge_validated_state(before.clone(), false, None).unwrap(), merged);
+        assert_eq!(merged.books[HASH].progress, collision);
+        let written = turn_page(&mut restored, 72, 5_000);
+        assert!(written.versions[0].stamp.counter > maximum_received_counter_from_state(&incoming).unwrap());
+        assert_eq!(restored.merge_validated_state(before, false, None).unwrap().books[HASH].progress, written);
     }
 
     #[test]
     fn repository_progress_basis_write_and_annotation_lifecycle_work() {
         let mut store = PortableStore::open_in_memory().unwrap();
         let incoming: PortableStateV3 = serde_json::from_value(state_json_with_one_book()).unwrap();
-        store.merge_validated_state(incoming).unwrap();
+        store.merge_validated_state(incoming, false, None).unwrap();
 
         let (read_id, book) = store.read(HASH).unwrap();
         assert!(book.is_some());
@@ -621,7 +668,7 @@ mod tests {
     fn project_shelf_hides_tombstones_and_keeps_folder_effective_projection() {
         let mut store = PortableStore::open_in_memory().unwrap();
         let incoming: PortableStateV3 = serde_json::from_value(state_json_with_one_book()).unwrap();
-        store.merge_validated_state(incoming).unwrap();
+        store.merge_validated_state(incoming, false, None).unwrap();
         let bookmark = BookmarkValue {
             locator: Locator::Modern(ModernLocator {
                 locator_version: 1,
@@ -673,7 +720,7 @@ mod tests {
         let database = root.path().join("library.sqlite3");
         let mut store = PortableStore::open(&database).unwrap();
         let state: PortableStateV3 = serde_json::from_value(state_json_with_one_book()).unwrap();
-        store.merge_validated_state(state).unwrap();
+        store.merge_validated_state(state, false, None).unwrap();
 
         let (read_id, book) = store.read(HASH).unwrap();
         let book = book.expect("known book snapshot");
@@ -919,7 +966,7 @@ mod tests {
     fn c6_legacy_import_merges_missing_annotations_without_replacing_v3_progress() {
         let mut store = PortableStore::open_in_memory().unwrap();
         let state: PortableStateV3 = serde_json::from_value(state_json_with_one_book()).unwrap();
-        let merged = store.merge_validated_state(state).unwrap();
+        let merged = store.merge_validated_state(state, false, None).unwrap();
         let organization = merged.organization.clone();
         store.save_binding_raw(HASH, "{}").unwrap();
 

@@ -16,7 +16,6 @@ import {
   maxObservedCounter,
   nextStamp,
   normalizeFolderName,
-  STAMP_COLLISION,
   validateOrganization,
   type BookOrganization,
   type FolderState,
@@ -70,6 +69,13 @@ function state(
 }
 
 describe("libraryOrganization core & acceptance vectors", () => {
+  it("breaks Unicode folder-name ties by UTF-16 code units", () => {
+    const supplementary = state([[FOLDER_F, folder("𐀀", 5, DEVICE_A)]]);
+    const bmp = state([[FOLDER_F, folder("\uE000", 5, DEVICE_A)]]);
+    expect(mergeOrganization(supplementary, bmp)).toEqual(bmp);
+    expect(mergeOrganization(bmp, supplementary)).toEqual(bmp);
+  });
+
   it("compareStamp: 优先比较 counter，相同 counter 按 deviceId ASCII 字节序决胜", () => {
     expect(compareStamp(stamp(1, DEVICE_B), stamp(2, DEVICE_A))).toBe(-1);
     expect(compareStamp(stamp(2, DEVICE_A), stamp(1, DEVICE_B))).toBe(1);
@@ -156,10 +162,11 @@ describe("libraryOrganization core & acceptance vectors", () => {
     expect(next).toEqual({ counter: 10, deviceId: DEVICE_A });
   });
 
-  it("向量 6: 对同一字段，同 stamp 不同值 => 报错 STAMP_COLLISION；跨字段共享 stamp 合法", () => {
+  it("resolves a reused stamp deterministically and allows shared stamps across fields", () => {
     const book1 = state([], [[HASH_H1, bookFavorite(true, 5, DEVICE_A)]]);
     const book2 = state([], [[HASH_H1, bookFavorite(false, 5, DEVICE_A)]]);
-    expect(() => mergeOrganization(book1, book2)).toThrow(STAMP_COLLISION);
+    expect(mergeOrganization(book1, book2)).toEqual(mergeOrganization(book2, book1));
+    expect(mergeOrganization(book1, book2).books[HASH_H1].favorite?.value).toBe(true);
 
     // 跨字段（favorite 与 folderId）使用同一 stamp 合法
     const multiField: BookOrganization = {
@@ -505,7 +512,7 @@ describe("nested folder projection and local placement", () => {
   it("merges parent registers by stamp and includes them in the local clock", () => {
     const a = rawState([[F1, withParent(F1, null, 5)]]);
     const b = rawState([[F1, withParent(F1, F2, 5)]]);
-    expect(() => mergeOrganization(a, b)).toThrow(STAMP_COLLISION);
+    expect(mergeOrganization(a, b).folders[F1].parentId?.value).toBe(F2);
     const merged = mergeOrganization(a, rawState([[F2, withParent(F2, null, 9)]]));
     expect(merged.folders[F1].parentId?.value).toBeNull();
     expect(maxObservedCounter(merged)).toBe(9);

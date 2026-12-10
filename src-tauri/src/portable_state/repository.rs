@@ -5,6 +5,7 @@
 //! this module, after independently checking IPC and migration activation.
 
 mod shelf_move;
+pub(crate) use shelf_move::SHELF_MOVE_RECEIPT;
 mod readest;
 mod readest_folders;
 pub(crate) use readest::{
@@ -24,11 +25,11 @@ use super::merge::{
     WriteIntent,
 };
 use crate::library_organization::{
-    apply_command, effective_folder_id, empty_organization, is_favorite, merge_into_envelope,
-    LibraryOrganization, OrganizationCommand, OrganizationEnvelope,
+    apply_command, effective_folder_id, empty_organization, is_favorite, max_observed_counter,
+    merge_into_envelope, LibraryOrganization, OrganizationCommand, OrganizationEnvelope,
 };
 use crate::library_organization::Stamp as OrganizationStamp;
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -39,6 +40,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const KEY_INSTALLATION_ID: &str = "installationId";
 const KEY_COUNTER: &str = "counter";
+// Organization stamps are scoped to organization fields, not reading events.
+// Older databases bootstrap from their persisted organization stamps at allocation.
+const KEY_ORGANIZATION_COUNTER: &str = "organizationCounter";
 const KEY_MIGRATION: &str = "migration";
 const KEY_PREFERENCES: &str = "preferences";
 const KEY_ORGANIZATION: &str = "state";
@@ -375,6 +379,14 @@ fn store_organization(
          ON CONFLICT(key) DO UPDATE SET json = excluded.json",
         params![KEY_ORGANIZATION, raw],
     )?;
+    Ok(())
+}
+
+fn store_organization_counter(connection: &Connection, observed: u64) -> PortableResult<()> {
+    let previous = load_meta_json::<u64>(connection, KEY_ORGANIZATION_COUNTER)?.unwrap_or(0);
+    if observed > previous {
+        put_meta_json(connection, KEY_ORGANIZATION_COUNTER, &observed)?;
+    }
     Ok(())
 }
 
@@ -897,12 +909,12 @@ impl PortableStore {
                 PortableError::storage_error(format!("无法创建资料库目录：{error}"))
             })?;
         }
-        let connection = Connection::open(path)?;
+        let connection = super::open_sqlite(path, OpenFlags::default())?;
         Self::from_connection(connection)
     }
 
     pub fn open_in_memory() -> PortableResult<Self> {
-        let connection = Connection::open_in_memory()?;
+        let connection = super::open_sqlite(":memory:", OpenFlags::default())?;
         Self::from_connection(connection)
     }
 
@@ -1056,7 +1068,7 @@ impl PortableStore {
 
         let transaction = self.connection.unchecked_transaction()?;
         let installation_id = ensure_installation_id(&transaction)?;
-        let counter = load_counter(&transaction)?;
+        let counter = load_meta_json(&transaction, KEY_ORGANIZATION_COUNTER)?.unwrap_or(0);
         let state = load_organization(&transaction)?;
 
         let projection = crate::library_organization::project_folder_tree(&state);
@@ -1306,7 +1318,7 @@ impl PortableStore {
         }
 
         store_organization(&transaction, &envelope.state)?;
-        store_counter(&transaction, envelope.counter)?;
+        store_organization_counter(&transaction, envelope.counter)?;
         let created_target_snapshots = if created_ids.is_empty() {
             Vec::new()
         } else {
@@ -1413,26 +1425,32 @@ impl PortableStore {
     }
 
     pub fn snapshot(&self) -> PortableResult<PortableStateV3> {
-        let transaction = self.connection.unchecked_transaction()?;
-        let state = load_state_at_connection(&transaction)?;
-        Ok(state)
+        let transaction =
+            Transaction::new_unchecked(&self.connection, TransactionBehavior::Deferred)?;
+        load_state_at_connection(&transaction)
     }
 
     pub fn merge_validated_state(
         &mut self,
         incoming: PortableStateV3,
+        apply_preferences: bool,
+        migration_mark: Option<&str>,
     ) -> PortableResult<PortableStateV3> {
-        dto::validate_portable_state(&incoming)?;
         let incoming_max = super::merge::maximum_received_counter_from_state(&incoming)?;
         let transaction = self.connection.unchecked_transaction()?;
         let local = load_state_at_connection(&transaction)?;
         let local_max = super::merge::maximum_received_counter_from_state(&local)?;
-        let merged = merge_portable_states(&local, &incoming)?;
-        let merged_max = super::merge::maximum_received_counter_from_state(&merged)?;
+        let mut merged = merge_portable_states(&local, &incoming)?;
+        merged.preferences = local.preferences;
+        if let Some(incoming) = incoming.preferences.filter(|_| apply_preferences) {
+            merged.preferences = Some(match merged.preferences {
+                Some(local) => local.overlay(&incoming),
+                None => incoming,
+            });
+        }
         let next_counter = load_counter(&transaction)?
             .max(local_max)
-            .max(incoming_max)
-            .max(merged_max);
+            .max(incoming_max);
         let _installation_id = ensure_installation_id(&transaction)?;
         let local_revisions = read_local_revisions(&transaction)?;
         for (book_hash, book) in &merged.books {
@@ -1446,11 +1464,17 @@ impl PortableStore {
             store_book_shape(&transaction, book_hash, book, &scoped)?;
         }
         store_organization(&transaction, &merged.organization)?;
+        store_organization_counter(&transaction, max_observed_counter(&incoming.organization))?;
         match &merged.preferences {
             Some(preferences) => put_meta_json(&transaction, KEY_PREFERENCES, preferences)?,
             None => remove_meta(&transaction, KEY_PREFERENCES)?,
         }
         store_counter(&transaction, next_counter)?;
+        if let Some(mark) = migration_mark {
+            let mut marker = legacy::completed_marker();
+            marker.mark = Some(mark.to_owned());
+            put_meta_json(&transaction, KEY_MIGRATION, &marker)?;
+        }
         transaction.commit()?;
         Ok(merged)
     }
@@ -1517,7 +1541,6 @@ impl PortableStore {
         let selection = super::select_local_import(&local, incoming, &eligible, failed_attachments)?;
         let incoming = &selection.state;
         let imported_hashes: BTreeSet<String> = incoming.books.keys().cloned().collect();
-        let incoming_max = super::merge::maximum_received_counter_from_state(incoming)?;
         let local_preferences = local.preferences.clone();
         let mut visible_before = load_local_visible_hashes(&transaction)?;
         visible_before.extend(locally_bound);
@@ -1537,11 +1560,9 @@ impl PortableStore {
             local_preferences
         };
         dto::validate_portable_state(&merged)?;
-        let merged_max = super::merge::maximum_received_counter_from_state(&merged)?;
         let next_counter = load_counter(&transaction)?
             .max(local_max)
-            .max(incoming_max)
-            .max(merged_max);
+            .max(selection.received_counter);
         let _installation_id = ensure_installation_id(&transaction)?;
         let local_revisions = read_local_revisions(&transaction)?;
         let grouped_revisions = group_import_revisions(local_revisions, &imported_hashes)?;
@@ -1556,6 +1577,7 @@ impl PortableStore {
             store_book_shape(&transaction, book_hash, book, &scoped)?;
         }
         store_organization(&transaction, &merged.organization)?;
+        store_organization_counter(&transaction, selection.received_organization_counter)?;
         match &merged.preferences {
             Some(preferences) => put_meta_json(&transaction, KEY_PREFERENCES, preferences)?,
             None => remove_meta(&transaction, KEY_PREFERENCES)?,
@@ -1613,7 +1635,7 @@ impl PortableStore {
         let imported_hashes: BTreeSet<String> = incoming.books.keys().cloned().collect();
         let merged = merge_portable_states(&local, &incoming)?;
         dto::validate_portable_state(&merged)?;
-        counter = counter.max(super::merge::maximum_received_counter_from_state(&merged)?);
+        counter = counter.max(selection.received_counter);
         let local_revisions = read_local_revisions(&transaction)?;
         for (book_hash, book) in &merged.books {
             let scoped: BTreeMap<String, u64> = local_revisions
@@ -1626,6 +1648,7 @@ impl PortableStore {
             store_book_shape(&transaction, book_hash, book, &scoped)?;
         }
         store_organization(&transaction, &merged.organization)?;
+        store_organization_counter(&transaction, selection.received_organization_counter)?;
         store_counter(&transaction, counter)?;
         if !imported_hashes.is_empty() {
             let mut visible = load_local_visible_hashes(&transaction)?;
@@ -1952,6 +1975,8 @@ impl PortableStore {
             }
         }
         let transaction = self.connection.unchecked_transaction()?;
+        let organization = load_organization(&transaction)?;
+        store_organization_counter(&transaction, max_observed_counter(&organization))?;
         super::local_books::purge(&transaction, content_hashes)?;
         transaction.commit()?;
         for hash in content_hashes {
@@ -2007,7 +2032,7 @@ impl PortableStore {
     ) -> PortableResult<LibraryOrganization> {
         let transaction = self.connection.unchecked_transaction()?;
         let installation_id = ensure_installation_id(&transaction)?;
-        let counter = load_counter(&transaction)?;
+        let counter = load_meta_json(&transaction, KEY_ORGANIZATION_COUNTER)?.unwrap_or(0);
         let state = load_organization(&transaction)?;
         let mut known_hashes = std::collections::HashSet::new();
         {
@@ -2025,7 +2050,7 @@ impl PortableStore {
         let next = apply_command(&envelope, command, &known_hashes)
             .map_err(PortableError::invalid_data)?;
         store_organization(&transaction, &next.state)?;
-        store_counter(&transaction, next.counter)?;
+        store_organization_counter(&transaction, next.counter)?;
         transaction.commit()?;
         Ok(next.state)
     }
@@ -2038,7 +2063,7 @@ impl PortableStore {
             .map_err(PortableError::invalid_data)?;
         let transaction = self.connection.unchecked_transaction()?;
         let installation_id = ensure_installation_id(&transaction)?;
-        let counter = load_counter(&transaction)?;
+        let counter = load_meta_json(&transaction, KEY_ORGANIZATION_COUNTER)?.unwrap_or(0);
         let state = load_organization(&transaction)?;
         let envelope = OrganizationEnvelope {
             device_id: installation_id,
@@ -2048,7 +2073,7 @@ impl PortableStore {
         let next = merge_into_envelope(&envelope, &incoming)
             .map_err(PortableError::invalid_data)?;
         store_organization(&transaction, &next.state)?;
-        store_counter(&transaction, next.counter)?;
+        store_organization_counter(&transaction, next.counter)?;
         transaction.commit()?;
         Ok(next.state)
     }
@@ -2057,7 +2082,7 @@ impl PortableStore {
         let state = self.snapshot()?;
         let mut books = Vec::with_capacity(state.books.len());
         for (book_hash, book) in &state.books {
-            let progress_versions = super::merge::merge_versions(&[&book.progress.versions])?;
+            let progress_versions = super::merge::visible_versions(&book.progress.versions)?;
             let progress_display = progress_versions.last().cloned();
             let progress_conflict = progress_versions.len() > 1;
             let mut bookmarks = Vec::new();
@@ -2065,7 +2090,7 @@ impl PortableStore {
                 if annotation.deleted.is_some() {
                     continue;
                 }
-                let versions = super::merge::merge_versions(&[&annotation.versions])?;
+                let versions = super::merge::visible_versions(&annotation.versions)?;
                 if let Some(display) = versions.last().cloned() {
                     bookmarks.push(AnnotationProjection {
                         id: id.clone(),
@@ -2080,7 +2105,7 @@ impl PortableStore {
                 if annotation.deleted.is_some() {
                     continue;
                 }
-                let versions = super::merge::merge_versions(&[&annotation.versions])?;
+                let versions = super::merge::visible_versions(&annotation.versions)?;
                 if let Some(display) = versions.last().cloned() {
                     notes.push(AnnotationProjection {
                         id: id.clone(),
@@ -2149,6 +2174,7 @@ impl PortableStore {
             )?;
         }
         store_organization(&transaction, &plan.state.organization)?;
+        store_organization_counter(&transaction, max_observed_counter(&plan.state.organization))?;
         let migrated_visible: BTreeSet<String> = plan.state.books.keys().cloned().collect();
         save_local_visible_hashes(&transaction, &migrated_visible)?;
         put_meta_json(&transaction, KEY_INSTALLATION_ID, &plan.installation_id)?;
@@ -2205,7 +2231,7 @@ impl PortableStore {
                 "invalid-entity：bookHash 必须是 64 位小写内容指纹",
             ));
         }
-        let transaction = self.connection.unchecked_transaction()?;
+        let transaction = self.connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
         let snapshot = load_read_snapshot(&transaction, book_hash)?;
         drop(transaction);
         let read_id = self.new_handle("read");
@@ -2867,6 +2893,7 @@ mod file_import_tests {
         let incoming = state_at(2);
         let skipped = store.merge_local_import_ref(&incoming, vec![], &BTreeSet::new(), false).unwrap();
         assert!(skipped.state.books.is_empty());
+        assert!(store.reserve_stamps(1).unwrap().counter > 2);
         assert_eq!(skipped.skipped_books[0].reason, "not-local");
         assert!(store.local_visible_hashes().unwrap().is_empty());
         // A successful EPUB publication gives its binding in this same commit.
@@ -2887,6 +2914,53 @@ mod file_import_tests {
     }
 
     #[test]
+    fn offline_page_turns_do_not_outweigh_newer_organization_changes() {
+        let folder = "00000000-0000-4000-8000-000000000020";
+        let mut reader = PortableStore::open_in_memory().unwrap();
+        reader.merge_validated_state(state_at(2), false, None).unwrap();
+        reader.apply_organization_command(&OrganizationCommand::CreateFolder {
+            folder_id: folder.into(), name: "Original".into(), parent_id: None,
+        }).unwrap();
+        let mut other = PortableStore::open_in_memory().unwrap();
+        other.merge_validated_state(reader.snapshot().unwrap(), false, None).unwrap();
+        let (read, book) = reader.read(HASH).unwrap();
+        let original = &book.unwrap().progress.versions[0];
+        let mut basis = reader.adopt(&read, EntityRef::Progress { book_hash: HASH.into() },
+            AdoptSelection::Chosen { stamp: original.stamp.clone() }).unwrap();
+        for page in 1..=100 {
+            let mut progress = original.value.clone().unwrap();
+            progress.progress_pct_hint = page;
+            basis = reader.write_progress(&basis, WriteIntent::Auto, Some(progress), page).unwrap().next_basis_id;
+        }
+        let rename = |store: &mut PortableStore, name: &str| store.apply_organization_command(
+            &OrganizationCommand::RenameFolder { folder_id: folder.into(), name: name.into() },
+        ).unwrap();
+        rename(&mut reader, "Offline edit");
+        rename(&mut other, "Earlier edit");
+        let newer = rename(&mut other, "Newer edit");
+        assert_eq!(newer.folders[folder].name.stamp.counter, 3);
+        assert!(reader.counter().unwrap() > 100);
+        let merged = super::super::merge_portable_states(&reader.snapshot().unwrap(), &other.snapshot().unwrap()).unwrap();
+        assert_eq!(merged.organization.folders[folder].name.value, "Newer edit");
+    }
+
+    #[test]
+    fn merge_options_apply_only_explicit_preferences_and_record_migration() {
+        let mut store = PortableStore::open_in_memory().unwrap();
+        let mut incoming = state_at(2);
+        incoming.preferences = Some(serde_json::from_value(serde_json::json!({"theme":"sepia", "fontSizePx":20})).unwrap());
+        assert!(store.merge_validated_state(incoming.clone(), false, None).unwrap().preferences.is_none());
+        assert!(!store.migration_completed().unwrap());
+        store.merge_validated_state(incoming.clone(), true, Some("shelf-store-v1")).unwrap();
+        assert!(store.migration_completed().unwrap());
+        assert_eq!(migration_marker(&store.connection).unwrap().unwrap().mark.as_deref(), Some("shelf-store-v1"));
+        incoming.preferences = Some(serde_json::from_value(serde_json::json!({"theme":"dark"})).unwrap());
+        let applied = store.merge_validated_state(incoming, true, None).unwrap().preferences.unwrap();
+        assert_eq!(applied.theme, Some(dto::Theme::Dark));
+        assert_eq!(applied.font_size_px, Some(20.0));
+    }
+
+    #[test]
     fn c6_folders_only_follow_winning_retained_placements() {
         let folder = "00000000-0000-4000-8000-000000000010";
         let unused = "00000000-0000-4000-8000-000000000011";
@@ -2901,16 +2975,22 @@ mod file_import_tests {
         })).unwrap();
         let mut store = PortableStore::open_in_memory().unwrap();
         let skipped = store.merge_local_import_ref(&incoming, vec![], &BTreeSet::new(), false).unwrap();
-        assert!(skipped.state.organization.folders.is_empty());
+        assert!(!skipped.state.organization.folders.contains_key(folder));
+        assert!(skipped.state.organization.folders.contains_key(unused));
         assert!(skipped.state.organization.books.is_empty());
         let accepted = store.merge_local_import_ref(&incoming, vec![(HASH.into(), "{}".into())], &BTreeSet::new(), false).unwrap();
-        assert_eq!(accepted.state.organization.folders.len(), 1);
+        assert_eq!(accepted.state.organization.folders.len(), 2);
         assert!(is_favorite(&accepted.state.organization, HASH));
         // Local newer removal wins; an incoming stale placement cannot create a folder.
         let mut local = accepted.state;
+        // Use a fresh receiver for the losing placement case below: an already
+        // imported empty folder should never be removed by a stale placement.
+        local.organization.folders.remove(unused);
+        let mut store = PortableStore::open_in_memory().unwrap();
+        store.save_binding_raw(HASH, "{}").unwrap();
         local.organization.books.get_mut(HASH).unwrap().folder_id.as_mut().unwrap().value = None;
         local.organization.books.get_mut(HASH).unwrap().folder_id.as_mut().unwrap().stamp.counter = 9;
-        store.merge_validated_state(local).unwrap();
+        store.merge_validated_state(local, false, None).unwrap();
         incoming.organization.books.get_mut(HASH).unwrap().folder_id.as_mut().unwrap().value = Some(unused.into());
         incoming.organization.folders.get_mut(folder).unwrap().name.value = "renamed".into();
         incoming.organization.folders.get_mut(folder).unwrap().name.stamp.counter = 10;
@@ -2922,26 +3002,31 @@ mod file_import_tests {
     }
 
     #[test]
-    fn c6_accepting_a_book_also_keeps_its_folder_ancestor_chain() {
+    fn c6_import_keeps_accepted_and_empty_folder_hierarchies() {
         let parent = "00000000-0000-4000-8000-000000000020";
         let child = "00000000-0000-4000-8000-000000000021";
         let unrelated = "00000000-0000-4000-8000-000000000022";
+        let empty_child = "00000000-0000-4000-8000-000000000023";
         let mut incoming = state_at(2);
         incoming.organization = serde_json::from_value(serde_json::json!({
             "schemaVersion":2,
             "folders":{
                 parent:{"name":{"value":"父","stamp":{"deviceId":A,"counter":2}},"parentId":{"value":null,"stamp":{"deviceId":A,"counter":2}}},
                 child:{"name":{"value":"子","stamp":{"deviceId":A,"counter":2}},"parentId":{"value":parent,"stamp":{"deviceId":A,"counter":2}}},
-                unrelated:{"name":{"value":"旁支","stamp":{"deviceId":A,"counter":2}}}
+                unrelated:{"name":{"value":"旁支","stamp":{"deviceId":A,"counter":2}}},
+                empty_child:{"name":{"value":"空子文件夹","stamp":{"deviceId":A,"counter":3}},"parentId":{"value":unrelated,"stamp":{"deviceId":A,"counter":3}}}
             },
             "books":{HASH:{"folderId":{"value":child,"stamp":{"deviceId":A,"counter":2}}}}
         })).unwrap();
         let mut store = PortableStore::open_in_memory().unwrap();
+        let skipped = store.merge_local_import_ref(&incoming, vec![], &BTreeSet::new(), false).unwrap();
+        assert_eq!(skipped.state.organization.folders.keys().map(String::as_str).collect::<Vec<_>>(), [unrelated, empty_child]);
+        assert_eq!(skipped.state.organization.folders[empty_child].parent_id.as_ref().unwrap().value.as_deref(), Some(unrelated));
         let accepted = store.merge_local_import_ref(&incoming, vec![(HASH.into(), "{}".into())], &BTreeSet::new(), false).unwrap();
-        assert_eq!(accepted.state.organization.folders.len(), 2);
+        assert_eq!(accepted.state.organization.folders.len(), 4);
         assert!(accepted.state.organization.folders.contains_key(parent));
         assert!(accepted.state.organization.folders.contains_key(child));
-        assert!(!accepted.state.organization.folders.contains_key(unrelated));
+        assert!(accepted.state.organization.folders.contains_key(unrelated));
         assert_eq!(
             accepted.state.organization.folders[child].parent_id.as_ref().unwrap().value.as_deref(),
             Some(parent)

@@ -18,7 +18,7 @@ export interface Version<T extends Json> {
   /** Includes this event; omitted devices mean zero, not a deleted device. */
   readonly clock: Clock;
   readonly value: T;
-  /** Display only; never consulted by merge. */
+  /** Display timestamp; only breaks ties between reused stamps. */
   readonly updatedAtMs: number;
 }
 
@@ -34,6 +34,10 @@ function canonical(value: Json): string {
   if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
   return `{${Object.entries(value).sort(([a], [b]) => compareAscii(a, b))
     .map(([key, child]) => `${JSON.stringify(key)}:${canonical(child)}`).join(",")}}`;
+}
+
+export function compareJsonValue(a: Json, b: Json): number {
+  return compareAscii(canonical(a), canonical(b));
 }
 
 /** Compare validated JSON values without depending on object key order. */
@@ -72,7 +76,8 @@ export function joinClocks(clocks: readonly Clock[]): Clock {
 
 /**
  * Union minus causally superseded versions. Idempotent, commutative, associative
- * for valid event histories. Same stamp with different content is corruption.
+ * even when a restored device reuses a stamp. Distinct clocks must be pruned
+ * independently; combining them first makes pruning depend on merge order.
  * Cost depends on outstanding device branches, not number of reading samples.
  */
 export function mergeVersions<T extends Json>(
@@ -81,17 +86,41 @@ export function mergeVersions<T extends Json>(
   const unique = new Map<string, Version<T>>();
   for (const state of states) for (const version of state) {
     assertVersion(version);
-    const key = `${version.stamp.deviceId}:${version.stamp.counter}`;
+    const key = `${version.stamp.deviceId}:${version.stamp.counter}:${canonical(version.clock)}`;
     const previous = unique.get(key);
-    if (previous && (canonical(previous.clock) !== canonical(version.clock) ||
-        canonical(previous.value) !== canonical(version.value) ||
-        previous.updatedAtMs !== version.updatedAtMs)) throw new Error("event-collision");
-    unique.set(key, version);
+    if (!previous || comparePayload(version, previous) > 0) {
+      unique.set(key, version);
+    }
   }
   const all = [...unique.values()];
   return all.filter((candidate) => !all.some((other) =>
     other !== candidate && dominates(other.clock, candidate.clock)))
-    .sort((a, b) => compareStamp(a.stamp, b.stamp));
+    .sort((a, b) => compareStamp(a.stamp, b.stamp) || compareClocks(a.clock, b.clock));
+}
+
+function compareClocks(a: Clock, b: Clock): number {
+  const left = Object.keys(a).sort();
+  const right = Object.keys(b).sort();
+  for (let i = 0; i < Math.min(left.length, right.length); i++) {
+    const order = compareAscii(left[i], right[i]) || a[left[i]] - b[right[i]];
+    if (order) return order;
+  }
+  return left.length - right.length;
+}
+
+function comparePayload<T extends Json>(a: Version<T>, b: Version<T>): number {
+  return a.updatedAtMs - b.updatedAtMs || compareJsonValue(a.value, b.value);
+}
+
+/** UI choices are addressed by stamp; persisted state retains the separate clocks. */
+export function visibleVersions<T extends Json>(versions: readonly Version<T>[]): readonly Version<T>[] {
+  const visible: Version<T>[] = [];
+  for (const version of mergeVersions(versions)) {
+    const previous = visible.at(-1);
+    if (!previous || compareStamp(version.stamp, previous.stamp) !== 0) visible.push(version);
+    else if (comparePayload(version, previous) > 0) visible[visible.length - 1] = version;
+  }
+  return visible;
 }
 
 /**

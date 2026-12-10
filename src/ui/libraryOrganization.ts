@@ -14,7 +14,6 @@ export const ORGANIZATION_SCHEMA_VERSION = 2 as const;
 export const ORGANIZATION_LEGACY_SCHEMA_VERSION = 1 as const;
 export const MAX_FOLDER_DEPTH = 5;
 
-export const STAMP_COLLISION = "收藏与文件夹数据冲突：同一字段的同一事件出现不同取值";
 export const CLOCK_EXHAUSTED = "本机逻辑时钟已达上限，无法继续保存收藏与文件夹";
 
 export interface Stamp {
@@ -130,10 +129,11 @@ function mergeRegister<T extends string | boolean | null>(
   if (!a) return b;
   if (!b) return a;
   const order = compareStamp(a.stamp, b.stamp);
-  if (order === 0 && a.value !== b.value) {
-    throw new Error(STAMP_COLLISION);
-  }
-  return order >= 0 ? a : b;
+  if (order !== 0) return order > 0 ? a : b;
+  // Same field means the same value type; absent folder sorts before a UUID.
+  if (a.value === null) return b;
+  if (b.value === null) return a;
+  return a.value >= b.value ? a : b;
 }
 
 function mergeDeletion(a: Stamp | undefined, b: Stamp | undefined): Stamp | undefined {
@@ -224,7 +224,7 @@ export function mergeIntoEnvelope(
   const state = mergeOrganization(local.state, incoming);
   return {
     deviceId: local.deviceId,
-    counter: Math.max(local.counter, maxObservedCounter(state)),
+    counter: Math.max(local.counter, maxObservedCounter(local.state), maxObservedCounter(incoming)),
     state,
   };
 }

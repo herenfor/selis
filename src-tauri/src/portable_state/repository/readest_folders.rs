@@ -9,9 +9,11 @@ pub(super) fn apply<'a>(
     transaction: &rusqlite::Transaction<'_>,
     paths: impl Iterator<Item = (&'a str, &'a [String])>,
     device_id: &str,
-    counter: &mut u64,
 ) -> PortableResult<BTreeSet<String>> {
     let mut state = load_organization(transaction)?;
+    let mut counter = load_meta_json::<u64>(transaction, KEY_ORGANIZATION_COUNTER)?
+        .unwrap_or(0)
+        .max(max_observed_counter(&state));
     let tree = project_folder_tree(&state);
     // Reuse only same-name siblings, never a name from a different parent.
     let mut folders: BTreeMap<(Option<String>, String), String> = tree
@@ -51,10 +53,10 @@ pub(super) fn apply<'a>(
                 id.clone()
             } else {
                 let id = legacy::random_uuid_v4()?;
-                *counter = next_local_counter(*counter, 0)?;
+                counter = next_local_counter(counter, 0)?;
                 let stamp = OrganizationStamp {
                     device_id: device_id.into(),
-                    counter: *counter,
+                    counter,
                 };
                 state.folders.insert(
                     id.clone(),
@@ -75,7 +77,7 @@ pub(super) fn apply<'a>(
             };
             parent = Some(id);
         }
-        *counter = next_local_counter(*counter, 0)?;
+        counter = next_local_counter(counter, 0)?;
         state
             .books
             .entry(hash.into())
@@ -87,13 +89,14 @@ pub(super) fn apply<'a>(
             value: parent,
             stamp: OrganizationStamp {
                 device_id: device_id.into(),
-                counter: *counter,
+                counter,
             },
         });
         changed.insert(hash.to_owned());
     }
     if !changed.is_empty() {
         store_organization(transaction, &state)?;
+        store_organization_counter(transaction, counter)?;
     }
     Ok(changed)
 }

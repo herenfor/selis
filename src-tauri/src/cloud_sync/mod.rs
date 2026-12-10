@@ -293,9 +293,7 @@ impl Accumulator {
                 Some(checksum)
             }
         };
-        // Check each incoming device against local events too. Otherwise an event
-        // collision with local data would be discovered only after all files had
-        // been accepted, preventing us from isolating just the offending file.
+        // Include local events in the same deterministic reconciliation as remote events.
         full =
             merge_portable_states(&full, &local_state).map_err(|_| SyncError::LocalStateInvalid)?;
         Ok(Self {

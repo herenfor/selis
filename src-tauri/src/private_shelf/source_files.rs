@@ -1,8 +1,8 @@
-//! Keep the public original until SQLite commits. The journal lets either
-//! side of an interrupted move finish its file cleanup.
-use super::{METADATA, sources_directory};
+//! Keep source files until both databases agree on the move.
+use super::{read_private_index, sources_directory};
 use crate::linked_library::{self as library, DeviceBinding, FileSnapshot};
-use rusqlite::{Connection, OpenFlags, OptionalExtension};
+use crate::portable_state::{PortableStore, SHELF_MOVE_RECEIPT};
+use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions},
@@ -130,39 +130,105 @@ impl ManagedMove {
     }
 }
 
-pub(crate) fn recover_managed_move(
+pub(crate) fn recover_shelf_move(
     root: &Path,
-    public_bindings: impl FnOnce() -> Result<Vec<DeviceBinding>, String>,
+    public: &mut PortableStore,
+    private: Option<&mut PortableStore>,
 ) -> Result<(), String> {
-    let bytes = match fs::read(journal(root)?) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+    let pending = match fs::read(journal(root)?) {
+        Ok(bytes) => Some(serde_json::from_slice::<ManagedMove>(&bytes).map_err(|e| e.to_string())?),
+        Err(error) if error.kind() == ErrorKind::NotFound => None,
         Err(error) => return Err(error.to_string()),
     };
-    let pending: ManagedMove = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-    if !crate::portable_state::valid_canonical_uuid(&pending.id)
+    if pending.as_ref().is_some_and(|pending| !crate::portable_state::valid_canonical_uuid(&pending.id)
         || !library::valid_content_hash(&pending.hash)
-        || !pending.public.is_absolute()
+        || !pending.public.is_absolute())
     {
         return Err("书籍移动日志损坏".into());
     }
     let sources = sources_directory(root)?;
-    let db = sources.with_file_name(METADATA).join("library.sqlite3");
-    // Read-write lets SQLite roll back a hot journal before we check ownership.
-    let db = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_WRITE)
-        .map_err(|e| e.to_string())?;
-    let binding: Option<String> = db
-        .query_row("SELECT json FROM device_bindings WHERE hash=?1", [&pending.hash], |row| row.get(0))
-        .optional()
-        .map_err(|e| e.to_string())?;
-    let committed = if let Some(raw) = binding {
-        let binding: DeviceBinding = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
-        binding.document_uri().is_none() && binding.local_file(root)? == pending.path(&sources)
+    let to_public = public.pending_shelf_move().map_err(|e| e.to_string())?;
+    let mut opened;
+    let private = if let Some(private) = private {
+        private
+    } else {
+        let local = root.parent().ok_or("书库根目录无效")?;
+        let Some(index) = read_private_index(local)? else {
+            return if to_public.is_none() && pending.is_none() { Ok(()) } else { Err("隐私书架移动记录缺失".into()) };
+        };
+        if to_public.is_none() && pending.is_none() && index.query_row(
+            "SELECT 1 FROM local_meta WHERE key=?1", [SHELF_MOVE_RECEIPT], |_| Ok(()),
+        ).optional().map_err(|e| e.to_string())?.is_none() {
+            return Ok(());
+        }
+        drop(index);
+        opened = super::open_store(sources.parent().unwrap()).map_err(|e| e.message)?;
+        &mut opened
+    };
+    let to_private = private.pending_shelf_move().map_err(|e| e.to_string())?;
+    if to_public.is_some() && to_private.is_some() {
+        return Err("存在两个未完成的书架移动".into());
+    }
+    if let Some(receipt) = &to_public {
+        // For a returned managed book, verify the public copy before purging
+        // the private source and deleting its isolated file.
+        let isolated = receipt.source_binding.as_deref().map(decode_binding).transpose()?
+            .filter(|binding| binding.document_uri().is_none())
+            .map(|binding| binding.local_file(root)).transpose()?
+            .filter(|path| path.parent() == Some(sources.as_path()));
+        let target = public.binding_raw(&receipt.hash).map_err(|e| e.to_string())?
+            .ok_or("目标书籍绑定缺失")?;
+        if isolated.is_some() {
+            if library::hash_file(&decode_binding(&target)?.local_file(root)?)?.0 != receipt.hash {
+                return Err("普通书架副本校验失败，保留原书".into());
+            }
+        }
+        private.finish_shelf_move_source(receipt).map_err(|e| e.to_string())?;
+        if let Some(path) = isolated {
+            remove_file(&path).and_then(|_| sync_directory(&sources)).map_err(|e| e.to_string())?;
+        }
+        public.clear_shelf_move().map_err(|e| e.to_string())?;
+    }
+    let committed = if let Some(pending) = &pending {
+        match private.binding_raw(&pending.hash).map_err(|e| e.to_string())? {
+            Some(raw) => {
+                let binding = decode_binding(&raw)?;
+                binding.document_uri().is_none() && binding.local_file(root)? == pending.path(&sources)
+            }
+            None => false,
+        }
     } else {
         false
     };
-    drop(db);
-    pending.finish(root, committed, public_bindings)
+    if let Some(receipt) = &to_private {
+        if private.binding_raw(&receipt.hash).map_err(|e| e.to_string())?.is_none() {
+            return Err("目标书籍绑定缺失".into());
+        }
+        if let Some(pending) = &pending
+            && (pending.hash != receipt.hash || !committed || library::hash_file(&pending.path(&sources))?.0 != receipt.hash)
+        {
+            return Err("私密副本校验失败，保留原书".into());
+        }
+        public.finish_shelf_move_source(receipt).map_err(|e| e.to_string())?;
+    }
+    if let Some(pending) = pending {
+        pending.finish(root, committed, || library::load_portable_bindings_from_store(public, root).map_err(|e| e.to_string()))?;
+    }
+    if to_private.is_some() {
+        private.clear_shelf_move().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn decode_binding(raw: &str) -> Result<DeviceBinding, String> {
+    serde_json::from_str(raw).map_err(|e| e.to_string())
+}
+
+pub(super) fn recover_with_app(app: &tauri::AppHandle, root: &Path, private: Option<&mut PortableStore>) -> Result<(), String> {
+    use crate::portable_state_commands::with_existing_store;
+    with_existing_store(app, |public| {
+        recover_shelf_move(root, public, private).map_err(crate::portable_state::PortableError::storage_error)
+    }).map(|_| ()).map_err(|e| e.to_string())
 }
 
 pub(super) fn public_bindings(

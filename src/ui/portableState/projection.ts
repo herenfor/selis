@@ -4,10 +4,9 @@
  * retained in extra fields, while the legacy fields only carry the latest
  * display version and never claim that the largest stamp is the user's choice.
  */
-import { mergeVersions, type Annotation, type Version } from "../../core/portableState/portable-register-core";
+import { visibleVersions, type Annotation, type Version } from "../../core/portableState/portable-register-core";
 import {
   annotationDisplayVersion,
-  latestVersion,
   projectLocator,
 } from "../../core/portableState/projection";
 import type {
@@ -121,12 +120,11 @@ export function projectNoteAnnotation(
   };
 }
 
-function progressFields(book: PortableBook): {
+function progressFields(version: Version<ProgressValue> | undefined): {
   readonly progressPct: number;
   readonly lastReadAtMs: number;
   readonly reading: ReturnType<typeof emptyReading>;
 } {
-  const version = latestVersion(book.progress.versions);
   if (!version || version.value === null) {
     return {
       progressPct: version?.value === null ? 0 : version?.value?.progressPctHint ?? 0,
@@ -159,7 +157,8 @@ export function projectShelfEntry(
   book: PortableBook,
   local?: ShelfEntry,
 ): PortableShelfEntry {
-  const fields = progressFields(book);
+  const frontier = visibleVersions(book.progress.versions);
+  const fields = progressFields(frontier.at(-1));
   const bookmarkAnnotations: Record<string, Annotation<BookmarkValue>> = book.bookmarks;
   const noteAnnotations: Record<string, Annotation<NoteValue>> = book.notes;
   const bookmarks: PortableBookmark[] = [];
@@ -172,7 +171,6 @@ export function projectShelfEntry(
     const projected = projectNoteAnnotation(id, annotation);
     if (projected) notes.push(projected);
   }
-  const frontier = mergeVersions(book.progress.versions);
   return {
     id: local?.id ?? hash,
     title: book.metadata.value.title,
@@ -201,7 +199,7 @@ export function projectShelfEntry(
     ...(local?.thumbnailMime ? { thumbnailMime: local.thumbnailMime } : {}),
     chapterPath: fields.reading.chapterPath,
     portableLocator: fields.reading.portableLocator,
-    portableProgressVersions: book.progress.versions,
+    portableProgressVersions: frontier,
     portableProgressConflict: frontier.length > 1,
     portableBookmarkAnnotations: bookmarkAnnotations,
     portableNoteAnnotations: noteAnnotations,

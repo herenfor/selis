@@ -2,8 +2,8 @@ import { describe, expect, test } from "vitest";
 import { emptyOrganization } from "../../ui/libraryOrganization";
 import { annotationFromInitialStamp, legacyLocatorFromReadingFields, upgradeLegacyLocator, versionFromInitialStamp } from "./legacy";
 import { maximumPortableStateReceivedCounter, mergePortableBook, mergeRegister } from "./merge";
-import { parseLocator, parseNoteValue, parsePortableStateV3, tryParsePortableStateV3 } from "./parser";
-import { writeObserved } from "./portable-register-core";
+import { parseLocator, parseNoteValue, parsePortableStateV3, parseProgressValue, tryParsePortableStateV3 } from "./parser";
+import { mergeVersions, visibleVersions, writeObserved } from "./portable-register-core";
 import { nextLocalCounter } from "./portable-write-core";
 import type { BookmarkValue, PortableStateV3, ProgressValue } from "./portable-state-types";
 
@@ -42,6 +42,18 @@ function fixture(): PortableStateV3 {
 }
 
 describe("portable state parser", () => {
+  test("reused stamps with distinct clocks converge regardless of merge order", () => {
+    const C = "00000000-0000-4000-8000-000000000003";
+    const short = { stamp: stamp(A, 5), clock: { [A]: 5 }, value: "newer payload", updatedAtMs: 10 };
+    const long = { stamp: stamp(A, 5), clock: { [A]: 5, [B]: 2 }, value: "longer context", updatedAtMs: 5 };
+    const later = { stamp: stamp(C, 6), clock: { [A]: 5, [C]: 6 }, value: "later event", updatedAtMs: 15 };
+    const inputs = [[short], [long], [later]];
+    for (const [i, j, k] of [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]) {
+      expect(mergeVersions(mergeVersions(inputs[i], inputs[j]), inputs[k])).toEqual([long, later]);
+    }
+    expect(visibleVersions(mergeVersions([short], [long]))).toEqual([long]);
+  });
+
   test("parses the frozen v3 wire and preserves explicit null progress", () => {
     const parsed = parsePortableStateV3(fixture());
     expect(parsed.books[HASH].progress.versions).toHaveLength(1);
@@ -172,18 +184,30 @@ describe("portable state parser", () => {
     expect(maximumPortableStateReceivedCounter(withParentClock)).toBe(100);
     expect(nextLocalCounter(0, maximumPortableStateReceivedCounter(withParentClock))).toBe(101);
     expect(mergeRegister({ value: 1, stamp: stamp(A, 2) }, { value: 1, stamp: stamp(B, 3) })).toMatchObject({ stamp: stamp(B, 3) });
-    expect(() => mergeRegister({ value: 1, stamp: stamp(A, 2) }, { value: 2, stamp: stamp(A, 2) })).toThrow(/collision/);
+    expect(mergeRegister({ value: 1, stamp: stamp(A, 2) }, { value: 2, stamp: stamp(A, 2) }).value).toBe(2);
   });
 
   test("preferences use explicit whitelisted ranges", () => {
+    const preferences = { theme: "sepia", fontSizePx: 18, lineHeight: 2.4, fontWeight: 700, letterSpacingPx: 8, wordSpacingPx: 16 };
     const parsed = parsePortableStateV3({
       ...fixture(),
-      preferences: { theme: "sepia", fontSizePx: 18, lineHeight: 1.8 },
+      preferences,
     });
-    expect(parsed.preferences).toMatchObject({ theme: "sepia", fontSizePx: 18, lineHeight: 1.8 });
-    const invalid = tryParsePortableStateV3({ ...fixture(), preferences: { fontSizePx: 100 } });
-    expect(invalid.state).toBeNull();
-    expect(invalid.errors.some((issue) => issue.code === "invalid-preference")).toBe(true);
+    expect(parsed.preferences).toEqual(preferences);
+    for (const bad of [{ fontSizePx: 100 }, { lineHeight: 1.1 }, { fontWeight: 350 }, { fontWeight: 800 }, { letterSpacingPx: 9 }, { wordSpacingPx: 17 }]) {
+      const invalid = tryParsePortableStateV3({ ...fixture(), preferences: bad });
+      expect(invalid.state).toBeNull();
+      expect(invalid.errors.some((issue) => issue.code === "invalid-preference")).toBe(true);
+    }
+  });
+
+  test("progress hints round inside the supported range", () => {
+    for (const [raw, rounded] of [[0, 0], [42.5, 43], [99.9, 100], [100, 100]]) {
+      expect(parseProgressValue({ locator, progressPctHint: raw })?.progressPctHint).toBe(rounded);
+    }
+    for (const raw of [-0.1, 100.1]) {
+      expect(() => parseProgressValue({ locator, progressPctHint: raw })).toThrow();
+    }
   });
 
   test("note values keep the existing code-point range and limits", () => {
