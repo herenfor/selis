@@ -4,7 +4,7 @@
 use super::escape;
 use crate::linked_library::ImportedMetadata;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs::File,
     io::{self, BufRead, Read, Seek, Write},
 };
@@ -48,6 +48,17 @@ struct Chapter {
     path: String,
     linear: bool,
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Body {
+    Main,
+    Notes,
+    Other,
+}
+struct Target {
+    chapter: usize,
+    node: usize,
+    footnote: bool,
+}
 struct Section {
     href: String,
     label: String,
@@ -55,16 +66,18 @@ struct Section {
 }
 #[derive(Default)]
 struct Catalog {
-    stack: Vec<(String, usize)>,
-    body: Option<usize>,
-    bodies: usize,
+    stack: Vec<String>,
+    body: Option<Body>,
+    main_seen: bool,
     active: Option<usize>,
     chapters: Vec<Chapter>,
     sections: Vec<Section>,
     section_stack: Vec<usize>,
     section_roots: Vec<usize>,
-    ids: HashMap<String, String>,
+    ids: HashMap<String, Target>,
+    noterefs: HashSet<String>,
     images: Vec<(String, String)>,
+    image_nodes: HashMap<String, usize>,
     title: String,
     language: String,
     authors: Vec<String>,
@@ -81,7 +94,7 @@ impl Catalog {
         self.chapters.push(Chapter {
             node,
             path: format!("{ROOT}c{index}.xhtml"),
-            linear: self.bodies == 1,
+            linear: self.body == Some(Body::Main),
         });
         self.active = Some(index);
         index
@@ -118,25 +131,30 @@ impl Catalog {
 impl Visitor for Catalog {
     fn start(&mut self, name: &str, attrs: &Attrs, node: usize) -> Result<()> {
         if name == "body" && self.stack.len() == 1 {
-            self.bodies += 1;
-            self.body = Some(self.stack.len());
-            self.active = None;
+            self.body = Some(if attrs.get("name").is_some_and(|name| name.eq_ignore_ascii_case("notes")) {
+                Body::Notes
+            } else if self.main_seen {
+                Body::Other
+            } else {
+                self.main_seen = true;
+                Body::Main
+            });
         } else if let Some(body) = self.body {
-            if self.stack.len() == body + 1 && name == "section" {
+            if self.stack.len() == 2 && name == "section" {
                 self.active = None;
             }
             let chapter = self.chapter(node);
-            let path = self.chapters[chapter].path.clone();
-            if let Some(id) = attrs.get("id") {
-                if self.ids.insert(id.clone(), path.clone()).is_some() {
-                    return Err(error("重复的元素 id"));
-                }
+            let id = attrs.get("id").filter(|id| {
+                self.ids.entry((*id).clone()).or_insert(Target {
+                    chapter, node, footnote: body == Body::Notes && name == "section",
+                }).node == node
+            });
+            if body != Body::Notes && let Some(id) = note_ref(name, attrs) {
+                self.noterefs.insert(id.into());
             }
-            if name == "section" {
-                let id = attrs
-                    .get("id")
-                    .map(|s| anchor(s))
-                    .unwrap_or_else(|| format!("n{node}"));
+            if body == Body::Main && name == "section" {
+                let id = id.map_or_else(|| format!("n{node}"), |id| anchor(id));
+                let path = &self.chapters[chapter].path;
                 let index = self.sections.len();
                 self.sections.push(Section {
                     href: format!("{path}#{id}"),
@@ -152,8 +170,8 @@ impl Visitor for Catalog {
             }
         }
         if name == "image"
-            && self.stack.last().is_some_and(|(s, _)| s == "coverpage")
-            && self.stack.iter().any(|(s, _)| s == "title-info")
+            && self.stack.last().is_some_and(|s| s == "coverpage")
+            && self.stack.iter().any(|s| s == "title-info")
         {
             self.cover = attrs
                 .get("href")
@@ -165,35 +183,32 @@ impl Visitor for Catalog {
                 .get("id")
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| error("binary 缺少 id"))?;
-            if self.images.iter().any(|(i, _)| i == id) {
-                return Err(error("重复的 binary id"));
+            if let std::collections::hash_map::Entry::Vacant(entry) = self.image_nodes.entry(id.clone()) {
+                entry.insert(node);
+                self.images.push((
+                    id.clone(),
+                    attrs.get("content-type").cloned().unwrap_or_else(|| "application/octet-stream".into()),
+                ));
             }
-            self.images.push((
-                id.clone(),
-                attrs
-                    .get("content-type")
-                    .cloned()
-                    .unwrap_or_else(|| "application/octet-stream".into()),
-            ));
         }
-        self.stack.push((name.into(), node));
+        self.stack.push(name.into());
         Ok(())
     }
     fn text(&mut self, text: &str) -> Result<()> {
-        let tag = self.stack.last().map(|(s, _)| s.as_str()).unwrap_or("");
-        if self.stack.iter().any(|(s, _)| s == "title-info") {
+        let tag = self.stack.last().map(String::as_str).unwrap_or("");
+        if self.stack.iter().any(|s| s == "title-info") {
             match tag {
                 "book-title" => self.title.push_str(text),
                 "lang" => self.language.push_str(text),
                 "first-name" | "middle-name" | "last-name" | "nickname"
-                    if self.stack.iter().any(|(s, _)| s == "author") =>
+                    if self.stack.iter().any(|s| s == "author") =>
                 {
                     self.author.push_str(text)
                 }
                 _ => {}
             }
         }
-        if tag == "id" && self.stack.iter().any(|(s, _)| s == "document-info") {
+        if tag == "id" && self.stack.iter().any(|s| s == "document-info") {
             self.identifier.push_str(text);
         }
         // A poem/citation can have its own title inside a section. Only the
@@ -202,9 +217,9 @@ impl Visitor for Catalog {
             .stack
             .windows(2)
             .rev()
-            .find(|pair| pair[1].0 == "title")
-            .is_some_and(|pair| pair[0].0 == "section");
-        if self.body.is_some() && section_title {
+            .find(|pair| pair[1] == "title")
+            .is_some_and(|pair| pair[0] == "section");
+        if self.body == Some(Body::Main) && section_title {
             if let Some(index) = self.section_stack.last() {
                 let label = &mut self.sections[*index].label;
                 if label.len() < 4096 {
@@ -222,26 +237,34 @@ impl Visitor for Catalog {
         {
             self.author.push(' ');
         }
-        if name == "author" && self.stack.iter().any(|(s, _)| s == "title-info") {
+        if name == "author" && self.stack.iter().any(|s| s == "title-info") {
             let author = self.author.split_whitespace().collect::<Vec<_>>().join(" ");
             if !author.is_empty() {
                 self.authors.push(author);
             }
             self.author.clear();
         }
-        if self.body.is_some() && name == "section" {
+        if self.body == Some(Body::Main) && name == "section" {
             self.section_stack.pop();
         }
         self.stack.pop();
-        if self.body.is_some_and(|b| self.stack.len() == b) {
+        if name == "body" && self.stack.len() == 1 {
             self.body = None;
             self.active = None;
         }
         Ok(())
     }
-    fn binary(&mut self, _: &Attrs, reader: &mut dyn BufRead) -> Result<bool> {
+    fn binary(&mut self, _: &Attrs, _: usize, reader: &mut dyn BufRead) -> Result<bool> {
         binary(reader, None)?;
         Ok(false)
+    }
+}
+
+fn note_ref<'a>(name: &str, attrs: &'a Attrs) -> Option<&'a str> {
+    if name == "a" && attrs.get("type").is_some_and(|value| value == "note") {
+        attrs.get("href")?.strip_prefix('#')
+    } else {
+        None
     }
 }
 
@@ -287,7 +310,7 @@ impl Visitor for Cover<'_> {
     fn end(&mut self, _: &str) -> Result<()> {
         Ok(())
     }
-    fn binary(&mut self, attrs: &Attrs, reader: &mut dyn BufRead) -> Result<bool> {
+    fn binary(&mut self, attrs: &Attrs, _: usize, reader: &mut dyn BufRead) -> Result<bool> {
         if attrs
             .get("id")
             .is_some_and(|id| binary_path(id) == self.target)

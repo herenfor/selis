@@ -13,6 +13,7 @@ import {
   type BookStructureInput,
   type ManifestResource,
 } from "./epubValidation";
+import { archiveRootPath } from "./archiveReferences";
 
 const containerXml = (opfPath = "OEBPS/content.opf") =>
   `<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="${opfPath}" media-type="application/oebps-package+xml"/></rootfiles></container>`;
@@ -41,15 +42,22 @@ function input(overrides: Partial<BookStructureInput> = {}): BookStructureInput 
 }
 
 describe("EPUB 包结构：致命错误", () => {
-  it("container.xml 缺失或没有 rootfile 时给出可识别错误", () => {
-    expect(() => assertContainer(null)).toThrow(EpubFormatError);
-    try {
-      assertContainer(null);
-    } catch (error) {
-      expect((error as EpubFormatError).code).toBe("epub.missing-container");
-    }
-    expect(() => assertContainer("<container/>")).toThrow(/rootfile/);
-    expect(parseContainerRootfile(containerXml())).toBe("OEBPS/content.opf");
+  it("container.xml 缺失或没有 rootfile 时给出可识别错误", async () => {
+    await expect(assertContainer(null)).rejects.toMatchObject({ code: "epub.missing-container" });
+    await expect(assertContainer('<container><!-- <rootfile full-path="decoy.opf"/> --></container>'))
+      .rejects.toMatchObject({ code: "epub.bad-container" });
+    await expect(assertContainer('<container><rootfile full-path="book.opf"/></wrong>'))
+      .rejects.toMatchObject({ code: "epub.bad-container" });
+  });
+
+  it.each([
+    ["OEBPS/content.opf", "OEBPS/content.opf"],
+    ["My%20Book/content.opf", "My Book/content.opf"],
+    ["/OEBPS/content.opf", "OEBPS/content.opf"],
+    ["A&amp;B/content.opf", "A&B/content.opf"],
+  ])("resolves container rootfile %s to %s", async (path, expected) => {
+    const xml = containerXml(path).replace("<rootfiles>", '<rootfiles><!-- <rootfile full-path="decoy.opf"/> -->');
+    expect(archiveRootPath(undefined, await parseContainerRootfile(xml))).toBe(expected);
   });
 
   it("OPF 缺失、非法、spine 为空分别对应不同 code", () => {

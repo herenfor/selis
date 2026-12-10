@@ -2122,10 +2122,9 @@ export class ChapterPaginator {
     // it is never reported as a located highlight.
     const preciseStatus = this.applyPendingPreciseNavigation();
     // 目录跳转：最终页数稳定后定位到锚点所在页。
-    if (preciseStatus === null && this.pendingAnchor) {
-      this.jumpToAnchor(this.pendingAnchor);
-      this.pendingAnchor = undefined;
-    }
+    const fragment = this.pendingAnchor;
+    this.pendingAnchor = undefined;
+    if (preciseStatus === null && fragment) this.jumpToAnchor(fragment);
     if (atEnd && !this.scrollMode) {
       this.pendingStartAtEnd = false;
       this.setPage(Math.max(0, this.metrics.pageCount - 1));
@@ -3154,6 +3153,7 @@ export class ChapterPaginator {
                     totalChars: index.totalChars,
                     mediaUnits: index.mediaUnits,
                   };
+                  delete this.anchor.textCoordinates;
                   this.anchorPath = this._currentPath;
                 }
               } catch {
@@ -3187,6 +3187,7 @@ export class ChapterPaginator {
             mediaUnits: this.collectMediaElements().length,
             mediaAnchor: { ...preciseAnchor.mediaAnchor },
           };
+          delete this.anchor.textCoordinates;
           this.anchorPath = this._currentPath;
         }
       }
@@ -4968,7 +4969,6 @@ export class ChapterPaginator {
     const scrollLocated = this.applyScrollRestore(this.pendingFallbackPage, this.pendingRestoreAnchor);
     this.settleRestoreReport(scrollLocated);
     this.pendingFallbackPage = null;
-    this.pendingAnchor = undefined;
     this.pendingStartAtEnd = false;
     this.scrollPageCount = pageCount;
     this.pendingRestoreAnchor = null;
@@ -5571,6 +5571,7 @@ export class ChapterPaginator {
             this.anchor.charsRead = offset;
             this.anchor.totalChars = index.totalChars;
             this.anchor.mediaUnits = index.mediaUnits;
+            delete this.anchor.textCoordinates;
             return { col, source: "text" };
           }
         }
@@ -5581,6 +5582,7 @@ export class ChapterPaginator {
         this.anchor.textOffset = null;
         this.anchor.textSnippet = null;
         this.anchor.charsRead = 0;
+        delete this.anchor.textCoordinates;
       }
     }
     // B-155/R4: pure-media anchors resolve by index/tag/signature, not by
@@ -6161,6 +6163,7 @@ export class ChapterPaginator {
           mediaUnits: this.collectMediaElements().length,
           mediaAnchor: { ...mediaAnchor },
         };
+        delete this.anchor.textCoordinates;
         this.anchorPath = this._currentPath;
         this.syncScrollMetrics(false);
         return true;
@@ -6189,6 +6192,7 @@ export class ChapterPaginator {
         totalChars: index.totalChars,
         mediaUnits: index.mediaUnits,
       };
+      delete this.anchor.textCoordinates;
       this.anchorPath = this._currentPath;
       this.syncScrollMetrics(false);
       return true;
@@ -6523,6 +6527,16 @@ export class ChapterPaginator {
   resolvePersistedAnchorContentY(anchor: PersistedNavigationAnchor): number | null {
     const adapted = adaptNavigationAnchor(anchor);
     return adapted ? this.resolveAnchorContentY(adapted) : null;
+  }
+
+  /** Resolve a corpus target before a continuous host stores it as a reading position. */
+  resolveCorpusNavigationAnchor(anchor: PersistedNavigationAnchor): PersistedNavigationAnchor | null {
+    const index = this.textIndex;
+    const adapted = adaptNavigationAnchor(anchor);
+    if (!index || !adapted) return null;
+    const offset = resolveTextAnchorOffset(index, adapted);
+    if (offset === null) return null;
+    return { ...anchor, anchorTextOffset: offset, anchorTextSnippet: index.snippetAt(offset), textCoordinates: undefined };
   }
 
   /**
@@ -7202,7 +7216,7 @@ export class ChapterPaginator {
   } | null {
     // 进度写入、书签、历史快照和关书前必须补齐最新一页采样，不能保存旧页。
     this.flushReadingAnchor();
-    if (!this.anchor || !this.anchorPath) return null;
+    if (!this.anchor || !this.anchorPath || this.anchor.textCoordinates === "corpus") return null;
     return this.publicReadingAnchor(this.anchor, this.anchorPath);
   }
 
@@ -7225,7 +7239,7 @@ export class ChapterPaginator {
   }
 
   private anchorTextFor(anchor: ReadingAnchor): string | null {
-    if (!this.contentDoc || !this.viewer) return null;
+    if (!this.contentDoc || !this.viewer || anchor.textCoordinates === "corpus") return null;
     if (this.textIndex && anchor.textOffset !== null) {
       const pos = this.textIndex.positionForOffset(anchor.textOffset);
       const text = pos?.node.parentElement?.textContent?.replace(/\s+/g, " ").trim();
@@ -7341,6 +7355,7 @@ export class ChapterPaginator {
             ratio: a.ratio,
             anchorTextOffset: a.textOffset,
             anchorTextSnippet: a.textSnippet,
+            textCoordinates: a.textCoordinates,
             mediaAnchor: a.mediaAnchor ?? null,
           }
       : null;

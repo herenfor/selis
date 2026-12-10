@@ -18,6 +18,7 @@ import { nextLinearIndex, spineItemPath } from "../core/book";
 import { splitHref } from "../core/paths";
 import {
   ChapterPaginator,
+  type ChapterPaginatorOptions,
   type ChapterState,
   type FootnotePayload,
   type ImageActivationPayload,
@@ -35,7 +36,7 @@ import {
   type RestoreReportTicket,
 } from "../render/paginator";
 import type { ResourceServer } from "../render/resources";
-import { readerMediaPlaybackText } from "./mediaPlaybackText";
+import { chapterPaginatorDefaults, iframeRectToHost } from "./chapterPaginatorConfig";
 import type { ReaderSettings } from "../render/settings";
 import { textProjectionVersion, type CompiledTextProjection } from "../render/textProjection/compile";
 import {
@@ -100,6 +101,7 @@ export interface ContinuousReaderViewProps {
   compareOriginal?: boolean;
   userFonts: Array<{ family: string; url: string }>;
   notes: ReaderNoteForPaginator[];
+  notesForChapter?(spineIndex: number): ReaderNoteForPaginator[];
   onPageState(s: ChapterState): void;
   onDisplayReady(ticket: RestoreReportTicket | null): void;
   onRequestChapter(index: number, opts?: { atEnd?: boolean }): void;
@@ -137,14 +139,7 @@ export interface ContinuousReaderViewProps {
   onNavigationUnresolved?(reported: boolean, ticket: RestoreReportTicket | null): void;
   /** 通知宿主恢复失败定位后的进度保存，不通过采样比例推断用户输入。 */
   onUserReadingPositionChange?(ticket: RestoreReportTicket | null): void;
-  initialAnchor?: {
-    index: number;
-    ratio: number;
-    anchorTextOffset: number | null;
-    anchorTextSnippet: string | null;
-    /** B-155：纯图片页可选的媒体身份锚点，与文本锚点二选一优先文本。 */
-    mediaAnchor?: MediaReadingAnchor | null;
-  } | null;
+  initialAnchor?: PersistedNavigationAnchor | null;
   initialPage?: number | null;
   /** 本次打开/恢复的不可变身份；没有显式恢复时为 null。 */
   restoreTicket?: RestoreReportTicket | null;
@@ -167,7 +162,7 @@ export interface ContinuousReaderViewProps {
 }
 
 export function continuousSurfaceBackground(surface: HTMLElement): string | null {
-  return surfaceBackground(surface, ".reader-continuous");
+  return surfaceBackground(surface, ".reader");
 }
 
 interface ActiveSlot {
@@ -319,19 +314,22 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
       spineIndex,
       settings,
       notes,
+      notesForChapter,
       inputPaused,
       preciseTarget,
       onVisibleChapterChange,
       onPageState,
       onDisplayReady,
-      onIssues,
-      onExternalLink,
-      onFootnote,
-      onFootnoteClose,
-      onSelectionContextMenu,
-      onImageActivation,
       onPreciseNavigationStatus,
     } = props;
+
+    // Paginators outlive chapter changes and can be kept alive in inactive tabs.
+    const propsRef = useRef(props);
+    propsRef.current = props;
+    const notesForSlot = useCallback((index: number) => {
+      const current = propsRef.current;
+      return current.notesForChapter?.(index) ?? (index === current.spineIndex ? current.notes : []);
+    }, []);
 
     const { t } = useUiText();
     // 渲染层设置：与翻页一致，把导入字体的 blob URL 交给分页器/sanitize。
@@ -528,6 +526,62 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
     const auxRenderSettingsRef = useRef<ReaderSettings | null>(null);
     const auxReloadSeqRef = useRef(0);
     const auxReloadInFlightRef = useRef(false);
+    const footnoteOwnerRef = useRef<Pick<ActiveSlot, "iframe" | "paginator"> | null>(null);
+    const footnoteHost = useCallback((iframe: HTMLIFrameElement) =>
+      iframe === auxIframeRef.current ? iframe.parentElement : containerRef.current, []);
+    const closeFootnoteFor = useCallback((paginator: ChapterPaginator) => {
+      if (footnoteOwnerRef.current?.paginator !== paginator) return;
+      footnoteOwnerRef.current = null;
+      propsRef.current.onFootnoteClose();
+    }, []);
+    const disposePaginator = useCallback((paginator: ChapterPaginator) => {
+      paginator.dispose();
+      closeFootnoteFor(paginator);
+    }, [closeFootnoteFor]);
+
+    const chapterInteractions = useCallback((iframe: HTMLIFrameElement, getPaginator: () => ChapterPaginator): Pick<
+      ChapterPaginatorOptions,
+      "onFootnote" | "onFootnoteClose" | "onSelectionContextMenu" | "onImageActivation" |
+      "onPlainTap" | "shouldIgnorePlainTap" | "onPreciseNavigationStatus" | "onExternalLink"
+    > => ({
+      onFootnote: (payload) => {
+        const paginator = getPaginator();
+        const previous = footnoteOwnerRef.current;
+        if (previous && previous.paginator !== paginator) previous.paginator.dismissFootnote();
+        footnoteOwnerRef.current = { iframe, paginator };
+        const host = footnoteHost(iframe);
+        propsRef.current.onFootnote(host
+          ? { ...payload, rect: iframeRectToHost(payload.rect, iframe, host) }
+          : payload);
+      },
+      onFootnoteClose: () => closeFootnoteFor(getPaginator()),
+      onSelectionContextMenu: (payload) => {
+        // The selection menu is viewport-fixed; footnotes are reader-relative.
+        propsRef.current.onSelectionContextMenu?.(payload && {
+          ...payload,
+          rect: iframeRectToHost(payload.rect, iframe),
+        });
+      },
+      onImageActivation: (image) => propsRef.current.onImageActivation?.(image),
+      onPreciseNavigationStatus: (status) => propsRef.current.onPreciseNavigationStatus?.(status),
+      onExternalLink: (url) => propsRef.current.onExternalLink(url),
+      onPlainTap: (tap) => {
+        if (inputPausedRef.current) return;
+        const host = footnoteHost(iframe);
+        const corner = onBookmarkCornerTapRef.current;
+        if (host && corner) {
+          const frame = iframe.getBoundingClientRect();
+          const rect = host.getBoundingClientRect();
+          const x = tap.clientX + frame.left - rect.left;
+          const y = tap.clientY + frame.top - rect.top;
+          if (y >= 0 && y < BOOKMARK_CORNER_PX && x >= host.clientWidth - BOOKMARK_CORNER_PX && corner("right")) {
+            return;
+          }
+        }
+        onPlainTapRef.current?.();
+      },
+      shouldIgnorePlainTap: () => inputPausedRef.current,
+    }), [closeFootnoteFor, footnoteHost]);
 
     // 重排补偿：上次稳定阅读位置、待用锚点与合并重测的帧调度
     const lastStableSpotRef = useRef<ReadingSpot | null>(null);
@@ -1326,6 +1380,10 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
       // 宿主几何；R2：搜索不再调用会改内部 scrollTop/采样/提前通知的完整
       // navigateToSearchTarget，只应用同一份 ranges。
       let preciseStatus: PreciseNavigationStatus | null = null;
+      const requestedAnchor = ticket.target.kind === "anchor" || ticket.target.kind === "note" ? ticket.target.anchor : null;
+      const readingAnchor = requestedAnchor?.textCoordinates === "corpus"
+        ? slot.paginator.resolveCorpusNavigationAnchor(requestedAnchor)
+        : requestedAnchor;
       if (ticket.target.kind === "search") {
         preciseStatus = slot.paginator.applySearchTargetHighlight(ticket.target.request);
         if (preciseStatus !== "located" && preciseStatus !== "unsupported-highlight") {
@@ -1334,11 +1392,8 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
         }
       } else if (ticket.target.kind === "fragment") {
         slot.paginator.navigateWithinCurrentChapter({ fragment: ticket.target.fragment });
-      } else if (
-        (ticket.target.kind === "anchor" || ticket.target.kind === "note") &&
-        ticket.target.anchor
-      ) {
-        slot.paginator.setReadingAnchor(slot.path, ticket.target.anchor);
+      } else if (readingAnchor) {
+        slot.paginator.setReadingAnchor(slot.path, readingAnchor);
       } else if (ticket.target.kind === "content-fraction" && contentFractionResult) {
         slot.paginator.setReadingAnchor(slot.path, contentFractionResult.anchor);
       }
@@ -1351,12 +1406,7 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
       });
       pendingSpotRef.current = null;
       const screenY = box.top + contentY - accepted;
-      const targetAnchor =
-        (ticket.target.kind === "anchor" || ticket.target.kind === "note")
-          ? ticket.target.anchor
-          : ticket.target.kind === "content-fraction" && contentFractionResult
-            ? contentFractionResult.anchor
-            : null;
+      const targetAnchor = readingAnchor ?? contentFractionResult?.anchor;
       const text = targetAnchor && targetAnchor.anchorTextOffset !== null
         ? {
             index: targetAnchor.index,
@@ -1588,6 +1638,7 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
         // 槽位由尺寸事务统一覆盖。
         const currentV = viewportHeightRef.current > 0 ? viewportHeightRef.current : V;
         const iframe = document.createElement("iframe");
+        iframe.setAttribute("sandbox", "allow-same-origin");
         iframe.title = `continuous chapter ${spineIdx}`;
         iframe.style.position = "absolute";
         iframe.style.left = "0";
@@ -1596,45 +1647,16 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
         iframe.style.height = `${currentV + 2 * continuousFrameBleed(currentV)}px`;
         iframe.style.border = "none";
 
-        let slot: ActiveSlot;
-
-        const paginator = new ChapterPaginator({
-          mediaText: readerMediaPlaybackText,
-          iframe: iframe,
-          server: server,
-          settings: renderSettings,
-          strictXml: false,
+        const paginator: ChapterPaginator = new ChapterPaginator({
+          ...chapterPaginatorDefaults(book, iframe, server, renderSettings),
+          ...chapterInteractions(iframe, () => paginator),
           onState: () => {},
-          onIssues: onIssues,
-          fixedLayout: false,
+          onIssues: (issues, unresolved) => propsRef.current.onIssues(issues, unresolved),
           onNavigate: (href) => onInternalLinkRef.current(href),
           onBeforeInternalNavigate: (href) => onBeforeInternalNavigateRef.current(href),
           onInternalNavigationSettled: () => onInternalNavigationSettledRef.current(),
           onWheelNavigate: () => {},
           onKeyNavigate: () => {},
-          onFootnote: (payload) => {
-            // 纠正脚注文档内标记的坐标为宿主阅读区坐标
-            const el = containerRef.current;
-            if (!el) {
-              onFootnote(payload);
-              return;
-            }
-            const hostRect = el.getBoundingClientRect();
-            const iframeRect = iframe.getBoundingClientRect();
-            const dx = iframeRect.left - hostRect.left;
-            const dy = iframeRect.top - hostRect.top;
-            onFootnote({
-              ...payload,
-              rect: {
-                left: payload.rect.left + dx,
-                top: payload.rect.top + dy,
-                right: payload.rect.right + dx,
-                bottom: payload.rect.bottom + dy,
-              },
-            });
-          },
-          onFootnoteClose: onFootnoteClose,
-          onExternalLink: onExternalLink,
           onDisplayReady: () => {
             // onDisplayReady 回调：先尝试提交真实高度。
             // 同章设置重载走独立分支：它沿用同一个 paginator，gate 里已没有本次票据，
@@ -1654,60 +1676,14 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
               scheduleChapterMeasurementRef.current(key, paginator, ticket);
             }
           },
-          onSelectionContextMenu: (payload) => {
-            if (!payload) {
-              onSelectionContextMenu?.(null);
-              return;
-            }
-            const el = containerRef.current;
-            if (!el) {
-              onSelectionContextMenu?.(payload);
-              return;
-            }
-            const hostRect = el.getBoundingClientRect();
-            const iframeRect = iframe.getBoundingClientRect();
-            const dx = iframeRect.left - hostRect.left;
-            const dy = iframeRect.top - hostRect.top;
-            onSelectionContextMenu?.({
-              ...payload,
-              rect: {
-                left: payload.rect.left + dx,
-                top: payload.rect.top + dy,
-                right: payload.rect.right + dx,
-                bottom: payload.rect.bottom + dy,
-              },
-            });
-          },
-          onPreciseNavigationStatus: (status) => {
-            onPreciseNavigationStatus?.(status);
-          },
-          onImageActivation: onImageActivation,
           externalScroll: {
             onWheelPixels: (delta) => externalScrollHandlersRef.current.onWheelPixels(delta),
             onViewportStep: (direction) =>
               externalScrollHandlersRef.current.onViewportStep(direction),
           },
-          pagedSwipe: undefined,
-          onPlainTap: (tap) => {
-            if (inputPausedRef.current) return;
-            // A15：手机右上角看不见的书签点击区，规则与分页相同。
-            const el = containerRef.current;
-            const corner = onBookmarkCornerTapRef.current;
-            if (el && corner) {
-              const hostRect = el.getBoundingClientRect();
-              const iframeRect = iframe.getBoundingClientRect();
-              const x = tap.clientX + iframeRect.left - hostRect.left;
-              const y = tap.clientY + iframeRect.top - hostRect.top;
-              if (y >= 0 && y < BOOKMARK_CORNER_PX && x >= el.clientWidth - BOOKMARK_CORNER_PX && corner("right")) {
-                return;
-              }
-            }
-            onPlainTapRef.current?.();
-          },
-          shouldIgnorePlainTap: () => inputPausedRef.current
         });
 
-        slot = {
+        const slot: ActiveSlot = {
           key,
           spineIndex: spineIdx,
           path,
@@ -1723,6 +1699,7 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
         // 只注册一次转发，避免旧槽位持有创建时的 V / 几何闭包。
         paginator.setLayoutSettledHandler(() => layoutSettledRef.current(key));
         paginator.setEndText(endTextRef.current);
+        paginator.setNotes(notesForSlot(spineIdx));
         const latestProjection = projectionReloadCoordinatorRef.current?.current();
         paginator.setTextProjectionPreferences?.(
           latestProjection?.preferences ?? DEFAULT_TEXT_PROJECTION_PREFERENCES,
@@ -1759,17 +1736,8 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
       [
         V,
         book,
-        handleExternalViewportStep,
-        handleExternalWheelPixels,
-        onDisplayReady,
-        onExternalLink,
-        onFootnote,
-        onFootnoteClose,
-        onImageActivation,
-        onIssues,
-        onPreciseNavigationStatus,
-        onSelectionContextMenu,
-        preciseTarget,
+        chapterInteractions,
+        notesForSlot,
         props.initialAnchor,
         props.initialPage,
         props.spineIndex,
@@ -1884,6 +1852,7 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
 
     // 调度当前有界投影窗口内的章节，并回收窗口外的槽位
     useEffect(() => {
+      if (isLinearNoChapter) return;
       const activeKeys = new Set(projections.map((p) => p.box.key));
 
       // 回收离开投影窗口的槽位
@@ -1891,7 +1860,7 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
         if (!activeKeys.has(key)) {
           slot.unmounted = true;
           gateRef.current.cancel(key);
-          slot.paginator.dispose();
+          disposePaginator(slot.paginator);
           slotsRef.current.delete(key);
           reloadingRef.current.delete(key);
           const frame = measureFrameRef.current.get(key);
@@ -1921,7 +1890,7 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
           }
         }
       }
-    }, [linearItems, loadChapterSlot, projections, slotUpdateNonce]);
+    }, [disposePaginator, isLinearNoChapter, linearItems, loadChapterSlot, projections, slotUpdateNonce]);
 
     // 卸载时停止阻尼动画与待执行的设置重载，避免帧循环/定时器泄漏
     useEffect(() => {
@@ -1950,7 +1919,7 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
         measureRetriesRef.current.clear();
         for (const slot of slotsRef.current.values()) {
           slot.unmounted = true;
-          slot.paginator.dispose();
+          disposePaginator(slot.paginator);
         }
         slotsRef.current.clear();
         projectionReloadCoordinatorRef.current?.invalidate();
@@ -1963,14 +1932,14 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
         auxPaintHandleRef.current = null;
         gateRef.current.reset();
         reloadingRef.current.clear();
-        auxPaginatorRef.current?.dispose();
+        if (auxPaginatorRef.current) disposePaginator(auxPaginatorRef.current);
         auxPaginatorRef.current = null;
         auxIframeRef.current = null;
         auxRenderSettingsRef.current = null;
         auxReloadSeqRef.current += 1;
         auxReloadInFlightRef.current = false;
       };
-    }, [clearScrollCooldownTimer]);
+    }, [clearScrollCooldownTimer, disposePaginator]);
 
     const syncSlotSurfaceTheme = (slot: ActiveSlot, theme: ReaderSettings["theme"]): void => {
       const handle = paintHandlesRef.current.get(slot.iframe);
@@ -2257,9 +2226,10 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
     // 响应笔记更新
     useEffect(() => {
       for (const slot of slotsRef.current.values()) {
-        slot.paginator.setNotes(notes);
+        slot.paginator.setNotes(notesForSlot(slot.spineIndex));
       }
-    }, [notes]);
+      if (isLinearNoChapter) auxPaginatorRef.current?.setNotes(notesForSlot(spineIndex));
+    }, [isLinearNoChapter, notes, notesForChapter, notesForSlot, spineIndex]);
 
     useEffect(() => {
       if (isLinearNoChapter) {
@@ -2415,12 +2385,14 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
           applyThemeInPlaceRef.current(theme);
         },
         nextPage() {
-          handleExternalViewportStep(1);
+          this.scrollByViewport(1);
         },
         prevPage() {
-          handleExternalViewportStep(-1);
+          this.scrollByViewport(-1);
         },
-        setPage() {},
+        setPage(page) {
+          if (isLinearNoChapter) auxPaginatorRef.current?.setPage(page);
+        },
         seekContentFraction(
           target: { key: string; spineIndex: number; fraction: number },
           token: ScrubToken,
@@ -2477,10 +2449,12 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
           );
         },
         diagnose() {
+          if (isLinearNoChapter && auxPaginatorRef.current) return auxPaginatorRef.current.diagnose();
           const loadedKeys = Array.from(slotsRef.current.keys()).join(", ");
           return `ContinuousReaderView: totalHeight=${layoutRef.current.totalHeight} V=${V} scrollTop=${containerRef.current?.scrollTop ?? 0} loaded=[${loadedKeys}]`;
         },
         getReadingAnchor() {
+          if (isLinearNoChapter) return auxPaginatorRef.current?.getReadingAnchor() ?? null;
           const activeExplicit =
             readingPositionRef.current &&
             readingPositionRef.current.session === bookSessionRef.current &&
@@ -2556,6 +2530,7 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
           return null;
         },
         fragmentTextOffsets(path, fragments) {
+          if (isLinearNoChapter) return auxPaginatorRef.current?.fragmentTextOffsets(path, fragments) ?? null;
           // Offsets are DOM-order only; any ready slot of that chapter answers.
           for (const slot of slotsRef.current.values()) {
             if (slot.status === "ready" && slot.path === path) return slot.paginator.fragmentTextOffsets(path, fragments);
@@ -2563,6 +2538,7 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
           return null;
         },
         getAnchorText() {
+          if (isLinearNoChapter) return auxPaginatorRef.current?.getAnchorText() ?? null;
           const activeExplicit =
             readingPositionRef.current &&
             readingPositionRef.current.session === bookSessionRef.current &&
@@ -2590,6 +2566,7 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
         // 同一次滚动几何采样给出章节路径、页态与阅读锚点，避免切章/隐藏发生在
         // scroll 事件与 rAF 之间时把旧章 atEnd 与新章锚点混配。
         readPositionSnapshot(this: ReaderHandle, options?: { withText?: boolean }) {
+          if (isLinearNoChapter) return auxPaginatorRef.current?.readPositionSnapshot(options) ?? null;
           const el = containerRef.current;
           const S = el?.scrollTop ?? scrollTopRef.current;
           const activeExplicit =
@@ -2645,6 +2622,7 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
           this.navigateWithinCurrentChapter({ fragment: anchorStr });
         },
         navigateWithinCurrentChapter(options: WithinChapterNavigationOptions) {
+          if (isLinearNoChapter) return auxPaginatorRef.current?.navigateWithinCurrentChapter(options) ?? false;
           const el = containerRef.current;
           if (!el) return false;
           const currentAnchor = layoutRef.current.anchorAt(el.scrollTop, V, READING_LINE_RATIO * V);
@@ -2654,18 +2632,21 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
           const box = layoutRef.current.boxFor(slot.key);
           if (!box) return false;
 
+          let readingAnchor = options.readingAnchor;
           const hasSemanticTextAnchor = Boolean(
-            options.readingAnchor &&
-              (options.readingAnchor.anchorTextOffset !== null ||
-                options.readingAnchor.anchorTextSnippet !== null),
+            readingAnchor &&
+              (readingAnchor.anchorTextOffset !== null || readingAnchor.anchorTextSnippet !== null),
           );
           const semanticTarget = hasSemanticTextAnchor || Boolean(options.mediaAnchor);
           let contentY: number | null = null;
           if (options.toStart) contentY = 0;
           else if (options.fragment !== undefined) {
             contentY = slot.paginator.resolveFragmentContentY(options.fragment);
-          } else if (options.readingAnchor) {
-            contentY = slot.paginator.resolvePersistedAnchorContentY(options.readingAnchor);
+          } else if (readingAnchor) {
+            if (readingAnchor.textCoordinates === "corpus") {
+              readingAnchor = slot.paginator.resolveCorpusNavigationAnchor(readingAnchor);
+            }
+            if (readingAnchor) contentY = slot.paginator.resolvePersistedAnchorContentY(readingAnchor);
           }
           if (contentY === null && options.mediaAnchor) {
             contentY = slot.paginator.resolveMediaAnchorContentY(options.mediaAnchor);
@@ -2703,19 +2684,19 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
             slot.paginator.navigateWithinCurrentChapter({ toStart: true });
           } else if (options.fragment !== undefined) {
             slot.paginator.navigateWithinCurrentChapter({ fragment: options.fragment });
-          } else if (options.readingAnchor) {
-            slot.paginator.setReadingAnchor(slot.path, options.readingAnchor);
+          } else if (readingAnchor) {
+            slot.paginator.setReadingAnchor(slot.path, readingAnchor);
           }
           const screenY = box.top + contentY - accepted;
-          const text = options.readingAnchor && options.readingAnchor.anchorTextOffset !== null
+          const text = readingAnchor && readingAnchor.anchorTextOffset !== null
             ? {
-                index: options.readingAnchor.index,
-                ratio: options.readingAnchor.ratio,
-                charsRead: options.readingAnchor.anchorTextOffset,
+                index: readingAnchor.index,
+                ratio: readingAnchor.ratio,
+                charsRead: readingAnchor.anchorTextOffset,
                 totalChars: slot.paginator.totalChars,
                 mediaUnits: 0,
-                textOffset: options.readingAnchor.anchorTextOffset,
-                textSnippet: options.readingAnchor.anchorTextSnippet,
+                textOffset: readingAnchor.anchorTextOffset,
+                textSnippet: readingAnchor.anchorTextSnippet,
               }
             : null;
           const media = options.mediaAnchor ?? null;
@@ -2739,10 +2720,16 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
           return true;
         },
         clearSearchHighlight() {
+          if (isLinearNoChapter) return auxPaginatorRef.current?.clearSearchHighlight();
           for (const slot of slotsRef.current.values()) slot.paginator.clearSearchHighlight();
         },
         navigateToSearchTarget(request) {
-          const chapterPath = (request as { chapterPath?: string }).chapterPath;
+          const { chapterPath } = request;
+          if (isLinearNoChapter) {
+            const aux = auxPaginatorRef.current;
+            if (!aux || (chapterPath && chapterPath !== aux.getCurrentPath())) return "unresolved";
+            return aux.navigateToSearchTarget(request);
+          }
           const el = containerRef.current;
           if (!el) return "unresolved";
           let slot: ActiveSlot | null = null;
@@ -2776,46 +2763,31 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
           return status;
         },
         getFootnoteMarkerRect() {
-          const el = containerRef.current;
-          const S = el?.scrollTop ?? 0;
-          const continuousAnchor = layoutRef.current.anchorAt(S, V, READING_LINE_RATIO * V);
-          if (!continuousAnchor) return null;
-          const slot = slotsRef.current.get(continuousAnchor.key);
-          if (!slot) return null;
-          const r = slot.paginator.getFootnoteMarkerRect();
-          if (!r || !el) return null;
-          const hostRect = el.getBoundingClientRect();
-          const iframeRect = slot.iframe.getBoundingClientRect();
-          const dx = iframeRect.left - hostRect.left;
-          const dy = iframeRect.top - hostRect.top;
-          return {
-            left: r.left + dx,
-            top: r.top + dy,
-            right: r.right + dx,
-            bottom: r.bottom + dy,
-          };
+          const owner = footnoteOwnerRef.current;
+          if (!owner) return null;
+          const host = footnoteHost(owner.iframe);
+          const rect = owner.paginator.getFootnoteMarkerRect();
+          return host && rect ? iframeRectToHost(rect, owner.iframe, host) : null;
         },
         dismissFootnote() {
-          for (const slot of slotsRef.current.values()) {
-            slot.paginator.dismissFootnote();
-          }
+          const owner = footnoteOwnerRef.current;
+          footnoteOwnerRef.current = null;
+          (owner?.paginator ?? (isLinearNoChapter ? auxPaginatorRef.current : null))?.dismissFootnote();
         },
         pinFootnote() {
-          for (const slot of slotsRef.current.values()) {
-            slot.paginator.pinFootnote();
-          }
+          (isLinearNoChapter ? auxPaginatorRef.current : footnoteOwnerRef.current?.paginator)?.pinFootnote();
         },
         setFootnoteOverlayHover(over) {
-          for (const slot of slotsRef.current.values()) {
-            slot.paginator.setFootnoteOverlayHover(over);
-          }
+          (isLinearNoChapter ? auxPaginatorRef.current : footnoteOwnerRef.current?.paginator)?.setFootnoteOverlayHover(over);
         },
         clearTextSelection() {
+          if (isLinearNoChapter) return auxPaginatorRef.current?.clearTextSelection();
           for (const slot of slotsRef.current.values()) {
             slot.paginator.clearTextSelection();
           }
         },
         scrollToStart() {
+          if (isLinearNoChapter) return auxPaginatorRef.current?.scrollToStart();
           dampedScrollRef.current.stop();
           for (const slot of slotsRef.current.values()) slot.paginator.closeForNavigation();
           const el = containerRef.current;
@@ -2824,6 +2796,7 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
           syncToScrollTop(0, false);
         },
         scrollToEnd() {
+          if (isLinearNoChapter) return auxPaginatorRef.current?.scrollToEnd();
           dampedScrollRef.current.stop();
           for (const slot of slotsRef.current.values()) slot.paginator.closeForNavigation();
           const el = containerRef.current;
@@ -2833,26 +2806,32 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
           syncToScrollTop(target, false);
         },
         atScrollBoundary(direction) {
+          if (isLinearNoChapter) return auxPaginatorRef.current?.atScrollBoundary(direction) ?? true;
           const el = containerRef.current;
           if (!el) return false;
           if (direction === -1) return el.scrollTop <= 2;
           return el.scrollTop >= layoutRef.current.maxScrollTop(V) - 2;
         },
         scrollByViewport(direction) {
+          if (isLinearNoChapter) return !inputPausedRef.current && (auxPaginatorRef.current?.scrollByViewport(direction) ?? false);
           handleExternalViewportStep(direction);
           return true;
         },
         scrollByDelta(deltaY) {
+          if (isLinearNoChapter) {
+            if (!inputPausedRef.current) auxPaginatorRef.current?.scrollByDelta(deltaY);
+            return;
+          }
           handleExternalWheelPixels(deltaY);
         },
       }),
-      [V, handleExternalViewportStep, handleExternalWheelPixels, props]
+      [V, footnoteHost, handleExternalViewportStep, handleExternalWheelPixels, isLinearNoChapter, props]
     );
 
     useEffect(() => {
       if (!isLinearNoChapter) {
         if (auxPaginatorRef.current) {
-          auxPaginatorRef.current.dispose();
+          disposePaginator(auxPaginatorRef.current);
           auxPaginatorRef.current = null;
           auxIframeRef.current = null;
           auxRenderSettingsRef.current = null;
@@ -2885,7 +2864,7 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
         handle.dispose();
         if (auxPaintHandleRef.current === handle) auxPaintHandleRef.current = null;
       };
-    }, [isLinearNoChapter, spineIndex, isContinuousDegraded]);
+    }, [disposePaginator, isLinearNoChapter, spineIndex, props.anchorNonce, isContinuousDegraded]);
 
     useLayoutEffect(() => {
       // Auxiliary chapters render a separate iframe, but must keep the same hook order.
@@ -2926,46 +2905,42 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
     // 若当前是 linear=no 辅助章节，展示单章临时视图
     if (isLinearNoChapter) {
       return (
-        <div className="reader" style={{ position: "relative", width: "100%", height: "100%" }}>
+        <div className="reader" data-overlay-input={inputPaused ? "true" : undefined} style={{ position: "relative", width: "100%", height: "100%" }}>
           <iframe
-            key={spineIndex}
+            sandbox="allow-same-origin"
+            key={`${spineIndex}:${props.anchorNonce}`}
             ref={(node) => {
               if (!node) return;
-              // React rebinds this inline ref on UI updates. The same iframe
-              // already owns its chapter; only a new keyed node needs a load.
+              // Only a new chapter or explicit navigation replaces the iframe.
+              // React can rebind this inline ref on unrelated UI updates.
               if (auxIframeRef.current === node && auxPaginatorRef.current) return;
               const path = spineItemPath(book, spineIndex);
               if (!path) return;
-              auxIframeRef.current = node;
               // 切换 linear=no 章节时 key 变化并重建 iframe，这里显式销毁上一份 paginator
-              auxPaginatorRef.current?.dispose();
+              if (auxPaginatorRef.current) disposePaginator(auxPaginatorRef.current);
+              footnoteOwnerRef.current?.paginator.closeForNavigation();
+              auxIframeRef.current = node;
               auxReloadSeqRef.current += 1;
               auxReloadInFlightRef.current = false;
-              const paginator = new ChapterPaginator({
-                mediaText: readerMediaPlaybackText,
-                iframe: node,
-                server: server,
-                settings: renderSettings,
-                strictXml: false,
-                onState: props.onPageState,
-                onIssues: props.onIssues,
-                fixedLayout: false,
-                onNavigate: props.onInternalLink,
-                onBeforeInternalNavigate: props.onBeforeInternalNavigate,
-                onInternalNavigationSettled: props.onInternalNavigationSettled,
+              const paginator: ChapterPaginator = new ChapterPaginator({
+                ...chapterPaginatorDefaults(book, node, server, renderSettings),
+                ...chapterInteractions(node, () => paginator),
+                onState: (state) => propsRef.current.onPageState(state),
+                onIssues: (issues, unresolved) => propsRef.current.onIssues(issues, unresolved),
+                onNavigate: (href) => onInternalLinkRef.current(href),
+                onBeforeInternalNavigate: (href) => onBeforeInternalNavigateRef.current(href),
+                onInternalNavigationSettled: () => onInternalNavigationSettledRef.current(),
                 onWheelNavigate: () => {},
                 onKeyNavigate: () => {},
-                onFootnote: props.onFootnote,
-                onFootnoteClose: props.onFootnoteClose,
-                onExternalLink: props.onExternalLink,
                 onDisplayReady: () => {
                   auxPaintHandleRef.current?.setSurfaceBackground(continuousSurfaceBackground(node));
-                  props.onDisplayReady?.(restoreTicketRef.current);
-                }
+                  propsRef.current.onDisplayReady(restoreTicketRef.current);
+                },
               });
               auxPaginatorRef.current = paginator;
               auxRenderSettingsRef.current = { ...renderSettings };
               paginator.setEndText(endTextRef.current);
+              paginator.setNotes(notesForSlot(spineIndex));
               const latestProjection = projectionReloadCoordinatorRef.current?.current();
               paginator.setTextProjectionPreferences?.(
                 latestProjection?.preferences ?? DEFAULT_TEXT_PROJECTION_PREFERENCES,
@@ -2976,6 +2951,11 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
                 hasNextChapter: false,
                 hasPrevChapter: false,
                 resetPage: true,
+                anchor: props.anchor,
+                readingAnchor: props.initialAnchor,
+                fallbackPage: props.initialPage,
+                startAtEnd: props.startAtEnd.atEnd,
+                preciseNavigation: preciseTarget?.chapterPath === path ? preciseTarget : null,
               });
             }}
             title="linear=no auxiliary chapter"
@@ -3061,7 +3041,10 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
                       className="chapter-retry-btn"
                       onClick={() => {
                         retryCountersRef.current.set(p.box.key, (retryCountersRef.current.get(p.box.key) ?? 0) + 1);
-                        slotsRef.current.delete(p.box.key);
+                        if (slot) {
+                          disposePaginator(slot.paginator);
+                          slotsRef.current.delete(p.box.key);
+                        }
                         if (item) {
                           void loadChapterSlot(p.box.key, item.path, item.index);
                         }

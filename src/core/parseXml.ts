@@ -31,7 +31,6 @@ interface XmlDomModule {
     createDocument(namespace: string | null, qualifiedName: string): Document;
     createHTMLDocument(title?: string | false): Document;
   };
-  XMLSerializer: new () => { serializeToString(node: unknown): string };
 }
 
 let nodeModule: Promise<XmlDomModule> | null = null;
@@ -49,8 +48,12 @@ export async function parseXmlText(
   xml: string,
   mime: "application/xml" | "text/html" = "application/xml"
 ): Promise<Document> {
-  if (mime === "text/html" && typeof document !== "undefined" && typeof document.implementation?.createHTMLDocument === "function") {
-    return parseInertHtml(xml);
+  if (mime === "text/html") {
+    if (typeof document !== "undefined" && typeof document.implementation?.createHTMLDocument === "function") {
+      return parseInertHtml(xml);
+    }
+    const { DOMImplementation } = await getNodeModule();
+    return parseInertHtmlInto(new DOMImplementation().createHTMLDocument(false), xml);
   }
   if (typeof DOMParser !== "undefined") {
     // 浏览器：DOMParser 失败时原生注入 <parsererror>
@@ -76,11 +79,6 @@ export async function parseXmlText(
     if (!failed) throw error;
     doc = partial ?? new mod.DOMImplementation().createDocument(null, "");
   }
-  if (failed && mime === "text/html") {
-    // xmldom 0.9 no longer recovers from malformed HTML. Rebuild the loose
-    // path with the same parse5 tree the browser uses so content is retained.
-    doc = parseInertHtmlInto(new mod.DOMImplementation().createHTMLDocument(false), xml);
-  }
   if (failed) {
     // xmldom 不注入 <parsererror>，用标记属性代替（hasParserError 会检查）
     try {
@@ -96,18 +94,4 @@ export async function parseXmlText(
 export function hasParserError(doc: Document): boolean {
   if (doc.getElementsByTagName("parsererror").length > 0) return true;
   return (doc as unknown as { __parserFailed?: boolean }).__parserFailed === true;
-}
-
-let nodeSerializer: { serializeToString(node: unknown): string } | null = null;
-
-/** 跨环境序列化器：浏览器用 XMLSerializer，Node 用 @xmldom/xmldom。 */
-export async function getSerializer(): Promise<{ serializeToString(node: unknown): string }> {
-  if (typeof XMLSerializer !== "undefined") {
-    return new XMLSerializer();
-  }
-  if (!nodeSerializer) {
-    const mod = await getNodeModule();
-    nodeSerializer = new mod.XMLSerializer();
-  }
-  return nodeSerializer;
 }

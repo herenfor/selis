@@ -2,8 +2,7 @@ import { ArchiveReferences, resolveArchiveHref } from "../../core/archiveReferen
 import { isExternalUrl, isFragmentOnly, resolvePath, splitHref } from "../../core/paths";
 import { childElements } from "../../core/xml";
 import { buildBookChapterCsp, externalResource } from "../../render/bookContent/permissions";
-import { imageCandidates } from "../../render/bookContent/remoteImages";
-import { STRIPPED_CHAPTER_TAGS } from "../../render/chapterDocument";
+import { rewriteChapterSrcset } from "../../render/bookContent/remoteImages";
 import {
   cssFontDeclarations,
   cssFontUsage,
@@ -22,6 +21,7 @@ import {
 import { imageLayoutPolicy } from "../../render/imageLayoutPolicy";
 import { MEDIA_FRAGMENT, MEDIA_PATH, MEDIA_PLAYER_CSS } from "../../render/mediaMarkup";
 import { buildThemeCss } from "../../render/readerTheme";
+import { chapterAttributeAction, chapterResourceResolver, isChapterImageDependency, isDangerousUri, stripChapterElement } from "../../render/sanitizePolicy";
 import { TEXT_MEASURE, type ReaderSettings } from "../../render/settings";
 import {
   compileTextProjection,
@@ -38,7 +38,6 @@ import {
   FULLPAGE_IMAGE_CSS,
   isSafeColor,
   LINKED_IMAGE_PAGES_CSS,
-  SAFE_INPUT_TYPES,
   SCROLL_MODE_CSS,
   VIEWER_ID,
   VIEWER_TAG,
@@ -56,6 +55,7 @@ import {
   insertP5Before,
   isP5Element,
   isP5Text,
+  p5LocalName,
   P5XmlAdapter,
   parseChapterAst,
   removeP5Attr,
@@ -253,12 +253,12 @@ export function extractChapterDependenciesFromAst(doc: P5Document): {
   let uncertainFonts = false;
 
   const add = (href: string | null, stylesheet = false): void => {
-    if (href) refs.push({ href, stylesheet });
+    if (href && !isDangerousUri(href, true)) refs.push({ href, stylesheet });
   };
 
   const walk = (el: P5Element): void => {
-    const tag = el.tagName.toLowerCase();
-    if (STRIPPED_CHAPTER_TAGS.has(tag)) return;
+    const tag = p5LocalName(el).toLowerCase();
+    if (stripChapterElement(tag, name => getP5Attr(el, name))) return;
     tags.add(tag);
     const cls = getP5Attr(el, "class");
     if (cls) {
@@ -269,9 +269,8 @@ export function extractChapterDependenciesFromAst(doc: P5Document): {
     if (tag === "link" && /(?:^|\s)stylesheet(?:\s|$)/i.test(getP5Attr(el, "rel") ?? "")) {
       add(getP5Attr(el, "href"), true);
     }
-    if (tag === "img") add(getP5Attr(el, "src"));
-    if (tag === "image" || tag === "use") {
-      add(getP5Attr(el, "xlink:href") || getP5Attr(el, "href"));
+    for (const attr of el.attrs) {
+      if (isChapterImageDependency(tag, attrQualifiedName(attr).toLowerCase())) add(attr.value);
     }
     if (tag === "img" || tag === "source") {
       const srcset = getP5Attr(el, "srcset");
@@ -281,7 +280,6 @@ export function extractChapterDependenciesFromAst(doc: P5Document): {
         }
       }
     }
-    if (tag === "video") add(getP5Attr(el, "poster"));
     if (tag === "style") {
       const text = getP5TextContent(el);
       refs.push(...cssResourceReferences(text));
@@ -390,8 +388,8 @@ export async function precomputeTextEntries(
 }
 
 function isP5PlaybackSource(el: P5Element): boolean {
-  const tag = el.tagName.toLowerCase();
-  const parentTag = el.parentNode && isP5Element(el.parentNode) ? el.parentNode.tagName : "";
+  const tag = p5LocalName(el).toLowerCase();
+  const parentTag = el.parentNode && isP5Element(el.parentNode) ? p5LocalName(el.parentNode) : "";
   return (
     tag === "audio" ||
     tag === "video" ||
@@ -414,7 +412,7 @@ function deferP5PlaybackSource(
     isFragmentOnly(value) ||
     isExternalUrl(value) ||
     value.startsWith("//") ||
-    /^(javascript|vbscript):/i.test(value)
+    isDangerousUri(value)
   ) {
     return;
   }
@@ -481,31 +479,14 @@ export async function sanitizeChapterAst(
     if (!url) missingResources.add(path);
     return url;
   };
-  const resolveImage = (value: string): string | undefined =>
-    /^data:image\//i.test(value)
-      ? value
-      : externalResource(value)
-        ? undefined
-        : value
-          ? urlFor(resolveArchiveHref(opts.archiveReferences, opts.basePath, value).path)
-          : undefined;
+  const resolveResource = chapterResourceResolver(opts.basePath, opts.archiveReferences, urlFor);
 
   let hasMedia = false;
 
   // 1) & 2) & 3) Strip dangerous tags, clean attributes, rewrite inline style URLs.
   const sanitizeSubtree = (el: P5Element): void => {
-    const tag = el.tagName.toLowerCase();
-    if (tag === "input") {
-      const inputType = (getP5Attr(el, "type") ?? "").trim().toLowerCase();
-      if (!SAFE_INPUT_TYPES.has(inputType)) {
-        removeP5Node(el);
-        return;
-      }
-    } else if (STRIPPED_CHAPTER_TAGS.has(tag)) {
-      removeP5Node(el);
-      return;
-    }
-    if (tag === "meta" && el.attrs.some((attr) => attrQualifiedName(attr).toLowerCase() === "http-equiv")) {
+    const tag = p5LocalName(el).toLowerCase();
+    if (stripChapterElement(tag, name => el.attrs.find(attr => attrQualifiedName(attr).toLowerCase() === name)?.value ?? null)) {
       removeP5Node(el);
       return;
     }
@@ -515,72 +496,20 @@ export async function sanitizeChapterAst(
     }
 
     let playbackHref: string | undefined;
-    for (const attr of [...el.attrs]) {
-      const qName = attrQualifiedName(attr);
-      const name = qName.toLowerCase();
-      if (name.startsWith("data-reader-media-")) {
-        removeP5Attr(el, qName);
-        continue;
+    el.attrs = el.attrs.filter(attr => {
+      const name = attrQualifiedName(attr).toLowerCase();
+      const action = chapterAttributeAction(tag, name, attr.value);
+      if (action === "keep") return true;
+      if (action === "remove") return false;
+      if (name === "src" && isP5PlaybackSource(el)) {
+        playbackHref = attr.value;
+        return false;
       }
-      if (
-        name.startsWith("on") ||
-        name === "ping" ||
-        name === "srcdoc" ||
-        name === "attributionsrc" ||
-        (tag === "area" && name === "href")
-      ) {
-        removeP5Attr(el, qName);
-        continue;
-      }
-      if (name === "srcset") {
-        const candidates =
-          tag === "img" || tag === "source"
-            ? imageCandidates(attr.value).flatMap((candidate) => {
-                const url = resolveImage(candidate.href);
-                return url ? [`${url} ${candidate.descriptor}`.trim()] : [];
-              })
-            : [];
-        if (candidates.length) setP5Attr(el, qName, candidates.join(", "));
-        else removeP5Attr(el, qName);
-        continue;
-      }
-      if (
-        name === "src" ||
-        name === "poster" ||
-        name === "data" ||
-        name === "xlink:href" ||
-        (name === "href" && (tag === "image" || tag === "use"))
-      ) {
-        if (name === "src" && isP5PlaybackSource(el)) {
-          playbackHref = attr.value;
-          removeP5Attr(el, qName);
-          continue;
-        }
-        const value = attr.value.trim();
-        if (!value) continue;
-        if (/^\s*javascript:/i.test(value)) {
-          removeP5Attr(el, qName);
-          continue;
-        }
-        if (isFragmentOnly(value) || /^data:(?:image\/|font\/)/i.test(value)) continue;
-        if (externalResource(value)) {
-          removeP5Attr(el, qName);
-          continue;
-        }
-        const ref = opts.archiveReferences
-          ? resolveArchiveHref(opts.archiveReferences, opts.basePath, value)
-          : { path: resolvePath(opts.basePath, value), anchor: "" };
-        const url = urlFor(ref.path);
-        if (url) {
-          setP5Attr(el, qName, url + (ref.anchor ? "#" + encodeURIComponent(ref.anchor) : ""));
-        } else {
-          removeP5Attr(el, qName);
-        }
-      } else if (name === "href" && tag === "a") {
-        const value = attr.value.trim();
-        if (/^\s*javascript:/i.test(value)) removeP5Attr(el, qName);
-      }
-    }
+      const url = action === "srcset" ? rewriteChapterSrcset(attr.value, resolveResource) : resolveResource(attr.value, action);
+      if (!url) return false;
+      attr.value = url;
+      return true;
+    });
 
     if (playbackHref !== undefined) {
       deferP5PlaybackSource(el, playbackHref, opts.basePath, opts.archiveReferences);

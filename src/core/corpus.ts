@@ -1,6 +1,7 @@
+import { normalizeChapterMarkup } from "../render/chapterDocument";
 import { RUBY_ANNOTATION_TAGS } from "./rubyText";
 import { hasParserError, parseXmlText } from "./parseXml";
-import { isElement, localNameOf, type XmlNodeLike } from "./xml";
+import { isElement, localNameOf, type XmlElementLike, type XmlNodeLike } from "./xml";
 
 /** Versions are part of every persisted derived-data identity. */
 export const CORPUS_PARSER_VERSION = "visible-xhtml-v3";
@@ -77,21 +78,14 @@ export interface ExtractCorpusOptions {
   normalizerVersion?: string;
 }
 
-function isFootnoteElement(element: XmlNodeLike): boolean {
-  const tag = localNameOf(element).toLowerCase();
-  if (tag === "aside" && isElement(element)) {
-    const type = element.getAttribute("epub:type") ?? element.getAttribute("type") ?? "";
-    return /(?:^|\s)footnote(?:\s|$)/i.test(type);
-  }
-  if (!isElement(element)) return false;
+function isFootnoteElement(element: XmlElementLike, tag: string, inNote: boolean): boolean {
+  if (inNote && tag === "aside") return true;
   const type = element.getAttribute("epub:type") ?? element.getAttribute("type") ?? "";
   return /(?:^|\s)footnote(?:\s|$)/i.test(type);
 }
 
-function isExcluded(element: XmlNodeLike, includeFootnotes: boolean): boolean {
-  if (!isElement(element)) return false;
-  const tag = localNameOf(element).toLowerCase();
-  if (EXCLUDED_TAGS.has(tag) || (!includeFootnotes && isFootnoteElement(element))) return true;
+function isExcluded(element: XmlElementLike, tag: string): boolean {
+  if (EXCLUDED_TAGS.has(tag)) return true;
   const candidate = element as XmlNodeLike & { hasAttribute?: (name: string) => boolean };
   const hasAttribute = (name: string): boolean => {
     if (typeof candidate.hasAttribute === "function") return candidate.hasAttribute(name);
@@ -135,13 +129,17 @@ export function extractVisibleCorpus(root: XmlNodeLike, options: ExtractCorpusOp
     current = "";
     currentType = restoreType;
   };
-  const walk = (node: XmlNodeLike, inheritedType: CorpusContentType): void => {
+  const walk = (node: XmlNodeLike, inheritedType: CorpusContentType, inNote: boolean): void => {
     if (node.nodeType === 3) {
       current += node.textContent ?? "";
       return;
     }
-    if (!isElement(node) || isExcluded(node, includeFootnotes)) return;
+    if (!isElement(node)) return;
     const tag = localNameOf(node).toLowerCase();
+    if (isExcluded(node, tag)) return;
+    const footnote = isFootnoteElement(node, tag, inNote);
+    if (footnote && !includeFootnotes) return;
+    const nextInNote = inNote || tag === "note";
     if (tag === "br" || tag === "hr") {
       // A line break ends the current block but does not end its semantic
       // parent; text after <br> in a paragraph remains a paragraph.
@@ -151,7 +149,7 @@ export function extractVisibleCorpus(root: XmlNodeLike, options: ExtractCorpusOp
     const block = BLOCK_TAGS.has(tag);
     if (block) {
       flush(inheritedType);
-      const ownType = contentTypeFor(tag, isFootnoteElement(node), node);
+      const ownType = contentTypeFor(tag, footnote, node);
       // Explicit semantic containers (toc/copyright/frontmatter/footnote)
       // dominate generic child tags such as p/li so provenance is retained.
       const nextType = isSemanticContainerType(inheritedType)
@@ -160,21 +158,21 @@ export function extractVisibleCorpus(root: XmlNodeLike, options: ExtractCorpusOp
         ? inheritedType
         : ownType;
       currentType = nextType;
-      for (let i = 0; i < node.childNodes.length; i++) walk(node.childNodes[i], nextType);
+      for (let i = 0; i < node.childNodes.length; i++) walk(node.childNodes[i], nextType, nextInNote);
       flush(inheritedType);
       return;
     }
-    for (let i = 0; i < node.childNodes.length; i++) walk(node.childNodes[i], inheritedType);
+    for (let i = 0; i < node.childNodes.length; i++) walk(node.childNodes[i], inheritedType, nextInNote);
   };
   const documentElement = (root as unknown as { documentElement?: XmlNodeLike }).documentElement;
-  walk(documentElement ?? root, "body");
+  walk(documentElement ?? root, "body", false);
   flush();
   return blocks.map((block) => ({
     contentType: block.contentType,
     originalText: block.text,
     normalizedText: normalizeCorpusText(block.text),
     originalRange: { start: 0, end: block.text.length },
-    textAnchor: { start: 0, end: 0, snippet: anchorSnippet(block.text, 0) },
+    textAnchor: { start: 0, end: 0, snippet: anchorSnippet(block.text) },
   }));
 }
 
@@ -190,13 +188,14 @@ export function extractVisibleText(root: XmlNodeLike): string {
     parts.push(current);
     current = "";
   };
-  const walk = (node: XmlNodeLike): void => {
+  const walk = (node: XmlNodeLike, inNote: boolean): void => {
     if (node.nodeType === 3) {
       current += node.textContent ?? "";
       return;
     }
-    if (!isElement(node) || isExcluded(node, false)) return;
+    if (!isElement(node)) return;
     const tag = localNameOf(node).toLowerCase();
+    if (isExcluded(node, tag) || isFootnoteElement(node, tag, inNote)) return;
     if (tag === "br" || tag === "hr") {
       flush();
       parts.push(BLOCK_BOUNDARY);
@@ -204,19 +203,23 @@ export function extractVisibleText(root: XmlNodeLike): string {
     }
     const block = BLOCK_TAGS.has(tag);
     if (block) flush();
-    for (let i = 0; i < node.childNodes.length; i++) walk(node.childNodes[i]);
+    const nextInNote = inNote || tag === "note";
+    for (let i = 0; i < node.childNodes.length; i++) walk(node.childNodes[i], nextInNote);
     if (block) flush();
   };
   const documentElement = (root as unknown as { documentElement?: XmlNodeLike }).documentElement;
-  walk(documentElement ?? root);
+  walk(documentElement ?? root, false);
   flush();
   return parts.join(BLOCK_BOUNDARY).replace(new RegExp(`${BLOCK_BOUNDARY}+`, "g"), BLOCK_BOUNDARY);
 }
 
+async function parseCorpusDocument(source: string): Promise<Document> {
+  const document = await parseXmlText(source, "application/xml");
+  return hasParserError(document) ? parseXmlText(normalizeChapterMarkup(source), "text/html") : document;
+}
+
 export async function extractSearchText(source: string): Promise<string> {
-  let document = await parseXmlText(source, "application/xml");
-  if (hasParserError(document)) document = await parseXmlText(source, "text/html");
-  return extractVisibleText(document);
+  return extractVisibleText(await parseCorpusDocument(source));
 }
 
 export interface SearchTextSegment {
@@ -274,13 +277,14 @@ function extractVisibleTextSegments(root: XmlNodeLike): {
     flush();
     parts.push(BLOCK_BOUNDARY);
   };
-  const walk = (node: XmlNodeLike, projectable: boolean): void => {
+  const walk = (node: XmlNodeLike, projectable: boolean, inNote: boolean): void => {
     if (node.nodeType === 3) {
       append(node.textContent ?? "", projectable);
       return;
     }
-    if (!isElement(node) || isExcluded(node, false)) return;
+    if (!isElement(node)) return;
     const tag = localNameOf(node).toLowerCase();
+    if (isExcluded(node, tag) || isFootnoteElement(node, tag, inNote)) return;
     if (tag === "br" || tag === "hr") {
       boundary();
       return;
@@ -288,11 +292,12 @@ function extractVisibleTextSegments(root: XmlNodeLike): {
     const block = BLOCK_TAGS.has(tag);
     if (block) flush();
     const nextProjectable = projectable && !PROJECTION_EXCLUDED_TAGS.has(tag);
-    for (let i = 0; i < node.childNodes.length; i++) walk(node.childNodes[i], nextProjectable);
+    const nextInNote = inNote || tag === "note";
+    for (let i = 0; i < node.childNodes.length; i++) walk(node.childNodes[i], nextProjectable, nextInNote);
     if (block) flush();
   };
   const documentElement = (root as unknown as { documentElement?: XmlNodeLike }).documentElement;
-  walk(documentElement ?? root, true);
+  walk(documentElement ?? root, true, false);
   flush();
 
   const raw = parts.join(BLOCK_BOUNDARY);
@@ -348,9 +353,7 @@ export async function extractSearchTextSegments(source: string): Promise<{
   text: string;
   segments: SearchTextSegment[];
 }> {
-  let document = await parseXmlText(source, "application/xml");
-  if (hasParserError(document)) document = await parseXmlText(source, "text/html");
-  return extractVisibleTextSegments(document);
+  return extractVisibleTextSegments(await parseCorpusDocument(source));
 }
 
 /** NFKC/lower-case normalization; Unicode whitespace becomes one ASCII space. */
@@ -417,14 +420,19 @@ export function buildDocument(text: string): SearchDocument {
 }
 
 function anchorLength(value: string): number {
-  return Array.from(value).filter((point) => point !== BLOCK_BOUNDARY && !ANCHOR_WHITESPACE.test(point)).length;
+  let count = 0;
+  for (const point of value) if (point !== BLOCK_BOUNDARY && !ANCHOR_WHITESPACE.test(point)) count++;
+  return count;
 }
 
-function anchorSnippet(value: string, start = 0): string {
-  return Array.from(value.slice(start))
-    .filter((point) => !ANCHOR_WHITESPACE.test(point))
-    .slice(0, MAX_ANCHOR_SNIPPET_CODE_POINTS)
-    .join("");
+export function anchorSnippet(value: string): string {
+  let snippet = "", count = 0;
+  for (const point of value) {
+    if (point === BLOCK_BOUNDARY || ANCHOR_WHITESPACE.test(point)) continue;
+    snippet += point;
+    if (++count === MAX_ANCHOR_SNIPPET_CODE_POINTS) break;
+  }
+  return snippet;
 }
 
 /** Turn parsed blocks into a chapter object with global, reader-compatible anchors. */
@@ -436,28 +444,28 @@ export function createCorpusChapter(
     normalizerVersion: CORPUS_NORMALIZER_VERSION,
   },
 ): CorpusChapter {
-  const searchableBlocks = blocks.filter((block) => normalizeCorpusText(block.originalText).length > 0);
-  const text = searchableBlocks.map((block) => block.originalText).join(BLOCK_BOUNDARY)
-    .replace(new RegExp(`${BLOCK_BOUNDARY}+`, "g"), BLOCK_BOUNDARY);
-  const built = buildDocument(text);
-  const sourceBlocks = searchableBlocks.map((block) => block.originalText);
-  let cursor = 0;
-  const rebuilt = sourceBlocks.map((value, index) => {
-    const start = text.indexOf(value, cursor);
-    const actualStart = start < 0 ? cursor : start;
-    const end = actualStart + value.length;
-    cursor = end + (index < sourceBlocks.length - 1 ? 1 : 0);
-    const anchorStart = anchorLength(text.slice(0, actualStart));
+  const parts: string[] = [];
+  const rebuilt: CorpusBlock[] = [];
+  let rawOffset = 0, anchorStart = 0;
+  for (const block of blocks) {
+    const value = block.originalText;
+    const normalizedText = normalizeCorpusText(value);
+    if (!normalizedText) continue;
+    const start = rawOffset;
+    const end = start + value.length;
     const anchorEnd = anchorStart + anchorLength(value);
-    return {
-      ...searchableBlocks[index],
-      normalizedText: normalizeCorpusText(value),
-      originalRange: { start: actualStart, end },
+    parts.push(value);
+    rebuilt.push({
+      ...block,
+      normalizedText,
+      originalRange: { start, end },
       textAnchor: { start: anchorStart, end: anchorEnd, snippet: anchorSnippet(value) },
-    };
-  });
-  // Keep the buildDocument call above as a size/offset validation even for empty chapters.
-  void built;
+    });
+    rawOffset = end + BLOCK_BOUNDARY.length;
+    anchorStart = anchorEnd;
+  }
+  const text = parts.join(BLOCK_BOUNDARY);
+  buildDocument(text); // Validate chapter size and offsets.
   return { ...metadata, ...versions, text, blocks: rebuilt };
 }
 
@@ -467,9 +475,7 @@ export async function extractCorpusChapter(
   source: string,
   options: ExtractCorpusOptions = {},
 ): Promise<CorpusChapter> {
-  let document = await parseXmlText(source, "application/xml");
-  if (hasParserError(document)) document = await parseXmlText(source, "text/html");
-  const blocks = extractVisibleCorpus(document, options);
+  const blocks = extractVisibleCorpus(await parseCorpusDocument(source), options);
   return createCorpusChapter(metadata, blocks, {
     parserVersion: options.parserVersion ?? CORPUS_PARSER_VERSION,
     normalizerVersion: options.normalizerVersion ?? CORPUS_NORMALIZER_VERSION,

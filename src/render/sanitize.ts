@@ -1,7 +1,6 @@
 import { resolveArchiveHref, type ArchiveReferences } from "../core/archiveReferences";
-import { getSerializer } from "../core/parseXml";
-import { parseChapterDocument, STRIPPED_CHAPTER_TAGS } from "./chapterDocument";
-import { resolvePath, isFragmentOnly } from "../core/paths";
+import { chapterDomAttributeName, chapterElements, HTML_NAMESPACE, parseChapterDocument, serializeChapterDocument } from "./chapterDocument";
+import { resolvePath } from "../core/paths";
 import { hasAuthoredCssProperty, rewriteCssInlineWidths, rewriteCssUrls } from "./cssRewrite";
 import { isFullPageImage, linkedImagePage } from "./fullPageImage";
 import { findMultiImageGroups, isGalleryChapterBodyClass, multiImageGroupCss, parseAuthorCss } from "./imageGroup";
@@ -16,9 +15,10 @@ import {
   remoteImageAddress,
   type BookContentPermissions,
 } from "./bookContent/permissions";
-import { imageCandidates, prepareBookImages } from "./bookContent/remoteImages";
+import { prepareBookImages, rewriteChapterSrcset } from "./bookContent/remoteImages";
 import { applyBookScripts, readBookScripts } from "./bookContent/bookScripts";
 import { deferPlaybackSource, isPlaybackSource, MEDIA_PLAYER_CSS } from "./mediaMarkup";
+import { chapterAttributeAction, chapterResourceResolver, stripChapterElement } from "./sanitizePolicy";
 import type { TextProjectionPreferences } from "./textProjection/types";
 import {
   buildFontFallbackCss,
@@ -31,7 +31,6 @@ import {
   isSafeColor,
   LINKED_IMAGE_PAGES_CSS,
   parseChapterAst,
-  SAFE_INPUT_TYPES,
   sanitizeChapterAst,
   SCROLL_MODE_CSS,
   VIEWER_ID,
@@ -114,19 +113,24 @@ export interface SanitizeResult {
   precomputedProjection?: PrecomputedChapterProjection;
 }
 
-/**
- * XMLSerializer escapes `>` in text nodes as `&gt;`.  Chapter output is later
- * consumed as HTML, where `<style>` is a raw-text element and character
- * references are not decoded.  Restore only that serializer escape inside
- * style text; keeping `<` escaped prevents CSS text from introducing a real
- * `</style>` end tag.
- */
-function restoreStyleRawTextCombinators(serialized: string): string {
-  return serialized.replace(
-    /(<style\b[^>]*>)([\s\S]*?)(<\/style\s*>)/gi,
-    (_match, opening: string, text: string, closing: string) =>
-      `${opening}${text.replace(/&gt;/g, ">")}${closing}`
-  );
+function stripChapterComments(doc: Document): void {
+  if (typeof doc.createTreeWalker === "function") {
+    const walker = doc.createTreeWalker(doc, 0x80); // NodeFilter.SHOW_COMMENT
+    const comments: Node[] = [];
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) comments.push(node);
+    for (const comment of comments) comment.parentNode?.removeChild(comment);
+  } else {
+    // xmldom does not implement TreeWalker.
+    const walk = (node: Node): void => {
+      for (let child = node.firstChild; child;) {
+        const next = child.nextSibling;
+        if (child.nodeType === 8) node.removeChild(child);
+        else if (child.nodeType === 1) walk(child);
+        child = next;
+      }
+    };
+    walk(doc);
+  }
 }
 
 /** SVG 里除标题/说明/定义外只有一张 `<image>`：常见的封面和插图页包装。 */
@@ -312,12 +316,12 @@ async function sanitizeChapterWithPermissions(
   if (!root) {
     throw new Error("章节内容为空，无法渲染");
   }
+  stripChapterComments(doc);
   if (permission.javascriptEnabled) {
-    for (const el of Array.from(doc.getElementsByTagName("noscript"))) {
-      el.parentNode?.removeChild(el);
-    }
-    for (const el of Array.from(doc.getElementsByTagName("canvas"))) {
-      while (el.firstChild) el.removeChild(el.firstChild);
+    for (const el of chapterElements(root)) {
+      const tag = el.localName.toLowerCase();
+      if (tag === "noscript") el.parentNode?.removeChild(el);
+      if (tag === "canvas") el.textContent = "";
     }
   }
   const [images, scripts] = await Promise.all([
@@ -332,25 +336,15 @@ async function sanitizeChapterWithPermissions(
     const address = remoteImageAddress(href);
     return address ? images.urls.get(address) : undefined;
   } : undefined;
-  const resolveImage = (value: string) => /^data:image\//i.test(value) ? value
-    : externalResource(value) ? remoteImageFor?.(value)
-    : value ? urlFor(resolveArchiveHref(opts.archiveReferences, opts.basePath, value).path) : undefined;
+  const resolveResource = chapterResourceResolver(opts.basePath, opts.archiveReferences, urlFor, remoteImageFor);
   let hasMedia = false;
 
   // 1) 移除危险标签
-  for (const el of Array.from(doc.getElementsByTagName("*"))) {
+  for (const el of [root, ...chapterElements(root)]) {
+    if (!doc.contains(el)) continue;
     const tag = el.localName.toLowerCase();
-    if (tag === "input") {
-      const inputType = (el.getAttribute("type") ?? "").trim().toLowerCase();
-      if (!SAFE_INPUT_TYPES.has(inputType)) {
-        el.parentNode?.removeChild(el);
-        continue;
-      }
-    } else if (STRIPPED_CHAPTER_TAGS.has(tag)) {
-      el.parentNode?.removeChild(el);
-      continue;
-    }
-    if (tag === "meta" && Array.from(el.attributes).some(attr => attr.name.toLowerCase() === "http-equiv")) {
+    const attrs = Array.from(el.attributes);
+    if (stripChapterElement(tag, name => attrs.find(attr => chapterDomAttributeName(attr).toLowerCase() === name)?.value ?? null)) {
       el.parentNode?.removeChild(el);
       continue;
     }
@@ -360,57 +354,18 @@ async function sanitizeChapterWithPermissions(
       el.setAttribute("lang", el.getAttribute("xml:lang") ?? "");
     }
     let playbackHref: string | undefined;
-    for (const attr of Array.from(el.attributes)) {
-      const name = attr.name.toLowerCase();
-      if (name.startsWith("data-reader-media-")) {
-        el.removeAttribute(attr.name);
-        continue;
+    for (const attr of attrs) {
+      const name = chapterDomAttributeName(attr).toLowerCase();
+      const action = chapterAttributeAction(tag, name, attr.value);
+      if (action === "keep") continue;
+      let url: string | undefined;
+      if (action !== "remove") {
+        if (name === "src" && isPlaybackSource(el)) playbackHref = attr.value;
+        else url = action === "srcset" ? rewriteChapterSrcset(attr.value, resolveResource) : resolveResource(attr.value, action);
       }
-      if (name.startsWith("on") || name === "ping" || name === "srcdoc" || name === "attributionsrc" || (tag === "area" && name === "href")) {
-        el.removeAttribute(attr.name);
-        continue;
-      }
-      if (name === "srcset") {
-        const candidates = (tag === "img" || tag === "source") ? imageCandidates(attr.value).flatMap(candidate => {
-          const url = resolveImage(candidate.href);
-          return url ? [`${url} ${candidate.descriptor}`.trim()] : [];
-        }) : [];
-        if (candidates.length) el.setAttribute(attr.name, candidates.join(", "));
-        else el.removeAttribute(attr.name);
-        continue;
-      }
-      if (name === "src" || name === "poster" || name === "data" || name === "xlink:href" || (name === "href" && (tag === "image" || tag === "use"))) {
-        if (name === "src" && isPlaybackSource(el)) {
-          playbackHref = attr.value;
-          el.removeAttribute(attr.name);
-          continue;
-        }
-        const value = attr.value.trim();
-        if (!value) continue;
-        if (/^\s*javascript:/i.test(value)) {
-          el.removeAttribute(attr.name);
-          continue;
-        }
-        if (isFragmentOnly(value) || /^data:(?:image\/|font\/)/i.test(value)) continue;
-        if (externalResource(value)) {
-          const image = (tag === "img" || tag === "image" || name === "poster") ? remoteImageFor?.(value) : undefined;
-          if (image) el.setAttribute(attr.name, image);
-          else el.removeAttribute(attr.name);
-          continue;
-        }
-        const ref = opts.archiveReferences
-          ? resolveArchiveHref(opts.archiveReferences, opts.basePath, value)
-          : { path: resolvePath(opts.basePath, value), anchor: "" };
-        const url = urlFor(ref.path);
-        if (url) {
-          el.setAttribute(attr.name, url + (ref.anchor ? "#" + encodeURIComponent(ref.anchor) : ""));
-        } else {
-          el.removeAttribute(attr.name);
-        }
-      } else if (name === "href" && el.tagName.toLowerCase() === "a") {
-        const value = attr.value.trim();
-        if (/^\s*javascript:/i.test(value)) el.removeAttribute(attr.name);
-      }
+      if (!url) el.removeAttributeNode(attr);
+      else if (attr.namespaceURI) el.setAttributeNS(attr.namespaceURI, attr.name, url);
+      else el.setAttribute(attr.name, url);
     }
     if (playbackHref !== undefined) deferPlaybackSource(el, playbackHref, opts.basePath, opts.archiveReferences);
 
@@ -440,7 +395,7 @@ async function sanitizeChapterWithPermissions(
 
   // 4) 样式表
   const authorCssTexts: string[] = [];
-  for (const link of Array.from(doc.getElementsByTagName("link"))) {
+  for (const link of chapterElements(root, "link")) {
     const rel = (link.getAttribute("rel") ?? "").toLowerCase();
     if (/(?:^|\s)stylesheet(?:\s|$)/.test(rel)) {
       link.setAttribute("rel", "stylesheet");
@@ -476,7 +431,7 @@ async function sanitizeChapterWithPermissions(
   }
 
   // 4.5) 页内 <style> 块
-  for (const stEl of Array.from(doc.getElementsByTagName("style"))) {
+  for (const stEl of chapterElements(root, "style")) {
     const text = stEl.textContent;
     if (text) {
       authorCssTexts.push(text);
@@ -492,7 +447,14 @@ async function sanitizeChapterWithPermissions(
   }
 
   // 5) 把正文包进分页容器
-  const bodyEl = doc.getElementsByTagName("body")[0] ?? root;
+  const rootChildren = childElements(root) as Element[];
+  const head = rootChildren.find(el => el.localName.toLowerCase() === "head") ?? doc.createElementNS(HTML_NAMESPACE, "head");
+  if (root.firstChild !== head) root.insertBefore(head, root.firstChild);
+  const bodyEl = rootChildren.find(el => el.localName.toLowerCase() === "body") ?? doc.createElementNS(HTML_NAMESPACE, "body");
+  if (!bodyEl.parentNode) {
+    while (head.nextSibling) bodyEl.appendChild(head.nextSibling);
+    root.appendChild(bodyEl);
+  }
   const rawBgColor = bodyEl.getAttribute("bgcolor")?.trim() ?? "";
   const existingAuthorBg = bodyEl.getAttribute("data-reader-author-bgcolor")?.trim() ?? "";
   const candidateBg = rawBgColor || existingAuthorBg;
@@ -566,7 +528,7 @@ async function sanitizeChapterWithPermissions(
   };
   collect(viewer);
   for (const el of allEls) {
-    const tag = el.tagName.toLowerCase();
+    const tag = el.localName.toLowerCase();
     if (tag === "img" || tag === "svg") continue;
     if (insideFullpage(el) || ancestorHasWidth(el)) continue;
     const st = el.getAttribute("style");
@@ -600,7 +562,7 @@ async function sanitizeChapterWithPermissions(
     const linkedStyle = doc.createElement("style");
     linkedStyle.setAttribute("data-reader", "linked-image-pages");
     linkedStyle.textContent = LINKED_IMAGE_PAGES_CSS;
-    (doc.head ?? doc.getElementsByTagName("head")[0] ?? doc.documentElement).appendChild(linkedStyle);
+    head.appendChild(linkedStyle);
   }
   const imagePolicy = imageLayoutPolicy({
     readingMode: opts.settings.readingMode,
@@ -613,14 +575,12 @@ async function sanitizeChapterWithPermissions(
     const imgStyle = doc.createElement("style");
     imgStyle.setAttribute("data-reader", "fullpage-image");
     imgStyle.textContent = FULLPAGE_IMAGE_CSS;
-    const headForImg = doc.head ?? doc.getElementsByTagName("head")[0] ?? doc.documentElement;
-    headForImg.appendChild(imgStyle);
+    head.appendChild(imgStyle);
   }
 
   if (permission.javascriptEnabled) await applyBookScripts(doc, scripts, permission);
 
   // 6) 安全策略先于资源，阅读器样式最后覆盖。
-  const head = doc.head ?? doc.getElementsByTagName("head")[0] ?? doc.documentElement;
   const csp = doc.createElement("meta");
   csp.setAttribute("http-equiv", "Content-Security-Policy");
   csp.setAttribute("content", buildBookChapterCsp(opts.protocolScopePrefix));
@@ -642,12 +602,11 @@ async function sanitizeChapterWithPermissions(
   const fontFallback = doc.createElement("style");
   fontFallback.setAttribute("data-reader", "font-fallback");
   fontFallback.textContent = buildFontFallbackCss(opts.settings);
-  const fontHead = doc.getElementsByTagName("head")[0] ?? head;
-  const firstStylesheet = Array.from(fontHead.childNodes)
+  const firstStylesheet = Array.from(head.childNodes)
     .filter((node): node is Element => node.nodeType === 1).find(el =>
-      el.localName === "style" || (el.localName === "link" && /\bstylesheet\b/iu.test(el.getAttribute("rel") ?? ""))
+      el.localName.toLowerCase() === "style" || (el.localName.toLowerCase() === "link" && /\bstylesheet\b/iu.test(el.getAttribute("rel") ?? ""))
     ) ?? null;
-  fontHead.insertBefore(fontFallback, firstStylesheet);
+  head.insertBefore(fontFallback, firstStylesheet);
 
   const styleEl = doc.createElement("style");
   styleEl.setAttribute("data-reader", "overrides");
@@ -674,8 +633,7 @@ async function sanitizeChapterWithPermissions(
     head.appendChild(userStyleEl);
   }
 
-  const serialized = (await getSerializer()).serializeToString(doc);
-  const html = restoreStyleRawTextCombinators(serialized);
+  const html = serializeChapterDocument(doc);
   return {
     html,
     issues,

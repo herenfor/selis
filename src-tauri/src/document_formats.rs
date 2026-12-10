@@ -376,6 +376,69 @@ fn write_part(
     });
     Ok(())
 }
+const TEXT_PROBE_BYTES: usize = 65_536;
+const MAX_UTF16_PROBE_BYTES: usize = 1024 * 1024;
+
+fn is_valid_utf8_prefix(bytes: &[u8]) -> bool {
+    match std::str::from_utf8(bytes) {
+        Ok(_) => true,
+        Err(error) => error.error_len().is_none(),
+    }
+}
+
+fn utf16_without_bom(first: &[u8], mut rest: impl Read) -> std::io::Result<Option<&'static encoding_rs::Encoding>> {
+    use encoding_rs::{UTF_16BE, UTF_16LE};
+    if first.len() < 4 || (!first.contains(&0) && (first.len() < TEXT_PROBE_BYTES || is_valid_utf8_prefix(first))) {
+        return Ok(None);
+    }
+    // Scan in aligned windows until there is evidence, even if the first line
+    // spans many windows. Streaming decoders preserve split surrogate pairs.
+    let encodings = [UTF_16BE, UTF_16LE];
+    let mut decoders = encodings.map(|encoding| Some(encoding.new_decoder_without_bom_handling()));
+    let mut decoded = String::with_capacity(first.len() * 2 + 4);
+    let mut more = Vec::new();
+    let mut sample = first;
+    let mut scanned = first.len();
+    let mut at_start = true;
+    loop {
+        let last = sample.len() < TEXT_PROBE_BYTES || scanned >= MAX_UTF16_PROBE_BYTES;
+        let mut zeros = [0, 0];
+        for (i, &byte) in sample.iter().enumerate() {
+            zeros[i % 2] += usize::from(byte == 0);
+        }
+        let mut scores = [None; 2];
+        for (parity, candidate) in decoders.iter_mut().enumerate() {
+            let Some(decoder) = candidate else { continue };
+            decoded.clear();
+            let (_, _, malformed) = decoder.decode_to_string(sample, &mut decoded, last);
+            let mut lines = 0;
+            if malformed || decoded.chars().any(|ch| match ch {
+                '\r' | '\n' => { lines += 1; false }
+                '\t' | '\x0c' => false,
+                _ => ch.is_control() || matches!(ch, '\u{fffe}' | '\u{ffff}'),
+            }) {
+                *candidate = None;
+                continue;
+            }
+            let high = zeros[parity];
+            if lines > 0 || (at_start && high > sample.len() / 5 && high > zeros[1 - parity]) {
+                scores[parity] = Some((lines, high));
+            }
+        }
+        match scores[0].cmp(&scores[1]) {
+            Ordering::Greater => return Ok(Some(encodings[0])),
+            Ordering::Less => return Ok(Some(encodings[1])),
+            Ordering::Equal if last || decoders.iter().all(Option::is_none) => return Ok(None),
+            Ordering::Equal => (),
+        }
+        more.clear();
+        (&mut rest).take(TEXT_PROBE_BYTES as u64).read_to_end(&mut more)?;
+        scanned += more.len();
+        sample = &more;
+        at_start = false;
+    }
+}
+
 /// Anonymous temporary ZIP is a reading-resource container, not an EPUB or a permanent converted copy.
 /// File ownership passes to the existing window-owned ZIP session; close/failure removes it automatically.
 pub fn text_archive(
@@ -383,39 +446,22 @@ pub fn text_archive(
     requested: Option<&str>,
     title: &str,
 ) -> Result<File, String> {
-    use encoding_rs::{Encoding, UTF_16BE, UTF_16LE, UTF_8};
-    let mut sample = vec![0; 65536];
-    let n = source.read(&mut sample).map_err(|e| e.to_string())?;
-    sample.truncate(n);
+    use encoding_rs::Encoding;
+    let mut sample = Vec::new();
+    (&mut source).take(TEXT_PROBE_BYTES as u64).read_to_end(&mut sample).map_err(|e| e.to_string())?;
     let encoding = if let Some(label) = requested.filter(|s| *s != "auto") {
         Encoding::for_label(label.as_bytes()).ok_or("不支持的文本编码")?
-    } else if sample.starts_with(&[0xff, 0xfe]) {
-        UTF_16LE
-    } else if sample.starts_with(&[0xfe, 0xff]) {
-        UTF_16BE
-    } else if sample.starts_with(&[0xef, 0xbb, 0xbf]) {
-        UTF_8
-    } else if sample.len() > 4
-        && sample
-            .iter()
-            .skip(1)
-            .step_by(2)
-            .filter(|b| **b == 0)
-            .count()
-            > sample.len() / 5
-    {
-        UTF_16LE
-    } else if sample.len() > 4
-        && sample.iter().step_by(2).filter(|b| **b == 0).count() > sample.len() / 5
-    {
-        UTF_16BE
+    } else if let Some((encoding, _)) = Encoding::for_bom(&sample) {
+        encoding
+    } else if let Some(encoding) = utf16_without_bom(&sample, &mut source).map_err(|e| e.to_string())? {
+        encoding
     } else {
         // chardetng 1.0 made both implicit 0.x switches explicit. Keep the 0.1
         // verdict exactly: ISO-2022-JP stays a candidate (plain text reading,
         // not web content) and a UTF-8 guess stays allowed.
         let mut detector =
             chardetng::EncodingDetector::new(chardetng::Iso2022JpDetection::Allow);
-        detector.feed(&sample, n < 65536);
+        detector.feed(&sample, sample.len() < TEXT_PROBE_BYTES);
         detector.guess(None, chardetng::Utf8Detection::Allow)
     };
     source.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
@@ -517,6 +563,53 @@ pub fn text_archive(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn detects_bomless_cjk_utf16_without_misclassifying_utf8_or_gb18030() {
+        for newline in ["\n", "\r\n"] {
+            let original = format!("中文測試繁體中文書籍𠮷{newline}春眠不覺曉處處聞啼鳥");
+            for (label, encode) in [("utf-16le", u16::to_le_bytes as fn(u16) -> [u8; 2]), ("utf-16be", u16::to_be_bytes)] {
+                let bytes: Vec<_> = original.encode_utf16().flat_map(encode).collect();
+                assert!(bytes.iter().filter(|&&b| b == 0).count() < bytes.len() / 5);
+                let file = text_archive(std::io::Cursor::new(bytes), None, "Test").unwrap();
+                let mut zip = ZipArchive::new(file).unwrap();
+                let meta: serde_json::Value = serde_json::from_reader(zip.by_name("__reader__/document.json").unwrap()).unwrap();
+                assert_eq!(meta["encoding"], label);
+                assert_eq!(meta["replacements"], false);
+                let mut html = String::new();
+                zip.by_name(meta["parts"][0]["path"].as_str().unwrap()).unwrap().read_to_string(&mut html).unwrap();
+                assert!(original.lines().all(|line| html.contains(line)));
+            }
+            let (gb, _, _) = encoding_rs::GB18030.encode(&original);
+            assert!(utf16_without_bom(&gb, std::io::empty()).unwrap().is_none());
+            assert!(utf16_without_bom(original.as_bytes(), std::io::empty()).unwrap().is_none());
+        }
+    }
+
+    #[test]
+    fn detects_bomless_cjk_utf16_when_first_newline_is_past_the_probe_window() {
+        // The first window ends with the high surrogate of 𠮷 and has no NULs.
+        let prefix = "中文".repeat(TEXT_PROBE_BYTES / 4 - 1) + "章𠮷" + &"繁體".repeat(TEXT_PROBE_BYTES / 4);
+        for newline in ["\n", "\r\n"] {
+            let text = format!("{prefix}{newline}春眠不覺曉");
+            for (label, encode) in [
+                ("utf-16le", u16::to_le_bytes as fn(u16) -> [u8; 2]),
+                ("utf-16be", u16::to_be_bytes),
+            ] {
+                let bytes: Vec<_> = text.encode_utf16().flat_map(encode).collect();
+                assert!(!bytes[..2 * TEXT_PROBE_BYTES].contains(&0));
+                let file = text_archive(std::io::Cursor::new(bytes), None, "Test").unwrap();
+                let mut zip = ZipArchive::new(file).unwrap();
+                let meta: serde_json::Value = serde_json::from_reader(zip.by_name("__reader__/document.json").unwrap()).unwrap();
+                assert_eq!(meta["encoding"], label);
+                assert_eq!(meta["replacements"], false);
+                let mut last = String::new();
+                let part = meta["parts"].as_array().unwrap().last().unwrap();
+                zip.by_name(part["path"].as_str().unwrap()).unwrap().read_to_string(&mut last).unwrap();
+                assert!(last.contains("春眠不覺曉"));
+            }
+        }
+    }
+
     #[test]
     fn source_text_encoding_stream_boundaries_and_literal_markup() {
         let cases = [

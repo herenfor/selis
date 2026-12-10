@@ -6,7 +6,9 @@ import {
   CORPUS_PARSER_VERSION,
   buildDocument,
   createCorpusChapter,
+  extractCorpusChapter,
   extractSearchText,
+  extractSearchTextSegments,
   extractVisibleCorpus,
   normalizeCorpusText,
 } from "./corpus";
@@ -34,6 +36,27 @@ describe("shared visible corpus", () => {
     const document = await parseXmlText("<body><p>正文</p><aside epub:type='footnote'>注释</aside></body>", "application/xml");
     expect(extractVisibleCorpus(document).map((block) => block.contentType)).toEqual(["paragraph"]);
     expect(extractVisibleCorpus(document, { includeFootnotes: true }).map((block) => block.contentType)).toEqual(["paragraph", "footnote"]);
+  });
+
+  it("excludes note asides at any depth but keeps the note label and standalone asides", async () => {
+    const source = "<body><p>甲<note>标<span><aside>隐藏</aside></span></note>乙</p><aside>旁白</aside><p>😀末</p></body>";
+    const expected = `甲标乙${BLOCK_BOUNDARY}旁白${BLOCK_BOUNDARY}😀末`;
+    expect(await extractSearchText(source)).toBe(expected);
+    const projected = await extractSearchTextSegments(source);
+    expect(projected.text).toBe(expected);
+    expect(projected.segments.map(({ start, end }) => expected.slice(start, end))).toEqual(["甲", "标", "乙", "旁白", "😀末"]);
+    const doc = await parseXmlText(source);
+    expect(extractVisibleCorpus(doc).map(({ originalText }) => originalText)).toEqual(["甲标乙", "旁白", "😀末"]);
+    expect(extractVisibleCorpus(doc, { includeFootnotes: true }).find(({ contentType }) => contentType === "footnote")?.originalText).toBe("隐藏");
+  });
+
+  it("normalizes an empty hidden aside before recovering malformed chapter HTML", async () => {
+    const source = "<html><body><note><aside/>可见</note><p>尾声<br></p></body></html>";
+    const text = `可见${BLOCK_BOUNDARY}尾声`;
+    expect(await extractSearchText(source)).toBe(text + BLOCK_BOUNDARY);
+    expect((await extractSearchTextSegments(source)).text).toBe(text + BLOCK_BOUNDARY);
+    const chapter = await extractCorpusChapter({ bookFingerprint: "book", chapterPath: "loose.xhtml", chapterTitle: "章", spineIndex: 0 }, source);
+    expect(chapter.text).toBe(text);
   });
 
   it("preserves semantic parent types through nested blocks and line breaks", async () => {
@@ -96,5 +119,16 @@ describe("shared visible corpus", () => {
     );
     expect(chapter.blocks[0].originalRange).toEqual({ start: 0, end: text.length });
     expect(chapter.blocks[0].textAnchor.end).toBe(Array.from(text).length);
+  });
+
+  it("advances UTF-16 and anchor offsets independently through repeated blocks", async () => {
+    const doc = await parseXmlText(`<body>${"<p> 😀甲 </p><p>　</p>".repeat(512)}<p>尾</p></body>`);
+    const chapter = createCorpusChapter(
+      { bookFingerprint: "book", chapterPath: "many.xhtml", chapterTitle: "章", spineIndex: 0 },
+      extractVisibleCorpus(doc),
+    );
+    expect(chapter.blocks).toHaveLength(513);
+    expect(chapter.blocks[511]).toMatchObject({ originalRange: { start: 3066, end: 3071 }, textAnchor: { start: 1022, end: 1024, snippet: "😀甲" } });
+    expect(chapter.blocks[512]).toMatchObject({ originalRange: { start: 3072, end: 3073 }, textAnchor: { start: 1024, end: 1025, snippet: "尾" } });
   });
 });

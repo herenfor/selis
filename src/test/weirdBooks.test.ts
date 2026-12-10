@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { zipSync, strToU8 } from "fflate";
 import { buildEpub } from "./fixtures";
 import { loadBook, nextLinearIndex } from "../core/book";
+import { deobfuscateFont } from "../core/fonts";
 import { decodeBytes } from "../render/resources";
 import { sanitizeChapter } from "../render/sanitize";
 import { DEFAULT_SETTINGS } from "../render/settings";
@@ -68,6 +69,48 @@ describe("怪书：mimetype", () => {
 });
 
 describe("怪书：加密声明", () => {
+  it("IDPF hashes the identifier without XML whitespace", async () => {
+    // SHA-1("abc"), repeated over the obfuscated prefix of an all-zero font.
+    const key = Uint8Array.of(0xa9, 0x99, 0x3e, 0x36, 0x47, 0x06, 0x81, 0x6a, 0xba, 0x3e,
+      0x25, 0x71, 0x78, 0x50, 0xc2, 0x6c, 0x9c, 0xd0, 0xd8, 0x9d);
+    const obfuscated = Uint8Array.from({ length: 1041 }, (_, i) => i < 1040 ? key[i % 20] : 42);
+    const expected = new Uint8Array(1041);
+    expected[1040] = 42;
+    expect(await deobfuscateFont(obfuscated, "a\u0020b\u0009\u000d\u000ac")).toEqual(expected);
+  });
+
+  it.each([false, true])("restores Adobe-obfuscated fonts (selective: %s)", async (selective) => {
+    const path = "OEBPS/font.otf";
+    // UUID key is 00 01 ... 0f; the byte after the 1024-byte prefix is unchanged.
+    const obfuscated = Uint8Array.from({ length: 1025 }, (_, i) => i < 1024 ? i % 16 : 42);
+    const book = await loadBook(rawEpub({
+      opf: `<package version="3.0" unique-identifier="uid">
+        <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+          <dc:identifier id="uid">urn:uuid:00010203-0405-0607-0809-\n0A0B0C0D0E0F</dc:identifier>
+          <dc:identifier>urn:isbn:9780000000000</dc:identifier>
+        </metadata>
+        <manifest>
+          <item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+          <item id="font" href="font.otf" media-type="font/otf"/>
+        </manifest>
+        <spine><itemref idref="c1"/></spine>
+      </package>`,
+      extra: {
+        "OEBPS/ch1.xhtml": strToU8(CH),
+        [path]: obfuscated,
+        "META-INF/encryption.xml": strToU8(`<encryption><EncryptedData>
+          <EncryptionMethod Algorithm="http://ns.adobe.com/pdf/enc#RC"/>
+          <CipherData><CipherReference URI="${path}"/></CipherData>
+        </EncryptedData></encryption>`),
+      },
+    }), { selective });
+    await book.ensureResources?.([path]);
+    const expected = new Uint8Array(1025);
+    expected[1024] = 42;
+    expect(book.resources.get(path)?.data).toEqual(expected);
+    book.archive?.close();
+  });
+
   it("未知加密算法 → 记录 issue 且书仍可读", async () => {
     const bytes = rawEpub({
       opf: `<package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="uid">

@@ -7,7 +7,7 @@ import { findElements } from "./xml";
 import { parseXmlText, hasParserError } from "./parseXml";
 import { normalizePath, resolvePath, isExternalUrl, isFragmentOnly, splitHref } from "./paths";
 import { isFontMediaType, isProtocolStreamableMediaType, guessMediaType } from "./mime";
-import { deobfuscateFont } from "./fonts";
+import { ADOBE_OBFUSCATION, deobfuscateFont, IDPF_OBFUSCATION, type FontObfuscation } from "./fonts";
 import { createArchiveClient, type ArchiveClient } from "./selectiveArchive";
 import { archiveBootstrapPaths } from "./archiveBootstrapPaths";
 import {
@@ -262,12 +262,12 @@ export function resolveTocHrefs(
 
 /** 解析 META-INF/encryption.xml：返回受保护资源路径与算法，识别字体混淆与 DRM。 */
 async function parseEncryption(
-  files: Map<string, { name: string; data: Uint8Array }>,
+  xml: string | undefined,
   issues: BookIssue[],
   references?: ArchiveReferences
-): Promise<{ obfuscated: string[]; drm: boolean }> {
-  const xml = getText(files, "META-INF/encryption.xml");
-  if (!xml) return { obfuscated: [], drm: false };
+): Promise<{ obfuscated: Map<string, FontObfuscation>; drm: boolean }> {
+  const obfuscated = new Map<string, FontObfuscation>();
+  if (!xml) return { obfuscated, drm: false };
   const doc = await parseXmlText(xml);
   if (hasParserError(doc)) {
     issues.push({
@@ -275,9 +275,8 @@ async function parseEncryption(
       source: "encryption.xml",
       message: "encryption.xml 解析失败，按无加密处理",
     });
-    return { obfuscated: [], drm: false };
+    return { obfuscated, drm: false };
   }
-  const obfuscated: string[] = [];
   let drm = false;
   const dataEls = findElements(doc.documentElement, "EncryptedData");
   for (const ed of dataEls) {
@@ -287,8 +286,8 @@ async function parseEncryption(
     const uri = refEl?.getAttribute("URI") ?? "";
     const path = uri ? (archiveRootPath(references, uri) || uri) : "";
     if (!path) continue;
-    if (/idpf\.org\/2008\/embedding/i.test(algo)) {
-      obfuscated.push(path);
+    if (algo === IDPF_OBFUSCATION || algo === ADOBE_OBFUSCATION) {
+      obfuscated.set(path, algo);
     } else if (/adept|9c5c/i.test(algo)) {
       drm = true;
       issues.push({
@@ -306,6 +305,32 @@ async function parseEncryption(
   }
   return { obfuscated, drm };
 }
+
+async function restoreFont(
+  resource: Resource,
+  algorithm: FontObfuscation,
+  identifier: string,
+  issues: BookIssue[],
+): Promise<void> {
+  if (!isFontMediaType(resource.mediaType)) {
+    issues.push({
+      kind: "book_error",
+      source: "encryption.xml",
+      message: `声明混淆的资源 "${resource.path}" 不是字体，已跳过`,
+    });
+    return;
+  }
+  try {
+    resource.data = await deobfuscateFont(resource.data, identifier, algorithm);
+  } catch (e) {
+    issues.push({
+      kind: "reader_error",
+      source: "fonts",
+      message: `字体混淆还原失败：${resource.path}（${(e as Error).message}）`,
+    });
+  }
+}
+
 function fallbackTocFromSpine(
   parsed: ParsedOpf,
   opfPath: string,
@@ -438,7 +463,7 @@ export async function loadBookSelectiveWithArchive(
     const containerData = initFiles.get("META-INF/container.xml");
     const opfPath = archiveRootPath(
       references,
-      assertContainer(containerData ? bytesToText(containerData) : null),
+      await assertContainer(containerData ? bytesToText(containerData) : null),
     );
     const opfFiles = archiveClient.directory.has(opfPath)
       ? await archiveClient.extract([opfPath])
@@ -452,22 +477,13 @@ export async function loadBookSelectiveWithArchive(
     issues.push(...parsed.issues);
 
     // ---- 加密 / 字体混淆 / DRM ----
-    let obfuscated: string[] = [];
-    if (archiveClient.directory.has("META-INF/encryption.xml")) {
-      const encFiles = await archiveClient.extract(["META-INF/encryption.xml"]);
-      const encData = encFiles.get("META-INF/encryption.xml");
-      if (encData) {
-        const encMap = new Map([
-          ["META-INF/encryption.xml", { name: "META-INF/encryption.xml", data: encData }],
-        ]);
-        const encResult = await parseEncryption(encMap, issues, references);
-        if (encResult.drm) {
-          throw new DrmError("此书受 DRM 保护，无法打开");
-        }
-        obfuscated = encResult.obfuscated;
-      }
-    }
-    const obfuscatedFonts = new Set(obfuscated);
+    const encPath = "META-INF/encryption.xml";
+    const encData = archiveClient.directory.has(encPath)
+      ? (await archiveClient.extract([encPath])).get(encPath)
+      : undefined;
+    const { obfuscated, drm } = await parseEncryption(encData && bytesToText(encData), issues, references);
+    if (drm) throw new DrmError("此书受 DRM 保护，无法打开");
+    const uniqueId = parsed.metadata.identifier;
 
     // 原生 Android 只解 buildToc 实际使用的首个 nav/NCX；Web/Windows 保持
     // 历史上所有 manifest 文本条目的首轮快速解压。
@@ -540,17 +556,14 @@ export async function loadBookSelectiveWithArchive(
       }
       const mediaType = item.mediaType || guessMediaType(path);
       const preloadedData = extractedTextMap.get(path);
-      if (preloadedData) {
-        resources.set(path, { path, data: preloadedData, mediaType, loaded: true });
-      } else {
-        resources.set(path, { path, data: new Uint8Array(0), mediaType, loaded: false });
-      }
+      const res = { path, data: preloadedData ?? new Uint8Array(0), mediaType, loaded: !!preloadedData };
+      const algorithm = obfuscated.get(path);
+      if (preloadedData && algorithm) await restoreFont(res, algorithm, uniqueId, issues);
+      resources.set(path, res);
     }
 
     // ---- 封面与初始章节识别 ----
     const coverHref = selectCoverHref(parsed.manifest, parsed.metaPairs, opfPath, resources, references);
-
-    const uniqueId = parsed.metadata.identifier;
 
     /**
      * 同一路径的按需解压只保留一个 Promise。并发调用命中同一批资源时复用
@@ -587,20 +600,9 @@ export async function loadBookSelectiveWithArchive(
               const data = batchResult.get(p);
               const res = resources.get(p);
               if (!res || data === undefined) continue;
-              if (obfuscatedFonts.has(p) && isFontMediaType(res.mediaType)) {
-                try {
-                  res.data = await deobfuscateFont(data, uniqueId);
-                } catch (e) {
-                  res.data = data;
-                  issues.push({
-                    kind: "reader_error",
-                    source: "fonts",
-                    message: `字体混淆还原失败：${p}（${(e as Error).message}）`,
-                  });
-                }
-              } else {
-                res.data = data;
-              }
+              res.data = data;
+              const algorithm = obfuscated.get(p);
+              if (algorithm) await restoreFont(res, algorithm, uniqueId, issues);
               res.loaded = true;
             }
             resolveBatch();
@@ -645,7 +647,7 @@ export async function loadBookSelectiveWithArchive(
           const res = resources.get(path);
           if (!res) return undefined;
           // Obfuscated EPUB fonts must stay on JS de-obfuscation + blob URLs.
-          if (obfuscatedFonts.has(path)) return undefined;
+          if (obfuscated.has(path)) return undefined;
           if (!isProtocolStreamableMediaType(res.mediaType, path)) return undefined;
           return archiveClient.protocolUrlFor?.(path);
         }
@@ -794,7 +796,7 @@ export async function loadBook(bytes: Uint8Array, options: BookOptions = {}): Pr
   const references = detectArchiveReferences(files);
 
   const containerXml = getText(files, "META-INF/container.xml");
-  const opfPath = archiveRootPath(references, assertContainer(containerXml));
+  const opfPath = archiveRootPath(references, await assertContainer(containerXml));
   const opfXml = getText(files, opfPath);
   assertOpf(opfXml, opfPath);
   const opfDoc = await parseXmlText(opfXml, "application/xml");
@@ -838,30 +840,14 @@ export async function loadBook(bytes: Uint8Array, options: BookOptions = {}): Pr
   const coverHref = selectCoverHref(parsed.manifest, parsed.metaPairs, opfPath, resources, references);
 
   // ---- 加密 / 字体混淆 / DRM ----
-  const { obfuscated, drm } = await parseEncryption(files, issues, references);
+  const { obfuscated, drm } = await parseEncryption(getText(files, "META-INF/encryption.xml"), issues, references);
   if (drm) {
     throw new DrmError("此书受 DRM 保护，无法打开");
   }
   const uniqueId = parsed.metadata.identifier;
-  for (const p of obfuscated) {
+  for (const [p, algorithm] of obfuscated) {
     const res = resources.get(p);
-    if (res && isFontMediaType(res.mediaType)) {
-      try {
-        res.data = await deobfuscateFont(res.data, uniqueId);
-      } catch (e) {
-        issues.push({
-          kind: "reader_error",
-          source: "fonts",
-          message: `字体混淆还原失败：${p}（${(e as Error).message}）`,
-        });
-      }
-    } else if (res) {
-      issues.push({
-        kind: "book_error",
-        source: "encryption.xml",
-        message: `声明混淆的资源 "${p}" 不是字体，已跳过`,
-      });
-    }
+    if (res) await restoreFont(res, algorithm, uniqueId, issues);
   }
 
   // ---- 目录 ----

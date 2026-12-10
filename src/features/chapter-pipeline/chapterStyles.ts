@@ -6,7 +6,6 @@ import { DEFAULT_SETTINGS, TEXT_MEASURE, type ReaderSettings } from "../../rende
  * 无脚本章节中，以支持作者 CSS 的 :enabled/:disabled/:checked 状态。
  * 空 type 是 HTML 的 text 默认值，因此与显式 text 同等处理。
  */
-export const SAFE_INPUT_TYPES = new Set(["", "text", "checkbox", "radio"]);
 
 export const VIEWER_ID = "epub-viewer";
 export const VIEWER_TAG = "epub-viewer";

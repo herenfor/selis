@@ -69,6 +69,20 @@ describe("parseNav: 前端式目录（div 布局）", () => {
     const toc = parseNav(doc.documentElement);
     expect(toc.map((t) => t.label)).toEqual(["第一章"]);
   });
+
+  it("builds a flat-layout TOC without traversing earlier branches for each link", async () => {
+    const doc = await parseXmlText(wrap(`<nav><div id="earlier"><a>前章</a></div>${
+      Array.from({ length: 64 }, (_, i) => `<div><a href="ch${i}.xhtml">章${i}</a><div><a>节${i}</a></div></div>`).join("")
+    }</nav>`));
+    const earlier = doc.getElementById("earlier")!;
+    const children = earlier.childNodes;
+    let visits = 0;
+    Object.defineProperty(earlier, "childNodes", { get: () => { visits++; return children; } });
+    const toc = parseNav(doc.documentElement);
+    expect(toc).toHaveLength(65);
+    expect(toc.at(-1)).toEqual({ label: "章63", href: "ch63.xhtml", children: [{ label: "节63", href: "", children: [] }] });
+    expect(visits).toBeLessThanOrEqual(10);
+  });
 });
 
 describe("parseNav: 标准结构容错", () => {

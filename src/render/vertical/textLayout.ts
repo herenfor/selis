@@ -83,9 +83,12 @@ export class VerticalTextLayout {
     if (!position || !this.root.contains(position.node)) return { status: "unresolved" };
     const text = position.node.data;
     let start = position.rawOffset;
-    // End-of-text anchors refer to the last visible code point, not an empty Range.
-    if (start === text.length) start = Math.max(0, start - (text.codePointAt(start - 2)! > 0xffff ? 2 : 1));
-    if (start >= text.length) return { status: "unresolved" };
+    // The chapter-end boundary can sit after collapsed spaces or blank lines.
+    if (offset === this.index.totalChars || start === text.length) {
+      while (start > 0 && /\p{White_Space}/u.test(text[start - 1])) start--;
+      start -= (text.codePointAt(start - 2) ?? 0) > 0xffff ? 2 : 1;
+    }
+    if (start < 0 || start >= text.length) return { status: "unresolved" };
     const range = this.root.ownerDocument.createRange();
     range.setStart(position.node, start);
     range.setEnd(position.node, start + (text.codePointAt(start)! > 0xffff ? 2 : 1));

@@ -95,7 +95,11 @@ static int copy_allocated_string(char *value, char *out, size_t cap, size_t *nee
 }
 
 static int validate_mobi(MOBIData *m) {
-    if (m == NULL || m->rh == NULL || !mobi_exists_mobiheader(m)) {
+    if (m == NULL || m->rh == NULL || m->ph == NULL) {
+        return MOBI_ADAPTER_ERR_UNSUPPORTED;
+    }
+    const int palmdoc = strcmp(m->ph->type, "TEXt") == 0 && strcmp(m->ph->creator, "REAd") == 0;
+    if (!mobi_is_mobipocket(m) && !palmdoc) {
         return MOBI_ADAPTER_ERR_UNSUPPORTED;
     }
     /* Any non-zero PalmDOC encryption value is rejected before rawml parse. */
@@ -117,7 +121,7 @@ static int validate_mobi(MOBIData *m) {
         return MOBI_ADAPTER_ERR_UNSUPPORTED;
     }
     const size_t version = mobi_get_fileversion(m);
-    if (version != 6 && version != 8) {
+    if (version < 1 || version > 8) {
         return MOBI_ADAPTER_ERR_UNSUPPORTED;
     }
     const uint16_t compression = m->rh->compression_type;

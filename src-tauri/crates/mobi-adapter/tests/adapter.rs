@@ -319,6 +319,64 @@ fn encrypted_and_synthetic_nonzero_encryption_are_rejected() {
 }
 
 #[test]
+fn accepts_palmdoc_and_mobipocket_versions_one_through_eight() {
+    let dir = tempfile::tempdir().unwrap();
+    for version in 1..=8 {
+        let bytes = tiny_book(version, 0, false);
+        let source = || Source::from_reader(Box::new(Cursor::new(bytes.clone())), bytes.len() as u64).unwrap();
+        let meta = inspect(source(), &Limits::default()).unwrap();
+        assert_eq!(meta.format_version, version);
+        let out = dir.path().join(format!("v{version}.epub"));
+        assert_eq!(convert(source(), &out, &Limits::default(), &CancelToken::new()).unwrap().format_version, version);
+    }
+    for (bytes, expected) in [
+        (tiny_book(1, 2, false), MobiErrorCode::Encrypted),
+        (tiny_book(4, 3, false), MobiErrorCode::Encrypted),
+        (tiny_book(5, 0, true), MobiErrorCode::Dictionary),
+        (tiny_book(9, 0, false), MobiErrorCode::Unsupported),
+    ] {
+        let len = bytes.len() as u64;
+        let source = Source::from_reader(Box::new(Cursor::new(bytes)), len).unwrap();
+        assert_eq!(inspect(source, &Limits::default()).unwrap_err().code(), expected);
+    }
+}
+
+fn tiny_book(version: u32, encryption: u16, dictionary: bool) -> Vec<u8> {
+    let text = b"<html><body><p>Tiny book</p></body></html>";
+    let mut record = vec![0; 16];
+    record[..2].copy_from_slice(&1u16.to_be_bytes()); // Uncompressed PalmDOC text.
+    record[4..8].copy_from_slice(&(text.len() as u32).to_be_bytes());
+    record[8..10].copy_from_slice(&1u16.to_be_bytes());
+    record[10..12].copy_from_slice(&4096u16.to_be_bytes());
+    record[12..14].copy_from_slice(&encryption.to_be_bytes());
+    if version > 1 {
+        let mut mobi = vec![0xff; 232];
+        mobi[..4].copy_from_slice(b"MOBI");
+        mobi[4..8].copy_from_slice(&232u32.to_be_bytes());
+        mobi[8..12].copy_from_slice(&2u32.to_be_bytes());
+        mobi[12..16].copy_from_slice(&65001u32.to_be_bytes());
+        mobi[20..24].copy_from_slice(&version.to_be_bytes());
+        mobi[68..76].fill(0); // No full-name field.
+        mobi[112..116].fill(0); // No EXTH header.
+        mobi[226..228].fill(0); // No trailing text-record flags.
+        if dictionary {
+            mobi[24..28].copy_from_slice(&1u32.to_be_bytes());
+        }
+        record.extend(mobi);
+    }
+    let mut bytes = vec![0; 96]; // 78-byte PDB header, two records, two-byte gap.
+    bytes[..4].copy_from_slice(b"Tiny");
+    bytes[60..68].copy_from_slice(if version == 1 { b"TEXtREAd" } else { b"BOOKMOBI" });
+    bytes[76..78].copy_from_slice(&2u16.to_be_bytes());
+    bytes[78..82].copy_from_slice(&96u32.to_be_bytes());
+    bytes[86..90].copy_from_slice(&(96 + record.len() as u32).to_be_bytes());
+    bytes[93] = 1;
+    bytes.extend(record);
+    bytes.extend(text);
+    bytes
+}
+
+#[test]
 fn bounded_window_never_reads_outside_slice() {
     let Some(path) = fixture("MOBI6") else {
         eprintln!("skip: MOBI_ADAPTER_MOBI6 is not set");

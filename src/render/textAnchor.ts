@@ -3,9 +3,9 @@
  * module only observes the chapter DOM and maps normalized text positions to
  * text nodes; it never writes DOM/style values or changes layout.
  */
+import { RUBY_ANNOTATION_SELECTOR } from "../core/rubyText";
 import { projectRubyQuote, type RubyQuote, type SourceTextSlice } from "./rubyQuote";
 import type { NodeProjection } from "./textProjection/nodeProjection";
-
 
 export const MAX_ANCHOR_SNIPPET_CODE_POINTS = 32;
 export const MAX_ANCHOR_TEXT_OFFSET = Number.MAX_SAFE_INTEGER;
@@ -13,6 +13,8 @@ export const MAX_ANCHOR_TEXT_OFFSET = Number.MAX_SAFE_INTEGER;
 export interface TextAnchorData {
   textOffset: number | null;
   textSnippet: string | null;
+  /** Transient search/chunk coordinates. Saved reader positions use DOM coordinates. */
+  textCoordinates?: "corpus";
 }
 
 /** A persisted text range used by annotations (end is exclusive). */
@@ -467,6 +469,33 @@ export class VisibleTextIndex {
   }
 }
 
+interface RubySearchIndex {
+  points: string[];
+  spans: Array<{ entry: IndexedTextNode; start: number; end: number }>;
+}
+
+const rubyIndexes = new WeakMap<VisibleTextIndex, RubySearchIndex | null>();
+
+/** Search and chunk offsets omit ruby readings; the live anchor index retains them. */
+export function rubySearchIndex(index: VisibleTextIndex): RubySearchIndex | null {
+  const cached = rubyIndexes.get(index);
+  if (cached !== undefined) return cached;
+  const entries = index.nodes.filter(({ node }) => !node.parentElement?.closest(RUBY_ANNOTATION_SELECTOR));
+  if (entries.length === index.nodes.length) {
+    rubyIndexes.set(index, null);
+    return null;
+  }
+  const points: string[] = [];
+  const spans = entries.map((entry) => {
+    const start = points.length;
+    for (let i = entry.start; i < entry.end; i++) points.push(index.codePoints[i]);
+    return { entry, start, end: points.length };
+  });
+  const result = { points, spans };
+  rubyIndexes.set(index, result);
+  return result;
+}
+
 function matchesEnding(haystack: readonly string[], needle: readonly string[], end: number): boolean {
   if (end < needle.length || end > haystack.length) return false;
   const start = end - needle.length;
@@ -483,32 +512,20 @@ export function resolveTextRangeOffsets(
   if (
     !validOffset(anchor.startTextOffset) ||
     !validOffset(anchor.endTextOffset) ||
-    anchor.endTextOffset <= anchor.startTextOffset ||
-    anchor.endTextOffset > index.totalChars
+    anchor.endTextOffset <= anchor.startTextOffset
   ) return null;
   const selected = selectedText ? normalizeAnchorText(selectedText) : "";
-  const startNeedle = anchor.startTextSnippet ? Array.from(anchor.startTextSnippet) : [];
   const endNeedle = anchor.endTextSnippet ? Array.from(anchor.endTextSnippet) : [];
-  let start = anchor.startTextOffset;
-  if (startNeedle.length && !matchesAt(index.codePoints, startNeedle, start)) {
-    const resolved = resolveTextAnchorOffset(index, { textOffset: start, textSnippet: anchor.startTextSnippet });
-    if (resolved === null) return null;
-    start = resolved;
-  }
+  const expectedStart = Math.min(anchor.startTextOffset, index.totalChars);
+  const start = anchor.startTextSnippet
+    ? resolveTextAnchorOffset(index, { textOffset: anchor.startTextOffset, textSnippet: anchor.startTextSnippet })
+    : expectedStart;
   if (selected) {
-    const codePoints = Array.from(selected);
-    const min = Math.max(0, start - 4096);
-    const max = Math.min(index.totalChars - codePoints.length, start + 4096);
-    let best: number | null = null;
-    for (let candidate = min; candidate <= max; candidate++) {
-      if (!matchesAt(index.codePoints, codePoints, candidate)) continue;
-      if (best === null || Math.abs(candidate - start) < Math.abs(best - start)) best = candidate;
-    }
-    if (best !== null) {
-      const end = best + codePoints.length;
-      if (end <= index.totalChars) return { start: best, end };
-    }
+    const needle = Array.from(selected);
+    const best = nearestSnippet(index.codePoints, needle, start ?? expectedStart, 4096);
+    if (best !== null) return { start: best, end: best + needle.length };
   }
+  if (start === null) return null;
   let end = anchor.endTextOffset;
   if (endNeedle.length && !matchesEnding(index.codePoints, endNeedle, end)) {
     let nearest: number | null = null;
@@ -519,7 +536,7 @@ export function resolveTextRangeOffsets(
     if (nearest === null) return null;
     end = nearest;
   }
-  return end > start ? { start, end } : null;
+  return end > start && end <= index.totalChars ? { start, end } : null;
 }
 
 const MAX_SELECTION_CODE_POINTS = 4096;
@@ -683,26 +700,36 @@ function matchesAt(haystack: readonly string[], needle: readonly string[], start
   return true;
 }
 
+function nearestSnippet(points: readonly string[], needle: readonly string[], offset: number, radius = Infinity): number | null {
+  const min = Math.max(0, offset - radius);
+  const max = Math.min(points.length - needle.length, offset + radius);
+  let nearest: number | null = null;
+  for (let start = min; start <= max; start++) {
+    if (!matchesAt(points, needle, start)) continue;
+    if (start === offset) return start;
+    if (nearest === null || Math.abs(start - offset) < Math.abs(nearest - offset)) nearest = start;
+  }
+  return nearest;
+}
+
 /**
- * Returns the exact offset when the snippet still validates it. A bounded
- * snippet means the fallback scan is O(chapter characters), not O(n²).
+ * Validate and relocate in the anchor's own coordinate space, then return
+ * a DOM offset. A bounded snippet keeps relocation linear in chapter length.
  */
 export function resolveTextAnchorOffset(index: VisibleTextIndex, anchor: TextAnchorData): number | null {
   const { textOffset, textSnippet } = sanitizePersistedTextAnchor(anchor);
-  if (textOffset === null || textOffset > index.totalChars) return null;
-  if (!textSnippet) return textOffset;
-  const needle = Array.from(textSnippet);
-  if (matchesAt(index.codePoints, needle, textOffset)) return textOffset;
-  if (needle.length > index.totalChars) return null;
-  let nearest: number | null = null;
-  for (let start = 0; start <= index.totalChars - needle.length; start++) {
-    if (!matchesAt(index.codePoints, needle, start)) continue;
-    if (
-      nearest === null ||
-      Math.abs(start - textOffset) < Math.abs(nearest - textOffset)
-    ) {
-      nearest = start;
-    }
-  }
-  return nearest;
+  if (textOffset === null) return null;
+  const body = anchor.textCoordinates === "corpus" ? rubySearchIndex(index) : null;
+  const points = body?.points ?? index.codePoints;
+  const expected = Math.min(textOffset, points.length);
+  const needle = textSnippet ? Array.from(textSnippet) : null;
+  const offset = needle
+    ? matchesAt(points, needle, expected) ? expected : nearestSnippet(points, needle, expected)
+    : textOffset <= points.length ? textOffset : null;
+  if (offset === null || !body) return offset;
+  const span = body.spans.find(({ end }) => offset < end);
+  if (span) return span.entry.start + offset - span.start;
+  // At the end of base text, don't pick a trailing reading as the next glyph.
+  const end = body.spans.at(-1)?.entry.end;
+  return end === undefined ? null : end < index.totalChars ? end - 1 : end;
 }

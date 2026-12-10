@@ -115,6 +115,36 @@ describe("chapter-pipeline parse5 AST & strict XML checks", () => {
 });
 
 describe("chapter-pipeline Worker 4-in-1 AST reuse & stylesheet caching", () => {
+  it("sanitizes the reused Worker AST and keeps legacy background and SVG image dependencies", async () => {
+    const harness = createInMemoryWorkerHarness();
+    const client = new ChapterPipelineClient({ workerFactory: () => harness.worker });
+    const path = "Text/chapter.xhtml";
+    const html = `<html><head><title></title><style>.box { &amp;:hover { color: red } }</style></head>
+      <body background="bg.png"><p><a id="p1"></a><a href="j&#x09;avascript:blocked">Link</a></p>
+      <noembed><!--<img onerror=1>--></noembed><svg><filter><feImage href="shape.svg#item"/></filter>
+        <use href="shape.svg#item"/><set attributeName="href"/></svg><!--end--></body></html>`;
+
+    try {
+      const worker = { client, bookSessionId: "sanitizer-worker" };
+      const analysis = await client.analyzeChapter({ ...worker, path, html, strictXml: false });
+      const dependencies = new Set(analysis.refs.map(ref => `Text/${ref.href.split("#")[0]}`));
+      const result = await sanitizeChapter(html, {
+        basePath: path, strictXml: false, urlFor: path => `blob:test/${path}`, settings: DEFAULT_SETTINGS,
+        workerPipeline: { ...worker, dependencies },
+      });
+      expect(dependencies).toEqual(new Set(["Text/bg.png", "Text/shape.svg"]));
+      expect(harness.sent.map(message => message.type)).toEqual(["analyze", "sanitize"]);
+      expect(result.html).toContain("<title></title>");
+      expect(result.html).toContain('<a id="p1"></a>');
+      expect(result.html).toContain(".box { &:hover");
+      expect(result.html).toContain('background="blob:test/Text/bg.png"');
+      expect(result.html).toContain('<feImage href="blob:test/Text/shape.svg#item"></feImage>');
+      expect(result.html).not.toMatch(/<!--|<noembed|onerror|<set\b|javascript:/i);
+    } finally {
+      client.dispose();
+    }
+  });
+
   it("analyzes, sanitizes (reusing AST + adopting CSS into StylesheetCache), and counts via Worker", async () => {
     const harness = createInMemoryWorkerHarness();
     const client = new ChapterPipelineClient({ workerFactory: () => harness.worker });

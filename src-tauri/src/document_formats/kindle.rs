@@ -102,10 +102,8 @@ pub(crate) fn inspect_path(path: &Path, fallback: &str) -> Result<ImportedMetada
     inspect_source(source, fallback)
 }
 
-/// Copy exactly the declared bounded source into an anonymous file. Android
-/// document readers are often passed by mutable reference and may expose a
-/// `base + length` window; this never reads one byte outside that window.
-fn copy_bounded<R: Read + Seek>(mut reader: R, length: u64) -> Result<File, Failure> {
+/// Snapshot a borrowed source once. The adapter consumes this file directly.
+fn bounded_source<R: Read + Seek>(mut reader: R, length: u64) -> Result<Source, Failure> {
     let max_source = Limits::default().max_source_bytes;
     if length == 0 {
         return Err(Failure::from_mobi(mobi_adapter::MobiError::new(
@@ -123,27 +121,15 @@ fn copy_bounded<R: Read + Seek>(mut reader: R, length: u64) -> Result<File, Fail
         .map_err(|error| Failure::io("回到原书开头", error))?;
     let mut temp =
         tempfile::tempfile().map_err(|error| Failure::io("创建匿名源临时文件", error))?;
-    let mut remaining = length;
-    let mut buffer = [0u8; 128 * 1024];
-    while remaining > 0 {
-        let want = usize::try_from(remaining.min(buffer.len() as u64))
-            .map_err(|_| Failure::budget("源分块长度溢出"))?;
-        let read = reader
-            .read(&mut buffer[..want])
-            .map_err(|error| Failure::io("读取原书", error))?;
-        if read == 0 {
-            return Err(Failure {
-                code: "mobi.source",
-                detail: format!("原书在声明长度 {length} 前结束"),
-            });
-        }
-        std::io::Write::write_all(&mut temp, &buffer[..read])
-            .map_err(|error| Failure::io("写匿名源临时文件", error))?;
-        remaining -= read as u64;
+    let copied = std::io::copy(&mut reader.take(length), &mut temp)
+        .map_err(|error| Failure::io("读取原书到匿名源临时文件", error))?;
+    if copied != length {
+        return Err(Failure {
+            code: "mobi.source",
+            detail: format!("原书在声明长度 {length} 前结束"),
+        });
     }
-    temp.seek(SeekFrom::Start(0))
-        .map_err(|error| Failure::io("回到匿名源开头", error))?;
-    Ok(temp)
+    Source::from_file(temp).map_err(Failure::from_mobi)
 }
 
 /// Metadata-only inspect from an already-owned bounded reader.
@@ -154,9 +140,7 @@ pub(crate) fn inspect_reader<R: Read + Seek>(
     let length = reader
         .seek(SeekFrom::End(0))
         .map_err(|error| Failure::io("测量原书长度", error))?;
-    let file = copy_bounded(reader, length)?;
-    let source = Source::from_file(file).map_err(Failure::from_mobi)?;
-    inspect_source(source, fallback)
+    inspect_source(bounded_source(reader, length)?, fallback)
 }
 
 fn inspect_source(source: Source, fallback: &str) -> Result<ImportedMetadata, Failure> {
@@ -271,9 +255,7 @@ pub(crate) fn cover_reader<R: Read + Seek>(
     length: u64,
     limit: u64,
 ) -> Result<Vec<u8>, Failure> {
-    let file = copy_bounded(reader, length)?;
-    let source = Source::from_file(file).map_err(Failure::from_mobi)?;
-    cover(source, limit)
+    cover(bounded_source(reader, length)?, limit)
 }
 
 /// Cover read from an already-open desktop file. The clone shares the file
@@ -342,6 +324,16 @@ mod tests {
                 .next(),
             Some("mobi.io")
         );
+    }
+
+    #[test]
+    fn borrowed_probe_snapshots_only_the_declared_window() {
+        let mut reader = std::io::Cursor::new(b"book outside-window");
+        let source = bounded_source(&mut reader, 4).unwrap();
+        assert_eq!(source.len(), 4);
+        assert_eq!(reader.position(), 4);
+        let error = bounded_source(reader, 100).unwrap_err();
+        assert_eq!(error.code(), "mobi.source");
     }
 
     #[test]

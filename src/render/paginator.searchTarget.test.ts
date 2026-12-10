@@ -1,6 +1,7 @@
 import { parseHTML } from "linkedom";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { dedupeHighlightRanges, resolveSearchTarget } from "./searchTarget";
+import { ChapterPaginator } from "./paginator";
 import { searchBook } from "../core/search";
 import { buildVisibleTextIndex, collectVisibleTextNodes } from "./textAnchor";
 import { compileTextProjection } from "./textProjection/compile";
@@ -121,6 +122,40 @@ describe("search highlight range drawing", () => {
 
 
 describe("ruby base-text search", () => {
+  it("commits a corpus search reference as a DOM anchor and doesn't remap it on reflow", () => {
+    const { document } = parseHTML("<html><body><main>甲<ruby>乙<rt>同</rt></ruby>同<ruby>丙<rt>ほう</rt></ruby>同</main></body></html>");
+    const viewer = document.querySelector("main")!;
+    const index = buildVisibleTextIndex(document, viewer);
+    const resolveTextAnchorCol = vi.fn(() => 0);
+    const paginator: ChapterPaginator = Object.assign(Object.create(ChapterPaginator.prototype), {
+      contentDoc: document, viewer, textIndex: index, _currentPath: "chapter.xhtml", step: 100, resolveTextAnchorCol,
+    });
+    const target = { index: -1, ratio: 0, anchorTextOffset: 2, anchorTextSnippet: "同", textCoordinates: "corpus" } as const;
+    paginator.setReadingAnchor("chapter.xhtml", target);
+    expect(paginator.getReadingAnchor()).toBeNull();
+    const resolve = () => (paginator as unknown as { resolveAnchorCol(): unknown }).resolveAnchorCol();
+    expect(resolve()).toEqual({ col: 0, source: "text" });
+    expect(paginator.getReadingAnchor()).toMatchObject({ textOffset: 3, textSnippet: "同丙ほう同" });
+    expect(resolve()).toEqual({ col: 0, source: "text" });
+    expect(resolveTextAnchorCol.mock.calls).toEqual([[index, 3], [index, 3]]);
+    expect(paginator.resolveCorpusNavigationAnchor(target)).toMatchObject({
+      anchorTextOffset: 3, anchorTextSnippet: "同丙ほう同", textCoordinates: undefined,
+    });
+  });
+
+  it("maps legacy textHits as one group across intervening ruby readings", async () => {
+    const body = "<p>前<ruby>律<rt>りつ</rt></ruby>😀与<ruby>法<rt>ほう</rt></ruby>末</p>";
+    const { document } = parseHTML(`<html><body><main>${body}</main></body></html>`);
+    const viewer = document.querySelector("main")!;
+    installFakeRanges(document);
+    const index = buildVisibleTextIndex(document, viewer);
+    const [hit] = await searchBook(fakeBook([`<html><body>${body}</body></html>`]), "律😀 法末");
+    expect(hit.textHits?.map(({ exactText }) => exactText)).toEqual(["律😀", "法末"]);
+    const resolved = resolveSearchTarget(document, viewer, index, { textHits: hit.textHits });
+    expect(resolved?.anchorOffset).toBe(1);
+    expect(resolved?.ranges?.map(r => r.startContainer.textContent!.slice(r.startOffset, r.endOffset))).toEqual(["律", "😀", "法", "末"]);
+  });
+
   it("paints only the matching projected glyphs across a base and the following text", async () => {
     const compiled = await compileTextProjection({ mode: "original", rules: [{ id: "long", from: "A", to: "XYZ", enabled: true }] });
     const body = '<p>前<ruby>A<rtc><rt>reading</rt></rtc></ruby>后</p>';

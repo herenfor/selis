@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createCorpusChapter, type CorpusBlock } from "./corpus";
+import { createCorpusChapter, extractCorpusChapter, type CorpusBlock } from "./corpus";
 import { CORPUS_CHUNKER_VERSION, EMBEDDING_CHUNKER_VERSION, chunkCorpus, embeddingChunkProfile } from "./chunking";
 
 function block(contentType: CorpusBlock["contentType"], text: string): CorpusBlock {
@@ -54,6 +54,20 @@ describe("deterministic corpus chunking", () => {
     expect(chunks[0].textAnchor.start).toBe(0);
     expect(chunks.at(-1)?.textAnchor.end).toBe(Array.from(text).length);
     expect(chunks.every((chunk) => chunk.originalText.length <= 62)).toBe(true);
+  });
+
+  it("advances sentence anchors through whitespace and astral characters, excluding notes and readings", async () => {
+    const chapter = await extractCorpusChapter(
+      { bookFingerprint: "fp", chapterPath: "ch.xhtml", chapterTitle: "章", spineIndex: 0 },
+      "<body><h1>开头文字。</h1><p>😀 <ruby>甲<rt>Reading</rt></ruby>。乙。<note><aside>隐藏</aside></note>\n😀丙。丁</p></body>",
+    );
+    const chunks = chunkCorpus(chapter, { bookFingerprint: "fp", maxCodePoints: 5, overlapCodePoints: 0 });
+    expect(chunks.slice(1).map(({ originalText, textAnchor }) => [originalText, textAnchor])).toEqual([
+      ["😀 甲。", { start: 5, end: 8, snippet: "😀甲。" }],
+      ["乙。", { start: 8, end: 10, snippet: "乙。" }],
+      ["\n😀丙。", { start: 10, end: 13, snippet: "😀丙。" }],
+      ["丁", { start: 13, end: 14, snippet: "丁" }],
+    ]);
   });
 });
 

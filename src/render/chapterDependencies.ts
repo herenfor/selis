@@ -1,13 +1,13 @@
 import { resolveArchiveHref } from "../core/archiveReferences";
 import { isExternalUrl, isFragmentOnly } from "../core/paths";
 import type { Book } from "../core/types";
-import { childElements, localNameOf, type XmlElementLike } from "../core/xml";
 import {
   getChapterPipelineClient,
   type ChapterPipelineClient,
 } from "../features/chapter-pipeline";
-import { parseChapterDocument, STRIPPED_CHAPTER_TAGS } from "./chapterDocument";
+import { chapterDomAttributeName, parseChapterDocument } from "./chapterDocument";
 import { cssFontUsage, cssFontDeclarations, cssResourceReferences } from "./cssRewrite";
+import { isChapterImageDependency, isDangerousUri, stripChapterElement } from "./sanitizePolicy";
 
 type ResourceReference = { href: string; stylesheet: boolean };
 type ChapterTokens = {
@@ -91,11 +91,11 @@ export class ChapterDependencies {
       inlineFonts: [], uncertainFonts: false,
     };
     const add = (href: string | null, stylesheet = false) => {
-      if (href) refs.push({ href, stylesheet });
+      if (href && !isDangerousUri(href, true)) refs.push({ href, stylesheet });
     };
-    const walk = (element: XmlElementLike): void => {
-      const tag = localNameOf(element).toLowerCase();
-      if (STRIPPED_CHAPTER_TAGS.has(tag)) return;
+    const walk = (element: Element): void => {
+      const tag = element.localName.toLowerCase();
+      if (stripChapterElement(tag, name => element.getAttribute(name))) return;
       tokens.tags.add(tag);
       for (const name of (element.getAttribute("class") ?? "").split(/\s+/)) if (name) tokens.classes.add(name);
       const id = element.getAttribute("id");
@@ -103,16 +103,14 @@ export class ChapterDependencies {
       if (tag === "link" && /(?:^|\s)stylesheet(?:\s|$)/i.test(element.getAttribute("rel") ?? "")) {
         add(element.getAttribute("href"), true);
       }
-      if (tag === "img") add(element.getAttribute("src"));
-      if (tag === "image" || tag === "use") {
-        add(element.getAttribute("xlink:href") || element.getAttribute("href"));
+      for (const attr of Array.from(element.attributes)) {
+        if (isChapterImageDependency(tag, chapterDomAttributeName(attr).toLowerCase())) add(attr.value);
       }
       if (tag === "img" || tag === "source") {
         for (const candidate of (element.getAttribute("srcset") ?? "").split(",")) {
           add(candidate.trim().split(/\s+/)[0]);
         }
       }
-      if (tag === "video") add(element.getAttribute("poster"));
       if (tag === "style") {
         const text = element.textContent ?? "";
         refs.push(...cssResourceReferences(text));
@@ -125,7 +123,9 @@ export class ChapterDependencies {
         for (const family of fonts.families) tokens.families.add(family);
         tokens.uncertainFonts ||= fonts.uncertain;
       }
-      for (const child of childElements(element)) walk(child);
+      for (let child = element.firstChild; child; child = child.nextSibling) {
+        if (child.nodeType === 1) walk(child as Element);
+      }
     };
     if (!doc.documentElement) throw new Error("章节内容为空，无法渲染");
     walk(doc.documentElement);

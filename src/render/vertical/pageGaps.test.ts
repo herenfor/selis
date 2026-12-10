@@ -94,6 +94,27 @@ async function fixture(kind: "text" | "atomic" | "projection") {
 }
 
 describe("vertical reader-owned page seams", () => {
+  it("anchors a last page whose only group is narrower than the rounding tolerance", async () => {
+    const page = await browser.newPage();
+    try {
+      await page.goto(`${url}fixture`);
+      const result = await page.evaluate(async () => {
+        const load = new Function("path", "return import(path)") as (path: string) => Promise<any>;
+        const { VerticalPageGaps } = await load("/src/render/vertical/pageGaps.ts");
+        const viewer = document.createElement("div");
+        viewer.style.cssText = "position:relative;width:100px;height:100px;writing-mode:vertical-rl";
+        viewer.innerHTML = '<svg style="width:20px;height:20px"></svg>' +
+          '<svg id="tail" style="position:absolute;right:100.125px;width:10px;height:20px;transform:scaleX(.0005);transform-origin:right"></svg>';
+        document.body.append(viewer);
+        const width = viewer.querySelector("#tail")!.getBoundingClientRect().width;
+        return { width, layout: new VerticalPageGaps().apply(viewer, "vertical-rl", 100, 0, 0) };
+      });
+      expect(result.width).toBeGreaterThan(0);
+      expect(result.width).toBeLessThanOrEqual(.01);
+      expect(result.layout).toEqual({ kind: "ready", pages: 2, seams: 1 });
+    } finally { await page.close(); }
+  });
+
   it.each(["text", "atomic", "projection"] as const)("keeps complete columns, canonical identities and reversible DOM across reflows (%s)", async kind => {
     const result = await fixture(kind);
     for (const layout of result.layouts) {

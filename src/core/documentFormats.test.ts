@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import { zipSync, strToU8 } from "fflate";
 import { loadSourceBook, naturalCompare, TEXT_PART_CHARS, textEncodingFromPath } from "./documentFormats";
 import { disposeBook } from "./book";
@@ -6,6 +6,9 @@ import { comicSpreads, comicTurnTarget } from "../ui/comicPages";
 import { spineItemPath } from "./book";
 import { parsePortableStateV3 } from "./portableState/parser";
 import { portableSchemaVersion } from "./portableState/portable-state-types";
+import { loadPdfBook } from "./pdf/book";
+import { openPdfSource, type PdfSource } from "./pdf/range";
+
 describe("original document formats", () => {
     it("keeps TXT literal, splits long unbroken text at Unicode scalars, and restores its encoding identity", async () => {
         const text = "第一章 开始\r\n<script>alert(1)</script>\r" + "𠮷".repeat(TEXT_PART_CHARS + 10) + "结尾";
@@ -51,6 +54,49 @@ describe("original document formats", () => {
             disposeBook(book);
         }
     });
+    it.each(["\n", "\r\n"])("detects no-BOM CJK UTF-16 with %j line breaks", async (newline) => {
+        const lines = ["中文測試繁體中文書籍𠮷", "春眠不覺曉處處聞啼鳥"];
+        const text = lines.join(newline);
+        for (const [encoding, littleEndian] of [["utf-16le", true], ["utf-16be", false]] as const) {
+            const bytes = new Uint8Array(text.length * 2);
+            const view = new DataView(bytes.buffer);
+            for (let i = 0; i < text.length; i++) view.setUint16(i * 2, text.charCodeAt(i), littleEndian);
+            expect(bytes.filter(b => b === 0).length / bytes.length).toBeLessThan(0.2);
+            const book = await loadSourceBook(bytes, "test.txt");
+            const path = spineItemPath(book, 0)!;
+            expect(textEncodingFromPath(path)).toBe(encoding);
+            const html = new TextDecoder().decode(await book.readResource!(path));
+            for (const line of lines) expect(html).toContain(line);
+            disposeBook(book);
+        }
+        for (const [encoding, bytes] of [
+            ["utf-8", strToU8(`中文${newline}文字`)],
+            ["gb18030", new Uint8Array([0xd6, 0xd0, 0xce, 0xc4, ...strToU8(newline), 0xce, 0xc4, 0xd7, 0xd6])],
+        ] as const) {
+            const book = await loadSourceBook(bytes, "test.txt");
+            const path = spineItemPath(book, 0)!;
+            expect(textEncodingFromPath(path)).toBe(encoding);
+            const html = new TextDecoder().decode(await book.readResource!(path));
+            expect(html).toContain("中文");
+            expect(html).toContain("文字");
+            disposeBook(book);
+        }
+    });
+    it.each(["\n", "\r\n"])("detects no-BOM CJK UTF-16 with a late %j line break", async (newline) => {
+        // Split the surrogate pair of 𠮷 across the first two windows.
+        const text = "中文".repeat(16383) + "章𠮷" + "繁體".repeat(16384) + newline + "春眠不覺曉";
+        for (const [encoding, littleEndian] of [["utf-16le", true], ["utf-16be", false]] as const) {
+            const bytes = new Uint8Array(text.length * 2);
+            const view = new DataView(bytes.buffer);
+            for (let i = 0; i < text.length; i++) view.setUint16(i * 2, text.charCodeAt(i), littleEndian);
+            expect(bytes.subarray(0, 2 * 65536).includes(0)).toBe(false);
+            const book = await loadSourceBook(bytes, "test.txt");
+            const path = spineItemPath(book, book.spine.length - 1)!;
+            expect(textEncodingFromPath(path)).toBe(encoding);
+            expect(new TextDecoder().decode(await book.readResource!(path))).toContain("春眠不覺曉");
+            disposeBook(book);
+        }
+    });
     it("opens CBZ as naturally ordered source pages and honors optional ComicInfo", async () => {
         const bytes = zipSync({ "pages/10.png": new Uint8Array([10]), "pages/2.png": new Uint8Array([2]), "pages/1.png": new Uint8Array([1]), "__MACOSX/junk.png": new Uint8Array([0]), "ComicInfo.xml": strToU8('<ComicInfo><Title>Test</Title><Manga>YesAndRightToLeft</Manga><Pages><Page Image="2" DoublePage="true"/></Pages></ComicInfo>') });
         const book = await loadSourceBook(bytes, "test.cbz");
@@ -83,8 +129,90 @@ describe("original document formats", () => {
         expect(portableSchemaVersion(books)).toBe(4);
         expect(parsePortableStateV3(state).schemaVersion).toBe(4);
         expect(()=>parsePortableStateV3({...state,schemaVersion:3})).toThrow();
-        expect(()=>parsePortableStateV3({...state,schemaVersion:8})).toThrow();
+        expect(()=>parsePortableStateV3({...state,schemaVersion:Number.MAX_SAFE_INTEGER})).toThrow();
         expect(parsePortableStateV3({...state,schemaVersion:3,books:{}}).schemaVersion).toBe(3);
     });
 
+});
+
+describe("PDF reading", () => {
+    afterEach(() => vi.unstubAllGlobals());
+
+    function pdfHarness(boxes: number[][], ranges = false) {
+        const blob = new Blob(["image"], { type: "image/png" });
+        const createElement = vi.fn(() => ({ toBlob: (done: (value: Blob) => void) => done(blob) }));
+        vi.stubGlobal("document", { baseURI: "https://reader.test/", createElement });
+        vi.stubGlobal("window", { innerWidth: 800, devicePixelRatio: 1 });
+        class Transport {
+            deliver?: () => void;
+            onDataRange() { this.deliver?.(); }
+            requestDataRange(_begin: number, _end: number) {}
+        }
+        const destroy = vi.fn(async () => {});
+        const getDocument = vi.fn(({ range }: { range: Transport }) => ({ destroy, promise: Promise.resolve({
+            numPages: boxes.length,
+            getOutline: async () => [],
+            async getPage(page: number) {
+                if (ranges) await new Promise<void>(resolve => {
+                    range.deliver = resolve;
+                    range.requestDataRange(page * 65536, (page + 1) * 65536);
+                });
+                return { view: boxes[page - 1], getViewport: () => ({ width: 600, height: 800 }),
+                    render: () => ({ promise: Promise.resolve() }), cleanup: () => {} };
+            },
+        }) }));
+        const pdf = { getDocument, GlobalWorkerOptions: {}, PDFDataRangeTransport: Transport };
+        const source = { length: 3 * 65536, read: vi.fn<PdfSource["read"]>(async (begin, end) => new Uint8Array(end - begin)), close: vi.fn() };
+        const open = () => loadPdfBook(source, "test.pdf", async () => pdf as unknown as typeof import("pdfjs-dist"));
+        return { open, source, destroy, getDocument, createElement, blob };
+    }
+
+    it("rejects a zero-page PDF and releases its source", async () => {
+        const { open, source, destroy } = pdfHarness([]);
+        await expect(open()).rejects.toThrow("没有可阅读的页面");
+        expect(source.close).toHaveBeenCalledOnce();
+        expect(destroy).toHaveBeenCalledOnce();
+    });
+
+    it.each([{ box: [0, 0, 0, 800] }, { box: [0, 0, 600, -1] }])("rejects PDF bounds $box before allocating a canvas", async ({ box }) => {
+        const { open, source, createElement } = pdfHarness([box]);
+        const book = await open();
+        await expect(book.pdfPage!(0, new AbortController().signal)).rejects.toThrow("页面尺寸无效");
+        expect(createElement).not.toHaveBeenCalled();
+        expect(source.close).not.toHaveBeenCalled();
+        disposeBook(book);
+    });
+
+    it("keeps the range session open after an individual page read fails", async () => {
+        const { open, source, destroy, getDocument, blob } = pdfHarness([[0, 0, 600, 800], [0, 0, 600, 800]], true);
+        const read = source.read.getMockImplementation()!;
+        source.read.mockImplementation((begin, end) => begin === 65536 ? Promise.reject(new Error("range failed")) : read(begin, end));
+        const book = await open();
+        const signal = new AbortController().signal;
+        await expect(book.pdfPage!(0, signal)).rejects.toThrow("range failed");
+        expect(source.close).not.toHaveBeenCalled();
+        expect(destroy).toHaveBeenCalledOnce();
+        await expect(book.pdfPage!(1, signal)).resolves.toBe(blob);
+        expect(getDocument).toHaveBeenCalledTimes(2);
+        expect(source.read).toHaveBeenCalledWith(131072, 196608);
+        disposeBook(book);
+        expect(source.close).toHaveBeenCalledOnce();
+    });
+
+    it("reads a large PDF range in bounded IPC chunks without closing the session", async () => {
+        const size = 33 * 1024 * 1024;
+        const invoke = vi.fn(async (command: string, args: { begin: number; end: number }) => {
+            if (command === "pdf_range_open") return { sessionId: "pdf", length: 256 * 1024 * 1024 };
+            if (command === "pdf_range_read") return new ArrayBuffer(args.end - args.begin);
+        });
+        vi.stubGlobal("window", { __TAURI_INTERNALS__: { invoke } });
+        const source = await openPdfSource("hash");
+        await expect(source.read(0, source.length)).rejects.toThrow("读取上限");
+        expect((await source.read(0, size)).length).toBe(size);
+        const reads = invoke.mock.calls.filter(([command]) => command === "pdf_range_read");
+        expect(reads.length).toBe(size / (256 * 1024));
+        expect(reads.every(([, { begin, end }]) => end - begin === 256 * 1024)).toBe(true);
+        expect(invoke.mock.calls.some(([command]) => command === "pdf_range_close")).toBe(false);
+        source.close();
+    });
 });

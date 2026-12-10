@@ -3,6 +3,8 @@ import { strToU8, zipSync } from "fflate";
 import { buildEpub } from "./fixtures";
 import { loadBook, resolveTocHrefs, spineIndexForPath, spineItemPath, tocLabelsBySpine, DrmError } from "../core/book";
 import { SelectiveEpubArchive } from "../core/selectiveArchive";
+import { parseOpf } from "../core/opf";
+import { parseXmlText } from "../core/parseXml";
 
 const CH1 = `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>1</title></head><body><h1>第一章</h1><p>正文内容。</p></body></html>`;
 const CH2 = `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>2</title></head><body><h1>第二章</h1><p>更多内容。</p></body></html>`;
@@ -89,6 +91,22 @@ describe("loadBook: EPUB 2", () => {
 });
 
 describe("loadBook: EPUB 3", () => {
+  it.each([
+    ['unique-identifier="uid"', "urn:uuid:main"],
+    ['unique-identifier="missing"', "first"],
+    ["", "first"],
+  ])("selects the package identifier (%s)", async (attribute, expected) => {
+    const doc = await parseXmlText(`<package ${attribute}>
+      <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+        <dc:identifier> </dc:identifier>
+        <dc:identifier>first</dc:identifier>
+        <dc:identifier id="uid">urn:uuid:main</dc:identifier>
+        <dc:identifier>urn:isbn:9780000000000</dc:identifier>
+      </metadata>
+    </package>`);
+    expect(parseOpf(doc).metadata.identifier).toBe(expected);
+  });
+
   it("nav 目录优先于 NCX", async () => {
     const bytes = await buildEpub({
       version: 3,

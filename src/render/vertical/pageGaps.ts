@@ -81,8 +81,10 @@ export class VerticalPageGaps {
     const planned: Array<{ atom: Atom; offset?: number; anchor: Range; size: number; target: number; inline: boolean }> = [];
     for (let page = 1; page < model.pages.length; page++) {
       const start = model.pages[page].start;
-      const group = model.groups.find(g => g.end > start + .01)!;
-      const atom = atoms.find(a => Math.abs(a.start - group.start) < .01)!;
+      // Keep the tolerance for a preceding group, not for a group on this page.
+      const group = model.groups.find(g => g.start >= start || g.end > start + .01);
+      const atom = group && atoms.find(a => a.start === group.start);
+      if (!group || !atom) return { kind: "unsupported", reason: "column-anchor" };
       const target = page * screenWidth;
       const delta = target - group.start - shift;
       if (delta < -.5) return { kind: "unsupported", reason: "authored-gap" };

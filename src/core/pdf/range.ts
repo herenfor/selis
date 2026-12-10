@@ -6,12 +6,14 @@ export interface PdfSource {
   close(): void;
 }
 const MAX_IPC_BYTES = 256 * 1024;
+// PDF.js can coalesce adjacent chunks for a single large image stream.
+const MAX_RANGE_BYTES = 128 * 1024 * 1024;
 export async function openPdfSource(contentHash: string): Promise<PdfSource> {
   const { sessionId, length } = await invoke<{ sessionId: string; length: number }>("pdf_range_open", { contentHash });
   let closed = false;
   return { length,
     async read(begin, end) {
-      if (!Number.isSafeInteger(begin) || !Number.isSafeInteger(end) || begin < 0 || end <= begin || end > length || end - begin > 32 * 1024 * 1024) {
+      if (!Number.isSafeInteger(begin) || !Number.isSafeInteger(end) || begin < 0 || end <= begin || end > length || end - begin > MAX_RANGE_BYTES) {
         throw new Error("PDF 页面所需数据超出单次读取上限");
       }
       const bytes = new Uint8Array(end - begin);

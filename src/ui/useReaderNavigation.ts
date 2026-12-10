@@ -4,6 +4,7 @@ import { spineIndexForEntryKey, spineIndexForPath, spineItemHref } from "../core
 import { isFragmentOnly, splitHref } from "../core/paths";
 import type { SearchResult } from "../core/search";
 import type { Book } from "../core/types";
+import type { PersistedNavigationAnchor as PersistedReaderAnchor } from "../render/navigationAnchor";
 import type { ChapterState, MediaReadingAnchor } from "../render/paginator";
 import type { ReaderSettings } from "../render/settings";
 import { uiText } from "./localization/UiLanguageProvider";
@@ -25,13 +26,6 @@ import type { useReaderSettings } from "./useReaderSettings";
 type ReaderHistoryPosition = ReaderNavigationPosition;
 type ReaderSettingsActions = ReturnType<typeof useReaderSettings>["settingsActions"];
 type ReaderNotice = { kind: "ok" | "warn" | "error"; text: string } | null;
-type PersistedReaderAnchor = {
-  index: number;
-  ratio: number;
-  anchorTextOffset: number | null;
-  anchorTextSnippet: string | null;
-  mediaAnchor?: MediaReadingAnchor | null;
-};
 type ReadReaderPosition = (withText?: boolean) => {
   chapterPath: string | null;
   state: ChapterState;
@@ -502,6 +496,7 @@ export function useReaderNavigation({
       ratio: 0,
       anchorTextOffset: result.textOffset,
       anchorTextSnippet: result.textSnippet,
+      textCoordinates: "corpus",
     };
     const requestId = ++preciseRequestRef.current;
     const textHits = result.textHits ?? [];
