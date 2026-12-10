@@ -6,7 +6,7 @@ use super::{
     remote::*,
     scheduler::Schedule,
     secrets,
-    storage::{Disk, Identity, Session},
+    storage::{exclude_books, Disk, Identity, Session},
     Space, FORMAT_VERSION, SPACE_FORMAT,
 };
 use std::{
@@ -468,34 +468,46 @@ fn arm(app: &AppHandle) {
 
 struct AppRepository(AppHandle);
 
+fn snapshot(
+    app: &AppHandle,
+    store: &crate::portable_state::PortableStore,
+) -> crate::portable_state::PortableResult<LocalSnapshot> {
+    let local = app.path().app_local_data_dir()
+        .map_err(|error| crate::portable_state::PortableError::storage_error(error.to_string()))?;
+    let private = crate::private_shelf::private_book_hashes(&local)
+        .map_err(crate::portable_state::PortableError::storage_error)?;
+    Ok(LocalSnapshot {
+        state: store.snapshot()?,
+        bound: store.locally_bound_hashes()?,
+        private,
+        event_device_id: store.installation_id()?,
+    })
+}
+
 impl Repository for AppRepository {
     async fn snapshot(&self) -> Result<LocalSnapshot> {
         let app = self.0.clone();
         engine::blocking(move || {
-            crate::portable_state_commands::with_existing_store(&app, |store| {
-                Ok(LocalSnapshot {
-                    state: store.snapshot()?,
-                    bound: store.locally_bound_hashes()?,
-                    event_device_id: store.installation_id()?,
-                })
-            })?
-            .ok_or_else(|| Failure::new(FailureCode::RepositoryNotReady))
+            crate::portable_state_commands::with_existing_store(&app, |store| snapshot(&app, store))?
+                .ok_or_else(|| Failure::new(FailureCode::RepositoryNotReady))
         })
         .await
     }
 
-    async fn apply(&self, full: crate::portable_state::PortableStateV3) -> Result<Applied> {
+    async fn apply(&self, mut full: crate::portable_state::PortableStateV3) -> Result<Applied> {
         let app = self.0.clone();
         let result = engine::blocking(move || {
             crate::portable_state_commands::with_existing_store(&app, |store| {
-                let before = store.snapshot()?;
+                let before = snapshot(&app, store)?;
+                exclude_books(&mut full, &before.private);
                 let outcome =
                     store.merge_local_import_ref(&full, Vec::new(), &Default::default(), false)?;
-                let changed = before != outcome.state;
+                let changed = before.state != outcome.state;
                 Ok(Applied {
                     snapshot: LocalSnapshot {
                         state: outcome.state,
                         bound: store.locally_bound_hashes()?,
+                        private: before.private,
                         event_device_id: store.installation_id()?,
                     },
                     changed,
@@ -943,7 +955,7 @@ pub async fn cloud_sync_cloud_books(app: AppHandle) -> Result<Vec<CloudBook>> {
     Ok(full
         .books
         .into_iter()
-        .filter(|(hash, _)| !local.bound.contains(hash))
+        .filter(|(hash, _)| !local.bound.contains(hash) && !local.private.contains(hash))
         .map(|(hash, book)| CloudBook {
             content_hash: hash,
             title: book.metadata.value.title,

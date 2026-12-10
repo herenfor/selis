@@ -15,6 +15,8 @@ declare global {
   interface Window {
     notes: typeof import("./deletedNotesBin");
     logs: typeof import("./readingLetter/readingLogStore");
+    companion: typeof import("../features/ai/companion/storage");
+    semantic: typeof import("../features/ai/semantic/browserStore");
   }
 }
 
@@ -23,7 +25,9 @@ async function fixture() {
   await page.route("**/fixture", route => route.fulfill({ contentType: "text/html", body: `<script type="module">
     import * as notes from '/src/ui/deletedNotesBin.ts';
     import * as logs from '/src/ui/readingLetter/readingLogStore.ts';
-    Object.assign(window, { notes, logs });
+    import * as companion from '/src/features/ai/companion/storage.ts';
+    import * as semantic from '/src/features/ai/semantic/browserStore.ts';
+    Object.assign(window, { notes, logs, companion, semantic });
   </script>` }));
   await page.goto(`${server.resolvedUrls!.local[0]}fixture`);
   return page;
@@ -89,5 +93,65 @@ it("does not seed IndexedDB or delete unread history when a legacy read is block
     const result = await logs.updateReadingLog();
     return { titles: Object.keys(result.bookMeta), legacy: localStorage.getItem(logs.READING_LOG_STORAGE_KEY) };
   })).toEqual({ titles: ["book"], legacy: null });
+  await page.close();
+});
+
+it("purges book-scoped browser AI records, their derived segments and letter history before returning", async () => {
+  const page = await fixture();
+  expect(await page.evaluate(async () => {
+    const { companion, semantic, logs } = window;
+    const transaction = (db: IDBDatabase, stores: string[], work: (tx: IDBTransaction) => void) =>
+      new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(stores, "readwrite");
+        tx.oncomplete = () => resolve();
+        tx.onabort = () => reject(tx.error);
+        work(tx);
+      });
+    const request = <T,>(query: IDBRequest<T>) => new Promise<T>((resolve, reject) => {
+      query.onsuccess = () => resolve(query.result);
+      query.onerror = () => reject(query.error);
+    });
+    const hash = "a".repeat(64);
+    const hashes = new Set([hash]);
+    const companionDb = await companion.openCompanionDatabase();
+    const stores = ["exchanges", "segments", "state"];
+    const exchange = { id: "public", createdAt: 1, question: "question", answer: "answer", evidence: [] };
+    await transaction(companionDb, stores, tx => {
+      tx.objectStore("exchanges").put(exchange);
+      tx.objectStore("exchanges").put({ ...exchange, id: "context", context: { bookHash: hash } });
+      tx.objectStore("exchanges").put({ ...exchange, id: "evidence", evidence: [{ bookHash: hash }] });
+      tx.objectStore("exchanges").put({ ...exchange, id: "legacy" });
+      tx.objectStore("state").put([{ ...exchange, id: "legacy" }], `history:book:${hash}`);
+      tx.objectStore("state").put([exchange, { ...exchange, id: "evidence", evidence: [{ bookHash: hash }] }], "history:library");
+      tx.objectStore("segments").put({ id: "public", sources: [{ exchangeId: "public" }], memories: [] });
+      tx.objectStore("segments").put({ id: "derived", sources: [{ exchangeId: "context" }], memories: [] });
+      tx.objectStore("segments").put({ id: "memory", sources: [], memories: [{ bookHash: hash, sources: [] }] });
+    });
+    await semantic.purgeSemanticBooks(hashes); // Initialize the same schema the preview uses.
+    const semanticDb = await request(indexedDB.open("epub-reader-semantic-preview"));
+    const semanticStores = Array.from(semanticDb.objectStoreNames);
+    await transaction(semanticDb, semanticStores, tx => {
+      for (const store of semanticStores) for (const book of [hash, "other"]) {
+        tx.objectStore(store).put({ book, batch: 0, generation: 1, ordinal: 0, chunkId: "chunk" });
+      }
+    });
+
+    const now = new Date(2026, 0, 1);
+    await logs.updateReadingLog(log => logs.markBookFinishedInLog(log, hash, "Private title", "Private author", now));
+    await Promise.all([companion.purgeCompanionBooks(hashes), semantic.purgeSemanticBooks(hashes), logs.purgeReadingLog(hashes)]);
+    const remaining = (db: IDBDatabase, store: string) => request(db.transaction(store).objectStore(store).getAllKeys());
+    return {
+      companion: await Promise.all(stores.map(store => remaining(companionDb, store))),
+      legacy: await request(companionDb.transaction("state").objectStore("state").get("history:library")),
+      semantic: await Promise.all(semanticStores.map(async store =>
+        (await request(semanticDb.transaction(store).objectStore(store).getAll())).map(row => row.book))),
+      letter: (await logs.updateReadingLog()).bookMeta,
+    };
+  })).toEqual({
+    companion: [["public"], ["public"], ["history:library"]],
+    legacy: [{ id: "public", createdAt: 1, question: "question", answer: "answer", evidence: [] }],
+    semantic: Array.from({ length: 5 }, () => ["other"]),
+    letter: {},
+  });
   await page.close();
 });

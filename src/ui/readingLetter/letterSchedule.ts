@@ -39,6 +39,12 @@ export function emptyLetterState(): ReadingLetterState {
   return { version: 1, openedOnDayByPeriod: {}, annualChoices: {} };
 }
 
+export function withoutAnnualChoices(state: ReadingLetterState, hashes: ReadonlySet<string>): ReadingLetterState {
+  return { ...state, annualChoices: Object.fromEntries(
+    Object.entries(state.annualChoices).filter(([, choice]) => !hashes.has(choice.bookKey)),
+  ) };
+}
+
 function prevMonthOf(year: number, month: number): { year: number; month: number } {
   return month === 1 ? { year: year - 1, month: 12 } : { year, month: month - 1 };
 }

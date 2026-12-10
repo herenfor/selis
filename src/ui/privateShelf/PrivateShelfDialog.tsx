@@ -84,6 +84,7 @@ export function PrivateShelfDialog(props: {
     } catch (cause) {
       const failure = privateShelfError(cause);
       if (failure.code === "wrong-password") setError(t("shelfMain.private.wrong"));
+      else if (failure.code === "unlock-cooldown") setError(t("shelfMain.private.cooldown"));
       else if (failure.code === "invalid-password") setError(t("shelfMain.private.setup.tooShort"));
       else if (failure.code === "not-configured") props.onModeChange("setup");
       else if (failure.code === "already-configured") props.onModeChange("unlock");

@@ -123,8 +123,7 @@ pub(crate) fn private_copy_path(library_root: &Path, content_hash: &str) -> Resu
     if !valid_content_hash(content_hash) {
         return Err("私密托管绑定缺少规范小写内容指纹".into());
     }
-    let local = library_root.parent().ok_or("书库根目录无效")?;
-    Ok(local.join("private-shelf").join("sources").join(format!("{content_hash}.book")))
+    Ok(crate::private_shelf::sources_directory(library_root)?.join(format!("{content_hash}.book")))
 }
 
 /// A library copy with a readable name (A34). The name is a single plain file
@@ -532,7 +531,7 @@ pub(super) fn load_portable_bindings(app: &AppHandle) -> Result<Option<Vec<Devic
     .map_err(|error| error.to_string())
 }
 
-fn load_portable_bindings_from_store(
+pub(crate) fn load_portable_bindings_from_store(
     store: &crate::portable_state::PortableStore,
     root: &Path,
 ) -> crate::portable_state::PortableResult<Vec<DeviceBinding>> {
@@ -1239,8 +1238,7 @@ fn cleanup_deleted_books(app: &AppHandle, hashes: &[String]) -> Result<(), Strin
 }
 
 pub(crate) fn clear_shelf_move_cache(app: &AppHandle, hash: &str) -> Result<(), String> {
-    app.state::<AiState>()
-        .cleanup_books_if_present(app, &[hash.to_owned()])?;
+    cleanup_deleted_books(app, &[hash.to_owned()])?;
     remove_thumbnail_cached(app, hash)
 }
 

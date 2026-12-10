@@ -2,7 +2,7 @@ use crate::portable_state::{PortableError, PortableResult};
 use crate::portable_state_commands::{with_store, PortableStateManager};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use tauri::{AppHandle, Manager};
 
 const KEY_LETTER_META: &str = "readingLetter:meta";
@@ -147,6 +147,23 @@ fn save_meta<T: Serialize>(conn: &Connection, key: &str, value: &T) -> PortableR
          ON CONFLICT(key) DO UPDATE SET json = excluded.json",
         params![key, raw],
     )?;
+    Ok(())
+}
+
+pub(crate) fn purge_books(conn: &Connection, removed: &BTreeSet<&str>) -> PortableResult<()> {
+    let mut delete = conn.prepare("DELETE FROM reading_activity WHERE book_hash = ?1")?;
+    for hash in removed {
+        delete.execute([hash])?;
+    }
+    if let Some(mut meta) = load_meta_opt::<LetterMetaBlob>(conn, KEY_LETTER_META)? {
+        meta.book_meta.retain(|hash, _| !removed.contains(hash.as_str()));
+        meta.longest_by_month.retain(|_, session| !removed.contains(session.book_key.as_str()));
+        save_meta(conn, KEY_LETTER_META, &meta)?;
+    }
+    if let Some(mut state) = load_meta_opt::<ReadingLetterState>(conn, KEY_LETTER_STATE)? {
+        state.annual_choices.retain(|_, choice| !removed.contains(choice.book_key.as_str()));
+        save_state(conn, &state)?;
+    }
     Ok(())
 }
 
@@ -324,7 +341,11 @@ pub async fn reading_letter_record_delta(
 ) -> PortableResult<()> {
     tauri::async_runtime::spawn_blocking(move || {
         let manager = app.state::<PortableStateManager>();
-        with_store(&app, &manager, |store| store.with_connection_mut(|c| record_delta(c, &input)))
+        with_store(&app, &manager, |store| {
+            // A queued flush must not recreate activity after a move or deletion.
+            if store.binding_raw(&input.book_key)?.is_none() { return Ok(()); }
+            store.with_connection_mut(|c| record_delta(c, &input))
+        })
     })
     .await
     .map_err(|e| PortableError::storage_error(format!("记录阅读时长任务失败：{e}")))?
@@ -337,7 +358,10 @@ pub async fn reading_letter_mark_finished(
 ) -> PortableResult<()> {
     tauri::async_runtime::spawn_blocking(move || {
         let manager = app.state::<PortableStateManager>();
-        with_store(&app, &manager, |store| store.with_connection_mut(|c| mark_finished(c, &input)))
+        with_store(&app, &manager, |store| {
+            if store.binding_raw(&input.book_key)?.is_none() { return Ok(()); }
+            store.with_connection_mut(|c| mark_finished(c, &input))
+        })
     })
     .await
     .map_err(|e| PortableError::storage_error(format!("标记读完任务失败：{e}")))?
@@ -350,7 +374,12 @@ pub async fn reading_letter_save_state(
 ) -> PortableResult<()> {
     tauri::async_runtime::spawn_blocking(move || {
         let manager = app.state::<PortableStateManager>();
-        with_store(&app, &manager, |store| store.with_connection_mut(|c| save_state(c, &state)))
+        with_store(&app, &manager, |store| {
+            let bound = store.locally_bound_hashes()?;
+            let mut state = state;
+            state.annual_choices.retain(|_, choice| choice.book_key.is_empty() || bound.contains(&choice.book_key));
+            store.with_connection_mut(|c| save_state(c, &state))
+        })
     })
     .await
     .map_err(|e| PortableError::storage_error(format!("保存来信状态任务失败：{e}")))?
@@ -360,6 +389,52 @@ pub async fn reading_letter_save_state(
 mod tests {
     use super::*;
     use crate::portable_state::PortableStore;
+
+    #[test]
+    fn private_shelf_move_and_delete_scrub_public_reading_letters() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut public = PortableStore::open(&dir.path().join("public.sqlite3")).unwrap();
+        let mut private = PortableStore::open(&dir.path().join("private.sqlite3")).unwrap();
+        let secret = "a".repeat(64);
+        let other = "b".repeat(64);
+        for hash in [&secret, &other] {
+            public.publish_linked_imports(
+                vec![serde_json::json!({
+                    "contentHash": hash, "title": "Book", "creator": "Author", "fileName": "book.epub",
+                    "addedAtMs": 1, "lastReadAtMs": 0, "spineIndex": 0, "page": 0, "progressPct": 0, "isNew": true,
+                })],
+                vec![(hash.clone(), "{}".into())], vec![hash.clone()], vec![],
+            ).unwrap();
+        }
+        public.with_connection_mut(|conn| {
+            for (hash, month, hour) in [(&secret, "2026-10", "21"), (&other, "2026-11", "22")] {
+                record_delta(conn, &RecordDeltaInput {
+                    date_key: format!("{month}-01"), month_key: month.into(), hour_key: hour.into(),
+                    minute_of_day: 123, day_of_month: 1, book_key: hash.clone(), title: hash.clone(), creator: "Author".into(),
+                    seconds: 30, session_seconds: 30,
+                })?;
+            }
+            let mut state = ReadingLetterState::default();
+            state.paper_tone = Some("sepia".into());
+            state.annual_choices.insert("2026".into(), AnnualChoice { book_key: secret.clone(), epigraph: "Secret quote".into() });
+            save_state(conn, &state)
+        }).unwrap();
+
+        public.move_local_book(&mut private, &secret, "{}", || true).unwrap();
+        let snapshot = public.with_connection_mut(|conn| load_snapshot(conn)).unwrap();
+        assert!(!snapshot.log.days.contains_key("2026-10-01"));
+        assert_eq!(snapshot.log.days["2026-11-01"].books[&other], 30);
+        assert!(!snapshot.log.book_meta.contains_key(&secret));
+        assert!(!snapshot.log.longest_by_month.contains_key("2026-10"));
+        assert!(snapshot.state.annual_choices.is_empty());
+        assert_eq!(snapshot.state.paper_tone.as_deref(), Some("sepia"));
+
+        public.hide_linked_record(&other).unwrap();
+        let snapshot = public.with_connection_mut(|conn| load_snapshot(conn)).unwrap();
+        assert!(snapshot.log.days.is_empty());
+        assert!(snapshot.log.book_meta.is_empty());
+        assert!(snapshot.log.longest_by_month.is_empty());
+    }
 
     #[test]
     fn reading_activity_and_letter_state_round_trip() {

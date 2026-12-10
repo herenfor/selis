@@ -143,6 +143,10 @@ pub(super) fn delete(binding: &DeviceBinding, root: &Path) -> bool {
     bound_path(binding, root).is_ok_and(|path| remove(&path, Action::DeleteBook(&binding.content_hash)).is_ok())
 }
 
+pub(crate) fn remove_book_file(path: &Path, root: &Path, hash: &str) -> io::Result<()> {
+    remove(&normalize_path(path.to_path_buf(), root)?, Action::DeleteBook(hash))
+}
+
 pub(super) fn remove_cache_file(path: &Path, root: &Path) -> io::Result<()> {
     remove(&normalize_path(path.to_path_buf(), root)?, Action::DeleteCache)
 }

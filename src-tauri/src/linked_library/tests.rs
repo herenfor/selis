@@ -96,7 +96,7 @@
     #[test]
     fn shelf_move_keeps_copy_ownership_and_external_files() {
         use crate::portable_state::PortableStore;
-        use crate::private_shelf::operations::move_android_private_copy;
+        use crate::private_shelf::operations::{move_book, MoveDirection::*};
         let sandbox = tempfile::tempdir().unwrap();
         let root = sandbox.path().join("linked-library");
         fs::create_dir_all(root.join("books")).unwrap();
@@ -126,23 +126,21 @@
                 vec![hash.clone()],
                 vec![],
             ).unwrap();
-            normal.move_local_book(&mut private, &hash, &raw, || true).unwrap();
+            move_book(&mut normal, &mut private, binding, &root, ToPrivate, || true).unwrap();
+            assert_eq!(source.exists(), kind != "managed");
+            let binding: DeviceBinding = serde_json::from_str(&private.binding_raw(&hash).unwrap().unwrap()).unwrap();
             if kind == "private-copy" {
-                assert!(move_android_private_copy(&mut private, &mut normal, binding.clone(), &root, || false).is_err());
+                assert!(move_book(&mut private, &mut normal, binding.clone(), &root, ToLibrary, || false).is_err());
                 assert!(source.exists());
-                assert!(!managed_source_path(&root, &hash).unwrap().exists());
-                move_android_private_copy(&mut private, &mut normal, binding, &root, || true).unwrap();
-                assert!(!source.exists());
-            } else {
-                private.move_local_book(&mut normal, &hash, &raw, || true).unwrap();
             }
+            move_book(&mut private, &mut normal, binding, &root, ToLibrary, || true).unwrap();
+            if kind == "private-copy" { assert!(!source.exists()); }
             drop(normal);
             normal = PortableStore::open(&normal_path).unwrap();
             let moved: DeviceBinding = serde_json::from_str(&normal.binding_raw(&hash).unwrap().unwrap()).unwrap();
             let path = moved.local_file(&root).unwrap();
             assert_eq!(fs::read_to_string(&path).unwrap(), kind);
             assert_eq!(moved.is_managed_library_copy(), kind != "linked");
-            if kind == "managed" { assert_eq!(path, source); }
             save_records_at(&root, &[record]).unwrap();
             save_bindings_at(&root, &[moved]).unwrap();
             delete_records_at(&root, &[hash], kind != "linked", |_| Ok(())).unwrap();

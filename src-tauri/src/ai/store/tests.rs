@@ -645,7 +645,7 @@ fn batch_deletion_cleans_fts_staging_and_jobs_but_preserves_other_books() {
 }
 
 #[test]
-fn batch_deletion_purges_all_semantic_rows_only_for_selected_books() {
+fn batch_and_full_deletion_purge_semantic_rows() {
     let (store, root) = test_store();
     let tables = [
         "semantic_staging", "semantic_jobs", "semantic_snapshots",
@@ -669,6 +669,13 @@ fn batch_deletion_purges_all_semantic_rows_only_for_selected_books() {
             let hash: String = db.query_row(&format!("SELECT book FROM {table}"), [], |r| r.get(0))
                 .map_err(|e| e.to_string())?;
             assert_eq!(hash, kept, "{table}");
+        }
+        Ok(())
+    }).unwrap();
+    store.clear_all_derived_data().unwrap();
+    store.with_connection(|db| {
+        for table in tables {
+            assert_eq!(count(db, table)?, 0, "{table}");
         }
         Ok(())
     }).unwrap();

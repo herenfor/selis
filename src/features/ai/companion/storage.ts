@@ -1,4 +1,5 @@
 import type { ChatSettings, SavedExchange } from "./types";
+import type { ConversationSegment } from "./conversationStore";
 
 export const DEFAULT_CHAT_SETTINGS: ChatSettings = {
   baseUrl: "https://api.deepseek.com/v1", model: "deepseek-flash", scope: "book",
@@ -77,3 +78,49 @@ async function write(key: string, value: unknown): Promise<void> {
 }
 export const loadMemories = (): Promise<string> => read("memories", "");
 export const saveMemories = (value: string): Promise<void> => write("memories", value);
+
+export async function purgeCompanionBooks(hashes: ReadonlySet<string>): Promise<void> {
+  const db = await openCompanionDatabase();
+  const tx = db.transaction(["exchanges", "segments", "state"], "readwrite");
+  const done = new Promise<void>((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error ?? new Error("对话清理已中断"));
+  });
+  const removed = new Set<string>();
+  const matches = (exchange: SavedExchange) =>
+    (exchange.context && hashes.has(exchange.context.bookHash))
+    || exchange.evidence.some(({ bookHash }) => hashes.has(bookHash));
+  const scan = (store: string, visit: (entry: IDBCursorWithValue) => void, next?: () => void) => {
+    const request = tx.objectStore(store).openCursor();
+    request.onsuccess = () => {
+      const entry = request.result;
+      if (!entry) { next?.(); return; }
+      visit(entry);
+      entry.continue();
+    };
+  };
+  scan("state", (entry) => {
+    const key = String(entry.key);
+    if (!key.startsWith("history:")) return;
+    const bookHistory = key.startsWith("history:book:") && hashes.has(key.slice("history:book:".length));
+    const history = entry.value as SavedExchange[];
+    const kept = history.filter(exchange => {
+      if (!bookHistory && !matches(exchange)) return true;
+      removed.add(exchange.id);
+      return false;
+    });
+    if (kept.length === 0) entry.delete();
+    else if (kept.length !== history.length) entry.update(kept);
+  }, () => scan("exchanges", (entry) => {
+    const exchange = entry.value as SavedExchange;
+    if (!removed.has(exchange.id) && !matches(exchange)) return;
+    removed.add(exchange.id);
+    entry.delete();
+  }, () => scan("segments", (entry) => {
+    const segment = entry.value as ConversationSegment;
+    if (segment.sources.some(({ exchangeId }) => removed.has(exchangeId))
+      || segment.memories.some(memory => (memory.bookHash && hashes.has(memory.bookHash))
+        || memory.sources.some(({ exchangeId }) => removed.has(exchangeId)))) entry.delete();
+  })));
+  await done;
+}

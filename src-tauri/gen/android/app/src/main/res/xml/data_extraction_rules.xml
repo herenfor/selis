@@ -4,8 +4,10 @@
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="root" path="cloud-sync/" />
+        <exclude domain="root" path="private-shelf/" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="root" path="cloud-sync/" />
+        <exclude domain="root" path="private-shelf/" />
     </device-transfer>
 </data-extraction-rules>

@@ -54,6 +54,7 @@ pub(crate) mod document_source;
 use document_source::hash_original_document;
 mod source;
 mod source_deletion;
+pub(crate) use source_deletion::remove_book_file;
 pub(crate) mod pdf_range;
 mod archive_stamp;
 #[cfg(target_os = "android")]
@@ -87,6 +88,7 @@ pub(crate) use store::{
     library_root,
     kindle_temp_root,
     load_bindings,
+    load_portable_bindings_from_store,
     managed_source_path,
     managed_named_path,
     atomic_write_bytes,
@@ -97,13 +99,13 @@ pub(crate) use store::{
 pub(crate) use store::private_copy_path;
 
 mod import;
-#[cfg(target_os = "android")]
-pub(crate) fn with_document_binding_lock<T>(
+pub(crate) fn with_binding_lock<T>(
     app: &AppHandle, run: impl FnOnce() -> T,
 ) -> Result<T, String> {
     let state = app.state::<LinkedLibraryWriteState>();
     let _guard = state.0.lock().map_err(|_| "链接书库写入锁已损坏")?;
     ensure_import_idle(app)?;
+    let _activity = acquire_import_activity(app, "private-shelf-cleanup".into())?;
     Ok(run())
 }
 
@@ -119,11 +121,9 @@ pub(crate) use import::{
 };
 
 mod library_copy;
-use library_copy::*;
 pub(crate) use library_copy::{library_file_name, ensure_library_space, managed_publish_name};
-#[cfg(any(target_os = "android", test))]
 pub(crate) use library_copy::copy_into_library;
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", test))]
 pub(crate) use library_copy::publish_android_managed_copy;
 #[cfg(not(target_os = "android"))]
 pub(crate) use library_copy::publish_staged_copy;
@@ -589,11 +589,20 @@ impl DeviceBinding {
         self.storage_kind == StorageKind::Managed
     }
 
-    #[cfg(any(target_os = "android", test))]
     pub(crate) fn into_managed_library_copy(mut self, name: String, snapshot: FileSnapshot) -> Self {
         self.storage_kind = StorageKind::Managed;
         self.canonical_source_path = None;
         self.managed_file_name = Some(name);
+        self.file_size = snapshot.size;
+        self.source_mtime_ns = snapshot.mtime_ns;
+        self.last_verified_at_ms = now_ms();
+        self
+    }
+
+    pub(crate) fn into_isolated_copy(mut self, path: &Path, snapshot: FileSnapshot) -> Self {
+        self.storage_kind = StorageKind::Linked;
+        self.canonical_source_path = Some(path.to_string_lossy().into_owned());
+        self.managed_file_name = None;
         self.file_size = snapshot.size;
         self.source_mtime_ns = snapshot.mtime_ns;
         self.last_verified_at_ms = now_ms();

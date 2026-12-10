@@ -465,10 +465,18 @@ pub async fn readest_import_commit(
         }
         // Hold the same short publication lock as other library writers; network/JS preparation is complete.
         let lock = app.state::<crate::linked_library::LinkedLibraryWriteState>();
-        let _write = lock.0.lock().map_err(|_| error("storage-error", "书库写入锁不可用"))?;
-        let mut publication = super::intake::Publication::new();
-        let originals = publication.originals(app, &prepared, &|| session.check())?;
+        let _write = if matches!(session.scope, ImportScope::Public) {
+            Some(lock.0.lock().map_err(|_| error("storage-error", "书库写入锁不可用"))?)
+        } else {
+            None // Private originals and metadata are serialized by the private session.
+        };
+        let root = crate::linked_library::library_root(app).map_err(PortableError::storage_error)?;
         scoped(&window, &session.scope, |store, current| {
+            let mut publication = super::intake::Publication::new();
+            let originals = publication.originals(&root, &session.scope, &prepared, &|| {
+                if !current() { return Err(error("locked", "隐私书架已锁定")); }
+                session.check()
+            })?;
             let visible = store.local_visible_hashes()?;
             for original in &prepared {
                 if original.target.generation != store.runtime_generation()

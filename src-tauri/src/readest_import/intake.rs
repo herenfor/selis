@@ -212,15 +212,22 @@ impl Publication {
     }
     pub fn originals(
         &mut self,
-        app: &tauri::AppHandle,
+        root: &Path,
+        scope: &ImportScope,
         prepared: &[Arc<Prepared>],
         check: &dyn Fn() -> PortableResult<()>,
     ) -> PortableResult<Vec<(serde_json::Value, String, String, Option<String>)>> {
         if !prepared.iter().any(|book| book.needs_copy) {
             return Ok(vec![]);
         }
-        let root = library::library_root(app).map_err(storage)?;
-        let books = library::writable_books_directory(&root).map_err(storage)?;
+        let private = matches!(scope, ImportScope::Private { .. });
+        let books = if private {
+            let sources = crate::private_shelf::sources_directory(root).map_err(storage)?;
+            fs::create_dir_all(&sources).map_err(storage)?;
+            sources
+        } else {
+            library::writable_books_directory(root).map_err(storage)?
+        };
         let mut rows = vec![];
         for book in prepared {
             if !book.needs_copy {
@@ -235,12 +242,13 @@ impl Publication {
             let path = books.join(&name);
             copy_checked(&book.path, &path, check)?;
             self.paths.push((path.clone(), book.hash.clone()));
-            let mut binding = library::make_managed_binding(
-                book.hash.clone(),
-                library::snapshot(&path).map_err(storage)?,
-                &book.metadata,
-            );
-            binding = binding.with_managed_file_name(name);
+            let snapshot = library::snapshot(&path).map_err(storage)?;
+            let binding = if private {
+                library::make_binding(book.hash.clone(), &path, snapshot, &book.metadata)
+            } else {
+                library::make_managed_binding(book.hash.clone(), snapshot, &book.metadata)
+                    .with_managed_file_name(name)
+            };
             let record =
                 library::make_managed_record(book.hash.clone(), book.name.clone(), &book.metadata);
             rows.push((
@@ -310,6 +318,38 @@ pub(super) fn verify_original(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn private_shelf_readest_publication_never_writes_to_public_books() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("linked-library");
+        let path = dir.path().join("original.txt");
+        fs::write(&path, "第一章 原书").unwrap();
+        let (hash, _) = library::hash_file(&path).unwrap();
+        let prepared = Arc::new(Prepared {
+            metadata: library::epub_meta::inspect_book(&path, "original.txt").unwrap(),
+            target: ReadestTarget {
+                book_hash: hash.clone(), binding: String::new(),
+                metadata_stamp: Stamp { device_id: String::new(), counter: 0 },
+                progress_revision: 0, progress: ProgressProjection { versions: vec![], display: None, conflict: false },
+                generation: String::new(),
+            },
+            hash: hash.clone(), path: path.clone(), name: "original.txt".into(), token: String::new(),
+            source_binding: String::new(), existing: false, needs_copy: true,
+        });
+        let mut publication = Publication::new();
+        let scope = ImportScope::Private { session_id: "private".into() };
+        let rows = publication.originals(&root, &scope, &[prepared], &|| Ok(())).unwrap();
+        let binding: library::DeviceBinding = serde_json::from_str(&rows[0].2).unwrap();
+        let copy = binding.local_file(&root).unwrap();
+        assert_eq!(copy.parent().unwrap(), dir.path().join("private-shelf/sources"));
+        assert_eq!(fs::read(&copy).unwrap(), fs::read(path).unwrap());
+        assert!(!root.join("books").exists());
+        publication.accept(&std::collections::BTreeSet::from([hash]));
+        drop(publication);
+        assert!(copy.is_file());
+    }
+
     #[test]
     fn failed_publication_cleans_only_owned_files_and_success_keeps_only_bound_copies() {
         let dir = tempfile::tempdir().unwrap();

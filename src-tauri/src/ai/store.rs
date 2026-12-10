@@ -30,6 +30,17 @@ pub(crate) const SCHEMA_VERSION: u32 = 7;
 pub(crate) const MAX_SUPPORTED_SCHEMA_VERSION: u32 = 7;
 const ROOT_NAME: &str = "ai";
 const DATABASE_NAME: &str = "ai.sqlite3";
+const OPTIONAL_DERIVED_TABLES: &[&str] = &[
+    "rag_prep_staging",
+    "rag_prep_jobs",
+    "rag_prep_chunks",
+    "rag_prep_indexes",
+    "semantic_staging",
+    "semantic_jobs",
+    "semantic_snapshots",
+    "semantic_vectors",
+    "semantic_generations",
+];
 const CHUNK_FTS_SCHEMA: &str = "CREATE VIRTUAL TABLE chunk_fts USING fts5(
     normalized_text, content_hash UNINDEXED, chunk_id UNINDEXED, tokenize='trigram'
 );";
@@ -1414,17 +1425,7 @@ impl AiStore {
                 ).map_err(|error| format!("删除书籍派生数据 {table} 失败：{error}"))?;
             }
             // These optional tables may exist even when running the Core edition.
-            for table in [
-                "rag_prep_staging",
-                "rag_prep_jobs",
-                "rag_prep_chunks",
-                "rag_prep_indexes",
-                "semantic_staging",
-                "semantic_jobs",
-                "semantic_snapshots",
-                "semantic_vectors",
-                "semantic_generations",
-            ] {
+            for &table in OPTIONAL_DERIVED_TABLES {
                 let exists: bool = transaction.query_row(
                     "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",
                     [table], |row| row.get(0),
@@ -1459,12 +1460,7 @@ impl AiStore {
                     .execute(&format!("DELETE FROM {table}"), [])
                     .map_err(|error| format!("清理 AI {table} 失败：{error}"))?;
             }
-            for table in [
-                "rag_prep_staging",
-                "rag_prep_jobs",
-                "rag_prep_chunks",
-                "rag_prep_indexes",
-            ] {
+            for &table in OPTIONAL_DERIVED_TABLES {
                 let exists: bool = transaction
                     .query_row(
                         "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",

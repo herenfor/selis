@@ -7,7 +7,7 @@ use super::{
 };
 use crate::portable_state::{valid_canonical_uuid, validate_portable_state, PortableStateV3};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -65,6 +65,13 @@ impl Session {
             device_label: self.device_label.clone(),
         }
     }
+}
+
+pub(super) fn exclude_books(view: &mut PortableStateV3, hashes: &BTreeSet<String>) -> bool {
+    let before = (view.books.len(), view.organization.books.len());
+    view.books.retain(|hash, _| !hashes.contains(hash));
+    view.organization.books.retain(|hash, _| !hashes.contains(hash));
+    before != (view.books.len(), view.organization.books.len())
 }
 
 #[derive(Clone)]
@@ -172,12 +179,7 @@ impl Disk {
         let Some(view) = &mut session.remote_view else {
             return Ok(());
         };
-        let mut changed = false;
-        for hash in hashes {
-            changed |= view.books.remove(hash).is_some();
-            changed |= view.organization.books.remove(hash).is_some();
-        }
-        if changed {
+        if exclude_books(view, &hashes.iter().cloned().collect()) {
             // A seen generation can no longer be reused from this pruned view.
             // The next sync reads the intact cloud history again, not a deletion event.
             session.seen.clear();

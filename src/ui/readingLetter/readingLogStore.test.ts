@@ -8,7 +8,9 @@ import {
   markBookFinishedInLog,
   MAX_DELTA_SECONDS,
   recordReadingDelta,
+  withoutReadingBooks,
 } from "./readingLogStore";
+import { emptyLetterState, withoutAnnualChoices } from "./letterSchedule";
 
 function makeEntry(overrides: Partial<ShelfEntry> = {}): ShelfEntry {
   return {
@@ -31,6 +33,26 @@ function makeEntry(overrides: Partial<ShelfEntry> = {}): ShelfEntry {
 }
 
 describe("readingLogStore", () => {
+  it("scrubs a private book from monthly and annual history, including saved epigraphs", () => {
+    const now = new Date(2026, 9, 12, 21, 30);
+    let log = recordReadingDelta(emptyReadingLog(), { bookKey: "public", title: "Public", creator: "", seconds: 60, now });
+    log = recordReadingDelta(log, { bookKey: "private", title: "Private Title", creator: "Private Author", seconds: 120, now });
+    log = markBookFinishedInLog(log, "private", "Private Title", "Private Author", now);
+    const hashes = new Set(["private"]);
+    const scrubbed = withoutReadingBooks(log, hashes);
+    const monthly = buildMonthlyLetterData(scrubbed, [], 2026, 10);
+    expect(monthly.books.map(book => book.bookKey)).toEqual(["public"]);
+    expect(monthly.totalSeconds).toBe(60);
+    expect(monthly.finishedCount).toBe(0);
+    expect(scrubbed.days["2026-10-12"].hours).toEqual({});
+    expect(scrubbed.longestByMonth).toEqual({});
+    expect(buildAnnualLetterData(scrubbed, [], 2026).months[9]?.topBookKey).toBe("public");
+    expect(withoutAnnualChoices({ ...emptyLetterState(), annualChoices: {
+      "2026": { bookKey: "private", epigraph: "Private quote" },
+      "2025": { bookKey: "public", epigraph: "Public quote" },
+    } }, hashes).annualChoices).toEqual({ "2025": { bookKey: "public", epigraph: "Public quote" } });
+  });
+
   it("keeps the newest 800 activity days on rollover", () => {
     const log = emptyReadingLog();
     for (let i = 0; i < 800; i++) {

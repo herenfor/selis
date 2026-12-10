@@ -62,6 +62,12 @@ fn open_and_activate<R: Runtime>(
     let mut store =
         PortableStore::open(&path).map_err(|error| error.with_legacy_fallback(!existed))?;
     if store.migration_completed()? {
+        if let Err(error) = crate::private_shelf::recover_managed_move(&root, || {
+            crate::linked_library::load_portable_bindings_from_store(&store, &root)
+                .map_err(|e| e.to_string())
+        }) {
+            eprintln!("Private shelf move cleanup pending: {error}");
+        }
         let state = store.snapshot()?;
         let annotations = state
             .books

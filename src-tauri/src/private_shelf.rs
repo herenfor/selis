@@ -4,35 +4,63 @@ use crate::portable_state::PortableStore;
 use ring::pbkdf2::{self, PBKDF2_HMAC_SHA256};
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeSet,
     fs,
     io::ErrorKind,
     num::NonZeroU32,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
         Mutex,
     },
+    time::{Duration, Instant},
 };
 use tauri::{Manager, WebviewWindow};
 
 pub(crate) mod operations;
+mod source_files;
+pub(crate) use source_files::recover_managed_move;
 
 const ITERATIONS: NonZeroU32 = NonZeroU32::new(600_000).unwrap();
 const AUTH: &str = "auth.json";
 // Owned exclusively by this module. Original files must never enter this tree.
 const METADATA: &str = "metadata";
+const SOURCES: &str = "sources";
+const UNLOCK_COOLDOWN: Duration = Duration::from_secs(15);
 
-/// Read only the private bindings that reserve names in the shared books directory.
+pub(crate) fn sources_directory(library_root: &Path) -> Result<PathBuf, String> {
+    let local = library_root.parent().ok_or("书库根目录无效")?;
+    Ok(local.join("private-shelf").join(SOURCES))
+}
+
+fn read_private_index(local: &Path) -> Result<Option<rusqlite::Connection>, String> {
+    let path = local.join("private-shelf").join(METADATA).join("library.sqlite3");
+    if !path.try_exists().map_err(|error| error.to_string())? {
+        return Ok(None);
+    }
+    rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map(Some)
+        .map_err(|error| error.to_string())
+}
+
+/// Internal sync exclusion works even when the shelf is locked.
+pub(crate) fn private_book_hashes(local: &Path) -> Result<BTreeSet<String>, String> {
+    let Some(db) = read_private_index(local)? else {
+        return Ok(BTreeSet::new());
+    };
+    let mut query = db.prepare("SELECT hash FROM book_meta").map_err(|e| e.to_string())?;
+    let hashes = query.query_map([], |row| row.get(0)).map_err(|e| e.to_string())?;
+    hashes.collect::<Result<_, _>>().map_err(|e| e.to_string())
+}
+
+/// Only legacy private bindings still reserve names in the shared books directory.
 pub(crate) fn managed_library_copies(
     library_root: &Path,
 ) -> Result<Vec<crate::linked_library::DeviceBinding>, String> {
-    let root = library_root.parent().ok_or("书库根目录无效")?;
-    let path = root.join("private-shelf").join(METADATA).join("library.sqlite3");
-    if !path.try_exists().map_err(|error| error.to_string())? {
+    let local = library_root.parent().ok_or("书库根目录无效")?;
+    let Some(db) = read_private_index(local)? else {
         return Ok(Vec::new());
-    }
-    let db = rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .map_err(|error| error.to_string())?;
+    };
     let mut query = db
         .prepare("SELECT json FROM device_bindings WHERE json_extract(json, '$.storageKind') = 'managed'")
         .map_err(|error| error.to_string())?;
@@ -114,6 +142,8 @@ pub enum PrivateShelfStatus {
 #[derive(Default)]
 struct Shelf {
     unlocked: Option<operations::Session>,
+    failed_attempts: u8,
+    cooldown_until: Option<Instant>,
 }
 
 fn load_verifier(root: &Path) -> Result<Option<Verifier>, ShelfError> {
@@ -167,11 +197,8 @@ impl Shelf {
         }
         // Unknown metadata without a verifier may belong to an interrupted
         // reset or external restore. Never attach a new password to it.
-        if root
-            .join(METADATA)
-            .try_exists()
-            .map_err(ShelfError::storage)?
-        {
+        if root.join(METADATA).try_exists().map_err(ShelfError::storage)?
+            || root.join(SOURCES).try_exists().map_err(ShelfError::storage)? {
             return Err(ShelfError::new(
                 "reset-required",
                 "请先清除旧的隐私书架资料",
@@ -185,17 +212,25 @@ impl Shelf {
     }
 
     fn unlock(&mut self, root: &Path, password: &str) -> Result<PrivateShelfStatus, ShelfError> {
-        if password.len() > 256 {
-            return Err(ShelfError::new("wrong-password", "密码不正确"));
+        if self.cooldown_until.is_some_and(|until| Instant::now() < until) {
+            return Err(ShelfError::new("unlock-cooldown", "尝试次数过多，请稍后再试"));
         }
         let verifier = load_verifier(root)?
             .ok_or_else(|| ShelfError::new("not-configured", "隐私书架尚未设置密码"))?;
-        if !verifier.matches(password) {
+        if password.len() > 256 || !verifier.matches(password) {
+            self.failed_attempts += 1;
+            if self.failed_attempts == 5 {
+                self.failed_attempts = 0;
+                self.cooldown_until = Some(Instant::now() + UNLOCK_COOLDOWN);
+                return Err(ShelfError::new("unlock-cooldown", "尝试次数过多，请稍后再试"));
+            }
             return Err(ShelfError::new("wrong-password", "密码不正确"));
         }
         if self.unlocked.is_none() {
             self.unlocked = Some(operations::Session::new(open_store(root)?)?);
         }
+        self.failed_attempts = 0;
+        self.cooldown_until = None;
         Ok(PrivateShelfStatus::Unlocked)
     }
 
@@ -203,7 +238,13 @@ impl Shelf {
         self.unlocked = None;
     }
 
-    fn reset(&mut self, root: &Path, confirm: bool) -> Result<PrivateShelfStatus, ShelfError> {
+    fn reset(
+        &mut self,
+        root: &Path,
+        library_root: &Path,
+        confirm: bool,
+        public_bindings: impl Fn() -> Result<Vec<crate::linked_library::DeviceBinding>, String>,
+    ) -> Result<PrivateShelfStatus, ShelfError> {
         if !confirm {
             return Err(ShelfError::new(
                 "confirmation-required",
@@ -211,19 +252,32 @@ impl Shelf {
             ));
         }
         self.lock();
-        // Only the private metadata directory is owned here. Even a managed
-        // private source lives outside it. Keep the verifier until cleanup
-        // succeeds so a failed reset remains locked and can be retried.
-        match fs::remove_dir_all(root.join(METADATA)) {
-            Ok(()) => {}
-            Err(error) if error.kind() == ErrorKind::NotFound => {}
-            Err(error) => return Err(ShelfError::storage(error)),
+        recover_managed_move(library_root, &public_bindings).map_err(ShelfError::storage)?;
+        // As with Android URI bookkeeping, corrupt private metadata must not
+        // prevent reset. Only remove shared-directory files with known ownership.
+        if let Ok(copies) = managed_library_copies(library_root) && !copies.is_empty() {
+            let public = public_bindings().map_err(ShelfError::storage)?;
+            for binding in copies {
+                let path = binding.local_file(library_root).map_err(ShelfError::storage)?;
+                source_files::remove_public_copy(library_root, &path, &binding.content_hash, &public)
+                    .map_err(ShelfError::storage)?;
+            }
+        }
+        // Keep the verifier until cleanup succeeds so reset can be retried.
+        for directory in [SOURCES, METADATA] {
+            match fs::remove_dir_all(root.join(directory)) {
+                Ok(()) => {}
+                Err(error) if error.kind() == ErrorKind::NotFound => {}
+                Err(error) => return Err(ShelfError::storage(error)),
+            }
         }
         match fs::remove_file(root.join(AUTH)) {
             Ok(()) => {}
             Err(error) if error.kind() == ErrorKind::NotFound => {}
             Err(error) => return Err(ShelfError::storage(error)),
         }
+        self.failed_attempts = 0;
+        self.cooldown_until = None;
         Ok(PrivateShelfStatus::Unconfigured)
     }
 }
@@ -329,24 +383,26 @@ pub async fn private_shelf_reset(
             .lock_epoch
             .fetch_add(1, Ordering::AcqRel);
     }
-    #[cfg(target_os = "android")]
-    {
-        let app = window.app_handle().clone();
-        return run(window, move |shelf, root, _| {
-            if !confirm { return shelf.reset(root, false); }
-            crate::linked_library::with_document_binding_lock(&app, || {
-                // Reset must still work when private metadata is corrupt.
-                let uris = crate::linked_library::document_source::private_document_uris(root).ok();
-                let status = shelf.reset(root, true)?;
-                if let (Some(uris), Ok(bindings)) = (uris, crate::linked_library::load_bindings(&app)) {
-                    crate::linked_library::document_source::release_unreferenced_documents(&app, &bindings, uris);
-                }
-                Ok(status)
-            }).map_err(ShelfError::storage)?
-        }).await;
-    }
-    #[cfg(not(target_os = "android"))]
-    run(window, move |shelf, root, _| shelf.reset(root, confirm)).await
+    let app = window.app_handle().clone();
+    run(window, move |shelf, root, _| {
+        use crate::linked_library as library;
+        let library_root = library::library_root(&app).map_err(ShelfError::storage)?;
+        let public = || source_files::public_bindings(&app, &library_root);
+        if !confirm {
+            return shelf.reset(root, &library_root, false, public);
+        }
+        library::with_binding_lock(&app, || {
+            let _lease = library::source_lease(&app).map_err(ShelfError::storage)?;
+            #[cfg(target_os = "android")]
+            let uris = library::document_source::private_document_uris(root).ok();
+            let status = shelf.reset(root, &library_root, true, public)?;
+            #[cfg(target_os = "android")]
+            if let (Some(uris), Ok(bindings)) = (uris, library::load_bindings(&app)) {
+                library::document_source::release_unreferenced_documents(&app, &bindings, uris);
+            }
+            Ok(status)
+        }).map_err(ShelfError::storage)?
+    }).await
 }
 
 #[cfg(test)]
@@ -354,17 +410,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn setup_restart_lock_and_reset_keep_original_files() {
+    fn android_backup_and_transfer_exclude_the_local_private_root() {
+        let rules = include_str!("../gen/android/app/src/main/res/xml/backup_rules.xml");
+        let extraction = include_str!("../gen/android/app/src/main/res/xml/data_extraction_rules.xml");
+        for directory in ["cloud-sync/", "private-shelf/"] {
+            let exclude = format!("<exclude domain=\"root\" path=\"{directory}\" />");
+            assert!(rules.contains(&exclude));
+            for section in ["cloud-backup", "device-transfer"] {
+                let (_, rules) = extraction.split_once(&format!("<{section}>")).unwrap();
+                assert!(rules.split_once(&format!("</{section}>")).unwrap().0.contains(&exclude));
+            }
+        }
+    }
+
+    #[test]
+    fn setup_restart_lock_and_reset_remove_only_shelf_owned_files() {
         let sandbox = tempfile::tempdir().unwrap();
         let root = sandbox.path().join("private-shelf");
         let normal = sandbox.path().join("linked-library");
         let sources = root.join("sources");
         fs::create_dir_all(&normal).unwrap();
-        fs::create_dir_all(&sources).unwrap();
         let normal_file = normal.join("library.sqlite3");
         let source = sources.join("book.epub");
         fs::write(&normal_file, b"normal metadata").unwrap();
-        fs::write(&source, b"original bytes").unwrap();
 
         let mut session = Shelf::default();
         assert_eq!(
@@ -372,6 +440,8 @@ mod tests {
             PrivateShelfStatus::Unconfigured
         );
         session.setup(&root, "book password").unwrap();
+        fs::create_dir_all(&sources).unwrap();
+        fs::write(&source, b"isolated copy").unwrap();
         assert_eq!(
             session.unlock(&root, "wrong").unwrap_err().code,
             "wrong-password"
@@ -387,17 +457,37 @@ mod tests {
         let mut restarted = Shelf::default();
         assert_eq!(restarted.status(&root).unwrap(), PrivateShelfStatus::Locked);
         assert_eq!(
-            restarted.reset(&root, false).unwrap_err().code,
+            restarted.reset(&root, &normal, false, || Ok(vec![])).unwrap_err().code,
             "confirmation-required"
         );
         assert!(database.is_file());
         assert_eq!(
-            restarted.reset(&root, true).unwrap(),
+            restarted.reset(&root, &normal, true, || Ok(vec![])).unwrap(),
             PrivateShelfStatus::Unconfigured
         );
         assert!(!database.exists());
-        assert_eq!(fs::read(source).unwrap(), b"original bytes");
+        assert!(!source.exists());
         assert_eq!(fs::read(normal_file).unwrap(), b"normal metadata");
+    }
+
+    #[test]
+    fn unlock_cools_down_after_five_failures_and_success_resets_the_count() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mut shelf = Shelf::default();
+        shelf.setup(root, "correct password").unwrap();
+        for _ in 0..4 {
+            assert_eq!(shelf.unlock(root, "wrong").unwrap_err().code, "wrong-password");
+        }
+        shelf.unlock(root, "correct password").unwrap();
+        shelf.lock();
+        for _ in 0..4 {
+            assert_eq!(shelf.unlock(root, "wrong").unwrap_err().code, "wrong-password");
+        }
+        assert_eq!(shelf.unlock(root, "wrong").unwrap_err().code, "unlock-cooldown");
+        assert_eq!(shelf.unlock(root, "correct password").unwrap_err().code, "unlock-cooldown");
+        shelf.cooldown_until = Some(Instant::now());
+        assert_eq!(shelf.unlock(root, "correct password").unwrap(), PrivateShelfStatus::Unlocked);
     }
 }
 

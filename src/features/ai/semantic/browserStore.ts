@@ -95,6 +95,14 @@ async function transaction<T>(mode: IDBTransactionMode, work: (tx: IDBTransactio
   } finally { db.close(); }
 }
 
+export async function purgeSemanticBooks(hashes: ReadonlySet<string>): Promise<void> {
+  await transaction("readwrite", async (tx) => {
+    await Promise.all([...hashes].flatMap(book => STORES.map(store => request(tx.objectStore(store).delete(
+      store === "jobs" ? book : IDBKeyRange.bound([book], [book, []], false, true),
+    )))));
+  });
+}
+
 function requirePreview(): void {
   if (!isAiDevelopmentActionsAllowed() || getAppBuildSession()?.source !== "browser") {
     throw new Error("浏览器预览语义索引仅在 AI Web 调试版可用");

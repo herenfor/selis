@@ -1,0 +1,179 @@
+//! Keep the public original until SQLite commits. The journal lets either
+//! side of an interrupted move finish its file cleanup.
+use super::{METADATA, sources_directory};
+use crate::linked_library::{self as library, DeviceBinding, FileSnapshot};
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
+use serde::{Deserialize, Serialize};
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{self, ErrorKind},
+    path::{Path, PathBuf},
+};
+
+#[derive(Serialize, Deserialize)]
+pub(super) struct ManagedMove {
+    public: PathBuf,
+    id: String,
+    hash: String,
+}
+
+fn journal(root: &Path) -> Result<PathBuf, String> {
+    Ok(sources_directory(root)?.with_file_name("managed-move.json"))
+}
+
+fn sync_directory(_path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    rustix::fs::fsync(File::open(_path)?)?;
+    Ok(())
+}
+
+pub(super) fn remove_file(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
+}
+
+pub(super) fn remove_public_copy(
+    root: &Path,
+    path: &Path,
+    hash: &str,
+    public: &[DeviceBinding],
+) -> Result<(), String> {
+    let parent = path.parent().ok_or("无效的托管副本路径")?;
+    if parent != root.join("books") && !parent.is_dir() {
+        return Err("托管副本所在目录不可用".into());
+    }
+    let canonical = match path.canonicalize() {
+        Ok(path) => path,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.to_string()),
+    };
+    for binding in public.iter().filter(|binding| binding.document_uri().is_none()) {
+        let other = binding.local_file(root)?;
+        if other == path || other == canonical || other.canonicalize().is_ok_and(|p| p == canonical) {
+            return Ok(());
+        }
+    }
+    library::remove_book_file(path, root, hash).map_err(|e| e.to_string())?;
+    sync_directory(parent).map_err(|e| e.to_string())
+}
+
+impl ManagedMove {
+    pub(super) fn begin(root: &Path, public: PathBuf, hash: String) -> Result<Self, String> {
+        let pending = Self {
+            public,
+            id: crate::portable_state::random_uuid_v4().map_err(|e| e.to_string())?,
+            hash,
+        };
+        let path = journal(root)?;
+        if path.try_exists().map_err(|e| e.to_string())? {
+            return Err("请先完成上次书籍移动的清理".into());
+        }
+        let bytes = serde_json::to_vec(&pending).map_err(|e| e.to_string())?;
+        library::atomic_write_bytes(&path, &bytes)?;
+        sync_directory(path.parent().unwrap()).map_err(|e| e.to_string())?;
+        Ok(pending)
+    }
+
+    fn path(&self, sources: &Path) -> PathBuf {
+        sources.join(format!("{}.book", self.id))
+    }
+
+    pub(super) fn copy(&self, root: &Path) -> Result<(PathBuf, FileSnapshot), String> {
+        let sources = sources_directory(root)?;
+        let target = self.path(&sources);
+        fs::create_dir_all(&sources).map_err(|e| e.to_string())?;
+        {
+            let mut input = File::open(&self.public).map_err(|e| e.to_string())?;
+            let mut output = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&target)
+                .map_err(|e| e.to_string())?;
+            io::copy(&mut input, &mut output)
+                .and_then(|_| output.sync_all())
+                .map_err(|e| e.to_string())?;
+        }
+        let (hash, snapshot) = library::hash_file(&target)?;
+        if hash != self.hash {
+            return Err("原书内容已变化，未移动".into());
+        }
+        sync_directory(&sources).map_err(|e| e.to_string())?;
+        sync_directory(sources.parent().unwrap()).map_err(|e| e.to_string())?;
+        Ok((target, snapshot))
+    }
+
+    pub(super) fn finish(
+        &self,
+        root: &Path,
+        committed: bool,
+        public_bindings: impl FnOnce() -> Result<Vec<DeviceBinding>, String>,
+    ) -> Result<(), String> {
+        let sources = sources_directory(root)?;
+        let target = self.path(&sources);
+        if committed {
+            if library::hash_file(&target)?.0 != self.hash {
+                return Err("私密副本校验失败，保留原书".into());
+            }
+            remove_public_copy(root, &self.public, &self.hash, &public_bindings()?)?;
+        } else {
+            remove_file(&target).map_err(|e| e.to_string())?;
+            if sources.is_dir() {
+                sync_directory(&sources).map_err(|e| e.to_string())?;
+            }
+        }
+        let path = journal(root)?;
+        remove_file(&path)
+            .and_then(|_| sync_directory(path.parent().unwrap()))
+            .map_err(|e| e.to_string())
+    }
+}
+
+pub(crate) fn recover_managed_move(
+    root: &Path,
+    public_bindings: impl FnOnce() -> Result<Vec<DeviceBinding>, String>,
+) -> Result<(), String> {
+    let bytes = match fs::read(journal(root)?) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.to_string()),
+    };
+    let pending: ManagedMove = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    if !crate::portable_state::valid_canonical_uuid(&pending.id)
+        || !library::valid_content_hash(&pending.hash)
+        || !pending.public.is_absolute()
+    {
+        return Err("书籍移动日志损坏".into());
+    }
+    let sources = sources_directory(root)?;
+    let db = sources.with_file_name(METADATA).join("library.sqlite3");
+    // Read-write lets SQLite roll back a hot journal before we check ownership.
+    let db = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_WRITE)
+        .map_err(|e| e.to_string())?;
+    let binding: Option<String> = db
+        .query_row("SELECT json FROM device_bindings WHERE hash=?1", [&pending.hash], |row| row.get(0))
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let committed = if let Some(raw) = binding {
+        let binding: DeviceBinding = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+        binding.document_uri().is_none() && binding.local_file(root)? == pending.path(&sources)
+    } else {
+        false
+    };
+    drop(db);
+    pending.finish(root, committed, public_bindings)
+}
+
+pub(super) fn public_bindings(
+    app: &tauri::AppHandle,
+    root: &Path,
+) -> Result<Vec<DeviceBinding>, String> {
+    use crate::portable_state_commands::{with_store, PortableStateManager};
+    use tauri::Manager;
+    // The last public view may be in SQLite even before frontend activation.
+    with_store(app, &app.state::<PortableStateManager>(), |store| {
+        library::load_portable_bindings_from_store(store, root)
+    })
+    .map_err(|error| error.to_string())
+}

@@ -4,7 +4,7 @@ use super::{
     codec,
     model::*,
     remote::*,
-    storage::{Disk, Identity, SeenFile, Session},
+    storage::{exclude_books, Disk, Identity, SeenFile, Session},
     Accumulator, FileIssue, OwnRemote, Space, SyncError, Writer, FORMAT_VERSION,
 };
 use crate::portable_state::{valid_canonical_uuid, valid_content_hash, PortableStateV3};
@@ -461,7 +461,8 @@ pub async fn run(
         now: now_ms(),
     });
     idle(&mut activity, cancel).await?;
-    let local = repository.snapshot().await?;
+    let LocalSnapshot { mut state, private, .. } = repository.snapshot().await?;
+    exclude_books(&mut state, &private);
     let pending = if session.remote_view.is_none() {
         match remote
             .get(&pending_path(&author)?, None, codec::GZIP_LIMIT, cancel)
@@ -485,7 +486,7 @@ pub async fn run(
         let mut round = Accumulator::new(
             &writer.writer(),
             previous.as_ref(),
-            &local.state,
+            &state,
             OwnRemote::Absent,
         )?;
         if let Some(bytes) = pending {
@@ -524,7 +525,7 @@ pub async fn run(
         Ok((session, round, budget))
     })
     .await?;
-    let (round, seen) = fold(
+    let (mut round, seen) = fold(
         remote,
         files,
         author.clone(),
@@ -537,14 +538,17 @@ pub async fn run(
     .await?;
     session.seen = seen;
     idle(&mut activity, cancel).await?;
+    exclude_books(&mut round.full, &private);
     session.remote_view = Some(round.full.clone());
     session = save(disk, session, cancel).await?;
     cancel.check()?;
-    let applied = repository.apply(round.full.clone()).await?;
+    let mut applied = repository.apply(round.full.clone()).await?;
     let changed = applied.changed;
     let writer = author.clone();
     idle(&mut activity, cancel).await?;
     let (plan, bound, event_device_id) = blocking(move || {
+        exclude_books(&mut round.full, &applied.snapshot.private);
+        exclude_books(&mut applied.snapshot.state, &applied.snapshot.private);
         let bound = applied.snapshot.bound;
         let plan = round.finish(&writer.writer(), &applied.snapshot.state, &bound)?;
         Ok((plan, bound, applied.snapshot.event_device_id))

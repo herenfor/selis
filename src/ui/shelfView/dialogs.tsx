@@ -24,8 +24,9 @@ import { ShelfCard } from "./cards";
 import { ShelfSelect } from "./chrome";
 import { buttonMenuOpener, type ShelfMenuOpener, type ShelfMenuTarget } from "./menuTarget";
 
-export function ShelfDeleteDialog({ books, folders, busy, closing, onCancel, onConfirm }: {
+export function ShelfDeleteDialog({ books, folders, privateShelf, busy, closing, onCancel, onConfirm }: {
   books: readonly Pick<ShelfEntry, "id" | "title">[];
+  privateShelf?: boolean;
   folders: readonly { name: string }[];
   busy: boolean;
   closing: boolean;
@@ -36,14 +37,14 @@ export function ShelfDeleteDialog({ books, folders, busy, closing, onCancel, onC
   const [deletable, setDeletable] = useState<number | null>(null);
   const checkbox = useRef<HTMLInputElement>(null);
   useEffect(() => {
-    if (!books.length) return;
+    if (!books.length || privateShelf) return;
     let current = true;
     const store = getShelfStore();
     Promise.resolve(store.deletableSources?.(books.map((book) => book.id)))
       .then((ids) => { if (current) setDeletable(ids?.length ?? 0); })
       .catch(() => { if (current) setDeletable(0); });
     return () => { current = false; };
-  }, [books]);
+  }, [books, privateShelf]);
 
   const title = books.length && folders.length
     ? t("shelfMain.delete.mixed", { books: books.length, folders: folders.length })
@@ -62,7 +63,7 @@ export function ShelfDeleteDialog({ books, folders, busy, closing, onCancel, onC
         <div className="shelf-confirm-name">
           {names.slice(0, 3).join(t("shelfMain.delete.separator"))}{names.length > 3 ? "…" : ""}
         </div>
-        {books.length > 0 && <div className="shelf-confirm-hint">{t("shelfMain.delete.hint")}</div>}
+        {books.length > 0 && <div className="shelf-confirm-hint">{t(privateShelf ? "shelfMain.private.delete.hint" : "shelfMain.delete.hint")}</div>}
         {folders.length > 0 && <div className="shelf-confirm-hint">{t("shelfMain.delete.emptyFolderHint")}</div>}
         {canDeleteFiles && (
           <label className="shelf-confirm-checkbox">
@@ -77,7 +78,7 @@ export function ShelfDeleteDialog({ books, folders, busy, closing, onCancel, onC
           <button className="shelf-selection-cancel" type="button" onClick={onCancel}>
             {t("shelfMain.delete.cancel")}
           </button>
-          <button className="shelf-selection-delete" type="button" disabled={busy || closing || (books.length > 0 && deletable === null)}
+          <button className="shelf-selection-delete" type="button" disabled={busy || closing || (!privateShelf && books.length > 0 && deletable === null)}
             onClick={() => onConfirm(canDeleteFiles && checkbox.current?.checked === true)}>
             {t(books.length ? "shelfMain.delete.confirm" : "shelfMain.delete.dissolveConfirm")}
           </button>

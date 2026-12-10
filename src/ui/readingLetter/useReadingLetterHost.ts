@@ -4,12 +4,13 @@ import type { ShelfEntry } from "../shelf/types";
 import {
   emptyLetterState,
   resolveActiveLetter,
+  withoutAnnualChoices,
   type ActiveLetterDescriptor,
   type LetterPreviewMode,
   type ReadingLetterState,
 } from "./letterSchedule";
 import { loadReadingLetterSnapshot, persistReadingLetterState } from "./readingLetterStorage";
-import { emptyReadingLog, type ReadingLogData } from "./readingLogStore";
+import { emptyReadingLog, READING_BOOKS_PURGED, withoutReadingBooks, type ReadingLogData } from "./readingLogStore";
 import { useReadingActivityTracker } from "./useReadingActivityTracker";
 
 export interface UseReadingLetterHostOptions {
@@ -46,16 +47,30 @@ export function useReadingLetterHost({
   const reload = useCallback(() => {
     if (!libraryServices) return;
     let cancelled = false;
+    const cancel = () => { cancelled = true; };
+    window.addEventListener(READING_BOOKS_PURGED, cancel, { once: true });
     void loadReadingLetterSnapshot().then((next) => {
       if (!cancelled) setSnapshot(next);
-    });
-    return () => { cancelled = true; };
+    }).finally(() => window.removeEventListener(READING_BOOKS_PURGED, cancel));
+    return cancel;
   }, [libraryServices]);
 
   useEffect(() => {
     if (!libraryServices || view !== "shelf") return;
     return reload();
   }, [libraryServices, view, reload]);
+
+  useEffect(() => {
+    const purge = (event: Event) => {
+      const hashes = (event as CustomEvent<ReadonlySet<string>>).detail;
+      setSnapshot(previous => ({ ...previous,
+        log: withoutReadingBooks(previous.log, hashes),
+        state: withoutAnnualChoices(previous.state, hashes),
+      }));
+    };
+    window.addEventListener(READING_BOOKS_PURGED, purge);
+    return () => window.removeEventListener(READING_BOOKS_PURGED, purge);
+  }, []);
 
   useEffect(() => {
     if ((!libraryServices || view === "reader") && activeLetter) setActiveLetter(null);

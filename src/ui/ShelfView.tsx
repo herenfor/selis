@@ -3144,6 +3144,7 @@ export function ShelfView(props: ShelfViewProps) {
         <ShelfDeleteDialog
           key={deleteTargets?.map(({ id }) => id).join(",")}
           books={deleteTargets ?? []}
+          privateShelf={props.libraryServices === false}
           folders={deleteTargetFolders ?? []}
           busy={Boolean(props.busy || props.importActive || batchDissolvingFolders)}
           closing={deleteTargetsClosing}

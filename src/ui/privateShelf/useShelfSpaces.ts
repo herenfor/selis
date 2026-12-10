@@ -14,6 +14,7 @@ import {
 } from "../shelfSpaces";
 import { createPrivateShelfStore } from "./privateShelfStore";
 import type { PrivateShelfDialogMode } from "./PrivateShelfDialog";
+import { purgeBookCaches } from "../shelf/purgeBookCaches";
 
 type Notice = { kind: "ok" | "warn" | "error"; text: string } | null;
 
@@ -177,6 +178,7 @@ export function useShelfSpaces(deps: {
     depsRef.current.shelfBusyRef.current = true;
     try {
       await depsRef.current.beforeBookMove(target);
+      if (toPrivate) await purgeBookCaches([target.hash, target.entry.id]);
       if (activeShelfSpaceToken() !== token) throw new PrivateShelfError("locked", uiText("shelfMain.move.unavailable"));
       await privateShelfNative.move(session, target.hash, target.direction);
     } catch (error) {
@@ -194,7 +196,6 @@ export function useShelfSpaces(deps: {
     if (activeShelfSpaceToken() !== token) return;
     setDialog(null);
     depsRef.current.onBookMoved(target);
-    // Back in the library, the book takes part in sync again.
     if (!toPrivate) noteCloudSyncChange("data-changed");
     depsRef.current.setShelfNotice({ kind: "ok", text: uiText(toPrivate ? "shelfMain.move.in.done" : "shelfMain.move.out.done", { title: target.entry.title }) });
     void depsRef.current.refreshShelf().then(() => {
