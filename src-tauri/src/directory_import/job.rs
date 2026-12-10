@@ -308,6 +308,7 @@ fn directory_bindings(app: &AppHandle) -> Result<BTreeMap<String, String>, Strin
 
 #[derive(Default)]
 pub struct DirectoryImportState {
+    pub(super) selected_sources: Mutex<HashMap<DirectorySource, DirectorySource>>,
     jobs: Mutex<HashMap<String, Arc<DirectoryImportJob>>>,
     activity: ImportActivityState,
 }
@@ -377,6 +378,7 @@ impl DirectoryImportState {
     }
 
     pub fn close_page(&self) {
+        self.selected_sources.lock().unwrap_or_else(|e| e.into_inner()).clear();
         // Detach previews immediately. Admitted workers retain their own Arc
         // (and the activity guard) until cancellation and staging cleanup finish.
         for (_, job) in self.jobs.lock().unwrap_or_else(|e| e.into_inner()).drain() {

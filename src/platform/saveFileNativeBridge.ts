@@ -11,6 +11,10 @@ export type SaveFileLocation =
   | { kind: "path"; path: string }
   | { kind: "uri"; uri: string };
 
+export function pickExportDestination(title: string, fileName: string, filterName: string, extension: string) {
+  return invoke<SaveFileLocation | null>("save_file_pick_export_destination", { title, fileName, filterName, extension });
+}
+
 export type SaveExportScope =
   | { kind: "all" }
   | { kind: "selected"; bookHashes: string[] };

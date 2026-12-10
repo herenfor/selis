@@ -44,7 +44,8 @@ export class ReadingToolSession implements CompanionToolPort {
       if (call.function.name === "recall_conversation") {
         if (typeof args.query !== "string" || args.query.trim().length < 2) throw new Error("请提供至少两个字符的旧对话关键词");
         const query = args.query.trim(); this.onPhase("reading");
-        const exchanges = await readExchanges({ query, limit: 8 });
+        const bookHash = this.library.scope === "book" ? this.library.context.bookHash : undefined;
+        const exchanges = await readExchanges({ query, limit: 8, bookHash });
         this.signal.throwIfAborted(); step.resultCount = exchanges.length;
         const excerpt = (text: string) => {
           const start = Math.max(0, text.toLocaleLowerCase().indexOf(query.toLocaleLowerCase()) - 400);
@@ -85,7 +86,9 @@ export class ReadingToolSession implements CompanionToolPort {
       }
       if (call.function.name === "find_books") {
         const query = typeof args.query === "string" ? args.query.toLocaleLowerCase() : "";
-        const books = this.library.books.filter(book => `${book.title} ${book.creator}`.toLocaleLowerCase().includes(query)).slice(0, 40);
+        const books = this.library.books.filter(book =>
+          (this.library.scope !== "book" || book.hash === this.library.context.bookHash)
+          && `${book.title} ${book.creator}`.toLocaleLowerCase().includes(query)).slice(0, 40);
         step.resultCount = books.length;
         return { books, note: "书籍目录；跨书正文查阅需要先建库。" };
       }

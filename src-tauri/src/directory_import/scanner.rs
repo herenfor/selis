@@ -159,13 +159,16 @@ pub fn scan_path_root(canonical_root: &Path, root_name: String) -> Result<ScanOu
 }
 
 pub fn scan_path_root_cancellable(
-    canonical_root: &Path,
+    approved_root: &Path,
     root_name: String,
     library_root: Option<&Path>,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<ScanOutput, String> {
-    let canonical_root = std::fs::canonicalize(canonical_root)
+    let canonical_root = std::fs::canonicalize(approved_root)
         .map_err(|error| format!("无法解析所选目录：{error}"))?;
+    if canonical_root != approved_root {
+        return Err("所选目录已重定向，请重新选择".into());
+    }
     if let Some(root) = library_root {
         crate::linked_library::check_import_directory(&canonical_root, root)
             .map_err(|error| error.to_string())?;
@@ -325,7 +328,7 @@ mod tests {
         std::fs::create_dir_all(limit.join("deeper")).unwrap();
         std::fs::write(limit.join("keep.epub"), []).unwrap();
         std::fs::write(limit.join("deeper/skip.epub"), []).unwrap();
-        let output = scan_path_root(root.path(), "root".into()).unwrap();
+        let output = scan_path_root(&root.path().canonicalize().unwrap(), "root".into()).unwrap();
         assert_eq!(output.skipped_directory_count, 1);
         assert_eq!(output.entries.len(), 1);
         assert_eq!(output.entries[0].epub.file_name, "keep.epub");
@@ -367,7 +370,7 @@ mod tests {
         std::fs::write(root.join("小说").join("c.EPUB"), b"c").unwrap();
         std::fs::write(root.join("小说").join("系列").join("d.epub"), b"d").unwrap();
 
-        let output = scan_path_root(&root, "全部书籍".to_string()).unwrap();
+        let output = scan_path_root(&root.canonicalize().unwrap(), "全部书籍".to_string()).unwrap();
         assert_eq!(output.root.name, "全部书籍");
         assert_eq!(output.entries.len(), 4);
         let names: Vec<&str> = output
@@ -403,7 +406,7 @@ mod tests {
         std::fs::write(root.join("same.epub"), b"r").unwrap();
         std::fs::write(root.join("a").join("same.epub"), b"c").unwrap();
 
-        let output = scan_path_root(&root, "root".to_string()).unwrap();
+        let output = scan_path_root(&root.canonicalize().unwrap(), "root".to_string()).unwrap();
         assert_eq!(output.entries.len(), 2);
         assert_ne!(output.entries[0].epub.input_id, output.entries[1].epub.input_id);
         assert_ne!(output.entries[0].epub.relative_parent_segments, output.entries[1].epub.relative_parent_segments);
@@ -424,11 +427,32 @@ mod tests {
         std::fs::write(root.join("a.epub"), b"a").unwrap();
         std::fs::write(root.join("deep").join("b.epub"), b"b").unwrap();
 
-        let output = scan_path_root_cancellable(&root, "root".to_string(), None, &|| true).unwrap();
+        let output = scan_path_root_cancellable(
+            &root.canonicalize().unwrap(), "root".into(), None, &|| true,
+        ).unwrap();
         assert!(output.cancelled);
         assert!(output.entries.is_empty());
 
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn path_scan_rejects_a_symlink_replacing_the_approved_root() {
+        let temp = tempfile::tempdir().unwrap();
+        let selected = temp.path().join("selected");
+        let unapproved = temp.path().join("unapproved");
+        std::fs::create_dir(&selected).unwrap();
+        std::fs::create_dir(&unapproved).unwrap();
+        std::fs::write(selected.join("selected.epub"), []).unwrap();
+        std::fs::write(unapproved.join("unapproved.epub"), []).unwrap();
+        let approved = selected.canonicalize().unwrap();
+
+        let scan = || scan_path_root(&approved, "selected".into());
+        assert_eq!(scan().unwrap().entries[0].epub.file_name, "selected.epub");
+
+        std::fs::rename(&selected, temp.path().join("original")).unwrap();
+        std::os::unix::fs::symlink(&unapproved, &selected).unwrap();
+        assert_eq!(scan().unwrap_err(), "所选目录已重定向，请重新选择");
+    }
 }

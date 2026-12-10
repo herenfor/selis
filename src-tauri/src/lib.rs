@@ -189,6 +189,7 @@ macro_rules! configure_invoke_handler {
             koreader_import::koreader_import_target,
             koreader_import::koreader_import_commit,
             koreader_import::koreader_sidecar_close,
+            save_file::commands::save_file_pick_export_destination,
             save_file::commands::save_file_export,
             book_export::book_source_export,
             save_file::commands::save_file_prepare_import,
@@ -408,6 +409,7 @@ macro_rules! configure_invoke_handler {
             koreader_import::koreader_import_target,
             koreader_import::koreader_import_commit,
             koreader_import::koreader_sidecar_close,
+            save_file::commands::save_file_pick_export_destination,
             save_file::commands::save_file_export,
             book_export::book_source_export,
             save_file::commands::save_file_prepare_import,
@@ -643,10 +645,21 @@ pub fn run() {
                 return;
             }
             #[cfg(desktop)]
-            if let tauri::RunEvent::WindowEvent { label, event, .. } = &event {
-                if label == "main" {
+            match &event {
+                tauri::RunEvent::WindowEvent {
+                    label,
+                    event: tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }),
+                    ..
+                }
+                | tauri::RunEvent::WebviewEvent {
+                    label,
+                    event: tauri::WebviewEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }),
+                    ..
+                } if label == "main" => directory_import::commands::remember_dropped_directories(app, paths),
+                tauri::RunEvent::WindowEvent { label, event, .. } if label == "main" => {
                     window_state::handle_window_event(app, event);
                 }
+                _ => {}
             }
             if let tauri::RunEvent::WindowEvent {
                 event: tauri::WindowEvent::Destroyed,

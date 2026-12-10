@@ -70,7 +70,6 @@ export function BookContentConsentDialog(props: BookContentConsentDialogProps) {
       <div className="shelf-confirm-hint" id="book-content-consent-body">
         {t(network ? "shelfSettings.bookNetwork.consent.body" : "shelfSettings.bookJavascript.consent.body")}
       </div>
-      <div className="shelf-confirm-hint">{t("shelfSettings.bookContent.consent.remember")}</div>
       <div className="shelf-confirm-actions">
         <button ref={cancelRef} className="shelf-selection-cancel" type="button" onClick={onCancel}>
           {t("shelfSettings.bookContent.consent.cancel")}

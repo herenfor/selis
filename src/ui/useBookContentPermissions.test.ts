@@ -6,6 +6,8 @@ import { BOOK_CONTENT_CONSENT_VERSION } from "./bookContentPreferences";
 import { useBookContentPermissions, type BookContentPermissionControls } from "./useBookContentPermissions";
 
 const KEY = "epub-reader:book-content-permissions";
+const HASH_A = "a".repeat(64);
+const HASH_B = "b".repeat(64);
 
 function book(): Book {
   return {
@@ -26,8 +28,8 @@ function book(): Book {
   };
 }
 
-function Host(props: { book: Book; spineIndex?: number; api: { current: BookContentPermissionControls | null } }) {
-  const controls = useBookContentPermissions(props.book, props.spineIndex ?? 0, "windows");
+function Host(props: { book: Book; hash?: string; spineIndex?: number; api: { current: BookContentPermissionControls | null } }) {
+  const controls = useBookContentPermissions(props.book, props.spineIndex ?? 0, "windows", props.hash);
   props.api.current = controls;
   return createElement("div");
 }
@@ -45,26 +47,28 @@ function setup(initial?: string) {
 }
 
 describe("useBookContentPermissions", () => {
-  it("remembers an enabled switch for the next book", async () => {
+  it("remembers switches only for the same content hash", async () => {
     const t = setup();
     try {
-      await t.dom.render(createElement(Host, { book: book(), api: t.api }));
+      await t.dom.render(createElement(Host, { book: book(), hash: HASH_A, api: t.api }));
       expect(t.current().networkEnabled).toBe(false);
       expect(t.current().javascriptEnabled).toBe(false);
 
       await t.dom.run(() => t.current().setNetworkEnabled(true));
       expect(t.current().networkEnabled).toBe(true);
       expect(t.current().renderPermissions?.networkEnabled).toBe(true);
-      expect(JSON.parse(t.values.get(KEY)!)).toEqual({ consentVersion: BOOK_CONTENT_CONSENT_VERSION, networkEnabled: true, javascriptEnabled: false });
+      await t.dom.run(() => t.current().setJavascriptEnabled(true));
+      expect(t.values.has(KEY)).toBe(false);
+      expect(JSON.parse(t.values.get(`${KEY}:${HASH_A}`)!)).toEqual({ consentVersion: BOOK_CONTENT_CONSENT_VERSION, networkEnabled: true, javascriptEnabled: true });
 
-      // A different book starts from the remembered choice instead of resetting to off.
-      await t.dom.render(createElement(Host, { book: book(), api: t.api }));
-      expect(t.current().networkEnabled).toBe(true);
+      await t.dom.render(createElement(Host, { book: book(), hash: HASH_B, api: t.api }));
+      expect(t.current().networkEnabled).toBe(false);
       expect(t.current().javascriptEnabled).toBe(false);
 
-      await t.dom.run(() => t.current().setJavascriptEnabled(true));
+      await t.dom.render(null);
+      await t.dom.render(createElement(Host, { book: book(), hash: HASH_A, api: t.api }));
+      expect(t.current().networkEnabled).toBe(true);
       expect(t.current().javascriptEnabled).toBe(true);
-      expect(JSON.parse(t.values.get(KEY)!)).toEqual({ consentVersion: BOOK_CONTENT_CONSENT_VERSION, networkEnabled: true, javascriptEnabled: true });
     } finally {
       await t.dom.dispose();
     }
@@ -76,12 +80,12 @@ describe("useBookContentPermissions", () => {
     const t = setup();
     const opened = book();
     try {
-      await t.dom.render(createElement(Host, { book: opened, spineIndex: 0, api: t.api }));
+      await t.dom.render(createElement(Host, { book: opened, hash: HASH_A, spineIndex: 0, api: t.api }));
       await t.dom.run(() => t.current().setNetworkEnabled(true));
       const grant = t.current().renderPermissions;
       expect(grant).toBeDefined();
 
-      await t.dom.render(createElement(Host, { book: opened, spineIndex: 1, api: t.api }));
+      await t.dom.render(createElement(Host, { book: opened, hash: HASH_A, spineIndex: 1, api: t.api }));
       expect(t.current().renderPermissions).toBe(grant);
       expect(grant!.signal.aborted).toBe(false);
     } finally {
@@ -92,12 +96,12 @@ describe("useBookContentPermissions", () => {
   it("aborts the previous grant when another book opens", async () => {
     const t = setup();
     try {
-      await t.dom.render(createElement(Host, { book: book(), api: t.api }));
+      await t.dom.render(createElement(Host, { book: book(), hash: HASH_A, api: t.api }));
       await t.dom.run(() => t.current().setNetworkEnabled(true));
       const grant = t.current().renderPermissions;
       expect(grant).toBeDefined();
 
-      await t.dom.render(createElement(Host, { book: book(), api: t.api }));
+      await t.dom.render(createElement(Host, { book: book(), hash: HASH_B, api: t.api }));
       expect(grant!.signal.aborted).toBe(true);
       expect(t.current().renderPermissions).not.toBe(grant);
     } finally {
@@ -106,26 +110,30 @@ describe("useBookContentPermissions", () => {
   });
 
   it("remembers turning a switch back off", async () => {
-    const t = setup(JSON.stringify({ consentVersion: BOOK_CONTENT_CONSENT_VERSION, networkEnabled: true, javascriptEnabled: true }));
+    const t = setup();
+    const key = `${KEY}:${HASH_A}`;
+    t.values.set(key, JSON.stringify({ consentVersion: BOOK_CONTENT_CONSENT_VERSION, networkEnabled: true, javascriptEnabled: true }));
     try {
-      await t.dom.render(createElement(Host, { book: book(), api: t.api }));
+      await t.dom.render(createElement(Host, { book: book(), hash: HASH_A, api: t.api }));
       expect(t.current().networkEnabled).toBe(true);
       expect(t.current().javascriptEnabled).toBe(true);
 
       await t.dom.run(() => t.current().setNetworkEnabled(false));
       expect(t.current().networkEnabled).toBe(false);
-      expect(JSON.parse(t.values.get(KEY)!)).toEqual({ consentVersion: BOOK_CONTENT_CONSENT_VERSION, networkEnabled: false, javascriptEnabled: true });
+      expect(JSON.parse(t.values.get(key)!)).toEqual({ consentVersion: BOOK_CONTENT_CONSENT_VERSION, networkEnabled: false, javascriptEnabled: true });
     } finally {
       await t.dom.dispose();
     }
   });
 
-  it("does not reuse a choice saved before the consent dialog", async () => {
-    const t = setup(JSON.stringify({ networkEnabled: true, javascriptEnabled: true }));
+  it("ignores even versioned legacy global grants and cannot grant without a hash", async () => {
+    const t = setup(JSON.stringify({ consentVersion: BOOK_CONTENT_CONSENT_VERSION, networkEnabled: true, javascriptEnabled: true }));
     try {
-      await t.dom.render(createElement(Host, { book: book(), api: t.api }));
+      await t.dom.render(createElement(Host, { book: book(), hash: HASH_A, api: t.api }));
       expect(t.current().networkEnabled).toBe(false);
       expect(t.current().javascriptEnabled).toBe(false);
+      await t.dom.render(createElement(Host, { book: book(), api: t.api }));
+      await t.dom.run(() => t.current().setNetworkEnabled(true));
       expect(t.current().renderPermissions).toBeUndefined();
     } finally {
       await t.dom.dispose();
@@ -138,12 +146,12 @@ describe("useBookContentPermissions", () => {
     const bookB = book();
     try {
       // Open Book B first with permissions off
-      await t.dom.render(createElement(Host, { book: bookB, api: t.api }));
+      await t.dom.render(createElement(Host, { book: bookB, hash: HASH_B, api: t.api }));
       expect(t.current().networkEnabled).toBe(false);
       expect(t.current().javascriptEnabled).toBe(false);
 
       // Switch to Book A and enable both network and JS
-      await t.dom.render(createElement(Host, { book: bookA, api: t.api }));
+      await t.dom.render(createElement(Host, { book: bookA, hash: HASH_A, api: t.api }));
       await t.dom.run(() => {
         t.current().setNetworkEnabled(true);
         t.current().setJavascriptEnabled(true);
@@ -153,7 +161,7 @@ describe("useBookContentPermissions", () => {
       expect(grantA?.javascriptEnabled).toBe(true);
 
       // Switch back to kept-alive Book B: Book B stays unauthorized and Book A's signal is aborted
-      await t.dom.render(createElement(Host, { book: bookB, api: t.api }));
+      await t.dom.render(createElement(Host, { book: bookB, hash: HASH_B, api: t.api }));
       expect(grantA!.signal.aborted).toBe(true);
       expect(t.current().networkEnabled).toBe(false);
       expect(t.current().javascriptEnabled).toBe(false);

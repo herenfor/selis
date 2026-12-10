@@ -100,8 +100,10 @@ export function CompanionPanel({ book, context, libraryBooks, onNavigate }: Comp
       // Persist the question before inference; a close/crash retains its words.
       await putExchange(exchange);
       stored = true;
+      const bookHash = settings.scope === "book" ? context.bookHash : undefined;
       const [requestHistory, segments] = await Promise.all([
-        readExchanges({ before: [exchange.createdAt, exchange.id], tokenBudget: settings.contextTier * 1.2 }), readSegments(),
+        readExchanges({ before: [exchange.createdAt, exchange.id], tokenBudget: settings.contextTier * 1.2, bookHash }),
+        readSegments(bookHash),
       ]);
       controller.signal.throwIfAborted();
       const transport = createChatTransport(settings, apiKey.trim());
@@ -141,7 +143,7 @@ export function CompanionPanel({ book, context, libraryBooks, onNavigate }: Comp
       if (current.current === controller) {
         current.current = null; setRunning(false);
         if (completed && settings.automaticMemory) {
-          void maintainConversation(createChatTransport(settings, apiKey.trim())).then(status => {
+          void maintainConversation(createChatTransport(settings, apiKey.trim()), settings.scope, context.bookHash).then(status => {
             if (status === "published") setMemoryStatus(label("已整理一段对话，原话完整保留。", "A segment was organized; originals are preserved."));
           }).catch(cause => setMemoryStatus(messageText(cause)));
         }

@@ -1223,7 +1223,7 @@ fn development_catalog_manifest() -> ModelPackageManifest {
             // Keep this host aligned with tauri.conf.json's development devUrl.
             // On Windows, Vite may bind localhost through IPv6 only, in which
             // case a separate 127.0.0.1 request cannot reach the fixture.
-            url: "http://localhost:5173/c57-dev-probe".into(),
+            url: "http://localhost:5175/c57-dev-probe".into(),
             kind: Some("development-fixture".into()),
         }],
         provider_kind: Some("mock".into()),

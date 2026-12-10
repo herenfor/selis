@@ -1043,7 +1043,7 @@ mod tests {
         }
         let external = root.join("bookshelf");
         fs::create_dir(&external).unwrap();
-        assert!(scan(&external).is_ok());
+        assert!(scan(&external.canonicalize().unwrap()).is_ok());
     }
 
     #[test]

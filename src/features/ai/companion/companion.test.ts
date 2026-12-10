@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ChatStreamDecoder } from "./transport";
 import { answerWithBooks } from "./conversation";
 import { chapterPage, fuseHits, type ReadingLibrary } from "./retrieval";
@@ -8,6 +8,9 @@ import { DEFAULT_CHAT_SETTINGS } from "./storage";
 import { companionDiagnostics, createDiagnosticRecorder } from "./diagnostics";
 import type { ChatMessage, ChatTransport } from "./types";
 import type { ResolvedCrossBookSearchHit } from "../indexing/indexStore";
+import { ReadingToolSession } from "./tools";
+import { EvidenceRegistry } from "./evidence";
+import * as conversationStore from "./conversationStore";
 
 const hit = (id: string, offset = 0): ResolvedCrossBookSearchHit => ({
   contentHash: "a".repeat(64), title: "测试书", creator: "", chunkId: id, spineIndex: 1,
@@ -18,6 +21,7 @@ const hit = (id: string, offset = 0): ResolvedCrossBookSearchHit => ({
 function fixture(responses: ChatMessage[], hits = [hit("one")]) {
   const messages: ChatMessage[][] = [];
   const library: ReadingLibrary = {
+    scope: "library",
     context: { bookHash: "a".repeat(64), title: "测试书", creator: "", spineIndex: 1 },
     books: [], canRead: (hash, spine) => hash === "a".repeat(64) && spine <= 1, chapters: () => [{ chapterPath: "c1.xhtml", title: "第一章", spineIndex: 1 }],
     search: async () => hits, read: async () => ({ hits, offset: 0, nextOffset: null }),
@@ -34,6 +38,27 @@ const tool = (name: string, args: unknown): ChatMessage => ({ role: "assistant",
   tool_calls: [{ id: name, type: "function", function: { name, arguments: JSON.stringify(args) } }] });
 
 describe("experimental reading companion", () => {
+  it("restricts catalog and recalled exchanges to the active book in book mode", async () => {
+    const { library } = fixture([]);
+    const { bookHash } = library.context;
+    library.books = [
+      { hash: bookHash, title: "Shared title", creator: "", spineIndex: 0 },
+      { hash: "other", title: "Shared title", creator: "", spineIndex: 0 },
+    ];
+    const read = vi.spyOn(conversationStore, "readExchanges").mockResolvedValue([]);
+    try {
+      for (const scope of ["book", "library"] as const) {
+        library.scope = scope;
+        const session = new ReadingToolSession(library, new EvidenceRegistry(library), new AbortController().signal, () => {});
+        expect(await session.execute(tool("find_books", { query: "shared" }).tool_calls![0])).toMatchObject({
+          books: scope === "book" ? [library.books[0]] : library.books,
+        });
+        await session.execute(tool("recall_conversation", { query: "shared" }).tool_calls![0]);
+        expect(read).toHaveBeenLastCalledWith({ query: "shared", limit: 8, bookHash: scope === "book" ? bookHash : undefined });
+      }
+    } finally { read.mockRestore(); }
+  });
+
   it("low thinking sends explicit provider parameters and preserves actual tool-round reasoning", async () => {
     const policy = resolveRequestPolicy(DEFAULT_CHAT_SETTINGS);
     expect(policy.parameters).toMatchObject({ thinking: { type: "enabled" }, reasoning_effort: "low", max_tokens: 8192 });

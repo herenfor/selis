@@ -118,7 +118,8 @@ export async function purgeCompanionBooks(hashes: ReadonlySet<string>): Promise<
     entry.delete();
   }, () => scan("segments", (entry) => {
     const segment = entry.value as ConversationSegment;
-    if (segment.sources.some(({ exchangeId }) => removed.has(exchangeId))
+    if ((segment.bookHash && hashes.has(segment.bookHash))
+      || segment.sources.some(({ exchangeId }) => removed.has(exchangeId))
       || segment.memories.some(memory => (memory.bookHash && hashes.has(memory.bookHash))
         || memory.sources.some(({ exchangeId }) => removed.has(exchangeId)))) entry.delete();
   })));

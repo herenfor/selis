@@ -108,6 +108,12 @@ pub async fn linked_library_import_paths(
     paths: Vec<String>,
     copy_to_library: Option<bool>,
 ) -> Result<ImportBatchResult, String> {
+    #[cfg(target_os = "android")]
+    {
+        let _ = (app, paths, copy_to_library);
+        return Err("Android 导入必须使用系统文档 URI".into());
+    }
+    #[cfg(not(target_os = "android"))]
     run_blocking_with_context("书籍导入工作线程失败", move || {
         import_paths_blocking(app, paths, copy_to_library)
     })

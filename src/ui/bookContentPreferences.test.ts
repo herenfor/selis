@@ -1,11 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import {
-  BOOK_CONTENT_CONSENT_VERSION,
-  readBookContentDefaults,
-  writeBookContentDefaults,
-} from "./bookContentPreferences";
+import { BOOK_CONTENT_CONSENT_VERSION, bookContentPreferenceStore } from "./bookContentPreferences";
 
-const KEY = "epub-reader:book-content-permissions";
+const HASH = "a".repeat(64);
+const KEY = `epub-reader:book-content-permissions:${HASH}`;
+const { read: readBookContentDefaults, write: writeBookContentDefaults } = bookContentPreferenceStore(HASH);
 
 function storage(initial?: string) {
   const values = new Map<string, string>();

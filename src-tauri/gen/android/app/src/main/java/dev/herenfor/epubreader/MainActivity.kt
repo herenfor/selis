@@ -27,13 +27,13 @@ class MainActivity : TauriActivity() {
       removeCallbacks = { action -> volumeKeyHandler.removeCallbacks(action) },
     )
     // A restored Activity must not replay an old, already handled VIEW intent.
-    if (savedInstanceState == null) ExternalOpenInbox.capture(intent)
+    if (savedInstanceState == null) ExternalOpenInbox.capture(this, intent)
   }
 
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     setIntent(intent)
-    ExternalOpenInbox.capture(intent)
+    ExternalOpenInbox.capture(this, intent)
   }
 
   override fun onResume() {

@@ -1,10 +1,11 @@
 import type { ResolvedCrossBookSearchHit } from "../../indexing/indexStore";
-import type { ReadingContext } from "../types";
+import type { ChatSettings, ReadingContext } from "../types";
 
 export interface LibraryBook { hash: string; title: string; creator: string; spineIndex: number }
 export interface ChapterPage { hits: ResolvedCrossBookSearchHit[]; offset: number; nextOffset: number | null }
 export interface ReadingLibrary {
   context: ReadingContext;
+  scope: ChatSettings["scope"];
   books: readonly LibraryBook[];
   canRead(bookHash: string, spineIndex: number): boolean;
   search(queries: string[], bookHash: string | undefined, signal: AbortSignal): Promise<ResolvedCrossBookSearchHit[]>;
