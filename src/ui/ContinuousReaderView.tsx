@@ -1649,6 +1649,7 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
         // 槽位由尺寸事务统一覆盖。
         const currentV = viewportHeightRef.current > 0 ? viewportHeightRef.current : V;
         const iframe = document.createElement("iframe");
+        iframe.setAttribute("sandbox", "allow-same-origin");
         iframe.title = `continuous chapter ${spineIdx}`;
         iframe.style.position = "absolute";
         iframe.style.left = "0";
@@ -2914,6 +2915,7 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
       return (
         <div className="reader" data-overlay-input={inputPaused ? "true" : undefined} style={{ position: "relative", width: "100%", height: "100%" }}>
           <iframe
+            sandbox="allow-same-origin"
             key={`${spineIndex}:${props.anchorNonce}`}
             ref={(node) => {
               if (!node) return;

@@ -1,7 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { resolveArchiveHref } from "../../core/archiveReferences";
+import { chapterDomAttributeName, chapterElements } from "../chapterDocument";
 import { cssResourceReferences } from "../cssRewrite";
 import type { SanitizeOptions } from "../sanitize";
+import { chapterResourceKind, isDangerousUri, stripChapterElement } from "../sanitizePolicy";
 import { externalResource, remoteImageAddress } from "./permissions";
 
 /** Per chapter: enough for a spread's illustrations, small enough to stay fast. */
@@ -15,7 +17,7 @@ const sessions = new WeakMap<AbortSignal, ImageSession>();
 
 type ImageCandidate = { href: string; descriptor: string };
 /** The URL token can include a comma (for example in data URLs). */
-export function imageCandidates(srcset: string): ImageCandidate[] {
+function imageCandidates(srcset: string): ImageCandidate[] {
   const candidates: ImageCandidate[] = [];
   let remaining = srcset;
   while (remaining && candidates.length < 32) {
@@ -33,6 +35,13 @@ export function imageCandidates(srcset: string): ImageCandidate[] {
   return candidates;
 }
 
+export function rewriteChapterSrcset(srcset: string, resolve: (value: string, kind: "image") => string | undefined): string {
+  return imageCandidates(srcset).flatMap(({ href, descriptor }) => {
+    const url = resolve(href, "image");
+    return url ? [`${url} ${descriptor}`.trim()] : [];
+  }).join(", ");
+}
+
 function imageAddresses(doc: Document, options: SanitizeOptions): string[] {
   const addresses = new Set<string>();
   const styles = new Set<string>();
@@ -41,7 +50,7 @@ function imageAddresses(doc: Document, options: SanitizeOptions): string[] {
     if (href && addresses.size < MAX_CHAPTER_IMAGES) addresses.add(href);
   };
   function stylesheet(path: string, href: string): void {
-    if (externalResource(href) || styles.size >= MAX_STYLESHEETS || addresses.size >= MAX_CHAPTER_IMAGES) return;
+    if (isDangerousUri(href) || externalResource(href) || styles.size >= MAX_STYLESHEETS || addresses.size >= MAX_CHAPTER_IMAGES) return;
     const key = resolveArchiveHref(options.archiveReferences, path, href).path;
     if (styles.has(key)) return;
     styles.add(key);
@@ -53,15 +62,19 @@ function imageAddresses(doc: Document, options: SanitizeOptions): string[] {
       else collect(ref.href);
     }
   }
-  for (const node of Array.from(doc.getElementsByTagName("*"))) {
+  const stripped = new Set<Element>();
+  for (const node of chapterElements(doc)) {
     if (addresses.size >= MAX_CHAPTER_IMAGES) break;
     const tag = node.localName.toLowerCase();
     // <noscript> 回退内容在 JavaScript 关闭时是可见的，里面的远程图也应参与取图；
     // 开启 JavaScript 时 sanitizeChapter 会先移除 <noscript>，这里不会再看到它。
-    if (node.closest("iframe,frame,object,embed,template,form")) continue;
-    if (tag === "img") collect(node.getAttribute("src"));
-    if (tag === "video") collect(node.getAttribute("poster"));
-    if (tag === "image") collect(node.getAttribute("href") ?? node.getAttribute("xlink:href"));
+    if ((node.parentElement && stripped.has(node.parentElement)) || stripChapterElement(tag, name => node.getAttribute(name))) {
+      stripped.add(node);
+      continue;
+    }
+    for (const attr of Array.from(node.attributes)) {
+      if (chapterResourceKind(tag, chapterDomAttributeName(attr).toLowerCase()) === "image") collect(attr.value);
+    }
     if (tag === "img" || tag === "source") {
       for (const candidate of imageCandidates(node.getAttribute("srcset") ?? "")) collect(candidate.href);
     }

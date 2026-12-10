@@ -1,7 +1,11 @@
-import { describe, expect, it } from "vitest";
-import { parseHTML } from "linkedom";
+import { describe, expect, it, vi } from "vitest";
+import { DOMParser, parseHTML } from "linkedom";
+import { invoke } from "@tauri-apps/api/core";
+import { parseXmlText } from "../core/parseXml";
 import { escapeCssString, sanitizeChapter, VIEWER_ID } from "./sanitize";
 import { DEFAULT_SETTINGS } from "./settings";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
 function opts(basePath = "OEBPS/Text/ch1.xhtml") {
   return {
@@ -25,6 +29,145 @@ describe("font family CSS escaping", () => {
     expect(escaped).toBe('A\\\\B\\"C\\d \\a \\c ');
     expect(escaped).not.toMatch(/[\r\n\f]/);
   });
+});
+
+describe.each([
+  { name: "parse5", javascriptEnabled: false },
+  { name: "DOM permissions", javascriptEnabled: true },
+])("chapter HTML hardening ($name)", ({ javascriptEnabled }) => {
+  const options = {
+    ...opts(),
+    settings: { ...DEFAULT_SETTINGS, customCss: '.custom { &:hover { color: red } }', bookContentPermissions: {
+      networkEnabled: false, javascriptEnabled, signal: new AbortController().signal,
+    } },
+  };
+  const chapter = (head: string, body: string) => `<!--top--><html xmlns="http://www.w3.org/1999/xhtml">
+    <head>${head}</head><body>${body}</body></html><!--end-->`;
+
+  it.each([true, false])("serializes and reparses paired tags and foreign content (strict XML: %s)", async strictXml => {
+    const { html } = await sanitizeChapter(chapter("<title></title>", `<p><a id="p1"></a><span></span>Body <!--inline-->
+      <ruby>字<rt>zi</rt></ruby></p><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20">
+        <defs><linearGradient id="gradient"><stop offset="0"/></linearGradient></defs>
+        <rect fill="url(#gradient)" width="20" height="20"/><text>Label</text>
+      </svg><math xmlns="http://www.w3.org/1998/Math/MathML"><mi>x</mi></math>`), { ...options, strictXml });
+    expect(html).toMatch(/^<!DOCTYPE html>/);
+    expect(html).toContain("<title></title>");
+    expect(html).toContain('<a id="p1"></a><span></span>Body');
+    expect(html).not.toContain("<!--");
+    const doc = await parseXmlText(html, "text/html");
+    expect(doc.getElementById("p1")?.textContent).toBe("");
+    const svg = doc.getElementsByTagNameNS("http://www.w3.org/2000/svg", "svg")[0];
+    expect(svg?.getAttribute("viewBox")).toBe("0 0 20 20");
+    expect(svg?.getElementsByTagName("rect")[0]?.getAttribute("fill")).toBe("url(#gradient)");
+    expect(doc.getElementsByTagName("rt")[0]?.textContent).toBe("zi");
+    expect(doc.getElementsByTagNameNS("http://www.w3.org/1998/Math/MathML", "mi")[0]?.textContent).toBe("x");
+  });
+
+  it.each([true, false])("strips forbidden elements and unsafe URLs (strict XML: %s)", async strictXml => {
+    const { html } = await sanitizeChapter(chapter('<meta HTTP-EQUIV="refresh" content="0"/>', `
+      <noembed><!--<img onerror=1>--></noembed><noframes>discard</noframes><xmp>discard</xmp><applet>discard</applet>
+      <p><a id="nul" href="j\u0000avascript:alert(1)">NUL</a><a id="control" href="j&#x09;a vascript:blocked">control</a>
+        <a id="legacy" href="vbscript:blocked">Legacy</a><a id="data" href="data:text/html,blocked">Data</a></p>
+      <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+        <set attributeName="href"/><animate xlink:href="#shape"/><animateTransform/><animateMotion><mpath href="#shape"/></animateMotion>
+        <defs><filter id="filter"><feImage id="unsafe" href="https://example.invalid/remote.png" xlink:href="vbscript:blocked"/>
+          <feImage id="local" href="effects.svg#shape" xlink:href="pic.png"/></filter>
+          <rect id="shape" width="1" height="1"/></defs>
+        <image href="data:image/png;base64,AA=="/><use href="#shape"/><use xlink:href="effects.svg#shape"/>
+      </svg>
+      <table background="pattern.png"><tbody><tr background="https://example.invalid/bg.png">
+        <th background="data:text/html,blocked">Header</th><td background="j&#x0A;avascript:blocked">Body</td>
+      </tr></tbody></table>`), { ...options, strictXml });
+    const { document: doc } = parseHTML(html);
+    expect(html).not.toMatch(/<!--|onerror|<\/?(?:noembed|noframes|xmp|applet|set|animate\w*|mpath)\b/i);
+    expect(doc.querySelectorAll("meta")).toHaveLength(1); // Only the reader CSP.
+    for (const id of ["nul", "control", "legacy", "data", "unsafe"]) {
+      const element = doc.getElementById(id)!;
+      expect(element.hasAttribute("href")).toBe(false);
+      expect(element.hasAttribute("xlink:href")).toBe(false);
+    }
+    expect(doc.querySelector("table")?.getAttribute("background")).toBe("blob:test/OEBPS/Text/pattern.png");
+    expect(doc.querySelectorAll("[background]")).toHaveLength(1);
+    expect(doc.getElementById("local")?.getAttribute("href")).toBe("blob:test/OEBPS/Text/effects.svg#shape");
+    expect(doc.getElementById("local")?.getAttribute("xlink:href")).toBe("blob:test/OEBPS/Text/pic.png");
+    expect(doc.querySelector("image")?.getAttribute("href")).toBe("data:image/png;base64,AA==");
+    expect(doc.querySelector("use")?.getAttribute("href")).toBe("#shape");
+    expect(doc.querySelectorAll("use")[1]?.getAttribute("xlink:href")).toBe("blob:test/OEBPS/Text/effects.svg#shape");
+  });
+
+  it("filters external SVG xlink links without changing plain href or local fragments", async () => {
+    const { html } = await sanitizeChapter(chapter("", `
+      <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+        <a id="remote" xlink:href="https://example.invalid/"><text>External</text></a>
+        <a id="plain" href="https://example.invalid/" xlink:href="//example.invalid/"><text>Plain href</text></a>
+        <a id="local" xlink:href="#shape"><text>Local</text></a>
+        <rect id="shape" width="1" height="1"/>
+      </svg>`), options);
+    const { document: doc } = parseHTML(html);
+    expect(doc.getElementById("remote")?.hasAttribute("xlink:href")).toBe(false);
+    expect(doc.getElementById("plain")?.hasAttribute("xlink:href")).toBe(false);
+    expect(doc.getElementById("plain")?.getAttribute("href")).toBe("https://example.invalid/");
+    expect(doc.getElementById("local")?.getAttribute("xlink:href")).toBe("#shape");
+  });
+
+  it.each([true, false])("restores style nesting and keeps raw-text boundaries intact (strict XML: %s)", async strictXml => {
+    const { html } = await sanitizeChapter(chapter(`<style id="book">.book { &amp;:hover { color: blue } }
+      .parent&gt;.child { filter: url('effects.svg#quote"slash\\paren()line\nbreak') }
+      .example::before { content: "&lt;/style&gt;" }</style>`, "<p>Readable body</p>"), { ...options, strictXml });
+    const { document: doc } = parseHTML(html);
+    const css = doc.getElementById("book")?.textContent;
+    expect(css).toContain(".book { &:hover { color: blue } }");
+    expect(css).toContain('url("blob:test/OEBPS/Text/effects.svg#quote%22slash%5Cparen%28%29line%0Abreak")');
+    expect(css).toContain('.example::before { content: "&lt;/style>" }');
+    expect(css).toContain(".parent>.child");
+    expect(doc.querySelector("style[data-reader='user-css']")?.textContent).toContain("&:hover");
+    expect(doc.querySelector("p")?.textContent).toBe("Readable body");
+  });
+});
+
+it("rewrites authorized remote SVG images and backgrounds to verified image blobs", async () => {
+  vi.mocked(invoke).mockResolvedValueOnce(new ArrayBuffer(8));
+  const remote = "https://example.invalid/image.png";
+  const { html } = await sanitizeChapter(`<html xmlns="http://www.w3.org/1999/xhtml"><head></head>
+    <body background="${remote}"><svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+      <image href="${remote}"/><filter><feImage xlink:href="${remote}"/></filter><use href="${remote}#shape"/>
+      <a xlink:href="${remote}"><text>External</text></a>
+    </svg></body></html>`, { ...opts(), makeImageUrl: () => "blob:test/remote", settings: { ...DEFAULT_SETTINGS,
+    bookContentPermissions: { networkEnabled: true, javascriptEnabled: false, signal: new AbortController().signal },
+  } });
+  const { document: doc } = parseHTML(html);
+  expect(invoke).toHaveBeenCalledWith("book_remote_image", expect.objectContaining({ url: remote }));
+  expect(doc.body.getAttribute("background")).toBe("blob:test/remote");
+  expect(doc.querySelector("image")?.getAttribute("href")).toBe("blob:test/remote");
+  expect(doc.querySelector("feImage")?.getAttribute("xlink:href")).toBe("blob:test/remote");
+  expect(doc.querySelector("use")?.hasAttribute("href")).toBe(false);
+  expect(doc.querySelector("a")?.hasAttribute("xlink:href")).toBe(false);
+});
+
+it("reads explicitly permitted book scripts without serializing them into the chapter", async () => {
+  const readScript = vi.fn(async () => "document.getElementById('output').textContent = 'Hello';");
+  const { html } = await sanitizeChapter(`<html xmlns="http://www.w3.org/1999/xhtml"><head>
+    <script src="book.js"/></head><body><p id="output"></p></body></html>`, { ...opts(), readScript, settings: {
+    ...DEFAULT_SETTINGS, bookContentPermissions: { networkEnabled: false, javascriptEnabled: true, signal: new AbortController().signal },
+  } });
+  expect(readScript).toHaveBeenCalledWith("OEBPS/Text/book.js", expect.any(AbortSignal));
+  expect(html).not.toContain("<script");
+  expect(html).toContain("script-src 'none'");
+});
+
+it("applies the DOM permissions sanitizer with a linkedom DOMParser", async () => {
+  vi.stubGlobal("DOMParser", DOMParser);
+  try {
+    const { html } = await sanitizeChapter(`<html><head><title/></head><body><!--note--><p><a id="p1"/>
+      <a href="vbscript:blocked">Link</a></p></body></html>`, { ...opts(), settings: { ...DEFAULT_SETTINGS,
+      bookContentPermissions: { networkEnabled: false, javascriptEnabled: true, signal: new AbortController().signal },
+    } });
+    expect(html).toContain("<title></title>");
+    expect(html).toContain('<a id="p1"></a>');
+    expect(html).not.toMatch(/<!--|vbscript:/);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 function expectCombinatorsAndEscaping(out: string): void {

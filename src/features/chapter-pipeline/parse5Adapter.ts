@@ -5,7 +5,8 @@ import {
   type Token,
 } from "parse5";
 import type { XmlElementLike, XmlNodeLike } from "../../core/xml";
-import { normalizeChapterMarkup } from "../../render/chapterDocument";
+import { escapeChapterAttribute, escapeChapterText, normalizeChapterMarkup, VOID_HTML_TAGS } from "../../render/chapterDocument";
+import { escapeStyleRawText, restoreStyleEntities } from "../../render/sanitizePolicy";
 
 export type P5Document = DefaultTreeAdapterTypes.Document;
 export type P5Element = DefaultTreeAdapterTypes.Element;
@@ -20,17 +21,16 @@ export type P5Attribute = Token.Attribute;
 export const HTML_NS = parse5Html.NS.HTML;
 export const SVG_NS = parse5Html.NS.SVG;
 
-const VOID_HTML_TAGS = new Set([
-  "area", "base", "br", "col", "embed", "hr", "img", "input",
-  "link", "meta", "param", "source", "track", "wbr",
-]);
-
 const XML_NAME_START = /^[A-Za-z_:\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u02FF\u0370-\u037D\u037F-\u1FFF\u200C-\u200D\u2070-\u218F\u2C00-\u2FEF\u3001-\uD7FF\uF900-\uFDCF\uFDF0-\uFFFD]/u;
 const XML_NAME_CHAR = /^[A-Za-z0-9_:\-.\u00B7\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u037D\u037F-\u1FFF\u200C-\u200D\u203F-\u2040\u2070-\u218F\u2C00-\u2FEF\u3001-\uD7FF\uF900-\uFDCF\uFDF0-\uFFFD]/u;
 const XML_ENTITY_REF = /^&(?:[A-Za-z_][A-Za-z0-9_.:-]*|#[0-9]+|#x[0-9A-Fa-f]+);/;
 
 export function isP5Element(node: P5Node | null | undefined): node is P5Element {
   return Boolean(node && "tagName" in node && "attrs" in node);
+}
+
+export function p5LocalName(el: P5Element): string {
+  return el.tagName.slice(el.tagName.indexOf(":") + 1);
 }
 
 export function isP5Text(node: P5Node | null | undefined): node is P5TextNode {
@@ -183,7 +183,7 @@ export function findP5DocumentElement(doc: P5Document): P5Element | null {
 export function findFirstP5Element(root: P5ParentNode, tagNameLower: string): P5Element | null {
   for (const child of root.childNodes) {
     if (!isP5Element(child)) continue;
-    if (child.tagName.toLowerCase() === tagNameLower) return child;
+    if (p5LocalName(child).toLowerCase() === tagNameLower) return child;
     const nested = findFirstP5Element(child, tagNameLower);
     if (nested) return nested;
   }
@@ -195,7 +195,7 @@ export function collectP5Elements(root: P5ParentNode, tagNameLower?: string): P5
   const walk = (parent: P5ParentNode): void => {
     for (const child of parent.childNodes) {
       if (!isP5Element(child)) continue;
-      if (!tagNameLower || child.tagName.toLowerCase() === tagNameLower) {
+      if (!tagNameLower || p5LocalName(child).toLowerCase() === tagNameLower) {
         out.push(child);
       }
       walk(child);
@@ -468,11 +468,16 @@ function decodeXmlCharRefs(text: string): string {
  * raw-text rules: CDATA sections remain literal, while text outside CDATA has
  * XML character/entity references (e.g. `cover&amp;art.png`) decoded.
  */
-function normalizeStrictXmlStyleNodes(doc: P5Document): void {
+function normalizeStyleNodes(doc: P5Document, strictXml: boolean): void {
   const styles = collectP5Elements(doc, "style");
   for (const styleEl of styles) {
+    if (styleEl.namespaceURI !== HTML_NS) continue;
     for (const child of styleEl.childNodes) {
       if (!isP5Text(child)) continue;
+      if (!strictXml) {
+        child.value = restoreStyleEntities(child.value);
+        continue;
+      }
       if (!child.value.includes("<![CDATA[") && !child.value.includes("&")) continue;
       const parts = child.value.split(/(<!\[CDATA\[[\s\S]*?\]\]>)/g);
       child.value = parts
@@ -491,9 +496,7 @@ export function parseChapterAst(
   const normalized = normalizeChapterMarkup(rawHtml);
   const downgraded = strictXml ? !isStrictXmlWellFormed(normalized) : false;
   const doc = parse5Parse(normalized, { scriptingEnabled: false });
-  if (strictXml && !downgraded) {
-    normalizeStrictXmlStyleNodes(doc);
-  }
+  normalizeStyleNodes(doc, strictXml && !downgraded);
   return { doc, downgraded };
 }
 
@@ -525,11 +528,7 @@ export class P5XmlAdapter {
       const wrapper: P5XmlElementWrapper = {
         raw: node,
         nodeType: 1,
-        get localName() {
-          const name = node.tagName;
-          const idx = name.indexOf(":");
-          return idx === -1 ? name : name.slice(idx + 1);
-        },
+        get localName() { return p5LocalName(node); },
         get nodeName() { return node.tagName; },
         get tagName() { return node.tagName; },
         get textContent() { return getP5TextContent(node); },
@@ -574,80 +573,37 @@ export class P5XmlAdapter {
   }
 }
 
-function escapeText(value: string): string {
-  return value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;");
-}
-
-function escapeAttr(value: string): string {
-  return value
-    .replace(/&/g, "&amp;")
-    .replace(/"/g, "&quot;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;");
-}
-
-function escapeStyleRawText(value: string): string {
-  // Keep `>`, `+`, `~` raw inside HTML `<style>`, keep `<` escaped as `&lt;`
-  // so CSS values can never introduce a real `</style>` end tag, and restore
-  // `&gt;` to `>` to match `restoreStyleRawTextCombinators`.
-  return value.replace(/</g, "&lt;").replace(/&gt;/g, ">");
-}
-
-/**
- * XML-compatible HTML serializer for parse5 ASTs:
- * - Emits self-closing HTML void tags (`<br/>`, `<img .../>`, `<meta .../>`)
- * - Preserves raw CSS combinators in `<style>` while escaping `<` -> `&lt;`
- * - Preserves attribute prefixes (`xlink:href`, `xml:lang`, `epub:type`)
- * - Skips bogus `?xml` comments generated when parse5 reads XML declarations
- */
+/** Serialize chapter HTML with paired non-void tags and no comments or author doctype. */
 export function serializeP5Document(doc: P5Document): string {
-  const parts: string[] = [];
+  const parts = ["<!DOCTYPE html>"];
 
-  const emitNode = (node: P5ChildNode, parentTagLower: string): void => {
-    if (isP5DocType(node)) {
-      if (node.name) {
-        parts.push(`<!DOCTYPE ${node.name}>`);
-      }
-      return;
-    }
-    if (isP5Comment(node)) {
-      if (parentTagLower === "" && /^\?xml\b/i.test(node.data)) return;
-      parts.push(`<!--${node.data}-->`);
-      return;
-    }
+  const emitNode = (node: P5ChildNode): void => {
     if (isP5Text(node)) {
-      if (parentTagLower === "style") {
-        parts.push(escapeStyleRawText(node.value));
-      } else {
-        parts.push(escapeText(node.value));
-      }
+      parts.push(escapeChapterText(node.value));
       return;
     }
     if (!isP5Element(node)) return;
 
-    const tagName = node.tagName;
+    const tagName = p5LocalName(node);
     const tagLower = tagName.toLowerCase();
     parts.push("<", tagName);
     for (const attr of node.attrs) {
       const qName = attrQualifiedName(attr);
-      parts.push(" ", qName, '="', escapeAttr(attr.value), '"');
+      parts.push(" ", qName, '="', escapeChapterAttribute(attr.value), '"');
     }
     if (node.namespaceURI === HTML_NS && VOID_HTML_TAGS.has(tagLower)) {
       parts.push("/>");
       return;
     }
     parts.push(">");
-    for (const child of node.childNodes) {
-      emitNode(child, tagLower);
-    }
+    if (tagLower === "style") parts.push(escapeStyleRawText(getP5TextContent(node)));
+    else if (tagLower === "title") parts.push(escapeChapterText(getP5TextContent(node)));
+    else for (const child of node.childNodes) emitNode(child);
     parts.push("</", tagName, ">");
   };
 
   for (const child of doc.childNodes) {
-    emitNode(child, "");
+    emitNode(child);
   }
   return parts.join("");
 }

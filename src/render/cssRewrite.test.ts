@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { ArchiveReferences } from "../core/archiveReferences";
 import { cssResourceReferences, hasAuthoredCssProperty, rewriteCssUrls, stripCssComments } from "./cssRewrite";
 
 describe("CSS resource reference parity", () => {
@@ -23,6 +24,16 @@ body { background:url("../Images/background.png"); filter:url('../Images/effects
 
 describe("rewriteCssUrls", () => {
   const urlFor = (p: string): string | undefined => `blob:test/${p}`;
+
+  it("keeps CSS-special fragment characters inside the rewritten URL", () => {
+    const css = "a { filter: url('effects.svg#quote\"slash\\paren()line\nbreak'); color: blue }";
+    expect(rewriteCssUrls(css, "Style/main.css", urlFor)).toBe(
+      'a { filter: url("blob:test/Style/effects.svg#quote%22slash%5Cparen%28%29line%0Abreak"); color: blue }',
+    );
+    const archiveReferences = new ArchiveReferences(new Map([["Style/effects.svg", true]]));
+    expect(rewriteCssUrls("url(effects.svg#%27%22%5C%28%29%00%0A)", "Style/main.css", urlFor, { archiveReferences }))
+      .toBe('url("blob:test/Style/effects.svg#%27%22%5C%28%29%00%0A")');
+  });
 
   it("改写相对 url() 三种写法", () => {
     const css = `body { background: url('bg.png'); }

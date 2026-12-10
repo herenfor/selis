@@ -1923,8 +1923,9 @@ describe("ReaderView preload settings lifecycle", () => {
     expect(reader.dataset.seamPrewarm).toBeUndefined();
     expect(active.callbacks.iframe.dataset.seamMember).toBe("true");
     expect(next.callbacks.iframe.dataset.seamMember).toBe("true");
-    const idleFrames = Array.from(reader.querySelectorAll("iframe"))
-      .filter((el) => el !== active.callbacks.iframe && el !== next.callbacks.iframe);
+    const frames = Array.from(reader.querySelectorAll("iframe"));
+    expect(frames.every(el => el.getAttribute("sandbox") === "allow-same-origin")).toBe(true);
+    const idleFrames = frames.filter((el) => el !== active.callbacks.iframe && el !== next.callbacks.iframe);
     expect(idleFrames.every((el) => el.dataset.seamMember === undefined)).toBe(true);
     await act(async () => { animations.splice(0).forEach((done) => done()); });
     props = { ...props, spineIndex: 1, startAtEnd: { nonce: 1, atEnd: false } };

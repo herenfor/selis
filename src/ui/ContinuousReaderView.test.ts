@@ -354,7 +354,10 @@ describe("ContinuousReaderView chapter interactions", () => {
     const [a, b] = paginators;
     const host = dom.container.querySelector<HTMLDivElement>(".reader-continuous")!;
     host.scrollTop = 0;
-    for (const { options: { iframe } } of paginators) dom.define(iframe.parentElement!, "offsetParent", { value: host });
+    for (const { options: { iframe } } of paginators) {
+      expect(iframe.getAttribute("sandbox")).toBe("allow-same-origin");
+      dom.define(iframe.parentElement!, "offsetParent", { value: host });
+    }
     await dom.run(() => { a.ready(); b.ready(); });
     // At scrollTop=350 the 20% reading line is in a, but b begins 274px down the viewport.
     host.scrollTop = 350;
@@ -379,6 +382,7 @@ describe("ContinuousReaderView chapter interactions", () => {
     const props = { ...readerProps(), spineIndex: 1, anchor: "first" };
     await dom.render(createElement(ContinuousReaderView, props));
     const [first] = paginators;
+    expect(first.options.iframe.getAttribute("sandbox")).toBe("allow-same-origin");
     expect(first.load).toHaveBeenCalledWith("aux.xhtml", expect.objectContaining({ anchor: "first" }));
     expect(first.isDisplayReady).toBe(false);
 

@@ -3,6 +3,13 @@ import { isExternalUrl } from "../core/paths";
 import { TEXT_MEASURE } from "./settings";
 import { externalResource } from "./bookContent/permissions";
 
+// Percent-encode characters that can change the syntax of a quoted CSS URL.
+// Keep existing percent escapes intact for archive references that weren't decoded.
+function escapeCssUrl(value: string): string {
+  return value.replace(/[\u0000-\u0020\u007f"'\\()<>]/g, char =>
+    `%${char.charCodeAt(0).toString(16).padStart(2, "0").toUpperCase()}`);
+}
+
 function resolveOrKeep(
   raw: string,
   basePath: string,
@@ -18,7 +25,8 @@ function resolveOrKeep(
   const { path: resolved, anchor } = resolveArchiveHref(references, basePath, trimmed);
   const url = resolveUrl(resolved);
   if (!url) return match; // 资源缺失：保留原样，由浏览器静默失败
-  return `url("${url}${anchor ? `#${references ? encodeURIComponent(anchor) : anchor}` : ""}")`;
+  const fragment = references ? encodeURIComponent(anchor) : anchor;
+  return `url("${escapeCssUrl(url + (fragment ? `#${fragment}` : ""))}")`;
 }
 
 export interface CssRewriteOptions {
@@ -272,13 +280,14 @@ function rewriteCssUrlsInternal(
     // 也避免 blob 样式表里的相对路径失效
     const importedText = options.getText?.(resolved);
     if (importedText !== undefined) {
+      const commentHref = raw.replace(/\*\//g, "* /");
       const seen = new Set(options.seen ?? []);
       if (seen.has(resolved)) {
-        return protectCssComments(`/* 循环 @import 已跳过：${raw} */`, context);
+        return protectCssComments(`/* 循环 @import 已跳过：${commentHref} */`, context);
       }
       seen.add(resolved);
       const rewritten = rewriteCssUrlsInternal(importedText, resolved, resolveUrl, { ...options, seen }, context);
-      const note = `/* @import ${raw} → 内联 */`;
+      const note = `/* @import ${commentHref} → 内联 */`;
       const media = suffix?.trim();
       const protectedNote = protectCssComments(note, context);
       return media
@@ -287,12 +296,12 @@ function rewriteCssUrlsInternal(
     }
     const url = resolveUrl(resolved);
     if (!url) return match;
-    return `@import url("${url}")${suffix ?? ""};`;
+    return `@import url("${escapeCssUrl(url)}")${suffix ?? ""};`;
   });
   // 再处理其余 url(...)
   out = mapCssUrls(out, (match, href) => {
     const image = options.remoteImageFor?.(href.trim());
-    return image ? `url("${image}")` : resolveOrKeep(href, basePath, resolveUrl, match, options.archiveReferences);
+    return image ? `url("${escapeCssUrl(image)}")` : resolveOrKeep(href, basePath, resolveUrl, match, options.archiveReferences);
   });
   // width:X% → 改写为 min(X%, X%×40rem)（与 sanitize 的 DOM 级重写配套）。
   // 书的 % 是按“页面≈版心”的阅读器写的，我们的页面=窗口全宽；

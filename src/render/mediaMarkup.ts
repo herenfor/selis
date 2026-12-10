@@ -1,15 +1,15 @@
 import { resolveArchiveHref, type ArchiveReferences } from "../core/archiveReferences";
 import { resolvePath, isExternalUrl, isFragmentOnly, splitHref } from "../core/paths";
+import { isDangerousUri } from "./sanitizePolicy";
 
 export const MEDIA_PATH = "data-reader-media-path";
 export const MEDIA_FRAGMENT = "data-reader-media-fragment";
 
 /** Media bytes are deliberately not part of a chapter's preload closure. */
 export function isPlaybackSource(element: Element): boolean {
-  const tag = element.tagName.toLowerCase();
-  const parent = element.parentNode as Element | null;
+  const tag = element.localName.toLowerCase();
   return tag === "audio" || tag === "video" ||
-    ((tag === "source" || tag === "track") && /^(audio|video)$/i.test(parent?.tagName ?? ""));
+    ((tag === "source" || tag === "track") && /^(audio|video)$/i.test(element.parentElement?.localName ?? ""));
 }
 
 export function deferPlaybackSource(
@@ -23,7 +23,7 @@ export function deferPlaybackSource(
   element.removeAttribute(MEDIA_FRAGMENT);
   const value = href.trim();
   // Only book-owned media. Never turn remote/file/data URLs into fetches.
-  if (!value || isFragmentOnly(value) || isExternalUrl(value) || value.startsWith("//") || /^(javascript|vbscript):/i.test(value)) return;
+  if (!value || isFragmentOnly(value) || isExternalUrl(value) || value.startsWith("//") || isDangerousUri(value)) return;
   const legacy = splitHref(value);
   const ref = references ? resolveArchiveHref(references, basePath, value)
     : { path: resolvePath(basePath, legacy.path), anchor: legacy.anchor };

@@ -4563,6 +4563,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     >
       {(book.fixedLayout || settings.preloadNextChapter === true || activeFrame === "primary") && (
         <iframe
+          sandbox="allow-same-origin"
           ref={primaryIframeRef}
           title={activeFrame === "primary" ? "chapter" : "preloaded chapter"}
           style={
@@ -4584,6 +4585,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       )}
       {!book.fixedLayout && (settings.preloadNextChapter === true || activeFrame === "secondary") && (
         <iframe
+          sandbox="allow-same-origin"
           ref={secondaryIframeRef}
           title={activeFrame === "secondary" ? "chapter" : "preloaded chapter"}
           // It remains layoutable at the exact reader dimensions, but can
@@ -4594,6 +4596,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       )}
       {!book.fixedLayout && (settings.preloadNextChapter === true || activeFrame === "tertiary") && (
         <iframe
+          sandbox="allow-same-origin"
           ref={tertiaryIframeRef}
           title={activeFrame === "tertiary" ? "chapter" : "preloaded chapter"}
           style={activeFrame === "tertiary" ? undefined : { visibility: "hidden", zIndex: 0 }}
@@ -4601,6 +4604,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       )}
       {!book.fixedLayout && (settings.preloadNextChapter === true || activeFrame === "quaternary") && (
         <iframe
+          sandbox="allow-same-origin"
           ref={quaternaryIframeRef}
           title={activeFrame === "quaternary" ? "chapter" : "preloaded chapter"}
           style={activeFrame === "quaternary" ? undefined : { visibility: "hidden", zIndex: 0 }}
@@ -4608,6 +4612,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       )}
       {!book.fixedLayout && (settings.preloadNextChapter === true || activeFrame === "quinary") && (
         <iframe
+          sandbox="allow-same-origin"
           ref={quinaryIframeRef}
           title={activeFrame === "quinary" ? "chapter" : "preloaded chapter"}
           style={activeFrame === "quinary" ? undefined : { visibility: "hidden", zIndex: 0 }}
@@ -4615,6 +4620,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       )}
       {!book.fixedLayout && settings.preloadNextChapter === true && (
         <iframe
+          sandbox="allow-same-origin"
           ref={warmupIframeRef}
           title="preloaded chapter"
           style={{ visibility: "hidden", zIndex: 0 }}
