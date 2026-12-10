@@ -4,7 +4,7 @@ import { useDismissLayer } from "../useDismissLayer";
 import { validateFolderNameDraft, folderNameDraftError } from "../folderNameDraft";
 import { MENU_CLOSE_MS } from "../menuMotion";
 import { useUiText } from "../localization/UiLanguageProvider";
-import type { ShelfEntry, ShelfSort } from "../shelf";
+import { getShelfStore, type ShelfEntry, type ShelfSort } from "../shelf";
 import { isFavorite, type LibraryOrganization } from "../libraryOrganization";
 import { folderAlreadyAt,
   folderMoveBlockReason, shelfFolderPathLabel, shelfFolderSubtreeHeight } from "../shelfFolderTree";
@@ -23,6 +23,69 @@ import {
 import { ShelfCard } from "./cards";
 import { ShelfSelect } from "./chrome";
 import { buttonMenuOpener, type ShelfMenuOpener, type ShelfMenuTarget } from "./menuTarget";
+
+export function ShelfDeleteDialog({ books, folders, busy, closing, onCancel, onConfirm }: {
+  books: readonly Pick<ShelfEntry, "id" | "title">[];
+  folders: readonly { name: string }[];
+  busy: boolean;
+  closing: boolean;
+  onCancel(): void;
+  onConfirm(deleteSourceFiles: boolean): void;
+}) {
+  const { t, tn } = useUiText();
+  const [deletable, setDeletable] = useState<number | null>(null);
+  const checkbox = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!books.length) return;
+    let current = true;
+    const store = getShelfStore();
+    Promise.resolve(store.deletableSources?.(books.map((book) => book.id)))
+      .then((ids) => { if (current) setDeletable(ids?.length ?? 0); })
+      .catch(() => { if (current) setDeletable(0); });
+    return () => { current = false; };
+  }, [books]);
+
+  const title = books.length && folders.length
+    ? t("shelfMain.delete.mixed", { books: books.length, folders: folders.length })
+    : books.length > 1 ? tn("shelfMain.delete.many", books.length, { count: books.length })
+    : books.length === 1 ? t("shelfMain.delete.one")
+    : folders.length > 1 ? tn("shelfMain.delete.emptyFolderMany", folders.length, { count: folders.length })
+    : t("shelfMain.delete.emptyFolderOne");
+  const names = [...books.map((book) => book.title), ...folders.map((folder) => folder.name)];
+  const canDeleteFiles = deletable !== null && deletable > 0;
+
+  return (
+    <div className={`shelf-confirm-backdrop${closing ? " is-closing" : ""}`} onClick={onCancel}>
+      <div className="shelf-confirm" role="dialog" aria-modal="true" aria-labelledby="shelf-confirm-dialog-title"
+        onClick={(e) => e.stopPropagation()}>
+        <div id="shelf-confirm-dialog-title" className="shelf-confirm-title">{title}</div>
+        <div className="shelf-confirm-name">
+          {names.slice(0, 3).join(t("shelfMain.delete.separator"))}{names.length > 3 ? "…" : ""}
+        </div>
+        {books.length > 0 && <div className="shelf-confirm-hint">{t("shelfMain.delete.hint")}</div>}
+        {folders.length > 0 && <div className="shelf-confirm-hint">{t("shelfMain.delete.emptyFolderHint")}</div>}
+        {canDeleteFiles && (
+          <label className="shelf-confirm-checkbox">
+            <input ref={checkbox} type="checkbox" defaultChecked={false} disabled={busy || closing} />
+            {t("shelfMain.delete.files")}
+          </label>
+        )}
+        {deletable !== null && deletable < books.length && (
+          <div className="shelf-confirm-hint">{t("shelfMain.delete.unavailableFiles")}</div>
+        )}
+        <div className="shelf-confirm-actions">
+          <button className="shelf-selection-cancel" type="button" onClick={onCancel}>
+            {t("shelfMain.delete.cancel")}
+          </button>
+          <button className="shelf-selection-delete" type="button" disabled={busy || closing || (books.length > 0 && deletable === null)}
+            onClick={() => onConfirm(canDeleteFiles && checkbox.current?.checked === true)}>
+            {t(books.length ? "shelfMain.delete.confirm" : "shelfMain.delete.dissolveConfirm")}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 /* =========================================================================
  * 文件夹管理弹窗（新建、重命名、解散、移动选择器）

@@ -279,7 +279,7 @@ export function useShelfDeletion({
   /** C5: deletion also purges the book's favorite and folder placement; re-read them so a reimport starts clean. */
   refreshOrganization?: () => Promise<unknown>;
 }) {
-  const handleShelfDelete = useCallback(async (id: string) => {
+  const handleShelfDelete = useCallback(async (id: string, deleteSourceFiles = false) => {
     if (shelfBusyRef.current || nativeImportRef.current) {
       if (nativeImportRef.current) setShelfNotice({ kind: "warn", text: uiText("notice.delete.importing") });
       return;
@@ -289,7 +289,7 @@ export function useShelfDeletion({
     setShelfBusy(true);
     const checkpointEntry = shelfEntriesRef.current.find((entry) => entry.id === id);
     try {
-      await getShelfStore().deleteBook(id);
+      const skippedFiles = await getShelfStore().deleteBook(id, deleteSourceFiles);
       if (checkpointEntry) {
         localCheckpointsRef.current?.remove(checkpointEntry.contentHash ?? checkpointEntry.id);
       }
@@ -297,6 +297,9 @@ export function useShelfDeletion({
       setCurrentShelfId((curr) => (curr === id ? null : curr));
       setShelfError(null);
       await refreshOrganization?.().catch(() => undefined);
+      if (skippedFiles?.length) {
+        setShelfNotice({ kind: "warn", text: uiText("shelfMain.delete.skippedFiles", { files: skippedFiles.join(uiText("notice.sep")) }) });
+      }
     } catch (e) {
       setShelfError(uiText("notice.delete.failed", { error: String(e) }));
     } finally {
@@ -305,7 +308,7 @@ export function useShelfDeletion({
     }
   }, [refreshOrganization]);
 
-  const handleShelfDeleteMany = useCallback(async (ids: string[]) => {
+  const handleShelfDeleteMany = useCallback(async (ids: string[], deleteSourceFiles = false) => {
     if (shelfBusyRef.current || ids.length === 0) return;
     if (nativeImportRef.current) {
       setShelfNotice({ kind: "warn", text: uiText("notice.delete.importing") });
@@ -316,7 +319,7 @@ export function useShelfDeletion({
     setShelfBusy(true);
     const checkpointEntries = shelfEntriesRef.current.filter((entry) => ids.includes(entry.id));
     try {
-      const { deleted, failed } = await deleteShelfBooks(getShelfStore(), ids);
+      const { deleted, failed, skippedFiles } = await deleteShelfBooks(getShelfStore(), ids, deleteSourceFiles);
       const deletedIds = new Set(deleted);
       for (const entry of checkpointEntries) {
         if (deletedIds.has(entry.id)) {
@@ -328,9 +331,13 @@ export function useShelfDeletion({
       if (deleted.length > 0) await refreshOrganization?.().catch(() => undefined);
       if (failed.length === 0) {
         setShelfError(null);
-        setShelfNotice({ kind: "ok", text: uiPlural("notice.delete.done", deleted.length, { count: deleted.length }) });
       } else {
         setShelfError(uiText("notice.delete.partial", { count: failed.length, errors: [...new Set(failed.map((item) => item.error))].join(uiText("notice.sep")) }));
+      }
+      if (skippedFiles?.length) {
+        setShelfNotice({ kind: "warn", text: uiText("shelfMain.delete.skippedFiles", { files: skippedFiles.join(uiText("notice.sep")) }) });
+      } else if (failed.length === 0) {
+        setShelfNotice({ kind: "ok", text: uiPlural("notice.delete.done", deleted.length, { count: deleted.length }) });
       }
     } finally {
       shelfBusyRef.current = false;

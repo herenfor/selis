@@ -2,8 +2,10 @@ package dev.herenfor.epubreader
 
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import android.os.Process
 import android.provider.DocumentsContract
 import androidx.activity.result.ActivityResult
 import androidx.core.content.FileProvider
@@ -88,7 +90,8 @@ class AndroidUriBridgePlugin(private val activity: Activity) : Plugin(activity) 
                     addCategory(Intent.CATEGORY_OPENABLE)
                     type = "*/*"
                     putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                        Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
                 }
                 startActivityForResult(invoke, intent, "linkDocumentsResult")
             } catch (error: Exception) {
@@ -199,6 +202,38 @@ class AndroidUriBridgePlugin(private val activity: Activity) : Plugin(activity) 
     private fun hasPersistedDocumentRead(uri: Uri): Boolean =
         activity.contentResolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission }
 
+    private fun canDeleteBoundDocument(uri: Uri): Boolean {
+        val write = Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        if (uri.scheme != "content" || !DocumentsContract.isDocumentUri(activity, uri) ||
+            activity.checkUriPermission(uri, Process.myPid(), Process.myUid(), write) != PackageManager.PERMISSION_GRANTED) {
+            return false
+        }
+        val mime = DocumentsContract.Document.COLUMN_MIME_TYPE
+        val flags = DocumentsContract.Document.COLUMN_FLAGS
+        return activity.contentResolver.query(uri, arrayOf(mime, flags), null, null, null)?.use { cursor ->
+            cursor.moveToFirst() && cursor.getString(0)?.let { it != DocumentsContract.Document.MIME_TYPE_DIR } == true &&
+                (cursor.getInt(1) and DocumentsContract.Document.FLAG_SUPPORTS_DELETE) != 0
+        } ?: false
+    }
+
+    @Command
+    fun boundDocumentDeletable(invoke: Invoke) = checkBoundDocumentDelete(invoke, false)
+
+    @Command
+    fun deleteBoundDocument(invoke: Invoke) = checkBoundDocumentDelete(invoke, true)
+
+    private fun checkBoundDocumentDelete(invoke: Invoke, delete: Boolean) {
+        val uri = Uri.parse(invoke.parseArgs(OpenReadOnlyArgs::class.java).uri)
+        ioExecutor.execute {
+            val ok = try {
+                canDeleteBoundDocument(uri) && (!delete || DocumentsContract.deleteDocument(activity.contentResolver, uri))
+            } catch (_: Exception) {
+                false
+            }
+            postResponse { invoke.resolve(JSObject().apply { put("ok", ok) }) }
+        }
+    }
+
     @Command
     fun retainDocumentRead(invoke: Invoke) {
         val uri = Uri.parse(invoke.parseArgs(OpenReadOnlyArgs::class.java).uri)
@@ -206,7 +241,12 @@ class AndroidUriBridgePlugin(private val activity: Activity) : Plugin(activity) 
             try {
                 val existed = hasPersistedDocumentRead(uri)
                 if (!existed) {
-                    activity.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    val read = Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    try {
+                        activity.contentResolver.takePersistableUriPermission(uri, read or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                    } catch (_: SecurityException) {
+                        activity.contentResolver.takePersistableUriPermission(uri, read)
+                    }
                 }
                 postResponse { invoke.resolve(JSObject().apply { put("newlyRetained", !existed) }) }
             } catch (error: SecurityException) {
@@ -219,10 +259,12 @@ class AndroidUriBridgePlugin(private val activity: Activity) : Plugin(activity) 
     fun releaseDocumentRead(invoke: Invoke) {
         val uri = Uri.parse(invoke.parseArgs(OpenReadOnlyArgs::class.java).uri)
         ioExecutor.execute {
-            try {
-                activity.contentResolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            } catch (_: SecurityException) {
-                // Revoked outside the app.
+            for (mode in listOf(Intent.FLAG_GRANT_READ_URI_PERMISSION, Intent.FLAG_GRANT_WRITE_URI_PERMISSION)) {
+                try {
+                    activity.contentResolver.releasePersistableUriPermission(uri, mode)
+                } catch (_: SecurityException) {
+                    // Missing or revoked outside the app.
+                }
             }
             postResponse { invoke.resolve(JSObject()) }
         }

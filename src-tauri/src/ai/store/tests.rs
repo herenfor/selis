@@ -645,6 +645,38 @@ fn batch_deletion_cleans_fts_staging_and_jobs_but_preserves_other_books() {
 }
 
 #[test]
+fn batch_deletion_purges_all_semantic_rows_only_for_selected_books() {
+    let (store, root) = test_store();
+    let tables = [
+        "semantic_staging", "semantic_jobs", "semantic_snapshots",
+        "semantic_vectors", "semantic_generations",
+    ];
+    let deleted = "a".repeat(64);
+    let kept = "b".repeat(64);
+    store.with_connection(|db| {
+        for table in tables {
+            db.execute_batch(&format!("CREATE TABLE {table} (book TEXT NOT NULL)"))
+                .map_err(|e| e.to_string())?;
+            db.execute(&format!("INSERT INTO {table} VALUES (?1), (?2)"), [&deleted, &kept])
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }).unwrap();
+    store.delete_books_derived_data(&[deleted]).unwrap();
+    store.with_connection(|db| {
+        for table in tables {
+            assert_eq!(count(db, table)?, 1, "{table}");
+            let hash: String = db.query_row(&format!("SELECT book FROM {table}"), [], |r| r.get(0))
+                .map_err(|e| e.to_string())?;
+            assert_eq!(hash, kept, "{table}");
+        }
+        Ok(())
+    }).unwrap();
+    drop(store);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn batch_deletion_validates_all_hashes_before_deleting_anything() {
     let (store, root) = test_store();
     store

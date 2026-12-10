@@ -657,6 +657,22 @@ mod android {
         );
     }
 
+    pub(crate) fn bound_document_deletable<R: Runtime>(app: &AppHandle<R>, uri: &str) -> bool {
+        bound_document_operation(app, uri, "boundDocumentDeletable")
+    }
+
+    pub(crate) fn delete_bound_document<R: Runtime>(app: &AppHandle<R>, uri: &str) -> bool {
+        bound_document_operation(app, uri, "deleteBoundDocument")
+    }
+
+    fn bound_document_operation<R: Runtime>(app: &AppHandle<R>, uri: &str, command: &str) -> bool {
+        #[derive(Deserialize)]
+        struct Reply { ok: bool }
+        app.state::<AndroidUriBridge<R>>().0
+            .run_mobile_plugin::<Reply>(command, OpenReadOnlyRequest { uri })
+            .is_ok_and(|reply| reply.ok)
+    }
+
     pub(crate) fn open_persisted_document<R: Runtime>(
         app: &AppHandle<R>,
         uri: &str,
@@ -819,7 +835,7 @@ mod android {
 pub(crate) use android::{
     cache_file_uri, cancel_write_blocking, delete_created_document_blocking, open_content_uri, pick_directory_tree, pick_watched_directory, release_watched_directory, plugin,
     query_tree_directory, read_content_uri_blocking, write_staged_file_blocking,
-    PendingDocumentGrant, open_persisted_document, release_document_read,
+    PendingDocumentGrant, bound_document_deletable, delete_bound_document, open_persisted_document, release_document_read,
     write_text_content_uri_blocking,
 };
 

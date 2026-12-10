@@ -164,6 +164,28 @@ impl Disk {
         self.atomic("connection.json.gz", &bytes)
     }
 
+    pub fn forget_books(&self, hashes: &[String]) -> Result<()> {
+        let cancel = Cancel::default();
+        let Some(mut session) = self.load(&cancel)? else {
+            return Ok(());
+        };
+        let Some(view) = &mut session.remote_view else {
+            return Ok(());
+        };
+        let mut changed = false;
+        for hash in hashes {
+            changed |= view.books.remove(hash).is_some();
+            changed |= view.organization.books.remove(hash).is_some();
+        }
+        if changed {
+            // A seen generation can no longer be reused from this pruned view.
+            // The next sync reads the intact cloud history again, not a deletion event.
+            session.seen.clear();
+            self.save(&session, &cancel)?;
+        }
+        Ok(())
+    }
+
     pub fn identity(&self) -> Result<Identity> {
         let Some(json) = read(&self.root.join("identity.json"), 4096)? else {
             let identity = Identity::fresh()?;

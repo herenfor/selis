@@ -634,6 +634,33 @@ async fn source_failure_keeps_backups_and_cleans_only_owned_pending() {
 }
 
 #[tokio::test]
+async fn local_shelf_deletion_does_not_publish_a_tombstone_or_restore_an_unbound_book() {
+    let temp = Temp::new();
+    let remote = Remote::new();
+    let hash = "a".repeat(64);
+    let book = book(A, &hash, 2, 20);
+    let local = Local::new(&temp, "local", book.clone());
+    let peer = Local::new(&temp, "peer", book.clone());
+    let disk = temp.disk("sync");
+    let cancel = Cancel::default();
+    run(&remote, &local, &disk, session(), identity(A), activity(), &cancel).await.unwrap();
+    let before = remote.0.lock().unwrap().files.clone();
+
+    local.0.lock().unwrap().hide_linked_record(&hash).unwrap();
+    disk.forget_books(std::slice::from_ref(&hash)).unwrap();
+    let cached = disk.load(&cancel).unwrap().unwrap();
+    assert!(!cached.remote_view.as_ref().unwrap().books.contains_key(&hash));
+    assert_eq!(remote.0.lock().unwrap().files, before);
+
+    run(&remote, &local, &disk, cached, identity(A), activity(), &cancel).await.unwrap();
+    assert!(local.snapshot().await.unwrap().state.books.is_empty());
+    assert_eq!(remote.0.lock().unwrap().files, before);
+    let peer_disk = temp.disk("peer-sync");
+    run(&remote, &peer, &peer_disk, session(), identity(B), activity(), &cancel).await.unwrap();
+    assert_eq!(peer.snapshot().await.unwrap().state.books, book.books);
+}
+
+#[tokio::test]
 async fn two_sqlite_repositories_preserve_cloud_history_and_late_local_events() {
     let temp = Temp::new();
     let remote = Remote::new();

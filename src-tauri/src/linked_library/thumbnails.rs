@@ -650,11 +650,9 @@ impl ThumbnailCache {
         let mut removed_hashes = Vec::with_capacity(paths.len());
         let mut remove_error = None;
         for (hash, path) in paths {
-            if path.exists() {
-                if let Err(error) = fs::remove_file(&path) {
-                    remove_error = Some(format!("无法删除封面缓存：{error}"));
-                    break;
-                }
+            if let Err(error) = source_deletion::remove_cache_file(&path, root) {
+                remove_error = Some(format!("无法删除封面缓存：{error}"));
+                break;
             }
             removed_hashes.push(hash);
         }
@@ -987,9 +985,7 @@ pub(super) fn remove_thumbnail_at(
     hash: &str,
 ) -> Result<(), String> {
     let path = thumbnail_path_at(root, hash)?;
-    if path.exists() {
-        fs::remove_file(path).map_err(|error| format!("无法删除封面缓存：{error}"))?;
-    }
+    source_deletion::remove_cache_file(&path, root).map_err(|error| format!("无法删除封面缓存：{error}"))?;
     index.entries.retain(|entry| entry.content_hash != hash);
     Ok(())
 }

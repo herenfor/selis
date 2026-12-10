@@ -126,6 +126,7 @@ import {
 } from "./shelfView/chrome";
 import {
   ShelfCreateFolderDialog,
+  ShelfDeleteDialog,
   ShelfDissolveDialog,
   ShelfFolderModal,
   ShelfMoveDialog,
@@ -330,9 +331,9 @@ export interface ShelfViewProps {
   onImportKoreader?(): void;
   /** Readest import (books and reading data); absent hides the row. */
   onImportReadest?(): void;
-  onDelete(id: string): void | Promise<void>;
+  onDelete(id: string, deleteSourceFiles: boolean): void | Promise<void>;
   /** 批量删除（选中多本时由确认弹窗调用） */
-  onDeleteMany(ids: string[]): void | Promise<void>;
+  onDeleteMany(ids: string[], deleteSourceFiles: boolean): void | Promise<void>;
   /** Optional native cache/source-cover bridge; browser compatibility uses ShelfStore. */
   thumbnailProvider?: ThumbnailProvider;
   /** Optional shared library-body search projection; absent keeps the metadata-only shelf. */
@@ -3139,101 +3140,41 @@ export function ShelfView(props: ShelfViewProps) {
       )}
 
       {/* 删除/批量清理确认弹层 */}
-      {(deleteTargets || deleteTargetFolders) && (() => {
-        const bookTargets = deleteTargets ?? [];
-        const folderTargets = deleteTargetFolders ?? [];
-        const hasBooks = bookTargets.length > 0;
-        const hasFolders = folderTargets.length > 0;
-        const previewNames = [
-          ...bookTargets.map((target) => target.title),
-          ...folderTargets.map((folder) => folder.name),
-        ];
-        const titleText = hasBooks && hasFolders
-          ? t("shelfMain.delete.mixed", { books: bookTargets.length, folders: folderTargets.length })
-          : hasBooks
-            ? (bookTargets.length > 1
-              ? tn("shelfMain.delete.many", bookTargets.length, { count: bookTargets.length })
-              : t("shelfMain.delete.one"))
-            : (folderTargets.length > 1
-              ? tn("shelfMain.delete.emptyFolderMany", folderTargets.length, { count: folderTargets.length })
-              : t("shelfMain.delete.emptyFolderOne"));
-        const hintText = hasBooks && hasFolders
-          ? t("shelfMain.delete.mixedHint")
-          : hasBooks
-            ? t(bookTargets.every((target) => target.originalLocation) ? "shelfMain.delete.hintOriginal" : "shelfMain.delete.hint")
-            : t("shelfMain.delete.emptyFolderHint");
-        const confirmLabel = !hasBooks && hasFolders
-          ? t("shelfMain.delete.dissolveConfirm")
-          : t("shelfMain.delete.confirm");
-
-        return (
-          <div
-            className={`shelf-confirm-backdrop${deleteTargetsClosing ? " is-closing" : ""}`}
-            onClick={handleCancelDelete}
-          >
-            <div
-              className="shelf-confirm"
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="shelf-confirm-dialog-title"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div id="shelf-confirm-dialog-title" className="shelf-confirm-title">
-                {titleText}
-              </div>
-              <div className="shelf-confirm-name">
-                {previewNames.length > 1
-                  ? previewNames.slice(0, 3).join(t("shelfMain.delete.separator")) + (previewNames.length > 3 ? "…" : "")
-                  : previewNames[0]}
-              </div>
-              <div className="shelf-confirm-hint">
-                {hintText}
-              </div>
-              <div className="shelf-confirm-actions">
-                <button className="shelf-selection-cancel" type="button" onClick={handleCancelDelete} disabled={batchDissolvingFolders}>
-                  {t("shelfMain.delete.cancel")}
-                </button>
-                <button
-                  className="shelf-selection-delete"
-                  type="button"
-                  disabled={props.busy || props.importActive || batchDissolvingFolders}
-                  onClick={() => {
-                    const bookIds = bookTargets.map((target) => target.id);
-                    const folderIds = folderTargets.map((folder) => folder.id);
-                    const orderedFolderIds = folderIds.length > 0
-                      ? collectSubtreeFolderIdsBottomUp(folderIds, folderIndex.childrenByParent)
-                      : [];
-                    const wasSelectionMode = selectionMode;
-                    setDeleteTargetIds(null);
-                    setDeleteTargetFolderIds(null);
-                    void (async () => {
-                      if (bookIds.length > 1) await Promise.resolve(props.onDeleteMany(bookIds));
-                      else if (bookIds.length === 1) await Promise.resolve(props.onDelete(bookIds[0]));
-                      if (orderedFolderIds.length > 0 && props.onApplyOrganization) {
-                        setBatchDissolvingFolders(true);
-                        try {
-                          for (const folderId of orderedFolderIds) {
-                            await props.onApplyOrganization({ type: "deleteFolder", folderId });
-                            if (activeFolderModal?.folderId === folderId) handleCloseFolderModal();
-                          }
-                        } catch {
-                          // onApplyOrganization has already surfaced the notice; keep remaining selection for retry.
-                          return;
-                        } finally {
-                          setBatchDissolvingFolders(false);
-                        }
-                      }
-                      if (wasSelectionMode) exitSelection();
-                    })();
-                  }}
-                >
-                  {confirmLabel}
-                </button>
-              </div>
-            </div>
-          </div>
-        );
-      })()}
+      {(deleteTargets || deleteTargetFolders) && (
+        <ShelfDeleteDialog
+          key={deleteTargets?.map(({ id }) => id).join(",")}
+          books={deleteTargets ?? []}
+          folders={deleteTargetFolders ?? []}
+          busy={Boolean(props.busy || props.importActive || batchDissolvingFolders)}
+          closing={deleteTargetsClosing}
+          onCancel={handleCancelDelete}
+          onConfirm={(deleteSourceFiles) => {
+            const bookIds = deleteTargets?.map(({ id }) => id) ?? [];
+            const folderIds = deleteTargetFolders?.map(({ id }) => id) ?? [];
+            const orderedFolderIds = collectSubtreeFolderIdsBottomUp(folderIds, folderIndex.childrenByParent);
+            setDeleteTargetIds(null);
+            setDeleteTargetFolderIds(null);
+            void (async () => {
+              if (bookIds.length > 1) await props.onDeleteMany(bookIds, deleteSourceFiles);
+              else if (bookIds.length === 1) await props.onDelete(bookIds[0], deleteSourceFiles);
+              if (orderedFolderIds.length > 0 && props.onApplyOrganization) {
+                setBatchDissolvingFolders(true);
+                try {
+                  for (const folderId of orderedFolderIds) {
+                    await props.onApplyOrganization({ type: "deleteFolder", folderId });
+                    if (activeFolderModal?.folderId === folderId) handleCloseFolderModal();
+                  }
+                } catch {
+                  return; // The notice is already shown; leave the selection available for retry.
+                } finally {
+                  setBatchDissolvingFolders(false);
+                }
+              }
+              if (selectionMode) exitSelection();
+            })();
+          }}
+        />
+      )}
 
       {/* Tier-0 书架拖拽遮罩、触屏文件夹落点条与 ref 驱动的 translate3d 跟手浮层 */}
       <ShelfDragOverlay

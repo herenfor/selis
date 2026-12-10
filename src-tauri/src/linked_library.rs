@@ -5,9 +5,8 @@
 //! contains an absolute path on this device.  The two JSON files are replaced
 //! atomically one at a time under one mutex.  They cannot be a single atomic
 //! filesystem transaction: imports write bindings first and records second, so
-//! a crash can at worst leave an ignored orphan binding; deletion clears
-//! regenerable AI data, removes only application-owned managed copies, and
-//! never removes a user-owned linked source file.
+//! a crash can at worst leave an ignored orphan binding. Shelf deletion only
+//! removes local data; source files are preserved unless explicitly requested.
 
 #[cfg(feature = "ai")]
 pub(crate) use archive::{archive_open_blocking as open_tool_archive, close_tool_archives};
@@ -54,6 +53,7 @@ pub(crate) mod document_source;
 #[cfg(target_os = "android")]
 use document_source::hash_original_document;
 mod source;
+mod source_deletion;
 pub(crate) mod pdf_range;
 mod archive_stamp;
 #[cfg(target_os = "android")]
@@ -180,6 +180,7 @@ pub(crate) use commands::{
     __tauri_command_name_linked_library_update_bookmarks,
     __tauri_command_name_linked_library_update_notes,
     __tauri_command_name_linked_library_replace_records,
+    __tauri_command_name_linked_library_deletable_sources,
     __tauri_command_name_linked_library_delete_record,
     __tauri_command_name_linked_library_delete_records,
     __tauri_command_name_linked_library_thumbnail_read,
@@ -212,6 +213,7 @@ pub use commands::{
     linked_library_update_bookmarks,
     linked_library_update_notes,
     linked_library_replace_records,
+    linked_library_deletable_sources,
     linked_library_delete_record,
     linked_library_delete_records,
     linked_library_thumbnail_read,
@@ -244,6 +246,7 @@ pub(crate) use commands::{
     __cmd__linked_library_update_bookmarks,
     __cmd__linked_library_update_notes,
     __cmd__linked_library_replace_records,
+    __cmd__linked_library_deletable_sources,
     __cmd__linked_library_delete_record,
     __cmd__linked_library_delete_records,
     __cmd__linked_library_thumbnail_read,

@@ -1413,9 +1413,27 @@ impl AiStore {
                     &format!("DELETE FROM {table} WHERE content_hash IN (SELECT content_hash FROM reader_delete_books)"), [],
                 ).map_err(|error| format!("删除书籍派生数据 {table} 失败：{error}"))?;
             }
-            for table in ["rag_prep_staging", "rag_prep_jobs", "rag_prep_chunks", "rag_prep_indexes"] {
-                let exists: bool = transaction.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)", [table], |r| r.get(0)).map_err(|e| e.to_string())?;
-                if exists { transaction.execute(&format!("DELETE FROM {table} WHERE book IN (SELECT content_hash FROM reader_delete_books)"), []).map_err(|e| e.to_string())?; }
+            // These optional tables may exist even when running the Core edition.
+            for table in [
+                "rag_prep_staging",
+                "rag_prep_jobs",
+                "rag_prep_chunks",
+                "rag_prep_indexes",
+                "semantic_staging",
+                "semantic_jobs",
+                "semantic_snapshots",
+                "semantic_vectors",
+                "semantic_generations",
+            ] {
+                let exists: bool = transaction.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",
+                    [table], |row| row.get(0),
+                ).map_err(|e| e.to_string())?;
+                if exists {
+                    transaction.execute(
+                        &format!("DELETE FROM {table} WHERE book IN (SELECT content_hash FROM reader_delete_books)"), [],
+                    ).map_err(|error| format!("删除书籍派生数据 {table} 失败：{error}"))?;
+                }
             }
             transaction.execute_batch("DROP TABLE reader_delete_books;")
                 .map_err(|error| format!("清理书籍临时集合失败：{error}"))?;

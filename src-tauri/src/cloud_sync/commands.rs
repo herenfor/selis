@@ -85,6 +85,10 @@ fn disk(app: &AppHandle) -> Result<Disk> {
     })
 }
 
+pub(crate) fn forget_local_books(app: &AppHandle, hashes: &[String]) -> Result<()> {
+    disk(app)?.forget_books(hashes)
+}
+
 /// Apply a completed metadata round only when it still belongs to the current
 /// lifecycle generation. A late round must not overwrite a newer connection,
 /// phase or schedule, and it must not clear a newer round's `running` flag.
@@ -312,7 +316,7 @@ pub(super) async fn load_once(app: &AppHandle) -> Result<()> {
     Ok(())
 }
 
-struct Administrative {
+pub(crate) struct Administrative {
     app: AppHandle,
     gate: Option<OwnedMutexGuard<()>>,
     cancel: Cancel,
@@ -329,7 +333,20 @@ impl Drop for Administrative {
     }
 }
 
-async fn administration(app: &AppHandle, cancel_round: bool) -> Result<Administrative> {
+#[derive(PartialEq)]
+enum AdminMode {
+    Wait,
+    ReplaceConnection,
+    LocalDelete,
+}
+
+/// Cancel just the metadata round: it can be waiting for the shelf to go idle
+/// while holding the gate. File uploads and the remote side are not modified.
+pub(crate) async fn lock_for_local_delete(app: &AppHandle) -> Result<Administrative> {
+    administration(app, AdminMode::LocalDelete).await
+}
+
+async fn administration(app: &AppHandle, mode: AdminMode) -> Result<Administrative> {
     let manager = app.state::<CloudSyncManager>();
     {
         let mut control = manager.lock()?;
@@ -338,7 +355,10 @@ async fn administration(app: &AppHandle, cancel_round: bool) -> Result<Administr
         }
         control.admin_busy = true;
         control.timer_cancel.cancel();
-        if cancel_round {
+        if mode == AdminMode::LocalDelete && control.schedule.running {
+            control.round_cancel.cancel();
+        }
+        if mode == AdminMode::ReplaceConnection {
             control.round_cancel.cancel();
             control.epoch = control.epoch.wrapping_add(1);
             control.schedule.cancel();
@@ -350,7 +370,7 @@ async fn administration(app: &AppHandle, cancel_round: bool) -> Result<Administr
     // The job slot may have been claimed after the caller's early
     // cancel_active and before admin_busy became visible. admin_busy now
     // rejects new registrations, so cancel any token that already exists.
-    if cancel_round {
+    if mode == AdminMode::ReplaceConnection {
         super::books::cancel_active(app);
     }
     // Construct before waiting: a dropped invocation cannot strand admin_busy.
@@ -363,7 +383,9 @@ async fn administration(app: &AppHandle, cancel_round: bool) -> Result<Administr
     if !manager.activity.borrow().foreground {
         operation.cancel.cancel();
     }
-    manager.lock()?.round_cancel = operation.cancel.clone();
+    if mode != AdminMode::LocalDelete {
+        manager.lock()?.round_cancel = operation.cancel.clone();
+    }
     Ok(operation)
 }
 
@@ -543,7 +565,7 @@ pub async fn cloud_sync_test_connection(
         return Err(Failure::new(FailureCode::NativeBridgeUnavailable));
     }
     load_once(&app).await?;
-    let admin = administration(&app, false).await?;
+    let admin = administration(&app, AdminMode::Wait).await?;
     app.state::<CloudSyncManager>().lock()?.ticket = None;
     let settings = Settings {
         base_url: input.base_url.trim().into(),
@@ -614,7 +636,7 @@ pub async fn cloud_sync_connect(
         return Err(Failure::new(FailureCode::NativeBridgeUnavailable));
     }
     load_once(&app).await?;
-    let admin = administration(&app, true).await?;
+    let admin = administration(&app, AdminMode::ReplaceConnection).await?;
     let ticket = {
         let manager = app.state::<CloudSyncManager>();
         let mut control = manager.lock()?;
@@ -825,7 +847,7 @@ pub async fn cloud_sync_cancel(app: AppHandle) -> Result<Status> {
 pub async fn cloud_sync_disconnect(app: AppHandle) -> Result<Status> {
     super::books::cancel_active(&app);
     load_once(&app).await?;
-    let _admin = administration(&app, true).await?;
+    let _admin = administration(&app, AdminMode::ReplaceConnection).await?;
     let store = disk(&app)?;
     let saved_app = app.clone();
     let recovered = engine::blocking(move || {
@@ -858,7 +880,7 @@ pub async fn cloud_sync_disconnect(app: AppHandle) -> Result<Status> {
 pub async fn cloud_sync_reset_identity(app: AppHandle) -> Result<Status> {
     super::books::cancel_active(&app);
     load_once(&app).await?;
-    let admin = administration(&app, true).await?;
+    let admin = administration(&app, AdminMode::ReplaceConnection).await?;
     let store = disk(&app)?;
     engine::blocking(move || {
         store.identity()?;

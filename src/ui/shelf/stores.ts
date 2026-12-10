@@ -620,12 +620,16 @@ export class TauriShelfStore implements ShelfStore {
     await invoke("linked_library_thumbnail_delete", { contentHash });
   }
 
-  async deleteBook(id: string): Promise<void> {
-    await invoke("linked_library_delete_record", { contentHash: id });
+  async deletableSources(ids: string[]): Promise<string[]> {
+    return invoke("linked_library_deletable_sources", { contentHashes: ids });
   }
 
-  async deleteBooks(ids: string[]): Promise<void> {
-    await invoke("linked_library_delete_records", { contentHashes: ids });
+  async deleteBook(id: string, deleteSourceFiles = false): Promise<string[]> {
+    return invoke("linked_library_delete_record", { contentHash: id, deleteSourceFiles });
+  }
+
+  async deleteBooks(ids: string[], deleteSourceFiles = false): Promise<string[]> {
+    return invoke("linked_library_delete_records", { contentHashes: ids, deleteSourceFiles });
   }
 
   async getOrganization(): Promise<LibraryOrganization> {

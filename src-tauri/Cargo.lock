@@ -1280,6 +1280,7 @@ dependencies = [
  "ring",
  "roxmltree",
  "rusqlite",
+ "rustix",
  "rustls",
  "rustls-platform-verifier",
  "serde",
