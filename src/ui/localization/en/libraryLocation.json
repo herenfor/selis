@@ -53,6 +53,7 @@
   "libraryLocation.error.busy": "Another library task is running; try again shortly.",
   "libraryLocation.error.unsupported-platform": "This platform can't change the library location.",
   "libraryLocation.error.invalid-request": "That location can't be used for the library.",
+  "libraryLocation.error.settings-unreadable": "Could not read the library settings.",
   "libraryLocation.error.library-folder-unavailable": "The library location is unavailable; make sure the drive is connected.",
   "libraryLocation.error.library-target-overlap": "The new location can't be inside the current library, or contain it.",
   "libraryLocation.error.library-target-not-empty": "The new location already holds library files. If that's an old library, use \"Use Existing Library\".",

@@ -191,7 +191,7 @@ export function createUserOwnsColorFilter(doc: Document): (element: Element) => 
       const nested = rule as CSSRule & { cssRules?: CSSRuleList };
       try {
         if (nested.cssRules) walk(nested.cssRules);
-      } catch {}
+      } catch { /* Skip inaccessible nested rules. */ }
     }
   };
   try {

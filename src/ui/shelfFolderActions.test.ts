@@ -79,15 +79,6 @@ function cardFor(dom: Harness, bookId: string): HTMLElement {
   return card as unknown as HTMLElement;
 }
 
-/** linkedom 没有 KeyboardEvent；直接派发带 key 的通用事件即可满足 React 的合成事件读取。 */
-async function pressEnter(dom: Harness, element: Element): Promise<void> {
-  const event = new (dom.container.ownerDocument.defaultView as unknown as {
-    Event: new (type: string, init: { bubbles: boolean }) => Event;
-  }).Event("keydown", { bubbles: true });
-  Object.assign(event, { key: "Enter" });
-  element.dispatchEvent(event);
-}
-
 /** 书架唯一的操作菜单经 portal 挂出，只会同时打开一个，按文档查找即可。 */
 function cardMenu(dom: Harness, bookId: string): Element {
   cardFor(dom, bookId);
@@ -181,15 +172,23 @@ describe("ShelfCard 文件夹内开书", () => {
     }
   });
 
-  it("焦点在卡片内菜单按钮上时 Enter 不冒泡开书", async () => {
+  it("keeps native card activation and secondary actions as separate buttons", async () => {
     const shelf = await renderShelf();
     try {
+      const folder = shelf.dom.container.querySelector(`[data-folder-id="${FOLDER_A}"]`)!;
+      expect(folder.matches('[role="button"], button')).toBe(false);
+      expect(folder.querySelectorAll('button')).toHaveLength(2);
       await shelf.openFolderModal();
       const card = cardFor(shelf.dom, filedBook.id);
-      await pressEnter(shelf.dom, card.querySelector(".shelf-card-more-btn")!);
+      expect(card.matches('[role="button"], button')).toBe(false);
+      expect(card.querySelectorAll('button')).toHaveLength(3);
+      expect(card.querySelector('button button, [role="button"] button')).toBeNull();
+      const more = card.querySelector(".shelf-card-more-btn")!;
+      // linkedom does not synthesize a click for native keyboard activation.
+      expect(await shelf.dom.key(more, "Enter")).toBe(false);
+      await shelf.dom.click(more);
       expect(shelf.opened).toEqual([]);
-      // 卡片自身获得键盘激活时仍然开书。
-      await pressEnter(shelf.dom, card);
+      await shelf.dom.click(card.querySelector("button.shelf-card-primary")!);
       expect(shelf.opened).toEqual([filedBook.id]);
     } finally {
       await shelf.dom.dispose();

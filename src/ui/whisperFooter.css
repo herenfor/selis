@@ -258,7 +258,7 @@
   border: 1px solid color-mix(in srgb, var(--muted) 35%, transparent);
   border-radius: var(--r-full);
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--fs-micro);
   line-height: 16px;
   letter-spacing: 0.02em;
   white-space: nowrap;

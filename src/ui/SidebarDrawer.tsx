@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { SIDEBAR_TABS, createSidebarNavigationMemory, installSidebarSwipe, type SidebarNavigationMemory, type SidebarSwipeMotion } from "./sidebarSwipe";
 import { useMenuClose } from "./menuMotion";
 import { isComposingKey } from "./keyboard";
+import { navigateByArrow } from "./controls/arrowNavigation";
 import type { TocNode } from "../core/types";
 import { sortNotesNewestFirst, TOC_EXPAND_ALL_LIMIT, type NoteViewModel } from "./sidebarModel";
 import { activeTocEntry, indexToc, visibleTocRows, type IndexedTocNode } from "./sidebarToc";
@@ -552,11 +553,13 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
       >
         {/* 抽屉顶栏：Segmented Tabs + Pin + 关闭 */}
         <div className="sidebar-header">
-          <div className="sidebar-tabs" role="tablist">
+          <div className="sidebar-tabs" role="tablist" aria-label={t("sidebar.drawer")}
+            onKeyDown={(event) => navigateByArrow(event, '[role="tab"]')?.click()}>
             <button
               type="button"
               role="tab"
               aria-selected={activeTab === "toc"}
+              tabIndex={activeTab === "toc" ? 0 : -1}
               className={`sidebar-tab${activeTab === "toc" ? " active" : ""}`}
               onClick={() => selectTab("toc")}
             >
@@ -566,6 +569,7 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
               type="button"
               role="tab"
               aria-selected={activeTab === "bookmarks"}
+              tabIndex={activeTab === "bookmarks" ? 0 : -1}
               className={`sidebar-tab${activeTab === "bookmarks" ? " active" : ""}`}
               onClick={() => selectTab("bookmarks")}
             >
@@ -575,6 +579,7 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
               type="button"
               role="tab"
               aria-selected={activeTab === "notes"}
+              tabIndex={activeTab === "notes" ? 0 : -1}
               className={`sidebar-tab${activeTab === "notes" ? " active" : ""}`}
               onClick={() => selectTab("notes")}
             >

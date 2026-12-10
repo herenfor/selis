@@ -6,6 +6,24 @@ import { TIP_HOVER_MS, TIP_LINGER_MS, TIP_PRESS_MS } from "./useMenuTip";
 import { createReactDomHarness } from "../test/reactDomHarness";
 
 describe("selection menu handoff", () => {
+  it("moves menu focus without invoking an action", async () => {
+    const dom = createReactDomHarness({ trackFocus: true });
+    const onAddNote = vi.fn();
+    try {
+      await dom.render(createElement(ReaderContextMenu, {
+        selection: { text: "Selected text" }, position: { x: 50, y: 50 }, onClose: vi.fn(), onAddNote,
+      }));
+      const [copy, note] = dom.container.querySelectorAll<HTMLButtonElement>('[role="menuitem"]');
+      copy.focus();
+      await dom.key(copy, "ArrowUp");
+      expect(document.activeElement).toBe(note);
+      await dom.key(note, "Home");
+      expect(document.activeElement).toBe(copy);
+      await dom.key(copy, "End");
+      expect(document.activeElement).toBe(note);
+      expect(onAddNote).not.toHaveBeenCalled();
+    } finally { await dom.dispose(); }
+  });
   it("closes the selection menu before opening the note composer in one React batch", async () => {
     const dom = createReactDomHarness();
     function ReaderSurfaces() {

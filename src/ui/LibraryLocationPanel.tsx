@@ -15,6 +15,7 @@ import { formatBytes } from "./CacheStoragePanel";
 import { displayPath, refreshLibrarySettings, type LibrarySettingsView } from "./librarySettings";
 import { uiText, useUiText } from "./localization/UiLanguageProvider";
 import type { PlainMessageKey } from "./localization/core";
+import { nativeErrorText } from "./localization/nativeErrorText";
 import "./cacheStoragePanel.css";
 import "./libraryLocationPanel.css";
 
@@ -62,8 +63,8 @@ const ERROR_KEYS: Record<string, PlainMessageKey> = {
 };
 
 function errorText(error: unknown): string {
-  if (error instanceof LibraryLocationError && ERROR_KEYS[error.code]) return uiText(ERROR_KEYS[error.code]);
-  return uiText("libraryLocation.error.other", { error: error instanceof Error ? error.message : String(error) });
+  if (error instanceof LibraryLocationError && Object.hasOwn(ERROR_KEYS, error.code)) return uiText(ERROR_KEYS[error.code]);
+  return uiText("libraryLocation.error.other", { error: nativeErrorText(error) });
 }
 
 function resultText(target: Target | null, result: LibraryLocationResult): string {

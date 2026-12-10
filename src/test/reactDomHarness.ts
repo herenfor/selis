@@ -23,6 +23,8 @@ export interface ReactDomHarnessOptions {
   matchMedia?: (query: string) => boolean;
   /** linkedom's own iframe and MutationObserver classes as globals. */
   frames?: boolean;
+  /** Remember focus, which linkedom does not track on the document. */
+  trackFocus?: boolean;
 }
 
 const FRAME_MS = 16;
@@ -67,6 +69,12 @@ export function createReactDomHarness(options: ReactDomHarnessOptions = {}) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const container = window.document.getElementById("root") as unknown as HTMLElement;
   const root = createRoot(container);
+  define(win.HTMLElement.prototype, "getClientRects", { value: () => [domRect({ width: 1, height: 1 })] });
+  if (options.trackFocus) {
+    let focused: HTMLElement | null = null;
+    define(win.document, "activeElement", { get: () => focused?.isConnected ? focused : win.document.body });
+    define(win.HTMLElement.prototype, "focus", { value(this: HTMLElement) { focused = this; } });
+  }
 
   const harness = {
     container,
@@ -75,8 +83,13 @@ export function createReactDomHarness(options: ReactDomHarnessOptions = {}) {
     async click(element: Element) {
       await act(async () => { element.dispatchEvent(new window.Event("click", { bubbles: true })); });
     },
-    async dispatch(element: Element, event: Event) {
-      await act(async () => { element.dispatchEvent(event); });
+    async dispatch(target: EventTarget, event: Event) {
+      await act(async () => { target.dispatchEvent(event); });
+    },
+    async key(target: EventTarget, key: string, init: KeyboardEventInit = {}) {
+      const event = Object.assign(new window.Event("keydown", { bubbles: true, cancelable: true }), { key, ...init });
+      await harness.dispatch(target, event);
+      return event.defaultPrevented;
     },
     async run(fn: () => void | Promise<void>) {
       await act(async () => { await fn(); });
@@ -132,7 +145,7 @@ export function createReactDomHarness(options: ReactDomHarnessOptions = {}) {
   if (options.animationFrames !== undefined && options.animationFrames !== false) {
     harness.animationFrames(options.animationFrames === true ? FRAME_MS : options.animationFrames);
   }
-  if (options.computedStyle) harness.computedStyle(options.computedStyle);
+  harness.computedStyle(options.computedStyle ?? (() => ({})));
   if (options.matchMedia) harness.matchMedia(options.matchMedia);
   if (options.frames) harness.frames();
   return harness;

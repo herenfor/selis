@@ -6,6 +6,7 @@
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import process from "node:process";
 import { exportEntries, takeLocale, TARGETS } from "./catalogTools";
 
 const { locale, rest } = takeLocale(process.argv.slice(2));

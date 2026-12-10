@@ -59,7 +59,7 @@ describe("Aa 单层紧凑面板", () => {
     }
     // Letter spacing and weight no longer share a row.
     expect(main).not.toContain("aa-half-rows");
-    expect(main).toMatch(/role="radio" aria-checked="true" class="active"[^>]*>双页</);
+    expect(main).toMatch(/role="radio" aria-checked="true"[^>]*class="active"[^>]*>双页</);
     for (const text of ["文字", "版式与翻页", "翻页动画", "始终从左往右翻页", "高级排版", "恢复默认设置", "导入书籍", "诊断日志 (2)"]) {
       expect(main).toContain(text);
     }
@@ -336,8 +336,10 @@ describe("Aa 自定义主题", () => {
       expect(row.scrollLeft).toBe(260);
       expect(row.classList.contains("is-dragging")).toBe(true);
       // The release and its click arrive together, as a browser sends them.
-      await dom.dispatch(row, pointer("pointerup", 90));
-      card.dispatchEvent(new dom.window.Event("click", { bubbles: true }));
+      await dom.run(() => {
+        row.dispatchEvent(pointer("pointerup", 90));
+        card.dispatchEvent(new dom.window.Event("click", { bubbles: true }));
+      });
       expect(onThemeChange).not.toHaveBeenCalled();
       expect(row.classList.contains("is-dragging")).toBe(false);
       await new Promise((resolve) => setTimeout(resolve, 5));

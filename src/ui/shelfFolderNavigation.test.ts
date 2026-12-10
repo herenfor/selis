@@ -4,6 +4,7 @@ import type { ShelfEntry } from "./shelf";
 import { emptyOrganization, type LibraryOrganization, type ShelfScope } from "./libraryOrganization";
 import { ShelfView, type ShelfViewProps } from "./ShelfView";
 import { createReactDomHarness } from "../test/reactDomHarness";
+import { MENU_CLOSE_MS } from "./menuMotion";
 
 const DEVICE = "00000000-0000-4000-8000-00000000000a";
 const A = "11111111-1111-4111-8111-111111111111";
@@ -46,8 +47,8 @@ function organization(extraFolders: LibraryOrganization["folders"] = {}): Librar
   };
 }
 
-async function render(scope?: ShelfScope, overrides: Partial<ShelfViewProps> = {}) {
-  const dom = createReactDomHarness();
+async function render(scope?: ShelfScope, overrides: Partial<ShelfViewProps> = {}, trackFocus = false) {
+  const dom = createReactDomHarness({ trackFocus });
   const props: ShelfViewProps = {
     entries: [a1, b1, c1, loose],
     organization: organization(),
@@ -70,6 +71,31 @@ async function render(scope?: ShelfScope, overrides: Partial<ShelfViewProps> = {
 }
 
 describe("nested shelf navigation", () => {
+  it.each([
+    { name: "folder dropdown", compact: false, triggerSelector: ".shelf-folder-dropdown-btn", itemSelector: ".shelf-folder-menu-new-btn" },
+    { name: "compact folder actions", compact: true, triggerSelector: ".shelf-folder-path-more", itemSelector: ".shelf-folder-active-menu button:nth-child(2)" },
+  ])("restores focus to $name after its New Folder menu item unmounts", async ({ compact, triggerSelector, itemSelector }) => {
+    vi.useFakeTimers();
+    const { dom } = await render(compact ? { type: "folder", folderId: A } : undefined, { compact }, true);
+    try {
+      const trigger = dom.container.querySelector<HTMLButtonElement>(triggerSelector)!;
+      await dom.click(trigger);
+      const item = dom.container.querySelector<HTMLButtonElement>(itemSelector)!;
+      item.focus();
+      await dom.click(item);
+      expect(item.isConnected).toBe(false);
+      expect(document.activeElement).toBe(dom.container.querySelector(".shelf-dialog-input"));
+      await dom.click(dom.container.querySelector(".shelf-confirm .shelf-selection-cancel")!);
+      await dom.run(() => { vi.advanceTimersByTime(MENU_CLOSE_MS); });
+      expect(dom.container.querySelector(".shelf-confirm")).toBeNull();
+      expect(document.activeElement).toBe(trigger);
+      expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    } finally {
+      await dom.dispose();
+      vi.useRealTimers();
+    }
+  });
+
   it("opens a folder in place, lists only direct children/books, and walks back up", async () => {
     const shelf = await render();
     try {

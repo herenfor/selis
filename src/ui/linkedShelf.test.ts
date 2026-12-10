@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const invokeMock = vi.hoisted(() => vi.fn());
 
@@ -9,9 +9,10 @@ import { activatePortableShelfState, getShelfStore, LibraryDatabaseBlockedError,
 describe("Tauri linked ShelfStore IPC", () => {
   beforeEach(() => {
     invokeMock.mockReset();
-    vi.stubGlobal("window", { __TAURI_INTERNALS__: {} });
+    vi.stubGlobal("window", Object.assign(new EventTarget(), { __TAURI_INTERNALS__: {} }));
     resetShelfStoreForTest();
   });
+  afterEach(() => vi.unstubAllGlobals());
 
   it("blocks the shelf instead of falling back to the legacy store when the database is too new", async () => {
     invokeMock.mockImplementation(async (command: string) => {
@@ -82,6 +83,7 @@ describe("Tauri linked ShelfStore IPC", () => {
     await getShelfStore().deleteBooks!(["a".repeat(64), "b".repeat(64)]);
     expect(invokeMock).toHaveBeenCalledExactlyOnceWith("linked_library_delete_records", {
       contentHashes: ["a".repeat(64), "b".repeat(64)],
+      deleteSourceFiles: false,
     });
   });
 });

@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_SETTINGS, type ReaderSettings } from "../render/settings";
 import type { Book } from "../core/types";
 import { createReactDomHarness } from "../test/reactDomHarness";
+import { createUiLanguageStore } from "./localization/core";
+import { UiLanguageProvider } from "./localization/UiLanguageProvider";
 
 const instances = vi.hoisted(() => [] as MockPaginator[]);
 class MockPaginator {
@@ -104,6 +106,7 @@ class MockPaginator {
   getStateSnapshot() { return this.state; }
   getCurrentPath() { return this.path; }
   setNotes() {}
+  setEndText = vi.fn();
   setPage(page: number) { this.currentPage = page; }
   navigateWithinCurrentChapter = vi.fn((options: WithinChapterNavigationOptions) => {
     const page = options.toStart ? 0 : options.fallbackPage;
@@ -194,6 +197,16 @@ describe("ReaderView preload settings lifecycle", () => {
       vi.advanceTimersByTime(500);
     });
   };
+
+  it("refreshes the mounted paginator's book-end text without reloading on language change", async () => {
+    const store = createUiLanguageStore({ read: () => "en", write: () => {}, systemLanguages: () => [] });
+    await dom.render(createElement(UiLanguageProvider, { store, children: createElement(ReaderView, props) }));
+    const active = instances[0];
+    expect(active.setEndText).toHaveBeenLastCalledWith({ title: "The End", hint: "Finished reading all chapters" });
+    await dom.run(() => { store.setPreference("zh-CN"); });
+    expect(active.setEndText).toHaveBeenLastCalledWith({ title: "全书完", hint: "已读完全部章节" });
+    expect(active.load).toHaveBeenCalledOnce();
+  });
 
   it("promotes a ready non-adjacent TOC target and applies the fragment before publishing ready", async () => {
     await render();

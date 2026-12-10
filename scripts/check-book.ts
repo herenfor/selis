@@ -4,16 +4,11 @@
  * 退出码：全部通过 0；任何书有致命错误 1；有 issue（非致命）2。
  */
 import { readFileSync } from "node:fs";
+import process from "node:process";
 import { loadBook, spineIndexForPath, spineItemPath } from "../src/core/book";
+import type { TocNode } from "../src/core/types";
 
-function tocReport(nodes, depth, out) {
-  for (const n of nodes) {
-    out.push(`${"  ".repeat(depth)}- ${n.label || "(无标题)"} -> ${n.href || "(无 href)"}`);
-    tocReport(n.children, depth + 1, out);
-  }
-}
-
-async function checkBook(file) {
+async function checkBook(file: string) {
   const bytes = new Uint8Array(readFileSync(file));
   const book = await loadBook(bytes);
 
@@ -39,13 +34,9 @@ async function checkBook(file) {
   }
   if (missing === 0) lines.push(`  章节资源: 全部存在 ✓`);
 
-  // manifest 声明 vs 实际
-  const declared = new Set(book.manifest.values().map((m) => m.href));
-  void declared;
-
   // 目录可跳转性
   let tocBroken = 0;
-  const walk = (nodes) => {
+  const walk = (nodes: readonly TocNode[]) => {
     for (const n of nodes) {
       if (n.href && !n.href.startsWith("#")) {
         const idx = spineIndexForPath(book, n.href);

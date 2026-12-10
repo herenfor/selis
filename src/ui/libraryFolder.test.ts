@@ -38,7 +38,7 @@ it("导入按显示的设置复制：只读一次；读不到设置不当作“�
   resetLibrarySettingsForTest();
   invoke.mockRejectedValueOnce({ code: "storage", message: "书库设置文件已损坏" });
   const unreadable = await ensureLibrarySettings();
-  expect(unreadable).toMatchObject({ copyOnImport: false, error: "书库设置文件已损坏" });
+  expect(unreadable).toMatchObject({ copyOnImport: false, error: { code: "storage" } });
   await expect(copyOnImportNow()).resolves.toBeNull();
   expect(folderImportCopyChoice(unreadable)).toBe(true);
   expect(folderImportCopyChoice(null)).toBe(true);
@@ -67,7 +67,7 @@ it("保存被书库任务占用（busy）时不把报错留在设置上，其他
 
   invoke.mockRejectedValueOnce({ code: "failed", message: "书库设置文件已损坏" });
   await expect(setCopyOnImport(false)).resolves.toBe("failed");
-  await expect(ensureLibrarySettings()).resolves.toMatchObject({ copyOnImport: true, error: "书库设置文件已损坏" });
+  await expect(ensureLibrarySettings()).resolves.toMatchObject({ copyOnImport: true, error: { code: "failed", message: "书库设置文件已损坏" } });
 });
 
 it("Android keeps the original only on a readable \u201c不复制\u201d; an unreadable setting is not a choice", async () => {

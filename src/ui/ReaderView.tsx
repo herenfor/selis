@@ -107,7 +107,7 @@ import {
   type SlideFrame,
   type ValueAnimation,
 } from "./pagedSlide";
-import { uiText } from "./localization/UiLanguageProvider";
+import { uiText, useUiText } from "./localization/UiLanguageProvider";
 import { BookmarkRibbonLayer } from "./BookmarkRibbonLayer";
 import { pageRibbonLeft, type RibbonBookmark, type RibbonCue, type RibbonMark, type ScreenBookmarks } from "./bookmarkRibbons";
 
@@ -558,6 +558,10 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
   // Spare slots are never allowed to emit UI callbacks; their state is only
   // used by the cache scheduler.
   const spareSlotsRef = useRef<PaginatorSlot[]>([]);
+  const { t } = useUiText();
+  const endText = useMemo(() => ({ title: t("readerMisc.bookEnd"), hint: t("readerMisc.bookEnd.hint") }), [t]);
+  const endTextRef = useRef(endText);
+  endTextRef.current = endText;
   const sparesStaleFromPreviewRef = useRef(false);
   const [activeFrame, setActiveFrame] = useState<ReaderFrame>("primary");
   const activeFrameRef = useRef<ReaderFrame>("primary");
@@ -1451,6 +1455,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       },
       shouldIgnorePlainTap: () => !isInputSlot(slot) || inputPausedRef.current || slot.state.status !== "ready"
     });
+    paginator.setEndText(endTextRef.current);
     slot.paginator = paginator;
     if (background && presentationHandoffRef.current) paginator.setBackgroundHandoff?.(true);
     paginator.setLeafSlot?.(leafSlotRef.current);
@@ -3409,6 +3414,12 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- A navigation owns this load; settings updates are handled by the reload transaction.
    }, [book, server, spineIndex, props.anchorNonce, props.startAtEnd.nonce]);
+
+  useEffect(() => {
+    for (const slot of [activeSlotRef.current, ...spareSlotsRef.current, preloadInFlightSlotRef.current, warmupSlotRef.current]) {
+      slot?.paginator?.setEndText(endText);
+    }
+  }, [endText]);
 
   // 纯主题原位提交：活跃槽位与所有备用槽位换色并同步滤镜背景。effect 与
   // ReaderHandle.applyTheme（主题过渡回调内同步提交）共用；updateTheme 同主题不重做。

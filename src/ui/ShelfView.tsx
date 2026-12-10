@@ -441,6 +441,7 @@ export function ShelfView(props: ShelfViewProps) {
   }, [sessionMemory, query, shelfSort, statusTab]);
   const [folderMenuOpen, setFolderMenuOpen] = useState(false);
   const folderDropdownRef = useRef<HTMLDivElement | null>(null);
+  const folderDropdownButton = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (!folderMenuOpen) return;
@@ -546,6 +547,11 @@ export function ShelfView(props: ShelfViewProps) {
 
   const [folderActiveMoreOpen, setFolderActiveMoreOpen] = useState(false);
   const folderActiveMoreRef = useRef<HTMLDivElement | null>(null);
+  const folderActiveMoreButton = useRef<HTMLButtonElement>(null);
+  const closeFolderActiveMore = () => {
+    folderActiveMoreButton.current?.focus({ preventScroll: true });
+    setFolderActiveMoreOpen(false);
+  };
 
   // 下拉树展开状态只存本机；默认展开到当前路径，用户手动收起后保持。
   const [folderTreeExpanded, setFolderTreeExpanded] = useState<Record<string, boolean>>(() => {
@@ -564,14 +570,14 @@ export function ShelfView(props: ShelfViewProps) {
       const next = { ...current, [folderId]: open };
       try {
         localStorage.setItem(FOLDER_TREE_EXPANDED_STORAGE_KEY, JSON.stringify(next));
-      } catch {}
+      } catch { /* Keep the in-memory expansion state. */ }
       return next;
     });
   }, []);
 
   useDismissLayer(categoryMenuOpen, () => setCategoryMenuOpen(false));
   useDismissLayer(folderMenuOpen, () => setFolderMenuOpen(false));
-  useDismissLayer(folderActiveMoreOpen, () => setFolderActiveMoreOpen(false));
+  useDismissLayer(folderActiveMoreOpen, closeFolderActiveMore);
 
 
   useEffect(() => {
@@ -725,14 +731,14 @@ export function ShelfView(props: ShelfViewProps) {
     setDensityState(next);
     try {
       localStorage.setItem("epub_shelf_density", next);
-    } catch {}
+    } catch { /* Keep the current session's density. */ }
   }, []);
 
   const handleViewModeChange = useCallback((mode: "grid" | "list") => {
     setViewMode(mode);
     try {
       localStorage.setItem("epub_shelf_view_mode", mode);
-    } catch {}
+    } catch { /* Keep the current session's view mode. */ }
   }, []);
 
   // 文件夹弹窗状态（手机拟物居中展开弹窗）
@@ -1699,11 +1705,11 @@ export function ShelfView(props: ShelfViewProps) {
         void applyFavorite([entry], action === "favorite");
         return;
       case "move":
-        closeMenu({ restoreFocus: false });
+        closeMenu();
         setMoveDialogTargetIds([entry.id]);
         return;
       case "delete":
-        closeMenu({ restoreFocus: false });
+        closeMenu();
         requestDelete([entry.id]);
         return;
       case "exportBook":
@@ -2425,6 +2431,7 @@ export function ShelfView(props: ShelfViewProps) {
           {/* 集中式文件夹选择下拉 */}
           <div className="shelf-folder-dropdown-wrap" ref={folderDropdownRef}>
             <button
+              ref={folderDropdownButton}
               className={`shelf-folder-dropdown-btn${scope.type === "folder" ? " active" : ""}`}
               type="button"
               onClick={() => setFolderMenuOpen(!folderMenuOpen)}
@@ -2513,6 +2520,7 @@ export function ShelfView(props: ShelfViewProps) {
                   type="button"
                   disabled={currentFolderLevelFive}
                   onClick={() => {
+                    folderDropdownButton.current?.focus({ preventScroll: true });
                     setFolderMenuOpen(false);
                     setCreateFolderOpen({ parentId: currentFolder?.id ?? null });
                   }}
@@ -2652,6 +2660,7 @@ export function ShelfView(props: ShelfViewProps) {
             )}
             <div className="shelf-folder-active-more-wrap" ref={folderActiveMoreRef}>
               <button
+                ref={folderActiveMoreButton}
                 className="shelf-folder-path-more"
                 type="button"
                 onClick={() => setFolderActiveMoreOpen(!folderActiveMoreOpen)}
@@ -2669,7 +2678,7 @@ export function ShelfView(props: ShelfViewProps) {
                     type="button"
                     disabled={props.busy || props.importActive}
                     onClick={() => {
-                      setFolderActiveMoreOpen(false);
+                      closeFolderActiveMore();
                       importHere();
                     }}
                   >
@@ -2681,7 +2690,7 @@ export function ShelfView(props: ShelfViewProps) {
                     type="button"
                     disabled={props.busy || currentFolderLevelFive}
                     onClick={() => {
-                      setFolderActiveMoreOpen(false);
+                      closeFolderActiveMore();
                       setCreateFolderOpen({ parentId: currentFolder.id });
                     }}
                   >
@@ -2694,7 +2703,7 @@ export function ShelfView(props: ShelfViewProps) {
                       type="button"
                       disabled={props.busy}
                       onClick={() => {
-                        setFolderActiveMoreOpen(false);
+                        closeFolderActiveMore();
                         setAddBooksFolder(currentFolder);
                       }}
                     >
@@ -2708,7 +2717,7 @@ export function ShelfView(props: ShelfViewProps) {
                       type="button"
                       disabled={bookExportDisabled || currentFolderTotalCount === 0}
                       onClick={() => {
-                        setFolderActiveMoreOpen(false);
+                        closeFolderActiveMore();
                         handleExportFolderBooks(currentFolder.id);
                       }}
                     >
@@ -2720,7 +2729,7 @@ export function ShelfView(props: ShelfViewProps) {
                     className="shelf-folder-menu-item"
                     type="button"
                     onClick={() => {
-                      setFolderActiveMoreOpen(false);
+                      closeFolderActiveMore();
                       setRenameFolderTarget(currentFolder);
                     }}
                   >
@@ -2733,7 +2742,7 @@ export function ShelfView(props: ShelfViewProps) {
                       type="button"
                       disabled={props.busy}
                       onClick={() => {
-                        setFolderActiveMoreOpen(false);
+                        closeFolderActiveMore();
                         setMoveFolderTarget(currentFolder);
                       }}
                     >
@@ -2745,7 +2754,7 @@ export function ShelfView(props: ShelfViewProps) {
                     className="shelf-folder-menu-item danger"
                     type="button"
                     onClick={() => {
-                      setFolderActiveMoreOpen(false);
+                      closeFolderActiveMore();
                       setDissolveFolderTarget(currentFolder);
                     }}
                   >

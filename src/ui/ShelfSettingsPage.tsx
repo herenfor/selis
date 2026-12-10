@@ -14,6 +14,7 @@ import { refreshCloudSyncStatus, useCloudSyncAttention } from "./cloudSync/cloud
 import { menuCloseMs, pageCloseMs, useExitPresence } from "./menuMotion";
 import { useUiMotion } from "./motionPreference";
 import { uiPlural, useUiText } from "./localization/UiLanguageProvider";
+import { nativeErrorText } from "./localization/nativeErrorText";
 import { useUiLanguageChoice } from "./localization/useUiLanguageChoice";
 import type { UiLanguagePreference } from "./localization/core";
 import type { ReaderTapPreferences } from "./readerTapRegions";
@@ -254,7 +255,7 @@ export function ShelfSettingsPage(props: ShelfSettingsPageProps) {
   const libraryServices = props.libraryServices !== false;
   const watchView = useFolderWatchView();
   const watch = libraryServices ? watchView : null;
-  const [libraryOpenError, setLibraryOpenError] = useState<string | null>(null);
+  const [libraryOpenError, setLibraryOpenError] = useState<unknown>(null);
   const [locationOpen, setLocationOpen] = useState(false);
   const locationRunningRef = useRef(false);
   /** The section's red dot as its accessible label, or false. */
@@ -292,6 +293,7 @@ export function ShelfSettingsPage(props: ShelfSettingsPageProps) {
   if (!present) return null;
 
   const busy = props.busy;
+  const libraryError = libraryOpenError ?? library?.error;
   /** The location row's warning, null when all is well, undefined to hide it (the settings file is unusable). */
   const libraryLocationWarning = !library || (!library.available && library.customBaseDirectory === null) ? undefined
     : library.recoveryPending ? t("libraryLocation.row.recovery")
@@ -387,7 +389,7 @@ export function ShelfSettingsPage(props: ShelfSettingsPageProps) {
         {library && libraryServices && <div className="shelf-settings-card is-list">
           {capabilities.supportsLibraryFolder && <SettingsRow icon={ROW_ICONS.library} title={t("shelfSettings.library")}
             detail={displayPath(library.libraryDirectory) || t("shelfSettings.library.unknown")}
-            onClick={() => { setLibraryOpenError(null); void openLibraryFolder().catch((error: unknown) => setLibraryOpenError(String((error as Error).message ?? error))); }} />}
+            onClick={() => { setLibraryOpenError(null); void openLibraryFolder().catch((error: unknown) => setLibraryOpenError(error ?? { code: "failed" })); }} />}
           <SettingsSwitchRow title={t("shelfSettings.library.copy")}
             detail={t(capabilities.platform === "android" ? "shelfSettings.library.copy.detail.files" : "shelfSettings.library.copy.detail")}
             checked={libraryCopyChoice(library) ?? true}
@@ -396,7 +398,7 @@ export function ShelfSettingsPage(props: ShelfSettingsPageProps) {
             detail={libraryLocationWarning ?? t("libraryLocation.row.detail")} dot={libraryLocationWarning ?? false}
             onClick={() => setLocationOpen(true)} />}
         </div>}
-        {library && libraryServices && (library.error || libraryOpenError) && <p className="shelf-settings-error" role="alert">{libraryOpenError ?? library.error}</p>}
+        {library && libraryServices && libraryError != null && <p className="shelf-settings-error" role="alert">{nativeErrorText(libraryError, t)}</p>}
         {watch && <FolderWatchCard view={watch} windows={capabilities.platform === "windows"}
           onAction={(action) => { if (action === "scan") folderWatch().trigger(true); else void folderWatch().configure(action); }} />}
         {capabilities.supportsCacheStorage && <div className="shelf-settings-card is-list">

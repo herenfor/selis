@@ -44,7 +44,7 @@ export function useFullscreenControls({ runtime, isTauriEnv, setRuntimeIssues }:
         (fs) => setIsFullscreen(fs),
         (busy) => setFullscreenBusy(busy)
       );
-    } catch {}
+    } catch { /* No native window to control. */ }
   }
 
   const toggleWebFullscreen = useCallback(async () => {
@@ -103,7 +103,7 @@ export function useFullscreenControls({ runtime, isTauriEnv, setRuntimeIssues }:
           void unlistenPromise.then((unlisten) => unlisten()).catch(() => {});
         };
       }
-    } catch {}
+    } catch { /* No native window to observe. */ }
   }, []);
 
   return {

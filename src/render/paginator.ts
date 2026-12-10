@@ -1722,10 +1722,19 @@ export class ChapterPaginator {
     // 资源准备与持有者登记必须是一次原子 acquire：递归发现 @import/url()
     // 期间，已经加载的依赖不会被预算淘汰；过期/失败时由原 ResourceServer 释放。
     const server = this.server;
-    const acquireChapter = server.acquireChapter?.bind(server);
-    const holderId: number | null = acquireChapter ? await acquireChapter(path) : null;
-    if (holderId !== null && (seq !== this.loadSeq || this.disposed)) {
-      server.releaseHolder?.(holderId);
+    let holderId: number | null;
+    try {
+      holderId = server.acquireChapter ? await server.acquireChapter(path) : null;
+    } catch (error) {
+      if (seq === this.loadSeq && !this.disposed) {
+        this.emit({ status: "error", message: `章节资源读取失败：${String(error)}` });
+        this.finishDisplayReady(seq, false);
+        this.displayGate.release(seq);
+      }
+      return;
+    }
+    if (seq !== this.loadSeq || this.disposed) {
+      if (holderId !== null) server.releaseHolder?.(holderId);
       return;
     }
     this.resourceHolderId = holderId;

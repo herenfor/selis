@@ -23,6 +23,8 @@ import {
 import { ShelfCard } from "./cards";
 import { ShelfSelect } from "./chrome";
 import { buttonMenuOpener, type ShelfMenuOpener, type ShelfMenuTarget } from "./menuTarget";
+import { useModalFocus } from "./useModalFocus";
+import { nativeErrorText } from "../localization/nativeErrorText";
 
 export function ShelfDeleteDialog({ books, folders, privateShelf, busy, closing, onCancel, onConfirm }: {
   books: readonly Pick<ShelfEntry, "id" | "title">[];
@@ -36,6 +38,8 @@ export function ShelfDeleteDialog({ books, folders, privateShelf, busy, closing,
   const { t, tn } = useUiText();
   const [deletable, setDeletable] = useState<number | null>(null);
   const checkbox = useRef<HTMLInputElement>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
+  const { titleId, dialogProps } = useModalFocus(undefined, cancel);
   useEffect(() => {
     if (!books.length || privateShelf) return;
     let current = true;
@@ -57,9 +61,9 @@ export function ShelfDeleteDialog({ books, folders, privateShelf, busy, closing,
 
   return (
     <div className={`shelf-confirm-backdrop${closing ? " is-closing" : ""}`} onClick={onCancel}>
-      <div className="shelf-confirm" role="dialog" aria-modal="true" aria-labelledby="shelf-confirm-dialog-title"
+      <div className="shelf-confirm" {...dialogProps}
         onClick={(e) => e.stopPropagation()}>
-        <div id="shelf-confirm-dialog-title" className="shelf-confirm-title">{title}</div>
+        <div id={titleId} className="shelf-confirm-title">{title}</div>
         <div className="shelf-confirm-name">
           {names.slice(0, 3).join(t("shelfMain.delete.separator"))}{names.length > 3 ? "…" : ""}
         </div>
@@ -75,7 +79,7 @@ export function ShelfDeleteDialog({ books, folders, privateShelf, busy, closing,
           <div className="shelf-confirm-hint">{t("shelfMain.delete.unavailableFiles")}</div>
         )}
         <div className="shelf-confirm-actions">
-          <button className="shelf-selection-cancel" type="button" onClick={onCancel}>
+          <button ref={cancel} className="shelf-selection-cancel" type="button" onClick={onCancel}>
             {t("shelfMain.delete.cancel")}
           </button>
           <button className="shelf-selection-delete" type="button" disabled={busy || closing || (!privateShelf && books.length > 0 && deletable === null)}
@@ -106,16 +110,13 @@ export function ShelfCreateFolderDialog(props: ShelfCreateFolderDialogProps) {
   const [error, setError] = useState<string | null>(null);
   const [isClosing, setIsClosing] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const { titleId, dialogProps } = useModalFocus(undefined, inputRef);
 
   const handleCancel = () => {
     setIsClosing(true);
     window.setTimeout(props.onCancel, MENU_CLOSE_MS);
   };
   useDismissLayer(!isClosing, handleCancel);
-
-  useEffect(() => {
-    inputRef.current?.focus();
-  }, []);
 
   const handleSubmit = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault();
@@ -127,15 +128,15 @@ export function ShelfCreateFolderDialog(props: ShelfCreateFolderDialogProps) {
     try {
       await props.onCreate(draft.name);
     } catch (err) {
-      setError(String(err));
+      setError(nativeErrorText(err, t));
     }
   };
 
   return (
     <div className={`shelf-confirm-backdrop${isClosing ? " is-closing" : ""}`} onClick={handleCancel}>
-      <div className="shelf-confirm" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+      <div className="shelf-confirm" {...dialogProps} onClick={(e) => e.stopPropagation()}>
         <form onSubmit={handleSubmit}>
-          <div className="shelf-confirm-title">{t("shelfFolder.create.title")}</div>
+          <div id={titleId} className="shelf-confirm-title">{t("shelfFolder.create.title")}</div>
           {props.subtitle && (
             <div style={{ fontSize: "var(--fs-body)", color: "var(--muted)", margin: "4px 0 10px" }}>
               {props.subtitle}
@@ -183,6 +184,7 @@ export function ShelfRenameDialog(props: ShelfRenameDialogProps) {
   const [error, setError] = useState<string | null>(null);
   const [isClosing, setIsClosing] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const { titleId, dialogProps } = useModalFocus(undefined, inputRef);
 
   const handleCancel = () => {
     setIsClosing(true);
@@ -191,8 +193,7 @@ export function ShelfRenameDialog(props: ShelfRenameDialogProps) {
   useDismissLayer(!isClosing, handleCancel);
 
   useEffect(() => {
-    inputRef.current?.focus();
-    inputRef.current?.select();
+    if (inputRef.current === document.activeElement) inputRef.current?.select();
   }, []);
 
   const handleSubmit = async (e: React.FormEvent): Promise<void> => {
@@ -209,15 +210,15 @@ export function ShelfRenameDialog(props: ShelfRenameDialogProps) {
     try {
       await props.onRename(props.folderId, draft.name);
     } catch (err) {
-      setError(String(err));
+      setError(nativeErrorText(err, t));
     }
   };
 
   return (
     <div className={`shelf-confirm-backdrop${isClosing ? " is-closing" : ""}`} onClick={handleCancel}>
-      <div className="shelf-confirm" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+      <div className="shelf-confirm" {...dialogProps} onClick={(e) => e.stopPropagation()}>
         <form onSubmit={handleSubmit}>
-          <div className="shelf-confirm-title">{t("shelfFolder.rename.title")}</div>
+          <div id={titleId} className="shelf-confirm-title">{t("shelfFolder.rename.title")}</div>
           <div style={{ margin: "14px 0" }}>
             <FolderNameField
               inputRef={inputRef}
@@ -256,6 +257,7 @@ interface ShelfDissolveDialogProps {
 export function ShelfDissolveDialog(props: ShelfDissolveDialogProps) {
   const { t } = useUiText();
   const [isClosing, setIsClosing] = useState(false);
+  const { titleId, dialogProps } = useModalFocus();
 
   const handleCancel = () => {
     setIsClosing(true);
@@ -265,8 +267,8 @@ export function ShelfDissolveDialog(props: ShelfDissolveDialogProps) {
 
   return (
     <div className={`shelf-confirm-backdrop${isClosing ? " is-closing" : ""}`} onClick={handleCancel}>
-      <div className="shelf-confirm" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
-        <div className="shelf-confirm-title">{t("shelfFolder.dissolve.title", { name: props.folderName })}</div>
+      <div className="shelf-confirm" {...dialogProps} onClick={(e) => e.stopPropagation()}>
+        <div id={titleId} className="shelf-confirm-title">{t("shelfFolder.dissolve.title", { name: props.folderName })}</div>
         <div className="shelf-confirm-hint">{t("shelfFolder.dissolve.hint")}</div>
         <div className="shelf-confirm-actions">
           <button className="shelf-selection-cancel" type="button" onClick={handleCancel} disabled={props.busy}>
@@ -314,6 +316,7 @@ const MOVE_BLOCK_LABEL: Record<MoveBlock, "shelfFolder.move.block.already" | "sh
 export function ShelfMoveDialog(props: ShelfMoveDialogProps) {
   const { t, tn } = useUiText();
   const [isClosing, setIsClosing] = useState(false);
+  const { titleId, dialogProps } = useModalFocus();
   const folderKind = props.kind === "folder";
   const movingFolder = folderKind ? props.folder : undefined;
 
@@ -383,7 +386,7 @@ export function ShelfMoveDialog(props: ShelfMoveDialogProps) {
       setNewName("");
       setError(null);
     } catch (err) {
-      setError(String(err));
+      setError(nativeErrorText(err, t));
     }
   };
 
@@ -392,7 +395,7 @@ export function ShelfMoveDialog(props: ShelfMoveDialogProps) {
     try {
       await props.onMove(selectedFolderId);
     } catch (err) {
-      setError(String(err));
+      setError(nativeErrorText(err, t));
     }
   };
 
@@ -407,8 +410,8 @@ export function ShelfMoveDialog(props: ShelfMoveDialogProps) {
 
   return (
     <div className={`shelf-confirm-backdrop${isClosing ? " is-closing" : ""}`} onClick={handleCancel}>
-      <div className="shelf-confirm shelf-move-dialog" role="dialog" aria-modal="true" aria-label={targetTitle} onClick={(e) => e.stopPropagation()}>
-        <div className="shelf-confirm-title">{targetTitle}</div>
+      <div className="shelf-confirm shelf-move-dialog" {...dialogProps} onClick={(e) => e.stopPropagation()}>
+        <div id={titleId} className="shelf-confirm-title">{targetTitle}</div>
         <div className="shelf-move-subtitle">{subtitle}</div>
         <div className="shelf-move-list" role="radiogroup" aria-label={t("shelfFolder.move.target")}>
           {rows.map(({ folder, depth }) => {
@@ -550,6 +553,7 @@ const noopToggle = (): void => {};
 export const ShelfFolderModal = memo(function ShelfFolderModal(props: ShelfFolderModalProps) {
   const { t, tn } = useUiText();
   const { folder, books, closing, modalRef } = props;
+  const { titleId, dialogProps } = useModalFocus(modalRef);
   const morePressedWith = useRef("");
   useDismissLayer(!closing, props.onClose, "panel");
 
@@ -564,15 +568,12 @@ export const ShelfFolderModal = memo(function ShelfFolderModal(props: ShelfFolde
     >
       <div
         className="shelf-folder-modal"
-        ref={modalRef}
-        role="dialog"
-        aria-modal="true"
-        aria-label={t("shelfFolder.modal", { name: folder.name })}
+        {...dialogProps}
       >
         <div className="shelf-folder-modal-head">
           <div className="shelf-folder-modal-title-box">
             <FolderIcon />
-            <span className="shelf-folder-modal-title" title={folder.name}>{folder.name}</span>
+            <span id={titleId} className="shelf-folder-modal-title" title={folder.name}>{folder.name}</span>
             <span className="shelf-folder-modal-count">{tn("shelfFolder.modal.count", books.length, { count: books.length })}</span>
           </div>
           <div className="shelf-folder-modal-sort">

@@ -2056,7 +2056,7 @@ select option {
   }
 
   .shelf-card:hover .shelf-cover-box,
-  .shelf-card:focus-visible .shelf-cover-box {
+  .shelf-card:has(> .shelf-card-primary:focus-visible) .shelf-cover-box {
     transform: none;
   }
 }
@@ -2355,13 +2355,24 @@ select option {
   }
 }
 
-.shelf-card:focus-visible,
+.shelf-card-primary {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  /* The card surface owns pointer gestures; the button owns keyboard activation. */
+  pointer-events: none;
+}
+
+.shelf-card-primary:focus-visible { outline: none; }
+
 .shelf-card:has(:focus-visible),
 .shelf-card.menu-open {
   z-index: 3;
 }
 
-.shelf-card:focus-visible {
+.shelf-card:has(> .shelf-card-primary:focus-visible) {
   border-radius: var(--r-sm);
   outline: 2px solid var(--accent);
   outline-offset: 3px;
@@ -2388,7 +2399,7 @@ select option {
   }
 }
 
-.shelf-card:focus-visible .shelf-cover-box {
+.shelf-card:has(> .shelf-card-primary:focus-visible) .shelf-cover-box {
   transform: translateY(-4px);
   box-shadow: var(--shelf-card-hover-shadow);
   border-color: color-mix(in srgb, var(--accent) 32%, var(--shelf-card-border));
@@ -2528,7 +2539,7 @@ select option {
 
 .shelf-card-more-btn.active,
 .shelf-card-more-btn:focus-visible,
-.shelf-card:focus-visible .shelf-card-more-btn {
+.shelf-card:has(> .shelf-card-primary:focus-visible) .shelf-card-more-btn {
   opacity: 1;
 }
 
@@ -4077,7 +4088,7 @@ select option {
   }
 }
 
-.shelf-folder-card:focus-visible .shelf-folder-face {
+.shelf-folder-card:has(> .shelf-card-primary:focus-visible) .shelf-folder-face {
   box-shadow: var(--shelf-card-hover-shadow);
   border-color: color-mix(in srgb, var(--accent) 32%, var(--shelf-card-border));
 }
@@ -4217,7 +4228,6 @@ select option {
 }
 
 .shelf-card:has(:focus-visible) .shelf-card-star-btn,
-.shelf-card:focus-visible .shelf-card-star-btn,
 .shelf-card-star-btn.active {
   opacity: 1;
 }
@@ -5690,7 +5700,7 @@ select option {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }
-:root[data-motion="reduced"] :is(.shelf-card:hover .shelf-cover-box, .shelf-card:focus-visible .shelf-cover-box,
+:root[data-motion="reduced"] :is(.shelf-card:hover .shelf-cover-box, .shelf-card:has(> .shelf-card-primary:focus-visible) .shelf-cover-box,
   .shelf-resume-cover-box:hover, .shelf-btn-primary:hover:not(:disabled), .shelf-btn-resume:hover) {
   transform: none;
 }
@@ -5700,7 +5710,7 @@ select option {
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
   }
-  :is(.shelf-card:hover .shelf-cover-box, .shelf-card:focus-visible .shelf-cover-box,
+  :is(.shelf-card:hover .shelf-cover-box, .shelf-card:has(> .shelf-card-primary:focus-visible) .shelf-cover-box,
     .shelf-resume-cover-box:hover, .shelf-btn-primary:hover:not(:disabled), .shelf-btn-resume:hover) {
     transform: none;
   }
