@@ -1,11 +1,20 @@
-import { describe, expect, it } from "vitest";
+import { createElement, createRef } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Book } from "../core/types";
+import type { ChapterPaginatorOptions, FootnotePayload, LoadOptions, ReaderNoteForPaginator } from "../render/paginator";
+import { ResourceServer } from "../render/resources";
+import { DEFAULT_SETTINGS } from "../render/settings";
+import { attachReaderPaint } from "../render/visual/readerVisualPaint";
+import { DEFAULT_VISUAL_PREFERENCES } from "../render/visual/readerVisualPreferences";
+import { createReactDomHarness } from "../test/reactDomHarness";
 import { ContinuousChapterLayout } from "./continuousChapterLayout";
 import {
   ProjectionReloadCoordinator,
   type ProjectionReloadSnapshot,
   type ProjectionReloadTarget,
 } from "./continuousProjectionReload";
-import { nextHostViewportHeight, nextHostViewportWidth } from "./ContinuousReaderView";
+import { ContinuousReaderView, nextHostViewportHeight, nextHostViewportWidth, type ContinuousReaderViewProps } from "./ContinuousReaderView";
+import type { ReaderHandle } from "./ReaderView";
 
 describe("ContinuousReaderView layout and projection integration", () => {
   it("projects single host scroll position across multiple linear chapters without chapter reload", () => {
@@ -220,5 +229,234 @@ describe("ContinuousReaderView layout and projection integration", () => {
     // 高度仍保留 1px 容差（iframe 高由 V 推出）。
     expect(nextHostViewportHeight(600, 601)).toBe(600);
     expect(nextHostViewportHeight(600, 640)).toBe(640);
+  });
+});
+
+const paginators: MockPaginator[] = [];
+class MockPaginator {
+  isDisplayReady = false;
+  setNotes = vi.fn<(notes: ReaderNoteForPaginator[]) => void>();
+  load = vi.fn(async (_path: string, _options: LoadOptions) => this.setNotes.mock.lastCall?.[0]);
+  getFootnoteMarkerRect = vi.fn<() => FootnotePayload["rect"] | null>(() => null);
+  dismissFootnote = vi.fn();
+  pinFootnote = vi.fn();
+  setFootnoteOverlayHover = vi.fn();
+  clearTextSelection = vi.fn();
+  navigateWithinCurrentChapter = vi.fn(() => true);
+  dispose = vi.fn();
+  setLayoutSettledHandler() {}
+  setEndText() {}
+  projectContinuousScroll() {}
+  closeForNavigation() {}
+  isMeasuredForViewport() { return true; }
+  getContinuousContentHeight() { return 600; }
+  getReadingAnchorAt() { return null; }
+  getMediaAnchorAt() { return null; }
+  getStateSnapshot() { return { status: "ready", empty: false }; }
+
+  constructor(readonly options: ChapterPaginatorOptions) {
+    paginators.push(this);
+  }
+
+  ready() {
+    this.isDisplayReady = true;
+    this.options.onDisplayReady!();
+  }
+}
+
+vi.mock("../render/paginator", () => ({
+  ChapterPaginator: function (options: ChapterPaginatorOptions) { return new MockPaginator(options); },
+}));
+vi.mock("../render/visual/readerVisualPaint", () => ({
+  attachReaderPaint: vi.fn(() => ({
+    update: vi.fn(),
+    setSurfaceBackground: vi.fn(),
+    setInteractiveDegraded: vi.fn(),
+    dispose: vi.fn(),
+  })),
+}));
+
+function readerProps(): ContinuousReaderViewProps {
+  const book: Book = {
+    version: 2,
+    opfPath: "book.opf",
+    metadata: { title: "Test book", identifier: "test", language: "en" },
+    spine: [{ idref: "a", linear: true }, { idref: "aux", linear: false }, { idref: "b", linear: true }],
+    manifest: new Map(["a", "aux", "b"].map((id) => [id, {
+      id, href: `${id}.xhtml`, mediaType: "application/xhtml+xml", properties: [],
+    }])),
+    guide: [], toc: [], resources: new Map(), issues: [], fixedLayout: false, drmProtected: false,
+  };
+  return {
+    book, server: new ResourceServer(book), spineIndex: 0, anchorNonce: 0,
+    settings: { ...DEFAULT_SETTINGS, readingMode: "scroll" }, userFonts: [], notes: [],
+    startAtEnd: { nonce: 0, atEnd: false },
+    onPageState: vi.fn(), onDisplayReady: vi.fn(), onRequestChapter: vi.fn(), onIssues: vi.fn(),
+    onInternalLink: vi.fn(), onBeforeInternalNavigate: vi.fn(), onInternalNavigationSettled: vi.fn(),
+    onExternalLink: vi.fn(), onFootnote: vi.fn(), onFootnoteClose: vi.fn(), onVisibleChapterChange: vi.fn(),
+    onSelectionContextMenu: vi.fn(), onImageActivation: vi.fn(), onPlainTap: vi.fn(), onPreciseNavigationStatus: vi.fn(),
+  };
+}
+
+const textRange = { startTextOffset: 4, endTextOffset: 8, startTextSnippet: null, endTextSnippet: null };
+const marker = { left: 10, right: 20, top: 20, bottom: 30 };
+const footnote: FootnotePayload = { text: "Footnote", rect: marker, pinned: false };
+
+describe("ContinuousReaderView chapter interactions", () => {
+  let dom: ReturnType<typeof createReactDomHarness>;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    paginators.length = 0;
+    vi.mocked(attachReaderPaint).mockClear();
+    dom = createReactDomHarness({ animationFrames: true, resizeObserver: true });
+  });
+
+  afterEach(async () => {
+    await dom.dispose();
+    vi.useRealTimers();
+  });
+
+  it("loads and updates notes by spine index without wiping the neighboring chapter", async () => {
+    const aNotes = [{ ...textRange, id: "a" }];
+    const bNotes = [{ ...textRange, id: "b" }];
+    const props = { ...readerProps(), notes: aNotes };
+    await dom.render(createElement(ContinuousReaderView, {
+      ...props, notesForChapter: (index) => index === 0 ? aNotes : bNotes,
+    }));
+    expect(paginators).toHaveLength(2);
+    const [a, b] = paginators;
+    expect(a.options.strictXml).toBe(true);
+    expect(b.options.strictXml).toBe(true);
+    expect(a.load.mock.calls[0][0]).toBe("a.xhtml");
+    expect(b.load.mock.calls[0][0]).toBe("b.xhtml");
+    await expect(a.load.mock.results[0].value).resolves.toEqual(aNotes);
+    await expect(b.load.mock.results[0].value).resolves.toEqual(bNotes);
+
+    const edited = [{ ...bNotes[0], style: "underline" }];
+    // Only the resolver changed: the reading-line chapter's notes are unchanged.
+    await dom.render(createElement(ContinuousReaderView, {
+      ...props, notesForChapter: (index) => index === 0 ? aNotes : edited,
+    }));
+    expect(a.setNotes).toHaveBeenLastCalledWith(aNotes);
+    expect(b.setNotes).toHaveBeenLastCalledWith(edited);
+
+    await dom.render(createElement(ContinuousReaderView, { ...props, spineIndex: 2, notes: edited }));
+    expect(a.setNotes).toHaveBeenLastCalledWith([]);
+    expect(b.setNotes).toHaveBeenLastCalledWith(edited);
+    expect(paginators).toHaveLength(2);
+  });
+
+  it("reads a lower-viewport footnote from its own iframe rather than the reading-line chapter", async () => {
+    const props = readerProps();
+    const ref = createRef<ReaderHandle>();
+    await dom.render(createElement(ContinuousReaderView, { ...props, ref }));
+    const [a, b] = paginators;
+    const host = dom.container.querySelector<HTMLDivElement>(".reader-continuous")!;
+    host.scrollTop = 0;
+    for (const { options: { iframe } } of paginators) dom.define(iframe.parentElement!, "offsetParent", { value: host });
+    await dom.run(() => { a.ready(); b.ready(); });
+    // At scrollTop=350 the 20% reading line is in a, but b begins 274px down the viewport.
+    host.scrollTop = 350;
+    await dom.dispatch(host, new dom.window.Event("scroll"));
+    expect(props.onVisibleChapterChange).toHaveBeenLastCalledWith(0, null);
+    dom.rect(host, { left: 40, top: 60, height: 600 });
+    dom.rect(b.options.iframe, { left: 45, top: 334 });
+    b.getFootnoteMarkerRect.mockReturnValue(marker);
+    b.options.onFootnote!(footnote);
+    const rect = { left: 15, right: 25, top: 294, bottom: 304 };
+    expect(props.onFootnote).toHaveBeenCalledWith({ ...footnote, rect });
+    a.options.onFootnoteClose!();
+    expect(props.onFootnoteClose).not.toHaveBeenCalled();
+    expect(ref.current!.getFootnoteMarkerRect()).toEqual(rect);
+    expect(a.getFootnoteMarkerRect).not.toHaveBeenCalled();
+    b.options.onFootnoteClose!();
+    expect(props.onFootnoteClose).toHaveBeenCalledOnce();
+    expect(ref.current!.getFootnoteMarkerRect()).toBeNull();
+  });
+
+  it("replaces a loading auxiliary TOC jump with the latest jump to the same chapter", async () => {
+    const props = { ...readerProps(), spineIndex: 1, anchor: "first" };
+    await dom.render(createElement(ContinuousReaderView, props));
+    const [first] = paginators;
+    expect(first.load).toHaveBeenCalledWith("aux.xhtml", expect.objectContaining({ anchor: "first" }));
+    expect(first.isDisplayReady).toBe(false);
+
+    await dom.render(createElement(ContinuousReaderView, { ...props, anchor: "latest", anchorNonce: 1 }));
+    const [, latest] = paginators;
+    expect(first.dispose).toHaveBeenCalledOnce();
+    expect(latest.load).toHaveBeenCalledWith("aux.xhtml", expect.objectContaining({ anchor: "latest" }));
+    expect(vi.mocked(attachReaderPaint).mock.results[0].value.dispose).toHaveBeenCalledOnce();
+    expect(attachReaderPaint).toHaveBeenLastCalledWith(latest.options.iframe, expect.anything(), DEFAULT_VISUAL_PREFERENCES, null, expect.anything());
+    expect(props.onDisplayReady).not.toHaveBeenCalled();
+    await dom.run(() => latest.ready());
+    expect(props.onDisplayReady).toHaveBeenCalledOnce();
+  });
+
+  it("gives auxiliary chapters selection, footnote, and paint parity without reloading on notes updates", async () => {
+    const notes = [{ ...textRange, id: "aux" }];
+    const preciseTarget = { kind: "note" as const, requestId: 3, chapterPath: "aux.xhtml" };
+    const props = { ...readerProps(), spineIndex: 1, preciseTarget, notesForChapter: () => notes };
+    const ref = createRef<ReaderHandle>();
+    await dom.render(createElement(ContinuousReaderView, { ...props, ref }));
+    const [aux] = paginators;
+    const { options } = aux;
+    expect(options.strictXml).toBe(true);
+    expect(aux.load).toHaveBeenCalledWith("aux.xhtml", expect.objectContaining({ preciseNavigation: preciseTarget }));
+    await expect(aux.load.mock.results[0].value).resolves.toEqual(notes);
+    dom.rect(options.iframe.parentElement!, { left: 40, top: 60 });
+    dom.rect(options.iframe, { left: 42, top: 63 });
+
+    const selection = { ...textRange, selectedText: "text", chapterPath: "aux.xhtml", rect: marker };
+    options.onSelectionContextMenu!(selection);
+    expect(props.onSelectionContextMenu).toHaveBeenCalledWith({ ...selection, rect: { left: 52, right: 62, top: 83, bottom: 93 } });
+    options.onSelectionContextMenu!(null);
+    expect(props.onSelectionContextMenu).toHaveBeenLastCalledWith(null);
+    const image = { src: "cover.png", alt: "", naturalWidth: 200, naturalHeight: 100, chapterPath: "aux.xhtml" };
+    options.onImageActivation!(image);
+    expect(props.onImageActivation).toHaveBeenCalledWith(image);
+    const status = { requestId: 3, status: "located" as const, exact: false };
+    options.onPreciseNavigationStatus!(status);
+    expect(props.onPreciseNavigationStatus).toHaveBeenCalledWith(status);
+    const tap = { clientX: 20, clientY: 30, pointerType: "touch" as const };
+    options.onPlainTap!(tap);
+    expect(props.onPlainTap).toHaveBeenCalledOnce();
+
+    aux.getFootnoteMarkerRect.mockReturnValue(marker);
+    options.onFootnote!(footnote);
+    const rect = { left: 12, right: 22, top: 23, bottom: 33 };
+    expect(props.onFootnote).toHaveBeenCalledWith({ ...footnote, rect });
+    expect(ref.current!.getFootnoteMarkerRect()).toEqual(rect);
+    ref.current!.pinFootnote();
+    ref.current!.setFootnoteOverlayHover(true);
+    ref.current!.dismissFootnote();
+    ref.current!.clearTextSelection();
+    ref.current!.jumpToAnchor("backlink");
+    expect(aux.pinFootnote).toHaveBeenCalledOnce();
+    expect(aux.setFootnoteOverlayHover).toHaveBeenCalledWith(true);
+    expect(aux.dismissFootnote).toHaveBeenCalledOnce();
+    expect(ref.current!.getFootnoteMarkerRect()).toBeNull();
+    expect(aux.clearTextSelection).toHaveBeenCalledOnce();
+    expect(aux.navigateWithinCurrentChapter).toHaveBeenCalledWith({ fragment: "backlink" });
+
+    const paint = vi.mocked(attachReaderPaint).mock.results[0].value;
+    expect(attachReaderPaint).toHaveBeenCalledWith(options.iframe, expect.anything(), DEFAULT_VISUAL_PREFERENCES, null, expect.anything());
+    const edited = [{ ...notes[0], style: "underline" }];
+    await dom.render(createElement(ContinuousReaderView, {
+      ...props, ref, notesForChapter: () => edited, compareOriginal: true, inputPaused: true,
+    }));
+    expect(aux.setNotes).toHaveBeenLastCalledWith(edited);
+    expect(aux.load).toHaveBeenCalledOnce();
+    expect(paint.update).toHaveBeenLastCalledWith(DEFAULT_VISUAL_PREFERENCES, true);
+    expect(options.shouldIgnorePlainTap!()).toBe(true);
+    options.onPlainTap!(tap);
+    expect(props.onPlainTap).toHaveBeenCalledOnce();
+
+    options.onFootnote!(footnote);
+    await dom.render(createElement(ContinuousReaderView, { ...props, ref, spineIndex: 0 }));
+    expect(aux.dispose).toHaveBeenCalledOnce();
+    expect(paint.dispose).toHaveBeenCalled();
+    expect(props.onFootnoteClose).toHaveBeenCalledOnce();
+    expect(ref.current!.getFootnoteMarkerRect()).toBeNull();
   });
 });

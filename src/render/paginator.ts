@@ -2122,10 +2122,9 @@ export class ChapterPaginator {
     // it is never reported as a located highlight.
     const preciseStatus = this.applyPendingPreciseNavigation();
     // 目录跳转：最终页数稳定后定位到锚点所在页。
-    if (preciseStatus === null && this.pendingAnchor) {
-      this.jumpToAnchor(this.pendingAnchor);
-      this.pendingAnchor = undefined;
-    }
+    const fragment = this.pendingAnchor;
+    this.pendingAnchor = undefined;
+    if (preciseStatus === null && fragment) this.jumpToAnchor(fragment);
     if (atEnd && !this.scrollMode) {
       this.pendingStartAtEnd = false;
       this.setPage(Math.max(0, this.metrics.pageCount - 1));
@@ -4968,7 +4967,6 @@ export class ChapterPaginator {
     const scrollLocated = this.applyScrollRestore(this.pendingFallbackPage, this.pendingRestoreAnchor);
     this.settleRestoreReport(scrollLocated);
     this.pendingFallbackPage = null;
-    this.pendingAnchor = undefined;
     this.pendingStartAtEnd = false;
     this.scrollPageCount = pageCount;
     this.pendingRestoreAnchor = null;

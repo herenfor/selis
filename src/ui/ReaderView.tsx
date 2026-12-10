@@ -27,7 +27,7 @@ import {
   type RestoreReportTicket,
 } from "../render/paginator";
 import type { ResourceServer } from "../render/resources";
-import { readerMediaPlaybackText } from "./mediaPlaybackText";
+import { chapterPaginatorDefaults, iframeRectToHost } from "./chapterPaginatorConfig";
 import { arrowKeyDirection, effectivePageProgression, normalizeTurnAnimation, type ReaderSettings, type TurnAnimation } from "../render/settings";
 import { textProjectionVersion, type CompiledTextProjection } from "../render/textProjection/compile";
 import {
@@ -1312,12 +1312,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     // Display-ready callbacks can outlive the render that created them.
     slot.renderSettings = latestRenderSettingsRef.current;
     const paginator = new ChapterPaginator({
-      mediaText: readerMediaPlaybackText,
-      iframe: slot.iframe,
-      server: server,
-      settings: slot.renderSettings,
-      strictXml: book.version === 2,
-      pageProgression: book.pageProgression,
+      ...chapterPaginatorDefaults(book, slot.iframe, server, slot.renderSettings),
       backgroundIdleGate: background ? idleGate : null,
       onState: (state) => {
         slot.state = state;
@@ -1372,7 +1367,6 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       onIssues: (issues, unresolvedResources) => {
         if (isActiveSlot(slot)) onIssuesRef.current(issues, unresolvedResources);
       },
-      fixedLayout: book.fixedLayout,
       onNavigate: (href) => {
         if (isInputSlot(slot)) onInternalLinkRef.current(href);
       },
@@ -1396,23 +1390,9 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
         if (!isInputSlot(slot)) return;
         uiOwnerRef.current = slot;
         const main = slot.iframe.parentElement;
-        if (!main) {
-          onFootnoteRef.current(payload);
-          return;
-        }
-        const ir = slot.iframe.getBoundingClientRect();
-        const mr = main.getBoundingClientRect();
-        const dx = ir.left - mr.left;
-        const dy = ir.top - mr.top;
-        onFootnoteRef.current({
-          ...payload,
-          rect: {
-            left: payload.rect.left + dx,
-            top: payload.rect.top + dy,
-            right: payload.rect.right + dx,
-            bottom: payload.rect.bottom + dy,
-          },
-        });
+        onFootnoteRef.current(main
+          ? { ...payload, rect: iframeRectToHost(payload.rect, slot.iframe, main) }
+          : payload);
       },
       onFootnoteClose: () => {
         if (isInputSlot(slot)) onFootnoteCloseRef.current();
@@ -1433,15 +1413,9 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
           onSelectionContextMenuRef.current?.(null);
           return;
         }
-        const rect = slot.iframe.getBoundingClientRect();
         onSelectionContextMenuRef.current?.({
           ...payload,
-          rect: {
-            left: payload.rect.left + rect.left,
-            top: payload.rect.top + rect.top,
-            right: payload.rect.right + rect.left,
-            bottom: payload.rect.bottom + rect.top,
-          },
+          rect: iframeRectToHost(payload.rect, slot.iframe),
         });
       },
       onPreciseNavigationStatus: (status) => {
@@ -4472,17 +4446,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
         const iframe = owner?.iframe ?? activeIframeRef.current;
         const main = iframe?.parentElement;
         const r = p?.getFootnoteMarkerRect();
-        if (!p || !iframe || !main || !r) return null;
-        const ir = iframe.getBoundingClientRect();
-        const mr = main.getBoundingClientRect();
-        const dx = ir.left - mr.left;
-        const dy = ir.top - mr.top;
-        return {
-          left: r.left + dx,
-          top: r.top + dy,
-          right: r.right + dx,
-          bottom: r.bottom + dy,
-        };
+        return iframe && main && r ? iframeRectToHost(r, iframe, main) : null;
       },
       dismissFootnote() {
         (uiSlot()?.paginator ?? paginatorRef.current)?.dismissFootnote();

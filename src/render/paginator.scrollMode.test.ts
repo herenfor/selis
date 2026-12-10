@@ -6,6 +6,7 @@ import { DEFAULT_SETTINGS } from "./settings";
 /** 私有入口的测试门面：与既有 harness 一样用 prototype + call 执行真实实现。 */
 const internals = ChapterPaginator.prototype as unknown as {
   setPage(this: unknown, page: number): void;
+  prepareChapterForDisplay(this: unknown, seq: number, atEnd: boolean): Promise<boolean>;
   recomputeScroll(this: unknown): void;
   syncScrollMetrics(this: unknown, capture: boolean): void;
   handleWheel(this: unknown, event: unknown): void;
@@ -126,6 +127,33 @@ describe("scroll mode commands", () => {
     expect(state.status).toBe("ready");
     expect(state.mode).toBe("scroll");
     expect(state.scrollProgress).toBeCloseTo(2200 / 4400, 5);
+  });
+
+  it("lands on the requested TOC fragment before a scrolling chapter becomes display-ready", async () => {
+    const { context, viewer } = scrollContext();
+    Object.assign(context, {
+      loadSeq: 1,
+      pendingAnchor: "target",
+      prepareTextProjection: async () => true,
+      measure: async () => true,
+      recompute: async () => {
+        internals.recomputeScroll.call(context);
+        return true;
+      },
+      applyPendingPreciseNavigation: () => null,
+      syncExpectedPagedScroll() {},
+      prepareMotion() {},
+      contentDoc: {
+        getElementById: (id: string) => id === "target" ? {} : null,
+        createRange: () => ({
+          selectNodeContents() {},
+          getBoundingClientRect: () => ({ top: 1000 }),
+        }),
+      },
+    });
+    expect(await internals.prepareChapterForDisplay.call(context, 1, false)).toBe(true);
+    expect(viewer.scrollTop).toBe(876); // 1000 - viewport top (100) - inset (24)
+    expect(context.pendingAnchor).toBeUndefined();
   });
 
   it("preserves an externally projected position across reflow but still starts a new chapter at the top", () => {
