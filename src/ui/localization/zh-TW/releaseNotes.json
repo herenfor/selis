@@ -1,4 +1,10 @@
 {
+  "releaseNotes.0.4.18.shelfReturnGeometry": "手機版從閱讀頁返回書架時，轉場覆蓋層現在會依實際視窗、安全區與桌面標題列對齊；帶停靠目錄或窄視窗時，切換瞬間不再跳到其他位置。",
+  "releaseNotes.0.4.18.shelfReturnCovers": "返回前會等待書架封面解碼，並擴大封面快取；返回時不再出現空白封面或重複讀取縮圖。",
+  "releaseNotes.0.4.18.shelfReturnReentry": "連續觸發返回只會執行一次儲存與轉場；快速儲存不再閃現「正在儲存」遮罩，較慢的儲存也會在轉場快照前移除遮罩，不會帶進書架。",
+  "releaseNotes.0.4.18.shelfReturnFrameContention": "返回期間暫停書架卡片換位動畫與閱讀器面板預熱，減少與轉場快照爭用同一畫格。",
+  "releaseNotes.0.4.18.pageTurnCompositor": "翻頁步驟動畫改為純合成器變換，移除整頁亮度濾鏡，減少快速翻頁與轉場的掉幀。",
+
   "releaseNotes.0.4.17.sponsorWall": "關於頁新增愛發電贊助鳴謝與贊助牆；更新後首次啟動會顯示本次更新說明。",
   "releaseNotes.0.4.17.toolchainUpgrade": "升級 Tauri 2.13、Rust 2024 與前端工具鏈，並修正 Windows 工作列圖示的相容性問題，改善桌面與行動端的建置穩定性。",
   "releaseNotes.0.4.17.returnPromptOffset": "固定目錄展開時，閱讀頁的跳轉返回提示不再被目錄遮住，會顯示在可見的內文區域內。",

@@ -1,4 +1,10 @@
 {
+  "releaseNotes.0.4.18.shelfReturnGeometry": "Returning to the bookshelf now anchors the transition overlay to the real viewport, safe areas, and desktop titlebar, so it no longer jumps when a docked contents panel or narrow window changes the shelf geometry.",
+  "releaseNotes.0.4.18.shelfReturnCovers": "Bookshelf covers are decoded before the return snapshot, and the cover cache is larger; covers no longer flash blank or get read again during the transition.",
+  "releaseNotes.0.4.18.shelfReturnReentry": "Repeated back actions now run the save and transition only once. A fast save no longer flashes the frosted saving overlay, and a slower save removes it before the transition snapshot so it never carries over onto the bookshelf.",
+  "releaseNotes.0.4.18.shelfReturnFrameContention": "Shelf card reordering animations and reader panel warm-up pause during the return, reducing contention with the transition snapshot.",
+  "releaseNotes.0.4.18.pageTurnCompositor": "Page-step animations now use compositor-only transforms instead of a full-page brightness filter, reducing dropped frames during fast page turns and transitions.",
+
   "releaseNotes.0.4.17.sponsorWall": "The About page now includes an Afdian sponsor wall and acknowledgements. The first launch after updating shows What's New.",
   "releaseNotes.0.4.17.toolchainUpgrade": "Upgraded to Tauri 2.13, Rust 2024, and the current frontend toolchain, and fixed the Windows taskbar icon compatibility issue for more reliable desktop and mobile builds.",
   "releaseNotes.0.4.17.returnPromptOffset": "With the contents panel pinned, the reader's jump-back prompt now stays inside the visible reading area instead of being covered by the panel.",

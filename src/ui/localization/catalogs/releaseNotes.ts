@@ -2,6 +2,12 @@ import { defineMessages } from "../defineMessages";
 
 /** Release note bullets, referenced by version in config/releaseNotes. */
 export const releaseNotes = defineMessages("releaseNotes", {
+  "releaseNotes.0.4.18.shelfReturnGeometry": "手机端从阅读页返回书架时，转场覆盖层现在按实际视口、安全区和桌面标题栏对齐；带停靠目录或窄窗口时，切换瞬间不再跳到另一位置。",
+  "releaseNotes.0.4.18.shelfReturnCovers": "返回前会等待书架封面解码，并扩大封面缓存；返回时不再出现空白封面或重复读取缩略图。",
+  "releaseNotes.0.4.18.shelfReturnReentry": "连续触发返回只执行一次保存和转场；快速保存不再闪现「正在保存」遮罩，较慢的保存也会在转场快照前移除遮罩，不会带进书架。",
+  "releaseNotes.0.4.18.shelfReturnFrameContention": "返回期间暂停书架卡片换位动画和阅读器面板预热，减少与转场快照争用同一帧。",
+  "releaseNotes.0.4.18.pageTurnCompositor": "翻页步骤动画改为纯合成器变换，去掉整页亮度滤镜，快速翻页和转场更少掉帧。",
+
   "releaseNotes.0.4.17.sponsorWall": "关于页新增爱发电赞助鸣谢与赞助墙；更新后首次启动会显示本次更新说明。",
   "releaseNotes.0.4.17.toolchainUpgrade": "升级 Tauri 2.13、Rust 2024 与前端工具链，并修复 Windows 任务栏图标的兼容问题，改善桌面与移动端的构建稳定性。",
   "releaseNotes.0.4.17.returnPromptOffset": "固定目录展开时，阅读页的跳转返回提示不再被目录遮挡，会显示在可见的正文区域内。",
