@@ -18,6 +18,8 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Install Playwright Chromium
+        run: pnpm exec playwright install --with-deps chromium
       - run: pnpm exec tsc --noEmit
       - run: pnpm run lint:hooks
       - run: pnpm run test:all

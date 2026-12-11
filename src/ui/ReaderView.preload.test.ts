@@ -142,6 +142,19 @@ function dispatchWheel(target: Element, deltaY: number, deltaMode = 0): Event {
   return event;
 }
 
+/** Let real async work (module loading, React scheduling) run despite fake timers. */
+function yieldToEventLoop(): Promise<void> {
+  return new Promise((resolve) => {
+    const channel = new MessageChannel();
+    channel.port1.onmessage = () => {
+      channel.port1.close();
+      channel.port2.close();
+      resolve();
+    };
+    channel.port2.postMessage(null);
+  });
+}
+
 function classifiedNext(container: HTMLElement, index: number): boolean {
   const reader = container.querySelector(".reader") as (HTMLElement & Record<string, unknown>) | null;
   if (!reader) return false;
@@ -441,7 +454,10 @@ describe("ReaderView preload settings lifecycle", () => {
     // chapter edge is reachable; without it the neighbour counts as an A13 spread.
     for (let i = 0; i < 50; i++) {
       if (classifiedNext(dom.container, 1)) break;
-      await act(async () => { await vi.advanceTimersByTimeAsync(20); await Promise.resolve(); });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20);
+        await yieldToEventLoop();
+      });
     }
     expect(classifiedNext(dom.container, 1)).toBe(true);
     const active = instances.find(p => !p.disposed && p.path === "0.xhtml")!;
