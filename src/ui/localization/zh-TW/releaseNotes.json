@@ -1,4 +1,13 @@
 {
+  "releaseNotes.0.4.19.bookPermissions": "書籍聯網與 JavaScript 執行改為按書獨立記憶：每本新書預設關閉，開啟一本書不會影響其他書；升級後需按需求重新開啟。",
+  "releaseNotes.0.4.19.shelfDeletion": "從書架刪除書籍時預設只清理本機記錄並保留書籍檔案；可在對話框勾選「同時刪除本機書籍檔案」，預設不勾選，其他裝置和雲端副本不受影響。",
+  "releaseNotes.0.4.19.privateShelfIsolation": "隱私書架會把桌面託管的原書移入獨立隔離目錄；刪除隱私書或清空重設時，應用程式隔離儲存的原書副本也會刪除，外部連結原書和普通書架不受影響；連續 5 次輸入錯誤密碼會冷卻 15 秒。",
+  "releaseNotes.0.4.19.lanConfirmation": "區域網路傳書在接收前會顯示檔案大小，需要手動點「接收」並確認匯入預覽，不再自動寫入書架。",
+  "releaseNotes.0.4.19.readerFixes": "修復連續捲動模式的按章筆記與醒目提示、跨章醒目提示、下半螢幕註腳自動關閉，以及 ruby 注音、章末醒目提示／CFI 書籤定位與直排邊界問題。",
+  "releaseNotes.0.4.19.formatFixes": "修復 FB2 崩潰與註腳、MOBI 版本相容、PDF 單頁失敗拖垮全書、無 BOM UTF-16 TXT 亂碼；補強商業 EPUB 字型反混淆、container.xml 解析和 ZIP 解壓上限。",
+  "releaseNotes.0.4.19.securityPlatform": "啟用主視窗嚴格 CSP、檔案 IPC 驗證與單書權限隔離；加固 Android 9–12 更新器、exFAT 遷庫、Linux 密鑰環、區域網路傳輸上限，以及 SQLite／CRDT 同步穩定性。",
+  "releaseNotes.0.4.19.i18nA11y": "補齊繁英介面與原生錯誤在地化，修復書架卡片按鈕巢狀、對話框焦點陷阱和鍵盤導覽，並啟用嚴格 ESLint 與 GitHub Actions CI。",
+
   "releaseNotes.0.4.18.shelfReturnGeometry": "手機版從閱讀頁返回書架時，轉場覆蓋層現在會依實際視窗、安全區與桌面標題列對齊；帶停靠目錄或窄視窗時，切換瞬間不再跳到其他位置。",
   "releaseNotes.0.4.18.shelfReturnCovers": "返回前會等待書架封面解碼，並擴大封面快取；返回時不再出現空白封面或重複讀取縮圖。",
   "releaseNotes.0.4.18.shelfReturnReentry": "連續觸發返回只會執行一次儲存與轉場；快速儲存不再閃現「正在儲存」遮罩，較慢的儲存也會在轉場快照前移除遮罩，不會帶進書架。",

@@ -2,6 +2,15 @@ import { defineMessages } from "../defineMessages";
 
 /** Release note bullets, referenced by version in config/releaseNotes. */
 export const releaseNotes = defineMessages("releaseNotes", {
+  "releaseNotes.0.4.19.bookPermissions": "书籍联网和 JavaScript 执行改为按书独立记忆：每本新书默认关闭，开启一本书不会影响其他书；升级后需要按需重新开启。",
+  "releaseNotes.0.4.19.shelfDeletion": "删除书架书籍时默认只清理本机记录并保留书籍文件；可在弹窗中勾选「同时删除本地书籍文件」，默认不勾选，其他设备和云端副本不受影响。",
+  "releaseNotes.0.4.19.privateShelfIsolation": "隐私书架会把桌面托管的原书移入独立隔离目录；删除隐私书或清空重置时，应用隔离保存的原书副本也会删除，外部链接原书和普通书架不受影响；连续 5 次输错密码会冷却 15 秒。",
+  "releaseNotes.0.4.19.lanConfirmation": "局域网传书在接收前会显示文件大小，需要手动点「接收」并确认导入预览，不再自动写入书架。",
+  "releaseNotes.0.4.19.readerFixes": "修复连续滚动模式的按章笔记与高亮、跨章高亮、下半屏脚注自动关闭，以及 ruby 注音、章末高亮／CFI 书签定位与竖排边界问题。",
+  "releaseNotes.0.4.19.formatFixes": "修复 FB2 崩溃与脚注、MOBI 版本兼容、PDF 单页失败拖垮全书、无 BOM UTF-16 TXT 乱码；补强商业 EPUB 字体反混淆、container.xml 解析和 ZIP 解压上限。",
+  "releaseNotes.0.4.19.securityPlatform": "启用主窗口严格 CSP、文件 IPC 鉴权与单书权限隔离；加固 Android 9–12 更新器、exFAT 迁库、Linux 密钥环、局域网传输上限，以及 SQLite／CRDT 同步稳定性。",
+  "releaseNotes.0.4.19.i18nA11y": "补齐繁英界面与原生错误本地化，修复书架卡片按钮嵌套、弹窗焦点陷阱和键盘导航，并启用严格 ESLint 与 GitHub Actions CI。",
+
   "releaseNotes.0.4.18.shelfReturnGeometry": "手机端从阅读页返回书架时，转场覆盖层现在按实际视口、安全区和桌面标题栏对齐；带停靠目录或窄窗口时，切换瞬间不再跳到另一位置。",
   "releaseNotes.0.4.18.shelfReturnCovers": "返回前会等待书架封面解码，并扩大封面缓存；返回时不再出现空白封面或重复读取缩略图。",
   "releaseNotes.0.4.18.shelfReturnReentry": "连续触发返回只执行一次保存和转场；快速保存不再闪现「正在保存」遮罩，较慢的保存也会在转场快照前移除遮罩，不会带进书架。",
