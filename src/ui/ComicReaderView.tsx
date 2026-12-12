@@ -928,6 +928,11 @@ export const ComicReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
     },
     diagnose: () => `comic ${position.current.page + 1}/${pages.length}; columns=${columns}; phase=${state().status}`,
     getReadingAnchor: () => state().status === "ready" ? { path: chapter, ...anchor(), mediaUnits: pages.length } : null,
+    getVisibleTargets() {
+      const current = state();
+      if (current.status !== "ready") return null;
+      return [{ spineIndex: 0, path: chapter, page: current.currentPage, effectiveColumns: columns, comicPages: visible() }];
+    },
     getAnchorText: () => pages[position.current.page].path.split('/').pop() ?? null,
     readPositionSnapshot: () => ({ chapterPath: chapter, state: state(), readingAnchor: state().status === "ready" ? { path: chapter, ...anchor(), mediaUnits: pages.length, mediaAnchor: anchor().mediaAnchor ?? null } : null, anchorText: pages[position.current.page].path.split('/').pop() ?? null }),
     resolveBookmarkPage(mark) {

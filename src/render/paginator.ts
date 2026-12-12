@@ -1373,8 +1373,8 @@ export class ChapterPaginator {
     this.pageMotionLivePage = null;
     this.adoptedPageUncommitted = false;
     this.metrics.currentPage = page;
-    this.emit(this.readyState(false));
     this.scheduleAnchorSample();
+    this.emit(this.readyState(false));
     if (committedNewPosition) this.notifyUserCommit();
     const pending = this.pageMotionPendingChapter;
     this.pageMotionPendingChapter = null;
@@ -5392,7 +5392,7 @@ export class ChapterPaginator {
     else globalThis.clearTimeout(frame as unknown as ReturnType<typeof setTimeout>);
   }
 
-  /** 普通翻页只登记一次下一帧采样；连续翻页合并为最后一页。 */
+  /** 在发布 ready 前登记下一帧采样，订阅者同步读取时才能取到新页。连续翻页合并为最后一页。 */
   private scheduleAnchorSample(): void {
     const loadSeq = this.loadSeq;
     const page = this.metrics.currentPage;
@@ -6036,13 +6036,13 @@ export class ChapterPaginator {
     return "located";
   }
 
-  private getWithinChapterFragmentPage(fragmentValue: string): { hash: string; page: number } | null {
+  private getWithinChapterFragmentPage(fragmentValue: string): { hash: string; page: number; lane?: 0 | 1 } | null {
     const viewer = this.viewer;
     const doc = this.contentDoc;
     if (!viewer || !doc || this.lastState.status !== "ready") return null;
     if (!this.scrollMode && this.step <= 0) return null;
     const encoded = fragmentValue.startsWith("#") ? fragmentValue.slice(1) : fragmentValue;
-    if (encoded.length === 0) return { hash: "", page: 0 };
+    if (encoded.length === 0) return { hash: "", page: 0, lane: this.spreadLayout?.leadingBlankColumns ?? 0 };
     const fragment = getFragmentNavigation(`#${encoded}`);
     if (!fragment) return null;
     const target = doc.getElementById(fragment.anchor);
@@ -6053,16 +6053,18 @@ export class ChapterPaginator {
     }
     const rect = (target as HTMLElement).getBoundingClientRect();
     let page: number;
+    let lane: 0 | 1 | undefined;
     if (this.spreadLayout) {
       const colX = this.contentX(this.leadingClientX(rect));
       const physical = columnForContentPoint(colX, this.spreadLayout.geometry);
       page = spreadForColumn(this.spreadLayout, physical);
+      lane = laneForColumn(this.spreadLayout, physical);
     } else {
       const physical = Math.max(0, Math.floor(this.contentX(this.leadingClientX(rect)) / this.step));
       page = columnToView(physical, this.leadingColumns, this.effectiveColumns);
     }
     if (!Number.isFinite(page) || page < 0 || page >= this.metrics.pageCount) return null;
-    return { hash: fragment.hash, page };
+    return { hash: fragment.hash, page, lane };
   }
 
   /**
@@ -6592,6 +6594,12 @@ export class ChapterPaginator {
     return viewer !== null && y !== null && y >= viewer.scrollTop && y < viewer.scrollTop + viewer.clientHeight;
   }
 
+  fragmentLaneOnCurrentPage(path: string, fragment: string): 0 | 1 | null {
+    if (this.disposed || path !== this._currentPath || this.scrollMode || this.spreadLayout?.geometry.columns !== 2) return null;
+    const target = this.getWithinChapterFragmentPage(fragment);
+    return target?.page === this.metrics.currentPage ? target.lane ?? null : null;
+  }
+
   /**
    * B-155：把当前章 fragment 解析为未裁剪的内容纵坐标
    * （元素顶边 - viewer 内容顶边 + viewer.scrollTop）。绝不遍历其他槽位。
@@ -6929,8 +6937,8 @@ export class ChapterPaginator {
         }
         this.adoptedPageUncommitted = false;
         this.metrics.currentPage = target;
-        this.emit(this.readyState(false));
         if (moved) this.scheduleAnchorSample();
+        this.emit(this.readyState(false));
         if (options?.userInitiated && moved) this.notifyUserCommit();
         this.syncPageBackgroundSafe();
         return;
@@ -6955,8 +6963,8 @@ export class ChapterPaginator {
       const moved = res.page !== previousPage || Math.abs(res.scrollLeft - previousLeft) > 0.5 || adopted;
       this.adoptedPageUncommitted = false;
       this.metrics.currentPage = res.page;
-      this.emit(this.readyState(false));
       if (moved) this.scheduleAnchorSample();
+      this.emit(this.readyState(false));
       if (options?.userInitiated && moved) this.notifyUserCommit();
       if (this.isDisplayReady) this.prepareMotion();
       return;
@@ -6968,8 +6976,8 @@ export class ChapterPaginator {
     if (!actuallyMoved) {
       if (this.adoptedPageUncommitted) {
         this.adoptedPageUncommitted = false;
-        this.emit(this.readyState(false));
         this.scheduleAnchorSample();
+        this.emit(this.readyState(false));
         if (options?.userInitiated) this.notifyUserCommit();
       }
       if (this.isDisplayReady) this.prepareMotion();
@@ -6980,10 +6988,10 @@ export class ChapterPaginator {
     this.clearSearchHighlightForDocument();
     this.writePagedScroll(targetScrollLeft);
     this.metrics.currentPage = target;
-    // 空章判定只由 recompute 负责（此处标记 false，避免误触发自动跳章）
-    this.emit(this.readyState(false));
     // B-153：普通翻页热路径只登记一次下一帧采样；连续翻页合并为最后一页。
     this.scheduleAnchorSample();
+    // 空章判定只由 recompute 负责（此处标记 false，避免误触发自动跳章）
+    this.emit(this.readyState(false));
     if (options?.userInitiated) this.notifyUserCommit();
     if (this.isDisplayReady) this.prepareMotion();
   }

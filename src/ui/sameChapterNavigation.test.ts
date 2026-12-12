@@ -1,4 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { createElement } from "react";
+import { describe, expect, it, vi } from "vitest";
+import { createReactDomHarness } from "../test/reactDomHarness";
+import { useReaderNavigation } from "./useReaderNavigation";
+import { useReaderShortcuts } from "./useReaderShortcuts";
 import {
   emptyReaderNavigationHistory,
   readerHistoryBack,
@@ -18,6 +22,66 @@ const position = (spineIndex: number, page: number): ReaderNavigationPosition =>
 });
 
 describe("same-chapter navigation routing and history transactions", () => {
+  it("ignores visible TOC clicks before any navigation effects while shortcuts and scrubbing can select the companion", async () => {
+    const dom = createReactDomHarness({ frames: true });
+    const paths = ["cover.xhtml", "titlepage.xhtml"];
+    const book = {
+      opfPath: "content.opf", spine: paths.map(idref => ({ idref, linear: true })),
+      manifest: new Map(paths.map(href => [href, { href }])),
+    };
+    const reader = {
+      getVisibleTargets: vi.fn(() => paths.map((path, spineIndex) => ({ path, spineIndex, page: 0 }))),
+      navigateWithinCurrentChapter: vi.fn(() => true), clearSearchHighlight: vi.fn(), dismissFootnote: vi.fn(),
+    };
+    const state = { status: "ready", currentPage: 0, pageCount: 1, empty: false };
+    const args = {
+      book, bookRef: { current: book }, view: "reader", spineIndex: 0, spineIndexRef: { current: 0 },
+      readerRef: { current: reader }, readerDisplayReadyRef: { current: true }, navigationPendingRef: { current: false },
+      historyCaptureAllowedRef: { current: true }, readerHistory: emptyReaderNavigationHistory(),
+      lastStablePositionRef: { current: position(0, 0) }, chapterStateRef: { current: state },
+      readReaderPosition: vi.fn(() => ({ state, readingAnchor: null })), toPersistedReaderAnchor: () => null,
+      settings: { readingMode: "paginated", columnsPerView: 2 }, latestPreciseRequestRef: { current: 1 },
+      sidebarNavigationMemoryRef: { current: {} }, tocFollowRequest: 0, activeHrefRef: { current: paths[0] },
+      scrubSessionRef: { current: 1 }, scrubRequestIdRef: { current: 0 }, tocFollowSeekRef: { current: null },
+      contentAxisRef: { current: { locate: () => ({ spineIndex: 1, key: paths[1], fraction: 0.4 }) } },
+      pendingChapterSeekRef: { current: null }, dispatchScrub: vi.fn(), dispatchReaderSession: vi.fn(),
+      beginExplicitNavigation: vi.fn(), releaseRestoreForExplicitNavigation: vi.fn(), closePanel: vi.fn(),
+      setAnchor: vi.fn(), setAnchorNonce: vi.fn(), setSpineIndex: vi.fn(), setReaderHistory: vi.fn(),
+      setPreciseTarget: vi.fn(), handleFootnoteClose: vi.fn(),
+    };
+    let navigation!: ReturnType<typeof useReaderNavigation>;
+    function Host() {
+      navigation = useReaderNavigation(args as unknown as Parameters<typeof useReaderNavigation>[0]);
+      useReaderShortcuts({
+        ...args, runtime: {}, readerDisplayReady: true, overlayHoverRef: { current: false },
+        handleTocNavigate: navigation.navigateHrefWithHistory,
+      } as unknown as Parameters<typeof useReaderShortcuts>[0]);
+      return null;
+    }
+    try {
+      await dom.render(createElement(Host));
+      for (const href of paths) expect(navigation.handleTocNavigate(href)).toBe(false);
+      for (const effect of [reader.navigateWithinCurrentChapter, reader.clearSearchHighlight, reader.dismissFootnote,
+        args.beginExplicitNavigation, args.readReaderPosition, args.setAnchor, args.setAnchorNonce, args.setSpineIndex,
+        args.setReaderHistory, args.setPreciseTarget, args.handleFootnoteClose, args.dispatchReaderSession]) {
+        expect(effect).not.toHaveBeenCalled();
+      }
+      expect(args.latestPreciseRequestRef.current).toBe(1);
+      await dom.key(dom.window, "]");
+      await dom.key(dom.window, "ArrowRight", { altKey: true });
+      expect(args.setSpineIndex.mock.calls).toEqual([[1], [1]]);
+      navigation.handleCommitSeek(0.7);
+      expect(args.pendingChapterSeekRef.current).toMatchObject({ target: { spineIndex: 1, fraction: 0.4 } });
+      expect(args.setSpineIndex).toHaveBeenCalledTimes(3);
+      expect(args.setAnchorNonce).toHaveBeenCalledTimes(3);
+      expect(args.setReaderHistory).toHaveBeenCalledTimes(3);
+      expect(reader.getVisibleTargets).toHaveBeenCalledTimes(2);
+      args.navigationPendingRef.current = true;
+      expect(navigation.handleTocNavigate(paths[1])).toBe(true);
+      expect(args.beginExplicitNavigation).toHaveBeenCalledTimes(4);
+    } finally { await dom.dispose(); }
+  });
+
   it("uses direct only for the current ready chapter", () => {
     expect(
       sameChapterRoute({

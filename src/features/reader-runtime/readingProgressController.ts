@@ -7,8 +7,7 @@ import {
   type MutableRefObject,
   type SetStateAction,
 } from "react";
-import { archiveHref } from "../../core/archiveReferences";
-import { nextLinearIndex, spineIndexForEntryKey, spineItemPath } from "../../core/book";
+import { nextLinearIndex, spineIndexForEntryKey, spineItemHref, spineItemPath } from "../../core/book";
 import { splitHref } from "../../core/paths";
 import type { Book } from "../../core/types";
 import type { ChapterState, ReadingAnchor } from "../../render/paginator";
@@ -38,16 +37,11 @@ import {
 import { writeShelfPlaceLabel } from "../../ui/shelfPlaceCache";
 import type { SidebarNavigationMemory } from "../../ui/sidebarSwipe";
 import { writeProgress } from "../../ui/storage";
-import {
-  activeTocEntry,
-  pickTocAnchor,
-  tocAnchorKey,
-  tocAnchorsForPath,
-  type TocIndex,
-} from "../../ui/sidebarToc";
+import type { TocIndex } from "../../ui/sidebarToc";
 import { computeCurrentPageBookmarked } from "../../ui/useBookmarksAndNotes";
 import type { ReaderSessionHost } from "../../ui/useReaderSession";
 import type { LocalProgressCheckpoints } from "./localProgressCheckpoint";
+import { resolveVisibleTocState } from "./visibleSpreadToc";
 import {
   ReadingProgressStore,
   sameChapterShellState,
@@ -239,7 +233,7 @@ interface ReadingProgressCommitArgs {
 
 /**
  * Converged progress commit & derived-display coordinator for `<App />`.
- * - Active scroll / page turns / scrub update `ReadingProgressStore` in memory only (0 DOM reads, 0 disk/IPC).
+ * - Active scroll / page-turn transients / scrub update `ReadingProgressStore` in memory only.
  * - After 600ms quiet (owned by `ReadingProgressStore`), samples `getReadingAnchor()` once, refreshes
  *   exact progress %, multi-anchor TOC href/label, bookmark indicator, shelf place cache, and persists
  *   to `localStorage` checkpoint + IPC (or legacy `writeProgress` for temporary non-shelf books).
@@ -369,80 +363,30 @@ export function useReadingProgressCommit({
       state: ChapterState,
       targetSpineIndex: number,
       readingAnchor?: ReturnType<ReaderHandle["getReadingAnchor"]>,
-    ): { activeHref: string | undefined; chapterLabel: string } => {
-      const currentBook = bookRef.current;
-      if (!currentBook) return { activeHref: undefined, chapterLabel: "" };
-      const currentPath = spineItemPath(currentBook, targetSpineIndex);
-      if (currentBook.comicPages && state.status === "ready") {
-        const firstLeaf = state.leafRange?.first ?? 1;
-        const label = currentBook.pdfPage
-          ? `${firstLeaf} / ${currentBook.comicPages.length}`
-          : currentBook.toc[firstLeaf - 1]?.label ?? "";
-        const href = currentPath
-          ? archiveHref(currentBook.archiveReferences, currentPath, `page-${firstLeaf - 1}`)
-          : undefined;
-        return { activeHref: href, chapterLabel: label };
-      }
-
-      const currentTocIndex = tocIndexRef.current;
-      const currentFileTocPath = currentPath
-        ? splitHref(archiveHref(currentBook.archiveReferences, currentPath)).path
-        : undefined;
-      const currentFileTocAnchors =
-        currentTocIndex && currentFileTocPath
-          ? tocAnchorsForPath(currentTocIndex, currentFileTocPath)
-          : [];
-      const readingTextOffset =
-        readingAnchor && readingAnchor.path === currentPath
-          ? readingAnchor.textOffset ?? null
-          : null;
-      let positionTocAnchor: string | undefined;
-      if (
-        !currentBook.comicPages &&
-        currentPath &&
-        readingTextOffset !== null &&
-        currentFileTocAnchors.length > 0
-      ) {
-        const navigationTocAnchor = tocAnchorKey(currentFileTocAnchors, anchorRef.current);
-        const navigationTocOnScreen = Boolean(
-          navigationTocAnchor &&
-            readerRef.current?.fragmentOnCurrentPage?.(currentPath, navigationTocAnchor),
-        );
-        const offsets = readerRef.current?.fragmentTextOffsets?.(
-          currentPath,
-          currentFileTocAnchors,
-        );
-        if (offsets) {
-          positionTocAnchor = pickTocAnchor(
-            currentFileTocAnchors,
-            offsets,
-            readingTextOffset,
-            navigationTocAnchor
-              ? { anchor: navigationTocAnchor, onScreen: navigationTocOnScreen }
-              : undefined,
-          );
-        }
-      }
-
-      const activeHref = currentPath
-        ? positionTocAnchor !== undefined
-          ? `${currentFileTocPath}#${positionTocAnchor}`
-          : archiveHref(currentBook.archiveReferences, currentPath, anchorRef.current ?? "")
-        : undefined;
-      const chapterLabel =
-        (positionTocAnchor !== undefined && currentTocIndex
-          ? activeTocEntry(currentTocIndex, activeHref)?.node.label
-          : undefined) ||
-        (tocSpineLabelsRef.current[targetSpineIndex] ?? "");
-      return { activeHref, chapterLabel };
+      targets = readerRef.current?.getVisibleTargets?.(),
+    ) => {
+      const reader = readerRef.current;
+      // Continuous reading exposes the sampled chapter's text offsets without a paginated screen.
+      const visibleTargets = targets ?? (readingAnchor && reader ? [{
+        spineIndex: targetSpineIndex, path: readingAnchor.path, page: null,
+        containsFragment: (f: string) => reader.fragmentOnCurrentPage?.(readingAnchor.path, f) ?? false,
+        fragmentTextOffsets: (fs: readonly string[]) => reader.fragmentTextOffsets?.(readingAnchor.path, fs) ?? null,
+      }] : null);
+      return resolveVisibleTocState({
+        book: bookRef.current, state, targetSpineIndex, readingAnchor, visibleTargets,
+        tocIndex: tocIndexRef.current, tocSpineLabels: tocSpineLabelsRef.current, navigationAnchor: anchorRef.current,
+      });
     },
     [bookRef, readerRef],
   );
 
-  /**
-   * Lightweight zero-DOM-query sync for live scroll frames & page-turn transients.
-   * Updates `ReadingProgressStore` directly (0 `<App />` re-renders, 0 `getReadingAnchor()`).
-   */
+  const refreshVisibleToc = useCallback(() => {
+    const toc = resolveChapterHrefAndLabel(chapterStateRef.current, spineIndexRef.current);
+    activeHrefRef.current = toc.activeHref;
+    progressStore.patchDerived(toc);
+  }, [activeHrefRef, chapterStateRef, progressStore, resolveChapterHrefAndLabel, spineIndexRef]);
+
+  /** Live scroll and transient frames skip layout reads. Resolve a spread only once it settles. */
   const syncDerivedFromChapterState = useCallback(
     (state: ChapterState, options?: { readonly forceHref?: boolean }): void => {
       const currentBook = bookRef.current;
@@ -452,35 +396,26 @@ export function useReadingProgressCommit({
       const patch: {
         progressPct: number;
         activeHref?: string | undefined;
+        activeHrefs?: readonly string[];
         chapterLabel?: string;
         isCurrentPageBookmarked?: boolean;
       } = { progressPct };
 
-      if (currentBook.comicPages && state.status === "ready") {
-        const { activeHref, chapterLabel } = resolveChapterHrefAndLabel(state, targetSpineIndex);
-        patch.activeHref = activeHref;
-        patch.chapterLabel = chapterLabel;
-        activeHrefRef.current = activeHref;
-      } else {
-        const currentPath = spineItemPath(currentBook, targetSpineIndex);
-        const currentFileTocPath = currentPath
-          ? splitHref(archiveHref(currentBook.archiveReferences, currentPath)).path
-          : undefined;
-        const currentHref = activeHrefRef.current;
-        const sameFile =
-          !options?.forceHref &&
-          currentHref &&
-          currentFileTocPath &&
-          splitHref(currentHref).path === currentFileTocPath;
-        if (!sameFile) {
-          const { activeHref, chapterLabel } = resolveChapterHrefAndLabel(state, targetSpineIndex);
-          patch.activeHref = activeHref;
-          patch.chapterLabel = chapterLabel;
-          activeHrefRef.current = activeHref;
-        }
+      const settled = state.status === "ready" && !state.transient;
+      const targets = settled && state.mode !== "scroll" && !currentBook.comicPages
+        ? readerRef.current?.getVisibleTargets?.() ?? null : null;
+      const chapter = spineItemHref(currentBook, targetSpineIndex);
+      const currentHref = activeHrefRef.current;
+      const sameFile = currentHref && splitHref(currentHref).path === chapter;
+      const spread = targets && (targets.length > 1 || targets[0]?.effectiveColumns === 2);
+      if (options?.forceHref || !sameFile || currentBook.comicPages || spread ||
+          (settled && progressStore.getSnapshot().activeHrefs.length > 1)) {
+        const toc = resolveChapterHrefAndLabel(state, targetSpineIndex, undefined, targets);
+        Object.assign(patch, toc);
+        activeHrefRef.current = toc.activeHref;
       }
 
-      if (state.status === "ready" && !state.transient) {
+      if (settled) {
         const bookmarks = currentBookmarksRef.current;
         if (bookmarks.length === 0) {
           patch.isCurrentPageBookmarked = false;
@@ -525,7 +460,7 @@ export function useReadingProgressCommit({
         targetSpineIndex,
         readingAnchor?.textOffset ?? null,
       );
-      const { activeHref, chapterLabel } = resolveChapterHrefAndLabel(
+      const { activeHref, activeHrefs, chapterLabel } = resolveChapterHrefAndLabel(
         state,
         targetSpineIndex,
         readingAnchor,
@@ -541,6 +476,7 @@ export function useReadingProgressCommit({
       progressStore.patchDerived({
         progressPct,
         activeHref,
+        activeHrefs,
         chapterLabel,
         isCurrentPageBookmarked,
       });
@@ -653,7 +589,7 @@ export function useReadingProgressCommit({
       const finalProgressPct = resolveProgressPct(exactProgressPct, baselineProgressPctRef.current);
 
       // Refresh Tier 1 derived fields + shelf place label using this exact single anchor sample.
-      const { activeHref, chapterLabel } = resolveChapterHrefAndLabel(state, targetSpineIndex, a);
+      const { activeHref, activeHrefs, chapterLabel } = resolveChapterHrefAndLabel(state, targetSpineIndex, a);
       activeHrefRef.current = activeHref;
       const isCurrentPageBookmarked = computeCurrentPageBookmarked({
         currentBookmarks: currentBookmarksRef.current,
@@ -665,6 +601,7 @@ export function useReadingProgressCommit({
       progressStore.patchDerived({
         progressPct: finalProgressPct,
         activeHref,
+        activeHrefs,
         chapterLabel,
         isCurrentPageBookmarked,
       });
@@ -905,6 +842,7 @@ export function useReadingProgressCommit({
     scheduleQuietPersist,
     syncDerivedFromChapterState,
     syncDerivedFromAnchor,
+    refreshVisibleToc,
     refreshBookmarkedState,
     persistChapterCountCache,
   };

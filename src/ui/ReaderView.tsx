@@ -110,6 +110,7 @@ import {
 import { uiText, useUiText } from "./localization/UiLanguageProvider";
 import { BookmarkRibbonLayer } from "./BookmarkRibbonLayer";
 import { pageRibbonLeft, type RibbonBookmark, type RibbonCue, type RibbonMark, type ScreenBookmarks } from "./bookmarkRibbons";
+import type { VisibleScreenTarget } from "../features/reader-runtime/visibleSpreadToc";
 
 export interface ReaderHandle {
   /** Carry an ongoing host gesture across prepared-layer promotion. */
@@ -155,6 +156,7 @@ export interface ReaderHandle {
   fragmentTextOffsets?(path: string, fragments: readonly string[]): Array<number | null> | null;
   /** ER-0145：该章 fragment 是否在当前屏（分页）或视口内（滚动）。 */
   fragmentOnCurrentPage?(path: string, fragment: string): boolean;
+  getVisibleTargets?(): readonly VisibleScreenTarget[] | null;
   /** A15：当前屏上各页和挂在上面的书签（滚动模式为屏上能看到丝带的书签）。 */
   screenBookmarks?(bookmarks: readonly RibbonBookmark[]): ScreenBookmarks | null;
   /** A15：在当前屏第 lane 页取书签位置（双页补右页用）；该页没有正文时为 null。 */
@@ -264,6 +266,8 @@ export interface ReaderViewProps {
   /** 当前章节笔记；更新仅重建 CSS Highlight，不触发章节重载。 */
   notes: ReaderNoteForPaginator[];
   onPageState(s: ChapterState): void;
+  /** A preloaded companion can appear or disappear without a page turn. */
+  onVisibleTargetsChange?(): void;
   /** Paginator display gate released after final anchor/page positioning. */
   onDisplayReady(ticket: RestoreReportTicket | null): void;
   /** A13 并排叶：本章首次显示之后，每次分页重排（窗口/字号变化）提交完成时回调；不重复 display-ready。 */
@@ -1150,6 +1154,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
   const onLayoutSettledRef = useRef(props.onLayoutSettled);
   const onSelectionContextMenuRef = useRef(props.onSelectionContextMenu);
   const onPageStateRef = useRef(props.onPageState);
+  const onVisibleTargetsChangeRef = useRef(props.onVisibleTargetsChange);
   const onIssuesRef = useRef(props.onIssues);
   const onRequestChapterRef = useRef(props.onRequestChapter);
   const onFootnoteRef = useRef(props.onFootnote);
@@ -1179,6 +1184,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
   onLayoutSettledRef.current = props.onLayoutSettled;
   onSelectionContextMenuRef.current = props.onSelectionContextMenu;
   onPageStateRef.current = props.onPageState;
+  onVisibleTargetsChangeRef.current = props.onVisibleTargetsChange;
   onIssuesRef.current = props.onIssues;
   onRequestChapterRef.current = props.onRequestChapter;
   onFootnoteRef.current = props.onFootnote;
@@ -1332,7 +1338,6 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
         }
         // 用户位置提交由 paginator 的 setUserCommitHandler 在真实落定后发出；
         // 这里只转发普通状态，绝不再按页号变化+时间窗推断用户输入。
-        onPageStateRef.current(state);
         // transient 是运动途中的页码预览，不是落定：丝带继续隐藏。
         if (state.status === "ready" && !state.transient) {
           idleGate.endHold(transientHoldKey);
@@ -1352,6 +1357,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
           // 开始移动：拼接屏另一半页不再接输入。
           for (const join of joinAttachRef.current) setJoinLive(join.slot, false);
         }
+        onPageStateRef.current(state);
         if (state.status === "ready") props.onFlowProgression?.(paginator.pageProgression);
         if (state.status !== "ready" || !state.empty || autoAdvanceRef.current) return;
         const next = nextLinearIndex(book, spineIndexRef.current, 1);
@@ -1728,6 +1734,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
                 paintHandlesRef.current.get(slot.iframe)?.setSurfaceBackground(readerSurfaceBackground(slot.iframe));
               }
               syncJoin();
+              if (isJoinHalf(slot)) onVisibleTargetsChangeRef.current?.();
               // 排好就记下精确叶数（预备层也报告，开书预备计划据此判断短章段在哪里结束）。
               const fill = fillIndex();
               if (fill) recordFill(fill, slot);
@@ -2316,10 +2323,10 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     if (!landed) {
       abortSeam();
       // 弹回也是一次落定：重新发布当前状态，后台让路的安静期从真实结束算起；丝带画回来。
+      syncJoin();
       const state = paginatorRef.current?.getStateSnapshot();
       if (state?.status === "ready") onPageStateRef.current(state);
       refreshRibbonsRef.current();
-      syncJoin();
       scheduleSeamPrewarm();
       return;
     }
@@ -2334,10 +2341,10 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     // 目标与当前章一致时不会触发 spineIndex 切换：立刻恢复，杜绝 landed=true 永久死锁。
     if (entry.targetIndex === spineIndexRef.current) {
       abortSeam();
+      syncJoin();
       const state = paginatorRef.current?.getStateSnapshot();
       if (state?.status === "ready") onPageStateRef.current(state);
       refreshRibbonsRef.current();
-      syncJoin();
       return;
     }
     entry.landed = true;
@@ -2347,10 +2354,10 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     entry.landedWatchdog = setTimeout(() => {
       if (seamRef.current !== entry || !entry.landed) return;
       abortSeam();
+      syncJoin();
       const state = paginatorRef.current?.getStateSnapshot();
       if (state?.status === "ready") onPageStateRef.current(state);
       refreshRibbonsRef.current();
-      syncJoin();
     }, 1200);
     if (forward) onRequestChapterRef.current(entry.targetIndex);
     else onRequestChapterRef.current(entry.targetIndex, { atEnd: true });
@@ -2973,10 +2980,12 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
 
   const dropJoinSlot = (slot: PaginatorSlot): void => {
     if (!joinAttachRef.current.some((join) => join.slot === slot)) return;
+    const visible = isJoinHalf(slot);
     releaseJoinFrame(slot);
     joinAttachRef.current = joinAttachRef.current.filter((join) => join.slot !== slot);
     paginatorRef.current?.setMotionCompanions?.(joinAttachRef.current.map((join) => ({ element: join.slot.iframe, page: join.joinPage })));
     setJoinMarker(joinAttachRef.current.length > 0);
+    if (visible) onVisibleTargetsChangeRef.current?.();
   };
 
   /** 撤下全部拼接（导航、普通联动、重排前）。 */
@@ -4308,6 +4317,31 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       },
       fragmentOnCurrentPage(path, fragment) {
         return paginatorRef.current?.fragmentOnCurrentPage(path, fragment) ?? false;
+      },
+      getVisibleTargets() {
+        const active = activeSlotRef.current;
+        const p = paginatorRef.current;
+        if (!active || !p || active.spineIndex === null || !active.path || !active.ready || active.state.status !== "ready") return null;
+        const { path, spineIndex, state } = active;
+        const primary: VisibleScreenTarget = {
+          spineIndex, path, page: state.mode === "scroll" ? null : p.currentPage,
+          effectiveColumns: state.effectiveColumns,
+          containsFragment: f => p.fragmentOnCurrentPage(path, f),
+          fragmentLane: f => p.fragmentLaneOnCurrentPage(path, f),
+          fragmentTextOffsets: fs => p.fragmentTextOffsets(path, fs),
+          get readingTextOffset() { return p.getReadingAnchor()?.textOffset ?? null; },
+        };
+        const join = joinAttachRef.current.find(({ slot }) => isJoinHalf(slot));
+        if (!join) return [primary];
+        const other = join.slot.paginator!;
+        const otherPath = join.slot.path!;
+        const companion: VisibleScreenTarget = {
+          spineIndex: join.slot.spineIndex!, path: otherPath, page: join.neighborPage,
+          containsFragment: f => other.fragmentOnCurrentPage(otherPath, f),
+          fragmentTextOffsets: fs => other.fragmentTextOffsets(otherPath, fs),
+          get readingTextOffset() { return other.getReadingAnchor()?.textOffset ?? null; },
+        };
+        return join.side === -1 ? [companion, primary] : [primary, companion];
       },
       resolveBookmarkPage(bookmark) {
         return paginatorRef.current?.resolveBookmarkPage?.(bookmark) ?? bookmark.page ?? null;

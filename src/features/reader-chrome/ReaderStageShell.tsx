@@ -284,6 +284,7 @@ export interface ReaderStageShellProps {
   readonly readerIdleGate: InteractionIdleGate;
   readonly tapRegions: PlatformPreferences["tapRegions"];
   readonly onPageState: ReaderChapterCallbacks["onPageState"];
+  readonly onVisibleTargetsChange: ReaderViewProps["onVisibleTargetsChange"];
   readonly onVisibleChapterChange: ReaderChapterCallbacks["handleVisibleChapterChange"];
   readonly onReaderDisplayReady: ReaderChapterCallbacks["handleReaderDisplayReady"];
   readonly onRequestChapter: ReaderChapterCallbacks["handleRequestChapter"];
@@ -396,6 +397,7 @@ export const ReaderStageShell = memo(function ReaderStageShell({
   readerIdleGate,
   tapRegions,
   onPageState,
+  onVisibleTargetsChange,
   onVisibleChapterChange,
   onReaderDisplayReady,
   onRequestChapter,
@@ -741,6 +743,7 @@ export const ReaderStageShell = memo(function ReaderStageShell({
                 notesForChapter: annotations.visibleNotesForChapter,
                 onSelectionContextMenu: handleSelectionContextMenu,
                 onPageState,
+                onVisibleTargetsChange,
                 onVisibleChapterChange,
                 onDisplayReady: onReaderDisplayReady,
                 onRequestChapter,

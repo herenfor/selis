@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TocNode } from "../core/types";
-import { activeTocEntry, indexToc, pickTocAnchor, tocAnchorKey, tocAnchorsForPath, tocOffsets, tocWindow, visibleTocRows } from "./sidebarToc";
+import { activeTocEntries, activeTocEntry, indexToc, pickTocAnchor, tocAnchorKey, tocAnchorsForPath, tocOffsets, tocWindow, visibleTocRows } from "./sidebarToc";
 
 const node = (label: string, href: string, children: TocNode[] = []): TocNode => ({ label, href, children });
 
@@ -63,6 +63,13 @@ describe("TOC position inside one file (ER-0145)", () => {
   ]);
   const anchors = tocAnchorsForPath(index, "part.html");
   const offsets = [100, 500, 500, 2000];
+
+  it("switches between in-file entries and deduplicates fallback keys in reading order", () => {
+    const hrefs = ["part.html#c1s", "part.html#c2", "part.html"];
+    expect(hrefs.map(href => activeTocEntry(index, href)?.node.label)).toEqual(["I.1", "II", "Title"]);
+    const entries = activeTocEntries(index, ["part.html#c2", "part.html#unknown", "missing.html", "part.html", "part.html#c2"]);
+    expect(entries.map(entry => entry.node.label)).toEqual(["II", "Title"]);
+  });
 
   it("lists the file's anchors in TOC order without the anchorless entry or other files", () => {
     expect(anchors).toEqual(["toc", "c1", "c1s", "c2"]);

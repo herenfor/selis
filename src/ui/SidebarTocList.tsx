@@ -17,9 +17,10 @@ export interface TocLocateRequest {
  * While not `live` (drawer closed or only prepared) it keeps its rows but does
  * not scroll, center, measure or write the remembered position.
  */
-export function SidebarTocList({ rows, activeKey, nested, filtering, memory, live = true, follow, locate, onLocate, onToggle, onNavigate }: {
+export function SidebarTocList({ rows, activeKey, activeKeys, nested, filtering, memory, live = true, follow, locate, onLocate, onToggle, onNavigate }: {
   rows: readonly TocRow[];
   activeKey?: string;
+  activeKeys?: ReadonlySet<string>;
   nested: boolean;
   filtering: boolean;
   memory: SidebarNavigationMemory;
@@ -189,7 +190,7 @@ export function SidebarTocList({ rows, activeKey, nested, filtering, memory, liv
     {virtual && <div aria-hidden="true" style={{ height: offsets[rendered.start] }} />}
     {rows.slice(rendered.start, rendered.end).map(row => {
       const { entry, parent, open, position, siblings } = row, { node, key, level } = entry;
-      const active = key === activeKey, canToggle = parent && !filtering;
+      const active = activeKeys ? activeKeys.has(key) : key === activeKey, canToggle = parent && !filtering;
       return <div key={key} data-toc-key={key} data-toc-level={Math.min(level, 3)}
         className={`sidebar-toc-item level-${Math.min(level, 3)}${active ? " active" : ""}${node.disabled ? " disabled" : ""}${nested ? " has-toggle-column" : ""}`}
         style={{ paddingLeft: (nested ? 4 : 14) + level * 16 }}

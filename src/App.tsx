@@ -346,7 +346,7 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
     handleHistoryBack: navigation.handleHistoryBack, handleHistoryForward: navigation.handleHistoryForward,
     handleBookmarkButton: annotations.handleBookmarkButton, undoBookmarkRemoval: annotations.undoBookmarkRemoval,
     handleToggleBookmarks: annotations.handleToggleBookmarks, handleToggleSidebar: chrome.handleToggleSidebar,
-    toggleFullscreen: chrome.toggleFullscreen, handleTocNavigate: navigation.handleTocNavigate, t,
+    toggleFullscreen: chrome.toggleFullscreen, handleTocNavigate: navigation.navigateHrefWithHistory, t,
   });
   const lifecycle = useAppLifecyclePersistence({
     runtime, responsive, view, viewRef, foreground, isSidebarOpen: chrome.isSidebarOpen,
@@ -519,6 +519,7 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
             onBackgroundDisplayReady={session.recordBackgroundDisplayReady} sidebarDock={chrome.sidebarDock}
             readerIdleGate={chrome.readerIdleGate} tapRegions={chrome.tapRegions}
             onPageState={chapterCallbacks.onPageState} onVisibleChapterChange={chapterCallbacks.handleVisibleChapterChange}
+            onVisibleTargetsChange={session.refreshVisibleToc}
             onReaderDisplayReady={chapterCallbacks.handleReaderDisplayReady}
             onRequestChapter={chapterCallbacks.handleRequestChapter} onIssues={chrome.handleIssues}
             onInternalNavigate={navigation.handleInternalNavigate} onCaptureReaderHistory={navigation.captureReaderHistory}
@@ -529,7 +530,7 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
             overlayHoverRef={overlayHoverRef} onImageActivation={chrome.handleImageActivation}
             imageRequest={chrome.imageRequest} onCloseImageOverlay={chrome.closeImageOverlay}
             onSaveViewerImage={chrome.handleSaveViewerImage} currentReaderPosition={navigation.currentReaderPosition}
-            commitReaderHistorySnapshot={navigation.commitReaderHistorySnapshot} onTocNavigate={navigation.handleTocNavigate}
+            commitReaderHistorySnapshot={navigation.commitReaderHistorySnapshot} onTocNavigate={navigation.navigateHrefWithHistory}
             onPreciseNavigationStatus={chapterCallbacks.handlePreciseNavigationStatus}
             onContentFractionSettled={navigation.handleContentFractionSettled}
             onContentFractionCancelled={navigation.handleContentFractionCancelled}
@@ -547,7 +548,7 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
         spineIndex={spineIndex} spineLinear={countsAndAxis.spineLinear} chapterBaseLabel={countsAndAxis.chapterBaseLabel}
         baselineProgressPct={bookSession.baselineProgressPctRef.current} contentAxis={bookSession.contentAxis}
         chapterTicks={countsAndAxis.chapterTicks} progressStore={progressStore} settings={settings}
-        settingsActions={settingsActions} readerRef={readerRef} onTocNavigate={navigation.handleTocNavigate}
+        settingsActions={settingsActions} readerRef={readerRef} onTocNavigate={navigation.navigateHrefWithHistory}
         onCommitSeek={navigation.handleCommitSeek} onScrubPreviewChange={navigation.handleScrubPreviewChange}
         mobileChrome={mobileChrome} readerToolsVisible={readerToolsVisible} readerZenMode={chrome.readerZenMode}
         onReaderZenModeChange={chrome.changeReaderZenMode} isFullscreen={chrome.isFullscreen}

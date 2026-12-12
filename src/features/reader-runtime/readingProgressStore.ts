@@ -17,6 +17,7 @@ export interface ReadingProgressSnapshot {
   readonly scrubUiState: ScrubUiState;
   readonly progressPct: number;
   readonly activeHref: string | undefined;
+  readonly activeHrefs: readonly string[];
   readonly chapterLabel: string;
   readonly isCurrentPageBookmarked: boolean;
 }
@@ -57,6 +58,10 @@ export interface ProgressLifecycleFlushOptions {
   readonly targetDocument?: Document;
   readonly targetWindow?: Window;
   readonly force?: boolean;
+}
+
+function sameStringArray(a: readonly string[], b: readonly string[]): boolean {
+  return a === b || (a.length === b.length && a.every((value, i) => value === b[i]));
 }
 
 function sameOptionalNumber(a: number | undefined, b: number | undefined): boolean {
@@ -186,6 +191,7 @@ export class ReadingProgressStore {
     scrubUiState: initialScrubUi(0),
     progressPct: 0,
     activeHref: undefined,
+    activeHrefs: [],
     chapterLabel: "",
     isCurrentPageBookmarked: false,
   };
@@ -285,7 +291,7 @@ export class ReadingProgressStore {
     patch: Partial<
       Pick<
         ReadingProgressSnapshot,
-        "progressPct" | "activeHref" | "chapterLabel" | "isCurrentPageBookmarked"
+        "progressPct" | "activeHref" | "activeHrefs" | "chapterLabel" | "isCurrentPageBookmarked"
       >
     >,
   ): void {
@@ -294,6 +300,8 @@ export class ReadingProgressStore {
       patch.progressPct !== undefined ? patch.progressPct : prev.progressPct;
     const nextActiveHref =
       "activeHref" in patch ? patch.activeHref : prev.activeHref;
+    const nextActiveHrefs = patch.activeHrefs && !sameStringArray(prev.activeHrefs, patch.activeHrefs)
+      ? patch.activeHrefs : prev.activeHrefs;
     const nextChapterLabel =
       patch.chapterLabel !== undefined ? patch.chapterLabel : prev.chapterLabel;
     const nextBookmarked =
@@ -304,6 +312,7 @@ export class ReadingProgressStore {
     if (
       Object.is(prev.progressPct, nextProgressPct) &&
       Object.is(prev.activeHref, nextActiveHref) &&
+      prev.activeHrefs === nextActiveHrefs &&
       Object.is(prev.chapterLabel, nextChapterLabel) &&
       Object.is(prev.isCurrentPageBookmarked, nextBookmarked)
     ) {
@@ -314,6 +323,7 @@ export class ReadingProgressStore {
       ...prev,
       progressPct: nextProgressPct,
       activeHref: nextActiveHref,
+      activeHrefs: nextActiveHrefs,
       chapterLabel: nextChapterLabel,
       isCurrentPageBookmarked: nextBookmarked,
     };
@@ -357,6 +367,7 @@ export class ReadingProgressStore {
       readonly progressPct?: number;
       readonly chapterLabel?: string;
       readonly activeHref?: string;
+      readonly activeHrefs?: readonly string[];
     },
   ): void {
     this.cancelPendingPersist();
@@ -365,6 +376,7 @@ export class ReadingProgressStore {
       scrubUiState: initialScrubUi(session),
       progressPct: initial?.progressPct ?? 0,
       activeHref: initial?.activeHref,
+      activeHrefs: initial?.activeHrefs ?? (initial?.activeHref ? [initial.activeHref] : []),
       chapterLabel: initial?.chapterLabel ?? "",
       isCurrentPageBookmarked: false,
     };

@@ -675,6 +675,7 @@ describe("ReadingProgressStore", () => {
       scrubUiState: initialScrubUi(2),
       progressPct: 10,
       activeHref: "ch1.xhtml",
+      activeHrefs: ["ch1.xhtml"],
       chapterLabel: "Ch 1",
       isCurrentPageBookmarked: false,
     });
@@ -682,6 +683,24 @@ describe("ReadingProgressStore", () => {
     vi.advanceTimersByTime(600);
     expect(onPersist).not.toHaveBeenCalled();
     unsub();
+  });
+
+  it("keeps equal TOC projections referentially stable and only publishes changes", () => {
+    const store = new ReadingProgressStore();
+    const listener = vi.fn();
+    const activeHrefs = ["a.xhtml", "b.xhtml"];
+    expect(store.getSnapshot().activeHrefs).toEqual([]);
+    store.patchDerived({ activeHrefs });
+    store.subscribe(listener);
+    store.patchDerived({ activeHrefs: [...activeHrefs] });
+    expect(listener).not.toHaveBeenCalled();
+    store.patchDerived({ activeHrefs: [...activeHrefs], progressPct: 10 });
+    expect(store.getSnapshot().activeHrefs).toBe(activeHrefs);
+    store.patchDerived({ activeHrefs: ["a.xhtml"] });
+    expect(listener).toHaveBeenCalledTimes(2);
+    expect(store.getSnapshot().activeHrefs).toEqual(["a.xhtml"]);
+    store.resetSession(2);
+    expect(store.getSnapshot().activeHrefs).toEqual([]);
   });
 
   it("deduplicates identical chapterState and derived patches", () => {
@@ -851,6 +870,7 @@ describe("ReadingProgressStore", () => {
       anchorText: null,
     };
     const readReaderPosition = vi.fn<ReadReaderPosition>(() => positionSnapshot);
+    const getVisibleTargets = vi.fn<NonNullable<ReaderHandle["getVisibleTargets"]>>(() => null);
 
     let counts = createChapterCountCollection(1, [true, true]);
     counts = applyChapterCount(counts, 1, 0, 1000, "estimated").collection;
@@ -878,7 +898,7 @@ describe("ReadingProgressStore", () => {
       const currentShelfIdRef = useRef<string | null>("book-1");
       const bookRef = useRef<Book | null>(book);
       const spineIndexRef = useRef(1);
-      const readerRef = useRef<ReaderHandle | null>(null);
+      const readerRef = useRef<ReaderHandle | null>({ getVisibleTargets } as unknown as ReaderHandle);
       const readerDisplayReadyRef = useRef(true);
       const restoreGateRef = useRef(null);
       const suppressShelfProgressRef = useRef(false);
@@ -951,6 +971,23 @@ describe("ReadingProgressStore", () => {
     try {
       await dom.render(createElement(CommitHost));
       readReaderPosition.mockClear();
+
+      const previous = { spineIndex: 0, path: "OEBPS/ch0.xhtml", page: 3 };
+      const active = { spineIndex: 1, path: "OEBPS/ch1.xhtml", page: 0 };
+      const spread = readyState({ effectiveColumns: 2 });
+      getVisibleTargets.mockReturnValue([previous, active]);
+      api.commit.syncDerivedFromChapterState({ ...spread, transient: true });
+      expect(getVisibleTargets).not.toHaveBeenCalled();
+      api.commit.syncDerivedFromChapterState(spread);
+      expect(api.state.progressStore.getSnapshot()).toMatchObject({ activeHref: active.path, activeHrefs: [previous.path, active.path] });
+      getVisibleTargets.mockReturnValue([active]);
+      api.commit.syncDerivedFromChapterState(spread);
+      expect(api.state.progressStore.getSnapshot().activeHrefs).toEqual([active.path]);
+      getVisibleTargets.mockReturnValue([previous, active]);
+      api.commit.refreshVisibleToc();
+      expect(api.state.progressStore.getSnapshot().activeHrefs).toEqual([previous.path, active.path]);
+      expect(readReaderPosition).not.toHaveBeenCalled();
+      getVisibleTargets.mockReturnValue(null);
 
       // P1 #1: Scroll back from last chapter (atEnd: true, 100%) into chapter 0 (atEnd: false)
       // even when spineIndexRef has not caught up yet (sub-frame scroll -> hide/exit race).

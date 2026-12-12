@@ -117,6 +117,7 @@ describe("P2-03 App assembly shell & rerender boundaries", () => {
           storeApi!.progressStore.patchDerived({
             progressPct: Math.round((page / 60) * 100),
             activeHref: `chapter1.xhtml#p${page}`,
+            activeHrefs: [`chapter1.xhtml#p${page}`, `chapter1.xhtml#p${page + 1}`],
             isCurrentPageBookmarked: page % 2 === 0,
           });
         }

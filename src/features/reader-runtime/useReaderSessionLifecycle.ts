@@ -383,6 +383,7 @@ export function useReaderSessionLifecycle({
     scheduleQuietPersist,
     syncDerivedFromChapterState,
     syncDerivedFromAnchor,
+    refreshVisibleToc,
     persistChapterCountCache,
   } = useReadingProgressCommit({
     progressStore,
@@ -823,6 +824,7 @@ export function useReaderSessionLifecycle({
     readerOpeningCreator,
     bookWarning,
     bookWarningReport,
+    refreshVisibleToc,
     persistChapterCountCache,
     keptTabs,
     recordBackgroundPageState,

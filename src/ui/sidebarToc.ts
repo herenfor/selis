@@ -39,6 +39,15 @@ export function activeTocEntry(index: TocIndex, href?: string): IndexedTocNode |
   return group && ((anchor ? group.anchors.get(anchor) : undefined) ?? group.start ?? group.first);
 }
 
+export function activeTocEntries(index: TocIndex, hrefs: readonly string[]): IndexedTocNode[] {
+  const entries = new Map<string, IndexedTocNode>();
+  for (const href of hrefs) {
+    const entry = activeTocEntry(index, href);
+    if (entry) entries.set(entry.key, entry);
+  }
+  return [...entries.values()];
+}
+
 /** In-file TOC anchors of `path`, TOC order; the file's own (anchorless) entry is not listed. */
 export function tocAnchorsForPath(index: TocIndex, path: string): string[] {
   return [...(index.paths.get(path)?.anchors.keys() ?? [])].filter(anchor => anchor !== "");

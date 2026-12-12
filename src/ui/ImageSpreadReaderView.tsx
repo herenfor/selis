@@ -3,7 +3,7 @@ import { pageAxisSign } from "../render/pagedDirection";
 import { installPagedSwipe } from "../render/pagedSwipe";
 import { installPlainTap, type PlainTapHandlers } from "../render/plainTap";
 import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ForwardRefExoticComponent, type RefAttributes } from "react";
-import { nextLinearIndex } from "../core/book";
+import { nextLinearIndex, spineItemPath } from "../core/book";
 import type { ChapterState } from "../render/paginator";
 import type { BoundarySwipePreview, ReaderHandle, ReaderViewProps } from "./ReaderView";
 import type { SingleLeafSpread } from "./singleLeafSpreads";
@@ -288,6 +288,17 @@ export const ImageSpreadReaderView = forwardRef<ReaderHandle, Props>(function Im
     seekContentFraction: (target, token) => { cancelPairSeam(); return active()?.seekContentFraction?.(target, token); },
     diagnose: () => `image spread ${latest.current.spread.left}/${latest.current.spread.right ?? "blank"}\n${active()?.diagnose() ?? ""}`,
     getReadingAnchor: () => active()?.getReadingAnchor() ?? null,
+    getVisibleTargets() {
+      if (!readyRef.current) return null;
+      const { book, spread: { left, right } } = latest.current;
+      const leaf = (spineIndex: number, handle: ReaderHandle | null) => {
+        const path = spineItemPath(book, spineIndex)!;
+        return { spineIndex, path, page: 0, containsFragment: (f: string) =>
+          f === "" || (handle?.fragmentOnCurrentPage?.(path, f) ?? false) };
+      };
+      const first = leaf(left, leftHandle.current);
+      return right === null ? [first] : [first, leaf(right, rightHandle.current)];
+    },
     resolveBookmarkPage: (bookmark) => active()?.resolveBookmarkPage?.(bookmark) ?? null,
     // Leaf order is reading order: the first leaf is lane 0 wherever it sits.
     pageMotionIdle: () => livePairSeam() === null &&

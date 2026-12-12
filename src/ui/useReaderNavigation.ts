@@ -18,6 +18,7 @@ import {
 } from "./readerNavigationHistory";
 import type { ContentAxis, ScrubToken, ScrubUiEvent, ScrubUiState } from "./readerProgressAxis";
 import type { ProgressFlushReason } from "../features/reader-runtime/readingProgressStore";
+import { isHrefOnVisibleScreen } from "../features/reader-runtime/visibleSpreadToc";
 import type { ReaderHandle } from "./ReaderView";
 import type { SidebarNavigationMemory } from "./sidebarSwipe";
 import type { ReaderSessionHost } from "./useReaderSession";
@@ -328,8 +329,7 @@ export function useReaderNavigation({
     return false;
   }, [book, spineIndex]);
 
-  /** 侧边目录入口：先记录一次，再执行跳转。 */
-  const handleTocNavigate = useCallback((href: string): boolean => {
+  const navigateHrefWithHistory = useCallback((href: string): boolean => {
     if (!book) return false;
     const target = spineIndexForPath(book, href);
     if (target < 0) return false;
@@ -348,7 +348,14 @@ export function useReaderNavigation({
     }
     captureReaderHistory(href);
     return navigateReaderHref(href);
-  }, [book, captureReaderHistory, navigateReaderHref, spineIndex, currentReaderPosition, commitReaderHistorySnapshot]);
+  }, [book, captureReaderHistory, navigateReaderHref, spineIndex, currentReaderPosition, commitReaderHistorySnapshot,
+    readerDisplayReadyRef, navigationPendingRef]);
+
+  const handleTocNavigate = useCallback((href: string): boolean => {
+    if (book && readerDisplayReadyRef.current && !navigationPendingRef.current &&
+        isHrefOnVisibleScreen(book, href, readerRef.current?.getVisibleTargets?.() ?? null)) return false;
+    return navigateHrefWithHistory(href);
+  }, [book, readerDisplayReadyRef, navigationPendingRef, readerRef, navigateHrefWithHistory]);
 
   const handleCommitSeek = useCallback((ratio: number) => {
     const r = Math.max(0, Math.min(1, ratio));
@@ -398,7 +405,7 @@ export function useReaderNavigation({
                 target: { key: target.key, spineIndex: target.spineIndex, fraction: target.fraction },
                 token,
               };
-              if (handleTocNavigate(href)) return; // Settle only after the target chapter and page are ready.
+              if (navigateHrefWithHistory(href)) return; // Settle only after the target chapter and page are ready.
             }
             pendingChapterSeekRef.current = null;
             dropTocFollowSeek(token);
@@ -424,7 +431,9 @@ export function useReaderNavigation({
       });
       dispatchReaderSession({ type: "scrub-local-settled" });
     }
-  }, [settings.readingMode, handleTocNavigate, dispatchScrub, dispatchReaderSession, releaseRestoreForExplicitNavigation, dropTocFollowSeek]);
+  }, [settings.readingMode, navigateHrefWithHistory, dispatchScrub, dispatchReaderSession, releaseRestoreForExplicitNavigation,
+    dropTocFollowSeek, activeHrefRef, bookRef, contentAxisRef, onFlushProgressRef, pendingChapterSeekRef, readerDisplayReadyRef,
+    readerRef, scrubRequestIdRef, scrubSessionRef, setReaderNotice, sidebarNavigationMemoryRef, spineIndexRef, tocFollowSeekRef]);
 
   const handleScrubPreviewChange = useCallback((ratio: number | null) => {
     dispatchScrub({
@@ -697,6 +706,7 @@ export function useReaderNavigation({
     commitReaderHistorySnapshot,
     handleFootnoteAnchor,
     navigateReaderHref,
+    navigateHrefWithHistory,
     handleTocNavigate,
     handleCommitSeek,
     handleScrubPreviewChange,

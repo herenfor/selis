@@ -5,6 +5,7 @@ import { SidebarDrawer, type SidebarDrawerProps } from "./SidebarDrawer";
 import { createSidebarNavigationMemory } from "./sidebarSwipe";
 import { installMenuEdgeFades } from "./scrollEdgeFade";
 import { createReactDomHarness } from "../test/reactDomHarness";
+import { ReadingProgressStore } from "../features/reader-runtime/readingProgressStore";
 import type { TocNode } from "../core/types";
 
 const sampleToc: TocNode[] = [
@@ -329,6 +330,28 @@ describe("Zen UI SidebarDrawer 组件与交互契约（Packet B）", () => {
       };
       return { dom, memory, onNavigateToc, render, tab, pane, active, locate, input, scroll, getStyle };
     }
+
+    it("reveals both active branches and centers Locate on the primary leaf", async () => {
+      const { dom, memory, render, pane, locate, scroll } = setup();
+      const progressStore = new ReadingProgressStore();
+      const nested = [...toc];
+      const previous = "c139.xhtml#end";
+      nested[139] = { ...toc[139], children: [{ label: "End", href: previous, children: [] }] };
+      progressStore.patchDerived({ activeHref: sectionHref, activeHrefs: [previous, sectionHref] });
+      const keys = () => Array.from(pane().querySelectorAll('.active[aria-current="location"]'), el => el.getAttribute("data-toc-key"));
+      try {
+        await render({ toc: nested, progressStore });
+        expect(keys()).toEqual(["139.0", sectionKey]);
+        expect(memory.tocExpanded).toEqual(new Set(["139", "140", "140.0"]));
+        expect(memory.tocLastActiveKey).toBe(sectionKey);
+        expect(pane().scrollTop).toBe(centered(143));
+        await scroll(200);
+        await dom.click(locate());
+        expect(pane().scrollTop).toBe(centered(143));
+        await dom.run(() => progressStore.patchDerived({ activeHrefs: [sectionHref] }));
+        expect(keys()).toEqual([sectionKey]);
+      } finally { await dom.dispose(); }
+    });
 
     it("keeps the toolbar outside the edge-fading scroller and hides both under one tabpanel", async () => {
       const { dom, render, tab, pane, locate, input, scroll } = setup();

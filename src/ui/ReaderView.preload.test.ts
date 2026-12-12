@@ -221,6 +221,40 @@ describe("ReaderView preload settings lifecycle", () => {
     expect(active.load).toHaveBeenCalledOnce();
   });
 
+  it("exposes only a static joined companion and refreshes the TOC when it finishes preloading", async () => {
+    const ref = createRef<ReaderHandle>();
+    const onVisibleTargetsChange = vi.fn();
+    const settings = { ...props.settings, columnsPerView: 2, turnAnimation: "slide", seamlessChapterTurn: true } as const;
+    await dom.render(createElement(ReaderView, { ...props, ref, settings, onVisibleTargetsChange }));
+    const targets = () => ref.current!.getVisibleTargets!();
+    expect(targets()).toBeNull();
+    const prepare = (p: MockPaginator, leadingBlankColumns: number) => {
+      dom.metrics(p.callbacks.iframe, { clientWidth: 800, clientHeight: 600 });
+      Object.assign(p, {
+        pageMotionIdle: true, chapterFillRequested: true, spreadLaneSplitX: () => 400,
+        contentLeafLayout: { leadingBlankColumns, contentLeafCount: 3, joinable: true },
+        fragmentOnCurrentPage: (path: string, f: string) => p.path === path && p.currentPage === (f ? 1 : 0),
+        clearTextSelection: vi.fn(),
+      });
+    };
+    const active = instances.find(p => !p.disposed && p.path === "0.xhtml")!;
+    prepare(active, 0);
+    active.currentPage = 1;
+    await finish(active);
+    expect(targets()).toHaveLength(1);
+    const next = instances.find(p => !p.disposed && p.path === "1.xhtml")!;
+    prepare(next, 1);
+    vi.mocked(props.onPageState).mockClear();
+    await act(async () => { next.finish(); });
+    expect(onVisibleTargetsChange).toHaveBeenCalledOnce();
+    expect(props.onPageState).not.toHaveBeenCalled();
+    expect(targets()!.map(t => [t.path, t.page, t.containsFragment!("")])).toEqual([
+      ["0.xhtml", 1, false], ["1.xhtml", 0, true],
+    ]);
+    Object.assign(active, { pageMotionIdle: false });
+    expect(targets()).toHaveLength(1);
+  });
+
   it("promotes a ready non-adjacent TOC target and applies the fragment before publishing ready", async () => {
     await render();
     const active = instances[0];

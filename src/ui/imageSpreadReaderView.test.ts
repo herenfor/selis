@@ -1,4 +1,4 @@
-import { createElement, forwardRef, useEffect, useImperativeHandle } from "react";
+import { createElement, createRef, forwardRef, useEffect, useImperativeHandle } from "react";
 import { expect, it, vi } from "vitest";
 import type { Book } from "../core/types";
 import { DEFAULT_SETTINGS } from "../render/settings";
@@ -365,9 +365,11 @@ it("re-pairs both leaves after a relayout and places the second leaf by its own 
   const dom = createReactDomHarness();
   const layouts = new Map<number, { columnStep: number } | "pending" | null>([[0, { columnStep: 812 }], [1, { columnStep: 800 }]]);
   const settled = new Map<number, () => void>();
+  let loading!: () => void;
   const LayoutPage = forwardRef<ReaderHandle, ReaderViewProps>(function LayoutPage(props, ref) {
     useImperativeHandle(ref, () => ({ spreadLeafLayout: () => layouts.get(props.spineIndex) ?? null }) as unknown as ReaderHandle, [props.spineIndex]);
     settled.set(props.spineIndex, () => props.onLayoutSettled?.());
+    loading = () => props.onPageState({ status: "loading" });
     useEffect(() => {
       props.onPageState({ status: "ready", pageCount: 1, currentPage: 0, empty: false, effectiveColumns: 2 } as ChapterState);
       props.onDisplayReady(null);
@@ -376,8 +378,13 @@ it("re-pairs both leaves after a relayout and places the second leaf by its own 
   });
   const onDisplayReady = vi.fn();
   const onUnsupported = vi.fn();
+  const ref = createRef<ReaderHandle>();
   const props = {
-    book: { spine: [0, 1, 2].map((id) => ({ idref: String(id), linear: true })) } as Book,
+    ref,
+    book: {
+      opfPath: "content.opf", spine: [0, 1, 2].map(id => ({ idref: String(id), linear: true })),
+      manifest: new Map([["0", { href: "cover.xhtml" }], ["1", { href: "titlepage.xhtml" }]]),
+    } as Book,
     spineIndex: 0, spread: { left: 0, right: 1 },
     settings: { ...DEFAULT_SETTINGS, columnsPerView: 2 as const },
     userFonts: [], notes: [], anchorNonce: 0, startAtEnd: { nonce: 0, atEnd: false },
@@ -393,6 +400,10 @@ it("re-pairs both leaves after a relayout and places the second leaf by its own 
     await dom.render(createElement(ImageSpreadReaderView, props));
     expect(spread().getAttribute("data-image-spread-ready")).toBe("true");
     expect(secondShift()).toBe("translateX(800px)"); // its own step, not the first leaf's 812
+    const targets = ref.current!.getVisibleTargets!()!;
+    expect(targets.map(t => [t.spineIndex, t.path, t.page, t.containsFragment!("")])).toEqual([
+      [0, "cover.xhtml", 0, true], [1, "titlepage.xhtml", 0, true],
+    ]);
     expect(onDisplayReady).toHaveBeenCalledTimes(1);
 
     // Window restored: the first leaf has relaid out, the second has not yet.
@@ -400,11 +411,13 @@ it("re-pairs both leaves after a relayout and places the second leaf by its own 
     layouts.set(1, "pending");
     await dom.run(() => settled.get(0)!());
     expect(spread().getAttribute("data-image-spread-ready")).toBe("false");
+    expect(ref.current!.getVisibleTargets!()).toBeNull();
 
     layouts.set(1, { columnStep: 500 });
     await dom.run(() => settled.get(1)!());
     expect(spread().getAttribute("data-image-spread-ready")).toBe("true");
     expect(secondShift()).toBe("translateX(500px)");
+    expect(ref.current!.getVisibleTargets!()).toHaveLength(2);
     expect(onDisplayReady).toHaveBeenCalledTimes(1); // a relayout is not a second display-ready
     expect(onUnsupported).not.toHaveBeenCalled();
 
@@ -412,6 +425,8 @@ it("re-pairs both leaves after a relayout and places the second leaf by its own 
     layouts.set(1, null);
     await dom.run(() => settled.get(1)!());
     expect(onUnsupported).toHaveBeenCalledTimes(1);
+    await dom.run(loading);
+    expect(ref.current!.getVisibleTargets!()).toBeNull();
   } finally {
     await dom.dispose();
   }

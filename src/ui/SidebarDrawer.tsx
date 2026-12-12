@@ -5,7 +5,7 @@ import { isComposingKey } from "./keyboard";
 import { navigateByArrow } from "./controls/arrowNavigation";
 import type { TocNode } from "../core/types";
 import { sortNotesNewestFirst, TOC_EXPAND_ALL_LIMIT, type NoteViewModel } from "./sidebarModel";
-import { activeTocEntry, indexToc, visibleTocRows, type IndexedTocNode } from "./sidebarToc";
+import { activeTocEntries, activeTocEntry, indexToc, visibleTocRows, type IndexedTocNode } from "./sidebarToc";
 import { SidebarTocList, type TocLocateRequest } from "./SidebarTocList";
 import type { Bookmark } from "./shelf";
 import { ArrowLeftIcon, CloseIcon, LocateIcon, PinIcon, TrashIcon } from "./readerIcons";
@@ -74,7 +74,7 @@ export interface SidebarDrawerProps {
   toc: TocNode[];
   activeHref?: string;
   onNavigateToc: (href: string) => void;
-  /** Tier 1 外部阅读进度 Store（可选，仅订阅 activeHref 以免滚动/翻页触发抽屉重绘） */
+  /** Tier 1 外部阅读进度 Store（仅订阅当前目录项） */
   progressStore?: ReadingProgressStore;
 
   // 书签数据
@@ -99,12 +99,16 @@ export interface SidebarDrawerProps {
 
 const NO_PENDING_DELETES: ReadonlyMap<string, number> = new Map();
 const NO_DELETED_NOTES: readonly NoteViewModel[] = [];
+const NO_HREFS: readonly string[] = [];
 const selectSidebarActiveHref = (s: ReadingProgressSnapshot): string | undefined => s.activeHref;
+const selectSidebarActiveHrefs = (s: ReadingProgressSnapshot): readonly string[] => s.activeHrefs;
 
-function expandTocAncestors(expanded: ReadonlySet<string>, entry?: IndexedTocNode): ReadonlySet<string> {
+function expandTocAncestors(expanded: ReadonlySet<string>, entries: readonly IndexedTocNode[]): ReadonlySet<string> {
   let next: Set<string> | undefined;
-  for (let parent = entry?.parent; parent; parent = parent.parent) {
-    if (!expanded.has(parent.key)) (next ??= new Set(expanded)).add(parent.key);
+  for (const entry of entries) {
+    for (let parent = entry.parent; parent; parent = parent.parent) {
+      if (!expanded.has(parent.key)) (next ??= new Set(expanded)).add(parent.key);
+    }
   }
   return next ?? expanded;
 }
@@ -149,10 +153,13 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
   onUndoDeleteNote,
 }) => {
   const { t } = useUiText();
-  const storeActiveHref = useReadingProgressSelector(progressStore, selectSidebarActiveHref, activeHref);
-  const resolvedActiveHref = progressStore && storeActiveHref !== undefined ? storeActiveHref : activeHref;
+  const resolvedActiveHref = useReadingProgressSelector(progressStore, selectSidebarActiveHref, activeHref) ?? activeHref;
+  const activeHrefs = useReadingProgressSelector(progressStore, selectSidebarActiveHrefs, NO_HREFS);
   const tocIndex = useMemo(() => indexToc(toc), [toc]);
   const activeEntry = useMemo(() => activeTocEntry(tocIndex, resolvedActiveHref), [tocIndex, resolvedActiveHref]);
+  const activeEntries = useMemo(() => activeHrefs.length ? activeTocEntries(tocIndex, activeHrefs) : activeEntry ? [activeEntry] : [],
+    [tocIndex, activeHrefs, activeEntry]);
+  const activeKeys = useMemo(() => new Set(activeEntries.map(entry => entry.key)), [activeEntries]);
   const activeKey = activeEntry?.key;
   const [tocFilter, setTocFilter] = useState(navigationMemory?.tocFilter ?? "");
   const { isClosing, requestClose, cancelClose } = useMenuClose(onClose, open);
@@ -365,8 +372,8 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
   );
   // Reveal the active branch on entry and on chapter changes, independently
   // of whether the list should center or restore its remembered position.
-  const revealTarget = tocLive ? activeEntry : undefined;
-  const [revealedTarget, setRevealedTarget] = useState<IndexedTocNode>();
+  const revealTarget = tocLive ? activeEntries : undefined;
+  const [revealedTarget, setRevealedTarget] = useState<IndexedTocNode[]>();
   if (revealTarget !== revealedTarget) {
     setRevealedTarget(revealTarget);
     if (revealTarget) setTocExpanded(expandTocAncestors(tocExpanded, revealTarget));
@@ -413,7 +420,7 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
   const locateCurrentToc = () => {
     if (!tocLive || !activeEntry) return;
     updateTocFilter("");
-    setTocExpanded(previous => expandTocAncestors(previous, activeEntry));
+    setTocExpanded(previous => expandTocAncestors(previous, activeEntries));
     setTocLocate({ key: activeEntry.key, focusRow: false });
   };
 
@@ -667,6 +674,7 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
                     <SidebarTocList
                       rows={tocRows}
                       activeKey={activeKey}
+                      activeKeys={activeKeys}
                       nested={tocIndex.nested}
                       filtering={Boolean(tocFilter.trim())}
                       memory={memory}

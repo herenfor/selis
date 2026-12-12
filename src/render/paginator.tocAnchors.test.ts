@@ -1,6 +1,7 @@
 import { parseHTML } from "linkedom";
 import { describe, expect, it, vi } from "vitest";
 import { ChapterPaginator } from "./paginator";
+import { createSpreadGeometry, createSpreadLayout } from "./pagedSpread";
 import { buildVisibleTextIndex } from "./textAnchor";
 
 // ER-0145: TOC anchors of the laid-out chapter, by canonical text offset.
@@ -33,6 +34,52 @@ describe("paginator TOC anchor offsets (ER-0145)", () => {
     expect(p.fragmentTextOffsets("OEBPS/other.html", ["c2"])).toBeNull();
     p.lastState = { status: "loading" };
     expect(p.fragmentTextOffsets("OEBPS/part.html", ["c2"])).toBeNull();
+  });
+
+  it.each(["setPage", "commitPageMotion"])("publishes the new spread's text offset during %s", turn => {
+    const { p } = pager(markup);
+    const geometry = createSpreadGeometry(800, 0, 2);
+    const offsets: number[] = [];
+    Object.assign(p, {
+      viewer: { clientWidth: 800, scrollWidth: 3200, scrollLeft: 0 },
+      spreadLayout: createSpreadLayout(geometry, { first: 0, last: 7 }),
+      effectiveColumns: 2, metrics: { pageCount: 4, currentPage: 0 },
+      anchorPath: p._currentPath, anchor: { textOffset: 5 },
+      ensureTailSpacer: vi.fn(), closeFootnoteForNavigation: vi.fn(), clearSearchHighlightForDocument: vi.fn(),
+      requestAnchorFrame: () => 1, cancelAnchorFrame: vi.fn(),
+      captureAnchor: vi.fn(() => { p.anchor = { textOffset: 100 * p.currentPage }; }),
+      onState: () => offsets.push(p.getReadingAnchor().textOffset),
+    });
+    if (turn === "commitPageMotion") {
+      p.pageMotion = {
+        driver: { active: true, holdSettledAt: vi.fn() }, session: { offsetOf: () => 800 }, lease: { settled: vi.fn() },
+      };
+      p.flushDeferredViewportReflow = vi.fn();
+    }
+    p[turn](1);
+    expect(offsets).toEqual([100]);
+    expect(p.getReadingAnchor().textOffset).toBe(100);
+    expect(p.captureAnchor).toHaveBeenCalledOnce();
+  });
+
+  it("maps fragments to reading-order lanes only on the current spread", () => {
+    const { p, doc } = pager(markup);
+    const geometry = createSpreadGeometry(800, 0, 2);
+    p.spreadLayout = createSpreadLayout(geometry, { first: 1, last: 8 });
+    p.metrics = { pageCount: 4, currentPage: 1 };
+    p.step = geometry.columnStep;
+    p.contentX = (x: number) => x;
+    doc.getElementById("ch 1")!.getBoundingClientRect = () => ({ left: 1200 } as DOMRect);
+    doc.getElementById("c2")!.getBoundingClientRect = () => ({ left: 1600 } as DOMRect);
+    const path = "OEBPS/part.html";
+    expect(p.fragmentLaneOnCurrentPage(path, "ch%201")).toBe(0);
+    expect(p.fragmentLaneOnCurrentPage(path, "c2")).toBe(1);
+    expect(p.fragmentLaneOnCurrentPage("other.html", "c2")).toBeNull();
+    expect(p.fragmentOnCurrentPage(path, "")).toBe(false);
+    p.metrics.currentPage = 0;
+    expect(p.fragmentLaneOnCurrentPage(path, "c2")).toBeNull();
+    expect(p.fragmentLaneOnCurrentPage(path, "")).toBe(0);
+    expect(p.fragmentOnCurrentPage(path, "")).toBe(true);
   });
 
   it("asks the paginated layout whether a fragment is on the shown screen", () => {
