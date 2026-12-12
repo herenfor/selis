@@ -5854,8 +5854,9 @@ select option {
    r-md tabs and close button share its corners; the tabs sit 3px inside their track. */
 .app[data-touch-ui="true"] .sidebar-drawer .sidebar-header {
   height: auto;
-  min-height: 56px;
+  min-height: 54px;
   padding: 6px;
+  gap: 6px;
 }
 
 .app[data-touch-ui="true"] .sidebar-drawer .sidebar-tabs {
@@ -5867,11 +5868,20 @@ select option {
   border-radius: var(--r-md);
 }
 
+.app[data-touch-ui="true"] .sidebar-drawer .sidebar-header .sidebar-icon-btn {
+  width: 40px;
+  min-width: 40px;
+  height: 40px;
+  min-height: 40px;
+}
+
 .app[data-touch-ui="true"] .sidebar-drawer .sidebar-tab {
   height: 40px;
   min-height: 40px;
+  line-height: 40px;
+  padding: 0 5px;
   border-radius: calc(var(--r-md) - 3px);
-  font-size: var(--fs-emph);
+  font-size: var(--fs-body);
 }
 
 .app[data-touch-ui="true"] .sidebar-drawer .sidebar-toc-filter-wrap {
