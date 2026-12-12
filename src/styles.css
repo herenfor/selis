@@ -5875,12 +5875,7 @@ select option {
 }
 
 .app[data-touch-ui="true"] .sidebar-drawer .sidebar-toc-filter-wrap {
-  position: sticky;
-  top: -8px;
-  z-index: 2;
-  margin-top: -8px;
-  padding: 10px 12px 8px;
-  background: var(--panel-bg);
+  padding: 4px 0;
 }
 
 .app[data-touch-ui="true"] .sidebar-drawer .sidebar-toc-filter-input {
@@ -5891,7 +5886,7 @@ select option {
 }
 
 .app[data-touch-ui="true"] .sidebar-drawer .sidebar-toc-filter-clear {
-  right: 12px;
+  right: 0;
 }
 
 .app[data-touch-ui="true"] .sidebar-drawer .sidebar-toc-item {
@@ -5982,6 +5977,19 @@ select option {
 
 .app[data-touch-ui="true"] .sidebar-drawer .ui-undo-pill {
   min-height: 48px;
+}
+
+/* 平板/移动外壳没有 38px 桌面常驻标题栏：固定侧栏贴齐屏顶/屏底，浮岛模式同步用对称边距。 */
+.app[data-mobile-chrome="true"] .sidebar-drawer.is-docked {
+  top: 0;
+  bottom: 0;
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.app[data-mobile-chrome="true"] .sidebar-drawer.is-overlay:not(.is-compact) {
+  top: calc(env(safe-area-inset-top, 0px) + 14px);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 14px);
 }
 
 /* 手机：与平板同一左侧浮岛语言，右侧留出遮罩可点关闭。 */
