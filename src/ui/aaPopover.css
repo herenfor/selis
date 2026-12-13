@@ -136,7 +136,80 @@
 .aa-css-editor-section {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  min-width: 0;
+  gap: 6px;
+}
+
+.aa-css-chips,
+.aa-css-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.aa-css-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.aa-css-chip,
+.aa-css-name-input {
+  min-width: 0;
+  min-height: 28px;
+  box-sizing: border-box;
+  padding: 3px 8px;
+  border: 1px solid var(--panel-border);
+  border-radius: var(--r-sm);
+  background: var(--panel-surface);
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--fs-caption);
+}
+
+.aa-css-chip {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: var(--r-lg);
+  cursor: pointer;
+}
+
+.aa-css-chip[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--panel-card));
+  color: var(--accent);
+}
+
+@media (hover: hover) {
+  .aa-css-chip:hover { border-color: var(--accent); }
+  .aa-css-delete-btn:hover { text-decoration: underline; }
+}
+
+.aa-css-chip:focus-visible,
+.aa-css-name-input:focus-visible,
+.aa-css-textarea:focus-visible {
+  border-color: var(--accent);
+  outline: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 20%, transparent);
+}
+
+.aa-css-name-input { flex: 1; }
+.aa-css-toolbar .aa-css-delete-btn {
+  flex: none;
+  padding: 4px 6px;
+  color: var(--ui-danger, var(--error));
+}
+
+.aa-css-actions .ui-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 4px 8px;
+  font-size: var(--fs-caption);
+  white-space: normal;
 }
 
 /* 书本用了更具体的选择器或内联样式时，普通规则覆盖不了，只能加 !important。 */
@@ -208,9 +281,11 @@
   flex-shrink: 0;
 }
 
-.aa-step-reset-btn:hover {
-  color: var(--accent, #6366f1);
-  background: color-mix(in srgb, var(--accent, #6366f1) 12%, transparent);
+@media (hover: hover) {
+  .aa-step-reset-btn:hover {
+    color: var(--accent, #6366f1);
+    background: color-mix(in srgb, var(--accent, #6366f1) 12%, transparent);
+  }
 }
 
 /* ---- 手机 Aa 底部面板：只调整浮层，不改正文高度；IME 只影响该面板可用区 ---- */
@@ -296,6 +371,11 @@
 
 .app[data-touch-ui="true"] .aa-css-hint,
 .app[data-touch-ui="true"] .aa-css-textarea { font-size: var(--fs-body); }
+
+.app[data-touch-ui="true"] .aa-css-editor-section :is(button, input) {
+  min-height: 36px;
+  font-size: var(--fs-body);
+}
 
 .app[data-touch-ui="true"] .aa-detail-sub { font-size: var(--fs-caption); }
 
@@ -405,8 +485,10 @@
   cursor: pointer;
 }
 
-.aa-group-toggle:hover {
-  color: var(--fg);
+@media (hover: hover) {
+  .aa-group-toggle:hover {
+    color: var(--fg);
+  }
 }
 
 .aa-reset-btn {

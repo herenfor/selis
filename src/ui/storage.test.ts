@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { safeLocalStorage, STORAGE_QUOTA_NOTICE } from "../platform/safeLocalStorage";
 import { readSavedSettings, savedTheme, toSavedReaderSettings, writeSavedSettings } from "./storage";
 import { DEFAULT_SETTINGS } from "../render/settings";
+import { MAX_CUSTOM_CSS_LENGTH } from "../features/reader-chrome/customCssTemplates";
 
 const originalStorage = globalThis.localStorage;
 
@@ -41,6 +42,18 @@ describe("saved reader settings", () => {
     expect(readSavedSettings()).toEqual({ theme: "sepia", lineHeight: 1.75, columnsPerView: 2,
       gapPx: 24, spreadGapMode: "auto", pageMarginsPx: { left: 0, right: 20 } });
   });
+
+  it("preserves CSS at the length limit and drops only oversized CSS", () => {
+    installStorage();
+    const customCss = "p{}".padEnd(MAX_CUSTOM_CSS_LENGTH);
+    writeSavedSettings({ customCss });
+    expect(readSavedSettings().customCss).toBe(customCss);
+    writeSavedSettings({ customCss: customCss + "x", theme: "dark" });
+    const saved = readSavedSettings();
+    expect(saved.customCss).toBeUndefined();
+    expect(saved.theme).toBe("dark");
+  });
+
   it("round-trips advanced choices without retaining resolved fonts or session resources", () => {
     const values = installStorage();
     const settings = {

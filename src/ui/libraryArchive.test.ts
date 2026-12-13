@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { CUSTOM_CSS_PRESETS } from "../features/reader-chrome/customCssTemplates";
 import {
   exportLibraryArchive,
   mergeLibraryArchives,
@@ -128,6 +129,11 @@ describe("portable library archive", () => {
       "body { background: url(C:\\Users\\me\\cover.png); }",
       "body { background: url(/home/me/cover.png); }",
       "body { background: url(\\\\server\\share\\cover.png); }",
+      '@import "/home/me/styles.css" screen;',
+      '@import /* theme */ "/home/me/styles.css";',
+      String.raw`@IMPORT 'C:\Users\me\styles.css';`,
+      String.raw`@import "\\server\share\styles.css";`,
+      '/* file:///private/styles.css */',
     ]) {
       const result = parseLibraryArchive({ ...base, settings: { customCss } });
       expect(result.errors.some((item) => item.code === "path-leak")).toBe(true);
@@ -138,11 +144,20 @@ describe("portable library archive", () => {
       ".cover { background: url(../Images/cover.png); }",
       ".cover { background: url(https://example.com/cover.png); }",
       ".cover { background: url(data:image/png;base64,abc); }",
+      '@import "../styles.css"; @import "https://example.com/styles.css";',
     ]) {
       const result = parseLibraryArchive({ ...base, settings: { customCss } });
       expect(result.errors).toHaveLength(0);
       expect(result.archive.settings?.customCss).toBe(customCss);
     }
+  });
+
+  it("keeps the active preset and omits device-local CSS templates", () => {
+    const customCss = CUSTOM_CSS_PRESETS[0].css;
+    const settings = { customCss, customCssTemplates: [{ id: "a", css: "p{}" }], customCssTemplateId: "a" };
+    const result = parseLibraryArchive({ version: 1, records: {}, settings });
+    expect(result.errors).toEqual([]);
+    expect(result.archive.settings).toEqual({ customCss });
   });
 
   it("does not treat a normal font family as a resource URL", () => {

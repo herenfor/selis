@@ -1,4 +1,5 @@
 import { READER_PALETTES } from "../config/readerPalette";
+import { CustomCssTemplateSection } from "../features/reader-chrome/CustomCssTemplateSection";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useMenuClose } from "./menuMotion";
 import { useSheetDrag } from "./sheetDrag";
@@ -333,7 +334,6 @@ export const AaPopover = React.memo(function AaPopover({
   onClose,
 }: AaPopoverProps) {
   const { t } = useUiText();
-  const [cssDraft, setCssDraft] = useState(customCss);
   const [cssOpen, setCssOpen] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(readAdvancedOpen);
   // The theme editor replaces the page in place, like the font sub-page.
@@ -488,20 +488,8 @@ export const AaPopover = React.memo(function AaPopover({
   // opening itself is one class change. A sub-page only suspends the panel:
   // it keeps its place and returns as is.
   const [resumed, setResumed] = useState(false);
-  // The saved CSS changed under the editor (reset to defaults, another
-  // device): the draft follows it. Typing alone never changes customCss, so
-  // an unsaved draft survives ordinary re-renders.
-  const committedCssRef = useRef(customCss);
   useLayoutEffect(() => {
-    if (committedCssRef.current === customCss) return;
-    committedCssRef.current = customCss;
-    setCssDraft(customCss);
-  }, [customCss]);
-  useLayoutEffect(() => {
-    if (open) {
-      setCssDraft((draft) => (draft === customCss ? draft : customCss));
-      return;
-    }
+    if (open) return;
     setResumed(suspended);
     if (suspended) return;
     resetSheet();
@@ -685,31 +673,8 @@ export const AaPopover = React.memo(function AaPopover({
             checked={forceHorizontal} onChange={onForceHorizontalChange} />
         )}
         {onCustomCssChange && (
-          <>
-            <button type="button" className="aa-nav-row is-disclosure" aria-expanded={cssOpen} onClick={() => setCssOpen((value) => !value)}>
-              <span className="aa-nav-label">{t("aa.css.inject")}</span>
-              <span className="aa-nav-value">{customCss.trim() ? t("aa.css.on") : ""}</span>
-              <ChevronRightIcon size={14} className="aa-chevron" />
-            </button>
-            {cssOpen && (
-              <div className="aa-css-editor-section">
-                <span className="aa-css-hint">{t("aa.css.hint")}</span>
-                <textarea
-                  className="aa-css-textarea"
-                  rows={3}
-                  aria-label={t("aa.css.inject")}
-                  placeholder={t("aa.css.placeholderLong")}
-                  value={cssDraft}
-                  onChange={(e) => setCssDraft(e.target.value)}
-                />
-                {cssDraft !== customCss && (
-                  <button type="button" className="ui-btn is-primary aa-btn-save-css" onClick={() => onCustomCssChange(cssDraft)}>
-                    {t("aa.css.save")}
-                  </button>
-                )}
-              </div>
-            )}
-          </>
+          <CustomCssTemplateSection customCss={customCss} onCustomCssChange={onCustomCssChange}
+            open={cssOpen} popoverOpen={open} onToggleOpen={() => setCssOpen((v) => !v)} />
         )}
       </div>
 

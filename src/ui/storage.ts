@@ -1,6 +1,7 @@
 import { sanitizePersistedTextAnchor } from "../render/textAnchor";
 import { normalizePageOptions } from "../render/pageLayout";
 import { safeLocalStorage } from "../platform/safeLocalStorage";
+import { isValidCustomCss } from "../features/reader-chrome/customCssTemplates";
 import { isValidUiScale } from "./uiScale";
 import type { MediaReadingAnchor } from "../render/paginator";
 import { normalizePageDirection, normalizeTurnAnimation, type BuiltinTheme, type PageMarginsPx, type ReadingMode, type ReaderSettings, type SpreadGapMode, type Theme } from "../render/settings";
@@ -158,7 +159,7 @@ const settingsFields = {
   fontSizePx: inRange(12, 32), uiScale: isValidUiScale, lineHeight: inRange(1, 3),
   fontWeight: inRange(100, 900), letterSpacingPx: inRange(0, 32), wordSpacingPx: inRange(0, 64),
   theme: isBuiltinTheme, themeColors: isCustomThemeKey,
-  customFontName: text, customFontId: text, fontSource, customCss: text,
+  customFontName: text, customFontId: text, fontSource, customCss: isValidCustomCss,
   headingFontName: text, headingFontId: text, headingFontSource: fontSource,
   footnoteFontName: text, footnoteFontId: text, footnoteFontSource: fontSource,
   forceFontOverride: flag, splitHeadingFont: flag, forceHorizontal: flag, txtIndent: flag,

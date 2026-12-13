@@ -1,6 +1,14 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
+import { Simulate } from "react-dom/test-utils";
 import { renderToStaticMarkup } from "react-dom/server";
+import {
+  CUSTOM_CSS_PRESETS,
+  MAX_CUSTOM_CSS_LENGTH,
+  MAX_CUSTOM_CSS_TEMPLATES,
+  readCustomCssTemplates,
+  writeCustomCssTemplates,
+} from "../features/reader-chrome/customCssTemplates";
 import { AaPopover, THEME_PALETTES, lineHeightPresetId, type AaPopoverProps } from "./AaPopover";
 import { createReactDomHarness } from "../test/reactDomHarness";
 
@@ -256,21 +264,189 @@ describe("Aa 单层紧凑面板", () => {
     }
   });
 
-  it("恢复默认后自定义 CSS 草稿跟着清空，不会再被一键写回", async () => {
-    const dom = createReactDomHarness({ resizeObserver: true, animationFrames: 0 });
-    try {
-      await dom.render(createElement(AaPopover, { ...baseProps, customCss: "body{color:red;}" }));
-      await dom.click(dom.container.querySelector(".aa-group-toggle")!);
-      expect(dom.container.querySelector(".aa-group-toggle")?.getAttribute("aria-expanded")).toBe("true");
-      await dom.click(dom.container.querySelector(".aa-nav-row.is-disclosure")!);
-      const textarea = () => dom.container.querySelector(".aa-css-textarea") as HTMLTextAreaElement;
-      expect(textarea().value).toBe("body{color:red;}");
-      await dom.render(createElement(AaPopover, { ...baseProps, customCss: "" }));
-      expect(textarea().value).toBe("");
-      expect(dom.container.querySelector(".aa-btn-save-css")).toBeNull();
-    } finally {
-      await dom.dispose();
+  describe("自定义 CSS 模板", () => {
+    let dom: ReturnType<typeof createReactDomHarness>;
+    const onCustomCssChange = vi.fn();
+    const render = (customCss: string, open = true) =>
+      dom.render(createElement(AaPopover, { ...baseProps, customCss, onCustomCssChange, open }));
+    const find = (selector: string) => dom.container.querySelector(selector);
+    const click = (selector: string) => dom.click(find(selector)!);
+    const chip = (name: string) => Array.from(dom.container.querySelectorAll(".aa-css-chip")).find((el) => el.textContent === name)!;
+    const textarea = () => dom.container.querySelector<HTMLTextAreaElement>(".aa-css-textarea")!;
+    const nameInput = () => dom.container.querySelector<HTMLInputElement>(".aa-css-name-input")!;
+    const change = (input: HTMLInputElement | HTMLTextAreaElement, value: string) =>
+      dom.run(() => { input.value = value; Simulate.change(input); });
+    const activeName = () => find(".is-disclosure .aa-nav-value")?.textContent;
+    const red = "p{color:red}";
+    const blue = "p{color:blue}";
+
+    beforeEach(() => {
+      dom = createReactDomHarness({ resizeObserver: true, animationFrames: 0 });
+      const data = new Map<string, string>();
+      vi.stubGlobal("localStorage", {
+        getItem: (key: string) => data.get(key) ?? null,
+        setItem: (key: string, value: string) => data.set(key, value),
+      });
+      onCustomCssChange.mockClear();
+    });
+    afterEach(() => dom.dispose());
+
+    async function openEditor(css = "") {
+      await render(css);
+      await click(".aa-group-toggle");
+      expect(find(".aa-group-toggle")?.getAttribute("aria-expanded")).toBe("true");
+      await click(".aa-nav-row.is-disclosure");
     }
+
+    it("保存、重命名、更新、另存、切换，再关闭注入时保留模板", async () => {
+      await openEditor();
+      expect(textarea().getAttribute("maxLength")).toBe(String(MAX_CUSTOM_CSS_LENGTH));
+      await change(textarea(), red);
+      await click(".aa-btn-save-template");
+      expect(onCustomCssChange).toHaveBeenLastCalledWith(red);
+      await render(red);
+      expect(nameInput().value).toBe("模板 1");
+      await change(nameInput(), "😀".repeat(25));
+      expect(nameInput().value).toBe("😀".repeat(24));
+      await change(nameInput(), "  颜色  ");
+      expect(nameInput().value).toBe("  颜色  ");
+      await dom.run(() => Simulate.blur(nameInput()));
+      expect(nameInput().value).toBe("颜色");
+      expect(activeName()).toBe("颜色");
+      await change(textarea(), blue);
+      expect(find(".aa-btn-save-css")?.textContent).toBe("更新并应用");
+      await click(".aa-btn-save-css");
+      expect(onCustomCssChange).toHaveBeenLastCalledWith(blue);
+      await render(blue);
+      expect(find(".aa-btn-save-template")).toBeNull();
+      await change(textarea(), red);
+      expect(find(".aa-btn-save-template")?.textContent).toBe("另存为新模板");
+      await click(".aa-btn-save-template");
+      await render(red);
+      const { templates, selectedId } = readCustomCssTemplates();
+      expect(templates).toMatchObject([{ name: "颜色", css: blue }, { name: "模板 1", css: red }]);
+      expect(selectedId).toBe(templates[1].id);
+      await dom.click(chip("颜色"));
+      expect(onCustomCssChange).toHaveBeenLastCalledWith(blue);
+      await render(blue);
+      expect(textarea().value).toBe(blue);
+      expect(chip("颜色").getAttribute("aria-pressed")).toBe("true");
+      expect(readCustomCssTemplates().selectedId).toBe(templates[0].id);
+      await dom.click(chip("无"));
+      expect(onCustomCssChange).toHaveBeenLastCalledWith("");
+      await render("");
+      expect(chip("无").getAttribute("aria-pressed")).toBe("true");
+      expect(activeName()).toBe("");
+      expect(textarea().value).toBe("");
+      expect(readCustomCssTemplates()).toEqual({ templates, selectedId: null });
+    });
+
+    it("预设只填入草稿，应用和存为模板都不覆盖原模板", async () => {
+      await openEditor(red);
+      const original = readCustomCssTemplates();
+      const { css } = CUSTOM_CSS_PRESETS[0];
+      await dom.click(chip("段首缩进"));
+      expect(textarea().value).toBe(css);
+      expect(nameInput()).toBeNull();
+      expect(activeName()).toBe("已保存 CSS");
+      expect(onCustomCssChange).not.toHaveBeenCalled();
+      expect(readCustomCssTemplates()).toEqual(original);
+      await click(".aa-btn-save-css");
+      expect(onCustomCssChange).toHaveBeenCalledExactlyOnceWith(css);
+      await render(css);
+      expect(activeName()).toBe("已启用");
+      await click(".aa-btn-save-template");
+      expect(onCustomCssChange).toHaveBeenCalledTimes(1);
+      expect(nameInput().value).toBe("段首缩进");
+      expect(readCustomCssTemplates().templates).toMatchObject([...original.templates, { name: "段首缩进", css }]);
+    });
+
+    it("外部切换后更新为相同 CSS，保留正在编辑的模板选择", async () => {
+      const templates = [{ id: "a", name: "A", css: red }, { id: "b", name: "B", css: blue }];
+      writeCustomCssTemplates({ templates, selectedId: "a" });
+      await openEditor(red);
+      await render(blue);
+      expect(nameInput().value).toBe("B");
+      await change(textarea(), red);
+      await click(".aa-btn-save-css");
+      await render(red);
+      expect(activeName()).toBe("B");
+      expect(readCustomCssTemplates().selectedId).toBe("b");
+    });
+
+    it("二次确认删除，只有当前生效的模板才清空注入", async () => {
+      const templates = [{ id: "a", name: "红", css: red }, { id: "b", name: "蓝", css: blue }];
+      writeCustomCssTemplates({ templates, selectedId: "a" });
+      await openEditor(red);
+      await dom.click(chip("蓝"));
+      // The controlled prop still reflects red until the parent commits the switch.
+      onCustomCssChange.mockClear();
+      await click(".aa-css-delete-btn");
+      expect(find(".aa-css-delete-btn")?.textContent).toBe("再点删除");
+      expect(readCustomCssTemplates().templates).toHaveLength(2);
+      await click(".aa-css-delete-btn");
+      expect(onCustomCssChange).not.toHaveBeenCalled();
+      expect(readCustomCssTemplates().templates).toEqual([templates[0]]);
+      await dom.click(chip("红"));
+      await click(".aa-css-delete-btn");
+      await click(".aa-css-delete-btn");
+      expect(onCustomCssChange).toHaveBeenLastCalledWith("");
+      expect(textarea().value).toBe("");
+      expect(readCustomCssTemplates()).toEqual({ templates: [], selectedId: null });
+    });
+
+    it("重新打开时还原草稿，恢复默认后清空草稿但保留模板", async () => {
+      await openEditor(red);
+      const saved = readCustomCssTemplates();
+      await dom.click(chip("两端对齐"));
+      await render(red, false);
+      await render(red);
+      expect(textarea().value).toBe(red);
+      expect(nameInput().value).toBe("已保存 CSS");
+      await change(textarea(), blue);
+      await render("");
+      expect(textarea().value).toBe("");
+      expect(find(".aa-btn-save-css")).toBeNull();
+      expect(nameInput()).toBeNull();
+      expect(readCustomCssTemplates()).toEqual(saved);
+    });
+
+    it("跨标签页重新打开时同步最新模板，预设重名自动顺延，纯空白草稿归一化清空", async () => {
+      await openEditor();
+      await change(textarea(), "   ");
+      expect(find(".aa-btn-save-css")).toBeNull();
+      // Save a template externally (e.g. another open reader tab) while closed.
+      await render("", false);
+      writeCustomCssTemplates({ templates: [{ id: "ext1", name: "段首缩进", css: red }], selectedId: null });
+      await render("");
+      expect(chip("段首缩进")).toBeDefined();
+      await dom.click(chip("段首缩进"));
+      await render(red);
+      expect(activeName()).toBe("段首缩进");
+      // Saving the same preset name again avoids duplicate labels.
+      const presetChip = Array.from(dom.container.querySelectorAll(".aa-css-chip")).filter((el) => el.textContent === "段首缩进")[1];
+      await dom.click(presetChip);
+      await click(".aa-btn-save-template");
+      await render(CUSTOM_CSS_PRESETS[0].css);
+      expect(nameInput().value).toBe("模板 1");
+      // Clearing to whitespace normalizes active CSS back to empty.
+      await change(textarea(), "  \n ");
+      await click(".aa-btn-save-css");
+      expect(onCustomCssChange).toHaveBeenLastCalledWith("");
+      expect(readCustomCssTemplates().selectedId).toBeNull();
+    });
+
+    it("模板已满仍可应用草稿", async () => {
+      const templates = Array.from({ length: MAX_CUSTOM_CSS_TEMPLATES }, (_, i) => ({ id: String(i), name: "", css: red }));
+      writeCustomCssTemplates({ templates, selectedId: null });
+      await openEditor(red);
+      expect(activeName()).toBe("模板 1");
+      await dom.click(chip("两端对齐"));
+      expect(find(".aa-btn-save-template")?.hasAttribute("disabled")).toBe(true);
+      expect(find(".aa-btn-save-template")?.getAttribute("title")).toBe(`最多保存 ${MAX_CUSTOM_CSS_TEMPLATES} 个模板`);
+      await click(".aa-btn-save-css");
+      expect(onCustomCssChange).toHaveBeenCalledExactlyOnceWith(CUSTOM_CSS_PRESETS[1].css);
+    });
   });
 });
 

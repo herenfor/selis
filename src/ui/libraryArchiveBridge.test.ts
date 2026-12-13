@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { CUSTOM_CSS_PRESETS } from "../features/reader-chrome/customCssTemplates";
 import type { ShelfEntry } from "./shelf";
 import {
   archiveRecordsForBackend,
@@ -62,6 +63,19 @@ describe("library archive bridge", () => {
     expect(archive.records[hashA].anchorTextSnippet).toBeNull();
     expect(archive.settings).toEqual({ fontSizePx: 18, theme: "dark", forceHorizontal: true, preloadNextChapter: true, uiScale: 1.1 });
     expect(archive.organization).toEqual(emptyOrganization());
+  });
+
+  it("exports portable active CSS without local paths or the template library", () => {
+    const portable = (customCss: string) => {
+      const settings = { fontSizePx: 18, customCss, customCssTemplates: [{ id: "a", css: "p{}" }], customCssTemplateId: "a" };
+      return buildLibraryArchive([], emptyOrganization(), settings).settings;
+    };
+    for (const css of ['@import "/private/style.css";', '@import /* theme */ "/private/style.css";',
+      String.raw`@import 'C:\style.css';`,
+      String.raw`@import "\\server\style.css";`, "p { background: url(/private/cover.png); }"]) {
+      expect(portable(css)).toEqual({ fontSizePx: 18 });
+    }
+    for (const { css } of CUSTOM_CSS_PRESETS) expect(portable(css)).toEqual({ fontSizePx: 18, customCss: css });
   });
 
   it("round-trips media anchors through the portable bridge", () => {

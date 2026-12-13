@@ -12,6 +12,7 @@ import type { Bookmark, ShelfEntry } from "./shelf";
 import type { ReaderNote } from "./notes";
 import {
   LIBRARY_ARCHIVE_VERSION,
+  cssContainsLocalPath,
   parseLibraryArchive,
   type ArchiveParseResult,
   type JsonValue,
@@ -48,7 +49,6 @@ const SETTINGS_KEYS = [
   "preloadNextChapter",
   "uiScale",
 ] as const;
-const CSS_URL_RE = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\s*\)/gi;
 
 type PortableSettingsInput = Partial<ReaderSettings> & { uiScale?: number };
 
@@ -75,23 +75,13 @@ function isJsonValue(value: unknown): value is JsonValue {
   return false;
 }
 
-function cssHasLocalResource(value: string): boolean {
-  if (/file:\s*\/\//i.test(value)) return true;
-  CSS_URL_RE.lastIndex = 0;
-  for (const match of value.matchAll(CSS_URL_RE)) {
-    const target = (match[1] ?? match[2] ?? match[3] ?? "").trim();
-    if (/^(?:file:\/\/|[a-zA-Z]:[\\/]|\\\\|\/)/.test(target)) return true;
-  }
-  return false;
-}
-
 function settingsForArchive(settings: PortableSettingsInput | undefined): ReaderSettingsArchive | undefined {
   if (!settings) return undefined;
   const out: ReaderSettingsArchive = {};
   for (const key of SETTINGS_KEYS) {
     const value = settings[key];
     // customFonts is intentionally absent: its URLs are session/device data.
-    if (key === "customCss" && typeof value === "string" && cssHasLocalResource(value)) continue;
+    if (key === "customCss" && typeof value === "string" && cssContainsLocalPath(value)) continue;
     if (key === "customFontName" && typeof value === "string" && /^(?:file|https?|data|blob):/i.test(value)) continue;
     if (value !== undefined && isJsonValue(value)) out[key] = value;
   }

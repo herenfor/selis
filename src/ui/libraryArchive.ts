@@ -115,7 +115,7 @@ const WINDOWS_ABSOLUTE = /^[a-zA-Z]:[\\/]/;
 const UNC_ABSOLUTE = /^\\\\/;
 const UNIX_ABSOLUTE = /^\//;
 const FILE_URI = /^file:\/\//i;
-const CSS_URL_RE = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\s*\)/gi;
+const CSS_RESOURCE_RE = /(?:url\(|@import)\s*(?:"([^"]*)"|'([^']*)')|url\(\s*([^)]*)\)/gi;
 const FORBIDDEN_DEVICE_FIELDS = new Set([
   "sourcePath", "source_path", "path", "absolutePath", "absolute_path", "filePath", "file_path",
   "mtime", "fileSize", "file_size", "coverBytes", "thumbnail", "thumbnailBytes", "coverPath",
@@ -365,15 +365,13 @@ function jsonValue(value: unknown, path: string, errors: ArchiveIssue[]): JsonVa
   return undefined;
 }
 
-function cssContainsLocalPath(value: string): boolean {
-  // A file URL can also appear in @import quotes, so check that explicit URL
-  // scheme globally. Other absolute-path checks stay inside url(...), where a
-  // slash is a resource reference rather than an ordinary CSS token.
+export function cssContainsLocalPath(value: string): boolean {
+  // Only treat absolute paths as resources inside url(...) or a quoted @import.
   if (/file:\s*\/\//i.test(value)) return true;
-  CSS_URL_RE.lastIndex = 0;
-  for (const match of value.matchAll(CSS_URL_RE)) {
-    const target = (match[1] ?? match[2] ?? match[3] ?? "").trim();
-    if (FILE_URI.test(target) || WINDOWS_ABSOLUTE.test(target) || UNC_ABSOLUTE.test(target) || UNIX_ABSOLUTE.test(target)) return true;
+  const stripped = value.replace(/\/\*[\s\S]*?\*\//g, " ");
+  for (const match of stripped.matchAll(CSS_RESOURCE_RE)) {
+    const target = (match[1] ?? match[2] ?? match[3]).trim();
+    if (WINDOWS_ABSOLUTE.test(target) || UNC_ABSOLUTE.test(target) || UNIX_ABSOLUTE.test(target)) return true;
   }
   return false;
 }
