@@ -273,8 +273,8 @@ export class SpatialShelfEngine {
     this.width = Math.max(1, width);
     this.height = Math.max(1, height);
     this.compact = width <= 760;
-    this.skyTop = topInset + (this.compact ? 42 : 22);
-    this.topEdge = topInset + (this.compact ? 58 : 38);
+    this.skyTop = topInset + (this.compact ? 48 : 22);
+    this.topEdge = topInset + (this.compact ? 54 : 38);
     this.bottomEdge = height - (this.compact ? 24 : 42);
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
     const pw = Math.max(1, Math.round(this.width * this.dpr));
@@ -1007,12 +1007,15 @@ export class SpatialShelfEngine {
     const violet = this.reduceMotion ? 0.06 : Math.min(0, wave) ** 2;
     const wind = this.reduceMotion ? 0 : 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(time * 0.29) * Math.cos(time * 0.13 + 0.4));
 
+    const limitX = this.maxPanX(this.camera[2]);
+    const scenicPan = limitX > 0.05 ? clamp(0.5 + 0.45 * (this.scrollX / limitX), 0.05, 0.95) : 0.06;
+
     const bindCommon = (prog: GlProgram) => {
       gl.useProgram(prog.handle);
       gl.uniform4f(prog.u.screen, this.width, this.height, this.cx, this.height - this.cy);
       gl.uniform4f(prog.u.lens, this.scale, this.dpr, this.reduceMotion ? 0 : time, this.scrollY / ROW_STEP);
       gl.uniform4f(prog.u.scene, this.theme === "gray" ? 1 : 0, modern ? 1 : 0, this.camera[0], this.camera[1] - 0.215);
-      gl.uniform3f(prog.u.sky, this.width * (this.compact ? 0.72 : 0.676), this.skyTop + moon + 15, moon);
+      gl.uniform4f(prog.u.sky, this.width * (this.compact ? 0.72 : 0.676), this.skyTop + moon + 15, moon, scenicPan);
       if (prog !== this.solid) {
         gl.uniform4f(prog.u.mood, jade, dusk, violet, wind);
         gl.uniform4f(prog.u.dots, dotScale, this.prefs.dotScale, this.prefs.trace ? 1 : 0, mono);

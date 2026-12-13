@@ -244,10 +244,10 @@
 }
 
 @container (width <= 760px) {
-  .spatial-tools { right: 8px; }
+  .spatial-tools { top: calc(var(--spatial-top-inset) + 4px); right: 12px; }
   .spatial-hint span:first-child { display: none; }
   .spatial-hint span:last-child { display: inline; }
-  .spatial-rows { inset: calc(var(--spatial-top-inset) + 12px) auto auto 8px; flex-direction: row; gap: 2px; padding: 3px 0; }
+  .spatial-rows { inset: calc(var(--spatial-top-inset) + 4px) auto auto 12px; flex-direction: row; gap: 2px; padding: 3px 0; }
   #ruler { display: none; }
   .spatial-rows span:last-of-type::before { content: '/ '; }
 }

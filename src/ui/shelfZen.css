@@ -357,6 +357,7 @@
 .app[data-mobile-chrome="true"] .shelf-view:has(> .spatial-viewport) {
   margin-right: 0;
   padding-right: 12px;
+  padding-bottom: 0;
 }
 
 .shelf-view:has(> .spatial-viewport) > .shelf-head-zen {
@@ -2252,6 +2253,9 @@
 .app[data-mobile-chrome="true"][data-layout="compact"] .shelf-nav-rail {
   margin-bottom: 8px;
   gap: 8px;
+}
+.app[data-mobile-chrome="true"][data-layout="compact"] .shelf-view:has(> .spatial-viewport) > .shelf-nav-rail {
+  margin-bottom: 4px;
 }
 
 .app[data-mobile-chrome="true"][data-layout="compact"] .shelf-nav-rail-right {

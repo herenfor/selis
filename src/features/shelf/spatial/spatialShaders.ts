@@ -4,8 +4,8 @@ const COMMON_GLSL = `#version 300 es
 precision highp float;
 uniform vec4 screen, lens, scene;
 uniform vec4 mood, dots;
-uniform vec4 uBase, uInk, uGilt, uPaper;
-uniform vec3 sky, bounds;
+uniform vec4 uBase, uInk, uGilt, uPaper, sky;
+uniform vec3 bounds;
 #define gray (scene.x>.5)
 #define modern scene.y
 #define yaw scene.z
@@ -23,7 +23,8 @@ vec3 tint(vec3 c,vec3 strength){
   vec3 violet=night()?vec3(.63,.54,.78):vec3(.44,.36,.56);
   return c+(jade()-c)*m.x+(ochre()-c)*m.y+(violet-c)*m.z;
 }
-vec2 extent(){return vec2(screen.x,max(1.,screen.y-sky.y));}
+vec2 extent(){float h=max(1.,screen.y-sky.y);return vec2(max(screen.x,h*1.28),h);}
+float scenicX(){return -(extent().x-screen.x)*sky.w;}
 // Leave a quiet margin for the shelf title.
 float skyDetail(float x){return .1+.9*smoothstep(96.,208.,x*screen.x);}
 float grain(vec2 p){return fract(52.982*fract(dot(p,vec2(.06711,.00584))))-.5;}
@@ -65,7 +66,7 @@ float pavilion(vec2 p){
 float geese(vec2 p){
   float flight=fract(.42+lens.z*.015);
   p-=vec2(flight*1.24-.12,-.025*sin(flight*6.283));
-  p*=extent()/clamp(screen.x/1000.,.54,1.);
+  p*=extent()/clamp(extent().x/1000.,.54,1.);
   if(abs(p.x)>48.||abs(p.y)>16.)return 0.;
   float flock=0.;
   for(int i=0;i<3;i++){
@@ -119,7 +120,7 @@ vec3 atmosphere(vec2 p,vec2 q){
 }
 void main(){
   vec2 p=vec2(uv.x,1.-uv.y);
-  vec2 q=(p*screen.xy-vec2(0.,sky.y))/extent();
+  vec2 q=(p*screen.xy-vec2(scenicX(),sky.y))/extent();
   vec3 c=base();
   if(modern<.5){
     c=paper(q,tint(c,vec3(.028,.034,.04)));
@@ -133,7 +134,7 @@ void main(){
     }
     c+=grain(gl_FragCoord.xy)*.023;
     vec2 far=q-parallax(0.);
-    float unit=clamp(screen.x/1040.,.7,1.16);
+    float unit=clamp(extent().x/1040.,.7,1.16);
     float temple=pavilion((far-vec2(templeX,paperTop))*extent()/unit);
     c=mix(c,night()?gilt():ink(),max(.62*temple,.49*geese(far)));
   }else c=atmosphere(p,q);
@@ -337,7 +338,8 @@ void main(){
         p.y+=.009*sin(flow)+.006*sin(flow*1.72+angle+time*.32);
         angle=.08*cos(flow)+.09*cos(flow*1.72+angle+time*.32);
       }
-      float moon=1.-smoothstep(0.,.026+.18*(p.y-.68),abs(p.x+offset.x-sky.x/screen.x));
+      float moonX=(sky.x-scenicX())/extent().x;
+      float moon=1.-smoothstep(0.,.026+.18*(p.y-.68),abs(p.x+offset.x-moonX));
       c=tint(mix(shadow,wash,tone),vec3(.41,.22,.33));
       c=tone>1.2?amber:mix(c,gilt(),moon*(.83+.12*wave));
       alpha*=(.9+.1*wave)*(1.+moon);
@@ -387,17 +389,17 @@ void main(){
       p.y+=.013*sin(path)+.005*sin(2.*path);
       if(high){
         p.y=(p.y*screen.y-sky.y)/extent().y;
-        alpha*=skyDetail(p.x+offset.x);
+        alpha*=skyDetail(((p.x+offset.x)*extent().x+scenicX())/screen.x);
       }
       float slope=.182*cos(path)+.14*cos(2.*path);
-      shape=vec3(normalize(vec2(screen.x,slope*(high?screen.y:extent().y))),12.);
+      shape=vec3(normalize(vec2(extent().x,slope*(high?screen.y:extent().y))),12.);
       c=night()?mist:wash;
       alpha*=.39+.74*wind;
     }
-    vec2 pixel=(p+offset)*extent()+vec2(0.,sky.y);
+    vec2 pixel=(p+offset)*extent()+vec2(scenicX(),sky.y);
     gl_Position=vec4(pixel/screen.xy*vec2(2.,-2.)+vec2(-1.,1.),.97,1.);
     pigment=vec4(c,alpha);
-    size*=mix(1.,dots.y,.55)*clamp(sqrt(screen.x*extent().y/870000.),.55,1.4);
+    size*=mix(1.,dots.y,.55)*clamp(sqrt(extent().x*extent().y/870000.),.55,1.4);
     // Keep a soft edge on fine strokes as the point budget grows.
     shape.z=min(shape.z,max(1.,size*lens.y*.5));
   }else{

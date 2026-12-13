@@ -74,7 +74,7 @@ export default function SpatialShelfView(props: SpatialShelfProps) {
     // The flex item starts below the rail, including wrapped tabs, folder paths and filters.
     const viewport = el.parentElement!;
     const resize = () => {
-      const inset = el.clientHeight - viewport.clientHeight;
+      const inset = Math.max(0, Math.round(viewport.getBoundingClientRect().top - el.getBoundingClientRect().top));
       el.style.setProperty("--spatial-top-inset", `${inset}px`);
       scene.setViewport(el.clientWidth, el.clientHeight, inset);
     };
