@@ -7,6 +7,7 @@
   "shelfMenu.viewMode": "View Mode",
   "shelfMenu.viewMode.grid": "Grid View",
   "shelfMenu.viewMode.list": "List View",
+  "shelfMenu.viewMode.spatial": "Spatial",
   "shelfMenu.sort": "Sort By",
   "shelfMenu.sort.recent": "Recent",
   "shelfMenu.sort.added": "Added",

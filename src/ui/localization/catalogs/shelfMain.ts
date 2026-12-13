@@ -77,6 +77,7 @@ export const shelfMain = defineMessages("shelfMain", {
   "shelfMain.viewToggle": "视图模式切换",
   "shelfMain.view.grid": "网格视图",
   "shelfMain.view.list": "列表视图",
+  "shelfMain.view.spatial": "空间书架",
   "shelfMain.batch.enter.tip": "开启批量选择 (多选删除/移动/收藏)",
   "shelfMain.batch.enter": { zh: "批量选择", max: 12 },
   "shelfMain.nav": "书架分类导航与排序",

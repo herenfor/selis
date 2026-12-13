@@ -59,7 +59,7 @@ describe("ShelfZen Packet 1 现代书架体验", () => {
 
       // 验证视图切换按钮
       const viewToggles = dom.container.querySelectorAll(".shelf-view-toggle-btn");
-      expect(viewToggles.length).toBe(2);
+      expect(viewToggles.length).toBe(3);
     } finally {
       await dom.dispose();
     }
@@ -427,10 +427,9 @@ describe("ShelfZen Packet 1 现代书架体验", () => {
         Event: new (type: string, init?: { bubbles?: boolean }) => Event;
       }).Event("change", { bubbles: true });
       Object.defineProperty(changeEvt, "target", { value: { value: "title" } });
-      sortSelect.dispatchEvent(changeEvt);
+      await dom.dispatch(sortSelect, changeEvt);
 
       // 重新渲染后 A-Z 索引轨出现
-      await new Promise((r) => setTimeout(r, 50));
       const azRail = dom.container.querySelector(".shelf-az-rail");
       expect(azRail).not.toBeNull();
 
@@ -673,4 +672,3 @@ describe("书架计数与最近在读补修", () => {
     } finally { await dom.dispose(); }
   });
 });
-

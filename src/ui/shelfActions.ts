@@ -21,6 +21,7 @@ export interface ShelfAction {
 }
 
 export interface ShelfBookActionContext {
+  openDisabled?: boolean;
   favorite: boolean;
   inFolder: boolean;
   /** Global busy (open/delete in progress): data-writing actions wait. */
@@ -49,11 +50,11 @@ export interface ShelfBookActionContext {
 }
 
 export function shelfBookActions(ctx: ShelfBookActionContext): ShelfAction[] {
-  const actions: ShelfAction[] = [{ id: "open", group: "read", label: "shelf.card.open", disabled: false }];
+  const actions: ShelfAction[] = [{ id: "open", group: "read", label: "shelf.card.open", disabled: !!ctx.openDisabled }];
   if (ctx.tabs) {
     actions.push(ctx.tabs.open
       ? { id: "openInNewTab", group: "read", label: "shelf.card.switchToTab", disabled: ctx.busy }
-      : { id: "openInNewTab", group: "read", label: ctx.tabs.full ? "shelf.card.openInNewTab.full" : "shelf.card.openInNewTab", disabled: ctx.busy || ctx.tabs.full });
+      : { id: "openInNewTab", group: "read", label: ctx.tabs.full ? "shelf.card.openInNewTab.full" : "shelf.card.openInNewTab", disabled: ctx.busy || ctx.tabs.full || !!ctx.openDisabled });
   }
   if (ctx.canFavorite) {
     actions.push(ctx.favorite

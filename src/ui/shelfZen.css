@@ -344,6 +344,64 @@
   cursor: not-allowed;
 }
 
+.shelf-view.view-spatial:not(.selection-mode):has(> .spatial-viewport, > .spatial-unsupported) {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  padding-bottom: 0;
+}
+
+.app[data-mobile-chrome="true"] .shelf-view:has(> .spatial-viewport) {
+  margin-right: 0;
+  padding-right: 12px;
+}
+
+.shelf-view:has(> .spatial-viewport) > .shelf-head-zen {
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border-bottom-color: transparent;
+  pointer-events: none;
+}
+
+.shelf-view:not(.busy):has(> .spatial-viewport) > .shelf-head-zen :is(
+  .shelf-brand-zone-zen, .shelf-quick-filter-anchor, .shelf-search-row > *, .shelf-actions-zone-zen
+) {
+  pointer-events: auto;
+}
+
+.shelf-view:has(> .spatial-viewport) > .shelf-head-zen :is(
+  .shelf-quick-filter-box, .shelf-view-toggle-group, .shelf-btn-secondary, .shelf-manage-toggle-btn,
+  .shelf-icon-btn-zen, .shelf-filter-btn, .shelf-mobile-more-btn
+) {
+  background: color-mix(in srgb, var(--panel-card) 72%, transparent);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+}
+
+.shelf-view:has(> .spatial-viewport) > .shelf-head-zen .shelf-quick-filter-box:focus-within {
+  background: color-mix(in srgb, var(--panel-card) 88%, transparent);
+}
+
+.shelf-view:has(> .spatial-viewport) > .shelf-nav-rail {
+  position: relative;
+  z-index: 6;
+  margin-bottom: 4px;
+  background: transparent;
+  pointer-events: none;
+}
+
+.shelf-view:not(.busy):has(> .spatial-viewport) .shelf-nav-rail > div > * { pointer-events: auto; }
+
+.shelf-view:has(> .spatial-viewport) .shelf-nav-rail :is(.shelf-capsule-tabs, .shelf-category-dropdown-btn, .shelf-folder-dropdown-btn, .shelf-select-btn, .shelf-density-btn) {
+  background: color-mix(in srgb, var(--panel-card) 72%, transparent);
+  backdrop-filter: blur(12px);
+  border-radius: var(--r-full);
+}
+
 .shelf-view-toggle-group {
   display: inline-flex;
   align-items: center;

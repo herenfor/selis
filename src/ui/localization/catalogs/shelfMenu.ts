@@ -14,6 +14,7 @@ export const shelfMenu = defineMessages("shelfMenu", {
   "shelfMenu.viewMode": "视图模式",
   "shelfMenu.viewMode.grid": { zh: "网格视图", max: 10 },
   "shelfMenu.viewMode.list": { zh: "列表视图", max: 10 },
+  "shelfMenu.viewMode.spatial": { zh: "空间书架", max: 10 },
   "shelfMenu.sort": "排列方式",
   "shelfMenu.sort.recent": { zh: "最近阅读", max: 10 },
   "shelfMenu.sort.added": { zh: "最近添加", max: 10 },
