@@ -442,4 +442,21 @@ describe("spatial shelf integration", () => {
       expect(localStorage.getItem("epub_shelf_view_mode")).toBe("spatial");
     } finally { await dom.dispose(); }
   });
+
+  it("docks spatial tools inline in the compact mobile nav rail and opens the settings popover", async () => {
+    const dom = createReactDomHarness({ resizeObserver: true, matchMedia: () => false });
+    vi.mocked(SpatialShelfEngine.isSupported).mockReturnValue({} as WebGL2RenderingContext);
+    localStorage.setItem("epub_shelf_view_mode", "spatial");
+    try {
+      await dom.render(createElement(ShelfView, { ...shelfProps(), compact: true, touchUi: true }));
+      await dom.run(() => vi.dynamicImportSettled());
+      const docked = dom.container.querySelector(".shelf-nav-rail > .shelf-nav-rail-spatial-slot > .spatial-tools");
+      expect(docked).not.toBeNull();
+      expect(dom.container.querySelector(".spatial-stage > .spatial-tools")).toBeNull();
+      const settings = docked!.querySelector("[aria-expanded]")!;
+      await dom.click(settings);
+      expect(settings.getAttribute("aria-expanded")).toBe("true");
+      expect(docked!.querySelector(".spatial-popover .spatial-hint")).not.toBeNull();
+    } finally { await dom.dispose(); }
+  });
 });

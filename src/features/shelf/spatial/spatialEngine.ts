@@ -269,13 +269,13 @@ export class SpatialShelfEngine {
     this.reduceMotion = reduce;
   }
 
-  setViewport(width: number, height: number, topInset: number): void {
+  setViewport(width: number, height: number, topInset: number, toolsDocked = false): void {
     this.width = Math.max(1, width);
     this.height = Math.max(1, height);
     this.compact = width <= 760;
-    this.skyTop = topInset + (this.compact ? 48 : 22);
-    this.topEdge = topInset + (this.compact ? 54 : 38);
-    this.bottomEdge = height - (this.compact ? 24 : 42);
+    this.skyTop = topInset + (toolsDocked ? 14 : this.compact ? 48 : 22);
+    this.topEdge = topInset + (toolsDocked ? 40 : this.compact ? 56 : 38);
+    this.bottomEdge = height - (this.compact ? 24 : Math.min(42, Math.max(18, height * 0.06)));
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
     const pw = Math.max(1, Math.round(this.width * this.dpr));
     const ph = Math.max(1, Math.round(this.height * this.dpr));
@@ -454,16 +454,23 @@ export class SpatialShelfEngine {
     if (touch && !this.zoomed) this.goal[1] = clamp(this.goal[1] + dy * 0.001, 0.05, 1.39);
   }
 
+  private rowEdge(): number {
+    const room = this.bottomEdge - this.topEdge;
+    return Math.min(room < 340 ? 0.22 : 1, Math.max(0, (this.rows.length - 1) * 0.5));
+  }
+
   private fitMetrics(tilt: number, depth: number, half: number) {
     const st = Math.sin(tilt);
     const ct = Math.cos(tilt);
-    const edge = Math.min(1, Math.max(0, (this.rows.length - 1) * 0.5));
+    const edge = this.rowEdge();
     const reach = edge * (ROW_STEP * ct + depth * st);
     const peak = reach + 1.95 * ct + 0.78 * st;
     const foot = reach + 0.57 * ct + 1.1 * st;
     const room = this.bottomEdge - this.topEdge;
+    const fullSpan = 2 * half + 0.3;
+    const span = this.compact ? Math.min(fullSpan, Math.max(4.4, this.width / 72)) : fullSpan;
     const baseScale = Math.min(
-      (this.width - (this.compact ? 0 : 124)) / (this.compact ? 5.35 : 2 * half + 0.3),
+      (this.width - (this.compact ? 0 : 124)) / span,
       Math.max(145, room) / (peak + foot),
     );
     return { peak, foot, baseScale };
@@ -479,7 +486,7 @@ export class SpatialShelfEngine {
 
   private rowFocus(row: number, zoom: number, inverse = false): number {
     const last = this.rows.length - 1;
-    const edge = Math.min(1, last / 2);
+    const edge = this.rowEdge();
     const weight = 0.86 / Math.max(1, zoom);
     return mix(row, clamp(row, edge, last - edge), inverse ? -weight / (1 - weight) : weight);
   }

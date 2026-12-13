@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { Theme } from "../../../render/settings";
 import { isFavorite, type LibraryOrganization } from "../../../ui/libraryOrganization";
 import { useUiText } from "../../../ui/localization/UiLanguageProvider";
@@ -30,15 +31,18 @@ interface SpatialShelfProps {
   onOpenInNewTab?(id: string): void;
   onRequestMenu(target: ShelfMenuTarget, opener: ShelfMenuOpener): void;
   onExitSpatial(): void;
+  toolsHost?: HTMLElement | null;
 }
 
 export default function SpatialShelfView(props: SpatialShelfProps) {
-  const { entries, folderNameByBookId, organization, provider, theme } = props;
+  const { entries, folderNameByBookId, organization, provider, theme, toolsHost = null } = props;
   const { t, tn } = useUiText();
   const [uiMotion] = useUiMotion();
   const stage = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const pressedWith = useRef("");
+  const dockedRef = useRef(Boolean(toolsHost));
+  dockedRef.current = Boolean(toolsHost);
   const [engine, setEngine] = useState<SpatialShelfEngine | null>(null);
   const [unsupported, setUnsupported] = useState(false);
   const [prefs, setPrefs] = useState(loadSpatialPrefs);
@@ -76,7 +80,7 @@ export default function SpatialShelfView(props: SpatialShelfProps) {
     const resize = () => {
       const inset = Math.max(0, Math.round(viewport.getBoundingClientRect().top - el.getBoundingClientRect().top));
       el.style.setProperty("--spatial-top-inset", `${inset}px`);
-      scene.setViewport(el.clientWidth, el.clientHeight, inset);
+      scene.setViewport(el.clientWidth, el.clientHeight, inset, dockedRef.current);
     };
     const observer = new ResizeObserver(resize);
     observer.observe(el);
@@ -110,6 +114,14 @@ export default function SpatialShelfView(props: SpatialShelfProps) {
   useLayoutEffect(() => engine?.setProvider(provider), [engine, provider]);
   useLayoutEffect(() => engine?.setTheme(theme), [engine, theme]);
   useLayoutEffect(() => engine?.setBooks(books), [engine, books]);
+  useLayoutEffect(() => {
+    const el = stage.current;
+    const viewport = el?.parentElement;
+    if (!engine || !el || !viewport) return;
+    const inset = Math.max(0, Math.round(viewport.getBoundingClientRect().top - el.getBoundingClientRect().top));
+    el.style.setProperty("--spatial-top-inset", `${inset}px`);
+    engine.setViewport(el.clientWidth, el.clientHeight, inset, Boolean(toolsHost));
+  }, [engine, toolsHost]);
   const prefsRef = useRef(prefs);
   useEffect(() => {
     const prev = prefsRef.current;
@@ -160,20 +172,22 @@ export default function SpatialShelfView(props: SpatialShelfProps) {
   const build = (n: number, highPerf: boolean) => engine?.startSplatBuild(n, highPerf);
   const reset = () => engine?.resetCamera();
 
+  const tools = <div className="spatial-tools spatial-surface">
+    <button type="button" aria-label={t("imageViewer.zoomOut")} title={t("imageViewer.zoomOut")} onClick={() => engine?.zoom(1 / 1.2)}>
+      <MinusIcon size={18} />
+    </button>
+    <button type="button" aria-label={t("imageViewer.zoomIn")} title={t("imageViewer.zoomIn")} onClick={() => engine?.zoom(1.2)}>
+      <PlusIcon size={18} />
+    </button>
+    <button type="button" aria-label={t("spatialShelf.reset")} title={t("spatialShelf.reset")} onClick={reset}>
+      <RotateCcwIcon size={17} />
+    </button>
+    <SpatialLab prefs={prefs} update={update} reset={reset} build={build} />
+  </div>;
+
   return <div className="spatial-viewport"><div className="spatial-stage" ref={stage}>
     <canvas tabIndex={0} ref={canvas} aria-label={t("shelfMain.view.spatial")} {...input} />
-    <div className="spatial-tools spatial-surface">
-      <button type="button" aria-label={t("imageViewer.zoomOut")} title={t("imageViewer.zoomOut")} onClick={() => engine?.zoom(1 / 1.2)}>
-        <MinusIcon size={18} />
-      </button>
-      <button type="button" aria-label={t("imageViewer.zoomIn")} title={t("imageViewer.zoomIn")} onClick={() => engine?.zoom(1.2)}>
-        <PlusIcon size={18} />
-      </button>
-      <button type="button" aria-label={t("spatialShelf.reset")} title={t("spatialShelf.reset")} onClick={reset}>
-        <RotateCcwIcon size={17} />
-      </button>
-      <SpatialLab prefs={prefs} update={update} reset={reset} build={build} />
-    </div>
+    {toolsHost ? createPortal(tools, toolsHost) : tools}
     {engine && stats && stats.totalRows > 1 && <ShelfRuler engine={engine} stats={stats} />}
     {stats?.building && stats.buildTotal > CONFIRM_SPLATS ? <div className="spatial-notice spatial-surface" role="status">
       {t("spatialShelf.building", { percent: Math.floor(stats.buildDone * 100 / stats.buildTotal) })}

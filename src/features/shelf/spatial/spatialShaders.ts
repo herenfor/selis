@@ -23,8 +23,8 @@ vec3 tint(vec3 c,vec3 strength){
   vec3 violet=night()?vec3(.63,.54,.78):vec3(.44,.36,.56);
   return c+(jade()-c)*m.x+(ochre()-c)*m.y+(violet-c)*m.z;
 }
-vec2 extent(){float h=max(1.,screen.y-sky.y);return vec2(max(screen.x,h*1.28),h);}
-float scenicX(){return -(extent().x-screen.x)*sky.w;}
+vec2 extent(){float h=max(1.,screen.y-sky.y);return vec2(max(screen.x,h*1.28),max(h,screen.x/2.25));}
+vec2 scenicOrigin(){vec2 e=extent();float h=max(1.,screen.y-sky.y);return vec2(-(e.x-screen.x)*sky.w,sky.y-(e.y-h)*.48);}
 // Leave a quiet margin for the shelf title.
 float skyDetail(float x){return .1+.9*smoothstep(96.,208.,x*screen.x);}
 float grain(vec2 p){return fract(52.982*fract(dot(p,vec2(.06711,.00584))))-.5;}
@@ -120,7 +120,7 @@ vec3 atmosphere(vec2 p,vec2 q){
 }
 void main(){
   vec2 p=vec2(uv.x,1.-uv.y);
-  vec2 q=(p*screen.xy-vec2(scenicX(),sky.y))/extent();
+  vec2 q=(p*screen.xy-scenicOrigin())/extent();
   vec3 c=base();
   if(modern<.5){
     c=paper(q,tint(c,vec3(.028,.034,.04)));
@@ -338,7 +338,7 @@ void main(){
         p.y+=.009*sin(flow)+.006*sin(flow*1.72+angle+time*.32);
         angle=.08*cos(flow)+.09*cos(flow*1.72+angle+time*.32);
       }
-      float moonX=(sky.x-scenicX())/extent().x;
+      float moonX=(sky.x-scenicOrigin().x)/extent().x;
       float moon=1.-smoothstep(0.,.026+.18*(p.y-.68),abs(p.x+offset.x-moonX));
       c=tint(mix(shadow,wash,tone),vec3(.41,.22,.33));
       c=tone>1.2?amber:mix(c,gilt(),moon*(.83+.12*wave));
@@ -388,15 +388,15 @@ void main(){
       float path=14.*p.x+11.*angle-time*.32;
       p.y+=.013*sin(path)+.005*sin(2.*path);
       if(high){
-        p.y=(p.y*screen.y-sky.y)/extent().y;
-        alpha*=skyDetail(((p.x+offset.x)*extent().x+scenicX())/screen.x);
+        p.y=(p.y*screen.y-scenicOrigin().y)/extent().y;
+        alpha*=skyDetail(((p.x+offset.x)*extent().x+scenicOrigin().x)/screen.x);
       }
       float slope=.182*cos(path)+.14*cos(2.*path);
       shape=vec3(normalize(vec2(extent().x,slope*(high?screen.y:extent().y))),12.);
       c=night()?mist:wash;
       alpha*=.39+.74*wind;
     }
-    vec2 pixel=(p+offset)*extent()+vec2(scenicX(),sky.y);
+    vec2 pixel=(p+offset)*extent()+scenicOrigin();
     gl_Position=vec4(pixel/screen.xy*vec2(2.,-2.)+vec2(-1.,1.),.97,1.);
     pigment=vec4(c,alpha);
     size*=mix(1.,dots.y,.55)*clamp(sqrt(extent().x*extent().y/870000.),.55,1.4);

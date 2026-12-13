@@ -485,6 +485,7 @@ export function ShelfView(props: ShelfViewProps) {
   // The What's New card may ask for Settings › About with Thanks & Sponsors already open.
   const [sponsorsOpenRequest, setSponsorsOpenRequest] = useState<{ sponsorsOpen: boolean; nonce: number } | null>(null);
   const [filterOpen, setFilterOpen] = useState(false);
+  const [spatialToolsHost, setSpatialToolsHost] = useState<HTMLDivElement | null>(null);
   const [bodySearchOpen, setBodySearchOpen] = useState(false);
   const filterButtonRef = useRef<HTMLButtonElement | null>(null);
   const searchBoxRef = useRef<HTMLDivElement | null>(null);
@@ -2590,6 +2591,9 @@ export function ShelfView(props: ShelfViewProps) {
             </button>}
           </div>
         )}
+        {isCompactMobile && spatial && (
+          <div className="shelf-nav-rail-spatial-slot" ref={setSpatialToolsHost} />
+        )}
       </nav>
 
       {/* 当前文件夹路径栏：返回上一级、可点的各级路径、直属/合计和文件夹操作 */}
@@ -2887,6 +2891,7 @@ export function ShelfView(props: ShelfViewProps) {
             })}
             onRequestMenu={requestMenu}
             onExitSpatial={() => handleViewModeChange("grid")}
+            toolsHost={isCompactMobile ? spatialToolsHost : null}
           />
         </Suspense>
       ) : viewMode === "list" ? (
