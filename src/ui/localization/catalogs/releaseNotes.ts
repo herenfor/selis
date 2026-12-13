@@ -2,6 +2,11 @@ import { defineMessages } from "../defineMessages";
 
 /** Release note bullets, referenced by version in config/releaseNotes. */
 export const releaseNotes = defineMessages("releaseNotes", {
+  "releaseNotes.0.4.21.spatialShelfView": "书架新增可选的 WebGL2「立体」视图（保留原有网格／列表视图零开销），提供「文艺 · 折山」折纸书架与「现代 · 书口藏山」3D 点云山水双风格；真实封面、竖排书脊、书底红丝带书签、侧边笔记便签与书口阅读进度金脉均严格按真实书库数据呈现，单击或轻点即可直接阅读。",
+  "releaseNotes.0.4.21.spatialLivingLandscape": "「现代 · 书口藏山」内置可随时间自然呼吸流转的动态山水墨画背景（风拂古松与汀洲芦苇、亭畔红梅、悬崖飞瀑、湖面水纹与同心涟漪、乌篷孤舟、归雁流云，以及青绿／浅绛／紫岚传统设色循环），并提供无上限自定义粒子预算与「高性能模式」，高配显卡可将数百万微泼溅点投入三维山水细节。",
+  "releaseNotes.0.4.21.spatialControlsThemes": "立体视图将搜索栏与导航栏无缝融入 3D 画卷，极简控制胶囊统一收纳风格、视角、设色、点径与粒子密度设置（手机端自动并入顶栏单行）；支持滚轮移层追踪悬停、放大后拖书平移／拖空白环视、触控单指平移／双指缩放／长按呼出操作菜单，以及多比例横竖屏全景视口与所有内置／自定义主题原生适配。",
+  "releaseNotes.0.4.21.spatialPerformanceParity": "立体书架采用 5 层 50 槽 LRU GPU 虚拟窗口与流式分块上传，按需懒加载且不影响 2D 书架性能；关闭自动降档时仍保留显存不足与图形上下文恢复保护，并遵守系统与应用内「减少动态」偏好。",
+
   "releaseNotes.0.4.20.customCssTemplates": "Aa 高级排版中的「自定义 CSS 样式注入」支持在本机保存多个命名模板（最多 12 个），可一键切换、关闭注入而不丢失模板、行内重命名、更新或另存为新模板；原有单份自定义 CSS 升级后会自动保留为首个模板。",
   "releaseNotes.0.4.20.customCssPresets": "自定义 CSS 区域新增 4 套常用预设样式表（段首缩进、两端对齐、规整字号、清除配色），点选预设仅填入编辑框预览，不会静默覆盖当前生效样式。",
   "releaseNotes.0.4.20.spreadTocHighlight": "双页模式（含并排图页、同章双栏、跨章衔接及漫画／PDF 双页）点击目录中当前已在屏幕上显示的章节时，不再重复重载页面或写入多余返回历史，且目录会同时高亮当前可见的两页。",
