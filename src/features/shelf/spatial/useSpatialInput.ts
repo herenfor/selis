@@ -9,22 +9,35 @@ interface Actions {
   blocked: boolean;
   onOpen(id: string): void;
   onOpenInNewTab?(id: string): void;
+  onKeyboardSelect?(active: boolean): void;
   menu(book: SpatialBookModel, opener: ShelfMenuOpener): void;
 }
 
 type Point = { x: number; y: number };
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
+const LONG_PRESS_MS = 450;
 
 export function useSpatialInput(engine: SpatialShelfEngine | null, books: SpatialBookModel[], actions: Actions) {
-  const { blocked, onOpen, onOpenInNewTab, menu } = actions;
+  const { blocked, onOpen, onOpenInNewTab, onKeyboardSelect, menu } = actions;
   const pointers = useRef(new Map<number, Point>());
   const gesture = useRef({ pan: false, moved: false, index: -1 });
   const rectRef = useRef<DOMRect | null>(null);
+  const longPressRef = useRef<number | null>(null);
+
+  const cancelLongPress = () => {
+    if (longPressRef.current !== null) {
+      window.clearTimeout(longPressRef.current);
+      longPressRef.current = null;
+    }
+  };
 
   useEffect(() => {
     const clearRect = () => { rectRef.current = null; };
     window.addEventListener("resize", clearRect);
-    return () => window.removeEventListener("resize", clearRect);
+    return () => {
+      window.removeEventListener("resize", clearRect);
+      cancelLongPress();
+    };
   }, []);
 
   useEffect(() => {
@@ -33,8 +46,8 @@ export function useSpatialInput(engine: SpatialShelfEngine | null, books: Spatia
       if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || isComposingKey(e) || hasDismissOverlay()) return;
       if (e.target instanceof Element && e.target.closest("input, textarea, select, [contenteditable], dialog, [role='dialog'], [role='menu']")) return;
       switch (e.key) {
-        case "ArrowLeft": engine.stepBy(-1); break;
-        case "ArrowRight": engine.stepBy(1); break;
+        case "ArrowLeft": engine.stepBy(-1); onKeyboardSelect?.(true); break;
+        case "ArrowRight": engine.stepBy(1); onKeyboardSelect?.(true); break;
         case "ArrowUp": case "PageUp": engine.stepRow(-1); break;
         case "ArrowDown": case "PageDown": engine.stepRow(1); break;
         case "Home": engine.scrollToRow(0); break;
@@ -51,7 +64,7 @@ export function useSpatialInput(engine: SpatialShelfEngine | null, books: Spatia
     };
     window.addEventListener("keydown", keydown);
     return () => window.removeEventListener("keydown", keydown);
-  }, [engine, books, blocked, onOpen]);
+  }, [engine, books, blocked, onOpen, onKeyboardSelect]);
 
   function position(e: PointerEvent<HTMLCanvasElement>, fresh = false) {
     const rect = fresh || !rectRef.current ? (rectRef.current = e.currentTarget.getBoundingClientRect()) : rectRef.current;
@@ -61,7 +74,10 @@ export function useSpatialInput(engine: SpatialShelfEngine | null, books: Spatia
   function onPointerDown(e: PointerEvent<HTMLCanvasElement>) {
     if (!engine || e.button > 2 || pointers.current.size >= 2) return;
     if (e.button === 1) e.preventDefault();
-    e.currentTarget.setPointerCapture(e.pointerId);
+    cancelLongPress();
+    onKeyboardSelect?.(false);
+    const surface = e.currentTarget;
+    surface.setPointerCapture(e.pointerId);
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const { x, y } = position(e, true);
     const index = engine.hitTest(x, y);
@@ -69,6 +85,24 @@ export function useSpatialInput(engine: SpatialShelfEngine | null, books: Spatia
       ? e.button === 0 && !e.altKey && engine.isOnShelf(x, y, index)
       : e.button === 2);
     gesture.current = { pan, moved: pointers.current.size > 1, index };
+    const book = books[index];
+    if (e.pointerType === "touch" && pointers.current.size === 1 && book) {
+      const { clientX, clientY, pointerId } = e;
+      longPressRef.current = window.setTimeout(() => {
+        longPressRef.current = null;
+        if (!pointers.current.has(pointerId) || gesture.current.moved) return;
+        gesture.current.moved = true;
+        pointers.current.delete(pointerId);
+        engine.select(index, false);
+        menu(book, {
+          trigger: surface,
+          point: { x: clientX, y: clientY },
+          pointerType: "touch",
+          keyboard: false,
+          toggle: false,
+        });
+      }, LONG_PRESS_MS);
+    }
   }
 
   function onPointerMove(e: PointerEvent<HTMLCanvasElement>) {
@@ -81,6 +115,7 @@ export function useSpatialInput(engine: SpatialShelfEngine | null, books: Spatia
     }
     const next = { x: e.clientX, y: e.clientY };
     if (!gesture.current.moved && distance(prev, next) <= 5) return;
+    cancelLongPress();
     engine.pauseHover();
     gesture.current.moved = true;
     const dx = next.x - prev.x;
@@ -98,6 +133,7 @@ export function useSpatialInput(engine: SpatialShelfEngine | null, books: Spatia
   }
 
   function onPointerUp(e: PointerEvent<HTMLCanvasElement>) {
+    cancelLongPress();
     const prev = pointers.current.get(e.pointerId);
     if (!engine || !prev) return;
     pointers.current.delete(e.pointerId);
@@ -119,8 +155,12 @@ export function useSpatialInput(engine: SpatialShelfEngine | null, books: Spatia
   return {
     onPointerDown, onPointerMove, onPointerUp,
     onPointerEnter(e: PointerEvent<HTMLCanvasElement>) { rectRef.current = e.currentTarget.getBoundingClientRect(); },
-    onLostPointerCapture(e: PointerEvent) { pointers.current.delete(e.pointerId); },
-    onPointerLeave() { rectRef.current = null; engine?.setPointer(null); },
+    onLostPointerCapture(e: PointerEvent) { cancelLongPress(); pointers.current.delete(e.pointerId); },
+    onPointerLeave(e: PointerEvent<HTMLCanvasElement>) {
+      rectRef.current = null;
+      if (e.relatedTarget instanceof Element && e.relatedTarget.closest(".spatial-dock")) return;
+      engine?.setPointer(null);
+    },
     onContextMenu(e: MouseEvent<HTMLCanvasElement>) {
       e.preventDefault();
       if (engine && e.button !== 2) menu(books[engine.getActiveIndex()], contextMenuOpener(e, e.currentTarget));

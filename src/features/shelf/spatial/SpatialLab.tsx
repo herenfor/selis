@@ -91,6 +91,7 @@ export function SpatialLab({ prefs, update, reset, build }: LabProps) {
           <button type="button" className="spatial-custom" onClick={() => confirmBudget(prefs.splats)}>{t("spatialShelf.custom")}</button>
         </div>
       </section>}
+      <p className="spatial-hint"><span>{t("spatialShelf.hint")}</span><span>{t("spatialShelf.touchHint")}</span></p>
     </div>}
     {draft !== null && <BuildDialog initial={draft} highPerf={prefs.highPerf} onCancel={() => setDraft(null)}
       build={(count, highPerf) => { setDraft(null); build(count, highPerf); }} />}

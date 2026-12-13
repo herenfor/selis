@@ -104,8 +104,8 @@
 
 .spatial-rows {
   position: absolute;
-  top: calc(var(--spatial-top-inset) + 64px);
-  bottom: 122px;
+  top: calc(var(--spatial-top-inset) + 60px);
+  bottom: 56px;
   right: 16px;
   margin-block: auto;
   max-height: 330px;
@@ -192,7 +192,7 @@
 .spatial-confirm .spatial-actions { justify-content: end; flex-wrap: wrap; }
 .spatial-notice {
   position: absolute;
-  bottom: 122px;
+  bottom: 64px;
   left: 50%;
   transform: translateX(-50%);
   width: max-content;
@@ -204,36 +204,44 @@
 .spatial-dock {
   position: absolute;
   box-sizing: border-box;
-  inset-inline: 0;
-  margin: auto;
-  bottom: 32px;
-  width: min(720px, 94%);
-  height: 76px;
-  padding: 0 18px;
-  border-radius: var(--r-lg);
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: 14px;
+  max-width: min(560px, 92%);
+  height: 40px;
+  padding: 0 6px 0 14px;
+  gap: 8px;
+  border-radius: var(--r-full);
+  background: color-mix(in srgb, var(--panel-card) 82%, transparent);
+  backdrop-filter: blur(14px);
   overflow: hidden;
 }
-.spatial-caption { flex: 1; min-width: 0; }
-.spatial-caption h2, .spatial-caption p {
-  margin: 0;
+.spatial-dock strong {
+  min-width: 0;
+  font-size: var(--fs-body);
+  font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.spatial-caption h2 { font-size: calc(17px * var(--ui-scale)); font-weight: 600; line-height: 24px; }
-.spatial-caption p { font-size: var(--fs-caption); color: var(--muted); line-height: 18px; margin-top: 3px; }
-.spatial-folder { color: var(--accent); background: color-mix(in srgb, var(--accent) 9%, transparent); border-radius: var(--r-xs); padding: 1px 4px; }
-.spatial-dock button { flex: none; }
-.spatial-hint {
-  position: absolute;
-  inset: auto 0 9px;
-  pointer-events: none;
-  text-align: center;
+.spatial-meta { flex: none; font-size: var(--fs-caption); color: var(--muted); white-space: nowrap; }
+.spatial-folder { flex: none; color: var(--accent); background: color-mix(in srgb, var(--accent) 9%, transparent); border-radius: var(--r-xs); padding: 1px 5px; font-size: var(--fs-caption); }
+.spatial-dock button { flex: none; width: 30px; min-width: 30px; height: 30px; padding: 0; border-radius: 50%; }
+.spatial-popover .spatial-hint {
+  margin: 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--panel-border);
   color: var(--muted);
   font-size: calc(11px * var(--ui-scale));
+  line-height: 1.5;
 }
 .spatial-hint span:last-child { display: none; }
 .spatial-unsupported { display: grid; align-content: center; justify-items: center; text-align: center; }
+
+@media (pointer: coarse) {
+  .spatial-hint span:first-child { display: none; }
+  .spatial-hint span:last-child { display: inline; }
+}
 
 @container (width <= 760px) {
   .spatial-tools { right: 8px; }
@@ -242,9 +250,4 @@
   .spatial-rows { inset: calc(var(--spatial-top-inset) + 12px) auto auto 8px; flex-direction: row; gap: 2px; padding: 3px 0; }
   #ruler { display: none; }
   .spatial-rows span:last-of-type::before { content: '/ '; }
-  .spatial-dock { height: 68px; padding-inline: 10px; gap: 2px; }
-  .spatial-caption h2 { font-size: var(--fs-emph); }
-  .spatial-caption p { font-size: calc(11px * var(--ui-scale)); }
-  .spatial-dock button { padding-inline: 5px; }
-  .spatial-stage .spatial-dock button.spatial-primary { padding-inline: 10px; font-size: var(--fs-caption); }
 }

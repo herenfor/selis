@@ -254,7 +254,7 @@ export function ShelfFilterPanel(props: ShelfFilterPanelProps) {
         ]} />}
       {props.viewMode && props.onViewModeChange && <Segmented label={t("shelfMenu.viewMode")} value={props.viewMode} onChange={props.onViewModeChange}
         options={(["grid", "list", "spatial"] as const).map(value => ({ value, label: t(`shelfMenu.viewMode.${value}`) }))} />}
-      {props.density && props.onDensityChange && <Segmented label={t("shelfMenu.density")} value={props.density} onChange={props.onDensityChange}
+      {props.viewMode !== "spatial" && props.density && props.onDensityChange && <Segmented label={t("shelfMenu.density")} value={props.density} onChange={props.onDensityChange}
         options={[
           { value: "comfortable", label: t("shelfMenu.density.comfortable") },
           { value: "standard", label: t("shelfMenu.density.standard") },

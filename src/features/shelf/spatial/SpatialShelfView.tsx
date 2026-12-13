@@ -44,7 +44,7 @@ export default function SpatialShelfView(props: SpatialShelfProps) {
   const [prefs, setPrefs] = useState(loadSpatialPrefs);
   const initial = useRef({ prefs, provider, theme });
   const [stats, setStats] = useState<SpatialTelemetry>();
-  const [index, setIndex] = useState(0);
+  const [selection, setSelection] = useState({ active: 0, hover: -1, keyboard: false });
   const [toast, setToast] = useState<Parameters<SpatialEngineCallbacks["onToast"]>[0]>();
   const books = useMemo(() => entries.map((entry, i) => buildSpatialBookModel(
     entry, i, isFavorite(organization, entry.contentHash ?? entry.id), folderNameByBookId.get(entry.id) ?? "",
@@ -61,7 +61,11 @@ export default function SpatialShelfView(props: SpatialShelfProps) {
     }
     const boot = initial.current;
     const scene = new SpatialShelfEngine(surface, gl, boot.provider, boot.prefs, boot.theme, {
-      onSelectionChange: (active, hover) => setIndex(hover < 0 ? active : hover),
+      onSelectionChange: (active, hover) => setSelection(prev => ({
+        active,
+        hover,
+        keyboard: hover >= 0 ? false : prev.keyboard && active === prev.active,
+      })),
       onTelemetry: setStats,
       onPrefsAdjusted: update,
       onToast: setToast,
@@ -138,15 +142,17 @@ export default function SpatialShelfView(props: SpatialShelfProps) {
 
   const menu = (book: SpatialBookModel, opener: ShelfMenuOpener) =>
     props.onRequestMenu({ kind: "book", id: book.id, surface: "spatial" }, opener);
-  const input = useSpatialInput(engine, books, { ...props, menu });
+  const onKeyboardSelect = useCallback((keyboard: boolean) => setSelection(prev => ({ ...prev, keyboard })), []);
+  const input = useSpatialInput(engine, books, { ...props, onKeyboardSelect, menu });
   if (unsupported) return <div className="spatial-stage spatial-unsupported" role="status">
     <p>{t("spatialShelf.unsupported")}</p>
     <button type="button" className="spatial-primary" onClick={props.onExitSpatial}>{t("spatialShelf.exit")}</button>
   </div>;
 
-  const book = books[index] ?? books[0];
+  const focusedIndex = selection.hover >= 0 ? selection.hover : selection.keyboard ? selection.active : -1;
+  const book = focusedIndex >= 0 ? books[focusedIndex] : undefined;
   const metadata = book ? [
-    !book.available && t("spatialShelf.unavailable"), book.author, `${book.progress}%`,
+    !book.available && t("spatialShelf.unavailable"), `${book.progress}%`,
     book.bookmarks > 0 && tn("spatialShelf.bookmarks", book.bookmarks, { count: book.bookmarks }),
     book.notes > 0 && tn("spatialShelf.notes", book.notes, { count: book.notes }),
   ].filter(Boolean).join(" · ") : "";
@@ -173,21 +179,18 @@ export default function SpatialShelfView(props: SpatialShelfProps) {
       {t("spatialShelf.building", { percent: Math.floor(stats.buildDone * 100 / stats.buildTotal) })}
       <button type="button" onClick={() => engine?.cancelBuild()}>{t("common.cancel")}</button>
     </div> : toast && <div className="spatial-notice spatial-surface" role="status">{t(`spatialShelf.${toast}`)}</div>}
-    {book && <div className="spatial-dock spatial-surface">
-      <div className="spatial-caption">
-        <h2 title={book.title}>{book.title}</h2>
-        <p>{book.folderName && <><span className="spatial-folder">{book.folderName}</span> · </>}{metadata}</p>
-      </div>
+    {book && <div className="spatial-dock spatial-surface" onPointerLeave={e => {
+      if (e.relatedTarget !== canvas.current) engine?.setPointer(null);
+    }}>
+      {book.folderName && <span className="spatial-folder">{book.folderName}</span>}
+      <strong title={book.title}>{book.title}</strong>
+      <span className="spatial-meta">{metadata}</span>
       {props.canOrganize && <button type="button" title={favorite} aria-label={favorite} aria-pressed={book.favorite}
         onClick={() => props.onToggleFavorite?.(book.entry)}><StarIcon filled={book.favorite} /></button>}
       <button type="button" aria-label={t("shelf.card.more", { title: book.title })} aria-haspopup="menu"
         onPointerDown={e => { pressedWith.current = e.pointerType; }}
         onClick={e => menu(book, buttonMenuOpener(e, pressedWith.current))}>···</button>
-      <button type="button" className="spatial-primary" disabled={!book.available} onClick={() => props.onOpen(book.id)}>
-        {t(book.progress > 0 ? "shelf.resume.continueReading" : "spatialShelf.start")}
-      </button>
     </div>}
-    <div className="spatial-hint"><span>{t("spatialShelf.hint")}</span><span>{t("spatialShelf.touchHint")}</span></div>
   </div></div>;
 }
 

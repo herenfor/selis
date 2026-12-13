@@ -356,11 +356,12 @@ describe("spatial shelf integration", () => {
       await dom.run(() => vi.dynamicImportSettled());
       const engine = vi.mocked(SpatialShelfEngine).mock.instances[0];
       const query = (selector: string) => dom.container.querySelector(selector)!;
-      expect(query(".shelf-density-btn, .spatial-stats, .spatial-modes, .spatial-popover")).toBeNull();
+      expect(query(".shelf-density-btn, .spatial-stats, .spatial-modes, .spatial-popover, .spatial-dock, .spatial-hint")).toBeNull();
       expect(dom.container.querySelectorAll(".spatial-tools button svg")).toHaveLength(4);
       const settings = query(".spatial-tools [aria-expanded]");
       await dom.click(settings);
       expect(settings.getAttribute("aria-expanded")).toBe("true");
+      expect(query(".spatial-popover .spatial-hint")).not.toBeNull();
       expect(dom.container.querySelectorAll(".spatial-popover [role=radiogroup]")).toHaveLength(2);
       await dom.click(query(".spatial-popover header button"));
       expect(engine.resetCamera).toHaveBeenCalledOnce();
@@ -390,7 +391,7 @@ describe("spatial shelf integration", () => {
     } finally { await dom.dispose(); }
   });
 
-  it("includes filed books in sorted root results, uses the real reader and switches to grid for selection", async () => {
+  it("includes filed books in sorted root results, shows the dock only on hover or keyboard, supports touch long-press menu, and switches to grid for selection", async () => {
     const dom = createReactDomHarness({ resizeObserver: true, matchMedia: () => false });
     vi.mocked(SpatialShelfEngine.isSupported).mockReturnValue({} as WebGL2RenderingContext);
     localStorage.setItem("epub_shelf_view_mode", "spatial");
@@ -398,12 +399,39 @@ describe("spatial shelf integration", () => {
     try {
       await dom.render(createElement(ShelfView, props));
       await dom.run(() => vi.dynamicImportSettled());
+      const engine = vi.mocked(SpatialShelfEngine).mock.instances[0];
+      const callbacks = vi.mocked(SpatialShelfEngine).mock.calls[0][5];
       const models = () => vi.mocked(SpatialShelfEngine.prototype.setBooks).mock.lastCall![0];
       expect(models().map(book => [book.id, book.folderName])).toEqual([["filed", "诗集"], ["root", ""]]);
-      expect(dom.container.querySelector(".spatial-dock h2")?.getAttribute("title")).toBe("filed");
-      expect(dom.container.querySelector(".spatial-dock p")?.textContent).toBe("诗集 · 作者 · 0%");
-      await dom.click(dom.container.querySelector(".spatial-dock .spatial-primary")!);
-      expect(props.onOpen).toHaveBeenCalledWith("filed");
+      // No permanent dock clutter when idle or on touch.
+      expect(dom.container.querySelector(".spatial-dock")).toBeNull();
+      // Hovering a book reveals the slim single-line floating pill.
+      await dom.run(() => callbacks.onSelectionChange(0, 0));
+      expect(dom.container.querySelector(".spatial-dock strong")?.getAttribute("title")).toBe("filed");
+      expect(dom.container.querySelector(".spatial-dock .spatial-folder")?.textContent).toBe("诗集");
+      expect(dom.container.querySelector(".spatial-dock .spatial-meta")?.textContent).toBe("0%");
+      await dom.run(() => callbacks.onSelectionChange(0, -1));
+      expect(dom.container.querySelector(".spatial-dock")).toBeNull();
+      // Touch long-press opens the action menu without opening the book.
+      vi.useFakeTimers();
+      try {
+        vi.mocked(engine.hitTest).mockReturnValue(0);
+        const canvas = dom.container.querySelector("canvas")!;
+        dom.define(canvas, "setPointerCapture", { value: vi.fn() });
+        dom.rect(canvas, { left: 0, top: 0 });
+        await dom.dispatch(canvas, Object.assign(new dom.window.Event("pointerdown", { bubbles: true }), {
+          pointerType: "touch", pointerId: 7, button: 0, clientX: 80, clientY: 120,
+        }));
+        await dom.run(() => { vi.advanceTimersByTime(460); });
+        expect(document.querySelector(".shelf-action-sheet")).not.toBeNull();
+        expect(props.onOpen).not.toHaveBeenCalled();
+        await dom.dispatch(canvas, Object.assign(new dom.window.Event("pointerup", { bubbles: true }), {
+          pointerType: "touch", pointerId: 7, button: 0, clientX: 80, clientY: 120,
+        }));
+        expect(props.onOpen).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
       await dom.render(createElement(ShelfView, { ...props, scope: { type: "folder", folderId: "outer" } }));
       expect(models().map(book => book.id)).toEqual(["filed"]);
       await dom.render(createElement(ShelfView, props));
