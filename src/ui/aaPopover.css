@@ -372,9 +372,29 @@
 .app[data-touch-ui="true"] .aa-css-hint,
 .app[data-touch-ui="true"] .aa-css-textarea { font-size: var(--fs-body); }
 
-.app[data-touch-ui="true"] .aa-css-editor-section :is(button, input) {
+.app[data-touch-ui="true"] .aa-popover .aa-css-editor-section .aa-css-chip {
+  min-width: 0;
   min-height: 36px;
+  height: 36px;
+  padding: 0 12px;
   font-size: var(--fs-body);
+}
+
+.app[data-touch-ui="true"] .aa-popover .aa-css-editor-section .aa-css-name-input {
+  min-height: 40px;
+  height: 40px;
+  font-size: var(--fs-body);
+}
+
+.app[data-touch-ui="true"] .aa-popover .aa-css-editor-section .aa-css-delete-btn,
+.app[data-touch-ui="true"] .aa-popover .aa-css-editor-section .aa-css-actions .ui-btn {
+  min-width: 0;
+  min-height: 40px;
+  font-size: var(--fs-body);
+}
+
+.app[data-touch-ui="true"] .aa-popover .aa-css-editor-section .aa-css-delete-btn {
+  padding: 0 10px;
 }
 
 .app[data-touch-ui="true"] .aa-detail-sub { font-size: var(--fs-caption); }
