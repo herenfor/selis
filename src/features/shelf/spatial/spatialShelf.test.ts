@@ -7,6 +7,7 @@ import type { ShelfEntry } from "../../../ui/shelf";
 import { legacyThumbnailProvider } from "../../../ui/thumbnail";
 import { SpatialShelfEngine } from "./spatialEngine";
 import { fillLandscapeRange } from "./spatialLandscape";
+import { SOLID_VERTEX, buildShelfMesh } from "./spatialShaders";
 import {
   DEFAULT_SPATIAL_PREFS, SAFE_PERSIST_MAX_SPLATS, SPLAT_STRIDE, buildSpatialBookModel, computeSplatAllocation,
   loadSpatialPrefs, resolveSpatialTheme, saveSpatialPrefs, splitTitle,
@@ -97,6 +98,15 @@ describe("spatial shelf model", () => {
     expect(resolveSpatialTheme(paper("#535353"))).toBe("gray");
     expect(resolveSpatialTheme(paper("#ffe9ce"))).toBe("sepia");
     expect(resolveSpatialTheme(paper("#eeeeff"))).toBe("light");
+  });
+
+  it("binds bookmark ribbons strictly to real bookmarks without decorative progress ribbons", () => {
+    expect(SOLID_VERTEX).toContain("(kind==4. && detail.y<=0.)");
+    expect(SOLID_VERTEX).not.toContain("(kind==4. && b.progress<=0.)");
+    const { data, ranges } = buildShelfMesh();
+    const [offset, count] = ranges.markers;
+    const kinds = new Set(Array.from({ length: count }, (_, i) => data[(offset + i) * 9 + 8]));
+    expect(kinds).toEqual(new Set([4, 20, 21, 22]));
   });
 });
 

@@ -184,8 +184,7 @@ void main(){
     if(kind==16.)tex=(vec2(mod(s.w,10.),floor(s.w/10.))+tex)*.1;
   }else{
     Book b=book(id);vec4 detail=details[id];
-    bool skip=b.axes[1].y==0.||(kind==4. && b.progress<=0.)
-      ||(kind>=5. && kind<=7. && kind-4.>detail.y)
+    bool skip=b.axes[1].y==0.||(kind==4. && detail.y<=0.)
       ||(kind>=20. && kind<=22. && kind-19.>detail.z);
     if(skip){gl_Position=vec4(2.,2.,2.,1.);return;}
     vec4 shelf=shelves[int(detail.x)];
@@ -195,17 +194,16 @@ void main(){
       p.z=min(p.z,shelf.z+1.09);
     }else if(kind==4.){
       float t=uv.y,drop=max(0.,t-.25)/.75;
-      p=b.center+b.axes*vec3(.22,-.5,-b.progress);
+      p=b.center+b.axes*vec3(.22,-.5,mix(-.22,-.78,b.progress));
       p.x+=position.x+drop*.25*sin(b.swing);
       p.z=mix(p.z,shelf.z+1.135,min(1.,t*4.));
-      p.y+=.017-drop*(.128+.155*b.progress-position.y);
+      p.y+=.017-drop*(.18-position.y);
     }else{
       vec3 X=normalize(b.axes[0]),Y=normalize(b.axes[1]),Z=normalize(b.axes[2]);
       n=mat3(X,Y,Z)*normal;
       if(kind==1. || kind==18.)p.x=-.5+(p.x+.5)*length(b.axes[2])/length(b.axes[0]);
       if(kind==18.)kind=3.;
-      p=fan(b,p,kind>=5.?-p.z:(p.z>-.5?0.:1.));
-      if(kind>=5. && kind<=7.)p.x+=.043*(uv.x-.5);
+      p=fan(b,p,kind>=20.?-p.z:(p.z>-.5?0.:1.));
     }
   }
   if(opacity==0.)gl_Position=vec4(2.,2.,2.,1.);
@@ -255,7 +253,7 @@ void main(){
     if(kind==3.)c*=.82;
     if(kind==19.)c=modern>.5?mix(base(),night()?vec3(.092,.139,.265):vec3(.811,.83,.89),.42):c*.82;
     if(kind==4.)c=vec3(.757,.174,.112)*(.74+.38*sin(tex.x*3.14));
-    if((kind>=5. && kind<=7.) || kind>=20.)c=kind<8.?vec3(.268,.56,.94):vec3(1.,.66,.21);
+    if(kind>=20.)c=vec3(1.,.66,.21);
     float key=max(dot(N,normalize(vec3(-.42,.74,.95))),0.);
     float sheen=pow(max(dot(N,normalize(vec3(-.21,.2,1.))),0.),24.);
     vec3 lamp=night()?vec3(.85,.84,.83)+vec3(.24,.212,.175)*light:vec3(.971,.963,.951)+.105*light;
@@ -558,10 +556,7 @@ export function buildShelfMesh(): ShelfMeshData {
     quad(4, [x, 0, 0], [x + 0.049, 0, 0], [x + 0.049, j ? 0 : 0.044, 0], [x, j ? 0.044 : 0, 0], front, [j / 2, 0.25, (j + 1) / 2, 1]);
   }
   for (let i = 0; i < 3; i++) {
-    const x = -0.37 + i * 0.17;
     const z = -0.14 - i * 0.27;
-    quad(5 + i, [x, 0.467, z], [x + 0.09, 0.467, z], [x + 0.09, 0.562, z], [x + 0.045, 0.54, z]);
-    quad(5 + i, [x, 0.467, z], [x + 0.045, 0.54, z], [x, 0.562, z], [x, 0.562, z]);
     const y = 0.24 - i * 0.12;
     quad(20 + i, [0.45, y, z], [0.589, y, z], [0.589, y - 0.067, z], [0.45, y - 0.067, z]);
   }
