@@ -55,7 +55,7 @@
   cursor: pointer;
 }
 :is(.spatial-stage, .spatial-tools, .spatial-confirm) button:disabled { opacity: .5; cursor: default; }
-:is(.spatial-stage, .spatial-tools, .spatial-confirm) button:where(:not([role="radio"], .spatial-primary)):is(:hover:enabled, [aria-pressed="true"], [aria-expanded="true"]) {
+:is(.spatial-stage, .spatial-tools, .spatial-confirm) button:where(:not([role="radio"], .spatial-primary)):is([aria-pressed="true"], [aria-expanded="true"], :active:enabled) {
   background: color-mix(in srgb, var(--accent) 12%, transparent);
   color: var(--accent);
 }
@@ -66,7 +66,13 @@
   padding-inline: 18px;
   height: 38px;
 }
-:is(.spatial-stage, .spatial-confirm) button.spatial-primary:hover:enabled { filter: brightness(1.08); }
+@media (hover: hover) {
+  :is(.spatial-stage, .spatial-tools, .spatial-confirm) button:where(:not([role="radio"], .spatial-primary)):hover:enabled {
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+    color: var(--accent);
+  }
+  :is(.spatial-stage, .spatial-confirm) button.spatial-primary:hover:enabled { filter: brightness(1.08); }
+}
 
 .spatial-tools, .spatial-actions, .spatial-dock, .spatial-notice, .spatial-rows, .spatial-density {
   display: flex;
@@ -118,15 +124,6 @@
   width: 32px;
   padding: 0;
   border-radius: 50%;
-}
-.spatial-budget-dot {
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--accent);
 }
 
 .spatial-rows {

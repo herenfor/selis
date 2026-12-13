@@ -44,7 +44,6 @@ export function SpatialLab({ prefs, update, reset, build }: LabProps) {
         <path d="M3 6h2m4 0h8M3 14h8m4 0h2" />
         <circle cx="7" cy="6" r="2" /><circle cx="13" cy="14" r="2" />
       </svg>
-      {changed && <span className="spatial-budget-dot" />}
     </button>
     {open && <div className="spatial-popover spatial-surface" role="dialog" aria-label={title}>
       <header>
