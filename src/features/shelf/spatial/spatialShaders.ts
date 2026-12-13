@@ -4,19 +4,21 @@ const COMMON_GLSL = `#version 300 es
 precision highp float;
 uniform vec4 screen, lens, scene;
 uniform vec4 mood, dots;
+uniform vec4 uBase, uInk, uGilt, uPaper;
 uniform vec3 sky, bounds;
-#define theme scene.x
+#define gray (scene.x>.5)
 #define modern scene.y
 #define yaw scene.z
 #define pitch scene.w
-bool night(){return theme>=2.;}
-vec3 base(){return theme==3.?vec3(.059,.065,.081):theme==2.?vec3(.16,.17,.2):theme==1.?vec3(.941,.895,.785):vec3(.938,.944,.952);}
-vec3 gilt(){return theme==3.?vec3(.96,.79,.5):theme==2.?vec3(.93,.85,.68):theme==1.?vec3(.64,.38,.11):vec3(.72,.46,.19);}
-vec3 ink(){return theme==3.?vec3(.46,.61,.8):theme==2.?vec3(.65,.75,.82):theme==1.?vec3(.44,.25,.14):vec3(.16,.28,.46);}
-vec3 jade(){return theme==3.?vec3(.28,.68,.59):theme==2.?vec3(.47,.73,.68):theme==1.?vec3(.23,.42,.32):vec3(.12,.42,.39);}
-vec3 ochre(){return night()?vec3(.84,.48,.37):theme==1.?vec3(.71,.32,.18):vec3(.79,.41,.32);}
+bool night(){return uBase.w>.5;}
+bool warm(){return uInk.w>.5;}
+vec3 base(){return uBase.rgb;}
+vec3 gilt(){return uGilt.rgb;}
+vec3 ink(){return uInk.rgb;}
+vec3 jade(){return gray?vec3(.47,.73,.68):night()?vec3(.28,.68,.59):warm()?vec3(.23,.42,.32):vec3(.12,.42,.39);}
+vec3 ochre(){return night()?vec3(.84,.48,.37):warm()?vec3(.71,.32,.18):vec3(.79,.41,.32);}
 vec3 tint(vec3 c,vec3 strength){
-  vec3 m=mood.xyz*strength;
+  vec3 m=mood.xyz*strength*uPaper.w;
   if(dots.w>.5)return c+.16*((ink()-c)*(m.x+m.z)+(gilt()-c)*m.y);
   vec3 violet=night()?vec3(.63,.54,.78):vec3(.44,.36,.56);
   return c+(jade()-c)*m.x+(ochre()-c)*m.y+(violet-c)*m.z;
@@ -123,11 +125,11 @@ void main(){
     c=paper(q,tint(c,vec3(.028,.034,.04)));
     float light=lightField(p)*(.92+.13*mood.w+.18*mood.y+.09*mood.z);
     if(night()){
-      vec3 warm=theme==3.?vec3(.164,.122,.075):vec3(.128,.104,.091);
-      c+=vec3(.035)+warm*light+.044*exp(-5.*distance(p,vec2(.53,.7)));
+      vec3 lamp=gray?vec3(.128,.104,.091):vec3(.164,.122,.075);
+      c+=vec3(.035)+lamp*light+.044*exp(-5.*distance(p,vec2(.53,.7)));
     }else{
       c-=vec3(.035,.044,.059)*(.22+p.y);
-      c+=light*(theme==1.?vec3(.103,.078,.031):vec3(.088,.075,.047));
+      c+=light*(warm()?vec3(.103,.078,.031):vec3(.088,.075,.047));
     }
     c+=grain(gl_FragCoord.xy)*.023;
     vec2 far=q-parallax(0.);
@@ -135,6 +137,8 @@ void main(){
     float temple=pavilion((far-vec2(templeX,paperTop))*extent()/unit);
     c=mix(c,night()?gilt():ink(),max(.62*temple,.49*geese(far)));
   }else c=atmosphere(p,q);
+  // Start the wash on the user's exact paper color beneath the navigation rail.
+  if(uGilt.w>.5)c=mix(base(),c,smoothstep(-75.,0.,p.y*screen.y-sky.y+sky.z));
   color=vec4(c,1.);
 }`;
 
@@ -225,7 +229,7 @@ void main(){
     a=kind==17.?.86*exp(-dot(tex,tex*vec2(2.8,3.6))):.47*pow(1.-tex.y,2.4);
     c=night()?vec3(.009,.008,.012):vec3(.235,.164,.082);
   }else if(kind>=10. && kind<=16.){
-    vec3 paper=theme==3.?vec3(.248,.24,.235):theme==2.?vec3(.35,.36,.417):theme==1.?vec3(.88,.809,.693):vec3(.891,.875,.832);
+    vec3 paper=uPaper.rgb;
     c=paper*(night()?.72+.3*light:.94+.08*light);
     if(kind==10.)c*=.68+.42*tex.y;
     if(kind==11.)c+=night()?vec3(.19,.17,.14):vec3(.137,.135,.119);
@@ -257,6 +261,7 @@ void main(){
     float key=max(dot(N,normalize(vec3(-.42,.74,.95))),0.);
     float sheen=pow(max(dot(N,normalize(vec3(-.21,.2,1.))),0.),24.);
     vec3 lamp=night()?vec3(.85,.84,.83)+vec3(.24,.212,.175)*light:vec3(.971,.963,.951)+.105*light;
+    if(uGilt.w>.5)lamp+=.08*light*(gilt()-.5);
     c*=mix(lamp*(.73+.35*key+.094*N.y),vec3(1.),kind==0.?.69:.12);
     c+=sheen*(kind==1.?.071:.018)+noise*.028;
   }
@@ -418,6 +423,10 @@ void main(){
     if(!night()){
       silver=mix(vec3(.51,.57,.72),vec3(.078,.147,.334),relief);
       gold=mix(vec3(.865,.564,.173),vec3(.558,.239,.047),relief);
+    }
+    if(uGilt.w>.5){
+      silver=mix(silver,ink(),.56);
+      gold=mix(gold,gilt(),.56);
     }
     bool lit=(b.progress>0. && f<=b.progress && dots.z>.5)||leaf||dots.w>.5;
     vec3 c=lit?gold:silver;

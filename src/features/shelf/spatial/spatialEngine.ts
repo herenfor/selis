@@ -1,3 +1,4 @@
+import type { Theme } from "../../../render/settings";
 import type { ThumbnailProvider } from "../../../ui/thumbnail";
 import {
   ATLAS_CELL_H,
@@ -24,19 +25,18 @@ import {
   DEFAULT_SPLATS,
   PER_ROW,
   ROW_STEP,
-  SPATIAL_THEMES,
   SPLAT_STRIDE,
   WIN_ROWS,
   WIN_SLOTS,
   clamp,
   computeSplatAllocation,
   mix,
+  resolveSpatialPalette,
   seededRandom,
   type ForeEdgeCamera,
   type SpatialBookModel,
   type SpatialPrefs,
   type SpatialTelemetry,
-  type SpatialThemeKind,
   type ZheshanCamera,
 } from "./spatialTypes";
 
@@ -137,7 +137,7 @@ export class SpatialShelfEngine {
   private mounted: LiveBook[] = [];
 
   private prefs: SpatialPrefs;
-  private theme: SpatialThemeKind = "dark";
+  private theme: Theme;
   private compact = false;
   private reduceMotion = false;
   private width = 1;
@@ -177,7 +177,6 @@ export class SpatialShelfEngine {
   private lastMs = 0;
   private fpsFrames = 0;
   private fpsMarkMs = 0;
-  private fps = 0;
   private slowTicks = 0;
 
   private readonly onContextLost: (e: Event) => void;
@@ -196,7 +195,7 @@ export class SpatialShelfEngine {
     gl: WebGL2RenderingContext,
     provider: ThumbnailProvider,
     initialPrefs: SpatialPrefs,
-    theme: SpatialThemeKind,
+    theme: Theme,
     cb: SpatialEngineCallbacks,
   ) {
     this.canvas = canvas;
@@ -222,7 +221,6 @@ export class SpatialShelfEngine {
       e.preventDefault();
       this.discardBuild();
       this.contextLost = true;
-      this.fps = 0;
       this.prefs.highPerf = false;
       this.cb.onPrefsAdjusted({ highPerf: false });
       this.cb.onToast("contextLost");
@@ -249,8 +247,22 @@ export class SpatialShelfEngine {
     this.loader.setProvider(provider);
   }
 
-  setTheme(theme: SpatialThemeKind): void {
+  setTheme(theme: Theme): void {
+    if (this.theme === theme) return;
     this.theme = theme;
+    if (!this.contextLost) this.bindPalette();
+  }
+
+  private bindPalette(): void {
+    const gl = this.gl;
+    const { base, ink, gilt, paper, night, warm, custom } = resolveSpatialPalette(this.theme);
+    for (const { handle, u } of [this.backdrop, this.solid, this.points]) {
+      gl.useProgram(handle);
+      gl.uniform4f(u.uBase, ...base, night ? 1 : 0);
+      gl.uniform4f(u.uInk, ...ink, warm ? 1 : 0);
+      gl.uniform4f(u.uGilt, ...gilt, custom ? 1 : 0);
+      gl.uniform4f(u.uPaper, ...paper, custom ? 0.45 : 1);
+    }
   }
 
   setReduceMotion(reduce: boolean): void {
@@ -261,7 +273,7 @@ export class SpatialShelfEngine {
     this.width = Math.max(1, width);
     this.height = Math.max(1, height);
     this.compact = width <= 760;
-    this.skyTop = topInset + (this.compact ? 92 : 60);
+    this.skyTop = topInset + 60;
     this.topEdge = this.skyTop + 32;
     this.bottomEdge = height - 122;
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -283,7 +295,6 @@ export class SpatialShelfEngine {
 
     if (styleChanged) {
       this.arrange(true);
-      this.emitTelemetry();
     } else if (camChanged) {
       this.arrange(false);
       if (!this.reduceMotion) {
@@ -345,7 +356,6 @@ export class SpatialShelfEngine {
       this.mount(targetRow);
     }
     this.cb.onSelectionChange(this.active, this.hover);
-    this.emitTelemetry();
   }
 
   getActiveIndex(): number {
@@ -514,6 +524,25 @@ export class SpatialShelfEngine {
     return hitId;
   }
 
+  isOnShelf(x: number, y: number, book = this.hitTest(x, y)): boolean {
+    if (book >= 0) return true;
+    const { W, scale, cx, cy, folds } = this;
+    return this.visibleRows.some((row, i) => {
+      const half = row.half + 0.5;
+      const shelfY = folds[i * 4 + 1], shelfZ = folds[i * 4 + 2];
+      let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
+      for (const u of [-half, half]) for (const v of [shelfY - 0.55, shelfY + 1.95]) {
+        for (const w of [shelfZ - 1.1, shelfZ + 1.15]) {
+          const px = cx + scale * (W[0] * u + W[3] * v + W[6] * w);
+          const py = cy - scale * (W[1] * u + W[4] * v + W[7] * w);
+          left = Math.min(left, px); right = Math.max(right, px);
+          top = Math.min(top, py); bottom = Math.max(bottom, py);
+        }
+      }
+      return x >= left && x <= right && y >= top && y <= bottom;
+    });
+  }
+
   cancelBuild(): void {
     this.discardBuild();
     if (!this.splats) this.startSplatBuild(DEFAULT_SPLATS, false);
@@ -655,7 +684,8 @@ export class SpatialShelfEngine {
     }
     const u: Record<string, WebGLUniformLocation | null> = {};
     gl.useProgram(handle);
-    for (const name of ["screen", "lens", "scene", "sky", "bounds", "view", "shelves", "details", "dots", "mood"]) {
+    for (const name of ["screen", "lens", "scene", "sky", "bounds", "view", "shelves", "details", "dots", "mood",
+      "uBase", "uInk", "uGilt", "uPaper"]) {
       u[name] = gl.getUniformLocation(handle, name);
     }
     for (const [unit, name] of ["art", "poses", "decals"].entries()) {
@@ -704,6 +734,7 @@ export class SpatialShelfEngine {
     this.backdrop = this.compileProgram(SKY_VERTEX, SKY_FRAGMENT);
     this.solid = this.compileProgram(SOLID_VERTEX, SOLID_FRAGMENT);
     this.points = this.compileProgram(POINT_VERTEX, POINT_FRAGMENT);
+    this.bindPalette();
     this.geometry = this.createBuffer([3, 3, 2, 1]);
     gl.bufferData(gl.ARRAY_BUFFER, this.mesh.data, gl.STATIC_DRAW);
 
@@ -950,7 +981,6 @@ export class SpatialShelfEngine {
     const gl = this.gl;
     const modern = this.prefs.style === "foreedge";
     const moon = this.compact ? 15 : 23;
-    const themeIdx = SPATIAL_THEMES.indexOf(this.theme);
     const dotScale = (DEFAULT_SPLATS / (this.splats?.count ?? DEFAULT_SPLATS)) ** 0.3;
     const mono = this.prefs.palette === "monoGold" ? 1 : 0;
     // Each quarter turn gives one wash to the next, returning to bare ink.
@@ -965,7 +995,7 @@ export class SpatialShelfEngine {
       gl.useProgram(prog.handle);
       gl.uniform4f(prog.u.screen, this.width, this.height, this.cx, this.height - this.cy);
       gl.uniform4f(prog.u.lens, this.scale, this.dpr, this.reduceMotion ? 0 : time, this.scrollY / ROW_STEP);
-      gl.uniform4f(prog.u.scene, themeIdx, modern ? 1 : 0, this.camera[0], this.camera[1] - 0.215);
+      gl.uniform4f(prog.u.scene, this.theme === "gray" ? 1 : 0, modern ? 1 : 0, this.camera[0], this.camera[1] - 0.215);
       gl.uniform3f(prog.u.sky, this.width * (this.compact ? 0.72 : 0.676), this.skyTop + moon + 15, moon);
       if (prog !== this.solid) {
         gl.uniform4f(prog.u.mood, jade, dusk, violet, wind);
@@ -1032,17 +1062,16 @@ export class SpatialShelfEngine {
     this.draw(ms * 0.001, Math.min(elapsed * 0.001, 0.18));
     this.fpsFrames++;
     if (ms - this.fpsMarkMs >= 500) {
-      this.fps = Math.round((1000 * this.fpsFrames) / (ms - this.fpsMarkMs));
+      const fps = Math.round((1000 * this.fpsFrames) / (ms - this.fpsMarkMs));
       this.fpsMarkMs = ms;
       this.fpsFrames = 0;
-      this.emitTelemetry();
 
       const heavy =
         this.prefs.style === "foreedge" &&
         !this.prefs.highPerf &&
         !this.pendingSplats &&
         (this.splats?.count ?? DEFAULT_SPLATS) > CONFIRM_SPLATS;
-      this.slowTicks = heavy && this.fps < 15 ? this.slowTicks + 1 : 0;
+      this.slowTicks = heavy && fps < 15 ? this.slowTicks + 1 : 0;
       if (this.slowTicks >= 6) {
         this.slowTicks = 0;
         this.startSplatBuild(DEFAULT_SPLATS, false);
@@ -1053,13 +1082,8 @@ export class SpatialShelfEngine {
 
   private emitTelemetry(): void {
     this.cb.onTelemetry({
-      fps: this.fps,
-      totalBooks: this.books.length,
       totalRows: this.rows.length,
-      activeSlots: this.mounted.length,
       centerRow: Math.max(0, this.centerRow),
-      splats: this.splats?.count ?? this.prefs.splats,
-      highPerf: this.prefs.highPerf,
       building: !!this.pendingSplats,
       buildDone: this.buildDone,
       buildTotal: this.buildTotal,

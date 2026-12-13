@@ -1,12 +1,25 @@
-import type { Theme } from "../../../render/settings";
-import { parseCustomThemeKey } from "../../../config/customThemes";
+import type { BuiltinTheme, Theme } from "../../../render/settings";
+import { contrastRatio, hexToRgb01, isDarkPaper, mixHex, parseCustomThemeKey, usableAccent } from "../../../config/customThemes";
+import { isBuiltinTheme } from "../../../config/readerPalette";
 import type { ShelfEntry } from "../../../ui/shelf";
 
 export type SpatialStyle = "zheshan" | "foreedge";
 export type ZheshanCamera = "spine" | "covers" | "aerial";
 export type ForeEdgeCamera = "oblique" | "panorama" | "front";
 export type SpatialPalette = "goldSilver" | "monoGold";
-export type SpatialThemeKind = "light" | "sepia" | "gray" | "dark";
+export type SpatialThemeKind = BuiltinTheme;
+
+type RGB = readonly [number, number, number];
+export interface SpatialThemePalette {
+  readonly kind: SpatialThemeKind;
+  readonly night: boolean;
+  readonly warm: boolean;
+  readonly custom: boolean;
+  readonly base: RGB;
+  readonly ink: RGB;
+  readonly gilt: RGB;
+  readonly paper: RGB;
+}
 
 export const PER_ROW = 10;
 export const ROW_STEP = 2.65;
@@ -22,8 +35,6 @@ export const SPLAT_PRESETS = [28_000, 100_000, 300_000, 1_000_000, 2_000_000, 5_
 
 export const ARC_ANGLE = 0.53;
 export const ARC_RADIUS = 0.5 / Math.sin(ARC_ANGLE);
-
-export const SPATIAL_THEMES: readonly SpatialThemeKind[] = ["light", "sepia", "gray", "dark"];
 
 export interface SpatialPrefs {
   style: SpatialStyle;
@@ -56,13 +67,8 @@ export interface SpatialBookModel {
 }
 
 export interface SpatialTelemetry {
-  fps: number;
-  totalBooks: number;
   totalRows: number;
-  activeSlots: number;
   centerRow: number;
-  splats: number;
-  highPerf: boolean;
   building: boolean;
   buildDone: number;
   buildTotal: number;
@@ -145,18 +151,45 @@ export function computeSplatAllocation(total: number): {
   return { mountain, perBook, layers, vboMB };
 }
 
-export function resolveSpatialTheme(theme: Theme): SpatialThemeKind {
-  if (theme === "light" || theme === "sepia" || theme === "gray" || theme === "dark") return theme;
+const BUILTIN_PALETTES: Record<SpatialThemeKind, SpatialThemePalette> = {
+  light: {
+    kind: "light", night: false, warm: false, custom: false,
+    base: [0.938, 0.944, 0.952], ink: [0.16, 0.28, 0.46], gilt: [0.72, 0.46, 0.19], paper: [0.891, 0.875, 0.832],
+  },
+  sepia: {
+    kind: "sepia", night: false, warm: true, custom: false,
+    base: [0.941, 0.895, 0.785], ink: [0.44, 0.25, 0.14], gilt: [0.64, 0.38, 0.11], paper: [0.88, 0.809, 0.693],
+  },
+  gray: {
+    kind: "gray", night: true, warm: false, custom: false,
+    base: [0.16, 0.17, 0.2], ink: [0.65, 0.75, 0.82], gilt: [0.93, 0.85, 0.68], paper: [0.35, 0.36, 0.417],
+  },
+  dark: {
+    kind: "dark", night: true, warm: false, custom: false,
+    base: [0.059, 0.065, 0.081], ink: [0.46, 0.61, 0.8], gilt: [0.96, 0.79, 0.5], paper: [0.248, 0.24, 0.235],
+  },
+};
+
+export function resolveSpatialPalette(theme: Theme): SpatialThemePalette {
+  if (isBuiltinTheme(theme)) return BUILTIN_PALETTES[theme];
   const custom = parseCustomThemeKey(theme);
-  if (!custom) return "light";
-  const hex = custom.background.slice(1);
-  const r = parseInt(hex.slice(0, 2), 16);
-  const g = parseInt(hex.slice(2, 4), 16);
-  const b = parseInt(hex.slice(4, 6), 16);
-  const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  if (luma < 42) return "dark";
-  if (luma < 115) return "gray";
-  return r - b > 18 ? "sepia" : "light";
+  if (!custom) return BUILTIN_PALETTES.light;
+  const { background, foreground } = custom;
+  const accent = usableAccent(custom);
+  const base = hexToRgb01(background);
+  const night = isDarkPaper(background);
+  const warm = !night && base[0] - base[2] > 0.06;
+  const pigment = night ? mixHex(background, mixHex(foreground, accent, 0.36), 0.56) : mixHex(foreground, accent, 0.24);
+  let ink = pigment;
+  for (let step = 1; step <= 10 && contrastRatio(ink, background) < (night ? 2.4 : 3); step++) {
+    ink = mixHex(pigment, night ? "#d8e2ee" : "#111111", step / 10);
+  }
+  return {
+    kind: night ? "dark" : warm ? "sepia" : "light", night, warm, custom: true, base,
+    ink: hexToRgb01(ink),
+    gilt: hexToRgb01(mixHex(accent, night ? "#f5c980" : "#b87630", 0.3)),
+    paper: hexToRgb01(mixHex(background, foreground, night ? 0.22 : 0.08)),
+  };
 }
 
 export function buildSpatialBookModel(

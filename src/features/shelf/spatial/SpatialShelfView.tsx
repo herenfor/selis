@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Theme } from "../../../render/settings";
-import { Segmented } from "../../../ui/controls/Segmented";
 import { isFavorite, type LibraryOrganization } from "../../../ui/libraryOrganization";
 import { useUiText } from "../../../ui/localization/UiLanguageProvider";
 import { useUiMotion } from "../../../ui/motionPreference";
+import { MinusIcon, PlusIcon, RotateCcwIcon } from "../../../ui/readerIcons";
 import type { ShelfEntry } from "../../../ui/shelf";
 import { ChevronDownIcon, ChevronUpIcon, StarIcon } from "../../../ui/shelfView/icons";
 import { buttonMenuOpener, type ShelfMenuOpener, type ShelfMenuTarget } from "../../../ui/shelfView/menuTarget";
@@ -11,8 +11,8 @@ import type { ThumbnailProvider } from "../../../ui/thumbnail";
 import { SpatialLab } from "./SpatialLab";
 import { SpatialShelfEngine, type SpatialEngineCallbacks } from "./spatialEngine";
 import {
-  CONFIRM_SPLATS, DEFAULT_SPLATS, WIN_SLOTS, buildSpatialBookModel, compactCount, loadSpatialPrefs,
-  pad2, resolveSpatialTheme, saveSpatialPrefs, type SpatialBookModel, type SpatialPrefs, type SpatialTelemetry,
+  CONFIRM_SPLATS, buildSpatialBookModel, loadSpatialPrefs, pad2, saveSpatialPrefs,
+  type SpatialBookModel, type SpatialPrefs, type SpatialTelemetry,
 } from "./spatialTypes";
 import { useSpatialInput } from "./useSpatialInput";
 import "./spatialShelf.css";
@@ -60,7 +60,7 @@ export default function SpatialShelfView(props: SpatialShelfProps) {
       return;
     }
     const boot = initial.current;
-    const scene = new SpatialShelfEngine(surface, gl, boot.provider, boot.prefs, resolveSpatialTheme(boot.theme), {
+    const scene = new SpatialShelfEngine(surface, gl, boot.provider, boot.prefs, boot.theme, {
       onSelectionChange: (active, hover) => setIndex(hover < 0 ? active : hover),
       onTelemetry: setStats,
       onPrefsAdjusted: update,
@@ -104,7 +104,7 @@ export default function SpatialShelfView(props: SpatialShelfProps) {
   }, [engine, uiMotion]);
 
   useLayoutEffect(() => engine?.setProvider(provider), [engine, provider]);
-  useLayoutEffect(() => engine?.setTheme(resolveSpatialTheme(theme)), [engine, theme]);
+  useLayoutEffect(() => engine?.setTheme(theme), [engine, theme]);
   useLayoutEffect(() => engine?.setBooks(books), [engine, books]);
   useEffect(() => {
     engine?.setPrefs(prefs);
@@ -124,7 +124,6 @@ export default function SpatialShelfView(props: SpatialShelfProps) {
     <button type="button" className="spatial-primary" onClick={props.onExitSpatial}>{t("spatialShelf.exit")}</button>
   </div>;
 
-  const modern = prefs.style === "foreedge";
   const book = books[index] ?? books[0];
   const metadata = book ? [
     !book.available && t("spatialShelf.unavailable"), book.author, `${book.progress}%`,
@@ -133,37 +132,27 @@ export default function SpatialShelfView(props: SpatialShelfProps) {
   ].filter(Boolean).join(" · ") : "";
   const favorite = book ? t(book.favorite ? "shelf.card.unfavorite" : "shelf.card.favorite") : "";
   const build = (n: number, highPerf: boolean) => engine?.startSplatBuild(n, highPerf);
+  const reset = () => engine?.resetCamera();
 
   return <div className="spatial-viewport"><div className="spatial-stage" ref={stage}>
     <canvas tabIndex={0} ref={canvas} aria-label={t("shelfMain.view.spatial")} {...input} />
-    <div className="spatial-modes">
-      <Segmented variant="compact" label={t("spatialShelf.style")} value={prefs.style} onChange={style => update({ style })}
-        options={(["zheshan", "foreedge"] as const).map(value => ({ value, label: t(`spatialShelf.${value}`) }))} />
-      {modern ? <Segmented variant="compact" label={t("spatialShelf.camera")} value={prefs.fcam} onChange={fcam => update({ fcam })}
-        options={(["oblique", "panorama", "front"] as const).map(value => ({ value, label: t(`spatialShelf.${value}`) }))} />
-        : <Segmented variant="compact" label={t("spatialShelf.camera")} value={prefs.cam} onChange={cam => update({ cam })}
-          options={(["spine", "covers", "aerial"] as const).map(value => ({ value, label: t(`spatialShelf.${value}`) }))} />}
-    </div>
-    <div className="spatial-tools">
-      <div className="spatial-actions spatial-surface">
-        <button type="button" aria-label={t("imageViewer.zoomOut")} onClick={() => engine?.zoom(1 / 1.2)}>−</button>
-        <button type="button" aria-label={t("imageViewer.zoomIn")} onClick={() => engine?.zoom(1.2)}>+</button>
-        <button type="button" onClick={() => engine?.resetCamera()}>{t("spatialShelf.reset")}</button>
-        {modern && <SpatialLab prefs={prefs} update={update} build={build} />}
-      </div>
-      {stats && <div className="spatial-stats spatial-surface">
-        {stats.fps} FPS · {t("spatialShelf.telemetry", { books: stats.totalBooks, active: stats.activeSlots, slots: WIN_SLOTS })}
-        {modern && ` · ${t("spatialShelf.dots", { count: compactCount(stats.splats) })}`}
-      </div>}
-      {modern && prefs.splats !== DEFAULT_SPLATS && <button type="button" className="spatial-restore spatial-surface"
-        onClick={() => build(DEFAULT_SPLATS, false)}>{t("spatialShelf.restore")}</button>}
+    <div className="spatial-tools spatial-surface">
+      <button type="button" aria-label={t("imageViewer.zoomOut")} title={t("imageViewer.zoomOut")} onClick={() => engine?.zoom(1 / 1.2)}>
+        <MinusIcon size={18} />
+      </button>
+      <button type="button" aria-label={t("imageViewer.zoomIn")} title={t("imageViewer.zoomIn")} onClick={() => engine?.zoom(1.2)}>
+        <PlusIcon size={18} />
+      </button>
+      <button type="button" aria-label={t("spatialShelf.reset")} title={t("spatialShelf.reset")} onClick={reset}>
+        <RotateCcwIcon size={17} />
+      </button>
+      <SpatialLab prefs={prefs} update={update} reset={reset} build={build} />
     </div>
     {engine && stats && stats.totalRows > 1 && <ShelfRuler engine={engine} stats={stats} />}
-    {stats?.building && stats.buildTotal > CONFIRM_SPLATS && <div className="spatial-notice spatial-surface" role="status">
+    {stats?.building && stats.buildTotal > CONFIRM_SPLATS ? <div className="spatial-notice spatial-surface" role="status">
       {t("spatialShelf.building", { percent: Math.floor(stats.buildDone * 100 / stats.buildTotal) })}
       <button type="button" onClick={() => engine?.cancelBuild()}>{t("common.cancel")}</button>
-    </div>}
-    {toast && <div className="spatial-notice spatial-surface" role="status">{t(`spatialShelf.${toast}`)}</div>}
+    </div> : toast && <div className="spatial-notice spatial-surface" role="status">{t(`spatialShelf.${toast}`)}</div>}
     {book && <div className="spatial-dock spatial-surface">
       <div className="spatial-caption">
         <h2 title={book.title}>{book.title}</h2>

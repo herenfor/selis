@@ -92,6 +92,11 @@ function channels(hex: string): [number, number, number] {
   return [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) as [number, number, number];
 }
 
+export function hexToRgb01(hex: string): [number, number, number] {
+  const [r, g, b] = channels(hex);
+  return [r / 255, g / 255, b / 255];
+}
+
 /** Linear mix from a to b (t = 0 → a). */
 export function mixHex(a: string, b: string, t: number): string {
   const x = channels(a);

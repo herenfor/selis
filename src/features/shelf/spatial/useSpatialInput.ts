@@ -56,9 +56,12 @@ export function useSpatialInput(engine: SpatialShelfEngine | null, books: Spatia
     if (e.button === 1) e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    const pan = e.pointerType === "touch" || e.shiftKey || (engine.zoomed ? e.button === 0 && !e.altKey : e.button === 2);
     const { x, y } = position(e);
-    gesture.current = { pan, moved: pointers.current.size > 1, index: engine.hitTest(x, y) };
+    const index = engine.hitTest(x, y);
+    const pan = e.pointerType === "touch" || (e.button === 0 && e.shiftKey) || (engine.zoomed
+      ? e.button === 0 && !e.altKey && engine.isOnShelf(x, y, index)
+      : e.button === 2);
+    gesture.current = { pan, moved: pointers.current.size > 1, index };
   }
 
   function onPointerMove(e: PointerEvent<HTMLCanvasElement>) {

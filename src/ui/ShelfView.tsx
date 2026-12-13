@@ -2580,14 +2580,14 @@ export function ShelfView(props: ShelfViewProps) {
               </select>
             </div>
 
-            <button
+            {!spatial && <button
               className="shelf-icon-btn-zen shelf-density-btn"
               type="button"
               onClick={() => setDensity(NEXT_SHELF_DENSITY[density])}
               title={t("shelfMain.density.tip", { current: t(SHELF_DENSITY_LABEL[density]), next: t(SHELF_DENSITY_LABEL[NEXT_SHELF_DENSITY[density]]) })}
             >
               {t(SHELF_DENSITY_LABEL[density])}
-            </button>
+            </button>}
           </div>
         )}
       </nav>
