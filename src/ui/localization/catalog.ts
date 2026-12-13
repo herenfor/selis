@@ -46,6 +46,7 @@ import { shelf } from "./catalogs/shelf";
 import { shelfFolder } from "./catalogs/shelfFolder";
 import { shelfMenu } from "./catalogs/shelfMenu";
 import { shelfMain } from "./catalogs/shelfMain";
+import { spatialShelf } from "./catalogs/spatialShelf";
 import { shelfSettings } from "./catalogs/shelfSettings";
 import { notice } from "./catalogs/notice";
 import { appUi } from "./catalogs/appUi";
@@ -88,6 +89,7 @@ import shelfEn from "./en/shelf.json";
 import shelfFolderEn from "./en/shelfFolder.json";
 import shelfMenuEn from "./en/shelfMenu.json";
 import shelfMainEn from "./en/shelfMain.json";
+import spatialShelfEn from "./en/spatialShelf.json";
 import shelfSettingsEn from "./en/shelfSettings.json";
 import noticeEn from "./en/notice.json";
 import appUiEn from "./en/appUi.json";
@@ -130,6 +132,7 @@ import shelfZhTW from "./zh-TW/shelf.json";
 import shelfFolderZhTW from "./zh-TW/shelfFolder.json";
 import shelfMenuZhTW from "./zh-TW/shelfMenu.json";
 import shelfMainZhTW from "./zh-TW/shelfMain.json";
+import spatialShelfZhTW from "./zh-TW/spatialShelf.json";
 import shelfSettingsZhTW from "./zh-TW/shelfSettings.json";
 import noticeZhTW from "./zh-TW/notice.json";
 import appUiZhTW from "./zh-TW/appUi.json";
@@ -147,7 +150,7 @@ declare const __APP_EDITION__: "core" | "ai";
 // tooling runs outside Vite and must still see every catalog.
 const includeAi = typeof __APP_EDITION__ === "undefined" || __APP_EDITION__ === "ai";
 
-export const CATALOGS = [common, folder, language, reader, startup, titlebar, footer, sidebar, notes, imageViewer, search, aa, fonts, display, about, releaseNotes, cache, libraryLocation, saveFile, bookExport, readestImport, koreaderImport, share, importProgress, lan, lanPanel, folderImport, shelf, shelfFolder, shelfMenu, shelfMain, shelfSettings, notice, appUi, readerMisc, tapRegions, log, cloudSync, readingLetter, bookStructure, readerGuide, ...(includeAi ? [ai] : [])] as const;
+export const CATALOGS = [common, folder, language, reader, startup, titlebar, footer, sidebar, notes, imageViewer, search, aa, fonts, display, about, releaseNotes, cache, libraryLocation, saveFile, bookExport, readestImport, koreaderImport, share, importProgress, lan, lanPanel, folderImport, shelf, shelfFolder, shelfMenu, shelfMain, spatialShelf, shelfSettings, notice, appUi, readerMisc, tapRegions, log, cloudSync, readingLetter, bookStructure, readerGuide, ...(includeAi ? [ai] : [])] as const;
 
 export const zhCN = {
   ...common.zh,
@@ -181,6 +184,7 @@ export const zhCN = {
   ...shelfFolder.zh,
   ...shelfMenu.zh,
   ...shelfMain.zh,
+  ...spatialShelf.zh,
   ...shelfSettings.zh,
   ...notice.zh,
   ...appUi.zh,
@@ -230,6 +234,7 @@ export const en: Partial<Record<MessageKey, string>> = {
   ...shelfFolderEn,
   ...shelfMenuEn,
   ...shelfMainEn,
+  ...spatialShelfEn,
   ...shelfSettingsEn,
   ...noticeEn,
   ...appUiEn,
@@ -276,6 +281,7 @@ export const EN_FILES: Readonly<Record<string, Readonly<Record<string, string>>>
   shelfFolder: shelfFolderEn,
   shelfMenu: shelfMenuEn,
   shelfMain: shelfMainEn,
+  spatialShelf: spatialShelfEn,
   shelfSettings: shelfSettingsEn,
   notice: noticeEn,
   appUi: appUiEn,
@@ -322,6 +328,7 @@ export const zhTW: Partial<Record<MessageKey, string>> = {
   ...shelfFolderZhTW,
   ...shelfMenuZhTW,
   ...shelfMainZhTW,
+  ...spatialShelfZhTW,
   ...shelfSettingsZhTW,
   ...noticeZhTW,
   ...appUiZhTW,
@@ -368,6 +375,7 @@ export const ZH_TW_FILES: Readonly<Record<string, Readonly<Record<string, string
   shelfFolder: shelfFolderZhTW,
   shelfMenu: shelfMenuZhTW,
   shelfMain: shelfMainZhTW,
+  spatialShelf: spatialShelfZhTW,
   shelfSettings: shelfSettingsZhTW,
   notice: noticeZhTW,
   appUi: appUiZhTW,

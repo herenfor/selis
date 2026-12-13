@@ -309,6 +309,7 @@ describe("第三步补修：书架触摸长按与子菜单 Back", () => {
       const sheet = dom.container.querySelector(".shelf-filter-layer.is-sheet");
       expect(sheet).not.toBeNull();
       expect(sheet?.textContent).toContain("视图模式");
+      expect(sheet?.textContent).toContain("空间书架");
       expect(sheet?.textContent).toContain("排列方式");
       expect(sheet?.textContent).toContain("排布密度");
       await dom.click(dom.container.querySelector(".shelf-filter-done") as HTMLElement);
@@ -326,7 +327,7 @@ describe("第三步补修：书架触摸长按与子菜单 Back", () => {
     const dom = createReactDomHarness();
     const entries = [makeEntry("b1", "爱丽丝漫游仙境"), makeEntry("b2", "小王子")];
     const scroller = () => dom.container.querySelector(".shelf-view") as HTMLElement;
-    const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+    const settle = () => dom.run(() => new Promise<void>((resolve) => setTimeout(resolve, 20)));
     try {
       await dom.render(createElement(ShelfView, makeProps(entries)));
       scroller().scrollTop = 320;

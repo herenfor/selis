@@ -2,7 +2,7 @@ import type { ShelfMenuAnchorRect } from "../shelfMenuPlacement";
 
 /** Which shelf object a menu is for; identity is the stable id, never a captured entry object. */
 export type ShelfMenuTarget =
-  | { kind: "book"; id: string; surface: "grid" | "list" | "folderModal" }
+  | { kind: "book"; id: string; surface: "grid" | "list" | "spatial" | "folderModal" }
   | { kind: "folder"; id: string; surface?: "folderModal" };
 
 /** How a card asked for its menu. */

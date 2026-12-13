@@ -1,5 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useDismissLayer } from "./useDismissLayer";
+import type { ShelfViewMode } from "./ShelfView";
 import { Segmented as SegmentedControl } from "./controls/Segmented";
 import { useExitPresence } from "./menuMotion";
 import { useSheetDrag } from "./sheetDrag";
@@ -213,8 +214,8 @@ export interface ShelfFilterPanelProps {
   onClose(): void;
   sort?: ShelfSort;
   onSortChange?(sort: ShelfSort): void;
-  viewMode?: "grid" | "list";
-  onViewModeChange?(mode: "grid" | "list"): void;
+  viewMode?: ShelfViewMode;
+  onViewModeChange?(mode: ShelfViewMode): void;
   density?: "comfortable" | "standard" | "compact";
   onDensityChange?(density: "comfortable" | "standard" | "compact"): void;
 }
@@ -252,7 +253,7 @@ export function ShelfFilterPanel(props: ShelfFilterPanelProps) {
           { value: "title", label: t("shelfMenu.sort.title") },
         ]} />}
       {props.viewMode && props.onViewModeChange && <Segmented label={t("shelfMenu.viewMode")} value={props.viewMode} onChange={props.onViewModeChange}
-        options={[{ value: "grid", label: t("shelfMenu.viewMode.grid") }, { value: "list", label: t("shelfMenu.viewMode.list") }]} />}
+        options={(["grid", "list", "spatial"] as const).map(value => ({ value, label: t(`shelfMenu.viewMode.${value}`) }))} />}
       {props.density && props.onDensityChange && <Segmented label={t("shelfMenu.density")} value={props.density} onChange={props.onDensityChange}
         options={[
           { value: "comfortable", label: t("shelfMenu.density.comfortable") },

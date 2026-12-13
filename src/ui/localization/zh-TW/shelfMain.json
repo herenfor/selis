@@ -71,6 +71,7 @@
   "shelfMain.viewToggle": "檢視模式切換",
   "shelfMain.view.grid": "網格檢視",
   "shelfMain.view.list": "列表檢視",
+  "shelfMain.view.spatial": "空間書架",
   "shelfMain.batch.enter.tip": "開啟批次選擇 (多選刪除/移動/收藏)",
   "shelfMain.batch.enter": "批次選擇",
   "shelfMain.nav": "書架分類導航與排序",

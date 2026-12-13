@@ -344,6 +344,24 @@
   cursor: not-allowed;
 }
 
+.shelf-view.view-spatial:not(.selection-mode) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  padding-bottom: 0;
+}
+
+.shelf-view.view-spatial > .spatial-stage {
+  flex: 1;
+  min-height: 0;
+  margin-inline: -20px;
+}
+
+.app[data-mobile-chrome="true"] .shelf-view.view-spatial > .spatial-stage {
+  margin-inline: -12px;
+}
+
 .shelf-view-toggle-group {
   display: inline-flex;
   align-items: center;

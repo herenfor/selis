@@ -153,7 +153,7 @@ describe("书架最后收口：前缀所有权与缩放后字母定位", () => {
     try {
       await dom.render(createElement(ShelfView, makeProps(entries)));
       const toggles = dom.container.querySelectorAll(".shelf-view-toggle-btn");
-      expect(toggles.length).toBe(2);
+      expect(toggles.length).toBe(3);
       await dom.click(toggles[1]);
       await dom.run(() => new Promise<void>((resolve) => setTimeout(resolve, 30)));
       const rows = dom.container.querySelectorAll(".shelf-table-row[data-book-id]");

@@ -7,6 +7,7 @@
   "shelfMenu.viewMode": "檢視模式",
   "shelfMenu.viewMode.grid": "網格檢視",
   "shelfMenu.viewMode.list": "列表檢視",
+  "shelfMenu.viewMode.spatial": "空間書架",
   "shelfMenu.sort": "排列方式",
   "shelfMenu.sort.recent": "最近閱讀",
   "shelfMenu.sort.added": "最近新增",

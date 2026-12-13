@@ -215,7 +215,7 @@ export function useShelfVirtualizer(
 
   useLayoutEffect(() => {
     const container = containerRef.current;
-    if (!container) return;
+    if (!container || !totalCount) return;
     const measureGeometry = viewMode === "grid" ? measureShelfGridGeometry : measureShelfListGeometry;
     const anchorSelector = viewMode === "grid" ? ".shelf-book-prefix" : ".shelf-table-book-start";
 
@@ -342,7 +342,7 @@ export function useShelfVirtualizer(
   // 普通重渲染时锚点未变，直接 O(1) 短路，不再每渲染必约一帧测量。
   useLayoutEffect(() => {
     const container = containerRef.current;
-    if (!container) return;
+    if (!container || !totalCount) return;
     const anchor = container.querySelector(viewMode === "grid" ? ".shelf-book-prefix" : ".shelf-table-book-start");
     if (anchor !== observedAnchorRef.current) {
       observedAnchorRef.current = anchor;

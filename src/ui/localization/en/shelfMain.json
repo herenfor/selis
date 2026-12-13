@@ -71,6 +71,7 @@
   "shelfMain.viewToggle": "Toggle view mode",
   "shelfMain.view.grid": "Grid View",
   "shelfMain.view.list": "List View",
+  "shelfMain.view.spatial": "Spatial Shelf",
   "shelfMain.batch.enter.tip": "Enable batch selection (delete, move, favorite)",
   "shelfMain.batch.enter": "Batch Select",
   "shelfMain.nav": "Categories & sorting",
