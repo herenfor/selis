@@ -2,6 +2,11 @@ import { defineMessages } from "../defineMessages";
 
 /** Release note bullets, referenced by version in config/releaseNotes. */
 export const releaseNotes = defineMessages("releaseNotes", {
+  "releaseNotes.0.4.20.customCssTemplates": "Aa 高级排版中的「自定义 CSS 样式注入」支持在本机保存多个命名模板（最多 12 个），可一键切换、关闭注入而不丢失模板、行内重命名、更新或另存为新模板；原有单份自定义 CSS 升级后会自动保留为首个模板。",
+  "releaseNotes.0.4.20.customCssPresets": "自定义 CSS 区域新增 4 套常用预设样式表（段首缩进、两端对齐、规整字号、清除配色），点选预设仅填入编辑框预览，不会静默覆盖当前生效样式。",
+  "releaseNotes.0.4.20.spreadTocHighlight": "双页模式（含并排图页、同章双栏、跨章衔接及漫画／PDF 双页）点击目录中当前已在屏幕上显示的章节时，不再重复重载页面或写入多余返回历史，且目录会同时高亮当前可见的两页。",
+  "releaseNotes.0.4.20.touchSidebarLayout": "修复平板与触控端目录点击后灰色悬停残留、固定目录顶部留白以及顶栏固定／关闭按钮被挤出边界的问题。",
+
   "releaseNotes.0.4.19.bookPermissions": "书籍联网和 JavaScript 执行改为按书独立记忆：每本新书默认关闭，开启一本书不会影响其他书；升级后需要按需重新开启。",
   "releaseNotes.0.4.19.shelfDeletion": "删除书架书籍时默认只清理本机记录并保留书籍文件；可在弹窗中勾选「同时删除本地书籍文件」，默认不勾选，其他设备和云端副本不受影响。",
   "releaseNotes.0.4.19.privateShelfIsolation": "隐私书架会把桌面托管的原书移入独立隔离目录；删除隐私书或清空重置时，应用隔离保存的原书副本也会删除，外部链接原书和普通书架不受影响；连续 5 次输错密码会冷却 15 秒。",
