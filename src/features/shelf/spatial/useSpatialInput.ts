@@ -19,7 +19,6 @@ export function useSpatialInput(engine: SpatialShelfEngine | null, books: Spatia
   const { blocked, onOpen, onOpenInNewTab, menu } = actions;
   const pointers = useRef(new Map<number, Point>());
   const gesture = useRef({ pan: false, moved: false, index: -1 });
-  const firstClick = useRef<SpatialBookModel>();
 
   useEffect(() => {
     if (!engine || blocked) return;
@@ -47,9 +46,9 @@ export function useSpatialInput(engine: SpatialShelfEngine | null, books: Spatia
     return () => window.removeEventListener("keydown", keydown);
   }, [engine, books, blocked, onOpen]);
 
-  function hit(e: MouseEvent<HTMLCanvasElement>) {
+  function position(e: PointerEvent<HTMLCanvasElement>) {
     const rect = e.currentTarget.getBoundingClientRect();
-    return engine?.hitTest(e.clientX - rect.left, e.clientY - rect.top) ?? -1;
+    return { x: e.clientX - rect.left, y: e.clientY - rect.top };
   }
 
   function onPointerDown(e: PointerEvent<HTMLCanvasElement>) {
@@ -58,7 +57,8 @@ export function useSpatialInput(engine: SpatialShelfEngine | null, books: Spatia
     e.currentTarget.setPointerCapture(e.pointerId);
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const pan = e.pointerType === "touch" || e.shiftKey || (engine.zoomed ? e.button === 0 && !e.altKey : e.button === 2);
-    gesture.current = { pan, moved: pointers.current.size > 1, index: hit(e) };
+    const { x, y } = position(e);
+    gesture.current = { pan, moved: pointers.current.size > 1, index: engine.hitTest(x, y) };
   }
 
   function onPointerMove(e: PointerEvent<HTMLCanvasElement>) {
@@ -66,11 +66,12 @@ export function useSpatialInput(engine: SpatialShelfEngine | null, books: Spatia
     const active = pointers.current;
     const prev = active.get(e.pointerId);
     if (!prev) {
-      if (!active.size && e.pointerType !== "touch") engine.setHover(hit(e));
+      if (!active.size && e.pointerType !== "touch") engine.setPointer(position(e));
       return;
     }
     const next = { x: e.clientX, y: e.clientY };
     if (!gesture.current.moved && distance(prev, next) <= 5) return;
+    engine.pauseHover();
     gesture.current.moved = true;
     const dx = next.x - prev.x;
     const dy = next.y - prev.y;
@@ -88,35 +89,30 @@ export function useSpatialInput(engine: SpatialShelfEngine | null, books: Spatia
 
   function onPointerUp(e: PointerEvent<HTMLCanvasElement>) {
     const prev = pointers.current.get(e.pointerId);
-    if (!prev) return;
+    if (!engine || !prev) return;
     pointers.current.delete(e.pointerId);
+    if (!pointers.current.size && e.pointerType !== "touch") engine.setPointer(position(e));
     if (Math.hypot(e.clientX - prev.x, e.clientY - prev.y) > 5) gesture.current.moved = true;
     const { moved, index } = gesture.current;
     const book = books[index];
     if (!book || moved) return;
     // Some platforms dispatch contextmenu on press, before a drag can be distinguished.
     if (e.button === 2) menu(book, contextMenuOpener(e, e.currentTarget));
-    else if ((e.button === 1 || e.ctrlKey || e.metaKey) && book.available) onOpenInNewTab?.(book.id);
+    else if (e.button === 1 || e.ctrlKey || e.metaKey) {
+      if (book.available) onOpenInNewTab?.(book.id);
+    } else if (e.button === 0) {
+      engine.select(index, false);
+      if (book.available) onOpen(book.id);
+    }
   }
 
   return {
     onPointerDown, onPointerMove, onPointerUp,
     onLostPointerCapture(e: PointerEvent) { pointers.current.delete(e.pointerId); },
-    onPointerLeave() { engine?.setHover(-1); },
+    onPointerLeave() { engine?.setPointer(null); },
     onContextMenu(e: MouseEvent<HTMLCanvasElement>) {
       e.preventDefault();
       if (engine && e.button !== 2) menu(books[engine.getActiveIndex()], contextMenuOpener(e, e.currentTarget));
-    },
-    onClick(e: MouseEvent<HTMLCanvasElement>) {
-      if (e.detail > 1) return;
-      const { moved, index } = gesture.current;
-      firstClick.current = moved || e.ctrlKey || e.metaKey ? undefined : books[index];
-      if (firstClick.current) engine?.select(index);
-    },
-    onDoubleClick(e: MouseEvent<HTMLCanvasElement>) {
-      // The first click can move the selected book away from the original screen position.
-      const book = firstClick.current;
-      if (!gesture.current.moved && !e.ctrlKey && !e.metaKey && book?.available) onOpen(book.id);
     },
   };
 }

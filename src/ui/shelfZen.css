@@ -344,7 +344,9 @@
   cursor: not-allowed;
 }
 
-.shelf-view.view-spatial:not(.selection-mode) {
+.shelf-view.view-spatial:not(.selection-mode):has(> .spatial-viewport, > .spatial-unsupported) {
+  position: relative;
+  isolation: isolate;
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -352,14 +354,30 @@
   padding-bottom: 0;
 }
 
-.shelf-view.view-spatial > .spatial-stage {
-  flex: 1;
-  min-height: 0;
-  margin-inline: -20px;
+.app[data-mobile-chrome="true"] .shelf-view:has(> .spatial-viewport) {
+  margin-right: 0;
+  padding-right: 12px;
 }
 
-.app[data-mobile-chrome="true"] .shelf-view.view-spatial > .spatial-stage {
-  margin-inline: -12px;
+.shelf-view:has(> .spatial-viewport) > .shelf-head-zen {
+  background: color-mix(in srgb, var(--bg) 56%, transparent);
+  border-bottom-color: transparent;
+}
+
+.shelf-view:has(> .spatial-viewport) > .shelf-nav-rail {
+  position: relative;
+  z-index: 6;
+  margin-bottom: 4px;
+  background: transparent;
+  pointer-events: none;
+}
+
+.shelf-view:not(.busy):has(> .spatial-viewport) .shelf-nav-rail > div > * { pointer-events: auto; }
+
+.shelf-view:has(> .spatial-viewport) .shelf-nav-rail :is(.shelf-capsule-tabs, .shelf-category-dropdown-btn, .shelf-folder-dropdown-btn, .shelf-select-btn, .shelf-density-btn) {
+  background: color-mix(in srgb, var(--panel-card) 72%, transparent);
+  backdrop-filter: blur(12px);
+  border-radius: var(--r-full);
 }
 
 .shelf-view-toggle-group {

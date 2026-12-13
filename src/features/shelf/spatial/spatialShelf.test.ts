@@ -4,13 +4,16 @@ import { customThemeKey } from "../../../config/customThemes";
 import { createReactDomHarness } from "../../../test/reactDomHarness";
 import { ShelfView, type ShelfViewProps } from "../../../ui/ShelfView";
 import type { ShelfEntry } from "../../../ui/shelf";
+import { legacyThumbnailProvider } from "../../../ui/thumbnail";
 import { SpatialShelfEngine } from "./spatialEngine";
+import { fillLandscapeRange } from "./spatialLandscape";
 import {
-  DEFAULT_SPATIAL_PREFS, SAFE_PERSIST_MAX_SPLATS, computeSplatAllocation,
+  DEFAULT_SPATIAL_PREFS, SAFE_PERSIST_MAX_SPLATS, SPLAT_STRIDE, buildSpatialBookModel, computeSplatAllocation,
   loadSpatialPrefs, resolveSpatialTheme, saveSpatialPrefs, splitTitle,
 } from "./spatialTypes";
 
 vi.mock("./spatialEngine");
+vi.mock("./spatialAtlas");
 
 beforeEach(() => {
   const values = new Map<string, string>();
@@ -36,13 +39,42 @@ describe("spatial shelf model", () => {
     expect(splitTitle("1984")).toEqual(["1984", ""]);
   });
 
-  it.each([[28_000, 4480, 17], [500_000, 80_000, 73], [5_000_000, 220_000, 247]])(
+  it.each([
+    [2_000, 800, 4], [28_000, 9_388, 15], [300_000, 148_189, 44],
+    [1_000_000, 586_392, 73], [5_000_000, 3_600_000, 134], [10_000_000, 7_200_000, 189],
+  ])(
     "allocates the %i particles across the landscape and 50 book slots", (count, mountain, layers) => {
       expect(computeSplatAllocation(count)).toEqual({
-        mountain, layers, perBook: (count - mountain) / 50, vboMB: count * 28 / 1024 ** 2,
+        mountain, layers, perBook: (count - mountain) / 50, vboMB: count * 32 / 1024 ** 2,
       });
     },
   );
+
+  it("streams the same landscape in painter's order across chunk boundaries", () => {
+    const { mountain } = computeSplatAllocation(28_000);
+    const points = new Float32Array(mountain * SPLAT_STRIDE);
+    expect(fillLandscapeRange(points, 0, mountain, mountain)).toBe(points.length);
+    const chunk = new Float32Array(127 * SPLAT_STRIDE);
+    for (let i = 0; i < mountain; i += 127) {
+      const end = Math.min(i + 127, mountain);
+      const written = fillLandscapeRange(chunk, i, end, mountain);
+      expect(chunk.subarray(0, written)).toEqual(points.subarray(i * SPLAT_STRIDE, end * SPLAT_STRIDE));
+    }
+    const depths = points.filter((_, i) => i % SPLAT_STRIDE === 2);
+    const kinds = points.filter((_, i) => i % SPLAT_STRIDE === 4);
+    expect(depths.every((z, i) => !i || z > depths[i - 1])).toBe(true);
+    expect(new Set(kinds)).toEqual(new Set([-1, -2, -3, -4, -5, -6]));
+    expect(points.every(Number.isFinite)).toBe(true);
+  });
+
+  it("retains distinct lake depths in the 10M float buffer", () => {
+    const { mountain } = computeSplatAllocation(10_000_000);
+    const start = Math.floor(mountain * 0.9);
+    const lake = new Float32Array(128 * SPLAT_STRIDE);
+    fillLandscapeRange(lake, start, start + 128, mountain);
+    const depths = lake.filter((_, i) => i % SPLAT_STRIDE === 2);
+    expect(new Set(depths).size).toBe(128);
+  });
 
   it("caps the cold start budget without limiting the live preference", () => {
     const prefs = { ...DEFAULT_SPATIAL_PREFS, splats: 5_000_000, highPerf: true };
@@ -88,17 +120,95 @@ function shelfProps(): ShelfViewProps {
 }
 
 describe("spatial shelf integration", () => {
-  it("distinguishes pan, orbit and stationary right-click without selecting after a drag", async () => {
+  it("keeps selection through wheel easing and pan, tracking books under a stationary pointer", async () => {
+    const { SpatialShelfEngine: Engine } = await vi.importActual<typeof import("./spatialEngine")>("./spatialEngine");
+    const dom = createReactDomHarness();
+    const raf = vi.fn<(frame: FrameRequestCallback) => number>();
+    vi.stubGlobal("requestAnimationFrame", raf);
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    const canvas = document.createElement("canvas");
+    dom.define(Object.getPrototypeOf(canvas), "getContext", { value: () => ({ fillText: vi.fn(), fillRect: vi.fn() }) });
+    // Keep the real camera, row mounting and ray intersections. Only GPU calls are inert.
+    const gl = new Proxy<Partial<WebGL2RenderingContext>>({
+      NO_ERROR: 0, getError: () => 0, getParameter: () => 4096, isContextLost: () => false,
+    }, {
+      get: (target, key) => Reflect.get(target, key) ?? (() => true),
+    }) as WebGL2RenderingContext;
+    const change = vi.fn();
+    const telemetry = vi.fn();
+    const engine = new Engine(canvas, gl, legacyThumbnailProvider, { ...DEFAULT_SPATIAL_PREFS, cam: "covers" }, "light", {
+      onSelectionChange: change, onTelemetry: telemetry, onToast: vi.fn(), onPrefsAdjusted: vi.fn(),
+    });
+    try {
+      engine.setViewport(1200, 900, 120);
+      engine.setBooks(Array.from({ length: 70 }, (_, i) => buildSpatialBookModel(entry(String(i), i), i, false, "")));
+      const frame = raf.mock.lastCall![0];
+      frame(10);
+      const pointer = { x: 540, y: 480 };
+      const underPointer = () => engine.hitTest(pointer.x, pointer.y);
+      engine.setPointer(pointer);
+      const hovered = underPointer();
+      expect(hovered).toBeGreaterThanOrEqual(0);
+      engine.select(hovered, false);
+      engine.scrollByWheel(-120);
+      expect(change).toHaveBeenLastCalledWith(hovered, hovered);
+      engine.select(9, false);
+      engine.setPointer(pointer);
+      engine.scrollByWheel(265);
+      expect(change).toHaveBeenLastCalledWith(9, hovered);
+      for (const ms of [26, 65, 150, 300, 480]) {
+        frame(ms);
+        expect(change).toHaveBeenLastCalledWith(9, underPointer());
+      }
+      expect(underPointer()).toBeGreaterThan(hovered);
+      change.mockClear();
+      engine.pauseHover();
+      engine.pan(0, -180);
+      engine.stepRow(1);
+      frame(520);
+      expect(change).not.toHaveBeenCalled();
+      expect(engine.getActiveIndex()).toBe(9);
+      engine.setReduceMotion(true);
+      engine.stepBy(1);
+      frame(540);
+      expect(engine.getActiveIndex()).toBe(10);
+      expect(telemetry).toHaveBeenLastCalledWith(expect.objectContaining({ centerRow: 1 }));
+      engine.setPointer(pointer);
+      const hit = vi.spyOn(engine, "hitTest");
+      engine.zoom(1.8);
+      frame(560);
+      expect(hit).toHaveBeenCalledExactlyOnceWith(pointer.x, pointer.y);
+      engine.pan(160, 0);
+      frame(580);
+      expect(hit).toHaveBeenCalledTimes(2);
+    } finally {
+      engine.dispose();
+      await dom.dispose();
+    }
+  });
+
+  it("opens on one click or tap, preserves new-tab and menu gestures, and ignores drags", async () => {
     const dom = createReactDomHarness({ resizeObserver: true, matchMedia: () => false });
     vi.mocked(SpatialShelfEngine.isSupported).mockReturnValue({} as WebGL2RenderingContext);
     localStorage.setItem("epub_shelf_view_mode", "spatial");
+    const props = shelfProps();
+    const newTab = vi.fn();
+    props.readerTabs = { full: false, max: 8, openIds: new Set(), pick: null, onOpenInNewTab: newTab };
+    props.entries[0].available = false;
     try {
-      await dom.render(createElement(ShelfView, shelfProps()));
+      await dom.render(createElement(ShelfView, props));
       await dom.run(() => vi.dynamicImportSettled());
       const engine = vi.mocked(SpatialShelfEngine).mock.instances[0];
       vi.mocked(engine.hitTest).mockReturnValue(0);
       const canvas = dom.container.querySelector("canvas")!;
       dom.define(canvas, "setPointerCapture", { value: vi.fn() });
+      dom.rect(canvas, { left: 10, top: 20 });
+      await dom.dispatch(canvas, Object.assign(new dom.window.Event("pointermove", { bubbles: true }), {
+        pointerType: "mouse", clientX: 110, clientY: 240,
+      }));
+      expect(engine.setPointer).toHaveBeenCalledWith({ x: 100, y: 220 });
+      await dom.dispatch(canvas, new dom.window.Event("pointerout", { bubbles: true }));
+      expect(engine.setPointer).toHaveBeenLastCalledWith(null);
       const drag = async (button: number, dx: number, modifiers = {}) => {
         const fire = (type: string, x: number) => dom.dispatch(canvas, Object.assign(new dom.window.Event(type, { bubbles: true }), {
           pointerType: "mouse", pointerId: 1, button, clientX: x, clientY: 100, ...modifiers,
@@ -111,6 +221,7 @@ describe("spatial shelf integration", () => {
       };
       await drag(0, 10);
       await drag(2, 11);
+      expect(engine.pauseHover).toHaveBeenCalled();
       expect(engine.orbit).toHaveBeenCalledWith(10, 0);
       expect(engine.pan).toHaveBeenCalledWith(11, 0, false);
       dom.define(engine, "zoomed", { value: true });
@@ -122,7 +233,23 @@ describe("spatial shelf integration", () => {
       expect(engine.pan).toHaveBeenCalledWith(13, 0, false);
       expect(engine.orbit).toHaveBeenCalledWith(14, 0);
       expect(engine.orbit).toHaveBeenCalledWith(15, 0);
+      await drag(0, 30, { pointerType: "touch" });
       expect(engine.select).not.toHaveBeenCalled();
+      expect(props.onOpen).not.toHaveBeenCalled();
+      await drag(0, 0, { ctrlKey: true });
+      await drag(0, 0, { metaKey: true });
+      await drag(1, 0);
+      expect(newTab.mock.calls).toEqual([["filed"], ["filed"], ["filed"]]);
+      expect(props.onOpen).not.toHaveBeenCalled();
+      await drag(0, 0);
+      expect(engine.select).toHaveBeenCalledWith(0, false);
+      expect(props.onOpen).toHaveBeenCalledExactlyOnceWith("filed");
+      await drag(0, 0, { pointerType: "touch" });
+      expect(props.onOpen).toHaveBeenCalledTimes(2);
+      vi.mocked(engine.hitTest).mockReturnValue(1);
+      await drag(0, 0);
+      expect(engine.select).toHaveBeenLastCalledWith(1, false);
+      expect(props.onOpen).toHaveBeenCalledTimes(2);
       expect(document.querySelector(".shelf-action-popover")).toBeNull();
       await drag(2, 0);
       expect(document.querySelector(".shelf-action-popover")).not.toBeNull();

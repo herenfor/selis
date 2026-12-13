@@ -5,6 +5,7 @@ import {
   paintBookTile,
   type BookArt,
 } from "./spatialAtlas";
+import { fillLandscapeRange } from "./spatialLandscape";
 import {
   POINT_FRAGMENT,
   POINT_VERTEX,
@@ -155,10 +156,14 @@ export class SpatialShelfEngine {
   private panY = 0;
   private scrollX = 0;
   private scrollY = 0;
+  private lastScrollX = 0;
+  private lastScrollY = 0;
+  private lastZoom = 1;
   private targetScrollY = 0;
   private centerRow = -1;
   private active = 0;
   private hover = -1;
+  private pointerPos: { x: number; y: number } | null = null;
   private lruClock = 0;
 
   private rafId = 0;
@@ -252,13 +257,13 @@ export class SpatialShelfEngine {
     this.reduceMotion = reduce;
   }
 
-  setViewport(width: number, height: number): void {
+  setViewport(width: number, height: number, topInset: number): void {
     this.width = Math.max(1, width);
     this.height = Math.max(1, height);
     this.compact = width <= 760;
-    this.topEdge = this.compact ? 96 : 72;
-    this.bottomEdge = height - (this.compact ? 112 : 122);
-    this.skyTop = this.topEdge - 20;
+    this.skyTop = topInset + (this.compact ? 92 : 60);
+    this.topEdge = this.skyTop + 32;
+    this.bottomEdge = height - 122;
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
     const pw = Math.max(1, Math.round(this.width * this.dpr));
     const ph = Math.max(1, Math.round(this.height * this.dpr));
@@ -355,7 +360,7 @@ export class SpatialShelfEngine {
     if (!this.books.length) return;
     const clamped = clamp(index, 0, this.books.length - 1);
     if (!this.reduceMotion && this.books[this.active]) this.books[this.active].omega = -2.6;
-    this.hover = -1;
+    if (this.hover !== clamped) this.hover = -1;
     this.active = clamped;
     if (!this.reduceMotion && this.books[clamped]) this.books[clamped].omega = 5;
     if (follow) this.centerSelection();
@@ -381,15 +386,6 @@ export class SpatialShelfEngine {
     if (Math.abs(this.targetScrollY - this.scrollY) > WIN_ROWS * ROW_STEP) {
       this.scrollY = this.targetScrollY + Math.sign(this.scrollY - this.targetScrollY) * 0.49 * ROW_STEP;
     }
-    this.followRow(Math.round(r));
-  }
-
-  private followRow(row: number): void {
-    const index = Math.min(this.books.length - 1, row * PER_ROW + this.active % PER_ROW);
-    if (index === this.active && this.hover < 0) return;
-    this.active = index;
-    this.hover = -1;
-    this.cb.onSelectionChange(index, -1);
   }
 
   scrollByWheel(deltaY: number): void {
@@ -443,7 +439,6 @@ export class SpatialShelfEngine {
     const limitX = this.maxPanX(this.goal[2]);
     this.panX = this.scrollX = clamp(this.scrollX - dx / scale + (bounded - focus) * depth * Math.sin(yaw), -limitX, limitX);
     if (touch && !this.zoomed) this.goal[1] = clamp(this.goal[1] + dy * 0.001, 0.05, 1.39);
-    this.followRow(Math.round(row));
   }
 
   private maxPanX(zoom: number): number {
@@ -461,7 +456,16 @@ export class SpatialShelfEngine {
     return mix(row, clamp(row, edge, last - edge), inverse ? -weight / (1 - weight) : weight);
   }
 
-  setHover(index: number): void {
+  pauseHover(): void {
+    this.pointerPos = null;
+  }
+
+  setPointer(pos: { x: number; y: number } | null): void {
+    this.pointerPos = pos;
+    this.setHover(pos ? this.hitTest(pos.x, pos.y) : -1);
+  }
+
+  private setHover(index: number): void {
     if (this.hover === index) return;
     this.hover = index;
     if (index >= 0 && !this.reduceMotion && this.books[index]) {
@@ -537,7 +541,7 @@ export class SpatialShelfEngine {
     // Keep the previous cloud visible and reuse one CPU chunk, even for custom budgets.
     const data = new Float32Array(Math.min(total, BUILD_CHUNK) * SPLAT_STRIDE);
     try {
-      this.pendingSplats = this.createBuffer([3, 4]);
+      this.pendingSplats = this.createBuffer([4, 4]);
       gl.bufferData(gl.ARRAY_BUFFER, total * SPLAT_STRIDE * data.BYTES_PER_ELEMENT, gl.STATIC_DRAW);
     } catch {
       return this.handleBuildFailure(total);
@@ -545,35 +549,22 @@ export class SpatialShelfEngine {
     if (gl.getError() !== gl.NO_ERROR) return this.handleBuildFailure(total);
 
     const rand = seededRandom(38);
-    const lines = Math.max(2, Math.round(Math.sqrt(mountain) * 0.105));
-    const skyScale = Math.min(1.23, Math.sqrt(2240 / mountain));
-    const bookSpan = Math.max(1, total - mountain);
+    const bookSpan = total - mountain;
     let cursor = 0;
 
-    const putDot = (x: number, y: number, z: number, id: number, f: number, crest: number, size: number) => {
+    const putDot = (x: number, y: number, id: number, f: number, crest: number, size: number) => {
       data[cursor++] = x;
       data[cursor++] = y;
-      data[cursor++] = id < 0 ? z : -0.051 - 0.898 * f;
+      data[cursor++] = -0.051 - 0.898 * f;
+      data[cursor++] = 0;
       data[cursor++] = id;
       data[cursor++] = f;
       data[cursor++] = crest;
       data[cursor++] = size;
     };
 
-    const fillRange = (start: number, end: number) => {
+    const fillBooks = (start: number, end: number) => {
       for (let i = start; i < end; i++) {
-        if (i < mountain) {
-          const u = (i * 2 * lines) / mountain;
-          const j = Math.floor(u / lines);
-          const line = Math.floor(u) % lines;
-          const t = line / lines;
-          const x = ((u % 1) - 0.5) * 1.24 + (rand() - 0.5) * 0.0015;
-          const a = 15 * x + j * 3.7 + 0.18 * t;
-          const peak = 0.53 * Math.sin(a) + 0.204 * Math.sin(a * 2.28) + 0.072 * Math.cos(a * 5.81) + 0.024 * Math.sin(a * 14.6);
-          const y = 1.28 + 0.92 * j + 0.94 * t - (peak + 0.26 * Math.abs(x)) * (1 - t * 0.61) + (rand() - 0.5) * 0.033;
-          putDot(x, y, j + 0.32 * t, -1, (line ? 0.59 : 0.96) * (1 - t * 0.78), 0, (2.85 + 1.1 * rand()) * skyScale);
-          continue;
-        }
         const p = i - mountain;
         const id = Math.floor((p * WIN_SLOTS) / bookSpan);
         const first = Math.ceil((id * bookSpan) / WIN_SLOTS);
@@ -589,11 +580,11 @@ export class SpatialShelfEngine {
         const top = Math.round(m * 0.13);
         const contour = Math.max(1, Math.round(m * 0.26));
         const sz = 0.92 + 0.16 * rand();
-        if (sheet === layers - 1) putDot(0.48, (0.94 * k) / Math.max(1, m - 1) - 0.47, 0, id, rand(), 3, 4.5 * sz);
-        else if (k < edge) putDot(0.48, (0.94 * (k + rand() * 0.7)) / Math.max(1, edge) - 0.47, 0, id, f, 0, 4.5 * sz);
-        else if (k < edge + top) putDot(x, 0.47, 0, id, f, 0, 3.8 * sz);
-        else if (k < edge + top + contour) putDot(0.48, (rand() - 0.57) * 0.024, 0, id, clamp(f + (rand() - 0.5) / layers), k % 3 ? 1 : 2, 4.9 * sz);
-        else putDot(x, y, 0, id, f, 0, 3.3 * sz);
+        if (sheet === layers - 1) putDot(0.48, (0.94 * k) / Math.max(1, m - 1) - 0.47, id, rand(), 3, 4.5 * sz);
+        else if (k < edge) putDot(0.48, (0.94 * (k + rand() * 0.7)) / Math.max(1, edge) - 0.47, id, f, 0, 4.5 * sz);
+        else if (k < edge + top) putDot(x, 0.47, id, f, 0, 3.8 * sz);
+        else if (k < edge + top + contour) putDot(0.48, (rand() - 0.57) * 0.024, id, clamp(f + (rand() - 0.5) / layers), k % 3 ? 1 : 2, 4.9 * sz);
+        else putDot(x, y, id, f, 0, 3.3 * sz);
       }
     };
 
@@ -605,8 +596,8 @@ export class SpatialShelfEngine {
       const next = this.pendingSplats;
       if (!next) return;
       const end = Math.min(this.buildDone + BUILD_CHUNK, total);
-      cursor = 0;
-      fillRange(this.buildDone, end);
+      cursor = this.buildDone < mountain ? fillLandscapeRange(data, this.buildDone, Math.min(end, mountain), mountain) : 0;
+      fillBooks(Math.max(this.buildDone, mountain), end);
       gl.bindBuffer(gl.ARRAY_BUFFER, next.vbo);
       gl.bufferSubData(gl.ARRAY_BUFFER, this.buildDone * SPLAT_STRIDE * data.BYTES_PER_ELEMENT, data, 0, cursor);
       if (gl.getError() !== gl.NO_ERROR || gl.isContextLost()) return this.handleBuildFailure(total);
@@ -942,6 +933,12 @@ export class SpatialShelfEngine {
       this.stateBuf.set([b.Z[0], b.Z[1], b.Z[2], b.swing], 768 + sOff);
     }
 
+    const moved = this.scrollY !== this.lastScrollY || this.scrollX !== this.lastScrollX || zoom !== this.lastZoom;
+    if (this.pointerPos && moved) this.setPointer(this.pointerPos);
+    this.lastScrollX = this.scrollX;
+    this.lastScrollY = this.scrollY;
+    this.lastZoom = zoom;
+
     const gl = this.gl;
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, this.poseTex);
@@ -958,8 +955,8 @@ export class SpatialShelfEngine {
     const bindCommon = (prog: GlProgram) => {
       gl.useProgram(prog.handle);
       gl.uniform4f(prog.u.screen, this.width, this.height, this.cx, this.height - this.cy);
-      gl.uniform4f(prog.u.lens, this.scale, this.dpr, time, 0);
-      gl.uniform3f(prog.u.scene, themeIdx, modern ? 1 : 0, this.camera[0]);
+      gl.uniform4f(prog.u.lens, this.scale, this.dpr, this.reduceMotion ? 0 : time, this.scrollY / ROW_STEP);
+      gl.uniform4f(prog.u.scene, themeIdx, modern ? 1 : 0, this.camera[0], this.camera[1] - 0.215);
       gl.uniform3f(prog.u.sky, this.width * (this.compact ? 0.72 : 0.676), this.skyTop + moon + 15, moon);
       if (prog === this.backdrop) return;
       gl.uniform3f(prog.u.bounds, this.topEdge, this.bottomEdge, Math.min(1, this.camera[2]));

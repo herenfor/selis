@@ -65,9 +65,16 @@ export default function SpatialShelfView(props: SpatialShelfProps) {
       onToast: setToast,
     });
     setEngine(scene);
-    const resize = () => scene.setViewport(el.clientWidth, el.clientHeight);
+    // The flex item starts below the rail, including wrapped tabs, folder paths and filters.
+    const viewport = el.parentElement!;
+    const resize = () => {
+      const inset = el.clientHeight - viewport.clientHeight;
+      el.style.setProperty("--spatial-top-inset", `${inset}px`);
+      scene.setViewport(el.clientWidth, el.clientHeight, inset);
+    };
     const observer = new ResizeObserver(resize);
     observer.observe(el);
+    observer.observe(viewport);
     resize();
     const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
     const syncMotion = () => scene.setReduceMotion(motion.matches || document.documentElement.dataset.reduceMotion === "true");
@@ -119,7 +126,7 @@ export default function SpatialShelfView(props: SpatialShelfProps) {
   const favorite = book ? t(book.favorite ? "shelf.card.unfavorite" : "shelf.card.favorite") : "";
   const build = (n: number, highPerf: boolean) => engine?.startSplatBuild(n, highPerf);
 
-  return <div className="spatial-stage" ref={stage}>
+  return <div className="spatial-viewport"><div className="spatial-stage" ref={stage}>
     <canvas tabIndex={0} ref={canvas} aria-label={t("shelfMain.view.spatial")} {...input} />
     <div className="spatial-modes">
       <Segmented variant="compact" label={t("spatialShelf.style")} value={prefs.style} onChange={style => update({ style })}
@@ -164,7 +171,7 @@ export default function SpatialShelfView(props: SpatialShelfProps) {
       </button>
     </div>}
     <div className="spatial-hint"><span>{t("spatialShelf.hint")}</span><span>{t("spatialShelf.touchHint")}</span></div>
-  </div>;
+  </div></div>;
 }
 
 function ShelfRuler({ engine, stats }: { engine: SpatialShelfEngine; stats: SpatialTelemetry }) {

@@ -2,14 +2,17 @@ import { ARC_ANGLE, ARC_RADIUS, ROW_STEP, WIN_ROWS, WIN_SLOTS, pad2 } from "./sp
 
 const COMMON_GLSL = `#version 300 es
 precision highp float;
-uniform vec4 screen, lens;
-uniform vec3 scene, sky, bounds;
+uniform vec4 screen, lens, scene;
+uniform vec3 sky, bounds;
 #define theme scene.x
 #define modern scene.y
 #define yaw scene.z
+#define pitch scene.w
 bool night(){return theme>=2.;}
 vec3 base(){return theme==3.?vec3(.059,.065,.081):theme==2.?vec3(.16,.17,.2):theme==1.?vec3(.941,.895,.785):vec3(.938,.944,.952);}
-vec3 gilt(){return night()?vec3(.93,.765,.49):vec3(.59,.36,.127);}
+vec3 gilt(){return theme==3.?vec3(.96,.79,.5):theme==2.?vec3(.93,.85,.68):theme==1.?vec3(.64,.38,.11):vec3(.72,.46,.19);}
+vec3 ink(){return theme==3.?vec3(.46,.61,.8):theme==2.?vec3(.65,.75,.82):theme==1.?vec3(.44,.25,.14):vec3(.16,.28,.46);}
+vec2 extent(){return vec2(screen.x,max(1.,screen.y-sky.y));}
 float grain(vec2 p){return fract(52.982*fract(dot(p,vec2(.06711,.00584))))-.5;}
 float band(float x,float a,float b){return smoothstep(a-.018,a+.018,x)*(1.-smoothstep(b-.018,b+.018,x));}
 float fade(float y){return smoothstep(-22.,6.,min(y-bounds.x,bounds.y-y));}
@@ -30,10 +33,77 @@ void main(){uv=vec2(gl_VertexID<<1 & 2,gl_VertexID & 2);gl_Position=vec4(uv*2.-1
 export const SKY_FRAGMENT = COMMON_GLSL + `
 in vec2 uv;
 out vec4 color;
+const float templeX=.085,paperTop=.026;
+vec2 parallax(float layer){
+  float scroll=lens.w/(16.+lens.w);
+  return vec2(yaw*(.018+.014*layer),-scroll*(.034+.022*layer));
+}
+float stroke(float d){return 1.-smoothstep(-.55,.55,d);}
+float pavilion(vec2 p){
+  p.x=abs(p.x);
+  if(p.x>17.||abs(p.y)>26.)return 0.;
+  float roof=-22.+1.26*p.x-.052*p.x*p.x;
+  float eaves=max(max(roof-p.y,p.y+11.+.015*p.x*p.x),p.x-15.);
+  float finial=max(p.x-.65,abs(p.y+22.)-3.);
+  float posts=max(min(abs(p.x-8.),abs(p.x-4.))-.72,abs(p.y+6.)-6.);
+  float plinth=max(p.x-12.,abs(p.y+.5)-1.1);
+  return stroke(min(min(eaves,finial),min(posts,plinth)));
+}
+float geese(vec2 p){
+  float flight=fract(.42+lens.z*.015);
+  p-=vec2(flight*1.24-.12,-.025*sin(flight*6.283));
+  p*=extent()/clamp(screen.x/1000.,.54,1.);
+  if(abs(p.x)>48.||abs(p.y)>16.)return 0.;
+  float flock=0.;
+  for(int i=0;i<3;i++){
+    float j=float(i)-1.;
+    vec2 q=p-vec2(j*18.,abs(j)*7.-6.);
+    float wing=abs(q.x)*(.14+.022*abs(j));
+    float d=abs(q.y+wing*(5.-3.4*wing)+q.x*.09)-.62;
+    flock=max(flock,stroke(max(d,wing*6.-6.)));
+  }
+  return flock;
+}
+float triangle(float x){return abs(fract(x+.5)-.5);}
+vec3 paper(vec2 p,vec3 c){
+  for(int i=0;i<3;i++){
+    float layer=float(i);
+    vec2 q=p-parallax(layer);
+    float a=(q.x-templeX)*(3.5+layer)+layer*.34;
+    float y=q.y-paperTop-layer*.228;
+    float h=y-.30*triangle(a)-.096*triangle(2.37*a)-.078*triangle(.72*a);
+    float fold=fract(a+.5-.56*y)-.5;
+    float shade=.5+.32*step(0.,fold)+.18*step(.28,abs(fold)+y);
+    float edge=smoothstep(-.002,.002,h)*(1.-smoothstep(0.,.34,h));
+    c=mix(c,ink(),edge*shade*(.14+.045*layer));
+    c+=.034*edge*(1.-smoothstep(0.,.007,h));
+  }
+  return c;
+}
+vec3 atmosphere(vec2 p){
+  float haze=1.-smoothstep(.0,.54,abs(p.y-.55));
+  float lake=smoothstep(.62,.74,p.y);
+  vec3 c=mix(base(),ink(),.035+.11*haze+.065*lake);
+  vec2 v=(p*extent()-vec2(sky.x,0.))/sky.z;
+  float r=length(v);
+  c=mix(c,gilt(),.16*exp(-.48*r)+.04*exp(-abs(v.y-2.)*.27));
+  float ring=1.-smoothstep(.22,1.22,abs(r-1.)*sky.z);
+  float disc=1.-smoothstep(.94,1.,r);
+  if(night()){
+    disc*=smoothstep(.93,1.,length(v-vec2(.28,-.12)));
+    vec2 cell=p*extent()/83.;
+    float seed=grain(floor(cell));
+    float star=length(fract(cell)-vec2(.25+seed,.5+grain(floor(cell).yx)*.8));
+    c=mix(c,gilt(),.45*step(.21,seed)*(1.-smoothstep(.002,.015,star))*(1.-smoothstep(0.,.18,p.y)));
+  }else disc*=.22;
+  return mix(c,gilt(),max(ring,disc)*(night()?.94:.74));
+}
 void main(){
   vec2 p=vec2(uv.x,1.-uv.y);
+  vec2 q=(p*screen.xy-vec2(0.,sky.y))/extent();
   vec3 c=base();
   if(modern<.5){
+    c=paper(q,c);
     float light=lightField(p);
     if(night()){
       vec3 warm=theme==3.?vec3(.164,.122,.075):vec3(.128,.104,.091);
@@ -43,14 +113,11 @@ void main(){
       c+=light*(theme==1.?vec3(.103,.078,.031):vec3(.088,.075,.047));
     }
     c+=grain(gl_FragCoord.xy)*.023;
-  }else{
-    vec2 v=(p*screen.xy-sky.xy)/sky.z;
-    float r=length(v);
-    c=mix(c,gilt(),.119*exp(-r*.65)+.029*exp(-abs(v.y-2.)*.33));
-    float ring=1.-smoothstep(.22,1.22,abs(r-1.)*sky.z);
-    float crescent=(1.-smoothstep(.955,1.,r))*smoothstep(.93,1.,length(v-vec2(.28,-.12)));
-    c=mix(c,gilt(),max(ring,crescent)*.95);
-  }
+    vec2 far=q-parallax(0.);
+    float unit=clamp(screen.x/1040.,.7,1.16);
+    float temple=pavilion((far-vec2(templeX,paperTop))*extent()/unit);
+    c=mix(c,night()?gilt():ink(),max(.62*temple,.49*geese(far)));
+  }else c=atmosphere(q);
   color=vec4(c,1.);
 }`;
 
@@ -182,24 +249,74 @@ void main(){
 }`;
 
 export const POINT_VERTEX = TRANSFORM_GLSL + `
-layout(location=0) in vec3 aPos;
+layout(location=0) in vec4 aPos;
 layout(location=1) in vec4 aData;
 uniform vec4 dots;
 out vec4 pigment;
+flat out vec3 shape;
 float ridge(float x){
   return .076+.147*sin(x*1.69)+.092*cos(x*3.21)+.051*sin(x*6.74)+.022*cos(x*12.1)+.012*sin(x*26.);
 }
 void main(){
   int id=int(aData.x);
-  float f=aData.y,crest=aData.z,size=aData.w;
+  float size=aData.w;
   if(id<0){
-    float depth=aPos.z;
-    float x=aPos.x+yaw*(.023+depth*.037);
-    vec2 pixel=vec2((x+.5)*screen.x,screen.y-sky.y-(aPos.y+.2*depth)*sky.z*2.);
-    gl_Position=vec4(pixel*2./screen.xy-1.,.97-.05*depth,1.);
-    pigment=vec4(gilt(),f);
-    size*=min(1.,screen.x/750.+.36);
+    vec2 p=aPos.xy;
+    float wz=aPos.z,angle=aPos.w,tone=aData.y,alpha=aData.z;
+    float scroll=lens.w/(16.+lens.w);
+    vec2 offset=vec2(yaw*(.012+.046*wz),pitch*(.014+.064*wz)-scroll*(.025+.075*wz));
+    vec3 wash=mix(ink(),gilt(),.68*dots.w);
+    vec3 shadow=night()?mix(base(),wash,.055):wash*.49;
+    vec3 mist=night()?mix(wash,vec3(.86,.93,1.),.44):vec3(1.,.989,.94);
+    vec3 amber=night()?vec3(1.,.66,.21):vec3(.94,.37,.045);
+    vec3 c;
+    if(id==-1){
+      c=mix(shadow,wash,tone);
+      c=mix(c,gilt(),smoothstep(.63,1.,tone));
+      shape=vec3(normalize(vec2(cos(angle),sin(angle))*extent()),2.05);
+    }else if(id==-2){
+      p.x=fract((p.x+.14+lens.z*(.002+.004*wz))/1.28)*1.28-.14;
+      c=mix(wash,mist,.78+.22*tone);
+      shape=vec3(cos(angle),sin(angle),3.8);
+    }else if(id==-3){
+      float phase=fract(angle+lens.z*(.36+.18*tone));
+      c=mix(wash,mist,tone);
+      if(wz<.552){
+        p.y=mix(p.y,.61,phase);
+        p.x+=.003*phase*phase+.001*sin(12.*phase+tone*3.);
+        shape=vec3(0.,1.,4.6);
+      }else{
+        p.x+=phase*(tone-.75)*.16;
+        p.y=.61-.073*phase;
+        alpha*=.42*(1.-phase);
+        size*=2.35;
+        shape=vec3(1.,0.,1.55);
+      }
+    }else if(id==-4){
+      vec3 wood=night()?vec3(.025,.037,.054):shadow;
+      c=tone>1.2?amber:mix(wood,mix(wash,gilt(),smoothstep(.5,.88,tone)),tone*tone);
+      shape=vec3(cos(angle),sin(angle),tone>1.2?1.:2.25);
+    }else if(id==-5){
+      float wave=sin(54.*p.x+389.*p.y+lens.z*.86);
+      p.x+=.002*wave;
+      float moon=1.-smoothstep(0.,.026+.18*(p.y-.68),abs(p.x+offset.x-sky.x/screen.x));
+      c=tone>1.2?amber:mix(mix(shadow,wash,tone),gilt(),moon*(.83+.12*wave));
+      alpha*=(.9+.1*wave)*(1.+moon);
+      shape=vec3(1.,0.,4.8);
+    }else{
+      float flight=fract(.47+lens.z*.012);
+      p.x+=flight*1.28-.6;
+      p.y+=.024*sin(6.283*flight)+.005*tone*sin(3.*lens.z+floor((wz-.03)*250.));
+      c=night()?gilt():shadow;
+      shape=vec3(cos(angle),sin(angle),2.4);
+    }
+    vec2 pixel=(p+offset)*extent()+vec2(0.,sky.y);
+    gl_Position=vec4(pixel/screen.xy*vec2(2.,-2.)+vec2(-1.,1.),.97,1.);
+    pigment=vec4(c,alpha);
+    size*=mix(1.,dots.y,.55)*clamp(sqrt(screen.x*extent().y/870000.),.55,1.4);
   }else{
+    shape=vec3(1.,0.,1.);
+    float f=aData.y,crest=aData.z;
     Book b=book(id);
     float opacity=rowFade(b.center.y-.5*b.axes[1].y);
     if(b.axes[1].y==0.||opacity==0.){gl_Position=vec4(2.,2.,2.,1.);gl_PointSize=1.;return;}
@@ -240,9 +357,13 @@ void main(){
 export const POINT_FRAGMENT = `#version 300 es
 precision highp float;
 in vec4 pigment;
+flat in vec3 shape;
 out vec4 color;
 void main(){
-  vec2 p=gl_PointCoord*2.-1.;float r2=dot(p,p);
+  vec2 p=gl_PointCoord*2.-1.;
+  vec2 q=vec2(p.x*shape.x+p.y*shape.y,-p.x*shape.y+p.y*shape.x);
+  q.y*=shape.z;
+  float r2=dot(q,q);
   if(r2>1.)discard;
   color=vec4(pigment.rgb,pigment.a*exp(-3.15*r2));
 }`;

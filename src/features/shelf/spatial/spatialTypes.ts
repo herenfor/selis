@@ -16,7 +16,7 @@ export const DEFAULT_SPLATS = 28_000;
 export const MIN_SPLATS = 2_000;
 export const CONFIRM_SPLATS = 36_000;
 export const SAFE_PERSIST_MAX_SPLATS = 300_000;
-export const SPLAT_STRIDE = 7;
+export const SPLAT_STRIDE = 8;
 export const BUILD_CHUNK = 150_000;
 export const SPLAT_PRESETS = [28_000, 100_000, 300_000, 1_000_000, 2_000_000, 5_000_000] as const;
 
@@ -136,7 +136,9 @@ export function computeSplatAllocation(total: number): {
   vboMB: number;
 } {
   const safeTotal = Math.max(MIN_SPLATS, Math.floor(total));
-  const mountain = Math.max(1200, Math.min(220_000, Math.round(safeTotal * 0.16)));
+  const t = clamp(Math.log10(safeTotal / MIN_SPLATS) / Math.log10(5_000_000 / MIN_SPLATS));
+  const ratio = mix(0.22, 0.72, t ** 1.35);
+  const mountain = Math.max(800, Math.round(safeTotal * ratio));
   const perBook = (safeTotal - mountain) / WIN_SLOTS;
   const layers = Math.max(3, Math.round(Math.sqrt(perBook) * 0.8));
   const vboMB = (safeTotal * SPLAT_STRIDE * 4) / (1024 * 1024);
