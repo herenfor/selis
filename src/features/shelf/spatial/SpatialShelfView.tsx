@@ -106,10 +106,30 @@ export default function SpatialShelfView(props: SpatialShelfProps) {
   useLayoutEffect(() => engine?.setProvider(provider), [engine, provider]);
   useLayoutEffect(() => engine?.setTheme(theme), [engine, theme]);
   useLayoutEffect(() => engine?.setBooks(books), [engine, books]);
+  const prefsRef = useRef(prefs);
   useEffect(() => {
+    const prev = prefsRef.current;
+    prefsRef.current = prefs;
     engine?.setPrefs(prefs);
-    saveSpatialPrefs(prefs);
+    const scrubbing = prev.dotScale !== prefs.dotScale
+      && prev.style === prefs.style && prev.cam === prefs.cam && prev.fcam === prefs.fcam
+      && prev.palette === prefs.palette && prev.trace === prefs.trace
+      && prev.splats === prefs.splats && prev.highPerf === prefs.highPerf;
+    if (!scrubbing) {
+      saveSpatialPrefs(prefs);
+      return;
+    }
+    const id = window.setTimeout(() => saveSpatialPrefs(prefs), 300);
+    return () => window.clearTimeout(id);
   }, [engine, prefs]);
+  useEffect(() => {
+    const flush = () => saveSpatialPrefs(prefsRef.current);
+    window.addEventListener("pagehide", flush);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      flush();
+    };
+  }, []);
   useEffect(() => {
     if (!toast || toast === "contextLost") return;
     const id = window.setTimeout(() => setToast(undefined), 4000);

@@ -329,6 +329,10 @@ export class SpatialCoverLoader {
     try {
       await img.decode();
     } catch {
+      if (this.heldUrls.get(book.id) === held) {
+        held.release();
+        this.heldUrls.delete(book.id);
+      }
       return;
     }
     if (this.heldUrls.get(book.id) !== held) return;

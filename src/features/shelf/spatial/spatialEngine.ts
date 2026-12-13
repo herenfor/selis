@@ -619,6 +619,7 @@ export class SpatialShelfEngine {
 
     this.buildDone = 0;
     this.buildTotal = total;
+    let reportedPct = -1;
     if (total > CONFIRM_SPLATS) this.emitTelemetry();
 
     const stepChunk = () => {
@@ -632,7 +633,11 @@ export class SpatialShelfEngine {
       if (gl.getError() !== gl.NO_ERROR || gl.isContextLost()) return this.handleBuildFailure(total);
       this.buildDone = end;
       if (this.buildDone < total) {
-        this.emitTelemetry();
+        const pct = Math.floor((this.buildDone * 100) / total);
+        if (pct >= reportedPct + 2) {
+          reportedPct = pct;
+          this.emitTelemetry();
+        }
         this.buildRafId = requestAnimationFrame(stepChunk);
         return;
       }

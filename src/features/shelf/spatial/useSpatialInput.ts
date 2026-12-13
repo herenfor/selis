@@ -19,6 +19,13 @@ export function useSpatialInput(engine: SpatialShelfEngine | null, books: Spatia
   const { blocked, onOpen, onOpenInNewTab, menu } = actions;
   const pointers = useRef(new Map<number, Point>());
   const gesture = useRef({ pan: false, moved: false, index: -1 });
+  const rectRef = useRef<DOMRect | null>(null);
+
+  useEffect(() => {
+    const clearRect = () => { rectRef.current = null; };
+    window.addEventListener("resize", clearRect);
+    return () => window.removeEventListener("resize", clearRect);
+  }, []);
 
   useEffect(() => {
     if (!engine || blocked) return;
@@ -46,8 +53,8 @@ export function useSpatialInput(engine: SpatialShelfEngine | null, books: Spatia
     return () => window.removeEventListener("keydown", keydown);
   }, [engine, books, blocked, onOpen]);
 
-  function position(e: PointerEvent<HTMLCanvasElement>) {
-    const rect = e.currentTarget.getBoundingClientRect();
+  function position(e: PointerEvent<HTMLCanvasElement>, fresh = false) {
+    const rect = fresh || !rectRef.current ? (rectRef.current = e.currentTarget.getBoundingClientRect()) : rectRef.current;
     return { x: e.clientX - rect.left, y: e.clientY - rect.top };
   }
 
@@ -56,7 +63,7 @@ export function useSpatialInput(engine: SpatialShelfEngine | null, books: Spatia
     if (e.button === 1) e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    const { x, y } = position(e);
+    const { x, y } = position(e, true);
     const index = engine.hitTest(x, y);
     const pan = e.pointerType === "touch" || (e.button === 0 && e.shiftKey) || (engine.zoomed
       ? e.button === 0 && !e.altKey && engine.isOnShelf(x, y, index)
@@ -111,8 +118,9 @@ export function useSpatialInput(engine: SpatialShelfEngine | null, books: Spatia
 
   return {
     onPointerDown, onPointerMove, onPointerUp,
+    onPointerEnter(e: PointerEvent<HTMLCanvasElement>) { rectRef.current = e.currentTarget.getBoundingClientRect(); },
     onLostPointerCapture(e: PointerEvent) { pointers.current.delete(e.pointerId); },
-    onPointerLeave() { engine?.setPointer(null); },
+    onPointerLeave() { rectRef.current = null; engine?.setPointer(null); },
     onContextMenu(e: MouseEvent<HTMLCanvasElement>) {
       e.preventDefault();
       if (engine && e.button !== 2) menu(books[engine.getActiveIndex()], contextMenuOpener(e, e.currentTarget));
