@@ -3,6 +3,7 @@ import type { Theme } from "../../../render/settings";
 import { Segmented } from "../../../ui/controls/Segmented";
 import { isFavorite, type LibraryOrganization } from "../../../ui/libraryOrganization";
 import { useUiText } from "../../../ui/localization/UiLanguageProvider";
+import { useUiMotion } from "../../../ui/motionPreference";
 import type { ShelfEntry } from "../../../ui/shelf";
 import { ChevronDownIcon, ChevronUpIcon, StarIcon } from "../../../ui/shelfView/icons";
 import { buttonMenuOpener, type ShelfMenuOpener, type ShelfMenuTarget } from "../../../ui/shelfView/menuTarget";
@@ -34,6 +35,7 @@ interface SpatialShelfProps {
 export default function SpatialShelfView(props: SpatialShelfProps) {
   const { entries, folderNameByBookId, organization, provider, theme } = props;
   const { t, tn } = useUiText();
+  const [uiMotion] = useUiMotion();
   const stage = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const pressedWith = useRef("");
@@ -76,10 +78,6 @@ export default function SpatialShelfView(props: SpatialShelfProps) {
     observer.observe(el);
     observer.observe(viewport);
     resize();
-    const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const syncMotion = () => scene.setReduceMotion(motion.matches || document.documentElement.dataset.reduceMotion === "true");
-    syncMotion();
-    motion.addEventListener("change", syncMotion);
     const wheel = (e: WheelEvent) => {
       e.preventDefault();
       const dy = e.deltaY * (e.deltaMode === 1 ? 16 : 1);
@@ -89,11 +87,21 @@ export default function SpatialShelfView(props: SpatialShelfProps) {
     surface.addEventListener("wheel", wheel, { passive: false });
     return () => {
       surface.removeEventListener("wheel", wheel);
-      motion.removeEventListener("change", syncMotion);
       observer.disconnect();
       scene.dispose();
     };
   }, [update]);
+
+  useLayoutEffect(() => {
+    if (!engine) return;
+    const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const sync = () => engine.setReduceMotion(
+      uiMotion === "reduced" || motion.matches || document.documentElement.dataset.reduceMotion === "true",
+    );
+    sync();
+    motion.addEventListener("change", sync);
+    return () => motion.removeEventListener("change", sync);
+  }, [engine, uiMotion]);
 
   useLayoutEffect(() => engine?.setProvider(provider), [engine, provider]);
   useLayoutEffect(() => engine?.setTheme(resolveSpatialTheme(theme)), [engine, theme]);

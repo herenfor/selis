@@ -655,7 +655,7 @@ export class SpatialShelfEngine {
     }
     const u: Record<string, WebGLUniformLocation | null> = {};
     gl.useProgram(handle);
-    for (const name of ["screen", "lens", "scene", "sky", "bounds", "view", "shelves", "details", "dots"]) {
+    for (const name of ["screen", "lens", "scene", "sky", "bounds", "view", "shelves", "details", "dots", "mood"]) {
       u[name] = gl.getUniformLocation(handle, name);
     }
     for (const [unit, name] of ["art", "poses", "decals"].entries()) {
@@ -951,6 +951,15 @@ export class SpatialShelfEngine {
     const modern = this.prefs.style === "foreedge";
     const moon = this.compact ? 15 : 23;
     const themeIdx = SPATIAL_THEMES.indexOf(this.theme);
+    const dotScale = (DEFAULT_SPLATS / (this.splats?.count ?? DEFAULT_SPLATS)) ** 0.3;
+    const mono = this.prefs.palette === "monoGold" ? 1 : 0;
+    // Each quarter turn gives one wash to the next, returning to bare ink.
+    const phase = time * 0.058 + 0.65;
+    const wave = Math.sin(phase);
+    const jade = this.reduceMotion ? 0.22 : Math.max(0, wave) ** 2;
+    const dusk = this.reduceMotion ? 0.14 : Math.max(0, -Math.cos(phase)) ** 2;
+    const violet = this.reduceMotion ? 0.06 : Math.min(0, wave) ** 2;
+    const wind = this.reduceMotion ? 0 : 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(time * 0.29) * Math.cos(time * 0.13 + 0.4));
 
     const bindCommon = (prog: GlProgram) => {
       gl.useProgram(prog.handle);
@@ -958,21 +967,14 @@ export class SpatialShelfEngine {
       gl.uniform4f(prog.u.lens, this.scale, this.dpr, this.reduceMotion ? 0 : time, this.scrollY / ROW_STEP);
       gl.uniform4f(prog.u.scene, themeIdx, modern ? 1 : 0, this.camera[0], this.camera[1] - 0.215);
       gl.uniform3f(prog.u.sky, this.width * (this.compact ? 0.72 : 0.676), this.skyTop + moon + 15, moon);
+      if (prog !== this.solid) {
+        gl.uniform4f(prog.u.mood, jade, dusk, violet, wind);
+        gl.uniform4f(prog.u.dots, dotScale, this.prefs.dotScale, this.prefs.trace ? 1 : 0, mono);
+      }
       if (prog === this.backdrop) return;
       gl.uniform3f(prog.u.bounds, this.topEdge, this.bottomEdge, Math.min(1, this.camera[2]));
       gl.uniformMatrix3fv(prog.u.view, false, this.W);
-      if (prog === this.solid) {
-        gl.uniform4fv(prog.u.shelves, this.folds);
-      } else {
-        const count = this.splats?.count ?? DEFAULT_SPLATS;
-        gl.uniform4f(
-          prog.u.dots,
-          (DEFAULT_SPLATS / count) ** 0.3,
-          this.prefs.dotScale,
-          this.prefs.trace ? 1 : 0,
-          this.prefs.palette === "monoGold" ? 1 : 0,
-        );
-      }
+      if (prog === this.solid) gl.uniform4fv(prog.u.shelves, this.folds);
     };
 
     gl.clear(gl.DEPTH_BUFFER_BIT);
@@ -1008,7 +1010,7 @@ export class SpatialShelfEngine {
 
     if (modern && this.splats) {
       gl.depthMask(false);
-      bindCommon(this.points);
+      gl.useProgram(this.points.handle);
       gl.bindVertexArray(this.splats.vao);
       gl.drawArrays(gl.POINTS, this.splats.mountain, this.splats.count - this.splats.mountain);
       gl.depthMask(true);

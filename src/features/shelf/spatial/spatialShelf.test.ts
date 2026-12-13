@@ -51,6 +51,7 @@ describe("spatial shelf model", () => {
   );
 
   it("streams the same landscape in painter's order across chunk boundaries", () => {
+    expect(SPLAT_STRIDE).toBe(8);
     const { mountain } = computeSplatAllocation(28_000);
     const points = new Float32Array(mountain * SPLAT_STRIDE);
     expect(fillLandscapeRange(points, 0, mountain, mountain)).toBe(points.length);
@@ -63,8 +64,12 @@ describe("spatial shelf model", () => {
     const depths = points.filter((_, i) => i % SPLAT_STRIDE === 2);
     const kinds = points.filter((_, i) => i % SPLAT_STRIDE === 4);
     expect(depths.every((z, i) => !i || z > depths[i - 1])).toBe(true);
-    expect(new Set(kinds)).toEqual(new Set([-1, -2, -3, -4, -5, -6]));
+    expect(new Set(kinds)).toEqual(new Set([-1, -2, -3, -4, -5, -6, -7, -8, -9]));
     expect(points.every(Number.isFinite)).toBe(true);
+    const rings = kinds.filter(kind => kind === -9);
+    expect(rings.length / kinds.filter(kind => kind === -5 || kind === -9).length).toBeCloseTo(0.25, 2);
+    expect(kinds.filter(kind => kind === -8).length / mountain).toBeCloseTo(0.025, 3);
+    expect(new Set(points.filter((_, i) => i % SPLAT_STRIDE === 0 && points[i + 4] === -9)).size).toBe(4);
   });
 
   it("retains distinct lake depths in the 10M float buffer", () => {
@@ -129,8 +134,10 @@ describe("spatial shelf integration", () => {
     const canvas = document.createElement("canvas");
     dom.define(Object.getPrototypeOf(canvas), "getContext", { value: () => ({ fillText: vi.fn(), fillRect: vi.fn() }) });
     // Keep the real camera, row mounting and ray intersections. Only GPU calls are inert.
+    const uniform4f = vi.fn();
     const gl = new Proxy<Partial<WebGL2RenderingContext>>({
       NO_ERROR: 0, getError: () => 0, getParameter: () => 4096, isContextLost: () => false,
+      getUniformLocation: (_, name) => name, uniform4f,
     }, {
       get: (target, key) => Reflect.get(target, key) ?? (() => true),
     }) as WebGL2RenderingContext;
@@ -170,7 +177,10 @@ describe("spatial shelf integration", () => {
       expect(engine.getActiveIndex()).toBe(9);
       engine.setReduceMotion(true);
       engine.stepBy(1);
+      uniform4f.mockClear();
       frame(540);
+      expect(uniform4f).toHaveBeenCalledWith("mood", 0.22, 0.14, 0.06, 0);
+      expect(uniform4f).toHaveBeenCalledWith("lens", expect.any(Number), expect.any(Number), 0, expect.any(Number));
       expect(engine.getActiveIndex()).toBe(10);
       expect(telemetry).toHaveBeenLastCalledWith(expect.objectContaining({ centerRow: 1 }));
       engine.setPointer(pointer);
@@ -181,6 +191,9 @@ describe("spatial shelf integration", () => {
       engine.pan(160, 0);
       frame(580);
       expect(hit).toHaveBeenCalledTimes(2);
+      uniform4f.mockClear();
+      frame(30_000);
+      expect(uniform4f).toHaveBeenCalledWith("mood", 0.22, 0.14, 0.06, 0);
     } finally {
       engine.dispose();
       await dom.dispose();
