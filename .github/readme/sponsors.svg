@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="860" height="202" viewBox="0 0 860 202" role="img" aria-label="SeLis 赞助致谢 · Sponsors" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="238" viewBox="0 0 860 238" role="img" aria-label="SeLis 赞助致谢 · Sponsors" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif">
   <title>SeLis 赞助致谢 · Sponsors</title>
   <defs>
     <style>
@@ -40,13 +40,18 @@
     }
     </style>
   </defs>
-  <rect class="card" x="0.5" y="0.5" width="859" height="201" rx="18"/>
+  <rect class="card" x="0.5" y="0.5" width="859" height="237" rx="18"/>
   <text class="ink" x="36" y="48" font-size="22" font-weight="700">赞助致谢 · Sponsors</text>
   <text class="muted" x="36" y="74" font-size="12.5">感谢每一位在爱发电支持 SeLis 持续开发与维护的读者 · 永久收录（按赞助时间倒序）</text>
   <rect class="afdian-badge" x="700" y="24" width="124" height="30" rx="15"/>
   <text class="accent" x="714" y="44" font-size="12">♥</text>
   <text class="muted" x="730" y="44" font-size="12" font-weight="600">Afdian · 爱发电</text>
-  <text class="violet" x="36" y="122" font-size="15" font-weight="650">微光同行 · SUPPORTERS</text>
-  <rect class="pill" x="36" y="134" width="96" height="34" rx="17"/>
-  <text class="pill-name" x="58.5" y="156" textLength="51" lengthAdjust="spacingAndGlyphs">niqieer</text>
+  <text class="amber" x="36" y="122" font-size="15" font-weight="650">◈ 执灯支持 · PATRONS</text>
+  <g class="patron">
+  <rect class="patron-card" x="36" y="134" width="388" height="70" rx="12"/>
+  <circle class="amber" cx="61" cy="156" r="4.5"/>
+  <text class="patron-name" x="76" y="161" textLength="57" lengthAdjust="spacingAndGlyphs">niqieer</text>
+  <text class="date" x="410" y="161" text-anchor="end">2026-12-14</text>
+  <text class="note" x="76" y="182" textLength="163" lengthAdjust="spacingAndGlyphs">祝福尼切尔毕业工作都顺利。</text>
+  </g>
 </svg>

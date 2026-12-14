@@ -14,11 +14,11 @@ _暂无星火鸣谢记录 · None yet._
 
 ## ◈ 执灯支持 · Lantern Patrons
 
-_暂无执灯支持记录 · None yet._
+- **niqieer** · `2026-12-14` — _“祝福尼切尔毕业工作都顺利。”_
 
 ## 微光同行 · Supporters
 
-- **niqieer** · `2026-12-14`
+_暂无微光同行记录 · None yet._
 
 ## 贡献与测试致谢 · Contributors & Testing
 
