@@ -8,11 +8,15 @@ Thank you to every reader supporting the ongoing craft and maintenance of **SeLi
 >
 > Automatically synced daily from Afdian in reverse chronological order (newest first). Raw account IDs, order numbers, and exact amounts are never stored or published.
 
-## ✦ 特别鸣谢 · Featured Sponsors
+## ✦ 星火鸣谢 · Starlight Benefactors
 
-_暂无特别鸣谢记录（累计赞助满 88 元将置顶收录于此） · None yet (cumulative sponsorship of ¥88 or more is featured here)._
+_暂无星火鸣谢记录 · None yet._
 
-## 发电支持 · Supporters
+## ◈ 执灯支持 · Lantern Patrons
+
+_暂无执灯支持记录 · None yet._
+
+## 微光同行 · Supporters
 
 - **niqieer** · `2026-12-14`
 

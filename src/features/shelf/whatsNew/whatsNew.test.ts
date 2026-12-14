@@ -1,8 +1,9 @@
 import { createElement } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { findReleaseNote, type ReleaseNote } from "../../../config/releaseNotes";
-import type { SponsorsSnapshot } from "../../../config/sponsors";
+import { selectCurrentYearFeaturedSponsors, snapshotDisplayYear, type SponsorsSnapshot } from "../../../config/sponsors";
 import { createReactDomHarness } from "../../../test/reactDomHarness";
+import * as appUpdate from "../../../ui/appUpdate/appUpdateStore";
 import { UiLanguageProvider } from "../../../ui/localization/UiLanguageProvider";
 import { createUiLanguageStore } from "../../../ui/localization/core";
 import { WhatsNewDialog, type WhatsNewKind } from "./WhatsNewDialog";
@@ -48,7 +49,7 @@ async function renderDialog(options: RenderOptions = {}) {
       version: "0.4.16",
       releaseNote: note,
       fromVersion: options.fromVersion,
-      year: options.year ?? 2026,
+      year: options.year,
       sponsorsSnapshot: options.snapshot ?? sponsors,
       ...handlers,
     }),
@@ -126,15 +127,87 @@ describe("what's new dialog", () => {
       const featured = body.querySelector(".whats-new-featured")!;
       expect(dom.container.querySelector(".whats-new-body .whats-new-featured")).not.toBeNull();
       expect(body.lastElementChild).toBe(featured);
-      expect(featured.textContent).toContain("2026 年度特别鸣谢");
-      expect(featured.textContent).toContain("感谢以下读者的慷慨赞助");
+      expect(featured.textContent).toContain("2026 年度星火鸣谢");
+      expect(featured.textContent).toContain("感谢以下年度赞助者的慷慨支持");
+      expect(featured.querySelector(".whats-new-featured-origin")?.textContent).toBe("感谢爱发电读者的年度支持");
+      expect(featured.textContent).not.toMatch(/¥88|¥20|¥5|展位/);
+      const cards = featured.querySelectorAll(".whats-new-sponsor-list.is-single > .whats-new-sponsor-card.is-compact");
+      expect(cards).toHaveLength(2);
+      for (const card of cards) {
+        expect(card.querySelector(".whats-new-sponsor-badge")?.textContent).toBe("年度星火");
+        expect(card.querySelector("p, button")).toBeNull();
+        expect(card.classList.contains("has-link")).toBe(false);
+      }
       expect(Array.from(featured.querySelectorAll(".whats-new-sponsor-name"), (node) => node.textContent))
         .toEqual(["Year Beta", "Year Alpha"]);
       expect(featured.textContent).not.toContain("Old Year");
       expect(featured.textContent).not.toContain("Older Supporter");
-      await dom.click(buttonByText(featured as HTMLElement, "查看完整致谢名单"));
+      await dom.click(buttonByText(featured as HTMLElement, "查看完整致谢名册"));
       expect(onViewAllSponsors).toHaveBeenCalledTimes(1);
     } finally {
+      await dom.dispose();
+    }
+  });
+
+  it("uses the build year and active reader tier even across a calendar boundary", async () => {
+    const url = "https://github.com/linjian-notes/";
+    const snapshot: SponsorsSnapshot = {
+      ...sponsors, syncedOn: "2027-03-15",
+      sponsors: [
+        { ...sponsors.sponsors[0], readerTier: "featured", url, note: "Reading together" },
+        { ...sponsors.sponsors[1], readerTier: "patron", featuredYears: [2027] },
+        { ...sponsors.sponsors[2], readerTier: null, featuredYears: [2027] },
+      ],
+    };
+    expect(selectCurrentYearFeaturedSponsors(snapshot)).toEqual([snapshot.sponsors[0]]);
+    expect(selectCurrentYearFeaturedSponsors(snapshot, 2024)).toEqual([snapshot.sponsors[0]]);
+    expect(selectCurrentYearFeaturedSponsors(sponsors)).toEqual([]);
+    expect(snapshotDisplayYear({ ...snapshot, syncedOn: "1969-12-31" }, 2030)).toBe(2030);
+    expect(snapshotDisplayYear({ ...snapshot, syncedOn: null }, 2030)).toBe(2030);
+    const { dom, store } = await renderDialog({ snapshot });
+    const open = vi.spyOn(appUpdate, "openExternalPage").mockImplementation(() => {});
+    try {
+      expect(dom.container.querySelector(".whats-new-featured h3")?.textContent).toBe("2027 年度星火鸣谢");
+      expect(dom.container.querySelectorAll(".whats-new-sponsor-card")).toHaveLength(1);
+      const card = dom.container.querySelector(".is-single > .whats-new-sponsor-card.has-link")!;
+      expect(card.querySelector(".whats-new-sponsor-note")?.textContent).toBe("Reading together");
+      const button = card.querySelector("button.is-pill")!;
+      expect(button.getAttribute("aria-label")).toBe("访问 Year Alpha 的主页");
+      expect(button.textContent).toBe("主页");
+      await dom.click(button);
+      expect(open).toHaveBeenCalledWith(url);
+      await dom.run(() => { store.setPreference("en"); });
+      expect(button.textContent).toBe("Website");
+      expect(dom.container.textContent).toContain("2027 Starlight Benefactors");
+    } finally {
+      open.mockRestore();
+      await dom.dispose();
+    }
+  });
+
+  it("uses double spotlight cards from the third sponsor with independent note and link slots", async () => {
+    const url = "https://example.org";
+    const snapshot: SponsorsSnapshot = { ...sponsors, sponsors: [
+      sponsors.sponsors[0],
+      { ...sponsors.sponsors[1], note: "Just a note" },
+      { ...sponsors.sponsors[2], readerTier: "title", url },
+    ] };
+    const { dom } = await renderDialog({ snapshot });
+    const open = vi.spyOn(appUpdate, "openExternalPage").mockImplementation(() => {});
+    try {
+      const cards = dom.container.querySelectorAll(".whats-new-sponsor-list.is-double > li");
+      expect(cards).toHaveLength(3);
+      expect(cards[0].querySelector("p")?.textContent).toBe("Just a note");
+      expect(cards[0].querySelector("button")).toBeNull();
+      expect(cards[2].querySelector("p")).toBeNull();
+      const icon = cards[2].querySelector("button.is-icon")!;
+      expect(icon.getAttribute("aria-label")).toBe("访问 Old Year 的主页");
+      expect(icon.textContent).toBe("");
+      expect(icon.querySelector("svg")).not.toBeNull();
+      await dom.click(icon);
+      expect(open).toHaveBeenCalledWith(url);
+    } finally {
+      open.mockRestore();
       await dom.dispose();
     }
   });
@@ -143,8 +216,8 @@ describe("what's new dialog", () => {
     const { dom } = await renderDialog({ year: 2024 });
     try {
       expect(dom.container.querySelector(".whats-new-featured")).toBeNull();
-      expect(dom.container.textContent).not.toContain("年度特别鸣谢");
-      expect(dom.container.textContent).not.toContain("查看完整致谢名单");
+      expect(dom.container.textContent).not.toContain("年度星火鸣谢");
+      expect(dom.container.textContent).not.toContain("查看完整致谢名册");
       const dialog = dom.container.querySelector(".whats-new-dialog")!;
       expect(dialog.lastElementChild?.className).toBe("whats-new-footer");
     } finally {

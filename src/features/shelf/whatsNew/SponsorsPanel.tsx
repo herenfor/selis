@@ -2,6 +2,8 @@ import { useId } from "react";
 import {
   AFDIAN_SPONSOR_URL,
   BUNDLED_SPONSORS_SNAPSHOT,
+  GITHUB_SPONSORS_ROSTER_URL,
+  formatSponsorUrlLabel,
   selectSponsorsForCredits,
   type SponsorRecord,
   type SponsorsSnapshot,
@@ -19,20 +21,43 @@ const EXTERNAL_LINK = (
   </svg>
 );
 
-function monogram(name: string): string {
-  return [...name][0] ?? "✦";
+function BenefactorCard({ sponsor }: { sponsor: SponsorRecord }) {
+  const { t } = useUiText();
+  const { name, note, url } = sponsor;
+  return (
+    <li className={`about-sponsor-card${note ? "" : " is-compact"}`} data-sponsor-id={sponsor.id}>
+      <div className="about-sponsor-card-head">
+        <span className="about-sponsor-monogram" aria-hidden="true">{[...name][0] ?? "✦"}</span>
+        <div className="about-sponsor-identity">
+          <span className="about-sponsor-name" title={name}>{name}</span>
+          <span className="about-sponsor-tier">{t("about.sponsors.featuredTierBadge")}</span>
+          {url && (
+            <button type="button" className="about-sponsor-link" onClick={() => openExternalPage(url)}
+              aria-label={t("about.sponsors.visitSponsorSite", { name })}>
+              <span>{formatSponsorUrlLabel(url)}</span>{EXTERNAL_LINK}
+            </button>
+          )}
+        </div>
+      </div>
+      {note && <p className="about-sponsor-note">{note}</p>}
+    </li>
+  );
 }
 
-function SponsorChips({ sponsors, featured }: { sponsors: readonly SponsorRecord[]; featured: boolean }) {
+function PatronCard({ sponsor }: { sponsor: SponsorRecord }) {
+  const { t } = useUiText();
+  const { name, note } = sponsor;
   return (
-    <ul className={`about-sponsors-chips${featured ? " is-featured" : ""}`}>
-      {sponsors.map((sponsor) => (
-        <li key={sponsor.id} className={`about-sponsor-chip${featured ? " is-featured" : ""}`} data-sponsor-id={sponsor.id}>
-          {featured && <span className="about-sponsor-monogram" aria-hidden="true">{monogram(sponsor.name)}</span>}
-          <span className="about-sponsor-name">{sponsor.name}</span>
-        </li>
-      ))}
-    </ul>
+    <li className={`about-patron-card${note ? "" : " is-compact"}`} data-sponsor-id={sponsor.id}>
+      <span className="about-patron-dot" aria-hidden="true" />
+      <div className="about-patron-main">
+        <div className="about-patron-head">
+          <span className="about-sponsor-name" title={name}>{name}</span>
+          <span className="about-patron-badge">{t("about.sponsors.patronTierBadge")}</span>
+        </div>
+        {note && <p className="about-patron-note">{note}</p>}
+      </div>
+    </li>
   );
 }
 
@@ -44,8 +69,8 @@ function SponsorChips({ sponsors, featured }: { sponsors: readonly SponsorRecord
 export function SponsorsPanel({ snapshot = BUNDLED_SPONSORS_SNAPSHOT }: { readonly snapshot?: SponsorsSnapshot }) {
   const { t } = useUiText();
   const panelId = useId();
-  const { featured, supporters } = selectSponsorsForCredits(snapshot);
-  const empty = featured.length === 0 && supporters.length === 0;
+  const { featured, patrons, supporters } = selectSponsorsForCredits(snapshot);
+  const empty = featured.length === 0 && patrons.length === 0 && supporters.length === 0;
 
   return (
     <div className="about-sponsors">
@@ -54,10 +79,26 @@ export function SponsorsPanel({ snapshot = BUNDLED_SPONSORS_SNAPSHOT }: { readon
       {featured.length > 0 && (
         <section className="about-sponsors-section is-featured" aria-labelledby={`${panelId}-featured`}>
           <div className="about-sponsors-head">
-            <span className="about-sponsors-title" id={`${panelId}-featured`}>{t("about.sponsors.featuredSection")}</span>
-            <span className="about-sponsors-hint">{t("about.sponsors.featuredHint")}</span>
+            <span className="about-sponsors-title" id={`${panelId}-featured`}>
+              <span aria-hidden="true">✦ </span>{t("about.sponsors.featuredSection")}
+            </span>
           </div>
-          <SponsorChips sponsors={featured} featured />
+          <ul className="about-sponsor-list">
+            {featured.map((sponsor) => <BenefactorCard key={sponsor.id} sponsor={sponsor} />)}
+          </ul>
+        </section>
+      )}
+
+      {patrons.length > 0 && (
+        <section className="about-sponsors-section is-patrons" aria-labelledby={`${panelId}-patrons`}>
+          <div className="about-sponsors-head">
+            <span className="about-sponsors-title" id={`${panelId}-patrons`}>
+              <span aria-hidden="true">◈ </span>{t("about.sponsors.patronsSection")}
+            </span>
+          </div>
+          <ul className="about-patron-list">
+            {patrons.map((sponsor) => <PatronCard key={sponsor.id} sponsor={sponsor} />)}
+          </ul>
         </section>
       )}
 
@@ -65,9 +106,14 @@ export function SponsorsPanel({ snapshot = BUNDLED_SPONSORS_SNAPSHOT }: { readon
         <section className="about-sponsors-section" aria-labelledby={`${panelId}-supporters`}>
           <div className="about-sponsors-head">
             <span className="about-sponsors-title" id={`${panelId}-supporters`}>{t("about.sponsors.supportersSection")}</span>
-            <span className="about-sponsors-hint">{t("about.sponsors.supportersHint")}</span>
           </div>
-          <SponsorChips sponsors={supporters} featured={false} />
+          <ul className="about-sponsors-chips">
+            {supporters.map((sponsor) => (
+              <li key={sponsor.id} className="about-sponsor-chip" data-sponsor-id={sponsor.id}>
+                <span className="about-sponsor-name" title={sponsor.name}>{sponsor.name}</span>
+              </li>
+            ))}
+          </ul>
         </section>
       )}
 
@@ -92,6 +138,10 @@ export function SponsorsPanel({ snapshot = BUNDLED_SPONSORS_SNAPSHOT }: { readon
             ? t("about.sponsors.snapshotSyncedOn", { date: snapshot.syncedOn })
             : t("about.sponsors.snapshotPending")}
         </p>
+        <button type="button" className="about-sponsors-roster" onClick={() => openExternalPage(GITHUB_SPONSORS_ROSTER_URL)}>
+          <span>{t("about.sponsors.permanentRosterAction")}</span>
+          {EXTERNAL_LINK}
+        </button>
         <button type="button" className="about-sponsors-afdian" onClick={() => openExternalPage(AFDIAN_SPONSOR_URL)}>
           <span className="about-sponsors-afdian-icon" aria-hidden="true">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"

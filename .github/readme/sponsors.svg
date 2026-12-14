@@ -1,44 +1,52 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="860" height="200" viewBox="0 0 860 200" role="img" aria-label="SeLis sponsors — featured supporters and Afdian backers" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif">
-  <title>SeLis sponsors — featured supporters and Afdian backers</title>
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="202" viewBox="0 0 860 202" role="img" aria-label="SeLis 赞助致谢 · Sponsors" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif">
+  <title>SeLis 赞助致谢 · Sponsors</title>
   <defs>
     <style>
     .card { fill: #faf8f4; stroke: #e6dfd3; stroke-width: 1; }
-    .ink { fill: #1f2328; }
-    .muted { fill: #6f6a60; }
-    .accent { fill: #9a6700; }
+    .ink, .featured-name, .patron-name, .pill-name { fill: #1f2328; }
+    .muted, .date, .note { fill: #59636e; }
+    .accent, .featured-link, .featured-monogram-bg { fill: #9a6700; }
+    .amber { fill: #b7791f; }
     .violet { fill: #7c5cbf; }
-    .featured-badge { fill: #fdf7e8; stroke: #e8dcc0; stroke-width: 1; }
-    .featured-monogram-bg { fill: #9a6700; }
+    .featured-card { fill: #fdf7e8; stroke: #e8dcc0; }
+    .featured-badge, .afdian-badge { fill: #f5ecd8; stroke: #e8dcc0; }
     .featured-monogram { fill: #fffdf7; font-size: 16px; font-weight: 700; }
-    .featured-name { fill: #1f2328; font-size: 15px; font-weight: 600; }
+    .featured-name { font-size: 15.5px; font-weight: 650; }
+    .patron-card { fill: #fffaf0; stroke: #ead9b5; }
+    .patron-name { font-size: 14.5px; font-weight: 650; }
+    .note { font-size: 12.5px; }
+    .date, .featured-link { font-size: 12px; font-variant-numeric: tabular-nums; }
     .pill { fill: #f2eee5; stroke: #e6dfd3; stroke-width: 1; }
-    .pill-name { fill: #1f2328; font-size: 13px; }
+    .pill-name { font-size: 13px; }
     .empty-card { fill: #fbf9f5; stroke: #e6dfd3; stroke-width: 1; stroke-dasharray: 5 5; }
     .empty-title { fill: #1f2328; font-size: 16px; font-weight: 600; }
     .empty-sub { fill: #6f6a60; font-size: 12.5px; }
     @media (prefers-color-scheme: dark) {
       .card { fill: #16181d; stroke: #2d3139; }
-      .ink { fill: #e6edf3; }
-      .muted { fill: #9aa4b2; }
-      .accent { fill: #e3b341; }
+      .ink, .featured-name, .patron-name, .pill-name { fill: #e6edf3; }
+      .muted, .date, .note { fill: #9aa4b2; }
+      .accent, .featured-link, .featured-monogram-bg { fill: #e3b341; }
+      .amber { fill: #e0b060; }
       .violet { fill: #b392f0; }
-      .featured-badge { fill: #1d2027; stroke: #333844; }
-      .featured-monogram-bg { fill: #e3b341; }
+      .featured-card { fill: #241f17; stroke: #574523; }
+      .featured-badge, .afdian-badge { fill: #322918; stroke: #574523; }
       .featured-monogram { fill: #16181d; }
-      .featured-name { fill: #e6edf3; }
+      .patron-card { fill: #1d2027; stroke: #3a3324; }
       .pill { fill: #1d2027; stroke: #2d3139; }
-      .pill-name { fill: #e6edf3; }
       .empty-card { fill: #191c22; stroke: #2d3139; }
       .empty-title { fill: #e6edf3; }
       .empty-sub { fill: #9aa4b2; }
     }
     </style>
   </defs>
-  <rect class="card" x="0.5" y="0.5" width="859" height="199" rx="18"/>
-  <text class="ink" x="36" y="46" font-size="22" font-weight="700">赞助致谢 · Sponsors</text>
-  <text class="muted" x="36" y="72" font-size="12.5">感谢每一位在爱发电支持 SeLis 持续开发与维护的读者（按赞助时间倒序）</text>
-  <text class="violet" x="36" y="114" font-size="15" font-weight="650">发电支持 · Supporters</text>
-  <rect class="pill" x="36" y="126" width="96" height="34" rx="17"/>
-  <text class="pill-name" x="53" y="148">niqieer</text>
+  <rect class="card" x="0.5" y="0.5" width="859" height="201" rx="18"/>
+  <text class="ink" x="36" y="48" font-size="22" font-weight="700">赞助致谢 · Sponsors</text>
+  <text class="muted" x="36" y="74" font-size="12.5">感谢每一位在爱发电支持 SeLis 持续开发与维护的读者 · 永久收录（按赞助时间倒序）</text>
+  <rect class="afdian-badge" x="700" y="24" width="124" height="30" rx="15"/>
+  <text class="accent" x="714" y="44" font-size="12">♥</text>
+  <text class="muted" x="730" y="44" font-size="12" font-weight="600">Afdian · 爱发电</text>
+  <text class="violet" x="36" y="122" font-size="15" font-weight="650">微光同行 · SUPPORTERS</text>
+  <rect class="pill" x="36" y="134" width="96" height="34" rx="17"/>
+  <text class="pill-name" x="58.5" y="156" textLength="51" lengthAdjust="spacingAndGlyphs">niqieer</text>
 </svg>

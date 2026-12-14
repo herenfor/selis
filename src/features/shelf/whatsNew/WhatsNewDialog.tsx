@@ -4,9 +4,11 @@ import type { ReleaseNote, ReleaseNoteCategory } from "../../../config/releaseNo
 import {
   BUNDLED_SPONSORS_SNAPSHOT,
   selectCurrentYearFeaturedSponsors,
+  snapshotDisplayYear,
   type SponsorRecord,
   type SponsorsSnapshot,
 } from "../../../config/sponsors";
+import { openExternalPage } from "../../../ui/appUpdate/appUpdateStore";
 import { useExitPresence } from "../../../ui/menuMotion";
 import { useDismissLayer } from "../../../ui/useDismissLayer";
 import { useUiText } from "../../../ui/localization/UiLanguageProvider";
@@ -30,7 +32,7 @@ export interface WhatsNewDialogProps {
   readonly releaseNote: ReleaseNote | null;
   /** Present for "updated": the version this copy upgraded from. */
   readonly fromVersion?: string;
-  /** Injectable clock for deterministic tests; defaults to this device's year. */
+  /** Optional heading and legacy credit year; defaults to the snapshot year. */
   readonly year?: number;
   readonly sponsorsSnapshot?: SponsorsSnapshot;
   /** Primary button: Start Reading (welcome) or Got It. */
@@ -57,20 +59,62 @@ interface DialogView {
   readonly sponsorsSnapshot?: SponsorsSnapshot;
 }
 
-function monogram(name: string): string {
-  return [...name][0] ?? "✦";
+function SpotlightCard({ sponsor, wide }: { sponsor: SponsorRecord; wide: boolean }) {
+  const { t } = useUiText();
+  const { name, note, url } = sponsor;
+  return (
+    <li className={`whats-new-sponsor-card${url ? " has-link" : ""}${note ? "" : " is-compact"}`} data-sponsor-id={sponsor.id}>
+      <span className="whats-new-sponsor-monogram" aria-hidden="true">{[...name][0] ?? "✦"}</span>
+      <div className="whats-new-sponsor-identity">
+        <span className="whats-new-sponsor-name" title={name}>{name}</span>
+        <span className="whats-new-sponsor-badge">{t("about.whatsNew.featuredBadge")}</span>
+      </div>
+      {url && (
+        <button type="button" className={`whats-new-sponsor-link ${wide ? "is-pill" : "is-icon"}`}
+          aria-label={t("about.whatsNew.featuredVisitSite", { name })} onClick={() => openExternalPage(url)}>
+          {wide && t("about.whatsNew.featuredSiteShort")}
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+            strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M14 5h5v5M19 5l-8 8M18 14v4a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h4" />
+          </svg>
+        </button>
+      )}
+      {note && <p className="whats-new-sponsor-note">{note}</p>}
+    </li>
+  );
 }
 
-function FeaturedSponsorBadges({ sponsors }: { sponsors: readonly SponsorRecord[] }) {
+function SponsorSpotlight({ sponsors, year, onViewAll }: {
+  sponsors: readonly SponsorRecord[];
+  year: number;
+  onViewAll: () => void;
+}) {
+  const { t } = useUiText();
+  const headingId = useId();
+  const wide = sponsors.length <= 2;
   return (
-    <ul className="whats-new-sponsor-list">
-      {sponsors.map((sponsor) => (
-        <li key={sponsor.id} className="whats-new-sponsor-badge" data-sponsor-id={sponsor.id}>
-          <span className="whats-new-sponsor-monogram" aria-hidden="true">{monogram(sponsor.name)}</span>
-          <span className="whats-new-sponsor-name">{sponsor.name}</span>
-        </li>
-      ))}
-    </ul>
+    <section className="whats-new-featured" aria-labelledby={headingId}>
+      <div className="whats-new-featured-head">
+        <span className="whats-new-featured-spark" aria-hidden="true">✦</span>
+        <div className="whats-new-featured-text">
+          <h3 id={headingId}>{t("about.whatsNew.featuredHeading", { year: String(year) })}</h3>
+          <p>{t("about.whatsNew.featuredNote")}</p>
+        </div>
+      </div>
+      <ul className={`whats-new-sponsor-list ${wide ? "is-single" : "is-double"}`}>
+        {sponsors.map((sponsor) => <SpotlightCard key={sponsor.id} sponsor={sponsor} wide={wide} />)}
+      </ul>
+      <div className="whats-new-featured-actions">
+        <button type="button" className="whats-new-sponsored-action" onClick={onViewAll}>
+          <span>{t("about.whatsNew.viewAllSponsors")}</span>
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+            strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="m9 6 6 6-6 6" />
+          </svg>
+        </button>
+        <span className="whats-new-featured-origin">{t("about.whatsNew.featuredAfdianHint")}</span>
+      </div>
+    </section>
   );
 }
 
@@ -113,8 +157,9 @@ export function WhatsNewDialog(props: WhatsNewDialogProps) {
   if (!present) return null;
   const view = lastView.current;
   const product = appNameForEdition(APP_EDITION);
-  const year = view.year ?? new Date().getFullYear();
-  const featured = selectCurrentYearFeaturedSponsors(view.sponsorsSnapshot ?? BUNDLED_SPONSORS_SNAPSHOT, year);
+  const snapshot = view.sponsorsSnapshot ?? BUNDLED_SPONSORS_SNAPSHOT;
+  const headingYear = view.year ?? snapshotDisplayYear(snapshot, new Date().getFullYear());
+  const featured = selectCurrentYearFeaturedSponsors(snapshot, headingYear);
   const title = view.kind === "welcome"
     ? t("about.whatsNew.welcomeTitle", { product })
     : view.kind === "updated"
@@ -171,23 +216,7 @@ export function WhatsNewDialog(props: WhatsNewDialogProps) {
             : <p className="whats-new-empty">{t("about.notesEmpty")}</p>}
 
           {featured.length > 0 && (
-            <section className="whats-new-featured" aria-label={t("about.whatsNew.featuredHeading", { year: String(year) })}>
-              <div className="whats-new-featured-head">
-                <span className="whats-new-featured-spark" aria-hidden="true">✦</span>
-                <div className="whats-new-featured-text">
-                  <h3>{t("about.whatsNew.featuredHeading", { year: String(year) })}</h3>
-                  <p>{t("about.whatsNew.featuredNote")}</p>
-                </div>
-              </div>
-              <FeaturedSponsorBadges sponsors={featured} />
-              <button type="button" className="whats-new-sponsored-action" onClick={props.onViewAllSponsors}>
-                <span>{t("about.whatsNew.viewAllSponsors")}</span>
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
-                  strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="m9 6 6 6-6 6" />
-                </svg>
-              </button>
-            </section>
+            <SponsorSpotlight sponsors={featured} year={headingYear} onViewAll={props.onViewAllSponsors} />
           )}
         </div>
 

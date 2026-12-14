@@ -1,24 +1,24 @@
 import bundledSnapshot from "./sponsors.json";
 
-/**
- * Afdian sponsorship credits: one static snapshot bundled with the app and one
- * set of pure selectors shared by the About panel, the What's New dialog and
- * the generated README sponsor wall. The sync script owns src/config/sponsors.json;
- * nothing here performs a network request at runtime.
- */
-
+/** Static Afdian credits. Only the sync script consults payment history or the clock. */
 export const AFDIAN_SPONSOR_URL = "https://afdian.com/a/herenfor";
-
-/** All-time Afdian support at or above this amount is featured. */
+export const GITHUB_SPONSORS_ROSTER_URL = "https://github.com/herenfor/selis/blob/main/SPONSORS.md";
 export const FEATURED_SPONSOR_THRESHOLD_CNY = 88;
+export const PATRON_SPONSOR_THRESHOLD_CNY = 20;
+export const SUPPORTER_SPONSOR_THRESHOLD_CNY = 5;
 
-export type SponsorTier = "title" | "featured" | "supporter";
+export type SponsorTier = "title" | "featured" | "patron" | "supporter";
 
 export interface SponsorRecord {
   readonly id: string;
   readonly name: string;
+  /** Permanent GitHub credit. */
   readonly tier: SponsorTier;
   readonly lastSponsoredAt: string;
+  /** Frozen at sync: null has expired, absent means a legacy record. */
+  readonly readerTier?: SponsorTier | null;
+  readonly note?: string;
+  readonly url?: string;
   readonly featuredYears?: readonly number[];
 }
 
@@ -29,7 +29,7 @@ export interface SponsorsSnapshot {
   readonly sponsors: readonly SponsorRecord[];
 }
 
-const SPONSOR_TIERS: readonly SponsorTier[] = ["title", "featured", "supporter"];
+const SPONSOR_TIERS: readonly SponsorTier[] = ["title", "featured", "patron", "supporter"];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -39,20 +39,40 @@ function isTier(value: unknown): value is SponsorTier {
   return typeof value === "string" && (SPONSOR_TIERS as readonly string[]).includes(value);
 }
 
+function isFeaturedTier(tier: SponsorTier | null | undefined): boolean {
+  return tier === "title" || tier === "featured";
+}
+
 function nonEmptyString(value: unknown): string | null {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
 }
 
-/** A real ISO date string; anything else cannot be ordered and is dropped. */
-function isIsoTimestamp(value: unknown): value is string {
-  return typeof value === "string" && value.trim().length > 0 && Number.isFinite(Date.parse(value));
+function singleLineNote(value: unknown): string {
+  const line = typeof value === "string" ? value.replace(/[\s\p{Cc}]+/gu, " ").trim() : "";
+  return [...line].slice(0, 40).join("").trimEnd();
+}
+
+function sponsorUrl(value: unknown): string | null {
+  const candidate = nonEmptyString(value);
+  if (!candidate || candidate.length > 200 || !/^https:\/\//iu.test(candidate) || /\p{Cc}/u.test(candidate)) return null;
+  try {
+    const parsed = new URL(candidate);
+    return parsed.protocol === "https:" && parsed.hostname ? candidate : null;
+  } catch {
+    return null;
+  }
+}
+
+export function formatSponsorUrlLabel(url: string): string {
+  return url.replace(/^https:\/\//iu, "").replace(/\/+$/u, "");
 }
 
 /** YYYY-MM-DD only: a snapshot date, never a free-form label. */
 function syncedOnDate(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const date = value.trim();
-  return /^\d{4}-\d{2}-\d{2}$/u.test(date) && Number.isFinite(Date.parse(date)) ? date : null;
+  if (!/^\d{4}-\d{2}-\d{2}$/u.test(date) || !Number.isFinite(Date.parse(date))) return null;
+  return new Date(date).toISOString().startsWith(date) ? date : null;
 }
 
 function validYears(value: unknown): readonly number[] | undefined {
@@ -68,20 +88,24 @@ function parseSponsor(value: unknown): SponsorRecord | null {
   if (!isRecord(value)) return null;
   const id = nonEmptyString(value.id);
   const name = nonEmptyString(value.name);
-  const lastSponsoredAt = isIsoTimestamp(value.lastSponsoredAt) ? value.lastSponsoredAt : null;
-  if (!id || !name || !lastSponsoredAt) return null;
-  const tier: SponsorTier = isTier(value.tier) ? value.tier : "supporter";
+  const lastSponsoredAt = nonEmptyString(value.lastSponsoredAt);
+  if (!id || !name || !lastSponsoredAt || !Number.isFinite(Date.parse(lastSponsoredAt))) return null;
+  const tier = isTier(value.tier) ? value.tier : "supporter";
+  const readerTier = value.readerTier === null || isTier(value.readerTier) ? value.readerTier : undefined;
+  const canLink = isFeaturedTier(tier) || isFeaturedTier(readerTier);
+  const note = canLink || tier === "patron" || readerTier === "patron" ? singleLineNote(value.note) : "";
+  const url = canLink ? sponsorUrl(value.url) : null;
   const featuredYears = validYears(value.featuredYears);
-  return featuredYears
-    ? { id, name, tier, lastSponsoredAt, featuredYears }
-    : { id, name, tier, lastSponsoredAt };
+  return {
+    id, name, tier, lastSponsoredAt,
+    ...(readerTier !== undefined && { readerTier }),
+    ...(note && { note }),
+    ...(url && { url }),
+    ...(featuredYears && { featuredYears }),
+  };
 }
 
-/**
- * Boundary validation for the bundled JSON (and for anything read back from it).
- * Missing or malformed fields fall back to safe defaults instead of throwing at
- * render time; individual records that cannot be ordered are dropped.
- */
+/** Keep the bundled JSON boundary in step with scripts/sync-sponsors.mjs. */
 export function parseSponsorsSnapshot(value: unknown): SponsorsSnapshot {
   const input = isRecord(value) ? value : {};
   const threshold = typeof input.featuredThresholdCny === "number"
@@ -115,35 +139,41 @@ function compareSponsorsNewestFirst(left: SponsorRecord, right: SponsorRecord): 
 
 export interface SponsorCredits {
   readonly featured: readonly SponsorRecord[];
+  readonly patrons: readonly SponsorRecord[];
   readonly supporters: readonly SponsorRecord[];
 }
 
-function isFeaturedTier(sponsor: SponsorRecord): boolean {
-  return sponsor.tier === "title" || sponsor.tier === "featured";
+export function resolveReaderTier(sponsor: SponsorRecord): SponsorTier | null {
+  return sponsor.readerTier === undefined ? sponsor.tier : sponsor.readerTier;
 }
 
-/** Featured (title + featured) and supporters, each newest first. */
 export function selectSponsorsForCredits(snapshot: SponsorsSnapshot): SponsorCredits {
   const featured: SponsorRecord[] = [];
+  const patrons: SponsorRecord[] = [];
   const supporters: SponsorRecord[] = [];
-  const sponsors = Array.isArray(snapshot.sponsors) ? snapshot.sponsors : [];
-  for (const sponsor of sponsors) {
-    if (isFeaturedTier(sponsor)) featured.push(sponsor);
-    else if (sponsor.tier === "supporter") supporters.push(sponsor);
+  for (const sponsor of snapshot.sponsors) {
+    const tier = resolveReaderTier(sponsor);
+    if (isFeaturedTier(tier)) featured.push(sponsor);
+    else if (tier === "patron") patrons.push(sponsor);
+    else if (tier === "supporter") supporters.push(sponsor);
   }
   featured.sort(compareSponsorsNewestFirst);
+  patrons.sort(compareSponsorsNewestFirst);
   supporters.sort(compareSponsorsNewestFirst);
-  return { featured, supporters };
+  return { featured, patrons, supporters };
 }
 
-/** Featured sponsors explicitly credited for `year`, newest first. */
-export function selectCurrentYearFeaturedSponsors(snapshot: SponsorsSnapshot, year: number): readonly SponsorRecord[] {
-  if (!Number.isInteger(year)) return [];
-  const sponsors = Array.isArray(snapshot.sponsors) ? snapshot.sponsors : [];
-  return sponsors
-    .filter((sponsor) => isFeaturedTier(sponsor) && sponsor.featuredYears?.includes(year) === true)
-    .sort(compareSponsorsNewestFirst);
+/** Only legacy snapshots use calendar years. Rolling credits never age on the device. */
+export function selectCurrentYearFeaturedSponsors(snapshot: SponsorsSnapshot, year?: number): readonly SponsorRecord[] {
+  return snapshot.sponsors.filter((sponsor) => {
+    if (sponsor.readerTier !== undefined) return isFeaturedTier(sponsor.readerTier);
+    return year !== undefined && Number.isInteger(year) && isFeaturedTier(sponsor.tier) && sponsor.featuredYears?.includes(year);
+  }).sort(compareSponsorsNewestFirst);
 }
 
-/** The snapshot shipped with this build (an empty wall until the first sync). */
+export function snapshotDisplayYear(snapshot: SponsorsSnapshot, fallbackYear: number): number {
+  const year = Number(snapshot.syncedOn?.match(/^\d{4}(?!\d)/u)?.[0]);
+  return year >= 1970 && year <= 9999 ? year : fallbackYear;
+}
+
 export const BUNDLED_SPONSORS_SNAPSHOT: SponsorsSnapshot = parseSponsorsSnapshot(bundledSnapshot);

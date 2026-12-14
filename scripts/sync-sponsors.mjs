@@ -10,10 +10,11 @@
  *
  *   node scripts/sync-sponsors.mjs                 # sync + render (needs secrets)
  *   node scripts/sync-sponsors.mjs --render-only   # re-render from the bundled JSON
+ *   node scripts/sync-sponsors.mjs --review-remarks # local review only, writes nothing
  *
  * Overrides use the anonymized id written to sponsors.json:
  *   src/config/sponsors-overrides.json
- *   { hiddenIds, renameById, tierOverrides, manualSponsors }
+ *   { hiddenIds, renameById, tierOverrides, profilesById, manualSponsors }
  */
 
 import { createHash } from "node:crypto";
@@ -24,6 +25,8 @@ import { fileURLToPath } from "node:url";
 export const AFDIAN_API_BASE = "https://afdian.com/api/open";
 export const AFDIAN_SPONSOR_URL = "https://afdian.com/a/herenfor";
 export const FEATURED_THRESHOLD_CNY = 88;
+export const PATRON_THRESHOLD_CNY = 20;
+export const SUPPORTER_THRESHOLD_CNY = 5;
 export const PAGE_SIZE = 100;
 export const SPONSORS_JSON_PATH = "src/config/sponsors.json";
 export const SPONSORS_OVERRIDES_PATH = "src/config/sponsors-overrides.json";
@@ -32,11 +35,14 @@ export const SPONSORS_MD_PATH = "SPONSORS.md";
 
 /** The README card only shows a recent slice; SPONSORS.md keeps every entry. */
 export const SVG_MAX_FEATURED = 12;
+export const SVG_MAX_PATRONS = 12;
 export const SVG_MAX_SUPPORTERS = 24;
 
 const SCRIPT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const TZ_OFFSET_SECONDS = 8 * 60 * 60;
-const TIERS = new Set(["title", "featured", "supporter"]);
+const DAY_SECONDS = 86400;
+// Highest first, including the maintainer-assigned title tier.
+const TIERS = new Set(["title", "featured", "patron", "supporter"]);
 
 /* ---- Hashing, time and privacy ---- */
 
@@ -88,21 +94,41 @@ function text(value) {
   return typeof value === "string" ? value.trim() : "";
 }
 
+export function tierFromPlanName(rawName) {
+  const name = text(rawName);
+  if (/超级朋友|星火|benefactor|featured/iu.test(name)) return "featured";
+  if (/好好朋友|执灯|patron/iu.test(name)) return "patron";
+  if (/好朋友|微光|supporter/iu.test(name)) return "supporter";
+  return null;
+}
+
 export function parseAfdianSponsor(item) {
   if (!isObject(item)) return null;
   const user = isObject(item.user) ? item.user : {};
   const rawUserId = text(item.user_id) || text(user.user_id);
   if (!rawUserId) return null;
   const amount = Number(item.all_sum_amount ?? 0);
+  const plans = Array.isArray(item.sponsor_plans) ? item.sponsor_plans : [];
+  const planNames = new Set();
+  const planNameById = new Map();
+  for (const plan of [...plans, item.current_plan]) {
+    const name = text(plan?.name);
+    if (!name) continue;
+    planNames.add(name);
+    const id = String(plan.plan_id ?? "").trim();
+    if (id) planNameById.set(id, name);
+  }
   return {
     rawUserId,
     name: text(user.name) || text(item.user_name),
     allSumAmountCny: Number.isFinite(amount) && amount > 0 ? amount : 0,
     lastPayTime: normalizeUnixSeconds(item.last_pay_time),
+    planNames: [...planNames],
+    planNameById,
   };
 }
 
-export function parseAfdianOrder(item) {
+export function parseAfdianOrder(item, planNameById) {
   if (!isObject(item)) return null;
   const user = isObject(item.user) ? item.user : {};
   const rawUserId = text(item.user_id) || text(user.user_id);
@@ -113,39 +139,58 @@ export function parseAfdianOrder(item) {
   if (status !== "2" && !(status === "" && payTime > 0)) return null;
   const paidAt = payTime > 0 ? payTime : normalizeUnixSeconds(item.create_time);
   const amount = Number(item.show_amount ?? item.total_amount ?? 0);
+  const planId = String(item.plan_id ?? "").trim();
   return {
     rawUserId,
     amountCny: Number.isFinite(amount) && amount > 0 ? amount : 0,
     paidAt,
+    planId,
+    planTitle: text(item.plan_title) || text(item.title) || planNameById?.get(planId) || "",
+    remark: text(item.remark),
   };
 }
 
-/**
- * Per-sponsor paid totals grouped by UTC+8 calendar year. `paidOrderUserIds`
- * distinguishes "no orders" (fallback allowed) from "orders below the
- * threshold" (orders prove the sponsor was not featured that year).
- */
-export function aggregateSponsorOrderYears(orders, thresholdCny = FEATURED_THRESHOLD_CNY) {
-  const sumsByUser = new Map();
-  const paidOrderUserIds = new Set();
-  for (const item of Array.isArray(orders) ? orders : []) {
-    const order = parseAfdianOrder(item);
-    if (!order || order.amountCny <= 0 || order.paidAt <= 0) continue;
-    paidOrderUserIds.add(order.rawUserId);
-    const year = utc8Year(order.paidAt);
-    const perYear = sumsByUser.get(order.rawUserId) ?? new Map();
-    perYear.set(year, (perYear.get(year) ?? 0) + order.amountCny);
-    sumsByUser.set(order.rawUserId, perYear);
+/** Resolve plan ids within the sponsor's own history, never from a current plan alone. */
+function indexAfdianData(sponsors, orders) {
+  const sponsorsById = new Map();
+  const ordersById = new Map();
+  for (const item of Array.isArray(sponsors) ? sponsors : []) {
+    const sponsor = parseAfdianSponsor(item);
+    if (sponsor) sponsorsById.set(sponsor.rawUserId, sponsor);
   }
+  for (const item of Array.isArray(orders) ? orders : []) {
+    const userId = text(item?.user_id) || text(item?.user?.user_id);
+    const order = parseAfdianOrder(item, sponsorsById.get(userId)?.planNameById);
+    if (!order || order.amountCny <= 0 || order.paidAt <= 0) continue;
+    if (!ordersById.has(userId)) ordersById.set(userId, []);
+    ordersById.get(userId).push(order);
+  }
+  return { sponsorsById, ordersById };
+}
+
+// Sum in fen so fractional custom payments reach the same thresholds as a single order.
+function fen(cny) {
+  return Math.round(cny * 100);
+}
+
+function featuredYearsFor(orders, thresholdCny) {
+  const sums = new Map();
+  for (const order of orders) {
+    const year = utc8Year(order.paidAt);
+    sums.set(year, (sums.get(year) ?? 0) + fen(order.amountCny));
+  }
+  return [...sums.keys()].filter((year) => sums.get(year) >= fen(thresholdCny)).sort((a, b) => a - b);
+}
+
+/** Legacy UTC+8 calendar credits, independent of rolling reader tiers. */
+export function aggregateSponsorOrderYears(orders, thresholdCny = FEATURED_THRESHOLD_CNY) {
+  const { ordersById } = indexAfdianData([], orders);
   const yearsByUser = new Map();
-  for (const [rawUserId, perYear] of sumsByUser) {
-    const years = [...perYear.entries()]
-      .filter(([, sum]) => sum >= thresholdCny)
-      .map(([year]) => year)
-      .sort((left, right) => left - right);
+  for (const [rawUserId, paid] of ordersById) {
+    const years = featuredYearsFor(paid, thresholdCny);
     if (years.length > 0) yearsByUser.set(rawUserId, years);
   }
-  return { yearsByUser, paidOrderUserIds };
+  return { yearsByUser, paidOrderUserIds: new Set(ordersById.keys()) };
 }
 
 /** Convenience view: only the featured years map. */
@@ -157,6 +202,13 @@ export function aggregateFeaturedYears(orders, thresholdCny = FEATURED_THRESHOLD
 
 function validTier(value) {
   return typeof value === "string" && TIERS.has(value) ? value : null;
+}
+
+function higherTier(left, right) {
+  for (const tier of TIERS) {
+    if (left === tier || right === tier) return tier;
+  }
+  return null;
 }
 
 function validYears(value) {
@@ -175,7 +227,7 @@ function isoTimestamp(value) {
 
 function syncedOnDate(value) {
   const date = text(value);
-  return /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(Date.parse(date)) ? date : null;
+  return /^\d{4}-\d{2}-\d{2}$/u.test(date) && isoTimestamp(date)?.startsWith(date) ? date : null;
 }
 
 function compareNewestFirst(left, right) {
@@ -184,77 +236,186 @@ function compareNewestFirst(left, right) {
   return left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
 }
 
-function normalizeManualSponsor(value) {
+function isFeatured(tier) {
+  return tier === "featured" || tier === "title";
+}
+
+function singleLineNote(value) {
+  const line = text(value).replace(/[\s\p{Cc}]+/gu, " ").trim();
+  return [...line].slice(0, 40).join("").trimEnd();
+}
+
+function sponsorUrl(value) {
+  const candidate = text(value);
+  if (candidate.length > 200 || !/^https:\/\//iu.test(candidate) || /\p{Cc}/u.test(candidate)) return null;
+  try {
+    const parsed = new URL(candidate);
+    return parsed.protocol === "https:" && parsed.hostname ? candidate : null;
+  } catch {
+    return null;
+  }
+}
+
+export function formatSponsorUrlLabel(url) {
+  return url.replace(/^https:\/\//iu, "").replace(/\/+$/u, "");
+}
+
+/** Whitelist fields for manual entries, approved profiles and snapshots read from disk. */
+function normalizeSponsor(value) {
   if (!isObject(value)) return null;
   const id = text(value.id);
   const name = text(value.name);
   const lastSponsoredAt = isoTimestamp(text(value.lastSponsoredAt));
   if (!id || !name || !lastSponsoredAt) return null;
   const tier = validTier(value.tier) ?? "supporter";
+  const readerTier = value.readerTier === null ? null : validTier(value.readerTier) ?? undefined;
+  const canLink = isFeatured(tier) || isFeatured(readerTier);
+  const note = canLink || tier === "patron" || readerTier === "patron" ? singleLineNote(value.note) : "";
+  const url = canLink ? sponsorUrl(value.url) : null;
   const featuredYears = validYears(value.featuredYears);
-  return featuredYears
-    ? { id, name, tier, lastSponsoredAt, featuredYears }
-    : { id, name, tier, lastSponsoredAt };
+  return {
+    id, name, tier, lastSponsoredAt,
+    ...(readerTier !== undefined && { readerTier }),
+    ...(note && { note }),
+    ...(url && { url }),
+    ...(featuredYears && { featuredYears }),
+  };
 }
 
-/**
- * The one place tiering and override policy live. Pure: callers pass parsed
- * Afdian payloads, overrides and a clock.
- */
+/** Release dates are local calendar days. Only the next second is unshipped. */
+function readerWindows(now, lastReleasedOn) {
+  const nowSec = Math.floor(now.getTime() / 1000);
+  const annual = nowSec - 365 * DAY_SECONDS;
+  let monthly = nowSec - 31 * DAY_SECONDS;
+  const release = syncedOnDate(lastReleasedOn);
+  if (release && release <= utc8DateString(now)) {
+    const end = Date.parse(`${release}T23:59:59+08:00`) / 1000;
+    monthly = Math.min(monthly, end + 1);
+  }
+  return { nowSec, annual, monthly };
+}
+
+function paymentSummary(orders) {
+  let total = 0;
+  const plans = new Set();
+  for (const order of orders) {
+    total += fen(order.amountCny);
+    plans.add(tierFromPlanName(order.planTitle));
+  }
+  return { amount: total / 100, plans };
+}
+
+function amountTier(amount, featured, patron) {
+  if (amount >= featured) return "featured";
+  if (amount >= patron) return "patron";
+  return amount > 0 ? "supporter" : null;
+}
+
+function orderTier(order, featured, patron) {
+  return higherTier(tierFromPlanName(order.planTitle), amountTier(order.amountCny, featured, patron));
+}
+
+/** A discount cannot erase the plan tier; a lower plan cannot cap a larger gift. */
+function permanentTier(sponsor, orders, thresholds) {
+  if (!sponsor.allSumAmountCny && !orders.length) return null;
+  const { featured, patron } = thresholds;
+  let tier = amountTier(sponsor.allSumAmountCny, featured, patron);
+  for (const order of orders) tier = higherTier(tier, orderTier(order, featured, patron));
+  for (const name of sponsor.planNames) tier = higherTier(tier, tierFromPlanName(name));
+  return tier;
+}
+
+function readerTierFromOrders(orders, windows, thresholds) {
+  const since = (cutoff) => paymentSummary(orders.filter(({ paidAt }) => paidAt >= cutoff && paidAt <= windows.nowSec));
+  const annual = since(windows.annual);
+  if (annual.amount >= thresholds.featured || annual.plans.has("featured")) return "featured";
+  const monthly = since(windows.monthly);
+  if (monthly.amount >= thresholds.patron || monthly.plans.has("patron")) return "patron";
+  if (monthly.amount >= thresholds.supporter || monthly.plans.has("supporter")) return "supporter";
+  return null;
+}
+
+function readerTierWithoutOrders(sponsor, tier, windows, thresholds) {
+  if (sponsor.lastPayTime > windows.nowSec) return null;
+  if (tier === "featured" && sponsor.lastPayTime >= windows.annual) return "featured";
+  if (sponsor.lastPayTime < windows.monthly) return null;
+  if (tier === "featured" || tier === "patron") return "patron";
+  const supporterPlan = sponsor.planNames.some((name) => tierFromPlanName(name) === "supporter");
+  return sponsor.allSumAmountCny >= thresholds.supporter || supporterPlan ? "supporter" : null;
+}
+
+function creditForSponsor(sponsor, orders, windows, thresholds, previousTiers) {
+  const earnedTier = permanentTier(sponsor, orders, thresholds);
+  const lastPay = orders.reduce((last, order) => Math.max(last, order.paidAt), sponsor.lastPayTime);
+  if (!earnedTier || !lastPay || !sponsor.name) return null;
+  const id = anonymizeUserId(sponsor.rawUserId);
+  const tier = higherTier(earnedTier, previousTiers.get(id));
+  // Missing plan history must not erase a discounted tier. Title is a manual
+  // override, not evidence of a payment, so it is applied by approvedCredit.
+  const fallbackTier = tier === "title" ? earnedTier : tier;
+  const readerTier = orders.length
+    ? readerTierFromOrders(orders, windows, thresholds)
+    : readerTierWithoutOrders(sponsor, fallbackTier, windows, thresholds);
+  const featuredYears = featuredYearsFor(orders, thresholds.featured);
+  if (!orders.length && earnedTier === "featured" && utc8Year(lastPay) === utc8Year(windows.nowSec)) {
+    featuredYears.push(utc8Year(lastPay));
+  }
+  return {
+    id,
+    name: sponsor.name,
+    tier,
+    lastSponsoredAt: new Date(lastPay * 1000).toISOString(),
+    readerTier,
+    featuredYears,
+  };
+}
+
+function approvedCredit(record, overrides) {
+  const { id } = record;
+  const profile = overrides.profilesById?.[id];
+  const override = validTier(overrides.tierOverrides?.[id]);
+  const active = override === "title" && record.readerTier !== null ? "title" : record.readerTier;
+  return normalizeSponsor({
+    ...record,
+    name: text(profile?.name) || text(overrides.renameById?.[id]) || record.name,
+    tier: override ?? record.tier,
+    readerTier: profile?.readerTier === null ? null : validTier(profile?.readerTier) ?? active,
+    note: profile?.note ?? record.note,
+    url: profile?.url ?? record.url,
+  });
+}
+
+/** Pure: the two credit tracks are frozen together at the supplied sync time. */
 export function buildSponsorsSnapshot({
   sponsors = [],
   orders = [],
   overrides = {},
   now = new Date(),
   thresholdCny = FEATURED_THRESHOLD_CNY,
+  patronThresholdCny = PATRON_THRESHOLD_CNY,
+  supporterThresholdCny = SUPPORTER_THRESHOLD_CNY,
+  lastReleasedOn = null,
+  previousSnapshot = null,
 } = {}) {
-  const { yearsByUser, paidOrderUserIds } = aggregateSponsorOrderYears(orders, thresholdCny);
-  const currentYear = utc8Year(Math.floor(now.getTime() / 1000));
+  const { sponsorsById, ordersById } = indexAfdianData(sponsors, orders);
+  const previousTiers = new Map(previousSnapshot?.sponsors.map(({ id, tier }) => [id, tier]));
+  const thresholds = { featured: thresholdCny, patron: patronThresholdCny, supporter: supporterThresholdCny };
+  const windows = readerWindows(now, lastReleasedOn);
   const records = new Map();
-
-  for (const item of Array.isArray(sponsors) ? sponsors : []) {
-    const sponsor = parseAfdianSponsor(item);
-    if (!sponsor || !sponsor.name || sponsor.allSumAmountCny <= 0 || sponsor.lastPayTime <= 0) continue;
-    const id = anonymizeUserId(sponsor.rawUserId);
-    const tier = sponsor.allSumAmountCny >= thresholdCny ? "featured" : "supporter";
-    let featuredYears = yearsByUser.get(sponsor.rawUserId);
-    // No order rows but an all-time sum over the threshold and a payment this
-    // year: keep this year's credit. Real orders below the threshold disprove it.
-    if (tier === "featured" && !featuredYears && !paidOrderUserIds.has(sponsor.rawUserId)
-      && sponsor.lastPayTime > 0 && utc8Year(sponsor.lastPayTime) === currentYear) {
-      featuredYears = [currentYear];
-    }
-    records.set(id, {
-      id,
-      name: sponsor.name,
-      tier,
-      lastSponsoredAt: new Date(sponsor.lastPayTime * 1000).toISOString(),
-      ...(featuredYears && featuredYears.length > 0 ? { featuredYears } : {}),
-    });
-  }
-
-  const hiddenIds = new Set(Array.isArray(overrides.hiddenIds) ? overrides.hiddenIds.map((id) => String(id)) : []);
-  for (const id of hiddenIds) records.delete(id);
-
-  if (isObject(overrides.renameById)) {
-    for (const [id, name] of Object.entries(overrides.renameById)) {
-      const record = records.get(id);
-      const renamed = text(name);
-      if (record && renamed) record.name = renamed;
-    }
-  }
-  if (isObject(overrides.tierOverrides)) {
-    for (const [id, tier] of Object.entries(overrides.tierOverrides)) {
-      const record = records.get(id);
-      const overridden = validTier(tier);
-      if (record && overridden) record.tier = overridden;
-    }
+  for (const [rawId, sponsor] of sponsorsById) {
+    const record = creditForSponsor(sponsor, ordersById.get(rawId) ?? [], windows, thresholds, previousTiers);
+    if (!record) continue;
+    records.set(record.id, approvedCredit(record, overrides));
   }
   if (Array.isArray(overrides.manualSponsors)) {
     for (const sponsor of overrides.manualSponsors) {
-      const record = normalizeManualSponsor(sponsor);
+      if (!isObject(sponsor)) continue;
+      const record = approvedCredit(sponsor, overrides);
       if (record) records.set(record.id, record);
     }
+  }
+  if (Array.isArray(overrides.hiddenIds)) {
+    for (const id of overrides.hiddenIds) records.delete(String(id));
   }
 
   return {
@@ -276,17 +437,10 @@ export function parseSponsorsSnapshot(value) {
   const seen = new Set();
   if (Array.isArray(input.sponsors)) {
     for (const item of input.sponsors) {
-      if (!isObject(item)) continue;
-      const id = text(item.id);
-      const name = text(item.name);
-      const lastSponsoredAt = isoTimestamp(text(item.lastSponsoredAt));
-      if (!id || !name || !lastSponsoredAt || seen.has(id)) continue;
-      seen.add(id);
-      const tier = validTier(item.tier) ?? "supporter";
-      const featuredYears = validYears(item.featuredYears);
-      sponsors.push(featuredYears
-        ? { id, name, tier, lastSponsoredAt, featuredYears }
-        : { id, name, tier, lastSponsoredAt });
+      const sponsor = normalizeSponsor(item);
+      if (!sponsor || seen.has(sponsor.id)) continue;
+      seen.add(sponsor.id);
+      sponsors.push(sponsor);
     }
   }
   return {
@@ -301,6 +455,15 @@ export function readSponsorsSnapshot(rootDir = SCRIPT_ROOT) {
   return readFile(join(rootDir, SPONSORS_JSON_PATH), "utf8").then((raw) => parseSponsorsSnapshot(JSON.parse(raw)));
 }
 
+async function readPreviousSnapshot(rootDir) {
+  try {
+    return await readSponsorsSnapshot(rootDir);
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
+}
+
 export async function readSponsorsOverrides(rootDir = SCRIPT_ROOT) {
   try {
     const parsed = JSON.parse(await readFile(join(rootDir, SPONSORS_OVERRIDES_PATH), "utf8"));
@@ -308,6 +471,24 @@ export async function readSponsorsOverrides(rootDir = SCRIPT_ROOT) {
   } catch {
     return {};
   }
+}
+
+/** Read only literal fields in the same release object; CI runs with Node alone. */
+export async function readLatestReleasedOn(rootDir, syncedOn) {
+  let source;
+  try {
+    source = await readFile(join(rootDir, "src/config/releaseNotes.ts"), "utf8");
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
+  let latest = null;
+  for (const fields of source.split(/[{}]/u)) {
+    if (!/\bstatus\s*:\s*["']released["']/u.test(fields)) continue;
+    const date = syncedOnDate(fields.match(/\breleasedOn\s*:\s*["']([\d-]+)["']/u)?.[1]);
+    if (date && date <= syncedOn && (!latest || date > latest)) latest = date;
+  }
+  return latest;
 }
 
 /* ---- Afdian API ---- */
@@ -356,7 +537,7 @@ export async function fetchAfdianPages(options) {
 /* ---- SVG ---- */
 
 export function escapeXml(value) {
-  return String(value).replace(/[&<>"']/g, (character) => ({
+  return String(value).replace(/[\p{Cc}\p{Cs}\ufffe\uffff]/gu, " ").replace(/[&<>"']/g, (character) => ({
     "&": "&amp;",
     "<": "&lt;",
     ">": "&gt;",
@@ -368,7 +549,7 @@ export function escapeXml(value) {
 function codePointWidth(character) {
   const codePoint = character.codePointAt(0) ?? 0;
   // CJK ideographs, kana, hangul and full-width forms occupy roughly one em.
-  return codePoint >= 0x2e80 ? 1 : 0.56;
+  return codePoint >= 0x2e80 || "↗→…✦♥◈MWmw".includes(character) ? 1 : 0.56;
 }
 
 export function estimateTextWidth(value, fontSize) {
@@ -392,28 +573,28 @@ function truncateToWidth(value, fontSize, maxWidth) {
 const SVG_WIDTH = 860;
 const SVG_PADDING = 36;
 const SVG_CONTENT_WIDTH = SVG_WIDTH - SVG_PADDING * 2;
-const HEADER_HEIGHT = 96;
-const FEATURED_COLUMNS = 2;
-const FEATURED_GAP = 12;
-const FEATURED_BADGE_WIDTH = (SVG_CONTENT_WIDTH - FEATURED_GAP) / FEATURED_COLUMNS;
-const FEATURED_BADGE_HEIGHT = 58;
-const SECTION_HEAD = 30;
-const SECTION_TAIL = 22;
+const HEADER_HEIGHT = 100;
+const CARD_GAP = 12;
+const CARD_WIDTH = (SVG_CONTENT_WIDTH - CARD_GAP) / 2;
+const FEATURED_HEIGHT = 84;
+const PATRON_HEIGHT = 70;
+const SECTION_HEAD = 34;
+const SECTION_TAIL = 18;
 const PILL_HEIGHT = 34;
 const PILL_GAP_X = 10;
 const PILL_GAP_Y = 10;
 
 /** The one-line hint shown below a capped README card. */
 function overflowNote(hiddenCount) {
-  return `… 及另外 ${hiddenCount} 位支持者 · 点击卡片查看完整鸣谢名册 (SPONSORS.md) →`;
+  return `… 及另外 ${hiddenCount} 位支持者已永久收录 · 点击卡片查看完整致谢名册 (SPONSORS.md) →`;
 }
 
 const EMPTY_HEIGHT = 128;
 /** Extra band appended below the card content when the roster is capped. */
-const OVERFLOW_HEIGHT = 42;
+const OVERFLOW_HEIGHT = 48;
 
 function pillWidth(name) {
-  return Math.min(250, Math.max(96, Math.ceil(estimateTextWidth(name, 13) + 40)));
+  return Math.min(250, Math.max(96, Math.ceil(estimateTextWidth(name, 13) + 34)));
 }
 
 function layoutPills(names) {
@@ -436,44 +617,52 @@ function layoutPills(names) {
 
 function creditsFor(snapshot) {
   const featured = [];
+  const patrons = [];
   const supporters = [];
   const sponsors = Array.isArray(snapshot?.sponsors) ? snapshot.sponsors : [];
   for (const sponsor of sponsors) {
-    if (sponsor.tier === "title" || sponsor.tier === "featured") featured.push(sponsor);
+    if (isFeatured(sponsor.tier)) featured.push(sponsor);
+    else if (sponsor.tier === "patron") patrons.push(sponsor);
     else if (sponsor.tier === "supporter") supporters.push(sponsor);
   }
   featured.sort(compareNewestFirst);
+  patrons.sort(compareNewestFirst);
   supporters.sort(compareNewestFirst);
-  return { featured, supporters };
+  return { featured, patrons, supporters };
 }
 
 const SVG_STYLE = `
     .card { fill: #faf8f4; stroke: #e6dfd3; stroke-width: 1; }
-    .ink { fill: #1f2328; }
-    .muted { fill: #6f6a60; }
-    .accent { fill: #9a6700; }
+    .ink, .featured-name, .patron-name, .pill-name { fill: #1f2328; }
+    .muted, .date, .note { fill: #59636e; }
+    .accent, .featured-link, .featured-monogram-bg { fill: #9a6700; }
+    .amber { fill: #b7791f; }
     .violet { fill: #7c5cbf; }
-    .featured-badge { fill: #fdf7e8; stroke: #e8dcc0; stroke-width: 1; }
-    .featured-monogram-bg { fill: #9a6700; }
+    .featured-card { fill: #fdf7e8; stroke: #e8dcc0; }
+    .featured-badge, .afdian-badge { fill: #f5ecd8; stroke: #e8dcc0; }
     .featured-monogram { fill: #fffdf7; font-size: 16px; font-weight: 700; }
-    .featured-name { fill: #1f2328; font-size: 15px; font-weight: 600; }
+    .featured-name { font-size: 15.5px; font-weight: 650; }
+    .patron-card { fill: #fffaf0; stroke: #ead9b5; }
+    .patron-name { font-size: 14.5px; font-weight: 650; }
+    .note { font-size: 12.5px; }
+    .date, .featured-link { font-size: 12px; font-variant-numeric: tabular-nums; }
     .pill { fill: #f2eee5; stroke: #e6dfd3; stroke-width: 1; }
-    .pill-name { fill: #1f2328; font-size: 13px; }
+    .pill-name { font-size: 13px; }
     .empty-card { fill: #fbf9f5; stroke: #e6dfd3; stroke-width: 1; stroke-dasharray: 5 5; }
     .empty-title { fill: #1f2328; font-size: 16px; font-weight: 600; }
     .empty-sub { fill: #6f6a60; font-size: 12.5px; }
     @media (prefers-color-scheme: dark) {
       .card { fill: #16181d; stroke: #2d3139; }
-      .ink { fill: #e6edf3; }
-      .muted { fill: #9aa4b2; }
-      .accent { fill: #e3b341; }
+      .ink, .featured-name, .patron-name, .pill-name { fill: #e6edf3; }
+      .muted, .date, .note { fill: #9aa4b2; }
+      .accent, .featured-link, .featured-monogram-bg { fill: #e3b341; }
+      .amber { fill: #e0b060; }
       .violet { fill: #b392f0; }
-      .featured-badge { fill: #1d2027; stroke: #333844; }
-      .featured-monogram-bg { fill: #e3b341; }
+      .featured-card { fill: #241f17; stroke: #574523; }
+      .featured-badge, .afdian-badge { fill: #322918; stroke: #574523; }
       .featured-monogram { fill: #16181d; }
-      .featured-name { fill: #e6edf3; }
+      .patron-card { fill: #1d2027; stroke: #3a3324; }
       .pill { fill: #1d2027; stroke: #2d3139; }
-      .pill-name { fill: #e6edf3; }
       .empty-card { fill: #191c22; stroke: #2d3139; }
       .empty-title { fill: #e6edf3; }
       .empty-sub { fill: #9aa4b2; }
@@ -488,84 +677,158 @@ const SVG_OVERFLOW_STYLE = `
       .overflow-note { fill: #9aa4b2; }
     }`;
 
-/** Pure renderer: the same snapshot always produces the same SVG. */
-export function renderSponsorsSvg(
-  snapshot,
-  { maxFeatured = SVG_MAX_FEATURED, maxSupporters = SVG_MAX_SUPPORTERS } = {},
-) {
-  const { featured, supporters } = creditsFor(snapshot);
+function sponsorDate(sponsor) {
+  return utc8DateString(new Date(sponsor.lastSponsoredAt));
+}
+
+/** Constrain variable-width glyphs to the space reserved before a badge or date. */
+function sizedText(className, x, y, label, size) {
+  const width = Math.ceil(estimateTextWidth(label, size));
+  return `<text class="${className}" x="${x}" y="${y}" textLength="${width}" lengthAdjust="spacingAndGlyphs">${escapeXml(label)}</text>`;
+}
+
+function featuredLines(sponsor) {
+  const width = CARD_WIDTH - 62 - 14;
+  const lines = [];
+  let line = "";
+  for (const character of singleLineNote(sponsor.note)) {
+    if (estimateTextWidth(line + character, 12.5) > width) {
+      lines.push(line);
+      line = "";
+    }
+    line += character;
+  }
+  if (line) lines.push(line);
+  const url = sponsorUrl(sponsor.url);
+  const link = url ? `${truncateToWidth(formatSponsorUrlLabel(url), 12, width - 20)} ↗` : "";
+  return { sponsor, lines, link };
+}
+
+function drawFeatured(body, { sponsor, lines, link }, x, y, height) {
+  const centerY = y + height / 2;
+  const rows = lines.length + Number(Boolean(link));
+  const headerY = centerY - (rows ? 13 + (rows - 1) * 9 : 0);
+  const textX = x + 62;
+  const dateX = x + CARD_WIDTH - 14;
+  const name = truncateToWidth(sponsor.name, 15.5, dateX - textX - 84 - 66);
+  const badgeX = textX + Math.ceil(estimateTextWidth(name, 15.5)) + 8;
+  body.push(
+    `<g class="featured">`,
+    `<rect class="featured-card" x="${x}" y="${y}" width="${CARD_WIDTH}" height="${height}" rx="14"/>`,
+    `<rect class="accent" x="${x + 1}" y="${y + 1}" width="${CARD_WIDTH - 2}" height="3" rx="1.5" opacity="0.8"/>`,
+    `<circle class="featured-monogram-bg" cx="${x + 34}" cy="${centerY}" r="19"/>`,
+    `<text class="featured-monogram" x="${x + 34}" y="${centerY + 5.5}" text-anchor="middle">${escapeXml([...sponsor.name][0])}</text>`,
+    sizedText("featured-name", textX, headerY + 5.5, name, 15.5),
+    `<rect class="featured-badge" x="${badgeX}" y="${headerY - 10}" width="58" height="20" rx="10"/>`,
+    `<text class="accent" x="${badgeX + 29}" y="${headerY + 4}" text-anchor="middle" font-size="12" font-weight="650">年度星火</text>`,
+    `<text class="date" x="${dateX}" y="${headerY + 4}" text-anchor="end">${sponsorDate(sponsor)}</text>`,
+  );
+  lines.forEach((line, index) => body.push(sizedText("note", textX, headerY + 30 + index * 18, line, 12.5)));
+  if (link) body.push(sizedText("featured-link", textX, headerY + 30 + lines.length * 18, link, 12));
+  body.push(`</g>`);
+}
+
+function drawPatron(body, sponsor, x, y) {
+  const note = singleLineNote(sponsor.note);
+  const width = CARD_WIDTH - 40 - 14;
+  const name = truncateToWidth(sponsor.name, 14.5, width - 84 - (note ? 0 : 55));
+  const baseline = y + (note ? 27 : 40);
+  body.push(
+    `<g class="patron">`,
+    `<rect class="patron-card" x="${x}" y="${y}" width="${CARD_WIDTH}" height="${PATRON_HEIGHT}" rx="12"/>`,
+    `<circle class="amber" cx="${x + 25}" cy="${baseline - 5}" r="4.5"/>`,
+    sizedText("patron-name", x + 40, baseline, name, 14.5),
+    `<text class="date" x="${x + CARD_WIDTH - 14}" y="${baseline}" text-anchor="end">${sponsorDate(sponsor)}</text>`,
+    note ? sizedText("note", x + 40, y + 48, truncateToWidth(note, 12.5, width), 12.5)
+      : `<text class="amber" x="${x + 47 + Math.ceil(estimateTextWidth(name, 14.5))}" y="${baseline}" font-size="12">执灯支持</text>`,
+    `</g>`,
+  );
+}
+
+function drawHeading(body, y, color, title) {
+  body.push(`<text class="${color}" x="${SVG_PADDING}" y="${y + 22}" font-size="15" font-weight="650">${title}</text>`);
+  return y + SECTION_HEAD;
+}
+
+function drawCards(body, y, cards, featured) {
+  if (!cards.length) return y;
+  y = featured ? drawHeading(body, y, "accent", "✦ 星火鸣谢 · BENEFACTORS")
+    : drawHeading(body, y, "amber", "◈ 执灯支持 · PATRONS");
+  for (let index = 0; index < cards.length; index += 2) {
+    const pair = cards.slice(index, index + 2);
+    const row = featured ? pair.map(featuredLines) : pair;
+    // Only a two-line quote plus a link needs a third line below the header.
+    const extra = featured && row.some(({ lines, link }) => lines.length === 2 && link);
+    const height = featured ? FEATURED_HEIGHT + (extra ? 18 : 0) : PATRON_HEIGHT;
+    row.forEach((item, column) => {
+      const x = SVG_PADDING + column * (CARD_WIDTH + CARD_GAP);
+      if (featured) drawFeatured(body, item, x, y, height);
+      else drawPatron(body, item, x, y);
+    });
+    y += height + CARD_GAP;
+  }
+  return y - CARD_GAP + SECTION_TAIL;
+}
+
+function drawSupporters(body, y, sponsors) {
+  if (!sponsors.length) return y;
+  y = drawHeading(body, y, "violet", "微光同行 · SUPPORTERS");
+  for (const row of layoutPills(sponsors.map((sponsor) => sponsor.name))) {
+    let x = SVG_PADDING;
+    for (const pill of row) {
+      const label = truncateToWidth(pill.name, 13, pill.width - 32);
+      const inset = (pill.width - Math.ceil(estimateTextWidth(label, 13))) / 2;
+      body.push(`<rect class="pill" x="${x}" y="${y}" width="${pill.width}" height="${PILL_HEIGHT}" rx="17"/>`);
+      body.push(sizedText("pill-name", x + inset, y + 22, label, 13));
+      x += pill.width + PILL_GAP_X;
+    }
+    y += PILL_HEIGHT + PILL_GAP_Y;
+  }
+  return y - PILL_GAP_Y + SECTION_TAIL;
+}
+
+function drawEmpty(body, y) {
+  body.push(
+    `<rect class="empty-card" x="${SVG_PADDING}" y="${y}" width="${SVG_CONTENT_WIDTH}" height="${EMPTY_HEIGHT - 16}" rx="16"/>`,
+    `<text class="empty-title" x="430" y="${y + 48}" text-anchor="middle">虚位以待 · 每一份在爱发电的支持都会在每日自动同步后永久收录于此</text>`,
+    `<text class="empty-sub" x="430" y="${y + 78}" text-anchor="middle">Every supporter on Afdian will be listed here permanently after daily sync.</text>`,
+  );
+  return y + EMPTY_HEIGHT;
+}
+
+function svgHeader(height) {
+  return [
+    `<rect class="card" x="0.5" y="0.5" width="${SVG_WIDTH - 1}" height="${height - 1}" rx="18"/>`,
+    `<text class="ink" x="${SVG_PADDING}" y="48" font-size="22" font-weight="700">赞助致谢 · Sponsors</text>`,
+    `<text class="muted" x="${SVG_PADDING}" y="74" font-size="12.5">感谢每一位在爱发电支持 SeLis 持续开发与维护的读者 · 永久收录（按赞助时间倒序）</text>`,
+    `<rect class="afdian-badge" x="700" y="24" width="124" height="30" rx="15"/>`,
+    `<text class="accent" x="714" y="44" font-size="12">♥</text>`,
+    `<text class="muted" x="730" y="44" font-size="12" font-weight="600">Afdian · 爱发电</text>`,
+  ];
+}
+
+/** Pure renderer: only permanent tiers determine placement and overflow. */
+export function renderSponsorsSvg(snapshot, {
+  maxFeatured = SVG_MAX_FEATURED, maxPatrons = SVG_MAX_PATRONS, maxSupporters = SVG_MAX_SUPPORTERS,
+} = {}) {
+  const { featured, patrons, supporters } = creditsFor(snapshot);
+  const total = featured.length + patrons.length + supporters.length;
   const visibleFeatured = featured.slice(0, Math.max(0, maxFeatured));
+  const visiblePatrons = patrons.slice(0, Math.max(0, maxPatrons));
   const visibleSupporters = supporters.slice(0, Math.max(0, maxSupporters));
-  const hiddenCount = Math.max(0, featured.length - visibleFeatured.length)
-    + Math.max(0, supporters.length - visibleSupporters.length);
-  const featuredRows = Math.ceil(visibleFeatured.length / FEATURED_COLUMNS);
-  const featuredHeight = visibleFeatured.length > 0
-    ? SECTION_HEAD + featuredRows * FEATURED_BADGE_HEIGHT + (featuredRows - 1) * FEATURED_GAP + SECTION_TAIL
-    : 0;
-  const supporterRows = layoutPills(visibleSupporters.map((sponsor) => sponsor.name));
-  const supportersHeight = supporterRows.length > 0
-    ? SECTION_HEAD + supporterRows.length * PILL_HEIGHT + (supporterRows.length - 1) * PILL_GAP_Y + SECTION_TAIL
-    : 0;
-  const emptyHeight = featured.length === 0 && supporters.length === 0 ? EMPTY_HEIGHT : 0;
-  const overflowHeight = hiddenCount > 0 ? OVERFLOW_HEIGHT : 0;
-  const height = HEADER_HEIGHT + featuredHeight + supportersHeight + emptyHeight + 18 + overflowHeight;
-
+  const hiddenCount = total - visibleFeatured.length - visiblePatrons.length - visibleSupporters.length;
   const body = [];
-  body.push(`<rect class="card" x="0.5" y="0.5" width="${SVG_WIDTH - 1}" height="${height - 1}" rx="18"/>`);
-  body.push(`<text class="ink" x="${SVG_PADDING}" y="46" font-size="22" font-weight="700">赞助致谢 · Sponsors</text>`);
-  body.push(`<text class="muted" x="${SVG_PADDING}" y="72" font-size="12.5">感谢每一位在爱发电支持 SeLis 持续开发与维护的读者（按赞助时间倒序）</text>`);
-
-  let cursor = HEADER_HEIGHT;
-  if (visibleFeatured.length > 0) {
-    body.push(`<text class="accent" x="${SVG_PADDING}" y="${cursor + 18}" font-size="15" font-weight="650">✦ 特别鸣谢 · Featured Sponsors</text>`);
-    const badgesTop = cursor + SECTION_HEAD;
-    visibleFeatured.forEach((sponsor, index) => {
-      const column = index % FEATURED_COLUMNS;
-      const row = Math.floor(index / FEATURED_COLUMNS);
-      const x = SVG_PADDING + column * (FEATURED_BADGE_WIDTH + FEATURED_GAP);
-      const y = badgesTop + row * (FEATURED_BADGE_HEIGHT + FEATURED_GAP);
-      const monogram = [...sponsor.name][0] ?? "✦";
-      const label = truncateToWidth(sponsor.name, 15, FEATURED_BADGE_WIDTH - 58 - 20);
-      body.push(`<g class="featured">`);
-      body.push(`<rect class="featured-badge" x="${x}" y="${y}" width="${FEATURED_BADGE_WIDTH}" height="${FEATURED_BADGE_HEIGHT}" rx="14"/>`);
-      body.push(`<circle class="featured-monogram-bg" cx="${x + 31}" cy="${y + FEATURED_BADGE_HEIGHT / 2}" r="17"/>`);
-      body.push(`<text class="featured-monogram" x="${x + 31}" y="${y + FEATURED_BADGE_HEIGHT / 2 + 6}" text-anchor="middle">${escapeXml(monogram)}</text>`);
-      body.push(`<text class="featured-name" x="${x + 58}" y="${y + FEATURED_BADGE_HEIGHT / 2 + 5}">${escapeXml(label)}</text>`);
-      body.push(`</g>`);
-    });
-    cursor += featuredHeight;
-  }
-
-  if (supporterRows.length > 0) {
-    body.push(`<text class="violet" x="${SVG_PADDING}" y="${cursor + 18}" font-size="15" font-weight="650">发电支持 · Supporters</text>`);
-    const pillsTop = cursor + SECTION_HEAD;
-    supporterRows.forEach((row, rowIndex) => {
-      let x = SVG_PADDING;
-      const y = pillsTop + rowIndex * (PILL_HEIGHT + PILL_GAP_Y);
-      for (const pill of row) {
-        const label = truncateToWidth(pill.name, 13, pill.width - 34);
-        body.push(`<rect class="pill" x="${x}" y="${y}" width="${pill.width}" height="${PILL_HEIGHT}" rx="17"/>`);
-        body.push(`<text class="pill-name" x="${x + 17}" y="${y + 22}">${escapeXml(label)}</text>`);
-        x += pill.width + PILL_GAP_X;
-      }
-    });
-    cursor += supportersHeight;
-  }
-
-  if (emptyHeight > 0) {
-    const y = cursor;
-    body.push(`<rect class="empty-card" x="${SVG_PADDING}" y="${y}" width="${SVG_CONTENT_WIDTH}" height="${EMPTY_HEIGHT - 16}" rx="16"/>`);
-    body.push(`<text class="empty-title" x="${SVG_WIDTH / 2}" y="${y + 48}" text-anchor="middle">虚位以待 · 每一份在爱发电的支持都会在每日自动同步后收录于此</text>`);
-    body.push(`<text class="empty-sub" x="${SVG_WIDTH / 2}" y="${y + 78}" text-anchor="middle">Every supporter on Afdian will be listed here automatically.</text>`);
-  }
-
-  if (hiddenCount > 0) {
+  let y = drawCards(body, HEADER_HEIGHT, visibleFeatured, true);
+  y = drawCards(body, y, visiblePatrons, false);
+  y = drawSupporters(body, y, visibleSupporters);
+  if (!total) y = drawEmpty(body, y);
+  const height = y + 16 + (hiddenCount ? OVERFLOW_HEIGHT : 0);
+  if (hiddenCount) {
     const ruleY = height - OVERFLOW_HEIGHT + 0.5;
     body.push(`<line class="overflow-rule" x1="${SVG_PADDING}" y1="${ruleY}" x2="${SVG_WIDTH - SVG_PADDING}" y2="${ruleY}"/>`);
-    body.push(`<text class="overflow-note" x="${SVG_WIDTH / 2}" y="${height - 16}" text-anchor="middle">${escapeXml(overflowNote(hiddenCount))}</text>`);
+    body.push(`<text class="overflow-note" x="${SVG_WIDTH / 2}" y="${height - 18}" text-anchor="middle">${escapeXml(overflowNote(hiddenCount))}</text>`);
   }
-
-  const label = "SeLis sponsors — featured supporters and Afdian backers";
+  const label = "SeLis 赞助致谢 · Sponsors";
   return [
     `<?xml version="1.0" encoding="UTF-8"?>`,
     `<svg xmlns="http://www.w3.org/2000/svg" width="${SVG_WIDTH}" height="${height}" viewBox="0 0 ${SVG_WIDTH} ${height}" role="img" aria-label="${escapeXml(label)}" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif">`,
@@ -574,7 +837,7 @@ export function renderSponsorsSvg(
     `    <style>${hiddenCount > 0 ? SVG_STYLE + SVG_OVERFLOW_STYLE : SVG_STYLE}`,
     `    </style>`,
     `  </defs>`,
-    ...body.map((line) => `  ${line}`),
+    ...[...svgHeader(height), ...body].map((line) => `  ${line}`),
     `</svg>`,
     ``,
   ].join("\n");
@@ -601,17 +864,18 @@ export function escapeMarkdownInline(value) {
 }
 
 function markdownBullet(sponsor) {
-  const date = utc8DateString(new Date(Date.parse(sponsor.lastSponsoredAt)));
-  return `- **${escapeMarkdownInline(sponsor.name)}** · \`${date}\``;
+  const url = isFeatured(sponsor.tier) ? sponsorUrl(sponsor.url) : null;
+  const name = `**${escapeMarkdownInline(sponsor.name)}**`;
+  const target = url?.replace(/[()<>\s\\]/gu, (character) => `%${character.codePointAt(0).toString(16).toUpperCase()}`);
+  const label = target ? `[${name}](${target})` : name;
+  const note = sponsor.tier !== "supporter" && singleLineNote(sponsor.note);
+  return `- ${label} · \`${sponsorDate(sponsor)}\`${note ? ` — _“${escapeMarkdownInline(note)}”_` : ""}`;
 }
 
-/**
- * The full, uncapped honor roll. Unlike the README card this never truncates:
- * every featured sponsor and supporter is listed, newest first.
- */
+/** The full, uncapped permanent honor roll, newest first within each section. */
 export function renderSponsorsMarkdown(snapshot) {
-  const { featured, supporters } = creditsFor(snapshot);
-  const syncedOn = text(snapshot?.syncedOn);
+  const { featured, patrons, supporters } = creditsFor(snapshot);
+  const syncedOn = syncedOnDate(snapshot?.syncedOn);
   const bulletList = (sponsors, emptyLine) => (sponsors.length > 0
     ? sponsors.map(markdownBullet).join("\n")
     : emptyLine);
@@ -627,13 +891,17 @@ export function renderSponsorsMarkdown(snapshot) {
     `>`,
     `> Automatically synced daily from Afdian in reverse chronological order (newest first). Raw account IDs, order numbers, and exact amounts are never stored or published.`,
     ``,
-    `## ✦ 特别鸣谢 · Featured Sponsors`,
+    `## ✦ 星火鸣谢 · Starlight Benefactors`,
     ``,
-    bulletList(featured, `_暂无特别鸣谢记录（累计赞助满 88 元将置顶收录于此） · None yet (cumulative sponsorship of ¥88 or more is featured here)._`),
+    bulletList(featured, `_暂无星火鸣谢记录 · None yet._`),
     ``,
-    `## 发电支持 · Supporters`,
+    `## ◈ 执灯支持 · Lantern Patrons`,
     ``,
-    bulletList(supporters, `_虚位以待 · Every supporter on Afdian will be listed here automatically._`),
+    bulletList(patrons, `_暂无执灯支持记录 · None yet._`),
+    ``,
+    `## 微光同行 · Supporters`,
+    ``,
+    bulletList(supporters, `_暂无微光同行记录 · None yet._`),
     ``,
     `## 贡献与测试致谢 · Contributors & Testing`,
     ``,
@@ -668,12 +936,8 @@ export async function writeSponsorsSnapshot(rootDir, snapshot) {
   await writeFile(path, `${JSON.stringify(snapshot, null, 2)}\n`, "utf8");
 }
 
-export async function syncSponsors({
-  rootDir = SCRIPT_ROOT,
-  env = process.env,
-  now = new Date(),
-  fetchImpl = globalThis.fetch,
-  clock = Date.now,
+async function fetchAfdianData({
+  env = process.env, fetchImpl = globalThis.fetch, clock = Date.now,
 } = {}) {
   const userId = text(env.AFDIAN_USER_ID);
   const token = text(env.AFDIAN_TOKEN);
@@ -681,8 +945,34 @@ export async function syncSponsors({
   const request = { userId, token, fetchImpl, clock };
   const sponsors = await fetchAfdianPages({ ...request, endpoint: "query-sponsor" });
   const orders = await fetchAfdianPages({ ...request, endpoint: "query-order" });
+  return { sponsors, orders };
+}
+
+/** Local-only output: raw remarks are never used to construct a public profile. */
+export async function reviewRemarks(options) {
+  const { sponsors, orders } = await fetchAfdianData(options);
+  const { sponsorsById, ordersById } = indexAfdianData(sponsors, orders);
+  const result = [];
+  for (const [userId, paid] of ordersById) {
+    const sponsor = sponsorsById.get(userId);
+    for (const order of paid) {
+      if (!order.remark) continue;
+      const tier = orderTier(order, FEATURED_THRESHOLD_CNY, PATRON_THRESHOLD_CNY);
+      result.push({
+        id: anonymizeUserId(userId), name: sponsor?.name ?? "", tier,
+        paidOn: utc8DateString(new Date(order.paidAt * 1000)), remark: order.remark,
+      });
+    }
+  }
+  return result;
+}
+
+export async function syncSponsors({ rootDir = SCRIPT_ROOT, now = new Date(), ...request } = {}) {
+  const { sponsors, orders } = await fetchAfdianData(request);
   const overrides = await readSponsorsOverrides(rootDir);
-  const snapshot = buildSponsorsSnapshot({ sponsors, orders, overrides, now });
+  const previousSnapshot = await readPreviousSnapshot(rootDir);
+  const lastReleasedOn = await readLatestReleasedOn(rootDir, utc8DateString(now));
+  const snapshot = buildSponsorsSnapshot({ sponsors, orders, overrides, now, lastReleasedOn, previousSnapshot });
   await writeSponsorsSnapshot(rootDir, snapshot);
   await writeSponsorsSvg(rootDir, snapshot);
   await writeSponsorsMarkdown(rootDir, snapshot);
@@ -693,13 +983,16 @@ async function main() {
   const rootDir = process.env.SELIS_SPONSORS_ROOT ? resolve(process.env.SELIS_SPONSORS_ROOT) : SCRIPT_ROOT;
   if (process.argv.includes("--render-only")) {
     const snapshot = await renderOnly(rootDir);
-    const { featured, supporters } = creditsFor(snapshot);
-    console.log(`sponsors: rendered ${SPONSORS_SVG_PATH} + ${SPONSORS_MD_PATH} (${featured.length} featured, ${supporters.length} supporters)`);
+    const { featured, patrons, supporters } = creditsFor(snapshot);
+    console.log(`sponsors: rendered ${SPONSORS_SVG_PATH} + ${SPONSORS_MD_PATH} (${featured.length} featured, ${patrons.length} patrons, ${supporters.length} supporters)`);
+    return;
+  }
+  if (process.argv.includes("--review-remarks")) {
+    console.log(JSON.stringify(await reviewRemarks(), null, 2));
     return;
   }
   const snapshot = await syncSponsors({ rootDir });
-  const featured = snapshot.sponsors.filter((sponsor) => sponsor.tier !== "supporter").length;
-  console.log(`sponsors: synced ${snapshot.sponsors.length} entries (${featured} featured) to ${SPONSORS_JSON_PATH}`);
+  console.log(`sponsors: synced ${snapshot.sponsors.length} entries to ${SPONSORS_JSON_PATH}`);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
