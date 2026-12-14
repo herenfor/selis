@@ -10,11 +10,11 @@ Thank you to every reader supporting the ongoing craft and maintenance of **SeLi
 
 ## ✦ 星火鸣谢 · Starlight Benefactors
 
-_暂无星火鸣谢记录 · None yet._
+- **niqieer** · `2026-12-14` — _“祝福尼切尔毕业工作都顺利。”_
 
 ## ◈ 执灯支持 · Lantern Patrons
 
-- **niqieer** · `2026-12-14` — _“祝福尼切尔毕业工作都顺利。”_
+_暂无执灯支持记录 · None yet._
 
 ## 微光同行 · Supporters
 

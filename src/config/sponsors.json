@@ -6,10 +6,13 @@
     {
       "id": "e3e88cabfe4ff6b8",
       "name": "niqieer",
-      "tier": "patron",
-      "lastSponsoredAt": "2026-12-13T19:05:45.000Z",
-      "readerTier": "patron",
-      "note": "祝福尼切尔毕业工作都顺利。"
+      "tier": "featured",
+      "lastSponsoredAt": "2026-12-14T09:30:53.000Z",
+      "readerTier": "featured",
+      "note": "祝福尼切尔毕业工作都顺利。",
+      "featuredYears": [
+        2026
+      ]
     }
   ]
 }
