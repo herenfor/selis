@@ -25,14 +25,13 @@ import {
   formatEntryCreators,
   sortShelfEntries,
   type ShelfEntry,
-  type ShelfGroupBy,
   type ShelfSort,
   type ShelfVirtualGroup,
 } from "./shelf";
 import type { TagEditMode } from "./shelf/bookCatalogStore";
 import { ShelfBookInfoDialog } from "./shelfView/ShelfBookInfoDialog";
 import { ShelfTagsDialog } from "./shelfView/ShelfTagsDialog";
-import { shelfGroupOptions, useShelfGrouping, useShelfItems } from "./shelfView/useShelfGrouping";
+import { useShelfGrouping, useShelfItems } from "./shelfView/useShelfGrouping";
 import { ShelfGroupPath, ShelfVirtualGroupCard } from "../features/shelf/ShelfVirtualGroupCard";
 import {
   ShelfDragOverlay,
@@ -2339,7 +2338,10 @@ export function ShelfView(props: ShelfViewProps) {
         facets={filterFacets}
         matchingCount={visible.length}
         groupBy={groupBy}
-        onGroupByChange={grouping.change}
+        onGroupByChange={(mode) => {
+          if (mode !== "folder" && scope.type !== "root") setScope({ type: "root" });
+          grouping.change(mode);
+        }}
         onFiltersChange={setFilters}
         onClose={closeFilter}
         sort={sort}
@@ -2469,11 +2471,11 @@ export function ShelfView(props: ShelfViewProps) {
             </div>
           )}
 
-          {/* 集中式文件夹选择下拉 */}
+          {/* 集中式书架排法与文件夹选择下拉（统一承载文件夹/平铺/系列/作者/标签与文件夹树） */}
           <div className="shelf-folder-dropdown-wrap" ref={folderDropdownRef}>
             <button
               ref={folderDropdownButton}
-              className={`shelf-folder-dropdown-btn${scope.type === "folder" ? " active" : ""}`}
+              className={`shelf-folder-dropdown-btn${scope.type === "folder" || (!spatial && groupBy !== "folder") ? " active" : ""}`}
               type="button"
               onClick={() => setFolderMenuOpen(!folderMenuOpen)}
               aria-expanded={folderMenuOpen}
@@ -2481,21 +2483,29 @@ export function ShelfView(props: ShelfViewProps) {
             >
               <FolderIcon />
               <span className="shelf-folder-dropdown-label" title={currentFolder?.name}>
-                {scope.type === "folder"
-                  ? currentFolder?.name ?? t("shelfMain.folders.fallback")
-                  : scope.type === "all"
-                    ? t("shelfMain.folders.flat")
-                    : t("shelfMain.folders.byFolder")}
+                {!spatial && groupBy === "series"
+                  ? t("shelfMain.folders.bySeries")
+                  : !spatial && groupBy === "author"
+                    ? t("shelfMain.folders.byAuthor")
+                    : !spatial && groupBy === "tag"
+                      ? t("shelfMain.folders.byTag")
+                      : scope.type === "folder"
+                        ? currentFolder?.name ?? t("shelfMain.folders.fallback")
+                        : scope.type === "all"
+                          ? t("shelfMain.folders.flat")
+                          : t("shelfMain.folders.byFolder")}
               </span>
               <ChevronDownIcon />
             </button>
             {folderMenuOpen && (
               <div className="shelf-folder-popover-menu">
-                {/* 两种书架排法：默认的按文件夹在上，不分文件夹的平铺在下。 */}
+                {/* 书架排法：按文件夹、全部书籍平铺，非空间书架时叠加按系列/作者/标签分组。 */}
                 <button
-                  className={`shelf-folder-menu-item shelf-folder-menu-mode${scope.type === "root" ? " selected" : ""}`}
+                  className={`shelf-folder-menu-item shelf-folder-menu-mode${groupBy === "folder" && scope.type === "root" ? " selected" : ""}`}
                   type="button"
+                  data-group-mode="folder"
                   onClick={() => {
+                    grouping.change("folder");
                     setScope({ type: "root" });
                     setFolderMenuOpen(false);
                   }}
@@ -2506,9 +2516,10 @@ export function ShelfView(props: ShelfViewProps) {
                   </span>
                 </button>
                 <button
-                  className={`shelf-folder-menu-item shelf-folder-menu-mode${scope.type === "all" ? " selected" : ""}`}
+                  className={`shelf-folder-menu-item shelf-folder-menu-mode${groupBy === "folder" && scope.type === "all" ? " selected" : ""}`}
                   type="button"
                   onClick={() => {
+                    grouping.change("folder");
                     setScope({ type: "all" });
                     setFolderMenuOpen(false);
                   }}
@@ -2519,6 +2530,34 @@ export function ShelfView(props: ShelfViewProps) {
                   </span>
                   <span className="shelf-capsule-count">{props.entries.length}</span>
                 </button>
+                {!spatial && (
+                  <>
+                    {(
+                      [
+                        ["series", "shelfMain.folders.bySeries", "shelfMain.folders.bySeries.detail"],
+                        ["author", "shelfMain.folders.byAuthor", "shelfMain.folders.byAuthor.detail"],
+                        ["tag", "shelfMain.folders.byTag", "shelfMain.folders.byTag.detail"],
+                      ] as const
+                    ).map(([mode, labelKey, detailKey]) => (
+                      <button
+                        key={mode}
+                        className={`shelf-folder-menu-item shelf-folder-menu-mode${groupBy === mode ? " selected" : ""}`}
+                        type="button"
+                        data-group-mode={mode}
+                        onClick={() => {
+                          if (scope.type !== "root") setScope({ type: "root" });
+                          grouping.change(mode);
+                          setFolderMenuOpen(false);
+                        }}
+                      >
+                        <span className="shelf-folder-menu-mode-text">
+                          <span>{t(labelKey)}</span>
+                          <small>{t(detailKey)}</small>
+                        </span>
+                      </button>
+                    ))}
+                  </>
+                )}
                 <div className="shelf-folder-menu-divider" />
                 {folderTreeRows.length > 0 && (
                   <div className="shelf-folder-menu-caption">{t("shelfMain.folders.open")}</div>
@@ -2526,7 +2565,7 @@ export function ShelfView(props: ShelfViewProps) {
                 {folderTreeRows.map(({ node, depth, hasChildren, expanded, current }) => (
                   <div
                     key={node.id}
-                    className={`shelf-folder-tree-row${current ? " selected" : ""}`}
+                    className={`shelf-folder-tree-row${groupBy === "folder" && current ? " selected" : ""}`}
                     style={{ paddingLeft: `${depth * 16}px` }}
                   >
                     {hasChildren ? (
@@ -2546,6 +2585,7 @@ export function ShelfView(props: ShelfViewProps) {
                       className="shelf-folder-menu-item"
                       type="button"
                       onClick={() => {
+                        grouping.change("folder");
                         setScope({ type: "folder", folderId: node.id });
                         setFolderMenuOpen(false);
                       }}
@@ -2614,8 +2654,6 @@ export function ShelfView(props: ShelfViewProps) {
                 <option value="progress">{t("shelfMain.sort.progress")}</option>
               </select>
             </div>
-            <ShelfSelect className="shelf-group-select" value={groupBy} title={t("shelfMenu.group")} busy={props.busy}
-              options={shelfGroupOptions(t)} onChange={mode => grouping.change(mode as ShelfGroupBy)} />
 
             {!spatial && <button
               className="shelf-icon-btn-zen shelf-density-btn"

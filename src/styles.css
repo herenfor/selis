@@ -2190,8 +2190,9 @@ select option {
   position: absolute;
   top: calc(100% + 5px);
   left: 0;
-  width: 100%;
+  width: max-content;
   min-width: 100%;
+  max-width: min(320px, calc(100vw - 16px));
   box-sizing: border-box;
   z-index: var(--z-ui-bar);
   padding: 4px;
@@ -2204,6 +2205,11 @@ select option {
   transform-origin: top center;
   animation: var(--popover-enter);
   will-change: transform, opacity;
+}
+
+.shelf-nav-rail-right .shelf-select-pop {
+  left: auto;
+  right: 0;
 }
 
 .shelf-select-pop.is-portal {

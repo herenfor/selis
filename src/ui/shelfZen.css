@@ -1295,8 +1295,6 @@
   gap: 10px;
 }
 
-.shelf-group-select { order: -1; }
-.shelf-group-select .shelf-select-btn { min-width: 0; padding-inline: 10px; }
 
 .shelf-sort-select-zen {
   height: 32px;

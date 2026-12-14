@@ -59,9 +59,11 @@ it("mixes groups and books across folders in grid and list and drills down in vo
   const { dom, root, storage, click, ids } = harness();
   try {
     await dom.render(createElement(ShelfView, { ...props, entries: [{ ...first, tags: ["新", "旧", "推荐"] }, second, loose] }));
-    await click(".shelf-group-select .shelf-select-btn");
-    await dom.click([...root.querySelectorAll(".shelf-group-select .shelf-select-option")].find(el => el.textContent === "系列")!);
+    expect(root.querySelector(".shelf-group-select")).toBeNull();
+    await click(".shelf-folder-dropdown-btn");
+    await click("[data-group-mode='series']");
     expect(storage.get("epub_shelf_group_by")).toBe("series");
+    expect(root.querySelector(".shelf-folder-dropdown-label")?.textContent).toBe("按系列");
     expect(root.querySelectorAll(".shelf-group-card")).toHaveLength(1);
     expect(ids()).toEqual(["c"]);
     await dom.click(root.querySelectorAll(".shelf-view-toggle-btn")[1]);
