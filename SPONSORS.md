@@ -14,7 +14,7 @@ _暂无特别鸣谢记录（累计赞助满 88 元将置顶收录于此） · No
 
 ## 发电支持 · Supporters
 
-- **爱发电用户\_TKSm** · `2026-12-08`
+- **niqieer** · `2026-12-14`
 
 ## 贡献与测试致谢 · Contributors & Testing
 
@@ -22,4 +22,4 @@ _暂无特别鸣谢记录（累计赞助满 88 元将置顶收录于此） · No
 
 ---
 
-最近同步日期 · Last synced: `2026-12-13` · [前往爱发电支持 SeLis · Support SeLis on Afdian](https://afdian.com/a/herenfor) · [中文说明](README.zh.md) · [English README](README.md)
+最近同步日期 · Last synced: `2026-12-14` · [前往爱发电支持 SeLis · Support SeLis on Afdian](https://afdian.com/a/herenfor) · [中文说明](README.zh.md) · [English README](README.md)

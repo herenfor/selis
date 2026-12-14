@@ -39,6 +39,6 @@
   <text class="ink" x="36" y="46" font-size="22" font-weight="700">赞助致谢 · Sponsors</text>
   <text class="muted" x="36" y="72" font-size="12.5">感谢每一位在爱发电支持 SeLis 持续开发与维护的读者（按赞助时间倒序）</text>
   <text class="violet" x="36" y="114" font-size="15" font-weight="650">发电支持 · Supporters</text>
-  <rect class="pill" x="36" y="126" width="142" height="34" rx="17"/>
-  <text class="pill-name" x="53" y="148">爱发电用户_TKSm</text>
+  <rect class="pill" x="36" y="126" width="96" height="34" rx="17"/>
+  <text class="pill-name" x="53" y="148">niqieer</text>
 </svg>
