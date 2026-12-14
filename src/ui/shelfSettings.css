@@ -915,7 +915,7 @@
 .shelf-tag-pill {
   margin-inline-start: 4px;
   padding: 1px 5px;
-  border-radius: 999px;
+  border-radius: var(--r-full);
   background: color-mix(in srgb, var(--fg) 9%, transparent);
   color: color-mix(in srgb, var(--fg) 72%, var(--bg));
   font-size: calc(11px * var(--ui-scale));

@@ -284,7 +284,7 @@ describe("第三步补修：书架触摸长按与子菜单 Back", () => {
       const catItems = dom.container.querySelectorAll(".shelf-category-menu-item");
       expect(catItems.length).toBe(5);
 
-      // 3. 文件夹下拉：默认排法“按文件夹”在最上，平铺的“全部书籍”其次，再列各文件夹
+      // 3. 文件夹下拉：默认排法“按文件夹”在最上，“全部书籍”与按系列/作者/标签分组其次，再列各文件夹
       const folderBtn = dom.container.querySelector(".shelf-folder-dropdown-btn") as HTMLButtonElement;
       expect(folderBtn).not.toBeNull();
       expect(folderBtn.textContent).toContain("按文件夹");
@@ -292,7 +292,10 @@ describe("第三步补修：书架触摸长按与子菜单 Back", () => {
       const menuItems = [...dom.container.querySelectorAll(".shelf-folder-menu-item")].map((item) => item.textContent ?? "");
       expect(menuItems[0]).toContain("按文件夹");
       expect(menuItems[1]).toContain("全部书籍");
-      expect(menuItems[2]).toContain("名著");
+      expect(menuItems[2]).toContain("按系列");
+      expect(menuItems[3]).toContain("按作者");
+      expect(menuItems[4]).toContain("按标签");
+      expect(menuItems[5]).toContain("名著");
       await dom.click(folderBtn);
 
       // 文件夹卡片和书在同一个网格里，文件夹在前；手机上不再有收起文件夹的开关
