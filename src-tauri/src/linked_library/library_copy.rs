@@ -281,6 +281,7 @@ mod tests {
 
     fn meta() -> ImportedMetadata {
         ImportedMetadata {
+            rich_meta: None,
             title: String::new(),
             creator: String::new(),
             language: String::new(),

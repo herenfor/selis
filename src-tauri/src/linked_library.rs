@@ -823,6 +823,7 @@ pub(crate) struct BindingVerification {
 
 #[derive(Debug)]
 pub(crate) struct ImportedMetadata {
+    pub rich_meta: Option<crate::book_catalog::BookRichMetadata>,
     pub(crate) title: String,
     pub(crate) creator: String,
     pub(crate) language: String,
@@ -953,6 +954,7 @@ enum PreparedItem {
 
 #[derive(Debug, Default)]
 struct PublishOutcome {
+    catalog: Vec<crate::book_catalog::MetadataRow>,
     statuses: HashMap<String, String>,
     failures: HashMap<String, String>,
     bindings_changed: bool,

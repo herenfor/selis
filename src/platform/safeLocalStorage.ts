@@ -9,6 +9,9 @@ function readItem(key: string): string | null | undefined {
 
 export const safeLocalStorage = {
   readItem,
+  keys(): string[] {
+    try { return Object.keys(localStorage); } catch { return []; }
+  },
   getItem(key: string): string | null {
     return readItem(key) ?? null;
   },

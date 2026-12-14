@@ -1855,6 +1855,7 @@ impl PortableStore {
         bindings: Vec<(String, String)>,
         visible_hashes: Vec<String>,
         is_new_hashes: Vec<String>,
+        catalog: &[crate::book_catalog::MetadataRow],
     ) -> PortableResult<PortableStateV3> {
         let parsed = legacy::parse_legacy_records(records)?;
         for (hash, raw) in &bindings {
@@ -1926,6 +1927,9 @@ impl PortableStore {
                 params![hash, raw],
             )?;
         }
+        for (hash, rich) in catalog {
+            crate::book_catalog::save_metadata(&transaction, hash, rich.as_ref())?;
+        }
         if !visible_hashes.is_empty() {
             let mut visible = load_local_visible_hashes(&transaction)?;
             visible.extend(visible_hashes);
@@ -1953,9 +1957,13 @@ impl PortableStore {
         bindings: Vec<(String, String)>,
         visible_hashes: Vec<String>,
         is_new_hashes: Vec<String>,
+        catalog: &[crate::book_catalog::MetadataRow],
     ) -> PortableResult<()> {
         let tx = self.connection.unchecked_transaction()?;
         publish_import_rows(&tx, records, bindings, visible_hashes, is_new_hashes)?;
+        for (hash, rich) in catalog {
+            crate::book_catalog::save_metadata(&tx, hash, rich.as_ref())?;
+        }
         tx.commit()?;
         Ok(())
     }
@@ -3728,6 +3736,7 @@ mod directory_import_batch_tests {
                 Vec::new(),
                 vec![HASH_A.to_string()],
                 Vec::new(),
+                &[],
             )
             .unwrap();
         let raw: String = store
@@ -3766,6 +3775,7 @@ mod directory_import_batch_tests {
                 Vec::new(),
                 vec![HASH_A.to_string()],
                 vec![HASH_A.to_string()],
+                &[],
             )
             .unwrap();
         let exists: i64 = store

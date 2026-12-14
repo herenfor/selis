@@ -11,6 +11,8 @@ import type { RuntimeCapabilities } from "../platform/runtimeCapabilities";
 import { cancelDocumentImport, importDocuments, pickLinkDocuments, type AndroidDocumentSelection, type AndroidImportBatchResult, type AndroidImportOptions, type AndroidNativeImportError } from "../platform/androidNativeBridge";
 import type { ExternalOpenSource } from "../platform/externalOpenBridge";
 import { activatePortableShelfState, getShelfStore, type ShelfEntry, type ShelfStore } from "./shelf";
+import { bookCatalogStore } from "./shelf/bookCatalogStore";
+import { useSeriesAutoFolder } from "./shelf/useSeriesAutoFolder";
 import { activeShelfSpaceToken, subscribeShelfSpace } from "./shelfSpaces";
 import { noteCloudSyncChange } from "./cloudSync/cloudSyncStore";
 import { formatImportNotice, findDuplicateEntry, mergeShelfEntries, sha256Hex, type ImportNotice } from "./importBooks";
@@ -115,7 +117,7 @@ type SetEntries = Dispatch<SetStateAction<ShelfEntry[]>>;
 export function useBookImport({
   importState: { nativeImport, setNativeImport, nativeImportRef, setShelfBusyMessage, setShelfBusy, originalRetry, setOriginalRetry },
   runtime, isTauriEnv, fileInputRef, shelfBusyRef, shelfEntriesRef,
-  contentHashByIdRef, entryByContentHashRef, setShelfEntries, setShelfNotice, setOrganization,
+  contentHashByIdRef, entryByContentHashRef, setShelfEntries, setShelfNotice, organizationRef, setOrganization,
 }: {
   importState: ImportState;
   runtime: RuntimeCapabilities;
@@ -127,8 +129,10 @@ export function useBookImport({
   entryByContentHashRef: MutableRefObject<Map<string, ShelfEntry>>;
   setShelfEntries: SetEntries;
   setShelfNotice: SetNotice;
+  organizationRef: MutableRefObject<LibraryOrganization>;
   setOrganization: Dispatch<SetStateAction<LibraryOrganization>>;
 }) {
+  const { autoSeriesFolder, onAutoSeriesFolderChange, placeBySeries } = useSeriesAutoFolder(organizationRef, setOrganization);
   const scopedImportCancelRef = useRef<{ requestId: string; controller: AbortController } | null>(null);
   /**
    * Files the accepted books into the import's target folder with ONE
@@ -314,6 +318,8 @@ export function useBookImport({
                 coverBytes: cover?.data,
                 coverMime: cover?.mediaType,
               });
+              const { richMeta, tags } = bookCatalogStore.saveWebMetadata(contentHash, b.metadata.richMeta);
+              result.entry = { ...result.entry, richMeta, tags };
               contentHashByIdRef.current.set(result.entry.id, contentHash);
               entryByContentHashRef.current.set(contentHash, result.entry);
               accepted.push(result.entry);
@@ -334,6 +340,7 @@ export function useBookImport({
       }
 
       let refreshWarning = "";
+      let listed: ShelfEntry[] | undefined;
       if (isTauriEnv() && accepted.length > 0) {
         // Publish both new and rebound rows immediately. A later list failure
         // must not turn an already committed import into an import failure.
@@ -341,6 +348,7 @@ export function useBookImport({
         try {
           const entries = await store.list();
           if (getShelfStore() !== store) return [];
+          listed = entries;
           const existingIds = new Set(shelfEntriesRef.current.map((entry) => entry.id));
           const unavailable = entries.filter((entry) => existingIds.has(entry.id) && entry.available === false);
           setShelfEntries(entries);
@@ -373,6 +381,9 @@ export function useBookImport({
         if (notice.kind === "ok") notice.kind = "warn";
       }
       if (target) notice = await placeIntoFolder(target, placed, notice);
+      else if (placeBySeries && imported.length) {
+        await placeBySeries(store, imported, listed ?? mergeShelfEntries(shelfEntriesRef.current, imported), notice);
+      }
       if (getShelfStore() !== store) return [];
       if (refreshWarning) {
         notice.text += uiText("notice.sep") + refreshWarning;
@@ -389,7 +400,8 @@ export function useBookImport({
       shelfBusyRef.current = false;
       setShelfBusy(false);
     }
-  }, [placeIntoFolder]);
+  }, [contentHashByIdRef, entryByContentHashRef, isTauriEnv, nativeImportRef, placeBySeries, placeIntoFolder,
+    setShelfBusy, setShelfBusyMessage, setShelfEntries, setShelfNotice, shelfBusyRef, shelfEntriesRef]);
 
   const runNativeDocumentImport = useCallback(async (
     documents: AndroidDocumentSelection[],
@@ -454,7 +466,7 @@ export function useBookImport({
       nativeImportRef.current = null;
       setNativeImport(null);
     }
-  }, []);
+  }, [nativeImportRef, setNativeImport, setShelfEntries, setShelfNotice]);
 
   const applyNativeImportBatch = useCallback(async (
     batch: AndroidImportBatchResult,
@@ -517,6 +529,9 @@ export function useBookImport({
       refreshedCount: duplicateTitles.length,
     });
     if (target) notice = await placeIntoFolder(target, placed, notice);
+    else if (placeBySeries && imported.length) {
+      await placeBySeries(store, imported, mergeShelfEntries(shelfEntriesRef.current, entries), notice);
+    }
     if (getShelfStore() !== store) return [];
     if (cancelled.length > 0) {
       notice.text += uiText("notice.sep") + uiPlural("notice.import.cancelledCount", cancelled.length, { count: cancelled.length });
@@ -530,7 +545,7 @@ export function useBookImport({
     // Never a silent copy: only the user's explicit choice imports these as copies.
     if (retry.documents.length > 0) setOriginalRetry(retry);
     return entries;
-  }, [placeIntoFolder]);
+  }, [contentHashByIdRef, entryByContentHashRef, placeBySeries, placeIntoFolder, setOriginalRetry, setShelfEntries, setShelfNotice, shelfEntriesRef]);
 
   const handleCancelNativeImport = useCallback(async (): Promise<void> => {
     const current = nativeImport;
@@ -560,13 +575,13 @@ export function useBookImport({
           : previous
       ));
     }
-  }, [nativeImport]);
+  }, [nativeImport, setNativeImport, setShelfNotice]);
 
   const handleToggleNativeImportCollapsed = useCallback((): void => {
     setNativeImport((previous) => (
       previous ? { ...previous, collapsed: !previous.collapsed } : previous
     ));
-  }, []);
+  }, [setNativeImport]);
 
   const reimportAndroidMissing = useCallback(async (entry: ShelfEntry): Promise<ShelfEntry | null> => {
     if (nativeImportRef.current) {
@@ -627,7 +642,7 @@ export function useBookImport({
     entryByContentHashRef.current.set(restored.contentHash ?? restored.id, restored);
     setShelfEntries((previous) => mergeShelfEntries(previous, [restored]));
     return restored;
-  }, [runNativeDocumentImport]);
+  }, [contentHashByIdRef, entryByContentHashRef, nativeImportRef, runNativeDocumentImport, setShelfEntries, setShelfNotice]);
 
   /** Target of the browser file input, which answers through its change event. */
   const fileInputTargetRef = useRef<ImportFolderTarget | null>(null);
@@ -694,7 +709,7 @@ export function useBookImport({
     } catch (error) {
       setShelfNotice({ kind: "error", text: uiText("notice.picker.failed", { error: String(error) }) });
     }
-  }, [applyNativeImportBatch, handleImportSources, runNativeDocumentImport]);
+  }, [applyNativeImportBatch, fileInputRef, handleImportSources, isTauriEnv, nativeImportRef, runNativeDocumentImport, runtime.platform, setShelfNotice]);
 
   /**
    * One file handed over by the system (open-with / file association), through
@@ -708,7 +723,7 @@ export function useBookImport({
     const documents: AndroidDocumentSelection[] = [{ uri: source.uri }];
     const batch = await runNativeDocumentImport(documents);
     return batch ? applyNativeImportBatch(batch, documents) : [];
-  }, [applyNativeImportBatch, handleImportSources, runNativeDocumentImport]);
+  }, [applyNativeImportBatch, handleImportSources, nativeImportRef, runNativeDocumentImport, shelfBusyRef]);
 
   /** The user chose to copy books that could not stay where they are. */
   const retryOriginalAsCopy = useCallback(async (): Promise<void> => {
@@ -717,8 +732,8 @@ export function useBookImport({
     if (!retry || getShelfStore() !== retry.store) return;
     const batch = await runNativeDocumentImport(retry.documents);
     if (batch && getShelfStore() === retry.store) await applyNativeImportBatch(batch, retry.documents, retry.target);
-  }, [applyNativeImportBatch, originalRetry, runNativeDocumentImport]);
-  const dismissOriginalRetry = useCallback((): void => setOriginalRetry(null), []);
+  }, [applyNativeImportBatch, originalRetry, runNativeDocumentImport, setOriginalRetry]);
+  const dismissOriginalRetry = useCallback((): void => setOriginalRetry(null), [setOriginalRetry]);
   // The offer belongs to the shelf the books failed on; switching shelves withdraws it.
   useEffect(() => subscribeShelfSpace(() => setOriginalRetry(null)), [setOriginalRetry]);
 
@@ -729,7 +744,7 @@ export function useBookImport({
     void handleImportSources(sources, target);
   }, [handleImportSources]);
 
-  return { handleImportSources, handleFileInputSources, handleCancelNativeImport, handleToggleNativeImportCollapsed, reimportAndroidMissing, handleChooseBooks, importExternalSource, retryOriginalAsCopy, dismissOriginalRetry };
+  return { autoSeriesFolder, onAutoSeriesFolderChange, handleImportSources, handleFileInputSources, handleCancelNativeImport, handleToggleNativeImportCollapsed, reimportAndroidMissing, handleChooseBooks, importExternalSource, retryOriginalAsCopy, dismissOriginalRetry };
 }
 
 export function useFolderImport({
@@ -805,12 +820,13 @@ export function useFolderImport({
       if (nativeImportRef.current === FOLDER_IMPORT_SLOT) nativeImportRef.current = null;
       setShelfNotice({ kind: "error", text: uiText("notice.folderImport.openFailed", { error: String(error) }) });
     }
-  }, []);
+  }, [importContextRef, isTauriEnv, lanSaveActiveRef, nativeImportRef, organizationBusyRef, saveFileJobStateRef,
+    saveFileLaunchRef, setFolderImport, setShelfNotice, shelfBusyRef]);
 
   const closeFolderImport = useCallback((): void => {
     setFolderImport(null);
     if (nativeImportRef.current === FOLDER_IMPORT_SLOT) nativeImportRef.current = null;
-  }, []);
+  }, [nativeImportRef, setFolderImport]);
 
   /** One real refresh after a started import settles (success, cancel or failure). */
   const handleFolderImportSettled = useCallback((): void => {

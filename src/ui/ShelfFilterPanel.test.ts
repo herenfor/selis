@@ -1,8 +1,10 @@
+import { createElement } from "react";
 import { describe, expect, it } from "vitest";
+import { createReactDomHarness } from "../test/reactDomHarness";
 import { translate } from "./localization/core";
 import type { Translate } from "./localization/UiLanguageProvider";
 import { buildShelfFilterFacets, type ShelfEntry } from "./shelf";
-import { EMPTY_SHELF_FILTERS, orderFacetValues, shelfFilterChips, shelfFilterCount } from "./ShelfFilterPanel";
+import { EMPTY_SHELF_FILTERS, orderFacetValues, shelfFilterChips, shelfFilterCount, ShelfFilterPanel } from "./ShelfFilterPanel";
 
 function entry(id: string, creator: string, language = "ja"): ShelfEntry {
   return {
@@ -13,6 +15,33 @@ function entry(id: string, creator: string, language = "ja"): ShelfEntry {
 }
 
 describe("shelf filter helpers", () => {
+  it("shows only populated facets in order and renders localized creator role pills", async () => {
+    const dom = createReactDomHarness();
+    const book = entry("a", "A");
+    const render = () => dom.render(createElement(ShelfFilterPanel, {
+      open: true, presentation: "sheet", matchingCount: 1, facets: buildShelfFilterFacets([book]), filters: EMPTY_SHELF_FILTERS,
+      sort: "series", groupBy: "tag", onGroupByChange() {}, onSortChange() {}, onFiltersChange() {}, onClose() {},
+    }));
+    const tabs = () => [...dom.container.querySelectorAll(".shelf-filter-tabs button")].map(el => el.textContent);
+    try {
+      await render();
+      expect(tabs()).toEqual(["作者", "语言", "保存时间"]);
+      book.tags = ["推荐"];
+      book.richMeta = { creators: [{ name: "A", role: "aut" }, { name: "B", role: "ill" }, { name: "B", role: "trl" }],
+        series: { name: "系列一", source: "epub3" }, subjects: ["小说"] };
+      await render();
+      expect(tabs()).toEqual(["作者", "系列", "标签", "主题", "语言", "保存时间"]);
+      const pills = dom.container.querySelectorAll(".shelf-filter-role-pill");
+      expect([...pills].map(pill => pill.textContent)).toEqual(["绘", "译"]);
+      expect(pills[0].parentElement?.textContent).toBe("B绘译");
+      const filters = { ...EMPTY_SHELF_FILTERS, series: new Set(["系列一"]), tags: new Set(["推荐"]), subjects: new Set(["小说"]) };
+      const t: Translate = (key, ...args) => translate("zh-CN", key, ...args);
+      expect(shelfFilterCount(filters)).toBe(3);
+      expect(shelfFilterChips(filters, buildShelfFilterFacets([book]), t, false).map(chip => chip.label))
+        .toEqual(["系列：系列一", "标签：推荐", "主题：小说"]);
+    } finally { await dom.dispose(); }
+  });
+
   it("keeps picked values on top and sorts the rest by book count", () => {
     const options = [
       { value: "a", label: "Alpha", count: 1 },

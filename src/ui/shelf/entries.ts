@@ -6,12 +6,12 @@ import { currentUiLocale } from "../localization/UiLanguageProvider";
 import { formatCachedRelativeYearDate } from "../../features/reader-chrome/dateFormatCache";
 import type { MediaReadingAnchor } from "../../render/paginator";
 import type { ShelfEntry, ShelfProgressPatch, Bookmark } from "./types";
+import { displaySeriesName, entryAuthorRoles, normalizeSeriesName, normalizeShelfAuthor, SHELF_NUMERIC_COLLATOR } from "./bookMetaDisplay";
 
-export type ShelfSort = "recent" | "added" | "title" | "progress";
+export { UNKNOWN_SHELF_AUTHOR, normalizeShelfAuthor, SHELF_NUMERIC_COLLATOR, sortShelfEntries, type ShelfSort } from "./bookMetaDisplay";
 
 /** P1-05: 预编译排序器单例，消除每次排序/按键搜索在 O(N log N) 比较器内重复构造 ICU localeCompare。 */
 export const SHELF_COLLATOR = new Intl.Collator("zh-Hans-CN");
-export const SHELF_NUMERIC_COLLATOR = new Intl.Collator("zh-Hans-CN", { numeric: true });
 
 export function compareShelfText(a: string, b: string): number {
   return SHELF_COLLATOR.compare(a, b);
@@ -21,48 +21,10 @@ export function compareShelfNumericText(a: string, b: string): number {
   return SHELF_NUMERIC_COLLATOR.compare(a, b);
 }
 
-export function sortShelfEntries(entries: ShelfEntry[], sort: ShelfSort): ShelfEntry[] {
-  const list = [...entries];
-  switch (sort) {
-    case "added":
-      return list.sort((a, b) => b.addedAtMs - a.addedAtMs);
-    case "title":
-      return list.sort((a, b) => SHELF_NUMERIC_COLLATOR.compare(a.title, b.title));
-    case "progress":
-      return list.sort((a, b) => (b.progressPct ?? 0) - (a.progressPct ?? 0));
-    case "recent":
-      return list.sort((a, b) => {
-        const aRecent = a.lastReadAtMs > 0 ? a.lastReadAtMs : a.addedAtMs;
-        const bRecent = b.lastReadAtMs > 0 ? b.lastReadAtMs : b.addedAtMs;
-        return bRecent - aRecent;
-      });
-  }
-}
-
 export function filterShelfEntries(entries: ShelfEntry[], query: string): ShelfEntry[] {
   const q = query.trim().normalize("NFKC").toLocaleLowerCase();
   if (!q) return entries;
   return entries.filter((e) => getCachedShelfEntryNorm(e).searchText.includes(q));
-}
-
-/**
- * Normalize the value used for author grouping without changing the OPF value
- * stored in `ShelfEntry.creator`.
- *
- * NFKC handles compatibility forms (including full-width latin letters and
- * digits).  Whitespace and format characters are removed only when they are
- * between Han, Hiragana, or Katakana characters; ordinary spaces in western
- * names therefore remain intact.
- */
-export const UNKNOWN_SHELF_AUTHOR = "未知作者";
-
-const CJK_INNER_SPACE_RE =
-  /(?<=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])[\p{White_Space}\p{Cf}]+(?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])/gu;
-
-export function normalizeShelfAuthor(value: string): string {
-  const normalized = value.normalize("NFKC");
-  const compact = normalized.replace(CJK_INNER_SPACE_RE, "");
-  return compact.trim() || UNKNOWN_SHELF_AUTHOR;
 }
 
 /** Alias matching the terminology used by the shelf UI. */
@@ -101,41 +63,34 @@ export function normalizeShelfLanguage(value?: string | null): string {
   return LANGUAGE_GROUPS[primary] ?? normalized;
 }
 
-interface CachedShelfEntryNorm {
-  readonly title: string;
-  readonly creator: string;
-  readonly language?: string;
-  readonly author: string;
-  readonly normalizedLanguage: string;
-  readonly searchText: string;
+interface CachedShelfEntryNorm extends Pick<ShelfEntry, "title" | "creator" | "language" | "richMeta" | "tags"> {
+  values: Omit<IndexedShelfEntry, "entry" | "timeSegment">;
 }
 
 /** P1-05: 预缓存每本不可变书目的归一化作者、语言与 NFKC 检索键，避免每次按键重跑全库 NFKC。 */
 const entryNormCache = new WeakMap<ShelfEntry, CachedShelfEntryNorm>();
 
-function getCachedShelfEntryNorm(entry: ShelfEntry): CachedShelfEntryNorm {
+function getCachedShelfEntryNorm(entry: ShelfEntry): CachedShelfEntryNorm["values"] {
   const hit = entryNormCache.get(entry);
   if (
     hit &&
     hit.title === entry.title &&
     hit.creator === entry.creator &&
-    hit.language === entry.language
+    hit.language === entry.language && hit.richMeta === entry.richMeta && hit.tags === entry.tags
   ) {
-    return hit;
+    return hit.values;
   }
-  const author = normalizeShelfAuthor(entry.creator);
-  const normalizedLanguage = normalizeShelfLanguage(entry.language);
-  const searchText = `${entry.title} ${entry.creator}`.normalize("NFKC").toLocaleLowerCase();
-  const computed: CachedShelfEntryNorm = {
-    title: entry.title,
-    creator: entry.creator,
-    language: entry.language,
-    author,
-    normalizedLanguage,
-    searchText,
-  };
-  entryNormCache.set(entry, computed);
-  return computed;
+  const { title, creator, language, richMeta, tags } = entry;
+  const authorRoles = entryAuthorRoles(entry);
+  const authors = [...authorRoles.keys()];
+  const series = normalizeSeriesName(richMeta?.series?.name ?? "");
+  const subjects = [...new Set(richMeta?.subjects)];
+  const names = richMeta?.creators.length ? richMeta.creators.map(c => c.name).join(" ") : creator;
+  const searchText = [title, names, ...authors, richMeta?.series?.name, series, ...(tags ?? []), ...subjects]
+    .join(" ").normalize("NFKC").toLocaleLowerCase();
+  const values = { title, authors, authorRoles, series, tags: [...new Set(tags)], subjects, language: normalizeShelfLanguage(language), searchText };
+  entryNormCache.set(entry, { title, creator, language, richMeta, tags, values });
+  return values;
 }
 
 export type ShelfTimeSegment = "today" | "last7Days" | "last30Days" | "thisYear" | "older";
@@ -201,6 +156,9 @@ export const getShelfTimeSegment = shelfTimeSegment;
 export interface ShelfFilterSelection {
   /** Normalized author values; all values in one facet are OR-ed. */
   authors?: readonly string[];
+  series?: readonly string[];
+  tags?: readonly string[];
+  subjects?: readonly string[];
   titles?: readonly string[];
   timeSegments?: readonly ShelfTimeSegment[];
   languages?: readonly string[];
@@ -212,6 +170,7 @@ export interface ShelfFacetOption {
   value: string;
   label: string;
   count: number;
+  badges?: string[];
 }
 
 export interface ShelfFacet {
@@ -221,6 +180,9 @@ export interface ShelfFacet {
 
 export interface ShelfFilterFacets {
   authors: ShelfFacet;
+  series: ShelfFacet;
+  tags: ShelfFacet;
+  subjects: ShelfFacet;
   titles: ShelfFacet;
   timeSegments: ShelfFacet;
   languages: ShelfFacet;
@@ -229,6 +191,9 @@ export interface ShelfFilterFacets {
 const EMPTY_FACET: ShelfFacet = { options: [], counts: {} };
 export const EMPTY_SHELF_FACETS: ShelfFilterFacets = {
   authors: EMPTY_FACET,
+  series: EMPTY_FACET,
+  tags: EMPTY_FACET,
+  subjects: EMPTY_FACET,
   titles: EMPTY_FACET,
   timeSegments: EMPTY_FACET,
   languages: EMPTY_FACET,
@@ -236,7 +201,11 @@ export const EMPTY_SHELF_FACETS: ShelfFilterFacets = {
 
 export interface IndexedShelfEntry {
   entry: ShelfEntry;
-  author: string;
+  authors: string[];
+  authorRoles: Map<string, string[]>;
+  series: string;
+  tags: string[];
+  subjects: string[];
   title: string;
   timeSegment: ShelfTimeSegment;
   language: string;
@@ -250,17 +219,11 @@ export interface ShelfFilterIndex {
 
 export function indexShelfEntries(entries: ShelfEntry[], nowMs: number): IndexedShelfEntry[] {
   const bounds = computeTimeBoundaries(nowMs);
-  return entries.map((entry) => {
-    const norm = getCachedShelfEntryNorm(entry);
-    return {
-      entry,
-      author: norm.author,
-      title: entry.title,
-      timeSegment: classifyTimeSegment(entry.addedAtMs, bounds),
-      language: norm.normalizedLanguage,
-      searchText: norm.searchText,
-    };
-  });
+  return entries.map(entry => ({
+    entry,
+    ...getCachedShelfEntryNorm(entry),
+    timeSegment: classifyTimeSegment(entry.addedAtMs, bounds),
+  }));
 }
 
 /** Build the reusable metadata index in one pass over the shelf entries. */
@@ -274,6 +237,9 @@ export function selectedSet(values: readonly string[] | undefined, normalize?: (
 
 export interface CompiledShelfFilterSelection {
   authors: Set<string>;
+  series: Set<string>;
+  tags: Set<string>;
+  subjects: Set<string>;
   titles: Set<string>;
   timeSegments: Set<ShelfTimeSegment>;
   languages: Set<string>;
@@ -283,6 +249,9 @@ export interface CompiledShelfFilterSelection {
 export function compileSelection(selection: ShelfFilterSelection): CompiledShelfFilterSelection {
   return {
     authors: selectedSet(selection.authors, normalizeShelfAuthor),
+    series: selectedSet(selection.series, normalizeSeriesName),
+    tags: selectedSet(selection.tags),
+    subjects: selectedSet(selection.subjects),
     titles: selectedSet(selection.titles),
     timeSegments: new Set(selection.timeSegments ?? []),
     languages: selectedSet(selection.languages, normalizeShelfLanguage),
@@ -296,7 +265,10 @@ export function matchesCompiledSelection(
   skip?: keyof CompiledShelfFilterSelection,
 ): boolean {
   const query = selection.query;
-  if (skip !== "authors" && selection.authors.size > 0 && !selection.authors.has(item.author)) return false;
+  if (skip !== "authors" && selection.authors.size && !item.authors.some(name => selection.authors.has(name))) return false;
+  if (skip !== "series" && selection.series.size && !selection.series.has(item.series)) return false;
+  if (skip !== "tags" && selection.tags.size && !item.tags.some(tag => selection.tags.has(tag))) return false;
+  if (skip !== "subjects" && selection.subjects.size && !item.subjects.some(subject => selection.subjects.has(subject))) return false;
   if (skip !== "titles" && selection.titles.size > 0 && !selection.titles.has(item.title)) return false;
   if (skip !== "timeSegments" && selection.timeSegments.size > 0 && !selection.timeSegments.has(item.timeSegment)) return false;
   if (skip !== "languages" && selection.languages.size > 0 && !selection.languages.has(item.language)) return false;
@@ -305,31 +277,17 @@ export function matchesCompiledSelection(
 }
 
 export function matchesShelfFilterSelection(entry: ShelfEntry, selection: ShelfFilterSelection = {}, nowMs = Date.now()): boolean {
-  const author = normalizeShelfAuthor(entry.creator);
-  const item: IndexedShelfEntry = {
-    entry,
-    author,
-    title: entry.title,
-    timeSegment: shelfTimeSegment(entry.addedAtMs, nowMs),
-    language: normalizeShelfLanguage(entry.language),
-    searchText: `${entry.title} ${entry.creator}`.toLocaleLowerCase(),
-  };
-  return matchesCompiledSelection(item, compileSelection(selection));
+  return matchesCompiledSelection(indexShelfEntries([entry], nowMs)[0], compileSelection(selection));
 }
 
 export function facetFromValues(values: readonly string[], counts: Map<string, number>, label = (value: string): string => value): ShelfFacet {
-  const countRecord: Record<string, number> = {};
-  const options = values.map((value) => {
-    const count = counts.get(value) ?? 0;
-    countRecord[value] = count;
-    return { value, label: label(value), count };
-  });
-  return { options, counts: countRecord };
+  const options = values.map(value => ({ value, label: label(value), count: counts.get(value) ?? 0 }));
+  return { options, counts: Object.fromEntries(counts) };
 }
 
 /**
  * Build all facet options and cross-filtered counts. Each entry is indexed
- * once, then contributes to the four facet counters at most once. This keeps
+ * once, then contributes to each facet value at most once. This keeps
  * the operation linear for normal book-sized shelves and makes it suitable
  * for a `useMemo` call.
  */
@@ -341,30 +299,53 @@ export function buildShelfFilterFacets(
   const index = Array.isArray(entriesOrIndex)
     ? buildShelfFilterIndex(entriesOrIndex, nowMs)
     : entriesOrIndex;
-  const authorValues = new Set<string>();
-  const titleValues = new Set<string>();
-  const timeValues = new Set<ShelfTimeSegment>();
-  const languageValues = new Set<string>();
-  const authorCounts = new Map<string, number>();
-  const titleCounts = new Map<string, number>();
-  const timeCounts = new Map<ShelfTimeSegment, number>();
-  const languageCounts = new Map<string, number>();
+  const counts = {
+    authors: new Map<string, number>(), series: new Map<string, number>(), tags: new Map<string, number>(),
+    subjects: new Map<string, number>(), titles: new Map<string, number>(), timeSegments: new Map<string, number>(),
+    languages: new Map<string, number>(),
+  };
+  const badges = new Map<string, Set<string>>();
+  const seriesLabels = new Map<string, string>();
   const compiled = compileSelection(selection);
   for (const item of index.entries) {
-    authorValues.add(item.author);
-    titleValues.add(item.title);
-    timeValues.add(item.timeSegment);
-    languageValues.add(item.language);
-    if (matchesCompiledSelection(item, compiled, "authors")) authorCounts.set(item.author, (authorCounts.get(item.author) ?? 0) + 1);
-    if (matchesCompiledSelection(item, compiled, "titles")) titleCounts.set(item.title, (titleCounts.get(item.title) ?? 0) + 1);
-    if (matchesCompiledSelection(item, compiled, "timeSegments")) timeCounts.set(item.timeSegment, (timeCounts.get(item.timeSegment) ?? 0) + 1);
-    if (matchesCompiledSelection(item, compiled, "languages")) languageCounts.set(item.language, (languageCounts.get(item.language) ?? 0) + 1);
+    const count = (kind: keyof ShelfFilterFacets, values: string[]) => {
+      const increment = Number(matchesCompiledSelection(item, compiled, kind));
+      const map = counts[kind];
+      for (const value of values) map.set(value, (map.get(value) ?? 0) + increment);
+    };
+    count("authors", item.authors);
+    if (item.series) {
+      count("series", [item.series]);
+      if (!seriesLabels.has(item.series)) {
+        seriesLabels.set(item.series, displaySeriesName(item.entry.richMeta?.series?.name ?? "") || item.series);
+      }
+    }
+    count("tags", item.tags);
+    count("subjects", item.subjects);
+    count("titles", [item.title]);
+    count("timeSegments", [item.timeSegment]);
+    count("languages", [item.language]);
+    for (const [name, roles] of item.authorRoles) {
+      if (!roles.length) continue;
+      const codes = badges.get(name) ?? new Set<string>();
+      for (const role of roles) codes.add(role);
+      badges.set(name, codes);
+    }
+  }
+  const facet = (map: Map<string, number>, compare = compareShelfText) => facetFromValues([...map.keys()].sort(compare), map);
+  const authors = facet(counts.authors);
+  for (const option of authors.options) {
+    const roles = badges.get(option.value);
+    if (roles) option.badges = [...roles];
   }
   return {
-    authors: facetFromValues([...authorValues].sort(compareShelfText), authorCounts),
-    titles: facetFromValues([...titleValues].sort(compareShelfNumericText), titleCounts),
-    timeSegments: facetFromValues(SHELF_TIME_SEGMENTS.filter((value) => timeValues.has(value)), timeCounts, (value) => SHELF_TIME_SEGMENT_LABELS[value as ShelfTimeSegment]),
-    languages: facetFromValues([...languageValues].sort(compareShelfText), languageCounts),
+    authors,
+    series: facetFromValues([...counts.series.keys()].sort(compareShelfNumericText), counts.series, value => seriesLabels.get(value) ?? value),
+    tags: facet(counts.tags),
+    subjects: facet(counts.subjects),
+    titles: facet(counts.titles, compareShelfNumericText),
+    timeSegments: facetFromValues(SHELF_TIME_SEGMENTS.filter(value => counts.timeSegments.has(value)), counts.timeSegments, value => SHELF_TIME_SEGMENT_LABELS[value as ShelfTimeSegment]),
+    languages: facet(counts.languages),
   };
 }
 

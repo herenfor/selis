@@ -78,14 +78,14 @@ impl<R: Seek> Seek for XmlSource<R> {
         }
     }
 }
-pub(super) fn xml_source<R: Read + Seek>(mut source: R) -> Result<XmlSource<R>> {
+fn xml_encoding(source: &mut (impl Read + Seek)) -> Result<&'static encoding_rs::Encoding> {
     use encoding_rs::{Encoding, UTF_16BE, UTF_16LE, UTF_8};
     if source.seek(SeekFrom::End(0)).map_err(error)? > MAX_BYTES {
         return Err(error("XML 超出大小限制"));
     }
     source.rewind().map_err(error)?;
     let mut sample = Vec::new();
-    (&mut source).take(4096).read_to_end(&mut sample).map_err(error)?;
+    source.take(4096).read_to_end(&mut sample).map_err(error)?;
     let starts_utf16 = |decode: fn([u8; 2]) -> u16| {
         sample.chunks_exact(2).map(|pair| decode([pair[0], pair[1]]))
             .find(|u| !matches!(u, 9 | 10 | 13 | 32)) == Some(u16::from(b'<'))
@@ -109,34 +109,45 @@ pub(super) fn xml_source<R: Read + Seek>(mut source: R) -> Result<XmlSource<R>> 
         }
     };
     source.rewind().map_err(error)?;
+    Ok(encoding)
+}
+
+// Both the two-pass reader and the description-only scan decode on demand.
+struct XmlDecoder<R> {
+    input: BufReader<R>,
+    decoder: encoding_rs::Decoder,
+    finished: bool,
+}
+
+impl<R: Read> XmlDecoder<R> {
+    fn new(source: R, encoding: &'static encoding_rs::Encoding) -> Self {
+        Self { input: BufReader::new(source), decoder: encoding.new_decoder_with_bom_removal(), finished: false }
+    }
+}
+
+impl<R: Read> Read for XmlDecoder<R> {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        while !self.finished && !out.is_empty() {
+            let input = self.input.fill_buf()?;
+            let last = input.is_empty();
+            let (status, read, written, replaced) = self.decoder.decode_to_utf8(input, out, last);
+            if replaced { return Err(io::Error::new(io::ErrorKind::InvalidData, "XML 编码无效")); }
+            self.input.consume(read);
+            self.finished = last && status == encoding_rs::CoderResult::InputEmpty;
+            if written > 0 || read == 0 { return Ok(written); }
+        }
+        Ok(0)
+    }
+}
+
+pub(super) fn xml_source<R: Read + Seek>(mut source: R) -> Result<XmlSource<R>> {
+    let encoding = xml_encoding(&mut source)?;
     // Common UTF-8 books require no extra whole-source copy or temporary XML.
-    if encoding == UTF_8 {
+    if encoding == encoding_rs::UTF_8 {
         return Ok(XmlSource::Original(source));
     }
     let mut output = BoundedOutput::new(tempfile::tempfile().map_err(error)?);
-    let mut decoder = encoding.new_decoder_with_bom_removal();
-    let mut input = [0; 65536];
-    let mut decoded = String::with_capacity(262144);
-    loop {
-        let n = source.read(&mut input).map_err(error)?;
-        let mut offset = 0;
-        loop {
-            decoded.clear();
-            let (status, read, replaced) =
-                decoder.decode_to_string(&input[offset..n], &mut decoded, n == 0);
-            if replaced {
-                return Err(error("XML 编码无效"));
-            }
-            offset += read;
-            output.write_all(decoded.as_bytes()).map_err(error)?;
-            if status == encoding_rs::CoderResult::InputEmpty {
-                break;
-            }
-        }
-        if n == 0 {
-            break;
-        }
-    }
+    io::copy(&mut XmlDecoder::new(source, encoding), &mut output).map_err(error)?;
     output.rewind().map_err(error)?;
     Ok(XmlSource::Converted(output.inner))
 }
@@ -199,6 +210,15 @@ pub(super) trait Visitor {
 }
 pub(super) fn walk(source: &mut (impl Read + Seek), visitor: &mut impl Visitor) -> Result<()> {
     source.rewind().map_err(error)?;
+    walk_xml(source, visitor, false)
+}
+
+pub(super) fn walk_description(mut source: File, visitor: &mut impl Visitor) -> Result<()> {
+    let encoding = xml_encoding(&mut source)?;
+    walk_xml(XmlDecoder::new(source, encoding), visitor, true)
+}
+
+fn walk_xml(source: impl Read, visitor: &mut impl Visitor, description_only: bool) -> Result<()> {
     let mut reader = Reader::from_reader(BufReader::new(source).take(0));
     let mut buffer = Vec::new();
     let (mut depth, mut node, mut roots) = (0usize, 0usize, 0usize);
@@ -221,6 +241,9 @@ pub(super) fn walk(source: &mut (impl Read + Seek), visitor: &mut impl Visitor) 
                     return Err(error("XML 嵌套过深"));
                 }
                 let name = local(e.name().as_ref())?;
+                if description_only && depth == 1 && matches!(name.as_str(), "body" | "binary") {
+                    return Ok(());
+                }
                 let attributes = attrs(&e)?;
                 if depth == 0 {
                     roots += 1;
@@ -264,6 +287,7 @@ pub(super) fn walk(source: &mut (impl Read + Seek), visitor: &mut impl Visitor) 
                     .checked_sub(1)
                     .ok_or_else(|| error("多余的结束标签"))?;
                 visitor.end(&name)?;
+                if description_only && depth == 1 && name == "description" { return Ok(()); }
             }
             // quick-xml 0.42 yields already-decoded UTF-8 text.
             Event::Text(e) => visitor.text(&e.xml_content(XmlVersion::Implicit1_0))?,

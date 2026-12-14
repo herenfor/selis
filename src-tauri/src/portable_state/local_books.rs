@@ -43,7 +43,7 @@ pub(super) fn purge(connection: &Connection, hashes: &[String]) -> PortableResul
             )?;
         }
     }
-    for table in ["annotations", "progress", "device_bindings", "book_meta"] {
+    for table in ["annotations", "progress", "device_bindings", "book_local_catalog", "book_meta"] {
         let mut delete = connection.prepare(&format!("DELETE FROM {table} WHERE hash=?1"))?;
         for hash in hashes {
             delete.execute([hash])?;

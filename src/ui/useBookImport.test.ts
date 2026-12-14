@@ -1,4 +1,5 @@
 import { createElement, useRef } from "react";
+import { strToU8, zipSync } from "fflate";
 import { describe, expect, it, vi } from "vitest";
 import type { AndroidImportBatchResult, AndroidImportProgress } from "../platform/androidNativeBridge";
 import { getRuntimeCapabilities } from "../platform/runtimeCapabilities";
@@ -38,10 +39,11 @@ function deferred<T>() {
   const promise = new Promise<T>((res) => { resolve = res; });
   return { promise, resolve };
 }
-function setup() {
+function setup(native = true) {
   const dom = createReactDomHarness();
   for (const mock of Object.values(ports)) mock.mockReset();
-  const store = { list: vi.fn().mockResolvedValue([]), importPaths: vi.fn(), importRecords: vi.fn(async (records: ShelfEntry[]) => records), getOrganization: vi.fn().mockResolvedValue(emptyOrganization()), applyOrganization: vi.fn() };
+  const store = { list: vi.fn().mockResolvedValue([]), save: vi.fn(), importPaths: vi.fn(), importRecords: vi.fn(async (records: ShelfEntry[]) => records), getOrganization: vi.fn().mockResolvedValue(emptyOrganization()), applyOrganization: vi.fn() };
+  const organizationRef = { current: emptyOrganization() };
   const setOrganization = vi.fn();
   ports.store.mockReturnValue(store);
   ports.activate.mockResolvedValue(undefined);
@@ -60,14 +62,84 @@ function setup() {
     const hashes = useShelfContentHashes(entries.shelfEntries);
     const fileInputRef = useRef<HTMLInputElement>(null);
     const importContextRef = useRef<{ folderId: string; name: string } | null>(null);
-    const commands = useBookImport({ importState: imports, runtime: { ...getRuntimeCapabilities(), platform: "android" }, isTauriEnv: () => true, fileInputRef, shelfBusyRef: busy, shelfEntriesRef: entriesRef, ...hashes, setShelfEntries: entries.setShelfEntries, setShelfNotice: notices.setShelfNotice, setOrganization });
+    const commands = useBookImport({ importState: imports, runtime: { ...getRuntimeCapabilities(), platform: "android" }, isTauriEnv: () => native, fileInputRef, shelfBusyRef: busy, shelfEntriesRef: entriesRef, ...hashes, setShelfEntries: entries.setShelfEntries, setShelfNotice: notices.setShelfNotice, organizationRef, setOrganization });
     const folders = useFolderImport({ importState: imports, shelfBusyRef: busy, organizationBusyRef: organizationBusy, saveFileJobStateRef: saveState, saveFileLaunchRef: saveLaunch, lanSaveActiveRef: lanActive, importContextRef, isTauriEnv: () => true, setShelfNotice: notices.setShelfNotice, refreshShelfProjection: refresh });
     return { entries, notices, imports, commands, folders };
   }
   let api!: ReturnType<typeof useHost>;
   function Host() { api = useHost(); return createElement("div", {}, api.entries.shelfEntries.length); }
-  return { dom, store, busy, refresh, setOrganization, current: () => api, render: () => dom.render(createElement(Host)) };
+  return { dom, store, busy, refresh, organizationRef, setOrganization, current: () => api, render: () => dom.render(createElement(Host)) };
 }
+
+describe("automatic series placement", () => {
+  const volume = (id: string, name = "夜航"): ShelfEntry => ({ ...entry(id), richMeta: { creators: [], series: { name, source: "epub3" } } });
+
+  it("opts in on this device and uses the post-import list, never triggering on duplicate paths", async () => {
+    const t = setup();
+    const storage = new Map<string, string>();
+    vi.stubGlobal("localStorage", { getItem: storage.get.bind(storage), setItem: storage.set.bind(storage) });
+    const sources = ["a", "b"].map(name => ({ kind: "path" as const, name: `${name}.epub`, path: `${name}.epub` }));
+    t.store.importPaths.mockResolvedValue({ results: [
+      { inputIndex: 0, status: "saved", record: entry("a") },
+      { inputIndex: 1, status: "duplicate", record: entry("b") },
+    ] });
+    t.store.list.mockResolvedValue([volume("a"), volume("c"), volume("b", "雪"), volume("d", "雪")]);
+    t.store.applyOrganization.mockResolvedValue(emptyOrganization());
+    try {
+      await t.render();
+      expect(t.current().commands.autoSeriesFolder).toBe(false);
+      await t.dom.run(() => t.current().commands.onAutoSeriesFolderChange(true));
+      expect(storage.get("epub_import_auto_series_folder")).toBe("true");
+      await t.dom.run(async () => { await t.current().commands.handleImportSources(sources); });
+      const id = t.store.applyOrganization.mock.calls[0][0].folderId;
+      expect(t.store.applyOrganization.mock.calls).toEqual([
+        [{ type: "createFolder", folderId: id, name: "夜航", parentId: null }],
+        [{ type: "moveBooks", folderId: id, contentHashes: [entry("a").contentHash, entry("c").contentHash] }],
+      ]);
+      expect(t.current().notices.shelfNotice?.text).toContain("已按系列归入 1 个文件夹");
+    } finally { await t.dom.dispose(); }
+  });
+
+  it("uses Android's projected metadata, preserving the successful import on a placement failure", async () => {
+    const t = setup();
+    t.organizationRef.current = organization();
+    ports.picker.mockResolvedValue(["content://doc/a.epub"]);
+    ports.native.mockResolvedValue({ results: [{ inputIndex: 0, status: "saved", record: entry("a") }] });
+    t.store.importRecords.mockResolvedValue([volume("a", "Target")]);
+    t.store.applyOrganization.mockRejectedValue(new Error("write failed"));
+    try {
+      await t.render();
+      await t.dom.run(() => t.current().commands.onAutoSeriesFolderChange(true));
+      await t.dom.run(() => t.current().commands.handleChooseBooks());
+      expect(t.store.applyOrganization).toHaveBeenCalledWith({ type: "moveBooks", contentHashes: [entry("a").contentHash], folderId: FOLDER });
+      expect(t.current().entries.shelfEntries).toEqual([volume("a", "Target")]);
+      expect(t.current().notices.shelfNotice).toMatchObject({ kind: "warn", text: expect.stringContaining("write failed") });
+    } finally { await t.dom.dispose(); }
+  });
+
+  it("uses series from the new web EPUB together with existing root volumes", async () => {
+    const t = setup(false);
+    const bytes = zipSync({
+      "META-INF/container.xml": strToU8('<container><rootfiles><rootfile full-path="a.opf"/></rootfiles></container>'),
+      "a.opf": strToU8(`<package version="2.0"><metadata><meta name="calibre:series" content="夜航"/></metadata>
+        <manifest><item id="c" href="c.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c"/></spine></package>`),
+      "c.xhtml": strToU8("<html><body>text</body></html>"),
+    });
+    const file = new File([bytes.slice()], "new.epub");
+    t.store.save.mockImplementation(async ({ entry }) => ({ status: "saved", entry }));
+    t.store.applyOrganization.mockResolvedValue(emptyOrganization());
+    try {
+      await t.render();
+      await t.dom.run(() => {
+        t.current().entries.setShelfEntries([volume("a")]);
+        t.current().commands.onAutoSeriesFolderChange(true);
+      });
+      await t.dom.run(async () => { await t.current().commands.handleImportSources([{ kind: "file", file }]); });
+      expect(t.store.applyOrganization).toHaveBeenLastCalledWith({ type: "moveBooks", folderId: expect.any(String),
+        contentHashes: [t.current().entries.shelfEntries[0].contentHash, entry("a").contentHash] });
+    } finally { await t.dom.dispose(); }
+  });
+});
 
 describe("book import host extraction", () => {
   it("reserves the batch gate and keeps a committed rebound even if list refresh fails", async () => {
@@ -198,13 +270,17 @@ describe("book import host extraction", () => {
 
   it("files an Android picker import into the folder it was started from", async () => {
     const t = setup();
+    t.organizationRef.current = organization();
+    t.store.importRecords.mockResolvedValue([{ ...entry("a"), richMeta: { creators: [], series: { name: "Elsewhere", source: "epub3" } } }]);
     t.store.getOrganization.mockResolvedValue(organization());
     t.store.applyOrganization.mockResolvedValue(organization());
     ports.picker.mockResolvedValue(["content://doc/a.epub"]);
     ports.native.mockResolvedValue({ results: [{ inputIndex: 0, status: "saved", record: entry("a") }] });
     try {
       await t.render();
+      await t.dom.run(() => t.current().commands.onAutoSeriesFolderChange(true));
       await t.dom.run(() => t.current().commands.handleChooseBooks({ folderId: FOLDER, name: "Target" }));
+      expect(t.store.applyOrganization).toHaveBeenCalledTimes(1);
       expect(t.store.applyOrganization).toHaveBeenCalledWith({ type: "moveBooks", contentHashes: ["a".repeat(64)], folderId: FOLDER });
       expect(t.current().notices.shelfNotice?.kind).toBe("ok");
     } finally { await t.dom.dispose(); }

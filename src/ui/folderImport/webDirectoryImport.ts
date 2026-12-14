@@ -21,6 +21,7 @@ import {
 import { disposeBook, DrmError } from "../../core/book";
 import { findDuplicateEntry, sha256Hex } from "../importBooks";
 import type { ShelfEntry, ShelfStore } from "../shelf";
+import { bookCatalogStore } from "../shelf/bookCatalogStore";
 import {
   placementSnapshotOf,
   directoryTargetSnapshotsOf,
@@ -333,6 +334,7 @@ export function createWebDirectoryImportPort(options: WebDirectoryImportOptions)
               coverBytes: cover?.data,
               coverMime: cover?.mediaType,
             });
+            bookCatalogStore.saveWebMetadata(hash, book.metadata.richMeta);
             contentHashById.set(result.entry.id, hash);
             entryByContentHash.set(hash, result.entry);
             if (result.status === "duplicate") {

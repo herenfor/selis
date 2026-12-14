@@ -1,0 +1,66 @@
+[
+  {
+    "case": "creators, roles, subjects and first nonempty text",
+    "metadata": [
+      "<dc:creator opf:role=' TRL '>译者</dc:creator>",
+      "<dc:creator id='art'>画师</dc:creator>",
+      "<dc:creator id='author' opf:file-as='Surname, Given'>A &amp; B</dc:creator>",
+      "<dc:creator id='plain'>合著者</dc:creator>",
+      "<dc:creator opf:role='aut'>A &amp; B</dc:creator>",
+      "<dc:creator opf:role='edt'>合著者</dc:creator>",
+      "<meta property='role' refines='#art'>Ill</meta>",
+      "<meta property='role' refines='#author'> AUT </meta>",
+      "<meta property='role' refines='#author' scheme='marc:relators'/>",
+      "<meta property='file-as' refines='#author'>Sort name</meta>",
+      "<meta property='role' refines='#plain'/>",
+      "<dc:contributor opf:role=' '>摄影者</dc:contributor>",
+      "<dc:contributor>mc摄影者</dc:contributor>",
+      "<meta property='role' refines='#ed'>EdT</meta>",
+      "<dc:contributor id='ed'>编辑</dc:contributor>",
+      "<dc:contributor opf:role='edt'>编辑</dc:contributor>",
+      "<dc:contributor opf:role='ill'> </dc:contributor>",
+      "<dc:subject> 科幻, 未来，科幻；A-B </dc:subject><dc:subject>未来; 冒险,,</dc:subject>",
+      "<dc:publisher> </dc:publisher><dc:publisher> P </dc:publisher><dc:publisher>Q</dc:publisher>",
+      "<dc:description>&lt;br/&gt;</dc:description><dc:description><![CDATA[<p> Hello   world </p>]]> &amp; <b>friends</b></dc:description><dc:description>later</dc:description>"
+    ],
+    "creator": "A & B · 合著者 · 译者 · 画师",
+    "richMeta": {
+      "creators": [{"name":"A & B","role":"aut"},{"name":"合著者"},{"name":"译者","role":"trl"},{"name":"画师","role":"ill"},{"name":"合著者","role":"edt"}],
+      "contributors": [{"name":"编辑","role":"edt"}],
+      "subjects": ["科幻","未来","A-B","冒险"],
+      "publisher": "P",
+      "description": "Hello world & friends"
+    }
+  },
+  {
+    "case": "explicit series before untyped and set",
+    "metadata": [
+      "<meta property='belongs-to-collection' id='s'>Set</meta><meta refines='#s' property='collection-type'>set</meta>",
+      "<meta property='belongs-to-collection'>Untyped</meta>",
+      "<meta refines='#a' property='group-position'> 4.5 </meta>",
+      "<meta property='belongs-to-collection' id='a'>Series</meta><meta property='collection-type' refines='#a'> SERIES </meta>",
+      "<meta name='calibre:series' content='Fallback'/>"
+    ],
+    "richMeta": {"creators":[],"series":{"name":"Series","source":"epub3","positionRaw":"4.5","positionNum":4.5}}
+  },
+  {
+    "case": "untyped collection before set, dirty position retained",
+    "metadata": [
+      "<meta property='belongs-to-collection' id='s'>Set</meta><meta refines='#s' property='collection-type'>set</meta>",
+      "<meta property='belongs-to-collection' id='a'>Untyped</meta><meta property='group-position' refines='#a'>q</meta>"
+    ],
+    "richMeta": {"creators":[],"series":{"name":"Untyped","source":"epub3","positionRaw":"q"}}
+  },
+  {
+    "case": "EPUB 2 calibre fallback and leading zero",
+    "metadata": [
+      "<meta property='belongs-to-collection'>  </meta>",
+      "<meta name='calibre:series_index' content=' 01 '/><meta name='calibre:series' content=' Cycle '/>"
+    ],
+    "richMeta": {"creators":[],"series":{"name":"Cycle","source":"calibre","positionRaw":"01","positionNum":1.0}}
+  },
+  {
+    "case": "title only, empty role and uncredited contributor",
+    "metadata": ["<dc:title>Title</dc:title><dc:contributor id='x'>摄影者</dc:contributor><meta property='role' refines='#x'/>"]
+  }
+]

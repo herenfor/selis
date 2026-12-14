@@ -249,6 +249,7 @@
   text-overflow: ellipsis;
 }
 .spatial-meta { flex: none; font-size: var(--fs-caption); color: var(--muted); white-space: nowrap; }
+.spatial-creators { min-width: 0; max-width: 30%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-caption); color: var(--muted); }
 .spatial-folder { flex: none; color: var(--accent); background: color-mix(in srgb, var(--accent) 9%, transparent); border-radius: var(--r-xs); padding: 1px 5px; font-size: var(--fs-caption); }
 .spatial-dock button { flex: none; width: 30px; min-width: 30px; height: 30px; padding: 0; border-radius: 50%; }
 .spatial-popover .spatial-hint {

@@ -30,11 +30,13 @@ import { useSaveFileFlows } from "../../ui/useSaveFileFlows";
 import { setCopyOnImport, useLibrarySettings } from "../../ui/librarySettings";
 import { activeShelfSpace } from "../../ui/shelfSpaces";
 import { getShelfStore, portableShelfStateActive, revealShelfSource, type ShelfEntry } from "../../ui/shelf";
+import { bookCatalogStore, type TagEditMode } from "../../ui/shelf/bookCatalogStore";
 import { projectShelfProgressReadiness } from "../../ui/shelfProgressDisplay";
 import { readKnownChapterProgressKeys } from "../../ui/chapterCountCache";
 import type { SaveFailurePrompt } from "../../ui/saveFailureExit";
 import { uiPlural, uiText } from "../../ui/localization/UiLanguageProvider";
 import type { useProgressRuntime } from "../../ui/useProgressRuntime";
+import { useShelfMetadata } from "./useShelfMetadata";
 
 type ShelfEntriesState = ReturnType<typeof useShelfEntriesState>;
 type ShelfNoticeState = ReturnType<typeof useShelfNoticeState>;
@@ -112,6 +114,7 @@ export function useShelfImportsAndLibrary({
   }, []);
 
   const bookImportState = useBookImportState();
+  const handleRefreshBookMetadata = useShelfMetadata(shelfState, shelfEntriesRef, entryByContentHashRef);
   const {
     shelfBusy,
     setShelfBusy,
@@ -140,6 +143,8 @@ export function useShelfImportsAndLibrary({
   const lanSaveActiveRef = useRef(false);
 
   const {
+    autoSeriesFolder,
+    onAutoSeriesFolderChange,
     handleImportSources,
     handleFileInputSources,
     handleCancelNativeImport,
@@ -160,6 +165,7 @@ export function useShelfImportsAndLibrary({
     entryByContentHashRef,
     setShelfEntries,
     setShelfNotice,
+    organizationRef,
     setOrganization,
   });
 
@@ -334,6 +340,16 @@ export function useShelfImportsAndLibrary({
       setShelfNotice({ kind: issueKey ? "warn" : "ok", text: details.join(uiText("notice.sep")) });
     },
   );
+
+  const handleUpdateBookTags = useCallback(async (hashes: string[], mode: TagEditMode, tags: string[]) => {
+    const store = getShelfStore();
+    const updated = await bookCatalogStore.setTags(hashes, mode, tags, store);
+    if (getShelfStore() !== store) return;
+    setShelfEntries(entries => entries.map(entry => {
+      const next = updated[entry.contentHash ?? entry.id];
+      return next ? { ...entry, tags: next } : entry;
+    }));
+  }, [setShelfEntries]);
 
   const handleRevealSource = useCallback((entry: ShelfEntry): void => {
     void revealShelfSource(entry.contentHash ?? entry.id).then((status) => {
@@ -548,6 +564,10 @@ export function useShelfImportsAndLibrary({
   const importActive = nativeImport !== null || folderImport !== null;
   const workspaceLibrary = useMemo(() => ({
     shelfDisplayEntries,
+    handleRefreshBookMetadata,
+    autoSeriesFolder,
+    onAutoSeriesFolderChange,
+    handleUpdateBookTags,
     handleApplyOrganization,
     shelfBusy,
     importActive,
@@ -573,6 +593,10 @@ export function useShelfImportsAndLibrary({
     handleLegacyImportArchive,
   }), [
     shelfDisplayEntries,
+    handleRefreshBookMetadata,
+    autoSeriesFolder,
+    onAutoSeriesFolderChange,
+    handleUpdateBookTags,
     handleApplyOrganization,
     shelfBusy,
     importActive,

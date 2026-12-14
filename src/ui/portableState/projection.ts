@@ -197,6 +197,8 @@ export function projectShelfEntry(
     // Device-only: the book is read where it is (Android document link), never part of portable state.
     ...(local?.originalLocation ? { originalLocation: true } : {}),
     ...(local?.thumbnailMime ? { thumbnailMime: local.thumbnailMime } : {}),
+    ...(local?.richMeta ? { richMeta: local.richMeta } : {}),
+    ...(local?.tags ? { tags: local.tags } : {}),
     chapterPath: fields.reading.chapterPath,
     portableLocator: fields.reading.portableLocator,
     portableProgressVersions: frontier,

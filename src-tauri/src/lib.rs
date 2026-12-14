@@ -34,6 +34,7 @@ mod selis_protocol;
 pub(crate) mod transfer_policy;
 mod portable_state_commands;
 mod private_shelf;
+mod book_catalog;
 mod reading_letter;
 mod save_file;
 mod readest_import;
@@ -170,6 +171,9 @@ macro_rules! configure_invoke_handler {
             portable_state_commands::portable_state_apply_organization,
             portable_state_commands::portable_state_merge_organization,
             portable_state_commands::portable_state_reserve_stamps,
+            book_catalog::book_catalog_list,
+            book_catalog::book_catalog_set_tags,
+            book_catalog::book_catalog_refresh_metadata,
             reading_letter::reading_letter_load,
             reading_letter::reading_letter_record_delta,
             reading_letter::reading_letter_mark_finished,
@@ -390,6 +394,9 @@ macro_rules! configure_invoke_handler {
             portable_state_commands::portable_state_apply_organization,
             portable_state_commands::portable_state_merge_organization,
             portable_state_commands::portable_state_reserve_stamps,
+            book_catalog::book_catalog_list,
+            book_catalog::book_catalog_set_tags,
+            book_catalog::book_catalog_refresh_metadata,
             reading_letter::reading_letter_load,
             reading_letter::reading_letter_record_delta,
             reading_letter::reading_letter_mark_finished,

@@ -1,5 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { formatShelfTime, type ShelfEntry } from "../shelf";
+import { formatEntryCreators, formatSeriesLabel, formatShelfTime, type ShelfEntry } from "../shelf";
+import { CreatorLabels } from "./CreatorLabels";
 import type { FolderSelectionState } from "../shelfFolderSelection";
 import type { ThumbnailProvider } from "../thumbnail";
 import { shelfProgressLabel } from "../shelfProgressDisplay";
@@ -111,6 +112,9 @@ export const ShelfTableRow = memo(function ShelfTableRow({
   onLongPress,
 }: ShelfTableRowProps) {
   const { t } = useUiText();
+  const creators = formatEntryCreators(entry, t) || t("shelf.unknownAuthor");
+  const series = entry.richMeta?.series;
+  const tags = entry.tags ?? [];
   const moreRef = useRef<HTMLButtonElement>(null);
   const morePressedWith = useRef("");
 
@@ -165,7 +169,14 @@ export const ShelfTableRow = memo(function ShelfTableRow({
           {/* 手机竖屏没有作者列，作者作为第二行跟在书名下。 */}
           <div className="shelf-table-title-text">
             <span className="shelf-table-title" title={entry.title}>{entry.title}</span>
-            <span className="shelf-table-title-author">{entry.creator || t("shelf.unknownAuthor")}</span>
+            <div className="shelf-table-subline">
+              <span className="shelf-table-title-author">{creators}</span>
+              {(series || tags.length > 0) && <div className="shelf-table-book-meta">
+                {series && <span>{formatSeriesLabel(series)}</span>}
+                {tags.slice(0, 2).map(tag => <span key={tag} className="shelf-tag-pill" title={tag}>{tag}</span>)}
+                {tags.length > 2 && <small title={tags.slice(2).join(t("notice.listSep"))}>+{tags.length - 2}</small>}
+              </div>}
+            </div>
           </div>
           {entry.isNew && !selectionMode && (
             <span className="shelf-badge new" style={{ position: "static", marginLeft: 6 }}>
@@ -174,8 +185,8 @@ export const ShelfTableRow = memo(function ShelfTableRow({
           )}
         </div>
       </td>
-      <td style={{ color: "var(--muted)", maxWidth: 160, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-        {entry.creator || t("shelf.unknownAuthor")}
+      <td title={creators} style={{ color: "var(--muted)", maxWidth: 160, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+        <CreatorLabels entry={entry} text={creators} />
       </td>
       <td>
         <div className="shelf-table-progress-wrap">
@@ -325,7 +336,7 @@ export const ShelfFolderTableRow = memo(function ShelfFolderTableRow(props: {
       {first ? (
         <>
           <td style={{ color: "var(--muted)", maxWidth: 160, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-            {first.creator || t("shelf.unknownAuthor")}
+            {formatEntryCreators(first, t) || t("shelf.unknownAuthor")}
           </td>
           <td>
             <div className="shelf-table-progress-wrap">

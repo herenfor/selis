@@ -22,10 +22,18 @@ import {
   buildShelfFilterIndex,
   compareShelfNumericText,
   filterShelfEntriesByFacets,
+  formatEntryCreators,
   sortShelfEntries,
   type ShelfEntry,
+  type ShelfGroupBy,
   type ShelfSort,
+  type ShelfVirtualGroup,
 } from "./shelf";
+import type { TagEditMode } from "./shelf/bookCatalogStore";
+import { ShelfBookInfoDialog } from "./shelfView/ShelfBookInfoDialog";
+import { ShelfTagsDialog } from "./shelfView/ShelfTagsDialog";
+import { shelfGroupOptions, useShelfGrouping, useShelfItems } from "./shelfView/useShelfGrouping";
+import { ShelfGroupPath, ShelfVirtualGroupCard } from "../features/shelf/ShelfVirtualGroupCard";
 import {
   ShelfDragOverlay,
   animateShelfLevelTransition,
@@ -105,6 +113,7 @@ import {
   SettingsIcon,
   SpatialIcon,
   StarIcon,
+  TagIcon,
   TrashIcon,
   shelfActionIcon,
 } from "./shelfView/icons";
@@ -234,6 +243,8 @@ export interface ShelfViewProps {
   /** Keeps search, root sort and status tab across reader round trips (see ShelfSessionMemory). */
   sessionMemory?: ShelfSessionMemory;
   onApplyOrganization?(command: OrganizationCommand): Promise<void>;
+  onRefreshBookMetadata?(hashes?: string[]): Promise<number>;
+  onUpdateBookTags?(hashes: string[], mode: TagEditMode, tags: string[]): Promise<void>;
   /** 全局忙（打开/删除等短操作），书架禁用交互防止重复操作 */
   busy: boolean;
   /** 正在执行从阅读页返回书架的过渡动画，期间暂缓后台预热 */
@@ -247,6 +258,8 @@ export interface ShelfViewProps {
   /** A34 (Windows): copy imports into the library; shown as a checkbox in the import menu. */
   copyToLibrary?: boolean;
   onCopyToLibraryChange?(copy: boolean): void;
+  autoSeriesFolder?: boolean;
+  onAutoSeriesFolderChange?(enabled: boolean): void;
   /** A34 P2: the library location changed (or a change ended); re-read the shelf. */
   onLibraryLocationChanged?(): void;
   /** 打开共享的设备互传面板，可携带当前批量选择用于“选中书籍”范围。 */
@@ -386,22 +399,23 @@ const NEXT_SHELF_DENSITY: Record<ShelfDensity, ShelfDensity> = {
 /** Drawn incrementally once the shelf has painted and interaction is idle. */
 const SETTINGS_WARM_BATCHES: readonly PanelWarmBatch[] = [["shelf-settings"], ["shelf-settings-pages"]];
 
-const SHELF_SORTS: readonly ShelfSort[] = ["recent", "added", "title", "progress"];
+const SHELF_SORTS: readonly ShelfSort[] = ["recent", "added", "title", "series", "progress"];
 const FOLDER_SORT_STORAGE_KEY = "epub_shelf_folder_sort";
 const FOLDER_TREE_EXPANDED_STORAGE_KEY = "epub_shelf_folder_tree_expanded";
 
 export function ShelfView(props: ShelfViewProps) {
   const { t, tn } = useUiText();
+  const { onScopeChange, onApplyOrganization, onExportBooks, onOpen, onRefreshBookMetadata, onRevealSource, readerTabs } = props;
   const organization = useMemo(() => props.organization ?? emptyOrganization(), [props.organization]);
   const [internalScope, setInternalScope] = useState<ShelfScope>(props.scope ?? { type: "root" });
   const scope = props.scope ?? internalScope;
   const setScope = useCallback(
     (s: ShelfScope) => {
-      if (props.onScopeChange) props.onScopeChange(s);
+      if (onScopeChange) onScopeChange(s);
       else setInternalScope(s);
       setSelectedIds(new Set());
     },
-    [props.onScopeChange]
+    [onScopeChange]
   );
 
   const sessionMemory = props.sessionMemory;
@@ -425,8 +439,6 @@ export function ShelfView(props: ShelfViewProps) {
       // ignore
     }
   }, []);
-  const sort = scope.type === "folder" ? folderSort : shelfSort;
-  const setSort = scope.type === "folder" ? chooseFolderSort : setShelfSort;
   const [density, setDensityState] = useState<ShelfDensity>(() => {
     try {
       const stored = localStorage.getItem("epub_shelf_density");
@@ -509,6 +521,8 @@ export function ShelfView(props: ShelfViewProps) {
   const [moveFolderTarget, setMoveFolderTarget] = useState<{ id: string; name: string } | null>(null);
   const [dissolveFolderTarget, setDissolveFolderTarget] = useState<{ id: string; name: string } | null>(null);
   const [moveDialogTargetIds, setMoveDialogTargetIds] = useState<string[] | null>(null);
+  const [infoId, setInfoId] = useState<string | null>(null);
+  const [tagTargetIds, setTagTargetIds] = useState<string[] | null>(null);
   const [deleteTargetsClosing, setDeleteTargetsClosing] = useState(false);
   const [toastLetter, setToastLetter] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -524,9 +538,10 @@ export function ShelfView(props: ShelfViewProps) {
     selectedIds.size > 0,
     selectedEmptyFolderIds.size > 0,
     Boolean(props.onExportArchive),
-    Boolean(props.onExportBooks),
+    Boolean(onExportBooks),
     Boolean(getRuntimeCapabilities().supportsLanTransfer && props.onOpenLanTransfer),
     Boolean(props.cloudUpload),
+    Boolean(props.onUpdateBookTags),
   ].join("|");
   useBatchDockFit(batchDockRef, (selectionMode || dockClosing) && !isCompactMobile && !props.touchUi, batchDockKey);
   const [coarsePointer] = useState(() => {
@@ -773,16 +788,19 @@ export function ShelfView(props: ShelfViewProps) {
   }, [entriesById]);
   const deleteTargets = useMemo(() => resolveEntries(deleteTargetIds), [resolveEntries, deleteTargetIds]);
   const moveDialogTargets = useMemo(() => resolveEntries(moveDialogTargetIds), [resolveEntries, moveDialogTargetIds]);
+  const infoEntry = infoId && entriesById.get(infoId);
+  const tagTargets = useMemo(() => resolveEntries(tagTargetIds), [resolveEntries, tagTargetIds]);
   const pendingMergeBooks = useMemo(() => resolveEntries(pendingMergeIds), [resolveEntries, pendingMergeIds]);
   useEffect(() => {
     if (deleteTargetIds && !deleteTargets) setDeleteTargetIds(null);
+    if (infoId && !infoEntry) setInfoId(null);
     if (moveDialogTargetIds && !moveDialogTargets) setMoveDialogTargetIds(null);
     if (pendingMergeIds && (pendingMergeBooks?.length ?? 0) < pendingMergeIds.length) {
       // 合并的一本已离开书架：放弃这次合并，不对旧对象建文件夹。
       setPendingMergeIds(null);
       setCreateFolderOpen(null);
     }
-  }, [deleteTargetIds, deleteTargets, moveDialogTargetIds, moveDialogTargets, pendingMergeIds, pendingMergeBooks]);
+  }, [deleteTargetIds, deleteTargets, infoId, infoEntry, moveDialogTargetIds, moveDialogTargets, pendingMergeIds, pendingMergeBooks]);
 
   /** Swallows only the click dispatched with the pointerup that ended a drag. */
   const dragJustEndedRef = useRef(false);
@@ -909,11 +927,17 @@ export function ShelfView(props: ShelfViewProps) {
   const bookExportDisabled = Boolean(props.busy || props.saveFileActive || props.lanTransferActive);
   const handleExportFolderBooks = useCallback((folderId: string): void => {
     const books = folderSubtreeBooksMap.get(folderId) ?? [];
-    if (books.length > 0) props.onExportBooks?.(books);
-  }, [folderSubtreeBooksMap, props.onExportBooks]);
+    if (books.length > 0) onExportBooks?.(books);
+  }, [folderSubtreeBooksMap, onExportBooks]);
 
   const scopedFolderBooks = spatial ? folderSubtreeBooksMap : folderBooksMap;
-  const statusSource = scope.type === "folder" ? scopedFolderBooks.get(scope.folderId) ?? EMPTY_SHELF_BOOKS : props.entries;
+  const source = scope.type === "folder" ? scopedFolderBooks.get(scope.folderId) ?? EMPTY_SHELF_BOOKS
+    : scope.type === "favorites" ? favoriteBooks : props.entries;
+  const grouping = useShelfGrouping(scope, source, spatial);
+  const { groupBy, active: activeVirtualGroup, books: statusSource, levelKey } = grouping;
+  const inSeries = activeVirtualGroup?.groupBy === "series";
+  const sort = inSeries ? grouping.seriesSort : scope.type === "folder" ? folderSort : shelfSort;
+  const setSort = inSeries ? grouping.setSeriesSort : scope.type === "folder" ? chooseFolderSort : setShelfSort;
   // Level 3 状态分流计数
   const { allCount, readingCount, unreadCount, finishedCount, favoriteCount } = useMemo(() => {
     const source = statusSource;
@@ -961,19 +985,9 @@ export function ShelfView(props: ShelfViewProps) {
   // P1-05: 书架搜索框引入 useDeferredValue，输入框零卡顿、后台平滑更新匹配列表。
   const deferredQuery = useDeferredValue(query);
   const searching = deferredQuery.trim() !== "";
-  const scopedCandidateBooks = useMemo(() => {
-    switch (scope.type) {
-      case "root":
-        // By folder: the root lists unfiled books, but a search covers the books inside folders too.
-        return searching || spatial ? props.entries : unclassifiedBooks;
-      case "all":
-        return props.entries;
-      case "favorites":
-        return favoriteBooks;
-      case "folder":
-        return statusSource;
-    }
-  }, [scope, searching, spatial, unclassifiedBooks, props.entries, favoriteBooks, statusSource]);
+  // Only the unfiltered folder root hides filed books. Search and virtual groups span folders.
+  const scopedCandidateBooks = scope.type === "root" && groupBy === "folder" && !searching && !spatial
+    ? unclassifiedBooks : statusSource;
 
   // 结合 Level 3 状态胶囊的分流筛选
   const statusFilteredBooks = useMemo(() => {
@@ -986,14 +1000,12 @@ export function ShelfView(props: ShelfViewProps) {
       case "finished":
         return base.filter((e) => shelfReadingStatus(e) === "finished");
       case "favorites":
-        return scope.type === "folder"
-          ? base.filter((e) => isFavorite(organization, e.contentHash ?? e.id))
-          : favoriteBooks;
+        return base === props.entries ? favoriteBooks : base.filter(e => isFavorite(organization, e.contentHash ?? e.id));
       case "all":
       default:
         return scopedCandidateBooks;
     }
-  }, [statusTab, scope.type, statusSource, scopedCandidateBooks, organization, favoriteBooks]);
+  }, [statusTab, statusSource, scopedCandidateBooks, organization, favoriteBooks, props.entries]);
 
   // P1-05: 预构建索引与按键检索解耦；搜索按键不再重跑全库 NFKC 与时间分段；筛选面板关闭且无筛选条件时跳过 facet 聚合。
   const shelfFilterIndex = useMemo(
@@ -1003,6 +1015,9 @@ export function ShelfView(props: ShelfViewProps) {
   const filterSelection = useMemo(
     () => ({
       authors: [...filters.authors],
+      series: [...filters.series],
+      tags: [...filters.tags],
+      subjects: [...filters.subjects],
       titles: [...filters.titles],
       timeSegments: [...filters.saved],
       languages: [...filters.languages],
@@ -1022,15 +1037,7 @@ export function ShelfView(props: ShelfViewProps) {
     () => (filterOpen || activeFilterCount > 0 ? buildShelfFilterFacets(shelfFilterIndex, filterSelection) : EMPTY_SHELF_FACETS),
     [filterOpen, activeFilterCount, shelfFilterIndex, filterSelection],
   );
-  const filterModel = useMemo(
-    () => ({ index: shelfFilterIndex, entries: filteredEntries, facets: filterFacets }),
-    [shelfFilterIndex, filteredEntries, filterFacets],
-  );
-
-  const visible = useMemo(
-    () => sortShelfEntries(filterModel.entries, sort),
-    [filterModel.entries, sort]
-  );
+  const { visible, items } = useShelfItems(filteredEntries, grouping.mode, sort);
   const folderNameByBookId = useMemo(() => {
     const names = new Map<string, string>();
     if (!spatial) return names;
@@ -1046,11 +1053,12 @@ export function ShelfView(props: ShelfViewProps) {
   const narrowedByFilters = statusTab !== "all" || activeFilterCount > 0;
   const clearShelfFilters = (): void => {
     setStatusTab("all");
-    setFilters({ authors: new Set(), titles: new Set(), saved: new Set(), languages: new Set() });
+    setFilters(EMPTY_SHELF_FILTERS);
   };
 
   // 打开文件夹只列直属子文件夹；根层仍是根文件夹卡片的原有逻辑。
   const visibleFolders = useMemo(() => {
+    if (groupBy !== "folder" || activeVirtualGroup) return [];
     if (scope.type !== "root" && scope.type !== "folder") return [];
     if (statusTab !== "all") return [];
     const parentId = scope.type === "folder" ? scope.folderId : null;
@@ -1058,7 +1066,7 @@ export function ShelfView(props: ShelfViewProps) {
     const siblings = folderIndex.childrenByParent.get(parentId) ?? [];
     const matched = q ? siblings.filter((f) => f.name.normalize("NFKC").toLocaleLowerCase().includes(q)) : siblings;
     return sortShelfFolders(matched, folderSubtreeBooksMap, sort);
-  }, [scope, statusTab, folderIndex, deferredQuery, folderSubtreeBooksMap, sort]);
+  }, [scope, statusTab, folderIndex, deferredQuery, folderSubtreeBooksMap, sort, groupBy, activeVirtualGroup]);
 
   // 网格视图里文件夹和书排在同一个网格：文件夹在前，书紧跟其后；列表视图的文件夹行仍在书行之前。
   const gridFolderCount = !spatial && flatMode === "grid" ? visibleFolders.length : 0;
@@ -1106,7 +1114,7 @@ export function ShelfView(props: ShelfViewProps) {
       window.removeEventListener("resize", revealCurrent);
       observer?.disconnect();
     };
-  }, [scope]);
+  }, [scope, activeVirtualGroup]);
 
   const currentFolderDirectCount = scope.type === "folder" ? (folderBooksMap.get(scope.folderId) ?? []).length : 0;
   const currentFolderTotalCount = scope.type === "folder" ? (folderSubtreeBooksMap.get(scope.folderId) ?? []).length : 0;
@@ -1116,12 +1124,12 @@ export function ShelfView(props: ShelfViewProps) {
   const virtualizer = useShelfVirtualizer(
     shelfViewRef,
     // 网格的虚拟窗口按「文件夹 + 书」一起算行；列表只算书行，文件夹行在起点之前。
-    spatial ? 0 : gridFolderCount + visible.length,
+    spatial ? 0 : gridFolderCount + items.length,
     flatMode,
     density,
     flatMode === "grid" ? 0 : visibleFolders.length,
     40,
-    `${scope.type === "folder" ? scope.folderId : "root"}|${statusTab}|${deferredQuery}`
+    `${levelKey}|${grouping.mode}|${statusTab}|${deferredQuery}`
   );
 
   const renderedFolders = useMemo(() => {
@@ -1130,22 +1138,23 @@ export function ShelfView(props: ShelfViewProps) {
     return visibleFolders.slice(Math.min(gridFolderCount, virtualizer.startIndex), Math.min(gridFolderCount, virtualizer.endIndex));
   }, [gridFolderCount, visibleFolders, virtualizer]);
 
-  const renderedBooks = useMemo(() => {
-    if (!virtualizer.isVirtual) return visible;
-    return visible.slice(Math.max(0, virtualizer.startIndex - gridFolderCount), Math.max(0, virtualizer.endIndex - gridFolderCount));
-  }, [gridFolderCount, visible, virtualizer]);
+  const renderedItems = useMemo(() => {
+    if (!virtualizer.isVirtual) return items;
+    return items.slice(Math.max(0, virtualizer.startIndex - gridFolderCount), Math.max(0, virtualizer.endIndex - gridFolderCount));
+  }, [gridFolderCount, items, virtualizer]);
 
   const letterFirstIndexMap = useMemo(() => {
     if (sort !== "title") return new Map<string, number>();
     const map = new Map<string, number>();
-    for (let i = 0; i < visible.length; i++) {
-      const letter = getInitialLetter(visible[i].title);
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      const letter = getInitialLetter(item.kind === "group" ? item.name : item.entry.title);
       if (!map.has(letter)) {
         map.set(letter, i);
       }
     }
     return map;
-  }, [visible, sort]);
+  }, [items, sort]);
 
   const scrollShelfToOffset = useCallback((top: number): void => {
     const container = shelfViewRef.current;
@@ -1171,9 +1180,10 @@ export function ShelfView(props: ShelfViewProps) {
       const geometry = virtualizer.gridGeometry;
       if (!geometry) {
         // 几何未测量时延后到测量完成，不退回另一套列宽估算。
+        const item = items[targetIndex];
         pendingLetterTargetRef.current = {
           targetIndex,
-          targetId: visible[targetIndex]?.id ?? null,
+          targetId: item?.kind === "book" ? item.entry.id : null,
         };
         return;
       }
@@ -1181,14 +1191,14 @@ export function ShelfView(props: ShelfViewProps) {
         geometry.contentTop + Math.floor((targetIndex + gridFolderCount) / geometry.columns) * geometry.rowStep
       );
     },
-    [gridFolderCount, scrollShelfToOffset, virtualizer.gridGeometry, visible]
+    [gridFolderCount, scrollShelfToOffset, virtualizer.gridGeometry, items]
   );
 
   useEffect(() => {
     const pending = pendingLetterTargetRef.current;
     if (!pending || !virtualizer.gridGeometry) return;
     const targetIndex = pending.targetId
-      ? visible.findIndex((entry) => entry.id === pending.targetId)
+      ? items.findIndex(item => item.kind === "book" && item.entry.id === pending.targetId)
       : pending.targetIndex;
     pendingLetterTargetRef.current = null;
     if (targetIndex < 0) return;
@@ -1196,10 +1206,15 @@ export function ShelfView(props: ShelfViewProps) {
     scrollShelfToOffset(
       geometry.contentTop + Math.floor((targetIndex + gridFolderCount) / geometry.columns) * geometry.rowStep
     );
-  }, [gridFolderCount, scrollShelfToOffset, viewMode, virtualizer.gridGeometry, visible]);
+  }, [gridFolderCount, scrollShelfToOffset, viewMode, virtualizer.gridGeometry, items]);
 
   const thumbnailProvider = props.thumbnailProvider ?? legacyThumbnailProvider;
-  const canOrganize = Boolean(props.onApplyOrganization);
+  const renderGroup = (group: ShelfVirtualGroup) => (
+    <ShelfVirtualGroupCard key={`group:${group.groupBy}:${group.key}`} group={group} list={flatMode === "list"}
+      provider={thumbnailProvider} selected={selectionMode ? selectedIds : undefined}
+      onActivate={() => selectionMode ? setSelectedIds(ids => toggleFolderSelection(group.books, ids)) : grouping.open(group)} />
+  );
+  const canOrganize = Boolean(onApplyOrganization);
 
   const deleteTargetFolders = useMemo(() => {
     if (!deleteTargetFolderIds || deleteTargetFolderIds.length === 0) return null;
@@ -1366,15 +1381,15 @@ export function ShelfView(props: ShelfViewProps) {
   const applyFavorite = useCallback(
     async (targets: ShelfEntry[], value: boolean): Promise<boolean> => {
       const hashes = targets.map((e) => e.contentHash ?? e.id);
-      if (hashes.length === 0 || !props.onApplyOrganization) return false;
+      if (hashes.length === 0 || !onApplyOrganization) return false;
       try {
-        await props.onApplyOrganization({ type: "setFavorite", contentHashes: hashes, value });
+        await onApplyOrganization({ type: "setFavorite", contentHashes: hashes, value });
         return true;
       } catch {
         return false;
       }
     },
-    [props.onApplyOrganization]
+    [onApplyOrganization]
   );
 
   const handleToggleFavorite = useCallback(
@@ -1390,7 +1405,7 @@ export function ShelfView(props: ShelfViewProps) {
       // 失败时保留选择，方便直接重试。
       if (await applyFavorite(targets, value)) exitSelection();
     },
-    [applyFavorite, selectedIds, props.entries]
+    [applyFavorite, selectedIds, props.entries, exitSelection]
   );
 
   const scopeRef = useRef(scope);
@@ -1401,8 +1416,7 @@ export function ShelfView(props: ShelfViewProps) {
 
   // 逐级进出文件夹：进入更深一层时新内容浮入，返回时从下方回到原位（page 动效，见 motionKinds.css）。
   const levelPageRef = useRef<HTMLDivElement>(null);
-  const levelDepth = scope.type === "folder" ? currentFolderPath.length : scope.type === "root" ? 0 : -1;
-  const levelKey = scope.type === "folder" ? scope.folderId : scope.type;
+  const levelDepth = currentFolderPath.length + Number(Boolean(activeVirtualGroup));
   const lastLevelRef = useRef({ key: levelKey, depth: levelDepth });
   // 每一层记住自己的滚动位置：进入更深一层从顶部开始，返回时回到离开前的位置（只在本次会话内）。
   const levelScrollRef = useRef(new Map<string, number>());
@@ -1417,7 +1431,7 @@ export function ShelfView(props: ShelfViewProps) {
   useLayoutEffect(() => {
     const last = lastLevelRef.current;
     lastLevelRef.current = { key: levelKey, depth: levelDepth };
-    if (last.key === levelKey || last.depth < 0 || levelDepth < 0) return;
+    if (last.key === levelKey) return;
     const scroller = shelfViewRef.current;
     if (scroller) {
       // 滚动事件是异步派发的：此刻 liveScrollTopRef 仍是上一层的位置，尚未被新内容的高度夹紧。
@@ -1457,6 +1471,7 @@ export function ShelfView(props: ShelfViewProps) {
 
   useDismissLayer(scope.type === "folder", () => setScope(currentFolderParentId === null
     ? { type: "root" } : { type: "folder", folderId: currentFolderParentId }), "workspace");
+  useDismissLayer(Boolean(activeVirtualGroup), grouping.back, "workspace");
   useDismissLayer(selectionMode, exitSelection, "workspace");
   useDismissLayer(bodySearchOpen, leaveBodySearch, "panel");
   useDismissLayer(Boolean(deleteTargets || deleteTargetFolders), handleCancelDelete);
@@ -1489,7 +1504,7 @@ export function ShelfView(props: ShelfViewProps) {
     touchDragPossible,
     onCloseFolderModal: handleCloseFolderModal,
     markDragEnded,
-    onApplyOrganization: props.onApplyOrganization,
+    onApplyOrganization,
     onRequestMergeCreate: handleRequestMergeCreate,
   });
 
@@ -1541,12 +1556,12 @@ export function ShelfView(props: ShelfViewProps) {
       document.removeEventListener("pointercancel", handleDocumentPointerUp, { capture: true });
       document.removeEventListener("click", handleDocumentClickCapture, { capture: true });
     };
-  }, [gestureTail]);
+  }, [gestureTail, draggedEntryRef]);
 
   const handleCreateFolder = useCallback(
     async (name: string, parentId: string | null = null): Promise<string> => {
       const folderId = generateFolderId();
-      await props.onApplyOrganization?.({
+      await onApplyOrganization?.({
         type: "createFolder",
         folderId,
         name,
@@ -1554,7 +1569,7 @@ export function ShelfView(props: ShelfViewProps) {
       });
       if (pendingMergeBooks && pendingMergeBooks.length > 0) {
         const hashes = pendingMergeBooks.map((b) => b.contentHash ?? b.id);
-        await props.onApplyOrganization?.({
+        await onApplyOrganization?.({
           type: "moveBooks",
           folderId,
           contentHashes: hashes,
@@ -1564,24 +1579,24 @@ export function ShelfView(props: ShelfViewProps) {
       setCreateFolderOpen(null);
       return folderId;
     },
-    [pendingMergeBooks, props.onApplyOrganization]
+    [pendingMergeBooks, onApplyOrganization]
   );
 
   const handleRenameFolder = useCallback(
     async (folderId: string, name: string): Promise<void> => {
-      await props.onApplyOrganization?.({
+      await onApplyOrganization?.({
         type: "renameFolder",
         folderId,
         name,
       });
       setRenameFolderTarget(null);
     },
-    [props.onApplyOrganization]
+    [onApplyOrganization]
   );
 
   const handleDissolveFolder = useCallback(
     async (folderId: string): Promise<void> => {
-      await props.onApplyOrganization?.({
+      await onApplyOrganization?.({
         type: "deleteFolder",
         folderId,
       });
@@ -1593,26 +1608,26 @@ export function ShelfView(props: ShelfViewProps) {
         setScope({ type: "root" });
       }
     },
-    [activeFolderModal?.folderId, handleCloseFolderModal, props.onApplyOrganization, scope, setScope]
+    [activeFolderModal?.folderId, handleCloseFolderModal, onApplyOrganization, scope, setScope]
   );
 
   const handleRemoveFromFolder = useCallback(
     async (entry: ShelfEntry): Promise<void> => {
       if (props.busy) return;
-      await props.onApplyOrganization?.({
+      await onApplyOrganization?.({
         type: "moveBooks",
         contentHashes: [entry.contentHash ?? entry.id],
         folderId: null,
       });
     },
-    [props.busy, props.onApplyOrganization]
+    [props.busy, onApplyOrganization]
   );
 
   const handleMoveConfirm = useCallback(
     async (targetFolderId: string | null): Promise<void> => {
       if (!moveDialogTargets || moveDialogTargets.length === 0) return;
       const hashes = moveDialogTargets.map((e) => e.contentHash ?? e.id);
-      await props.onApplyOrganization?.({
+      await onApplyOrganization?.({
         type: "moveBooks",
         contentHashes: hashes,
         folderId: targetFolderId,
@@ -1620,20 +1635,20 @@ export function ShelfView(props: ShelfViewProps) {
       setMoveDialogTargetIds(null);
       if (selectionMode) exitSelection();
     },
-    [moveDialogTargets, props.onApplyOrganization, selectionMode]
+    [moveDialogTargets, onApplyOrganization, selectionMode, exitSelection]
   );
 
   const handleMoveFolderConfirm = useCallback(
     async (targetParentId: string | null): Promise<void> => {
       if (!moveFolderTarget) return;
-      await props.onApplyOrganization?.({
+      await onApplyOrganization?.({
         type: "moveFolder",
         folderId: moveFolderTarget.id,
         parentId: targetParentId,
       });
       setMoveFolderTarget(null);
     },
-    [moveFolderTarget, props.onApplyOrganization]
+    [moveFolderTarget, onApplyOrganization]
   );
 
   const moveDialogFolderOptions = useMemo(() => {
@@ -1709,11 +1724,11 @@ export function ShelfView(props: ShelfViewProps) {
     switch (action) {
       case "open":
         closeMenu({ restoreFocus: false });
-        props.onOpen(entry.id);
+        onOpen(entry.id);
         return;
       case "openInNewTab":
         closeMenu({ restoreFocus: false });
-        props.readerTabs?.onOpenInNewTab(entry.id);
+        readerTabs?.onOpenInNewTab(entry.id);
         return;
       case "select":
         closeMenu({ restoreFocus: false });
@@ -1728,13 +1743,19 @@ export function ShelfView(props: ShelfViewProps) {
         closeMenu();
         setMoveDialogTargetIds([entry.id]);
         return;
+      case "bookInfo":
+      case "manageTags":
+        closeMenu({ immediate: true });
+        if (action === "bookInfo") setInfoId(entry.id);
+        else setTagTargetIds([entry.id]);
+        return;
       case "delete":
         closeMenu();
         requestDelete([entry.id]);
         return;
       case "exportBook":
         closeMenu({ restoreFocus: false });
-        props.onExportBooks?.([entry]);
+        onExportBooks?.([entry]);
         return;
       case "uploadToCloud":
         closeMenu({ restoreFocus: false });
@@ -1742,7 +1763,7 @@ export function ShelfView(props: ShelfViewProps) {
         return;
       case "revealSource":
         closeMenu();
-        props.onRevealSource?.(entry);
+        onRevealSource?.(entry);
         return;
       case "moveToPrivate":
       case "moveToLibrary":
@@ -1770,7 +1791,7 @@ export function ShelfView(props: ShelfViewProps) {
         return;
       }
     }
-  }, [activeFolders, applyFavorite, closeMenu, handleExportFolderBooks, handleOpenFolderModal, handleRemoveFromFolder, handleTouchLongPressSelect, props.onOpen, props.onExportBooks, props.onRevealSource, props.shelfMove, requestDelete]);
+  }, [activeFolders, applyFavorite, closeMenu, handleExportFolderBooks, handleOpenFolderModal, handleRemoveFromFolder, handleTouchLongPressSelect, onOpen, readerTabs, onExportBooks, onRevealSource, props.shelfMove, requestDelete]);
 
   const menuView = useMemo(() => {
     if (!menu || menuTargetGone) return null;
@@ -1803,7 +1824,7 @@ export function ShelfView(props: ShelfViewProps) {
           : folder.name,
         groups: toItems(shelfFolderActions({
           canOpen: true,
-          canExport: Boolean(props.onExportBooks),
+          canExport: Boolean(onExportBooks),
           exportDisabled: bookExportDisabled || count === 0,
           canMove: canOrganize,
         })),
@@ -1821,11 +1842,13 @@ export function ShelfView(props: ShelfViewProps) {
       canSelect: menu.target.surface !== "folderModal" && !selectionMode,
       canFavorite: canOrganize,
       canMove: canOrganize,
+      canShowBookInfo: true,
+      canManageTags: Boolean(props.onUpdateBookTags),
       canRemoveFromFolder: canOrganize,
-      canExport: Boolean(props.onExportBooks),
+      canExport: Boolean(onExportBooks),
       exportDisabled: Boolean(props.saveFileActive || props.lanTransferActive),
       cloudUpload: props.cloudUpload ? { disabled: cloudUploadRunning } : undefined,
-      canReveal: Boolean(props.onRevealSource),
+      canReveal: Boolean(onRevealSource),
       revealDisabled: entry.available === false,
       // The move rebinds the original file, so it waits for the file and for imports.
       shelfMove: props.shelfMove
@@ -1840,13 +1863,13 @@ export function ShelfView(props: ShelfViewProps) {
             <span className="shelf-action-head-cover" aria-hidden="true"><Cover entry={entry} provider={thumbnailProvider} /></span>
             <span className="shelf-action-head-text">
               <span className="shelf-action-head-title">{entry.title}</span>
-              <span className="shelf-action-head-sub">{entry.creator || t("shelf.unknownAuthor")}</span>
+              <span className="shelf-action-head-sub">{formatEntryCreators(entry, t) || t("shelf.unknownAuthor")}</span>
             </span>
           </div>
         : entry.title,
       groups: toItems(actions),
     };
-  }, [activeFolders, bookExportDisabled, canOrganize, cloudUploadRunning, entriesById, folderBooksMap, folderSubtreeBooksMap, menu, menuPending, menuTargetGone, organization, props.busy, props.cloudUpload, props.importActive, props.onExportBooks, props.onRevealSource, props.readerTabs, props.saveFileActive, props.lanTransferActive, props.shelfMove, selectionMode, t, thumbnailProvider, tn]);
+  }, [activeFolders, bookExportDisabled, canOrganize, cloudUploadRunning, entriesById, folderSubtreeBooksMap, menu, menuPending, menuTargetGone, organization, props.busy, props.cloudUpload, props.importActive, onExportBooks, onRevealSource, props.onUpdateBookTags, props.readerTabs, props.saveFileActive, props.lanTransferActive, props.shelfMove, selectionMode, t, thumbnailProvider, tn]);
 
   const openMenuKey = menu && !menuClosing
     ? (menu.target.kind === "book"
@@ -1933,7 +1956,8 @@ export function ShelfView(props: ShelfViewProps) {
     onImportArchive: props.onImportArchive,
     onExportArchive: () => props.onExportArchive?.(),
     libraryServices: props.libraryServices !== false,
-    onExportAllBooks: props.onExportBooks ? () => props.onExportBooks!() : undefined,
+    onRefreshBookMetadata,
+    onExportAllBooks: onExportBooks ? () => onExportBooks() : undefined,
     onImportLegacyArchive: props.onImportLegacyArchive,
     onImportKoreader: props.onImportKoreader,
     onImportReadest: props.onImportReadest,
@@ -2004,6 +2028,8 @@ export function ShelfView(props: ShelfViewProps) {
     moveFolderTarget !== null ||
     dissolveFolderTarget !== null ||
     moveDialogTargetIds !== null ||
+    infoId !== null ||
+    tagTargets !== null ||
     addBooksFolder !== null ||
     deleteTargetIds !== null ||
     deleteTargetFolderIds !== null,
@@ -2112,6 +2138,8 @@ export function ShelfView(props: ShelfViewProps) {
                   lanTransferDisabled={lanTransferImportDisabled}
                   copyToLibrary={props.copyToLibrary}
                   onCopyToLibraryChange={props.onCopyToLibraryChange}
+                  autoSeriesFolder={props.autoSeriesFolder}
+                  onAutoSeriesFolderChange={props.onAutoSeriesFolderChange}
                 />
 
                 <button
@@ -2241,6 +2269,8 @@ export function ShelfView(props: ShelfViewProps) {
                 lanTransferDisabled={lanTransferImportDisabled}
                 copyToLibrary={props.copyToLibrary}
                 onCopyToLibraryChange={props.onCopyToLibraryChange}
+                autoSeriesFolder={props.autoSeriesFolder}
+                onAutoSeriesFolderChange={props.onAutoSeriesFolderChange}
               />
 
               <div className="shelf-view-toggle-group" role="group" aria-label={t("shelfMain.viewToggle")}>
@@ -2306,8 +2336,10 @@ export function ShelfView(props: ShelfViewProps) {
         presentation={isCompactMobile ? "sheet" : "popover"}
         anchor={filterButtonRef.current}
         filters={filters}
-        facets={filterModel.facets}
-        matchingCount={filterModel.entries.length}
+        facets={filterFacets}
+        matchingCount={visible.length}
+        groupBy={groupBy}
+        onGroupByChange={grouping.change}
         onFiltersChange={setFilters}
         onClose={closeFilter}
         sort={sort}
@@ -2560,6 +2592,7 @@ export function ShelfView(props: ShelfViewProps) {
                   { value: "recent", label: t("shelfMain.sort.recent") },
                   { value: "added", label: t("shelfMain.sort.added") },
                   { value: "title", label: t("shelfMain.sort.title") },
+                  { value: "series", label: t("shelfMain.sort.series") },
                   { value: "progress", label: t("shelfMain.sort.progress") },
                 ]}
                 onChange={(val) => setSort(val as ShelfSort)}
@@ -2577,9 +2610,12 @@ export function ShelfView(props: ShelfViewProps) {
                 <option value="recent">{t("shelfMain.sort.recent")}</option>
                 <option value="added">{t("shelfMain.sort.added")}</option>
                 <option value="title">{t("shelfMain.sort.title")}</option>
+                <option value="series">{t("shelfMain.sort.series")}</option>
                 <option value="progress">{t("shelfMain.sort.progress")}</option>
               </select>
             </div>
+            <ShelfSelect className="shelf-group-select" value={groupBy} title={t("shelfMenu.group")} busy={props.busy}
+              options={shelfGroupOptions(t)} onChange={mode => grouping.change(mode as ShelfGroupBy)} />
 
             {!spatial && <button
               className="shelf-icon-btn-zen shelf-density-btn"
@@ -2597,7 +2633,7 @@ export function ShelfView(props: ShelfViewProps) {
       </nav>
 
       {/* 当前文件夹路径栏：返回上一级、可点的各级路径、直属/合计和文件夹操作 */}
-      {scope.type === "folder" && currentFolder && (
+      {activeVirtualGroup ? <ShelfGroupPath group={activeVirtualGroup} onBack={grouping.back} /> : scope.type === "folder" && currentFolder && (
         <>
           <div className={`shelf-folder-path-bar${isCompactMobile ? " is-compact" : ""}`}>
             <button
@@ -2647,6 +2683,8 @@ export function ShelfView(props: ShelfViewProps) {
               </span>
             )}
             <span className="shelf-folder-path-spacer" />
+            {groupBy === "folder" && !spatial && <button className="shelf-folder-series-toggle" type="button"
+              aria-pressed={grouping.folderSeries} onClick={grouping.toggleFolderSeries}>{t("shelfMenu.group.folderSeries")}</button>}
             {!isCompactMobile && (
               <>
                 <button
@@ -2723,7 +2761,7 @@ export function ShelfView(props: ShelfViewProps) {
                       <span>{t("shelfFolder.addBooks.open")}</span>
                     </button>
                   )}
-                  {props.onExportBooks && (
+                  {onExportBooks && (
                     <button
                       className="shelf-folder-menu-item"
                       type="button"
@@ -2789,7 +2827,7 @@ export function ShelfView(props: ShelfViewProps) {
       )}
 
       {/* 生效的筛选：每个维度一个可删除的摘要标签，不逐个列出选中的值 */}
-      <ShelfFilterSummary filters={filters} facets={filterModel.facets} compact={isCompactMobile} onFiltersChange={setFilters} />
+      <ShelfFilterSummary filters={filters} facets={filterFacets} compact={isCompactMobile} onFiltersChange={setFilters} />
 
       {/* 书库刷新失败：已知的卡片和文件夹照常显示，只多一条可重试的提示 */}
       {library.kind === "ready" && library.refreshError && (
@@ -2851,6 +2889,10 @@ export function ShelfView(props: ShelfViewProps) {
               <span>{t("shelfMain.folder.back")}</span>
             </button>
           </div>
+        </ShelfEmptyState>
+      ) : grouping.mode === "tag" && !items.length && filteredEntries.length > 0 ? (
+        <ShelfEmptyState icon={<TagIcon />} title={t("shelf.tags.empty")} hint={t("shelf.tags.hint")}>
+          <button className="shelf-empty-btn" type="button" onClick={() => grouping.change("folder")}>{t("shelfMain.folder.back")}</button>
         </ShelfEmptyState>
       ) : visible.length === 0 && (spatial || visibleFolders.length === 0) ? (
         // Nothing matches: name the cause and offer the way back for each active narrowing.
@@ -2954,7 +2996,9 @@ export function ShelfView(props: ShelfViewProps) {
               <tr className="shelf-table-book-start" style={{ height: `${virtualizer.topPadding}px` }} aria-hidden="true">
                 <td style={{ padding: 0, border: "none" }} />
               </tr>
-              {renderedBooks.map((entry, idx) => {
+              {renderedItems.map((item, idx) => {
+                if (item.kind === "group") return renderGroup(item);
+                const { entry } = item;
                 const actualIndex = virtualizer.isVirtual ? virtualizer.startIndex + idx : idx;
                 const hash = entry.contentHash ?? entry.id;
                 return (
@@ -3012,7 +3056,9 @@ export function ShelfView(props: ShelfViewProps) {
                   onRequestMenu={canOrganize ? requestMenu : undefined}
                 />
               ))}
-              {renderedBooks.map((entry) => {
+              {renderedItems.map(item => {
+                if (item.kind === "group") return renderGroup(item);
+                const { entry } = item;
                 const isDropTargetBook = dropTarget?.type === "book" && dropTarget.id === entry.id;
                 return (
                 <ShelfCard
@@ -3086,6 +3132,12 @@ export function ShelfView(props: ShelfViewProps) {
         />
       )}
 
+      {infoEntry && <ShelfBookInfoDialog entry={infoEntry} provider={thumbnailProvider} onClose={() => setInfoId(null)}
+        onRefreshMetadata={onRefreshBookMetadata && (hash => onRefreshBookMetadata([hash]))}
+        onManageTags={props.onUpdateBookTags && (() => { setInfoId(null); setTagTargetIds([infoEntry.id]); })} />}
+      {tagTargets && props.onUpdateBookTags && <ShelfTagsDialog entries={tagTargets} library={props.entries}
+        onUpdate={props.onUpdateBookTags} onClose={() => setTagTargetIds(null)} />}
+
       {/* 移至文件夹选择器弹层 */}
       {moveDialogTargets && (
         <ShelfMoveDialog
@@ -3154,7 +3206,7 @@ export function ShelfView(props: ShelfViewProps) {
             onOpenBook={props.onOpen}
             onRename={(fId, fName) => setRenameFolderTarget({ id: fId, name: fName })}
             onDissolve={(fId, fName) => setDissolveFolderTarget({ id: fId, name: fName })}
-            onExportBooks={props.onExportBooks ? () => handleExportFolderBooks(folder.id) : undefined}
+            onExportBooks={onExportBooks ? () => handleExportFolderBooks(folder.id) : undefined}
             exportDisabled={bookExportDisabled}
             onImportBooks={props.onImportIntoFolder ? () => importInto(folder) : undefined}
             onAddBooks={canOrganize ? () => setAddBooksFolder(folder) : undefined}
@@ -3174,7 +3226,7 @@ export function ShelfView(props: ShelfViewProps) {
           busy={Boolean(props.busy)}
           onCancel={() => setAddBooksFolder(null)}
           onAdd={async (entryIds) => {
-            await props.onApplyOrganization?.({ type: "moveBooks", contentHashes: entryIds, folderId: addBooksFolder.id });
+            await onApplyOrganization?.({ type: "moveBooks", contentHashes: entryIds, folderId: addBooksFolder.id });
             setAddBooksFolder(null);
           }}
         />
@@ -3199,11 +3251,11 @@ export function ShelfView(props: ShelfViewProps) {
             void (async () => {
               if (bookIds.length > 1) await props.onDeleteMany(bookIds, deleteSourceFiles);
               else if (bookIds.length === 1) await props.onDelete(bookIds[0], deleteSourceFiles);
-              if (orderedFolderIds.length > 0 && props.onApplyOrganization) {
+              if (orderedFolderIds.length > 0 && onApplyOrganization) {
                 setBatchDissolvingFolders(true);
                 try {
                   for (const folderId of orderedFolderIds) {
-                    await props.onApplyOrganization({ type: "deleteFolder", folderId });
+                    await onApplyOrganization({ type: "deleteFolder", folderId });
                     if (activeFolderModal?.folderId === folderId) handleCloseFolderModal();
                   }
                 } catch {
@@ -3271,7 +3323,12 @@ export function ShelfView(props: ShelfViewProps) {
               <FolderIcon />
               <span>{t("shelfMain.dock.move")}</span>
             </button>
-            {(props.onExportArchive || props.onExportBooks || props.cloudUpload || (getRuntimeCapabilities().supportsLanTransfer && props.onOpenLanTransfer)) && <span className="shelf-batch-divider" aria-hidden="true" />}
+            {props.onUpdateBookTags && <button className="shelf-batch-action-btn" type="button"
+              disabled={noneBooksSelected || props.busy || batchDissolvingFolders} title={t("shelf.tags.manage")}
+              onClick={() => setTagTargetIds([...selectedIds])}>
+              <TagIcon /><span>{t("shelfMenu.filter.tag")}</span>
+            </button>}
+            {(props.onExportArchive || onExportBooks || props.cloudUpload || (getRuntimeCapabilities().supportsLanTransfer && props.onOpenLanTransfer)) && <span className="shelf-batch-divider" aria-hidden="true" />}
             {props.onExportArchive && (
               <button
                 className="shelf-batch-action-btn"
@@ -3287,14 +3344,14 @@ export function ShelfView(props: ShelfViewProps) {
                 <span>{t("shelfMain.dock.export")}</span>
               </button>
             )}
-            {props.onExportBooks && (
+            {onExportBooks && (
               <button
                 className="shelf-batch-action-btn"
                 type="button"
                 disabled={noneBooksSelected || props.busy || batchDissolvingFolders || props.saveFileActive || props.lanTransferActive}
                 onClick={() => {
                   const targets = props.entries.filter((e) => selectedIds.has(e.id));
-                  if (targets.length > 0) props.onExportBooks!(targets);
+                  if (targets.length > 0) onExportBooks(targets);
                 }}
                 title={t("bookExport.action.tip")}
               >
@@ -3383,7 +3440,7 @@ export function ShelfView(props: ShelfViewProps) {
       )}
 
       {/* 首字母快速索引轨与吐司 (A-Z Fast Index Rail) */}
-      {!spatial && sort === "title" && visible.length > 5 && (
+      {!spatial && sort === "title" && items.length > 5 && (
         <ShelfAZRail
           letterIndexMap={letterFirstIndexMap}
           onSelectLetter={handleSelectLetter}

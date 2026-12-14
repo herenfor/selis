@@ -1073,6 +1073,7 @@ mod tests {
             fs::create_dir_all(root.join("books")).unwrap();
             fs::create_dir_all(&base).unwrap();
             let meta = ImportedMetadata {
+                rich_meta: None,
                 title: "synthetic".into(),
                 creator: String::new(),
                 language: String::new(),

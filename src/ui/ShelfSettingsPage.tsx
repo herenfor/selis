@@ -22,6 +22,7 @@ import type { ReaderTapRegionSettings } from "./readerTapRouting";
 import { ReadingSettingsContent, useReadingSettingsTitles, type ReadingSettingsProps } from "./ReadingSettings";
 import { SearchIndexCard } from "./SearchPanel";
 import type { ShelfBodySearchProps } from "./ShelfView";
+import { useMetadataRefresh } from "./shelfView/useMetadataRefresh";
 import { ThemeCards } from "./controls/ThemeCards";
 import { Segmented as SegmentedControl } from "./controls/Segmented";
 import { CustomThemeEditor } from "./controls/CustomThemeEditor";
@@ -87,6 +88,7 @@ export interface ShelfSettingsPageProps {
   onImportArchive(): void;
   onExportArchive(): void;
   onExportAllBooks?(): void;
+  onRefreshBookMetadata?(): Promise<number>;
   onImportLegacyArchive?(): void;
   /** Single-book KOReader progress import; absent hides the row. */
   onImportKoreader?(): void;
@@ -248,6 +250,7 @@ export function ShelfSettingsPage(props: ShelfSettingsPageProps) {
   }, [props.open]);
   const editingIndex = editingThemeId && props.customThemes ? props.customThemes.themes.findIndex((item) => item.id === editingThemeId) : -1;
   const [indexBusy, setIndexBusy] = useState(false);
+  const metadata = useMetadataRefresh(props.onRefreshBookMetadata);
   const readingTitles = useReadingSettingsTitles(props);
   const updateDot = useAppUpdateDot();
   const syncDot = useCloudSyncAttention();
@@ -338,6 +341,15 @@ export function ShelfSettingsPage(props: ShelfSettingsPageProps) {
       disabled={archiveBusy || props.importArchiveDisabled} onClick={props.onImportReadest} /> : null,
     props.onImportKoreader ? <SettingsRow key="koreader" icon={ROW_ICONS.import} title={t("koreaderImport.entry")} detail={t("koreaderImport.entry.detail")}
       disabled={archiveBusy || props.importArchiveDisabled} onClick={props.onImportKoreader} /> : null,
+    props.onRefreshBookMetadata && <div key="metadata" className="shelf-settings-row is-metadata">
+      <span className="shelf-settings-row-icon">{ROW_ICONS.scan}</span>
+      <span className="shelf-settings-row-text">
+        <strong>{t("shelfSettings.metadata")}</strong>
+        <small role="status">{metadata.message || t("shelfSettings.metadata.detail")}</small>
+      </span>
+      <button type="button" className="ui-btn" disabled={busy || metadata.refreshing || !props.bookCount}
+        onClick={() => void metadata.refresh()}>{t(metadata.refreshing ? "shelf.metadata.refreshing" : "shelfSettings.metadata.refresh")}</button>
+    </div>,
   ].filter(Boolean);
 
   const body = libraryServices ? props.bodySearch : undefined;

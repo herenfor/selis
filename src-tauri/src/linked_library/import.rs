@@ -442,12 +442,7 @@ pub(super) fn publish_prepared_documents(
         }
     }
 
-    let mut outcome = PublishOutcome {
-        statuses: HashMap::new(),
-        failures: HashMap::new(),
-        bindings_changed: false,
-        records_changed: false,
-    };
+    let mut outcome = PublishOutcome::default();
 
     let reservations = crate::private_shelf::managed_library_copies(root)
         .map_err(NativeImportError::storage_error)?;
@@ -470,6 +465,7 @@ pub(super) fn publish_prepared_documents(
         );
         binding.managed_file_name = name;
         upsert_binding(bindings, binding);
+        outcome.catalog.push((document.content_hash.clone(), document.metadata.rich_meta.clone()));
         outcome.bindings_changed = true;
 
         if preexisting_hashes.contains(&document.content_hash) {
@@ -512,7 +508,7 @@ pub(super) fn persist_import_indexes_for_app(
     if !outcome.bindings_changed && !outcome.records_changed {
         return Ok(());
     }
-    if save_portable_import(app, records, bindings)
+    if save_portable_import(app, records, bindings, &outcome.catalog)
         .map_err(|message| {
             NativeImportError::commit_failed(format!(
                 "正式副本可能已写入，但书库资料和绑定未能提交：{message}；请刷新后重试"
@@ -829,6 +825,7 @@ pub(super) fn run_import_originals(
     else { send_import_progress(&on_progress, &request_id, "committing", total, total); }
 
     let mut grants = Vec::new();
+    let mut catalog = Vec::new();
     let mut retired_uris = Vec::new();
     let mut results = Vec::with_capacity(total);
     for (input_index, result) in prepared.into_iter().enumerate() {
@@ -874,6 +871,7 @@ pub(super) fn run_import_originals(
                         if !existing {
                             records.push(make_managed_record(hash.clone(), document.file_name, &document.metadata));
                         }
+                        catalog.push((hash.clone(), document.metadata.rich_meta));
                         item.status = if existing && relink_hash.is_none() { "duplicate" } else { "saved" }.into();
                         item.record = view_by_hash(&records, &bindings, &thumbnails, hash, &root);
                     }
@@ -883,7 +881,7 @@ pub(super) fn run_import_originals(
         results.push(item);
     }
     if !grants.is_empty() {
-        if save_portable_import(&app, &records, &bindings).map_err(NativeImportError::commit_failed)?.is_none() {
+        if save_portable_import(&app, &records, &bindings, &catalog).map_err(NativeImportError::commit_failed)?.is_none() {
             return Err(NativeImportError::commit_failed("书库资料尚未就绪"));
         }
         for grant in grants { grant.commit(); }
@@ -928,6 +926,7 @@ pub(super) fn import_paths_blocking(
     let mut results = Vec::with_capacity(paths.len());
     let mut bindings_changed = false;
     let mut records_changed = false;
+    let mut catalog = Vec::new();
     for (input_index, raw_path) in paths.into_iter().enumerate() {
         let result = (|| -> Result<(String, ImportedMetadata, PathBuf, FileSnapshot), String> {
             let path = canonical_epub_path(&raw_path)?;
@@ -980,6 +979,7 @@ pub(super) fn import_paths_blocking(
                     upsert_binding(&mut bindings, binding);
                     bindings_changed = true;
                 }
+                catalog.push((hash.clone(), metadata.rich_meta));
                 if records.iter().any(|record| record.content_hash == hash) {
                     results.push(ImportItemResult {
                         input_index,
@@ -1047,6 +1047,7 @@ pub(super) fn import_paths_blocking(
         &app,
         &root,
         &PublishOutcome {
+            catalog,
             bindings_changed,
             records_changed,
             ..Default::default()

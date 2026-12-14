@@ -313,6 +313,8 @@ export const ShelfWorkspaceShell = memo(function ShelfWorkspaceShell({
         // Android keeps originals only for 导入书, so its one switch lives in settings.
         copyToLibrary={libraryServices && importEntryCopyChoiceSupported() ? libraryCopyChoice(workspaceLibrary.librarySettings) : undefined}
         onCopyToLibraryChange={workspaceLibrary.handleCopyToLibraryChange}
+        autoSeriesFolder={workspaceLibrary.autoSeriesFolder}
+        onAutoSeriesFolderChange={workspaceLibrary.onAutoSeriesFolderChange}
         onLibraryLocationChanged={workspaceLibrary.handleLibraryLocationChanged}
         onOpenLanTransfer={runtime.supportsLanTransfer && libraryServices ? workspaceLibrary.handleOpenLanSave : undefined}
         theme={settings.theme}
@@ -359,6 +361,8 @@ export const ShelfWorkspaceShell = memo(function ShelfWorkspaceShell({
         onExportArchive={libraryServices ? workspaceLibrary.handleExportArchive : undefined}
         onExportBooks={isNativeDesktopOrAndroid && libraryServices ? handleExportBooks : undefined}
         onRevealSource={runtime.supportsRevealSource && libraryServices ? workspaceLibrary.handleRevealSource : undefined}
+        onUpdateBookTags={workspaceLibrary.handleUpdateBookTags}
+        onRefreshBookMetadata={workspaceLibrary.handleRefreshBookMetadata}
         cloudUpload={runtime.supportsCloudSync && libraryServices && shelfSpaces.space.kind !== "private"}
         shelfMove={shelfMove}
         onImportArchive={workspaceLibrary.handleImportArchive}

@@ -167,6 +167,12 @@ export function DotsVerticalIcon() {
   );
 }
 
+export function TagIcon() {
+  return <svg className="shelf-svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinejoin="round" aria-hidden="true">
+    <path d="M3 3h9l10 10-9 9L3 12Z" /><circle cx="8" cy="8" r="1.5" />
+  </svg>;
+}
+
 export function FolderIcon() {
   return (
     <svg className="shelf-svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -290,6 +296,8 @@ export function shelfActionIcon(id: ShelfActionId): ReactNode {
     case "open": return <BookLogoIcon />;
     case "openInNewTab": return <NewTabIcon />;
     case "select": return <CheckListIcon />;
+    case "bookInfo": return <BookOpenIcon />;
+    case "manageTags": return <TagIcon />;
     case "favorite": return <StarIcon />;
     case "unfavorite": return <StarIcon filled />;
     case "exportBook": return <ExportIcon />;

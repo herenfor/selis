@@ -30,6 +30,7 @@ import {
 import type {
   Book,
   BookIssue,
+  BookRichMetadata,
   BookOptions,
   ManifestItem,
   Resource,
@@ -442,6 +443,30 @@ export async function loadBookSelective(
   return loadBookSelectiveWithArchive(archiveClient, options);
 }
 
+async function readPackage(archive: ArchiveClient) {
+  const references = detectArchiveReferences(archive.directory);
+  const paths = ["META-INF/container.xml", "mimetype"].filter((p) => archive.directory.has(p));
+  const initFiles = paths.length ? await archive.extract(paths) : new Map<string, Uint8Array>();
+  const container = initFiles.get("META-INF/container.xml");
+  const opfPath = archiveRootPath(references, await assertContainer(container ? bytesToText(container) : null));
+  const opfFiles = archive.directory.has(opfPath) ? await archive.extract([opfPath]) : new Map<string, Uint8Array>();
+  const opfData = opfFiles.get(opfPath);
+  if (!opfData) throw new EpubFormatError("epub.missing-opf", opfPath);
+  const doc = await parseXmlText(bytesToText(opfData), "application/xml");
+  assertParsedOpf(!hasParserError(doc), opfPath);
+  return { references, initFiles, opfPath, opfFiles, parsed: parseOpf(doc.documentElement) };
+}
+
+/** 补扫只解压包声明和 OPF。 */
+export async function readEpubRichMetadata(bytes: Uint8Array): Promise<BookRichMetadata | undefined> {
+  const archive = await createArchiveClient(bytes);
+  try {
+    return (await readPackage(archive)).parsed.metadata.richMeta;
+  } finally {
+    archive.close();
+  }
+}
+
 /**
  * 按需解压加载 EPUB，归档客户端由调用方提供。返回的 Book 持有归档所有权；
  * 本函数在加载失败时关闭归档。Android 原生路径用它避免整本 EPUB 跨 IPC。
@@ -451,28 +476,9 @@ export async function loadBookSelectiveWithArchive(
   options: BookOptions = {}
 ): Promise<Book> {
   const issues: BookIssue[] = [];
-  const references = detectArchiveReferences(archiveClient.directory);
 
   try {
-    const initPaths: string[] = [];
-    if (archiveClient.directory.has("META-INF/container.xml")) initPaths.push("META-INF/container.xml");
-    if (archiveClient.directory.has("mimetype")) initPaths.push("mimetype");
-    const initFiles = initPaths.length > 0
-      ? await archiveClient.extract(initPaths)
-      : new Map<string, Uint8Array>();
-    const containerData = initFiles.get("META-INF/container.xml");
-    const opfPath = archiveRootPath(
-      references,
-      await assertContainer(containerData ? bytesToText(containerData) : null),
-    );
-    const opfFiles = archiveClient.directory.has(opfPath)
-      ? await archiveClient.extract([opfPath])
-      : new Map<string, Uint8Array>();
-    const opfData = opfFiles.get(opfPath);
-    if (!opfData) throw new EpubFormatError("epub.missing-opf", opfPath);
-    const opfDoc = await parseXmlText(bytesToText(opfData), "application/xml");
-    assertParsedOpf(!hasParserError(opfDoc), opfPath);
-    const parsed = parseOpf(opfDoc.documentElement);
+    const { references, initFiles, opfPath, opfFiles, parsed } = await readPackage(archiveClient);
     assertSpine(parsed.spine.length);
     issues.push(...parsed.issues);
 

@@ -24,9 +24,11 @@ use std::{path::Path, time::Duration};
 // 9: offline PDF source metadata and progress anchors.
 // 10: local reading-letter daily activity table (`reading_activity`). 9 -> 10 backs
 //     up via Backup API, adds `reading_activity`, and updates user_version without rewriting rows.
-const SCHEMA_VERSION: i64 = 10;
+// 11: derived book metadata and user tags, local to each shelf.
+const SCHEMA_VERSION: i64 = 11;
 const DIRECTORY_TABLE: &str = "directory_bindings";
 const READING_ACTIVITY_TABLE: &str = "reading_activity";
+const CATALOG_TABLE: &str = "book_local_catalog";
 const TABLES: &[(&str, &str)] = &[
     (
         "book_meta",
@@ -78,6 +80,13 @@ const TABLES: &[(&str, &str)] = &[
                  last_minute INTEGER,
                  PRIMARY KEY (date_key, book_hash))",
     ),
+    (
+        CATALOG_TABLE,
+        "CREATE TABLE book_local_catalog (hash TEXT PRIMARY KEY NOT NULL,
+                 meta_version INTEGER NOT NULL,
+                 rich_meta_json TEXT,
+                 tags_json TEXT)",
+    ),
 ];
 
 fn normalized_ddl(sql: &str) -> String {
@@ -128,8 +137,10 @@ pub(super) fn initialize(connection: &mut Connection) -> PortableResult<()> {
     let fresh = version == 0 && objects.is_empty();
     let has_directory = objects.iter().any(|(name, _, _)| name == DIRECTORY_TABLE);
     let has_reading_activity = objects.iter().any(|(name, _, _)| name == READING_ACTIVITY_TABLE);
+    let has_catalog = objects.iter().any(|(name, _, _)| name == CATALOG_TABLE);
     let missing_optional = usize::from(!has_directory && version == 0)
-        + usize::from(!has_reading_activity && version < SCHEMA_VERSION);
+        + usize::from(!has_reading_activity && version < 10)
+        + usize::from(!has_catalog && version < 11);
     let known = objects.len() == TABLES.len() - missing_optional
         && objects.iter().all(|(name, kind, sql)| {
             kind == "table"
@@ -137,10 +148,7 @@ pub(super) fn initialize(connection: &mut Connection) -> PortableResult<()> {
                     name == expected_name && normalized_ddl(sql) == normalized_ddl(ddl)
                 })
         });
-    if !fresh
-        && (!known
-            || !matches!(version, 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | SCHEMA_VERSION))
-    {
+    if !fresh && (!known || !(0..=SCHEMA_VERSION).contains(&version)) {
         return Err(PortableError::unrecognized_database_format(
             "本机资料库结构无法识别，原资料已保留",
         ));
@@ -158,6 +166,7 @@ pub(super) fn initialize(connection: &mut Connection) -> PortableResult<()> {
         if fresh
             || (!has_directory && *name == DIRECTORY_TABLE)
             || (!has_reading_activity && *name == READING_ACTIVITY_TABLE)
+            || (!has_catalog && *name == CATALOG_TABLE)
         {
             transaction.execute_batch(ddl)?;
         }
@@ -276,6 +285,27 @@ mod schema_version_tests {
                     .starts_with(&prefix)
             })
             .collect()
+    }
+
+    #[test]
+    fn v10_adds_empty_catalog_and_preserves_reading_activity() {
+        let (dir, path) = test_db();
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch(include_str!("testdata/local-schema-v1.sql")).unwrap();
+        db.execute_batch(TABLES.iter().find(|(name, _)| *name == READING_ACTIVITY_TABLE).unwrap().1).unwrap();
+        db.execute_batch("PRAGMA user_version=10;
+            INSERT INTO reading_activity VALUES ('2025-01-01','a',90,'[]',NULL,NULL);").unwrap();
+        drop(PortableStore::open(&path).unwrap());
+        let copy = std::fs::read_dir(dir.path()).unwrap().flatten()
+            .find(|f| f.file_name().to_string_lossy().contains(".before-v11-")).unwrap();
+        let backup = Connection::open(copy.path()).unwrap();
+        for (conn, expected) in [(&db, 11), (&backup, 10)] {
+            assert_eq!(conn.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), expected);
+            assert_eq!(conn.query_row("SELECT seconds FROM reading_activity", [], |r| r.get::<_, i64>(0)).unwrap(), 90);
+            assert_eq!(conn.query_row("SELECT count(*) FROM book_meta", [], |r| r.get::<_, i64>(0)).unwrap(), 3);
+        }
+        assert_eq!(db.query_row("SELECT count(*) FROM book_local_catalog", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+        assert!(!backup.table_exists(None, CATALOG_TABLE).unwrap());
     }
 
     #[test]

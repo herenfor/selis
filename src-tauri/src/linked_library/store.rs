@@ -580,6 +580,7 @@ pub(super) fn save_portable_import(
     app: &AppHandle,
     records: &[LinkedLibraryRecord],
     bindings: &[DeviceBinding],
+    catalog: &[crate::book_catalog::MetadataRow],
 ) -> Result<Option<()>, String> {
     let values = records
         .iter()
@@ -604,7 +605,7 @@ pub(super) fn save_portable_import(
         .collect();
     crate::portable_state_commands::with_existing_store(app, |store| {
         store
-            .publish_linked_imports(values, rows, visible, is_new)
+            .publish_linked_imports(values, rows, visible, is_new, catalog)
             .map(|_| ())
     })
     .map_err(|error| error.to_string())

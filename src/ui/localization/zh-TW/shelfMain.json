@@ -98,6 +98,7 @@
   "shelfMain.sort.recent": "排序：最近閱讀",
   "shelfMain.sort.added": "排序：最近新增",
   "shelfMain.sort.title": "排序：書名排序",
+  "shelfMain.sort.series": "排序：按系列",
   "shelfMain.sort.progress": "排序：閱讀進度",
   "shelfMain.density.comfortable": "舒適",
   "shelfMain.density.standard": "標準",

@@ -48,6 +48,7 @@ import type {
 } from "../../core/portableState/portable-state-types";
 import { sameJsonValue, visibleVersions, type Stamp, type Version } from "../../core/portableState/portable-register-core";
 import { planLegacyShelfMigration } from "./legacyShelf";
+import { bookCatalogStore, mergeCatalogIntoEntries } from "../shelf/bookCatalogStore";
 import { projectBookmarkAnnotation, projectShelfEntriesFromState, projectShelfEntry } from "./projection";
 import { PortableStateError } from "./service";
 import type { PortableActivationResult, PortableMergeOptions, PortableStateDataService } from "./dataService";
@@ -298,6 +299,9 @@ export class PortableShelfStore implements ShelfStore {
     const previous = this.localEntriesById.get(entry.id);
     if (previous) {
       const previousHash = hashForLocalEntry(previous);
+      if (previousHash === hashForLocalEntry(entry) && ((!entry.richMeta && previous.richMeta) || (!entry.tags && previous.tags))) {
+        entry = { ...entry, richMeta: entry.richMeta ?? previous.richMeta, tags: entry.tags ?? previous.tags };
+      }
       if (previousHash && this.localIdByHash.get(previousHash) === entry.id) {
         this.localIdByHash.delete(previousHash);
       }
@@ -361,7 +365,8 @@ export class PortableShelfStore implements ShelfStore {
 
   private async localEntries(): Promise<ShelfEntry[]> {
     const epoch = this.localCacheEpoch;
-    const entries = await this.legacy.list();
+    const [local, catalog] = await Promise.all([this.legacy.list(), bookCatalogStore.list(this)]);
+    const entries = mergeCatalogIntoEntries(local, catalog);
     // 并发写/删已推进缓存代数时拒绝用迟到的旧列表快照覆盖缓存，避免复活已删条目。
     if (this.localCacheEpoch === epoch) {
       this.cacheLocalEntries(entries);
@@ -499,9 +504,12 @@ export class PortableShelfStore implements ShelfStore {
 
   async importPaths(paths: string[], copyToLibrary?: boolean): Promise<LinkedImportBatchResult> {
     const batch = await this.legacy.importPaths(paths, copyToLibrary);
-    const records = batch.results
-      .filter((item) => item.record && (item.status === "saved" || item.status === "duplicate"))
-      .map((item) => item.record!);
+    const records = mergeCatalogIntoEntries(
+      batch.results
+        .filter((item) => item.record && (item.status === "saved" || item.status === "duplicate"))
+        .map((item) => item.record!),
+      await bookCatalogStore.list(this),
+    );
     for (const record of records) {
       this.cacheLocalEntry(record);
     }
@@ -524,6 +532,7 @@ export class PortableShelfStore implements ShelfStore {
 
   async importRecords(records: ShelfEntry[]): Promise<ShelfEntry[]> {
     if (records.length === 0) return [];
+    records = mergeCatalogIntoEntries(records, await bookCatalogStore.list(this));
     for (const record of records) {
       this.cacheLocalEntry(record);
     }

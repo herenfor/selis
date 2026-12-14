@@ -1,8 +1,11 @@
 import type { XmlElementLike, XmlNodeLike } from "./xml";
 import { childElements, findElements, localNameOf } from "./xml";
 import type {
+  BookCreator,
   BookIssue,
   BookMetadata,
+  BookRichMetadata,
+  BookSeries,
   GuideRef,
   ManifestItem,
   SpineItem,
@@ -26,14 +29,7 @@ export interface ParsedOpf {
 }
 
 const DC_FIELDS = [
-  "title",
-  "language",
-  "creator",
-  "publisher",
-  "contributor",
   "date",
-  "description",
-  "subject",
   "rights",
   "source",
   "type",
@@ -46,6 +42,100 @@ function attr(el: XmlElementLike, name: string): string {
   return el.getAttribute(name) ?? "";
 }
 
+function series(name: string, source: BookSeries["source"], positionRaw?: string): BookSeries {
+  const result: BookSeries = { name, source };
+  if (positionRaw) {
+    result.positionRaw = positionRaw;
+    const position = Number(positionRaw);
+    if (/^\d+(?:\.\d+)?$/.test(positionRaw) && Number.isFinite(position)) {
+      result.positionNum = position;
+    }
+  }
+  return result;
+}
+
+function parseMetadata(children: XmlElementLike[], uid: string, metaPairs: ParsedOpf["metaPairs"]): BookMetadata {
+  const metadata: BookMetadata = { title: "", identifier: "", language: "" };
+  // refines 可以出现在目标节点之前或之后。空标签不覆盖有效角色。
+  const refinements = new Map<string, string>();
+  const calibre = new Map<string, string>();
+  for (const el of children) {
+    if (localNameOf(el) !== "meta") continue;
+    const ref = attr(el, "refines").trim();
+    const text = (el.textContent ?? "").trim();
+    const prop = attr(el, "property");
+    const name = attr(el, "name");
+    const content = attr(el, "content");
+    if (prop === "dcterms:modified") metadata.modified = text;
+    metaPairs.push({ name: prop || name || "meta", content: prop ? text : content || text });
+    if (ref.startsWith("#") && ref.length > 1 && prop && text) {
+      const key = `${ref.slice(1)}:${prop}`;
+      if (!refinements.has(key)) refinements.set(key, text);
+    }
+    if (name.startsWith("calibre:") && content.trim() && !calibre.has(name)) calibre.set(name, content.trim());
+  }
+
+  let uniqueIdentifier: string | undefined;
+  const rich: BookRichMetadata = { creators: [] };
+  const subjects = new Set<string>();
+  let priority = Infinity;
+  for (const el of children) {
+    const name = localNameOf(el);
+    if (name === "identifier") {
+      const text = (el.textContent ?? "").replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
+      if (uid && attr(el, "id") === uid) uniqueIdentifier ??= text;
+      metadata.identifier ||= text;
+      continue;
+    }
+    const text = el.textContent?.trim();
+    if (!text) continue;
+    const id = attr(el, "id");
+    const refined = (property: string) => refinements.get(`${id}:${property}`);
+    if (name === "title" || name === "language") {
+      metadata[name] ||= text;
+    } else if (name === "creator" || name === "contributor") {
+      const role = (refined("role") || attr(el, "opf:role") || attr(el, "role")).trim().toLowerCase() || undefined;
+      if (name === "contributor" && !role) continue;
+      const people = name === "creator" ? rich.creators : (rich.contributors ??= []);
+      if (!people.some((p) => p.name === text && p.role === role)) {
+        people.push(role ? { name: text, role } : { name: text });
+      }
+    } else if (name === "meta" && attr(el, "property") === "belongs-to-collection") {
+      const type = refined("collection-type")?.toLowerCase();
+      const rank = type === "series" ? 0 : !type ? 1 : type === "set" ? 2 : 3;
+      if (rank < priority) {
+        priority = rank;
+        rich.series = series(text, "epub3", refined("group-position"));
+      }
+    } else if (name === "subject") {
+      metadata.subject = text;
+      for (const subject of text.split(/[,，;；]/).map((s) => s.trim())) if (subject) subjects.add(subject);
+    } else if (name === "publisher") {
+      rich.publisher ??= text;
+    } else if (name === "description" && !rich.description) {
+      const plain = text.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+      if (plain) rich.description = Array.from(plain).slice(0, 1000).join("");
+    } else if ((DC_FIELDS as readonly string[]).includes(name)) {
+      metadata[name] = text;
+    }
+  }
+  metadata.title ||= "未命名书籍";
+  metadata.identifier = uniqueIdentifier ?? metadata.identifier;
+  const otherRole = ({ role }: BookCreator) => Number(!!role && role !== "aut");
+  rich.creators.sort((a, b) => otherRole(a) - otherRole(b));
+  if (subjects.size) rich.subjects = [...subjects];
+  const fallback = calibre.get("calibre:series");
+  if (!rich.series && fallback) rich.series = series(fallback, "calibre", calibre.get("calibre:series_index"));
+  if (rich.creators.length) metadata.creator = [...new Set(rich.creators.map((c) => c.name))].join(" · ");
+  if (rich.contributors) metadata.contributor = rich.contributors.map((c) => c.name).join(" · ");
+  if (rich.publisher) metadata.publisher = rich.publisher;
+  if (rich.description) metadata.description = rich.description;
+  if (rich.creators.length || rich.contributors || rich.series || rich.subjects || rich.publisher || rich.description) {
+    metadata.richMeta = rich;
+  }
+  return metadata;
+}
+
 /** 解析 OPF 包文档。doc 为已解析的 XML Document。 */
 export function parseOpf(root: XmlNodeLike): ParsedOpf {
   const issues: BookIssue[] = [];
@@ -56,54 +146,10 @@ export function parseOpf(root: XmlNodeLike): ParsedOpf {
   const versionDeclared = /^\d+(?:\.\d+)?$/.test(versionAttr);
   const version: 2 | 3 = versionAttr.startsWith("2") ? 2 : 3;
 
-  const metadata: BookMetadata = {
-    title: "未命名书籍",
-    identifier: "",
-    language: "",
-  };
-  const metaPairs: Array<{ name: string; content: string }> = [];
-
   // ---- metadata ----
+  const metaPairs: ParsedOpf["metaPairs"] = [];
   const metaEl = findElements(packageEl, "metadata")[0];
-  if (metaEl) {
-    const uid = attr(packageEl, "unique-identifier");
-    let uniqueIdentifier: string | undefined;
-    for (const child of childElements(metaEl)) {
-      const name = localNameOf(child);
-      if (name === "meta") {
-        const prop = attr(child, "property");
-        const content = (child.textContent ?? "").trim();
-        if (prop) {
-          // EPUB 3：property/refines
-          if (prop === "dcterms:modified") metadata.modified = content;
-          metaPairs.push({ name: prop, content });
-        } else {
-          const n = attr(child, "name");
-          const c = attr(child, "content");
-          metaPairs.push({ name: n || name, content: c || content });
-        }
-        continue;
-      }
-      if (name === "identifier") {
-        const text = (child.textContent ?? "").replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
-        if (uid && attr(child, "id") === uid) uniqueIdentifier ??= text;
-        metadata.identifier ||= text;
-        continue;
-      }
-      if ((DC_FIELDS as readonly string[]).includes(name)) {
-        const text = (child.textContent ?? "").trim();
-        if (text) {
-          if (name === "title") metadata.title = text;
-          // Keep browser and native linked-import metadata deterministic when
-          // an OPF contains more than one dc:language: both use the first
-          // non-empty declaration.
-          else if (name === "language" && !metadata.language) metadata.language = text;
-          else metadata[name] = text;
-        }
-      }
-    }
-    metadata.identifier = uniqueIdentifier ?? metadata.identifier;
-  }
+  const metadata = parseMetadata(metaEl ? childElements(metaEl) : [], attr(packageEl, "unique-identifier"), metaPairs);
 
   // ---- manifest ----
   const manifest = new Map<string, ManifestItem>();

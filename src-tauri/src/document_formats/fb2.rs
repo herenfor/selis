@@ -2,6 +2,7 @@
 //! Two passes keep only the chapter/resource catalog in memory. Binary payloads
 //! bypass quick-xml's text-event buffer and are decoded directly into ZIP entries.
 use super::escape;
+use crate::book_catalog::{BookCreator, BookRichMetadata, BookSeries, SeriesSource};
 use crate::linked_library::ImportedMetadata;
 use std::{
     collections::{HashMap, HashSet},
@@ -80,8 +81,9 @@ struct Catalog {
     image_nodes: HashMap<String, usize>,
     title: String,
     language: String,
-    authors: Vec<String>,
+    rich: BookRichMetadata,
     author: String,
+    genre: String,
     identifier: String,
     cover: Option<String>,
 }
@@ -106,7 +108,8 @@ impl Catalog {
             } else {
                 self.title.trim().into()
             },
-            creator: self.authors.join(", "),
+            creator: self.rich.creator(),
+            rich_meta: self.rich.clone().nonempty(),
             language: self.language.trim().into(),
             spine: self
                 .chapters
@@ -169,6 +172,12 @@ impl Visitor for Catalog {
                 self.section_stack.push(index);
             }
         }
+        if name == "sequence" && self.rich.series.is_none()
+            && self.stack.last().is_some_and(|s| s == "title-info")
+            && let Some(name) = attrs.get("name").filter(|s| !s.trim().is_empty())
+        {
+            self.rich.series = Some(BookSeries::new(name, SeriesSource::Fb2, attrs.get("number").map(String::as_str)));
+        }
         if name == "image"
             && self.stack.last().is_some_and(|s| s == "coverpage")
             && self.stack.iter().any(|s| s == "title-info")
@@ -199,6 +208,7 @@ impl Visitor for Catalog {
         if self.stack.iter().any(|s| s == "title-info") {
             match tag {
                 "book-title" => self.title.push_str(text),
+                "genre" => self.genre.push_str(text),
                 "lang" => self.language.push_str(text),
                 "first-name" | "middle-name" | "last-name" | "nickname"
                     if self.stack.iter().any(|s| s == "author") =>
@@ -237,10 +247,17 @@ impl Visitor for Catalog {
         {
             self.author.push(' ');
         }
+        if name == "genre" {
+            let genre = self.genre.trim().to_owned();
+            if !genre.is_empty() && !self.rich.subjects.contains(&genre) {
+                self.rich.subjects.push(genre);
+            }
+            self.genre.clear();
+        }
         if name == "author" && self.stack.iter().any(|s| s == "title-info") {
             let author = self.author.split_whitespace().collect::<Vec<_>>().join(" ");
-            if !author.is_empty() {
-                self.authors.push(author);
+            if !author.is_empty() && !self.rich.creators.iter().any(|c| c.name == author) {
+                self.rich.creators.push(BookCreator { name: author, role: None });
             }
             self.author.clear();
         }
@@ -280,6 +297,12 @@ fn catalog(source: &mut (impl Read + Seek)) -> Result<Catalog> {
 pub(super) fn inspect(source: impl Read + Seek, fallback: &str) -> Result<ImportedMetadata> {
     let mut source = xml_source(source)?;
     Ok(catalog(&mut source)?.metadata(fallback))
+}
+
+pub(crate) fn read_rich_metadata(path: &std::path::Path) -> Result<Option<BookRichMetadata>> {
+    let mut catalog = Catalog::default();
+    xml::walk_description(File::open(path).map_err(error)?, &mut catalog)?;
+    Ok(catalog.rich.nonempty())
 }
 
 struct Cover<'a> {

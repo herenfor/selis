@@ -403,7 +403,7 @@ mod tests {
                     "contentHash": hash, "title": "Book", "creator": "Author", "fileName": "book.epub",
                     "addedAtMs": 1, "lastReadAtMs": 0, "spineIndex": 0, "page": 0, "progressPct": 0, "isNew": true,
                 })],
-                vec![(hash.clone(), "{}".into())], vec![hash.clone()], vec![],
+                vec![(hash.clone(), "{}".into())], vec![hash.clone()], vec![], &[],
             ).unwrap();
         }
         public.with_connection_mut(|conn| {

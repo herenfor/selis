@@ -1,5 +1,5 @@
 //! Source-format inspection and ephemeral reading resources. Original bytes are never rewritten.
-mod fb2;
+pub(crate) mod fb2;
 pub(crate) mod kindle;
 use crate::linked_library::ImportedMetadata;
 use serde::Serialize;
@@ -150,12 +150,13 @@ pub(crate) fn inspect_reader<R: Read + Seek + Send>(
         let mut header = Vec::with_capacity(1024);
         reader.take(1024).read_to_end(&mut header).map_err(|e| e.to_string())?;
         if !header.windows(5).any(|w| w == b"%PDF-") { return Err("不是有效的 PDF 文件".into()); }
-        return Ok(ImportedMetadata { title, creator: String::new(), language: String::new(),
+        return Ok(ImportedMetadata { title, creator: String::new(), language: String::new(), rich_meta: None,
             spine: vec!["__reader__/pdf.xhtml".into()], cover_zip_path: None, cover_mime: String::new() });
     }
     if text(file_name) {
         // Import never decodes or duplicates a whole text book. The reader builds its resources on demand.
         return Ok(ImportedMetadata {
+            rich_meta: None,
             title,
             creator: String::new(),
             language: String::new(),
@@ -204,6 +205,7 @@ pub(crate) fn inspect_reader<R: Read + Seek + Send>(
     }
     .to_owned();
     Ok(ImportedMetadata {
+        rich_meta: None,
         title,
         creator: String::new(),
         language: String::new(),

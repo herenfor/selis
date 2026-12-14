@@ -599,7 +599,7 @@ fn readest_session_commits_in_batches_until_cancelled() {
 }
 
 fn bundle_original(hash: &str) -> (serde_json::Value, String, String, Option<String>) {
-    let metadata = crate::linked_library::ImportedMetadata { title: "New synthetic".into(), creator: "".into(), language: "".into(), spine: vec!["chapter.xhtml".into()], cover_zip_path: None, cover_mime: "".into() };
+    let metadata = crate::linked_library::ImportedMetadata { title: "New synthetic".into(), creator: "".into(), language: "".into(), rich_meta: None, spine: vec!["chapter.xhtml".into()], cover_zip_path: None, cover_mime: "".into() };
     (serde_json::to_value(crate::linked_library::make_managed_record(hash.into(), "new.epub".into(), &metadata)).unwrap(), hash.into(), "{}".into(), None)
 }
 fn pending_target(store: &PortableStore, hash: &str) -> ReadestTarget {

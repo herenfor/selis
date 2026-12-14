@@ -1,6 +1,8 @@
 //! EPUB metadata and bounded XML/cover entry parsing.
 
 use super::{ImportedMetadata, MAX_XML_BYTES};
+use crate::book_catalog::{BookCreator, BookRichMetadata, BookSeries, SeriesSource};
+use indexmap::IndexSet;
 use quick_xml::events::Event;
 use quick_xml::{Reader, XmlVersion};
 use std::collections::HashMap;
@@ -17,10 +19,11 @@ struct OpfManifestItem {
     properties: String,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct ParsedOpfMetadata {
     title: String,
     creator: String,
+    rich_meta: Option<BookRichMetadata>,
     language: String,
     spine: Vec<String>,
     manifest: Vec<OpfManifestItem>,
@@ -125,138 +128,154 @@ fn parse_container(xml: &[u8]) -> Result<String, String> {
     }
 }
 
-fn parse_opf(xml: &[u8], opf_path: &str) -> Result<ParsedOpfMetadata, String> {
-    let mut reader = Reader::from_reader(xml);
-    // Preserve spaces across entity/Text event boundaries; trim the completed
-    // field below, rather than replacing it with the final XML text event.
-    let mut buffer = Vec::new();
-    let base = opf_path
-        .rsplit_once('/')
-        .map(|(parent, _)| parent)
-        .unwrap_or("");
-    let mut title = String::new();
-    let mut creator = String::new();
-    let mut language = String::new();
-    let mut capture: Option<&str> = None;
-    let mut manifest = Vec::new();
-    let mut manifest_indexes = HashMap::new();
-    let mut spine_ids = Vec::new();
-    let mut epub2_cover_id: Option<String> = None;
+// Match DOM textContent, including CDATA, nested text and XML references.
+fn element_text(reader: &mut Reader<&[u8]>) -> quick_xml::Result<String> {
+    let mut text = String::new();
+    let mut depth = 0;
     loop {
-        match reader.read_event_into(&mut buffer) {
-            Ok(Event::Start(event)) => {
-                let event_name = event.name();
-                let name = xml_name(event_name.into_inner());
-                capture = match name {
-                    "title" if title.is_empty() => Some("title"),
-                    "creator" if creator.is_empty() => Some("creator"),
-                    "language" if language.is_empty() => Some("language"),
-                    _ => None,
-                };
-                if name == "item" {
-                    if let (Some(id), Some(href)) = (
-                        xml_attr(&event, "id"),
-                        xml_attr(&event, "href"),
-                    ) {
-                        let media = xml_attr(&event, "media-type").unwrap_or_default();
-                        let properties =
-                            xml_attr(&event, "properties").unwrap_or_default();
-                        let index = manifest.len();
-                        manifest.push(OpfManifestItem {
-                            id: id.clone(),
-                            href,
-                            media_type: media,
-                            properties,
-                        });
-                        manifest_indexes.insert(id, index);
-                    }
-                } else if name == "itemref" {
-                    if let Some(idref) = xml_attr(&event, "idref") {
-                        if xml_attr(&event, "linear").as_deref() != Some("no") {
-                            spine_ids.push(idref);
-                        }
-                    }
-                } else if name == "meta"
-                    && xml_attr(&event, "name").as_deref() == Some("cover")
-                {
-                    epub2_cover_id = xml_attr(&event, "content");
+        match reader.read_event()? {
+            Event::Start(_) => depth += 1,
+            Event::End(_) if depth == 0 => break,
+            Event::End(_) => depth -= 1,
+            Event::Text(t) => text.push_str(&t.xml_content(XmlVersion::Implicit1_0)),
+            Event::CData(t) => text.push_str(&t.xml_content(XmlVersion::Implicit1_0)),
+            Event::GeneralRef(r) => {
+                if let Some(ch) = r.resolve_char_ref()? {
+                    text.push(ch);
+                } else if let Some(value) = quick_xml::escape::resolve_xml_entity(&r.into_inner()) {
+                    text.push_str(value);
                 }
             }
-            Ok(Event::Empty(event)) => {
-                let event_name = event.name();
-                let name = xml_name(event_name.into_inner());
-                if name == "item" {
-                    if let (Some(id), Some(href)) = (
-                        xml_attr(&event, "id"),
-                        xml_attr(&event, "href"),
-                    ) {
-                        let media = xml_attr(&event, "media-type").unwrap_or_default();
-                        let properties =
-                            xml_attr(&event, "properties").unwrap_or_default();
-                        let index = manifest.len();
-                        manifest.push(OpfManifestItem {
-                            id: id.clone(),
-                            href,
-                            media_type: media,
-                            properties,
-                        });
-                        manifest_indexes.insert(id, index);
-                    }
-                } else if name == "itemref" {
-                    if let Some(idref) = xml_attr(&event, "idref") {
-                        if xml_attr(&event, "linear").as_deref() != Some("no") {
-                            spine_ids.push(idref);
-                        }
-                    }
-                } else if name == "meta"
-                    && xml_attr(&event, "name").as_deref() == Some("cover")
-                {
-                    epub2_cover_id = xml_attr(&event, "content");
-                }
-            }
-            Ok(event @ (Event::Text(_) | Event::CData(_) | Event::GeneralRef(_))) => {
-                if let Some(kind) = capture {
-                    // quick-xml 0.42 decodes text, CDATA and references to
-                    // UTF-8 up front, so the fallible `decode()` steps are gone.
-                    let value = match event {
-                        Event::Text(text) => text.xml_content(XmlVersion::Implicit1_0).into_owned(),
-                        Event::CData(text) => text.xml_content(XmlVersion::Implicit1_0).into_owned(),
-                        Event::GeneralRef(reference) => match reference.resolve_char_ref().ok().flatten() {
-                            Some(ch) => ch.to_string(),
-                            // Preserve the existing treatment of unsupported
-                            // custom entities; don't add a new admission error.
-                            None => quick_xml::escape::resolve_xml_entity(&reference.into_inner()).unwrap_or("").to_owned(),
-                        },
-                        _ => unreachable!(),
-                    };
-                    match kind { "title" => &mut title, "creator" => &mut creator, _ => &mut language }.push_str(&value);
-                }
-            }
-            Ok(Event::End(_)) => capture = None,
-            Ok(Event::Eof) => break,
-            Err(error) => return Err(format!("无法解析 EPUB OPF：{error}")),
+            Event::Eof => break,
             _ => {}
         }
-        buffer.clear();
     }
-    let spine = spine_ids
-        .into_iter()
-        .filter_map(|id| {
-            manifest_indexes
-                .get(&id)
-                .and_then(|index| manifest.get(*index))
-        })
-        .filter_map(|item| zip_path_from_relative(base, &item.href))
+    Ok(text.trim().to_owned())
+}
+
+fn description(mut text: &str) -> Option<String> {
+    let mut plain = String::new();
+    while let Some((before, tag)) = text.split_once('<') {
+        let Some((_, after)) = tag.split_once('>') else { break };
+        plain.push_str(before);
+        plain.push(' ');
+        text = after;
+    }
+    plain.push_str(text);
+    let plain = plain.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!plain.is_empty()).then(|| plain.chars().take(1000).collect())
+}
+
+fn parse_metadata(reader: &mut Reader<&[u8]>, opf: &mut ParsedOpfMetadata) -> quick_xml::Result<()> {
+    let mut rich = BookRichMetadata::default();
+    let mut people = Vec::new();
+    let mut collections = Vec::new();
+    let mut subjects = IndexSet::new();
+    let mut refinements = HashMap::<String, HashMap<String, String>>::new();
+    let mut calibre = HashMap::new();
+    loop {
+        let el = match reader.read_event()? {
+            Event::Start(el) => el,
+            Event::End(_) | Event::Eof => break,
+            _ => continue,
+        };
+        let text = element_text(reader)?;
+        let attr = |name| xml_attr(&el, name).unwrap_or_default();
+        match xml_name(el.name().into_inner()) {
+            "meta" => {
+                let name = attr("name");
+                let content = attr("content");
+                if name == "cover" { opf.epub2_cover_id = Some(content.clone()); }
+                if name.starts_with("calibre:") && !content.trim().is_empty() {
+                    calibre.entry(name).or_insert_with(|| content.trim().to_owned());
+                }
+                if text.is_empty() { continue; }
+                let prop = attr("property");
+                if prop == "belongs-to-collection" {
+                    collections.push((attr("id"), text));
+                } else if let Some(id) = attr("refines").trim().strip_prefix('#').filter(|id| !id.is_empty()) {
+                    refinements.entry(id.into()).or_default().entry(prop).or_insert(text);
+                }
+            }
+            _ if text.is_empty() => {}
+            "title" if opf.title.is_empty() => opf.title = text,
+            "language" if opf.language.is_empty() => opf.language = text,
+            kind @ ("creator" | "contributor") => people.push((kind == "creator", text, attr("id"), attr("role"))),
+            "subject" => subjects.extend(text.split([',', '，', ';', '；']).map(str::trim)
+                .filter(|s| !s.is_empty()).map(str::to_owned)),
+            "publisher" if rich.publisher.is_none() => rich.publisher = Some(text),
+            "description" if rich.description.is_none() => rich.description = description(&text),
+            _ => {}
+        }
+    }
+
+    let refined = |id: &str, key: &str| refinements.get(id)?.get(key).map(String::as_str);
+    for (creator, name, id, role) in people {
+        let role = refined(&id, "role").unwrap_or(&role).trim().to_lowercase();
+        if !creator && role.is_empty() { continue; }
+        let person = BookCreator { name, role: (!role.is_empty()).then_some(role) };
+        let list = if creator { &mut rich.creators } else { &mut rich.contributors };
+        if !list.contains(&person) { list.push(person); }
+    }
+    rich.creators.sort_by_key(|c| !matches!(c.role.as_deref(), None | Some("aut")));
+    rich.subjects = subjects.into_iter().collect();
+    let best = collections.iter().min_by_key(|(id, _)| {
+        match refined(id, "collection-type").map(str::to_lowercase).as_deref() {
+            Some("series") => 0, None => 1, Some("set") => 2, _ => 3,
+        }
+    });
+    if let Some((id, name)) = best {
+        rich.series = Some(BookSeries::new(name, SeriesSource::Epub3, refined(id, "group-position")));
+    } else if let Some(name) = calibre.get("calibre:series") {
+        rich.series = Some(BookSeries::new(name, SeriesSource::Calibre, calibre.get("calibre:series_index").map(String::as_str)));
+    }
+    opf.creator = rich.creator();
+    opf.rich_meta = rich.nonempty();
+    Ok(())
+}
+
+fn parse_opf(xml: &[u8], opf_path: &str) -> Result<ParsedOpfMetadata, String> {
+    let mut reader = Reader::from_reader(xml);
+    reader.config_mut().expand_empty_elements = true;
+    let error = |e| format!("无法解析 EPUB OPF：{e}");
+    let mut opf = ParsedOpfMetadata {
+        base: opf_path.rsplit_once('/').map_or("", |(parent, _)| parent).into(),
+        ..Default::default()
+    };
+    let mut metadata_seen = false;
+    let mut manifest_indexes = HashMap::new();
+    let mut spine_ids = Vec::new();
+    loop {
+        let el = match reader.read_event().map_err(error)? {
+            Event::Start(el) => el,
+            Event::Eof => break,
+            _ => continue,
+        };
+        match xml_name(el.name().into_inner()) {
+            "metadata" if !metadata_seen => {
+                metadata_seen = true;
+                parse_metadata(&mut reader, &mut opf).map_err(error)?;
+            }
+            "item" => {
+                if let (Some(id), Some(href)) = (xml_attr(&el, "id"), xml_attr(&el, "href")) {
+                    manifest_indexes.insert(id.clone(), opf.manifest.len());
+                    opf.manifest.push(OpfManifestItem {
+                        id, href,
+                        media_type: xml_attr(&el, "media-type").unwrap_or_default(),
+                        properties: xml_attr(&el, "properties").unwrap_or_default(),
+                    });
+                }
+            }
+            "itemref" if xml_attr(&el, "linear").as_deref() != Some("no") => {
+                spine_ids.extend(xml_attr(&el, "idref"));
+            }
+            _ => {}
+        }
+    }
+    opf.spine = spine_ids.iter().filter_map(|id| manifest_indexes.get(id))
+        .filter_map(|&index| zip_path_from_relative(&opf.base, &opf.manifest[index].href))
         .collect();
-    Ok(ParsedOpfMetadata {
-        title: title.trim().to_owned(),
-        creator: creator.trim().to_owned(),
-        language: language.trim().to_owned(),
-        spine,
-        manifest,
-        epub2_cover_id,
-        base: base.to_string(),
-    })
+    Ok(opf)
 }
 
 fn inferred_cover_mime(path: &str) -> Option<&'static str> {
@@ -394,31 +413,39 @@ pub(crate) fn inspect_epub_package(path: &Path) -> Result<ImportedMetadata, Stri
     inspect_epub_archive(archive)
 }
 
-pub(crate) fn inspect_epub_archive<R: std::io::Read + std::io::Seek>(
-    mut archive: ZipArchive<R>,
-) -> Result<ImportedMetadata, String> {
+fn read_package<R: Read + std::io::Seek>(archive: &mut ZipArchive<R>) -> Result<ParsedOpfMetadata, String> {
     let mut container_entry = archive
         .by_name("META-INF/container.xml")
         .map_err(|_| "EPUB 缺少 META-INF/container.xml".to_string())?;
     let container = read_zip_entry_bounded(&mut container_entry, MAX_XML_BYTES, "container.xml")?;
     drop(container_entry);
-    // Touch the declaration only.  Rendering remains responsible for its DRM
-    // policy; import must not unpack the book or pretend encrypted content is plain.
-    if let Ok(mut encryption) = archive.by_name("META-INF/encryption.xml") {
-        let _declaration = read_zip_entry_bounded(&mut encryption, MAX_XML_BYTES, "加密声明")?;
-    }
     let opf_path = parse_container(&container)?;
     let mut opf_entry = archive
         .by_name(&opf_path)
         .map_err(|_| "EPUB container.xml 指向的 OPF 不存在".to_string())?;
     let opf = read_zip_entry_bounded(&mut opf_entry, MAX_XML_BYTES, "OPF")?;
-    drop(opf_entry);
-    let parsed = parse_opf(&opf, &opf_path)?;
+    parse_opf(&opf, &opf_path)
+}
+
+pub(crate) fn read_rich_metadata(path: &Path) -> Result<Option<BookRichMetadata>, String> {
+    let file = File::open(path).map_err(|e| e.to_string())?;
+    let mut archive = ZipArchive::new(file).map_err(|e| e.to_string())?;
+    Ok(read_package(&mut archive)?.rich_meta)
+}
+
+pub(crate) fn inspect_epub_archive<R: Read + std::io::Seek>(
+    mut archive: ZipArchive<R>,
+) -> Result<ImportedMetadata, String> {
+    let parsed = read_package(&mut archive)?;
+    if let Ok(mut encryption) = archive.by_name("META-INF/encryption.xml") {
+        read_zip_entry_bounded(&mut encryption, MAX_XML_BYTES, "加密声明")?;
+    }
     let (cover_zip_path, cover_mime) =
         select_cover(&parsed, |candidate| archive.by_name(candidate).is_ok());
     Ok(ImportedMetadata {
         title: parsed.title,
         creator: parsed.creator,
+        rich_meta: parsed.rich_meta,
         language: parsed.language,
         spine: parsed.spine,
         cover_zip_path,
@@ -435,6 +462,29 @@ pub(crate) fn inspect_epub_cover(path: &Path) -> Result<(Option<String>, String)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rich_metadata_matches_browser_fixtures() {
+        let cases: Vec<serde_json::Value> = serde_json::from_str(include_str!("../../../src/test/opfRichMeta.json")).unwrap();
+        for case in cases {
+            let fields: String = case["metadata"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+            let xml = format!(r#"<package xmlns:dc="urn:dc" xmlns:opf="urn:opf">
+                <dc:creator>outside</dc:creator><metadata>{fields}</metadata>
+                <dc:subject>outside</dc:subject><meta name="calibre:series" content="outside"/>
+            </package>"#);
+            let opf = parse_opf(xml.as_bytes(), "book.opf").unwrap();
+            assert_eq!(opf.creator, case["creator"].as_str().unwrap_or(""), "{}", case["case"]);
+            assert_eq!(serde_json::json!(opf.rich_meta), case["richMeta"], "{}", case["case"]);
+        }
+    }
+
+    #[test]
+    fn descriptions_are_limited_by_character_and_positions_are_finite_decimals() {
+        assert_eq!(description(&"𠮷".repeat(1001)), Some("𠮷".repeat(1000)));
+        for raw in ["-1", "1e2", ".5", "2.", &"9".repeat(400)] {
+            assert_eq!(BookSeries::new("S", SeriesSource::Calibre, Some(raw)).position_num, None);
+        }
+    }
 
     #[test]
     fn zip_relative_path_stays_inside_archive() {

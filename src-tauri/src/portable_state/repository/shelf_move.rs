@@ -64,6 +64,14 @@ impl PortableStore {
             "INSERT INTO device_bindings(hash,json) VALUES(?1,?2)",
             params![hash, binding],
         )?;
+        let catalog = source.query_row(
+            "SELECT meta_version, rich_meta_json, tags_json FROM book_local_catalog WHERE hash=?1",
+            [hash], |r| Ok((r.get::<_, u32>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, Option<String>>(2)?)),
+        ).optional()?;
+        if let Some((version, meta, tags)) = catalog {
+            target.execute("INSERT OR REPLACE INTO book_local_catalog VALUES(?1,?2,?3,?4)",
+                params![hash, version, meta, tags])?;
+        }
         let mut visible = load_local_visible_hashes(&target)?;
         visible.insert(hash.to_owned());
         save_local_visible_hashes(&target, &visible)?;
@@ -154,7 +162,7 @@ mod tests {
         source.publish_directory_import_batch(vec![serde_json::json!({
             "contentHash": hash, "title": "Book", "creator": "", "fileName": "book.epub",
             "addedAtMs": 1, "lastReadAtMs": 1, "spineIndex": 0, "page": 0, "progressPct": 0, "isNew": false,
-        })], vec![(hash.clone(), "{}".into())], vec![], vec![]).unwrap();
+        })], vec![(hash.clone(), "{}".into())], vec![], vec![], &[]).unwrap();
         assert!(source.move_local_book(&mut target, &hash, "{}", || false).is_err());
         assert!(source.binding_raw(&hash).unwrap().is_some());
         assert!(target.binding_raw(&hash).unwrap().is_none());

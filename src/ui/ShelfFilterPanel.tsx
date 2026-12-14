@@ -5,13 +5,18 @@ import { Segmented as SegmentedControl } from "./controls/Segmented";
 import { useExitPresence } from "./menuMotion";
 import { useSheetDrag } from "./sheetDrag";
 import { useUiText, type Translate } from "./localization/UiLanguageProvider";
-import { localizeFacetOptions, type ShelfFacetKind } from "./shelfFacetLabels";
-import { compareShelfText, type ShelfFilterFacets, type ShelfSort, type ShelfTimeSegment } from "./shelf";
+import { localizeFacetOptions } from "./shelfFacetLabels";
+import { compareShelfText, type ShelfFacetOption, type ShelfFilterFacets, type ShelfGroupBy, type ShelfSort, type ShelfTimeSegment } from "./shelf";
+import { RolePills } from "./shelfView/CreatorLabels";
+import { shelfGroupOptions } from "./shelfView/useShelfGrouping";
 import "./shelfSettings.css";
 
 /** Facet selection of the shelf. Titles stay in the model but are no longer offered: search covers them. */
 export interface ShelfFilters {
   authors: Set<string>;
+  series: Set<string>;
+  tags: Set<string>;
+  subjects: Set<string>;
   titles: Set<string>;
   saved: Set<ShelfTimeSegment>;
   languages: Set<string>;
@@ -19,32 +24,29 @@ export interface ShelfFilters {
 
 export const EMPTY_SHELF_FILTERS: ShelfFilters = {
   authors: new Set(),
+  series: new Set(),
+  tags: new Set(),
+  subjects: new Set(),
   titles: new Set(),
   saved: new Set(),
   languages: new Set(),
 };
 
 export function shelfFilterCount(filters: ShelfFilters): number {
-  return filters.authors.size + filters.titles.size + filters.saved.size + filters.languages.size;
+  return Object.values(filters).reduce((total, selected) => total + selected.size, 0);
 }
 
-export type ShelfFilterDimension = "authors" | "languages" | "saved";
-
-const DIMENSIONS: ReadonlyArray<{
-  key: ShelfFilterDimension;
-  facet: Exclude<ShelfFacetKind, "titles">;
-  label: "shelfMenu.filter.author" | "shelfMenu.filter.language" | "shelfMenu.filter.saved";
-}> = [
+const DIMENSIONS = [
   { key: "authors", facet: "authors", label: "shelfMenu.filter.author" },
+  { key: "series", facet: "series", label: "shelfMenu.filter.series" },
+  { key: "tags", facet: "tags", label: "shelfMenu.filter.tag" },
+  { key: "subjects", facet: "subjects", label: "shelfMenu.filter.subject" },
   { key: "languages", facet: "languages", label: "shelfMenu.filter.language" },
   { key: "saved", facet: "timeSegments", label: "shelfMenu.filter.saved" },
-];
+] as const;
 
-export interface ShelfFacetValue {
-  value: string;
-  label: string;
-  count: number;
-}
+export type ShelfFilterDimension = (typeof DIMENSIONS)[number]["key"];
+export type ShelfFacetValue = ShelfFacetOption;
 
 /** Values whose own selection is the reason they show 0 still stay listed. Picked first, then by book count. */
 export function orderFacetValues(options: readonly ShelfFacetValue[], selected: ReadonlySet<string>, query = ""): {
@@ -137,7 +139,9 @@ function ValueRow(props: { option: ShelfFacetValue; checked: boolean; onToggle()
   return <label className={`shelf-filter-value${props.option.count === 0 && !props.checked ? " is-empty" : ""}`}>
     <input type="checkbox" checked={props.checked} onChange={props.onToggle} />
     <span className="shelf-filter-check" aria-hidden="true">{props.checked && <CheckMark />}</span>
-    <span className="shelf-filter-value-label" title={props.option.label}>{props.option.label}</span>
+    <span className="shelf-filter-value-label" title={props.option.label}>
+      {props.option.label}<RolePills roles={props.option.badges} />
+    </span>
     <span className="shelf-filter-value-count">{props.option.count}</span>
   </label>;
 }
@@ -214,6 +218,8 @@ export interface ShelfFilterPanelProps {
   onClose(): void;
   sort?: ShelfSort;
   onSortChange?(sort: ShelfSort): void;
+  groupBy?: ShelfGroupBy;
+  onGroupByChange?(mode: ShelfGroupBy): void;
   viewMode?: ShelfViewMode;
   onViewModeChange?(mode: ShelfViewMode): void;
   density?: "comfortable" | "standard" | "compact";
@@ -246,11 +252,14 @@ export function ShelfFilterPanel(props: ShelfFilterPanelProps) {
   let controls: ReactNode = null;
   if (sheet) {
     controls = <div className="shelf-filter-controls">
+      {props.groupBy && props.onGroupByChange && <Segmented label={t("shelfMenu.group")} value={props.groupBy}
+        onChange={props.onGroupByChange} options={shelfGroupOptions(t)} />}
       {props.sort && props.onSortChange && <Segmented label={t("shelfMenu.sort")} value={props.sort} onChange={props.onSortChange}
         options={[
           { value: "recent", label: t("shelfMenu.sort.recent") },
           { value: "added", label: t("shelfMenu.sort.added") },
           { value: "title", label: t("shelfMenu.sort.title") },
+          { value: "series", label: t("shelfMenu.sort.series") },
         ]} />}
       {props.viewMode && props.onViewModeChange && <Segmented label={t("shelfMenu.viewMode")} value={props.viewMode} onChange={props.onViewModeChange}
         options={(["grid", "list", "spatial"] as const).map(value => ({ value, label: t(`shelfMenu.viewMode.${value}`) }))} />}

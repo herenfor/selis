@@ -7,7 +7,7 @@ import type { PlainMessageKey } from "./localization/core";
  */
 
 export type ShelfActionGroup = "read" | "organize" | "danger";
-export type ShelfBookActionId = "open" | "openInNewTab" | "select" | "favorite" | "unfavorite" | "move" | "removeFromFolder" | "moveToPrivate" | "moveToLibrary" | "exportBook" | "uploadToCloud" | "revealSource" | "delete";
+export type ShelfBookActionId = "open" | "openInNewTab" | "select" | "favorite" | "unfavorite" | "move" | "bookInfo" | "manageTags" | "removeFromFolder" | "moveToPrivate" | "moveToLibrary" | "exportBook" | "uploadToCloud" | "revealSource" | "delete";
 export type ShelfFolderActionId = "openFolder" | "renameFolder" | "moveFolder" | "exportBook" | "dissolveFolder";
 export type ShelfActionId = ShelfBookActionId | ShelfFolderActionId;
 
@@ -32,6 +32,8 @@ export interface ShelfBookActionContext {
   canSelect: boolean;
   canFavorite: boolean;
   canMove: boolean;
+  canShowBookInfo?: boolean;
+  canManageTags?: boolean;
   canRemoveFromFolder: boolean;
   /** SBE-U: only shelves that can save the original EPUB show the action. */
   canExport?: boolean;
@@ -62,6 +64,8 @@ export function shelfBookActions(ctx: ShelfBookActionContext): ShelfAction[] {
       : { id: "favorite", group: "organize", label: "shelf.card.favorite", disabled: ctx.busy });
   }
   if (ctx.canMove) actions.push({ id: "move", group: "organize", label: "shelf.card.moveToFolder", disabled: ctx.busy });
+  if (ctx.canShowBookInfo) actions.push({ id: "bookInfo", group: "organize", label: "shelf.info.title", disabled: false });
+  if (ctx.canManageTags) actions.push({ id: "manageTags", group: "organize", label: "shelf.tags.manage", disabled: ctx.busy });
   if (ctx.canRemoveFromFolder && ctx.inFolder) {
     actions.push({
       id: "removeFromFolder", group: "organize", label: "shelf.card.removeFromFolder",

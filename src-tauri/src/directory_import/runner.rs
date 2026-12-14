@@ -100,6 +100,7 @@ impl PreparedSuccess {
             + self.content_hash.capacity()
             + metadata.title.capacity()
             + metadata.creator.capacity()
+            + metadata.rich_meta.as_ref().map_or(0, |rich| rich.retained_bytes())
             + metadata.language.capacity()
             + metadata.cover_zip_path.as_ref().map_or(0, String::capacity)
             + metadata.cover_mime.capacity()
@@ -251,6 +252,7 @@ impl RunnerState {
         &self,
         records: &[LinkedLibraryRecord],
         bindings: &[DeviceBinding],
+        published: &mut [PreparedSuccess],
     ) -> Result<(), String> {
         let values = records
             .iter()
@@ -273,8 +275,10 @@ impl RunnerState {
             .filter(|record| record.is_new)
             .map(|record| record.content_hash.clone())
             .collect::<Vec<_>>();
+        let catalog: Vec<_> = published.iter_mut()
+            .map(|item| (item.content_hash.clone(), item.metadata.rich_meta.take())).collect();
         let result = crate::portable_state_commands::with_existing_store(&self.app, |store| {
-            store.publish_directory_import_batch(values, rows, visible_hashes, is_new_hashes)
+            store.publish_directory_import_batch(values, rows, visible_hashes, is_new_hashes, &catalog)
         })
         .map_err(|error| error.to_string())?;
         result.ok_or_else(|| "可移植资料仓储未激活".to_string())
@@ -500,7 +504,7 @@ impl RunnerState {
         }
 
         if !records.is_empty() || !bindings.is_empty() {
-            if let Err(message) = self.persist_metadata(&records, &bindings) {
+            if let Err(message) = self.persist_metadata(&records, &bindings, &mut published_items) {
                 self.gate.end_batch();
                 for item in published_items {
                     self.cleanup_item(budget, item);

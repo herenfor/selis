@@ -115,7 +115,7 @@ export function measureShelfListGeometry(container: HTMLElement): ShelfGridGeome
   const start = container.querySelector<HTMLElement>(".shelf-table-book-start");
   if (!start) return null;
   if (isShelfLevelAnimating(container, start)) return null;
-  const rows = container.querySelectorAll<HTMLElement>('tr.shelf-table-row[data-shelf-target="book"]');
+  const rows = container.querySelectorAll<HTMLElement>('tr.shelf-table-row:not(.folder-row)');
   const first = rows[0];
   if (!first) return null;
   const zoom = readShelfLayoutZoom(container);
@@ -283,7 +283,7 @@ export function useShelfVirtualizer(
         const item = container.querySelector(
           viewMode === "grid"
             ? ".shelf-book-grid .shelf-card"
-            : 'tr.shelf-table-row[data-shelf-target="book"]',
+            : 'tr.shelf-table-row:not(.folder-row)',
         );
         if (item) targets.add(item);
         for (const old of observed) if (!targets.has(old)) observer?.unobserve(old);

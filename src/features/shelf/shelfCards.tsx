@@ -9,7 +9,8 @@
  */
 
 import { memo, useEffect, useRef, useState } from "react";
-import { formatShelfTime, type ShelfEntry } from "../../ui/shelf";
+import { formatEntryCreators, formatSeriesLabel, formatShelfTime, type ShelfEntry } from "../../ui/shelf";
+import { CreatorLabels } from "../../ui/shelfView/CreatorLabels";
 import { shelfProgressLabel, shelfReadingStatus } from "../../ui/shelfProgressDisplay";
 import { uiPlural, uiText, useUiText } from "../../ui/localization/UiLanguageProvider";
 import { useShelfPress, shelfLongPressKind, type ShelfLongPress } from "../../ui/shelfPress";
@@ -82,6 +83,7 @@ export const Cover = memo(function Cover({
   entry: ShelfEntry;
   provider: ThumbnailProvider;
 }) {
+  const { t } = useUiText();
   const cacheKey = coverCacheKey(entry);
   // A cover seen before shows on the first frame, so coming back from a book
   // does not flash the fallback.
@@ -138,6 +140,7 @@ export const Cover = memo(function Cover({
 
   if (!url || loadedFor.current !== entry.id) {
     const palette = getMorandiPalette(entry.title, entry.id);
+    const creators = formatEntryCreators(entry, t);
     return (
       <div
         className="shelf-cover fallback morandi-cover"
@@ -151,7 +154,7 @@ export const Cover = memo(function Cover({
             {palette.initial}
           </span>
           <span className="morandi-title fallback-title">{entry.title}</span>
-          {entry.creator && <span className="morandi-creator">{entry.creator}</span>}
+          {creators && <span className="morandi-creator">{creators}</span>}
         </div>
       </div>
     );
@@ -223,6 +226,9 @@ export interface ShelfCardProps {
 export const ShelfCard = memo(function ShelfCard(props: ShelfCardProps) {
   const { t } = useUiText();
   const { entry } = props;
+  const creators = formatEntryCreators(entry, t);
+  const series = entry.richMeta?.series;
+  const tooltip = [entry.title, creators, series && formatSeriesLabel(series), entry.tags?.join(t("notice.listSep"))].filter(Boolean).join(" · ");
   const moreRef = useRef<HTMLButtonElement>(null);
   const morePressedWith = useRef("");
 
@@ -265,7 +271,7 @@ export const ShelfCard = memo(function ShelfCard(props: ShelfCardProps) {
         e.preventDefault();
         requestMenu(contextMenuOpener(e, moreRef.current ?? e.currentTarget));
       }}
-      title={`${entry.title}${entry.creator ? ` · ${entry.creator}` : ""}`}
+      title={tooltip}
     >
       <button type="button" className="shelf-card-primary" aria-label={entry.title}
         aria-pressed={props.selectionMode ? props.selected : undefined} />
@@ -367,8 +373,8 @@ export const ShelfCard = memo(function ShelfCard(props: ShelfCardProps) {
       <div className="shelf-card-info">
         <div className="shelf-card-title">{entry.title}</div>
         <div className="shelf-card-meta">
-          <span className="shelf-card-creator" title={entry.creator || t("shelf.unknownAuthor")}>
-            {entry.creator || t("shelf.unknownAuthor")}
+          <span className="shelf-card-creator" title={creators || t("shelf.unknownAuthor")}>
+            <CreatorLabels entry={entry} text={creators || t("shelf.unknownAuthor")} />
           </span>
           <span className="shelf-card-subline">
             {status !== "unread" ? (
@@ -406,7 +412,23 @@ export interface ShelfFolderCardProps {
   onRequestMenu?(target: ShelfMenuTarget, opener: ShelfMenuOpener): void;
 }
 
-const FOLDER_MOSAIC_SLOTS = [0, 1, 2, 3] as const;
+export function ShelfCoverMosaic({ books, provider, children }: Pick<ShelfFolderCardProps, "books" | "provider"> & { children?: React.ReactNode }) {
+  return <>
+    <span className="shelf-folder-sheet shelf-folder-sheet-back" aria-hidden="true" />
+    <span className="shelf-folder-sheet" aria-hidden="true" />
+    <div className="shelf-folder-face">
+      <div className="shelf-folder-mosaic">
+        {[0, 1, 2, 3].map(slot => {
+          const book = books[slot];
+          return <div key={book?.id ?? `empty-${slot}`} className={`shelf-folder-mosaic-cell${book ? "" : " is-empty"}`}>
+            {book && <Cover entry={book} provider={provider} />}
+          </div>;
+        })}
+      </div>
+      {children}
+    </div>
+  </>;
+}
 
 export const ShelfFolderCard = memo(function ShelfFolderCard(props: ShelfFolderCardProps) {
   const { t, tn } = useUiText();
@@ -435,7 +457,6 @@ export const ShelfFolderCard = memo(function ShelfFolderCard(props: ShelfFolderC
     else if (selectable) props.onToggleSelected?.(props.id);
   };
 
-  const sampleBooks = props.books.slice(0, FOLDER_MOSAIC_SLOTS.length);
   const checked = props.selectionState === "all";
   const mixed = props.selectionState === "mixed";
 
@@ -474,19 +495,7 @@ export const ShelfFolderCard = memo(function ShelfFolderCard(props: ShelfFolderC
             {mixed && <span className="shelf-card-checkbox-dash" />}
           </div>
         )}
-        <span className="shelf-folder-sheet shelf-folder-sheet-back" aria-hidden="true" />
-        <span className="shelf-folder-sheet" aria-hidden="true" />
-        <div className="shelf-folder-face">
-          <div className="shelf-folder-mosaic">
-            {FOLDER_MOSAIC_SLOTS.map((slot) => {
-              const book = sampleBooks[slot];
-              return (
-                <div key={book?.id ?? `empty-${slot}`} className={`shelf-folder-mosaic-cell${book ? "" : " is-empty"}`}>
-                  {book && <Cover entry={book} provider={props.provider} />}
-                </div>
-              );
-            })}
-          </div>
+        <ShelfCoverMosaic books={props.books} provider={props.provider}>
           {props.isDropTarget && (
             <div className="shelf-drop-overlay" aria-hidden="true">
               <div className="shelf-drop-pill">
@@ -495,7 +504,7 @@ export const ShelfFolderCard = memo(function ShelfFolderCard(props: ShelfFolderC
               </div>
             </div>
           )}
-        </div>
+        </ShelfCoverMosaic>
 
         {!props.selectionMode && props.onRequestMenu && (
           <div className="shelf-card-actions-wrap">

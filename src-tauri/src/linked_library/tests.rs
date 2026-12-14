@@ -125,6 +125,7 @@
                 vec![(hash.clone(), raw.clone())],
                 vec![hash.clone()],
                 vec![],
+                &[],
             ).unwrap();
             move_book(&mut normal, &mut private, binding, &root, ToPrivate, || true).unwrap();
             assert_eq!(source.exists(), kind != "managed");
@@ -163,7 +164,7 @@
         store.publish_linked_imports(
             vec![serde_json::to_value(bk2_record(&hash, 0)).unwrap()],
             vec![(hash.clone(), serde_json::to_string(&reservation).unwrap())],
-            vec![hash.clone()], vec![],
+            vec![hash.clone()], vec![], &[],
         ).unwrap();
         let reservations = crate::private_shelf::managed_library_copies(&root).unwrap();
         assert_eq!(reservations, vec![reservation]);
@@ -923,6 +924,7 @@
             staging_path,
             file_name: "book.epub".to_string(),
             metadata: ImportedMetadata {
+                rich_meta: None,
                 title: title.to_string(),
                 creator: "Author".to_string(),
                 language: "zh-CN".to_string(),
@@ -1002,7 +1004,7 @@
             existing.file_name = old_name.into();
             let mut store = crate::portable_state::PortableStore::open_in_memory().unwrap();
             store.publish_linked_imports(vec![serde_json::to_value(&existing).unwrap()],
-                Vec::new(), vec![hash.clone()], Vec::new()).unwrap();
+                Vec::new(), vec![hash.clone()], Vec::new(), &[]).unwrap();
             let before = store.snapshot().unwrap();
             let mut expected = existing.clone();
             if old_name == "book.epub" {
@@ -1027,12 +1029,12 @@
             );
             let unbound = store.publish_linked_imports(
                 records.iter().map(|r| serde_json::to_value(r).unwrap()).collect(),
-                Vec::new(), vec![hash.clone()], Vec::new()).unwrap();
+                Vec::new(), vec![hash.clone()], Vec::new(), &[]).unwrap();
             assert_eq!(unbound.books[&hash].metadata.value.file_name, old_name);
             let after = store.publish_linked_imports(
                 records.iter().map(|r| serde_json::to_value(r).unwrap()).collect(),
                 bindings.iter().map(|b| (b.content_hash.clone(), serde_json::to_string(b).unwrap())).collect(),
-                vec![hash.clone()], Vec::new()).unwrap();
+                vec![hash.clone()], Vec::new(), &result.catalog).unwrap();
             assert_eq!(after.books[&hash].metadata.value.file_name, expected.file_name);
             assert_eq!(after.books[&hash].progress, before.books[&hash].progress);
             assert_eq!(after.books[&hash].bookmarks, before.books[&hash].bookmarks);
@@ -1253,6 +1255,7 @@
 
         let target_snapshot = snapshot(&target).unwrap();
         let outcome = PublishOutcome {
+            catalog: Vec::new(),
             statuses: HashMap::from([(hash.clone(), "saved".to_string())]),
             failures: HashMap::new(),
             bindings_changed: true,
@@ -1771,7 +1774,7 @@
         let mut portable = PortableStore::open(&root.join("fixture.sqlite3")).unwrap();
         portable.publish_linked_imports(
             vec![serde_json::to_value(record).unwrap(), serde_json::to_value(bk2_record(&retained, 6)).unwrap()],
-            vec![], vec![hash.clone(), retained.clone()], vec![],
+            vec![], vec![hash.clone(), retained.clone()], vec![], &[],
         ).unwrap();
         let mut remote_view = portable.snapshot().unwrap();
         assert!(remote_view.books.contains_key(&hash));
@@ -2060,7 +2063,7 @@ fn android_document_binding_is_local_and_never_resolves_as_a_path() {
     let mut store = crate::portable_state::PortableStore::open_in_memory().unwrap();
     store.publish_linked_imports(
         vec![serde_json::to_value(bk2_record(&hash, 77)).unwrap()],
-        vec![(hash.clone(), raw.to_string())], vec![hash], Vec::new(),
+        vec![(hash.clone(), raw.to_string())], vec![hash], Vec::new(), &[],
     ).unwrap();
     assert!(!serde_json::to_string(&store.snapshot().unwrap()).unwrap().contains(uri));
 }

@@ -34,6 +34,8 @@ interface ShelfImportButtonProps {
   /** A34 (Windows): the remembered "copy into the library" choice; absent hides it. */
   copyToLibrary?: boolean;
   onCopyToLibraryChange?(copy: boolean): void;
+  autoSeriesFolder?: boolean;
+  onAutoSeriesFolderChange?(enabled: boolean): void;
 }
 
 /**
@@ -67,7 +69,9 @@ export function ShelfImportButton(props: ShelfImportButtonProps) {
     if (props.disabled) setOpen(false);
   }, [props.disabled]);
 
-  if (!props.onImportFolder && !props.onOpenLanTransfer) {
+  const { autoSeriesFolder, onAutoSeriesFolderChange } = props;
+  const showSeries = autoSeriesFolder !== undefined && !!onAutoSeriesFolderChange;
+  if (!props.onImportFolder && !props.onOpenLanTransfer && !showSeries) {
     return (
       <button
         className={`shelf-btn-primary${props.compact ? " shelf-mobile-import-btn" : ""}`}
@@ -171,6 +175,12 @@ export function ShelfImportButton(props: ShelfImportButtonProps) {
                 <strong>{t("shelf.import.copy")}</strong>
                 <small>{t("shelf.import.copy.detail")}</small>
               </span>
+            </label>
+          )}
+          {showSeries && (
+            <label className="shelf-import-menu-check">
+              <input type="checkbox" checked={autoSeriesFolder} onChange={event => onAutoSeriesFolderChange(event.target.checked)} />
+              <span className="shelf-import-menu-text"><strong>{t("shelf.import.autoSeriesFolder")}</strong></span>
             </label>
           )}
           {props.showDropHint && <p className="shelf-import-menu-hint">{t(formatListKey(props.onImportFolder ? "shelf.import.dropHint" : "shelf.import.dropHint.booksOnly"))}</p>}

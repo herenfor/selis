@@ -84,6 +84,13 @@ describe("sortShelfEntries", () => {
     const p3 = entry({ id: "p3", progressPct: 0 });
     expect(sortShelfEntries([p1, p2, p3], "progress").map((e) => e.id)).toEqual(["p2", "p1", "p3"]);
   });
+  it("series 按系列名与卷序排列，不按单本标题中的数字跨系列排序", () => {
+    const series = { name: "B", source: "epub3" } as const;
+    const first = entry({ title: "Z", richMeta: { creators: [], series: { ...series, positionNum: 1 } } });
+    const next = entry({ title: "A #2", richMeta: { creators: [], series } });
+    const plain = entry({ title: "A 10" });
+    expect(sortShelfEntries([next, first, plain], "series")).toEqual([plain, first, next]);
+  });
 });
 
 describe("filterShelfEntries", () => {
@@ -103,6 +110,28 @@ describe("filterShelfEntries", () => {
 });
 
 describe("shelf filter metadata", () => {
+  it("splits contributors, deduplicates each book and cross-filters series, tags and subjects", () => {
+    const series = { name: "白　夜", source: "calibre" } as const;
+    const a = entry({ id: "a", tags: ["已购", "推荐"], richMeta: { series, subjects: ["小说", "小说"], creators: [
+      { name: "Ann", role: "aut" }, { name: "小 张", role: "ill" }, { name: "小张", role: "trl" },
+    ] } });
+    const b = entry({ id: "b", tags: ["推荐"], richMeta: { series, creators: [{ name: "小张", role: "ill" }], subjects: ["散文"] } });
+    const c = entry({ id: "c", tags: ["已购"], creator: "Ann · Jack" });
+    const books = [a, b, c];
+    const all = buildShelfFilterFacets(books);
+    expect(all.authors.counts).toEqual({ Ann: 2, 小张: 2, Jack: 1 });
+    expect(all.authors.options.find(o => o.value === "小张")?.badges).toEqual(["ill", "trl"]);
+    expect(all.series.counts).toEqual({ 白夜: 2 });
+    expect(all.subjects.counts).toEqual({ 小说: 1, 散文: 1 });
+    const model = createShelfFilterModel(books, { authors: ["小 张"], series: ["白 夜"], tags: ["已购", "其他"], subjects: ["小说"] });
+    expect(model.entries).toEqual([a]);
+    expect(model.facets.tags.counts).toEqual({ 已购: 1, 推荐: 1 });
+    expect(model.facets.subjects.counts).toEqual({ 小说: 1, 散文: 0 });
+    expect(model.facets.authors.counts).toEqual({ Ann: 1, 小张: 1, Jack: 0 });
+    for (const query of ["ＡＮＮ", "小张", "白夜", "已购", "小说"]) expect(filterShelfEntries([a], query)).toEqual([a]);
+    expect(createShelfFilterModel(books, { query: "散文" }).entries).toEqual([b]);
+  });
+
   it("normalizes CJK whitespace/format characters but preserves western name spaces", () => {
     expect(normalizeShelfAuthor("七菜　なな\u200b\u2060なな")).toBe("七菜なななな");
     expect(normalizeShelfAuthor("ＡＢＣ１２３")).toBe("ABC123");

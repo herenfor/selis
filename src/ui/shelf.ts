@@ -16,6 +16,8 @@ import type { ShelfStore } from "./shelf/types";
 
 export type { Bookmark, ShelfEntry, LinkedImportItemResult, LinkedImportBatchResult, PortableProgressSelection, NoteEditContext, ShelfProgressPatch, ShelfSaveInput, ShelfSaveResult, PortableRecordsImportResult, ShelfStore } from "./shelf/types";
 export type { ShelfSort, ShelfTimeSegment, ShelfFilterSelection, ShelfFacetOption, ShelfFacet, ShelfFilterFacets, ShelfFilterIndex, ShelfFilterModel } from "./shelf/entries";
+export type { ShelfGroupBy, ShelfVirtualGroup, ShelfVirtualItem } from "./shelf/bookMetaDisplay";
+export { buildShelfVirtualGroups, compareSeriesEntries, entryCreators, formatEntryCreators, formatSeriesLabel, normalizeSeriesName } from "./shelf/bookMetaDisplay";
 export { EMPTY_SHELF_FACETS, SHELF_COLLATOR, SHELF_NUMERIC_COLLATOR, compareShelfText, compareShelfNumericText, sortShelfEntries, filterShelfEntries, UNKNOWN_SHELF_AUTHOR, normalizeShelfAuthor, normalizeShelfCreator, UNKNOWN_SHELF_LANGUAGE, normalizeShelfLanguage, SHELF_TIME_SEGMENTS, SHELF_TIME_SEGMENT_LABELS, shelfTimeSegment, getShelfTimeSegment, buildShelfFilterIndex, matchesShelfFilterSelection, buildShelfFilterFacets, filterShelfEntriesByFacets, createShelfFilterModel, applyShelfProgressPatch, normalizeMediaReadingAnchor, normalizeShelfEntryTextAnchors, readingAnchorFromShelfEntry, markShelfEntryOpened, formatShelfTime } from "./shelf/entries";
 
 export async function deleteShelfBooks(

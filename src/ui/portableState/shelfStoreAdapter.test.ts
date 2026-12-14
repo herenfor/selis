@@ -7,6 +7,7 @@ import { generateFolderId } from "../libraryOrganization";
 import { MemoryPortableStateStorage } from "./memoryStorage";
 import { PortableStateError, PortableStateService } from "./service";
 import { PortableShelfStore, activatePortableShelfStore } from "./shelfStoreAdapter";
+import { bookCatalogStore } from "../shelf/bookCatalogStore";
 import { latestVersion } from "../../core/portableState/projection";
 import type { NoteValue } from "../../core/portableState/portable-state-types";
 import { ScopedProgressWriter, ShelfProgressWriter } from "../progressWriter";
@@ -208,6 +209,25 @@ async function beginLatestProgress(
 }
 
 describe("CP-I portable ShelfStore facade", () => {
+  test("loads the catalog once and keeps local fields through projection and opening", async () => {
+    const legacy = new FakeLegacyStore([entry({ isNew: true })]);
+    const service = new PortableStateService(new MemoryPortableStateStorage());
+    await activatePortableShelfStore(legacy, service);
+    const store = new PortableShelfStore(legacy, service);
+    const local = { richMeta: { creators: [{ name: "A", role: "aut" }] }, tags: ["tag"] };
+    const list = vi.spyOn(bookCatalogStore, "list").mockResolvedValue({ [HASH]: { metaVersion: 1, ...local } });
+    try {
+      expect((await store.list())[0]).toMatchObject(local);
+      expect(await store.markOpened(LOCAL_ID)).toMatchObject({ ...local, isNew: false });
+      expect(list).toHaveBeenCalledTimes(1);
+      const snapshot = JSON.stringify(await service.snapshot());
+      expect(snapshot).not.toContain('"richMeta"');
+      expect(snapshot).not.toContain('"tags"');
+    } finally {
+      list.mockRestore();
+    }
+  });
+
   test("syncs bookmark additions, edits and deletions without touching unchanged versions", async () => {
     const bookmark = (text: string): Bookmark => ({
       id: generateFolderId(), spineIndex: 1, page: 2, anchorIndex: null, anchorRatio: null,

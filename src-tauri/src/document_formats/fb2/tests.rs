@@ -11,6 +11,21 @@ fn sample(encoding: &str) -> String {
     )
 }
 #[test]
+fn fb2_import_and_header_scan_share_rich_metadata() {
+    let xml = sample("UTF-16").replace("<title-info>", r#"<title-info>
+        <sequence name="Saga" number="4.5"/><genre>sf</genre><genre>adventure</genre>"#);
+    let bytes: Vec<_> = xml.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let meta = inspect(Cursor::new(&bytes), "book").unwrap().rich_meta.unwrap();
+    assert_eq!(meta.creator(), "Jane Doe");
+    assert_eq!(meta.subjects, ["sf", "adventure"]);
+    assert_eq!(meta.series, Some(BookSeries::new("Saga", SeriesSource::Fb2, Some("4.5"))));
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("source.fb2");
+    std::fs::write(&path, bytes).unwrap();
+    assert_eq!(read_rich_metadata(&path).unwrap(), Some(meta));
+}
+
+#[test]
 fn fb2_archive_preserves_sections_notes_images_and_original_bytes() {
     let bytes = sample("UTF-8")
         .replace("<poem>", "<poem><title><p>Poem title</p></title>")

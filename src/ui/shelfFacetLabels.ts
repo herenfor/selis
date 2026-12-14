@@ -1,6 +1,6 @@
 import type { PlainMessageKey } from "./localization/core";
 import type { Translate } from "./localization/UiLanguageProvider";
-import { UNKNOWN_SHELF_AUTHOR, UNKNOWN_SHELF_LANGUAGE, type ShelfTimeSegment } from "./shelf";
+import { UNKNOWN_SHELF_AUTHOR, UNKNOWN_SHELF_LANGUAGE, type ShelfFilterFacets, type ShelfTimeSegment } from "./shelf";
 
 /**
  * Facet values stay the stable ids produced by shelf.ts (filters keep using
@@ -26,7 +26,7 @@ const TIME_SEGMENT_KEYS: Readonly<Record<ShelfTimeSegment, PlainMessageKey>> = {
   older: "shelf.timeSegment.older",
 };
 
-export type ShelfFacetKind = "authors" | "titles" | "timeSegments" | "languages";
+export type ShelfFacetKind = keyof ShelfFilterFacets;
 
 export function localizeFacetOptions<T extends { value: string; label: string }>(
   kind: ShelfFacetKind,

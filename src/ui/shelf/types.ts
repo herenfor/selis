@@ -1,6 +1,7 @@
 // Shelf domain types shared by the shelf facade, entries and stores.
 
 import type { ArchiveClient } from "../../core/selectiveArchive";
+import type { BookRichMetadata } from "../../core/types";
 import type { MediaReadingAnchor } from "../../render/paginator";
 import type { Stamp, Version } from "../../core/portableState/portable-register-core";
 import type { ProgressLease } from "../portableState/ownedProgressSessions";
@@ -40,6 +41,8 @@ export interface ShelfEntry {
   id: string;
   title: string;
   creator: string;
+  richMeta?: BookRichMetadata;
+  tags?: string[];
   /** EPUB dc:language value; old shelf rows may omit it. */
   language?: string;
   fileName: string;
@@ -143,6 +146,7 @@ export interface PortableRecordsImportResult {
 }
 
 export interface ShelfStore {
+  readonly privateSessionId?: string;
   list(): Promise<ShelfEntry[]>;
   /** Fresh single-book progress projection, before choosing an open position. */
   readProgressEntryForOpen?(id: string): Promise<ShelfEntry>;

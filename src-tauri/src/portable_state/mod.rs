@@ -814,6 +814,7 @@ mod tests {
                 vec![(HASH_2.to_string(), binding.clone())],
                 vec![HASH_2.to_string()],
                 vec![HASH_2.to_string()],
+                &[],
             )
             .unwrap_err();
         assert_eq!(error.code, "storage-error");
@@ -834,6 +835,7 @@ mod tests {
                 vec![(HASH_2.to_string(), binding)],
                 vec![HASH_2.to_string()],
                 vec![HASH_2.to_string()],
+                &[],
             )
             .unwrap();
         drop(store);
@@ -867,6 +869,7 @@ mod tests {
                     .collect(),
                 hashes.clone(),
                 hashes.clone(),
+                &[],
             )
             .unwrap();
         store.set_local_is_new(HASH, false).unwrap();

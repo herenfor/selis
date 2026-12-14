@@ -486,6 +486,9 @@ pub async fn readest_import_commit(
                 }
             }
             let mut outcome = store.import_readest_bundle(&plan, &originals, now_ms(), &cancelled, |transaction, fresh| {
+                for book in prepared.iter().filter(|book| fresh.contains(&book.hash)) {
+                    crate::book_catalog::save_metadata(&transaction, &book.hash, book.metadata.rich_meta.as_ref())?;
+                }
                 session.finish(transaction, current, &guards)?;
                 publication.accept(fresh);
                 Ok(())

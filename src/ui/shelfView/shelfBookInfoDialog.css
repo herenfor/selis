@@ -1,0 +1,50 @@
+.shelf-book-info-dialog {
+  display: flex;
+  flex-direction: column;
+  overflow-wrap: anywhere;
+  max-height: min(720px, calc(100dvh - 32px));
+}
+
+.shelf-book-info-scroll {
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.shelf-book-info-dialog header {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.shelf-book-info-dialog .shelf-action-head-cover { width: 66px; }
+.shelf-book-info-dialog dl { margin: 0; gap: 10px; font-size: var(--fs-body); line-height: 1.55; }
+.shelf-book-info-dialog dl > div { display: grid; grid-template-columns: min(34%, 7em) 1fr; gap: 10px; }
+.shelf-book-info-dialog dt { color: var(--muted); }
+.shelf-book-info-dialog dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-width: 0;
+  margin: 0;
+}
+
+.shelf-book-info-dialog .shelf-tag-pill { margin: 0; padding: 2px 8px; white-space: normal; }
+.shelf-book-info-dialog dd button {
+  padding: 3px 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+.shelf-book-info-dialog dl .shelf-book-description {
+  display: block;
+  padding-top: 12px;
+  border-top: var(--hairline) solid var(--panel-border);
+}
+
+.shelf-book-description dd { margin-top: 6px; white-space: pre-line; line-height: 1.75; }
+.shelf-book-info-dialog .save-file-muted { padding: 0 20px 10px; }
+.shelf-book-info-dialog footer { flex-wrap: wrap; }

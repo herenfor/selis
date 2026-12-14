@@ -104,6 +104,7 @@ export const shelfMain = defineMessages("shelfMain", {
   "shelfMain.sort.recent": { zh: "排序：最近阅读", max: 16 },
   "shelfMain.sort.added": { zh: "排序：最近添加", max: 16 },
   "shelfMain.sort.title": { zh: "排序：书名排序", max: 16 },
+  "shelfMain.sort.series": "排序：按系列",
   "shelfMain.sort.progress": { zh: "排序：阅读进度", max: 16 },
   "shelfMain.density.comfortable": { zh: "舒适", max: 8 },
   "shelfMain.density.standard": { zh: "标准", max: 8 },

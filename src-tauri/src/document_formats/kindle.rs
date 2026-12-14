@@ -148,13 +148,18 @@ fn inspect_source(source: Source, fallback: &str) -> Result<ImportedMetadata, Fa
     let metadata =
         mobi_adapter::inspect(source, &limits(COVER_LIMIT)).map_err(Failure::from_mobi)?;
     let title = metadata.title.trim();
+    let creator = metadata.creator.trim();
     Ok(ImportedMetadata {
+        rich_meta: (!creator.is_empty()).then(|| crate::book_catalog::BookRichMetadata {
+            creators: vec![crate::book_catalog::BookCreator { name: creator.into(), role: None }],
+            ..Default::default()
+        }),
         title: if title.is_empty() {
             fallback.to_owned()
         } else {
             title.to_owned()
         },
-        creator: metadata.creator.trim().to_owned(),
+        creator: creator.to_owned(),
         language: metadata.language.trim().to_owned(),
         spine: vec![IMPORT_SPINE.to_owned()],
         cover_zip_path: metadata.cover.as_ref().map(|_| COVER_PATH.to_owned()),

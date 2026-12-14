@@ -326,14 +326,15 @@ export function ShelfMoveDialog(props: ShelfMoveDialogProps) {
   };
   useDismissLayer(!isClosing, handleCancel);
 
+  const { folders } = props;
   const rows = useMemo(() => {
-    const byParent = new Map<string | null, typeof props.folders>();
-    for (const folder of props.folders) {
+    const byParent = new Map<string | null, typeof folders>();
+    for (const folder of folders) {
       const list = byParent.get(folder.parentId) ?? [];
       list.push(folder);
       byParent.set(folder.parentId, list);
     }
-    const result: Array<{ folder: (typeof props.folders)[number] | null; depth: number }> = [{ folder: null, depth: 0 }];
+    const result: Array<{ folder: (typeof folders)[number] | null; depth: number }> = [{ folder: null, depth: 0 }];
     const walk = (parentId: string | null, depth: number): void => {
       for (const folder of byParent.get(parentId) ?? []) {
         result.push({ folder, depth });
@@ -342,7 +343,7 @@ export function ShelfMoveDialog(props: ShelfMoveDialogProps) {
     };
     walk(null, 0);
     return result;
-  }, [props.folders]);
+  }, [folders]);
 
   const initialSelected = (): string | null => {
     if (folderKind) return null;
@@ -585,6 +586,7 @@ export const ShelfFolderModal = memo(function ShelfFolderModal(props: ShelfFolde
                 { value: "recent", label: t("shelfMain.sort.recent") },
                 { value: "added", label: t("shelfMain.sort.added") },
                 { value: "title", label: t("shelfMain.sort.title") },
+                { value: "series", label: t("shelfMain.sort.series") },
                 { value: "progress", label: t("shelfMain.sort.progress") },
               ]}
               onChange={(val) => props.onSortChange(val as ShelfSort)}

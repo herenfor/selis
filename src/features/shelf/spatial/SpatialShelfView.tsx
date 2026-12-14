@@ -6,6 +6,7 @@ import { useUiText } from "../../../ui/localization/UiLanguageProvider";
 import { useUiMotion } from "../../../ui/motionPreference";
 import { MinusIcon, PlusIcon, RotateCcwIcon } from "../../../ui/readerIcons";
 import type { ShelfEntry } from "../../../ui/shelf";
+import { formatEntryCreators } from "../../../ui/shelf/bookMetaDisplay";
 import { ChevronDownIcon, ChevronUpIcon, StarIcon } from "../../../ui/shelfView/icons";
 import { buttonMenuOpener, type ShelfMenuOpener, type ShelfMenuTarget } from "../../../ui/shelfView/menuTarget";
 import type { ThumbnailProvider } from "../../../ui/thumbnail";
@@ -163,6 +164,7 @@ export default function SpatialShelfView(props: SpatialShelfProps) {
 
   const focusedIndex = selection.hover >= 0 ? selection.hover : selection.keyboard ? selection.active : -1;
   const book = focusedIndex >= 0 ? books[focusedIndex] : undefined;
+  const creators = book && formatEntryCreators(book.entry, t);
   const metadata = book ? [
     !book.available && t("spatialShelf.unavailable"), `${book.progress}%`,
     book.bookmarks > 0 && tn("spatialShelf.bookmarks", book.bookmarks, { count: book.bookmarks }),
@@ -198,6 +200,7 @@ export default function SpatialShelfView(props: SpatialShelfProps) {
     }}>
       {book.folderName && <span className="spatial-folder">{book.folderName}</span>}
       <strong title={book.title}>{book.title}</strong>
+      {creators && <span className="spatial-creators" title={creators}>{creators}</span>}
       <span className="spatial-meta">{metadata}</span>
       {props.canOrganize && <button type="button" title={favorite} aria-label={favorite} aria-pressed={book.favorite}
         onClick={() => props.onToggleFavorite?.(book.entry)}><StarIcon filled={book.favorite} /></button>}

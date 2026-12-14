@@ -12,6 +12,30 @@ export interface BookIssue {
   message: string;
 }
 
+export interface BookCreator {
+  name: string;
+  /** 规范化小写 MARC relator 码，如 aut、ill、trl、edt。 */
+  role?: string;
+}
+
+export interface BookSeries {
+  name: string;
+  positionRaw?: string;
+  /** 仅在原始序号是非负有限十进制数时提供。 */
+  positionNum?: number;
+  source: "epub3" | "calibre" | "fb2";
+}
+
+export interface BookRichMetadata {
+  creators: BookCreator[];
+  /** 仅保留明确标注角色的贡献者。 */
+  contributors?: BookCreator[];
+  series?: BookSeries;
+  subjects?: string[];
+  publisher?: string;
+  description?: string;
+}
+
 export interface BookMetadata {
   title: string;
   identifier: string;
@@ -24,7 +48,8 @@ export interface BookMetadata {
   subject?: string;
   rights?: string;
   modified?: string;
-  [k: string]: string | undefined;
+  richMeta?: BookRichMetadata;
+  [k: string]: string | BookRichMetadata | undefined;
 }
 
 export interface ManifestItem {

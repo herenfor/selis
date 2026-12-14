@@ -348,7 +348,8 @@
   min-height: 52px;
 }
 
-/* A switch row's note explains the switch: it wraps instead of being cut. */
+.shelf-settings-row.is-metadata { cursor: default; }
+.shelf-settings-row.is-metadata .shelf-settings-row-text small,
 .shelf-settings-row.is-switch .shelf-settings-row-text small {
   white-space: normal;
 }
@@ -908,6 +909,49 @@
 .shelf-filter-value-count {
   font-size: var(--fs-caption);
   color: var(--muted);
+}
+
+.shelf-filter-role-pill,
+.shelf-tag-pill {
+  margin-inline-start: 4px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--fg) 9%, transparent);
+  color: color-mix(in srgb, var(--fg) 72%, var(--bg));
+  font-size: calc(11px * var(--ui-scale));
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+/* Book info and tags may open on top of the folder dialog or selection dock. */
+.shelf-view > .save-file-backdrop { z-index: calc(var(--z-ui-system) + 200); }
+.shelf-tags-dialog { overflow-wrap: anywhere; }
+.shelf-tags-dialog .save-file-dialog-actions { flex-wrap: wrap; }
+.shelf-tags-dialog .shelf-filter-search:focus-within { outline: 2px solid var(--accent); }
+.shelf-tag-list:empty { display: none; }
+.shelf-tag-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  max-height: 24vh;
+  overflow-y: auto;
+}
+
+.shelf-tag-list button {
+  border: 1px solid var(--panel-border);
+  border-radius: var(--r-full);
+  padding: 6px 12px;
+  font: inherit;
+  font-size: var(--fs-body);
+  color: var(--fg);
+  background: var(--bg);
+  cursor: pointer;
+}
+
+.shelf-tag-list button:is(.is-selected, [aria-pressed="true"]) {
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg));
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .shelf-filter-more {

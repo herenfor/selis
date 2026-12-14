@@ -370,6 +370,7 @@ fn publish_import(
             } else {
                 vec![hash.clone()]
             },
+            &[(hash.clone(), meta.rich_meta.clone())],
         )
         .map_err(ShelfError::storage)?;
     Ok(json!({ "bookHash": hash, "duplicate": duplicate }))
@@ -877,7 +878,7 @@ mod tests {
             let original = fs::read(&path).unwrap();
             public.publish_linked_imports(
                 vec![record], vec![(hash.clone(), serde_json::to_string(&binding).unwrap())],
-                vec![hash.clone()], vec![],
+                vec![hash.clone()], vec![], &[],
             ).unwrap();
             let pending = source_files::ManagedMove::begin(&root, path.clone(), hash.clone()).unwrap();
             let (copy, snapshot) = pending.copy(&root).unwrap();
@@ -915,7 +916,7 @@ mod tests {
             let (path, binding, record) = managed_book(&root, "book.txt");
             let hash = binding.content_hash.clone();
             let original = fs::read(&path).unwrap();
-            public.publish_linked_imports(vec![record], vec![(hash.clone(), serde_json::to_string(&binding).unwrap())], vec![], vec![]).unwrap();
+            public.publish_linked_imports(vec![record], vec![(hash.clone(), serde_json::to_string(&binding).unwrap())], vec![], vec![], &[]).unwrap();
             let (source, target, binding) = match direction {
                 MoveDirection::ToPrivate => (&mut public, &mut private, binding),
                 MoveDirection::ToLibrary => {
@@ -1010,7 +1011,7 @@ mod tests {
         normal.publish_linked_imports(
             vec![json!(linked_library::make_managed_record(hash.clone(), "book.epub".into(), &meta))],
             vec![(hash.clone(), serde_json::to_string(&binding).unwrap())],
-            vec![hash.clone()], vec![hash.clone()],
+            vec![hash.clone()], vec![hash.clone()], &[(hash.clone(), meta.rich_meta.clone())],
         ).unwrap();
         normal
             .apply_organization_command(&OrganizationCommand::SetFavorite {
