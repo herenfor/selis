@@ -1,166 +1,142 @@
-# SeLis
+<div align="center">
+  <img src="src-tauri/icons/source/app-icon.svg" width="76" height="76" alt="SeLis App Icon">
+  <h1>SeLis</h1>
+  <p><strong>A quiet, restrained, cross-platform local reader that respects the book's original typography</strong></p>
 
-[![Download latest release](.github/readme/release.svg)](https://github.com/herenfor/selis/releases/latest)
-![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Android-informational)
-[![License](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
-[![Sponsor on Afdian](https://img.shields.io/badge/sponsor-Afdian-946ce6)](https://afdian.com/a/herenfor)
+  <p>
+    <a href="https://github.com/herenfor/selis/releases/latest"><img src=".github/readme/release.svg" alt="Latest release"></a>
+    <img src="https://img.shields.io/badge/platforms-Windows%20%C2%B7%20Android%20%C2%B7%20Linux-4a5568" alt="Supported platforms">
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-2b5b9e" alt="GPL-3.0 License"></a>
+    <a href="https://afdian.com/a/herenfor"><img src="https://img.shields.io/badge/Afdian-Sponsor-946ce6" alt="Sponsor SeLis on Afdian"></a>
+  </p>
 
-SeLis is a quiet, multi-format reader for Windows and Android. It opens **EPUB** books, **TXT** plain-text books and **CBZ / ZIP** image comics, and stays out of the way while you read.
+  <p>
+    <strong>English</strong> · <a href="README.zh.md">简体中文</a>
+    &nbsp;&nbsp;|&nbsp;&nbsp;
+    <a href="#spatial-shelf-and-reading-experience">Highlights</a> ·
+    <a href="#download-and-install">Download</a> ·
+    <a href="#supported-formats-and-feature-matrix">Formats &amp; Features</a> ·
+    <a href="#building-from-source">Build</a> ·
+    <a href="#sponsors-and-credits">Sponsors</a>
+  </p>
+</div>
 
-Books are presented as their creators designed them: page width, asymmetric margins, floats, embedded fonts, illustrations and footnotes keep their own layout, while SeLis supplies sensible defaults only where a book leaves them unspecified.
+<p align="center">
+  <img src=".github/readme/spatial-pointcloud.gif" width="880" alt="SeLis Fore-edge Mountains WebGL2 3D point-cloud bookshelf with living ink-wash landscape">
+</p>
+<p align="center">
+  <sub>Live capture of the "Fore-edge Mountains" spatial bookshelf — real point-cloud fore-edges, golden reading-progress veins, crimson silk bookmark ribbons, and a living 3D ink-wash landscape</sub>
+</p>
 
-<p align="center"><img src=".github/readme/reading.svg" width="860" alt="The reader on Windows with the contents drawer open, and a page turn on an Android phone"></p>
+---
 
-**Languages:** English | [中文](README.zh.md)
+SeLis is an offline-first, ad-free, telemetry-free local ebook and comic reader. It presents page widths, asymmetric margins, floats, embedded fonts, illustrations, and footnotes as their creators designed them, supplying sensible defaults only where a book leaves them unspecified. Back on the shelf, switch effortlessly between zero-overhead 2D Grid/List views and a lazy-loaded WebGL2 folded-paper or 3D point-cloud landscape.
 
-## Contents
+## Spatial Shelf and Reading Experience
 
-- [Platforms](#platforms)
-- [Download and install](#download-and-install)
-- [Highlights](#highlights)
-- [Features](#features)
-- [Privacy](#privacy)
-- [Building from source](#building-from-source)
-- [Linux troubleshooting](#linux-troubleshooting)
-- [Roadmap](#roadmap)
-- [Feedback](#feedback)
-- [Contributors and thanks](#contributors-and-thanks)
-- [Sponsor](#sponsor)
-- [License](#license)
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>Faithful Micro-Typography</h3>
+      <p>Preserves percentage widths, asymmetric margins, embedded fonts, ruby annotations, and fixed layouts. The compact <code>Aa</code> panel adjusts themes, size, line height, weight, spacing, margins, and columns live — with separate heading/body fonts, 4 built-in presets, and up to 12 locally saved custom CSS templates that reset to follow the book in one tap.</p>
+    </td>
+    <td width="50%" valign="top">
+      <h3>Fore-edge Mountains · WebGL2 Spatial Shelf</h3>
+      <p>Lazy-loaded with zero overhead on 2D views, offering both literary folded-paper <strong>Zheshan</strong> and modern <strong>Fore-edge Mountains</strong> 3D Gaussian point-cloud styles. Real covers, unstretched vertical spines, crimson silk bookmark ribbons, side note tabs, and golden fore-edge progress veins map strictly to real library data, with a High-performance mode for million-splat living ink-wash mountains.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>Fluid Motion and Eye Comfort</h3>
+      <p>Desktop brings a theme-matched custom title bar and up to 5 book tabs; touch devices offer interruptible finger-following slide/cover page turns, corner-tap bookmark ribbons, and volume-key turning. Built-in Traditional/Simplified Chinese conversion, custom character replacement, RGB colour-weakness assistance, and lossless visual filters alter only the screen, never the book file.</p>
+    </td>
+    <td width="50%" valign="top">
+      <h3>Local by Default, Private by Design</h3>
+      <p>No account required and zero telemetry collected. Includes a password-protected isolated Private Shelf plus per-book network and JavaScript permission switches (off by default). When you want cross-device continuity, pair over local Wi‑Fi via QR code for encrypted P2P transfer, or connect your own WebDAV server (syncing reading metadata only — never uploading book files).</p>
+    </td>
+  </tr>
+</table>
 
-## Platforms
+<p align="center">
+  <img src=".github/readme/layout.svg" width="432" alt="Live Aa typography panel switching between Light, Sepia, Gray, and Night paper themes">
+  &nbsp;
+  <img src=".github/readme/handoff.svg" width="432" alt="Encrypted QR-paired LAN peer-to-peer transfer over local Wi-Fi without any cloud">
+</p>
 
-| Platform | Requirements | Package |
-| --- | --- | --- |
-| Windows | Windows 10 / 11 (x64) | Installer (`.exe`) and portable build |
-| Android | Android 7.0 or later (arm64) | `.apk` |
+## Download and Install
 
-## Download and install
+Every release is published on [**GitHub Releases**](https://github.com/herenfor/selis/releases/latest). Open *Settings → About* inside the app to check for updates, inspect release notes, and upgrade in place (your shelf, progress, bookmarks, and notes are always preserved).
 
-Every build is published on the [Releases](https://github.com/herenfor/selis/releases) page.
+| Platform | Requirements | Packages | Notes |
+| :--- | :--- | :--- | :--- |
+| **Windows** | Windows 10 / 11 (`x64`) | Installer `.exe` · Portable build | Built-in WebView2; installer supports verified in-app download and restart upgrade |
+| **Android** | Android 7.0+ (`arm64`) | `.apk` package | Edge-to-edge reading, volume-key page turns, QR transfer scanner, verified in-app update |
+| **Linux** *(experimental)* | Ubuntu 24.04+ (`amd64`, glibc 2.39) | `.deb` (plus Flatpak / AUR candidates) | Requires GTK 3 & WebKitGTK 4.1; supports WebDAV sync, LAN transfer, and copy-on-import |
 
-### Windows
+<details>
+<summary><strong>First-time installation notes and updating details (WebView2 / Android Play Protect / Linux candidates)</strong></summary>
 
-Download the installer or the portable build. Windows 10 and 11 already include the required WebView2 runtime; older or trimmed-down systems may need to install the [evergreen WebView2 runtime](https://developer.microsoft.com/microsoft-edge/webview2/) first.
+- **Windows**: Download the installer or the portable build. Windows 10 and 11 already include the required WebView2 runtime; older or trimmed-down systems may need to install the [evergreen WebView2 runtime](https://developer.microsoft.com/microsoft-edge/webview2/) first. The uninstaller keeps your local library, reading progress, notes, bookmarks, and settings by default.
+- **Android**:
+  1. Download the `.apk` file on your phone or tablet and open it, enabling *Allow installing unknown apps* for your browser or file manager when prompted.
+  2. Once installed, **SeLis** appears on your home screen.
+  3. Because the app is not distributed through Google Play, Play Protect may warn about an unrecognised app on first install — choose ***More details → Install anyway***.
+- **Linux (experimental)**: Starting with `0.4.1`, releases include an `amd64` `.deb` built on Ubuntu 24.04 (glibc 2.39), requiring GTK 3 and WebKitGTK 4.1; on older distributions, build from source using the instructions below. Linux support remains marked experimental, and native GPU/Wayland behavior as well as minimum older distributions are not yet final.
+  - **Flatpak (candidate)**: A source-built sandbox package not submitted to Flathub. See [`packaging/flatpak/README.md`](packaging/flatpak/README.md). It reads books via the system file chooser/document portal and never receives whole-home access.
+  - **Arch Linux (AUR candidate)**: The `PKGBUILD` and notes live in [`packaging/aur/README.md`](packaging/aur/README.md) (not uploaded to the AUR). Build it only on Arch Linux from the pinned local source archive.
+  - **Trust boundary**: Do not install Linux packages from any third party claiming to be an official SeLis release.
+- **Updating**: Open *Settings → About* to check for updates and read release notes. The Windows installer and Android builds download, verify, and launch the installer automatically; the Windows portable build links straight to the new release archive. Upgrading over an existing installation always preserves your library, progress, bookmarks, and notes.
 
-### Android
+</details>
 
-1. Download the `.apk` file on your phone or tablet.
-2. Open it. Android asks you to allow installing unknown apps — enable it for the browser or file manager you used.
-3. Once installed, **SeLis** appears on your home screen.
+## Supported Formats and Feature Matrix
 
-The app is not distributed through Google Play, so Play Protect may warn about an unrecognised app the first time; choose *More details → Install anyway*.
+| Format | Scope and Core Capabilities |
+| :--- | :--- |
+| **EPUB 2 / 3** | Reflowable & fixed-layout (`pre-paginated`), commercial font deobfuscation, embedded audio/video, RTL progression, experimental vertical writing mode (with force-horizontal toggle), consecutive single-image spread pairing, nonstandard structure diagnostics, and DRM notices |
+| **AZW3 (KF8)** | Native offline parsing with full access to `Aa` live typography, contents drawer, full-text search, highlights/notes, and bookmark ribbons |
+| **FB2** | Native FictionBook parsing with chapter navigation, inline illustrations, and footnote popovers |
+| **TXT** | Auto-detection and manual selection for UTF-8, UTF-16, GB18030/GBK, Big5, and legacy encodings; automatic chapter extraction, paragraph indent and full-justification toggles, leaving source files untouched |
+| **CBZ / ZIP Comics** | Natural page ordering, single/two-page spreads, seamless aspect-preserving vertical strip scrolling, `ComicInfo` RTL support, pinch and whole-strip zoom, and windowed streaming for large archives |
+| **PDF** *(experimental)* | Local offline reading with unified single/two-page footer navigation and per-page fault isolation |
 
-### Linux (experimental)
+<details>
+<summary><strong>Expand full feature list (Library & Storage · Reading, Annotations & Share Cards · Sync, Platform & Localisation)</strong></summary>
 
-Starting with 0.4.1 the release page includes an amd64 `.deb` built on Ubuntu 24.04. Linux support is still marked experimental and the minimum distribution range is not final.
+- **Library, Storage, and Security Isolation**
+  - **Flexible importing**: Single or batch file picker, desktop drag-and-drop, system *Open with SeLis*, full-directory scanning into matching shelf folders (with pre-import preview and cancellable progress), plus an automatic watched folder in *Settings → Storage* that scans when the shelf is idle.
+  - **In-place reading or library copies**: Both Windows and Android let you read books directly from original locations or copy them into the app library (with file reconnection if moved), automatic SHA duplicate detection, guided Windows library directory relocation, reveal in File Explorer, and original book export (single or `.zip`). Shelf deletion defaults to removing local records only, with explicit opt-in required to delete local files.
+  - **Shelf organisation and spatial views**: Cover grid, detailed list, and lazy-loaded WebGL2 Spatial Shelf (5-row, 50-slot LRU GPU sliding window with native adaptation for all built-in and custom themes plus OOM/context-loss recovery); favourites, stacked folder cards, independent per-folder sorting, batch selection, and "new" badges.
+  - **Private shelf and per-book permissions**: Password-protected isolated local Private Shelf excluded from library-wide search, LAN transfer, and cloud sync (moving books never relocates source files); per-book network access and JavaScript execution default to off and require explicit confirmation.
+- **Reading, Typography, Annotations, and Share Cards**
+  - **Reading modes and motion**: Single-page, two-page spread (with automatic cross-chapter half-page pairing and smooth chapter handoffs), and continuous cross-chapter scrolling, remembered per book; up to 5 open book tabs; slide, cover, fade, or instant page turns with interruptible touch drags and visual tap-zone customisation (including left-side tap for next page).
+  - **Live `Aa` typography engine**: 4 built-in page themes (Light, Sepia, Gray, Night) plus up to 6 custom colour themes; live sliders for size, line height, weight, letter/word/paragraph spacing, margins, and columns reflecting each book's defaults with one-tap reset; custom font override with separate heading and body fonts, plus up to 12 locally named custom CSS templates and 4 built-in presets.
+  - **Layout fidelity and compatibility**: Preserves percentages, asymmetric margins, floats, and embedded fonts; wide text tables wrap cleanly without overflowing columns while pre-formatted tables stay intact; full-page illustrations, single-image SVG covers, and inline footnote markers keep proper aspect ratios; heavy chapters prepare asynchronously in the background.
+  - **Navigation, notes, share cards, and visual aids**: Unified resizable docked drawer for contents (collapsible branches), bookmarks, and notes; back/forward jump history; in-book and full-library streaming search plus a recently deleted notes recycle bin; crimson bookmark ribbons with corner-tap toggle and `Ctrl+Z` undo; excerpt share cards in 4 styles × 4 aspect ratios (keeping highlights, custom accent colour, overlapping notes, sentence-by-sentence trimming, and horizontal/vertical ruby); illustration viewer with zoom, pan, fit/original size, and *Save Original Image* (`Ctrl+S`); hover/pinned footnote popovers; Traditional/Simplified conversion, custom character replacements, grayscale/invert/dim/saturation/sharpen filters (press-and-hold original comparison), and adjustable RGB colour-weakness assistance.
+- **Sync, Transfer, Per-Platform Polish, and Localisation**
+  - **LAN device transfer**: One-time encrypted QR or code pairing over the same Wi‑Fi with no external servers; multi-batch bidirectional transfer of progress, bookmarks, notes, and optional book files with pre-receive size preview and manual confirmation.
+  - **WebDAV sync and portable archives**: Opt-in Nutstore or compatible WebDAV sync for reading metadata only (progress, bookmarks, notes, favourites, folders — never uploading books), with visual multi-device progress conflict selection; export/import `.epubsave` portable archives.
+  - **Platform craft**: Windows custom theme-aware title bar, File Explorer reveal, and guided library migration; Android edge-to-edge immersive mode, keep-screen-on, battery indicator, volume-key continuous turning and swap, built-in QR scanner (camera permission requested only when scanning), and step-by-step system back gestures.
+  - **Languages and accessibility**: Instant live switching across **简体中文**, **繁體中文**, **English**, and system default without restarting, alongside light/dark appearance and Reduced Motion support.
 
-- **Debian/Ubuntu `.deb`**: published on the release page, built on Ubuntu 24.04 (glibc 2.39) and requiring GTK 3 and WebKitGTK 4.1; for older distributions build it from source with the instructions below.
-- **Flatpak (candidate)**: a source-built sandbox package, not submitted to Flathub. See [`packaging/flatpak/README.md`](packaging/flatpak/README.md). It opens books through the system file chooser/document portal and does not receive access to the whole home directory.
-- **Arch Linux (AUR candidate)**: the `PKGBUILD` and build notes are in [`packaging/aur/`](packaging/aur/README.md), but the package has not been uploaded to the AUR. Build it only on Arch Linux from the pinned local source archive.
+</details>
 
-Linux now also has WebDAV sync, LAN transfer and copy-on-import; native GPU/Wayland behavior and minimum older distributions are still unverified. Do not install a Linux package from a third party claiming to be an official SeLis release.
+## Building from Source
 
-### Updating
-
-Open *Settings → About* to check for updates and view release notes directly inside the app:
-
-- **Windows installer** downloads and verifies the update, then restarts into the installer.
-- **Android** downloads and verifies the new `.apk`, then hands it to the system package installer.
-- **Windows portable** links directly to the new build on the releases page.
-
-Updating over an existing installation always keeps your library, reading progress, bookmarks and notes.
-
-## Highlights
-
-- **One reader for books and comics** — read EPUB 2 & 3 books, TXT novels and CBZ/ZIP comics with consistent navigation, progress tracking and shelf organisation
-- **Read the way you prefer** — turn one page or a two-page spread, or scroll continuously from one chapter straight into the next, and switch at any time without losing your place
-- **A quiet reading interface** — contents, bookmarks and notes share one drawer, up to five books stay open in tabs, and the rest of the interface stays out of sight until needed
-- **Live typography that respects the book** — adjust themes, custom colours, font, size, line height, spacing, margins and columns from a compact `Aa` panel; sliders reflect the book's own defaults and reset to follow the book with one tap
-- **Kind to every pair of eyes** — Traditional/Simplified Chinese conversion and custom character replacement, grayscale/invert/dim/saturation/sharpen filters, and assistance for red, green and blue colour weakness; all of them change only what is drawn on screen, never the file
-- **Made for touch and desktop alike** — finger-following page turns, corner-tap bookmark ribbons and volume-key page turning on Android; a custom theme-matched title bar, multi-book tabs and keyboard/wheel navigation on Windows
-- **Illustrations and footnotes in place** — click or tap an image to inspect, zoom and pan in an overlay; preview footnotes on hover or pin them to scroll without leaving your page
-- **Organise without moving your files** — import individual files or entire directory trees into matching shelf folders, watch a folder for automatic imports, and choose whether books are read directly from their original location or copied into the library
-- **A private shelf when you need one** — switch to a password-protected shelf whose books, progress, bookmarks and notes are stored separately and excluded from global search, LAN transfer and cloud sync
-- **Local by default, connected when you choose** — transfer books and reading records directly between devices over local Wi‑Fi via QR code, or sync reading data through your own WebDAV storage; book files are not uploaded by sync and can be backed up manually from the book menu
-
-<p align="center"><img src=".github/readme/layout.svg" width="860" alt="The layout panel switching between the Light, Sepia, Gray and Night themes while line height and margins change the page"></p>
-
-<p align="center"><img src=".github/readme/handoff.svg" width="860" alt="Device transfer: the desktop shows a QR code and the phone receives a book over the same Wi-Fi, without any cloud"></p>
-
-## Features
-
-### Formats
-
-- **EPUB 2.0.1 and EPUB 3.x** — reflowable and fixed-layout (`pre-paginated`) books, embedded audio and video playback, right-to-left page progression, experimental vertical writing mode (with a force-horizontal toggle), consecutive single-image chapters paired into two-page spreads, and DRM detection notices
-- **TXT text books** — automatic detection and manual selection for UTF-8, UTF-16 and common legacy encodings (including GB18030/GBK and Big5), automatic chapter recognition, paragraph indent switch and full justification, plus full support for typography, search, bookmarks and notes without modifying the source file
-- **Image comics (`CBZ` / `ZIP`)** — natural page ordering, single-page or two-page spreads, continuous vertical scrolling that joins pages at their natural aspect ratio, `ComicInfo` right-to-left metadata support, pinch-to-zoom and whole-strip zoom in scroll mode, and windowed loading for large archives *(RAR/CBR, 7z and PDF are not included)*
-
-### Library and storage
-
-- **Flexible importing** — import from the file picker (single or batch), drag and drop onto the window on desktop, or open books directly from your system file manager with *Open with SeLis*
-- **Folder & auto-import** — scan an entire directory and turn its sub-folders into shelf folders with a pre-import preview and cancellable progress; or set a watched folder in *Settings → Storage* to import new books automatically when the shelf is idle
-- **Original files or library copies** — on both Windows and Android, choose whether to read books directly from their original paths or copy them into the app library; reconnect moved files when needed, relocate the Windows library folder, or export original book files from the shelf or any folder
-- **Automatic duplicate detection** — the same book is recognised and never added twice
-- **Shelf organisation** — cover grid and detailed list views, folders and favourites, per-folder independent sorting, whole-folder batch selection, generated placeholder covers and "new" badges
-- **Private shelf** — unlock a separate, password-protected shelf from the shelf header; move books between the normal and private shelves at any time while keeping original files in place
-- **Interface customisation** — switch interface language between Simplified Chinese, English and system default without restarting; choose light/dark appearance and full or reduced motion
-
-### Reading
-
-- **Paged and continuous modes** — turn one page or a two-page spread at a time, or scroll continuously across chapters, remembered per book; in two-page mode, half-empty chapter endings can pair with the opening page of the next chapter, and page turns slide smoothly across chapter boundaries
-- **Multi-book tabs** — keep up to five books open in tabs and switch between them without losing your reading position
-- **Live `Aa` typography panel** — four built-in page themes (Light, Sepia, Gray, Night) plus up to six custom colour themes (paper, text and accent); live sliders for font size, line height, font weight, letter/word/paragraph spacing, margins and columns that default to the book's own styles and reset with one tap; optional override for book-declared fonts, with separate heading and body fonts
-- **Interruptible page-turn motion** — slide, fade or instant page turns; touch drags follow your finger and can be reversed mid-turn, and tap zones can be customised with a visual preview (including left-side tap for next page)
-- **Visual bookmark ribbons** — hang a ribbon on the current page from the toolbar or by tapping the top page corner on touch screens (left and right corners manage their respective pages in two-page mode), with quick undo on removal
-- **Navigation and jump history** — contents, bookmarks and notes share a single drawer with collapsible branches; jumping via the progress bar, table of contents, links, search results, bookmarks or notes records a history you can step back and forth through
-- **Notes and search** — select text to copy, highlight or attach a note; edit, delete or jump back to notes at any time; search inside the current book or across the entire library (with a rebuildable full-text index)
-- **Excerpt share cards** — turn a selected passage into a share image in paper, cover-colour, night or vertical styles at 3:4, 1:1, 9:16 or long-image sizes; include the book's highlights with an accent colour of your choice, pick which overlapping notes to show, and trim the excerpt sentence by sentence from either end; ruby annotations are kept in both horizontal and vertical cards
-- **Illustrations and footnotes** — open any in-text illustration in an overlay to zoom, pan, fit to window or view at original size; preview footnotes on hover on desktop or pin them in a scrollable popover
-- **Character display and visual filters** — Traditional/Simplified Chinese conversion and custom replacement rules (while search and *Copy original* still use the book's underlying text); grayscale, invert, dim, saturation and sharpen filters with a press-and-hold original comparison button; adjustable red, green and blue colour-weakness assistance
-
-### Sync, transfer and backup
-
-- **LAN device transfer** — pair two devices on the same Wi‑Fi by scanning a QR code or pasting a connection code; send reading progress, bookmarks and notes (optionally with the book files), transfer multiple batches in one session, and switch sending direction on the fly
-- **WebDAV cloud sync** — optionally connect Nutstore (坚果云) or any compatible WebDAV service to sync reading progress, bookmarks, notes, favourites and folder assignments across devices; book files are never uploaded, and when multiple devices have progress for the same book you can choose which device's position to continue from
-- **Portable reading archives** — export and import `.epubsave` archives to carry progress, bookmarks, notes and safe settings between devices
-
-### Per platform
-
-- **Windows** — custom theme-aware title bar housing book tabs and window controls; reveal book files directly in File Explorer; configurable library directory with guided migration; in-app update download and installation
-- **Android** — edge-to-edge immersive reading with optional system status bar hiding, keep-screen-on toggle, battery indicator, volume-key page turning (with long-press continuous turning and direction swap), built-in QR scanner for device transfer, and step-by-step system back gesture support
-
-### Compatibility
-
-Book files in the wild vary widely, and SeLis is built to handle them gracefully:
-
-- Percentages, asymmetric margins, floats and book-embedded fonts keep their intended proportions and faces
-- Wide text tables wrap cleanly without overflowing the column, while pre-formatted tables stay intact
-- Full-page illustrations, single-image SVG covers, divider graphics and inline footnote markers render at their proper aspect ratios
-- Long chapters are prepared in the background so opening a book or entering a heavy chapter never blocks the page you are reading
-
-## Privacy
-
-SeLis requires no account by default and collects no analytics or telemetry. Your books, notes and reading progress stay on your device.
-
-- **Private shelf** data is stored in an isolated local repository protected by your password and is never included in library-wide search, LAN transfer or WebDAV sync.
-- **WebDAV sync** is strictly opt-in and only syncs reading metadata (progress, bookmarks, notes, favourites and folders) to the WebDAV server you configure — book files are never uploaded.
-- **Device transfer** connects your two devices directly over your local network using an encrypted, one-time pairing; nothing passes through an external server. On Android, camera permission is requested only when you scan a pairing QR code.
-
-## Building from source
-
-You need [Node.js](https://nodejs.org/), [pnpm](https://pnpm.io/), [Rust](https://www.rust-lang.org/) and the [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/).
+Requires [Node.js](https://nodejs.org/), [pnpm](https://pnpm.io/), [Rust](https://www.rust-lang.org/), and the [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/).
 
 ```bash
 pnpm install
-pnpm tauri:dev:core      # run the desktop app in development mode
-pnpm test                # run the test suite
+pnpm tauri:dev:core              # run desktop app in development mode
+pnpm test                        # run the test suite
+pnpm build:windows               # build Windows installer in PowerShell
+scripts/build-android.sh build   # build Android APK on Linux / WSL (requires Android SDK / NDK / JDK)
 ```
 
-- Windows installer: run `pnpm build:windows` in PowerShell
-- Android package: run `scripts/build-android.sh build` on Linux or WSL with the Android SDK, NDK and a JDK installed (the environment variables it reads are listed at the top of the script)
+<details>
+<summary><strong>Linux source build commands and graphics troubleshooting (WebKitGTK / CJK fonts / DMA-BUF Compatibility Mode / Flatpak)</strong></summary>
 
-### Linux
+### Linux Build
 
 Install the GTK 3, WebKitGTK 4.1 and Fontconfig development packages (for example `libgtk-3-dev`, `libwebkit2gtk-4.1-dev` and the matching Fontconfig development package — `libfontconfig1-dev` or `libfontconfig-dev` — on Debian/Ubuntu; `gtk3`, `webkit2gtk-4.1` and `fontconfig` on Arch), plus [Node.js](https://nodejs.org/), [pnpm](https://pnpm.io/) and [Rust](https://www.rust-lang.org/).
 
@@ -172,7 +148,7 @@ bash scripts/build-linux.sh --bundles deb    # local Debian package
 
 The entry sets `VITE_APP_PLATFORM=linux`, writes the frontend to `dist/core-linux`, and puts the binary under `src-tauri/target/linux-core/release/`. The deb packaging lives in [`src-tauri/tauri.linux-core.conf.json`](src-tauri/tauri.linux-core.conf.json) with the desktop template in [`src-tauri/linux/`](src-tauri/linux/); the Flatpak and AUR candidates are documented in [`packaging/flatpak/README.md`](packaging/flatpak/README.md) and [`packaging/aur/README.md`](packaging/aur/README.md).
 
-## Linux troubleshooting
+### Linux Troubleshooting
 
 - **GTK/WebKitGTK development packages**: if the build stops with `Install the GTK 3, WebKitGTK 4.1 and Fontconfig development packages for your distribution.`, install the packages above and check `pkg-config --modversion webkit2gtk-4.1`. Do not force-install packages built for another distribution.
 - **CJK fonts**: if Chinese text appears as empty boxes, install a system CJK font (`fonts-noto-cjk` on Debian/Ubuntu, `noto-fonts-cjk` on Arch) and restart the app. SeLis uses system fonts and does not bundle Windows fonts.
@@ -181,35 +157,27 @@ The entry sets `VITE_APP_PLATFORM=linux`, writes the frontend to `dist/core-linu
 - **Flatpak file access**: if a host path is rejected, choose the book through the file chooser/document portal. Do not grant whole-home access to work around it. Keep the original portal error in the report.
 - **Downloads/build failures**: retry the same `pnpm install` or Cargo command. Reuse the existing local cache or a trusted mirror/proxy configured in the tool; do not replace the build with an unknown prebuilt package. AUR builds are supported on Arch only.
 
-## Roadmap
+</details>
 
-- Semantic search that understands meaning, not only exact words
-- AI-assisted questions and answers grounded in the book, with citations back to the original text
-- Chapter and book summaries
-- macOS, Linux and iOS builds
+## Roadmap and Feedback
 
-## Feedback
+- **Roadmap**: Semantic search that understands meaning beyond exact keywords · AI-assisted Q&A grounded in the book with verbatim citations · Chapter and book summaries · macOS, stable Linux, and iOS builds.
+- **Feedback**: Bugs and suggestions are welcome in [Issues](https://github.com/herenfor/selis/issues) — every report gets read. Please include your platform and app version (*Settings → About*), plus the book title if an issue is book-specific.
+- **Special thanks**: Grateful to [mcss1314](https://github.com/mcss1314) (**Primary tester**) for ongoing release testing, bug reproduction, and thoughtful feedback.
 
-Bugs and suggestions are welcome in [Issues](https://github.com/herenfor/selis/issues) — every one of them gets read. Please include your platform and the app version (shown under *Settings → About*), and the book title if the problem only happens with one book.
+## Sponsors and Credits
 
-## Contributors and thanks
+<p align="center">
+  <a href="SPONSORS.md"><img src=".github/readme/sponsors.svg" width="860" alt="SeLis Sponsors — Starlight Benefactors, Lantern Patrons, and Afdian Supporters"></a>
+</p>
 
-- [mcss1314](https://github.com/mcss1314) — **Primary tester**, for ongoing release testing, reproducing bugs, and providing detailed feedback and suggestions.
+SeLis is free and open-source software — all features are open to everyone with no ads or tracking. If SeLis has brought a quiet corner to your daily reading and you would like to support its ongoing craft and maintenance, you can sponsor the project on Afdian:
 
-## Sponsor
+<p align="center">
+  <a href="https://afdian.com/a/herenfor"><img src="https://img.shields.io/badge/Afdian-Sponsor%20SeLis-946ce6?style=for-the-badge" alt="Sponsor SeLis on Afdian"></a>
+</p>
 
-<p align="center"><a href="SPONSORS.md"><img src=".github/readme/sponsors.svg" width="860" alt="SeLis Sponsors — Featured supporters and Afdian backers"></a></p>
-
-SeLis is free and open-source software — all features are open to everyone with no ads or tracking.
-
-If SeLis has brought a quiet corner to your daily reading and you would like to support its ongoing craft and maintenance, you can sponsor the project on Afdian:
-
-[![Sponsor on Afdian](https://img.shields.io/badge/Afdian-Sponsor%20SeLis-946ce6?style=for-the-badge)](https://afdian.com/a/herenfor)
-
-- **Afdian (爱发电)**: [https://afdian.com/a/herenfor](https://afdian.com/a/herenfor)
-- **Sponsor wall**: Updated automatically from Afdian every day — the card above showcases recent sponsors (`¥88+` featured at the top in reverse chronological order), the complete honor roll lives in [`SPONSORS.md`](SPONSORS.md), and each release bundles a static snapshot under *Settings → About → Thanks & Sponsors*.
-
-Sponsorship is completely voluntary. Starring the repository, sharing SeLis with friends, or submitting bug reports and suggestions helps just as much.
+The credit scroll above syncs automatically from Afdian every day across three tiers (`✦ Starlight Benefactors`, `◈ Lantern Patrons`, and `Supporters`, newest first). The complete permanent honor roll lives in [`SPONSORS.md`](SPONSORS.md), and each release bundles a static snapshot under *Settings → About → Thanks & Sponsors* (annual Starlight Benefactors are also featured at the bottom of in-app release notes). Sponsorship is completely voluntary — starring the repository, sharing SeLis with friends, or reporting issues helps just as much.
 
 ## License
 
