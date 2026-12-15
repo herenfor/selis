@@ -39,15 +39,15 @@
   "readerGuide.tip.imageTouch.title": "Inspect & save images",
   "readerGuide.tip.imageTouch.detail": "Tap an illustration to pinch-zoom, double-tap, swipe between chapter images, and save originals to Photos.",
   "readerGuide.feature.typography.title": "Layout & themes",
-  "readerGuide.feature.typography.detailDesktop": "Paged, spread, and scroll modes with custom fonts, spacing, themes, visual filters, and Chinese script conversion.",
-  "readerGuide.feature.typography.detailTouch": "Paged and scroll modes with custom fonts, spacing, themes, visual filters, and Chinese script conversion.",
+  "readerGuide.feature.typography.detailDesktop": "Paged, spread, and scroll modes with custom fonts, spacing, custom themes, CSS templates, visual filters, and Chinese script conversion.",
+  "readerGuide.feature.typography.detailTouch": "Paged, wide-screen spread, and scroll modes with custom fonts, spacing, custom themes, CSS templates, visual filters, and Chinese script conversion.",
   "readerGuide.feature.formats.title": "Supported formats",
-  "readerGuide.feature.formats.detail": "Reads EPUB, PDF, TXT, MOBI / AZW3, FB2, DOCX, and CBZ / CBR comics.",
+  "readerGuide.feature.formats.detail": "Reads EPUB 2 / 3, AZW3, FB2, TXT, CBZ / ZIP comics, and local PDF (experimental).",
   "readerGuide.feature.annotations.title": "Highlights, notes & share cards",
   "readerGuide.feature.annotations.detail": "Organize multi-color highlights and notes per book, and export styled quote share cards.",
   "readerGuide.feature.shelf.title": "Library organization & search",
-  "readerGuide.feature.shelf.detail": "Supports nested folders, multi-facet filtering and sorting, and full-text search across your library.",
+  "readerGuide.feature.shelf.detail": "Grid, list, and 3D spatial shelf views, organization by folder, series, author, and custom tags, plus library-wide full-text search.",
   "readerGuide.feature.sync.title": "Sync, transfer & backup",
-  "readerGuide.feature.sync.detail": "Supports WebDAV sync, LAN transfer, archive export/import, and Readest / KOReader migration.",
-  "readerGuide.feature.sync.detailBasic": "Supports exporting and importing backup archives to keep your library and reading data safe."
+  "readerGuide.feature.sync.detail": "Supports WebDAV sync, LAN transfer, portable archives (with missing-book relocation), standalone settings & font backups, and Readest / KOReader migration.",
+  "readerGuide.feature.sync.detailBasic": "Supports portable archive backups plus standalone settings and font backups to keep your library, preferences, and reading data safe."
 }

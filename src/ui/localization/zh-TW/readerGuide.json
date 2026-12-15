@@ -39,15 +39,15 @@
   "readerGuide.tip.imageTouch.title": "檢視與儲存插圖",
   "readerGuide.tip.imageTouch.detail": "輕點內文圖片全螢幕檢視，支援雙指縮放、雙擊放大、單指橫滑翻圖與一鍵存入相簿。",
   "readerGuide.feature.typography.title": "閱讀排版與主題",
-  "readerGuide.feature.typography.detailDesktop": "支援分頁、雙頁與捲動模式，自由調整字級、行距、字型、自訂主題、視覺濾鏡與繁簡轉換。",
-  "readerGuide.feature.typography.detailTouch": "支援分頁與捲動模式，自由調整字級、行距、字型、自訂主題、視覺濾鏡與繁簡轉換。",
+  "readerGuide.feature.typography.detailDesktop": "支援分頁、雙頁與捲動模式，自由調整字級、行距、獨立字型、自訂主題、自訂 CSS 範本、視覺濾鏡與繁簡轉換。",
+  "readerGuide.feature.typography.detailTouch": "支援分頁、寬螢幕雙頁與捲動模式，自由調整字級、行距、獨立字型、自訂主題、自訂 CSS 範本、視覺濾鏡與繁簡轉換。",
   "readerGuide.feature.formats.title": "多格式閱讀",
-  "readerGuide.feature.formats.detail": "支援 EPUB、PDF、TXT、MOBI / AZW3、FB2、DOCX 與 CBZ / CBR 漫畫閱讀。",
+  "readerGuide.feature.formats.detail": "支援 EPUB 2 / 3、AZW3、FB2、TXT、CBZ / ZIP 漫畫以及本機 PDF（實驗性）閱讀。",
   "readerGuide.feature.annotations.title": "標記、筆記與分享卡片",
   "readerGuide.feature.annotations.detail": "多色劃線與註解隨書管理，支援產出多種樣式的引文分享卡片。",
   "readerGuide.feature.shelf.title": "書架整理與全文檢索",
-  "readerGuide.feature.shelf.detail": "支援多層資料夾分類、多維篩選排序以及跨書內文全文搜尋。",
+  "readerGuide.feature.shelf.detail": "支援格狀、清單與立體書架檢視，依資料夾、系列、作者與自訂標籤整理，以及跨書全文搜尋。",
   "readerGuide.feature.sync.title": "同步、互傳與備份",
-  "readerGuide.feature.sync.detail": "支援 WebDAV 雲端同步、區網互傳、存檔匯入匯出，以及 Readest / KOReader 資料遷移。",
-  "readerGuide.feature.sync.detailBasic": "支援匯出與匯入存檔備份，方便在不同裝置間保留書庫與閱讀紀錄。"
+  "readerGuide.feature.sync.detail": "支援 WebDAV 雲端同步、區網互傳、可攜存檔匯入匯出（支援缺書找回）、獨立設定與字型備份，以及 Readest / KOReader 遷移。",
+  "readerGuide.feature.sync.detailBasic": "支援匯出與匯入可攜存檔以及獨立設定與字型備份，方便在不同裝置間保留書庫、偏好與閱讀紀錄。"
 }
