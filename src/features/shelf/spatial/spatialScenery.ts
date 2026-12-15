@@ -54,38 +54,36 @@ export function buildSceneryMesh(object: "pavilion" | "boat"): SceneryMesh {
   let lamp: Vec3;
 
   if (object === "pavilion") {
-    // Grounded stone terrace plinth with soft ink-wash body and gentle rim glint.
+    // Grounded stone terrace plinth in quiet mountain-slate dry brush (no metallic trim).
     for (let layer = 0; layer < 3; layer++) {
       const y = layer * 0.0032;
       const width = 0.071 - layer * 0.009, depth = 0.054 - layer * 0.006;
-      boxEdge(0, 0, width, depth, y, 0.0024, layer === 0 ? 6 : 0, 0.88);
+      boxEdge(0, 0, width, depth, y, 0.0021, layer === 0 ? 6 : 0, 0.78);
       for (let row = -2; row <= 2; row++) {
         const z = row * depth * 0.2;
-        stroke([-width * 0.44, y + 0.0005, z], [width * 0.44, y + 0.0005, z], 0.0024, layer === 0 ? 6 : 0, 0.72, [0, 1, 0], layer + row);
+        stroke([-width * 0.44, y + 0.0005, z], [width * 0.44, y + 0.0005, z], 0.0022, layer === 0 ? 6 : 0, 0.62, [0, 1, 0], layer + row);
       }
-      stroke([-width * 0.45, y + 0.0012, depth * 0.46], [width * 0.42, y + 0.0012, depth * 0.46], 0.0016, 3, 0.52, [0, 1, 0], layer);
     }
 
-    // Four bold ink-wash timber pillars, eaves beams, and carved railing in real local depth.
+    // Refined medium-ink timber pillars and airy railing (淡墨柱身、檐下留白).
     for (const x of [-0.023, 0.023]) for (const z of [-0.016, 0.016]) {
       const normal: Vec3 = [Math.sign(x), 0.12, Math.sign(z)];
-      stroke([x, 0.009, z], [x, 0.064, z], 0.0023, 1, 0.94, normal, x + z);
-      stroke([x - 0.001, 0.012, z + 0.0012], [x - 0.001, 0.058, z + 0.0012], 0.001, 3, 0.52, normal, x - z);
-      dab([x, 0.059, z], normal, [1, 0, 0], 1, 0.0034, 0.88);
+      stroke([x, 0.009, z], [x, 0.063, z], 0.0019, 1, 0.86, normal, x + z);
+      dab([x, 0.059, z], normal, [1, 0, 0], 1, 0.0027, 0.8);
     }
     for (const z of [-0.019, 0.019]) {
-      stroke([-0.029, 0.059, z], [0.029, 0.059, z], 0.0024, 1, 0.92, [0, 0, Math.sign(z)], z);
-      stroke([-0.026, 0.026, z], [0.026, 0.026, z], 0.00165, 1, 0.86, [0, 0, Math.sign(z)], z + 1);
-      for (const x of [-0.023, -0.015, -0.007, 0.007, 0.015, 0.023]) {
-        stroke([x, 0.01, z], [x, 0.026, z], 0.00125, 6, 0.78, [0, 0, Math.sign(z)], x);
+      stroke([-0.028, 0.059, z], [0.028, 0.059, z], 0.0021, 1, 0.84, [0, 0, Math.sign(z)], z);
+      stroke([-0.025, 0.025, z], [0.025, 0.025, z], 0.00135, 1, 0.74, [0, 0, Math.sign(z)], z + 1);
+      for (const x of [-0.022, -0.014, -0.006, 0.006, 0.014, 0.022]) {
+        stroke([x, 0.01, z], [x, 0.025, z], 0.00105, 6, 0.66, [0, 0, Math.sign(z)], x);
       }
     }
     for (const x of [-0.025, 0.025]) {
-      stroke([x, 0.059, -0.02], [x, 0.059, 0.02], 0.0021, 1, 0.9, [Math.sign(x), 0, 0], x);
-      stroke([x, 0.026, -0.019], [x, 0.026, 0.019], 0.00155, 1, 0.84, [Math.sign(x), 0, 0], x + 1);
+      stroke([x, 0.059, -0.02], [x, 0.059, 0.02], 0.00185, 1, 0.82, [Math.sign(x), 0, 0], x);
+      stroke([x, 0.025, -0.019], [x, 0.025, 0.019], 0.00125, 1, 0.72, [Math.sign(x), 0, 0], x + 1);
     }
 
-    // Two layered upturned hipped roofs rendered as lush, overlapping wet-ink washes.
+    // Two layered upturned roofs in classical Song/Yuan matte heavy ink (重墨青瓦，素墨勾檐，绝不鎏金发光).
     for (const [base, width, depth, rise] of [[0.063, 0.039, 0.03, 0.025], [0.087, 0.029, 0.022, 0.022]]) {
       const surface = (side: number, t: number, s: number, underside = false): Vec3 => {
         const y = base + rise * (1 - t) ** 1.65 + 0.009 * t ** 7 * (0.25 + 0.75 * s * s) - (underside ? 0.0024 : 0);
@@ -106,38 +104,39 @@ export function buildSceneryMesh(object: "pavilion" | "boat"): SceneryMesh {
           const t = 0.035 + i * 0.046, s = -0.97 + j * 0.0647;
           const p = surface(side, t, s);
           const n = roofNormal(side, t, s);
-          const dry = Math.sin(i * 3.7 + j * 1.91 + side * 2.3);
-          const material = dry > 0.82 ? 3 : dry < -0.58 ? 6 : 2;
-          dab(p, n, [side < 2 ? 1 : 0, 0, side < 2 ? 0 : 1], material, 0.0025 + 0.00055 * (0.5 + dry * 0.5), 0.8 + 0.14 * (0.5 + dry * 0.5));
+          // Subtle tile flute modulation (板瓦纹) purely in matte charcoal & slate ink.
+          const rib = Math.sin(j * 1.45 + side * 0.9);
+          const material = rib < -0.35 ? 6 : 2;
+          dab(p, n, [side < 2 ? 0 : 1, -0.35, side < 2 ? 1 : 0], material, 0.0024 + 0.00045 * (0.5 + rib * 0.5), 0.82 + 0.12 * (0.5 + rib * 0.5));
           if (i % 3 === 0 && j % 4 === 0) {
             const under = surface(side, t, s, true);
-            dab(under, [-n[0], -n[1], -n[2]], [side < 2 ? 1 : 0, 0, side < 2 ? 0 : 1], 6, 0.0028, 0.72);
+            dab(under, [-n[0], -n[1], -n[2]], [side < 2 ? 1 : 0, 0, side < 2 ? 0 : 1], 6, 0.0028, 0.78);
           }
         }
         const eave: Vec3[] = [];
         for (let i = 0; i <= 18; i++) eave.push(surface(side, 1, -1 + i / 9));
-        path(eave, 0.0024, 3, 0.82, [0, 0.72, 0.4], side);
+        path(eave, 0.0022, 6, 0.92, [0, 0.55, 0.45], side);
         for (const end of [-1, 1]) {
           const edge: Vec3[] = [];
           for (let i = 0; i <= 12; i++) edge.push(surface(side, i / 12, end));
-          path(edge, 0.0019, 3, 0.78, [0, 0.8, end * 0.3], side + end);
+          path(edge, 0.0017, 6, 0.88, [0, 0.75, end * 0.3], side + end);
         }
       }
       const cap: Vec3[] = [];
-      for (let i = 0; i <= 8; i++) cap.push([-0.002 + 0.004 * i / 8, base + rise + 0.0006, 0]);
-      path(cap, 0.0018, 3, 0.86, [0, 1, 0], base);
+      for (let i = 0; i <= 6; i++) cap.push([-0.0018 + 0.0036 * i / 6, base + rise + 0.0005, 0]);
+      path(cap, 0.0017, 6, 0.9, [0, 1, 0], base);
     }
-    // Upper pavilion drum, finial, and a soft round glowing paper lantern under the eaves.
+    // Matte dark-ink drum & finial, with a quiet warm paper lantern tucked solely beneath the eaves.
     for (const z of [-0.011, 0, 0.011]) {
-      stroke([-0.014, 0.08, z], [0.014, 0.08, z], 0.0032, 6, 0.9, [0, 0.3, Math.sign(z) || 1], z + 3);
+      stroke([-0.014, 0.08, z], [0.014, 0.08, z], 0.0031, 6, 0.92, [0, 0.3, Math.sign(z) || 1], z + 3);
     }
-    stroke([0, 0.109, 0], [0, 0.121, 0], 0.0018, 3, 0.9, [0, 0, 1], 4);
-    lamp = [0, 0.045, 0.014];
-    stroke([0, 0.062, 0.014], [0, 0.052, 0.014], 0.0009, 7, 0.84, [1, 0, 0], 0.4);
-    dab([0, 0.049, 0.014], [0, 1, 0.4], [1, 0, 0], 7, 0.0024, 0.9);
-    dab([0, 0.045, 0.014], [0, 0, 1], [0, 1, 0], 4, 0.0044, 0.96);
-    dab([0, 0.043, 0.014], [0, 0, 1], [0, 1, 0], 4, 0.0038, 0.94);
-    dab([0, 0.039, 0.014], [0, -1, 0.4], [1, 0, 0], 7, 0.0022, 0.88);
+    stroke([0, 0.109, 0], [0, 0.12, 0], 0.0016, 6, 0.92, [0, 0, 1], 4);
+    lamp = [0, 0.044, 0.012];
+    stroke([0, 0.061, 0.012], [0, 0.051, 0.012], 0.00085, 6, 0.82, [1, 0, 0], 0.4);
+    dab([0, 0.048, 0.012], [0, 1, 0.4], [1, 0, 0], 6, 0.0022, 0.86);
+    dab([0, 0.044, 0.012], [0, 0, 1], [0, 1, 0], 4, 0.004, 0.94);
+    dab([0, 0.042, 0.012], [0, 0, 1], [0, 1, 0], 4, 0.0034, 0.92);
+    dab([0, 0.038, 0.012], [0, -1, 0.4], [1, 0, 0], 6, 0.002, 0.84);
   } else {
     // Rich Song-dynasty dark-ink curved sampan hull with warm sunlit/moonlit gunwale.
     const hull = (t: number, a: number): Vec3 => {
@@ -229,7 +228,7 @@ void main(){
   vec3 d=r*tangent;
   stroke=normalize(vec2(d.x,-d.y)+vec2(.00001,0.));
   if(kind==5.){
-    vec3 lantern=boat>.5?vec3(.046,.025,0.):vec3(0.,.045,.014);
+    vec3 lantern=boat>.5?vec3(.046,.025,0.):vec3(0.,.044,.012);
     q=r*lantern+vec3(0.,bob,0.);
   }
   q.y+=bob;
@@ -260,13 +259,13 @@ void main(){
   if(r2>1.18)discard;
   float brush=smoothstep(1.18,.14,r2)*(0.9+0.1*cos(7.*q.x+3.*q.y));
   bool boat=scenery.z>.5;
-  vec3 lamp=boat?vec3(.046,.025,0.):vec3(0.,.045,.014);
-  float local=exp(-length(world-lamp)*52.);
+  vec3 lamp=boat?vec3(.046,.025,0.):vec3(0.,.044,.012);
+  float local=exp(-length(world-lamp)*54.);
   vec3 amber=vec3(1.,.64,.24);
   vec3 c;float a;
   if(kind==5.){
     c=amber;
-    a=exp(-2.85*r2)*.36*(night()?1.:.5)*(1.+uSeason.w*.38);
+    a=exp(-2.85*r2)*(boat?.36:.26)*(night()?1.:.46)*(1.+uSeason.w*.35);
   }else{
     vec3 N=normalize(n);
     float key=max(0.,dot(N,normalize(vec3(-.48,.8,.6))));
@@ -276,18 +275,24 @@ void main(){
     vec3 deep=night()?mix(base()*.42,vec3(.035,.046,.064),.76):mix(ink()*.34,vec3(.09,.085,.08),.66);
     vec3 wood=mix(deep,night()?vec3(.19,.115,.068):vec3(.24,.15,.09),.52);
     c=wood;
-    if(kind==0.)c=mix(deep,ink(),night()?.24:.32);
-    if(kind==1.)c=wood;
-    if(kind==2.)c=mix(deep,ink(),night()?.18:.26);
+    if(kind==0.)c=mix(deep,ink(),night()?.22:.3);
+    if(kind==1.)c=boat?wood:mix(deep,wood,night()?.42:.62);
+    if(kind==2.)c=boat?mix(deep,ink(),night()?.18:.26):mix(deep,ink(),night()?.14:.22);
     if(kind==3.)c=mix(gilt(),wood,night()?.24:.38);
     if(kind==4.)c=amber*(.88+.1*sin(lens.z*1.2))+vec3(.14,.14,.08);
     if(kind==6.)c=deep*.78;
     if(kind==7.)c=mix(wood,gilt(),.42);
     if(kind!=4.){
-      c*=grain*(.56+.46*key+.16*fill);
-      c+=mix(ink(),gilt(),.45)*rim*(night()?.22:.08);
-      c+=amber*local*(night()?.34:.14)*(1.+uSeason.w*.42);
-      if(kind==2.)c=mix(c,mix(base(),vec3(.84,.89,.93),.52),uSeason.w*smoothstep(.58,.94,N.y)*.58);
+      float underEave=boat?1.:smoothstep(.066,.056,world.y);
+      c*=grain*(boat?.56+.46*key+.16*fill:.5+.38*key+.14*fill);
+      if(boat){
+        c+=mix(ink(),gilt(),.45)*rim*(night()?.22:.08);
+      }else{
+        // Matte ink roof silhouette: subtle cool moonlight air separation, never a golden glow.
+        c+=mix(base(),ink(),.55)*rim*(night()?.1:.03);
+      }
+      c+=amber*local*underEave*(night()?.32:.12)*(1.+uSeason.w*.4);
+      if(kind==2.)c=mix(c,mix(base(),vec3(.82,.86,.9),.48),uSeason.w*smoothstep(.58,.94,N.y)*.55);
     }
     a=alpha*brush;
     if(a<.08)discard;
