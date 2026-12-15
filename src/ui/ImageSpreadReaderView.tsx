@@ -153,8 +153,8 @@ export const ImageSpreadReaderView = forwardRef<ReaderHandle, Props>(function Im
     }
     if (wheelSurface && p.settings.readingMode !== "scroll" &&
       !allowPagedWheelTurn(wheelTurnLimiter, dir, p.spineIndex, wheelSurface)) return;
-    p.presentationInput?.direction(dir);
     if (!readyRef.current) {
+      p.presentationInput?.direction(dir);
       if (wheelSurface) {
         if (p.presentationInput) p.presentationInput.defer(dir);
         else intent.current.request(dir, activeEpoch);
@@ -164,6 +164,7 @@ export const ImageSpreadReaderView = forwardRef<ReaderHandle, Props>(function Im
     // 联动进行中：命令改变目标或反向；越界的同向命令不再连跨。
     const live = livePairSeam();
     if (live) {
+      p.presentationInput?.direction(dir);
       boundaryPreview(null);
       live.input.turn(dir);
       return;
@@ -182,6 +183,7 @@ export const ImageSpreadReaderView = forwardRef<ReaderHandle, Props>(function Im
       if (!external.fresh) return;
       external.cancel();
     }
+    p.presentationInput?.direction(dir);
     // 冷跨组换章：保留当前整组跟手位移与 is-dragging（不触发 120ms 反向回弹），
     // 若目标章加载失败/取消未卸载本组，1500ms 兜底复位。
     const surface = swipeSurface.current;

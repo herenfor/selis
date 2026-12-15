@@ -431,3 +431,52 @@ it("re-pairs both leaves after a relayout and places the second leaf by its own 
     await dom.dispose();
   }
 });
+
+it("does not update presentation direction before starting an external seam", async () => {
+  const dom = createReactDomHarness();
+  const order: string[] = [];
+  const ref = createRef<ReaderHandle>();
+  const externalSeam = vi.fn(() => {
+    order.push("externalSeam");
+    return {
+      seam: { done: false } as never,
+      input: {
+        preview: vi.fn(),
+        turn: vi.fn(() => {
+          order.push("seamTurn");
+          return "moving" as const;
+        }),
+      },
+      targetIndex: 2,
+      fresh: true,
+      cancel: vi.fn(),
+    };
+  });
+  const direction = vi.fn(() => { order.push("direction"); });
+  const onRequestChapter = vi.fn();
+  try {
+    await dom.render(createElement(ImageSpreadReaderView, {
+      ref,
+      book: { spine: [0, 1, 2].map((id) => ({ idref: String(id), linear: true })) } as Book,
+      spineIndex: 0, spread: { left: 0, right: 1 },
+      settings: { ...DEFAULT_SETTINGS, columnsPerView: 2 as const },
+      userFonts: [], notes: [], anchorNonce: 0, startAtEnd: { nonce: 0, atEnd: false },
+      onRequestChapter, onPageState: vi.fn(), onDisplayReady: vi.fn(),
+      onUnsupported: vi.fn(), Page,
+      externalSeam,
+      presentationInput: { direction, defer: vi.fn() },
+      server: {} as ReaderViewProps["server"], initialPage: 0,
+      onIssues: vi.fn(), onInternalLink: vi.fn(), onBeforeInternalNavigate: vi.fn(),
+      onInternalNavigationSettled: vi.fn(), onExternalLink: vi.fn(),
+      onFootnote: vi.fn(), onFootnoteClose: vi.fn(),
+    }));
+    await dom.run(() => ref.current!.nextPage());
+    // When externalSeam starts a live seam, externalSeam itself owns direction tracking
+    // after activating layerSeam so warmDirection never replans the track mid-turn.
+    expect(order).toEqual(["externalSeam", "seamTurn"]);
+    expect(direction).not.toHaveBeenCalled();
+    expect(onRequestChapter).not.toHaveBeenCalled();
+  } finally {
+    await dom.dispose();
+  }
+});

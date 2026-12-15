@@ -4757,6 +4757,18 @@ export const ReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Rea
     [preparationScope, spineIndex, nonce, preciseTarget]);
   const currentEpoch = useRef<typeof navigationEpoch | null>(navigationEpoch);
   currentEpoch.current = navigationEpoch;
+  // 层间联动：当前显示与相邻预备层一起移动；落定后提交换章，由预备层接管（见 adoptedFor）。
+  // 记下联动当时的计划与轨道元素：运动期间绝不重规划而卸载轨道上的任意层。
+  const layerSeam = useRef<{
+    epoch: typeof navigationEpoch;
+    plan: PresentationPlan;
+    pair: SingleLeafSpread | null;
+    warmDirection: 1 | -1;
+    seam: ChapterSeam; external: ExternalSeam; revealed: HTMLElement[]; tracked: ReaderHandle[]; host: HTMLElement;
+    landed: boolean; landedIndex: number; intent: TurnIntentBuffer;
+    landedWatchdog: ReturnType<typeof setTimeout> | null;
+  } | null>(null);
+  const deferredReplan = useRef(false);
   const currentBook = useRef(imageSpreads);
   if (currentBook.current !== imageSpreads) {
     currentBook.current = imageSpreads;
@@ -4817,7 +4829,13 @@ export const ReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Rea
   const seamTurnPossible = props.settings.preloadNextChapter === true && props.settings.seamlessChapterTurn === true &&
     (seamTurnAnimation === "slide" || seamTurnAnimation === "cover") && !prefersReducedMotion();
   const [classifiedTick, setClassifiedTick] = useState(0);
-  const bumpClassified = useCallback(() => setClassifiedTick((tick) => tick + 1), []);
+  const bumpClassified = useCallback(() => {
+    if (layerSeam.current) {
+      deferredReplan.current = true;
+      return;
+    }
+    setClassifiedTick((tick) => tick + 1);
+  }, []);
   // A13-2：章边拼接只在普通正文之间；A13 并排组是独立边界（配对从它之后重新开始）。
   const chapterFillKind = useCallback((index: number): "ordinary" | "isolated" | undefined => {
     if (!spreadsShown) return "ordinary";
@@ -4850,10 +4868,8 @@ export const ReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Rea
     if (store.counts.get(index) === leaves) return;
     store.counts.set(index, leaves);
     // 只有开书前置短章计划正在等待该章精确叶数时才触发外层重规划，避免普通正文每切章无谓重渲染整棵视图树。
-    if (frontRunWaitingRef.current === index) {
-      setClassifiedTick((tick) => tick + 1);
-    }
-  }, []);
+    if (frontRunWaitingRef.current === index) bumpClassified();
+  }, [bumpClassified]);
   const immediateOnly = seamTurnAnimation === "cover" || props.server.mediaCacheBudgetExceeded;
   const runDirection = immediateOnly || !spreadsShown ? 0 : warmDirection.current;
   const nextLinearAfterCurrent = nextLinearIndex(props.book, pair?.right ?? pair?.left ?? props.spineIndex, 1);
@@ -4872,7 +4888,14 @@ export const ReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Rea
   const previousPlan = committed.current.scope === preparationScope ? committed.current.plan : null;
   const incoming = !pair && previousPlan?.layers.find((layer) => layer.kind === "paged" && layer.role === "standby" &&
     layer.spineIndex === props.spineIndex && layer.edge === (props.startAtEnd.atEnd ? "end" : "start"));
-  const plan: PresentationPlan | null = stackOn
+  const liveSeamEntry = layerSeam.current;
+  const frozenSeamPlan = stackOn && liveSeamEntry && liveSeamEntry.epoch === navigationEpoch && liveSeamEntry.pair === pair
+    ? liveSeamEntry.plan
+    : null;
+  if (frozenSeamPlan && liveSeamEntry && warmDirection.current !== liveSeamEntry.warmDirection) {
+    deferredReplan.current = true;
+  }
+  const plan: PresentationPlan | null = frozenSeamPlan ?? (stackOn
     ? planPresentationLayers(props.book, props.spineIndex, pair, (index) => imageSpreads.peek(index), {
       key: incoming ? incoming.key : pagedLayerKey.current,
       warmDirection: props.server.mediaCacheBudgetExceeded ? 0 : warmDirection.current,
@@ -4881,7 +4904,7 @@ export const ReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Rea
       run: frontRun ? { units: frontRun.units, waitingFor: frontRun.waitingFor } : undefined,
       spineIndex: previousPlan ? committed.current.layers.get(pagedLayerKey.current) ?? -1 : -1,
     })
-    : null;
+    : null);
   const lookaheadIndex = plan?.lookaheadIndex ?? -1;
   const frontRunWaiting = frontRun?.waitingFor ?? -1;
   frontRunWaitingRef.current = frontRunWaiting;
@@ -4994,14 +5017,6 @@ export const ReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Rea
     return { spineIndex: layer.spineIndex, anchorNonce: layerProps.anchorNonce, startNonce: layerProps.startAtEnd.nonce };
   };
 
-  // 层间联动：当前显示与相邻预备层一起移动；落定后提交换章，由预备层接管（见 adoptedFor）。
-  // 记下联动当时的两个元素：清理可能发生在提交的变更阶段，那时层的 ref 已经摘下。
-  const layerSeam = useRef<{
-    epoch: typeof navigationEpoch;
-    seam: ChapterSeam; external: ExternalSeam; revealed: HTMLElement[]; tracked: ReaderHandle[]; host: HTMLElement;
-    landed: boolean; landedIndex: number; intent: TurnIntentBuffer;
-    landedWatchdog: ReturnType<typeof setTimeout> | null;
-  } | null>(null);
   const layerSeamWheel = useRef(new WheelTurnAccumulator());
   const [seamInput] = useState(() => new SeamGestureInput({
     live: () => layerSeam.current,
@@ -5026,7 +5041,9 @@ export const ReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Rea
   const clearLayerSeam = useCallback((allowReturnReplay = false): void => {
     const entry = layerSeam.current;
     const latestDirection = movingDirection.current;
+    const needsReplan = deferredReplan.current;
     movingDirection.current = null;
+    deferredReplan.current = false;
     layerSeamWheel.current.reset();
     if (!entry) {
       motionGesture.current = false;
@@ -5043,6 +5060,7 @@ export const ReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Rea
       !epoch.preciseTarget && entry.landedIndex === p.spineIndex && !p.inputPaused && !p.tabSuspended;
     const keepInput = handoff || (allowReturnReplay && epoch === entry.epoch);
     if (keepInput && latestDirection !== null) presentationInput.direction(latestDirection);
+    if (needsReplan && !handoff && epoch === entry.epoch) setClassifiedTick((tick) => tick + 1);
     const pending = entry.intent.pendingDirection;
     if (pending !== null && keepInput && epoch) {
       // The single overflow reservation is transferred only by this seam's
@@ -5078,10 +5096,13 @@ export const ReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Rea
     if (!current || !epoch) return null;
     const targetKey = direction === 1 ? current.nextKey : current.prevKey;
     const targetIndex = direction === 1 ? current.nextIndex : current.prevIndex;
-    presentationInput.direction(direction);
-    if (targetIndex < 0) return null;
+    if (targetIndex < 0) {
+      presentationInput.direction(direction);
+      return null;
+    }
     const target = targetKey && targetKey !== current.mainKey ? layerHandles.current.get(targetKey)?.current : null;
     if (!targetKey || !target?.seamReady?.(direction === 1 ? "start" : "end")) {
+      presentationInput.direction(direction);
       traceHandoff?.({ event: "seam-fallback", chapter: latestProps.current.spineIndex, target: targetIndex, direction,
         reason: targetKey ? "target-not-ready" : "no-standby" });
       return null;
@@ -5090,7 +5111,10 @@ export const ReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Rea
     const targetElement = layerElements.current.get(targetKey);
     const hostElement = host.current;
     const width = hostElement?.clientWidth ?? 0;
-    if (!mainElement || !targetElement || !hostElement || !(width > 0)) return null;
+    if (!mainElement || !targetElement || !hostElement || !(width > 0)) {
+      presentationInput.direction(direction);
+      return null;
+    }
     const origin = latestProps.current.spineIndex;
     const source = trackSource.current;
     const motion = normalizeTurnAnimation(latestProps.current.settings.turnAnimation) === "cover" ? "cover" : "slide";
@@ -5127,6 +5151,7 @@ export const ReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Rea
           }
           entry.landed = true;
           entry.landedIndex = screen.spineIndex;
+          if (movingDirection.current !== null) warmDirection.current = movingDirection.current;
           const landedLayer = current.layers.find((layer) => layer.key === screen.key);
           if (landedLayer?.kind === "paged") pagedLayerKey.current = landedLayer.key;
           // 停在普通层里隔着的一章：先由该层就地接任，再记作它已显示这一章，App 换章时直接接管。
@@ -5154,6 +5179,7 @@ export const ReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Rea
       });
     } catch (error) {
       idleGate.endHold("layer-seam", { cooldown: false });
+      presentationInput.direction(direction);
       traceHandoff?.({ event: "seam-fallback", chapter: origin, target: targetIndex, direction, reason: "construction" });
       return null;
     }
@@ -5179,8 +5205,12 @@ export const ReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Rea
         if (entry?.seam === seam && !entry.landed) clearLayerSeam();
       },
     };
-    layerSeam.current = { epoch, seam, external, revealed, tracked, host: hostElement, landed: false, landedIndex: targetIndex,
-      intent: new TurnIntentBuffer(), landedWatchdog: null };
+    layerSeam.current = {
+      epoch, plan: current, pair: source.pair, warmDirection: warmDirection.current,
+      seam, external, revealed, tracked, host: hostElement, landed: false, landedIndex: targetIndex,
+      intent: new TurnIntentBuffer(), landedWatchdog: null,
+    };
+    presentationInput.direction(direction);
     traceHandoff?.({ event: "seam-start", chapter: origin, target: targetIndex, direction });
     return external;
     // Reads only refs; stable for the life of the wrapper.
@@ -5302,7 +5332,7 @@ export const ReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Rea
           onUnsupported={() => {
             imageSpreads.reject(layer.spread);
             if (main) setImagePlan({ resolver: imageSpreads, index: props.spineIndex, spread: null });
-            else setClassifiedTick((tick) => tick + 1);
+            else bumpClassified();
           }} />;
       return <div key={layer.key} className="reader-layer" data-role={layer.role}
         ref={(element) => {

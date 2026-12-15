@@ -319,4 +319,49 @@ describe("ChapterSeam", () => {
     expect(current.styleValue("background-color")).toBe("rgb(250, 245, 235)");
     instance.dispose();
   });
+
+  it("reads in-flight slide position from the origin screen rather than screens[0]", () => {
+    const prev = fakeElement();
+    const current = fakeElement();
+    const next = fakeElement();
+    const OriginalMatrix = globalThis.DOMMatrixReadOnly;
+    // Minimal 2D matrix parser so this runs cleanly under Node without a browser DOMMatrixReadOnly.
+    globalThis.DOMMatrixReadOnly = class {
+      m41: number;
+      constructor(init?: string) {
+        const match = /matrix\([^,]+,[^,]+,[^,]+,[^,]+,\s*([^,]+),/.exec(init ?? "");
+        this.m41 = match ? Number(match[1]) : 0;
+      }
+    } as unknown as typeof DOMMatrixReadOnly;
+    try {
+      // Simulate screens[0] returning "" (e.g. hidden/detached standby), while current (origin=1)
+      // has already moved to x = -780px (position = 800 - (-780) = 1580, right beside screen 2).
+      (prev.element as unknown as { ownerDocument: unknown }).ownerDocument = {
+        defaultView: { getComputedStyle: () => ({ transform: "" }) },
+      };
+      (current.element as unknown as { ownerDocument: unknown }).ownerDocument = {
+        defaultView: { getComputedStyle: () => ({ transform: "matrix(1, 0, 0, 1, -780, 0)" }) },
+      };
+      const instance = new ChapterSeam({
+        direction: 1,
+        current: current.element,
+        neighbor: next.element,
+        track: [prev.element, current.element, next.element],
+        width: 800,
+        progression: "ltr",
+        touch: true,
+        onSettled: vi.fn(),
+        onFault: vi.fn(),
+      });
+      expect(instance.turn(1, 1)).toBe("moving");
+      const ticket = instance.beginDrag(1)!;
+      expect(ticket).not.toBeNull();
+      // Interrupted near screen 2 (position 1580): current stays at -780px, never snapping back to 0px.
+      expect(current.transform()).toBe("translate3d(-780px, 0, 0)");
+      expect(next.transform()).toBe("translate3d(20px, 0, 0)");
+      instance.dispose();
+    } finally {
+      globalThis.DOMMatrixReadOnly = OriginalMatrix;
+    }
+  });
 });

@@ -107,11 +107,11 @@ export class ChapterSeamDriver implements PageMotionDriver {
 
   read(): MotionSample {
     if (this.animations.length === 0) return { position: this.held };
-    const index = this.cover ? this.origin : 0;
-    const first = this.screens[index];
-    const value = first.ownerDocument.defaultView?.getComputedStyle(first).transform ?? "none";
+    const anchor = this.screens[this.origin];
+    const value = anchor.ownerDocument.defaultView?.getComputedStyle(anchor).transform;
+    if (!value) return { position: this.held };
     const x = value === "none" ? 0 : new DOMMatrixReadOnly(value).m41;
-    return { position: (this.cover ? this.origin * this.width : 0) - x * this.sign };
+    return { position: this.origin * this.width - x * this.sign };
   }
 
   interrupt(): InterruptResult {
