@@ -624,3 +624,26 @@ export function CopyOriginalIcon({ size = 20, className = "", ...props }: IconPr
     </svg>
   );
 }
+
+/** Selection menu: extend the current text selection onto the next page (#33). */
+export function ExtendPageIcon({ size = 20, className = "", ...props }: IconProps) {
+  return (
+    <svg
+      className={`reader-svg-icon icon-extend-page ${className}`.trim()}
+      viewBox="0 0 20 20"
+      width={size}
+      height={size}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.5}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      {...props}
+    >
+      <path d="M11.5 15.5H5.5A1.5 1.5 0 0 1 4 14V6a1.5 1.5 0 0 1 1.5-1.5h6A1.5 1.5 0 0 1 13 6v1" />
+      <path d="M6.8 8h3.4M6.8 11h2.4" />
+      <path d="M11 11.5h5.5M14 9l2.5 2.5L14 14" />
+    </svg>
+  );
+}

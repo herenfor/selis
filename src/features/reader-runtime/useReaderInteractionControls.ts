@@ -265,9 +265,11 @@ export function useReaderInteractionControls({
       imageRequest !== null || otherOverlayOpen || Boolean(saveFailurePrompt || progressChoice),
   });
 
-  // Android volume keys share the keyboard page-turn guards: panels, the
-  // bookmark menu and the image viewer own input while they are open.
-  const volumeKeyInputBlocked = isReaderPanelOpen || imageRequest !== null;
+  const selectionContextActive = foreground.kind === "transient" && foreground.transient === "selection";
+  // Android volume keys share the keyboard page-turn guards: panels, modals,
+  // footnotes and the image viewer own input while open. Active text selection
+  // keeps volume keys armed so Android users can extend selection across pages (#33).
+  const volumeKeyInputBlocked = (isReaderPanelOpen && !selectionContextActive) || imageRequest !== null;
   useReaderShortcuts({
     runtime,
     view,
@@ -282,6 +284,7 @@ export function useReaderInteractionControls({
     readerHistory,
     readerDisplayReady,
     navigationPendingRef,
+    selectionContextActive,
     volumeKeyInputBlocked,
     volumeKeyTurn,
     volumeKeyReverse,

@@ -7,7 +7,7 @@ import { NOTE_COLOR_NAMES, NOTE_STYLES, type NoteColor, type NoteStyle } from ".
 import { highlightColorProps, type HighlightTarget } from "./highlightModel";
 import type { HighlightPreferences } from "./highlightPreferences";
 import { HighlightColorPicker } from "./HighlightColorPicker";
-import { ChevronDownIcon, CopyIcon, CopyOriginalIcon, GlobeIcon, HighlighterIcon, NoteIcon, ShareIcon, TrashIcon } from "./readerIcons";
+import { ChevronDownIcon, CopyIcon, CopyOriginalIcon, ExtendPageIcon, GlobeIcon, HighlighterIcon, NoteIcon, ShareIcon, TrashIcon } from "./readerIcons";
 import { useMenuTip } from "./useMenuTip";
 import "./highlightMenu.css";
 
@@ -93,6 +93,8 @@ export interface ReaderContextMenuProps {
   onShare?(selection: ReaderSelectionPayload, target: HighlightTarget | null): void;
   /** Looks the selected text up in the system browser (ER-0181). */
   onWebSearch?(text: string): void;
+  /** Extends the active selection onto the next page within the chapter (#33). */
+  onExtendNextPage?(): void;
   onClose(): void;
   highlight?: ReaderHighlightMenu;
   /** P1-04: 退场淡出缩放动效状态 */
@@ -187,6 +189,22 @@ export function ReaderContextMenu(props: ReaderContextMenuProps) {
   const webSearch = props.onWebSearch
     ? action(t("readerMisc.webSearch"), <GlobeIcon size={20} />, () => { props.onClose(); props.onWebSearch?.(selection.text); })
     : null;
+  // Prevent mousedown focus shift so tapping "extend to next page" keeps the iframe's native selection handles alive.
+  const extendNextPage = props.onExtendNextPage
+    ? (
+      <button
+        type="button"
+        role="menuitem"
+        className="sm-btn"
+        aria-label={t("readerMisc.selection.extendNext")}
+        {...tips.bind(t("readerMisc.selection.extendNext"))}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => { if (!tips.consumePress()) props.onExtendNextPage?.(); }}
+      >
+        <ExtendPageIcon size={20} />
+      </button>
+    )
+    : null;
 
   const highlight = props.highlight;
   if (!highlight) {
@@ -202,6 +220,7 @@ export function ReaderContextMenu(props: ReaderContextMenuProps) {
       >
         {copyButton}
         {copyOriginal}
+        {extendNextPage}
         {addNote}
         {webSearch}
         {shareButton(null)}
@@ -326,6 +345,7 @@ export function ReaderContextMenu(props: ReaderContextMenuProps) {
             {addNote}
             {copyButton}
             {copyOriginal}
+            {extendNextPage}
             {webSearch}
             {shareButton(null)}
           </div>
@@ -350,6 +370,7 @@ export function ReaderContextMenu(props: ReaderContextMenuProps) {
         {addNote}
         {copyButton}
         {copyOriginal}
+        {extendNextPage}
         {webSearch}
         {shareButton(null)}
       </div>

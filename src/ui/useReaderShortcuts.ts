@@ -9,7 +9,7 @@ import type { createVolumeKeyModeGate } from "../platform/androidVolumeKeys";
 import { subscribeVolumeKeyTurn } from "../platform/androidVolumeKeys";
 import { isEditableTarget } from "./bookmarkRibbons";
 import { isComposingKey, ownsPageKeys } from "./keyboard";
-import { hasDismissOverlay } from "./useDismissLayer";
+import { dismissOverlayCount, hasDismissOverlay } from "./useDismissLayer";
 import { uiText } from "./localization/UiLanguageProvider";
 import type { ReaderHandle } from "./ReaderView";
 import type { ReaderPanelId } from "./readerForeground";
@@ -30,6 +30,7 @@ export interface ReaderShortcutsDeps {
   readerHistory: ReaderNavigationHistory;
   readerDisplayReady: boolean;
   navigationPendingRef: MutableRefObject<boolean>;
+  selectionContextActive?: boolean;
   volumeKeyInputBlocked: boolean;
   volumeKeyTurn: boolean;
   volumeKeyReverse: boolean;
@@ -64,6 +65,7 @@ export function useReaderShortcuts({
   readerHistory,
   readerDisplayReady,
   navigationPendingRef,
+  selectionContextActive = false,
   volumeKeyInputBlocked,
   volumeKeyTurn,
   volumeKeyReverse,
@@ -170,6 +172,7 @@ export function useReaderShortcuts({
     spineIndex,
     searchOpen,
     volumeKeyInputBlocked,
+    selectionContextActive,
     isFullscreen,
     readerHistory,
     readerDisplayReady,
@@ -182,11 +185,25 @@ export function useReaderShortcuts({
     if (!runtime.supportsVolumeKeyTurn) return;
     return subscribeVolumeKeyTurn((direction) => {
       const st = latestShortcutStateRef.current;
-      if (st.view !== "reader" || st.volumeKeyInputBlocked || hasDismissOverlay()) return;
+      if (st.view !== "reader" || st.volumeKeyInputBlocked) return;
+      if (st.selectionContextActive) {
+        // Only intercept while the selection bar is the sole overlay (no nested modal above it).
+        if (dismissOverlayCount() > 1) return;
+        const result = readerRef.current?.extendSelectionPage?.(direction) ?? "no-selection";
+        if (result === "boundary") {
+          showReaderNotice(
+            uiText(direction === 1 ? "readerMisc.selection.chapterEnd" : "readerMisc.selection.chapterStart"),
+          );
+        } else if (result === "limit") {
+          showReaderNotice(uiText("readerMisc.selection.tooLong"));
+        }
+        return;
+      }
+      if (hasDismissOverlay()) return;
       if (direction === 1) readerRef.current?.nextPage();
       else readerRef.current?.prevPage();
     });
-  }, [runtime.supportsVolumeKeyTurn]);
+  }, [runtime.supportsVolumeKeyTurn, showReaderNotice]);
 
   useEffect(() => {
     if (!runtime.supportsVolumeKeyTurn) return;

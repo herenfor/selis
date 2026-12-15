@@ -45,8 +45,21 @@ import { FootnoteHoverGate } from "./footnoteHoverGate";
 import { waitForDoubleRaf, waitForFontsReady } from "./asyncWait";
 import { isLayoutResourceLoad } from "./resourceLoadReflow";
 import { observeFrameResize } from "./frameResize";
-import { buildVisibleTextIndex, captureTextSelection, collectVisibleTextNodes, resolveTextAnchorOffset, resolveTextRangeOffsets } from "./textAnchor";
+import {
+  buildVisibleTextIndex,
+  captureTextSelection,
+  collectVisibleTextNodes,
+  MAX_SELECTION_CODE_POINTS,
+  resolveTextAnchorOffset,
+  resolveTextRangeOffsets,
+} from "./textAnchor";
 import type { VisibleTextIndex } from "./textAnchor";
+import {
+  applySelectionOffsets,
+  findVisiblePageTextSpan,
+  planCrossPageSelection,
+  type ExtendSelectionPageResult,
+} from "./crossPageSelection";
 import { compileTextProjection, isIdentityTextProjection, textProjectionVersion } from "./textProjection/compile";
 import type { CompiledTextProjection } from "./textProjection/compile";
 import { isProjectionExcludedTextNode, TextProjectionSession } from "./textProjection/session";
@@ -287,6 +300,7 @@ export class ChapterPaginator {
   private contextMenuHandler = (e: MouseEvent): void => this.handleContextMenu(e);
   private selectionChangeHandler = (): void => this.handleSelectionChange();
   private selectionContextMenuOpen = false;
+  private extendingSelectionPage = false;
   /** 本次加载需要“停在最后一页且翻好页再显示”（回翻上一章防闪页） */
   private pendingStartAtEnd = false;
   private lastState: ChapterState = { status: "loading" };
@@ -1493,6 +1507,97 @@ export class ChapterPaginator {
     this.selectionContextMenuOpen = false;
     this.contentDoc?.getSelection()?.removeAllRanges();
     this.selectionContextMenuHandler?.(null);
+  }
+
+  /**
+   * 分页模式下同章跨页扩选（#33）：无动画切到相邻页、保留原起点并把终点延展至
+   * 新页首句/末句，使 Android WebView 在当前页重绘可拖拽水滴并维持选区菜单。
+   */
+  extendSelectionPage(direction: 1 | -1): ExtendSelectionPageResult {
+    if (this.scrollMode) return "unsupported";
+    const doc = this.contentDoc;
+    const viewer = this.viewer;
+    if (!doc || !viewer) return "no-selection";
+    const selection = doc.getSelection?.();
+    if (!selection || selection.rangeCount === 0 || selection.isCollapsed) return "no-selection";
+
+    const index = this.textIndex ?? this.buildTextIndex(doc, viewer);
+    this.textIndex = index;
+    const currentPayload = captureTextSelection(doc, viewer, index, selection);
+    if (!currentPayload) return "no-selection";
+
+    const targetPage = this.metrics.currentPage + direction;
+    if (targetPage < 0 || targetPage >= this.metrics.pageCount) return "boundary";
+
+    const previousPage = this.metrics.currentPage;
+    const originalPlan = {
+      start: currentPayload.startTextOffset,
+      end: currentPayload.endTextOffset,
+      anchorAtEnd: false,
+    };
+
+    this.extendingSelectionPage = true;
+    try {
+      this.setPage(targetPage, { userInitiated: true });
+      const targetSpan = findVisiblePageTextSpan(doc, viewer, index, this.flowProgression);
+      if (!targetSpan) {
+        // Pure illustration/blank page: stay on targetPage while preserving existing selection
+        // so one more step reaches the following text page.
+        const afterSelection = doc.getSelection?.();
+        if (!afterSelection || afterSelection.rangeCount === 0 || afterSelection.isCollapsed) {
+          applySelectionOffsets(doc, index, originalPlan);
+        }
+        this.guardPagedScroll();
+        const preservedPayload = captureTextSelection(doc, viewer, index, doc.getSelection?.()) ?? currentPayload;
+        this.selectionContextMenuOpen = true;
+        this.selectionContextMenuHandler?.({
+          ...preservedPayload,
+          chapterPath: this._currentPath,
+          ...this.selectionContextFlags(),
+        });
+        return "preserved";
+      }
+
+      const plan = planCrossPageSelection(
+        { start: currentPayload.startTextOffset, end: currentPayload.endTextOffset },
+        targetSpan,
+        direction,
+        index,
+        MAX_SELECTION_CODE_POINTS,
+      );
+      if (plan === "limit") {
+        this.setPage(previousPage);
+        applySelectionOffsets(doc, index, originalPlan);
+        this.guardPagedScroll();
+        return "limit";
+      }
+
+      if (!applySelectionOffsets(doc, index, plan)) {
+        this.setPage(previousPage);
+        applySelectionOffsets(doc, index, originalPlan);
+        this.guardPagedScroll();
+        return "no-selection";
+      }
+      doc.defaultView?.focus?.();
+      this.guardPagedScroll();
+
+      const updatedPayload = captureTextSelection(doc, viewer, index, doc.getSelection?.());
+      if (!updatedPayload) {
+        this.setPage(previousPage);
+        applySelectionOffsets(doc, index, originalPlan);
+        this.guardPagedScroll();
+        return "limit";
+      }
+      this.selectionContextMenuOpen = true;
+      this.selectionContextMenuHandler?.({
+        ...updatedPayload,
+        chapterPath: this._currentPath,
+        ...this.selectionContextFlags(),
+      });
+      return "extended";
+    } finally {
+      this.extendingSelectionPage = false;
+    }
   }
 
   /** 当前设置是否为滚动模式（fixedLayout 由调用方归一化为 paginated）。 */
@@ -5341,6 +5446,14 @@ export class ChapterPaginator {
     this.noteHighlightsApplied = true;
   }
 
+  private selectionContextFlags(): { canExtendPrev: boolean; canExtendNext: boolean } {
+    if (this.scrollMode) return { canExtendPrev: false, canExtendNext: false };
+    return {
+      canExtendPrev: this.metrics.currentPage > 0,
+      canExtendNext: this.metrics.currentPage < this.metrics.pageCount - 1,
+    };
+  }
+
   private handleContextMenu(e: MouseEvent): void {
     if (applyBrowserContextMenuPolicy(e)) return;
     const doc = this.contentDoc;
@@ -5350,13 +5463,15 @@ export class ChapterPaginator {
     this.textIndex = index;
     const payload = captureTextSelection(doc, viewer, index);
     this.selectionContextMenuOpen = Boolean(payload);
-    this.selectionContextMenuHandler?.(payload ? { ...payload, chapterPath: this._currentPath } : null);
+    this.selectionContextMenuHandler?.(
+      payload ? { ...payload, chapterPath: this._currentPath, ...this.selectionContextFlags() } : null,
+    );
   }
 
   private handleSelectionChange(): void {
     if (!this.scrollMode) this.guardPagedScroll();
     else resetRootScrollOffsets(this.contentDoc);
-    if (!this.selectionContextMenuOpen) return;
+    if (this.extendingSelectionPage || !this.selectionContextMenuOpen) return;
     const doc = this.contentDoc;
     const viewer = this.viewer;
     if (!doc || !viewer) return;
@@ -5374,7 +5489,11 @@ export class ChapterPaginator {
       this.selectionContextMenuHandler?.(null);
       return;
     }
-    this.selectionContextMenuHandler?.({ ...payload, chapterPath: this._currentPath });
+    this.selectionContextMenuHandler?.({
+      ...payload,
+      chapterPath: this._currentPath,
+      ...this.selectionContextFlags(),
+    });
   }
 
   private requestAnchorFrame(callback: () => void): number {

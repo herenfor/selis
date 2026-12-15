@@ -137,6 +137,9 @@ export interface ReaderNoteForPaginator extends TextRangeAnchorData {
 
 export interface SelectionContextPayload extends TextSelectionPayload {
   chapterPath: string;
+  /** Paginated mode: whether the chapter has a previous/next page to extend into (#33). */
+  canExtendPrev?: boolean;
+  canExtendNext?: boolean;
 }
 
 /**

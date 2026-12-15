@@ -61,5 +61,9 @@
   "readerMisc.comic.decodeFailed": "The comic image could not be decoded",
   "readerMisc.txt.encodingHelp": "Changing encoding restarts the text layout from the beginning. Rebuild any existing full-text index afterward.",
   "readerMisc.txt.encoding": "TXT Encoding",
-  "readerMisc.txt.auto": "Auto-detect"
+  "readerMisc.txt.auto": "Auto-detect",
+  "readerMisc.selection.extendNext": "Extend to next page",
+  "readerMisc.selection.chapterEnd": "End of chapter reached; cross-chapter selection is not supported",
+  "readerMisc.selection.chapterStart": "Start of chapter reached; cross-chapter selection is not supported",
+  "readerMisc.selection.tooLong": "Selection length limit reached"
 }

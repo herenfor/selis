@@ -78,6 +78,7 @@ import {
 import { DEFAULT_PAGE_GAP_PX, resolveLegacyPagedGeometry } from "../render/pageLayout";
 import type { SpreadLeafSlot } from "../render/pagedSpread";
 import type { ScrubToken } from "./readerProgressAxis";
+import type { ExtendSelectionPageResult } from "../render/crossPageSelection";
 import { installPagedSwipe, PAGED_SWIPE_THRESHOLD_PX } from "../render/pagedSwipe";
 import { ChapterSeam, LAYER_COMMIT_BUDGET_MS, type ExternalSeam, type SeamMotion } from "./chapterSeam";
 import { ChapterFillIndex, chapterFillEntries } from "../render/chapterFill";
@@ -218,6 +219,8 @@ export interface ReaderHandle {
   setFootnoteOverlayHover(over: boolean): void;
   /** 清除正文 iframe 内的原生文本选区。 */
   clearTextSelection(): void;
+  /** 分页模式下同章跨页扩选（#33）。 */
+  extendSelectionPage?(direction: 1 | -1): ExtendSelectionPageResult;
   /** 滚动模式：正文滚动到本章顶部。 */
   scrollToStart(): void;
   /** 滚动模式：正文滚动到本章末尾。 */
@@ -4499,6 +4502,13 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       clearTextSelection() {
         paginatorRef.current?.clearTextSelection();
         for (const join of joinAttachRef.current) join.slot.paginator?.clearTextSelection();
+      },
+      extendSelectionPage(direction) {
+        pauseBackgroundWarmupForInput();
+        cancelSeam();
+        const owner = uiSlot();
+        const target = owner?.paginator ?? paginatorRef.current;
+        return target?.extendSelectionPage?.(direction) ?? "no-selection";
       },
       scrollToStart() {
         cancelSeam();

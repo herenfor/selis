@@ -65,4 +65,8 @@ export const readerMisc = defineMessages("readerMisc", {
   "readerMisc.txt.encodingHelp": "切换编码会从开头重新排版；已有全文索引需重建。",
   "readerMisc.txt.encoding": "TXT 文本编码",
   "readerMisc.txt.auto": "自动识别",
+  "readerMisc.selection.extendNext": { zh: "选到下一页", max: 14 },
+  "readerMisc.selection.chapterEnd": "已到本章末尾，暂不支持跨章扩选",
+  "readerMisc.selection.chapterStart": "已到本章开头，暂不支持跨章扩选",
+  "readerMisc.selection.tooLong": "选区已达单次长度上限",
 });

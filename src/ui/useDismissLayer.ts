@@ -5,6 +5,7 @@ import { isComposingKey } from "./keyboard";
 const layers = { workspace: new Set<() => void>(), panel: new Set<() => void>(), overlay: new Set<() => void>() };
 
 export const hasDismissOverlay = () => layers.overlay.size > 0;
+export const dismissOverlayCount = () => layers.overlay.size;
 
 export function dismissTopLayer(): boolean {
   for (const stack of [layers.overlay, layers.panel, layers.workspace]) {

@@ -61,5 +61,9 @@
   "readerMisc.comic.decodeFailed": "漫畫圖片無法解碼",
   "readerMisc.txt.encodingHelp": "切換編碼會從開頭重新排版；已有全文索引需重建。",
   "readerMisc.txt.encoding": "TXT 文本編碼",
-  "readerMisc.txt.auto": "自動識別"
+  "readerMisc.txt.auto": "自動識別",
+  "readerMisc.selection.extendNext": "選到下一頁",
+  "readerMisc.selection.chapterEnd": "已到本章結尾，暫不支援跨章擴選",
+  "readerMisc.selection.chapterStart": "已到本章開頭，暫不支援跨章擴選",
+  "readerMisc.selection.tooLong": "選區已達單次長度上限"
 }

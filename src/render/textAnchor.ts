@@ -539,9 +539,12 @@ export function resolveTextRangeOffsets(
   return end > start && end <= index.totalChars ? { start, end } : null;
 }
 
-const MAX_SELECTION_CODE_POINTS = 4096;
+export const MAX_SELECTION_CODE_POINTS = 4096;
 
-function rangeRect(range: Range): { left: number; top: number; right: number; bottom: number } | null {
+function rangeRect(
+  range: Range,
+  viewer?: HTMLElement,
+): { left: number; top: number; right: number; bottom: number } | null {
   const rects = Array.from(range.getClientRects?.() ?? []).filter((r) =>
     [r.left, r.top, r.right, r.bottom].every(Number.isFinite)
   );
@@ -549,10 +552,13 @@ function rangeRect(range: Range): { left: number; top: number; right: number; bo
   const all = rects.length > 0 ? rects : fallback ? [fallback] : [];
   if (!all.length) return null;
   // Range client rects follow document order. Anchor the context menu to the
-  // final visible fragment, not to the union bounding box: a multi-line or
-  // multi-column selection's union right edge is usually unrelated to where
-  // the selected text actually ends.
-  const terminal = all.at(-1)!;
+  // final visible fragment in the current page viewport so multi-page
+  // selections never pin the menu to an off-screen column.
+  const vr = viewer?.getBoundingClientRect?.();
+  const visible = vr && vr.width > 0 && vr.height > 0
+    ? all.filter((r) => r.right > vr.left + 0.5 && r.left < vr.right - 0.5 && r.bottom > vr.top + 0.5 && r.top < vr.bottom - 0.5)
+    : [];
+  const terminal = (visible.length > 0 ? visible : all).at(-1)!;
   return { left: terminal.left, top: terminal.top, right: terminal.right, bottom: terminal.bottom };
 }
 
@@ -591,7 +597,7 @@ export function captureTextSelection(
     codePointLength(selectedText) > MAX_SELECTION_CODE_POINTS ||
     codePointLength(normalizeAnchorText(selectedText)) > MAX_SELECTION_CODE_POINTS
   ) return null;
-  const rect = rangeRect(range);
+  const rect = rangeRect(range, viewer);
   if (!rect) return null;
   const slices = index.sourceSlicesForOffsets(start, end);
   const rubyQuote = slices ? projectRubyQuote(slices) : undefined;

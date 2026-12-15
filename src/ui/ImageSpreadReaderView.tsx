@@ -331,6 +331,7 @@ export const ImageSpreadReaderView = forwardRef<ReaderHandle, Props>(function Im
     pinFootnote: () => active()?.pinFootnote(),
     setFootnoteOverlayHover: (over) => active()?.setFootnoteOverlayHover(over),
     clearTextSelection: () => active()?.clearTextSelection(),
+    extendSelectionPage: (direction) => active()?.extendSelectionPage?.(direction) ?? "unsupported",
     scrollToStart: () => { cancelPairSeam(); active()?.scrollToStart(); },
     scrollToEnd: () => { cancelPairSeam(); active()?.scrollToEnd(); },
     atScrollBoundary: (direction) => active()?.atScrollBoundary(direction) ?? true,

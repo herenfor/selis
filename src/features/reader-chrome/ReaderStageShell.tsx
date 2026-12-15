@@ -106,6 +106,7 @@ interface ReaderSelectionMenuProps {
   readonly openComposer: (draft: NoteComposerDraft) => void;
   readonly openShare: (draft: ShareDraft) => void;
   readonly handleExternalLink: (url: string) => void;
+  readonly showReaderNotice: (text: string, kind?: "ok" | "warn" | "error") => void;
   readonly setRuntimeIssues: Dispatch<SetStateAction<string[]>>;
   readonly readerRef: MutableRefObject<ReaderHandle | null>;
 }
@@ -121,6 +122,7 @@ function ReaderSelectionMenu({
   openComposer,
   openShare,
   handleExternalLink,
+  showReaderNotice,
   setRuntimeIssues,
   readerRef,
 }: ReaderSelectionMenuProps) {
@@ -136,6 +138,11 @@ function ReaderSelectionMenu({
   const endSelection = () => {
     setForeground(closeReaderForeground());
     readerRef.current?.clearTextSelection();
+  };
+  const extendNextPage = () => {
+    const result = readerRef.current?.extendSelectionPage?.(1) ?? "no-selection";
+    if (result === "boundary") showReaderNotice(uiText("readerMisc.selection.chapterEnd"));
+    else if (result === "limit") showReaderNotice(uiText("readerMisc.selection.tooLong"));
   };
 
   return (
@@ -192,6 +199,7 @@ function ReaderSelectionMenu({
         if (url) handleExternalLink(url);
         readerRef.current?.clearTextSelection();
       }}
+      onExtendNextPage={!target && activeSelection.canExtendNext ? extendNextPage : undefined}
       onShare={(_, shareTarget) => {
         const draft = shareDraftForSelection(activeSelection, selectedIndex, annotations.currentNotes, hidden, shareTarget?.id);
         if (draft.quote.trim()) openShare(draft);
@@ -819,6 +827,7 @@ export const ReaderStageShell = memo(function ReaderStageShell({
                   openComposer={openComposer}
                   openShare={openShare}
                   handleExternalLink={onExternalLink}
+                  showReaderNotice={showReaderNotice}
                   setRuntimeIssues={setRuntimeIssues}
                   readerRef={readerRef}
                 />

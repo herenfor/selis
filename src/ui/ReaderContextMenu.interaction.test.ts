@@ -79,6 +79,29 @@ describe("selection menu handoff", () => {
     } finally { await dom.dispose(); }
   });
 
+  it("extends selection to the next page without closing the menu or stealing iframe focus (#33)", async () => {
+    const dom = createReactDomHarness();
+    const onExtendNextPage = vi.fn();
+    const onClose = vi.fn();
+    const menu = (canExtend: boolean) => createElement(ReaderContextMenu, {
+      selection: { text: "页末片段" }, position: { x: 50, y: 50 }, onClose, onAddNote: () => undefined,
+      ...(canExtend ? { onExtendNextPage } : {}),
+    });
+    const button = () => [...dom.container.querySelectorAll("button")].find((item) => item.getAttribute("aria-label") === "选到下一页");
+    try {
+      await dom.render(menu(false));
+      expect(button()).toBeUndefined();
+      await dom.render(menu(true));
+      const btn = button()!;
+      const mousedown = new dom.window.Event("mousedown", { bubbles: true, cancelable: true });
+      await dom.dispatch(btn, mousedown);
+      expect(mousedown.defaultPrevented).toBe(true);
+      await dom.click(btn);
+      expect(onExtendNextPage).toHaveBeenCalledTimes(1);
+      expect(onClose).not.toHaveBeenCalled();
+    } finally { await dom.dispose(); }
+  });
+
   describe("highlight actions", () => {
     const setup = (target: HighlightTarget | null, custom: string | null = null) => {
       const dom = createReactDomHarness();
