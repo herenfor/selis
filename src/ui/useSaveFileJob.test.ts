@@ -3,14 +3,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createReactDomHarness } from "../test/reactDomHarness";
 import type {
   SaveFileCommitResult,
+  SaveFileLocateResult,
   SaveFilePrepareResult,
   SaveFileProgress,
 } from "../platform/saveFileNativeBridge";
 import { useSaveFileJob, type UseSaveFileJobResult } from "./useSaveFileJob";
+import { SaveFileImportPreview } from "./SaveFileDialogs";
 
 const bridge = vi.hoisted(() => ({
   exportSaveFile: vi.fn(),
   prepareSaveFileImport: vi.fn(),
+  locateSaveFileMissingBooks: vi.fn(),
   commitSaveFileImport: vi.fn(),
   cancelSaveFile: vi.fn(),
   exportBookSources: vi.fn(),
@@ -22,6 +25,7 @@ vi.mock("../platform/saveFileNativeBridge", () => ({
   saveFileErrorMessage: (error: unknown) => String(error),
   exportSaveFile: bridge.exportSaveFile,
   prepareSaveFileImport: bridge.prepareSaveFileImport,
+  locateSaveFileMissingBooks: bridge.locateSaveFileMissingBooks,
   commitSaveFileImport: bridge.commitSaveFileImport,
   cancelSaveFile: bridge.cancelSaveFile,
 }));
@@ -81,9 +85,11 @@ describe("useSaveFileJob", () => {
   beforeEach(() => {
     bridge.exportSaveFile.mockReset();
     bridge.prepareSaveFileImport.mockReset();
+    bridge.locateSaveFileMissingBooks.mockReset();
     bridge.commitSaveFileImport.mockReset();
     bridge.cancelSaveFile.mockReset();
     bridge.exportBookSources.mockReset();
+    bridge.cancelSaveFile.mockResolvedValue("cancelled");
     latest = null;
     dom = createReactDomHarness();
   });
@@ -184,6 +190,151 @@ describe("useSaveFileJob", () => {
       await firstCommit;
     });
     expect(latest?.state.kind).toBe("idle");
+  });
+
+  it("locate streams progress, refreshes the preview, and keeps the prepared job", async () => {
+    const pendingLocate = deferred<SaveFileLocateResult>();
+    const updated = {
+      ...preview("preview"),
+      attachedBooks: ["a".repeat(64)],
+      skippedBookCount: 0,
+      skippedBooks: [],
+      newBookCount: 1,
+    };
+    bridge.prepareSaveFileImport.mockResolvedValue({
+      ...preview("preview"),
+      skippedBookCount: 1,
+      skippedBooks: [{ contentHash: "a".repeat(64), title: "Found", fileName: "original.epub", reason: "not-local" }],
+    });
+    bridge.locateSaveFileMissingBooks.mockReturnValue(pendingLocate.promise);
+    await dom.render(createElement(Probe));
+    const job = latest!;
+    await dom.run(async () => {
+      await job.beginPrepare({ source: { kind: "path", path: "/tmp/good.epubsave" }, sourceLabel: "good.epubsave" });
+    });
+
+    let locatePromise!: Promise<SaveFileLocateResult>;
+    await dom.run(() => {
+      locatePromise = job.locateMissing({
+        source: { kind: "files", locations: [{ kind: "path", path: "/books/renamed.epub" }] },
+        targetHash: "a".repeat(64),
+      });
+    });
+    const locateInput = bridge.locateSaveFileMissingBooks.mock.calls[0][0];
+    await dom.run(async () => {
+      locateInput.onProgress({ scannedFiles: 3, totalFiles: 8, matchedBooks: 0 });
+      await expect(job.commit(false)).rejects.toThrow("当前没有待确认的存档导入");
+    });
+    expect(latest?.state).toMatchObject({
+      kind: "prepared",
+      locating: { scannedFiles: 3, totalFiles: 8, matchedBooks: 0 },
+    });
+    expect(bridge.commitSaveFileImport).not.toHaveBeenCalled();
+
+    await dom.run(async () => {
+      pendingLocate.resolve({ preview: updated, matchedCount: 1, scannedCount: 4, remainingMissingCount: 0 });
+      await locatePromise;
+    });
+    expect(latest?.state).toMatchObject({
+      kind: "prepared",
+      preview: updated,
+      locating: null,
+      lastLocateMessage: "已找回 1 本缺失书籍",
+    });
+  });
+
+  it("locate errors preserve the prepared preview and allow retry or commit", async () => {
+    const original = {
+      ...preview("preserved"),
+      skippedBookCount: 1,
+      skippedBooks: [{ contentHash: "b".repeat(64), title: "Missing", reason: "not-local" }],
+    };
+    bridge.prepareSaveFileImport.mockResolvedValue(original);
+    bridge.locateSaveFileMissingBooks.mockRejectedValue(new Error("scan failed"));
+    bridge.commitSaveFileImport.mockResolvedValue(commitResult("preserved"));
+    await dom.render(createElement(Probe));
+    const job = latest!;
+    await dom.run(async () => {
+      await job.beginPrepare({ source: { kind: "path", path: "/tmp/retry.epubsave" }, sourceLabel: "retry.epubsave" });
+      await expect(job.locateMissing({ source: { kind: "files", locations: [] } })).rejects.toThrow("scan failed");
+    });
+    expect(latest?.state).toMatchObject({
+      kind: "prepared",
+      preview: original,
+      locating: null,
+      lastLocateMessage: expect.stringContaining("scan failed"),
+    });
+    await dom.run(async () => { await job.commit(false); });
+    expect(bridge.commitSaveFileImport).toHaveBeenCalledTimes(1);
+  });
+
+  it("cancel during locate prevents a late preview from reopening", async () => {
+    const pendingLocate = deferred<SaveFileLocateResult>();
+    bridge.prepareSaveFileImport.mockResolvedValue(preview("cancel-locate"));
+    bridge.locateSaveFileMissingBooks.mockReturnValue(pendingLocate.promise);
+    await dom.render(createElement(Probe));
+    const job = latest!;
+    await dom.run(async () => {
+      await job.beginPrepare({ source: { kind: "path", path: "/tmp/cancel.epubsave" }, sourceLabel: "cancel.epubsave" });
+    });
+    const jobId = bridge.prepareSaveFileImport.mock.calls[0][0].jobId as string;
+
+    let locatePromise!: Promise<SaveFileLocateResult>;
+    await dom.run(() => {
+      locatePromise = job.locateMissing({ source: { kind: "files", locations: [] } });
+    });
+    await dom.run(async () => {
+      expect(await job.cancelCurrent()).toBe("cancelled");
+      pendingLocate.resolve({ preview: preview("late-locate"), matchedCount: 0, scannedCount: 0, remainingMissingCount: 0 });
+      await locatePromise;
+    });
+    expect(bridge.cancelSaveFile).toHaveBeenCalledWith(jobId);
+    expect(latest?.state.kind).toBe("idle");
+  });
+
+  it("missing book preview exposes folder, general file, and per-book pick controls", async () => {
+    const onLocateFolder = vi.fn();
+    const onLocateFiles = vi.fn();
+    const missingPreview = {
+      ...preview("controls"),
+      skippedBookCount: 2,
+      skippedBooks: [
+        { contentHash: "c".repeat(64), title: "First book", fileName: "first.epub", reason: "not-local" },
+        { contentHash: "d".repeat(64), title: "Second book", reason: "not-local" },
+        { contentHash: "e".repeat(64), title: "Broken book", reason: "attachment-import-failed" },
+      ],
+    };
+    await dom.render(createElement(SaveFileImportPreview, {
+      preview: missingPreview,
+      sourceLabel: "archive.epubsave",
+      canceling: false,
+      locatePending: false,
+      locating: null,
+      lastLocateMessage: null,
+      onCancel: vi.fn(),
+      onConfirm: vi.fn(),
+      onLocateFolder,
+      onLocateFiles,
+    }));
+    const buttons = [...dom.container.querySelectorAll("button")];
+    const buttonNamed = (name: string) => buttons.find((button) => button.getAttribute("aria-label") === name);
+    const buttonText = (text: string) => buttons.find((button) => button.textContent === text);
+    await dom.click(buttonText("从文件夹查找")!);
+    await dom.click(buttonText("手动选择文件")!);
+    await dom.click(buttonNamed("为《First book》选择文件")!);
+    expect(onLocateFolder).toHaveBeenCalledTimes(1);
+    expect(onLocateFiles).toHaveBeenNthCalledWith(1);
+    expect(onLocateFiles).toHaveBeenNthCalledWith(2, "c".repeat(64));
+    expect(dom.container.textContent).toContain("first.epub");
+    expect(dom.container.querySelector(".save-file-missing-list")?.textContent).not.toContain("Broken book");
+    expect(dom.container.textContent).toContain("Broken book");
+
+    await dom.render(createElement(SaveFileImportPreview, {
+      preview: preview("controls"), sourceLabel: "archive.epubsave", canceling: false,
+      lastLocateMessage: "已找回 2 本缺失书籍", onLocateFolder, onLocateFiles, onCancel: vi.fn(), onConfirm: vi.fn(),
+    }));
+    expect(dom.container.querySelector(".save-file-missing-list")).toBeNull();
+    expect(dom.container.querySelector('[role="status"]')?.textContent).toBe("已找回 2 本缺失书籍");
   });
 
   it("review_prepared_cancel_failure keeps the preview retryable and blocks commit while cancelling", async () => {

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type {
+  LocateMissingProgress,
   SaveFilePrepareResult,
   SaveFileProgress,
 } from "../platform/saveFileNativeBridge";
@@ -115,14 +116,24 @@ export interface SaveFileImportPreviewProps {
   preview: SaveFilePrepareResult;
   sourceLabel: string;
   canceling: boolean;
+  locatePending?: boolean;
+  locating?: LocateMissingProgress | null;
+  lastLocateMessage?: string | null;
   onCancel(): void;
   onConfirm(applyPreferences: boolean): void;
+  onLocateFolder?(): void;
+  onLocateFiles?(targetHash?: string): void;
 }
 
 export function SaveFileImportPreview(props: SaveFileImportPreviewProps) {
   const { t } = useUiText();
   const [applyPreferences, setApplyPreferences] = useState(false);
-  const skippedCount = Math.max(props.preview.skippedBookCount, props.preview.skippedBooks.length);
+  const { skippedBooks, skippedBookCount } = props.preview;
+  const skippedCount = Math.max(skippedBookCount, skippedBooks.length);
+  const missingBooks = props.onLocateFolder && props.onLocateFiles
+    ? skippedBooks.filter((book) => book.reason === "not-local") : [];
+  const otherSkipped = missingBooks.length ? skippedBooks.filter((book) => book.reason !== "not-local") : skippedBooks;
+  const busy = props.canceling || props.locatePending || !!props.locating;
   return (
     <div className="save-file-backdrop" role="presentation">
       <section className="save-file-dialog save-file-import-preview" role="dialog" aria-modal="true" aria-label={t("saveFile.import.dialog")}>
@@ -138,10 +149,54 @@ export function SaveFileImportPreview(props: SaveFileImportPreviewProps) {
             <div><dt>{t("saveFile.import.skipped")}</dt><dd>{skippedCount}</dd></div>
             <div><dt>{t("saveFile.import.conflicts")}</dt><dd>{props.preview.progressConflictCount}</dd></div>
           </dl>
-          {skippedCount > 0 && (
+          {skippedCount > missingBooks.length && (
             <p className="save-file-muted">
-              {t("saveFile.import.skippedList", { titles: importSkippedList(props.preview.skippedBooks, skippedCount) })}
+              {t("saveFile.import.skippedList", { titles: importSkippedList(otherSkipped, skippedCount - missingBooks.length) })}
             </p>
+          )}
+          {!props.canceling && props.lastLocateMessage && (
+            <p className="save-file-locate-status" role="status">{props.lastLocateMessage}</p>
+          )}
+          {missingBooks.length > 0 && (
+            <section className="save-file-missing-books" aria-labelledby="save-file-missing-title">
+              <div>
+                <h3 id="save-file-missing-title">{t("saveFile.locate.title")}</h3>
+                <p className="save-file-muted">{t("saveFile.locate.hint")}</p>
+              </div>
+              <div className="save-file-missing-toolbar">
+                <button type="button" disabled={busy} onClick={props.onLocateFolder}>
+                  {t("saveFile.locate.folder")}
+                </button>
+                <button type="button" disabled={busy} onClick={() => props.onLocateFiles?.()}>
+                  {t("saveFile.locate.files")}
+                </button>
+              </div>
+              {props.locating && (
+                <p className="save-file-locate-status" role="status">
+                  {props.locating.totalFiles === null
+                    ? t("saveFile.locate.progress", { scanned: props.locating.scannedFiles, matched: props.locating.matchedBooks })
+                    : t("saveFile.locate.progressTotal", { scanned: props.locating.scannedFiles, total: props.locating.totalFiles, matched: props.locating.matchedBooks })}
+                </p>
+              )}
+              <ul className="save-file-missing-list">
+                {missingBooks.map((book) => (
+                  <li key={book.contentHash}>
+                    <span className="save-file-missing-book-name">
+                      <span>{book.title}</span>
+                      {book.fileName && <span className="save-file-muted">{book.fileName}</span>}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      aria-label={t("saveFile.locate.fileForBook", { title: book.title })}
+                      onClick={() => props.onLocateFiles?.(book.contentHash)}
+                    >
+                      {t("saveFile.locate.file")}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
           )}
           {props.preview.hasPreferences && (
             <label className="save-file-check">
@@ -164,7 +219,7 @@ export function SaveFileImportPreview(props: SaveFileImportPreviewProps) {
           <button
             type="button"
             className="primary"
-            disabled={props.canceling}
+            disabled={busy}
             onClick={() => props.onConfirm(props.preview.hasPreferences && applyPreferences)}
           >
             {t("saveFile.import.confirm")}

@@ -9,6 +9,8 @@ import { readTextFile, stat as statFile, writeTextFile } from "@tauri-apps/plugi
 import type { PortablePreferences } from "../core/portableState/portable-state-types";
 import type { BookSourceExportError } from "../platform/bookExportNativeBridge";
 import { readContentUriText, writeTextContentUri } from "../platform/androidNativeBridge";
+import { pickNativeDirectory } from "../platform/directoryImportBridge";
+import { bookPickerExtensions } from "./bookFileTypes";
 import {
   pickExportDestination,
   saveFileErrorCode,
@@ -16,6 +18,7 @@ import {
   type SaveExportScope,
   type SaveFileCommitResult,
   type SaveFileLocation,
+  type LocateMissingSource,
 } from "../platform/saveFileNativeBridge";
 import type { RuntimeCapabilities } from "../platform/runtimeCapabilities";
 import type { ReaderSettings } from "../render/settings";
@@ -110,7 +113,7 @@ export function useSaveFileFlows({
     if (!isTauriEnv()) return null;
     return pickExportDestination(uiText("notice.archive.exportTitle"), defaultName,
       uiText("notice.archive.filter"), runtime.platform === "android" ? "application/octet-stream" : "epubsave");
-  }, [runtime.platform]);
+  }, [isTauriEnv, runtime.platform]);
 
   const chooseSaveFileSource = useCallback(async (): Promise<{
     source: SaveFileLocation;
@@ -138,7 +141,7 @@ export function useSaveFileFlows({
     const path = Array.isArray(selected) ? selected[0] : selected;
     if (typeof path !== "string" || path.length === 0) return null;
     return { source: { kind: "path", path }, label: path.split(/[\\/]/).pop() || path };
-  }, [runtime.platform, tryReadestImport]);
+  }, [isTauriEnv, runtime.platform, tryReadestImport]);
 
   const resolveNativeExportScope = useCallback(async (
     selectedEntries: ShelfEntry[],
@@ -182,7 +185,7 @@ export function useSaveFileFlows({
       throw new Error(uiText("notice.archive.progressFlushFailed", { error: saveFileErrorMessage(error) }));
     }
     return { scope, rangeLabel };
-  }, [resolveContentHashForEntry]);
+  }, [persistShelfProgressRef, progressWriterRef, resolveContentHashForEntry]);
 
   const startNativeExport = useCallback(async (
     selectedEntries: ShelfEntry[],
@@ -247,7 +250,7 @@ export function useSaveFileFlows({
     } finally {
       saveFileLaunchRef.current = false;
     }
-  }, [chooseSaveFileDestination, resolveNativeExportScope, saveFileJob]);
+  }, [chooseSaveFileDestination, lanSaveActiveRef, resolveNativeExportScope, saveFileJob, saveFileLaunchRef, setShelfNotice]);
 
   /** SBE-U: copy the shelf's original EPUB files out; one book saves as .epub, several or all as one .zip. */
   const startBookSourceExport = useCallback(async (selectedEntries?: ShelfEntry[]): Promise<void> => {
@@ -303,7 +306,7 @@ export function useSaveFileFlows({
     } finally {
       saveFileLaunchRef.current = false;
     }
-  }, [resolveContentHashForEntry, runtime.platform, saveFileJob]);
+  }, [lanSaveActiveRef, resolveContentHashForEntry, runtime.platform, saveFileJob, saveFileLaunchRef, setShelfNotice]);
 
   const startNativeImport = useCallback(async (): Promise<void> => {
     if (saveFileJob.active || saveFileLaunchRef.current || lanSaveActiveRef.current) {
@@ -336,7 +339,7 @@ export function useSaveFileFlows({
     } finally {
       saveFileLaunchRef.current = false;
     }
-  }, [chooseSaveFileSource, saveFileJob, tryReadestImport]);
+  }, [chooseSaveFileSource, lanSaveActiveRef, saveFileJob, saveFileLaunchRef, setShelfNotice, tryReadestImport]);
 
   const prepareLanSaveSend = useCallback(async (
     scopeChoice: "all" | "selected",
@@ -350,7 +353,7 @@ export function useSaveFileFlows({
     }
     const prepared = await resolveNativeExportScope(lanSaveSelectionRef.current, scopeChoice);
     return prepared.scope;
-  }, [resolveNativeExportScope, saveFileJob.active]);
+  }, [lanSaveSelectionRef, nativeImportRef, resolveNativeExportScope, saveFileJob.active, saveFileLaunchRef]);
 
   const applySaveFileCommitResult = useCallback(async (
     result: SaveFileCommitResult,
@@ -395,7 +398,7 @@ export function useSaveFileFlows({
       kind: skippedNote || refreshFailed || (applyPreferences && !result.appliedPreferences) ? "warn" : "ok",
       text: uiText("notice.archive.imported", { imported: result.importedBooks.length }) + (skippedNote ? uiText("notice.sep") + skippedNote : "") + conflictNote + preferenceNote + (refreshFailed ? uiText("notice.sep") + uiText("notice.shelf.refreshFailedShort") : ""),
     });
-  }, [applyPortablePreferences, refreshShelfProjection]);
+  }, [applyPortablePreferences, refreshShelfProjection, setShelfError, setShelfNotice]);
 
   const lanSaveSession = useLanSaveSession({
     prepareSend: prepareLanSaveSend,
@@ -411,7 +414,56 @@ export function useSaveFileFlows({
     } catch (error) {
       setShelfNotice({ kind: "error", text: uiText("notice.archive.importFailed", { error: saveFileErrorMessage(error) }) });
     }
-  }, [applySaveFileCommitResult, saveFileJob]);
+  }, [applySaveFileCommitResult, saveFileJob, saveFileJobStateRef, setShelfNotice]);
+
+  const runMissingLocate = useCallback(async (
+    pick: () => Promise<{ source: LocateMissingSource; targetHash?: string } | null>,
+  ): Promise<void> => {
+    const current = saveFileJobStateRef.current;
+    if (!isTauriEnv() || current.kind !== "prepared" || current.canceling || current.locating || current.locatePending) return;
+    saveFileJob.setLocatePending(true);
+    const selected = await pick().catch((error: unknown) => {
+      const next = saveFileJobStateRef.current;
+      if (next.kind === "prepared" && next.jobId === current.jobId && !next.canceling) {
+        setShelfNotice({ kind: "error", text: uiText("saveFile.locate.failed", { error: saveFileErrorMessage(error) }) });
+      }
+      return null;
+    });
+    // A native picker can outlive the preview that opened it.
+    const next = saveFileJobStateRef.current;
+    if (next.kind !== "prepared" || next.jobId !== current.jobId) return;
+    if (!selected || next.canceling) {
+      saveFileJob.setLocatePending(false);
+      return;
+    }
+    // Scan results and errors are shown inline by the prepared job.
+    await saveFileJob.locateMissing(selected).catch(() => undefined);
+  }, [isTauriEnv, saveFileJob, saveFileJobStateRef, setShelfNotice]);
+
+  const handleLocateMissingFolder = useCallback(async (): Promise<void> => {
+    await runMissingLocate(async () => {
+      const selected = await pickNativeDirectory();
+      if (!selected) return null;
+      const location: SaveFileLocation = selected.kind === "treeUri" ? { kind: "uri", uri: selected.uri } : selected;
+      return { source: { kind: "directory", location } };
+    });
+  }, [runMissingLocate]);
+
+  const handleLocateMissingFiles = useCallback(async (targetHash?: string): Promise<void> => {
+    await runMissingLocate(async () => {
+      const android = runtime.platform === "android";
+      const selected = await openFileDialog({
+        multiple: targetHash === undefined,
+        directory: false,
+        title: uiText("saveFile.locate.filePicker"),
+        filters: android ? undefined : [{ name: uiText("saveFile.locate.fileFilter"), extensions: bookPickerExtensions() }],
+      });
+      const locations = (Array.isArray(selected) ? selected : selected ? [selected] : [])
+        .map((value): SaveFileLocation => android ? { kind: "uri", uri: value } : { kind: "path", path: value });
+      if (locations.length === 0) return null;
+      return { source: { kind: "files", locations }, targetHash };
+    });
+  }, [runMissingLocate, runtime.platform]);
 
   const handleOpenLanSave = useCallback((selectedEntries?: ShelfEntry[]): void => {
     if (lanSaveActiveRef.current) { setLanSaveOpen(true); return; }
@@ -420,12 +472,12 @@ export function useSaveFileFlows({
     lanSaveSelectionRef.current = selection;
     setLanSaveSelection(selection);
     setLanSaveOpen(true);
-  }, []);
+  }, [lanSaveActiveRef, lanSaveSelectionRef, nativeImportRef, saveFileJobStateRef, saveFileLaunchRef, setLanSaveOpen, setLanSaveSelection]);
 
   const closeLanSavePanel = useCallback((): void => {
     setLanSaveOpen(false);
     void lanSaveSession.close();
-  }, [lanSaveSession]);
+  }, [lanSaveSession, setLanSaveOpen]);
 
   const closeSaveFileUi = useCallback(async (): Promise<void> => {
     setSaveFileExportSetup(null);
@@ -436,7 +488,7 @@ export function useSaveFileFlows({
     } catch (error) {
       setShelfNotice({ kind: "warn", text: uiText("notice.archive.cancelFailed", { error: saveFileErrorMessage(error) }) });
     }
-  }, [saveFileJob]);
+  }, [saveFileJob, saveFileJobStateRef, setSaveFileExportSetup, setShelfNotice]);
 
   const handleSaveFileExportConfirm = useCallback(async (
     scope: "all" | "selected",
@@ -446,7 +498,7 @@ export function useSaveFileFlows({
     setSaveFileExportSetup(null);
     if (!setup) return;
     await startNativeExport(setup.selectedEntries, scope, includeBooks);
-  }, [saveFileExportSetup, startNativeExport]);
+  }, [saveFileExportSetup, setSaveFileExportSetup, startNativeExport]);
 
   const handleLegacyExportArchive = useCallback(async () => {
     if (organizationBusyRef.current) {
@@ -497,7 +549,7 @@ export function useSaveFileFlows({
     } catch (error) {
       setShelfNotice({ kind: "error", text: uiText("notice.archive.exportFailed", { error: String(error) }) });
     }
-  }, [settings, uiScale]);
+  }, [isTauriEnv, organizationBusyRef, organizationRef, runtime.platform, setShelfNotice, settings, shelfEntriesRef, uiScale]);
 
   const handleLegacyImportArchive = useCallback(async () => {
     if (shelfBusyRef.current || organizationBusyRef.current) return;
@@ -604,7 +656,7 @@ export function useSaveFileFlows({
       organizationBusyRef.current = false;
       setShelfBusy(false);
     }
-  }, [settings, uiScale]);
+  }, [isTauriEnv, nativeImportRef, organizationBusyRef, organizationRef, runtime.platform, setOrganization, setShelfBusy, setShelfBusyMessage, setShelfEntries, setShelfNotice, settings, shelfBusyRef, shelfEntriesRef, uiScale]);
 
   const handleExportArchive = useCallback((selectedEntries?: ShelfEntry[]): void => {
     if (runtime.platform === "web" || !isTauriEnv()) {
@@ -616,7 +668,7 @@ export function useSaveFileFlows({
       return;
     }
     setSaveFileExportSetup({ selectedEntries: selectedEntries ?? [] });
-  }, [handleLegacyExportArchive, runtime.platform, saveFileJob.active]);
+  }, [handleLegacyExportArchive, isTauriEnv, runtime.platform, saveFileJob.active, setSaveFileExportSetup, setShelfNotice]);
 
   const handleImportArchive = useCallback((): void => {
     if (runtime.platform === "web" || !isTauriEnv()) {
@@ -624,7 +676,7 @@ export function useSaveFileFlows({
       return;
     }
     void startNativeImport();
-  }, [handleLegacyImportArchive, runtime.platform, startNativeImport]);
+  }, [handleLegacyImportArchive, isTauriEnv, runtime.platform, startNativeImport]);
 
   return {
     startBookSourceExport,
@@ -632,6 +684,8 @@ export function useSaveFileFlows({
     closeLanSavePanel,
     closeSaveFileUi,
     handleSaveFileImportConfirm,
+    handleLocateMissingFolder,
+    handleLocateMissingFiles,
     handleSaveFileExportConfirm,
     handleLegacyImportArchive,
     handleExportArchive,

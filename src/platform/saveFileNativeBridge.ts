@@ -39,6 +39,7 @@ export interface SaveFileExportResult {
 export interface ImportSkippedBook {
   contentHash: string;
   title: string;
+  fileName?: string;
   reason: "not-local" | "attachment-import-failed" | (string & {});
   message?: string;
 }
@@ -57,6 +58,23 @@ export interface SaveFilePrepareResult {
   hasPreferences: boolean;
   sourceBytes: number;
   totalUncompressedBytes: number;
+}
+
+export type LocateMissingSource =
+  | { kind: "files"; locations: SaveFileLocation[] }
+  | { kind: "directory"; location: SaveFileLocation };
+
+export interface LocateMissingProgress {
+  scannedFiles: number;
+  totalFiles: number | null;
+  matchedBooks: number;
+}
+
+export interface SaveFileLocateResult {
+  preview: SaveFilePrepareResult;
+  matchedCount: number;
+  scannedCount: number;
+  remainingMissingCount: number;
 }
 
 export interface SaveFileCommitResult {
@@ -144,6 +162,25 @@ export async function prepareSaveFileImport(
     return await invoke<SaveFilePrepareResult>("save_file_prepare_import", {
       jobId: input.jobId,
       source: input.source,
+      onProgress: channel,
+    });
+  } catch (error) {
+    throw normalizeSaveFileError(error);
+  }
+}
+
+export async function locateSaveFileMissingBooks(input: {
+  jobId: string;
+  source: LocateMissingSource;
+  targetHash?: string;
+  onProgress(progress: LocateMissingProgress): void;
+}): Promise<SaveFileLocateResult> {
+  const channel = new Channel<LocateMissingProgress>(input.onProgress);
+  try {
+    return await invoke<SaveFileLocateResult>("save_file_locate_missing_books", {
+      jobId: input.jobId,
+      source: input.source,
+      targetHash: input.targetHash ?? null,
       onProgress: channel,
     });
   } catch (error) {

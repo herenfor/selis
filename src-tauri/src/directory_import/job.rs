@@ -400,12 +400,12 @@ pub fn cancel_reply(gate: &super::policy::DirectoryJobGate) -> DirectoryCancelRe
 use super::scanner::{scan_android_tree_cancellable, AndroidTreeBridge};
 
 #[cfg(target_os = "android")]
-struct AppAndroidTreeBridge<'a> {
-    app: &'a AppHandle,
+struct AppAndroidTreeBridge<'a, R: tauri::Runtime> {
+    app: &'a AppHandle<R>,
 }
 
 #[cfg(target_os = "android")]
-impl AndroidTreeBridge for AppAndroidTreeBridge<'_> {
+impl<R: tauri::Runtime> AndroidTreeBridge for AppAndroidTreeBridge<'_, R> {
     fn query_directory(
         &self,
         tree_uri: &str,
@@ -479,8 +479,8 @@ pub fn scan_job(
     Ok(result)
 }
 
-pub(super) fn scan_source(
-    app: &AppHandle,
+pub(crate) fn scan_source<R: tauri::Runtime>(
+    app: &AppHandle<R>,
     source: &DirectorySource,
     library_root: Option<&std::path::Path>,
     cancelled: &dyn Fn() -> bool,

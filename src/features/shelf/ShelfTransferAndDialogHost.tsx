@@ -100,8 +100,13 @@ export const ShelfTransferAndDialogHost = memo(function ShelfTransferAndDialogHo
           preview={transfers.saveFileJobState.preview}
           sourceLabel={transfers.saveFileJobState.sourceLabel}
           canceling={transfers.saveFileJobState.canceling}
+          locatePending={transfers.saveFileJobState.locatePending ?? false}
+          locating={transfers.saveFileJobState.locating ?? null}
+          lastLocateMessage={transfers.saveFileJobState.lastLocateMessage ?? null}
           onCancel={() => void transfers.closeSaveFileUi()}
           onConfirm={(applyPreferences) => void transfers.handleSaveFileImportConfirm(applyPreferences)}
+          onLocateFolder={() => void transfers.handleLocateMissingFolder()}
+          onLocateFiles={(targetHash) => void transfers.handleLocateMissingFiles(targetHash)}
         />
       )}
       <SaveFileProgressPanel state={transfers.saveFileJobState} onCancel={() => void transfers.closeSaveFileUi()} />

@@ -7,7 +7,8 @@ use super::{
     copy_reader_with_progress, managed_book_path, new_staging_dir, new_uuid, parse_bindings,
     valid_job_id, LocalBinding, PreparedImport, ProgressReporter, SaveExportScope,
     SaveFileCancelResult, SaveFileCommitResult, SaveFileError, SaveFileExportResult,
-    SaveFileLocation, SaveFilePrepareResult, SaveFileProgress, SkippedBook,
+    LocateMissingProgress, LocateMissingSource, SaveFileLocateResult, SaveFileLocation,
+    SaveFilePrepareResult, SaveFileProgress, SkippedBook,
 };
 use crate::linked_library::LinkedLibraryWriteState;
 use crate::portable_state::PortableStateV3;
@@ -32,6 +33,7 @@ pub struct SaveFileManager {
 enum TaskPhase {
     Running,
     Prepared,
+    Locating,
     Committing,
     Finished,
 }
@@ -79,7 +81,7 @@ impl FileTask {
     }
 }
 
-fn library_root<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, SaveFileError> {
+pub(super) fn library_root<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, SaveFileError> {
     app.path()
         .app_local_data_dir()
         .map(|path| path.join("linked-library"))
@@ -170,7 +172,7 @@ fn mark_prepared(task: &Arc<FileTask>, prepared: PreparedImport) -> bool {
     let Ok(mut phase) = task.phase.lock() else {
         return false;
     };
-    if *phase != TaskPhase::Running || task.cancelled.load(Ordering::Acquire) {
+    if !matches!(*phase, TaskPhase::Running | TaskPhase::Locating) || task.cancelled.load(Ordering::Acquire) {
         return false;
     }
     let Ok(mut slot) = task.prepared.lock() else {
@@ -185,6 +187,10 @@ fn mark_prepared(task: &Arc<FileTask>, prepared: PreparedImport) -> bool {
 pub(crate) fn take_prepared_for_commit(
     task: &Arc<FileTask>,
 ) -> Result<PreparedImport, SaveFileError> {
+    take_prepared(task, TaskPhase::Committing)
+}
+
+fn take_prepared(task: &FileTask, next: TaskPhase) -> Result<PreparedImport, SaveFileError> {
     let mut phase = task.phase.lock().map_err(|_| lock_error())?;
     match *phase {
         TaskPhase::Prepared => {
@@ -194,13 +200,13 @@ pub(crate) fn take_prepared_for_commit(
                 .map_err(|_| lock_error())?
                 .take()
                 .ok_or_else(|| SaveFileError::invalid_state("prepared import 资源缺失"))?;
-            *phase = TaskPhase::Committing;
+            *phase = next;
             Ok(prepared)
         }
         TaskPhase::Running => Err(SaveFileError::invalid_state(
-            "prepare 尚未完成，不能 commit",
+            "prepare 尚未完成",
         )),
-        TaskPhase::Committing => Err(SaveFileError::busy()),
+        TaskPhase::Locating | TaskPhase::Committing => Err(SaveFileError::busy()),
         TaskPhase::Finished => Err(SaveFileError::not_found()),
     }
 }
@@ -259,7 +265,7 @@ pub(crate) fn cancel_task<R: Runtime>(
                 status: "cancelled".to_string(),
             });
         }
-        TaskPhase::Running => {
+        TaskPhase::Running | TaskPhase::Locating => {
             task.cancelled.store(true, Ordering::Release);
             drop(phase);
             signal_android_cancel(app, &task.job_id, true);
@@ -291,6 +297,39 @@ fn store_parts<R: Runtime>(
     })
     .map_err(SaveFileError::from)?;
     result.ok_or_else(|| SaveFileError::storage_error("可移植资料仓储尚未激活"))
+}
+
+pub(super) fn build_prepare_preview<R: Runtime>(
+    app: &AppHandle<R>,
+    job_id: &str,
+    prepared: &PreparedImport,
+) -> Result<SaveFilePrepareResult, SaveFileError> {
+    let (local_snapshot, eligible) = with_existing_store(app, |store| {
+        Ok((store.snapshot()?, prepared.eligible_hashes(store)?))
+    })?.ok_or_else(|| SaveFileError::storage_error("可移植资料仓储尚未激活"))?;
+    let selection = crate::portable_state::select_local_import(
+        &local_snapshot, &prepared.incoming, &eligible, &BTreeSet::new(),
+    )?;
+    let progress_conflict_count =
+        super::archive::count_progress_conflicts(&local_snapshot, &selection.state)?;
+    let new_book_count = selection.state.books.keys()
+        .filter(|hash| !local_snapshot.books.contains_key(*hash)).count();
+    Ok(SaveFilePrepareResult {
+        status: "prepared".to_string(),
+        job_id: job_id.to_string(),
+        package_id: prepared.package_id.clone(),
+        scope_kind: prepared.scope_kind.clone(),
+        book_count: prepared.incoming.books.len(),
+        attached_books: prepared.attachments.iter()
+            .map(|attachment| attachment.content_hash.clone()).collect(),
+        skipped_book_count: selection.skipped_books.len(),
+        skipped_books: selection.skipped_books,
+        progress_conflict_count,
+        new_book_count,
+        has_preferences: prepared.incoming.preferences.is_some(),
+        source_bytes: prepared.source_bytes,
+        total_uncompressed_bytes: prepared.total_uncompressed_bytes,
+    })
 }
 
 pub(crate) fn export_temp_path<R: Runtime>(
@@ -766,43 +805,16 @@ fn prepare_from_staging<R: Runtime>(
         return Err(SaveFileError::cancelled());
     }
 
-    let (local_snapshot, raw_bindings) = store_parts(app)?;
-    let mut eligible: BTreeSet<String> = local_snapshot.books.keys()
-        .filter(|hash| raw_bindings.contains_key(*hash)).cloned().collect();
-    eligible.extend(validated.attachments.iter().map(|a| a.content_hash.clone()));
-    let selection = crate::portable_state::select_local_import(
-        &local_snapshot, &validated.incoming, &eligible, &BTreeSet::new(),
-    )?;
-    let progress_conflict_count =
-        super::archive::count_progress_conflicts(&local_snapshot, &selection.state)?;
-    let new_book_count = selection.state.books.keys()
-        .filter(|hash| !local_snapshot.books.contains_key(*hash)).count();
-    let preview = SaveFilePrepareResult {
-        status: "prepared".to_string(),
-        job_id: task.job_id.clone(),
-        package_id: validated.package_id.clone(),
-        scope_kind: validated.scope_kind.clone(),
-        book_count: validated.incoming.books.len(),
-        attached_books: validated
-            .attachments
-            .iter()
-            .map(|attachment| attachment.content_hash.clone())
-            .collect(),
-        skipped_book_count: selection.skipped_books.len(),
-        skipped_books: selection.skipped_books,
-        progress_conflict_count,
-        new_book_count,
-        has_preferences: validated.incoming.preferences.is_some(),
-        source_bytes: validated.source_bytes,
-        total_uncompressed_bytes: validated.total_uncompressed_bytes,
-    };
-
     let prepared = PreparedImport {
+        package_id: validated.package_id,
+        scope_kind: validated.scope_kind,
+        source_bytes: validated.source_bytes,
         staging_dir: staging_dir.to_path_buf(),
         incoming: validated.incoming,
         attachments: validated.attachments,
         total_uncompressed_bytes: validated.total_uncompressed_bytes,
     };
+    let preview = build_prepare_preview(app, &task.job_id, &prepared)?;
 
     if remove_source_after_prepare {
         fs::remove_file(source_path)?;
@@ -876,6 +888,9 @@ fn publish_attachment(
     attachment: &super::PreparedAttachment,
     target: &Path,
 ) -> Result<bool, SaveFileError> {
+    if cfg!(target_os = "android") {
+        return copy_attachment_exclusive(attachment, target);
+    }
     // Staging lives beside managed books: a hard link publishes without replacing an existing file.
     match fs::hard_link(&attachment.staging_path, target) {
         Ok(()) => Ok(true),
@@ -917,10 +932,11 @@ fn publish_attachment_binding(
     root: &Path,
     reservations: &[crate::linked_library::DeviceBinding],
 ) -> Result<(String, Option<PathBuf>), SaveFileError> {
+    // inspect_epub dispatches to the source-format reader by the staged suffix.
     let cover = crate::linked_library::inspect_epub(&attachment.staging_path)
         .map_err(SaveFileError::invalid_data)?;
-    crate::linked_library::writable_books_directory(root).map_err(SaveFileError::storage_error)?;
-    let name = crate::linked_library::managed_publish_name(root, &attachment.content_hash, reservations)
+    let extension = attachment.staging_path.extension().and_then(|ext| ext.to_str()).unwrap_or("epub");
+    let name = crate::linked_library::managed_publish_name(root, &attachment.content_hash, extension, reservations)
         .map_err(SaveFileError::storage_error)?;
     let target = match name.as_deref() {
         Some(name) => crate::linked_library::managed_named_path(root, name).map_err(SaveFileError::storage_error)?,
@@ -1190,6 +1206,50 @@ pub async fn save_file_prepare_import(
     }
 }
 
+fn run_locate<R: Runtime>(
+    app: &AppHandle<R>,
+    task: &Arc<FileTask>,
+    source: LocateMissingSource,
+    target_hash: Option<String>,
+    on_progress: Channel<LocateMissingProgress>,
+) -> Result<SaveFileLocateResult, SaveFileError> {
+    let mut prepared = take_prepared(task, TaskPhase::Locating)?;
+    let original_len = prepared.attachments.len();
+    let original_bytes = prepared.total_uncompressed_bytes;
+    // Keep ownership outside the unwind boundary: even a failing format reader
+    // must not destroy the user's existing preview or strand a waiting cancel.
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        super::locate::locate(app, task, &mut prepared, source, target_hash, on_progress)
+    })).unwrap_or_else(|_| Err(SaveFileError::storage_error("查找缺失书籍失败")));
+    if result.is_err() {
+        for attachment in prepared.attachments.drain(original_len..) {
+            let _ = fs::remove_file(attachment.staging_path);
+        }
+        prepared.total_uncompressed_bytes = original_bytes;
+    }
+    if !mark_prepared(task, prepared) {
+        finish_task(app, task);
+        return Err(SaveFileError::cancelled());
+    }
+    result
+}
+
+#[tauri::command]
+pub async fn save_file_locate_missing_books(
+    app: AppHandle,
+    job_id: String,
+    source: LocateMissingSource,
+    target_hash: Option<String>,
+    on_progress: Channel<LocateMissingProgress>,
+) -> Result<SaveFileLocateResult, SaveFileError> {
+    let task = active_task(&app, &job_id)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        run_locate(&app, &task, source, target_hash, on_progress)
+    })
+    .await
+    .map_err(|error| SaveFileError::storage_error(format!("查找工作线程失败：{error}")))?
+}
+
 #[tauri::command]
 pub async fn save_file_commit_import(
     app: AppHandle,
@@ -1246,6 +1306,184 @@ pub async fn save_file_cancel(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::save_file::hex_digest;
+    use tauri::test::{mock_builder, mock_context, noop_assets, MockRuntime};
+
+    fn path_location(path: &Path) -> SaveFileLocation {
+        SaveFileLocation::Path { path: path.to_str().unwrap().into() }
+    }
+
+    fn with_preview(
+        books: &[(&str, &[u8])],
+        test: impl FnOnce(&AppHandle<MockRuntime>, &Arc<FileTask>, &Path, SaveFilePrepareResult),
+    ) {
+        use crate::portable_state_commands::{activate_store, PortableStateManager};
+        use serde_json::json;
+
+        let mut context = mock_context(noop_assets());
+        let id = new_uuid().unwrap();
+        context.config_mut().identifier = format!("test.locate.{id}");
+        let app = mock_builder().manage(SaveFileManager::default())
+            .manage(crate::directory_import::job::DirectoryImportState::default())
+            .manage(PortableStateManager::default()).manage(LinkedLibraryWriteState::default())
+            .build(context).unwrap();
+        let handle = app.handle();
+        activate_store(handle).unwrap();
+        let root = handle.path().app_local_data_dir().unwrap();
+        let mut records = serde_json::Map::new();
+        for (name, bytes) in books {
+            records.insert(hex_digest(bytes), json!({
+                "metadata": {
+                    "value": {"title": "Book", "creator": "", "fileName": name, "addedAtMs": 1},
+                    "stamp": {"deviceId": id, "counter": 1}
+                },
+                "progress": {"versions": []}, "bookmarks": {}, "notes": {}
+            }));
+        }
+        let state = crate::portable_state::parse_portable_state_value(json!({
+            "schemaVersion": 9, "books": records,
+            "organization": {"schemaVersion": 1, "folders": {}, "books": {}}
+        })).unwrap();
+        let task = reserve_job(handle, &id).unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("test.epubsave");
+        let mut reporter = ProgressReporter::new(Channel::new(|_| Ok(())), "writing", None);
+        write_export_archive(Some(handle), &path, &id, &state, &[], "all", &[], &mut reporter, &task.cancelled).unwrap();
+        let preview = run_prepare(handle.clone(), task.clone(), path_location(&path), Channel::new(|_| Ok(()))).unwrap();
+        assert_eq!(preview.skipped_book_count, books.len());
+        let folder_path = folder.path().canonicalize().unwrap();
+        let source = crate::directory_import::types::DirectorySource::Path {
+            path: folder_path.to_str().unwrap().into(),
+        };
+        crate::directory_import::commands::remember_source(handle, source.clone(), source).unwrap();
+        test(handle, &task, &folder_path, preview);
+        finish_task(handle, &task);
+        drop(app);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn locate_directory_prioritizes_names_then_finds_renamed_books_and_commits_original_formats() {
+        let text = b"Original text";
+        let pdf = b"%PDF-1.4\n";
+        with_preview(&[("My Book.txt", text), ("Other.pdf", pdf)], |app, task, folder, original| {
+            let text_hash = hex_digest(text);
+            let pdf_hash = hex_digest(pdf);
+            assert!(original.skipped_books.iter().any(|book| book.file_name.as_deref() == Some("My Book.txt")));
+            fs::write(folder.join("a.pdf"), b"not a PDF").unwrap();
+            fs::write(folder.join("unrelated.epub"), b"not a book").unwrap();
+            fs::write(folder.join("MY BOOK.TXT"), text).unwrap();
+            let scan = |target| run_locate(app, task, LocateMissingSource::Directory {
+                location: path_location(folder),
+            }, target, Channel::new(|_| Ok(()))).unwrap();
+            let first = scan(Some(text_hash.clone()));
+            assert_eq!((first.matched_count, first.scanned_count, first.remaining_missing_count), (1, 1, 1));
+            assert_eq!(first.preview.attached_books, [text_hash.clone()]);
+            fs::create_dir(folder.join("nested")).unwrap();
+            fs::write(folder.join("nested/renamed.pdf"), pdf).unwrap();
+            let found = scan(None);
+            assert_eq!((found.matched_count, found.remaining_missing_count), (1, 0));
+            assert_eq!(found.preview.new_book_count, 2);
+            assert_eq!(found.preview.skipped_book_count, 0);
+            assert_eq!(found.preview.attached_books, [text_hash.clone(), pdf_hash.clone()]);
+            assert_eq!(found.preview.package_id, original.package_id);
+            assert_eq!(found.preview.source_bytes, original.source_bytes);
+            assert_eq!(found.preview.total_uncompressed_bytes, original.total_uncompressed_bytes + (text.len() + pdf.len()) as u64);
+            let prepared = take_prepared_for_commit(task).unwrap();
+            let result = run_commit(app.clone(), task.clone(), prepared, false, Channel::new(|_| Ok(()))).unwrap();
+            assert_eq!(result.imported_books.len(), 2);
+            let root = library_root(app).unwrap();
+            let bindings = parse_bindings(store_parts(app).unwrap().1).unwrap();
+            for (hash, ext) in [(text_hash, "txt"), (pdf_hash, "pdf")] {
+                let path = bindings[&hash].source_path(&root).unwrap();
+                assert_eq!(path.extension().unwrap(), ext);
+                assert_eq!(super::super::sha256_file(&path).unwrap(), hash);
+            }
+        });
+    }
+
+    #[test]
+    fn locate_target_mismatch_invalid_selection_and_corrupt_book_leave_preview_retryable() {
+        with_preview(&[("one.txt", b"one"), ("two.txt", b"two"), ("bad.epub", b"bad")], |app, task, folder, original| {
+            let one = folder.join("one.txt");
+            let two = folder.join("two.txt");
+            let bad = folder.join("bad.epub");
+            fs::write(&one, b"two").unwrap(); // right name, wrong hash
+            fs::write(&two, b"two").unwrap();
+            fs::write(&bad, b"bad").unwrap(); // right hash, invalid EPUB
+            let pick = |paths: &[&Path], target| run_locate(app, task, LocateMissingSource::Files {
+                locations: paths.iter().map(|path| path_location(path)).collect(),
+            }, Some(target), Channel::new(|_| Ok(())));
+            assert_eq!(pick(&[&one], hex_digest(b"unknown")).unwrap_err().code, "invalid-request");
+            assert_eq!(*task.phase.lock().unwrap(), TaskPhase::Prepared);
+            let mismatch = pick(&[&one], hex_digest(b"one")).unwrap();
+            assert_eq!(mismatch.matched_count, 0);
+            assert_eq!(mismatch.preview.skipped_books, original.skipped_books);
+            assert_eq!(pick(&[&bad], hex_digest(b"bad")).unwrap().matched_count, 0);
+            assert_eq!(*task.phase.lock().unwrap(), TaskPhase::Prepared);
+            fs::write(&one, b"one").unwrap();
+            let found = pick(&[&one, &two], hex_digest(b"two")).unwrap();
+            assert_eq!(found.preview.attached_books, [hex_digest(b"two")]);
+            assert_eq!(found.remaining_missing_count, 2);
+            assert!(pick(&[&two], hex_digest(b"two")).is_err());
+            let prepared = take_prepared_for_commit(task).unwrap();
+            assert_eq!(prepared.attachments.len(), 1);
+            assert_eq!(fs::read_dir(&prepared.staging_dir).unwrap().count(), 2); // source archive + match
+        });
+    }
+
+    #[test]
+    fn locating_blocks_competing_workers_and_cancel_releases_staging_and_job() {
+        with_preview(&[("book.txt", b"text")], |app, task, folder, _| {
+            let staging = task.prepared.lock().unwrap().as_ref().unwrap().staging_dir.clone();
+            let (started, ready) = std::sync::mpsc::channel();
+            let worker_task = task.clone();
+            let progress = Channel::new(move |_| {
+                started.send(()).unwrap();
+                while !worker_task.cancelled.load(Ordering::Acquire) {
+                    std::thread::yield_now();
+                }
+                Ok(())
+            });
+            std::thread::scope(|scope| {
+                let source = LocateMissingSource::Directory { location: path_location(folder) };
+                let worker = scope.spawn(move || run_locate(app, task, source, None, progress));
+                ready.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+                assert_eq!(take_prepared_for_commit(task).unwrap_err().code, "busy");
+                assert_eq!(take_prepared(task, TaskPhase::Locating).unwrap_err().code, "busy");
+                assert_eq!(cancel_task(app, task).unwrap().status, "cancelled");
+                assert_eq!(worker.join().unwrap().unwrap_err().code, "cancelled");
+            });
+            assert!(!staging.exists());
+            assert!(active_task(app, &task.job_id).is_err());
+        });
+    }
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn locate_rolls_back_a_partial_pass_before_retry() {
+        let epub = include_bytes!("../../../samples/moby-dick.epub");
+        with_preview(&[("book.epub", epub), ("other.txt", b"text")], |app, task, folder, original| {
+            let path = folder.join("renamed.epub");
+            fs::write(&path, epub).unwrap();
+            let pick = |locations| run_locate(app, task, LocateMissingSource::Files { locations }, None, Channel::new(|_| Ok(())));
+            // The second source fails after the EPUB has already been staged.
+            let uri = SaveFileLocation::Uri { uri: "content://unsupported".into() };
+            assert_eq!(pick(vec![path_location(&path), uri]).unwrap_err().code, "unsupported-platform");
+            assert_eq!(*task.phase.lock().unwrap(), TaskPhase::Prepared);
+            let hash = hex_digest(epub);
+            {
+                let slot = task.prepared.lock().unwrap();
+                let prepared = slot.as_ref().unwrap();
+                assert!(prepared.attachments.is_empty());
+                assert!(!prepared.staging_dir.join(format!("{hash}.epub")).exists());
+                assert_eq!(prepared.total_uncompressed_bytes, original.total_uncompressed_bytes);
+            }
+            let retry = pick(vec![path_location(&path)]).unwrap();
+            assert_eq!(retry.preview.attached_books, [hash]);
+            assert_eq!(retry.remaining_missing_count, 1);
+        });
+    }
 
     #[test]
     fn export_requires_the_exact_selected_destination_once() {

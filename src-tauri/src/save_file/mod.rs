@@ -7,6 +7,7 @@
 
 mod archive;
 pub(crate) mod commands;
+mod locate;
 pub(crate) mod version_policy;
 
 pub use commands::SaveFileManager;
@@ -201,6 +202,30 @@ pub enum SaveFileLocation {
     Uri { uri: String },
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
+pub enum LocateMissingSource {
+    Files { locations: Vec<SaveFileLocation> },
+    Directory { location: SaveFileLocation },
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocateMissingProgress {
+    pub scanned_files: usize,
+    pub total_files: Option<usize>,
+    pub matched_books: usize,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveFileLocateResult {
+    pub preview: SaveFilePrepareResult,
+    pub matched_count: usize,
+    pub scanned_count: usize,
+    pub remaining_missing_count: usize,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub enum SaveExportScope {
@@ -279,10 +304,24 @@ pub(crate) struct PreparedAttachment {
 
 #[derive(Debug)]
 pub(crate) struct PreparedImport {
+    pub package_id: String,
+    pub scope_kind: String,
+    pub source_bytes: u64,
     pub staging_dir: PathBuf,
     pub incoming: crate::portable_state::PortableStateV3,
     pub attachments: Vec<PreparedAttachment>,
     pub total_uncompressed_bytes: u64,
+}
+
+impl PreparedImport {
+    fn eligible_hashes(
+        &self,
+        store: &crate::portable_state::PortableStore,
+    ) -> crate::portable_state::PortableResult<std::collections::BTreeSet<String>> {
+        let mut hashes = store.locally_bound_hashes()?;
+        hashes.extend(self.attachments.iter().map(|book| book.content_hash.clone()));
+        Ok(hashes)
+    }
 }
 
 impl Drop for PreparedImport {

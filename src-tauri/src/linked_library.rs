@@ -894,31 +894,45 @@ struct SourceReadResult {
 }
 
 
-struct HashingWriter<W> {
+pub(crate) struct HashingWriter<W> {
     inner: W,
     digest: Sha256,
-    written: u64,
+    remaining: u64,
+    exceeded: bool,
 }
 
 impl<W> HashingWriter<W> {
     fn new(inner: W) -> Self {
+        Self::with_limit(inner, u64::MAX)
+    }
+
+    pub(crate) fn with_limit(inner: W, limit: u64) -> Self {
         Self {
             inner,
             digest: Sha256::new(),
-            written: 0,
+            remaining: limit,
+            exceeded: false,
         }
     }
 
-    fn hash_hex(&self) -> String {
+    pub(crate) fn exceeded(&self) -> bool {
+        self.exceeded
+    }
+
+    pub(crate) fn hash_hex(&self) -> String {
         digest_hex::encode(&self.digest.clone().finalize())
     }
 }
 
 impl<W: Write> Write for HashingWriter<W> {
     fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
+        if buffer.len() as u64 > self.remaining {
+            self.exceeded = true;
+            return Err(std::io::Error::other("书籍超过大小上限"));
+        }
         let count = self.inner.write(buffer)?;
         self.digest.update(&buffer[..count]);
-        self.written += count as u64;
+        self.remaining -= count as u64;
         Ok(count)
     }
 

@@ -30,7 +30,15 @@ fn authorize_source(
     selected.get(source).cloned().ok_or_else(|| "请先选择或拖入要扫描的目录".into())
 }
 
-fn remember_source(app: &AppHandle, selected: DirectorySource, resolved: DirectorySource) -> Result<(), String> {
+pub(crate) fn picked_source<R: tauri::Runtime>(
+    app: &AppHandle<R>, source: &DirectorySource,
+) -> Result<DirectorySource, String> {
+    let state = app.state::<DirectoryImportState>();
+    let selected = state.selected_sources.lock().map_err(|_| "目录授权表已损坏")?;
+    authorize_source(&selected, source)
+}
+
+pub(crate) fn remember_source<R: tauri::Runtime>(app: &AppHandle<R>, selected: DirectorySource, resolved: DirectorySource) -> Result<(), String> {
     let state = app.state::<DirectoryImportState>();
     state.selected_sources.lock().map_err(|_| "目录授权表已损坏")?.insert(selected, resolved);
     Ok(())
@@ -104,10 +112,7 @@ pub async fn directory_import_scan(
     let worker_id = job_id.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<DirectoryImportState>();
-        let source = {
-            let selected = state.selected_sources.lock().map_err(|_| "目录授权表已损坏")?;
-            authorize_source(&selected, &source)?
-        };
+        let source = picked_source(&app, &source)?;
         let job = state.register(&app.state::<crate::MainPage>(), page_generation, &worker_id, source)?;
         let _worker = job.begin_scan().ok_or("该目录导入作业当前不可扫描")?;
         let result = scan_job(&app, &job, anchor, &on_progress);

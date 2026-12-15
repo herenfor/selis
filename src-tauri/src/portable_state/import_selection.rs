@@ -11,6 +11,8 @@ use std::collections::BTreeSet;
 pub struct SkippedImportBook {
     pub content_hash: String,
     pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file_name: Option<String>,
     pub reason: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
@@ -49,6 +51,7 @@ pub fn select_local_import(
                 skipped_books.push(SkippedImportBook {
                     content_hash: hash.clone(),
                     title: book.metadata.value.title.clone(),
+                    file_name: Some(book.metadata.value.file_name.clone()).filter(|s| !s.is_empty()),
                     reason: reason.into(),
                     message: None,
                 });

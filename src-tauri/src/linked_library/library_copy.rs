@@ -93,13 +93,15 @@ pub(super) fn allocate_library_file_name(
 pub(crate) fn managed_publish_name(
     root: &Path,
     hash: &str,
+    extension: &str,
     reservations: &[DeviceBinding],
 ) -> Result<Option<String>, String> {
-    let wanted = format!("{hash}.epub");
+    let wanted = format!("{hash}.{}", extension.to_ascii_lowercase());
     let name = allocate_library_file_name(
         &writable_books_directory(root)?, &wanted, reservations, &HashSet::new(),
     );
-    Ok((name != wanted).then_some(name))
+    // A binding without a filename always resolves to the legacy <hash>.epub.
+    Ok((!extension.eq_ignore_ascii_case("epub") || name != wanted).then_some(name))
 }
 
 #[cfg(any(target_os = "android", test))]

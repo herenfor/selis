@@ -43,6 +43,76 @@
   padding: 8px 20px 16px;
 }
 
+.save-file-import-preview {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.save-file-import-preview .save-file-dialog-body {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.save-file-missing-books {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: var(--hairline) solid var(--panel-border);
+  border-radius: var(--r-md);
+}
+
+.save-file-missing-books h3 {
+  margin: 0 0 4px;
+  font-size: var(--fs-emph);
+}
+
+.save-file-missing-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.save-file-locate-status {
+  margin: 0;
+  font-size: var(--fs-caption);
+  line-height: 1.5;
+}
+
+.save-file-missing-list {
+  display: grid;
+  gap: 6px;
+  max-height: 180px;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.save-file-missing-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  padding: 6px 0;
+  border-top: var(--hairline) solid var(--panel-border);
+}
+
+.save-file-missing-book-name {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+  font-size: var(--fs-body);
+}
+
+.save-file-missing-book-name .save-file-muted {
+  font-size: var(--fs-caption);
+}
+
 .save-file-fieldset {
   display: grid;
   gap: 8px;
@@ -111,15 +181,23 @@
 }
 
 .save-file-dialog-actions button,
+.save-file-missing-books button,
 .save-file-progress button {
   min-height: 42px;
   padding: 8px 18px;
-  border: 1px solid var(--panel-border);
+  border: var(--hairline) solid var(--panel-border);
   border-radius: var(--r-md);
   background: var(--bg);
   color: inherit;
   font: inherit;
   cursor: pointer;
+}
+
+.save-file-missing-books button {
+  flex-shrink: 0;
+  min-height: 38px;
+  padding: 6px 12px;
+  border-radius: var(--r-sm);
 }
 
 .save-file-dialog-actions button.primary {
@@ -129,6 +207,7 @@
 }
 
 .save-file-dialog-actions button:disabled,
+.save-file-missing-books button:disabled,
 .save-file-progress button:disabled {
   opacity: 0.55;
   cursor: default;

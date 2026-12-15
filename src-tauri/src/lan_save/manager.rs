@@ -2419,6 +2419,7 @@ mod c6_wire_tests {
             skipped_books: vec![crate::portable_state::SkippedImportBook {
                 content_hash: "b".repeat(64),
                 title: "synthetic".into(),
+                file_name: None,
                 reason: "not-local".into(),
                 message: None,
             }],

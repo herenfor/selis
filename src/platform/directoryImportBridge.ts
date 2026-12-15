@@ -13,6 +13,10 @@ export type NativeDirectorySource =
   | { readonly kind: "path"; readonly path: string }
   | { readonly kind: "treeUri"; readonly uri: string };
 
+export function pickNativeDirectory(): Promise<NativeDirectorySource | null> {
+  return invoke<NativeDirectorySource | null>("directory_import_pick");
+}
+
 function newJobId(): string {
   return crypto.randomUUID();
 }
@@ -44,7 +48,7 @@ export function createNativeDirectoryImportPort(initialSource?: NativeDirectoryS
       const preset = pending;
       pending = undefined;
       const pageGeneration = await invoke<number>("directory_import_page_generation");
-      const source = preset ?? await invoke<NativeDirectorySource | null>("directory_import_pick");
+      const source = preset ?? await pickNativeDirectory();
       if (!source) return null;
       const jobId = newJobId();
       // Only native progress proves the job has been registered and its worker

@@ -3,16 +3,22 @@ import {
   cancelSaveFile,
   commitSaveFileImport,
   exportSaveFile,
+  locateSaveFileMissingBooks,
   prepareSaveFileImport,
+  saveFileErrorMessage,
+  type LocateMissingProgress,
+  type LocateMissingSource,
   type SaveFileCancelResult,
   type SaveFileCommitResult,
   type SaveFileExportResult,
   type SaveFileLocation,
+  type SaveFileLocateResult,
   type SaveFilePrepareResult,
   type SaveFileProgress,
   type SaveExportScope,
 } from "../platform/saveFileNativeBridge";
 import { exportBookSources, type BookSourceExportResult } from "../platform/bookExportNativeBridge";
+import { uiPlural, uiText } from "./localization/UiLanguageProvider";
 
 export type SaveFileJobState =
   | { kind: "idle" }
@@ -39,6 +45,9 @@ export type SaveFileJobState =
       preview: SaveFilePrepareResult;
       sourceLabel: string;
       canceling: boolean;
+      locatePending?: boolean;
+      locating?: LocateMissingProgress | null;
+      lastLocateMessage?: string | null;
     }
   | {
       kind: "committing";
@@ -71,6 +80,11 @@ export interface UseSaveFileJobResult {
     source: SaveFileLocation;
     sourceLabel: string;
   }): Promise<SaveFilePrepareResult>;
+  locateMissing(input: {
+    source: LocateMissingSource;
+    targetHash?: string;
+  }): Promise<SaveFileLocateResult>;
+  setLocatePending(pending: boolean): void;
   commit(applyPreferences: boolean): Promise<SaveFileCommitResult>;
   cancelCurrent(): Promise<SaveFileCancelResult | "noop">;
 }
@@ -241,6 +255,73 @@ export function useSaveFileJob(): UseSaveFileJobResult {
     }
   }, [finish, isCurrent, replaceState]);
 
+  const locateMissing = useCallback(async (input: {
+    source: LocateMissingSource;
+    targetHash?: string;
+  }): Promise<SaveFileLocateResult> => {
+    const active = activeRef.current;
+    const current = stateRef.current;
+    if (
+      !active ||
+      active.operation !== "import" ||
+      current.kind !== "prepared" ||
+      current.canceling ||
+      current.locating ||
+      current.jobId !== active.jobId
+    ) {
+      throw new Error(uiText("saveFile.locate.unavailable"));
+    }
+    const generation = active.generation;
+    let pending = true;
+    replaceState({
+      ...current,
+      locatePending: false,
+      locating: { scannedFiles: 0, totalFiles: null, matchedBooks: 0 },
+      lastLocateMessage: null,
+    });
+    try {
+      const result = await locateSaveFileMissingBooks({
+        jobId: active.jobId,
+        ...input,
+        onProgress: (locating) => {
+          if (!pending || !isCurrent(generation)) return;
+          const next = stateRef.current;
+          if (next.kind === "prepared" && next.locating) replaceState({ ...next, locating });
+        },
+      });
+      const next = stateRef.current;
+      if (isCurrent(generation) && next.kind === "prepared") {
+        replaceState({
+          ...next,
+          preview: result.preview,
+          locating: null,
+          lastLocateMessage: result.matchedCount > 0
+            ? uiPlural("saveFile.locate.found", result.matchedCount, { count: result.matchedCount })
+            : uiText("saveFile.locate.noMatches"),
+        });
+      }
+      return result;
+    } catch (error) {
+      const next = stateRef.current;
+      if (isCurrent(generation) && next.kind === "prepared") {
+        replaceState({
+          ...next,
+          locating: null,
+          lastLocateMessage: uiText("saveFile.locate.failed", { error: saveFileErrorMessage(error) }),
+        });
+      }
+      throw error;
+    } finally {
+      pending = false;
+    }
+  }, [isCurrent, replaceState]);
+
+  const setLocatePending = useCallback((pending: boolean): void => {
+    const current = stateRef.current;
+    if (current.kind !== "prepared" || current.locating || (pending && current.canceling)) return;
+    replaceState({ ...current, locatePending: pending });
+  }, [replaceState]);
+
   const commit = useCallback(async (applyPreferences: boolean): Promise<SaveFileCommitResult> => {
     const active = activeRef.current;
     const current = stateRef.current;
@@ -249,6 +330,8 @@ export function useSaveFileJob(): UseSaveFileJobResult {
       active.operation !== "import" ||
       current.kind !== "prepared" ||
       current.canceling ||
+      current.locatePending ||
+      current.locating ||
       current.jobId !== active.jobId
     ) {
       throw new Error("当前没有待确认的存档导入");
@@ -288,7 +371,10 @@ export function useSaveFileJob(): UseSaveFileJobResult {
         finish(active.generation);
         return status;
       } catch (error) {
-        if (isCurrent(active.generation)) replaceState({ ...current, canceling: false });
+        const next = stateRef.current;
+        if (isCurrent(active.generation) && next.kind === "prepared") {
+          replaceState({ ...next, canceling: false });
+        }
         throw error;
       }
     }
@@ -325,7 +411,9 @@ export function useSaveFileJob(): UseSaveFileJobResult {
     beginExport,
     beginBookExport,
     beginPrepare,
+    locateMissing,
+    setLocatePending,
     commit,
     cancelCurrent,
-  }), [state, beginExport, beginBookExport, beginPrepare, commit, cancelCurrent]);
+  }), [state, beginExport, beginBookExport, beginPrepare, locateMissing, setLocatePending, commit, cancelCurrent]);
 }

@@ -222,7 +222,7 @@
         let reservations = crate::private_shelf::managed_library_copies(&root).unwrap();
         assert_eq!(reservations, vec![reservation]);
         fs::remove_file(&reserved_path).unwrap();
-        assert!(managed_publish_name(&root, &hash, &reservations).unwrap().is_some());
+        assert!(managed_publish_name(&root, &hash, "epub", &reservations).unwrap().is_some());
         fs::write(&reserved_path, b"synthetic").unwrap();
         let staging = root.join("books/staged.part");
         fs::write(&staging, b"synthetic").unwrap();
