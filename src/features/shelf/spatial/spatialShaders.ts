@@ -1,5 +1,6 @@
 import { ARC_ANGLE, ARC_RADIUS, ROW_STEP, WIN_ROWS, WIN_SLOTS, pad2 } from "./spatialTypes";
 import { PERSP_K } from "./spatialProjection";
+import { MIST_GLSL } from "./spatialMist";
 
 export const COMMON_GLSL = `#version 300 es
 precision highp float;
@@ -319,6 +320,7 @@ vec3 blossom(){
   return seasonal(vec3(.95,.58,.64),jade(),vec3(.76,.17,.115),vec3(.77,.31,.39));
 }
 uniform float swimTime;
+${MIST_GLSL}
 vec2 fishPath(float fish,float phase){
   vec2 center=fish<.5?vec2(.229,.805):fish<1.5?vec2(.735,.89):vec2(.47,.754);
   return center+vec2(.178*sin(phase),.044*sin(2.*phase+.92+fish));
@@ -351,16 +353,7 @@ void main(){
       alpha*=1.+.15*uSeason.y+.15*snow*uSeason.w;
       shape=vec3(normalize(vec2(1.,angle)*extent()),2.05);
     }else if(id==-2){
-      // Multi-frequency value noise breaks long ridgeline bands while the lobes stay anchored.
-      float flow=time*(.085+.14*wz)+wz*15.+angle*6.;
-      float n1=valueNoise(p*vec2(31.,43.)+vec2(flow*.17,wz*29.+angle*13.));
-      float n2=valueNoise(p*vec2(67.,89.)-vec2(flow*.11,wz*47.-angle*19.));
-      p.x+=(.028+.019*wz)*sin(flow)+.009*wind*cos(flow*2.2)+.004*(n1-.5);
-      p.y+=.0038*(n2-.5)+.0024*(n1-.5)+.003*sin(flow*1.13+5.7*p.x);
-      c=mix(wash,mist,.66+.29*tone+.045*(n1-.5));
-      alpha*=dot(uSeason,vec4(1.15,1.,.74,.98))*(night()?.77:1.)*(.87+.26*n2);
-      size*=1.+.1*uSeason.y;
-      shape=vec3(normalize(vec2(1.,angle)),1.34+.28*wz);
+      flowMist(p,wz,angle,tone,wash,alpha,size,shape,c);
     }else if(id==-3){
       float phase=fract(angle+time*(.36+.18*tone));
       c=tint(mix(wash,mist,tone),vec3(.14,.08,.12));

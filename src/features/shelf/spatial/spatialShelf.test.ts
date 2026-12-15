@@ -7,6 +7,7 @@ import type { ShelfEntry } from "../../../ui/shelf";
 import { legacyThumbnailProvider } from "../../../ui/thumbnail";
 import { SpatialShelfEngine } from "./spatialEngine";
 import { BOAT_LAYER, PAVILION_LAYER, fillLandscapeRange, fishStart, landscapeCut } from "./spatialLandscape";
+import { MIST_LAYERS, mistHeight } from "./spatialMist";
 import { PERSP_K, projectSpatial, shelfView, spatialRay } from "./spatialProjection";
 import { buildSceneryMesh } from "./spatialScenery";
 import { SOLID_VERTEX, buildShelfMesh } from "./spatialShaders";
@@ -170,6 +171,137 @@ describe("spatial shelf model", () => {
   });
 });
 
+describe("mountain mist", () => {
+  it("keeps smooth, distinct waist profiles below the exposed summits and above the lake", () => {
+    const [far, gorge, shore] = MIST_LAYERS;
+    const step = 0.0005;
+    for (const layer of MIST_LAYERS) {
+      let slope = 0, curvature = 0, change = 0, previous = 0;
+      for (let i = -360; i <= 2380; i++) {
+        const x = i * step, h = mistHeight(x, layer);
+        const left = mistHeight(x - step, layer), right = mistHeight(x + step, layer);
+        const second = (left + right - 2 * h) / step ** 2;
+        slope = Math.max(slope, Math.abs(right - left) / (2 * step));
+        curvature = Math.max(curvature, Math.abs(second));
+        if (i > -360) change = Math.max(change, Math.abs(second - previous));
+        previous = second;
+      }
+      expect(slope).toBeLessThan(1.1);
+      expect(curvature).toBeLessThan(42);
+      expect(change).toBeLessThan(1.4);
+    }
+    for (const peak of [0.31, 0.91]) {
+      expect(mistHeight(peak, far)).toBeGreaterThan(0.27);
+      expect(mistHeight(peak, far)).toBeLessThan(mistHeight(0.68, far) - 0.1);
+    }
+    expect(mistHeight(0.81, gorge)).toBeGreaterThan(0.44);
+    expect(mistHeight(0.81, gorge)).toBeLessThan(mistHeight(0.54, gorge) - 0.08);
+    expect(mistHeight(0.165, gorge)).toBeGreaterThan(0.55);
+    for (const x of [0, 0.165, 0.5, 0.895, 1]) {
+      expect(mistHeight(x, shore)).toBeGreaterThan(0.65);
+      expect(mistHeight(x, shore)).toBeLessThan(0.68);
+    }
+  });
+
+  it("separates the eastern mist cores through the constrictions and leaves the summit exposed", () => {
+    for (const layer of MIST_LAYERS.slice(0, 2)) {
+      let gap = Infinity, highest = 1, lowest = 0;
+      // Check the base clearance before the lee turn and the bounded travelling waves.
+      for (let i = 730; i <= 1070; i++) {
+        const q = i / 1000;
+        let x = q, speed = 1;
+        for (const [center, radius, gain] of layer.throats) {
+          const m = 1 / (1 + ((q - center) / radius) ** 2);
+          x += gain * (q - center) * m;
+          speed += gain * m * (2 * m - 1);
+        }
+        if (x < 0.75 || x > 1.05) continue;
+        const cores = layer.streams.filter(([west, east]) => q >= west && q <= east)
+          .map(([, , lift, , drape]) => mistHeight(x, layer, drape) - lift / speed)
+          .sort((a, b) => a - b);
+        for (let j = 1; j < cores.length; j++) gap = Math.min(gap, cores[j] - cores[j - 1]);
+        if (x > 0.85 && x < 0.97) {
+          highest = Math.min(highest, cores[0]);
+          lowest = Math.max(lowest, cores[0]);
+        }
+      }
+      expect(gap).toBeGreaterThan(0.02);
+      if (layer === MIST_LAYERS[0]) {
+        expect(highest).toBeGreaterThan(0.22);
+        expect(lowest).toBeLessThan(0.28);
+      }
+    }
+  });
+
+  it("moves the crest of each silk packet perceptibly in four seconds, slower over the shore", () => {
+    const ranges = [[0.011, 0.019], [0.016, 0.025], [0.006, 0.01]];
+    for (const [i, { streams }] of MIST_LAYERS.entries()) {
+      const [veil, ...silk] = streams;
+      const [min, max] = ranges[i];
+      expect(veil[3]).toBeGreaterThan(min / 2);
+      expect(veil[3]).toBeLessThan(min);
+      for (const [, , , speed] of silk) {
+        expect(speed).toBeGreaterThanOrEqual(min);
+        expect(speed).toBeLessThanOrEqual(max);
+      }
+    }
+  });
+
+  it("stratifies overlapping wisps without changing the stream or painter depth at chunk seams", () => {
+    const { mountain } = computeSplatAllocation(28_000);
+    for (const layer of MIST_LAYERS) {
+      const start = landscapeCut(mountain, layer.start), end = landscapeCut(mountain, layer.end);
+      const whole = new Float32Array((end - start) * SPLAT_STRIDE);
+      const split = new Float32Array(whole.length);
+      fillLandscapeRange(whole, start, end, mountain);
+      for (let i = start; i < end; i += 31) {
+        fillLandscapeRange(split.subarray((i - start) * SPLAT_STRIDE), i, Math.min(end, i + 31), mountain);
+      }
+      expect(split).toEqual(whole);
+      const phases = layer.streams.map(() => [] as number[]);
+      for (let i = 0; i < whole.length; i += SPLAT_STRIDE) {
+        const id = Math.floor(whole[i + 3]);
+        phases[id].push(whole[i]);
+        expect(whole[i + 3] - id).toBeCloseTo(layer.streams[id][4], 5);
+        expect(whole[i + 4]).toBe(-2);
+        expect(whole[i + 2]).toBe(Math.fround((start + i / SPLAT_STRIDE + 0.5) / mountain));
+        expect(whole[i + 2]).toBeGreaterThan(i ? whole[i - SPLAT_STRIDE + 2] : 0);
+        expect(layer.streams[id][2] + whole[i + 1]).toBeGreaterThan(0);
+      }
+      expect(phases[0].length / (end - start)).toBeCloseTo(0.27, 2);
+      for (const stream of phases) {
+        expect(stream.length).toBeGreaterThan(30);
+        // Every travel bin contains one point, not just a uniform average.
+        expect(stream.every((s, i) => Math.floor(s * stream.length) === i)).toBe(true);
+      }
+    }
+  });
+
+  it("conserves veil and silk optical thickness independently without quantizing away fine ink", () => {
+    const thickness = (count: number) => {
+      const { mountain } = computeSplatAllocation(count);
+      return MIST_LAYERS.flatMap(layer => {
+        const first = landscapeCut(mountain, layer.start), end = landscapeCut(mountain, layer.end);
+        const dots = new Float32Array((end - first) * SPLAT_STRIDE);
+        fillLandscapeRange(dots, first, end, mountain);
+        const depth = [0, 0];
+        let minimum = 1;
+        for (let i = 0; i < dots.length; i += SPLAT_STRIDE) {
+          const alpha = dots[i + 6];
+          minimum = Math.min(minimum, alpha);
+          depth[dots[i + 3] < 1 ? 0 : 1] += -Math.log1p(-alpha) * dots[i + 7] ** 2;
+        }
+        expect(minimum).toBeGreaterThan(1 / 255);
+        return depth;
+      });
+    };
+    const baseline = thickness(28_000);
+    for (const budget of [300_000, 1_000_000, 2_000_000]) {
+      thickness(budget).forEach((value, i) => expect(Math.abs(value / baseline[i] - 1)).toBeLessThan(0.02));
+    }
+  });
+});
+
 describe("spatial shelf palettes", () => {
   it.each([
     ["light", false, false, [0.938, 0.944, 0.952], [0.16, 0.28, 0.46], [0.72, 0.46, 0.19], [0.891, 0.875, 0.832]],
@@ -263,6 +395,29 @@ async function engineHarness(prefs: typeof DEFAULT_SPATIAL_PREFS) {
 }
 
 describe("spatial shelf integration", () => {
+  it("freezes the uploaded mist distance in place and resumes from it at the new seasonal rate", async () => {
+    const prefs = { ...DEFAULT_SPATIAL_PREFS, season: "summer", style: "foreedge" } as const;
+    const { engine, dom, frame, glCalls } = await engineHarness(prefs);
+    const distance = () => glCalls.mock.calls.filter(([call, name]) => call === "uniform1f" && name === "mistTime").at(-1)?.[2];
+    try {
+      frame(10);
+      const initial = distance();
+      frame(110);
+      const paused = distance(), wind = engine["windLevel"];
+      expect(paused - initial).toBeCloseTo(0.1 * (0.62 + 0.38 * wind) * 1.22, 8);
+      engine.setReduceMotion(true);
+      frame(126);
+      expect(distance()).toBe(paused);
+      engine.setPrefs({ ...prefs, season: "winter" });
+      frame(30_000);
+      expect(distance()).toBe(paused);
+      expect(engine["windLevel"]).toBe(wind);
+      engine.setReduceMotion(false);
+      frame(30_016);
+      expect(distance() - paused).toBeCloseTo(0.016 * (0.62 + 0.38 * engine["windLevel"]) * 0.65, 8);
+    } finally { engine.dispose(); await dom.dispose(); }
+  });
+
   it("blends seasons without a VBO rebuild, restores the painter passes and releases the scenery", async () => {
     const prefs = { ...DEFAULT_SPATIAL_PREFS, season: "spring", style: "foreedge" } as const;
     const { engine, dom, canvas, weights, frame, raf, drawArrays, deleteBuffer, deleteProgram } = await engineHarness(prefs);

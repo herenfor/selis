@@ -1,11 +1,10 @@
+import { MIST_LAYERS, mistSample } from "./spatialMist";
 import { clamp, mix } from "./spatialTypes";
 
 const BASE = 9_388;
 export const TEMPLE = 0.092, TERRACE = 0.245, BOAT = 0.115, WATERLINE = 0.8;
 const PLUM = TEMPLE + 0.036, PINE = 0.895, CRAG = 0.43, SHORE = 0.68;
 const DROPS = [[BOAT, WATERLINE], [0.38, 0.915], [0.64, 0.767], [0.84, 0.883]];
-const CLOUDS = [0.19, 0.245, 0.29, 0.325, 0.39, 0.52, 0.675, 0.8, 0.86, 0.91, 0.95, 1.015];
-const MID_CLOUDS = [0.01, 0.072, 0.15, 0.23, 0.37, 0.56, 0.72, 0.78, 0.84, 0.895, 0.99];
 export const PAVILION_LAYER = 45, BOAT_LAYER = 95.5;
 
 // First index whose bin midpoint belongs to the next painter's layer.
@@ -67,8 +66,14 @@ export function fillLandscapeRange(data: Float32Array, start: number, end: numbe
   const radiusScale = clamp(densityRatio ** -0.30, 0.16, 1.12);
   const effRadius = Math.max(0.28, radiusScale);
   const alphaScale = clamp((densityRatio * effRadius * effRadius) ** -0.48, 0.11, 1);
-  // Conserve integrated opacity (count × area × alpha) for broad washes and fish.
-  const fogScale = densityRatio ** -0.39;
+  // Shrink the brush faster than the ink fades: even the shore wash retains
+  // more than one RGBA8 step of peak opacity at the largest budgets.
+  const fogScale = densityRatio ** -0.4;
+  const fogWeight = 1 / (densityRatio * fogScale * fogScale);
+  const mistRanges = MIST_LAYERS.map(layer => {
+    const first = landscapeCut(mountain, layer.start);
+    return { layer, first, count: landscapeCut(mountain, layer.end) - first };
+  });
   const fish = fishStart(mountain);
   const fishDensity = Math.max(1, (landscapeCut(mountain, 92.7) - fish) / (BASE * 0.025));
   const fishScale = fishDensity ** -0.34;
@@ -128,24 +133,11 @@ export function fillLandscapeRange(data: Float32Array, start: number, end: numbe
         size = (rim ? 13 : 26) * (0.67 + 0.66 * v);
       }
     } else if (p < 25 || (p >= 52 && p < 59) || (p >= 81 && p < 82.5)) {
-      const upper = p < 25, low = p >= 81;
-      const d = (p - (upper ? 18 : low ? 81 : 52)) / (low ? 1.5 : 7);
       kind = -2;
-      // Overlapping ellipsoidal puffs follow the local ridge and saddle height.
-      const anchors = upper ? CLOUDS : MID_CLOUDS;
-      const cluster = Math.floor(u * anchors.length);
-      const center = anchors[cluster];
-      const theta = 6.283185 * v;
-      const radial = sqrt(r);
-      x = center + cos(theta) * radial * (upper ? 0.082 : 0.12);
-      const waist = low ? SHORE - 0.018 : height(mix(center, x, 0.32), 0.51 + 0.24 * d, upper ? 0 : 1);
-      x += 0.0035 * (r - 0.5) + 0.0015 * sin(17.3 * cluster + 23 * v + 9 * r);
-      y = waist + sin(theta) * radial * (upper ? 0.034 : 0.022) + 0.016 * cos(cluster * 7)
-        + 0.006 * (r - 0.5) + 0.002 * sin(13.7 * cluster + 19.1 * v + 31 * r);
-      angle = 0.065 * sin(cluster * 3.1);
-      tone = 1 - radial * 0.6;
-      alpha = (low ? 0.09 : 0.155) * (0.6 + 0.4 * sin(Math.PI * d)) * tone;
-      size = (upper ? 82 : low ? 73 : 91) + 33 * r;
+      const { layer, first, count } = mistRanges[p < 25 ? 0 : p < 59 ? 1 : 2];
+      const sample = mistSample(layer, i - first, count, fogScale, u, v, r);
+      ({ x, y, angle, tone, size } = sample);
+      alpha = -Math.expm1(-sample.tau * fogWeight);
     } else if (p < 47) {
       // A crooked plum by the eaves, each twig ending in a dab of cinnabar.
       const twig = Math.floor(u * 8);
@@ -274,8 +266,7 @@ export function fillLandscapeRange(data: Float32Array, start: number, end: numbe
     data[cursor++] = kind;
     data[cursor++] = tone;
     const scale = kind === -2 ? fogScale : kind === -10 ? fishScale : kind === -8 ? 1 : radiusScale;
-    const opacity = kind === -2 ? 1 / (densityRatio * scale * scale)
-      : kind === -10 ? 1 / (fishDensity * scale * scale) : kind === -8 ? 1 : alphaScale;
+    const opacity = kind === -10 ? 1 / (fishDensity * scale * scale) : kind === -8 || kind === -2 ? 1 : alphaScale;
     data[cursor++] = alpha * opacity;
     data[cursor++] = size * scale;
   }

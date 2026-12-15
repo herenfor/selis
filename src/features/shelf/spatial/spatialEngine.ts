@@ -156,6 +156,8 @@ export class SpatialShelfEngine {
   private reduceMotion = false;
   private clock = 0;
   private swimTime = 0;
+  private mistTime = 0;
+  private windLevel = 0.65;
   private panorama = 0;
   private readonly season = new Float32Array(4);
   private readonly seasonStart = new Float32Array(4);
@@ -766,7 +768,7 @@ export class SpatialShelfEngine {
     const u: Record<string, WebGLUniformLocation | null> = {};
     gl.useProgram(handle);
     for (const name of ["screen", "lens", "scene", "sky", "bounds", "view", "shelves", "details", "dots", "mood",
-      "uBase", "uInk", "uGilt", "uPaper", "uSeason", "panorama", "scenery", "swimTime"]) {
+      "uBase", "uInk", "uGilt", "uPaper", "uSeason", "panorama", "scenery", "swimTime", "mistTime"]) {
       u[name] = gl.getUniformLocation(handle, name);
     }
     for (const [unit, name] of ["art", "poses", "decals"].entries()) {
@@ -1079,6 +1081,10 @@ export class SpatialShelfEngine {
     if (!this.reduceMotion) {
       this.clock += dt;
       this.swimTime += dt * (1 - 0.42 * this.season[2]);
+      this.windLevel = 0.675 + 0.325 * Math.sin(this.clock * 0.29) * Math.cos(this.clock * 0.13 + 0.4);
+      // Integrate distance, not time × instantaneous speed: changing seasons never rewinds a wisp.
+      const rate = this.season[0] + 1.22 * this.season[1] + 1.12 * this.season[2] + 0.65 * this.season[3];
+      this.mistTime += dt * (0.62 + 0.38 * this.windLevel) * rate;
     }
     const time = this.clock;
     const gl = this.gl;
@@ -1092,7 +1098,7 @@ export class SpatialShelfEngine {
     const jade = this.reduceMotion ? 0.22 : Math.max(0, wave) ** 2;
     const dusk = this.reduceMotion ? 0.14 : Math.max(0, -Math.cos(phase)) ** 2;
     const violet = this.reduceMotion ? 0.06 : Math.min(0, wave) ** 2;
-    const wind = this.reduceMotion ? 0 : 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(time * 0.29) * Math.cos(time * 0.13 + 0.4));
+    const wind = this.reduceMotion ? 0 : this.windLevel;
 
     const limitX = this.maxPanX(this.camera[2]);
     const scenicPan = limitX > 0.05 ? clamp(0.5 + 0.45 * (this.scrollX / limitX), 0.05, 0.95) : 0.06;
@@ -1109,7 +1115,10 @@ export class SpatialShelfEngine {
       gl.uniform4f(prog.u.dots, dotScale, this.prefs.dotScale, this.prefs.trace ? 1 : 0, mono);
       if (prog === this.backdrop) return;
       gl.uniform1f(prog.u.panorama, this.panorama);
-      if (prog === this.points) gl.uniform1f(prog.u.swimTime, this.swimTime);
+      if (prog === this.points) {
+        gl.uniform1f(prog.u.swimTime, this.swimTime);
+        gl.uniform1f(prog.u.mistTime, this.mistTime);
+      }
       gl.uniform3f(prog.u.bounds, this.topEdge, this.bottomEdge, Math.min(1, this.camera[2]));
       gl.uniformMatrix3fv(prog.u.view, false, this.W);
       if (prog === this.solid) gl.uniform4fv(prog.u.shelves, this.folds);
