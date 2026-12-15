@@ -39,6 +39,29 @@ export interface PresentationPlan {
 
 export const PAGED_LAYER = "paged";
 
+/**
+ * Keep surviving presentation layers in their existing DOM mount order so React
+ * never moves a `.reader-layer` node with `insertBefore` (re-inserting any
+ * ancestor of an `<iframe>` reloads the iframe and flashes the visible page).
+ */
+export function orderPresentationLayers(
+  layers: readonly PresentationLayer[],
+  previousOrder: readonly string[],
+): PresentationLayer[] {
+  if (previousOrder.length === 0 || layers.length <= 1) return [...layers];
+  const byKey = new Map(layers.map((layer) => [layer.key, layer]));
+  const ordered: PresentationLayer[] = [];
+  for (const key of previousOrder) {
+    const layer = byKey.get(key);
+    if (layer) {
+      ordered.push(layer);
+      byKey.delete(key);
+    }
+  }
+  for (const layer of byKey.values()) ordered.push(layer);
+  return ordered;
+}
+
 function uniquePagedLayerKey(preferred: PagedLayerKey, layers: readonly PresentationLayer[]): PagedLayerKey {
   if (!layers.some((layer) => layer.key === preferred)) return preferred;
   if (!layers.some((layer) => layer.key === PAGED_LAYER)) return PAGED_LAYER;

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { Book } from "../core/types";
 import type { ReaderViewProps } from "./ReaderView";
 import type { SingleLeafSpread } from "./singleLeafSpreads";
-import { planPresentationLayers, planSeamTrack, standbyReaderProps, STANDBY_START, STANDBY_END } from "./presentationStack";
+import { orderPresentationLayers, planPresentationLayers, planSeamTrack, standbyReaderProps, STANDBY_START, STANDBY_END, type PresentationPlan } from "./presentationStack";
 import { planFrontRun } from "./frontRunPlan";
 
 const runOf = (book: Book, current: number, peek: (i: number) => SingleLeafSpread | null | undefined,
@@ -211,6 +211,54 @@ describe("planPresentationLayers", () => {
     });
     const crowdedKeys = crowded.layers.map((layer) => layer.key);
     expect(new Set(crowdedKeys).size).toBe(crowdedKeys.length);
+  });
+
+  it("keeps surviving presentation layers in stable mount order across direction flips and unshifts", () => {
+    // 0/1 pair, 2-3 ordinary, 4/5 & 6/7 pairs, 8-9 ordinary, 10 prologue.
+    const tablet = { spine: Array.from({ length: 14 }, (_, i) => ({ idref: String(i), linear: true })) } as unknown as Book;
+    const spreads: Record<number, SingleLeafSpread> = {
+      0: cover, 1: cover,
+      4: { left: 4, right: 5 }, 5: { left: 4, right: 5 },
+      6: { left: 6, right: 7 }, 7: { left: 6, right: 7 },
+    };
+    const peekTablet = (i: number): SingleLeafSpread | null | undefined => spreads[i] ?? (i < 14 ? null : undefined);
+    const leaves = { 2: 2, 3: 2, 8: 2, 9: 2, 10: 9 };
+    const steps: Array<[number, 1 | -1]> = [
+      [0, 1], [2, 1], [3, 1], [4, 1], [6, 1], [8, 1],
+      [8, -1], [7, -1], [5, -1], [6, 1], [8, 1], [7, -1],
+    ];
+    let prevPlan: PresentationPlan | null = null;
+    let prevOrder: string[] = [];
+    let pagedKey = "paged";
+    let prevPagedSpine = -1;
+    for (const [spineIndex, warmDirection] of steps) {
+      const pair = peekTablet(spineIndex) ?? null;
+      const incoming = !pair && prevPlan?.layers.find((layer) =>
+        layer.kind === "paged" && layer.role === "standby" && layer.spineIndex === spineIndex && layer.edge === "start");
+      const plan = planPresentationLayers(tablet, spineIndex, pair, peekTablet, {
+        key: incoming ? incoming.key : pagedKey,
+        spineIndex: prevPagedSpine,
+        warmDirection,
+        previous: prevPlan?.layers,
+        run: warmDirection === 1 ? runOf(tablet, pair?.left ?? spineIndex, peekTablet, leaves) : undefined,
+      });
+      const ordered = orderPresentationLayers(plan.layers, prevOrder);
+      const nextOrder = ordered.map((layer) => layer.key);
+      // Every surviving key must keep strictly increasing indices from prevOrder so React never calls insertBefore.
+      let lastOldIndex = -1;
+      for (const key of nextOrder) {
+        const oldIndex = prevOrder.indexOf(key);
+        if (oldIndex !== -1) {
+          expect(oldIndex).toBeGreaterThan(lastOldIndex);
+          lastOldIndex = oldIndex;
+        }
+      }
+      expect(new Set(nextOrder)).toEqual(new Set(plan.layers.map((layer) => layer.key)));
+      if (!pair) pagedKey = plan.mainKey;
+      prevPlan = plan;
+      prevOrder = nextOrder;
+      prevPagedSpine = plan.layers.find((layer) => layer.key === pagedKey)?.spineIndex ?? -1;
+    }
   });
 });
 

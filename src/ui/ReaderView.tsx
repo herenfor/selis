@@ -91,7 +91,7 @@ import { useSeamPreparation } from "./useSeamPreparation";
 import { planFrontRun } from "./frontRunPlan";
 import { canJoinChapters, chapterFillLayoutKey, joinLaneClip, type JoinLeaves } from "./chapterJoin";
 import { presentationSeamTrack } from "./presentationSeamTrack";
-import { PAGED_LAYER, planPresentationLayers, standbyReaderProps, type PagedLayerKey, type PresentationLayer, type PresentationPlan } from "./presentationStack";
+import { orderPresentationLayers, PAGED_LAYER, planPresentationLayers, standbyReaderProps, type PagedLayerKey, type PresentationLayer, type PresentationPlan } from "./presentationStack";
 import {
   adoptNavigationNonces,
   beginChapterLoadNonces,
@@ -4836,6 +4836,9 @@ export const ReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Rea
   const committed = useRef<{ scope: object; plan: PresentationPlan | null; layers: Map<string, number> }>({
     scope: preparationScope, plan: null, layers: new Map(),
   });
+  // Keep surviving `.reader-layer` elements in mount order so React never calls
+  // `insertBefore` on a mounted layer (which reloads its iframes and flashes).
+  const renderedLayerOrder = useRef<string[]>([]);
   // A16-3：开书预备计划。普通层报告的精确叶数只属于这一本书与这一份版式。
   const leafCounts = useRef<{ book: Book | null; layout: string; counts: Map<number, number> }>({ book: null, layout: "", counts: new Map() });
   if (leafCounts.current.book !== props.book || leafCounts.current.layout !== layoutIdentity) {
@@ -4956,9 +4959,12 @@ export const ReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Rea
     },
   }), [idleGate]);
 
+  const renderedLayers = plan ? orderPresentationLayers(plan.layers, renderedLayerOrder.current) : null;
+
   // 上一次提交时各预备层停在哪一章：App 换到其中一层正显示的章时由那一层直接接管。
   useLayoutEffect(() => {
     if (plan && !pair) pagedLayerKey.current = plan.mainKey;
+    renderedLayerOrder.current = renderedLayers?.map((layer) => layer.key) ?? [];
     committed.current = {
       scope: preparationScope,
       plan,
@@ -5254,8 +5260,8 @@ export const ReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Rea
   let content;
   if (props.settings.readingMode === "scroll" && !props.book.fixedLayout) {
     content = <ContinuousReaderView {...props} ref={ref} idleGate={idleGate} />;
-  } else if (plan) {
-    content = plan.layers.map((layer) => {
+  } else if (plan && renderedLayers) {
+    content = renderedLayers.map((layer) => {
       const main = layer.role === "main";
       const directionalNeighbor = warmDirection.current === 1 ? plan.nextKey : plan.prevKey;
       const layerProps = main ? props : standbyReaderProps(props, layer.spineIndex, layer.kind === "paged" ? layer.edge : "start",
