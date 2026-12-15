@@ -329,7 +329,8 @@
 }
 
 .app[data-touch-ui="true"] .reader-context-menu button.sm-cross-page-btn {
-  height: 36px;
+  height: 38px;
+  min-height: 38px;
   padding: 0 12px;
 }
 

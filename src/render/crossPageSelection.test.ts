@@ -392,4 +392,40 @@ describe("crossPageSelection (#33)", () => {
     expect(isSelectionNearPageEnd(doc, viewer, index, "ltr", 15, rect(20, 450, 200, 474))).toBe(true);
     expect(isSelectionNearPageEnd(doc, viewer, index, "ltr", 24, rect(20, 54, 280, 78))).toBe(true);
   });
+
+  it("clips viewer rect to the iframe window when TransformPageMotion expands viewer across K screens", () => {
+    let p0!: Text;
+    let p1!: Text;
+    let p2!: Text;
+    const { document: doc, viewer } = chapter(
+      "<p>第零页内容。</p><p>第一页选中的结尾。</p><p>第二页开头第一句。第二页剩余文字。</p>",
+      (range) => {
+        const out: DOMRect[] = [];
+        if (range.startContainer === p0) out.push(rect(-780, 20, -420, 44));
+        if (range.startContainer === p1 || range.endContainer === p1) out.push(rect(-380, 500, -20, 524));
+        if (range.startContainer === p2 || range.endContainer === p2) out.push(rect(20, 24, 340, 48));
+        return out;
+      },
+    );
+    const ps = Array.from(doc.querySelectorAll("p"));
+    p0 = ps[0].firstChild as Text;
+    p1 = ps[1].firstChild as Text;
+    p2 = ps[2].firstChild as Text;
+
+    // Simulate TransformPageMotion K-screen expanded viewer: left=-800, right=+1200,
+    // while the actual iframe viewport is only [0, 400] x [0, 600].
+    viewer.getBoundingClientRect = () => rect(-800, 0, 1200, 600);
+    Object.defineProperty(doc.documentElement, "clientWidth", { value: 400, configurable: true });
+    Object.defineProperty(doc.documentElement, "clientHeight", { value: 600, configurable: true });
+
+    const index = buildVisibleTextIndex(doc, viewer);
+    const visibleSpan = findVisiblePageTextSpan(doc, viewer, index, "ltr");
+    expect(visibleSpan).not.toBeNull();
+    expect(index.codePoints.slice(visibleSpan!.start, visibleSpan!.end).join("")).toBe("第二页开头第一句。第二页剩余文字。");
+
+    const visual = collectVisibleSelectionVisual(doc, viewer, index, { start: 8, end: 24 }, false);
+    expect(visual).not.toBeNull();
+    expect(visual!.rects).toHaveLength(1);
+    expect(visual!.handle).toEqual({ x: 340, y: 48, edge: "end" });
+  });
 });

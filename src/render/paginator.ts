@@ -1545,6 +1545,10 @@ export class ChapterPaginator {
 
     this.extendingSelectionPage = true;
     try {
+      // Collapse any lingering K-screen TransformPageMotion window back to resting
+      // single-screen scrollLeft geometry so page-text probing and handle hit-testing
+      // operate in clean viewport coordinates.
+      this.haltPageMotion();
       this.setPage(targetPage, { userInitiated: true });
       const targetSpan = findVisiblePageTextSpan(doc, viewer, index, this.flowProgression);
       if (!targetSpan) {

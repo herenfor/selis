@@ -66,7 +66,7 @@ function usableRects(list: ArrayLike<DOMRectReadOnly> | null | undefined): DOMRe
 
 function classifyRects(
   rects: readonly DOMRectReadOnly[],
-  viewport: DOMRectReadOnly,
+  viewport: SelectionRectBox,
   progression: PageProgression,
 ): RectRelation | null {
   if (rects.length === 0) return null;
@@ -92,6 +92,31 @@ function classifyRects(
 }
 
 /**
+ * Compute the truly visible viewport box inside the chapter iframe.
+ * TransformPageMotion temporarily expands `<epub-viewer>` to a K-screen
+ * horizontal window (e.g. left = -2560, right = +3840) clipped by `body`, so
+ * `viewer.getBoundingClientRect()` alone includes off-screen pages. Intersecting
+ * with the iframe document viewport `[0, clientWidth] x [0, clientHeight]`
+ * isolates the single currently visible screen.
+ */
+export function visibleViewportRect(doc: Document, viewer: HTMLElement): SelectionRectBox | null {
+  const vr = viewer.getBoundingClientRect?.();
+  if (!vr || vr.width <= 0 || vr.height <= 0) return null;
+  const win = doc.defaultView;
+  const winW = doc.documentElement?.clientWidth || win?.innerWidth || 0;
+  const winH = doc.documentElement?.clientHeight || win?.innerHeight || 0;
+  if (winW <= 0 || winH <= 0) {
+    return { left: vr.left, top: vr.top, right: vr.right, bottom: vr.bottom };
+  }
+  const left = Math.max(0, vr.left);
+  const top = Math.max(0, vr.top);
+  const right = Math.min(winW, vr.right);
+  const bottom = Math.min(winH, vr.bottom);
+  if (right <= left || bottom <= top) return null;
+  return { left, top, right, bottom };
+}
+
+/**
  * Locate the normalized text offset range [start, end) currently visible inside
  * the paginated viewer viewport. Returns null on illustration/blank pages.
  */
@@ -103,8 +128,8 @@ export function findVisiblePageTextSpan(
 ): SelectionOffsetSpan | null {
   const nodes = index.nodes;
   if (nodes.length === 0) return null;
-  const viewport = viewer.getBoundingClientRect?.();
-  if (!viewport || viewport.width <= 0 || viewport.height <= 0) return null;
+  const viewport = visibleViewportRect(doc, viewer);
+  if (!viewport) return null;
 
   const probe = doc.createRange();
   const classifySlice = (node: Text, rawStart: number, rawEnd: number): RectRelation | null => {
@@ -326,8 +351,8 @@ export function collectVisibleSelectionVisual(
   span: SelectionOffsetSpan,
   anchorAtEnd: boolean,
 ): CrossPageSelectionVisual | null {
-  const viewport = viewer.getBoundingClientRect?.();
-  if (!viewport || viewport.width <= 0 || viewport.height <= 0) return null;
+  const viewport = visibleViewportRect(doc, viewer);
+  if (!viewport) return null;
   const startPos = index.positionForOffset(span.start, "start");
   const endPos = index.positionForOffset(span.end, "end");
   if (!startPos || !endPos) return null;
@@ -389,8 +414,8 @@ export function resolveCaretOffsetAtPoint(
   iframeX: number,
   iframeY: number,
 ): number | null {
-  const viewport = viewer.getBoundingClientRect?.();
-  if (!viewport || viewport.width <= 0 || viewport.height <= 0) return null;
+  const viewport = visibleViewportRect(doc, viewer);
+  if (!viewport) return null;
   const clampedX = Math.max(viewport.left + 2, Math.min(viewport.right - 2, iframeX));
   const clampedY = Math.max(viewport.top + 2, Math.min(viewport.bottom - 2, iframeY));
   const caretDoc = doc as CaretHitDocument;
@@ -447,9 +472,10 @@ export function isSelectionNearPageEnd(
   endTextOffset: number,
   terminalRect: SelectionRectBox,
 ): boolean {
-  const viewport = viewer.getBoundingClientRect?.();
-  if (!viewport || viewport.width <= 0 || viewport.height <= 0) return false;
-  if (terminalRect.bottom >= viewport.top + viewport.height * NEAR_PAGE_END_HEIGHT_RATIO) {
+  const viewport = visibleViewportRect(doc, viewer);
+  if (!viewport) return false;
+  const height = viewport.bottom - viewport.top;
+  if (terminalRect.bottom >= viewport.top + height * NEAR_PAGE_END_HEIGHT_RATIO) {
     return true;
   }
   // Short pages (e.g. a few lines above an illustration or page break): check remaining visible chars.

@@ -127,6 +127,7 @@ export function CrossPageSelectionOverlay({
         className="cross-page-sel-handle"
         data-cross-page-handle="true"
         data-edge={visual.handle.edge}
+        style={{ transform: `translate3d(${visual.handle.x}px, ${visual.handle.y}px, 0)` }}
         aria-label={t("readerMisc.selection.handleLabel")}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}

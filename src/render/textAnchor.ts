@@ -543,6 +543,7 @@ export const MAX_SELECTION_CODE_POINTS = 4096;
 
 function rangeRect(
   range: Range,
+  doc?: Document,
   viewer?: HTMLElement,
 ): { left: number; top: number; right: number; bottom: number } | null {
   const rects = Array.from(range.getClientRects?.() ?? []).filter((r) =>
@@ -552,11 +553,17 @@ function rangeRect(
   const all = rects.length > 0 ? rects : fallback ? [fallback] : [];
   if (!all.length) return null;
   // Range client rects follow document order. Anchor the context menu to the
-  // final visible fragment in the current page viewport so multi-page
-  // selections never pin the menu to an off-screen column.
+  // final visible fragment in the current page viewport (clipped by the iframe
+  // window when TransformPageMotion expands `viewer` across multiple screens).
   const vr = viewer?.getBoundingClientRect?.();
-  const visible = vr && vr.width > 0 && vr.height > 0
-    ? all.filter((r) => r.right > vr.left + 0.5 && r.left < vr.right - 0.5 && r.bottom > vr.top + 0.5 && r.top < vr.bottom - 0.5)
+  const winW = doc?.documentElement?.clientWidth || doc?.defaultView?.innerWidth || 0;
+  const winH = doc?.documentElement?.clientHeight || doc?.defaultView?.innerHeight || 0;
+  const left = vr && vr.width > 0 ? (winW > 0 ? Math.max(0, vr.left) : vr.left) : 0;
+  const top = vr && vr.height > 0 ? (winH > 0 ? Math.max(0, vr.top) : vr.top) : 0;
+  const right = vr && vr.width > 0 ? (winW > 0 ? Math.min(winW, vr.right) : vr.right) : 0;
+  const bottom = vr && vr.height > 0 ? (winH > 0 ? Math.min(winH, vr.bottom) : vr.bottom) : 0;
+  const visible = right > left && bottom > top
+    ? all.filter((r) => r.right > left + 0.5 && r.left < right - 0.5 && r.bottom > top + 0.5 && r.top < bottom - 0.5)
     : [];
   const terminal = (visible.length > 0 ? visible : all).at(-1)!;
   return { left: terminal.left, top: terminal.top, right: terminal.right, bottom: terminal.bottom };
@@ -597,7 +604,7 @@ export function captureTextSelection(
     codePointLength(selectedText) > MAX_SELECTION_CODE_POINTS ||
     codePointLength(normalizeAnchorText(selectedText)) > MAX_SELECTION_CODE_POINTS
   ) return null;
-  const rect = rangeRect(range, viewer);
+  const rect = rangeRect(range, doc, viewer);
   if (!rect) return null;
   const slices = index.sourceSlicesForOffsets(start, end);
   const rubyQuote = slices ? projectRubyQuote(slices) : undefined;
