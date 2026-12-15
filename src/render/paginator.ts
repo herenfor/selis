@@ -56,8 +56,11 @@ import {
 import type { VisibleTextIndex } from "./textAnchor";
 import {
   applySelectionOffsets,
+  collectVisibleSelectionVisual,
   findVisiblePageTextSpan,
+  isSelectionNearPageEnd,
   planCrossPageSelection,
+  resolveCaretOffsetAtPoint,
   type ExtendSelectionPageResult,
 } from "./crossPageSelection";
 import { compileTextProjection, isIdentityTextProjection, textProjectionVersion } from "./textProjection/compile";
@@ -301,6 +304,7 @@ export class ChapterPaginator {
   private selectionChangeHandler = (): void => this.handleSelectionChange();
   private selectionContextMenuOpen = false;
   private extendingSelectionPage = false;
+  private crossPageSelectionState: { anchorOffset: number; anchorAtEnd: boolean } | null = null;
   /** 本次加载需要“停在最后一页且翻好页再显示”（回翻上一章防闪页） */
   private pendingStartAtEnd = false;
   private lastState: ChapterState = { status: "loading" };
@@ -1505,13 +1509,15 @@ export class ChapterPaginator {
   /** 清除 iframe 内原生文本选区（关闭选区菜单或进入笔记编辑时使用）。 */
   clearTextSelection(): void {
     this.selectionContextMenuOpen = false;
+    this.crossPageSelectionState = null;
     this.contentDoc?.getSelection()?.removeAllRanges();
     this.selectionContextMenuHandler?.(null);
   }
 
   /**
    * 分页模式下同章跨页扩选（#33）：无动画切到相邻页、保留原起点并把终点延展至
-   * 新页首句/末句，使 Android WebView 在当前页重绘可拖拽水滴并维持选区菜单。
+   * 新页首句/末句，同时产出当前页可见高亮与水滴坐标，弥补 Android WebView
+   * 在 JS 修改选区后隐藏原生水滴句柄的限制。
    */
   extendSelectionPage(direction: 1 | -1): ExtendSelectionPageResult {
     if (this.scrollMode) return "unsupported";
@@ -1530,10 +1536,11 @@ export class ChapterPaginator {
     if (targetPage < 0 || targetPage >= this.metrics.pageCount) return "boundary";
 
     const previousPage = this.metrics.currentPage;
+    const previousCrossState = this.crossPageSelectionState;
     const originalPlan = {
       start: currentPayload.startTextOffset,
       end: currentPayload.endTextOffset,
-      anchorAtEnd: false,
+      anchorAtEnd: previousCrossState?.anchorAtEnd ?? false,
     };
 
     this.extendingSelectionPage = true;
@@ -1548,13 +1555,13 @@ export class ChapterPaginator {
           applySelectionOffsets(doc, index, originalPlan);
         }
         this.guardPagedScroll();
+        this.crossPageSelectionState = previousCrossState ?? {
+          anchorOffset: currentPayload.startTextOffset,
+          anchorAtEnd: false,
+        };
         const preservedPayload = captureTextSelection(doc, viewer, index, doc.getSelection?.()) ?? currentPayload;
         this.selectionContextMenuOpen = true;
-        this.selectionContextMenuHandler?.({
-          ...preservedPayload,
-          chapterPath: this._currentPath,
-          ...this.selectionContextFlags(),
-        });
+        this.selectionContextMenuHandler?.(this.buildSelectionContextPayload(preservedPayload, doc, viewer, index));
         return "preserved";
       }
 
@@ -1588,13 +1595,75 @@ export class ChapterPaginator {
         this.guardPagedScroll();
         return "limit";
       }
+      this.crossPageSelectionState = {
+        anchorOffset: plan.anchorAtEnd ? plan.end : plan.start,
+        anchorAtEnd: plan.anchorAtEnd,
+      };
       this.selectionContextMenuOpen = true;
-      this.selectionContextMenuHandler?.({
-        ...updatedPayload,
-        chapterPath: this._currentPath,
-        ...this.selectionContextFlags(),
-      });
+      this.selectionContextMenuHandler?.(this.buildSelectionContextPayload(updatedPayload, doc, viewer, index));
       return "extended";
+    } finally {
+      this.extendingSelectionPage = false;
+    }
+  }
+
+  /**
+   * 拖拽跨页选区水滴手柄时实时调整活动端点（Tier 0 路径：拖动期间 commit=false
+   * 不触发 React 重渲染，松手 commit=true 统一回写菜单与最新选区文本）。
+   */
+  moveCrossPageSelectionHandle(
+    iframeX: number,
+    iframeY: number,
+    commit = false,
+  ): SelectionContextPayload | null {
+    if (this.scrollMode || !this.crossPageSelectionState) return null;
+    const doc = this.contentDoc;
+    const viewer = this.viewer;
+    if (!doc || !viewer) return null;
+    const index = this.textIndex ?? this.buildTextIndex(doc, viewer);
+    this.textIndex = index;
+
+    const hitOffset = resolveCaretOffsetAtPoint(doc, viewer, index, iframeX, iframeY);
+    if (hitOffset === null) {
+      if (!commit) return null;
+      const existing = captureTextSelection(doc, viewer, index, doc.getSelection?.());
+      if (!existing) return null;
+      const payload = this.buildSelectionContextPayload(existing, doc, viewer, index);
+      this.selectionContextMenuOpen = true;
+      this.selectionContextMenuHandler?.(payload);
+      return payload;
+    }
+
+    const { anchorOffset } = this.crossPageSelectionState;
+    let targetOffset = hitOffset;
+    if (targetOffset === anchorOffset) {
+      targetOffset = this.crossPageSelectionState.anchorAtEnd
+        ? Math.max(0, anchorOffset - 1)
+        : Math.min(index.totalChars, anchorOffset + 1);
+    }
+    if (targetOffset === anchorOffset) return null;
+
+    const anchorAtEnd = targetOffset < anchorOffset;
+    let start = Math.min(anchorOffset, targetOffset);
+    let end = Math.max(anchorOffset, targetOffset);
+    if (end - start > MAX_SELECTION_CODE_POINTS) {
+      if (anchorAtEnd) start = end - MAX_SELECTION_CODE_POINTS;
+      else end = start + MAX_SELECTION_CODE_POINTS;
+    }
+
+    this.extendingSelectionPage = true;
+    try {
+      if (!applySelectionOffsets(doc, index, { start, end, anchorAtEnd })) return null;
+      this.guardPagedScroll();
+      const captured = captureTextSelection(doc, viewer, index, doc.getSelection?.());
+      if (!captured) return null;
+      this.crossPageSelectionState = { anchorOffset, anchorAtEnd };
+      const payload = this.buildSelectionContextPayload(captured, doc, viewer, index);
+      if (commit) {
+        this.selectionContextMenuOpen = true;
+        this.selectionContextMenuHandler?.(payload);
+      }
+      return payload;
     } finally {
       this.extendingSelectionPage = false;
     }
@@ -3227,6 +3296,7 @@ export class ChapterPaginator {
     this.closeFootnoteForNavigation();
     if (this.selectionContextMenuOpen) {
       this.selectionContextMenuOpen = false;
+      this.crossPageSelectionState = null;
       this.selectionContextMenuHandler?.(null);
     }
   }
@@ -5446,11 +5516,40 @@ export class ChapterPaginator {
     this.noteHighlightsApplied = true;
   }
 
-  private selectionContextFlags(): { canExtendPrev: boolean; canExtendNext: boolean } {
-    if (this.scrollMode) return { canExtendPrev: false, canExtendNext: false };
+  private buildSelectionContextPayload(
+    payload: NonNullable<ReturnType<typeof captureTextSelection>>,
+    doc: Document,
+    viewer: HTMLElement,
+    index: VisibleTextIndex,
+  ): SelectionContextPayload {
+    const canExtendPrev = !this.scrollMode && this.metrics.currentPage > 0;
+    const canExtendNext = !this.scrollMode && this.metrics.currentPage < this.metrics.pageCount - 1;
+    const nearPageEnd = canExtendNext && isSelectionNearPageEnd(
+      doc,
+      viewer,
+      index,
+      this.flowProgression,
+      payload.endTextOffset,
+      payload.rect,
+    );
+    const crossState = this.crossPageSelectionState;
+    const crossPageVisual = crossState
+      ? collectVisibleSelectionVisual(
+        doc,
+        viewer,
+        index,
+        { start: payload.startTextOffset, end: payload.endTextOffset },
+        crossState.anchorAtEnd,
+      )
+      : null;
     return {
-      canExtendPrev: this.metrics.currentPage > 0,
-      canExtendNext: this.metrics.currentPage < this.metrics.pageCount - 1,
+      ...payload,
+      chapterPath: this._currentPath,
+      canExtendPrev,
+      canExtendNext,
+      nearPageEnd,
+      crossPage: Boolean(crossState),
+      crossPageVisual,
     };
   }
 
@@ -5462,9 +5561,10 @@ export class ChapterPaginator {
     const index = this.textIndex ?? this.buildTextIndex(doc, viewer);
     this.textIndex = index;
     const payload = captureTextSelection(doc, viewer, index);
+    this.crossPageSelectionState = null;
     this.selectionContextMenuOpen = Boolean(payload);
     this.selectionContextMenuHandler?.(
-      payload ? { ...payload, chapterPath: this._currentPath, ...this.selectionContextFlags() } : null,
+      payload ? this.buildSelectionContextPayload(payload, doc, viewer, index) : null,
     );
   }
 
@@ -5478,6 +5578,7 @@ export class ChapterPaginator {
     const selection = doc.getSelection?.();
     if (!selection || selection.rangeCount === 0 || selection.isCollapsed) {
       this.selectionContextMenuOpen = false;
+      this.crossPageSelectionState = null;
       this.selectionContextMenuHandler?.(null);
       return;
     }
@@ -5486,14 +5587,11 @@ export class ChapterPaginator {
     const payload = captureTextSelection(doc, viewer, index, selection);
     if (!payload) {
       this.selectionContextMenuOpen = false;
+      this.crossPageSelectionState = null;
       this.selectionContextMenuHandler?.(null);
       return;
     }
-    this.selectionContextMenuHandler?.({
-      ...payload,
-      chapterPath: this._currentPath,
-      ...this.selectionContextFlags(),
-    });
+    this.selectionContextMenuHandler?.(this.buildSelectionContextPayload(payload, doc, viewer, index));
   }
 
   private requestAnchorFrame(callback: () => void): number {
@@ -8734,6 +8832,7 @@ export class ChapterPaginator {
       this.scrollWheelResetTimer = undefined;
     }
     this.selectionContextMenuOpen = false;
+    this.crossPageSelectionState = null;
     this.selectionContextMenuHandler?.(null);
     this.restoreInlineBoxFixes();
     this.restoreFloatLayoutFixes();

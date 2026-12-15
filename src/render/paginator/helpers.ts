@@ -14,6 +14,7 @@ import type { ExactTextHit } from "../../core/exactTextHits";
 import type { SearchOccurrence } from "../../core/searchOccurrence";
 import type { DisplaySearchTarget } from "../../core/search";
 import type { PersistedNavigationAnchor } from "../navigationAnchor";
+import type { CrossPageSelectionVisual } from "../crossPageSelection";
 import type { TextAnchorData, TextRangeAnchorData, TextSelectionPayload, VisibleTextIndex } from "../textAnchor";
 import type { ReadingMode } from "../scrollLayout";
 import type { AppliedTextInsets } from "../pageLayout";
@@ -140,6 +141,12 @@ export interface SelectionContextPayload extends TextSelectionPayload {
   /** Paginated mode: whether the chapter has a previous/next page to extend into (#33). */
   canExtendPrev?: boolean;
   canExtendNext?: boolean;
+  /** Selection reaches near the end of the current page — contextual cue to offer cross-page extension. */
+  nearPageEnd?: boolean;
+  /** Active cross-page selection session: keeps contextual controls and custom draggable handle visible. */
+  crossPage?: boolean;
+  /** Visible highlight rects and movable teardrop handle anchor (mapped to host coords by ReaderView). */
+  crossPageVisual?: CrossPageSelectionVisual | null;
 }
 
 /**

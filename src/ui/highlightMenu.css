@@ -270,3 +270,152 @@
   transform: translateX(-50%);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.22);
 }
+
+/* ---- Contextual cross-page selection bar inside ReaderContextMenu (#33) ---- */
+.sm-cross-page-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 2px 2px 0;
+}
+
+.sm-cross-page-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.reader-context-menu button.sm-cross-page-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1 1 auto;
+  gap: 5px;
+  height: 32px;
+  padding: 0 11px;
+  border: none;
+  border-radius: var(--r-md);
+  font-size: var(--fs-caption);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 120ms ease, transform 100ms ease;
+}
+
+.reader-context-menu button.sm-cross-page-btn.is-primary {
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+  color: var(--accent);
+}
+
+.reader-context-menu button.sm-cross-page-btn.is-secondary {
+  background: var(--ui-control-bg);
+  color: var(--fg);
+}
+
+@media (hover: hover) {
+  .reader-context-menu button.sm-cross-page-btn.is-primary:hover {
+    background: color-mix(in srgb, var(--accent) 20%, transparent);
+  }
+  .reader-context-menu button.sm-cross-page-btn.is-secondary:hover {
+    background: var(--btn-tint-hover);
+  }
+}
+
+.reader-context-menu button.sm-cross-page-btn:active {
+  transform: scale(0.97);
+}
+
+.app[data-touch-ui="true"] .reader-context-menu button.sm-cross-page-btn {
+  height: 36px;
+  padding: 0 12px;
+}
+
+.sm-cross-page-hint {
+  font-size: var(--fs-micro);
+  line-height: 1.3;
+  color: var(--muted);
+  text-align: center;
+  padding: 0 4px 2px;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* ---- Tier-0 cross-page highlight boxes & draggable teardrop handle (#33) ---- */
+.cross-page-sel-layer {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--z-ui-inline) + 2);
+  pointer-events: none;
+}
+
+.app[data-mobile-reader="true"] .cross-page-sel-layer {
+  z-index: calc(var(--z-ui-drawer) - 1);
+}
+
+.cross-page-sel-rects {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
+
+.cross-page-sel-rect {
+  position: fixed;
+  left: 0;
+  top: 0;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+  pointer-events: none;
+  will-change: transform;
+}
+
+.cross-page-sel-handle {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 44px;
+  height: 44px;
+  margin-left: -13px;
+  margin-top: -6px;
+  padding: 6px 0 0 13px;
+  border: none;
+  background: transparent;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: grab;
+  display: block;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+  will-change: transform;
+}
+
+.cross-page-sel-handle[data-edge="start"] {
+  margin-left: -31px;
+  padding: 6px 13px 0 13px;
+}
+
+.cross-page-sel-handle.is-dragging {
+  cursor: grabbing;
+}
+
+.cross-page-sel-drop {
+  display: block;
+  width: 18px;
+  height: 18px;
+  border-radius: 2px 50% 50% 50%;
+  background: var(--accent);
+  border: 2px solid var(--panel-bg, #ffffff);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
+  transition: transform 100ms ease;
+}
+
+.cross-page-sel-handle[data-edge="start"] .cross-page-sel-drop {
+  border-radius: 50% 2px 50% 50%;
+}
+
+.cross-page-sel-handle.is-dragging .cross-page-sel-drop {
+  transform: scale(1.18);
+}

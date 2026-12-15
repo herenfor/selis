@@ -2,10 +2,13 @@ import { parseHTML } from "linkedom";
 import { describe, expect, it, vi } from "vitest";
 import {
   applySelectionOffsets,
+  collectVisibleSelectionVisual,
   findVisiblePageTextSpan,
+  isSelectionNearPageEnd,
   pickBackwardExtensionStart,
   pickForwardExtensionEnd,
   planCrossPageSelection,
+  resolveCaretOffsetAtPoint,
 } from "./crossPageSelection";
 import { buildVisibleTextIndex, captureTextSelection } from "./textAnchor";
 import { ChapterPaginator } from "./paginator";
@@ -351,5 +354,42 @@ describe("crossPageSelection (#33)", () => {
     // Scroll mode returns unsupported.
     Object.assign(paginator as unknown as Record<string, unknown>, { settings: { readingMode: "scroll" } });
     expect(paginator.extendSelectionPage(1)).toBe("unsupported");
+  });
+
+  it("collects visible highlight boxes, resolves handle drag caret points, and detects near-page-end intent", () => {
+    let p0!: Text;
+    let p1!: Text;
+    const { document: doc, viewer } = chapter(
+      "<p>上一页已经选中的内容。</p><p>第二页第一行。第二页第二行结尾。</p>",
+      (range) => {
+        const out: DOMRect[] = [];
+        if (range.startContainer === p0) out.push(rect(-360, 520, -20, 544));
+        if (range.endContainer === p1 || range.startContainer === p1) {
+          out.push(rect(20, 24, 240, 48));
+          if (range.endOffset > 7) out.push(rect(20, 54, 280, 78));
+        }
+        return out;
+      },
+    );
+    const ps = Array.from(doc.querySelectorAll("p"));
+    p0 = ps[0].firstChild as Text;
+    p1 = ps[1].firstChild as Text;
+    viewer.getBoundingClientRect = () => rect(0, 0, 400, 600);
+    const index = buildVisibleTextIndex(doc, viewer);
+
+    // Only page-2 rects inside [0, 400] appear in visual; handle sits at bottom-right of last visible line.
+    const visual = collectVisibleSelectionVisual(doc, viewer, index, { start: 4, end: 24 }, false);
+    expect(visual).not.toBeNull();
+    expect(visual!.rects).toHaveLength(2);
+    expect(visual!.handle).toEqual({ x: 280, y: 78, edge: "end" });
+
+    // resolveCaretOffsetAtPoint maps iframe coords via caretPositionFromPoint.
+    (doc as unknown as { caretPositionFromPoint: (x: number, y: number) => { offsetNode: Node; offset: number } }).caretPositionFromPoint =
+      () => ({ offsetNode: p1, offset: 12 });
+    expect(resolveCaretOffsetAtPoint(doc, viewer, index, 210, 62)).toBe(11 + 12);
+
+    // Near-page-end detection fires both near viewport bottom AND on short pages near end of visible text.
+    expect(isSelectionNearPageEnd(doc, viewer, index, "ltr", 15, rect(20, 450, 200, 474))).toBe(true);
+    expect(isSelectionNearPageEnd(doc, viewer, index, "ltr", 24, rect(20, 54, 280, 78))).toBe(true);
   });
 });

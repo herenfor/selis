@@ -1,5 +1,5 @@
 import type { Book } from "../core/types";
-import type { ChapterPaginatorOptions, FootnotePayload } from "../render/paginator";
+import type { ChapterPaginatorOptions, FootnotePayload, SelectionContextPayload } from "../render/paginator";
 import { readerMediaPlaybackText } from "./mediaPlaybackText";
 
 export function chapterPaginatorDefaults(
@@ -30,4 +30,39 @@ export function iframeRectToHost(
   const dx = frame.left - (host?.left ?? 0);
   const dy = frame.top - (host?.top ?? 0);
   return { left: rect.left + dx, top: rect.top + dy, right: rect.right + dx, bottom: rect.bottom + dy };
+}
+
+/** Convert an iframe selection payload (menu anchor + optional cross-page highlight/handle) to host viewport coordinates. */
+export function mapSelectionPayloadToHost(
+  payload: SelectionContextPayload,
+  iframe: HTMLIFrameElement,
+): SelectionContextPayload {
+  const frame = iframe.getBoundingClientRect();
+  const dx = frame.left;
+  const dy = frame.top;
+  const visual = payload.crossPageVisual;
+  return {
+    ...payload,
+    rect: {
+      left: payload.rect.left + dx,
+      top: payload.rect.top + dy,
+      right: payload.rect.right + dx,
+      bottom: payload.rect.bottom + dy,
+    },
+    ...(visual && {
+      crossPageVisual: {
+        rects: visual.rects.map((r) => ({
+          left: r.left + dx,
+          top: r.top + dy,
+          right: r.right + dx,
+          bottom: r.bottom + dy,
+        })),
+        handle: {
+          x: visual.handle.x + dx,
+          y: visual.handle.y + dy,
+          edge: visual.handle.edge,
+        },
+      },
+    }),
+  };
 }

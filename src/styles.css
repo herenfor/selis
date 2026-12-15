@@ -3760,7 +3760,9 @@ select option {
   white-space: nowrap;
   cursor: pointer;
 }
-.reader-context-menu button:hover { background: var(--btn-tint-hover); }
+@media (hover: hover) {
+  .reader-context-menu button:hover { background: var(--btn-tint-hover); }
+}
 
 .note-composer {
   position: absolute;

@@ -3,6 +3,8 @@ import {
   memo,
   Suspense,
   useCallback,
+  useEffect,
+  useState,
   type Dispatch,
   type MutableRefObject,
   type SetStateAction,
@@ -43,6 +45,7 @@ import { ReaderSearchPanel } from "../../ui/ReaderSearchPanel";
 import { SearchNavigationBar } from "../../ui/SearchNavigationBar";
 import { ImageViewer, type ImageViewerSaveNotice } from "../../ui/ImageViewer";
 import { ReaderContextMenu } from "../../ui/ReaderContextMenu";
+import { CrossPageSelectionOverlay } from "./CrossPageSelectionOverlay";
 import { ShareSheet } from "../../ui/share/ShareSheet";
 import { shareDraftForSelection } from "../../ui/share/shareDraftBuilder";
 import { shareCoverUrl } from "../../ui/shelfView/cards";
@@ -135,20 +138,45 @@ function ReaderSelectionMenu({
     activeSelection,
     selectedIndex,
   );
+  const [draggingHandle, setDraggingHandle] = useState(false);
+  useEffect(() => {
+    if (!activeSelection.crossPage) setDraggingHandle(false);
+  }, [activeSelection.crossPage]);
   const endSelection = () => {
+    setDraggingHandle(false);
     setForeground(closeReaderForeground());
     readerRef.current?.clearTextSelection();
   };
-  const extendNextPage = () => {
-    const result = readerRef.current?.extendSelectionPage?.(1) ?? "no-selection";
-    if (result === "boundary") showReaderNotice(uiText("readerMisc.selection.chapterEnd"));
-    else if (result === "limit") showReaderNotice(uiText("readerMisc.selection.tooLong"));
+  const stepSelectionPage = (direction: 1 | -1) => {
+    const result = readerRef.current?.extendSelectionPage?.(direction) ?? "no-selection";
+    if (result === "boundary") {
+      showReaderNotice(uiText(direction === 1 ? "readerMisc.selection.chapterEnd" : "readerMisc.selection.chapterStart"));
+    } else if (result === "limit") {
+      showReaderNotice(uiText("readerMisc.selection.tooLong"));
+    }
   };
+  const handleMoveCrossPageHandle = useCallback((hostX: number, hostY: number, commit: boolean) => {
+    const updated = readerRef.current?.moveCrossPageSelectionHandle?.(hostX, hostY, commit);
+    return updated?.crossPageVisual ?? null;
+  }, [readerRef]);
+
+  const showCrossPageBar = !target && Boolean(
+    activeSelection.crossPage || (activeSelection.nearPageEnd && activeSelection.canExtendNext),
+  );
 
   return (
-    <ReaderContextMenu
-      closing={closing}
-      highlight={{
+    <>
+      {activeSelection.crossPage && activeSelection.crossPageVisual && !closing && (
+        <CrossPageSelectionOverlay
+          visual={activeSelection.crossPageVisual}
+          onMoveHandle={handleMoveCrossPageHandle}
+          onDraggingChange={setDraggingHandle}
+        />
+      )}
+      <ReaderContextMenu
+        closing={closing}
+        hidden={draggingHandle}
+        highlight={{
         target,
         preferences: annotations.highlightPreferences,
         onHighlight: (style, color) => {
@@ -175,7 +203,10 @@ function ReaderSelectionMenu({
         text: activeSelection.selectedText,
         originalText: activeSelection.originalSelectedText,
       }}
-      position={{ x: activeSelection.rect.right + 6, y: activeSelection.rect.bottom + 6 }}
+      position={{
+        x: activeSelection.rect.right + 6,
+        y: activeSelection.rect.bottom + (activeSelection.crossPage ? 34 : 10),
+      }}
       onCopy={(text) => {
         void navigator.clipboard.writeText(text).catch((error) =>
           setRuntimeIssues((issues) => [...issues, uiText("appUi.issue.copyFailed", { error: String(error) })]),
@@ -199,7 +230,12 @@ function ReaderSelectionMenu({
         if (url) handleExternalLink(url);
         readerRef.current?.clearTextSelection();
       }}
-      onExtendNextPage={!target && activeSelection.canExtendNext ? extendNextPage : undefined}
+      crossPageBar={showCrossPageBar ? {
+        active: Boolean(activeSelection.crossPage),
+        canPrev: Boolean(activeSelection.canExtendPrev),
+        canNext: Boolean(activeSelection.canExtendNext),
+        onStep: stepSelectionPage,
+      } : undefined}
       onShare={(_, shareTarget) => {
         const draft = shareDraftForSelection(activeSelection, selectedIndex, annotations.currentNotes, hidden, shareTarget?.id);
         if (draft.quote.trim()) openShare(draft);
@@ -208,6 +244,7 @@ function ReaderSelectionMenu({
       }}
       onClose={endSelection}
     />
+    </>
   );
 }
 

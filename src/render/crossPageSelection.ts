@@ -23,6 +23,20 @@ export interface SelectionOffsetSpan {
   readonly end: number;
 }
 
+export interface SelectionRectBox {
+  readonly left: number;
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
+}
+
+export interface CrossPageSelectionVisual {
+  /** Visible highlight line boxes inside the chapter iframe viewport. */
+  readonly rects: readonly SelectionRectBox[];
+  /** Movable teardrop handle anchor inside the iframe viewport. */
+  readonly handle: { readonly x: number; readonly y: number; readonly edge: "end" | "start" };
+}
+
 export interface CrossPageSelectionPlan extends SelectionOffsetSpan {
   /** True when the fixed anchor sits at `end` (extending or shrinking from the start). */
   readonly anchorAtEnd: boolean;
@@ -298,3 +312,149 @@ export function applySelectionOffsets(
     return false;
   }
 }
+
+/**
+ * Collect visible highlight rects and the movable teardrop handle anchor on the
+ * current page viewport. Used to render a reliable host-layer highlight + drag
+ * handle when Android Chromium WebView drops native touch handles after a
+ * programmatic page turn (#33).
+ */
+export function collectVisibleSelectionVisual(
+  doc: Document,
+  viewer: HTMLElement,
+  index: VisibleTextIndex,
+  span: SelectionOffsetSpan,
+  anchorAtEnd: boolean,
+): CrossPageSelectionVisual | null {
+  const viewport = viewer.getBoundingClientRect?.();
+  if (!viewport || viewport.width <= 0 || viewport.height <= 0) return null;
+  const startPos = index.positionForOffset(span.start, "start");
+  const endPos = index.positionForOffset(span.end, "end");
+  if (!startPos || !endPos) return null;
+
+  let rawRects: DOMRectReadOnly[];
+  try {
+    const range = doc.createRange();
+    range.setStart(startPos.node, startPos.rawOffset);
+    range.setEnd(endPos.node, endPos.rawOffset);
+    rawRects = usableRects(range.getClientRects?.());
+  } catch {
+    return null;
+  }
+
+  const tol = 0.5;
+  const visible: SelectionRectBox[] = [];
+  for (const r of rawRects) {
+    if (
+      r.right > viewport.left + tol &&
+      r.left < viewport.right - tol &&
+      r.bottom > viewport.top + tol &&
+      r.top < viewport.bottom - tol
+    ) {
+      visible.push({
+        left: Math.max(viewport.left, r.left),
+        top: Math.max(viewport.top, r.top),
+        right: Math.min(viewport.right, r.right),
+        bottom: Math.min(viewport.bottom, r.bottom),
+      });
+    }
+  }
+  if (visible.length === 0) return null;
+
+  const anchorRect = anchorAtEnd ? visible[0] : visible[visible.length - 1];
+  return {
+    rects: visible,
+    handle: {
+      x: anchorAtEnd ? anchorRect.left : anchorRect.right,
+      y: anchorRect.bottom,
+      edge: anchorAtEnd ? "start" : "end",
+    },
+  };
+}
+
+type CaretHitDocument = Document & {
+  caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null;
+  caretRangeFromPoint?: (x: number, y: number) => Range | null;
+};
+
+/**
+ * Map an iframe viewport point (from dragging our teardrop handle) to a
+ * normalized character offset in `index`. Clamps to the viewer box so dragging
+ * into page margins still tracks smoothly along the nearest line.
+ */
+export function resolveCaretOffsetAtPoint(
+  doc: Document,
+  viewer: HTMLElement,
+  index: VisibleTextIndex,
+  iframeX: number,
+  iframeY: number,
+): number | null {
+  const viewport = viewer.getBoundingClientRect?.();
+  if (!viewport || viewport.width <= 0 || viewport.height <= 0) return null;
+  const clampedX = Math.max(viewport.left + 2, Math.min(viewport.right - 2, iframeX));
+  const clampedY = Math.max(viewport.top + 2, Math.min(viewport.bottom - 2, iframeY));
+  const caretDoc = doc as CaretHitDocument;
+
+  const resolveAt = (x: number, y: number): number | null => {
+    let node: Node | null = null;
+    let offset = 0;
+    const pos = caretDoc.caretPositionFromPoint?.(x, y);
+    if (pos) {
+      node = pos.offsetNode;
+      offset = pos.offset;
+    } else {
+      const range = caretDoc.caretRangeFromPoint?.(x, y);
+      if (range) {
+        node = range.startContainer;
+        offset = range.startOffset;
+      }
+    }
+    if (!node || !viewer.contains(node)) return null;
+    if (node.nodeType === 3) {
+      return index.offsetForNode(node as Text, offset);
+    }
+    if (node.nodeType === 1 && node !== viewer) {
+      return index.offsetForElementBoundary(node as Element, offset);
+    }
+    return null;
+  };
+
+  // Probe the exact point first; when dragging in blank margin beside a short line,
+  // step inward left first (avoiding jumping across a two-page center gutter), then right.
+  const direct = resolveAt(clampedX, clampedY);
+  if (direct !== null) return direct;
+  for (const dx of [-16, -40, -80, 16, 40]) {
+    const px = Math.max(viewport.left + 2, Math.min(viewport.right - 2, clampedX + dx));
+    const hit = resolveAt(px, clampedY);
+    if (hit !== null) return hit;
+  }
+  return null;
+}
+
+const NEAR_PAGE_END_HEIGHT_RATIO = 0.72;
+const NEAR_PAGE_END_TRAILING_CHARS = 25;
+
+/**
+ * Detect whether the user's current selection reaches near the bottom/end of the
+ * visible page — the natural intent signal to surface the contextual
+ * "Extend to next page" cue without cluttering ordinary mid-page selections.
+ */
+export function isSelectionNearPageEnd(
+  doc: Document,
+  viewer: HTMLElement,
+  index: VisibleTextIndex,
+  progression: PageProgression,
+  endTextOffset: number,
+  terminalRect: SelectionRectBox,
+): boolean {
+  const viewport = viewer.getBoundingClientRect?.();
+  if (!viewport || viewport.width <= 0 || viewport.height <= 0) return false;
+  if (terminalRect.bottom >= viewport.top + viewport.height * NEAR_PAGE_END_HEIGHT_RATIO) {
+    return true;
+  }
+  // Short pages (e.g. a few lines above an illustration or page break): check remaining visible chars.
+  const pageSpan = findVisiblePageTextSpan(doc, viewer, index, progression);
+  if (!pageSpan) return false;
+  return pageSpan.end - endTextOffset <= NEAR_PAGE_END_TRAILING_CHARS;
+}
+

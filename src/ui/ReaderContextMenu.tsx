@@ -93,8 +93,15 @@ export interface ReaderContextMenuProps {
   onShare?(selection: ReaderSelectionPayload, target: HighlightTarget | null): void;
   /** Looks the selected text up in the system browser (ER-0181). */
   onWebSearch?(text: string): void;
-  /** Extends the active selection onto the next page within the chapter (#33). */
-  onExtendNextPage?(): void;
+  /** Contextual cross-page selection strip shown when reaching page end or already spanning pages (#33). */
+  crossPageBar?: {
+    readonly active: boolean;
+    readonly canPrev: boolean;
+    readonly canNext: boolean;
+    readonly onStep: (direction: 1 | -1) => void;
+  };
+  /** Temporarily hides the menu while the user drags the cross-page teardrop handle. */
+  hidden?: boolean;
   onClose(): void;
   highlight?: ReaderHighlightMenu;
   /** P1-04: 退场淡出缩放动效状态 */
@@ -144,6 +151,8 @@ export function ReaderContextMenu(props: ReaderContextMenuProps) {
   useEffect(() => {
     if (!isUsableSelection(props.selection) || props.closing) return;
     const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Element | null;
+      if (target?.closest?.("[data-cross-page-handle]")) return;
       if (!menuRef.current?.contains(event.target as Node)) props.onClose();
     };
     document.addEventListener("pointerdown", onPointerDown);
@@ -189,41 +198,76 @@ export function ReaderContextMenu(props: ReaderContextMenuProps) {
   const webSearch = props.onWebSearch
     ? action(t("readerMisc.webSearch"), <GlobeIcon size={20} />, () => { props.onClose(); props.onWebSearch?.(selection.text); })
     : null;
-  // Prevent mousedown focus shift so tapping "extend to next page" keeps the iframe's native selection handles alive.
-  const extendNextPage = props.onExtendNextPage
-    ? (
-      <button
-        type="button"
-        role="menuitem"
-        className="sm-btn"
-        aria-label={t("readerMisc.selection.extendNext")}
-        {...tips.bind(t("readerMisc.selection.extendNext"))}
-        onMouseDown={(event) => event.preventDefault()}
-        onClick={() => { if (!tips.consumePress()) props.onExtendNextPage?.(); }}
-      >
-        <ExtendPageIcon size={20} />
-      </button>
-    )
+  const crossPageBar = props.crossPageBar && (props.crossPageBar.canNext || (props.crossPageBar.active && props.crossPageBar.canPrev))
+    ? (() => {
+      const bar = props.crossPageBar!;
+      return (
+        <>
+          <div className="hl-menu-rule" />
+          <div className="sm-cross-page-strip">
+            <div className="sm-cross-page-actions">
+              {bar.active && bar.canPrev && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="sm-cross-page-btn is-secondary"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={(event) => {
+                    event.currentTarget.blur();
+                    bar.onStep(-1);
+                  }}
+                >
+                  <span>← {t("readerMisc.selection.stepPrev")}</span>
+                </button>
+              )}
+              {bar.canNext && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="sm-cross-page-btn is-primary"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={(event) => {
+                    event.currentTarget.blur();
+                    bar.onStep(1);
+                  }}
+                >
+                  <ExtendPageIcon size={16} />
+                  <span>{bar.active ? t("readerMisc.selection.continueNext") : t("readerMisc.selection.extendNext")}</span>
+                </button>
+              )}
+            </div>
+            {bar.active && (
+              <div className="sm-cross-page-hint">{t("readerMisc.selection.dragHandleHint")}</div>
+            )}
+          </div>
+        </>
+      );
+    })()
     : null;
+  const menuStyle = props.hidden
+    ? { left: placement.x, top: placement.y, visibility: "hidden" as const, pointerEvents: "none" as const }
+    : { left: placement.x, top: placement.y };
 
   const highlight = props.highlight;
   if (!highlight) {
     return (
       <div
         ref={menuRef}
-        className={`reader-context-menu is-${placement.horizontal} is-${placement.vertical}${props.closing ? " is-closing" : ""}`}
+        className={`reader-context-menu${crossPageBar ? " has-highlight" : ""} is-${placement.horizontal} is-${placement.vertical}${props.closing ? " is-closing" : ""}`}
         role="menu"
         aria-label={t("readerMisc.selection")}
-        style={{ left: placement.x, top: placement.y }}
+        style={menuStyle}
         onPointerDown={handlePointerDown}
         onKeyDown={handleMenuKey}
       >
-        {copyButton}
-        {copyOriginal}
-        {extendNextPage}
-        {addNote}
-        {webSearch}
-        {shareButton(null)}
+        <div className="hl-menu-row">
+          {copyButton}
+          {copyOriginal}
+          {addNote}
+          {webSearch}
+          {shareButton(null)}
+        </div>
+        {crossPageBar}
         {bubble}
       </div>
     );
@@ -345,7 +389,6 @@ export function ReaderContextMenu(props: ReaderContextMenuProps) {
             {addNote}
             {copyButton}
             {copyOriginal}
-            {extendNextPage}
             {webSearch}
             {shareButton(null)}
           </div>
@@ -370,7 +413,6 @@ export function ReaderContextMenu(props: ReaderContextMenuProps) {
         {addNote}
         {copyButton}
         {copyOriginal}
-        {extendNextPage}
         {webSearch}
         {shareButton(null)}
       </div>
@@ -383,11 +425,12 @@ export function ReaderContextMenu(props: ReaderContextMenuProps) {
       className={`reader-context-menu has-highlight is-${placement.horizontal} is-${placement.vertical}${props.closing ? " is-closing" : ""}`}
       role="menu"
       aria-label={t("readerMisc.selection")}
-      style={{ left: placement.x, top: placement.y }}
+      style={menuStyle}
       onPointerDown={handlePointerDown}
       onKeyDown={handleMenuKey}
     >
       {body}
+      {picking || target ? null : crossPageBar}
       {picking ? null : bubble}
     </div>
   );

@@ -79,25 +79,47 @@ describe("selection menu handoff", () => {
     } finally { await dom.dispose(); }
   });
 
-  it("extends selection to the next page without closing the menu or stealing iframe focus (#33)", async () => {
+  it("shows contextual cross-page strip, steps pages without closing, and ignores pointerdown on the teardrop handle (#33)", async () => {
     const dom = createReactDomHarness();
-    const onExtendNextPage = vi.fn();
+    const onStep = vi.fn();
     const onClose = vi.fn();
-    const menu = (canExtend: boolean) => createElement(ReaderContextMenu, {
-      selection: { text: "页末片段" }, position: { x: 50, y: 50 }, onClose, onAddNote: () => undefined,
-      ...(canExtend ? { onExtendNextPage } : {}),
-    });
-    const button = () => [...dom.container.querySelectorAll("button")].find((item) => item.getAttribute("aria-label") === "选到下一页");
+    const menu = (bar?: { active: boolean; canPrev: boolean; canNext: boolean }) => createElement(
+      "div",
+      null,
+      createElement("button", { type: "button", "data-cross-page-handle": "true" }, "handle"),
+      createElement(ReaderContextMenu, {
+        selection: { text: "页末片段" }, position: { x: 50, y: 50 }, onClose, onAddNote: () => undefined,
+        ...(bar ? { crossPageBar: { ...bar, onStep } } : {}),
+      }),
+    );
+    const findBtn = (text: string) => [...dom.container.querySelectorAll("button")].find((item) => item.textContent?.includes(text));
     try {
-      await dom.render(menu(false));
-      expect(button()).toBeUndefined();
-      await dom.render(menu(true));
-      const btn = button()!;
+      // Mid-page normal selection: contextual bar stays hidden.
+      await dom.render(menu(undefined));
+      expect(findBtn("选到下一页")).toBeUndefined();
+
+      // Near page end: contextual "选到下一页" pill appears with clear text label.
+      await dom.render(menu({ active: false, canPrev: false, canNext: true }));
+      const nextBtn = findBtn("选到下一页")!;
+      expect(nextBtn).toBeDefined();
       const mousedown = new dom.window.Event("mousedown", { bubbles: true, cancelable: true });
-      await dom.dispatch(btn, mousedown);
+      await dom.dispatch(nextBtn, mousedown);
       expect(mousedown.defaultPrevented).toBe(true);
-      await dom.click(btn);
-      expect(onExtendNextPage).toHaveBeenCalledTimes(1);
+      await dom.click(nextBtn);
+      expect(onStep).toHaveBeenCalledExactlyOnceWith(1);
+      expect(onClose).not.toHaveBeenCalled();
+
+      // Active cross-page mode: shows both step-back and continue-next plus drag hint.
+      await dom.render(menu({ active: true, canPrev: true, canNext: true }));
+      expect(dom.container.textContent).toContain("拖动水滴可微调终点");
+      await dom.click(findBtn("退回上页")!);
+      expect(onStep).toHaveBeenLastCalledWith(-1);
+      await dom.click(findBtn("继续选下一页")!);
+      expect(onStep).toHaveBeenLastCalledWith(1);
+
+      // Dragging the sibling teardrop handle must not trigger outside-click dismissal.
+      const handle = dom.container.querySelector("[data-cross-page-handle]")!;
+      await dom.dispatch(handle, new dom.window.Event("pointerdown", { bubbles: true }));
       expect(onClose).not.toHaveBeenCalled();
     } finally { await dom.dispose(); }
   });

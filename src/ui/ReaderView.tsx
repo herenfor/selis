@@ -28,7 +28,7 @@ import {
 } from "../render/paginator";
 import type { ResourceServer } from "../render/resources";
 import type { PersistedNavigationAnchor } from "../render/navigationAnchor";
-import { chapterPaginatorDefaults, iframeRectToHost } from "./chapterPaginatorConfig";
+import { chapterPaginatorDefaults, iframeRectToHost, mapSelectionPayloadToHost } from "./chapterPaginatorConfig";
 import { arrowKeyDirection, effectivePageProgression, normalizeTurnAnimation, type ReaderSettings, type TurnAnimation } from "../render/settings";
 import { textProjectionVersion, type CompiledTextProjection } from "../render/textProjection/compile";
 import {
@@ -221,6 +221,8 @@ export interface ReaderHandle {
   clearTextSelection(): void;
   /** 分页模式下同章跨页扩选（#33）。 */
   extendSelectionPage?(direction: 1 | -1): ExtendSelectionPageResult;
+  /** 拖拽跨页选区水滴手柄更新活动端点（宿主视口坐标，返回映射后的宿主视觉坐标）。 */
+  moveCrossPageSelectionHandle?(hostX: number, hostY: number, commit?: boolean): SelectionContextPayload | null;
   /** 滚动模式：正文滚动到本章顶部。 */
   scrollToStart(): void;
   /** 滚动模式：正文滚动到本章末尾。 */
@@ -1413,18 +1415,15 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
         slot.state = paginator.getStateSnapshot();
         if (isActiveSlot(slot)) publishActiveDisplayReady();
       },
-      onSelectionContextMenu: (payload) => {
-        if (!isInputSlot(slot)) return;
-        if (payload) uiOwnerRef.current = slot;
-        if (!payload) {
-          onSelectionContextMenuRef.current?.(null);
-          return;
-        }
-        onSelectionContextMenuRef.current?.({
-          ...payload,
-          rect: iframeRectToHost(payload.rect, slot.iframe),
-        });
-      },
+        onSelectionContextMenu: (payload) => {
+          if (!isInputSlot(slot)) return;
+          if (payload) uiOwnerRef.current = slot;
+          if (!payload) {
+            onSelectionContextMenuRef.current?.(null);
+            return;
+          }
+          onSelectionContextMenuRef.current?.(mapSelectionPayloadToHost(payload, slot.iframe));
+        },
       onPreciseNavigationStatus: (status) => {
         if (isActiveSlot(slot)) onPreciseNavigationStatusRef.current?.(status);
       },
@@ -4509,6 +4508,15 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
         const owner = uiSlot();
         const target = owner?.paginator ?? paginatorRef.current;
         return target?.extendSelectionPage?.(direction) ?? "no-selection";
+      },
+      moveCrossPageSelectionHandle(hostX, hostY, commit = false) {
+        const owner = uiSlot() ?? activeSlotRef.current;
+        const paginator = owner?.paginator ?? paginatorRef.current;
+        const iframe = owner?.iframe ?? activeIframeRef.current;
+        if (!paginator || !iframe) return null;
+        const frame = iframe.getBoundingClientRect();
+        const updated = paginator.moveCrossPageSelectionHandle(hostX - frame.left, hostY - frame.top, commit);
+        return updated ? mapSelectionPayloadToHost(updated, iframe) : null;
       },
       scrollToStart() {
         cancelSeam();
