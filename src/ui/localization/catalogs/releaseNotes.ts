@@ -2,6 +2,11 @@ import { defineMessages } from "../defineMessages";
 
 /** Release note bullets, referenced by version in config/releaseNotes. */
 export const releaseNotes = defineMessages("releaseNotes", {
+  "releaseNotes.0.4.23.settingsBackup": "新增独立「导出／导入设置与字体」功能：可将排版设置、自定义主题、应用偏好及可选的自定义字体文件打包为 ZIP 备份并导入后即刻热生效，不含敏感凭据与本机路径，且零侵入便携存档与云同步格式。",
+  "releaseNotes.0.4.23.relocateMissingBooks": "导入 .epubsave 便携存档预览遇到本机缺失书籍时，支持通过「选择文件夹扫描」或「选择文件（单选／多选）」按 SHA-256 指纹自动找回并直接绑定进本次导入流程。",
+  "releaseNotes.0.4.23.searchAndBookPaths": "全文搜索预览改为围绕命中关键词居中截取并修复移动端 3 行裁切；「书籍信息」弹窗新增存储方式与路径／来源展示（按桌面端与 Android 区分）并支持一键复制，同时统一书架标签胶囊圆角。",
+  "releaseNotes.0.4.23.spreadLayerStability": "修复双页模式下跨章搜索跳转报错、向后翻页偶发白闪重载，以及回翻后再连续前翻时画面短暂回弹到起始页的问题。",
+
   "releaseNotes.0.4.22.richMetadata": "全面支持 EPUB 2/3 与 FB2 富元数据解析：完整读取多位作者及职位角色（作者、插画、译者、编辑等，在卡片与筛选面板以灰色胶囊标注）、带角色的协作者、系列与卷序、主题、出版社与简介；新增「书籍信息」弹窗与单本／全库「刷新书籍元数据」，升级后也会在后台静默补扫老书元数据。",
   "releaseNotes.0.4.22.seriesSortAndGroup": "书架排序新增「按系列」（按卷序数值排序，同系列缺省或异常卷序自动以标题卷号兜底，同步支持立体书架）；书架排法菜单统一整合按文件夹、全部书籍、按系列、按作者与按标签，按系列时多卷自动聚合、单卷直接平铺不套娃，文件夹内亦支持「按系列聚合」。",
   "releaseNotes.0.4.22.customTagsAndAutoImport": "新增本机自定义多标签管理（单书菜单与批量多选增删、筛选与分组），以及导入菜单可选开关「按系列自动归入文件夹」（默认关闭，凑齐多卷或存在同名根文件夹时自动归档，不挪动已归类老书）；元数据与自定义标签独立存本机表，与旧版云同步零冲突。",
