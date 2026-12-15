@@ -9,6 +9,7 @@ import type { ShelfEntry } from "../../../ui/shelf";
 import { formatEntryCreators } from "../../../ui/shelf/bookMetaDisplay";
 import { ChevronDownIcon, ChevronUpIcon, StarIcon } from "../../../ui/shelfView/icons";
 import { buttonMenuOpener, type ShelfMenuOpener, type ShelfMenuTarget } from "../../../ui/shelfView/menuTarget";
+import { onShelfPreferencesRestored } from "../../../ui/shelfView/preferences";
 import type { ThumbnailProvider } from "../../../ui/thumbnail";
 import { SpatialLab } from "./SpatialLab";
 import { SpatialShelfEngine, type SpatialEngineCallbacks } from "./spatialEngine";
@@ -47,6 +48,7 @@ export default function SpatialShelfView(props: SpatialShelfProps) {
   const [engine, setEngine] = useState<SpatialShelfEngine | null>(null);
   const [unsupported, setUnsupported] = useState(false);
   const [prefs, setPrefs] = useState(loadSpatialPrefs);
+  useEffect(() => onShelfPreferencesRestored(({ spatialShelf }) => setPrefs(spatialShelf)), []);
   const initial = useRef({ prefs, provider, theme });
   const [stats, setStats] = useState<SpatialTelemetry>();
   const [selection, setSelection] = useState({ active: 0, hover: -1, keyboard: false });

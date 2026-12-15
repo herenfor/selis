@@ -23,15 +23,19 @@ export interface StoredCustomThemes {
   selectedId: string | null;
 }
 
+export function sanitizeStoredCustomThemes(raw: unknown): StoredCustomThemes {
+  const parsed = raw as Partial<StoredCustomThemes> | null;
+  const themes = sanitizeCustomThemes(parsed?.themes);
+  const selectedId = typeof parsed?.selectedId === "string" && themes.some((theme) => theme.id === parsed.selectedId)
+    ? parsed.selectedId
+    : null;
+  return { themes, selectedId };
+}
+
 /** Local to this device. Storage is validated and capped on every read. */
 export function readCustomThemes(): StoredCustomThemes {
   try {
-    const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "null") as Partial<StoredCustomThemes> | null;
-    const themes = sanitizeCustomThemes(parsed?.themes);
-    const selectedId = typeof parsed?.selectedId === "string" && themes.some((theme) => theme.id === parsed.selectedId)
-      ? parsed.selectedId
-      : null;
-    return { themes, selectedId };
+    return sanitizeStoredCustomThemes(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "null"));
   } catch {
     return { themes: [], selectedId: null };
   }
@@ -87,7 +91,7 @@ export function useCustomThemes(
   changeTheme: (theme: Theme, options?: { animate?: boolean }) => void,
   defaultName: (n: number) => string,
   options?: UseCustomThemesOptions,
-): CustomThemeControls {
+): CustomThemeControls & { stored: StoredCustomThemes; replaceAll(next: StoredCustomThemes): void } {
   const [state, setState] = useState<StoredCustomThemes>(readCustomThemes);
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -230,6 +234,8 @@ export function useCustomThemes(
   }, [persistIfDirty, setPreviewActive]);
 
   return useMemo(() => ({
+    stored: state,
+    replaceAll: commit,
     themes: state.themes,
     activeId,
     canCreate: state.themes.length < MAX_CUSTOM_THEMES,
@@ -240,5 +246,5 @@ export function useCustomThemes(
     commitColors,
     rename,
     remove,
-  }), [state.themes, activeId, select, create, setColors, previewColors, commitColors, rename, remove]);
+  }), [state, commit, activeId, select, create, setColors, previewColors, commitColors, rename, remove]);
 }

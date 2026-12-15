@@ -1,8 +1,9 @@
 import { memo, useCallback, useMemo, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
-import type { ReaderSettings, Theme } from "../../render/settings";
+import type { ReaderSettings } from "../../render/settings";
 import type { RuntimeCapabilities } from "../../platform/runtimeCapabilities";
 import { isTauriEnv } from "../reader-runtime/portableProgressHelpers";
 import type { useReaderChromeRuntime } from "../reader-runtime/useReaderChromeRuntime";
+import type { useReaderDisplayPreferences } from "../reader-runtime/useReaderDisplayPreferences";
 import type { useShelfImportsAndLibrary } from "./useShelfImportsAndLibrary";
 import type { CorpusConcurrencyPreference } from "../ai/indexing/corpusConcurrencyPreference";
 import { ShelfView, type createShelfSessionMemory } from "../../ui/ShelfView";
@@ -17,7 +18,8 @@ import { shelfThumbnailProvider, type ShelfEntry } from "../../ui/shelf";
 import type { ShelfReturn } from "../../ui/useShelfReturn";
 import type { ImportFolderTarget } from "../../ui/useBookImport";
 import { importEntryCopyChoiceSupported, libraryCopyChoice } from "../../ui/librarySettings";
-import type { useCustomThemes } from "../../ui/useCustomThemes";
+import type { HighlightPreferences } from "../../ui/highlightPreferences";
+import { useSettingsBackupFlow } from "../../ui/settingsBackup/useSettingsBackupFlow";
 import type { useReaderSettings } from "../../ui/useReaderSettings";
 import type { useReaderTabActions } from "../../ui/useReaderTabs";
 import type { useBookOpen } from "../../ui/useBookOpen";
@@ -30,7 +32,7 @@ type ShelfSessionMemory = ReturnType<typeof createShelfSessionMemory>;
 type ReadingLetterHost = ReturnType<typeof useReadingLetterHost>;
 type ShelfSpacesController = ReturnType<typeof useShelfSpaces>;
 type LibraryLoadState = ReturnType<typeof useShelfEntriesState>["libraryLoad"];
-type CustomThemesController = ReturnType<typeof useCustomThemes>;
+type DisplayPrefs = ReturnType<typeof useReaderDisplayPreferences>;
 type PlatformPrefs = ReturnType<typeof useReaderChromeRuntime>["platformPrefs"];
 type WorkspaceLibrary = ReturnType<typeof useShelfImportsAndLibrary>["workspaceLibrary"];
 type ReaderSettingsActions = ReturnType<typeof useReaderSettings>["settingsActions"];
@@ -59,8 +61,11 @@ export interface ShelfWorkspaceShellProps {
   readonly shelfSessionMemory: ShelfSessionMemory;
   readonly workspaceLibrary: WorkspaceLibrary;
   readonly settings: ReaderSettings;
-  readonly onThemeChange: (theme: Theme, options?: { animate?: boolean }) => void;
-  readonly customThemes: CustomThemesController;
+  readonly displayPrefs: DisplayPrefs["stageDisplayPrefs"];
+  readonly commitThemeSettings: DisplayPrefs["commitThemeSettings"];
+  readonly fontLibrary: ReturnType<typeof useReaderChromeRuntime>["fontLibrary"];
+  readonly highlightPreferences: HighlightPreferences;
+  readonly updateHighlightPreferences: (next: HighlightPreferences) => void;
   readonly platformPrefs: PlatformPrefs;
   readonly readerZenMode: boolean;
   readonly onReaderZenModeChange: (zen: boolean) => void;
@@ -111,8 +116,11 @@ export const ShelfWorkspaceShell = memo(function ShelfWorkspaceShell({
   shelfSessionMemory,
   workspaceLibrary,
   settings,
-  onThemeChange,
-  customThemes,
+  displayPrefs,
+  commitThemeSettings,
+  fontLibrary,
+  highlightPreferences,
+  updateHighlightPreferences,
   platformPrefs,
   readerZenMode,
   onReaderZenModeChange,
@@ -141,6 +149,10 @@ export const ShelfWorkspaceShell = memo(function ShelfWorkspaceShell({
   setShelfNotice,
 }: ShelfWorkspaceShellProps) {
   const { t } = useUiText();
+  const settingsBackup = useSettingsBackupFlow({
+    settings, settingsActions, uiScale, displayPrefs, commitThemeSettings, fontLibrary, platformPrefs,
+    readerZenMode, onReaderZenModeChange, highlightPreferences, updateHighlightPreferences, setShelfNotice,
+  });
   const {
     librarySearchSnapshot,
     logicalCores,
@@ -318,8 +330,9 @@ export const ShelfWorkspaceShell = memo(function ShelfWorkspaceShell({
         onLibraryLocationChanged={workspaceLibrary.handleLibraryLocationChanged}
         onOpenLanTransfer={runtime.supportsLanTransfer && libraryServices ? workspaceLibrary.handleOpenLanSave : undefined}
         theme={settings.theme}
-        onThemeChange={onThemeChange}
-        customThemes={customThemes}
+        onThemeChange={displayPrefs.changeTheme}
+        customThemes={displayPrefs.customThemes}
+        settingsBackup={settingsBackup}
         hideReaderSystemStatusBar={runtime.supportsReaderSystemStatusBar ? platformPrefs.hideReaderSystemStatusBar : undefined}
         onHideReaderSystemStatusBarChange={platformPrefs.changeHideReaderSystemStatusBar}
         keepScreenOnWhileReading={runtime.supportsReaderKeepScreenOn ? platformPrefs.keepScreenOnWhileReading : undefined}

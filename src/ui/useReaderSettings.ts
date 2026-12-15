@@ -15,12 +15,13 @@ function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v));
 }
 
+function readerSettingsFromSaved({ uiScale: _scale, themeColors, theme, ...reader }: SavedSettings): ReaderSettings {
+  return { ...DEFAULT_SETTINGS, ...reader, theme: themeColors ?? theme ?? DEFAULT_SETTINGS.theme };
+}
+
 /** Settings state and stable operations; navigation and theme transactions stay with the host. */
 export function useReaderSettings(saved: SavedSettings) {
-  const [settings, setSettings] = useState<ReaderSettings>(() => {
-    const { uiScale: _scale, themeColors, theme, ...reader } = saved;
-    return { ...DEFAULT_SETTINGS, ...reader, theme: themeColors ?? theme ?? DEFAULT_SETTINGS.theme };
-  });
+  const [settings, setSettings] = useState(() => readerSettingsFromSaved(saved));
   const [uiScale, setUiScale] = useState(saved.uiScale ?? 1);
 
   const settingsActions = useMemo(() => {
@@ -86,6 +87,10 @@ export function useReaderSettings(saved: SavedSettings) {
       resetDefaults() {
         setSettings({ ...DEFAULT_SETTINGS });
         setUiScale(1);
+      },
+      replaceFromBackup(next: SavedSettings) {
+        setSettings(readerSettingsFromSaved(next));
+        setUiScale(next.uiScale ?? 1);
       },
       applyPortablePreferences(preferences: PortablePreferences) {
         setSettings((previous) => {

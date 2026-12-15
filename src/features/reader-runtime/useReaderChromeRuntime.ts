@@ -364,6 +364,7 @@ export function useReaderChromeRuntime({
   const fontLibrary = useFontLibrary({ settings, setSettings, settingsActions, setShelfNotice });
   const {
     userFonts,
+    refreshFonts,
     fontBusy,
     systemFonts,
     systemFontsStatus,
@@ -377,6 +378,7 @@ export function useReaderChromeRuntime({
   } = fontLibrary;
   const memoizedFontLibrary = useMemo(() => ({
     userFonts,
+    refreshFonts,
     fontBusy,
     systemFonts,
     systemFontsStatus,
@@ -389,6 +391,7 @@ export function useReaderChromeRuntime({
     loadSystemFonts,
   }), [
     userFonts,
+    refreshFonts,
     fontBusy,
     systemFonts,
     systemFontsStatus,

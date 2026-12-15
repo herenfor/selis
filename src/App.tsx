@@ -468,7 +468,9 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
           organization={shelfOrganization.organization} organizationSettled={shelfOrganization.organizationSettled}
           shelfScope={shelfOrganization.shelfScope} setShelfScope={shelfOrganization.setShelfScope}
           shelfSessionMemory={spaces.shelfSessionMemory} workspaceLibrary={shelfImports.workspaceLibrary}
-          settings={settings} onThemeChange={displayPrefs.changeTheme} customThemes={displayPrefs.customThemes}
+          settings={settings} displayPrefs={displayPrefs.stageDisplayPrefs} commitThemeSettings={displayPrefs.commitThemeSettings}
+          fontLibrary={chrome.fontLibrary} highlightPreferences={annotations.highlightPreferences}
+          updateHighlightPreferences={annotations.updateHighlightPreferences}
           platformPrefs={chrome.platformPrefs} readerZenMode={chrome.readerZenMode}
           onReaderZenModeChange={chrome.changeReaderZenMode} settingsActions={settingsActions} uiScale={uiScale}
           onOpenDiagnostics={chrome.handleToggleLog} libraryLoad={shelfState.libraryLoad}

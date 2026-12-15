@@ -168,14 +168,18 @@ const settingsFields = {
   pageDirection: (v) => normalizePageDirection(v) === v,
 } satisfies Record<Exclude<keyof SavedSettings, keyof ReturnType<typeof normalizePageOptions>>, (value: unknown) => boolean>;
 
+export function sanitizeSavedSettings(raw: unknown): SavedSettings {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const source = raw as Record<string, unknown>;
+  return {
+    ...Object.fromEntries(Object.entries(settingsFields).flatMap(([key, valid]) => valid(source[key]) ? [[key, source[key]]] : [])),
+    ...normalizePageOptions(source),
+  };
+}
+
 export function readSavedSettings(): SavedSettings {
   try {
-    const source = JSON.parse(safeLocalStorage.getItem(READER_SETTINGS_KEY) ?? "null");
-    if (!source || typeof source !== "object" || Array.isArray(source)) return {};
-    return {
-      ...Object.fromEntries(Object.entries(settingsFields).flatMap(([key, valid]) => valid(source[key]) ? [[key, source[key]]] : [])),
-      ...normalizePageOptions(source),
-    };
+    return sanitizeSavedSettings(JSON.parse(safeLocalStorage.getItem(READER_SETTINGS_KEY) ?? "null"));
   } catch {
     return {};
   }

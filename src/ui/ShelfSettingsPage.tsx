@@ -87,6 +87,8 @@ export interface ShelfSettingsPageProps {
   onOpenLanTransfer?(): void;
   onImportArchive(): void;
   onExportArchive(): void;
+  onExportSettingsBackup?(): void;
+  onImportSettingsBackup?(): void;
   onExportAllBooks?(): void;
   onRefreshBookMetadata?(): Promise<number>;
   onImportLegacyArchive?(): void;
@@ -335,6 +337,10 @@ export function ShelfSettingsPage(props: ShelfSettingsPageProps) {
       disabled={archiveBusy || props.bookCount === 0} onClick={props.onExportAllBooks} /> : null,
     <SettingsRow key="import" icon={ROW_ICONS.import} title={t("shelfMenu.importArchive")} detail={t("shelfMenu.importArchive.detail")}
       disabled={archiveBusy || props.importArchiveDisabled} onClick={props.onImportArchive} />,
+    props.onExportSettingsBackup && <SettingsRow key="exportSettings" icon={ROW_ICONS.export} title={t("shelfSettings.backup.export")}
+      detail={t("shelfSettings.backup.export.detail")} disabled={archiveBusy} onClick={props.onExportSettingsBackup} />,
+    props.onImportSettingsBackup && <SettingsRow key="importSettings" icon={ROW_ICONS.import} title={t("shelfSettings.backup.import")}
+      detail={t("shelfSettings.backup.import.detail")} disabled={archiveBusy} onClick={props.onImportSettingsBackup} />,
     props.onImportLegacyArchive ? <SettingsRow key="legacy" icon={ROW_ICONS.import} title={t("shelfMenu.importLegacy")} detail={t("shelfMenu.importLegacy.detail")}
       disabled={archiveBusy || props.importArchiveDisabled} onClick={props.onImportLegacyArchive} /> : null,
     props.onImportReadest ? <SettingsRow key="readest" icon={ROW_ICONS.import} title={t("readestImport.entry")} detail={t("readestImport.entry.detail")}
@@ -492,6 +498,7 @@ export function ShelfSettingsPage(props: ShelfSettingsPageProps) {
         case "data": return [
           capabilities.supportsLanTransfer && props.onOpenLanTransfer ? t("shelfSettings.entry.lan") : null,
           t("shelfSettings.entry.archive"),
+          props.onExportSettingsBackup ? t("shelfSettings.entry.settingsBackup") : null,
           props.onImportReadest ? t("shelfSettings.entry.readest") : null,
           props.onImportKoreader ? t("shelfSettings.entry.koreader") : null,
         ].filter(Boolean).join(sep);

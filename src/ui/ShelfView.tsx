@@ -31,6 +31,7 @@ import {
 import type { TagEditMode } from "./shelf/bookCatalogStore";
 import { ShelfBookInfoDialog } from "./shelfView/ShelfBookInfoDialog";
 import { ShelfTagsDialog } from "./shelfView/ShelfTagsDialog";
+import { onShelfPreferencesRestored, readFolderSort, readShelfDensity, writeFolderSort, writeShelfDensity } from "./shelfView/preferences";
 import { useShelfGrouping, useShelfItems } from "./shelfView/useShelfGrouping";
 import { ShelfGroupPath, ShelfVirtualGroupCard } from "../features/shelf/ShelfVirtualGroupCard";
 import {
@@ -66,6 +67,7 @@ import type { ActiveLetterDescriptor } from "./readingLetter/letterSchedule";
 import type { ReaderTapPreferences } from "./readerTapRegions";
 import type { ReaderTapRegionSettings } from "./readerTapRouting";
 import { ShelfSettingsPage, type ShelfSettingsOpenRequest, type ShelfSettingsPageProps, type ShelfSettingsSection } from "./ShelfSettingsPage";
+import type { useSettingsBackupFlow } from "./settingsBackup/useSettingsBackupFlow";
 import { PanelPaintWarmup, usePanelPaintWarmup, type PanelWarmBatch } from "./panelPaintWarmup";
 import { InteractionIdleGate } from "../features/reader-runtime/interactionIdleGate";
 import {
@@ -327,6 +329,7 @@ export interface ShelfViewProps {
   /** Directory import entry; absent hides it. */
   onImportFolder?(): void;
   onImportArchive(): void;
+  settingsBackup?: ReturnType<typeof useSettingsBackupFlow>;
   /**
    * `selectedEntries` is handled by App and resolved to 64-bit content hashes
    * before any native job is created. Absent on a shelf without library services.
@@ -398,8 +401,6 @@ const NEXT_SHELF_DENSITY: Record<ShelfDensity, ShelfDensity> = {
 /** Drawn incrementally once the shelf has painted and interaction is idle. */
 const SETTINGS_WARM_BATCHES: readonly PanelWarmBatch[] = [["shelf-settings"], ["shelf-settings-pages"]];
 
-const SHELF_SORTS: readonly ShelfSort[] = ["recent", "added", "title", "series", "progress"];
-const FOLDER_SORT_STORAGE_KEY = "epub_shelf_folder_sort";
 const FOLDER_TREE_EXPANDED_STORAGE_KEY = "epub_shelf_folder_tree_expanded";
 
 export function ShelfView(props: ShelfViewProps) {
@@ -421,31 +422,17 @@ export function ShelfView(props: ShelfViewProps) {
   const [query, setQuery] = useState(() => sessionMemory?.query ?? "");
   const [shelfSort, setShelfSort] = useState<ShelfSort>(() => sessionMemory?.sort ?? "recent");
   // 文件夹内（弹窗与全页文件夹）共用一个本机排序；未选过时跟随书架排序，改它不重排根层。
-  const [folderSortChoice, setFolderSortChoice] = useState<ShelfSort | null>(() => {
-    try {
-      const stored = localStorage.getItem(FOLDER_SORT_STORAGE_KEY);
-      return SHELF_SORTS.includes(stored as ShelfSort) ? stored as ShelfSort : null;
-    } catch {
-      return null;
-    }
-  });
+  const [folderSortChoice, setFolderSortChoice] = useState(readFolderSort);
   const folderSort = folderSortChoice ?? shelfSort;
   const chooseFolderSort = useCallback((next: ShelfSort): void => {
     setFolderSortChoice(next);
-    try {
-      localStorage.setItem(FOLDER_SORT_STORAGE_KEY, next);
-    } catch {
-      // ignore
-    }
+    writeFolderSort(next);
   }, []);
-  const [density, setDensityState] = useState<ShelfDensity>(() => {
-    try {
-      const stored = localStorage.getItem("epub_shelf_density");
-      return stored === "comfortable" || stored === "compact" ? stored : "standard";
-    } catch {
-      return "standard";
-    }
-  });
+  const [density, setDensityState] = useState(readShelfDensity);
+  useEffect(() => onShelfPreferencesRestored(({ shelfDensity, folderSort }) => {
+    setDensityState(shelfDensity);
+    setFolderSortChoice(folderSort);
+  }), []);
   const [viewMode, setViewMode] = useState<ShelfViewMode>(parseStoredShelfViewMode);
   const [statusTab, setStatusTab] = useState<ShelfStatusTab>(() => sessionMemory?.statusTab ?? "all");
   useEffect(() => {
@@ -750,9 +737,7 @@ export function ShelfView(props: ShelfViewProps) {
 
   const setDensity = useCallback((next: ShelfDensity) => {
     setDensityState(next);
-    try {
-      localStorage.setItem("epub_shelf_density", next);
-    } catch { /* Keep the current session's density. */ }
+    writeShelfDensity(next);
   }, []);
 
   const handleViewModeChange = useCallback((mode: ShelfViewMode) => {
@@ -1919,7 +1904,7 @@ export function ShelfView(props: ShelfViewProps) {
     initialSponsorsOpen: sponsorsOpenRequest?.sponsorsOpen === true,
     sponsorsOpenRequestNonce: sponsorsOpenRequest?.nonce,
     onReopenWhatsNew: props.onReopenWhatsNew,
-    busy: Boolean(props.busy),
+    busy: Boolean(props.busy || props.settingsBackup?.busy),
     bookCount: props.entries.length,
     theme: props.theme,
     onThemeChange: props.onThemeChange,
@@ -1954,6 +1939,8 @@ export function ShelfView(props: ShelfViewProps) {
     onOpenLanTransfer: props.onOpenLanTransfer ? () => props.onOpenLanTransfer!() : undefined,
     onImportArchive: props.onImportArchive,
     onExportArchive: () => props.onExportArchive?.(),
+    onExportSettingsBackup: props.settingsBackup?.onExportSettingsBackup,
+    onImportSettingsBackup: props.settingsBackup?.onImportSettingsBackup,
     libraryServices: props.libraryServices !== false,
     onRefreshBookMetadata,
     onExportAllBooks: onExportBooks ? () => onExportBooks() : undefined,
@@ -2324,6 +2311,7 @@ export function ShelfView(props: ShelfViewProps) {
 
       {/* 设置页：PC 对话框，触屏全屏页 */}
       <ShelfSettingsPage {...settingsPageProps} open={settingsOpen} onClose={closeSettings} />
+      {props.settingsBackup?.dialog}
       {props.cloudUpload && <CloudBookUploadLayer onOpenSync={() => openSettings("sync")} />}
       {settingsWarm && <PanelPaintWarmup active>
         <ShelfSettingsPage {...settingsPageProps} initialSection={undefined} open warm={settingsWarm} onClose={closeSettings} />

@@ -226,25 +226,27 @@ export function buildSpatialBookModel(
   };
 }
 
+export function sanitizeSpatialPrefs(value: unknown): SpatialPrefs {
+  const p = (value ?? {}) as Partial<SpatialPrefs>;
+  const splats =
+    typeof p.splats === "number" && Number.isInteger(p.splats) && p.splats >= MIN_SPLATS
+      ? Math.min(p.splats, SAFE_PERSIST_MAX_SPLATS)
+      : DEFAULT_SPLATS;
+  return {
+    style: p.style === "foreedge" ? "foreedge" : "zheshan",
+    cam: p.cam === "covers" || p.cam === "aerial" ? p.cam : "spine",
+    fcam: p.fcam === "panorama" || p.fcam === "front" ? p.fcam : "oblique",
+    palette: p.palette === "monoGold" ? "monoGold" : "goldSilver",
+    trace: p.trace !== false,
+    dotScale: typeof p.dotScale === "number" ? clamp(p.dotScale, 0.6, 1.8) : 1,
+    splats,
+    highPerf: p.highPerf === true && splats > CONFIRM_SPLATS,
+  };
+}
+
 export function loadSpatialPrefs(): SpatialPrefs {
   try {
-    const raw = localStorage.getItem(PREF_KEY);
-    if (!raw) return { ...DEFAULT_SPATIAL_PREFS };
-    const p = JSON.parse(raw) as Partial<SpatialPrefs>;
-    const splats =
-      typeof p.splats === "number" && Number.isInteger(p.splats) && p.splats >= MIN_SPLATS
-        ? Math.min(p.splats, SAFE_PERSIST_MAX_SPLATS)
-        : DEFAULT_SPLATS;
-    return {
-      style: p.style === "foreedge" ? "foreedge" : "zheshan",
-      cam: p.cam === "covers" || p.cam === "aerial" ? p.cam : "spine",
-      fcam: p.fcam === "panorama" || p.fcam === "front" ? p.fcam : "oblique",
-      palette: p.palette === "monoGold" ? "monoGold" : "goldSilver",
-      trace: p.trace !== false,
-      dotScale: typeof p.dotScale === "number" ? clamp(p.dotScale, 0.6, 1.8) : 1,
-      splats,
-      highPerf: Boolean(p.highPerf) && splats > CONFIRM_SPLATS,
-    };
+    return sanitizeSpatialPrefs(JSON.parse(localStorage.getItem(PREF_KEY) ?? "null"));
   } catch {
     return { ...DEFAULT_SPATIAL_PREFS };
   }

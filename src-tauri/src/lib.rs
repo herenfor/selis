@@ -37,6 +37,7 @@ mod private_shelf;
 mod book_catalog;
 mod reading_letter;
 mod save_file;
+mod settings_backup;
 mod readest_import;
 mod koreader_import;
 mod book_export;
@@ -208,6 +209,9 @@ macro_rules! configure_invoke_handler {
             lan_save::commands::lan_save_commit,
             lan_save::commands::lan_save_close,
             lan_save::commands::lan_save_cancel_transfer,
+            settings_backup::settings_backup_export,
+            settings_backup::settings_backup_inspect,
+            settings_backup::settings_backup_import_fonts,
             fonts_import_raw,
             fonts_import_paths,
             fonts_list,
@@ -432,6 +436,9 @@ macro_rules! configure_invoke_handler {
             lan_save::commands::lan_save_commit,
             lan_save::commands::lan_save_close,
             lan_save::commands::lan_save_cancel_transfer,
+            settings_backup::settings_backup_export,
+            settings_backup::settings_backup_inspect,
+            settings_backup::settings_backup_import_fonts,
             fonts_import_raw,
             fonts_import_paths,
             fonts_list,
@@ -757,11 +764,11 @@ fn app_data_root(app: &AppHandle) -> Result<PathBuf, String> {
 // 字体文件存应用数据目录：<app_data>/fonts/<id>，索引 <app_data>/fonts.json。
 
 #[derive(Default)]
-struct FontWriteState(Mutex<()>);
+pub(crate) struct FontWriteState(Mutex<()>);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct FontEntry {
+pub(crate) struct FontEntry {
     id: String,
     file_name: String,
     family: String,
@@ -769,7 +776,7 @@ struct FontEntry {
     added_at_ms: u64,
 }
 
-fn fonts_root(app: &AppHandle) -> Result<PathBuf, String> {
+pub(crate) fn fonts_root(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(app_data_root(app)?.join("fonts"))
 }
 
@@ -777,7 +784,7 @@ fn fonts_index_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(app_data_root(app)?.join("fonts.json"))
 }
 
-fn load_fonts(app: &AppHandle) -> Result<Vec<FontEntry>, String> {
+pub(crate) fn load_fonts(app: &AppHandle) -> Result<Vec<FontEntry>, String> {
     let p = fonts_index_path(app)?;
     match fs::read_to_string(&p) {
         Ok(text) => serde_json::from_str(&text).map_err(|e| format!("字体索引损坏：{e}")),
@@ -786,7 +793,7 @@ fn load_fonts(app: &AppHandle) -> Result<Vec<FontEntry>, String> {
     }
 }
 
-fn save_fonts(app: &AppHandle, entries: &[FontEntry]) -> Result<(), String> {
+pub(crate) fn save_fonts(app: &AppHandle, entries: &[FontEntry]) -> Result<(), String> {
     let p = fonts_index_path(app)?;
     if let Some(parent) = p.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("无法创建字体目录：{e}"))?;
@@ -853,10 +860,10 @@ fn fonts_import_raw(
         .unwrap_or_else(|| file_name.clone());
     let dir = fonts_root(&app)?;
     fs::create_dir_all(&dir).map_err(|e| format!("无法创建字体目录：{e}"))?;
+    let _guard = state.0.lock().map_err(|_| "字体写入锁已损坏".to_string())?;
     let file_path = dir.join(&id);
     fs::write(&file_path, bytes.as_ref()).map_err(|e| format!("无法保存字体文件：{e}"))?;
 
-    let _guard = state.0.lock().map_err(|_| "字体写入锁已损坏".to_string())?;
     let mut entries = load_fonts(&app)?;
     entries.retain(|e| e.id != id);
     let now = std::time::SystemTime::now()

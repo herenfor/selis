@@ -56,24 +56,16 @@ export function useFontLibrary({ settings, setSettings, settingsActions, setShel
     return () => { current = false; };
   }, [footnoteId, footnoteRuntime]);
 
-  // ---- 字体元数据启动加载（只列元数据，绝不预读所有字体文件） ----
-  useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      try {
-        const fonts = await getFontStore().list();
-        if (cancelled) return;
-        setUserFonts(fonts);
-      } catch {
-        /* 字体库不可用不阻塞阅读 */
-      } finally {
-        if (!cancelled) setUserFontsLoaded(true);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
+  // Only reload metadata; selected font files are opened lazily below.
+  const refreshFonts = useCallback(async (): Promise<UserFont[]> => {
+    const fonts = await getFontStore().list();
+    setUserFonts(fonts);
+    setUserFontsLoaded(true);
+    return fonts;
   }, []);
+  useEffect(() => {
+    void refreshFonts().catch(() => setUserFontsLoaded(true));
+  }, [refreshFonts]);
 
   // 旧设置只有 customFontName：元数据到达后尽量绑定到 imported id。
   useEffect(() => {
@@ -93,7 +85,7 @@ export function useFontLibrary({ settings, setSettings, settingsActions, setShel
         ? previous
         : { ...previous, customFontName: undefined, customFontId: undefined });
     }
-  }, [settings.fontSource, settings.customFontName, settings.customFontId, userFonts, userFontsLoaded]);
+  }, [settings.fontSource, settings.customFontName, settings.customFontId, userFonts, userFontsLoaded, setSettings]);
 
   // 仅为当前选中的 imported 字体读文件并创建一个 Blob URL。
   useEffect(() => {
@@ -180,7 +172,7 @@ export function useFontLibrary({ settings, setSettings, settingsActions, setShel
       return;
     }
     if (result.message) setShelfNotice({ kind: "ok", text: result.message });
-  }, []);
+  }, [setShelfNotice]);
 
   const handleImportFontPaths = useCallback(async (paths: string[], role: FontRole = "body") => {
     const result = await fontImportRef.current!.importPaths(paths);
@@ -207,7 +199,7 @@ export function useFontLibrary({ settings, setSettings, settingsActions, setShel
       return;
     }
     if (result.message) setShelfNotice({ kind: "ok", text: result.message });
-  }, [selectImportedForRole]);
+  }, [selectImportedForRole, setShelfNotice]);
 
   const handleDeleteFont = useCallback(
     async (id: string) => {
@@ -236,7 +228,7 @@ export function useFontLibrary({ settings, setSettings, settingsActions, setShel
         setFontBusy(false);
       }
     },
-    [fontUrls, userFonts, settings.customFontId, settings.headingFontId]
+    [userFonts, settings.customFontId, settings.headingFontId, setSettings, setShelfNotice]
   );
 
   // 只把当前正文/标题真正选中的导入字体交给渲染层，避免 @font-face 泄漏过期 URL。
@@ -271,6 +263,7 @@ export function useFontLibrary({ settings, setSettings, settingsActions, setShel
 
   return {
     userFonts,
+    refreshFonts,
     fontBusy,
     systemFonts,
     systemFontsStatus,
