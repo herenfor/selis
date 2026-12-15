@@ -156,6 +156,62 @@ describe("planPresentationLayers", () => {
     expect(plan.layers.map((layer) => `${layer.key}@${layer.spineIndex}:${layer.role}`)).toEqual(["paged@2:main"]);
     expect(plan.nextKey).toBeNull();
   });
+
+  it("never emits duplicate layer keys when a promoted paged-run key jumps back before pairs", () => {
+    // Same layout as the tablet light novel: 0/1 pair, 2-3 ordinary, 4/5 & 6/7 pairs, 8-10 ordinary.
+    const tablet = { spine: Array.from({ length: 12 }, (_, i) => ({ idref: String(i), linear: true })) } as unknown as Book;
+    const spreads: Record<number, SingleLeafSpread> = {
+      0: cover, 1: cover,
+      4: { left: 4, right: 5 }, 5: { left: 4, right: 5 },
+      6: { left: 6, right: 7 }, 7: { left: 6, right: 7 },
+    };
+    const peekTablet = (i: number) => spreads[i] ?? (i < 12 ? null : undefined);
+    const ordinary = { 2: false, 3: false, 8: true, 9: true, 10: false, 11: false };
+    const runFrom2 = runOf(tablet, 2, peekTablet, { 2: 2, 3: 2, 8: 2, 9: 2, 10: 9 }, ordinary);
+
+    // Reader previously promoted `paged-run:8` into the resident main layer, then jumped back to chapter 2.
+    const jumped = planPresentationLayers(tablet, 2, null, peekTablet, {
+      key: "paged-run:8",
+      spineIndex: 8,
+      warmDirection: 1,
+      run: runFrom2,
+    });
+    const keys = jumped.layers.map((layer) => layer.key);
+    expect(new Set(keys).size).toBe(keys.length);
+    expect(jumped.mainKey).toBe("paged-run:8");
+    const standby8 = jumped.layers.find((layer) => layer.kind === "paged" && layer.role === "standby" && layer.spineIndex === 8);
+    expect(standby8).toBeDefined();
+    expect(standby8?.key).not.toBe("paged-run:8");
+
+    // Re-planning with `previous` keeps the standby layer's allocated key stable (no remount).
+    const nextRender = planPresentationLayers(tablet, 3, null, peekTablet, {
+      key: "paged-run:8",
+      spineIndex: 2,
+      warmDirection: 1,
+      previous: jumped.layers,
+      run: runOf(tablet, 3, peekTablet, { 3: 2, 8: 2, 9: 2, 10: 9 }, ordinary),
+    });
+    const nextKeys = nextRender.layers.map((layer) => layer.key);
+    expect(new Set(nextKeys).size).toBe(nextKeys.length);
+    expect(nextRender.layers.find((layer) => layer.kind === "paged" && layer.role === "standby" && layer.spineIndex === 8)?.key)
+      .toBe(standby8?.key);
+
+    // Also unique when both `paged-run:8` and `paged` are already occupied around an isolated pair.
+    const isolated = { spine: Array.from({ length: 10 }, (_, i) => ({ idref: String(i), linear: true })) } as unknown as Book;
+    const isoSpreads: Record<number, SingleLeafSpread> = {
+      2: { left: 2, right: 3 }, 3: { left: 2, right: 3 },
+      5: { left: 5, right: 6 }, 6: { left: 5, right: 6 },
+    };
+    const peekIso = (i: number) => isoSpreads[i] ?? (i < 10 ? null : undefined);
+    const crowded = planPresentationLayers(isolated, 2, isoSpreads[2], peekIso, {
+      key: "paged-run:7",
+      spineIndex: 7,
+      warmDirection: 1,
+      run: runOf(isolated, 2, peekIso, { 4: 2, 7: 2, 8: 9 }, { 1: false, 4: false, 7: false, 8: false }),
+    });
+    const crowdedKeys = crowded.layers.map((layer) => layer.key);
+    expect(new Set(crowdedKeys).size).toBe(crowdedKeys.length);
+  });
 });
 
 describe("standbyReaderProps", () => {

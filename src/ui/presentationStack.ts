@@ -39,6 +39,14 @@ export interface PresentationPlan {
 
 export const PAGED_LAYER = "paged";
 
+function uniquePagedLayerKey(preferred: PagedLayerKey, layers: readonly PresentationLayer[]): PagedLayerKey {
+  if (!layers.some((layer) => layer.key === preferred)) return preferred;
+  if (!layers.some((layer) => layer.key === PAGED_LAYER)) return PAGED_LAYER;
+  let suffix = 2;
+  while (layers.some((layer) => layer.key === `${preferred}:${suffix}`)) suffix++;
+  return `${preferred}:${suffix}`;
+}
+
 export function pairLayerKey(spread: SingleLeafSpread): string {
   return `pair:${spread.left}:${spread.right ?? "-"}`;
 }
@@ -217,15 +225,15 @@ export function planPresentationLayers(
       layer.spineIndex === exitIndex && layer.edge === exitEdge && layer.role === "standby");
     const preferred = previous?.key ?? (current && resident?.spineIndex === exitIndex ? pagedKey :
       `paged-run:${exitIndex}${exitEdge === "end" ? ":end" : ""}`);
-    if (!layers.some((layer) => layer !== exitLayer && layer.key === preferred)) {
-      if (exitLayer && previous) {
+    if (exitLayer && previous) {
+      if (!layers.some((layer) => layer !== exitLayer && layer.key === preferred)) {
         if (nextPagedKey === exitLayer.key) nextPagedKey = preferred;
         if (prevPagedKey === exitLayer.key) prevPagedKey = preferred;
         exitLayer.key = preferred;
-      } else if (!exitLayer) {
-        exitLayer = { key: preferred, kind: "paged", spineIndex: exitIndex, role: "standby", edge: exitEdge };
-        layers.unshift(exitLayer);
       }
+    } else if (!exitLayer) {
+      exitLayer = { key: uniquePagedLayerKey(preferred, layers), kind: "paged", spineIndex: exitIndex, role: "standby", edge: exitEdge };
+      layers.unshift(exitLayer);
     }
   }
 
@@ -284,7 +292,10 @@ export function planPresentationLayers(
         layer.role === "standby");
       if (existing?.kind === "paged") existing.prepareThrough = through;
       else if (segments < RESIDENT_RUN_SEGMENTS) {
-        layers.push({ key: `paged-run:${step.at}`, kind: "paged", spineIndex: step.at, role: "standby", edge: "start", prepareThrough: through });
+        const previous = resident?.previous?.find((layer) => layer.kind === "paged" &&
+          layer.spineIndex === step.at && layer.edge === "start" && layer.role === "standby");
+        const key = uniquePagedLayerKey(previous?.key ?? `paged-run:${step.at}`, layers);
+        layers.push({ key, kind: "paged", spineIndex: step.at, role: "standby", edge: "start", prepareThrough: through });
       } else break;
       segments++;
     }
