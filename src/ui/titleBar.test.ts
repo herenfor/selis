@@ -353,4 +353,22 @@ describe("CSD TitleBar 组件与样式契约（Zen UI Packet A）", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("固定目录与顶栏功能按钮激活态统一跟随主题强调色，不写死固定色 (#40)", async () => {
+    const { readFile } = await import("node:fs/promises");
+    const [titleBarCss, uiTokensCss, sidebarCss] = await Promise.all([
+      readFile(new URL("./titleBar.css", import.meta.url), "utf8"),
+      readFile(new URL("./uiTokens.css", import.meta.url), "utf8"),
+      readFile(new URL("./sidebarDrawer.css", import.meta.url), "utf8"),
+    ]);
+
+    expect(uiTokensCss).toMatch(/--ui-pin:\s*var\(--accent\);/);
+    expect(sidebarCss).toMatch(/\.sidebar-pin-btn\.active\s*\{[^}]*color:\s*var\(--ui-pin\);/);
+    expect(titleBarCss).toMatch(
+      /\.titlebar-appearance-btn\.active\s+\.titlebar-aa-text,[\s\S]*?\.titlebar-search-btn\.active,[\s\S]*?\.titlebar-fullscreen-btn\.active,[\s\S]*?\.titlebar-reading-settings-btn\.active,[\s\S]*?\.titlebar-log-btn\.active\s*\{\s*color:\s*var\(--accent\);/,
+    );
+    expect(titleBarCss).not.toMatch(/\.titlebar-appearance-btn\.active[\s\S]*?#6366f1/);
+    expect(titleBarCss).not.toMatch(/\.titlebar-search-btn\.active[\s\S]*?#0ea5e9/);
+    expect(titleBarCss).toMatch(/\.titlebar-bookmark-btn\.active\s*\{[^}]*color:\s*var\(--ui-bookmark\);/);
+  });
 });

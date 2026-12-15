@@ -473,29 +473,24 @@
   line-height: 1;
 }
 
-.titlebar-appearance-btn.active .titlebar-aa-text {
-  color: #6366f1;
-}
-
-/* 搜索按钮激活色彩 */
-.titlebar-search-btn.active {
-  color: #0ea5e9;
+/* 顶栏功能面板与全屏激活态统一跟随主题强调色 */
+.titlebar-appearance-btn.active .titlebar-aa-text,
+.titlebar-search-btn.active,
+.titlebar-fullscreen-btn.active,
+.titlebar-reading-settings-btn.active,
+.titlebar-log-btn.active {
+  color: var(--accent);
 }
 
 /* 书签按键与高亮 */
 .titlebar-bookmark-btn.active {
   opacity: 1;
-  color: #f43f5e;
+  color: var(--ui-bookmark);
 }
 
 .titlebar-bookmark-list-btn.active {
   opacity: 1;
   background: var(--btn-tint-hover);
-}
-
-/* 全屏按钮激活色彩 */
-.titlebar-fullscreen-btn.active {
-  color: var(--accent);
 }
 
 /* AI 助手按钮激活色彩 */
