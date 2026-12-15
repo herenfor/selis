@@ -176,6 +176,15 @@
 .spatial-popover h3 { color: var(--muted); font-size: var(--fs-caption); }
 .spatial-field { display: grid; gap: 8px; min-width: 0; }
 .spatial-popover .ui-segmented > button { padding-inline: 4px; }
+.spatial-popover .spatial-seasons {
+  grid-template-columns: .8fr 1fr 1.2fr 1.1fr 1fr;
+  container-type: inline-size;
+}
+.spatial-popover .ui-segmented.spatial-seasons.is-fill > button {
+  padding-inline: 1px;
+  white-space: nowrap;
+  font-size: clamp(10px, 4.35cqw, 13px);
+}
 .spatial-popover input[type="range"] { flex: 1; min-width: 0; margin: 0; cursor: pointer; }
 .spatial-popover input[type="range"] + span { min-width: 4ch; text-align: right; color: var(--muted); }
 .spatial-density { flex-wrap: wrap; min-height: 24px; }

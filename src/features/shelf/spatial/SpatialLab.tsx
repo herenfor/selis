@@ -4,7 +4,7 @@ import { Switch } from "../../../ui/controls/Switch";
 import { useUiText } from "../../../ui/localization/UiLanguageProvider";
 import { useDismissLayer } from "../../../ui/useDismissLayer";
 import {
-  CONFIRM_SPLATS, DEFAULT_SPLATS, MIN_SPLATS, SPLAT_PRESETS,
+  CONFIRM_SPLATS, DEFAULT_SPLATS, MIN_SPLATS, SPATIAL_SEASONS, SPLAT_PRESETS,
   compactCount, computeSplatAllocation, type SpatialPrefs,
 } from "./spatialTypes";
 
@@ -61,6 +61,12 @@ export function SpatialLab({ prefs, update, reset, build }: LabProps) {
           options={(["oblique", "panorama", "front"] as const).map(value => ({ value, label: t(`spatialShelf.${value}`) }))} />
           : <Segmented variant="fill" label={t("spatialShelf.camera")} value={prefs.cam} onChange={cam => update({ cam })}
             options={(["spine", "covers", "aerial"] as const).map(value => ({ value, label: t(`spatialShelf.${value}`) }))} />}
+      </div>
+      <div className="spatial-field">
+        {t("spatialShelf.season")}
+        <Segmented variant="fill" className="spatial-seasons" label={t("spatialShelf.season")} value={prefs.season}
+          onChange={season => update({ season })}
+          options={(["auto", ...SPATIAL_SEASONS] as const).map(value => ({ value, label: t(`spatialShelf.${value}`) }))} />
       </div>
       {modern && <section>
         <h3>{t("spatialShelf.cloudSection")}</h3>

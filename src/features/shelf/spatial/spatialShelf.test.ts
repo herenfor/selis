@@ -6,11 +6,13 @@ import { ShelfView, type ShelfViewProps } from "../../../ui/ShelfView";
 import type { ShelfEntry } from "../../../ui/shelf";
 import { legacyThumbnailProvider } from "../../../ui/thumbnail";
 import { SpatialShelfEngine } from "./spatialEngine";
-import { fillLandscapeRange } from "./spatialLandscape";
+import { BOAT_LAYER, PAVILION_LAYER, fillLandscapeRange, fishStart, landscapeCut } from "./spatialLandscape";
+import { PERSP_K, projectSpatial, shelfView, spatialRay } from "./spatialProjection";
+import { buildSceneryMesh } from "./spatialScenery";
 import { SOLID_VERTEX, buildShelfMesh } from "./spatialShaders";
 import {
   DEFAULT_SPATIAL_PREFS, SAFE_PERSIST_MAX_SPLATS, SPLAT_STRIDE, buildSpatialBookModel, computeSplatAllocation,
-  loadSpatialPrefs, resolveSpatialPalette, saveSpatialPrefs, splitTitle,
+  SPATIAL_SEASONS, loadSpatialPrefs, resolveSpatialPalette, resolveSpatialSeason, sanitizeSpatialPrefs, saveSpatialPrefs, splitTitle,
 } from "./spatialTypes";
 
 vi.mock("./spatialEngine");
@@ -29,6 +31,24 @@ afterEach(() => {
 });
 
 describe("spatial shelf model", () => {
+  it("uses local meteorological seasons and lets an explicit choice override the calendar", () => {
+    expect(Array.from({ length: 12 }, (_, m) => resolveSpatialSeason("auto", new Date(2028, m, 1)))).toEqual([
+      "winter", "winter", "spring", "spring", "spring", "summer", "summer", "summer", "autumn", "autumn", "autumn", "winter",
+    ]);
+    for (const season of SPATIAL_SEASONS) expect(resolveSpatialSeason(season, new Date(2028, 1, 29))).toBe(season);
+  });
+
+  it("round-trips seasonal preferences and migrates unrecognized or missing choices to auto", () => {
+    for (const season of ["auto", ...SPATIAL_SEASONS] as const) {
+      const prefs = { ...DEFAULT_SPATIAL_PREFS, season };
+      saveSpatialPrefs(prefs);
+      expect(loadSpatialPrefs()).toEqual(prefs);
+    }
+    for (const season of [undefined, null, "rain", 1, ["winter"]]) {
+      expect(sanitizeSpatialPrefs({ season, cam: "covers" })).toEqual({ ...DEFAULT_SPATIAL_PREFS, season: "auto", cam: "covers" });
+    }
+  });
+
   it("preserves the full light novel title and extracts volume tags", () => {
     const title = "转生到异世界以后".repeat(5) + "的故事";
     expect(title).toHaveLength(43);
@@ -65,12 +85,61 @@ describe("spatial shelf model", () => {
     const depths = points.filter((_, i) => i % SPLAT_STRIDE === 2);
     const kinds = points.filter((_, i) => i % SPLAT_STRIDE === 4);
     expect(depths.every((z, i) => !i || z > depths[i - 1])).toBe(true);
-    expect(new Set(kinds)).toEqual(new Set([-1, -2, -3, -4, -5, -6, -7, -8, -9]));
+    expect(new Set(kinds)).toEqual(new Set([-1, -2, -3, -4, -5, -6, -7, -8, -9, -10]));
     expect(points.every(Number.isFinite)).toBe(true);
-    const rings = kinds.filter(kind => kind === -9);
-    expect(rings.length / kinds.filter(kind => kind === -5 || kind === -9).length).toBeCloseTo(0.25, 2);
+    const cut = (percent: number) => landscapeCut(mountain, percent);
+    const layers = [
+      [0, [-6]], [1, [-1]], [18, [-2]], [25, [-4, -1]], [PAVILION_LAYER, [-4, -7]], [47, [-3]],
+      [52, [-2]], [59, [-1]], [76, [-4, -7]], [81, [-2]], [82.5, [-5]], [90.2, [-10]],
+      [92.7, [-9]], [BOAT_LAYER, [-7]], [97.5, [-8]],
+    ] as const;
+    for (const [i, [start, ids]] of layers.entries()) {
+      expect(new Set(kinds.subarray(cut(start), cut(layers[i + 1]?.[0] ?? 100)))).toEqual(new Set(ids));
+    }
+    expect(new Set(points.filter((_, i) => i % SPLAT_STRIDE === 3 && points[i + 1] === -10))).toEqual(new Set([0, 1, 2]));
     expect(kinds.filter(kind => kind === -8).length / mountain).toBeCloseTo(0.025, 3);
     expect(new Set(points.filter((_, i) => i % SPLAT_STRIDE === 0 && points[i + 4] === -9)).size).toBe(4);
+  });
+
+  it("conserves cloud coverage across density changes and streams exact mesh insertion boundaries", () => {
+    const coverage = (count: number) => {
+      const { mountain } = computeSplatAllocation(count);
+      for (const cut of [landscapeCut(mountain, PAVILION_LAYER), fishStart(mountain), landscapeCut(mountain, BOAT_LAYER)]) {
+        const all = new Float32Array(12 * SPLAT_STRIDE);
+        const split = new Float32Array(all.length);
+        fillLandscapeRange(all, cut - 6, cut + 6, mountain);
+        const n = fillLandscapeRange(split, cut - 6, cut, mountain);
+        fillLandscapeRange(split.subarray(n), cut, cut + 6, mountain);
+        expect(split).toEqual(all);
+        expect(all[5 * SPLAT_STRIDE + 2]).toBeLessThan(all[6 * SPLAT_STRIDE + 2]);
+      }
+      const start = landscapeCut(mountain, 18), end = landscapeCut(mountain, 25);
+      const fog = new Float32Array((end - start) * SPLAT_STRIDE);
+      fillLandscapeRange(fog, start, end, mountain);
+      let area = 0;
+      for (let i = 0; i < fog.length; i += SPLAT_STRIDE) area += fog[i + 6] * fog[i + 7] ** 2;
+      return area;
+    };
+    const baseline = coverage(28_000);
+    for (const budget of [1_000_000, 2_000_000]) expect(coverage(budget) / baseline).toBeCloseTo(1, 1);
+  });
+
+  it.each(["boat", "pavilion"] as const)("builds a solid %s with unit normals and a separate lamp halo", object => {
+    const { data, solidCount, glowCount } = buildSceneryMesh(object);
+    expect(data.length).toBe((solidCount + glowCount) * 12);
+    expect(solidCount).toBeGreaterThan(100);
+    expect(glowCount).toBe(1);
+    expect(data.every(Number.isFinite)).toBe(true);
+    const materials = new Set<number>();
+    let error = 0;
+    for (let i = 0; i < solidCount * 12; i += 12) {
+      materials.add(data[i + 9]);
+      error = Math.max(error, Math.abs(Math.hypot(data[i + 3], data[i + 4], data[i + 5]) - 1));
+    }
+    expect(error).toBeLessThan(1e-6);
+    expect(materials.has(4)).toBe(true);
+    expect(materials.has(5)).toBe(false);
+    expect(data[solidCount * 12 + 9]).toBe(5);
   });
 
   it("retains distinct lake depths in the 10M float buffer", () => {
@@ -160,32 +229,135 @@ function shelfProps(): ShelfViewProps {
   };
 }
 
+// Keep the real camera, row mounting and ray intersections. Only GPU calls are inert.
+async function engineHarness(prefs: typeof DEFAULT_SPATIAL_PREFS) {
+  const { SpatialShelfEngine: Engine } = await vi.importActual<typeof import("./spatialEngine")>("./spatialEngine");
+  const dom = createReactDomHarness();
+  const raf = vi.fn<(frame: FrameRequestCallback) => number>();
+  vi.stubGlobal("requestAnimationFrame", raf);
+  vi.stubGlobal("cancelAnimationFrame", vi.fn());
+  const canvas = document.createElement("canvas");
+  dom.define(Object.getPrototypeOf(canvas), "getContext", { value: () => ({ fillText: vi.fn(), fillRect: vi.fn() }) });
+  const uniform4f = vi.fn(), drawArrays = vi.fn(), deleteBuffer = vi.fn(), deleteProgram = vi.fn(), glCalls = vi.fn();
+  const weights: number[][] = [];
+  const gl = new Proxy<Partial<WebGL2RenderingContext>>({
+    POINTS: 0, TRIANGLES: 4, NO_ERROR: 0, getError: () => 0, getParameter: () => 4096, isContextLost: () => false,
+    getUniformLocation: (_, name) => name, uniform4f, drawArrays, deleteBuffer, deleteProgram,
+    uniform4fv: (name, values) => { if (String(name) === "uSeason") weights.push(Array.from(values)); },
+  }, {
+    get: (target, key) => {
+      const value = Reflect.get(target, key);
+      if (typeof value === "function") return (...args: unknown[]) => { glCalls(key, ...args); return value(...args); };
+      return value ?? ((...args: unknown[]) => { glCalls(key, ...args); return true; });
+    },
+  }) as WebGL2RenderingContext;
+  const change = vi.fn(), telemetry = vi.fn();
+  const engine = new Engine(canvas, gl, legacyThumbnailProvider, prefs, "light", {
+    onSelectionChange: change, onTelemetry: telemetry, onToast: vi.fn(), onPrefsAdjusted: vi.fn(),
+  });
+  engine.setViewport(1200, 900, 120);
+  engine.setBooks(Array.from({ length: 70 }, (_, i) => buildSpatialBookModel(entry(String(i), i), i, false, "")));
+  const frame = raf.mock.lastCall![0];
+  raf.mock.calls[0][0](0); // initial VBO build
+  return { engine, canvas, dom, frame, raf, uniform4f, weights, drawArrays, deleteBuffer, deleteProgram, glCalls, change, telemetry };
+}
+
 describe("spatial shelf integration", () => {
-  it("keeps selection through wheel easing and pan, tracking books under a stationary pointer", async () => {
-    const { SpatialShelfEngine: Engine } = await vi.importActual<typeof import("./spatialEngine")>("./spatialEngine");
-    const dom = createReactDomHarness();
-    const raf = vi.fn<(frame: FrameRequestCallback) => number>();
-    vi.stubGlobal("requestAnimationFrame", raf);
-    vi.stubGlobal("cancelAnimationFrame", vi.fn());
-    const canvas = document.createElement("canvas");
-    dom.define(Object.getPrototypeOf(canvas), "getContext", { value: () => ({ fillText: vi.fn(), fillRect: vi.fn() }) });
-    // Keep the real camera, row mounting and ray intersections. Only GPU calls are inert.
-    const uniform4f = vi.fn();
-    const gl = new Proxy<Partial<WebGL2RenderingContext>>({
-      NO_ERROR: 0, getError: () => 0, getParameter: () => 4096, isContextLost: () => false,
-      getUniformLocation: (_, name) => name, uniform4f,
-    }, {
-      get: (target, key) => Reflect.get(target, key) ?? (() => true),
-    }) as WebGL2RenderingContext;
-    const change = vi.fn();
-    const telemetry = vi.fn();
-    const engine = new Engine(canvas, gl, legacyThumbnailProvider, { ...DEFAULT_SPATIAL_PREFS, cam: "covers" }, "light", {
-      onSelectionChange: change, onTelemetry: telemetry, onToast: vi.fn(), onPrefsAdjusted: vi.fn(),
-    });
+  it("blends seasons without a VBO rebuild, restores the painter passes and releases the scenery", async () => {
+    const prefs = { ...DEFAULT_SPATIAL_PREFS, season: "spring", style: "foreedge" } as const;
+    const { engine, dom, canvas, weights, frame, raf, drawArrays, deleteBuffer, deleteProgram } = await engineHarness(prefs);
     try {
-      engine.setViewport(1200, 900, 120);
-      engine.setBooks(Array.from({ length: 70 }, (_, i) => buildSpatialBookModel(entry(String(i), i), i, false, "")));
-      const frame = raf.mock.lastCall![0];
+      frame(10);
+      expect(weights.at(-1)).toEqual([1, 0, 0, 0]);
+      const { mountain } = computeSplatAllocation(prefs.splats);
+      const edges = [0, landscapeCut(mountain, 45), fishStart(mountain), landscapeCut(mountain, 95.5), mountain, prefs.splats];
+      const pointCalls = () => drawArrays.mock.calls.filter(([mode]) => mode === 0);
+      for (let i = 0; i < edges.length - 1; i++) {
+        expect(pointCalls()).toContainEqual([0, edges[i], edges[i + 1] - edges[i]]);
+      }
+      engine.setPrefs({ ...prefs, season: "summer" });
+      frame(160); frame(310);
+      expect(weights.at(-1)).toEqual([0.5, 0.5, 0, 0]);
+      engine.setPrefs({ ...prefs, season: "autumn" });
+      frame(460); frame(610); frame(760); frame(910);
+      expect(weights.at(-1)).toEqual([0, 0, 1, 0]);
+      expect(weights.every(w => Math.abs(w.reduce((a, b) => a + b) - 1) < 1e-6)).toBe(true);
+      engine.setReduceMotion(true);
+      engine.setPrefs({ ...prefs, season: "winter" });
+      frame(915);
+      expect(weights.at(-1)).toEqual([0, 0, 0, 1]);
+      expect(deleteBuffer).not.toHaveBeenCalled();
+      canvas.dispatchEvent(new dom.window.Event("webglcontextlost", { cancelable: true }));
+      canvas.dispatchEvent(new dom.window.Event("webglcontextrestored"));
+      raf.mock.lastCall![0](920);
+      drawArrays.mockClear(); weights.length = 0;
+      frame(930);
+      expect(weights.at(-1)).toEqual([0, 0, 0, 1]);
+      expect(pointCalls()).toHaveLength(11);
+      expect(drawArrays.mock.calls.filter(([mode]) => mode === 4)).toEqual([[4, 0, 3]]);
+      engine.dispose();
+      expect(deleteBuffer).toHaveBeenCalledTimes(4);
+      expect(deleteProgram).toHaveBeenCalledTimes(4);
+    } finally { engine.dispose(); await dom.dispose(); }
+  });
+
+  it("makes all mutation and GL entry points inert after disposal", async () => {
+    const { engine, dom, glCalls } = await engineHarness(DEFAULT_SPATIAL_PREFS);
+    try {
+      engine.dispose();
+      glCalls.mockClear();
+      engine.setBooks([buildSpatialBookModel(entry("after-dispose", 1), 0, false, "")]);
+      engine.setTheme("dark");
+      engine.setPrefs({ ...DEFAULT_SPATIAL_PREFS, style: "foreedge", season: "winter" });
+      engine.setViewport(344, 600, 24);
+      engine.startSplatBuild(28_000, false);
+      engine.setProvider(legacyThumbnailProvider);
+      engine["bindPalette"]();
+      engine["mount"](0);
+      engine["uploadSlotTile"](0, undefined as never, undefined as never);
+      engine["repaintMountedBook"]("after-dispose", undefined as never);
+      expect(glCalls).not.toHaveBeenCalled();
+    } finally {
+      engine.dispose();
+      await dom.dispose();
+    }
+  });
+
+  it("closes panorama gutters and keeps a grabbed point under the cursor while panning", async () => {
+    const prefs = { ...DEFAULT_SPATIAL_PREFS, style: "foreedge" } as const;
+    const { engine, dom, frame } = await engineHarness(prefs);
+    try {
+      engine.setReduceMotion(true);
+      frame(10);
+      const [a, b] = engine["books"].slice(2, 4);
+      const width = (book: typeof a) => Math.abs(book.X[0]) + Math.abs(book.Z[0]);
+      const gap = () => b.x - a.x - (width(a) + width(b)) / 2;
+      expect(gap()).toBeCloseTo(0.34);
+      engine.setPrefs({ ...prefs, fcam: "panorama" });
+      frame(20);
+      expect(gap()).toBeCloseTo(0.052, 5);
+      expect(a.x + a.span / 2).toBeCloseTo(b.x - b.span / 2, 6);
+      engine.scrollToRow(3);
+      engine.zoom(1.85);
+      engine.orbit(-137, 81);
+      frame(30);
+      const px = 607, py = 468;
+      engine.beginPan(px, py);
+      const [x, y, z] = engine["panAnchor"];
+      const W = engine["W"];
+      const world = [0, 3, 6].map(i => W[i] * x + W[i + 1] * y + W[i + 2] * z);
+      const shelf = engine["folds"].slice(8, 12);
+      engine.pan(41, -32);
+      frame(40);
+      const [u, v] = projectSpatial(W, [world[0], world[1] + engine["folds"][9] - shelf[1], world[2] + engine["folds"][10] - shelf[2]]);
+      expect(engine["cx"] + engine["scale"] * u).toBeCloseTo(px + 41, 3);
+      expect(engine["cy"] - engine["scale"] * v).toBeCloseTo(py - 32, 3);
+    } finally { engine.dispose(); await dom.dispose(); }
+  });
+
+  it("keeps selection through wheel easing and pan, tracking books under a stationary pointer", async () => {
+    const { engine, dom, frame, change, telemetry, uniform4f } = await engineHarness({ ...DEFAULT_SPATIAL_PREFS, cam: "covers" });
+    try {
       frame(10);
       const pointer = { x: 540, y: 480 };
       const underPointer = () => engine.hitTest(pointer.x, pointer.y);
@@ -217,7 +389,7 @@ describe("spatial shelf integration", () => {
       uniform4f.mockClear();
       frame(540);
       expect(uniform4f).toHaveBeenCalledWith("mood", 0.22, 0.14, 0.06, 0);
-      expect(uniform4f).toHaveBeenCalledWith("lens", expect.any(Number), expect.any(Number), 0, expect.any(Number));
+      const frozenTime = uniform4f.mock.calls.find(([name]) => name === "lens")![3];
       expect(engine.getActiveIndex()).toBe(10);
       expect(telemetry).toHaveBeenLastCalledWith(expect.objectContaining({ centerRow: 1 }));
       engine.setPointer(pointer);
@@ -231,6 +403,7 @@ describe("spatial shelf integration", () => {
       engine.orbit(-300, 0);
       uniform4f.mockClear();
       frame(30_000);
+      expect(uniform4f).toHaveBeenCalledWith("lens", expect.any(Number), expect.any(Number), frozenTime, expect.any(Number));
       expect(engine.isOnShelf(50, 480)).toBe(false);
       expect(engine.isOnShelf(740, 480)).toBe(true);
       expect(uniform4f).toHaveBeenCalledWith("mood", 0.22, 0.14, 0.06, 0);
@@ -254,15 +427,36 @@ describe("spatial shelf integration", () => {
     });
     expect(engine.isOnShelf(250, 105)).toBe(true);
     expect(engine.isOnShelf(750, 355)).toBe(true);
-    expect(engine.isOnShelf(249, 300)).toBe(false);
-    expect(engine.isOnShelf(500, 356)).toBe(false);
+    const front = 100 / (1 - PERSP_K * 1.15);
+    expect(engine.isOnShelf(500 - 2.5 * front + 0.01, 300)).toBe(true);
+    expect(engine.isOnShelf(500 - 2.5 * front - 0.01, 300)).toBe(false);
+    expect(engine.isOnShelf(500, 300 + 0.55 * front + 0.01)).toBe(false);
     expect(engine.isOnShelf(100, 700)).toBe(true);
     // A quarter turn makes depth determine the horizontal extent.
     Object.assign(engine, { W: [0, 0, 1, 0, 1, 0, -1, 0, 0] });
-    expect(engine.isOnShelf(285, 700)).toBe(true);
-    expect(engine.isOnShelf(284, 700)).toBe(false);
-    expect(engine.isOnShelf(510, 700)).toBe(true);
-    expect(engine.isOnShelf(511, 700)).toBe(false);
+    const side = 100 / (1 - PERSP_K * 4.5);
+    expect(engine.isOnShelf(500 - 2.15 * side + 0.01, 700)).toBe(true);
+    expect(engine.isOnShelf(500 - 2.15 * side - 0.01, 700)).toBe(false);
+    expect(engine.isOnShelf(500 + 0.1 * side - 0.01, 700)).toBe(true);
+    expect(engine.isOnShelf(500 + 0.1 * side + 0.01, 700)).toBe(false);
+  });
+
+  it("inverts the long lens for rotated, off-axis book hits and picks the closest volume", async () => {
+    const { SpatialShelfEngine: Engine } = await vi.importActual<typeof import("./spatialEngine")>("./spatialEngine");
+    const engine: SpatialShelfEngine = Object.create(Engine.prototype);
+    const center = [2, 0.6, 3] as const;
+    const book = { center, model: { index: 3 }, X: [0.8, 0, 0.6], Y: [0, 1.6, 0], Z: [-0.18, 0, 0.24] };
+    for (const [yaw, tilt, scale] of [[0, 0.15, 60], [1.15, 0.49, 184], [-0.34, 1.07, 96]]) {
+      const W = shelfView(yaw, tilt);
+      const [x, y, depth] = projectSpatial(W, center);
+      const ray = spatialRay(W, x, y);
+      const behind = center.map((c, i) => c - 2 * ray.direction[i]);
+      Object.assign(engine, { W, scale, cx: 600, cy: 460, topEdge: 0, bottomEdge: 1200,
+        mounted: [book, { ...book, center: behind, model: { index: 4 } }] });
+      for (let i = 0; i < 3; i++) expect(ray.origin[i] + depth * ray.direction[i]).toBeCloseTo(center[i], 8);
+      expect(engine.hitTest(600 + scale * x, 460 - scale * y)).toBe(3);
+      expect(engine.hitTest(600 + scale * (x + 2.2), 460 - scale * y)).toBe(-1);
+    }
   });
 
   it("opens on one click or tap, preserves new-tab and menu gestures, and ignores drags", async () => {
@@ -362,11 +556,19 @@ describe("spatial shelf integration", () => {
       await dom.click(settings);
       expect(settings.getAttribute("aria-expanded")).toBe("true");
       expect(query(".spatial-popover .spatial-hint")).not.toBeNull();
-      expect(dom.container.querySelectorAll(".spatial-popover [role=radiogroup]")).toHaveLength(2);
+      expect(dom.container.querySelectorAll(".spatial-popover [role=radiogroup]")).toHaveLength(3);
+      expect(query(".spatial-seasons").getAttribute("aria-label")).toBe("时令");
+      expect(Array.from(query(".spatial-seasons").children, el => el.textContent)).toEqual(["自动", "春", "夏", "秋", "冬"]);
+      await dom.click(query(".spatial-seasons button:last-child"));
+      expect(loadSpatialPrefs().season).toBe("winter");
       await dom.click(query(".spatial-popover header button"));
       expect(engine.resetCamera).toHaveBeenCalledOnce();
       await dom.click(query(".spatial-popover [role=radio]:nth-child(2)"));
       expect(loadSpatialPrefs().style).toBe("foreedge");
+      expect(query(".spatial-seasons [aria-checked=true]").textContent).toBe("冬");
+      await dom.click(query(".spatial-seasons button:nth-child(2)"));
+      expect(loadSpatialPrefs().season).toBe("spring");
+      expect(engine.setPrefs).toHaveBeenLastCalledWith(expect.objectContaining({ style: "foreedge", season: "spring" }));
       expect(query(".spatial-popover .ui-switch [role=switch]")).not.toBeNull();
       expect(query(".spatial-presets [aria-pressed=true]").textContent).toBe("默认");
       await dom.click(settings);

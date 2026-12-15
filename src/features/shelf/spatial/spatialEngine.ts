@@ -6,7 +6,11 @@ import {
   paintBookTile,
   type BookArt,
 } from "./spatialAtlas";
-import { fillLandscapeRange } from "./spatialLandscape";
+import { PERSP_K, intersectSpatialBox, projectSpatial, shelfView, spatialRay } from "./spatialProjection";
+import {
+  BOAT, BOAT_LAYER, PAVILION_LAYER, TEMPLE, TERRACE, WATERLINE, fillLandscapeRange, fishStart, landscapeCut,
+} from "./spatialLandscape";
+import { SCENERY_FRAGMENT, SCENERY_VERTEX, buildSceneryMesh } from "./spatialScenery";
 import {
   POINT_FRAGMENT,
   POINT_VERTEX,
@@ -25,6 +29,7 @@ import {
   DEFAULT_SPLATS,
   PER_ROW,
   ROW_STEP,
+  SPATIAL_SEASONS,
   SPLAT_STRIDE,
   WIN_ROWS,
   WIN_SLOTS,
@@ -32,6 +37,7 @@ import {
   computeSplatAllocation,
   mix,
   resolveSpatialPalette,
+  resolveSpatialSeason,
   seededRandom,
   type ForeEdgeCamera,
   type SpatialBookModel,
@@ -53,6 +59,11 @@ interface GlBuffer {
 interface SplatBuffer extends GlBuffer {
   mountain: number;
   count: number;
+}
+
+interface SceneryBuffer extends GlBuffer {
+  solidCount: number;
+  glowCount: number;
 }
 
 interface LiveBook {
@@ -100,7 +111,7 @@ const CAMERA_PITCH: Record<ZheshanCamera | ForeEdgeCamera, number> = {
 const CAMERA_ANGLE: Partial<Record<ZheshanCamera | ForeEdgeCamera, number>> = {
   covers: 0.02,
   oblique: -0.87,
-  panorama: -1.36,
+  panorama: -Math.PI / 2,
   front: 1.49,
 };
 
@@ -118,6 +129,9 @@ export class SpatialShelfEngine {
   private backdrop!: GlProgram;
   private solid!: GlProgram;
   private points!: GlProgram;
+  private scenery!: GlProgram;
+  private pavilion!: SceneryBuffer;
+  private boat!: SceneryBuffer;
   private geometry!: GlBuffer;
   private atlas!: WebGLTexture;
   private poseTex!: WebGLTexture;
@@ -140,6 +154,14 @@ export class SpatialShelfEngine {
   private theme: Theme;
   private compact = false;
   private reduceMotion = false;
+  private clock = 0;
+  private swimTime = 0;
+  private panorama = 0;
+  private readonly season = new Float32Array(4);
+  private readonly seasonStart = new Float32Array(4);
+  private seasonTarget = -1;
+  private seasonBlend = 1;
+  private nextSeasonCheck = 0;
   private width = 1;
   private height = 1;
   private dpr = 1;
@@ -154,6 +176,7 @@ export class SpatialShelfEngine {
   private goal: [number, number, number, number, number] = [0, 0.193, 1, 0.58, 5];
   private panX = 0;
   private panY = 0;
+  private panAnchor: [number, number, number] = [0, 0, 0];
   private scrollX = 0;
   private scrollY = 0;
   private lastScrollX = 0;
@@ -201,6 +224,8 @@ export class SpatialShelfEngine {
     this.canvas = canvas;
     this.gl = gl;
     this.prefs = { ...initialPrefs };
+    this.updateSeason(0.6);
+    this.panorama = Number(initialPrefs.fcam === "panorama");
     this.theme = theme;
     this.cb = cb;
     this.mesh = buildShelfMesh();
@@ -227,6 +252,7 @@ export class SpatialShelfEngine {
       this.emitTelemetry();
     };
     this.onContextRestored = () => {
+      if (this.disposed) return;
       this.contextLost = false;
       this.initGL(DEFAULT_SPLATS, false);
       this.prefs.splats = DEFAULT_SPLATS;
@@ -244,19 +270,22 @@ export class SpatialShelfEngine {
   }
 
   setProvider(provider: ThumbnailProvider): void {
+    if (this.disposed) return;
     this.loader.setProvider(provider);
   }
 
   setTheme(theme: Theme): void {
+    if (this.disposed) return;
     if (this.theme === theme) return;
     this.theme = theme;
     if (!this.contextLost) this.bindPalette();
   }
 
   private bindPalette(): void {
+    if (this.disposed) return;
     const gl = this.gl;
     const { base, ink, gilt, paper, night, warm, custom } = resolveSpatialPalette(this.theme);
-    for (const { handle, u } of [this.backdrop, this.solid, this.points]) {
+    for (const { handle, u } of [this.backdrop, this.solid, this.points, this.scenery]) {
       gl.useProgram(handle);
       gl.uniform4f(u.uBase, ...base, night ? 1 : 0);
       gl.uniform4f(u.uInk, ...ink, warm ? 1 : 0);
@@ -270,6 +299,7 @@ export class SpatialShelfEngine {
   }
 
   setViewport(width: number, height: number, topInset: number, toolsDocked = false): void {
+    if (this.disposed) return;
     this.width = Math.max(1, width);
     this.height = Math.max(1, height);
     this.compact = width <= 760;
@@ -292,8 +322,10 @@ export class SpatialShelfEngine {
   }
 
   setPrefs(next: SpatialPrefs): void {
+    if (this.disposed) return;
     const styleChanged = next.style !== this.prefs.style;
     const camChanged = next.cam !== this.prefs.cam || next.fcam !== this.prefs.fcam;
+    if (this.prefs.season !== next.season) this.nextSeasonCheck = 0;
     this.prefs = { ...next };
 
     if (styleChanged) {
@@ -306,7 +338,25 @@ export class SpatialShelfEngine {
     }
   }
 
+  private updateSeason(dt: number): void {
+    const now = Date.now();
+    if (now >= this.nextSeasonCheck) {
+      this.nextSeasonCheck = this.prefs.season === "auto" ? now + 60_000 : Infinity;
+      const target = SPATIAL_SEASONS.indexOf(resolveSpatialSeason(this.prefs.season));
+      if (target !== this.seasonTarget) {
+        this.seasonStart.set(this.season);
+        this.seasonTarget = target;
+        this.seasonBlend = 0;
+      }
+    }
+    if (this.seasonBlend === 1) return;
+    const t = this.seasonBlend = this.reduceMotion ? 1 : Math.min(1, this.seasonBlend + dt / 0.6);
+    const weight = t * t * (3 - 2 * t);
+    for (let i = 0; i < 4; i++) this.season[i] = mix(this.seasonStart[i], Number(i === this.seasonTarget), weight);
+  }
+
   setBooks(models: readonly SpatialBookModel[]): void {
+    if (this.disposed) return;
     if (models.length === this.books.length && models.every((m, i) => m.id === this.books[i].model.id)) {
       this.books.forEach((book, i) => { book.model = models[i]; });
       if (!this.contextLost) this.mount(this.centerRow);
@@ -435,22 +485,40 @@ export class SpatialShelfEngine {
     this.goal[1] = clamp(this.goal[1] + dy * 0.004, 0.05, 1.39);
   }
 
+  beginPan(x: number, y: number): void {
+    if (this.disposed) return;
+    const px = (x - this.cx) / this.scale, py = (this.cy - y) / this.scale;
+    const ray = spatialRay(this.W, px, py);
+    const z = this.pickBook(ray).depth ?? this.shelfDepth(ray) ?? 0;
+    const w = 1 - PERSP_K * z;
+    this.panAnchor = [px * w, py * w, z];
+  }
+
   pan(dx: number, dy: number, touch = false): void {
-    const [yaw, tilt, zoom, depth] = this.camera;
-    const scale = Math.max(1, this.scale);
+    if (!this.rows.length) return;
+    const [, , zoom, depth] = this.camera;
     const last = this.rows.length - 1;
-    // Invert the projected row spacing, including the inset at the ends of the shelf.
-    const rowHeight = ROW_STEP * Math.cos(tilt) + depth * Math.cos(yaw) * Math.sin(tilt);
+    // Solve (y + delta * rowY) / (w - K * delta * rowZ) at the grabbed depth.
+    const [x, y, z] = this.panAnchor;
+    const w = 1 - PERSP_K * z;
+    const rowX = -depth * this.W[6];
+    const rowY = ROW_STEP * this.W[4] - depth * this.W[7];
+    const rowZ = ROW_STEP * this.W[5] - depth * this.W[8];
+    const target = y / w + this.panY - dy / this.scale;
     const inset = this.rowFocus(0, zoom);
     const focus = this.rowFocus(this.scrollY / ROW_STEP, zoom);
-    const next = focus + (this.panY - dy / scale) / rowHeight;
+    const next = focus + (target * w - y) / Math.max(0.001, rowY + PERSP_K * target * rowZ);
     const bounded = clamp(next, inset, last - inset);
+    const delta = bounded - focus;
+    this.panAnchor = [x + rowX * delta, y + rowY * delta, z + rowZ * delta];
+    const dest = this.panAnchor;
+    const nextW = 1 - PERSP_K * dest[2];
     const row = this.rowFocus(bounded, zoom, true);
     const overscan = Math.max(0, this.goal[2] - 1) * 1.4;
-    this.panY = clamp((next - bounded) * rowHeight, -overscan, overscan);
+    this.panY = clamp(target - dest[1] / nextW, -overscan, overscan);
     this.scrollY = this.targetScrollY = row * ROW_STEP;
     const limitX = this.maxPanX(this.goal[2]);
-    this.panX = this.scrollX = clamp(this.scrollX - dx / scale + (bounded - focus) * depth * Math.sin(yaw), -limitX, limitX);
+    this.panX = this.scrollX = clamp(this.scrollX - dx / this.scale + dest[0] / nextW - x / w, -limitX, limitX);
     if (touch && !this.zoomed) this.goal[1] = clamp(this.goal[1] + dy * 0.001, 0.05, 1.39);
   }
 
@@ -459,29 +527,35 @@ export class SpatialShelfEngine {
     return Math.min(room < 340 ? 0.22 : 1, Math.max(0, (this.rows.length - 1) * 0.5));
   }
 
-  private fitMetrics(tilt: number, depth: number, half: number) {
-    const st = Math.sin(tilt);
-    const ct = Math.cos(tilt);
+  private fitMetrics(view: ArrayLike<number>, depth: number, half: number) {
     const edge = this.rowEdge();
-    const reach = edge * (ROW_STEP * ct + depth * st);
-    const peak = reach + 1.95 * ct + 0.78 * st;
-    const foot = reach + 0.57 * ct + 1.1 * st;
-    const room = this.bottomEdge - this.topEdge;
     const fullSpan = 2 * half + 0.3;
-    const span = this.compact ? Math.min(fullSpan, Math.max(4.4, this.width / 72)) : fullSpan;
-    const baseScale = Math.min(
+    const fittingHalf = this.compact ? Math.min(fullSpan, Math.max(4.4, this.width / 72)) / 2 : fullSpan / 2;
+    let peak = 0, foot = 0, reach = 0, fit = 0;
+    for (const r of [-edge, edge]) for (const x of [-1, 1]) {
+      for (const y of [-0.6, 1.95]) for (const z of [-1.03, 1.11]) {
+        const q = projectSpatial(view, [x * fittingHalf, y - r * ROW_STEP, z + r * depth]);
+        peak = Math.max(peak, q[1]); foot = Math.max(foot, -q[1]);
+        fit = Math.max(fit, Math.abs(q[0]));
+        reach = Math.max(reach, this.compact ? Math.abs(projectSpatial(view, [x * half, y - r * ROW_STEP, z + r * depth])[0]) : fit);
+      }
+    }
+    const room = this.bottomEdge - this.topEdge;
+    const span = 2 * fit;
+    const fittedScale = Math.min(
       (this.width - (this.compact ? 0 : 124)) / span,
       Math.max(145, room) / (peak + foot),
     );
-    return { peak, foot, baseScale };
+    const baseScale = fittedScale * (1 + (this.compact ? 0.025 : 0.055) * this.panorama);
+    return { peak, foot, baseScale, reach };
   }
 
   private maxPanX(zoom: number): number {
-    const [, tilt, , depth, half] = this.goal;
-    const { baseScale } = this.fitMetrics(tilt, depth, half);
+    const [yaw, tilt, , depth, half] = this.goal;
+    const { baseScale, reach } = this.fitMetrics(shelfView(yaw, tilt), depth, half);
     const projectedScale = Math.max(1, baseScale * zoom);
-    const fit = Math.max(0, half - (this.width - (this.compact ? 16 : 124)) / (2 * projectedScale));
-    return zoom > 1.05 ? Math.max(fit + 1.0, half * 0.9) : fit;
+    const fit = Math.max(0, reach - (this.width - (this.compact ? 16 : 124)) / (2 * projectedScale));
+    return zoom > 1.05 ? Math.max(fit + 1.0, reach * 0.9) : fit;
   }
 
   private rowFocus(row: number, zoom: number, inverse = false): number {
@@ -509,66 +583,41 @@ export class SpatialShelfEngine {
     this.cb.onSelectionChange(this.active, this.hover);
   }
 
-  /** Orthographic ray intersection against mounted book bounding boxes. */
+  /** Perspective ray intersection against mounted book bounding boxes. */
   hitTest(x: number, y: number): number {
     if (y < this.topEdge || y > this.bottomEdge) return -1;
-    const dx = (x - this.cx) / Math.max(1, this.scale);
-    const dy = (this.cy - y) / Math.max(1, this.scale);
-    let hitId = -1;
-    let nearest = -Infinity;
-    const W = this.W;
+    return this.pickBook(spatialRay(this.W, (x - this.cx) / this.scale, (this.cy - y) / this.scale)).hitId;
+  }
 
+  private pickBook(ray: ReturnType<typeof spatialRay>) {
+    let hitId = -1, nearest = -Infinity;
     for (const b of this.mounted) {
-      let lo = -Infinity;
-      let hi = Infinity;
-      for (const axis of [b.X, b.Y, b.Z] as const) {
-        let origin = 0;
-        let dir = 0;
-        let lenSq = 0;
-        for (let i = 0; i < 3; i++) {
-          origin += (W[i * 3] * dx + W[i * 3 + 1] * dy - b.center[i]) * axis[i];
-          dir += W[i * 3 + 2] * axis[i];
-          lenSq += axis[i] * axis[i];
-        }
-        const end = axis === b.Z ? 0 : 0.5;
-        if (Math.abs(dir) < 1e-6) {
-          if (origin >= (end - 1) * lenSq && origin <= end * lenSq) continue;
-          lo = Infinity;
-          break;
-        }
-        const a = ((end - 1) * lenSq - origin) / dir;
-        const c = (end * lenSq - origin) / dir;
-        lo = Math.max(lo, Math.min(a, c));
-        hi = Math.min(hi, Math.max(a, c));
-      }
-      if (hi >= lo && hi > nearest) {
-        nearest = hi;
+      const depth = intersectSpatialBox(ray, b.center, [b.X, b.Y, b.Z]);
+      if (depth !== null && depth > nearest) {
+        nearest = depth;
         hitId = b.model.index;
       }
     }
-    return hitId;
+    return { hitId, depth: hitId === -1 ? null : nearest };
   }
 
   isOnShelf(x: number, y: number, book = this.hitTest(x, y)): boolean {
     if (book >= 0) return true;
-    const { W, scale, cx, cy, folds } = this;
-    return this.visibleRows.some((row, i) => {
-      const half = row.half + 0.5;
-      const shelfY = folds[i * 4 + 1], shelfZ = folds[i * 4 + 2];
-      let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
-      for (const u of [-half, half]) for (const v of [shelfY - 0.55, shelfY + 1.95]) {
-        for (const w of [shelfZ - 1.1, shelfZ + 1.15]) {
-          const px = cx + scale * (W[0] * u + W[3] * v + W[6] * w);
-          const py = cy - scale * (W[1] * u + W[4] * v + W[7] * w);
-          left = Math.min(left, px); right = Math.max(right, px);
-          top = Math.min(top, py); bottom = Math.max(bottom, py);
-        }
-      }
-      return x >= left && x <= right && y >= top && y <= bottom;
-    });
+    return this.shelfDepth(spatialRay(this.W, (x - this.cx) / this.scale, (this.cy - y) / this.scale)) !== null;
+  }
+
+  private shelfDepth(ray: ReturnType<typeof spatialRay>) {
+    let nearest: number | null = null;
+    for (const [i, row] of this.visibleRows.entries()) {
+      const depth = intersectSpatialBox(ray, [0, this.folds[i * 4 + 1], this.folds[i * 4 + 2]],
+        [[1, 0, 0], [0, 1, 0], [0, 0, 1]], [-row.half - 0.5, -0.55, -1.1], [row.half + 0.5, 1.95, 1.15]);
+      if (depth !== null && (nearest === null || depth > nearest)) nearest = depth;
+    }
+    return nearest;
   }
 
   cancelBuild(): void {
+    if (this.disposed) return;
     this.discardBuild();
     if (!this.splats) this.startSplatBuild(DEFAULT_SPLATS, false);
     this.emitTelemetry();
@@ -581,6 +630,7 @@ export class SpatialShelfEngine {
   }
 
   startSplatBuild(total: number, highPerf: boolean): void {
+    if (this.disposed) return;
     this.discardBuild();
     if (this.contextLost) return;
     if (this.splats && this.splats.count === total) {
@@ -596,6 +646,7 @@ export class SpatialShelfEngine {
     const data = new Float32Array(Math.min(total, BUILD_CHUNK) * SPLAT_STRIDE);
     try {
       this.pendingSplats = this.createBuffer([4, 4]);
+      while (gl.getError() !== gl.NO_ERROR) { /* clear errors left by a prior canvas owner */ }
       gl.bufferData(gl.ARRAY_BUFFER, total * SPLAT_STRIDE * data.BYTES_PER_ELEMENT, gl.STATIC_DRAW);
     } catch {
       return this.handleBuildFailure(total);
@@ -606,14 +657,14 @@ export class SpatialShelfEngine {
     const bookSpan = total - mountain;
     let cursor = 0;
 
-    const putDot = (x: number, y: number, id: number, f: number, crest: number, size: number) => {
+    const putDot = (x: number, y: number, id: number, f: number, leaf: number, size: number) => {
       data[cursor++] = x;
       data[cursor++] = y;
       data[cursor++] = -0.051 - 0.898 * f;
       data[cursor++] = 0;
       data[cursor++] = id;
       data[cursor++] = f;
-      data[cursor++] = crest;
+      data[cursor++] = leaf;
       data[cursor++] = size;
     };
 
@@ -627,17 +678,17 @@ export class SpatialShelfEngine {
         const offset = Math.ceil((sheet * n) / layers);
         const k = p - first - offset;
         const m = Math.max(1, Math.ceil(((sheet + 1) * n) / layers) - offset);
-        const f = layers > 2 ? sheet / (layers - 2) : 0.5;
+        const f = sheet / (layers - 2);
         const x = -0.46 + rand() * 0.94;
         const y = (rand() - 0.5) * 0.94;
-        const edge = Math.round(m * 0.47);
+        const edge = Math.round(m * 0.78);
         const top = Math.round(m * 0.13);
-        const contour = Math.max(1, Math.round(m * 0.26));
         const sz = 0.92 + 0.16 * rand();
-        if (sheet === layers - 1) putDot(0.48, (0.94 * k) / Math.max(1, m - 1) - 0.47, id, rand(), 3, 4.5 * sz);
-        else if (k < edge) putDot(0.48, (0.94 * (k + rand() * 0.7)) / Math.max(1, edge) - 0.47, id, f, 0, 4.5 * sz);
-        else if (k < edge + top) putDot(x, 0.47, id, f, 0, 3.8 * sz);
-        else if (k < edge + top + contour) putDot(0.48, (rand() - 0.57) * 0.024, id, clamp(f + (rand() - 0.5) / layers), k % 3 ? 1 : 2, 4.9 * sz);
+        if (sheet === layers - 1) putDot(0.485, (0.94 * k) / Math.max(1, m - 1) - 0.47, id, rand(), 1, 10 * sz);
+        else if (k < edge) {
+          const offsetY = (sheet * 0.618034) % 1 * 0.7 + rand() * 0.3;
+          putDot(0.48 + 0.002 * Math.sin(sheet * 7), 0.94 * (k + offsetY) / edge - 0.47, id, f, 0, 7.2 * sz);
+        } else if (k < edge + top) putDot(x, 0.47, id, f, 0, 3.8 * sz);
         else putDot(x, y, id, f, 0, 3.3 * sz);
       }
     };
@@ -715,7 +766,7 @@ export class SpatialShelfEngine {
     const u: Record<string, WebGLUniformLocation | null> = {};
     gl.useProgram(handle);
     for (const name of ["screen", "lens", "scene", "sky", "bounds", "view", "shelves", "details", "dots", "mood",
-      "uBase", "uInk", "uGilt", "uPaper"]) {
+      "uBase", "uInk", "uGilt", "uPaper", "uSeason", "panorama", "scenery", "swimTime"]) {
       u[name] = gl.getUniformLocation(handle, name);
     }
     for (const [unit, name] of ["art", "poses", "decals"].entries()) {
@@ -728,7 +779,11 @@ export class SpatialShelfEngine {
     const gl = this.gl;
     const vao = gl.createVertexArray();
     const vbo = gl.createBuffer();
-    if (!vao || !vbo) throw new Error("buffer allocation failed");
+    if (!vao || !vbo) {
+      gl.deleteVertexArray(vao);
+      gl.deleteBuffer(vbo);
+      throw new Error("buffer allocation failed");
+    }
     const stride = sizes.reduce((a, b) => a + b, 0) * 4;
     gl.bindVertexArray(vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
@@ -760,13 +815,23 @@ export class SpatialShelfEngine {
   }
 
   private initGL(initialSplats: number, highPerf: boolean): void {
+    if (this.disposed) return;
     const gl = this.gl;
     this.backdrop = this.compileProgram(SKY_VERTEX, SKY_FRAGMENT);
     this.solid = this.compileProgram(SOLID_VERTEX, SOLID_FRAGMENT);
     this.points = this.compileProgram(POINT_VERTEX, POINT_FRAGMENT);
+    this.scenery = this.compileProgram(SCENERY_VERTEX, SCENERY_FRAGMENT);
     this.bindPalette();
     this.geometry = this.createBuffer([3, 3, 2, 1]);
     gl.bufferData(gl.ARRAY_BUFFER, this.mesh.data, gl.STATIC_DRAW);
+    const uploadScenery = (object: "pavilion" | "boat"): SceneryBuffer => {
+      const { data, solidCount, glowCount } = buildSceneryMesh(object);
+      const buffer = this.createBuffer([3, 3, 3, 1, 1, 1]);
+      gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+      return { ...buffer, solidCount, glowCount };
+    };
+    this.pavilion = uploadScenery("pavilion");
+    this.boat = uploadScenery("boat");
 
     const atlasW = Math.min(4096, gl.getParameter(gl.MAX_TEXTURE_SIZE) as number);
     const side = Math.floor((ATLAS_CELL_H * atlasW) / 4096);
@@ -804,6 +869,7 @@ export class SpatialShelfEngine {
   }
 
   private uploadSlotTile(slot: number, book: SpatialBookModel, art: BookArt): void {
+    if (this.disposed) return;
     paintBookTile(this.plateCtx, book, art);
     if (this.tile !== this.plate) {
       this.tile.getContext("2d")?.drawImage(this.plate, 0, 0, this.tile.width, this.tile.height);
@@ -831,6 +897,7 @@ export class SpatialShelfEngine {
   }
 
   private mount(row: number): void {
+    if (this.disposed) return;
     this.centerRow = row;
     this.visibleRows = this.rows.slice(Math.max(0, row - 2), row + 3);
     this.mounted = this.visibleRows.flatMap((r) => r.books);
@@ -887,7 +954,7 @@ export class SpatialShelfEngine {
       const gaps = row.books.map((b, i) => {
         const face = i === feature || (n >= 4 && i === other);
         b.turn = fixedAngle ?? (aerial ? 1.475 : face ? 0.045 + 0.32 * rand() : 1.36 + 0.17 * rand());
-        const gap = modern ? (key === "front" ? 0.118 : 0.34) : covers ? 0.127 : aerial ? 0.335 : face ? 0.31 : 0.073 + 0.18 * rand();
+        const gap = modern ? (key === "front" ? 0.118 : key === "panorama" ? 0.052 : 0.34) : covers ? 0.127 : aerial ? 0.335 : face ? 0.31 : 0.073 + 0.18 * rand();
         b.span = b.model.w * Math.cos(b.turn) + b.model.d * Math.abs(Math.sin(b.turn));
         return i === n - 1 ? 0 : gap;
       });
@@ -899,14 +966,20 @@ export class SpatialShelfEngine {
       row.books.forEach((b, i) => {
         b.home = x + b.span * 0.5;
         x += b.span + gaps[i];
-        b.span += ((gaps[i - 1] || 0) + gaps[i]) * 0.5;
+        // Each painted interval meets the next one midway through the gutter.
+        b.span += gaps[i] || gaps[i - 1] || 0;
         if (snap || Math.abs(b.row - this.centerRow) > 2) {
           b.x = b.home;
           b.a = b.turn;
         }
       });
     }
-    if (snap) this.camera = [...this.goal] as typeof this.camera;
+    if (snap) {
+      this.camera = [...this.goal] as typeof this.camera;
+      this.panorama = Number(key === "panorama");
+    }
+    const limit = this.maxPanX(this.goal[2]);
+    this.panX = clamp(this.panX, -limit, limit);
   }
 
   private centerSelection(): void {
@@ -914,18 +987,19 @@ export class SpatialShelfEngine {
     if (!book) return;
     this.scrollToRow(book.row);
     const limitX = this.maxPanX(this.goal[2]);
-    this.panX = clamp(book.home * Math.cos(this.goal[0]), -limitX, limitX);
+    const [yaw, tilt, zoom, depth] = this.goal;
+    const row = book.row - this.rowFocus(book.row, zoom);
+    const [x] = projectSpatial(shelfView(yaw, tilt), [book.home, book.model.h * 0.5 - row * ROW_STEP, row * depth]);
+    this.panX = clamp(x, -limitX, limitX);
   }
 
   private placeBooks(dt: number): void {
     const ease = this.reduceMotion ? 1 : 1 - Math.exp(-dt * 12);
+    const viewChanged = this.camera.some((value, i) => Math.abs(value - this.goal[i]) > 0.00001);
+    this.panorama = mix(this.panorama, Number(this.prefs.style === "foreedge" && this.prefs.fcam === "panorama"), ease);
     for (let i = 0; i < 5; i++) this.camera[i] = mix(this.camera[i], this.goal[i], ease);
     const [yaw, tilt, zoom, depth, half] = this.camera;
-    const sy = Math.sin(yaw);
-    const cyaw = Math.cos(yaw);
-    const st = Math.sin(tilt);
-    const ct = Math.cos(tilt);
-    this.W.set([cyaw, -sy * st, sy * ct, 0, ct, st, -sy, -cyaw * st, cyaw * ct]);
+    this.W.set(shelfView(yaw, tilt));
 
     this.scrollY = mix(this.scrollY, this.targetScrollY, ease);
     if (Math.abs(this.scrollY - this.targetScrollY) < 0.001) this.scrollY = this.targetScrollY;
@@ -937,7 +1011,7 @@ export class SpatialShelfEngine {
     }
 
     const focus = this.rowFocus(t, zoom);
-    const { peak, foot, baseScale } = this.fitMetrics(tilt, depth, half);
+    const { peak, foot, baseScale } = this.fitMetrics(this.W, depth, half);
 
     this.scale = baseScale * zoom;
     this.scrollX = mix(this.scrollX, this.panX, ease);
@@ -987,7 +1061,7 @@ export class SpatialShelfEngine {
       this.stateBuf.set([b.Z[0], b.Z[1], b.Z[2], b.swing], 768 + sOff);
     }
 
-    const moved = this.scrollY !== this.lastScrollY || this.scrollX !== this.lastScrollX || zoom !== this.lastZoom;
+    const moved = viewChanged || this.scrollY !== this.lastScrollY || this.scrollX !== this.lastScrollX || zoom !== this.lastZoom;
     if (this.pointerPos && moved) this.setPointer(this.pointerPos);
     this.lastScrollX = this.scrollX;
     this.lastScrollY = this.scrollY;
@@ -999,8 +1073,14 @@ export class SpatialShelfEngine {
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 64, 4, gl.RGBA, gl.FLOAT, this.stateBuf);
   }
 
-  private draw(time: number, dt: number): void {
+  private draw(dt: number): void {
     this.placeBooks(dt);
+    this.updateSeason(dt);
+    if (!this.reduceMotion) {
+      this.clock += dt;
+      this.swimTime += dt * (1 - 0.42 * this.season[2]);
+    }
+    const time = this.clock;
     const gl = this.gl;
     const modern = this.prefs.style === "foreedge";
     const moon = this.compact ? 15 : 23;
@@ -1020,33 +1100,61 @@ export class SpatialShelfEngine {
     const bindCommon = (prog: GlProgram) => {
       gl.useProgram(prog.handle);
       gl.uniform4f(prog.u.screen, this.width, this.height, this.cx, this.height - this.cy);
-      gl.uniform4f(prog.u.lens, this.scale, this.dpr, this.reduceMotion ? 0 : time, this.scrollY / ROW_STEP);
+      gl.uniform4f(prog.u.lens, this.scale, this.dpr, time, this.scrollY / ROW_STEP);
+      gl.uniform4fv(prog.u.uSeason, this.season);
       gl.uniform4f(prog.u.scene, this.theme === "gray" ? 1 : 0, modern ? 1 : 0, this.camera[0], this.camera[1] - 0.215);
       gl.uniform4f(prog.u.sky, this.width * (this.compact ? 0.72 : 0.676), this.skyTop + moon + 15, moon, scenicPan);
-      if (prog !== this.solid) {
-        gl.uniform4f(prog.u.mood, jade, dusk, violet, wind);
-        gl.uniform4f(prog.u.dots, dotScale, this.prefs.dotScale, this.prefs.trace ? 1 : 0, mono);
-      }
+      if (prog === this.scenery) return;
+      gl.uniform4f(prog.u.mood, jade, dusk, violet, wind);
+      gl.uniform4f(prog.u.dots, dotScale, this.prefs.dotScale, this.prefs.trace ? 1 : 0, mono);
       if (prog === this.backdrop) return;
+      gl.uniform1f(prog.u.panorama, this.panorama);
+      if (prog === this.points) gl.uniform1f(prog.u.swimTime, this.swimTime);
       gl.uniform3f(prog.u.bounds, this.topEdge, this.bottomEdge, Math.min(1, this.camera[2]));
       gl.uniformMatrix3fv(prog.u.view, false, this.W);
       if (prog === this.solid) gl.uniform4fv(prog.u.shelves, this.folds);
     };
 
-    gl.clear(gl.DEPTH_BUFFER_BIT);
     gl.disable(gl.DEPTH_TEST);
     gl.bindVertexArray(null);
     bindCommon(this.backdrop);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
     if (modern && this.splats) {
+      const { vao, mountain } = this.splats;
+      const pavilion = landscapeCut(mountain, PAVILION_LAYER);
+      const reflection = fishStart(mountain);
+      const boat = landscapeCut(mountain, BOAT_LAYER);
+      const pointLayer = (start: number, end: number) => {
+        gl.useProgram(this.points.handle);
+        gl.bindVertexArray(vao);
+        gl.drawArrays(gl.POINTS, start, end - start);
+      };
+      const object = (mesh: SceneryBuffer, mirror = false) => {
+        const afloat = mesh === this.boat;
+        gl.useProgram(this.scenery.handle);
+        gl.uniform4f(this.scenery.u.scenery, afloat ? BOAT : TEMPLE, afloat ? WATERLINE : TERRACE, Number(afloat), Number(mirror));
+        gl.bindVertexArray(mesh.vao);
+        gl.clear(gl.DEPTH_BUFFER_BIT);
+        gl.enable(gl.DEPTH_TEST);
+        gl.drawArrays(gl.POINTS, 0, mesh.solidCount);
+        gl.disable(gl.DEPTH_TEST);
+        gl.drawArrays(gl.POINTS, mesh.solidCount, mesh.glowCount);
+      };
+      bindCommon(this.scenery);
       bindCommon(this.points);
-      gl.bindVertexArray(this.splats.vao);
-      gl.drawArrays(gl.POINTS, 0, this.splats.mountain);
+      pointLayer(0, pavilion);
+      object(this.pavilion);
+      pointLayer(pavilion, reflection);
+      object(this.boat, true);
+      pointLayer(reflection, boat);
+      object(this.boat);
+      pointLayer(boat, mountain);
     }
 
     if (this.visibleRows.length === 0) return;
 
+    gl.clear(gl.DEPTH_BUFFER_BIT);
     bindCommon(this.solid);
     gl.bindVertexArray(this.geometry.vao);
     const drawPart = (section: MeshSection, instances = WIN_SLOTS) => {
@@ -1061,7 +1169,9 @@ export class SpatialShelfEngine {
     drawPart("shadow");
     gl.depthMask(true);
     drawPart("bindings");
-    if (!modern) drawPart("paper");
+    if (modern) gl.depthMask(false);
+    drawPart("paper");
+    if (modern) gl.depthMask(true);
     drawPart("markers");
 
     if (modern && this.splats) {
@@ -1085,7 +1195,7 @@ export class SpatialShelfEngine {
       return;
     }
 
-    this.draw(ms * 0.001, Math.min(elapsed * 0.001, 0.18));
+    this.draw(Math.min(elapsed * 0.001, 0.18));
     this.fpsFrames++;
     if (ms - this.fpsMarkMs >= 500) {
       const fps = Math.round((1000 * this.fpsFrames) / (ms - this.fpsMarkMs));
@@ -1127,12 +1237,15 @@ export class SpatialShelfEngine {
     if (!this.gl.isContextLost()) {
       if (this.splats) this.deleteBuffer(this.splats);
       this.deleteBuffer(this.geometry);
+      this.deleteBuffer(this.pavilion);
+      this.deleteBuffer(this.boat);
       this.gl.deleteTexture(this.atlas);
       this.gl.deleteTexture(this.poseTex);
       this.gl.deleteTexture(this.decalsTex);
       this.gl.deleteProgram(this.backdrop.handle);
       this.gl.deleteProgram(this.solid.handle);
       this.gl.deleteProgram(this.points.handle);
+      this.gl.deleteProgram(this.scenery.handle);
     }
   }
 }

@@ -1,9 +1,24 @@
 import { clamp, mix } from "./spatialTypes";
 
-const BASE = 9_392;
-const TEMPLE = 0.092, PLUM = TEMPLE + 0.044, PINE = 0.895, BOAT = 0.115;
-const TERRACE = 0.245, CRAG = 0.43, SHORE = 0.68;
-const DROPS = [[BOAT, 0.803], [0.38, 0.915], [0.64, 0.767], [0.84, 0.883]];
+const BASE = 9_388;
+export const TEMPLE = 0.092, TERRACE = 0.245, BOAT = 0.115, WATERLINE = 0.8;
+const PLUM = TEMPLE + 0.036, PINE = 0.895, CRAG = 0.43, SHORE = 0.68;
+const DROPS = [[BOAT, WATERLINE], [0.38, 0.915], [0.64, 0.767], [0.84, 0.883]];
+const CLOUDS = [0.19, 0.245, 0.29, 0.325, 0.39, 0.52, 0.675, 0.8, 0.86, 0.91, 0.95, 1.015];
+const MID_CLOUDS = [0.01, 0.072, 0.15, 0.23, 0.37, 0.56, 0.72, 0.78, 0.84, 0.895, 0.99];
+export const PAVILION_LAYER = 45, BOAT_LAYER = 95.5;
+
+// First index whose bin midpoint belongs to the next painter's layer.
+export function landscapeCut(count: number, percent: number) {
+  return Math.ceil(count * percent / 100 - 0.5);
+}
+
+// A densely overdrawn, translucent brush runs out of precision on RGBA8. Spend
+// excess samples on the surrounding lake rather than rounding each dab to zero.
+export function fishStart(count: number) {
+  return landscapeCut(count, 92.7) - Math.min(1_600, landscapeCut(count, 92.7) - landscapeCut(count, 90.2));
+}
+
 const { abs, atan, cos, sin, sqrt } = Math;
 
 // Limb height, reach, crown height and half-width, from back to front.
@@ -26,7 +41,7 @@ function height(x: number, depth: number, tier: number) {
     + 0.005 * abs(sin(37 * a - 7 * depth));
   let y: number;
   if (tier === 0) {
-    y = 0.015 + folds - 0.37 * mound(x - 0.31, 0.072) - 0.323 * mound(x - 0.91, 0.085)
+    y = 0.11 + folds - 0.195 * mound(x - 0.31, 0.072) - 0.19 * mound(x - 0.91, 0.085)
       + 0.13 * mound(x - TEMPLE, 0.06)
       + 0.115 * mound(x - 0.68, 0.11);
   } else if (tier === 1) {
@@ -52,6 +67,14 @@ export function fillLandscapeRange(data: Float32Array, start: number, end: numbe
   const radiusScale = clamp(densityRatio ** -0.30, 0.16, 1.12);
   const effRadius = Math.max(0.28, radiusScale);
   const alphaScale = clamp((densityRatio * effRadius * effRadius) ** -0.48, 0.11, 1);
+  // Conserve integrated opacity (count × area × alpha) for broad washes and fish.
+  const fogScale = densityRatio ** -0.39;
+  const fish = fishStart(mountain);
+  const fishDensity = Math.max(1, (landscapeCut(mountain, 92.7) - fish) / (BASE * 0.025));
+  const fishScale = fishDensity ** -0.34;
+  const weatherStart = landscapeCut(mountain, 97.5);
+  const weatherCount = mountain - weatherStart;
+  const flakes = Math.min(weatherCount, Math.round(240 * densityRatio ** 0.33));
   let cursor = 0;
   for (let i = start; i < end; i++) {
     // A low-discrepancy sequence across each depth slice, independent of chunk boundaries.
@@ -60,23 +83,21 @@ export function fillLandscapeRange(data: Float32Array, start: number, end: numbe
     const r = (Math.imul(i, 0x9e3779b1) >>> 0) / 4294967296;
     const s = u * 2 - 1;
     let x = 0.5 + s * 0.64, angle = 0;
-    let y: number, z: number, kind: number, tone: number, alpha: number, size: number;
+    let y: number, kind: number, tone: number, alpha: number, size: number;
     if (p < 1) {
       // Five curved pairs of wings. Tone also measures the distance to the wing tip.
       const bird = Math.floor(p * 5) - 2;
       const wing = abs(s);
       kind = -6;
-      z = 0.03 + p * 0.02;
       x = 0.46 + 0.029 * bird + 0.011 * s;
-      y = -0.05 + 0.018 * abs(bird) - 0.012 * wing * (2 - wing) + 0.003 * s + 0.002 * v;
+      y = 0.045 + 0.018 * abs(bird) - 0.012 * wing * (2 - wing) + 0.003 * s + 0.002 * v;
       angle = atan(0.15 - Math.sign(s) * (1 - wing));
       tone = wing;
       alpha = 0.91;
       size = 5.8 - 2.6 * wing;
-    } else if (p < 16 || (p >= 23 && p < 41) || (p >= 59 && p < 76)) {
-      const tier = p < 16 ? 0 : p < 41 ? 1 : p < 68 ? 2 : 3;
-      const d = tier === 0 ? (p - 1) / 15 : tier === 1 ? (p - 23) / 18 : tier === 2 ? (p - 59) / 9 : (p - 68) / 8;
-      z = tier === 0 ? 0.1 + 0.12 * d : tier === 1 ? 0.36 + 0.1 * d : 0.66 + 0.08 * (tier - 2 + d);
+    } else if (p < 18 || (p >= 25 && p < PAVILION_LAYER) || (p >= 59 && p < 76)) {
+      const tier = p < 18 ? 0 : p < PAVILION_LAYER ? 1 : p < 68 ? 2 : 3;
+      const d = tier === 0 ? (p - 1) / 17 : tier === 1 ? (p - 25) / 20 : tier === 2 ? (p - 59) / 9 : (p - 68) / 8;
       if (tier === 1 && d < 0.1) {
         // Tapered cypresses rooted in small groups along the saddles.
         const tree = Math.floor(u * 47);
@@ -106,56 +127,25 @@ export function fillLandscapeRange(data: Float32Array, start: number, end: numbe
         alpha *= (0.42 + 0.58 * clamp((abs(x - 0.5) - 0.13) * 5)) * clamp((SHORE - y) * 24);
         size = (rim ? 13 : 26) * (0.67 + 0.66 * v);
       }
-    } else if (p < 23 || (p >= 52 && p < 59)) {
-      const upper = p < 23;
-      const d = (p - (upper ? 16 : 52)) / 7;
+    } else if (p < 25 || (p >= 52 && p < 59) || (p >= 81 && p < 82.5)) {
+      const upper = p < 25, low = p >= 81;
+      const d = (p - (upper ? 18 : low ? 81 : 52)) / (low ? 1.5 : 7);
       kind = -2;
-      z = upper ? 0.27 + d * 0.07 : 0.58 + d * 0.05;
-      const wave = 0.036 * sin(9 * x + d) + 0.018 * cos(24 * x - 3 * d);
-      y = (upper ? 0.308 : 0.59) + wave + 0.076 * (v + r - 1);
-      angle = wave * 1.5;
-      tone = 1 - v;
-      alpha = 0.27 * (1 - abs(d - 0.5)) * (0.75 + 0.25 * cos(31 * x + d));
-      size = 38 + 28 * r;
-    } else if (p < 45) {
-      // Sweep the pavilion in sections from the rear posts to the front eaves.
-      const d = (p - 41) * 0.5 - 1;
-      kind = -4;
-      z = 0.495 + d * 0.015;
-      x = TEMPLE + 0.005 * d;
-      y = TERRACE + 0.004 * (d + 1);
-      tone = 0.12 + 0.29 * v;
-      size = 6;
-      alpha = 0.9;
-      if (r < 0.48) {
-        const upper = r < 0.21;
-        const slope = Math.max(abs(s), abs(d));
-        x += s * (upper ? 0.029 : 0.038);
-        y += (upper ? -0.117 : -0.085) + 0.041 * slope * (1.55 - slope) - 0.012 * s ** 6 + 0.006 * v;
-        angle = atan(0.75 * Math.sign(s) * (1.55 - 2 * slope) - s ** 5);
-        if (slope > 0.94 || v < 0.09) tone = 0.94;
-      } else if (r < 0.67 && abs(d) > 0.45) {
-        x += Math.sign(s) * 0.016 + s * 0.0016;
-        y -= 0.071 * v;
-        tone = abs(s) > 0.64 ? 0.81 : 0.09;
-        size = 10;
-        angle = 1.57;
-      } else if (r < 0.82 || abs(d) > 0.5) {
-        x += 0.031 * s;
-        y -= r > 0.92 ? 0.021 : v * 0.013;
-        tone = 0.35 + 0.55 * v;
-      } else if (r < 0.91) {
-        x += 0.001 * s;
-        y -= 0.116 + 0.025 * v;
-        angle = 1.57;
-        tone = 0.86;
-      } else {
-        x += 0.003 * s;
-        y -= 0.044 + 0.011 * v;
-        tone = 1.5;
-        size = r < 0.98 ? 6 : 27;
-        alpha = r < 0.98 ? 0.96 : 0.14;
-      }
+      // Overlapping ellipsoidal puffs follow the local ridge and saddle height.
+      const anchors = upper ? CLOUDS : MID_CLOUDS;
+      const cluster = Math.floor(u * anchors.length);
+      const center = anchors[cluster];
+      const theta = 6.283185 * v;
+      const radial = sqrt(r);
+      x = center + cos(theta) * radial * (upper ? 0.082 : 0.12);
+      const waist = low ? SHORE - 0.018 : height(mix(center, x, 0.32), 0.51 + 0.24 * d, upper ? 0 : 1);
+      x += 0.0035 * (r - 0.5) + 0.0015 * sin(17.3 * cluster + 23 * v + 9 * r);
+      y = waist + sin(theta) * radial * (upper ? 0.034 : 0.022) + 0.016 * cos(cluster * 7)
+        + 0.006 * (r - 0.5) + 0.002 * sin(13.7 * cluster + 19.1 * v + 31 * r);
+      angle = 0.065 * sin(cluster * 3.1);
+      tone = 1 - radial * 0.6;
+      alpha = (low ? 0.09 : 0.155) * (0.6 + 0.4 * sin(Math.PI * d)) * tone;
+      size = (upper ? 82 : low ? 73 : 91) + 33 * r;
     } else if (p < 47) {
       // A crooked plum by the eaves, each twig ending in a dab of cinnabar.
       const twig = Math.floor(u * 8);
@@ -164,9 +154,8 @@ export function fillLandscapeRange(data: Float32Array, start: number, end: numbe
       const bloom = r > 0.39;
       const t = bloom ? 0.58 + 0.42 * v : v;
       kind = bloom ? -7 : -4;
-      z = 0.51 + (p - 45) * 0.005;
       x = PLUM + reach * t * t + 0.002 * sin(12 * t);
-      y = TERRACE + 0.004 - h * t;
+      y = TERRACE - 0.003 - h * t;
       angle = atan(-h / (2 * reach * t + 0.024 * cos(12 * t)));
       tone = 0.12 + 0.2 * v;
       size = 7;
@@ -182,7 +171,6 @@ export function fillLandscapeRange(data: Float32Array, start: number, end: numbe
     } else if (p < 52) {
       // The shader advances the phase along each ribbon, then lifts the spray.
       kind = -3;
-      z = 0.52 + (p - 47) * 0.008;
       const ribbon = Math.floor(v * 4) - 1.5;
       x = 0.165 + ribbon * 0.004 + 0.0017 * s;
       y = 0.338 + 0.008 * ribbon;
@@ -190,12 +178,11 @@ export function fillLandscapeRange(data: Float32Array, start: number, end: numbe
       tone = 0.55 + 0.4 * u;
       alpha = 0.36;
       size = 10 + 9 * v;
-    } else if (p < 82.5) {
-      const branch = (p - 76) * BOUGHS.length / 6.5;
+    } else if (p < 81) {
+      const branch = (p - 76) * BOUGHS.length / 5;
       const [joint, reach, crown, width] = BOUGHS[Math.floor(branch)];
       const d = (branch % 1) * 2 - 1;
       kind = -4;
-      z = 0.84 + (p - 76) / 130;
       alpha = 0.85;
       size = 7;
       tone = 0.12 + v * 0.31;
@@ -218,10 +205,9 @@ export function fillLandscapeRange(data: Float32Array, start: number, end: numbe
         tone = v < 0.18 ? 0.97 - 0.17 * abs(s) : 0.55 - 0.52 * v;
         size = 5 + 5 * r;
       }
-    } else if (p < 90.2) {
-      const d = (p - 82.5) / 7.7;
+    } else if (i < fish) {
+      const d = (p - 82.5) / (100 * fish / mountain - 82.5);
       kind = -5;
-      z = 0.89 + d * 0.04;
       y = mix(SHORE, 1.02, d);
       const mirror = SHORE - (y - SHORE) * 1.82 + 0.014 * s;
       const ripple = x + 0.014 * (v - 0.5);
@@ -236,56 +222,26 @@ export function fillLandscapeRange(data: Float32Array, start: number, end: numbe
         tone = 0.85;
         size = 54;
       }
-    } else if (p < 93) {
-      const d = (p - 90.2) / 2.8;
+    } else if (p < 92.7) {
+      // Three calligraphic bodies. The vertex shader animates a shared path and heading.
+      kind = -10;
+      const along = v, tail = Math.max(0, (v - 0.78) / 0.22);
+      const width = 0.0022 + 0.0056 * sqrt(sin(Math.PI * v)) * (1 - v) + 0.0012 * tail;
+      x = (0.25 - along) * 0.069;
+      y = (r * 2 - 1) * width;
+      angle = Math.floor(u * 3);
+      tone = along;
+      alpha = 0.12 * (1 - along * 0.52);
+      size = 8 - 3 * along;
+    } else if (p < BOAT_LAYER) {
+      const d = (p - 92.7) / 2.8;
       const ring = Math.floor(d * DROPS.length * 3);
       [x, y] = DROPS[Math.floor(ring / 3)];
       kind = -9;
-      z = 0.93 + d * 0.02;
       angle = 2 * Math.PI * r;
       tone = (ring % 3) / 3 + x;
-      // A thin line gathers more overlapping points than an open wash.
       alpha = 0.92 * radiusScale;
       size = 36 + 7 * v;
-    } else if (p < 95.5) {
-      const d = (p - 93) * 0.8 - 1;
-      z = 0.96 + d * 0.01;
-      kind = -4;
-      x = BOAT;
-      y = 0.792;
-      tone = 0.13 + 0.21 * r;
-      size = 6;
-      alpha = 0.91;
-      if (r < 0.36) {
-        x += 0.047 * s * (1 - 0.2 * d * d);
-        y += 0.003 * d - 0.016 * s ** 4 + 0.015 * v * (1 - s * s);
-        tone = v < 0.18 ? 0.95 : 0.08;
-        size = 9;
-        angle = -0.65 * s ** 3;
-      } else if (r < 0.59) {
-        x += 0.022 * s - 0.008 + 0.005 * d;
-        y -= (0.032 - 0.004 * s * s) * sqrt(1 - d * d) + 0.003 * v;
-        tone = abs(s) > 0.92 || abs(d) < 0.14 ? 0.86 : 0.12 + 0.33 * abs(sin(s * 17));
-        angle = 1.57;
-      } else if (r < 0.68) {
-        x += 0.023 + 0.021 * s;
-        y -= 0.01 - 0.022 * s;
-        tone = 0.73;
-        angle = 0.48;
-      } else if (r < 0.74) {
-        x += 0.032 + 0.002 * s;
-        y -= 0.012 + 0.007 * v;
-        tone = 1.5;
-        size = v < 0.2 ? 17 : 6;
-        alpha = v < 0.2 ? 0.23 : 0.96;
-      } else {
-        kind = -5;
-        x += 0.032 + 0.006 * s;
-        y += 0.016 + 0.06 * v;
-        tone = 1.4;
-        size = 12;
-        alpha = 0.32;
-      }
     } else if (p < 97.5) {
       // The reeds bend from a shared waterline. Tone measures height along the stem.
       const stem = Math.floor(13 * u) - 6;
@@ -293,7 +249,6 @@ export function fillLandscapeRange(data: Float32Array, start: number, end: numbe
       const lean = 0.0037 * stem + 0.007 * sin(3 * stem);
       const plume = Math.max(0, v - 0.74);
       kind = -7;
-      z = 0.97 + (p - 95.5) * 0.0075;
       x = 0.91 + 0.003 * stem + lean * v * v + 0.013 * plume * (r - 0.5);
       y = SHORE + 0.14 - h * v;
       angle = atan(2 * lean * v / h);
@@ -301,34 +256,28 @@ export function fillLandscapeRange(data: Float32Array, start: number, end: numbe
       size = 15 + 12 * plume;
       alpha = 0.77;
     } else {
-      // A handful of petals follow the same breeze at every density.
+      // More flakes, not more fireflies, at high density.
       kind = -8;
-      z = 0.985 + (p - 97.5) * 0.006;
-      const petal = r < 0.16;
-      const seed = Math.floor(u * (petal ? 32 : 6));
-      angle = (seed * 0.618034) % 1;
-      if (petal) {
-        x = (seed % 3 === 0 ? 0.15 : 0.87) + 0.002 * sin(86 * u);
-        y = (seed % 3 === 2 ? 0.72 : 0.25) + 0.14 * sin(12 * seed) + 0.003 * v * cos(86 * u);
-        tone = 1.2 + angle;
-        size = 10;
-        alpha = 0.82;
-      } else {
-        x = 0.23 * (v - 0.5);
-        y = (seed < 3 ? 0.04 + 0.069 * seed : 0.29 + 0.129 * (seed - 3)) + 0.005 * (r - 0.58);
-        tone = 1 - abs(2 * v - 1);
-        size = 39 + 14 * tone;
-        alpha = 0.15 * tone * sqrt(radiusScale);
-      }
+      const seed = i - weatherStart;
+      angle = r;
+      x = u;
+      y = v;
+      tone = seed < 30 ? 0 : seed < 42 ? 1 : 2;
+      size = 3.2 + 3 * r;
+      alpha = seed < flakes ? 0.63 : 0.12 * flakes / weatherCount;
     }
     data[cursor++] = x;
     data[cursor++] = y;
-    data[cursor++] = z;
+    // One monotonic parameter covers every layer, including chunk boundaries.
+    data[cursor++] = p / 100;
     data[cursor++] = angle;
     data[cursor++] = kind;
     data[cursor++] = tone;
-    data[cursor++] = alpha * alphaScale;
-    data[cursor++] = size * radiusScale;
+    const scale = kind === -2 ? fogScale : kind === -10 ? fishScale : kind === -8 ? 1 : radiusScale;
+    const opacity = kind === -2 ? 1 / (densityRatio * scale * scale)
+      : kind === -10 ? 1 / (fishDensity * scale * scale) : kind === -8 ? 1 : alphaScale;
+    data[cursor++] = alpha * opacity;
+    data[cursor++] = size * scale;
   }
   return cursor;
 }

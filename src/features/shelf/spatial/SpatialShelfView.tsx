@@ -132,7 +132,7 @@ export default function SpatialShelfView(props: SpatialShelfProps) {
     engine?.setPrefs(prefs);
     const scrubbing = prev.dotScale !== prefs.dotScale
       && prev.style === prefs.style && prev.cam === prefs.cam && prev.fcam === prefs.fcam
-      && prev.palette === prefs.palette && prev.trace === prefs.trace
+      && prev.season === prefs.season && prev.palette === prefs.palette && prev.trace === prefs.trace
       && prev.splats === prefs.splats && prev.highPerf === prefs.highPerf;
     if (!scrubbing) {
       saveSpatialPrefs(prefs);

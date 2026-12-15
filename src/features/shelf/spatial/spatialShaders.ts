@@ -1,11 +1,13 @@
 import { ARC_ANGLE, ARC_RADIUS, ROW_STEP, WIN_ROWS, WIN_SLOTS, pad2 } from "./spatialTypes";
+import { PERSP_K } from "./spatialProjection";
 
-const COMMON_GLSL = `#version 300 es
+export const COMMON_GLSL = `#version 300 es
 precision highp float;
 uniform vec4 screen, lens, scene;
-uniform vec4 mood, dots;
+uniform vec4 mood, dots, uSeason;
 uniform vec4 uBase, uInk, uGilt, uPaper, sky;
 uniform vec3 bounds;
+uniform float panorama;
 #define gray (scene.x>.5)
 #define modern scene.y
 #define yaw scene.z
@@ -25,9 +27,24 @@ vec3 tint(vec3 c,vec3 strength){
 }
 vec2 extent(){float h=max(1.,screen.y-sky.y);return vec2(max(screen.x,h*1.28),max(h,screen.x/2.25));}
 vec2 scenicOrigin(){vec2 e=extent();float h=max(1.,screen.y-sky.y);return vec2(-(e.x-screen.x)*sky.w,sky.y-(e.y-h)*.48);}
+vec2 scenicOffset(float depth){
+  return vec2(yaw*(.012+.046*depth),pitch*(.014+.064*depth)-lens.w/(16.+lens.w)*(.025+.075*depth));
+}
+vec3 seasonal(vec3 spring,vec3 summer,vec3 autumn,vec3 winter){
+  return spring*uSeason.x+summer*uSeason.y+autumn*uSeason.z+winter*uSeason.w;
+}
+vec3 mineral(){
+  return night()?seasonal(vec3(.41,.72,.58),vec3(.19,.65,.63),vec3(.86,.55,.32),vec3(.64,.7,.78))
+                :seasonal(vec3(.19,.48,.36),vec3(.04,.34,.36),vec3(.55,.28,.15),vec3(.27,.34,.43));
+}
 // Leave a quiet margin for the shelf title.
 float skyDetail(float x){return .1+.9*smoothstep(96.,208.,x*screen.x);}
 float grain(vec2 p){return fract(52.982*fract(dot(p,vec2(.06711,.00584))))-.5;}
+float hash21(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+float valueNoise(vec2 p){
+  vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+  return mix(mix(hash21(i),hash21(i+vec2(1.,0.)),f.x),mix(hash21(i+vec2(0.,1.)),hash21(i+1.),f.x),f.y);
+}
 float band(float x,float a,float b){return smoothstep(a-.018,a+.018,x)*(1.-smoothstep(b-.018,b+.018,x));}
 float fade(float y){return smoothstep(-22.,6.,min(y-bounds.x,bounds.y-y));}
 float rowFade(float y){return 1.-smoothstep(1.5,1.86,abs(y)*bounds.z/${ROW_STEP});}
@@ -89,8 +106,11 @@ vec3 paper(vec2 p,vec3 c){
     float fold=fract(a+.5-.56*y)-.5;
     float shade=.5+.32*step(0.,fold)+.18*step(.28,abs(fold)+y);
     float edge=smoothstep(-.002,.002,h)*(1.-smoothstep(0.,.34,h));
-    c=mix(c,tint(ink(),vec3(.34,.22,.31)),edge*shade*(.14+.045*layer));
-    c+=.034*edge*(1.-smoothstep(0.,.007,h));
+    c=mix(c,mix(tint(ink(),vec3(.18,.11,.16)),mineral(),.52),edge*shade*(.14+.045*layer));
+    c+=(.026+.052*uSeason.w)*edge*(1.-smoothstep(0.,.009,h));
+    float valley=h-.14+.03*sin(8.*q.x-lens.z*.08+layer);
+    float fog=exp(-105.*valley*valley)*smoothstep(.05,.45,triangle(a));
+    c=mix(c,mix(base(),vec3(.84,.91,.94),.26),fog*(.15+.16*uSeason.x+.11*uSeason.w));
   }
   return c;
 }
@@ -110,18 +130,20 @@ vec3 atmosphere(vec2 p,vec2 q){
   float ring=1.-smoothstep(.22,1.22,abs(r-1.)*sky.z);
   float disc=1.-smoothstep(.94,1.,r);
   if(night()){
-    disc*=smoothstep(.93,1.,length(v-vec2(.28,-.12)));
+    disc*=mix(smoothstep(.93,1.,length(v-vec2(.28,-.12))),1.,uSeason.z);
     vec2 cell=p*screen.xy/83.;
     float seed=grain(floor(cell));
     float star=length(fract(cell)-vec2(.25+seed,.5+grain(floor(cell).yx)*.8));
     c=mix(c,gilt(),.45*skyDetail(p.x)*step(.21,seed)*(1.-smoothstep(.002,.015,star))*(1.-smoothstep(0.,.18,q.y)));
-  }else disc*=.22;
-  return mix(c,gilt(),max(ring,disc)*(night()?.94:.74));
+  }else disc*=.22+.21*uSeason.z;
+  vec3 moon=mix(gilt(),vec3(.92,.94,1.),.72*uSeason.w+.32*uSeason.z);
+  return mix(c,moon,max(ring,disc)*(night()?.94:.74));
 }
 void main(){
   vec2 p=vec2(uv.x,1.-uv.y);
   vec2 q=(p*screen.xy-scenicOrigin())/extent();
   vec3 c=base();
+  vec3 lightTint=seasonal(vec3(.43,.74,.58),vec3(.55,.78,.87),vec3(.95,.55,.23),vec3(.78,.86,1.));
   if(modern<.5){
     c=paper(q,tint(c,vec3(.028,.034,.04)));
     float light=lightField(p)*(.92+.13*mood.w+.18*mood.y+.09*mood.z);
@@ -132,12 +154,17 @@ void main(){
       c-=vec3(.035,.044,.059)*(.22+p.y);
       c+=light*(warm()?vec3(.103,.078,.031):vec3(.088,.075,.047));
     }
+    float slant=1.-smoothstep(.0,.65,abs(p.x-.74*p.y-.18));
+    c+=.063*(lightTint-.57)*(.48+light+slant*uSeason.z);
     c+=grain(gl_FragCoord.xy)*.023;
     vec2 far=q-parallax(0.);
     float unit=clamp(extent().x/1040.,.7,1.16);
     float temple=pavilion((far-vec2(templeX,paperTop))*extent()/unit);
     c=mix(c,night()?gilt():ink(),max(.62*temple,.49*geese(far)));
-  }else c=atmosphere(p,q);
+  }else{
+    c=atmosphere(p,q)+.08*(lightTint-.56);
+    c=mix(c,vec3(dot(c,vec3(.26,.6,.14)))*vec3(.95,.99,1.04),.58*uSeason.w);
+  }
   // Start the wash on the user's exact paper color beneath the navigation rail.
   if(uGilt.w>.5)c=mix(base(),c,smoothstep(-75.,0.,p.y*screen.y-sky.y+sky.z));
   color=vec4(c,1.);
@@ -155,17 +182,18 @@ Book book(int id){
 vec3 fan(Book b,vec3 local,float f){
   float side=f<b.progress?1.:-1.;
   float spread=smoothstep(0.,.07,abs(f-b.progress));
-  float angle=b.lift*side*(.073*spread+.052*abs(f-b.progress));
-  angle+=modern*max(0.,b.axes[0].z)*(.5-f)*.173;
+  float angle=b.lift*side*(.048*spread+.032*abs(f-b.progress));
+  angle+=modern*max(0.,b.axes[0].z)*(.5-f)*.118;
+  angle*=1.-panorama;
   vec3 reach=b.axes[0]*(local.x+.5);
   return b.center+b.axes*local+reach*(cos(angle)-1.)+vec3(-reach.z,0.,reach.x)*sin(angle);
 }
 float project(vec3 p){
   vec3 q=view*p;
-  float k=lens.x;
-  vec2 pixel=screen.zw+q.xy*k;
-  gl_Position=vec4(pixel*2./screen.xy-1.,-q.z*.059,1.);
-  return k;
+  float w=1.-${PERSP_K}*q.z;
+  vec2 clip=(screen.zw*2./screen.xy-1.)*w+q.xy*lens.x*2./screen.xy;
+  gl_Position=vec4(clip,-q.z*.041,w);
+  return lens.x/w;
 }`;
 
 export const SOLID_VERTEX = TRANSFORM_GLSL + `
@@ -227,7 +255,8 @@ void main(){
   float noise=grain(gl_FragCoord.xy);
   float a=1.;vec3 c;
   if(kind==17. || kind==15.){
-    a=kind==17.?.86*exp(-dot(tex,tex*vec2(2.8,3.6))):.47*pow(1.-tex.y,2.4);
+    vec2 contact=max(abs(tex)-vec2(.48,.39),0.);
+    a=kind==17.?.54*exp(-dot(tex,tex*vec2(2.8,3.6)))+.34*exp(-dot(contact,contact)*64.):.47*pow(1.-tex.y,2.4);
     c=night()?vec3(.009,.008,.012):vec3(.235,.164,.082);
   }else if(kind>=10. && kind<=16.){
     vec3 paper=uPaper.rgb;
@@ -250,11 +279,23 @@ void main(){
     c=texture(art,(cell+uv)/vec2(4096.,2048.),-.58).rgb;
     if(kind==0.){
       float hinge=tex.x*400.;
-      c*=1.-.16*exp(-hinge*.23)-.095*exp(-abs(hinge-14.)*.36)+.057*exp(-abs(hinge-19.)*.45);
-      c+=.013*exp(-abs(tex.x-.36)*5.);
+      c*=1.-.19*exp(-hinge*.23)-.16*exp(-abs(hinge-14.)*.36)+.082*exp(-abs(hinge-19.)*.45);
+      c+=.013*exp(-abs(tex.x-.36)*5.)+.036*exp(-abs(hinge-10.)*.7);
+      c*=1.-.14*smoothstep(.935,1.,tex.y);
     }
-    if(kind==1.)c*=.76+.28*sin(tex.x*3.14159);
-    if(kind==2.)c=vec3(.89,.836,.713)+.056*sin(tex.x*111.)+.042*noise;
+    if(kind==1.){
+      c*=.72+.31*sin(tex.x*3.14159);
+      c+=.064*exp(-abs(tex.x-.26)*19.)+.021*exp(-abs(tex.x-.84)*32.);
+      c*=1.-.17*smoothstep(.91,1.,tex.y);
+    }
+    if(kind==2.){
+      float fiber=sin(tex.x*111.)*.036+sin(tex.x*247.+.6*sin(17.*tex.y))*.024+.022*noise;
+      c=vec3(.89,.836,.713)+fiber;
+      if(modern>.5){
+        c=mix(base(),uPaper.rgb,.54)+fiber;
+        a=.68;
+      }
+    }
     if(kind==3.)c*=.82;
     if(kind==19.)c=modern>.5?mix(base(),night()?vec3(.092,.139,.265):vec3(.811,.83,.89),.42):c*.82;
     if(kind==4.)c=vec3(.757,.174,.112)*(.74+.38*sin(tex.x*3.14));
@@ -275,12 +316,16 @@ layout(location=1) in vec4 aData;
 out vec4 pigment;
 flat out vec3 shape;
 vec3 blossom(){
-  if(dots.w>.5)return gilt();
-  vec3 rose=mix(vec3(.82,.45,.43),vec3(.72,.29,.18),mood.y);
-  return mix(rose,vec3(.63,.21,.23),mood.x+.6*mood.z);
+  return seasonal(vec3(.95,.58,.64),jade(),vec3(.76,.17,.115),vec3(.77,.31,.39));
 }
-float ridge(float x){
-  return .076+.147*sin(x*1.69)+.092*cos(x*3.21)+.051*sin(x*6.74)+.022*cos(x*12.1)+.012*sin(x*26.);
+uniform float swimTime;
+vec2 fishPath(float fish,float phase){
+  vec2 center=fish<.5?vec2(.229,.805):fish<1.5?vec2(.735,.89):vec2(.47,.754);
+  return center+vec2(.178*sin(phase),.044*sin(2.*phase+.92+fish));
+}
+float moonBand(vec2 p){
+  float moonX=(sky.x-scenicOrigin().x)/extent().x;
+  return 1.-smoothstep(0.,.026+.18*(p.y-.68),abs(p.x-moonX));
 }
 void main(){
   int id=int(aData.x);
@@ -289,46 +334,55 @@ void main(){
     vec2 p=aPos.xy;
     float wz=aPos.z,angle=aPos.w,tone=aData.y,alpha=aData.z;
     float time=lens.z,wind=mood.w;
-    float scroll=lens.w/(16.+lens.w);
-    vec2 offset=vec2(yaw*(.012+.046*wz),pitch*(.014+.064*wz)-scroll*(.025+.075*wz));
-    vec3 wash=mix(ink(),gilt(),.68*dots.w);
-    vec3 shadow=night()?mix(base(),wash,.055):wash*.49;
-    vec3 mist=night()?mix(wash,vec3(.86,.93,1.),.44):vec3(1.,.989,.94);
+    vec2 offset=scenicOffset(wz);
+    vec3 wash=mix(ink(),mineral(),.72-.26*uGilt.w);
+    wash=mix(wash,gilt(),.34*dots.w*(1.-uSeason.w));
+    vec3 shadow=night()?mix(base(),wash,.052):wash*.51;
+    vec3 mist=night()?mix(wash,vec3(.86,.93,1.),.4):mix(vec3(1.,.989,.94),vec3(.9,.96,1.),uSeason.w);
     vec3 amber=night()?vec3(1.,.66,.21):vec3(.94,.37,.045);
     vec3 c;
     if(id==-1){
       float rim=smoothstep(.63,1.,tone);
       c=mix(shadow,wash,tone);
-      c=tint(mix(c,gilt(),rim),vec3(.48*(1.-rim),.13+.49*rim,wz<.35?.53:.095));
+      c=tint(mix(c,gilt(),rim*.56),vec3(.18,.13,.12));
+      float snow=(1.-smoothstep(.14,.55,p.y))*(.18+.82*smoothstep(.27,.82,tone));
+      vec3 silver=mix(vec3(.26,.31,.37),vec3(.91,.96,1.),snow);
+      c=mix(c,silver,uSeason.w);
+      alpha*=1.+.15*uSeason.y+.15*snow*uSeason.w;
       shape=vec3(normalize(vec2(1.,angle)*extent()),2.05);
     }else if(id==-2){
-      p.x=mod(p.x+.14+time*(.003+.005*wz)+.018*wind,1.28)-.14;
-      p.y+=.017*wind*sin(12.*p.x-time*.38+6.*wz);
-      c=tint(mix(wash,mist,.78+.22*tone),vec3(.25,.18+.23*tone,.25));
-      shape=vec3(normalize(vec2(1.,angle)),3.8);
+      // Multi-frequency value noise breaks long ridgeline bands while the lobes stay anchored.
+      float flow=time*(.085+.14*wz)+wz*15.+angle*6.;
+      float n1=valueNoise(p*vec2(31.,43.)+vec2(flow*.17,wz*29.+angle*13.));
+      float n2=valueNoise(p*vec2(67.,89.)-vec2(flow*.11,wz*47.-angle*19.));
+      p.x+=(.028+.019*wz)*sin(flow)+.009*wind*cos(flow*2.2)+.004*(n1-.5);
+      p.y+=.0038*(n2-.5)+.0024*(n1-.5)+.003*sin(flow*1.13+5.7*p.x);
+      c=mix(wash,mist,.66+.29*tone+.045*(n1-.5));
+      alpha*=dot(uSeason,vec4(1.15,1.,.74,.98))*(night()?.77:1.)*(.87+.26*n2);
+      size*=1.+.1*uSeason.y;
+      shape=vec3(normalize(vec2(1.,angle)),1.34+.28*wz);
     }else if(id==-3){
       float phase=fract(angle+time*(.36+.18*tone));
       c=tint(mix(wash,mist,tone),vec3(.14,.08,.12));
       float drift=wind*(.009+.003*sin(time*1.4));
-      if(wz<.552){
+      alpha*=dot(uSeason,vec4(.95,1.32,.73,.53));
+      p.x+=(p.x-.165)*(.52*uSeason.y-.23*uSeason.w);
+      if(wz<.509){
         p.y=mix(p.y,.61,phase);
         p.x+=drift*phase*(2.-phase)+.001*sin(12.*phase+tone*3.);
         shape=vec3(0.,1.,4.6);
       }else{
         p.x+=drift+phase*((tone-.75)*.16+.024*wind);
-        p.y=.61-.073*phase;
+        p.y=.61-(.069+.052*uSeason.y)*phase;
         alpha*=.42*(1.-phase);
-        size*=2.35;
+        size*=2.35+.48*uSeason.y;
         shape=vec3(1.,0.,1.55);
       }
     }else if(id==-4){
       vec3 wood=night()?vec3(.025,.037,.054):shadow;
-      if(tone>1.2){
-        float flame=.5+.34*sin(2.1*time+8.*wz)+.16*sin(4.7*time);
-        c=mix(amber,vec3(1.,.87,.55),.46*flame);
-        size*=.94+.17*flame+.2*mood.z;
-      }else c=mix(wood,mix(wash,gilt(),smoothstep(.5,.88,tone)),tone*tone);
-      shape=vec3(cos(angle),sin(angle),tone>1.2?1.:2.25);
+      c=mix(wood,mix(wash,gilt(),smoothstep(.5,.88,tone)),tone*tone);
+      c=mix(c,vec3(.075,.085,.11),uSeason.w*.7);
+      shape=vec3(cos(angle),sin(angle),2.25);
     }else if(id==-5){
       float wave=sin(54.*p.x+389.*p.y+time*.86);
       p.x+=(.002+.002*wind)*wave;
@@ -338,34 +392,59 @@ void main(){
         p.y+=.009*sin(flow)+.006*sin(flow*1.72+angle+time*.32);
         angle=.08*cos(flow)+.09*cos(flow*1.72+angle+time*.32);
       }
-      float moonX=(sky.x-scenicOrigin().x)/extent().x;
-      float moon=1.-smoothstep(0.,.026+.18*(p.y-.68),abs(p.x+offset.x-moonX));
-      c=tint(mix(shadow,wash,tone),vec3(.41,.22,.33));
-      c=tone>1.2?amber:mix(c,gilt(),moon*(.83+.12*wave));
+      float moon=moonBand(p+offset);
+      c=mix(shadow,wash,tone);
+      c=mix(c,mix(gilt(),mist,uSeason.w),moon*(.83+.12*wave));
       alpha*=(.9+.1*wave)*(1.+moon);
       shape=vec3(normalize(vec2(1.,angle)),current?10.:4.8);
     }else if(id==-6){
       float flight=fract(.47+time*.012);
       p.x+=flight*1.28-.6;
-      p.y+=.024*sin(6.283*flight)+.005*tone*sin(3.*time+floor((wz-.03)*250.));
+      p.y+=.024*sin(6.283*flight)+.005*tone*sin(3.*time+floor(wz*500.));
       c=night()?gilt():shadow;
+      alpha*=.66+.34*uSeason.z;
+      size*=1.+.18*uSeason.z;
       shape=vec3(cos(angle),sin(angle),2.4);
     }else if(id==-7){
       float sway=wind*(.48+.52*sin(1.65*time-29.*p.x+6.*p.y)+.2*sin(2.7*time-48.*p.x));
-      if(wz>=.97){
+      if(wz>=.955){
         p.x+=.024*sway*tone*tone;
         angle+=.42*sway*tone;
-        c=mix(night()?mix(shadow,wash,.58):shadow,gilt(),.82*smoothstep(.68,.88,tone));
+        vec3 reed=seasonal(vec3(.51,.73,.39),jade(),vec3(.93,.67,.22),vec3(.72,.75,.77));
+        c=mix(night()?mix(shadow,wash,.58):shadow,reed,.23+.72*smoothstep(.6,.91,tone));
         shape=vec3(normalize(vec2(sin(angle),-cos(angle))*extent()),tone>.74?2.5:5.);
       }else{
         bool plum=tone>1.15;
         p.x+=sway*(plum?.004:.007*abs(angle));
         p.y+=sway*.003*angle;
-        c=plum?blossom()*(tone-.36):tint(mix(shadow,wash,tone),vec3(.55,.12,.1));
+        c=plum?blossom()*(tone-.36):mix(shadow,wash,tone);
+        if(plum){
+          alpha*=1.-uSeason.w*step(.18,fract(137.*tone));
+          size*=1.+.21*uSeason.z-.42*uSeason.w;
+        }
         shape=vec3(cos(angle),sin(angle),plum?1.24:2.34);
       }
+    }else if(id==-10){
+      float phase=swimTime*(.083+.014*angle)-.69+angle*3.36;
+      vec2 center=fishPath(angle,phase);
+      vec2 heading=normalize((fishPath(angle,phase+.01)-center)*extent());
+      p.y+=.0046*tone*tone*sin(swimTime*2.2-7.*tone+angle);
+      p=center+mat2(heading,vec2(-heading.y,heading.x))*p*extent().y/extent();
+      offset=scenicOffset(.918);
+      c=night()?base()*.36:shadow*.74;
+      float visibility=uSeason.x*(angle>1.5?.54:1.)+uSeason.y+uSeason.z*(angle>1.5?0.:.55);
+      alpha*=visibility*smoothstep(.06,.64,abs(cos(phase)))*(1.+.52*moonBand(center+offset));
+      shape=vec3(heading,1.4);
     }else if(id==-9){
       float r=fract(tone+time*(.076+.025*p.x));
+      if(p.x>.6 && p.x<.7){
+        // One ring periodically follows a fish surfacing, then lingers behind it.
+        float phase=swimTime*.097+2.67;
+        r=fract(phase*.31831+tone);
+        p=fishPath(1.,phase-r*.72);
+        offset=scenicOffset(.918);
+        alpha*=(1.-uSeason.w)*.68;
+      }
       vec2 arc=vec2(cos(angle),sin(angle));
       vec2 radius=vec2(.11,.026)*(.07+r);
       p+=arc*radius;
@@ -373,28 +452,29 @@ void main(){
       alpha*=sin(3.14159*r)*(1.-r);
       size*=.4+.78*abs(arc.y);
       shape=vec3(normalize(vec2(-arc.y,arc.x)*radius*extent()),8.-2.*r);
-    }else if(id==-8 && tone>1.){
-      float drift=fract(angle+time*(.044+.017*angle));
-      float flutter=sin(3.*time+47.*angle);
-      p.x+=.19*(drift-.5)+.017*wind;
-      p.y+=.074*drift+.021*sin(11.*drift+26.*angle)+.006*flutter;
-      alpha*=sin(3.14159*drift)*(.84+.16*flutter);
-      c=angle<.33?blossom():angle<.66 && dots.w<.5?jade():gilt();
-      if(night())c=mix(gilt(),amber,.62);
-      shape=vec3(cos(flutter),sin(flutter),night()?1.:2.1);
+    }else if(tone<.5){
+      float drift=fract(p.y+time*(.037+.015*angle));
+      float flutter=sin(2.3*time+47.*angle);
+      p.x=(p.x<.6?.137:.857)+.13*(drift-.24)+.026*sin(8.*drift+17.*angle);
+      p.y=.19+.56*drift+.008*flutter;
+      alpha*=(uSeason.x+uSeason.z)*sin(3.14159*drift)*(.84+.16*flutter);
+      c=blossom();size*=1.95;
+      shape=vec3(cos(flutter),sin(flutter),1.8);
+    }else if(tone<1.5){
+      p=vec2(p.x<.4?.075+.42*p.x:.75+.2*p.x,.64+.16*p.y);
+      p+=.016*vec2(sin(time*.57+11.*angle),cos(time*.45+31.*angle));
+      alpha*=uSeason.y*(night()?.82:.19)*(.57+.43*sin(time*1.57+angle*39.));
+      c=night()?mix(amber,vec3(1.,.96,.58),.69):mist;
+      shape=vec3(1.,0.,1.);size*=1.45;
     }else{
-      bool high=p.y<.22;
-      p.x+=1.36*fract(angle+.25+time*.017)-.18+.023*wind;
-      float path=14.*p.x+11.*angle-time*.32;
-      p.y+=.013*sin(path)+.005*sin(2.*path);
-      if(high){
-        p.y=(p.y*screen.y-scenicOrigin().y)/extent().y;
-        alpha*=skyDetail(((p.x+offset.x)*extent().x+scenicOrigin().x)/screen.x);
-      }
-      float slope=.182*cos(path)+.14*cos(2.*path);
-      shape=vec3(normalize(vec2(extent().x,slope*(high?screen.y:extent().y))),12.);
-      c=night()?mist:wash;
-      alpha*=.39+.74*wind;
+      float layer=floor(angle*4.)/3.;
+      float fall=fract(p.y+time*(.021+.032*layer));
+      p=vec2(p.x*1.21-.105,fall*1.33-.19);
+      p.x+=.033*sin(9.*fall+angle*28.)+.027*wind*layer;
+      offset+=vec2(.043*yaw,.04*pitch)*layer;
+      c=night()?vec3(.88,.93,1.):mix(vec3(.66,.74,.82),vec3(1.),layer);
+      alpha*=uSeason.w*(.55+.43*layer);
+      size*=.7+.66*layer;shape=vec3(0.,1.,1.19);
     }
     vec2 pixel=(p+offset)*extent()+scenicOrigin();
     gl_Position=vec4(pixel/screen.xy*vec2(2.,-2.)+vec2(-1.,1.),.97,1.);
@@ -403,45 +483,47 @@ void main(){
     // Keep a soft edge on fine strokes as the point budget grows.
     shape.z=min(shape.z,max(1.,size*lens.y*.5));
   }else{
-    shape=vec3(1.,0.,1.);
-    float f=aData.y,crest=aData.z;
+    float f=aData.y;
     Book b=book(id);
     float opacity=rowFade(b.center.y-.5*b.axes[1].y);
     if(b.axes[1].y==0.||opacity==0.){gl_Position=vec4(2.,2.,2.,1.);gl_PointSize=1.;return;}
-    bool leaf=crest==3. && dots.z>.5 && b.progress>0.;
+    bool leaf=aData.z>.5 && dots.z>.5 && b.progress>0.;
     if(leaf)f=b.progress;
     vec3 local=vec3(aPos.xy,leaf?-.051-.898*f:aPos.z);
     float x=b.center.x-.5*b.axes[2].x+(f-.5)*b.span;
-    float peak=(ridge(x+.012*sin(f*6.283))+.5)*1.56/b.axes[1].y-.5;
-    float valley=.178+.054*cos(x*3.1);
-    if(crest==1. || crest==2.)local.y=clamp(peak+aPos.y-(crest==2.?valley:0.),-.47,.47);
-    float h=peak-local.y;
-    float rim=exp(-abs(h)*62.),second=exp(-abs(h-valley)*53.);
-    float slope=smoothstep(-.012,.026,h)*exp(-max(h,0.)*5.);
-    float facets=.5+.5*cos(31.*h+4.*sin(3.8*x)+2.*cos(9.*x));
-    float relief=clamp(.19+.48*slope+.23*facets+.15*second,0.,1.);
-    vec3 silver=mix(vec3(.18,.257,.63),vec3(.85,.932,1.),relief);
-    vec3 gold=mix(vec3(.65,.305,.071),vec3(1.,.864,.522),relief);
-    if(!night()){
-      silver=mix(vec3(.51,.57,.72),vec3(.078,.147,.334),relief);
-      gold=mix(vec3(.865,.564,.173),vec3(.558,.239,.047),relief);
-    }
-    if(uGilt.w>.5){
-      silver=mix(silver,ink(),.56);
-      gold=mix(gold,gilt(),.56);
-    }
-    bool lit=(b.progress>0. && f<=b.progress && dots.z>.5)||leaf||dots.w>.5;
-    vec3 c=lit?gold:silver;
-    vec3 tip=lit?vec3(1.,.956,.695):vec3(.91,.973,1.);
-    if(!night())tip=lit?vec3(.615,.251,.021):vec3(.07,.134,.32);
-    float glow=max(rim,.68*second);
-    c=mix(c,tip,leaf?1.:glow);
-    float alpha=min(1.,.49+.39*relief+.51*glow);
-    if(aPos.x<.47)alpha*=.62;
-    if(leaf)alpha=1.;
+    // The painted panorama is measured from the shelf, not from uneven book tops.
+    float hill=.41*exp(-14.*(f-.5)*(f-.5))-.18+.038*sin(10.*f+b.axes[1].y*24.);
+    float ridge=.9+.232*sin(x*2.4)+.123*cos(x*5.2)+.064*sin(x*9.);
+    float ridgeBack=.82+.151*sin(x*3.55+1.1)+.077*cos(x*7.9-1.6)+.036*sin(x*13.2);
+    float obliqueH=hill-local.y;
+    float panoramaH=(ridge-(local.y+.5)*b.axes[1].y)/1.6;
+    float panoramaBack=(ridgeBack-(local.y+.5)*b.axes[1].y)/1.72;
+    float h=mix(obliqueH,panoramaH,panorama);
+    float bank=smoothstep(-.09,.11,h)*(1.-smoothstep(.14,.43,h));
+    float backBank=smoothstep(-.12,.14,panoramaBack)*(1.-smoothstep(.18,.49,panoramaBack));
+    float valley=exp(-36.*(h-.22)*(h-.22));
+    float backValley=exp(-31.*(panoramaBack-.2)*(panoramaBack-.2));
+    float feather=mix(smoothstep(.0,.28,min(f,1.-f)),1.,panorama);
+    float layers=.5+.5*sin(239.*f+1.2*cos(117.*f));
+    float obliqueRelief=clamp(.28+.19*layers+feather*(.58*bank-.19*valley),0.,1.);
+    float panoramaRelief=clamp(.23+.19*layers+.51*bank-.19*valley+.31*backBank-.11*backValley,0.,1.);
+    float relief=mix(obliqueRelief,panoramaRelief,panorama);
+    vec3 silver=night()?mix(vec3(.38,.52,.71),vec3(.82,.91,1.),relief)
+                       :mix(vec3(.45,.53,.65),vec3(.07,.15,.3),relief);
+    vec3 gold=night()?mix(vec3(.7,.45,.23),vec3(1.,.85,.51),relief)
+                     :mix(vec3(.74,.48,.21),vec3(.45,.215,.06),relief);
+    silver=mix(silver,ink(),.32*uGilt.w);
+    gold=mix(gold,gilt(),.34*uGilt.w);
+    bool readPage=dots.z>.5 && b.progress>0. && f<=b.progress;
+    vec3 unread=mix(silver,mix(ink(),gold,.38),dots.w);
+    vec3 c=readPage?gold:unread;
+    if(leaf)c=night()?vec3(1.,.91,.57):vec3(.54,.215,.025);
+    float alpha=leaf?1.:(.58+.29*relief)*(aPos.x<.47?.52:1.);
     float k=project(fan(b,local,f));
-    pigment=vec4(c,alpha*opacity*fade((1.-gl_Position.y)*.5*screen.y));
-    size*=k/85.*dots.x*dots.y*(1.+.08*glow+(leaf?.19:0.));
+    pigment=vec4(c,alpha*opacity*fade((1.-gl_Position.y/gl_Position.w)*.5*screen.y));
+    size*=k/85.*dots.x*dots.y;
+    float aspect=leaf?min(5.,size/2.):aPos.x>.47?2.05:1.;
+    shape=vec3(0.,1.,max(1.,aspect));
   }
   gl_PointSize=max(1.,size*lens.y);
 }`;

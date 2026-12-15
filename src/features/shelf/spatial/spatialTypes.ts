@@ -6,6 +6,16 @@ import type { ShelfEntry } from "../../../ui/shelf";
 export type SpatialStyle = "zheshan" | "foreedge";
 export type ZheshanCamera = "spine" | "covers" | "aerial";
 export type ForeEdgeCamera = "oblique" | "panorama" | "front";
+export const SPATIAL_SEASONS = ["spring", "summer", "autumn", "winter"] as const;
+export type ResolvedSpatialSeason = typeof SPATIAL_SEASONS[number];
+export type SpatialSeason = "auto" | ResolvedSpatialSeason;
+
+export function resolveSpatialSeason(season: SpatialSeason, date?: Date): ResolvedSpatialSeason {
+  if (season !== "auto") return season;
+  const month = (date ?? new Date()).getMonth();
+  return SPATIAL_SEASONS[Math.floor(((month + 10) % 12) / 3)];
+}
+
 export type SpatialPalette = "goldSilver" | "monoGold";
 export type SpatialThemeKind = BuiltinTheme;
 
@@ -38,6 +48,7 @@ export const ARC_RADIUS = 0.5 / Math.sin(ARC_ANGLE);
 
 export interface SpatialPrefs {
   style: SpatialStyle;
+  season: SpatialSeason;
   cam: ZheshanCamera;
   fcam: ForeEdgeCamera;
   palette: SpatialPalette;
@@ -78,6 +89,7 @@ const PREF_KEY = "epub_shelf_spatial_prefs";
 
 export const DEFAULT_SPATIAL_PREFS: SpatialPrefs = {
   style: "zheshan",
+  season: "auto",
   cam: "spine",
   fcam: "oblique",
   palette: "goldSilver",
@@ -233,6 +245,7 @@ export function sanitizeSpatialPrefs(value: unknown): SpatialPrefs {
       ? Math.min(p.splats, SAFE_PERSIST_MAX_SPLATS)
       : DEFAULT_SPLATS;
   return {
+    season: SPATIAL_SEASONS.find(s => s === p.season) ?? "auto",
     style: p.style === "foreedge" ? "foreedge" : "zheshan",
     cam: p.cam === "covers" || p.cam === "aerial" ? p.cam : "spine",
     fcam: p.fcam === "panorama" || p.fcam === "front" ? p.fcam : "oblique",

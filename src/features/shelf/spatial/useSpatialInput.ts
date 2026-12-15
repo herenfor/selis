@@ -85,6 +85,7 @@ export function useSpatialInput(engine: SpatialShelfEngine | null, books: Spatia
       ? e.button === 0 && !e.altKey && engine.isOnShelf(x, y, index)
       : e.button === 2);
     gesture.current = { pan, moved: pointers.current.size > 1, index };
+    if (pan) engine.beginPan(x, y);
     const book = books[index];
     if (e.pointerType === "touch" && pointers.current.size === 1 && book) {
       const { clientX, clientY, pointerId } = e;
