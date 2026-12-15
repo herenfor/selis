@@ -161,6 +161,7 @@ pub(crate) use commands::{
     __tauri_command_name_linked_library_import_documents,
     __tauri_command_name_linked_library_cancel_document_import,
     __tauri_command_name_linked_library_list_records,
+    __tauri_command_name_linked_library_book_location,
     __tauri_command_name_linked_library_import_paths,
     __tauri_command_name_linked_library_read_source_raw,
     __tauri_command_name_linked_library_read_cover_raw,
@@ -194,6 +195,7 @@ pub use commands::{
     linked_library_import_documents,
     linked_library_cancel_document_import,
     linked_library_list_records,
+    linked_library_book_location,
     linked_library_import_paths,
     linked_library_read_source_raw,
     linked_library_read_cover_raw,
@@ -227,6 +229,7 @@ pub(crate) use commands::{
     __cmd__linked_library_import_documents,
     __cmd__linked_library_cancel_document_import,
     __cmd__linked_library_list_records,
+    __cmd__linked_library_book_location,
     __cmd__linked_library_import_paths,
     __cmd__linked_library_read_source_raw,
     __cmd__linked_library_read_cover_raw,
@@ -545,6 +548,9 @@ pub(crate) struct DeviceBinding {
     storage_kind: StorageKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     canonical_source_path: Option<String>,
+    /// Display only: the file a desktop library copy was imported from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) origin_source_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     document_uri: Option<String>,
     /// A library copy's readable file name inside `books/` (A34). Absent on
@@ -556,6 +562,14 @@ pub(crate) struct DeviceBinding {
     cover_zip_path: Option<String>,
     cover_mime: String,
     last_verified_at_ms: u64,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BookLocationInfo {
+    storage_kind: String,
+    actual_path: Option<String>,
+    original_path: Option<String>,
 }
 
 /// Where the bytes for a record currently live.  `Linked` keeps the existing

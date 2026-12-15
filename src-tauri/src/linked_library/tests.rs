@@ -68,6 +68,7 @@
             content_hash: hash.into(),
             storage_kind: StorageKind::Managed,
             canonical_source_path: None,
+            origin_source_path: None,
             document_uri: None,
             managed_file_name: None,
             file_size: snapshot.size,
@@ -83,6 +84,7 @@
             content_hash: hash.into(),
             storage_kind: StorageKind::Linked,
             canonical_source_path: Some(path.to_string_lossy().into_owned()),
+            origin_source_path: None,
             document_uri: None,
             managed_file_name: None,
             file_size: snapshot.size,
@@ -90,6 +92,57 @@
             cover_zip_path: None,
             cover_mime: String::new(),
             last_verified_at_ms: 0,
+        }
+    }
+
+    #[test]
+    fn book_location_distinguishes_linked_managed_and_unbound() {
+        let root = std::env::temp_dir();
+        let hash = "a".repeat(64);
+        let original = root.join("original.epub");
+        let stamp = FileSnapshot { size: 10, mtime_ns: 1 };
+        let linked = sample_linked_binding(&hash, &original, stamp.clone());
+        let location = book_location_info(&root, Some(linked)).unwrap();
+        assert_eq!(location.storage_kind, "linked");
+        assert_eq!(location.actual_path.as_deref(), original.to_str());
+        assert_eq!(location.original_path, None);
+
+        let mut managed = sample_managed_binding(&hash, stamp);
+        let legacy = book_location_info(&root, Some(managed.clone())).unwrap();
+        assert_eq!(legacy.storage_kind, "managed");
+        assert_eq!(legacy.actual_path.as_deref(), root.join("books").join(format!("{hash}.epub")).to_str());
+        assert_eq!(legacy.original_path, None);
+
+        managed = managed.with_managed_file_name("copy.epub".into());
+        managed.origin_source_path = Some(original.to_string_lossy().into_owned());
+        let json = serde_json::to_value(&managed).unwrap();
+        assert!(json.get("canonicalSourcePath").is_none());
+        assert_eq!(json["originSourcePath"], original.to_string_lossy().as_ref());
+        let copy = book_location_info(&root, Some(managed)).unwrap();
+        assert_eq!(copy.actual_path.as_deref(), root.join("books").join("copy.epub").to_str());
+        assert_eq!(copy.original_path.as_deref(), original.to_str());
+
+        let unbound = book_location_info(&root, None).unwrap();
+        assert_eq!(unbound.storage_kind, "unbound");
+        assert_eq!(unbound.actual_path, None);
+        assert_eq!(unbound.original_path, None);
+    }
+
+    #[test]
+    fn book_location_keeps_android_uri_and_only_decodes_external_storage_documents() {
+        for (uri, hint) in [
+            ("content://com.android.externalstorage.documents/document/primary%3ABooks%2F%E4%B9%A6%201.epub", Some("Books/书 1.epub")),
+            ("content://com.android.externalstorage.documents/tree/AB-CD%3A/document/AB-CD%3ABooks%2Fa.epub", Some("AB-CD/Books/a.epub")),
+            ("content://com.example.documents/document/primary%3Aa.epub", None),
+            ("content://com.android.externalstorage.documents/document/123", None),
+        ] {
+            let mut binding = sample_managed_binding(&"a".repeat(64), FileSnapshot { size: 1, mtime_ns: 0 });
+            binding.storage_kind = StorageKind::AndroidDocument;
+            binding.document_uri = Some(uri.into());
+            let location = book_location_info(&std::env::temp_dir(), Some(binding)).unwrap();
+            assert_eq!(location.storage_kind, "android-document");
+            assert_eq!(location.actual_path.as_deref(), Some(uri));
+            assert_eq!(location.original_path.as_deref(), hint);
         }
     }
 
@@ -278,6 +331,7 @@
             content_hash: hash.clone(),
             storage_kind: StorageKind::Managed,
             canonical_source_path: None,
+            origin_source_path: None,
             document_uri: None,
             managed_file_name: None,
             file_size: 1,
@@ -289,6 +343,7 @@
         let serialized = serde_json::to_value(&binding).unwrap();
         assert_eq!(serialized["storageKind"], "managed");
         assert!(serialized.get("canonicalSourcePath").is_none());
+        assert!(serialized.get("originSourcePath").is_none());
         assert_eq!(
             binding.resolve_source(&root).unwrap(),
             BindingSource::Managed(root.join("books").join(format!("{hash}.epub")))
@@ -1058,6 +1113,7 @@
             content_hash: hash.clone(),
             storage_kind: StorageKind::Managed,
             canonical_source_path: None,
+            origin_source_path: None,
             document_uri: None,
             managed_file_name: None,
             file_size: old_snapshot.size,

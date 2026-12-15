@@ -25,24 +25,22 @@ function* findAll(text: string, needle: string) {
   for (let start = text.indexOf(needle); start >= 0; start = text.indexOf(needle, start + needle.length)) yield start;
 }
 
-function snippetFor(text: string, ranges: Array<{ start: number; end: number }>): {
-  snippet: string;
-  matchRanges: Array<{ start: number; end: number }>;
-  rawStart: number;
-  rawEnd: number;
-} {
-  const before = 48;
-  const after = 96;
-  const rawStart = Math.min(...ranges.map((range) => range.start));
-  const rawEnd = Math.max(...ranges.map((range) => range.end));
-  const contextStart = Math.max(0, rawStart - before);
-  const contextEnd = Math.min(text.length, rawEnd + after);
+/** Keep the first hit near the second line on a narrow screen. Offsets are UTF-16 units. */
+export function snippetFor(text: string, ranges: readonly RawTextRange[]) {
+  const before = 18;
+  const after = 56;
+  const rawStart = ranges.length ? Math.min(...ranges.map(range => range.start)) : 0;
+  const rawEnd = ranges.length ? Math.max(...ranges.map(range => range.end)) : 0;
+  let contextStart = Math.max(0, rawStart - before);
+  let contextEnd = Math.min(text.length, rawEnd + after);
+  const first = text.charCodeAt(contextStart);
+  const last = text.charCodeAt(contextEnd - 1);
+  if (contextStart > 0 && first >= 0xdc00 && first <= 0xdfff) contextStart--;
+  if (contextEnd < text.length && last >= 0xd800 && last <= 0xdbff) contextEnd++;
   const rawSnippet = publicText(text.slice(contextStart, contextEnd));
   const leading = rawSnippet.length - rawSnippet.trimStart().length;
   return {
     snippet: rawSnippet.trim(),
-    rawStart,
-    rawEnd,
     matchRanges: ranges.map((range) => ({
       start: Math.max(0, range.start - contextStart - leading),
       end: Math.max(0, range.end - contextStart - leading),

@@ -52,6 +52,18 @@ export function isTauriEnv(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
+/** Device-local details for the info dialog, never part of a shelf entry. */
+export interface BookLocationInfo {
+  storageKind: "linked" | "managed" | "android-document" | "unbound";
+  actualPath: string | null;
+  originalPath: string | null;
+}
+
+export async function readShelfBookLocation(contentHash: string): Promise<BookLocationInfo | null> {
+  if (!isTauriEnv()) return null;
+  return invoke<BookLocationInfo>("linked_library_book_location", { contentHash });
+}
+
 /** 0.1.5 旧版 ID 算法；保留用于兼容与历史测试，新导入使用内容 SHA-256。 */
 export function shelfIdFor(identifier: string, fileName: string, fileSize: number): string {
   const text = `${identifier}|${fileName}|${fileSize}`;

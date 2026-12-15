@@ -1,5 +1,6 @@
 import { buildDocument, MAX_ANCHOR_SNIPPET_CODE_POINTS, normalizeQueryPart } from "../core/corpus";
 import { buildExactTextHitsAndPoints, type ExactTextHit } from "../core/exactTextHits";
+import { snippetFor } from "../core/searchMatches";
 import { captureSearchOccurrence, type SearchOccurrence } from "../core/searchOccurrence";
 import type { ResolvedCrossBookSearchHit } from "../features/ai/indexing/indexStore";
 import type { SearchPanelResult } from "./SearchPanel";
@@ -39,13 +40,6 @@ export function presentCrossBookHit(
     rawEnd = document.rawEnds[endEntry] ?? rawStart;
     localAnchorOffset = document.anchorStarts[startEntry] ?? 0;
   }
-  const contextStart = Math.max(0, rawStart - 48);
-  const contextEnd = Math.min(hit.originalText.length, Math.max(rawEnd, rawStart) + 96);
-  const snippet = hit.originalText.slice(contextStart, contextEnd).trim();
-  const leadingTrim = hit.originalText.slice(contextStart, contextEnd).length -
-    hit.originalText.slice(contextStart, contextEnd).trimStart().length;
-  const matchStart = Math.max(0, rawStart - contextStart - leadingTrim);
-  const matchEnd = Math.max(matchStart, rawEnd - contextStart - leadingTrim);
   const textOffset = hit.textAnchor.start + localAnchorOffset;
   const exactRanges = rawEnd > rawStart ? [{ start: rawStart, end: rawEnd }] : [];
   const localExact = exactRanges.length > 0
@@ -88,8 +82,7 @@ export function presentCrossBookHit(
     creator: hit.creator,
     chapterTitle: hit.chapterTitle || hit.chapterPath,
     chapterPath: hit.chapterPath,
-    snippet: snippet || hit.originalText.slice(0, 144),
-    matchRanges: matchEnd > matchStart ? [{ start: matchStart, end: matchEnd }] : [],
+    ...snippetFor(hit.originalText, exactRanges),
     disabledReason,
     hit: exactHit,
     textHits,

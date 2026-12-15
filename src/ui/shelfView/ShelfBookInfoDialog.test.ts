@@ -1,8 +1,9 @@
 import { createElement } from "react";
 import { expect, it, vi } from "vitest";
+import { clearAppBuildSession, setAppBuildSession } from "../../config/appBuildSession";
 import { createReactDomHarness } from "../../test/reactDomHarness";
 import { ShelfView, type ShelfViewProps } from "../ShelfView";
-import type { ShelfEntry } from "../shelf";
+import { readShelfBookLocation, type BookLocationInfo, type ShelfEntry } from "../shelf";
 import { legacyThumbnailProvider } from "../thumbnail";
 import { ShelfBookInfoDialog } from "./ShelfBookInfoDialog";
 
@@ -48,7 +49,7 @@ it("shows full roles and only valid volume numbers, follows the current entry an
     expect(dialog.querySelector("header p")?.textContent).toBe("归航 #2");
     expect(dialog.textContent).toContain("旧作者");
     for (const label of ["协作者", "主题", "简介", "出版社"]) expect(dialog.textContent).not.toContain(label);
-    await dom.click(dialog.querySelector("dd button")!);
+    await dom.click([...dialog.querySelectorAll("dd button")].find(button => button.textContent === "管理标签")!);
     expect(root.querySelector(".shelf-book-info-dialog")).toBeNull();
     const tags = root.querySelector(".shelf-tags-dialog")!;
     expect(tags.querySelector(".is-selected")?.textContent).toContain("待读");
@@ -59,6 +60,85 @@ it("shows full roles and only valid volume numbers, follows the current entry an
     expect(onUpdateBookTags).toHaveBeenCalledWith([book.contentHash], "set", []);
     expect(root.querySelector(".shelf-tags-dialog")).toBeNull();
   } finally { await dom.dispose(); }
+});
+
+it("shows managed paths and copies the displayed fields with temporary feedback", async () => {
+  const dom = createReactDomHarness();
+  const location: BookLocationInfo = { storageKind: "managed", originalPath: "/Downloads/book.epub", actualPath: "/books/copy.epub" };
+  const loadLocation = vi.fn(async () => location);
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  vi.useFakeTimers();
+  try {
+    await dom.render(createElement(ShelfBookInfoDialog, { entry: book, provider: legacyThumbnailProvider, onClose() {}, loadLocation }));
+    expect(loadLocation).toHaveBeenCalledWith(book.contentHash);
+    expect(dom.container.textContent).toContain("存储方式书库副本");
+    for (const [field, text] of [["书名", book.title], ["创作者", "甲 · 乙 · 丙"], ["文件名", book.fileName],
+      ["原始路径", location.originalPath], ["实际路径", location.actualPath]]) {
+      const button = dom.container.querySelector(`[aria-label="复制${field}"]`)!;
+      await dom.click(button);
+      expect(writeText).toHaveBeenLastCalledWith(text);
+      expect(button.textContent).toBe("已复制");
+    }
+    await dom.run(() => { vi.advanceTimersByTime(2000); });
+    expect(dom.container.textContent).not.toContain("已复制");
+    writeText.mockRejectedValueOnce(new Error("denied"));
+    await dom.click(dom.container.querySelector('[aria-label="复制书名"]')!);
+    expect(dom.container.textContent).toContain("复制失败");
+    await dom.render(null);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally { vi.useRealTimers(); await dom.dispose(); }
+});
+
+it("does not show stale or duplicate paths and never requests a hidden location", async () => {
+  const dom = createReactDomHarness();
+  let resolveFirst!: (location: BookLocationInfo) => void;
+  const loadLocation = vi.fn<typeof readShelfBookLocation>()
+    .mockImplementationOnce(() => new Promise(resolve => { resolveFirst = resolve; }))
+    .mockResolvedValueOnce({ storageKind: "linked", actualPath: "/linked.epub", originalPath: "/linked.epub" })
+    .mockResolvedValueOnce({ storageKind: "unbound", actualPath: null, originalPath: null });
+  const render = (id: string, hideLocation = false) => dom.render(createElement(ShelfBookInfoDialog, {
+    entry: { ...book, contentHash: id.repeat(64) }, provider: legacyThumbnailProvider, onClose() {}, loadLocation, hideLocation,
+  }));
+  try {
+    await render("a");
+    await render("b");
+    await dom.run(() => resolveFirst({ storageKind: "managed", actualPath: "/stale.epub", originalPath: null }));
+    expect(dom.container.textContent).toContain("链接原文件");
+    expect(dom.container.textContent).toContain("实际路径/linked.epub");
+    expect(dom.container.textContent).not.toContain("原始路径");
+    expect(dom.container.textContent).not.toContain("stale");
+    await render("c");
+    expect(dom.container.textContent).toContain("本机未绑定文件");
+    expect(dom.container.textContent).not.toContain("实际路径");
+    await render("d", true);
+    expect(loadLocation).toHaveBeenCalledTimes(3);
+    expect(dom.container.textContent).not.toContain("存储方式");
+  } finally { await dom.dispose(); }
+});
+
+it("queries only the native host and distinguishes Android document hints from in-app copies", async () => {
+  const dom = createReactDomHarness();
+  const uri = "content://com.android.externalstorage.documents/document/primary%3Abook.epub";
+  const invoke = vi.fn()
+    .mockResolvedValueOnce({ storageKind: "android-document", actualPath: uri, originalPath: "内部存储/book.epub" })
+    .mockResolvedValueOnce({ storageKind: "managed", actualPath: "/data/books/copy.epub", originalPath: null });
+  const render = (entry: ShelfEntry) => dom.render(createElement(ShelfBookInfoDialog, { entry, provider: legacyThumbnailProvider, onClose() {} }));
+  try {
+    expect(await readShelfBookLocation(book.contentHash!)).toBeNull();
+    setAppBuildSession({ source: "desktop", platform: "android", buildInfo: {
+      edition: "core", debug: false, version: "test", protocolVersion: 1, target: "android", profile: "release",
+    } });
+    dom.define(dom.window, "__TAURI_INTERNALS__", { value: { invoke } });
+    await render(book);
+    expect(invoke).toHaveBeenCalledWith("linked_library_book_location", { contentHash: book.contentHash }, undefined);
+    expect(dom.container.textContent).toContain("来源位置内部存储/book.epub");
+    expect(dom.container.textContent).toContain(`实际路径${uri}`);
+    await render({ ...book, contentHash: "b".repeat(64) });
+    expect(dom.container.textContent).toContain("副本保存在应用书库内");
+    expect(dom.container.textContent).toContain("实际路径/data/books/copy.epub");
+    expect(dom.container.textContent).not.toContain("来源位置");
+  } finally { clearAppBuildSession(); await dom.dispose(); }
 });
 
 it.each(["mouse", "touch"])("opens from the %s menu and closes when the book leaves the shelf", async pointerType => {

@@ -1,11 +1,18 @@
 /* 搜索面板：窗口化结果列表与「搜索原文」开关（Issue #16 / ER-0228）。 */
-.search-results-window { display: block; position: relative; }
+.search-results-window {
+  --search-result-row-height: 102px;
+  display: block;
+  position: relative;
+}
+.app[data-mobile-chrome="true"] .search-results-window { --search-result-row-height: 122px; }
 .search-results-spacer { position: relative; width: 100%; }
 .search-result.is-window {
   position: absolute;
   left: 0;
   right: 0;
-  height: calc(84px - 6px);
+  height: calc(var(--search-result-row-height, 102px) - 6px);
+  padding-block: 6px;
+  gap: 4px;
   box-sizing: border-box;
   overflow: hidden;
 }

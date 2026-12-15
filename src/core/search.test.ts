@@ -96,6 +96,37 @@ describe("current-book search core", () => {
     expect(document.rawStarts.length).toBe(4);
   });
 
+  it("centers the same hit in chapter text and the larger native UTF-16 excerpt", async () => {
+    const text = `${"前".repeat(70)}命中${"后".repeat(120)}`;
+    const book = fakeBook([`<p>${text}</p>`]);
+    const expected = {
+      snippet: `${"前".repeat(18)}命中${"后".repeat(56)}`,
+      snippetMatchRanges: [{ start: 18, end: 20 }],
+    };
+    const [hit] = await searchBook(book, "命中");
+    expect(hit).toMatchObject({ ...expected, originalRange: { start: 70, end: 72 } });
+
+    const context = text.slice(70 - 48, 72 + 96).split("").map(unit => unit.charCodeAt(0));
+    book.scanChapters = async (_paths, _phrase, _tokens, _signal, request) => request?.mode === "count"
+      ? [{ kind: "count", count: 1 }]
+      : [{ kind: "window", rows: [{ context, keywords: false, ranges: [[70, 72]] }] }];
+    const session = createSearchSession(book);
+    try {
+      const query = session.startQuery("命中");
+      await query.finished;
+      expect(await query.window(0, 1)).toMatchObject([expected]);
+    } finally { session.dispose(); }
+  });
+
+  it("expands both cut edges around surrogate pairs without shifting the highlight", async () => {
+    const before = `😀${"前".repeat(17)}`;
+    const after = `${"后".repeat(55)}𠮷`;
+    const book = fakeBook([`<p>外${before}命😀中${after}外</p>`]);
+    const [hit] = await searchBook(book, "命😀中");
+    expect(hit.snippet).toBe(`${before}命😀中${after}`);
+    expect(hit.snippetMatchRanges).toEqual([{ start: 19, end: 23 }]);
+  });
+
   it("builds the anchor snippet from the hit onward and caps it at 32 code points", async () => {
     const book = fakeBook([`<body><p>命中${"后".repeat(64)}</p></body>`]);
     const results = await searchBook(book, "命中", { yieldToHost: async () => {} });

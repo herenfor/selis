@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createReactDomHarness } from "../test/reactDomHarness";
+import { presentCrossBookHit } from "./crossBookSearch";
 import {
   SEARCH_RESULT_RENDER_LIMIT,
   getSearchStatusLabel,
@@ -11,6 +12,7 @@ import {
   SearchIndexCard,
   SearchPanel,
   SearchResultList,
+  SearchResultWindowList,
 } from "./SearchPanel";
 
 describe("search result presentation helpers", () => {
@@ -133,17 +135,18 @@ describe("search result presentation helpers", () => {
   });
 
   it("跨书结果（书架正文搜索）显示书籍来源和不可打开原因", () => {
+    const originalText = `${"前".repeat(50)}测试正文${"后".repeat(100)}`;
+    const result = presentCrossBookHit({
+      contentHash: "a".repeat(64), title: "测试书", creator: "作者", chunkId: "all-1", spineIndex: 0,
+      chapterTitle: "第一章", chapterPath: "c.xhtml", contentType: "body", originalText, normalizedText: originalText,
+      textAnchor: { start: 10, end: 164, snippet: "前" },
+    }, "测试正文", "源文件不可用");
     const markup = renderToStaticMarkup(createElement(SearchResultList, {
-      results: [{
-        id: "all-1",
-        bookTitle: "测试书",
-        creator: "作者",
-        chapterTitle: "第一章",
-        snippet: "测试正文",
-        disabledReason: "源文件不可用",
-      }],
+      results: [result],
       onSelect: () => undefined,
     }));
+    expect(result.matchRanges).toEqual([{ start: 18, end: 22 }]);
+    expect(markup).toContain("<mark>测试正文</mark>");
     expect(markup).toContain("测试书 · 作者");
     expect(markup).toContain("源文件不可用");
   });
@@ -284,11 +287,43 @@ describe("Issue #16 / ER-0228 search panel", () => {
       virtual,
     }));
     expect(markup).toContain("search-results-window");
-    expect(markup).toContain("height:2520000px");
+    expect(markup).toContain("height:3060000px");
     expect(markup).toContain("第 1 条");
     expect(markup).toContain("is-current");
     // The static list stays the shelf-search path.
     expect(markup).not.toContain("search-truncated");
+  });
+
+  it("uses the list's CSS row height for the viewport, hits and placeholders on resize", async () => {
+    let height = "122px";
+    const dom = createReactDomHarness({ computedStyle: element => ({
+      getPropertyValue: name => element.classList.contains("search-results-window") && name === "--search-result-row-height" ? height : "",
+    }) });
+    let resize!: () => void;
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(callback: () => void) { resize = callback; }
+      observe() {}
+      disconnect() {}
+    });
+    const onRange = vi.fn();
+    try {
+      await dom.render(createElement(SearchResultWindowList, { onSelect() {}, virtual: {
+        count: 100, currentIndex: 10, onRange,
+        rowAt: index => index === 10 ? { id: "10", chapterTitle: "第一章", snippet: "命中" } : undefined,
+      } }));
+      const spacer = dom.container.querySelector<HTMLElement>(".search-results-spacer")!;
+      const current = spacer.querySelector<HTMLElement>(".is-current")!;
+      expect(spacer.style.height).toBe("12200px");
+      expect(current.style.top).toBe("1220px");
+      expect((current.nextElementSibling as HTMLElement).style.top).toBe("1342px");
+      expect(onRange).toHaveBeenLastCalledWith(3, 15);
+      height = "102px";
+      await dom.run(resize);
+      expect(spacer.style.height).toBe("10200px");
+      expect(current.style.top).toBe("1020px");
+      expect((current.nextElementSibling as HTMLElement).style.top).toBe("1122px");
+      expect(onRange).toHaveBeenLastCalledWith(3, 16);
+    } finally { await dom.dispose(); }
   });
 });
 

@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { SearchResult } from "../core/search";
 import type { SearchPanelProps, SearchStatus } from "./SearchPanel";
-import { SEARCH_RESULT_ROW_HEIGHT } from "./SearchPanel";
 import { uiText } from "./localization/UiLanguageProvider";
 import type { SearchNavigationOutcome } from "./useReaderNavigation";
 
@@ -114,11 +113,6 @@ export function useReaderSearchController(options: ReaderSearchControllerOptions
   }, [onNavigate, resolveSearchIndex, resolving, searchCount, searchGenerationRef, searchStatus, setSearchCurrentIndex,
     showNotice]);
 
-  const openResultsAt = useCallback((): void => {
-    searchScrollTopRef.current = Math.max(0, (searchCurrentIndex ?? 0) - 3) * SEARCH_RESULT_ROW_HEIGHT;
-    openResults();
-  }, [openResults, searchCurrentIndex, searchScrollTopRef]);
-
   const exitSearch = useCallback(() => {
     // Invalidate outstanding row lookups immediately. The empty-query effect
     // cancels the scan and releases its results (the panel's Cancel only pauses it).
@@ -165,9 +159,9 @@ export function useReaderSearchController(options: ReaderSearchControllerOptions
     waiting,
     onPrevious: () => { if (searchCurrentIndex !== null) void goToIndex(searchCurrentIndex - 1); },
     onNext: () => { void goToIndex((searchCurrentIndex ?? -1) + 1); },
-    onBackToResults: openResultsAt,
+    onBackToResults: openResults,
     onClose: exitSearch,
-  }), [exitSearch, goToIndex, openResultsAt, resolving, searchCount, searchCurrentIndex, searchNavigationBusy,
+  }), [exitSearch, goToIndex, openResults, resolving, searchCount, searchCurrentIndex, searchNavigationBusy,
     searchStatus, waiting]);
 
   return useMemo(() => ({ panelProps, barProps }), [panelProps, barProps]);

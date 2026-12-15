@@ -1,7 +1,9 @@
-import { useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { BookCreator } from "../../core/types";
+import { getRuntimeCapabilities } from "../../platform/runtimeCapabilities";
 import { useUiText } from "../localization/UiLanguageProvider";
-import type { ShelfEntry } from "../shelf";
+import { CopyIcon } from "../readerIcons";
+import { readShelfBookLocation, type BookLocationInfo, type ShelfEntry } from "../shelf";
 import { creatorRoleName, entryCreators, formatSeriesLabel } from "../shelf/bookMetaDisplay";
 import type { ThumbnailProvider } from "../thumbnail";
 import { useDismissLayer } from "../useDismissLayer";
@@ -14,6 +16,8 @@ import "./shelfBookInfoDialog.css";
 interface Props {
   entry: ShelfEntry;
   provider: ThumbnailProvider;
+  hideLocation?: boolean;
+  loadLocation?: typeof readShelfBookLocation;
   onManageTags?(): void;
   onRefreshMetadata?(hash: string): Promise<number>;
   onClose(): void;
@@ -24,7 +28,54 @@ function languageName(code: string, locale: string) {
   catch { return code; } // Some books contain a name instead of a language tag.
 }
 
-export function ShelfBookInfoDialog({ entry, provider, onManageTags, onRefreshMetadata, onClose }: Props) {
+function CopyButton({ field, text }: { field: string; text: string }) {
+  const { t } = useUiText();
+  const label = t("shelf.info.copy", { field });
+  const [message, setMessage] = useState("");
+  useEffect(() => {
+    if (!message) return;
+    const timer = setTimeout(() => setMessage(""), 1500);
+    return () => clearTimeout(timer);
+  }, [message]);
+
+  async function copy() {
+    const copied = await navigator.clipboard?.writeText(text).then(() => true, () => false);
+    setMessage(t(copied ? "shelf.info.copied" : "shelf.info.copyFailed"));
+  }
+
+  return <button className="shelf-info-copy" type="button" title={label} aria-label={label} onClick={copy}>
+    {message ? <span role="status">{message}</span> : <CopyIcon size={16} />}
+  </button>;
+}
+
+function row(label: string, value: ReactNode, copyText?: string) {
+  return <div><dt>{label}</dt><dd>{value}{copyText && <CopyButton field={label} text={copyText} />}</dd></div>;
+}
+
+function LocationRows({ hash, load }: { hash: string; load: typeof readShelfBookLocation }) {
+  const { t } = useUiText();
+  const [location, setLocation] = useState<BookLocationInfo | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    void load(hash).then(info => { if (!cancelled) setLocation(info); }).catch(() => null);
+    return () => { cancelled = true; };
+  }, [hash, load]);
+  if (!location) return null;
+
+  const { storageKind, originalPath, actualPath } = location;
+  const mode = storageKind === "managed" && getRuntimeCapabilities().platform === "android"
+    ? t("shelf.info.storage.androidManaged") : t(`shelf.info.storage.${storageKind}`);
+  return <>
+    {row(t("shelf.info.storage"), mode)}
+    {originalPath && originalPath !== actualPath && row(
+      t(storageKind === "android-document" ? "shelf.info.sourceLocation" : "shelf.info.originalPath"), originalPath, originalPath,
+    )}
+    {actualPath && row(t("shelf.info.actualPath"), actualPath, actualPath)}
+  </>;
+}
+
+export function ShelfBookInfoDialog({ entry, provider, hideLocation, loadLocation = readShelfBookLocation,
+  onManageTags, onRefreshMetadata, onClose }: Props) {
   const { t, locale } = useUiText();
   const closeButton = useRef<HTMLButtonElement>(null);
   const { titleId, dialogProps } = useModalFocus(undefined, closeButton);
@@ -41,17 +92,22 @@ export function ShelfBookInfoDialog({ entry, provider, onManageTags, onRefreshMe
     return <span key={index}>{name}{label && <span className="shelf-filter-role-pill">{label}</span>}</span>;
   });
   const pills = (list: string[]) => list.map(value => <span key={value} className="shelf-tag-pill">{value}</span>);
-  const row = (label: string, value: ReactNode) => <div><dt>{label}</dt><dd>{value}</dd></div>;
 
   return <div className="save-file-backdrop" onClick={onClose}>
     <div className="save-file-dialog shelf-book-info-dialog" {...dialogProps} onClick={event => event.stopPropagation()}>
       <div className="shelf-book-info-scroll">
         <header className="save-file-dialog-head">
           <span className="shelf-action-head-cover" aria-hidden="true"><Cover entry={entry} provider={provider} /></span>
-          <div><h2 id={titleId}>{entry.title}</h2>{seriesLabel && <p>{seriesLabel}</p>}</div>
+          <div>
+            <div className="shelf-info-title">
+              <h2 id={titleId}>{entry.title}</h2>
+              <CopyButton field={t("shelfMain.table.title")} text={entry.title} />
+            </div>
+            {seriesLabel && <p>{seriesLabel}</p>}
+          </div>
         </header>
         <dl className="save-file-dialog-body">
-          {creators.length > 0 && row(t("shelf.info.creators"), people(creators))}
+          {creators.length > 0 && row(t("shelf.info.creators"), people(creators), creators.map(c => c.name).join(" · "))}
           {seriesLabel && row(t("shelfMenu.filter.series"), seriesLabel)}
           {(entry.tags?.length || onManageTags) && row(t("shelf.info.tags"), <>
             {pills(entry.tags ?? [])}
@@ -62,7 +118,8 @@ export function ShelfBookInfoDialog({ entry, provider, onManageTags, onRefreshMe
           {language && row(t("shelfMenu.filter.language"), languageName(language, locale))}
           {publisher && row(t("shelf.role.pbl"), publisher)}
           {entry.fileSize > 0 && row(t("shelf.info.fileSize"), formatFileSize(entry.fileSize))}
-          {entry.fileName && row(t("shelf.info.fileName"), entry.fileName)}
+          {entry.fileName && row(t("shelf.info.fileName"), entry.fileName, entry.fileName)}
+          {!hideLocation && entry.contentHash && <LocationRows key={entry.contentHash} hash={entry.contentHash} load={loadLocation} />}
           {entry.addedAtMs > 0 && row(t("shelf.info.added"), new Date(entry.addedAtMs).toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" }))}
           {description && <div className="shelf-book-description"><dt>{t("shelf.info.description")}</dt><dd>{description}</dd></div>}
         </dl>

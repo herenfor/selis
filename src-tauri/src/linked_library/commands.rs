@@ -103,6 +103,28 @@ pub async fn linked_library_list_records(
 }
 
 #[tauri::command]
+pub async fn linked_library_book_location(
+    app: AppHandle,
+    content_hash: String,
+) -> Result<BookLocationInfo, String> {
+    if !valid_content_hash(&content_hash) {
+        return Err("无效的书籍内容指纹".into());
+    }
+    run_blocking_with_context("读取书籍位置失败", move || {
+        let state = app.state::<LinkedLibraryWriteState>();
+        let _guard = state.0.lock().map_err(|_| "链接书库写入锁已损坏")?;
+        let root = library_root(&app)?;
+        let binding = crate::portable_state_commands::with_store_or_legacy(&app, |store| match store {
+            Some(store) => load_portable_binding_from_store(store, &root, &content_hash)
+                .map_err(|error| error.to_string()),
+            None => Ok(load_bindings_at(&root)?.into_iter().find(|b| b.content_hash == content_hash)),
+        })?;
+        book_location_info(&root, binding)
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn linked_library_import_paths(
     app: AppHandle,
     paths: Vec<String>,

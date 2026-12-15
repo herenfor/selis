@@ -345,8 +345,11 @@ impl RunnerState {
                     let (name, file_snapshot) =
                         publish_staged_copy(&self.root, &staging_path, &wanted, known_bindings)?;
                     staging.published();
-                    make_managed_binding(item.content_hash.clone(), file_snapshot, &item.metadata)
-                        .with_managed_file_name(name)
+                    let mut binding = make_managed_binding(item.content_hash.clone(), file_snapshot, &item.metadata)
+                        .with_managed_file_name(name);
+                    // The desktop scanner uses the canonical source path as the input ID.
+                    binding.origin_source_path = cfg!(desktop).then(|| item.input_id.clone());
+                    binding
                 };
                 #[cfg(target_os = "android")]
                 let binding = {

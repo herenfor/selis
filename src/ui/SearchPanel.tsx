@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { MENU_CLOSE_MS } from "./menuMotion";
 import { useDismissLayer } from "./useDismissLayer";
 import { isComposingKey } from "./keyboard";
@@ -98,8 +98,8 @@ export interface SearchPanelProps {
   docked?: boolean;
 }
 
-/** Rows rendered per scroll pass; the spacer keeps the real scroll range. */
-export const SEARCH_RESULT_ROW_HEIGHT = 84;
+/** Desktop fallback until the list's CSS row height is measured. */
+export const SEARCH_RESULT_ROW_HEIGHT = 102;
 
 export interface SearchVirtualList {
   count: number;
@@ -454,24 +454,37 @@ export function SearchResultWindowList({ virtual, navigationBusy = false, onSele
   const listRef = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(virtual.initialScrollTop ?? 0);
   const [viewport, setViewport] = useState(420);
-  const restoredRef = useRef(false);
+  const [rowHeight, setRowHeight] = useState(SEARCH_RESULT_ROW_HEIGHT);
+  const initialScrollRef = useRef({ currentIndex: virtual.currentIndex, initialScrollTop: virtual.initialScrollTop });
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = listRef.current;
     if (!element) return;
-    if (!restoredRef.current) {
-      restoredRef.current = true;
-      if (virtual.initialScrollTop) element.scrollTop = virtual.initialScrollTop;
+    const measure = () => {
+      const height = getComputedStyle(element).getPropertyValue("--search-result-row-height");
+      setRowHeight(parseFloat(height) || SEARCH_RESULT_ROW_HEIGHT);
       setViewport(element.clientHeight || 420);
-    }
+    };
+    measure();
     if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => setViewport(element.clientHeight || 420));
+    const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [virtual.initialScrollTop]);
+  }, []);
 
-  const first = Math.max(0, Math.floor(scrollTop / SEARCH_RESULT_ROW_HEIGHT) - 4);
-  const last = Math.min(virtual.count, first + Math.ceil(viewport / SEARCH_RESULT_ROW_HEIGHT) + 8);
+  // Restore after the spacer has its measured size, including when returning from a hit.
+  useLayoutEffect(() => {
+    const element = listRef.current;
+    if (!element) return;
+    const { currentIndex, initialScrollTop } = initialScrollRef.current;
+    element.scrollTop = currentIndex == null
+      ? initialScrollTop ?? 0
+      : Math.max(0, currentIndex - 3) * rowHeight;
+    setScrollTop(element.scrollTop);
+  }, [rowHeight]);
+
+  const first = Math.max(0, Math.floor(scrollTop / rowHeight) - 4);
+  const last = Math.min(virtual.count, first + Math.ceil(viewport / rowHeight) + 8);
   const onRangeRef = useRef(virtual.onRange);
   onRangeRef.current = virtual.onRange;
 
@@ -494,7 +507,7 @@ export function SearchResultWindowList({ virtual, navigationBusy = false, onSele
         virtual.onScrollTop?.(top);
       }}
     >
-      <div className="search-results-spacer" style={{ height: virtual.count * SEARCH_RESULT_ROW_HEIGHT }}>
+      <div className="search-results-spacer" style={{ height: virtual.count * rowHeight }}>
         {rows.map(({ index, row }) => (
           row
             ? <button
@@ -502,7 +515,7 @@ export function SearchResultWindowList({ virtual, navigationBusy = false, onSele
                 type="button"
                 role="listitem"
                 className={`search-result is-window${virtual.currentIndex === index ? " is-current" : ""}`}
-                style={{ top: index * SEARCH_RESULT_ROW_HEIGHT }}
+                style={{ top: index * rowHeight }}
                 disabled={navigationBusy || Boolean(row.disabledReason)}
                 onClick={() => onSelect(row)}
                 title={row.disabledReason ?? row.chapterPath ?? row.chapterTitle}
@@ -510,7 +523,7 @@ export function SearchResultWindowList({ virtual, navigationBusy = false, onSele
                 {resultRowContent(row)}
               </button>
             : <div key={`placeholder-${index}`} className="search-result is-window is-placeholder"
-                style={{ top: index * SEARCH_RESULT_ROW_HEIGHT }} aria-hidden="true" />
+                style={{ top: index * rowHeight }} aria-hidden="true" />
         ))}
       </div>
     </div>
@@ -537,13 +550,7 @@ export function SearchResultList({
             onClick={() => onSelect(result)}
             title={result.disabledReason ?? result.chapterPath ?? result.chapterTitle}
           >
-            {result.bookTitle && <span className="search-result-book">{result.bookTitle}{result.creator ? ` · ${result.creator}` : ""}</span>}
-            <span className="search-result-chapter">{result.chapterTitle}</span>
-            <span className="search-result-snippet">
-              {resultSegments(result).map((segment, index) => segment.highlighted
-                ? <mark key={`${result.id}-match-${index}`}>{segment.text}</mark>
-                : <span key={`${result.id}-text-${index}`}>{segment.text}</span>)}
-            </span>
+            {resultRowContent(result)}
             {result.disabledReason && <span className="search-result-disabled">{result.disabledReason}</span>}
           </button>
         ))}

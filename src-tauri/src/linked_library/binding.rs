@@ -2,6 +2,45 @@
 
 use super::*;
 
+fn decode_android_document_uri_hint(uri: &str) -> Option<String> {
+    let path = uri.strip_prefix("content://com.android.externalstorage.documents/")?
+        .split(['?', '#']).next()?;
+    let id = path.strip_prefix("document/").or_else(|| {
+        path.strip_prefix("tree/")?.split_once("/document/").map(|(_, id)| id)
+    })?;
+    let decoded = crate::percent_decode(id);
+    let (volume, relative) = decoded.split_once(':')?;
+    if volume.is_empty() || volume.contains('/') || relative.is_empty() {
+        return None;
+    }
+    if volume == "primary" {
+        Some(relative.to_owned())
+    } else {
+        Some(format!("{volume}/{relative}"))
+    }
+}
+
+pub(super) fn book_location_info(
+    root: &Path,
+    binding: Option<DeviceBinding>,
+) -> Result<BookLocationInfo, String> {
+    let (kind, actual_path, original_path) = match binding {
+        None => ("unbound", None, None),
+        Some(binding) => match binding.storage_kind {
+            StorageKind::Linked => ("linked", binding.canonical_source_path, None),
+            StorageKind::Managed => {
+                let path = binding.local_file(root)?.to_string_lossy().into_owned();
+                ("managed", Some(path), binding.origin_source_path)
+            }
+            StorageKind::AndroidDocument => {
+                let hint = binding.document_uri().and_then(decode_android_document_uri_hint);
+                ("android-document", binding.document_uri, hint)
+            }
+        },
+    };
+    Ok(BookLocationInfo { storage_kind: kind.into(), actual_path, original_path })
+}
+
 pub(super) fn binding_view(
     record: LinkedLibraryRecord,
     binding: Option<&DeviceBinding>,
@@ -85,6 +124,7 @@ pub(crate) fn make_binding(
         content_hash: hash,
         storage_kind: StorageKind::Linked,
         canonical_source_path: Some(path.to_string_lossy().into_owned()),
+        origin_source_path: None,
         document_uri: None,
         managed_file_name: None,
         file_size: snapshot.size,

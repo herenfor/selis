@@ -3693,6 +3693,7 @@ select option {
   color: var(--accent);
   font-size: var(--fs-caption);
   font-weight: 600;
+  line-height: 1.35;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -3712,7 +3713,10 @@ select option {
   line-height: 1.35;
 }
 .search-result-snippet {
-  display: block;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
   min-width: 0;
   color: var(--fg);
   font-size: var(--fs-body);
@@ -6135,8 +6139,8 @@ select option {
   font-size: var(--fs-emph);
 }
 
-/* 结果随面板一起滚动，避免小屏里出现两层滚动区。 */
-.app[data-mobile-chrome="true"] .search-panel .search-results {
+/* 静态结果随面板滚动；窗口化列表需要自己的滚动视口。 */
+.app[data-mobile-chrome="true"] .search-panel .search-results:not(.search-results-window) {
   flex: none;
   overflow: visible;
 }

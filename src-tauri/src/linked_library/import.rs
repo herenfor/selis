@@ -378,6 +378,7 @@ pub(crate) fn make_managed_binding(
         content_hash,
         storage_kind: StorageKind::Managed,
         canonical_source_path: None,
+        origin_source_path: None,
         document_uri: None,
         managed_file_name: None,
         file_size: file_snapshot.size,
@@ -858,7 +859,8 @@ pub(super) fn run_import_originals(
                             }
                             let binding = DeviceBinding {
                                 content_hash: hash.clone(), storage_kind: StorageKind::AndroidDocument,
-                                canonical_source_path: None, document_uri: Some(uri.clone()), managed_file_name: None,
+                                canonical_source_path: None, origin_source_path: None,
+                                document_uri: Some(uri.clone()), managed_file_name: None,
                                 file_size: document.file_size, source_mtime_ns: 0,
                                 cover_zip_path: document.metadata.cover_zip_path.clone(),
                                 cover_mime: document.metadata.cover_mime.clone(), last_verified_at_ms: now_ms(),
@@ -956,8 +958,9 @@ pub(super) fn import_paths_blocking(
                         let wanted = library_file_name(original, &metadata.title);
                         match copy_into_library(&root, &path, &hash, &wanted, &copy_names) {
                             Ok((name, copied)) => {
-                                let binding = make_managed_binding(hash.clone(), copied, &metadata)
+                                let mut binding = make_managed_binding(hash.clone(), copied, &metadata)
                                     .with_managed_file_name(name);
+                                binding.origin_source_path = cfg!(desktop).then(|| path.to_string_lossy().into_owned());
                                 copy_names.push(binding.clone());
                                 upsert_binding(&mut bindings, binding);
                                 bindings_changed = true;

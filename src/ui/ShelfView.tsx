@@ -3171,6 +3171,7 @@ export function ShelfView(props: ShelfViewProps) {
       )}
 
       {infoEntry && <ShelfBookInfoDialog entry={infoEntry} provider={thumbnailProvider} onClose={() => setInfoId(null)}
+        hideLocation={props.libraryServices === false}
         onRefreshMetadata={onRefreshBookMetadata && (hash => onRefreshBookMetadata([hash]))}
         onManageTags={props.onUpdateBookTags && (() => { setInfoId(null); setTagTargetIds([infoEntry.id]); })} />}
       {tagTargets && props.onUpdateBookTags && <ShelfTagsDialog entries={tagTargets} library={props.entries}

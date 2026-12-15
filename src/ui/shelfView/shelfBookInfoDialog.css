@@ -17,6 +17,8 @@
 }
 
 .shelf-book-info-dialog .shelf-action-head-cover { width: 66px; }
+.shelf-info-title { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+.shelf-info-title h2 { margin: 0; }
 .shelf-book-info-dialog dl { margin: 0; gap: 10px; font-size: var(--fs-body); line-height: 1.55; }
 .shelf-book-info-dialog dl > div { display: grid; grid-template-columns: min(34%, 7em) 1fr; gap: 10px; }
 .shelf-book-info-dialog dt { color: var(--muted); }
@@ -30,7 +32,8 @@
 }
 
 .shelf-book-info-dialog .shelf-tag-pill { margin: 0; padding: 2px 8px; white-space: normal; }
-.shelf-book-info-dialog dd button {
+.shelf-book-info-dialog dd button,
+.shelf-book-info-dialog .shelf-info-copy {
   padding: 3px 0;
   border: 0;
   background: transparent;
@@ -38,6 +41,18 @@
   font: inherit;
   cursor: pointer;
 }
+
+.shelf-book-info-dialog .shelf-info-copy {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 4px;
+  font-size: var(--fs-caption);
+  border-radius: var(--r-sm);
+}
+.shelf-info-copy:is(:hover, :focus-visible) { background: var(--btn-tint-hover); }
 
 .shelf-book-info-dialog dl .shelf-book-description {
   display: block;
