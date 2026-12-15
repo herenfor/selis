@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { canPageTransition, runPageTransition } from "./pageTransition";
 import "./shelfReturn.css";
 
@@ -30,6 +30,27 @@ export interface ShelfReturn {
 
 /** Longest the snapshot waits for the mounted covers to decode. */
 const PREPARED_SHELF_DECODE_MS = 64;
+/** Bounded wait for Android to restore env(safe-area-inset-top) after leaving immersive reading. */
+const SAFE_TOP_SETTLE_MS = 250;
+const RETURN_SAFE_TOP_VAR = "--shelf-return-safe-top";
+
+type OrientationKey = "landscape" | "portrait";
+
+function mobileAppRoot(): HTMLElement | null {
+  if (typeof document === "undefined" || typeof document.querySelector !== "function") return null;
+  return document.querySelector<HTMLElement>('.app[data-mobile-chrome="true"]');
+}
+
+function readLiveSafeAreaTop(app: HTMLElement | null): number {
+  if (!app || typeof window === "undefined" || typeof window.getComputedStyle !== "function") return 0;
+  const px = Number.parseFloat(window.getComputedStyle(app).scrollPaddingTop);
+  return Number.isFinite(px) && px > 0 ? px : 0;
+}
+
+function currentOrientation(): OrientationKey {
+  if (typeof window === "undefined") return "portrait";
+  return window.innerWidth >= window.innerHeight ? "landscape" : "portrait";
+}
 
 /** One animation frame: pending style/layout work is committed and painted. */
 function nextFrame(): Promise<void> {
@@ -78,10 +99,97 @@ export function useShelfReturn(view: "shelf" | "reader"): ShelfReturn {
   // One return at a time: a second press joins the running transition instead
   // of starting a second view transition or switching the view twice.
   const inFlightRef = useRef<Promise<void> | null>(null);
+  // Remember the shelf's top safe-area inset while Android's immersive reader
+  // hides the status bar, so the return snapshot matches the final shelf layout
+  // (preventing a post-transition header drop and 3D shelf scale jump).
+  const shelfSafeTopRef = useRef<Record<OrientationKey, number>>({ landscape: 0, portrait: 0 });
+  const settleCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    if (view !== "shelf") {
+      settleCleanupRef.current?.();
+      return;
+    }
+    const sample = (): void => {
+      const app = mobileAppRoot();
+      if (!app) return;
+      const live = readLiveSafeAreaTop(app);
+      // Do not overwrite the cached inset with 0 while waiting for Android to
+      // restore the status bar right after switchToShelf().
+      if (settleCleanupRef.current && live === 0) return;
+      shelfSafeTopRef.current[currentOrientation()] = live;
+    };
+    sample();
+    const rafId = typeof requestAnimationFrame === "function" ? requestAnimationFrame(sample) : 0;
+    window.addEventListener("resize", sample);
+    return () => {
+      if (rafId && typeof cancelAnimationFrame === "function") cancelAnimationFrame(rafId);
+      window.removeEventListener("resize", sample);
+      sample();
+    };
+  }, [view]);
+
+  useEffect(() => () => {
+    settleCleanupRef.current?.();
+  }, []);
+
+  const holdSafeTopForReturn = useCallback((): (() => void) | null => {
+    settleCleanupRef.current?.();
+    const app = mobileAppRoot();
+    if (!app) return null;
+    const liveAtStart = readLiveSafeAreaTop(app);
+    const orient = currentOrientation();
+    const cached = shelfSafeTopRef.current[orient]
+      || shelfSafeTopRef.current[orient === "landscape" ? "portrait" : "landscape"];
+    if (cached <= liveAtStart) return null;
+    app.style.setProperty(RETURN_SAFE_TOP_VAR, `${cached}px`);
+    let stopped = false;
+    let rafId = 0;
+    let timerId: number | null = null;
+    const clear = (recordSettled: boolean): void => {
+      if (stopped) return;
+      stopped = true;
+      if (rafId && typeof cancelAnimationFrame === "function") cancelAnimationFrame(rafId);
+      if (timerId !== null) clearTimeout(timerId);
+      app.style.removeProperty(RETURN_SAFE_TOP_VAR);
+      if (settleCleanupRef.current === abort) settleCleanupRef.current = null;
+      if (recordSettled) {
+        shelfSafeTopRef.current[currentOrientation()] = readLiveSafeAreaTop(app);
+      }
+    };
+    const abort = (): void => clear(false);
+    settleCleanupRef.current = abort;
+
+    return () => {
+      if (stopped) return;
+      if (typeof requestAnimationFrame !== "function") {
+        clear(true);
+        return;
+      }
+      timerId = window.setTimeout(() => clear(true), SAFE_TOP_SETTLE_MS);
+      let prevTs = -1;
+      const poll = (ts: number): void => {
+        if (stopped) return;
+        const live = readLiveSafeAreaTop(app);
+        if (live > liveAtStart) {
+          // Wait one paint frame so the restored CSS env() has committed before dropping the floor.
+          rafId = requestAnimationFrame(() => clear(true));
+          return;
+        }
+        if (prevTs >= 0 && ts <= prevTs) return;
+        prevTs = ts;
+        rafId = requestAnimationFrame(poll);
+      };
+      rafId = requestAnimationFrame(poll);
+    };
+  }, []);
+
   const run = useCallback((switchToShelf: () => void): Promise<void> => {
     if (inFlightRef.current) return inFlightRef.current;
+    const releaseSafeTop = holdSafeTopForReturn();
     if (!canPageTransition()) {
       switchToShelf();
+      releaseSafeTop?.();
       return Promise.resolve();
     }
     const task = (async (): Promise<void> => {
@@ -94,12 +202,13 @@ export function useShelfReturn(view: "shelf" | "reader"): ShelfReturn {
       } finally {
         switchToShelf();
         setPhase("idle");
+        releaseSafeTop?.();
         inFlightRef.current = null;
       }
     })();
     inFlightRef.current = task;
     return task;
-  }, []);
+  }, [holdSafeTopForReturn]);
   return useMemo(() => ({
     preparing: phase === "preparing",
     covering: phase === "covering",

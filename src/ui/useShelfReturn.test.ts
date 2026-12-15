@@ -3,7 +3,10 @@ import { createElement } from "react";
 import { createReactDomHarness } from "../test/reactDomHarness";
 import { useShelfReturn, type ShelfReturn } from "./useShelfReturn";
 
-afterEach(() => { vi.unstubAllGlobals(); });
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 function Host(props: { view: "shelf" | "reader"; api: { current: ShelfReturn | null } }) {
   props.api.current = useShelfReturn(props.view);
@@ -183,16 +186,99 @@ describe("useShelfReturn", () => {
       await dom.dispose();
     }
   });
+
+  it("preserves the shelf top safe-area inset across immersive reader return until the status bar restores", async () => {
+    const dom = createReactDomHarness();
+    const queue: FrameRequestCallback[] = [];
+    let now = 0;
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+      queue.push(callback);
+      return queue.length;
+    });
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    const flushNextFrame = () => {
+      now += 16;
+      const batch = queue.splice(0, queue.length);
+      for (const cb of batch) cb(now);
+    };
+
+    const app = document.createElement("div");
+    app.className = "app";
+    app.dataset.mobileChrome = "true";
+    document.body.appendChild(app);
+
+    let liveSafeTop = "31px";
+    const origGetComputedStyle = window.getComputedStyle.bind(window);
+    vi.spyOn(window, "getComputedStyle").mockImplementation((el: Element) => {
+      const style = origGetComputedStyle(el);
+      if (el === app) {
+        return new Proxy(style, {
+          get(target, prop) {
+            if (prop === "scrollPaddingTop") return liveSafeTop;
+            return Reflect.get(target, prop);
+          },
+        });
+      }
+      return style;
+    });
+
+    const api: { current: ShelfReturn | null } = { current: null };
+    const switchToShelf = vi.fn();
+    const { start, finish } = stubTransition();
+    try {
+      // 1. Mount on shelf: records the live 31px status-bar inset.
+      await dom.render(createElement(Host, { view: "shelf", api }));
+      flushNextFrame();
+
+      // 2. Enter immersive reader: Android hides the status bar, env() drops to 0px.
+      await dom.render(createElement(Host, { view: "reader", api }));
+      liveSafeTop = "0px";
+
+      // 3. Return to shelf: floor holds 31px through preparing, covering, and switchToShelf().
+      const running = dom.run(() => api.current!.run(switchToShelf));
+      expect(app.style.getPropertyValue("--shelf-return-safe-top")).toBe("31px");
+
+      // Advance waitForPreparedShelf (2 frames) so the transition starts.
+      flushNextFrame();
+      await Promise.resolve();
+      flushNextFrame();
+      await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(1));
+      expect(app.style.getPropertyValue("--shelf-return-safe-top")).toBe("31px");
+
+      // Transition ends and switches back to shelf while status bar is still restoring (0px).
+      finish();
+      await running;
+      expect(switchToShelf).toHaveBeenCalledTimes(1);
+      await dom.render(createElement(Host, { view: "shelf", api }));
+      expect(app.style.getPropertyValue("--shelf-return-safe-top")).toBe("31px");
+
+      // One frame while Android hasn't restored the status bar yet: floor remains 31px.
+      flushNextFrame();
+      expect(app.style.getPropertyValue("--shelf-return-safe-top")).toBe("31px");
+
+      // Next frame: Android restores status bar -> 31px; one paint frame later the floor clears.
+      liveSafeTop = "31px";
+      flushNextFrame();
+      expect(app.style.getPropertyValue("--shelf-return-safe-top")).toBe("31px");
+      flushNextFrame();
+      expect(app.style.getPropertyValue("--shelf-return-safe-top")).toBe("");
+    } finally {
+      app.remove();
+      await dom.dispose();
+    }
+  });
 });
 
 describe("return transition stylesheet", () => {
   let css = "";
   let motionKinds = "";
+  let shelfZen = "";
 
   beforeAll(async () => {
     const { readFile } = await import("node:fs/promises");
     css = await readFile(new URL("./shelfReturn.css", import.meta.url), "utf8");
     motionKinds = await readFile(new URL("./motionKinds.css", import.meta.url), "utf8");
+    shelfZen = await readFile(new URL("./shelfZen.css", import.meta.url), "utf8");
   });
 
   it("anchors the return stack to the viewport, not to .main", () => {
@@ -203,6 +289,12 @@ describe("return transition stylesheet", () => {
     }
     const desktop = declarationsFor(css, ".app:has(> .titlebar:not(.is-mobile-compact)) .shelf-stack.is-preparing");
     expect(desktop).toContain("top: 38px");
+  });
+
+  it("exposes live safe-area-inset-top on the mobile root and floors mobile shelf headers during return", () => {
+    const mobileRoot = declarationsFor(css, '.app[data-mobile-chrome="true"]');
+    expect(mobileRoot).toContain("scroll-padding-top: env(safe-area-inset-top, 0px)");
+    expect(shelfZen).toContain("max(env(safe-area-inset-top, 0px), var(--shelf-return-safe-top, 0px))");
   });
 
   it("keeps the preparing stack decodable and the covering stack above every reader layer", () => {

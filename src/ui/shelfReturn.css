@@ -6,6 +6,14 @@
    pads .app for the safe areas (.app[data-mobile-reader="true"]) and a docked
    sidebar squeezes .main, so an absolute stack inside .main sat below the top
    of the final shelf and jumped the moment the view switched. */
+
+/* Resolve the live top safe-area inset on the mobile root shell so
+   useShelfReturn can sample it without DOM mutations. .app does not scroll,
+   so scroll-padding-top is inert while resolving env() to computed pixels. */
+.app[data-mobile-chrome="true"] {
+  scroll-padding-top: env(safe-area-inset-top, 0px);
+}
+
 .shelf-stack.is-preparing,
 .shelf-stack.is-covering {
   position: fixed;
