@@ -33,6 +33,18 @@ export const RELEASES_PAGE_URL = "https://github.com/herenfor/selis/releases";
 /** Bundled notes by version. About shows only the installed version's notes. */
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
   {
+    version: "0.4.24",
+    status: "released",
+    releasedOn: "2026-12-16",
+    items: [
+      { category: "new", textKey: "releaseNotes.0.4.24.androidCrossPageSelection" },
+      { category: "new", textKey: "releaseNotes.0.4.24.spatialSeasonsScenery" },
+      { category: "new", textKey: "releaseNotes.0.4.24.spatialMountainMist" },
+      { category: "improved", textKey: "releaseNotes.0.4.24.accentActiveButtons" },
+      { category: "fixed", textKey: "releaseNotes.0.4.24.mobileReturnSnapshot" },
+    ],
+  },
+  {
     version: "0.4.23",
     status: "released",
     releasedOn: "2026-12-15",

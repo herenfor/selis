@@ -42,7 +42,7 @@ SeLis is an offline-first, ad-free, telemetry-free local ebook and comic reader.
     </td>
     <td width="50%" valign="top">
       <h3>Fore-edge Mountains · WebGL2 Spatial Shelf</h3>
-      <p>Lazy-loaded with zero overhead on 2D views, offering both literary folded-paper <strong>Zheshan</strong> and modern <strong>Fore-edge Mountains</strong> 3D Gaussian point-cloud styles. Real covers, unstretched vertical spines, crimson silk bookmark ribbons, side note tabs, and golden fore-edge progress veins map strictly to real library data, with a High-performance mode for million-splat living ink-wash mountains.</p>
+      <p>Lazy-loaded with zero overhead on 2D views, offering both literary folded-paper <strong>Zheshan</strong> and modern <strong>Fore-edge Mountains</strong> 3D Gaussian point-cloud styles with four-season atmosphere, terrain-following mountain mist, and 3D Song/Yuan ink-wash pavilions, skiff, and swimming fish. Real covers, unstretched vertical spines, crimson silk bookmark ribbons, side note tabs, and golden fore-edge progress veins map strictly to real library data, with a High-performance mode for million-splat living ink-wash mountains.</p>
     </td>
   </tr>
   <tr>

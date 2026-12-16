@@ -39,8 +39,8 @@ export const readerGuide = defineMessages("readerGuide", {
   "readerGuide.tip.cornerBookmark.detail": "轻点页面上角可快速放取书签，无需打开菜单。",
   "readerGuide.tip.volumeKeys.title": "音量键翻页",
   "readerGuide.tip.volumeKeys.detail": "可在「阅读」设置中开启音量键上下翻页，并按习惯反转方向。",
-  "readerGuide.tip.selectionTouch.title": "长按选中文字",
-  "readerGuide.tip.selectionTouch.detail": "长按正文拖选后可高亮、记笔记、复制、网页搜索或制作分享卡片。",
+  "readerGuide.tip.selectionTouch.title": "长按选中与跨页扩选",
+  "readerGuide.tip.selectionTouch.detail": "长按正文拖选后可高亮、记笔记、复制、网页搜索或制作分享卡片；选至页尾时可用菜单「选到下一页」或音量键继续跨页扩选并拖拽水滴微调。",
   "readerGuide.tip.imageTouch.title": "查看与保存插图",
   "readerGuide.tip.imageTouch.detail": "轻点正文图片全屏查看，支持双指缩放、双击放大、单指横滑翻图与一键存入相册。",
 

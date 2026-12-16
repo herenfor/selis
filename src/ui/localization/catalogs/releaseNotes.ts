@@ -2,6 +2,12 @@ import { defineMessages } from "../defineMessages";
 
 /** Release note bullets, referenced by version in config/releaseNotes. */
 export const releaseNotes = defineMessages("releaseNotes", {
+  "releaseNotes.0.4.24.androidCrossPageSelection": "Android 支持同章跨页扩选与复制：选区态可直接按音量键跨页扩选或退回，选到页尾时菜单还会出现「选到下一页」上下文快捷条，并配合宿主层可拖拽水滴浮层微调范围，直接跨页复制、高亮或写笔记（单次上限 4096 字）。",
+  "releaseNotes.0.4.24.spatialSeasonsScenery": "立体书架新增「时令」四季切换（自动／春／夏／秋／冬，呈现花雨、夏瀑、秋枫与冬雪等氛围），重塑 3D 宋元水墨风格歇山悬崖亭、扁舟与水面墨影游鱼，并微调书口点云层次与远景旋转阻尼。",
+  "releaseNotes.0.4.24.spatialMountainMist": "「现代 · 书口藏山」新增山体地形贴合流云仿真：流云顺山脊起伏丝绸般缓行，兼顾默认至高粒子数档位的连贯观感，并在开启「减少动效」时保持静帧零漂移。",
+  "releaseNotes.0.4.24.accentActiveButtons": "统一阅读界面激活态按钮字色与图标色：固定目录图钉、外观排版 Aa、搜索、全屏、阅读设置与诊断日志激活后均跟随当前主题强调色（保留书签语义红）。",
+  "releaseNotes.0.4.24.mobileReturnSnapshot": "修复 Android 平板与手机从沉浸阅读页返回书架时，因系统状态栏尚未恢复导致返回快照顶栏错位与立体书架落地瞬间缩放跳变的问题。",
+
   "releaseNotes.0.4.23.settingsBackup": "新增独立「导出／导入设置与字体」功能：可将排版设置、自定义主题、应用偏好及可选的自定义字体文件打包为 ZIP 备份并导入后即刻热生效，不含敏感凭据与本机路径，且零侵入便携存档与云同步格式。",
   "releaseNotes.0.4.23.relocateMissingBooks": "导入 .epubsave 便携存档预览遇到本机缺失书籍时，支持通过「选择文件夹扫描」或「选择文件（单选／多选）」按 SHA-256 指纹自动找回并直接绑定进本次导入流程。",
   "releaseNotes.0.4.23.searchAndBookPaths": "全文搜索预览改为围绕命中关键词居中截取并修复移动端 3 行裁切；「书籍信息」弹窗新增存储方式与路径／来源展示（按桌面端与 Android 区分）并支持一键复制，同时统一书架标签胶囊圆角。",
