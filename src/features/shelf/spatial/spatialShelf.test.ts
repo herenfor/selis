@@ -9,7 +9,7 @@ import { SpatialShelfEngine } from "./spatialEngine";
 import { BOAT_LAYER, PAVILION_LAYER, fillLandscapeRange, fishStart, landscapeCut } from "./spatialLandscape";
 import { MIST_LAYERS, mistHeight } from "./spatialMist";
 import { PERSP_K, projectSpatial, shelfView, spatialRay } from "./spatialProjection";
-import { buildSceneryMesh } from "./spatialScenery";
+import { SCENERY_VERTEX, buildSceneryMesh } from "./spatialScenery";
 import { SOLID_VERTEX, buildShelfMesh } from "./spatialShaders";
 import {
   DEFAULT_SPATIAL_PREFS, SAFE_PERSIST_MAX_SPLATS, SPLAT_STRIDE, buildSpatialBookModel, computeSplatAllocation,
@@ -141,6 +141,21 @@ describe("spatial shelf model", () => {
     expect(materials.has(4)).toBe(true);
     expect(materials.has(5)).toBe(false);
     expect(data[solidCount * 12 + 9]).toBe(5);
+  });
+
+  it("shapes the cliff pavilion as a broad low-slung matte ink Xieshan silhouette and dampens far-field scenery rotation", () => {
+    const { data, solidCount } = buildSceneryMesh("pavilion");
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (let i = 0; i < solidCount * 12; i += 12) {
+      const x = data[i], y = data[i + 1], mat = data[i + 9];
+      minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+      minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+      // Matte ink roof only — no metallic gilt trim (material 3) anywhere on the pavilion.
+      expect(mat).not.toBe(3);
+    }
+    expect((maxX - minX) / (maxY - minY)).toBeGreaterThan(1.4);
+    expect(SCENERY_VERTEX).toContain("tanh(yaw*.8)");
+    expect(SCENERY_VERTEX).toContain("tanh(pitch*.8)");
   });
 
   it("retains distinct lake depths in the 10M float buffer", () => {

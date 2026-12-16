@@ -336,7 +336,7 @@ void main(){
     vec2 p=aPos.xy;
     float wz=aPos.z,angle=aPos.w,tone=aData.y,alpha=aData.z;
     float time=lens.z,wind=mood.w;
-    vec2 offset=scenicOffset(wz);
+    vec2 offset=scenicOffset(wz>=.45 && wz<.47?.29:wz);
     vec3 wash=mix(ink(),mineral(),.72-.26*uGilt.w);
     wash=mix(wash,gilt(),.34*dots.w*(1.-uSeason.w));
     vec3 shadow=night()?mix(base(),wash,.052):wash*.51;
