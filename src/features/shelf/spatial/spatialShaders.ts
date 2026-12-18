@@ -357,25 +357,27 @@ void main(){
     }else if(id==-3){
       float phase=fract(angle+time*(.36+.18*tone));
       c=tint(mix(wash,mist,tone),vec3(.14,.08,.12));
-      float drift=wind*(.009+.003*sin(time*1.4));
       alpha*=dot(uSeason,vec4(.95,1.32,.73,.53));
       p.x+=(p.x-.165)*(.52*uSeason.y-.23*uSeason.w);
       if(wz<.509){
+        // Steady vertical cascade: no horizontal wind-swaying pendulum motion.
         p.y=mix(p.y,.61,phase);
-        p.x+=drift*phase*(2.-phase)+.001*sin(12.*phase+tone*3.);
-        shape=vec3(0.,1.,4.6);
+        p.x+=(p.x-.165)*.14*phase;
+        alpha*=smoothstep(0.,.12,phase)*(1.-smoothstep(.88,1.,phase));
+        shape=vec3(0.,1.,4.2);
       }else{
-        p.x+=drift+phase*((tone-.75)*.16+.024*wind);
+        p.x+=phase*((tone-.75)*.15+.012*wind);
         p.y=.61-(.069+.052*uSeason.y)*phase;
-        alpha*=.42*(1.-phase);
+        alpha*=.44*(1.-phase);
         size*=2.35+.48*uSeason.y;
         shape=vec3(1.,0.,1.55);
       }
     }else if(id==-4){
       vec3 wood=night()?vec3(.025,.037,.054):shadow;
       c=mix(wood,mix(wash,gilt(),smoothstep(.5,.88,tone)),tone*tone);
-      c=mix(c,vec3(.075,.085,.11),uSeason.w*.7);
-      shape=vec3(cos(angle),sin(angle),2.25);
+      bool grove=wz>=.25 && wz<.28;
+      c=mix(c,grove?mix(vec3(.34,.4,.47),mist,.62):vec3(.075,.085,.11),uSeason.w*(grove?.74:.7));
+      shape=vec3(cos(angle),sin(angle),grove?1.75:2.25);
     }else if(id==-5){
       float wave=sin(54.*p.x+389.*p.y+time*.86);
       p.x+=(.002+.002*wind)*wave;

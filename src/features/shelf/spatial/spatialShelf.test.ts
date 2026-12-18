@@ -6,11 +6,11 @@ import { ShelfView, type ShelfViewProps } from "../../../ui/ShelfView";
 import type { ShelfEntry } from "../../../ui/shelf";
 import { legacyThumbnailProvider } from "../../../ui/thumbnail";
 import { SpatialShelfEngine } from "./spatialEngine";
-import { BOAT_LAYER, PAVILION_LAYER, fillLandscapeRange, fishStart, landscapeCut } from "./spatialLandscape";
+import { BOAT_LAYER, PAVILION_LAYER, TEMPLE, fillLandscapeRange, fishStart, landscapeCut } from "./spatialLandscape";
 import { MIST_LAYERS, mistHeight } from "./spatialMist";
 import { PERSP_K, projectSpatial, shelfView, spatialRay } from "./spatialProjection";
-import { SCENERY_VERTEX, buildSceneryMesh } from "./spatialScenery";
-import { SOLID_VERTEX, buildShelfMesh } from "./spatialShaders";
+import { SCENERY_FRAGMENT, SCENERY_VERTEX, buildSceneryMesh } from "./spatialScenery";
+import { POINT_VERTEX, SOLID_VERTEX, buildShelfMesh } from "./spatialShaders";
 import {
   DEFAULT_SPATIAL_PREFS, SAFE_PERSIST_MAX_SPLATS, SPLAT_STRIDE, buildSpatialBookModel, computeSplatAllocation,
   SPATIAL_SEASONS, loadSpatialPrefs, resolveSpatialPalette, resolveSpatialSeason, sanitizeSpatialPrefs, saveSpatialPrefs, splitTitle,
@@ -156,6 +156,41 @@ describe("spatial shelf model", () => {
     expect((maxX - minX) / (maxY - minY)).toBeGreaterThan(1.4);
     expect(SCENERY_VERTEX).toContain("tanh(yaw*.8)");
     expect(SCENERY_VERTEX).toContain("tanh(pitch*.8)");
+    expect(SCENERY_FRAGMENT).toContain("snowMask");
+  });
+
+  it("keeps distant ridge groves clear of pavilion and waterfall, snows boat crest upward, and stops waterfall sway", () => {
+    const { mountain } = computeSplatAllocation(28_000);
+    const start = landscapeCut(mountain, 25), end = landscapeCut(mountain, 27);
+    const slice = new Float32Array((end - start) * SPLAT_STRIDE);
+    fillLandscapeRange(slice, start, end, mountain);
+    let groveCount = 0, horizontalCount = 0;
+    for (let i = 0; i < slice.length; i += SPLAT_STRIDE) {
+      if (slice[i + 4] !== -4) continue;
+      groveCount++;
+      const x = slice[i];
+      expect(Math.abs(x - TEMPLE)).toBeGreaterThan(0.06);
+      expect(Math.abs(x - 0.165)).toBeGreaterThan(0.03);
+      if (Math.abs(slice[i + 3]) < 0.5) horizontalCount++;
+    }
+    expect(groveCount).toBeGreaterThan(20);
+    expect(horizontalCount / groveCount).toBeGreaterThan(0.7);
+
+    // Boat arched canopy crest must have upward normal (N.y > 0.85) so winter snow crowns the roof top.
+    const boat = buildSceneryMesh("boat");
+    let maxCanopyY = -Infinity, crestNy = -1;
+    for (let i = 0; i < boat.solidCount * 12; i += 12) {
+      if (boat.data[i + 9] === 2 && boat.data[i + 1] > maxCanopyY) {
+        maxCanopyY = boat.data[i + 1];
+        crestNy = boat.data[i + 4];
+      }
+    }
+    expect(crestNy).toBeGreaterThan(0.85);
+
+    // Falling waterfall column must not include horizontal wind/time pendulum drift.
+    const waterfallBranch = POINT_VERTEX.slice(POINT_VERTEX.indexOf("else if(id==-3)"), POINT_VERTEX.indexOf("else if(id==-4)"));
+    expect(waterfallBranch).not.toContain("float drift=");
+    expect(waterfallBranch).not.toContain("sin(time*1.4)");
   });
 
   it("retains distinct lake depths in the 10M float buffer", () => {

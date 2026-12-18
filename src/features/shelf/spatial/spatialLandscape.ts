@@ -5,6 +5,8 @@ const BASE = 9_388;
 export const TEMPLE = 0.092, TERRACE = 0.245, BOAT = 0.115, WATERLINE = 0.8;
 const PLUM = TEMPLE + 0.036, PINE = 0.895, CRAG = 0.43, SHORE = 0.68;
 const DROPS = [[BOAT, WATERLINE], [0.38, 0.915], [0.64, 0.767], [0.84, 0.883]];
+// Sheltered valley/saddle ink groves (米点远树), strictly clear of the cliff pavilion and waterfall lip.
+const GROVES = [0.242, 0.285, 0.358, 0.445, 0.486, 0.576, 0.622, 0.698, 0.746, 0.858];
 export const PAVILION_LAYER = 45, BOAT_LAYER = 95.5;
 
 // First index whose bin midpoint belongs to the next painter's layer.
@@ -104,17 +106,32 @@ export function fillLandscapeRange(data: Float32Array, start: number, end: numbe
       const tier = p < 18 ? 0 : p < PAVILION_LAYER ? 1 : p < 68 ? 2 : 3;
       const d = tier === 0 ? (p - 1) / 17 : tier === 1 ? (p - 25) / 20 : tier === 2 ? (p - 59) / 9 : (p - 68) / 8;
       if (tier === 1 && d < 0.1) {
-        // Tapered cypresses rooted in small groups along the saddles.
-        const tree = Math.floor(u * 47);
-        const root = 0.014 + tree * 0.021 + 0.007 * sin(tree * 7);
-        const h = 0.013 + 0.018 * abs(sin(tree * 3.7));
+        // Restrained Song/Yuan horizontal ink-wash groves (米点苔簇) tucked into sheltered saddles.
+        const grove = Math.floor(u * GROVES.length);
+        const sub = ((Math.imul(i, 0x27d4eb2d) >>> 0) % 3) - 1;
+        const root = GROVES[grove] + sub * 0.0085 + 0.002 * sin(grove * 5.3 + sub);
+        const baseY = height(root, 0, tier) + 0.004;
+        const crownH = 0.009 + 0.006 * abs(sin(grove * 2.9 + sub * 1.7));
+        const crownW = 0.011 + 0.005 * abs(cos(grove * 4.1 - sub));
         kind = -4;
-        x = root + (r - 0.5) * h * (1 - v) * 0.43;
-        y = height(root, 0, tier) + 0.004 - h * v;
-        angle = 1.57;
-        tone = 0.12 + 0.3 * r;
-        alpha = 0.65;
-        size = 8;
+        if (r < 0.14) {
+          const stem = r / 0.14;
+          x = root + (v - 0.5) * 0.0018;
+          y = baseY - crownH * 0.55 * stem;
+          angle = 1.57;
+          tone = 0.14 + 0.18 * v;
+          alpha = 0.48;
+          size = 5.5;
+        } else {
+          const theta = 6.283185 * v;
+          const rad = sqrt((r - 0.14) / 0.86);
+          x = root + cos(theta) * rad * crownW;
+          y = baseY - crownH * (0.48 + 0.42 * sin(theta) * rad);
+          angle = 0.14 * sin(grove * 3.1 + v * 6.283);
+          tone = 0.18 + 0.36 * (1 - rad * 0.65);
+          alpha = 0.34 * (1 - rad * 0.38);
+          size = 10.5 + 4.5 * (1 - rad);
+        }
       } else {
         kind = -1;
         const t = tier === 1 ? (d - 0.1) / 0.9 : d;
@@ -146,8 +163,9 @@ export function fillLandscapeRange(data: Float32Array, start: number, end: numbe
       const bloom = r > 0.39;
       const t = bloom ? 0.58 + 0.42 * v : v;
       kind = bloom ? -7 : -4;
+      const plumBase = Math.max(TERRACE, height(PLUM, 0, 1)) + 0.004;
       x = PLUM + reach * t * t + 0.002 * sin(12 * t);
-      y = TERRACE - 0.003 - h * t;
+      y = plumBase - h * t;
       angle = atan(-h / (2 * reach * t + 0.024 * cos(12 * t)));
       tone = 0.12 + 0.2 * v;
       size = 7;
@@ -161,11 +179,11 @@ export function fillLandscapeRange(data: Float32Array, start: number, end: numbe
         size = 5 + 3.2 * (1 - rad * 0.6);
       }
     } else if (p < 52) {
-      // The shader advances the phase along each ribbon, then lifts the spray.
+      // Steady vertical silk waterfall; the shader advances flow phase downward and lifts pool spray.
       kind = -3;
       const ribbon = Math.floor(v * 4) - 1.5;
-      x = 0.165 + ribbon * 0.004 + 0.0017 * s;
-      y = 0.338 + 0.008 * ribbon;
+      x = 0.165 + ribbon * 0.0031 + 0.0024 * s;
+      y = 0.342 + 0.0045 * abs(ribbon) + 0.004 * (u - 0.5);
       angle = r;
       tone = 0.55 + 0.4 * u;
       alpha = 0.36;

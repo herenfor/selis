@@ -30,7 +30,7 @@ export function buildSceneryMesh(object: "pavilion" | "boat"): SceneryMesh {
     const tangent = unit(delta);
     const helper: Vec3 = Math.abs(tangent[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
     const side = unit(cross(tangent, helper));
-    const steps = Math.max(2, Math.ceil(length / Math.max(width * 0.78, 0.00062)));
+    const steps = Math.max(2, Math.ceil(length / Math.max(width * 0.56, 0.00052)));
     for (let i = 0; i <= steps; i++) {
       const t = i / steps;
       const jitter = width * 0.12 * Math.sin(i * 2.17 + seed * 7.1);
@@ -171,38 +171,49 @@ export function buildSceneryMesh(object: "pavilion" | "boat"): SceneryMesh {
     dab([0, 0.0295, 0.01], [0, 0, 1], [0, 1, 0], 4, 0.003, 0.92);
     dab([0, 0.0268, 0.01], [0, -1, 0.4], [1, 0, 0], 6, 0.0018, 0.84);
   } else {
-    // Rich Song-dynasty dark-ink curved sampan hull with warm sunlit/moonlit gunwale.
+    // Rich Song-dynasty dark-ink curved sampan hull with smooth overlapping wash and snow-catching gunwales.
     const hull = (t: number, a: number): Vec3 => {
       const x = t * 0.056;
       const width = 0.0145 * Math.sqrt(Math.max(0.003, 1 - t * t));
       return [x, 0.007 + 0.019 * t ** 6 - 0.014 * Math.sin(a), width * Math.cos(a)];
     };
-    for (let i = 0; i < 45; i++) for (let j = 0; j <= 18; j++) {
-      const t = -0.98 + i * 0.0445, a = j * Math.PI / 18;
+    for (let i = 0; i < 48; i++) for (let j = 0; j <= 18; j++) {
+      const jt = 0.014 * Math.sin(i * 12.989 + j * 78.233);
+      const ja = 0.045 * Math.cos(i * 39.346 + j * 11.135);
+      const t = Math.max(-0.985, Math.min(0.985, -0.98 + i * (1.96 / 47) + jt));
+      const a = Math.max(0.02, Math.min(Math.PI - 0.02, j * Math.PI / 18 + ja));
       const p = hull(t, a);
-      const normal: Vec3 = [0.05 * Math.sign(t), -Math.sin(a), Math.cos(a)];
+      const rimBias = Math.max(0, 1 - Math.sin(a) * 1.4);
+      const normal: Vec3 = [0.08 * Math.sign(t), -Math.sin(a) + 0.55 * rimBias, Math.cos(a)];
       const wash = Math.sin(i * 2.31 + j * 1.71);
-      dab(p, normal, [1, 0.16 * Math.sign(t), 0.02], wash > 0.25 ? 1 : 6, 0.0029 + 0.0006 * Math.abs(wash), 0.88 + 0.1 * (0.5 + wash * 0.5));
+      dab(p, normal, [1, 0.16 * Math.sign(t), 0.02], wash > 0.25 ? 1 : 6, 0.003 + 0.0005 * Math.abs(wash), 0.9 + 0.08 * (0.5 + wash * 0.5));
     }
     for (const a of [0.06, Math.PI - 0.06]) {
       const rim: Vec3[] = [];
-      for (let i = 0; i <= 32; i++) rim.push(hull(-0.98 + i * 0.06125, a));
-      path(rim, 0.0018, 3, 0.84, [0, 0.82, Math.cos(a) * 0.5], a);
+      for (let i = 0; i <= 36; i++) {
+        const pt = hull(-0.98 + i * (1.96 / 36), a);
+        rim.push([pt[0], pt[1] + 0.0014, pt[2]]);
+      }
+      path(rim, 0.00225, 3, 0.9, [0, 0.88, Math.cos(a) * 0.38], a);
     }
 
-    // Lush deep-ink arched bamboo canopy (乌篷) with subtle ribs and moonlit crest.
+    // Lush deep-ink arched bamboo canopy (乌篷) with true outward upward normals so winter snow crowns the roof cleanly.
     const canopy = (x: number, a: number): Vec3 => [x, 0.01 + 0.025 * Math.sin(a), 0.0145 * Math.cos(a)];
-    for (let i = 0; i < 32; i++) for (let j = 0; j < 34; j++) {
-      const x = -0.029 + i * 0.00145, a = 0.03 + j * 0.093;
+    for (let i = 0; i < 36; i++) for (let j = 0; j < 34; j++) {
+      const jx = 0.00055 * Math.sin(i * 19.7 + j * 31.3);
+      const ja = 0.036 * Math.cos(i * 27.1 + j * 13.7);
+      const x = -0.029 + i * (0.045 / 35) + jx;
+      const a = Math.max(0.03, Math.min(Math.PI - 0.03, 0.03 + j * ((Math.PI - 0.06) / 33) + ja));
       const p = canopy(x, a);
       const wash = Math.sin(i * 1.83 + j * 2.17);
-      dab(p, [0, Math.cos(a), Math.sin(a)], [1, 0, 0], wash > 0.72 ? 6 : 2,
-        0.003 + 0.00065 * (0.5 + wash * 0.5), 0.9 + 0.08 * (0.5 + wash * 0.5));
+      // True outward normal of (x, 0.01 + 0.025*sin(a), 0.0145*cos(a)): +Y at crest (a=pi/2), +-Z on sides.
+      dab(p, [0, 0.58 * Math.sin(a), Math.cos(a)], [1, 0, 0], 2,
+        0.0031 + 0.00055 * (0.5 + wash * 0.5), 0.9 + 0.08 * (0.5 + wash * 0.5));
     }
     for (const x of [-0.029, -0.019, -0.009, 0.001, 0.011, 0.016]) {
       const rib: Vec3[] = [];
-      for (let j = 0; j <= 20; j++) rib.push(canopy(x, 0.04 + (Math.PI - 0.08) * j / 20));
-      path(rib, 0.0015, 3, 0.42, [0, 1, 0.2], x * 30);
+      for (let j = 0; j <= 24; j++) rib.push(canopy(x, 0.04 + (Math.PI - 0.08) * j / 24));
+      path(rib, 0.00155, 3, 0.44, [0, 0.92, 0.25], x * 30);
     }
     // Shadowed inner canopy opening so turning angles never look hollow.
     for (const x of [-0.029, 0.016]) {
@@ -329,7 +340,23 @@ void main(){
         c+=mix(base(),ink(),.55)*rim*(night()?.1:.03);
       }
       c+=amber*local*underEave*(night()?.32:.12)*(1.+uSeason.w*.4);
-      if(kind==2.)c=mix(c,mix(base(),vec3(.82,.86,.9),.48),uSeason.w*smoothstep(.58,.94,N.y)*.55);
+      // Generous Song-painting winter snow blankets on upward-facing pavilion roofs/eaves/terrace & boat canopy/gunwales.
+      if(uSeason.w>.001){
+        vec3 snowCol=night()?mix(vec3(.78,.85,.93),vec3(.92,.96,1.),.45+.55*key)
+                            :mix(vec3(.88,.91,.95),vec3(.985,.992,1.),.4+.6*key);
+        float drift=.88+.12*sin(world.x*220.+world.z*190.);
+        float snowMask=0.;
+        if(boat){
+          if(kind==2.)snowMask=smoothstep(.08,.62,N.y)*.95;
+          else if(kind==3.)snowMask=smoothstep(.2,.72,N.y)*(world.y>.016?.88:.82);
+          else if(kind==1.||kind==6.)snowMask=smoothstep(.42,.85,N.y)*smoothstep(.008,.022,world.y)*.65;
+        }else{
+          if(kind==2.)snowMask=smoothstep(.22,.74,N.y)*.88;
+          else if(kind==6. && world.y>.041)snowMask=smoothstep(.28,.78,N.y)*.76;
+          else if(kind==0.)snowMask=smoothstep(.55,.92,N.y)*.74;
+        }
+        c=mix(c,snowCol,clamp(uSeason.w*snowMask*drift,0.,.93));
+      }
     }
     a=alpha*brush;
     if(a<.08)discard;
