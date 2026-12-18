@@ -12,9 +12,9 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import type { ShelfEntry } from "../../ui/shelf";
-import type { OrganizationCommand } from "../../ui/libraryOrganization";
+import { effectiveFolderId, type LibraryOrganization, type OrganizationCommand } from "../../ui/libraryOrganization";
 
-export type ShelfDropTarget = { type: "folder" | "book"; id: string } | null;
+export type ShelfDropTarget = { type: "root" } | { type: "folder" | "book"; id: string } | null;
 
 export const SHELF_DRAG_AUTOSCROLL_ZONE_PX = 72;
 export const SHELF_DRAG_AUTOSCROLL_MAX_PX = 14;
@@ -27,6 +27,7 @@ export function formatShelfDragGhostTransform(x: number, y: number): string {
 export function sameShelfDropTarget(a: ShelfDropTarget, b: ShelfDropTarget): boolean {
   if (a === b) return true;
   if (!a || !b) return false;
+  if (a.type === "root" || b.type === "root") return a.type === b.type;
   return a.type === b.type && a.id === b.id;
 }
 
@@ -35,7 +36,9 @@ export interface ShelfDragControllerOptions {
   folderModalRef: RefObject<HTMLDivElement | null>;
   folderModalClosingRef: RefObject<boolean>;
   activeFolderModalRef: RefObject<{ folderId: string } | null>;
-  mergeParentRef: RefObject<{ parentId: string | null; blocked: boolean }>;
+  organization: LibraryOrganization;
+  currentFolderId: string | null;
+  mergeBlocked: boolean;
   entriesRef: RefObject<ShelfEntry[]>;
   entriesByIdRef: RefObject<Map<string, ShelfEntry>>;
   touchDragPossible: boolean;
@@ -69,12 +72,14 @@ interface CachedScrollBounds {
 
 function measureScrollBounds(scroller: HTMLElement): CachedScrollBounds {
   const rect = scroller.getBoundingClientRect();
-  const strip = document.querySelector(".shelf-drag-folder-strip")?.getBoundingClientRect();
+  const strip = scroller.querySelector<HTMLElement>(".shelf-drag-folder-strip");
+  // 固定落点条入场时有向上的位移；缓存最终位置，避免下沿仍触发滚屏。
+  const stripBottom = strip ? strip.offsetTop + strip.offsetHeight : null;
   const head = scroller.querySelector(".shelf-head")?.getBoundingClientRect();
   const dock = document.querySelector(".shelf-floating-batch-dock")?.getBoundingClientRect();
-  const top = Math.max(rect.top, head ? head.bottom : rect.top, strip ? strip.bottom : rect.top);
+  const top = Math.max(rect.top, head ? head.bottom : rect.top, stripBottom ?? rect.top);
   const bottom = Math.min(rect.bottom, dock ? dock.top : rect.bottom);
-  return { top, bottom, stripBottom: strip ? strip.bottom : null };
+  return { top, bottom, stripBottom };
 }
 
 export function useShelfDragController(options: ShelfDragControllerOptions): ShelfDragControllerResult {
@@ -83,7 +88,9 @@ export function useShelfDragController(options: ShelfDragControllerOptions): She
     folderModalRef,
     folderModalClosingRef,
     activeFolderModalRef,
-    mergeParentRef,
+    organization,
+    currentFolderId,
+    mergeBlocked,
     entriesRef,
     entriesByIdRef,
     touchDragPossible,
@@ -146,6 +153,19 @@ export function useShelfDragController(options: ShelfDragControllerOptions): She
     startDrag(entry, point, null);
   }, [startDrag]);
 
+  const finishDrag = useCallback(() => {
+    if (!draggedEntryRef.current) return;
+    draggedEntryRef.current = null;
+    dragPointRef.current = null;
+    activePointerIdRef.current = null;
+    dropTargetRef.current = null;
+    isDraggingFromFolderModalRef.current = false;
+    draggedFromFolderIdRef.current = null;
+    markDragEnded();
+    setDraggedEntry(null);
+    setDropTarget(null);
+  }, [markDragEnded]);
+
   const handleFolderBookDragStart = useCallback(
     (entry: ShelfEntry, pt: ShelfDragPoint) => {
       if (!activeFolderModalRef.current) return;
@@ -163,6 +183,9 @@ export function useShelfDragController(options: ShelfDragControllerOptions): She
   useEffect(() => {
     if (!draggedEntry) return;
 
+    // 根书架搜索结果也可包含已归类的书，页面所在层不一定是书的归属。
+    const sourceFolderId = draggedFromFolderIdRef.current
+      ?? effectiveFolderId(organization, draggedEntry.contentHash ?? draggedEntry.id);
     let cachedBounds: CachedScrollBounds | null = null;
     const refreshBounds = () => {
       const scroller = shelfViewRef.current;
@@ -171,22 +194,24 @@ export function useShelfDragController(options: ShelfDragControllerOptions): She
     refreshBounds();
 
     const isActivePointer = (e: PointerEvent): boolean =>
-      activePointerIdRef.current === null || e.pointerId === activePointerIdRef.current;
+      draggedEntryRef.current !== null && (activePointerIdRef.current === null || e.pointerId === activePointerIdRef.current);
 
-    const hitTestDropTarget = (x: number, y: number): ShelfDropTarget => {
+    const hitTestDropTarget = (x: number, y: number, emptyTarget: ShelfDropTarget = null): ShelfDropTarget => {
       if (typeof document.elementFromPoint !== "function") return null;
       const elem = document.elementFromPoint(x, y);
       const targetCard = elem?.closest<HTMLElement>("[data-shelf-target]");
-      if (!targetCard) return null;
+      if (!targetCard) return emptyTarget;
 
       const targetType = targetCard.dataset.shelfTarget;
+      if (targetType === "root") return { type: "root" };
       if (targetType === "folder") {
         const folderId = targetCard.dataset.folderId;
-        if (folderId) return { type: "folder", id: folderId };
+        if (folderId && folderId !== currentFolderId && folderId !== sourceFolderId) {
+          return { type: "folder", id: folderId };
+        }
       } else if (targetType === "book") {
         const bookId = targetCard.dataset.bookId;
-        const mergeBlocked = isDraggingFromFolderModalRef.current || Boolean(mergeParentRef.current?.blocked);
-        if (bookId && bookId !== draggedEntryRef.current?.id && !mergeBlocked) {
+        if (bookId && bookId !== draggedEntryRef.current?.id && !isDraggingFromFolderModalRef.current && !mergeBlocked) {
           return { type: "book", id: bookId };
         }
       }
@@ -266,93 +291,57 @@ export function useShelfDragController(options: ShelfDragControllerOptions): She
     };
     if (canAutoScroll) autoScrollFrame = window.requestAnimationFrame(autoScrollStep);
 
-    const handleWindowPointerUp = async (e: PointerEvent): Promise<void> => {
-      if (!isActivePointer(e)) return;
+    const endGesture = (): void => {
       if (reprobeFrame) {
         window.cancelAnimationFrame(reprobeFrame);
         reprobeFrame = 0;
       }
+      finishDrag();
+    };
+
+    const handleWindowPointerUp = async (e: PointerEvent): Promise<void> => {
+      if (!isActivePointer(e)) return;
       const dragged = draggedEntryRef.current;
       const dropPoint =
         Number.isFinite(e.clientX) && Number.isFinite(e.clientY)
           ? { x: e.clientX, y: e.clientY }
           : dragPointRef.current;
+      // 只有从弹窗拖到外部空白处才隐式移回书架；放回原文件夹不算空白。
+      const emptyTarget: ShelfDropTarget = draggedFromFolderIdRef.current && !isDraggingFromFolderModalRef.current
+        ? { type: "root" } : null;
       const currentTarget =
         dragged && dropPoint && typeof document.elementFromPoint === "function"
-          ? hitTestDropTarget(dropPoint.x, dropPoint.y)
-          : dropTargetRef.current;
+          ? hitTestDropTarget(dropPoint.x, dropPoint.y, emptyTarget)
+          : dropTargetRef.current ?? emptyTarget;
 
-      draggedEntryRef.current = null;
-      dragPointRef.current = null;
-      activePointerIdRef.current = null;
-      dropTargetRef.current = null;
-      const fromFolderId = draggedFromFolderIdRef.current;
-      const wasInsideModal = isDraggingFromFolderModalRef.current;
-
-      isDraggingFromFolderModalRef.current = false;
-      draggedFromFolderIdRef.current = null;
-
-      if (dragged) markDragEnded();
-
-      setDraggedEntry(null);
-      setDropTarget(null);
+      endGesture();
 
       // 以松手时书架里的真实条目为准；拖动中被删除/替换的书不再执行整理。
       const currentDragged = dragged ? entriesByIdRef.current?.get(dragged.id) : undefined;
-      if (!currentDragged) return;
+      if (!currentDragged || !currentTarget) return;
 
-      if (currentTarget) {
-        if (currentTarget.type === "folder") {
-          if (currentTarget.id !== fromFolderId) {
-            const hash = currentDragged.contentHash ?? currentDragged.id;
-            await onApplyOrganizationRef.current?.({
-              type: "moveBooks",
-              folderId: currentTarget.id,
-              contentHashes: [hash],
-            }).catch(() => { /* App 已用书架提示报告失败 */ });
-          }
-        } else if (currentTarget.type === "book") {
-          const otherBook = entriesRef.current?.find((b) => b.id === currentTarget.id);
-          if (otherBook && otherBook.id !== currentDragged.id) {
-            onRequestMergeCreateRef.current(
-              [currentDragged.id, otherBook.id],
-              mergeParentRef.current?.parentId ?? null,
-            );
-          }
+      if (currentTarget.type === "book") {
+        const otherBook = entriesByIdRef.current?.get(currentTarget.id);
+        if (otherBook && otherBook.id !== currentDragged.id) {
+          onRequestMergeCreateRef.current([currentDragged.id, otherBook.id], currentFolderId);
         }
-      } else if (fromFolderId && !wasInsideModal) {
+      } else {
         const hash = currentDragged.contentHash ?? currentDragged.id;
         await onApplyOrganizationRef.current?.({
           type: "moveBooks",
-          folderId: null,
+          folderId: currentTarget.type === "root" ? null : currentTarget.id,
           contentHashes: [hash],
         }).catch(() => { /* App 已用书架提示报告失败 */ });
       }
     };
 
-    const cancelDrag = (): void => {
-      if (reprobeFrame) {
-        window.cancelAnimationFrame(reprobeFrame);
-        reprobeFrame = 0;
-      }
-      if (draggedEntryRef.current) markDragEnded();
-      draggedEntryRef.current = null;
-      dragPointRef.current = null;
-      activePointerIdRef.current = null;
-      dropTargetRef.current = null;
-      isDraggingFromFolderModalRef.current = false;
-      draggedFromFolderIdRef.current = null;
-      setDraggedEntry(null);
-      setDropTarget(null);
-    };
-
     const handleWindowPointerCancel = (e: PointerEvent): void => {
       if (!isActivePointer(e)) return;
-      cancelDrag();
+      endGesture();
     };
 
     const handleHidden = (): void => {
-      if (document.visibilityState === "hidden") cancelDrag();
+      if (document.visibilityState === "hidden") endGesture();
     };
 
     // P1-05: 仅注册一套 Pointer Events，彻底消除 pointermove+mousemove / pointerup+mouseup 双倍触发。
@@ -360,7 +349,7 @@ export function useShelfDragController(options: ShelfDragControllerOptions): She
     window.addEventListener("pointerup", handleWindowPointerUp);
     window.addEventListener("pointercancel", handleWindowPointerCancel);
     window.addEventListener("resize", refreshBounds, { passive: true });
-    window.addEventListener("blur", cancelDrag);
+    window.addEventListener("blur", endGesture);
     document.addEventListener("visibilitychange", handleHidden);
 
     return () => {
@@ -368,20 +357,21 @@ export function useShelfDragController(options: ShelfDragControllerOptions): She
       window.removeEventListener("pointerup", handleWindowPointerUp);
       window.removeEventListener("pointercancel", handleWindowPointerCancel);
       window.removeEventListener("resize", refreshBounds);
-      window.removeEventListener("blur", cancelDrag);
+      window.removeEventListener("blur", endGesture);
       document.removeEventListener("visibilitychange", handleHidden);
       if (reprobeFrame) window.cancelAnimationFrame(reprobeFrame);
       if (canAutoScroll) window.cancelAnimationFrame(autoScrollFrame);
     };
   }, [
+    currentFolderId,
     draggedEntry,
     entriesByIdRef,
-    entriesRef,
+    finishDrag,
     folderModalClosingRef,
     folderModalRef,
-    markDragEnded,
-    mergeParentRef,
+    mergeBlocked,
     onCloseFolderModal,
+    organization,
     shelfViewRef,
     syncGhostTransform,
     updateDropTarget,
@@ -390,18 +380,8 @@ export function useShelfDragController(options: ShelfDragControllerOptions): She
   // 拖动的书在拖动中离开书架（同步/删除）：直接撤销拖动。
   const entriesList = entriesRef.current;
   useEffect(() => {
-    if (!draggedEntry) return;
-    if (entriesByIdRef.current?.has(draggedEntry.id)) return;
-    draggedEntryRef.current = null;
-    dragPointRef.current = null;
-    activePointerIdRef.current = null;
-    dropTargetRef.current = null;
-    isDraggingFromFolderModalRef.current = false;
-    draggedFromFolderIdRef.current = null;
-    markDragEnded();
-    setDraggedEntry(null);
-    setDropTarget(null);
-  }, [draggedEntry, entriesList, entriesByIdRef, markDragEnded]);
+    if (draggedEntry && !entriesByIdRef.current?.has(draggedEntry.id)) finishDrag();
+  }, [draggedEntry, entriesList, entriesByIdRef, finishDrag]);
 
   return {
     draggedEntry,

@@ -140,3 +140,16 @@
 .shelf-drop-backdrop.is-active {
   opacity: 1;
 }
+
+/* 路径栏与卡片落点一样位于遮罩之上；内描边不会被横向滚动的面包屑裁掉。 */
+.shelf-folder-path-bar:has(.is-drop-target) {
+  position: relative;
+  z-index: var(--z-ui-bar);
+}
+
+.shelf-folder-path-back.is-drop-target,
+.shelf-folder-path-crumb.is-drop-target {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  box-shadow: inset 0 0 0 2px var(--accent);
+}

@@ -1,10 +1,11 @@
 import { createElement } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { ShelfEntry } from "./shelf";
 import { emptyOrganization, type LibraryOrganization, type ShelfScope } from "./libraryOrganization";
 import { ShelfView, type ShelfViewProps } from "./ShelfView";
 import { createReactDomHarness } from "../test/reactDomHarness";
 import { MENU_CLOSE_MS } from "./menuMotion";
+import { SHELF_LONG_PRESS_MS } from "./shelfPress";
 
 const DEVICE = "00000000-0000-4000-8000-00000000000a";
 const A = "11111111-1111-4111-8111-111111111111";
@@ -48,7 +49,7 @@ function organization(extraFolders: LibraryOrganization["folders"] = {}): Librar
 }
 
 async function render(scope?: ShelfScope, overrides: Partial<ShelfViewProps> = {}, trackFocus = false) {
-  const dom = createReactDomHarness({ trackFocus });
+  const dom = createReactDomHarness({ trackFocus, matchMedia: (q) => Boolean(overrides.touchUi) && q.includes("coarse") });
   const props: ShelfViewProps = {
     entries: [a1, b1, c1, loose],
     organization: organization(),
@@ -66,9 +67,109 @@ async function render(scope?: ShelfScope, overrides: Partial<ShelfViewProps> = {
     ...overrides,
   };
   await dom.render(createElement(ShelfView, props));
-  const card = (id: string) => dom.container.querySelector(`[data-folder-id="${id}"]`) as HTMLElement | null;
+  const card = (id: string) => dom.container.querySelector<HTMLElement>(`.shelf-folder-card[data-folder-id="${id}"]`);
   return { dom, card };
 }
+
+async function dragBook(dom: ReturnType<typeof createReactDomHarness>, book: ShelfEntry, pointerType: "mouse" | "touch") {
+  vi.useFakeTimers();
+  onTestFinished(() => { vi.useRealTimers(); });
+  const win = dom.window;
+  const pointer = (type: string, target: EventTarget = win) => dom.dispatch(target,
+    Object.assign(new win.Event(type, { bubbles: true, cancelable: true }), {
+      button: 0, isPrimary: true, pointerId: 1, pointerType, clientX: 100, clientY: 100,
+    }));
+  const longPress = async () => {
+    await pointer("pointerdown", dom.container.querySelector(`[data-book-id="${book.id}"]`)!);
+    await dom.run(() => { vi.advanceTimersByTime(SHELF_LONG_PRESS_MS); });
+  };
+  if (pointerType === "touch") {
+    // 第一次长按进入多选，第二次才拖书。
+    await longPress();
+    await pointer("pointerup");
+  }
+  await longPress();
+  expect(dom.container.querySelector(".shelf-drag-ghost")).not.toBeNull();
+  return {
+    async over(target: Element) {
+      dom.define(win.document, "elementFromPoint", { value: () => target });
+      await pointer("pointermove");
+    },
+    release: () => pointer("pointerup"),
+  };
+}
+
+describe("shelf book drop destinations", () => {
+  const strip = ".shelf-drag-folder-strip";
+  const crumb = ".shelf-folder-path-crumb";
+  const back = ".shelf-folder-path-back";
+
+  it.each([
+    { from: A, book: a1, touch: false, selector: `${crumb}[data-shelf-target="root"]`, to: null },
+    { from: A, book: a1, touch: false, selector: back, to: null },
+    { from: A, book: a1, touch: true, selector: `${strip} [data-shelf-target="root"]`, to: null },
+    { from: C, book: c1, touch: true, selector: `${strip} [data-folder-id="${B}"]`, to: B },
+    { from: C, book: c1, touch: false, selector: back, to: B },
+    { from: C, book: c1, touch: false, selector: `${crumb}[data-folder-id="${A}"]`, to: A },
+  ])("moves $book.id via $selector (touch: $touch)", async ({ from, book, touch, selector, to }) => {
+    const apply = vi.fn(async () => {});
+    const { dom } = await render({ type: "folder", folderId: from }, {
+      organization: from === A ? { ...organization(), folders: { [A]: folders[A] } } : organization(),
+      entries: [book], compact: touch, touchUi: touch, onApplyOrganization: apply,
+    });
+    onTestFinished(dom.dispose);
+    const drag = await dragBook(dom, book, touch ? "touch" : "mouse");
+    const bar = dom.container.querySelector(strip)!;
+    expect(bar.querySelector('[data-shelf-target="root"]')).not.toBeNull();
+    expect(bar.querySelector(`[data-folder-id="${from}"]`)).toBeNull();
+    expect(dom.container.querySelector(".shelf-folder-path-here")!.hasAttribute("data-shelf-target")).toBe(false);
+    const target = dom.container.querySelector(selector)!;
+    await drag.over(target.firstElementChild ?? target);
+    expect(target.classList.contains(bar.contains(target) ? "is-over" : "is-drop-target")).toBe(true);
+    await drag.release();
+    expect(apply).toHaveBeenCalledExactlyOnceWith({ type: "moveBooks", folderId: to, contentHashes: [book.contentHash] });
+    expect(dom.container.querySelector(strip)).toBeNull();
+    expect(dom.container.querySelector(".shelf-folder-path-bar .is-drop-target")).toBeNull();
+    expect(dom.container.querySelector(".shelf-folder-path-bar [data-folder-id]")).toBeNull();
+  });
+
+  it.each(["mouse", "touch"] as const)("keeps the root strip touch-only and supports folder drops with %s", async (pointer) => {
+    const apply = vi.fn(async () => {});
+    const { dom, card } = await render({ type: "root" }, { touchUi: pointer === "touch", onApplyOrganization: apply });
+    onTestFinished(dom.dispose);
+    const drag = await dragBook(dom, loose, pointer);
+    const bar = dom.container.querySelector(strip);
+    expect(Boolean(bar)).toBe(pointer === "touch");
+    const target = bar ? bar.querySelector(`[data-folder-id="${A}"]`)! : card(A)!;
+    await drag.over(target);
+    await drag.release();
+    expect(apply).toHaveBeenCalledExactlyOnceWith({ type: "moveBooks", folderId: A, contentHashes: [loose.contentHash] });
+  });
+
+  it("keeps book merging without showing an empty root strip on touch", async () => {
+    const { dom } = await render({ type: "root" }, { touchUi: true, organization: emptyOrganization() });
+    onTestFinished(dom.dispose);
+    const drag = await dragBook(dom, loose, "touch");
+    expect(dom.container.querySelector(strip)).toBeNull();
+    await drag.over(dom.container.querySelector(`[data-book-id="${a1.id}"]`)!);
+    await drag.release();
+    expect(dom.container.querySelector(".shelf-confirm form")).not.toBeNull();
+  });
+
+  it("does not move a root search result into its own folder", async () => {
+    const apply = vi.fn(async () => {});
+    const { dom } = await render({ type: "root" }, {
+      sessionMemory: { query: a1.title, statusTab: "all", sort: "recent" }, touchUi: true, onApplyOrganization: apply,
+    });
+    onTestFinished(dom.dispose);
+    const drag = await dragBook(dom, a1, "touch");
+    const chip = dom.container.querySelector(`${strip} [data-folder-id="${A}"]`)!;
+    await drag.over(chip);
+    expect(chip.classList.contains("is-over")).toBe(false);
+    await drag.release();
+    expect(apply).not.toHaveBeenCalled();
+  });
+});
 
 describe("nested shelf navigation", () => {
   it.each([
@@ -201,28 +302,10 @@ describe("nested shelf navigation", () => {
     });
     try {
       const book = (id: string) => shelf.dom.container.querySelector(`[data-book-id="${id}"]`) as HTMLElement;
-      const win = shelf.dom.window as unknown as Window;
-      const pointer = (type: string): Event => {
-        const event = new (win as unknown as { Event: typeof Event }).Event(type, { bubbles: true, cancelable: true });
-        for (const [key, value] of Object.entries({ button: 0, isPrimary: true, pointerId: 1, pointerType: "touch", clientX: 100, clientY: 100 })) {
-          Object.defineProperty(event, key, { value });
-        }
-        return event;
-      };
-      const longPress = async () => {
-        await shelf.dom.run(() => { book("a1").dispatchEvent(pointer("pointerdown")); });
-        await shelf.dom.run(() => new Promise<void>((resolve) => setTimeout(resolve, 550)));
-      };
-      // 触摸：第一次长按进入多选，第二次长按才开始拖书。
-      await longPress();
-      await shelf.dom.run(() => { win.dispatchEvent(pointer("pointerup")); });
-      await longPress();
-      expect(shelf.dom.container.querySelector(".shelf-drag-ghost")).not.toBeNull();
-
-      Object.defineProperty(win.document, "elementFromPoint", { configurable: true, value: () => book("a2") });
-      await shelf.dom.run(() => { win.dispatchEvent(pointer("pointermove")); });
+      const drag = await dragBook(shelf.dom, a1, "touch");
+      await drag.over(book("a2"));
       expect(book("a2").classList.contains("drag-over-book")).toBe(true);
-      await shelf.dom.run(() => { win.dispatchEvent(pointer("pointerup")); });
+      await drag.release();
 
       const dialog = shelf.dom.container.querySelector(".shelf-confirm form") as HTMLFormElement;
       expect(dialog).not.toBeNull();
@@ -233,9 +316,8 @@ describe("nested shelf navigation", () => {
         (input as unknown as Record<string, { onChange(event: unknown): void }>)[key].onChange({ target: { value: "合集" } });
       });
       await shelf.dom.run(() => {
-        dialog.dispatchEvent(new (win as unknown as { Event: typeof Event }).Event("submit", { bubbles: true, cancelable: true }));
+        dialog.dispatchEvent(new shelf.dom.window.Event("submit", { bubbles: true, cancelable: true }));
       });
-      await shelf.dom.run(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
       const calls = onApplyOrganization.mock.calls.map((call) => (call as unknown[])[0] as { type: string; parentId?: string | null; contentHashes?: string[] });
       expect(calls.find((call) => call.type === "createFolder")?.parentId).toBe(A);
       expect(calls.find((call) => call.type === "moveBooks")?.contentHashes?.sort()).toEqual([a1.contentHash!, a2.contentHash!].sort());

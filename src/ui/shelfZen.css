@@ -2398,7 +2398,7 @@
   transform: scale(0.96);
 }
 
-/* 触摸拖书时的文件夹落点条：贴顶浮出，横向可滚，悬停的文件夹高亮。 */
+/* 拖书时的文件夹落点条：贴顶浮出，横向可滚，悬停的文件夹高亮。 */
 .shelf-drag-folder-strip {
   position: fixed;
   top: calc(env(safe-area-inset-top, 0px) + 8px);
@@ -2467,6 +2467,26 @@
   border-color: var(--accent, #2563eb);
   background: color-mix(in srgb, var(--accent, #2563eb) 16%, transparent);
   color: var(--accent, #2563eb);
+}
+
+.shelf-drag-folder-strip.is-drag-out {
+  top: calc(8px + max(env(safe-area-inset-top, 0px), var(--shelf-return-safe-top, 0px)));
+  width: fit-content;
+  max-width: calc(100% - 24px);
+  box-sizing: border-box;
+  margin-inline: auto;
+}
+
+/* 手指占用拖动手势时不能再横滚，优先省略过长的上级文件夹名。 */
+.is-drag-out .shelf-drag-folder-chip[data-shelf-target="folder"] {
+  flex-shrink: 1;
+  min-width: 0;
+}
+
+@media (max-width: 440px) {
+  .is-drag-out .shelf-drag-folder-chip {
+    padding-inline: 8px;
+  }
 }
 
 /* =========================================================================

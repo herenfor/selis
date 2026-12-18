@@ -821,7 +821,9 @@ export function ShelfView(props: ShelfViewProps) {
     [organization, scope, currentFolder],
   );
   const currentFolderDepth = currentFolder?.depth ?? 0;
+  const currentFolderId = currentFolder?.id ?? null;
   const currentFolderParentId = currentFolder?.parentId ?? null;
+  const parentFolder = currentFolderPath.at(-2) ?? null;
   const currentFolderLevelFive = currentFolderDepth >= 5;
   const folderLevelLimit = currentFolderLevelFive
     ? t("shelfMain.folder.levelFive.hint")
@@ -1394,9 +1396,6 @@ export function ShelfView(props: ShelfViewProps) {
 
   const scopeRef = useRef(scope);
   scopeRef.current = scope;
-  // 拖书到书上新建文件夹时的落点：书架根，或当前打开的文件夹。
-  const mergeParentRef = useRef<{ parentId: string | null; blocked: boolean }>({ parentId: null, blocked: false });
-  mergeParentRef.current = { parentId: currentFolder?.id ?? null, blocked: currentFolderLevelFive };
 
   // 逐级进出文件夹：进入更深一层时新内容浮入，返回时从下方回到原位（page 动效，见 motionKinds.css）。
   const levelPageRef = useRef<HTMLDivElement>(null);
@@ -1482,7 +1481,9 @@ export function ShelfView(props: ShelfViewProps) {
     folderModalRef,
     folderModalClosingRef,
     activeFolderModalRef,
-    mergeParentRef,
+    organization,
+    currentFolderId,
+    mergeBlocked: currentFolderLevelFive,
     entriesRef,
     entriesByIdRef,
     touchDragPossible,
@@ -1491,6 +1492,18 @@ export function ShelfView(props: ShelfViewProps) {
     onApplyOrganization,
     onRequestMergeCreate: handleRequestMergeCreate,
   });
+  const pathDropProps = (className: string, folderId: string | null) => {
+    // Windows 外部文件拖入也按 data-folder-id 定位，只在书架内部拖书时标记路径。
+    if (!draggedEntry) return { className };
+    const active = folderId === null
+      ? dropTarget?.type === "root"
+      : dropTarget?.type === "folder" && dropTarget.id === folderId;
+    return {
+      className: active ? `${className} is-drop-target` : className,
+      "data-shelf-target": folderId === null ? "root" : "folder",
+      "data-folder-id": folderId ?? undefined,
+    };
+  };
 
   // P1-05: 卡片换位与文件夹归类变动时的纯合成 FLIP 位移动画（仅监听顺序/层级变更，不因虚拟滚动切片触发）。
   // 返回过渡期间关闭：否则会与阅读页退场同时播放 220ms 卡片换位动画。
@@ -2663,7 +2676,7 @@ export function ShelfView(props: ShelfViewProps) {
         <>
           <div className={`shelf-folder-path-bar${isCompactMobile ? " is-compact" : ""}`}>
             <button
-              className="shelf-folder-path-back"
+              {...pathDropProps("shelf-folder-path-back", currentFolderParentId)}
               type="button"
               onClick={() => setScope(currentFolderParentId === null
                 ? { type: "root" }
@@ -2675,7 +2688,7 @@ export function ShelfView(props: ShelfViewProps) {
             </button>
             <nav ref={folderCrumbsRef} className="shelf-folder-path-crumbs" aria-label={t("shelfMain.folder.path")}>
               <button
-                className="shelf-folder-path-crumb"
+                {...pathDropProps("shelf-folder-path-crumb", null)}
                 type="button"
                 onClick={() => setScope({ type: "root" })}
               >
@@ -2690,7 +2703,7 @@ export function ShelfView(props: ShelfViewProps) {
                       <span className="shelf-folder-path-here" aria-current="page" title={node.name}>{node.name}</span>
                     ) : (
                       <button
-                        className="shelf-folder-path-crumb"
+                        {...pathDropProps("shelf-folder-path-crumb", node.id)}
                         type="button"
                         onClick={() => setScope({ type: "folder", folderId: node.id })}
                       >
@@ -3297,13 +3310,15 @@ export function ShelfView(props: ShelfViewProps) {
         />
       )}
 
-      {/* Tier-0 书架拖拽遮罩、触屏文件夹落点条与 ref 驱动的 translate3d 跟手浮层 */}
+      {/* Tier-0 书架拖拽遮罩、文件夹落点条与 ref 驱动的 translate3d 跟手浮层 */}
       <ShelfDragOverlay
         draggedEntry={draggedEntry}
         dropTarget={dropTarget}
         ghostRef={ghostRef}
         coarsePointer={coarsePointer}
         showFolderStrip={scope.type === "root" && !draggedFromFolderIdRef.current}
+        currentFolderId={currentFolderId}
+        parentFolder={parentFolder}
         activeFolders={activeFolders}
         thumbnailProvider={thumbnailProvider}
       />
