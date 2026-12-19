@@ -67,6 +67,55 @@ describe("UI message catalogs", () => {
     expect(EN_FILES.shelfMain["shelfMain.readingStatus.restartHint"]).toContain("bookmarks");
   });
 
+  it("translates the custom shelf dialog, scope dropdown and manual actions in every locale", () => {
+    const keys = [
+      "shelfMain.customShelf.new",
+      "shelfMain.customShelf.edit",
+      "shelfMain.customShelf.addTo",
+      "shelfMain.customShelf.add.hint",
+      "shelfMain.customShelf.add.empty",
+      "shelfMain.customShelf.add.confirm",
+      "shelfMain.customShelf.removeFrom",
+      "shelfMain.customShelf.name",
+      "shelfMain.customShelf.name.placeholder",
+      "shelfMain.customShelf.name.required",
+      "shelfMain.customShelf.kind",
+      "shelfMain.customShelf.kind.manual",
+      "shelfMain.customShelf.kind.smart",
+      "shelfMain.customShelf.kind.manualHint",
+      "shelfMain.customShelf.match.other",
+      "shelfMain.customShelf.rule.status",
+      "shelfMain.customShelf.rule.favorites",
+      "shelfMain.customShelf.rule.tags",
+      "shelfMain.customShelf.rule.authors",
+      "shelfMain.customShelf.rule.languages",
+      "shelfMain.customShelf.rule.query",
+      "shelfMain.customShelf.rule.empty",
+      "shelfMain.customShelf.manual.hint",
+      "shelfMain.customShelf.manual.search",
+      "shelfMain.customShelf.manual.empty",
+      "shelfMain.customShelf.delete",
+      "shelfMain.customShelf.delete.confirm",
+      "shelfMain.customShelf.backToAll",
+      "shelfMain.customShelf.editAction",
+      "shelfMain.customShelf.current",
+      "shelfMain.customShelf.empty",
+      "shelfMain.customShelf.emptySmart",
+      "shelfMain.dock.shelf",
+      "shelfMain.dock.shelf.tip",
+      "shelfMenu.customShelf.section",
+      "shelfMenu.customShelf.create",
+      "shelfMenu.customShelf.empty",
+      "shelfMenu.customShelf.kind.manual",
+      "shelfMenu.customShelf.kind.smart",
+    ] as const;
+    for (const [locale, messages] of [["zh-CN", zhCN], ["en", en], ["zh-TW", zhTW]] as const) {
+      for (const key of keys) expect(messages[key], `${locale}: ${key}`).toBeTruthy();
+    }
+    // Removing a book from a manual shelf must never read like deleting the book.
+    expect(EN_FILES.shelfMain["shelfMain.customShelf.add.hint"]).toContain("never move");
+  });
+
   it("translates the icon-only mobile chapter jumps and TOC locate control in every locale", () => {
     for (const files of [EN_FILES, ZH_TW_FILES]) {
       expect(files.footer["footer.chapter.previous"]).toBeTruthy();

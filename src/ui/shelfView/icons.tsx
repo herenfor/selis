@@ -181,6 +181,18 @@ export function FolderIcon() {
   );
 }
 
+/** ER-0323: a saved shelf of books — the custom/smart shelf marker. */
+export function ShelfIcon() {
+  return (
+    <svg className="shelf-svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M4 4h4v16H4z" />
+      <path d="M10 4h4v16h-4z" />
+      <path d="M17.2 5.1l3.4 14.4" />
+      <path d="M3 20.5h18" />
+    </svg>
+  );
+}
+
 export function StarIcon({ filled }: { filled?: boolean }) {
   return (
     <svg className="shelf-svg-icon" viewBox="0 0 24 24" fill={filled ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -308,6 +320,8 @@ export function shelfActionIcon(id: ShelfActionId): ReactNode {
     case "bookInfo": return <BookOpenIcon />;
     case "manageTags": return <TagIcon />;
     case "readingStatus": return <ReadingStatusIcon />;
+    case "addToCustomShelf":
+    case "removeFromCustomShelf": return <ShelfIcon />;
     case "favorite": return <StarIcon />;
     case "unfavorite": return <StarIcon filled />;
     case "exportBook": return <ExportIcon />;

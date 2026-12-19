@@ -70,4 +70,9 @@ export const shelfMenu = defineMessages("shelfMenu", {
   "shelfMenu.language.es": "西班牙语",
   "shelfMenu.language.ru": "俄语",
   "shelfMenu.language.unknown": "未知语言",
+  "shelfMenu.customShelf.section": { zh: "自定义书架", note: "Caption above the saved shelves in the shelf scope dropdown.", max: 12 },
+  "shelfMenu.customShelf.create": { zh: "新建书架", note: "Dropdown row that opens the new custom shelf dialog.", max: 10 },
+  "shelfMenu.customShelf.empty": "还没有自定义书架",
+  "shelfMenu.customShelf.kind.manual": { zh: "手动", note: "Badge for a shelf whose books the user picked.", max: 8 },
+  "shelfMenu.customShelf.kind.smart": { zh: "智能", note: "Badge for a shelf that matches books by rules.", max: 8 },
 });
