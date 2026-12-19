@@ -65,12 +65,15 @@ impl PortableStore {
             params![hash, binding],
         )?;
         let catalog = source.query_row(
-            "SELECT meta_version, rich_meta_json, tags_json FROM book_local_catalog WHERE hash=?1",
-            [hash], |r| Ok((r.get::<_, u32>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, Option<String>>(2)?)),
+            "SELECT meta_version, rich_meta_json, tags_json, reading_status FROM book_local_catalog WHERE hash=?1",
+            [hash], |r| Ok((r.get::<_, u32>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, Option<String>>(3)?)),
         ).optional()?;
-        if let Some((version, meta, tags)) = catalog {
-            target.execute("INSERT OR REPLACE INTO book_local_catalog VALUES(?1,?2,?3,?4)",
-                params![hash, version, meta, tags])?;
+        if let Some((version, meta, tags, status)) = catalog {
+            target.execute(
+                "INSERT OR REPLACE INTO book_local_catalog(hash, meta_version, rich_meta_json, tags_json, reading_status)
+                 VALUES(?1,?2,?3,?4,?5)",
+                params![hash, version, meta, tags, status],
+            )?;
         }
         let mut visible = load_local_visible_hashes(&target)?;
         visible.insert(hash.to_owned());

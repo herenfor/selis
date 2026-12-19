@@ -31,6 +31,7 @@ import {
 import type { TagEditMode } from "./shelf/bookCatalogStore";
 import { ShelfBookInfoDialog } from "./shelfView/ShelfBookInfoDialog";
 import { ShelfTagsDialog } from "./shelfView/ShelfTagsDialog";
+import { ShelfReadingStatusDialog, type ReadingStatusChoice } from "./shelfView/ShelfReadingStatusDialog";
 import { onShelfPreferencesRestored, readFolderSort, readShelfDensity, writeFolderSort, writeShelfDensity } from "./shelfView/preferences";
 import { useShelfGrouping, useShelfItems } from "./shelfView/useShelfGrouping";
 import { ShelfGroupPath, ShelfVirtualGroupCard } from "../features/shelf/ShelfVirtualGroupCard";
@@ -110,6 +111,7 @@ import {
   LanTransferIcon,
   ListIcon,
   PlusIcon,
+  ReadingStatusIcon,
   SearchIcon,
   SettingsIcon,
   SpatialIcon,
@@ -216,7 +218,7 @@ function parseStoredShelfViewMode(): ShelfViewMode {
   return stored === "list" || stored === "spatial" ? stored : "grid";
 }
 
-export type ShelfStatusTab = "all" | "reading" | "unread" | "finished" | "favorites";
+export type ShelfStatusTab = "all" | "reading" | "unread" | "finished" | "shelved" | "favorites";
 
 /**
  * What the shelf was showing when it unmounted for the reader. The owner keeps
@@ -246,6 +248,7 @@ export interface ShelfViewProps {
   onApplyOrganization?(command: OrganizationCommand): Promise<void>;
   onRefreshBookMetadata?(hashes?: string[]): Promise<number>;
   onUpdateBookTags?(hashes: string[], mode: TagEditMode, tags: string[]): Promise<void>;
+  onUpdateBookReadingStatus?(hashes: string[], status: ReadingStatusChoice): Promise<void>;
   /** 全局忙（打开/删除等短操作），书架禁用交互防止重复操作 */
   busy: boolean;
   /** 正在执行从阅读页返回书架的过渡动画，期间暂缓后台预热 */
@@ -509,6 +512,7 @@ export function ShelfView(props: ShelfViewProps) {
   const [moveDialogTargetIds, setMoveDialogTargetIds] = useState<string[] | null>(null);
   const [infoId, setInfoId] = useState<string | null>(null);
   const [tagTargetIds, setTagTargetIds] = useState<string[] | null>(null);
+  const [statusTargetIds, setStatusTargetIds] = useState<string[] | null>(null);
   const [deleteTargetsClosing, setDeleteTargetsClosing] = useState(false);
   const [toastLetter, setToastLetter] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -528,6 +532,7 @@ export function ShelfView(props: ShelfViewProps) {
     Boolean(getRuntimeCapabilities().supportsLanTransfer && props.onOpenLanTransfer),
     Boolean(props.cloudUpload),
     Boolean(props.onUpdateBookTags),
+    Boolean(props.onUpdateBookReadingStatus),
   ].join("|");
   useBatchDockFit(batchDockRef, (selectionMode || dockClosing) && !isCompactMobile && !props.touchUi, batchDockKey);
   const [coarsePointer] = useState(() => {
@@ -774,6 +779,7 @@ export function ShelfView(props: ShelfViewProps) {
   const moveDialogTargets = useMemo(() => resolveEntries(moveDialogTargetIds), [resolveEntries, moveDialogTargetIds]);
   const infoEntry = infoId && entriesById.get(infoId);
   const tagTargets = useMemo(() => resolveEntries(tagTargetIds), [resolveEntries, tagTargetIds]);
+  const statusTargets = useMemo(() => resolveEntries(statusTargetIds), [resolveEntries, statusTargetIds]);
   const pendingMergeBooks = useMemo(() => resolveEntries(pendingMergeIds), [resolveEntries, pendingMergeIds]);
   useEffect(() => {
     if (deleteTargetIds && !deleteTargets) setDeleteTargetIds(null);
@@ -925,11 +931,12 @@ export function ShelfView(props: ShelfViewProps) {
   const sort = inSeries ? grouping.seriesSort : scope.type === "folder" ? folderSort : shelfSort;
   const setSort = inSeries ? grouping.setSeriesSort : scope.type === "folder" ? chooseFolderSort : setShelfSort;
   // Level 3 状态分流计数
-  const { allCount, readingCount, unreadCount, finishedCount, favoriteCount } = useMemo(() => {
+  const { allCount, readingCount, unreadCount, finishedCount, shelvedCount, favoriteCount } = useMemo(() => {
     const source = statusSource;
     let read = 0;
     let unread = 0;
     let finished = 0;
+    let shelved = 0;
     let fav = 0;
     for (const entry of source) {
       const hash = entry.contentHash ?? entry.id;
@@ -937,6 +944,8 @@ export function ShelfView(props: ShelfViewProps) {
       const status = shelfReadingStatus(entry);
       if (status === "finished") {
         finished++;
+      } else if (status === "shelved") {
+        shelved++;
       } else if (status === "reading") {
         read++;
       } else {
@@ -948,6 +957,7 @@ export function ShelfView(props: ShelfViewProps) {
       readingCount: read,
       unreadCount: unread,
       finishedCount: finished,
+      shelvedCount: shelved,
       favoriteCount: fav,
     };
   }, [statusSource, organization]);
@@ -957,6 +967,7 @@ export function ShelfView(props: ShelfViewProps) {
     reading: t("shelfMain.category.reading"),
     unread: t("shelfMain.category.unread"),
     finished: t("shelfMain.category.finished"),
+    shelved: t("shelfMain.category.shelved"),
     favorites: t("shelfMain.category.favorites"),
   }), [t]);
 
@@ -965,8 +976,9 @@ export function ShelfView(props: ShelfViewProps) {
     reading: readingCount,
     unread: unreadCount,
     finished: finishedCount,
+    shelved: shelvedCount,
     favorites: favoriteCount,
-  }), [allCount, readingCount, unreadCount, finishedCount, favoriteCount]);
+  }), [allCount, readingCount, unreadCount, finishedCount, shelvedCount, favoriteCount]);
 
   // P1-05: 书架搜索框引入 useDeferredValue，输入框零卡顿、后台平滑更新匹配列表。
   const deferredQuery = useDeferredValue(query);
@@ -985,6 +997,8 @@ export function ShelfView(props: ShelfViewProps) {
         return base.filter((e) => shelfReadingStatus(e) === "unread");
       case "finished":
         return base.filter((e) => shelfReadingStatus(e) === "finished");
+      case "shelved":
+        return base.filter((e) => shelfReadingStatus(e) === "shelved");
       case "favorites":
         return base === props.entries ? favoriteBooks : base.filter(e => isFavorite(organization, e.contentHash ?? e.id));
       case "all":
@@ -1746,6 +1760,10 @@ export function ShelfView(props: ShelfViewProps) {
         if (action === "bookInfo") setInfoId(entry.id);
         else setTagTargetIds([entry.id]);
         return;
+      case "readingStatus":
+        closeMenu({ immediate: true });
+        setStatusTargetIds([entry.id]);
+        return;
       case "delete":
         closeMenu();
         requestDelete([entry.id]);
@@ -1841,6 +1859,7 @@ export function ShelfView(props: ShelfViewProps) {
       canMove: canOrganize,
       canShowBookInfo: true,
       canManageTags: Boolean(props.onUpdateBookTags),
+      canChangeReadingStatus: Boolean(props.onUpdateBookReadingStatus),
       canRemoveFromFolder: canOrganize,
       canExport: Boolean(onExportBooks),
       exportDisabled: Boolean(props.saveFileActive || props.lanTransferActive),
@@ -1866,7 +1885,7 @@ export function ShelfView(props: ShelfViewProps) {
         : entry.title,
       groups: toItems(actions),
     };
-  }, [activeFolders, bookExportDisabled, canOrganize, cloudUploadRunning, entriesById, folderSubtreeBooksMap, menu, menuPending, menuTargetGone, organization, props.busy, props.cloudUpload, props.importActive, onExportBooks, onRevealSource, props.onUpdateBookTags, props.readerTabs, props.saveFileActive, props.lanTransferActive, props.shelfMove, selectionMode, t, thumbnailProvider, tn]);
+  }, [activeFolders, bookExportDisabled, canOrganize, cloudUploadRunning, entriesById, folderSubtreeBooksMap, menu, menuPending, menuTargetGone, organization, props.busy, props.cloudUpload, props.importActive, onExportBooks, onRevealSource, props.onUpdateBookTags, props.onUpdateBookReadingStatus, props.readerTabs, props.saveFileActive, props.lanTransferActive, props.shelfMove, selectionMode, t, thumbnailProvider, tn]);
 
   const openMenuKey = menu && !menuClosing
     ? (menu.target.kind === "book"
@@ -2397,7 +2416,7 @@ export function ShelfView(props: ShelfViewProps) {
               </button>
               {categoryMenuOpen && (
                 <div className="shelf-category-popover-menu" role="menu">
-                  {(["all", "reading", "unread", "finished", "favorites"] as ShelfStatusTab[]).map((tab) => (
+                  {(["all", "reading", "unread", "finished", "shelved", "favorites"] as ShelfStatusTab[]).map((tab) => (
                     <button
                       key={tab}
                       className={`shelf-category-menu-item${statusTab === tab ? " selected" : ""}`}
@@ -2458,6 +2477,19 @@ export function ShelfView(props: ShelfViewProps) {
                 <span>{categoryLabels.finished}</span>
                 <span className="shelf-capsule-count">{finishedCount}</span>
               </button>
+              {/* 搁置书籍不多时不占横向胶囊位，窄屏不折行也不溢出。 */}
+              {(shelvedCount > 0 || statusTab === "shelved") && (
+                <button
+                  className={`shelf-capsule-tab${statusTab === "shelved" ? " active" : ""}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={statusTab === "shelved"}
+                  onClick={() => setStatusTab("shelved")}
+                >
+                  <span>{categoryLabels.shelved}</span>
+                  <span className="shelf-capsule-count">{shelvedCount}</span>
+                </button>
+              )}
               <button
                 className={`shelf-capsule-tab${statusTab === "favorites" ? " active" : ""}`}
                 type="button"
@@ -3177,6 +3209,8 @@ export function ShelfView(props: ShelfViewProps) {
         onManageTags={props.onUpdateBookTags && (() => { setInfoId(null); setTagTargetIds([infoEntry.id]); })} />}
       {tagTargets && props.onUpdateBookTags && <ShelfTagsDialog entries={tagTargets} library={props.entries}
         onUpdate={props.onUpdateBookTags} onClose={() => setTagTargetIds(null)} />}
+      {statusTargets && props.onUpdateBookReadingStatus && <ShelfReadingStatusDialog entries={statusTargets}
+        onUpdate={props.onUpdateBookReadingStatus} onClose={() => setStatusTargetIds(null)} />}
 
       {/* 移至文件夹选择器弹层 */}
       {moveDialogTargets && (
@@ -3369,6 +3403,11 @@ export function ShelfView(props: ShelfViewProps) {
               disabled={noneBooksSelected || props.busy || batchDissolvingFolders} title={t("shelf.tags.manage")}
               onClick={() => setTagTargetIds([...selectedIds])}>
               <TagIcon /><span>{t("shelfMenu.filter.tag")}</span>
+            </button>}
+            {props.onUpdateBookReadingStatus && <button className="shelf-batch-action-btn" type="button"
+              disabled={noneBooksSelected || props.busy || batchDissolvingFolders} title={t("shelfMain.dock.status.tip")}
+              onClick={() => setStatusTargetIds([...selectedIds])}>
+              <ReadingStatusIcon /><span>{t("shelfMain.dock.status")}</span>
             </button>}
             {(props.onExportArchive || onExportBooks || props.cloudUpload || (getRuntimeCapabilities().supportsLanTransfer && props.onOpenLanTransfer)) && <span className="shelf-batch-divider" aria-hidden="true" />}
             {props.onExportArchive && (

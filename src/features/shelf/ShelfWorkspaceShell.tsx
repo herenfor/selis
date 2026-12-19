@@ -375,6 +375,7 @@ export const ShelfWorkspaceShell = memo(function ShelfWorkspaceShell({
         onExportBooks={isNativeDesktopOrAndroid && libraryServices ? handleExportBooks : undefined}
         onRevealSource={runtime.supportsRevealSource && libraryServices ? workspaceLibrary.handleRevealSource : undefined}
         onUpdateBookTags={workspaceLibrary.handleUpdateBookTags}
+        onUpdateBookReadingStatus={workspaceLibrary.handleUpdateBookReadingStatus}
         onRefreshBookMetadata={workspaceLibrary.handleRefreshBookMetadata}
         cloudUpload={runtime.supportsCloudSync && libraryServices && shelfSpaces.space.kind !== "private"}
         shelfMove={shelfMove}

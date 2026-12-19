@@ -34,6 +34,9 @@ export interface Bookmark {
   createdAtMs: number;
 }
 
+/** 用户手动设置的阅读状态；缺省（null）表示按阅读进度自动判断。 */
+export type ManualReadingStatus = "reading" | "unread" | "finished" | "shelved";
+
 /** 书架条目（与 Rust ShelfEntry 字段一致，camelCase 序列化）。 */
 export interface ShelfEntry {
   /** Canonical source chapter identity projected by the portable repository. */
@@ -43,6 +46,8 @@ export interface ShelfEntry {
   creator: string;
   richMeta?: BookRichMetadata;
   tags?: string[];
+  /** 手动阅读状态：来自本机书目表，不进入可移植存档或云同步。 */
+  readingStatus?: ManualReadingStatus | null;
   /** EPUB dc:language value; old shelf rows may omit it. */
   language?: string;
   fileName: string;
@@ -180,6 +185,8 @@ export interface ShelfStore {
   /** 只为旧条目补录内容指纹，不得改动阅读进度或其他元数据。 */
   setContentHash(id: string, contentHash: string): Promise<ShelfEntry>;
   updateProgress(id: string, patch: ShelfProgressPatch): Promise<ShelfEntry>;
+  /** Reset reading progress back to page 1 without touching bookmarks, highlights or notes. */
+  resetProgress?(id: string): Promise<ShelfEntry>;
   /** 第一次从书架打开：清除“新”标记 */
   markOpened(id: string): Promise<ShelfEntry>;
   /** 写入整本书的书签列表（随书删除） */

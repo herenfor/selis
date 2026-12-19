@@ -10,7 +10,7 @@ import { useShelfMetadata } from "./useShelfMetadata";
 
 const old = { id: "legacy", contentHash: "a", progressPct: 50 } as ShelfEntry;
 const richMeta = { creators: [{ name: "Author" }] };
-const updated = { a: { metaVersion: 1, tags: ["old"], richMeta } };
+const updated = { a: { metaVersion: 1, tags: ["old"], richMeta, readingStatus: "shelved" as const } };
 
 async function setup() {
   vi.useFakeTimers();
@@ -51,7 +51,7 @@ it("waits for a non-empty ready shelf, scans once, and explicitly refreshes sing
     await advance(1);
     expect(scan).toHaveBeenCalledWith(undefined, true, getShelfStore());
     const entry = current().state.shelfEntries[0];
-    expect(entry).toEqual({ ...old, richMeta, tags: ["old"] });
+    expect(entry).toEqual({ ...old, richMeta, tags: ["old"], readingStatus: "shelved" });
     expect(current().entries.current[0]).toBe(entry);
     expect(current().byHash.current.get("a")).toBe(entry);
     await load();

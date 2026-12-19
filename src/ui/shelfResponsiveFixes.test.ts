@@ -282,7 +282,9 @@ describe("第三步补修：书架触摸长按与子菜单 Back", () => {
       const catMenu = dom.container.querySelector(".shelf-category-popover-menu");
       expect(catMenu).not.toBeNull();
       const catItems = dom.container.querySelectorAll(".shelf-category-menu-item");
-      expect(catItems.length).toBe(5);
+      // All / Reading / Unread / Finished / Shelved / Favorites: the dropdown always lists Shelved.
+      expect(catItems.length).toBe(6);
+      expect([...catItems].some((item) => item.textContent?.includes("搁置"))).toBe(true);
 
       // 3. 文件夹下拉：默认排法“按文件夹”在最上，“全部书籍”与按系列/作者/标签分组其次，再列各文件夹
       const folderBtn = dom.container.querySelector(".shelf-folder-dropdown-btn") as HTMLButtonElement;

@@ -36,6 +36,7 @@ import { closeReaderForeground, type ReaderForeground } from "./readerForeground
 import { emptyReaderNavigationHistory, type ReaderNavigationHistory, type ReaderNavigationPosition } from "./readerNavigationHistory";
 import { releaseUnsavedLane, type SaveFailurePrompt } from "./saveFailureExit";
 import { getShelfStore, markShelfEntryOpened, type PortableProgressSelection, type ShelfEntry, type ShelfProgressPatch } from "./shelf";
+import { bookCatalogStore, type ManualReadingStatus } from "./shelf/bookCatalogStore";
 import { shelfSpaceStorage } from "./shelfSpaces";
 import type { SidebarNavigationMemory } from "./sidebarSwipe";
 import type { SavedProgress } from "./storage";
@@ -114,6 +115,19 @@ interface DeferredBusyOverlay {
   schedule(): void;
   /** Cancels a pending timer; true when the overlay already reached the screen. */
   stop(): boolean;
+}
+
+/**
+ * Issue 46: a manual reading status is only a nudge. Saving real progress
+ * returns the book to automatic status, so resuming reading moves it back to
+ * Reading and then Finished; a finished book keeps its manual status only while
+ * the saved progress still ends it.
+ */
+function clearsManualReadingStatus(status: ManualReadingStatus | null, progressPct: number): boolean {
+  if (status === "unread" || status === "shelved") return true;
+  if (status === "finished") return progressPct < 100;
+  if (status === "reading") return progressPct >= 100;
+  return false;
 }
 
 /**
@@ -746,8 +760,16 @@ export function useBookOpen({
                   return result;
                 },
               );
+              const savedStatus = shelfEntriesRef.current.find((item) => item.id === id)?.readingStatus ?? null;
+              // Issue 46: real reading progress releases a manual status back to automatic.
+              const releasedStatus = clearsManualReadingStatus(savedStatus, saved.entry.progressPct);
+              if (releasedStatus) {
+                void bookCatalogStore.setReadingStatus([sessionBookHash], null, store).catch(() => undefined);
+              }
               setShelfEntries((prev) =>
-                prev.map((item) => item.id === id ? mergeProgressProjection(item, saved.entry) : item)
+                prev.map((item) => item.id === id
+                  ? { ...mergeProgressProjection(item, saved.entry), ...(releasedStatus ? { readingStatus: null } : null) }
+                  : item)
               );
             } catch (error) {
               if (!firstSampleFailureRecordedRef.current) {

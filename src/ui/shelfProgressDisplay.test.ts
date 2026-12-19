@@ -51,4 +51,20 @@ describe("shelf reading status", () => {
     expect(shelfReadingStatus(entry({ isNew: true, spineIndex: 0, page: 0, anchorTextOffset: null, lastReadAtMs: 0 }))).toBe("unread");
     expect(shelfReadingStatus(entry({ progressPct: 100 }))).toBe("finished");
   });
+
+  it("lets a manual status win over the derived one in every direction", () => {
+    const reading = entry({ progressPct: 42 });
+    expect(shelfReadingStatus({ ...reading, readingStatus: "finished" })).toBe("finished");
+    expect(shelfReadingStatus({ ...reading, readingStatus: "unread" })).toBe("unread");
+    expect(shelfReadingStatus({ ...reading, readingStatus: "reading" })).toBe("reading");
+    expect(shelfReadingStatus({ ...reading, readingStatus: null })).toBe("reading");
+    expect(shelfReadingStatus({ ...entry({ progressPct: 100 }), readingStatus: "unread" })).toBe("unread");
+  });
+
+  it("keeps a shelved book out of reading, unread and finished while All still lists it", () => {
+    const shelved = { ...entry({ progressPct: 60, lastReadAtMs: 9000 }), readingStatus: "shelved" as const };
+    expect(shelfReadingStatus(shelved)).toBe("shelved");
+    // The resume card and every status tab derive from this single judgement.
+    expect(["reading", "unread", "finished"].includes(shelfReadingStatus(shelved))).toBe(false);
+  });
 });

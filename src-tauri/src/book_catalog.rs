@@ -93,10 +93,39 @@ pub struct BookCatalogEntry {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rich_meta: Option<BookRichMetadata>,
     pub tags: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reading_status: Option<ManualReadingStatus>,
+}
+
+/// A user's manual reading status. Absent/null means the automatic derivation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ManualReadingStatus { Reading, Unread, Finished, Shelved }
+
+impl ManualReadingStatus {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Reading => "reading",
+            Self::Unread => "unread",
+            Self::Finished => "finished",
+            Self::Shelved => "shelved",
+        }
+    }
+}
+
+/// Stored values are read back leniently: an unknown status means automatic.
+fn parse_status(raw: Option<String>) -> Option<ManualReadingStatus> {
+    raw.and_then(|value| serde_json::from_value(serde_json::Value::String(value)).ok())
 }
 
 type Catalog = BTreeMap<String, BookCatalogEntry>;
 pub(crate) type MetadataRow = (String, Option<BookRichMetadata>);
+
+/// Local catalog values a metadata scan must not lose.
+pub(crate) struct CatalogRowState {
+    tags_json: String,
+    reading_status: Option<String>,
+}
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -107,7 +136,7 @@ fn json_error(e: serde_json::Error) -> PortableError {
 }
 
 fn list(conn: &Connection) -> PortableResult<Catalog> {
-    let mut stmt = conn.prepare("SELECT hash, meta_version, rich_meta_json, tags_json FROM book_local_catalog")?;
+    let mut stmt = conn.prepare("SELECT hash, meta_version, rich_meta_json, tags_json, reading_status FROM book_local_catalog")?;
     let mut rows = stmt.query([])?;
     let mut result = Catalog::new();
     while let Some(row) = rows.next()? {
@@ -117,19 +146,24 @@ fn list(conn: &Connection) -> PortableResult<Catalog> {
             meta_version: row.get(1)?,
             rich_meta: meta.as_deref().map(serde_json::from_str).transpose().map_err(json_error)?,
             tags: serde_json::from_str(tags.as_deref().unwrap_or("[]")).map_err(json_error)?,
+            reading_status: parse_status(row.get(4)?),
         });
     }
     Ok(result)
 }
 
-/// A scan runs outside the store lock. Only write still-bound books and return their current tags.
-pub(crate) fn save_metadata(conn: &Connection, hash: &str, rich: Option<&BookRichMetadata>) -> PortableResult<Option<String>> {
+/// A scan runs outside the store lock. Only write still-bound books and return
+/// their current tags and manual reading status.
+pub(crate) fn save_metadata(conn: &Connection, hash: &str, rich: Option<&BookRichMetadata>)
+    -> PortableResult<Option<CatalogRowState>>
+{
     let json = rich.map(serde_json::to_string).transpose().map_err(json_error)?;
     let mut stmt = conn.prepare_cached("INSERT INTO book_local_catalog(hash, meta_version, rich_meta_json)
         SELECT hash, ?2, ?3 FROM device_bindings WHERE hash=?1
         ON CONFLICT(hash) DO UPDATE SET meta_version=excluded.meta_version, rich_meta_json=excluded.rich_meta_json
-        RETURNING COALESCE(tags_json, '[]')")?;
-    Ok(stmt.query_row(params![hash, CURRENT_META_VERSION, json], |r| r.get(0)).optional()?)
+        RETURNING COALESCE(tags_json, '[]'), reading_status")?;
+    Ok(stmt.query_row(params![hash, CURRENT_META_VERSION, json],
+        |r| Ok(CatalogRowState { tags_json: r.get(0)?, reading_status: r.get(1)? })).optional()?)
 }
 
 fn tags_for(conn: &Connection, hash: &str) -> PortableResult<Vec<String>> {
@@ -161,6 +195,23 @@ fn set_tags(conn: &mut Connection, hashes: Vec<String>, mode: TagEditMode, tags:
             ON CONFLICT(hash) DO UPDATE SET tags_json=excluded.tags_json")?
             .execute(params![hash, serde_json::to_string(&tags).map_err(json_error)?])?;
         updated.insert(hash, tags);
+    }
+    tx.commit()?;
+    Ok(updated)
+}
+
+fn set_reading_status(conn: &mut Connection, hashes: Vec<String>, status: Option<ManualReadingStatus>)
+    -> PortableResult<BTreeMap<String, Option<ManualReadingStatus>>>
+{
+    let text = status.map(ManualReadingStatus::as_str);
+    let tx = conn.transaction()?;
+    let mut updated = BTreeMap::new();
+    for hash in hashes {
+        // A status-only row must still be eligible for an only-missing scan.
+        tx.prepare_cached("INSERT INTO book_local_catalog(hash, meta_version, reading_status) VALUES(?1, 0, ?2)
+            ON CONFLICT(hash) DO UPDATE SET reading_status=excluded.reading_status")?
+            .execute(params![hash, text])?;
+        updated.insert(hash, status);
     }
     tx.commit()?;
     Ok(updated)
@@ -203,9 +254,14 @@ fn save_refresh(conn: &mut Connection, rows: Vec<MetadataRow>) -> PortableResult
     let tx = conn.transaction()?;
     let mut updated = Catalog::new();
     for (hash, rich_meta) in rows {
-        let Some(json) = save_metadata(&tx, &hash, rich_meta.as_ref())? else { continue };
-        let tags = serde_json::from_str(&json).map_err(json_error)?;
-        updated.insert(hash, BookCatalogEntry { meta_version: CURRENT_META_VERSION, rich_meta, tags });
+        let Some(state) = save_metadata(&tx, &hash, rich_meta.as_ref())? else { continue };
+        let tags = serde_json::from_str(&state.tags_json).map_err(json_error)?;
+        updated.insert(hash, BookCatalogEntry {
+            meta_version: CURRENT_META_VERSION,
+            rich_meta,
+            tags,
+            reading_status: parse_status(state.reading_status),
+        });
     }
     tx.commit()?;
     Ok(updated)
@@ -228,6 +284,13 @@ pub async fn book_catalog_set_tags(
     window: WebviewWindow, session_id: Option<String>, hashes: Vec<String>, mode: TagEditMode, tags: Vec<String>,
 ) -> PortableResult<BTreeMap<String, Vec<String>>> {
     run_blocking_cmd(move || with_catalog(&window, session_id.as_deref(), |c| set_tags(c, hashes, mode, tags)), PortableError::storage_error).await
+}
+
+#[tauri::command]
+pub async fn book_catalog_set_reading_status(
+    window: WebviewWindow, session_id: Option<String>, hashes: Vec<String>, status: Option<ManualReadingStatus>,
+) -> PortableResult<BTreeMap<String, Option<ManualReadingStatus>>> {
+    run_blocking_cmd(move || with_catalog(&window, session_id.as_deref(), |c| set_reading_status(c, hashes, status)), PortableError::storage_error).await
 }
 
 #[tauri::command]
@@ -273,6 +336,27 @@ mod tests {
     }
 
     #[test]
+    fn reading_status_is_manual_local_and_cleared_back_to_auto() {
+        let mut store = PortableStore::open_in_memory().unwrap();
+        store.with_connection_mut(|db| {
+            let hashes = vec!["a".into(), "b".into()];
+            let set = set_reading_status(db, hashes, Some(ManualReadingStatus::Shelved))?;
+            assert_eq!(set["a"], Some(ManualReadingStatus::Shelved));
+            assert_eq!(list(db)?["b"].reading_status, Some(ManualReadingStatus::Shelved));
+            // A status-only row is still eligible for an only-missing scan.
+            assert_eq!(list(db)?["a"].meta_version, 0);
+            set_tags(db, vec!["a".into()], TagEditMode::Set, vec!["keep".into()])?;
+            let cleared = set_reading_status(db, vec!["b".into()], None)?;
+            assert_eq!(cleared["b"], None);
+            let catalog = list(db)?;
+            assert_eq!(catalog["b"].reading_status, None);
+            assert_eq!(catalog["a"].tags, ["keep"]);
+            assert_eq!(catalog["a"].reading_status, Some(ManualReadingStatus::Shelved));
+            Ok(())
+        }).unwrap();
+    }
+
+    #[test]
     fn refresh_reads_only_package_or_description_and_keeps_tags() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
@@ -296,11 +380,13 @@ mod tests {
                 db.execute("INSERT INTO device_bindings VALUES(?1, ?2)", params![name, raw.to_string()])?;
             }
             set_tags(db, vec!["A.EPUB".into()], TagEditMode::Set, vec!["keep".into()])?;
+            set_reading_status(db, vec!["A.EPUB".into()], Some(ManualReadingStatus::Finished))?;
             let paths = scan_paths(db, root, None, true)?;
             let updated = save_refresh(db, scan(paths))?;
             assert_eq!(updated.len(), 2);
             assert_eq!(updated, list(db)?);
             assert_eq!(updated["A.EPUB"].tags, ["keep"]);
+            assert_eq!(updated["A.EPUB"].reading_status, Some(ManualReadingStatus::Finished));
             assert_eq!(updated["A.EPUB"].rich_meta.as_ref().unwrap().creator(), "A");
             let fb2 = updated["B.fb2"].rich_meta.as_ref().unwrap();
             assert_eq!(fb2.creator(), "Jane");
@@ -327,10 +413,12 @@ mod tests {
         })], vec![(hash.clone(), "{}".into())], vec![], vec![], &[(hash.clone(), Some(rich.clone()))]).unwrap();
         let before = public.with_connection_mut(|db| {
             set_tags(db, vec![hash.clone()], TagEditMode::Set, vec!["local tag".into()])?;
+            set_reading_status(db, vec![hash.clone()], Some(ManualReadingStatus::Unread))?;
             list(db)
         }).unwrap();
         assert_eq!(before[&hash].rich_meta, Some(rich));
         assert_eq!(before[&hash].meta_version, CURRENT_META_VERSION);
+        assert_eq!(before[&hash].reading_status, Some(ManualReadingStatus::Unread));
         let portable = serde_json::to_string(&public.snapshot().unwrap()).unwrap();
         assert!(!portable.contains("local publisher") && !portable.contains("local tag"));
         public.move_local_book(&mut private, &hash, "{}", || true).unwrap();
