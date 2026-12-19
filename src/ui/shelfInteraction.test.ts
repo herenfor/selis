@@ -188,6 +188,12 @@ describe("shelf action descriptors", () => {
     expect(shelfMove("toLibrary", false)).toMatchObject({ label: "shelf.card.moveToLibrary", disabled: false });
     expect(shelfMove("toPrivate", true)?.disabled).toBe(true);
     expect(shelfMove("toPrivate", false, true)?.disabled).toBe(true);
+    // Issue 46: the manual reading status sits with the other organize actions and waits for busy work.
+    const readingStatus = (busy: boolean) =>
+      shelfBookActions({ ...base, busy, canChangeReadingStatus: true }).find((a) => a.id === "readingStatus");
+    expect(readingStatus(false)).toMatchObject({ group: "organize", label: "shelfMain.readingStatus.manage", disabled: false });
+    expect(readingStatus(true)?.disabled).toBe(true);
+    expect(ids({ ...base, canChangeReadingStatus: true } as typeof base)[1]).toBe("organize:favorite,move,readingStatus,removeFromFolder,select");
     // A11: where tabs show, “open in a new tab” follows “open”; an open book switches, a full strip refuses.
     const tab = (open: boolean, full: boolean) => shelfBookActions({ ...base, tabs: { open, full } }).find((a) => a.id === "openInNewTab");
     expect(ids({ ...base, tabs: { open: false, full: false } } as typeof base)[0]).toBe("read:open,openInNewTab");

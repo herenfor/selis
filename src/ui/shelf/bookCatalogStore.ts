@@ -3,12 +3,15 @@ import { readEpubRichMetadata } from "../../core/book";
 import type { BookRichMetadata } from "../../core/types";
 import { safeLocalStorage } from "../../platform/safeLocalStorage";
 import { getShelfStore, isTauriEnv } from "../shelf";
-import type { ShelfEntry, ShelfStore } from "./types";
+import type { ManualReadingStatus, ShelfEntry, ShelfStore } from "./types";
+
+export type { ManualReadingStatus } from "./types";
 
 export interface BookCatalogEntry {
   metaVersion: number;
   richMeta?: BookRichMetadata;
   tags: string[];
+  readingStatus?: ManualReadingStatus | null;
 }
 
 export type BookCatalog = Record<string, BookCatalogEntry>;
@@ -16,12 +19,20 @@ export type TagEditMode = "set" | "add" | "remove";
 const CURRENT_META_VERSION = 1;
 const META = "selis:book-meta:";
 const TAGS = "selis:book-tags:";
+const STATUS = "selis:book-status:";
 
 export function mergeCatalogIntoEntries(entries: readonly ShelfEntry[], catalog: BookCatalog): ShelfEntry[] {
   return entries.map((entry) => {
     const row = catalog[entry.contentHash ?? entry.id];
-    // A scan can finish after the user has edited (or cleared) the tags.
-    return row ? { ...entry, richMeta: row.richMeta, tags: entry.tags ?? row.tags } : entry;
+    // A scan can finish after the user has edited (or cleared) tags or readingStatus.
+    return row
+      ? {
+          ...entry,
+          richMeta: row.richMeta,
+          tags: entry.tags ?? row.tags,
+          readingStatus: entry.readingStatus !== undefined ? entry.readingStatus : (row.readingStatus ?? null),
+        }
+      : entry;
   });
 }
 
@@ -31,13 +42,17 @@ function read<T>(key: string, fallback: T): T {
 }
 
 function webEntry(hash: string): BookCatalogEntry {
-  return { ...read(META + hash, { metaVersion: 0 }), tags: read(TAGS + hash, []) };
+  return {
+    ...read(META + hash, { metaVersion: 0 }),
+    tags: read(TAGS + hash, []),
+    readingStatus: read<ManualReadingStatus | null>(STATUS + hash, null),
+  };
 }
 
 function saveWebMetadata(hash: string, richMeta?: BookRichMetadata): BookCatalogEntry {
   const meta = { metaVersion: CURRENT_META_VERSION, richMeta };
   safeLocalStorage.setItem(META + hash, JSON.stringify(meta));
-  return { ...meta, tags: read(TAGS + hash, []) };
+  return { ...meta, tags: read(TAGS + hash, []), readingStatus: read<ManualReadingStatus | null>(STATUS + hash, null) };
 }
 
 function purgeWeb(hashes: ReadonlySet<string>): void {
@@ -45,6 +60,7 @@ function purgeWeb(hashes: ReadonlySet<string>): void {
   for (const hash of hashes) {
     safeLocalStorage.removeItem(META + hash);
     safeLocalStorage.removeItem(TAGS + hash);
+    safeLocalStorage.removeItem(STATUS + hash);
   }
 }
 
@@ -52,7 +68,7 @@ async function list(store = getShelfStore()): Promise<BookCatalog> {
   if (isTauriEnv()) return invoke("book_catalog_list", { sessionId: store.privateSessionId });
   const catalog: BookCatalog = {};
   for (const key of safeLocalStorage.keys()) {
-    if (!key.startsWith(META) && !key.startsWith(TAGS)) continue;
+    if (!key.startsWith(META) && !key.startsWith(TAGS) && !key.startsWith(STATUS)) continue;
     const hash = key.slice(key.lastIndexOf(":") + 1);
     catalog[hash] ??= webEntry(hash);
   }
@@ -73,6 +89,18 @@ async function setTags(hashes: string[], mode: TagEditMode, tags: string[], stor
   return updated;
 }
 
+async function setReadingStatus(hashes: string[], status: ManualReadingStatus | null, store = getShelfStore())
+  : Promise<Record<string, ManualReadingStatus | null>> {
+  if (isTauriEnv()) return invoke("book_catalog_set_reading_status", { sessionId: store.privateSessionId, hashes, status });
+  const updated: Record<string, ManualReadingStatus | null> = {};
+  for (const hash of hashes) {
+    if (status) safeLocalStorage.setItem(STATUS + hash, JSON.stringify(status));
+    else safeLocalStorage.removeItem(STATUS + hash);
+    updated[hash] = status;
+  }
+  return updated;
+}
+
 async function refreshMetadata(hashes?: string[], onlyMissing = false, store: ShelfStore = getShelfStore()): Promise<BookCatalog> {
   if (isTauriEnv()) return invoke("book_catalog_refresh_metadata", { sessionId: store.privateSessionId, hashes, onlyMissing });
   const selected = hashes && new Set(hashes);
@@ -89,4 +117,4 @@ async function refreshMetadata(hashes?: string[], onlyMissing = false, store: Sh
   return updated;
 }
 
-export const bookCatalogStore = { list, setTags, refreshMetadata, saveWebMetadata, purgeWeb };
+export const bookCatalogStore = { list, setTags, setReadingStatus, refreshMetadata, saveWebMetadata, purgeWeb };

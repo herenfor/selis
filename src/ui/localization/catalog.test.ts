@@ -47,6 +47,26 @@ describe("UI message catalogs", () => {
     }
   });
 
+  it("translates the manual reading status entry and its five choices in every locale", () => {
+    const keys = [
+      "shelfMain.category.shelved",
+      "shelfMain.readingStatus.manage",
+      "shelfMain.readingStatus.auto",
+      "shelfMain.readingStatus.reading",
+      "shelfMain.readingStatus.unread",
+      "shelfMain.readingStatus.finished",
+      "shelfMain.readingStatus.shelved",
+      "shelfMain.readingStatus.restartHint",
+      "shelfMain.dock.status",
+      "shelfMain.dock.status.tip",
+    ] as const;
+    for (const [locale, messages] of [["zh-CN", zhCN], ["en", en], ["zh-TW", zhTW]] as const) {
+      for (const key of keys) expect(messages[key], `${locale}: ${key}`).toBeTruthy();
+    }
+    // The restart hint must promise that annotations survive the reset.
+    expect(EN_FILES.shelfMain["shelfMain.readingStatus.restartHint"]).toContain("bookmarks");
+  });
+
   it("translates the icon-only mobile chapter jumps and TOC locate control in every locale", () => {
     for (const files of [EN_FILES, ZH_TW_FILES]) {
       expect(files.footer["footer.chapter.previous"]).toBeTruthy();

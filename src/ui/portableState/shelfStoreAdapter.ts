@@ -878,6 +878,49 @@ export class PortableShelfStore implements ShelfStore {
     throw new Error("阅读进度会话未开始");
   }
 
+  /** Reset reading progress to page 1 via portable v3 Reset intent, keeping all annotations. */
+  async resetProgress(id: string): Promise<ShelfEntry> {
+    const entry = await this.localEntryFor(id);
+    if (!entry) throw new Error("书架中没有这本书");
+    const hash = hashForLocalEntry(entry);
+    if (!hash) {
+      return this.cacheLegacyResult(this.legacy.updateProgress(id, {
+        lastReadAtMs: 0,
+        spineIndex: 0,
+        page: 0,
+        progressPct: 0,
+        anchorIndex: null,
+        anchorRatio: null,
+        anchorTextOffset: null,
+        anchorTextSnippet: null,
+        mediaAnchor: null,
+        chapterPath: null,
+      }));
+    }
+    const read = await this.data.read({ bookHash: hash });
+    try {
+      if (!read.book) throw new Error("可移植资料库中没有这本书");
+      const adopted = await this.data.adopt({
+        readId: read.readId,
+        entity: { bookHash: hash, kind: "progress" },
+        selection: { kind: "shown-all" },
+      });
+      try {
+        await this.data.write({
+          basisId: adopted.basisId,
+          intent: "reset",
+          value: null,
+          updatedAtMs: Date.now(),
+        });
+      } finally {
+        await this.data.release({ basisId: adopted.basisId }).catch(() => undefined);
+      }
+    } finally {
+      await this.data.release({ readId: read.readId }).catch(() => undefined);
+    }
+    return this.currentProjectedEntry(hash);
+  }
+
   async markOpened(id: string): Promise<ShelfEntry> {
     const entry = await this.legacy.markOpened(id);
     this.cacheLocalEntry(entry);

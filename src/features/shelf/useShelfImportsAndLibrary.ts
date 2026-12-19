@@ -29,14 +29,49 @@ import { useSaveFileJob } from "../../ui/useSaveFileJob";
 import { useSaveFileFlows } from "../../ui/useSaveFileFlows";
 import { setCopyOnImport, useLibrarySettings } from "../../ui/librarySettings";
 import { activeShelfSpace } from "../../ui/shelfSpaces";
-import { getShelfStore, portableShelfStateActive, revealShelfSource, type ShelfEntry } from "../../ui/shelf";
-import { bookCatalogStore, type TagEditMode } from "../../ui/shelf/bookCatalogStore";
+import { getShelfStore, portableShelfStateActive, revealShelfSource, type ShelfEntry, type ShelfStore } from "../../ui/shelf";
+import { bookCatalogStore, type ManualReadingStatus, type TagEditMode } from "../../ui/shelf/bookCatalogStore";
 import { projectShelfProgressReadiness } from "../../ui/shelfProgressDisplay";
 import { readKnownChapterProgressKeys } from "../../ui/chapterCountCache";
 import type { SaveFailurePrompt } from "../../ui/saveFailureExit";
 import { uiPlural, uiText } from "../../ui/localization/UiLanguageProvider";
 import type { useProgressRuntime } from "../../ui/useProgressRuntime";
 import { useShelfMetadata } from "./useShelfMetadata";
+
+/** A saved position worth resetting; a never-opened book already starts at page 1. */
+function hasSavedReadingPosition(entry: ShelfEntry): boolean {
+  return entry.progressPct > 0 || entry.spineIndex > 0 || entry.page > 0
+    || entry.anchorIndex !== null || entry.anchorRatio !== null
+    || entry.anchorTextOffset != null || entry.anchorTextSnippet != null
+    || entry.mediaAnchor != null || entry.chapterPath != null;
+}
+
+function resetReadingFields(entry: ShelfEntry) {
+  return {
+    lastReadAtMs: entry.lastReadAtMs,
+    spineIndex: entry.spineIndex,
+    page: entry.page,
+    progressPct: entry.progressPct,
+    anchorIndex: entry.anchorIndex,
+    anchorRatio: entry.anchorRatio,
+    anchorTextOffset: entry.anchorTextOffset,
+    anchorTextSnippet: entry.anchorTextSnippet,
+    mediaAnchor: entry.mediaAnchor,
+    chapterPath: entry.chapterPath,
+  };
+}
+
+/** Issue 46: restart a book through the shelf store's own reset/progress path. */
+async function resetShelfReadingPosition(store: ShelfStore, entry: ShelfEntry, hasCheckpoint: boolean): Promise<ShelfEntry | null> {
+  if (!hasSavedReadingPosition(entry) && !hasCheckpoint) return null;
+  if (store.resetProgress) return store.resetProgress(entry.id);
+  return store.updateProgress(entry.id, {
+    lastReadAtMs: 0,
+    spineIndex: 0, page: 0, progressPct: 0,
+    anchorIndex: null, anchorRatio: null, anchorTextOffset: null, anchorTextSnippet: null,
+    mediaAnchor: null, chapterPath: null,
+  });
+}
 
 type ShelfEntriesState = ReturnType<typeof useShelfEntriesState>;
 type ShelfNoticeState = ReturnType<typeof useShelfNoticeState>;
@@ -353,6 +388,32 @@ export function useShelfImportsAndLibrary({
     }));
   }, [setShelfEntries]);
 
+  const handleUpdateBookReadingStatus = useCallback(async (hashes: string[], status: ManualReadingStatus | null) => {
+    const store = getShelfStore();
+    const restarted: ShelfEntry[] = [];
+    if (status === "unread") {
+      const targetHashes = new Set(hashes);
+      for (const entry of shelfEntriesRef.current) {
+        const hash = entry.contentHash ?? entry.id;
+        if (!targetHashes.has(hash)) continue;
+        // Restarting from the beginning keeps bookmarks, highlights and notes.
+        await progressWriterRef.current?.flushBooks([entry.id]).catch(() => undefined);
+        const hadCheckpoint = Boolean(localCheckpointsRef.current?.peek(hash));
+        const reset = await resetShelfReadingPosition(store, entry, hadCheckpoint);
+        if (hadCheckpoint) localCheckpointsRef.current?.remove(hash);
+        if (reset) restarted.push(reset);
+      }
+    }
+    const updated = await bookCatalogStore.setReadingStatus(hashes, status, store);
+    if (getShelfStore() !== store) return;
+    setShelfEntries(entries => entries.map(entry => {
+      const reset = restarted.find(candidate => candidate.id === entry.id);
+      const next = reset ? { ...entry, ...resetReadingFields(reset) } : entry;
+      const hash = entry.contentHash ?? entry.id;
+      return hash in updated ? { ...next, readingStatus: updated[hash] } : next;
+    }));
+  }, [localCheckpointsRef, progressWriterRef, setShelfEntries, shelfEntriesRef]);
+
   const handleRevealSource = useCallback((entry: ShelfEntry): void => {
     void revealShelfSource(entry.contentHash ?? entry.id).then((status) => {
       if (status === "missing") setShelfNotice({ kind: "warn", text: uiText("shelf.card.reveal.missing") });
@@ -570,6 +631,7 @@ export function useShelfImportsAndLibrary({
     autoSeriesFolder,
     onAutoSeriesFolderChange,
     handleUpdateBookTags,
+    handleUpdateBookReadingStatus,
     handleApplyOrganization,
     shelfBusy,
     importActive,
@@ -599,6 +661,7 @@ export function useShelfImportsAndLibrary({
     autoSeriesFolder,
     onAutoSeriesFolderChange,
     handleUpdateBookTags,
+    handleUpdateBookReadingStatus,
     handleApplyOrganization,
     shelfBusy,
     importActive,

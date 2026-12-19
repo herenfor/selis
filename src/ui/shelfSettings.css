@@ -928,6 +928,30 @@
 .shelf-tags-dialog { overflow-wrap: anywhere; }
 .shelf-tags-dialog .save-file-dialog-actions { flex-wrap: wrap; }
 .shelf-tags-dialog .shelf-filter-search:focus-within { outline: 2px solid var(--accent); }
+.shelf-status-dialog { overflow-wrap: anywhere; }
+.shelf-status-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.shelf-status-list button {
+  border: 1px solid var(--panel-border);
+  border-radius: var(--r-full);
+  padding: 8px 14px;
+  font: inherit;
+  font-size: var(--fs-body);
+  color: var(--fg);
+  background: var(--bg);
+  text-align: start;
+  cursor: pointer;
+}
+
+.shelf-status-list button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg));
+  border-color: var(--accent);
+  color: var(--accent);
+}
 .shelf-tag-list:empty { display: none; }
 .shelf-tag-list {
   display: flex;

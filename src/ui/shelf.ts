@@ -14,7 +14,7 @@ import type { PortablePreferences } from "../core/portableState/portable-state-t
 import type { ThumbnailProvider } from "./thumbnail";
 import type { ShelfStore } from "./shelf/types";
 
-export type { Bookmark, ShelfEntry, LinkedImportItemResult, LinkedImportBatchResult, PortableProgressSelection, NoteEditContext, ShelfProgressPatch, ShelfSaveInput, ShelfSaveResult, PortableRecordsImportResult, ShelfStore } from "./shelf/types";
+export type { Bookmark, ManualReadingStatus, ShelfEntry, LinkedImportItemResult, LinkedImportBatchResult, PortableProgressSelection, NoteEditContext, ShelfProgressPatch, ShelfSaveInput, ShelfSaveResult, PortableRecordsImportResult, ShelfStore } from "./shelf/types";
 export type { ShelfSort, ShelfTimeSegment, ShelfFilterSelection, ShelfFacetOption, ShelfFacet, ShelfFilterFacets, ShelfFilterIndex, ShelfFilterModel } from "./shelf/entries";
 export type { ShelfGroupBy, ShelfVirtualGroup, ShelfVirtualItem } from "./shelf/bookMetaDisplay";
 export { buildShelfVirtualGroups, compareSeriesEntries, entryCreators, formatEntryCreators, formatSeriesLabel, normalizeSeriesName } from "./shelf/bookMetaDisplay";

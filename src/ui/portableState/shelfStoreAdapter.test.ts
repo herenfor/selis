@@ -1428,4 +1428,41 @@ describe("CP-I portable ShelfStore facade", () => {
       await store.closeProgressSession(LOCAL_ID);
     }
   });
+
+  test("resetProgress resets non-empty progress to page 1 while keeping bookmarks and notes", async () => {
+    const legacy = new FakeLegacyStore([entry({
+      progressPct: 45,
+      spineIndex: 4,
+      page: 12,
+      anchorTextOffset: 88,
+      anchorTextSnippet: "middle",
+    })]);
+    const service = new PortableStateService(new MemoryPortableStateStorage());
+    await activatePortableShelfStore(legacy, service);
+    const store = new PortableShelfStore(legacy, service);
+    const noteId = generateFolderId();
+    const bmId = generateFolderId();
+    await store.createNote(LOCAL_ID, readerNote(noteId, "keep note"));
+    await store.createBookmark(LOCAL_ID, {
+      id: bmId,
+      spineIndex: 4,
+      page: 12,
+      anchorIndex: null,
+      anchorRatio: null,
+      anchorTextOffset: 88,
+      anchorTextSnippet: "middle",
+      text: "keep bookmark",
+      createdAtMs: 10,
+    });
+
+    const reset = await store.resetProgress(LOCAL_ID) as PortableShelfEntry;
+    expect(reset.progressPct).toBe(0);
+    expect(reset.spineIndex).toBe(0);
+    expect(reset.page).toBe(0);
+    expect(reset.anchorTextOffset).toBeNull();
+    expect(reset.portableProgressVersions).toHaveLength(1);
+    expect(reset.portableProgressVersions[0].value).toBeNull();
+    expect(reset.notes?.some((n) => n.id === noteId && n.content === "keep note")).toBe(true);
+    expect(reset.bookmarks?.some((b) => b.id === bmId && b.text === "keep bookmark")).toBe(true);
+  });
 });

@@ -291,6 +291,15 @@ export function NewTabIcon() {
   );
 }
 
+export function ReadingStatusIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+      <circle cx="8" cy="8" r="5.5" />
+      <path d="M8 2.5a5.5 5.5 0 0 1 0 11z" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
 export function shelfActionIcon(id: ShelfActionId): ReactNode {
   switch (id) {
     case "open": return <BookLogoIcon />;
@@ -298,6 +307,7 @@ export function shelfActionIcon(id: ShelfActionId): ReactNode {
     case "select": return <CheckListIcon />;
     case "bookInfo": return <BookOpenIcon />;
     case "manageTags": return <TagIcon />;
+    case "readingStatus": return <ReadingStatusIcon />;
     case "favorite": return <StarIcon />;
     case "unfavorite": return <StarIcon filled />;
     case "exportBook": return <ExportIcon />;

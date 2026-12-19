@@ -25,10 +25,17 @@ use std::{path::Path, time::Duration};
 // 10: local reading-letter daily activity table (`reading_activity`). 9 -> 10 backs
 //     up via Backup API, adds `reading_activity`, and updates user_version without rewriting rows.
 // 11: derived book metadata and user tags, local to each shelf.
-const SCHEMA_VERSION: i64 = 11;
+// 12: manual reading status (`reading_status`) on the local `book_local_catalog`.
+//     11 -> 12 backs up, then adds the nullable column in place; no row rewrite.
+const SCHEMA_VERSION: i64 = 12;
 const DIRECTORY_TABLE: &str = "directory_bindings";
 const READING_ACTIVITY_TABLE: &str = "reading_activity";
 const CATALOG_TABLE: &str = "book_local_catalog";
+/// v11 `book_local_catalog`: recognized so an existing shelf upgrades in place.
+const CATALOG_TABLE_V11_DDL: &str = "CREATE TABLE book_local_catalog (hash TEXT PRIMARY KEY NOT NULL,
+                 meta_version INTEGER NOT NULL,
+                 rich_meta_json TEXT,
+                 tags_json TEXT)";
 const TABLES: &[(&str, &str)] = &[
     (
         "book_meta",
@@ -85,7 +92,8 @@ const TABLES: &[(&str, &str)] = &[
         "CREATE TABLE book_local_catalog (hash TEXT PRIMARY KEY NOT NULL,
                  meta_version INTEGER NOT NULL,
                  rich_meta_json TEXT,
-                 tags_json TEXT)",
+                 tags_json TEXT,
+                 reading_status TEXT)",
     ),
 ];
 
@@ -145,7 +153,9 @@ pub(super) fn initialize(connection: &mut Connection) -> PortableResult<()> {
         && objects.iter().all(|(name, kind, sql)| {
             kind == "table"
                 && TABLES.iter().any(|(expected_name, ddl)| {
-                    name == expected_name && normalized_ddl(sql) == normalized_ddl(ddl)
+                    name == expected_name && (normalized_ddl(sql) == normalized_ddl(ddl)
+                        || (*expected_name == CATALOG_TABLE
+                            && normalized_ddl(sql) == normalized_ddl(CATALOG_TABLE_V11_DDL)))
                 })
         });
     if !fresh && (!known || !(0..=SCHEMA_VERSION).contains(&version)) {
@@ -171,6 +181,7 @@ pub(super) fn initialize(connection: &mut Connection) -> PortableResult<()> {
             transaction.execute_batch(ddl)?;
         }
     }
+    add_catalog_reading_status(&transaction)?;
     if !fresh && version < 2 {
         super::local_books::purge_unbound(&transaction)?;
     }
@@ -178,6 +189,19 @@ pub(super) fn initialize(connection: &mut Connection) -> PortableResult<()> {
         transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
     transaction.commit()?;
+    Ok(())
+}
+
+/// Idempotent: fresh databases already carry the column, v11 shelves gain it here.
+fn add_catalog_reading_status(connection: &Connection) -> PortableResult<()> {
+    let mut statement = connection.prepare("PRAGMA table_info(book_local_catalog)")?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        if row.get::<_, String>(1)? == "reading_status" {
+            return Ok(());
+        }
+    }
+    connection.execute_batch("ALTER TABLE book_local_catalog ADD COLUMN reading_status TEXT")?;
     Ok(())
 }
 
@@ -297,15 +321,40 @@ mod schema_version_tests {
             INSERT INTO reading_activity VALUES ('2025-01-01','a',90,'[]',NULL,NULL);").unwrap();
         drop(PortableStore::open(&path).unwrap());
         let copy = std::fs::read_dir(dir.path()).unwrap().flatten()
-            .find(|f| f.file_name().to_string_lossy().contains(".before-v11-")).unwrap();
+            .find(|f| f.file_name().to_string_lossy().contains(&format!(".before-v{SCHEMA_VERSION}-"))).unwrap();
         let backup = Connection::open(copy.path()).unwrap();
-        for (conn, expected) in [(&db, 11), (&backup, 10)] {
+        for (conn, expected) in [(&db, SCHEMA_VERSION), (&backup, 10)] {
             assert_eq!(conn.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), expected);
             assert_eq!(conn.query_row("SELECT seconds FROM reading_activity", [], |r| r.get::<_, i64>(0)).unwrap(), 90);
             assert_eq!(conn.query_row("SELECT count(*) FROM book_meta", [], |r| r.get::<_, i64>(0)).unwrap(), 3);
         }
         assert_eq!(db.query_row("SELECT count(*) FROM book_local_catalog", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
         assert!(!backup.table_exists(None, CATALOG_TABLE).unwrap());
+    }
+
+    #[test]
+    fn v11_catalog_gains_reading_status_without_losing_rows() {
+        let (_dir, path) = test_db();
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch(include_str!("testdata/local-schema-v1.sql")).unwrap();
+        db.execute_batch(TABLES.iter().find(|(name, _)| *name == READING_ACTIVITY_TABLE).unwrap().1).unwrap();
+        db.execute_batch(CATALOG_TABLE_V11_DDL).unwrap();
+        db.execute_batch("PRAGMA user_version=11;
+            INSERT INTO book_local_catalog VALUES ('a', 1, NULL, '[\"keep\"]');").unwrap();
+        let catalog_columns = |conn: &Connection| {
+            let mut statement = conn.prepare("PRAGMA table_info(book_local_catalog)").unwrap();
+            statement.query_map([], |row| row.get::<_, String>(1)).unwrap()
+                .collect::<Result<Vec<_>, _>>().unwrap()
+        };
+        assert_eq!(catalog_columns(&db), ["hash", "meta_version", "rich_meta_json", "tags_json"]);
+        drop(PortableStore::open(&path).unwrap());
+        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+        assert_eq!(catalog_columns(&db), ["hash", "meta_version", "rich_meta_json", "tags_json", "reading_status"]);
+        assert_eq!(db.query_row("SELECT tags_json FROM book_local_catalog WHERE hash='a'", [], |r| r.get::<_, String>(0)).unwrap(), "[\"keep\"]");
+        assert_eq!(db.query_row("SELECT reading_status FROM book_local_catalog WHERE hash='a'", [], |r| r.get::<_, Option<String>>(0)).unwrap(), None);
+        // Reopening a migrated shelf neither backs up nor alters the table again.
+        drop(PortableStore::open(&path).unwrap());
+        assert_eq!(catalog_columns(&db), ["hash", "meta_version", "rich_meta_json", "tags_json", "reading_status"]);
     }
 
     #[test]
