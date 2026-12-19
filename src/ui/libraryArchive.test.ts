@@ -193,6 +193,12 @@ describe("portable library archive", () => {
     expect(result.archive.settings?.preloadNextChapter).toBe(true);
   });
 
+  it("保留可移植存档中的 illustrationLayout 设置", () => {
+    const result = parseLibraryArchive({ version: 1, records: {}, settings: { illustrationLayout: "fullpage" } });
+    expect(result.errors).toHaveLength(0);
+    expect(result.archive.settings?.illustrationLayout).toBe("fullpage");
+  });
+
   it("支持 v2 存档并校验 organization，v2 缺少 organization 报错", () => {
     const folderId = "3f2a6c1e-9b4d-4f0a-8c2e-5d6b7a8c9d0e";
     const validV2 = {

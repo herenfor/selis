@@ -6,6 +6,7 @@ import { BookContentConsentDialog, type BookContentConsentKind } from "./BookCon
 import { TAP_REGION_LABEL_KEYS } from "./localization/catalogs/tapRegions";
 import { ReaderTapRegionsPanel, tapRegionsReset, type ReaderTapRegionsLabels } from "./ReaderTapRegionsPanel";
 import type { BookContentPermissionControls } from "./useBookContentPermissions";
+import { normalizeIllustrationLayout, type IllustrationLayout, type ReadingMode } from "../render/settings";
 import type { ReaderTapPreferences } from "./readerTapRegions";
 import type { ReaderTapRegionSettings } from "./readerTapRouting";
 import "./readerTapRegions.css";
@@ -48,6 +49,10 @@ export interface ReadingSettingsProps {
   /** Seamless chapter turn; only with preloading on. */
   seamlessChapterTurn?: boolean;
   onSeamlessChapterTurnChange?(enabled: boolean): void;
+  /** Paginated layout only: how in-text `.illus` illustrations flow; hidden in scroll mode. */
+  illustrationLayout?: IllustrationLayout;
+  onIllustrationLayoutChange?(layout: IllustrationLayout): void;
+  readingMode?: ReadingMode;
 }
 
 /** A one-line switch row (the reader's phone "More" sheet). */
@@ -61,6 +66,9 @@ export function useReadingSettingsTitles(props: ReadingSettingsProps): string[] 
   const titles: string[] = [];
   if (props.tapRegions && props.onTapRegionsChange) titles.push(t("tapRegions.title"));
   if (props.preloadNextChapter !== undefined && props.onPreloadNextChapterChange) titles.push(t("aa.preload"));
+  if (props.illustrationLayout !== undefined && props.onIllustrationLayoutChange && props.readingMode !== "scroll") {
+    titles.push(t("aa.illustrationLayout"));
+  }
   if (props.keepScreenOnWhileReading !== undefined && props.onKeepScreenOnWhileReadingChange) titles.push(t("shelfMenu.keepScreenOn"));
   if (props.volumeKeyTurn !== undefined && props.onVolumeKeyTurnChange) {
     titles.push(t("shelfMenu.volumeKeys"));
@@ -123,8 +131,30 @@ export function ReadingSettingsContent(props: ReadingSettingsProps) {
   }
   const bookContent = props.bookContentPermissions?.available ? props.bookContentPermissions : undefined;
   const tapReset = props.tapRegions ? tapRegionsReset(props.tapRegions.preferences, props.tapRegions.device) : null;
+  const illustrationChoices: ReadonlyArray<{ value: IllustrationLayout; label: string }> = [
+    { value: "auto", label: t("aa.illustrationLayout.auto") },
+    { value: "inline", label: t("aa.illustrationLayout.inline") },
+    { value: "fullpage", label: t("aa.illustrationLayout.fullpage") },
+  ];
+  const showIllustrationLayout =
+    props.illustrationLayout !== undefined &&
+    props.onIllustrationLayoutChange !== undefined &&
+    props.readingMode !== "scroll";
   // Groups: label outside, one card each; the tap preview sits directly in its card.
   return <>
+    {showIllustrationLayout && <section className="shelf-settings-group">
+      <div className="shelf-settings-group-head">
+        <span className="shelf-settings-group-label">{t("shelfSettings.group.readingLayout")}</span>
+      </div>
+      <div className="shelf-settings-card">
+        <div className="shelf-settings-control">
+          <span>{t("aa.illustrationLayout")}</span>
+          <Segmented label={t("aa.illustrationLayout")} value={normalizeIllustrationLayout(props.illustrationLayout)}
+            onChange={(value) => props.onIllustrationLayoutChange!(value)} options={illustrationChoices} />
+        </div>
+        <p className="shelf-settings-note">{t("aa.illustrationLayout.hint")}</p>
+      </div>
+    </section>}
     {bookContent && <section className="shelf-settings-group">
       <div className="shelf-settings-group-head">
         <span className="shelf-settings-group-label">{t("shelfSettings.group.bookContent")}</span>

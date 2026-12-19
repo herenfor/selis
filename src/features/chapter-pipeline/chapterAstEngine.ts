@@ -439,6 +439,19 @@ function p5HasFullpageClass(el: P5Element): boolean {
   return FULLPAGE_CLASS_RE.test(getP5Attr(el, "class") ?? "");
 }
 
+/** Whether this chapter contains at least one in-text `.illus` target of the adaptive rule. */
+function p5HasInTextIllustration(viewer: P5Element): boolean {
+  if (p5HasFullpageClass(viewer) || hasP5Attr(viewer, "data-reader-image-pages")) return false;
+  return collectP5Elements(viewer).some((el) => {
+    const classes = (getP5Attr(el, "class") ?? "").split(/\s+/);
+    if (!classes.includes("illus")) return false;
+    if (classes.includes("cover") || classes.includes("kuchie") || classes.includes("duokan-image-fullscreen")) {
+      return false;
+    }
+    return !hasP5Attr(el, "data-reader-image-group") && !hasP5Attr(el, "data-reader-image-page-media");
+  });
+}
+
 function p5InsideFullpage(el: P5Element, viewer: P5Element): boolean {
   for (let n = el.parentNode; n && n !== viewer; n = isP5Element(n) ? n.parentNode : null) {
     if (isP5Element(n) && p5HasFullpageClass(n)) return true;
@@ -758,7 +771,10 @@ export async function sanitizeChapterAst(
 
   const styleEl = createP5Element("style");
   setP5Attr(styleEl, "data-reader", "overrides");
-  setP5TextContent(styleEl, buildOverrideCss(opts.settings));
+  setP5TextContent(
+    styleEl,
+    buildOverrideCss(opts.settings, { includeInlineIllustration: p5HasInTextIllustration(viewer) }),
+  );
   appendP5Child(head, styleEl);
 
   if (multiImageGroups.length > 0) {

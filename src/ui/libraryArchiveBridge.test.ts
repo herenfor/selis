@@ -47,6 +47,7 @@ describe("library archive bridge", () => {
       uiScale: 1.1,
       forceHorizontal: true,
       preloadNextChapter: true,
+      illustrationLayout: "inline",
       customFonts: [{ family: "private", url: "file:///C:/private.woff2" }],
     });
     const json = JSON.stringify(archive);
@@ -61,7 +62,7 @@ describe("library archive bridge", () => {
     expect(archive.records[hashA].language).toBe("ja-JP");
     expect(archive.records[hashA].anchorTextOffset).toBeNull();
     expect(archive.records[hashA].anchorTextSnippet).toBeNull();
-    expect(archive.settings).toEqual({ fontSizePx: 18, theme: "dark", forceHorizontal: true, preloadNextChapter: true, uiScale: 1.1 });
+    expect(archive.settings).toEqual({ fontSizePx: 18, theme: "dark", forceHorizontal: true, preloadNextChapter: true, illustrationLayout: "inline", uiScale: 1.1 });
     expect(archive.organization).toEqual(emptyOrganization());
   });
 

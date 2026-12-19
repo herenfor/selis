@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PortablePreferences } from "../core/portableState/portable-state-types";
 import {
   DEFAULT_SETTINGS,
+  type IllustrationLayout,
   type PageDirectionSetting,
   type PageMarginsPx,
   type ReaderSettings,
@@ -60,6 +61,7 @@ export function useReaderSettings(saved: SavedSettings) {
       setForceHorizontal: (enabled: boolean) => setSettings((s2) => ({ ...s2, forceHorizontal: enabled })),
       setTxtIndent: (enabled: boolean) => setSettings((s2) => ({ ...s2, txtIndent: enabled })),
       setPageDirection: (pageDirection: PageDirectionSetting) => setSettings((s2) => ({ ...s2, pageDirection })),
+      setIllustrationLayout: (illustrationLayout: IllustrationLayout) => setSettings((s2) => ({ ...s2, illustrationLayout })),
       setPreloadNextChapter: (enabled: boolean) => setSettings((s2) => ({ ...s2, preloadNextChapter: enabled })),
       setSeamlessChapterTurn: (enabled: boolean) => setSettings((s2) => ({ ...s2, seamlessChapterTurn: enabled })),
       setCustomCss: (css: string) => setSettings((s2) => ({ ...s2, customCss: css })),

@@ -58,6 +58,86 @@ it("lets the reader disable the five-second return prompt timeout", async () => 
   } finally { await dom.dispose(); }
 });
 
+describe("ReaderReadingSettings illustration layout", () => {
+  const base = {
+    open: true,
+    presentation: "dialog" as const,
+    onClose: vi.fn(),
+  };
+
+  it("shows a 3-state segmented control in paginated mode and reports the chosen layout", async () => {
+    const onChange = vi.fn();
+    const html = renderToStaticMarkup(createElement(ReaderReadingSettings, {
+      ...base,
+      readingMode: "paginated",
+      illustrationLayout: "auto",
+      onIllustrationLayoutChange: onChange,
+    }));
+    expect(html).toContain("插图排版");
+    expect(html).toContain("自动");
+    expect(html).toContain("随文");
+    expect(html).toContain("占页");
+    expect(html).toMatch(/role="radio" aria-checked="true"[^>]*>自动</);
+
+    const dom = createReactDomHarness();
+    try {
+      await dom.render(createElement(ReaderReadingSettings, {
+        ...base,
+        readingMode: "paginated",
+        illustrationLayout: "auto",
+        onIllustrationLayoutChange: onChange,
+      }));
+      const group = dom.container.querySelector('[role="radiogroup"][aria-label="插图排版"]');
+      expect(group).not.toBeNull();
+      const radios = [...group!.querySelectorAll('button[role="radio"]')];
+      expect(radios.map((button) => button.textContent)).toEqual(["自动", "随文", "占页"]);
+      await dom.click(radios[1]);
+      expect(onChange).toHaveBeenCalledWith("inline");
+    } finally {
+      await dom.dispose();
+    }
+  });
+
+  it("hides the control in scroll mode or when the setting is not provided", () => {
+    const scroll = renderToStaticMarkup(createElement(ReaderReadingSettings, {
+      ...base,
+      readingMode: "scroll",
+      illustrationLayout: "inline",
+      onIllustrationLayoutChange: vi.fn(),
+    }));
+    expect(scroll).not.toContain("插图排版");
+    expect(scroll).not.toContain("随文");
+
+    const omitted = renderToStaticMarkup(createElement(ReaderReadingSettings, base));
+    expect(omitted).not.toContain("插图排版");
+  });
+
+  it("lists the illustration heading in the reading section summary only in paginated mode", () => {
+    let paginatedTitles: string[] = [];
+    let scrollTitles: string[] = [];
+    function Paged() {
+      paginatedTitles = useReadingSettingsTitles({
+        readingMode: "paginated",
+        illustrationLayout: "auto",
+        onIllustrationLayoutChange: vi.fn(),
+      });
+      return null;
+    }
+    function Scroll() {
+      scrollTitles = useReadingSettingsTitles({
+        readingMode: "scroll",
+        illustrationLayout: "auto",
+        onIllustrationLayoutChange: vi.fn(),
+      });
+      return null;
+    }
+    renderToStaticMarkup(createElement(Paged));
+    renderToStaticMarkup(createElement(Scroll));
+    expect(paginatedTitles).toContain("插图排版");
+    expect(scrollTitles).not.toContain("插图排版");
+  });
+});
+
 describe("ReaderReadingSettings book content permissions", () => {
   it("hides book network and JavaScript switches when omitted or unavailable", () => {
     const omitted = renderToStaticMarkup(createElement(ReaderReadingSettings, {

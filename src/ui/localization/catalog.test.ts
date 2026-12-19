@@ -102,6 +102,27 @@ describe("UI message catalogs", () => {
     expect(nativeErrorText({ code: "unknown", message: "Specific detail" })).toBe("Specific detail");
   });
 
+  it("translates the three-state illustration layout choice in every locale", () => {
+    const keys = [
+      "aa.illustrationLayout",
+      "aa.illustrationLayout.auto",
+      "aa.illustrationLayout.inline",
+      "aa.illustrationLayout.fullpage",
+      "aa.illustrationLayout.hint",
+      "shelfSettings.group.readingLayout",
+    ] as const;
+    for (const [locale, messages] of [["zh-CN", zhCN], ["en", en], ["zh-TW", zhTW]] as const) {
+      for (const key of keys) expect(messages[key], `${locale}: ${key}`).toBeTruthy();
+    }
+    expect(zhCN["aa.illustrationLayout.auto"]).toBe("自动");
+    expect(zhCN["aa.illustrationLayout.inline"]).toBe("随文");
+    expect(zhCN["aa.illustrationLayout.fullpage"]).toBe("占页");
+    expect(EN_FILES.aa["aa.illustrationLayout.auto"]).toBe("Auto");
+    expect(EN_FILES.aa["aa.illustrationLayout.inline"]).toBe("Inline");
+    expect(EN_FILES.aa["aa.illustrationLayout.fullpage"]).toBe("Full page");
+    expect(ZH_TW_FILES.aa["aa.illustrationLayout.fullpage"]).toBe("佔頁");
+  });
+
   it("keeps the render and core layers free of the UI language module", async () => {
     const { readdir, readFile } = await import("node:fs/promises");
     const offenders: string[] = [];

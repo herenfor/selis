@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useDismissLayer } from "./useDismissLayer";
-import type { Theme } from "../render/settings";
+import type { IllustrationLayout, ReadingMode, Theme } from "../render/settings";
 import { getRuntimeCapabilities } from "../platform/runtimeCapabilities";
 import { AboutInfo, aboutVersion } from "./AboutInfo";
 import { Icon, SettingsRow, SettingsSwitchRow, UpdateDot } from "./settingsRows";
@@ -80,6 +80,9 @@ export interface ShelfSettingsPageProps {
   tapRegions?: ReaderTapRegionSettings;
   onTapRegionsChange?(next: ReaderTapPreferences): void;
   tapRegionsScrollMode?: boolean;
+  readingMode?: ReadingMode;
+  illustrationLayout?: IllustrationLayout;
+  onIllustrationLayoutChange?(layout: IllustrationLayout): void;
   importArchiveDisabled?: boolean;
   importActive?: boolean;
   saveFileActive?: boolean;
@@ -308,6 +311,9 @@ export function ShelfSettingsPage(props: ShelfSettingsPageProps) {
     tapRegions: props.tapRegions,
     onTapRegionsChange: props.onTapRegionsChange,
     tapRegionsScrollMode: props.tapRegionsScrollMode,
+    readingMode: props.readingMode,
+    illustrationLayout: props.illustrationLayout,
+    onIllustrationLayoutChange: props.onIllustrationLayoutChange,
     keepScreenOnWhileReading: props.keepScreenOnWhileReading,
     onKeepScreenOnWhileReadingChange: props.onKeepScreenOnWhileReadingChange,
     volumeKeyTurn: props.volumeKeyTurn,

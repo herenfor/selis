@@ -14,7 +14,7 @@ import { structureIssueCount, type BookStructureReport } from "../../core/epubVa
 import type { Book } from "../../core/types";
 import type { ResourceServer } from "../../render/resources";
 import type { ChapterState, FootnotePayload, SelectionContextPayload } from "../../render/paginator";
-import { normalizeTurnAnimation, type ReaderSettings } from "../../render/settings";
+import { normalizeIllustrationLayout, normalizeTurnAnimation, type ReaderSettings } from "../../render/settings";
 import type { ImageViewRequest } from "../../render/imageActivation";
 import type { RuntimeCapabilities } from "../../platform/runtimeCapabilities";
 import type { InteractionIdleGate } from "../reader-runtime/interactionIdleGate";
@@ -641,6 +641,8 @@ export const ReaderStageShell = memo(function ReaderStageShell({
               onTxtIndentChange={book?.sourceFormat === "txt" ? settingsActions.setTxtIndent : undefined}
               pageDirection={settings.pageDirection}
               onPageDirectionChange={settingsActions.setPageDirection}
+              illustrationLayout={normalizeIllustrationLayout(settings.illustrationLayout)}
+              onIllustrationLayoutChange={settingsActions.setIllustrationLayout}
               customCss={settings.customCss}
               onCustomCssChange={settingsActions.setCustomCss}
               onResetDefaults={displayPrefs.resetDefaults}

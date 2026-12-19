@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { arrowKeyDirection, DEFAULT_SETTINGS, effectivePageProgression, normalizePageDirection, normalizeTurnAnimation } from "./settings";
+import {
+  arrowKeyDirection,
+  DEFAULT_SETTINGS,
+  effectivePageProgression,
+  normalizeIllustrationLayout,
+  normalizePageDirection,
+  normalizeTurnAnimation,
+} from "./settings";
 
 describe("reader settings", () => {
   it("默认关闭下一章预加载", () => {
@@ -25,6 +32,15 @@ describe("reader settings", () => {
     expect(normalizeTurnAnimation("fade")).toBe("fade");
     expect(normalizeTurnAnimation("none")).toBe("none");
     expect(normalizeTurnAnimation("unknown")).toBe("slide");
+  });
+
+  it("插图排版识别三种模式，未知值回退自动", () => {
+    expect(DEFAULT_SETTINGS.illustrationLayout).toBe("auto");
+    expect(normalizeIllustrationLayout(undefined)).toBe("auto");
+    expect(normalizeIllustrationLayout("auto")).toBe("auto");
+    expect(normalizeIllustrationLayout("inline")).toBe("inline");
+    expect(normalizeIllustrationLayout("fullpage")).toBe("fullpage");
+    expect(normalizeIllustrationLayout("unknown")).toBe("auto");
   });
 
   it("从右到左时只对调左右方向键", () => {

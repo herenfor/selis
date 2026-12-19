@@ -448,6 +448,20 @@ describe("Aa 单层紧凑面板", () => {
       expect(onCustomCssChange).toHaveBeenCalledExactlyOnceWith(CUSTOM_CSS_PRESETS[1].css);
     });
   });
+
+  it("分页版式显示三态插图排版，滚动模式隐藏", () => {
+    const paged = html({ illustrationLayout: "inline", onIllustrationLayoutChange: vi.fn() });
+    expect(paged).toContain("插图排版");
+    expect(paged).toMatch(/role="radio" aria-checked="true"[^>]*>随文</);
+    expect(paged).toContain("自动");
+    expect(paged).toContain("占页");
+    const scroll = html({
+      readingMode: "scroll",
+      illustrationLayout: "inline",
+      onIllustrationLayoutChange: vi.fn(),
+    });
+    expect(scroll).not.toContain("插图排版");
+  });
 });
 
 describe("Aa 自定义主题", () => {

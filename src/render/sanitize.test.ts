@@ -1609,3 +1609,109 @@ describe("Issue #15 多看单图容器内多图组", () => {
     expect(out).not.toContain("data-reader-image-group");
   });
 });
+
+describe("ER-0322 in-text illustration flow", () => {
+  const inTextIllustration = `<html xmlns="http://www.w3.org/1999/xhtml"><head>
+<style>.illus { text-indent: 0em; text-align: center; margin: 0 0 2em 0; }</style>
+</head><body><p>正文</p><div class="illus duokan-image-single"><img alt="插画" src="illus.jpg"/></div><p>后文</p></body></html>`;
+  const scopedSelector =
+    `#${VIEWER_ID}:not(.fullpage-image):not([data-reader-image-pages]) ` +
+    `.illus:not(.cover):not(.kuchie):not(.duokan-image-fullscreen):not([data-reader-image-group]):not([data-reader-image-page-media])`;
+
+  it("auto wraps the in-text .illus override in a tall-portrait aspect-ratio media query", async () => {
+    const { html: out } = await sanitizeChapter(inTextIllustration, opts());
+    const overrides = readStyleText(out, "overrides");
+    expect(overrides).toContain("@media (max-aspect-ratio: 3/5)");
+    const media = overrides.slice(overrides.indexOf("@media (max-aspect-ratio: 3/5)"));
+    expect(media).toContain(`${scopedSelector} {`);
+    expect(media).toContain(`${scopedSelector} img {`);
+    expect(media).toContain("display: block !important;");
+    expect(media).toContain("height: auto !important;");
+    expect(media).toContain("max-width: 100% !important;");
+    expect(media).toContain("margin: 0.75em 0 !important;");
+    expect(media).toContain("width: auto !important;");
+    expect(media).toContain("max-height: calc(var(--reader-page-height, 100vh) - 1.5em) !important;");
+    expect(media).toContain("object-fit: contain;");
+    // The existing full-page base rule stays intact and the inline override follows it.
+    expect(overrides).toMatch(
+      /#epub-viewer\s+\.illus,\s*#epub-viewer\s+\.kuchie,\s*#epub-viewer\s+\.cover,/s
+    );
+    expect(overrides).toContain("height: 100% !important;");
+    expect(overrides.indexOf("@media (max-aspect-ratio: 3/5)")).toBeGreaterThan(
+      overrides.indexOf(`#${VIEWER_ID} .duokan-image-fullscreen img`),
+    );
+    expect(overrides.indexOf("@media (max-aspect-ratio: 3/5)")).toBeLessThan(
+      overrides.indexOf(`#${VIEWER_ID} sup img`),
+    );
+  });
+
+  it("inline emits the same in-text .illus override unconditionally", async () => {
+    const { html: out } = await sanitizeChapter(inTextIllustration, {
+      ...opts(),
+      settings: { ...DEFAULT_SETTINGS, illustrationLayout: "inline" },
+    });
+    const overrides = readStyleText(out, "overrides");
+    expect(overrides).not.toContain("@media (max-aspect-ratio: 3/5)");
+    expect(overrides).toContain(`${scopedSelector} {`);
+    expect(overrides).toContain(`${scopedSelector} img {`);
+    expect(overrides).toContain("display: block !important;");
+    expect(overrides).toContain("height: auto !important;");
+    expect(overrides).toContain("margin: 0.75em 0 !important;");
+    // Authored CSS remains untouched so text-align:center and its own rules still apply.
+    expect(out).toContain(".illus { text-indent: 0em; text-align: center; margin: 0 0 2em 0; }");
+  });
+
+  it("fullpage omits the inline override while preserving full-page base rules", async () => {
+    const { html: out } = await sanitizeChapter(inTextIllustration, {
+      ...opts(),
+      settings: { ...DEFAULT_SETTINGS, illustrationLayout: "fullpage" },
+    });
+    const overrides = readStyleText(out, "overrides");
+    expect(overrides).not.toContain(scopedSelector);
+    expect(overrides).not.toContain("@media (max-aspect-ratio: 3/5)");
+    expect(overrides).toContain(`#${VIEWER_ID} .illus, #${VIEWER_ID} .kuchie, #${VIEWER_ID} .cover,`);
+  });
+
+  it("scroll mode never emits the paginated inline flow rule in any mode", async () => {
+    for (const illustrationLayout of ["auto", "inline", "fullpage"] as const) {
+      const { html: out } = await sanitizeChapter(inTextIllustration, {
+        ...opts(),
+        settings: { ...DEFAULT_SETTINGS, readingMode: "scroll", illustrationLayout },
+      });
+      const overrides = readStyleText(out, "overrides");
+      expect(overrides, illustrationLayout).not.toContain(scopedSelector);
+      expect(overrides, illustrationLayout).not.toContain("@media (max-aspect-ratio: 3/5)");
+    }
+  });
+
+  it("leaves pure-image chapters, cover/kuchie/fullscreen, linked image pages and multi-image groups untouched", async () => {
+    const pure = `<html xmlns="http://www.w3.org/1999/xhtml"><body><div class="illus"><img alt="" src="a.png"/></div></body></html>`;
+    const pureOut = await sanitizeChapter(pure, opts());
+    expect(pureOut.html).toContain('class="fullpage-image"');
+    expect(readStyleText(pureOut.html, "overrides")).not.toContain(scopedSelector);
+
+    for (const cls of ["cover", "kuchie", "duokan-image-fullscreen"]) {
+      const html = `<html xmlns="http://www.w3.org/1999/xhtml"><body><div class="${cls}"><img alt="" src="a.png"/></div></body></html>`;
+      const out = await sanitizeChapter(html, opts());
+      expect(out.html).toMatch(new RegExp(`class="[^"]*\\b${cls}\\b`));
+      expect(readStyleText(out.html, "overrides"), cls).not.toContain(scopedSelector);
+    }
+
+    const linked = `<html xmlns="http://www.w3.org/1999/xhtml"><body><a href="text.xhtml#p"><div class="illus"><img alt="" src="a.png"/></div><p>定位</p></a></body></html>`;
+    const linkedOut = await sanitizeChapter(linked, opts());
+    expect(linkedOut.html).toContain('data-reader-image-page="linked"');
+    expect(linkedOut.html).toContain("data-reader-image-page-media");
+    expect(readStyleText(linkedOut.html, "overrides")).not.toContain(scopedSelector);
+
+    const group = `<html xmlns="http://www.w3.org/1999/xhtml"><body><p>正文</p><div class="illus duokan-image-single"><img src="a.png"/><img src="b.png"/></div><p>后文</p></body></html>`;
+    const groupOut = await sanitizeChapter(group, opts());
+    expect(groupOut.html).toContain('data-reader-image-group="duokan"');
+    expect(readStyleText(groupOut.html, "overrides")).not.toContain(scopedSelector);
+
+    const mixed = `<html xmlns="http://www.w3.org/1999/xhtml"><body><p>正文</p><div class="illus"><img src="solo.png"/></div><div class="illus duokan-image-single"><img src="a.png"/><img src="b.png"/></div></body></html>`;
+    const mixedOut = await sanitizeChapter(mixed, opts());
+    expect(mixedOut.html).toContain('data-reader-image-group="duokan"');
+    expect(readStyleText(mixedOut.html, "overrides")).toContain(scopedSelector);
+    expect(mixedOut.html).not.toContain('class="fullpage-image"');
+  });
+});

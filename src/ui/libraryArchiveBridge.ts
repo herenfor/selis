@@ -47,6 +47,7 @@ const SETTINGS_KEYS = [
   "wordSpacingPx",
   "forceHorizontal",
   "preloadNextChapter",
+  "illustrationLayout",
   "uiScale",
 ] as const;
 

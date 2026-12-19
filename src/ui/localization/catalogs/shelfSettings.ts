@@ -58,6 +58,7 @@ export const shelfSettings = defineMessages("shelfSettings", {
   "shelfSettings.selectionSearch.google": { zh: "Google", max: 10 },
   "shelfSettings.selectionSearch.baidu": { zh: "百度", max: 10 },
   "shelfSettings.group.readingUi": { zh: "阅读界面", note: "Settings > Reading: group of switches for the reader's bars, preloading and screen.", max: 16 },
+  "shelfSettings.group.readingLayout": { zh: "版面与插图", note: "Settings > Reading: group for paginated layout and in-text illustration placement.", max: 16 },
   "shelfSettings.group.bookContent": { zh: "当前书籍", note: "In-reader Settings > Reading: per-book permissions for the currently open EPUB; each book keeps its own grant and new books default off.", max: 16 },
   "shelfSettings.bookNetwork": { zh: "书籍联网", note: "In-reader Reading settings switch: allow loading external HTTPS images for this book; grants are per-book and new books default off.", max: 20 },
   "shelfSettings.bookNetwork.detail": { zh: "仅对当前书籍生效；新书默认关闭，可随时关闭；允许加载当前章节的外部 HTTPS 图片", note: "Detail under the Book network access switch; the grant is per-book and new books default off." },
