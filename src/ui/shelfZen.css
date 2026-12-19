@@ -1377,10 +1377,12 @@
   user-select: none;
 }
 
+/* 书名继承封套上的高对比 palette.fg（Issue #48：旧 .fallback-title 的 --muted 只作用于普通 fallback） */
 .morandi-title {
   font-size: var(--fs-body) !important;
   font-weight: 700 !important;
   line-height: 1.35 !important;
+  color: inherit;
   margin-bottom: 4px;
   z-index: 1;
   display: -webkit-box;
@@ -1390,6 +1392,7 @@
   overflow-wrap: anywhere;
 }
 
+/* 作者保持次要层级：继承同一 palette.fg，仅以透明度压低 */
 .morandi-creator {
   font-size: var(--fs-caption);
   opacity: 0.75;

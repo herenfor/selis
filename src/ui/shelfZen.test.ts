@@ -672,3 +672,58 @@ describe("书架计数与最近在读补修", () => {
     } finally { await dom.dispose(); }
   });
 });
+
+describe("莫兰迪兜底封套对比度（Issue #48）", () => {
+  const readCss = async (name: string) => {
+    const { readFile } = await import("node:fs/promises");
+    return readFile(new URL(name, import.meta.url), "utf8");
+  };
+  /** Every `selector { body }` pair of a stylesheet, comments stripped. */
+  const rulesOf = (css: string) =>
+    [...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((match) => ({
+      selector: match[1].trim().replace(/\s+/g, " "),
+      body: match[2],
+    }));
+  /** The declarations of every rule whose selector list contains `selector` exactly. */
+  const declarationsFor = (css: string, selector: string) =>
+    rulesOf(css)
+      .filter((rule) => rule.selector.split(",").map((part) => part.trim()).includes(selector))
+      .map((rule) => rule.body)
+      .join("\n");
+
+  it("书名继承封套的高对比 palette.fg，不再被旧 fallback 规则的 --muted 压暗", async () => {
+    const [base, shelf] = await Promise.all([readCss("../styles.css"), readCss("./shelfZen.css")]);
+
+    // 旧规则仍在，但只作用于非莫兰迪的普通 fallback 封套
+    expect(declarationsFor(base, ".shelf-cover.fallback:not(.morandi-cover) .fallback-title")).toContain(
+      "color: var(--muted)",
+    );
+    expect(declarationsFor(base, ".shelf-cover.fallback .fallback-title")).toBe("");
+
+    // 任何命中莫兰迪封套书名的规则都不得把它写回弱化的 --muted
+    const morandiTitleRules = [...rulesOf(base), ...rulesOf(shelf)].filter(
+      (rule) => /\.(?:morandi|fallback)-title\b/.test(rule.selector) && /:not\(\s*\.morandi-cover\s*\)/.test(rule.selector) === false,
+    );
+    expect(morandiTitleRules.length).toBeGreaterThan(0);
+    for (const rule of morandiTitleRules) {
+      expect(rule.body).not.toContain("var(--muted)");
+    }
+
+    // 显式继承封套内联的 palette.fg（.morandi-cover style.color），而非自己指定弱化色
+    const title = declarationsFor(shelf, ".morandi-title");
+    expect(title).toContain("color: inherit");
+    expect(title).not.toMatch(/opacity\s*:/);
+  });
+
+  it("作者保持次要层级：继承同一颜色但透明度更低", async () => {
+    const shelf = await readCss("./shelfZen.css");
+    const creator = declarationsFor(shelf, ".morandi-creator");
+    const opacity = Number(/opacity\s*:\s*([\d.]+)/.exec(creator)?.[1]);
+    expect(opacity).toBeGreaterThanOrEqual(0.72);
+    expect(opacity).toBeLessThan(0.8);
+    expect(creator).not.toContain("var(--muted)");
+    // 书名（无透明度衰减）比作者更醒目
+    expect(declarationsFor(shelf, ".morandi-title")).not.toContain("opacity");
+    expect(Number(declarationsFor(shelf, ".morandi-title").match(/font-weight\s*:\s*(\d+)/)?.[1])).toBeGreaterThan(600);
+  });
+});

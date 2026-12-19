@@ -2443,7 +2443,8 @@ select option {
   line-height: 1;
 }
 
-.shelf-cover.fallback .fallback-title {
+/* 普通 fallback 用弱化书名；莫兰迪封套自带高对比底色，书名继承 palette.fg（Issue #48） */
+.shelf-cover.fallback:not(.morandi-cover) .fallback-title {
   display: -webkit-box;
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
