@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { linearChapterTotal, spineItemHref } from "./core/book";
+import { linearChapterTotal } from "./core/book";
 import type { Stamp } from "./core/portableState/portable-register-core";
 import type { ChapterState } from "./render/paginator";
 import { getRuntimeCapabilities } from "./platform/runtimeCapabilities";
@@ -29,7 +29,6 @@ import { useShelfSpacesAndSearch } from "./features/shelf/useShelfSpacesAndSearc
 import { ShelfWorkspaceShell } from "./features/shelf/ShelfWorkspaceShell";
 import { ShelfTransferAndDialogHost } from "./features/shelf/ShelfTransferAndDialogHost";
 import { ReaderSidebarHost } from "./features/reader-chrome/ReaderSidebarHost";
-import { ByokAiReaderLayer } from "./features/byok-ai/ByokAiReaderLayer";
 import { useByokAiReaderUi } from "./features/byok-ai/uiStore";
 import { ReaderStageShell } from "./features/reader-chrome/ReaderStageShell";
 import { ReaderFooterAndPanelsHost } from "./features/reader-chrome/ReaderFooterAndPanelsHost";
@@ -570,19 +569,8 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
         readerOpeningVisible={session.readerOpeningVisible} readerOpeningTitle={session.readerOpeningTitle}
         readerOpeningCreator={session.readerOpeningCreator} readerLoadFeedback={session.readerLoadFeedback}
         onOpenByokAi={view === "reader" && ready && byokAi.ready ? byokAi.openDrawer : undefined}
+        byokBookHash={shelfState.shelfEntries.find((entry) => entry.id === currentShelfId)?.contentHash ?? currentShelfId ?? ""}
       />
-      {view === "reader" && ready && book && (
-        <ByokAiReaderLayer
-          book={book}
-          bookHash={shelfState.shelfEntries.find((entry) => entry.id === currentShelfId)?.contentHash ?? currentShelfId ?? ""}
-          spineIndex={spineIndex}
-          onJumpToChapter={(index) => {
-            byokAi.closeDrawer();
-            const href = spineItemHref(book, index);
-            if (href) navigation.navigateHrefWithHistory(href);
-          }}
-        />
-      )}
       <AppToastHost
         shelfNotice={shelfNotices.shelfNotice} shelfNoticeFading={shelfNotices.shelfNoticeFading}
         readerNotice={chrome.readerNotice} readerNoticeFading={chrome.readerNoticeFading}

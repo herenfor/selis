@@ -29,6 +29,8 @@ import type { useReaderSettings } from "../../ui/useReaderSettings";
 import type { useBookOpen } from "../../ui/useBookOpen";
 import type { ReaderLoadFeedback } from "../../ui/loadingFeedback";
 import { useUiText } from "../../ui/localization/UiLanguageProvider";
+import { ByokAiReaderLayer } from "../byok-ai/ByokAiReaderLayer";
+import { closeByokAiDrawer } from "../byok-ai/uiStore";
 
 type PlatformPrefs = ReturnType<typeof useReaderChromeRuntime>["platformPrefs"];
 type FooterControls = ReturnType<typeof useReaderInteractionControls>["footerControls"];
@@ -97,6 +99,7 @@ export interface ReaderFooterAndPanelsHostProps {
   readonly onCloseBookmarkPages: () => void;
   /** BYOK AI 助手入口；仅在完整配置后由 App 提供。 */
   readonly onOpenByokAi?: () => void;
+  readonly byokBookHash?: string;
   readonly readerOpeningVisible: boolean;
   readonly readerOpeningTitle: string;
   readonly readerOpeningCreator: string | undefined;
@@ -162,6 +165,7 @@ export const ReaderFooterAndPanelsHost = memo(function ReaderFooterAndPanelsHost
   onHintBookmarks,
   onCloseBookmarkPages,
   onOpenByokAi,
+  byokBookHash,
   readerOpeningVisible,
   readerOpeningTitle,
   readerOpeningCreator,
@@ -389,6 +393,18 @@ export const ReaderFooterAndPanelsHost = memo(function ReaderFooterAndPanelsHost
           onAdd={handleAddBookmarkPage}
           onHint={onHintBookmarks}
           onClose={onCloseBookmarkPages}
+        />
+      )}
+      {view === "reader" && ready && book && (
+        <ByokAiReaderLayer
+          book={book}
+          bookHash={byokBookHash ?? currentShelfId ?? ""}
+          spineIndex={spineIndex}
+          onJumpToChapter={(index) => {
+            closeByokAiDrawer();
+            const href = spineItemHref(book, index);
+            if (href) onTocNavigate(href);
+          }}
         />
       )}
       <ReaderOpening
