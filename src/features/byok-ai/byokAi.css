@@ -364,7 +364,9 @@
 }
 
 .byok-ai-transcript {
-  display: grid;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
   flex: 1;
   gap: 12px;
   min-height: 0;
@@ -372,13 +374,17 @@
 }
 
 .byok-ai-turn {
-  display: grid;
+  display: flex;
+  flex-direction: column;
+  flex: none;
   gap: 8px;
 }
 
 .byok-ai-turn-user,
 .byok-ai-turn-assistant {
-  display: grid;
+  display: flex;
+  flex-direction: column;
+  flex: none;
   gap: 4px;
   padding: 8px 10px;
   border-radius: var(--r-md);

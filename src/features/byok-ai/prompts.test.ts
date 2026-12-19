@@ -41,9 +41,11 @@ describe("BYOK AI prompt engineering", () => {
       allowSpoiler: false,
       question: "这人后面死了吗？",
       evidence: "[E1] 片段",
+      chapterOutline: "第 1 章：序章\n第 2 章：一花天井之主",
     });
-    expect(safe[0].content).toContain("严格防剧透");
+    expect(safe[0].content).toContain("防剧透");
     expect(safe[0].content).toContain("允许剧透");
+    expect(safe[1].content).toContain("第 2 章：一花天井之主");
 
     const spoiled = buildBookQaMessages({
       ctx: CTX,
@@ -52,7 +54,7 @@ describe("BYOK AI prompt engineering", () => {
       evidence: "[E1] 片段",
     });
     expect(spoiled[0].content).toContain("允许剧透");
-    expect(spoiled[0].content).toContain("开门见山");
+    expect(spoiled[0].content).toContain("直接给出明确结论");
   });
 
   it("structures recap and follow-up prompts cleanly", () => {

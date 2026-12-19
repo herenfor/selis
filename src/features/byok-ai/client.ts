@@ -15,6 +15,7 @@ import {
   type BookToolScope,
 } from "./bookContext";
 import { bookPromptContextFrom, buildBookQaMessages } from "./prompts";
+import { getChapterRecap } from "./recapCache";
 
 export interface ByokChatMessage {
   readonly role: "system" | "user" | "assistant" | "developer";
@@ -371,6 +372,7 @@ export interface BookQaHistoryMessage {
 
 export interface BookQaAgentOptions {
   readonly book: Book;
+  readonly bookHash?: string;
   readonly currentSpineIndex: number;
   readonly allowSpoiler: boolean;
   readonly question: string;
@@ -390,7 +392,13 @@ export interface BookQaAgentResult {
   readonly cancelled: boolean;
 }
 
-const ZH_QUESTION_FILLERS = /(?:请问|到底|为什么|怎么会|怎么|是不是|有没有|能不能|可不可以|最后|后来|后面|前面|之前|之后|什么|是谁|哪位|哪里|怎样|如何|关系|结局|死了没|死没死|吗|呢|啊|呀|吧|了|的|和|与|跟|在|被|把|这|那|个|人)/gu;
+const ZH_QUESTION_FILLERS = /(?:到目前为止|目前为止|到现在为止|截至目前|请问|到底|为什么|怎么会|怎么|是不是|有没有|能不能|可不可以|最后|后来|后面|前面|之前|之后|什么|是谁|哪位|哪里|怎样|如何|关系|结局|死了没|死没死|讲了|说了|写了|发生|主要|大概|内容|剧情|故事|章节|这本书|本书|现在|已经|为止|目前|都|吗|呢|啊|呀|吧|了|的|和|与|跟|在|被|把|这|那|个|人)/gu;
+
+const OVERVIEW_QUESTION_RE = /(?:到目前为止|目前为止|到现在|截至目前|讲了什么|说了什么|写了什么|发生.*什么|主要内容|主要讲|剧情|前情|回顾|总结|概括|梳理|脉络|主线|故事梗概|what\s+happened\s+so\s+far|story\s+so\s+far|summary|recap|overview)/iu;
+
+export function isBroadOverviewQuestion(question: string): boolean {
+  return OVERVIEW_QUESTION_RE.test(question.trim());
+}
 
 export function extractBookQaTerms(question: string): string[] {
   const candidates: string[] = [];
@@ -406,13 +414,9 @@ export function extractBookQaTerms(question: string): string[] {
       .filter((item) => item.length >= 2);
     for (const term of stripped) {
       candidates.push(term);
-      if (/^[\u4e00-\u9fff]{5,}$/u.test(term)) {
-        candidates.push(term.slice(0, 2), term.slice(0, 3), term.slice(-2));
-      }
     }
-    if (stripped.length === 0) candidates.push(chunk);
   }
-  return [...new Set(candidates)].slice(0, 6);
+  return [...new Set(candidates)].slice(0, 4);
 }
 
 function clip(text: string, max: number): string {
@@ -440,19 +444,29 @@ export async function runBookQaAgent(options: BookQaAgentOptions): Promise<BookQ
     options.onTrace?.(entry);
   };
 
-  let hits = await search_book(options.book, question, maxIndex, 6, scope);
-  record({ tool: "search_book", detail: `${clip(question, 40)} → ${hits.length}` });
-  if (hits.length === 0) {
-    const chapters = list_chapters(options.book, maxIndex, scope);
+  const chapters = list_chapters(options.book, maxIndex, scope);
+  const overview = isBroadOverviewQuestion(question);
+  let hits: Awaited<ReturnType<typeof search_book>> = [];
+
+  if (overview) {
     record({ tool: "list_chapters", detail: `${chapters.length}` });
-    for (const term of extractBookQaTerms(question)) {
+  } else {
+    const terms = extractBookQaTerms(question);
+    // Avoid searching a long conversational sentence verbatim before trying clean entity terms.
+    const queries = question.length <= 12 && !/[？?！!。]/.test(question)
+      ? [question, ...terms.filter((term) => term !== question)]
+      : (terms.length > 0 ? terms : [question]);
+    for (const query of queries.slice(0, 4)) {
       if (options.signal?.aborted) break;
-      const termHits = await search_book(options.book, term, maxIndex, 3, scope);
-      record({ tool: "search_book", detail: `${clip(term, 40)} → ${termHits.length}` });
+      const termHits = await search_book(options.book, query, maxIndex, 4, scope);
+      record({ tool: "search_book", detail: `${clip(query, 40)} → ${termHits.length}` });
       if (termHits.length > 0) {
-        hits = termHits;
-        break;
+        hits = [...hits, ...termHits];
+        if (hits.length >= 4) break;
       }
+    }
+    if (hits.length === 0) {
+      record({ tool: "list_chapters", detail: `${chapters.length}` });
     }
   }
 
@@ -493,28 +507,61 @@ export async function runBookQaAgent(options: BookQaAgentOptions): Promise<BookQ
       slice.text || hit.snippet,
     );
   }
-  if (citations.length === 0 && options.book.spine.length > 0) {
-    const fallbackIndex = Math.min(options.currentSpineIndex, options.book.spine.length - 1);
-    if (fallbackIndex >= 0) {
-      const slice = await read_chapter_slice(options.book, fallbackIndex, 0, 1200, scope);
-      record({ tool: "read_chapter_slice", detail: `#${fallbackIndex + 1} @0` });
-      if (slice.text.trim()) {
-        pushCitation(fallbackIndex, 0, slice.chapterTitle, clip(slice.text, 240), slice.text);
+
+  // For broad overview questions or empty keyword matches, pull cached chapter recaps (if any)
+  // plus recent readable chapters up to maxIndex instead of only a single 1200-char slice.
+  const cachedNotes: string[] = [];
+  if (overview && options.bookHash) {
+    for (const ch of chapters) {
+      const entry = getChapterRecap(options.bookHash, ch.spineIndex);
+      if (entry?.summary.trim()) {
+        cachedNotes.push(`第 ${ch.spineIndex + 1} 章${entry.title ? `（${entry.title}）` : ""}：${entry.summary.trim()}`);
       }
+    }
+  }
+  if ((overview || citations.length === 0) && options.book.spine.length > 0) {
+    const targetChapters = overview ? 4 : 3;
+    const recentSlices: Array<{ spineIndex: number; title: string; text: string }> = [];
+    const upper = Math.min(maxIndex, options.book.spine.length - 1);
+    for (let idx = upper; idx >= 0 && recentSlices.length < targetChapters; idx -= 1) {
+      if (options.signal?.aborted) break;
+      if (options.book.spine[idx]?.linear === false) continue;
+      const slice = await read_chapter_slice(options.book, idx, 0, 1400, scope).catch(() => null);
+      if (slice && slice.text.trim().length >= 40) {
+        recentSlices.push({ spineIndex: idx, title: slice.chapterTitle, text: slice.text });
+      }
+    }
+    recentSlices.reverse();
+    for (const item of recentSlices) {
+      record({ tool: "read_chapter_slice", detail: `#${item.spineIndex + 1} @0` });
+      pushCitation(item.spineIndex, 0, item.title, clip(item.text, 240), item.text);
     }
   }
   options.onCitations?.(citations);
 
-  const evidence = citations.length > 0
-    ? citations.map((citation) =>
-      `[${citation.id}] Chapter ${citation.spineIndex + 1}${citation.chapterTitle ? ` (${citation.chapterTitle})` : ""}\n${citation.text}`,
-    ).join("\n\n")
-    : "(No matching passage was found in the allowed chapters.)";
+  const chapterOutline = chapters.length > 0
+    ? chapters.slice(-24).map((ch) => `第 ${ch.spineIndex + 1} 章${ch.title ? `：${ch.title}` : ""}`).join("\n")
+    : undefined;
+  const evidenceBlocks: string[] = [];
+  if (cachedNotes.length > 0) {
+    evidenceBlocks.push(`【本地已缓存的较早章节摘要】\n${cachedNotes.join("\n")}`);
+  }
+  if (citations.length > 0) {
+    evidenceBlocks.push(
+      citations.map((citation) =>
+        `[${citation.id}] 第 ${citation.spineIndex + 1} 章${citation.chapterTitle ? `（${citation.chapterTitle}）` : ""}\n${citation.text}`,
+      ).join("\n\n"),
+    );
+  }
+  const evidence = evidenceBlocks.length > 0
+    ? evidenceBlocks.join("\n\n")
+    : "(当前允许范围内未检索到匹配片段。)";
   const messages = buildBookQaMessages({
     ctx: bookPromptContextFrom(options.book, options.currentSpineIndex, options.locale ?? "zh-CN"),
     allowSpoiler: options.allowSpoiler,
     question,
     evidence,
+    chapterOutline,
     history: options.history,
   });
   const streamed = await runByokChatStream({

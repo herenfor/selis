@@ -321,6 +321,7 @@ export function ByokAiDrawer({
     try {
       const result = await runBookQaAgent({
         book,
+        bookHash,
         currentSpineIndex: spineIndex,
         allowSpoiler: spoilerMode,
         question: trimmed,

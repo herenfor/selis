@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { createSseDeltaParser, extractBookQaTerms, parseSseDeltaLines } from "./client";
+import {
+  createSseDeltaParser,
+  extractBookQaTerms,
+  isBroadOverviewQuestion,
+  parseSseDeltaLines,
+} from "./client";
 
 const line = (content: string) =>
   `data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`;
@@ -87,9 +92,12 @@ describe("OpenAI-compatible SSE parser", () => {
     expect(gemOut.deltas).toEqual(["正文回答"]);
   });
 
-  it("extracts useful search terms from natural Chinese questions", () => {
+  it("extracts useful search terms from natural Chinese questions and detects overview questions", () => {
     const terms = extractBookQaTerms("请问抚子和一花天井到底是什么关系吗？");
     expect(terms).toContain("抚子");
     expect(terms).toContain("一花天井");
+    expect(isBroadOverviewQuestion("到目前为止都讲了什么呢?")).toBe(true);
+    expect(isBroadOverviewQuestion("无花果天娜是谁？")).toBe(false);
+    expect(extractBookQaTerms("到目前为止都讲了什么呢?")).toEqual([]);
   });
 });
