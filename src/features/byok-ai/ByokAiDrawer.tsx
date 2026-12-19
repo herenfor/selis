@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Book } from "../../core/types";
 import { MarkdownText } from "../../ui/controls";
 import { useUiText } from "../../ui/localization/UiLanguageProvider";
-import { CheckIcon, CloseIcon } from "../../ui/readerIcons";
+import { menuCloseMs, useExitPresence } from "../../ui/menuMotion";
+import { CheckIcon, CloseIcon, SparklesIcon } from "../../ui/readerIcons";
+import { useDismissLayer } from "../../ui/useDismissLayer";
 import { chapterTitleAt, read_chapter_text } from "./bookContext";
 import {
   runBookQaAgent,
@@ -414,7 +416,10 @@ export function ByokAiDrawer({
     }
   };
 
-  if (!open) return null;
+  const { present, closing } = useExitPresence(open, menuCloseMs);
+  useDismissLayer(open, onClose, "panel");
+
+  if (!present) return null;
 
   const estimate = estimateFullRecapWork(book, bookHash, spineIndex);
 
@@ -428,25 +433,16 @@ export function ByokAiDrawer({
   };
 
   return (
-    <>
-      <div className="byok-ai-drawer-backdrop" aria-hidden="true" onClick={onClose} />
-      <aside
-        className="byok-ai-drawer"
-        role="dialog"
-        aria-modal="true"
-        aria-label={t("byokAi.drawer.title")}
-      >
-        <header className="byok-ai-head">
-          <strong>{t("byokAi.drawer.title")}</strong>
-          <button
-            type="button"
-            className="byok-ai-icon-btn"
-            onClick={onClose}
-            aria-label={t("byokAi.drawer.close")}
-          >
-            <CloseIcon size={14} />
-          </button>
-        </header>
+    <aside
+      className={`byok-ai-drawer${closing ? " is-closing" : ""}`}
+      role="dialog"
+      aria-modal="false"
+      aria-label={t("byokAi.drawer.title")}
+    >
+      <header className="byok-ai-head">
+        <span className="byok-ai-head-brand" title={t("byokAi.drawer.title")}>
+          <SparklesIcon size={15} />
+        </span>
         <div className="byok-ai-tabs" role="tablist" aria-label={t("byokAi.drawer.tabs")}>
           <button
             type="button"
@@ -467,6 +463,15 @@ export function ByokAiDrawer({
             {t("byokAi.drawer.tab.qa")}
           </button>
         </div>
+        <button
+          type="button"
+          className="byok-ai-icon-btn"
+          onClick={onClose}
+          aria-label={t("byokAi.drawer.close")}
+        >
+          <CloseIcon size={14} />
+        </button>
+      </header>
 
         {tab === "recap" && (
           <section className="byok-ai-pane" role="tabpanel" aria-label={t("byokAi.drawer.tab.recap")}>
@@ -609,7 +614,9 @@ export function ByokAiDrawer({
                     <span className="byok-ai-role">{t("byokAi.qa.assistant")}</span>
                     {turn.answer
                       ? <MarkdownText content={turn.answer} className="byok-ai-answer-text" />
-                      : turn.streaming && <p className="byok-ai-hint">{t("byokAi.recap.streaming")}</p>}
+                      : turn.streaming
+                        ? <p className="byok-ai-hint">{t("byokAi.recap.streaming")}</p>
+                        : (!turn.error && <p className="byok-ai-hint">{t("byokAi.error.cancelled")}</p>)}
                     {turn.citations.length > 0 && (
                       <div className="byok-ai-citations" aria-label={t("byokAi.qa.citations")}>
                         {turn.citations.map((citation) => (
@@ -671,7 +678,6 @@ export function ByokAiDrawer({
             </form>
           </section>
         )}
-      </aside>
-    </>
+    </aside>
   );
 }

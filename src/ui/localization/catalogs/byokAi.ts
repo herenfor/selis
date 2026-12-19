@@ -117,5 +117,7 @@ export const byokAi = defineMessages("byokAi", {
   "byokAi.error.busy": "已有同类请求进行中，请稍候。",
   "byokAi.error.http": "接口返回错误（HTTP {status}）。",
   "byokAi.error.storage": "无法保存本地配置。",
+  "byokAi.error.emptyResponse": "模型未返回正文内容，请重试，或检查模型、协议与推理强度设置。",
+  "byokAi.error.upstream": "接口返回了错误，请检查模型名称、余额或稍后重试。",
   "byokAi.error.unknown": "操作失败：{error}",
 });

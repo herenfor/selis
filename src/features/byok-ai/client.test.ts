@@ -97,7 +97,24 @@ describe("OpenAI-compatible SSE parser", () => {
     expect(terms).toContain("抚子");
     expect(terms).toContain("一花天井");
     expect(isBroadOverviewQuestion("到目前为止都讲了什么呢?")).toBe(true);
+    expect(isBroadOverviewQuestion("这本书到目前出现了几个角色呢")).toBe(true);
     expect(isBroadOverviewQuestion("无花果天娜是谁？")).toBe(false);
     expect(extractBookQaTerms("到目前为止都讲了什么呢?")).toEqual([]);
+  });
+
+  it("handles plain JSON HTTP-200 fallbacks, array content parts, and embedded stream errors", () => {
+    const plain = createSseDeltaParser();
+    plain.push(JSON.stringify({ choices: [{ message: { content: [{ type: "text", text: "普通JSON回答" }] } }] }));
+    expect(plain.flush().deltas).toEqual(["普通JSON回答"]);
+    expect(plain.error).toBeUndefined();
+
+    const errParser = createSseDeltaParser();
+    errParser.push(JSON.stringify({ error: { message: "channel failed" } }));
+    expect(errParser.flush().deltas).toEqual([]);
+    expect(errParser.error).toBe("upstream-error");
+
+    const sseErr = createSseDeltaParser();
+    sseErr.push(`data: ${JSON.stringify({ type: "error", error: { message: "overloaded" } })}\n\n`);
+    expect(sseErr.error).toBe("upstream-error");
   });
 });

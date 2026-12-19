@@ -3,6 +3,7 @@ import type { Book } from "../../core/types";
 import { useUiText } from "../../ui/localization/UiLanguageProvider";
 import { InfoTip, MarkdownText } from "../../ui/controls";
 import { CheckIcon, CloseIcon } from "../../ui/readerIcons";
+import { useDismissLayer } from "../../ui/useDismissLayer";
 import { read_chapter_slice } from "./bookContext";
 import { runByokChatStream } from "./client";
 import { byokAiErrorText, type ByokAiConfig } from "./config";
@@ -144,6 +145,11 @@ export function SelectionExplainPopover({
     setBusy(false);
     setFollowUpBusy(false);
   }, []);
+
+  useDismissLayer(true, () => {
+    cancel();
+    onClose();
+  });
 
   const submitFollowUp = useCallback(async () => {
     const question = followUp.trim();

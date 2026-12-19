@@ -102,5 +102,7 @@
   "byokAi.error.busy": "已有同類請求進行中，請稍候。",
   "byokAi.error.http": "介面回傳錯誤（HTTP {status}）。",
   "byokAi.error.storage": "無法儲存本機設定。",
+  "byokAi.error.emptyResponse": "模型未回傳正文內容，請重試，或檢查模型、協議與推理強度設定。",
+  "byokAi.error.upstream": "介面回傳了錯誤，請檢查模型名稱、額度或稍後重試。",
   "byokAi.error.unknown": "操作失敗：{error}"
 }

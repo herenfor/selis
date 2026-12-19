@@ -33,6 +33,23 @@ interface ExtractedEvent {
   readonly deltas: string[];
   readonly fallbackText?: string;
   readonly done?: boolean;
+  readonly error?: string;
+}
+
+function extractTextFromContent(content: unknown): string[] {
+  if (typeof content === "string") return content.length > 0 ? [content] : [];
+  if (!Array.isArray(content)) return [];
+  const parts: string[] = [];
+  for (const block of content) {
+    if (typeof block === "string" && block.length > 0) {
+      parts.push(block);
+    } else if (block && typeof block === "object") {
+      const rec = block as { type?: unknown; text?: unknown; thought?: unknown };
+      if (rec.thought === true || rec.type === "thinking" || rec.type === "reasoning") continue;
+      if (typeof rec.text === "string" && rec.text.length > 0) parts.push(rec.text);
+    }
+  }
+  return parts;
 }
 
 function extractResponsesFallback(value: Record<string, unknown>): string | undefined {
@@ -68,6 +85,14 @@ function extractSsePayload(value: unknown): ExtractedEvent {
   const record = value as Record<string, unknown>;
   const eventType = typeof record.type === "string" ? record.type : "";
 
+  // 0. Stream-embedded or HTTP-200 JSON error payloads (common on proxies / new-api)
+  if (record.error && typeof record.error === "object") {
+    return { deltas: [], done: true, error: "upstream-error" };
+  }
+  if (eventType === "error" || eventType === "response.failed") {
+    return { deltas: [], done: true, error: "upstream-error" };
+  }
+
   // 1. OpenAI Responses API SSE events
   if (eventType === "response.output_text.delta") {
     return { deltas: typeof record.delta === "string" && record.delta.length > 0 ? [record.delta] : [] };
@@ -82,7 +107,7 @@ function extractSsePayload(value: unknown): ExtractedEvent {
     return { deltas: [], fallbackText: extractResponsesFallback(record), done: true };
   }
 
-  // 2. Anthropic Messages API SSE events
+  // 2. Anthropic Messages API SSE & non-streaming JSON events
   if (eventType === "content_block_delta") {
     const delta = record.delta as { type?: unknown; text?: unknown } | undefined;
     if (delta && (delta.type === "text_delta" || delta.type === undefined) && typeof delta.text === "string" && delta.text.length > 0) {
@@ -92,6 +117,9 @@ function extractSsePayload(value: unknown): ExtractedEvent {
   }
   if (eventType === "message_stop") {
     return { deltas: [], done: true };
+  }
+  if (record.type === "message" && Array.isArray(record.content)) {
+    return { deltas: extractTextFromContent(record.content), done: true };
   }
 
   // 3. Google Gemini SSE / generateContent payload
@@ -123,12 +151,16 @@ function extractSsePayload(value: unknown): ExtractedEvent {
         message?: { content?: unknown };
         text?: unknown;
       };
-      if (typeof c.delta?.content === "string" && c.delta.content.length > 0) {
-        deltas.push(c.delta.content);
-      } else if (typeof c.message?.content === "string" && c.message.content.length > 0) {
-        deltas.push(c.message.content);
-      } else if (typeof c.text === "string" && c.text.length > 0) {
-        deltas.push(c.text);
+      const fromDelta = extractTextFromContent(c.delta?.content);
+      if (fromDelta.length > 0) {
+        deltas.push(...fromDelta);
+      } else {
+        const fromMsg = extractTextFromContent(c.message?.content);
+        if (fromMsg.length > 0) {
+          deltas.push(...fromMsg);
+        } else if (typeof c.text === "string" && c.text.length > 0) {
+          deltas.push(c.text);
+        }
       }
     }
     return { deltas };
@@ -147,7 +179,7 @@ function extractSsePayload(value: unknown): ExtractedEvent {
 export function parseSseDeltaLines(
   chunk: string,
   carry = "",
-  state?: { sawDelta: boolean },
+  state?: { sawDelta: boolean; sawDataLine?: boolean; error?: string },
 ): SseDeltaResult {
   const combined = carry + chunk.replace(/^\uFEFF/, "");
   const parts = combined.split("\n");
@@ -155,11 +187,14 @@ export function parseSseDeltaLines(
   const deltas: string[] = [];
   let done = false;
   let sawDelta = state?.sawDelta ?? false;
+  let sawDataLine = state?.sawDataLine ?? false;
+  let streamError = state?.error;
   for (const rawLine of parts) {
     const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
     if (!line || line.startsWith(":")) continue;
     const field = line.trimStart();
     if (!field.startsWith("data:")) continue;
+    sawDataLine = true;
     let payload = field.slice(5);
     if (payload.startsWith(" ")) payload = payload.slice(1);
     const trimmed = payload.trim();
@@ -170,6 +205,7 @@ export function parseSseDeltaLines(
     }
     try {
       const extracted = extractSsePayload(JSON.parse(trimmed));
+      if (extracted.error) streamError = extracted.error;
       if (extracted.deltas.length > 0) {
         deltas.push(...extracted.deltas);
         sawDelta = true;
@@ -185,7 +221,11 @@ export function parseSseDeltaLines(
       // A malformed line is ignored; the next event may still be valid.
     }
   }
-  if (state) state.sawDelta = sawDelta;
+  if (state) {
+    state.sawDelta = sawDelta;
+    state.sawDataLine = sawDataLine;
+    state.error = streamError;
+  }
   return { deltas, done, carry: done ? "" : trailing };
 }
 
@@ -193,29 +233,58 @@ export interface SseDeltaParser {
   push(chunk: string): { deltas: string[]; done: boolean };
   flush(): { deltas: string[]; done: boolean };
   readonly done: boolean;
+  readonly error: string | undefined;
 }
 
 export function createSseDeltaParser(): SseDeltaParser {
   let carry = "";
   let done = false;
-  const state = { sawDelta: false };
+  let rawFallback = "";
+  const state: { sawDelta: boolean; sawDataLine: boolean; error?: string } = {
+    sawDelta: false,
+    sawDataLine: false,
+  };
   return {
     get done() {
       return done;
     },
+    get error() {
+      return state.error;
+    },
     push(chunk: string) {
       if (done) return { deltas: [], done };
+      if (!state.sawDataLine && rawFallback.length < 131_072) rawFallback += chunk;
       const result = parseSseDeltaLines(chunk, carry, state);
       carry = result.carry;
       done = result.done;
+      if (state.sawDataLine) rawFallback = "";
       return { deltas: result.deltas, done };
     },
     flush() {
-      if (done || !carry) return { deltas: [], done };
-      const result = parseSseDeltaLines(`${carry}\n`, "", state);
-      carry = "";
-      done = result.done;
-      return { deltas: result.deltas, done };
+      if (done) return { deltas: [], done };
+      if (carry) {
+        const result = parseSseDeltaLines(`${carry}\n`, "", state);
+        carry = "";
+        done = result.done;
+        if (result.deltas.length > 0 || state.sawDataLine) {
+          rawFallback = "";
+          return { deltas: result.deltas, done };
+        }
+      }
+      // Fallback for gateways that ignore `stream: true` and return plain JSON on HTTP 200.
+      const trimmed = rawFallback.replace(/^\uFEFF/, "").trim();
+      rawFallback = "";
+      if (trimmed.startsWith("{")) {
+        try {
+          const extracted = extractSsePayload(JSON.parse(trimmed));
+          if (extracted.error) state.error = extracted.error;
+          done = true;
+          return { deltas: extracted.deltas, done };
+        } catch {
+          // Not valid JSON.
+        }
+      }
+      return { deltas: [], done };
     },
   };
 }
@@ -295,7 +364,11 @@ async function runPreviewChatStream(options: ByokChatStreamOptions): Promise<Byo
       accept(parser.push(decoder.decode()).deltas);
       accept(parser.flush().deltas);
     }
-    return { text: full, cancelled: Boolean(options.signal?.aborted) };
+    const cancelled = Boolean(options.signal?.aborted);
+    if (!cancelled && !full.trim()) {
+      throw new Error(parser.error ?? "empty-response");
+    }
+    return { text: full, cancelled };
   } catch (error) {
     if (isCancelledError(error, options.signal)) return { text: full, cancelled: true };
     throw error;
@@ -342,7 +415,11 @@ export async function runByokChatStream(
       onChunk: channel,
     });
     accept(parser.flush().deltas);
-    return { text: full, cancelled: Boolean(options.signal?.aborted) };
+    const cancelled = Boolean(options.signal?.aborted);
+    if (!cancelled && !full.trim()) {
+      throw new Error(parser.error ?? "empty-response");
+    }
+    return { text: full, cancelled };
   } catch (error) {
     if (isCancelledError(error, options.signal)) return { text: full, cancelled: true };
     throw error;
@@ -394,7 +471,7 @@ export interface BookQaAgentResult {
 
 const ZH_QUESTION_FILLERS = /(?:到目前为止|目前为止|到现在为止|截至目前|请问|到底|为什么|怎么会|怎么|是不是|有没有|能不能|可不可以|最后|后来|后面|前面|之前|之后|什么|是谁|哪位|哪里|怎样|如何|关系|结局|死了没|死没死|讲了|说了|写了|发生|主要|大概|内容|剧情|故事|章节|这本书|本书|现在|已经|为止|目前|都|吗|呢|啊|呀|吧|了|的|和|与|跟|在|被|把|这|那|个|人)/gu;
 
-const OVERVIEW_QUESTION_RE = /(?:到目前为止|目前为止|到现在|截至目前|讲了什么|说了什么|写了什么|发生.*什么|主要内容|主要讲|剧情|前情|回顾|总结|概括|梳理|脉络|主线|故事梗概|what\s+happened\s+so\s+far|story\s+so\s+far|summary|recap|overview)/iu;
+const OVERVIEW_QUESTION_RE = /(?:到目前|目前为止|到现在|截至目前|截至现在|讲了什么|说了什么|写了什么|发生.*什么|主要内容|主要讲|剧情|前情|回顾|总结|概括|梳理|脉络|主线|故事梗概|出现.*(?:角色|人物)|(?:几个|哪些|所有|全部).*(?:角色|人物)|主要人物|人物.*(?:关系|列表|整理)|what\s+happened\s+so\s+far|story\s+so\s+far|characters\s+so\s+far|summary|recap|overview)/iu;
 
 export function isBroadOverviewQuestion(question: string): boolean {
   return OVERVIEW_QUESTION_RE.test(question.trim());

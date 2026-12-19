@@ -504,6 +504,10 @@ export function byokAiErrorText(t: Translate, error: unknown): string {
       return t("byokAi.error.busy");
     case "storage-error":
       return t("byokAi.error.storage");
+    case "empty-response":
+      return t("byokAi.error.emptyResponse");
+    case "upstream-error":
+      return t("byokAi.error.upstream");
     default:
       return t("byokAi.error.unknown", { error: code });
   }

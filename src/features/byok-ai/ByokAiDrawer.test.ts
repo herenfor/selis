@@ -96,6 +96,20 @@ describe("ByokAiDrawer", () => {
       expect(dom.container.querySelector(".byok-ai-confirm")).toBeNull();
       expect(mocks.runByokChatStream).not.toHaveBeenCalled();
       expect(dom.container.textContent).toContain("待补 3 章");
+      // Floating island drawer has no dimming backdrop and dismisses on Escape.
+      expect(dom.container.querySelector(".byok-ai-drawer-backdrop")).toBeNull();
+      const onCloseEsc = vi.fn();
+      await dom.render(createElement(ByokAiDrawer, {
+        open: true,
+        onClose: onCloseEsc,
+        book,
+        bookHash: "drawer-confirm",
+        spineIndex: 2,
+        config: readyConfig,
+        onJumpToChapter,
+      }));
+      await dom.key(dom.window, "Escape");
+      expect(onCloseEsc).toHaveBeenCalledTimes(1);
     } finally {
       await dom.dispose();
     }

@@ -102,5 +102,7 @@
   "byokAi.error.busy": "Another matching request is already running. Please wait.",
   "byokAi.error.http": "The endpoint returned an error (HTTP {status}).",
   "byokAi.error.storage": "Could not save the local configuration.",
+  "byokAi.error.emptyResponse": "The model returned no text. Please retry or check the model, protocol, and reasoning settings.",
+  "byokAi.error.upstream": "The upstream endpoint returned an error. Check the model name, quota, or try again later.",
   "byokAi.error.unknown": "Operation failed: {error}"
 }
