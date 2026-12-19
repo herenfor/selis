@@ -61,4 +61,30 @@ describe("fitBatchDock", () => {
     }
     expect(element?.hasAttribute("data-fit")).toBe(false);
   });
+
+  it("stays compact across repeated odd/even selection count updates when overflowing", async () => {
+    function Dock({ count }: { count: number }) {
+      const ref = useRef<HTMLDivElement>(null);
+      useBatchDockFit(ref, true, `count:${count}`);
+      return createElement("div", { ref });
+    }
+    const dom = createReactDomHarness();
+    const originalInnerWidth = window.innerWidth;
+    try {
+      Object.defineProperty(window, "innerWidth", { value: 960, configurable: true });
+      await dom.render(createElement(Dock, { count: 1 }));
+      const el = dom.container.firstElementChild as HTMLElement;
+      Object.defineProperty(el, "offsetWidth", {
+        get() { return ZH[(el.dataset.fit ?? "full") as BatchDockFit]; },
+        configurable: true,
+      });
+      for (const count of [1, 2, 3, 4, 5, 6]) {
+        await dom.render(createElement(Dock, { count }));
+        expect(el.dataset.fit, `count=${count}`).toBe("compact");
+      }
+    } finally {
+      Object.defineProperty(window, "innerWidth", { value: originalInnerWidth, configurable: true });
+      await dom.dispose();
+    }
+  });
 });

@@ -2508,9 +2508,41 @@ select option {
   color: var(--accent-foreground, #fff);
 }
 
+.shelf-badge.finished {
+  background: rgba(20, 128, 90, 0.88);
+  color: #ffffff;
+}
+
+.shelf-badge.shelved {
+  background: rgba(66, 74, 88, 0.84);
+  color: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(4px);
+}
+
 .shelf-badge.missing {
   background: var(--error);
   color: #ffffff;
+}
+
+.shelf-view:not([data-status-tab="shelved"]) .shelf-card.is-shelved .shelf-cover {
+  opacity: 0.78;
+  filter: saturate(0.72);
+  transition: opacity 0.18s ease, filter 0.18s ease;
+}
+
+.shelf-view:not([data-status-tab="shelved"]) .shelf-card.is-shelved:hover .shelf-cover {
+  opacity: 0.92;
+  filter: saturate(0.9);
+}
+
+.shelf-card.is-shelved .shelf-card-progress-fill {
+  background: var(--muted);
+  opacity: 0.65;
+}
+
+.shelf-view:not([data-status-tab="shelved"]) .shelf-table-row.is-shelved .shelf-table-thumb-box {
+  opacity: 0.72;
+  filter: saturate(0.7);
 }
 
 .shelf-card.unavailable .shelf-cover {
@@ -2678,9 +2710,15 @@ select option {
   color: color-mix(in srgb, var(--accent) 85%, var(--fg));
 }
 
-.shelf-read-stat.unread {
+.shelf-read-stat.unread,
+.shelf-read-stat.shelved {
   color: var(--muted);
   font-weight: normal;
+}
+
+.shelf-read-stat.finished {
+  color: color-mix(in srgb, #10b981 72%, var(--fg));
+  font-weight: 500;
 }
 
 .shelf-time {

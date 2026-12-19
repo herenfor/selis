@@ -65,6 +65,27 @@ describe("shelf presentation", () => {
     }
   });
 
+  it("shows shelved and manual finished indicators clearly on cards instead of misleading 0% read", async () => {
+    const shelf = await mount([
+      book("shelved-zero", { readingStatus: "shelved", progressPct: 0, isNew: true }),
+      book("shelved-half", { readingStatus: "shelved", progressPct: 42, lastReadAtMs: Date.now() }),
+      book("manual-done", { readingStatus: "finished", progressPct: 30, lastReadAtMs: Date.now() }),
+    ]);
+    try {
+      const root = shelf.dom.container.querySelector(".shelf-view");
+      expect(root?.getAttribute("data-status-tab")).toBe("all");
+      expect(shelf.card("shelved-zero")?.classList.contains("is-shelved")).toBe(true);
+      expect(shelf.card("shelved-zero")?.querySelector(".shelf-badge.shelved")?.textContent).toBe("搁置");
+      expect(shelf.card("shelved-zero")?.querySelector(".shelf-read-stat")?.textContent).toBe("已搁置");
+      expect(shelf.card("shelved-half")?.querySelector(".shelf-badge.shelved")?.textContent).toBe("搁置");
+      expect(shelf.card("shelved-half")?.querySelector(".shelf-read-stat")?.textContent).toBe("搁置 · 42%");
+      expect(shelf.card("manual-done")?.querySelector(".shelf-badge.finished")?.textContent).toBe("已读完");
+      expect(shelf.card("manual-done")?.querySelector(".shelf-read-stat")?.textContent).toBe("已读完");
+    } finally {
+      await shelf.dom.dispose();
+    }
+  });
+
   it("a status filter with no match names the filter and clears it back to the full list", async () => {
     const shelf = await mount([book("a"), book("b")]);
     try {

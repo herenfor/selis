@@ -2082,6 +2082,7 @@ export function ShelfView(props: ShelfViewProps) {
     <div
       ref={shelfViewRef}
       className={`shelf-view density-${density}${tabPick ? " is-tab-pick" : ""}${selectionMode ? " selection-mode" : ""} view-${viewMode}${props.busy ? " busy" : ""}${props.importActive ? " import-active" : ""}`}
+      data-status-tab={statusTab}
       aria-busy={props.busy || props.importActive}
       data-input={initialShelfInput}
       onPointerDownCapture={(e) => noteShelfInput(e.pointerType)}
@@ -3210,6 +3211,7 @@ export function ShelfView(props: ShelfViewProps) {
       {tagTargets && props.onUpdateBookTags && <ShelfTagsDialog entries={tagTargets} library={props.entries}
         onUpdate={props.onUpdateBookTags} onClose={() => setTagTargetIds(null)} />}
       {statusTargets && props.onUpdateBookReadingStatus && <ShelfReadingStatusDialog entries={statusTargets}
+        presentation={isCompactMobile ? "sheet" : "dialog"}
         onUpdate={props.onUpdateBookReadingStatus} onClose={() => setStatusTargetIds(null)} />}
 
       {/* 移至文件夹选择器弹层 */}

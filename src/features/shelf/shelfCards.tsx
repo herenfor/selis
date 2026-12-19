@@ -256,7 +256,7 @@ export const ShelfCard = memo(function ShelfCard(props: ShelfCardProps) {
 
   return (
     <div
-      className={`shelf-card${props.selected ? " selected" : ""}${entry.available === false ? " unavailable" : ""}${props.isDragging ? " is-dragging" : ""}${props.isDropTargetBook ? " drag-over-book is-drop-target" : ""}${props.menuOpen ? " menu-open" : ""}`}
+      className={`shelf-card${props.selected ? " selected" : ""}${entry.available === false ? " unavailable" : ""}${status === "shelved" ? " is-shelved" : ""}${props.isDragging ? " is-dragging" : ""}${props.isDropTargetBook ? " drag-over-book is-drop-target" : ""}${props.menuOpen ? " menu-open" : ""}`}
       data-shelf-target="book"
       data-book-id={entry.id}
       {...press.handlers}
@@ -326,14 +326,22 @@ export const ShelfCard = memo(function ShelfCard(props: ShelfCardProps) {
         <div className="shelf-card-badges" aria-hidden="true">
           {entry.available === false ? (
             <span className="shelf-badge missing">{getRuntimeCapabilities().platform === "android" ? t("shelf.card.reimport") : t("shelf.card.sourceMissing")}</span>
-          ) : (
+          ) : !props.selectionMode ? (
             <>
-              {entry.isNew && !props.selectionMode && <span className="shelf-badge new">{t("shelf.card.new")}</span>}
-              {recent && status === "reading" && !entry.isNew && !props.selectionMode && (
-                <span className="shelf-badge reading">{t("shelf.card.reading")}</span>
+              {status === "shelved" ? (
+                <span className="shelf-badge shelved">{t("shelf.card.shelved")}</span>
+              ) : status === "finished" ? (
+                <span className="shelf-badge finished">{t("shelf.card.finished")}</span>
+              ) : (
+                <>
+                  {entry.isNew && <span className="shelf-badge new">{t("shelf.card.new")}</span>}
+                  {recent && status === "reading" && !entry.isNew && (
+                    <span className="shelf-badge reading">{t("shelf.card.reading")}</span>
+                  )}
+                </>
               )}
             </>
-          )}
+          ) : null}
         </div>
 
         {/* 贴合封面底边的纤细微光进度条 */}
@@ -377,7 +385,15 @@ export const ShelfCard = memo(function ShelfCard(props: ShelfCardProps) {
             <CreatorLabels entry={entry} text={creators || t("shelf.unknownAuthor")} />
           </span>
           <span className="shelf-card-subline">
-            {status !== "unread" ? (
+            {status === "shelved" ? (
+              <span className="shelf-read-stat shelved">
+                {entry.progressPct > 0
+                  ? t("shelf.card.shelvedProgress", { progress: shelfProgressLabel(entry) })
+                  : t("shelf.card.shelvedStatus")}
+              </span>
+            ) : status === "finished" && entry.progressPct < 100 ? (
+              <span className="shelf-read-stat finished">{t("shelf.card.finished")}</span>
+            ) : status !== "unread" ? (
               <span className="shelf-read-stat">{shelfProgressLabel(entry, t("shelf.card.readSuffix"))}</span>
             ) : (
               <span className="shelf-read-stat unread">{t("shelf.card.unread")}</span>
