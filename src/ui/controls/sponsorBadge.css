@@ -1,0 +1,35 @@
+/* Shared starlight sponsor-request pill (controls/SponsorBadge.tsx), matching
+   the warm starlight palette used in whatsNew.css and aboutInfo.css. */
+
+.ui-sponsor-badge {
+  --sponsor-star: #9a6700;
+  --sponsor-ink: #6b4a05;
+  --sponsor-border: #ead9b5;
+  --sponsor-chip: #fdf7e8;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border: var(--hairline) solid var(--sponsor-border);
+  border-radius: var(--r-full);
+  background: var(--sponsor-chip);
+  color: var(--sponsor-ink);
+  font-size: var(--fs-micro);
+  font-weight: 600;
+  line-height: 1.5;
+  vertical-align: 1px;
+  white-space: nowrap;
+}
+
+.ui-sponsor-badge-star {
+  color: var(--sponsor-star);
+  line-height: 1;
+}
+
+:is([data-theme="dark"], [data-theme="gray"], [data-tone="dark"]) .ui-sponsor-badge {
+  --sponsor-star: #e3b341;
+  --sponsor-ink: #f2d18a;
+  --sponsor-border: #574523;
+  --sponsor-chip: #2b2419;
+}

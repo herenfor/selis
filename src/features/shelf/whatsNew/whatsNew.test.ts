@@ -26,6 +26,7 @@ interface RenderOptions {
   kind?: WhatsNewKind;
   open?: boolean;
   year?: number;
+  releaseNote?: ReleaseNote;
   snapshot?: SponsorsSnapshot;
   fromVersion?: string;
   onAcknowledge?: () => void;
@@ -47,7 +48,7 @@ async function renderDialog(options: RenderOptions = {}) {
       open: options.open ?? true,
       kind: options.kind ?? "welcome",
       version: "0.4.16",
-      releaseNote: note,
+      releaseNote: options.releaseNote ?? note,
       fromVersion: options.fromVersion,
       year: options.year,
       sponsorsSnapshot: options.snapshot ?? sponsors,
@@ -249,6 +250,30 @@ describe("what's new dialog", () => {
     const { dom } = await renderDialog({ open: false });
     try {
       expect(dom.container.querySelector('[role="dialog"]')).toBeNull();
+    } finally {
+      await dom.dispose();
+    }
+  });
+
+  it("renders a starlight sponsor badge after sponsor-requested release note items", async () => {
+    const sponsoredNote: ReleaseNote = {
+      ...note,
+      items: [
+        { category: "new", textKey: "releaseNotes.0.4.16.mobileChapterNavigation", sponsoredBy: { name: "niqieer" } },
+        { category: "improved", textKey: "releaseNotes.0.4.16.chapterLoadReuse", sponsoredBy: {} },
+        { category: "fixed", textKey: "releaseNotes.0.4.16.touchDoubleTurn" },
+      ],
+    };
+    const { dom, store } = await renderDialog({ kind: "updated", fromVersion: "0.4.25", releaseNote: sponsoredNote });
+    try {
+      const badges = Array.from(dom.container.querySelectorAll(".whats-new-list .ui-sponsor-badge"));
+      expect(badges).toHaveLength(2);
+      expect(badges[0].textContent).toBe("✦赞助者提议 · niqieer");
+      expect(badges[1].textContent).toBe("✦赞助者提议");
+      await dom.run(() => { store.setPreference("en"); });
+      const enBadges = Array.from(dom.container.querySelectorAll(".whats-new-list .ui-sponsor-badge"));
+      expect(enBadges[0].textContent).toBe("✦Sponsor request · niqieer");
+      expect(enBadges[1].textContent).toBe("✦Sponsor request");
     } finally {
       await dom.dispose();
     }

@@ -9,6 +9,7 @@ import {
   type SponsorsSnapshot,
 } from "../../../config/sponsors";
 import { openExternalPage } from "../../../ui/appUpdate/appUpdateStore";
+import { SponsorBadge } from "../../../ui/controls";
 import { useExitPresence } from "../../../ui/menuMotion";
 import { useDismissLayer } from "../../../ui/useDismissLayer";
 import { useUiText } from "../../../ui/localization/UiLanguageProvider";
@@ -208,7 +209,12 @@ export function WhatsNewDialog(props: WhatsNewDialogProps) {
                 <div className="whats-new-group" key={category}>
                   <div className="whats-new-group-title">{t(RELEASE_CATEGORY_KEYS[category])}</div>
                   <ul className="whats-new-list">
-                    {items.map(({ textKey }) => <li key={textKey}>{t(textKey)}</li>)}
+                    {items.map(({ textKey, sponsoredBy }) => (
+                      <li key={textKey}>
+                        <span>{t(textKey)}</span>
+                        {sponsoredBy && <SponsorBadge name={sponsoredBy.name} />}
+                      </li>
+                    ))}
                   </ul>
                 </div>
               );
