@@ -3,6 +3,13 @@ import { createElement } from "react";
 import { createReactDomHarness } from "../test/reactDomHarness";
 import type { CacheStorageStatus } from "../platform/cacheStorage";
 import { CacheStoragePanel } from "./CacheStoragePanel";
+import {
+  clearAllByokAiCache,
+  getBookQaTurns,
+  getChapterRecap,
+  saveBookQaTurns,
+  saveChapterRecap,
+} from "../features/byok-ai/recapCache";
 
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
@@ -54,6 +61,7 @@ function buttonByText(container: HTMLElement, text: string): HTMLButtonElement {
 describe("CacheStoragePanel", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    clearAllByokAiCache();
   });
 
   it("shows status, saves a directory for next restart, and clears full text", async () => {
@@ -143,12 +151,23 @@ describe("CacheStoragePanel", () => {
       if (command === "cache_storage_reset_indexes") { broken = false; return undefined; }
     });
     try {
+      saveChapterRecap("book-reset", 0, { title: "第一章", summary: "待重置摘要", charCount: 40, updatedAtMs: 1 });
+      saveBookQaTurns("book-reset", [{
+        id: "r-1",
+        question: "重置前问题",
+        answer: "重置前回答",
+        citations: [],
+        trace: [],
+        updatedAtMs: 2,
+      }]);
       await harness.render(createElement(CacheStoragePanel, { open: true, onClose: vi.fn() }));
       await harness.run(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
       expect(harness.container.querySelector('[role="alert"]')?.textContent).toContain("malformed");
       await harness.click(buttonByText(harness.container, "重置全部索引缓存"));
       await harness.run(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
       expect(mocks.invoke).toHaveBeenCalledWith("cache_storage_reset_indexes");
+      expect(getChapterRecap("book-reset", 0)).toBeNull();
+      expect(getBookQaTurns("book-reset")).toEqual([]);
       expect(harness.container.querySelector('[role="alert"]')).toBeNull();
       expect(harness.container.textContent).toContain("全部索引缓存已重置");
     } finally { await harness.dispose(); }

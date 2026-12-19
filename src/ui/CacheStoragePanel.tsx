@@ -12,6 +12,7 @@ import {
 } from "../platform/cacheStorage";
 import "./cacheStoragePanel.css";
 import { currentUiLocale, uiText, useUiText } from "./localization/UiLanguageProvider";
+import { clearAllByokAiCache } from "../features/byok-ai/recapCache";
 import { formatCachedDate } from "../features/reader-chrome/dateFormatCache";
 
 interface CacheStoragePanelProps {
@@ -160,6 +161,7 @@ export function CacheStoragePanel(props: CacheStoragePanelProps) {
     setNotice(null);
     try {
       await resetIndexCaches();
+      clearAllByokAiCache();
       await refresh();
       setNotice(uiText("cache.reset.done"));
     } catch (reason) {

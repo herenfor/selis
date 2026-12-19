@@ -1,12 +1,15 @@
 import { spineItemPath } from "../../core/book";
 import type { Book } from "../../core/types";
 import { safeLocalStorage } from "../../platform/safeLocalStorage";
+import { activeShelfSpace, shelfSpaceStorage } from "../../ui/shelfSpaces";
 
 /**
  * Local BYOK AI cache keyed by book hash. It is deliberately local-only: no
- * chapter summary or explain answer enters `.epubsave`, cloud sync, or logs.
- * The cache lives in localStorage when available and mirrors to memory so
- * tests and a locked-down webview still behave predictably.
+ * chapter summary, explain answer, or Q&A turn enters `.epubsave`, cloud sync,
+ * or logs. On the normal library it lives in localStorage (under the reader's
+ * app data directory) with a bounded RAM mirror and cross-book byte budget; on
+ * a non-persisting shelf (e.g. the private shelf) it stays in ephemeral shelf
+ * memory and drops as soon as that shelf locks or closes.
  */
 
 export interface ChapterRecapEntry {
@@ -51,6 +54,15 @@ export interface BookRecapCache {
 }
 
 export const MAX_STORED_QA_TURNS = 20;
+export const MAX_STORED_EXPLAINS_PER_BOOK = 60;
+export const MAX_MEMORY_BOOKS = 4;
+export const MAX_TOTAL_BYOK_CACHE_BYTES = 1_500_000;
+
+export interface ByokAiCacheStats {
+  readonly bookCount: number;
+  readonly totalBytes: number;
+  readonly memoryBookCount: number;
+}
 
 export interface RecapWorkEstimate {
   readonly totalChapters: number;
@@ -61,28 +73,159 @@ export interface RecapWorkEstimate {
 
 export const BYOK_AI_CACHE_PREFIX = "epub-reader:byok-ai-cache:";
 const DEFAULT_CHAPTER_CHARS = 3_500;
+const utf8Encoder = new TextEncoder();
 
 const memory = new Map<string, string>();
+
+interface StoredCacheEntry {
+  readonly key: string;
+  readonly raw: string;
+  readonly bytes: number;
+  readonly order: number;
+}
 
 function cacheKey(bookHash: string): string {
   return `${BYOK_AI_CACHE_PREFIX}${bookHash}`;
 }
 
+function utf8ByteLength(text: string): number {
+  return utf8Encoder.encode(text).byteLength;
+}
+
+function isLocalStorageAvailable(): boolean {
+  return safeLocalStorage.readItem(BYOK_AI_CACHE_PREFIX) !== undefined;
+}
+
+function touchMemory(key: string, value: string): void {
+  memory.delete(key);
+  memory.set(key, value);
+}
+
+function trimMemoryIfBacked(): void {
+  if (!isLocalStorageAvailable()) return;
+  while (memory.size > MAX_MEMORY_BOOKS) {
+    const oldest = memory.keys().next().value;
+    if (oldest === undefined) break;
+    memory.delete(oldest);
+  }
+}
+
+function cacheLastUpdatedAtMs(raw: string): number {
+  try {
+    const parsed = JSON.parse(raw) as Partial<BookRecapCache> | null;
+    if (!parsed || typeof parsed !== "object") return 0;
+    let latest = 0;
+    if (parsed.chapters && typeof parsed.chapters === "object") {
+      for (const entry of Object.values(parsed.chapters)) {
+        if (entry && typeof entry.updatedAtMs === "number" && entry.updatedAtMs > latest) {
+          latest = entry.updatedAtMs;
+        }
+      }
+    }
+    if (parsed.explains && typeof parsed.explains === "object") {
+      for (const entry of Object.values(parsed.explains)) {
+        if (entry && typeof entry.updatedAtMs === "number" && entry.updatedAtMs > latest) {
+          latest = entry.updatedAtMs;
+        }
+      }
+    }
+    if (Array.isArray(parsed.qaTurns)) {
+      for (const turn of parsed.qaTurns) {
+        if (turn && typeof turn.updatedAtMs === "number" && turn.updatedAtMs > latest) {
+          latest = turn.updatedAtMs;
+        }
+      }
+    }
+    return latest;
+  } catch {
+    return 0;
+  }
+}
+
+function listOtherEntries(activeKey: string, useLocalStorage: boolean): StoredCacheEntry[] {
+  const keys = useLocalStorage
+    ? safeLocalStorage.keys().filter((k) => k.startsWith(BYOK_AI_CACHE_PREFIX) && k !== activeKey)
+    : [...memory.keys()].filter((k) => k.startsWith(BYOK_AI_CACHE_PREFIX) && k !== activeKey);
+  const entries: StoredCacheEntry[] = [];
+  keys.forEach((key, order) => {
+    const raw = useLocalStorage ? safeLocalStorage.getItem(key) : (memory.get(key) ?? null);
+    if (raw === null) return;
+    entries.push({ key, raw, bytes: utf8ByteLength(raw), order });
+  });
+  return entries;
+}
+
 function readRaw(key: string): string | null {
+  if (!activeShelfSpace().policy.persistsBrowserState) {
+    return shelfSpaceStorage.getItem(key);
+  }
   const cached = memory.get(key);
-  if (cached !== undefined) return cached;
+  if (cached !== undefined) {
+    touchMemory(key, cached);
+    return cached;
+  }
   const stored = safeLocalStorage.getItem(key);
-  if (stored !== null) memory.set(key, stored);
+  if (stored !== null) {
+    touchMemory(key, stored);
+    trimMemoryIfBacked();
+  }
   return stored;
 }
 
 function writeRaw(key: string, value: string): void {
-  memory.set(key, value);
-  safeLocalStorage.setItem(key, value);
+  if (!activeShelfSpace().policy.persistsBrowserState) {
+    memory.delete(key);
+    shelfSpaceStorage.setItem(key, value);
+    return;
+  }
+  const useLocalStorage = isLocalStorageAvailable();
+  const incomingBytes = utf8ByteLength(value);
+  const others = listOtherEntries(key, useLocalStorage);
+  let otherBytes = others.reduce((sum, item) => sum + item.bytes, 0);
+  let rankedOldestFirst: StoredCacheEntry[] | null = null;
+  let evictIndex = 0;
+
+  const getRankedOldestFirst = (): StoredCacheEntry[] => {
+    if (!rankedOldestFirst) {
+      const stamped = others.map((item) => ({ item, ts: cacheLastUpdatedAtMs(item.raw) }));
+      stamped.sort((a, b) => (a.ts - b.ts) || (a.item.order - b.item.order));
+      rankedOldestFirst = stamped.map((entry) => entry.item);
+    }
+    return rankedOldestFirst;
+  };
+
+  if (otherBytes + incomingBytes > MAX_TOTAL_BYOK_CACHE_BYTES && others.length > 0) {
+    const ranked = getRankedOldestFirst();
+    while (evictIndex < ranked.length && otherBytes + incomingBytes > MAX_TOTAL_BYOK_CACHE_BYTES) {
+      const victim = ranked[evictIndex];
+      evictIndex += 1;
+      removeRaw(victim.key);
+      otherBytes -= victim.bytes;
+    }
+  }
+
+  touchMemory(key, value);
+  if (!useLocalStorage) return;
+
+  let written = safeLocalStorage.setItem(key, value);
+  if (!written && others.length > evictIndex) {
+    const ranked = getRankedOldestFirst();
+    while (!written && evictIndex < ranked.length) {
+      const victim = ranked[evictIndex];
+      evictIndex += 1;
+      removeRaw(victim.key);
+      written = safeLocalStorage.setItem(key, value);
+    }
+  }
+  trimMemoryIfBacked();
 }
 
 function removeRaw(key: string): void {
   memory.delete(key);
+  if (!activeShelfSpace().policy.persistsBrowserState) {
+    shelfSpaceStorage.removeItem(key);
+    return;
+  }
   safeLocalStorage.removeItem(key);
 }
 
@@ -197,9 +340,39 @@ export function readBookRecapCache(bookHash: string): BookRecapCache {
   }
 }
 
+function trimExplains(
+  explains: Record<string, SelectionExplainEntry>,
+): Record<string, SelectionExplainEntry> {
+  const entries = Object.entries(explains);
+  if (entries.length <= MAX_STORED_EXPLAINS_PER_BOOK) return explains;
+  const ranked = entries.map((pair, index) => ({ pair, index }));
+  ranked.sort((a, b) => (b.pair[1].updatedAtMs - a.pair[1].updatedAtMs) || (b.index - a.index));
+  const trimmed: Record<string, SelectionExplainEntry> = {};
+  for (const item of ranked.slice(0, MAX_STORED_EXPLAINS_PER_BOOK)) {
+    trimmed[item.pair[0]] = item.pair[1];
+  }
+  return trimmed;
+}
+
+function isCacheEmpty(cache: BookRecapCache): boolean {
+  return Object.keys(cache.chapters).length === 0
+    && Object.keys(cache.explains).length === 0
+    && cache.qaTurns.length === 0;
+}
+
 function writeBookRecapCache(bookHash: string, cache: BookRecapCache): void {
   if (!bookHash) return;
-  writeRaw(cacheKey(bookHash), JSON.stringify(cache));
+  const bounded: BookRecapCache = {
+    version: 1,
+    chapters: cache.chapters,
+    explains: trimExplains(cache.explains),
+    qaTurns: cache.qaTurns.slice(-MAX_STORED_QA_TURNS),
+  };
+  if (isCacheEmpty(bounded)) {
+    removeRaw(cacheKey(bookHash));
+    return;
+  }
+  writeRaw(cacheKey(bookHash), JSON.stringify(bounded));
 }
 
 export function getChapterRecap(bookHash: string, spineIndex: number): ChapterRecapEntry | null {
@@ -369,6 +542,26 @@ export function clearAllByokAiCache(): number {
   for (const key of safeLocalStorage.keys()) {
     if (key.startsWith(BYOK_AI_CACHE_PREFIX)) keys.add(key);
   }
-  for (const key of keys) removeRaw(key);
+  for (const key of keys) {
+    memory.delete(key);
+    safeLocalStorage.removeItem(key);
+  }
   return keys.size;
+}
+
+/** Lightweight summary of persisted BYOK AI cache occupancy and RAM mirror size. */
+export function getByokAiCacheStats(): ByokAiCacheStats {
+  const useLocalStorage = isLocalStorageAvailable();
+  const keys = useLocalStorage
+    ? safeLocalStorage.keys().filter((k) => k.startsWith(BYOK_AI_CACHE_PREFIX))
+    : [...memory.keys()].filter((k) => k.startsWith(BYOK_AI_CACHE_PREFIX));
+  let totalBytes = 0;
+  let bookCount = 0;
+  for (const key of keys) {
+    const raw = useLocalStorage ? safeLocalStorage.getItem(key) : (memory.get(key) ?? null);
+    if (raw === null) continue;
+    bookCount += 1;
+    totalBytes += utf8ByteLength(raw);
+  }
+  return { bookCount, totalBytes, memoryBookCount: memory.size };
 }
