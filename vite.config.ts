@@ -3,25 +3,21 @@ import { loadEnv } from "vite";
 import packageJson from "./package.json";
 import { pdfAssets } from "./scripts/pdf-assets.mjs";
 import react from "@vitejs/plugin-react";
-import { appNameForEdition, normalizeAppEdition } from "./src/config/editionValue";
+import { APP_PRODUCT_NAME, normalizeAppEdition } from "./src/config/editionValue";
 import { frontendOutDir, normalizeAppPlatform, shellForPlatform } from "./src/config/platformValue";
-import { aiCompanionDevAssets } from "./scripts/ai-companion-dev-assets.mjs";
 import { resolveAppUpdateSource } from "./src/config/appUpdateSourceValue";
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, ".", "");
-  // Unqualified dev and production builds are Core-safe. Explicit
-  // VITE_EDITION selects the AI development or production bundle.
+  // Core is the only supported edition; an explicit VITE_EDITION is still validated.
   const edition = normalizeAppEdition(env.VITE_EDITION ?? "core");
   const platform = normalizeAppPlatform(env.VITE_APP_PLATFORM ?? "windows");
   const shell = shellForPlatform(platform);
   const version = packageJson.version;
-  const appTitle = appNameForEdition(edition);
+  const appTitle = APP_PRODUCT_NAME;
   // Android ships under its own application ID; Windows keeps the original
   // identifier because it names the existing app data directory.
-  const identifier = platform === "android"
-    ? (edition === "ai" ? "dev.herenfor.epubreader.ai" : "dev.herenfor.epubreader")
-    : (edition === "ai" ? "dev.epubreader.ai" : "dev.epubreader.app");
+  const identifier = platform === "android" ? "dev.herenfor.epubreader" : "dev.epubreader.app";
   // One resolved source feeds both the runtime constant and the build's
   // declaration, so the release script judges what the app will really call.
   const updateSource = resolveAppUpdateSource(env);
@@ -29,8 +25,8 @@ export default defineConfig(({ mode }) => {
   const mobiFormat = /^(?:1|on|true)$/i.test(env.VITE_MOBI_FORMAT ?? "");
   return {
     // Keep edition and target decisions in the compiled module graph. This
-    // lets a core desktop build remove AI/Android-only branches instead of
-    // relying on runtime DEV checks.
+    // lets a desktop build remove Android-only branches instead of relying on
+    // runtime DEV checks.
     define: {
       __APP_EDITION__: JSON.stringify(edition),
       __APP_PLATFORM__: JSON.stringify(platform),
@@ -38,10 +34,10 @@ export default defineConfig(({ mode }) => {
       __APP_UPDATE_SOURCE__: JSON.stringify(updateSource),
       __MOBI_FORMAT__: JSON.stringify(mobiFormat),
     },
-    plugins: [react(), pdfAssets(), ...(edition === "ai" ? [aiCompanionDevAssets()] : []), {
+    plugins: [react(), pdfAssets(), {
       name: "edition-manifest",
       transformIndexHtml(html) {
-        // The browser tab follows the edition brand; native windows keep the
+        // The browser tab follows the product name; native windows keep the
         // title configured by their Tauri config.
         const withTitle = html.replace(/<title>[^<]*<\/title>/, `<title>${appTitle}</title>`);
         if (platform !== "android") return withTitle;
@@ -55,7 +51,7 @@ export default defineConfig(({ mode }) => {
         this.emitFile({
           type: "asset",
           fileName: "edition-manifest.json",
-          source: JSON.stringify({ schemaVersion: 1, edition, platform, shell, version, expectedBackendFeature: edition === "ai" ? "ai" : "core", identifier, mobiFormat }, null, 2) + "\n",
+          source: JSON.stringify({ schemaVersion: 1, edition, platform, shell, version, expectedBackendFeature: "core", identifier, mobiFormat }, null, 2) + "\n",
         });
         this.emitFile({
           type: "asset",
@@ -64,9 +60,7 @@ export default defineConfig(({ mode }) => {
         });
       }
     }],
-    // Download probes belong only to AI. Local Live2D materials live outside
-    // public-ai and are served by AI dev middleware, never by a release build.
-    publicDir: edition === "ai" ? "public-ai" : false,
+    publicDir: false,
     clearScreen: false,
     server: {
       // 注意：1420 曾被 Hyper-V 保留段占用；后改 5517，但 2025-08 电脑重启后
@@ -76,14 +70,9 @@ export default defineConfig(({ mode }) => {
     },
     build: {
       target: "es2022",
-      outDir: frontendOutDir(edition, platform),
+      outDir: frontendOutDir(platform),
       emptyOutDir: true,
       rolldownOptions: {
-        // Rolldown keeps dead dynamic-import edges from the AI edition branch.
-        // Core never loads this module, so keep its AI-only chunk out of dist.
-        external: edition === "core"
-          ? [/\/src\/features\/ai\/preparation\/browserStore(?:\.ts)?$/]
-          : undefined,
         output: {
           assetFileNames: "assets/[name]-[hash][extname]",
         },

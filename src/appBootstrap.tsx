@@ -1,12 +1,11 @@
 import { createRoot } from "react-dom/client";
 import { StrictMode, type ComponentType } from "react";
-import { APP_EDITION, IS_AI_EDITION } from "./config/edition";
+import { APP_EDITION } from "./config/edition";
 import { APP_PLATFORM } from "./config/appPlatform";
 import { platformFromTarget } from "./config/platformValue";
 import type { AppBuildInfo } from "./config/appBuildInfo";
 import { AppBuildMismatchError, validateAppBuildInfo } from "./config/appBuildInfo";
-import { clearAppBuildSession, getAppBuildSession, setAppBuildSession } from "./config/appBuildSession";
-import { canUseNativeReaderTools } from "./config/readerToolsSupport";
+import { clearAppBuildSession, setAppBuildSession } from "./config/appBuildSession";
 import { createAppUiLanguageStore, UiLanguageProvider, useUiText } from "./ui/localization/UiLanguageProvider";
 import { ErrorBoundary } from "./ui/ErrorBoundary";
 import { readSavedSettings, READER_SETTINGS_KEY, type SavedSettings } from "./ui/storage";
@@ -66,7 +65,7 @@ export function StartupFailurePage({ error }: { error: unknown }) {
 }
 
 function mountFailure(root: HTMLElement, error: unknown): void {
-  // Only the language modules load here; App and AI stay unloaded after a failed handshake.
+  // Only the language modules load here; App stays unloaded after a failed handshake.
   createRoot(root).render(
     <UiLanguageProvider store={createAppUiLanguageStore()}>
       <StartupFailurePage error={error} />
@@ -86,8 +85,8 @@ export function createDefaultAppBootstrapDependencies(): AppBootstrapDependencie
 
 /**
  * Verify the native build before importing App. This ordering is the
- * important fail-closed boundary: mismatch/failure cannot initialize FTS or
- * any AI runtime because App's module graph is never loaded.
+ * important fail-closed boundary: mismatch/failure cannot initialize the
+ * full-text index because App's module graph is never loaded.
  */
 export async function bootstrapApp(
   root: HTMLElement,
@@ -101,7 +100,7 @@ export async function bootstrapApp(
   try {
     if (dependencies.isNativeHost()) {
       const buildInfo = await dependencies.readBuildInfo();
-      const validated = validateAppBuildInfo(buildInfo, APP_EDITION);
+      const validated = validateAppBuildInfo(buildInfo);
       const actualPlatform = platformFromTarget(validated.target);
       if (!actualPlatform) {
         throw new Error(`无法从后端 target 识别平台：${validated.target}`);
@@ -117,25 +116,6 @@ export async function bootstrapApp(
     }
     const appModule = await dependencies.loadApp();
     dependencies.mountApp(root, appModule.default);
-    if (IS_AI_EDITION && canUseNativeReaderTools(getAppBuildSession())) {
-      void import("./features/ai/reader-tools/nativeProvider")
-        .then(module => module.startNativeReaderToolProvider()).catch(async () => {
-          console.error("阅读工具提供方初始化失败");
-          // Preserve a visible, credential-free failure even if the controller
-          // module itself could not initialize. Never expose the raw exception.
-          try {
-            const { invoke } = await import("@tauri-apps/api/core");
-            const status = await invoke<{ serviceInstance: string | null }>("reader_tools_status");
-            if (status.serviceInstance) await invoke("reader_tools_report_provider_error", {
-              serviceInstance: status.serviceInstance, message: "provider-connect-failed",
-            });
-          } catch { console.error("无法提交阅读工具初始化状态"); }
-        });
-    } else if (IS_AI_EDITION && import.meta.env.DEV && !dependencies.isNativeHost()) {
-      void import("./features/ai/reader-tools/developmentProvider")
-        .then(module => module.startReaderToolDevelopmentProvider())
-        .catch(() => { console.error("浏览器阅读工具初始化失败"); });
-    }
     return "mounted";
   } catch (error) {
     clearAppBuildSession();

@@ -17,7 +17,6 @@ fn main() {
     }
     println!("cargo:rerun-if-changed=src/build_info_contract.rs");
     println!("cargo:rerun-if-env-changed=EPUB_READER_EXPECTED_EDITION");
-    println!("cargo:rerun-if-env-changed=CARGO_FEATURE_AI");
     println!("cargo:rerun-if-env-changed=CARGO_FEATURE_CORE");
     println!("cargo:rerun-if-env-changed=PROFILE");
     println!("cargo:rerun-if-env-changed=TARGET");
@@ -25,7 +24,6 @@ fn main() {
     println!("cargo:rerun-if-env-changed=EPUB_READER_UPDATE_TEST");
     println!("cargo:rerun-if-env-changed=EPUB_READER_UPDATE_TEST_DOWNLOAD_BASE");
 
-    let ai = env::var_os("CARGO_FEATURE_AI").is_some();
     let core = env::var_os("CARGO_FEATURE_CORE").is_some();
     let profile = env::var("PROFILE").unwrap_or_else(|_| "dev".into());
     let debug = if profile == "release" {
@@ -36,9 +34,8 @@ fn main() {
             .unwrap_or(true)
     };
     let expected = env::var("EPUB_READER_EXPECTED_EDITION").ok();
-    let edition =
-        build_info_contract::resolve_backend_edition(ai, core, debug, expected.as_deref())
-            .unwrap_or_else(|error| panic!("invalid EPUB Reader edition build: {error}"));
+    let edition = build_info_contract::resolve_backend_edition(core, debug, expected.as_deref())
+        .unwrap_or_else(|error| panic!("invalid EPUB Reader edition build: {error}"));
 
     println!(
         "cargo:rustc-env=EPUB_READER_BACKEND_EDITION={}",

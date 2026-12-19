@@ -7,11 +7,11 @@ authors = ["HeRenFor"]
 edition = "2024"
 
 [features]
-# Core is the safe default when no edition is selected.  Release scripts must
-# still pass an explicit edition feature so build.rs can reject mixed builds.
+# Core is the only supported edition and the safe default when no feature is
+# selected. Release scripts still pass `core` explicitly so build.rs can reject
+# an unlabeled release build.
 default = []
 core = []
-ai = ["dep:ort", "dep:tokenizers", "reqwest/blocking", "windows/Win32_Graphics_Dxgi", "windows/Win32_Graphics_Dxgi_Common", "windows/Win32_Graphics_Direct3D", "windows/Win32_Graphics_Direct3D12"]
 
 [lib]
 name = "epub_reader_lib"
@@ -108,14 +108,6 @@ windows = { version = "0.101", features = [
   "Win32_Storage_FileSystem",
   "Win32_UI_WindowsAndMessaging",
 ] }
-# Native embedding runtime for the AI edition only.  `ort` binds ONNX Runtime
-# (MIT) and `download-binaries` fetches a hash-pinned Microsoft build with the
-# DirectML EP at build time; `copy-dylibs` places DirectML.dll next to the
-# executable.  Core never enables the `ai` feature, so it never compiles this.
-ort = { optional = true, version = "=2.0.0-rc.15", features = ["directml"] }
-# HuggingFace tokenizer.json reader (Apache-2.0).  Tokenizers stay in Rust so a
-# front end never re-implements tokenization and cannot drift from the model.
-tokenizers = { optional = true, version = "0.23.2", default-features = false, features = ["fancy-regex"] }
 
 [profile.release]
 codegen-units = 1

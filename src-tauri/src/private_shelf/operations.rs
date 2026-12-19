@@ -532,7 +532,7 @@ pub async fn private_shelf_library(
             }
             LibraryOperation::Delete { book_hash } => {
                 let app = invoking_window.app_handle();
-                app.state::<crate::ai::AiState>()
+                app.state::<crate::library_index::LibraryIndexState>()
                     .cleanup_books_if_present(app, std::slice::from_ref(&book_hash))
                     .map_err(ShelfError::storage)?;
                 session.archives.clear();

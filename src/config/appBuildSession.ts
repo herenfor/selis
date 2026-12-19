@@ -54,15 +54,3 @@ export function getAppBuildSession(): AppBuildSession | null {
 export function clearAppBuildSession(): void {
   currentSession = null;
 }
-
-/** Pure policy: release builds never expose mock/provider development actions. */
-export function canUseAiDevelopmentActions(
-  session: Pick<AppBuildSession, "edition" | "debug"> | null,
-): boolean {
-  return session?.edition === "ai" && session.debug;
-}
-
-/** Read-only query for AI UI components after successful application bootstrap. */
-export function isAiDevelopmentActionsAllowed(): boolean {
-  return canUseAiDevelopmentActions(currentSession);
-}

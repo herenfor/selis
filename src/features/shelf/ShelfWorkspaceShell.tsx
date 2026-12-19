@@ -5,7 +5,7 @@ import { isTauriEnv } from "../reader-runtime/portableProgressHelpers";
 import type { useReaderChromeRuntime } from "../reader-runtime/useReaderChromeRuntime";
 import type { useReaderDisplayPreferences } from "../reader-runtime/useReaderDisplayPreferences";
 import type { useShelfImportsAndLibrary } from "./useShelfImportsAndLibrary";
-import type { CorpusConcurrencyPreference } from "../ai/indexing/corpusConcurrencyPreference";
+import type { CorpusConcurrencyPreference } from "../library-search/corpusConcurrencyPreference";
 import { ShelfView, type createShelfSessionMemory } from "../../ui/ShelfView";
 import { ReadingLetterView } from "../../ui/readingLetter/ReadingLetterView";
 import { paperToneForAppTheme } from "../../ui/readingLetter/ReadingLetterTitlePreview";

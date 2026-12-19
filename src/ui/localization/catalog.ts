@@ -57,7 +57,6 @@ import { cloudSync } from "./catalogs/cloudSync";
 import { readingLetter } from "./catalogs/readingLetter";
 import { bookStructure } from "./catalogs/bookStructure";
 import { readerGuide } from "./catalogs/readerGuide";
-import { ai } from "./catalogs/ai";
 import commonEn from "./en/common.json";
 import folderEn from "./en/folder.json";
 import languageEn from "./en/language.json";
@@ -100,7 +99,6 @@ import cloudSyncEn from "./en/cloudSync.json";
 import readingLetterEn from "./en/readingLetter.json";
 import bookStructureEn from "./en/bookStructure.json";
 import readerGuideEn from "./en/readerGuide.json";
-import aiEn from "./en/ai.json";
 import commonZhTW from "./zh-TW/common.json";
 import folderZhTW from "./zh-TW/folder.json";
 import languageZhTW from "./zh-TW/language.json";
@@ -143,14 +141,8 @@ import cloudSyncZhTW from "./zh-TW/cloudSync.json";
 import readingLetterZhTW from "./zh-TW/readingLetter.json";
 import bookStructureZhTW from "./zh-TW/bookStructure.json";
 import readerGuideZhTW from "./zh-TW/readerGuide.json";
-import aiZhTW from "./zh-TW/ai.json";
 
-declare const __APP_EDITION__: "core" | "ai";
-// Vite removes AI-only text from Core alongside the AI panel. Translation
-// tooling runs outside Vite and must still see every catalog.
-const includeAi = typeof __APP_EDITION__ === "undefined" || __APP_EDITION__ === "ai";
-
-export const CATALOGS = [common, folder, language, reader, startup, titlebar, footer, sidebar, notes, imageViewer, search, aa, fonts, display, about, releaseNotes, cache, libraryLocation, saveFile, bookExport, readestImport, koreaderImport, share, importProgress, lan, lanPanel, folderImport, shelf, shelfFolder, shelfMenu, shelfMain, spatialShelf, shelfSettings, notice, appUi, readerMisc, tapRegions, log, cloudSync, readingLetter, bookStructure, readerGuide, ...(includeAi ? [ai] : [])] as const;
+export const CATALOGS = [common, folder, language, reader, startup, titlebar, footer, sidebar, notes, imageViewer, search, aa, fonts, display, about, releaseNotes, cache, libraryLocation, saveFile, bookExport, readestImport, koreaderImport, share, importProgress, lan, lanPanel, folderImport, shelf, shelfFolder, shelfMenu, shelfMain, spatialShelf, shelfSettings, notice, appUi, readerMisc, tapRegions, log, cloudSync, readingLetter, bookStructure, readerGuide] as const;
 
 export const zhCN = {
   ...common.zh,
@@ -195,8 +187,6 @@ export const zhCN = {
   ...readingLetter.zh,
   ...bookStructure.zh,
   ...readerGuide.zh,
-  // Keep the complete key type for AI components; Core never renders them.
-  ...(includeAi ? ai.zh : {} as typeof ai.zh),
 };
 
 export type MessageKey = keyof typeof zhCN;
@@ -245,7 +235,6 @@ export const en: Partial<Record<MessageKey, string>> = {
   ...readingLetterEn,
   ...bookStructureEn,
   ...readerGuideEn,
-  ...(includeAi ? aiEn : {}),
 };
 
 /** Namespace → English file contents, for the integrity test and translation tooling. */
@@ -292,7 +281,6 @@ export const EN_FILES: Readonly<Record<string, Readonly<Record<string, string>>>
   readingLetter: readingLetterEn,
   bookStructure: bookStructureEn,
   readerGuide: readerGuideEn,
-  ...(includeAi ? { ai: aiEn } : {}),
 };
 
 /** Traditional Chinese (Taiwan wording); missing or empty entries fall back to Simplified at runtime. */
@@ -339,7 +327,6 @@ export const zhTW: Partial<Record<MessageKey, string>> = {
   ...readingLetterZhTW,
   ...bookStructureZhTW,
   ...readerGuideZhTW,
-  ...(includeAi ? aiZhTW : {}),
 };
 
 /** Namespace → Traditional Chinese file contents. */
@@ -386,5 +373,4 @@ export const ZH_TW_FILES: Readonly<Record<string, Readonly<Record<string, string
   readingLetter: readingLetterZhTW,
   bookStructure: bookStructureZhTW,
   readerGuide: readerGuideZhTW,
-  ...(includeAi ? { ai: aiZhTW } : {}),
 };

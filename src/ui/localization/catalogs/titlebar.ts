@@ -37,7 +37,6 @@ export const titlebar = defineMessages("titlebar", {
   "titlebar.zen.off.tip": { zh: "顶栏当前已固定常驻 (点击开启自动隐藏沉浸模式)", note: "Tooltip: the bar is pinned now; clicking makes it auto-hide." },
   "titlebar.zen.pin": "固定常驻顶栏",
   "titlebar.zen.autoHide": "开启自动隐藏沉浸",
-  "titlebar.ai": "AI 助手",
   "titlebar.diagnostics": "查看问题与诊断日志",
   "titlebar.window": { zh: "窗口控制", note: "Windows desktop window buttons group label." },
   "titlebar.minimize": "最小化",

@@ -3,9 +3,9 @@ import { safeLocalStorage } from "../platform/safeLocalStorage";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore,
   type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { createDefaultLibrarySearchRuntime, type LibrarySearchRuntime, type LibrarySearchSnapshot } from "../features/ai/indexing/librarySearchRuntime";
+import { createDefaultLibrarySearchRuntime, type LibrarySearchRuntime, type LibrarySearchSnapshot } from "../features/library-search/librarySearchRuntime";
 import { detectedLogicalCores, loadCorpusConcurrencyPreference, normalizeCorpusConcurrencyPreference,
-  resolveCorpusConcurrency, saveCorpusConcurrencyPreference, type CorpusConcurrencyPreference } from "../features/ai/indexing/corpusConcurrencyPreference";
+  resolveCorpusConcurrency, saveCorpusConcurrencyPreference, type CorpusConcurrencyPreference } from "../features/library-search/corpusConcurrencyPreference";
 import { serveArchivePort } from "../platform/archiveWorkerBridge";
 import type { RuntimeCapabilities } from "../platform/runtimeCapabilities";
 import { getShelfStore, isTauriEnv, type ShelfEntry } from "./shelf";

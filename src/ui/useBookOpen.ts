@@ -12,9 +12,8 @@ import { latestVersion, projectProgressVersion, versionForStamp } from "../core/
 import type { Locator, ProgressValue } from "../core/portableState/portable-state-types";
 import type { SearchOccurrence } from "../core/searchOccurrence";
 import type { ArchiveClient } from "../core/selectiveArchive";
-import { IS_AI_EDITION } from "../config/edition";
 import type { Book } from "../core/types";
-import type { ResolvedCrossBookSearchHit } from "../features/ai/indexing/indexStore";
+import type { ResolvedCrossBookSearchHit } from "../features/library-search/indexStore";
 import { getRuntimeCapabilities } from "../platform/runtimeCapabilities";
 import type { PersistedNavigationAnchor as PersistedReaderAnchor } from "../render/navigationAnchor";
 import type { MediaReadingAnchor } from "../render/paginator";
@@ -26,7 +25,6 @@ import { applyChapterCount, createChapterCountCollection } from "./chapterCounts
 import { openingBaselinePct, persistCheckpointSample, planCheckpointOpen, stageCheckpointSample } from "./checkpointProgressRepair";
 import { noteCloudSyncChange } from "./cloudSync/cloudSyncStore";
 import type { ProgressSourceCandidate } from "./cloudSync/ProgressSourceChoices";
-import { sha256Hex } from "./importBooks";
 import type { LocalProgressCheckpoint } from "./localProgressCheckpoint";
 import { uiText } from "./localization/UiLanguageProvider";
 import type { ProgressLease } from "./portableState/ownedProgressSessions";
@@ -639,11 +637,6 @@ export function useBookOpen({
         } else {
           openStage = "readSource";
           const buf = await store.readBook(id);
-          // Legacy browser shelf IDs may be UUIDs; index identity always comes from EPUB bytes.
-          if (IS_AI_EDITION && !isTauriEnv() && !/^[a-f0-9]{64}$/.test(entry.contentHash ?? "")) {
-            entry = await store.setContentHash(id, await sha256Hex(buf));
-            setShelfEntries((prev) => prev.map((item) => item.id === id ? entry : item));
-          }
           openStage = "begin";
           // B3: prepare, but do not publish, the selected progress candidate.
           candidateLease = store.prepareProgressSession

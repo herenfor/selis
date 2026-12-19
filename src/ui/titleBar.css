@@ -493,11 +493,6 @@
   background: var(--btn-tint-hover);
 }
 
-/* AI 助手按钮激活色彩 */
-.titlebar-assistant-btn.active {
-  color: #a855f7;
-}
-
 /* 窗口三联按键容器 */
 .titlebar-controls {
   display: flex;

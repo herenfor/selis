@@ -41,252 +41,10 @@ mod settings_backup;
 mod readest_import;
 mod koreader_import;
 mod book_export;
-#[cfg(feature = "ai")]
-mod reader_tools;
 // Cloud service remains disconnected until the user confirms a connection.
 #[allow(dead_code)]
 mod cloud_sync;
 
-#[cfg(feature = "ai")]
-macro_rules! configure_invoke_handler {
-    ($builder:expr) => {
-        $builder.invoke_handler(tauri::generate_handler![
-            book_remote_images::book_remote_image,
-            book_remote_images::cancel_book_remote_image,
-            reader_tools::reader_tools_status,
-            reader_tools::reader_tools_set_enabled,
-            reader_tools::reader_tools_retry_provider,
-            reader_tools::reader_tools_report_provider_error,
-            reader_tools::reader_tools_connect,
-            reader_tools::reader_tools_index_acquire,
-            reader_tools::reader_tools_archive_open,
-            reader_tools::reader_tools_archive_close,
-            reader_tools::reader_tools_reply,
-            reader_tools::reader_tools_disconnect,
-            app_update::app_update_install_kind,
-            cloud_sync::commands::cloud_sync_get_status,
-            cloud_sync::commands::cloud_sync_test_connection,
-            cloud_sync::commands::cloud_sync_connect,
-            cloud_sync::commands::cloud_sync_trigger,
-            cloud_sync::commands::cloud_sync_set_context,
-            cloud_sync::commands::cloud_sync_cancel,
-            cloud_sync::commands::cloud_sync_disconnect,
-            cloud_sync::commands::cloud_sync_reset_identity,
-            cloud_sync::commands::cloud_sync_devices,
-            cloud_sync::commands::cloud_sync_progress_sources,
-            cloud_sync::commands::cloud_sync_cloud_books,
-            cloud_sync::books::cloud_book_upload_preview,
-            cloud_sync::books::cloud_book_upload,
-            cloud_sync::books::cloud_book_upload_cancel,
-            cloud_sync::books::cloud_book_upload_current,
-            linked_library::linked_library_import_paths,
-            linked_library::linked_library_list_records,
-            linked_library::linked_library_book_location,
-            linked_library::linked_library_import_documents,
-            directory_import::commands::directory_import_page_generation,
-            directory_import::commands::directory_import_pick,
-            directory_import::commands::directory_import_scan,
-            directory_import::commands::directory_import_page,
-            directory_import::commands::directory_import_start,
-            directory_import::commands::directory_import_issues,
-            directory_import::commands::directory_import_cancel,
-            directory_import::commands::directory_import_dispose,
-            directory_import::watch::library_folder_watch_get,
-            directory_import::watch::library_folder_watch_configure,
-            directory_import::watch::library_folder_watch_scan,
-            private_shelf::private_shelf_status,
-            private_shelf::private_shelf_setup,
-            private_shelf::private_shelf_unlock,
-            private_shelf::private_shelf_lock,
-            private_shelf::private_shelf_reset,
-            private_shelf::operations::private_shelf_library,
-            private_shelf::operations::private_shelf_archive_read,
-            private_shelf::operations::private_shelf_cover,
-            private_shelf::operations::private_shelf_move,
-            linked_library::linked_library_cancel_document_import,
-            external_open::external_open_peek,
-            external_open::external_open_ack,
-            android_uri_bridge::android_pick_link_documents,
-            android_uri_bridge::android_read_content_uri,
-            android_uri_bridge::android_write_text_content_uri,
-            android_battery::android_battery_subscribe,
-            android_battery::android_battery_unsubscribe,
-            android_lan_scan::android_lan_scan_qr,
-            android_lan_scan::android_lan_open_app_settings,
-            android_app_task::android_move_task_to_back,
-            android_app_task::android_app_foreground,
-            android_app_update::android_app_update,
-            android_image_share::share_image,
-            android_image_share::save_image_to_gallery,
-        android_reader_system_bars::android_reader_system_bars,
-            android_reader_system_bars::android_status_bar_appearance,
-            reader_keep_screen_on::reader_set_keep_screen_on,
-            android_volume_key::android_volume_key_set_mode,
-            linked_library::linked_library_read_source_raw,
-            linked_library::linked_library_read_cover_raw,
-            linked_library::pdf_range::pdf_range_open,
-            linked_library::pdf_range::pdf_range_read,
-            linked_library::pdf_range::pdf_range_close,
-            linked_library::linked_library_archive_open,
-            linked_library::linked_library_archive_directory,
-            linked_library::linked_library_archive_compact_directory,
-            linked_library::linked_library_archive_read,
-            linked_library::reader_search_batch,
-            linked_library::linked_library_archive_close,
-            linked_library::linked_library_relink,
-            linked_library::linked_library_reveal_source,
-            linked_library::linked_library_settings_get,
-            linked_library::linked_library_location_plan,
-            linked_library::linked_library_location_start,
-            linked_library::linked_library_location_cancel,
-            linked_library::linked_library_location_recover,
-            linked_library::linked_library_settings_set_copy,
-            linked_library::linked_library_open_folder,
-            linked_library::linked_library_deletable_sources,
-            linked_library::linked_library_delete_record,
-            linked_library::linked_library_delete_records,
-            linked_library::linked_library_update_progress,
-            linked_library::linked_library_mark_opened,
-            linked_library::linked_library_update_bookmarks,
-            linked_library::linked_library_update_notes,
-            linked_library::linked_library_replace_records,
-            linked_library::linked_library_thumbnail_read,
-            linked_library::linked_library_thumbnail_write_raw,
-            linked_library::linked_library_thumbnail_delete,
-            linked_library::linked_library_get_organization,
-            linked_library::linked_library_apply_organization,
-            linked_library::linked_library_merge_organization,
-            portable_state_commands::portable_state_activate,
-            portable_state_commands::portable_state_runtime_status,
-            portable_state_commands::portable_state_read,
-            portable_state_commands::portable_state_adopt,
-            portable_state_commands::portable_state_write,
-            portable_state_commands::portable_state_create_annotation,
-            portable_state_commands::portable_state_delete_annotation,
-            portable_state_commands::portable_state_release,
-            portable_state_commands::portable_state_snapshot,
-            portable_state_commands::portable_state_merge_state,
-            portable_state_commands::portable_state_merge_legacy_records,
-            portable_state_commands::portable_state_list_local_visible,
-            portable_state_commands::portable_state_set_local_visible,
-            portable_state_commands::portable_state_get_organization,
-            portable_state_commands::portable_state_apply_organization,
-            portable_state_commands::portable_state_merge_organization,
-            portable_state_commands::portable_state_reserve_stamps,
-            book_catalog::book_catalog_list,
-            book_catalog::book_catalog_set_tags,
-            book_catalog::book_catalog_set_reading_status,
-            book_catalog::book_catalog_refresh_metadata,
-            reading_letter::reading_letter_load,
-            reading_letter::reading_letter_record_delta,
-            reading_letter::reading_letter_mark_finished,
-            reading_letter::reading_letter_save_state,
-            readest_import::readest_backup_open,
-            readest_import::readest_backup_config,
-            readest_import::readest_backup_read,
-            readest_import::readest_import_targets,
-            readest_import::readest_import_commit,
-            readest_import::readest_backup_close,
-            readest_import::readest_books_stage,
-            readest_import::readest_staged_archive_open,
-            readest_import::readest_books_release,
-            readest_import::readest_library_probe,
-            koreader_import::koreader_sidecar_open,
-            koreader_import::koreader_sidecar_read,
-            koreader_import::koreader_import_target,
-            koreader_import::koreader_import_commit,
-            koreader_import::koreader_sidecar_close,
-            save_file::commands::save_file_pick_export_destination,
-            save_file::commands::save_file_export,
-            book_export::book_source_export,
-            save_file::commands::save_file_prepare_import,
-            save_file::commands::save_file_locate_missing_books,
-            save_file::commands::save_file_commit_import,
-            save_file::commands::save_file_cancel,
-            lan_save::commands::lan_save_host,
-            lan_save::commands::lan_save_list_addresses,
-            lan_save::commands::lan_save_join,
-            lan_save::commands::lan_save_send,
-            lan_save::commands::lan_save_accept,
-            lan_save::commands::lan_save_commit,
-            lan_save::commands::lan_save_close,
-            lan_save::commands::lan_save_cancel_transfer,
-            settings_backup::settings_backup_export,
-            settings_backup::settings_backup_inspect,
-            settings_backup::settings_backup_import_fonts,
-            fonts_import_raw,
-            fonts_import_paths,
-            fonts_list,
-            fonts_read,
-            fonts_delete,
-            system_fonts::system_fonts_list,
-            build_info::app_build_info,
-            app_diagnostics::app_diagnostics,
-            ai::ai_initialize,
-            ai::ai_cleanup_book,
-            ai::ai_cleanup_all,
-            ai::ai_index_clear_all,
-            ai::ai_index_replace,
-            ai::ai_index_begin,
-            ai::ai_index_append,
-            ai::ai_index_commit,
-            ai::ai_index_abort,
-            ai::ai_index_status,
-            ai::ai_cache_status,
-            ai::ai_cache_clear,
-            ai::cache_storage_get_status,
-            ai::cache_storage_set_directory,
-            ai::cache_storage_reset_indexes,
-            ai::ai_search,
-            ai::ai_task_enqueue,
-            ai::ai_task_acquire_library_index,
-            ai::ai_task_start,
-            ai::ai_task_pause,
-            ai::ai_task_resume,
-            ai::ai_task_complete,
-            ai::ai_task_fail,
-            ai::ai_task_cancel,
-            ai::ai_task_update_progress,
-            ai::ai_task_list,
-            ai::text_index_task_list,
-            ai::text_index_task_update,
-            ai::ai_model_library_path_get,
-            ai::ai_model_library_path_set,
-            ai::ai_model_scan,
-            ai::ai_model_lock_probe,
-            ai::hardware::ai_hardware_probe,
-            ai::ai_model_packages,
-            ai::ai_model_package_register,
-            ai::ai_model_package_verify,
-            ai::ai_model_package_register_linked,
-            ai::ai_model_package_relocate,
-            ai::ai_model_package_remove,
-            ai::ai_model_dev_catalog_register,
-            ai::ai_model_download_enqueue,
-            ai::ai_model_download_list,
-            ai::ai_model_download_pause,
-            ai::ai_model_download_resume,
-            ai::ai_model_download_cancel,
-            ai::ai_model_license_accept,
-            ai::preparation::ai_preparation,
-            ai::ai_semantic,
-            ai::embedding_gateway::ai_semantic_setup,
-            ai::embedding_gateway::ai_semantic_open,
-            ai::embedding_gateway::ai_semantic_embed,
-            ai::embedding_gateway::ai_semantic_count,
-            ai::embedding_gateway::ai_semantic_cancel,
-            ai::embedding_gateway::ai_semantic_close,
-            ai::embedding_gateway::ai_semantic_status,
-            ai::embedding_gateway::ai_semantic_probe,
-            ai::companion::ai_chat_stream,
-            ai::companion::ai_chat_cancel,
-            ai::companion::ai_chat_read_chapter,
-            ai::companion::ai_chat_search
-        ])
-    };
-}
-
-#[cfg(not(feature = "ai"))]
 macro_rules! configure_invoke_handler {
     ($builder:expr) => {
         $builder.invoke_handler(tauri::generate_handler![
@@ -451,22 +209,22 @@ macro_rules! configure_invoke_handler {
             system_fonts::system_fonts_list,
             build_info::app_build_info,
             app_diagnostics::app_diagnostics,
-            ai::ai_index_clear_all,
-            ai::ai_index_replace,
-            ai::ai_index_begin,
-            ai::ai_index_append,
-            ai::ai_index_commit,
-            ai::ai_index_abort,
-            ai::ai_index_status,
-            ai::ai_cache_status,
-            ai::ai_cache_clear,
-            ai::cache_storage_get_status,
-            ai::cache_storage_set_directory,
-            ai::cache_storage_reset_indexes,
-            ai::ai_search,
-            ai::ai_task_acquire_library_index,
-            ai::text_index_task_list,
-            ai::text_index_task_update
+            library_index::ai_index_clear_all,
+            library_index::ai_index_replace,
+            library_index::ai_index_begin,
+            library_index::ai_index_append,
+            library_index::ai_index_commit,
+            library_index::ai_index_abort,
+            library_index::ai_index_status,
+            library_index::ai_cache_status,
+            library_index::ai_cache_clear,
+            library_index::cache_storage_get_status,
+            library_index::cache_storage_set_directory,
+            library_index::cache_storage_reset_indexes,
+            library_index::ai_search,
+            library_index::ai_task_acquire_library_index,
+            library_index::text_index_task_list,
+            library_index::text_index_task_update
         ])
     };
 }
@@ -538,9 +296,6 @@ pub fn run() {
         builder
     };
 
-    #[cfg(feature = "ai")]
-    let builder = builder.manage(reader_tools::ReaderToolsState::default());
-
     #[cfg(desktop)]
     let builder = builder.manage(window_state::WindowSizeState::default());
 
@@ -562,7 +317,7 @@ pub fn run() {
         .manage(lan_save::LanSaveManager::default())
         .manage(cloud_sync::commands::CloudSyncManager::default())
         .manage(cloud_sync::books::CloudBookUploadManager::default())
-        .manage(ai::AiState::default())
+        .manage(library_index::LibraryIndexState::default())
         .setup(|app| {
             #[cfg(target_os = "android")]
             {
@@ -607,11 +362,9 @@ pub fn run() {
             }
             #[cfg(desktop)]
             window_state::restore(app.handle());
-            #[cfg(feature = "ai")]
-            reader_tools::start(app.handle());
             let _ = save_file::cleanup_stale_staging(app.handle());
             let _ = lan_save::cleanup_stale_staging(app.handle());
-            app.state::<ai::AiState>()
+            app.state::<library_index::LibraryIndexState>()
                 .capture_startup_cache_choice(app.handle());
             Ok(())
         })
@@ -640,10 +393,6 @@ pub fn run() {
         .plugin(android_lan_network::plugin())
         .plugin(android_lan_scan::plugin())
         .plugin(cloud_sync::android_plugin());
-    // The embedding gateway only exists in the AI edition; Core must not link
-    // or load the ONNX Runtime at all.
-    #[cfg(feature = "ai")]
-    let builder = builder.manage(ai::embedding_gateway::SemanticEmbedding::default());
     let builder = builder.register_asynchronous_uri_scheme_protocol("selis", selis_protocol::handle);
 
     configure_invoke_handler!(builder)
@@ -653,8 +402,6 @@ pub fn run() {
             if matches!(&event, tauri::RunEvent::Exit) {
                 #[cfg(desktop)]
                 window_state::save_on_exit(app);
-                #[cfg(feature = "ai")]
-                reader_tools::shutdown(app);
                 lan_save::shutdown(app);
                 cloud_sync::commands::shutdown(app);
                 readest_import::shutdown(app);
@@ -1015,7 +762,7 @@ mod tests {
         );
     }
 }
-mod ai;
+mod library_index;
 mod library_organization;
 mod linked_library;
 mod linked_library_error;

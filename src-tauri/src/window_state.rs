@@ -411,10 +411,7 @@ mod tests {
 
     #[test]
     fn desktop_configs_create_the_main_window_hidden_for_restore() {
-        for raw in [
-            include_str!("../tauri.conf.json"),
-            include_str!("../tauri.ai.conf.json"),
-        ] {
+        for raw in [include_str!("../tauri.conf.json")] {
             let config: serde_json::Value = serde_json::from_str(raw).unwrap();
             assert_eq!(config["app"]["windows"][0]["visible"], false);
         }

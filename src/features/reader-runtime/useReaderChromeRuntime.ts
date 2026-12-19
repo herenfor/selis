@@ -19,7 +19,6 @@ import type { ChapterState } from "../../render/paginator";
 import type { ImageViewRequest } from "../../render/imageActivation";
 import type { ReaderSettings } from "../../render/settings";
 import type { RuntimeCapabilities } from "../../platform/runtimeCapabilities";
-import { createEditionAiRuntime } from "../ai/lifecycle/editionRuntime";
 import { InteractionIdleGate } from "./interactionIdleGate";
 import type { ChapterShellState, ReadingProgressStore } from "./readingProgressStore";
 import {
@@ -150,16 +149,6 @@ export function useReaderChromeRuntime({
     const { footnoteFontSource: _s, footnoteFontName: _n, footnoteFontId: _i, ...chapter } = settings;
     return chapter;
   }, [settings]);
-
-  // The runtime is inert until the development panel explicitly enables it.
-  const aiRuntimeRef = useRef<ReturnType<typeof createEditionAiRuntime> | null>(null);
-  if (!aiRuntimeRef.current) aiRuntimeRef.current = createEditionAiRuntime();
-  const aiRuntime = aiRuntimeRef.current;
-  const aiRuntimeSnapshot = useSyncExternalStore(
-    aiRuntime.subscribe,
-    aiRuntime.getSnapshot,
-    aiRuntime.getSnapshot,
-  );
 
   /** 正文图片浮层请求；null = 未打开。 */
   const [imageRequest, setImageRequest] = useState<ImageViewRequest | null>(null);
@@ -322,23 +311,6 @@ export function useReaderChromeRuntime({
     },
     [bookRef, runtime.platform, serverRef],
   );
-
-  const reportAiLifecycleError = useCallback((error: unknown): void => {
-    const message = error instanceof Error ? error.message : String(error);
-    setRuntimeIssues((issues) => [...issues, uiText("appUi.runtime.ai", { message })]);
-  }, [setRuntimeIssues]);
-  const enableAi = useCallback((): void => {
-    void aiRuntime.enable().catch(reportAiLifecycleError);
-  }, [aiRuntime, reportAiLifecycleError]);
-  const disableAi = useCallback((): void => {
-    void aiRuntime.disable().catch(reportAiLifecycleError);
-  }, [aiRuntime, reportAiLifecycleError]);
-
-  useEffect(() => () => {
-    void aiRuntime.dispose().catch((error: unknown) => {
-      console.error("AI runtime disposal failed", error);
-    });
-  }, [aiRuntime]);
 
   const [readerIdleGate] = useState(() => new InteractionIdleGate());
   // Q5 / P0-02：翻页在动、或刚落定不到半秒时，后台准备工作（面板首绘预热、全书统计）让路，
@@ -707,9 +679,6 @@ export function useReaderChromeRuntime({
     closeImageOverlay,
     handleImageActivation,
     handleSaveViewerImage,
-    aiRuntimeSnapshot,
-    enableAi,
-    disableAi,
     readerIdleGate,
     lastPageSettleAtRef,
     readerBusy,

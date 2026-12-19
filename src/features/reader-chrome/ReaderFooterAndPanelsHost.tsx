@@ -4,7 +4,6 @@ import { spineItemHref } from "../../core/book";
 import type { Book } from "../../core/types";
 import type { ReaderSettings } from "../../render/settings";
 import type { RuntimeCapabilities } from "../../platform/runtimeCapabilities";
-import { IS_AI_EDITION } from "../../config/edition";
 import type { ReadingProgressStore } from "../reader-runtime/readingProgressStore";
 import { noopBookmarkPages, type AppPhase } from "../reader-runtime/portableProgressHelpers";
 import type { useReaderChromeRuntime } from "../reader-runtime/useReaderChromeRuntime";
@@ -78,7 +77,6 @@ export interface ReaderFooterAndPanelsHostProps {
   readonly setMobileMoreOpen: Dispatch<SetStateAction<boolean>>;
   readonly footerControls: FooterControls;
   readonly platformPrefs: PlatformPrefs;
-  readonly libraryServices: boolean;
   readonly readingSettingsOpen: boolean;
   readonly bookContentPermissions: BookContentPermissionControls;
   readonly setTxtEncodingRevision: Dispatch<SetStateAction<number>>;
@@ -143,7 +141,6 @@ export const ReaderFooterAndPanelsHost = memo(function ReaderFooterAndPanelsHost
   setMobileMoreOpen,
   footerControls,
   platformPrefs,
-  libraryServices,
   readingSettingsOpen,
   bookContentPermissions,
   setTxtEncodingRevision,
@@ -205,11 +202,6 @@ export const ReaderFooterAndPanelsHost = memo(function ReaderFooterAndPanelsHost
     // 先收起“更多”，阅读设置关闭后直接回到正文。
     setMobileMoreOpen(false);
     openPanel("reading");
-  }, [openPanel, setMobileMoreOpen]);
-
-  const handleOpenAiAssistantFromMore = useCallback(() => {
-    openPanel("assistant");
-    setMobileMoreOpen(false);
   }, [openPanel, setMobileMoreOpen]);
 
   const handleCloseReadingSettings = useCallback(() => closePanel("reading"), [closePanel]);
@@ -324,8 +316,6 @@ export const ReaderFooterAndPanelsHost = memo(function ReaderFooterAndPanelsHost
             hideSystemStatusBar={platformPrefs.hideReaderSystemStatusBar}
             onHideSystemStatusBarChange={platformPrefs.changeHideReaderSystemStatusBar}
             onOpenReadingSettings={handleOpenReadingSettingsFromMore}
-            showAiAssistant={IS_AI_EDITION && Boolean(libraryServices)}
-            onOpenAiAssistant={handleOpenAiAssistantFromMore}
           />
         </PanelPaintWarmup>
       )}

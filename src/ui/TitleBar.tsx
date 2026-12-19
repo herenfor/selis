@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useState, useCallback, useRef } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getRuntimeCapabilities } from "../platform/runtimeCapabilities";
-import { IS_AI_EDITION } from "../config/edition";
 import { PinIcon } from "./readerIcons";
 import { isComposingKey } from "./keyboard";
 import { ReaderTabStrip, type ReaderTabStripProps } from "./ReaderTabStrip";
@@ -61,9 +60,6 @@ export interface TitleBarProps {
   isFullscreen?: boolean;
   fullscreenBusy?: boolean;
   onToggleFullscreen?: () => void;
-  /** AI 助手 / 设置 */
-  onToggleAssistant?: () => void;
-  assistantOpen?: boolean;
   /** 阅读设置弹窗开关（桌面端；手机从底部“更多”进入） */
   onToggleReadingSettings?: () => void;
   readingSettingsOpen?: boolean;
@@ -108,8 +104,6 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   isFullscreen = false,
   fullscreenBusy = false,
   onToggleFullscreen,
-  assistantOpen,
-  onToggleAssistant,
   onToggleReadingSettings,
   readingSettingsOpen,
   logOpen,
@@ -123,7 +117,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   progressStore,
 }) => {
   const { t } = useUiText();
-  const appName = `${t("titlebar.appName")}${IS_AI_EDITION ? " AI" : ""}`;
+  const appName = t("titlebar.appName");
   const [isMaximized, setIsMaximized] = useState(false);
   const [isZenRevealed, setIsZenRevealed] = useState(false);
   const [tabMenuOpen, setTabMenuOpen] = useState(false);
@@ -173,7 +167,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
 
   // 当有子菜单/抽屉打开时，必须保持顶栏可见，不触发沉浸收起
   const isAnyMenuOpen = Boolean(
-    sidebarOpen || appearanceOpen || searchOpen || readingSettingsOpen || assistantOpen || logOpen || tabMenuOpen
+    sidebarOpen || appearanceOpen || searchOpen || readingSettingsOpen || logOpen || tabMenuOpen
   );
 
   // 沉浸模式快捷键（Alt 键呼出/收起）与鼠标顶部感应监听 + 翻页/滚动自动滑隐
@@ -552,22 +546,6 @@ export const TitleBar: React.FC<TitleBarProps> = ({
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                     <circle cx="12" cy="12" r="3" />
                     <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
-                  </svg>
-                </button>
-              )}
-
-              {/* AI 助手 / 设置：手机从更多层进入。 */}
-              {!mobileCompact && onToggleAssistant && (
-                <button
-                  type="button"
-                  className={`titlebar-action-btn titlebar-assistant-btn${assistantOpen ? " active" : ""}`}
-                  onClick={onToggleAssistant}
-                  title={t("titlebar.ai")}
-                  aria-label={t("titlebar.ai")}
-                  aria-expanded={assistantOpen}
-                >
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83" />
                   </svg>
                 </button>
               )}

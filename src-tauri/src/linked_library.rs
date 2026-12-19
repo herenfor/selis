@@ -8,11 +8,8 @@
 //! a crash can at worst leave an ignored orphan binding. Shelf deletion only
 //! removes local data; source files are preserved unless explicitly requested.
 
-#[cfg(feature = "ai")]
-pub(crate) use archive::{archive_open_blocking as open_tool_archive, close_tool_archives};
-
 use crate::digest_hex;
-use crate::ai::AiState;
+use crate::library_index::LibraryIndexState;
 use crate::linked_library_error::LinkedLibraryError;
 use crate::android_uri_bridge::{RestrictedReadError, RestrictedReader};
 use crate::directory_import::activity::ImportActivityGuard;

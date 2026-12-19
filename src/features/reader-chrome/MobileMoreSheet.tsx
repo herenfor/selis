@@ -21,8 +21,6 @@ export interface MobileMoreSheetProps {
   hideSystemStatusBar: boolean;
   onHideSystemStatusBarChange(value: boolean): void;
   onOpenReadingSettings(): void;
-  showAiAssistant: boolean;
-  onOpenAiAssistant(): void;
 }
 
 export const MobileMoreSheet: React.FC<MobileMoreSheetProps> = React.memo(({
@@ -35,8 +33,6 @@ export const MobileMoreSheet: React.FC<MobileMoreSheetProps> = React.memo(({
   hideSystemStatusBar,
   onHideSystemStatusBarChange,
   onOpenReadingSettings,
-  showAiAssistant,
-  onOpenAiAssistant,
 }) => {
   const { t } = useUiText();
   const sheetRef = useRef<HTMLDivElement>(null);
@@ -94,18 +90,6 @@ export const MobileMoreSheet: React.FC<MobileMoreSheetProps> = React.memo(({
             </span>
             <ChevronRightIcon size={15} className="shelf-settings-row-chevron" />
           </button>
-          {showAiAssistant && (
-            <button
-              type="button"
-              className="shelf-settings-row"
-              onClick={onOpenAiAssistant}
-            >
-              <span className="shelf-settings-row-text">
-                <strong>{t("appUi.more.ai")}</strong>
-              </span>
-              <ChevronRightIcon size={15} className="shelf-settings-row-chevron" />
-            </button>
-          )}
         </div>
       </div>
     </>

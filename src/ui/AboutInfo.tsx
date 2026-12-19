@@ -1,6 +1,5 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
-import { APP_EDITION, appNameForEdition } from "../config/edition";
-import type { AppEdition } from "../config/editionValue";
+import { APP_PRODUCT_NAME } from "../config/editionValue";
 import { APP_VERSION } from "../config/appVersion";
 import { getAppBuildSession, type AppBuildSession } from "../config/appBuildSession";
 import type { AppPlatform } from "../config/platformValue";
@@ -18,9 +17,9 @@ import { uiText, useUiText } from "./localization/UiLanguageProvider";
 import type { PlainMessageKey } from "./localization/core";
 
 export interface AboutProjection {
-  productName: "SeLis" | "SeLis AI";
+  productName: "SeLis";
   version: string;
-  edition: "Core" | "AI";
+  edition: "Core";
   /** Narrow runtime label, e.g. Android 原生 / Web 预览. */
   channel: string;
 }
@@ -41,10 +40,6 @@ const RELEASE_CATEGORY_KEYS: Readonly<Record<ReleaseNoteCategory, PlainMessageKe
   fixed: "about.category.fixed",
 };
 
-function editionLabel(edition: AppEdition): "Core" | "AI" {
-  return edition === "ai" ? "AI" : "Core";
-}
-
 /**
  * Single projection shared by the shelf settings drawer and the mobile reader
  * "more" layer. Native sessions only trust the handshake buildInfo; browser
@@ -52,27 +47,26 @@ function editionLabel(edition: AppEdition): "Core" | "AI" {
  */
 export function projectAboutInfo(
   session: AppBuildSession | null,
-  compiled: { version: string; edition: AppEdition },
+  compiled: { version: string },
 ): AboutProjection | null {
   if (!session) return null;
 
-  const edition = editionLabel(session.edition);
   if (session.source === "desktop") {
     const buildInfo = session.buildInfo;
     if (!buildInfo) return null;
     const platform = PLATFORM_LABELS[session.platform];
     return {
-      productName: appNameForEdition(session.edition),
+      productName: APP_PRODUCT_NAME,
       version: buildInfo.version,
-      edition,
+      edition: "Core",
       channel: session.platform === "web" ? uiText("about.webPreview") : uiText("about.native", { platform }),
     };
   }
 
   return {
-    productName: appNameForEdition(compiled.edition),
+    productName: APP_PRODUCT_NAME,
     version: compiled.version,
-    edition: editionLabel(compiled.edition),
+    edition: "Core",
     channel: uiText("about.webPreview"),
   };
 }
@@ -116,7 +110,7 @@ const EXTERNAL = <svg className="shelf-settings-row-chevron" width="15" height="
 
 /** This build's version, or null when the build session is unreadable (the touch settings row). */
 export function aboutVersion(): string | null {
-  return projectAboutInfo(getAppBuildSession(), { version: APP_VERSION, edition: APP_EDITION })?.version ?? null;
+  return projectAboutInfo(getAppBuildSession(), { version: APP_VERSION })?.version ?? null;
 }
 
 /**
@@ -149,10 +143,7 @@ export function AboutInfo({ children, initialSponsorsOpen = false, sponsorsOpenR
     if (sponsorsOpenRequestNonce !== undefined && sponsorsOpenRequestNonce > 0) setSponsorsOpen(true);
   }, [sponsorsOpenRequestNonce]);
 
-  const projection = projectAboutInfo(getAppBuildSession(), {
-    version: APP_VERSION,
-    edition: APP_EDITION,
-  });
+  const projection = projectAboutInfo(getAppBuildSession(), { version: APP_VERSION });
   const currentRelease = projection ? findReleaseNote(projection.version) : undefined;
   const hasReleaseNotes = Boolean(currentRelease && currentRelease.items.length > 0);
   const meta = projection ? [t("about.version", { version: projection.version }), projection.edition, projection.channel] : [];
@@ -166,7 +157,7 @@ export function AboutInfo({ children, initialSponsorsOpen = false, sponsorsOpenR
           </svg>
         </span>
         <div className="about-identity-text">
-          <div className="about-product">{projection?.productName ?? appNameForEdition(APP_EDITION)}</div>
+          <div className="about-product">{projection?.productName ?? APP_PRODUCT_NAME}</div>
           <div className="about-meta">{projection ? meta.join(" · ") : t("about.unavailable")}</div>
         </div>
       </div>

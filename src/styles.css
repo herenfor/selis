@@ -470,9 +470,7 @@ select option {
 
 .menu-backdrop,
 .search-backdrop,
-
-.log-backdrop,
-.ai-backdrop {
+.log-backdrop {
   position: fixed;
   inset: 0;
   z-index: calc(var(--z-ui-drawer) - 10);

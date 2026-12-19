@@ -9,7 +9,7 @@ const styles = read(import.meta.glob("../**/*.css"));
 const sources = read(import.meta.glob(["../**/*.{ts,tsx}", "!../**/*.test.{ts,tsx}"]));
 
 /** Known literals still to move onto the tokens (ER-0041); this list only shrinks. */
-const RADIUS_EXCEPTIONS = new Set(["../features/ai/ui/ai.css", "../features/ai/companion/companion.css"]);
+const RADIUS_EXCEPTIONS = new Set<string>();
 /** Set where this scan cannot see it: inside the book's iframe, or reserved for a reading font. */
 const RUNTIME_VARIABLES = new Set(["--font-reading", "--reader-fill-height"]);
 

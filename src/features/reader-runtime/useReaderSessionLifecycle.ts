@@ -128,7 +128,6 @@ export interface UseReaderSessionLifecycleOptions {
   readonly foreground: ReaderForeground;
   readonly foregroundRef: MutableRefObject<ReaderForeground>;
   readonly setForeground: Dispatch<SetStateAction<ReaderForeground>>;
-  readonly assistantOpen: boolean;
   readonly mobileMoreOpen: boolean;
   readonly overlayHoverRef: MutableRefObject<boolean>;
   readonly closeForeground: () => void;
@@ -229,7 +228,6 @@ export function useReaderSessionLifecycle({
   foreground,
   foregroundRef,
   setForeground,
-  assistantOpen,
   mobileMoreOpen,
   overlayHoverRef,
   closeForeground,
@@ -332,7 +330,7 @@ export function useReaderSessionLifecycle({
   const androidRuntime = runtime.platform === "android";
   const panelWarmup = usePanelPaintWarmup(
     view === "reader" && ready && readerDisplayReady && !readerOpeningVisible && openingPanels.done &&
-      foreground.kind === "none" && !mobileMoreOpen && !assistantOpen && !shelfReturning,
+      foreground.kind === "none" && !mobileMoreOpen && !shelfReturning,
     [
       ...(!androidRuntime
         ? []

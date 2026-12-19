@@ -1,7 +1,7 @@
 import { createElement, useRef, useState } from "react";
 import { describe, expect, it, vi } from "vitest";
-import type { LibrarySearchBook, LibrarySearchSnapshot } from "../features/ai/indexing/librarySearchRuntime";
-import { CORPUS_CONCURRENCY_STORAGE_KEY } from "../features/ai/indexing/corpusConcurrencyPreference";
+import type { LibrarySearchBook, LibrarySearchSnapshot } from "../features/library-search/librarySearchRuntime";
+import { CORPUS_CONCURRENCY_STORAGE_KEY } from "../features/library-search/corpusConcurrencyPreference";
 import { getRuntimeCapabilities } from "../platform/runtimeCapabilities";
 import { createReactDomHarness } from "../test/reactDomHarness";
 import type { ShelfEntry } from "./shelf";
@@ -9,7 +9,7 @@ import { useShelfSearchMode, useLibrarySearchRuntime, useLibrarySearchBooks,
   useLibrarySearchResults, useLibrarySearchActions } from "./useLibrarySearch";
 
 const ports = vi.hoisted(() => ({ create: vi.fn(), store: vi.fn(), bridge: vi.fn() }));
-vi.mock("../features/ai/indexing/librarySearchRuntime", () => ({ createDefaultLibrarySearchRuntime: ports.create }));
+vi.mock("../features/library-search/librarySearchRuntime", () => ({ createDefaultLibrarySearchRuntime: ports.create }));
 // Native archive channels exist only inside Tauri.
 vi.mock("./shelf", async (original) => ({ ...await original<typeof import("./shelf")>(), getShelfStore: ports.store, isTauriEnv: () => true }));
 vi.mock("../platform/archiveWorkerBridge", () => ({ serveArchivePort: ports.bridge }));

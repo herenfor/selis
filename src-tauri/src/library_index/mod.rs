@@ -1,0 +1,886 @@
+//! Shared SQLite full-text index/cache (under the historical `ai` path).
+//!
+//! The on-disk database directory and file names are unchanged so existing
+//! users keep their index and cache-directory settings.
+
+mod cache_settings;
+mod cache_repair;
+mod store;
+mod task;
+
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use tauri::{AppHandle, Manager};
+pub(crate) use store::{normalize_content_hash, AiStore};
+pub(crate) use task::TaskState;
+#[cfg(test)]
+use task::TaskTransition;
+
+/// Lazily initialized so command registration does not require an app path
+/// during builder construction. This is never part of linked-library state.
+pub(crate) struct LibraryIndexState {
+    store: Mutex<Option<Arc<AiStore>>>,
+    cache_settings: Mutex<CacheSettingsRuntime>,
+    cache_settings_write: Mutex<()>,
+}
+
+#[derive(Debug, Clone)]
+struct RuntimeCacheChoice {
+    directory: PathBuf,
+    fallback_reason: Option<String>,
+}
+
+#[derive(Debug, Default)]
+struct CacheSettingsRuntime {
+    initialized: bool,
+    startup_base: Option<PathBuf>,
+    config_error: Option<String>,
+    configured_base: Option<PathBuf>,
+    active: Option<RuntimeCacheChoice>,
+}
+
+impl CacheSettingsRuntime {
+    fn capture(&mut self, loaded: cache_settings::StartupCacheSettings) {
+        if self.initialized {
+            return;
+        }
+        self.initialized = true;
+        self.startup_base = loaded.base_directory.clone();
+        self.configured_base = loaded.base_directory;
+        self.config_error = loaded.config_error;
+    }
+
+    fn resolve_once(
+        &mut self,
+        default_directory: &Path,
+        native_identifier: &str,
+    ) -> RuntimeCacheChoice {
+        if let Some(active) = self.active.as_ref() {
+            return active.clone();
+        }
+        let active = if let Some(error) = self.config_error.clone() {
+            RuntimeCacheChoice {
+                directory: default_directory.to_path_buf(),
+                fallback_reason: Some(error),
+            }
+        } else if let Some(base) = self.startup_base.as_ref() {
+            let requested = cache_settings::custom_cache_directory(base, native_identifier)
+                .and_then(|directory| {
+                    cache_settings::prepare_custom_cache_directory(&directory).map(|()| directory)
+                });
+            match requested {
+                Ok(directory) => RuntimeCacheChoice {
+                    directory,
+                    fallback_reason: None,
+                },
+                Err(reason) => RuntimeCacheChoice {
+                    directory: default_directory.to_path_buf(),
+                    fallback_reason: Some(reason),
+                },
+            }
+        } else {
+            RuntimeCacheChoice {
+                directory: default_directory.to_path_buf(),
+                fallback_reason: None,
+            }
+        };
+        self.active = Some(active.clone());
+        active
+    }
+
+    fn restart_required(&self) -> bool {
+        self.startup_base != self.configured_base
+    }
+}
+
+impl Default for LibraryIndexState {
+    fn default() -> Self {
+        Self {
+            store: Mutex::new(None),
+            cache_settings: Mutex::new(CacheSettingsRuntime::default()),
+            cache_settings_write: Mutex::new(()),
+        }
+    }
+}
+
+impl LibraryIndexState {
+    /// Capture the saved path choice before any command can save a new one.
+    /// Startup must not fail because of a malformed settings file; the error
+    /// is surfaced as a visible fallback reason in the cache panel instead.
+    pub(crate) fn capture_startup_cache_choice(&self, app: &AppHandle) {
+        let loaded = match app.path().app_data_dir() {
+            Ok(app_data_dir) => cache_settings::load_startup_settings(&app_data_dir),
+            Err(error) => cache_settings::StartupCacheSettings {
+                base_directory: None,
+                config_error: Some(format!("无法取得应用数据目录以读取缓存设置：{error}")),
+            },
+        };
+        if let Ok(mut runtime) = self.cache_settings.lock() {
+            runtime.capture(loaded);
+        }
+    }
+
+    fn app_data_dir(app: &AppHandle) -> Result<PathBuf, String> {
+        app.path()
+            .app_data_dir()
+            .map_err(|error| format!("无法取得应用数据目录：{error}"))
+    }
+
+    fn native_identifier(app: &AppHandle) -> String {
+        app.config().identifier.clone()
+    }
+
+    fn ensure_startup_cache_captured(&self, app_data_dir: &Path) -> Result<(), String> {
+        let mut runtime = self
+            .cache_settings
+            .lock()
+            .map_err(|_| "AI 缓存设置状态锁已损坏".to_string())?;
+        if !runtime.initialized {
+            runtime.capture(cache_settings::load_startup_settings(app_data_dir));
+        }
+        Ok(())
+    }
+
+    fn resolve_active_cache(&self, app: &AppHandle) -> Result<RuntimeCacheChoice, String> {
+        let app_data_dir = Self::app_data_dir(app)?;
+        self.ensure_startup_cache_captured(&app_data_dir)?;
+        let identifier = Self::native_identifier(app);
+        let default_directory = AiStore::default_cache_directory(&app_data_dir);
+        let mut runtime = self
+            .cache_settings
+            .lock()
+            .map_err(|_| "AI 缓存设置状态锁已损坏".to_string())?;
+        Ok(runtime.resolve_once(&default_directory, &identifier))
+    }
+
+    fn store_snapshot(&self) -> Result<Option<Arc<AiStore>>, String> {
+        let slot = self
+            .store
+            .lock()
+            .map_err(|_| "AI 存储状态锁已损坏".to_string())?;
+        Ok(slot.as_ref().map(Arc::clone))
+    }
+
+    fn existing_cache_store(&self, app: &AppHandle) -> Result<Option<Arc<AiStore>>, String> {
+        if let Some(store) = self.store_snapshot()? {
+            return Ok(Some(store));
+        }
+        let active = self.resolve_active_cache(app)?;
+        let database_path = AiStore::database_path_in(&active.directory);
+        if !database_path.exists() {
+            return Ok(None);
+        }
+        Ok(Some(self.ensure(app)?))
+    }
+
+    fn reset_index_cache_in(&self, directory: &Path) -> Result<(), String> {
+        // The same publication gate owns open and reset. No new command can
+        // acquire the old store while its connections are being replaced.
+        let mut slot = self
+            .store
+            .lock()
+            .map_err(|_| "AI 存储状态锁已损坏".to_string())?;
+        if let Some(store) = slot.as_ref() {
+            if Arc::strong_count(store) != 1 {
+                return Err("索引缓存正在使用，请停止索引或等待当前查询结束后重试".into());
+            }
+            store.ensure_cache_reset_idle()?;
+        }
+        drop(slot.take());
+        *slot = Some(Arc::new(cache_repair::reset(directory)?));
+        Ok(())
+    }
+    fn ensure(&self, app: &AppHandle) -> Result<Arc<AiStore>, String> {
+        if let Some(store) = self.store_snapshot()? {
+            return Ok(store);
+        }
+        let app_data_dir = Self::app_data_dir(app)?;
+        let active = self.resolve_active_cache(app)?;
+        self.ensure_store_in(&app_data_dir, &active.directory)
+    }
+
+    fn get_or_initialize_store(
+        &self,
+        open: impl FnOnce() -> Result<AiStore, String>,
+    ) -> Result<Arc<AiStore>, String> {
+        // Opening also migrates and reclaims interrupted tasks. Keep the gate
+        // until publication so a second opener cannot pause new live work.
+        let mut slot = self
+            .store
+            .lock()
+            .map_err(|_| "AI 存储状态锁已损坏".to_string())?;
+        if let Some(existing) = slot.as_ref() {
+            return Ok(Arc::clone(existing));
+        }
+        let store = Arc::new(open()?);
+        *slot = Some(Arc::clone(&store));
+        Ok(store)
+    }
+
+    fn ensure_store_in(
+        &self,
+        app_data_dir: &Path,
+        cache_directory: &Path,
+    ) -> Result<Arc<AiStore>, String> {
+        self.get_or_initialize_store(|| {
+            match AiStore::open_with_cache_directory(cache_directory) {
+                Ok(store) => Ok(store),
+                Err(open_error) => {
+                    let default_directory = AiStore::default_cache_directory(app_data_dir);
+                    if cache_directory == default_directory {
+                        return Err(open_error);
+                    }
+                    // A path can disappear after the first status read. Recheck
+                    // path access only; a valid path whose schema is unusable
+                    // stays an error and is never disguised as a directory fallback.
+                    let Err(path_error) =
+                        cache_settings::prepare_custom_cache_directory(cache_directory)
+                    else {
+                        return Err(open_error);
+                    };
+                    let store =
+                        AiStore::open_with_cache_directory(&default_directory)?;
+                    let mut runtime = self
+                        .cache_settings
+                        .lock()
+                        .map_err(|_| "AI 缓存设置状态锁已损坏".to_string())?;
+                    runtime.active = Some(RuntimeCacheChoice {
+                        directory: default_directory,
+                        fallback_reason: Some(path_error),
+                    });
+                    Ok(store)
+                }
+            }
+        })
+    }
+
+    /// Remove book-scoped index data only when the cache already exists.
+    /// Deleting a shelf record must not initialize an unused database.
+    pub(crate) fn cleanup_books_if_present(
+        &self,
+        app: &AppHandle,
+        content_hashes: &[String],
+    ) -> Result<(), String> {
+        let app_data_dir = Self::app_data_dir(app)?;
+        let active = self.resolve_active_cache(app)?;
+        self.cleanup_books_if_present_in(app_data_dir, &active.directory, content_hashes)
+    }
+
+    fn cleanup_books_if_present_in(
+        &self,
+        app_data_dir: impl AsRef<Path>,
+        cache_directory: &Path,
+        content_hashes: &[String],
+    ) -> Result<(), String> {
+        let app_data_dir = app_data_dir.as_ref();
+        let hashes = content_hashes
+            .iter()
+            .map(|hash| normalize_content_hash(hash))
+            .collect::<Result<Vec<_>, _>>()?;
+        if hashes.is_empty() {
+            return Ok(());
+        }
+        let store = if let Some(store) = self.store_snapshot()? {
+            store
+        } else {
+            let database_path = AiStore::database_path_in(cache_directory);
+            if !database_path.exists() {
+                return Ok(());
+            }
+            self.ensure_store_in(app_data_dir, cache_directory)?
+        };
+        store.delete_books_derived_data(&hashes)
+    }
+
+    #[cfg(test)]
+    fn cleanup_books_if_present_at(
+        &self,
+        app_data_dir: impl AsRef<Path>,
+        content_hashes: &[String],
+    ) -> Result<(), String> {
+        let default_directory = AiStore::default_cache_directory(app_data_dir.as_ref());
+        self.cleanup_books_if_present_in(app_data_dir, &default_directory, content_hashes)
+    }
+
+    fn cache_storage_status_impl(&self, app: &AppHandle) -> Result<CacheStorageStatus, String> {
+        let active = self.resolve_active_cache(app)?;
+        let (configured_base_directory, restart_required) = {
+            let runtime = self
+                .cache_settings
+                .lock()
+                .map_err(|_| "AI 缓存设置状态锁已损坏".to_string())?;
+            (runtime.configured_base.clone(), runtime.restart_required())
+        };
+        let database_path = AiStore::database_path_in(&active.directory);
+        let (total_size_bytes, caches) = if let Some(store) = self.store_snapshot()? {
+            (store.cache_database_size()?, store.list_cache_statuses()?)
+        } else if database_path.exists() {
+            let store = self.ensure(app)?;
+            (store.cache_database_size()?, store.list_cache_statuses()?)
+        } else {
+            (0, vec![AiStore::empty_full_text_cache_status()])
+        };
+        // The first open may have fallen back after a path went offline.
+        let active = self.resolve_active_cache(app)?;
+        Ok(CacheStorageStatus {
+            active_directory: active.directory.to_string_lossy().into_owned(),
+            configured_base_directory: configured_base_directory
+                .map(|path| path.to_string_lossy().into_owned()),
+            restart_required,
+            fallback_reason: active.fallback_reason,
+            total_size_bytes,
+            caches,
+        })
+    }
+
+    fn cache_storage_set_directory_impl(
+        &self,
+        app: &AppHandle,
+        base_directory: Option<String>,
+    ) -> Result<CacheStorageStatus, String> {
+        if base_directory.is_some() && !cache_settings::custom_directory_supported() {
+            return Err("当前平台不支持自定义缓存目录".into());
+        }
+        let app_data_dir = Self::app_data_dir(app)?;
+        self.ensure_startup_cache_captured(&app_data_dir)?;
+        let new_base = match base_directory.as_deref() {
+            Some(raw) => Some(cache_settings::normalize_base_directory(raw)?),
+            None => None,
+        };
+        if let Some(base) = new_base.as_ref() {
+            let requested =
+                cache_settings::custom_cache_directory(base, &Self::native_identifier(app))?;
+            cache_settings::prepare_custom_cache_directory(&requested)?;
+        }
+        let _guard = self
+            .cache_settings_write
+            .lock()
+            .map_err(|_| "AI 缓存设置写入锁已损坏".to_string())?;
+        cache_settings::save_settings(&app_data_dir, new_base.as_deref())?;
+        {
+            let mut runtime = self
+                .cache_settings
+                .lock()
+                .map_err(|_| "AI 缓存设置状态锁已损坏".to_string())?;
+            runtime.configured_base = new_base;
+        }
+        self.cache_storage_status_impl(app)
+    }
+}
+
+impl Drop for LibraryIndexState {
+    fn drop(&mut self) {
+        let Some(store) = self.store.get_mut().ok().and_then(Option::take) else {
+            return;
+        };
+        store.reclaim_active_jobs();
+    }
+}
+
+/// Test-only projection of the cache database an opened store points at.
+#[cfg(test)]
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AiStorageStatus {
+    pub root_name: String,
+    pub database_name: String,
+    pub schema_version: u32,
+    pub books: u64,
+    pub chunks: u64,
+    pub jobs: u64,
+}
+
+/// Rebuildable derived data exposed to the cache management UI.
+///
+/// This boundary deliberately excludes shelf records, source EPUBs, reading
+/// state, bookmarks, notes, settings and fonts.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AiCacheStatus {
+    pub kind: String,
+    pub display_name: String,
+    pub item_count: u64,
+    pub size_bytes: Option<u64>,
+    pub updated_at: u64,
+    pub state: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CacheStorageStatus {
+    pub active_directory: String,
+    pub configured_base_directory: Option<String>,
+    pub restart_required: bool,
+    pub fallback_reason: Option<String>,
+    pub total_size_bytes: u64,
+    pub caches: Vec<AiCacheStatus>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AiIndexStatus {
+    pub content_hash: String,
+    pub parser_version: String,
+    pub normalizer_version: String,
+    pub chunker_version: String,
+    pub chunk_count: u64,
+    pub updated_at: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AiJob {
+    pub id: String,
+    pub kind: String,
+    pub content_hash: Option<String>,
+    pub state: TaskState,
+    pub progress: f64,
+    pub error: Option<String>,
+    pub cancel_requested: bool,
+    pub created_at_ms: u64,
+    pub updated_at_ms: u64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AiIndexBookInput {
+    pub content_hash: String,
+    pub title: String,
+    pub creator: String,
+    pub language: Option<String>,
+    pub parser_version: String,
+    pub normalizer_version: String,
+    pub chunker_version: String,
+    pub chunks: Vec<AiIndexChunkInput>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AiIndexChunkInput {
+    pub chunk_id: String,
+    pub spine_index: u32,
+    pub chapter_path: String,
+    pub chapter_title: Option<String>,
+    pub content_type: String,
+    pub original_text: String,
+    pub normalized_text: String,
+    pub anchor_json: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AiIndexStageBeginInput {
+    pub content_hash: String,
+    pub title: String,
+    pub creator: String,
+    pub language: Option<String>,
+    pub parser_version: String,
+    pub normalizer_version: String,
+    pub chunker_version: String,
+    pub expected_chunks: Option<u32>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AiIndexStageAppendInput {
+    pub staging_id: String,
+    pub chunks: Vec<AiIndexChunkInput>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AiSearchInput {
+    pub query: String,
+    pub limit: Option<u32>,
+    pub content_hash: Option<String>,
+    pub content_type: Option<String>,
+    pub title: Option<String>,
+    pub creator: Option<String>,
+    pub chapter_path: Option<String>,
+    pub parser_version: Option<String>,
+    pub normalizer_version: Option<String>,
+    pub chunker_version: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AiSearchHit {
+    pub content_hash: String,
+    pub title: String,
+    pub creator: String,
+    pub language: Option<String>,
+    pub chunk_id: String,
+    pub spine_index: u32,
+    pub chapter_path: String,
+    pub chapter_title: Option<String>,
+    pub content_type: String,
+    pub original_text: String,
+    pub normalized_text: String,
+    pub anchor_json: String,
+}
+
+async fn with_store<T: Send + 'static>(
+    app: AppHandle,
+    work: impl FnOnce(&AiStore) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    crate::blocking_cmd::run_blocking_with_context("索引存储任务失败", move || {
+        let store = app.state::<LibraryIndexState>().ensure(&app)?;
+        work(&store)
+    }).await
+}
+
+#[tauri::command]
+pub(crate) async fn ai_index_clear_all(app: AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<LibraryIndexState>().ensure(&app)?.clear_all_indexes()
+    })
+    .await
+    .map_err(|error| format!("AI 清理线程失败：{error}"))?
+}
+
+#[tauri::command]
+pub(crate) async fn ai_index_replace(
+    app: AppHandle,
+    input: AiIndexBookInput,
+) -> Result<u64, String> {
+    with_store(app, move |store| store.replace_book_index(input)).await
+}
+
+#[tauri::command]
+pub(crate) async fn ai_index_begin(
+    app: AppHandle,
+    input: AiIndexStageBeginInput,
+) -> Result<String, String> {
+    with_store(app, move |store| store.begin_index_stage(input)).await
+}
+
+#[tauri::command]
+pub(crate) async fn ai_index_append(
+    app: AppHandle,
+    input: AiIndexStageAppendInput,
+) -> Result<u64, String> {
+    with_store(app, move |store| store.append_index_stage(input)).await
+}
+
+#[tauri::command]
+pub(crate) async fn ai_index_commit(
+    app: AppHandle,
+    staging_id: String,
+) -> Result<u64, String> {
+    with_store(app, move |store| store.commit_index_stage(&staging_id)).await
+}
+
+#[tauri::command]
+pub(crate) async fn ai_index_abort(
+    app: AppHandle,
+    staging_id: String,
+) -> Result<(), String> {
+    with_store(app, move |store| store.abort_index_stage(&staging_id)).await
+}
+
+#[tauri::command]
+pub(crate) async fn ai_index_status(app: AppHandle) -> Result<Vec<AiIndexStatus>, String> {
+    with_store(app, AiStore::list_index_status).await
+}
+
+#[tauri::command]
+pub(crate) async fn ai_cache_status(app: AppHandle) -> Result<Vec<AiCacheStatus>, String> {
+    with_store(app, AiStore::list_cache_statuses).await
+}
+
+#[tauri::command]
+pub(crate) async fn ai_cache_clear(app: AppHandle, kind: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if kind.trim() != store::FULL_TEXT_INDEX_CACHE_KIND {
+            return Err(format!("不支持清理 AI 缓存类型：{kind}"));
+        }
+        let state = app.state::<LibraryIndexState>();
+        let Some(store) = state.existing_cache_store(&app)? else {
+            return Ok(());
+        };
+        store.clear_cache(&kind)
+    })
+    .await
+    .map_err(|error| format!("AI 清理线程失败：{error}"))?
+}
+
+#[tauri::command]
+pub(crate) async fn cache_storage_reset_indexes(app: AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<LibraryIndexState>();
+        let active = state.resolve_active_cache(&app)?;
+        state.reset_index_cache_in(&active.directory)
+    })
+    .await
+    .map_err(|error| format!("索引缓存重置线程失败：{error}"))?
+}
+
+#[tauri::command]
+pub(crate) async fn cache_storage_get_status(app: AppHandle) -> Result<CacheStorageStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<LibraryIndexState>().cache_storage_status_impl(&app)
+    })
+    .await
+    .map_err(|error| format!("缓存状态读取线程失败：{error}"))?
+}
+
+#[tauri::command]
+pub(crate) async fn cache_storage_set_directory(
+    app: AppHandle,
+    base_directory: Option<String>,
+) -> Result<CacheStorageStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<LibraryIndexState>()
+            .cache_storage_set_directory_impl(&app, base_directory)
+    })
+    .await
+    .map_err(|error| format!("缓存设置保存线程失败：{error}"))?
+}
+
+#[tauri::command]
+pub(crate) async fn ai_search(
+    app: AppHandle,
+    input: AiSearchInput,
+) -> Result<Vec<AiSearchHit>, String> {
+    with_store(app, move |store| store.search(input)).await
+}
+
+#[tauri::command]
+pub(crate) async fn ai_task_acquire_library_index(app: AppHandle) -> Result<AiJob, String> {
+    with_store(app, AiStore::acquire_library_index_task).await
+}
+
+#[tauri::command]
+pub(crate) async fn text_index_task_list(app: AppHandle) -> Result<Vec<AiJob>, String> {
+    with_store(app, |store| store.list_tasks_of_kind(Some(store::LIBRARY_TEXT_INDEX_TASK_KIND))).await
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub(crate) enum TextIndexUpdate {
+    Progress { progress: f64 },
+    Complete,
+    Fail { error: String },
+    Cancel,
+}
+
+#[tauri::command]
+pub(crate) async fn text_index_task_update(
+    app: AppHandle,
+    id: String,
+    update: TextIndexUpdate,
+) -> Result<AiJob, String> {
+    with_store(app, move |store| store.update_text_index_task(&id, update)).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static TEST_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+    fn test_root() -> std::path::PathBuf {
+        std::env::temp_dir().join(format!(
+            "epub-reader-ai-state-test-{}-{}",
+            std::process::id(),
+            TEST_SEQUENCE.fetch_add(1, Ordering::Relaxed)
+        ))
+    }
+
+    #[test]
+    fn cache_settings_review_freezes_startup_and_keeps_unavailable_selection() {
+        let root = test_root();
+        let default_directory = root.join("default");
+        let chosen_a = root.join("chosen-a");
+        let chosen_b = root.join("chosen-b");
+        let identifier = "dev.epubreader.test";
+
+        let mut runtime = CacheSettingsRuntime::default();
+        runtime.capture(super::cache_settings::StartupCacheSettings {
+            base_directory: Some(chosen_a.clone()),
+            config_error: None,
+        });
+        let first = runtime.resolve_once(&default_directory, identifier);
+        assert_eq!(
+            first.directory,
+            chosen_a.join(identifier).join("reader-cache-v1")
+        );
+        assert!(first.fallback_reason.is_none());
+        assert!(!runtime.restart_required());
+
+        // Saving a new selection after the runtime choice was resolved only
+        // updates the next-start value; this process keeps the first choice.
+        runtime.configured_base = Some(chosen_b.clone());
+        assert!(runtime.restart_required());
+        let still_frozen = runtime.resolve_once(&default_directory, identifier);
+        assert_eq!(still_frozen.directory, first.directory);
+
+        // A new process captures the saved value and uses it.
+        let mut next_process = CacheSettingsRuntime::default();
+        next_process.capture(super::cache_settings::StartupCacheSettings {
+            base_directory: Some(chosen_b.clone()),
+            config_error: None,
+        });
+        let restarted = next_process.resolve_once(&default_directory, identifier);
+        assert_eq!(
+            restarted.directory,
+            chosen_b.join(identifier).join("reader-cache-v1")
+        );
+
+        // A path that cannot host the app-owned child falls back to the
+        // default for this run while retaining the saved selection for later.
+        let blocker = root.join("blocker-file");
+        fs::write(&blocker, b"not a directory").unwrap();
+        let mut invalid = CacheSettingsRuntime::default();
+        super::cache_settings::save_settings(&root, Some(&blocker)).unwrap();
+        let loaded = super::cache_settings::load_startup_settings(&root);
+        assert_eq!(loaded.base_directory.as_ref(), Some(&blocker));
+        assert!(loaded.config_error.is_none());
+        invalid.capture(loaded);
+        let fallback = invalid.resolve_once(&default_directory, identifier);
+        assert_eq!(fallback.directory, default_directory);
+        assert!(fallback.fallback_reason.is_some());
+        assert_eq!(invalid.configured_base.as_ref(), Some(&blocker));
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn index_cache_reset_waits_for_owners_and_unfinished_work() {
+        let root = test_root();
+        let state = LibraryIndexState::default();
+        let directory = AiStore::default_cache_directory(&root);
+        let owner = state.ensure_store_in(&root, &directory).unwrap();
+        assert!(state
+            .reset_index_cache_in(&directory)
+            .unwrap_err()
+            .contains("正在使用"));
+        let task = owner
+            .enqueue_task("library-text-index".into(), None)
+            .unwrap();
+        drop(owner);
+        assert!(state
+            .reset_index_cache_in(&directory)
+            .unwrap_err()
+            .contains("未结束任务"));
+        let owner = state.store_snapshot().unwrap().unwrap();
+        owner
+            .transition_task(&task.id, TaskTransition::Cancel)
+            .unwrap();
+        drop(owner);
+        state.reset_index_cache_in(&directory).unwrap();
+        assert_eq!(
+            state
+                .store_snapshot()
+                .unwrap()
+                .unwrap()
+                .status()
+                .unwrap()
+                .books,
+            0
+        );
+        drop(state);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn cache_settings_review_concurrent_open_preserves_running_work() {
+        let root = test_root();
+        let state = Arc::new(LibraryIndexState::default());
+        let starts = Arc::new(std::sync::Barrier::new(5));
+        let opens = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let handles: Vec<_> = (0..4)
+            .map(|_| {
+                let (root, state, starts, opens) = (
+                    root.clone(),
+                    Arc::clone(&state),
+                    Arc::clone(&starts),
+                    Arc::clone(&opens),
+                );
+                std::thread::spawn(move || {
+                    starts.wait();
+                    state
+                        .get_or_initialize_store(|| {
+                            opens.fetch_add(1, Ordering::SeqCst);
+                            let store = AiStore::open(&root)?;
+                            let job = store.enqueue_task("library-text-index".into(), None)?;
+                            store.transition_task(&job.id, TaskTransition::Start)?;
+                            Ok(store)
+                        })
+                        .unwrap()
+                })
+            })
+            .collect();
+        starts.wait();
+        let stores: Vec<_> = handles
+            .into_iter()
+            .map(|handle| handle.join().unwrap())
+            .collect();
+        assert_eq!(opens.load(Ordering::SeqCst), 1);
+        assert!(stores.iter().all(|store| Arc::ptr_eq(store, &stores[0])));
+        let jobs = stores[0].list_tasks().unwrap();
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].state, TaskState::Running);
+        drop(stores);
+        drop(state);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn cache_settings_review_cache_file_access_failure_falls_back() {
+        let root = test_root();
+        let custom = root.join("chosen-cache");
+        fs::create_dir_all(AiStore::database_path_in(&custom)).unwrap();
+        let state = LibraryIndexState::default();
+        let store = state.ensure_store_in(&root, &custom).unwrap();
+        assert!(AiStore::database_path(&root).is_file());
+        assert!(!root.join("ai/metadata.sqlite3").exists());
+        let runtime = state.cache_settings.lock().unwrap();
+        assert_eq!(
+            runtime.active.as_ref().unwrap().directory,
+            AiStore::default_cache_directory(&root)
+        );
+        assert!(runtime.active.as_ref().unwrap().fallback_reason.is_some());
+        drop(runtime);
+        drop(store);
+        drop(state);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn cleanup_if_present_does_not_create_unused_database() {
+        let root = test_root();
+        let state = LibraryIndexState::default();
+        state
+            .cleanup_books_if_present_at(&root, &["a".repeat(64)])
+            .unwrap();
+        assert!(!AiStore::database_path(&root).exists());
+        assert!(!root.exists());
+        drop(state);
+    }
+
+    #[test]
+    fn cleanup_if_present_deletes_existing_book_rows() {
+        let root = test_root();
+        let hash = "a".repeat(64);
+        let store = AiStore::open(&root).unwrap();
+        store.insert_book_for_test(&hash).unwrap();
+        store
+            .enqueue_task("index".into(), Some(hash.clone()))
+            .unwrap();
+        drop(store);
+
+        let state = LibraryIndexState::default();
+        state.cleanup_books_if_present_at(&root, &[hash]).unwrap();
+        let store = AiStore::open(&root).unwrap();
+        let status = store.status().unwrap();
+        assert_eq!(status.books, 0);
+        assert_eq!(status.chunks, 0);
+        assert_eq!(status.jobs, 0);
+        drop(store);
+        drop(state);
+        fs::remove_dir_all(root).unwrap();
+    }
+}

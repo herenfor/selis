@@ -38,7 +38,6 @@ export function readerForegroundSurfaces(foreground: ReaderForeground) {
   const searchOpen = foreground.kind === "panel" && foreground.panel === "search";
   const notesOpen = foreground.kind === "panel" && foreground.panel === "notes";
   const logOpen = foreground.kind === "panel" && foreground.panel === "log";
-  const assistantOpen = foreground.kind === "panel" && foreground.panel === "assistant";
   const readingSettingsOpen = foreground.kind === "panel" && foreground.panel === "reading";
 
   const selectionContext = foreground.kind === "transient" && foreground.transient === "selection"
@@ -59,7 +58,7 @@ export function readerForegroundSurfaces(foreground: ReaderForeground) {
 
   return {
     menuOpen, fontSettingsOpen, displaySettingsOpen, moreSettingsOpen, tocOpen, bookmarkMenuOpen,
-    searchOpen, notesOpen, logOpen, assistantOpen, readingSettingsOpen,
+    searchOpen, notesOpen, logOpen, readingSettingsOpen,
     selectionContext, footnote, noteComposer, shareDraft, bookWarning,
   };
 }

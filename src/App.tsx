@@ -3,7 +3,6 @@ import { linearChapterTotal } from "./core/book";
 import type { Stamp } from "./core/portableState/portable-register-core";
 import type { ChapterState } from "./render/paginator";
 import { getRuntimeCapabilities } from "./platform/runtimeCapabilities";
-import { IS_AI_EDITION } from "./config/edition";
 import { useReadingProgressState } from "./features/reader-runtime/readingProgressController";
 import type { ProgressFlushReason } from "./features/reader-runtime/readingProgressStore";
 import {
@@ -272,7 +271,7 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
     onPageStatePublishedRef, onDisplayReadyProgressRef, onFlushProgressRef, persistShelfProgressRef,
     isSidebarOpen: chrome.isSidebarOpen, sidebarNavigationMemoryRef: chrome.sidebarNavigationMemoryRef,
     bookContentPermissions: chrome.bookContentPermissions, foreground, foregroundRef, setForeground,
-    assistantOpen: surfaces.assistantOpen, mobileMoreOpen, overlayHoverRef,
+    mobileMoreOpen, overlayHoverRef,
     closeForeground: foregroundActions.closeForeground, confirmNoteDiscard: foregroundActions.confirmNoteDiscard, closeImageOverlay: chrome.closeImageOverlay,
     readerHistory, setReaderHistory, lastStablePositionRef, setRuntimeIssues,
     setSearchQuery: searchCore.readerSearchState.setSearchQuery,
@@ -327,7 +326,7 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
     runtime, view, viewRef, ready, book, currentShelfId, spineIndex, spineLinear: countsAndAxis.spineLinear,
     tocSpineLabels: countsAndAxis.tocSpineLabels, settings, tapRegions: chrome.tapRegions, mobileChrome,
     readerToolsVisible, setReaderToolsVisible, setMobileMoreOpen, foreground, foregroundRef,
-    menuOpen: surfaces.menuOpen, mobileMoreOpen, searchOpen: surfaces.searchOpen, assistantOpen: surfaces.assistantOpen,
+    menuOpen: surfaces.menuOpen, mobileMoreOpen, searchOpen: surfaces.searchOpen,
     readingSettingsOpen: surfaces.readingSettingsOpen, isSidebarOpen: chrome.isSidebarOpen,
     // Desktop reads beside the pinned drawer; phone chrome keeps its overlay behavior.
     dockedSidebarVisible: chrome.isDockedSidebarVisible && !mobileChrome,
@@ -412,7 +411,7 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
     >
       <TitleBar
         view={spaces.activeLetter ? "letter" : shelfReturn.chromeView}
-        title={spaces.activeLetter ? spaces.letterTitle : view === "reader" ? (ready ? book!.metadata.title : (book?.metadata.title ?? "")) : `${t("appUi.appName")}${IS_AI_EDITION ? " AI" : ""}`}
+        title={spaces.activeLetter ? spaces.letterTitle : view === "reader" ? (ready ? book!.metadata.title : (book?.metadata.title ?? "")) : t("appUi.appName")}
         author={view === "reader" && ready ? book!.metadata.creator : undefined}
         chapterTitle={view === "reader" && ready ? countsAndAxis.chapterBaseLabel : undefined}
         progressStore={view === "reader" && ready ? progressStore : undefined}
@@ -445,8 +444,6 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
         onHistoryForward={interactions.historyForwardPlace !== null ? interactions.goHistoryForward : undefined}
         historyBackLabel={interactions.historyBackPlace ?? undefined}
         historyForwardLabel={interactions.historyForwardPlace ?? undefined}
-        onToggleAssistant={view === "reader" && IS_AI_EDITION && spaces.libraryServices ? interactions.toggleAssistantPanel : undefined}
-        assistantOpen={view === "reader" && surfaces.assistantOpen}
         onToggleReadingSettings={view === "reader" && !mobileChrome ? interactions.toggleReadingSettingsPanel : undefined}
         readingSettingsOpen={view === "reader" && surfaces.readingSettingsOpen}
       />
@@ -501,7 +498,7 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
             onPresentationChange={navigation.handlePresentationChange} onChooseBooks={shelfImports.handleChooseBooks}
             menuOpen={surfaces.menuOpen} displaySettingsOpen={surfaces.displaySettingsOpen}
             fontSettingsOpen={surfaces.fontSettingsOpen} searchOpen={surfaces.searchOpen}
-            assistantOpen={surfaces.assistantOpen} selectionContext={surfaces.selectionContext}
+            selectionContext={surfaces.selectionContext}
             footnote={surfaces.footnote} noteComposer={surfaces.noteComposer} shareDraft={surfaces.shareDraft}
             bookWarning={session.bookWarning} bookWarningReport={session.bookWarningReport}
             openingAa={session.openingPanels.aa} onPrepareAaPanel={session.prepareAaPanel} warming={session.warming}
@@ -512,10 +509,8 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
             requestCloseForeground={foregroundActions.requestCloseForeground}
             showMenuSubview={foregroundActions.showMenuSubview} fontLibrary={chrome.fontLibrary}
             fontNativeDragActive={fontNativeDragActive} readerSearchUi={readerSearchUi}
-            aiRuntimeSnapshot={chrome.aiRuntimeSnapshot} enableAi={chrome.enableAi} disableAi={chrome.disableAi}
-            contentHashByIdRef={contentHashByIdRef} shelfEntries={shelfState.shelfEntries}
-            readerPriorityBusyRef={searchCore.readerPriorityBusyRef} onSearchNavigate={navigation.handleSearchNavigate}
-            onShelfOpen={handleShelfOpen} readerTabsVisible={session.readerTabsVisible} keptTabs={session.keptTabs}
+            shelfEntries={shelfState.shelfEntries}
+            readerTabsVisible={session.readerTabsVisible} keptTabs={session.keptTabs}
             activeGeneration={activeSessionRef.current?.generation ?? 0} readerRef={readerRef}
             onBindTabHandle={session.bindTabHandle} onBackgroundPageState={session.recordBackgroundPageState}
             onBackgroundDisplayReady={session.recordBackgroundDisplayReady} sidebarDock={chrome.sidebarDock}
@@ -559,7 +554,7 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
         dockedSidebarWidth={chrome.sidebarWidth}
         menuOpen={surfaces.menuOpen} mobileMoreOpen={mobileMoreOpen} setMobileMoreOpen={setMobileMoreOpen}
         footerControls={interactions.footerControls} platformPrefs={chrome.platformPrefs}
-        libraryServices={spaces.libraryServices} readingSettingsOpen={surfaces.readingSettingsOpen}
+        readingSettingsOpen={surfaces.readingSettingsOpen}
         bookContentPermissions={chrome.bookContentPermissions} setTxtEncodingRevision={setTxtEncodingRevision}
         onShelfOpen={handleShelfOpen} showReaderNotice={chrome.showReaderNotice} openPanel={foregroundActions.openPanel}
         closePanel={foregroundActions.closePanel} logOpen={surfaces.logOpen} logItems={chrome.logItems}

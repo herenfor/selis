@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef } from "react";
-import { APP_EDITION, appNameForEdition } from "../../../config/edition";
+import { APP_PRODUCT_NAME } from "../../../config/edition";
 import type { ReleaseNote, ReleaseNoteCategory } from "../../../config/releaseNotes";
 import {
   BUNDLED_SPONSORS_SNAPSHOT,
@@ -156,7 +156,7 @@ export function WhatsNewDialog(props: WhatsNewDialogProps) {
 
   if (!present) return null;
   const view = lastView.current;
-  const product = appNameForEdition(APP_EDITION);
+  const product = APP_PRODUCT_NAME;
   const snapshot = view.sponsorsSnapshot ?? BUNDLED_SPONSORS_SNAPSHOT;
   const headingYear = view.year ?? snapshotDisplayYear(snapshot, new Date().getFullYear());
   const featured = selectCurrentYearFeaturedSponsors(snapshot, headingYear);

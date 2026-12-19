@@ -38,11 +38,10 @@ export function platformFromTarget(target: string): AppPlatform | null {
 
 /**
  * Frontend output directory policy:
- * - desktop Core/AI keep the existing dist/core and dist/ai paths;
- * - every other edition/platform target gets a sibling directory so one
- *   build's emptyOutDir cannot delete another target's output.
+ * - desktop keeps the existing dist/core path;
+ * - every other platform target gets a sibling directory so one build's
+ *   emptyOutDir cannot delete another target's output.
  */
-export function frontendOutDir(edition: string, platform: AppPlatform): string {
-  if (platform === "windows") return edition === "ai" ? "dist/ai" : "dist/core";
-  return edition === "ai" ? `dist/ai-${platform}` : `dist/core-${platform}`;
+export function frontendOutDir(platform: AppPlatform): string {
+  return platform === "windows" ? "dist/core" : `dist/core-${platform}`;
 }

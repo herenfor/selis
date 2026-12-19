@@ -42,7 +42,6 @@ export interface UseReaderInteractionControlsOptions {
   readonly menuOpen: boolean;
   readonly mobileMoreOpen: boolean;
   readonly searchOpen: boolean;
-  readonly assistantOpen: boolean;
   readonly readingSettingsOpen: boolean;
   readonly isSidebarOpen: boolean;
   /** The open contents sidebar is pinned into the layout, not covering the page. */
@@ -107,7 +106,6 @@ export function useReaderInteractionControls({
   menuOpen,
   mobileMoreOpen,
   searchOpen,
-  assistantOpen,
   readingSettingsOpen,
   isSidebarOpen,
   dockedSidebarVisible,
@@ -188,11 +186,6 @@ export function useReaderInteractionControls({
     if (readingSettingsOpen) closePanel("reading");
     else openPanel("reading");
   }, [closePanel, openPanel, readingSettingsOpen]);
-
-  const toggleAssistantPanel = useCallback((): void => {
-    if (assistantOpen) closePanel("assistant");
-    else openPanel("assistant");
-  }, [assistantOpen, closePanel, openPanel]);
 
   const handleReaderPlainTap = useCallback((): void => {
     if (
@@ -368,7 +361,6 @@ export function useReaderInteractionControls({
     toggleAppearancePanel,
     toggleSearchPanel,
     toggleReadingSettingsPanel,
-    toggleAssistantPanel,
     handleReaderPlainTap,
     revealReaderTools,
     handleOpenMobileMore,

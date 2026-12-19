@@ -39,7 +39,7 @@ const browserSession: AppBuildSession = {
 
 describe("about info projection", () => {
   it("uses handshake buildInfo for native sessions", () => {
-    const result = projectAboutInfo(nativeSession, { version: "0.0.0", edition: "ai" });
+    const result = projectAboutInfo(nativeSession, { version: "0.0.0" });
     expect(result).toMatchObject({
       productName: "SeLis",
       version: "0.2.8",
@@ -49,18 +49,18 @@ describe("about info projection", () => {
   });
 
   it("uses the Vite compile-time version for browser previews", () => {
-    const result = projectAboutInfo(browserSession, { version: "0.2.8", edition: "ai" });
+    const result = projectAboutInfo(browserSession, { version: "0.2.8" });
     expect(result).toMatchObject({
-      productName: "SeLis AI",
+      productName: "SeLis",
       version: "0.2.8",
-      edition: "AI",
+      edition: "Core",
       channel: "Web 预览",
     });
   });
 
   it("never fakes a version without a bootstrap session", () => {
-    expect(projectAboutInfo(null, { version: "0.2.8", edition: "core" })).toBeNull();
-    expect(projectAboutInfo({ ...nativeSession, buildInfo: null } as AppBuildSession, { version: "0.2.8", edition: "core" })).toBeNull();
+    expect(projectAboutInfo(null, { version: "0.2.8" })).toBeNull();
+    expect(projectAboutInfo({ ...nativeSession, buildInfo: null } as AppBuildSession, { version: "0.2.8" })).toBeNull();
   });
 });
 

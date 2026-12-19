@@ -192,19 +192,6 @@ pub(crate) fn close_native_archives<R: tauri::Runtime>(app: &AppHandle<R>, owner
     }
 }
 
-/// Reclaim only handles owned by this capability provider, never the active reader.
-#[cfg(feature = "ai")]
-pub(crate) fn close_tool_archives(app: &AppHandle, ids: Vec<String>) {
-    let removed = {
-        let state = app.state::<NativeArchiveState>();
-        let Ok(mut sessions) = state.0.lock() else { return };
-        ids.into_iter().filter_map(|id| {
-            if sessions.get(&id).is_some_and(|entry| entry.owner == "main") { sessions.shift_remove(&id) } else { None }
-        }).collect::<Vec<_>>()
-    };
-    for entry in removed { entry.session.close(); }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

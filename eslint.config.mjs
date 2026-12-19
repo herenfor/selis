@@ -25,7 +25,7 @@ export default [
   {
     name: "reader/strict-non-ai",
     files: ["src/**/*.{ts,tsx}"],
-    ignores: ["src/features/ai/**", "**/*.test.ts", "src/test/**"],
+    ignores: ["**/*.test.ts", "src/test/**"],
     languageOptions: {
       parser: tsParser,
       parserOptions: { project: "./tsconfig.json", tsconfigRootDir: import.meta.dirname },

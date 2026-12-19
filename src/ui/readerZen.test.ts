@@ -43,11 +43,10 @@ describe("Reader Integrated HeaderBar & Desktop Flow (Packet 3)", () => {
     }
   });
 
-  it("支持渲染全屏沉浸切换按钮与 AI 助手按键", () => {
+  it("支持渲染全屏沉浸切换按钮", () => {
     vi.stubGlobal("window", { __TAURI_INTERNALS__: {} });
     try {
       const onToggleFullscreen = vi.fn();
-      const onToggleAssistant = vi.fn();
 
       const html = renderToStaticMarkup(
         createElement(TitleBar, {
@@ -56,8 +55,6 @@ describe("Reader Integrated HeaderBar & Desktop Flow (Packet 3)", () => {
           chapterTitle: "第一章",
           isFullscreen: true,
           onToggleFullscreen,
-          assistantOpen: false,
-          onToggleAssistant,
         })
       );
 
@@ -65,10 +62,6 @@ describe("Reader Integrated HeaderBar & Desktop Flow (Packet 3)", () => {
       expect(html).toContain("titlebar-fullscreen-btn");
       expect(html).toContain("active"); // isFullscreen 为 true 时具备 active 类
       expect(html).toContain("退出全屏");
-
-      // AI 助手按键
-      expect(html).toContain("titlebar-assistant-btn");
-      expect(html).toContain("AI 助手");
     } finally {
       vi.unstubAllGlobals();
     }

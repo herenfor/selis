@@ -1,6 +1,5 @@
 import { validateAppBuildInfo, type AppBuildInfo } from "../config/appBuildInfo";
 import { getAppBuildSession } from "../config/appBuildSession";
-import { APP_EDITION } from "../config/edition";
 
 /**
  * The environment facts a user may paste into a public issue. Mirrors the
@@ -54,7 +53,7 @@ function pick<T extends string, F extends string>(value: unknown, allowed: reado
 /** Whitelist projection of whatever the native command returned. Throws on a malformed payload. */
 export function projectAppDiagnostics(value: unknown): AppDiagnosticsV1 {
   if (!isRecord(value) || value.schemaVersion !== 1) throw new InvalidDiagnosticsError("schemaVersion");
-  const build = validateAppBuildInfo(value.build, APP_EDITION);
+  const build = validateAppBuildInfo(value.build);
   const runtime = isRecord(value.runtime) ? value.runtime : {};
   let linuxSession: AppDiagnosticsV1["linuxSession"] = null;
   if (value.linuxSession !== null && value.linuxSession !== undefined) {

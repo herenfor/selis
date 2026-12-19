@@ -1233,7 +1233,7 @@ pub(super) fn deletable_sources(app: &AppHandle, hashes: &[String]) -> Result<Ve
 }
 
 fn cleanup_deleted_books(app: &AppHandle, hashes: &[String]) -> Result<(), String> {
-    app.state::<AiState>().cleanup_books_if_present(app, hashes)?;
+    app.state::<LibraryIndexState>().cleanup_books_if_present(app, hashes)?;
     crate::cloud_sync::commands::forget_local_books(app, hashes)
         .map_err(|error| format!("无法清理本机云同步缓存：{:?}", error.code))
 }

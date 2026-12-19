@@ -9,6 +9,7 @@ const { normalizeAppEdition } = await tsImport("../src/config/editionValue.ts", 
 const { normalizeAppPlatform } = await tsImport("../src/config/platformValue.ts", import.meta.url);
 
 const [, , command = "build", rawEdition = "core"] = process.argv;
+// Core is the only supported edition; an explicit argument is still validated.
 const edition = normalizeAppEdition(rawEdition);
 if (!new Set(["dev", "build", "tauri-dev"]).has(command)) throw new Error("command must be dev, build, or tauri-dev");
 // Browser development defaults to web. Production and Tauri dev default to
@@ -18,8 +19,8 @@ const platform = normalizeAppPlatform(process.env.VITE_APP_PLATFORM ?? defaultPl
 
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 // Keep an explicit CARGO_TARGET_DIR from the caller (e.g. the Android build
-// entry point in scripts/build-android.sh) and only fall back to the per-edition
-// desktop default. Desktop build behaviour is unchanged.
+// entry point in scripts/build-android.sh) and only fall back to the desktop
+// default. Desktop build behaviour is unchanged.
 const env = {
   ...process.env,
   VITE_EDITION: edition,
@@ -49,10 +50,13 @@ if (command === "build") {
 }
 if (command === "tauri-dev") {
   // Tauri CLI exposes Cargo features but not Cargo's --no-default-features
-  // flag. Cargo.toml has default = [], so selecting exactly one feature is
+  // flag. Cargo.toml has default = [], so selecting the core feature is
   // sufficient and keeps this argument list valid for Tauri 2.x.
-  const args = ["dev"];
-  if (edition === "ai") args.push("--features", "ai", "--config", "src-tauri/tauri.ai.conf.json");
-  else args.push("--features", "core", "--config", "src-tauri/tauri.core.conf.json");
-  runNode("node_modules/@tauri-apps/cli/tauri.js", args);
+  runNode("node_modules/@tauri-apps/cli/tauri.js", [
+    "dev",
+    "--features",
+    "core",
+    "--config",
+    "src-tauri/tauri.core.conf.json",
+  ]);
 }

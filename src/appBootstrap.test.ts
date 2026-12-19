@@ -57,7 +57,7 @@ describe("application bootstrap", () => {
     let failures = 0;
     const result = await bootstrapApp(root, dependencies({
       isNativeHost: () => true,
-      readBuildInfo: async () => ({ ...buildInfo, edition: APP_EDITION === "core" ? "ai" : "core" }),
+      readBuildInfo: async () => ({ ...buildInfo, edition: "ai" }),
       loadApp: async () => { loads++; return { default: () => null }; },
       mountFailure: () => { failures++; },
     }));

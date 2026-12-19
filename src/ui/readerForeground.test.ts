@@ -31,7 +31,7 @@ describe("reader foreground transitions", () => {
     const search = openReaderPanel(openReaderPanel(none, "toc"), "search");
     expect(search).toEqual({ kind: "panel", panel: "search" });
     expect(openReaderPanel(search, "bookmarks")).toEqual({ kind: "panel", panel: "bookmarks" });
-    expect(openReaderPanel(search, "assistant")).toEqual({ kind: "panel", panel: "assistant" });
+    expect(openReaderPanel(search, "notes")).toEqual({ kind: "panel", panel: "notes" });
   });
 
   it("models fonts as the menu subview", () => {

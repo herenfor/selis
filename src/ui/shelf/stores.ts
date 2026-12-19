@@ -15,14 +15,7 @@ import type { LibraryOrganization, OrganizationCommand, OrganizationEnvelope } f
 import type { ShelfStore, ShelfEntry, ShelfSaveInput, ShelfSaveResult, LinkedImportBatchResult, ShelfProgressPatch, Bookmark, PortableRecordsImportResult } from "./types";
 import { normalizeBookmarkTextAnchor, normalizeShelfEntryTextAnchors } from "./entries";
 
-import { IS_AI_EDITION } from "../../config/edition";
 import { purgeBookCaches } from "./purgeBookCaches";
-
-// Keep the optional module out of the Core import graph, including dynamic chunks.
-const cleanupBrowserPreparation = IS_AI_EDITION
-  ? async (book: string) => (await import("../../features/ai/preparation/browserStore")).deleteBrowserPreparationForBook(book)
-  : null;
-
 
 export const DB_NAME = "epub-reader-shelf";
 export const DB_VERSION = 3;
@@ -347,7 +340,6 @@ export class IndexedDbShelfStore implements ShelfStore {
     try {
       const entry = await reqAsPromise<ShelfEntry | undefined>(db.transaction("meta").objectStore("meta").get(id));
       await purgeBookCaches([entry?.contentHash ?? id, id]);
-      await cleanupBrowserPreparation?.(entry?.contentHash ?? id);
       const tx = db.transaction(["meta", "books", "covers"], "readwrite");
       tx.objectStore("meta").delete(id);
       tx.objectStore("books").delete(id);

@@ -2,7 +2,7 @@ import { buildDocument, MAX_ANCHOR_SNIPPET_CODE_POINTS, normalizeQueryPart } fro
 import { buildExactTextHitsAndPoints, type ExactTextHit } from "../core/exactTextHits";
 import { snippetFor } from "../core/searchMatches";
 import { captureSearchOccurrence, type SearchOccurrence } from "../core/searchOccurrence";
-import type { ResolvedCrossBookSearchHit } from "../features/ai/indexing/indexStore";
+import type { ResolvedCrossBookSearchHit } from "../features/library-search/indexStore";
 import type { SearchPanelResult } from "./SearchPanel";
 
 export interface CrossBookPanelResult extends SearchPanelResult {

@@ -1,7 +1,5 @@
 import {
-  lazy,
   memo,
-  Suspense,
   useCallback,
   useEffect,
   useState,
@@ -14,14 +12,11 @@ import { spineIndexForEntryKey } from "../../core/book";
 import { isExternalUrl, isFragmentOnly } from "../../core/paths";
 import { structureIssueCount, type BookStructureReport } from "../../core/epubValidation";
 import type { Book } from "../../core/types";
-import type { SearchResult } from "../../core/search";
 import type { ResourceServer } from "../../render/resources";
 import type { ChapterState, FootnotePayload, SelectionContextPayload } from "../../render/paginator";
 import { normalizeTurnAnimation, type ReaderSettings } from "../../render/settings";
 import type { ImageViewRequest } from "../../render/imageActivation";
 import type { RuntimeCapabilities } from "../../platform/runtimeCapabilities";
-import { IS_AI_EDITION } from "../../config/edition";
-import type { createEditionAiRuntime } from "../ai/lifecycle/editionRuntime";
 import type { InteractionIdleGate } from "../reader-runtime/interactionIdleGate";
 import type { ChapterShellState } from "../reader-runtime/readingProgressStore";
 import { ReaderTabContainer, type KeptAliveTabSession } from "../reader-runtime/readerTabs";
@@ -73,20 +68,11 @@ import type { useFontLibrary } from "../../ui/useFontLibrary";
 import type { useReaderSettings } from "../../ui/useReaderSettings";
 import type { useReaderSearchController } from "../../ui/useReaderSearchController";
 import type { useReaderPlatformPreferences } from "../../ui/useReaderPlatformPreferences";
-import type { useBookOpen } from "../../ui/useBookOpen";
 import type { useBookImport } from "../../ui/useBookImport";
 import type { useReaderChapterCallbacks } from "../../ui/useReaderChapterCallbacks";
 import type { ReaderLoadFeedback } from "../../ui/loadingFeedback";
 import { uiText, useUiText } from "../../ui/localization/UiLanguageProvider";
 
-// This is intentionally a compile-time edition branch. The core build has no
-// static dependency on the AI panel or its model-asset subtree; AI builds keep
-// the existing development-only panel as a lazy chunk.
-const LazyAiFoundationPanel = IS_AI_EDITION
-  ? lazy(() => import("../ai/ui/AiFoundationPanel").then(({ AiFoundationPanel }) => ({ default: AiFoundationPanel })))
-  : null;
-
-type AiRuntimeSnapshot = ReturnType<ReturnType<typeof createEditionAiRuntime>["getSnapshot"]>;
 type FontLibraryState = ReturnType<typeof useFontLibrary>;
 type ReaderSettingsActions = ReturnType<typeof useReaderSettings>["settingsActions"];
 type ReaderSearchUi = ReturnType<typeof useReaderSearchController>;
@@ -284,7 +270,6 @@ export interface ReaderStageShellProps {
   readonly displaySettingsOpen: boolean;
   readonly fontSettingsOpen: boolean;
   readonly searchOpen: boolean;
-  readonly assistantOpen: boolean;
   readonly selectionContext: SelectionContextPayload | null;
   readonly footnote: FootnotePayload | null;
   readonly noteComposer: NoteComposerDraft | null;
@@ -310,14 +295,7 @@ export interface ReaderStageShellProps {
   readonly fontLibrary: FontLibraryState;
   readonly fontNativeDragActive: boolean;
   readonly readerSearchUi: ReaderSearchUi;
-  readonly aiRuntimeSnapshot: AiRuntimeSnapshot;
-  readonly enableAi: () => void;
-  readonly disableAi: () => void;
-  readonly contentHashByIdRef: MutableRefObject<Map<string, string>>;
   readonly shelfEntries: ShelfEntry[];
-  readonly readerPriorityBusyRef: MutableRefObject<boolean>;
-  readonly onSearchNavigate: (result: SearchResult) => unknown;
-  readonly onShelfOpen: ReturnType<typeof useBookOpen>["handleShelfOpen"];
   readonly readerTabsVisible: boolean;
   readonly keptTabs: readonly KeptAliveTabSession[];
   readonly activeGeneration: number;
@@ -400,7 +378,6 @@ export const ReaderStageShell = memo(function ReaderStageShell({
   displaySettingsOpen,
   fontSettingsOpen,
   searchOpen,
-  assistantOpen,
   selectionContext,
   footnote,
   noteComposer,
@@ -423,14 +400,7 @@ export const ReaderStageShell = memo(function ReaderStageShell({
   fontLibrary,
   fontNativeDragActive,
   readerSearchUi,
-  aiRuntimeSnapshot,
-  enableAi,
-  disableAi,
-  contentHashByIdRef,
   shelfEntries,
-  readerPriorityBusyRef,
-  onSearchNavigate,
-  onShelfOpen,
   readerTabsVisible,
   keptTabs,
   activeGeneration,
@@ -693,56 +663,6 @@ export const ReaderStageShell = memo(function ReaderStageShell({
                     onClose={() => closePanel("search")}
                   />
                 </PanelPaintWarmup>
-              )}
-              {IS_AI_EDITION && assistantOpen && LazyAiFoundationPanel && (
-                <>
-                  <div className="ai-backdrop" onClick={() => closePanel("assistant")} aria-hidden="true" />
-                  <Suspense fallback={<aside className="ai-foundation-panel" role="status">{t("appUi.aiLoading")}</aside>}>
-                    <LazyAiFoundationPanel
-                      snapshot={aiRuntimeSnapshot}
-                      companion={import.meta.env.DEV && book && currentShelfId ? {
-                        book,
-                        context: {
-                          bookHash: contentHashByIdRef.current.get(currentShelfId) ?? currentShelfId,
-                          title: book.metadata.title,
-                          creator: book.metadata.creator ?? "",
-                          spineIndex,
-                        },
-                        libraryBooks: shelfEntries
-                          .filter((entry) => entry.available !== false && Boolean(entry.contentHash))
-                          .map((entry) => ({
-                            hash: entry.contentHash!,
-                            title: entry.title,
-                            creator: entry.creator,
-                            spineIndex: entry.spineIndex,
-                          })),
-                        onNavigate: (evidence) => {
-                          if (evidence.bookHash === (contentHashByIdRef.current.get(currentShelfId) ?? currentShelfId)) {
-                            onSearchNavigate(evidence.citation);
-                          } else {
-                            const entry = shelfEntries.find((candidate) => candidate.contentHash === evidence.bookHash);
-                            if (entry) void onShelfOpen(entry.id, evidence.hit);
-                          }
-                        },
-                      } : undefined}
-                      preparation={import.meta.env.DEV && book && currentShelfId ? {
-                        book,
-                        fingerprint: contentHashByIdRef.current.get(currentShelfId) ?? currentShelfId,
-                        readingBusy: readerPriorityBusyRef.current,
-                        onNavigate: onSearchNavigate,
-                      } : undefined}
-                      semantic={import.meta.env.DEV && book && currentShelfId ? {
-                        book,
-                        fingerprint: contentHashByIdRef.current.get(currentShelfId) ?? currentShelfId,
-                        readingBusy: readerPriorityBusyRef.current,
-                        onNavigate: onSearchNavigate,
-                      } : undefined}
-                      onEnable={enableAi}
-                      onDisable={disableAi}
-                      onClose={() => closePanel("assistant")}
-                    />
-                  </Suspense>
-                </>
               )}
             </>
           )}

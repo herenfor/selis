@@ -40,13 +40,8 @@ mod tests {
     use crate::build_info_contract::BackendEdition;
 
     #[test]
-    fn edition_matches_compiled_feature() {
-        let expected = if cfg!(feature = "ai") {
-            BackendEdition::Ai.as_str()
-        } else {
-            BackendEdition::Core.as_str()
-        };
-        assert_eq!(BACKEND_EDITION, expected);
+    fn edition_is_always_core() {
+        assert_eq!(BACKEND_EDITION, BackendEdition::Core.as_str());
     }
 
     #[test]
