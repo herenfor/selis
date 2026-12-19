@@ -31,8 +31,7 @@
   color: var(--muted);
 }
 
-.byok-ai-field input,
-.byok-ai-field select {
+.byok-ai-field input {
   min-width: 0;
   height: 34px;
   padding: 0 10px;
@@ -44,13 +43,7 @@
   font-size: var(--fs-body);
 }
 
-.byok-ai-field select option {
-  background: var(--panel-bg);
-  color: var(--fg);
-}
-
-.byok-ai-field input:focus-visible,
-.byok-ai-field select:focus-visible {
+.byok-ai-field input:focus-visible {
   outline: none;
   border-color: var(--accent);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 25%, transparent);

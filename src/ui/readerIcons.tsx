@@ -338,6 +338,27 @@ export function CloseIcon({ size = 14, className = "", ...props }: IconProps) {
   );
 }
 
+/** Shared checkmark for selected menu/select items. */
+export function CheckIcon({ size = 14, className = "", ...props }: IconProps) {
+  return (
+    <svg
+      className={`reader-svg-icon icon-check ${className}`.trim()}
+      viewBox="0 0 20 20"
+      width={size}
+      height={size}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.5}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      {...props}
+    >
+      <polyline points="4.5 10.5 8.3 14.3 15.8 6.3" />
+    </svg>
+  );
+}
+
 export function MinusIcon({ size = 14, className = "", ...props }: IconProps) {
   return (
     <svg

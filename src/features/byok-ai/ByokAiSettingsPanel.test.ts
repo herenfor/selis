@@ -36,5 +36,14 @@ describe("ByokAiSettingsPanel", () => {
     const switchEl = dom.container.querySelector("label.ui-switch");
     expect(switchEl).not.toBeNull();
     expect(switchEl?.querySelector('input[type="checkbox"][role="switch"]')).not.toBeNull();
+
+    // Protocol & effort use SeLis's shared Select control rather than native <select>.
+    expect(dom.container.querySelector("select")).toBeNull();
+    const effortTrigger = dom.container.querySelector<HTMLButtonElement>("#byok-ai-effort-select.ui-select-trigger");
+    expect(effortTrigger).not.toBeNull();
+    await dom.click(effortTrigger!);
+    expect(dom.window.document.querySelectorAll(".ui-select-pop .ui-select-option")).toHaveLength(5);
+    await dom.key(dom.window, "Escape");
+    expect(dom.window.document.querySelector(".ui-select-pop")).toBeNull();
   });
 });

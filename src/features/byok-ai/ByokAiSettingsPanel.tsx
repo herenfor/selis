@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { InfoTip } from "../../ui/controls/InfoTip";
-import { Switch } from "../../ui/controls/Switch";
+import { InfoTip, Select, Switch, type SelectOption } from "../../ui/controls";
 import { useUiText } from "../../ui/localization/UiLanguageProvider";
 import {
   byokAiErrorText,
@@ -189,6 +188,21 @@ export function ByokAiSettingsPanel() {
     t("byokAi.settings.note"),
     !isTauriEnv() ? t("byokAi.settings.webPreview") : "",
   ].filter(Boolean).join(" ");
+  const protocolOptions: readonly SelectOption<ByokAiProtocol>[] = [
+    { value: "auto", label: t("byokAi.settings.protocol.auto") },
+    { value: "openai-chat", label: t("byokAi.settings.protocol.openaiChat") },
+    { value: "openai-responses", label: t("byokAi.settings.protocol.openaiResponses") },
+    { value: "anthropic", label: t("byokAi.settings.protocol.anthropic") },
+    { value: "gemini", label: t("byokAi.settings.protocol.gemini") },
+  ];
+  const effortOptions: readonly SelectOption<ByokReasoningEffort>[] = [
+    { value: "", label: t("byokAi.settings.effort.default") },
+    { value: "none", label: t("byokAi.settings.effort.none") },
+    { value: "low", label: t("byokAi.settings.effort.low") },
+    { value: "medium", label: t("byokAi.settings.effort.medium") },
+    { value: "high", label: t("byokAi.settings.effort.high") },
+  ];
+  const modelOptions: readonly SelectOption[] = models.map((item) => ({ value: item, label: item }));
 
   return (
     <div className="byok-ai-settings">
@@ -213,44 +227,37 @@ export function ByokAiSettingsPanel() {
       </div>
       <div className="shelf-settings-card byok-ai-form">
         <div className="byok-ai-field-row">
-          <label className="byok-ai-field">
-            <span>{t("byokAi.settings.protocol")}</span>
-            <select
+          <div className="byok-ai-field">
+            <label htmlFor="byok-ai-protocol-select">{t("byokAi.settings.protocol")}</label>
+            <Select
+              id="byok-ai-protocol-select"
+              ariaLabel={t("byokAi.settings.protocol")}
               value={protocol}
+              options={protocolOptions}
               disabled={disabled}
-              onChange={(event) => {
-                const next = event.target.value as ByokAiProtocol;
+              onChange={(next) => {
                 setProtocol(next);
                 void commit({ protocol: next }).then((ok) => {
                   if (ok && baseUrl.trim()) void fetchModels({ silent: true, protocolOverride: next });
                 });
               }}
-            >
-              <option value="auto">{t("byokAi.settings.protocol.auto")}</option>
-              <option value="openai-chat">{t("byokAi.settings.protocol.openaiChat")}</option>
-              <option value="openai-responses">{t("byokAi.settings.protocol.openaiResponses")}</option>
-              <option value="anthropic">{t("byokAi.settings.protocol.anthropic")}</option>
-              <option value="gemini">{t("byokAi.settings.protocol.gemini")}</option>
-            </select>
-          </label>
-          <label className="byok-ai-field">
-            <span>{t("byokAi.settings.effort")}</span>
-            <select
+            />
+          </div>
+          <div className="byok-ai-field">
+            <label htmlFor="byok-ai-effort-select">{t("byokAi.settings.effort")}</label>
+            <Select
+              id="byok-ai-effort-select"
+              ariaLabel={t("byokAi.settings.effort")}
               value={reasoningEffort}
+              options={effortOptions}
               disabled={disabled}
-              onChange={(event) => {
-                const next = event.target.value as ByokReasoningEffort;
+              align="end"
+              onChange={(next) => {
                 setReasoningEffort(next);
                 void commit({ reasoningEffort: next });
               }}
-            >
-              <option value="">{t("byokAi.settings.effort.default")}</option>
-              <option value="none">{t("byokAi.settings.effort.none")}</option>
-              <option value="low">{t("byokAi.settings.effort.low")}</option>
-              <option value="medium">{t("byokAi.settings.effort.medium")}</option>
-              <option value="high">{t("byokAi.settings.effort.high")}</option>
-            </select>
-          </label>
+            />
+          </div>
         </div>
         <div className="byok-ai-field">
           <div className="byok-ai-label-title">
@@ -306,23 +313,19 @@ export function ByokAiSettingsPanel() {
             </button>
           </div>
           {models.length > 0 && (
-            <select
+            <Select
               className="byok-ai-model-select"
-              aria-label={t("byokAi.settings.models.pick", { count: models.length })}
+              ariaLabel={t("byokAi.settings.models.pick", { count: models.length })}
+              placeholder={t("byokAi.settings.models.pick", { count: models.length })}
               value={models.includes(model) ? model : ""}
+              options={modelOptions}
               disabled={disabled}
-              onChange={(event) => {
-                const picked = event.target.value;
+              onChange={(picked) => {
                 if (!picked) return;
                 setModel(picked);
                 void commit({ model: picked });
               }}
-            >
-              <option value="">{t("byokAi.settings.models.pick", { count: models.length })}</option>
-              {models.map((item) => (
-                <option key={item} value={item}>{item}</option>
-              ))}
-            </select>
+            />
           )}
         </div>
         <label className="byok-ai-field">
