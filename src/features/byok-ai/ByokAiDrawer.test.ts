@@ -1,0 +1,242 @@
+import { createElement } from "react";
+import { Simulate } from "react-dom/test-utils";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { Book, ManifestItem, Resource, SpineItem } from "../../core/types";
+import { createReactDomHarness } from "../../test/reactDomHarness";
+import { ByokAiDrawer } from "./ByokAiDrawer";
+import { clearAllByokAiCache } from "./recapCache";
+
+const mocks = vi.hoisted(() => ({
+  runByokChatStream: vi.fn(async () => ({ text: "", cancelled: false })),
+  runBookQaAgent: vi.fn(),
+}));
+
+vi.mock("./client", () => ({
+  runByokChatStream: mocks.runByokChatStream,
+  runBookQaAgent: mocks.runBookQaAgent,
+}));
+
+const readyConfig = {
+  enabled: true,
+  baseUrl: "https://api.example.com/v1",
+  model: "test-model",
+  hasApiKey: true,
+  keyHint: "sk-...1234",
+} as const;
+
+function makeBook(texts: readonly string[]): Book {
+  const manifest = new Map<string, ManifestItem>();
+  const spine: SpineItem[] = [];
+  const resources = new Map<string, Resource>();
+  texts.forEach((text, index) => {
+    const id = `c${index}`;
+    const href = `ch${index + 1}.xhtml`;
+    manifest.set(id, { id, href, mediaType: "application/xhtml+xml", properties: [] });
+    spine.push({ idref: id, linear: true });
+    const path = `OEBPS/${href}`;
+    resources.set(path, {
+      path,
+      data: new TextEncoder().encode(`<html><body><p>${text}</p></body></html>`),
+      mediaType: "application/xhtml+xml",
+      loaded: true,
+    });
+  });
+  return {
+    version: 3,
+    opfPath: "OEBPS/content.opf",
+    metadata: { title: "测试书", identifier: "urn:test", language: "zh" },
+    manifest,
+    spine,
+    guide: [],
+    toc: [],
+    resources,
+    fixedLayout: false,
+    issues: [],
+    drmProtected: false,
+  };
+}
+
+function buttonWithText(container: Element, text: string): HTMLButtonElement {
+  const button = Array.from(container.querySelectorAll<HTMLButtonElement>("button"))
+    .find((item) => item.textContent?.includes(text));
+  if (!button) throw new Error(`button not found: ${text}`);
+  return button;
+}
+
+beforeEach(() => {
+  clearAllByokAiCache();
+  mocks.runByokChatStream.mockClear();
+  mocks.runBookQaAgent.mockReset();
+});
+
+describe("ByokAiDrawer", () => {
+  it("requires an inline secondary confirmation before incremental full recap", async () => {
+    const dom = createReactDomHarness();
+    try {
+      const book = makeBook(["第一章正文", "第二章正文", "第三章正文"]);
+      const onJumpToChapter = vi.fn();
+      await dom.render(createElement(ByokAiDrawer, {
+        open: true,
+        onClose: vi.fn(),
+        book,
+        bookHash: "drawer-confirm",
+        spineIndex: 2,
+        config: readyConfig,
+        onJumpToChapter,
+      }));
+      const fullBtn = buttonWithText(dom.container, "从头完整回顾（1–3 章）");
+      await dom.click(fullBtn);
+      const confirm = dom.container.querySelector(".byok-ai-confirm");
+      expect(confirm).not.toBeNull();
+      expect(confirm?.textContent).toContain("将按章节调用外部 API 补齐缺失内容。");
+      expect(confirm?.textContent).toContain("需要补 3 章");
+      expect(mocks.runByokChatStream).not.toHaveBeenCalled();
+
+      await dom.click(buttonWithText(confirm!, "取消"));
+      expect(dom.container.querySelector(".byok-ai-confirm")).toBeNull();
+      expect(mocks.runByokChatStream).not.toHaveBeenCalled();
+      expect(dom.container.textContent).toContain("待补 3 章");
+      // Floating island drawer has no dimming backdrop and dismisses on Escape.
+      expect(dom.container.querySelector(".byok-ai-drawer-backdrop")).toBeNull();
+      const onCloseEsc = vi.fn();
+      await dom.render(createElement(ByokAiDrawer, {
+        open: true,
+        onClose: onCloseEsc,
+        book,
+        bookHash: "drawer-confirm",
+        spineIndex: 2,
+        config: readyConfig,
+        onJumpToChapter,
+      }));
+      await dom.key(dom.window, "Escape");
+      expect(onCloseEsc).toHaveBeenCalledTimes(1);
+    } finally {
+      await dom.dispose();
+    }
+  });
+
+  it("offers a neutral empty Q&A state with no demo prompt chips", async () => {
+    const dom = createReactDomHarness();
+    try {
+      await dom.render(createElement(ByokAiDrawer, {
+        open: true,
+        onClose: vi.fn(),
+        book: makeBook(["第一章正文"]),
+        bookHash: "drawer-empty",
+        spineIndex: 0,
+        config: readyConfig,
+        onJumpToChapter: vi.fn(),
+      }));
+      await dom.click(buttonWithText(dom.container, "书内问答"));
+      const input = dom.container.querySelector<HTMLInputElement>(".byok-ai-qa-form input");
+      expect(input?.placeholder).toBe("输入关于本书的问题…");
+      expect(dom.container.querySelector(".byok-ai-empty")?.textContent)
+        .toBe("在下方输入问题，AI 会只依据本书允许范围内检索并回答。");
+      // Only the two scope toggles exist; there are no hardcoded suggestion chips.
+      expect(dom.container.querySelectorAll(".byok-ai-chip")).toHaveLength(2);
+      expect(dom.container.textContent).not.toContain("这哥们");
+    } finally {
+      await dom.dispose();
+    }
+  });
+
+  it("defaults to spoiler-safe Q&A and shows a warning banner in spoiler mode", async () => {
+    const dom = createReactDomHarness();
+    try {
+      await dom.render(createElement(ByokAiDrawer, {
+        open: true,
+        onClose: vi.fn(),
+        book: makeBook(["第一章正文", "第二章正文"]),
+        bookHash: "drawer-spoiler",
+        spineIndex: 0,
+        config: readyConfig,
+        onJumpToChapter: vi.fn(),
+      }));
+      await dom.click(buttonWithText(dom.container, "书内问答"));
+      const chips = () => Array.from(dom.container.querySelectorAll<HTMLButtonElement>(".byok-ai-chip"));
+      expect(chips()[0].getAttribute("aria-checked")).toBe("true");
+      expect(chips()[0].textContent).toBe("防剧透（截至当前进度）");
+      expect(dom.container.querySelector(".byok-ai-warning")).toBeNull();
+
+      await dom.click(chips()[1]);
+      expect(chips()[1].getAttribute("aria-checked")).toBe("true");
+      expect(dom.container.querySelector(".byok-ai-warning")?.textContent)
+        .toBe("已允许查阅全书，回答可能涉及当前进度之后的内容。");
+    } finally {
+      await dom.dispose();
+    }
+  });
+
+  it("streams a grounded answer and jumps to a clicked citation", async () => {
+    mocks.runBookQaAgent.mockImplementationOnce(async (options: {
+      onDelta?: (text: string) => void;
+      onCitations?: (citations: unknown) => void;
+    }) => {
+      options.onDelta?.("依据原文 [E1]");
+      const citations = [{
+        id: "E1",
+        spineIndex: 1,
+        chapterTitle: "第二章",
+        snippet: "关键线索",
+        charOffset: 7,
+        text: "关键线索",
+      }];
+      options.onCitations?.(citations);
+      return { answer: "依据原文 [E1]", citations, trace: [{ tool: "search_book", detail: "线索 → 1" }], cancelled: false };
+    });
+    const dom = createReactDomHarness();
+    try {
+      const onJumpToChapter = vi.fn();
+      await dom.render(createElement(ByokAiDrawer, {
+        open: true,
+        onClose: vi.fn(),
+        book: makeBook(["第一章正文", "第二章正文"]),
+        bookHash: "drawer-qa",
+        spineIndex: 1,
+        config: readyConfig,
+        onJumpToChapter,
+      }));
+      await dom.click(buttonWithText(dom.container, "书内问答"));
+      const input = dom.container.querySelector<HTMLInputElement>(".byok-ai-qa-form input")!;
+      await dom.run(() => {
+        input.value = "关键线索是什么";
+        Simulate.change(input);
+      });
+      await dom.run(() => { Simulate.submit(dom.container.querySelector("form")!); });
+      await dom.run(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(dom.container.textContent).toContain("依据原文 [E1]");
+      const citation = dom.container.querySelector<HTMLButtonElement>(".byok-ai-citation");
+      expect(citation?.textContent).toBe("[E1 第 2 章]");
+      await dom.click(citation!);
+      expect(onJumpToChapter).toHaveBeenCalledWith(1, 7);
+
+      // Persists per-book across remount and clears cleanly via "清空对话".
+      await dom.dispose();
+      const dom2 = createReactDomHarness();
+      try {
+        await dom2.render(createElement(ByokAiDrawer, {
+          open: true,
+          onClose: vi.fn(),
+          book: makeBook(["第一章正文", "第二章正文"]),
+          bookHash: "drawer-qa",
+          spineIndex: 1,
+          config: readyConfig,
+          onJumpToChapter: vi.fn(),
+        }));
+        await dom2.click(buttonWithText(dom2.container, "书内问答"));
+        expect(dom2.container.textContent).toContain("关键线索是什么");
+        expect(dom2.container.textContent).toContain("依据原文 [E1]");
+        await dom2.click(buttonWithText(dom2.container, "清空对话"));
+        expect(dom2.container.textContent).not.toContain("关键线索是什么");
+        expect(dom2.container.querySelector(".byok-ai-empty")).not.toBeNull();
+      } finally {
+        await dom2.dispose();
+      }
+    } finally {
+      await dom.dispose();
+    }
+  });
+});

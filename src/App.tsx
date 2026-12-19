@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { linearChapterTotal } from "./core/book";
+import { linearChapterTotal, spineItemHref } from "./core/book";
 import type { Stamp } from "./core/portableState/portable-register-core";
 import type { ChapterState } from "./render/paginator";
 import { getRuntimeCapabilities } from "./platform/runtimeCapabilities";
@@ -29,6 +29,8 @@ import { useShelfSpacesAndSearch } from "./features/shelf/useShelfSpacesAndSearc
 import { ShelfWorkspaceShell } from "./features/shelf/ShelfWorkspaceShell";
 import { ShelfTransferAndDialogHost } from "./features/shelf/ShelfTransferAndDialogHost";
 import { ReaderSidebarHost } from "./features/reader-chrome/ReaderSidebarHost";
+import { ByokAiReaderLayer } from "./features/byok-ai/ByokAiReaderLayer";
+import { useByokAiReaderUi } from "./features/byok-ai/uiStore";
 import { ReaderStageShell } from "./features/reader-chrome/ReaderStageShell";
 import { ReaderFooterAndPanelsHost } from "./features/reader-chrome/ReaderFooterAndPanelsHost";
 import { AppToastHost } from "./features/reader-chrome/AppToastHost";
@@ -109,6 +111,7 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
   const mobileChromeRef = useRef(mobileChrome);
   mobileChromeRef.current = mobileChrome;
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
+  const byokAi = useByokAiReaderUi();
 
   const [foreground, setForeground] = useReaderForegroundState();
   const foregroundRef = useRef<ReaderForeground>({ kind: "none" });
@@ -446,6 +449,8 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
         historyForwardLabel={interactions.historyForwardPlace ?? undefined}
         onToggleReadingSettings={view === "reader" && !mobileChrome ? interactions.toggleReadingSettingsPanel : undefined}
         readingSettingsOpen={view === "reader" && surfaces.readingSettingsOpen}
+        onOpenByokAi={view === "reader" && ready && byokAi.ready ? byokAi.toggleDrawer : undefined}
+        byokAiOpen={view === "reader" && byokAi.drawerOpen}
       />
       <ReaderSidebarHost
         view={view} ready={ready} mobileChrome={mobileChrome} phoneChrome={phoneChrome}
@@ -564,7 +569,20 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
         onHintBookmarks={annotations.hintBookmarks} onCloseBookmarkPages={annotations.closeBookmarkPages}
         readerOpeningVisible={session.readerOpeningVisible} readerOpeningTitle={session.readerOpeningTitle}
         readerOpeningCreator={session.readerOpeningCreator} readerLoadFeedback={session.readerLoadFeedback}
+        onOpenByokAi={view === "reader" && ready && byokAi.ready ? byokAi.openDrawer : undefined}
       />
+      {view === "reader" && ready && book && (
+        <ByokAiReaderLayer
+          book={book}
+          bookHash={shelfState.shelfEntries.find((entry) => entry.id === currentShelfId)?.contentHash ?? currentShelfId ?? ""}
+          spineIndex={spineIndex}
+          onJumpToChapter={(index) => {
+            byokAi.closeDrawer();
+            const href = spineItemHref(book, index);
+            if (href) navigation.navigateHrefWithHistory(href);
+          }}
+        />
+      )}
       <AppToastHost
         shelfNotice={shelfNotices.shelfNotice} shelfNoticeFading={shelfNotices.shelfNoticeFading}
         readerNotice={chrome.readerNotice} readerNoticeFading={chrome.readerNoticeFading}

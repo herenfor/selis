@@ -338,6 +338,27 @@ export function CloseIcon({ size = 14, className = "", ...props }: IconProps) {
   );
 }
 
+/** Shared checkmark for selected menu/select items. */
+export function CheckIcon({ size = 14, className = "", ...props }: IconProps) {
+  return (
+    <svg
+      className={`reader-svg-icon icon-check ${className}`.trim()}
+      viewBox="0 0 20 20"
+      width={size}
+      height={size}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.5}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      {...props}
+    >
+      <polyline points="4.5 10.5 8.3 14.3 15.8 6.3" />
+    </svg>
+  );
+}
+
 export function MinusIcon({ size = 14, className = "", ...props }: IconProps) {
   return (
     <svg
@@ -451,6 +472,29 @@ export function WarningCircleIcon({ size = 14, className = "", ...props }: IconP
       <circle cx="10" cy="10" r="7.5" />
       <line x1="10" y1="6.5" x2="10" y2="10.5" />
       <circle cx="10" cy="13.5" r="0.75" fill="currentColor" />
+    </svg>
+  );
+}
+
+/** Shared help/annotation mark (`?` inside a circle), paired with controls/InfoTip. */
+export function HelpCircleIcon({ size = 15, className = "", ...props }: IconProps) {
+  return (
+    <svg
+      className={`reader-svg-icon icon-help ${className}`.trim()}
+      viewBox="0 0 20 20"
+      width={size}
+      height={size}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.5}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      {...props}
+    >
+      <circle cx="10" cy="10" r="7.5" />
+      <path d="M8 7.8a2.1 2.1 0 0 1 4.1.7c0 1.3-2.1 1.6-2.1 2.9" />
+      <circle cx="10" cy="13.9" r="0.8" fill="currentColor" stroke="none" />
     </svg>
   );
 }

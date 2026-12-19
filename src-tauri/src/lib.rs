@@ -1,5 +1,6 @@
 mod blocking_cmd;
 mod book_remote_images;
+mod byok_ai;
 mod document_formats;
 mod android_app_task;
 mod android_app_update;
@@ -50,6 +51,13 @@ macro_rules! configure_invoke_handler {
         $builder.invoke_handler(tauri::generate_handler![
             book_remote_images::book_remote_image,
             book_remote_images::cancel_book_remote_image,
+            byok_ai::byok_ai_get_config,
+            byok_ai::byok_ai_save_config,
+            byok_ai::byok_ai_clear_api_key,
+            byok_ai::byok_ai_test_connection,
+            byok_ai::byok_ai_list_models,
+            byok_ai::byok_ai_stream_chat,
+            byok_ai::byok_ai_cancel_chat,
             app_update::app_update_install_kind,
             cloud_sync::commands::cloud_sync_get_status,
             cloud_sync::commands::cloud_sync_test_connection,
@@ -303,6 +311,7 @@ pub fn run() {
         .manage(MainPage::default())
         .manage(FontWriteState::default())
         .manage(book_remote_images::RemoteImageRequests::default())
+        .manage(byok_ai::ByokAiRequests::default())
         .manage(LinkedLibraryWriteState::default())
         .manage(linked_library::LibraryLocationState::default())
         .manage(linked_library::pdf_range::PdfRanges::default())

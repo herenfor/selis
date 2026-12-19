@@ -12,6 +12,7 @@ import "./aboutInfo.css";
 import { AppUpdateNotice, AppUpdateRows } from "./appUpdate/AppUpdatePanel";
 import { openExternalPage } from "./appUpdate/appUpdateStore";
 import { CHEVRON, Icon, SettingsRow } from "./settingsRows";
+import { SponsorBadge } from "./controls";
 import { SponsorsPanel } from "../features/shelf/whatsNew/SponsorsPanel";
 import { uiText, useUiText } from "./localization/UiLanguageProvider";
 import type { PlainMessageKey } from "./localization/core";
@@ -86,8 +87,11 @@ function ReleaseNoteItems({ note }: { note: ReleaseNote }) {
           <div className="about-release-group" key={category}>
             <div className="about-release-group-title">{t(RELEASE_CATEGORY_KEYS[category])}</div>
             <ul className="about-release-list">
-              {items.map(({ textKey }) => (
-                <li key={textKey}>{t(textKey)}</li>
+              {items.map(({ textKey, sponsoredBy }) => (
+                <li key={textKey}>
+                  <span>{t(textKey)}</span>
+                  {sponsoredBy && <SponsorBadge name={sponsoredBy.name} />}
+                </li>
               ))}
             </ul>
           </div>

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState, useCallback, useRef } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getRuntimeCapabilities } from "../platform/runtimeCapabilities";
-import { PinIcon } from "./readerIcons";
+import { PinIcon, SparklesIcon } from "./readerIcons";
 import { isComposingKey } from "./keyboard";
 import { ReaderTabStrip, type ReaderTabStripProps } from "./ReaderTabStrip";
 import "./titleBar.css";
@@ -63,6 +63,9 @@ export interface TitleBarProps {
   /** 阅读设置弹窗开关（桌面端；手机从底部“更多”进入） */
   onToggleReadingSettings?: () => void;
   readingSettingsOpen?: boolean;
+  /** BYOK AI 助手：仅在完整配置后由调用方提供；缺省则完全不渲染入口。 */
+  onOpenByokAi?: () => void;
+  byokAiOpen?: boolean;
   /** 日志 / 诊断 */
   onToggleLog?: () => void;
   logOpen?: boolean;
@@ -106,6 +109,8 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   onToggleFullscreen,
   onToggleReadingSettings,
   readingSettingsOpen,
+  onOpenByokAi,
+  byokAiOpen = false,
   logOpen,
   onToggleLog,
   onHistoryBack,
@@ -167,7 +172,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
 
   // 当有子菜单/抽屉打开时，必须保持顶栏可见，不触发沉浸收起
   const isAnyMenuOpen = Boolean(
-    sidebarOpen || appearanceOpen || searchOpen || readingSettingsOpen || logOpen || tabMenuOpen
+    sidebarOpen || appearanceOpen || searchOpen || readingSettingsOpen || byokAiOpen || logOpen || tabMenuOpen
   );
 
   // 沉浸模式快捷键（Alt 键呼出/收起）与鼠标顶部感应监听 + 翻页/滚动自动滑隐
@@ -465,6 +470,20 @@ export const TitleBar: React.FC<TitleBarProps> = ({
                   aria-expanded={appearanceOpen}
                 >
                   <span className="titlebar-aa-text">Aa</span>
+                </button>
+              )}
+
+              {/* BYOK AI 助手：仅在完整配置且调用方开启时出现。 */}
+              {!mobileCompact && onOpenByokAi && (
+                <button
+                  type="button"
+                  className={`titlebar-action-btn titlebar-ai-btn${byokAiOpen ? " active" : ""}`}
+                  onClick={onOpenByokAi}
+                  title={t("byokAi.toolbar.title")}
+                  aria-label={t("byokAi.toolbar.title")}
+                  aria-expanded={byokAiOpen}
+                >
+                  <SparklesIcon size={14} />
                 </button>
               )}
 

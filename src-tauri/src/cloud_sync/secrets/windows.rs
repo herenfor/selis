@@ -4,8 +4,8 @@ use ::windows::{
     Win32::{Foundation::ERROR_NOT_FOUND, Security::Credentials::*},
 };
 
-fn target(identifier: &str, connection_id: &str) -> Vec<u16> {
-    format!("EPUBReader/{identifier}/WebDAV/{connection_id}")
+fn target(identifier: &str, scope: SecretScope, connection_id: &str) -> Vec<u16> {
+    format!("EPUBReader/{identifier}/{}/{connection_id}", scope.label())
         .encode_utf16()
         .chain(Some(0))
         .collect()
@@ -16,10 +16,19 @@ fn failure() -> Failure {
 }
 
 pub fn save(identifier: &str, connection_id: &str, password: &str) -> Result<()> {
+    save_scoped(identifier, SecretScope::WebDav, connection_id, password)
+}
+
+pub fn save_scoped(
+    identifier: &str,
+    scope: SecretScope,
+    connection_id: &str,
+    password: &str,
+) -> Result<()> {
     if password.is_empty() || password.len() > CRED_MAX_CREDENTIAL_BLOB_SIZE as usize {
         return Err(Failure::new(FailureCode::InvalidConfig));
     }
-    let mut target = target(identifier, connection_id);
+    let mut target = target(identifier, scope, connection_id);
     let mut bytes = password.as_bytes().to_vec();
     let credential = CREDENTIALW {
         Type: CRED_TYPE_GENERIC,
@@ -35,7 +44,15 @@ pub fn save(identifier: &str, connection_id: &str, password: &str) -> Result<()>
 }
 
 pub fn load(identifier: &str, connection_id: &str) -> Result<String> {
-    let target = target(identifier, connection_id);
+    load_scoped(identifier, SecretScope::WebDav, connection_id)
+}
+
+pub fn load_scoped(
+    identifier: &str,
+    scope: SecretScope,
+    connection_id: &str,
+) -> Result<String> {
+    let target = target(identifier, scope, connection_id);
     let mut pointer = std::ptr::null_mut();
     unsafe {
         CredReadW(
@@ -69,7 +86,15 @@ pub fn load(identifier: &str, connection_id: &str) -> Result<String> {
 }
 
 pub fn delete(identifier: &str, connection_id: &str) -> Result<()> {
-    let target = target(identifier, connection_id);
+    delete_scoped(identifier, SecretScope::WebDav, connection_id)
+}
+
+pub fn delete_scoped(
+    identifier: &str,
+    scope: SecretScope,
+    connection_id: &str,
+) -> Result<()> {
+    let target = target(identifier, scope, connection_id);
     match unsafe { CredDeleteW(PCWSTR(target.as_ptr()), CRED_TYPE_GENERIC, None) } {
         Ok(()) => Ok(()),
         Err(e) if e.code() == ERROR_NOT_FOUND.to_hresult() => Ok(()),

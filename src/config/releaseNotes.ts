@@ -3,9 +3,16 @@ import type { PlainMessageKey } from "../ui/localization/core";
 export type ReleaseNoteCategory = "new" | "improved" | "fixed";
 export type ReleaseNoteStatus = "released" | "development";
 
+export type ReleaseNoteSponsor = Readonly<{
+  /** Optional sponsor nickname; omitted shows a generic sponsor-request pill. */
+  name?: string;
+}>;
+
 export type ReleaseNoteItem = Readonly<{
   category: ReleaseNoteCategory;
   textKey: Extract<PlainMessageKey, `releaseNotes.${string}`>;
+  /** Optional starlight badge shown after this bullet in What's New and About. */
+  sponsoredBy?: ReleaseNoteSponsor;
 }>;
 
 export type ReleaseNote = Readonly<{
