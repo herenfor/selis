@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Book } from "../../core/types";
 import { useUiText } from "../../ui/localization/UiLanguageProvider";
-import { InfoTip } from "../../ui/controls/InfoTip";
+import { InfoTip, MarkdownText } from "../../ui/controls";
 import { CloseIcon } from "../../ui/readerIcons";
 import { read_chapter_slice } from "./bookContext";
 import { runByokChatStream } from "./client";
@@ -222,7 +222,7 @@ export function SelectionExplainPopover({
       </div>
       <div className="byok-explain-answer" aria-live="polite">
         {busy && !answer ? <p className="byok-ai-hint">{t("byokAi.selection.loading")}</p> : null}
-        {answer ? <p>{answer}</p> : null}
+        {answer ? <MarkdownText content={answer} /> : null}
         {fromCache && <div className="byok-ai-cache-note">{t("byokAi.selection.cached")}</div>}
       </div>
       {error && <p className="byok-ai-error" role="alert">{error}</p>}

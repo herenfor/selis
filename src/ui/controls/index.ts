@@ -9,6 +9,7 @@
  * - `Segmented`       — compact single-select pill track (`controls.css`)
  * - `Select`          — frosted rounded dropdown select with portal + keyboard nav (`select.css`)
  * - `InfoTip`         — compact `?` annotation trigger + popover (`infoTip.css`)
+ * - `MarkdownText`    — lightweight, XSS-safe, streaming-friendly Markdown prose (`markdownText.css`)
  * - `ThemeCards`      — theme swatch picker grid/row (`controls.css`)
  * - `CustomThemeEditor` — custom theme color editor (`customThemeEditor.css`)
  * - `UndoPill`        — floating toast with undo action (`undoPill.css`)
@@ -17,6 +18,7 @@
  */
 export { CustomThemeEditor } from "./CustomThemeEditor";
 export { InfoTip, type InfoTipProps } from "./InfoTip";
+export { MarkdownText, type MarkdownTextProps } from "./MarkdownText";
 export { Segmented, type SegmentedOption } from "./Segmented";
 export { Select, type SelectOption, type SelectProps } from "./Select";
 export { Switch, type SwitchProps } from "./Switch";

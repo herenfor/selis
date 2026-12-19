@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Book } from "../../core/types";
+import { MarkdownText } from "../../ui/controls";
 import { useUiText } from "../../ui/localization/UiLanguageProvider";
 import { CloseIcon } from "../../ui/readerIcons";
 import { chapterTitleAt, read_chapter_text } from "./bookContext";
@@ -484,7 +485,7 @@ export function ByokAiDrawer({
 
             <div className="byok-ai-answer" aria-live="polite">
               {recapText
-                ? <p>{recapText}</p>
+                ? <MarkdownText content={recapText} />
                 : (!recapBusy && !recapError && <p className="byok-ai-empty">{t("byokAi.recap.empty")}</p>)}
             </div>
           </section>
@@ -529,7 +530,7 @@ export function ByokAiDrawer({
                   <div className="byok-ai-turn-assistant">
                     <span className="byok-ai-role">{t("byokAi.qa.assistant")}</span>
                     {turn.answer
-                      ? <p className="byok-ai-answer-text">{turn.answer}</p>
+                      ? <MarkdownText content={turn.answer} className="byok-ai-answer-text" />
                       : turn.streaming && <p className="byok-ai-hint">{t("byokAi.recap.streaming")}</p>}
                     {turn.citations.length > 0 && (
                       <div className="byok-ai-citations" aria-label={t("byokAi.qa.citations")}>

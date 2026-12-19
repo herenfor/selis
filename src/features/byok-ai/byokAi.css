@@ -320,18 +320,15 @@
 .byok-ai-answer {
   flex: 1;
   min-height: 80px;
-  padding: 10px;
+  padding: 12px 14px;
   border: var(--hairline) solid var(--ui-border-subtle, var(--panel-border));
   border-radius: var(--r-md);
   background: var(--ui-card-bg, var(--panel-card));
   font-size: var(--fs-body);
-  line-height: 1.6;
+  line-height: 1.65;
 }
 
-.byok-ai-answer p,
 .byok-ai-answer-text {
-  margin: 0;
-  white-space: pre-wrap;
   word-break: break-word;
 }
 
@@ -389,7 +386,7 @@
   background: var(--ui-card-bg, var(--panel-card));
 }
 
-.byok-ai-turn p {
+.byok-ai-turn-user > p {
   margin: 0;
   font-size: var(--fs-body);
   line-height: 1.55;
@@ -523,15 +520,9 @@
 
 .byok-explain-answer {
   display: grid;
-  gap: 4px;
+  gap: 6px;
   font-size: var(--fs-body);
-  line-height: 1.55;
-}
-
-.byok-explain-answer p {
-  margin: 0;
-  white-space: pre-wrap;
-  word-break: break-word;
+  line-height: 1.6;
 }
 
 .byok-ai-cache-note {
