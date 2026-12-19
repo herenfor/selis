@@ -27,10 +27,12 @@ describe("BYOK AI prompt engineering", () => {
     expect(messages).toHaveLength(2);
     expect(messages[0].role).toBe("system");
     expect(messages[0].content).toContain("SeLis");
+    expect(messages[0].content).toContain("伴读伙伴");
     expect(messages[0].content).toContain("《狱门抚子在此 01》");
     expect(messages[0].content).toContain("第 2/8 章");
-    expect(messages[0].content).toContain("防剧透");
-    expect(messages[0].content).toContain("禁止");
+    expect(messages[0].content).toContain("温和");
+    expect(messages[0].content).not.toContain("严禁");
+    expect(messages[0].content).not.toContain("禁止");
     expect(messages[1].content).toContain("一花天井之主");
     expect(messages[1].content).toContain("正文语境片段");
   });
@@ -54,13 +56,13 @@ describe("BYOK AI prompt engineering", () => {
       evidence: "[E1] 片段",
     });
     expect(spoiled[0].content).toContain("允许剧透");
-    expect(spoiled[0].content).toContain("直接给出明确结论");
+    expect(spoiled[0].content).toContain("明确的结果");
   });
 
   it("structures recap and follow-up prompts cleanly", () => {
     const recap = buildQuickRecapMessages({ ctx: CTX, excerpts: "第一章正文" });
     expect(recap[0].content).toContain("近期主线推进");
-    expect(recap[0].content).toContain("防剧透");
+    expect(recap[0].content).toContain("悬念");
 
     const followUp = buildSelectionFollowUpMessages({
       ctx: CTX,
