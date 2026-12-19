@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Book } from "../../core/types";
 import { useUiText } from "../../ui/localization/UiLanguageProvider";
 import { InfoTip, MarkdownText } from "../../ui/controls";
-import { CloseIcon } from "../../ui/readerIcons";
+import { CheckIcon, CloseIcon } from "../../ui/readerIcons";
 import { read_chapter_slice } from "./bookContext";
 import { runByokChatStream } from "./client";
 import { byokAiErrorText, type ByokAiConfig } from "./config";
@@ -212,11 +212,12 @@ export function SelectionExplainPopover({
           <button
             key={item}
             type="button"
-            className={`byok-ai-chip${item === mode ? " is-active" : ""}`}
+            className={`ui-chip byok-ai-chip${item === mode ? " is-active" : ""}`}
             aria-pressed={item === mode}
             onClick={() => setMode(item)}
           >
-            {t(MODE_LABEL_KEYS[item])}
+            {item === mode && <CheckIcon size={12} />}
+            <span>{t(MODE_LABEL_KEYS[item])}</span>
           </button>
         ))}
       </div>

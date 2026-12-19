@@ -139,8 +139,7 @@
   gap: 6px;
 }
 
-.byok-ai-btn,
-.byok-ai-chip {
+.byok-ai-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -157,28 +156,20 @@
   cursor: pointer;
 }
 
-.byok-ai-btn:hover:not(:disabled),
-.byok-ai-chip:hover:not(:disabled) {
+.byok-ai-btn:hover:not(:disabled) {
   background: var(--ui-control-hover, var(--btn-tint-hover));
 }
 
-.byok-ai-btn:disabled,
-.byok-ai-chip:disabled {
+.byok-ai-btn:disabled {
   opacity: 0.5;
   cursor: default;
 }
 
-.byok-ai-btn.is-primary,
-.byok-ai-chip.is-active {
+.byok-ai-btn.is-primary {
   border-color: var(--accent);
   background: var(--accent);
   color: var(--accent-foreground);
-}
-
-.byok-ai-chip.is-active {
-  border-color: var(--ui-border-control, var(--panel-border));
-  background: var(--ui-control-selected, var(--panel-bg));
-  color: var(--fg);
+  font-weight: 600;
 }
 
 /* ---- reader drawer / mobile bottom sheet ---- */
@@ -241,28 +232,44 @@
 }
 
 .byok-ai-tabs {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 4px;
-  padding: 8px 14px 0;
+  margin: 10px 14px 0;
+  padding: 3px;
+  border-radius: var(--r-sm);
+  background: var(--ui-segment-bg);
 }
 
 .byok-ai-tab {
-  flex: 1;
-  min-height: 32px;
-  padding: 4px 8px;
-  border: 0;
-  border-bottom: 2px solid transparent;
+  min-height: 30px;
+  padding: 4px 10px;
+  border: var(--hairline) solid transparent;
+  border-radius: calc(var(--r-sm) - 2px);
   background: transparent;
   color: var(--muted);
   font-family: var(--font-ui);
   font-size: var(--fs-body);
+  font-weight: 500;
   cursor: pointer;
+  transition: background-color var(--ui-control-quick) var(--ui-ease),
+              border-color var(--ui-control-quick) var(--ui-ease),
+              color var(--ui-control-quick) var(--ui-ease),
+              box-shadow var(--ui-control-quick) var(--ui-ease);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .byok-ai-tab:hover:not(.is-active) {
+    color: var(--fg);
+  }
 }
 
 .byok-ai-tab.is-active {
-  border-bottom-color: var(--accent);
-  color: var(--fg);
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--ui-border-control, var(--panel-border)));
+  background: color-mix(in srgb, var(--accent) 16%, var(--ui-control-selected, var(--panel-bg)));
+  color: var(--accent);
   font-weight: 600;
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--fg) 14%, transparent);
 }
 
 .byok-ai-pane {

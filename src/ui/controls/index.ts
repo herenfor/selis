@@ -13,7 +13,7 @@
  * - `ThemeCards`      — theme swatch picker grid/row (`controls.css`)
  * - `CustomThemeEditor` — custom theme color editor (`customThemeEditor.css`)
  * - `UndoPill`        — floating toast with undo action (`undoPill.css`)
- * - `.ui-btn` / `.ui-text-btn` / `.ui-quiet-btn` — shared button classes (`controls.css`, `quietButton.css`)
+ * - `.ui-btn` / `.ui-chip` / `.ui-text-btn` / `.ui-quiet-btn` — shared button & chip classes (`controls.css`, `quietButton.css`)
  * - `navigateByArrow` — roving arrow-key navigation helper (`arrowNavigation.ts`)
  */
 export { CustomThemeEditor } from "./CustomThemeEditor";

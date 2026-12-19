@@ -194,6 +194,67 @@
   color: var(--fg);
 }
 
+/* ---- Selectable mode/filter chip: quiet at rest, unmistakably accented when active. ---- */
+.ui-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 4px 11px;
+  border: 1px solid var(--ui-border-control, var(--panel-border));
+  border-radius: var(--r-full);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--fs-caption);
+  font-weight: 500;
+  line-height: 1.3;
+  cursor: pointer;
+  transition: background-color var(--ui-control-quick) var(--ui-ease),
+              border-color var(--ui-control-quick) var(--ui-ease),
+              color var(--ui-control-quick) var(--ui-ease),
+              box-shadow var(--ui-control-quick) var(--ui-ease);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ui-chip:hover:not(:disabled) {
+    background: var(--ui-control-hover, var(--btn-tint-hover));
+    color: var(--fg);
+  }
+}
+
+.ui-chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.ui-chip:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.ui-chip:is(.is-active, .active, [aria-checked="true"], [aria-pressed="true"]) {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent);
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 26%, transparent);
+}
+
+.ui-chip.is-danger:is(.is-active, .active, [aria-checked="true"], [aria-pressed="true"]) {
+  border-color: var(--ui-danger);
+  background: color-mix(in srgb, var(--ui-danger) 16%, transparent);
+  color: var(--ui-danger);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ui-danger) 24%, transparent);
+}
+
+.app[data-touch-ui="true"] .ui-chip {
+  min-height: 34px;
+  padding: 5px 13px;
+  font-size: var(--fs-body);
+}
+
 /* ---- Theme cards (Settings › Appearance and Aa) ---- */
 .ui-theme-cards {
   display: grid;

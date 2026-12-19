@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Book } from "../../core/types";
 import { MarkdownText } from "../../ui/controls";
 import { useUiText } from "../../ui/localization/UiLanguageProvider";
-import { CloseIcon } from "../../ui/readerIcons";
+import { CheckIcon, CloseIcon } from "../../ui/readerIcons";
 import { chapterTitleAt, read_chapter_text } from "./bookContext";
 import {
   runBookQaAgent,
@@ -88,6 +88,7 @@ export function ByokAiDrawer({
   const [recapText, setRecapText] = useState("");
   const [recapError, setRecapError] = useState<string | null>(null);
   const [recapBusy, setRecapBusy] = useState<RecapBusy>(null);
+  const [activeRecapKind, setActiveRecapKind] = useState<"quick" | "full">("quick");
   const [recapProgress, setRecapProgress] = useState<{ current: number; total: number } | null>(null);
   const [confirmFull, setConfirmFull] = useState(false);
   const [, setCacheVersion] = useState(0);
@@ -109,6 +110,7 @@ export function ByokAiDrawer({
     setRecapText("");
     setRecapError(null);
     setRecapBusy(null);
+    setActiveRecapKind("quick");
     setRecapProgress(null);
     setConfirmFull(false);
     setSpoilerMode(false);
@@ -144,6 +146,7 @@ export function ByokAiDrawer({
     if (recapBusy) return;
     const controller = new AbortController();
     recapAbortRef.current = controller;
+    setActiveRecapKind("quick");
     setRecapBusy("quick");
     setRecapText("");
     setRecapError(null);
@@ -190,6 +193,7 @@ export function ByokAiDrawer({
     if (recapBusy) return;
     const controller = new AbortController();
     recapAbortRef.current = controller;
+    setActiveRecapKind("full");
     setRecapBusy("full");
     setRecapText("");
     setRecapError(null);
@@ -408,7 +412,7 @@ export function ByokAiDrawer({
             <div className="byok-ai-recap-actions">
               <button
                 type="button"
-                className="byok-ai-btn is-primary"
+                className={`byok-ai-btn${activeRecapKind === "quick" ? " is-primary" : ""}`}
                 disabled={recapBusy !== null}
                 onClick={() => void runQuickRecap()}
               >
@@ -416,7 +420,7 @@ export function ByokAiDrawer({
               </button>
               <button
                 type="button"
-                className="byok-ai-btn"
+                className={`byok-ai-btn${activeRecapKind === "full" ? " is-primary" : ""}`}
                 disabled={recapBusy !== null}
                 onClick={startFullRecap}
               >
@@ -498,19 +502,21 @@ export function ByokAiDrawer({
                 type="button"
                 role="radio"
                 aria-checked={!spoilerMode}
-                className={`byok-ai-chip${!spoilerMode ? " is-active" : ""}`}
+                className={`ui-chip byok-ai-chip${!spoilerMode ? " is-active" : ""}`}
                 onClick={() => setSpoilerMode(false)}
               >
-                {t("byokAi.qa.mode.spoilerOff")}
+                {!spoilerMode && <CheckIcon size={12} />}
+                <span>{t("byokAi.qa.mode.spoilerOff")}</span>
               </button>
               <button
                 type="button"
                 role="radio"
                 aria-checked={spoilerMode}
-                className={`byok-ai-chip${spoilerMode ? " is-active" : ""}`}
+                className={`ui-chip is-danger byok-ai-chip${spoilerMode ? " is-active" : ""}`}
                 onClick={() => setSpoilerMode(true)}
               >
-                {t("byokAi.qa.mode.spoilerOn")}
+                {spoilerMode && <CheckIcon size={12} />}
+                <span>{t("byokAi.qa.mode.spoilerOn")}</span>
               </button>
             </div>
             {spoilerMode && (
