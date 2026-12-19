@@ -3,7 +3,7 @@ import { formatEntryCreators, formatSeriesLabel, formatShelfTime, type ShelfEntr
 import { CreatorLabels } from "./CreatorLabels";
 import type { FolderSelectionState } from "../shelfFolderSelection";
 import type { ThumbnailProvider } from "../thumbnail";
-import { shelfProgressLabel } from "../shelfProgressDisplay";
+import { shelfProgressLabel, shelfReadingStatus } from "../shelfProgressDisplay";
 import { useShelfPress, shelfLongPressKind, type ShelfLongPress } from "../shelfPress";
 import { isShelfCardActionTarget } from "../shelfCardEventScope";
 import { useUiText } from "../localization/UiLanguageProvider";
@@ -115,6 +115,7 @@ export const ShelfTableRow = memo(function ShelfTableRow({
   const creators = formatEntryCreators(entry, t) || t("shelf.unknownAuthor");
   const series = entry.richMeta?.series;
   const tags = entry.tags ?? [];
+  const status = shelfReadingStatus(entry);
   const moreRef = useRef<HTMLButtonElement>(null);
   const morePressedWith = useRef("");
 
@@ -130,7 +131,7 @@ export const ShelfTableRow = memo(function ShelfTableRow({
 
   return (
     <tr
-      className={`shelf-table-row${selected ? " selected" : ""}${menuOpen ? " menu-open" : ""}`}
+      className={`shelf-table-row${selected ? " selected" : ""}${status === "shelved" ? " is-shelved" : ""}${menuOpen ? " menu-open" : ""}`}
       data-shelf-target="book"
       data-book-id={entry.id}
       {...press.handlers}
@@ -178,10 +179,20 @@ export const ShelfTableRow = memo(function ShelfTableRow({
               </div>}
             </div>
           </div>
-          {entry.isNew && !selectionMode && (
-            <span className="shelf-badge new" style={{ position: "static", marginLeft: 6 }}>
-              {t("shelf.card.new")}
-            </span>
+          {!selectionMode && (
+            status === "shelved" ? (
+              <span className="shelf-badge shelved" style={{ position: "static", marginLeft: 6 }}>
+                {t("shelf.card.shelved")}
+              </span>
+            ) : status === "finished" ? (
+              <span className="shelf-badge finished" style={{ position: "static", marginLeft: 6 }}>
+                {t("shelf.card.finished")}
+              </span>
+            ) : entry.isNew ? (
+              <span className="shelf-badge new" style={{ position: "static", marginLeft: 6 }}>
+                {t("shelf.card.new")}
+              </span>
+            ) : null
           )}
         </div>
       </td>
@@ -196,7 +207,13 @@ export const ShelfTableRow = memo(function ShelfTableRow({
               style={{ transform: `scaleX(${Math.min(1, Math.max(0, (entry.progressPct ?? 0) / 100))})` }}
             />
           </div>
-          <span className="shelf-table-progress-text">{shelfProgressLabel(entry)}</span>
+          <span className="shelf-table-progress-text">
+            {status === "shelved" && (entry.progressPct ?? 0) <= 0
+              ? t("shelf.card.shelvedStatus")
+              : status === "finished" && (entry.progressPct ?? 0) < 100
+                ? t("shelf.card.finished")
+                : shelfProgressLabel(entry)}
+          </span>
         </div>
       </td>
       <td style={{ color: "var(--muted)", fontSize: "var(--fs-caption)", whiteSpace: "nowrap" }}>
