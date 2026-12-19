@@ -40,6 +40,7 @@ import { ReaderSearchPanel } from "../../ui/ReaderSearchPanel";
 import { SearchNavigationBar } from "../../ui/SearchNavigationBar";
 import { ImageViewer, type ImageViewerSaveNotice } from "../../ui/ImageViewer";
 import { ReaderContextMenu } from "../../ui/ReaderContextMenu";
+import { useByokAiReaderUi } from "../byok-ai/uiStore";
 import { CrossPageSelectionOverlay } from "./CrossPageSelectionOverlay";
 import { ShareSheet } from "../../ui/share/ShareSheet";
 import { shareDraftForSelection } from "../../ui/share/shareDraftBuilder";
@@ -115,6 +116,7 @@ function ReaderSelectionMenu({
   setRuntimeIssues,
   readerRef,
 }: ReaderSelectionMenuProps) {
+  const byokAi = useByokAiReaderUi();
   // 双页拼接屏上选的可能是另一章的半页：笔记按选中文字所在的章记。
   const selectedEntry = book ? spineIndexForEntryKey(book, activeSelection.chapterPath) : -1;
   const selectedIndex = selectedEntry >= 0 ? selectedEntry : spineIndex;
@@ -216,6 +218,11 @@ function ReaderSelectionMenu({
         if (url) handleExternalLink(url);
         readerRef.current?.clearTextSelection();
       }}
+      onExplainSelection={byokAi.ready ? (selection) => {
+        const rect = activeSelection.rect;
+        endSelection();
+        byokAi.openExplain({ text: selection.text, spineIndex: selectedIndex, rect });
+      } : undefined}
       crossPageBar={showCrossPageBar ? {
         active: Boolean(activeSelection.crossPage),
         canPrev: Boolean(activeSelection.canExtendPrev),

@@ -44,19 +44,30 @@ fn failure() -> Failure {
     Failure::new(FailureCode::CredentialUnavailable)
 }
 
-fn attributes(identifier: &str, connection_id: &str) -> HashMap<String, String> {
+fn attributes_scoped(
+    identifier: &str,
+    service: &str,
+    connection_id: &str,
+) -> HashMap<String, String> {
     HashMap::from([
         (APPLICATION_ATTRIBUTE.to_string(), identifier.to_string()),
-        (
-            SERVICE_ATTRIBUTE.to_string(),
-            SERVICE_ATTRIBUTE_VALUE.to_string(),
-        ),
+        (SERVICE_ATTRIBUTE.to_string(), service.to_string()),
         (CONNECTION_ATTRIBUTE.to_string(), connection_id.to_string()),
     ])
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
+fn attributes(identifier: &str, connection_id: &str) -> HashMap<String, String> {
+    attributes_scoped(identifier, SERVICE_ATTRIBUTE_VALUE, connection_id)
+}
+
+fn label_scoped(prefix: &str, connection_id: &str) -> String {
+    format!("EPUBReader {prefix} ({connection_id})")
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
 fn label(connection_id: &str) -> String {
-    format!("EPUBReader WebDAV ({connection_id})")
+    label_scoped("WebDAV", connection_id)
 }
 
 fn valid_connection_id(connection_id: &str) -> bool {
@@ -451,12 +462,21 @@ pub fn save<R: tauri::Runtime>(
     connection_id: &str,
     password: &str,
 ) -> Result<()> {
+    save_scoped(app, SecretScope::WebDav, connection_id, password)
+}
+
+pub fn save_scoped<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    scope: SecretScope,
+    connection_id: &str,
+    password: &str,
+) -> Result<()> {
     if password.is_empty() || password.len() > MAX_PASSWORD_BYTES || !valid_connection_id(connection_id) {
         return Err(Failure::new(FailureCode::InvalidConfig));
     }
     let identifier = &app.config().identifier;
     zbus::block_on(async {
-        let save_attrs = attributes(identifier, connection_id);
+        let save_attrs = attributes_scoped(identifier, scope.service(), connection_id);
         let connection = connect().await?;
         let path = default_collection(&connection, true).await?;
         with_session(&connection, async |session, key| {
@@ -480,7 +500,7 @@ pub fn save<R: tauri::Runtime>(
                 return Ok(());
             }
             let mut properties: HashMap<&str, Variant<'_>> = HashMap::new();
-            properties.insert(LABEL_ATTRIBUTE, Variant::from(label(connection_id)));
+            properties.insert(LABEL_ATTRIBUTE, Variant::from(label_scoped(scope.label(), connection_id)));
             properties.insert(ATTRIBUTES_ATTRIBUTE, Variant::from(save_attrs));
             let (_, prompt) = collection
                 .create_item(properties, value, false)
@@ -499,12 +519,20 @@ pub fn load<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     connection_id: &str,
 ) -> Result<Zeroizing<String>> {
+    load_scoped(app, SecretScope::WebDav, connection_id)
+}
+
+pub fn load_scoped<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    scope: SecretScope,
+    connection_id: &str,
+) -> Result<Zeroizing<String>> {
     if !valid_connection_id(connection_id) {
         return Err(Failure::new(FailureCode::InvalidConfig));
     }
     let identifier = &app.config().identifier;
     zbus::block_on(async {
-        let attrs = attributes(identifier, connection_id);
+        let attrs = attributes_scoped(identifier, scope.service(), connection_id);
         let connection = connect().await?;
         let path = default_collection(&connection, true).await?;
         with_session(&connection, async |session, key| {
@@ -528,12 +556,20 @@ pub fn load<R: tauri::Runtime>(
 }
 
 pub fn delete<R: tauri::Runtime>(app: &tauri::AppHandle<R>, connection_id: &str) -> Result<()> {
+    delete_scoped(app, SecretScope::WebDav, connection_id)
+}
+
+pub fn delete_scoped<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    scope: SecretScope,
+    connection_id: &str,
+) -> Result<()> {
     if !valid_connection_id(connection_id) {
         return Err(Failure::new(FailureCode::InvalidConfig));
     }
     let identifier = &app.config().identifier;
     zbus::block_on(async {
-        let attrs = attributes(identifier, connection_id);
+        let attrs = attributes_scoped(identifier, scope.service(), connection_id);
         let connection = connect().await?;
         // Delete only addresses keyring items; it never opens a secret session.
         let collection_path = default_collection(&connection, true).await?;

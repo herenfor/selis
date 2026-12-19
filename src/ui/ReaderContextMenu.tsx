@@ -7,7 +7,7 @@ import { NOTE_COLOR_NAMES, NOTE_STYLES, type NoteColor, type NoteStyle } from ".
 import { highlightColorProps, type HighlightTarget } from "./highlightModel";
 import type { HighlightPreferences } from "./highlightPreferences";
 import { HighlightColorPicker } from "./HighlightColorPicker";
-import { ChevronDownIcon, CopyIcon, CopyOriginalIcon, ExtendPageIcon, GlobeIcon, HighlighterIcon, NoteIcon, ShareIcon, TrashIcon } from "./readerIcons";
+import { ChevronDownIcon, CopyIcon, CopyOriginalIcon, ExtendPageIcon, GlobeIcon, HighlighterIcon, NoteIcon, ShareIcon, SparklesIcon, TrashIcon } from "./readerIcons";
 import { useMenuTip } from "./useMenuTip";
 import "./highlightMenu.css";
 
@@ -93,6 +93,8 @@ export interface ReaderContextMenuProps {
   onShare?(selection: ReaderSelectionPayload, target: HighlightTarget | null): void;
   /** Looks the selected text up in the system browser (ER-0181). */
   onWebSearch?(text: string): void;
+  /** Opens the BYOK AI selection explain popover; supplied only when BYOK AI is fully configured. */
+  onExplainSelection?(selection: ReaderSelectionPayload): void;
   /** Contextual cross-page selection strip shown when reaching page end or already spanning pages (#33). */
   crossPageBar?: {
     readonly active: boolean;
@@ -198,6 +200,9 @@ export function ReaderContextMenu(props: ReaderContextMenuProps) {
   const webSearch = props.onWebSearch
     ? action(t("readerMisc.webSearch"), <GlobeIcon size={20} />, () => { props.onClose(); props.onWebSearch?.(selection.text); })
     : null;
+  const aiExplain = props.onExplainSelection
+    ? action(t("byokAi.selection.explain"), <SparklesIcon size={20} />, () => { props.onClose(); props.onExplainSelection?.(selection); })
+    : null;
   const crossPageBar = props.crossPageBar && (props.crossPageBar.canNext || (props.crossPageBar.active && props.crossPageBar.canPrev))
     ? (() => {
       const bar = props.crossPageBar!;
@@ -265,6 +270,7 @@ export function ReaderContextMenu(props: ReaderContextMenuProps) {
           {copyOriginal}
           {addNote}
           {webSearch}
+          {aiExplain}
           {shareButton(null)}
         </div>
         {crossPageBar}
@@ -369,6 +375,7 @@ export function ReaderContextMenu(props: ReaderContextMenuProps) {
             {copyButton}
             {copyOriginal}
             {webSearch}
+          {aiExplain}
             {shareButton(target)}
             <span className="hl-menu-sep" />
             {action(t("readerMisc.highlight.delete"), <TrashIcon size={20} />,
@@ -390,6 +397,7 @@ export function ReaderContextMenu(props: ReaderContextMenuProps) {
             {copyButton}
             {copyOriginal}
             {webSearch}
+          {aiExplain}
             {shareButton(null)}
           </div>
         </div>
@@ -414,6 +422,7 @@ export function ReaderContextMenu(props: ReaderContextMenuProps) {
         {copyButton}
         {copyOriginal}
         {webSearch}
+          {aiExplain}
         {shareButton(null)}
       </div>
     );

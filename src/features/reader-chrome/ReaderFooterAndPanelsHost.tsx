@@ -95,6 +95,8 @@ export interface ReaderFooterAndPanelsHostProps {
   readonly onAddBookmark: (lane?: 0 | 1) => boolean;
   readonly onHintBookmarks: BookmarkPagesProps["onHint"];
   readonly onCloseBookmarkPages: () => void;
+  /** BYOK AI 助手入口；仅在完整配置后由 App 提供。 */
+  readonly onOpenByokAi?: () => void;
   readonly readerOpeningVisible: boolean;
   readonly readerOpeningTitle: string;
   readonly readerOpeningCreator: string | undefined;
@@ -159,6 +161,7 @@ export const ReaderFooterAndPanelsHost = memo(function ReaderFooterAndPanelsHost
   onAddBookmark,
   onHintBookmarks,
   onCloseBookmarkPages,
+  onOpenByokAi,
   readerOpeningVisible,
   readerOpeningTitle,
   readerOpeningCreator,
@@ -316,6 +319,7 @@ export const ReaderFooterAndPanelsHost = memo(function ReaderFooterAndPanelsHost
             hideSystemStatusBar={platformPrefs.hideReaderSystemStatusBar}
             onHideSystemStatusBarChange={platformPrefs.changeHideReaderSystemStatusBar}
             onOpenReadingSettings={handleOpenReadingSettingsFromMore}
+            onOpenByokAi={onOpenByokAi ? () => { setMobileMoreOpen(false); onOpenByokAi(); } : undefined}
           />
         </PanelPaintWarmup>
       )}

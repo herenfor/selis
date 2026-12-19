@@ -1,0 +1,747 @@
+//! Cross-platform BYOK external AI assistant.
+//!
+//! The renderer never owns the API key: it is stored through the native OS
+//! credential backend (`cloud_sync::secrets`) and loaded only by these
+//! commands. Configuration on disk contains only `{ enabled, baseUrl, model,
+//! keyHint }`; no plaintext key fallback exists. Upstream requests are bounded,
+//! redirect-free, and never echo response bodies or credentials in errors.
+
+use crate::cloud_sync::secrets::{self, SecretScope};
+use reqwest::{
+    header::{self, HeaderValue},
+    redirect::Policy,
+    Client, Url,
+};
+use serde::{Deserialize, Serialize};
+use std::{collections::HashMap, net::IpAddr, sync::{Arc, Mutex}, time::Duration};
+use tauri::{ipc::Channel, AppHandle, Manager};
+use tokio::sync::watch;
+use zeroize::Zeroizing;
+
+const CONFIG_FILE: &str = "byok_ai_config.json";
+const CONFIG_MAX_BYTES: u64 = 64 * 1024;
+const KEY_SCOPE_ID: &str = "a1a1a1a1-0000-4000-8000-00000000b001";
+const MAX_BASE_URL_CHARS: usize = 2048;
+const MAX_MODEL_CHARS: usize = 256;
+const MAX_API_KEY_CHARS: usize = 4096;
+const MAX_REQUEST_BYTES: usize = 512 * 1024;
+const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(180);
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ByokAiConfigDto {
+    pub enabled: bool,
+    pub base_url: String,
+    pub model: String,
+    pub has_api_key: bool,
+    pub key_hint: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct StoredConfig {
+    #[serde(default)]
+    enabled: bool,
+    #[serde(default)]
+    base_url: String,
+    #[serde(default)]
+    model: String,
+    #[serde(default)]
+    key_hint: Option<String>,
+}
+
+impl StoredConfig {
+    fn into_dto(self) -> ByokAiConfigDto {
+        let has_api_key = self.key_hint.as_deref().is_some_and(|hint| !hint.trim().is_empty());
+        ByokAiConfigDto {
+            enabled: self.enabled,
+            base_url: self.base_url,
+            model: self.model,
+            has_api_key,
+            key_hint: if has_api_key { self.key_hint } else { None },
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveByokAiConfigInput {
+    pub enabled: bool,
+    #[serde(default)]
+    pub base_url: String,
+    #[serde(default)]
+    pub model: String,
+    #[serde(default)]
+    pub api_key: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ByokChatMessage {
+    pub role: String,
+    pub content: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ByokChatStreamInput {
+    pub request_id: String,
+    pub messages: Vec<ByokChatMessage>,
+    #[serde(default)]
+    pub temperature: Option<f64>,
+    #[serde(default)]
+    pub max_tokens: Option<u32>,
+}
+
+#[derive(Clone, Default)]
+pub struct ByokAiRequests {
+    inner: Arc<Mutex<HashMap<String, watch::Sender<bool>>>>,
+}
+
+impl ByokAiRequests {
+    fn begin(self: &ByokAiRequests, request_id: &str) -> Result<ActiveRequest, &'static str> {
+        let mut pending = self.inner.lock().map_err(|_| "busy")?;
+        if pending.contains_key(request_id) {
+            return Err("busy");
+        }
+        let (sender, receiver) = watch::channel(false);
+        pending.insert(request_id.to_string(), sender);
+        Ok(ActiveRequest {
+            requests: self.clone(),
+            request_id: request_id.to_string(),
+            receiver,
+        })
+    }
+
+    fn cancel(&self, request_id: &str) -> bool {
+        let Ok(mut pending) = self.inner.lock() else {
+            return false;
+        };
+        let Some(sender) = pending.remove(request_id) else {
+            return false;
+        };
+        sender.send_replace(true);
+        true
+    }
+
+    #[cfg(test)]
+    fn pending_count(&self) -> usize {
+        self.inner.lock().map(|pending| pending.len()).unwrap_or(0)
+    }
+}
+
+struct ActiveRequest {
+    requests: ByokAiRequests,
+    request_id: String,
+    receiver: watch::Receiver<bool>,
+}
+
+impl ActiveRequest {
+    async fn cancelled(&mut self) {
+        if *self.receiver.borrow() {
+            return;
+        }
+        let _ = self.receiver.wait_for(|cancelled| *cancelled).await;
+    }
+}
+
+impl Drop for ActiveRequest {
+    fn drop(&mut self) {
+        if let Ok(mut pending) = self.requests.inner.lock() {
+            pending.remove(&self.request_id);
+        }
+    }
+}
+
+fn config_path(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    app.path()
+        .app_data_dir()
+        .map(|root| root.join(CONFIG_FILE))
+        .map_err(|_| "storage-error".to_string())
+}
+
+fn read_stored_config(app: &AppHandle) -> StoredConfig {
+    let Ok(path) = config_path(app) else {
+        return StoredConfig::default();
+    };
+    let Ok(metadata) = std::fs::metadata(&path) else {
+        return StoredConfig::default();
+    };
+    if !metadata.is_file() || metadata.len() > CONFIG_MAX_BYTES {
+        return StoredConfig::default();
+    }
+    std::fs::read(&path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<StoredConfig>(&bytes).ok())
+        .unwrap_or_default()
+}
+
+fn write_stored_config(app: &AppHandle, config: &StoredConfig) -> Result<(), String> {
+    let path = config_path(app)?;
+    let parent = path.parent().ok_or_else(|| "storage-error".to_string())?;
+    std::fs::create_dir_all(parent).map_err(|_| "storage-error".to_string())?;
+    let bytes = serde_json::to_vec_pretty(config).map_err(|_| "storage-error".to_string())?;
+    let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|_| "storage-error".to_string())?;
+    std::io::Write::write_all(&mut temp, &bytes).map_err(|_| "storage-error".to_string())?;
+    temp.persist(&path).map_err(|_| "storage-error".to_string())?;
+    Ok(())
+}
+
+fn ip_is_link_local(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(addr) => addr.octets()[0] == 169 && addr.octets()[1] == 254,
+        IpAddr::V6(addr) => {
+            let first = addr.segments()[0];
+            (first & 0xffc0) == 0xfe80
+                || addr.to_ipv4_mapped().is_some_and(|v4| ip_is_link_local(IpAddr::V4(v4)))
+        }
+    }
+}
+
+fn host_is_loopback(host: &str) -> bool {
+    if host.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    let candidate = host.trim_start_matches('[').trim_end_matches(']');
+    candidate.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
+/// Validate a BYOK base URL. HTTPS is required whenever an API key will be
+/// sent; plain HTTP is allowed only for local gateway hosts (Ollama, vLLM,
+/// LM Studio on localhost/loopback).
+fn validate_base_url(base_url: &str) -> Result<Url, &'static str> {
+    if base_url.is_empty()
+        || base_url.len() > MAX_BASE_URL_CHARS
+        || base_url.contains('\\')
+        || base_url.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return Err("invalid-config");
+    }
+    let url = Url::parse(base_url).map_err(|_| "invalid-config")?;
+    if !matches!(url.scheme(), "http" | "https")
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err("invalid-config");
+    }
+    let host = url.host_str().ok_or("invalid-config")?;
+    let host_ip = host
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .parse::<IpAddr>()
+        .ok();
+    if host_ip.is_some_and(ip_is_link_local) {
+        return Err("invalid-config");
+    }
+    if url.scheme() == "http" && !host_is_loopback(host) {
+        return Err("https-required");
+    }
+    Ok(url)
+}
+
+/// `{baseUrl}/chat/completions`, accepting both a base like `.../v1` and a
+/// full endpoint that already ends in `/chat/completions`.
+fn chat_completions_url(base_url: &str) -> Result<Url, &'static str> {
+    let mut url = validate_base_url(base_url)?;
+    let path = url.path().trim_end_matches('/').to_string();
+    let normalized = if path.ends_with("/chat/completions") {
+        path
+    } else if path.is_empty() {
+        "/chat/completions".to_string()
+    } else {
+        format!("{path}/chat/completions")
+    };
+    url.set_path(&normalized);
+    Ok(url)
+}
+
+fn mask_key_hint(key: &str) -> String {
+    let chars: Vec<char> = key.chars().collect();
+    if chars.len() < 9 {
+        return "••••".to_string();
+    }
+    let prefix: String = chars[..3].iter().collect();
+    let suffix: String = chars[chars.len() - 4..].iter().collect();
+    format!("{prefix}...{suffix}")
+}
+
+fn valid_request_id(request_id: &str) -> bool {
+    !request_id.is_empty()
+        && request_id.len() <= 128
+        && request_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+fn validate_messages(messages: &[ByokChatMessage]) -> Result<(), &'static str> {
+    if messages.is_empty() || messages.len() > 64 {
+        return Err("invalid-request");
+    }
+    for message in messages {
+        let role = message.role.as_str();
+        if !matches!(role, "system" | "user" | "assistant" | "developer")
+            || message.content.trim().is_empty()
+            || message.content.len() > MAX_REQUEST_BYTES
+        {
+            return Err("invalid-request");
+        }
+    }
+    Ok(())
+}
+
+fn client(url: &Url) -> Result<Client, &'static str> {
+    let mut builder = Client::builder()
+        .redirect(Policy::none())
+        .retry(reqwest::retry::never())
+        .connect_timeout(CONNECT_TIMEOUT)
+        .timeout(REQUEST_TIMEOUT)
+        .no_gzip()
+        .no_brotli()
+        .no_deflate()
+        .no_zstd()
+        .user_agent("EPUBReader-BYOK/1");
+    if url.host_str().is_some_and(host_is_loopback) {
+        builder = builder.no_proxy();
+    }
+    builder.build().map_err(|_| "network")
+}
+
+fn status_error(status: reqwest::StatusCode) -> String {
+    if status.is_redirection() {
+        "redirect-blocked".to_string()
+    } else {
+        format!("http-{}", status.as_u16())
+    }
+}
+
+fn transport_error(error: &reqwest::Error) -> &'static str {
+    if error.is_timeout() {
+        "timeout"
+    } else {
+        "network"
+    }
+}
+
+async fn load_api_key(app: &AppHandle) -> Result<Zeroizing<String>, String> {
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if !secrets::prepare_force(&app) {
+            return Err("secret-unavailable".to_string());
+        }
+        secrets::load_scoped(&app, SecretScope::ByokAi, KEY_SCOPE_ID)
+            .map_err(|_| "secret-unavailable".to_string())
+    })
+    .await
+    .map_err(|_| "secret-unavailable".to_string())?
+}
+
+async fn store_api_key(app: &AppHandle, key: String) -> Result<(), String> {
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if !secrets::prepare_force(&app) {
+            return Err("secret-unavailable".to_string());
+        }
+        secrets::save_scoped(&app, SecretScope::ByokAi, KEY_SCOPE_ID, &key)
+            .map_err(|_| "secret-unavailable".to_string())
+    })
+    .await
+    .map_err(|_| "secret-unavailable".to_string())?
+}
+
+async fn delete_api_key(app: &AppHandle) -> Result<(), String> {
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if !secrets::prepare_force(&app) {
+            return Err("secret-unavailable".to_string());
+        }
+        secrets::delete_scoped(&app, SecretScope::ByokAi, KEY_SCOPE_ID)
+            .map_err(|_| "secret-unavailable".to_string())
+    })
+    .await
+    .map_err(|_| "secret-unavailable".to_string())?
+}
+
+#[tauri::command]
+pub async fn byok_ai_get_config(app: AppHandle) -> Result<ByokAiConfigDto, String> {
+    Ok(read_stored_config(&app).into_dto())
+}
+
+#[tauri::command]
+pub async fn byok_ai_save_config(
+    app: AppHandle,
+    input: SaveByokAiConfigInput,
+) -> Result<ByokAiConfigDto, String> {
+    let base_url = input.base_url.trim().to_string();
+    let model = input.model.trim().to_string();
+    if base_url.chars().count() > MAX_BASE_URL_CHARS
+        || model.chars().count() > MAX_MODEL_CHARS
+        || model.chars().any(char::is_control)
+    {
+        return Err("invalid-config".to_string());
+    }
+    if !base_url.is_empty() {
+        validate_base_url(&base_url).map_err(str::to_string)?;
+    }
+    let mut stored = read_stored_config(&app);
+    let new_key = input
+        .api_key
+        .map(|key| key.trim().to_string())
+        .filter(|key| !key.is_empty());
+    if let Some(key) = new_key {
+        if key.chars().count() > MAX_API_KEY_CHARS || key.chars().any(char::is_control) {
+            return Err("invalid-config".to_string());
+        }
+        store_api_key(&app, key.clone()).await?;
+        stored.key_hint = Some(mask_key_hint(&key));
+    }
+    stored.enabled = input.enabled;
+    stored.base_url = base_url;
+    stored.model = model;
+    write_stored_config(&app, &stored)?;
+    Ok(stored.into_dto())
+}
+
+#[tauri::command]
+pub async fn byok_ai_clear_api_key(app: AppHandle) -> Result<ByokAiConfigDto, String> {
+    delete_api_key(&app).await?;
+    let mut stored = read_stored_config(&app);
+    stored.key_hint = None;
+    write_stored_config(&app, &stored)?;
+    Ok(stored.into_dto())
+}
+
+fn chat_body(
+    model: &str,
+    messages: &[ByokChatMessage],
+    stream: bool,
+    temperature: Option<f64>,
+    max_tokens: Option<u32>,
+) -> Result<Vec<u8>, &'static str> {
+    let mut body = serde_json::Map::new();
+    body.insert("model".into(), serde_json::Value::String(model.to_string()));
+    body.insert(
+        "messages".into(),
+        serde_json::to_value(messages).map_err(|_| "invalid-request")?,
+    );
+    body.insert("stream".into(), serde_json::Value::Bool(stream));
+    if let Some(value) = temperature.filter(|v| v.is_finite() && (0.0..=2.0).contains(v)) {
+        body.insert("temperature".into(), serde_json::json!(value));
+    }
+    if let Some(value) = max_tokens.filter(|v| *v > 0) {
+        body.insert("max_tokens".into(), serde_json::json!(value));
+    }
+    let bytes = serde_json::to_vec(&serde_json::Value::Object(body)).map_err(|_| "invalid-request")?;
+    if bytes.len() > MAX_REQUEST_BYTES {
+        return Err("request-too-large");
+    }
+    Ok(bytes)
+}
+
+fn ready_request_settings(config: &StoredConfig) -> Result<Url, String> {
+    if config.base_url.trim().is_empty() || config.model.trim().is_empty() {
+        return Err("not-configured".to_string());
+    }
+    if !config.has_key() {
+        return Err("no-api-key".to_string());
+    }
+    chat_completions_url(&config.base_url).map_err(str::to_string)
+}
+
+impl StoredConfig {
+    fn has_key(&self) -> bool {
+        self.key_hint.as_deref().is_some_and(|hint| !hint.trim().is_empty())
+    }
+}
+
+#[tauri::command]
+pub async fn byok_ai_test_connection(app: AppHandle) -> Result<String, String> {
+    let stored = read_stored_config(&app);
+    let url = ready_request_settings(&stored)?;
+    let key = load_api_key(&app).await?;
+    let messages = vec![ByokChatMessage {
+        role: "user".into(),
+        content: "ping".into(),
+    }];
+    let body = chat_body(&stored.model, &messages, false, Some(0.0), Some(1)).map_err(str::to_string)?;
+    let auth = Zeroizing::new(format!("Bearer {}", key.as_str()));
+    let header = HeaderValue::from_str(&auth).map_err(|_| "invalid-config".to_string())?;
+    let response = client(&url)
+        .map_err(str::to_string)?
+        .post(url)
+        .header(header::AUTHORIZATION, header)
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::ACCEPT, "application/json")
+        .header(header::ACCEPT_ENCODING, "identity")
+        .body(body)
+        .send()
+        .await
+        .map_err(|error| transport_error(&error).to_string())?;
+    if !response.status().is_success() {
+        return Err(status_error(response.status()));
+    }
+    let mut response = response;
+    let mut total = 0usize;
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|error| transport_error(&error).to_string())?
+    {
+        total = total.saturating_add(chunk.len());
+        if total > MAX_RESPONSE_BYTES {
+            return Err("response-too-large".to_string());
+        }
+    }
+    Ok("ok".to_string())
+}
+
+fn take_utf8_prefix(pending: &mut Vec<u8>) -> Option<String> {
+    if pending.is_empty() {
+        return None;
+    }
+    match std::str::from_utf8(pending) {
+        Ok(text) => {
+            let result = text.to_string();
+            pending.clear();
+            Some(result)
+        }
+        Err(error) => {
+            let valid = error.valid_up_to();
+            if valid > 0 {
+                let result = std::str::from_utf8(&pending[..valid])
+                    .expect("validated UTF-8 prefix")
+                    .to_string();
+                pending.drain(..valid);
+                Some(result)
+            } else if error.error_len().is_some() {
+                // A malformed sequence inside a chunk: drop one byte and keep
+                // the replacement character instead of failing the stream.
+                pending.remove(0);
+                Some("\u{FFFD}".to_string())
+            } else {
+                None
+            }
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn byok_ai_stream_chat(
+    app: AppHandle,
+    requests: tauri::State<'_, ByokAiRequests>,
+    input: ByokChatStreamInput,
+    on_chunk: Channel<String>,
+) -> Result<(), String> {
+    if !valid_request_id(&input.request_id) {
+        return Err("invalid-request".to_string());
+    }
+    validate_messages(&input.messages).map_err(str::to_string)?;
+    let stored = read_stored_config(&app);
+    if !stored.enabled {
+        return Err("disabled".to_string());
+    }
+    let url = ready_request_settings(&stored)?;
+    let body = chat_body(
+        &stored.model,
+        &input.messages,
+        true,
+        input.temperature,
+        input.max_tokens,
+    )
+    .map_err(str::to_string)?;
+    let mut active = requests
+        .begin(&input.request_id)
+        .map_err(str::to_string)?;
+    let key = load_api_key(&app).await?;
+    let auth = Zeroizing::new(format!("Bearer {}", key.as_str()));
+    let header = HeaderValue::from_str(&auth).map_err(|_| "invalid-config".to_string())?;
+    let send = client(&url)
+        .map_err(str::to_string)?
+        .post(url)
+        .header(header::AUTHORIZATION, header)
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::ACCEPT, "text/event-stream")
+        .header(header::ACCEPT_ENCODING, "identity")
+        .body(body)
+        .send();
+    let response = tokio::select! {
+        biased;
+        _ = active.cancelled() => return Err("cancelled".to_string()),
+        result = send => result.map_err(|error| transport_error(&error).to_string())?,
+    };
+    if !response.status().is_success() {
+        return Err(status_error(response.status()));
+    }
+    let mut response = response;
+    let mut total = 0usize;
+    let mut pending: Vec<u8> = Vec::new();
+    loop {
+        let chunk = tokio::select! {
+            biased;
+            _ = active.cancelled() => return Err("cancelled".to_string()),
+            result = response.chunk() => result.map_err(|error| transport_error(&error).to_string())?,
+        };
+        let Some(chunk) = chunk else {
+            break;
+        };
+        total = total.saturating_add(chunk.len());
+        if total > MAX_RESPONSE_BYTES {
+            return Err("response-too-large".to_string());
+        }
+        pending.extend_from_slice(&chunk);
+        while let Some(text) = take_utf8_prefix(&mut pending) {
+            if on_chunk.send(text).is_err() {
+                return Err("cancelled".to_string());
+            }
+        }
+    }
+    if !pending.is_empty() {
+        let tail = String::from_utf8_lossy(&pending).into_owned();
+        if !tail.is_empty() && on_chunk.send(tail).is_err() {
+            return Err("cancelled".to_string());
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn byok_ai_cancel_chat(
+    requests: tauri::State<'_, ByokAiRequests>,
+    request_id: String,
+) -> Result<(), String> {
+    requests.cancel(&request_id);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn endpoint_requires_https_except_local_loopback_gateways() {
+        assert!(validate_base_url("https://api.openai.com/v1").is_ok());
+        assert!(validate_base_url("https://api.deepseek.com/v1").is_ok());
+        assert_eq!(
+            validate_base_url("http://api.openai.com/v1").unwrap_err(),
+            "https-required"
+        );
+        for local in [
+            "http://localhost:11434/v1",
+            "http://127.0.0.1:1234/v1",
+            "http://[::1]:8080/v1",
+        ] {
+            assert!(validate_base_url(local).is_ok(), "{local}");
+        }
+        assert_eq!(
+            validate_base_url("ftp://example.com/v1").unwrap_err(),
+            "invalid-config"
+        );
+    }
+
+    #[test]
+    fn endpoint_blocks_link_local_credentials_query_and_fragment() {
+        for denied in [
+            "https://169.254.169.254/v1",
+            "http://169.254.169.254/v1",
+            "https://[fe80::1]/v1",
+            "https://[::ffff:169.254.1.2]/v1",
+            "https://user:pass@example.com/v1",
+            "https://user@example.com/v1",
+            "https://example.com/v1?key=abc",
+            "https://example.com/v1#fragment",
+            "https://example.com\\v1",
+        ] {
+            assert_eq!(
+                validate_base_url(denied).unwrap_err(),
+                "invalid-config",
+                "{denied}"
+            );
+        }
+    }
+
+    #[test]
+    fn chat_endpoint_normalizes_v1_and_existing_chat_completions() {
+        let cases = [
+            ("https://api.openai.com/v1", "https://api.openai.com/v1/chat/completions"),
+            ("https://api.openai.com/v1/", "https://api.openai.com/v1/chat/completions"),
+            (
+                "https://api.openai.com/v1/chat/completions",
+                "https://api.openai.com/v1/chat/completions",
+            ),
+            (
+                "https://api.openai.com/v1/chat/completions/",
+                "https://api.openai.com/v1/chat/completions",
+            ),
+            ("https://gateway.example.com", "https://gateway.example.com/chat/completions"),
+            (
+                "http://127.0.0.1:11434/v1",
+                "http://127.0.0.1:11434/v1/chat/completions",
+            ),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(chat_completions_url(input).unwrap().as_str(), expected, "{input}");
+        }
+    }
+
+    #[test]
+    fn key_hint_never_contains_the_full_secret() {
+        let hint = mask_key_hint("sk-1234567890abcdef");
+        assert_eq!(hint, "sk-...cdef");
+        assert!(!hint.contains("1234567890"));
+        assert_eq!(mask_key_hint("short"), "••••");
+    }
+
+    #[test]
+    fn request_validation_keeps_roles_and_size_bounded() {
+        assert!(valid_request_id("a1b2-c3d4_e5"));
+        assert!(!valid_request_id(""));
+        assert!(!valid_request_id("bad id"));
+        assert!(validate_messages(&[ByokChatMessage {
+            role: "user".into(),
+            content: "hello".into()
+        }])
+        .is_ok());
+        assert!(validate_messages(&[]).is_err());
+        assert!(validate_messages(&[ByokChatMessage {
+            role: "tool".into(),
+            content: "hello".into()
+        }])
+        .is_err());
+    }
+
+    #[tokio::test]
+    async fn cancel_registry_cleans_up_on_cancel_and_drop() {
+        let requests = ByokAiRequests::default();
+        let mut first = requests.begin("request-1").unwrap();
+        assert_eq!(requests.pending_count(), 1);
+        assert!(requests.begin("request-1").is_err());
+        assert!(requests.cancel("request-1"));
+        assert_eq!(requests.pending_count(), 0);
+        assert!(!requests.cancel("request-1"));
+        tokio::time::timeout(Duration::from_millis(100), first.cancelled())
+            .await
+            .expect("cancel must wake the waiting stream");
+        drop(first);
+
+        let second = requests.begin("request-2").unwrap();
+        assert_eq!(requests.pending_count(), 1);
+        drop(second);
+        assert_eq!(requests.pending_count(), 0);
+        assert!(!requests.cancel("request-2"));
+    }
+
+    #[test]
+    fn utf8_decoder_splits_chunks_without_corrupting_multibyte_text() {
+        let bytes = "data: 你好\n\n".as_bytes();
+        let split = 8; // inside the three-byte sequence
+        let mut pending = bytes[..split].to_vec();
+        let first = take_utf8_prefix(&mut pending).unwrap();
+        assert_eq!(first, "data: ");
+        pending.extend_from_slice(&bytes[split..]);
+        let rest = take_utf8_prefix(&mut pending).unwrap();
+        assert_eq!(rest, "你好\n\n");
+        assert!(pending.is_empty());
+    }
+}

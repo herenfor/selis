@@ -7,7 +7,7 @@ mod engine;
 mod model;
 pub mod remote;
 mod scheduler;
-mod secrets;
+pub(crate) mod secrets;
 mod sources;
 #[cfg(target_os = "android")]
 pub(crate) use secrets::plugin as android_plugin;
