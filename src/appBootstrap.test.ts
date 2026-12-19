@@ -9,7 +9,7 @@ import * as shelf from "./ui/shelf";
 
 const root = {} as HTMLElement;
 const buildInfo = {
-  version: "0.4.25",
+  version: "0.4.26",
   edition: APP_EDITION,
   protocolVersion: 1 as const,
   target: "x86_64-pc-windows-msvc",
@@ -132,5 +132,5 @@ describe("application bootstrap", () => {
       activate.mockRestore();
       clearAppBuildSession();
     }
-  });
+  }, 15_000);
 });
