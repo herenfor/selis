@@ -97,12 +97,12 @@ describe("SelectionExplainPopover", () => {
     expect(modes).toEqual(["白话解释", "典故与背景", "这人是谁", "翻译"]);
     expect(dom.container.textContent).toContain("缓存的白话解释");
     expect(dom.container.querySelector(".byok-ai-cache-note")?.textContent).toBe("来自本地缓存");
-    // Anti-spoiler explanation sits inside the compact `?` tooltip rather than occupying body text.
+    // Anti-spoiler explanation sits inside the compact shared InfoTip rather than occupying body text.
     expect(dom.container.textContent).not.toContain("默认只参考当前章节及之前的内容。");
-    const tipButton = dom.container.querySelector<HTMLButtonElement>(".byok-ai-tip-btn");
+    const tipButton = dom.container.querySelector<HTMLButtonElement>(".ui-info-tip-btn");
     expect(tipButton?.title).toBe("默认只参考当前章节及之前的内容。");
     await dom.click(tipButton!);
-    expect(dom.container.querySelector(".byok-ai-tip-pop")?.textContent).toBe("默认只参考当前章节及之前的内容。");
+    expect(dom.container.querySelector(".ui-info-tip-pop")?.textContent).toBe("默认只参考当前章节及之前的内容。");
     const followUp = dom.container.querySelector<HTMLInputElement>(".byok-explain-followup input");
     expect(followUp?.placeholder).toBe("继续追问…");
     expect(followUp?.type).toBe("text");

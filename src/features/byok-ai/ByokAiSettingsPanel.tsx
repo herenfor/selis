@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { InfoTip } from "../../ui/controls/InfoTip";
 import { Switch } from "../../ui/controls/Switch";
 import { useUiText } from "../../ui/localization/UiLanguageProvider";
 import {
@@ -16,55 +17,9 @@ import {
 import { clearAllByokAiCache } from "./recapCache";
 import "./byokAi.css";
 
-/** Compact `?` annotation icon: keeps helper explanations out of the layout flow. */
-export function ByokInfoTip({ text }: { readonly text: string }) {
-  const [open, setOpen] = useState(false);
-  const wrapRef = useRef<HTMLSpanElement | null>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (event: PointerEvent) => {
-      if (!wrapRef.current?.contains(event.target as Node)) setOpen(false);
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
-    };
-    window.addEventListener("pointerdown", onPointerDown);
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener("pointerdown", onPointerDown);
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [open]);
-
-  return (
-    <span className="byok-ai-tip-wrap" ref={wrapRef}>
-      <button
-        type="button"
-        className="byok-ai-tip-btn"
-        title={text}
-        aria-label={text}
-        aria-expanded={open}
-        onClick={(event) => {
-          event.preventDefault();
-          event.stopPropagation();
-          setOpen((previous) => !previous);
-        }}
-      >
-        ?
-      </button>
-      {open && (
-        <span className="byok-ai-tip-pop" role="tooltip">
-          {text}
-        </span>
-      )}
-    </span>
-  );
-}
-
 /**
  * Calm "AI assistant (bring your own API)" settings card. Helper copy sits in
- * compact `?` annotations instead of taking vertical space.
+ * compact shared InfoTip annotations instead of taking vertical space.
  */
 export function ByokAiSettingsPanel() {
   const { t } = useUiText();
@@ -238,18 +193,17 @@ export function ByokAiSettingsPanel() {
   return (
     <div className="byok-ai-settings">
       <div className="shelf-settings-card is-list">
-        <div className={`shelf-settings-row is-switch${disabled ? " is-disabled" : ""}`}>
+        <div className={`shelf-settings-row is-switch byok-ai-enable-row${disabled ? " is-disabled" : ""}`}>
           <span className="shelf-settings-row-text">
             <strong className="byok-ai-switch-title">
               <span>{t("byokAi.settings.enable")}</span>
-              <ByokInfoTip text={enableAnnotation} />
+              <InfoTip text={enableAnnotation} />
             </strong>
           </span>
           <Switch
-            inRow
             checked={enabled}
             disabled={disabled}
-            aria-label={t("byokAi.settings.enable")}
+            label={t("byokAi.settings.enable")}
             onChange={(checked) => {
               setEnabled(checked);
               void commit({ enabled: checked });
@@ -298,12 +252,13 @@ export function ByokAiSettingsPanel() {
             </select>
           </label>
         </div>
-        <label className="byok-ai-field">
-          <span className="byok-ai-label-title">
-            <span>{t("byokAi.settings.baseUrl")}</span>
-            <ByokInfoTip text={t("byokAi.settings.baseUrl.hint")} />
-          </span>
+        <div className="byok-ai-field">
+          <div className="byok-ai-label-title">
+            <label htmlFor="byok-ai-base-url-input">{t("byokAi.settings.baseUrl")}</label>
+            <InfoTip text={t("byokAi.settings.baseUrl.hint")} />
+          </div>
           <input
+            id="byok-ai-base-url-input"
             type="url"
             value={baseUrl}
             placeholder={t("byokAi.settings.baseUrl.placeholder")}
@@ -322,7 +277,7 @@ export function ByokAiSettingsPanel() {
               });
             }}
           />
-        </label>
+        </div>
         <div className="byok-ai-field">
           <label htmlFor="byok-ai-model-input">{t("byokAi.settings.model")}</label>
           <div className="byok-ai-model-row">

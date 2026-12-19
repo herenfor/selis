@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Book } from "../../core/types";
 import { useUiText } from "../../ui/localization/UiLanguageProvider";
+import { InfoTip } from "../../ui/controls/InfoTip";
+import { CloseIcon } from "../../ui/readerIcons";
 import { read_chapter_slice } from "./bookContext";
-import { ByokInfoTip } from "./ByokAiSettingsPanel";
 import { runByokChatStream } from "./client";
 import { byokAiErrorText, type ByokAiConfig } from "./config";
 import {
@@ -194,7 +195,7 @@ export function SelectionExplainPopover({
       <header className="byok-ai-head">
         <strong className="byok-ai-head-title">
           <span>{t("byokAi.selection.title")}</span>
-          <ByokInfoTip text={t("byokAi.selection.antiSpoiler")} />
+          <InfoTip text={t("byokAi.selection.antiSpoiler")} />
         </strong>
         <button
           type="button"
@@ -202,7 +203,7 @@ export function SelectionExplainPopover({
           onClick={() => { cancel(); onClose(); }}
           aria-label={t("byokAi.selection.close")}
         >
-          ×
+          <CloseIcon size={14} />
         </button>
       </header>
       <p className="byok-explain-quote">{selectedText.trim()}</p>

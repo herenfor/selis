@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Book } from "../../core/types";
 import { useUiText } from "../../ui/localization/UiLanguageProvider";
+import { CloseIcon } from "../../ui/readerIcons";
 import { chapterTitleAt, read_chapter_text } from "./bookContext";
 import {
   runBookQaAgent,
@@ -377,7 +378,7 @@ export function ByokAiDrawer({
             onClick={onClose}
             aria-label={t("byokAi.drawer.close")}
           >
-            ×
+            <CloseIcon size={14} />
           </button>
         </header>
         <div className="byok-ai-tabs" role="tablist" aria-label={t("byokAi.drawer.tabs")}>
