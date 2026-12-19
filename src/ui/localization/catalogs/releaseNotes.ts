@@ -2,6 +2,10 @@ import { defineMessages } from "../defineMessages";
 
 /** Release note bullets, referenced by version in config/releaseNotes. */
 export const releaseNotes = defineMessages("releaseNotes", {
+  "releaseNotes.0.4.25.shelfDragOutFolders": "书架网格文件夹视图新增「拖出文件夹」操作：鼠标或触控长按拖动单本／多选书籍时，顶部会浮现「书架根目录」与上级文件夹落点条，路径栏的返回按钮、书架根入口与各级祖先面包屑也支持直接拖放，可将书籍移回根目录或任意上级文件夹；同时保留防误触松手校验与 Windows 外部拖入导入行为。",
+  "releaseNotes.0.4.25.spatialSceneryPolish": "优化立体书架「现代 · 书口藏山」山水景致：将山脊尖锐锥形树替换为更克制的宋元米点远树并避开悬崖亭台与瀑布口，令亭畔红梅更贴合山台；修正 3D 扁舟乌篷法线并加密船身与亭台笔触，使冬季积雪层次更丰富自然，同时稳住悬崖瀑布水柱流态。",
+  "releaseNotes.0.4.25.crossPageHandleRadius": "统一 Android 跨页选区浮层水滴手柄的圆角设计变量，确保不同界面缩放档位下的外观一致性。",
+
   "releaseNotes.0.4.24.androidCrossPageSelection": "Android 支持同章跨页扩选与复制：选区态可直接按音量键跨页扩选或退回，选到页尾时菜单还会出现「选到下一页」上下文快捷条，并配合宿主层可拖拽水滴浮层微调范围，直接跨页复制、高亮或写笔记（单次上限 4096 字）。",
   "releaseNotes.0.4.24.spatialSeasonsScenery": "立体书架新增「时令」四季切换（自动／春／夏／秋／冬，呈现花雨、夏瀑、秋枫与冬雪等氛围），重塑 3D 宋元水墨风格歇山悬崖亭、扁舟与水面墨影游鱼，并微调书口点云层次与远景旋转阻尼。",
   "releaseNotes.0.4.24.spatialMountainMist": "「现代 · 书口藏山」新增山体地形贴合流云仿真：流云顺山脊起伏丝绸般缓行，兼顾默认至高粒子数档位的连贯观感，并在开启「减少动效」时保持静帧零漂移。",
