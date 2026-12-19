@@ -19,7 +19,8 @@ export function fitBatchDock(dock: HTMLElement, viewportWidth: number): BatchDoc
   const room = viewportWidth - 2 * BATCH_DOCK_GUTTER;
   for (const stage of STAGES) {
     dock.dataset.fit = stage;
-    if (stage === "compact" || dock.offsetWidth <= room) return stage;
+    const width = Math.max(dock.offsetWidth, dock.scrollWidth || 0);
+    if (stage === "compact" || width <= room) return stage;
   }
   return "compact";
 }
@@ -40,12 +41,17 @@ export function useBatchDockFit(ref: RefObject<HTMLElement | null>, active: bool
     const onResize = (): void => {
       if (!frame) frame = requestAnimationFrame(fit);
     };
-    fit();
     window.addEventListener("resize", onResize);
     return () => {
       window.removeEventListener("resize", onResize);
       if (frame) cancelAnimationFrame(frame);
       delete dock.dataset.fit;
     };
+  }, [ref, active]);
+
+  useLayoutEffect(() => {
+    const dock = ref.current;
+    if (!active || !dock) return;
+    fitBatchDock(dock, window.innerWidth);
   }, [ref, active, contentKey]);
 }
