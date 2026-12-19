@@ -62,5 +62,10 @@
   "shelfMenu.language.de": "德語",
   "shelfMenu.language.es": "西班牙語",
   "shelfMenu.language.ru": "俄語",
-  "shelfMenu.language.unknown": "未知語言"
+  "shelfMenu.language.unknown": "未知語言",
+  "shelfMenu.customShelf.section": "自訂書架",
+  "shelfMenu.customShelf.create": "新建書架",
+  "shelfMenu.customShelf.empty": "還沒有自訂書架",
+  "shelfMenu.customShelf.kind.manual": "手動",
+  "shelfMenu.customShelf.kind.smart": "智慧"
 }

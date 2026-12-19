@@ -62,5 +62,10 @@
   "shelfMenu.language.de": "German",
   "shelfMenu.language.es": "Spanish",
   "shelfMenu.language.ru": "Russian",
-  "shelfMenu.language.unknown": "Unknown Language"
+  "shelfMenu.language.unknown": "Unknown Language",
+  "shelfMenu.customShelf.section": "Custom Shelves",
+  "shelfMenu.customShelf.create": "New Shelf",
+  "shelfMenu.customShelf.empty": "No custom shelves yet",
+  "shelfMenu.customShelf.kind.manual": "Manual",
+  "shelfMenu.customShelf.kind.smart": "Smart"
 }

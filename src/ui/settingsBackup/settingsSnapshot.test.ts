@@ -34,6 +34,10 @@ const input: Parameters<typeof collectSettingsBackupPayload>[0] = {
     batteryIndicator: false, returnPromptAutoHide: false, titlebarAutoHide: false,
     androidVolumeKeyTurn: true, androidVolumeKeyReverse: true, androidHideStatusBar: false, androidKeepScreenOn: true,
     shelfDensity: "compact", folderSort: "series", spatialShelf: { ...DEFAULT_SPATIAL_PREFS, style: "foreedge" },
+    customShelves: [
+      { id: "shelf-manual", name: "睡前读物", kind: "manual", bookHashes: ["h1", "h2"], createdAtMs: 1_700_000_000_000 },
+      { id: "shelf-smart", name: "在读中", kind: "smart", rule: { statuses: ["reading"], tags: ["历史"] }, createdAtMs: 1_700_000_000_001 },
+    ],
   },
 };
 
@@ -54,7 +58,7 @@ describe("standalone settings backup", () => {
     expect(payload.preferences).toEqual(input.preferences);
     expect(summary).toEqual({
       customThemeCount: 1, typographyCount: Object.keys(payload.readerSettings).length,
-      displayCount: 2, preferenceCount: 15,
+      displayCount: 2, preferenceCount: 16,
     });
   });
 

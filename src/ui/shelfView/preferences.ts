@@ -1,4 +1,5 @@
 import { loadSpatialPrefs, saveSpatialPrefs, type SpatialPrefs } from "../../features/shelf/spatial/spatialTypes";
+import { loadCustomShelves, normalizeCustomShelves, saveCustomShelves, type CustomShelf } from "../../features/shelf/customShelves";
 import { safeLocalStorage } from "../../platform/safeLocalStorage";
 import type { ShelfSort } from "../shelf";
 import type { ShelfDensity } from "../ShelfView";
@@ -11,6 +12,8 @@ export interface ShelfPreferences {
   shelfDensity: ShelfDensity;
   folderSort: ShelfSort | null;
   spatialShelf: SpatialPrefs;
+  /** ER-0323: view-layer saved shelves; never written to Rust, SQLite or sync payloads. */
+  customShelves: CustomShelf[];
 }
 
 export function normalizeShelfDensity(value: unknown): ShelfDensity {
@@ -30,7 +33,12 @@ export function writeFolderSort(sort: ShelfSort | null): void {
 }
 
 export function readShelfPreferences(): ShelfPreferences {
-  return { shelfDensity: readShelfDensity(), folderSort: readFolderSort(), spatialShelf: loadSpatialPrefs() };
+  return {
+    shelfDensity: readShelfDensity(),
+    folderSort: readFolderSort(),
+    spatialShelf: loadSpatialPrefs(),
+    customShelves: loadCustomShelves(),
+  };
 }
 
 // Same-window writes don't fire a storage event. Refresh only the mounted shelf views.
@@ -45,5 +53,7 @@ export function restoreShelfPreferences(preferences: ShelfPreferences): void {
   writeShelfDensity(preferences.shelfDensity);
   writeFolderSort(preferences.folderSort);
   saveSpatialPrefs(preferences.spatialShelf);
+  // A backup written before custom shelves existed carries none: keep the local ones.
+  if (Array.isArray(preferences.customShelves)) saveCustomShelves(normalizeCustomShelves(preferences.customShelves));
   for (const listener of listeners) listener(preferences);
 }

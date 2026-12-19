@@ -11,6 +11,7 @@ import { normalizeReaderTapPreferences, type ReaderTapPreferences } from "../rea
 import type { ShareCardOptions } from "../share/shareCardModel";
 import { parseShareOptions } from "../share/shareOptions";
 import { normalizeFolderSort, normalizeShelfDensity, type ShelfPreferences } from "../shelfView/preferences";
+import { normalizeCustomShelves } from "../../features/shelf/customShelves";
 import { sanitizeSavedSettings, toSavedReaderSettings, type SavedSettings } from "../storage";
 import { sanitizeStoredCustomThemes, type StoredCustomThemes } from "../useCustomThemes";
 
@@ -109,6 +110,8 @@ function sanitizePayload(raw: unknown): SettingsBackupPayload {
       shelfDensity: normalizeShelfDensity(prefs.shelfDensity),
       folderSort: normalizeFolderSort(prefs.folderSort),
       spatialShelf: sanitizeSpatialPrefs(prefs.spatialShelf),
+      // ER-0323: view-layer shelves travel with the settings backup only.
+      customShelves: normalizeCustomShelves(prefs.customShelves),
     },
   };
 }

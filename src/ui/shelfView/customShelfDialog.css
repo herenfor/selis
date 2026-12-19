@@ -1,0 +1,116 @@
+/* ER-0323: the custom shelf dialog reuses the save-file shell; only its own controls live here. */
+.custom-shelf-dialog { overflow-wrap: anywhere; }
+.custom-shelf-dialog .save-file-dialog-body { gap: 12px; }
+.custom-shelf-dialog .save-file-dialog-actions { flex-wrap: wrap; }
+
+.custom-shelf-dialog-caption {
+  font-size: var(--fs-caption);
+  color: var(--muted);
+}
+
+.custom-shelf-dialog-field-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.custom-shelf-dialog-counter {
+  font-size: var(--fs-caption);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.custom-shelf-dialog-field,
+.custom-shelf-dialog-group {
+  display: grid;
+  gap: 6px;
+}
+
+.custom-shelf-dialog-field input {
+  min-width: 0;
+  height: 36px;
+  padding: 0 10px;
+  border: var(--hairline) solid var(--panel-border);
+  border-radius: var(--r-sm);
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--fs-body);
+}
+
+.custom-shelf-dialog-field input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.custom-shelf-dialog-chips,
+.custom-shelf-dialog-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+/* The book and shelf pickers scroll on their own so the dialog keeps its calm height. */
+.custom-shelf-dialog-list {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  max-height: 30vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.custom-shelf-dialog-chip,
+.custom-shelf-dialog-option,
+.custom-shelf-dialog-pick {
+  border: var(--hairline) solid var(--panel-border);
+  border-radius: var(--r-full);
+  padding: 6px 12px;
+  font: inherit;
+  font-size: var(--fs-body);
+  color: var(--fg);
+  background: var(--bg);
+  text-align: start;
+  cursor: pointer;
+}
+
+.custom-shelf-dialog-chip small {
+  margin-inline-start: 4px;
+  font-size: var(--fs-caption);
+  color: var(--muted);
+}
+
+.custom-shelf-dialog-pick {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border-radius: var(--r-sm);
+}
+
+.custom-shelf-dialog-pick-name {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.custom-shelf-dialog-pick small {
+  flex-shrink: 0;
+  font-size: var(--fs-caption);
+  color: var(--muted);
+}
+
+.custom-shelf-dialog-chip:is(.is-selected, [aria-pressed="true"]),
+.custom-shelf-dialog-option[aria-pressed="true"],
+.custom-shelf-dialog-pick[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg));
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.custom-shelf-dialog .save-file-dialog-actions .custom-shelf-dialog-danger {
+  margin-inline-end: auto;
+  border-color: color-mix(in srgb, var(--error) 45%, var(--panel-border));
+  color: var(--error);
+}

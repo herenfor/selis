@@ -1,0 +1,292 @@
+/**
+ * ER-0323: Custom & Smart Shelves — saved shelves that live only in the local
+ * view/preference layer (`safeLocalStorage`). Nothing here reaches the Rust
+ * `portable_state`, the SQLite schema or any cloud-sync payload: a book can sit
+ * in several manual shelves without moving folders or files, and a smart shelf
+ * is just a saved filter rule that re-evaluates against the current library.
+ *
+ * Everything except `loadCustomShelves` / `saveCustomShelves` /
+ * `purgeBooksFromStoredCustomShelves` is pure, so the shelf view, the dialog
+ * preview and the deletion pipeline share one implementation.
+ */
+import { safeLocalStorage } from "../../platform/safeLocalStorage";
+import { matchesShelfFilterSelection, type ShelfFilterSelection } from "../../ui/shelf/entries";
+import { isFavorite, type LibraryOrganization } from "../../ui/libraryOrganization";
+import type { ShelfEntry } from "../../ui/shelf/types";
+import { shelfReadingStatus, type ShelfReadingStatus } from "../../ui/shelfProgressDisplay";
+
+export type CustomShelfKind = "manual" | "smart";
+
+/** Every configured (non-empty) dimension must match. An empty rule matches the whole library. */
+export interface SmartShelfRule {
+  statuses?: ShelfReadingStatus[];
+  favoritesOnly?: boolean;
+  tags?: string[];
+  authors?: string[];
+  languages?: string[];
+  query?: string;
+}
+
+export interface CustomShelf {
+  id: string;
+  name: string;
+  kind: CustomShelfKind;
+  /** Manual shelves only: `entry.contentHash ?? entry.id` of the books the user picked. */
+  bookHashes?: string[];
+  /** Smart shelves only: the saved rule. */
+  rule?: SmartShelfRule;
+  createdAtMs: number;
+}
+
+export interface CustomShelfDraft {
+  name: string;
+  kind: CustomShelfKind;
+  bookHashes?: readonly string[];
+  rule?: SmartShelfRule;
+}
+
+const STORAGE_KEY = "epub_shelf_custom_shelves";
+const MAX_SHELVES = 64;
+export const MAX_CUSTOM_SHELF_NAME = 16;
+const MAX_SHELF_BOOKS = 5000;
+const MAX_RULE_VALUES = 200;
+const MAX_RULE_QUERY = 80;
+const UNNAMED_SHELF = "未命名书架";
+const READING_STATUSES: readonly ShelfReadingStatus[] = ["reading", "unread", "finished", "shelved"];
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+/** Trimmed, non-empty, de-duplicated strings in first-seen order. */
+function cleanStrings(values: unknown, limit: number): string[] {
+  if (!Array.isArray(values)) return [];
+  const seen = new Set<string>();
+  for (const value of values) {
+    if (typeof value !== "string") continue;
+    const text = value.trim();
+    if (!text || seen.has(text)) continue;
+    seen.add(text);
+    if (seen.size >= limit) break;
+  }
+  return [...seen];
+}
+
+/** The book key used by manual shelves, favorites and the shelf view alike. */
+export function customShelfBookKey(entry: Pick<ShelfEntry, "id" | "contentHash">): string {
+  return entry.contentHash ?? entry.id;
+}
+
+export function normalizeSmartShelfRule(raw: unknown): SmartShelfRule {
+  const source = isRecord(raw) ? raw : {};
+  const rule: SmartShelfRule = {};
+  const statuses = Array.isArray(source.statuses)
+    ? READING_STATUSES.filter(status => (source.statuses as unknown[]).includes(status))
+    : [];
+  if (statuses.length) rule.statuses = statuses;
+  if (source.favoritesOnly === true) rule.favoritesOnly = true;
+  const tags = cleanStrings(source.tags, MAX_RULE_VALUES);
+  if (tags.length) rule.tags = tags;
+  const authors = cleanStrings(source.authors, MAX_RULE_VALUES);
+  if (authors.length) rule.authors = authors;
+  const languages = cleanStrings(source.languages, MAX_RULE_VALUES);
+  if (languages.length) rule.languages = languages;
+  const query = typeof source.query === "string" ? source.query.trim().slice(0, MAX_RULE_QUERY) : "";
+  if (query) rule.query = query;
+  return rule;
+}
+
+/** One shelf, or null when the record cannot be shown (missing id or name). */
+function normalizeCustomShelf(raw: unknown, nowMs: number): CustomShelf | null {
+  if (!isRecord(raw)) return null;
+  const id = typeof raw.id === "string" ? raw.id.trim() : "";
+  if (!id) return null;
+  const name = Array.from(typeof raw.name === "string" ? raw.name.trim() : "")
+    .slice(0, MAX_CUSTOM_SHELF_NAME)
+    .join("") || UNNAMED_SHELF;
+  const createdAtMs = typeof raw.createdAtMs === "number" && Number.isFinite(raw.createdAtMs) && raw.createdAtMs >= 0
+    ? raw.createdAtMs
+    : nowMs;
+  return raw.kind === "smart"
+    ? { id, name, kind: "smart", rule: normalizeSmartShelfRule(raw.rule), createdAtMs }
+    : { id, name, kind: "manual", bookHashes: cleanStrings(raw.bookHashes, MAX_SHELF_BOOKS), createdAtMs };
+}
+
+/** Accepts the stored JSON text or an already parsed value; bad records are dropped, never thrown. */
+export function normalizeCustomShelves(raw: unknown, nowMs = Date.now()): CustomShelf[] {
+  let value = raw;
+  if (typeof value === "string") {
+    try { value = JSON.parse(value) as unknown; } catch { return []; }
+  }
+  if (!Array.isArray(value)) return [];
+  const shelves: CustomShelf[] = [];
+  const ids = new Set<string>();
+  for (const item of value) {
+    const shelf = normalizeCustomShelf(item, nowMs);
+    if (!shelf || ids.has(shelf.id)) continue;
+    ids.add(shelf.id);
+    shelves.push(shelf);
+    if (shelves.length >= MAX_SHELVES) break;
+  }
+  return shelves;
+}
+
+export function loadCustomShelves(): CustomShelf[] {
+  const raw = safeLocalStorage.getItem(STORAGE_KEY);
+  return raw ? normalizeCustomShelves(raw) : [];
+}
+
+export function saveCustomShelves(shelves: readonly CustomShelf[]): void {
+  safeLocalStorage.setItem(STORAGE_KEY, JSON.stringify(normalizeCustomShelves(shelves)));
+}
+
+function newShelfId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  return `custom-shelf-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+export function createCustomShelf(draft: CustomShelfDraft, nowMs = Date.now()): CustomShelf {
+  const shelf = normalizeCustomShelf({ ...draft, id: newShelfId(), createdAtMs: nowMs }, nowMs);
+  if (!shelf) throw new Error("无法创建自定义书架");
+  return shelf;
+}
+
+/** Returns the same array when nothing changed, so callers can skip a storage write. */
+function replaceCustomShelf(
+  shelves: readonly CustomShelf[],
+  id: string,
+  update: (shelf: CustomShelf) => CustomShelf,
+): CustomShelf[] {
+  let changed = false;
+  const next = shelves.map((shelf) => {
+    if (shelf.id !== id) return shelf;
+    const updated = update(shelf);
+    if (updated !== shelf) changed = true;
+    return updated;
+  });
+  return changed ? next : shelves as CustomShelf[];
+}
+
+export function updateCustomShelf(
+  shelves: readonly CustomShelf[],
+  id: string,
+  patch: Partial<CustomShelfDraft>,
+): CustomShelf[] {
+  return replaceCustomShelf(shelves, id, (shelf) => {
+    const kind = patch.kind ?? shelf.kind;
+    const base = {
+      id: shelf.id,
+      name: patch.name === undefined ? shelf.name : patch.name,
+      kind,
+      createdAtMs: shelf.createdAtMs,
+    };
+    const next = normalizeCustomShelf(kind === "smart"
+      ? { ...base, rule: patch.rule ?? shelf.rule }
+      : { ...base, bookHashes: patch.bookHashes ?? shelf.bookHashes }, shelf.createdAtMs);
+    return next && sameShelfContent(shelf, next) ? shelf : next ?? shelf;
+  });
+}
+
+function sameShelfContent(a: CustomShelf, b: CustomShelf): boolean {
+  return a.id === b.id && a.name === b.name && a.kind === b.kind && a.createdAtMs === b.createdAtMs
+    && JSON.stringify(a.bookHashes ?? []) === JSON.stringify(b.bookHashes ?? [])
+    && JSON.stringify(normalizeSmartShelfRule(a.rule)) === JSON.stringify(normalizeSmartShelfRule(b.rule));
+}
+
+export function deleteCustomShelf(shelves: readonly CustomShelf[], id: string): CustomShelf[] {
+  return shelves.some(shelf => shelf.id === id) ? shelves.filter(shelf => shelf.id !== id) : shelves as CustomShelf[];
+}
+
+/** Manual shelves only: a book joins the shelf without leaving its folder or file. */
+export function addBooksToCustomShelf(
+  shelves: readonly CustomShelf[],
+  id: string,
+  bookHashes: readonly string[],
+): CustomShelf[] {
+  const additions = cleanStrings(bookHashes, MAX_SHELF_BOOKS);
+  if (!additions.length) return shelves as CustomShelf[];
+  return replaceCustomShelf(shelves, id, (shelf) => {
+    if (shelf.kind !== "manual") return shelf;
+    const current = shelf.bookHashes ?? [];
+    const next = cleanStrings([...current, ...additions], MAX_SHELF_BOOKS);
+    return next.length === current.length ? shelf : { ...shelf, bookHashes: next };
+  });
+}
+
+/** Removes books from one manual shelf. Never touches the book itself. */
+export function removeBooksFromCustomShelf(
+  shelves: readonly CustomShelf[],
+  id: string,
+  bookHashes: readonly string[],
+): CustomShelf[] {
+  const removed = new Set(bookHashes);
+  if (!removed.size) return shelves as CustomShelf[];
+  return replaceCustomShelf(shelves, id, (shelf) => {
+    if (shelf.kind !== "manual" || !shelf.bookHashes?.some(hash => removed.has(hash))) return shelf;
+    return { ...shelf, bookHashes: shelf.bookHashes.filter(hash => !removed.has(hash)) };
+  });
+}
+
+/**
+ * Drops deleted books from every manual shelf so a removed book cannot leave a
+ * stale hash behind. Smart shelves keep their rule: they re-evaluate anyway.
+ */
+export function purgeBooksFromCustomShelves(
+  shelves: readonly CustomShelf[],
+  bookHashes: readonly string[],
+): CustomShelf[] {
+  const removed = new Set(bookHashes);
+  if (!removed.size) return shelves as CustomShelf[];
+  let changed = false;
+  const next = shelves.map((shelf) => {
+    if (shelf.kind !== "manual" || !shelf.bookHashes?.some(hash => removed.has(hash))) return shelf;
+    changed = true;
+    return { ...shelf, bookHashes: shelf.bookHashes.filter(hash => !removed.has(hash)) };
+  });
+  return changed ? next : shelves as CustomShelf[];
+}
+
+/** Storage wrapper for the deletion pipeline (`purgeBookCaches`). */
+export function purgeBooksFromStoredCustomShelves(bookHashes: readonly string[]): void {
+  if (!bookHashes.length) return;
+  const shelves = loadCustomShelves();
+  const next = purgeBooksFromCustomShelves(shelves, bookHashes);
+  if (next !== shelves) saveCustomShelves(next);
+}
+
+/**
+ * A manual shelf holds the books the user picked; a smart shelf re-runs its
+ * saved rule through the same filter model the shelf menu uses, so tags,
+ * authors, languages and keywords mean exactly the same thing in both places.
+ */
+export function matchesCustomShelf(
+  entry: ShelfEntry,
+  shelf: CustomShelf,
+  organization: LibraryOrganization,
+  nowMs = Date.now(),
+): boolean {
+  const key = customShelfBookKey(entry);
+  if (shelf.kind === "manual") return (shelf.bookHashes ?? []).includes(key);
+  const rule = shelf.rule ?? {};
+  if (rule.statuses?.length && !rule.statuses.includes(shelfReadingStatus(entry))) return false;
+  if (rule.favoritesOnly && !isFavorite(organization, key)) return false;
+  const selection: ShelfFilterSelection = {
+    authors: rule.authors,
+    tags: rule.tags,
+    languages: rule.languages,
+    query: rule.query,
+  };
+  return matchesShelfFilterSelection(entry, selection, nowMs);
+}
+
+export function filterEntriesByCustomShelf(
+  entries: readonly ShelfEntry[],
+  shelf: CustomShelf,
+  organization: LibraryOrganization,
+  nowMs = Date.now(),
+): ShelfEntry[] {
+  if (shelf.kind !== "manual") return entries.filter(entry => matchesCustomShelf(entry, shelf, organization, nowMs));
+  const hashes = new Set(shelf.bookHashes ?? []);
+  if (!hashes.size) return [];
+  return entries.filter(entry => hashes.has(customShelfBookKey(entry)));
+}

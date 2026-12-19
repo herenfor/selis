@@ -1,0 +1,252 @@
+import { describe, expect, it, vi } from "vitest";
+import { emptyOrganization, type LibraryOrganization } from "../../ui/libraryOrganization";
+import type { ShelfEntry } from "../../ui/shelf";
+import {
+  addBooksToCustomShelf,
+  createCustomShelf,
+  customShelfBookKey,
+  deleteCustomShelf,
+  filterEntriesByCustomShelf,
+  loadCustomShelves,
+  matchesCustomShelf,
+  normalizeCustomShelves,
+  normalizeSmartShelfRule,
+  purgeBooksFromCustomShelves,
+  purgeBooksFromStoredCustomShelves,
+  removeBooksFromCustomShelf,
+  saveCustomShelves,
+  updateCustomShelf,
+  type CustomShelf,
+} from "./customShelves";
+
+const STORAGE_KEY = "epub_shelf_custom_shelves";
+
+function entry(id: string, patch: Partial<ShelfEntry> = {}): ShelfEntry {
+  return {
+    id,
+    title: `书 ${id}`,
+    creator: "作者甲",
+    fileName: `${id}.epub`,
+    fileSize: 1,
+    coverMime: "image/jpeg",
+    addedAtMs: 1_000,
+    lastReadAtMs: 0,
+    spineIndex: 0,
+    page: 0,
+    progressPct: 0,
+    anchorIndex: null,
+    anchorRatio: null,
+    contentHash: `hash-${id}`,
+    isNew: false,
+    ...patch,
+  };
+}
+
+function organization(favorites: string[] = []): LibraryOrganization {
+  const base = emptyOrganization();
+  const stamp = { counter: 1, deviceId: "device" };
+  return { ...base, books: Object.fromEntries(favorites.map(hash => [hash, { favorite: { value: true, stamp } }])) };
+}
+
+function storage(initial?: string) {
+  const values = new Map<string, string>();
+  if (initial !== undefined) values.set(STORAGE_KEY, initial);
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => { values.set(key, value); },
+    removeItem: (key: string) => { values.delete(key); },
+  });
+  return values;
+}
+
+describe("custom shelf normalization", () => {
+  it("keeps well-formed shelves and drops records that cannot be shown", () => {
+    const shelves = normalizeCustomShelves([
+      { id: " a ", name: " 睡前读物 ", kind: "manual", bookHashes: ["h1", "h1", " ", "h2"], createdAtMs: 5 },
+      { id: "a", name: "重复 ID", kind: "manual" },
+      { id: "", name: "没有 ID", kind: "smart" },
+      { id: "b", name: "   ", kind: "smart" },
+      "不是对象",
+      null,
+    ], 9);
+    expect(shelves).toEqual([
+      { id: "a", name: "睡前读物", kind: "manual", bookHashes: ["h1", "h2"], createdAtMs: 5 },
+      { id: "b", name: "未命名书架", kind: "smart", rule: {}, createdAtMs: 9 },
+    ]);
+  });
+
+  it("caps shelf names at 16 characters without splitting wide code points", () => {
+    const long = createCustomShelf({ name: "轻小说与科幻推理经典收藏书架超长名称", kind: "manual" }, 1);
+    expect(Array.from(long.name)).toHaveLength(16);
+    expect(long.name).toBe("轻小说与科幻推理经典收藏书架超长");
+  });
+
+  it("reads the stored JSON text and never throws on broken data", () => {
+    expect(normalizeCustomShelves(JSON.stringify([{ id: "a", name: "甲", kind: "manual" }]), 3))
+      .toEqual([{ id: "a", name: "甲", kind: "manual", bookHashes: [], createdAtMs: 3 }]);
+    expect(normalizeCustomShelves("{")).toEqual([]);
+    expect(normalizeCustomShelves(undefined)).toEqual([]);
+    expect(normalizeCustomShelves({ shelves: [] })).toEqual([]);
+  });
+
+  it("sanitizes every smart rule dimension and drops empty ones", () => {
+    expect(normalizeSmartShelfRule({
+      statuses: ["shelved", "nope", "reading", "reading"],
+      favoritesOnly: "yes",
+      tags: [" 历史 ", "历史", ""],
+      authors: ["作者甲"],
+      languages: [],
+      query: "  三体  ",
+    })).toEqual({
+      statuses: ["reading", "shelved"],
+      tags: ["历史"],
+      authors: ["作者甲"],
+      query: "三体",
+    });
+    expect(normalizeSmartShelfRule({ favoritesOnly: true, statuses: [], query: "   " })).toEqual({ favoritesOnly: true });
+    expect(normalizeSmartShelfRule(null)).toEqual({});
+  });
+});
+
+describe("custom shelf storage", () => {
+  it("round-trips through safeLocalStorage", () => {
+    const values = storage();
+    expect(loadCustomShelves()).toEqual([]);
+    const shelves = [createCustomShelf({ name: "在读中", kind: "smart", rule: { statuses: ["reading"] } }, 100)];
+    saveCustomShelves(shelves);
+    expect(loadCustomShelves()).toEqual(shelves);
+    expect(JSON.parse(values.get(STORAGE_KEY)!)).toHaveLength(1);
+  });
+
+  it("purges deleted books from the stored manual shelves only", () => {
+    const values = storage();
+    saveCustomShelves([
+      { id: "m", name: "手选", kind: "manual", bookHashes: ["a", "b"], createdAtMs: 1 },
+      { id: "s", name: "智能", kind: "smart", rule: { query: "a" }, createdAtMs: 2 },
+    ]);
+    purgeBooksFromStoredCustomShelves(["a"]);
+    expect(loadCustomShelves()).toEqual([
+      { id: "m", name: "手选", kind: "manual", bookHashes: ["b"], createdAtMs: 1 },
+      { id: "s", name: "智能", kind: "smart", rule: { query: "a" }, createdAtMs: 2 },
+    ]);
+    // A hash no shelf holds leaves the stored value untouched.
+    const before = values.get(STORAGE_KEY);
+    purgeBooksFromStoredCustomShelves(["zzz"]);
+    expect(values.get(STORAGE_KEY)).toBe(before);
+  });
+});
+
+describe("custom shelf CRUD", () => {
+  it("creates, renames, retargets and deletes shelves", () => {
+    const shelf = createCustomShelf({ name: " 手选 ", kind: "manual", bookHashes: ["h1"] }, 42);
+    expect(shelf).toMatchObject({ name: "手选", kind: "manual", bookHashes: ["h1"], createdAtMs: 42 });
+    expect(shelf.id).toBeTruthy();
+
+    let shelves: CustomShelf[] = [shelf];
+    shelves = updateCustomShelf(shelves, shelf.id, { name: "改过的名字" });
+    expect(shelves[0].name).toBe("改过的名字");
+    expect(shelves[0].bookHashes).toEqual(["h1"]);
+
+    // Switching to a smart shelf keeps the name and replaces the manual hashes with a rule.
+    shelves = updateCustomShelf(shelves, shelf.id, { kind: "smart", rule: { favoritesOnly: true, tags: [" 历史 "] } });
+    expect(shelves[0]).toEqual({
+      id: shelf.id, name: "改过的名字", kind: "smart", rule: { favoritesOnly: true, tags: ["历史"] }, createdAtMs: 42,
+    });
+    expect(shelves[0]).not.toHaveProperty("bookHashes");
+
+    // Switching back to manual starts from the (now absent) hash list.
+    shelves = updateCustomShelf(shelves, shelf.id, { kind: "manual", bookHashes: ["h2"] });
+    expect(shelves[0]).toEqual({ id: shelf.id, name: "改过的名字", kind: "manual", bookHashes: ["h2"], createdAtMs: 42 });
+
+    const unchanged = updateCustomShelf(shelves, shelf.id, { name: "改过的名字" });
+    expect(unchanged).toBe(shelves);
+    expect(deleteCustomShelf(shelves, "missing")).toBe(shelves);
+    expect(deleteCustomShelf(shelves, shelf.id)).toEqual([]);
+  });
+
+  it("adds, de-duplicates and removes books without touching the book itself", () => {
+    const manual: CustomShelf = { id: "m", name: "手选", kind: "manual", bookHashes: ["a"], createdAtMs: 1 };
+    const smart: CustomShelf = { id: "s", name: "智能", kind: "smart", rule: {}, createdAtMs: 2 };
+    const shelves = [manual, smart];
+
+    const added = addBooksToCustomShelf(shelves, "m", ["a", "b", " b ", "", "c"]);
+    expect(added[0].bookHashes).toEqual(["a", "b", "c"]);
+    expect(added[1]).toBe(smart);
+    expect(addBooksToCustomShelf(added, "m", ["a"])).toBe(added);
+    expect(addBooksToCustomShelf(added, "s", ["a"])).toBe(added);
+    expect(addBooksToCustomShelf(added, "m", ["  "])).toBe(added);
+
+    const removed = removeBooksFromCustomShelf(added, "m", ["b"]);
+    expect(removed[0].bookHashes).toEqual(["a", "c"]);
+    expect(removeBooksFromCustomShelf(removed, "m", ["zzz"])).toBe(removed);
+    expect(removeBooksFromCustomShelf(removed, "s", ["a"])).toBe(removed);
+  });
+
+  it("purges deleted books from every manual shelf and keeps smart shelves intact", () => {
+    const shelves: CustomShelf[] = [
+      { id: "m1", name: "手选一", kind: "manual", bookHashes: ["a", "b"], createdAtMs: 1 },
+      { id: "m2", name: "手选二", kind: "manual", bookHashes: ["c"], createdAtMs: 2 },
+      { id: "s", name: "智能", kind: "smart", rule: { query: "a" }, createdAtMs: 3 },
+    ];
+    const purged = purgeBooksFromCustomShelves(shelves, ["a"]);
+    expect(purged[0].bookHashes).toEqual(["b"]);
+    expect(purged[1]).toBe(shelves[1]);
+    expect(purged[2]).toBe(shelves[2]);
+    expect(purgeBooksFromCustomShelves(shelves, [])).toBe(shelves);
+    expect(purgeBooksFromCustomShelves(shelves, ["missing"])).toBe(shelves);
+  });
+});
+
+describe("custom shelf matching", () => {
+  const org = organization(["hash-a", "hash-reading"]);
+
+  it("matches a manual shelf by content hash and falls back to the entry id", () => {
+    const shelf: CustomShelf = { id: "m", name: "手选", kind: "manual", bookHashes: ["hash-a", "legacy"], createdAtMs: 1 };
+    expect(customShelfBookKey(entry("a"))).toBe("hash-a");
+    expect(matchesCustomShelf(entry("a"), shelf, org)).toBe(true);
+    expect(matchesCustomShelf(entry("legacy", { contentHash: undefined }), shelf, org)).toBe(true);
+    expect(matchesCustomShelf(entry("b"), shelf, org)).toBe(false);
+    expect(filterEntriesByCustomShelf([entry("a"), entry("b")], shelf, org).map(e => e.id)).toEqual(["a"]);
+    expect(filterEntriesByCustomShelf([entry("a")], { ...shelf, bookHashes: [] }, org)).toEqual([]);
+  });
+
+  it("ANDs every configured smart rule dimension", () => {
+    const books = [
+      entry("reading", { progressPct: 30, lastReadAtMs: 5 }),
+      entry("finished", { progressPct: 100 }),
+      entry("unread"),
+      entry("shelved", { readingStatus: "shelved" }),
+      entry("history", { tags: ["历史"], richMeta: { creators: [{ name: "作者乙", role: "aut" }], subjects: [], language: "zh" } as ShelfEntry["richMeta"] }),
+      entry("japanese", { language: "ja", tags: ["历史"] }),
+    ];
+    const filter = (rule: CustomShelf["rule"]) =>
+      filterEntriesByCustomShelf(books, { id: "s", name: "智能", kind: "smart", rule: rule ?? {}, createdAtMs: 1 }, org).map(e => e.id);
+
+    // An empty rule is "everything in the library".
+    expect(filter({})).toHaveLength(books.length);
+    expect(filter({ statuses: ["reading"] })).toEqual(["reading"]);
+    expect(filter({ statuses: ["finished", "shelved"] })).toEqual(["finished", "shelved"]);
+    expect(filter({ favoritesOnly: true })).toEqual(["reading"]);
+    expect(filter({ tags: ["历史"] })).toEqual(["history", "japanese"]);
+    expect(filter({ tags: ["历史"], languages: ["日语"] })).toEqual(["japanese"]);
+    expect(filter({ authors: ["作者乙"], tags: ["历史"] })).toEqual(["history"]);
+    // The keyword goes through the shared filter model, so it reads titles too.
+    expect(filter({ query: " 书 history " })).toEqual(["history"]);
+    expect(filter({ query: "japanese" })).toEqual(["japanese"]);
+    expect(filter({ statuses: ["finished"], tags: ["历史"] })).toEqual([]);
+  });
+
+  it("uses a manual reading status over the derived progress, exactly like the status tabs", () => {
+    const shelf: CustomShelf = { id: "s", name: "搁置", kind: "smart", rule: { statuses: ["shelved"] }, createdAtMs: 1 };
+    expect(matchesCustomShelf(entry("a", { progressPct: 100, readingStatus: "shelved" }), shelf, org)).toBe(true);
+    expect(matchesCustomShelf(entry("a", { progressPct: 100 }), shelf, org)).toBe(false);
+  });
+
+  it("re-evaluates a smart shelf when the book changes, keeping the saved rule untouched", () => {
+    const shelf: CustomShelf = { id: "s", name: "收藏", kind: "smart", rule: { favoritesOnly: true }, createdAtMs: 1 };
+    expect(matchesCustomShelf(entry("a"), shelf, org)).toBe(true);
+    expect(matchesCustomShelf(entry("b"), shelf, org)).toBe(false);
+    expect(matchesCustomShelf(entry("b"), shelf, organization(["hash-b"]))).toBe(true);
+    expect(shelf.rule).toEqual({ favoritesOnly: true });
+  });
+});
