@@ -1,5 +1,5 @@
 import type { BookContentPermissions } from "../../render/bookContent/permissions";
-import type { ReaderSettings } from "../../render/settings";
+import { normalizeIllustrationLayout, type ReaderSettings } from "../../render/settings";
 import { sameLayoutSettings, sameRenderingSettings } from "../../render/readerTheme";
 
 export interface ReaderCustomFontAsset {
@@ -238,5 +238,6 @@ export function buildLayoutIdentityKey(
     settings.forceHorizontal === true,
     settings.txtIndent === true,
     settings.pageDirection ?? "book",
+    normalizeIllustrationLayout(settings.illustrationLayout),
   ]);
 }

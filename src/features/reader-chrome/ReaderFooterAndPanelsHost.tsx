@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, type Dispatch, type MutableRefObject, typ
 import { useDismissLayer } from "../../ui/useDismissLayer";
 import { spineItemHref } from "../../core/book";
 import type { Book } from "../../core/types";
-import type { ReaderSettings } from "../../render/settings";
+import { normalizeIllustrationLayout, type ReaderSettings } from "../../render/settings";
 import type { RuntimeCapabilities } from "../../platform/runtimeCapabilities";
 import type { ReadingProgressStore } from "../reader-runtime/readingProgressStore";
 import { noopBookmarkPages, type AppPhase } from "../reader-runtime/portableProgressHelpers";
@@ -350,6 +350,9 @@ export const ReaderFooterAndPanelsHost = memo(function ReaderFooterAndPanelsHost
             onPreloadNextChapterChange={settingsActions.setPreloadNextChapter}
             seamlessChapterTurn={settings.seamlessChapterTurn === true}
             onSeamlessChapterTurnChange={settingsActions.setSeamlessChapterTurn}
+            readingMode={settings.readingMode === "scroll" ? "scroll" : "paginated"}
+            illustrationLayout={normalizeIllustrationLayout(settings.illustrationLayout)}
+            onIllustrationLayoutChange={settingsActions.setIllustrationLayout}
           />
         </PanelPaintWarmup>
       )}

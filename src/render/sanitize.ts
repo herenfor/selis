@@ -297,6 +297,29 @@ export async function sanitizeChapter(
   return sanitizeChapterWithPermissions(htmlText, opts, permission!);
 }
 
+function domHasClass(el: Element, name: string): boolean {
+  return (el.getAttribute("class") ?? "").split(/\s+/).includes(name);
+}
+
+function domHasInTextIllustration(doc: Document): boolean {
+  const viewer = doc.getElementById(VIEWER_ID);
+  if (!viewer) return false;
+  if (domHasClass(viewer, "fullpage-image") || viewer.hasAttribute("data-reader-image-pages")) {
+    return false;
+  }
+  return chapterElements(viewer).some((el) => {
+    if (!domHasClass(el, "illus")) return false;
+    if (
+      domHasClass(el, "cover") ||
+      domHasClass(el, "kuchie") ||
+      domHasClass(el, "duokan-image-fullscreen")
+    ) {
+      return false;
+    }
+    return !el.hasAttribute("data-reader-image-group") && !el.hasAttribute("data-reader-image-page-media");
+  });
+}
+
 async function sanitizeChapterWithPermissions(
   htmlText: string,
   opts: SanitizeOptions,
@@ -610,7 +633,9 @@ async function sanitizeChapterWithPermissions(
 
   const styleEl = doc.createElement("style");
   styleEl.setAttribute("data-reader", "overrides");
-  styleEl.textContent = buildOverrideCss(opts.settings);
+  styleEl.textContent = buildOverrideCss(opts.settings, {
+    includeInlineIllustration: domHasInTextIllustration(doc),
+  });
   head.appendChild(styleEl);
 
   if (multiImageGroups.length > 0) {

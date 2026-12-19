@@ -15,7 +15,7 @@ import {
   type ShelfActionId,
 } from "./shelfActions";
 import { ShelfActionMenu } from "./ShelfActionMenu";
-import type { Theme } from "../render/settings";
+import type { IllustrationLayout, ReadingMode, Theme } from "../render/settings";
 import {
   EMPTY_SHELF_FACETS,
   buildShelfFilterFacets,
@@ -297,6 +297,10 @@ export interface ShelfViewProps {
   onTapRegionsChange?(next: ReaderTapPreferences): void;
   /** 阅读器处于滚动模式：点击翻页设置只在分页模式生效。 */
   tapRegionsScrollMode?: boolean;
+  /** 分页版式中的正文插图排版；滚动模式下隐藏。 */
+  readingMode?: ReadingMode;
+  illustrationLayout?: IllustrationLayout;
+  onIllustrationLayoutChange?(layout: IllustrationLayout): void;
   /** 触屏界面（手机和平板）：设置为全屏页，筛选为底部面板。 */
   touchUi?: boolean;
   /** 设置 › 关于 › 诊断日志；未提供时不显示。 */
@@ -1964,6 +1968,9 @@ export function ShelfView(props: ShelfViewProps) {
     tapRegions: props.tapRegions,
     onTapRegionsChange: props.onTapRegionsChange,
     tapRegionsScrollMode: props.tapRegionsScrollMode,
+    readingMode: props.readingMode,
+    illustrationLayout: props.illustrationLayout,
+    onIllustrationLayoutChange: props.onIllustrationLayoutChange,
     importArchiveDisabled: props.importActive,
     importActive: props.importActive,
     saveFileActive: props.saveFileActive,

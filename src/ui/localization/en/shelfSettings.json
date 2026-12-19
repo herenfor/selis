@@ -51,6 +51,7 @@
   "shelfSettings.selectionSearch.google": "Google",
   "shelfSettings.selectionSearch.baidu": "Baidu",
   "shelfSettings.group.readingUi": "While reading",
+  "shelfSettings.group.readingLayout": "Layout & illustrations",
   "shelfSettings.group.bookContent": "Current book",
   "shelfSettings.bookNetwork": "Book network access",
   "shelfSettings.bookNetwork.detail": "Applies only to this book; new books start off. Turn it off anytime. Allows loading external HTTPS images in the current chapter",

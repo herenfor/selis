@@ -1,5 +1,5 @@
 import { imageLayoutPolicy, scrollMediaDefaultsCss } from "../../render/imageLayoutPolicy";
-import { DEFAULT_SETTINGS, TEXT_MEASURE, type ReaderSettings } from "../../render/settings";
+import { DEFAULT_SETTINGS, normalizeIllustrationLayout, TEXT_MEASURE, type IllustrationLayout, type ReaderSettings } from "../../render/settings";
 
 /**
  * 表单整体仍会删除；只有这些不会提交、不会选择本地文件的 input 类型可留在
@@ -52,7 +52,43 @@ export function buildUserCss(customCss?: string): string {
   return `/* [L2] 用户自定义 CSS（允许覆盖） */\n${customCss}`;
 }
 
-export function buildOverrideCss(s: ReaderSettings): string {
+/**
+ * 正文内单张 `.illus` 插图的随文覆盖：只命中分页正文里非整页、非多图组、
+ * 非链接图页的 `.illus`；`.cover`/`.kuchie`/`.duokan-image-fullscreen`
+ * 与纯图片章节完全不受影响。
+ * auto 仅在竖屏窄视口（宽/高 ≤ 3/5）生效；inline 始终生效；fullpage 不输出。
+ */
+export function buildInlineIllustrationCss(layout: IllustrationLayout | undefined): string {
+  const mode = normalizeIllustrationLayout(layout);
+  if (mode === "fullpage") return "";
+  const selector = `#${VIEWER_ID}:not(.fullpage-image):not([data-reader-image-pages]) .illus:not(.cover):not(.kuchie):not(.duokan-image-fullscreen):not([data-reader-image-group]):not([data-reader-image-page-media])`;
+  const rules = `/* [L3] 正文内插图随文：恢复自然比例与上下间距，不强制占满整页。 */
+${selector} {
+  display: block !important;
+  height: auto !important;
+  max-width: 100% !important;
+  margin: 0.75em 0 !important;
+  padding: 0 !important;
+  break-inside: avoid;
+}
+${selector} img {
+  width: auto !important;
+  height: auto !important;
+  max-width: 100% !important;
+  max-height: calc(var(--reader-page-height, 100vh) - 1.5em) !important;
+  object-fit: contain;
+}`;
+  if (mode === "inline") return rules;
+  const indented = rules.split("\n").map((line) => (line ? `  ${line}` : line)).join("\n");
+  return `/* auto：竖屏窄视口（宽高比 ≤ 3/5）自动随文，宽屏保持整页。 */\n@media (max-aspect-ratio: 3/5) {\n${indented}\n}`;
+}
+
+export interface OverrideCssOptions {
+  /** 章节内是否存在正文内 `.illus` 目标；false 时不输出随文规则。缺省输出。 */
+  includeInlineIllustration?: boolean;
+}
+
+export function buildOverrideCss(s: ReaderSettings, options?: OverrideCssOptions): string {
   const maxEm = TEXT_MEASURE.maxEm;
 
   // ---- L1 安全/阅读器底线：脚注 aside 必须从正文流隐藏 ----
@@ -135,10 +171,11 @@ export function buildOverrideCss(s: ReaderSettings): string {
 
   const compatCss = `/* [L5-C09] fit-content 多栏异常：由分页器运行时统一补偿。 */`;
 
-  const imageDefaultsCss = imageLayoutPolicy({
+  const paginatedMediaDefaults = imageLayoutPolicy({
     readingMode: s.readingMode,
     paginatedFillEligible: false,
-  }).usePaginatedMediaDefaults
+  }).usePaginatedMediaDefaults;
+  const imageDefaultsCss = paginatedMediaDefaults
     ? `
 /* [L3/L1] 正文普通图片：只限制溢出，不覆盖书定义的高度；
    object-fit:contain 保证被列宽压缩时按比例缩放不拉伸。
@@ -167,7 +204,10 @@ export function buildOverrideCss(s: ReaderSettings): string {
   object-fit: contain;
 }`
     : scrollMediaDefaultsCss(VIEWER_ID);
-  const imageCss = `${imageDefaultsCss}
+  const illustrationFlowCss = paginatedMediaDefaults && options?.includeInlineIllustration !== false
+    ? buildInlineIllustrationCss(s.illustrationLayout)
+    : "";
+  const imageCss = `${imageDefaultsCss}${illustrationFlowCss}
 /* [L3] 脚注标记小图标：随字号缩放，middle 对齐（书常用 top 顶到上一行）。 */
 #${VIEWER_ID} sup img,
 #${VIEWER_ID} .duokan-footnote img,

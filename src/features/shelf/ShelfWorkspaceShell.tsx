@@ -356,6 +356,9 @@ export const ShelfWorkspaceShell = memo(function ShelfWorkspaceShell({
         tapRegions={platformPrefs.tapRegions}
         onTapRegionsChange={platformPrefs.changeTapRegionPreferences}
         tapRegionsScrollMode={settings.readingMode === "scroll"}
+        readingMode={settings.readingMode === "scroll" ? "scroll" : "paginated"}
+        illustrationLayout={settings.illustrationLayout ?? "auto"}
+        onIllustrationLayoutChange={settingsActions.setIllustrationLayout}
         touchUi={mobileChrome}
         onOpenDiagnostics={libraryServices ? onOpenDiagnostics : undefined}
         settingsOpenRequest={settingsOpenRequest}

@@ -338,6 +338,7 @@ const SETTING_KEYS = new Set([
   "footnoteFontId",
   "footnoteFontName",
   "preloadNextChapter",
+  "illustrationLayout",
 ]);
 
 function jsonValue(value: unknown, path: string, errors: ArchiveIssue[]): JsonValue | undefined {

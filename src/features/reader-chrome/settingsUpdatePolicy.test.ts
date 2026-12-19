@@ -152,6 +152,7 @@ describe("settingsUpdatePolicy", () => {
       { name: "columnsPerView", next: { ...base, columnsPerView: 2 } },
       { name: "txtIndent", next: { ...base, txtIndent: true } },
       { name: "pageDirection", next: { ...base, pageDirection: "ltr" } },
+      { name: "illustrationLayout", next: { ...base, illustrationLayout: "inline" } },
       { name: "forceHorizontal", next: { ...base, forceHorizontal: true } },
       { name: "customCss", next: { ...base, customCss: "p { text-indent: 2em; }" }, customCssChanged: true },
       { name: "fontFamily", next: { ...base, fontFamily: "serif" }, fontAssetsChanged: true },
@@ -201,6 +202,21 @@ describe("settingsUpdatePolicy", () => {
     expect(combined).toEqual({
       action: "style-reflow",
       themeChanged: true,
+      fontAssetsChanged: false,
+      customCssChanged: false,
+      affectsLayout: true,
+    });
+  });
+
+  it("treats illustrationLayout as a layout identity and ignores explicit default equivalence", () => {
+    const base = makeBaseSettings();
+    expect(classifySettingsUpdate({ ...base, illustrationLayout: undefined }, { ...base, illustrationLayout: "auto" }).action).toBe("none");
+    const key = buildLayoutIdentityKey(1200, 800, base);
+    expect(buildLayoutIdentityKey(1200, 800, { ...base, illustrationLayout: "fullpage" })).not.toBe(key);
+    expect(buildLayoutIdentityKey(1200, 800, { ...base, illustrationLayout: "inline" })).not.toBe(key);
+    expect(classifySettingsUpdate(base, { ...base, illustrationLayout: "fullpage" })).toEqual({
+      action: "style-reflow",
+      themeChanged: false,
       fontAssetsChanged: false,
       customCssChanged: false,
       affectsLayout: true,

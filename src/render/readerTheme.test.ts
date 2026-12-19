@@ -349,6 +349,8 @@ describe("readerTheme: 纯颜色与在位更新核心", () => {
     // 5. 字体改变 -> 走 layout 重排
     expect(classifySettingsChange(base, { ...base, fontFamily: "sans-serif" })).toBe("layout");
     expect(classifySettingsChange(base, { ...base, splitHeadingFont: true, headingFontName: "Title" })).toBe("layout");
+    expect(classifySettingsChange(base, { ...base, illustrationLayout: "inline" })).toBe("layout");
+    expect(classifySettingsChange(base, { ...base, illustrationLayout: "auto" })).toBe("none");
 
     // 6. userFonts 改变 -> 走 layout 重排；等价新数组引用 -> none（不使邻章预热/接缝失效）
     expect(classifySettingsChange(base, base, "fontsA", "fontsB")).toBe("layout");

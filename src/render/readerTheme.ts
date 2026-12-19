@@ -7,7 +7,7 @@ import {
 } from "./darkThemeContrast";
 import { VIEWER_ID } from "./sanitize";
 import { isCustomThemeKey } from "../config/customThemes";
-import type { ReaderSettings, Theme } from "./settings";
+import { normalizeIllustrationLayout, type ReaderSettings, type Theme } from "./settings";
 
 export type ReaderThemeKind = Theme;
 
@@ -445,7 +445,8 @@ export function sameLayoutSettings(a: ReaderSettings, b: ReaderSettings): boolea
     a.wordSpacingPx === b.wordSpacingPx &&
     a.forceHorizontal === b.forceHorizontal &&
     (a.txtIndent === true) === (b.txtIndent === true) &&
-    (a.pageDirection ?? "book") === (b.pageDirection ?? "book")
+    (a.pageDirection ?? "book") === (b.pageDirection ?? "book") &&
+    normalizeIllustrationLayout(a.illustrationLayout) === normalizeIllustrationLayout(b.illustrationLayout)
   );
 }
 

@@ -18,6 +18,7 @@ const input: Parameters<typeof collectSettingsBackupPayload>[0] = {
     splitHeadingFont: true, headingFontSource: "system", headingFontName: "Heading",
     footnoteFontSource: "imported", footnoteFontId: "b".repeat(64), footnoteFontName: "Notes",
     seamlessChapterTurn: true, preloadNextChapter: true, pageDirection: "ltr", txtIndent: true,
+    illustrationLayout: "inline",
   },
   uiScale: 1.25,
   customThemes: { themes: [theme], selectedId: theme.id },
@@ -47,6 +48,7 @@ describe("standalone settings backup", () => {
     const { fontFamily: _runtimeFamily, ...choices } = input.settings;
     expect(payload.readerSettings).toEqual({ ...choices, theme: "light", themeColors: input.settings.theme, uiScale: 1.25 });
     expect(payload.readerSettings).not.toHaveProperty("fontFamily");
+    expect(payload.readerSettings.illustrationLayout).toBe("inline");
     expect(payload.customThemes).toEqual(input.customThemes);
     expect(payload.display).toEqual(input.display);
     expect(payload.preferences).toEqual(input.preferences);
@@ -99,7 +101,7 @@ describe("standalone settings backup", () => {
   it("uses local validators and keeps only normalized fields when parsing", () => {
     const { payload } = parse({
       version: 1,
-      readerSettings: { fontSizePx: 99, uiScale: 2, lineHeight: 1.6, gapPx: 0, pageMarginsPx: { left: -1, top: 0 } },
+      readerSettings: { fontSizePx: 99, uiScale: 2, lineHeight: 1.6, gapPx: 0, pageMarginsPx: { left: -1, top: 0 }, illustrationLayout: "sideways" },
       customThemes: { themes: [theme, theme, { ...theme, id: "broken", background: "bad" }], selectedId: "broken" },
       display: { textProjection: { mode: "bad", rules: [{ from: "" }] }, visual: { dim: 5 } },
       preferences: {

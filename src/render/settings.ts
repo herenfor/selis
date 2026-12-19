@@ -77,6 +77,8 @@ export interface ReaderSettings {
   turnAnimation?: TurnAnimation;
   /** 翻页方向：book 跟随书籍的 page-progression-direction；ltr 始终从左往右。undefined = book。 */
   pageDirection?: PageDirectionSetting;
+  /** 分页模式下正文内 `.illus` 插图的排版方式；undefined = auto。 */
+  illustrationLayout?: IllustrationLayout;
   bookContentPermissions?: BookContentPermissions;
 }
 
@@ -84,6 +86,13 @@ export type PageDirectionSetting = "book" | "ltr";
 
 export function normalizePageDirection(value: unknown): PageDirectionSetting {
   return value === "ltr" ? "ltr" : "book";
+}
+
+/** auto：竖屏窄窗口随文、宽屏整页；inline：始终随文；fullpage：始终整页。 */
+export type IllustrationLayout = "auto" | "inline" | "fullpage";
+
+export function normalizeIllustrationLayout(value: unknown): IllustrationLayout {
+  return value === "inline" || value === "fullpage" ? value : "auto";
 }
 
 /**
@@ -128,6 +137,7 @@ export const DEFAULT_SETTINGS: ReaderSettings = {
   preloadNextChapter: false,
   turnAnimation: "slide",
   pageDirection: "book",
+  illustrationLayout: "auto",
 };
 
 /**

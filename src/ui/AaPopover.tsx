@@ -3,7 +3,7 @@ import { CustomCssTemplateSection } from "../features/reader-chrome/CustomCssTem
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useMenuClose } from "./menuMotion";
 import { useSheetDrag } from "./sheetDrag";
-import type { PageDirectionSetting, Theme, TurnAnimation } from "../render/settings";
+import { normalizeIllustrationLayout, type IllustrationLayout, type PageDirectionSetting, type Theme, type TurnAnimation } from "../render/settings";
 import { DEFAULT_PAGE_GAP_PX, type AppliedTextInsets, type PageMarginsPx, type ReadingMode, type SpreadGapMode } from "../render/pageLayout";
 import {
   presentationPatch,
@@ -137,6 +137,9 @@ export interface AaPopoverProps {
   /** 翻页方向：跟随书籍 / 始终从左往右 */
   pageDirection?: PageDirectionSetting;
   onPageDirectionChange?: (value: PageDirectionSetting) => void;
+  /** 分页模式正文内 `.illus` 插图排版；滚动模式不显示。 */
+  illustrationLayout?: IllustrationLayout;
+  onIllustrationLayoutChange?: (layout: IllustrationLayout) => void;
   customCss?: string;
   onCustomCssChange?: (css: string) => void;
   onResetDefaults?: () => void;
@@ -319,6 +322,8 @@ export const AaPopover = React.memo(function AaPopover({
   onTxtIndentChange,
   pageDirection = "book",
   onPageDirectionChange,
+  illustrationLayout = "auto",
+  onIllustrationLayoutChange,
   customCss = "",
   onCustomCssChange,
   onResetDefaults,
@@ -635,6 +640,17 @@ export const AaPopover = React.memo(function AaPopover({
         {onPageDirectionChange && (
           <SwitchRow label={t("aa.pageDirectionLtr")} hint={t("aa.pageDirectionLtr.hint")}
             checked={pageDirection === "ltr"} onChange={(checked) => onPageDirectionChange(checked ? "ltr" : "book")} />
+        )}
+        {onIllustrationLayoutChange && presentation !== "scroll" && (
+          <div className="aa-control-row">
+            <span className="aa-row-label">{t("aa.illustrationLayout")}</span>
+            {segmented(t("aa.illustrationLayout"), normalizeIllustrationLayout(illustrationLayout),
+              (["auto", "inline", "fullpage"] as const).map((choice) => ({
+                value: choice,
+                label: t(`aa.illustrationLayout.${choice}` as PlainMessageKey),
+              })),
+              onIllustrationLayoutChange)}
+          </div>
         )}
       </div>
 

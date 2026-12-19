@@ -146,6 +146,21 @@ describe("reader settings extracted from App", () => {
     }
   });
 
+  it("updates and persists illustrationLayout through the settings action", async () => {
+    const t = setup();
+    try {
+      await t.dom.render(createElement(Host, { api: t.api }));
+      await t.dom.run(() => t.current().settingsActions.setIllustrationLayout("inline"));
+      expect(t.current().settings.illustrationLayout).toBe("inline");
+      expect(readSavedSettings().illustrationLayout).toBe("inline");
+      await t.dom.render(null);
+      await t.dom.render(createElement(Host, { api: t.api, saved: readSavedSettings() }));
+      expect(t.current().settings.illustrationLayout).toBe("inline");
+    } finally {
+      await t.dom.dispose();
+    }
+  });
+
   it("pauses localStorage writes during live preview drag and commits once on release", async () => {
     const t = setup();
     try {

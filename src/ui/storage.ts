@@ -4,7 +4,7 @@ import { safeLocalStorage } from "../platform/safeLocalStorage";
 import { isValidCustomCss } from "../features/reader-chrome/customCssTemplates";
 import { isValidUiScale } from "./uiScale";
 import type { MediaReadingAnchor } from "../render/paginator";
-import { normalizePageDirection, normalizeTurnAnimation, type BuiltinTheme, type PageMarginsPx, type ReadingMode, type ReaderSettings, type SpreadGapMode, type Theme } from "../render/settings";
+import { normalizeIllustrationLayout, normalizePageDirection, normalizeTurnAnimation, type BuiltinTheme, type IllustrationLayout, type PageMarginsPx, type ReadingMode, type ReaderSettings, type SpreadGapMode, type Theme } from "../render/settings";
 import { isBuiltinTheme, isDarkReaderTheme } from "../config/readerPalette";
 import { isCustomThemeKey, type CustomThemeKey } from "../config/customThemes";
 
@@ -96,6 +96,8 @@ export interface SavedSettings {
   turnAnimation?: "slide" | "cover" | "fade" | "none";
   /** 翻页方向；旧设置缺省为跟随书籍。只存本机，不进存档。 */
   pageDirection?: "book" | "ltr";
+  /** 正文内 `.illus` 插图排版；旧设置缺省为 auto。 */
+  illustrationLayout?: IllustrationLayout;
   /** 阅读方式；旧设置缺省为分页 */
   readingMode?: ReadingMode;
   /** 阅读器视口四边留白；未设置的边沿用旧默认 */
@@ -137,6 +139,7 @@ export function toSavedReaderSettings(settings: ReaderSettings, uiScale: number)
     seamlessChapterTurn: settings.seamlessChapterTurn === true,
     turnAnimation: normalizeTurnAnimation(settings.turnAnimation),
     pageDirection: normalizePageDirection(settings.pageDirection),
+    illustrationLayout: normalizeIllustrationLayout(settings.illustrationLayout),
     readingMode: settings.readingMode === "scroll" ? "scroll" : "paginated",
     pageMarginsPx: settings.pageMarginsPx,
     columnsPerView: settings.columnsPerView === 2 ? 2 : 1,
@@ -166,6 +169,7 @@ const settingsFields = {
   preloadNextChapter: flag, seamlessChapterTurn: flag,
   turnAnimation: (v) => normalizeTurnAnimation(v) === v,
   pageDirection: (v) => normalizePageDirection(v) === v,
+  illustrationLayout: (v) => normalizeIllustrationLayout(v) === v,
 } satisfies Record<Exclude<keyof SavedSettings, keyof ReturnType<typeof normalizePageOptions>>, (value: unknown) => boolean>;
 
 export function sanitizeSavedSettings(raw: unknown): SavedSettings {
