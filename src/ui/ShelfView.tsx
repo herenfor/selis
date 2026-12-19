@@ -562,6 +562,7 @@ export function ShelfView(props: ShelfViewProps) {
     Boolean(props.cloudUpload),
     Boolean(props.onUpdateBookTags),
     Boolean(props.onUpdateBookReadingStatus),
+    Boolean(props.libraryServices !== false && customShelves.some((shelf) => shelf.kind === "manual")),
   ].join("|");
   useBatchDockFit(batchDockRef, (selectionMode || dockClosing) && !isCompactMobile && !props.touchUi, batchDockKey);
   const [coarsePointer] = useState(() => {
@@ -952,16 +953,18 @@ export function ShelfView(props: ShelfViewProps) {
   }, [folderSubtreeBooksMap, onExportBooks]);
 
   const scopedFolderBooks = spatial ? folderSubtreeBooksMap : folderBooksMap;
-  // ER-0323: a saved shelf narrows the shelf to its own books; every view mode, sort and search
-  // then runs on that list exactly as it does for the whole library.
+  const isPrivateSpace = props.shelfSwitch?.active === "private" || props.libraryServices === false;
+  // ER-0323: a saved shelf narrows the ordinary library to its own books; private space stays isolated.
   const activeCustomShelf = useMemo(
-    () => (activeCustomShelfId ? customShelves.find((shelf) => shelf.id === activeCustomShelfId) ?? null : null),
-    [activeCustomShelfId, customShelves],
+    () => (isPrivateSpace || !activeCustomShelfId ? null : customShelves.find((shelf) => shelf.id === activeCustomShelfId) ?? null),
+    [isPrivateSpace, activeCustomShelfId, customShelves],
   );
   const manualCustomShelves = useMemo(() => customShelves.filter((shelf) => shelf.kind === "manual"), [customShelves]);
   const customShelfCounts = useMemo(
-    () => new Map(customShelves.map((shelf) => [shelf.id, filterEntriesByCustomShelf(props.entries, shelf, organization).length])),
-    [customShelves, props.entries, organization],
+    () => (isPrivateSpace
+      ? null
+      : new Map(customShelves.map((shelf) => [shelf.id, filterEntriesByCustomShelf(props.entries, shelf, organization).length]))),
+    [isPrivateSpace, customShelves, props.entries, organization],
   );
   const customShelfBooks = useMemo(
     () => (activeCustomShelf ? filterEntriesByCustomShelf(props.entries, activeCustomShelf, organization) : null),
@@ -969,11 +972,14 @@ export function ShelfView(props: ShelfViewProps) {
   );
   useEffect(() => {
     // The shelf was deleted or a backup restore replaced it: the view returns to all books.
-    if (activeCustomShelfId && !activeCustomShelf) setActiveCustomShelfId(null);
-  }, [activeCustomShelfId, activeCustomShelf]);
-  const commitCustomShelves = useCallback((next: CustomShelf[]): void => {
-    saveCustomShelves(next);
-    setCustomShelves(next);
+    if (!isPrivateSpace && activeCustomShelfId && !activeCustomShelf) setActiveCustomShelfId(null);
+  }, [isPrivateSpace, activeCustomShelfId, activeCustomShelf]);
+  const updateCustomShelvesState = useCallback((updater: (current: CustomShelf[]) => CustomShelf[]): void => {
+    setCustomShelves((current) => {
+      const next = updater(current);
+      saveCustomShelves(next);
+      return next;
+    });
   }, []);
   const enterCustomShelf = useCallback((shelfId: string): void => {
     setActiveCustomShelfId(shelfId);
@@ -984,16 +990,32 @@ export function ShelfView(props: ShelfViewProps) {
   }, []);
   const leaveCustomShelf = useCallback((): void => setActiveCustomShelfId(null), []);
   const saveCustomShelf = useCallback((shelf: CustomShelf): void => {
-    commitCustomShelves(customShelves.some((item) => item.id === shelf.id)
-      ? updateCustomShelf(customShelves, shelf.id, { name: shelf.name, kind: shelf.kind, bookHashes: shelf.bookHashes, rule: shelf.rule })
-      : [...customShelves, shelf]);
-  }, [commitCustomShelves, customShelves]);
+    const autoEnter = customShelfDialog?.mode === "create";
+    updateCustomShelvesState((current) => (current.some((item) => item.id === shelf.id)
+      ? updateCustomShelf(current, shelf.id, { name: shelf.name, kind: shelf.kind, bookHashes: shelf.bookHashes, rule: shelf.rule })
+      : [...current, shelf]));
+    if (autoEnter) enterCustomShelf(shelf.id);
+  }, [customShelfDialog?.mode, enterCustomShelf, updateCustomShelvesState]);
   const addBooksToCustomShelves = useCallback((shelfIds: readonly string[], bookHashes: readonly string[]): void => {
-    commitCustomShelves(shelfIds.reduce((current, shelfId) => addBooksToCustomShelf(current, shelfId, bookHashes), customShelves));
-  }, [commitCustomShelves, customShelves]);
+    updateCustomShelvesState((current) => shelfIds.reduce((acc, shelfId) => addBooksToCustomShelf(acc, shelfId, bookHashes), current));
+  }, [updateCustomShelvesState]);
   const removeCustomShelf = useCallback((shelfId: string): void => {
-    commitCustomShelves(deleteCustomShelf(customShelves, shelfId));
-  }, [commitCustomShelves, customShelves]);
+    updateCustomShelvesState((current) => deleteCustomShelf(current, shelfId));
+  }, [updateCustomShelvesState]);
+  const brandCustomShelves = useMemo(() => ({
+    shelves: customShelves.map((shelf) => ({
+      id: shelf.id,
+      name: shelf.name,
+      kind: shelf.kind,
+      count: customShelfCounts?.get(shelf.id),
+    })),
+    activeId: isPrivateSpace ? null : activeCustomShelfId,
+    libraryCount: isPrivateSpace ? undefined : props.entries.length,
+    onSelectLibrary: leaveCustomShelf,
+    onSelectShelf: enterCustomShelf,
+    onCreate: isPrivateSpace ? undefined : () => setCustomShelfDialog({ mode: "create" }),
+    onEdit: isPrivateSpace ? undefined : (shelfId: string) => setCustomShelfDialog({ mode: "edit", shelfId }),
+  }), [activeCustomShelfId, customShelfCounts, customShelves, enterCustomShelf, isPrivateSpace, leaveCustomShelf, props.entries.length]);
   const source = customShelfBooks ?? (scope.type === "folder" ? scopedFolderBooks.get(scope.folderId) ?? EMPTY_SHELF_BOOKS
     : scope.type === "favorites" ? favoriteBooks : props.entries);
   const grouping = useShelfGrouping(activeCustomShelf ? CUSTOM_SHELF_GROUPING_SCOPE : scope, source, spatial);
@@ -1867,7 +1889,7 @@ export function ShelfView(props: ShelfViewProps) {
         const shelfId = activeCustomShelf.id;
         const hash = entry.contentHash ?? entry.id;
         closeMenu({ restoreFocus: false });
-        commitCustomShelves(removeBooksFromCustomShelf(customShelves, shelfId, [hash]));
+        updateCustomShelvesState((current) => removeBooksFromCustomShelf(current, shelfId, [hash]));
         return;
       }
       case "removeFromFolder": {
@@ -1891,7 +1913,7 @@ export function ShelfView(props: ShelfViewProps) {
         return;
       }
     }
-  }, [activeCustomShelf, activeFolders, applyFavorite, closeMenu, commitCustomShelves, customShelves, handleExportFolderBooks, handleOpenFolderModal, handleRemoveFromFolder, handleTouchLongPressSelect, onOpen, readerTabs, onExportBooks, onRevealSource, props.shelfMove, requestDelete]);
+  }, [activeCustomShelf, activeFolders, applyFavorite, closeMenu, handleExportFolderBooks, handleOpenFolderModal, handleRemoveFromFolder, handleTouchLongPressSelect, onOpen, readerTabs, onExportBooks, onRevealSource, props.shelfMove, requestDelete, updateCustomShelvesState]);
 
   const menuView = useMemo(() => {
     if (!menu || menuTargetGone) return null;
@@ -1945,7 +1967,7 @@ export function ShelfView(props: ShelfViewProps) {
       canShowBookInfo: true,
       canManageTags: Boolean(props.onUpdateBookTags),
       canChangeReadingStatus: Boolean(props.onUpdateBookReadingStatus),
-      canAddToCustomShelf: canOrganize && manualCustomShelves.length > 0,
+      canAddToCustomShelf: canOrganize && !isPrivateSpace,
       canRemoveFromCustomShelf: activeCustomShelf?.kind === "manual",
       canRemoveFromFolder: canOrganize,
       canExport: Boolean(onExportBooks),
@@ -2227,8 +2249,8 @@ export function ShelfView(props: ShelfViewProps) {
         ) : isCompactMobile ? (
           <div className="shelf-normal-bar-mobile-wrap">
             <div className="shelf-normal-bar-mobile">
-              {/* Level 1 左侧：应用 LOGO；总数已在“全部 N”筛选上显示，不再重复 */}
-              <ShelfBrand switcher={props.shelfSwitch} disabled={Boolean(props.busy || props.importActive || props.saveFileActive || props.lanTransferActive)} />
+              {/* Level 1 左侧：书架切换器（默认书架 / 自定义与智能书架 / 隐私书架） */}
+              <ShelfBrand switcher={props.shelfSwitch} customShelves={brandCustomShelves} disabled={Boolean(props.busy || props.importActive || props.saveFileActive || props.lanTransferActive)} />
 
               {/* Level 1 右侧：导入图书主按钮、设置/更多 */}
               <div className="shelf-actions-zone-zen shelf-actions-zone-mobile">
@@ -2299,8 +2321,8 @@ export function ShelfView(props: ShelfViewProps) {
         ) : (
           /* 常态操作栏：Level 1 全局顶栏极净化 */
           <div className="shelf-normal-bar shelf-normal-bar-zen">
-            {/* Level 1 左侧：应用 LOGO；总数已在“全部 N”筛选上显示，不再重复 */}
-            <ShelfBrand switcher={props.shelfSwitch} disabled={Boolean(props.busy || props.importActive || props.saveFileActive || props.lanTransferActive)} />
+            {/* Level 1 左侧：书架切换器（默认书架 / 自定义与智能书架 / 隐私书架） */}
+            <ShelfBrand switcher={props.shelfSwitch} customShelves={brandCustomShelves} disabled={Boolean(props.busy || props.importActive || props.saveFileActive || props.lanTransferActive)} />
 
             {/* Level 1 中间：书架搜索框，范围切换“书名作者 | 正文”；正文结果在框下展开 */}
             <div className="shelf-quick-filter-anchor" ref={searchBoxRef}>
@@ -2626,7 +2648,6 @@ export function ShelfView(props: ShelfViewProps) {
                   data-group-mode="folder"
                   onClick={() => {
                     grouping.change("folder");
-                    leaveCustomShelf();
                     setScope({ type: "root" });
                     setFolderMenuOpen(false);
                   }}
@@ -2641,7 +2662,6 @@ export function ShelfView(props: ShelfViewProps) {
                   type="button"
                   onClick={() => {
                     grouping.change("folder");
-                    leaveCustomShelf();
                     setScope({ type: "all" });
                     setFolderMenuOpen(false);
                   }}
@@ -2668,7 +2688,6 @@ export function ShelfView(props: ShelfViewProps) {
                         data-group-mode={mode}
                         onClick={() => {
                           if (scope.type !== "root") setScope({ type: "root" });
-                          leaveCustomShelf();
                           grouping.change(mode);
                           setFolderMenuOpen(false);
                         }}
@@ -2719,38 +2738,6 @@ export function ShelfView(props: ShelfViewProps) {
                     </button>
                   </div>
                 ))}
-                <div className="shelf-folder-menu-divider" />
-                {/* ER-0323：自定义/智能书架和文件夹同用这一个下拉，不动顶栏布局。 */}
-                <div className="shelf-folder-menu-caption">{t("shelfMenu.customShelf.section")}</div>
-                {customShelves.length === 0
-                  ? <div className="shelf-folder-menu-caption">{t("shelfMenu.customShelf.empty")}</div>
-                  : customShelves.map((shelf) => (
-                    <button
-                      key={shelf.id}
-                      className={`shelf-folder-menu-item${activeCustomShelfId === shelf.id ? " selected" : ""}`}
-                      type="button"
-                      data-custom-shelf={shelf.id}
-                      onClick={() => enterCustomShelf(shelf.id)}
-                    >
-                      <span className="shelf-folder-menu-mode-text">
-                        <span>{shelf.name}</span>
-                        <small>{t(shelf.kind === "smart" ? "shelfMenu.customShelf.kind.smart" : "shelfMenu.customShelf.kind.manual")}</small>
-                      </span>
-                      <span className="shelf-capsule-count">{customShelfCounts.get(shelf.id) ?? 0}</span>
-                    </button>
-                  ))}
-                <button
-                  className="shelf-folder-menu-new-btn"
-                  type="button"
-                  onClick={() => {
-                    folderDropdownButton.current?.focus({ preventScroll: true });
-                    setFolderMenuOpen(false);
-                    setCustomShelfDialog({ mode: "create" });
-                  }}
-                >
-                  <PlusIcon />
-                  <span>{t("shelfMenu.customShelf.create")}</span>
-                </button>
                 <div className="shelf-folder-menu-divider" />
                 <button
                   className="shelf-folder-menu-new-btn"
@@ -3592,7 +3579,7 @@ export function ShelfView(props: ShelfViewProps) {
               onClick={() => setStatusTargetIds([...selectedIds])}>
               <ReadingStatusIcon /><span>{t("shelfMain.dock.status")}</span>
             </button>}
-            {canOrganize && manualCustomShelves.length > 0 && <button className="shelf-batch-action-btn" type="button"
+            {canOrganize && !isPrivateSpace && manualCustomShelves.length > 0 && <button className="shelf-batch-action-btn" type="button"
               disabled={noneBooksSelected || props.busy || batchDissolvingFolders} title={t("shelfMain.dock.shelf.tip")}
               onClick={() => {
                 const targets = props.entries.filter((e) => selectedIds.has(e.id));

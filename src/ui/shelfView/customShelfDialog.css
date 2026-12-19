@@ -8,6 +8,19 @@
   color: var(--muted);
 }
 
+.custom-shelf-dialog-field-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.custom-shelf-dialog-counter {
+  font-size: var(--fs-caption);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
 .custom-shelf-dialog-field,
 .custom-shelf-dialog-group {
   display: grid;

@@ -75,6 +75,12 @@ describe("custom shelf normalization", () => {
     ]);
   });
 
+  it("caps shelf names at 16 characters without splitting wide code points", () => {
+    const long = createCustomShelf({ name: "轻小说与科幻推理经典收藏书架超长名称", kind: "manual" }, 1);
+    expect(Array.from(long.name)).toHaveLength(16);
+    expect(long.name).toBe("轻小说与科幻推理经典收藏书架超长");
+  });
+
   it("reads the stored JSON text and never throws on broken data", () => {
     expect(normalizeCustomShelves(JSON.stringify([{ id: "a", name: "甲", kind: "manual" }]), 3))
       .toEqual([{ id: "a", name: "甲", kind: "manual", bookHashes: [], createdAtMs: 3 }]);

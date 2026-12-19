@@ -47,7 +47,7 @@ export interface CustomShelfDraft {
 
 const STORAGE_KEY = "epub_shelf_custom_shelves";
 const MAX_SHELVES = 64;
-const MAX_SHELF_NAME = 40;
+export const MAX_CUSTOM_SHELF_NAME = 16;
 const MAX_SHELF_BOOKS = 5000;
 const MAX_RULE_VALUES = 200;
 const MAX_RULE_QUERY = 80;
@@ -101,7 +101,9 @@ function normalizeCustomShelf(raw: unknown, nowMs: number): CustomShelf | null {
   if (!isRecord(raw)) return null;
   const id = typeof raw.id === "string" ? raw.id.trim() : "";
   if (!id) return null;
-  const name = (typeof raw.name === "string" ? raw.name.trim() : "").slice(0, MAX_SHELF_NAME) || UNNAMED_SHELF;
+  const name = Array.from(typeof raw.name === "string" ? raw.name.trim() : "")
+    .slice(0, MAX_CUSTOM_SHELF_NAME)
+    .join("") || UNNAMED_SHELF;
   const createdAtMs = typeof raw.createdAtMs === "number" && Number.isFinite(raw.createdAtMs) && raw.createdAtMs >= 0
     ? raw.createdAtMs
     : nowMs;

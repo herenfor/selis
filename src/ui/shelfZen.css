@@ -32,6 +32,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
   width: 32px;
   height: 32px;
   border-radius: var(--r-sm);
@@ -40,6 +41,10 @@
 }
 
 .shelf-brand-title {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   font-size: var(--fs-title);
   font-weight: 700;
   letter-spacing: -0.02em;
@@ -50,6 +55,7 @@
    按钮内距 4px 包住 32px 徽标，徽标圆角 = 按钮圆角 − 4px，保持同心。 */
 .shelf-space-zone {
   position: relative;
+  min-width: 0;
   gap: 6px;
 }
 
@@ -57,6 +63,8 @@
   display: inline-flex;
   align-items: center;
   gap: 10px;
+  min-width: 0;
+  max-width: min(228px, 34vw);
   margin-left: -4px;
   padding: 4px 8px 4px 4px;
   border: 0;
@@ -73,6 +81,7 @@
 }
 
 .shelf-space-switch > .shelf-svg-icon {
+  flex-shrink: 0;
   width: 14px;
   height: 14px;
   color: var(--muted);
@@ -126,6 +135,10 @@
   display: none;
 }
 
+.shelf-normal-bar-mobile .shelf-space-switch {
+  max-width: min(168px, 46vw);
+}
+
 .shelf-normal-bar-mobile .shelf-space-zone:has(.shelf-space-lock) .shelf-space-switch {
   padding-right: 4px;
 }
@@ -133,8 +146,82 @@
 .shelf-space-menu {
   right: auto;
   left: -4px;
-  width: 240px;
+  width: 272px;
+  max-width: calc(100vw - 24px);
+  max-height: min(68vh, 460px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   transform-origin: top left;
+}
+
+.shelf-space-divider {
+  height: 1px;
+  margin: 4px 10px;
+  background: color-mix(in srgb, var(--panel-border) 70%, transparent);
+}
+
+.shelf-space-section-label {
+  padding: 4px 10px 2px;
+  font-size: var(--fs-micro);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+}
+
+.shelf-space-custom-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.shelf-space-custom-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.shelf-space-custom-main .shelf-import-menu-text strong {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.shelf-space-edit-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 30px;
+  height: 30px;
+  margin-right: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background-color var(--motion-fast, 140ms) ease, color var(--motion-fast, 140ms) ease;
+}
+
+.shelf-space-edit-btn .shelf-svg-icon {
+  width: 15px;
+  height: 15px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .shelf-space-edit-btn:hover:not(:disabled) {
+    background: var(--menu-surface-hover, var(--btn-hover));
+    color: var(--fg);
+  }
+}
+
+.shelf-space-edit-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.shelf-space-create-item .shelf-import-menu-icon {
+  background: color-mix(in srgb, var(--fg) 7%, transparent);
+  color: var(--fg);
 }
 
 .shelf-space-check {

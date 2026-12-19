@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import {
+  MAX_CUSTOM_SHELF_NAME,
   createCustomShelf,
   customShelfBookKey,
   filterEntriesByCustomShelf,
@@ -179,9 +180,14 @@ export function CustomShelfDialog(props: CustomShelfDialogProps) {
             </div>}
         </> : <>
           <label className="custom-shelf-dialog-field">
-            <span className="custom-shelf-dialog-caption">{t("shelfMain.customShelf.name")}</span>
-            <input ref={nameInput} type="text" value={name} maxLength={40} placeholder={t("shelfMain.customShelf.name.placeholder")}
-              aria-label={t("shelfMain.customShelf.name")} onChange={event => setName(event.target.value)} />
+            <span className="custom-shelf-dialog-field-head">
+              <span className="custom-shelf-dialog-caption">{t("shelfMain.customShelf.name")}</span>
+              <span className="custom-shelf-dialog-counter" aria-hidden="true">
+                {Array.from(name).length}/{MAX_CUSTOM_SHELF_NAME}
+              </span>
+            </span>
+            <input ref={nameInput} type="text" value={name} maxLength={MAX_CUSTOM_SHELF_NAME} placeholder={t("shelfMain.customShelf.name.placeholder")}
+              aria-label={t("shelfMain.customShelf.name")} onChange={event => setName(Array.from(event.target.value).slice(0, MAX_CUSTOM_SHELF_NAME).join(""))} />
           </label>
           {!canSave && <div className="save-file-muted">{t("shelfMain.customShelf.name.required")}</div>}
 

@@ -6,6 +6,7 @@ import type { CustomShelf } from "../../features/shelf/customShelves";
 import { emptyOrganization, type LibraryOrganization } from "../libraryOrganization";
 import type { ShelfEntry } from "../shelf";
 import { CustomShelfDialog, type CustomShelfDialogProps } from "./CustomShelfDialog";
+import { ShelfBrand } from "./chrome";
 
 function entry(id: string, patch: Partial<ShelfEntry> = {}): ShelfEntry {
   return {
@@ -240,6 +241,52 @@ describe("CustomShelfDialog", () => {
       expect(saved).toMatchObject({ name: "收藏夹", kind: "manual", bookHashes: ["hash-c"] });
       expect(props.onAdd).toHaveBeenCalledWith([saved.id], ["hash-c"]);
       expect(props.onClose).toHaveBeenCalled();
+    } finally {
+      await dom.dispose();
+    }
+  });
+
+  it("shows custom shelves, create/edit actions and private shelf inside the top-left ShelfBrand switcher", async () => {
+    const dom = createReactDomHarness();
+    const onSelectLibrary = vi.fn();
+    const onSelectShelf = vi.fn();
+    const onCreate = vi.fn();
+    const onEdit = vi.fn();
+    const onSelectSpace = vi.fn();
+    try {
+      await dom.render(createElement(ShelfBrand, {
+        disabled: false,
+        switcher: { active: "library", spaces: ["private"], privateConfigured: true, onSelect: onSelectSpace, onLock: vi.fn() },
+        customShelves: {
+          shelves: [
+            { id: "m1", name: "轻小说书架", kind: "manual", count: 12 },
+            { id: "s1", name: "在读中", kind: "smart", count: 3 },
+          ],
+          activeId: "m1",
+          libraryCount: 71,
+          onSelectLibrary,
+          onSelectShelf,
+          onCreate,
+          onEdit,
+        },
+      }));
+      const trigger = dom.container.querySelector<HTMLButtonElement>(".shelf-space-switch")!;
+      expect(trigger.querySelector(".shelf-brand-title")?.textContent).toBe("轻小说书架");
+      await dom.click(trigger);
+      const customItem = dom.container.querySelector<HTMLButtonElement>('[data-custom-shelf="s1"]')!;
+      expect(customItem.textContent).toContain("在读中");
+      await dom.click(customItem);
+      expect(onSelectShelf).toHaveBeenCalledWith("s1");
+
+      await dom.click(trigger);
+      const editBtn = dom.container.querySelector<HTMLButtonElement>(".shelf-space-edit-btn")!;
+      await dom.click(editBtn);
+      expect(onEdit).toHaveBeenCalledWith("m1");
+
+      await dom.click(trigger);
+      const createBtn = dom.container.querySelector<HTMLButtonElement>(".shelf-space-create-item")!;
+      await dom.click(createBtn);
+      expect(onCreate).toHaveBeenCalled();
     } finally {
       await dom.dispose();
     }
