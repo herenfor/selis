@@ -8,6 +8,8 @@ import {
   saveByokAiConfig,
   testByokAiConnection,
   useByokAiConfig,
+  type ByokAiProtocol,
+  type ByokReasoningEffort,
 } from "./config";
 import { clearAllByokAiCache } from "./recapCache";
 import "./byokAi.css";
@@ -20,8 +22,10 @@ export function ByokAiSettingsPanel() {
   const { t } = useUiText();
   const config = useByokAiConfig();
   const [enabled, setEnabled] = useState(config.enabled);
+  const [protocol, setProtocol] = useState<ByokAiProtocol>(config.protocol ?? "auto");
   const [baseUrl, setBaseUrl] = useState(config.baseUrl);
   const [model, setModel] = useState(config.model);
+  const [reasoningEffort, setReasoningEffort] = useState<ByokReasoningEffort>(config.reasoningEffort ?? "");
   const [apiKey, setApiKey] = useState("");
   const [busy, setBusy] = useState<"save" | "test" | "clear" | null>(null);
   const [status, setStatus] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
@@ -30,23 +34,31 @@ export function ByokAiSettingsPanel() {
   useEffect(() => {
     if (dirtyRef.current) return;
     setEnabled(config.enabled);
+    setProtocol(config.protocol ?? "auto");
     setBaseUrl(config.baseUrl);
     setModel(config.model);
-  }, [config.enabled, config.baseUrl, config.model]);
+    setReasoningEffort(config.reasoningEffort ?? "");
+  }, [config.enabled, config.protocol, config.baseUrl, config.model, config.reasoningEffort]);
 
   const showError = (error: unknown): void => {
     setStatus({ kind: "error", text: byokAiErrorText(t, error) });
   };
 
-  const commit = async (overrides?: { enabled?: boolean }): Promise<boolean> => {
+  const commit = async (overrides?: {
+    enabled?: boolean;
+    protocol?: ByokAiProtocol;
+    reasoningEffort?: ByokReasoningEffort;
+  }): Promise<boolean> => {
     dirtyRef.current = true;
     setBusy("save");
     setStatus(null);
     try {
       await saveByokAiConfig({
         enabled: overrides?.enabled ?? enabled,
+        protocol: overrides?.protocol ?? protocol,
         baseUrl,
         model,
+        reasoningEffort: overrides?.reasoningEffort ?? reasoningEffort,
         ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
       });
       setApiKey("");
@@ -113,6 +125,44 @@ export function ByokAiSettingsPanel() {
         />
       </div>
       <div className="shelf-settings-card byok-ai-form">
+        <div className="byok-ai-field-row">
+          <label className="byok-ai-field">
+            <span>{t("byokAi.settings.protocol")}</span>
+            <select
+              value={protocol}
+              disabled={disabled}
+              onChange={(event) => {
+                const next = event.target.value as ByokAiProtocol;
+                setProtocol(next);
+                void commit({ protocol: next });
+              }}
+            >
+              <option value="auto">{t("byokAi.settings.protocol.auto")}</option>
+              <option value="openai-chat">{t("byokAi.settings.protocol.openaiChat")}</option>
+              <option value="openai-responses">{t("byokAi.settings.protocol.openaiResponses")}</option>
+              <option value="anthropic">{t("byokAi.settings.protocol.anthropic")}</option>
+              <option value="gemini">{t("byokAi.settings.protocol.gemini")}</option>
+            </select>
+          </label>
+          <label className="byok-ai-field">
+            <span>{t("byokAi.settings.effort")}</span>
+            <select
+              value={reasoningEffort}
+              disabled={disabled}
+              onChange={(event) => {
+                const next = event.target.value as ByokReasoningEffort;
+                setReasoningEffort(next);
+                void commit({ reasoningEffort: next });
+              }}
+            >
+              <option value="">{t("byokAi.settings.effort.default")}</option>
+              <option value="none">{t("byokAi.settings.effort.none")}</option>
+              <option value="low">{t("byokAi.settings.effort.low")}</option>
+              <option value="medium">{t("byokAi.settings.effort.medium")}</option>
+              <option value="high">{t("byokAi.settings.effort.high")}</option>
+            </select>
+          </label>
+        </div>
         <label className="byok-ai-field">
           <span>{t("byokAi.settings.baseUrl")}</span>
           <input

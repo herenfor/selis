@@ -12,6 +12,18 @@
   gap: 8px;
 }
 
+.byok-ai-field-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 480px) {
+  .byok-ai-field-row {
+    grid-template-columns: 1fr;
+  }
+}
+
 .byok-ai-field {
   display: grid;
   gap: 4px;
@@ -19,7 +31,8 @@
   color: var(--muted);
 }
 
-.byok-ai-field input {
+.byok-ai-field input,
+.byok-ai-field select {
   min-width: 0;
   height: 34px;
   padding: 0 10px;
@@ -31,7 +44,13 @@
   font-size: var(--fs-body);
 }
 
-.byok-ai-field input:focus-visible {
+.byok-ai-field select option {
+  background: var(--panel-bg);
+  color: var(--fg);
+}
+
+.byok-ai-field input:focus-visible,
+.byok-ai-field select:focus-visible {
   outline: none;
   border-color: var(--accent);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 25%, transparent);

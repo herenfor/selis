@@ -3,30 +3,73 @@ import { invoke } from "@tauri-apps/api/core";
 import { safeLocalStorage } from "../../platform/safeLocalStorage";
 import type { Translate } from "../../ui/localization/UiLanguageProvider";
 
+export type ByokAiProtocol = "auto" | "openai-chat" | "openai-responses" | "anthropic" | "gemini";
+export type ByokReasoningEffort = "" | "none" | "low" | "medium" | "high";
+
 /** The renderer-visible BYOK configuration. It never carries the raw API key. */
 export interface ByokAiConfig {
   readonly enabled: boolean;
+  readonly protocol?: ByokAiProtocol;
   readonly baseUrl: string;
   readonly model: string;
+  readonly reasoningEffort?: ByokReasoningEffort | null;
   readonly hasApiKey: boolean;
   readonly keyHint?: string | null;
 }
 
 export interface SaveByokAiConfigInput {
   readonly enabled: boolean;
+  readonly protocol?: ByokAiProtocol;
   readonly baseUrl: string;
   readonly model: string;
+  readonly reasoningEffort?: ByokReasoningEffort | null;
   /** Undefined or empty keeps the stored key. */
   readonly apiKey?: string;
 }
 
 export const EMPTY_BYOK_AI_CONFIG: ByokAiConfig = Object.freeze({
   enabled: false,
+  protocol: "auto",
   baseUrl: "",
   model: "",
+  reasoningEffort: null,
   hasApiKey: false,
   keyHint: null,
 });
+
+export function isLoopbackBaseUrl(baseUrl: string): boolean {
+  try {
+    const parsed = new URL(baseUrl.trim());
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    return host === "localhost" || host === "127.0.0.1" || host === "::1";
+  } catch {
+    return false;
+  }
+}
+
+export function resolveByokProtocol(
+  configured: ByokAiProtocol | undefined,
+  baseUrl: string,
+): Exclude<ByokAiProtocol, "auto"> {
+  if (configured && configured !== "auto") return configured;
+  try {
+    const parsed = new URL(baseUrl.trim());
+    const path = parsed.pathname.replace(/\/+$/, "");
+    const host = parsed.hostname.toLowerCase();
+    if (path.endsWith("/responses")) return "openai-responses";
+    if (path.endsWith("/messages") || host.includes("anthropic.com")) return "anthropic";
+    if (
+      path.includes(":generateContent")
+      || path.includes(":streamGenerateContent")
+      || host.includes("generativelanguage.googleapis.com")
+    ) {
+      return "gemini";
+    }
+  } catch {
+    // Fall back to OpenAI Chat when URL is incomplete.
+  }
+  return "openai-chat";
+}
 
 /** Zero-distraction gate: every in-reader AI trigger depends on this. */
 export function isByokAiReady(config: ByokAiConfig | null | undefined): boolean {
@@ -35,7 +78,7 @@ export function isByokAiReady(config: ByokAiConfig | null | undefined): boolean 
     && config.enabled
     && config.baseUrl.trim().length > 0
     && config.model.trim().length > 0
-    && config.hasApiKey,
+    && (config.hasApiKey || isLoopbackBaseUrl(config.baseUrl)),
   );
 }
 
@@ -54,25 +97,49 @@ export function maskByokKeyHint(key: string): string {
   return `${chars.slice(0, 3).join("")}...${chars.slice(-4).join("")}`;
 }
 
+function normalizeProtocol(value: unknown): ByokAiProtocol {
+  return value === "openai-chat" || value === "openai-responses" || value === "anthropic" || value === "gemini"
+    ? value
+    : "auto";
+}
+
+function normalizeEffort(value: unknown): ByokReasoningEffort | null {
+  return value === "none" || value === "low" || value === "medium" || value === "high"
+    ? value
+    : null;
+}
+
 function readPreviewConfig(): ByokAiConfig {
   const raw = safeLocalStorage.getItem(PREVIEW_STORAGE_KEY);
   let enabled = false;
+  let protocol: ByokAiProtocol = "auto";
   let baseUrl = "";
   let model = "";
+  let reasoningEffort: ByokReasoningEffort | null = null;
   if (raw) {
     try {
-      const parsed = JSON.parse(raw) as { enabled?: unknown; baseUrl?: unknown; model?: unknown };
+      const parsed = JSON.parse(raw) as {
+        enabled?: unknown;
+        protocol?: unknown;
+        baseUrl?: unknown;
+        model?: unknown;
+        reasoningEffort?: unknown;
+      };
       enabled = parsed.enabled === true;
+      protocol = normalizeProtocol(parsed.protocol);
       baseUrl = typeof parsed.baseUrl === "string" ? parsed.baseUrl : "";
       model = typeof parsed.model === "string" ? parsed.model : "";
+      reasoningEffort = normalizeEffort(parsed.reasoningEffort);
     } catch {
       // A corrupt preview preference falls back to the safe default.
     }
   }
   return {
     enabled,
+    protocol,
     baseUrl,
     model,
+    reasoningEffort,
     hasApiKey: previewApiKey !== null,
     keyHint: previewApiKey !== null ? previewKeyHint : null,
   };
@@ -81,8 +148,10 @@ function readPreviewConfig(): ByokAiConfig {
 function writePreviewConfig(config: ByokAiConfig): void {
   safeLocalStorage.setItem(PREVIEW_STORAGE_KEY, JSON.stringify({
     enabled: config.enabled,
+    protocol: config.protocol ?? "auto",
     baseUrl: config.baseUrl,
     model: config.model,
+    reasoningEffort: config.reasoningEffort ?? null,
   }));
 }
 
@@ -145,6 +214,8 @@ export function useByokAiConfig(): ByokAiConfig {
 
 export async function saveByokAiConfig(input: SaveByokAiConfigInput): Promise<ByokAiConfig> {
   const apiKey = input.apiKey?.trim() ? input.apiKey.trim() : undefined;
+  const protocol = normalizeProtocol(input.protocol);
+  const reasoningEffort = normalizeEffort(input.reasoningEffort);
   if (!isTauriEnv()) {
     if (apiKey) {
       previewApiKey = apiKey;
@@ -152,8 +223,10 @@ export async function saveByokAiConfig(input: SaveByokAiConfigInput): Promise<By
     }
     const config: ByokAiConfig = {
       enabled: input.enabled,
+      protocol,
       baseUrl: input.baseUrl.trim(),
       model: input.model.trim(),
+      reasoningEffort,
       hasApiKey: previewApiKey !== null,
       keyHint: previewApiKey !== null ? previewKeyHint : null,
     };
@@ -165,8 +238,10 @@ export async function saveByokAiConfig(input: SaveByokAiConfigInput): Promise<By
   const config = await invoke<ByokAiConfig>("byok_ai_save_config", {
     input: {
       enabled: input.enabled,
+      protocol,
       baseUrl: input.baseUrl.trim(),
       model: input.model.trim(),
+      reasoningEffort: reasoningEffort ?? "",
       ...(apiKey ? { apiKey } : {}),
     },
   });
@@ -189,26 +264,121 @@ export async function clearByokAiApiKey(): Promise<ByokAiConfig> {
   return config;
 }
 
+export function buildPreviewProtocolRequest(
+  config: ByokAiConfig,
+  messages: readonly { readonly role: string; readonly content: string }[],
+  options: {
+    readonly stream: boolean;
+    readonly temperature?: number;
+    readonly maxTokens?: number;
+    readonly apiKey: string | null;
+  },
+): { url: string; headers: Record<string, string>; body: string } {
+  const protocol = resolveByokProtocol(config.protocol, config.baseUrl);
+  const base = config.baseUrl.trim().replace(/\/+$/, "");
+  const effort = config.reasoningEffort && config.reasoningEffort.trim() ? config.reasoningEffort : undefined;
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    Accept: options.stream ? "text/event-stream" : "application/json",
+  };
+  const systemParts: string[] = [];
+  const dialogue: Array<{ role: string; content: string }> = [];
+  for (const m of messages) {
+    if (m.role === "system" || m.role === "developer") systemParts.push(m.content);
+    else dialogue.push({ role: m.role, content: m.content });
+  }
+  const systemText = systemParts.join("\n\n");
+
+  if (protocol === "openai-responses") {
+    const url = base.endsWith("/responses") ? base : `${base}/responses`;
+    if (options.apiKey) headers.Authorization = `Bearer ${options.apiKey}`;
+    return {
+      url,
+      headers,
+      body: JSON.stringify({
+        model: config.model,
+        ...(systemText ? { instructions: systemText } : {}),
+        input: dialogue,
+        stream: options.stream,
+        ...(options.temperature === undefined ? {} : { temperature: options.temperature }),
+        ...(options.maxTokens === undefined ? {} : { max_output_tokens: Math.max(16, options.maxTokens) }),
+        ...(effort ? { reasoning: { effort } } : {}),
+      }),
+    };
+  }
+  if (protocol === "anthropic") {
+    const url = base.endsWith("/messages") ? base : `${base}/messages`;
+    headers["anthropic-version"] = "2023-06-01";
+    if (options.apiKey) headers["x-api-key"] = options.apiKey;
+    return {
+      url,
+      headers,
+      body: JSON.stringify({
+        model: config.model,
+        ...(systemText ? { system: systemText } : {}),
+        messages: dialogue,
+        max_tokens: options.maxTokens ?? 2048,
+        stream: options.stream,
+        ...(options.temperature === undefined ? {} : { temperature: options.temperature }),
+        ...(effort && effort !== "none" ? { output_config: { effort } } : {}),
+      }),
+    };
+  }
+  if (protocol === "gemini") {
+    const action = options.stream ? "streamGenerateContent?alt=sse" : "generateContent";
+    const modelId = config.model.trim().replace(/^models\//, "");
+    const url = /:(?:streamGenerateContent|generateContent)/.test(base)
+      ? (options.stream && !base.includes("alt=sse") ? `${base}${base.includes("?") ? "&" : "?"}alt=sse` : base)
+      : `${base}/models/${modelId}:${action}`;
+    if (options.apiKey) headers["x-goog-api-key"] = options.apiKey;
+    const generationConfig: Record<string, unknown> = {};
+    if (options.temperature !== undefined) generationConfig.temperature = options.temperature;
+    if (options.maxTokens !== undefined) generationConfig.maxOutputTokens = options.maxTokens;
+    if (effort === "none") generationConfig.thinkingConfig = { thinkingBudget: 0 };
+    else if (effort) generationConfig.thinkingConfig = { thinkingLevel: effort.toUpperCase() };
+    return {
+      url,
+      headers,
+      body: JSON.stringify({
+        ...(systemText ? { systemInstruction: { parts: [{ text: systemText }] } } : {}),
+        contents: dialogue.map((m) => ({
+          role: m.role === "assistant" ? "model" : "user",
+          parts: [{ text: m.content }],
+        })),
+        ...(Object.keys(generationConfig).length ? { generationConfig } : {}),
+      }),
+    };
+  }
+  const url = base.endsWith("/chat/completions") ? base : `${base}/chat/completions`;
+  if (options.apiKey) headers.Authorization = `Bearer ${options.apiKey}`;
+  return {
+    url,
+    headers,
+    body: JSON.stringify({
+      model: config.model,
+      messages,
+      stream: options.stream,
+      ...(options.temperature === undefined ? {} : { temperature: options.temperature }),
+      ...(options.maxTokens === undefined ? {} : { max_tokens: options.maxTokens }),
+      ...(effort ? { reasoning_effort: effort } : {}),
+    }),
+  };
+}
+
 export async function testByokAiConnection(): Promise<string> {
   if (!isTauriEnv()) {
     const config = readPreviewConfig();
     if (!config.baseUrl || !config.model) throw new Error("not-configured");
-    if (previewApiKey === null) throw new Error("no-api-key");
-    const base = config.baseUrl.replace(/\/+$/, "");
-    const url = base.endsWith("/chat/completions") ? base : `${base}/chat/completions`;
-    const response = await fetch(url, {
+    if (previewApiKey === null && !isLoopbackBaseUrl(config.baseUrl)) throw new Error("no-api-key");
+    const req = buildPreviewProtocolRequest(config, [{ role: "user", content: "ping" }], {
+      stream: false,
+      maxTokens: 16,
+      apiKey: previewApiKey,
+    });
+    const response = await fetch(req.url, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-        Authorization: `Bearer ${previewApiKey}`,
-      },
-      body: JSON.stringify({
-        model: config.model,
-        stream: false,
-        max_tokens: 1,
-        messages: [{ role: "user", content: "ping" }],
-      }),
+      headers: req.headers,
+      body: req.body,
     });
     if (!response.ok) throw new Error(`http-${response.status}`);
     await response.body?.cancel().catch(() => undefined);

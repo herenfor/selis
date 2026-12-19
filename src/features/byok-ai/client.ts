@@ -1,9 +1,11 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { Book } from "../../core/types";
 import {
+  buildPreviewProtocolRequest,
+  getByokAiConfigSnapshot,
+  isLoopbackBaseUrl,
   isTauriEnv,
   previewByokApiKey,
-  getByokAiConfigSnapshot,
   type ByokAiConfig,
 } from "./config";
 import {
@@ -12,6 +14,7 @@ import {
   search_book,
   type BookToolScope,
 } from "./bookContext";
+import { bookPromptContextFrom, buildBookQaMessages } from "./prompts";
 
 export interface ByokChatMessage {
   readonly role: "system" | "user" | "assistant" | "developer";
@@ -25,39 +28,132 @@ export interface SseDeltaResult {
   readonly carry: string;
 }
 
-function extractDeltaContent(value: unknown): string[] {
-  if (!value || typeof value !== "object") return [];
-  const choices = (value as { choices?: unknown }).choices;
-  if (!Array.isArray(choices)) return [];
-  const deltas: string[] = [];
-  for (const choice of choices) {
-    if (!choice || typeof choice !== "object") continue;
-    const record = choice as {
-      delta?: { content?: unknown };
-      message?: { content?: unknown };
-      text?: unknown;
-    };
-    if (typeof record.delta?.content === "string" && record.delta.content.length > 0) {
-      deltas.push(record.delta.content);
-    } else if (typeof record.message?.content === "string" && record.message.content.length > 0) {
-      deltas.push(record.message.content);
-    } else if (typeof record.text === "string" && record.text.length > 0) {
-      deltas.push(record.text);
+interface ExtractedEvent {
+  readonly deltas: string[];
+  readonly fallbackText?: string;
+  readonly done?: boolean;
+}
+
+function extractResponsesFallback(value: Record<string, unknown>): string | undefined {
+  if (typeof value.output_text === "string" && value.output_text.length > 0) {
+    return value.output_text;
+  }
+  const response = (value.response && typeof value.response === "object"
+    ? value.response
+    : value) as Record<string, unknown>;
+  if (typeof response.output_text === "string" && response.output_text.length > 0) {
+    return response.output_text;
+  }
+  const output = response.output;
+  if (!Array.isArray(output)) return undefined;
+  const parts: string[] = [];
+  for (const item of output) {
+    if (!item || typeof item !== "object") continue;
+    const content = (item as { content?: unknown }).content;
+    if (!Array.isArray(content)) continue;
+    for (const block of content) {
+      if (!block || typeof block !== "object") continue;
+      const rec = block as { type?: unknown; text?: unknown };
+      if ((rec.type === "output_text" || rec.type === "text") && typeof rec.text === "string" && rec.text.length > 0) {
+        parts.push(rec.text);
+      }
     }
   }
-  return deltas;
+  return parts.length > 0 ? parts.join("") : undefined;
+}
+
+function extractSsePayload(value: unknown): ExtractedEvent {
+  if (!value || typeof value !== "object") return { deltas: [] };
+  const record = value as Record<string, unknown>;
+  const eventType = typeof record.type === "string" ? record.type : "";
+
+  // 1. OpenAI Responses API SSE events
+  if (eventType === "response.output_text.delta") {
+    return { deltas: typeof record.delta === "string" && record.delta.length > 0 ? [record.delta] : [] };
+  }
+  if (eventType === "response.output_text.done") {
+    return {
+      deltas: [],
+      fallbackText: typeof record.text === "string" && record.text.length > 0 ? record.text : undefined,
+    };
+  }
+  if (eventType === "response.completed" || eventType === "response.done") {
+    return { deltas: [], fallbackText: extractResponsesFallback(record), done: true };
+  }
+
+  // 2. Anthropic Messages API SSE events
+  if (eventType === "content_block_delta") {
+    const delta = record.delta as { type?: unknown; text?: unknown } | undefined;
+    if (delta && (delta.type === "text_delta" || delta.type === undefined) && typeof delta.text === "string" && delta.text.length > 0) {
+      return { deltas: [delta.text] };
+    }
+    return { deltas: [] };
+  }
+  if (eventType === "message_stop") {
+    return { deltas: [], done: true };
+  }
+
+  // 3. Google Gemini SSE / generateContent payload
+  const candidates = record.candidates;
+  if (Array.isArray(candidates)) {
+    const deltas: string[] = [];
+    for (const cand of candidates) {
+      if (!cand || typeof cand !== "object") continue;
+      const parts = (cand as { content?: { parts?: unknown } }).content?.parts;
+      if (!Array.isArray(parts)) continue;
+      for (const part of parts) {
+        if (!part || typeof part !== "object") continue;
+        const p = part as { text?: unknown; thought?: unknown };
+        if (p.thought === true) continue;
+        if (typeof p.text === "string" && p.text.length > 0) deltas.push(p.text);
+      }
+    }
+    return { deltas };
+  }
+
+  // 4. OpenAI Chat Completions SSE / JSON payload
+  const choices = record.choices;
+  if (Array.isArray(choices)) {
+    const deltas: string[] = [];
+    for (const choice of choices) {
+      if (!choice || typeof choice !== "object") continue;
+      const c = choice as {
+        delta?: { content?: unknown };
+        message?: { content?: unknown };
+        text?: unknown;
+      };
+      if (typeof c.delta?.content === "string" && c.delta.content.length > 0) {
+        deltas.push(c.delta.content);
+      } else if (typeof c.message?.content === "string" && c.message.content.length > 0) {
+        deltas.push(c.message.content);
+      } else if (typeof c.text === "string" && c.text.length > 0) {
+        deltas.push(c.text);
+      }
+    }
+    return { deltas };
+  }
+
+  // 5. Non-streaming Responses API JSON fallback
+  const fallbackText = extractResponsesFallback(record);
+  if (fallbackText) return { deltas: [fallbackText] };
+  return { deltas: [] };
 }
 
 /**
- * Parse OpenAI-compatible SSE lines. `carry` holds a partial line from the
- * previous chunk; pass the returned carry back with the next chunk.
+ * Parse SSE lines across OpenAI Chat Completions, OpenAI Responses API,
+ * Anthropic Messages API, and Google Gemini SSE streams.
  */
-export function parseSseDeltaLines(chunk: string, carry = ""): SseDeltaResult {
+export function parseSseDeltaLines(
+  chunk: string,
+  carry = "",
+  state?: { sawDelta: boolean },
+): SseDeltaResult {
   const combined = carry + chunk.replace(/^\uFEFF/, "");
   const parts = combined.split("\n");
   const trailing = combined.endsWith("\n") ? "" : (parts.pop() ?? "");
   const deltas: string[] = [];
   let done = false;
+  let sawDelta = state?.sawDelta ?? false;
   for (const rawLine of parts) {
     const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
     if (!line || line.startsWith(":")) continue;
@@ -72,11 +168,23 @@ export function parseSseDeltaLines(chunk: string, carry = ""): SseDeltaResult {
       break;
     }
     try {
-      deltas.push(...extractDeltaContent(JSON.parse(trimmed)));
+      const extracted = extractSsePayload(JSON.parse(trimmed));
+      if (extracted.deltas.length > 0) {
+        deltas.push(...extracted.deltas);
+        sawDelta = true;
+      } else if (!sawDelta && extracted.fallbackText) {
+        deltas.push(extracted.fallbackText);
+        sawDelta = true;
+      }
+      if (extracted.done) {
+        done = true;
+        break;
+      }
     } catch {
       // A malformed line is ignored; the next event may still be valid.
     }
   }
+  if (state) state.sawDelta = sawDelta;
   return { deltas, done, carry: done ? "" : trailing };
 }
 
@@ -89,20 +197,21 @@ export interface SseDeltaParser {
 export function createSseDeltaParser(): SseDeltaParser {
   let carry = "";
   let done = false;
+  const state = { sawDelta: false };
   return {
     get done() {
       return done;
     },
     push(chunk: string) {
       if (done) return { deltas: [], done };
-      const result = parseSseDeltaLines(chunk, carry);
+      const result = parseSseDeltaLines(chunk, carry, state);
       carry = result.carry;
       done = result.done;
       return { deltas: result.deltas, done };
     },
     flush() {
       if (done || !carry) return { deltas: [], done };
-      const result = parseSseDeltaLines(`${carry}\n`, "");
+      const result = parseSseDeltaLines(`${carry}\n`, "", state);
       carry = "";
       done = result.done;
       return { deltas: result.deltas, done };
@@ -139,16 +248,11 @@ function isCancelledError(error: unknown, signal?: AbortSignal): boolean {
   return error instanceof Error && (error.name === "AbortError" || error.message === "cancelled");
 }
 
-function previewEndpoint(baseUrl: string): string {
-  const base = baseUrl.trim().replace(/\/+$/, "");
-  return base.endsWith("/chat/completions") ? base : `${base}/chat/completions`;
-}
-
 async function runPreviewChatStream(options: ByokChatStreamOptions): Promise<ByokChatStreamResult> {
   const config = options.config ?? getByokAiConfigSnapshot();
   if (!config.baseUrl.trim() || !config.model.trim()) throw new Error("not-configured");
   const key = previewByokApiKey();
-  if (!key) throw new Error("no-api-key");
+  if (!key && !isLoopbackBaseUrl(config.baseUrl)) throw new Error("no-api-key");
   const controller = new AbortController();
   const onAbort = () => controller.abort();
   options.signal?.addEventListener("abort", onAbort, { once: true });
@@ -161,20 +265,16 @@ async function runPreviewChatStream(options: ByokChatStreamOptions): Promise<Byo
     }
   };
   try {
-    const response = await fetch(previewEndpoint(config.baseUrl), {
+    const req = buildPreviewProtocolRequest(config, options.messages, {
+      stream: true,
+      temperature: options.temperature,
+      maxTokens: options.maxTokens,
+      apiKey: key,
+    });
+    const response = await fetch(req.url, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "text/event-stream",
-        Authorization: `Bearer ${key}`,
-      },
-      body: JSON.stringify({
-        model: config.model,
-        messages: options.messages,
-        stream: true,
-        ...(options.temperature === undefined ? {} : { temperature: options.temperature }),
-        ...(options.maxTokens === undefined ? {} : { max_tokens: options.maxTokens }),
-      }),
+      headers: req.headers,
+      body: req.body,
       signal: controller.signal,
     });
     if (!response.ok) throw new Error(`http-${response.status}`);
@@ -274,6 +374,7 @@ export interface BookQaAgentOptions {
   readonly currentSpineIndex: number;
   readonly allowSpoiler: boolean;
   readonly question: string;
+  readonly locale?: string;
   readonly history?: readonly BookQaHistoryMessage[];
   readonly config?: ByokAiConfig;
   readonly signal?: AbortSignal;
@@ -289,13 +390,29 @@ export interface BookQaAgentResult {
   readonly cancelled: boolean;
 }
 
-function questionTerms(question: string): string[] {
-  return [...new Set(
-    question
-      .split(/[\s,，。.!?！？、;；:："'“”‘’()（）[\]【】]+/u)
-      .map((term) => term.trim())
-      .filter((term) => term.length >= 2),
-  )].slice(0, 4);
+const ZH_QUESTION_FILLERS = /(?:请问|到底|为什么|怎么会|怎么|是不是|有没有|能不能|可不可以|最后|后来|后面|前面|之前|之后|什么|是谁|哪位|哪里|怎样|如何|关系|结局|死了没|死没死|吗|呢|啊|呀|吧|了|的|和|与|跟|在|被|把|这|那|个|人)/gu;
+
+export function extractBookQaTerms(question: string): string[] {
+  const candidates: string[] = [];
+  const rawChunks = question
+    .split(/[\s,，。.!?！？、;；:："'“”‘’()（）[\]【】《》]+/u)
+    .map((term) => term.trim())
+    .filter((term) => term.length >= 2);
+  for (const chunk of rawChunks) {
+    const stripped = chunk
+      .replace(ZH_QUESTION_FILLERS, " ")
+      .split(/\s+/u)
+      .map((item) => item.trim())
+      .filter((item) => item.length >= 2);
+    for (const term of stripped) {
+      candidates.push(term);
+      if (/^[\u4e00-\u9fff]{5,}$/u.test(term)) {
+        candidates.push(term.slice(0, 2), term.slice(0, 3), term.slice(-2));
+      }
+    }
+    if (stripped.length === 0) candidates.push(chunk);
+  }
+  return [...new Set(candidates)].slice(0, 6);
 }
 
 function clip(text: string, max: number): string {
@@ -328,7 +445,7 @@ export async function runBookQaAgent(options: BookQaAgentOptions): Promise<BookQ
   if (hits.length === 0) {
     const chapters = list_chapters(options.book, maxIndex, scope);
     record({ tool: "list_chapters", detail: `${chapters.length}` });
-    for (const term of questionTerms(question)) {
+    for (const term of extractBookQaTerms(question)) {
       if (options.signal?.aborted) break;
       const termHits = await search_book(options.book, term, maxIndex, 3, scope);
       record({ tool: "search_book", detail: `${clip(term, 40)} → ${termHits.length}` });
@@ -388,33 +505,18 @@ export async function runBookQaAgent(options: BookQaAgentOptions): Promise<BookQ
   }
   options.onCitations?.(citations);
 
-  const scopeRule = options.allowSpoiler
-    ? "The reader allows spoilers for the whole book."
-    : `The reader has only reached the end of chapter ${options.currentSpineIndex + 1}; never reveal or speculate about later chapters.`;
   const evidence = citations.length > 0
     ? citations.map((citation) =>
       `[${citation.id}] Chapter ${citation.spineIndex + 1}${citation.chapterTitle ? ` (${citation.chapterTitle})` : ""}\n${citation.text}`,
     ).join("\n\n")
     : "(No matching passage was found in the allowed chapters.)";
-  const messages: ByokChatMessage[] = [
-    {
-      role: "system",
-      content: [
-        "You are the reader's grounded book Q&A assistant. Answer in the user's language.",
-        "Use only the provided book evidence. If the evidence is insufficient, say so plainly.",
-        "Cite evidence inline like [E1], [E2]. Do not invent passages.",
-        scopeRule,
-      ].join(" "),
-    },
-    ...(options.history ?? []).slice(-4).map((message) => ({
-      role: message.role,
-      content: clip(message.content, 2000),
-    })),
-    {
-      role: "user",
-      content: `Question: ${question}\n\nEvidence from the book:\n${evidence}`,
-    },
-  ];
+  const messages = buildBookQaMessages({
+    ctx: bookPromptContextFrom(options.book, options.currentSpineIndex, options.locale ?? "zh-CN"),
+    allowSpoiler: options.allowSpoiler,
+    question,
+    evidence,
+    history: options.history,
+  });
   const streamed = await runByokChatStream({
     messages,
     config: options.config,

@@ -29,12 +29,37 @@ const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(180);
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum ByokAiProtocol {
+    #[default]
+    #[serde(rename = "auto")]
+    Auto,
+    #[serde(rename = "openai-chat")]
+    OpenAiChat,
+    #[serde(rename = "openai-responses")]
+    OpenAiResponses,
+    #[serde(rename = "anthropic")]
+    Anthropic,
+    #[serde(rename = "gemini")]
+    Gemini,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ResolvedProtocol {
+    OpenAiChat,
+    OpenAiResponses,
+    Anthropic,
+    Gemini,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ByokAiConfigDto {
     pub enabled: bool,
+    pub protocol: ByokAiProtocol,
     pub base_url: String,
     pub model: String,
+    pub reasoning_effort: Option<String>,
     pub has_api_key: bool,
     pub key_hint: Option<String>,
 }
@@ -45,9 +70,13 @@ struct StoredConfig {
     #[serde(default)]
     enabled: bool,
     #[serde(default)]
+    protocol: ByokAiProtocol,
+    #[serde(default)]
     base_url: String,
     #[serde(default)]
     model: String,
+    #[serde(default)]
+    reasoning_effort: Option<String>,
     #[serde(default)]
     key_hint: Option<String>,
 }
@@ -57,8 +86,10 @@ impl StoredConfig {
         let has_api_key = self.key_hint.as_deref().is_some_and(|hint| !hint.trim().is_empty());
         ByokAiConfigDto {
             enabled: self.enabled,
+            protocol: self.protocol,
             base_url: self.base_url,
             model: self.model,
+            reasoning_effort: self.reasoning_effort,
             has_api_key,
             key_hint: if has_api_key { self.key_hint } else { None },
         }
@@ -70,9 +101,13 @@ impl StoredConfig {
 pub struct SaveByokAiConfigInput {
     pub enabled: bool,
     #[serde(default)]
+    pub protocol: ByokAiProtocol,
+    #[serde(default)]
     pub base_url: String,
     #[serde(default)]
     pub model: String,
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
     #[serde(default)]
     pub api_key: Option<String>,
 }
@@ -242,20 +277,110 @@ fn validate_base_url(base_url: &str) -> Result<Url, &'static str> {
     Ok(url)
 }
 
-/// `{baseUrl}/chat/completions`, accepting both a base like `.../v1` and a
-/// full endpoint that already ends in `/chat/completions`.
-fn chat_completions_url(base_url: &str) -> Result<Url, &'static str> {
-    let mut url = validate_base_url(base_url)?;
-    let path = url.path().trim_end_matches('/').to_string();
-    let normalized = if path.ends_with("/chat/completions") {
-        path
-    } else if path.is_empty() {
-        "/chat/completions".to_string()
-    } else {
-        format!("{path}/chat/completions")
+fn url_is_loopback(url: &Url) -> bool {
+    url.host_str().is_some_and(host_is_loopback)
+}
+
+fn normalize_reasoning_effort(raw: Option<String>) -> Result<Option<String>, &'static str> {
+    let Some(value) = raw else {
+        return Ok(None);
     };
-    url.set_path(&normalized);
-    Ok(url)
+    let trimmed = value.trim().to_ascii_lowercase();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    match trimmed.as_str() {
+        "none" | "low" | "medium" | "high" => Ok(Some(trimmed)),
+        _ => Err("invalid-config"),
+    }
+}
+
+fn resolve_protocol(configured: ByokAiProtocol, url: &Url) -> ResolvedProtocol {
+    match configured {
+        ByokAiProtocol::OpenAiChat => ResolvedProtocol::OpenAiChat,
+        ByokAiProtocol::OpenAiResponses => ResolvedProtocol::OpenAiResponses,
+        ByokAiProtocol::Anthropic => ResolvedProtocol::Anthropic,
+        ByokAiProtocol::Gemini => ResolvedProtocol::Gemini,
+        ByokAiProtocol::Auto => {
+            let path = url.path().trim_end_matches('/');
+            let host = url.host_str().unwrap_or("").to_ascii_lowercase();
+            if path.ends_with("/responses") {
+                ResolvedProtocol::OpenAiResponses
+            } else if path.ends_with("/messages") || host.contains("anthropic.com") {
+                ResolvedProtocol::Anthropic
+            } else if path.contains(":generateContent")
+                || path.contains(":streamGenerateContent")
+                || host.contains("generativelanguage.googleapis.com")
+            {
+                ResolvedProtocol::Gemini
+            } else {
+                ResolvedProtocol::OpenAiChat
+            }
+        }
+    }
+}
+
+/// Resolve endpoint URL for OpenAI Chat, OpenAI Responses, Anthropic Messages,
+/// or Google Gemini, accepting both a base URL like `.../v1` and a full path.
+fn protocol_endpoint_url(
+    base_url: &str,
+    configured: ByokAiProtocol,
+    model: &str,
+    stream: bool,
+) -> Result<(ResolvedProtocol, Url), &'static str> {
+    let mut url = validate_base_url(base_url)?;
+    let protocol = resolve_protocol(configured, &url);
+    let path = url.path().trim_end_matches('/').to_string();
+    match protocol {
+        ResolvedProtocol::OpenAiChat => {
+            let normalized = if path.ends_with("/chat/completions") {
+                path
+            } else if path.is_empty() {
+                "/chat/completions".to_string()
+            } else {
+                format!("{path}/chat/completions")
+            };
+            url.set_path(&normalized);
+        }
+        ResolvedProtocol::OpenAiResponses => {
+            let normalized = if path.ends_with("/responses") {
+                path
+            } else if path.is_empty() {
+                "/responses".to_string()
+            } else {
+                format!("{path}/responses")
+            };
+            url.set_path(&normalized);
+        }
+        ResolvedProtocol::Anthropic => {
+            let normalized = if path.ends_with("/messages") {
+                path
+            } else if path.is_empty() {
+                "/v1/messages".to_string()
+            } else {
+                format!("{path}/messages")
+            };
+            url.set_path(&normalized);
+        }
+        ResolvedProtocol::Gemini => {
+            let action = if stream { "streamGenerateContent" } else { "generateContent" };
+            let normalized = if path.contains(":generateContent") || path.contains(":streamGenerateContent") {
+                path
+            } else {
+                let model_id = model.trim().trim_start_matches("models/");
+                if path.is_empty() {
+                    format!("/v1beta/models/{model_id}:{action}")
+                } else {
+                    format!("{path}/models/{model_id}:{action}")
+                }
+            };
+            url.set_path(&normalized);
+            if stream {
+                url.set_query(Some("alt=sse"));
+            }
+        }
+    }
+    Ok((protocol, url))
 }
 
 fn mask_key_hint(key: &str) -> String {
@@ -376,6 +501,7 @@ pub async fn byok_ai_save_config(
 ) -> Result<ByokAiConfigDto, String> {
     let base_url = input.base_url.trim().to_string();
     let model = input.model.trim().to_string();
+    let reasoning_effort = normalize_reasoning_effort(input.reasoning_effort).map_err(str::to_string)?;
     if base_url.chars().count() > MAX_BASE_URL_CHARS
         || model.chars().count() > MAX_MODEL_CHARS
         || model.chars().any(char::is_control)
@@ -398,8 +524,10 @@ pub async fn byok_ai_save_config(
         stored.key_hint = Some(mask_key_hint(&key));
     }
     stored.enabled = input.enabled;
+    stored.protocol = input.protocol;
     stored.base_url = base_url;
     stored.model = model;
+    stored.reasoning_effort = reasoning_effort;
     write_stored_config(&app, &stored)?;
     Ok(stored.into_dto())
 }
@@ -413,26 +541,138 @@ pub async fn byok_ai_clear_api_key(app: AppHandle) -> Result<ByokAiConfigDto, St
     Ok(stored.into_dto())
 }
 
-fn chat_body(
+fn split_system_and_dialogue(messages: &[ByokChatMessage]) -> (Option<String>, Vec<(&str, &str)>) {
+    let mut system_parts = Vec::new();
+    let mut dialogue = Vec::new();
+    for msg in messages {
+        if matches!(msg.role.as_str(), "system" | "developer") {
+            system_parts.push(msg.content.as_str());
+        } else {
+            dialogue.push((msg.role.as_str(), msg.content.as_str()));
+        }
+    }
+    let system = if system_parts.is_empty() {
+        None
+    } else {
+        Some(system_parts.join("\n\n"))
+    };
+    (system, dialogue)
+}
+
+fn protocol_request_body(
+    protocol: ResolvedProtocol,
     model: &str,
     messages: &[ByokChatMessage],
     stream: bool,
     temperature: Option<f64>,
     max_tokens: Option<u32>,
+    reasoning_effort: Option<&str>,
 ) -> Result<Vec<u8>, &'static str> {
+    let valid_temp = temperature.filter(|v| v.is_finite() && (0.0..=2.0).contains(v));
+    let valid_max = max_tokens.filter(|v| *v > 0);
+    let effort = reasoning_effort.map(str::trim).filter(|s| !s.is_empty());
     let mut body = serde_json::Map::new();
-    body.insert("model".into(), serde_json::Value::String(model.to_string()));
-    body.insert(
-        "messages".into(),
-        serde_json::to_value(messages).map_err(|_| "invalid-request")?,
-    );
-    body.insert("stream".into(), serde_json::Value::Bool(stream));
-    if let Some(value) = temperature.filter(|v| v.is_finite() && (0.0..=2.0).contains(v)) {
-        body.insert("temperature".into(), serde_json::json!(value));
+
+    match protocol {
+        ResolvedProtocol::OpenAiChat => {
+            body.insert("model".into(), serde_json::Value::String(model.to_string()));
+            body.insert(
+                "messages".into(),
+                serde_json::to_value(messages).map_err(|_| "invalid-request")?,
+            );
+            body.insert("stream".into(), serde_json::Value::Bool(stream));
+            if let Some(value) = valid_temp {
+                body.insert("temperature".into(), serde_json::json!(value));
+            }
+            if let Some(value) = valid_max {
+                body.insert("max_tokens".into(), serde_json::json!(value));
+            }
+            if let Some(value) = effort {
+                body.insert("reasoning_effort".into(), serde_json::Value::String(value.to_string()));
+            }
+        }
+        ResolvedProtocol::OpenAiResponses => {
+            let (instructions, dialogue) = split_system_and_dialogue(messages);
+            body.insert("model".into(), serde_json::Value::String(model.to_string()));
+            if let Some(inst) = instructions {
+                body.insert("instructions".into(), serde_json::Value::String(inst));
+            }
+            let input: Vec<serde_json::Value> = dialogue
+                .into_iter()
+                .map(|(role, content)| serde_json::json!({ "role": role, "content": content }))
+                .collect();
+            body.insert("input".into(), serde_json::Value::Array(input));
+            body.insert("stream".into(), serde_json::Value::Bool(stream));
+            if let Some(value) = valid_temp {
+                body.insert("temperature".into(), serde_json::json!(value));
+            }
+            if let Some(value) = valid_max {
+                // OpenAI Responses API enforces a minimum of 16 output tokens.
+                body.insert("max_output_tokens".into(), serde_json::json!(value.max(16)));
+            }
+            if let Some(value) = effort {
+                body.insert("reasoning".into(), serde_json::json!({ "effort": value }));
+            }
+        }
+        ResolvedProtocol::Anthropic => {
+            let (system, dialogue) = split_system_and_dialogue(messages);
+            body.insert("model".into(), serde_json::Value::String(model.to_string()));
+            if let Some(sys) = system {
+                body.insert("system".into(), serde_json::Value::String(sys));
+            }
+            let mapped: Vec<serde_json::Value> = dialogue
+                .into_iter()
+                .map(|(role, content)| serde_json::json!({ "role": role, "content": content }))
+                .collect();
+            body.insert("messages".into(), serde_json::Value::Array(mapped));
+            body.insert("max_tokens".into(), serde_json::json!(valid_max.unwrap_or(2048)));
+            body.insert("stream".into(), serde_json::Value::Bool(stream));
+            if let Some(value) = valid_temp {
+                body.insert("temperature".into(), serde_json::json!(value));
+            }
+            if let Some(value) = effort.filter(|v| *v != "none") {
+                body.insert("output_config".into(), serde_json::json!({ "effort": value }));
+            }
+        }
+        ResolvedProtocol::Gemini => {
+            let (system, dialogue) = split_system_and_dialogue(messages);
+            if let Some(sys) = system {
+                body.insert(
+                    "systemInstruction".into(),
+                    serde_json::json!({ "parts": [{ "text": sys }] }),
+                );
+            }
+            let contents: Vec<serde_json::Value> = dialogue
+                .into_iter()
+                .map(|(role, content)| {
+                    let g_role = if role == "assistant" { "model" } else { "user" };
+                    serde_json::json!({ "role": g_role, "parts": [{ "text": content }] })
+                })
+                .collect();
+            body.insert("contents".into(), serde_json::Value::Array(contents));
+            let mut gen_cfg = serde_json::Map::new();
+            if let Some(value) = valid_temp {
+                gen_cfg.insert("temperature".into(), serde_json::json!(value));
+            }
+            if let Some(value) = valid_max {
+                gen_cfg.insert("maxOutputTokens".into(), serde_json::json!(value));
+            }
+            if let Some(value) = effort {
+                if value == "none" {
+                    gen_cfg.insert("thinkingConfig".into(), serde_json::json!({ "thinkingBudget": 0 }));
+                } else {
+                    gen_cfg.insert(
+                        "thinkingConfig".into(),
+                        serde_json::json!({ "thinkingLevel": value.to_ascii_uppercase() }),
+                    );
+                }
+            }
+            if !gen_cfg.is_empty() {
+                body.insert("generationConfig".into(), serde_json::Value::Object(gen_cfg));
+            }
+        }
     }
-    if let Some(value) = max_tokens.filter(|v| *v > 0) {
-        body.insert("max_tokens".into(), serde_json::json!(value));
-    }
+
     let bytes = serde_json::to_vec(&serde_json::Value::Object(body)).map_err(|_| "invalid-request")?;
     if bytes.len() > MAX_REQUEST_BYTES {
         return Err("request-too-large");
@@ -440,14 +680,51 @@ fn chat_body(
     Ok(bytes)
 }
 
-fn ready_request_settings(config: &StoredConfig) -> Result<Url, String> {
+fn apply_protocol_headers(
+    mut request: reqwest::RequestBuilder,
+    protocol: ResolvedProtocol,
+    key: Option<&Zeroizing<String>>,
+) -> Result<reqwest::RequestBuilder, String> {
+    match protocol {
+        ResolvedProtocol::OpenAiChat | ResolvedProtocol::OpenAiResponses => {
+            if let Some(secret) = key {
+                let auth = Zeroizing::new(format!("Bearer {}", secret.as_str()));
+                let header = HeaderValue::from_str(&auth).map_err(|_| "invalid-config".to_string())?;
+                request = request.header(header::AUTHORIZATION, header);
+            }
+        }
+        ResolvedProtocol::Anthropic => {
+            request = request.header("anthropic-version", "2023-06-01");
+            if let Some(secret) = key {
+                let header = HeaderValue::from_str(secret.as_str()).map_err(|_| "invalid-config".to_string())?;
+                request = request.header("x-api-key", header);
+            }
+        }
+        ResolvedProtocol::Gemini => {
+            if let Some(secret) = key {
+                let header = HeaderValue::from_str(secret.as_str()).map_err(|_| "invalid-config".to_string())?;
+                request = request.header("x-goog-api-key", header);
+            }
+        }
+    }
+    Ok(request)
+}
+
+fn ready_request_settings(
+    config: &StoredConfig,
+    stream: bool,
+) -> Result<(ResolvedProtocol, Url, bool), String> {
     if config.base_url.trim().is_empty() || config.model.trim().is_empty() {
         return Err("not-configured".to_string());
     }
-    if !config.has_key() {
+    let (protocol, url) =
+        protocol_endpoint_url(&config.base_url, config.protocol, &config.model, stream)
+            .map_err(str::to_string)?;
+    let has_key = config.has_key();
+    if !has_key && !url_is_loopback(&url) {
         return Err("no-api-key".to_string());
     }
-    chat_completions_url(&config.base_url).map_err(str::to_string)
+    Ok((protocol, url, has_key))
 }
 
 impl StoredConfig {
@@ -459,22 +736,33 @@ impl StoredConfig {
 #[tauri::command]
 pub async fn byok_ai_test_connection(app: AppHandle) -> Result<String, String> {
     let stored = read_stored_config(&app);
-    let url = ready_request_settings(&stored)?;
-    let key = load_api_key(&app).await?;
+    let (protocol, url, has_key) = ready_request_settings(&stored, false)?;
+    let key = if has_key {
+        Some(load_api_key(&app).await?)
+    } else {
+        None
+    };
     let messages = vec![ByokChatMessage {
         role: "user".into(),
         content: "ping".into(),
     }];
-    let body = chat_body(&stored.model, &messages, false, Some(0.0), Some(1)).map_err(str::to_string)?;
-    let auth = Zeroizing::new(format!("Bearer {}", key.as_str()));
-    let header = HeaderValue::from_str(&auth).map_err(|_| "invalid-config".to_string())?;
-    let response = client(&url)
+    let body = protocol_request_body(
+        protocol,
+        &stored.model,
+        &messages,
+        false,
+        None,
+        Some(16),
+        stored.reasoning_effort.as_deref(),
+    )
+    .map_err(str::to_string)?;
+    let req = client(&url)
         .map_err(str::to_string)?
         .post(url)
-        .header(header::AUTHORIZATION, header)
         .header(header::CONTENT_TYPE, "application/json")
         .header(header::ACCEPT, "application/json")
-        .header(header::ACCEPT_ENCODING, "identity")
+        .header(header::ACCEPT_ENCODING, "identity");
+    let response = apply_protocol_headers(req, protocol, key.as_ref())?
         .body(body)
         .send()
         .await
@@ -542,28 +830,32 @@ pub async fn byok_ai_stream_chat(
     if !stored.enabled {
         return Err("disabled".to_string());
     }
-    let url = ready_request_settings(&stored)?;
-    let body = chat_body(
+    let (protocol, url, has_key) = ready_request_settings(&stored, true)?;
+    let body = protocol_request_body(
+        protocol,
         &stored.model,
         &input.messages,
         true,
         input.temperature,
         input.max_tokens,
+        stored.reasoning_effort.as_deref(),
     )
     .map_err(str::to_string)?;
     let mut active = requests
         .begin(&input.request_id)
         .map_err(str::to_string)?;
-    let key = load_api_key(&app).await?;
-    let auth = Zeroizing::new(format!("Bearer {}", key.as_str()));
-    let header = HeaderValue::from_str(&auth).map_err(|_| "invalid-config".to_string())?;
-    let send = client(&url)
+    let key = if has_key {
+        Some(load_api_key(&app).await?)
+    } else {
+        None
+    };
+    let req = client(&url)
         .map_err(str::to_string)?
         .post(url)
-        .header(header::AUTHORIZATION, header)
         .header(header::CONTENT_TYPE, "application/json")
         .header(header::ACCEPT, "text/event-stream")
-        .header(header::ACCEPT_ENCODING, "identity")
+        .header(header::ACCEPT_ENCODING, "identity");
+    let send = apply_protocol_headers(req, protocol, key.as_ref())?
         .body(body)
         .send();
     let response = tokio::select! {
@@ -662,27 +954,143 @@ mod tests {
     }
 
     #[test]
-    fn chat_endpoint_normalizes_v1_and_existing_chat_completions() {
+    fn protocol_endpoints_normalize_chat_responses_anthropic_and_gemini() {
         let cases = [
-            ("https://api.openai.com/v1", "https://api.openai.com/v1/chat/completions"),
-            ("https://api.openai.com/v1/", "https://api.openai.com/v1/chat/completions"),
             (
-                "https://api.openai.com/v1/chat/completions",
-                "https://api.openai.com/v1/chat/completions",
-            ),
-            (
-                "https://api.openai.com/v1/chat/completions/",
+                "https://api.openai.com/v1",
+                ByokAiProtocol::Auto,
+                "gpt-4o-mini",
+                true,
+                ResolvedProtocol::OpenAiChat,
                 "https://api.openai.com/v1/chat/completions",
             ),
-            ("https://gateway.example.com", "https://gateway.example.com/chat/completions"),
             (
-                "http://127.0.0.1:11434/v1",
-                "http://127.0.0.1:11434/v1/chat/completions",
+                "http://127.0.0.1:3425/v1",
+                ByokAiProtocol::OpenAiResponses,
+                "neartoken/deepseek-flash",
+                true,
+                ResolvedProtocol::OpenAiResponses,
+                "http://127.0.0.1:3425/v1/responses",
+            ),
+            (
+                "http://127.0.0.1:3425/v1/responses",
+                ByokAiProtocol::Auto,
+                "auto/deepseek-flash",
+                true,
+                ResolvedProtocol::OpenAiResponses,
+                "http://127.0.0.1:3425/v1/responses",
+            ),
+            (
+                "https://api.anthropic.com/v1",
+                ByokAiProtocol::Auto,
+                "claude-sonnet-4",
+                true,
+                ResolvedProtocol::Anthropic,
+                "https://api.anthropic.com/v1/messages",
+            ),
+            (
+                "https://generativelanguage.googleapis.com/v1beta",
+                ByokAiProtocol::Auto,
+                "gemini-2.5-flash",
+                true,
+                ResolvedProtocol::Gemini,
+                "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse",
+            ),
+            (
+                "https://generativelanguage.googleapis.com/v1beta",
+                ByokAiProtocol::Gemini,
+                "gemini-2.5-flash",
+                false,
+                ResolvedProtocol::Gemini,
+                "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
             ),
         ];
-        for (input, expected) in cases {
-            assert_eq!(chat_completions_url(input).unwrap().as_str(), expected, "{input}");
+        for (input, proto, model, stream, expected_proto, expected_url) in cases {
+            let (resolved, url) = protocol_endpoint_url(input, proto, model, stream).unwrap();
+            assert_eq!(resolved, expected_proto, "{input}");
+            assert_eq!(url.as_str(), expected_url, "{input}");
         }
+    }
+
+    #[test]
+    fn protocol_bodies_format_reasoning_effort_and_messages_per_api() {
+        let msgs = vec![
+            ByokChatMessage { role: "system".into(), content: "You are SeLis.".into() },
+            ByokChatMessage { role: "user".into(), content: "Explain this.".into() },
+        ];
+        let resp: serde_json::Value = serde_json::from_slice(
+            &protocol_request_body(
+                ResolvedProtocol::OpenAiResponses,
+                "neartoken/deepseek-flash",
+                &msgs,
+                true,
+                None,
+                Some(12),
+                Some("low"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(resp["instructions"], "You are SeLis.");
+        assert_eq!(resp["input"][0]["role"], "user");
+        assert_eq!(resp["reasoning"]["effort"], "low");
+        assert_eq!(resp["max_output_tokens"], 16);
+
+        let anth: serde_json::Value = serde_json::from_slice(
+            &protocol_request_body(
+                ResolvedProtocol::Anthropic,
+                "claude-sonnet-4",
+                &msgs,
+                true,
+                None,
+                None,
+                Some("low"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(anth["system"], "You are SeLis.");
+        assert_eq!(anth["max_tokens"], 2048);
+        assert_eq!(anth["output_config"]["effort"], "low");
+
+        let gem: serde_json::Value = serde_json::from_slice(
+            &protocol_request_body(
+                ResolvedProtocol::Gemini,
+                "gemini-2.5-flash",
+                &msgs,
+                true,
+                None,
+                Some(256),
+                Some("low"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(gem["systemInstruction"]["parts"][0]["text"], "You are SeLis.");
+        assert_eq!(gem["generationConfig"]["thinkingConfig"]["thinkingLevel"], "LOW");
+    }
+
+    #[test]
+    fn loopback_allows_keyless_gateway_while_remote_requires_api_key() {
+        let remote = StoredConfig {
+            enabled: true,
+            protocol: ByokAiProtocol::Auto,
+            base_url: "https://api.openai.com/v1".into(),
+            model: "gpt-4o-mini".into(),
+            reasoning_effort: None,
+            key_hint: None,
+        };
+        assert_eq!(ready_request_settings(&remote, true).unwrap_err(), "no-api-key");
+
+        let local = StoredConfig {
+            base_url: "http://127.0.0.1:3425/v1".into(),
+            protocol: ByokAiProtocol::OpenAiResponses,
+            ..remote
+        };
+        let (proto, url, has_key) = ready_request_settings(&local, true).unwrap();
+        assert_eq!(proto, ResolvedProtocol::OpenAiResponses);
+        assert_eq!(url.as_str(), "http://127.0.0.1:3425/v1/responses");
+        assert!(!has_key);
     }
 
     #[test]

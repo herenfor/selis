@@ -4,6 +4,7 @@ import {
   byokAiErrorText,
   isByokAiReady,
   maskByokKeyHint,
+  resolveByokProtocol,
   type ByokAiConfig,
 } from "./config";
 
@@ -28,6 +29,12 @@ describe("BYOK AI configuration gate", () => {
     expect(isByokAiReady(config({ baseUrl: "   " }))).toBe(false);
     expect(isByokAiReady(config({ model: "  " }))).toBe(false);
     expect(isByokAiReady(config({ hasApiKey: false }))).toBe(false);
+    // Local loopback gateways may run without an API key.
+    expect(isByokAiReady(config({ baseUrl: "http://127.0.0.1:3425/v1", hasApiKey: false }))).toBe(true);
+    expect(resolveByokProtocol("auto", "http://127.0.0.1:3425/v1/responses")).toBe("openai-responses");
+    expect(resolveByokProtocol("auto", "https://api.anthropic.com/v1")).toBe("anthropic");
+    expect(resolveByokProtocol("auto", "https://generativelanguage.googleapis.com/v1beta")).toBe("gemini");
+    expect(resolveByokProtocol("openai-responses", "http://127.0.0.1:3425/v1")).toBe("openai-responses");
   });
 
   it("masks saved keys without echoing the full secret", () => {

@@ -13,6 +13,7 @@ vi.mock("./client", () => ({
 }));
 
 vi.mock("./bookContext", () => ({
+  chapterTitleAt: vi.fn(() => "第一章"),
   read_chapter_slice: vi.fn(async () => ({
     spineIndex: 0,
     chapterTitle: "第一章",

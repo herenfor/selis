@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createSseDeltaParser, parseSseDeltaLines } from "./client";
+import { createSseDeltaParser, extractBookQaTerms, parseSseDeltaLines } from "./client";
 
 const line = (content: string) =>
   `data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`;
@@ -45,5 +45,51 @@ describe("OpenAI-compatible SSE parser", () => {
     const payload = `data: ${JSON.stringify({ choices: [{ delta: { content: "tail" } }] })}`;
     expect(parser.push(payload).deltas).toEqual([]);
     expect(parser.flush().deltas).toEqual(["tail"]);
+  });
+
+  it("parses OpenAI Responses API SSE deltas without duplicating output_text.done", () => {
+    const parser = createSseDeltaParser();
+    const stream = [
+      "event: response.output_text.delta",
+      `data: ${JSON.stringify({ type: "response.output_text.delta", delta: "一花" })}`,
+      "",
+      "event: response.output_text.delta",
+      `data: ${JSON.stringify({ type: "response.output_text.delta", delta: "天井" })}`,
+      "",
+      "event: response.output_text.done",
+      `data: ${JSON.stringify({ type: "response.output_text.done", text: "一花天井" })}`,
+      "",
+      "event: response.completed",
+      `data: ${JSON.stringify({ type: "response.completed", response: { output_text: "一花天井" } })}`,
+      "",
+    ].join("\n");
+    const out = parser.push(stream);
+    expect(out.deltas).toEqual(["一花", "天井"]);
+    expect(out.done).toBe(true);
+  });
+
+  it("parses Anthropic Messages SSE and Gemini SSE (ignoring thought parts)", () => {
+    const anth = createSseDeltaParser();
+    const anthOut = anth.push([
+      `data: ${JSON.stringify({ type: "content_block_delta", delta: { type: "text_delta", text: "克制" } })}`,
+      `data: ${JSON.stringify({ type: "content_block_delta", delta: { type: "text_delta", text: "典雅" } })}`,
+      `data: ${JSON.stringify({ type: "message_stop" })}`,
+      "",
+    ].join("\n"));
+    expect(anthOut.deltas).toEqual(["克制", "典雅"]);
+    expect(anthOut.done).toBe(true);
+
+    const gem = createSseDeltaParser();
+    const gemOut = gem.push([
+      `data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: "internal", thought: true }, { text: "正文回答" }] } }] })}`,
+      "",
+    ].join("\n"));
+    expect(gemOut.deltas).toEqual(["正文回答"]);
+  });
+
+  it("extracts useful search terms from natural Chinese questions", () => {
+    const terms = extractBookQaTerms("请问抚子和一花天井到底是什么关系吗？");
+    expect(terms).toContain("抚子");
+    expect(terms).toContain("一花天井");
   });
 });

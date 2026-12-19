@@ -10,6 +10,12 @@ import {
   type BookQaToolTrace,
 } from "./client";
 import { byokAiErrorText, type ByokAiConfig } from "./config";
+import {
+  bookPromptContextFrom,
+  buildChapterSummaryMessages,
+  buildFullRecapMessages,
+  buildQuickRecapMessages,
+} from "./prompts";
 import { estimateFullRecapWork, getChapterRecap, saveChapterRecap } from "./recapCache";
 import "./byokAi.css";
 
@@ -75,7 +81,7 @@ export function ByokAiDrawer({
   config,
   onJumpToChapter,
 }: ByokAiDrawerProps) {
-  const { t } = useUiText();
+  const { t, locale } = useUiText();
   const [tab, setTab] = useState<DrawerTab>("recap");
   const [recapText, setRecapText] = useState("");
   const [recapError, setRecapError] = useState<string | null>(null);
@@ -158,16 +164,10 @@ export function ByokAiDrawer({
         return;
       }
       const result = await runByokChatStream({
-        messages: [
-          {
-            role: "system",
-            content: "Write a concise recap of these recent chapters in the reader's language. Do not invent events or spoil future chapters.",
-          },
-          {
-            role: "user",
-            content: excerpts.join("\n\n"),
-          },
-        ],
+        messages: buildQuickRecapMessages({
+          ctx: bookPromptContextFrom(book, spineIndex, locale),
+          excerpts: excerpts.join("\n\n"),
+        }),
         config,
         signal: controller.signal,
         onDelta: (delta) => setRecapText((previous) => previous + delta),
@@ -205,16 +205,12 @@ export function ByokAiDrawer({
         let summary = "";
         if (text.trim()) {
           const result = await runByokChatStream({
-            messages: [
-              {
-                role: "system",
-                content: "Summarize only this single chapter for a reading recap. Keep it concise and do not invent events.",
-              },
-              {
-                role: "user",
-                content: `Chapter ${index + 1}${title ? ` (${title})` : ""}\n${text.slice(0, 6000)}`,
-              },
-            ],
+            messages: buildChapterSummaryMessages({
+              ctx: bookPromptContextFrom(book, spineIndex, locale),
+              chapterIndex: index,
+              chapterTitle: title,
+              text: text.slice(0, 6000),
+            }),
             config,
             signal: controller.signal,
             maxTokens: 400,
@@ -248,13 +244,10 @@ export function ByokAiDrawer({
         .slice(0, MAX_FULL_PROMPT_CHARS);
       if (cachedSummaries) {
         const result = await runByokChatStream({
-          messages: [
-            {
-              role: "system",
-              content: "Write a cohesive, chronological recap from these chapter summaries. Keep it concise and do not invent events.",
-            },
-            { role: "user", content: cachedSummaries },
-          ],
+          messages: buildFullRecapMessages({
+            ctx: bookPromptContextFrom(book, spineIndex, locale),
+            summaries: cachedSummaries,
+          }),
           config,
           signal: controller.signal,
           onDelta: (delta) => setRecapText((previous) => previous + delta),
@@ -325,6 +318,7 @@ export function ByokAiDrawer({
         currentSpineIndex: spineIndex,
         allowSpoiler: spoilerMode,
         question: trimmed,
+        locale,
         history,
         config,
         signal: controller.signal,

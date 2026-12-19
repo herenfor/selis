@@ -2,12 +2,18 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Book } from "../../core/types";
 import { useUiText } from "../../ui/localization/UiLanguageProvider";
 import { read_chapter_slice } from "./bookContext";
-import { runByokChatStream, type ByokChatMessage } from "./client";
+import { runByokChatStream } from "./client";
 import { byokAiErrorText, type ByokAiConfig } from "./config";
+import {
+  bookPromptContextFrom,
+  buildSelectionExplainMessages,
+  buildSelectionFollowUpMessages,
+  type SelectionExplainMode,
+} from "./prompts";
 import { cacheSelectionExplain, getCachedSelectionExplain, selectionExplainCacheKey } from "./recapCache";
 import "./byokAi.css";
 
-export type ExplainMode = "plain" | "allusion" | "person" | "translate";
+export type ExplainMode = SelectionExplainMode;
 
 export const EXPLAIN_MODES: readonly ExplainMode[] = ["plain", "allusion", "person", "translate"];
 
@@ -18,13 +24,6 @@ const MODE_LABEL_KEYS = {
   translate: "byokAi.selection.mode.translate",
 } as const;
 
-const MODE_INSTRUCTIONS: Record<ExplainMode, string> = {
-  plain: "Explain the passage in plain, modern language without spoiling later plot.",
-  allusion: "Explain the allusions, historical or cultural background, and imagery in the passage.",
-  person: "Identify who is being referred to, using only the passage and the allowed chapter context.",
-  translate: "Translate the passage faithfully into the requested target language.",
-};
-
 export interface SelectionExplainPopoverProps {
   readonly selectedText: string;
   readonly spineIndex: number;
@@ -33,12 +32,6 @@ export interface SelectionExplainPopoverProps {
   readonly config: ByokAiConfig;
   readonly position?: { readonly x: number; readonly y: number };
   readonly onClose: () => void;
-}
-
-function targetLanguage(locale: string): string {
-  if (locale === "en") return "English";
-  if (locale === "zh-TW") return "Traditional Chinese";
-  return "Simplified Chinese";
 }
 
 /**
@@ -109,24 +102,12 @@ export function SelectionExplainPopover({
           context = "";
         }
         if (!active || controller.signal.aborted) return;
-        const messages: ByokChatMessage[] = [
-          {
-            role: "system",
-            content: [
-              "You are the reader's concise explanation assistant.",
-              MODE_INSTRUCTIONS[mode],
-              `Target language: ${targetLanguage(locale)}.`,
-              "Use only the selected passage and the allowed chapter context; never reveal later chapters.",
-            ].join(" "),
-          },
-          {
-            role: "user",
-            content: [
-              context ? `Allowed chapter context (up to the current chapter):\n${context}` : "",
-              `Selected passage:\n${selectedText}`,
-            ].filter(Boolean).join("\n\n"),
-          },
-        ];
+        const messages = buildSelectionExplainMessages({
+          ctx: bookPromptContextFrom(book, spineIndex, locale),
+          mode,
+          selectedText,
+          chapterContext: context,
+        });
         let full = "";
         const result = await runByokChatStream({
           messages,
@@ -174,20 +155,13 @@ export function SelectionExplainPopover({
     const baseAnswer = answer;
     let extra = "";
     try {
-      const messages: ByokChatMessage[] = [
-        {
-          role: "system",
-          content: [
-            "You are the reader's concise explanation assistant.",
-            MODE_INSTRUCTIONS[mode],
-            `Target language: ${targetLanguage(locale)}.`,
-            "Use only the selected passage, the allowed chapter context and the previous answer; never reveal later chapters.",
-          ].join(" "),
-        },
-        { role: "user", content: selectedText },
-        ...(baseAnswer ? [{ role: "assistant" as const, content: baseAnswer }] : []),
-        { role: "user", content: question },
-      ];
+      const messages = buildSelectionFollowUpMessages({
+        ctx: bookPromptContextFrom(book, spineIndex, locale),
+        mode,
+        selectedText,
+        previousAnswer: baseAnswer,
+        followUp: question,
+      });
       await runByokChatStream({
         messages,
         config,
@@ -205,7 +179,7 @@ export function SelectionExplainPopover({
     } finally {
       if (mountedRef.current) setFollowUpBusy(false);
     }
-  }, [answer, busy, config, followUp, followUpBusy, locale, mode, selectedText, t]);
+  }, [answer, book, busy, config, followUp, followUpBusy, locale, mode, selectedText, spineIndex, t]);
 
   const style = position ? { left: position.x, top: position.y } : undefined;
   return (
