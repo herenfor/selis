@@ -26,6 +26,7 @@ const MAX_MODEL_CHARS: usize = 256;
 const MAX_API_KEY_CHARS: usize = 4096;
 const MAX_REQUEST_BYTES: usize = 512 * 1024;
 const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+const MAX_MODELS_RETURNED: usize = 500;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(180);
 
@@ -381,6 +382,82 @@ fn protocol_endpoint_url(
         }
     }
     Ok((protocol, url))
+}
+
+fn models_endpoint_url(
+    base_url: &str,
+    configured: ByokAiProtocol,
+) -> Result<(ResolvedProtocol, Url), &'static str> {
+    let mut url = validate_base_url(base_url)?;
+    let protocol = resolve_protocol(configured, &url);
+    let raw_path = url.path().trim_end_matches('/');
+    let stripped = if let Some(prefix) = raw_path.strip_suffix("/chat/completions") {
+        prefix
+    } else if let Some(prefix) = raw_path.strip_suffix("/responses") {
+        prefix
+    } else if let Some(prefix) = raw_path.strip_suffix("/messages") {
+        prefix
+    } else if let Some(idx) = raw_path.find("/models/") {
+        &raw_path[..idx]
+    } else {
+        raw_path
+    }
+    .trim_end_matches('/');
+
+    let normalized = if stripped.ends_with("/models") {
+        stripped.to_string()
+    } else if stripped.is_empty() {
+        match protocol {
+            ResolvedProtocol::Gemini => "/v1beta/models".to_string(),
+            _ => "/v1/models".to_string(),
+        }
+    } else {
+        format!("{stripped}/models")
+    };
+    url.set_path(&normalized);
+    url.set_query(None);
+    Ok((protocol, url))
+}
+
+fn parse_model_ids(bytes: &[u8]) -> Result<Vec<String>, &'static str> {
+    let value: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| "invalid-response")?;
+    let mut out = Vec::new();
+    let mut push_id = |raw: &str| {
+        if out.len() >= MAX_MODELS_RETURNED {
+            return;
+        }
+        let cleaned = raw.trim().trim_start_matches("models/").trim();
+        if cleaned.is_empty()
+            || cleaned.chars().count() > MAX_MODEL_CHARS
+            || cleaned.chars().any(char::is_control)
+        {
+            return;
+        }
+        if !out.iter().any(|existing: &String| existing == cleaned) {
+            out.push(cleaned.to_string());
+        }
+    };
+
+    let collect_items = |items: &[serde_json::Value], push: &mut dyn FnMut(&str)| {
+        for item in items {
+            if let Some(s) = item.as_str() {
+                push(s);
+            } else if let Some(id) = item.get("id").and_then(|v| v.as_str()) {
+                push(id);
+            } else if let Some(name) = item.get("name").and_then(|v| v.as_str()) {
+                push(name);
+            }
+        }
+    };
+
+    if let Some(data) = value.get("data").and_then(|v| v.as_array()) {
+        collect_items(data, &mut push_id);
+    } else if let Some(models) = value.get("models").and_then(|v| v.as_array()) {
+        collect_items(models, &mut push_id);
+    } else if let Some(items) = value.as_array() {
+        collect_items(items, &mut push_id);
+    }
+    Ok(out)
 }
 
 fn mask_key_hint(key: &str) -> String {
@@ -785,6 +862,50 @@ pub async fn byok_ai_test_connection(app: AppHandle) -> Result<String, String> {
     Ok("ok".to_string())
 }
 
+#[tauri::command]
+pub async fn byok_ai_list_models(app: AppHandle) -> Result<Vec<String>, String> {
+    let stored = read_stored_config(&app);
+    if stored.base_url.trim().is_empty() {
+        return Err("not-configured".to_string());
+    }
+    let (protocol, url) =
+        models_endpoint_url(&stored.base_url, stored.protocol).map_err(str::to_string)?;
+    let has_key = stored.has_key();
+    if !has_key && !url_is_loopback(&url) {
+        return Err("no-api-key".to_string());
+    }
+    let key = if has_key {
+        Some(load_api_key(&app).await?)
+    } else {
+        None
+    };
+    let req = client(&url)
+        .map_err(str::to_string)?
+        .get(url)
+        .header(header::ACCEPT, "application/json")
+        .header(header::ACCEPT_ENCODING, "identity");
+    let response = apply_protocol_headers(req, protocol, key.as_ref())?
+        .send()
+        .await
+        .map_err(|error| transport_error(&error).to_string())?;
+    if !response.status().is_success() {
+        return Err(status_error(response.status()));
+    }
+    let mut response = response;
+    let mut body = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|error| transport_error(&error).to_string())?
+    {
+        if body.len().saturating_add(chunk.len()) > MAX_RESPONSE_BYTES {
+            return Err("response-too-large".to_string());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    parse_model_ids(&body).map_err(str::to_string)
+}
+
 fn take_utf8_prefix(pending: &mut Vec<u8>) -> Option<String> {
     if pending.is_empty() {
         return None;
@@ -1091,6 +1212,24 @@ mod tests {
         assert_eq!(proto, ResolvedProtocol::OpenAiResponses);
         assert_eq!(url.as_str(), "http://127.0.0.1:3425/v1/responses");
         assert!(!has_key);
+    }
+
+    #[test]
+    fn models_endpoint_and_parser_cover_openai_anthropic_and_gemini() {
+        let (_, u1) = models_endpoint_url("http://127.0.0.1:3425/v1", ByokAiProtocol::OpenAiResponses).unwrap();
+        assert_eq!(u1.as_str(), "http://127.0.0.1:3425/v1/models");
+        let (_, u2) = models_endpoint_url("https://api.openai.com/v1/chat/completions", ByokAiProtocol::Auto).unwrap();
+        assert_eq!(u2.as_str(), "https://api.openai.com/v1/models");
+        let (_, u3) = models_endpoint_url("https://api.anthropic.com/v1/messages", ByokAiProtocol::Auto).unwrap();
+        assert_eq!(u3.as_str(), "https://api.anthropic.com/v1/models");
+        let (_, u4) = models_endpoint_url("https://generativelanguage.googleapis.com/v1beta", ByokAiProtocol::Gemini).unwrap();
+        assert_eq!(u4.as_str(), "https://generativelanguage.googleapis.com/v1beta/models");
+
+        let openai = parse_model_ids(br#"{"data":[{"id":"auto/deepseek-flash"},{"id":"auto/deepseek-flash"},{"id":"gpt-4o-mini"}]}"#).unwrap();
+        assert_eq!(openai, vec!["auto/deepseek-flash", "gpt-4o-mini"]);
+
+        let gemini = parse_model_ids(br#"{"models":[{"name":"models/gemini-2.5-flash"},{"name":"models/gemini-2.5-pro"}]}"#).unwrap();
+        assert_eq!(gemini, vec!["gemini-2.5-flash", "gemini-2.5-pro"]);
     }
 
     #[test]

@@ -387,6 +387,74 @@ export async function testByokAiConnection(): Promise<string> {
   return invoke<string>("byok_ai_test_connection");
 }
 
+export function parseByokModelIds(payload: unknown): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const push = (raw: unknown) => {
+    if (typeof raw !== "string" || out.length >= 500) return;
+    const cleaned = raw.trim().replace(/^models\//, "").trim();
+    if (!cleaned || cleaned.length > 256 || seen.has(cleaned)) return;
+    seen.add(cleaned);
+    out.push(cleaned);
+  };
+  const collect = (items: unknown[]) => {
+    for (const item of items) {
+      if (typeof item === "string") push(item);
+      else if (item && typeof item === "object") {
+        const rec = item as { id?: unknown; name?: unknown };
+        push(rec.id ?? rec.name);
+      }
+    }
+  };
+  if (Array.isArray(payload)) {
+    collect(payload);
+  } else if (payload && typeof payload === "object") {
+    const rec = payload as { data?: unknown; models?: unknown };
+    if (Array.isArray(rec.data)) collect(rec.data);
+    else if (Array.isArray(rec.models)) collect(rec.models);
+  }
+  return out;
+}
+
+export function buildPreviewModelsRequest(
+  config: Pick<ByokAiConfig, "baseUrl" | "protocol">,
+  apiKey: string | null,
+): { url: string; headers: Record<string, string> } {
+  const protocol = resolveByokProtocol(config.protocol, config.baseUrl);
+  const raw = config.baseUrl.trim().replace(/\/+$/, "");
+  const stripped = raw
+    .replace(/\/chat\/completions$/, "")
+    .replace(/\/responses$/, "")
+    .replace(/\/messages$/, "")
+    .replace(/\/models\/[^/]+$/, "")
+    .replace(/\/+$/, "");
+  const url = stripped.endsWith("/models") ? stripped : `${stripped}/models`;
+  const headers: Record<string, string> = { Accept: "application/json" };
+  if (protocol === "anthropic") {
+    headers["anthropic-version"] = "2023-06-01";
+    if (apiKey) headers["x-api-key"] = apiKey;
+  } else if (protocol === "gemini") {
+    if (apiKey) headers["x-goog-api-key"] = apiKey;
+  } else if (apiKey) {
+    headers.Authorization = `Bearer ${apiKey}`;
+  }
+  return { url, headers };
+}
+
+export async function listByokAiModels(): Promise<string[]> {
+  if (!isTauriEnv()) {
+    const config = readPreviewConfig();
+    if (!config.baseUrl.trim()) throw new Error("not-configured");
+    if (previewApiKey === null && !isLoopbackBaseUrl(config.baseUrl)) throw new Error("no-api-key");
+    const req = buildPreviewModelsRequest(config, previewApiKey);
+    const response = await fetch(req.url, { method: "GET", headers: req.headers });
+    if (!response.ok) throw new Error(`http-${response.status}`);
+    const payload = await response.json().catch(() => null);
+    return parseByokModelIds(payload);
+  }
+  return invoke<string[]>("byok_ai_list_models");
+}
+
 /** Session-only key for the browser preview fetch fallback. Never persisted. */
 export function previewByokApiKey(): string | null {
   return previewApiKey;

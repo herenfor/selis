@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Book } from "../../core/types";
 import { useUiText } from "../../ui/localization/UiLanguageProvider";
 import { read_chapter_slice } from "./bookContext";
+import { ByokInfoTip } from "./ByokAiSettingsPanel";
 import { runByokChatStream } from "./client";
 import { byokAiErrorText, type ByokAiConfig } from "./config";
 import {
@@ -191,7 +192,10 @@ export function SelectionExplainPopover({
       data-cache-key={cacheKey}
     >
       <header className="byok-ai-head">
-        <strong>{t("byokAi.selection.title")}</strong>
+        <strong className="byok-ai-head-title">
+          <span>{t("byokAi.selection.title")}</span>
+          <ByokInfoTip text={t("byokAi.selection.antiSpoiler")} />
+        </strong>
         <button
           type="button"
           className="byok-ai-icon-btn"
@@ -215,7 +219,6 @@ export function SelectionExplainPopover({
           </button>
         ))}
       </div>
-      <p className="byok-ai-hint">{t("byokAi.selection.antiSpoiler")}</p>
       <div className="byok-explain-answer" aria-live="polite">
         {busy && !answer ? <p className="byok-ai-hint">{t("byokAi.selection.loading")}</p> : null}
         {answer ? <p>{answer}</p> : null}

@@ -55,6 +55,7 @@ macro_rules! configure_invoke_handler {
             byok_ai::byok_ai_save_config,
             byok_ai::byok_ai_clear_api_key,
             byok_ai::byok_ai_test_connection,
+            byok_ai::byok_ai_list_models,
             byok_ai::byok_ai_stream_chat,
             byok_ai::byok_ai_cancel_chat,
             app_update::app_update_install_kind,
