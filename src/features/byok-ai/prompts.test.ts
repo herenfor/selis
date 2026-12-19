@@ -4,6 +4,7 @@ import {
   buildQuickRecapMessages,
   buildSelectionExplainMessages,
   buildSelectionFollowUpMessages,
+  selectQaHistoryWindow,
   type ByokBookPromptContext,
 } from "./prompts";
 
@@ -72,5 +73,22 @@ describe("BYOK AI prompt engineering", () => {
       followUp: "能再举个例子吗？",
     });
     expect(followUp.map((m) => m.role)).toEqual(["system", "user", "assistant", "user"]);
+  });
+
+  it("keeps complete Q&A turn pairs in the sliding window without slicing mid-answer", () => {
+    const longAnswer = "甲".repeat(5000);
+    const history = [
+      { role: "user" as const, content: "问题1" },
+      { role: "assistant" as const, content: "回答1" },
+      { role: "user" as const, content: "问题2" },
+      { role: "assistant" as const, content: longAnswer },
+      { role: "user" as const, content: "问题3" },
+      { role: "assistant" as const, content: longAnswer },
+    ];
+    // Soft budget sheds older whole turns rather than slicing mid-message or leaving an orphan assistant reply.
+    const windowed = selectQaHistoryWindow(history, 4, 6000);
+    expect(windowed).toHaveLength(2);
+    expect(windowed[0]).toEqual({ role: "user", content: "问题3" });
+    expect(windowed[1]).toEqual({ role: "assistant", content: longAnswer });
   });
 });

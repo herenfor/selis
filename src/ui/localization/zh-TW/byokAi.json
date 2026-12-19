@@ -64,6 +64,7 @@
   "byokAi.qa.placeholder": "輸入關於本書的問題…",
   "byokAi.qa.send": "提問",
   "byokAi.qa.cancel": "停止",
+  "byokAi.qa.clear": "清空對話",
   "byokAi.qa.empty": "在下方輸入問題，AI 只會依本書允許範圍內檢索並回答。",
   "byokAi.qa.trace": "本機檢索步驟（{count}）",
   "byokAi.qa.citations": "引用出處",

@@ -18,7 +18,15 @@ import {
   buildFullRecapMessages,
   buildQuickRecapMessages,
 } from "./prompts";
-import { estimateFullRecapWork, getChapterRecap, saveChapterRecap } from "./recapCache";
+import {
+  clearBookQaTurns,
+  estimateFullRecapWork,
+  getBookQaTurns,
+  getChapterRecap,
+  saveBookQaTurns,
+  saveChapterRecap,
+  type StoredQaTurn,
+} from "./recapCache";
 import "./byokAi.css";
 
 export interface ByokAiDrawerProps {
@@ -69,6 +77,37 @@ function chapterLabel(t: ReturnType<typeof useUiText>["t"], book: Book, spineInd
   return title || t("readerMisc.chapterN", { n: spineIndex + 1 });
 }
 
+function loadQaTurns(bookHash: string): QaTurn[] {
+  return getBookQaTurns(bookHash).map((stored) => ({
+    id: stored.id,
+    question: stored.question,
+    answer: stored.answer,
+    citations: stored.citations.map((c) => ({ ...c, text: "" })),
+    trace: stored.trace,
+    streaming: false,
+  }));
+}
+
+function toStoredQaTurns(turns: readonly QaTurn[]): StoredQaTurn[] {
+  const now = Date.now();
+  return turns
+    .filter((turn) => !turn.streaming && !turn.error && turn.answer.trim().length > 0)
+    .map((turn) => ({
+      id: turn.id,
+      question: turn.question,
+      answer: turn.answer,
+      citations: turn.citations.map((c) => ({
+        id: c.id,
+        spineIndex: c.spineIndex,
+        chapterTitle: c.chapterTitle,
+        snippet: c.snippet,
+        charOffset: c.charOffset,
+      })),
+      trace: turn.trace,
+      updatedAtMs: now,
+    }));
+}
+
 /**
  * Desktop side drawer / mobile bottom sheet with two tabs:
  * Scheme A recap (quick last-5 and confirmable incremental full recap) and
@@ -95,7 +134,7 @@ export function ByokAiDrawer({
   const recapAbortRef = useRef<AbortController | null>(null);
 
   const [spoilerMode, setSpoilerMode] = useState(false);
-  const [turns, setTurns] = useState<QaTurn[]>([]);
+  const [turns, setTurns] = useState<QaTurn[]>(() => loadQaTurns(bookHash));
   const [question, setQuestion] = useState("");
   const [qaBusy, setQaBusy] = useState(false);
   const qaAbortRef = useRef<AbortController | null>(null);
@@ -106,6 +145,8 @@ export function ByokAiDrawer({
     recapAbortRef.current = null;
     qaAbortRef.current?.abort();
     qaAbortRef.current = null;
+    const restored = loadQaTurns(bookHash);
+    turnSequenceRef.current = Math.max(turnSequenceRef.current, restored.length);
     setTab("recap");
     setRecapText("");
     setRecapError(null);
@@ -114,7 +155,7 @@ export function ByokAiDrawer({
     setRecapProgress(null);
     setConfirmFull(false);
     setSpoilerMode(false);
-    setTurns([]);
+    setTurns(restored);
     setQuestion("");
     setQaBusy(false);
     setCacheVersion((version) => version + 1);
@@ -290,11 +331,20 @@ export function ByokAiDrawer({
     setQaBusy(false);
   }, []);
 
+  const clearQaHistory = useCallback(() => {
+    qaAbortRef.current?.abort();
+    qaAbortRef.current = null;
+    setQaBusy(false);
+    setTurns([]);
+    clearBookQaTurns(bookHash);
+  }, [bookHash]);
+
   const askQuestion = async (): Promise<void> => {
     const trimmed = question.trim();
     if (!trimmed || qaBusy) return;
-    const id = `turn-${++turnSequenceRef.current}`;
-    const history: BookQaHistoryMessage[] = turns.flatMap((turn) => turn.answer.trim()
+    const id = `turn-${Date.now()}-${++turnSequenceRef.current}`;
+    const priorTurns = turns;
+    const history: BookQaHistoryMessage[] = priorTurns.flatMap((turn) => turn.answer.trim()
       ? [
         { role: "user" as const, content: turn.question },
         { role: "assistant" as const, content: turn.answer },
@@ -312,6 +362,7 @@ export function ByokAiDrawer({
       streaming: true,
     }]);
     setQaBusy(true);
+    let streamedAnswer = "";
     const update = (patch: Partial<QaTurn> | ((turn: QaTurn) => QaTurn)): void => {
       setTurns((previous) => previous.map((turn) => {
         if (turn.id !== id) return turn;
@@ -329,17 +380,26 @@ export function ByokAiDrawer({
         history,
         config,
         signal: controller.signal,
-        onDelta: (delta) => update((turn) => ({ ...turn, answer: turn.answer + delta })),
+        onDelta: (delta) => {
+          streamedAnswer += delta;
+          update((turn) => ({ ...turn, answer: turn.answer + delta }));
+        },
         onTrace: (entry) => update((turn) => ({ ...turn, trace: [...turn.trace, entry] })),
         onCitations: (citations) => update({ citations: [...citations] }),
       });
-      update((turn) => ({
-        ...turn,
-        answer: result.answer || turn.answer,
+      const finalAnswer = result.answer || streamedAnswer;
+      const completedTurn: QaTurn = {
+        id,
+        question: trimmed,
+        answer: finalAnswer,
         citations: result.citations,
         trace: result.trace,
         streaming: false,
-      }));
+      };
+      update(completedTurn);
+      if (!controller.signal.aborted && finalAnswer.trim()) {
+        saveBookQaTurns(bookHash, toStoredQaTurns([...priorTurns, completedTurn]));
+      }
     } catch (error) {
       if (!controller.signal.aborted) {
         update({ error: byokAiErrorText(t, error), streaming: false });
@@ -498,27 +558,38 @@ export function ByokAiDrawer({
 
         {tab === "qa" && (
           <section className="byok-ai-pane is-qa" role="tabpanel" aria-label={t("byokAi.drawer.tab.qa")}>
-            <div className="byok-ai-mode" role="radiogroup" aria-label={t("byokAi.qa.mode")}>
-              <button
-                type="button"
-                role="radio"
-                aria-checked={!spoilerMode}
-                className={`ui-chip byok-ai-chip${!spoilerMode ? " is-active" : ""}`}
-                onClick={() => setSpoilerMode(false)}
-              >
-                {!spoilerMode && <CheckIcon size={12} />}
-                <span>{t("byokAi.qa.mode.spoilerOff")}</span>
-              </button>
-              <button
-                type="button"
-                role="radio"
-                aria-checked={spoilerMode}
-                className={`ui-chip is-danger byok-ai-chip${spoilerMode ? " is-active" : ""}`}
-                onClick={() => setSpoilerMode(true)}
-              >
-                {spoilerMode && <CheckIcon size={12} />}
-                <span>{t("byokAi.qa.mode.spoilerOn")}</span>
-              </button>
+            <div className="byok-ai-qa-bar">
+              <div className="byok-ai-mode" role="radiogroup" aria-label={t("byokAi.qa.mode")}>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={!spoilerMode}
+                  className={`ui-chip byok-ai-chip${!spoilerMode ? " is-active" : ""}`}
+                  onClick={() => setSpoilerMode(false)}
+                >
+                  {!spoilerMode && <CheckIcon size={12} />}
+                  <span>{t("byokAi.qa.mode.spoilerOff")}</span>
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={spoilerMode}
+                  className={`ui-chip is-danger byok-ai-chip${spoilerMode ? " is-active" : ""}`}
+                  onClick={() => setSpoilerMode(true)}
+                >
+                  {spoilerMode && <CheckIcon size={12} />}
+                  <span>{t("byokAi.qa.mode.spoilerOn")}</span>
+                </button>
+              </div>
+              {turns.length > 0 && !qaBusy && (
+                <button
+                  type="button"
+                  className="ui-text-btn is-muted byok-ai-clear-qa"
+                  onClick={clearQaHistory}
+                >
+                  {t("byokAi.qa.clear")}
+                </button>
+              )}
             </div>
             {spoilerMode && (
               <p className="byok-ai-warning" role="status">{t("byokAi.qa.spoiler.warning")}</p>

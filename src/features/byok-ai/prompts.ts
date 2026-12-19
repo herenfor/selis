@@ -174,6 +174,50 @@ export function buildFullRecapMessages(params: {
   ];
 }
 
+export const DEFAULT_QA_HISTORY_TURNS = 4;
+/** Soft target before shedding older whole turns; never truncates a message mid-text. */
+export const SOFT_QA_HISTORY_CHARS = 12_000;
+
+/**
+ * Scheme A adaptive turn-pair window: preserves complete `(user, assistant)`
+ * turns without ever slicing a reply mid-sentence or leaving orphan assistant
+ * messages (which break Anthropic/Gemini alternation rules). Always keeps at
+ * least the latest complete turn intact.
+ */
+export function selectQaHistoryWindow(
+  history: readonly BookQaHistoryMessage[],
+  maxTurns = DEFAULT_QA_HISTORY_TURNS,
+  softChars = SOFT_QA_HISTORY_CHARS,
+): ByokChatMessage[] {
+  const pairs: Array<readonly [ByokChatMessage, ByokChatMessage]> = [];
+  for (let i = 0; i < history.length - 1; i += 1) {
+    const userMsg = history[i];
+    const assistantMsg = history[i + 1];
+    if (userMsg.role === "user" && assistantMsg.role === "assistant") {
+      const q = userMsg.content.trim();
+      const a = assistantMsg.content.trim();
+      if (q && a) {
+        pairs.push([
+          { role: "user", content: q },
+          { role: "assistant", content: a },
+        ]);
+      }
+      i += 1;
+    }
+  }
+  const recentPairs = pairs.slice(-Math.max(0, maxTurns));
+  const keptReversed: Array<readonly [ByokChatMessage, ByokChatMessage]> = [];
+  let usedChars = 0;
+  for (let i = recentPairs.length - 1; i >= 0; i -= 1) {
+    const pair = recentPairs[i];
+    const pairChars = pair[0].content.length + pair[1].content.length;
+    if (keptReversed.length > 0 && usedChars + pairChars > softChars) break;
+    keptReversed.push(pair);
+    usedChars += pairChars;
+  }
+  return keptReversed.reverse().flat();
+}
+
 export function buildBookQaMessages(params: {
   readonly ctx: ByokBookPromptContext;
   readonly allowSpoiler: boolean;
@@ -207,10 +251,7 @@ export function buildBookQaMessages(params: {
 
   return [
     { role: "system", content: system },
-    ...(params.history ?? []).slice(-4).map((message) => ({
-      role: message.role,
-      content: message.content.length > 2000 ? `${message.content.slice(0, 2000)}…` : message.content,
-    })),
+    ...selectQaHistoryWindow(params.history ?? []),
     {
       role: "user",
       content: userParts.join("\n\n"),

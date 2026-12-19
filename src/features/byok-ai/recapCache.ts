@@ -21,11 +21,36 @@ export interface SelectionExplainEntry {
   readonly updatedAtMs: number;
 }
 
+export interface StoredQaCitation {
+  readonly id: string;
+  readonly spineIndex: number;
+  readonly chapterTitle: string;
+  readonly snippet: string;
+  readonly charOffset: number;
+}
+
+export interface StoredQaTrace {
+  readonly tool: "search_book" | "list_chapters" | "read_chapter_slice";
+  readonly detail: string;
+}
+
+export interface StoredQaTurn {
+  readonly id: string;
+  readonly question: string;
+  readonly answer: string;
+  readonly citations: readonly StoredQaCitation[];
+  readonly trace: readonly StoredQaTrace[];
+  readonly updatedAtMs: number;
+}
+
 export interface BookRecapCache {
   version: 1;
   chapters: Record<string, ChapterRecapEntry>;
   explains: Record<string, SelectionExplainEntry>;
+  qaTurns: StoredQaTurn[];
 }
+
+export const MAX_STORED_QA_TURNS = 20;
 
 export interface RecapWorkEstimate {
   readonly totalChapters: number;
@@ -62,7 +87,63 @@ function removeRaw(key: string): void {
 }
 
 function emptyCache(): BookRecapCache {
-  return { version: 1, chapters: {}, explains: {} };
+  return { version: 1, chapters: {}, explains: {}, qaTurns: [] };
+}
+
+function validQaCitation(value: unknown): value is StoredQaCitation {
+  if (!value || typeof value !== "object") return false;
+  const item = value as Partial<StoredQaCitation>;
+  return typeof item.id === "string"
+    && typeof item.spineIndex === "number"
+    && Number.isInteger(item.spineIndex)
+    && item.spineIndex >= 0
+    && typeof item.chapterTitle === "string"
+    && typeof item.snippet === "string"
+    && typeof item.charOffset === "number"
+    && Number.isFinite(item.charOffset);
+}
+
+function validQaTrace(value: unknown): value is StoredQaTrace {
+  if (!value || typeof value !== "object") return false;
+  const item = value as Partial<StoredQaTrace>;
+  return (item.tool === "search_book" || item.tool === "list_chapters" || item.tool === "read_chapter_slice")
+    && typeof item.detail === "string";
+}
+
+function normalizeQaTurn(value: unknown): StoredQaTurn | null {
+  if (!value || typeof value !== "object") return null;
+  const item = value as Partial<StoredQaTurn>;
+  if (typeof item.id !== "string" || typeof item.question !== "string" || typeof item.answer !== "string") {
+    return null;
+  }
+  const question = item.question.trim();
+  const answer = item.answer.trim();
+  if (!question || !answer) return null;
+  const citations = Array.isArray(item.citations)
+    ? item.citations.filter(validQaCitation).map((c) => ({
+      id: c.id,
+      spineIndex: c.spineIndex,
+      chapterTitle: c.chapterTitle,
+      snippet: c.snippet,
+      charOffset: Math.max(0, Math.floor(c.charOffset)),
+    }))
+    : [];
+  const trace = Array.isArray(item.trace)
+    ? item.trace.filter(validQaTrace).map((entry) => ({
+      tool: entry.tool,
+      detail: entry.detail,
+    }))
+    : [];
+  return {
+    id: item.id,
+    question,
+    answer,
+    citations,
+    trace,
+    updatedAtMs: typeof item.updatedAtMs === "number" && Number.isFinite(item.updatedAtMs)
+      ? item.updatedAtMs
+      : Date.now(),
+  };
 }
 
 function validEntry(value: unknown): value is ChapterRecapEntry {
@@ -103,6 +184,12 @@ export function readBookRecapCache(bookHash: string): BookRecapCache {
           }
         }
       }
+    }
+    if (Array.isArray(parsed.qaTurns)) {
+      const normalized = parsed.qaTurns
+        .map(normalizeQaTurn)
+        .filter((turn): turn is StoredQaTurn => turn !== null);
+      cache.qaTurns = normalized.slice(-MAX_STORED_QA_TURNS);
     }
     return cache;
   } catch {
@@ -174,6 +261,32 @@ export function cacheSelectionExplain(
     answer: trimmed,
     updatedAtMs: Date.now(),
   };
+  writeBookRecapCache(bookHash, cache);
+}
+
+/** Per-book local Q&A history (Scheme A: persisted locally, capped at 20 turns). */
+export function getBookQaTurns(bookHash: string): StoredQaTurn[] {
+  return [...readBookRecapCache(bookHash).qaTurns];
+}
+
+export function saveBookQaTurns(
+  bookHash: string,
+  turns: readonly StoredQaTurn[],
+): void {
+  if (!bookHash) return;
+  const cache = readBookRecapCache(bookHash);
+  cache.qaTurns = turns
+    .map(normalizeQaTurn)
+    .filter((turn): turn is StoredQaTurn => turn !== null)
+    .slice(-MAX_STORED_QA_TURNS);
+  writeBookRecapCache(bookHash, cache);
+}
+
+export function clearBookQaTurns(bookHash: string): void {
+  if (!bookHash) return;
+  const cache = readBookRecapCache(bookHash);
+  if (cache.qaTurns.length === 0) return;
+  cache.qaTurns = [];
   writeBookRecapCache(bookHash, cache);
 }
 

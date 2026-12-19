@@ -77,6 +77,7 @@ export const byokAi = defineMessages("byokAi", {
   "byokAi.qa.placeholder": { zh: "输入关于本书的问题…", max: 20 },
   "byokAi.qa.send": { zh: "提问", max: 8 },
   "byokAi.qa.cancel": { zh: "停止", max: 8 },
+  "byokAi.qa.clear": { zh: "清空对话", max: 10 },
   "byokAi.qa.empty": "在下方输入问题，AI 会只依据本书允许范围内检索并回答。",
   "byokAi.qa.trace": "本地检索步骤（{count}）",
   "byokAi.qa.citations": "引用出处",

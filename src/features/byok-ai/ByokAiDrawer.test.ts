@@ -198,6 +198,29 @@ describe("ByokAiDrawer", () => {
       expect(citation?.textContent).toBe("[E1 第 2 章]");
       await dom.click(citation!);
       expect(onJumpToChapter).toHaveBeenCalledWith(1, 7);
+
+      // Persists per-book across remount and clears cleanly via "清空对话".
+      await dom.dispose();
+      const dom2 = createReactDomHarness();
+      try {
+        await dom2.render(createElement(ByokAiDrawer, {
+          open: true,
+          onClose: vi.fn(),
+          book: makeBook(["第一章正文", "第二章正文"]),
+          bookHash: "drawer-qa",
+          spineIndex: 1,
+          config: readyConfig,
+          onJumpToChapter: vi.fn(),
+        }));
+        await dom2.click(buttonWithText(dom2.container, "书内问答"));
+        expect(dom2.container.textContent).toContain("关键线索是什么");
+        expect(dom2.container.textContent).toContain("依据原文 [E1]");
+        await dom2.click(buttonWithText(dom2.container, "清空对话"));
+        expect(dom2.container.textContent).not.toContain("关键线索是什么");
+        expect(dom2.container.querySelector(".byok-ai-empty")).not.toBeNull();
+      } finally {
+        await dom2.dispose();
+      }
     } finally {
       await dom.dispose();
     }

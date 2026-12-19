@@ -64,6 +64,7 @@
   "byokAi.qa.placeholder": "Ask about this book…",
   "byokAi.qa.send": "Ask",
   "byokAi.qa.cancel": "Stop",
+  "byokAi.qa.clear": "Clear chat",
   "byokAi.qa.empty": "Type a question below. The AI searches only within the allowed part of this book.",
   "byokAi.qa.trace": "Local retrieval steps ({count})",
   "byokAi.qa.citations": "Citations",

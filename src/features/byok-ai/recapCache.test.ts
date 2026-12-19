@@ -2,13 +2,17 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { Book, ManifestItem, Resource, SpineItem } from "../../core/types";
 import {
   BYOK_AI_CACHE_PREFIX,
+  MAX_STORED_QA_TURNS,
   cacheSelectionExplain,
   clearAllByokAiCache,
+  clearBookQaTurns,
   estimateFullRecapWork,
+  getBookQaTurns,
   getCachedSelectionExplain,
   getChapterRecap,
   purgeByokAiBookCache,
   readBookRecapCache,
+  saveBookQaTurns,
   saveChapterRecap,
   selectionExplainCacheKey,
 } from "./recapCache";
@@ -97,5 +101,26 @@ describe("BYOK AI local recap cache", () => {
     expect(clearAllByokAiCache()).toBeGreaterThanOrEqual(1);
     expect(readBookRecapCache("hash-other").chapters).toEqual({});
     expect(BYOK_AI_CACHE_PREFIX).toContain("byok-ai-cache");
+  });
+
+  it("persists per-book Q&A turns intact, caps at 20 turns, and clears without touching chapter recaps", () => {
+    saveChapterRecap("hash-qa", 0, { title: "第一章", summary: "保留的摘要", charCount: 80, updatedAtMs: 1 });
+    const many = Array.from({ length: MAX_STORED_QA_TURNS + 5 }, (_, i) => ({
+      id: `t-${i}`,
+      question: `问题 ${i}`,
+      answer: `完整回答 ${i}`,
+      citations: [],
+      trace: [],
+      updatedAtMs: i + 1,
+    }));
+    saveBookQaTurns("hash-qa", many);
+    const loaded = getBookQaTurns("hash-qa");
+    expect(loaded).toHaveLength(MAX_STORED_QA_TURNS);
+    expect(loaded[0].question).toBe("问题 5");
+    expect(loaded.at(-1)?.answer).toBe(`完整回答 ${MAX_STORED_QA_TURNS + 4}`);
+
+    clearBookQaTurns("hash-qa");
+    expect(getBookQaTurns("hash-qa")).toEqual([]);
+    expect(getChapterRecap("hash-qa", 0)?.summary).toBe("保留的摘要");
   });
 });

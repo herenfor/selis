@@ -346,10 +346,23 @@
   line-height: 1.5;
 }
 
+.byok-ai-qa-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
 .byok-ai-mode {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+
+.byok-ai-clear-qa {
+  flex: none;
+  margin-left: auto;
 }
 
 .byok-ai-warning {
