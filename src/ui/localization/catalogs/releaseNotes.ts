@@ -2,6 +2,9 @@ import { defineMessages } from "../defineMessages";
 
 /** Release note bullets, referenced by version in config/releaseNotes. */
 export const releaseNotes = defineMessages("releaseNotes", {
+  "releaseNotes.0.4.28.remoteChapterImageLimit": "解除单章外链图片最多仅加载 4 张的限制（放宽至单章 128 张防滥用上限）：前端改为 4 路有限并发排队加载、后端改为可排队等待且切章/撤权即取消，同时会话缓存升级为 LRU 淘汰而非满额拒载，兼顾多图章节完整显示与移动端内存稳定。",
+  "releaseNotes.0.4.28.shelfSettingsAndMenuWrap": "修复书架设置左侧导航栏「AI 助手」项因宽度不足与长标题复用导致的异常换行（左侧改为简短标签并随界面缩放适配宽度，右侧标题保持完整），同时修复书籍「更多选项」桌面弹出菜单在短书名时受最小宽度、亚像素宽度取整与纵向滚动条挤压导致菜单项折行的问题。",
+
   "releaseNotes.0.4.27.aiTablesThinkingLan": "AI 阅读助手全面适配 Markdown 表格与思考模型：回答中的表格现以横向可滚真实表格呈现；移除单章摘要与测试连接过小 token 上限，流式分离思考过程（兼容 reasoning_content 与 <think> 标签）并默认折叠展示；同时放行内网私有地址（10.x / 172.16–31.x / 192.168.x / .local / .lan）HTTP 免密钥直连并自动绕过系统代理。",
   "releaseNotes.0.4.27.aiRecapHistory": "AI 前情提要支持按书保存最近 20 条回顾记录，可在面板内直接回看切换或一键清空；记录纳入跨书容量上限、隐私书架隔离及删书／清缓存同步清理体系。",
   "releaseNotes.0.4.27.aiContextAndCitations": "修复 EPUB 目录路径二次解析导致 AI 章节名退回文件名、隐藏 nav 页（linear=\"no\"）混入检索与回顾，以及抽取正文多余空行浪费 token 与纯图章节虚高估字的问题；同步修复「允许剧透」查全书时跳转胶囊误指末尾章的缺陷，改为全书均匀采样并仅展示实际引用到的真实章节标题。",
