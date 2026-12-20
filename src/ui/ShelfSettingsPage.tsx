@@ -376,7 +376,7 @@ export function ShelfSettingsPage(props: ShelfSettingsPageProps) {
   };
 
   /** `grouped`: the content brings its own group labels (Reading). */
-  const sections: Array<{ id: ShelfSettingsSection; title: string; content: ReactNode; grouped?: boolean }> = [];
+  const sections: Array<{ id: ShelfSettingsSection; title: string; navTitle?: string; content: ReactNode; grouped?: boolean }> = [];
   const appearance = <div className="shelf-settings-card">
     <div className="shelf-settings-control is-stacked">
       <span>{t("shelfMenu.theme")}</span>
@@ -401,8 +401,12 @@ export function ShelfSettingsPage(props: ShelfSettingsPageProps) {
     sections.push({ id: "reading", title: t("shelfSettings.section.reading"), grouped: true,
       content: <ReadingSettingsContent {...readingProps} /> });
   }
-  sections.push({ id: "ai", title: t("byokAi.settings.title"),
-    content: <ByokAiSettingsPanel /> });
+  sections.push({
+    id: "ai",
+    title: t("byokAi.settings.title"),
+    navTitle: t("byokAi.toolbar.title"),
+    content: <ByokAiSettingsPanel />,
+  });
   if (libraryServices) {
     sections.push({ id: "data", title: t("shelfSettings.section.data"),
       content: <div className="shelf-settings-card is-list">{dataRows}</div> });
@@ -482,7 +486,8 @@ export function ShelfSettingsPage(props: ShelfSettingsPageProps) {
         <div className="shelf-settings-nav-title">{t("shelfSettings.title")}</div>
         {sections.map((item) => <button key={item.id} type="button" aria-current={item.id === current?.id ? "page" : undefined}
           className={item.id === current?.id ? "active" : ""} onClick={() => setSection(item.id)}>
-          <span className="shelf-settings-nav-icon">{SECTION_ICONS[item.id]}</span>{item.title}
+          <span className="shelf-settings-nav-icon">{SECTION_ICONS[item.id]}</span>
+          <span className="shelf-settings-nav-label">{item.navTitle ?? item.title}</span>
           {sectionDot(item.id) && <UpdateDot label={sectionDot(item.id) || undefined} />}
         </button>)}
       </nav>

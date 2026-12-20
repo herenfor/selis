@@ -72,7 +72,7 @@
 }
 
 .shelf-settings-nav {
-  flex: 0 0 196px;
+  flex: 0 0 clamp(196px, calc(204px * var(--ui-scale, 1)), 252px);
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -101,6 +101,7 @@
   font: inherit;
   font-size: var(--fs-emph);
   text-align: left;
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -112,7 +113,14 @@
 
 .shelf-settings-nav-icon {
   display: inline-flex;
+  flex-shrink: 0;
   color: var(--accent);
+}
+
+.shelf-settings-nav-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .shelf-settings-main {

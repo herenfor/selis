@@ -1,7 +1,11 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { createElement } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { emptyOrganization } from "./libraryOrganization";
 import { ShelfView, type ShelfViewProps } from "./ShelfView";
+import { ShelfSettingsPage } from "./ShelfSettingsPage";
+import { ShelfActionMenu } from "./ShelfActionMenu";
 import type { ShelfEntry } from "./shelf";
 import { createReactDomHarness } from "../test/reactDomHarness";
 import { MENU_CLOSE_MS, PAGE_CLOSE_MS } from "./menuMotion";
@@ -393,6 +397,85 @@ describe("第三步补修：书架触摸长按与子菜单 Back", () => {
       expect(title?.querySelector(":scope > .shelf-svg-icon")).not.toBeNull();
       const textSpan = title?.querySelector(":scope > .shelf-folder-card-title-text");
       expect(textSpan?.textContent).toBe(longDigits);
+    } finally {
+      await dom.dispose();
+    }
+  });
+
+  it("#51: 书架设置侧栏使用单行简短“AI 助手”标签且右侧标题保持完整，样式防止侧栏与短书名菜单换行", async () => {
+    const dom = createReactDomHarness();
+    try {
+      await dom.render(createElement(ShelfSettingsPage, {
+        open: true,
+        presentation: "dialog",
+        busy: false,
+        bookCount: 2,
+        theme: "light",
+        onThemeChange: vi.fn(),
+        onImportArchive: vi.fn(),
+        onExportArchive: vi.fn(),
+        onClose: vi.fn(),
+      }));
+      const navButtons = [...dom.container.querySelectorAll<HTMLButtonElement>(".shelf-settings-nav button")];
+      const aiNav = navButtons.find((btn) => btn.querySelector(".shelf-settings-nav-label")?.textContent === "AI 助手");
+      expect(aiNav).toBeDefined();
+      await dom.click(aiNav!);
+      expect(dom.container.querySelector(".shelf-settings-head h2")?.textContent).toBe("AI 助手（自带 API）");
+    } finally {
+      await dom.dispose();
+    }
+
+    const settingsCss = readFileSync(resolve(process.cwd(), "src/ui/shelfSettings.css"), "utf8");
+    expect(settingsCss).toMatch(/\.shelf-settings-nav button\s*\{[^}]*white-space:\s*nowrap/);
+    const zenCss = readFileSync(resolve(process.cwd(), "src/ui/shelfZen.css"), "utf8");
+    expect(zenCss).toMatch(/\.shelf-action-popover\s*\{[^}]*width:\s*max-content/);
+    expect(zenCss).toMatch(/\.shelf-action-popover\s*\{[^}]*min-width:\s*min\(calc\(240px/);
+    expect(zenCss).toMatch(/\.shelf-action-popover \.shelf-action-label\s*\{[^}]*white-space:\s*nowrap/);
+  });
+
+  it("#51: 书籍二级菜单在常规视口下不反向锁死测量 maxWidth，仅在视口更窄时夹紧宽度", async () => {
+    const dom = createReactDomHarness();
+    const groups = [{
+      group: "organize" as const,
+      items: [{ id: "revealSource" as const, label: "在文件资源管理器中打开", icon: null, disabled: false, pending: false }],
+    }];
+    try {
+      // Wide desktop viewport: popover fits without clamping, so inline maxWidth must stay unset
+      // to avoid subpixel truncation or scrollbar squeeze wrapping short-title menus.
+      dom.define(dom.window, "innerWidth", { value: 1280 });
+      dom.define(dom.window, "innerHeight", { value: 800 });
+      await dom.render(createElement(ShelfActionMenu, {
+        presentation: "popover",
+        closing: false,
+        label: "更多选项",
+        header: "三体",
+        groups,
+        anchor: { left: 400, right: 432, top: 100, bottom: 132 },
+        focusFirstItem: false,
+        onAction: vi.fn(),
+        onDismiss: vi.fn(),
+      }));
+      const popover = dom.container.querySelector(".shelf-action-popover") as HTMLElement;
+      expect(popover).not.toBeNull();
+      expect(popover.style.maxWidth).toBe("");
+
+      // Narrow viewport (< measured fallback 240px): maxWidth must still clamp to viewport bounds.
+      await dom.render(null);
+      dom.define(dom.window, "innerWidth", { value: 200 });
+      await dom.render(createElement(ShelfActionMenu, {
+        presentation: "popover",
+        closing: false,
+        label: "更多选项",
+        header: "三体",
+        groups,
+        anchor: { left: 100, right: 132, top: 100, bottom: 132 },
+        focusFirstItem: false,
+        onAction: vi.fn(),
+        onDismiss: vi.fn(),
+      }));
+      const clamped = dom.container.querySelector(".shelf-action-popover") as HTMLElement;
+      expect(clamped).not.toBeNull();
+      expect(clamped.style.maxWidth).toBe("176px");
     } finally {
       await dom.dispose();
     }

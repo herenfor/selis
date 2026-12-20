@@ -3080,8 +3080,10 @@
 
 .shelf-action-popover {
   position: fixed;
-  min-width: 200px;
-  max-width: min(320px, calc(100vw - 24px));
+  width: max-content;
+  min-width: min(calc(240px * var(--ui-scale, 1)), calc(100vw - 24px));
+  max-width: min(calc(340px * var(--ui-scale, 1)), calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
   box-sizing: border-box;
   overflow-y: auto;
   overscroll-behavior: none;
@@ -3122,6 +3124,16 @@
   min-height: 36px;
   padding: 6px 10px;
   font-size: var(--fs-body);
+}
+
+.shelf-action-popover .shelf-action-label {
+  white-space: nowrap;
+}
+
+@media (max-width: 360px) {
+  .shelf-action-popover .shelf-action-label {
+    white-space: normal;
+  }
 }
 
 @media (hover: hover) {

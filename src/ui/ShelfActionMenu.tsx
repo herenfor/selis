@@ -102,7 +102,7 @@ function useInitialFocus(root: React.RefObject<HTMLElement>, focusFirstItem: boo
 
 function ShelfActionPopover(props: ShelfActionMenuProps) {
   const ref = useRef<HTMLDivElement>(null);
-  const [place, setPlace] = useState<ShelfMenuPlacementResult | null>(null);
+  const [place, setPlace] = useState<(ShelfMenuPlacementResult & { clampedWidth?: number }) | null>(null);
   const fresh = useFreshPress();
   useInitialFocus(ref, props.focusFirstItem, place !== null);
   useDismissLayer(!props.closing, props.onDismiss);
@@ -111,15 +111,22 @@ function ShelfActionPopover(props: ShelfActionMenuProps) {
     const element = ref.current;
     if (!element) return;
     const vv = window.visualViewport;
-    setPlace(placeShelfMenu(props.anchor, {
-      width: element.offsetWidth || 220,
-      height: element.offsetHeight || 240,
+    const rect = element.getBoundingClientRect();
+    const measuredWidth = Math.ceil(rect.width) || element.offsetWidth || 240;
+    const measuredHeight = Math.ceil(rect.height) || element.offsetHeight || 240;
+    const result = placeShelfMenu(props.anchor, {
+      width: measuredWidth,
+      height: measuredHeight,
     }, {
       left: vv ? vv.offsetLeft : 0,
       top: vv ? vv.offsetTop : 0,
       width: vv ? vv.width : window.innerWidth,
       height: vv ? vv.height : window.innerHeight,
-    }, props.anchor.left === props.anchor.right && props.anchor.top === props.anchor.bottom ? "start" : "end"));
+    }, props.anchor.left === props.anchor.right && props.anchor.top === props.anchor.bottom ? "start" : "end");
+    setPlace({
+      ...result,
+      clampedWidth: result.width < measuredWidth ? result.width : undefined,
+    });
   }, [props.anchor]);
 
   // The page moved under the anchor: the popover would point at nothing.
@@ -150,7 +157,12 @@ function ShelfActionPopover(props: ShelfActionMenuProps) {
       onPointerDownCapture={fresh.arm}
       className={`shelf-action-popover${place?.placement === "up" ? " placement-up" : " placement-down"}${props.closing ? " is-closing" : ""}`}
       style={place
-        ? { left: place.left, top: place.top, maxWidth: place.width, maxHeight: place.maxHeight }
+        ? {
+            left: place.left,
+            top: place.top,
+            ...(place.clampedWidth !== undefined ? { maxWidth: place.clampedWidth } : {}),
+            maxHeight: place.maxHeight,
+          }
         : { left: -9999, top: -9999, visibility: "hidden" }}
       onKeyDown={(event) => {
         if (isComposingKey(event.nativeEvent)) return;
