@@ -188,6 +188,7 @@ export class SpatialShelfEngine {
   private centerRow = -1;
   private active = 0;
   private hover = -1;
+  private keyboardFocus = false;
   private pointerPos: { x: number; y: number } | null = null;
   private lruClock = 0;
 
@@ -392,6 +393,7 @@ export class SpatialShelfEngine {
     const keepIdx = prevId ? this.books.findIndex((b) => b.model.id === prevId) : -1;
     this.active = keepIdx >= 0 ? keepIdx : 0;
     this.hover = -1;
+    if (keepIdx < 0) this.keyboardFocus = false;
     this.centerRow = -1;
 
     const rowCount = Math.ceil(this.books.length / PER_ROW);
@@ -421,12 +423,19 @@ export class SpatialShelfEngine {
     return this.rows.length;
   }
 
+  clearKeyboardFocus(): void {
+    this.keyboardFocus = false;
+  }
+
   select(index: number, follow = !this.zoomed): void {
     if (!this.books.length) return;
     const clamped = clamp(index, 0, this.books.length - 1);
-    if (!this.reduceMotion && this.books[this.active]) this.books[this.active].omega = -2.6;
+    if (!this.reduceMotion && this.keyboardFocus && this.active !== clamped && this.books[this.active]) {
+      this.books[this.active].omega = -2.6;
+    }
     if (this.hover !== clamped) this.hover = -1;
     this.active = clamped;
+    this.keyboardFocus = false;
     if (!this.reduceMotion && this.books[clamped]) this.books[clamped].omega = 5;
     if (follow) this.centerSelection();
     this.cb.onSelectionChange(this.active, this.hover);
@@ -437,6 +446,7 @@ export class SpatialShelfEngine {
     if (!n) return;
     const next = (this.active + dir + n) % n;
     this.select(next, true);
+    this.keyboardFocus = true;
   }
 
   stepRow(dir: number): void {
@@ -482,6 +492,7 @@ export class SpatialShelfEngine {
   }
 
   orbit(dx: number, dy: number): void {
+    this.keyboardFocus = false;
     this.setHover(-1);
     this.goal[0] = clamp(this.goal[0] - dx * 0.004, -1.32, 1.32);
     this.goal[1] = clamp(this.goal[1] + dy * 0.004, 0.05, 1.39);
@@ -577,6 +588,7 @@ export class SpatialShelfEngine {
   }
 
   private setHover(index: number): void {
+    if (index >= 0) this.keyboardFocus = false;
     if (this.hover === index) return;
     this.hover = index;
     if (index >= 0 && !this.reduceMotion && this.books[index]) {
@@ -1025,7 +1037,8 @@ export class SpatialShelfEngine {
     }
 
     const modern = this.prefs.style === "foreedge";
-    const focused = this.books[this.hover >= 0 ? this.hover : this.active];
+    const focusedIndex = this.hover >= 0 ? this.hover : this.keyboardFocus ? this.active : -1;
+    const focused = focusedIndex >= 0 ? this.books[focusedIndex] : undefined;
     const baseRow = this.visibleRows[0]?.id ?? 0;
     const step = Math.min(dt, 0.045);
 

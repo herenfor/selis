@@ -75,6 +75,7 @@ export function useSpatialInput(engine: SpatialShelfEngine | null, books: Spatia
     if (!engine || e.button > 2 || pointers.current.size >= 2) return;
     if (e.button === 1) e.preventDefault();
     cancelLongPress();
+    engine.clearKeyboardFocus();
     onKeyboardSelect?.(false);
     const surface = e.currentTarget;
     surface.setPointerCapture(e.pointerId);

@@ -624,6 +624,59 @@ describe("spatial shelf integration", () => {
     }
   });
 
+  it("lifts only hovered or keyboard-focused books without popping the first book when hovering or leaving", async () => {
+    const { engine, dom, frame } = await engineHarness({ ...DEFAULT_SPATIAL_PREFS, cam: "covers" });
+    try {
+      frame(10);
+      frame(110);
+      const books = engine["books"];
+      // Idle on initial load: no book (including book #0) should be lifted.
+      expect(books.slice(0, 10).every(b => b.lift === 0)).toBe(true);
+
+      // Hover a non-first book: only that book lifts; book #0 remains flush.
+      const hovered = engine.hitTest(540, 480);
+      expect(hovered).toBeGreaterThan(0);
+      engine.setPointer({ x: 540, y: 480 });
+      frame(210);
+      expect(books[hovered].lift).toBeGreaterThan(0.5);
+      expect(books[0].lift).toBe(0);
+
+      // Crossing a gap or leaving the book drops hover without triggering book #0.
+      engine.setPointer(null);
+      frame(310);
+      expect(books[hovered].lift).toBeLessThan(0.5);
+      expect(books[0].lift).toBe(0);
+
+      // Keyboard navigation lifts the active book, and pointer focus / clearKeyboardFocus releases it cleanly.
+      engine.setReduceMotion(true);
+      engine.stepBy(1);
+      frame(330);
+      expect(books[1].lift).toBe(1);
+      expect(books[0].lift).toBe(0);
+
+      engine.setPointer({ x: 540, y: 480 });
+      frame(350);
+      expect(books[hovered].lift).toBe(1);
+      expect(books[1].lift).toBe(0);
+
+      engine.setPointer(null);
+      frame(370);
+      expect(books[hovered].lift).toBe(0);
+      expect(books[1].lift).toBe(0);
+      expect(books[0].lift).toBe(0);
+
+      engine.stepBy(1);
+      frame(390);
+      expect(books[2].lift).toBe(1);
+      engine.clearKeyboardFocus();
+      frame(410);
+      expect(books[2].lift).toBe(0);
+    } finally {
+      engine.dispose();
+      await dom.dispose();
+    }
+  });
+
   it("projects the deck and book band of each row independently, including empty shelf space", async () => {
     const { SpatialShelfEngine: Engine } = await vi.importActual<typeof import("./spatialEngine")>("./spatialEngine");
     const engine: SpatialShelfEngine = Object.assign(Object.create(Engine.prototype), {
