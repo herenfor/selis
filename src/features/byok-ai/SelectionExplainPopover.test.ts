@@ -1,9 +1,10 @@
+import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { Simulate } from "react-dom/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Book, ManifestItem, Resource, SpineItem } from "../../core/types";
 import { createReactDomHarness } from "../../test/reactDomHarness";
-import { SelectionExplainPopover } from "./SelectionExplainPopover";
+import { clampExplainPopoverPosition, SelectionExplainPopover } from "./SelectionExplainPopover";
 import { cacheSelectionExplain, clearAllByokAiCache } from "./recapCache";
 
 const runStream = vi.hoisted(() => vi.fn());
@@ -155,5 +156,28 @@ describe("SelectionExplainPopover", () => {
 
     await dom.click(dom.container.querySelector(".byok-ai-icon-btn")!);
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("clamps desktop explain popover inside the viewport and preserves Android safe-area rules in CSS", () => {
+    expect(clampExplainPopoverPosition({ x: 1100, y: 720 }, 1200, 800)).toEqual({
+      left: 828,
+      top: 448,
+    });
+    expect(clampExplainPopoverPosition({ x: -20, y: -10 }, 1200, 800)).toEqual({
+      left: 12,
+      top: 12,
+    });
+
+    const css = readFileSync(new URL("./byokAi.css", import.meta.url), "utf8");
+    const mobileDrawerRule = css.slice(css.indexOf('.app[data-mobile-chrome="true"] .byok-ai-drawer'));
+    expect(mobileDrawerRule).toContain("bottom: calc(env(safe-area-inset-bottom, 0px) + var(--ime-bottom, 0px))");
+    expect(mobileDrawerRule).toContain("var(--visual-viewport-height, 100vh)");
+    expect(mobileDrawerRule).toContain("env(safe-area-inset-top, 0px)");
+    expect(mobileDrawerRule).toContain("--sheet-y: calc(100% + env(safe-area-inset-bottom, 0px))");
+
+    const mobileExplainRule = css.slice(css.indexOf('.app[data-mobile-chrome="true"] .byok-explain-popover'));
+    expect(mobileExplainRule).toContain("bottom: calc(env(safe-area-inset-bottom, 0px) + var(--ime-bottom, 0px))");
+    expect(mobileExplainRule).toContain("var(--visual-viewport-height, 100vh)");
+    expect(mobileExplainRule).toContain("env(safe-area-inset-top, 0px)");
   });
 });

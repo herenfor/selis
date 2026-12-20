@@ -37,6 +37,23 @@ export interface SelectionExplainPopoverProps {
   readonly onClose: () => void;
 }
 
+const POPOVER_MARGIN_PX = 12;
+const POPOVER_ESTIMATED_WIDTH_PX = 360;
+const POPOVER_ESTIMATED_HEIGHT_PX = 340;
+
+export function clampExplainPopoverPosition(
+  position: { readonly x: number; readonly y: number },
+  viewportWidth: number,
+  viewportHeight: number,
+): { readonly left: number; readonly top: number } {
+  const maxLeft = Math.max(POPOVER_MARGIN_PX, viewportWidth - POPOVER_ESTIMATED_WIDTH_PX - POPOVER_MARGIN_PX);
+  const maxTop = Math.max(POPOVER_MARGIN_PX, viewportHeight - POPOVER_ESTIMATED_HEIGHT_PX - POPOVER_MARGIN_PX);
+  return {
+    left: Math.round(Math.min(maxLeft, Math.max(POPOVER_MARGIN_PX, position.x))),
+    top: Math.round(Math.min(maxTop, Math.max(POPOVER_MARGIN_PX, position.y))),
+  };
+}
+
 /**
  * Compact selection explain popover. It only runs when mounted by the reader
  * selection menu, which itself only renders the trigger when BYOK AI is ready.
@@ -196,7 +213,13 @@ export function SelectionExplainPopover({
     }
   }, [answer, book, busy, config, followUp, followUpBusy, locale, mode, selectedText, spineIndex, t]);
 
-  const style = position ? { left: position.x, top: position.y } : undefined;
+  const style = position
+    ? clampExplainPopoverPosition(
+        position,
+        typeof window !== "undefined" ? window.innerWidth : 1024,
+        typeof window !== "undefined" ? window.innerHeight : 768,
+      )
+    : undefined;
   return (
     <section
       className="byok-explain-popover"

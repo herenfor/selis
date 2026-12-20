@@ -5295,6 +5295,7 @@ select option {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  max-height: calc(var(--visual-viewport-height, 100vh) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 24px);
   padding: 12px 12px 12px;
   background: color-mix(in srgb, var(--panel-surface) 96%, transparent);
   color: var(--fg);
@@ -5322,7 +5323,8 @@ select option {
 .mobile-more-list {
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  min-height: 0;
+  overflow-y: auto;
   border-radius: var(--r-md);
   background: var(--panel-card);
 }
