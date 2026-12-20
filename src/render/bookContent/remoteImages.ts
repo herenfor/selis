@@ -6,11 +6,13 @@ import type { SanitizeOptions } from "../sanitize";
 import { chapterResourceKind, isDangerousUri, stripChapterElement } from "../sanitizePolicy";
 import { externalResource, remoteImageAddress } from "./permissions";
 
-/** Per chapter: enough for a spread's illustrations, small enough to stay fast. */
-const MAX_CHAPTER_IMAGES = 4;
-/** Per opened book: the grant (and this cache) lives until the book changes. */
+/** Per chapter: safety ceiling against pathological HTML while letting normal multi-image chapters load in full. */
+const MAX_CHAPTER_IMAGES = 128;
+/** Concurrent IPC downloads per chapter, matching the backend download semaphore. */
+const MAX_CONCURRENT_FETCHES = 4;
+/** Retained entries across the opened book; older entries evict via LRU instead of refusing later chapters. */
 const MAX_SESSION_IMAGES = 128;
-/** Retained bytes across the book; over budget images are refetched per chapter. */
+/** Retained bytes across the book; over-budget images evict older entries or stay uncached for this chapter. */
 const MAX_SESSION_BYTES = 64 * 1024 * 1024;
 const MAX_STYLESHEETS = 32;
 const sessions = new WeakMap<AbortSignal, ImageSession>();
@@ -91,10 +93,31 @@ function imageAddresses(doc: Document, options: SanitizeOptions): string[] {
 /** `undefined` means the request was cancelled; `error` means the backend refused it. */
 type ImageLoad = { buffer: ArrayBuffer } | { error: string } | undefined;
 
-interface ImageSession {
-  readonly images: Map<string, Promise<ImageLoad>>;
-  /** Bytes currently retained by the session cache. */
+interface CachedImageEntry {
+  readonly promise: Promise<ImageLoad>;
   bytes: number;
+  settled: boolean;
+}
+
+interface ImageSession {
+  readonly images: Map<string, CachedImageEntry>;
+  /** Bytes currently retained by settled entries in the session cache. */
+  bytes: number;
+}
+
+function touchSessionEntry(session: ImageSession, url: string, entry: CachedImageEntry): void {
+  if (session.images.get(url) !== entry) return;
+  session.images.delete(url);
+  session.images.set(url, entry);
+}
+
+function evictSessionCache(session: ImageSession, keepUrl: string): void {
+  for (const [key, item] of session.images) {
+    if (session.images.size <= MAX_SESSION_IMAGES && session.bytes <= MAX_SESSION_BYTES) break;
+    if (key === keepUrl || !item.settled) continue;
+    session.images.delete(key);
+    session.bytes = Math.max(0, session.bytes - item.bytes);
+  }
 }
 
 function failureReason(error: unknown): string {
@@ -139,29 +162,53 @@ export async function prepareBookImages(doc: Document, options: SanitizeOptions,
     signal.addEventListener("abort", () => sessions.delete(signal), { once: true });
   }
   const session = opened;
-  await Promise.all(imageAddresses(doc, options).map(async url => {
-    let pending = session.images.get(url);
-    if (!pending) {
-      if (session.images.size >= MAX_SESSION_IMAGES) {
-        failures.push({ url, reason: "本次阅读的外链图片数量已达上限" });
-        return;
+  const targets = imageAddresses(doc, options);
+  let cursor = 0;
+  const workers = Math.min(MAX_CONCURRENT_FETCHES, targets.length);
+  await Promise.all(Array.from({ length: workers }, async () => {
+    while (!signal.aborted) {
+      const index = cursor++;
+      if (index >= targets.length) break;
+      const url = targets[index];
+      let entry = session.images.get(url);
+      if (entry) {
+        touchSessionEntry(session, url, entry);
+      } else {
+        const current: CachedImageEntry = {
+          bytes: 0,
+          settled: false,
+          promise: loadImage(url, signal).then(result => {
+            if (!result) {
+              if (session.images.get(url) === current) session.images.delete(url);
+              return result;
+            }
+            current.settled = true;
+            if ("buffer" in result) {
+              const size = result.buffer.byteLength;
+              if (size > MAX_SESSION_BYTES) {
+                // Over budget: this chapter still gets its copy, but the book does not pin it.
+                if (session.images.get(url) === current) session.images.delete(url);
+                return result;
+              }
+              current.bytes = size;
+              session.bytes += size;
+            }
+            touchSessionEntry(session, url, current);
+            evictSessionCache(session, url);
+            return result;
+          }),
+        };
+        entry = current;
+        session.images.set(url, current);
+        evictSessionCache(session, url);
       }
-      pending = loadImage(url, signal).then(result => {
-        if (result && "buffer" in result) {
-          if (session.bytes + result.buffer.byteLength <= MAX_SESSION_BYTES) session.bytes += result.buffer.byteLength;
-          // Over budget: this chapter still gets its copy, but the book does not pin it.
-          else session.images.delete(url);
-        }
-        return result;
-      });
-      session.images.set(url, pending);
-    }
-    const result = await pending;
-    if (!result || signal.aborted) return;
-    if ("buffer" in result) {
-      if (result.buffer.byteLength) urls.set(url, options.makeImageUrl!(result.buffer));
-    } else {
-      failures.push({ url, reason: result.error });
+      const result = await entry.promise;
+      if (!result || signal.aborted) return;
+      if ("buffer" in result) {
+        if (result.buffer.byteLength) urls.set(url, options.makeImageUrl!(result.buffer));
+      } else {
+        failures.push({ url, reason: result.error });
+      }
     }
   }));
   return { urls, failures };

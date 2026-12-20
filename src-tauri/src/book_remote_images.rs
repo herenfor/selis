@@ -4,6 +4,7 @@ use std::{collections::HashMap, net::IpAddr, sync::Mutex, time::Duration};
 
 const MAX_BYTES: usize = 4 * 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(5);
+const QUEUE_TIMEOUT: Duration = Duration::from_secs(15);
 static DOWNLOADS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
 
 fn public_ip(addr: IpAddr) -> bool {
@@ -131,6 +132,34 @@ fn validate_image(bytes: &[u8]) -> Result<(), &'static str> {
 #[derive(Default)]
 pub(crate) struct RemoteImageRequests(Mutex<HashMap<String, tokio::sync::oneshot::Sender<()>>>);
 
+struct RequestGuard<'a> {
+    requests: &'a RemoteImageRequests,
+    request_id: String,
+}
+
+impl Drop for RequestGuard<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut pending) = self.requests.0.lock() {
+            pending.remove(&self.request_id);
+        }
+    }
+}
+
+async fn acquire_download_permit<'a>(
+    semaphore: &'a tokio::sync::Semaphore,
+    cancelled: &mut tokio::sync::oneshot::Receiver<()>,
+    queue_timeout: Duration,
+) -> Result<tokio::sync::SemaphorePermit<'a>, &'static str> {
+    tokio::select! {
+        res = tokio::time::timeout(queue_timeout, semaphore.acquire()) => match res {
+            Ok(Ok(permit)) => Ok(permit),
+            Ok(Err(_)) => Err("书籍图片服务不可用"),
+            Err(_) => Err("书籍图片请求排队超时"),
+        },
+        _ = cancelled => Err("书籍图片请求已取消"),
+    }
+}
+
 #[tauri::command]
 pub(crate) async fn book_remote_image(
     window: tauri::WebviewWindow,
@@ -148,8 +177,7 @@ pub(crate) async fn book_remote_image(
     {
         return Err("书籍图片请求编号无效");
     }
-    let _permit = DOWNLOADS.try_acquire().map_err(|_| "书籍图片请求过多")?;
-    let (cancel, cancelled) = tokio::sync::oneshot::channel();
+    let (cancel, mut cancelled) = tokio::sync::oneshot::channel();
     {
         let mut pending = requests.0.lock().map_err(|_| "书籍图片服务不可用")?;
         if pending.contains_key(&request_id) {
@@ -157,13 +185,15 @@ pub(crate) async fn book_remote_image(
         }
         pending.insert(request_id.clone(), cancel);
     }
+    let _guard = RequestGuard {
+        requests: requests.inner(),
+        request_id,
+    };
+    let _permit = acquire_download_permit(&DOWNLOADS, &mut cancelled, QUEUE_TIMEOUT).await?;
     let result = tokio::select! {
         result = tokio::time::timeout(TIMEOUT, download(&url)) => result.unwrap_or(Err("书籍图片请求超时")),
-        _ = cancelled => Err("书籍图片请求已取消"),
+        _ = &mut cancelled => Err("书籍图片请求已取消"),
     };
-    if let Ok(mut pending) = requests.0.lock() {
-        pending.remove(&request_id);
-    }
     result.map(tauri::ipc::Response::new)
 }
 
@@ -227,5 +257,34 @@ mod tests {
         assert_eq!(raster_mime(PNG_1X1), Some("image/png"));
         assert!(validate_image(PNG_1X1).is_ok());
         assert!(validate_image(b"<html>not an image</html>").is_err());
+    }
+
+    #[test]
+    fn download_semaphore_queues_and_cancels_cleanly() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let sem = tokio::sync::Semaphore::new(2);
+            let p1 = sem.acquire().await.unwrap();
+            let p2 = sem.acquire().await.unwrap();
+
+            // Queued waiter should cancel immediately when signalled.
+            let (tx, mut rx) = tokio::sync::oneshot::channel();
+            let _ = tx.send(());
+            let err = acquire_download_permit(&sem, &mut rx, Duration::from_secs(5))
+                .await
+                .unwrap_err();
+            assert_eq!(err, "书籍图片请求已取消");
+
+            // Queued waiter succeeds once an active permit is released.
+            let (_tx2, mut rx2) = tokio::sync::oneshot::channel();
+            let waiter = acquire_download_permit(&sem, &mut rx2, Duration::from_secs(5));
+            drop(p1);
+            let p3 = waiter.await.expect("queued request should acquire freed slot");
+            drop(p3);
+            drop(p2);
+        });
     }
 }
