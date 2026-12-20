@@ -122,5 +122,9 @@
   "shelfSettings.search.scope.titleShort": "Title",
   "shelfSettings.search.results": "Full-text results",
   "shelfSettings.search.manageIndex": "Manage Index",
-  "shelfSettings.search.close": "Close full-text search"
+  "shelfSettings.search.close": "Close full-text search",
+  "shelfSettings.footerProgress": "Footer progress",
+  "shelfSettings.footerProgress.default": "Default",
+  "shelfSettings.footerProgress.remainingPages": "Pages left",
+  "shelfSettings.footerProgress.remainingChars": "Chars left"
 }

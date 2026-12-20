@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
+import { memo, useCallback, useEffect, useMemo, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import { useDismissLayer } from "../../ui/useDismissLayer";
 import { spineItemHref } from "../../core/book";
 import type { Book } from "../../core/types";
@@ -11,6 +11,8 @@ import type { useReaderInteractionControls } from "../reader-runtime/useReaderIn
 import { MobileMoreSheet } from "./MobileMoreSheet";
 import { BookOpenFailureView } from "../../ui/bookStructure";
 import { WhisperFooter, type WhisperFooterChapterTick } from "../../ui/WhisperFooter";
+import type { ChapterCountCollection } from "../../ui/chapterCounts";
+import { isCjkBook } from "../../ui/footerProgressMetrics";
 import { BatteryIndicator } from "../../ui/BatteryIndicator";
 import { ReaderReturnControl } from "../../ui/ReaderReturnControl";
 import { ReaderReadingSettings } from "../../ui/ReadingSettings";
@@ -55,6 +57,7 @@ export interface ReaderFooterAndPanelsHostProps {
   readonly chapterBaseLabel: string;
   readonly baselineProgressPct: number;
   readonly contentAxis: ContentAxis | null;
+  readonly chapterCounts?: ChapterCountCollection | null;
   readonly chapterTicks: WhisperFooterChapterTick[];
   readonly progressStore: ReadingProgressStore;
   readonly settings: ReaderSettings;
@@ -123,6 +126,7 @@ export const ReaderFooterAndPanelsHost = memo(function ReaderFooterAndPanelsHost
   chapterBaseLabel,
   baselineProgressPct,
   contentAxis,
+  chapterCounts,
   chapterTicks,
   progressStore,
   settings,
@@ -246,6 +250,33 @@ export const ReaderFooterAndPanelsHost = memo(function ReaderFooterAndPanelsHost
     [onAddBookmark],
   );
 
+  const densityLayoutInput = useMemo(() => (
+    book
+      ? {
+          bookKey: currentShelfId ?? book.metadata.title ?? "",
+          fontSize: settings.fontSizePx,
+          lineHeight: settings.lineHeight ?? 1.7,
+          margin: Math.round(((settings.pageMarginsPx?.left ?? 24) + (settings.pageMarginsPx?.right ?? 24)) / 2) + Math.round(settings.gapPx / 2),
+          fontFamily: settings.customFontName ?? settings.fontFamily ?? "",
+          writingMode: settings.forceHorizontal ? "horizontal" : "book",
+          cjk: isCjkBook(book.metadata.language, book.metadata.title),
+          isComic: Boolean(book.comicPages),
+          isPdf: book.sourceFormat === "pdf",
+        }
+      : null
+  ), [
+    book,
+    currentShelfId,
+    settings.fontSizePx,
+    settings.lineHeight,
+    settings.pageMarginsPx?.left,
+    settings.pageMarginsPx?.right,
+    settings.gapPx,
+    settings.customFontName,
+    settings.fontFamily,
+    settings.forceHorizontal,
+  ]);
+
   return (
     <>
       {phase.phase === "error" && phase.failure?.format && (
@@ -276,6 +307,8 @@ export const ReaderFooterAndPanelsHost = memo(function ReaderFooterAndPanelsHost
           onSeekChapter={handleSeekChapter}
           onSeekRatio={onCommitSeek}
           chapterTicks={chapterTicks}
+          chapterCounts={chapterCounts}
+          densityLayoutInput={densityLayoutInput}
           zenMode={view === "reader" && !mobileChrome && (readerZenMode || isFullscreen)}
           contentAxis={contentAxis}
           onCommitSeek={onCommitSeek}

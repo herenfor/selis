@@ -14,6 +14,7 @@ import "./shelfSettings.css";
 import { SettingsSwitchRow } from "./settingsRows";
 import { Segmented } from "./controls/Segmented";
 import { SELECTION_SEARCH_ENGINES, useSelectionSearchEngine } from "./selectionSearch";
+import { FOOTER_PROGRESS_DISPLAYS, useFooterProgressDisplay } from "./footerProgressDisplay";
 
 /** Reading preferences shared by Settings › Reading on the shelf and the in-reader layer. */
 export interface ReadingSettingsProps {
@@ -86,6 +87,7 @@ export function ReadingSettingsContent(props: ReadingSettingsProps) {
   // Enabling either capability asks for consent first; the switch stays off until confirmed.
   const [consent, setConsent] = useState<BookContentConsentKind | null>(null);
   const [searchEngine, setSearchEngine] = useSelectionSearchEngine();
+  const [footerProgress, setFooterProgress] = useFooterProgressDisplay();
   const tapLabels = useMemo(() => Object.fromEntries(Object.entries(TAP_REGION_LABEL_KEYS)
     .map(([field, key]) => [field, t(key)])) as unknown as ReaderTapRegionsLabels, [t]);
   const switches: ReactNode[] = [];
@@ -196,12 +198,26 @@ export function ReadingSettingsContent(props: ReadingSettingsProps) {
           progression={props.tapRegions.progression} />
       </div>
     </section>}
-    {switches.length > 0 && <section className="shelf-settings-group">
+    <section className="shelf-settings-group">
       <div className="shelf-settings-group-head">
         <span className="shelf-settings-group-label">{t("shelfSettings.group.readingUi")}</span>
       </div>
-      <div className="shelf-settings-card is-list">{switches}</div>
-    </section>}
+      <div className="shelf-settings-card">
+        <div className="shelf-settings-control">
+          <span>{t("shelfSettings.footerProgress")}</span>
+          <Segmented
+            label={t("shelfSettings.footerProgress")}
+            value={footerProgress}
+            onChange={setFooterProgress}
+            options={FOOTER_PROGRESS_DISPLAYS.map((id) => ({
+              value: id,
+              label: t(`shelfSettings.footerProgress.${id}`),
+            }))}
+          />
+        </div>
+      </div>
+      {switches.length > 0 && <div className="shelf-settings-card is-list">{switches}</div>}
+    </section>
     <section className="shelf-settings-group">
       <div className="shelf-settings-group-head">
         <span className="shelf-settings-group-label">{t("shelfSettings.group.selection")}</span>

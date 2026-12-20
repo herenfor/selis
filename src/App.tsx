@@ -547,7 +547,7 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
         setShelfError={shelfState.setShelfError} hasExternalOpenFailure={spaces.externalOpen.failed !== null}
         onDismissExternalOpenFailure={spaces.externalOpen.dismiss} book={book} currentShelfId={currentShelfId}
         spineIndex={spineIndex} spineLinear={countsAndAxis.spineLinear} chapterBaseLabel={countsAndAxis.chapterBaseLabel}
-        baselineProgressPct={bookSession.baselineProgressPctRef.current} contentAxis={bookSession.contentAxis}
+        baselineProgressPct={bookSession.baselineProgressPctRef.current} contentAxis={bookSession.contentAxis} chapterCounts={bookSession.chapterCountsState}
         chapterTicks={countsAndAxis.chapterTicks} progressStore={progressStore} settings={settings}
         settingsActions={settingsActions} readerRef={readerRef} onTocNavigate={navigation.navigateHrefWithHistory}
         onCommitSeek={navigation.handleCommitSeek} onScrubPreviewChange={navigation.handleScrubPreviewChange}

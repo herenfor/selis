@@ -122,5 +122,9 @@
   "shelfSettings.search.scope.titleShort": "書名",
   "shelfSettings.search.results": "內文搜尋結果",
   "shelfSettings.search.manageIndex": "管理索引",
-  "shelfSettings.search.close": "關閉內文搜尋"
+  "shelfSettings.search.close": "關閉內文搜尋",
+  "shelfSettings.footerProgress": "底欄進度顯示",
+  "shelfSettings.footerProgress.default": "預設",
+  "shelfSettings.footerProgress.remainingPages": "剩餘頁數",
+  "shelfSettings.footerProgress.remainingChars": "剩餘字數"
 }

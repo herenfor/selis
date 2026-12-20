@@ -130,4 +130,8 @@ export const shelfSettings = defineMessages("shelfSettings", {
   "shelfSettings.search.results": "正文搜索结果",
   "shelfSettings.search.manageIndex": { zh: "管理索引", max: 10 },
   "shelfSettings.search.close": "关闭正文搜索",
+  "shelfSettings.footerProgress": { zh: "底栏进度显示", note: "Settings > Reading: switch how the reader footer displays remaining progress.", max: 14 },
+  "shelfSettings.footerProgress.default": { zh: "默认", max: 8 },
+  "shelfSettings.footerProgress.remainingPages": { zh: "剩余页数", max: 10 },
+  "shelfSettings.footerProgress.remainingChars": { zh: "剩余字数", max: 10 },
 });

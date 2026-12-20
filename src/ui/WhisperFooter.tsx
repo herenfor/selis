@@ -11,6 +11,23 @@ import {
 } from "./readerProgressAxis";
 import { useUiText } from "./localization/UiLanguageProvider";
 import { linearChapterNumber, linearChapterTotal } from "../core/book";
+import type { ChapterCountCollection } from "./chapterCounts";
+import {
+  nextFooterProgressDisplay,
+  useFooterProgressDisplay,
+  type FooterProgressDisplay,
+} from "./footerProgressDisplay";
+import {
+  buildDensityLayoutKey,
+  computeFooterRemainingMetrics,
+  computeLaterChaptersRemaining,
+  createDensityTracker,
+  estimateBaselineCharsPerPage,
+  formatCharCount,
+  recordChapterDensitySample,
+  resolveCharsPerPage,
+  type DensityTracker,
+} from "./footerProgressMetrics";
 import {
   ReadingProgressStore,
   shallowEqual,
@@ -24,6 +41,18 @@ export interface WhisperFooterChapterTick {
   positionPct: number; // 0 到 100
   startRatio?: number;
   endRatio?: number;
+}
+
+export interface WhisperFooterDensityInput {
+  readonly bookKey: string;
+  readonly fontSize: number;
+  readonly lineHeight: number;
+  readonly margin: number;
+  readonly fontFamily: string;
+  readonly writingMode?: string;
+  readonly cjk?: boolean;
+  readonly isComic?: boolean;
+  readonly isPdf?: boolean;
 }
 
 export interface WhisperFooterProps {
@@ -80,6 +109,12 @@ export interface WhisperFooterProps {
   moreOpen?: boolean;
   /** 状态行尾部的平台附件（如 Android 电量），随底栏显隐。 */
   statusAccessory?: React.ReactNode;
+  /** Per-chapter counts for C2 remaining pages & remaining character metrics. */
+  chapterCounts?: ChapterCountCollection | null;
+  /** Layout typography context for C2 dynamic page-density estimation. */
+  densityLayoutInput?: WhisperFooterDensityInput | null;
+  /** Optional controlled override for progress display mode (tests). */
+  progressDisplay?: FooterProgressDisplay;
 }
 
 interface WhisperFooterLiveProgress {
@@ -93,6 +128,8 @@ interface WhisperFooterLiveProgress {
   readonly scrubPendingRatio: number | null;
   readonly bookProgressPct: number | undefined;
   readonly chapterLabel: string;
+  readonly effectiveColumns: 1 | 2;
+  readonly chapterReady: boolean;
 }
 
 /**
@@ -118,6 +155,8 @@ function selectWhisperFooterProgress(s: ReadingProgressSnapshot): WhisperFooterL
       scrubPendingRatio,
       bookProgressPct: s.progressPct,
       chapterLabel: s.chapterLabel,
+      effectiveColumns: cs.effectiveColumns === 2 ? 2 : 1,
+      chapterReady: cs.transient !== true && cs.empty !== true,
     };
   }
   return {
@@ -131,6 +170,8 @@ function selectWhisperFooterProgress(s: ReadingProgressSnapshot): WhisperFooterL
     scrubPendingRatio,
     bookProgressPct: s.progressPct,
     chapterLabel: s.chapterLabel,
+    effectiveColumns: 1,
+    chapterReady: false,
   };
 }
 
@@ -283,8 +324,15 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
   onOpenMore,
   moreOpen = false,
   statusAccessory,
+  chapterCounts = null,
+  densityLayoutInput = null,
+  progressDisplay: propProgressDisplay,
 }) => {
-  const { t } = useUiText();
+  const { t, locale } = useUiText();
+  const [storedProgressDisplay, setStoredProgressDisplay] = useFooterProgressDisplay();
+  const activeProgressDisplay = propProgressDisplay ?? storedProgressDisplay;
+  const activeProgressDisplayRef = useRef(activeProgressDisplay);
+  activeProgressDisplayRef.current = activeProgressDisplay;
 
   const fallbackProgress = useMemo<WhisperFooterLiveProgress>(
     () => ({
@@ -298,6 +346,8 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
       scrubPendingRatio: propScrubState?.pending?.ratio ?? null,
       bookProgressPct: propBookProgressPct,
       chapterLabel: "",
+      effectiveColumns: propLeafRange && propLeafRange.last > propLeafRange.first ? 2 : 1,
+      chapterReady: true,
     }),
     [
       propCurrentPage,
@@ -340,6 +390,12 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
     t("footer.chapterN", { n: (linearSpine ? linearChapterNumber(linearSpine, spine) : null) ?? spine + 1 });
   const [isHovered, setIsHovered] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
+  const [viewportSize, setViewportSize] = useState(() => ({
+    width: typeof window !== "undefined" ? window.innerWidth : 800,
+    height: typeof window !== "undefined" ? window.innerHeight : 640,
+  }));
+  const densityTrackerRef = useRef<DensityTracker>(createDensityTracker());
+  const [, setDensityVersion] = useState(0);
 
   const footerRef = useRef<HTMLElement>(null);
   const footerReveal = useDesktopFooterReveal(!mobile && zenMode);
@@ -476,6 +532,14 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
         const rect = trackRef.current.getBoundingClientRect();
         dragTrackRectRef.current = rect.width > 0 ? rect : null;
       }
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      setViewportSize((prev) =>
+        Math.round(prev.width / 24) === Math.round(w / 24) &&
+        Math.round(prev.height / 24) === Math.round(h / 24)
+          ? prev
+          : { width: w, height: h },
+      );
     };
     const handleBlur = () => {
       if (pointerIdRef.current !== null || isDraggingRef.current) {
@@ -836,6 +900,112 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
     }
   };
 
+  const densityLayoutKey = densityLayoutInput
+    ? buildDensityLayoutKey({
+        bookKey: densityLayoutInput.bookKey,
+        fontSize: densityLayoutInput.fontSize,
+        lineHeight: densityLayoutInput.lineHeight,
+        margin: densityLayoutInput.margin,
+        fontFamily: densityLayoutInput.fontFamily,
+        writingMode: densityLayoutInput.writingMode,
+        effectiveColumns: liveProgress.effectiveColumns,
+        viewportWidth: viewportSize.width,
+        viewportHeight: viewportSize.height,
+      })
+    : "";
+
+  const currentChapterChars =
+    chapterCounts &&
+    chapterIndex >= 0 &&
+    chapterIndex < chapterCounts.counts.length &&
+    chapterCounts.linear[chapterIndex]
+      ? chapterCounts.counts[chapterIndex].value
+      : null;
+
+  const currentChapterTotalPages = leafRange ? leafRange.total : pageCount;
+
+  useEffect(() => {
+    if (!densityLayoutInput || !densityLayoutKey) return;
+    if (densityLayoutInput.isComic || densityLayoutInput.isPdf) return;
+    if (readingMode !== "paginated" || !liveProgress.chapterReady) return;
+    if (currentChapterChars === null) return;
+    const next = recordChapterDensitySample(
+      densityTrackerRef.current,
+      densityLayoutKey,
+      chapterIndex,
+      currentChapterChars,
+      currentChapterTotalPages,
+    );
+    if (next !== densityTrackerRef.current) {
+      densityTrackerRef.current = next;
+      if (activeProgressDisplayRef.current === "remainingPages") {
+        setDensityVersion((version) => version + 1);
+      }
+    }
+  }, [
+    densityLayoutInput,
+    densityLayoutKey,
+    readingMode,
+    liveProgress.chapterReady,
+    chapterIndex,
+    currentChapterChars,
+    currentChapterTotalPages,
+  ]);
+
+  const activeDensityTracker =
+    densityTrackerRef.current.layoutKey === densityLayoutKey
+      ? densityTrackerRef.current
+      : createDensityTracker(densityLayoutKey);
+
+  const baselineCharsPerPage = useMemo(() => (
+    densityLayoutInput
+      ? estimateBaselineCharsPerPage({
+          fontSize: densityLayoutInput.fontSize,
+          lineHeight: densityLayoutInput.lineHeight,
+          margin: densityLayoutInput.margin,
+          effectiveColumns: liveProgress.effectiveColumns,
+          viewportWidth: viewportSize.width,
+          viewportHeight: viewportSize.height,
+          cjk: densityLayoutInput.cjk,
+        })
+      : 500
+  ), [densityLayoutInput, liveProgress.effectiveColumns, viewportSize.width, viewportSize.height]);
+
+  const charsPerPage = useMemo(
+    () => resolveCharsPerPage(activeDensityTracker, baselineCharsPerPage),
+    [activeDensityTracker, baselineCharsPerPage],
+  );
+
+  const laterRemaining = useMemo(
+    () => (activeProgressDisplay === "default"
+      ? { complete: false, chars: 0, pages: 0, exactPages: false }
+      : computeLaterChaptersRemaining(
+          chapterCounts,
+          chapterIndex,
+          charsPerPage,
+          activeDensityTracker.samples,
+        )),
+    [activeProgressDisplay, chapterCounts, chapterIndex, charsPerPage, activeDensityTracker.samples],
+  );
+
+  const remainingMetrics = activeProgressDisplay === "default"
+    ? null
+    : computeFooterRemainingMetrics({
+        readingMode,
+        currentPage,
+        pageCount,
+        leafRange,
+        scrollProgress,
+        atEnd: Boolean(scrubActual?.atEnd || (typeof bookProgressPct === "number" && bookProgressPct >= 100)),
+        currentChapterChars,
+        charsPerPage,
+        later: laterRemaining,
+        isComic: densityLayoutInput?.isComic,
+        isPdf: densityLayoutInput?.isPdf,
+        linearChapter: chapterNumber,
+        linearTotal: chapterCount,
+      });
+
   const wholeBookLabel = (): string => {
     if (!hasScrubMode) return `${Math.round(fallbackWholeBookPct)}%`;
     if (scrubActual) return `${labelProgressPct(scrubActual)}%`;
@@ -844,51 +1014,100 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
     return `${atEnd ? 100 : Math.min(99, Math.round(activeRatio * 100))}%`;
   };
 
-  // 极简微弱文案。页码只在本章内计数，必须标"本章"，否则会被读成全书页码；
-  // 全书位置用"第几章/共几章"+百分比表达，不估算会随字号变化的全书页码。
+  // 极简微弱文案：支持在默认（本章页码+全书%）/ 剩余页数（C2 动态密度逐章估算）/ 剩余字数间切换。
   const textContent = (() => {
-    if (mobile) {
+    const appendWholeBookFallback = (parts: string[]) => {
+      if (mobile) {
+        parts.push(t("footer.book", { progress: wholeBookLabel() }));
+        return;
+      }
+      if (hasScrubMode) {
+        if (scrubActual) {
+          parts.push(t("footer.book", { progress: `${labelProgressPct(scrubActual)}%` }));
+        } else if (activeRatio !== null) {
+          const atEnd = typeof bookProgressPct === "number" && bookProgressPct >= 100;
+          parts.push(t("footer.book", { progress: `${atEnd ? 100 : Math.min(99, Math.round(activeRatio * 100))}%` }));
+        } else {
+          parts.push(t("footer.preparing"));
+        }
+      } else {
+        parts.push(t("footer.book", { progress: `${Math.round(fallbackWholeBookPct)}%` }));
+      }
+    };
+
+    const appendDefaultChapterPart = (parts: string[]) => {
+      if (readingMode === "scroll") {
+        parts.push(t("footer.chapterPercent", { percent: currentChapterProgressPct }));
+      } else if (leafRange) {
+        if (leafRange.first === leafRange.last) {
+          parts.push(t(mobile ? "footer.mobile.page" : "footer.page", { page: leafRange.first, total: leafRange.total }));
+        } else {
+          parts.push(t(mobile ? "footer.mobile.pageRange" : "footer.pageRange", { first: leafRange.first, last: leafRange.last, total: leafRange.total }));
+        }
+      } else {
+        parts.push(t(mobile ? "footer.mobile.page" : "footer.page", { page: currentPage + 1, total: pageCount || 1 }));
+      }
+    };
+
+    if (activeProgressDisplay === "remainingPages" && remainingMetrics) {
+      if (remainingMetrics.physicalPage && remainingMetrics.bookRemainingPages !== null) {
+        return t("footer.remaining.physicalPages", {
+          current: remainingMetrics.physicalPage.current,
+          total: remainingMetrics.physicalPage.total,
+          remaining: remainingMetrics.bookRemainingPages,
+        });
+      }
       const parts: string[] = [];
-      if (readingMode === "scroll") parts.push(t("footer.chapterPercent", { percent: currentChapterProgressPct }));
-      else if (leafRange) {
-        parts.push(leafRange.first === leafRange.last
-          ? t("footer.mobile.page", { page: leafRange.first, total: leafRange.total })
-          : t("footer.mobile.pageRange", { first: leafRange.first, last: leafRange.last, total: leafRange.total }));
-      } else parts.push(t("footer.mobile.page", { page: currentPage + 1, total: pageCount || 1 }));
-      if (!chapterNamed && chapterNumber !== null && chapterCount > 1) parts.push(t("footer.mobile.chapters", { current: chapterNumber, total: chapterCount }));
-      parts.push(t("footer.book", { progress: wholeBookLabel() }));
+      if (remainingMetrics.chapterRemainingPages !== null) {
+        parts.push(t(
+          mobile ? "footer.remaining.mobile.chapterPages" : "footer.remaining.chapterPages",
+          { pages: remainingMetrics.chapterRemainingPages },
+        ));
+      } else {
+        parts.push(t("footer.chapterPercent", { percent: currentChapterProgressPct }));
+      }
+      if (remainingMetrics.bookRemainingPages !== null) {
+        parts.push(t(
+          remainingMetrics.bookPagesExact ? "footer.remaining.bookPagesExact" : "footer.remaining.bookPagesApprox",
+          { pages: remainingMetrics.bookRemainingPages },
+        ));
+      } else {
+        appendWholeBookFallback(parts);
+      }
       return parts.join(" · ");
     }
+
+    if (activeProgressDisplay === "remainingChars" && remainingMetrics) {
+      if (remainingMetrics.physicalPage && remainingMetrics.bookRemainingPages !== null) {
+        return t("footer.remaining.physicalPages", {
+          current: remainingMetrics.physicalPage.current,
+          total: remainingMetrics.physicalPage.total,
+          remaining: remainingMetrics.bookRemainingPages,
+        });
+      }
+      const parts: string[] = [];
+      if (remainingMetrics.chapterRemainingChars !== null) {
+        parts.push(t(
+          mobile ? "footer.remaining.mobile.chapterChars" : "footer.remaining.chapterChars",
+          { chars: formatCharCount(remainingMetrics.chapterRemainingChars, locale) },
+        ));
+      } else {
+        appendDefaultChapterPart(parts);
+      }
+      if (remainingMetrics.bookRemainingChars !== null) {
+        parts.push(t("footer.remaining.bookChars", { chars: formatCharCount(remainingMetrics.bookRemainingChars, locale) }));
+      } else {
+        appendWholeBookFallback(parts);
+      }
+      return parts.join(" · ");
+    }
+
     const parts: string[] = [];
-    if (readingMode === "scroll") {
-      parts.push(t("footer.chapterPercent", { percent: currentChapterProgressPct }));
-    } else if (leafRange) {
-      if (leafRange.first === leafRange.last) {
-        parts.push(t("footer.page", { page: leafRange.first, total: leafRange.total }));
-      } else {
-        parts.push(t("footer.pageRange", { first: leafRange.first, last: leafRange.last, total: leafRange.total }));
-      }
-    } else {
-      parts.push(t("footer.page", { page: currentPage + 1, total: pageCount || 1 }));
-    }
-
+    appendDefaultChapterPart(parts);
     if (!chapterNamed && chapterNumber !== null && chapterCount > 1) {
-      parts.push(t("footer.chapters", { current: chapterNumber, total: chapterCount }));
+      parts.push(t(mobile ? "footer.mobile.chapters" : "footer.chapters", { current: chapterNumber, total: chapterCount }));
     }
-
-    if (hasScrubMode) {
-      if (scrubActual) {
-        parts.push(t("footer.book", { progress: `${labelProgressPct(scrubActual)}%` }));
-      } else if (activeRatio !== null) {
-        const atEnd = typeof bookProgressPct === "number" && bookProgressPct >= 100;
-        parts.push(t("footer.book", { progress: `${atEnd ? 100 : Math.min(99, Math.round(activeRatio * 100))}%` }));
-      } else {
-        parts.push(t("footer.preparing"));
-      }
-    } else {
-      parts.push(t("footer.book", { progress: `${Math.round(fallbackWholeBookPct)}%` }));
-    }
-
+    appendWholeBookFallback(parts);
     return parts.join(" · ");
   })();
 
@@ -1026,9 +1245,20 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
               {t("reader.pdf.experimental")}
             </span>
           )}
-          <span className="whisper-calm-text" title={chapterTitle || t("footer.progress")}>
+          <button
+            type="button"
+            className="whisper-calm-text"
+            title={chapterTitle || t("footer.display.cycleHint")}
+            aria-label={`${textContent} — ${t("footer.display.cycleHint")}`}
+            onClick={(event) => {
+              event.stopPropagation();
+              if (propProgressDisplay === undefined) {
+                setStoredProgressDisplay(nextFooterProgressDisplay(activeProgressDisplay));
+              }
+            }}
+          >
             {textContent}
-          </span>
+          </button>
           {statusAccessory}
         </div>
 
