@@ -235,6 +235,21 @@ fn ip_is_link_local(ip: IpAddr) -> bool {
     }
 }
 
+fn ip_is_private_lan(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(addr) => {
+            let [a, b, _, _] = addr.octets();
+            a == 10 || (a == 172 && (16..=31).contains(&b)) || (a == 192 && b == 168)
+        }
+        IpAddr::V6(addr) => {
+            if let Some(v4) = addr.to_ipv4_mapped() {
+                return ip_is_private_lan(IpAddr::V4(v4));
+            }
+            (addr.segments()[0] & 0xfe00) == 0xfc00
+        }
+    }
+}
+
 fn host_is_loopback(host: &str) -> bool {
     if host.eq_ignore_ascii_case("localhost") {
         return true;
@@ -243,9 +258,22 @@ fn host_is_loopback(host: &str) -> bool {
     candidate.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
-/// Validate a BYOK base URL. HTTPS is required whenever an API key will be
-/// sent; plain HTTP is allowed only for local gateway hosts (Ollama, vLLM,
-/// LM Studio on localhost/loopback).
+fn host_is_local_network(host: &str) -> bool {
+    if host_is_loopback(host) {
+        return true;
+    }
+    let lower = host.trim_end_matches('.').to_ascii_lowercase();
+    if lower.ends_with(".local") || lower.ends_with(".lan") {
+        return true;
+    }
+    let candidate = host.trim_start_matches('[').trim_end_matches(']');
+    candidate.parse::<IpAddr>().is_ok_and(ip_is_private_lan)
+}
+
+/// Validate a BYOK base URL. Public endpoints always require HTTPS; plain HTTP
+/// and keyless access are allowed for loopback and private LAN gateways
+/// (Ollama, vLLM, LM Studio, home LAN relays), while link-local and unspecified
+/// addresses remain blocked.
 fn validate_base_url(base_url: &str) -> Result<Url, &'static str> {
     if base_url.is_empty()
         || base_url.len() > MAX_BASE_URL_CHARS
@@ -269,17 +297,17 @@ fn validate_base_url(base_url: &str) -> Result<Url, &'static str> {
         .trim_end_matches(']')
         .parse::<IpAddr>()
         .ok();
-    if host_ip.is_some_and(ip_is_link_local) {
+    if host_ip.is_some_and(|ip| ip_is_link_local(ip) || ip.is_unspecified()) {
         return Err("invalid-config");
     }
-    if url.scheme() == "http" && !host_is_loopback(host) {
+    if url.scheme() == "http" && !host_is_local_network(host) {
         return Err("https-required");
     }
     Ok(url)
 }
 
-fn url_is_loopback(url: &Url) -> bool {
-    url.host_str().is_some_and(host_is_loopback)
+fn url_is_local_network(url: &Url) -> bool {
+    url.host_str().is_some_and(host_is_local_network)
 }
 
 fn normalize_reasoning_effort(raw: Option<String>) -> Result<Option<String>, &'static str> {
@@ -505,7 +533,7 @@ fn client(url: &Url) -> Result<Client, &'static str> {
         .no_deflate()
         .no_zstd()
         .user_agent("EPUBReader-BYOK/1");
-    if url.host_str().is_some_and(host_is_loopback) {
+    if url_is_local_network(url) {
         builder = builder.no_proxy();
     }
     builder.build().map_err(|_| "network")
@@ -798,7 +826,7 @@ fn ready_request_settings(
         protocol_endpoint_url(&config.base_url, config.protocol, &config.model, stream)
             .map_err(str::to_string)?;
     let has_key = config.has_key();
-    if !has_key && !url_is_loopback(&url) {
+    if !has_key && !url_is_local_network(&url) {
         return Err("no-api-key".to_string());
     }
     Ok((protocol, url, has_key))
@@ -821,7 +849,7 @@ pub async fn byok_ai_test_connection(app: AppHandle) -> Result<String, String> {
     };
     let messages = vec![ByokChatMessage {
         role: "user".into(),
-        content: "ping".into(),
+        content: "Reply with OK.".into(),
     }];
     let body = protocol_request_body(
         protocol,
@@ -829,7 +857,7 @@ pub async fn byok_ai_test_connection(app: AppHandle) -> Result<String, String> {
         &messages,
         false,
         None,
-        Some(16),
+        None,
         stored.reasoning_effort.as_deref(),
     )
     .map_err(str::to_string)?;
@@ -871,7 +899,7 @@ pub async fn byok_ai_list_models(app: AppHandle) -> Result<Vec<String>, String> 
     let (protocol, url) =
         models_endpoint_url(&stored.base_url, stored.protocol).map_err(str::to_string)?;
     let has_key = stored.has_key();
-    if !has_key && !url_is_loopback(&url) {
+    if !has_key && !url_is_local_network(&url) {
         return Err("no-api-key".to_string());
     }
     let key = if has_key {
@@ -1033,20 +1061,38 @@ mod tests {
     use super::*;
 
     #[test]
-    fn endpoint_requires_https_except_local_loopback_gateways() {
+    fn endpoint_requires_https_except_loopback_and_private_lan_gateways() {
         assert!(validate_base_url("https://api.openai.com/v1").is_ok());
         assert!(validate_base_url("https://api.deepseek.com/v1").is_ok());
         assert_eq!(
             validate_base_url("http://api.openai.com/v1").unwrap_err(),
             "https-required"
         );
+        assert_eq!(
+            validate_base_url("http://8.8.8.8:8080/v1").unwrap_err(),
+            "https-required"
+        );
+        assert_eq!(
+            validate_base_url("http://172.32.0.1:8080/v1").unwrap_err(),
+            "https-required"
+        );
         for local in [
             "http://localhost:11434/v1",
             "http://127.0.0.1:1234/v1",
             "http://[::1]:8080/v1",
+            "http://192.168.1.50:11434/v1",
+            "http://10.0.0.8:1234/v1",
+            "http://172.16.5.2:8080/v1",
+            "http://[fd00::1]:11434/v1",
+            "http://nas.local:11434/v1",
         ] {
-            assert!(validate_base_url(local).is_ok(), "{local}");
+            let parsed = validate_base_url(local).unwrap_or_else(|e| panic!("{local}: {e}"));
+            assert!(url_is_local_network(&parsed), "{local}");
         }
+        assert_eq!(
+            validate_base_url("http://0.0.0.0:11434/v1").unwrap_err(),
+            "invalid-config"
+        );
         assert_eq!(
             validate_base_url("ftp://example.com/v1").unwrap_err(),
             "invalid-config"

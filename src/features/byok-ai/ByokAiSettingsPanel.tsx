@@ -4,7 +4,7 @@ import { useUiText } from "../../ui/localization/UiLanguageProvider";
 import {
   byokAiErrorText,
   clearByokAiApiKey,
-  isLoopbackBaseUrl,
+  isLocalNetworkBaseUrl,
   isTauriEnv,
   listByokAiModels,
   saveByokAiConfig,
@@ -90,7 +90,7 @@ export function ByokAiSettingsPanel() {
     const trimmedUrl = baseUrl.trim();
     if (!trimmedUrl) return;
     const effectiveProtocol = options?.protocolOverride ?? protocol;
-    const canAuth = config.hasApiKey || apiKey.trim().length > 0 || isLoopbackBaseUrl(trimmedUrl);
+    const canAuth = config.hasApiKey || apiKey.trim().length > 0 || isLocalNetworkBaseUrl(trimmedUrl);
     if (!canAuth) return;
     const fetchKey = `${effectiveProtocol}|${trimmedUrl}|${config.hasApiKey || apiKey.trim().length > 0}`;
     if (options?.silent && autoFetchedKeyRef.current === fetchKey) return;
@@ -132,7 +132,7 @@ export function ByokAiSettingsPanel() {
   useEffect(() => {
     const trimmedUrl = config.baseUrl.trim();
     if (!trimmedUrl) return;
-    if (!config.hasApiKey && !isLoopbackBaseUrl(trimmedUrl)) return;
+    if (!config.hasApiKey && !isLocalNetworkBaseUrl(trimmedUrl)) return;
     const fetchKey = `${config.protocol ?? "auto"}|${trimmedUrl}|${config.hasApiKey}`;
     if (autoFetchedKeyRef.current === fetchKey) return;
     autoFetchedKeyRef.current = fetchKey;
@@ -181,7 +181,7 @@ export function ByokAiSettingsPanel() {
 
   const disabled = busy !== null;
   const canReachEndpoint = Boolean(
-    baseUrl.trim() && (config.hasApiKey || apiKey.trim().length > 0 || isLoopbackBaseUrl(baseUrl)),
+    baseUrl.trim() && (config.hasApiKey || apiKey.trim().length > 0 || isLocalNetworkBaseUrl(baseUrl)),
   );
   const enableAnnotation = [
     t("byokAi.settings.enable.detail"),

@@ -7,7 +7,10 @@ import { ByokAiDrawer } from "./ByokAiDrawer";
 import { clearAllByokAiCache } from "./recapCache";
 
 const mocks = vi.hoisted(() => ({
-  runByokChatStream: vi.fn(async () => ({ text: "", cancelled: false })),
+  runByokChatStream: vi.fn(async (_options?: {
+    onDelta?: (text: string) => void;
+    onReasoning?: (text: string) => void;
+  }) => ({ text: "", reasoning: "", cancelled: false })),
   runBookQaAgent: vi.fn(),
 }));
 
@@ -170,8 +173,10 @@ describe("ByokAiDrawer", () => {
   it("streams a grounded answer and jumps to a clicked citation", async () => {
     mocks.runBookQaAgent.mockImplementationOnce(async (options: {
       onDelta?: (text: string) => void;
+      onReasoning?: (text: string) => void;
       onCitations?: (citations: unknown) => void;
     }) => {
+      options.onReasoning?.("先排查第二章线索");
       options.onDelta?.("依据原文 [E1]");
       const citations = [{
         id: "E1",
@@ -182,7 +187,7 @@ describe("ByokAiDrawer", () => {
         text: "关键线索",
       }];
       options.onCitations?.(citations);
-      return { answer: "依据原文 [E1]", citations, trace: [{ tool: "search_book", detail: "线索 → 1" }], cancelled: false };
+      return { answer: "依据原文 [E1]", reasoning: "先排查第二章线索", citations, trace: [{ tool: "search_book", detail: "线索 → 1" }], cancelled: false };
     });
     const dom = createReactDomHarness();
     try {
@@ -208,8 +213,9 @@ describe("ByokAiDrawer", () => {
         await Promise.resolve();
       });
       expect(dom.container.textContent).toContain("依据原文 [E1]");
+      expect(dom.container.querySelector(".byok-ai-thinking")?.textContent).toContain("先排查第二章线索");
       const citation = dom.container.querySelector<HTMLButtonElement>(".byok-ai-citation");
-      expect(citation?.textContent).toBe("[E1 第 2 章]");
+      expect(citation?.textContent).toBe("[E1 第二章]");
       await dom.click(citation!);
       expect(onJumpToChapter).toHaveBeenCalledWith(1, 7);
 
@@ -235,6 +241,48 @@ describe("ByokAiDrawer", () => {
       } finally {
         await dom2.dispose();
       }
+    } finally {
+      await dom.dispose();
+    }
+  });
+
+  it("saves recap history per book, lets the user switch past recaps, and clears history", async () => {
+    let call = 0;
+    mocks.runByokChatStream.mockImplementation(async (options) => {
+      call += 1;
+      const text = call === 1 ? "第一次前情提要" : "第二次前情提要";
+      options?.onReasoning?.(`思考步骤 ${call}`);
+      options?.onDelta?.(text);
+      return { text, reasoning: `思考步骤 ${call}`, cancelled: false };
+    });
+    const dom = createReactDomHarness();
+    try {
+      await dom.render(createElement(ByokAiDrawer, {
+        open: true,
+        onClose: vi.fn(),
+        book: makeBook(["第一章正文内容", "第二章正文内容"]),
+        bookHash: "drawer-recap-history",
+        spineIndex: 1,
+        config: readyConfig,
+        onJumpToChapter: vi.fn(),
+      }));
+      await dom.click(buttonWithText(dom.container, "近 5 章快速回顾"));
+      await dom.run(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+      expect(dom.container.textContent).toContain("第一次前情提要");
+      expect(dom.container.querySelector(".byok-ai-thinking")?.textContent).toContain("思考步骤 1");
+
+      await dom.click(buttonWithText(dom.container, "近 5 章快速回顾"));
+      await dom.run(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+      expect(dom.container.textContent).toContain("第二次前情提要");
+
+      const chips = Array.from(dom.container.querySelectorAll<HTMLButtonElement>(".byok-ai-history-chip"));
+      expect(chips).toHaveLength(2);
+      // Oldest recap is second in reverse-chronological history bar; clicking restores it.
+      await dom.click(chips[1]!);
+      expect(dom.container.textContent).toContain("第一次前情提要");
+
+      await dom.click(buttonWithText(dom.container, "清空记录"));
+      expect(dom.container.querySelectorAll(".byok-ai-history-chip")).toHaveLength(0);
     } finally {
       await dom.dispose();
     }

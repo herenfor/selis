@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   createSseDeltaParser,
+  createThinkTagSplitter,
   extractBookQaTerms,
   isBroadOverviewQuestion,
   parseSseDeltaLines,
+  selectReferencedCitations,
+  selectSampledChapterPositions,
 } from "./client";
 
 const line = (content: string) =>
@@ -116,5 +119,54 @@ describe("OpenAI-compatible SSE parser", () => {
     const sseErr = createSseDeltaParser();
     sseErr.push(`data: ${JSON.stringify({ type: "error", error: { message: "overloaded" } })}\n\n`);
     expect(sseErr.error).toBe("upstream-error");
+  });
+
+  it("separates reasoning_content, Anthropic thinking_delta, Gemini thought, and chunked <think> tags cleanly", () => {
+    const qwenField = createSseDeltaParser();
+    const qOut = qwenField.push([
+      `data: ${JSON.stringify({ choices: [{ delta: { reasoning_content: "先分析人物" } }] })}`,
+      `data: ${JSON.stringify({ choices: [{ delta: { reasoning: "再核对章节" } }] })}`,
+      `data: ${JSON.stringify({ choices: [{ delta: { content: "最终结论" } }] })}`,
+      "data: [DONE]",
+      "",
+    ].join("\n"));
+    expect(qOut.reasoningDeltas).toEqual(["先分析人物", "再核对章节"]);
+    expect(qOut.deltas).toEqual(["最终结论"]);
+
+    // Inline <think>...</think> split across chunk boundaries (common in local Ollama/Qwen3).
+    const splitter = createThinkTagSplitter();
+    const a = splitter.push("<thi");
+    const b = splitter.push("nk>思考中");
+    const c = splitter.push("</th");
+    const d = splitter.push("ink>\n\n正文答案");
+    const e = splitter.flush();
+    expect([...a.reasoningDeltas, ...b.reasoningDeltas, ...c.reasoningDeltas, ...d.reasoningDeltas, ...e.reasoningDeltas].join("")).toBe("思考中");
+    expect([...a.deltas, ...b.deltas, ...c.deltas, ...d.deltas, ...e.deltas].join("")).toBe("正文答案");
+
+    // Anthropic thinking_delta & Gemini thought parts emit into reasoningDeltas instead of breaking.
+    const anth = createSseDeltaParser();
+    const aOut = anth.push([
+      `data: ${JSON.stringify({ type: "content_block_delta", delta: { type: "thinking_delta", thinking: "推演步骤" } })}`,
+      `data: ${JSON.stringify({ type: "content_block_delta", delta: { type: "text_delta", text: "答复" } })}`,
+      "",
+    ].join("\n"));
+    expect(aOut.reasoningDeltas).toEqual(["推演步骤"]);
+    expect(aOut.deltas).toEqual(["答复"]);
+  });
+
+  it("samples full-book chapters evenly instead of pinning to the end and filters citations to referenced [En]", () => {
+    // 10-chapter book: anti-spoiler focuses on recent chapters; spoiler-on distributes across the whole book.
+    expect(selectSampledChapterPositions(10, 4, false)).toEqual([6, 7, 8, 9]);
+    expect(selectSampledChapterPositions(10, 4, true)).toEqual([0, 3, 6, 9]);
+
+    const cits = [
+      { id: "E1", spineIndex: 1, chapterTitle: "第一章", snippet: "s1", charOffset: 0, text: "t1" },
+      { id: "E2", spineIndex: 4, chapterTitle: "第四章", snippet: "s2", charOffset: 0, text: "t2" },
+      { id: "E3", spineIndex: 9, chapterTitle: "第十章", snippet: "s3", charOffset: 0, text: "t3" },
+    ];
+    // When AI cites [E2], jump pills must only expose E2 rather than an unrelated last chapter E3.
+    expect(selectReferencedCitations("答案见第四章 [E2]。", cits, new Set(["E1"])).map((c) => c.id)).toEqual(["E2"]);
+    // When AI omits [En], prefer actual search hits over fallback samples.
+    expect(selectReferencedCitations("答案没有标注方括号。", cits, new Set(["E1"])).map((c) => c.id)).toEqual(["E1"]);
   });
 });

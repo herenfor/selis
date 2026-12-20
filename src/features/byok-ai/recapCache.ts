@@ -46,17 +46,29 @@ export interface StoredQaTurn {
   readonly updatedAtMs: number;
 }
 
+export interface StoredRecapEntry {
+  readonly id: string;
+  readonly kind: "quick" | "full";
+  readonly upToSpineIndex: number;
+  readonly chapterTitle: string;
+  readonly text: string;
+  readonly createdAtMs: number;
+}
+
 export interface BookRecapCache {
   version: 1;
   chapters: Record<string, ChapterRecapEntry>;
   explains: Record<string, SelectionExplainEntry>;
   qaTurns: StoredQaTurn[];
+  recaps: StoredRecapEntry[];
 }
 
 export const MAX_STORED_QA_TURNS = 20;
+export const MAX_STORED_RECAPS = 20;
 export const MAX_STORED_EXPLAINS_PER_BOOK = 60;
 export const MAX_MEMORY_BOOKS = 4;
 export const MAX_TOTAL_BYOK_CACHE_BYTES = 1_500_000;
+export const MAX_RECAP_CHAPTER_INPUT_CHARS = 6_000;
 
 export interface ByokAiCacheStats {
   readonly bookCount: number;
@@ -133,6 +145,13 @@ function cacheLastUpdatedAtMs(raw: string): number {
       for (const turn of parsed.qaTurns) {
         if (turn && typeof turn.updatedAtMs === "number" && turn.updatedAtMs > latest) {
           latest = turn.updatedAtMs;
+        }
+      }
+    }
+    if (Array.isArray(parsed.recaps)) {
+      for (const recap of parsed.recaps) {
+        if (recap && typeof recap.createdAtMs === "number" && recap.createdAtMs > latest) {
+          latest = recap.createdAtMs;
         }
       }
     }
@@ -230,7 +249,34 @@ function removeRaw(key: string): void {
 }
 
 function emptyCache(): BookRecapCache {
-  return { version: 1, chapters: {}, explains: {}, qaTurns: [] };
+  return { version: 1, chapters: {}, explains: {}, qaTurns: [], recaps: [] };
+}
+
+function normalizeRecapEntry(value: unknown): StoredRecapEntry | null {
+  if (!value || typeof value !== "object") return null;
+  const item = value as Partial<StoredRecapEntry>;
+  if (
+    typeof item.id !== "string"
+    || (item.kind !== "quick" && item.kind !== "full")
+    || typeof item.upToSpineIndex !== "number"
+    || !Number.isInteger(item.upToSpineIndex)
+    || item.upToSpineIndex < 0
+    || typeof item.text !== "string"
+  ) {
+    return null;
+  }
+  const text = item.text.trim();
+  if (!text) return null;
+  return {
+    id: item.id,
+    kind: item.kind,
+    upToSpineIndex: item.upToSpineIndex,
+    chapterTitle: typeof item.chapterTitle === "string" ? item.chapterTitle : "",
+    text,
+    createdAtMs: typeof item.createdAtMs === "number" && Number.isFinite(item.createdAtMs)
+      ? item.createdAtMs
+      : Date.now(),
+  };
 }
 
 function validQaCitation(value: unknown): value is StoredQaCitation {
@@ -334,6 +380,12 @@ export function readBookRecapCache(bookHash: string): BookRecapCache {
         .filter((turn): turn is StoredQaTurn => turn !== null);
       cache.qaTurns = normalized.slice(-MAX_STORED_QA_TURNS);
     }
+    if (Array.isArray(parsed.recaps)) {
+      const normalized = parsed.recaps
+        .map(normalizeRecapEntry)
+        .filter((entry): entry is StoredRecapEntry => entry !== null);
+      cache.recaps = normalized.slice(-MAX_STORED_RECAPS);
+    }
     return cache;
   } catch {
     return emptyCache();
@@ -357,7 +409,8 @@ function trimExplains(
 function isCacheEmpty(cache: BookRecapCache): boolean {
   return Object.keys(cache.chapters).length === 0
     && Object.keys(cache.explains).length === 0
-    && cache.qaTurns.length === 0;
+    && cache.qaTurns.length === 0
+    && cache.recaps.length === 0;
 }
 
 function writeBookRecapCache(bookHash: string, cache: BookRecapCache): void {
@@ -367,6 +420,7 @@ function writeBookRecapCache(bookHash: string, cache: BookRecapCache): void {
     chapters: cache.chapters,
     explains: trimExplains(cache.explains),
     qaTurns: cache.qaTurns.slice(-MAX_STORED_QA_TURNS),
+    recaps: cache.recaps.slice(-MAX_STORED_RECAPS),
   };
   if (isCacheEmpty(bounded)) {
     removeRaw(cacheKey(bookHash));
@@ -463,6 +517,32 @@ export function clearBookQaTurns(bookHash: string): void {
   writeBookRecapCache(bookHash, cache);
 }
 
+/** Per-book local recap history (persisted locally, capped at 20 entries). */
+export function getBookRecapHistory(bookHash: string): StoredRecapEntry[] {
+  return [...readBookRecapCache(bookHash).recaps];
+}
+
+export function appendBookRecapHistory(
+  bookHash: string,
+  entry: StoredRecapEntry,
+): StoredRecapEntry[] {
+  if (!bookHash) return [];
+  const normalized = normalizeRecapEntry(entry);
+  if (!normalized) return getBookRecapHistory(bookHash);
+  const cache = readBookRecapCache(bookHash);
+  cache.recaps = [...cache.recaps, normalized].slice(-MAX_STORED_RECAPS);
+  writeBookRecapCache(bookHash, cache);
+  return [...cache.recaps];
+}
+
+export function clearBookRecapHistory(bookHash: string): void {
+  if (!bookHash) return;
+  const cache = readBookRecapCache(bookHash);
+  if (cache.recaps.length === 0) return;
+  cache.recaps = [];
+  writeBookRecapCache(bookHash, cache);
+}
+
 function decodeBytes(data: Uint8Array): string {
   if (data.length >= 2) {
     if (data[0] === 0xff && data[1] === 0xfe) return new TextDecoder("utf-16le").decode(data.slice(2));
@@ -471,22 +551,37 @@ function decodeBytes(data: Uint8Array): string {
   return new TextDecoder("utf-8").decode(data);
 }
 
-/** Approximate visible text characters without parsing the chapter on the main thread. */
-function estimateChapterChars(book: Book, spineIndex: number, cache: BookRecapCache): number {
-  const cached = cache.chapters[String(spineIndex)];
-  if (cached && cached.charCount > 0) return cached.charCount;
-  const path = spineItemPath(book, spineIndex);
-  if (!path) return DEFAULT_CHAPTER_CHARS;
-  const resource = book.resources.get(path);
-  if (!resource || !resource.data || resource.data.byteLength === 0) return DEFAULT_CHAPTER_CHARS;
-  const source = decodeBytes(resource.data);
-  const withoutMarkup = source
-    .replace(/<script[\s\S]*?<\/script>/gi, "")
-    .replace(/<style[\s\S]*?<\/style>/gi, "")
+/** Strip non-body XHTML markup, ruby readings, and entities to estimate actual visible characters sent to AI. */
+export function stripMarkupForEstimate(source: string): string {
+  const bodyMatch = source.match(/<body\b[^>]*>([\s\S]*?)<\/body>/i);
+  const content = bodyMatch ? bodyMatch[1] : source;
+  return content
+    .replace(/<\?[\s\S]*?\?>/g, "")
+    .replace(/<!DOCTYPE[\s\S]*?>/gi, "")
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<(head|script|style|noscript|template|rt|rp)\b[\s\S]*?<\/\1>/gi, "")
     .replace(/<[^>]*>/g, "")
+    .replace(/&(?:nbsp|#160|#x0*a0);/gi, " ")
+    .replace(/&(?:#\d+|#x[\da-f]+|[a-z][a-z0-9]+);/gi, " ")
     .replace(/\s+/g, "");
-  if (withoutMarkup.length > 0) return withoutMarkup.length;
-  return DEFAULT_CHAPTER_CHARS;
+}
+
+/** Approximate prompt characters for one chapter without parsing the full DOM on the main thread. */
+function estimateChapterChars(book: Book, spineIndex: number, cache: BookRecapCache): { chars: number; knownEmpty: boolean } {
+  const cached = cache.chapters[String(spineIndex)];
+  if (cached && cached.charCount > 0) {
+    return { chars: Math.min(cached.charCount, MAX_RECAP_CHAPTER_INPUT_CHARS), knownEmpty: false };
+  }
+  const path = spineItemPath(book, spineIndex);
+  if (!path) return { chars: 0, knownEmpty: true };
+  const resource = book.resources.get(path);
+  if (!resource || resource.loaded === false || !resource.data || resource.data.byteLength === 0) {
+    return { chars: DEFAULT_CHAPTER_CHARS, knownEmpty: false };
+  }
+  const source = decodeBytes(resource.data);
+  const visibleChars = stripMarkupForEstimate(source).length;
+  if (visibleChars === 0) return { chars: 0, knownEmpty: true };
+  return { chars: Math.min(visibleChars, MAX_RECAP_CHAPTER_INPUT_CHARS), knownEmpty: false };
 }
 
 /** Chapters a "from the start" recap covers: linear chapters up to the reader's place. */
@@ -503,7 +598,7 @@ function recapChapterIndices(book: Book, currentSpineIndex: number): number[] {
   return indices;
 }
 
-/** Scheme A work estimate: how many chapters remain and roughly how much text they hold. */
+/** Scheme A work estimate: how many chapters remain and roughly how much text they will send. */
 export function estimateFullRecapWork(
   book: Book,
   bookHash: string,
@@ -511,17 +606,27 @@ export function estimateFullRecapWork(
 ): RecapWorkEstimate {
   const cache = readBookRecapCache(bookHash);
   const indices = recapChapterIndices(book, currentSpineIndex);
+  let totalChapters = 0;
   let cachedChapters = 0;
+  let missingChapters = 0;
   let estimatedChars = 0;
   for (const index of indices) {
     const cached = cache.chapters[String(index)];
-    if (cached && cached.summary.trim()) cachedChapters += 1;
-    else estimatedChars += estimateChapterChars(book, index, cache);
+    if (cached && cached.summary.trim()) {
+      totalChapters += 1;
+      cachedChapters += 1;
+      continue;
+    }
+    const est = estimateChapterChars(book, index, cache);
+    if (est.knownEmpty) continue;
+    totalChapters += 1;
+    missingChapters += 1;
+    estimatedChars += est.chars;
   }
   return {
-    totalChapters: indices.length,
+    totalChapters,
     cachedChapters,
-    missingChapters: indices.length - cachedChapters,
+    missingChapters,
     estimatedChars,
   };
 }

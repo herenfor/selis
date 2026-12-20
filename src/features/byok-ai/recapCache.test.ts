@@ -5,14 +5,19 @@ import { SHELF_SPACES, enterShelfSpace, leaveShelfSpace } from "../../ui/shelfSp
 import {
   BYOK_AI_CACHE_PREFIX,
   MAX_MEMORY_BOOKS,
+  MAX_RECAP_CHAPTER_INPUT_CHARS,
   MAX_STORED_EXPLAINS_PER_BOOK,
   MAX_STORED_QA_TURNS,
+  MAX_STORED_RECAPS,
   MAX_TOTAL_BYOK_CACHE_BYTES,
+  appendBookRecapHistory,
   cacheSelectionExplain,
   clearAllByokAiCache,
   clearBookQaTurns,
+  clearBookRecapHistory,
   estimateFullRecapWork,
   getBookQaTurns,
+  getBookRecapHistory,
   getByokAiCacheStats,
   getCachedSelectionExplain,
   getChapterRecap,
@@ -21,6 +26,7 @@ import {
   saveBookQaTurns,
   saveChapterRecap,
   selectionExplainCacheKey,
+  stripMarkupForEstimate,
 } from "./recapCache";
 
 function makeBook(texts: readonly string[]): Book {
@@ -311,5 +317,45 @@ describe("BYOK AI local recap cache", () => {
       if (prevDescriptor) Object.defineProperty(globalThis, "localStorage", prevDescriptor);
       else delete (globalThis as { localStorage?: Storage }).localStorage;
     }
+  });
+
+  it("persists up to 20 per-book recap history entries and deletes empty keys when cleared", () => {
+    withFakeLocalStorage((storage) => {
+      for (let i = 0; i < MAX_STORED_RECAPS + 4; i += 1) {
+        appendBookRecapHistory("hash-recap-hist", {
+          id: `r-${i}`,
+          kind: i % 2 === 0 ? "quick" : "full",
+          upToSpineIndex: i,
+          chapterTitle: `第 ${i + 1} 章`,
+          text: `前情提要内容 ${i}`,
+          createdAtMs: i + 10,
+        });
+      }
+      const history = getBookRecapHistory("hash-recap-hist");
+      expect(history).toHaveLength(MAX_STORED_RECAPS);
+      expect(history[0]?.id).toBe("r-4");
+      expect(history.at(-1)?.text).toBe(`前情提要内容 ${MAX_STORED_RECAPS + 3}`);
+
+      clearBookRecapHistory("hash-recap-hist");
+      expect(getBookRecapHistory("hash-recap-hist")).toEqual([]);
+      expect(storage.getItem(`${BYOK_AI_CACHE_PREFIX}hash-recap-hist`)).toBeNull();
+    });
+  });
+
+  it("strips head/ruby/tags in char estimates, skips image-only pages, and caps per-chapter estimate to prompt limit", () => {
+    const html = `<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>不应该算进正文字数的长标题</title></head><body><p><ruby>漢字<rt>かんじ</rt></ruby>&nbsp;正文</p></body></html>`;
+    expect(stripMarkupForEstimate(html)).toBe("漢字正文");
+
+    const imageOnly = makeBook(["", "甲".repeat(MAX_RECAP_CHAPTER_INPUT_CHARS + 5_000)]);
+    imageOnly.resources.set("OEBPS/ch1.xhtml", {
+      path: "OEBPS/ch1.xhtml",
+      data: new TextEncoder().encode("<html><head><title>Cover</title></head><body><img src='cover.jpg'/></body></html>"),
+      mediaType: "application/xhtml+xml",
+      loaded: true,
+    });
+    const est = estimateFullRecapWork(imageOnly, "hash-est", 1);
+    expect(est.totalChapters).toBe(1);
+    expect(est.missingChapters).toBe(1);
+    expect(est.estimatedChars).toBe(MAX_RECAP_CHAPTER_INPUT_CHARS);
   });
 });

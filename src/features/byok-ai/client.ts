@@ -3,12 +3,13 @@ import type { Book } from "../../core/types";
 import {
   buildPreviewProtocolRequest,
   getByokAiConfigSnapshot,
-  isLoopbackBaseUrl,
+  isLocalNetworkBaseUrl,
   isTauriEnv,
   previewByokApiKey,
   type ByokAiConfig,
 } from "./config";
 import {
+  linearChapterOrder,
   list_chapters,
   read_chapter_slice,
   search_book,
@@ -24,6 +25,7 @@ export interface ByokChatMessage {
 
 export interface SseDeltaResult {
   readonly deltas: string[];
+  readonly reasoningDeltas: string[];
   readonly done: boolean;
   /** Incomplete trailing line to prepend to the next network chunk. */
   readonly carry: string;
@@ -31,25 +33,47 @@ export interface SseDeltaResult {
 
 interface ExtractedEvent {
   readonly deltas: string[];
+  readonly reasoningDeltas: string[];
   readonly fallbackText?: string;
   readonly done?: boolean;
   readonly error?: string;
 }
 
-function extractTextFromContent(content: unknown): string[] {
-  if (typeof content === "string") return content.length > 0 ? [content] : [];
-  if (!Array.isArray(content)) return [];
-  const parts: string[] = [];
+function extractPartsFromContent(content: unknown): { text: string[]; reasoning: string[] } {
+  if (typeof content === "string") return { text: content.length > 0 ? [content] : [], reasoning: [] };
+  if (!Array.isArray(content)) return { text: [], reasoning: [] };
+  const text: string[] = [];
+  const reasoning: string[] = [];
   for (const block of content) {
     if (typeof block === "string" && block.length > 0) {
-      parts.push(block);
+      text.push(block);
     } else if (block && typeof block === "object") {
-      const rec = block as { type?: unknown; text?: unknown; thought?: unknown };
-      if (rec.thought === true || rec.type === "thinking" || rec.type === "reasoning") continue;
-      if (typeof rec.text === "string" && rec.text.length > 0) parts.push(rec.text);
+      const rec = block as { type?: unknown; text?: unknown; thinking?: unknown; reasoning?: unknown; thought?: unknown };
+      if (rec.thought === true || rec.type === "thinking" || rec.type === "reasoning" || rec.type === "thought") {
+        const thoughtText = typeof rec.thinking === "string"
+          ? rec.thinking
+          : typeof rec.reasoning === "string"
+            ? rec.reasoning
+            : typeof rec.text === "string"
+              ? rec.text
+              : "";
+        if (thoughtText.length > 0) reasoning.push(thoughtText);
+        continue;
+      }
+      if (typeof rec.text === "string" && rec.text.length > 0) text.push(rec.text);
     }
   }
-  return parts;
+  return { text, reasoning };
+}
+
+function extractStringField(obj: Record<string, unknown> | undefined, ...keys: string[]): string[] {
+  if (!obj) return [];
+  const out: string[] = [];
+  for (const key of keys) {
+    const val = obj[key];
+    if (typeof val === "string" && val.length > 0) out.push(val);
+  }
+  return out;
 }
 
 function extractResponsesFallback(value: Record<string, unknown>): string | undefined {
@@ -81,51 +105,66 @@ function extractResponsesFallback(value: Record<string, unknown>): string | unde
 }
 
 function extractSsePayload(value: unknown): ExtractedEvent {
-  if (!value || typeof value !== "object") return { deltas: [] };
+  if (!value || typeof value !== "object") return { deltas: [], reasoningDeltas: [] };
   const record = value as Record<string, unknown>;
   const eventType = typeof record.type === "string" ? record.type : "";
 
   // 0. Stream-embedded or HTTP-200 JSON error payloads (common on proxies / new-api)
   if (record.error && typeof record.error === "object") {
-    return { deltas: [], done: true, error: "upstream-error" };
+    return { deltas: [], reasoningDeltas: [], done: true, error: "upstream-error" };
   }
   if (eventType === "error" || eventType === "response.failed") {
-    return { deltas: [], done: true, error: "upstream-error" };
+    return { deltas: [], reasoningDeltas: [], done: true, error: "upstream-error" };
   }
 
   // 1. OpenAI Responses API SSE events
   if (eventType === "response.output_text.delta") {
-    return { deltas: typeof record.delta === "string" && record.delta.length > 0 ? [record.delta] : [] };
+    return {
+      deltas: typeof record.delta === "string" && record.delta.length > 0 ? [record.delta] : [],
+      reasoningDeltas: [],
+    };
+  }
+  if (eventType === "response.reasoning_summary_text.delta" || eventType === "response.reasoning_text.delta") {
+    return {
+      deltas: [],
+      reasoningDeltas: typeof record.delta === "string" && record.delta.length > 0 ? [record.delta] : [],
+    };
   }
   if (eventType === "response.output_text.done") {
     return {
       deltas: [],
+      reasoningDeltas: [],
       fallbackText: typeof record.text === "string" && record.text.length > 0 ? record.text : undefined,
     };
   }
   if (eventType === "response.completed" || eventType === "response.done") {
-    return { deltas: [], fallbackText: extractResponsesFallback(record), done: true };
+    return { deltas: [], reasoningDeltas: [], fallbackText: extractResponsesFallback(record), done: true };
   }
 
   // 2. Anthropic Messages API SSE & non-streaming JSON events
   if (eventType === "content_block_delta") {
-    const delta = record.delta as { type?: unknown; text?: unknown } | undefined;
-    if (delta && (delta.type === "text_delta" || delta.type === undefined) && typeof delta.text === "string" && delta.text.length > 0) {
-      return { deltas: [delta.text] };
+    const delta = record.delta as { type?: unknown; text?: unknown; thinking?: unknown } | undefined;
+    if (delta && delta.type === "thinking_delta" && typeof delta.thinking === "string" && delta.thinking.length > 0) {
+      return { deltas: [], reasoningDeltas: [delta.thinking] };
     }
-    return { deltas: [] };
+    if (delta && (delta.type === "text_delta" || delta.type === undefined) && typeof delta.text === "string" && delta.text.length > 0) {
+      return { deltas: [delta.text], reasoningDeltas: [] };
+    }
+    return { deltas: [], reasoningDeltas: [] };
   }
   if (eventType === "message_stop") {
-    return { deltas: [], done: true };
+    return { deltas: [], reasoningDeltas: [], done: true };
   }
   if (record.type === "message" && Array.isArray(record.content)) {
-    return { deltas: extractTextFromContent(record.content), done: true };
+    const parts = extractPartsFromContent(record.content);
+    return { deltas: parts.text, reasoningDeltas: parts.reasoning, done: true };
   }
 
   // 3. Google Gemini SSE / generateContent payload
   const candidates = record.candidates;
   if (Array.isArray(candidates)) {
     const deltas: string[] = [];
+    const reasoningDeltas: string[] = [];
     for (const cand of candidates) {
       if (!cand || typeof cand !== "object") continue;
       const parts = (cand as { content?: { parts?: unknown } }).content?.parts;
@@ -133,43 +172,53 @@ function extractSsePayload(value: unknown): ExtractedEvent {
       for (const part of parts) {
         if (!part || typeof part !== "object") continue;
         const p = part as { text?: unknown; thought?: unknown };
-        if (p.thought === true) continue;
-        if (typeof p.text === "string" && p.text.length > 0) deltas.push(p.text);
+        if (typeof p.text !== "string" || p.text.length === 0) continue;
+        if (p.thought === true) reasoningDeltas.push(p.text);
+        else deltas.push(p.text);
       }
     }
-    return { deltas };
+    return { deltas, reasoningDeltas };
   }
 
-  // 4. OpenAI Chat Completions SSE / JSON payload
+  // 4. OpenAI Chat Completions SSE / JSON payload (including Qwen/DeepSeek/Ollama reasoning fields)
   const choices = record.choices;
   if (Array.isArray(choices)) {
     const deltas: string[] = [];
+    const reasoningDeltas: string[] = [];
     for (const choice of choices) {
       if (!choice || typeof choice !== "object") continue;
       const c = choice as {
-        delta?: { content?: unknown };
-        message?: { content?: unknown };
+        delta?: Record<string, unknown>;
+        message?: Record<string, unknown>;
         text?: unknown;
       };
-      const fromDelta = extractTextFromContent(c.delta?.content);
-      if (fromDelta.length > 0) {
-        deltas.push(...fromDelta);
+      const deltaReasoning = extractStringField(c.delta, "reasoning_content", "reasoning", "thinking");
+      if (deltaReasoning.length > 0) {
+        reasoningDeltas.push(...deltaReasoning);
       } else {
-        const fromMsg = extractTextFromContent(c.message?.content);
-        if (fromMsg.length > 0) {
-          deltas.push(...fromMsg);
+        reasoningDeltas.push(...extractStringField(c.message, "reasoning_content", "reasoning", "thinking"));
+      }
+      const fromDelta = extractPartsFromContent(c.delta?.content);
+      if (fromDelta.reasoning.length > 0) reasoningDeltas.push(...fromDelta.reasoning);
+      if (fromDelta.text.length > 0) {
+        deltas.push(...fromDelta.text);
+      } else {
+        const fromMsg = extractPartsFromContent(c.message?.content);
+        if (fromMsg.reasoning.length > 0) reasoningDeltas.push(...fromMsg.reasoning);
+        if (fromMsg.text.length > 0) {
+          deltas.push(...fromMsg.text);
         } else if (typeof c.text === "string" && c.text.length > 0) {
           deltas.push(c.text);
         }
       }
     }
-    return { deltas };
+    return { deltas, reasoningDeltas };
   }
 
   // 5. Non-streaming Responses API JSON fallback
   const fallbackText = extractResponsesFallback(record);
-  if (fallbackText) return { deltas: [fallbackText] };
-  return { deltas: [] };
+  if (fallbackText) return { deltas: [fallbackText], reasoningDeltas: [] };
+  return { deltas: [], reasoningDeltas: [] };
 }
 
 /**
@@ -185,6 +234,7 @@ export function parseSseDeltaLines(
   const parts = combined.split("\n");
   const trailing = combined.endsWith("\n") ? "" : (parts.pop() ?? "");
   const deltas: string[] = [];
+  const reasoningDeltas: string[] = [];
   let done = false;
   let sawDelta = state?.sawDelta ?? false;
   let sawDataLine = state?.sawDataLine ?? false;
@@ -206,6 +256,9 @@ export function parseSseDeltaLines(
     try {
       const extracted = extractSsePayload(JSON.parse(trimmed));
       if (extracted.error) streamError = extracted.error;
+      if (extracted.reasoningDeltas.length > 0) {
+        reasoningDeltas.push(...extracted.reasoningDeltas);
+      }
       if (extracted.deltas.length > 0) {
         deltas.push(...extracted.deltas);
         sawDelta = true;
@@ -226,12 +279,86 @@ export function parseSseDeltaLines(
     state.sawDataLine = sawDataLine;
     state.error = streamError;
   }
-  return { deltas, done, carry: done ? "" : trailing };
+  return { deltas, reasoningDeltas, done, carry: done ? "" : trailing };
+}
+
+/**
+ * Splits inline `<think>...</think>` tags emitted inside `delta.content` by
+ * local thinking models (Qwen3 / DeepSeek-R1 via Ollama/llama.cpp) across
+ * arbitrary chunk boundaries into separate content and reasoning streams.
+ */
+export function createThinkTagSplitter(): {
+  push(text: string): { deltas: string[]; reasoningDeltas: string[] };
+  flush(): { deltas: string[]; reasoningDeltas: string[] };
+} {
+  let inThink = false;
+  let pending = "";
+  let trimLeadingContent = false;
+  const OPEN_TAG = "<think>";
+  const CLOSE_TAG = "</think>";
+
+  const emit = (target: string[], chunk: string, isContent: boolean): void => {
+    let text = chunk;
+    if (isContent && trimLeadingContent) {
+      text = text.replace(/^[\r\n\t ]+/, "");
+      if (text.length > 0) trimLeadingContent = false;
+    }
+    if (text.length > 0) target.push(text);
+  };
+
+  const trailingPrefixLength = (buf: string, tag: string): number => {
+    const lower = buf.toLowerCase();
+    const maxLen = Math.min(tag.length - 1, lower.length);
+    for (let len = maxLen; len >= 1; len -= 1) {
+      if (lower.endsWith(tag.slice(0, len))) return len;
+    }
+    return 0;
+  };
+
+  return {
+    push(text: string) {
+      const deltas: string[] = [];
+      const reasoningDeltas: string[] = [];
+      if (!text) return { deltas, reasoningDeltas };
+      pending += text;
+      for (;;) {
+        const tag = inThink ? CLOSE_TAG : OPEN_TAG;
+        const idx = pending.toLowerCase().indexOf(tag);
+        if (idx >= 0) {
+          const before = pending.slice(0, idx);
+          if (before) emit(inThink ? reasoningDeltas : deltas, before, !inThink);
+          pending = pending.slice(idx + tag.length);
+          if (inThink) {
+            inThink = false;
+            trimLeadingContent = true;
+          } else {
+            inThink = true;
+          }
+          continue;
+        }
+        const hold = trailingPrefixLength(pending, tag);
+        const safe = pending.slice(0, pending.length - hold);
+        pending = pending.slice(pending.length - hold);
+        if (safe) emit(inThink ? reasoningDeltas : deltas, safe, !inThink);
+        break;
+      }
+      return { deltas, reasoningDeltas };
+    },
+    flush() {
+      const deltas: string[] = [];
+      const reasoningDeltas: string[] = [];
+      if (pending) {
+        emit(inThink ? reasoningDeltas : deltas, pending, !inThink);
+        pending = "";
+      }
+      return { deltas, reasoningDeltas };
+    },
+  };
 }
 
 export interface SseDeltaParser {
-  push(chunk: string): { deltas: string[]; done: boolean };
-  flush(): { deltas: string[]; done: boolean };
+  push(chunk: string): { deltas: string[]; reasoningDeltas: string[]; done: boolean };
+  flush(): { deltas: string[]; reasoningDeltas: string[]; done: boolean };
   readonly done: boolean;
   readonly error: string | undefined;
 }
@@ -240,10 +367,23 @@ export function createSseDeltaParser(): SseDeltaParser {
   let carry = "";
   let done = false;
   let rawFallback = "";
+  const thinkSplitter = createThinkTagSplitter();
   const state: { sawDelta: boolean; sawDataLine: boolean; error?: string } = {
     sawDelta: false,
     sawDataLine: false,
   };
+
+  const splitBatch = (rawDeltas: readonly string[], rawReasoning: readonly string[]) => {
+    const deltas: string[] = [];
+    const reasoningDeltas: string[] = [...rawReasoning];
+    for (const chunk of rawDeltas) {
+      const split = thinkSplitter.push(chunk);
+      if (split.reasoningDeltas.length > 0) reasoningDeltas.push(...split.reasoningDeltas);
+      if (split.deltas.length > 0) deltas.push(...split.deltas);
+    }
+    return { deltas, reasoningDeltas };
+  };
+
   return {
     get done() {
       return done;
@@ -252,23 +392,33 @@ export function createSseDeltaParser(): SseDeltaParser {
       return state.error;
     },
     push(chunk: string) {
-      if (done) return { deltas: [], done };
+      if (done) return { deltas: [], reasoningDeltas: [], done };
       if (!state.sawDataLine && rawFallback.length < 131_072) rawFallback += chunk;
       const result = parseSseDeltaLines(chunk, carry, state);
       carry = result.carry;
       done = result.done;
       if (state.sawDataLine) rawFallback = "";
-      return { deltas: result.deltas, done };
+      const out = splitBatch(result.deltas, result.reasoningDeltas);
+      if (done) {
+        const tail = thinkSplitter.flush();
+        out.deltas.push(...tail.deltas);
+        out.reasoningDeltas.push(...tail.reasoningDeltas);
+      }
+      return { deltas: out.deltas, reasoningDeltas: out.reasoningDeltas, done };
     },
     flush() {
-      if (done) return { deltas: [], done };
+      if (done) return { deltas: [], reasoningDeltas: [], done };
       if (carry) {
         const result = parseSseDeltaLines(`${carry}\n`, "", state);
         carry = "";
         done = result.done;
-        if (result.deltas.length > 0 || state.sawDataLine) {
+        if (result.deltas.length > 0 || result.reasoningDeltas.length > 0 || state.sawDataLine) {
           rawFallback = "";
-          return { deltas: result.deltas, done };
+          const out = splitBatch(result.deltas, result.reasoningDeltas);
+          const tail = thinkSplitter.flush();
+          out.deltas.push(...tail.deltas);
+          out.reasoningDeltas.push(...tail.reasoningDeltas);
+          return { deltas: out.deltas, reasoningDeltas: out.reasoningDeltas, done };
         }
       }
       // Fallback for gateways that ignore `stream: true` and return plain JSON on HTTP 200.
@@ -279,12 +429,17 @@ export function createSseDeltaParser(): SseDeltaParser {
           const extracted = extractSsePayload(JSON.parse(trimmed));
           if (extracted.error) state.error = extracted.error;
           done = true;
-          return { deltas: extracted.deltas, done };
+          const out = splitBatch(extracted.deltas, extracted.reasoningDeltas);
+          const tail = thinkSplitter.flush();
+          out.deltas.push(...tail.deltas);
+          out.reasoningDeltas.push(...tail.reasoningDeltas);
+          return { deltas: out.deltas, reasoningDeltas: out.reasoningDeltas, done };
         } catch {
           // Not valid JSON.
         }
       }
-      return { deltas: [], done };
+      const tail = thinkSplitter.flush();
+      return { deltas: tail.deltas, reasoningDeltas: tail.reasoningDeltas, done };
     },
   };
 }
@@ -301,6 +456,7 @@ export interface ByokChatStreamOptions {
   readonly requestId?: string;
   readonly signal?: AbortSignal;
   readonly onDelta: (text: string) => void;
+  readonly onReasoning?: (text: string) => void;
   readonly temperature?: number;
   readonly maxTokens?: number;
   /** Used only by the explicit browser-preview fetch fallback. */
@@ -309,7 +465,17 @@ export interface ByokChatStreamOptions {
 
 export interface ByokChatStreamResult {
   readonly text: string;
+  readonly reasoning: string;
   readonly cancelled: boolean;
+}
+
+function splitPrefilledThink(text: string, reasoning: string): { text: string; reasoning: string } {
+  if (reasoning.trim() || !/<\/think>/i.test(text)) return { text, reasoning };
+  const match = /<\/think>/i.exec(text);
+  if (!match) return { text, reasoning };
+  const thought = text.slice(0, match.index).replace(/^<think>/i, "").trim();
+  const answer = text.slice(match.index + match[0].length).replace(/^[\r\n\t ]+/, "");
+  return { text: answer, reasoning: thought };
 }
 
 function isCancelledError(error: unknown, signal?: AbortSignal): boolean {
@@ -322,14 +488,19 @@ async function runPreviewChatStream(options: ByokChatStreamOptions): Promise<Byo
   const config = options.config ?? getByokAiConfigSnapshot();
   if (!config.baseUrl.trim() || !config.model.trim()) throw new Error("not-configured");
   const key = previewByokApiKey();
-  if (!key && !isLoopbackBaseUrl(config.baseUrl)) throw new Error("no-api-key");
+  if (!key && !isLocalNetworkBaseUrl(config.baseUrl)) throw new Error("no-api-key");
   const controller = new AbortController();
   const onAbort = () => controller.abort();
   options.signal?.addEventListener("abort", onAbort, { once: true });
   const parser = createSseDeltaParser();
   let full = "";
-  const accept = (deltas: readonly string[]) => {
-    for (const delta of deltas) {
+  let reasoning = "";
+  const accept = (batch: { readonly deltas: readonly string[]; readonly reasoningDeltas: readonly string[] }) => {
+    for (const r of batch.reasoningDeltas) {
+      reasoning += r;
+      options.onReasoning?.(r);
+    }
+    for (const delta of batch.deltas) {
       full += delta;
       options.onDelta(delta);
     }
@@ -354,23 +525,25 @@ async function runPreviewChatStream(options: ByokChatStreamOptions): Promise<Byo
     for (;;) {
       const { value, done } = await reader.read();
       if (done) break;
-      accept(parser.push(decoder.decode(value, { stream: true })).deltas);
+      accept(parser.push(decoder.decode(value, { stream: true })));
       if (parser.done) {
         await reader.cancel().catch(() => undefined);
         break;
       }
     }
     if (!parser.done) {
-      accept(parser.push(decoder.decode()).deltas);
-      accept(parser.flush().deltas);
+      accept(parser.push(decoder.decode()));
+      accept(parser.flush());
     }
     const cancelled = Boolean(options.signal?.aborted);
-    if (!cancelled && !full.trim()) {
-      throw new Error(parser.error ?? "empty-response");
+    const normalized = splitPrefilledThink(full, reasoning);
+    if (!cancelled && !normalized.text.trim()) {
+      if (parser.error) throw new Error(parser.error);
+      if (!normalized.reasoning.trim()) throw new Error("empty-response");
     }
-    return { text: full, cancelled };
+    return { text: normalized.text, reasoning: normalized.reasoning, cancelled };
   } catch (error) {
-    if (isCancelledError(error, options.signal)) return { text: full, cancelled: true };
+    if (isCancelledError(error, options.signal)) return { text: full, reasoning, cancelled: true };
     throw error;
   } finally {
     options.signal?.removeEventListener("abort", onAbort);
@@ -378,27 +551,31 @@ async function runPreviewChatStream(options: ByokChatStreamOptions): Promise<Byo
 }
 
 /**
- * Stream one OpenAI-compatible chat completion. Native builds proxy through
- * the Rust command and cancel via `byok_ai_cancel_chat`; the browser preview
- * uses an explicit session-only key and never installs CORS workarounds.
+ * Stream one chat completion. Native builds proxy through the Rust command and
+ * cancel via `byok_ai_cancel_chat`; browser preview uses an explicit session key.
  */
 export async function runByokChatStream(
   options: ByokChatStreamOptions,
 ): Promise<ByokChatStreamResult> {
-  if (options.signal?.aborted) return { text: "", cancelled: true };
+  if (options.signal?.aborted) return { text: "", reasoning: "", cancelled: true };
   if (!isTauriEnv()) return runPreviewChatStream(options);
   const requestId = options.requestId ?? newRequestId();
   const channel = new Channel<string>();
   const parser = createSseDeltaParser();
   let full = "";
-  const accept = (deltas: readonly string[]) => {
-    for (const delta of deltas) {
+  let reasoning = "";
+  const accept = (batch: { readonly deltas: readonly string[]; readonly reasoningDeltas: readonly string[] }) => {
+    for (const r of batch.reasoningDeltas) {
+      reasoning += r;
+      options.onReasoning?.(r);
+    }
+    for (const delta of batch.deltas) {
       full += delta;
       options.onDelta(delta);
     }
   };
   channel.onmessage = (chunk) => {
-    accept(parser.push(chunk).deltas);
+    accept(parser.push(chunk));
   };
   const onAbort = () => {
     void invoke("byok_ai_cancel_chat", { requestId }).catch(() => undefined);
@@ -414,14 +591,16 @@ export async function runByokChatStream(
       },
       onChunk: channel,
     });
-    accept(parser.flush().deltas);
+    accept(parser.flush());
     const cancelled = Boolean(options.signal?.aborted);
-    if (!cancelled && !full.trim()) {
-      throw new Error(parser.error ?? "empty-response");
+    const normalized = splitPrefilledThink(full, reasoning);
+    if (!cancelled && !normalized.text.trim()) {
+      if (parser.error) throw new Error(parser.error);
+      if (!normalized.reasoning.trim()) throw new Error("empty-response");
     }
-    return { text: full, cancelled };
+    return { text: normalized.text, reasoning: normalized.reasoning, cancelled };
   } catch (error) {
-    if (isCancelledError(error, options.signal)) return { text: full, cancelled: true };
+    if (isCancelledError(error, options.signal)) return { text: full, reasoning, cancelled: true };
     throw error;
   } finally {
     options.signal?.removeEventListener("abort", onAbort);
@@ -458,12 +637,14 @@ export interface BookQaAgentOptions {
   readonly config?: ByokAiConfig;
   readonly signal?: AbortSignal;
   readonly onDelta?: (text: string) => void;
+  readonly onReasoning?: (text: string) => void;
   readonly onTrace?: (entry: BookQaToolTrace) => void;
   readonly onCitations?: (citations: readonly BookQaCitation[]) => void;
 }
 
 export interface BookQaAgentResult {
   readonly answer: string;
+  readonly reasoning: string;
   readonly citations: BookQaCitation[];
   readonly trace: BookQaToolTrace[];
   readonly cancelled: boolean;
@@ -498,6 +679,72 @@ export function extractBookQaTerms(question: string): string[] {
 
 function clip(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max)}…` : text;
+}
+
+function chapterNumberLabel(book: Book, spineIndex: number): number {
+  return linearChapterOrder(book, spineIndex) || (spineIndex + 1);
+}
+
+/**
+ * Pick readable candidate chapters without pinning full-book lookups to the
+ * end of the book: anti-spoiler mode focuses on chapters leading up to the
+ * reader's current position, while spoiler-allowed mode samples evenly across
+ * the whole book.
+ */
+export function selectSampledChapterPositions(
+  total: number,
+  targetCount: number,
+  allowSpoiler: boolean,
+): number[] {
+  if (total <= 0 || targetCount <= 0) return [];
+  if (total <= targetCount) {
+    return Array.from({ length: total }, (_, idx) => idx);
+  }
+  if (!allowSpoiler) {
+    const start = Math.max(0, total - targetCount);
+    return Array.from({ length: total - start }, (_, idx) => start + idx);
+  }
+  if (targetCount === 1) return [0];
+  const positions: number[] = [];
+  const seen = new Set<number>();
+  for (let i = 0; i < targetCount; i += 1) {
+    const pos = Math.round((i * (total - 1)) / (targetCount - 1));
+    if (!seen.has(pos)) {
+      seen.add(pos);
+      positions.push(pos);
+    }
+  }
+  return positions;
+}
+
+/**
+ * Keep only the citations the model actually referenced (`[E1]`, `[E2]`, ...)
+ * in its answer; when the model omitted explicit brackets, prefer actual search
+ * hits over fallback sampled chapters so jump pills stay faithful to the answer.
+ */
+export function selectReferencedCitations(
+  answer: string,
+  citations: readonly BookQaCitation[],
+  searchHitIds: ReadonlySet<string>,
+): BookQaCitation[] {
+  if (citations.length === 0) return [];
+  const byId = new Map(citations.map((item) => [item.id, item]));
+  const referenced: BookQaCitation[] = [];
+  const seen = new Set<string>();
+  for (const match of answer.matchAll(/\[E(\d+)\]/g)) {
+    const id = `E${match[1]}`;
+    const found = byId.get(id);
+    if (found && !seen.has(id)) {
+      seen.add(id);
+      referenced.push(found);
+    }
+  }
+  if (referenced.length > 0) return referenced;
+  if (searchHitIds.size > 0) {
+    const searchOnly = citations.filter((item) => searchHitIds.has(item.id));
+    if (searchOnly.length > 0) return searchOnly;
+  }
+  return [...citations];
 }
 
 /**
@@ -549,12 +796,22 @@ export async function runBookQaAgent(options: BookQaAgentOptions): Promise<BookQ
 
   const citations: BookQaCitation[] = [];
   const seen = new Set<string>();
-  const pushCitation = (spineIndex: number, charOffset: number, chapterTitle: string, snippet: string, text: string) => {
+  const searchHitIds = new Set<string>();
+  const pushCitation = (
+    spineIndex: number,
+    charOffset: number,
+    chapterTitle: string,
+    snippet: string,
+    text: string,
+    fromSearch = false,
+  ) => {
     const key = `${spineIndex}:${charOffset}`;
     if (seen.has(key)) return;
     seen.add(key);
+    const id = `E${citations.length + 1}`;
+    if (fromSearch) searchHitIds.add(id);
     citations.push({
-      id: `E${citations.length + 1}`,
+      id,
       spineIndex,
       chapterTitle,
       snippet,
@@ -574,7 +831,7 @@ export async function runBookQaAgent(options: BookQaAgentOptions): Promise<BookQ
     );
     record({
       tool: "read_chapter_slice",
-      detail: `#${hit.spineIndex + 1} @${hit.charOffset}`,
+      detail: `#${chapterNumberLabel(options.book, hit.spineIndex)} @${hit.charOffset}`,
     });
     pushCitation(
       hit.spineIndex,
@@ -582,42 +839,59 @@ export async function runBookQaAgent(options: BookQaAgentOptions): Promise<BookQ
       hit.chapterTitle,
       hit.snippet,
       slice.text || hit.snippet,
+      true,
     );
   }
 
-  // For broad overview questions or empty keyword matches, pull cached chapter recaps (if any)
-  // plus recent readable chapters up to maxIndex instead of only a single 1200-char slice.
+  // Pull cached chapter recaps (if any) for overview queries.
   const cachedNotes: string[] = [];
   if (overview && options.bookHash) {
     for (const ch of chapters) {
       const entry = getChapterRecap(options.bookHash, ch.spineIndex);
       if (entry?.summary.trim()) {
-        cachedNotes.push(`第 ${ch.spineIndex + 1} 章${entry.title ? `（${entry.title}）` : ""}：${entry.summary.trim()}`);
+        cachedNotes.push(`第 ${chapterNumberLabel(options.book, ch.spineIndex)} 章${entry.title ? `（${entry.title}）` : ""}：${entry.summary.trim()}`);
       }
     }
   }
-  if ((overview || citations.length === 0) && options.book.spine.length > 0) {
+  if ((overview || citations.length === 0) && chapters.length > 0) {
     const targetChapters = overview ? 4 : 3;
-    const recentSlices: Array<{ spineIndex: number; title: string; text: string }> = [];
-    const upper = Math.min(maxIndex, options.book.spine.length - 1);
-    for (let idx = upper; idx >= 0 && recentSlices.length < targetChapters; idx -= 1) {
-      if (options.signal?.aborted) break;
-      if (options.book.spine[idx]?.linear === false) continue;
-      const slice = await read_chapter_slice(options.book, idx, 0, 1400, scope).catch(() => null);
+    const sampledPositions = selectSampledChapterPositions(chapters.length, targetChapters, options.allowSpoiler);
+    const sampledSlices: Array<{ spineIndex: number; title: string; text: string }> = [];
+    const tried = new Set<number>();
+    const tryChapterAt = async (pos: number): Promise<boolean> => {
+      if (pos < 0 || pos >= chapters.length || tried.has(pos)) return false;
+      tried.add(pos);
+      const ch = chapters[pos];
+      if (!ch) return false;
+      const slice = await read_chapter_slice(options.book, ch.spineIndex, 0, 1400, scope).catch(() => null);
       if (slice && slice.text.trim().length >= 40) {
-        recentSlices.push({ spineIndex: idx, title: slice.chapterTitle, text: slice.text });
+        sampledSlices.push({ spineIndex: ch.spineIndex, title: slice.chapterTitle, text: slice.text });
+        return true;
+      }
+      return false;
+    };
+    for (const pos of sampledPositions) {
+      if (options.signal?.aborted || sampledSlices.length >= targetChapters) break;
+      const ok = await tryChapterAt(pos);
+      if (!ok) {
+        for (let delta = 1; delta < chapters.length && sampledSlices.length < targetChapters; delta += 1) {
+          if (await tryChapterAt(pos + delta)) break;
+          if (await tryChapterAt(pos - delta)) break;
+        }
       }
     }
-    recentSlices.reverse();
-    for (const item of recentSlices) {
-      record({ tool: "read_chapter_slice", detail: `#${item.spineIndex + 1} @0` });
-      pushCitation(item.spineIndex, 0, item.title, clip(item.text, 240), item.text);
+    sampledSlices.sort((a, b) => a.spineIndex - b.spineIndex);
+    for (const item of sampledSlices) {
+      record({ tool: "read_chapter_slice", detail: `#${chapterNumberLabel(options.book, item.spineIndex)} @0` });
+      pushCitation(item.spineIndex, 0, item.title, clip(item.text, 240), item.text, false);
     }
   }
-  options.onCitations?.(citations);
+  if (searchHitIds.size > 0) {
+    options.onCitations?.(citations.filter((item) => searchHitIds.has(item.id)));
+  }
 
   const chapterOutline = chapters.length > 0
-    ? chapters.slice(-24).map((ch) => `第 ${ch.spineIndex + 1} 章${ch.title ? `：${ch.title}` : ""}`).join("\n")
+    ? chapters.slice(-24).map((ch) => `第 ${chapterNumberLabel(options.book, ch.spineIndex)} 章${ch.title ? `：${ch.title}` : ""}`).join("\n")
     : undefined;
   const evidenceBlocks: string[] = [];
   if (cachedNotes.length > 0) {
@@ -626,7 +900,7 @@ export async function runBookQaAgent(options: BookQaAgentOptions): Promise<BookQ
   if (citations.length > 0) {
     evidenceBlocks.push(
       citations.map((citation) =>
-        `[${citation.id}] 第 ${citation.spineIndex + 1} 章${citation.chapterTitle ? `（${citation.chapterTitle}）` : ""}\n${citation.text}`,
+        `[${citation.id}] 第 ${chapterNumberLabel(options.book, citation.spineIndex)} 章${citation.chapterTitle ? `（${citation.chapterTitle}）` : ""}\n${citation.text}`,
       ).join("\n\n"),
     );
   }
@@ -646,10 +920,14 @@ export async function runBookQaAgent(options: BookQaAgentOptions): Promise<BookQ
     config: options.config,
     signal: options.signal,
     onDelta: (delta) => options.onDelta?.(delta),
+    onReasoning: (delta) => options.onReasoning?.(delta),
   });
+  const finalCitations = selectReferencedCitations(streamed.text, citations, searchHitIds);
+  options.onCitations?.(finalCitations);
   return {
     answer: streamed.text,
-    citations,
+    reasoning: streamed.reasoning,
+    citations: finalCitations,
     trace,
     cancelled: streamed.cancelled,
   };

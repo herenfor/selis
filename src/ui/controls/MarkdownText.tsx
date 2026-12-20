@@ -6,12 +6,20 @@ export interface MarkdownTextProps {
   readonly className?: string;
 }
 
+type TableAlign = "left" | "center" | "right" | null;
+
 type Block =
   | { readonly kind: "heading"; readonly text: string }
   | { readonly kind: "ul"; readonly items: readonly string[] }
   | { readonly kind: "ol"; readonly items: readonly string[] }
   | { readonly kind: "quote"; readonly lines: readonly string[] }
   | { readonly kind: "code"; readonly text: string }
+  | {
+    readonly kind: "table";
+    readonly headers: readonly string[];
+    readonly alignments: readonly TableAlign[];
+    readonly rows: readonly (readonly string[])[];
+  }
   | { readonly kind: "hr" }
   | { readonly kind: "p"; readonly lines: readonly string[] };
 
@@ -22,6 +30,64 @@ const OL_ITEM_RE = /^\s*\d+[.)、]\s+(.+)$/;
 const QUOTE_RE = /^\s*>\s?(.*)$/;
 const HR_RE = /^\s*(?:---+|___+|\*\*\*+)\s*$/;
 const FENCE_RE = /^\s*```/;
+const TABLE_DELIM_CELL_RE = /^:?-{2,}:?$/;
+
+function splitTableCells(line: string): string[] | null {
+  if (!line.includes("|")) return null;
+  let body = line.trim();
+  if (body.startsWith("|")) body = body.slice(1);
+  if (body.endsWith("|") && !body.endsWith("\\|")) body = body.slice(0, -1);
+  const cells: string[] = [];
+  let current = "";
+  for (let idx = 0; idx < body.length; idx += 1) {
+    if (body[idx] === "\\" && body[idx + 1] === "|") {
+      current += "|";
+      idx += 1;
+    } else if (body[idx] === "|") {
+      cells.push(current.trim());
+      current = "";
+    } else {
+      current += body[idx];
+    }
+  }
+  cells.push(current.trim());
+  return cells.length >= 2 || (line.trim().startsWith("|") && line.trim().endsWith("|") && cells.length >= 1)
+    ? cells
+    : null;
+}
+
+function parseTableSeparator(line: string): TableAlign[] | null {
+  const cells = splitTableCells(line);
+  if (!cells || cells.length === 0) return null;
+  const alignments: TableAlign[] = [];
+  for (const cell of cells) {
+    const clean = cell.replace(/\s+/g, "");
+    if (!TABLE_DELIM_CELL_RE.test(clean)) return null;
+    const left = clean.startsWith(":");
+    const right = clean.endsWith(":");
+    if (left && right) alignments.push("center");
+    else if (right) alignments.push("right");
+    else if (left) alignments.push("left");
+    else alignments.push(null);
+  }
+  return alignments;
+}
+
+function isTableStart(lines: readonly string[], index: number): boolean {
+  if (index + 1 >= lines.length) return false;
+  const headers = splitTableCells(lines[index]);
+  if (!headers) return false;
+  const sep = parseTableSeparator(lines[index + 1]);
+  return Boolean(sep && sep.length === headers.length);
+}
+
+function normalizeTableRow(cells: readonly string[], width: number): string[] {
+  const row: string[] = [];
+  for (let col = 0; col < width; col += 1) {
+    row.push(cells[col] ?? "");
+  }
+  return row;
+}
 
 function parseBlocks(source: string): Block[] {
   const lines = source.replace(/\r\n?/g, "\n").split("\n");
@@ -106,6 +172,34 @@ function parseBlocks(source: string): Block[] {
       continue;
     }
 
+    if (isTableStart(lines, i)) {
+      const headers = splitTableCells(lines[i])!;
+      const alignments = parseTableSeparator(lines[i + 1])!;
+      i += 2;
+      const rows: string[][] = [];
+      while (i < lines.length) {
+        const cur = lines[i];
+        const curTrim = cur.trim();
+        if (
+          !curTrim
+          || FENCE_RE.test(cur)
+          || HR_RE.test(cur)
+          || HEADING_RE.test(curTrim)
+          || QUOTE_RE.test(cur)
+          || UL_ITEM_RE.test(cur)
+          || OL_ITEM_RE.test(cur)
+        ) {
+          break;
+        }
+        const cells = splitTableCells(cur);
+        if (!cells) break;
+        rows.push(normalizeTableRow(cells, headers.length));
+        i += 1;
+      }
+      blocks.push({ kind: "table", headers, alignments, rows });
+      continue;
+    }
+
     const paraLines: string[] = [];
     while (i < lines.length) {
       const cur = lines[i];
@@ -119,6 +213,7 @@ function parseBlocks(source: string): Block[] {
         || QUOTE_RE.test(cur)
         || UL_ITEM_RE.test(cur)
         || OL_ITEM_RE.test(cur)
+        || isTableStart(lines, i)
       ) {
         break;
       }
@@ -311,6 +406,41 @@ export function MarkdownText({ content, className = "" }: MarkdownTextProps) {
               <pre key={key} className="ui-md-codeblock">
                 <code>{block.text}</code>
               </pre>
+            );
+          case "table":
+            return (
+              <div key={key} className="ui-md-table-wrap">
+                <table className="ui-md-table">
+                  <thead>
+                    <tr>
+                      {block.headers.map((cell, colIndex) => (
+                        <th
+                          key={`${key}-h-${colIndex}`}
+                          style={block.alignments[colIndex] ? { textAlign: block.alignments[colIndex]! } : undefined}
+                        >
+                          {renderInline(cell, `${key}-h-${colIndex}`)}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  {block.rows.length > 0 && (
+                    <tbody>
+                      {block.rows.map((row, rowIndex) => (
+                        <tr key={`${key}-r-${rowIndex}`}>
+                          {row.map((cell, colIndex) => (
+                            <td
+                              key={`${key}-r-${rowIndex}-c-${colIndex}`}
+                              style={block.alignments[colIndex] ? { textAlign: block.alignments[colIndex]! } : undefined}
+                            >
+                              {renderInline(cell, `${key}-r-${rowIndex}-c-${colIndex}`)}
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  )}
+                </table>
+              </div>
             );
           case "hr":
             return <hr key={key} className="ui-md-hr" />;

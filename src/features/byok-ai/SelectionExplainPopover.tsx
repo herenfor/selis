@@ -53,6 +53,7 @@ export function SelectionExplainPopover({
   const { t, locale } = useUiText();
   const [mode, setMode] = useState<ExplainMode>("plain");
   const [answer, setAnswer] = useState("");
+  const [reasoning, setReasoning] = useState("");
   const [fromCache, setFromCache] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -80,6 +81,7 @@ export function SelectionExplainPopover({
     abortRef.current = null;
     setError(null);
     setAnswer("");
+    setReasoning("");
     setFromCache(false);
     const cached = getCachedSelectionExplain(bookHash, selectedText, mode);
     if (cached) {
@@ -120,9 +122,14 @@ export function SelectionExplainPopover({
             full += delta;
             if (active) setAnswer((previous) => previous + delta);
           },
+          onReasoning: (delta) => {
+            if (active) setReasoning((previous) => previous + delta);
+          },
         });
         if (!active) return;
+        if (result.reasoning) setReasoning(result.reasoning);
         if (!result.cancelled && result.text.trim()) {
+          setAnswer(result.text);
           cacheSelectionExplain(bookHash, selectedText, mode, result.text);
         }
       } catch (caught) {
@@ -228,7 +235,13 @@ export function SelectionExplainPopover({
         ))}
       </div>
       <div className="byok-explain-answer" aria-live="polite">
-        {busy && !answer ? <p className="byok-ai-hint">{t("byokAi.selection.loading")}</p> : null}
+        {reasoning && (
+          <details className="byok-ai-thinking">
+            <summary>{busy && !answer ? t("byokAi.thinking.streaming") : t("byokAi.thinking.label")}</summary>
+            <p className="byok-ai-thinking-body">{reasoning}</p>
+          </details>
+        )}
+        {busy && !answer && !reasoning ? <p className="byok-ai-hint">{t("byokAi.selection.loading")}</p> : null}
         {answer ? <MarkdownText content={answer} /> : null}
         {fromCache && <div className="byok-ai-cache-note">{t("byokAi.selection.cached")}</div>}
       </div>

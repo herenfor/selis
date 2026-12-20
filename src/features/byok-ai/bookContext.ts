@@ -1,6 +1,6 @@
 import { spineItemPath } from "../../core/book";
 import { extractSearchText } from "../../core/corpus";
-import { splitHref } from "../../core/paths";
+import { normalizePath, resolvePath, splitHref } from "../../core/paths";
 import type { Book, TocNode } from "../../core/types";
 
 /** Hard spoiler boundary for every local text tool. */
@@ -55,18 +55,49 @@ function decodeBytes(data: Uint8Array): string {
   return new TextDecoder("utf-8").decode(data);
 }
 
-function normalizedPath(book: Book, path: string): string {
-  return book.archiveReferences ? path : splitHref(path).path;
+function decodeSafely(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+function resolveTocNodePath(book: Book, href: string): string[] {
+  const trimmed = href.trim();
+  if (!trimmed) return [];
+  const candidates: string[] = [];
+  if (book.archiveReferences) {
+    // resolveTocHrefs stores archive-root hrefs (often starting with "/"); try root first
+    // before falling back to OPF-relative resolution for raw synthetic TOC entries.
+    const rootHref = trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+    const fromRoot = book.archiveReferences.resolve("", rootHref).path;
+    if (fromRoot) candidates.push(fromRoot);
+    const fromOpf = book.archiveReferences.resolve(book.opfPath, trimmed).path;
+    if (fromOpf && fromOpf !== fromRoot) candidates.push(fromOpf);
+    return candidates;
+  }
+  const rawPath = splitHref(trimmed).path;
+  if (!rawPath) return [];
+  const direct = normalizePath(rawPath);
+  if (direct) candidates.push(direct);
+  const decoded = normalizePath(decodeSafely(rawPath));
+  if (decoded && !candidates.includes(decoded)) candidates.push(decoded);
+  const fromOpf = resolvePath(book.opfPath, rawPath);
+  if (fromOpf && !candidates.includes(fromOpf)) candidates.push(fromOpf);
+  return candidates;
 }
 
 function tocTitleFor(book: Book, path: string): string {
-  const target = normalizedPath(book, path);
+  const target = book.archiveReferences ? path : normalizePath(splitHref(path).path);
+  const targetDecoded = decodeSafely(target);
   const visit = (nodes: readonly TocNode[]): string | undefined => {
     for (const node of nodes) {
-      const nodePath = book.archiveReferences
-        ? book.archiveReferences.resolve(book.opfPath, node.href).path
-        : splitHref(node.href).path;
-      if (nodePath === target && node.label.trim()) return node.label.trim();
+      if (!node.disabled && node.href) {
+        const candidates = resolveTocNodePath(book, node.href);
+        const matched = candidates.some((candidate) => candidate === target || decodeSafely(candidate) === targetDecoded);
+        if (matched && node.label.trim()) return node.label.trim();
+      }
       const nested = visit(node.children);
       if (nested) return nested;
     }
@@ -76,6 +107,36 @@ function tocTitleFor(book: Book, path: string): string {
   if (found) return found;
   const base = target.split("/").pop() ?? target;
   return base.replace(/\.[^.]+$/, "");
+}
+
+/** Whether a spine item is a normal readable chapter (`linear !== false`). */
+export function isLinearChapter(book: Book, spineIndex: number): boolean {
+  if (!Number.isInteger(spineIndex) || spineIndex < 0 || spineIndex >= book.spine.length) return false;
+  return book.spine[spineIndex]?.linear !== false;
+}
+
+/** 1-based display order among readable linear chapters (0 if non-linear or out of range). */
+export function linearChapterOrder(book: Book, spineIndex: number): number {
+  if (!isLinearChapter(book, spineIndex)) return 0;
+  let order = 0;
+  for (let i = 0; i <= spineIndex; i += 1) {
+    if (book.spine[i]?.linear !== false) order += 1;
+  }
+  return order;
+}
+
+/** Compact NUL-separated extracted corpus text so raw XHTML indentation/blank lines never waste LLM tokens. */
+export function compactExtractedText(raw: string): string {
+  const blocks = raw
+    .split("\u0000")
+    .map((block) => block
+      .replace(/\r\n?/g, "\n")
+      .split("\n")
+      .map((line) => line.replace(/[ \t\u00a0]+/g, " ").trim())
+      .filter(Boolean)
+      .join(" "))
+    .filter(Boolean);
+  return blocks.join("\n");
 }
 
 export function chapterTitleAt(book: Book, spineIndex: number): string {
@@ -109,8 +170,7 @@ async function loadChapterPlainText(book: Book, spineIndex: number): Promise<str
     const source = decodeBytes(loaded.data);
     try {
       const visible = await extractSearchText(source);
-      // Corpus uses NUL block boundaries; replacing them one-for-one keeps offsets stable.
-      return visible.replace(/\u0000/g, "\n");
+      return compactExtractedText(visible);
     } catch {
       return "";
     }
@@ -150,16 +210,17 @@ function assertChapterAllowed(book: Book, spineIndex: number, scope?: BookToolSc
   }
 }
 
-/** Lightweight table of contents, bounded by the spoiler-safe maximum. */
+/** Lightweight table of contents (readable linear chapters only), bounded by the spoiler-safe maximum. */
 export function list_chapters(book: Book, maxSpineIndex: number, scope?: BookToolScope): ChapterSummary[] {
   const max = clampMaxSpineIndex(book, maxSpineIndex, scope);
   if (max < 0) return [];
   const chapters: ChapterSummary[] = [];
   for (let index = 0; index <= max; index += 1) {
+    if (!isLinearChapter(book, index)) continue;
     chapters.push({
       spineIndex: index,
       title: chapterTitleAt(book, index),
-      linear: book.spine[index].linear,
+      linear: true,
     });
   }
   return chapters;
@@ -200,6 +261,7 @@ export async function search_book(
   const tokens = needle.split(/\s+/u).filter(Boolean);
   const hits: BookSearchHit[] = [];
   for (let index = 0; index <= max; index += 1) {
+    if (!isLinearChapter(book, index)) continue;
     const title = chapterTitleAt(book, index);
     const titleLower = title.toLowerCase();
     const plain = await loadChapterPlainText(book, index);

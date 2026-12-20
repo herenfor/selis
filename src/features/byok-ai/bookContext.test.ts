@@ -1,10 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { loadBook } from "../../core/book";
+import { ArchiveReferences } from "../../core/archiveReferences";
+import type { Book, ManifestItem, Resource } from "../../core/types";
 import { buildEpub } from "../../test/fixtures";
 import {
   BookContextError,
   chapterTitleAt,
   clampMaxSpineIndex,
+  compactExtractedText,
+  isLinearChapter,
+  linearChapterOrder,
   list_chapters,
   read_chapter_slice,
   read_chapter_text,
@@ -73,5 +78,73 @@ describe("book context tools", () => {
     expect(slice.truncated).toBe(true);
     const offsetSlice = await read_chapter_slice(book, 0, 2, 4, scope);
     expect(slice.text.slice(2, 6)).toBe(offsetSlice.text);
+  });
+
+  it("matches EPUB TOC titles with OEBPS/archiveReferences paths and excludes linear=no nav chapters", async () => {
+    const resources = new Map<string, Resource>([
+      [
+        "OEBPS/Text/part0001.xhtml",
+        {
+          path: "OEBPS/Text/part0001.xhtml",
+          data: new TextEncoder().encode(
+            `<html><body><p>\n    第一段内容，\n    含多余缩进。\n</p>\n\n<p>   </p>\n<p>第二段关键字：灯塔。</p></body></html>`,
+          ),
+          mediaType: "application/xhtml+xml",
+          loaded: true,
+        },
+      ],
+      [
+        "OEBPS/nav.xhtml",
+        {
+          path: "OEBPS/nav.xhtml",
+          data: new TextEncoder().encode("<html><body><nav><p>目录 灯塔 关键字</p></nav></body></html>"),
+          mediaType: "application/xhtml+xml",
+          loaded: true,
+        },
+      ],
+    ]);
+    const manifest = new Map<string, ManifestItem>([
+      ["p1", { id: "p1", href: "Text/part0001.xhtml", mediaType: "application/xhtml+xml", properties: [] }],
+      ["nav", { id: "nav", href: "nav.xhtml", mediaType: "application/xhtml+xml", properties: ["nav"] }],
+    ]);
+    const references = new ArchiveReferences(resources);
+    const book: Book = {
+      version: 3,
+      opfPath: "OEBPS/content.opf",
+      metadata: { title: "灯塔记", identifier: "urn:test:nav", language: "zh" },
+      manifest,
+      spine: [
+        { idref: "p1", linear: true },
+        { idref: "nav", linear: false },
+      ],
+      guide: [],
+      toc: [{ label: "序章 · 海边灯塔", href: references.href("OEBPS/Text/part0001.xhtml", "sec1"), children: [] }],
+      resources,
+      archiveReferences: references,
+      fixedLayout: false,
+      issues: [],
+      drmProtected: false,
+    };
+
+    // Must read the TOC label instead of falling back to "part0001".
+    expect(chapterTitleAt(book, 0)).toBe("序章 · 海边灯塔");
+    expect(isLinearChapter(book, 0)).toBe(true);
+    expect(isLinearChapter(book, 1)).toBe(false);
+    expect(linearChapterOrder(book, 0)).toBe(1);
+    expect(linearChapterOrder(book, 1)).toBe(0);
+
+    // list_chapters and search_book must never expose linear="no" nav items.
+    const listed = list_chapters(book, 99, { currentSpineIndex: 0, allowSpoiler: true });
+    expect(listed.map((c) => c.spineIndex)).toEqual([0]);
+    expect(listed[0]?.title).toBe("序章 · 海边灯塔");
+
+    const hits = await search_book(book, "灯塔", 99, 10, { currentSpineIndex: 0, allowSpoiler: true });
+    expect(hits.map((h) => h.spineIndex)).toEqual([0]);
+
+    // Extracted text collapses raw XHTML newlines/indentation so no empty \n\n lines waste tokens.
+    const plain = await read_chapter_text(book, 0, { currentSpineIndex: 0, allowSpoiler: false });
+    expect(plain).not.toContain("\n\n");
+    expect(plain).toBe("第一段内容， 含多余缩进。\n第二段关键字：灯塔。");
+    expect(compactExtractedText("\n  A \n  B \u0000 \n \u0000  C  ")).toBe("A B\nC");
   });
 });

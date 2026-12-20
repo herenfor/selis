@@ -583,6 +583,61 @@
   font-size: var(--fs-micro);
 }
 
+.byok-ai-thinking {
+  padding: 6px 8px;
+  border: var(--hairline) solid color-mix(in srgb, var(--panel-border) 70%, transparent);
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--fg) 4%, transparent);
+  color: var(--muted);
+  font-size: var(--fs-caption);
+}
+
+.byok-ai-thinking > summary {
+  cursor: pointer;
+  user-select: none;
+  font-size: var(--fs-micro);
+  font-weight: 500;
+}
+
+.byok-ai-thinking-body {
+  margin: 6px 0 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  line-height: 1.5;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.byok-ai-recap-history {
+  display: grid;
+  gap: 6px;
+}
+
+.byok-ai-recap-history-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.byok-ai-recap-history-list {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+
+.byok-ai-history-chip {
+  flex: none;
+  gap: 5px;
+  font-size: var(--fs-micro);
+}
+
+.byok-ai-history-sub {
+  color: var(--muted);
+  font-weight: 400;
+}
+
 /* Mobile: the drawer becomes a bottom sheet sliding from below. */
 @media (max-width: 640px) {
   .byok-ai-drawer {

@@ -5,7 +5,7 @@ import { useUiText } from "../../ui/localization/UiLanguageProvider";
 import { menuCloseMs, useExitPresence } from "../../ui/menuMotion";
 import { CheckIcon, CloseIcon, SparklesIcon } from "../../ui/readerIcons";
 import { useDismissLayer } from "../../ui/useDismissLayer";
-import { chapterTitleAt, read_chapter_text } from "./bookContext";
+import { chapterTitleAt, isLinearChapter, linearChapterOrder, read_chapter_text } from "./bookContext";
 import {
   runBookQaAgent,
   runByokChatStream,
@@ -21,13 +21,18 @@ import {
   buildQuickRecapMessages,
 } from "./prompts";
 import {
+  MAX_RECAP_CHAPTER_INPUT_CHARS,
+  appendBookRecapHistory,
   clearBookQaTurns,
+  clearBookRecapHistory,
   estimateFullRecapWork,
   getBookQaTurns,
+  getBookRecapHistory,
   getChapterRecap,
   saveBookQaTurns,
   saveChapterRecap,
   type StoredQaTurn,
+  type StoredRecapEntry,
 } from "./recapCache";
 import "./byokAi.css";
 
@@ -48,6 +53,7 @@ interface QaTurn {
   readonly id: string;
   readonly question: string;
   readonly answer: string;
+  readonly reasoning?: string;
   readonly citations: readonly BookQaCitation[];
   readonly trace: readonly BookQaToolTrace[];
   readonly streaming: boolean;
@@ -63,20 +69,38 @@ function formatWan(chars: number): string {
   return Math.max(0.1, wan).toFixed(1);
 }
 
+function quickRecapIndices(book: Book, currentSpineIndex: number): number[] {
+  const last = book.spine.length - 1;
+  if (last < 0) return [];
+  const boundary = Math.max(0, Math.min(last, Math.floor(currentSpineIndex)));
+  const indices: number[] = [];
+  for (let index = boundary; index >= 0 && indices.length < QUICK_RECAP_CHAPTERS; index -= 1) {
+    if (isLinearChapter(book, index)) indices.push(index);
+  }
+  indices.reverse();
+  return indices;
+}
+
 function fullRecapIndices(book: Book, currentSpineIndex: number): number[] {
   const last = book.spine.length - 1;
   if (last < 0) return [];
   const boundary = Math.max(0, Math.min(last, Math.floor(currentSpineIndex)));
   const indices: number[] = [];
   for (let index = 0; index <= boundary; index += 1) {
-    if (book.spine[index]?.linear !== false) indices.push(index);
+    if (isLinearChapter(book, index)) indices.push(index);
   }
   return indices;
 }
 
 function chapterLabel(t: ReturnType<typeof useUiText>["t"], book: Book, spineIndex: number): string {
   const title = chapterTitleAt(book, spineIndex);
-  return title || t("readerMisc.chapterN", { n: spineIndex + 1 });
+  if (title) return title;
+  const order = linearChapterOrder(book, spineIndex) || (spineIndex + 1);
+  return t("readerMisc.chapterN", { n: order });
+}
+
+function clipLabel(text: string, max = 18): string {
+  return text.length > max ? `${text.slice(0, max)}…` : text;
 }
 
 function loadQaTurns(bookHash: string): QaTurn[] {
@@ -126,14 +150,20 @@ export function ByokAiDrawer({
 }: ByokAiDrawerProps) {
   const { t, locale } = useUiText();
   const [tab, setTab] = useState<DrawerTab>("recap");
-  const [recapText, setRecapText] = useState("");
+  const [recapHistory, setRecapHistory] = useState<StoredRecapEntry[]>(() => getBookRecapHistory(bookHash));
+  const [activeRecapId, setActiveRecapId] = useState<string | null>(() => getBookRecapHistory(bookHash).at(-1)?.id ?? null);
+  const [recapText, setRecapText] = useState(() => getBookRecapHistory(bookHash).at(-1)?.text ?? "");
+  const [recapReasoning, setRecapReasoning] = useState("");
   const [recapError, setRecapError] = useState<string | null>(null);
   const [recapBusy, setRecapBusy] = useState<RecapBusy>(null);
-  const [activeRecapKind, setActiveRecapKind] = useState<"quick" | "full">("quick");
+  const [activeRecapKind, setActiveRecapKind] = useState<"quick" | "full">(
+    () => getBookRecapHistory(bookHash).at(-1)?.kind ?? "quick",
+  );
   const [recapProgress, setRecapProgress] = useState<{ current: number; total: number } | null>(null);
   const [confirmFull, setConfirmFull] = useState(false);
   const [, setCacheVersion] = useState(0);
   const recapAbortRef = useRef<AbortController | null>(null);
+  const recapSeqRef = useRef(0);
 
   const [spoilerMode, setSpoilerMode] = useState(false);
   const [turns, setTurns] = useState<QaTurn[]>(() => loadQaTurns(bookHash));
@@ -148,12 +178,17 @@ export function ByokAiDrawer({
     qaAbortRef.current?.abort();
     qaAbortRef.current = null;
     const restored = loadQaTurns(bookHash);
+    const restoredRecaps = getBookRecapHistory(bookHash);
+    const latestRecap = restoredRecaps.at(-1) ?? null;
     turnSequenceRef.current = Math.max(turnSequenceRef.current, restored.length);
     setTab("recap");
-    setRecapText("");
+    setRecapHistory(restoredRecaps);
+    setActiveRecapId(latestRecap?.id ?? null);
+    setRecapText(latestRecap?.text ?? "");
+    setRecapReasoning("");
     setRecapError(null);
     setRecapBusy(null);
-    setActiveRecapKind("quick");
+    setActiveRecapKind(latestRecap?.kind ?? "quick");
     setRecapProgress(null);
     setConfirmFull(false);
     setSpoilerMode(false);
@@ -185,25 +220,66 @@ export function ByokAiDrawer({
     setRecapBusy(null);
   }, []);
 
+  const recordCompletedRecap = useCallback((kind: "quick" | "full", text: string): void => {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    const entry: StoredRecapEntry = {
+      id: `recap-${Date.now()}-${++recapSeqRef.current}`,
+      kind,
+      upToSpineIndex: spineIndex,
+      chapterTitle: chapterLabel(t, book, spineIndex),
+      text: trimmed,
+      createdAtMs: Date.now(),
+    };
+    const next = appendBookRecapHistory(bookHash, entry);
+    setRecapHistory(next);
+    setActiveRecapId(entry.id);
+    setCacheVersion((version) => version + 1);
+  }, [book, bookHash, spineIndex, t]);
+
+  const selectRecapHistoryEntry = useCallback((entry: StoredRecapEntry): void => {
+    if (recapBusy) return;
+    setActiveRecapId(entry.id);
+    setActiveRecapKind(entry.kind);
+    setRecapText(entry.text);
+    setRecapReasoning("");
+    setRecapError(null);
+  }, [recapBusy]);
+
+  const clearRecaps = useCallback((): void => {
+    recapAbortRef.current?.abort();
+    recapAbortRef.current = null;
+    setRecapBusy(null);
+    setRecapHistory([]);
+    setActiveRecapId(null);
+    setRecapText("");
+    setRecapReasoning("");
+    setRecapError(null);
+    clearBookRecapHistory(bookHash);
+  }, [bookHash]);
+
   const runQuickRecap = async (): Promise<void> => {
     if (recapBusy) return;
     const controller = new AbortController();
     recapAbortRef.current = controller;
     setActiveRecapKind("quick");
+    setActiveRecapId(null);
     setRecapBusy("quick");
     setRecapText("");
+    setRecapReasoning("");
     setRecapError(null);
     setConfirmFull(false);
     setRecapProgress(null);
     const scope = { currentSpineIndex: spineIndex, allowSpoiler: false };
     try {
-      const start = Math.max(0, spineIndex - (QUICK_RECAP_CHAPTERS - 1));
+      const indices = quickRecapIndices(book, spineIndex);
       const excerpts: string[] = [];
-      for (let index = start; index <= spineIndex; index += 1) {
+      for (const index of indices) {
         if (controller.signal.aborted) return;
         const text = await read_chapter_text(book, index, scope).catch(() => "");
         if (text.trim()) {
-          excerpts.push(`Chapter ${index + 1} (${chapterLabel(t, book, index)})\n${text.slice(0, MAX_CHAPTER_PROMPT_CHARS)}`);
+          const order = linearChapterOrder(book, index) || (index + 1);
+          excerpts.push(`Chapter ${order} (${chapterLabel(t, book, index)})\n${text.slice(0, MAX_CHAPTER_PROMPT_CHARS)}`);
         }
       }
       if (controller.signal.aborted) return;
@@ -219,8 +295,15 @@ export function ByokAiDrawer({
         config,
         signal: controller.signal,
         onDelta: (delta) => setRecapText((previous) => previous + delta),
+        onReasoning: (delta) => setRecapReasoning((previous) => previous + delta),
       });
-      if (!result.cancelled && result.text) setRecapText(result.text);
+      if (!result.cancelled) {
+        if (result.reasoning) setRecapReasoning(result.reasoning);
+        if (result.text) {
+          setRecapText(result.text);
+          recordCompletedRecap("quick", result.text);
+        }
+      }
     } catch (error) {
       if (!controller.signal.aborted) setRecapError(byokAiErrorText(t, error));
     } finally {
@@ -237,8 +320,10 @@ export function ByokAiDrawer({
     const controller = new AbortController();
     recapAbortRef.current = controller;
     setActiveRecapKind("full");
+    setActiveRecapId(null);
     setRecapBusy("full");
     setRecapText("");
+    setRecapReasoning("");
     setRecapError(null);
     const scope = { currentSpineIndex: spineIndex, allowSpoiler: false };
     try {
@@ -258,11 +343,10 @@ export function ByokAiDrawer({
               ctx: bookPromptContextFrom(book, spineIndex, locale),
               chapterIndex: index,
               chapterTitle: title,
-              text: text.slice(0, 6000),
+              text: text.slice(0, MAX_RECAP_CHAPTER_INPUT_CHARS),
             }),
             config,
             signal: controller.signal,
-            maxTokens: 400,
             onDelta: (delta) => { summary += delta; },
           });
           if (result.cancelled) return;
@@ -284,8 +368,9 @@ export function ByokAiDrawer({
       const cachedSummaries = indices
         .map((index) => {
           const entry = getChapterRecap(bookHash, index);
+          const order = linearChapterOrder(book, index) || (index + 1);
           return entry
-            ? `Chapter ${index + 1}${entry.title ? ` (${entry.title})` : ""}\n${entry.summary}`
+            ? `Chapter ${order}${entry.title ? ` (${entry.title})` : ""}\n${entry.summary}`
             : "";
         })
         .filter(Boolean)
@@ -300,8 +385,15 @@ export function ByokAiDrawer({
           config,
           signal: controller.signal,
           onDelta: (delta) => setRecapText((previous) => previous + delta),
+          onReasoning: (delta) => setRecapReasoning((previous) => previous + delta),
         });
-        if (!result.cancelled && result.text) setRecapText(result.text);
+        if (!result.cancelled) {
+          if (result.reasoning) setRecapReasoning(result.reasoning);
+          if (result.text) {
+            setRecapText(result.text);
+            recordCompletedRecap("full", result.text);
+          }
+        }
       }
     } catch (error) {
       if (!controller.signal.aborted) setRecapError(byokAiErrorText(t, error));
@@ -386,6 +478,9 @@ export function ByokAiDrawer({
           streamedAnswer += delta;
           update((turn) => ({ ...turn, answer: turn.answer + delta }));
         },
+        onReasoning: (delta) => {
+          update((turn) => ({ ...turn, reasoning: (turn.reasoning ?? "") + delta }));
+        },
         onTrace: (entry) => update((turn) => ({ ...turn, trace: [...turn.trace, entry] })),
         onCitations: (citations) => update({ citations: [...citations] }),
       });
@@ -394,6 +489,7 @@ export function ByokAiDrawer({
         id,
         question: trimmed,
         answer: finalAnswer,
+        reasoning: result.reasoning || undefined,
         citations: result.citations,
         trace: result.trace,
         streaming: false,
@@ -553,10 +649,56 @@ export function ByokAiDrawer({
 
             {recapError && <p className="byok-ai-error" role="alert">{recapError}</p>}
 
+            {recapHistory.length > 0 && (
+              <div className="byok-ai-recap-history">
+                <div className="byok-ai-recap-history-head">
+                  <span className="byok-ai-hint">{t("byokAi.recap.history", { count: recapHistory.length })}</span>
+                  {!recapBusy && (
+                    <button
+                      type="button"
+                      className="ui-text-btn is-muted byok-ai-clear-qa"
+                      onClick={clearRecaps}
+                    >
+                      {t("byokAi.recap.history.clear")}
+                    </button>
+                  )}
+                </div>
+                <div className="byok-ai-recap-history-list" role="list">
+                  {[...recapHistory].reverse().map((entry) => {
+                    const kindLabel = entry.kind === "full"
+                      ? t("byokAi.recap.kind.full")
+                      : t("byokAi.recap.kind.quick");
+                    const isSelected = entry.id === activeRecapId;
+                    return (
+                      <button
+                        key={entry.id}
+                        type="button"
+                        role="listitem"
+                        className={`ui-chip byok-ai-history-chip${isSelected ? " is-active" : ""}`}
+                        aria-pressed={isSelected}
+                        disabled={recapBusy !== null}
+                        title={`${kindLabel} · ${entry.chapterTitle}`}
+                        onClick={() => selectRecapHistoryEntry(entry)}
+                      >
+                        <span>{kindLabel}</span>
+                        {entry.chapterTitle && <span className="byok-ai-history-sub">{clipLabel(entry.chapterTitle, 12)}</span>}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             <div className="byok-ai-answer" aria-live="polite">
+              {recapReasoning && (
+                <details className="byok-ai-thinking">
+                  <summary>{recapBusy && !recapText ? t("byokAi.thinking.streaming") : t("byokAi.thinking.label")}</summary>
+                  <p className="byok-ai-thinking-body">{recapReasoning}</p>
+                </details>
+              )}
               {recapText
                 ? <MarkdownText content={recapText} />
-                : (!recapBusy && !recapError && <p className="byok-ai-empty">{t("byokAi.recap.empty")}</p>)}
+                : (!recapBusy && !recapError && !recapReasoning && <p className="byok-ai-empty">{t("byokAi.recap.empty")}</p>)}
             </div>
           </section>
         )}
@@ -612,24 +754,36 @@ export function ByokAiDrawer({
                   </div>
                   <div className="byok-ai-turn-assistant">
                     <span className="byok-ai-role">{t("byokAi.qa.assistant")}</span>
+                    {turn.reasoning && (
+                      <details className="byok-ai-thinking">
+                        <summary>{turn.streaming && !turn.answer ? t("byokAi.thinking.streaming") : t("byokAi.thinking.label")}</summary>
+                        <p className="byok-ai-thinking-body">{turn.reasoning}</p>
+                      </details>
+                    )}
                     {turn.answer
                       ? <MarkdownText content={turn.answer} className="byok-ai-answer-text" />
                       : turn.streaming
-                        ? <p className="byok-ai-hint">{t("byokAi.recap.streaming")}</p>
-                        : (!turn.error && <p className="byok-ai-hint">{t("byokAi.error.cancelled")}</p>)}
+                        ? (!turn.reasoning && <p className="byok-ai-hint">{t("byokAi.recap.streaming")}</p>)
+                        : (!turn.error && !turn.reasoning && <p className="byok-ai-hint">{t("byokAi.error.cancelled")}</p>)}
                     {turn.citations.length > 0 && (
                       <div className="byok-ai-citations" aria-label={t("byokAi.qa.citations")}>
-                        {turn.citations.map((citation) => (
-                          <button
-                            key={citation.id}
-                            type="button"
-                            className="byok-ai-citation"
-                            title={citation.snippet}
-                            onClick={() => onJumpToChapter(citation.spineIndex, citation.charOffset)}
-                          >
-                            {t("byokAi.qa.citation", { id: citation.id, chapter: citation.spineIndex + 1 })}
-                          </button>
-                        ))}
+                        {turn.citations.map((citation) => {
+                          const order = linearChapterOrder(book, citation.spineIndex) || (citation.spineIndex + 1);
+                          const label = citation.chapterTitle.trim()
+                            ? t("byokAi.qa.citationTitle", { id: citation.id, title: clipLabel(citation.chapterTitle.trim(), 18) })
+                            : t("byokAi.qa.citation", { id: citation.id, chapter: order });
+                          return (
+                            <button
+                              key={citation.id}
+                              type="button"
+                              className="byok-ai-citation"
+                              title={citation.snippet || citation.chapterTitle}
+                              onClick={() => onJumpToChapter(citation.spineIndex, citation.charOffset)}
+                            >
+                              {label}
+                            </button>
+                          );
+                        })}
                       </div>
                     )}
                     {turn.trace.length > 0 && (

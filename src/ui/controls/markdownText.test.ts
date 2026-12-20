@@ -52,4 +52,33 @@ describe("MarkdownText", () => {
     expect(dom.container.textContent).toContain("参考");
     expect(dom.container.textContent).not.toContain("javascript:");
   });
+
+  it("renders GFM Markdown tables with alignment, inline styles, escaped pipes, and streaming rows", async () => {
+    const dom = createReactDomHarness();
+    harnesses.push(dom);
+    const sample = [
+      "人物一览：",
+      "| 角色 | 身份 | 出处 |",
+      "| :--- | :---: | ---: |",
+      "| **抚子** | 妖怪 \\| 主角 | [E1] |",
+      "| 无花果天娜 | 自称人类 | `第 16 章` |",
+    ].join("\n");
+
+    await dom.render(createElement(MarkdownText, { content: sample }));
+
+    const table = dom.container.querySelector("table.ui-md-table");
+    expect(table).not.toBeNull();
+    const headers = Array.from(table!.querySelectorAll("thead th")).map((th) => th.textContent);
+    expect(headers).toEqual(["角色", "身份", "出处"]);
+    expect((table!.querySelectorAll("thead th")[1] as HTMLElement).style.textAlign).toBe("center");
+    expect((table!.querySelectorAll("thead th")[2] as HTMLElement).style.textAlign).toBe("right");
+
+    const rows = Array.from(table!.querySelectorAll("tbody tr"));
+    expect(rows).toHaveLength(2);
+    expect(rows[0].querySelector("strong")?.textContent).toBe("抚子");
+    expect(rows[0].querySelectorAll("td")[1].textContent).toBe("妖怪 | 主角");
+    expect(rows[0].querySelector(".ui-md-cite")?.textContent).toBe("[E1]");
+    expect(rows[1].querySelector("code.ui-md-code")?.textContent).toBe("第 16 章");
+    expect(dom.container.textContent).not.toContain(":---");
+  });
 });

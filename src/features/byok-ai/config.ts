@@ -37,11 +37,36 @@ export const EMPTY_BYOK_AI_CONFIG: ByokAiConfig = Object.freeze({
   keyHint: null,
 });
 
+function isPrivateLanHost(host: string): boolean {
+  const clean = host.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
+  if (clean.endsWith(".local") || clean.endsWith(".lan")) return true;
+  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(clean);
+  if (ipv4) {
+    const octets = ipv4.slice(1).map(Number);
+    if (octets.some((n) => n < 0 || n > 255)) return false;
+    const [a, b] = octets;
+    return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+  }
+  return /^f[cd][0-9a-f]{2}:/i.test(clean);
+}
+
 export function isLoopbackBaseUrl(baseUrl: string): boolean {
   try {
     const parsed = new URL(baseUrl.trim());
     const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
-    return host === "localhost" || host === "127.0.0.1" || host === "::1";
+    return host === "localhost" || host === "127.0.0.1" || host.startsWith("127.") || host === "::1";
+  } catch {
+    return false;
+  }
+}
+
+/** Loopback or private LAN endpoints that may use HTTP or skip an API key. */
+export function isLocalNetworkBaseUrl(baseUrl: string): boolean {
+  if (isLoopbackBaseUrl(baseUrl)) return true;
+  try {
+    const parsed = new URL(baseUrl.trim());
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+    return isPrivateLanHost(parsed.hostname);
   } catch {
     return false;
   }
@@ -78,7 +103,7 @@ export function isByokAiReady(config: ByokAiConfig | null | undefined): boolean 
     && config.enabled
     && config.baseUrl.trim().length > 0
     && config.model.trim().length > 0
-    && (config.hasApiKey || isLoopbackBaseUrl(config.baseUrl)),
+    && (config.hasApiKey || isLocalNetworkBaseUrl(config.baseUrl)),
   );
 }
 
@@ -369,10 +394,9 @@ export async function testByokAiConnection(): Promise<string> {
   if (!isTauriEnv()) {
     const config = readPreviewConfig();
     if (!config.baseUrl || !config.model) throw new Error("not-configured");
-    if (previewApiKey === null && !isLoopbackBaseUrl(config.baseUrl)) throw new Error("no-api-key");
-    const req = buildPreviewProtocolRequest(config, [{ role: "user", content: "ping" }], {
+    if (previewApiKey === null && !isLocalNetworkBaseUrl(config.baseUrl)) throw new Error("no-api-key");
+    const req = buildPreviewProtocolRequest(config, [{ role: "user", content: "Reply with OK." }], {
       stream: false,
-      maxTokens: 16,
       apiKey: previewApiKey,
     });
     const response = await fetch(req.url, {
@@ -445,7 +469,7 @@ export async function listByokAiModels(): Promise<string[]> {
   if (!isTauriEnv()) {
     const config = readPreviewConfig();
     if (!config.baseUrl.trim()) throw new Error("not-configured");
-    if (previewApiKey === null && !isLoopbackBaseUrl(config.baseUrl)) throw new Error("no-api-key");
+    if (previewApiKey === null && !isLocalNetworkBaseUrl(config.baseUrl)) throw new Error("no-api-key");
     const req = buildPreviewModelsRequest(config, previewApiKey);
     const response = await fetch(req.url, { method: "GET", headers: req.headers });
     if (!response.ok) throw new Error(`http-${response.status}`);

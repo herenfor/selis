@@ -4,6 +4,7 @@ import {
   buildPreviewModelsRequest,
   byokAiErrorText,
   isByokAiReady,
+  isLocalNetworkBaseUrl,
   maskByokKeyHint,
   parseByokModelIds,
   resolveByokProtocol,
@@ -31,8 +32,15 @@ describe("BYOK AI configuration gate", () => {
     expect(isByokAiReady(config({ baseUrl: "   " }))).toBe(false);
     expect(isByokAiReady(config({ model: "  " }))).toBe(false);
     expect(isByokAiReady(config({ hasApiKey: false }))).toBe(false);
-    // Local loopback gateways may run without an API key.
+    // Local loopback and private LAN gateways may run without an API key.
     expect(isByokAiReady(config({ baseUrl: "http://127.0.0.1:3425/v1", hasApiKey: false }))).toBe(true);
+    expect(isByokAiReady(config({ baseUrl: "http://192.168.1.50:11434/v1", hasApiKey: false }))).toBe(true);
+    expect(isByokAiReady(config({ baseUrl: "http://10.0.0.8:1234/v1", hasApiKey: false }))).toBe(true);
+    expect(isByokAiReady(config({ baseUrl: "http://172.16.5.2:8080/v1", hasApiKey: false }))).toBe(true);
+    expect(isByokAiReady(config({ baseUrl: "http://nas.local:11434/v1", hasApiKey: false }))).toBe(true);
+    expect(isLocalNetworkBaseUrl("http://169.254.169.254/v1")).toBe(false);
+    expect(isLocalNetworkBaseUrl("http://172.32.0.1:8080/v1")).toBe(false);
+    expect(isLocalNetworkBaseUrl("http://api.openai.com/v1")).toBe(false);
     expect(resolveByokProtocol("auto", "http://127.0.0.1:3425/v1/responses")).toBe("openai-responses");
     expect(resolveByokProtocol("auto", "https://api.anthropic.com/v1")).toBe("anthropic");
     expect(resolveByokProtocol("auto", "https://generativelanguage.googleapis.com/v1beta")).toBe("gemini");
