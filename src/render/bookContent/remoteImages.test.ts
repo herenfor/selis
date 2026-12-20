@@ -10,7 +10,7 @@ const { invoke } = vi.hoisted(() => ({
 }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 
-import { prepareBookImages } from "./remoteImages";
+import { isRetryableRemoteImageError, prepareBookImages, sniffRemoteImageMime } from "./remoteImages";
 
 function options() {
   return {
@@ -130,13 +130,129 @@ describe("prepareBookImages", () => {
   });
 
   it("reports why a remote image failed instead of swallowing the error", async () => {
+    invoke.mockClear();
     invoke.mockImplementationOnce(async () => { throw "书籍图片格式无效"; });
     const result = await prepareBookImages(
       document('<html><body><img src="https://example.com/broken.jpg"></body></html>'),
       options(),
-      new AbortController().signal
+      new AbortController().signal,
+      { retryDelaysMs: [0, 0] },
     );
     expect(result.urls.size).toBe(0);
     expect(result.failures).toEqual([{ url: "https://example.com/broken.jpg", reason: "书籍图片格式无效" }]);
+    // Permanent validation error must fail fast without retrying.
+    expect(invoke.mock.calls.filter(([cmd]) => cmd === "book_remote_image")).toHaveLength(1);
+  });
+
+  it("retries transient timeouts/throttling automatically and does not permanently cache failures", async () => {
+    invoke.mockClear();
+    const bookSignal = new AbortController().signal;
+    const attempts = new Map<string, number>();
+    invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
+      if (command !== "book_remote_image") return undefined;
+      const url = String(args?.url ?? "");
+      const n = (attempts.get(url) ?? 0) + 1;
+      attempts.set(url, n);
+      if (url.endsWith("flaky.png") && n <= 2) throw n === 1 ? "书籍图片请求超时" : "书籍图片服务暂时繁忙";
+      if (url.endsWith("down-once.png") && n <= 3) throw "书籍图片请求超时";
+      return new ArrayBuffer(8);
+    });
+
+    // First chapter open: flaky.png recovers on attempt 3; down-once.png exhausts retries (3 attempts).
+    const first = await prepareBookImages(
+      document('<html><body><img src="https://example.com/flaky.png"><img src="https://example.com/down-once.png"></body></html>'),
+      options(),
+      bookSignal,
+      { retryDelaysMs: [0, 0] },
+    );
+    expect(first.urls.has("https://example.com/flaky.png")).toBe(true);
+    expect(first.urls.has("https://example.com/down-once.png")).toBe(false);
+    expect(first.failures).toEqual([{ url: "https://example.com/down-once.png", reason: "书籍图片请求超时" }]);
+    expect(attempts.get("https://example.com/flaky.png")).toBe(3);
+    expect(attempts.get("https://example.com/down-once.png")).toBe(3);
+
+    // Reopening the chapter within the SAME book session must retry down-once.png (not replay cached error),
+    // while flaky.png comes from the session cache without an extra IPC call.
+    const second = await prepareBookImages(
+      document('<html><body><img src="https://example.com/flaky.png"><img src="https://example.com/down-once.png"></body></html>'),
+      options(),
+      bookSignal,
+      { retryDelaysMs: [0, 0] },
+    );
+    expect(second.urls.size).toBe(2);
+    expect(second.failures).toEqual([]);
+    expect(attempts.get("https://example.com/flaky.png")).toBe(3);
+    expect(attempts.get("https://example.com/down-once.png")).toBe(4);
+    invoke.mockImplementation(async (command: string) => command === "book_remote_image" ? new ArrayBuffer(8) : undefined);
+  });
+
+  it("shares the 4-request concurrency budget across chapters, prioritizes foreground, and honors chapter abort", async () => {
+    invoke.mockClear();
+    const bookSignal = new AbortController().signal;
+    const bgAbort = new AbortController();
+    let active = 0;
+    let maxActive = 0;
+    const started: string[] = [];
+    const pendingByUrl = new Map<string, () => void>();
+    invoke.mockImplementation((command: string, args?: Record<string, unknown>) => {
+      if (command !== "book_remote_image") return Promise.resolve(undefined);
+      const url = String(args?.url ?? "");
+      started.push(url);
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      return new Promise<ArrayBuffer>(resolve => {
+        pendingByUrl.set(url, () => {
+          pendingByUrl.delete(url);
+          active -= 1;
+          resolve(new ArrayBuffer(8));
+        });
+      });
+    });
+
+    // Background preload starts 6 images (fills 4 active slots, queues 2 low-priority).
+    const bgDoc = document(`<html><body>${Array.from({ length: 6 }, (_, i) => `<img src="https://example.com/bg-${i + 1}.png">`).join("")}</body></html>`);
+    const bgPromise = prepareBookImages(bgDoc, { ...options(), remoteImagePriority: 1, remoteImageSignal: bgAbort.signal }, bookSignal);
+    while (started.length < 4) await Promise.resolve();
+    expect(maxActive).toBe(4);
+
+    // Foreground chapter arrives with 2 images while all 4 slots are busy: foreground must jump ahead of bg-5/bg-6.
+    const fgDoc = document('<html><body><img src="https://example.com/fg-1.png"><img src="https://example.com/fg-2.png"></body></html>');
+    const fgPromise = prepareBookImages(fgDoc, { ...options(), remoteImagePriority: 0 }, bookSignal);
+    await Promise.resolve();
+    expect(maxActive).toBe(4);
+
+    // Free two slots: fg-1 and fg-2 should start before bg-5/bg-6.
+    pendingByUrl.get("https://example.com/bg-1.png")?.();
+    pendingByUrl.get("https://example.com/bg-2.png")?.();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(started.slice(4, 6)).toEqual(["https://example.com/fg-1.png", "https://example.com/fg-2.png"]);
+
+    // Abort background chapter: foreground still completes cleanly.
+    bgAbort.abort();
+    pendingByUrl.get("https://example.com/fg-1.png")?.();
+    pendingByUrl.get("https://example.com/fg-2.png")?.();
+    const [bgResult, fgResult] = await Promise.all([bgPromise, fgPromise]);
+    expect(bgResult.urls.size).toBe(0);
+    expect(started).not.toContain("https://example.com/bg-5.png");
+    expect(started).not.toContain("https://example.com/bg-6.png");
+    expect(fgResult.urls.size).toBe(2);
+    expect(fgResult.failures).toEqual([]);
+    expect(maxActive).toBe(4);
+    invoke.mockImplementation(async (command: string) => command === "book_remote_image" ? new ArrayBuffer(8) : undefined);
+  });
+
+  it("classifies retryable errors and sniffs raster MIME types accurately", () => {
+    expect(isRetryableRemoteImageError("书籍图片请求超时")).toBe(true);
+    expect(isRetryableRemoteImageError("书籍图片请求排队超时")).toBe(true);
+    expect(isRetryableRemoteImageError("书籍图片服务暂时繁忙")).toBe(true);
+    expect(isRetryableRemoteImageError("获取书籍图片失败")).toBe(true);
+    expect(isRetryableRemoteImageError("书籍图片格式无效")).toBe(false);
+    expect(isRetryableRemoteImageError("书籍图片地址不可用")).toBe(false);
+    expect(isRetryableRemoteImageError("书籍图片响应不受支持")).toBe(false);
+
+    expect(sniffRemoteImageMime(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).buffer)).toBe("image/png");
+    expect(sniffRemoteImageMime(new Uint8Array([0xff, 0xd8, 0xff, 0xe0]).buffer)).toBe("image/jpeg");
+    expect(sniffRemoteImageMime(new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]).buffer)).toBe("image/webp");
+    expect(sniffRemoteImageMime(new Uint8Array([0x00, 0x01, 0x02]).buffer)).toBe("");
   });
 });

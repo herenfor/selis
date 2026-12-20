@@ -9,6 +9,7 @@ import { createFloatWidthSession, createTrailingFloatSession } from "./floatComp
 import { restoreInlineStyleProperty, snapshotInlineStyleProperty } from "./inlineStyleSnapshot";
 import type { InlineStyleValue } from "./inlineStyleSnapshot";
 import { buildFontFallbackCss, buildOverrideCss, buildUserCss, sanitizeChapter, VIEWER_ID } from "./sanitize";
+import { sniffRemoteImageMime } from "./bookContent/remoteImages";
 import { classifySettingsUpdate } from "../features/reader-chrome/settingsUpdatePolicy";
 import { planCenteredTitleBody } from "./titlePageLayout";
 import { desktopSettlePlan, PageMotionSession, settlePlan } from "./pageMotion";
@@ -132,6 +133,8 @@ export class ChapterPaginator {
   private chapterCssUrls = new OwnedStylesheetUrls();
   /** 尚未提交给 iframe 的 sanitize 任务；换章时也必须取消其 URL 所有权。 */
   private pendingCssUrls = new Set<OwnedStylesheetUrls>();
+  /** 章节级加载取消信号，供外链图片队列在快速翻章或销毁时及时让出并发槽位。 */
+  private chapterLoadAbort: AbortController | null = null;
   private viewer: HTMLElement | null = null;
   /** 卷首页居中候选；只在当前 iframe 文档内有效。 */
   private centeredTitleCandidate: CenteredTitleCandidate | null = null;
@@ -1816,6 +1819,9 @@ export class ChapterPaginator {
     this.measuringViewport = null;
     this.reflowMeasureController = null;
     this.abortMeasureWaits();
+    this.chapterLoadAbort?.abort();
+    const loadAbort = new AbortController();
+    this.chapterLoadAbort = loadAbort;
     const seq = ++this.loadSeq;
     this.wakeBackgroundGateWaiters();
     this.cancelPendingAnchorSample?.();
@@ -1975,7 +1981,12 @@ export class ChapterPaginator {
           : undefined,
         readScript: (p, signal) => /^(?:application|text)\/(?:x-)?(?:java|ecma)script$/i.test(server.resourceMediaType(p) ?? "")
           ? server.readTextFor(p, signal) : Promise.resolve(""),
-        makeImageUrl: bytes => ownedCssUrls.add(URL.createObjectURL(new Blob([bytes]))),
+        remoteImageSignal: loadAbort.signal,
+        remoteImagePriority: this.backgroundIdleGate ? 1 : 0,
+        makeImageUrl: bytes => {
+          const mime = sniffRemoteImageMime(bytes);
+          return ownedCssUrls.add(URL.createObjectURL(new Blob([bytes], mime ? { type: mime } : undefined)));
+        },
       });
     } catch (e) {
       this.releaseResourceHolder(holderId);
@@ -8929,6 +8940,8 @@ export class ChapterPaginator {
       this.pendingPrecise = null;
     }
     this.loadSeq++;
+    this.chapterLoadAbort?.abort();
+    this.chapterLoadAbort = null;
     this.backgroundIdleGate = null;
     this.wakeBackgroundGateWaiters();
     this.resolveDisplayReady?.(false);

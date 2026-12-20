@@ -1,11 +1,29 @@
 //! Only the trusted reading frontend asks for bytes from this service.
-use reqwest::{redirect::Policy, Url};
-use std::{collections::HashMap, net::IpAddr, sync::Mutex, time::Duration};
+use reqwest::{
+    dns::{Addrs, Name, Resolve, Resolving},
+    redirect::Policy,
+    StatusCode, Url,
+};
+use std::{
+    collections::HashMap,
+    error::Error as StdError,
+    net::{IpAddr, SocketAddr},
+    sync::{Arc, Mutex, OnceLock},
+    time::Duration,
+};
 
 const MAX_BYTES: usize = 4 * 1024 * 1024;
-const TIMEOUT: Duration = Duration::from_secs(5);
-const QUEUE_TIMEOUT: Duration = Duration::from_secs(15);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const TIMEOUT: Duration = Duration::from_secs(20);
+const QUEUE_TIMEOUT: Duration = Duration::from_secs(60);
+const ERR_DNS_LOOKUP: &str = "解析书籍图片域名失败";
+const ERR_ADDR_BLOCKED: &str = "书籍图片地址不可用";
+const ERR_REQUEST_TIMEOUT: &str = "书籍图片请求超时";
+const ERR_FETCH_FAILED: &str = "获取书籍图片失败";
+const ERR_UPSTREAM_BUSY: &str = "书籍图片服务暂时繁忙";
+const ERR_RESPONSE_UNSUPPORTED: &str = "书籍图片响应不受支持";
 static DOWNLOADS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+static CLIENT: OnceLock<Result<reqwest::Client, &'static str>> = OnceLock::new();
 
 fn public_ip(addr: IpAddr) -> bool {
     match addr {
@@ -63,43 +81,118 @@ fn raster_mime(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
-async fn download(source: &str) -> Result<Vec<u8>, &'static str> {
-    let url = image_url(source).ok_or("不支持的书籍图片地址")?;
-    let domain = url.domain().ok_or("缺少图片域名")?;
-    let addresses: Vec<_> = tokio::net::lookup_host((domain, 443))
-        .await
-        .map_err(|_| "解析书籍图片域名失败")?
-        .take(33)
-        .collect();
+fn validate_public_addrs(addresses: Vec<SocketAddr>) -> Result<Vec<SocketAddr>, &'static str> {
     if addresses.is_empty()
         || addresses.len() > 32
         || addresses.iter().any(|addr| !public_ip(addr.ip()))
     {
-        return Err("书籍图片地址不可用");
+        return Err(ERR_ADDR_BLOCKED);
     }
-    let client = reqwest::Client::builder()
-        .no_proxy()
-        .https_only(true)
-        .redirect(Policy::none())
-        .resolve_to_addrs(domain, &addresses)
-        .timeout(TIMEOUT)
-        .build()
-        .map_err(|_| "无法创建书籍图片请求")?;
+    Ok(addresses)
+}
+
+async fn resolve_public_addrs(domain: &str) -> Result<Vec<SocketAddr>, &'static str> {
+    let addresses: Vec<_> = tokio::net::lookup_host((domain, 443))
+        .await
+        .map_err(|_| ERR_DNS_LOOKUP)?
+        .take(33)
+        .collect();
+    validate_public_addrs(addresses)
+}
+
+struct PublicDnsResolver;
+
+impl Resolve for PublicDnsResolver {
+    fn resolve(&self, name: Name) -> Resolving {
+        let host = name.as_str().to_owned();
+        Box::pin(async move {
+            let addresses = resolve_public_addrs(&host).await.map_err(|message| {
+                Box::new(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    message,
+                )) as Box<dyn StdError + Send + Sync>
+            })?;
+            let addrs: Addrs = Box::new(addresses.into_iter());
+            Ok(addrs)
+        })
+    }
+}
+
+fn shared_client() -> Result<&'static reqwest::Client, &'static str> {
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .no_proxy()
+                .https_only(true)
+                .redirect(Policy::none())
+                .dns_resolver(Arc::new(PublicDnsResolver))
+                .connect_timeout(CONNECT_TIMEOUT)
+                .timeout(TIMEOUT)
+                .pool_max_idle_per_host(4)
+                .pool_idle_timeout(Duration::from_secs(30))
+                .build()
+                .map_err(|_| "无法创建书籍图片请求")
+        })
+        .as_ref()
+        .map_err(|err| *err)
+}
+
+fn classify_send_error(err: &reqwest::Error) -> &'static str {
+    let mut source: Option<&(dyn StdError + 'static)> = Some(err);
+    while let Some(current) = source {
+        let text = current.to_string();
+        if text.contains(ERR_ADDR_BLOCKED) {
+            return ERR_ADDR_BLOCKED;
+        }
+        if text.contains(ERR_DNS_LOOKUP) {
+            return ERR_DNS_LOOKUP;
+        }
+        source = current.source();
+    }
+    if err.is_timeout() {
+        ERR_REQUEST_TIMEOUT
+    } else {
+        ERR_FETCH_FAILED
+    }
+}
+
+fn validate_response_status(status: StatusCode) -> Result<(), &'static str> {
+    if status.is_success() {
+        return Ok(());
+    }
+    if status == StatusCode::TOO_MANY_REQUESTS
+        || status == StatusCode::REQUEST_TIMEOUT
+        || status.is_server_error()
+    {
+        return Err(ERR_UPSTREAM_BUSY);
+    }
+    Err(ERR_RESPONSE_UNSUPPORTED)
+}
+
+async fn download(source: &str) -> Result<Vec<u8>, &'static str> {
+    let url = image_url(source).ok_or("不支持的书籍图片地址")?;
+    let client = shared_client()?;
     let mut response = client
         .get(url)
         .header(reqwest::header::ACCEPT, "image/png,image/jpeg,image/webp")
         .send()
         .await
-        .map_err(|_| "获取书籍图片失败")?;
-    if !response.status().is_success()
-        || response
-            .content_length()
-            .is_some_and(|n| n > MAX_BYTES as u64)
+        .map_err(|err| classify_send_error(&err))?;
+    validate_response_status(response.status())?;
+    if response
+        .content_length()
+        .is_some_and(|n| n > MAX_BYTES as u64)
     {
-        return Err("书籍图片响应不受支持");
+        return Err(ERR_RESPONSE_UNSUPPORTED);
     }
     let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| "读取书籍图片失败")? {
+    while let Some(chunk) = response.chunk().await.map_err(|err| {
+        if err.is_timeout() {
+            ERR_REQUEST_TIMEOUT
+        } else {
+            "读取书籍图片失败"
+        }
+    })? {
         if bytes.len() + chunk.len() > MAX_BYTES {
             return Err("书籍图片体积过大");
         }
@@ -286,5 +379,42 @@ mod tests {
             drop(p3);
             drop(p2);
         });
+    }
+
+    #[test]
+    fn public_addr_validation_and_status_classification() {
+        assert_eq!(
+            validate_public_addrs(vec![]).unwrap_err(),
+            ERR_ADDR_BLOCKED
+        );
+        let mixed = vec![
+            "8.8.8.8:443".parse().unwrap(),
+            "127.0.0.1:443".parse().unwrap(),
+        ];
+        assert_eq!(validate_public_addrs(mixed).unwrap_err(), ERR_ADDR_BLOCKED);
+        let too_many: Vec<SocketAddr> = (0..33)
+            .map(|i| format!("8.8.8.{}:443", (i % 200) + 1).parse().unwrap())
+            .collect();
+        assert_eq!(validate_public_addrs(too_many).unwrap_err(), ERR_ADDR_BLOCKED);
+        assert!(validate_public_addrs(vec!["1.1.1.1:443".parse().unwrap()]).is_ok());
+
+        assert!(validate_response_status(StatusCode::OK).is_ok());
+        assert_eq!(
+            validate_response_status(StatusCode::TOO_MANY_REQUESTS).unwrap_err(),
+            ERR_UPSTREAM_BUSY
+        );
+        assert_eq!(
+            validate_response_status(StatusCode::REQUEST_TIMEOUT).unwrap_err(),
+            ERR_UPSTREAM_BUSY
+        );
+        assert_eq!(
+            validate_response_status(StatusCode::SERVICE_UNAVAILABLE).unwrap_err(),
+            ERR_UPSTREAM_BUSY
+        );
+        assert_eq!(
+            validate_response_status(StatusCode::NOT_FOUND).unwrap_err(),
+            ERR_RESPONSE_UNSUPPORTED
+        );
+        assert!(shared_client().is_ok());
     }
 }

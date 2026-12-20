@@ -89,6 +89,10 @@ export interface SanitizeOptions {
   settings: ReaderSettings;
   readScript?: (path: string, signal: AbortSignal) => Promise<string>;
   makeImageUrl?: (bytes: ArrayBuffer) => string;
+  /** Chapter-scoped abort signal so superseded loads stop waiting on queued remote images. */
+  remoteImageSignal?: AbortSignal;
+  /** 0 for foreground active chapter, 1 for background preloaded chapter. */
+  remoteImagePriority?: 0 | 1;
   /** Optional T-1 text projection preferences to precompute in the same Worker AST pass. */
   textProjection?: TextProjectionPreferences;
   /** Optional per-session `selis://` CSP prefix for native archive streaming. */
