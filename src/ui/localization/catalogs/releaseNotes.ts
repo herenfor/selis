@@ -2,6 +2,11 @@ import { defineMessages } from "../defineMessages";
 
 /** Release note bullets, referenced by version in config/releaseNotes. */
 export const releaseNotes = defineMessages("releaseNotes", {
+  "releaseNotes.0.4.27.aiTablesThinkingLan": "AI 阅读助手全面适配 Markdown 表格与思考模型：回答中的表格现以横向可滚真实表格呈现；移除单章摘要与测试连接过小 token 上限，流式分离思考过程（兼容 reasoning_content 与 <think> 标签）并默认折叠展示；同时放行内网私有地址（10.x / 172.16–31.x / 192.168.x / .local / .lan）HTTP 免密钥直连并自动绕过系统代理。",
+  "releaseNotes.0.4.27.aiRecapHistory": "AI 前情提要支持按书保存最近 20 条回顾记录，可在面板内直接回看切换或一键清空；记录纳入跨书容量上限、隐私书架隔离及删书／清缓存同步清理体系。",
+  "releaseNotes.0.4.27.aiContextAndCitations": "修复 EPUB 目录路径二次解析导致 AI 章节名退回文件名、隐藏 nav 页（linear=\"no\"）混入检索与回顾，以及抽取正文多余空行浪费 token 与纯图章节虚高估字的问题；同步修复「允许剧透」查全书时跳转胶囊误指末尾章的缺陷，改为全书均匀采样并仅展示实际引用到的真实章节标题。",
+  "releaseNotes.0.4.27.spatialShelfFirstBookLift": "修复立体书架在滑过任意书籍或书间空隙时第一本书反复播放选中抬起与扇页动画的问题，将 3D 聚焦反馈与底部浮条的悬停／键盘导航语义完全对齐。",
+
   "releaseNotes.0.4.26.byokAiAssistant": "新增可选「AI 阅读助手（自带 API）」：默认关闭且未配置时不占用任何阅读界面；在书架设置接入你自己的 OpenAI（Chat / Responses）、Anthropic 或 Gemini 接口（支持自动获取模型与推理强度设置，密钥仅存于系统凭证库，不写入书籍、云同步或日志），即可在阅读时使用划词解惑、无剧透前情提要（近 5 章快速回顾／从头按章缓存回顾）与书内问答（支持防剧透／允许剧透切换、引用跳回原文与按书本地 20 轮对话记忆，删书、清缓存或离开隐私书架即同步清理）。",
   "releaseNotes.0.4.26.customSmartShelves": "书架左上角标题切换器新增「自定义／智能书架」：支持创建手动书架或按格式、阅读状态、收藏、标签、作者、系列、文件夹、关键词等条件自动匹配的智能书架（名称限 16 字防溢出），可与现有排序、筛选、文件夹和立体书架无缝共用，严格与隐私书架隔离并随设置备份迁移。",
   "releaseNotes.0.4.26.manualReadingStatus": "支持手动设置书籍阅读状态（自动／正在读／未读重头开始／已读完／搁置）与单本／批量重置阅读进度，明确保留已有书签、高亮与笔记；重做桌面居中弹窗与触控底栏面板样式，卡片新增「搁置」角标与柔暗区分、「已读完」勾选标识，读至 100% 时自动转为已读完。",
