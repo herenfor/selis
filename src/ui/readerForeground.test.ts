@@ -32,6 +32,17 @@ describe("reader foreground transitions", () => {
     expect(search).toEqual({ kind: "panel", panel: "search" });
     expect(openReaderPanel(search, "bookmarks")).toEqual({ kind: "panel", panel: "bookmarks" });
     expect(openReaderPanel(search, "notes")).toEqual({ kind: "panel", panel: "notes" });
+
+    // AI assistant drawer participates in the exact same mutual exclusion as other panels.
+    const ai = openReaderPanel(none, "ai");
+    expect(ai).toEqual({ kind: "panel", panel: "ai" });
+    expect(openReaderPanel(ai, "menu")).toEqual({ kind: "panel", panel: "menu", view: "main" });
+    expect(openReaderPanel(ai, "search")).toEqual({ kind: "panel", panel: "search" });
+    expect(openReaderPanel(ai, "reading")).toEqual({ kind: "panel", panel: "reading" });
+    expect(openReaderPanel(ai, "toc")).toEqual({ kind: "panel", panel: "toc" });
+    expect(openReaderPanel(ai, "log")).toEqual({ kind: "panel", panel: "log" });
+    expect(openReaderPanel(openReaderPanel(none, "menu"), "ai")).toEqual({ kind: "panel", panel: "ai" });
+    expect(openReaderTransient(ai, "selection", selection).kind).toBe("transient");
   });
 
   it("models fonts as the menu subview", () => {

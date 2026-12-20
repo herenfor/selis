@@ -39,6 +39,7 @@ export function readerForegroundSurfaces(foreground: ReaderForeground) {
   const notesOpen = foreground.kind === "panel" && foreground.panel === "notes";
   const logOpen = foreground.kind === "panel" && foreground.panel === "log";
   const readingSettingsOpen = foreground.kind === "panel" && foreground.panel === "reading";
+  const aiOpen = foreground.kind === "panel" && foreground.panel === "ai";
 
   const selectionContext = foreground.kind === "transient" && foreground.transient === "selection"
     ? foreground.payload
@@ -58,7 +59,7 @@ export function readerForegroundSurfaces(foreground: ReaderForeground) {
 
   return {
     menuOpen, fontSettingsOpen, displaySettingsOpen, moreSettingsOpen, tocOpen, bookmarkMenuOpen,
-    searchOpen, notesOpen, logOpen, readingSettingsOpen,
+    searchOpen, notesOpen, logOpen, readingSettingsOpen, aiOpen,
     selectionContext, footnote, noteComposer, shareDraft, bookWarning,
   };
 }
@@ -429,12 +430,15 @@ export function useReaderSidebar({
       if (effectiveSidebarMode === "docked") {
         suppressAutoCollapse();
         setSidebarPinned(true);
+        if (foregroundRef.current.kind === "panel" && foregroundRef.current.panel === "ai") {
+          closeForeground();
+        }
       } else {
         openPanel(sidebarTab);
       }
     }
   }, [autoCollapsed, dockExiting, clearAutoCollapse, isSidebarOpen, sidebarSide, handleSidebarClose,
-    effectiveSidebarMode, sidebarTab, openPanel, suppressAutoCollapse]);
+    effectiveSidebarMode, sidebarTab, openPanel, suppressAutoCollapse, foregroundRef, closeForeground]);
 
   const handleOpenBookmarks = useCallback(() => {
     if (autoCollapsed) {
@@ -452,10 +456,13 @@ export function useReaderSidebar({
     if (effectiveSidebarMode === "docked") {
       suppressAutoCollapse();
       setSidebarPinned(true);
+      if (foregroundRef.current.kind === "panel" && foregroundRef.current.panel === "ai") {
+        closeForeground();
+      }
     } else {
       openPanel("bookmarks");
     }
-  }, [autoCollapsed, dockExiting, clearAutoCollapse, effectiveSidebarMode, openPanel, suppressAutoCollapse]);
+  }, [autoCollapsed, dockExiting, clearAutoCollapse, effectiveSidebarMode, openPanel, suppressAutoCollapse, foregroundRef, closeForeground]);
 
   return {
     sidebarSide, sidebarNavigationMemory, effectiveSidebarMode,

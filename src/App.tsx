@@ -244,7 +244,7 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
   const annotations = useReaderAnnotations({
     view, book, bookRef, spineIndex, currentShelfId, shelfEntries: shelfState.shelfEntries, shelfEntriesRef,
     setShelfEntries: shelfState.setShelfEntries, setShelfError: shelfState.setShelfError, setRuntimeIssues,
-    readerRef, foregroundRef, setForeground, openComposer: foregroundActions.openComposer,
+    readerRef, foreground, foregroundRef, setForeground, openComposer: foregroundActions.openComposer,
     openShare: foregroundActions.openShare, closePanel: foregroundActions.closePanel,
     closeForeground: foregroundActions.closeForeground, handleFootnoteClose: chrome.handleFootnoteClose,
     noteComposer: surfaces.noteComposer, noteComposerDirtyRef, activeNoteEditContextRef, noteBusyState,
@@ -337,7 +337,7 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
     readerDisplayReady: readerSession.readerDisplayReady, readerDisplayReadyRef: readerSession.readerDisplayReadyRef,
     navigationPendingRef: readerSession.navigationPendingRef, returnPromptShown, setReturnPromptShown,
     returnPromptAutoHide: chrome.platformPrefs.returnPromptAutoHide, searchBar: readerSearchUi.barProps,
-    otherOverlayOpen: Boolean(mobileMoreOpen || annotations.activeBookmarkPagesScreen || spaces.activeLetter || localCheckpointConflict),
+    otherOverlayOpen: Boolean(mobileMoreOpen || annotations.activeBookmarkPagesScreen || byokAi.explain || spaces.activeLetter || localCheckpointConflict),
     volumeKeyTurn: chrome.volumeKeyTurn, volumeKeyReverse: chrome.volumeKeyReverse,
     volumeKeyGate: chrome.volumeKeyGate, setShelfNotice: shelfNotices.setShelfNotice,
     showReaderNotice: chrome.showReaderNotice, readerRef, overlayHoverRef,
@@ -448,8 +448,8 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
         historyForwardLabel={interactions.historyForwardPlace ?? undefined}
         onToggleReadingSettings={view === "reader" && !mobileChrome ? interactions.toggleReadingSettingsPanel : undefined}
         readingSettingsOpen={view === "reader" && surfaces.readingSettingsOpen}
-        onOpenByokAi={view === "reader" && ready && byokAi.ready ? byokAi.toggleDrawer : undefined}
-        byokAiOpen={view === "reader" && byokAi.drawerOpen}
+        onOpenByokAi={view === "reader" && ready && byokAi.ready ? interactions.toggleByokAiPanel : undefined}
+        byokAiOpen={view === "reader" && surfaces.aiOpen}
       />
       <ReaderSidebarHost
         view={view} ready={ready} mobileChrome={mobileChrome} phoneChrome={phoneChrome}
@@ -568,7 +568,8 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
         onHintBookmarks={annotations.hintBookmarks} onCloseBookmarkPages={annotations.closeBookmarkPages}
         readerOpeningVisible={session.readerOpeningVisible} readerOpeningTitle={session.readerOpeningTitle}
         readerOpeningCreator={session.readerOpeningCreator} readerLoadFeedback={session.readerLoadFeedback}
-        onOpenByokAi={view === "reader" && ready && byokAi.ready ? byokAi.openDrawer : undefined}
+        onOpenByokAi={view === "reader" && ready && byokAi.ready ? interactions.openByokAiPanel : undefined}
+        byokAiOpen={view === "reader" && surfaces.aiOpen} foregroundOpen={foreground.kind !== "none"}
         byokBookHash={shelfState.shelfEntries.find((entry) => entry.id === currentShelfId)?.contentHash ?? currentShelfId ?? ""}
       />
       <AppToastHost

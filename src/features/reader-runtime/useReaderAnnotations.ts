@@ -64,6 +64,7 @@ export interface UseReaderAnnotationsOptions {
   readonly setShelfError: Dispatch<SetStateAction<string | null>>;
   readonly setRuntimeIssues: Dispatch<SetStateAction<string[]>>;
   readonly readerRef: MutableRefObject<ReaderHandle | null>;
+  readonly foreground: ReaderForeground;
   readonly foregroundRef: MutableRefObject<ReaderForeground>;
   readonly setForeground: Dispatch<SetStateAction<ReaderForeground>>;
   readonly openComposer: (draft: NoteComposerDraft) => void;
@@ -122,6 +123,7 @@ export function useReaderAnnotations({
   setShelfError,
   setRuntimeIssues,
   readerRef,
+  foreground,
   foregroundRef,
   setForeground,
   openComposer,
@@ -412,6 +414,16 @@ export function useReaderAnnotations({
     lastBookmarkPageRef.current = -1;
     closeBookmarkPages();
   }, [spineIndex, view, closeBookmarkPages]);
+
+  useEffect(() => {
+    if (foreground.kind !== "none") closeBookmarkPages();
+  }, [foreground.kind, closeBookmarkPages]);
+
+  useEffect(() => {
+    if (bookmarkPagesOpen && foregroundRef.current.kind === "panel") {
+      closeForeground();
+    }
+  }, [bookmarkPagesOpen, foregroundRef, closeForeground]);
 
   // A17：角落点击的保护。
   // - 跳转/换章途中目标页还没显示：读不到这一屏的书签，会退回旧的切换、按加载中的位置增删。

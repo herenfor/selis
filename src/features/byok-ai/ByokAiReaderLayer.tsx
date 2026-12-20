@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import type { Book } from "../../core/types";
 import { ByokAiDrawer } from "./ByokAiDrawer";
 import { SelectionExplainPopover } from "./SelectionExplainPopover";
@@ -8,6 +8,10 @@ export interface ByokAiReaderLayerProps {
   readonly book: Book;
   readonly bookHash: string;
   readonly spineIndex: number;
+  readonly drawerOpen?: boolean;
+  readonly onCloseDrawer?: () => void;
+  /** True whenever any reader panel, modal, or popover is open so selection explain closes cleanly. */
+  readonly hasActiveSurface?: boolean;
   readonly onJumpToChapter: (spineIndex: number, charOffset?: number) => void;
 }
 
@@ -20,19 +24,34 @@ export function ByokAiReaderLayer({
   book,
   bookHash,
   spineIndex,
+  drawerOpen,
+  onCloseDrawer,
+  hasActiveSurface = false,
   onJumpToChapter,
 }: ByokAiReaderLayerProps) {
   const ui = useByokAiReaderUi();
+  const effectiveOpen = drawerOpen ?? ui.drawerOpen;
+  const effectiveClose = onCloseDrawer ?? ui.closeDrawer;
+  const closeRef = useRef(effectiveClose);
+  closeRef.current = effectiveClose;
+
   useEffect(() => () => {
+    closeRef.current();
     closeByokAiDrawer();
     closeByokAiExplain();
   }, []);
   useEffect(() => {
     if (!ui.ready) {
+      closeRef.current();
       closeByokAiDrawer();
       closeByokAiExplain();
     }
   }, [ui.ready]);
+  useEffect(() => {
+    if (hasActiveSurface || effectiveOpen) {
+      closeByokAiExplain();
+    }
+  }, [hasActiveSurface, effectiveOpen]);
   useEffect(() => {
     closeByokAiExplain();
   }, [bookHash]);
@@ -42,8 +61,8 @@ export function ByokAiReaderLayer({
   return (
     <>
       <ByokAiDrawer
-        open={ui.drawerOpen}
-        onClose={ui.closeDrawer}
+        open={effectiveOpen}
+        onClose={effectiveClose}
         book={book}
         bookHash={bookHash}
         spineIndex={spineIndex}

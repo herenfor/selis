@@ -340,4 +340,35 @@ describe("reader foreground host extraction", () => {
       vi.useRealTimers();
     }
   });
+
+  it("closes the AI assistant panel when opening another menu or toggling a docked sidebar", async () => {
+    const t = setup();
+    try {
+      await t.render({ viewportWidth: 1280, effectiveColumns: 2 });
+      await t.dom.run(() => t.current().commands.openPanel("ai"));
+      expect(t.current().surfaces.aiOpen).toBe(true);
+      expect(t.current().surfaces.menuOpen).toBe(false);
+
+      // Opening Aa menu closes AI assistant cleanly.
+      await t.dom.run(() => t.current().commands.openPanel("menu"));
+      expect(t.current().surfaces.aiOpen).toBe(false);
+      expect(t.current().surfaces.menuOpen).toBe(true);
+
+      // Opening AI assistant closes Aa menu cleanly.
+      await t.dom.run(() => t.current().commands.openPanel("ai"));
+      expect(t.current().surfaces.aiOpen).toBe(true);
+      expect(t.current().surfaces.menuOpen).toBe(false);
+
+      // Docked sidebar toggle also dismisses the AI assistant drawer so they never stack.
+      await t.dom.run(() => t.current().sidebar.handleSidebarModeChange("docked"));
+      await t.dom.run(() => t.current().sidebar.handleSidebarClose());
+      await t.dom.run(() => t.current().commands.openPanel("ai"));
+      expect(t.current().surfaces.aiOpen).toBe(true);
+      await t.dom.run(() => t.current().sidebar.handleToggleSidebar("left"));
+      expect(t.current().surfaces.aiOpen).toBe(false);
+      expect(t.current().sidebar.isDockedSidebarVisible).toBe(true);
+    } finally {
+      await t.dom.dispose();
+    }
+  });
 });

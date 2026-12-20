@@ -5,7 +5,7 @@ import type { ReaderNote } from "./notes";
 import type { NoteEditContext } from "./shelf";
 
 /** Ordinary reader surfaces. Add a new member here and its renderer only. */
-export type ReaderPanelId = "menu" | "toc" | "bookmarks" | "search" | "notes" | "log" | "reading";
+export type ReaderPanelId = "menu" | "toc" | "bookmarks" | "search" | "notes" | "log" | "reading" | "ai";
 export type MenuSubview = "main" | "fonts" | "extras" | "more";
 
 export type NoteComposerDraft =

@@ -187,6 +187,16 @@ export function useReaderInteractionControls({
     else openPanel("reading");
   }, [closePanel, openPanel, readingSettingsOpen]);
 
+  const aiOpen = foreground.kind === "panel" && foreground.panel === "ai";
+  const toggleByokAiPanel = useCallback((): void => {
+    if (aiOpen) closePanel("ai");
+    else openPanel("ai");
+  }, [aiOpen, closePanel, openPanel]);
+
+  const openByokAiPanel = useCallback((): void => {
+    openPanel("ai");
+  }, [openPanel]);
+
   const handleReaderPlainTap = useCallback((): void => {
     if (
       !mobileChrome ||
@@ -203,8 +213,15 @@ export function useReaderInteractionControls({
   }, [setReaderToolsVisible]);
 
   const handleOpenMobileMore = useCallback((): void => {
-    setMobileMoreOpen((open) => !open);
-  }, [setMobileMoreOpen]);
+    if (mobileMoreOpen) {
+      setMobileMoreOpen(false);
+      return;
+    }
+    if (foregroundRef.current.kind === "panel") {
+      closeForeground();
+    }
+    setMobileMoreOpen(true);
+  }, [closeForeground, foregroundRef, mobileMoreOpen, setMobileMoreOpen]);
 
   // 进入一本新书时恢复工具栏；手机/平板只切换覆盖层，不参与阅读几何。
   const mobileChromeForToolsRef = useRef(mobileChrome);
@@ -361,6 +378,8 @@ export function useReaderInteractionControls({
     toggleAppearancePanel,
     toggleSearchPanel,
     toggleReadingSettingsPanel,
+    toggleByokAiPanel,
+    openByokAiPanel,
     handleReaderPlainTap,
     revealReaderTools,
     handleOpenMobileMore,

@@ -32,7 +32,6 @@ import type { useBookOpen } from "../../ui/useBookOpen";
 import type { ReaderLoadFeedback } from "../../ui/loadingFeedback";
 import { useUiText } from "../../ui/localization/UiLanguageProvider";
 import { ByokAiReaderLayer } from "../byok-ai/ByokAiReaderLayer";
-import { closeByokAiDrawer } from "../byok-ai/uiStore";
 
 type PlatformPrefs = ReturnType<typeof useReaderChromeRuntime>["platformPrefs"];
 type FooterControls = ReturnType<typeof useReaderInteractionControls>["footerControls"];
@@ -102,6 +101,8 @@ export interface ReaderFooterAndPanelsHostProps {
   readonly onCloseBookmarkPages: () => void;
   /** BYOK AI 助手入口；仅在完整配置后由 App 提供。 */
   readonly onOpenByokAi?: () => void;
+  readonly byokAiOpen?: boolean;
+  readonly foregroundOpen?: boolean;
   readonly byokBookHash?: string;
   readonly readerOpeningVisible: boolean;
   readonly readerOpeningTitle: string;
@@ -169,6 +170,8 @@ export const ReaderFooterAndPanelsHost = memo(function ReaderFooterAndPanelsHost
   onHintBookmarks,
   onCloseBookmarkPages,
   onOpenByokAi,
+  byokAiOpen = false,
+  foregroundOpen = false,
   byokBookHash,
   readerOpeningVisible,
   readerOpeningTitle,
@@ -216,6 +219,7 @@ export const ReaderFooterAndPanelsHost = memo(function ReaderFooterAndPanelsHost
   }, [openPanel, setMobileMoreOpen]);
 
   const handleCloseReadingSettings = useCallback(() => closePanel("reading"), [closePanel]);
+  const handleCloseByokAi = useCallback(() => closePanel("ai"), [closePanel]);
 
   const handleTextEncodingChange = useCallback((encoding: string) => {
     if (!currentShelfId) return;
@@ -433,8 +437,11 @@ export const ReaderFooterAndPanelsHost = memo(function ReaderFooterAndPanelsHost
           book={book}
           bookHash={byokBookHash ?? currentShelfId ?? ""}
           spineIndex={spineIndex}
+          drawerOpen={byokAiOpen}
+          onCloseDrawer={handleCloseByokAi}
+          hasActiveSurface={foregroundOpen || mobileMoreOpen || Boolean(activeBookmarkPagesScreen)}
           onJumpToChapter={(index) => {
-            closeByokAiDrawer();
+            closePanel("ai");
             const href = spineItemHref(book, index);
             if (href) onTocNavigate(href);
           }}

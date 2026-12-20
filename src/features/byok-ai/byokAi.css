@@ -201,6 +201,10 @@
   box-shadow: 0 20px 48px rgba(0, 0, 0, 0.42), 0 4px 14px rgba(0, 0, 0, 0.22);
 }
 
+.app.has-docked-sidebar.docked-side-right .byok-ai-drawer {
+  right: calc(var(--sidebar-dock-width, 320px) + 14px);
+}
+
 .byok-ai-drawer.is-closing {
   pointer-events: none;
   animation: var(--sheet-exit);

@@ -4,7 +4,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Book, ManifestItem, Resource, SpineItem } from "../../core/types";
 import { createReactDomHarness } from "../../test/reactDomHarness";
 import { ByokAiDrawer } from "./ByokAiDrawer";
+import { ByokAiReaderLayer } from "./ByokAiReaderLayer";
 import { clearAllByokAiCache } from "./recapCache";
+import { openByokAiExplain, resetByokAiUiForTest } from "./uiStore";
+import { saveByokAiConfig } from "./config";
 
 const mocks = vi.hoisted(() => ({
   runByokChatStream: vi.fn(async (_options?: {
@@ -284,6 +287,64 @@ describe("ByokAiDrawer", () => {
       await dom.click(buttonWithText(dom.container, "清空记录"));
       expect(dom.container.querySelectorAll(".byok-ai-history-chip")).toHaveLength(0);
     } finally {
+      await dom.dispose();
+    }
+  });
+
+  it("dismisses selection explain popover when another reader surface or the AI drawer opens", async () => {
+    const dom = createReactDomHarness();
+    try {
+      resetByokAiUiForTest();
+      await saveByokAiConfig({
+        enabled: true,
+        baseUrl: readyConfig.baseUrl,
+        model: readyConfig.model,
+        apiKey: "sk-test-12345678",
+      });
+      const book = makeBook(["第一章正文内容"]);
+      const onCloseDrawer = vi.fn();
+
+      await dom.render(createElement(ByokAiReaderLayer, {
+        book,
+        bookHash: "layer-mutual",
+        spineIndex: 0,
+        drawerOpen: false,
+        onCloseDrawer,
+        hasActiveSurface: false,
+        onJumpToChapter: vi.fn(),
+      }));
+      await dom.run(() => {
+        openByokAiExplain({ text: "正文", spineIndex: 0 });
+      });
+      expect(dom.container.querySelector(".byok-explain-popover")).not.toBeNull();
+
+      // Opening another reader surface (e.g. Aa / Search / Reading Settings) closes selection explain.
+      await dom.render(createElement(ByokAiReaderLayer, {
+        book,
+        bookHash: "layer-mutual",
+        spineIndex: 0,
+        drawerOpen: false,
+        onCloseDrawer,
+        hasActiveSurface: true,
+        onJumpToChapter: vi.fn(),
+      }));
+      expect(dom.container.querySelector(".byok-explain-popover")).toBeNull();
+
+      // Opening the controlled AI drawer renders the drawer and keeps explain closed.
+      await dom.render(createElement(ByokAiReaderLayer, {
+        book,
+        bookHash: "layer-mutual",
+        spineIndex: 0,
+        drawerOpen: true,
+        onCloseDrawer,
+        hasActiveSurface: true,
+        onJumpToChapter: vi.fn(),
+      }));
+      expect(dom.container.querySelector(".byok-ai-drawer")).not.toBeNull();
+      expect(dom.container.querySelector(".byok-explain-popover")).toBeNull();
+    } finally {
+      resetByokAiUiForTest();
+      await saveByokAiConfig({ enabled: false, baseUrl: "", model: "" });
       await dom.dispose();
     }
   });
