@@ -480,4 +480,28 @@ describe("第三步补修：书架触摸长按与子菜单 Back", () => {
       await dom.dispose();
     }
   });
+
+  it("#53: 安卓书架列表只展示作者名不被系列挤挡、网格/列表避让底部导航栏、筛选排列选项不折行", () => {
+    const stylesCss = readFileSync(resolve(process.cwd(), "src/styles.css"), "utf8");
+    const shelfZenCss = readFileSync(resolve(process.cwd(), "src/ui/shelfZen.css"), "utf8");
+    const shelfSettingsCss = readFileSync(resolve(process.cwd(), "src/ui/shelfSettings.css"), "utf8");
+
+    // 1. Mobile shelf view (covering both grid and list views) pads bottom with safe-area-inset-bottom.
+    const mobileShelfView = stylesCss.slice(stylesCss.indexOf('.app[data-mobile-chrome="true"] .shelf-view {'));
+    expect(mobileShelfView.slice(0, 320)).toContain("--shelf-view-pad-bottom: calc(24px + env(safe-area-inset-bottom, 0px))");
+    const batchDock = shelfZenCss.slice(shelfZenCss.indexOf(".shelf-floating-batch-dock {"));
+    expect(batchDock.slice(0, 200)).toContain("bottom: calc(24px + env(safe-area-inset-bottom, 0px))");
+
+    // 2. Mobile list view displays full author line and hides series/tag meta so series never obscures author.
+    const mobileAuthor = stylesCss.slice(stylesCss.indexOf('.app[data-mobile-chrome="true"] .shelf-table-title-author {'));
+    expect(mobileAuthor.slice(0, 260)).toContain("display: block");
+    expect(mobileAuthor.slice(0, 260)).toContain("flex: 1 1 auto");
+    const mobileBookMeta = stylesCss.slice(stylesCss.indexOf('.app[data-mobile-chrome="true"] .shelf-table-book-meta {'));
+    expect(mobileBookMeta.slice(0, 120)).toContain("display: none");
+
+    // 3. Filter/sort sheet segmented controls size proportionally with nowrap so 4-option sort never wraps.
+    const filterSeg = shelfSettingsCss.slice(shelfSettingsCss.indexOf(".shelf-filter-control > .ui-segmented {"));
+    expect(filterSeg.slice(0, 360)).toContain("display: flex");
+    expect(filterSeg.slice(0, 360)).toContain("white-space: nowrap");
+  });
 });

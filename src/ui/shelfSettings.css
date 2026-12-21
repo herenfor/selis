@@ -682,10 +682,10 @@
 .shelf-filter-layer.is-sheet .shelf-filter-panel {
   left: 0;
   right: 0;
-  bottom: 0;
+  bottom: var(--ime-bottom, 0px);
   width: auto;
   max-width: none;
-  max-height: 86vh;
+  max-height: min(86vh, calc(var(--visual-viewport-height, 100vh) - env(safe-area-inset-top, 0px) - 12px));
   border-radius: var(--r-xl) var(--r-xl) 0 0;
   border-bottom: 0;
   padding-bottom: env(safe-area-inset-bottom, 0px);
@@ -765,6 +765,32 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
+}
+
+/* 手机窄屏「筛选与排列」里的 3–4 项分段开关按文案宽度自然分配并禁折行，防止「最近阅读 / 最近添加」断行。 */
+.shelf-filter-control > .ui-segmented {
+  display: flex;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.shelf-filter-control > .ui-segmented::-webkit-scrollbar {
+  display: none;
+}
+
+.shelf-filter-control > .ui-segmented > button {
+  flex: 1 0 auto;
+  padding: 0 10px;
+  white-space: nowrap;
+  font-size: var(--fs-body);
+}
+
+.app[data-touch-ui="true"] .shelf-filter-control > .ui-segmented > button {
+  padding: 0 10px;
+  font-size: var(--fs-body);
 }
 
 .shelf-filter-control-label {

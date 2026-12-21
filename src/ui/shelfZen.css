@@ -1571,6 +1571,10 @@
   height: 10px;
 }
 
+.app[data-mobile-chrome="true"] .shelf-table-hscroll {
+  bottom: calc(-1 * var(--shelf-view-pad-bottom, 0px) + env(safe-area-inset-bottom, 0px));
+}
+
 /* Cover column: the largest thumbnail (comfortable, 40px) or the header
    label, plus the cells' 14px sides; the label never wraps. */
 .shelf-table .shelf-table-cover-col {
@@ -1944,7 +1948,7 @@
 
 .shelf-floating-batch-dock {
   position: fixed;
-  bottom: 24px;
+  bottom: calc(24px + env(safe-area-inset-bottom, 0px));
   left: 50%;
   transform: translateX(-50%);
   width: max-content;

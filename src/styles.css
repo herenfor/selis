@@ -4631,7 +4631,7 @@ select option {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 24px;
+  padding: calc(24px + env(safe-area-inset-top, 0px)) calc(24px + env(safe-area-inset-right, 0px)) calc(24px + env(safe-area-inset-bottom, 0px)) calc(24px + env(safe-area-inset-left, 0px));
   animation: var(--scrim-enter);
 }
 
@@ -4836,10 +4836,11 @@ select option {
   --mobile-reader-bottombar: 68px;
 }
 
-/* 手机/平板新书架按实际可用宽度重排，不强制固定列数。 */
+/* 手机/平板新书架按实际可用宽度重排，不强制固定列数；底边距统一避让系统导航栏/手势条。 */
 .app[data-mobile-chrome="true"] .shelf-view {
-  --shelf-view-pad-bottom: 24px;
+  --shelf-view-pad-bottom: calc(24px + env(safe-area-inset-bottom, 0px));
   padding: 0 28px var(--shelf-view-pad-bottom) 12px;
+  scroll-padding-bottom: var(--shelf-view-pad-bottom);
   /* 安卓 WebView 不支持 scrollbar-width，滑动时右缘会冒出滚动条：滚动区向右多伸 16px，
    * 让滚动条落在屏幕外（内容位置不变，右侧多出的内边距正好抵消）。 */
   margin-right: -16px;
@@ -5000,8 +5001,15 @@ select option {
   width: 34px;
 }
 
-.app[data-mobile-chrome="true"][data-layout="compact"] .shelf-table-title-author {
+/* 移动端列表收起独立作者列，书名下方只显示作者名，避免系列名与标签挤压遮挡作者。 */
+.app[data-mobile-chrome="true"] .shelf-table-subline {
+  min-width: 0;
+}
+
+.app[data-mobile-chrome="true"] .shelf-table-title-author {
   display: block;
+  flex: 1 1 auto;
+  min-width: 0;
   margin-top: 1px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -5010,8 +5018,13 @@ select option {
   font-size: var(--fs-caption);
   line-height: 16px;
 }
+
+.app[data-mobile-chrome="true"] .shelf-table-book-meta {
+  display: none;
+}
+
 /* 紧凑密度的行高只有 36px，放不下两行。 */
-.app[data-mobile-chrome="true"][data-layout="compact"] .shelf-view.density-compact .shelf-table-title-author {
+.app[data-mobile-chrome="true"] .shelf-view.density-compact .shelf-table-subline {
   display: none;
 }
 
@@ -5250,9 +5263,11 @@ select option {
   font-weight: 600;
 }
 
-/* 底部操作栏留出位置，最后一排书不被盖住。 */
-.app[data-mobile-chrome="true"][data-layout="compact"] .shelf-view.selection-mode {
-  padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+/* 底部操作栏留出位置，最后一排书不被盖住（覆盖手机与安卓平板）。 */
+.app[data-mobile-chrome="true"] .shelf-view.selection-mode {
+  --shelf-view-pad-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: var(--shelf-view-pad-bottom);
+  scroll-padding-bottom: var(--shelf-view-pad-bottom);
 }
 
 /* 触摸设备没有键盘回车提示的意义。 */
