@@ -2,6 +2,11 @@ import { defineMessages } from "../defineMessages";
 
 /** Release note bullets, referenced by version in config/releaseNotes. */
 export const releaseNotes = defineMessages("releaseNotes", {
+  "releaseNotes.0.4.29.footerRemainingDisplay": "阅读底栏新增「默认 / 剩余页数 / 剩余字数」进度显示切换：轻点底栏进度文字即可循环切换，也可在阅读设置中分段选择；剩余页数采用动态排版密度无偏校准与逐章估算（同章翻页 O(1) 零额外开销，已访问章节使用实测页数，PDF／漫画直接显示精确物理剩余页数），剩余字数实时联动当前阅读位置。",
+  "releaseNotes.0.4.29.remoteImageReliability": "修复开启书籍联网时单章 5 张以上外链图片偶发随机漏载且需退出重进才恢复的问题：后端复用带公网 SSRF 校验的 HTTPS 连接池、放宽单图与排队超时（20s / 60s）并识别 429/5xx 限流；前端取消失败结果永久缓存，新增受控退避重试、当前章优先的会话级 4 路队列、切章取消与显式图片 MIME 识别。",
+  "releaseNotes.0.4.29.aiSearchJumpAndMutualExclusion": "将 AI 阅读助手抽屉正式纳入阅读器统一前景状态机，与外观 Aa、搜索、目录、阅读设置、双页书签、移动端「更多」及划词解释全面互斥不再重叠；同时将 AI 本地检索与引用跳转统一复用阅读器正文搜索的精确跳转与高亮引擎，兼容历史对话引用重定位并收紧未引用章节归因，确保跳转与 AI 实际读取位置一致。",
+  "releaseNotes.0.4.29.androidSafeAreaAndShelfPolish": "统一 Android 系统导航栏／手势条与软键盘安全区避让，修复阅读界面 AI 助手抽屉与划词解释面板、书架网格视图与列表视图底部被导航栏遮挡的问题；同步修复安卓书架列表视图作者名被系列名挤挡（移动端列表行现优先完整显示作者名），以及「筛选与排列」菜单中「排列方式」选项在窄屏错误换行的问题。",
+
   "releaseNotes.0.4.28.remoteChapterImageLimit": "解除单章外链图片最多仅加载 4 张的限制（放宽至单章 128 张防滥用上限）：前端改为 4 路有限并发排队加载、后端改为可排队等待且切章/撤权即取消，同时会话缓存升级为 LRU 淘汰而非满额拒载，兼顾多图章节完整显示与移动端内存稳定。",
   "releaseNotes.0.4.28.shelfSettingsAndMenuWrap": "修复书架设置左侧导航栏「AI 助手」项因宽度不足与长标题复用导致的异常换行（左侧改为简短标签并随界面缩放适配宽度，右侧标题保持完整），同时修复书籍「更多选项」桌面弹出菜单在短书名时受最小宽度、亚像素宽度取整与纵向滚动条挤压导致菜单项折行的问题。",
 
