@@ -30,6 +30,8 @@ export interface StoredQaCitation {
   readonly chapterTitle: string;
   readonly snippet: string;
   readonly charOffset: number;
+  readonly textOffset?: number;
+  readonly searchQuery?: string;
 }
 
 export interface StoredQaTrace {
@@ -315,6 +317,12 @@ function normalizeQaTurn(value: unknown): StoredQaTurn | null {
       chapterTitle: c.chapterTitle,
       snippet: c.snippet,
       charOffset: Math.max(0, Math.floor(c.charOffset)),
+      ...(typeof c.textOffset === "number" && Number.isFinite(c.textOffset)
+        ? { textOffset: Math.max(0, Math.floor(c.textOffset)) }
+        : {}),
+      ...(typeof c.searchQuery === "string" && c.searchQuery.trim()
+        ? { searchQuery: c.searchQuery.trim().slice(0, 80) }
+        : {}),
     }))
     : [];
   const trace = Array.isArray(item.trace)

@@ -43,7 +43,7 @@ export interface ByokAiDrawerProps {
   readonly bookHash: string;
   readonly spineIndex: number;
   readonly config: ByokAiConfig;
-  readonly onJumpToChapter: (spineIndex: number, charOffset?: number) => void;
+  readonly onJumpToCitation: (citation: BookQaCitation) => void;
 }
 
 type DrawerTab = "recap" | "qa";
@@ -128,6 +128,10 @@ function toStoredQaTurns(turns: readonly QaTurn[]): StoredQaTurn[] {
         chapterTitle: c.chapterTitle,
         snippet: c.snippet,
         charOffset: c.charOffset,
+        ...(typeof (c.textOffset ?? c.searchResult?.textOffset) === "number"
+          ? { textOffset: c.textOffset ?? c.searchResult?.textOffset }
+          : {}),
+        ...(c.searchQuery ? { searchQuery: c.searchQuery } : {}),
       })),
       trace: turn.trace,
       updatedAtMs: now,
@@ -146,7 +150,7 @@ export function ByokAiDrawer({
   bookHash,
   spineIndex,
   config,
-  onJumpToChapter,
+  onJumpToCitation,
 }: ByokAiDrawerProps) {
   const { t, locale } = useUiText();
   const [tab, setTab] = useState<DrawerTab>("recap");
@@ -778,7 +782,7 @@ export function ByokAiDrawer({
                               type="button"
                               className="byok-ai-citation"
                               title={citation.snippet || citation.chapterTitle}
-                              onClick={() => onJumpToChapter(citation.spineIndex, citation.charOffset)}
+                              onClick={() => onJumpToCitation(citation)}
                             >
                               {label}
                             </button>

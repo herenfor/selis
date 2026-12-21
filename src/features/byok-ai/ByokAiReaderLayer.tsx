@@ -1,18 +1,19 @@
 import { useEffect, useRef } from "react";
 import type { Book } from "../../core/types";
 import { ByokAiDrawer } from "./ByokAiDrawer";
+import type { BookQaCitation } from "./client";
 import { SelectionExplainPopover } from "./SelectionExplainPopover";
-import { closeByokAiDrawer, closeByokAiExplain, useByokAiReaderUi } from "./uiStore";
+import { closeByokAiExplain, useByokAiReaderUi } from "./uiStore";
 
 export interface ByokAiReaderLayerProps {
   readonly book: Book;
   readonly bookHash: string;
   readonly spineIndex: number;
-  readonly drawerOpen?: boolean;
-  readonly onCloseDrawer?: () => void;
+  readonly drawerOpen: boolean;
+  readonly onCloseDrawer: () => void;
   /** True whenever any reader panel, modal, or popover is open so selection explain closes cleanly. */
   readonly hasActiveSurface?: boolean;
-  readonly onJumpToChapter: (spineIndex: number, charOffset?: number) => void;
+  readonly onJumpToCitation: (citation: BookQaCitation) => void;
 }
 
 /**
@@ -27,31 +28,27 @@ export function ByokAiReaderLayer({
   drawerOpen,
   onCloseDrawer,
   hasActiveSurface = false,
-  onJumpToChapter,
+  onJumpToCitation,
 }: ByokAiReaderLayerProps) {
   const ui = useByokAiReaderUi();
-  const effectiveOpen = drawerOpen ?? ui.drawerOpen;
-  const effectiveClose = onCloseDrawer ?? ui.closeDrawer;
-  const closeRef = useRef(effectiveClose);
-  closeRef.current = effectiveClose;
+  const closeRef = useRef(onCloseDrawer);
+  closeRef.current = onCloseDrawer;
 
   useEffect(() => () => {
     closeRef.current();
-    closeByokAiDrawer();
     closeByokAiExplain();
   }, []);
   useEffect(() => {
     if (!ui.ready) {
       closeRef.current();
-      closeByokAiDrawer();
       closeByokAiExplain();
     }
   }, [ui.ready]);
   useEffect(() => {
-    if (hasActiveSurface || effectiveOpen) {
+    if (hasActiveSurface || drawerOpen) {
       closeByokAiExplain();
     }
-  }, [hasActiveSurface, effectiveOpen]);
+  }, [hasActiveSurface, drawerOpen]);
   useEffect(() => {
     closeByokAiExplain();
   }, [bookHash]);
@@ -61,13 +58,13 @@ export function ByokAiReaderLayer({
   return (
     <>
       <ByokAiDrawer
-        open={effectiveOpen}
-        onClose={effectiveClose}
+        open={drawerOpen}
+        onClose={onCloseDrawer}
         book={book}
         bookHash={bookHash}
         spineIndex={spineIndex}
         config={config}
-        onJumpToChapter={onJumpToChapter}
+        onJumpToCitation={onJumpToCitation}
       />
       {explain && (
         <SelectionExplainPopover

@@ -164,9 +164,13 @@ describe("OpenAI-compatible SSE parser", () => {
       { id: "E2", spineIndex: 4, chapterTitle: "第四章", snippet: "s2", charOffset: 0, text: "t2" },
       { id: "E3", spineIndex: 9, chapterTitle: "第十章", snippet: "s3", charOffset: 0, text: "t3" },
     ];
-    // When AI cites [E2], jump pills must only expose E2 rather than an unrelated last chapter E3.
+    // When AI cites [E2] or full-width 【E2】/grouped citations, jump pills expose only cited sources.
     expect(selectReferencedCitations("答案见第四章 [E2]。", cits, new Set(["E1"])).map((c) => c.id)).toEqual(["E2"]);
+    expect(selectReferencedCitations("综合【E1、E2】可知。", cits, new Set()).map((c) => c.id)).toEqual(["E1", "E2"]);
     // When AI omits [En], prefer actual search hits over fallback samples.
     expect(selectReferencedCitations("答案没有标注方括号。", cits, new Set(["E1"])).map((c) => c.id)).toEqual(["E1"]);
+    // With fallback samples only and no [En], expose only chapters explicitly named in the answer (never unrelated samples).
+    expect(selectReferencedCitations("第四章提到了这件事。", cits, new Set()).map((c) => c.id)).toEqual(["E2"]);
+    expect(selectReferencedCitations("检索范围内未找到相关线索。", cits, new Set()).map((c) => c.id)).toEqual([]);
   });
 });

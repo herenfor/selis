@@ -1,6 +1,9 @@
 import { spineItemPath } from "../../core/book";
-import { extractSearchText } from "../../core/corpus";
+import { buildDocument, extractSearchText, type SearchDocument } from "../../core/corpus";
 import { normalizePath, resolvePath, splitHref } from "../../core/paths";
+import type { SearchResult } from "../../core/search";
+import { compileBookQuery, mayMatchChapter } from "../../core/searchChapterText";
+import { matchesForDocument, resolveChapterHits } from "../../core/searchMatches";
 import type { Book, TocNode } from "../../core/types";
 
 /** Hard spoiler boundary for every local text tool. */
@@ -31,9 +34,13 @@ export interface BookSearchHit {
   readonly spineIndex: number;
   readonly chapterTitle: string;
   readonly snippet: string;
-  /** UTF-16 offset inside the same extracted plain text read_chapter_slice() serves. */
+  /** UTF-16 offset inside the same compact plain text read_chapter_slice() serves. */
   readonly charOffset: number;
   readonly score: number;
+  /** Canonical reader SearchResult produced by core/search so jumps use the exact same navigator. */
+  readonly searchResult?: SearchResult;
+  /** Original query string for reconstructing exact SearchResult hits from persisted citations. */
+  readonly searchQuery?: string;
 }
 
 export interface ChapterSlice {
@@ -45,7 +52,28 @@ export interface ChapterSlice {
   readonly truncated: boolean;
 }
 
-const chapterTextCache = new WeakMap<Book, Map<number, Promise<string>>>();
+export interface CitationJumpDescriptor {
+  readonly spineIndex: number;
+  readonly chapterTitle: string;
+  readonly snippet: string;
+  readonly charOffset: number;
+  readonly textOffset?: number;
+  readonly searchQuery?: string;
+  readonly searchResult?: SearchResult;
+}
+
+interface CachedChapterText {
+  readonly raw: string;
+  readonly compact: string;
+  readonly doc: SearchDocument;
+}
+
+const chapterTextCache = new WeakMap<Book, Map<number, Promise<CachedChapterText>>>();
+const EMPTY_CHAPTER: CachedChapterText = {
+  raw: "",
+  compact: "",
+  doc: buildDocument(""),
+};
 
 function decodeBytes(data: Uint8Array): string {
   if (data.length >= 2) {
@@ -145,9 +173,9 @@ export function chapterTitleAt(book: Book, spineIndex: number): string {
   return tocTitleFor(book, path);
 }
 
-async function loadChapterPlainText(book: Book, spineIndex: number): Promise<string> {
+async function loadChapterTextEntry(book: Book, spineIndex: number): Promise<CachedChapterText> {
   const path = spineItemPath(book, spineIndex);
-  if (!path) return "";
+  if (!path) return EMPTY_CHAPTER;
   let perBook = chapterTextCache.get(book);
   if (!perBook) {
     perBook = new Map();
@@ -155,24 +183,28 @@ async function loadChapterPlainText(book: Book, spineIndex: number): Promise<str
   }
   const cached = perBook.get(spineIndex);
   if (cached) return cached;
-  const task = (async () => {
+  const task = (async (): Promise<CachedChapterText> => {
     const resource = book.resources.get(path);
-    if (!resource) return "";
+    if (!resource) return EMPTY_CHAPTER;
     if (resource.loaded === false) {
       try {
         await book.ensureResources?.([path]);
       } catch {
-        return "";
+        return EMPTY_CHAPTER;
       }
     }
     const loaded = book.resources.get(path);
-    if (!loaded?.data || loaded.data.byteLength === 0) return "";
+    if (!loaded?.data || loaded.data.byteLength === 0) return EMPTY_CHAPTER;
     const source = decodeBytes(loaded.data);
     try {
-      const visible = await extractSearchText(source);
-      return compactExtractedText(visible);
+      const raw = await extractSearchText(source);
+      return {
+        raw,
+        compact: compactExtractedText(raw),
+        doc: buildDocument(raw),
+      };
     } catch {
-      return "";
+      return EMPTY_CHAPTER;
     }
   })();
   perBook.set(spineIndex, task);
@@ -226,27 +258,35 @@ export function list_chapters(book: Book, maxSpineIndex: number, scope?: BookToo
   return chapters;
 }
 
-function countOccurrences(haystack: string, needle: string): number {
-  if (!needle) return 0;
-  let count = 0;
-  let from = 0;
-  for (;;) {
-    const found = haystack.indexOf(needle, from);
-    if (found < 0) return count;
-    count += 1;
-    from = found + needle.length;
-  }
+function compactOffsetForRawStart(raw: string, rawStart: number): number {
+  if (rawStart <= 0) return 0;
+  return compactExtractedText(raw.slice(0, Math.min(raw.length, rawStart))).length;
 }
 
-function snippetAround(text: string, offset: number, length: number): string {
-  const start = Math.max(0, offset - 60);
-  const end = Math.min(text.length, offset + length + 120);
-  return text.slice(start, end).replace(/\s+/g, " ").trim();
+function chapterLeadingSearchResult(
+  spineIndex: number,
+  chapterPath: string,
+  chapterTitle: string,
+  raw: string,
+): SearchResult | null {
+  let start = 0;
+  while (start < raw.length && (raw[start] === "\u0000" || /\s/u.test(raw[start]))) {
+    start += 1;
+  }
+  if (start >= raw.length) return null;
+  let end = start;
+  while (end < raw.length && end - start < 24 && raw[end] !== "\u0000" && raw[end] !== "\n") {
+    end += 1;
+  }
+  if (end <= start) return null;
+  const build = resolveChapterHits({ spineIndex, chapterPath, chapterTitle }, raw);
+  return build({ matchType: "phrase", ranges: [{ start, end }] });
 }
 
 /**
- * Keyword/term scoring over extracted chapter plain text. The returned
- * charOffset is in the same coordinate space as read_chapter_slice().
+ * Search readable chapters within the hard spoiler boundary using the exact
+ * same query compiler and corpus matcher (`core/search`) as in-book search, so
+ * every hit carries a canonical `SearchResult` for precise reader navigation.
  */
 export async function search_book(
   book: Book,
@@ -255,48 +295,36 @@ export async function search_book(
   limit = 6,
   scope?: BookToolScope,
 ): Promise<BookSearchHit[]> {
-  const needle = query.trim().toLowerCase();
+  const trimmed = query.trim();
+  const compiled = compileBookQuery(trimmed);
+  const needle = trimmed.toLowerCase();
   const max = clampMaxSpineIndex(book, maxSpineIndex, scope);
-  if (!needle || max < 0) return [];
-  const tokens = needle.split(/\s+/u).filter(Boolean);
+  if (!compiled.phrase || max < 0) return [];
   const hits: BookSearchHit[] = [];
   for (let index = 0; index <= max; index += 1) {
     if (!isLinearChapter(book, index)) continue;
+    const chapterPath = spineItemPath(book, index);
+    if (!chapterPath) continue;
     const title = chapterTitleAt(book, index);
-    const titleLower = title.toLowerCase();
-    const plain = await loadChapterPlainText(book, index);
-    const haystack = plain.toLowerCase();
-    let first = -1;
-    let score = 0;
-    if (titleLower.includes(needle)) score += 4;
-    const phraseCount = countOccurrences(haystack, needle);
-    if (phraseCount > 0) {
-      first = haystack.indexOf(needle);
-      score += 8 + phraseCount * 2;
-    }
-    if (tokens.length > 1) {
-      let allTokens = true;
-      for (const token of tokens) {
-        const count = countOccurrences(haystack, token);
-        if (count === 0) allTokens = false;
-        score += count;
-        if (first < 0) {
-          const found = haystack.indexOf(token);
-          if (found >= 0) first = found;
-        }
-      }
-      if (!allTokens) score = titleLower.includes(needle) ? 4 : 0;
-    }
-    if (score <= 0) continue;
-    const snippet = first >= 0
-      ? snippetAround(plain, first, needle.length)
-      : title;
+    const titleMatched = title.toLowerCase().includes(needle);
+    const entry = await loadChapterTextEntry(book, index);
+    const bodyMatches = entry.raw && mayMatchChapter(entry.doc.normalized, compiled)
+      ? matchesForDocument(entry.doc, compiled, index, chapterPath, title, 8)
+      : [];
+    if (bodyMatches.length === 0 && !titleMatched) continue;
+    const best = bodyMatches[0] ?? chapterLeadingSearchResult(index, chapterPath, title, entry.raw);
+    const score = (titleMatched ? 4 : 0) + (bodyMatches.length > 0 ? 8 + bodyMatches.length * 2 : 0);
+    const charOffset = bodyMatches[0]
+      ? compactOffsetForRawStart(entry.raw, bodyMatches[0].originalRange.start)
+      : 0;
     hits.push({
       spineIndex: index,
       chapterTitle: title,
-      snippet,
-      charOffset: Math.max(0, first),
+      snippet: best?.snippet || title,
+      charOffset,
       score,
+      searchResult: best ?? undefined,
+      searchQuery: trimmed,
     });
   }
   hits.sort((a, b) => b.score - a.score || a.spineIndex - b.spineIndex || a.charOffset - b.charOffset);
@@ -304,10 +332,60 @@ export async function search_book(
   return hits.slice(0, boundedLimit);
 }
 
+/**
+ * Resolve any AI citation (live search hit, persisted Q&A turn from storage,
+ * or sampled chapter slice) into a canonical `SearchResult` so clicking it uses
+ * the reader's unified `handleSearchNavigate` jump & highlight path.
+ */
+export async function resolveCitationSearchResult(
+  book: Book,
+  citation: CitationJumpDescriptor,
+): Promise<SearchResult | null> {
+  if (citation.searchResult && citation.searchResult.spineIndex === citation.spineIndex) {
+    return citation.searchResult;
+  }
+  const chapterPath = spineItemPath(book, citation.spineIndex);
+  if (!chapterPath) return null;
+  const entry = await loadChapterTextEntry(book, citation.spineIndex);
+  if (!entry.raw) return null;
+  const chapterTitle = citation.chapterTitle || chapterTitleAt(book, citation.spineIndex);
+  const pickClosest = (candidates: readonly SearchResult[]): SearchResult | null => {
+    if (candidates.length === 0) return null;
+    if (typeof citation.textOffset === "number" && Number.isFinite(citation.textOffset)) {
+      return [...candidates].sort(
+        (a, b) => Math.abs(a.textOffset - citation.textOffset!) - Math.abs(b.textOffset - citation.textOffset!),
+      )[0] ?? null;
+    }
+    return candidates[0] ?? null;
+  };
+
+  if (citation.searchQuery) {
+    const compiled = compileBookQuery(citation.searchQuery);
+    if (compiled.phrase && mayMatchChapter(entry.doc.normalized, compiled)) {
+      const found = matchesForDocument(entry.doc, compiled, citation.spineIndex, chapterPath, chapterTitle, 16);
+      const picked = pickClosest(found);
+      if (picked) return picked;
+    }
+  }
+
+  const cleanSnippet = citation.snippet.replace(/^…+|…+$/g, "").replace(/\s+/g, " ").trim();
+  if (cleanSnippet.length >= 2) {
+    const phrase = cleanSnippet.slice(0, Math.min(cleanSnippet.length, 32)).trim();
+    const compiled = compileBookQuery(phrase);
+    if (compiled.phrase && mayMatchChapter(entry.doc.normalized, compiled)) {
+      const found = matchesForDocument(entry.doc, compiled, citation.spineIndex, chapterPath, chapterTitle, 8);
+      const picked = pickClosest(found);
+      if (picked) return picked;
+    }
+  }
+
+  return chapterLeadingSearchResult(citation.spineIndex, chapterPath, chapterTitle, entry.raw);
+}
+
 /** Full extracted chapter text under the same hard spoiler boundary. */
 export async function read_chapter_text(book: Book, spineIndex: number, scope?: BookToolScope): Promise<string> {
   assertChapterAllowed(book, spineIndex, scope);
-  return loadChapterPlainText(book, spineIndex);
+  return (await loadChapterTextEntry(book, spineIndex)).compact;
 }
 
 /** Read a bounded slice of chapter plain text for grounding or recap work. */
@@ -319,7 +397,7 @@ export async function read_chapter_slice(
   scope?: BookToolScope,
 ): Promise<ChapterSlice> {
   assertChapterAllowed(book, spineIndex, scope);
-  const plain = await loadChapterPlainText(book, spineIndex);
+  const plain = (await loadChapterTextEntry(book, spineIndex)).compact;
   const offset = Number.isFinite(charOffset) ? Math.max(0, Math.min(plain.length, Math.floor(charOffset))) : 0;
   const bound = Number.isFinite(maxChars) ? Math.max(1, Math.min(20_000, Math.floor(maxChars))) : 4000;
   const text = plain.slice(offset, offset + bound);

@@ -1,4 +1,5 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
+import type { SearchResult } from "../../core/search";
 import type { Book } from "../../core/types";
 import {
   buildPreviewProtocolRequest,
@@ -619,6 +620,9 @@ export interface BookQaCitation {
   readonly snippet: string;
   readonly charOffset: number;
   readonly text: string;
+  readonly textOffset?: number;
+  readonly searchQuery?: string;
+  readonly searchResult?: SearchResult;
 }
 
 export interface BookQaHistoryMessage {
@@ -718,9 +722,10 @@ export function selectSampledChapterPositions(
 }
 
 /**
- * Keep only the citations the model actually referenced (`[E1]`, `[E2]`, ...)
- * in its answer; when the model omitted explicit brackets, prefer actual search
- * hits over fallback sampled chapters so jump pills stay faithful to the answer.
+ * Keep only the citations the model actually referenced (`[E1]` / `【E1】`) in
+ * its answer; when the model omitted explicit brackets, prefer verified search
+ * hits or fallback chapters explicitly named in the answer rather than exposing
+ * unreferenced sample pills.
  */
 export function selectReferencedCitations(
   answer: string,
@@ -731,12 +736,14 @@ export function selectReferencedCitations(
   const byId = new Map(citations.map((item) => [item.id, item]));
   const referenced: BookQaCitation[] = [];
   const seen = new Set<string>();
-  for (const match of answer.matchAll(/\[E(\d+)\]/g)) {
-    const id = `E${match[1]}`;
-    const found = byId.get(id);
-    if (found && !seen.has(id)) {
-      seen.add(id);
-      referenced.push(found);
+  for (const group of answer.matchAll(/(?:\[|【)\s*(E\d+(?:\s*[,，、]\s*E\d+)*)\s*(?:\]|】)/g)) {
+    for (const part of group[1].matchAll(/E(\d+)/g)) {
+      const id = `E${part[1]}`;
+      const found = byId.get(id);
+      if (found && !seen.has(id)) {
+        seen.add(id);
+        referenced.push(found);
+      }
     }
   }
   if (referenced.length > 0) return referenced;
@@ -744,7 +751,11 @@ export function selectReferencedCitations(
     const searchOnly = citations.filter((item) => searchHitIds.has(item.id));
     if (searchOnly.length > 0) return searchOnly;
   }
-  return [...citations];
+  const mentionedByTitle = citations.filter((item) => {
+    const title = item.chapterTitle.trim();
+    return title.length >= 2 && answer.includes(title);
+  });
+  return mentionedByTitle;
 }
 
 /**
@@ -804,6 +815,7 @@ export async function runBookQaAgent(options: BookQaAgentOptions): Promise<BookQ
     snippet: string,
     text: string,
     fromSearch = false,
+    meta?: { readonly searchResult?: SearchResult; readonly searchQuery?: string },
   ) => {
     const key = `${spineIndex}:${charOffset}`;
     if (seen.has(key)) return;
@@ -817,6 +829,9 @@ export async function runBookQaAgent(options: BookQaAgentOptions): Promise<BookQ
       snippet,
       charOffset,
       text: clip(text, 1400),
+      textOffset: meta?.searchResult?.textOffset,
+      searchQuery: meta?.searchQuery,
+      searchResult: meta?.searchResult,
     });
   };
 
@@ -840,6 +855,7 @@ export async function runBookQaAgent(options: BookQaAgentOptions): Promise<BookQ
       hit.snippet,
       slice.text || hit.snippet,
       true,
+      { searchResult: hit.searchResult, searchQuery: hit.searchQuery },
     );
   }
 

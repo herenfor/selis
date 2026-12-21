@@ -13,6 +13,7 @@ import {
   list_chapters,
   read_chapter_slice,
   read_chapter_text,
+  resolveCitationSearchResult,
   search_book,
 } from "./bookContext";
 
@@ -64,6 +65,37 @@ describe("book context tools", () => {
     expect(allowed.map((hit) => hit.spineIndex)).toEqual([0, 1]);
     expect(allowed[0]?.charOffset).toBeGreaterThanOrEqual(0);
     expect(allowed[0]?.snippet).toContain("神秘老人");
+    // Hits come straight from core/search and carry canonical textHits + occurrence for precise reader jump.
+    expect(allowed[0]?.searchResult?.spineIndex).toBe(0);
+    expect(allowed[0]?.searchResult?.matchedText).toBe("神秘老人");
+    expect(allowed[0]?.searchResult?.textHits?.length).toBeGreaterThan(0);
+    expect(allowed[0]?.searchResult?.occurrence).toBeDefined();
+
+    // Persisted citation without runtime searchResult still resolves to the exact canonical SearchResult.
+    const reconstructed = await resolveCitationSearchResult(book, {
+      spineIndex: 1,
+      chapterTitle: "第二章 古城",
+      snippet: allowed[1]!.snippet,
+      charOffset: allowed[1]!.charOffset,
+      textOffset: allowed[1]!.searchResult?.textOffset,
+      searchQuery: "神秘老人",
+    });
+    expect(reconstructed?.spineIndex).toBe(1);
+    expect(reconstructed?.matchedText).toBe("神秘老人");
+    expect(reconstructed?.textOffset).toBe(allowed[1]!.searchResult?.textOffset);
+    expect(reconstructed?.textHits?.length).toBeGreaterThan(0);
+
+    // Sampled/legacy citation without searchQuery resolves via its snippet or chapter opening.
+    const fromSnippet = await resolveCitationSearchResult(book, {
+      spineIndex: 1,
+      chapterTitle: "第二章 古城",
+      snippet: "关键线索",
+      charOffset: 0,
+    });
+    expect(fromSnippet?.spineIndex).toBe(1);
+    expect(fromSnippet?.matchedText).toBe("关键线索");
+    expect(fromSnippet?.textHits?.length).toBeGreaterThan(0);
+
     const whole = await search_book(book, "真相", 99, 10, { currentSpineIndex: 1, allowSpoiler: true });
     expect(whole.map((hit) => hit.spineIndex)).toEqual([2]);
     expect(await search_book(book, "真相", 99, 10, scope)).toEqual([]);

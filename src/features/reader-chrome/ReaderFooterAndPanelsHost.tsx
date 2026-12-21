@@ -1,6 +1,7 @@
-import { memo, useCallback, useEffect, useMemo, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import { useDismissLayer } from "../../ui/useDismissLayer";
 import { spineItemHref } from "../../core/book";
+import type { SearchResult } from "../../core/search";
 import type { Book } from "../../core/types";
 import { normalizeIllustrationLayout, type ReaderSettings } from "../../render/settings";
 import type { RuntimeCapabilities } from "../../platform/runtimeCapabilities";
@@ -32,6 +33,9 @@ import type { useBookOpen } from "../../ui/useBookOpen";
 import type { ReaderLoadFeedback } from "../../ui/loadingFeedback";
 import { useUiText } from "../../ui/localization/UiLanguageProvider";
 import { ByokAiReaderLayer } from "../byok-ai/ByokAiReaderLayer";
+import { resolveCitationSearchResult } from "../byok-ai/bookContext";
+import type { BookQaCitation } from "../byok-ai/client";
+import type { SearchNavigationOutcome } from "../../ui/useReaderNavigation";
 
 type PlatformPrefs = ReturnType<typeof useReaderChromeRuntime>["platformPrefs"];
 type FooterControls = ReturnType<typeof useReaderInteractionControls>["footerControls"];
@@ -63,6 +67,7 @@ export interface ReaderFooterAndPanelsHostProps {
   readonly settingsActions: ReaderSettingsActions;
   readonly readerRef: MutableRefObject<ReaderHandle | null>;
   readonly onTocNavigate: (href: string) => boolean;
+  readonly onSearchNavigate: (result: SearchResult) => SearchNavigationOutcome;
   readonly onCommitSeek: (ratio: number) => void;
   readonly onScrubPreviewChange: (ratio: number | null) => void;
   readonly mobileChrome: boolean;
@@ -134,6 +139,7 @@ export const ReaderFooterAndPanelsHost = memo(function ReaderFooterAndPanelsHost
   settingsActions,
   readerRef,
   onTocNavigate,
+  onSearchNavigate,
   onCommitSeek,
   onScrubPreviewChange,
   mobileChrome,
@@ -220,6 +226,24 @@ export const ReaderFooterAndPanelsHost = memo(function ReaderFooterAndPanelsHost
 
   const handleCloseReadingSettings = useCallback(() => closePanel("reading"), [closePanel]);
   const handleCloseByokAi = useCallback(() => closePanel("ai"), [closePanel]);
+  const latestBookRef = useRef(book);
+  latestBookRef.current = book;
+  const aiJumpSeqRef = useRef(0);
+  const handleJumpToAiCitation = useCallback((citation: BookQaCitation) => {
+    const activeBook = latestBookRef.current;
+    if (!activeBook) return;
+    const jumpSeq = ++aiJumpSeqRef.current;
+    void resolveCitationSearchResult(activeBook, citation).then((target) => {
+      if (aiJumpSeqRef.current !== jumpSeq || latestBookRef.current !== activeBook) return;
+      if (target) {
+        const outcome = onSearchNavigate(target);
+        if (outcome.status !== "failed") return;
+      }
+      closePanel("ai");
+      const href = spineItemHref(activeBook, citation.spineIndex);
+      if (href) onTocNavigate(href);
+    });
+  }, [closePanel, onSearchNavigate, onTocNavigate]);
 
   const handleTextEncodingChange = useCallback((encoding: string) => {
     if (!currentShelfId) return;
@@ -440,11 +464,7 @@ export const ReaderFooterAndPanelsHost = memo(function ReaderFooterAndPanelsHost
           drawerOpen={byokAiOpen}
           onCloseDrawer={handleCloseByokAi}
           hasActiveSurface={foregroundOpen || mobileMoreOpen || Boolean(activeBookmarkPagesScreen)}
-          onJumpToChapter={(index) => {
-            closePanel("ai");
-            const href = spineItemHref(book, index);
-            if (href) onTocNavigate(href);
-          }}
+          onJumpToCitation={handleJumpToAiCitation}
         />
       )}
       <ReaderOpening

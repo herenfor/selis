@@ -80,7 +80,7 @@ describe("ByokAiDrawer", () => {
     const dom = createReactDomHarness();
     try {
       const book = makeBook(["第一章正文", "第二章正文", "第三章正文"]);
-      const onJumpToChapter = vi.fn();
+      const onJumpToCitation = vi.fn();
       await dom.render(createElement(ByokAiDrawer, {
         open: true,
         onClose: vi.fn(),
@@ -88,7 +88,7 @@ describe("ByokAiDrawer", () => {
         bookHash: "drawer-confirm",
         spineIndex: 2,
         config: readyConfig,
-        onJumpToChapter,
+        onJumpToCitation,
       }));
       const fullBtn = buttonWithText(dom.container, "从头完整回顾（1–3 章）");
       await dom.click(fullBtn);
@@ -112,7 +112,7 @@ describe("ByokAiDrawer", () => {
         bookHash: "drawer-confirm",
         spineIndex: 2,
         config: readyConfig,
-        onJumpToChapter,
+        onJumpToCitation,
       }));
       await dom.key(dom.window, "Escape");
       expect(onCloseEsc).toHaveBeenCalledTimes(1);
@@ -131,7 +131,7 @@ describe("ByokAiDrawer", () => {
         bookHash: "drawer-empty",
         spineIndex: 0,
         config: readyConfig,
-        onJumpToChapter: vi.fn(),
+        onJumpToCitation: vi.fn(),
       }));
       await dom.click(buttonWithText(dom.container, "书内问答"));
       const input = dom.container.querySelector<HTMLInputElement>(".byok-ai-qa-form input");
@@ -156,7 +156,7 @@ describe("ByokAiDrawer", () => {
         bookHash: "drawer-spoiler",
         spineIndex: 0,
         config: readyConfig,
-        onJumpToChapter: vi.fn(),
+        onJumpToCitation: vi.fn(),
       }));
       await dom.click(buttonWithText(dom.container, "书内问答"));
       const chips = () => Array.from(dom.container.querySelectorAll<HTMLButtonElement>(".byok-ai-chip"));
@@ -188,13 +188,15 @@ describe("ByokAiDrawer", () => {
         snippet: "关键线索",
         charOffset: 7,
         text: "关键线索",
+        textOffset: 12,
+        searchQuery: "关键线索",
       }];
       options.onCitations?.(citations);
       return { answer: "依据原文 [E1]", reasoning: "先排查第二章线索", citations, trace: [{ tool: "search_book", detail: "线索 → 1" }], cancelled: false };
     });
     const dom = createReactDomHarness();
     try {
-      const onJumpToChapter = vi.fn();
+      const onJumpToCitation = vi.fn();
       await dom.render(createElement(ByokAiDrawer, {
         open: true,
         onClose: vi.fn(),
@@ -202,7 +204,7 @@ describe("ByokAiDrawer", () => {
         bookHash: "drawer-qa",
         spineIndex: 1,
         config: readyConfig,
-        onJumpToChapter,
+        onJumpToCitation,
       }));
       await dom.click(buttonWithText(dom.container, "书内问答"));
       const input = dom.container.querySelector<HTMLInputElement>(".byok-ai-qa-form input")!;
@@ -220,12 +222,19 @@ describe("ByokAiDrawer", () => {
       const citation = dom.container.querySelector<HTMLButtonElement>(".byok-ai-citation");
       expect(citation?.textContent).toBe("[E1 第二章]");
       await dom.click(citation!);
-      expect(onJumpToChapter).toHaveBeenCalledWith(1, 7);
+      expect(onJumpToCitation).toHaveBeenCalledWith(expect.objectContaining({
+        id: "E1",
+        spineIndex: 1,
+        charOffset: 7,
+        textOffset: 12,
+        searchQuery: "关键线索",
+      }));
 
-      // Persists per-book across remount and clears cleanly via "清空对话".
+      // Persists per-book across remount (including textOffset/searchQuery) and clears cleanly via "清空对话".
       await dom.dispose();
       const dom2 = createReactDomHarness();
       try {
+        const onJumpPersisted = vi.fn();
         await dom2.render(createElement(ByokAiDrawer, {
           open: true,
           onClose: vi.fn(),
@@ -233,11 +242,17 @@ describe("ByokAiDrawer", () => {
           bookHash: "drawer-qa",
           spineIndex: 1,
           config: readyConfig,
-          onJumpToChapter: vi.fn(),
+          onJumpToCitation: onJumpPersisted,
         }));
         await dom2.click(buttonWithText(dom2.container, "书内问答"));
         expect(dom2.container.textContent).toContain("关键线索是什么");
         expect(dom2.container.textContent).toContain("依据原文 [E1]");
+        await dom2.click(dom2.container.querySelector<HTMLButtonElement>(".byok-ai-citation")!);
+        expect(onJumpPersisted).toHaveBeenCalledWith(expect.objectContaining({
+          spineIndex: 1,
+          textOffset: 12,
+          searchQuery: "关键线索",
+        }));
         await dom2.click(buttonWithText(dom2.container, "清空对话"));
         expect(dom2.container.textContent).not.toContain("关键线索是什么");
         expect(dom2.container.querySelector(".byok-ai-empty")).not.toBeNull();
@@ -267,7 +282,7 @@ describe("ByokAiDrawer", () => {
         bookHash: "drawer-recap-history",
         spineIndex: 1,
         config: readyConfig,
-        onJumpToChapter: vi.fn(),
+        onJumpToCitation: vi.fn(),
       }));
       await dom.click(buttonWithText(dom.container, "近 5 章快速回顾"));
       await dom.run(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
@@ -311,7 +326,7 @@ describe("ByokAiDrawer", () => {
         drawerOpen: false,
         onCloseDrawer,
         hasActiveSurface: false,
-        onJumpToChapter: vi.fn(),
+        onJumpToCitation: vi.fn(),
       }));
       await dom.run(() => {
         openByokAiExplain({ text: "正文", spineIndex: 0 });
@@ -326,7 +341,7 @@ describe("ByokAiDrawer", () => {
         drawerOpen: false,
         onCloseDrawer,
         hasActiveSurface: true,
-        onJumpToChapter: vi.fn(),
+        onJumpToCitation: vi.fn(),
       }));
       expect(dom.container.querySelector(".byok-explain-popover")).toBeNull();
 
@@ -338,13 +353,15 @@ describe("ByokAiDrawer", () => {
         drawerOpen: true,
         onCloseDrawer,
         hasActiveSurface: true,
-        onJumpToChapter: vi.fn(),
+        onJumpToCitation: vi.fn(),
       }));
       expect(dom.container.querySelector(".byok-ai-drawer")).not.toBeNull();
       expect(dom.container.querySelector(".byok-explain-popover")).toBeNull();
     } finally {
-      resetByokAiUiForTest();
-      await saveByokAiConfig({ enabled: false, baseUrl: "", model: "" });
+      await dom.run(async () => {
+        resetByokAiUiForTest();
+        await saveByokAiConfig({ enabled: false, baseUrl: "", model: "" });
+      });
       await dom.dispose();
     }
   });

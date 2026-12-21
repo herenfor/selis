@@ -549,7 +549,7 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
         spineIndex={spineIndex} spineLinear={countsAndAxis.spineLinear} chapterBaseLabel={countsAndAxis.chapterBaseLabel}
         baselineProgressPct={bookSession.baselineProgressPctRef.current} contentAxis={bookSession.contentAxis} chapterCounts={bookSession.chapterCountsState}
         chapterTicks={countsAndAxis.chapterTicks} progressStore={progressStore} settings={settings}
-        settingsActions={settingsActions} readerRef={readerRef} onTocNavigate={navigation.navigateHrefWithHistory}
+        settingsActions={settingsActions} readerRef={readerRef} onTocNavigate={navigation.navigateHrefWithHistory} onSearchNavigate={navigation.handleSearchNavigate}
         onCommitSeek={navigation.handleCommitSeek} onScrubPreviewChange={navigation.handleScrubPreviewChange}
         mobileChrome={mobileChrome} readerToolsVisible={readerToolsVisible} readerZenMode={chrome.readerZenMode}
         onReaderZenModeChange={chrome.changeReaderZenMode} isFullscreen={chrome.isFullscreen}
