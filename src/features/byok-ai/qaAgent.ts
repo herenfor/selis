@@ -62,7 +62,7 @@ export interface BookQaAgentResult {
   readonly cancelled: boolean;
 }
 
-const CHAPTER_REF_STRIP_RE = /(?:第\s*(?:\d+|[零〇一二两兩三四五六七八九十百千]+)\s*[章回节節卷篇话話幕部]|\b(?:chapter|ch\.?)\s*\d+\b|当前章|當前章|这一章|這一章|本章|本节|本節|最后一章|最後一章|末章|序章|楔子|尾声|尾聲|终章|終章|后记|後記)/giu;
+const CHAPTER_REF_STRIP_RE = /(?:第\s*(?:\d+|[零〇一二两兩三四五六七八九十百千]+)\s*[章回节節卷篇话話幕部]|\b(?:chapter|ch\.?)\s*\d+\b|当前章|當前章|这一章|這一章|这章|這章|本章|本节|本節|这一节|這一節|这节|這節|这一回|這一回|这回|這回|目前这章|目前這章|正在读的(?:这一?)?章|正在讀的(?:這一?)?章|刚才那章|剛才那章|刚才(?:这|那)段|剛才(?:這|那)段|这一页|這一頁|这页|這頁|最后一章|最後一章|末章|序章|楔子|尾声|尾聲|终章|終章|后记|後記)/giu;
 
 const ZH_QUESTION_FILLERS = /(?:到目前为止|目前为止|到现在为止|截至目前|请问|到底|为什么|怎么回事|怎么会|怎么|是不是|有没有|能不能|可不可以|什么时候|何时|何处|在哪|哪里|哪位|最后|后来|后面|前面|之前|之后|以前|以后|时候|什么|是谁|谁|怎样|如何|关系|结局|大结局|结尾|来历|背景|死了没|死没死|讲了|说了|写了|干了|做了|发生|遇见|遇到|碰到|找到|发现|提到|出现|出场|介绍|说明|描写|关于|里面|当中|之中|结果|真相|原因|经历|去向|下落|主要|大概|内容|剧情|故事|章节|这本书|本书|现在|已经|为止|目前|从|对|向|给|让|叫|去|到|来|里|中|上|下|都|吗|呢|啊|呀|吧|了|的|地|得|着|过|是|和|与|跟|及|并|或|也|就|才|又|再|还|很|太|最|在|被|把|这|那|个|位|些|名|人|事|话)/gu;
 
@@ -383,8 +383,11 @@ export async function runBookQaAgent(options: BookQaAgentOptions): Promise<BookQ
           continue;
         }
       }
+      const hitOffsetsInChapter = hits
+        .filter((h) => h.spineIndex === ch.spineIndex)
+        .map((h) => h.charOffset);
+      const longSingleChapter = chapterRef.matched.length === 1 && head.charCount > perChapterBudget;
       if (!hitSpines.has(ch.spineIndex) || head.charCount <= perChapterBudget) {
-        const longSingleChapter = chapterRef.matched.length === 1 && head.charCount > perChapterBudget;
         const headBudget = longSingleChapter ? 3000 : perChapterBudget;
         const headText = head.text.slice(0, headBudget);
         const headTarget = await buildSliceSearchResult(options.book, ch.spineIndex, 0);
@@ -402,29 +405,35 @@ export async function runBookQaAgent(options: BookQaAgentOptions): Promise<BookQ
           { searchResult: headTarget ?? undefined },
           headBudget,
         );
-        if (longSingleChapter && !options.signal?.aborted) {
-          const midOffset = Math.max(headBudget, Math.floor((head.charCount - 2000) / 2));
-          const tailOffset = Math.max(midOffset + 2000, head.charCount - 2200);
-          for (const [offset, size] of [[midOffset, 2000], [tailOffset, 2200]] as const) {
-            if (options.signal?.aborted || offset >= head.charCount) break;
-            const part = await read_chapter_slice(options.book, ch.spineIndex, offset, size, scope).catch(() => null);
-            if (!part || !part.text.trim()) continue;
-            const partTarget = await buildSliceSearchResult(options.book, ch.spineIndex, offset);
-            record({
-              tool: "read_chapter_slice",
-              detail: `${formatChapterHeading(options.book, ch.spineIndex, part.chapterTitle)} @${offset}`,
-            });
-            pushCitation(
-              ch.spineIndex,
-              offset,
-              part.chapterTitle,
-              partTarget?.snippet || clip(part.text, 240),
-              part.text,
-              true,
-              { searchResult: partTarget ?? undefined },
-              size,
-            );
-          }
+      }
+      // For a long explicitly requested chapter, also sample uncovered middle/tail sections
+      // even when keyword search landed on one narrow hit near the beginning.
+      if (longSingleChapter && !options.signal?.aborted) {
+        const midOffset = Math.max(3000, Math.floor((head.charCount - 2000) / 2));
+        const tailOffset = Math.max(midOffset + 2000, head.charCount - 2200);
+        const probes: ReadonlyArray<readonly [number, number]> = hitSpines.has(ch.spineIndex)
+          ? [[0, 2200], [midOffset, 2000], [tailOffset, 2200]]
+          : [[midOffset, 2000], [tailOffset, 2200]];
+        for (const [offset, size] of probes) {
+          if (options.signal?.aborted || offset >= head.charCount) break;
+          if (hitOffsetsInChapter.some((pos) => Math.abs(pos - offset) < 1200)) continue;
+          const part = await read_chapter_slice(options.book, ch.spineIndex, offset, size, scope).catch(() => null);
+          if (!part || !part.text.trim()) continue;
+          const partTarget = await buildSliceSearchResult(options.book, ch.spineIndex, offset);
+          record({
+            tool: "read_chapter_slice",
+            detail: `${formatChapterHeading(options.book, ch.spineIndex, part.chapterTitle)} @${offset}`,
+          });
+          pushCitation(
+            ch.spineIndex,
+            offset,
+            part.chapterTitle,
+            partTarget?.snippet || clip(part.text, 240),
+            part.text,
+            true,
+            { searchResult: partTarget ?? undefined },
+            size,
+          );
         }
       }
     }
@@ -487,6 +496,38 @@ export async function runBookQaAgent(options: BookQaAgentOptions): Promise<BookQ
         { searchResult: target ?? undefined },
         2000,
       );
+    }
+  }
+
+  // Always keep the reader's current chapter grounded in context for general questions
+  // (e.g. "这里发生了什么", "他为什么生气"), without forcing an unreferenced jump pill.
+  if (
+    !hasExplicitChapterRequest &&
+    chapterRef.blockedBySpoiler.length === 0 &&
+    chapters.length > 0 &&
+    !options.signal?.aborted
+  ) {
+    const currentChapter = chapters.find((ch) => ch.spineIndex === options.currentSpineIndex)
+      ?? [...chapters].reverse().find((ch) => ch.spineIndex <= options.currentSpineIndex);
+    if (currentChapter && !citations.some((c) => c.spineIndex === currentChapter.spineIndex)) {
+      const currentSlice = await read_chapter_slice(options.book, currentChapter.spineIndex, 0, 2200, scope).catch(() => null);
+      if (currentSlice && currentSlice.text.trim().length >= 20) {
+        const currentTarget = await buildSliceSearchResult(options.book, currentChapter.spineIndex, 0);
+        record({
+          tool: "read_chapter_slice",
+          detail: `${formatChapterHeading(options.book, currentChapter.spineIndex, currentSlice.chapterTitle)} @0`,
+        });
+        pushCitation(
+          currentChapter.spineIndex,
+          0,
+          currentSlice.chapterTitle,
+          currentTarget?.snippet || clip(currentSlice.text, 240),
+          currentSlice.text,
+          false,
+          { searchResult: currentTarget ?? undefined },
+          2200,
+        );
+      }
     }
   }
   if (searchHitIds.size > 0) {

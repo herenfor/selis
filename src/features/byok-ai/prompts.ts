@@ -1,5 +1,5 @@
 import type { Book } from "../../core/types";
-import { chapterTitleAt } from "./bookContext";
+import { chapterTitleAt, linearChapterCount, linearChapterOrder } from "./bookContext";
 import type { BookQaHistoryMessage, ByokChatMessage } from "./client";
 
 export type SelectionExplainMode = "plain" | "allusion" | "person" | "translate";
@@ -28,11 +28,14 @@ export function bookPromptContextFrom(
   const title = book.metadata.title?.trim() || undefined;
   const author = book.metadata.creator?.trim() || undefined;
   const currentChapterTitle = chapterTitleAt(book, safeIndex).trim() || undefined;
-  const totalChapters = book.spine.length > 0 ? book.spine.length : undefined;
+  const linearOrder = linearChapterOrder(book, safeIndex);
+  const linearTotal = linearChapterCount(book);
+  const currentChapterIndex = linearOrder > 0 ? linearOrder - 1 : safeIndex;
+  const totalChapters = linearTotal > 0 ? linearTotal : (book.spine.length > 0 ? book.spine.length : undefined);
   return {
     bookTitle: title,
     author,
-    currentChapterIndex: safeIndex,
+    currentChapterIndex,
     currentChapterTitle,
     totalChapters,
     locale,

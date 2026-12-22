@@ -273,6 +273,77 @@ describe("OpenAI-compatible SSE parser", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("grounds general Q&A with current-chapter context and samples tail of long current chapters even after an early keyword hit", async () => {
+    const chapterHtml = (title: string, body: string) =>
+      `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>${title}</title></head><body><h1>${title}</h1><p>${body}</p></body></html>`;
+    const filler = "普通叙述段落内容。".repeat(650); // ~5850 chars
+    const longCurrent = `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>第二章 钟楼</title></head><body><h1>第二章 钟楼</h1><p>阿明刚走进大厅，四周静悄悄的。</p><p>${filler}</p><p>临别时阿明在暗格里拿到了一枚温润的翠绿玉佩。</p></body></html>`;
+    const bytes = await buildEpub({
+      version: 3,
+      title: "当前章测试",
+      chapters: [
+        { id: "c1", href: "c1.xhtml", content: chapterHtml("第一章 村口", "阿明告别师父，出发前往京城。") },
+        { id: "c2", href: "c2.xhtml", content: longCurrent },
+        { id: "c3", href: "c3.xhtml", content: chapterHtml("第三章 尾声", "多年之后一切尘埃落定。") },
+      ],
+      toc: [
+        { label: "第一章 村口", href: "c1.xhtml" },
+        { label: "第二章 钟楼", href: "c2.xhtml" },
+        { label: "第三章 尾声", href: "c3.xhtml" },
+      ],
+    });
+    const book = await loadBook(bytes);
+
+    const capturedBodies: string[] = [];
+    const fetchMock = vi.fn(async (_url: unknown, init?: RequestInit) => {
+      capturedBodies.push(String(init?.body ?? ""));
+      const encoder = new TextEncoder();
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(encoder.encode(
+            `data: ${JSON.stringify({ choices: [{ delta: { content: "回答来自第一章 [E1]。" } }] })}\n\ndata: [DONE]\n\n`,
+          ));
+          controller.close();
+        },
+      });
+      return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const cfg = {
+        enabled: true,
+        protocol: "openai-chat" as const,
+        baseUrl: "http://127.0.0.1:3425/v1",
+        model: "test-model",
+        hasApiKey: false,
+        keyHint: null,
+      };
+      // 1. General question hitting Chapter 1 still receives current chapter (spine 1) in prompt context,
+      //    while unreferenced current-chapter context does NOT pollute final jump pills.
+      const resGeneral = await runBookQaAgent({
+        book,
+        currentSpineIndex: 1,
+        allowSpoiler: true,
+        question: "师父在哪？",
+        config: cfg,
+      });
+      expect(capturedBodies[0]).toContain("阿明刚走进大厅");
+      expect(resGeneral.citations.map((c) => c.spineIndex)).toEqual([0]);
+
+      // 2. Explicit current-chapter question on a long chapter with an early keyword hit still samples tail text.
+      await runBookQaAgent({
+        book,
+        currentSpineIndex: 1,
+        allowSpoiler: false,
+        question: "这一章里阿明拿到了什么宝物？",
+        config: cfg,
+      });
+      expect(capturedBodies[1]).toContain("温润的翠绿玉佩");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
 
 afterEach(() => {

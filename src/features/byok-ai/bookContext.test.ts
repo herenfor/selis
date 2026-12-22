@@ -11,15 +11,19 @@ import {
   compactExtractedText,
   findMatchingChaptersForQuestion,
   isLinearChapter,
+  linearChapterCount,
   linearChapterOrder,
   list_chapters,
   parseChapterOrdinal,
+  read_chapter_context_around_selection,
   read_chapter_slice,
   read_chapter_text,
   resolveCitationSearchResult,
   search_book,
   search_book_multi,
 } from "./bookContext";
+
+import { bookPromptContextFrom } from "./prompts";
 
 const chapter = (title: string, body: string) =>
   `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>${title}</title></head><body><h1>${title}</h1><p>${body}</p></body></html>`;
@@ -240,5 +244,49 @@ describe("book context tools", () => {
     });
     expect(multilineResolved?.spineIndex).toBe(3);
     expect(multilineResolved?.textHits?.length).toBeGreaterThan(0);
+  });
+
+  it("centers selection context deep inside long chapters, resolves natural current-chapter refs, and aligns linear chapter counts", async () => {
+    const lead = "铺垫段落。".repeat(900); // ~4500 chars before the selected passage
+    const targetSentence = "关键的青铜钥匙藏在钟楼阁楼的红砖缝隙里。";
+    const tail = "后续余波。".repeat(250);
+    const longChapter = `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>长章</title></head><body><h1>第一章 长章</h1><p>${lead}</p><p>前置提示句。${targetSentence}后置补充句。</p><p>${tail}</p></body></html>`;
+    const bytes = await buildEpub({
+      version: 3,
+      title: "长章测试",
+      chapters: [
+        { id: "navdoc", href: "nav.xhtml", content: chapter("目录", "目录"), linear: false },
+        { id: "c1", href: "c1.xhtml", content: longChapter },
+        { id: "c2", href: "c2.xhtml", content: chapter("第二章 结局", "终章正文。") },
+      ],
+      toc: [
+        { label: "第一章 长章", href: "c1.xhtml" },
+        { label: "第二章 结局", href: "c2.xhtml" },
+      ],
+    });
+    const book = await loadBook(bytes);
+
+    // Selection explain context must center around char ~4500 instead of reading only offset 0..2400.
+    const centered = await read_chapter_context_around_selection(book, 1, targetSentence, 2400, {
+      currentSpineIndex: 1,
+      allowSpoiler: false,
+    });
+    expect(centered.charOffset).toBeGreaterThan(2000);
+    expect(centered.text).toContain("前置提示句");
+    expect(centered.text).toContain(targetSentence);
+    expect(centered.text).toContain("后置补充句");
+
+    // Prompt context must report linear chapter order (1/2) rather than raw spineIndex (2/3).
+    expect(linearChapterCount(book)).toBe(2);
+    const promptCtx = bookPromptContextFrom(book, 1, "zh-CN");
+    expect(promptCtx.currentChapterIndex).toBe(0);
+    expect(promptCtx.totalChapters).toBe(2);
+
+    // Natural phrasing ("这一页" / "正在读的这章") resolves to current chapter, and non-linear
+    // currentSpineIndex never falls back to the final chapter under spoiler-allowed mode.
+    const allAllowed = list_chapters(book, 99, { currentSpineIndex: 1, allowSpoiler: true });
+    expect(findMatchingChaptersForQuestion(book, "这一页讲了什么？", allAllowed, 1, true).matched.map((c) => c.spineIndex)).toEqual([1]);
+    expect(findMatchingChaptersForQuestion(book, "正在读的这章重点是什么？", allAllowed, 1, true).matched.map((c) => c.spineIndex)).toEqual([1]);
+    expect(findMatchingChaptersForQuestion(book, "当前章讲了什么？", allAllowed, 0, true).matched.map((c) => c.spineIndex)).toEqual([1]);
   });
 });

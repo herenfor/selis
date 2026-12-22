@@ -4,7 +4,7 @@ import { useUiText } from "../../ui/localization/UiLanguageProvider";
 import { InfoTip, MarkdownText } from "../../ui/controls";
 import { CheckIcon, CloseIcon } from "../../ui/readerIcons";
 import { useDismissLayer } from "../../ui/useDismissLayer";
-import { read_chapter_slice } from "./bookContext";
+import { read_chapter_context_around_selection } from "./bookContext";
 import { runByokChatStream } from "./client";
 import { byokAiErrorText, type ByokAiConfig } from "./config";
 import {
@@ -225,7 +225,7 @@ export function SelectionExplainPopover({
 
   const loadChapterContext = useCallback(async (): Promise<string> => {
     try {
-      const slice = await read_chapter_slice(book, spineIndex, 0, 2400, {
+      const slice = await read_chapter_context_around_selection(book, spineIndex, selectedText, 2400, {
         currentSpineIndex: spineIndex,
         allowSpoiler: false,
       });
@@ -233,7 +233,7 @@ export function SelectionExplainPopover({
     } catch {
       return "";
     }
-  }, [book, spineIndex]);
+  }, [book, selectedText, spineIndex]);
 
   const startModeExplain = useCallback((nextMode: ExplainMode) => {
     abortActiveRequest();

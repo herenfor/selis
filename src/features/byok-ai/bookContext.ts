@@ -153,6 +153,15 @@ export function linearChapterOrder(book: Book, spineIndex: number): number {
   return order;
 }
 
+/** Total count of readable linear chapters (`linear !== false`). */
+export function linearChapterCount(book: Book): number {
+  let count = 0;
+  for (let i = 0; i < book.spine.length; i += 1) {
+    if (book.spine[i]?.linear !== false) count += 1;
+  }
+  return count;
+}
+
 /** Compact NUL-separated extracted corpus text so raw XHTML indentation/blank lines never waste LLM tokens. */
 export function compactExtractedText(raw: string): string {
   const blocks = raw
@@ -399,7 +408,7 @@ const PROLOGUE_QUESTION_RE = /(?:序章|楔子|引子|序言|前言|prologue)/iu
 const PROLOGUE_TITLE_RE = /(?:^序(?:\s|[·•・:：\-—　]|$)|序章|楔子|引子|序言|前言|prologue)/iu;
 const EPILOGUE_QUESTION_RE = /(?:尾声|尾聲|终章|終章|后记|後記|番外|特典|epilogue|afterword)/iu;
 const ENDING_QUESTION_RE = /(?:最后一章|最後一章|末章|大结局|大結局|结局|結局|结尾|結尾|final\s+chapter|last\s+chapter|ending)/iu;
-const CURRENT_CHAPTER_RE = /(?:当前章|當前章|这一章|這一章|本章|本节|本節|刚才那章|剛才那章|this\s+chapter|current\s+chapter)/iu;
+const CURRENT_CHAPTER_RE = /(?:当前章|當前章|这一章|這一章|这章|這章|本章|本节|本節|这一节|這一節|这节|這節|这一回|這一回|这回|這回|目前这章|目前這章|正在读的(?:这一?)?章|正在讀的(?:這一?)?章|刚才那章|剛才那章|刚才(?:这|那)段|剛才(?:這|那)段|这一页|這一頁|这页|這頁|this\s+chapter|current\s+chapter|this\s+section|this\s+page)/iu;
 
 /**
  * Resolve explicit chapter references in a user's question (chapter titles,
@@ -482,7 +491,8 @@ export function findMatchingChaptersForQuestion(
   // 3. Explicit current chapter / prologue / epilogue / ending references.
   if (CURRENT_CHAPTER_RE.test(question)) {
     const current = allowedChapters.find((ch) => ch.spineIndex === currentSpineIndex)
-      ?? allowedChapters.at(-1);
+      ?? [...allowedChapters].reverse().find((ch) => ch.spineIndex <= currentSpineIndex)
+      ?? allowedChapters[0];
     addCandidate(current);
   }
 
@@ -783,5 +793,69 @@ export async function read_chapter_slice(
     charOffset: offset,
     charCount: plain.length,
     truncated: offset + text.length < plain.length,
+  };
+}
+
+/**
+ * Read a bounded slice centered around a user's selected passage inside the
+ * current chapter so selection-explain prompts always include the true
+ * surrounding paragraphs even deep inside long chapters.
+ */
+export async function read_chapter_context_around_selection(
+  book: Book,
+  spineIndex: number,
+  selectedText: string,
+  maxChars = 2400,
+  scope?: BookToolScope,
+): Promise<ChapterSlice> {
+  assertChapterAllowed(book, spineIndex, scope);
+  const entry = await loadChapterTextEntry(book, spineIndex);
+  const plain = entry.compact;
+  const bound = Number.isFinite(maxChars) ? Math.max(1, Math.min(20_000, Math.floor(maxChars))) : 2400;
+  if (plain.length <= bound) {
+    return {
+      spineIndex,
+      chapterTitle: chapterTitleAt(book, spineIndex),
+      text: plain,
+      charOffset: 0,
+      charCount: plain.length,
+      truncated: false,
+    };
+  }
+  const normalizedSel = selectedText.replace(/\s+/gu, " ").trim();
+  let matchCompactOffset = -1;
+  if (normalizedSel.length > 0) {
+    const direct = plain.indexOf(normalizedSel);
+    if (direct >= 0) {
+      matchCompactOffset = direct;
+    } else {
+      const probe = normalizedSel.slice(0, Math.min(normalizedSel.length, 32)).trim();
+      const directProbe = probe.length >= 2 ? plain.indexOf(probe) : -1;
+      if (directProbe >= 0) {
+        matchCompactOffset = directProbe;
+      } else if (entry.raw && probe.length >= 2) {
+        const chapterPath = spineItemPath(book, spineIndex) ?? "";
+        const compiled = compileBookQuery(probe);
+        if (compiled.phrase && mayMatchChapter(entry.doc.normalized, compiled)) {
+          const found = matchesForDocument(entry.doc, compiled, spineIndex, chapterPath, "", 1);
+          if (found[0]) {
+            matchCompactOffset = compactOffsetForRawStart(entry.raw, found[0].originalRange.start);
+          }
+        }
+      }
+    }
+  }
+  const lead = Math.floor(bound * 0.45);
+  const start = matchCompactOffset >= 0
+    ? Math.max(0, Math.min(plain.length - bound, matchCompactOffset - lead))
+    : 0;
+  const text = plain.slice(start, start + bound);
+  return {
+    spineIndex,
+    chapterTitle: chapterTitleAt(book, spineIndex),
+    text,
+    charOffset: start,
+    charCount: plain.length,
+    truncated: start > 0 || start + text.length < plain.length,
   };
 }

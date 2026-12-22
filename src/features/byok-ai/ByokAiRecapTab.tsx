@@ -26,7 +26,21 @@ type RecapBusy = null | "quick" | "full";
 
 const QUICK_RECAP_CHAPTERS = 5;
 const MAX_CHAPTER_PROMPT_CHARS = 2_500;
+const MAX_CURRENT_CHAPTER_RECAP_CHARS = 4_500;
 const MAX_FULL_PROMPT_CHARS = 60_000;
+
+function sampleRecapExcerpt(text: string, isCurrentChapter: boolean): string {
+  if (!isCurrentChapter) return text.slice(0, MAX_CHAPTER_PROMPT_CHARS);
+  if (text.length <= MAX_CURRENT_CHAPTER_RECAP_CHARS) return text;
+  const part = Math.floor(MAX_CURRENT_CHAPTER_RECAP_CHARS / 3);
+  const midStart = Math.max(part, Math.floor((text.length - part) / 2));
+  const tailStart = Math.max(midStart + part, text.length - part);
+  return [
+    text.slice(0, part),
+    text.slice(midStart, midStart + part),
+    text.slice(tailStart),
+  ].join("\n…\n");
+}
 
 function formatWan(chars: number): string {
   const wan = chars / 10_000;
@@ -196,7 +210,8 @@ export function ByokAiRecapTab({
         const text = await read_chapter_text(book, index, scope).catch(() => "");
         if (text.trim()) {
           const order = linearChapterOrder(book, index) || (index + 1);
-          excerpts.push(`Chapter ${order} (${chapterLabel(t, book, index)})\n${text.slice(0, MAX_CHAPTER_PROMPT_CHARS)}`);
+          const excerpt = sampleRecapExcerpt(text, index === spineIndex);
+          excerpts.push(`Chapter ${order} (${chapterLabel(t, book, index)})\n${excerpt}`);
         }
       }
       if (controller.signal.aborted) return;

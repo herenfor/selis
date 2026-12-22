@@ -19,6 +19,16 @@ vi.mock("./client", () => ({
 
 vi.mock("./bookContext", () => ({
   chapterTitleAt: vi.fn(() => "第一章"),
+  linearChapterOrder: vi.fn((_book: Book, idx: number) => idx + 1),
+  linearChapterCount: vi.fn((book: Book) => book.spine.length),
+  read_chapter_context_around_selection: vi.fn(async () => ({
+    spineIndex: 0,
+    chapterTitle: "第一章",
+    text: "老人站在路口。",
+    charOffset: 0,
+    charCount: 7,
+    truncated: false,
+  })),
   read_chapter_slice: vi.fn(async () => ({
     spineIndex: 0,
     chapterTitle: "第一章",
