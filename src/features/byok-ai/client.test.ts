@@ -1,10 +1,14 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { loadBook } from "../../core/book";
+import { buildEpub } from "../../test/fixtures";
 import {
   createSseDeltaParser,
   createThinkTagSplitter,
   extractBookQaTerms,
   isBroadOverviewQuestion,
   parseSseDeltaLines,
+  runBookQaAgent,
+  runByokChatStream,
   selectReferencedCitations,
   selectSampledChapterPositions,
 } from "./client";
@@ -173,4 +177,104 @@ describe("OpenAI-compatible SSE parser", () => {
     expect(selectReferencedCitations("第四章提到了这件事。", cits, new Set()).map((c) => c.id)).toEqual(["E2"]);
     expect(selectReferencedCitations("检索范围内未找到相关线索。", cits, new Set()).map((c) => c.id)).toEqual([]);
   });
+
+  it("#49: extracts requested chapter text even for '第X章讲了什么' questions and strips glued Chinese particles", async () => {
+    expect(extractBookQaTerms("抚子在宇治桥遇见了谁？")).toEqual(["抚子", "宇治桥"]);
+    expect(extractBookQaTerms("第一章里抚子为什么逃跑？")).toEqual(["抚子", "逃跑"]);
+
+    const chapterHtml = (title: string, body: string) =>
+      `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>${title}</title></head><body><h1>${title}</h1><p>${body}</p></body></html>`;
+    const bytes = await buildEpub({
+      version: 3,
+      title: "测试小说",
+      chapters: [
+        { id: "cov", href: "cover.xhtml", content: chapterHtml("封面", "") },
+        { id: "c1", href: "ch1.xhtml", content: chapterHtml("第一章 启程", "阿明在清晨告别村庄，踏上了寻找古剑的旅途。") },
+        { id: "c2", href: "ch2.xhtml", content: chapterHtml("第二章 迷雾林", "阿明在迷雾林遇到一只会说话的白狐，白狐指引他前往北塔。") },
+        { id: "c3", href: "ch3.xhtml", content: chapterHtml("第三章 北塔", "在北塔顶层，阿明找到了沉睡百年的青铜古剑。") },
+      ],
+      toc: [
+        { label: "封面", href: "cover.xhtml" },
+        { label: "第一章 启程", href: "ch1.xhtml" },
+        { label: "第二章 迷雾林", href: "ch2.xhtml" },
+        { label: "第三章 北塔", href: "ch3.xhtml" },
+      ],
+    });
+    const book = await loadBook(bytes);
+
+    let capturedBody = "";
+    const fetchMock = vi.fn(async (_url: unknown, init?: RequestInit) => {
+      capturedBody = String(init?.body ?? "");
+      const encoder = new TextEncoder();
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(encoder.encode(
+            `data: ${JSON.stringify({ choices: [{ delta: { content: "第二章里阿明遇到了会说话的白狐 [E1]。" } }] })}\n\ndata: [DONE]\n\n`,
+          ));
+          controller.close();
+        },
+      });
+      return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const result = await runBookQaAgent({
+        book,
+        currentSpineIndex: 1,
+        allowSpoiler: true,
+        question: "第二章讲了什么？",
+        config: {
+          enabled: true,
+          protocol: "openai-chat",
+          baseUrl: "http://127.0.0.1:3425/v1",
+          model: "test-model",
+          hasApiKey: false,
+          keyHint: null,
+        },
+      });
+      // Must actually extract Chapter 2 text (NOT random sampled chapters!) and attach a canonical jump target for spine 2.
+      expect(capturedBody).toContain("会说话的白狐");
+      expect(result.citations).toHaveLength(1);
+      expect(result.citations[0]?.spineIndex).toBe(2);
+      expect(result.citations[0]?.searchResult?.spineIndex).toBe(2);
+      expect(result.citations[0]?.searchResult?.textHits?.length).toBeGreaterThan(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("#57: resolves runByokChatStream immediately on abort even if native invoke is slow to settle", async () => {
+    const cancelCalls: Array<{ cmd: string; args: unknown }> = [];
+    const tauriInternals = {
+      invoke: (cmd: string, args: unknown) => {
+        if (cmd === "byok_ai_cancel_chat") {
+          cancelCalls.push({ cmd, args });
+          return Promise.resolve();
+        }
+        // Simulate a hung upstream stream that never resolves on its own.
+        return new Promise<void>(() => undefined);
+      },
+      transformCallback: () => 1,
+    };
+    vi.stubGlobal("window", { __TAURI_INTERNALS__: tauriInternals });
+    const controller = new AbortController();
+    try {
+      const promise = runByokChatStream({
+        requestId: "req-abort-fast",
+        messages: [{ role: "user", content: "hello" }],
+        signal: controller.signal,
+        onDelta: () => undefined,
+      });
+      controller.abort();
+      const result = await promise;
+      expect(result.cancelled).toBe(true);
+      expect(cancelCalls).toEqual([{ cmd: "byok_ai_cancel_chat", args: { requestId: "req-abort-fast" } }]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });

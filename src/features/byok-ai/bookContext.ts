@@ -263,15 +263,40 @@ function compactOffsetForRawStart(raw: string, rawStart: number): number {
   return compactExtractedText(raw.slice(0, Math.min(raw.length, rawStart))).length;
 }
 
-function chapterLeadingSearchResult(
+function rawStartForCompactOffset(raw: string, targetCompactOffset: number): number {
+  if (targetCompactOffset <= 0 || !raw) return 0;
+  let lo = 0;
+  let hi = raw.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (compactExtractedText(raw.slice(0, mid)).length < targetCompactOffset) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  while (lo < raw.length && (raw[lo] === "\u0000" || /\s/u.test(raw[lo]))) {
+    lo += 1;
+  }
+  return Math.min(lo, raw.length);
+}
+
+function searchResultAtRawOffset(
   spineIndex: number,
   chapterPath: string,
   chapterTitle: string,
   raw: string,
+  rawOffset = 0,
 ): SearchResult | null {
-  let start = 0;
+  let start = Math.max(0, Math.min(raw.length, Math.floor(rawOffset)));
   while (start < raw.length && (raw[start] === "\u0000" || /\s/u.test(raw[start]))) {
     start += 1;
+  }
+  if (start >= raw.length) {
+    start = 0;
+    while (start < raw.length && (raw[start] === "\u0000" || /\s/u.test(raw[start]))) {
+      start += 1;
+    }
   }
   if (start >= raw.length) return null;
   let end = start;
@@ -281,6 +306,342 @@ function chapterLeadingSearchResult(
   if (end <= start) return null;
   const build = resolveChapterHits({ spineIndex, chapterPath, chapterTitle }, raw);
   return build({ matchType: "phrase", ranges: [{ start, end }] });
+}
+
+function chapterLeadingSearchResult(
+  spineIndex: number,
+  chapterPath: string,
+  chapterTitle: string,
+  raw: string,
+): SearchResult | null {
+  return searchResultAtRawOffset(spineIndex, chapterPath, chapterTitle, raw, 0);
+}
+
+const ZH_DIGIT_MAP: Record<string, number> = {
+  "零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "兩": 2, "三": 3, "四": 4,
+  "五": 5, "六": 6, "七": 7, "八": 8, "九": 9,
+};
+const ZH_UNIT_MAP: Record<string, number> = {
+  "十": 10, "百": 100, "千": 1000,
+};
+
+/** Parse Arabic (`"12"`) or Chinese (`"十二"`, `"一百零三"`) positive chapter numbers. */
+export function parseChapterOrdinal(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^\d+$/.test(trimmed)) {
+    const n = Number.parseInt(trimmed, 10);
+    return Number.isFinite(n) && n > 0 && n <= 9999 ? n : null;
+  }
+  let total = 0;
+  let current = 0;
+  let sawAny = false;
+  for (const ch of trimmed) {
+    if (ch in ZH_DIGIT_MAP) {
+      current = ZH_DIGIT_MAP[ch];
+      sawAny = true;
+    } else if (ch in ZH_UNIT_MAP) {
+      const unit = ZH_UNIT_MAP[ch];
+      total += (current || 1) * unit;
+      current = 0;
+      sawAny = true;
+    } else {
+      return null;
+    }
+  }
+  const value = total + current;
+  return sawAny && value > 0 && value <= 9999 ? value : null;
+}
+
+function normalizeChapterMatchText(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[《》「」『』"'“”‘’【】[\]()（）·•・—–\-:：、，,。.!?！？\s]+/gu, "")
+    .trim();
+}
+
+function extractTitleOrdinal(title: string): number | null {
+  const t = title.trim();
+  if (!t) return null;
+  const zhOrNum = t.match(/第\s*(\d+|[零〇一二两兩三四五六七八九十百千]+)\s*[章回节節卷篇话話幕部]/u);
+  if (zhOrNum) return parseChapterOrdinal(zhOrNum[1]);
+  const en = t.match(/\b(?:chapter|ch\.?|part)\s*(\d+)\b/i);
+  if (en) return parseChapterOrdinal(en[1]);
+  const leadingNum = t.match(/^(\d+)(?:\s|[.、:：\-—])/u);
+  if (leadingNum) return parseChapterOrdinal(leadingNum[1]);
+  const leadingZh = t.match(/^([一二两兩三四五六七八九十百]+)(?:\s|[.、:：\-—　])/u);
+  if (leadingZh) return parseChapterOrdinal(leadingZh[1]);
+  return null;
+}
+
+function stripLeadingChapterPrefix(title: string): string {
+  return title
+    .replace(/^第\s*(?:\d+|[零〇一二两兩三四五六七八九十百千]+)\s*[章回节節卷篇话話幕部]\s*[·•・:：\-—\s]*/u, "")
+    .replace(/^(?:chapter|ch\.?|part)\s*\d+\s*[:\-—.\s]*/i, "")
+    .replace(/^(?:\d+|[一二两兩三四五六七八九十百]+)\s*[.、:：\-—　\s]+/u, "")
+    .trim();
+}
+
+export interface QuestionChapterResolution {
+  /** Matching chapters inside the allowed spoiler scope. */
+  readonly matched: ChapterSummary[];
+  /** Explicit chapter references from the question that lie beyond current progress when spoilers are off. */
+  readonly blockedBySpoiler: ChapterSummary[];
+  /** Whether the user explicitly asked for the book ending / final chapter. */
+  readonly wantsEnding: boolean;
+  /** Matched title substrings so keyword search does not redundantly search chapter titles. */
+  readonly matchedTitleFragments: string[];
+}
+
+const FRONTMATTER_TITLE_RE = /^(?:封面|cover|插图|插圖|彩插|彩页|彩頁|目录|目錄|contents|table of contents|版权|版權|copyright|扉页|扉頁|title\s*page|书名页|書名頁|制作信息|製作資訊|说明|說明)$/iu;
+const PROLOGUE_QUESTION_RE = /(?:序章|楔子|引子|序言|前言|prologue)/iu;
+const EPILOGUE_QUESTION_RE = /(?:尾声|尾聲|终章|終章|后记|後記|番外|epilogue|afterword)/iu;
+const ENDING_QUESTION_RE = /(?:最后一章|最後一章|末章|大结局|大結局|结局|結局|结尾|結尾|final\s+chapter|last\s+chapter|ending)/iu;
+const CURRENT_CHAPTER_RE = /(?:当前章|當前章|这一章|這一章|本章|本节|本節|刚才那章|剛才那章|this\s+chapter|current\s+chapter)/iu;
+
+/**
+ * Resolve explicit chapter references in a user's question (chapter titles,
+ * Chinese/Arabic chapter ordinals, prologue/epilogue/ending, or current chapter)
+ * against linear book chapters, prioritizing real TOC chapter titles over raw
+ * spine index so frontmatter covers/illustrations never shift chapter numbers.
+ */
+export function findMatchingChaptersForQuestion(
+  book: Book,
+  question: string,
+  allowedChapters: readonly ChapterSummary[],
+  currentSpineIndex: number,
+  allowSpoiler: boolean,
+): QuestionChapterResolution {
+  const allChapters = list_chapters(book, Math.max(0, book.spine.length - 1), {
+    currentSpineIndex,
+    allowSpoiler: true,
+  });
+  const allowedSet = new Set(allowedChapters.map((c) => c.spineIndex));
+  const matched: ChapterSummary[] = [];
+  const blockedBySpoiler: ChapterSummary[] = [];
+  const seen = new Set<number>();
+  const matchedTitleFragments: string[] = [];
+
+  const addCandidate = (ch: ChapterSummary | undefined, fragment?: string) => {
+    if (!ch || seen.has(ch.spineIndex)) return;
+    seen.add(ch.spineIndex);
+    if (fragment) matchedTitleFragments.push(fragment);
+    if (allowedSet.has(ch.spineIndex)) {
+      matched.push(ch);
+    } else if (!allowSpoiler) {
+      blockedBySpoiler.push(ch);
+    }
+  };
+
+  const normQuestion = normalizeChapterMatchText(question);
+
+  // 1. Direct chapter title or subtitle match (longest title first to avoid short accidental hits).
+  const titleRanked = [...allChapters]
+    .map((ch) => {
+      const fullNorm = normalizeChapterMatchText(ch.title);
+      const sub = stripLeadingChapterPrefix(ch.title);
+      const subNorm = normalizeChapterMatchText(sub);
+      return { ch, fullNorm, sub, subNorm };
+    })
+    .sort((a, b) => Math.max(b.fullNorm.length, b.subNorm.length) - Math.max(a.fullNorm.length, a.subNorm.length));
+
+  for (const item of titleRanked) {
+    if (item.fullNorm.length >= 2 && !FRONTMATTER_TITLE_RE.test(item.ch.title.trim()) && normQuestion.includes(item.fullNorm)) {
+      addCandidate(item.ch, item.ch.title.trim());
+    } else if (item.subNorm.length >= 2 && !FRONTMATTER_TITLE_RE.test(item.sub) && normQuestion.includes(item.subNorm)) {
+      addCandidate(item.ch, item.sub);
+    }
+  }
+
+  // 2. Explicit chapter ordinal mentions (e.g. "第3章", "第三章", "Chapter 5").
+  const ordinals: number[] = [];
+  for (const m of question.matchAll(/第\s*(\d+|[零〇一二两兩三四五六七八九十百千]+)\s*[章回节節卷篇话話幕部]/gu)) {
+    const num = parseChapterOrdinal(m[1]);
+    if (num !== null && !ordinals.includes(num)) ordinals.push(num);
+  }
+  for (const m of question.matchAll(/\b(?:chapter|ch\.?)\s*(\d+)\b/giu)) {
+    const num = parseChapterOrdinal(m[1]);
+    if (num !== null && !ordinals.includes(num)) ordinals.push(num);
+  }
+
+  const contentChapters = allChapters.filter((ch) => !FRONTMATTER_TITLE_RE.test(ch.title.trim()));
+  for (const num of ordinals) {
+    // Priority A: TOC title explicitly carries that chapter number (handles frontmatter offsets cleanly).
+    const byTitle = allChapters.find((ch) => extractTitleOrdinal(ch.title) === num);
+    if (byTitle) {
+      addCandidate(byTitle);
+      continue;
+    }
+    // Priority B: 1-based ordinal among non-frontmatter chapters, then all linear chapters.
+    const fallbackPool = contentChapters.length >= num ? contentChapters : allChapters;
+    addCandidate(fallbackPool[num - 1]);
+  }
+
+  // 3. Explicit current chapter / prologue / epilogue / ending references.
+  if (CURRENT_CHAPTER_RE.test(question)) {
+    const current = allowedChapters.find((ch) => ch.spineIndex === currentSpineIndex)
+      ?? allowedChapters.at(-1);
+    addCandidate(current);
+  }
+
+  if (PROLOGUE_QUESTION_RE.test(question)) {
+    const prologue = allChapters.find((ch) => PROLOGUE_QUESTION_RE.test(ch.title))
+      ?? contentChapters[0]
+      ?? allChapters[0];
+    addCandidate(prologue);
+  }
+
+  if (EPILOGUE_QUESTION_RE.test(question)) {
+    const epilogue = [...allChapters].reverse().find((ch) => EPILOGUE_QUESTION_RE.test(ch.title));
+    addCandidate(epilogue);
+  }
+
+  const wantsEnding = ENDING_QUESTION_RE.test(question);
+  if (wantsEnding) {
+    const pool = contentChapters.length > 0 ? contentChapters : allChapters;
+    const last = pool.at(-1);
+    addCandidate(last);
+  }
+
+  return {
+    matched: matched.slice(0, 3),
+    blockedBySpoiler: blockedBySpoiler.slice(0, 3),
+    wantsEnding,
+    matchedTitleFragments,
+  };
+}
+
+/** Build a canonical reader SearchResult for an arbitrary slice inside a chapter. */
+export async function buildSliceSearchResult(
+  book: Book,
+  spineIndex: number,
+  charOffset = 0,
+  preferPhrase?: string,
+): Promise<SearchResult | null> {
+  const chapterPath = spineItemPath(book, spineIndex);
+  if (!chapterPath) return null;
+  const entry = await loadChapterTextEntry(book, spineIndex);
+  if (!entry.raw) return null;
+  const chapterTitle = chapterTitleAt(book, spineIndex);
+  if (preferPhrase && preferPhrase.trim().length >= 2) {
+    const compiled = compileBookQuery(preferPhrase.trim());
+    if (compiled.phrase && mayMatchChapter(entry.doc.normalized, compiled)) {
+      const found = matchesForDocument(entry.doc, compiled, spineIndex, chapterPath, chapterTitle, 8);
+      if (found.length > 0) {
+        if (charOffset > 0) {
+          const targetRaw = rawStartForCompactOffset(entry.raw, charOffset);
+          return [...found].sort(
+            (a, b) => Math.abs(a.originalRange.start - targetRaw) - Math.abs(b.originalRange.start - targetRaw),
+          )[0] ?? found[0];
+        }
+        return found[0];
+      }
+    }
+  }
+  const rawOffset = rawStartForCompactOffset(entry.raw, charOffset);
+  return searchResultAtRawOffset(spineIndex, chapterPath, chapterTitle, entry.raw, rawOffset);
+}
+
+/**
+ * Multi-term search using core/search that ranks chapters by distinct matched
+ * terms and selects the best co-occurring hit position inside each chapter so
+ * full-book citations land on the exact relevant paragraph instead of always
+ * jumping to the first mention on page 1.
+ */
+export async function search_book_multi(
+  book: Book,
+  queries: readonly string[],
+  maxSpineIndex: number,
+  limit = 6,
+  scope?: BookToolScope,
+  onlySpineIndices?: ReadonlySet<number>,
+): Promise<BookSearchHit[]> {
+  const cleaned = [...new Set(queries.map((q) => q.trim()).filter((q) => q.length >= 2))].slice(0, 6);
+  const compiledQueries = cleaned
+    .map((query) => ({ query, needle: query.toLowerCase(), compiled: compileBookQuery(query) }))
+    .filter((item) => Boolean(item.compiled.phrase));
+  const max = clampMaxSpineIndex(book, maxSpineIndex, scope);
+  if (compiledQueries.length === 0 || max < 0) return [];
+
+  const hits: BookSearchHit[] = [];
+  for (let index = 0; index <= max; index += 1) {
+    if (!isLinearChapter(book, index)) continue;
+    if (onlySpineIndices && !onlySpineIndices.has(index)) continue;
+    const chapterPath = spineItemPath(book, index);
+    if (!chapterPath) continue;
+    const title = chapterTitleAt(book, index);
+    const lowerTitle = title.toLowerCase();
+    const entry = await loadChapterTextEntry(book, index);
+
+    const perQueryMatches: Array<{ query: string; matches: SearchResult[] }> = [];
+    let titleMatches = 0;
+    for (const q of compiledQueries) {
+      if (lowerTitle.includes(q.needle)) titleMatches += 1;
+      const bodyMatches = entry.raw && mayMatchChapter(entry.doc.normalized, q.compiled)
+        ? matchesForDocument(entry.doc, q.compiled, index, chapterPath, title, 12)
+        : [];
+      if (bodyMatches.length > 0) {
+        perQueryMatches.push({ query: q.query, matches: bodyMatches });
+      }
+    }
+    if (perQueryMatches.length === 0 && titleMatches === 0) continue;
+
+    let bestMatch: SearchResult | null = null;
+    let bestQuery = compiledQueries[0]!.query;
+    let proximityBonus = 0;
+    if (perQueryMatches.length === 1) {
+      bestMatch = perQueryMatches[0]!.matches[0] ?? null;
+      bestQuery = perQueryMatches[0]!.query;
+    } else if (perQueryMatches.length > 1) {
+      // Pick the hit whose position sits closest to matches of the other query terms.
+      let bestPairDistance = Number.POSITIVE_INFINITY;
+      for (let i = 0; i < perQueryMatches.length; i += 1) {
+        for (const cand of perQueryMatches[i]!.matches) {
+          let sumNearest = 0;
+          for (let j = 0; j < perQueryMatches.length; j += 1) {
+            if (i === j) continue;
+            let nearest = Number.POSITIVE_INFINITY;
+            for (const other of perQueryMatches[j]!.matches) {
+              const dist = Math.abs(cand.originalRange.start - other.originalRange.start);
+              if (dist < nearest) nearest = dist;
+            }
+            sumNearest += nearest;
+          }
+          if (sumNearest < bestPairDistance) {
+            bestPairDistance = sumNearest;
+            bestMatch = cand;
+            bestQuery = perQueryMatches[i]!.query;
+          }
+        }
+      }
+      if (bestPairDistance <= 600) proximityBonus = 14;
+      else if (bestPairDistance <= 2000) proximityBonus = 7;
+    }
+
+    const chosen = bestMatch ?? chapterLeadingSearchResult(index, chapterPath, title, entry.raw);
+    const totalOccurrences = perQueryMatches.reduce((acc, item) => acc + Math.min(item.matches.length, 6), 0);
+    const score =
+      perQueryMatches.length * 20 +
+      proximityBonus +
+      totalOccurrences * 2 +
+      titleMatches * 6;
+    const charOffset = bestMatch
+      ? compactOffsetForRawStart(entry.raw, bestMatch.originalRange.start)
+      : 0;
+    hits.push({
+      spineIndex: index,
+      chapterTitle: title,
+      snippet: chosen?.snippet || title,
+      charOffset,
+      score,
+      searchResult: chosen ?? undefined,
+      searchQuery: bestQuery,
+    });
+  }
+
+  hits.sort((a, b) => b.score - a.score || a.spineIndex - b.spineIndex || a.charOffset - b.charOffset);
+  const boundedLimit = Number.isFinite(limit) ? Math.max(1, Math.min(32, Math.floor(limit))) : 6;
+  return hits.slice(0, boundedLimit);
 }
 
 /**
@@ -368,15 +729,26 @@ export async function resolveCitationSearchResult(
     }
   }
 
-  const cleanSnippet = citation.snippet.replace(/^…+|…+$/g, "").replace(/\s+/g, " ").trim();
-  if (cleanSnippet.length >= 2) {
-    const phrase = cleanSnippet.slice(0, Math.min(cleanSnippet.length, 32)).trim();
+  // Split on line breaks first so a snippet never spans a corpus BLOCK_BOUNDARY (\u0000).
+  const lines = citation.snippet
+    .split(/\r?\n/u)
+    .map((line) => line.replace(/^…+|…+$/g, "").replace(/\s+/g, " ").trim())
+    .filter((line) => line.length >= 2)
+    .sort((a, b) => b.length - a.length);
+  for (const line of lines.slice(0, 3)) {
+    const phrase = line.slice(0, Math.min(line.length, 32)).trim();
     const compiled = compileBookQuery(phrase);
     if (compiled.phrase && mayMatchChapter(entry.doc.normalized, compiled)) {
       const found = matchesForDocument(entry.doc, compiled, citation.spineIndex, chapterPath, chapterTitle, 8);
       const picked = pickClosest(found);
       if (picked) return picked;
     }
+  }
+
+  if (citation.charOffset > 0) {
+    const rawOffset = rawStartForCompactOffset(entry.raw, citation.charOffset);
+    const byOffset = searchResultAtRawOffset(citation.spineIndex, chapterPath, chapterTitle, entry.raw, rawOffset);
+    if (byOffset) return byOffset;
   }
 
   return chapterLeadingSearchResult(citation.spineIndex, chapterPath, chapterTitle, entry.raw);

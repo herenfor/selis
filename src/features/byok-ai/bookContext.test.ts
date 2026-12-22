@@ -5,16 +5,20 @@ import type { Book, ManifestItem, Resource } from "../../core/types";
 import { buildEpub } from "../../test/fixtures";
 import {
   BookContextError,
+  buildSliceSearchResult,
   chapterTitleAt,
   clampMaxSpineIndex,
   compactExtractedText,
+  findMatchingChaptersForQuestion,
   isLinearChapter,
   linearChapterOrder,
   list_chapters,
+  parseChapterOrdinal,
   read_chapter_slice,
   read_chapter_text,
   resolveCitationSearchResult,
   search_book,
+  search_book_multi,
 } from "./bookContext";
 
 const chapter = (title: string, body: string) =>
@@ -178,5 +182,63 @@ describe("book context tools", () => {
     expect(plain).not.toContain("\n\n");
     expect(plain).toBe("第一段内容， 含多余缩进。\n第二段关键字：灯塔。");
     expect(compactExtractedText("\n  A \n  B \u0000 \n \u0000  C  ")).toBe("A B\nC");
+  });
+
+  it("#49: resolves chapter numbers/titles despite frontmatter offset and picks co-occurring multi-term hits", async () => {
+    const padding = "这是普通背景描写，用于拉远前文和关键段落的距离。".repeat(30);
+    const bytes = await buildEpub({
+      version: 3,
+      title: "狱门测试",
+      chapters: [
+        { id: "cov", href: "cover.xhtml", content: chapter("封面", "") },
+        { id: "ill", href: "ill1.xhtml", content: chapter("彩插", "") },
+        { id: "c1", href: "ch1.xhtml", content: chapter("一 花天井之主", `抚子刚走上山坡。${padding}后来抚子在宇治桥遇见了撑伞的黑衣女子。`) },
+        { id: "c2", href: "ch2.xhtml", content: chapter("二 夹缝宅邸", "八裂岛家在战前销声匿迹，宅邸藏在夹缝之中。") },
+        { id: "c3", href: "ch3.xhtml", content: chapter("三 终局", "最后的真相终于揭开，两人平安离开。") },
+      ],
+      toc: [
+        { label: "封面", href: "cover.xhtml" },
+        { label: "彩插", href: "ill1.xhtml" },
+        { label: "一 花天井之主", href: "ch1.xhtml" },
+        { label: "二 夹缝宅邸", href: "ch2.xhtml" },
+        { label: "三 终局", href: "ch3.xhtml" },
+      ],
+    });
+    const book = await loadBook(bytes);
+    expect(parseChapterOrdinal("一")).toBe(1);
+    expect(parseChapterOrdinal("十二")).toBe(12);
+    expect(parseChapterOrdinal("103")).toBe(103);
+
+    const allAllowed = list_chapters(book, 99, { currentSpineIndex: 2, allowSpoiler: true });
+    // Even though spine 0 and 1 are cover/illustration, "第一章" and "花天井之主" both resolve to spine 2.
+    expect(findMatchingChaptersForQuestion(book, "第一章讲了什么？", allAllowed, 2, true).matched.map((c) => c.spineIndex)).toEqual([2]);
+    expect(findMatchingChaptersForQuestion(book, "《花天井之主》发生了什么？", allAllowed, 2, true).matched.map((c) => c.spineIndex)).toEqual([2]);
+    expect(findMatchingChaptersForQuestion(book, "最后一章结局是什么？", allAllowed, 2, true).matched.map((c) => c.spineIndex)).toEqual([4]);
+
+    // When spoilers are off at spine 2, asking about Chapter 3 reports it as blockedBySpoiler instead of leaking it.
+    const spoilerSafe = list_chapters(book, 2, { currentSpineIndex: 2, allowSpoiler: false });
+    const blocked = findMatchingChaptersForQuestion(book, "第三章讲了什么？", spoilerSafe, 2, false);
+    expect(blocked.matched).toEqual([]);
+    expect(blocked.blockedBySpoiler.map((c) => c.spineIndex)).toEqual([4]);
+
+    // Multi-term co-occurrence picks the later paragraph where "抚子" and "宇治桥" co-occur instead of page-1 "抚子".
+    const coHits = await search_book_multi(book, ["抚子", "宇治桥"], 99, 4, { currentSpineIndex: 2, allowSpoiler: true });
+    expect(coHits[0]?.spineIndex).toBe(2);
+    expect(coHits[0]?.snippet).toContain("宇治桥");
+    expect(coHits[0]?.charOffset).toBeGreaterThan(200);
+    expect(coHits[0]?.searchResult?.textHits?.length).toBeGreaterThan(0);
+
+    // Slice search result and multi-line snippet resolution both produce valid canonical SearchResults.
+    const sliceRes = await buildSliceSearchResult(book, 3, 0);
+    expect(sliceRes?.spineIndex).toBe(3);
+    expect(sliceRes?.textHits?.length).toBeGreaterThan(0);
+    const multilineResolved = await resolveCitationSearchResult(book, {
+      spineIndex: 3,
+      chapterTitle: "二 夹缝宅邸",
+      snippet: "二 夹缝宅邸\n八裂岛家在战前销声匿迹，宅邸藏在夹缝之中。",
+      charOffset: 6,
+    });
+    expect(multilineResolved?.spineIndex).toBe(3);
+    expect(multilineResolved?.textHits?.length).toBeGreaterThan(0);
   });
 });
