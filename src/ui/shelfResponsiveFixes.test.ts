@@ -504,4 +504,21 @@ describe("第三步补修：书架触摸长按与子菜单 Back", () => {
     expect(filterSeg.slice(0, 360)).toContain("display: flex");
     expect(filterSeg.slice(0, 360)).toContain("white-space: nowrap");
   });
+
+  it("#56: 安卓书架搜索栏书名/正文切换贴右且清除按钮不占位推挤", () => {
+    const shelfZenCss = readFileSync(resolve(process.cwd(), "src/ui/shelfZen.css"), "utf8");
+    const mobileBox = shelfZenCss.slice(shelfZenCss.indexOf(".shelf-quick-filter-box-mobile {"));
+    expect(mobileBox.slice(0, 320)).toContain("padding: 0 6px 0 36px !important");
+    expect(mobileBox.slice(0, 320)).not.toContain("padding: 0 52px");
+
+    const mobileScope = shelfZenCss.slice(shelfZenCss.indexOf(".shelf-quick-filter-box-mobile > .shelf-search-scope {"));
+    expect(mobileScope.slice(0, 140)).toContain("margin-left: auto");
+
+    const mobileClear = shelfZenCss.slice(shelfZenCss.indexOf(".shelf-mobile-search-clear {"));
+    expect(mobileClear.slice(0, 240)).toContain("position: relative !important");
+
+    const filterInput = shelfZenCss.slice(shelfZenCss.indexOf(".shelf-quick-filter-input {"));
+    expect(filterInput.slice(0, 160)).toContain("flex: 1 1 auto");
+    expect(filterInput.slice(0, 160)).toContain("min-width: 0");
+  });
 });
