@@ -1,5 +1,10 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { ShelfEntry } from "../shelf/types";
+import { paperToneForAppTheme } from "./ReadingLetterTitlePreview";
+import { documentThemeAttributes } from "../themeTransitionHost";
+import { customThemeKey } from "../../config/customThemes";
 import {
   bookKeyForEntry,
   buildAnnualLetterData,
@@ -8,6 +13,7 @@ import {
   markBookFinishedInLog,
   MAX_DELTA_SECONDS,
   recordReadingDelta,
+  totalReadingSecondsForBook,
   withoutReadingBooks,
 } from "./readingLogStore";
 import { emptyLetterState, withoutAnnualChoices } from "./letterSchedule";
@@ -148,5 +154,28 @@ describe("readingLogStore", () => {
     expect(annual.months[0].days).toBe(1);
     expect(annual.months[11].topBookKey).toBe("h1");
     expect(annual.finishedCount).toBe(1);
+    expect(totalReadingSecondsForBook(log, entries[0])).toBe(330);
+    expect(totalReadingSecondsForBook(log, makeEntry({ id: "missing", contentHash: "none" }))).toBe(0);
+  });
+
+  it("#55: maps dark and graphite (#333333) themes to night paper and sets explicit ink color on letter buttons", () => {
+    const grayAttrs = documentThemeAttributes("gray");
+    expect(paperToneForAppTheme(grayAttrs.theme, grayAttrs.tone)).toBe("night");
+
+    const graphiteCustom = documentThemeAttributes(customThemeKey({
+      background: "#333333",
+      foreground: "#e5e5e5",
+      accent: "#6ea8dc",
+    }));
+    expect(paperToneForAppTheme(graphiteCustom.theme, graphiteCustom.tone)).toBe("night");
+
+    const css = readFileSync(resolve(process.cwd(), "src/ui/readingLetter/readingLetter.css"), "utf8");
+    const nightRule = css.slice(css.indexOf('.reading-letter-page[data-paper="night"] {'));
+    expect(nightRule.slice(0, 260)).toContain("color-scheme: dark");
+    expect(css.slice(css.indexOf(".rl-year-cell {")).slice(0, 260)).toContain("color: var(--rl-ink)");
+    expect(css.slice(css.indexOf(".rl-choice-card {")).slice(0, 320)).toContain("color: var(--rl-ink)");
+    expect(css.slice(css.indexOf(".rl-choice-card small {")).slice(0, 120)).toContain("color: var(--rl-muted)");
+    expect(css.slice(css.indexOf(".rl-day {")).slice(0, 260)).toContain("color: var(--rl-ink)");
+    expect(css.slice(css.indexOf(".rl-modal-card {")).slice(0, 260)).toContain("color: var(--rl-ink)");
   });
 });

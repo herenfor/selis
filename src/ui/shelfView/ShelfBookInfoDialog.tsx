@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { BookCreator } from "../../core/types";
 import { getRuntimeCapabilities } from "../../platform/runtimeCapabilities";
 import { useUiText } from "../localization/UiLanguageProvider";
+import { formatReadingDuration } from "../readingLetter/letterFormat";
 import { CopyIcon } from "../readerIcons";
 import { readShelfBookLocation, type BookLocationInfo, type ShelfEntry } from "../shelf";
 import { creatorRoleName, entryCreators, formatSeriesLabel } from "../shelf/bookMetaDisplay";
@@ -16,6 +17,8 @@ import "./shelfBookInfoDialog.css";
 interface Props {
   entry: ShelfEntry;
   provider: ThumbnailProvider;
+  /** Recorded total reading seconds for this book in the normal library; omitted in private shelf. */
+  readingSeconds?: number;
   hideLocation?: boolean;
   loadLocation?: typeof readShelfBookLocation;
   onManageTags?(): void;
@@ -74,7 +77,7 @@ function LocationRows({ hash, load }: { hash: string; load: typeof readShelfBook
   </>;
 }
 
-export function ShelfBookInfoDialog({ entry, provider, hideLocation, loadLocation = readShelfBookLocation,
+export function ShelfBookInfoDialog({ entry, provider, readingSeconds, hideLocation, loadLocation = readShelfBookLocation,
   onManageTags, onRefreshMetadata, onClose }: Props) {
   const { t, locale } = useUiText();
   const closeButton = useRef<HTMLButtonElement>(null);
@@ -120,6 +123,14 @@ export function ShelfBookInfoDialog({ entry, provider, hideLocation, loadLocatio
           {entry.fileSize > 0 && row(t("shelf.info.fileSize"), formatFileSize(entry.fileSize))}
           {entry.fileName && row(t("shelf.info.fileName"), entry.fileName, entry.fileName)}
           {!hideLocation && entry.contentHash && <LocationRows key={entry.contentHash} hash={entry.contentHash} load={loadLocation} />}
+          {typeof readingSeconds === "number" && Number.isFinite(readingSeconds) && row(
+            t("shelf.info.readingTime"),
+            readingSeconds <= 0
+              ? t("shelf.info.readingTime.none")
+              : readingSeconds < 60
+                ? t("shelf.info.readingTime.underMinute")
+                : formatReadingDuration(readingSeconds, t),
+          )}
           {entry.addedAtMs > 0 && row(t("shelf.info.added"), new Date(entry.addedAtMs).toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" }))}
           {description && <div className="shelf-book-description"><dt>{t("shelf.info.description")}</dt><dd>{description}</dd></div>}
         </dl>

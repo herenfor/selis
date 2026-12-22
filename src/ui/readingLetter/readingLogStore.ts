@@ -108,6 +108,29 @@ export function bookKeyForEntry(entry: Pick<ShelfEntry, "id" | "contentHash">): 
   return entry.contentHash && entry.contentHash.trim() ? entry.contentHash : entry.id;
 }
 
+/** Sums recorded local reading seconds across all logged days for a single book. */
+export function totalReadingSecondsForBook(
+  log: ReadingLogData,
+  entry: Pick<ShelfEntry, "id" | "contentHash">,
+): number {
+  const primaryKey = bookKeyForEntry(entry);
+  const fallbackKey = entry.id && entry.id !== primaryKey ? entry.id : null;
+  let total = 0;
+  for (const rec of Object.values(log.days)) {
+    const primary = rec.books[primaryKey];
+    if (typeof primary === "number" && Number.isFinite(primary) && primary > 0) {
+      total += primary;
+    }
+    if (fallbackKey) {
+      const secondary = rec.books[fallbackKey];
+      if (typeof secondary === "number" && Number.isFinite(secondary) && secondary > 0) {
+        total += secondary;
+      }
+    }
+  }
+  return Math.floor(total);
+}
+
 export function toDateKey(date: Date): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }

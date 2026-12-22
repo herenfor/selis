@@ -387,6 +387,7 @@ export const ShelfWorkspaceShell = memo(function ShelfWorkspaceShell({
         onImportReadest={isNativeDesktopOrAndroid ? workspaceLibrary.openReadestImport : undefined}
         onImportLegacyArchive={isNativeDesktopOrAndroid && libraryServices ? handleImportLegacyArchive : undefined}
         readingLetterSlip={readingLetter.slip}
+        readingLog={libraryServices ? readingLetter.log : undefined}
         thumbnailProvider={shelfThumbnailProvider}
         searchMode={libraryServices ? shelfSearchMode : "metadata"}
         onSearchModeChange={libraryServices ? onShelfSearchModeChange : undefined}

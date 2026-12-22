@@ -77,6 +77,7 @@ import { isShelfCardActionTarget } from "./shelfCardEventScope";
 import { getRuntimeCapabilities } from "../platform/runtimeCapabilities";
 import { ShelfLetterSlip } from "./readingLetter/ShelfLetterSlip";
 import type { ActiveLetterDescriptor } from "./readingLetter/letterSchedule";
+import { totalReadingSecondsForBook, type ReadingLogData } from "./readingLetter/readingLogStore";
 import type { ReaderTapPreferences } from "./readerTapRegions";
 import type { ReaderTapRegionSettings } from "./readerTapRouting";
 import { ShelfSettingsPage, type ShelfSettingsOpenRequest, type ShelfSettingsPageProps, type ShelfSettingsSection } from "./ShelfSettingsPage";
@@ -395,6 +396,8 @@ export interface ShelfViewProps {
   onMoveToFolder?(entryIds: string[], targetFolderId: string | null): void;
   /** Optional non-intrusive Option B Reading Letter slip for the normal library shelf. */
   readingLetterSlip?: { letter: ActiveLetterDescriptor; onOpen(): void };
+  /** Recorded local reading activity log for displaying per-book reading time in Book Info. */
+  readingLog?: ReadingLogData;
 }
 
 /* =========================================================================
@@ -3366,6 +3369,7 @@ export function ShelfView(props: ShelfViewProps) {
       )}
 
       {infoEntry && <ShelfBookInfoDialog entry={infoEntry} provider={thumbnailProvider} onClose={() => setInfoId(null)}
+        readingSeconds={props.libraryServices !== false && props.readingLog ? totalReadingSecondsForBook(props.readingLog, infoEntry) : undefined}
         hideLocation={props.libraryServices === false}
         onRefreshMetadata={onRefreshBookMetadata && (hash => onRefreshBookMetadata([hash]))}
         onManageTags={props.onUpdateBookTags && (() => { setInfoId(null); setTagTargetIds([infoEntry.id]); })} />}

@@ -181,6 +181,26 @@ it("disables refresh for missing files and while reading, and translates failure
   } finally { await dom.dispose(); }
 });
 
+it("#54: shows actual reading time formatted cleanly and omits it when not provided (private shelf)", async () => {
+  const dom = createReactDomHarness();
+  const renderWithSeconds = (readingSeconds?: number) => dom.render(createElement(ShelfBookInfoDialog, {
+    entry: book, provider: legacyThumbnailProvider, readingSeconds, onClose() {},
+  }));
+  try {
+    await renderWithSeconds(undefined);
+    expect(dom.container.textContent).not.toContain("实际阅读时间");
+
+    await renderWithSeconds(0);
+    expect(dom.container.textContent).toContain("实际阅读时间尚未记录");
+
+    await renderWithSeconds(35);
+    expect(dom.container.textContent).toContain("实际阅读时间不足 1 分钟");
+
+    await renderWithSeconds(4500);
+    expect(dom.container.textContent).toContain("实际阅读时间1 小时 15 分");
+  } finally { await dom.dispose(); }
+});
+
 it.each([false, true])("refreshes all books in data settings and shows the series checkbox without copy support (compact=%s)", async compact => {
   const dom = createReactDomHarness();
   let finish!: (count: number) => void;
