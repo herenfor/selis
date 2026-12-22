@@ -394,8 +394,10 @@ export interface QuestionChapterResolution {
 }
 
 const FRONTMATTER_TITLE_RE = /^(?:封面|cover|插图|插圖|彩插|彩页|彩頁|目录|目錄|contents|table of contents|版权|版權|copyright|扉页|扉頁|title\s*page|书名页|書名頁|制作信息|製作資訊|说明|說明)$/iu;
+const BACKMATTER_TITLE_RE = /(?:后记|後記|特典|番外|附录|附錄|版权|版權|奥付|奧付|致谢|致謝|afterword|bonus|appendix|colophon)/iu;
 const PROLOGUE_QUESTION_RE = /(?:序章|楔子|引子|序言|前言|prologue)/iu;
-const EPILOGUE_QUESTION_RE = /(?:尾声|尾聲|终章|終章|后记|後記|番外|epilogue|afterword)/iu;
+const PROLOGUE_TITLE_RE = /(?:^序(?:\s|[·•・:：\-—　]|$)|序章|楔子|引子|序言|前言|prologue)/iu;
+const EPILOGUE_QUESTION_RE = /(?:尾声|尾聲|终章|終章|后记|後記|番外|特典|epilogue|afterword)/iu;
 const ENDING_QUESTION_RE = /(?:最后一章|最後一章|末章|大结局|大結局|结局|結局|结尾|結尾|final\s+chapter|last\s+chapter|ending)/iu;
 const CURRENT_CHAPTER_RE = /(?:当前章|當前章|这一章|這一章|本章|本节|本節|刚才那章|剛才那章|this\s+chapter|current\s+chapter)/iu;
 
@@ -485,7 +487,7 @@ export function findMatchingChaptersForQuestion(
   }
 
   if (PROLOGUE_QUESTION_RE.test(question)) {
-    const prologue = allChapters.find((ch) => PROLOGUE_QUESTION_RE.test(ch.title))
+    const prologue = allChapters.find((ch) => PROLOGUE_TITLE_RE.test(ch.title.trim()))
       ?? contentChapters[0]
       ?? allChapters[0];
     addCandidate(prologue);
@@ -498,7 +500,8 @@ export function findMatchingChaptersForQuestion(
 
   const wantsEnding = ENDING_QUESTION_RE.test(question);
   if (wantsEnding) {
-    const pool = contentChapters.length > 0 ? contentChapters : allChapters;
+    const storyChapters = contentChapters.filter((ch) => !BACKMATTER_TITLE_RE.test(ch.title.trim()));
+    const pool = storyChapters.length > 0 ? storyChapters : (contentChapters.length > 0 ? contentChapters : allChapters);
     const last = pool.at(-1);
     addCandidate(last);
   }
