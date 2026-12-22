@@ -258,6 +258,20 @@ fn write_stored_config(app: &AppHandle, config: &StoredConfig) -> Result<(), Str
     Ok(())
 }
 
+async fn load_stored_config(app: &AppHandle) -> StoredConfig {
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || read_stored_config(&app))
+        .await
+        .unwrap_or_default()
+}
+
+async fn save_stored_config(app: &AppHandle, config: StoredConfig) -> Result<(), String> {
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || write_stored_config(&app, &config))
+        .await
+        .map_err(|_| "storage-error".to_string())?
+}
+
 fn ip_is_link_local(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(addr) => addr.octets()[0] == 169 && addr.octets()[1] == 254,
@@ -648,7 +662,7 @@ async fn delete_api_key(app: &AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn byok_ai_get_config(app: AppHandle) -> Result<ByokAiConfigDto, String> {
-    Ok(read_stored_config(&app).into_dto())
+    Ok(load_stored_config(&app).await.into_dto())
 }
 
 #[tauri::command]
@@ -668,7 +682,7 @@ pub async fn byok_ai_save_config(
     if !base_url.is_empty() {
         validate_base_url(&base_url).map_err(str::to_string)?;
     }
-    let mut stored = read_stored_config(&app);
+    let mut stored = load_stored_config(&app).await;
     let new_key = input
         .api_key
         .map(|key| key.trim().to_string())
@@ -685,17 +699,19 @@ pub async fn byok_ai_save_config(
     stored.base_url = base_url;
     stored.model = model;
     stored.reasoning_effort = reasoning_effort;
-    write_stored_config(&app, &stored)?;
-    Ok(stored.into_dto())
+    let dto = stored.clone().into_dto();
+    save_stored_config(&app, stored).await?;
+    Ok(dto)
 }
 
 #[tauri::command]
 pub async fn byok_ai_clear_api_key(app: AppHandle) -> Result<ByokAiConfigDto, String> {
     delete_api_key(&app).await?;
-    let mut stored = read_stored_config(&app);
+    let mut stored = load_stored_config(&app).await;
     stored.key_hint = None;
-    write_stored_config(&app, &stored)?;
-    Ok(stored.into_dto())
+    let dto = stored.clone().into_dto();
+    save_stored_config(&app, stored).await?;
+    Ok(dto)
 }
 
 fn split_system_and_dialogue(messages: &[ByokChatMessage]) -> (Option<String>, Vec<(&str, &str)>) {
@@ -892,7 +908,7 @@ impl StoredConfig {
 
 #[tauri::command]
 pub async fn byok_ai_test_connection(app: AppHandle) -> Result<String, String> {
-    let stored = read_stored_config(&app);
+    let stored = load_stored_config(&app).await;
     let (protocol, url, has_key) = ready_request_settings(&stored, false)?;
     let key = if has_key {
         Some(load_api_key(&app).await?)
@@ -944,7 +960,7 @@ pub async fn byok_ai_test_connection(app: AppHandle) -> Result<String, String> {
 
 #[tauri::command]
 pub async fn byok_ai_list_models(app: AppHandle) -> Result<Vec<String>, String> {
-    let stored = read_stored_config(&app);
+    let stored = load_stored_config(&app).await;
     if stored.base_url.trim().is_empty() {
         return Err("not-configured".to_string());
     }
@@ -1027,7 +1043,7 @@ pub async fn byok_ai_stream_chat(
         return Err("invalid-request".to_string());
     }
     validate_messages(&input.messages).map_err(str::to_string)?;
-    let stored = read_stored_config(&app);
+    let stored = load_stored_config(&app).await;
     if !stored.enabled {
         return Err("disabled".to_string());
     }

@@ -631,7 +631,7 @@ export function ByokAiDrawer({
                   aria-valuemax={recapProgress.total}
                   aria-valuenow={recapProgress.current}
                 >
-                  <span style={{ width: `${progressPercent}%` }} />
+                  <span style={{ transform: `scaleX(${Math.max(0, Math.min(1, progressPercent / 100))})` }} />
                 </div>
                 <p className="byok-ai-hint">
                   {t("byokAi.recap.progress", {

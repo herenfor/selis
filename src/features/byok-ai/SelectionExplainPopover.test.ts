@@ -247,5 +247,9 @@ describe("SelectionExplainPopover", () => {
     expect(mobileExplainRule).toContain("bottom: calc(env(safe-area-inset-bottom, 0px) + var(--ime-bottom, 0px))");
     expect(mobileExplainRule).toContain("var(--visual-viewport-height, 100vh)");
     expect(mobileExplainRule).toContain("env(safe-area-inset-top, 0px)");
+    expect(mobileExplainRule).not.toContain("!important");
+    expect(css).toContain("top: var(--explain-top, 12px);");
+    expect(css).toContain("max-height: var(--explain-max-height,");
+    expect(css).toContain("transition: transform var(--ui-control) var(--ui-ease);");
   });
 });

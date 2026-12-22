@@ -291,19 +291,20 @@ pub(crate) async fn book_remote_image(
 }
 
 #[tauri::command]
-pub(crate) fn cancel_book_remote_image(
+pub(crate) async fn cancel_book_remote_image(
     window: tauri::WebviewWindow,
     requests: tauri::State<'_, RemoteImageRequests>,
     request_id: String,
-) {
+) -> Result<(), String> {
     if window.label() != "main" {
-        return;
+        return Ok(());
     }
     if let Ok(mut pending) = requests.0.lock() {
         if let Some(cancel) = pending.remove(&request_id) {
             let _ = cancel.send(());
         }
     }
+    Ok(())
 }
 
 #[cfg(test)]

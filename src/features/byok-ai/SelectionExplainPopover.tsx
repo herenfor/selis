@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { Book } from "../../core/types";
 import { useUiText } from "../../ui/localization/UiLanguageProvider";
 import { InfoTip, MarkdownText } from "../../ui/controls";
@@ -417,7 +417,7 @@ export function SelectionExplainPopover({
     t,
   ]);
 
-  const style = useMemo(() => {
+  const style = useMemo<CSSProperties | undefined>(() => {
     if (!anchorRect && !position) return undefined;
     const layout = computeExplainPopoverLayout({
       anchorRect,
@@ -427,7 +427,11 @@ export function SelectionExplainPopover({
       viewportWidth: viewport.width,
       viewportHeight: viewport.height,
     });
-    return { left: layout.left, top: layout.top, maxHeight: layout.maxHeight };
+    return {
+      "--explain-left": `${layout.left}px`,
+      "--explain-top": `${layout.top}px`,
+      "--explain-max-height": `${layout.maxHeight}px`,
+    } as CSSProperties;
   }, [anchorRect, measuredSize, position, viewport.height, viewport.width]);
 
   const isStreaming = busy || followUpBusy;

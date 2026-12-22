@@ -341,10 +341,13 @@
 
 .byok-ai-progress > span {
   display: block;
+  width: 100%;
   height: 100%;
   border-radius: var(--r-full);
   background: var(--accent);
-  transition: width var(--ui-control) var(--ui-ease);
+  transform-origin: left center;
+  transform: scaleX(0);
+  transition: transform var(--ui-control) var(--ui-ease);
 }
 
 .byok-ai-busy-row {
@@ -531,12 +534,14 @@
 
 .byok-explain-popover {
   position: fixed;
+  top: var(--explain-top, 12px);
+  left: var(--explain-left, 12px);
   z-index: calc(var(--z-ui-popover) + 4);
   display: flex;
   flex-direction: column;
   gap: 8px;
   width: min(360px, calc(100vw - 20px));
-  max-height: min(520px, calc(var(--visual-viewport-height, 100vh) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 24px));
+  max-height: var(--explain-max-height, min(520px, calc(var(--visual-viewport-height, 100vh) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 24px)));
   padding: 0 0 10px;
   overflow: hidden;
   border: var(--hairline) solid var(--panel-border);
@@ -683,8 +688,8 @@
   }
 
   .byok-explain-popover {
-    top: auto !important;
-    left: env(safe-area-inset-left, 0px) !important;
+    top: auto;
+    left: env(safe-area-inset-left, 0px);
     right: env(safe-area-inset-right, 0px);
     bottom: calc(env(safe-area-inset-bottom, 0px) + var(--ime-bottom, 0px));
     width: auto;
@@ -724,8 +729,8 @@
 }
 
 .app[data-mobile-chrome="true"] .byok-explain-popover {
-  top: auto !important;
-  left: env(safe-area-inset-left, 0px) !important;
+  top: auto;
+  left: env(safe-area-inset-left, 0px);
   right: env(safe-area-inset-right, 0px);
   bottom: calc(env(safe-area-inset-bottom, 0px) + var(--ime-bottom, 0px));
   width: auto;
