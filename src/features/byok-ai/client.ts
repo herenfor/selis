@@ -1,4 +1,8 @@
-import { Channel, invoke } from "@tauri-apps/api/core";
+import {
+  createByokAiStreamChannel,
+  invokeByokAiCancelChat,
+  invokeByokAiStreamChat,
+} from "../../platform/byokAiBridge";
 import type { SearchResult } from "../../core/search";
 import type { Book } from "../../core/types";
 import {
@@ -565,7 +569,7 @@ export async function runByokChatStream(
   if (options.signal?.aborted) return { text: "", reasoning: "", cancelled: true };
   if (!isTauriEnv()) return runPreviewChatStream(options);
   const requestId = options.requestId ?? newRequestId();
-  const channel = new Channel<string>();
+  const channel = createByokAiStreamChannel();
   const parser = createSseDeltaParser();
   let full = "";
   let reasoning = "";
@@ -593,20 +597,20 @@ export async function runByokChatStream(
     if (aborted) return;
     aborted = true;
     channel.onmessage = () => undefined;
-    void invoke("byok_ai_cancel_chat", { requestId }).catch(() => undefined);
+    void invokeByokAiCancelChat(requestId).catch(() => undefined);
     resolveAbort?.();
   };
   options.signal?.addEventListener("abort", onAbort, { once: true });
   try {
-    const invokePromise = invoke<void>("byok_ai_stream_chat", {
-      input: {
+    const invokePromise = invokeByokAiStreamChat(
+      {
         requestId,
         messages: options.messages,
         ...(options.temperature === undefined ? {} : { temperature: options.temperature }),
         ...(options.maxTokens === undefined ? {} : { maxTokens: options.maxTokens }),
       },
-      onChunk: channel,
-    });
+      channel,
+    );
     // Prevent late unhandled rejections when abort resolves the race before the backend command settles.
     void invokePromise.catch(() => undefined);
     const race = await Promise.race([

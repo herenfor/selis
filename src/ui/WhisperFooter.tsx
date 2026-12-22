@@ -16,7 +16,7 @@ import {
   nextFooterProgressDisplay,
   useFooterProgressDisplay,
   type FooterProgressDisplay,
-} from "./footerProgressDisplay";
+} from "../features/reader-chrome/footerProgressDisplay";
 import {
   buildDensityLayoutKey,
   computeFooterRemainingMetrics,
@@ -27,7 +27,7 @@ import {
   recordChapterDensitySample,
   resolveCharsPerPage,
   type DensityTracker,
-} from "./footerProgressMetrics";
+} from "../features/reader-chrome/footerProgressMetrics";
 import {
   ReadingProgressStore,
   shallowEqual,

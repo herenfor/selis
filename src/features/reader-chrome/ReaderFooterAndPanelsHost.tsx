@@ -13,7 +13,7 @@ import { MobileMoreSheet } from "./MobileMoreSheet";
 import { BookOpenFailureView } from "../../ui/bookStructure";
 import { WhisperFooter, type WhisperFooterChapterTick } from "../../ui/WhisperFooter";
 import type { ChapterCountCollection } from "../../ui/chapterCounts";
-import { isCjkBook } from "../../ui/footerProgressMetrics";
+import { isCjkBook } from "./footerProgressMetrics";
 import { BatteryIndicator } from "../../ui/BatteryIndicator";
 import { ReaderReturnControl } from "../../ui/ReaderReturnControl";
 import { ReaderReadingSettings } from "../../ui/ReadingSettings";

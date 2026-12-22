@@ -14,7 +14,7 @@ import "./shelfSettings.css";
 import { SettingsSwitchRow } from "./settingsRows";
 import { Segmented } from "./controls/Segmented";
 import { SELECTION_SEARCH_ENGINES, useSelectionSearchEngine } from "./selectionSearch";
-import { FOOTER_PROGRESS_DISPLAYS, useFooterProgressDisplay } from "./footerProgressDisplay";
+import { FOOTER_PROGRESS_DISPLAYS, useFooterProgressDisplay } from "../features/reader-chrome/footerProgressDisplay";
 
 /** Reading preferences shared by Settings › Reading on the shelf and the in-reader layer. */
 export interface ReadingSettingsProps {

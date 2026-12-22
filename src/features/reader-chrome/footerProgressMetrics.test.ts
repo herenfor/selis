@@ -1,10 +1,10 @@
 import { createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createReactDomHarness } from "../test/reactDomHarness";
-import type { ChapterCountCollection } from "./chapterCounts";
-import { ReadingProgressStore } from "../features/reader-runtime/readingProgressStore";
-import { WhisperFooter } from "./WhisperFooter";
-import { ReaderReadingSettings } from "./ReadingSettings";
+import { createReactDomHarness } from "../../test/reactDomHarness";
+import type { ChapterCountCollection } from "../../ui/chapterCounts";
+import { ReadingProgressStore } from "../reader-runtime/readingProgressStore";
+import { WhisperFooter } from "../../ui/WhisperFooter";
+import { ReaderReadingSettings } from "../../ui/ReadingSettings";
 import {
   resetFooterProgressDisplayCache,
   setFooterProgressDisplay,

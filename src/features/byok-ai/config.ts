@@ -1,5 +1,11 @@
 import { useEffect, useSyncExternalStore } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import {
+  invokeByokAiClearApiKey,
+  invokeByokAiGetConfig,
+  invokeByokAiListModels,
+  invokeByokAiSaveConfig,
+  invokeByokAiTestConnection,
+} from "../../platform/byokAiBridge";
 import { safeLocalStorage } from "../../platform/safeLocalStorage";
 import type { Translate } from "../../ui/localization/UiLanguageProvider";
 
@@ -209,7 +215,7 @@ export async function loadByokAiConfig(): Promise<ByokAiConfig> {
   if (loading) return loading.then(() => snapshot);
   loading = (async () => {
     try {
-      const config = await invoke<ByokAiConfig>("byok_ai_get_config");
+      const config = await invokeByokAiGetConfig<ByokAiConfig>();
       publish(config);
     } catch {
       // Zero-distraction default: an unreadable config hides all AI triggers.
@@ -260,15 +266,13 @@ export async function saveByokAiConfig(input: SaveByokAiConfigInput): Promise<By
     publish(config);
     return config;
   }
-  const config = await invoke<ByokAiConfig>("byok_ai_save_config", {
-    input: {
-      enabled: input.enabled,
-      protocol,
-      baseUrl: input.baseUrl.trim(),
-      model: input.model.trim(),
-      reasoningEffort: reasoningEffort ?? "",
-      ...(apiKey ? { apiKey } : {}),
-    },
+  const config = await invokeByokAiSaveConfig<ByokAiConfig>({
+    enabled: input.enabled,
+    protocol,
+    baseUrl: input.baseUrl.trim(),
+    model: input.model.trim(),
+    reasoningEffort: reasoningEffort ?? "",
+    ...(apiKey ? { apiKey } : {}),
   });
   loaded = true;
   publish(config);
@@ -283,7 +287,7 @@ export async function clearByokAiApiKey(): Promise<ByokAiConfig> {
     publish(config);
     return config;
   }
-  const config = await invoke<ByokAiConfig>("byok_ai_clear_api_key");
+  const config = await invokeByokAiClearApiKey<ByokAiConfig>();
   loaded = true;
   publish(config);
   return config;
@@ -408,7 +412,7 @@ export async function testByokAiConnection(): Promise<string> {
     await response.body?.cancel().catch(() => undefined);
     return "ok";
   }
-  return invoke<string>("byok_ai_test_connection");
+  return invokeByokAiTestConnection();
 }
 
 export function parseByokModelIds(payload: unknown): string[] {
@@ -476,7 +480,7 @@ export async function listByokAiModels(): Promise<string[]> {
     const payload = await response.json().catch(() => null);
     return parseByokModelIds(payload);
   }
-  return invoke<string[]>("byok_ai_list_models");
+  return invokeByokAiListModels();
 }
 
 /** Session-only key for the browser preview fetch fallback. Never persisted. */

@@ -1,5 +1,5 @@
-import type { ChapterCountCollection } from "./chapterCounts";
-import type { UiLocale } from "./localization/core";
+import type { ChapterCountCollection } from "../../ui/chapterCounts";
+import type { UiLocale } from "../../ui/localization/core";
 
 /**
  * C2 dynamic-density per-chapter ceiling page estimator & character-remaining

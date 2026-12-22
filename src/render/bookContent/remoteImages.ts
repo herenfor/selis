@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { cancelBookRemoteImage, fetchBookRemoteImage } from "../../platform/bookRemoteImageBridge";
 import { resolveArchiveHref } from "../../core/archiveReferences";
 import { chapterDomAttributeName, chapterElements } from "../chapterDocument";
 import { cssResourceReferences } from "../cssRewrite";
@@ -228,11 +228,11 @@ function sleepWithSignal(delayMs: number, signal: AbortSignal): Promise<boolean>
 function loadImageOnce(url: string, signal: AbortSignal): Promise<ImageLoad> {
   if (signal.aborted) return Promise.resolve(undefined);
   const requestId = crypto.randomUUID();
-  const request = invoke<ArrayBuffer>("book_remote_image", { url, requestId })
+  const request = fetchBookRemoteImage(url, requestId)
     .then<ImageLoad, ImageLoad>(buffer => ({ buffer }), error => ({ error: failureReason(error) }));
   return new Promise(resolve => {
     const abort = () => {
-      void invoke("cancel_book_remote_image", { requestId }).catch(() => {});
+      void cancelBookRemoteImage(requestId).catch(() => {});
       resolve(undefined);
     };
     signal.addEventListener("abort", abort, { once: true });
