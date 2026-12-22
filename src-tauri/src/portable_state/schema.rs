@@ -32,6 +32,7 @@ use std::{path::Path, time::Duration};
 //     via Backup API, creates `reading_activity_devices`, moves any existing local
 //     `reading_activity` rows under this installation's `installationId`, and stamps 13.
 const SCHEMA_VERSION: i64 = 13;
+const MAX_RETAINED_SCHEMA_BACKUPS: usize = 2;
 const DIRECTORY_TABLE: &str = "directory_bindings";
 const READING_ACTIVITY_TABLE: &str = "reading_activity";
 const READING_ACTIVITY_DEVICES_TABLE: &str = "reading_activity_devices";
@@ -184,11 +185,11 @@ pub(super) fn initialize(connection: &mut Connection) -> PortableResult<()> {
         ));
     }
     if !fresh && version < SCHEMA_VERSION {
-        if let Some(path) = database_path {
+        if let Some(path) = database_path.as_deref() {
             if version < 2 {
-                backup_before_v2(Path::new(&path))?;
+                backup_before_v2(Path::new(path))?;
             } else {
-                backup_before_version(Path::new(&path), SCHEMA_VERSION)?;
+                backup_before_version(Path::new(path), SCHEMA_VERSION)?;
             }
         }
     }
@@ -213,6 +214,11 @@ pub(super) fn initialize(connection: &mut Connection) -> PortableResult<()> {
         transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
     transaction.commit()?;
+    // Only prune historical pre-upgrade backups AFTER the schema check/upgrade commits cleanly.
+    // Running on normal opens too ensures already-upgraded installs clean up older v2..v12 buildup.
+    if let Some(path) = database_path.as_deref() {
+        prune_old_schema_backups(Path::new(path), MAX_RETAINED_SCHEMA_BACKUPS);
+    }
     Ok(())
 }
 
@@ -286,6 +292,57 @@ fn backup_before_version(path: &Path, target: i64) -> PortableResult<()> {
     }
     // Retain the original backup even if subsequent conversion rolls back.
     Ok(())
+}
+
+fn parse_schema_backup_version(db_file_name: &str, candidate_name: &str) -> Option<i64> {
+    let prefix = format!("{db_file_name}.before-v");
+    let rest = candidate_name.strip_prefix(&prefix)?;
+    let body = rest.strip_suffix(".sqlite")?;
+    let (ver_str, suffix) = body.split_once('-')?;
+    if ver_str.is_empty() || suffix.is_empty() || !ver_str.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    ver_str.parse::<i64>().ok().filter(|v| *v > 0)
+}
+
+/// Rolling retention for `<db>.before-v<N>-<uuid>.sqlite` pre-upgrade snapshots.
+/// Keeps the newest `keep` backups ordered by `(target_version, modified_time, file_name)`.
+/// Best-effort: never fails database opening or shelf moves if an OS lock prevents deletion.
+pub(crate) fn prune_old_schema_backups(db_path: &Path, keep: usize) {
+    let (Some(parent), Some(db_file_name)) = (db_path.parent(), db_path.file_name().and_then(|n| n.to_str())) else {
+        return;
+    };
+    let Ok(entries) = std::fs::read_dir(parent) else {
+        return;
+    };
+    let mut backups: Vec<(i64, std::time::SystemTime, String, std::path::PathBuf)> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = entry.metadata() else { continue };
+        if !meta.is_file() {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|n| n.to_str()).map(str::to_owned) else {
+            continue;
+        };
+        let Some(target_version) = parse_schema_backup_version(db_file_name, &name) else {
+            continue;
+        };
+        let modified = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+        backups.push((target_version, modified, name, path));
+    }
+    if backups.len() <= keep {
+        return;
+    }
+    backups.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)).then_with(|| b.2.cmp(&a.2)));
+    for (_, _, _, old_path) in backups.into_iter().skip(keep) {
+        let _ = std::fs::remove_file(&old_path);
+        for suffix in ["-wal", "-shm"] {
+            let mut sidecar = old_path.as_os_str().to_os_string();
+            sidecar.push(suffix);
+            let _ = std::fs::remove_file(std::path::PathBuf::from(sidecar));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -412,6 +469,65 @@ mod schema_version_tests {
         assert_eq!(portable.reading_activity.len(), 1);
         let (_, by_date) = portable.reading_activity.iter().next().unwrap();
         assert_eq!(by_date["2026-08-15"][&hash].seconds, 420);
+    }
+
+    #[test]
+    fn prunes_historical_schema_backups_on_upgrade_reopen_and_preserves_on_error() {
+        let (dir, path) = test_db();
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch(include_str!("testdata/local-schema-v1.sql")).unwrap();
+        db.execute_batch(TABLES.iter().find(|(name, _)| *name == READING_ACTIVITY_TABLE).unwrap().1).unwrap();
+        db.execute_batch(TABLES.iter().find(|(name, _)| *name == CATALOG_TABLE).unwrap().1).unwrap();
+        db.execute_batch("PRAGMA user_version=12;").unwrap();
+
+        let db_name = path.file_name().unwrap().to_string_lossy();
+        for old_v in [2, 3, 4, 6, 7, 8, 9, 10, 11, 12] {
+            std::fs::write(
+                dir.path().join(format!("{db_name}.before-v{old_v}-00000000-0000-4000-8000-0000000000{old_v:02}.sqlite")),
+                b"dummy",
+            )
+            .unwrap();
+        }
+        let unrelated = dir.path().join("keep-me.sqlite");
+        std::fs::write(&unrelated, b"user").unwrap();
+
+        // 1. Upgrading v12 -> v13 creates before-v13 and prunes before-v2..v11, leaving only v13 + v12.
+        drop(PortableStore::open(&path).unwrap());
+        let list_versions = || -> Vec<i64> {
+            let mut vers: Vec<i64> = std::fs::read_dir(dir.path())
+                .unwrap()
+                .flatten()
+                .filter_map(|e| {
+                    let name = e.file_name().to_string_lossy().to_string();
+                    parse_schema_backup_version(&db_name, &name)
+                })
+                .collect();
+            vers.sort();
+            vers
+        };
+        assert_eq!(list_versions(), vec![12, SCHEMA_VERSION]);
+        assert!(unrelated.exists());
+
+        // 2. Reopening an already-v13 DB also cleans up any historical buildup immediately.
+        for extra_v in [3, 5, 9] {
+            std::fs::write(
+                dir.path().join(format!("{db_name}.before-v{extra_v}-11111111-1111-4111-8111-1111111111{extra_v:02}.sqlite")),
+                b"old",
+            )
+            .unwrap();
+        }
+        drop(PortableStore::open(&path).unwrap());
+        assert_eq!(list_versions(), vec![12, SCHEMA_VERSION]);
+
+        // 3. A failed/unsupported future schema open must NEVER delete existing backups.
+        db.execute_batch("PRAGMA user_version=99;").unwrap();
+        std::fs::write(
+            dir.path().join(format!("{db_name}.before-v4-22222222-2222-4222-8222-222222222222.sqlite")),
+            b"keep-on-error",
+        )
+        .unwrap();
+        assert!(PortableStore::open(&path).is_err());
+        assert_eq!(list_versions(), vec![4, 12, SCHEMA_VERSION]);
     }
 
     #[test]

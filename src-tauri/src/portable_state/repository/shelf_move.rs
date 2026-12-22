@@ -21,17 +21,19 @@ impl PortableStore {
         if !dto::valid_content_hash(hash) {
             return Err(PortableError::invalid_entity("无效的书籍内容指纹"));
         }
-        let source = self
+        let source_path = self
             .connection
             .path()
             .filter(|path| !path.is_empty())
+            .map(str::to_owned)
             .ok_or_else(|| PortableError::storage_error("源资料库必须是本机文件"))?;
-        let target = destination
+        let target_path = destination
             .connection
             .path()
-            .filter(|path| !path.is_empty() && *path != source)
+            .filter(|path| !path.is_empty() && *path != source_path.as_str())
+            .map(str::to_owned)
             .ok_or_else(|| PortableError::storage_error("目标资料库必须是另一个本机文件"))?;
-        let source_first = source < target;
+        let source_first = source_path < target_path;
         // ATTACH with WAL doesn't guarantee cross-file crash atomicity or which
         // shelf commits first. Commit the destination and a recovery receipt
         // together before removing the source.
@@ -119,6 +121,9 @@ impl PortableStore {
         let removed = source.commit();
         destination.release(ReleaseTarget::BookHash(hash.to_owned()))?;
         removed?;
+        // Purge pre-upgrade SQLite snapshots next to the source shelf so a book moved
+        // into the private shelf leaves no stale plaintext trace in old upgrade backups.
+        super::super::schema::prune_old_schema_backups(std::path::Path::new(&source_path), 0);
         self.release(ReleaseTarget::BookHash(hash.to_owned()))?;
         Ok(())
     }
@@ -141,6 +146,9 @@ impl PortableStore {
             super::super::local_books::purge(&tx, std::slice::from_ref(&receipt.hash))?;
         }
         tx.commit()?;
+        if let Some(path) = self.connection.path().filter(|p| !p.is_empty()).map(str::to_owned) {
+            super::super::schema::prune_old_schema_backups(std::path::Path::new(&path), 0);
+        }
         self.release(ReleaseTarget::BookHash(receipt.hash.clone()))
     }
 
@@ -193,5 +201,31 @@ mod tests {
         assert!(!book_meta_exists(&snapshot, &hash).unwrap());
         snapshot.commit().unwrap();
         assert!(book_meta_exists(&reader, &hash).unwrap());
+    }
+
+    #[test]
+    fn shelf_move_purges_source_schema_backups_to_prevent_private_leak() {
+        let dir = tempfile::tempdir().unwrap();
+        let source_path = dir.path().join("source.sqlite3");
+        let target_path = dir.path().join("target.sqlite3");
+        let hash = "b".repeat(64);
+        let mut source = PortableStore::open(&source_path).unwrap();
+        let mut target = PortableStore::open(&target_path).unwrap();
+        source.publish_directory_import_batch(vec![serde_json::json!({
+            "contentHash": hash, "title": "Secret", "creator": "", "fileName": "secret.epub",
+            "addedAtMs": 1, "lastReadAtMs": 1, "spineIndex": 0, "page": 0, "progressPct": 0, "isNew": false,
+        })], vec![(hash.clone(), "{}".into())], vec![], vec![], &[]).unwrap();
+
+        let old_backup = dir.path().join("source.sqlite3.before-v12-00000000-0000-4000-8000-000000000012.sqlite");
+        let new_backup = dir.path().join("source.sqlite3.before-v13-00000000-0000-4000-8000-000000000013.sqlite");
+        let unrelated = dir.path().join("other.sqlite");
+        std::fs::write(&old_backup, b"v12").unwrap();
+        std::fs::write(&new_backup, b"v13").unwrap();
+        std::fs::write(&unrelated, b"keep").unwrap();
+
+        source.move_local_book(&mut target, &hash, "{}", || true).unwrap();
+        assert!(!old_backup.exists());
+        assert!(!new_backup.exists());
+        assert!(unrelated.exists());
     }
 }
