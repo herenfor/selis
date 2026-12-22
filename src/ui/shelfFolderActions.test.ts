@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { ShelfEntry } from "./shelf";
@@ -399,5 +400,24 @@ describe("ER-0204: 批量选择空文件夹与批量解散", () => {
     } finally {
       await dom.dispose();
     }
+  });
+
+  it("#58: places grid cover status badges (top-left) and favorite star button (bottom-right) in separate corners", () => {
+    const css = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
+    const badgesBlock = css.match(/\.shelf-card-badges\s*\{[^}]+\}/)?.[0] ?? "";
+    const starBlock = css.match(/\.shelf-card-star-btn\s*\{[^}]+\}/)?.[0] ?? "";
+    const actionsBlock = css.match(/\.shelf-card-actions-wrap\s*\{[^}]+\}/)?.[0] ?? "";
+
+    expect(badgesBlock).toMatch(/\btop:\s*6px;/);
+    expect(badgesBlock).toMatch(/\bleft:\s*6px;/);
+
+    expect(actionsBlock).toMatch(/\btop:\s*6px;/);
+    expect(actionsBlock).toMatch(/\bright:\s*6px;/);
+
+    // Star button must stay anchored at bottom-right so it never collides with top-left status badges or top-right menu.
+    expect(starBlock).toMatch(/\bbottom:\s*8px;/);
+    expect(starBlock).toMatch(/\bright:\s*6px;/);
+    expect(starBlock).not.toMatch(/\btop:\s*\d/);
+    expect(starBlock).not.toMatch(/\bleft:\s*\d/);
   });
 });

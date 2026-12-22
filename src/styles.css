@@ -4254,15 +4254,15 @@ select option {
   overflow-wrap: anywhere;
 }
 
-/* 单卡片星标按钮 */
+/* 单卡片星标按钮（位于封面右下角，与左上角状态徽标、右上角更多按钮分区防重叠，Issue #58） */
 .shelf-card-star-btn {
   position: absolute;
-  top: 8px;
-  left: 8px;
-  width: 32px;
-  height: 32px;
+  bottom: 8px;
+  right: 6px;
+  width: 26px;
+  height: 26px;
   border-radius: var(--r-sm);
-  background: rgba(0, 0, 0, 0.4);
+  background: rgba(0, 0, 0, 0.42);
   backdrop-filter: blur(8px);
   color: #ffffff;
   border: none;
@@ -4272,8 +4272,13 @@ select option {
   justify-content: center;
   opacity: 0;
   transition: opacity 0.15s ease, transform 0.15s ease, color 0.15s ease, background 0.15s ease;
-  z-index: 2;
+  z-index: 5;
   padding: 0;
+}
+
+.shelf-card-star-btn svg {
+  width: 15px;
+  height: 15px;
 }
 
 .shelf-card:has(:focus-visible) .shelf-card-star-btn,
@@ -5140,6 +5145,8 @@ select option {
 /* 列表共用透明按钮外观；桌面 32px，移动端沿现有规则扩大触摸命中区。 */
 .shelf-table .shelf-card-more-btn,
 .shelf-table .shelf-card-star-btn {
+  bottom: auto;
+  right: auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
