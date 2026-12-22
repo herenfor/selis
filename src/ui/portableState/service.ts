@@ -1197,6 +1197,7 @@ export class PortableStateService implements PortableStateCommandService {
       const visible = await localVisibleHashesFromTx(tx);
       const envelope = await tx.getEnvelope();
       const books = { ...envelope?.state.books };
+      const purgeSet = new Set(hashes);
       for (const hash of hashes) {
         await tx.deleteBookRows(hash);
         visible.delete(hash);
@@ -1206,7 +1207,26 @@ export class PortableStateService implements PortableStateCommandService {
       if (envelope) {
         const previous = await organizationCounter(tx);
         await tx.putMeta(META_ORGANIZATION_COUNTER, Math.max(previous, maxObservedCounter(envelope.state)));
-        await tx.putEnvelope({ ...envelope, state: { ...envelope.state, books } });
+        let shelves = envelope.state.shelves;
+        if (shelves) {
+          const nextShelves: Record<string, typeof shelves[string]> = {};
+          for (const [shelfId, shelf] of Object.entries(shelves)) {
+            if (!shelf.books) {
+              nextShelves[shelfId] = shelf;
+              continue;
+            }
+            const nextBooks = Object.fromEntries(
+              Object.entries(shelf.books).filter(([bookHash]) => !purgeSet.has(bookHash)),
+            );
+            const { books: _removed, ...rest } = shelf;
+            nextShelves[shelfId] = Object.keys(nextBooks).length > 0 ? { ...rest, books: nextBooks } : rest;
+          }
+          shelves = nextShelves;
+        }
+        await tx.putEnvelope({
+          ...envelope,
+          state: { ...envelope.state, books, ...(shelves === undefined ? {} : { shelves }) },
+        });
       }
     }));
     for (const bookHash of hashes) await this.release({ bookHash });

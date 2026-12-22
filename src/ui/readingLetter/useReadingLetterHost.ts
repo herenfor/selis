@@ -9,7 +9,11 @@ import {
   type LetterPreviewMode,
   type ReadingLetterState,
 } from "./letterSchedule";
-import { loadReadingLetterSnapshot, persistReadingLetterState } from "./readingLetterStorage";
+import {
+  loadReadingLetterSnapshot,
+  persistReadingLetterState,
+  READING_ACTIVITY_REFRESHED,
+} from "./readingLetterStorage";
 import { emptyReadingLog, READING_BOOKS_PURGED, withoutReadingBooks, type ReadingLogData } from "./readingLogStore";
 import { useReadingActivityTracker } from "./useReadingActivityTracker";
 
@@ -71,6 +75,20 @@ export function useReadingLetterHost({
     window.addEventListener(READING_BOOKS_PURGED, purge);
     return () => window.removeEventListener(READING_BOOKS_PURGED, purge);
   }, []);
+
+  useEffect(() => {
+    if (!libraryServices) return;
+    let cancelActive: (() => void) | undefined;
+    const onRefreshed = () => {
+      cancelActive?.();
+      cancelActive = reload();
+    };
+    window.addEventListener(READING_ACTIVITY_REFRESHED, onRefreshed);
+    return () => {
+      cancelActive?.();
+      window.removeEventListener(READING_ACTIVITY_REFRESHED, onRefreshed);
+    };
+  }, [libraryServices, reload]);
 
   useEffect(() => {
     if ((!libraryServices || view === "reader") && activeLetter) setActiveLetter(null);

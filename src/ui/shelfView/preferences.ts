@@ -1,6 +1,13 @@
 import { loadSpatialPrefs, saveSpatialPrefs, type SpatialPrefs } from "../../features/shelf/spatial/spatialTypes";
-import { loadCustomShelves, normalizeCustomShelves, saveCustomShelves, type CustomShelf } from "../../features/shelf/customShelves";
+import {
+  loadCustomShelves,
+  normalizeCustomShelves,
+  projectCustomShelvesFromOrganization,
+  saveCustomShelves,
+  type CustomShelf,
+} from "../../features/shelf/customShelves";
 import { safeLocalStorage } from "../../platform/safeLocalStorage";
+import type { LibraryOrganization } from "../libraryOrganization";
 import type { ShelfSort } from "../shelf";
 import type { ShelfDensity } from "../ShelfView";
 
@@ -12,7 +19,7 @@ export interface ShelfPreferences {
   shelfDensity: ShelfDensity;
   folderSort: ShelfSort | null;
   spatialShelf: SpatialPrefs;
-  /** ER-0323: view-layer saved shelves; never written to Rust, SQLite or sync payloads. */
+  /** Saved custom & smart shelves (synced via LibraryOrganization v3; kept in settings backup for compatibility). */
   customShelves: CustomShelf[];
 }
 
@@ -32,12 +39,12 @@ export function writeFolderSort(sort: ShelfSort | null): void {
   else safeLocalStorage.setItem(FOLDER_SORT_KEY, sort);
 }
 
-export function readShelfPreferences(): ShelfPreferences {
+export function readShelfPreferences(organization?: LibraryOrganization): ShelfPreferences {
   return {
     shelfDensity: readShelfDensity(),
     folderSort: readFolderSort(),
     spatialShelf: loadSpatialPrefs(),
-    customShelves: loadCustomShelves(),
+    customShelves: organization ? projectCustomShelvesFromOrganization(organization) : loadCustomShelves(),
   };
 }
 

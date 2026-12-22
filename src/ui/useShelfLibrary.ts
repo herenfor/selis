@@ -7,6 +7,7 @@ import { STORAGE_QUOTA_NOTICE } from "../platform/safeLocalStorage";
 import { sha256Hex } from "./importBooks";
 import type { RuntimeCapabilities } from "../platform/runtimeCapabilities";
 import type { LocalProgressCheckpoints } from "./localProgressCheckpoint";
+import { notifyReadingActivityRefreshed } from "./readingLetter/readingLetterStorage";
 
 export type ShelfNotice = { kind: "ok" | "warn" | "error"; text: string } | null;
 
@@ -181,6 +182,7 @@ export function useShelfLibrary({
   const refreshShelfProjection = useCallback(async (): Promise<void> => {
     const [list] = await Promise.all([libraryReader.refresh(), organizationReader.refresh()]);
     if (list.kind === "failed") throw list.error;
+    notifyReadingActivityRefreshed();
   }, [libraryReader, organizationReader]);
 
   return { libraryReader, organizationReader, retryLibraryLoad, refreshShelfProjection };
@@ -234,13 +236,35 @@ export function useShelfOrganizationActions({
       organizationBusyRef.current = true;
       try {
         let finalCommand = command;
-        if ("contentHashes" in command) {
+        if (command.type === "upsertCustomShelf" && command.bookHashes !== undefined) {
           const resolvedHashes: string[] = [];
+          const seen = new Set<string>();
+          for (const idOrHash of command.bookHashes) {
+            const entry = shelfEntriesRef.current.find(
+              (e) => e.id === idOrHash || e.contentHash === idOrHash
+            );
+            if (!entry) continue;
+            const hash = await resolveContentHashForEntry(entry);
+            if (!seen.has(hash)) {
+              seen.add(hash);
+              resolvedHashes.push(hash);
+            }
+          }
+          finalCommand = { ...command, bookHashes: resolvedHashes };
+        } else if ("contentHashes" in command) {
+          const resolvedHashes: string[] = [];
+          const allowStaleHash = command.type === "setCustomShelfBooks" && !command.member;
           for (const idOrHash of command.contentHashes) {
             const entry = shelfEntriesRef.current.find(
               (e) => e.id === idOrHash || e.contentHash === idOrHash
             );
-            if (!entry) throw new Error("所选书籍在书架中不存在");
+            if (!entry) {
+              if (allowStaleHash && /^[a-f0-9]{64}$/.test(idOrHash)) {
+                resolvedHashes.push(idOrHash);
+                continue;
+              }
+              throw new Error("所选书籍在书架中不存在");
+            }
             const hash = await resolveContentHashForEntry(entry);
             resolvedHashes.push(hash);
           }

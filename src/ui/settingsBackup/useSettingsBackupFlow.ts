@@ -15,7 +15,8 @@ import {
 
 type BackupHost = Pick<ShelfWorkspaceShellProps,
   "settings" | "settingsActions" | "uiScale" | "displayPrefs" | "commitThemeSettings" | "fontLibrary" | "platformPrefs" |
-  "readerZenMode" | "onReaderZenModeChange" | "highlightPreferences" | "updateHighlightPreferences" | "setShelfNotice"
+  "readerZenMode" | "onReaderZenModeChange" | "highlightPreferences" | "updateHighlightPreferences" | "setShelfNotice" |
+  "organization"
 >;
 
 type PendingBackup = {
@@ -49,7 +50,7 @@ export function useSettingsBackupFlow(host: BackupHost) {
         androidVolumeKeyReverse: platformPrefs.volumeKeyReverse,
         androidHideStatusBar: platformPrefs.hideReaderSystemStatusBar,
         androidKeepScreenOn: platformPrefs.keepScreenOnWhileReading,
-        ...readShelfPreferences(),
+        ...readShelfPreferences(host.organization),
       },
     });
     const fonts = isTauriEnv() ? fontLibrary.userFonts : [];

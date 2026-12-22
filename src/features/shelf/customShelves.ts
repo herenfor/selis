@@ -1,17 +1,18 @@
 /**
- * ER-0323: Custom & Smart Shelves — saved shelves that live only in the local
- * view/preference layer (`safeLocalStorage`). Nothing here reaches the Rust
- * `portable_state`, the SQLite schema or any cloud-sync payload: a book can sit
- * in several manual shelves without moving folders or files, and a smart shelf
- * is just a saved filter rule that re-evaluates against the current library.
- *
- * Everything except `loadCustomShelves` / `saveCustomShelves` /
- * `purgeBooksFromStoredCustomShelves` is pure, so the shelf view, the dialog
- * preview and the deletion pipeline share one implementation.
+ * Custom & Smart Shelves: projected from `LibraryOrganization` v3 CRDT state so
+ * shelves participate in `.epubsave` backups, LAN transfers and WebDAV cloud
+ * sync. Legacy `safeLocalStorage` helpers remain for one-time migration from
+ * pre-v3 installs, isolated tests and standalone settings backups.
  */
 import { safeLocalStorage } from "../../platform/safeLocalStorage";
 import { matchesShelfFilterSelection, type ShelfFilterSelection } from "../../ui/shelf/entries";
-import { isFavorite, type LibraryOrganization } from "../../ui/libraryOrganization";
+import {
+  generateFolderId,
+  isFavorite,
+  validCanonicalUuid,
+  type LibraryOrganization,
+  type OrganizationCommand,
+} from "../../ui/libraryOrganization";
 import type { ShelfEntry } from "../../ui/shelf/types";
 import { shelfReadingStatus, type ShelfReadingStatus } from "../../ui/shelfProgressDisplay";
 
@@ -46,6 +47,7 @@ export interface CustomShelfDraft {
 }
 
 const STORAGE_KEY = "epub_shelf_custom_shelves";
+const MIGRATED_V3_KEY = "epub_shelf_custom_shelves_migrated_v3";
 const MAX_SHELVES = 64;
 export const MAX_CUSTOM_SHELF_NAME = 16;
 const MAX_SHELF_BOOKS = 5000;
@@ -140,9 +142,87 @@ export function saveCustomShelves(shelves: readonly CustomShelf[]): void {
   safeLocalStorage.setItem(STORAGE_KEY, JSON.stringify(normalizeCustomShelves(shelves)));
 }
 
+export function hasLegacyCustomShelvesToMigrate(): boolean {
+  if (safeLocalStorage.getItem(MIGRATED_V3_KEY) === "1") return false;
+  return loadCustomShelves().length > 0;
+}
+
+export function markLegacyCustomShelvesMigrated(): void {
+  safeLocalStorage.setItem(MIGRATED_V3_KEY, "1");
+  safeLocalStorage.removeItem(STORAGE_KEY);
+}
+
+/** Projects live (non-deleted) custom & smart shelves from `LibraryOrganization` v3 CRDT state. */
+export function projectCustomShelvesFromOrganization(organization: LibraryOrganization): CustomShelf[] {
+  const shelves: CustomShelf[] = [];
+  for (const [id, state] of Object.entries(organization.shelves ?? {})) {
+    if (state.deleted) continue;
+    const name = Array.from(state.name.value.trim()).slice(0, MAX_CUSTOM_SHELF_NAME).join("") || UNNAMED_SHELF;
+    const createdAtMs = typeof state.createdAtMs === "number" && Number.isFinite(state.createdAtMs) && state.createdAtMs >= 0
+      ? state.createdAtMs
+      : 0;
+    if (state.kind.value === "smart") {
+      shelves.push({
+        id,
+        name,
+        kind: "smart",
+        rule: normalizeSmartShelfRule(state.rule?.value),
+        createdAtMs,
+      });
+    } else {
+      const bookHashes = Object.entries(state.books ?? {})
+        .filter(([, reg]) => reg.value === true)
+        .map(([hash]) => hash)
+        .sort();
+      shelves.push({
+        id,
+        name,
+        kind: "manual",
+        bookHashes,
+        createdAtMs,
+      });
+    }
+  }
+  shelves.sort((a, b) => (a.createdAtMs - b.createdAtMs) || a.id.localeCompare(b.id));
+  return shelves;
+}
+
+/** Builds a v3 `upsertCustomShelf` CRDT command with a guaranteed canonical lowercase UUID. */
+export function buildUpsertCustomShelfCommand(
+  shelf: CustomShelf,
+  bookHashesOverride?: readonly string[],
+): Extract<OrganizationCommand, { type: "upsertCustomShelf" }> {
+  const shelfId = validCanonicalUuid(shelf.id) ? shelf.id : generateFolderId();
+  if (shelf.kind === "smart") {
+    const normalized = normalizeSmartShelfRule(shelf.rule);
+    return {
+      type: "upsertCustomShelf",
+      shelfId,
+      name: shelf.name,
+      kind: "smart",
+      rule: {
+        ...(normalized.statuses ? { statuses: normalized.statuses } : {}),
+        ...(normalized.favoritesOnly ? { favoritesOnly: true as const } : {}),
+        ...(normalized.tags ? { tags: normalized.tags } : {}),
+        ...(normalized.authors ? { authors: normalized.authors } : {}),
+        ...(normalized.languages ? { languages: normalized.languages } : {}),
+        ...(normalized.query ? { query: normalized.query } : {}),
+      },
+      createdAtMs: shelf.createdAtMs,
+    };
+  }
+  return {
+    type: "upsertCustomShelf",
+    shelfId,
+    name: shelf.name,
+    kind: "manual",
+    bookHashes: [...(bookHashesOverride ?? shelf.bookHashes ?? [])],
+    createdAtMs: shelf.createdAtMs,
+  };
+}
+
 function newShelfId(): string {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") return crypto.randomUUID();
-  return `custom-shelf-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  return generateFolderId();
 }
 
 export function createCustomShelf(draft: CustomShelfDraft, nowMs = Date.now()): CustomShelf {

@@ -33,17 +33,7 @@ import { ShelfBookInfoDialog } from "./shelfView/ShelfBookInfoDialog";
 import { ShelfTagsDialog } from "./shelfView/ShelfTagsDialog";
 import { ShelfReadingStatusDialog, type ReadingStatusChoice } from "./shelfView/ShelfReadingStatusDialog";
 import { CustomShelfDialog } from "./shelfView/CustomShelfDialog";
-import {
-  addBooksToCustomShelf,
-  deleteCustomShelf,
-  filterEntriesByCustomShelf,
-  loadCustomShelves,
-  removeBooksFromCustomShelf,
-  saveCustomShelves,
-  updateCustomShelf,
-  type CustomShelf,
-  type CustomShelfKind,
-} from "../features/shelf/customShelves";
+import { useCustomShelves } from "../features/shelf/useCustomShelves";
 import { onShelfPreferencesRestored, readFolderSort, readShelfDensity, writeFolderSort, writeShelfDensity } from "./shelfView/preferences";
 import { useShelfGrouping, useShelfItems } from "./shelfView/useShelfGrouping";
 import { ShelfGroupPath, ShelfVirtualGroupCard } from "../features/shelf/ShelfVirtualGroupCard";
@@ -255,6 +245,7 @@ export interface ShelfViewProps {
   compact?: boolean;
   entries: ShelfEntry[];
   organization?: LibraryOrganization;
+  organizationSettled?: boolean;
   scope?: ShelfScope;
   onScopeChange?(scope: ShelfScope): void;
   /** Keeps search, root sort and status tab across reader round trips (see ShelfSessionMemory). */
@@ -426,14 +417,8 @@ const SETTINGS_WARM_BATCHES: readonly PanelWarmBatch[] = [["shelf-settings"], ["
 
 const FOLDER_TREE_EXPANDED_STORAGE_KEY = "epub_shelf_folder_tree_expanded";
 
-/** ER-0323: a custom shelf belongs to no folder, so grouping runs outside any folder scope. */
+/** A custom shelf belongs to no folder, so grouping runs outside any folder scope. */
 const CUSTOM_SHELF_GROUPING_SCOPE: ShelfScope = { type: "all" };
-
-/** Which dialog the shelf is showing for its saved shelves. */
-type CustomShelfDialogRequest =
-  | { mode: "create"; initialKind?: CustomShelfKind }
-  | { mode: "edit"; shelfId: string }
-  | { mode: "add"; bookHashes: readonly string[] };
 
 export function ShelfView(props: ShelfViewProps) {
   const { t, tn } = useUiText();
@@ -461,17 +446,43 @@ export function ShelfView(props: ShelfViewProps) {
     writeFolderSort(next);
   }, []);
   const [density, setDensityState] = useState(readShelfDensity);
-  // ER-0323: custom and smart shelves are view-layer preferences (safeLocalStorage only):
-  // no Rust portable_state, no SQLite schema and no cloud-sync payload is involved.
-  const [customShelves, setCustomShelves] = useState<CustomShelf[]>(loadCustomShelves);
-  const [activeCustomShelfId, setActiveCustomShelfId] = useState<string | null>(null);
-  const [customShelfDialog, setCustomShelfDialog] = useState<CustomShelfDialogRequest | null>(null);
+  const isPrivateSpace = props.shelfSwitch?.active === "private" || props.libraryServices === false;
+  const handleEnterCustomShelfChrome = useCallback(() => {
+    setFolderMenuOpen(false);
+    setStatusTab("all");
+    setSelectedIds(new Set());
+    setSelectedEmptyFolderIds(new Set());
+  }, []);
+  const {
+    customShelves,
+    activeCustomShelfId,
+    activeCustomShelf,
+    manualCustomShelves,
+    customShelfCounts,
+    customShelfBooks,
+    customShelfDialog,
+    setCustomShelfDialog,
+    enterCustomShelf,
+    leaveCustomShelf,
+    saveCustomShelf,
+    addBooksToCustomShelves,
+    removeBooksFromActiveCustomShelf,
+    removeCustomShelf,
+    importRestoredCustomShelves,
+  } = useCustomShelves({
+    entries: props.entries,
+    organization,
+    migrationReady: (props.organizationSettled ?? true) && (props.libraryState ? props.libraryState.kind === "ready" : true),
+    isPrivateSpace,
+    onApplyOrganization,
+    onEnterShelf: handleEnterCustomShelfChrome,
+  });
   useEffect(() => onShelfPreferencesRestored(({ shelfDensity, folderSort, customShelves: restored }) => {
     setDensityState(shelfDensity);
     setFolderSortChoice(folderSort);
     // A backup written before saved shelves existed carries none: keep the local ones.
-    if (Array.isArray(restored)) setCustomShelves(restored);
-  }), []);
+    if (Array.isArray(restored)) importRestoredCustomShelves(restored);
+  }), [importRestoredCustomShelves]);
   const [viewMode, setViewMode] = useState<ShelfViewMode>(parseStoredShelfViewMode);
   const [statusTab, setStatusTab] = useState<ShelfStatusTab>(() => sessionMemory?.statusTab ?? "all");
   useEffect(() => {
@@ -960,55 +971,6 @@ export function ShelfView(props: ShelfViewProps) {
   }, [folderSubtreeBooksMap, onExportBooks]);
 
   const scopedFolderBooks = spatial ? folderSubtreeBooksMap : folderBooksMap;
-  const isPrivateSpace = props.shelfSwitch?.active === "private" || props.libraryServices === false;
-  // ER-0323: a saved shelf narrows the ordinary library to its own books; private space stays isolated.
-  const activeCustomShelf = useMemo(
-    () => (isPrivateSpace || !activeCustomShelfId ? null : customShelves.find((shelf) => shelf.id === activeCustomShelfId) ?? null),
-    [isPrivateSpace, activeCustomShelfId, customShelves],
-  );
-  const manualCustomShelves = useMemo(() => customShelves.filter((shelf) => shelf.kind === "manual"), [customShelves]);
-  const customShelfCounts = useMemo(
-    () => (isPrivateSpace
-      ? null
-      : new Map(customShelves.map((shelf) => [shelf.id, filterEntriesByCustomShelf(props.entries, shelf, organization).length]))),
-    [isPrivateSpace, customShelves, props.entries, organization],
-  );
-  const customShelfBooks = useMemo(
-    () => (activeCustomShelf ? filterEntriesByCustomShelf(props.entries, activeCustomShelf, organization) : null),
-    [activeCustomShelf, props.entries, organization],
-  );
-  useEffect(() => {
-    // The shelf was deleted or a backup restore replaced it: the view returns to all books.
-    if (!isPrivateSpace && activeCustomShelfId && !activeCustomShelf) setActiveCustomShelfId(null);
-  }, [isPrivateSpace, activeCustomShelfId, activeCustomShelf]);
-  const updateCustomShelvesState = useCallback((updater: (current: CustomShelf[]) => CustomShelf[]): void => {
-    setCustomShelves((current) => {
-      const next = updater(current);
-      saveCustomShelves(next);
-      return next;
-    });
-  }, []);
-  const enterCustomShelf = useCallback((shelfId: string): void => {
-    setActiveCustomShelfId(shelfId);
-    setFolderMenuOpen(false);
-    setStatusTab("all");
-    setSelectedIds(new Set());
-    setSelectedEmptyFolderIds(new Set());
-  }, []);
-  const leaveCustomShelf = useCallback((): void => setActiveCustomShelfId(null), []);
-  const saveCustomShelf = useCallback((shelf: CustomShelf): void => {
-    const autoEnter = customShelfDialog?.mode === "create";
-    updateCustomShelvesState((current) => (current.some((item) => item.id === shelf.id)
-      ? updateCustomShelf(current, shelf.id, { name: shelf.name, kind: shelf.kind, bookHashes: shelf.bookHashes, rule: shelf.rule })
-      : [...current, shelf]));
-    if (autoEnter) enterCustomShelf(shelf.id);
-  }, [customShelfDialog?.mode, enterCustomShelf, updateCustomShelvesState]);
-  const addBooksToCustomShelves = useCallback((shelfIds: readonly string[], bookHashes: readonly string[]): void => {
-    updateCustomShelvesState((current) => shelfIds.reduce((acc, shelfId) => addBooksToCustomShelf(acc, shelfId, bookHashes), current));
-  }, [updateCustomShelvesState]);
-  const removeCustomShelf = useCallback((shelfId: string): void => {
-    updateCustomShelvesState((current) => deleteCustomShelf(current, shelfId));
-  }, [updateCustomShelvesState]);
   const brandCustomShelves = useMemo(() => ({
     shelves: customShelves.map((shelf) => ({
       id: shelf.id,
@@ -1022,7 +984,7 @@ export function ShelfView(props: ShelfViewProps) {
     onSelectShelf: enterCustomShelf,
     onCreate: isPrivateSpace ? undefined : () => setCustomShelfDialog({ mode: "create" }),
     onEdit: isPrivateSpace ? undefined : (shelfId: string) => setCustomShelfDialog({ mode: "edit", shelfId }),
-  }), [activeCustomShelfId, customShelfCounts, customShelves, enterCustomShelf, isPrivateSpace, leaveCustomShelf, props.entries.length]);
+  }), [activeCustomShelfId, customShelfCounts, customShelves, enterCustomShelf, isPrivateSpace, leaveCustomShelf, props.entries.length, setCustomShelfDialog]);
   const source = customShelfBooks ?? (scope.type === "folder" ? scopedFolderBooks.get(scope.folderId) ?? EMPTY_SHELF_BOOKS
     : scope.type === "favorites" ? favoriteBooks : props.entries);
   const grouping = useShelfGrouping(activeCustomShelf ? CUSTOM_SHELF_GROUPING_SCOPE : scope, source, spatial);
@@ -1896,7 +1858,7 @@ export function ShelfView(props: ShelfViewProps) {
         const shelfId = activeCustomShelf.id;
         const hash = entry.contentHash ?? entry.id;
         closeMenu({ restoreFocus: false });
-        updateCustomShelvesState((current) => removeBooksFromCustomShelf(current, shelfId, [hash]));
+        removeBooksFromActiveCustomShelf(shelfId, [hash]);
         return;
       }
       case "removeFromFolder": {
@@ -1920,7 +1882,7 @@ export function ShelfView(props: ShelfViewProps) {
         return;
       }
     }
-  }, [activeCustomShelf, activeFolders, applyFavorite, closeMenu, handleExportFolderBooks, handleOpenFolderModal, handleRemoveFromFolder, handleTouchLongPressSelect, onOpen, readerTabs, onExportBooks, onRevealSource, props.shelfMove, requestDelete, updateCustomShelvesState]);
+  }, [activeCustomShelf, activeFolders, applyFavorite, closeMenu, handleExportFolderBooks, handleOpenFolderModal, handleRemoveFromFolder, handleTouchLongPressSelect, onOpen, readerTabs, onExportBooks, onRevealSource, props.shelfMove, removeBooksFromActiveCustomShelf, requestDelete, setCustomShelfDialog]);
 
   const menuView = useMemo(() => {
     if (!menu || menuTargetGone) return null;

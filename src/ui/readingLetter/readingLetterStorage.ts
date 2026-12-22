@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { safeLocalStorage } from "../../platform/safeLocalStorage";
+import { noteCloudSyncChange } from "../cloudSync/cloudSyncStore";
 import { isTauriEnv } from "../shelf";
 import {
   emptyLetterState,
@@ -19,6 +20,15 @@ import {
   type ReadingLogData,
 } from "./readingLogStore";
 
+export const READING_ACTIVITY_REFRESHED = "selis:reading-activity-refreshed";
+
+/** Signals mounted shelf/letter hosts to reload reading activity after sync or archive import. */
+export function notifyReadingActivityRefreshed(): void {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(READING_ACTIVITY_REFRESHED));
+  }
+}
+
 export interface ReadingLetterSnapshot {
   log: ReadingLogData;
   state: ReadingLetterState;
@@ -26,8 +36,9 @@ export interface ReadingLetterSnapshot {
 }
 
 /**
- * Loads Reading Letter activity + state from native SQLite (`v10`) when running
- * inside Tauri, with a device-local IndexedDB activity log for web/fallback.
+ * Loads Reading Letter activity + state from native SQLite (`v13`, summed across
+ * synced device buckets) when running inside Tauri, with a device-local IndexedDB
+ * activity log for web/fallback.
  */
 export async function loadReadingLetterSnapshot(): Promise<ReadingLetterSnapshot> {
   const localPreview = readLetterPreviewOverride();
@@ -63,7 +74,9 @@ export async function recordReadingActivityDelta(input: {
         seconds: Math.floor(input.seconds),
         sessionSeconds: Math.floor(input.sessionSeconds),
       },
-    }).catch(() => { /* The device copy still records this delta. */ });
+    })
+      .then(() => { noteCloudSyncChange("progress-changed"); })
+      .catch(() => { /* The device copy still records this delta. */ });
   }
   await local;
 }

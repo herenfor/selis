@@ -3,14 +3,18 @@ import { emptyOrganization, type LibraryOrganization } from "../../ui/libraryOrg
 import type { ShelfEntry } from "../../ui/shelf";
 import {
   addBooksToCustomShelf,
+  buildUpsertCustomShelfCommand,
   createCustomShelf,
   customShelfBookKey,
   deleteCustomShelf,
   filterEntriesByCustomShelf,
+  hasLegacyCustomShelvesToMigrate,
   loadCustomShelves,
+  markLegacyCustomShelvesMigrated,
   matchesCustomShelf,
   normalizeCustomShelves,
   normalizeSmartShelfRule,
+  projectCustomShelvesFromOrganization,
   purgeBooksFromCustomShelves,
   purgeBooksFromStoredCustomShelves,
   removeBooksFromCustomShelf,
@@ -18,6 +22,7 @@ import {
   updateCustomShelf,
   type CustomShelf,
 } from "./customShelves";
+import { validCanonicalUuid } from "../../ui/libraryOrganization";
 
 const STORAGE_KEY = "epub_shelf_custom_shelves";
 
@@ -248,5 +253,64 @@ describe("custom shelf matching", () => {
     expect(matchesCustomShelf(entry("b"), shelf, org)).toBe(false);
     expect(matchesCustomShelf(entry("b"), shelf, organization(["hash-b"]))).toBe(true);
     expect(shelf.rule).toEqual({ favoritesOnly: true });
+  });
+
+  it("projects live shelves from LibraryOrganization v3 and skips tombstones and removed books", () => {
+    const dev = "00000000-0000-4000-8000-000000000001";
+    const s1 = "11111111-1111-4111-8111-111111111111";
+    const s2 = "22222222-2222-4222-8222-222222222222";
+    const sDel = "33333333-3333-4333-8333-333333333333";
+    const h1 = "a".repeat(64);
+    const h2 = "b".repeat(64);
+    const orgV3: LibraryOrganization = {
+      schemaVersion: 3,
+      folders: {},
+      books: {},
+      shelves: {
+        [s2]: {
+          name: { value: "智能书架", stamp: { counter: 1, deviceId: dev } },
+          kind: { value: "smart", stamp: { counter: 1, deviceId: dev } },
+          rule: { value: { statuses: ["reading"], tags: ["科幻"] }, stamp: { counter: 1, deviceId: dev } },
+          createdAtMs: 2_000,
+        },
+        [s1]: {
+          name: { value: "手选书架", stamp: { counter: 1, deviceId: dev } },
+          kind: { value: "manual", stamp: { counter: 1, deviceId: dev } },
+          books: {
+            [h1]: { value: true, stamp: { counter: 2, deviceId: dev } },
+            [h2]: { value: false, stamp: { counter: 3, deviceId: dev } },
+          },
+          createdAtMs: 1_000,
+        },
+        [sDel]: {
+          name: { value: "已删", stamp: { counter: 1, deviceId: dev } },
+          kind: { value: "manual", stamp: { counter: 1, deviceId: dev } },
+          createdAtMs: 500,
+          deleted: { counter: 4, deviceId: dev },
+        },
+      },
+    };
+    const projected = projectCustomShelvesFromOrganization(orgV3);
+    expect(projected.map((s) => s.id)).toEqual([s1, s2]);
+    expect(projected[0].bookHashes).toEqual([h1]);
+    expect(projected[1].rule).toEqual({ statuses: ["reading"], tags: ["科幻"] });
+
+    const cmd = buildUpsertCustomShelfCommand({
+      id: "legacy-id",
+      name: "旧书架",
+      kind: "manual",
+      bookHashes: [h1],
+      createdAtMs: 100,
+    });
+    expect(validCanonicalUuid(cmd.shelfId)).toBe(true);
+    expect(cmd.bookHashes).toEqual([h1]);
+
+    storage();
+    saveCustomShelves([{ id: s1, name: "旧", kind: "manual", bookHashes: [], createdAtMs: 1 }]);
+    expect(hasLegacyCustomShelvesToMigrate()).toBe(true);
+    markLegacyCustomShelvesMigrated();
+    expect(hasLegacyCustomShelvesToMigrate()).toBe(false);
+    expect(loadCustomShelves()).toEqual([]);
+    vi.unstubAllGlobals();
   });
 });

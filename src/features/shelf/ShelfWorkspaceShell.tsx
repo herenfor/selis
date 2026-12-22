@@ -152,6 +152,7 @@ export const ShelfWorkspaceShell = memo(function ShelfWorkspaceShell({
   const settingsBackup = useSettingsBackupFlow({
     settings, settingsActions, uiScale, displayPrefs, commitThemeSettings, fontLibrary, platformPrefs,
     readerZenMode, onReaderZenModeChange, highlightPreferences, updateHighlightPreferences, setShelfNotice,
+    organization,
   });
   const {
     librarySearchSnapshot,
@@ -312,6 +313,7 @@ export const ShelfWorkspaceShell = memo(function ShelfWorkspaceShell({
         compact={phoneChrome}
         entries={workspaceLibrary.shelfDisplayEntries}
         organization={organization}
+        organizationSettled={organizationSettled}
         scope={shelfScope}
         onScopeChange={setShelfScope}
         sessionMemory={shelfSessionMemory}
