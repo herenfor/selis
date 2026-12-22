@@ -94,6 +94,7 @@
   "byokAi.selection.send": "傳送",
   "byokAi.selection.cancel": "停止",
   "byokAi.selection.loading": "正在思考…",
+  "byokAi.selection.choosePrompt": "先選一種解惑方式，或在下方直接輸入想問的問題。",
   "byokAi.selection.antiSpoiler": "預設只參考目前章節及之前的內容。",
   "byokAi.error.secretUnavailable": "系統憑證庫無法使用，無法安全儲存或讀取 API Key。請啟動並解鎖系統金鑰圈後重試。",
   "byokAi.error.invalidConfig": "介面網址或設定無效。請檢查 Base URL（公網需 HTTPS，本機或私有區網可使用 HTTP）。",

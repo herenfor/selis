@@ -94,6 +94,7 @@
   "byokAi.selection.send": "Send",
   "byokAi.selection.cancel": "Stop",
   "byokAi.selection.loading": "Thinking…",
+  "byokAi.selection.choosePrompt": "Choose a question mode above, or type your own question below.",
   "byokAi.selection.antiSpoiler": "By default it only refers to this chapter and earlier.",
   "byokAi.error.secretUnavailable": "The OS credential store is unavailable, so the API key cannot be saved or read safely. Start and unlock your keyring and try again.",
   "byokAi.error.invalidConfig": "The endpoint or configuration is invalid. Check the Base URL (HTTPS for public hosts; HTTP is allowed for localhost or private LAN).",

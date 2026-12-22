@@ -103,20 +103,31 @@ export function buildSelectionExplainMessages(params: {
 
 export function buildSelectionFollowUpMessages(params: {
   readonly ctx: ByokBookPromptContext;
-  readonly mode: SelectionExplainMode;
+  readonly mode?: SelectionExplainMode | null;
   readonly selectedText: string;
   readonly previousAnswer: string;
   readonly followUp: string;
+  readonly chapterContext?: string;
 }): ByokChatMessage[] {
+  const modeRule = params.mode
+    ? SELECTION_MODE_RULES[params.mode]
+    : "读者针对刚刚画下的这段文字提出了一个具体问题，请贴合书里已读到的语境温和清晰地作答。";
   const system = [
     buildBasePersona(params.ctx),
-    SELECTION_MODE_RULES[params.mode],
-    "读者沿着刚才的画线句继续追问，顺着你们刚刚聊到的话题自然接下去就好，同样把后续未读章节的惊喜留给读者。",
+    modeRule,
+    "只沿着当前章节及之前读到的情节展开，把后续未读章节的惊喜留给读者自己翻开。",
   ].join("\n\n");
+
+  const contextParts = [
+    params.chapterContext?.trim()
+      ? `当前章节的上下文：\n${params.chapterContext.trim()}`
+      : "",
+    `读者画下的句子：\n${params.selectedText.trim()}`,
+  ].filter(Boolean);
 
   const messages: ByokChatMessage[] = [
     { role: "system", content: system },
-    { role: "user", content: `读者画下的句子：\n${params.selectedText.trim()}` },
+    { role: "user", content: contextParts.join("\n\n") },
   ];
   if (params.previousAnswer.trim()) {
     messages.push({ role: "assistant", content: params.previousAnswer.trim() });

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Book } from "../../core/types";
 import { useUiText } from "../../ui/localization/UiLanguageProvider";
 import { InfoTip, MarkdownText } from "../../ui/controls";
@@ -27,6 +27,13 @@ const MODE_LABEL_KEYS = {
   translate: "byokAi.selection.mode.translate",
 } as const;
 
+export interface ExplainPopoverAnchorRect {
+  readonly left: number;
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
+}
+
 export interface SelectionExplainPopoverProps {
   readonly selectedText: string;
   readonly spineIndex: number;
@@ -34,29 +41,74 @@ export interface SelectionExplainPopoverProps {
   readonly bookHash: string;
   readonly config: ByokAiConfig;
   readonly position?: { readonly x: number; readonly y: number };
+  readonly anchorRect?: ExplainPopoverAnchorRect;
   readonly onClose: () => void;
 }
 
 const POPOVER_MARGIN_PX = 12;
+const POPOVER_GAP_PX = 8;
 const POPOVER_ESTIMATED_WIDTH_PX = 360;
 const POPOVER_ESTIMATED_HEIGHT_PX = 340;
+const POPOVER_MAX_HEIGHT_PX = 520;
+const POPOVER_MIN_HEIGHT_PX = 180;
+
+export function computeExplainPopoverLayout(params: {
+  readonly anchorRect?: ExplainPopoverAnchorRect;
+  readonly position?: { readonly x: number; readonly y: number };
+  readonly popoverWidth?: number;
+  readonly popoverHeight?: number;
+  readonly viewportWidth: number;
+  readonly viewportHeight: number;
+}): { readonly left: number; readonly top: number; readonly maxHeight: number } {
+  const vw = Math.max(240, params.viewportWidth);
+  const vh = Math.max(240, params.viewportHeight);
+  const maxHeight = Math.min(POPOVER_MAX_HEIGHT_PX, Math.max(POPOVER_MIN_HEIGHT_PX, vh - POPOVER_MARGIN_PX * 2));
+  const width = Math.min(
+    params.popoverWidth && params.popoverWidth > 0 ? params.popoverWidth : POPOVER_ESTIMATED_WIDTH_PX,
+    Math.max(200, vw - POPOVER_MARGIN_PX * 2),
+  );
+  const height = Math.min(
+    params.popoverHeight && params.popoverHeight > 0 ? params.popoverHeight : POPOVER_ESTIMATED_HEIGHT_PX,
+    maxHeight,
+  );
+  const rawX = params.anchorRect ? params.anchorRect.left : (params.position?.x ?? POPOVER_MARGIN_PX);
+  const maxLeft = Math.max(POPOVER_MARGIN_PX, vw - width - POPOVER_MARGIN_PX);
+  const left = Math.round(Math.min(maxLeft, Math.max(POPOVER_MARGIN_PX, rawX)));
+
+  let rawTop: number;
+  if (params.anchorRect) {
+    const belowTop = params.anchorRect.bottom + POPOVER_GAP_PX;
+    const spaceBelow = vh - POPOVER_MARGIN_PX - belowTop;
+    const spaceAbove = params.anchorRect.top - POPOVER_GAP_PX - POPOVER_MARGIN_PX;
+    if (height <= spaceBelow) {
+      rawTop = belowTop;
+    } else if (height <= spaceAbove || spaceAbove > spaceBelow) {
+      rawTop = params.anchorRect.top - POPOVER_GAP_PX - height;
+    } else {
+      rawTop = belowTop;
+    }
+  } else {
+    rawTop = params.position?.y ?? POPOVER_MARGIN_PX;
+  }
+
+  const maxTop = Math.max(POPOVER_MARGIN_PX, vh - height - POPOVER_MARGIN_PX);
+  const top = Math.round(Math.min(maxTop, Math.max(POPOVER_MARGIN_PX, rawTop)));
+  return { left, top, maxHeight: Math.round(maxHeight) };
+}
 
 export function clampExplainPopoverPosition(
   position: { readonly x: number; readonly y: number },
   viewportWidth: number,
   viewportHeight: number,
 ): { readonly left: number; readonly top: number } {
-  const maxLeft = Math.max(POPOVER_MARGIN_PX, viewportWidth - POPOVER_ESTIMATED_WIDTH_PX - POPOVER_MARGIN_PX);
-  const maxTop = Math.max(POPOVER_MARGIN_PX, viewportHeight - POPOVER_ESTIMATED_HEIGHT_PX - POPOVER_MARGIN_PX);
-  return {
-    left: Math.round(Math.min(maxLeft, Math.max(POPOVER_MARGIN_PX, position.x))),
-    top: Math.round(Math.min(maxTop, Math.max(POPOVER_MARGIN_PX, position.y))),
-  };
+  const { left, top } = computeExplainPopoverLayout({ position, viewportWidth, viewportHeight });
+  return { left, top };
 }
 
 /**
- * Compact selection explain popover. It only runs when mounted by the reader
- * selection menu, which itself only renders the trigger when BYOK AI is ready.
+ * Compact selection explain popover. Opens in selection-ready idle state so the
+ * user chooses a preset question or types a custom one before any AI request
+ * is sent; switching modes mid-stream aborts the previous task immediately.
  */
 export function SelectionExplainPopover({
   selectedText,
@@ -65,10 +117,11 @@ export function SelectionExplainPopover({
   bookHash,
   config,
   position,
+  anchorRect,
   onClose,
 }: SelectionExplainPopoverProps) {
   const { t, locale } = useUiText();
-  const [mode, setMode] = useState<ExplainMode>("plain");
+  const [mode, setMode] = useState<ExplainMode | null>(null);
   const [answer, setAnswer] = useState("");
   const [reasoning, setReasoning] = useState("");
   const [fromCache, setFromCache] = useState(false);
@@ -76,99 +129,207 @@ export function SelectionExplainPopover({
   const [error, setError] = useState<string | null>(null);
   const [followUp, setFollowUp] = useState("");
   const [followUpBusy, setFollowUpBusy] = useState(false);
+  const [measuredSize, setMeasuredSize] = useState<{ readonly width: number; readonly height: number } | null>(null);
+  const [viewport, setViewport] = useState(() => ({
+    width: typeof window !== "undefined" ? window.innerWidth : 1024,
+    height: typeof window !== "undefined" ? window.innerHeight : 768,
+  }));
+
+  const popoverRef = useRef<HTMLElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const requestSeqRef = useRef(0);
   const mountedRef = useRef(true);
+  const rafRef = useRef<number | null>(null);
+  const pendingFlushRef = useRef<(() => void) | null>(null);
+
+  const clearScheduledFlush = useCallback(() => {
+    if (rafRef.current !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(rafRef.current);
+    }
+    rafRef.current = null;
+    pendingFlushRef.current = null;
+  }, []);
+
+  const scheduleFlush = useCallback((flush: () => void) => {
+    pendingFlushRef.current = flush;
+    if (typeof requestAnimationFrame !== "function") {
+      flush();
+      pendingFlushRef.current = null;
+      return;
+    }
+    if (rafRef.current !== null) return;
+    rafRef.current = requestAnimationFrame(() => {
+      rafRef.current = null;
+      const fn = pendingFlushRef.current;
+      pendingFlushRef.current = null;
+      fn?.();
+    });
+  }, []);
+
+  const abortActiveRequest = useCallback(() => {
+    requestSeqRef.current += 1;
+    clearScheduledFlush();
+    const current = abortRef.current;
+    abortRef.current = null;
+    current?.abort();
+  }, [clearScheduledFlush]);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      abortRef.current?.abort();
-      abortRef.current = null;
+      abortActiveRequest();
+    };
+  }, [abortActiveRequest]);
+
+  // Reset state cleanly if the highlighted text or chapter changes while mounted.
+  useEffect(() => {
+    abortActiveRequest();
+    setMode(null);
+    setAnswer("");
+    setReasoning("");
+    setFromCache(false);
+    setBusy(false);
+    setFollowUpBusy(false);
+    setError(null);
+    setFollowUp("");
+  }, [abortActiveRequest, bookHash, selectedText, spineIndex]);
+
+  useLayoutEffect(() => {
+    const el = popoverRef.current;
+    if (!el) return;
+    const syncSize = () => {
+      const width = Math.round(el.offsetWidth);
+      const height = Math.round(el.offsetHeight);
+      if (width <= 0 || height <= 0) return;
+      setMeasuredSize((prev) => (prev && prev.width === width && prev.height === height ? prev : { width, height }));
+    };
+    syncSize();
+    const ro = typeof ResizeObserver === "function" ? new ResizeObserver(syncSize) : null;
+    ro?.observe(el);
+    const onResize = () => {
+      setViewport({ width: window.innerWidth, height: window.innerHeight });
+      syncSize();
+    };
+    window.addEventListener("resize", onResize);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", onResize);
     };
   }, []);
 
   const cacheKey = useMemo(
-    () => selectionExplainCacheKey(selectedText, mode),
+    () => (mode ? selectionExplainCacheKey(selectedText, mode) : ""),
     [selectedText, mode],
   );
 
-  useEffect(() => {
-    abortRef.current?.abort();
-    abortRef.current = null;
+  const loadChapterContext = useCallback(async (): Promise<string> => {
+    try {
+      const slice = await read_chapter_slice(book, spineIndex, 0, 2400, {
+        currentSpineIndex: spineIndex,
+        allowSpoiler: false,
+      });
+      return slice.text;
+    } catch {
+      return "";
+    }
+  }, [book, spineIndex]);
+
+  const startModeExplain = useCallback((nextMode: ExplainMode) => {
+    abortActiveRequest();
+    const seq = requestSeqRef.current;
+    setMode(nextMode);
     setError(null);
     setAnswer("");
     setReasoning("");
     setFromCache(false);
-    const cached = getCachedSelectionExplain(bookHash, selectedText, mode);
+    setFollowUpBusy(false);
+
+    const cached = getCachedSelectionExplain(bookHash, selectedText, nextMode);
     if (cached) {
       setAnswer(cached);
       setFromCache(true);
       setBusy(false);
       return;
     }
+
     const controller = new AbortController();
     abortRef.current = controller;
     setBusy(true);
-    let active = true;
+
     void (async () => {
       try {
-        let context = "";
-        try {
-          const slice = await read_chapter_slice(book, spineIndex, 0, 2400, {
-            currentSpineIndex: spineIndex,
-            allowSpoiler: false,
-          });
-          context = slice.text;
-        } catch {
-          context = "";
-        }
-        if (!active || controller.signal.aborted) return;
+        const context = await loadChapterContext();
+        if (!mountedRef.current || requestSeqRef.current !== seq || controller.signal.aborted) return;
         const messages = buildSelectionExplainMessages({
           ctx: bookPromptContextFrom(book, spineIndex, locale),
-          mode,
+          mode: nextMode,
           selectedText,
           chapterContext: context,
         });
         let full = "";
+        let thought = "";
+        const flushStream = () => {
+          if (!mountedRef.current || requestSeqRef.current !== seq || controller.signal.aborted) return;
+          if (full) setAnswer(full);
+          if (thought) setReasoning(thought);
+        };
         const result = await runByokChatStream({
           messages,
           config,
           signal: controller.signal,
           onDelta: (delta) => {
+            if (requestSeqRef.current !== seq || controller.signal.aborted) return;
             full += delta;
-            if (active) setAnswer((previous) => previous + delta);
+            scheduleFlush(flushStream);
           },
           onReasoning: (delta) => {
-            if (active) setReasoning((previous) => previous + delta);
+            if (requestSeqRef.current !== seq || controller.signal.aborted) return;
+            thought += delta;
+            scheduleFlush(flushStream);
           },
         });
-        if (!active) return;
-        if (result.reasoning) setReasoning(result.reasoning);
-        if (!result.cancelled && result.text.trim()) {
-          setAnswer(result.text);
-          cacheSelectionExplain(bookHash, selectedText, mode, result.text);
+        clearScheduledFlush();
+        if (!mountedRef.current || requestSeqRef.current !== seq) return;
+        if (result.reasoning || thought) setReasoning(result.reasoning || thought);
+        if (!result.cancelled && (result.text.trim() || full.trim())) {
+          const finalText = result.text || full;
+          setAnswer(finalText);
+          cacheSelectionExplain(bookHash, selectedText, nextMode, finalText);
+        } else if (full) {
+          setAnswer(full);
         }
       } catch (caught) {
-        if (active && !controller.signal.aborted) {
+        clearScheduledFlush();
+        if (mountedRef.current && requestSeqRef.current === seq && !controller.signal.aborted) {
           setError(byokAiErrorText(t, caught));
         }
       } finally {
-        if (active) setBusy(false);
+        if (mountedRef.current && requestSeqRef.current === seq) {
+          if (abortRef.current === controller) abortRef.current = null;
+          setBusy(false);
+        }
       }
     })();
-    return () => {
-      active = false;
-      controller.abort();
-    };
-  }, [book, bookHash, config, locale, mode, selectedText, spineIndex, t]);
+  }, [
+    abortActiveRequest,
+    book,
+    bookHash,
+    clearScheduledFlush,
+    config,
+    loadChapterContext,
+    locale,
+    scheduleFlush,
+    selectedText,
+    spineIndex,
+    t,
+  ]);
 
   const cancel = useCallback(() => {
-    abortRef.current?.abort();
-    abortRef.current = null;
+    abortActiveRequest();
     setBusy(false);
     setFollowUpBusy(false);
-  }, []);
+  }, [abortActiveRequest]);
 
   useDismissLayer(true, () => {
     cancel();
@@ -177,51 +338,104 @@ export function SelectionExplainPopover({
 
   const submitFollowUp = useCallback(async () => {
     const question = followUp.trim();
-    if (!question || busy || followUpBusy) return;
-    abortRef.current?.abort();
+    if (!question) return;
+    abortActiveRequest();
+    const seq = requestSeqRef.current;
     const controller = new AbortController();
     abortRef.current = controller;
     setFollowUp("");
     setError(null);
+    setBusy(false);
     setFollowUpBusy(true);
+    setFromCache(false);
     const baseAnswer = answer;
     let extra = "";
+    let thought = "";
+    const flushStream = () => {
+      if (!mountedRef.current || requestSeqRef.current !== seq || controller.signal.aborted) return;
+      if (extra) setAnswer(baseAnswer ? `${baseAnswer}\n\n${extra}` : extra);
+      if (thought) setReasoning(thought);
+    };
     try {
+      const chapterContext = baseAnswer ? undefined : await loadChapterContext();
+      if (!mountedRef.current || requestSeqRef.current !== seq || controller.signal.aborted) return;
       const messages = buildSelectionFollowUpMessages({
         ctx: bookPromptContextFrom(book, spineIndex, locale),
         mode,
         selectedText,
         previousAnswer: baseAnswer,
         followUp: question,
+        chapterContext,
       });
-      await runByokChatStream({
+      const result = await runByokChatStream({
         messages,
         config,
         signal: controller.signal,
         onDelta: (delta) => {
+          if (requestSeqRef.current !== seq || controller.signal.aborted) return;
           extra += delta;
-          if (mountedRef.current) setAnswer(baseAnswer ? `${baseAnswer}\n\n${extra}` : extra);
+          scheduleFlush(flushStream);
+        },
+        onReasoning: (delta) => {
+          if (requestSeqRef.current !== seq || controller.signal.aborted) return;
+          thought += delta;
+          scheduleFlush(flushStream);
         },
       });
+      clearScheduledFlush();
+      if (!mountedRef.current || requestSeqRef.current !== seq) return;
+      if (result.reasoning || thought) setReasoning(result.reasoning || thought);
+      const finalExtra = result.text || extra;
+      if (finalExtra) {
+        setAnswer(baseAnswer ? `${baseAnswer}\n\n${finalExtra}` : finalExtra);
+      }
     } catch (caught) {
-      if (!controller.signal.aborted && mountedRef.current) {
+      clearScheduledFlush();
+      if (mountedRef.current && requestSeqRef.current === seq && !controller.signal.aborted) {
         setAnswer(baseAnswer);
         setError(byokAiErrorText(t, caught));
       }
     } finally {
-      if (mountedRef.current) setFollowUpBusy(false);
+      if (mountedRef.current && requestSeqRef.current === seq) {
+        if (abortRef.current === controller) abortRef.current = null;
+        setFollowUpBusy(false);
+      }
     }
-  }, [answer, book, busy, config, followUp, followUpBusy, locale, mode, selectedText, spineIndex, t]);
+  }, [
+    abortActiveRequest,
+    answer,
+    book,
+    clearScheduledFlush,
+    config,
+    followUp,
+    loadChapterContext,
+    locale,
+    mode,
+    scheduleFlush,
+    selectedText,
+    spineIndex,
+    t,
+  ]);
 
-  const style = position
-    ? clampExplainPopoverPosition(
-        position,
-        typeof window !== "undefined" ? window.innerWidth : 1024,
-        typeof window !== "undefined" ? window.innerHeight : 768,
-      )
-    : undefined;
+  const style = useMemo(() => {
+    if (!anchorRect && !position) return undefined;
+    const layout = computeExplainPopoverLayout({
+      anchorRect,
+      position,
+      popoverWidth: measuredSize?.width,
+      popoverHeight: measuredSize?.height,
+      viewportWidth: viewport.width,
+      viewportHeight: viewport.height,
+    });
+    return { left: layout.left, top: layout.top, maxHeight: layout.maxHeight };
+  }, [anchorRect, measuredSize, position, viewport.height, viewport.width]);
+
+  const isStreaming = busy || followUpBusy;
+  const idleNoAnswer = !isStreaming && !answer && !reasoning && !error;
+
   return (
     <section
+      ref={popoverRef}
       className="byok-explain-popover"
       role="dialog"
       aria-label={t("byokAi.selection.title")}
@@ -250,7 +464,7 @@ export function SelectionExplainPopover({
             type="button"
             className={`ui-chip byok-ai-chip${item === mode ? " is-active" : ""}`}
             aria-pressed={item === mode}
-            onClick={() => setMode(item)}
+            onClick={() => startModeExplain(item)}
           >
             {item === mode && <CheckIcon size={12} />}
             <span>{t(MODE_LABEL_KEYS[item])}</span>
@@ -260,11 +474,12 @@ export function SelectionExplainPopover({
       <div className="byok-explain-answer" aria-live="polite">
         {reasoning && (
           <details className="byok-ai-thinking">
-            <summary>{busy && !answer ? t("byokAi.thinking.streaming") : t("byokAi.thinking.label")}</summary>
+            <summary>{isStreaming && !answer ? t("byokAi.thinking.streaming") : t("byokAi.thinking.label")}</summary>
             <p className="byok-ai-thinking-body">{reasoning}</p>
           </details>
         )}
-        {busy && !answer && !reasoning ? <p className="byok-ai-hint">{t("byokAi.selection.loading")}</p> : null}
+        {isStreaming && !answer && !reasoning ? <p className="byok-ai-hint">{t("byokAi.selection.loading")}</p> : null}
+        {idleNoAnswer ? <p className="byok-ai-hint">{t("byokAi.selection.choosePrompt")}</p> : null}
         {answer ? <MarkdownText content={answer} /> : null}
         {fromCache && <div className="byok-ai-cache-note">{t("byokAi.selection.cached")}</div>}
       </div>
@@ -281,10 +496,10 @@ export function SelectionExplainPopover({
           value={followUp}
           placeholder={t("byokAi.selection.followUp")}
           aria-label={t("byokAi.selection.followUp")}
-          disabled={busy || followUpBusy}
+          disabled={isStreaming}
           onChange={(event) => setFollowUp(event.target.value)}
         />
-        {busy || followUpBusy ? (
+        {isStreaming ? (
           <button type="button" className="byok-ai-btn" onClick={cancel}>
             {t("byokAi.selection.cancel")}
           </button>

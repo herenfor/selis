@@ -565,7 +565,9 @@ export async function runByokChatStream(
   const parser = createSseDeltaParser();
   let full = "";
   let reasoning = "";
+  let aborted = false;
   const accept = (batch: { readonly deltas: readonly string[]; readonly reasoningDeltas: readonly string[] }) => {
+    if (aborted) return;
     for (const r of batch.reasoningDeltas) {
       reasoning += r;
       options.onReasoning?.(r);
@@ -576,14 +578,23 @@ export async function runByokChatStream(
     }
   };
   channel.onmessage = (chunk) => {
+    if (aborted) return;
     accept(parser.push(chunk));
   };
+  let resolveAbort: (() => void) | null = null;
+  const abortPromise = new Promise<"aborted">((resolve) => {
+    resolveAbort = () => resolve("aborted");
+  });
   const onAbort = () => {
+    if (aborted) return;
+    aborted = true;
+    channel.onmessage = () => undefined;
     void invoke("byok_ai_cancel_chat", { requestId }).catch(() => undefined);
+    resolveAbort?.();
   };
   options.signal?.addEventListener("abort", onAbort, { once: true });
   try {
-    await invoke<void>("byok_ai_stream_chat", {
+    const invokePromise = invoke<void>("byok_ai_stream_chat", {
       input: {
         requestId,
         messages: options.messages,
@@ -592,6 +603,15 @@ export async function runByokChatStream(
       },
       onChunk: channel,
     });
+    // Prevent late unhandled rejections when abort resolves the race before the backend command settles.
+    void invokePromise.catch(() => undefined);
+    const race = await Promise.race([
+      invokePromise.then(() => "done" as const),
+      abortPromise,
+    ]);
+    if (race === "aborted" || aborted || options.signal?.aborted) {
+      return { text: full, reasoning, cancelled: true };
+    }
     accept(parser.flush());
     const cancelled = Boolean(options.signal?.aborted);
     const normalized = splitPrefilledThink(full, reasoning);
@@ -601,9 +621,11 @@ export async function runByokChatStream(
     }
     return { text: normalized.text, reasoning: normalized.reasoning, cancelled };
   } catch (error) {
-    if (isCancelledError(error, options.signal)) return { text: full, reasoning, cancelled: true };
+    if (aborted || isCancelledError(error, options.signal)) return { text: full, reasoning, cancelled: true };
     throw error;
   } finally {
+    aborted = true;
+    channel.onmessage = () => undefined;
     options.signal?.removeEventListener("abort", onAbort);
   }
 }

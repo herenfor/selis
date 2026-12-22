@@ -108,6 +108,7 @@ export const byokAi = defineMessages("byokAi", {
   "byokAi.selection.send": { zh: "发送", max: 8 },
   "byokAi.selection.cancel": { zh: "停止", max: 8 },
   "byokAi.selection.loading": "正在思考…",
+  "byokAi.selection.choosePrompt": "先选一种解惑方式，或在下方直接输入想问的问题。",
   "byokAi.selection.antiSpoiler": "默认只参考当前章节及之前的内容。",
 
   "byokAi.error.secretUnavailable": "系统凭证库不可用，无法安全保存或读取 API Key。请启动并解锁系统密钥环后重试。",

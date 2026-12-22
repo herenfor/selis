@@ -75,6 +75,7 @@ export function ByokAiReaderLayer({
           bookHash={bookHash}
           config={config}
           position={position}
+          anchorRect={explain.rect}
           onClose={ui.closeExplain}
         />
       )}

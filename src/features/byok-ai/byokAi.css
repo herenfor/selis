@@ -532,12 +532,13 @@
 .byok-explain-popover {
   position: fixed;
   z-index: calc(var(--z-ui-popover) + 4);
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 8px;
   width: min(360px, calc(100vw - 20px));
   max-height: min(520px, calc(var(--visual-viewport-height, 100vh) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 24px));
   padding: 0 0 10px;
-  overflow-y: auto;
+  overflow: hidden;
   border: var(--hairline) solid var(--panel-border);
   border-radius: var(--r-lg);
   background: var(--menu-surface, var(--panel-bg));
@@ -549,6 +550,7 @@
 
 .byok-explain-popover .byok-ai-head {
   padding: 10px 12px 8px;
+  flex-shrink: 0;
 }
 
 .byok-explain-quote {
@@ -559,6 +561,7 @@
   font-size: var(--fs-caption);
   line-height: 1.45;
   max-height: 72px;
+  flex-shrink: 0;
   overflow-y: auto;
 }
 
@@ -569,17 +572,31 @@
   margin: 0 12px;
 }
 
+.byok-explain-popover > .byok-ai-error {
+  margin: 0 12px;
+  flex-shrink: 0;
+}
+
 .byok-explain-modes {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
+  flex-shrink: 0;
 }
 
 .byok-explain-answer {
-  display: grid;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
   gap: 6px;
+  overflow-y: auto;
   font-size: var(--fs-body);
   line-height: 1.6;
+}
+
+.byok-explain-followup {
+  flex-shrink: 0;
 }
 
 .byok-ai-cache-note {
