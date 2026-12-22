@@ -105,12 +105,48 @@ pub fn select_local_import(
     organization
         .folders
         .retain(|id, _| local.organization.folders.contains_key(id) || needed.contains(id));
+    // C6: Keep all custom shelves (smart rules, empty manual shelves, and
+    // deletion tombstones), but never store membership hashes for books that
+    // are not locally bound or attached in this import.
+    let allowed_hashes: BTreeSet<&str> = local
+        .books
+        .keys()
+        .chain(books.keys())
+        .map(String::as_str)
+        .collect();
+    for shelf in organization.shelves.values_mut() {
+        shelf
+            .books
+            .retain(|hash, _| allowed_hashes.contains(hash.as_str()));
+    }
+    let mut reading_activity = super::dto::PortableReadingActivity::new();
+    for (device_id, by_date) in &incoming.reading_activity {
+        let mut kept_dates = std::collections::BTreeMap::new();
+        for (date_key, by_book) in by_date {
+            let kept_books: std::collections::BTreeMap<_, _> = by_book
+                .iter()
+                .filter(|(hash, _)| allowed_hashes.contains(hash.as_str()))
+                .map(|(hash, bucket)| (hash.clone(), bucket.clone()))
+                .collect();
+            if !kept_books.is_empty() {
+                kept_dates.insert(date_key.clone(), kept_books);
+            }
+        }
+        if !kept_dates.is_empty() {
+            reading_activity.insert(device_id.clone(), kept_dates);
+        }
+    }
     Ok(LocalImportSelection {
         state: PortableStateV3 {
-            schema_version: super::dto::portable_schema_version(&books, &organization),
+            schema_version: super::dto::portable_schema_version(
+                &books,
+                &organization,
+                &reading_activity,
+            ),
             books,
             organization,
             preferences: incoming.preferences.clone(),
+            reading_activity,
         },
         skipped_books,
         received_counter,

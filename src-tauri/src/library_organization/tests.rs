@@ -53,6 +53,7 @@ fn state(
             .into_iter()
             .map(|(hash, value)| (hash.to_string(), value))
             .collect(),
+        shelves: BTreeMap::new(),
     }
 }
 
@@ -161,7 +162,7 @@ fn legacy_parent_shape_and_future_versions_are_gated_at_validation() {
 
 fn frontend_future_state() -> LibraryOrganization {
     let mut state = state(vec![(FOLDER_F, folder("未来", 1, DEVICE_A))], vec![]);
-    state.schema_version = 3;
+    state.schema_version = 4;
     state
 }
 
@@ -982,7 +983,7 @@ fn command_and_state_json_are_camel_case_and_tagged() {
     assert_eq!(
         json,
         format!(
-            r#"{{"deviceId":"{DEVICE_A}","counter":4,"state":{{"schemaVersion":2,"folders":{{"{FOLDER_F}":{{"name":{{"value":"科幻","stamp":{{"counter":1,"deviceId":"{DEVICE_A}"}}}}}}}},"books":{{"{HASH_H1}":{{"favorite":{{"value":false,"stamp":{{"counter":2,"deviceId":"{DEVICE_A}"}}}},"folderId":{{"value":null,"stamp":{{"counter":3,"deviceId":"{DEVICE_A}"}}}}}}}}}}}}"#
+            r#"{{"deviceId":"{DEVICE_A}","counter":4,"state":{{"schemaVersion":3,"folders":{{"{FOLDER_F}":{{"name":{{"value":"科幻","stamp":{{"counter":1,"deviceId":"{DEVICE_A}"}}}}}}}},"books":{{"{HASH_H1}":{{"favorite":{{"value":false,"stamp":{{"counter":2,"deviceId":"{DEVICE_A}"}}}},"folderId":{{"value":null,"stamp":{{"counter":3,"deviceId":"{DEVICE_A}"}}}}}}}}}}}}"#
         )
     );
     assert_eq!(
@@ -1009,7 +1010,7 @@ fn validation_rejects_invalid_identity_hash_clock_and_names() {
     assert!(validate_envelope(&envelope(DEVICE_A, 3, valid.clone())).is_ok());
 
     let mut wrong_version = valid.clone();
-    wrong_version.schema_version = 3;
+    wrong_version.schema_version = 4;
     assert!(validate_organization(&wrong_version).is_err());
 
     let uppercase_folder = state(
@@ -1053,4 +1054,125 @@ fn clock_exhaustion_is_reported_without_overflow() {
         vec![(HASH_H1, book_favorite(true, MAX_SAFE_COUNTER, DEVICE_B))],
     );
     assert!(next_stamp(&envelope(DEVICE_A, 0, observed_at_limit)).is_err());
+}
+
+#[test]
+fn custom_shelves_crdt_converges_concurrent_edits_and_permanent_delete() {
+    let shelf_a = "00000000-0000-4000-8000-000000000081";
+    let shelf_smart = "00000000-0000-4000-8000-000000000082";
+    let hash_h3 = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+    let known: HashSet<String> = [HASH_H1, HASH_H2, hash_h3].into_iter().map(String::from).collect();
+
+    let mut env_a = envelope(DEVICE_A, 0, empty_organization());
+    env_a = apply_command(
+        &env_a,
+        &OrganizationCommand::UpsertCustomShelf {
+            shelf_id: shelf_a.into(),
+            name: "  轻小说  ".into(),
+            kind: CustomShelfKind::Manual,
+            rule: None,
+            book_hashes: None,
+            created_at_ms: Some(1_700_000_000_000),
+        },
+        &known,
+    )
+    .unwrap();
+    env_a = apply_command(
+        &env_a,
+        &OrganizationCommand::SetCustomShelfBooks {
+            shelf_id: shelf_a.into(),
+            content_hashes: vec![HASH_H1.into()],
+            member: true,
+        },
+        &known,
+    )
+    .unwrap();
+
+    // Device B receives initial shelf, adds HASH_H2 and creates a smart shelf while Device A adds hash_h3.
+    let mut env_b = envelope(DEVICE_B, 0, env_a.state.clone());
+    env_b = apply_command(
+        &env_b,
+        &OrganizationCommand::SetCustomShelfBooks {
+            shelf_id: shelf_a.into(),
+            content_hashes: vec![HASH_H2.into()],
+            member: true,
+        },
+        &known,
+    )
+    .unwrap();
+    env_b = apply_command(
+        &env_b,
+        &OrganizationCommand::UpsertCustomShelf {
+            shelf_id: shelf_smart.into(),
+            name: "在读科幻".into(),
+            kind: CustomShelfKind::Smart,
+            rule: Some(SmartShelfRule {
+                statuses: vec!["reading".into()],
+                favorites_only: Some(true),
+                tags: vec![" 科幻 ".into(), "科幻".into()],
+                authors: vec!["刘慈欣".into()],
+                languages: vec![],
+                query: None,
+            }),
+            book_hashes: None,
+            created_at_ms: Some(1_700_000_000_500),
+        },
+        &known,
+    )
+    .unwrap();
+
+    env_a = apply_command(
+        &env_a,
+        &OrganizationCommand::SetCustomShelfBooks {
+            shelf_id: shelf_a.into(),
+            content_hashes: vec![hash_h3.into()],
+            member: true,
+        },
+        &known,
+    )
+    .unwrap();
+
+    let ab = merge_organization(&env_a.state, &env_b.state).unwrap();
+    let ba = merge_organization(&env_b.state, &env_a.state).unwrap();
+    assert_eq!(ab, ba);
+    assert_eq!(ab.schema_version, 3);
+    assert_eq!(ab.shelves[shelf_a].name.value, "轻小说");
+    assert!(ab.shelves[shelf_a].books[HASH_H1].value);
+    assert!(ab.shelves[shelf_a].books[HASH_H2].value);
+    assert!(ab.shelves[shelf_a].books[hash_h3].value);
+    assert_eq!(ab.shelves[shelf_smart].kind.value, CustomShelfKind::Smart);
+    assert_eq!(
+        ab.shelves[shelf_smart].rule.as_ref().unwrap().value.tags,
+        vec!["科幻".to_string()]
+    );
+
+    // Permanent tombstone beats concurrent edit and never resurrects.
+    let deleted = apply_command(
+        &envelope(DEVICE_A, 10, ab.clone()),
+        &OrganizationCommand::DeleteCustomShelf {
+            shelf_id: shelf_a.into(),
+        },
+        &known,
+    )
+    .unwrap();
+    let resurrected_attempt = apply_command(
+        &envelope(DEVICE_B, 20, ab),
+        &OrganizationCommand::SetCustomShelfBooks {
+            shelf_id: shelf_a.into(),
+            content_hashes: vec![HASH_H1.into()],
+            member: true,
+        },
+        &known,
+    )
+    .unwrap();
+    let after_delete = merge_organization(&deleted.state, &resurrected_attempt.state).unwrap();
+    let after_delete_rev = merge_organization(&resurrected_attempt.state, &deleted.state).unwrap();
+    assert_eq!(after_delete, after_delete_rev);
+    assert!(after_delete.shelves[shelf_a].deleted.is_some());
+    assert!(after_delete.shelves[shelf_smart].deleted.is_none());
+
+    // Org v1/v2 with non-empty shelves is rejected.
+    let mut bad_v2 = deleted.state.clone();
+    bad_v2.schema_version = 2;
+    assert!(validate_organization(&bad_v2).is_err());
 }

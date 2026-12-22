@@ -27,9 +27,14 @@ use std::{path::Path, time::Duration};
 // 11: derived book metadata and user tags, local to each shelf.
 // 12: manual reading status (`reading_status`) on the local `book_local_catalog`.
 //     11 -> 12 backs up, then adds the nullable column in place; no row rewrite.
-const SCHEMA_VERSION: i64 = 12;
+// 13: portable custom shelves (`organization.shelves`, schema v3) and per-device
+//     G-Counter reading activity (`reading_activity_devices`). 12 -> 13 backs up
+//     via Backup API, creates `reading_activity_devices`, moves any existing local
+//     `reading_activity` rows under this installation's `installationId`, and stamps 13.
+const SCHEMA_VERSION: i64 = 13;
 const DIRECTORY_TABLE: &str = "directory_bindings";
 const READING_ACTIVITY_TABLE: &str = "reading_activity";
+const READING_ACTIVITY_DEVICES_TABLE: &str = "reading_activity_devices";
 const CATALOG_TABLE: &str = "book_local_catalog";
 /// v11 `book_local_catalog`: recognized so an existing shelf upgrades in place.
 const CATALOG_TABLE_V11_DDL: &str = "CREATE TABLE book_local_catalog (hash TEXT PRIMARY KEY NOT NULL,
@@ -95,6 +100,17 @@ const TABLES: &[(&str, &str)] = &[
                  tags_json TEXT,
                  reading_status TEXT)",
     ),
+    (
+        READING_ACTIVITY_DEVICES_TABLE,
+        "CREATE TABLE reading_activity_devices (device_id TEXT NOT NULL,
+                 date_key TEXT NOT NULL,
+                 book_hash TEXT NOT NULL,
+                 seconds INTEGER NOT NULL,
+                 hours_json TEXT NOT NULL,
+                 first_minute INTEGER,
+                 last_minute INTEGER,
+                 PRIMARY KEY (device_id, date_key, book_hash))",
+    ),
 ];
 
 fn normalized_ddl(sql: &str) -> String {
@@ -146,9 +162,13 @@ pub(super) fn initialize(connection: &mut Connection) -> PortableResult<()> {
     let has_directory = objects.iter().any(|(name, _, _)| name == DIRECTORY_TABLE);
     let has_reading_activity = objects.iter().any(|(name, _, _)| name == READING_ACTIVITY_TABLE);
     let has_catalog = objects.iter().any(|(name, _, _)| name == CATALOG_TABLE);
+    let has_reading_activity_devices = objects
+        .iter()
+        .any(|(name, _, _)| name == READING_ACTIVITY_DEVICES_TABLE);
     let missing_optional = usize::from(!has_directory && version == 0)
         + usize::from(!has_reading_activity && version < 10)
-        + usize::from(!has_catalog && version < 11);
+        + usize::from(!has_catalog && version < 11)
+        + usize::from(!has_reading_activity_devices && version < 13);
     let known = objects.len() == TABLES.len() - missing_optional
         && objects.iter().all(|(name, kind, sql)| {
             kind == "table"
@@ -177,11 +197,15 @@ pub(super) fn initialize(connection: &mut Connection) -> PortableResult<()> {
             || (!has_directory && *name == DIRECTORY_TABLE)
             || (!has_reading_activity && *name == READING_ACTIVITY_TABLE)
             || (!has_catalog && *name == CATALOG_TABLE)
+            || (!has_reading_activity_devices && *name == READING_ACTIVITY_DEVICES_TABLE)
         {
             transaction.execute_batch(ddl)?;
         }
     }
     add_catalog_reading_status(&transaction)?;
+    if !fresh && version < 13 {
+        migrate_reading_activity_to_devices(&transaction)?;
+    }
     if !fresh && version < 2 {
         super::local_books::purge_unbound(&transaction)?;
     }
@@ -202,6 +226,29 @@ fn add_catalog_reading_status(connection: &Connection) -> PortableResult<()> {
         }
     }
     connection.execute_batch("ALTER TABLE book_local_catalog ADD COLUMN reading_status TEXT")?;
+    Ok(())
+}
+
+/// Move legacy single-device `reading_activity` rows into `reading_activity_devices`
+/// under this shelf's canonical `installationId` so future syncs can merge cleanly.
+fn migrate_reading_activity_to_devices(connection: &Connection) -> PortableResult<()> {
+    let has_legacy_rows: bool = connection
+        .query_row("SELECT EXISTS(SELECT 1 FROM reading_activity LIMIT 1)", [], |row| row.get::<_, i64>(0))
+        .unwrap_or(0)
+        != 0;
+    if !has_legacy_rows {
+        return Ok(());
+    }
+    let device_id = super::repository::ensure_installation_id_on_connection(connection)?;
+    connection.execute(
+        "INSERT OR IGNORE INTO reading_activity_devices(
+             device_id, date_key, book_hash, seconds, hours_json, first_minute, last_minute
+         )
+         SELECT ?1, date_key, book_hash, seconds, hours_json, first_minute, last_minute
+         FROM reading_activity",
+        [&device_id],
+    )?;
+    connection.execute("DELETE FROM reading_activity", [])?;
     Ok(())
 }
 
@@ -323,13 +370,48 @@ mod schema_version_tests {
         let copy = std::fs::read_dir(dir.path()).unwrap().flatten()
             .find(|f| f.file_name().to_string_lossy().contains(&format!(".before-v{SCHEMA_VERSION}-"))).unwrap();
         let backup = Connection::open(copy.path()).unwrap();
-        for (conn, expected) in [(&db, SCHEMA_VERSION), (&backup, 10)] {
-            assert_eq!(conn.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), expected);
-            assert_eq!(conn.query_row("SELECT seconds FROM reading_activity", [], |r| r.get::<_, i64>(0)).unwrap(), 90);
-            assert_eq!(conn.query_row("SELECT count(*) FROM book_meta", [], |r| r.get::<_, i64>(0)).unwrap(), 3);
-        }
+        assert_eq!(backup.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), 10);
+        assert_eq!(backup.query_row("SELECT seconds FROM reading_activity", [], |r| r.get::<_, i64>(0)).unwrap(), 90);
+        assert_eq!(backup.query_row("SELECT count(*) FROM book_meta", [], |r| r.get::<_, i64>(0)).unwrap(), 3);
+        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+        assert_eq!(db.query_row("SELECT count(*) FROM reading_activity", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+        assert_eq!(db.query_row("SELECT seconds FROM reading_activity_devices WHERE date_key='2025-01-01' AND book_hash='a'", [], |r| r.get::<_, i64>(0)).unwrap(), 90);
+        assert_eq!(db.query_row("SELECT count(*) FROM book_meta", [], |r| r.get::<_, i64>(0)).unwrap(), 3);
         assert_eq!(db.query_row("SELECT count(*) FROM book_local_catalog", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
         assert!(!backup.table_exists(None, CATALOG_TABLE).unwrap());
+    }
+
+    #[test]
+    fn v12_migrates_reading_activity_to_devices_with_backup() {
+        let (dir, path) = test_db();
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch(include_str!("testdata/local-schema-v1.sql")).unwrap();
+        db.execute_batch(TABLES.iter().find(|(name, _)| *name == READING_ACTIVITY_TABLE).unwrap().1).unwrap();
+        db.execute_batch(TABLES.iter().find(|(name, _)| *name == CATALOG_TABLE).unwrap().1).unwrap();
+        db.execute_batch(
+            "PRAGMA user_version=12;
+             INSERT INTO reading_activity VALUES ('2026-08-15', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 420, '{\"21\":420}', 1260, 1267);",
+        )
+        .unwrap();
+        let mut store = PortableStore::open(&path).unwrap();
+        let copy = std::fs::read_dir(dir.path()).unwrap().flatten()
+            .find(|f| f.file_name().to_string_lossy().contains(&format!(".before-v{SCHEMA_VERSION}-")))
+            .expect("v12 -> v13 upgrade must write a pre-upgrade SQLite backup");
+        let backup = Connection::open(copy.path()).unwrap();
+        assert_eq!(backup.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), 12);
+        assert_eq!(backup.query_row("SELECT seconds FROM reading_activity", [], |r| r.get::<_, i64>(0)).unwrap(), 420);
+
+        let snap = store.with_connection_mut(|c| crate::reading_letter::load_snapshot(c)).unwrap();
+        let hash = "a".repeat(64);
+        assert_eq!(snap.log.days["2026-08-15"].books[&hash], 420);
+        assert_eq!(snap.log.days["2026-08-15"].hours["21"], 420);
+        assert_eq!(snap.log.days["2026-08-15"].first_minute, Some(1260));
+        assert_eq!(snap.log.days["2026-08-15"].last_minute, Some(1267));
+        let portable = store.snapshot().unwrap();
+        assert_eq!(portable.schema_version, 10);
+        assert_eq!(portable.reading_activity.len(), 1);
+        let (_, by_date) = portable.reading_activity.iter().next().unwrap();
+        assert_eq!(by_date["2026-08-15"][&hash].seconds, 420);
     }
 
     #[test]

@@ -59,22 +59,41 @@ export type PortableBook = {
 export type PortablePreferences = { readonly theme?: Theme; readonly fontSizePx?: number;
   readonly lineHeight?: number; readonly fontWeight?: number;
   readonly letterSpacingPx?: number; readonly wordSpacingPx?: number };
+export type ReadingActivityBucket = {
+  readonly seconds: number;
+  readonly hours?: Readonly<Record<string, number>>;
+  readonly firstMinute?: number;
+  readonly lastMinute?: number;
+};
+/** Per-device G-Counter reading log: `deviceId -> dateKey (YYYY-MM-DD) -> bookHash -> bucket`. */
+export type PortableReadingActivity = Readonly<
+  Record<string, Readonly<Record<string, Readonly<Record<string, ReadingActivityBucket>>>>>
+>;
 export type PortableStateV3 = {
-  readonly schemaVersion: 3 | 4 | 5 | 6 | 7 | 8 | 9;
+  readonly schemaVersion: 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10;
   readonly books: Readonly<Record<string, PortableBook>>;
   readonly organization: LibraryOrganization;
   readonly preferences?: PortablePreferences;
+  readonly readingActivity?: PortableReadingActivity;
 };
 
 /**
  * v4: TXT/comics; v5: FB2; v6: pure highlights and note style/color; v7:
- * MOBI/AZW3; v8: nested folder parent relations.  A v8 state is mandatory as
- * soon as the organization is schema 2, so old clients reject before parsing.
+ * MOBI/AZW3; v8: nested folder parent relations; v9: PDF; v10: custom shelves
+ * (organization schema 3) and per-device reading activity G-Counter.
  */
 export function portableSchemaVersion(
   books: Readonly<Record<string, PortableBook>>,
   organization?: LibraryOrganization,
-): 3 | 4 | 5 | 6 | 7 | 8 | 9 {
+  readingActivity?: PortableReadingActivity,
+): 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 {
+  if (
+    organization?.schemaVersion === 3 ||
+    (organization?.shelves !== undefined && Object.keys(organization.shelves).length > 0) ||
+    (readingActivity !== undefined && Object.keys(readingActivity).length > 0)
+  ) {
+    return 10;
+  }
   if (Object.values(books).some(book => /\.pdf$/i.test(book.metadata.value.fileName))) return 9;
   if (organization?.schemaVersion === 2) return 8;
   if (Object.values(books).some(book => /\.(?:mobi|azw3)$/i.test(book.metadata.value.fileName))) return 7;

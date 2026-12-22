@@ -41,9 +41,9 @@ describe("highlight schema compatibility", () => {
       versions: [{ ...ordinary, stamp: { deviceId: noteId, counter: 1 }, clock: { [noteId]: 1 } }],
     } } } } };
     const merged = mergePortableState(input, concurrent);
-    expect(merged.schemaVersion).toBe(8);
+    expect(merged.schemaVersion).toBe(10);
     expect(merged.books[hash].notes[noteId].versions).toHaveLength(2);
-    expect(parsePortableStateV3(merged).schemaVersion).toBe(8);
+    expect(parsePortableStateV3(merged).schemaVersion).toBe(10);
     const deleted = { ...merged, books: { [hash]: { ...merged.books[hash], notes: {
       [noteId]: { versions: [], deleted: { deviceId: device, counter: 2 } },
     } } } };

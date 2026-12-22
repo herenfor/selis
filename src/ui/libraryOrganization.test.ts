@@ -62,7 +62,7 @@ function state(
   books: Array<[string, BookOrganization]> = [],
 ): LibraryOrganization {
   return {
-    schemaVersion: 2,
+    schemaVersion: 3,
     folders: Object.fromEntries(folders),
     books: Object.fromEntries(books),
   };
@@ -426,7 +426,7 @@ describe("nested folder projection and local placement", () => {
       folders: { [F1]: { name: { value: "旧夹", stamp: stamp(1, DEVICE_A) } } },
       books: {},
     });
-    expect(legacy.schemaVersion).toBe(2);
+    expect(legacy.schemaVersion).toBe(3);
     expect(legacy.folders[F1].parentId).toBeUndefined();
     expect(effectiveFolderParent(legacy, F1)).toBeNull();
     expect(effectiveFolderDepth(legacy, F1)).toBe(1);
@@ -581,5 +581,63 @@ describe("nested folder projection and local placement", () => {
     expect(effectiveFolderDepth(merged, d)).toBe(5);
     expect(merged.folders[d].parentId?.value).toBe(c);
     expect(merged.folders[x].parentId?.value).toBe(y);
+  });
+
+  it("merges custom shelves CRDT concurrently and honors permanent delete tombstones", () => {
+    const shelfA = "33333333-3333-4333-8333-333333333331";
+    const shelfSmart = "33333333-3333-4333-8333-333333333332";
+    const known = new Set([HASH_H1, HASH_H2]);
+
+    let a: OrganizationEnvelope = { deviceId: DEVICE_A, counter: 0, state: emptyOrganization() };
+    a = applyCommand(a, {
+      type: "upsertCustomShelf",
+      shelfId: shelfA,
+      name: "  轻小说  ",
+      kind: "manual",
+      bookHashes: [HASH_H1],
+      createdAtMs: 1_700_000_000_000,
+    }, known);
+
+    let b: OrganizationEnvelope = { deviceId: DEVICE_B, counter: 0, state: a.state };
+    b = applyCommand(b, {
+      type: "setCustomShelfBooks",
+      shelfId: shelfA,
+      contentHashes: [HASH_H2],
+      member: true,
+    }, known);
+    b = applyCommand(b, {
+      type: "upsertCustomShelf",
+      shelfId: shelfSmart,
+      name: "在读收藏",
+      kind: "smart",
+      rule: { statuses: ["reading"], favoritesOnly: true, tags: [" 科幻 ", "科幻"] },
+      createdAtMs: 1_700_000_000_500,
+    }, known);
+
+    const ab = mergeOrganization(a.state, b.state);
+    const ba = mergeOrganization(b.state, a.state);
+    expect(ab).toEqual(ba);
+    expect(ab.schemaVersion).toBe(3);
+    expect(ab.shelves?.[shelfA]?.name.value).toBe("轻小说");
+    expect(ab.shelves?.[shelfA]?.books?.[HASH_H1]?.value).toBe(true);
+    expect(ab.shelves?.[shelfA]?.books?.[HASH_H2]?.value).toBe(true);
+    expect(ab.shelves?.[shelfSmart]?.rule?.value.tags).toEqual(["科幻"]);
+
+    const deleted = applyCommand({ deviceId: DEVICE_A, counter: 10, state: ab }, {
+      type: "deleteCustomShelf",
+      shelfId: shelfA,
+    }, known);
+    const concurrentEdit = applyCommand({ deviceId: DEVICE_B, counter: 20, state: ab }, {
+      type: "setCustomShelfBooks",
+      shelfId: shelfA,
+      contentHashes: [HASH_H1],
+      member: false,
+    }, known);
+    const mergedDeleted = mergeOrganization(deleted.state, concurrentEdit.state);
+    expect(mergedDeleted.shelves?.[shelfA]?.deleted).toBeDefined();
+    expect(maxObservedCounter(mergedDeleted)).toBe(21);
+
+    // Old schemaVersion 2 must reject non-empty shelves.
+    expect(() => validateOrganization({ ...mergedDeleted, schemaVersion: 2 })).toThrow();
   });
 });

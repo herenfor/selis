@@ -21,6 +21,11 @@ pub(super) fn purge(connection: &Connection, hashes: &[String]) -> PortableResul
         state
             .books
             .retain(|hash, _| !removed.contains(hash.as_str()));
+        for shelf in state.shelves.values_mut() {
+            shelf
+                .books
+                .retain(|hash, _| !removed.contains(hash.as_str()));
+        }
         let raw = serde_json::to_string(&state)
             .map_err(|e| PortableError::storage_error(format!("分类资料无法保存：{e}")))?;
         connection.execute("UPDATE organization SET json=?1 WHERE key='state'", [raw])?;

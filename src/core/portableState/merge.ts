@@ -18,7 +18,14 @@ import {
   type Stamp,
   type Version,
 } from "./portable-register-core";
-import type { BookMetadata, PortableBook, PortablePreferences, PortableStateV3 } from "./portable-state-types";
+import type {
+  BookMetadata,
+  PortableBook,
+  PortablePreferences,
+  PortableReadingActivity,
+  PortableStateV3,
+  ReadingActivityBucket,
+} from "./portable-state-types";
 import { maximumReceivedCounter } from "./portable-write-core";
 
 /**
@@ -89,6 +96,61 @@ export interface PortableStateMergeOptions {
   readonly applyPreferences?: boolean;
 }
 
+function mergeReadingActivityBucket(a: ReadingActivityBucket, b: ReadingActivityBucket): ReadingActivityBucket {
+  const hours: Record<string, number> = {};
+  for (const [hour, seconds] of Object.entries(a.hours ?? {})) {
+    hours[hour] = seconds;
+  }
+  for (const [hour, seconds] of Object.entries(b.hours ?? {})) {
+    hours[hour] = Math.max(hours[hour] ?? 0, seconds);
+  }
+  const firstMinute =
+    a.firstMinute !== undefined && b.firstMinute !== undefined
+      ? Math.min(a.firstMinute, b.firstMinute)
+      : (a.firstMinute ?? b.firstMinute);
+  const lastMinute =
+    a.lastMinute !== undefined && b.lastMinute !== undefined
+      ? Math.max(a.lastMinute, b.lastMinute)
+      : (a.lastMinute ?? b.lastMinute);
+  return {
+    seconds: Math.max(a.seconds, b.seconds),
+    ...(Object.keys(hours).length === 0 ? {} : { hours }),
+    ...(firstMinute === undefined ? {} : { firstMinute }),
+    ...(lastMinute === undefined ? {} : { lastMinute }),
+  };
+}
+
+export function mergeReadingActivity(
+  a: PortableReadingActivity | undefined,
+  b: PortableReadingActivity | undefined,
+): PortableReadingActivity | undefined {
+  if (!a && !b) return undefined;
+  const out: Record<string, Record<string, Record<string, ReadingActivityBucket>>> = {};
+  const deviceIds = new Set([...Object.keys(a ?? {}), ...Object.keys(b ?? {})]);
+  for (const deviceId of deviceIds) {
+    const datesA = a?.[deviceId];
+    const datesB = b?.[deviceId];
+    const dateKeys = new Set([...Object.keys(datesA ?? {}), ...Object.keys(datesB ?? {})]);
+    const datesOut: Record<string, Record<string, ReadingActivityBucket>> = {};
+    for (const dateKey of dateKeys) {
+      const booksA = datesA?.[dateKey];
+      const booksB = datesB?.[dateKey];
+      const hashes = new Set([...Object.keys(booksA ?? {}), ...Object.keys(booksB ?? {})]);
+      const booksOut: Record<string, ReadingActivityBucket> = {};
+      for (const hash of hashes) {
+        const bucketA = booksA?.[hash];
+        const bucketB = booksB?.[hash];
+        if (bucketA && bucketB) booksOut[hash] = mergeReadingActivityBucket(bucketA, bucketB);
+        else if (bucketA) booksOut[hash] = mergeReadingActivityBucket(bucketA, bucketA);
+        else if (bucketB) booksOut[hash] = mergeReadingActivityBucket(bucketB, bucketB);
+      }
+      if (Object.keys(booksOut).length > 0) datesOut[dateKey] = booksOut;
+    }
+    if (Object.keys(datesOut).length > 0) out[deviceId] = datesOut;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 export function mergePortableState(
   local: PortableStateV3,
   incoming: PortableStateV3,
@@ -108,11 +170,13 @@ export function mergePortableState(
   const preferences = options.applyPreferences
     ? mergePreferences(local.preferences, incoming.preferences)
     : local.preferences;
+  const readingActivity = mergeReadingActivity(local.readingActivity, incoming.readingActivity);
   return {
-    schemaVersion: portableSchemaVersion(books, organization),
+    schemaVersion: portableSchemaVersion(books, organization, readingActivity),
     books,
     organization,
     ...(preferences === undefined ? {} : { preferences }),
+    ...(readingActivity === undefined ? {} : { readingActivity }),
   };
 }
 
@@ -151,6 +215,15 @@ export function maximumPortableStateReceivedCounter(state: PortableStateV3): num
   for (const book of Object.values(state.organization.books)) {
     observeRegister(book.favorite?.stamp, registerStamps);
     observeRegister(book.folderId?.stamp, registerStamps);
+  }
+  for (const shelf of Object.values(state.organization.shelves ?? {})) {
+    observeRegister(shelf.name.stamp, registerStamps);
+    observeRegister(shelf.kind.stamp, registerStamps);
+    observeRegister(shelf.rule?.stamp, registerStamps);
+    for (const member of Object.values(shelf.books ?? {})) {
+      observeRegister(member.stamp, registerStamps);
+    }
+    if (shelf.deleted) tombstones.push(shelf.deleted);
   }
   return maximumReceivedCounter({ versions, registerStamps, tombstones });
 }

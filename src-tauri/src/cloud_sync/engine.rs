@@ -48,14 +48,11 @@ pub async fn idle(activity: &mut watch::Receiver<Activity>, cancel: &Cancel) -> 
 
 pub fn empty() -> PortableStateV3 {
     PortableStateV3 {
-        schema_version: 8,
+        schema_version: crate::cloud_sync::STATE_VERSION,
         books: BTreeMap::new(),
         preferences: None,
-        organization: crate::library_organization::LibraryOrganization {
-            schema_version: 2,
-            books: BTreeMap::new(),
-            folders: BTreeMap::new(),
-        },
+        organization: crate::library_organization::empty_organization(),
+        reading_activity: BTreeMap::new(),
     }
 }
 

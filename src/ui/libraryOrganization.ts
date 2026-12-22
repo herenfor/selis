@@ -8,9 +8,36 @@
  * tombstone，显示投影跳过已删节点并把其子女/直属书提升到最近的存活祖先。
  */
 
+import {
+  MAX_CUSTOM_SHELVES,
+  MAX_CUSTOM_SHELF_BOOKS,
+  liveCustomShelfCount,
+  maxShelfCounter,
+  mergeCustomShelfState,
+  normalizeCustomShelfName,
+  normalizeOrganizationSmartRule,
+  validateCustomShelves,
+  type CustomShelfState,
+  type OrganizationCustomShelfKind,
+  type OrganizationSmartShelfRule,
+} from "./libraryOrganizationShelves";
+
+export {
+  MAX_CUSTOM_SHELVES,
+  MAX_CUSTOM_SHELF_BOOKS,
+  MAX_CUSTOM_SHELF_NAME_CODE_POINTS,
+  normalizeCustomShelfName,
+  normalizeOrganizationSmartRule,
+  validCustomShelfName,
+  type CustomShelfState,
+  type OrganizationCustomShelfKind,
+  type OrganizationSmartShelfRule,
+} from "./libraryOrganizationShelves";
+
 export const MAX_SAFE_COUNTER = 9_007_199_254_740_991; // Number.MAX_SAFE_INTEGER
 export const MAX_FOLDER_NAME_CODE_POINTS = 40;
-export const ORGANIZATION_SCHEMA_VERSION = 2 as const;
+export const ORGANIZATION_SCHEMA_VERSION = 3 as const;
+export const ORGANIZATION_V2_SCHEMA_VERSION = 2 as const;
 export const ORGANIZATION_LEGACY_SCHEMA_VERSION = 1 as const;
 export const MAX_FOLDER_DEPTH = 5;
 
@@ -40,10 +67,11 @@ export interface BookOrganization {
 }
 
 export interface LibraryOrganization {
-  /** 2 supports parentId; 1 is accepted only as legacy input and normalized on read. */
-  readonly schemaVersion: 1 | 2;
+  /** 3 adds portable custom & smart shelves; 1 and 2 are accepted as legacy input and normalized on read. */
+  readonly schemaVersion: 1 | 2 | 3;
   readonly folders: Readonly<Record<string, FolderState>>;
   readonly books: Readonly<Record<string, BookOrganization>>;
+  readonly shelves?: Readonly<Record<string, CustomShelfState>>;
 }
 
 /** 仅本机保存；export 只取 state，不能导入他人的本机时钟身份。 */
@@ -59,7 +87,23 @@ export type OrganizationCommand =
   | { readonly type: "renameFolder"; readonly folderId: string; readonly name: string }
   | { readonly type: "deleteFolder"; readonly folderId: string }
   | { readonly type: "setFavorite"; readonly contentHashes: readonly string[]; readonly value: boolean }
-  | { readonly type: "moveBooks"; readonly contentHashes: readonly string[]; readonly folderId: string | null };
+  | { readonly type: "moveBooks"; readonly contentHashes: readonly string[]; readonly folderId: string | null }
+  | {
+    readonly type: "upsertCustomShelf";
+    readonly shelfId: string;
+    readonly name: string;
+    readonly kind: OrganizationCustomShelfKind;
+    readonly rule?: OrganizationSmartShelfRule;
+    readonly bookHashes?: readonly string[];
+    readonly createdAtMs?: number;
+  }
+  | {
+    readonly type: "setCustomShelfBooks";
+    readonly shelfId: string;
+    readonly contentHashes: readonly string[];
+    readonly member: boolean;
+  }
+  | { readonly type: "deleteCustomShelf"; readonly shelfId: string };
 
 export type ShelfScope =
   | { readonly type: "root" }
@@ -183,10 +227,12 @@ function mergeMap<T>(
 
 /** 有效事件集合上满足交换律、结合律、幂等律；不改写任何输入。 */
 export function mergeOrganization(a: LibraryOrganization, b: LibraryOrganization): LibraryOrganization {
+  const mergedShelves = mergeMap(a.shelves ?? {}, b.shelves ?? {}, mergeCustomShelfState);
   return {
     schemaVersion: ORGANIZATION_SCHEMA_VERSION,
     folders: mergeMap(a.folders, b.folders, mergeFolder),
     books: mergeMap(a.books, b.books, mergeBook),
+    ...(Object.keys(mergedShelves).length > 0 ? { shelves: mergedShelves } : {}),
   };
 }
 
@@ -204,7 +250,7 @@ export function maxObservedCounter(state: LibraryOrganization): number {
     observe(book.favorite?.stamp);
     observe(book.folderId?.stamp);
   }
-  return maximum;
+  return Math.max(maximum, maxShelfCounter(state.shelves));
 }
 
 /** 必须在本机写事务内，对最新 envelope 调用。 */
@@ -476,10 +522,15 @@ export function validateOrganization(raw: unknown): LibraryOrganization {
     throw new Error("收藏与文件夹数据必须为对象");
   }
   const obj = raw as Record<string, unknown>;
-  if (obj.schemaVersion !== ORGANIZATION_LEGACY_SCHEMA_VERSION && obj.schemaVersion !== ORGANIZATION_SCHEMA_VERSION) {
+  if (
+    obj.schemaVersion !== ORGANIZATION_LEGACY_SCHEMA_VERSION
+    && obj.schemaVersion !== ORGANIZATION_V2_SCHEMA_VERSION
+    && obj.schemaVersion !== ORGANIZATION_SCHEMA_VERSION
+  ) {
     throw new Error(`收藏与文件夹数据版本不受支持：${String(obj.schemaVersion)}`);
   }
   const legacy = obj.schemaVersion === ORGANIZATION_LEGACY_SCHEMA_VERSION;
+  const allowShelves = obj.schemaVersion === ORGANIZATION_SCHEMA_VERSION;
   if (!obj.folders || typeof obj.folders !== "object" || Array.isArray(obj.folders)) {
     throw new Error("收藏与文件夹数据缺少有效的 folders 字典");
   }
@@ -602,10 +653,13 @@ export function validateOrganization(raw: unknown): LibraryOrganization {
     };
   }
 
+  const cleanShelves = validateCustomShelves(obj.shelves, allowShelves);
+
   return {
     schemaVersion: ORGANIZATION_SCHEMA_VERSION,
     folders: cleanFolders,
     books: cleanBooks,
+    ...(cleanShelves ? { shelves: cleanShelves } : {}),
   };
 }
 
@@ -886,6 +940,131 @@ export function applyCommand(
         deviceId: envelope.deviceId,
         counter: stamp.counter,
         state: { ...envelope.state, schemaVersion: ORGANIZATION_SCHEMA_VERSION, books: nextBooks },
+      };
+    }
+
+    case "upsertCustomShelf": {
+      if (!validCanonicalUuid(command.shelfId)) throw new Error("无效的书架 ID");
+      const name = normalizeCustomShelfName(command.name);
+      const currentShelves = envelope.state.shelves ?? {};
+      const existing = currentShelves[command.shelfId];
+      if (existing?.deleted) throw new Error("自定义书架已删除");
+      if (!existing && liveCustomShelfCount(currentShelves) >= MAX_CUSTOM_SHELVES) {
+        throw new Error(`自定义书架最多创建 ${MAX_CUSTOM_SHELVES} 个`);
+      }
+      const nextRule = command.kind === "smart" ? normalizeOrganizationSmartRule(command.rule) : undefined;
+      const setBooks: Array<readonly [string, boolean]> = [];
+      if (command.kind === "manual" && command.bookHashes !== undefined) {
+        const desired = new Set<string>();
+        const ordered: string[] = [];
+        for (const hash of command.bookHashes) {
+          if (!validContentHash(hash) || !knownContentHashes.has(hash) || desired.has(hash)) continue;
+          desired.add(hash);
+          ordered.push(hash);
+          if (ordered.length >= MAX_CUSTOM_SHELF_BOOKS) break;
+        }
+        const curBooks = existing?.books ?? {};
+        for (const hash of ordered) {
+          if (!curBooks[hash]?.value) setBooks.push([hash, true]);
+        }
+        for (const [hash, reg] of Object.entries(curBooks)) {
+          if (reg.value && !desired.has(hash)) setBooks.push([hash, false]);
+        }
+      }
+      const unchanged = existing !== undefined
+        && existing.name.value === name
+        && existing.kind.value === command.kind
+        && (command.kind !== "smart" || JSON.stringify(existing.rule?.value ?? {}) === JSON.stringify(nextRule ?? {}))
+        && setBooks.length === 0;
+      if (unchanged) return envelope;
+      const stamp = nextStamp(envelope);
+      const createdAtMs = existing?.createdAtMs ?? (
+        typeof command.createdAtMs === "number" && Number.isFinite(command.createdAtMs) && command.createdAtMs >= 0
+          ? Math.min(Math.floor(command.createdAtMs), MAX_SAFE_COUNTER)
+          : 0
+      );
+      const nextBooksMap: Record<string, Register<boolean>> = { ...(existing?.books ?? {}) };
+      for (const [hash, member] of setBooks) {
+        nextBooksMap[hash] = { value: member, stamp };
+      }
+      const updatedShelf: CustomShelfState = {
+        name: existing && existing.name.value === name ? existing.name : { value: name, stamp },
+        kind: existing && existing.kind.value === command.kind ? existing.kind : { value: command.kind, stamp },
+        ...(nextRule !== undefined
+          ? {
+            rule: existing?.rule && JSON.stringify(existing.rule.value) === JSON.stringify(nextRule)
+              ? existing.rule
+              : { value: nextRule, stamp },
+          }
+          : existing?.rule ? { rule: existing.rule } : {}),
+        ...(Object.keys(nextBooksMap).length > 0 ? { books: nextBooksMap } : {}),
+        createdAtMs,
+      };
+      return {
+        deviceId: envelope.deviceId,
+        counter: stamp.counter,
+        state: {
+          ...envelope.state,
+          schemaVersion: ORGANIZATION_SCHEMA_VERSION,
+          shelves: { ...currentShelves, [command.shelfId]: updatedShelf },
+        },
+      };
+    }
+
+    case "setCustomShelfBooks": {
+      if (!validCanonicalUuid(command.shelfId)) throw new Error("无效的书架 ID");
+      const currentShelves = envelope.state.shelves ?? {};
+      const existing = currentShelves[command.shelfId];
+      if (!existing) throw new Error("自定义书架不存在");
+      if (existing.deleted) throw new Error("自定义书架已删除");
+      if (existing.kind.value !== "manual") throw new Error("智能书架不支持手动增删书籍");
+      const uniqueHashes = [...new Set(command.contentHashes)];
+      for (const hash of uniqueHashes) {
+        if (!validContentHash(hash)) throw new Error("无效的书籍内容指纹");
+        if (command.member && !knownContentHashes.has(hash)) {
+          throw new Error("书库中没有所选书籍，请刷新后重试");
+        }
+      }
+      const curBooks = existing.books ?? {};
+      const changes = uniqueHashes.filter((hash) => Boolean(curBooks[hash]?.value) !== command.member);
+      if (changes.length === 0) return envelope;
+      const stamp = nextStamp(envelope);
+      const nextBooksMap: Record<string, Register<boolean>> = { ...curBooks };
+      for (const hash of changes) {
+        nextBooksMap[hash] = { value: command.member, stamp };
+      }
+      return {
+        deviceId: envelope.deviceId,
+        counter: stamp.counter,
+        state: {
+          ...envelope.state,
+          schemaVersion: ORGANIZATION_SCHEMA_VERSION,
+          shelves: {
+            ...currentShelves,
+            [command.shelfId]: { ...existing, books: nextBooksMap },
+          },
+        },
+      };
+    }
+
+    case "deleteCustomShelf": {
+      if (!validCanonicalUuid(command.shelfId)) throw new Error("无效的书架 ID");
+      const currentShelves = envelope.state.shelves ?? {};
+      const existing = currentShelves[command.shelfId];
+      if (!existing) throw new Error("自定义书架不存在");
+      if (existing.deleted) return envelope;
+      const stamp = nextStamp(envelope);
+      return {
+        deviceId: envelope.deviceId,
+        counter: stamp.counter,
+        state: {
+          ...envelope.state,
+          schemaVersion: ORGANIZATION_SCHEMA_VERSION,
+          shelves: {
+            ...currentShelves,
+            [command.shelfId]: { ...existing, deleted: stamp },
+          },
+        },
       };
     }
   }

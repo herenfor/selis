@@ -337,6 +337,10 @@ fn store_counter(connection: &Connection, counter: u64) -> PortableResult<()> {
     put_meta_json(connection, KEY_COUNTER, &counter)
 }
 
+pub(crate) fn ensure_installation_id_on_connection(connection: &Connection) -> PortableResult<String> {
+    ensure_installation_id(connection)
+}
+
 fn ensure_installation_id(connection: &Connection) -> PortableResult<String> {
     if let Some(installation_id) = load_meta_json::<String>(connection, KEY_INSTALLATION_ID)? {
         if dto::valid_canonical_uuid(&installation_id) {
@@ -623,11 +627,17 @@ fn load_state_at_connection(connection: &Connection) -> PortableResult<PortableS
         }
     }
     let organization = load_organization(connection)?;
+    let reading_activity = crate::reading_letter::export_portable_reading_activity(connection)?;
     let state = PortableStateV3 {
-        schema_version: super::dto::portable_schema_version(&books, &organization),
+        schema_version: super::dto::portable_schema_version(
+            &books,
+            &organization,
+            &reading_activity,
+        ),
         books,
         organization,
         preferences: load_meta_json(connection, KEY_PREFERENCES)?,
+        reading_activity,
     };
     dto::validate_portable_state(&state)?;
     Ok(state)
@@ -1465,6 +1475,10 @@ impl PortableStore {
         }
         store_organization(&transaction, &merged.organization)?;
         store_organization_counter(&transaction, max_observed_counter(&incoming.organization))?;
+        crate::reading_letter::merge_portable_reading_activity(
+            &transaction,
+            &merged.reading_activity,
+        )?;
         match &merged.preferences {
             Some(preferences) => put_meta_json(&transaction, KEY_PREFERENCES, preferences)?,
             None => remove_meta(&transaction, KEY_PREFERENCES)?,
@@ -1578,6 +1592,10 @@ impl PortableStore {
         }
         store_organization(&transaction, &merged.organization)?;
         store_organization_counter(&transaction, selection.received_organization_counter)?;
+        crate::reading_letter::merge_portable_reading_activity(
+            &transaction,
+            &incoming.reading_activity,
+        )?;
         match &merged.preferences {
             Some(preferences) => put_meta_json(&transaction, KEY_PREFERENCES, preferences)?,
             None => remove_meta(&transaction, KEY_PREFERENCES)?,
@@ -2771,7 +2789,7 @@ mod file_import_tests {
         let mut store = PortableStore::open_in_memory().unwrap();
         let folder = "00000000-0000-4000-8000-0000000000f9";
         let high = serde_json::json!({
-            "schemaVersion": 3,
+            "schemaVersion": 4,
             "folders": {
                 folder: {"name": {"value": "未来", "stamp": {"deviceId": A, "counter": 1}}}
             },
@@ -2814,12 +2832,12 @@ mod file_import_tests {
             name: "根".into(),
             parent_id: None,
         }).unwrap();
-        assert_eq!(updated.schema_version, 2);
+        assert_eq!(updated.schema_version, 3);
         assert_eq!(updated.folders[folder].parent_id.as_ref().unwrap().value, None);
         let stored: LibraryOrganization = serde_json::from_str(
             &store.connection.query_row("SELECT json FROM organization WHERE key='state'", [], |row| row.get::<_, String>(0)).unwrap()
         ).unwrap();
-        assert_eq!(stored.schema_version, 2);
+        assert_eq!(stored.schema_version, 3);
         assert_eq!(stored.folders[folder].parent_id.as_ref().unwrap().value, None);
     }
 
@@ -3830,6 +3848,7 @@ fn publish_import_rows(connection: &rusqlite::Connection, records: Vec<serde_jso
                 books: BTreeMap::new(),
                 organization: empty_organization(),
                 preferences: None,
+                reading_activity: BTreeMap::new(),
             };
             let incoming = legacy::build_import_state(
                 &empty_state,

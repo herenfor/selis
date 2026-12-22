@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { emptyOrganization } from "../../ui/libraryOrganization";
 import { annotationFromInitialStamp, legacyLocatorFromReadingFields, upgradeLegacyLocator, versionFromInitialStamp } from "./legacy";
-import { maximumPortableStateReceivedCounter, mergePortableBook, mergeRegister } from "./merge";
+import { maximumPortableStateReceivedCounter, mergePortableBook, mergePortableState, mergeRegister } from "./merge";
 import { parseLocator, parseNoteValue, parsePortableStateV3, parseProgressValue, tryParsePortableStateV3 } from "./parser";
 import { mergeVersions, visibleVersions, writeObserved } from "./portable-register-core";
 import { nextLocalCounter } from "./portable-write-core";
@@ -275,5 +275,69 @@ describe("portable state parser", () => {
     expect(sourceVersion.versions[0].updatedAtMs).toBe(1234);
     expect(sourceVersion.versions[0].value.createdAtMs).toBe(1234);
     expect(sourceVersion.versions[0].value.locator).toMatchObject({ locatorVersion: 0, spineIndex: 3, pageHint: 4 });
+  });
+
+  test("v10 parses and merges per-device readingActivity G-Counter and custom shelves", () => {
+    const shelfId = "00000000-0000-4000-8000-000000000090";
+    const stateA: PortableStateV3 = {
+      ...fixture(),
+      schemaVersion: 10,
+      organization: {
+        schemaVersion: 3,
+        folders: {},
+        books: {},
+        shelves: {
+          [shelfId]: {
+            name: { value: "名著", stamp: stamp(A, 4) },
+            kind: { value: "manual", stamp: stamp(A, 4) },
+            createdAtMs: 1000,
+            books: { [HASH]: { value: true, stamp: stamp(A, 5) } },
+          },
+        },
+      },
+      readingActivity: {
+        [A]: {
+          "2026-10-12": {
+            [HASH]: { seconds: 120, hours: { "21": 120 }, firstMinute: 1260, lastMinute: 1262 },
+          },
+        },
+      },
+    };
+    const stateB: PortableStateV3 = {
+      ...fixture(),
+      schemaVersion: 10,
+      readingActivity: {
+        [A]: {
+          "2026-10-12": {
+            [HASH]: { seconds: 180, hours: { "21": 180 }, firstMinute: 1258, lastMinute: 1263 },
+          },
+        },
+        [B]: {
+          "2026-10-12": {
+            [HASH]: { seconds: 90, hours: { "22": 90 }, firstMinute: 1320, lastMinute: 1322 },
+          },
+        },
+      },
+    };
+
+    const parsedA = parsePortableStateV3(stateA);
+    expect(parsedA.schemaVersion).toBe(10);
+    expect(maximumPortableStateReceivedCounter(parsedA)).toBe(5);
+
+    const ab = mergePortableState(parsedA, parsePortableStateV3(stateB));
+    const ba = mergePortableState(parsePortableStateV3(stateB), parsedA);
+    expect(ab).toEqual(ba);
+    expect(ab.schemaVersion).toBe(10);
+    expect(ab.readingActivity?.[A]?.["2026-10-12"]?.[HASH]).toEqual({
+      seconds: 180,
+      hours: { "21": 180 },
+      firstMinute: 1258,
+      lastMinute: 1263,
+    });
+    expect(ab.readingActivity?.[B]?.["2026-10-12"]?.[HASH]?.seconds).toBe(90);
+
+    // v9 must reject readingActivity or custom shelves.
+    expect(() => parsePortableStateV3({ ...stateA, schemaVersion: 9 })).toThrow(/schemaVersion 10/);
+    expect(() => parsePortableStateV3({ ...stateB, schemaVersion: 9 })).toThrow(/schemaVersion 10/);
   });
 });

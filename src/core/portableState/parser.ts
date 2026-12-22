@@ -45,8 +45,10 @@ import type {
   NoteValue,
   PortableBook,
   PortablePreferences,
+  PortableReadingActivity,
   PortableStateV3,
   ProgressValue,
+  ReadingActivityBucket,
 } from "./portable-state-types";
 import type { BuiltinTheme as Theme } from "../../render/settings";
 
@@ -770,15 +772,127 @@ function parseBooks(raw: unknown, path: string, failures: PortableStateIssue[], 
   return books;
 }
 
+function validDateKey(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const year = Number(value.slice(0, 4));
+  const month = Number(value.slice(5, 7));
+  const day = Number(value.slice(8, 10));
+  if (year < 1970 || month < 1 || month > 12 || day < 1) return false;
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  return day <= daysInMonth;
+}
+
+function validHourKey(value: string): boolean {
+  return /^(?:[0-9]|1[0-9]|2[0-3])$/.test(value);
+}
+
+function parseReadingActivityBucket(
+  raw: unknown,
+  path: string,
+  failures: PortableStateIssue[],
+): Result<ReadingActivityBucket> {
+  if (!objectLike(raw)) return fail(failures, path, "invalid-reading-activity", "expected a reading activity bucket object");
+  checkFields(raw, path, ["seconds", "hours", "firstMinute", "lastMinute"], failures, {});
+  const seconds = safeIntegerField(raw, "seconds", path, failures, true);
+  if (isBad(seconds)) return BAD;
+  if (seconds < 1 || seconds > 86_400) {
+    return fail(failures, `${path}.seconds`, "invalid-range", "seconds must be between 1 and 86400");
+  }
+  const rawHours = readOptional(raw, "hours");
+  let hours: Record<string, number> | undefined;
+  if (rawHours !== undefined) {
+    if (!objectLike(rawHours)) {
+      return fail(failures, `${path}.hours`, "invalid-reading-activity", "hours must be an object");
+    }
+    const parsedHours: Record<string, number> = {};
+    for (const [hourKey, hourSeconds] of Object.entries(rawHours)) {
+      if (!validHourKey(hourKey)) {
+        return fail(failures, `${path}.hours.${hourKey}`, "invalid-reading-activity", "hour key must be 0..23");
+      }
+      if (typeof hourSeconds !== "number" || !Number.isSafeInteger(hourSeconds) || hourSeconds < 1 || hourSeconds > 86_400) {
+        return fail(failures, `${path}.hours.${hourKey}`, "invalid-range", "hour seconds must be between 1 and 86400");
+      }
+      parsedHours[hourKey] = hourSeconds;
+    }
+    if (Object.keys(parsedHours).length > 0) hours = parsedHours;
+  }
+  const firstMinute = safeIntegerField(raw, "firstMinute", path, failures, false);
+  if (isBad(firstMinute)) return BAD;
+  if (firstMinute !== undefined && firstMinute > 1439) {
+    return fail(failures, `${path}.firstMinute`, "invalid-range", "firstMinute must be between 0 and 1439");
+  }
+  const lastMinute = safeIntegerField(raw, "lastMinute", path, failures, false);
+  if (isBad(lastMinute)) return BAD;
+  if (lastMinute !== undefined && lastMinute > 1439) {
+    return fail(failures, `${path}.lastMinute`, "invalid-range", "lastMinute must be between 0 and 1439");
+  }
+  if (firstMinute !== undefined && lastMinute !== undefined && firstMinute > lastMinute) {
+    return fail(failures, path, "invalid-range", "firstMinute must not exceed lastMinute");
+  }
+  return {
+    seconds,
+    ...(hours === undefined ? {} : { hours }),
+    ...(firstMinute === undefined ? {} : { firstMinute }),
+    ...(lastMinute === undefined ? {} : { lastMinute }),
+  };
+}
+
+function parseReadingActivity(
+  raw: unknown,
+  path: string,
+  failures: PortableStateIssue[],
+): Result<PortableReadingActivity> {
+  if (!objectLike(raw)) return fail(failures, path, "invalid-reading-activity", "expected a readingActivity object");
+  const out: Record<string, Record<string, Record<string, ReadingActivityBucket>>> = {};
+  for (const [deviceId, rawDates] of Object.entries(raw)) {
+    if (!validCanonicalUuid(deviceId)) {
+      return fail(failures, `${path}.${deviceId}`, "invalid-reading-activity", "deviceId must be a canonical lowercase UUID");
+    }
+    if (!objectLike(rawDates)) {
+      return fail(failures, `${path}.${deviceId}`, "invalid-reading-activity", "expected a date dictionary");
+    }
+    const dates: Record<string, Record<string, ReadingActivityBucket>> = {};
+    for (const [dateKey, rawBooks] of Object.entries(rawDates)) {
+      if (!validDateKey(dateKey)) {
+        return fail(failures, `${path}.${deviceId}.${dateKey}`, "invalid-reading-activity", "dateKey must be YYYY-MM-DD");
+      }
+      if (!objectLike(rawBooks)) {
+        return fail(failures, `${path}.${deviceId}.${dateKey}`, "invalid-reading-activity", "expected a book dictionary");
+      }
+      const books: Record<string, ReadingActivityBucket> = {};
+      for (const [bookHash, rawBucket] of Object.entries(rawBooks)) {
+        if (!validContentHash(bookHash)) {
+          return fail(failures, `${path}.${deviceId}.${dateKey}.${bookHash}`, "invalid-hash", "book hash must be 64-hex lowercase SHA-256");
+        }
+        const bucket = parseReadingActivityBucket(rawBucket, `${path}.${deviceId}.${dateKey}.${bookHash}`, failures);
+        if (isBad(bucket)) return BAD;
+        books[bookHash] = bucket;
+      }
+      if (Object.keys(books).length > 0) dates[dateKey] = books;
+    }
+    if (Object.keys(dates).length > 0) out[deviceId] = dates;
+  }
+  return out;
+}
+
 function parsePortableStateObject(raw: unknown, failures: PortableStateIssue[], options: PortableStateParseOptions): PortableStateV3 | null {
   if (!objectLike(raw)) {
     fail(failures, "$", "invalid-state", "expected a state object");
     return null;
   }
-  checkFields(raw, "", ["schemaVersion", "books", "organization", "preferences"], failures, options);
+  checkFields(raw, "", ["schemaVersion", "books", "organization", "preferences", "readingActivity"], failures, options);
   const schemaVersion = readOptional(raw, "schemaVersion");
-  if (schemaVersion !== PORTABLE_STATE_SCHEMA_VERSION && schemaVersion !== 4 && schemaVersion !== 5 && schemaVersion !== 6 && schemaVersion !== 7 && schemaVersion !== 8 && schemaVersion !== 9) {
-    fail(failures, "schemaVersion", "unsupported-schema-version", "portable state schemaVersion 3, 4, 5, 6, 7, 8 or 9 is required");
+  if (
+    schemaVersion !== PORTABLE_STATE_SCHEMA_VERSION &&
+    schemaVersion !== 4 &&
+    schemaVersion !== 5 &&
+    schemaVersion !== 6 &&
+    schemaVersion !== 7 &&
+    schemaVersion !== 8 &&
+    schemaVersion !== 9 &&
+    schemaVersion !== 10
+  ) {
+    fail(failures, "schemaVersion", "unsupported-schema-version", "portable state schemaVersion 3..10 is required");
     return null;
   }
   const rawBooks = readOptional(raw, "books");
@@ -799,6 +913,11 @@ function parsePortableStateObject(raw: unknown, failures: PortableStateIssue[], 
     fail(failures, "organization", "invalid-organization", error instanceof Error ? error.message : String(error));
     return null;
   }
+  const hasShelves = organization.shelves !== undefined && Object.keys(organization.shelves).length > 0;
+  if (hasShelves && schemaVersion < 10) {
+    fail(failures, "schemaVersion", "unsupported-schema-version", "custom shelves require portable state schemaVersion 10");
+    return null;
+  }
 
   const rawPreferences = readOptional(raw, "preferences");
   let preferences: PortablePreferences | undefined;
@@ -809,13 +928,29 @@ function parsePortableStateObject(raw: unknown, failures: PortableStateIssue[], 
     if (Object.keys(parsed).length === 0 && options.unknownFields === "ignore") preferences = undefined;
   }
 
+  const rawReadingActivity = readOptional(raw, "readingActivity");
+  let readingActivity: PortableReadingActivity | undefined;
+  if (rawReadingActivity !== undefined) {
+    const parsed = parseReadingActivity(rawReadingActivity, "readingActivity", failures);
+    if (isBad(parsed)) return null;
+    if (Object.keys(parsed).length > 0) {
+      if (schemaVersion < 10) {
+        fail(failures, "schemaVersion", "unsupported-schema-version", "readingActivity requires portable state schemaVersion 10");
+        return null;
+      }
+      readingActivity = parsed;
+    }
+  }
+
   const result: {
-    schemaVersion: 3 | 4 | 5 | 6 | 7 | 8 | 9;
+    schemaVersion: 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10;
     books: Record<string, PortableBook>;
     organization: typeof organization;
     preferences?: PortablePreferences;
+    readingActivity?: PortableReadingActivity;
   } = { schemaVersion, books, organization };
   if (preferences !== undefined) result.preferences = preferences;
+  if (readingActivity !== undefined) result.readingActivity = readingActivity;
   return result;
 }
 

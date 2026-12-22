@@ -16,10 +16,18 @@ use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashSet};
 
+mod shelves;
+
+pub use shelves::{
+    normalize_custom_shelf_name, normalize_smart_shelf_rule, CustomShelfKind, CustomShelfState,
+    SmartShelfRule, MAX_CUSTOM_SHELVES, MAX_CUSTOM_SHELF_BOOKS,
+};
+
 /// JS `Number.MAX_SAFE_INTEGER`; the logical clock must stay in this range.
 pub const MAX_SAFE_COUNTER: u64 = 9_007_199_254_740_991;
 pub const MAX_FOLDER_NAME_CODE_POINTS: usize = 40;
-pub const ORGANIZATION_SCHEMA_VERSION: u8 = 2;
+pub const ORGANIZATION_SCHEMA_VERSION: u8 = 3;
+pub const ORGANIZATION_V2_SCHEMA_VERSION: u8 = 2;
 pub const ORGANIZATION_LEGACY_SCHEMA_VERSION: u8 = 1;
 pub const MAX_FOLDER_DEPTH: usize = 5;
 
@@ -43,6 +51,15 @@ where
     T: Deserialize<'de>,
 {
     T::deserialize(deserializer).map(Some)
+}
+
+fn deserialize_present_map<'de, D, K, V>(deserializer: D) -> Result<BTreeMap<K, V>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    K: Ord + Deserialize<'de>,
+    V: Deserialize<'de>,
+{
+    BTreeMap::<K, V>::deserialize(deserializer)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -109,6 +126,12 @@ pub struct LibraryOrganization {
     pub schema_version: u8,
     pub folders: BTreeMap<String, FolderState>,
     pub books: BTreeMap<String, BookOrganization>,
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "deserialize_present_map"
+    )]
+    pub shelves: BTreeMap<String, CustomShelfState>,
 }
 
 /// Device-local envelope.  Only `state` is portable; the clock identity never
@@ -158,6 +181,25 @@ pub enum OrganizationCommand {
         #[serde(deserialize_with = "deserialize_required")]
         folder_id: Option<String>,
     },
+    UpsertCustomShelf {
+        shelf_id: String,
+        name: String,
+        kind: CustomShelfKind,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rule: Option<SmartShelfRule>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        book_hashes: Option<Vec<String>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        created_at_ms: Option<u64>,
+    },
+    SetCustomShelfBooks {
+        shelf_id: String,
+        content_hashes: Vec<String>,
+        member: bool,
+    },
+    DeleteCustomShelf {
+        shelf_id: String,
+    },
 }
 
 pub fn empty_organization() -> LibraryOrganization {
@@ -165,6 +207,7 @@ pub fn empty_organization() -> LibraryOrganization {
         schema_version: ORGANIZATION_SCHEMA_VERSION,
         folders: BTreeMap::new(),
         books: BTreeMap::new(),
+        shelves: BTreeMap::new(),
     }
 }
 
@@ -326,6 +369,7 @@ pub fn merge_organization(
         schema_version: ORGANIZATION_SCHEMA_VERSION,
         folders: merge_map(&a.folders, &b.folders, merge_folder)?,
         books: merge_map(&a.books, &b.books, merge_book)?,
+        shelves: merge_map(&a.shelves, &b.shelves, shelves::merge_custom_shelf)?,
     })
 }
 
@@ -345,7 +389,7 @@ pub fn max_observed_counter(state: &LibraryOrganization) -> u64 {
         observe(book.favorite.as_ref().map(|register| &register.stamp));
         observe(book.folder_id.as_ref().map(|register| &register.stamp));
     }
-    maximum
+    maximum.max(shelves::max_shelf_counter(&state.shelves))
 }
 
 /// Must run while holding the library write lock, against the latest envelope.
@@ -699,6 +743,7 @@ pub fn is_favorite(state: &LibraryOrganization, content_hash: &str) -> bool {
 /// an archive merge input.
 pub fn validate_organization(state: &LibraryOrganization) -> Result<(), String> {
     if state.schema_version != ORGANIZATION_LEGACY_SCHEMA_VERSION
+        && state.schema_version != ORGANIZATION_V2_SCHEMA_VERSION
         && state.schema_version != ORGANIZATION_SCHEMA_VERSION
     {
         return Err(format!(
@@ -707,6 +752,7 @@ pub fn validate_organization(state: &LibraryOrganization) -> Result<(), String> 
         ));
     }
     let legacy = state.schema_version == ORGANIZATION_LEGACY_SCHEMA_VERSION;
+    let allow_shelves = state.schema_version == ORGANIZATION_SCHEMA_VERSION;
     for (folder_id, folder) in &state.folders {
         if !valid_canonical_uuid(folder_id) {
             return Err("收藏与文件夹数据含有无效的文件夹 ID".into());
@@ -756,6 +802,7 @@ pub fn validate_organization(state: &LibraryOrganization) -> Result<(), String> 
             }
         }
     }
+    shelves::validate_custom_shelves(&state.shelves, allow_shelves)?;
     Ok(())
 }
 
@@ -802,6 +849,22 @@ enum Mutation {
     SetFolder {
         content_hash: String,
         folder_id: Option<String>,
+    },
+    UpsertCustomShelf {
+        shelf_id: String,
+        name: String,
+        kind: CustomShelfKind,
+        rule: Option<SmartShelfRule>,
+        set_books: Vec<(String, bool)>,
+        created_at_ms: u64,
+    },
+    SetCustomShelfBook {
+        shelf_id: String,
+        content_hash: String,
+        member: bool,
+    },
+    MarkCustomShelfDeleted {
+        shelf_id: String,
     },
 }
 
@@ -1069,6 +1132,134 @@ fn plan_command(
                 }
             }
         }
+        OrganizationCommand::UpsertCustomShelf {
+            shelf_id,
+            name,
+            kind,
+            rule,
+            book_hashes,
+            created_at_ms,
+        } => {
+            if !valid_canonical_uuid(shelf_id) {
+                return Err("无效的书架 ID".into());
+            }
+            let normalized_name = normalize_custom_shelf_name(name)?;
+            let existing = state.shelves.get(shelf_id);
+            if let Some(shelf) = existing {
+                if shelf.deleted.is_some() {
+                    return Err("自定义书架已删除".into());
+                }
+            } else if shelves::live_custom_shelf_count(&state.shelves) >= MAX_CUSTOM_SHELVES {
+                return Err(format!("自定义书架最多创建 {MAX_CUSTOM_SHELVES} 个"));
+            }
+            let normalized_rule = match kind {
+                CustomShelfKind::Smart => Some(normalize_smart_shelf_rule(
+                    rule.as_ref().unwrap_or(&SmartShelfRule::default()),
+                )),
+                CustomShelfKind::Manual => None,
+            };
+            let mut set_books = Vec::new();
+            if *kind == CustomShelfKind::Manual {
+                if let Some(raw_hashes) = book_hashes {
+                    let mut desired = HashSet::new();
+                    let mut ordered = Vec::new();
+                    for hash in raw_hashes {
+                        if !crate::linked_library::valid_content_hash(hash) {
+                            continue;
+                        }
+                        if !known_content_hashes.contains(hash) {
+                            continue;
+                        }
+                        if desired.insert(hash.clone()) {
+                            ordered.push(hash.clone());
+                            if ordered.len() >= MAX_CUSTOM_SHELF_BOOKS {
+                                break;
+                            }
+                        }
+                    }
+                    let current_books = existing.map(|s| &s.books);
+                    for hash in ordered {
+                        let already = current_books
+                            .and_then(|books| books.get(&hash))
+                            .is_some_and(|reg| reg.value);
+                        if !already {
+                            set_books.push((hash, true));
+                        }
+                    }
+                    if let Some(books) = current_books {
+                        for (hash, reg) in books {
+                            if reg.value && !desired.contains(hash) {
+                                set_books.push((hash.clone(), false));
+                            }
+                        }
+                    }
+                }
+            }
+            let created = existing
+                .map(|shelf| shelf.created_at_ms)
+                .unwrap_or_else(|| created_at_ms.unwrap_or(0).min(MAX_SAFE_COUNTER));
+            let unchanged = existing.is_some_and(|shelf| {
+                shelf.name.value == normalized_name
+                    && shelf.kind.value == *kind
+                    && (*kind != CustomShelfKind::Smart
+                        || shelf.rule.as_ref().map(|r| &r.value) == normalized_rule.as_ref())
+                    && set_books.is_empty()
+            });
+            if !unchanged {
+                mutations.push(Mutation::UpsertCustomShelf {
+                    shelf_id: shelf_id.clone(),
+                    name: normalized_name,
+                    kind: *kind,
+                    rule: normalized_rule,
+                    set_books,
+                    created_at_ms: created,
+                });
+            }
+        }
+        OrganizationCommand::SetCustomShelfBooks {
+            shelf_id,
+            content_hashes,
+            member,
+        } => {
+            if !valid_canonical_uuid(shelf_id) {
+                return Err("无效的书架 ID".into());
+            }
+            let shelf = match state.shelves.get(shelf_id) {
+                Some(shelf) if shelf.deleted.is_some() => return Err("自定义书架已删除".into()),
+                Some(shelf) if shelf.kind.value != CustomShelfKind::Manual => {
+                    return Err("智能书架不支持手动增删书籍".into())
+                }
+                Some(shelf) => shelf,
+                None => return Err("自定义书架不存在".into()),
+            };
+            let hashes = if *member {
+                require_known_books(content_hashes, known_content_hashes)?
+            } else {
+                dedupe_hashes(content_hashes)?.unwrap_or_default()
+            };
+            for content_hash in hashes {
+                let current = shelf.books.get(&content_hash).is_some_and(|reg| reg.value);
+                if current != *member {
+                    mutations.push(Mutation::SetCustomShelfBook {
+                        shelf_id: shelf_id.clone(),
+                        content_hash,
+                        member: *member,
+                    });
+                }
+            }
+        }
+        OrganizationCommand::DeleteCustomShelf { shelf_id } => {
+            if !valid_canonical_uuid(shelf_id) {
+                return Err("无效的书架 ID".into());
+            }
+            match state.shelves.get(shelf_id) {
+                Some(shelf) if shelf.deleted.is_some() => {}
+                Some(_) => mutations.push(Mutation::MarkCustomShelfDeleted {
+                    shelf_id: shelf_id.clone(),
+                }),
+                None => return Err("自定义书架不存在".into()),
+            }
+        }
     }
     Ok(mutations)
 }
@@ -1160,6 +1351,78 @@ pub fn apply_command(
                     value: folder_id,
                     stamp: stamp.clone(),
                 });
+            }
+            Mutation::UpsertCustomShelf {
+                shelf_id,
+                name,
+                kind,
+                rule,
+                set_books,
+                created_at_ms,
+            } => {
+                let entry = state.shelves.entry(shelf_id).or_insert_with(|| CustomShelfState {
+                    name: Register {
+                        value: name.clone(),
+                        stamp: stamp.clone(),
+                    },
+                    kind: Register {
+                        value: kind,
+                        stamp: stamp.clone(),
+                    },
+                    rule: None,
+                    books: BTreeMap::new(),
+                    created_at_ms,
+                    deleted: None,
+                });
+                if entry.name.value != name {
+                    entry.name = Register {
+                        value: name,
+                        stamp: stamp.clone(),
+                    };
+                }
+                if entry.kind.value != kind {
+                    entry.kind = Register {
+                        value: kind,
+                        stamp: stamp.clone(),
+                    };
+                }
+                if let Some(next_rule) = rule {
+                    if entry.rule.as_ref().map(|r| &r.value) != Some(&next_rule) {
+                        entry.rule = Some(Register {
+                            value: next_rule,
+                            stamp: stamp.clone(),
+                        });
+                    }
+                }
+                for (book_hash, member) in set_books {
+                    entry.books.insert(
+                        book_hash,
+                        Register {
+                            value: member,
+                            stamp: stamp.clone(),
+                        },
+                    );
+                }
+            }
+            Mutation::SetCustomShelfBook {
+                shelf_id,
+                content_hash,
+                member,
+            } => {
+                if let Some(shelf) = state.shelves.get_mut(&shelf_id) {
+                    shelf.books.insert(
+                        content_hash,
+                        Register {
+                            value: member,
+                            stamp: stamp.clone(),
+                        },
+                    );
+                }
+            }
+            Mutation::MarkCustomShelfDeleted { shelf_id } => {
+                if let Some(shelf) = state.shelves.get_mut(&shelf_id) {
+                    shelf.deleted = Some(stamp.clone());
+                }
             }
         }
     }

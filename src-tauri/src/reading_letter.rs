@@ -1,4 +1,7 @@
-use crate::portable_state::{PortableError, PortableResult};
+use crate::portable_state::{
+    ensure_installation_id_on_connection, valid_canonical_uuid, valid_content_hash, valid_date_key,
+    PortableError, PortableReadingActivity, PortableResult, ReadingActivityBucket,
+};
 use crate::portable_state_commands::{with_store, PortableStateManager};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -10,6 +13,7 @@ const KEY_LETTER_STATE: &str = "readingLetter:state";
 const KEY_LETTER_PREVIEW: &str = "readingLetter:preview";
 const MAX_DELTA_SECONDS: i64 = 180;
 const MIN_DELTA_SECONDS: i64 = 5;
+const MAX_DEVICE_DAY_SECONDS: i64 = 86_400;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -151,9 +155,12 @@ fn save_meta<T: Serialize>(conn: &Connection, key: &str, value: &T) -> PortableR
 }
 
 pub(crate) fn purge_books(conn: &Connection, removed: &BTreeSet<&str>) -> PortableResult<()> {
-    let mut delete = conn.prepare("DELETE FROM reading_activity WHERE book_hash = ?1")?;
+    let mut delete_devices =
+        conn.prepare("DELETE FROM reading_activity_devices WHERE book_hash = ?1")?;
+    let mut delete_legacy = conn.prepare("DELETE FROM reading_activity WHERE book_hash = ?1")?;
     for hash in removed {
-        delete.execute([hash])?;
+        delete_devices.execute([hash])?;
+        delete_legacy.execute([hash])?;
     }
     if let Some(mut meta) = load_meta_opt::<LetterMetaBlob>(conn, KEY_LETTER_META)? {
         meta.book_meta.retain(|hash, _| !removed.contains(hash.as_str()));
@@ -167,11 +174,151 @@ pub(crate) fn purge_books(conn: &Connection, removed: &BTreeSet<&str>) -> Portab
     Ok(())
 }
 
+/// Export all valid per-device reading-activity buckets for portable snapshots (`.epubsave`, cloud sync, LAN).
+pub(crate) fn export_portable_reading_activity(
+    conn: &Connection,
+) -> PortableResult<PortableReadingActivity> {
+    let mut out: PortableReadingActivity = BTreeMap::new();
+    let mut stmt = conn.prepare(
+        "SELECT device_id, date_key, book_hash, seconds, hours_json, first_minute, last_minute
+         FROM reading_activity_devices",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, i64>(3)?,
+            row.get::<_, String>(4)?,
+            row.get::<_, Option<i64>>(5)?,
+            row.get::<_, Option<i64>>(6)?,
+        ))
+    })?;
+    for row in rows {
+        let (device_id, date_key, book_hash, seconds, hours_raw, first_min, last_min) = row?;
+        if !valid_canonical_uuid(&device_id)
+            || !valid_content_hash(&book_hash)
+            || seconds <= 0
+            || !valid_date_key(&date_key)
+        {
+            continue;
+        }
+        let raw_hours: BTreeMap<String, i64> = serde_json::from_str(&hours_raw).unwrap_or_default();
+        let mut hours = BTreeMap::new();
+        for (h, s) in raw_hours {
+            if let Ok(parsed_h) = h.parse::<u8>() {
+                if parsed_h <= 23 && s > 0 {
+                    hours.insert(parsed_h.to_string(), (s.min(MAX_DEVICE_DAY_SECONDS)) as u64);
+                }
+            }
+        }
+        let first_minute = first_min
+            .filter(|m| (0..=1439).contains(m))
+            .map(|m| m as u16);
+        let last_minute = last_min
+            .filter(|m| (0..=1439).contains(m))
+            .map(|m| m as u16);
+        let (first_minute, last_minute) = match (first_minute, last_minute) {
+            (Some(f), Some(l)) if f > l => (Some(l), Some(f)),
+            pair => pair,
+        };
+        let bucket = ReadingActivityBucket {
+            seconds: (seconds.min(MAX_DEVICE_DAY_SECONDS)) as u64,
+            hours,
+            first_minute,
+            last_minute,
+        };
+        out.entry(device_id)
+            .or_default()
+            .entry(date_key)
+            .or_default()
+            .insert(book_hash, bucket);
+    }
+    Ok(out)
+}
+
+/// Merge incoming per-device G-Counter buckets into SQLite idempotently (element-wise max/min).
+pub(crate) fn merge_portable_reading_activity(
+    conn: &Connection,
+    incoming: &PortableReadingActivity,
+) -> PortableResult<()> {
+    if incoming.is_empty() {
+        return Ok(());
+    }
+    for (device_id, by_date) in incoming {
+        for (date_key, by_book) in by_date {
+            for (book_hash, inc) in by_book {
+                if inc.seconds == 0 {
+                    continue;
+                }
+                let existing: Option<(i64, String, Option<i64>, Option<i64>)> = conn
+                    .query_row(
+                        "SELECT seconds, hours_json, first_minute, last_minute
+                         FROM reading_activity_devices
+                         WHERE device_id = ?1 AND date_key = ?2 AND book_hash = ?3",
+                        params![device_id, date_key, book_hash],
+                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                    )
+                    .optional()?;
+                let (prev_sec, mut hours, prev_first, prev_last) = match existing {
+                    Some((s, h_raw, fm, lm)) => (
+                        s.max(0) as u64,
+                        serde_json::from_str::<BTreeMap<String, u64>>(&h_raw).unwrap_or_default(),
+                        fm.filter(|m| (0..=1439).contains(m)).map(|m| m as u16),
+                        lm.filter(|m| (0..=1439).contains(m)).map(|m| m as u16),
+                    ),
+                    None => (0, BTreeMap::new(), None, None),
+                };
+                for (hr, h_sec) in &inc.hours {
+                    if *h_sec > 0 {
+                        let slot = hours.entry(hr.clone()).or_insert(0);
+                        *slot = (*slot).max(*h_sec).min(MAX_DEVICE_DAY_SECONDS as u64);
+                    }
+                }
+                let merged_sec = prev_sec.max(inc.seconds).min(MAX_DEVICE_DAY_SECONDS as u64);
+                let merged_first = match (prev_first, inc.first_minute) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (Some(a), None) | (None, Some(a)) => Some(a),
+                    (None, None) => None,
+                };
+                let merged_last = match (prev_last, inc.last_minute) {
+                    (Some(a), Some(b)) => Some(a.max(b)),
+                    (Some(a), None) | (None, Some(a)) => Some(a),
+                    (None, None) => None,
+                };
+                let hours_json = serde_json::to_string(&hours)
+                    .map_err(|e| PortableError::storage_error(format!("无法序列化小时分布：{e}")))?;
+                conn.execute(
+                    "INSERT INTO reading_activity_devices(
+                         device_id, date_key, book_hash, seconds, hours_json, first_minute, last_minute
+                     )
+                     VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                     ON CONFLICT(device_id, date_key, book_hash) DO UPDATE SET
+                       seconds = excluded.seconds,
+                       hours_json = excluded.hours_json,
+                       first_minute = excluded.first_minute,
+                       last_minute = excluded.last_minute",
+                    params![
+                        device_id,
+                        date_key,
+                        book_hash,
+                        merged_sec as i64,
+                        hours_json,
+                        merged_first.map(i64::from),
+                        merged_last.map(i64::from),
+                    ],
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn load_snapshot(conn: &Connection) -> PortableResult<ReadingLetterSnapshot> {
     let mut days: BTreeMap<String, DayReadingRecord> = BTreeMap::new();
     let mut stmt = conn.prepare(
         "SELECT date_key, book_hash, seconds, hours_json, first_minute, last_minute
-         FROM reading_activity",
+         FROM reading_activity_devices",
     )?;
     let rows = stmt.query_map([], |row| {
         Ok((
@@ -227,12 +374,14 @@ pub fn record_delta(conn: &mut Connection, input: &RecordDeltaInput) -> Portable
         return Ok(());
     }
     let tx = conn.transaction()?;
+    let device_id = ensure_installation_id_on_connection(&tx)?;
 
     let existing: Option<(i64, String, Option<i64>, Option<i64>)> = tx
         .query_row(
             "SELECT seconds, hours_json, first_minute, last_minute
-             FROM reading_activity WHERE date_key = ?1 AND book_hash = ?2",
-            params![input.date_key, input.book_key],
+             FROM reading_activity_devices
+             WHERE device_id = ?1 AND date_key = ?2 AND book_hash = ?3",
+            params![&device_id, &input.date_key, &input.book_key],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
         .optional()?;
@@ -247,24 +396,29 @@ pub fn record_delta(conn: &mut Connection, input: &RecordDeltaInput) -> Portable
         None => (0, BTreeMap::new(), None, None),
     };
 
-    *hours.entry(input.hour_key.clone()).or_insert(0) += sec;
+    let next_sec = (prev_sec + sec).min(MAX_DEVICE_DAY_SECONDS);
+    let slot = hours.entry(input.hour_key.clone()).or_insert(0);
+    *slot = (*slot + sec).min(MAX_DEVICE_DAY_SECONDS);
     let hours_json = serde_json::to_string(&hours)
         .map_err(|e| PortableError::storage_error(format!("无法序列化小时分布：{e}")))?;
     let next_first = Some(prev_first.map_or(input.minute_of_day, |v| v.min(input.minute_of_day)));
     let next_last = Some(prev_last.map_or(input.minute_of_day, |v| v.max(input.minute_of_day)));
 
     tx.execute(
-        "INSERT INTO reading_activity(date_key, book_hash, seconds, hours_json, first_minute, last_minute)
-         VALUES(?1, ?2, ?3, ?4, ?5, ?6)
-         ON CONFLICT(date_key, book_hash) DO UPDATE SET
+        "INSERT INTO reading_activity_devices(
+             device_id, date_key, book_hash, seconds, hours_json, first_minute, last_minute
+         )
+         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)
+         ON CONFLICT(device_id, date_key, book_hash) DO UPDATE SET
            seconds = excluded.seconds,
            hours_json = excluded.hours_json,
            first_minute = excluded.first_minute,
            last_minute = excluded.last_minute",
         params![
+            device_id,
             input.date_key,
             input.book_key,
-            prev_sec + sec,
+            next_sec,
             hours_json,
             next_first,
             next_last,
@@ -494,6 +648,67 @@ mod tests {
                 assert_eq!(snap.log.book_meta["hash-a"].finished_month.as_deref(), Some("2026-10"));
                 assert_eq!(snap.state.paper_tone.as_deref(), Some("sepia"));
                 assert_eq!(snap.preview_mode.as_deref(), Some("monthly"));
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn multi_device_reading_activity_g_counter_sums_across_devices_and_is_idempotent() {
+        let mut store = PortableStore::open_in_memory().unwrap();
+        let hash = "a".repeat(64);
+        let dev_a = "00000000-0000-4000-8000-000000000001";
+        let dev_b = "00000000-0000-4000-8000-000000000002";
+
+        let incoming_a = BTreeMap::from([(
+            dev_a.to_string(),
+            BTreeMap::from([(
+                "2026-10-12".to_string(),
+                BTreeMap::from([(
+                    hash.clone(),
+                    ReadingActivityBucket {
+                        seconds: 300,
+                        hours: BTreeMap::from([("20".into(), 300)]),
+                        first_minute: Some(1200),
+                        last_minute: Some(1205),
+                    },
+                )]),
+            )]),
+        )]);
+        let incoming_b = BTreeMap::from([(
+            dev_b.to_string(),
+            BTreeMap::from([(
+                "2026-10-12".to_string(),
+                BTreeMap::from([(
+                    hash.clone(),
+                    ReadingActivityBucket {
+                        seconds: 450,
+                        hours: BTreeMap::from([("20".into(), 150), ("21".into(), 300)]),
+                        first_minute: Some(1240),
+                        last_minute: Some(1270),
+                    },
+                )]),
+            )]),
+        )]);
+
+        store
+            .with_connection_mut(|conn| {
+                merge_portable_reading_activity(conn, &incoming_a)?;
+                merge_portable_reading_activity(conn, &incoming_b)?;
+                // Repeating the exact same merge is idempotent (must not double-count!).
+                merge_portable_reading_activity(conn, &incoming_a)?;
+
+                let snap = load_snapshot(conn)?;
+                let day = &snap.log.days["2026-10-12"];
+                assert_eq!(day.books[&hash], 750);
+                assert_eq!(day.hours["20"], 450);
+                assert_eq!(day.hours["21"], 300);
+                assert_eq!(day.first_minute, Some(1200));
+                assert_eq!(day.last_minute, Some(1270));
+
+                let exported = export_portable_reading_activity(conn)?;
+                assert_eq!(exported[dev_a]["2026-10-12"][&hash].seconds, 300);
+                assert_eq!(exported[dev_b]["2026-10-12"][&hash].seconds, 450);
                 Ok(())
             })
             .unwrap();

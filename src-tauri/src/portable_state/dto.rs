@@ -372,6 +372,49 @@ pub struct PortableBook {
     pub notes: BTreeMap<String, Annotation<NoteValue>>,
 }
 
+pub const MAX_READING_ACTIVITY_BUCKETS: usize = 50_000;
+const MAX_READING_ACTIVITY_DAY_SECONDS: u64 = 86_400;
+
+/// Single device's monotonic reading-activity bucket for one (dateKey, bookHash).
+/// Only the owning `deviceId` ever increments its own bucket, so cross-device
+/// merges take element-wise max/min cleanly without double-counting or conflicts.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReadingActivityBucket {
+    pub seconds: u64,
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "deserialize_present_map"
+    )]
+    pub hours: BTreeMap<String, u64>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_present"
+    )]
+    pub first_minute: Option<u16>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_present"
+    )]
+    pub last_minute: Option<u16>,
+}
+
+/// Map: deviceId (canonical UUID) -> dateKey ("YYYY-MM-DD") -> bookHash (64-hex) -> bucket.
+pub type PortableReadingActivity =
+    BTreeMap<String, BTreeMap<String, BTreeMap<String, ReadingActivityBucket>>>;
+
+fn deserialize_present_map<'de, D, K, V>(deserializer: D) -> Result<BTreeMap<K, V>, D::Error>
+where
+    D: Deserializer<'de>,
+    K: Ord + Deserialize<'de>,
+    V: Deserialize<'de>,
+{
+    BTreeMap::<K, V>::deserialize(deserializer)
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PortableStateV3 {
@@ -385,6 +428,12 @@ pub struct PortableStateV3 {
         deserialize_with = "deserialize_present"
     )]
     pub preferences: Option<PortablePreferences>,
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "deserialize_present_map"
+    )]
+    pub reading_activity: PortableReadingActivity,
 }
 
 pub fn valid_canonical_uuid(value: &str) -> bool {
@@ -862,11 +911,113 @@ pub(super) fn source_schema_version(books: &std::collections::BTreeMap<String, P
     if books.values().any(|book| matches!(crate::document_formats::extension(&book.metadata.value.file_name).to_ascii_lowercase().as_str(), "txt" | "cbz" | "zip")) { 4 } else { 3 }
 }
 
+pub(crate) fn valid_date_key(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+        return false;
+    }
+    if !bytes
+        .iter()
+        .enumerate()
+        .all(|(i, b)| matches!(i, 4 | 7) || b.is_ascii_digit())
+    {
+        return false;
+    }
+    let Ok(month) = value[5..7].parse::<u8>() else {
+        return false;
+    };
+    let Ok(day) = value[8..10].parse::<u8>() else {
+        return false;
+    };
+    (1..=12).contains(&month) && (1..=31).contains(&day)
+}
+
+pub(super) fn validate_reading_activity(activity: &PortableReadingActivity) -> PortableResult<()> {
+    let mut bucket_count = 0usize;
+    for (device_id, by_date) in activity {
+        if !valid_canonical_uuid(device_id) {
+            return Err(PortableError::invalid_data(
+                "invalid-data：readingActivity 设备 ID 必须是规范 UUID",
+            ));
+        }
+        for (date_key, by_book) in by_date {
+            if !valid_date_key(date_key) {
+                return Err(PortableError::invalid_data(
+                    "invalid-data：readingActivity 日期键必须为 YYYY-MM-DD",
+                ));
+            }
+            for (book_hash, bucket) in by_book {
+                if !valid_content_hash(book_hash) {
+                    return Err(PortableError::invalid_data(
+                        "invalid-data：readingActivity 书籍键必须是 64 位小写内容指纹",
+                    ));
+                }
+                bucket_count += 1;
+                if bucket_count > MAX_READING_ACTIVITY_BUCKETS {
+                    return Err(PortableError::invalid_data(
+                        "invalid-data：readingActivity 记录条数超出上限",
+                    ));
+                }
+                if bucket.seconds == 0 || bucket.seconds > MAX_READING_ACTIVITY_DAY_SECONDS {
+                    return Err(PortableError::invalid_data(
+                        "invalid-data：readingActivity 单日时长超出合法范围",
+                    ));
+                }
+                for (hour_key, sec) in &bucket.hours {
+                    let Ok(hour) = hour_key.parse::<u8>() else {
+                        return Err(PortableError::invalid_data(
+                            "invalid-data：readingActivity 小时键无效",
+                        ));
+                    };
+                    if hour > 23
+                        || hour.to_string() != *hour_key
+                        || *sec == 0
+                        || *sec > MAX_READING_ACTIVITY_DAY_SECONDS
+                    {
+                        return Err(PortableError::invalid_data(
+                            "invalid-data：readingActivity 小时分布超出合法范围",
+                        ));
+                    }
+                }
+                if let Some(first) = bucket.first_minute {
+                    if first > 1439 {
+                        return Err(PortableError::invalid_data(
+                            "invalid-data：readingActivity firstMinute 超出范围",
+                        ));
+                    }
+                }
+                if let Some(last) = bucket.last_minute {
+                    if last > 1439 {
+                        return Err(PortableError::invalid_data(
+                            "invalid-data：readingActivity lastMinute 超出范围",
+                        ));
+                    }
+                }
+                if let (Some(first), Some(last)) = (bucket.first_minute, bucket.last_minute) {
+                    if first > last {
+                        return Err(PortableError::invalid_data(
+                            "invalid-data：readingActivity firstMinute 不能大于 lastMinute",
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn portable_schema_version(
     books: &std::collections::BTreeMap<String, PortableBook>,
     organization: &LibraryOrganization,
+    reading_activity: &PortableReadingActivity,
 ) -> u64 {
-    if organization.schema_version == crate::library_organization::ORGANIZATION_SCHEMA_VERSION {
+    if organization.schema_version == crate::library_organization::ORGANIZATION_SCHEMA_VERSION
+        || !organization.shelves.is_empty()
+        || !reading_activity.is_empty()
+    {
+        return 10;
+    }
+    if organization.schema_version == crate::library_organization::ORGANIZATION_V2_SCHEMA_VERSION {
         8.max(source_schema_version(books))
     } else {
         source_schema_version(books)
@@ -874,13 +1025,20 @@ pub(super) fn portable_schema_version(
 }
 
 pub fn validate_portable_state(state: &PortableStateV3) -> PortableResult<()> {
-    if !matches!(state.schema_version, 3 | 4 | 5 | 6 | 7 | 8 | 9) {
+    if !matches!(state.schema_version, 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10) {
         return Err(PortableError::invalid_data(
             "invalid-data：不支持的 portable schemaVersion",
         ));
     }
     if state.schema_version < source_schema_version(&state.books) {
         return Err(PortableError::invalid_data("原书格式或笔记数据需要较新的 portable schemaVersion"));
+    }
+    if (!state.organization.shelves.is_empty() || !state.reading_activity.is_empty())
+        && state.schema_version < 10
+    {
+        return Err(PortableError::invalid_data(
+            "自定义书架或跨设备阅读时长需要 portable schemaVersion 10",
+        ));
     }
     for (book_hash, book) in &state.books {
         if !valid_content_hash(book_hash) {
@@ -891,6 +1049,7 @@ pub fn validate_portable_state(state: &PortableStateV3) -> PortableResult<()> {
         validate_portable_book(book)?;
     }
     validate_organization(&state.organization)?;
+    validate_reading_activity(&state.reading_activity)?;
     if let Some(preferences) = &state.preferences {
         validate_preferences(preferences)?;
     }
@@ -950,7 +1109,7 @@ where
 
 fn validate_organization_wire(value: &Value) -> PortableResult<()> {
     let object = organization_object(value, "organization")?;
-    reject_unknown_keys(object, &["schemaVersion", "folders", "books"])?;
+    reject_unknown_keys(object, &["schemaVersion", "folders", "books", "shelves"])?;
     if let Some(folders) = object.get("folders") {
         let folders = organization_object(folders, "organization.folders")?;
         for (folder_id, folder) in folders {
@@ -984,6 +1143,38 @@ fn validate_organization_wire(value: &Value) -> PortableResult<()> {
             if let Some(folder_id) = book.get("folderId") {
                 if !folder_id.is_null() {
                     validate_register_wire(folder_id, "folderId")?;
+                }
+            }
+        }
+    }
+    if let Some(shelves) = object.get("shelves") {
+        let shelves = organization_object(shelves, "organization.shelves")?;
+        for (shelf_id, shelf) in shelves {
+            let shelf = organization_object(shelf, &format!("shelf {shelf_id}"))?;
+            reject_unknown_keys(
+                shelf,
+                &["name", "kind", "rule", "books", "createdAtMs", "deleted"],
+            )?;
+            if let Some(name) = shelf.get("name") {
+                validate_register_wire(name, "shelf.name")?;
+            }
+            if let Some(kind) = shelf.get("kind") {
+                validate_register_wire(kind, "shelf.kind")?;
+            }
+            if let Some(rule) = shelf.get("rule") {
+                if !rule.is_null() {
+                    validate_register_wire(rule, "shelf.rule")?;
+                }
+            }
+            if let Some(books) = shelf.get("books") {
+                let books = organization_object(books, "shelf.books")?;
+                for (hash, reg) in books {
+                    validate_register_wire(reg, &format!("shelf.books.{hash}"))?;
+                }
+            }
+            if let Some(deleted) = shelf.get("deleted") {
+                if !deleted.is_null() {
+                    validate_stamp_wire(deleted)?;
                 }
             }
         }
@@ -1409,7 +1600,7 @@ mod note_highlight_contract_tests {
         });
         let parsed = parse_portable_state_value(legacy).unwrap();
         assert_eq!(parsed.schema_version, 7);
-        assert_eq!(parsed.organization.schema_version, 2);
+        assert_eq!(parsed.organization.schema_version, 3);
         assert_eq!(parsed.organization.folders[folder].parent_id, None);
 
         let nested = json!({
@@ -1422,22 +1613,59 @@ mod note_highlight_contract_tests {
         });
         let parsed = parse_portable_state_value(nested).unwrap();
         assert_eq!(parsed.schema_version, 8);
+        assert_eq!(parsed.organization.schema_version, 3);
         assert_eq!(parsed.organization.folders[folder].parent_id.as_ref().unwrap().value, None);
 
         let mut future_org = json!({
-            "schemaVersion":8,
+            "schemaVersion":10,
             "books":{},
-            "organization":{"schemaVersion":2,"folders":{},"books":{}}
+            "organization":{"schemaVersion":3,"folders":{},"books":{}}
         });
-        future_org["organization"]["schemaVersion"] = json!(3);
+        future_org["organization"]["schemaVersion"] = json!(4);
         assert!(parse_portable_state_value(future_org).is_err());
         let mut future_state = json!({
-            "schemaVersion":8,
+            "schemaVersion":10,
             "books":{},
-            "organization":{"schemaVersion":2,"folders":{},"books":{}}
+            "organization":{"schemaVersion":3,"folders":{},"books":{}}
         });
-        future_state["schemaVersion"] = json!(10);
+        future_state["schemaVersion"] = json!(11);
         assert!(parse_portable_state_value(future_state).is_err());
+
+        // Custom shelves and readingActivity require PortableState v10.
+        let hash = "a".repeat(64);
+        let shelf = "00000000-0000-4000-8000-000000000020";
+        let v10 = json!({
+            "schemaVersion": 10,
+            "books": {},
+            "organization": {
+                "schemaVersion": 3,
+                "folders": {},
+                "books": {},
+                "shelves": {
+                    shelf: {
+                        "name": { "value": "名著", "stamp": { "deviceId": device, "counter": 1 } },
+                        "kind": { "value": "manual", "stamp": { "deviceId": device, "counter": 1 } },
+                        "createdAtMs": 1000,
+                        "books": { hash.clone(): { "value": true, "stamp": { "deviceId": device, "counter": 2 } } }
+                    }
+                }
+            },
+            "readingActivity": {
+                device: {
+                    "2026-10-12": {
+                        hash: { "seconds": 180, "hours": { "21": 180 }, "firstMinute": 1260, "lastMinute": 1263 }
+                    }
+                }
+            }
+        });
+        let parsed_v10 = parse_portable_state_value(v10.clone()).unwrap();
+        assert_eq!(parsed_v10.schema_version, 10);
+        assert_eq!(parsed_v10.organization.shelves.len(), 1);
+        assert_eq!(parsed_v10.reading_activity[device]["2026-10-12"][&"a".repeat(64)].seconds, 180);
+
+        let mut v9_with_v10_data = v10;
+        v9_with_v10_data["schemaVersion"] = json!(9);
+        assert!(parse_portable_state_value(v9_with_v10_data).is_err());
     }
 
     #[test]

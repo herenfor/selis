@@ -514,10 +514,15 @@ pub(crate) fn build_migration_plan(root: &Path) -> PortableResult<MigrationPlan>
         .map_err(PortableError::invalid_data)?;
     Ok(MigrationPlan {
         state: PortableStateV3 {
-            schema_version: super::dto::portable_schema_version(&books, &organization_state),
+            schema_version: super::dto::portable_schema_version(
+                &books,
+                &organization_state,
+                &Default::default(),
+            ),
             books,
             organization: organization_state,
             preferences: None,
+            reading_activity: Default::default(),
         },
         bindings,
         installation_id,
@@ -580,10 +585,15 @@ pub(crate) fn build_import_state(
         }
     }
     Ok(PortableStateV3 {
-        schema_version: super::dto::portable_schema_version(&books, organization),
+        schema_version: super::dto::portable_schema_version(
+            &books,
+            organization,
+            &Default::default(),
+        ),
         books,
         organization: organization.clone(),
         preferences: None,
+        reading_activity: Default::default(),
     })
 }
 

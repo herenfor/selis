@@ -162,7 +162,7 @@ fn own_cloud_history_survives_cache_loss_local_delete_and_reimport() {
         } }
     });
     let mut state = parse_portable_state_value(value.clone()).unwrap();
-    state.schema_version = 8;
+    state.schema_version = 10;
     value["preferences"] = json!({ "theme": "dark", "fontSizePx": 22.0 });
     let with_preferences = parse_portable_state_value(value).unwrap();
     let own = file(A, with_preferences.clone());
@@ -379,18 +379,18 @@ fn reused_remote_event_is_reconciled_without_discarding_devices() {
 fn source_formats_cloud_preserves_state_four_and_reads_old_three() {
     let hash = "a".repeat(64);
     let old = file(A, book(A, &hash, 20));
-    assert_eq!(parse_device(&old, SPACE, A).unwrap().state_schema_version, 8);
+    assert_eq!(parse_device(&old, SPACE, A).unwrap().state_schema_version, 10);
     let mut state = book(A, &hash, 40);
     state.schema_version = 4;
     state.books.get_mut(&hash).unwrap().metadata.value.file_name = "原始编码.txt".into();
     let bytes = file(A, state.clone());
     let parsed = parse_device(&bytes, SPACE, A).unwrap();
-    assert_eq!(parsed.state_schema_version,8);
-    state.schema_version = 8;
-    assert_eq!(parsed.state,state);
-    let mut future:serde_json::Value=serde_json::from_slice(&bytes).unwrap();
-    future["state"]["schemaVersion"]=json!(10);
-    assert_eq!(parse_device(&serde_json::to_vec(&future).unwrap(),SPACE,A).unwrap_err(),SyncError::UnsupportedSyncVersion);
+    assert_eq!(parsed.state_schema_version, 10);
+    state.schema_version = 10;
+    assert_eq!(parsed.state, state);
+    let mut future: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    future["state"]["schemaVersion"] = json!(11);
+    assert_eq!(parse_device(&serde_json::to_vec(&future).unwrap(), SPACE, A).unwrap_err(), SyncError::UnsupportedSyncVersion);
 }
 
 #[test]
@@ -402,8 +402,8 @@ fn fb2_cloud_uses_state_five_without_changing_the_outer_format() {
     let bytes = file(A, state.clone());
     let parsed = parse_device(&bytes, SPACE, A).unwrap();
     assert_eq!(parsed.format_version, 2);
-    assert_eq!(parsed.state_schema_version, 8);
-    state.schema_version = 8;
+    assert_eq!(parsed.state_schema_version, 10);
+    state.schema_version = 10;
     assert_eq!(parsed.state, state);
     let mut wrong: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     wrong["stateSchemaVersion"] = json!(4);
@@ -420,8 +420,8 @@ fn kindle_cloud_uses_state_seven_without_changing_the_outer_format() {
     let bytes = file(A, state.clone());
     let parsed = parse_device(&bytes, SPACE, A).unwrap();
     assert_eq!(parsed.format_version, 2);
-    assert_eq!(parsed.state_schema_version, 8);
-    state.schema_version = 8;
+    assert_eq!(parsed.state_schema_version, 10);
+    state.schema_version = 10;
     assert_eq!(parsed.state, state);
     let mut wrong: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     wrong["stateSchemaVersion"] = json!(6);
@@ -444,11 +444,118 @@ fn highlight_cloud_uses_state_six_without_changing_the_outer_format() {
     let bytes = file(A, state.clone());
     let parsed = parse_device(&bytes, SPACE, A).unwrap();
     assert_eq!(parsed.format_version, 2);
-    assert_eq!(parsed.state_schema_version, 8);
-    state.schema_version = 8;
+    assert_eq!(parsed.state_schema_version, 10);
+    state.schema_version = 10;
     assert_eq!(parsed.state, state);
     let mut wrong: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     wrong["stateSchemaVersion"] = json!(3);
     wrong["state"]["schemaVersion"] = json!(3);
     assert_eq!(parse_device(&serde_json::to_vec(&wrong).unwrap(), SPACE, A).unwrap_err(), SyncError::InvalidData);
+}
+
+#[test]
+fn v10_cloud_syncs_custom_shelves_and_per_device_reading_activity_with_c6_filter() {
+    use crate::library_organization::{CustomShelfKind, CustomShelfState, Register, Stamp};
+    use crate::portable_state::{select_local_import, ReadingActivityBucket};
+    use std::collections::BTreeMap;
+
+    let hash_a = "a".repeat(64);
+    let hash_b = "b".repeat(64);
+    let shelf_id = "00000000-0000-4000-8000-000000000050";
+
+    let mut state_a = book(A, &hash_a, 30);
+    state_a.organization.shelves.insert(
+        shelf_id.into(),
+        CustomShelfState {
+            name: Register {
+                value: "轻小说".into(),
+                stamp: Stamp { device_id: A.into(), counter: 1 },
+            },
+            kind: Register {
+                value: CustomShelfKind::Manual,
+                stamp: Stamp { device_id: A.into(), counter: 1 },
+            },
+            rule: None,
+            created_at_ms: 1_700_000_000_000,
+            books: BTreeMap::from([
+                (hash_a.clone(), Register { value: true, stamp: Stamp { device_id: A.into(), counter: 2 } }),
+                (hash_b.clone(), Register { value: true, stamp: Stamp { device_id: A.into(), counter: 2 } }),
+            ]),
+            deleted: None,
+        },
+    );
+    state_a.reading_activity.insert(
+        A.into(),
+        BTreeMap::from([(
+            "2026-10-12".into(),
+            BTreeMap::from([
+                (
+                    hash_a.clone(),
+                    ReadingActivityBucket {
+                        seconds: 120,
+                        hours: BTreeMap::from([("21".into(), 120)]),
+                        first_minute: Some(1260),
+                        last_minute: Some(1262),
+                    },
+                ),
+                (
+                    hash_b.clone(),
+                    ReadingActivityBucket {
+                        seconds: 60,
+                        hours: BTreeMap::from([("22".into(), 60)]),
+                        first_minute: Some(1320),
+                        last_minute: Some(1321),
+                    },
+                ),
+            ]),
+        )]),
+    );
+    state_a.schema_version = 10;
+    let bytes_a = file(A, state_a);
+
+    // Device B only holds hash_a locally (C6: hash_b is unbound locally).
+    let mut local_b = book(B, &hash_a, 20);
+    local_b.reading_activity.insert(
+        B.into(),
+        BTreeMap::from([(
+            "2026-10-12".into(),
+            BTreeMap::from([(
+                hash_a.clone(),
+                ReadingActivityBucket {
+                    seconds: 90,
+                    hours: BTreeMap::from([("21".into(), 90)]),
+                    first_minute: Some(1265),
+                    last_minute: Some(1266),
+                },
+            )]),
+        )]),
+    );
+    local_b.schema_version = 10;
+
+    let local_bound = BTreeSet::from([hash_a.clone()]);
+    let plan = plan_round(
+        &writer(B),
+        None,
+        &local_b,
+        &local_bound,
+        OwnRemote::Absent,
+        &[RemoteFile { installation_id: A, json: &bytes_a }],
+    )
+    .unwrap();
+    // Full cloud state preserves both devices' reading buckets and both hashes on the shelf.
+    assert_eq!(plan.full.schema_version, 10);
+    assert_eq!(plan.full.organization.shelves[shelf_id].books.len(), 2);
+    assert_eq!(plan.full.reading_activity[A]["2026-10-12"][&hash_a].seconds, 120);
+    assert_eq!(plan.full.reading_activity[A]["2026-10-12"][&hash_b].seconds, 60);
+    assert_eq!(plan.full.reading_activity[B]["2026-10-12"][&hash_a].seconds, 90);
+    // C6 local filter keeps the shelf and hash_a, but drops unbound hash_b from shelf books and reading activity.
+    assert!(plan.apply_to_local);
+    let filtered = select_local_import(&local_b, &plan.full, &local_bound, &BTreeSet::new()).unwrap().state;
+    let local_shelf = &filtered.organization.shelves[shelf_id];
+    assert_eq!(local_shelf.name.value, "轻小说");
+    assert!(local_shelf.books.contains_key(&hash_a));
+    assert!(!local_shelf.books.contains_key(&hash_b));
+    assert_eq!(filtered.reading_activity[A]["2026-10-12"].len(), 1);
+    assert!(filtered.reading_activity[A]["2026-10-12"].contains_key(&hash_a));
+    assert!(!filtered.reading_activity[A]["2026-10-12"].contains_key(&hash_b));
 }

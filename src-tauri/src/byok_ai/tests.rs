@@ -1,5 +1,5 @@
 use std::time::Duration;
-use super::config::{mask_key_hint, normalize_reasoning_effort, StoredConfig};
+use super::config::{mask_key_hint, StoredConfig};
 use super::protocol::{
     models_endpoint_url, parse_model_ids, protocol_endpoint_url, protocol_request_body,
     take_utf8_prefix, validate_base_url, validate_messages, ByokAiProtocol, ResolvedProtocol,

@@ -202,6 +202,28 @@ pub(crate) fn select_export_state(
             }
         }
     }
+    let shelves = match scope {
+        SaveExportScope::All => snapshot.organization.shelves.clone(),
+        SaveExportScope::Selected { .. } => snapshot
+            .organization
+            .shelves
+            .iter()
+            .filter_map(|(shelf_id, shelf)| {
+                let filtered_books: BTreeMap<_, _> = shelf
+                    .books
+                    .iter()
+                    .filter(|(hash, _)| selected.contains(hash.as_str()))
+                    .map(|(hash, reg)| (hash.clone(), reg.clone()))
+                    .collect();
+                if filtered_books.is_empty() {
+                    return None;
+                }
+                let mut scoped = shelf.clone();
+                scoped.books = filtered_books;
+                Some((shelf_id.clone(), scoped))
+            })
+            .collect(),
+    };
     let organization = LibraryOrganization {
         schema_version: snapshot.organization.schema_version,
         folders: match scope {
@@ -215,6 +237,30 @@ pub(crate) fn select_export_state(
                 .collect(),
         },
         books: organization_books,
+        shelves,
+    };
+    let reading_activity = match scope {
+        SaveExportScope::All => snapshot.reading_activity.clone(),
+        SaveExportScope::Selected { .. } => {
+            let mut out = crate::portable_state::PortableReadingActivity::new();
+            for (device_id, by_date) in &snapshot.reading_activity {
+                let mut dates = BTreeMap::new();
+                for (date_key, by_book) in by_date {
+                    let kept: BTreeMap<_, _> = by_book
+                        .iter()
+                        .filter(|(hash, _)| selected.contains(hash.as_str()))
+                        .map(|(hash, bucket)| (hash.clone(), bucket.clone()))
+                        .collect();
+                    if !kept.is_empty() {
+                        dates.insert(date_key.clone(), kept);
+                    }
+                }
+                if !dates.is_empty() {
+                    out.insert(device_id.clone(), dates);
+                }
+            }
+            out
+        }
     };
 
     let mut hashes: Vec<String> = books.keys().cloned().collect();
@@ -225,6 +271,7 @@ pub(crate) fn select_export_state(
             books,
             organization,
             preferences: snapshot.preferences.clone(),
+            reading_activity,
         },
         hashes,
     ))
@@ -791,6 +838,22 @@ pub(crate) fn validate_and_extract_with_expectation(
             {
                 return Err(SaveFileError::invalid_data(
                     "选书存档包含范围外或缺少祖先的文件夹",
+                ));
+            }
+            if incoming.organization.shelves.values().any(|shelf| {
+                shelf.books.is_empty() || shelf.books.keys().any(|hash| !scope_set.contains(hash))
+            }) {
+                return Err(SaveFileError::invalid_data(
+                    "选书存档包含范围外的自定义书架资料",
+                ));
+            }
+            if incoming.reading_activity.values().any(|by_date| {
+                by_date
+                    .values()
+                    .any(|by_book| by_book.keys().any(|hash| !scope_set.contains(hash)))
+            }) {
+                return Err(SaveFileError::invalid_data(
+                    "选书存档包含范围外的阅读时长资料",
                 ));
             }
         }

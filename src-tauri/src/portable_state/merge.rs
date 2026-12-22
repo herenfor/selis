@@ -5,7 +5,8 @@
 
 use super::dto::{
     self, safe_time, validate_clock, validate_portable_state, validate_stamp, Annotation,
-    PortableBook, PortableStateV3, ProgressState, Register, Stamp, Version,
+    PortableBook, PortableReadingActivity, PortableStateV3, ProgressState, ReadingActivityBucket,
+    Register, Stamp, Version,
 };
 use super::error::{PortableError, PortableResult};
 use serde::{Deserialize, Serialize};
@@ -351,6 +352,58 @@ pub fn merge_books(left: &PortableBook, right: &PortableBook) -> PortableResult<
     })
 }
 
+fn merge_reading_bucket(
+    left: &ReadingActivityBucket,
+    right: &ReadingActivityBucket,
+) -> ReadingActivityBucket {
+    let mut hours = left.hours.clone();
+    for (hour, sec) in &right.hours {
+        let entry = hours.entry(hour.clone()).or_insert(0);
+        *entry = (*entry).max(*sec);
+    }
+    let first_minute = match (left.first_minute, right.first_minute) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (Some(a), None) | (None, Some(a)) => Some(a),
+        (None, None) => None,
+    };
+    let last_minute = match (left.last_minute, right.last_minute) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (Some(a), None) | (None, Some(a)) => Some(a),
+        (None, None) => None,
+    };
+    ReadingActivityBucket {
+        seconds: left.seconds.max(right.seconds),
+        hours,
+        first_minute,
+        last_minute,
+    }
+}
+
+pub fn merge_reading_activity(
+    left: &PortableReadingActivity,
+    right: &PortableReadingActivity,
+) -> PortableReadingActivity {
+    let mut merged = left.clone();
+    for (device_id, by_date) in right {
+        let target_dates = merged.entry(device_id.clone()).or_default();
+        for (date_key, by_book) in by_date {
+            let target_books = target_dates.entry(date_key.clone()).or_default();
+            for (book_hash, bucket) in by_book {
+                match target_books.get(book_hash) {
+                    Some(existing) => {
+                        let joined = merge_reading_bucket(existing, bucket);
+                        target_books.insert(book_hash.clone(), joined);
+                    }
+                    None => {
+                        target_books.insert(book_hash.clone(), bucket.clone());
+                    }
+                }
+            }
+        }
+    }
+    merged
+}
+
 pub fn merge_portable_states(
     left: &PortableStateV3,
     right: &PortableStateV3,
@@ -372,8 +425,13 @@ pub fn merge_portable_states(
         &right.organization,
     )
     .map_err(PortableError::invalid_data)?;
+    let reading_activity = merge_reading_activity(&left.reading_activity, &right.reading_activity);
     Ok(PortableStateV3 {
-        schema_version: super::dto::portable_schema_version(&books, &organization),
+        schema_version: super::dto::portable_schema_version(
+            &books,
+            &organization,
+            &reading_activity,
+        ),
         books,
         organization,
         // Preferences have no merge clock in v3.  Keep the local explicit
@@ -383,6 +441,7 @@ pub fn merge_portable_states(
             (None, Some(preferences)) => Some(preferences.clone()),
             (None, None) => None,
         },
+        reading_activity,
     })
 }
 

@@ -567,3 +567,98 @@ fn file_review_conflicts_only_describe_the_imported_books() {
         .unwrap()
         .is_empty());
 }
+
+#[test]
+fn selected_export_scopes_custom_shelves_and_reading_activity() {
+    use crate::library_organization::{CustomShelfKind, CustomShelfState, Register, Stamp};
+    use crate::portable_state::ReadingActivityBucket;
+
+    let other_hash = "b".repeat(64);
+    let shelf_id = "00000000-0000-4000-8000-000000000070";
+    let empty_shelf_id = "00000000-0000-4000-8000-000000000071";
+    let mut full = test_state();
+    let other_book = full.books[HASH].clone();
+    full.books.insert(other_hash.clone(), other_book);
+    full.organization.shelves.insert(
+        shelf_id.into(),
+        CustomShelfState {
+            name: Register {
+                value: "合集".into(),
+                stamp: Stamp { device_id: A.into(), counter: 1 },
+            },
+            kind: Register {
+                value: CustomShelfKind::Manual,
+                stamp: Stamp { device_id: A.into(), counter: 1 },
+            },
+            rule: None,
+            created_at_ms: 1000,
+            books: BTreeMap::from([
+                (HASH.into(), Register { value: true, stamp: Stamp { device_id: A.into(), counter: 2 } }),
+                (other_hash.clone(), Register { value: true, stamp: Stamp { device_id: A.into(), counter: 2 } }),
+            ]),
+            deleted: None,
+        },
+    );
+    full.organization.shelves.insert(
+        empty_shelf_id.into(),
+        CustomShelfState {
+            name: Register {
+                value: "仅其它书".into(),
+                stamp: Stamp { device_id: A.into(), counter: 1 },
+            },
+            kind: Register {
+                value: CustomShelfKind::Manual,
+                stamp: Stamp { device_id: A.into(), counter: 1 },
+            },
+            rule: None,
+            created_at_ms: 2000,
+            books: BTreeMap::from([(
+                other_hash.clone(),
+                Register { value: true, stamp: Stamp { device_id: A.into(), counter: 2 } },
+            )]),
+            deleted: None,
+        },
+    );
+    full.reading_activity.insert(
+        A.into(),
+        BTreeMap::from([(
+            "2026-10-12".into(),
+            BTreeMap::from([
+                (
+                    HASH.into(),
+                    ReadingActivityBucket {
+                        seconds: 120,
+                        hours: BTreeMap::from([("20".into(), 120)]),
+                        first_minute: Some(1200),
+                        last_minute: Some(1202),
+                    },
+                ),
+                (
+                    other_hash.clone(),
+                    ReadingActivityBucket {
+                        seconds: 300,
+                        hours: BTreeMap::from([("21".into(), 300)]),
+                        first_minute: Some(1260),
+                        last_minute: Some(1265),
+                    },
+                ),
+            ]),
+        )]),
+    );
+    full.schema_version = 10;
+
+    let (scoped, hashes) = select_export_state(
+        &full,
+        &SaveExportScope::Selected {
+            book_hashes: vec![HASH.into()],
+        },
+    )
+    .unwrap();
+    assert_eq!(hashes, vec![HASH.to_string()]);
+    assert_eq!(scoped.organization.shelves.len(), 1);
+    assert!(scoped.organization.shelves.contains_key(shelf_id));
+    assert_eq!(scoped.organization.shelves[shelf_id].books.len(), 1);
+    assert!(scoped.organization.shelves[shelf_id].books.contains_key(HASH));
+    assert_eq!(scoped.reading_activity[A]["2026-10-12"].len(), 1);
+    assert!(scoped.reading_activity[A]["2026-10-12"].contains_key(HASH));
+}

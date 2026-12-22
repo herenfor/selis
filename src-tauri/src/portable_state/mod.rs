@@ -12,7 +12,8 @@ mod merge;
 mod repository;
 mod schema;
 pub(crate) use schema::open_sqlite;
-pub(crate) use repository::SHELF_MOVE_RECEIPT;
+pub(crate) use repository::{ensure_installation_id_on_connection, SHELF_MOVE_RECEIPT};
+pub(crate) use dto::valid_date_key;
 mod import_selection;
 mod local_books;
 
@@ -27,8 +28,8 @@ pub use dto::{
     validate_portable_state, validate_preferences, validate_progress, validate_progress_version,
     validate_stamp, validate_version_shape, Annotation, BookMetadata, BookmarkValue, LegacyLocator,
     LegacyMediaAnchor, Locator, LocatorTarget, MediaTag, ModernLocator, NoteStyle, NoteValue,
-    PortableBook,
-    PortablePreferences, PortableStateV3, Progress, ProgressState, ProgressValue, Register, Stamp,
+    PortableBook, PortablePreferences, PortableReadingActivity, PortableStateV3, Progress,
+    ProgressState, ProgressValue, ReadingActivityBucket, Register, Stamp,
     Theme, Version, MAX_ANCHOR_SNIPPET_CODE_POINTS, MAX_NOTE_CONTENT_CODE_POINTS,
     MAX_NOTE_SELECTED_CODE_POINTS, MAX_SAFE_COUNTER, TEXT_PROFILE,
 };
