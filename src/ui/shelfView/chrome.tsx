@@ -220,6 +220,33 @@ export interface ShelfBrandCustomShelvesProps {
   onEdit?(shelfId: string): void;
 }
 
+export interface ShelfBrandTitleFitInput {
+  /** Available horizontal budget for the shelf brand zone (px). */
+  readonly availableZoneWidth: number;
+  /** Optional CSS max-width applied to the switch button (Infinity when unconstrained). */
+  readonly switchMaxWidth?: number;
+  /** Width reserved for the private-shelf lock button and its gap (px). */
+  readonly lockReserveWidth?: number;
+  /** Width of non-title chrome when the title is visible (badge, padding, chevron, gaps; px). */
+  readonly fixedChromeWidth: number;
+  /** Width of one full-width CJK character (`1em` = computed font-size of `.shelf-brand-title`, px). */
+  readonly fullWidthCharPx: number;
+}
+
+/**
+ * Hide the shelf name when remaining space cannot fit one complete full-width
+ * CJK character, preventing half-clipped glyphs on narrow tablet/split layouts (#60).
+ */
+export function shouldHideShelfBrandTitle(input: ShelfBrandTitleFitInput): boolean {
+  if (!(input.availableZoneWidth > 0) || !(input.fullWidthCharPx > 0)) return false;
+  const zoneBudget = Math.max(0, input.availableZoneWidth - (input.lockReserveWidth ?? 0));
+  const effectiveBudget = input.switchMaxWidth !== undefined && Number.isFinite(input.switchMaxWidth)
+    ? Math.min(zoneBudget, input.switchMaxWidth)
+    : zoneBudget;
+  const availableTitleWidth = effectiveBudget - input.fixedChromeWidth;
+  return availableTitleWidth < Math.ceil(input.fullWidthCharPx);
+}
+
 /**
  * The shelf title. With other spaces or custom shelves available it is a
  * switcher: the menu lists the library, user-created custom/smart shelves, and
@@ -234,8 +261,12 @@ export function ShelfBrand(props: {
   const switcher = props.switcher;
   const customShelves = props.customShelves;
   const [open, setOpen] = useState(false);
+  const [titleHidden, setTitleHidden] = useState(false);
   const { present, closing } = useExitPresence(open);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const switchRef = useRef<HTMLButtonElement>(null);
+  const titleRef = useRef<HTMLSpanElement>(null);
+  const shownChromeRef = useRef<{ padX: number; gap: number; chevronW: number } | null>(null);
   useDismissLayer(open, () => setOpen(false));
   useEffect(() => {
     if (!open) return;
@@ -260,17 +291,126 @@ export function ShelfBrand(props: {
     : activeCustom
       ? activeCustom.name
       : t("shelfMain.brand");
+  const hasSpaces = Boolean(switcher && switcher.spaces.length > 0);
+  const isSwitcher = hasSpaces || Boolean(customShelves);
+
+  useLayoutEffect(() => {
+    const zone = wrapRef.current;
+    const titleEl = titleRef.current;
+    const view = zone?.ownerDocument?.defaultView;
+    if (!zone || !titleEl || !view || typeof view.getComputedStyle !== "function") return;
+
+    const readStyle = (el: Element): CSSStyleDeclaration => view.getComputedStyle(el);
+    const isElement = (node: Element): node is HTMLElement =>
+      typeof (node as HTMLElement).getBoundingClientRect === "function";
+
+    const measure = () => {
+      const parent = zone.parentElement;
+      const zoneRect = zone.getBoundingClientRect();
+      let availableZoneWidth = zoneRect.width;
+      if (parent) {
+        const parentRect = parent.getBoundingClientRect();
+        const parentCs = readStyle(parent);
+        const padL = parseFloat(parentCs.paddingLeft) || 0;
+        const padR = parseFloat(parentCs.paddingRight) || 0;
+        const parentInner = Math.max(0, parentRect.width - padL - padR);
+        const colGap = parseFloat(parentCs.columnGap) || parseFloat(parentCs.gap) || 0;
+        const isGrid = String(parentCs.display ?? "").includes("grid");
+        const sameRowSiblings: HTMLElement[] = [];
+        for (const child of Array.from(parent.children)) {
+          if (child === zone || !isElement(child)) continue;
+          const r = child.getBoundingClientRect();
+          if (r.width <= 0 || r.height <= 0) continue;
+          if (r.bottom > zoneRect.top + 1 && r.top < zoneRect.bottom - 1) {
+            sameRowSiblings.push(child);
+          }
+        }
+        if (sameRowSiblings.length === 0) {
+          availableZoneWidth = parentInner;
+        } else if (isGrid && sameRowSiblings.length >= 2) {
+          // Wide 3-column desktop bar (`brand | search | actions`): brand is unconstrained (`auto`).
+          availableZoneWidth = Math.max(zoneRect.width, parentInner);
+        } else {
+          let siblingsWidth = 0;
+          for (const sibling of sameRowSiblings) siblingsWidth += sibling.getBoundingClientRect().width;
+          availableZoneWidth = Math.max(0, parentInner - siblingsWidth - colGap * sameRowSiblings.length);
+        }
+      }
+
+      const fullWidthCharPx = parseFloat(readStyle(titleEl).fontSize) || 16;
+      const badgeEl = zone.querySelector<HTMLElement>(".shelf-logo-badge");
+      const badgeW = badgeEl?.getBoundingClientRect().width || 32;
+      const lockEl = zone.querySelector<HTMLElement>(".shelf-space-lock");
+      const zoneCs = readStyle(zone);
+      const zoneGap = parseFloat(zoneCs.columnGap) || parseFloat(zoneCs.gap) || 6;
+      const lockReserveWidth = lockEl ? (lockEl.getBoundingClientRect().width + zoneGap) : 0;
+
+      let switchMaxWidth = Number.POSITIVE_INFINITY;
+      let fixedChromeWidth: number;
+      const switchEl = switchRef.current;
+      if (isSwitcher && switchEl) {
+        const switchCs = readStyle(switchEl);
+        const parsedMax = parseFloat(switchCs.maxWidth);
+        if (Number.isFinite(parsedMax) && parsedMax > 0) switchMaxWidth = parsedMax;
+
+        // Capture shown-state chrome geometry so hiding/showing never creates oscillation.
+        if (zone.getAttribute("data-title-hidden") !== "true") {
+          const padX = (parseFloat(switchCs.paddingLeft) || 0) + (parseFloat(switchCs.paddingRight) || 0);
+          const gap = parseFloat(switchCs.columnGap) || parseFloat(switchCs.gap) || 10;
+          const chevronEl = Array.from(switchEl.children).find(
+            (child): child is HTMLElement => isElement(child) && child.classList.contains("shelf-svg-icon"),
+          );
+          const chevronW = chevronEl && readStyle(chevronEl).display !== "none"
+            ? (chevronEl.getBoundingClientRect().width || 14)
+            : 0;
+          shownChromeRef.current = { padX, gap, chevronW };
+        }
+        const chrome = shownChromeRef.current ?? { padX: 12, gap: 10, chevronW: isPrivate ? 0 : 14 };
+        fixedChromeWidth = chrome.padX + badgeW + chrome.gap + (chrome.chevronW > 0 ? chrome.chevronW + chrome.gap : 0);
+      } else {
+        fixedChromeWidth = badgeW + zoneGap;
+      }
+
+      const hide = shouldHideShelfBrandTitle({
+        availableZoneWidth,
+        switchMaxWidth,
+        lockReserveWidth,
+        fixedChromeWidth,
+        fullWidthCharPx,
+      });
+      setTitleHidden((prev) => (prev === hide ? prev : hide));
+    };
+
+    measure();
+    if (typeof ResizeObserver === "undefined") {
+      view.addEventListener("resize", measure);
+      return () => view.removeEventListener("resize", measure);
+    }
+    const observer = new ResizeObserver(measure);
+    observer.observe(zone);
+    if (zone.parentElement) {
+      observer.observe(zone.parentElement);
+      for (const child of Array.from(zone.parentElement.children)) {
+        if (child !== zone && isElement(child)) observer.observe(child);
+      }
+    }
+    view.addEventListener("resize", measure);
+    return () => {
+      observer.disconnect();
+      view.removeEventListener("resize", measure);
+    };
+  }, [isSwitcher, isPrivate, title]);
+
   const badge = (
     <div className="shelf-logo-badge" aria-hidden="true">
       {isPrivate ? <LockIcon logo /> : activeCustom ? <ShelfIcon /> : <BookLogoIcon />}
     </div>
   );
-  const hasSpaces = Boolean(switcher && switcher.spaces.length > 0);
   if (!hasSpaces && !customShelves) {
     return (
-      <div className="shelf-brand-zone-zen">
+      <div className="shelf-brand-zone-zen" ref={wrapRef} data-title-hidden={titleHidden ? "true" : undefined}>
         {badge}
-        <span className="shelf-brand-title" title={title}>{title}</span>
+        <span className="shelf-brand-title" ref={titleRef} title={title}>{title}</span>
       </div>
     );
   }
@@ -304,12 +444,12 @@ export function ShelfBrand(props: {
     );
   };
   return (
-    <div className="shelf-brand-zone-zen shelf-space-zone" ref={wrapRef}>
-      <button className="shelf-space-switch" type="button" aria-haspopup="menu" aria-expanded={open}
+    <div className="shelf-brand-zone-zen shelf-space-zone" ref={wrapRef} data-title-hidden={titleHidden ? "true" : undefined}>
+      <button ref={switchRef} className="shelf-space-switch" type="button" aria-haspopup="menu" aria-expanded={open}
         aria-label={t("shelfMain.space.switch")} title={title}
         disabled={props.disabled} onClick={() => setOpen((value) => !value)}>
         {badge}
-        <span className="shelf-brand-title">{title}</span>
+        <span className="shelf-brand-title" ref={titleRef}>{title}</span>
         <ChevronDownIcon />
       </button>
       {isPrivate && switcher && (
