@@ -50,6 +50,7 @@ const PHASE: Readonly<Record<CloudBookUploadPhase, PlainMessageKey>> = {
   preparing: "cloudSync.upload.phase.preparing",
   checking: "cloudSync.upload.phase.checking",
   uploading: "cloudSync.upload.phase.uploading",
+  retrying: "cloudSync.upload.phase.retrying",
   verifying: "cloudSync.upload.phase.verifying",
   publishing: "cloudSync.upload.phase.publishing",
 };
@@ -117,4 +118,9 @@ export function formatUploadBytes(bytes: number): string {
     unit++;
   }
   return `${unit === 0 ? value : value.toFixed(value >= 100 ? 0 : 1)} ${units[unit]}`;
+}
+
+export function formatTransferSpeed(bytesPerSec: number): string {
+  if (!Number.isFinite(bytesPerSec) || bytesPerSec <= 0) return "";
+  return `${formatUploadBytes(bytesPerSec)}/s`;
 }

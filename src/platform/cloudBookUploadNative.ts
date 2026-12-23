@@ -7,7 +7,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
  * DTO shapes. A rejected command carries the cloud sync Failure shape.
  */
 
-export type CloudBookUploadPhase = "preparing" | "checking" | "uploading" | "verifying" | "publishing";
+export type CloudBookUploadPhase = "preparing" | "checking" | "uploading" | "retrying" | "verifying" | "publishing";
 export type CloudBookUploadStatus = "completed" | "partial" | "cancelled" | "stopped";
 export type CloudBookUploadOutcome = "uploaded" | "already-present" | "failed" | "cancelled" | "not-attempted";
 

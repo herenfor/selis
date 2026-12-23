@@ -158,6 +158,16 @@ describe("cloud sync triggers", () => {
     stop();
     visibility.state = "visible";
   });
+
+  it("syncs true foreground on desktop startup so a hidden boot or reload never leaves Rust stuck in background", async () => {
+    runtime.platform = "windows";
+    visibility.state = "visible";
+    const stop = startCloudSync({ onLibraryChanged: () => undefined });
+    await flush();
+    expect(calls()[0]).toEqual(["cloud_sync_set_context", { context: { foreground: true, interactionBusy: false } }]);
+    expect(calls()[1]).toEqual(["cloud_sync_trigger", { reason: "startup" }]);
+    stop();
+  });
 });
 
 describe("cloud sync failure text", () => {

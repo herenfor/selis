@@ -9,6 +9,9 @@ use super::*;
 /// Bytes kept free on the library drive beyond the books themselves.
 const FREE_SPACE_MARGIN: u64 = 64 * 1024 * 1024;
 const MAX_NAME_CHARS: usize = 120;
+/// Cap UTF-8 bytes so CJK titles never exceed POSIX/Android's 255-byte filename
+/// limit even after collision suffixes like ` (999).epub` or `.tmp`.
+const MAX_NAME_BYTES: usize = 180;
 const RESERVED_STEMS: [&str; 22] = [
     "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
     "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
@@ -34,8 +37,14 @@ pub(crate) fn library_file_name(original: &str, title: &str) -> String {
                 }
             })
             .collect();
-        let cleaned: String = cleaned.chars().take(MAX_NAME_CHARS).collect();
-        let cleaned = cleaned
+        let mut truncated = String::new();
+        for ch in cleaned.chars().take(MAX_NAME_CHARS) {
+            if truncated.len() + ch.len_utf8() > MAX_NAME_BYTES {
+                break;
+            }
+            truncated.push(ch);
+        }
+        let cleaned = truncated
             .trim()
             .trim_end_matches(['.', ' '])
             .trim_start_matches('.')
@@ -373,13 +382,17 @@ mod tests {
         assert_eq!(library_file_name("CON.notes.epub", "x"), "CON_.notes.epub");
         assert_eq!(library_file_name("???.epub", "书名"), "书名.epub");
         assert_eq!(library_file_name("", ""), "book.epub");
-        let long = "长".repeat(300);
+        let long_ascii = "a".repeat(300);
         assert_eq!(
-            library_file_name(&format!("{long}.epub"), "x")
+            library_file_name(&format!("{long_ascii}.epub"), "x")
                 .chars()
                 .count(),
             MAX_NAME_CHARS + ".epub".len()
         );
+        let long_cjk = "长".repeat(300);
+        let cjk_name = library_file_name(&format!("{long_cjk}.epub"), "x");
+        assert!(cjk_name.ends_with(".epub"));
+        assert!(cjk_name.len() <= MAX_NAME_BYTES + ".epub".len());
         for name in ["a.epub", "a.txt", "贵族 01 (2).epub"] {
             assert!(valid_library_file_name(name), "{name}");
         }

@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode, type RefObject } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { CloudBookUploadItem, CloudBookUploadPreviewBook, CloudBookUploadResult } from "../../platform/cloudBookUploadNative";
 import { getRuntimeCapabilities } from "../../platform/runtimeCapabilities";
 import { useUiText } from "../localization/UiLanguageProvider";
@@ -24,7 +24,7 @@ import {
   useCloudBookUpload,
   type CloudBookUploadPanel as PanelState,
 } from "./cloudBookUploadStore";
-import { formatUploadBytes, uploadFailureText, uploadPhaseText, uploadReasonText, uploadResultTitle } from "./cloudBookUploadText";
+import { formatTransferSpeed, formatUploadBytes, uploadFailureText, uploadPhaseText, uploadReasonText, uploadResultTitle } from "./cloudBookUploadText";
 import { refreshCloudSyncStatus, useCloudSync } from "./cloudSyncStore";
 import "./cloudBookUpload.css";
 
@@ -134,10 +134,49 @@ function Confirm({ panel, onOpenSync }: { panel: Extract<PanelState, { kind: "co
   </>;
 }
 
+function useTransferSpeed(jobId: string, bytes: number, active: boolean): number {
+  const [speed, setSpeed] = useState(0);
+  const sampleRef = useRef<{ jobId: string; bytes: number; at: number; speed: number } | null>(null);
+  useEffect(() => {
+    const now = Date.now();
+    const prev = sampleRef.current;
+    if (!active) {
+      sampleRef.current = { jobId, bytes, at: now, speed: 0 };
+      setSpeed(0);
+      return;
+    }
+    if (!prev || prev.jobId !== jobId || bytes < prev.bytes) {
+      sampleRef.current = { jobId, bytes, at: now, speed: 0 };
+      setSpeed(0);
+      return;
+    }
+    const elapsed = now - prev.at;
+    if (bytes > prev.bytes && elapsed >= 200) {
+      const instant = ((bytes - prev.bytes) * 1000) / elapsed;
+      const smoothed = prev.speed > 0 ? prev.speed * 0.65 + instant * 0.35 : instant;
+      sampleRef.current = { jobId, bytes, at: now, speed: smoothed };
+      setSpeed(smoothed);
+    }
+  }, [jobId, bytes, active]);
+  return speed;
+}
+
 function Running({ panel }: { panel: Extract<PanelState, { kind: "running" }> }) {
   const { t } = useUiText();
+  const [confirmStop, setConfirmStop] = useState(false);
   const progress = panel.progress;
   const name = progress ? panel.titles.get(progress.contentHash) ?? "" : "";
+  const speed = useTransferSpeed(
+    panel.jobId,
+    progress?.batchSent ?? 0,
+    !panel.canceling && progress?.phase === "uploading",
+  );
+  const speedText = formatTransferSpeed(speed);
+  useEffect(() => {
+    if (!confirmStop || panel.canceling) return;
+    const timer = window.setTimeout(() => setConfirmStop(false), 4000);
+    return () => window.clearTimeout(timer);
+  }, [confirmStop, panel.canceling]);
   return <>
     <div className="cloud-upload-card">
       <div className="cloud-upload-kv">
@@ -153,7 +192,9 @@ function Running({ panel }: { panel: Extract<PanelState, { kind: "running" }> })
     <div className="cloud-upload-card">
       <div className="cloud-upload-kv is-small">
         <span>{t("cloudSync.upload.batch")}</span>
-        <span className="cloud-upload-num">{`${formatUploadBytes(progress?.batchSent ?? 0)} / ${formatUploadBytes(progress?.batchTotal ?? 0)}`}</span>
+        <span className="cloud-upload-num">
+          {`${formatUploadBytes(progress?.batchSent ?? 0)} / ${formatUploadBytes(progress?.batchTotal ?? 0)}${speedText ? ` · ${speedText}` : ""}`}
+        </span>
       </div>
       <Bar value={progress?.batchSent ?? 0} total={progress?.batchTotal ?? 0} />
     </div>
@@ -166,8 +207,22 @@ function Running({ panel }: { panel: Extract<PanelState, { kind: "running" }> })
     </p>
     <div className="cloud-upload-actions">
       <button type="button" className="ui-btn" onClick={collapseCloudBookUpload}>{t("cloudSync.upload.collapse")}</button>
-      <button type="button" className="ui-btn" disabled={panel.canceling} onClick={cancelCloudBookUpload}>
-        {panel.canceling ? t("cloudSync.upload.canceling") : t("cloudSync.upload.stop")}
+      <button
+        type="button"
+        className={`ui-btn${confirmStop && !panel.canceling ? " is-danger" : ""}`}
+        disabled={panel.canceling}
+        onClick={() => {
+          if (confirmStop) {
+            setConfirmStop(false);
+            cancelCloudBookUpload();
+          } else {
+            setConfirmStop(true);
+          }
+        }}
+      >
+        {panel.canceling
+          ? t("cloudSync.upload.canceling")
+          : t(confirmStop ? "cloudSync.upload.stopConfirm" : "cloudSync.upload.stop")}
       </button>
     </div>
   </>;

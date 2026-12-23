@@ -15,8 +15,8 @@ use super::{
     commands, engine,
     model::{Failure, FailureCode, Result},
     remote::{
-        Cancel, Capabilities, HashCheck, RemoteError, RemoteErrorCode, RemotePath, SyncRemote,
-        WebDavRemote,
+        is_transient_retryable, wait_retry_backoff, Cancel, Capabilities, HashCheck, RemoteError,
+        RemoteErrorCode, RemotePath, SyncRemote, WebDavRemote, MAX_TRANSIENT_RETRIES,
     },
     secrets,
     storage::Disk,
@@ -1038,18 +1038,28 @@ pub(super) async fn list_shard(
     shard: &str,
     cancel: &Cancel,
 ) -> std::result::Result<BTreeMap<String, Option<u64>>, RemoteError> {
-    let path = match shard_path(shard) {
-        Ok(path) => path,
-        Err(error) => return Err(error),
-    };
-    match remote.list(&path, cancel).await {
-        Ok(entries) => Ok(entries
-            .into_iter()
-            .filter(|entry| !entry.is_collection)
-            .map(|entry| (entry.name, entry.size))
-            .collect()),
-        Err(error) if error.code == RemoteErrorCode::NotFound => Ok(BTreeMap::new()),
-        Err(error) => Err(error),
+    let path = shard_path(shard)?;
+    let mut attempt = 0usize;
+    loop {
+        match remote.list(&path, cancel).await {
+            Ok(entries) => {
+                return Ok(entries
+                    .into_iter()
+                    .filter(|entry| !entry.is_collection)
+                    .map(|entry| (entry.name, entry.size))
+                    .collect())
+            }
+            Err(error) if error.code == RemoteErrorCode::NotFound => return Ok(BTreeMap::new()),
+            Err(error)
+                if is_transient_retryable(error.code) && attempt < MAX_TRANSIENT_RETRIES =>
+            {
+                if !wait_retry_backoff(attempt, error.retry_after_seconds, cancel).await {
+                    return Err(RemoteError::new(RemoteErrorCode::Cancelled));
+                }
+                attempt += 1;
+            }
+            Err(error) => return Err(error),
+        }
     }
 }
 
@@ -1280,6 +1290,28 @@ fn cancelled_result(
     }
 }
 
+async fn create_collection_with_retry(
+    remote: &WebDavRemote,
+    path: &RemotePath,
+    cancel: &Cancel,
+) -> std::result::Result<(), RemoteError> {
+    let mut attempt = 0usize;
+    loop {
+        match remote.create_collection(path, cancel).await {
+            Ok(_) => return Ok(()),
+            Err(error)
+                if is_transient_retryable(error.code) && attempt < MAX_TRANSIENT_RETRIES =>
+            {
+                if !wait_retry_backoff(attempt, error.retry_after_seconds, cancel).await {
+                    return Err(RemoteError::new(RemoteErrorCode::Cancelled));
+                }
+                attempt += 1;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
 async fn ensure_shard(
     remote: &WebDavRemote,
     shard: &str,
@@ -1290,12 +1322,10 @@ async fn ensure_shard(
         return Ok(());
     }
     let books = RemotePath::new("books").map_err(remote_failure)?;
-    remote
-        .create_collection(&books, cancel)
+    create_collection_with_retry(remote, &books, cancel)
         .await
         .map_err(remote_failure)?;
-    remote
-        .create_collection(&shard_path(shard).map_err(remote_failure)?, cancel)
+    create_collection_with_retry(remote, &shard_path(shard).map_err(remote_failure)?, cancel)
         .await
         .map_err(remote_failure)?;
     created.insert(shard.to_string());
@@ -1371,26 +1401,48 @@ async fn run_upload<R: Runtime>(
         ));
     }
 
-    match engine::read_space(remote, cancel).await {
-        Ok(Some(space)) if space.space_id == space_id => {}
-        Ok(_) => {
-            return Ok(stopped_result(
-                &job.job_id,
-                connection_id,
-                &plans,
-                "space-mismatch",
-                cleanup_pending,
-            ))
+    let mut space_attempt = 0usize;
+    loop {
+        match engine::read_space(remote, cancel).await {
+            Ok(Some(space)) if space.space_id == space_id => break,
+            Ok(_) => {
+                return Ok(stopped_result(
+                    &job.job_id,
+                    connection_id,
+                    &plans,
+                    "space-mismatch",
+                    cleanup_pending,
+                ))
+            }
+            Err(error) if error.code == FailureCode::Cancelled => {
+                return Ok(cancelled_result(
+                    &job.job_id,
+                    connection_id,
+                    &plans,
+                    cleanup_pending,
+                ))
+            }
+            Err(error) => {
+                let retryable = error
+                    .remote
+                    .as_ref()
+                    .is_some_and(|r| is_transient_retryable(r.code));
+                if retryable && space_attempt < MAX_TRANSIENT_RETRIES {
+                    let retry_after = error.remote.as_ref().and_then(|r| r.retry_after_seconds);
+                    if !wait_retry_backoff(space_attempt, retry_after, cancel).await {
+                        return Ok(cancelled_result(
+                            &job.job_id,
+                            connection_id,
+                            &plans,
+                            cleanup_pending,
+                        ));
+                    }
+                    space_attempt += 1;
+                    continue;
+                }
+                return Err(error);
+            }
         }
-        Err(error) if error.code == FailureCode::Cancelled => {
-            return Ok(cancelled_result(
-                &job.job_id,
-                connection_id,
-                &plans,
-                cleanup_pending,
-            ))
-        }
-        Err(error) => return Err(error),
     }
 
     if !connection_current(app, connection_id).await {
@@ -1558,10 +1610,15 @@ async fn run_upload<R: Runtime>(
 
         let shard = shard_name(&plan.content_hash).to_string();
         if let Err(error) = ensure_shard(remote, &shard, &mut created, cancel).await {
-            if error.stop {
-                stop_code = Some(error.code.clone());
+            if error.code == "cancelled" {
+                cancelled = true;
+                items.push(item_for(plan, "cancelled", None));
+            } else {
+                if error.stop {
+                    stop_code = Some(error.code.clone());
+                }
+                items.push(item_for(plan, "failed", Some(error.code)));
             }
-            items.push(item_for(plan, "failed", Some(error.code)));
             processed_bytes = processed_bytes.saturating_add(plan.bytes);
             continue;
         }
@@ -1571,8 +1628,33 @@ async fn run_upload<R: Runtime>(
             processed_bytes = processed_bytes.saturating_add(plan.bytes);
             continue;
         }
-        progress.emit("uploading", 0, true);
-        let upload = upload_stream(remote, app, plan, &pending_path, cancel, &progress).await;
+        let mut upload_attempt = 0usize;
+        let upload = loop {
+            progress.emit("uploading", 0, true);
+            match upload_stream(remote, app, plan, &pending_path, cancel, &progress).await {
+                Ok(()) => break Ok(()),
+                Err(error)
+                    if matches!(
+                        error.code.as_str(),
+                        "rate-limited" | "locked" | "timeout" | "network" | "server-error"
+                    ) && upload_attempt < MAX_TRANSIENT_RETRIES =>
+                {
+                    let _ = delete_own_pending(remote, &pending_path).await;
+                    progress.emit("retrying", 0, true);
+                    if !wait_retry_backoff(upload_attempt, None, cancel).await {
+                        break Err(BookFailure::local("cancelled"));
+                    }
+                    if !connection_current(app, connection_id).await {
+                        break Err(BookFailure {
+                            code: "connection-changed".into(),
+                            stop: true,
+                        });
+                    }
+                    upload_attempt += 1;
+                }
+                Err(error) => break Err(error),
+            }
+        };
         if let Err(error) = upload {
             let deleted = delete_own_pending(remote, &pending_path).await;
             if deleted {
@@ -1676,6 +1758,9 @@ async fn run_upload<R: Runtime>(
                 }
                 if complete {
                     items.push(item_for(plan, "already-present", None));
+                } else if error.code == RemoteErrorCode::Cancelled {
+                    cancelled = true;
+                    items.push(item_for(plan, "cancelled", None));
                 } else {
                     let failure = remote_failure(error);
                     if failure.stop {

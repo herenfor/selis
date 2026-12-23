@@ -8,11 +8,20 @@
   display: grid;
   place-items: center;
   padding: 24px;
+}
+
+.cloud-upload-backdrop::before {
+  content: "";
+  position: fixed;
+  inset: 0;
   background: rgba(15, 23, 42, 0.42);
   animation: var(--scrim-enter);
+  pointer-events: none;
 }
 
 .cloud-upload-panel {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -22,7 +31,7 @@
   overflow: hidden;
   border: var(--hairline) solid var(--panel-border);
   border-radius: var(--r-xl);
-  background: var(--panel-bg);
+  background: var(--panel-surface, var(--panel-bg));
   color: var(--fg);
   font-family: var(--font-ui);
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.28);
@@ -73,6 +82,11 @@
   gap: 12px;
   min-width: 0;
   font-size: var(--fs-body);
+}
+
+.cloud-upload-kv > span:first-child:not(.cloud-upload-name) {
+  flex: none;
+  white-space: nowrap;
 }
 
 .cloud-upload-kv.is-small {
@@ -292,7 +306,7 @@
   padding: 12px 14px;
   border: 1px solid var(--panel-border);
   border-radius: var(--r-md);
-  background: var(--panel-bg);
+  background: var(--panel-surface, var(--panel-bg));
   color: var(--fg);
   font-family: var(--font-ui);
   box-shadow: 0 12px 36px rgba(0, 0, 0, 0.2);
@@ -361,3 +375,29 @@
 }
 
 @keyframes cloud-upload-spin { to { transform: rotate(360deg); } }
+
+.shelf-cloud-download-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 14px;
+  padding: 12px 16px;
+  border: var(--hairline) solid var(--panel-border);
+  border-radius: var(--r-md);
+  background: var(--panel-card, var(--panel-surface));
+  color: var(--fg);
+  font-size: var(--fs-body);
+}
+
+.shelf-cloud-download-banner-text {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.shelf-cloud-download-banner-text > svg {
+  flex: none;
+  color: var(--accent);
+}

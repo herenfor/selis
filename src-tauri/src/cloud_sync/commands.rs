@@ -168,6 +168,13 @@ fn emit<R: tauri::Runtime>(app: &AppHandle<R>) {
     }
 }
 
+pub(super) async fn lock_sync_gate<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+) -> Option<OwnedMutexGuard<()>> {
+    let manager = app.try_state::<CloudSyncManager>()?;
+    Some(manager.gate.clone().lock_owned().await)
+}
+
 pub(super) fn note_books_downloaded<R: tauri::Runtime>(
     app: &AppHandle<R>,
     connection_id: &str,
@@ -591,11 +598,23 @@ pub async fn cloud_sync_get_status(app: AppHandle) -> Result<Status> {
     Ok(result)
 }
 
+fn ensure_interactive_foreground(app: &AppHandle) {
+    let manager = app.state::<CloudSyncManager>();
+    let current = *manager.activity.borrow();
+    if !current.foreground {
+        let _ = manager.activity.send_replace(Activity {
+            foreground: true,
+            ..current
+        });
+    }
+}
+
 #[tauri::command]
 pub async fn cloud_sync_test_connection(
     app: AppHandle,
     input: ConnectionInput,
 ) -> Result<ConnectionPreview> {
+    ensure_interactive_foreground(&app);
     let password = Zeroizing::new(input.app_password);
     if !native_ready_force(&app).await {
         return Err(Failure::new(FailureCode::NativeBridgeUnavailable));
@@ -667,6 +686,7 @@ pub async fn cloud_sync_connect(
     merge_existing: bool,
     device_label: String,
 ) -> Result<Status> {
+    ensure_interactive_foreground(&app);
     super::books::cancel_active(&app);
     super::book_download::cancel_active(&app);
     if !native_ready_force(&app).await {
@@ -795,6 +815,9 @@ pub async fn cloud_sync_connect(
 
 #[tauri::command]
 pub async fn cloud_sync_trigger(app: AppHandle, reason: Trigger) -> Result<Status> {
+    if reason == Trigger::Manual {
+        ensure_interactive_foreground(&app);
+    }
     load_once(&app).await?;
     {
         let manager = app.state::<CloudSyncManager>();

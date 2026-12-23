@@ -12,7 +12,10 @@ use crate::cloud_sync::{
     books::{connection_current, list_shard, remote_failure, shard_name, PROGRESS_INTERVAL},
     engine,
     model::{FailureCode, Result},
-    remote::{Cancel, RemoteErrorCode, StreamDownloadError, StreamDownloadOutcome, WebDavRemote},
+    remote::{
+        is_transient_retryable, wait_retry_backoff, Cancel, RemoteErrorCode, StreamDownloadError,
+        StreamDownloadOutcome, WebDavRemote, MAX_TRANSIENT_RETRIES,
+    },
 };
 use crate::portable_state::PortableStateV3;
 use crate::transfer_policy::LAN_TRANSFER_BYTE_LIMIT;
@@ -232,20 +235,37 @@ pub(super) async fn run_download<R: Runtime>(
         return Ok(cancelled_result(&job.job_id, connection_id, &plans));
     }
 
-    match engine::read_space(remote, cancel).await {
-        Ok(Some(space)) if space.space_id == space_id => {}
-        Ok(_) => {
-            return Ok(stopped_result(
-                &job.job_id,
-                connection_id,
-                &plans,
-                "space-mismatch",
-            ))
+    let mut space_attempt = 0usize;
+    loop {
+        match engine::read_space(remote, cancel).await {
+            Ok(Some(space)) if space.space_id == space_id => break,
+            Ok(_) => {
+                return Ok(stopped_result(
+                    &job.job_id,
+                    connection_id,
+                    &plans,
+                    "space-mismatch",
+                ))
+            }
+            Err(error) if error.code == FailureCode::Cancelled => {
+                return Ok(cancelled_result(&job.job_id, connection_id, &plans))
+            }
+            Err(error) => {
+                let retryable = error
+                    .remote
+                    .as_ref()
+                    .is_some_and(|r| is_transient_retryable(r.code));
+                if retryable && space_attempt < MAX_TRANSIENT_RETRIES {
+                    let retry_after = error.remote.as_ref().and_then(|r| r.retry_after_seconds);
+                    if !wait_retry_backoff(space_attempt, retry_after, cancel).await {
+                        return Ok(cancelled_result(&job.job_id, connection_id, &plans));
+                    }
+                    space_attempt += 1;
+                    continue;
+                }
+                return Err(error);
+            }
         }
-        Err(error) if error.code == FailureCode::Cancelled => {
-            return Ok(cancelled_result(&job.job_id, connection_id, &plans))
-        }
-        Err(error) => return Err(error),
     }
 
     if !connection_current(app, connection_id).await {
@@ -472,6 +492,7 @@ pub(super) async fn run_download<R: Runtime>(
             .join(format!("{}.{}", plan.content_hash, target.extension));
         let _ = tokio::fs::remove_file(&staged_path).await;
 
+        let latest_received = std::sync::atomic::AtomicU64::new(0);
         let stream_result = remote
             .get_stream(
                 &target.object_path,
@@ -479,7 +500,17 @@ pub(super) async fn run_download<R: Runtime>(
                 LAN_TRANSFER_BYTE_LIMIT,
                 &staged_path,
                 cancel,
-                |received| progress.emit("downloading", received, false),
+                |received| {
+                    latest_received.store(received, std::sync::atomic::Ordering::Relaxed);
+                    progress.emit("downloading", received, false);
+                },
+                || {
+                    progress.emit(
+                        "retrying",
+                        latest_received.load(std::sync::atomic::Ordering::Relaxed),
+                        true,
+                    );
+                },
             )
             .await;
 

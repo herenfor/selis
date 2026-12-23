@@ -8,7 +8,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
  * SQLite. A rejected command carries the cloud sync Failure shape.
  */
 
-export type CloudBookDownloadPhase = "preparing" | "checking" | "downloading" | "verifying" | "importing";
+export type CloudBookDownloadPhase = "preparing" | "checking" | "downloading" | "retrying" | "verifying" | "importing";
 export type CloudBookDownloadStatus = "completed" | "partial" | "cancelled" | "stopped";
 export type CloudBookDownloadOutcome = "downloaded" | "already-local" | "failed" | "cancelled" | "not-attempted";
 

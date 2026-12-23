@@ -364,6 +364,9 @@ pub(super) async fn sync_cloud_only_count_after_download<R: Runtime>(
     connection_id: &str,
     remote_view: Option<&PortableStateV3>,
 ) {
+    // Serialize sidecar updates against background metadata sync rounds so a
+    // concurrent round cannot lose its newer remote_view or seen devices.
+    let _gate = commands::lock_sync_gate(app).await;
     let app_clone = app.clone();
     let expected_connection = connection_id.to_string();
     let fallback_books: BTreeSet<String> = remote_view

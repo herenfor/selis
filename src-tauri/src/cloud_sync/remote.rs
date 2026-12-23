@@ -524,10 +524,12 @@ impl WebDavRemote {
         })
     }
 
-    /// Stream an original book object directly into an exclusively-created
-    /// local staging file while computing its SHA-256 digest. No whole-book
-    /// buffer is allocated in memory, and any failure or mismatch removes the
-    /// partial file before returning.
+    /// Stream an original book object directly into a local staging file while
+    /// computing its SHA-256 digest. Automatically retries transient network /
+    /// 429 / 5xx interruptions, resuming via HTTP `Range` + `If-Range` when
+    /// supported by the WebDAV server (or cleanly restarting from byte 0 if
+    /// the server replies 200 OK). Removes any partial file on error or cancel.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn get_stream(
         &self,
         path: &RemotePath,
@@ -536,36 +538,14 @@ impl WebDavRemote {
         destination: &std::path::Path,
         cancel: &Cancel,
         mut on_progress: impl FnMut(u64),
+        mut on_retry: impl FnMut(),
     ) -> Result<StreamDownloadOutcome, StreamDownloadError> {
-        use tokio::io::AsyncWriteExt;
+        use tokio::io::{AsyncSeekExt, AsyncWriteExt, SeekFrom};
 
         if path.0.is_empty() || max_bytes == 0 {
             return Err(StreamDownloadError::Remote(RemoteError::new(
                 RemoteErrorCode::InvalidConfig,
             )));
-        }
-        let request = self.request_with(&self.book_get_client, Method::GET, path, false);
-        let mut response = self
-            .send_with(request, cancel)
-            .await
-            .map_err(StreamDownloadError::Remote)?;
-        match response.status() {
-            StatusCode::NOT_FOUND => return Ok(StreamDownloadOutcome::Missing),
-            StatusCode::OK => {}
-            _ => return Err(StreamDownloadError::Remote(Self::failure(&response))),
-        }
-        if let Some(length) = response.content_length() {
-            if length == 0 {
-                return Ok(StreamDownloadOutcome::SizeMismatch);
-            }
-            if length > max_bytes {
-                return Err(StreamDownloadError::Remote(RemoteError::new(
-                    RemoteErrorCode::SizeLimit,
-                )));
-            }
-            if expected_bytes.is_some_and(|expected| length != expected) {
-                return Ok(StreamDownloadOutcome::SizeMismatch);
-            }
         }
         let file = tokio::fs::OpenOptions::new()
             .write(true)
@@ -576,56 +556,244 @@ impl WebDavRemote {
         let mut writer = tokio::io::BufWriter::with_capacity(64 * 1024, file);
         let mut hasher = Sha256::new();
         let mut received = 0u64;
+        let mut etag: Option<String> = None;
+
         let result: Result<StreamDownloadOutcome, StreamDownloadError> = async {
+            let mut attempt = 0usize;
             loop {
-                let chunk = tokio::select! {
-                    biased;
-                    _ = cancel.cancelled() => {
+                let mut request =
+                    self.request_with(&self.book_get_client, Method::GET, path, false);
+                if received > 0 {
+                    request = request.header(header::RANGE, format!("bytes={received}-"));
+                    if let Some(tag) = etag.as_deref() {
+                        request = request.header(header::IF_RANGE, tag);
+                    }
+                }
+                let mut response = match self.send_with(request, cancel).await {
+                    Ok(resp) => resp,
+                    Err(error) => {
+                        if is_transient_retryable(error.code) && attempt < MAX_TRANSIENT_RETRIES {
+                            writer
+                                .flush()
+                                .await
+                                .map_err(|_| StreamDownloadError::Storage)?;
+                            on_retry();
+                            if !wait_retry_backoff(attempt, error.retry_after_seconds, cancel).await
+                            {
+                                return Err(StreamDownloadError::Remote(RemoteError::new(
+                                    RemoteErrorCode::Cancelled,
+                                )));
+                            }
+                            attempt += 1;
+                            continue;
+                        }
+                        return Err(StreamDownloadError::Remote(error));
+                    }
+                };
+
+                match response.status() {
+                    StatusCode::NOT_FOUND => return Ok(StreamDownloadOutcome::Missing),
+                    StatusCode::PARTIAL_CONTENT if received > 0 => {
+                        let range_header = response
+                            .headers()
+                            .get(header::CONTENT_RANGE)
+                            .and_then(|v| v.to_str().ok());
+                        let Some((start, _end, total)) =
+                            range_header.and_then(parse_content_range)
+                        else {
+                            return Err(StreamDownloadError::Remote(RemoteError::new(
+                                RemoteErrorCode::InvalidResponse,
+                            )));
+                        };
+                        if start != received {
+                            return Err(StreamDownloadError::Remote(RemoteError::new(
+                                RemoteErrorCode::InvalidResponse,
+                            )));
+                        }
+                        if let Some(total) = total {
+                            if total == 0 || expected_bytes.is_some_and(|exp| total != exp) {
+                                return Ok(StreamDownloadOutcome::SizeMismatch);
+                            }
+                            if total > max_bytes {
+                                return Err(StreamDownloadError::Remote(RemoteError::new(
+                                    RemoteErrorCode::SizeLimit,
+                                )));
+                            }
+                        }
+                    }
+                    StatusCode::OK => {
+                        if let Some(length) = response.content_length() {
+                            if length == 0 {
+                                return Ok(StreamDownloadOutcome::SizeMismatch);
+                            }
+                            if length > max_bytes {
+                                return Err(StreamDownloadError::Remote(RemoteError::new(
+                                    RemoteErrorCode::SizeLimit,
+                                )));
+                            }
+                            if expected_bytes.is_some_and(|expected| length != expected) {
+                                return Ok(StreamDownloadOutcome::SizeMismatch);
+                            }
+                        }
+                        if received > 0 {
+                            writer
+                                .flush()
+                                .await
+                                .map_err(|_| StreamDownloadError::Storage)?;
+                            let inner = writer.get_mut();
+                            inner
+                                .set_len(0)
+                                .await
+                                .map_err(|_| StreamDownloadError::Storage)?;
+                            inner
+                                .seek(SeekFrom::Start(0))
+                                .await
+                                .map_err(|_| StreamDownloadError::Storage)?;
+                            received = 0;
+                            hasher = Sha256::new();
+                            on_progress(0);
+                        }
+                        etag = response
+                            .headers()
+                            .get(header::ETAG)
+                            .and_then(|v| v.to_str().ok())
+                            .map(str::trim)
+                            .filter(|v| !v.is_empty() && !v.starts_with("W/"))
+                            .map(str::to_owned);
+                    }
+                    StatusCode::RANGE_NOT_SATISFIABLE if received > 0 && attempt < MAX_TRANSIENT_RETRIES => {
+                        writer
+                            .flush()
+                            .await
+                            .map_err(|_| StreamDownloadError::Storage)?;
+                        let inner = writer.get_mut();
+                        inner
+                            .set_len(0)
+                            .await
+                            .map_err(|_| StreamDownloadError::Storage)?;
+                        inner
+                            .seek(SeekFrom::Start(0))
+                            .await
+                            .map_err(|_| StreamDownloadError::Storage)?;
+                        received = 0;
+                        hasher = Sha256::new();
+                        etag = None;
+                        on_progress(0);
+                        attempt += 1;
+                        continue;
+                    }
+                    _ => {
+                        let error = Self::failure(&response);
+                        if is_transient_retryable(error.code) && attempt < MAX_TRANSIENT_RETRIES {
+                            writer
+                                .flush()
+                                .await
+                                .map_err(|_| StreamDownloadError::Storage)?;
+                            on_retry();
+                            if !wait_retry_backoff(attempt, error.retry_after_seconds, cancel).await
+                            {
+                                return Err(StreamDownloadError::Remote(RemoteError::new(
+                                    RemoteErrorCode::Cancelled,
+                                )));
+                            }
+                            attempt += 1;
+                            continue;
+                        }
+                        return Err(StreamDownloadError::Remote(error));
+                    }
+                }
+
+                let mut stream_retry_error: Option<RemoteError> = None;
+                loop {
+                    let chunk = tokio::select! {
+                        biased;
+                        _ = cancel.cancelled() => {
+                            return Err(StreamDownloadError::Remote(RemoteError::new(
+                                RemoteErrorCode::Cancelled,
+                            )));
+                        }
+                        next = response.chunk() => match next {
+                            Ok(chunk) => chunk,
+                            Err(err) => {
+                                stream_retry_error = Some(RemoteError::transport(err));
+                                break;
+                            }
+                        }
+                    };
+                    let Some(chunk) = chunk else { break };
+                    let Some(next_total) = received.checked_add(chunk.len() as u64) else {
                         return Err(StreamDownloadError::Remote(RemoteError::new(
-                            RemoteErrorCode::Cancelled,
+                            RemoteErrorCode::SizeLimit,
+                        )));
+                    };
+                    if next_total > max_bytes {
+                        return Err(StreamDownloadError::Remote(RemoteError::new(
+                            RemoteErrorCode::SizeLimit,
                         )));
                     }
-                    next = response.chunk() => {
-                        next.map_err(|error| StreamDownloadError::Remote(RemoteError::transport(error)))?
+                    if expected_bytes.is_some_and(|expected| next_total > expected) {
+                        return Ok(StreamDownloadOutcome::SizeMismatch);
                     }
-                };
-                let Some(chunk) = chunk else { break };
-                let Some(next_total) = received.checked_add(chunk.len() as u64) else {
-                    return Err(StreamDownloadError::Remote(RemoteError::new(
-                        RemoteErrorCode::SizeLimit,
-                    )));
-                };
-                if next_total > max_bytes {
-                    return Err(StreamDownloadError::Remote(RemoteError::new(
-                        RemoteErrorCode::SizeLimit,
-                    )));
+                    writer
+                        .write_all(&chunk)
+                        .await
+                        .map_err(|_| StreamDownloadError::Storage)?;
+                    hasher.update(&chunk);
+                    received = next_total;
+                    on_progress(received);
                 }
-                if expected_bytes.is_some_and(|expected| next_total > expected) {
+
+                if let Some(error) = stream_retry_error {
+                    if is_transient_retryable(error.code) && attempt < MAX_TRANSIENT_RETRIES {
+                        writer
+                            .flush()
+                            .await
+                            .map_err(|_| StreamDownloadError::Storage)?;
+                        on_retry();
+                        if !wait_retry_backoff(attempt, error.retry_after_seconds, cancel).await {
+                            return Err(StreamDownloadError::Remote(RemoteError::new(
+                                RemoteErrorCode::Cancelled,
+                            )));
+                        }
+                        attempt += 1;
+                        continue;
+                    }
+                    return Err(StreamDownloadError::Remote(error));
+                }
+
+                if received == 0 || expected_bytes.is_some_and(|expected| received != expected) {
+                    if received > 0
+                        && expected_bytes.is_some_and(|expected| received < expected)
+                        && attempt < MAX_TRANSIENT_RETRIES
+                    {
+                        writer
+                            .flush()
+                            .await
+                            .map_err(|_| StreamDownloadError::Storage)?;
+                        on_retry();
+                        if !wait_retry_backoff(attempt, None, cancel).await {
+                            return Err(StreamDownloadError::Remote(RemoteError::new(
+                                RemoteErrorCode::Cancelled,
+                            )));
+                        }
+                        attempt += 1;
+                        continue;
+                    }
                     return Ok(StreamDownloadOutcome::SizeMismatch);
                 }
                 writer
-                    .write_all(&chunk)
+                    .flush()
                     .await
                     .map_err(|_| StreamDownloadError::Storage)?;
-                hasher.update(&chunk);
-                received = next_total;
-                on_progress(received);
+                let file = writer.into_inner();
+                file.sync_all()
+                    .await
+                    .map_err(|_| StreamDownloadError::Storage)?;
+                return Ok(StreamDownloadOutcome::Downloaded(StreamDownloadStats {
+                    bytes: received,
+                    sha256: digest_hex::encode(&hasher.finalize()),
+                }));
             }
-            if received == 0 || expected_bytes.is_some_and(|expected| received != expected) {
-                return Ok(StreamDownloadOutcome::SizeMismatch);
-            }
-            writer
-                .flush()
-                .await
-                .map_err(|_| StreamDownloadError::Storage)?;
-            let file = writer.into_inner();
-            file.sync_all()
-                .await
-                .map_err(|_| StreamDownloadError::Storage)?;
-            Ok(StreamDownloadOutcome::Downloaded(StreamDownloadStats {
-                bytes: received,
-                sha256: digest_hex::encode(&hasher.finalize()),
-            }))
         }
         .await;
         if !matches!(result, Ok(StreamDownloadOutcome::Downloaded(_))) {
@@ -633,6 +801,70 @@ impl WebDavRemote {
         }
         result
     }
+}
+
+pub(crate) const MAX_TRANSIENT_RETRIES: usize = 3;
+
+pub(crate) fn is_transient_retryable(code: RemoteErrorCode) -> bool {
+    matches!(
+        code,
+        RemoteErrorCode::RateLimited
+            | RemoteErrorCode::Locked
+            | RemoteErrorCode::Timeout
+            | RemoteErrorCode::Network
+            | RemoteErrorCode::ServerError
+    )
+}
+
+/// Backoff sleep between automatic retries for transient network / 429 / 5xx
+/// failures. Returns `false` immediately if cancelled while waiting.
+pub(crate) async fn wait_retry_backoff(
+    attempt: usize,
+    retry_after_seconds: Option<u64>,
+    cancel: &Cancel,
+) -> bool {
+    if cancel.check().is_err() {
+        return false;
+    }
+    #[cfg(test)]
+    let delay = {
+        let _ = (attempt, retry_after_seconds);
+        Duration::from_millis(15)
+    };
+    #[cfg(not(test))]
+    let delay = {
+        let base_ms: u64 = match attempt {
+            0 => 1_000,
+            1 => 2_500,
+            _ => 5_000,
+        };
+        let hinted_ms = retry_after_seconds
+            .map(|secs| secs.clamp(1, 15).saturating_mul(1_000))
+            .unwrap_or(0);
+        Duration::from_millis(base_ms.max(hinted_ms))
+    };
+    tokio::select! {
+        biased;
+        _ = cancel.cancelled() => false,
+        _ = tokio::time::sleep(delay) => cancel.check().is_ok(),
+    }
+}
+
+fn parse_content_range(header_value: &str) -> Option<(u64, u64, Option<u64>)> {
+    let rest = header_value.trim().strip_prefix("bytes ")?.trim();
+    let (range_part, total_part) = rest.split_once('/')?;
+    let (start_str, end_str) = range_part.split_once('-')?;
+    let start = start_str.trim().parse::<u64>().ok()?;
+    let end = end_str.trim().parse::<u64>().ok()?;
+    if end < start {
+        return None;
+    }
+    let total = if total_part.trim() == "*" {
+        None
+    } else {
+        Some(total_part.trim().parse::<u64>().ok()?)
+    };
+    Some((start, end, total))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

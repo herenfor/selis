@@ -430,4 +430,35 @@ describe("download wording & CloudSyncPanel integration", () => {
       await dom.dispose();
     }
   });
+
+  it("requires two clicks to stop a running download and renders retrying network wording", async () => {
+    const dom = createReactDomHarness();
+    try {
+      await dom.run(async () => {
+        requestCloudBookDownload(["a"]);
+        await flush();
+        confirmCloudBookDownload();
+      });
+      await dom.render(createElement(CloudBookDownloadLayer, { onOpenSync: () => undefined }));
+
+      await dom.run(() => {
+        channels[0](progress(downloads[0].jobId, { phase: "retrying", bookReceived: 40, batchReceived: 40 }));
+      });
+      await dom.render(createElement(CloudBookDownloadLayer, { onOpenSync: () => undefined }));
+      expect(dom.container.textContent).toContain("网络波动，正在重试");
+
+      // First click arms confirmation instead of cancelling immediately.
+      const stopBtn = Array.from(dom.container.querySelectorAll("button")).find((b) => b.textContent === "取消下载")!;
+      await dom.click(stopBtn);
+      expect(invoke.mock.calls.filter(([cmd]) => cmd === "cloud_book_download_cancel")).toHaveLength(0);
+      const confirmBtn = Array.from(dom.container.querySelectorAll("button")).find((b) => b.textContent === "再次点击确认取消")!;
+      expect(confirmBtn).toBeDefined();
+
+      // Second click cancels cleanly.
+      await dom.click(confirmBtn);
+      expect(invoke.mock.calls.filter(([cmd]) => cmd === "cloud_book_download_cancel")).toHaveLength(1);
+    } finally {
+      await dom.dispose();
+    }
+  });
 });

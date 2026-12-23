@@ -157,11 +157,23 @@ export function startCloudSync(options: { onLibraryChanged(): void }): () => voi
     foreground = next;
     sendContext("foreground");
   };
+  const onFocus = (): void => {
+    if (foreground) return;
+    foreground = true;
+    sendContext("foreground");
+  };
   document.addEventListener("visibilitychange", onVisibility);
+  const win = typeof window !== "undefined" ? window : null;
+  win?.addEventListener?.("focus", onFocus);
   const stopBusy = onInteractionBusyChange(() => sendContext("busy"));
   foreground = document.visibilityState !== "hidden";
   void (async () => {
-    if (!foreground) await cloudSyncNative.setContext(false, false).catch(() => undefined);
+    // Desktop windows start hidden (`visible: false`) and may also reload after
+    // having previously reported `foreground: false`; always sync the true
+    // foreground state on desktop startup so Rust never stays stuck at false.
+    if (!foreground || getRuntimeCapabilities().platform !== "android") {
+      await cloudSyncNative.setContext(foreground, false).catch(() => undefined);
+    }
     const status = await cloudSyncNative.trigger("startup").catch(() => null);
     if (stopped) return;
     if (status) publish({ status, readError: null });
@@ -171,6 +183,7 @@ export function startCloudSync(options: { onLibraryChanged(): void }): () => voi
     stopped = true;
     started = false;
     document.removeEventListener("visibilitychange", onVisibility);
+    win?.removeEventListener?.("focus", onFocus);
     stopBusy();
     for (const promise of unlisten) void promise.then((stop) => stop()).catch(() => undefined);
   };

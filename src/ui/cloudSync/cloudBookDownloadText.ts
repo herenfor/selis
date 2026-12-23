@@ -48,6 +48,7 @@ const PHASE: Readonly<Record<CloudBookDownloadPhase, PlainMessageKey>> = {
   preparing: "cloudSync.download.phase.preparing",
   checking: "cloudSync.download.phase.checking",
   downloading: "cloudSync.download.phase.downloading",
+  retrying: "cloudSync.download.phase.retrying",
   verifying: "cloudSync.download.phase.verifying",
   importing: "cloudSync.download.phase.importing",
 };

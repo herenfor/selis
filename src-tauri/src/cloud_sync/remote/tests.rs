@@ -1817,3 +1817,90 @@ async fn live_jianguoyun_book_download_roundtrip() {
     run_result.expect("live Jianguoyun book download roundtrip failed");
     cleanup.expect("cleanup isolated Jianguoyun test folder");
 }
+
+#[tokio::test]
+async fn get_stream_retries_429_and_resumes_truncated_stream_via_http_range() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    let payload: Vec<u8> = (0..100_000u32).map(|i| ((i * 31 + 7) % 251) as u8).collect();
+    let expected_hash = crate::save_file::hex_digest(&payload);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server_payload = payload.clone();
+
+    let server = tokio::spawn(async move {
+        let mut attempt = 0usize;
+        while attempt < 3 {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut req_buf = vec![0u8; 4096];
+            let n = socket.read(&mut req_buf).await.unwrap();
+            let req = String::from_utf8_lossy(&req_buf[..n]).to_ascii_lowercase();
+            attempt += 1;
+            if attempt == 1 {
+                // Transient 429 rate limit with Retry-After.
+                let resp = "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                socket.write_all(resp.as_bytes()).await.unwrap();
+            } else if attempt == 2 {
+                // Send 200 OK + ETag + first 40,000 bytes then abruptly drop connection.
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nETag: \"etag-v1\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    server_payload.len()
+                );
+                socket.write_all(head.as_bytes()).await.unwrap();
+                socket.write_all(&server_payload[..40_000]).await.unwrap();
+            } else {
+                // Must resume at byte 40,000 with If-Range matching ETag.
+                assert!(req.contains("range: bytes=40000-"), "missing Range header: {req}");
+                assert!(req.contains("if-range: \"etag-v1\""), "missing If-Range header: {req}");
+                let rest = &server_payload[40_000..];
+                let head = format!(
+                    "HTTP/1.1 206 Partial Content\r\nETag: \"etag-v1\"\r\nContent-Range: bytes 40000-{}/{}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    server_payload.len() - 1,
+                    server_payload.len(),
+                    rest.len()
+                );
+                socket.write_all(head.as_bytes()).await.unwrap();
+                socket.write_all(rest).await.unwrap();
+            }
+            let _ = socket.shutdown().await;
+        }
+    });
+
+    let remote = WebDavRemote::build(
+        &format!("http://{addr}/dav/"),
+        "EPUBReader",
+        Credentials {
+            username: "u".into(),
+            app_password: Zeroizing::new("p".into()),
+        },
+        true,
+    )
+    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("resumed.epub");
+    let mut retries = 0usize;
+    let outcome = remote
+        .get_stream(
+            &RemotePath::new("books/aa/resumed.epub").unwrap(),
+            Some(payload.len() as u64),
+            10 * 1024 * 1024,
+            &dest,
+            &Cancel::default(),
+            |_| {},
+            || retries += 1,
+        )
+        .await
+        .unwrap();
+    server.await.unwrap();
+
+    assert_eq!(retries, 2);
+    match outcome {
+        StreamDownloadOutcome::Downloaded(stats) => {
+            assert_eq!(stats.bytes, payload.len() as u64);
+            assert_eq!(stats.sha256, expected_hash);
+        }
+        other => panic!("expected Downloaded, got {other:?}"),
+    }
+    assert_eq!(std::fs::read(&dest).unwrap(), payload);
+}

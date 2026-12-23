@@ -549,6 +549,7 @@ export function ShelfView(props: ShelfViewProps) {
   const cloudUpload = useCloudBookUpload();
   const cloudDownload = useCloudBookDownload();
   const [emptyCloudLoading, setEmptyCloudLoading] = useState(false);
+  const [missingBookChoice, setMissingBookChoice] = useState<ShelfEntry | null>(null);
   const cloudUploadOpen = Boolean(props.cloudUpload) && cloudUpload.panel.kind !== "closed" && !cloudUpload.collapsed;
   const cloudDownloadOpen = Boolean(props.cloudUpload) && cloudDownload.panel.kind !== "closed" && !cloudDownload.collapsed;
   const cloudUploadRunning = cloudBookUploadBusy(cloudUpload);
@@ -1427,6 +1428,21 @@ export function ShelfView(props: ShelfViewProps) {
       setEmptyCloudLoading(false);
     }
   }, [openSettings]);
+  const handleOpenBook = useCallback((id: string): void => {
+    const entry = entriesByIdRef.current.get(id);
+    if (
+      entry &&
+      entry.available === false &&
+      props.cloudUpload &&
+      cloudSync.status?.connection &&
+      !cloudTransferRunning
+    ) {
+      setMissingBookChoice(entry);
+      return;
+    }
+    onOpen(id);
+  }, [cloudSync.status?.connection, cloudTransferRunning, onOpen, props.cloudUpload]);
+  useDismissLayer(missingBookChoice !== null, () => setMissingBookChoice(null));
   const settingsOpenRequest = props.settingsOpenRequest;
   const onSettingsOpenRequestHandled = props.onSettingsOpenRequestHandled;
   useEffect(() => {
@@ -1823,7 +1839,7 @@ export function ShelfView(props: ShelfViewProps) {
     switch (action) {
       case "open":
         closeMenu({ restoreFocus: false });
-        onOpen(entry.id);
+        handleOpenBook(entry.id);
         return;
       case "openInNewTab":
         closeMenu({ restoreFocus: false });
@@ -1911,7 +1927,7 @@ export function ShelfView(props: ShelfViewProps) {
         return;
       }
     }
-  }, [activeCustomShelf, activeFolders, applyFavorite, closeMenu, handleExportFolderBooks, handleOpenFolderModal, handleRemoveFromFolder, handleTouchLongPressSelect, onOpen, readerTabs, onExportBooks, onRevealSource, props.shelfMove, removeBooksFromActiveCustomShelf, requestDelete, setCustomShelfDialog]);
+  }, [activeCustomShelf, activeFolders, applyFavorite, closeMenu, handleExportFolderBooks, handleOpenBook, handleOpenFolderModal, handleRemoveFromFolder, handleTouchLongPressSelect, readerTabs, onExportBooks, onRevealSource, props.shelfMove, removeBooksFromActiveCustomShelf, requestDelete, setCustomShelfDialog]);
 
   const menuView = useMemo(() => {
     if (!menu || menuTargetGone) return null;
@@ -2161,6 +2177,7 @@ export function ShelfView(props: ShelfViewProps) {
     folderActiveMoreOpen ||
     cloudUploadOpen ||
     cloudDownloadOpen ||
+    missingBookChoice !== null ||
     createFolderOpen !== null ||
     renameFolderTarget !== null ||
     moveFolderTarget !== null ||
@@ -2262,7 +2279,7 @@ export function ShelfView(props: ShelfViewProps) {
           <div className="shelf-normal-bar-mobile-wrap">
             <div className="shelf-normal-bar-mobile">
               {/* Level 1 左侧：书架切换器（默认书架 / 自定义与智能书架 / 隐私书架） */}
-              <ShelfBrand switcher={props.shelfSwitch} customShelves={brandCustomShelves} disabled={Boolean(props.busy || props.importActive || props.saveFileActive || props.lanTransferActive)} />
+              <ShelfBrand switcher={props.shelfSwitch} customShelves={brandCustomShelves} disabled={Boolean(props.busy || props.importActive || props.saveFileActive || props.lanTransferActive || cloudTransferRunning)} />
 
               {/* Level 1 右侧：导入图书主按钮、设置/更多 */}
               <div className="shelf-actions-zone-zen shelf-actions-zone-mobile">
@@ -2334,7 +2351,7 @@ export function ShelfView(props: ShelfViewProps) {
           /* 常态操作栏：Level 1 全局顶栏极净化 */
           <div className="shelf-normal-bar shelf-normal-bar-zen">
             {/* Level 1 左侧：书架切换器（默认书架 / 自定义与智能书架 / 隐私书架） */}
-            <ShelfBrand switcher={props.shelfSwitch} customShelves={brandCustomShelves} disabled={Boolean(props.busy || props.importActive || props.saveFileActive || props.lanTransferActive)} />
+            <ShelfBrand switcher={props.shelfSwitch} customShelves={brandCustomShelves} disabled={Boolean(props.busy || props.importActive || props.saveFileActive || props.lanTransferActive || cloudTransferRunning)} />
 
             {/* Level 1 中间：书架搜索框，范围切换“书名作者 | 正文”；正文结果在框下展开 */}
             <div className="shelf-quick-filter-anchor" ref={searchBoxRef}>
@@ -2508,7 +2525,7 @@ export function ShelfView(props: ShelfViewProps) {
         entries={props.entries}
         provider={thumbnailProvider}
         busy={props.busy}
-        onOpen={props.onOpen}
+        onOpen={handleOpenBook}
       />}
 
       {props.libraryServices && props.readingLetterSlip && (
@@ -3059,6 +3076,30 @@ export function ShelfView(props: ShelfViewProps) {
         </div>
       )}
 
+      {/* 云端同步了空文件夹但尚无本机书籍时，保留显眼的原书下载入口 */}
+      {library.kind === "ready" &&
+        props.entries.length === 0 &&
+        activeFolders.length > 0 &&
+        scope.type !== "all" &&
+        props.cloudUpload &&
+        cloudSync.status?.connection &&
+        cloudSync.status.cloudOnlyBookCount > 0 && (
+          <div className="shelf-cloud-download-banner" role="status">
+            <span className="shelf-cloud-download-banner-text">
+              <CloudDownloadIcon />
+              <span>{t("cloudSync.download.bannerText", { count: cloudSync.status.cloudOnlyBookCount })}</span>
+            </span>
+            <button
+              type="button"
+              className="ui-btn is-primary"
+              disabled={props.busy || props.importActive || cloudTransferRunning || emptyCloudLoading}
+              onClick={() => void handleOpenCloudDownloadFromEmptyShelf()}
+            >
+              {t("cloudSync.download.bannerAction")}
+            </button>
+          </div>
+        )}
+
       {/* 书架内容区 */}
       {library.kind === "loading" ? (
         <div className="shelf-empty shelf-library-state" role="status" aria-live="polite">
@@ -3180,7 +3221,7 @@ export function ShelfView(props: ShelfViewProps) {
             blocked={shelfInteractionBusy}
             canOrganize={canOrganize}
             onToggleFavorite={handleToggleFavorite}
-            onOpen={props.onOpen}
+            onOpen={handleOpenBook}
             onOpenInNewTab={tabs && ((id) => {
               if (!tabs.full || tabs.openIds.has(id)) tabs.onOpenInNewTab(id);
             })}
@@ -3264,7 +3305,7 @@ export function ShelfView(props: ShelfViewProps) {
                     selectionMode={selectionMode}
                     isFavorite={isFavorite(organization, hash)}
                     menuOpen={openMenuKey === `list:${entry.id}`}
-                    onOpen={props.onOpen}
+                    onOpen={handleOpenBook}
                     onToggleSelected={toggleSelected}
                     onToggleFavorite={handleToggleFavorite}
                     onRequestMenu={requestMenu}
@@ -3328,7 +3369,7 @@ export function ShelfView(props: ShelfViewProps) {
                   menuOpen={openMenuKey === `grid:${entry.id}`}
                   canSelect
                   canDrag={canOrganize}
-                  onOpen={props.onOpen}
+                  onOpen={handleOpenBook}
                   onToggleSelected={toggleSelected}
                   onToggleFavorite={canOrganize ? handleToggleFavorite : undefined}
                   onRequestMenu={requestMenu}
@@ -3477,7 +3518,7 @@ export function ShelfView(props: ShelfViewProps) {
             menuBookId={openMenuKey?.startsWith("folderModal:") ? openMenuKey.slice("folderModal:".length) : null}
             folderMenuOpen={openMenuKey === `folderModalHead:${activeFolderModal.folderId}`}
             onClose={handleCloseFolderModal}
-            onOpenBook={props.onOpen}
+            onOpenBook={handleOpenBook}
             onRename={(fId, fName) => setRenameFolderTarget({ id: fId, name: fName })}
             onDissolve={(fId, fName) => setDissolveFolderTarget({ id: fId, name: fName })}
             onExportBooks={onExportBooks ? () => handleExportFolderBooks(folder.id) : undefined}
@@ -3504,6 +3545,53 @@ export function ShelfView(props: ShelfViewProps) {
             setAddBooksFolder(null);
           }}
         />
+      )}
+
+      {/* 缺失源文件时，若已连网盘则优先提供「从网盘恢复原书」与「重新定位本机文件」二选一 */}
+      {missingBookChoice && (
+        <div
+          className="shelf-confirm-backdrop"
+          role="presentation"
+          onClick={(e) => { if (e.target === e.currentTarget) setMissingBookChoice(null); }}
+        >
+          <div className="shelf-confirm" role="dialog" aria-modal="true" aria-label={t("cloudSync.download.missingDialog.title")}>
+            <h3 className="shelf-confirm-title">{t("cloudSync.download.missingDialog.title")}</h3>
+            <p className="shelf-confirm-body">
+              {t("cloudSync.download.missingDialog.body", { title: missingBookChoice.title || missingBookChoice.fileName })}
+            </p>
+            <div className="shelf-confirm-actions">
+              <button
+                type="button"
+                className="ui-btn"
+                onClick={() => setMissingBookChoice(null)}
+              >
+                {t("cloudSync.upload.cancel")}
+              </button>
+              <button
+                type="button"
+                className="ui-btn"
+                onClick={() => {
+                  const id = missingBookChoice.id;
+                  setMissingBookChoice(null);
+                  onOpen(id);
+                }}
+              >
+                {t("cloudSync.download.missingDialog.relocate")}
+              </button>
+              <button
+                type="button"
+                className="ui-btn is-primary"
+                onClick={() => {
+                  const hash = missingBookChoice.contentHash ?? missingBookChoice.id;
+                  setMissingBookChoice(null);
+                  requestCloudBookDownload([hash]);
+                }}
+              >
+                {t("cloudSync.download.restoreAction")}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* 删除/批量清理确认弹层 */}

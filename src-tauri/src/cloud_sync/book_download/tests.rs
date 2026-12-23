@@ -250,3 +250,11 @@ fn binding_stat_present_detects_missing_and_present_managed_files() {
     std::fs::remove_file(&file_path).unwrap();
     assert!(!commit::binding_stat_present(app.handle(), &binding, &root));
 }
+
+#[test]
+fn library_file_name_caps_long_cjk_titles_within_utf8_byte_budget() {
+    let long_cjk = "测试超长中文书名".repeat(25);
+    let file_name = crate::linked_library::library_file_name(&format!("{long_cjk}.epub"), &long_cjk);
+    assert!(file_name.ends_with(".epub"));
+    assert!(file_name.len() <= 190, "byte len was {}", file_name.len());
+}

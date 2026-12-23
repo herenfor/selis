@@ -8,6 +8,8 @@ import {
   writeStoredWhatsNewVersion,
 } from "../../../config/whatsNew";
 import type { ShelfSettingsOpenRequest } from "../../../ui/ShelfSettingsPage";
+import { useCloudBookUpload } from "../../../ui/cloudSync/cloudBookUploadStore";
+import { useCloudBookDownload } from "../../../ui/cloudSync/cloudBookDownloadStore";
 import type { AppPhase } from "../../reader-runtime/portableProgressHelpers";
 import type { WhatsNewPresentation } from "./WhatsNewDialog";
 
@@ -67,7 +69,10 @@ export function useShelfWhatsNew({
       : { kind: "updated", fromVersion: decision.fromVersion });
   }, [launchContext]);
 
-  const autoEligible = view === "shelf" && phase.phase === "idle" && !blocked;
+  const cloudUpload = useCloudBookUpload();
+  const cloudDownload = useCloudBookDownload();
+  const cloudTransferActive = cloudUpload.panel.kind !== "closed" || cloudDownload.panel.kind !== "closed";
+  const autoEligible = view === "shelf" && phase.phase === "idle" && !blocked && !cloudTransferActive;
   const [shelfSettled, setShelfSettled] = useState(false);
   useEffect(() => {
     if (presentation === null || presentation.kind === "manual" || !autoEligible) {
