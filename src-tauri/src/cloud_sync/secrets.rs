@@ -179,6 +179,14 @@ pub fn delete_scoped(
 #[cfg(windows)]
 mod windows;
 
+#[cfg(all(windows, test))]
+pub(crate) fn test_load_by_identifier(
+    identifier: &str,
+    connection_id: &str,
+) -> Result<Zeroizing<String>> {
+    windows::load(identifier, connection_id).map(Zeroizing::new)
+}
+
 #[cfg(target_os = "android")]
 mod android;
 

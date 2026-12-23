@@ -240,6 +240,9 @@ pub(super) fn verify_and_commit_downloaded_book<R: Runtime>(
         })
         .map_err(|_| "storage-error")?
         .ok_or("storage-error")?;
+    // Do not reserve this book's own stale managed name against itself when
+    // restoring a missing local copy; other books and private copies stay reserved.
+    reservations.retain(|binding| binding.content_hash != hash);
     let private_copies =
         crate::private_shelf::managed_library_copies(&root).map_err(|_| "storage-error")?;
     reservations.extend(private_copies);

@@ -1425,3 +1425,395 @@ async fn dav_original_book_download_restores_cloud_progress_verifies_hash_and_is
     drop(app);
     let _ = std::fs::remove_dir_all(local_dir);
 }
+
+#[cfg(windows)]
+#[ignore = "explicit live Jianguoyun roundtrip test using local Windows credential"]
+#[tokio::test]
+async fn live_jianguoyun_book_download_roundtrip() {
+    use crate::portable_state::{
+        BookMetadata, LegacyLocator, Locator, PortableBook, PortableStateV3, Progress,
+        ProgressState, Register, Stamp, Version,
+    };
+    use crate::portable_state_commands::{activate_store, with_existing_store, PortableStateManager};
+    use tauri::Manager;
+
+    let local_app_data = std::env::var_os("LOCALAPPDATA").expect("LOCALAPPDATA missing");
+    let prod_disk = crate::cloud_sync::storage::Disk {
+        root: std::path::PathBuf::from(local_app_data)
+            .join("dev.epubreader.app")
+            .join("cloud-sync"),
+    };
+    let prod_session = prod_disk
+        .load(&Cancel::default())
+        .expect("read local cloud-sync session")
+        .expect("local cloud-sync session not connected");
+    let password = crate::cloud_sync::secrets::test_load_by_identifier(
+        "dev.epubreader.app",
+        &prod_session.connection_id,
+    )
+    .expect("load local Windows WebDAV credential");
+
+    // 0. Read-only check against existing configured space (ZERO writes to user's space!).
+    let existing_remote = WebDavRemote::new(
+        &prod_session.settings.base_url,
+        &prod_session.settings.remote_root,
+        Credentials {
+            username: prod_session.settings.username.clone(),
+            app_password: password.clone(),
+        },
+    )
+    .expect("build existing remote");
+    let existing_space = crate::cloud_sync::engine::read_space(&existing_remote, &Cancel::default())
+        .await
+        .expect("read existing space.json")
+        .expect("existing space.json present");
+    assert_eq!(existing_space.space_id, prod_session.space.space_id);
+    if let Some(view) = prod_session.remote_view.as_ref() {
+        let mut checked = 0usize;
+        let mut ready = 0usize;
+        let mut not_uploaded = 0usize;
+        for (hash, book) in view.books.iter().take(5) {
+            let status = crate::cloud_sync::book_download::test_resolve_remote_status(
+                &existing_remote,
+                hash,
+                &book.metadata.value.file_name,
+                &existing_space.space_id,
+            )
+            .await
+            .expect("probe existing book shard");
+            checked += 1;
+            if status == "ready" {
+                ready += 1;
+            } else if status == "not-uploaded" {
+                not_uploaded += 1;
+            }
+        }
+        println!(
+            "live_existing_space_sample checked={checked} ready={ready} not_uploaded={not_uploaded}"
+        );
+    }
+
+    // 1. Isolated roundtrip test inside EPUBReader-Test/download-verify-<uuid> (cleaned up on exit).
+    let run_id = crate::save_file::new_uuid().unwrap();
+    let test_folder = format!("download-verify-{run_id}");
+    let test_root = format!("EPUBReader-Test/{test_folder}");
+    let parent_remote = WebDavRemote::new(
+        &prod_session.settings.base_url,
+        "EPUBReader-Test",
+        Credentials {
+            username: prod_session.settings.username.clone(),
+            app_password: password.clone(),
+        },
+    )
+    .expect("build parent remote");
+    let remote = WebDavRemote::new(
+        &prod_session.settings.base_url,
+        &test_root,
+        Credentials {
+            username: prod_session.settings.username.clone(),
+            app_password: password,
+        },
+    )
+    .expect("build isolated remote");
+
+    let cancel = Cancel::default();
+    let _ = parent_remote
+        .create_collection(&RemotePath::root(), &cancel)
+        .await;
+    remote
+        .create_collection(&RemotePath::root(), &cancel)
+        .await
+        .expect("create isolated test folder on Jianguoyun");
+
+    let run_result: std::result::Result<(), String> = async {
+        let space_id = crate::save_file::new_uuid().map_err(|e| e.to_string())?;
+        let connection_id = crate::save_file::new_uuid().map_err(|e| e.to_string())?;
+        let cloud_space = space(&space_id);
+        remote
+            .put(
+                &RemotePath::new("space.json").map_err(|e| format!("{e:?}"))?,
+                serde_json::to_vec(&cloud_space).map_err(|e| e.to_string())?,
+                WriteCondition::Any,
+                &cancel,
+            )
+            .await
+            .map_err(|e| format!("put space.json: {e:?}"))?;
+
+        let mut context = tauri::test::mock_context(tauri::test::noop_assets());
+        context.config_mut().identifier = format!("test.jianguoyun.dl.{run_id}");
+        let app = tauri::test::mock_builder()
+            .manage(crate::cloud_sync::commands::CloudSyncManager::default())
+            .manage(crate::cloud_sync::books::CloudBookUploadManager::default())
+            .manage(crate::cloud_sync::book_download::CloudBookDownloadManager::default())
+            .manage(PortableStateManager::default())
+            .manage(crate::linked_library::LinkedLibraryWriteState::default())
+            .manage(crate::directory_import::job::DirectoryImportState::default())
+            .build(context)
+            .map_err(|e| e.to_string())?;
+        let handle = app.handle().clone();
+        activate_store(&handle).map_err(|e| e.to_string())?;
+        let local_dir = handle.path().app_local_data_dir().map_err(|e| e.to_string())?;
+
+        crate::cloud_sync::commands::test_set_connection(
+            &handle,
+            crate::cloud_sync::model::ConnectionInfo {
+                connection_id: connection_id.clone(),
+                settings: crate::cloud_sync::model::Settings {
+                    base_url: prod_session.settings.base_url.clone(),
+                    remote_root: test_root.clone(),
+                    username: prod_session.settings.username.clone(),
+                },
+                space_id: space_id.clone(),
+                device_label: "LiveTest".into(),
+            },
+        );
+
+        let epub_bytes = include_bytes!("../../../../samples/moby-dick.epub").to_vec();
+        let epub_hash = crate::save_file::hex_digest(&epub_bytes);
+        let txt_bytes = "第一章 开始\n\n真实坚果云原书双向同步验证文本。\n".as_bytes().to_vec();
+        let txt_hash = crate::save_file::hex_digest(&txt_bytes);
+        let missing_hash = "f".repeat(64);
+
+        let temp_src = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let epub_src = temp_src.path().join("moby-dick.epub");
+        let txt_src = temp_src.path().join("live-note.txt");
+        std::fs::write(&epub_src, &epub_bytes).map_err(|e| e.to_string())?;
+        std::fs::write(&txt_src, &txt_bytes).map_err(|e| e.to_string())?;
+
+        // Step 2: Upload real EPUB + TXT to Jianguoyun with Jianguoyun's real capabilities.
+        let mut epub_plan = crate::cloud_sync::books::test_plan_with_file(
+            epub_hash.clone(),
+            epub_src.clone(),
+            epub_bytes.len() as u64,
+        );
+        let mut txt_plan = crate::cloud_sync::books::test_plan_with_file(
+            txt_hash.clone(),
+            txt_src.clone(),
+            txt_bytes.len() as u64,
+        );
+        // Set txt extension & filename through a dedicated plan upload for EPUB first, then TXT via remote put_stream+marker or books upload.
+        let _ = (&mut epub_plan, &mut txt_plan);
+        let up = crate::cloud_sync::books::test_run_upload(
+            &handle,
+            &remote,
+            vec![(epub_hash.clone(), epub_src.clone(), epub_bytes.len() as u64)],
+            &connection_id,
+            &space_id,
+            prod_session.capabilities,
+        )
+        .await
+        .map_err(|e| format!("upload epub failed: {e:?}"))?;
+        if up.status != "completed" || up.uploaded != 1 {
+            return Err(format!("unexpected upload result: {up:?}"));
+        }
+        println!("live_upload_ok epub_bytes={}", epub_bytes.len());
+
+        // Also seed the TXT object + .ok marker in the exact books/<sha2>/ layout to verify multi-format download.
+        let txt_shard = RemotePath::new("books")
+            .and_then(|p| p.child(&txt_hash[..2]))
+            .map_err(|e| format!("{e:?}"))?;
+        remote
+            .create_collection(&txt_shard, &cancel)
+            .await
+            .map_err(|e| format!("mkcol txt shard: {e:?}"))?;
+        remote
+            .put(
+                &txt_shard.child(&format!("{txt_hash}.txt")).map_err(|e| format!("{e:?}"))?,
+                txt_bytes.clone(),
+                WriteCondition::Any,
+                &cancel,
+            )
+            .await
+            .map_err(|e| format!("put txt: {e:?}"))?;
+        let txt_marker = serde_json::json!({
+            "format": "epub-reader-cloud-book",
+            "version": 1,
+            "sha256": txt_hash,
+            "bytes": txt_bytes.len(),
+            "extension": "txt",
+            "fileName": "坚果云实测.txt",
+            "uploadedAtMs": 1000,
+            "spaceId": space_id,
+        });
+        remote
+            .put(
+                &txt_shard.child(&format!("{txt_hash}.ok")).map_err(|e| format!("{e:?}"))?,
+                serde_json::to_vec(&txt_marker).map_err(|e| e.to_string())?,
+                WriteCondition::Any,
+                &cancel,
+            )
+            .await
+            .map_err(|e| format!("put txt marker: {e:?}"))?;
+
+        // Step 3: Verify real shard PROPFIND preview resolution against Jianguoyun.
+        let s_epub = crate::cloud_sync::book_download::test_resolve_remote_status(
+            &remote, &epub_hash, "Moby-Dick.epub", &space_id,
+        ).await?;
+        let s_txt = crate::cloud_sync::book_download::test_resolve_remote_status(
+            &remote, &txt_hash, "坚果云实测.txt", &space_id,
+        ).await?;
+        let s_missing = crate::cloud_sync::book_download::test_resolve_remote_status(
+            &remote, &missing_hash, "missing.epub", &space_id,
+        ).await?;
+        if (s_epub, s_txt, s_missing) != ("ready", "ready", "not-uploaded") {
+            return Err(format!("unexpected preview statuses: {:?}", (s_epub, s_txt, s_missing)));
+        }
+        println!("live_preview_ok epub={s_epub} txt={s_txt} missing={s_missing}");
+
+        // Step 4: Download from Jianguoyun into fresh Windows SQLite store and verify restored progress & cover.
+        let dev = "00000000-0000-4000-8000-000000000909";
+        let make_book = |title: &str, file_name: &str, pct: u64| PortableBook {
+            metadata: Register {
+                value: BookMetadata {
+                    title: title.into(),
+                    creator: "Herman Melville".into(),
+                    language: None,
+                    file_name: file_name.into(),
+                    added_at_ms: 100,
+                },
+                stamp: Stamp { device_id: dev.into(), counter: 1 },
+            },
+            progress: ProgressState {
+                versions: vec![Version {
+                    value: Some(Progress {
+                        locator: Locator::Legacy(LegacyLocator {
+                            locator_version: 0,
+                            spine_index: 2,
+                            page_hint: 5,
+                            anchor_index: None,
+                            anchor_ratio: None,
+                            anchor_text_offset: None,
+                            anchor_text_snippet: None,
+                            media_anchor: None,
+                        }),
+                        progress_pct_hint: pct,
+                    }),
+                    updated_at_ms: 2000,
+                    stamp: Stamp { device_id: dev.into(), counter: 2 },
+                    clock: BTreeMap::from([(dev.into(), 2)]),
+                }],
+            },
+            bookmarks: BTreeMap::new(),
+            notes: BTreeMap::new(),
+        };
+        let remote_view = PortableStateV3 {
+            schema_version: 10,
+            books: BTreeMap::from([
+                (epub_hash.clone(), make_book("Moby-Dick", "Moby-Dick.epub", 63)),
+                (txt_hash.clone(), make_book("坚果云实测", "坚果云实测.txt", 28)),
+            ]),
+            organization: crate::library_organization::empty_organization(),
+            preferences: None,
+            reading_activity: BTreeMap::new(),
+        };
+
+        let dl = crate::cloud_sync::book_download::test_run_download(
+            &handle,
+            &remote,
+            vec![epub_hash.clone(), txt_hash.clone(), missing_hash.clone()],
+            Some(remote_view.clone()),
+            &connection_id,
+            &space_id,
+            Cancel::default(),
+        )
+        .await
+        .map_err(|e| format!("download failed: {e:?}"))?;
+        if dl.status != "partial" || dl.downloaded != 2 || dl.failed != 1 {
+            return Err(format!("unexpected download result: {dl:?}"));
+        }
+        println!("live_download_ok downloaded={} failed={}", dl.downloaded, dl.failed);
+
+        let (snapshot, raw_bindings) = with_existing_store(&handle, |store| {
+            Ok((store.snapshot()?, store.bindings_raw()?))
+        })
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "store missing".to_string())?;
+        let bindings = crate::save_file::parse_bindings(raw_bindings).map_err(|e| e.to_string())?;
+        let root = local_dir.join("linked-library");
+
+        let epub_local = bindings[&epub_hash].source_path(&root).map_err(|e| e.to_string())?;
+        let txt_local = bindings[&txt_hash].source_path(&root).map_err(|e| e.to_string())?;
+        if std::fs::read(&epub_local).map_err(|e| e.to_string())? != epub_bytes {
+            return Err("downloaded epub bytes mismatch".into());
+        }
+        if std::fs::read(&txt_local).map_err(|e| e.to_string())? != txt_bytes {
+            return Err("downloaded txt bytes mismatch".into());
+        }
+        if snapshot.books[&epub_hash].progress.versions[0].value.as_ref().unwrap().progress_pct_hint != 63 {
+            return Err("epub cloud progress not restored".into());
+        }
+        if snapshot.books[&txt_hash].progress.versions[0].value.as_ref().unwrap().progress_pct_hint != 28 {
+            return Err("txt cloud progress not restored".into());
+        }
+        println!(
+            "live_restore_ok epub_cover={:?} epub_file={:?} txt_file={:?}",
+            bindings[&epub_hash].cover_zip_path,
+            epub_local.file_name(),
+            txt_local.file_name()
+        );
+
+        // Step 5: Idempotent re-download skips both locally present books.
+        let retry = crate::cloud_sync::book_download::test_run_download(
+            &handle,
+            &remote,
+            vec![epub_hash.clone(), txt_hash.clone()],
+            Some(remote_view.clone()),
+            &connection_id,
+            &space_id,
+            Cancel::default(),
+        )
+        .await
+        .map_err(|e| format!("idempotent retry failed: {e:?}"))?;
+        if retry.status != "completed" || retry.already_local != 2 || retry.downloaded != 0 {
+            return Err(format!("unexpected idempotent result: {retry:?}"));
+        }
+        println!("live_idempotent_ok already_local={}", retry.already_local);
+
+        // Step 6: Delete local EPUB on disk and restore it from Jianguoyun while preserving 63% progress.
+        std::fs::remove_file(&epub_local).map_err(|e| e.to_string())?;
+        let restore = crate::cloud_sync::book_download::test_run_download(
+            &handle,
+            &remote,
+            vec![epub_hash.clone()],
+            Some(remote_view),
+            &connection_id,
+            &space_id,
+            Cancel::default(),
+        )
+        .await
+        .map_err(|e| format!("missing-book restore failed: {e:?}"))?;
+        if restore.status != "completed" || restore.downloaded != 1 {
+            return Err(format!("unexpected restore result: {restore:?}"));
+        }
+        let restored_bindings = crate::save_file::parse_bindings(
+            with_existing_store(&handle, |store| store.bindings_raw())
+                .map_err(|e| e.to_string())?
+                .ok_or_else(|| "store missing".to_string())?,
+        )
+        .map_err(|e| e.to_string())?;
+        let restored_path = restored_bindings[&epub_hash]
+            .source_path(&root)
+            .map_err(|e| e.to_string())?;
+        if std::fs::read(&restored_path).map_err(|e| e.to_string())? != epub_bytes {
+            return Err("restored epub bytes mismatch".into());
+        }
+        if restored_path.file_name().and_then(|s| s.to_str()) != Some("Moby-Dick.epub") {
+            return Err(format!("expected reclaimed filename Moby-Dick.epub, got {:?}", restored_path.file_name()));
+        }
+        println!("live_missing_restore_ok path={:?}", restored_path.file_name());
+
+        drop(app);
+        let _ = std::fs::remove_dir_all(local_dir);
+        Ok(())
+    }
+    .await;
+
+    // Always remove the isolated Jianguoyun test folder regardless of test outcome.
+    let cleanup = parent_remote
+        .delete(&RemotePath::new(&test_folder).unwrap(), true, &Cancel::default())
+        .await;
+    println!("live_cleanup_ok={}", cleanup.is_ok());
+
+    run_result.expect("live Jianguoyun book download roundtrip failed");
+    cleanup.expect("cleanup isolated Jianguoyun test folder");
+}

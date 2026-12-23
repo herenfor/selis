@@ -746,6 +746,29 @@ pub fn cloud_book_download_current(app: AppHandle) -> Option<CurrentBookDownload
 }
 
 #[cfg(test)]
+pub(crate) async fn test_resolve_remote_status(
+    remote: &WebDavRemote,
+    hash: &str,
+    hint_file_name: &str,
+    space_id: &str,
+) -> std::result::Result<&'static str, String> {
+    let cancel = Cancel::default();
+    let entries = super::books::list_shard(remote, shard_name(hash), &cancel)
+        .await
+        .map_err(|error| error.code.as_str().to_string())?;
+    match resolve_remote_book(remote, hash, hint_file_name, space_id, &entries, &cancel)
+        .await
+        .map_err(|error| error.code)?
+    {
+        RemoteBookResolution::Ready(_) => Ok("ready"),
+        RemoteBookResolution::NotUploaded => Ok("not-uploaded"),
+        RemoteBookResolution::Incomplete => Ok("remote-incomplete"),
+        RemoteBookResolution::Conflict => Ok("remote-conflict"),
+        RemoteBookResolution::Failed(code) => Err(code),
+    }
+}
+
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn test_run_download<R: Runtime>(
     app: &AppHandle<R>,
