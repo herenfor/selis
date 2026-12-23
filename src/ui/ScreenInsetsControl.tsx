@@ -1,21 +1,25 @@
 import { TouchSlider } from "./TouchSlider";
 import { useUiText } from "./localization/UiLanguageProvider";
 import {
+  readScreenInsets,
   SCREEN_INSET_MAX_PX,
   SCREEN_INSET_MIN_PX,
   SCREEN_INSET_STEP_PX,
+  type ScreenInsets,
   useScreenInsets,
 } from "./screenInsets";
 
 function InsetRow(props: {
+  field: keyof ScreenInsets;
   label: string;
   value: number;
   onChange(next: number): void;
 }) {
   const valueText = `${props.value} px`;
   const step = (delta: number) => {
-    const next = Math.min(SCREEN_INSET_MAX_PX, Math.max(SCREEN_INSET_MIN_PX, props.value + delta));
-    if (next !== props.value) props.onChange(next);
+    const current = readScreenInsets()[props.field];
+    const next = Math.min(SCREEN_INSET_MAX_PX, Math.max(SCREEN_INSET_MIN_PX, current + delta));
+    if (next !== current) props.onChange(next);
   };
   return (
     <div className="screen-inset-row">
@@ -75,11 +79,13 @@ export function ScreenInsetsSection() {
       </div>
       <div className="shelf-settings-card screen-insets-card">
         <InsetRow
+          field="topPx"
           label={t("shelfSettings.screenInsets.top")}
           value={insets.topPx}
           onChange={(topPx) => update({ topPx })}
         />
         <InsetRow
+          field="bottomPx"
           label={t("shelfSettings.screenInsets.bottom")}
           value={insets.bottomPx}
           onChange={(bottomPx) => update({ bottomPx })}

@@ -51,7 +51,7 @@
 
 /* 沉浸隐藏模式（Zen Mode）：向上滑出淡隐，零重排 */
 .titlebar.zen-hidden {
-  transform: translateY(-100%);
+  transform: translateY(calc(-100% - var(--user-inset-top, 0px)));
   opacity: 0;
   pointer-events: none;
 }
