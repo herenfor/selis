@@ -375,6 +375,52 @@ describe("modern restore identity and meaningful user movement", () => {
     context.setPage(1, { userInitiated: true });
     expect(handler).toHaveBeenCalledTimes(1);
   });
+
+  it("never lets startAtEnd override explicit readingAnchor, fragment, preciseNavigation, or fallbackPage in paged mode", async () => {
+    const makeCtx = () => {
+      const pages: number[] = [];
+      const ctx: any = Object.assign(Object.create(ChapterPaginator.prototype), {
+        disposed: false,
+        loadSeq: 1,
+        settings: { readingMode: "paginated" },
+        verticalMode: false,
+        backgroundIdleGate: null,
+        metrics: { pageCount: 15, currentPage: 6 },
+        pendingAnchor: undefined as string | undefined,
+        pendingStartAtEnd: false,
+        pageMotion: null,
+        prepareTextProjection: async () => true,
+        measure: async () => true,
+        rebuildTextIndexForCurrentDoc() {},
+        recompute: async () => true,
+        applyPendingPreciseNavigation: () => null,
+        jumpToAnchor: vi.fn(),
+        setPage: (p: number) => { pages.push(p); ctx.metrics.currentPage = p; },
+        syncExpectedPagedScroll() {},
+        prepareMotion() {},
+        flushReadingAnchor() {},
+      });
+      return { ctx, pages };
+    };
+
+    // Fragment target blocks atEnd even if passed true directly to prepareChapterForDisplay.
+    const frag = makeCtx();
+    frag.ctx.pendingAnchor = "sec-mid";
+    await frag.ctx.prepareChapterForDisplay(1, true);
+    expect(frag.ctx.jumpToAnchor).toHaveBeenCalledWith("sec-mid");
+    expect(frag.pages).toEqual([]);
+
+    // Precise navigation target also blocks atEnd.
+    const precise = makeCtx();
+    precise.ctx.applyPendingPreciseNavigation = () => "exact";
+    await precise.ctx.prepareChapterForDisplay(1, true);
+    expect(precise.pages).toEqual([]);
+
+    // Pure backward boundary (no explicit target) still lands on the last page.
+    const backward = makeCtx();
+    await backward.ctx.prepareChapterForDisplay(1, true);
+    expect(backward.pages).toEqual([14]);
+  });
 });
 
 function makeModernRestoreContext(modern: boolean): any {

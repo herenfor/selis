@@ -220,14 +220,21 @@ describe("paginator retained motion window", () => {
   it("首次窗口准备在精确定位和章末定位之后，取消代次不准备", async () => {
     const p = Object.create(ChapterPaginator.prototype) as Pager;
     const order: string[] = [];
+    let preciseReturn: string | null = "located";
     Object.assign(p, {
       loadSeq: 1, disposed: false, settings: { readingMode: "paginated" }, metrics: { pageCount: 10 },
       prepareTextProjection: async () => true, measure: async () => true,
       rebuildTextIndexForCurrentDoc: () => {}, recompute: async () => true,
-      applyPendingPreciseNavigation: () => { order.push("precise"); return "located"; },
+      applyPendingPreciseNavigation: () => { order.push("precise"); return preciseReturn; },
       setPage: (page: number) => order.push(`page:${page}`),
       prepareMotion: () => order.push("window"),
     });
+    // 精确目标存在时，窗口准备在精确定位之后且不被 atEnd 覆盖。
+    expect(await p.prepareChapterForDisplay(1, true)).toBe(true);
+    expect(order).toEqual(["precise", "window"]);
+    order.length = 0;
+    // 无精确目标且反向进章尾时，窗口准备在章末定位之后。
+    preciseReturn = null;
     expect(await p.prepareChapterForDisplay(1, true)).toBe(true);
     expect(order).toEqual(["precise", "page:9", "window"]);
     order.length = 0;

@@ -1858,7 +1858,13 @@ export class ChapterPaginator {
       : null;
     this._currentPath = path;
     this.pendingAnchor = opts.anchor;
-    this.pendingStartAtEnd = opts.startAtEnd === true;
+    const hasExplicitTarget = Boolean(
+      opts.preciseNavigation ||
+      opts.anchor ||
+      opts.readingAnchor ||
+      (typeof opts.fallbackPage === "number" && Number.isSafeInteger(opts.fallbackPage) && opts.fallbackPage >= 0),
+    );
+    this.pendingStartAtEnd = opts.startAtEnd === true && !hasExplicitTarget;
     // blob 文档可能在下一个绘制帧立刻出现；先隐藏整个 iframe，既保留
     // 布局测量，又避免普通入口先显示二阶段补偿前的中间位置。
     this.displayGate.hold(seq);
@@ -2323,7 +2329,7 @@ export class ChapterPaginator {
     const fragment = this.pendingAnchor;
     this.pendingAnchor = undefined;
     if (preciseStatus === null && fragment) this.jumpToAnchor(fragment);
-    if (atEnd && !this.scrollMode) {
+    if (atEnd && !this.scrollMode && preciseStatus === null && !fragment) {
       this.pendingStartAtEnd = false;
       this.setPage(Math.max(0, this.metrics.pageCount - 1));
     }
