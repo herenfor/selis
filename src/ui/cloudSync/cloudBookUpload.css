@@ -346,6 +346,12 @@
   .app:has(.shelf-floating-batch-dock) .cloud-upload-float {
     bottom: calc(152px + env(safe-area-inset-bottom, 0px));
   }
+
+  /* Full-screen settings already show the live transfer row; keep the bottom
+     buttons unobstructed on small phone screens. */
+  .app:has(.shelf-settings-layer:not(.is-closing)) .cloud-upload-float {
+    display: none;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

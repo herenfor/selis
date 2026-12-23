@@ -48,11 +48,17 @@ const ICONS = {
 };
 
 /**
- * ER-0151: original books are uploaded from the shelf, not from here. The
- * row appears only while a batch runs or has just ended (or its state could
- * not be read), to reopen that batch; it never reflects sync rounds.
+ * Unified original-book upload row: shows live progress / detached / recent
+ * result when a batch exists, and falls back to the one-click local-library
+ * backup entry when idle so Settings -> Sync never shows two upload rows.
  */
-function BookUploadRow() {
+function BookUploadRow({
+  localBookHashes,
+  transferBusy,
+}: {
+  localBookHashes?: string[];
+  transferBusy: boolean;
+}) {
   const ui = useUiText();
   const { t } = ui;
   const upload = useCloudBookUpload();
@@ -73,6 +79,16 @@ function BookUploadRow() {
     // Asking again is the user's call; nothing re-reads on its own.
     return <SettingsRow icon={ICONS.upload} title={t("cloudSync.upload.row")} detail={t("cloudSync.upload.row.unknown")}
       onClick={() => void rereadCloudBookUpload()} />;
+  } else if (localBookHashes && localBookHashes.length > 0) {
+    return (
+      <SettingsRow
+        icon={ICONS.upload}
+        title={t("cloudSync.upload.allRow")}
+        detail={t("cloudSync.upload.allDetail", { count: localBookHashes.length })}
+        disabled={transferBusy}
+        onClick={() => requestCloudBookUpload(localBookHashes)}
+      />
+    );
   } else {
     return null;
   }
@@ -368,7 +384,7 @@ function ConnectedView({
 }) {
   const { t } = useUiText();
   const connection = status.connection;
-  const [confirm, setConfirm] = useState<"disconnect" | "identity" | null>(null);
+  const [confirm, setConfirm] = useState<"disconnect" | "identity" | "stop" | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<CloudSyncFailure | null>(null);
   const [devicesOpen, toggleDevices, devices] = useOpenList<CloudSyncDevice>(cloudSyncNative.devices, status.lastSuccessAtMs);
@@ -401,10 +417,23 @@ function ConnectedView({
         {status.phase === "syncing" && <span className="about-spinner" aria-hidden="true" />}
         <div className="shelf-settings-actions">
           {running
-            ? <button type="button" className="ui-btn" disabled={busy} onClick={() => void act(cloudSyncNative.cancel)}>{t("cloudSync.stop")}</button>
+            ? confirm === "stop"
+              ? <>
+                <button type="button" className="ui-btn is-danger" disabled={busy} onClick={() => void act(cloudSyncNative.cancel)}>{t("cloudSync.stop")}</button>
+                <button type="button" className="ui-btn" disabled={busy} onClick={() => setConfirm(null)}>{t("cloudSync.cancel")}</button>
+              </>
+              : <button
+                type="button"
+                className="ui-btn"
+                disabled={busy}
+                onClick={() => transferBusy ? setConfirm("stop") : void act(cloudSyncNative.cancel)}
+              >{t("cloudSync.stop")}</button>
             : <button type="button" className="ui-btn is-primary" disabled={busy} onClick={() => void act(() => cloudSyncNative.trigger("manual"))}>{t("cloudSync.syncNow")}</button>}
         </div>
       </div>
+      {running && confirm === "stop" && (
+        <p className="shelf-settings-note cloud-sync-note">{t("cloudSync.stop.confirmBusy")}</p>
+      )}
       {status.lastError && status.phase !== "syncing" && <ErrorLine failure={status.lastError} />}
       {status.pending && status.phase !== "syncing" && <p className="cloud-sync-muted">{t("cloudSync.pendingNote")}</p>}
       {status.issues.length > 0 && <p className="cloud-sync-muted">{t("cloudSync.issues", { count: status.issues.length })}</p>}
@@ -441,7 +470,7 @@ function ConnectedView({
           </li>)}</ul>}
       </div>}
       {status.cloudOnlyBookCount > 0 && <SettingsRow icon={ICONS.books} title={t("cloudSync.cloudBooks")}
-        detail={t("cloudSync.cloudBooks.count", { count: status.cloudOnlyBookCount })}
+        detail={t("cloudSync.cloudBooks.countDownloadable", { count: status.cloudOnlyBookCount })}
         expanded={booksOpen} trailing={<Disclosure open={booksOpen} />} onClick={toggleBooks} />}
       {status.cloudOnlyBookCount > 0 && booksOpen && <div className="cloud-sync-sublist">
         <div className="cloud-sync-cloudbooks-head">
@@ -472,21 +501,16 @@ function ConnectedView({
           </button>
         </li>)}</ul>}
       </div>}
-      {localBookHashes && localBookHashes.length > 0 && (
-        <SettingsRow
-          icon={ICONS.upload}
-          title={t("cloudSync.upload.allRow")}
-          detail={t("cloudSync.upload.allDetail", { count: localBookHashes.length })}
-          disabled={transferBusy}
-          onClick={() => requestCloudBookUpload(localBookHashes)}
-        />
-      )}
-      <BookUploadRow />
+      <BookUploadRow localBookHashes={localBookHashes} transferBusy={transferBusy} />
       <BookDownloadRow />
     </div>
 
     <div className="shelf-settings-card cloud-sync-disconnect">
-      {confirm === "disconnect" && <p className="shelf-settings-note cloud-sync-note">{t("cloudSync.disconnect.confirm")}</p>}
+      {confirm === "disconnect" && (
+        <p className="shelf-settings-note cloud-sync-note">
+          {t(transferBusy ? "cloudSync.disconnect.confirmBusy" : "cloudSync.disconnect.confirm")}
+        </p>
+      )}
       <div className="shelf-settings-actions">
         {confirm === "disconnect"
           ? <>

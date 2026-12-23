@@ -1,14 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { invoke, listen } = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn() }));
+const { invoke, listen, runtime } = vi.hoisted(() => ({
+  invoke: vi.fn(),
+  listen: vi.fn(),
+  runtime: { platform: "android" as "android" | "windows" },
+}));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen }));
 vi.mock("../../platform/runtimeCapabilities", () => ({
-  getRuntimeCapabilities: () => ({ platform: "android", supportsCloudSync: true }),
+  getRuntimeCapabilities: () => ({ platform: runtime.platform, supportsCloudSync: true }),
 }));
 
 import { holdInteractionBusy } from "../../platform/cloudSyncActivity";
 import type { CloudSyncStatus } from "../../platform/cloudSyncNative";
+import { registerCloudBookTransferPeer } from "./cloudBookTransferBus";
 import { mergeStatusEvent, noteCloudSyncChange, resetCloudSyncStoreForTest, startCloudSync } from "./cloudSyncStore";
 import { cloudSyncFailureText } from "./CloudSyncPanel";
 
@@ -31,6 +36,7 @@ const handlers = new Map<string, (event: { payload: unknown }) => void>();
 const visibility = { state: "visible" as DocumentVisibilityState, listener: null as null | (() => void) };
 
 beforeEach(() => {
+  runtime.platform = "android";
   resetCloudSyncStoreForTest();
   invoke.mockReset();
   listen.mockReset();
@@ -120,6 +126,37 @@ describe("cloud sync triggers", () => {
     expect(mergeStatusEvent(connected, event)).toMatchObject({ phase: "syncing", deviceCount: 2, connection: connected.connection });
     expect(mergeStatusEvent(connected, { ...event, connectionId: "c2" })).toBeNull();
     expect(mergeStatusEvent(connected, { ...event, issueCount: 1 })).toBeNull();
+  });
+
+  it("preserves desktop foreground context while an original-book transfer is busy, but still backgrounds Android and idle desktop", async () => {
+    let busy = true;
+    registerCloudBookTransferPeer("download", {
+      isBusy: () => busy,
+      expand: () => undefined,
+      dismissIfIdle: () => undefined,
+    });
+    runtime.platform = "windows";
+    const stop = startCloudSync({ onLibraryChanged: () => undefined });
+    await flush();
+    invoke.mockClear();
+
+    // Minimizing Windows window during an active download must NOT cancel it.
+    visibility.state = "hidden";
+    visibility.listener?.();
+    expect(calls()).toEqual([]);
+
+    // Once transfer finishes, minimizing desktop window reports background as usual.
+    busy = false;
+    visibility.state = "visible";
+    visibility.listener?.();
+    visibility.state = "hidden";
+    visibility.listener?.();
+    expect(calls()).toEqual([
+      ["cloud_sync_set_context", { context: { foreground: false, interactionBusy: false } }],
+    ]);
+
+    stop();
+    visibility.state = "visible";
   });
 });
 

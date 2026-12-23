@@ -2,7 +2,7 @@
 
 use super::{
     commit::{
-        binding_stat_present, check_disk_space, sync_cloud_only_count_after_download,
+        check_disk_space, sync_cloud_only_count_after_download,
         verify_and_commit_downloaded_book, CommitOutcome, LocalDownloadContext,
     },
     resolve_remote_book, BookDownloadItem, BookDownloadProgress, BookDownloadResult, DownloadJob,
@@ -184,11 +184,7 @@ pub(super) fn build_plans(
                 .unwrap_or_default();
             let local_skip = if local.private.contains(hash) {
                 Some(LocalSkip::PrivateShelf)
-            } else if local
-                .bindings
-                .get(hash)
-                .is_some_and(|binding| binding_stat_present(binding, &local.root))
-            {
+            } else if local.present_hashes.contains(hash) {
                 Some(LocalSkip::AlreadyLocal)
             } else {
                 None

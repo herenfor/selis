@@ -215,3 +215,38 @@ fn download_job_registers_before_preparation_and_background_cancels_it() {
     drop(start);
     assert!(handle.state::<CloudBookDownloadManager>().current().is_none());
 }
+
+#[test]
+fn preview_cancel_cancels_previous_and_active_preview_tokens() {
+    let manager = CloudBookDownloadManager::default();
+    let first = manager.begin_preview();
+    assert!(first.check().is_ok());
+
+    let second = manager.begin_preview();
+    assert!(first.check().is_err());
+    assert!(second.check().is_ok());
+
+    manager.cancel_preview();
+    assert!(second.check().is_err());
+}
+
+#[test]
+fn binding_stat_present_detects_missing_and_present_managed_files() {
+    let app = tauri::test::mock_builder()
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("linked-library");
+    let books_dir = root.join("books");
+    std::fs::create_dir_all(&books_dir).unwrap();
+    let hash = "d".repeat(64);
+    let file_path = books_dir.join("Book.epub");
+    std::fs::write(&file_path, b"hello epub").unwrap();
+
+    let mut binding = crate::save_file::LocalBinding::new_managed(&hash, 10, 1);
+    binding.managed_file_name = Some("Book.epub".into());
+    assert!(commit::binding_stat_present(app.handle(), &binding, &root));
+
+    std::fs::remove_file(&file_path).unwrap();
+    assert!(!commit::binding_stat_present(app.handle(), &binding, &root));
+}

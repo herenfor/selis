@@ -74,7 +74,6 @@ export function downloadStopCode(result: CloudBookDownloadResult): string | null
 }
 
 export function downloadResultTitle({ t, tn }: Pick<UiText, "t" | "tn">, result: CloudBookDownloadResult): string {
-  const total = result.books.length;
   const missed = result.failed + result.cancelled + result.notAttempted;
   switch (result.status) {
     case "cancelled":
@@ -85,7 +84,18 @@ export function downloadResultTitle({ t, tn }: Pick<UiText, "t" | "tn">, result:
       return t(key ?? "cloudSync.download.stopped.other");
     }
     case "completed":
-      if (missed === 0) return tn("cloudSync.download.title.completed", total, { count: total });
+      if (missed === 0) {
+        if (result.downloaded === 0 && result.alreadyLocal > 0) {
+          return tn("cloudSync.download.title.allLocal", result.alreadyLocal, { count: result.alreadyLocal });
+        }
+        if (result.downloaded > 0 && result.alreadyLocal > 0) {
+          return tn("cloudSync.download.title.completedMixed", result.downloaded, {
+            downloaded: result.downloaded,
+            alreadyLocal: result.alreadyLocal,
+          });
+        }
+        return tn("cloudSync.download.title.completed", result.downloaded, { count: result.downloaded });
+      }
       return tn("cloudSync.download.title.partial", missed, { count: missed });
     default:
       return tn("cloudSync.download.title.partial", missed, { count: missed });

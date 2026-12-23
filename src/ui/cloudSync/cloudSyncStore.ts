@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { getRuntimeCapabilities } from "../../platform/runtimeCapabilities";
 import { interactionBusy, onInteractionBusyChange } from "../../platform/cloudSyncActivity";
+import { anyCloudBookTransferBusy } from "./cloudBookTransferBus";
 import {
   asCloudSyncFailure,
   cloudSyncNative,
@@ -148,6 +149,11 @@ export function startCloudSync(options: { onLibraryChanged(): void }): () => voi
   const onVisibility = (): void => {
     const next = document.visibilityState !== "hidden";
     if (next === foreground) return;
+    // Minimizing a desktop window does not suspend the native Rust process; keep
+    // long original-book uploads/downloads alive instead of aborting them.
+    if (!next && getRuntimeCapabilities().platform !== "android" && anyCloudBookTransferBusy()) {
+      return;
+    }
     foreground = next;
     sendContext("foreground");
   };

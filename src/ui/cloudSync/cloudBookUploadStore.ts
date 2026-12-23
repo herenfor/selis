@@ -7,6 +7,11 @@ import {
   type CloudBookUploadResult,
 } from "../../platform/cloudBookUploadNative";
 import { cloudSyncView } from "./cloudSyncStore";
+import {
+  claimCloudBookTransferSlot,
+  otherCloudBookTransferBusy,
+  registerCloudBookTransferPeer,
+} from "./cloudBookTransferBus";
 
 /**
  * ER-0151: one manual original-book upload at a time. The backend reads,
@@ -101,7 +106,7 @@ export function cloudBookUploadBusy(state: CloudBookUploadView = view): boolean 
 
 /** A new batch may start: no job in flight and the backend confirmed none is running. */
 export function cloudBookUploadCanStart(state: CloudBookUploadView = view): boolean {
-  return state.current === "known" && !cloudBookUploadBusy(state);
+  return state.current === "known" && !cloudBookUploadBusy(state) && !otherCloudBookTransferBusy("upload");
 }
 
 function currentConnectionId(): string | null {
@@ -151,6 +156,7 @@ function readCurrent(): Promise<void> {
 }
 
 function openConfirm(hashes: string[], connectionId: string | null, targetChanged: boolean): void {
+  if (!claimCloudBookTransferSlot("upload")) return;
   if (view.current === "unread" || view.current === "unknown") void readCurrent();
   const token = ++previewToken;
   publish({ panel: { kind: "confirm", hashes, preview: null, failure: null, connectionId, targetChanged }, collapsed: false });
@@ -227,6 +233,13 @@ export function failedHashes(result: CloudBookUploadResult): string[] {
   return result.books.filter((book) => book.outcome === "failed").map((book) => book.contentHash);
 }
 
+/** The uncompleted books of a cancelled or stopped batch, ready to resume. */
+export function remainingUploadHashes(result: CloudBookUploadResult): string[] {
+  return result.books
+    .filter((book) => book.outcome === "failed" || book.outcome === "cancelled" || book.outcome === "not-attempted")
+    .map((book) => book.contentHash);
+}
+
 /** The finished batch went to another connection than the current one. */
 export function cloudBookUploadOtherTarget(result: CloudBookUploadResult): boolean {
   const target = currentConnectionId();
@@ -242,6 +255,20 @@ export function retryFailedCloudBookUpload(): void {
   const panel = view.panel;
   if (panel.kind !== "result") return;
   const hashes = failedHashes(panel.result);
+  if (hashes.length === 0) return;
+  const target = currentConnectionId();
+  if (target !== panel.result.connectionId || !cloudBookUploadCanStart()) {
+    openConfirm(hashes, target, target !== panel.result.connectionId);
+    return;
+  }
+  const titles = new Map(panel.result.books.map((book) => [book.contentHash, book.title]));
+  startJob(hashes, titles, target);
+}
+
+export function resumeRemainingCloudBookUpload(): void {
+  const panel = view.panel;
+  if (panel.kind !== "result") return;
+  const hashes = remainingUploadHashes(panel.result);
   if (hashes.length === 0) return;
   const target = currentConnectionId();
   if (target !== panel.result.connectionId || !cloudBookUploadCanStart()) {
@@ -316,3 +343,11 @@ export function resetCloudBookUploadStoreForTest(): void {
   previewToken = 0;
   currentToken = 0;
 }
+
+registerCloudBookTransferPeer("upload", {
+  isBusy: () => cloudBookUploadBusy(),
+  expand: () => expandCloudBookUpload(),
+  dismissIfIdle: () => {
+    if (!cloudBookUploadBusy() && view.panel.kind !== "closed") closeCloudBookUpload();
+  },
+});

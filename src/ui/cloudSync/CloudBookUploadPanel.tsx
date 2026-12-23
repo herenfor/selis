@@ -1,5 +1,6 @@
 import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 import type { CloudBookUploadItem, CloudBookUploadPreviewBook, CloudBookUploadResult } from "../../platform/cloudBookUploadNative";
+import { getRuntimeCapabilities } from "../../platform/runtimeCapabilities";
 import { useUiText } from "../localization/UiLanguageProvider";
 import { useDismissLayer } from "../useDismissLayer";
 import { useScrollEdgeFade } from "../scrollEdgeFade";
@@ -16,7 +17,9 @@ import {
   readyHashes,
   recoverCloudBookUpload,
   refreshDetached,
+  remainingUploadHashes,
   rereadCloudBookUpload,
+  resumeRemainingCloudBookUpload,
   retryFailedCloudBookUpload,
   useCloudBookUpload,
   type CloudBookUploadPanel as PanelState,
@@ -112,6 +115,7 @@ function Confirm({ panel, onOpenSync }: { panel: Extract<PanelState, { kind: "co
         {books.slice(0, UPLOAD_LIST_LIMIT).map((book) => <PreviewRow key={book.contentHash} book={book} />)}
         <MoreRow count={books.length - UPLOAD_LIST_LIMIT} />
       </BookList>
+      {ready > 0 && <p className="cloud-upload-text is-muted">{t("cloudSync.upload.dedupHint")}</p>}
       {ready === 0 && <p className="cloud-upload-text is-muted">{t("cloudSync.upload.noneReady")}</p>}
       {panel.targetChanged && <p className="cloud-upload-error" role="alert">{t("cloudSync.upload.targetChanged")}</p>}
     </>}
@@ -153,7 +157,13 @@ function Running({ panel }: { panel: Extract<PanelState, { kind: "running" }> })
       </div>
       <Bar value={progress?.batchSent ?? 0} total={progress?.batchTotal ?? 0} />
     </div>
-    <p className="cloud-upload-text is-muted">{panel.canceling ? t("cloudSync.upload.cancelingNote") : t("cloudSync.upload.foreground")}</p>
+    <p className="cloud-upload-text is-muted">
+      {panel.canceling
+        ? t("cloudSync.upload.cancelingNote")
+        : t(getRuntimeCapabilities().platform === "android"
+          ? "cloudSync.upload.foreground"
+          : "cloudSync.upload.foreground.desktop")}
+    </p>
     <div className="cloud-upload-actions">
       <button type="button" className="ui-btn" onClick={collapseCloudBookUpload}>{t("cloudSync.upload.collapse")}</button>
       <button type="button" className="ui-btn" disabled={panel.canceling} onClick={cancelCloudBookUpload}>
@@ -197,6 +207,7 @@ function Result({ result }: { result: CloudBookUploadResult }) {
     ? missed.filter((book) => book.outcome === "failed")
     : missed;
   const retry = result.status === "partial" || result.status === "completed" ? failedHashes(result).length : 0;
+  const remaining = result.status === "cancelled" || result.status === "stopped" ? remainingUploadHashes(result).length : 0;
   // Subscribed so the note follows a connection change while the panel is open.
   useCloudSync();
   const otherTarget = cloudBookUploadOtherTarget(result);
@@ -218,6 +229,7 @@ function Result({ result }: { result: CloudBookUploadResult }) {
     {otherTarget && <p className="cloud-upload-text is-muted">{t("cloudSync.upload.otherTarget")}</p>}
     <div className="cloud-upload-actions">
       {retry > 0 && <button type="button" className="ui-btn" onClick={retryFailedCloudBookUpload}>{tn("cloudSync.upload.retry", retry, { count: retry })}</button>}
+      {remaining > 0 && <button type="button" className="ui-btn" onClick={resumeRemainingCloudBookUpload}>{tn("cloudSync.upload.resumeRemaining", remaining, { count: remaining })}</button>}
       <button type="button" className="ui-btn is-primary" onClick={closeCloudBookUpload}>{t("cloudSync.upload.done")}</button>
     </div>
   </>;
@@ -244,7 +256,6 @@ function FloatCard() {
   const { panel } = useCloudBookUpload();
   const progress = panel.kind === "running" || panel.kind === "detached" ? panel.progress : null;
   const live = panel.kind === "running" || (panel.kind === "detached" && !panel.ended);
-  const canceling = (panel.kind === "running" || panel.kind === "detached") && panel.canceling;
   return <section className="cloud-upload-float" role="status" aria-live="polite">
     <div className="cloud-upload-kv">
       <span className="cloud-upload-name">{panelTitle(ui, panel)}</span>
@@ -252,12 +263,8 @@ function FloatCard() {
     </div>
     {live && <Bar value={progress?.batchSent ?? 0} total={progress?.batchTotal ?? 0} />}
     <div className="cloud-upload-actions">
-      {live
-        ? <button type="button" className="ui-btn" disabled={canceling} onClick={cancelCloudBookUpload}>
-          {t("cloudSync.upload.cancel")}
-        </button>
-        : <button type="button" className="ui-btn" onClick={closeCloudBookUpload}>{t("cloudSync.upload.close")}</button>}
-      <button type="button" className="ui-btn" onClick={expandCloudBookUpload}>{t("cloudSync.upload.view")}</button>
+      {!live && <button type="button" className="ui-btn" onClick={closeCloudBookUpload}>{t("cloudSync.upload.close")}</button>}
+      <button type="button" className="ui-btn is-primary" onClick={expandCloudBookUpload}>{t("cloudSync.upload.view")}</button>
     </div>
   </section>;
 }

@@ -26,16 +26,33 @@ use tauri::{AppHandle, Manager, Runtime};
 pub(super) struct LocalDownloadContext {
     pub(super) root: PathBuf,
     pub(super) local_metadata: BTreeMap<String, BookMetadata>,
-    pub(super) bindings: BTreeMap<String, LocalBinding>,
+    pub(super) present_hashes: BTreeSet<String>,
     pub(super) private: BTreeSet<String>,
 }
 
-pub(super) fn binding_stat_present(binding: &LocalBinding, root: &Path) -> bool {
+pub(super) fn binding_stat_present<R: Runtime>(
+    app: &AppHandle<R>,
+    binding: &LocalBinding,
+    root: &Path,
+) -> bool {
     if binding.storage_kind == "android-document" {
-        return binding
-            .document_uri
-            .as_deref()
-            .is_some_and(linked_library::document_source::is_document_uri);
+        let Some(uri) = binding.document_uri.as_deref() else {
+            return false;
+        };
+        if !linked_library::document_source::is_document_uri(uri) {
+            return false;
+        }
+        #[cfg(target_os = "android")]
+        {
+            return linked_library::document_source::BookSource::Document(uri.to_owned())
+                .open(Some(app))
+                .is_ok_and(|(_, size)| size > 0);
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let _ = app;
+            return true;
+        }
     }
     let Ok(path) = binding.source_path(root) else {
         return false;
@@ -48,6 +65,7 @@ pub(super) fn binding_stat_present(binding: &LocalBinding, root: &Path) -> bool 
 
 pub(super) async fn load_local_context<R: Runtime>(
     app: &AppHandle<R>,
+    target_hashes: &[String],
 ) -> Result<LocalDownloadContext> {
     let app = app.clone();
     let local_dir = app
@@ -56,7 +74,8 @@ pub(super) async fn load_local_context<R: Runtime>(
         .map_err(|_| Failure::new(FailureCode::StorageError))?;
     let root = local_dir.join("linked-library");
     let root_for_task = root.clone();
-    let (local_metadata, raw_bindings, private) = engine::blocking(move || {
+    let targets: BTreeSet<String> = target_hashes.iter().cloned().collect();
+    let (local_metadata, present_hashes, private) = engine::blocking(move || {
         let private = crate::private_shelf::private_book_hashes(&local_dir)
             .map_err(|_| Failure::new(FailureCode::StorageError))?;
         let (metadata, raw_bindings) =
@@ -65,15 +84,23 @@ pub(super) async fn load_local_context<R: Runtime>(
             })
             .map_err(|_| Failure::new(FailureCode::RepositoryError))?
             .ok_or_else(|| Failure::new(FailureCode::RepositoryNotReady))?;
-        Ok((metadata, raw_bindings, private))
+        let bindings =
+            parse_bindings(raw_bindings).map_err(|_| Failure::new(FailureCode::StorageError))?;
+        let present_hashes: BTreeSet<String> = targets
+            .into_iter()
+            .filter(|hash| {
+                bindings
+                    .get(hash)
+                    .is_some_and(|binding| binding_stat_present(&app, binding, &root_for_task))
+            })
+            .collect();
+        Ok((metadata, present_hashes, private))
     })
     .await?;
-    let bindings =
-        parse_bindings(raw_bindings).map_err(|_| Failure::new(FailureCode::StorageError))?;
     Ok(LocalDownloadContext {
-        root: root_for_task,
+        root,
         local_metadata,
-        bindings,
+        present_hashes,
         private,
     })
 }
@@ -229,7 +256,7 @@ pub(super) fn verify_and_commit_downloaded_book<R: Runtime>(
     let existing_bindings = parse_bindings(raw_bindings).map_err(|_| "storage-error")?;
     if existing_bindings
         .get(hash)
-        .is_some_and(|binding| binding_stat_present(binding, &root))
+        .is_some_and(|binding| binding_stat_present(app, binding, &root))
     {
         return Ok(CommitOutcome::AlreadyLocal);
     }

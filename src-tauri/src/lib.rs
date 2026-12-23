@@ -75,6 +75,7 @@ macro_rules! configure_invoke_handler {
             cloud_sync::books::cloud_book_upload_cancel,
             cloud_sync::books::cloud_book_upload_current,
             cloud_sync::book_download::cloud_book_download_preview,
+            cloud_sync::book_download::cloud_book_download_cancel_preview,
             cloud_sync::book_download::cloud_book_download,
             cloud_sync::book_download::cloud_book_download_cancel,
             cloud_sync::book_download::cloud_book_download_current,

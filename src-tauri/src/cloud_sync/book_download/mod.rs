@@ -17,13 +17,13 @@ use super::{
     },
     commands, engine,
     model::{Failure, FailureCode, Result},
-    remote::{Cancel, ReadResult, RemotePath, SyncRemote, WebDavRemote},
+    remote::{Cancel, ReadResult, RemoteErrorCode, RemotePath, SyncRemote, WebDavRemote},
     secrets,
 };
 use crate::directory_import::job::DirectoryImportState;
 use crate::document_formats;
 use crate::portable_state::valid_canonical_uuid;
-use commit::{binding_stat_present, load_local_context};
+use commit::load_local_context;
 use runner::{build_plans, run_download};
 use serde::Serialize;
 use std::{
@@ -104,12 +104,14 @@ pub struct CurrentBookDownload {
 
 pub struct CloudBookDownloadManager {
     job: Mutex<Option<Arc<DownloadJob>>>,
+    preview_cancel: Mutex<Option<Cancel>>,
 }
 
 impl Default for CloudBookDownloadManager {
     fn default() -> Self {
         Self {
             job: Mutex::new(None),
+            preview_cancel: Mutex::new(None),
         }
     }
 }
@@ -161,6 +163,24 @@ impl CloudBookDownloadManager {
             progress: job.latest.lock().ok().and_then(|p| p.clone()),
         })
     }
+
+    fn begin_preview(&self) -> Cancel {
+        let cancel = Cancel::default();
+        if let Ok(mut slot) = self.preview_cancel.lock() {
+            if let Some(previous) = slot.replace(cancel.clone()) {
+                previous.cancel();
+            }
+        }
+        cancel
+    }
+
+    fn cancel_preview(&self) {
+        if let Ok(mut slot) = self.preview_cancel.lock() {
+            if let Some(previous) = slot.take() {
+                previous.cancel();
+            }
+        }
+    }
 }
 
 struct ActiveDownloadJob<R: Runtime> {
@@ -180,6 +200,7 @@ impl<R: Runtime> Drop for ActiveDownloadJob<R> {
 
 pub(crate) fn cancel_active<R: Runtime>(app: &AppHandle<R>) {
     if let Some(manager) = app.try_state::<CloudBookDownloadManager>() {
+        manager.cancel_preview();
         if let Ok(slot) = manager.job.lock() {
             if let Some(job) = slot.as_ref() {
                 job.cancel.cancel();
@@ -480,33 +501,41 @@ pub async fn cloud_book_download_preview(
             app_password: password,
         },
     )?;
-    let cancel = Cancel::default();
+    let cancel = app.state::<CloudBookDownloadManager>().begin_preview();
     match engine::read_space(&remote, &cancel).await? {
         Some(space) if space.space_id == session.space.space_id => {}
         _ => return Err(Failure::new(FailureCode::SpaceChanged)),
     }
 
-    let local = load_local_context(&app).await?;
+    let local = load_local_context(&app, &hashes).await?;
     let remote_view = session.remote_view.as_ref();
     let mut shards = BTreeSet::new();
     for hash in &hashes {
-        if local.private.contains(hash) {
-            continue;
-        }
-        if local
-            .bindings
-            .get(hash)
-            .is_some_and(|binding| binding_stat_present(binding, &local.root))
-        {
+        if local.private.contains(hash) || local.present_hashes.contains(hash) {
             continue;
         }
         shards.insert(shard_name(hash).to_string());
     }
 
     let mut listings = BTreeMap::new();
+    let mut shard_errors = BTreeMap::<String, String>::new();
     for shard in shards {
-        let entries = super::books::list_shard(&remote, &shard, &cancel).await?;
-        listings.insert(shard, entries);
+        cancel.check()?;
+        match super::books::list_shard(&remote, &shard, &cancel).await {
+            Ok(entries) => {
+                listings.insert(shard, entries);
+            }
+            Err(error) if error.code == RemoteErrorCode::Cancelled => {
+                return Err(Failure::new(FailureCode::Cancelled));
+            }
+            Err(error) => {
+                let failure = remote_failure(error.clone());
+                if failure.stop {
+                    return Err(error.into());
+                }
+                shard_errors.insert(shard, failure.code);
+            }
+        }
     }
 
     let mut books = Vec::with_capacity(hashes.len());
@@ -545,11 +574,7 @@ pub async fn cloud_book_download_preview(
             });
             continue;
         }
-        if local
-            .bindings
-            .get(&hash)
-            .is_some_and(|binding| binding_stat_present(binding, &local.root))
-        {
+        if local.present_hashes.contains(&hash) {
             books.push(BookDownloadPreviewBook {
                 content_hash: hash,
                 title,
@@ -562,8 +587,23 @@ pub async fn cloud_book_download_preview(
             });
             continue;
         }
+        cancel.check()?;
+        let shard = shard_name(&hash);
+        if let Some(code) = shard_errors.get(shard) {
+            books.push(BookDownloadPreviewBook {
+                content_hash: hash,
+                title,
+                creator,
+                file_name: hint_name,
+                extension: String::new(),
+                bytes: 0,
+                ready: false,
+                code: Some(code.clone()),
+            });
+            continue;
+        }
         let empty = BTreeMap::new();
-        let entries = listings.get(shard_name(&hash)).unwrap_or(&empty);
+        let entries = listings.get(shard).unwrap_or(&empty);
         let resolved = resolve_remote_book(
             &remote,
             &hash,
@@ -671,6 +711,7 @@ pub async fn cloud_book_download(
         hashes.len(),
         epoch,
     )?;
+    app.state::<CloudBookDownloadManager>().cancel_preview();
     let job = start.job.clone();
     if !commands::native_ready_force(&app).await {
         return Err(Failure::new(FailureCode::NativeBridgeUnavailable));
@@ -710,7 +751,7 @@ pub async fn cloud_book_download(
         .state::<DirectoryImportState>()
         .try_acquire_import_activity(format!("cloud-book-download:{job_id}"))
         .map_err(|_| Failure::new(FailureCode::Busy))?;
-    let local = load_local_context(&app).await?;
+    let local = load_local_context(&app, &hashes).await?;
     let staging = StagingDirGuard::create(&local.root, &job_id)?;
     let plans = build_plans(&hashes, &local, session.remote_view.as_ref());
     let cancel = job.cancel.clone();
@@ -737,6 +778,13 @@ pub fn cloud_book_download_cancel(app: AppHandle, job_id: String) -> bool {
     }
     app.try_state::<CloudBookDownloadManager>()
         .is_some_and(|manager| manager.cancel(&job_id))
+}
+
+#[tauri::command]
+pub fn cloud_book_download_cancel_preview(app: AppHandle) {
+    if let Some(manager) = app.try_state::<CloudBookDownloadManager>() {
+        manager.cancel_preview();
+    }
 }
 
 #[tauri::command]
@@ -779,7 +827,7 @@ pub(crate) async fn test_run_download<R: Runtime>(
     space_id: &str,
     cancel: Cancel,
 ) -> Result<BookDownloadResult> {
-    let local = load_local_context(app).await?;
+    let local = load_local_context(app, &hashes).await?;
     let job_id = crate::save_file::new_uuid().unwrap();
     let staging = StagingDirGuard::create(&local.root, &job_id)?;
     let job = Arc::new(DownloadJob {

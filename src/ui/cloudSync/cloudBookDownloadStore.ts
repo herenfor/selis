@@ -7,6 +7,11 @@ import {
   type CloudBookDownloadResult,
 } from "../../platform/cloudBookDownloadNative";
 import { cloudSyncView, refreshCloudSyncStatus } from "./cloudSyncStore";
+import {
+  claimCloudBookTransferSlot,
+  otherCloudBookTransferBusy,
+  registerCloudBookTransferPeer,
+} from "./cloudBookTransferBus";
 
 /**
  * Manual WebDAV original-book download store. Mirrors cloudBookUploadStore:
@@ -80,7 +85,7 @@ export function cloudBookDownloadBusy(state: CloudBookDownloadView = view): bool
 }
 
 export function cloudBookDownloadCanStart(state: CloudBookDownloadView = view): boolean {
-  return state.current === "known" && !cloudBookDownloadBusy(state);
+  return state.current === "known" && !cloudBookDownloadBusy(state) && !otherCloudBookTransferBusy("download");
 }
 
 function currentConnectionId(): string | null {
@@ -126,12 +131,15 @@ export function readyDownloadHashes(preview: CloudBookDownloadPreview): string[]
 }
 
 function openConfirm(hashes: string[], connectionId: string | null, targetChanged: boolean): void {
+  if (!claimCloudBookTransferSlot("download")) return;
   if (view.current === "unread" || view.current === "unknown") void readCurrent();
   const token = ++previewToken;
   publish({
     panel: { kind: "confirm", hashes, preview: null, selected: new Set(), failure: null, connectionId, targetChanged },
     collapsed: false,
   });
+  // Do not fire a doomed preview IPC when status already confirms no drive is connected.
+  if (cloudSyncView().status && !currentConnectionId()) return;
   void cloudBookDownloadNative.preview(hashes).then(
     (preview) => {
       if (token !== previewToken || view.panel.kind !== "confirm") return;
@@ -151,6 +159,12 @@ function openConfirm(hashes: string[], connectionId: string | null, targetChange
       publish({ panel: { ...view.panel, preview: null, selected: new Set(), failure: asCloudSyncFailure(error) } });
     },
   );
+}
+
+export function retryCloudBookDownloadPreview(): void {
+  const panel = view.panel;
+  if (panel.kind !== "confirm") return;
+  openConfirm(panel.hashes, currentConnectionId(), panel.targetChanged);
 }
 
 export function requestCloudBookDownload(hashes: string[]): void {
@@ -224,7 +238,19 @@ export function confirmCloudBookDownload(): void {
 }
 
 export function failedDownloadHashes(result: CloudBookDownloadResult): string[] {
-  return result.books.filter((book) => book.outcome === "failed").map((book) => book.contentHash);
+  return result.books
+    .filter((book) => book.outcome === "failed" && book.code !== "private-shelf")
+    .map((book) => book.contentHash);
+}
+
+export function remainingDownloadHashes(result: CloudBookDownloadResult): string[] {
+  return result.books
+    .filter(
+      (book) =>
+        (book.outcome === "failed" || book.outcome === "cancelled" || book.outcome === "not-attempted") &&
+        book.code !== "private-shelf",
+    )
+    .map((book) => book.contentHash);
 }
 
 export function cloudBookDownloadOtherTarget(result: CloudBookDownloadResult): boolean {
@@ -236,6 +262,20 @@ export function retryFailedCloudBookDownload(): void {
   const panel = view.panel;
   if (panel.kind !== "result") return;
   const hashes = failedDownloadHashes(panel.result);
+  if (hashes.length === 0) return;
+  const target = currentConnectionId();
+  if (target !== panel.result.connectionId || !cloudBookDownloadCanStart()) {
+    openConfirm(hashes, target, target !== panel.result.connectionId);
+    return;
+  }
+  const titles = new Map(panel.result.books.map((book) => [book.contentHash, book.title]));
+  startJob(hashes, titles, target);
+}
+
+export function resumeRemainingCloudBookDownload(): void {
+  const panel = view.panel;
+  if (panel.kind !== "result") return;
+  const hashes = remainingDownloadHashes(panel.result);
   if (hashes.length === 0) return;
   const target = currentConnectionId();
   if (target !== panel.result.connectionId || !cloudBookDownloadCanStart()) {
@@ -290,9 +330,20 @@ export function closeCloudBookDownload(): void {
     publish({ collapsed: true });
     return;
   }
+  if (view.panel.kind === "confirm" && !view.panel.preview && !view.panel.failure) {
+    void cloudBookDownloadNative.cancelPreview().catch(() => undefined);
+  }
   previewToken++;
   publish({ panel: { kind: "closed" }, collapsed: false });
 }
+
+registerCloudBookTransferPeer("download", {
+  isBusy: () => cloudBookDownloadBusy(),
+  expand: () => expandCloudBookDownload(),
+  dismissIfIdle: () => {
+    if (!cloudBookDownloadBusy() && view.panel.kind !== "closed") closeCloudBookDownload();
+  },
+});
 
 export function resetCloudBookDownloadStoreForTest(): void {
   view = INITIAL;

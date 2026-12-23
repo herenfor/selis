@@ -11,6 +11,8 @@ import { APP_UPDATE_STORAGE_KEY, readStoredUpdateState, registerAppUpdateSaveGat
 import { useShelfExitBack } from "../../ui/useShelfExitBack";
 import { releaseUnsavedLane, type SaveFailurePrompt } from "../../ui/saveFailureExit";
 import { getShelfStore } from "../../ui/shelf";
+import { cloudBookUploadBusy, expandCloudBookUpload } from "../../ui/cloudSync/cloudBookUploadStore";
+import { cloudBookDownloadBusy, expandCloudBookDownload } from "../../ui/cloudSync/cloudBookDownloadStore";
 import { APP_VERSION } from "../../config/appVersion";
 import { getAppBuildSession } from "../../config/appBuildSession";
 import { findReleaseNote } from "../../config/releaseNotes";
@@ -396,6 +398,14 @@ export function useAppLifecyclePersistence({
     }
     if (view === "reader") {
       void handleBackToShelf();
+      return;
+    }
+    if (cloudBookUploadBusy()) {
+      expandCloudBookUpload();
+      return;
+    }
+    if (cloudBookDownloadBusy()) {
+      expandCloudBookDownload();
       return;
     }
     handleShelfRootBack();

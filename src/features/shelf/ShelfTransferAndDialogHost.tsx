@@ -10,6 +10,9 @@ import { SaveFileExportDialog, SaveFileImportPreview, SaveFileProgressPanel } fr
 import { ReadestImportDialog } from "../../ui/readestImport/ReadestImportDialog";
 import { KoreaderImportDialog } from "../../ui/koreaderImport/KoreaderImportDialog";
 import { LanSavePanel } from "../../ui/LanSavePanel";
+import { CloudBookUploadLayer } from "../../ui/cloudSync/CloudBookUploadPanel";
+import { CloudBookDownloadLayer } from "../../ui/cloudSync/CloudBookDownloadPanel";
+import { requestOpenCloudSyncSettings } from "../../ui/cloudSync/cloudBookTransferBus";
 import { FolderImportPanel } from "../../ui/folderImport";
 import { NativeImportPanel } from "../../ui/NativeImportPanel";
 import { PrivateShelfDialog } from "../../ui/privateShelf/PrivateShelfDialog";
@@ -56,6 +59,7 @@ export interface ShelfTransferAndDialogHostProps {
   readonly whatsNewReleaseNote: ReleaseNote | null;
   readonly onAcknowledgeWhatsNew: () => void;
   readonly onViewAllSponsors: () => void;
+  readonly cloudBookTransferEnabled?: boolean;
 }
 
 export const ShelfTransferAndDialogHost = memo(function ShelfTransferAndDialogHost({
@@ -79,6 +83,7 @@ export const ShelfTransferAndDialogHost = memo(function ShelfTransferAndDialogHo
   whatsNewReleaseNote,
   onAcknowledgeWhatsNew,
   onViewAllSponsors,
+  cloudBookTransferEnabled,
 }: ShelfTransferAndDialogHostProps) {
   const { t } = useUiText();
   const lanSavePresence = useExitPresence(transfers.lanSaveOpen && runtime.supportsLanTransfer);
@@ -139,6 +144,12 @@ export const ShelfTransferAndDialogHost = memo(function ShelfTransferAndDialogHo
           isAndroid={runtime.platform === "android"}
           onClose={transfers.closeLanSavePanel}
         />
+      )}
+      {cloudBookTransferEnabled && (
+        <>
+          <CloudBookUploadLayer onOpenSync={requestOpenCloudSyncSettings} />
+          <CloudBookDownloadLayer onOpenSync={requestOpenCloudSyncSettings} />
+        </>
       )}
       {transfers.folderImport && (
         <FolderImportPanel

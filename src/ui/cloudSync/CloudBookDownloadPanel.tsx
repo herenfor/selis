@@ -4,6 +4,8 @@ import type {
   CloudBookDownloadPreviewBook,
   CloudBookDownloadResult,
 } from "../../platform/cloudBookDownloadNative";
+import { getRuntimeCapabilities } from "../../platform/runtimeCapabilities";
+import type { PlainMessageKey } from "../localization/core";
 import { useUiText } from "../localization/UiLanguageProvider";
 import { useDismissLayer } from "../useDismissLayer";
 import { useScrollEdgeFade } from "../scrollEdgeFade";
@@ -20,7 +22,10 @@ import {
   readyDownloadHashes,
   recoverCloudBookDownload,
   refreshDetachedDownload,
+  remainingDownloadHashes,
   rereadCloudBookDownload,
+  resumeRemainingCloudBookDownload,
+  retryCloudBookDownloadPreview,
   retryFailedCloudBookDownload,
   setAllCloudBookDownloadSelection,
   toggleCloudBookDownloadSelection,
@@ -117,6 +122,14 @@ function ResultRow({ book }: { book: CloudBookDownloadItem }) {
   </li>;
 }
 
+function emptyPreviewMessageKey(books: readonly CloudBookDownloadPreviewBook[]): PlainMessageKey {
+  if (books.length === 0) return "cloudSync.download.noneReady";
+  if (books.every((book) => book.code === "already-local")) return "cloudSync.download.noneReady.allLocal";
+  if (books.every((book) => book.code === "private-shelf")) return "cloudSync.download.noneReady.privateShelf";
+  if (books.every((book) => book.code === "not-uploaded")) return "cloudSync.download.noneReady";
+  return "cloudSync.download.noneReady.mixed";
+}
+
 function Confirm({ panel, onOpenSync }: { panel: Extract<PanelState, { kind: "confirm" }>; onOpenSync(): void }) {
   const { t, tn } = useUiText();
   const { status } = useCloudSync();
@@ -124,6 +137,7 @@ function Confirm({ panel, onOpenSync }: { panel: Extract<PanelState, { kind: "co
   const connection = status?.connection ?? null;
   const preview = panel.preview;
   const readyList = preview ? preview.books.filter((book) => book.ready) : [];
+  const unavailableCount = preview ? preview.books.length - readyList.length : 0;
   const selectedBooks = readyList.filter((book) => panel.selected.has(book.contentHash));
   const selectedBytes = selectedBooks.reduce((sum, book) => sum + book.bytes, 0);
   const allReadyCount = preview ? readyDownloadHashes(preview).length : 0;
@@ -161,7 +175,13 @@ function Confirm({ panel, onOpenSync }: { panel: Extract<PanelState, { kind: "co
           <span>{t("cloudSync.download.source")}</span>
           <span className="cloud-upload-target">{`${hostOf(connection.baseUrl)} · ${connection.remoteRoot}`}</span>
         </div>}
+        {allReadyCount > 0 && unavailableCount > 0 && (
+          <div className="cloud-upload-kv is-small">
+            <span>{t("cloudSync.download.unavailableSummary", { count: unavailableCount })}</span>
+          </div>
+        )}
       </div>
+      {allReadyCount === 0 && <p className="cloud-upload-text is-muted">{t(emptyPreviewMessageKey(preview.books))}</p>}
       {allReadyCount > 1 && <div className="cloud-download-select-bar">
         <button
           type="button"
@@ -182,13 +202,17 @@ function Confirm({ panel, onOpenSync }: { panel: Extract<PanelState, { kind: "co
         ))}
         <MoreRow count={books.length - DOWNLOAD_LIST_LIMIT} />
       </BookList>
-      {allReadyCount === 0 && <p className="cloud-upload-text is-muted">{t("cloudSync.download.noneReady")}</p>}
       {panel.targetChanged && <p className="cloud-upload-error" role="alert">{t("cloudSync.download.targetChanged")}</p>}
     </>}
     {download.current === "reading" && <p className="cloud-upload-text is-muted"><Spinner />{t("cloudSync.download.current.reading")}</p>}
     {download.current === "unknown" && <p className="cloud-upload-error" role="alert">{t("cloudSync.download.current.unknown")}</p>}
     <div className="cloud-upload-actions">
       <button type="button" className="ui-btn" onClick={closeCloudBookDownload}>{t("cloudSync.upload.cancel")}</button>
+      {panel.failure && !preview && (
+        <button type="button" className="ui-btn" onClick={retryCloudBookDownloadPreview}>
+          {t("cloudSync.download.retryPreview")}
+        </button>
+      )}
       {download.current === "unknown" && (
         <button type="button" className="ui-btn" onClick={() => void rereadCloudBookDownload()}>
           {t("cloudSync.upload.current.reread")}
@@ -229,7 +253,13 @@ function Running({ panel }: { panel: Extract<PanelState, { kind: "running" }> })
       </div>
       <Bar value={progress?.batchReceived ?? 0} total={progress?.batchTotal ?? 0} />
     </div>
-    <p className="cloud-upload-text is-muted">{panel.canceling ? t("cloudSync.download.cancelingNote") : t("cloudSync.download.foreground")}</p>
+    <p className="cloud-upload-text is-muted">
+      {panel.canceling
+        ? t("cloudSync.download.cancelingNote")
+        : t(getRuntimeCapabilities().platform === "android"
+          ? "cloudSync.download.foreground"
+          : "cloudSync.download.foreground.desktop")}
+    </p>
     <div className="cloud-upload-actions">
       <button type="button" className="ui-btn" onClick={collapseCloudBookDownload}>{t("cloudSync.upload.collapse")}</button>
       <button type="button" className="ui-btn" disabled={panel.canceling} onClick={cancelCloudBookDownload}>
@@ -272,6 +302,7 @@ function Result({ result }: { result: CloudBookDownloadResult }) {
     ? missed.filter((book) => book.outcome === "failed")
     : missed;
   const retry = result.status === "partial" || result.status === "completed" ? failedDownloadHashes(result).length : 0;
+  const remaining = result.status === "cancelled" || result.status === "stopped" ? remainingDownloadHashes(result).length : 0;
   useCloudSync();
   const otherTarget = cloudBookDownloadOtherTarget(result);
   return <>
@@ -299,6 +330,11 @@ function Result({ result }: { result: CloudBookDownloadResult }) {
           {tn("cloudSync.upload.retry", retry, { count: retry })}
         </button>
       )}
+      {remaining > 0 && (
+        <button type="button" className="ui-btn" onClick={resumeRemainingCloudBookDownload}>
+          {tn("cloudSync.upload.resumeRemaining", remaining, { count: remaining })}
+        </button>
+      )}
       <button type="button" className="ui-btn is-primary" onClick={closeCloudBookDownload}>{t("cloudSync.upload.done")}</button>
     </div>
   </>;
@@ -324,7 +360,6 @@ function FloatCard() {
   const { panel } = useCloudBookDownload();
   const progress = panel.kind === "running" || panel.kind === "detached" ? panel.progress : null;
   const live = panel.kind === "running" || (panel.kind === "detached" && !panel.ended);
-  const canceling = (panel.kind === "running" || panel.kind === "detached") && panel.canceling;
   return <section className="cloud-upload-float" role="status" aria-live="polite">
     <div className="cloud-upload-kv">
       <span className="cloud-upload-name">{panelTitle(ui, panel)}</span>
@@ -332,12 +367,8 @@ function FloatCard() {
     </div>
     {live && <Bar value={progress?.batchReceived ?? 0} total={progress?.batchTotal ?? 0} />}
     <div className="cloud-upload-actions">
-      {live
-        ? <button type="button" className="ui-btn" disabled={canceling} onClick={cancelCloudBookDownload}>
-          {t("cloudSync.upload.cancel")}
-        </button>
-        : <button type="button" className="ui-btn" onClick={closeCloudBookDownload}>{t("cloudSync.upload.close")}</button>}
-      <button type="button" className="ui-btn" onClick={expandCloudBookDownload}>{t("cloudSync.upload.view")}</button>
+      {!live && <button type="button" className="ui-btn" onClick={closeCloudBookDownload}>{t("cloudSync.upload.close")}</button>}
+      <button type="button" className="ui-btn is-primary" onClick={expandCloudBookDownload}>{t("cloudSync.upload.view")}</button>
     </div>
   </section>;
 }

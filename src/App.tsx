@@ -589,6 +589,7 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
         whatsNew={whatsNew.presentation} whatsNewOpen={whatsNew.open} whatsNewVersion={whatsNew.version}
         whatsNewReleaseNote={whatsNew.releaseNote} onAcknowledgeWhatsNew={whatsNew.acknowledge}
         onViewAllSponsors={whatsNew.viewAllSponsors}
+        cloudBookTransferEnabled={runtime.supportsCloudSync && spaces.libraryServices}
       />
     </div>
   );

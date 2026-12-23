@@ -299,4 +299,33 @@ describe("result wording", () => {
       await dom.dispose();
     }
   });
+
+  it("offers one-click resume for remaining books after a cancelled upload batch", async () => {
+    requestCloudBookUpload(["a", "c"]);
+    await flush();
+    confirmCloudBookUpload();
+    uploads[0].done.resolve(result(uploads[0].jobId, {
+      status: "cancelled",
+      uploaded: 1,
+      cancelled: 1,
+      notAttempted: 1,
+      books: [
+        { contentHash: "a", title: "百年孤独", outcome: "uploaded", code: null, bytes: 100 },
+        { contentHash: "c", title: "沙丘", outcome: "cancelled", code: "cancelled", bytes: 100 },
+        { contentHash: "d", title: "基地", outcome: "not-attempted", code: null, bytes: 100 },
+      ],
+    }));
+    await flush();
+    const dom = createReactDomHarness();
+    try {
+      await dom.render(createElement(CloudBookUploadLayer, { onOpenSync: () => undefined }));
+      const resumeBtn = Array.from(dom.container.querySelectorAll("button")).find((b) => b.textContent === "继续剩余 2 本")!;
+      expect(resumeBtn).toBeDefined();
+      await dom.click(resumeBtn);
+      expect(uploads).toHaveLength(2);
+      expect(uploads[1].hashes).toEqual(["c", "d"]);
+    } finally {
+      await dom.dispose();
+    }
+  });
 });

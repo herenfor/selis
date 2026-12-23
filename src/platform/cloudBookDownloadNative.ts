@@ -71,6 +71,7 @@ export interface CloudBookDownloadCurrent {
 
 export const cloudBookDownloadNative = {
   preview: (bookHashes: string[]) => invoke<CloudBookDownloadPreview>("cloud_book_download_preview", { bookHashes }),
+  cancelPreview: () => invoke<void>("cloud_book_download_cancel_preview"),
   download: (jobId: string, bookHashes: string[], onProgress: (progress: CloudBookDownloadProgress) => void) => {
     const channel = new Channel<CloudBookDownloadProgress>(onProgress);
     return invoke<CloudBookDownloadResult>("cloud_book_download", { jobId, bookHashes, onProgress: channel });
