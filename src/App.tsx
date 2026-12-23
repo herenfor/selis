@@ -436,7 +436,7 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
         totalChapters={view === "reader" && ready ? linearChapterTotal(countsAndAxis.spineLinear) : undefined}
         isFullscreen={chrome.isFullscreen}
         fullscreenBusy={chrome.fullscreenBusy}
-        onToggleFullscreen={view === "reader" ? chrome.toggleFullscreen : undefined}
+        onToggleFullscreen={chrome.toggleFullscreen}
         onHistoryBack={interactions.historyBackPlace !== null ? interactions.goHistoryBack : undefined}
         onHistoryForward={interactions.historyForwardPlace !== null ? interactions.goHistoryForward : undefined}
         historyBackLabel={interactions.historyBackPlace ?? undefined}

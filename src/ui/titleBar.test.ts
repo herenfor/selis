@@ -371,4 +371,56 @@ describe("CSD TitleBar 组件与样式契约（Zen UI Packet A）", () => {
     expect(titleBarCss).not.toMatch(/\.titlebar-search-btn\.active[\s\S]*?#0ea5e9/);
     expect(titleBarCss).toMatch(/\.titlebar-bookmark-btn\.active\s*\{[^}]*color:\s*var\(--ui-bookmark\);/);
   });
+
+  it("Windows 全屏模式下窗口操作按钮固定为向下还原，在书架与阅读器均可点击退出全屏 (#62)", async () => {
+    vi.stubGlobal("window", { __TAURI_INTERNALS__: {} });
+    try {
+      for (const view of ["shelf", "reader"] as const) {
+        const html = renderToStaticMarkup(createElement(TitleBar, {
+          view,
+          title: view === "shelf" ? "我的书架" : "Book",
+          isFullscreen: true,
+          onToggleFullscreen: () => {},
+        }));
+        const maxBtn = html.match(/<button[^>]*titlebar-maximize[^>]*>[\s\S]*?<\/button>/);
+        expect(maxBtn, view).not.toBeNull();
+        expect(maxBtn![0], view).not.toContain("disabled");
+        expect(maxBtn![0], view).toContain('aria-label="向下还原"');
+        expect(maxBtn![0], view).toContain("M2.5 7.5H1.5V1.5H7.5V2.5");
+        if (view === "shelf") {
+          expect(html).not.toContain("titlebar-fullscreen-btn");
+        }
+      }
+
+      const busyHtml = renderToStaticMarkup(createElement(TitleBar, {
+        view: "shelf",
+        title: "我的书架",
+        isFullscreen: true,
+        fullscreenBusy: true,
+        onToggleFullscreen: () => {},
+      }));
+      expect(busyHtml).toMatch(/titlebar-maximize[^>]*disabled/);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+
+    const dom = createReactDomHarness();
+    (dom.window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
+    try {
+      const onToggleFullscreen = vi.fn();
+      await dom.render(createElement(TitleBar, {
+        view: "shelf",
+        title: "我的书架",
+        isFullscreen: true,
+        onToggleFullscreen,
+      }));
+      const restoreBtn = dom.container.querySelector<HTMLButtonElement>(".titlebar-maximize");
+      expect(restoreBtn).not.toBeNull();
+      expect(restoreBtn!.disabled).toBe(false);
+      await dom.dispatch(restoreBtn!, new dom.window.Event("click", { bubbles: true }));
+      expect(onToggleFullscreen).toHaveBeenCalledTimes(1);
+    } finally {
+      await dom.dispose();
+    }
+  });
 });

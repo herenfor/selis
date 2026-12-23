@@ -3,6 +3,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getRuntimeCapabilities } from "../platform/runtimeCapabilities";
 import { PinIcon, SparklesIcon } from "./readerIcons";
 import { isComposingKey } from "./keyboard";
+import { readScreenInsets } from "./screenInsets";
 import { ReaderTabStrip, type ReaderTabStripProps } from "./ReaderTabStrip";
 import "./titleBar.css";
 import { useUiText } from "./localization/UiLanguageProvider";
@@ -168,7 +169,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
         void unlistenPromise.then((unlisten) => unlisten()).catch(() => {});
       };
     } catch { /* No native window to observe. */ }
-  }, [desktopChrome]);
+  }, [desktopChrome, isFullscreen]);
 
   // 当有子菜单/抽屉打开时，必须保持顶栏可见，不触发沉浸收起
   const isAnyMenuOpen = Boolean(
@@ -214,8 +215,9 @@ export const TitleBar: React.FC<TitleBarProps> = ({
     };
 
     const handleMouseMove = (e: MouseEvent) => {
-      // 鼠标滑到顶部 0~40px 感应区即刻唤出
-      if (e.clientY <= 40) {
+      // 鼠标滑到顶部 0~40px 感应区即刻唤出（叠加用户自定义顶部留白）
+      const topSensorBottom = 40 + readScreenInsets().topPx;
+      if (e.clientY <= topSensorBottom) {
         // A wake-up can replace the sensor without producing header hover.
         // Only actual hover cancels hiding; otherwise keep a bounded deadline.
         if (pointerOverTitlebarRef.current) clearZenTimer();
@@ -226,7 +228,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
 
     const handleWheel = (e: WheelEvent) => {
       // 下滑阅读时自动收起顶栏（前提：鼠标未在感应区且无子浮层打开）
-      if (e.deltaY > 15 && e.clientY > 40 && !isAnyMenuOpen) {
+      if (e.deltaY > 15 && e.clientY > 40 + readScreenInsets().topPx && !isAnyMenuOpen) {
         clearZenTimer();
         setIsZenRevealed(false);
       }
@@ -275,14 +277,25 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   }, [desktopChrome]);
 
   const handleToggleMaximize = useCallback(() => {
-    if (!desktopChrome) return;
-    if (isFullscreen || fullscreenBusy) return;
+    if (!desktopChrome || fullscreenBusy) return;
+    if (isFullscreen) {
+      if (onToggleFullscreen) {
+        onToggleFullscreen();
+        return;
+      }
+      try {
+        void getCurrentWindow().setFullscreen(false);
+      } catch (e) {
+        console.error("Failed to exit fullscreen", e);
+      }
+      return;
+    }
     try {
       void getCurrentWindow().toggleMaximize();
     } catch (e) {
       console.error("Failed to toggle maximize", e);
     }
-  }, [desktopChrome, isFullscreen, fullscreenBusy]);
+  }, [desktopChrome, isFullscreen, fullscreenBusy, onToggleFullscreen]);
 
   const handleClose = useCallback(() => {
     if (!desktopChrome) return;
@@ -611,11 +624,11 @@ export const TitleBar: React.FC<TitleBarProps> = ({
                 type="button"
                 className="titlebar-btn titlebar-maximize"
                 onClick={handleToggleMaximize}
-                disabled={isFullscreen || fullscreenBusy}
-                title={isFullscreen || fullscreenBusy ? t("titlebar.maximize.disabled") : (isMaximized ? t("titlebar.restore") : t("titlebar.maximize"))}
-                aria-label={isMaximized ? t("titlebar.restore") : t("titlebar.maximize")}
+                disabled={fullscreenBusy}
+                title={isFullscreen ? `${t("titlebar.restore")} · ${t("titlebar.fullscreen.exit")}` : (isMaximized ? t("titlebar.restore") : t("titlebar.maximize"))}
+                aria-label={isFullscreen || isMaximized ? t("titlebar.restore") : t("titlebar.maximize")}
               >
-                {isMaximized ? (
+                {isFullscreen || isMaximized ? (
                   <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" data-icon-stroke="own">
                     <path d="M2.5 7.5H1.5V1.5H7.5V2.5" strokeWidth="1" />
                     <rect x="2.5" y="2.5" width="6" height="6" strokeWidth="1" />
