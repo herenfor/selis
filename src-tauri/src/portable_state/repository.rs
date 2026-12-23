@@ -1986,6 +1986,16 @@ impl PortableStore {
         Ok(())
     }
 
+    /// Persist rich derived catalog metadata for an already-bound book.
+    pub(crate) fn save_catalog_metadata(
+        &self,
+        hash: &str,
+        rich: Option<&crate::book_catalog::BookRichMetadata>,
+    ) -> PortableResult<()> {
+        crate::book_catalog::save_metadata(&self.connection, hash, rich)?;
+        Ok(())
+    }
+
     /// Local deletion purges the book and its portable data; no book tombstone.
     /// The legacy method name remains for existing command callers.
     pub fn hide_linked_record(&mut self, content_hash: &str) -> PortableResult<()> {

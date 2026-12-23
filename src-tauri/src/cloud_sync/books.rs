@@ -45,14 +45,14 @@ use std::{
 use tauri::{ipc::Channel, AppHandle, Manager, Runtime};
 use tokio::sync::mpsc;
 
-const MAX_BOOKS: usize = 10_000;
-const MARKER_FORMAT: &str = "epub-reader-cloud-book";
-const MARKER_VERSION: u64 = 1;
-const MARKER_LIMIT: u64 = 4096;
+pub(super) const MAX_BOOKS: usize = 10_000;
+pub(super) const MARKER_FORMAT: &str = "epub-reader-cloud-book";
+pub(super) const MARKER_VERSION: u64 = 1;
+pub(super) const MARKER_LIMIT: u64 = 4096;
 const CLEANUP_FILE: &str = "book-upload-cleanup.json";
 const CLEANUP_LIMIT: usize = 16;
 const CLEANUP_BYTES: usize = 8192;
-const PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
+pub(super) const PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
 const STALL_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, Serialize)]
@@ -279,7 +279,7 @@ pub(crate) struct BookPlan {
     code: Option<String>,
 }
 
-fn unique_hashes(raw: Vec<String>) -> Result<Vec<String>> {
+pub(super) fn unique_hashes(raw: Vec<String>) -> Result<Vec<String>> {
     if raw.is_empty() || raw.len() > MAX_BOOKS {
         return Err(Failure::new(FailureCode::InvalidConfig));
     }
@@ -861,13 +861,13 @@ fn source_body<R: Runtime>(
 }
 
 #[derive(Debug, Clone)]
-struct BookFailure {
-    code: String,
-    stop: bool,
+pub(super) struct BookFailure {
+    pub(super) code: String,
+    pub(super) stop: bool,
 }
 
 impl BookFailure {
-    fn local(code: &str) -> Self {
+    pub(super) fn local(code: &str) -> Self {
         Self {
             code: code.to_string(),
             stop: false,
@@ -875,7 +875,7 @@ impl BookFailure {
     }
 }
 
-fn remote_failure(error: RemoteError) -> BookFailure {
+pub(super) fn remote_failure(error: RemoteError) -> BookFailure {
     let code = error.code.as_str();
     BookFailure {
         code: code.to_string(),
@@ -1002,11 +1002,11 @@ enum Decision {
     Conflict,
 }
 
-fn shard_name(hash: &str) -> &str {
+pub(super) fn shard_name(hash: &str) -> &str {
     &hash[..2]
 }
 
-fn shard_path(shard: &str) -> std::result::Result<RemotePath, RemoteError> {
+pub(super) fn shard_path(shard: &str) -> std::result::Result<RemotePath, RemoteError> {
     RemotePath::new("books")?.child(shard)
 }
 
@@ -1033,7 +1033,7 @@ fn decide(plan: &BookPlan, entries: &BTreeMap<String, Option<u64>>) -> Decision 
     }
 }
 
-async fn list_shard(
+pub(super) async fn list_shard(
     remote: &WebDavRemote,
     shard: &str,
     cancel: &Cancel,
@@ -1053,17 +1053,17 @@ async fn list_shard(
     }
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct CompletionMarker {
-    format: String,
-    version: u64,
-    sha256: String,
-    bytes: u64,
-    extension: String,
-    file_name: String,
-    uploaded_at_ms: u64,
-    space_id: String,
+pub(super) struct CompletionMarker {
+    pub(super) format: String,
+    pub(super) version: u64,
+    pub(super) sha256: String,
+    pub(super) bytes: u64,
+    pub(super) extension: String,
+    pub(super) file_name: String,
+    pub(super) uploaded_at_ms: u64,
+    pub(super) space_id: String,
 }
 
 fn marker_bytes(plan: &BookPlan, space_id: &str) -> Option<Vec<u8>> {
@@ -1211,7 +1211,7 @@ async fn cleanup_remote(
     cleanup_pending
 }
 
-fn sync_disk(app: &AppHandle) -> Result<Disk> {
+pub(super) fn sync_disk<R: Runtime>(app: &AppHandle<R>) -> Result<Disk> {
     Ok(Disk {
         root: app
             .path()
@@ -1310,7 +1310,7 @@ async fn delete_own_pending(remote: &WebDavRemote, pending: &RemotePath) -> bool
     }
 }
 
-async fn connection_current<R: Runtime>(app: &AppHandle<R>, connection_id: &str) -> bool {
+pub(super) async fn connection_current<R: Runtime>(app: &AppHandle<R>, connection_id: &str) -> bool {
     commands::current_connection(app)
         .ok()
         .flatten()

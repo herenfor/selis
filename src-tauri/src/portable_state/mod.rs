@@ -13,7 +13,7 @@ mod repository;
 mod schema;
 pub(crate) use schema::open_sqlite;
 pub(crate) use repository::{ensure_installation_id_on_connection, SHELF_MOVE_RECEIPT};
-pub(crate) use dto::valid_date_key;
+pub(crate) use dto::{portable_schema_version, valid_date_key};
 mod import_selection;
 mod local_books;
 

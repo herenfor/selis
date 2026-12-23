@@ -122,7 +122,6 @@ pub(crate) use library_copy::{library_file_name, ensure_library_space, managed_p
 pub(crate) use library_copy::copy_into_library;
 #[cfg(any(target_os = "android", test))]
 pub(crate) use library_copy::publish_android_managed_copy;
-#[cfg(not(target_os = "android"))]
 pub(crate) use library_copy::publish_staged_copy;
 
 mod library_settings;

@@ -130,7 +130,7 @@ fn status(control: &Control) -> Status {
     status
 }
 
-fn emit(app: &AppHandle) {
+fn emit<R: tauri::Runtime>(app: &AppHandle<R>) {
     let snapshot = app.state::<CloudSyncManager>().lock().map(|c| status(&c));
     if let Ok(snapshot) = snapshot {
         #[derive(Clone, serde::Serialize)]
@@ -166,6 +166,27 @@ fn emit(app: &AppHandle) {
         };
         let _ = app.emit("cloud-sync-status", event);
     }
+}
+
+pub(super) fn note_books_downloaded<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    connection_id: &str,
+    remaining_cloud_only: usize,
+) {
+    if let Some(manager) = app.try_state::<CloudSyncManager>() {
+        if let Ok(mut control) = manager.lock() {
+            if control
+                .status
+                .connection
+                .as_ref()
+                .is_some_and(|connection| connection.connection_id == connection_id)
+            {
+                control.status.cloud_only_book_count = remaining_cloud_only;
+            }
+        }
+    }
+    let _ = app.emit("cloud-sync-library-changed", ());
+    emit(app);
 }
 
 pub(super) fn current_connection<R: tauri::Runtime>(
@@ -373,6 +394,7 @@ async fn administration(app: &AppHandle, mode: AdminMode) -> Result<Administrati
     // rejects new registrations, so cancel any token that already exists.
     if mode == AdminMode::ReplaceConnection {
         super::books::cancel_active(app);
+        super::book_download::cancel_active(app);
     }
     // Construct before waiting: a dropped invocation cannot strand admin_busy.
     let mut operation = Administrative {
@@ -646,6 +668,7 @@ pub async fn cloud_sync_connect(
     device_label: String,
 ) -> Result<Status> {
     super::books::cancel_active(&app);
+    super::book_download::cancel_active(&app);
     if !native_ready_force(&app).await {
         return Err(Failure::new(FailureCode::NativeBridgeUnavailable));
     }
@@ -791,6 +814,7 @@ fn apply_context<R: tauri::Runtime>(app: &AppHandle<R>, context: Activity) -> Re
     let previous = manager.activity.send_replace(context);
     if !context.foreground {
         super::books::cancel_active(app);
+        super::book_download::cancel_active(app);
         let mut control = manager.lock()?;
         if previous.foreground {
             // Backgrounding starts a new lifecycle generation. This also
@@ -836,6 +860,7 @@ pub async fn cloud_sync_set_context(app: AppHandle, context: Activity) -> Result
 #[tauri::command]
 pub async fn cloud_sync_cancel(app: AppHandle) -> Result<Status> {
     super::books::cancel_active(&app);
+    super::book_download::cancel_active(&app);
     load_once(&app).await?;
     {
         let manager = app.state::<CloudSyncManager>();
@@ -852,6 +877,7 @@ pub async fn cloud_sync_cancel(app: AppHandle) -> Result<Status> {
         // caught here; a genuinely new invocation cannot register until the
         // lock is released and will capture the new generation.
         super::books::cancel_active(&app);
+        super::book_download::cancel_active(&app);
     }
     emit(&app);
     cloud_sync_get_status(app).await
@@ -860,6 +886,7 @@ pub async fn cloud_sync_cancel(app: AppHandle) -> Result<Status> {
 #[tauri::command]
 pub async fn cloud_sync_disconnect(app: AppHandle) -> Result<Status> {
     super::books::cancel_active(&app);
+    super::book_download::cancel_active(&app);
     load_once(&app).await?;
     let _admin = administration(&app, AdminMode::ReplaceConnection).await?;
     let store = disk(&app)?;
@@ -893,6 +920,7 @@ pub async fn cloud_sync_disconnect(app: AppHandle) -> Result<Status> {
 #[tauri::command]
 pub async fn cloud_sync_reset_identity(app: AppHandle) -> Result<Status> {
     super::books::cancel_active(&app);
+    super::book_download::cancel_active(&app);
     load_once(&app).await?;
     let admin = administration(&app, AdminMode::ReplaceConnection).await?;
     let store = disk(&app)?;
@@ -973,6 +1001,7 @@ pub fn shutdown(app: &AppHandle) {
     // Mark background first, then cancel: a job registering in between is
     // either rejected by the startup gate or caught by this cancellation.
     super::books::cancel_active(app);
+    super::book_download::cancel_active(app);
     if let Ok(mut control) = manager.lock() {
         control.timer_cancel.cancel();
         control.round_cancel.cancel();

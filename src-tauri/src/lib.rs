@@ -74,6 +74,10 @@ macro_rules! configure_invoke_handler {
             cloud_sync::books::cloud_book_upload,
             cloud_sync::books::cloud_book_upload_cancel,
             cloud_sync::books::cloud_book_upload_current,
+            cloud_sync::book_download::cloud_book_download_preview,
+            cloud_sync::book_download::cloud_book_download,
+            cloud_sync::book_download::cloud_book_download_cancel,
+            cloud_sync::book_download::cloud_book_download_current,
             linked_library::linked_library_import_paths,
             linked_library::linked_library_list_records,
             linked_library::linked_library_book_location,
@@ -326,6 +330,7 @@ pub fn run() {
         .manage(lan_save::LanSaveManager::default())
         .manage(cloud_sync::commands::CloudSyncManager::default())
         .manage(cloud_sync::books::CloudBookUploadManager::default())
+        .manage(cloud_sync::book_download::CloudBookDownloadManager::default())
         .manage(library_index::LibraryIndexState::default())
         .setup(|app| {
             #[cfg(target_os = "android")]
@@ -373,6 +378,7 @@ pub fn run() {
             window_state::restore(app.handle());
             let _ = save_file::cleanup_stale_staging(app.handle());
             let _ = lan_save::cleanup_stale_staging(app.handle());
+            let _ = cloud_sync::book_download::cleanup_stale_staging(app.handle());
             app.state::<library_index::LibraryIndexState>()
                 .capture_startup_cache_choice(app.handle());
             Ok(())

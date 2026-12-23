@@ -523,6 +523,116 @@ impl WebDavRemote {
             HashCheck::Mismatch
         })
     }
+
+    /// Stream an original book object directly into an exclusively-created
+    /// local staging file while computing its SHA-256 digest. No whole-book
+    /// buffer is allocated in memory, and any failure or mismatch removes the
+    /// partial file before returning.
+    pub(crate) async fn get_stream(
+        &self,
+        path: &RemotePath,
+        expected_bytes: Option<u64>,
+        max_bytes: u64,
+        destination: &std::path::Path,
+        cancel: &Cancel,
+        mut on_progress: impl FnMut(u64),
+    ) -> Result<StreamDownloadOutcome, StreamDownloadError> {
+        use tokio::io::AsyncWriteExt;
+
+        if path.0.is_empty() || max_bytes == 0 {
+            return Err(StreamDownloadError::Remote(RemoteError::new(
+                RemoteErrorCode::InvalidConfig,
+            )));
+        }
+        let request = self.request_with(&self.book_get_client, Method::GET, path, false);
+        let mut response = self
+            .send_with(request, cancel)
+            .await
+            .map_err(StreamDownloadError::Remote)?;
+        match response.status() {
+            StatusCode::NOT_FOUND => return Ok(StreamDownloadOutcome::Missing),
+            StatusCode::OK => {}
+            _ => return Err(StreamDownloadError::Remote(Self::failure(&response))),
+        }
+        if let Some(length) = response.content_length() {
+            if length == 0 {
+                return Ok(StreamDownloadOutcome::SizeMismatch);
+            }
+            if length > max_bytes {
+                return Err(StreamDownloadError::Remote(RemoteError::new(
+                    RemoteErrorCode::SizeLimit,
+                )));
+            }
+            if expected_bytes.is_some_and(|expected| length != expected) {
+                return Ok(StreamDownloadOutcome::SizeMismatch);
+            }
+        }
+        let file = tokio::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(destination)
+            .await
+            .map_err(|_| StreamDownloadError::Storage)?;
+        let mut writer = tokio::io::BufWriter::with_capacity(64 * 1024, file);
+        let mut hasher = Sha256::new();
+        let mut received = 0u64;
+        let result: Result<StreamDownloadOutcome, StreamDownloadError> = async {
+            loop {
+                let chunk = tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => {
+                        return Err(StreamDownloadError::Remote(RemoteError::new(
+                            RemoteErrorCode::Cancelled,
+                        )));
+                    }
+                    next = response.chunk() => {
+                        next.map_err(|error| StreamDownloadError::Remote(RemoteError::transport(error)))?
+                    }
+                };
+                let Some(chunk) = chunk else { break };
+                let Some(next_total) = received.checked_add(chunk.len() as u64) else {
+                    return Err(StreamDownloadError::Remote(RemoteError::new(
+                        RemoteErrorCode::SizeLimit,
+                    )));
+                };
+                if next_total > max_bytes {
+                    return Err(StreamDownloadError::Remote(RemoteError::new(
+                        RemoteErrorCode::SizeLimit,
+                    )));
+                }
+                if expected_bytes.is_some_and(|expected| next_total > expected) {
+                    return Ok(StreamDownloadOutcome::SizeMismatch);
+                }
+                writer
+                    .write_all(&chunk)
+                    .await
+                    .map_err(|_| StreamDownloadError::Storage)?;
+                hasher.update(&chunk);
+                received = next_total;
+                on_progress(received);
+            }
+            if received == 0 || expected_bytes.is_some_and(|expected| received != expected) {
+                return Ok(StreamDownloadOutcome::SizeMismatch);
+            }
+            writer
+                .flush()
+                .await
+                .map_err(|_| StreamDownloadError::Storage)?;
+            let file = writer.into_inner();
+            file.sync_all()
+                .await
+                .map_err(|_| StreamDownloadError::Storage)?;
+            Ok(StreamDownloadOutcome::Downloaded(StreamDownloadStats {
+                bytes: received,
+                sha256: digest_hex::encode(&hasher.finalize()),
+            }))
+        }
+        .await;
+        if !matches!(result, Ok(StreamDownloadOutcome::Downloaded(_))) {
+            let _ = tokio::fs::remove_file(destination).await;
+        }
+        result
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -530,6 +640,25 @@ pub(crate) enum HashCheck {
     Missing,
     Match,
     Mismatch,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct StreamDownloadStats {
+    pub bytes: u64,
+    pub sha256: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum StreamDownloadOutcome {
+    Missing,
+    Downloaded(StreamDownloadStats),
+    SizeMismatch,
+}
+
+#[derive(Debug)]
+pub(crate) enum StreamDownloadError {
+    Remote(RemoteError),
+    Storage,
 }
 
 async fn bounded_body(

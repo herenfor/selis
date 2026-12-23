@@ -1197,3 +1197,231 @@ async fn dav_cleanup_survives_disconnect_and_is_scoped_to_server_and_space() {
         .any(|name| name.ends_with(&format!("/{pending}"))));
     let _ = std::fs::remove_dir_all(cleanup_root);
 }
+
+#[tokio::test]
+async fn dav_original_book_download_restores_cloud_progress_verifies_hash_and_is_idempotent() {
+    use crate::portable_state::{
+        BookMetadata, LegacyLocator, Locator, PortableBook, PortableStateV3, Progress,
+        ProgressState, Register, Stamp, Version,
+    };
+    use crate::portable_state_commands::{activate_store, with_existing_store, PortableStateManager};
+    use tauri::Manager;
+
+    let server = Server::start().await;
+    let remote = server.remote();
+    let cancel = Cancel::default();
+    let space_id = "88888888-8888-4888-8888-888888888888";
+    let connection_id = "88888888-8888-4888-8888-888888888801";
+    let cloud_space = space(space_id);
+    remote
+        .put(
+            &RemotePath::new("space.json").unwrap(),
+            serde_json::to_vec(&cloud_space).unwrap(),
+            WriteCondition::Any,
+            &cancel,
+        )
+        .await
+        .unwrap();
+
+    let mut context = tauri::test::mock_context(tauri::test::noop_assets());
+    let run_id = crate::save_file::new_uuid().unwrap();
+    context.config_mut().identifier = format!("test.cloud.download.{run_id}");
+    let app = tauri::test::mock_builder()
+        .manage(crate::cloud_sync::commands::CloudSyncManager::default())
+        .manage(crate::cloud_sync::book_download::CloudBookDownloadManager::default())
+        .manage(PortableStateManager::default())
+        .manage(crate::linked_library::LinkedLibraryWriteState::default())
+        .manage(crate::directory_import::job::DirectoryImportState::default())
+        .build(context)
+        .unwrap();
+    let handle = app.handle().clone();
+    activate_store(&handle).unwrap();
+    let local_dir = handle.path().app_local_data_dir().unwrap();
+    crate::cloud_sync::commands::test_set_connection(
+        &handle,
+        crate::cloud_sync::model::ConnectionInfo {
+            connection_id: connection_id.into(),
+            settings: crate::cloud_sync::model::Settings {
+                base_url: "https://nas.invalid/dav/".into(),
+                remote_root: "test dir".into(),
+                username: "test".into(),
+            },
+            space_id: space_id.into(),
+            device_label: "Test".into(),
+        },
+    );
+
+    // 1. Seed a valid TXT book, a tampered book (wrong content for its hash),
+    //    and an incomplete book (missing .ok marker) on the loopback WebDAV server.
+    let valid_bytes = b"Chapter 1\n\nHello from WebDAV cloud sync!\n".to_vec();
+    let valid_hash = crate::save_file::hex_digest(&valid_bytes);
+    let tampered_hash = "9".repeat(64);
+    let tampered_bytes = b"corrupted bytes that do not match hash".to_vec();
+    let incomplete_hash = "8".repeat(64);
+    let not_uploaded_hash = "7".repeat(64);
+
+    let seed_book = |hash: &str, ext: &str, bytes: &[u8], with_marker: bool| {
+        let shard = &hash[..2];
+        server.seed_dir("books");
+        server.seed_dir(&format!("books/{shard}"));
+        server.seed_file(&format!("books/{shard}/{hash}.{ext}"), bytes.to_vec());
+        if with_marker {
+            let marker = serde_json::json!({
+                "format": "epub-reader-cloud-book",
+                "version": 1,
+                "sha256": hash,
+                "bytes": bytes.len(),
+                "extension": ext,
+                "fileName": format!("Cloud-{ext}.{ext}"),
+                "uploadedAtMs": 1000,
+                "spaceId": space_id,
+            });
+            server.seed_file(
+                &format!("books/{shard}/{hash}.ok"),
+                serde_json::to_vec(&marker).unwrap(),
+            );
+        }
+    };
+    seed_book(&valid_hash, "txt", &valid_bytes, true);
+    seed_book(&tampered_hash, "txt", &tampered_bytes, true);
+    seed_book(&incomplete_hash, "txt", b"half uploaded", false);
+
+    let dev = "00000000-0000-4000-8000-000000000809";
+    let remote_book = PortableBook {
+        metadata: Register {
+            value: BookMetadata {
+                title: "Cloud Novel".into(),
+                creator: "Cloud Author".into(),
+                language: None,
+                file_name: "Cloud Novel.txt".into(),
+                added_at_ms: 100,
+            },
+            stamp: Stamp {
+                device_id: dev.into(),
+                counter: 1,
+            },
+        },
+        progress: ProgressState {
+            versions: vec![Version {
+                value: Some(Progress {
+                    locator: Locator::Legacy(LegacyLocator {
+                        locator_version: 0,
+                        spine_index: 2,
+                        page_hint: 4,
+                        anchor_index: None,
+                        anchor_ratio: None,
+                        anchor_text_offset: None,
+                        anchor_text_snippet: None,
+                        media_anchor: None,
+                    }),
+                    progress_pct_hint: 63,
+                }),
+                updated_at_ms: 999,
+                stamp: Stamp {
+                    device_id: dev.into(),
+                    counter: 2,
+                },
+                clock: BTreeMap::from([(dev.into(), 2)]),
+            }],
+        },
+        bookmarks: BTreeMap::new(),
+        notes: BTreeMap::new(),
+    };
+    let remote_view = PortableStateV3 {
+        schema_version: 10,
+        books: BTreeMap::from([(valid_hash.clone(), remote_book)]),
+        organization: crate::library_organization::empty_organization(),
+        preferences: None,
+        reading_activity: BTreeMap::new(),
+    };
+
+    let result = crate::cloud_sync::book_download::test_run_download(
+        &handle,
+        &remote,
+        vec![
+            valid_hash.clone(),
+            tampered_hash.clone(),
+            incomplete_hash.clone(),
+            not_uploaded_hash.clone(),
+        ],
+        Some(remote_view.clone()),
+        connection_id,
+        space_id,
+        Cancel::default(),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(result.status, "partial", "{:?}", result.books);
+    assert_eq!(result.downloaded, 1);
+    assert_eq!(result.already_local, 0);
+    assert_eq!(result.failed, 3);
+    assert_eq!(result.books[0].outcome, "downloaded");
+    assert_eq!(result.books[1].code.as_deref(), Some("hash-mismatch"));
+    assert_eq!(result.books[2].code.as_deref(), Some("remote-incomplete"));
+    assert_eq!(result.books[3].code.as_deref(), Some("not-uploaded"));
+
+    // Verify SQLite now has the book, its managed binding, its readable file,
+    // and its restored 63% cloud reading progress, and zero tampered rows.
+    let (snapshot, raw_bindings) = with_existing_store(&handle, |store| {
+        Ok((store.snapshot()?, store.bindings_raw()?))
+    })
+    .unwrap()
+    .unwrap();
+    assert!(snapshot.books.contains_key(&valid_hash));
+    assert!(!snapshot.books.contains_key(&tampered_hash));
+    assert_eq!(
+        snapshot.books[&valid_hash].progress.versions[0]
+            .value
+            .as_ref()
+            .unwrap()
+            .progress_pct_hint,
+        63
+    );
+    let bindings = crate::save_file::parse_bindings(raw_bindings).unwrap();
+    let root = local_dir.join("linked-library");
+    let local_file = bindings[&valid_hash].source_path(&root).unwrap();
+    assert_eq!(std::fs::read(&local_file).unwrap(), valid_bytes);
+    assert_eq!(
+        local_file.file_name().and_then(|s| s.to_str()),
+        Some("Cloud Novel.txt")
+    );
+
+    // 2. Downloading the same book again is idempotent ("already-local") without network GET.
+    let before = server.store.lock().unwrap().requests;
+    let retry = crate::cloud_sync::book_download::test_run_download(
+        &handle,
+        &remote,
+        vec![valid_hash.clone()],
+        Some(remote_view.clone()),
+        connection_id,
+        space_id,
+        Cancel::default(),
+    )
+    .await
+    .unwrap();
+    let after = server.store.lock().unwrap().requests;
+    assert_eq!(retry.status, "completed");
+    assert_eq!(retry.already_local, 1);
+    assert_eq!(retry.downloaded, 0);
+    assert_eq!(after - before, 1, "only space.json check, no shard/object GET");
+
+    // 3. Space mismatch stops the whole batch cleanly.
+    let stopped = crate::cloud_sync::book_download::test_run_download(
+        &handle,
+        &remote,
+        vec![not_uploaded_hash],
+        Some(remote_view),
+        connection_id,
+        "99999999-9999-4999-8999-999999999999",
+        Cancel::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(stopped.status, "stopped");
+    assert_eq!(stopped.not_attempted, 1);
+    assert_eq!(stopped.books[0].code.as_deref(), Some("space-mismatch"));
+
+    drop(app);
+    let _ = std::fs::remove_dir_all(local_dir);
+}

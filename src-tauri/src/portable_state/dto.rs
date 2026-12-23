@@ -1006,7 +1006,7 @@ pub(super) fn validate_reading_activity(activity: &PortableReadingActivity) -> P
     Ok(())
 }
 
-pub(super) fn portable_schema_version(
+pub(crate) fn portable_schema_version(
     books: &std::collections::BTreeMap<String, PortableBook>,
     organization: &LibraryOrganization,
     reading_activity: &PortableReadingActivity,
