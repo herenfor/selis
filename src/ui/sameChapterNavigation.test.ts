@@ -46,8 +46,8 @@ describe("same-chapter navigation routing and history transactions", () => {
       contentAxisRef: { current: { locate: () => ({ spineIndex: 1, key: paths[1], fraction: 0.4 }) } },
       pendingChapterSeekRef: { current: null }, dispatchScrub: vi.fn(), dispatchReaderSession: vi.fn(),
       beginExplicitNavigation: vi.fn(), releaseRestoreForExplicitNavigation: vi.fn(), closePanel: vi.fn(),
-      setAnchor: vi.fn(), setAnchorNonce: vi.fn(), setSpineIndex: vi.fn(), setReaderHistory: vi.fn(),
-      setPreciseTarget: vi.fn(), handleFootnoteClose: vi.fn(),
+      dispatchExplicitJump: vi.fn(), settleNavigation: vi.fn(), setReaderHistory: vi.fn(),
+      handleFootnoteClose: vi.fn(),
     };
     let navigation!: ReturnType<typeof useReaderNavigation>;
     function Host() {
@@ -62,18 +62,17 @@ describe("same-chapter navigation routing and history transactions", () => {
       await dom.render(createElement(Host));
       for (const href of paths) expect(navigation.handleTocNavigate(href)).toBe(false);
       for (const effect of [reader.navigateWithinCurrentChapter, reader.clearSearchHighlight, reader.dismissFootnote,
-        args.beginExplicitNavigation, args.readReaderPosition, args.setAnchor, args.setAnchorNonce, args.setSpineIndex,
-        args.setReaderHistory, args.setPreciseTarget, args.handleFootnoteClose, args.dispatchReaderSession]) {
+        args.beginExplicitNavigation, args.readReaderPosition, args.dispatchExplicitJump, args.settleNavigation,
+        args.setReaderHistory, args.handleFootnoteClose, args.dispatchReaderSession]) {
         expect(effect).not.toHaveBeenCalled();
       }
       expect(args.latestPreciseRequestRef.current).toBe(1);
       await dom.key(dom.window, "]");
       await dom.key(dom.window, "ArrowRight", { altKey: true });
-      expect(args.setSpineIndex.mock.calls).toEqual([[1], [1]]);
+      expect(args.dispatchExplicitJump.mock.calls.map((c) => c[0])).toEqual([1, 1]);
       navigation.handleCommitSeek(0.7);
       expect(args.pendingChapterSeekRef.current).toMatchObject({ target: { spineIndex: 1, fraction: 0.4 } });
-      expect(args.setSpineIndex).toHaveBeenCalledTimes(3);
-      expect(args.setAnchorNonce).toHaveBeenCalledTimes(3);
+      expect(args.dispatchExplicitJump).toHaveBeenCalledTimes(3);
       expect(args.setReaderHistory).toHaveBeenCalledTimes(3);
       expect(reader.getVisibleTargets).toHaveBeenCalledTimes(2);
       args.navigationPendingRef.current = true;

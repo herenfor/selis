@@ -13,6 +13,7 @@ import { normalizeWheelDeltaY, TurnIntentBuffer, WheelTurnAccumulator } from "./
 import { traceHandoff, type WheelHitSurface } from "./handoffTrace";
 import { allowPagedWheelTurn, useWheelTurnRateLimiter } from "./wheelTurnRouting";
 import { LAYER_COMMIT_BUDGET_MS, type ExternalSeam } from "./chapterSeam";
+import { createCompanionLeafNavigationCommand } from "../features/reader-navigation/navigationCommand";
 
 interface Props extends ReaderViewProps {
   spread: SingleLeafSpread;
@@ -66,9 +67,9 @@ export const ImageSpreadReaderView = forwardRef<ReaderHandle, Props>(function Im
   const displayed = useRef(new Set<number>());
   const outerWheel = useRef(new WheelTurnAccumulator());
   const intent = useRef(new TurnIntentBuffer());
-  const { book, server, spineIndex, anchorNonce, presentationLayout, startAtEnd: { nonce }, spread: { left, right } } = props;
-  const epoch = useMemo(() => ({ book, server, spineIndex, anchorNonce, presentationLayout, nonce, left, right }),
-    [book, server, spineIndex, anchorNonce, presentationLayout, nonce, left, right]);
+  const { book, server, spineIndex, presentationLayout, navigation: { id: navId, explicitEpoch }, spread: { left, right } } = props;
+  const epoch = useMemo(() => ({ book, server, spineIndex, navId, explicitEpoch, presentationLayout, left, right }),
+    [book, server, spineIndex, navId, explicitEpoch, presentationLayout, left, right]);
   const currentEpoch = useRef<object | null>(epoch);
   const requested = useRef<{ epoch: object; deadline: number } | null>(null);
   if (currentEpoch.current !== epoch) {
@@ -386,16 +387,11 @@ export const ImageSpreadReaderView = forwardRef<ReaderHandle, Props>(function Im
         spineIndex={index}
         leafSlot={{ side: physical, shift }}
         settings={{ ...props.settings, preloadNextChapter: false }}
-        anchor={selected ? props.anchor : undefined}
-        anchorNonce={selected ? props.anchorNonce : 0}
-        initialAnchor={selected ? props.initialAnchor : null}
-        initialPage={selected ? props.initialPage : 0}
-        preciseTarget={selected ? props.preciseTarget : null}
+        navigation={selected ? props.navigation : createCompanionLeafNavigationCommand(index)}
         restoreTicket={selected ? props.restoreTicket : null}
-        startAtEnd={selected ? props.startAtEnd : { nonce: 0, atEnd: false }}
         notes={selected ? props.notes : props.notesForChapter?.(index) ?? []}
         adoptedNavigation={selected ? props.adoptedNavigation : props.adoptedNavigation &&
-          { spineIndex: index, anchorNonce: 0, startNonce: 0 }}
+          { spineIndex: index, commandId: 0 }}
         externalSeam={props.externalSeam ? leafExternalSeam : undefined}
         imageSpreadWheel={turn}
         wheelTurnLimiter={wheelTurnLimiter}

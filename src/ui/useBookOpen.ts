@@ -46,6 +46,8 @@ import type { useReaderForeground } from "./useReaderForeground";
 import type { ReaderSessionHost } from "./useReaderSession";
 import type { ReadingProgressStateHost, useReadingProgressCommit } from "../features/reader-runtime/readingProgressController";
 import type { useShelfNoticeState } from "./useShelfLibrary";
+import { CHAPTER_START_TARGET, type PreciseNavigationTarget } from "../features/reader-navigation/navigationCommand";
+import type { ChapterNavigationActions } from "../features/reader-navigation/useChapterNavigationState";
 
 type AppPhase =
   | { phase: "idle" }
@@ -62,15 +64,6 @@ type ToPersistedReaderAnchor = (value: {
   anchorTextSnippet?: string | null;
   mediaAnchor?: MediaReadingAnchor | null;
 } | null | undefined) => PersistedReaderAnchor | null;
-
-type PreciseTarget = {
-  requestId: number;
-  kind: "search" | "note";
-  chapterPath: string;
-  textHits?: ExactTextHit[];
-  occurrence?: SearchOccurrence;
-  displayTarget?: import("../core/search").DisplaySearchTarget;
-};
 
 type PortableProgressChoiceCandidate = ProgressSourceCandidate & {
   readonly stamp: Stamp;
@@ -160,9 +153,9 @@ export function useBookOpen({
   activeSessionRef, sessionGenerationRef, chapterCountsRef, setChapterCountsState,
   chapterCountJobRef, baselineProgressPctRef, lastCountProgressSignatureRef,
   setContentAxis, contentAxisRef,
-  resetProgressSession, setAnchor, setInitialAnchor, setInitialPage, setSpineIndex,
+  resetProgressSession, dispatchExplicitJump,
   setCurrentShelfId, setReaderHistory, setView, setPhase, setRuntimeIssues, setSearchQuery, returnToShelf,
-  setSearchNavigationBusy, setPreciseTarget, setNoteBusy, setDiagText, setForeground,
+  setSearchNavigationBusy, setNoteBusy, setDiagText, setForeground,
   setShelfBusy, setShelfBusyMessage, setShelfEntries, setShelfError, setShelfNotice,
   setProgressChoice, setLocalCheckpointConflict, setSaveFailurePrompt,
   shelfBusyRef, shelfEntriesRef, persistShelfProgressRef, noteBusyRef,
@@ -191,10 +184,7 @@ export function useBookOpen({
   setContentAxis: BookSession["setContentAxis"];
   contentAxisRef: BookSession["contentAxisRef"];
   resetProgressSession: ScrubState["resetProgressSession"];
-  setAnchor: Dispatch<SetStateAction<string | undefined>>;
-  setInitialAnchor: Dispatch<SetStateAction<PersistedReaderAnchor | null>>;
-  setInitialPage: Dispatch<SetStateAction<number | null>>;
-  setSpineIndex: Dispatch<SetStateAction<number>>;
+  dispatchExplicitJump: ChapterNavigationActions["dispatchExplicitJump"];
   setCurrentShelfId: Dispatch<SetStateAction<string | null>>;
   setReaderHistory: Dispatch<SetStateAction<ReaderNavigationHistory>>;
   setView: Dispatch<SetStateAction<"shelf" | "reader">>;
@@ -204,7 +194,6 @@ export function useBookOpen({
   setRuntimeIssues: Dispatch<SetStateAction<string[]>>;
   setSearchQuery: Dispatch<SetStateAction<string>>;
   setSearchNavigationBusy: Dispatch<SetStateAction<boolean>>;
-  setPreciseTarget: Dispatch<SetStateAction<PreciseTarget | null>>;
   setNoteBusy: Dispatch<SetStateAction<boolean>>;
   setDiagText: Dispatch<SetStateAction<string | null>>;
   setForeground: Dispatch<SetStateAction<ReaderForeground>>;
@@ -284,6 +273,7 @@ export function useBookOpen({
       baselineProgressPct: number,
       freshTextProfile = false,
       openAtCorpusAnchor = false,
+      preciseSearchTarget: PreciseNavigationTarget | null = null,
     ) => {
       if (
         activeSessionRef.current &&
@@ -335,11 +325,26 @@ export function useBookOpen({
       setServer(srv);
       setBookKey(key);
       setRuntimeIssues([]);
-      setSpineIndex(start);
-      setAnchor(undefined);
-      setInitialPage(saved?.page ?? 0);
       const initialAnchor = toPersistedReaderAnchor(saved?.anchor);
-      setInitialAnchor(initialAnchor && openAtCorpusAnchor ? { ...initialAnchor, textCoordinates: "corpus" } : initialAnchor);
+      const resolvedAnchor = initialAnchor && openAtCorpusAnchor ? { ...initialAnchor, textCoordinates: "corpus" as const } : initialAnchor;
+      const savedPage = saved?.page ?? 0;
+      if (preciseSearchTarget) {
+        dispatchExplicitJump(start, {
+          kind: "precise",
+          target: preciseSearchTarget,
+          referenceAnchor: resolvedAnchor,
+          alignment: "context",
+        });
+      } else if (resolvedAnchor || savedPage > 0) {
+        dispatchExplicitJump(start, {
+          kind: "anchor",
+          readingAnchor: resolvedAnchor,
+          fallbackPage: savedPage,
+          alignment: "context",
+        });
+      } else {
+        dispatchExplicitJump(start, CHAPTER_START_TARGET);
+      }
       // 没有正文/元素/媒体目标（新书、章首、旧页码、固定版式）：按正常开章结算。
       startRestore(generation, spineItemPath(b, start) ?? "", b.fixedLayout || !initialAnchor);
       lastStablePositionRef.current = {
@@ -789,6 +794,19 @@ export function useBookOpen({
               /* 下次打开时再尝试清除 */
             });
         }
+        const openPreciseTarget: PreciseNavigationTarget | null =
+          preciseRequestId !== null && searchTarget
+            ? {
+                requestId: preciseRequestId,
+                kind: "search",
+                chapterPath: searchTarget.chapterPath,
+                textHits: searchTextHits,
+                occurrence: searchOccurrence,
+              }
+            : null;
+        if (openPreciseTarget) {
+          latestPreciseRequestRef.current = openPreciseTarget.requestId;
+        }
         openParsedBook(
           b,
           srv,
@@ -805,6 +823,7 @@ export function useBookOpen({
           ),
           textEncodingOverride !== undefined,
           preciseRequestId !== null,
+          openPreciseTarget,
         );
         if (candidateLease) {
           activeProgressLeaseRef.current = candidateLease;
@@ -834,17 +853,6 @@ export function useBookOpen({
           }
         }
         unownedBook = null;
-        if (preciseRequestId !== null && searchTarget) {
-          latestPreciseRequestRef.current = preciseRequestId;
-          setInitialPage(null);
-          setPreciseTarget({
-            requestId: preciseRequestId,
-            kind: "search",
-            chapterPath: searchTarget.chapterPath,
-            textHits: searchTextHits,
-            occurrence: searchOccurrence,
-          });
-        }
         shelfBusyRef.current = false;
         setShelfBusy(false);
       } catch (e) {

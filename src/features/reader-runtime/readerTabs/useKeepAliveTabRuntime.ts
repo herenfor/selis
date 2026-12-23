@@ -20,11 +20,11 @@ import { getShelfStore } from "../../../ui/shelf";
 import type { useProgressRuntime } from "../../../ui/useProgressRuntime";
 import { uiText } from "../../../ui/localization/UiLanguageProvider";
 import type { BookSession } from "../../../ui/useBookSession";
+import type { ChapterNavigationCommand } from "../../reader-navigation/navigationCommand";
 import {
   DEFAULT_MAX_KEEP_ALIVE_TABS,
   ReaderTabKeepAlivePool,
   type KeptAliveTabSession,
-  type KeptTabPersistedAnchor,
 } from "./keepAlivePool";
 
 type TabProgressWriter = NonNullable<ReturnType<typeof useProgressRuntime>["progressWriterRef"]["current"]>;
@@ -39,12 +39,7 @@ export interface ActiveTabSnapshot {
   readonly generation: number;
   readonly progressLease: ProgressLease | null;
   readonly spineIndex: number;
-  readonly anchor: string | undefined;
-  readonly anchorNonce: number;
-  readonly startAtEnd: { nonce: number; atEnd: boolean };
-  readonly initialPage: number | null;
-  readonly initialAnchor: KeptTabPersistedAnchor | null;
-  readonly initialAlignment: "reading-line" | "context";
+  readonly navigation: ChapterNavigationCommand;
   readonly chapterCounts: ChapterCountCollection;
   readonly baselineProgressPct: number;
   readonly contentAxis: ContentAxis | null;
@@ -232,12 +227,7 @@ export function useKeepAliveTabRuntime(
       pool.update(snap.id, {
         progressLease: snap.progressLease,
         spineIndex: snap.spineIndex,
-        anchor: snap.anchor,
-        anchorNonce: snap.anchorNonce,
-        startAtEnd: snap.startAtEnd,
-        initialPage: snap.initialPage,
-        initialAnchor: snap.initialAnchor,
-        initialAlignment: snap.initialAlignment,
+        navigation: snap.navigation,
         chapterCounts: snap.chapterCounts,
         baselineProgressPct: snap.baselineProgressPct,
         contentAxis: snap.contentAxis,
@@ -275,12 +265,7 @@ export function useKeepAliveTabRuntime(
       pool.update(snap.id, {
         progressLease: snap.progressLease,
         spineIndex: snap.spineIndex,
-        anchor: snap.anchor,
-        anchorNonce: snap.anchorNonce,
-        startAtEnd: snap.startAtEnd,
-        initialPage: snap.initialPage,
-        initialAnchor: snap.initialAnchor,
-        initialAlignment: snap.initialAlignment,
+        navigation: snap.navigation,
         chapterCounts: snap.chapterCounts,
         baselineProgressPct: snap.baselineProgressPct,
         contentAxis: snap.contentAxis,

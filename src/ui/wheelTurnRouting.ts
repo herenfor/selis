@@ -1,18 +1,20 @@
 import { useLayoutEffect, useMemo } from "react";
 import { buildLayoutIdentityKey } from "../features/reader-chrome/settingsUpdatePolicy";
+import { navigationPreciseTarget } from "../features/reader-navigation/navigationCommand";
 import { traceHandoff, type WheelHitSurface } from "./handoffTrace";
 import type { ReaderViewProps } from "./ReaderView";
 import { WheelTurnRateLimiter, type TurnDirection } from "./turnIntent";
 
-export function useWheelTurnRateLimiter({ book, server, anchorNonce, preciseTarget, settings, userFonts,
-  presentationLayout, wheelTurnLimiter }: Pick<ReaderViewProps, "book" | "server" | "anchorNonce" | "preciseTarget" |
+export function useWheelTurnRateLimiter({ book, server, navigation, settings, userFonts,
+  presentationLayout, wheelTurnLimiter }: Pick<ReaderViewProps, "book" | "server" | "navigation" |
     "settings" | "userFonts" | "presentationLayout" | "wheelTurnLimiter">): WheelTurnRateLimiter {
   const limiter = useMemo(() => wheelTurnLimiter ?? new WheelTurnRateLimiter(), [wheelTurnLimiter]);
   const layout = wheelTurnLimiter ? undefined : presentationLayout ?? buildLayoutIdentityKey(0, 0, settings, userFonts);
-  const requestId = preciseTarget?.requestId;
+  const explicitEpoch = navigation.explicitEpoch;
+  const requestId = navigationPreciseTarget(navigation)?.requestId;
   useLayoutEffect(() => {
     if (!wheelTurnLimiter) limiter.reset();
-  }, [limiter, wheelTurnLimiter, book, server, anchorNonce, requestId, layout]);
+  }, [limiter, wheelTurnLimiter, book, server, explicitEpoch, requestId, layout]);
   return limiter;
 }
 

@@ -290,9 +290,9 @@ function readerProps(): ContinuousReaderViewProps {
     guide: [], toc: [], resources: new Map(), issues: [], fixedLayout: false, drmProtected: false,
   };
   return {
-    book, server: new ResourceServer(book), spineIndex: 0, anchorNonce: 0,
+    book, server: new ResourceServer(book), spineIndex: 0,
+    navigation: { id: 0, explicitEpoch: 0, spineIndex: 0, target: { kind: "chapter-start" }, settled: true },
     settings: { ...DEFAULT_SETTINGS, readingMode: "scroll" }, userFonts: [], notes: [],
-    startAtEnd: { nonce: 0, atEnd: false },
     onPageState: vi.fn(), onDisplayReady: vi.fn(), onRequestChapter: vi.fn(), onIssues: vi.fn(),
     onInternalLink: vi.fn(), onBeforeInternalNavigate: vi.fn(), onInternalNavigationSettled: vi.fn(),
     onExternalLink: vi.fn(), onFootnote: vi.fn(), onFootnoteClose: vi.fn(), onVisibleChapterChange: vi.fn(),
@@ -400,14 +400,21 @@ describe("ContinuousReaderView chapter interactions", () => {
   });
 
   it("replaces a loading auxiliary TOC jump with the latest jump to the same chapter", async () => {
-    const props = { ...readerProps(), spineIndex: 1, anchor: "first" };
+    const props = {
+      ...readerProps(),
+      spineIndex: 1,
+      navigation: { id: 1, explicitEpoch: 1, spineIndex: 1, target: { kind: "fragment" as const, fragment: "first" }, settled: false },
+    };
     await dom.render(createElement(ContinuousReaderView, props));
     const [first] = paginators;
     expect(first.options.iframe.getAttribute("sandbox")).toBe("allow-same-origin");
     expect(first.load).toHaveBeenCalledWith("aux.xhtml", expect.objectContaining({ anchor: "first" }));
     expect(first.isDisplayReady).toBe(false);
 
-    await dom.render(createElement(ContinuousReaderView, { ...props, anchor: "latest", anchorNonce: 1 }));
+    await dom.render(createElement(ContinuousReaderView, {
+      ...props,
+      navigation: { id: 2, explicitEpoch: 2, spineIndex: 1, target: { kind: "fragment" as const, fragment: "latest" }, settled: false },
+    }));
     const [, latest] = paginators;
     expect(first.dispose).toHaveBeenCalledOnce();
     expect(latest.load).toHaveBeenCalledWith("aux.xhtml", expect.objectContaining({ anchor: "latest" }));
@@ -421,7 +428,18 @@ describe("ContinuousReaderView chapter interactions", () => {
   it("gives auxiliary chapters selection, footnote, and paint parity without reloading on notes updates", async () => {
     const notes = [{ ...textRange, id: "aux" }];
     const preciseTarget = { kind: "note" as const, requestId: 3, chapterPath: "aux.xhtml" };
-    const props = { ...readerProps(), spineIndex: 1, preciseTarget, notesForChapter: () => notes };
+    const props = {
+      ...readerProps(),
+      spineIndex: 1,
+      navigation: {
+        id: 3,
+        explicitEpoch: 3,
+        spineIndex: 1,
+        target: { kind: "precise" as const, target: preciseTarget, referenceAnchor: null, alignment: "context" as const },
+        settled: false,
+      },
+      notesForChapter: () => notes,
+    };
     const ref = createRef<ReaderHandle>();
     await dom.render(createElement(ContinuousReaderView, { ...props, ref }));
     const [aux] = paginators;

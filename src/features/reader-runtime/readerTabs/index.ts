@@ -5,7 +5,6 @@ export {
   DEFAULT_MAX_KEEP_ALIVE_TABS,
   ReaderTabKeepAlivePool,
   type KeptAliveTabSession,
-  type KeptTabPersistedAnchor,
   type UpsertKeepAliveResult,
 } from "./keepAlivePool";
 export { ReaderTabContainer, type ReaderTabContainerProps } from "./ReaderTabContainer";

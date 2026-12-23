@@ -8,6 +8,7 @@ import { DEFAULT_SETTINGS } from "../../../render/settings";
 import { createChapterCountCollection } from "../../../ui/chapterCounts";
 import { emptyReaderNavigationHistory } from "../../../ui/readerNavigationHistory";
 import type { ReaderHandle, ReaderViewProps } from "../../../ui/ReaderView";
+import { createInitialNavigationCommand } from "../../reader-navigation/navigationCommand";
 import type { KeptAliveTabSession } from "./keepAlivePool";
 
 const mountedMounts = new Map<string, number>();
@@ -47,12 +48,7 @@ function makeTab(id: string): KeptAliveTabSession {
     generation: 1,
     progressLease: { bookId: id, generation: 1 },
     spineIndex: 0,
-    anchor: undefined,
-    anchorNonce: 0,
-    startAtEnd: { nonce: 0, atEnd: false },
-    initialPage: 0,
-    initialAnchor: null,
-    initialAlignment: "reading-line",
+    navigation: createInitialNavigationCommand(0),
     chapterCounts: createChapterCountCollection(1, []),
     baselineProgressPct: 0,
     contentAxis: null,
@@ -111,7 +107,7 @@ describe("ReaderTabContainer (P1-02)", () => {
         book: activeTab.book,
         server: activeTab.server,
         spineIndex: activeTab.spineIndex,
-        anchorNonce: 0,
+        navigation: activeTab.navigation,
         settings: DEFAULT_SETTINGS,
         notes: [],
         userFonts: [],
@@ -127,7 +123,6 @@ describe("ReaderTabContainer (P1-02)", () => {
         onFootnoteClose: vi.fn(),
         onUserReadingPositionChange,
         inputPaused: false,
-        startAtEnd: { nonce: 0, atEnd: false },
       },
     });
 
@@ -184,7 +179,7 @@ describe("ReaderTabContainer (P1-02)", () => {
       book: tabA.book,
       server: tabA.server,
       spineIndex: 0,
-      anchorNonce: 0,
+      navigation: createInitialNavigationCommand(0),
       settings: DEFAULT_SETTINGS,
       notes: [],
       userFonts: [],
@@ -199,7 +194,6 @@ describe("ReaderTabContainer (P1-02)", () => {
       onFootnote: vi.fn(),
       onFootnoteClose: vi.fn(),
       inputPaused: false,
-      startAtEnd: { nonce: 0, atEnd: false },
     };
 
     // 1) Initial open before registerOpenedTab populates `tabs`:

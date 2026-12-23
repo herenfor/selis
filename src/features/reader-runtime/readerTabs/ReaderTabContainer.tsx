@@ -277,8 +277,7 @@ export function ReaderTabContainer({
               book={tab.book}
               server={tab.server}
               spineIndex={tab.spineIndex}
-              anchor={tab.anchor}
-              anchorNonce={tab.anchorNonce}
+              navigation={tab.navigation}
               settings={inactiveSettings}
               textProjectionPreferences={shared.textProjectionPreferences}
               textProjection={shared.textProjection}
@@ -295,12 +294,7 @@ export function ReaderTabContainer({
               tapRegions={shared.tapRegions}
               bookmarks={undefined}
               bookmarkCue={null}
-              initialAnchor={tab.initialAnchor}
-              initialPage={tab.initialPage}
-              initialAlignment={tab.initialAlignment}
               restoreTicket={null}
-              startAtEnd={tab.startAtEnd}
-              preciseTarget={null}
               onPageState={getBgPageStateCallback(tab.id)}
               onDisplayReady={getBgDisplayReadyCallback(tab.id)}
               onInternalNavigationSettled={getBgDisplayReadyCallback(tab.id)}

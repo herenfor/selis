@@ -8,6 +8,7 @@ import type { Book } from "../../../core/types";
 import type { ResourceServer } from "../../../render/resources";
 import { createChapterCountCollection } from "../../../ui/chapterCounts";
 import { emptyReaderNavigationHistory } from "../../../ui/readerNavigationHistory";
+import { createInitialNavigationCommand } from "../../reader-navigation/navigationCommand";
 
 function makeSession(id: string, generation = 1): KeptAliveTabSession {
   const book = { metadata: { title: `Book ${id}` }, spine: [] } as unknown as Book;
@@ -21,12 +22,7 @@ function makeSession(id: string, generation = 1): KeptAliveTabSession {
     generation,
     progressLease: { bookId: id, generation },
     spineIndex: 0,
-    anchor: undefined,
-    anchorNonce: 0,
-    startAtEnd: { nonce: 0, atEnd: false },
-    initialPage: 0,
-    initialAnchor: null,
-    initialAlignment: "reading-line",
+    navigation: createInitialNavigationCommand(0),
     chapterCounts: createChapterCountCollection(generation, []),
     baselineProgressPct: 0,
     contentAxis: null,

@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import type { Book } from "../core/types";
 import type { ReaderViewProps } from "./ReaderView";
 import type { SingleLeafSpread } from "./singleLeafSpreads";
-import { orderPresentationLayers, planPresentationLayers, planSeamTrack, standbyReaderProps, STANDBY_START, STANDBY_END, type PresentationPlan } from "./presentationStack";
+import { orderPresentationLayers, planPresentationLayers, planSeamTrack, standbyReaderProps, type PresentationPlan } from "./presentationStack";
+import { BOUNDARY_END_TARGET, BOUNDARY_START_TARGET, createStandbyNavigationCommand } from "../features/reader-navigation/navigationCommand";
 import { planFrontRun } from "./frontRunPlan";
 
 const runOf = (book: Book, current: number, peek: (i: number) => SingleLeafSpread | null | undefined,
@@ -265,11 +266,11 @@ describe("planPresentationLayers", () => {
 describe("standbyReaderProps", () => {
   it("prepares both ordinary edges without publishing state or starting another cache window", () => {
     const onPageState = vi.fn();
-    const props = { book, onPageState, startAtEnd: STANDBY_START } as unknown as ReaderViewProps;
+    const props = { book, onPageState, navigation: createStandbyNavigationCommand(0, "start") } as unknown as ReaderViewProps;
     const previous = standbyReaderProps(props, 2, "end");
     const next = standbyReaderProps(props, 5);
-    expect(previous.startAtEnd).toBe(STANDBY_END);
-    expect(next.startAtEnd).toBe(STANDBY_START);
+    expect(previous.navigation).toEqual({ id: -2, explicitEpoch: -1, spineIndex: 2, target: BOUNDARY_END_TARGET, settled: false });
+    expect(next.navigation).toEqual({ id: -1, explicitEpoch: -1, spineIndex: 5, target: BOUNDARY_START_TARGET, settled: false });
     expect(previous.presentationStandby).toBe(true);
     previous.onPageState({ status: "loading" });
     expect(onPageState).not.toHaveBeenCalled();
@@ -279,14 +280,14 @@ describe("standbyReaderProps", () => {
     const onUserReadingPositionChange = vi.fn();
     const notesForChapter = vi.fn(() => []);
     const props = {
-      book, spineIndex: 4, anchor: "#x", anchorNonce: 7, startAtEnd: { nonce: 3, atEnd: true }, restoreTicket: { id: 1 },
+      book, spineIndex: 4,
+      navigation: { id: 7, explicitEpoch: 3, spineIndex: 4, target: { kind: "fragment", fragment: "x" }, settled: false },
+      restoreTicket: { id: 1 },
       onPageState, onUserReadingPositionChange, notesForChapter, notes: [{ id: "n" }], inputPaused: false,
     } as unknown as ReaderViewProps;
     const standby = standbyReaderProps(props, 2);
     expect(standby.spineIndex).toBe(2);
-    expect(standby.anchor).toBeUndefined();
-    expect(standby.anchorNonce).toBe(7);
-    expect(standby.startAtEnd).toBe(STANDBY_START);
+    expect(standby.navigation).toEqual({ id: -1, explicitEpoch: -1, spineIndex: 2, target: BOUNDARY_START_TARGET, settled: false });
     expect(standby.restoreTicket).toBeNull();
     expect(standby.inputPaused).toBe(true);
     standby.onPageState({ status: "loading" });

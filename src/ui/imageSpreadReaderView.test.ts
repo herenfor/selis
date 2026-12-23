@@ -10,6 +10,7 @@ import { createReaderTapGeometry, ReaderTapRoutingContext } from "./readerTapRou
 import { DEFAULT_READER_TAP_PREFERENCES } from "./readerTapRegions";
 import { EdgeTurnFeedback } from "./edgeTurnFeedback";
 import { PAGED_WHEEL_TURN_MIN_INTERVAL_MS, WheelTurnRateLimiter } from "./turnIntent";
+import { createInitialNavigationCommand } from "../features/reader-navigation/navigationCommand";
 
 // The original chapter view owns leaf wheel input; the production spread
 // must add only the missing outer/blank paths, preserving that ownership.
@@ -37,10 +38,10 @@ it("projects boundary drag feedback onto both leaves and one outer hint in eithe
     book: { spine: [0, 1, 2].map(id => ({ idref: String(id), linear: true })) } as Book,
     spineIndex: 1, spread: { left: 0, right: 1 },
     settings: { ...DEFAULT_SETTINGS, columnsPerView: 2 as const },
-    userFonts: [], notes: [], anchorNonce: 0, startAtEnd: { nonce: 0, atEnd: false },
+    userFonts: [], notes: [], navigation: createInitialNavigationCommand(1),
     onRequestChapter: vi.fn(), onPageState: vi.fn(), onDisplayReady: vi.fn(),
     onUnsupported: vi.fn(), Page: PreviewPage,
-    server: {} as ReaderViewProps["server"], initialPage: 0,
+    server: {} as ReaderViewProps["server"],
     onIssues: vi.fn(), onInternalLink: vi.fn(), onBeforeInternalNavigate: vi.fn(),
     onInternalNavigationSettled: vi.fn(), onExternalLink: vi.fn(),
     onFootnote: vi.fn(), onFootnoteClose: vi.fn(),
@@ -78,11 +79,11 @@ it("turns the blank leaf, gutter and edge once while preserving leaf, pause and 
     book: { spine: [0, 1, 2].map((id) => ({ idref: String(id), linear: true })) } as Book,
     spineIndex: 0, spread: { left: 0, right: null },
     settings: { ...DEFAULT_SETTINGS, columnsPerView: 2 as const },
-    userFonts: [], notes: [], anchorNonce: 0, startAtEnd: { nonce: 0, atEnd: false },
+    userFonts: [], notes: [], navigation: createInitialNavigationCommand(0),
     onRequestChapter, onPageState: vi.fn(), onDisplayReady: vi.fn(),
     wheelTurnLimiter: new WheelTurnRateLimiter(() => now),
     onUnsupported: vi.fn(), Page,
-    server: {} as ReaderViewProps["server"], initialPage: 0,
+    server: {} as ReaderViewProps["server"],
     onIssues: vi.fn(), onInternalLink: vi.fn(), onBeforeInternalNavigate: vi.fn(),
     onInternalNavigationSettled: vi.fn(), onExternalLink: vi.fn(),
     onFootnote: vi.fn(), onFootnoteClose: vi.fn(),
@@ -152,9 +153,9 @@ it("applies one cadence check across spread and delegated leaf wheels, with inst
       book: { spine: [0, 1, 2].map(i => ({ idref: String(i), linear: true })) } as Book,
       spineIndex: 1, spread: { left: 1, right: null },
       settings: { ...DEFAULT_SETTINGS, columnsPerView: 2 },
-      userFonts: [], notes: [], anchorNonce: 0, startAtEnd: { nonce: 0, atEnd: false },
+      userFonts: [], notes: [], navigation: createInitialNavigationCommand(1),
       onRequestChapter, onDisplayReady: vi.fn(), onPageState: vi.fn(), onUnsupported: vi.fn(), Page: Leaf,
-      server: {} as ReaderViewProps["server"], initialPage: 0,
+      server: {} as ReaderViewProps["server"],
       onIssues: vi.fn(), onInternalLink: vi.fn(), onBeforeInternalNavigate: vi.fn(),
       onInternalNavigationSettled: vi.fn(), onExternalLink: vi.fn(), onFootnote: vi.fn(), onFootnoteClose: vi.fn(),
     }));
@@ -192,14 +193,17 @@ it.each([null, 2])("replays at most one wheel on real geometry readiness and rej
     book: { spine: [0, 1, 2, 3, 4].map(i => ({ idref: String(i), linear: true })) } as Book,
     spineIndex: 1, spread: { left: 1, right },
     settings: { ...DEFAULT_SETTINGS, columnsPerView: 2 as const },
-    userFonts: [], notes: [], anchorNonce: 0, startAtEnd: { nonce: 0, atEnd: false },
+    userFonts: [], notes: [], navigation: createInitialNavigationCommand(1),
     onRequestChapter, onDisplayReady, onPageState: vi.fn(), onUnsupported: vi.fn(), Page: Leaf,
     wheelTurnLimiter: new WheelTurnRateLimiter(() => now),
-    server: {} as ReaderViewProps["server"], initialPage: 0,
+    server: {} as ReaderViewProps["server"],
     onIssues: vi.fn(), onInternalLink: vi.fn(), onBeforeInternalNavigate: vi.fn(),
     onInternalNavigationSettled: vi.fn(), onExternalLink: vi.fn(), onFootnote: vi.fn(), onFootnoteClose: vi.fn(),
   };
-  const render = (anchorNonce: number) => dom.render(createElement(ImageSpreadReaderView, { ...props, anchorNonce }));
+  const render = (explicitEpoch: number) => dom.render(createElement(ImageSpreadReaderView, {
+    ...props,
+    navigation: { id: explicitEpoch, explicitEpoch, spineIndex: 1, target: { kind: "chapter-start" }, settled: false },
+  }));
   const ready = (leaf: ReaderViewProps) => {
     leaf.onPageState({ status: "ready", pageCount: 1, currentPage: 0, empty: false, effectiveColumns: 2 } as ChapterState);
     leaf.onDisplayReady(null);
@@ -262,10 +266,10 @@ it("routes blank-leaf, gutter and outer taps through their own surfaces without 
     book: { spine: [0, 1, 2].map(id => ({ idref: String(id), linear: true })) } as Book,
     spineIndex: 1, spread: { left: 1, right: null },
     settings: { ...DEFAULT_SETTINGS, columnsPerView: 2 as const },
-    userFonts: [], notes: [], anchorNonce: 0, startAtEnd: { nonce: 0, atEnd: false },
+    userFonts: [], notes: [], navigation: createInitialNavigationCommand(1),
     onPlainTap: vi.fn(), onRequestChapter: vi.fn(), onPageState: vi.fn(), onDisplayReady: vi.fn(),
     onUnsupported: vi.fn(), Page: InputPage,
-    server: {} as ReaderViewProps["server"], initialPage: 0,
+    server: {} as ReaderViewProps["server"],
     onIssues: vi.fn(), onInternalLink: vi.fn(), onBeforeInternalNavigate: vi.fn(),
     onInternalNavigationSettled: vi.fn(), onExternalLink: vi.fn(), onFootnote: vi.fn(), onFootnoteClose: vi.fn(),
   };
@@ -387,9 +391,9 @@ it("re-pairs both leaves after a relayout and places the second leaf by its own 
     } as Book,
     spineIndex: 0, spread: { left: 0, right: 1 },
     settings: { ...DEFAULT_SETTINGS, columnsPerView: 2 as const },
-    userFonts: [], notes: [], anchorNonce: 0, startAtEnd: { nonce: 0, atEnd: false },
+    userFonts: [], notes: [], navigation: createInitialNavigationCommand(0),
     onRequestChapter: vi.fn(), onPageState: vi.fn(), onDisplayReady, onUnsupported, Page: LayoutPage,
-    server: {} as ReaderViewProps["server"], initialPage: 0,
+    server: {} as ReaderViewProps["server"],
     onIssues: vi.fn(), onInternalLink: vi.fn(), onBeforeInternalNavigate: vi.fn(),
     onInternalNavigationSettled: vi.fn(), onExternalLink: vi.fn(),
     onFootnote: vi.fn(), onFootnoteClose: vi.fn(),
@@ -460,12 +464,12 @@ it("does not update presentation direction before starting an external seam", as
       book: { spine: [0, 1, 2].map((id) => ({ idref: String(id), linear: true })) } as Book,
       spineIndex: 0, spread: { left: 0, right: 1 },
       settings: { ...DEFAULT_SETTINGS, columnsPerView: 2 as const },
-      userFonts: [], notes: [], anchorNonce: 0, startAtEnd: { nonce: 0, atEnd: false },
+      userFonts: [], notes: [], navigation: createInitialNavigationCommand(0),
       onRequestChapter, onPageState: vi.fn(), onDisplayReady: vi.fn(),
       onUnsupported: vi.fn(), Page,
       externalSeam,
       presentationInput: { direction, defer: vi.fn() },
-      server: {} as ReaderViewProps["server"], initialPage: 0,
+      server: {} as ReaderViewProps["server"],
       onIssues: vi.fn(), onInternalLink: vi.fn(), onBeforeInternalNavigate: vi.fn(),
       onInternalNavigationSettled: vi.fn(), onExternalLink: vi.fn(),
       onFootnote: vi.fn(), onFootnoteClose: vi.fn(),

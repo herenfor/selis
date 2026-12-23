@@ -6,6 +6,36 @@ import type { Book } from "../core/types";
 import { createReactDomHarness } from "../test/reactDomHarness";
 import { createUiLanguageStore } from "./localization/core";
 import { UiLanguageProvider } from "./localization/UiLanguageProvider";
+import {
+  BOUNDARY_END_TARGET,
+  BOUNDARY_START_TARGET,
+  CHAPTER_START_TARGET,
+  createInitialNavigationCommand,
+  createStandbyNavigationCommand,
+  type ChapterNavigationCommand,
+  type ExplicitChapterEntryTarget,
+} from "../features/reader-navigation/navigationCommand";
+
+const navBoundary = (id: number, spineIndex: number, atEnd = false, explicitEpoch = 0): ChapterNavigationCommand => ({
+  id,
+  explicitEpoch,
+  spineIndex,
+  target: atEnd ? BOUNDARY_END_TARGET : BOUNDARY_START_TARGET,
+  settled: false,
+});
+
+const navExplicit = (
+  id: number,
+  spineIndex: number,
+  target: ExplicitChapterEntryTarget = CHAPTER_START_TARGET,
+  explicitEpoch = id,
+): ChapterNavigationCommand => ({
+  id,
+  explicitEpoch,
+  spineIndex,
+  target,
+  settled: false,
+});
 
 const instances = vi.hoisted(() => [] as MockPaginator[]);
 class MockPaginator {
@@ -195,7 +225,7 @@ describe("ReaderView preload settings lifecycle", () => {
         readTextFor: vi.fn(async () => `<html><body><p>${"字".repeat(700)}</p></body></html>`),
       } as unknown as ComponentProps<typeof ReaderView>["server"],
       settings: { ...DEFAULT_SETTINGS, preloadNextChapter: true }, userFonts: [], notes: [],
-      spineIndex: 0, anchorNonce: 0, startAtEnd: { nonce: 0, atEnd: false },
+      spineIndex: 0, navigation: createInitialNavigationCommand(0),
       onPageState: vi.fn(), onDisplayReady: vi.fn(), onRequestChapter: vi.fn(), onIssues: vi.fn(),
       onInternalLink: vi.fn(), onBeforeInternalNavigate: vi.fn(), onInternalNavigationSettled: vi.fn(),
       onExternalLink: vi.fn(), onFootnote: vi.fn(), onFootnoteClose: vi.fn(),
@@ -265,7 +295,7 @@ describe("ReaderView preload settings lifecycle", () => {
     vi.mocked(props.onPageState).mockClear();
     vi.mocked(props.onDisplayReady).mockClear();
 
-    props = { ...props, spineIndex: 2, anchorNonce: 1, anchor: "toc-section" };
+    props = { ...props, spineIndex: 2, navigation: navExplicit(1, 2, { kind: "fragment", fragment: "toc-section" }) };
     await render();
 
     expect(target.jumpToAnchor).toHaveBeenCalledWith("toc-section");
@@ -283,7 +313,7 @@ describe("ReaderView preload settings lifecycle", () => {
     await finish(active);
     const target = instances[1];
 
-    props = { ...props, spineIndex: 1, anchorNonce: 1 };
+    props = { ...props, spineIndex: 1, navigation: navExplicit(1, 1) };
     await render();
     expect(target.setBackgroundIdleGate).toHaveBeenLastCalledWith(null);
     await act(async () => { target.finish(); });
@@ -298,7 +328,7 @@ describe("ReaderView preload settings lifecycle", () => {
     const toc = instances[0];
     toc.pageCount = 83;
     await act(async () => { toc.finish(); });
-    props = { ...props, spineIndex: 2, anchorNonce: 1 };
+    props = { ...props, spineIndex: 2, navigation: navExplicit(1, 2) };
     await render();
     const target = instances.find((p) => p.path === "2.xhtml")!;
     expect(target).not.toBe(toc);
@@ -308,7 +338,11 @@ describe("ReaderView preload settings lifecycle", () => {
     expect(instances.filter((p) => p.path === "0.xhtml")).toEqual([toc]);
 
     const initialAnchor = { index: 17, ratio: 0.4, anchorTextOffset: 55, anchorTextSnippet: "entry" };
-    props = { ...props, spineIndex: 0, anchorNonce: 2, initialPage: 17, initialAnchor };
+    props = {
+      ...props,
+      spineIndex: 0,
+      navigation: navExplicit(2, 0, { kind: "anchor", readingAnchor: initialAnchor, fallbackPage: 17, alignment: "context" }),
+    };
     await render();
     expect(toc.navigateWithinCurrentChapter).toHaveBeenCalledWith({ readingAnchor: initialAnchor, fallbackPage: 17 });
     expect(toc.callbacks.iframe.dataset.frameActive).toBe("true");
@@ -323,7 +357,7 @@ describe("ReaderView preload settings lifecycle", () => {
     await act(async () => { spare.finish(); });
     const ticket = { session: 8, request: 12, chapterPath: "1.xhtml" };
 
-    props = { ...props, spineIndex: 1, anchorNonce: 1, restoreTicket: ticket };
+    props = { ...props, spineIndex: 1, navigation: navExplicit(1, 1), restoreTicket: ticket };
     await render();
 
     expect(spare.disposed).toBe(true);
@@ -354,7 +388,7 @@ describe("ReaderView preload settings lifecycle", () => {
     await finish(active);
     await act(async () => { handle.current!.prevPage(); });
     expect(reader.dataset.turnExit).toBe("prev");
-    props = { ...props, spineIndex: 0, startAtEnd: { nonce: 1, atEnd: true } };
+    props = { ...props, spineIndex: 0, navigation: navBoundary(1, 0, true) };
     await renderReader();
     active.currentPage = 0;
     // Ready is published before the chapter's entry animation completes.
@@ -529,7 +563,7 @@ describe("ReaderView preload settings lifecycle", () => {
   });
 
   it("prepares both ordinary edges: a newly mounted previous layer loads at chapter end", async () => {
-    props = { ...props, inputPaused: true, presentationStandby: true, startAtEnd: { nonce: -2, atEnd: true } };
+    props = { ...props, inputPaused: true, presentationStandby: true, navigation: createStandbyNavigationCommand(0, "end") };
     await render();
     expect(instances[0].loadOptions.startAtEnd).toBe(true);
     await finish(instances[0]);
@@ -539,8 +573,8 @@ describe("ReaderView preload settings lifecycle", () => {
     await act(async () => { previous.finish(); });
     previous.load.mockClear();
     props = { ...props, inputPaused: false, presentationStandby: false,
-      startAtEnd: { nonce: 3, atEnd: true },
-      adoptedNavigation: { spineIndex: 0, anchorNonce: 0, startNonce: 3 } };
+      navigation: navBoundary(3, 0, true),
+      adoptedNavigation: { spineIndex: 0, commandId: 3 } };
     await render();
     expect(previous.load).not.toHaveBeenCalled();
     expect(previous.currentPage).toBe(previous.pageCount - 1);
@@ -572,12 +606,12 @@ describe("ReaderView preload settings lifecycle", () => {
     await finish(active);
     const next = instances[1];
     const promoted = vi.spyOn(next, "setPage");
-    props = { ...props, spineIndex: 1 };
+    props = { ...props, spineIndex: 1, navigation: navBoundary(1, 1, false) };
     await render();
-    props = { ...props, spineIndex: 0 };
+    props = { ...props, spineIndex: 0, navigation: navBoundary(2, 0, true) };
     await render();
     await act(async () => { active.finish(); });
-    props = { ...props, spineIndex: 1 };
+    props = { ...props, spineIndex: 1, navigation: navBoundary(3, 1, false) };
     await render();
     expect(next.readyWaiters).toHaveLength(2);
     active.load.mockClear();
@@ -598,7 +632,7 @@ describe("ReaderView preload settings lifecycle", () => {
     active.currentPage = active.pageCount - 1;
     await act(async () => { ref.current!.nextPage(); });
     expect(props.onRequestChapter).toHaveBeenCalledWith(1);
-    props = { ...props, spineIndex: 1, startAtEnd: { nonce: 1, atEnd: false } };
+    props = { ...props, spineIndex: 1, navigation: navBoundary(1, 1, false) };
     await renderWithRef();
     const reader = dom.container.querySelector<HTMLElement>(".reader")!;
     vi.mocked(props.onPageState).mockClear();
@@ -622,9 +656,9 @@ describe("ReaderView preload settings lifecycle", () => {
     const next = instances[1];
     active.currentPage = active.pageCount - 1;
     await act(async () => { ref.current!.nextPage(); });
-    props = { ...props, spineIndex: 1, startAtEnd: { nonce: 1, atEnd: false } };
+    props = { ...props, spineIndex: 1, navigation: navBoundary(1, 1, false) };
     await renderWithRef();
-    props = { ...props, spineIndex: 3, anchorNonce: 1 };
+    props = { ...props, spineIndex: 3, navigation: navExplicit(2, 3, CHAPTER_START_TARGET, 1) };
     await renderWithRef();
     await act(async () => { active.finish(); next.finish(); });
     const reader = dom.container.querySelector<HTMLElement>(".reader")!;
@@ -664,11 +698,11 @@ describe("ReaderView preload settings lifecycle", () => {
     await act(async () => { active.finish(); });
     active.currentPage = active.pageCount - 1;
     await act(async () => { ref.current!.nextPage(); });
-    props = { ...props, spineIndex: 1, startAtEnd: { nonce: 1, atEnd: false } };
+    props = { ...props, spineIndex: 1, navigation: navBoundary(1, 1, false) };
     await renderWithRef();
     await act(async () => { active.finishEmpty(); });
     expect(props.onRequestChapter).toHaveBeenLastCalledWith(2);
-    props = { ...props, spineIndex: 2, startAtEnd: { nonce: 2, atEnd: false } };
+    props = { ...props, spineIndex: 2, navigation: navBoundary(2, 2, false) };
     await renderWithRef();
     await act(async () => { active.finish(); });
     expect(dom.container.querySelector<HTMLElement>(".reader")!.dataset.turnEnter).toBe("next");
@@ -683,7 +717,7 @@ describe("ReaderView preload settings lifecycle", () => {
     const promoted = vi.spyOn(next, "setPage");
     active.load.mockClear();
     vi.mocked(props.onDisplayReady).mockClear();
-    props = { ...props, spineIndex: 1 };
+    props = { ...props, spineIndex: 1, navigation: navBoundary(1, 1, false) };
     await render();
     expect(promoted).toHaveBeenCalledTimes(1);
     expect(active.load).not.toHaveBeenCalled();
@@ -892,7 +926,7 @@ describe("ReaderView preload settings lifecycle", () => {
     await act(async () => { vi.advanceTimersByTime(1); });
     const next = instances[1];
     expect(next.path).toBe("1.xhtml");
-    props = { ...props, spineIndex: 1, startAtEnd: { nonce: 1, atEnd: false } };
+    props = { ...props, spineIndex: 1, navigation: navBoundary(1, 1, false) };
     await show();
     await act(async () => { next.finish(); });
     expect(active.load).toHaveBeenCalledTimes(1);
@@ -1181,7 +1215,7 @@ describe("ReaderView preload settings lifecycle", () => {
     expect(exit.setBackgroundHandoff).toHaveBeenLastCalledWith(true);
     expect(exit.callbacks.backgroundIdleGate).toBe(gate);
     await finish(find(1));
-    props = { ...props, spineIndex: 2, startAtEnd: { nonce: 1, atEnd: false } };
+    props = { ...props, spineIndex: 2, navigation: navBoundary(1, 2, false) };
     await render();
     expect(find(exitIndex)).toBe(exit);
     expect(exit.load).toHaveBeenCalledTimes(1);
@@ -1220,7 +1254,7 @@ describe("ReaderView preload settings lifecycle", () => {
     await act(async () => { dispatchWheel(leafReader, 120); });
     expect(props.onRequestChapter).toHaveBeenCalledTimes(2);
     expect(props.onRequestChapter).toHaveBeenLastCalledWith(exitIndex, undefined);
-    props = { ...props, spineIndex: exitIndex, startAtEnd: { nonce: 2, atEnd: false } };
+    props = { ...props, spineIndex: exitIndex, navigation: navBoundary(2, exitIndex, false) };
     await render();
     expect(find(exitIndex)).toBe(exit);
     expect(exit.load).toHaveBeenCalledTimes(1);
@@ -1262,7 +1296,7 @@ describe("ReaderView preload settings lifecycle", () => {
     await act(async () => { exit.callbacks.onWheelNavigate?.(1); });
     expect(exit.currentPage).toBe(5);
 
-    props = { ...props, anchorNonce: props.anchorNonce + 1 };
+    props = { ...props, navigation: navExplicit(props.navigation.id + 1, props.spineIndex, CHAPTER_START_TARGET, props.navigation.explicitEpoch + 1) };
     await render();
     const afterAnchor = find(exitIndex);
     afterAnchor.currentPage = 0;
@@ -1374,7 +1408,7 @@ describe("ReaderView preload settings lifecycle", () => {
     await dom.run(() => { dispatchWheel(reader, direction * 120); });
     expect(props.onRequestChapter).toHaveBeenCalledTimes(1);
 
-    props = { ...props, spineIndex: destination, startAtEnd: { nonce: 1, atEnd: direction === -1 } };
+    props = { ...props, spineIndex: destination, navigation: navBoundary(1, destination, direction === -1) };
     await render();
     if (!preload) await dom.run(() => {
       next.currentPage = next.loadOptions.startAtEnd ? next.pageCount - 1 : 0;
@@ -1666,13 +1700,18 @@ describe("ReaderView preload settings lifecycle", () => {
     const onRestoreResult = vi.fn();
     props = {
       ...props,
-      initialAnchor: {
-        index: -1,
-        ratio: 0.4,
-        anchorTextOffset: 12,
-        anchorTextSnippet: "正文",
-        mediaAnchor: null,
-      },
+      navigation: navExplicit(1, 0, {
+        kind: "anchor",
+        readingAnchor: {
+          index: -1,
+          ratio: 0.4,
+          anchorTextOffset: 12,
+          anchorTextSnippet: "正文",
+          mediaAnchor: null,
+        },
+        fallbackPage: null,
+        alignment: "context",
+      }),
       restoreTicket: ticket,
       onRestoreResult,
     };
@@ -1711,13 +1750,70 @@ describe("ReaderView preload settings lifecycle", () => {
     props = {
       ...props,
       spineIndex: 3,
-      startAtEnd: { nonce: 1, atEnd: true },
+      navigation: navBoundary(1, 3, true),
       settings: { ...props.settings, preloadNextChapter: false },
     };
     await dom.render(createElement(StrictMode, null, createElement(ReaderView, props)));
     const live = instances.filter((p) => !p.disposed);
     expect(live).toHaveLength(1);
     expect(live[0].loadOptions.startAtEnd).toBe(true);
+  });
+
+  it("彩页双页回翻后再跳跨章书签（全新挂载 PagedReaderView）绝不误走 startAtEnd 落章尾", async () => {
+    vi.stubGlobal("DOMParser", dom.window.DOMParser);
+    const resizeCallbacks: Array<() => void> = [];
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(callback: () => void) { resizeCallbacks.push(callback); }
+      observe() {}
+      disconnect() {}
+    });
+    const readTextFor = vi.fn(async (path: string) =>
+      path === "0.xhtml" || path === "1.xhtml" || path === "2.xhtml" || path === "3.xhtml"
+        ? '<html><body><img src="color.jpg" /></body></html>'
+        : `<html><body><p>${"正文段落。".repeat(300)}</p></body></html>`,
+    );
+    const wideBook = {
+      version: 3,
+      opfPath: "book.opf",
+      fixedLayout: false,
+      spine: [0, 1, 2, 3, 4, 5].map((i) => ({ idref: String(i), linear: true })),
+      manifest: new Map([0, 1, 2, 3, 4, 5].map((i) => [String(i), { href: `${i}.xhtml` }])),
+    } as Book;
+    props = {
+      ...props,
+      book: wideBook,
+      server: { ...props.server, readTextFor } as unknown as typeof props.server,
+      spineIndex: 2,
+      navigation: navBoundary(1, 2, false),
+      settings: { ...props.settings, columnsPerView: 2, preloadNextChapter: true, seamlessChapterTurn: true, turnAnimation: "slide" },
+    };
+    await render();
+    dom.metrics(dom.container.querySelector<HTMLElement>(".reader-presentation-host")!, { clientWidth: 1280, clientHeight: 800 });
+    await act(async () => { resizeCallbacks.slice().forEach((cb) => cb()); });
+    await act(async () => { await Promise.resolve(); });
+
+    // Step 1: Turn backward from color pair (2,3) into earlier color pair (0,1) with boundary/end.
+    props = { ...props, spineIndex: 1, navigation: navBoundary(2, 1, true) };
+    await render();
+
+    // Step 2: Click a bookmark in distant text chapter 5 (mounts a fresh PagedReaderView).
+    const bookmarkAnchor = { index: 10, ratio: 0.45, anchorTextOffset: 420, anchorTextSnippet: "书签锚点", mediaAnchor: null };
+    props = {
+      ...props,
+      spineIndex: 5,
+      navigation: navExplicit(3, 5, {
+        kind: "anchor",
+        readingAnchor: bookmarkAnchor,
+        fallbackPage: 6,
+        alignment: "reading-line",
+      }, 1),
+    };
+    await render();
+
+    const ch5 = instances.filter((p) => !p.disposed && p.path === "5.xhtml").at(-1)!;
+    expect(ch5).toBeDefined();
+    expect(ch5.loadOptions.startAtEnd).toBe(false);
+    expect((ch5.loadOptions as { readingAnchor?: unknown }).readingAnchor).toEqual(bookmarkAnchor);
   });
 
   it("backward trackChain/landTrack keeps the landed chapter at its prepared last page", async () => {
@@ -1792,7 +1888,7 @@ describe("ReaderView preload settings lifecycle", () => {
     // Complete seam and promote chapter 1.
     await act(async () => { animations.splice(0).forEach((done) => done()); });
     expect(props.onRequestChapter).toHaveBeenCalledWith(1);
-    props = { ...props, spineIndex: 1, startAtEnd: { nonce: 1, atEnd: false } };
+    props = { ...props, spineIndex: 1, navigation: navBoundary(1, 1, false) };
     await renderReader();
     expect(next.currentPage).toBe(0);
     await act(async () => { dispatchWheel(reader, 3, 1); });
@@ -1991,7 +2087,7 @@ describe("ReaderView preload settings lifecycle", () => {
     const idleFrames = frames.filter((el) => el !== active.callbacks.iframe && el !== next.callbacks.iframe);
     expect(idleFrames.every((el) => el.dataset.seamMember === undefined)).toBe(true);
     await act(async () => { animations.splice(0).forEach((done) => done()); });
-    props = { ...props, spineIndex: 1, startAtEnd: { nonce: 1, atEnd: false } };
+    props = { ...props, spineIndex: 1, navigation: navBoundary(1, 1, false) };
     await renderReader();
     expect(active.callbacks.iframe.dataset.seamMember).toBeUndefined();
     expect(next.callbacks.iframe.dataset.seamMember).toBeUndefined();

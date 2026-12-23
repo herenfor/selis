@@ -18,6 +18,7 @@ import { getAppBuildSession } from "../config/appBuildSession";
 import { watchAndroidForeground } from "../platform/androidAppTask";
 import { ComicPageRaster } from "./ComicPageRaster";
 import { ComicStripZoomController } from "../features/comic-reader/comicStripZoomController";
+import { navigationFragment, navigationReadingAnchor } from "../features/reader-navigation/navigationCommand";
 import "./comicReader.css";
 
 
@@ -59,8 +60,9 @@ export const ComicReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
   const root = useRef<HTMLDivElement>(null), track = useRef<HTMLDivElement>(null), stripLayer = useRef<HTMLDivElement>(null);
   const stripZoomCtrlRef = useRef(new ComicStripZoomController());
   const pendingReadyRedrawRef = useRef(false);
-  const initial = comicPageForAnchor(pages, props.initialAnchor?.mediaAnchor?.signature, props.initialAnchor?.mediaAnchor?.index ?? 0);
-  const position = useRef<Position>({ page: initial ?? 0, ratio: props.initialAnchor?.mediaAnchor?.ratio ?? 0 });
+  const initialNavAnchor = navigationReadingAnchor(props.navigation);
+  const initial = comicPageForAnchor(pages, initialNavAnchor?.mediaAnchor?.signature, initialNavAnchor?.mediaAnchor?.index ?? 0);
+  const position = useRef<Position>({ page: initial ?? 0, ratio: initialNavAnchor?.mediaAnchor?.ratio ?? 0 });
   const [page, setPage] = useState(position.current.page);
   const pageStateRef = useRef(page);
   pageStateRef.current = page;
@@ -842,11 +844,13 @@ export const ComicReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
     motion.current = false; setMoving(false);
     syncComicDegradedRef.current();
   }, [props.inputPaused]);
+  const navFragment = navigationFragment(props.navigation);
+  const navCommandId = props.navigation.id;
   useEffect(() => {
-    if (!props.anchor) return;
-    const match = /^page-(\d+)$/.exec(props.anchor);
+    if (!navFragment) return;
+    const match = /^page-(\d+)$/.exec(navFragment);
     if (match) { navigationPending.current = true; locate(Number(match[1])); }
-  }, [props.anchor, props.anchorNonce]);
+  }, [navFragment, navCommandId]);
   useEffect(() => {
     const surface = track.current;
     const host = root.current;

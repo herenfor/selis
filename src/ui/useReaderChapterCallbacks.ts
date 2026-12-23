@@ -12,6 +12,7 @@ import type { ContentAxis, ScrubToken, ScrubUiEvent, ScrubUiState } from "./read
 import type { ReaderHandle } from "./ReaderView";
 import { mayCommitRestoredProgress, type RestoreTicket } from "./restoreCommitGate";
 import type { ReaderSessionHost } from "./useReaderSession";
+import type { ChapterNavigationActions } from "../features/reader-navigation/useChapterNavigationState";
 
 type ReaderHistoryPosition = ReaderNavigationPosition;
 type PersistedReaderAnchor = {
@@ -29,14 +30,6 @@ type ToPersistedReaderAnchor = (value: {
   anchorTextSnippet?: string | null;
   mediaAnchor?: MediaReadingAnchor | null;
 } | null | undefined) => PersistedReaderAnchor | null;
-type PreciseTarget = {
-  requestId: number;
-  kind: "search" | "note";
-  chapterPath: string;
-  textHits?: import("../core/exactTextHits").ExactTextHit[];
-  occurrence?: import("../core/searchOccurrence").SearchOccurrence;
-  displayTarget?: import("../core/search").DisplaySearchTarget;
-};
 type PendingChapterSeek = {
   target: { key: string; spineIndex: number; fraction: number };
   token: ScrubToken;
@@ -80,12 +73,8 @@ export function useReaderChapterCallbacks({
   restoreResultMatches,
   setInitialRestoreTicket,
   setSearchNavigationBusy,
-  setInitialAnchor,
-  setInitialPage,
-  setInitialAlignment,
   showReaderNotice,
   latestPreciseRequestRef,
-  setPreciseTarget,
   setReturnPromptShown,
   chapterStateRef,
   publishChapterState,
@@ -107,9 +96,9 @@ export function useReaderChapterCallbacks({
   applyCount,
   dropTocFollowSeek,
   followTocAfterSeek,
-  setSpineIndex,
-  setAnchor,
-  setStartAtEnd,
+  dispatchBoundaryTurn,
+  syncVisibleSpineIndex,
+  settleNavigation,
   closeImageOverlay,
   closeForeground,
   beginExplicitNavigation,
@@ -122,12 +111,8 @@ export function useReaderChapterCallbacks({
   restoreResultMatches: ReaderSessionHost["restoreResultMatches"];
   setInitialRestoreTicket: ReaderSessionHost["setInitialRestoreTicket"];
   setSearchNavigationBusy: Dispatch<SetStateAction<boolean>>;
-  setInitialAnchor: Dispatch<SetStateAction<PersistedReaderAnchor | null>>;
-  setInitialPage: Dispatch<SetStateAction<number | null>>;
-  setInitialAlignment: Dispatch<SetStateAction<"reading-line" | "context">>;
   showReaderNotice: (text: string, kind?: "ok" | "warn" | "error") => void;
   latestPreciseRequestRef: MutableRefObject<number | null>;
-  setPreciseTarget: Dispatch<SetStateAction<PreciseTarget | null>>;
   setReturnPromptShown: Dispatch<SetStateAction<boolean>>;
   chapterStateRef: MutableRefObject<ChapterState>;
   publishChapterState: (state: ChapterState) => void;
@@ -149,9 +134,9 @@ export function useReaderChapterCallbacks({
   applyCount: (generation: number, index: number, value: number, source: "estimated" | "measured") => boolean;
   dropTocFollowSeek: (token: ScrubToken) => void;
   followTocAfterSeek: (token: ScrubToken) => void;
-  setSpineIndex: Dispatch<SetStateAction<number>>;
-  setAnchor: Dispatch<SetStateAction<string | undefined>>;
-  setStartAtEnd: Dispatch<SetStateAction<{ nonce: number; atEnd: boolean }>>;
+  dispatchBoundaryTurn: ChapterNavigationActions["dispatchBoundaryTurn"];
+  syncVisibleSpineIndex: ChapterNavigationActions["syncVisibleSpineIndex"];
+  settleNavigation: ChapterNavigationActions["settleNavigation"];
   closeImageOverlay: () => void;
   closeForeground: () => void;
   beginExplicitNavigation: ReaderSessionHost["beginExplicitNavigation"];
@@ -167,15 +152,13 @@ export function useReaderChapterCallbacks({
     }
     dispatchReaderSession({ type: "navigation-unresolved" });
     setSearchNavigationBusy(false);
-    setInitialAnchor(null);
-    setInitialPage(0);
+    settleNavigation();
     // The gate may remain unresolved until a real user commit; keep the
     // source ticket alive for that later callback. Explicit navigation
     // clears it separately via releaseRestoreForExplicitNavigation.
     if (!restoreGateRef.current) setInitialRestoreTicket(null);
-    setInitialAlignment("context");
     if (!reported) showReaderNotice(uiText("notice.reader.positionNotFound"), "warn");
-  }, [showReaderNotice, dispatchRestoreGate]);
+  }, [showReaderNotice, dispatchRestoreGate, settleNavigation]);
 
   /** 分页视图的首次恢复结果；预加载与过期章节已在视图内/此处过滤。 */
   const handleReaderRestoreResult = useCallback((result: {
@@ -199,7 +182,7 @@ export function useReaderChapterCallbacks({
   }): void => {
     if (latestPreciseRequestRef.current !== status.requestId) return;
     latestPreciseRequestRef.current = null;
-    setPreciseTarget(null);
+    settleNavigation();
     onSearchPreciseSettledRef?.current?.(status.requestId, status.status === "located");
     if (status.status === "unresolved") {
       showReaderNotice(uiText("notice.reader.sourceNotFoundNote"), "warn");
@@ -282,7 +265,6 @@ export function useReaderChapterCallbacks({
     }
     dispatchReaderSession({ type: "display-ready" });
     setSearchNavigationBusy(false);
-    setInitialAlignment("context");
     const pendingSeek = pendingChapterSeekRef.current;
     pendingChapterSeekRef.current = null;
     const scrubPending = scrubUiStateRef.current.pending;
@@ -381,20 +363,18 @@ export function useReaderChapterCallbacks({
     // Future chapter changes are ordinary navigation, not another attempt to
     // apply this opening/history restore. Keep the source ticket when the
     // restore failed, so a later real user commit can still settle that gate.
-    setInitialAnchor(null);
+    settleNavigation();
     if (!restoreGateRef.current) setInitialRestoreTicket(null);
-    setInitialPage(0);
     // Reuse the single readingAnchor sampled above to refresh Tier 1 derived state
     // and synchronously persist the landed chapter position (respecting restoreGate).
     onDisplayReadyProgressRef?.current?.(state, readingAnchor ?? null);
-  }, [applyCount]);
+  }, [applyCount, settleNavigation]);
 
   const handleVisibleChapterChange = useCallback(
     (index: number, anchor: ReadingAnchor | null) => {
       // 连续滚动模式观察到的章节变化：只更新目录高亮、阅读线归属及持久化锚点，
       // 绝不调用 handleRequestChapter、不清前台、不设置 readerDisplayReady(false)。
-      spineIndexRef.current = index;
-      setSpineIndex(index);
+      syncVisibleSpineIndex(index);
       if (anchor) {
         lastStablePositionRef.current = {
           spineIndex: index,
@@ -422,16 +402,12 @@ export function useReaderChapterCallbacks({
       closeImageOverlay();
       // 翻过章节边界也是用户自己往下读：收起跳转返回提示（跳转本身随后会重新显示它）。
       setReturnPromptShown(false);
-      setPreciseTarget(null);
       latestPreciseRequestRef.current = null;
       beginExplicitNavigation();
-      setSpineIndex(index);
-      setAnchor(undefined);
-      // 对象每次请求都新建：连续回翻多次时每次都能触发 atEnd 武装
-      setStartAtEnd((prev) => ({ nonce: prev.nonce + 1, atEnd: opts?.atEnd === true }));
+      dispatchBoundaryTurn(index, opts?.atEnd === true ? "end" : "start");
       closeForeground();
     },
-    [closeForeground, closeImageOverlay]
+    [closeForeground, closeImageOverlay, dispatchBoundaryTurn]
   );
 
   return {

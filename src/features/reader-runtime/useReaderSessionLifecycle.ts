@@ -10,7 +10,7 @@ import { useKeepAliveTabRuntime } from "./readerTabs";
 import { useReadingProgressCommit, type useReadingProgressState } from "./readingProgressController";
 import type { ProgressFlushReason } from "./readingProgressStore";
 import type { InteractionIdleGate } from "./interactionIdleGate";
-import type { PreciseNavigationTarget } from "./useReaderAnnotations";
+import { navigationFragment } from "../reader-navigation/navigationCommand";
 import {
   bookKeyOf,
   clamp,
@@ -29,7 +29,6 @@ import {
   savedProgressFromVersion,
   toPersistedReaderAnchor,
   type AppPhase,
-  type PersistedReaderAnchor,
   type PortableProgressChoiceCandidate,
   type ReaderHistoryPosition,
 } from "./portableProgressHelpers";
@@ -79,21 +78,7 @@ export interface UseReaderSessionLifecycleOptions {
   readonly currentShelfId: string | null;
   readonly setCurrentShelfId: Dispatch<SetStateAction<string | null>>;
   readonly currentShelfIdRef: MutableRefObject<string | null>;
-  readonly spineIndex: number;
-  readonly setSpineIndex: Dispatch<SetStateAction<number>>;
-  readonly spineIndexRef: MutableRefObject<number>;
-  readonly anchor: string | undefined;
-  readonly setAnchor: Dispatch<SetStateAction<string | undefined>>;
-  readonly anchorNonce: number;
-  readonly setAnchorNonce: Dispatch<SetStateAction<number>>;
-  readonly startAtEnd: { nonce: number; atEnd: boolean };
-  readonly setStartAtEnd: Dispatch<SetStateAction<{ nonce: number; atEnd: boolean }>>;
-  readonly initialAnchor: PersistedReaderAnchor | null;
-  readonly setInitialAnchor: Dispatch<SetStateAction<PersistedReaderAnchor | null>>;
-  readonly initialPage: number | null;
-  readonly setInitialPage: Dispatch<SetStateAction<number | null>>;
-  readonly initialAlignment: "reading-line" | "context";
-  readonly setInitialAlignment: Dispatch<SetStateAction<"reading-line" | "context">>;
+  readonly chapterNav: import("../reader-navigation/useChapterNavigationState").ChapterNavigationActions;
   readonly settings: ReaderSettings;
   readonly linearIndices: number[];
   readonly countSummary: LinearCountSummary;
@@ -139,7 +124,6 @@ export interface UseReaderSessionLifecycleOptions {
   readonly setRuntimeIssues: Dispatch<SetStateAction<string[]>>;
   readonly setSearchQuery: Dispatch<SetStateAction<string>>;
   readonly setSearchNavigationBusy: Dispatch<SetStateAction<boolean>>;
-  readonly setPreciseTarget: Dispatch<SetStateAction<PreciseNavigationTarget | null>>;
   readonly latestPreciseRequestRef: MutableRefObject<number | null>;
   readonly preciseRequestRef: MutableRefObject<number>;
   readonly setNoteBusy: Dispatch<SetStateAction<boolean>>;
@@ -188,21 +172,7 @@ export function useReaderSessionLifecycle({
   currentShelfId,
   setCurrentShelfId,
   currentShelfIdRef,
-  spineIndex,
-  setSpineIndex,
-  spineIndexRef,
-  anchor,
-  setAnchor,
-  anchorNonce,
-  setAnchorNonce,
-  startAtEnd,
-  setStartAtEnd,
-  initialAnchor,
-  setInitialAnchor,
-  initialPage,
-  setInitialPage,
-  initialAlignment,
-  setInitialAlignment,
+  chapterNav,
   settings,
   linearIndices,
   countSummary,
@@ -239,7 +209,6 @@ export function useReaderSessionLifecycle({
   setRuntimeIssues,
   setSearchQuery,
   setSearchNavigationBusy,
-  setPreciseTarget,
   latestPreciseRequestRef,
   preciseRequestRef,
   setNoteBusy,
@@ -393,9 +362,9 @@ export function useReaderSessionLifecycle({
     book,
     bookRef,
     bookKey,
-    spineIndex,
-    spineIndexRef,
-    anchor,
+    spineIndex: chapterNav.spineIndex,
+    spineIndexRef: chapterNav.spineIndexRef,
+    anchor: navigationFragment(chapterNav.navigation),
     settings,
     linearIndices,
     countSummary,
@@ -500,13 +469,8 @@ export function useReaderSessionLifecycle({
         countCacheKey: session.countCacheKey,
         generation: session.generation,
         progressLease: activeProgressLeaseRef.current,
-        spineIndex: spineIndexRef.current,
-        anchor,
-        anchorNonce,
-        startAtEnd,
-        initialPage,
-        initialAnchor,
-        initialAlignment,
+        spineIndex: chapterNav.spineIndexRef.current,
+        navigation: chapterNav.navigation,
         chapterCounts: chapterCountsRef.current,
         baselineProgressPct: baselineProgressPctRef.current,
         contentAxis: contentAxisRef.current,
@@ -533,7 +497,6 @@ export function useReaderSessionLifecycle({
       bookRef.current = tab.book;
       serverRef.current = tab.server;
       currentShelfIdRef.current = tab.id;
-      spineIndexRef.current = tab.spineIndex;
       activeProgressLeaseRef.current = tab.progressLease;
       chapterCountsRef.current = tab.chapterCounts;
       setChapterCountsState(tab.chapterCounts);
@@ -549,13 +512,7 @@ export function useReaderSessionLifecycle({
       setServer(tab.server);
       setBookKey(tab.bookKey);
       setCurrentShelfId(tab.id);
-      setSpineIndex(tab.spineIndex);
-      setAnchor(tab.anchor);
-      setAnchorNonce(tab.anchorNonce);
-      setStartAtEnd(tab.startAtEnd);
-      setInitialPage(tab.initialPage);
-      setInitialAnchor(tab.initialAnchor);
-      setInitialAlignment(tab.initialAlignment);
+      chapterNav.restoreTabNavigation(tab.spineIndex, tab.navigation);
       setReaderHistory(tab.readerHistory);
       lastStablePositionRef.current = tab.lastStablePosition;
       chapterStateRef.current = tab.chapterState;
@@ -563,7 +520,6 @@ export function useReaderSessionLifecycle({
       setRuntimeIssues([]);
       setSearchQuery("");
       setSearchNavigationBusy(false);
-      setPreciseTarget(null);
       latestPreciseRequestRef.current = null;
       clearRestore();
       dispatchReaderSession({ type: tab.displayedOnce ? "display-ready" : "open" });
@@ -590,6 +546,7 @@ export function useReaderSessionLifecycle({
       setServer(null);
       setCurrentShelfId(null);
       setBookKey("");
+      chapterNav.resetNavigation();
     },
   });
 
@@ -608,10 +565,7 @@ export function useReaderSessionLifecycle({
     setContentAxis,
     contentAxisRef,
     resetProgressSession,
-    setAnchor,
-    setInitialAnchor,
-    setInitialPage,
-    setSpineIndex,
+    dispatchExplicitJump: chapterNav.dispatchExplicitJump,
     setCurrentShelfId,
     setReaderHistory,
     setView,
@@ -620,7 +574,6 @@ export function useReaderSessionLifecycle({
     setRuntimeIssues,
     setSearchQuery,
     setSearchNavigationBusy,
-    setPreciseTarget,
     setNoteBusy,
     setDiagText,
     setForeground,
@@ -781,11 +734,7 @@ export function useReaderSessionLifecycle({
     setServer(null);
     setCurrentShelfId(null);
     setBookKey("");
-    setSpineIndex(0);
-    setAnchor(undefined);
-    setAnchorNonce(0);
-    setStartAtEnd({ nonce: 0, atEnd: false });
-    setInitialAnchor(null);
+    chapterNav.resetNavigation();
     chapterCountsRef.current = createChapterCountCollection(
       sessionGenerationRef.current,
       [],
@@ -802,7 +751,6 @@ export function useReaderSessionLifecycle({
     overlayHoverRef.current = false;
     closeForeground();
     setSearchNavigationBusy(false);
-    setPreciseTarget(null);
     latestPreciseRequestRef.current = null;
   };
 

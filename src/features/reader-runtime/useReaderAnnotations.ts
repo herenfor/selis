@@ -39,6 +39,7 @@ import type { ShelfEntry } from "../../ui/shelf";
 import { sameChapterRoute } from "../../ui/sameChapterNavigation";
 import type { NoteComposerDraft, ReaderForeground, ReaderPanelId, ShareDraft } from "../../ui/readerForeground";
 import type { SidebarSide, SidebarTab } from "../../ui/SidebarDrawer";
+import type { ChapterNavigationActions } from "../reader-navigation/useChapterNavigationState";
 
 type NoteBusyState = ReturnType<typeof useNoteBusyState>;
 type NoteEditContextRef = ReturnType<typeof useNoteEditRef>;
@@ -98,13 +99,8 @@ export interface UseReaderAnnotationsOptions {
   readonly onFlushProgressRef: MutableRefObject<
     ((reason: ProgressFlushReason, options?: { readonly force?: boolean }) => void) | null
   >;
-  readonly setPreciseTarget: Dispatch<SetStateAction<PreciseNavigationTarget | null>>;
-  readonly setAnchor: Dispatch<SetStateAction<string | undefined>>;
-  readonly setAnchorNonce: Dispatch<SetStateAction<number>>;
-  readonly setSpineIndex: Dispatch<SetStateAction<number>>;
-  readonly setInitialPage: Dispatch<SetStateAction<number | null>>;
-  readonly setInitialAnchor: Dispatch<SetStateAction<PersistedReaderAnchor | null>>;
-  readonly setInitialAlignment: Dispatch<SetStateAction<"reading-line" | "context">>;
+  readonly dispatchExplicitJump: ChapterNavigationActions["dispatchExplicitJump"];
+  readonly settleNavigation: ChapterNavigationActions["settleNavigation"];
   readonly showReaderNotice: (text: string, kind?: "ok" | "warn" | "error") => void;
   readonly mobileChrome: boolean;
   readonly setMobileMoreOpen: Dispatch<SetStateAction<boolean>>;
@@ -150,13 +146,8 @@ export function useReaderAnnotations({
   latestPreciseRequestRef,
   preciseRequestRef,
   onFlushProgressRef,
-  setPreciseTarget,
-  setAnchor,
-  setAnchorNonce,
-  setSpineIndex,
-  setInitialPage,
-  setInitialAnchor,
-  setInitialAlignment,
+  dispatchExplicitJump,
+  settleNavigation,
   showReaderNotice,
   mobileChrome,
   setMobileMoreOpen,
@@ -273,7 +264,7 @@ export function useReaderAnnotations({
         readingAnchor: targetAnchor,
         fallbackPage: null,
       })) {
-        setAnchor(undefined);
+        settleNavigation();
         commitReaderHistorySnapshot(snapshot);
         closePanel("notes");
         closeForeground();
@@ -285,18 +276,17 @@ export function useReaderAnnotations({
     onFlushProgressRef.current?.("chapter-switch", { force: false });
     captureReaderHistory(archiveHref(book.archiveReferences, note.chapterPath));
     beginExplicitNavigation();
-    setInitialPage(null);
-    setInitialAnchor(targetAnchor);
-    setInitialAlignment("context");
     latestPreciseRequestRef.current = requestId;
-    setPreciseTarget({
-      requestId,
-      kind: "note",
-      chapterPath: note.chapterPath,
+    dispatchExplicitJump(target, {
+      kind: "precise",
+      target: {
+        requestId,
+        kind: "note",
+        chapterPath: note.chapterPath,
+      },
+      referenceAnchor: targetAnchor,
+      alignment: "context",
     });
-    setSpineIndex(target);
-    setAnchor(undefined);
-    setAnchorNonce((nonce) => nonce + 1);
     closePanel("notes");
     handleFootnoteClose();
     closeForeground();
@@ -312,20 +302,15 @@ export function useReaderAnnotations({
     beginExplicitNavigation,
     closeForeground,
     closePanel,
+    dispatchExplicitJump,
     latestPreciseRequestRef,
     navigationPendingRef,
     onFlushProgressRef,
     preciseRequestRef,
     readerDisplayReadyRef,
     readerRef,
-    setAnchor,
-    setAnchorNonce,
-    setInitialAlignment,
-    setInitialAnchor,
-    setInitialPage,
-    setPreciseTarget,
     setRuntimeIssues,
-    setSpineIndex,
+    settleNavigation,
   ]);
 
   const handleNavigateNoteView = useCallback((viewNote: { id: string }): void => {
@@ -445,7 +430,6 @@ export function useReaderAnnotations({
 
   const handleSelectBookmark = useCallback(
     (bookmarkId: string) => {
-      setPreciseTarget(null);
       latestPreciseRequestRef.current = null;
       const bookmark = currentBookmarks.find((item) => item.id === bookmarkId);
       if (!bookmark || !book) return;
@@ -487,7 +471,7 @@ export function useReaderAnnotations({
         if (direct) {
           // 本章直达当场落定（目标就在这一页时不会再有新的页状态）。
           if (bookmarkJumpRef.current) bookmarkJumpRef.current.landedAt = performance.now();
-          setAnchor(undefined);
+          settleNavigation();
           commitReaderHistorySnapshot(snapshot);
           closeForeground();
           cueBookmarks("peek", [bookmark.id]);
@@ -498,12 +482,12 @@ export function useReaderAnnotations({
       cueBookmarks("peek", [bookmark.id]);
       captureReaderHistory(spineItemHref(book, spineIndex) ?? "");
       beginExplicitNavigation();
-      setInitialAlignment("reading-line");
-      setSpineIndex(bookmark.spineIndex);
-      setAnchor(undefined);
-      setAnchorNonce((n) => n + 1);
-      setInitialPage(bookmark.page ?? 0);
-      setInitialAnchor(bookmarkAnchor);
+      dispatchExplicitJump(bookmark.spineIndex, {
+        kind: "anchor",
+        readingAnchor: bookmarkAnchor,
+        fallbackPage: bookmark.page ?? 0,
+        alignment: "reading-line",
+      });
       closeForeground();
     },
     [
@@ -517,20 +501,15 @@ export function useReaderAnnotations({
       cueBookmarks,
       mobileChrome,
       beginExplicitNavigation,
+      dispatchExplicitJump,
       latestPreciseRequestRef,
       navigationPendingRef,
       onFlushProgressRef,
       readerDisplayReadyRef,
       readerRef,
-      setAnchor,
-      setAnchorNonce,
-      setInitialAlignment,
-      setInitialAnchor,
-      setInitialPage,
       setMobileMoreOpen,
-      setPreciseTarget,
       setReaderToolsVisible,
-      setSpineIndex,
+      settleNavigation,
     ],
   );
 

@@ -4,6 +4,7 @@ import { DEFAULT_SETTINGS } from "../render/settings";
 import { createReactDomHarness } from "../test/reactDomHarness";
 import { ComicReaderView } from "./ComicReaderView";
 import type { ReaderHandle, ReaderViewProps } from "./ReaderView";
+import { createInitialNavigationCommand } from "../features/reader-navigation/navigationCommand";
 
 describe("comic progress jump ownership", () => {
   it("a jump replaced by another navigation before it lands is cancelled, never reported as landed", async () => {
@@ -19,6 +20,7 @@ describe("comic progress jump ownership", () => {
     const props = {
       book: { comicPages: pages, pageProgression: "ltr" },
       server,
+      navigation: createInitialNavigationCommand(0),
       settings: DEFAULT_SETTINGS,
       onPageState: vi.fn(), onDisplayReady: vi.fn(), onInternalNavigationSettled: vi.fn(),
       onContentFractionSettled: settled, onContentFractionCancelled: cancelled,

@@ -23,6 +23,8 @@ import type { ReaderHandle } from "./ReaderView";
 import type { SidebarNavigationMemory } from "./sidebarSwipe";
 import type { ReaderSessionHost } from "./useReaderSession";
 import type { useReaderSettings } from "./useReaderSettings";
+import { CHAPTER_START_TARGET } from "../features/reader-navigation/navigationCommand";
+import type { ChapterNavigationActions } from "../features/reader-navigation/useChapterNavigationState";
 
 type ReaderHistoryPosition = ReaderNavigationPosition;
 type ReaderSettingsActions = ReturnType<typeof useReaderSettings>["settingsActions"];
@@ -40,14 +42,6 @@ type ToPersistedReaderAnchor = (value: {
   anchorTextSnippet?: string | null;
   mediaAnchor?: MediaReadingAnchor | null;
 } | null | undefined) => PersistedReaderAnchor | null;
-type PreciseTarget = {
-  requestId: number;
-  kind: "search" | "note";
-  chapterPath: string;
-  textHits?: import("../core/exactTextHits").ExactTextHit[];
-  occurrence?: import("../core/searchOccurrence").SearchOccurrence;
-  displayTarget?: import("../core/search").DisplaySearchTarget;
-};
 type PendingChapterSeek = {
   target: { key: string; spineIndex: number; fraction: number };
   token: ScrubToken;
@@ -94,13 +88,8 @@ export function useReaderNavigation({
   setReaderHistory,
   searchNavigationBusy,
   setSearchNavigationBusy,
-  setPreciseTarget,
-  setAnchor,
-  setAnchorNonce,
-  setSpineIndex,
-  setInitialPage,
-  setInitialAnchor,
-  setInitialAlignment,
+  dispatchExplicitJump,
+  settleNavigation,
   setReaderNotice,
   showReaderNotice,
   closePanel,
@@ -145,13 +134,8 @@ export function useReaderNavigation({
   setReaderHistory: Dispatch<SetStateAction<ReaderNavigationHistory>>;
   searchNavigationBusy: boolean;
   setSearchNavigationBusy: Dispatch<SetStateAction<boolean>>;
-  setPreciseTarget: Dispatch<SetStateAction<PreciseTarget | null>>;
-  setAnchor: Dispatch<SetStateAction<string | undefined>>;
-  setAnchorNonce: Dispatch<SetStateAction<number>>;
-  setSpineIndex: Dispatch<SetStateAction<number>>;
-  setInitialPage: Dispatch<SetStateAction<number | null>>;
-  setInitialAnchor: Dispatch<SetStateAction<PersistedReaderAnchor | null>>;
-  setInitialAlignment: Dispatch<SetStateAction<"reading-line" | "context">>;
+  dispatchExplicitJump: ChapterNavigationActions["dispatchExplicitJump"];
+  settleNavigation: ChapterNavigationActions["settleNavigation"];
   setReaderNotice: Dispatch<SetStateAction<ReaderNotice>>;
   showReaderNotice: (text: string, kind?: "ok" | "warn" | "error") => void;
   closePanel: (panel: "bookmarks" | "notes") => void;
@@ -224,18 +208,20 @@ export function useReaderNavigation({
       if (pos) {
         lastStablePositionRef.current = pos;
         if (isModeChange) {
-          if (pos.anchor) setInitialAnchor(toPersistedReaderAnchor(pos.anchor));
-          if (typeof pos.page === "number") setInitialPage(pos.page);
-          if (typeof pos.spineIndex === "number") {
-            spineIndexRef.current = pos.spineIndex;
-            setSpineIndex(pos.spineIndex);
-          }
-          setAnchorNonce((n) => n + 1);
+          const targetSpine = typeof pos.spineIndex === "number" ? pos.spineIndex : spineIndexRef.current;
+          const anchor = pos.anchor ? toPersistedReaderAnchor(pos.anchor) : null;
+          const page = typeof pos.page === "number" ? pos.page : null;
+          dispatchExplicitJump(
+            targetSpine,
+            anchor || (page !== null && page > 0)
+              ? { kind: "anchor", readingAnchor: anchor, fallbackPage: page, alignment: "context" }
+              : CHAPTER_START_TARGET,
+          );
         }
       }
       settingsActions.setPresentation(patch);
     },
-    [currentReaderPosition, settings.columnsPerView, settings.readingMode]
+    [currentReaderPosition, dispatchExplicitJump, settings.columnsPerView, settings.readingMode]
   );
 
   /** 捕获当前位置供一次普通书内跳转撤销；调用方负责保证一次点击只调用一次。 */
@@ -293,7 +279,6 @@ export function useReaderNavigation({
   /** 只执行 href 跳转，不记录历史；UI 入口和 paginator 通知入口共用。 */
   const navigateReaderHref = useCallback((href: string): boolean => {
     if (!book) return false;
-    setPreciseTarget(null);
     latestPreciseRequestRef.current = null;
     const idx = spineIndexForPath(book, href);
     const a = book.archiveReferences ? book.archiveReferences.resolve(book.opfPath, href).anchor : splitHref(href).anchor;
@@ -310,7 +295,7 @@ export function useReaderNavigation({
         a ? { fragment: a } : { toStart: true }
       );
       if (direct) {
-        setAnchor(a || undefined);
+        settleNavigation();
         closePanel("bookmarks");
         return true;
       }
@@ -320,14 +305,12 @@ export function useReaderNavigation({
       onFlushProgressRef?.current?.("chapter-switch", { force: false });
       beginExplicitNavigation();
       closePanel("bookmarks");
-      setSpineIndex(idx);
-      setAnchor(a || undefined);
-      setAnchorNonce((n) => n + 1);
+      dispatchExplicitJump(idx, a ? { kind: "fragment", fragment: a } : CHAPTER_START_TARGET);
       // 保持目录展开：方便连续选择章节；用 ✕/遮罩/Esc 关闭
       return true;
     }
     return false;
-  }, [book, spineIndex]);
+  }, [book, dispatchExplicitJump, settleNavigation, spineIndex]);
 
   const navigateHrefWithHistory = useCallback((href: string): boolean => {
     if (!book) return false;
@@ -536,7 +519,7 @@ export function useReaderNavigation({
           chapterPath: result.chapterPath,
         });
         if (status === "located" || status === "unsupported-highlight") {
-          setAnchor(undefined);
+          settleNavigation();
           commitReaderHistorySnapshot(snapshot);
           if (status === "unsupported-highlight") {
             showReaderNotice(uiText("notice.reader.noHighlight"), "warn");
@@ -553,7 +536,7 @@ export function useReaderNavigation({
         fallbackPage: null,
       });
       if (direct) {
-        setAnchor(undefined);
+        settleNavigation();
         commitReaderHistorySnapshot(snapshot);
         showReaderNotice(uiText("notice.reader.paragraphOnly"), "warn");
         handleFootnoteClose();
@@ -569,21 +552,20 @@ export function useReaderNavigation({
     captureReaderHistory(archiveHref(book.archiveReferences, result.chapterPath));
     beginExplicitNavigation();
     setSearchNavigationBusy(true);
-    setInitialPage(null);
-    setInitialAnchor(targetAnchor);
-    setInitialAlignment("context");
     latestPreciseRequestRef.current = requestId;
-    setPreciseTarget({
-      requestId,
-      kind: "search",
-      chapterPath: result.chapterPath,
-      textHits: textHits.length > 0 ? textHits : undefined,
-      occurrence,
-      displayTarget,
+    dispatchExplicitJump(result.spineIndex, {
+      kind: "precise",
+      target: {
+        requestId,
+        kind: "search",
+        chapterPath: result.chapterPath,
+        textHits: textHits.length > 0 ? textHits : undefined,
+        occurrence,
+        displayTarget,
+      },
+      referenceAnchor: targetAnchor,
+      alignment: "context",
     });
-    setSpineIndex(result.spineIndex);
-    setAnchor(undefined);
-    setAnchorNonce((nonce) => nonce + 1);
     handleFootnoteClose();
     closeForeground();
     return { status: "pending", requestId };
@@ -594,7 +576,9 @@ export function useReaderNavigation({
     currentReaderPosition,
     commitReaderHistorySnapshot,
     captureReaderHistory,
+    dispatchExplicitJump,
     handleFootnoteClose,
+    settleNavigation,
     showReaderNotice,
   ]);
 
@@ -604,7 +588,7 @@ export function useReaderNavigation({
   }, [navigateReaderHref]);
 
 
-  const handleHistoryBack = useCallback(() => {    setPreciseTarget(null);
+  const handleHistoryBack = useCallback(() => {
     latestPreciseRequestRef.current = null;
     const current = currentReaderPosition();
     const transition = readerHistoryBack(readerHistory, current);
@@ -631,7 +615,7 @@ export function useReaderNavigation({
         fallbackPage: pos.page,
       });
       if (direct) {
-        setAnchor(undefined);
+        settleNavigation();
         setReaderHistory(commitHistoryTransition(readerHistory, transition, true));
         dispatchReaderSession({ type: "direct-settled" });
         return;
@@ -642,18 +626,17 @@ export function useReaderNavigation({
     beginExplicitNavigation();
     setReaderHistory(transition.history);
     // 恢复跳转前位置：章节 + 页码 + 内容锚点
-    setSpineIndex(pos.spineIndex);
-    setAnchor(undefined);
-    setAnchorNonce((n) => n + 1);
-    setInitialPage(pos.page ?? 0);
-    setInitialAnchor(toPersistedReaderAnchor(pos.anchor));
-    setInitialAlignment("context");
+    dispatchExplicitJump(pos.spineIndex, {
+      kind: "anchor",
+      readingAnchor: toPersistedReaderAnchor(pos.anchor),
+      fallbackPage: pos.page ?? 0,
+      alignment: "context",
+    });
     handleFootnoteClose();
     closeForeground();
-  }, [readerHistory, currentReaderPosition, spineIndex, handleFootnoteClose]);
+  }, [readerHistory, currentReaderPosition, dispatchExplicitJump, settleNavigation, spineIndex, handleFootnoteClose]);
 
   const handleHistoryForward = useCallback(() => {
-    setPreciseTarget(null);
     latestPreciseRequestRef.current = null;
     const current = currentReaderPosition();
     const transition = readerHistoryForward(readerHistory, current);
@@ -680,7 +663,7 @@ export function useReaderNavigation({
         fallbackPage: pos.page,
       });
       if (direct) {
-        setAnchor(undefined);
+        settleNavigation();
         setReaderHistory(commitHistoryTransition(readerHistory, transition, true));
         dispatchReaderSession({ type: "direct-settled" });
         return;
@@ -690,15 +673,15 @@ export function useReaderNavigation({
     lastStablePositionRef.current = transition.target;
     beginExplicitNavigation();
     setReaderHistory(transition.history);
-    setSpineIndex(pos.spineIndex);
-    setAnchor(undefined);
-    setAnchorNonce((n) => n + 1);
-    setInitialPage(pos.page);
-    setInitialAnchor(toPersistedReaderAnchor(pos.anchor));
-    setInitialAlignment("context");
+    dispatchExplicitJump(pos.spineIndex, {
+      kind: "anchor",
+      readingAnchor: toPersistedReaderAnchor(pos.anchor),
+      fallbackPage: pos.page,
+      alignment: "context",
+    });
     handleFootnoteClose();
     closeForeground();
-  }, [readerHistory, currentReaderPosition, spineIndex, handleFootnoteClose]);
+  }, [readerHistory, currentReaderPosition, dispatchExplicitJump, settleNavigation, spineIndex, handleFootnoteClose]);
   return {
     currentReaderPosition,
     handlePresentationChange,

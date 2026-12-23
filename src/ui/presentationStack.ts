@@ -7,6 +7,7 @@
  */
 import { nextLinearIndex } from "../core/book";
 import type { Book } from "../core/types";
+import { createStandbyNavigationCommand } from "../features/reader-navigation/navigationCommand";
 import type { ReaderViewProps } from "./ReaderView";
 import type { SingleLeafSpread } from "./singleLeafSpreads";
 import type { FrontRunUnit } from "./frontRunPlan";
@@ -338,9 +339,6 @@ export function planPresentationLayers(
   };
 }
 
-/** 预备层不用的导航起点；与 App 的任何 nonce 都不同。 */
-export const STANDBY_START = Object.freeze({ nonce: -1, atEnd: false });
-export const STANDBY_END = Object.freeze({ nonce: -2, atEnd: true });
 const NOOP = () => {};
 /** 隐藏层仍需要的查询（不向 App 汇报，只读）。 */
 const KEPT_FUNCTIONS = new Set([
@@ -360,12 +358,8 @@ export function standbyReaderProps(props: ReaderViewProps, spineIndex: number, e
   }
   Object.assign(out, {
     spineIndex,
-    anchor: undefined,
-    initialAnchor: null,
-    initialPage: 0,
-    preciseTarget: null,
+    navigation: createStandbyNavigationCommand(spineIndex, edge),
     restoreTicket: null,
-    startAtEnd: edge === "end" ? STANDBY_END : STANDBY_START,
     inputPaused: true,
     presentationStandby: true,
     standbyPrepareThrough: prepareThrough,

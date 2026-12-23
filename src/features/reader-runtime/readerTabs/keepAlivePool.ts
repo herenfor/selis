@@ -11,23 +11,16 @@
  */
 import type { Book } from "../../../core/types";
 import type { BookContentPermissions } from "../../../render/bookContent/permissions";
-import type { ChapterState, MediaReadingAnchor } from "../../../render/paginator";
+import type { ChapterState } from "../../../render/paginator";
 import type { ResourceServer } from "../../../render/resources";
 import type { ChapterCountCollection } from "../../../ui/chapterCounts";
 import type { ContentAxis } from "../../../ui/readerProgressAxis";
 import type { ProgressLease } from "../../../ui/portableState/ownedProgressSessions";
 import type { ReaderNavigationHistory, ReaderNavigationPosition } from "../../../ui/readerNavigationHistory";
 import type { ReaderHandle } from "../../../ui/ReaderView";
+import type { ChapterNavigationCommand } from "../../reader-navigation/navigationCommand";
 
 export const DEFAULT_MAX_KEEP_ALIVE_TABS = 3;
-
-export interface KeptTabPersistedAnchor {
-  readonly index: number;
-  readonly ratio: number;
-  readonly anchorTextOffset: number | null;
-  readonly anchorTextSnippet: string | null;
-  readonly mediaAnchor?: MediaReadingAnchor | null;
-}
 
 export interface KeptAliveTabSession {
   readonly id: string;
@@ -38,12 +31,7 @@ export interface KeptAliveTabSession {
   readonly generation: number;
   progressLease: ProgressLease | null;
   spineIndex: number;
-  anchor: string | undefined;
-  anchorNonce: number;
-  startAtEnd: { nonce: number; atEnd: boolean };
-  initialPage: number | null;
-  initialAnchor: KeptTabPersistedAnchor | null;
-  initialAlignment: "reading-line" | "context";
+  navigation: ChapterNavigationCommand;
   chapterCounts: ChapterCountCollection;
   baselineProgressPct: number;
   contentAxis: ContentAxis | null;

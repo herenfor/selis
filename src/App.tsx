@@ -8,14 +8,15 @@ import type { ProgressFlushReason } from "./features/reader-runtime/readingProgr
 import {
   toPersistedReaderAnchor,
   type AppPhase,
-  type PersistedReaderAnchor,
   type PortableProgressChoiceCandidate,
   type ReaderHistoryPosition,
 } from "./features/reader-runtime/portableProgressHelpers";
+import { navigationFragment } from "./features/reader-navigation/navigationCommand";
+import { useChapterNavigationState } from "./features/reader-navigation/useChapterNavigationState";
 import { useReaderChromeRuntime } from "./features/reader-runtime/useReaderChromeRuntime";
 import { useReaderDisplayPreferences } from "./features/reader-runtime/useReaderDisplayPreferences";
 import { useChapterCountAndAxis } from "./features/reader-runtime/useChapterCountAndAxis";
-import { useReaderAnnotations, type PreciseNavigationTarget } from "./features/reader-runtime/useReaderAnnotations";
+import { useReaderAnnotations } from "./features/reader-runtime/useReaderAnnotations";
 import {
   useReaderSearchControllerWiring,
   useReaderSearchSessionEffects,
@@ -82,23 +83,15 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
   const { dispatchReaderSession } = readerSession;
   const { settings, setSettings, uiScale, settingsActions } = useReaderSettings(savedSettings);
 
-  const [spineIndex, setSpineIndex] = useState(0);
-  const spineIndexRef = useRef(spineIndex);
-  spineIndexRef.current = spineIndex;
+  const chapterNav = useChapterNavigationState();
+  const { spineIndex, spineIndexRef } = chapterNav;
   const readingModeRef = useRef(settings.readingMode);
   readingModeRef.current = settings.readingMode;
-  const [anchor, setAnchor] = useState<string | undefined>(undefined);
-  const [anchorNonce, setAnchorNonce] = useState(0);
-  const [startAtEnd, setStartAtEnd] = useState({ nonce: 0, atEnd: false });
-  const [initialAnchor, setInitialAnchor] = useState<PersistedReaderAnchor | null>(null);
-  const [initialPage, setInitialPage] = useState<number | null>(0);
-  const [initialAlignment, setInitialAlignment] = useState<"reading-line" | "context">("context");
   const [currentShelfId, setCurrentShelfId] = useState<string | null>(null);
   const currentShelfIdRef = useRef<string | null>(null);
   currentShelfIdRef.current = currentShelfId;
   const [runtimeIssues, setRuntimeIssues] = useState<string[]>([]);
   const [diagText, setDiagText] = useState<string | null>(null);
-  const [preciseTarget, setPreciseTarget] = useState<PreciseNavigationTarget | null>(null);
   const preciseRequestRef = useRef(0);
   const latestPreciseRequestRef = useRef<number | null>(null);
   const [txtEncodingRevision, setTxtEncodingRevision] = useState(0);
@@ -187,7 +180,7 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
     compiledTextProjection: displayPrefs.compiledTextProjection,
   });
   const countsAndAxis = useChapterCountAndAxis({
-    view, book, server, bookKey, spineIndex, anchor, ready, restoreSettled: readerSession.restoreSettled,
+    view, book, server, bookKey, spineIndex, anchor: navigationFragment(chapterNav.navigation), ready, restoreSettled: readerSession.restoreSettled,
     activeSessionRef, chapterCountsRef: bookSession.chapterCountsRef, chapterCountsState: bookSession.chapterCountsState,
     setChapterCountsState: bookSession.setChapterCountsState, chapterCountJobRef: bookSession.chapterCountJobRef,
     baselineProgressPctRef: bookSession.baselineProgressPctRef, contentAxis: bookSession.contentAxis,
@@ -215,8 +208,8 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
     scrubUiStateRef: progressState.scrubUiStateRef, dispatchScrub: progressState.dispatchScrub,
     acceptsScrubResult: progressState.acceptsScrubResult, book, spineIndex, view, settings, settingsActions,
     readerHistory, setReaderHistory, searchNavigationBusy: searchCore.readerSearchState.searchNavigationBusy,
-    setSearchNavigationBusy: searchCore.readerSearchState.setSearchNavigationBusy, setPreciseTarget, setAnchor,
-    setAnchorNonce, setSpineIndex, setInitialPage, setInitialAnchor, setInitialAlignment,
+    setSearchNavigationBusy: searchCore.readerSearchState.setSearchNavigationBusy,
+    dispatchExplicitJump: chapterNav.dispatchExplicitJump, settleNavigation: chapterNav.settleNavigation,
     setReaderNotice: chrome.setReaderNotice, showReaderNotice: chrome.showReaderNotice,
     closePanel: foregroundActions.closePanel, closeForeground: foregroundActions.closeForeground,
     handleFootnoteClose: chrome.handleFootnoteClose, beginExplicitNavigation: readerSession.beginExplicitNavigation,
@@ -227,8 +220,8 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
     dispatchRestoreGate: readerSession.dispatchRestoreGate, dispatchReaderSession,
     restoreGateRef: readerSession.restoreGateRef, restoreResultMatches: readerSession.restoreResultMatches,
     setInitialRestoreTicket: readerSession.setInitialRestoreTicket,
-    setSearchNavigationBusy: searchCore.readerSearchState.setSearchNavigationBusy, setInitialAnchor, setInitialPage,
-    setInitialAlignment, showReaderNotice: chrome.showReaderNotice, latestPreciseRequestRef, setPreciseTarget,
+    setSearchNavigationBusy: searchCore.readerSearchState.setSearchNavigationBusy,
+    showReaderNotice: chrome.showReaderNotice, latestPreciseRequestRef,
     setReturnPromptShown, chapterStateRef, publishChapterState: progressState.publishChapterState,
     onPageStatePublishedRef, onDisplayReadyProgressRef, onFlushProgressRef,
     pendingChapterSeekRef: progressState.pendingChapterSeekRef, dispatchScrub: progressState.dispatchScrub,
@@ -236,7 +229,10 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
     navigationPendingRef: readerSession.navigationPendingRef, contentAxisRef: bookSession.contentAxisRef,
     bookRef, spineIndexRef, readerRef, lastStablePositionRef, activeSessionRef, readingModeRef,
     applyCount: countsAndAxis.applyCount, dropTocFollowSeek: navigation.dropTocFollowSeek,
-    followTocAfterSeek: navigation.followTocAfterSeek, setSpineIndex, setAnchor, setStartAtEnd,
+    followTocAfterSeek: navigation.followTocAfterSeek,
+    dispatchBoundaryTurn: chapterNav.dispatchBoundaryTurn,
+    syncVisibleSpineIndex: chapterNav.syncVisibleSpineIndex,
+    settleNavigation: chapterNav.settleNavigation,
     closeImageOverlay: chrome.closeImageOverlay, closeForeground: foregroundActions.closeForeground,
     beginExplicitNavigation: readerSession.beginExplicitNavigation, toPersistedReaderAnchor,
     onSearchPreciseSettledRef: searchCore.searchSettleRef,
@@ -254,16 +250,15 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
     commitReaderHistorySnapshot: navigation.commitReaderHistorySnapshot,
     captureReaderHistory: navigation.captureReaderHistory, beginExplicitNavigation: readerSession.beginExplicitNavigation,
     readerDisplayReadyRef: readerSession.readerDisplayReadyRef, navigationPendingRef: readerSession.navigationPendingRef,
-    latestPreciseRequestRef, preciseRequestRef, onFlushProgressRef, setPreciseTarget, setAnchor, setAnchorNonce,
-    setSpineIndex, setInitialPage, setInitialAnchor, setInitialAlignment, showReaderNotice: chrome.showReaderNotice,
+    latestPreciseRequestRef, preciseRequestRef, onFlushProgressRef,
+    dispatchExplicitJump: chapterNav.dispatchExplicitJump, settleNavigation: chapterNav.settleNavigation,
+    showReaderNotice: chrome.showReaderNotice,
     mobileChrome, setMobileMoreOpen, setReaderToolsVisible,
   });
   const session = useReaderSessionLifecycle({
     runtime, mobileChrome, view, viewRef, setView, phase, setPhase, ready, bookSession, readerSession,
     progressState, progressRuntime, shelfReturn, currentShelfId, setCurrentShelfId, currentShelfIdRef,
-    spineIndex, setSpineIndex, spineIndexRef, anchor, setAnchor, anchorNonce, setAnchorNonce,
-    startAtEnd, setStartAtEnd, initialAnchor, setInitialAnchor, initialPage, setInitialPage,
-    initialAlignment, setInitialAlignment, settings, linearIndices: countsAndAxis.linearIndices,
+    chapterNav, settings, linearIndices: countsAndAxis.linearIndices,
     countSummary: countsAndAxis.countSummary, tocIndex: countsAndAxis.tocIndex,
     tocSpineLabels: countsAndAxis.tocSpineLabels, currentBookmarks: annotations.currentBookmarks,
     readerRef, readerIdleGate: chrome.readerIdleGate, lastPageSettleAtRef: chrome.lastPageSettleAtRef,
@@ -277,7 +272,7 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
     closeForeground: foregroundActions.closeForeground, confirmNoteDiscard: foregroundActions.confirmNoteDiscard, closeImageOverlay: chrome.closeImageOverlay,
     readerHistory, setReaderHistory, lastStablePositionRef, setRuntimeIssues,
     setSearchQuery: searchCore.readerSearchState.setSearchQuery,
-    setSearchNavigationBusy: searchCore.readerSearchState.setSearchNavigationBusy, setPreciseTarget,
+    setSearchNavigationBusy: searchCore.readerSearchState.setSearchNavigationBusy,
     latestPreciseRequestRef, preciseRequestRef, setNoteBusy: noteBusyState.setNoteBusy,
     noteBusyRef: noteBusyState.noteBusyRef, setDiagText, libraryLoad: shelfState.libraryLoad,
     shelfEntries: shelfState.shelfEntries, shelfEntriesRef, setShelfEntries: shelfState.setShelfEntries,
@@ -308,7 +303,7 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
     core: searchCore, readerRef, chapterShellStatus: chapterShellState.status,
     readerTextProjectionPreferences: displayPrefs.readerTextProjectionPreferences,
     handleSearchNavigate: navigation.handleSearchNavigate, openPanel: foregroundActions.openPanel,
-    showReaderNotice: chrome.showReaderNotice, setPreciseTarget, latestPreciseRequestRef,
+    showReaderNotice: chrome.showReaderNotice, settleNavigation: chapterNav.settleNavigation, latestPreciseRequestRef,
   });
   const spaces = useShelfSpacesAndSearch({
     runtime, view, viewRef, currentShelfId, setCurrentShelfId, shelfEntries: shelfState.shelfEntries,
@@ -491,10 +486,8 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
           <ReaderStageShell
             runtime={runtime} view={view} hasActiveLetter={spaces.activeLetter !== null} ready={ready} phase={phase}
             mobileChrome={mobileChrome} phoneChrome={phoneChrome} book={book} server={server} bookKey={bookKey}
-            currentShelfId={currentShelfId} spineIndex={spineIndex} anchor={anchor} anchorNonce={anchorNonce}
-            startAtEnd={startAtEnd} initialAnchor={initialAnchor} initialPage={initialPage}
-            initialAlignment={initialAlignment} initialRestoreTicket={readerSession.initialRestoreTicket}
-            preciseTarget={preciseTarget} displayedOnce={readerSession.displayedOnce}
+            currentShelfId={currentShelfId} spineIndex={spineIndex} navigation={chapterNav.navigation}
+            initialRestoreTicket={readerSession.initialRestoreTicket} displayedOnce={readerSession.displayedOnce}
             readerLoadFeedback={session.readerLoadFeedback} chapterShellState={chapterShellState}
             settings={settings} settingsActions={settingsActions}
             sharedTabChapterSettings={chrome.sharedTabChapterSettings} readerChapterSettings={chrome.readerChapterSettings}

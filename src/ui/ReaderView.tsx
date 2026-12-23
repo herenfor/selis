@@ -27,7 +27,6 @@ import {
   type RestoreReportTicket,
 } from "../render/paginator";
 import type { ResourceServer } from "../render/resources";
-import type { PersistedNavigationAnchor } from "../render/navigationAnchor";
 import { chapterPaginatorDefaults, iframeRectToHost, mapSelectionPayloadToHost } from "./chapterPaginatorConfig";
 import { arrowKeyDirection, effectivePageProgression, normalizeTurnAnimation, type ReaderSettings, type TurnAnimation } from "../render/settings";
 import { textProjectionVersion, type CompiledTextProjection } from "../render/textProjection/compile";
@@ -94,10 +93,18 @@ import { canJoinChapters, chapterFillLayoutKey, joinLaneClip, type JoinLeaves } 
 import { presentationSeamTrack } from "./presentationSeamTrack";
 import { orderPresentationLayers, PAGED_LAYER, planPresentationLayers, standbyReaderProps, type PagedLayerKey, type PresentationLayer, type PresentationPlan } from "./presentationStack";
 import {
-  adoptNavigationNonces,
-  beginChapterLoadNonces,
-  createInitialNavigationNonceState,
-} from "./chapterNavigationNonce";
+  adoptNavigationCommand,
+  beginNavigationCommand,
+  createNavigationCommandTracker,
+  isBackwardBoundaryNavigation,
+  isBoundaryNavigation,
+  navigationFallbackPage,
+  navigationFragment,
+  navigationPreciseTarget,
+  navigationReadingAnchor,
+  type AdoptedNavigationCommand,
+  type ChapterNavigationCommand,
+} from "../features/reader-navigation/navigationCommand";
 import {
   animateValue,
   dragScrollLeft,
@@ -253,10 +260,8 @@ export interface ReaderViewProps {
   book: Book;
   server: ResourceServer;
   spineIndex: number;
-  /** 目录跳转的页内锚点（随章节切换一起更新） */
-  anchor?: string;
-  /** 锚点变更序号：仅用于跨章或同章 direct 失败后的兼容重载 */
-  anchorNonce: number;
+  /** 跨章／章内定位单一真源（互斥命令对象）。 */
+  navigation: ChapterNavigationCommand;
   settings: ReaderSettings;
   /** T-1 text projection snapshot for this chapter window. */
   textProjectionPreferences?: TextProjectionPreferences;
@@ -284,8 +289,6 @@ export interface ReaderViewProps {
   chapterNeighbor?(index: number, dir: 1 | -1): number;
   /** A paired host moves both clipped leaves and owns the single boundary hint. */
   onBoundarySwipePreview?(preview: BoundarySwipePreview | null): void;
-  /** 章节切换请求（nonce 单调递增；atEnd=true 表示加载完成后翻到最后一页） */
-  startAtEnd: { nonce: number; atEnd: boolean };
   /** unresolvedResources: book paths with no usable URL in this chapter, for session-level aggregation. */
   onIssues(issues: string[], unresolvedResources?: readonly string[]): void;
   /** 书内链接跳转（已解析为书内路径，含可选 #anchor） */
@@ -317,8 +320,6 @@ export interface ReaderViewProps {
   onFootnoteClose(): void;
   /** iframe 正文有效选区的自定义右键菜单数据（rect 已换算为宿主 viewport）。 */
   onSelectionContextMenu?(payload: SelectionContextPayload | null): void;
-  /** 跨章精确搜索/笔记目标；仅当前章节命中时交给 paginator，在显示门内解析。 */
-  preciseTarget?: (PreciseNavigationRequest & { chapterPath: string }) | null;
   /** 正文图片激活（仅活动章节转发）；由 App 打开独立浮层。 */
   onImageActivation?(image: ImageActivationPayload): void;
   /** 图片浮层打开时暂停正文按键/滚轮/触摸翻页输入。 */
@@ -358,12 +359,6 @@ export interface ReaderViewProps {
     status: PreciseNavigationStatus;
     exact: boolean;
   }): void;
-  /** 打开书时恢复的阅读锚点（可选，页码之外的精确定位） */
-  initialAnchor?: PersistedNavigationAnchor | null;
-  /** Legacy page fallback; paginator consumes it only after both anchors fail. */
-  initialPage?: number | null;
-  /** 连续模式恢复初始对齐：reading-line 对齐到 20% 阅读线（书签恢复专用），context 对齐到顶部微小 inset（默认） */
-  initialAlignment?: "reading-line" | "context";
   /** 连续滚动模式：视口上方约 20% 阅读线观察到的可见章节变化 */
   onVisibleChapterChange?(index: number, anchor: ReadingAnchor | null): void;
   onContentFractionSettled?(
@@ -395,9 +390,9 @@ export interface ReaderViewProps {
   seamTargetEligible?(spineIndex: number): boolean;
   /**
    * A16 第二阶段：外层已在本视图排好并显示着这一章时发来的换章请求。值与当前
-   * spineIndex/anchorNonce/startAtEnd.nonce 全部一致时只接管显示，不重新导航。
+   * spineIndex 与 navigation.id 一致时只接管显示，不重新导航。
    */
-  adoptedNavigation?: { spineIndex: number; anchorNonce: number; startNonce: number } | null;
+  adoptedNavigation?: AdoptedNavigationCommand | null;
   /** A16 第二阶段：与相邻显示层（A13 并排组/常驻普通视图）之间的章边联动，由外层创建与收尾。 */
   externalSeam?(direction: 1 | -1): ExternalSeam | null;
   /**
@@ -719,7 +714,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
   const chapterNavigationRef = useRef(0);
   /** Entry belongs to one target and one navigation, not to whichever chapter becomes ready first. */
   const chapterEnterRef = useRef<{
-    direction: 1 | -1; spineIndex: number; book: Book; anchorNonce: number; navigation: number | null;
+    direction: 1 | -1; spineIndex: number; book: Book; explicitEpoch: number; navigation: number | null;
   } | null>(null);
   const chapterTurnTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const chapterTurnPhaseRef = useRef(0);
@@ -945,7 +940,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
         delete main.dataset.turnExitFromSwipe;
       }
     }
-    chapterEnterRef.current = { direction: dir, spineIndex: targetIndex, book, anchorNonce: props.anchorNonce, navigation: null };
+    chapterEnterRef.current = { direction: dir, spineIndex: targetIndex, book, explicitEpoch: props.navigation.explicitEpoch, navigation: null };
     setChapterTurnPhase("exit", dir, 1500);
   };
 
@@ -964,7 +959,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     updateSwipePreviewRef.current(null);
     const enter = chapterEnterRef.current;
     if (enter && enter.navigation === null && enter.book === book &&
-        enter.spineIndex === spineIndex && enter.anchorNonce === props.anchorNonce) {
+        enter.spineIndex === spineIndex && enter.explicitEpoch === props.navigation.explicitEpoch) {
       enter.navigation = navigation;
     } else {
       chapterEnterRef.current = null;
@@ -973,7 +968,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     return () => { ++chapterNavigationRef.current; };
     // Only a new navigation changes ownership, not rerenders or theme updates.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [book, server, spineIndex, props.anchorNonce, props.startAtEnd.nonce]);
+  }, [book, server, spineIndex, props.navigation.id]);
 
   const redirectEmptyChapterEntry = (targetIndex: number): void => {
     const enter = chapterEnterRef.current;
@@ -1066,10 +1061,8 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     livePreviewRef.current ||
     idleGate.isHeld(hiddenHoldKey) ||
     idleGate.isHeld(livePreviewHoldKey);
-  /** 显式目录/搜索/书签/历史跳转与章末定位序号管理，独立追踪未提交回滚。 */
-  const navigationNonceRef = useRef(
-    createInitialNavigationNonceState(props.startAtEnd, props.anchorNonce),
-  );
+  /** 单一命令消费追踪器，支持 StrictMode 双挂载回滚。 */
+  const navigationTrackerRef = useRef(createNavigationCommandTracker(props.navigation));
   const spineIndexRef = useRef(spineIndex);
   const autoAdvanceRef = useRef(false);
   const outerScrollWheelRef = useRef(new WheelTurnAccumulator(160));
@@ -2508,14 +2501,17 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     // modern semantic target starts at page zero, not at a stale saved page.
     if (options?.explicit && !state.empty) {
       const p = next.paginator;
-      const initialPage = props.initialPage ?? 0;
+      const cmdAnchor = navigationReadingAnchor(props.navigation);
+      const cmdFallback = navigationFallbackPage(props.navigation);
+      const cmdFragment = navigationFragment(props.navigation);
+      const initialPage = cmdFallback ?? 0;
       const fallbackPage = Number.isSafeInteger(initialPage) && initialPage >= 0 ? initialPage : null;
-      const located = (props.initialAnchor || fallbackPage !== null) && p.navigateWithinCurrentChapter({
-        readingAnchor: props.initialAnchor,
+      const located = (cmdAnchor || fallbackPage !== null) && p.navigateWithinCurrentChapter({
+        readingAnchor: cmdAnchor,
         fallbackPage,
       });
       if (!located) p.navigateWithinCurrentChapter({ toStart: true });
-      if (props.anchor) p.jumpToAnchor(props.anchor);
+      if (cmdFragment) p.jumpToAnchor(cmdFragment);
     }
     next.paginator.setBackgroundIdleGate?.(presentationStandbyRef.current ? idleGate : null);
     joinLandingRef.current = null;
@@ -3216,10 +3212,11 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     // 这一次换章请求已经由画面满足：只认领导航编号并对外发布状态，不重新加载或移动。
     const adopted = props.adoptedNavigation;
     const shown = activeSlotRef.current;
-    if (adopted && adopted.spineIndex === spineIndex && adopted.anchorNonce === props.anchorNonce &&
-      adopted.startNonce === props.startAtEnd.nonce && shown?.paginator && shown.spineIndex === spineIndex &&
-      shown.path === path && shown.state.status !== "error" && !props.preciseTarget) {
-      adoptNavigationNonces(navigationNonceRef.current, props.startAtEnd.nonce, props.anchorNonce);
+    const cmdPreciseTarget = navigationPreciseTarget(props.navigation);
+    if (adopted && adopted.spineIndex === spineIndex && adopted.commandId === props.navigation.id &&
+      shown?.paginator && shown.spineIndex === spineIndex &&
+      shown.path === path && shown.state.status !== "error" && !cmdPreciseTarget) {
+      adoptNavigationCommand(navigationTrackerRef.current, props.navigation.id);
       if (!presentationStandbyRef.current) shown.paginator.setBackgroundIdleGate?.(null);
       // The same document/edge is already loading. Its real display-ready
       // callback owns publication, even after the layer becomes foreground.
@@ -3237,10 +3234,8 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     }
     const navigation = chapterNavigationRef.current;
     let abandoned = false;
-    const nonces = beginChapterLoadNonces(navigationNonceRef.current, {
-      startAtEnd: props.startAtEnd,
-      anchorNonce: props.anchorNonce,
-    });
+    const cmd = props.navigation;
+    const nonces = beginNavigationCommand(navigationTrackerRef.current, cmd);
     const isCurrentNavigation = (): boolean => !abandoned && navigation === chapterNavigationRef.current;
     void (async () => {
       const { startAtEnd, explicitNavigation } = nonces;
@@ -3252,8 +3247,8 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
         scrollReverseLockUntilRef.current = 0;
       }
       layoutCoordinatorRef.current.invalidate();
-      const preciseTarget = props.preciseTarget && props.preciseTarget.chapterPath === path
-        ? props.preciseTarget
+      const preciseTarget = cmdPreciseTarget && cmdPreciseTarget.chapterPath === path
+        ? cmdPreciseTarget
         : null;
       // Promotion intentionally happens in this effect, after React has
       // committed the new spineIndex.  This keeps App's synchronous refs and
@@ -3377,22 +3372,25 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       // Text/media targets are modern semantic identities: a failed resolve
       // must show the chapter start without consuming the legacy page fallback.
       // Legacy index-only anchors and explicit chapter starts keep old behavior.
+      const cmdAnchor = navigationReadingAnchor(cmd);
+      const cmdFragment = navigationFragment(cmd);
+      const cmdFallbackPage = navigationFallbackPage(cmd);
       const hasModernSemanticInitial = Boolean(
-        props.initialAnchor &&
-          (props.initialAnchor.anchorTextOffset !== null ||
-            props.initialAnchor.anchorTextSnippet !== null ||
-            props.initialAnchor.mediaAnchor),
+        cmdAnchor &&
+          (cmdAnchor.anchorTextOffset !== null ||
+            cmdAnchor.anchorTextSnippet !== null ||
+            cmdAnchor.mediaAnchor),
       );
       await p.load(path, {
         settings: latestRenderSettingsRef.current,
         chapterFill,
         hasNextChapter: neighbor(spineIndex, 1) >= 0,
         hasPrevChapter: neighbor(spineIndex, -1) >= 0,
-        anchor: props.anchor,
+        anchor: cmdFragment,
         resetPage: true,
         startAtEnd,
-        readingAnchor: props.initialAnchor,
-        fallbackPage: preciseTarget || hasModernSemanticInitial ? null : (props.initialPage ?? null),
+        readingAnchor: cmdAnchor,
+        fallbackPage: preciseTarget || hasModernSemanticInitial ? null : cmdFallbackPage,
         reportRestore: !book.fixedLayout && !preciseTarget,
         restoreTicket: props.restoreTicket ?? null,
         preciseNavigation: preciseTarget
@@ -3424,7 +3422,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       nonces.rollbackIfUncommitted();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- A navigation owns this load; settings updates are handled by the reload transaction.
-   }, [book, server, spineIndex, props.anchorNonce, props.startAtEnd.nonce]);
+   }, [book, server, spineIndex, props.navigation.id]);
 
   useEffect(() => {
     for (const slot of [activeSlotRef.current, ...spareSlotsRef.current, preloadInFlightSlotRef.current, warmupSlotRef.current]) {
@@ -4762,17 +4760,19 @@ export const ReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Rea
   // 只换主题颜色不影响排版，不算。
   const [height, setHeight] = useState(0);
   const layoutIdentity = buildLayoutIdentityKey(width, height, props.settings, props.userFonts);
-  const { book, server, anchorNonce, spineIndex, startAtEnd: { nonce }, preciseTarget } = props;
-  const preparationScope = useMemo(() => ({ book, server, anchorNonce, layoutIdentity }), [book, server, anchorNonce, layoutIdentity]);
+  const { book, server, spineIndex, navigation } = props;
+  const { id: commandId, explicitEpoch } = navigation;
+  const preciseTarget = navigationPreciseTarget(navigation);
+  const preparationScope = useMemo(() => ({ book, server, explicitEpoch, layoutIdentity }), [book, server, explicitEpoch, layoutIdentity]);
   const requestId = preciseTarget?.requestId;
   useLayoutEffect(() => { wheelTurnLimiter.reset(); }, [wheelTurnLimiter, preparationScope, requestId]);
   const priorScope = useRef(preparationScope);
   if (priorScope.current !== preparationScope) {
     priorScope.current = preparationScope;
-    warmDirection.current = props.startAtEnd.atEnd ? -1 : 1;
+    warmDirection.current = isBackwardBoundaryNavigation(navigation) ? -1 : 1;
   }
-  const navigationEpoch = useMemo(() => ({ preparationScope, spineIndex, nonce, preciseTarget }),
-    [preparationScope, spineIndex, nonce, preciseTarget]);
+  const navigationEpoch = useMemo(() => ({ preparationScope, spineIndex, commandId, preciseTarget }),
+    [preparationScope, spineIndex, commandId, preciseTarget]);
   const currentEpoch = useRef<typeof navigationEpoch | null>(navigationEpoch);
   currentEpoch.current = navigationEpoch;
   // 层间联动：当前显示与相邻预备层一起移动；落定后提交换章，由预备层接管（见 adoptedFor）。
@@ -4829,7 +4829,7 @@ export const ReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Rea
       if (!controller.signal.aborted) setImagePlan({ resolver: imageSpreads, index: props.spineIndex, spread: null });
     });
     return () => controller.abort();
-  }, [imageSpreads, props.spineIndex, props.anchorNonce, requestedSpread, layoutIdentity]);
+  }, [imageSpreads, props.spineIndex, explicitEpoch, requestedSpread, layoutIdentity]);
   const effectiveImageGapPx =
     props.settings.spreadGapMode === "auto" ? DEFAULT_PAGE_GAP_PX : props.settings.gapPx;
   const imageGeometry = resolveLegacyPagedGeometry(Math.max(0, width -
@@ -4904,8 +4904,13 @@ export const ReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Rea
     budget: FRONT_RUN_BUDGET,
   }) : null;
   const previousPlan = committed.current.scope === preparationScope ? committed.current.plan : null;
-  const incoming = !pair && previousPlan?.layers.find((layer) => layer.kind === "paged" && layer.role === "standby" &&
-    layer.spineIndex === props.spineIndex && layer.edge === (props.startAtEnd.atEnd ? "end" : "start"));
+  const boundaryEdge = isBoundaryNavigation(navigation) && navigation.target.kind === "boundary"
+    ? navigation.target.edge
+    : null;
+  const incoming = !pair && boundaryEdge !== null
+    ? previousPlan?.layers.find((layer) => layer.kind === "paged" && layer.role === "standby" &&
+        layer.spineIndex === props.spineIndex && layer.edge === boundaryEdge)
+    : undefined;
   const liveSeamEntry = layerSeam.current;
   const frozenSeamPlan = stackOn && liveSeamEntry && liveSeamEntry.epoch === navigationEpoch && liveSeamEntry.pair === pair
     ? liveSeamEntry.plan
@@ -5015,10 +5020,11 @@ export const ReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Rea
       if (!committed.current.layers.has(key)) layerHandles.current.delete(key);
     }
   });
-  const adoptedFor = (layer: PresentationLayer, layerProps: ReaderViewProps) => {
+  const adoptedFor = (layer: PresentationLayer, layerProps: ReaderViewProps): AdoptedNavigationCommand | null => {
     const previous = committed.current;
+    const cmd = layerProps.navigation;
     if (!stackOn || previous.scope !== preparationScope ||
-      layerProps.preciseTarget) return null;
+      navigationPreciseTarget(cmd)) return null;
     const lastIndex = previous.layers.get(layer.key);
     // Retiring a visible pair can select its other leaf as the return edge. Both leaves already exist.
     const parkedPair = layer.kind === "pair" && layer.role === "standby" && lastIndex !== undefined &&
@@ -5027,12 +5033,13 @@ export const ReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Rea
     // Claim both main->standby and standby->main at the already displayed
     // edge. In particular a ready chapter end must not flash its first page.
     if (layer.kind === "paged") {
-      const edge = layerProps.startAtEnd.atEnd ? "end" : "start";
+      if (cmd.target.kind !== "boundary" || cmd.settled) return null;
+      const edge = cmd.target.edge;
       const parked = previous.plan?.layers.find((candidate) => candidate.key === layer.key);
       const preparedEdge = parked?.kind === "paged" && parked.role === "standby" && parked.edge === edge;
       if (!preparedEdge && !layerHandles.current.get(layer.key)?.current?.seamReady?.(edge)) return null;
     }
-    return { spineIndex: layer.spineIndex, anchorNonce: layerProps.anchorNonce, startNonce: layerProps.startAtEnd.nonce };
+    return { spineIndex: layer.spineIndex, commandId: cmd.id };
   };
 
   const layerSeamWheel = useRef(new WheelTurnAccumulator());

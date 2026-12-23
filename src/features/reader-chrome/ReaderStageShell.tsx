@@ -23,10 +23,9 @@ import { ReaderTabContainer, type KeptAliveTabSession } from "../reader-runtime/
 import {
   isTauriEnv,
   type AppPhase,
-  type PersistedReaderAnchor,
   type ReaderHistoryPosition,
 } from "../reader-runtime/portableProgressHelpers";
-import type { PreciseNavigationTarget, useReaderAnnotations } from "../reader-runtime/useReaderAnnotations";
+import type { useReaderAnnotations } from "../reader-runtime/useReaderAnnotations";
 import type { useReaderDisplayPreferences } from "../reader-runtime/useReaderDisplayPreferences";
 import type { useReaderChromeRuntime } from "../reader-runtime/useReaderChromeRuntime";
 import type { useReaderInteractionControls } from "../reader-runtime/useReaderInteractionControls";
@@ -254,14 +253,8 @@ export interface ReaderStageShellProps {
   readonly bookKey: string;
   readonly currentShelfId: string | null;
   readonly spineIndex: number;
-  readonly anchor: string | undefined;
-  readonly anchorNonce: number;
-  readonly startAtEnd: { nonce: number; atEnd: boolean };
-  readonly initialAnchor: PersistedReaderAnchor | null;
-  readonly initialPage: number | null;
-  readonly initialAlignment: "reading-line" | "context";
+  readonly navigation: import("../reader-navigation/navigationCommand").ChapterNavigationCommand;
   readonly initialRestoreTicket: RestoreTicket | null;
-  readonly preciseTarget: PreciseNavigationTarget | null;
   readonly displayedOnce: boolean;
   readonly readerLoadFeedback: ReaderLoadFeedback | null;
   readonly chapterShellState: ChapterShellState;
@@ -362,14 +355,8 @@ export const ReaderStageShell = memo(function ReaderStageShell({
   bookKey,
   currentShelfId,
   spineIndex,
-  anchor,
-  anchorNonce,
-  startAtEnd,
-  initialAnchor,
-  initialPage,
-  initialAlignment,
+  navigation,
   initialRestoreTicket,
-  preciseTarget,
   displayedOnce,
   readerLoadFeedback,
   chapterShellState,
@@ -705,8 +692,7 @@ export const ReaderStageShell = memo(function ReaderStageShell({
                 book,
                 server,
                 spineIndex,
-                anchor,
-                anchorNonce,
+                navigation,
                 settings: readerChapterSettings,
                 textProjectionPreferences: displayPrefs.readerTextProjectionPreferences,
                 textProjection: displayPrefs.compiledTextProjection,
@@ -741,12 +727,7 @@ export const ReaderStageShell = memo(function ReaderStageShell({
                 bookmarks: annotations.currentBookmarks,
                 bookmarkCue: annotations.bookmarkCue,
                 onBookmarkCornerTap: mobileChrome ? annotations.handleBookmarkCornerTap : undefined,
-                initialAnchor,
-                initialPage,
-                initialAlignment,
                 restoreTicket: initialRestoreTicket,
-                startAtEnd,
-                preciseTarget,
                 onPreciseNavigationStatus,
                 onContentFractionSettled,
                 onContentFractionCancelled,

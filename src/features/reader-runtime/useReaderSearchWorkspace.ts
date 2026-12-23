@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
+import { useCallback, useEffect, useRef, type MutableRefObject } from "react";
 import type { Book } from "../../core/types";
 import type { SearchResult } from "../../core/search";
 import type { ResourceServer } from "../../render/resources";
@@ -7,7 +7,6 @@ import type { TextProjectionPreferences } from "../../render/textProjection/type
 import type { ChapterState } from "../../render/paginator";
 import type { RuntimeCapabilities } from "../../platform/runtimeCapabilities";
 import { isTauriEnv } from "./portableProgressHelpers";
-import type { PreciseNavigationTarget } from "./useReaderAnnotations";
 import { useReaderSearchController } from "../../ui/useReaderSearchController";
 import type { SearchNavigationOutcome } from "../../ui/useReaderNavigation";
 import {
@@ -111,7 +110,7 @@ export interface UseReaderSearchControllerWiringOptions {
   readonly handleSearchNavigate: (result: SearchResult) => SearchNavigationOutcome;
   readonly openPanel: (panel: ReaderPanelId) => void;
   readonly showReaderNotice: (text: string, kind?: "ok" | "warn" | "error") => void;
-  readonly setPreciseTarget: Dispatch<SetStateAction<PreciseNavigationTarget | null>>;
+  readonly settleNavigation: () => void;
   readonly latestPreciseRequestRef: MutableRefObject<number | null>;
 }
 
@@ -123,7 +122,7 @@ export function useReaderSearchControllerWiring({
   handleSearchNavigate,
   openPanel,
   showReaderNotice,
-  setPreciseTarget,
+  settleNavigation,
   latestPreciseRequestRef,
 }: UseReaderSearchControllerWiringOptions) {
   const { setSearchNavigationBusy } = core.readerSearchState;
@@ -131,9 +130,9 @@ export function useReaderSearchControllerWiring({
   useEffect(() => {
     if (chapterShellStatus !== "error") return;
     setSearchNavigationBusy(false);
-    setPreciseTarget(null);
+    settleNavigation();
     latestPreciseRequestRef.current = null;
-  }, [chapterShellStatus, latestPreciseRequestRef, setPreciseTarget, setSearchNavigationBusy]);
+  }, [chapterShellStatus, latestPreciseRequestRef, setSearchNavigationBusy, settleNavigation]);
 
   const {
     searchPanelRowAt,

@@ -68,6 +68,15 @@ import {
 import { CHAPTER_KEY_ATTRIBUTE, commitContinuousGeometry } from "./continuousGeometryCommit";
 import { classifyChapterMeasurement } from "./continuousChapterGeometry";
 import type { PersistedNavigationAnchor } from "../render/navigationAnchor";
+import {
+  isBackwardBoundaryNavigation,
+  navigationAlignment,
+  navigationFallbackPage,
+  navigationFragment,
+  navigationPreciseTarget,
+  navigationReadingAnchor,
+  type ChapterNavigationCommand,
+} from "../features/reader-navigation/navigationCommand";
 import { DampedScrollAnimator, WheelInputClassifier } from "./dampedScroll";
 import { createSettingsReloadDebouncer } from "./settingsReload";
 import type { ScrubToken } from "./readerProgressAxis";
@@ -92,8 +101,7 @@ export interface ContinuousReaderViewProps {
   book: Book;
   server: ResourceServer;
   spineIndex: number;
-  anchor?: string;
-  anchorNonce: number;
+  navigation: ChapterNavigationCommand;
   settings: ReaderSettings;
   textProjectionPreferences?: TextProjectionPreferences;
   textProjection?: CompiledTextProjection | null;
@@ -105,7 +113,6 @@ export interface ContinuousReaderViewProps {
   onPageState(s: ChapterState): void;
   onDisplayReady(ticket: RestoreReportTicket | null): void;
   onRequestChapter(index: number, opts?: { atEnd?: boolean }): void;
-  startAtEnd: { nonce: number; atEnd: boolean };
   onIssues(issues: string[], unresolvedResources?: readonly string[]): void;
   onInternalLink(href: string): void;
   onBeforeInternalNavigate(href: string): void;
@@ -114,7 +121,6 @@ export interface ContinuousReaderViewProps {
   onFootnote(payload: FootnotePayload): void;
   onFootnoteClose(): void;
   onSelectionContextMenu?(payload: SelectionContextPayload | null): void;
-  preciseTarget?: (PreciseNavigationRequest & { chapterPath: string }) | null;
   onImageActivation?(image: ImageActivationPayload): void;
   inputPaused?: boolean;
   /** A typography slider is held: reload the shown chapters at once instead of after 150ms quiet. */
@@ -139,12 +145,8 @@ export interface ContinuousReaderViewProps {
   onNavigationUnresolved?(reported: boolean, ticket: RestoreReportTicket | null): void;
   /** 通知宿主恢复失败定位后的进度保存，不通过采样比例推断用户输入。 */
   onUserReadingPositionChange?(ticket: RestoreReportTicket | null): void;
-  initialAnchor?: PersistedNavigationAnchor | null;
-  initialPage?: number | null;
   /** 本次打开/恢复的不可变身份；没有显式恢复时为 null。 */
   restoreTicket?: RestoreReportTicket | null;
-  /** 连续模式恢复初始对齐：reading-line 对齐到 20% 阅读线（书签恢复专用），context 对齐到顶部微小 inset（默认） */
-  initialAlignment?: "reading-line" | "context";
   /** 视口上方约 20% 阅读线采样观察到的章节变化；只更新状态，不触发重载 */
   onVisibleChapterChange?(index: number, anchor: ReadingAnchor | null): void;
   onContentFractionSettled?(
@@ -312,16 +314,21 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
       book,
       server,
       spineIndex,
+      navigation,
       settings,
       notes,
       notesForChapter,
       inputPaused,
-      preciseTarget,
       onVisibleChapterChange,
       onPageState,
       onDisplayReady,
       onPreciseNavigationStatus,
     } = props;
+    const navAnchor = navigationReadingAnchor(navigation);
+    const navFallbackPage = navigationFallbackPage(navigation);
+    const navFragment = navigationFragment(navigation);
+    const navAlignment = navigationAlignment(navigation);
+    const navPreciseTarget = navigationPreciseTarget(navigation);
 
     // Paginators outlive chapter changes and can be kept alive in inactive tabs.
     const propsRef = useRef(props);
@@ -1711,11 +1718,11 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
 
         // 打开书/书签/历史返回的语义锚点只交给目标章，不让邻章预载误用。
         const targetReadingAnchor =
-          props.initialAnchor && spineIdx === props.spineIndex
-            ? props.initialAnchor
+          navAnchor && spineIdx === props.spineIndex
+            ? navAnchor
             : null;
         const targetFallbackPage =
-          spineIdx === props.spineIndex ? (props.initialPage ?? null) : null;
+          spineIdx === props.spineIndex ? navFallbackPage : null;
         try {
           await paginator.load(path, {
             settings: renderSettings,
@@ -1738,8 +1745,8 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
         book,
         chapterInteractions,
         notesForSlot,
-        props.initialAnchor,
-        props.initialPage,
+        navAnchor,
+        navFallbackPage,
         props.spineIndex,
         server,
         renderSettings,
@@ -2269,7 +2276,7 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
     }, [props.livePreview, props.visualSharpenAdjusting, syncContinuousDegraded]);
 
     // 显式导航响应（TOC / 搜索 / 笔记 / 书签 / 历史返回 / 打开书）
-    const lastNavigatedNonceRef = useRef<number>(-1);
+    const lastNavigatedIdRef = useRef<number | null>(navigation.settled ? navigation.id : null);
     useEffect(() => {
       const path = spineItemPath(book, spineIndex);
       if (!path) return;
@@ -2277,53 +2284,53 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
       const targetBox = layoutRef.current.boxFor(targetKey);
       if (!targetBox) return;
 
-      const nonceChanged = props.anchorNonce !== lastNavigatedNonceRef.current;
+      const idChanged = !navigation.settled && navigation.id !== lastNavigatedIdRef.current;
       const needsInitialRestore =
         !initialNavigationHandledRef.current &&
-        Boolean(props.initialAnchor || (props.initialPage ?? 0) > 0);
-      if (!nonceChanged && !needsInitialRestore) return;
-      lastNavigatedNonceRef.current = props.anchorNonce;
+        Boolean(navAnchor || (navFallbackPage ?? 0) > 0);
+      if (!idChanged && !needsInitialRestore) return;
+      lastNavigatedIdRef.current = navigation.id;
       if (needsInitialRestore) initialNavigationHandledRef.current = true;
 
       const precise =
-        props.preciseTarget && props.preciseTarget.chapterPath === path
-          ? props.preciseTarget
+        navPreciseTarget && navPreciseTarget.chapterPath === path
+          ? navPreciseTarget
           : null;
       let target: ContinuousNavigationTarget;
       if (precise) {
         if (precise.kind === "note") {
-          // R2：笔记保留 note 身份，只使用 App 给的原始 initialAnchor 只读解析，
+          // R2：笔记保留 note 身份，只使用 App 给的原始参考锚点只读解析，
           // 不伪装成搜索，也不把失配落到 fallbackPage。
           target = {
             kind: "note",
             requestId: precise.requestId,
-            anchor: props.initialAnchor ?? null,
-            mediaAnchor: props.initialAnchor?.mediaAnchor ?? null,
+            anchor: navAnchor,
+            mediaAnchor: navAnchor?.mediaAnchor ?? null,
             fallbackPage: null,
           };
         } else {
           target = { kind: "search", request: precise };
         }
-      } else if (props.anchor) {
-        target = { kind: "fragment", fragment: props.anchor };
-      } else if (props.initialAnchor) {
+      } else if (navFragment) {
+        target = { kind: "fragment", fragment: navFragment };
+      } else if (navAnchor) {
         const hasSemanticInitial =
-          props.initialAnchor.anchorTextOffset !== null ||
-          Boolean(props.initialAnchor.mediaAnchor);
+          navAnchor.anchorTextOffset !== null ||
+          Boolean(navAnchor.mediaAnchor);
         target = {
           kind: "anchor",
-          anchor: props.initialAnchor,
-          mediaAnchor: props.initialAnchor.mediaAnchor ?? null,
-          fallbackPage: hasSemanticInitial ? null : (props.initialPage ?? null),
-          alignment: props.initialAlignment ?? "context",
+          anchor: navAnchor,
+          mediaAnchor: navAnchor.mediaAnchor ?? null,
+          fallbackPage: hasSemanticInitial ? null : navFallbackPage,
+          alignment: navAlignment,
         };
       } else {
         target = {
           kind: "anchor",
           anchor: null,
           mediaAnchor: null,
-          fallbackPage: props.initialPage ?? null,
-          alignment: props.initialAlignment ?? "context",
+          fallbackPage: navFallbackPage,
+          alignment: navAlignment,
         };
       }
 
@@ -2356,12 +2363,12 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
       resolvePendingNavigationRef.current?.(targetKey);
     }, [
       book,
-      props.anchor,
-      props.anchorNonce,
-      props.initialAlignment,
-      props.initialAnchor,
-      props.initialPage,
-      props.preciseTarget,
+      navigation,
+      navAlignment,
+      navAnchor,
+      navFallbackPage,
+      navFragment,
+      navPreciseTarget,
       spineIndex,
       V,
     ]);
@@ -2864,7 +2871,7 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
         handle.dispose();
         if (auxPaintHandleRef.current === handle) auxPaintHandleRef.current = null;
       };
-    }, [disposePaginator, isLinearNoChapter, spineIndex, props.anchorNonce, isContinuousDegraded]);
+    }, [disposePaginator, isLinearNoChapter, spineIndex, navigation.id, isContinuousDegraded]);
 
     useLayoutEffect(() => {
       // Auxiliary chapters render a separate iframe, but must keep the same hook order.
@@ -2908,7 +2915,7 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
         <div className="reader" data-overlay-input={inputPaused ? "true" : undefined} style={{ position: "relative", width: "100%", height: "100%" }}>
           <iframe
             sandbox="allow-same-origin"
-            key={`${spineIndex}:${props.anchorNonce}`}
+            key={`${spineIndex}:${navigation.id}`}
             ref={(node) => {
               if (!node) return;
               // Only a new chapter or explicit navigation replaces the iframe.
@@ -2951,11 +2958,11 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
                 hasNextChapter: false,
                 hasPrevChapter: false,
                 resetPage: true,
-                anchor: props.anchor,
-                readingAnchor: props.initialAnchor,
-                fallbackPage: props.initialPage,
-                startAtEnd: props.startAtEnd.atEnd,
-                preciseNavigation: preciseTarget?.chapterPath === path ? preciseTarget : null,
+                anchor: navFragment,
+                readingAnchor: navAnchor,
+                fallbackPage: navFallbackPage,
+                startAtEnd: isBackwardBoundaryNavigation(navigation),
+                preciseNavigation: navPreciseTarget?.chapterPath === path ? navPreciseTarget : null,
               });
             }}
             title="linear=no auxiliary chapter"

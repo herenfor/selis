@@ -7,6 +7,7 @@ import { createChapterCountCollection } from "../../../ui/chapterCounts";
 import { emptyReaderNavigationHistory } from "../../../ui/readerNavigationHistory";
 import type { ProgressLease } from "../../../ui/portableState/ownedProgressSessions";
 import type { SaveFailurePrompt } from "../../../ui/saveFailureExit";
+import { createInitialNavigationCommand } from "../../reader-navigation/navigationCommand";
 import { useKeepAliveTabRuntime, type ActiveTabSnapshot } from "./useKeepAliveTabRuntime";
 
 function makeSnapshot(id: string, lease: ProgressLease, displayedOnce = true): ActiveTabSnapshot {
@@ -29,12 +30,7 @@ function makeSnapshot(id: string, lease: ProgressLease, displayedOnce = true): A
     generation: 1,
     progressLease: lease,
     spineIndex: 0,
-    anchor: undefined,
-    anchorNonce: 0,
-    startAtEnd: { nonce: 0, atEnd: false },
-    initialPage: 0,
-    initialAnchor: null,
-    initialAlignment: "reading-line",
+    navigation: createInitialNavigationCommand(0),
     chapterCounts: createChapterCountCollection(1, []),
     baselineProgressPct: 0,
     contentAxis: null,
