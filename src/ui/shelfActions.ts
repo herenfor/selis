@@ -7,7 +7,7 @@ import type { PlainMessageKey } from "./localization/core";
  */
 
 export type ShelfActionGroup = "read" | "organize" | "danger";
-export type ShelfBookActionId = "open" | "openInNewTab" | "select" | "favorite" | "unfavorite" | "move" | "bookInfo" | "manageTags" | "readingStatus" | "addToCustomShelf" | "removeFromCustomShelf" | "removeFromFolder" | "moveToPrivate" | "moveToLibrary" | "exportBook" | "uploadToCloud" | "revealSource" | "delete";
+export type ShelfBookActionId = "open" | "openInNewTab" | "select" | "favorite" | "unfavorite" | "move" | "bookInfo" | "manageTags" | "readingStatus" | "addToCustomShelf" | "removeFromCustomShelf" | "removeFromFolder" | "moveToPrivate" | "moveToLibrary" | "exportBook" | "uploadToCloud" | "downloadFromCloud" | "revealSource" | "delete";
 export type ShelfFolderActionId = "openFolder" | "renameFolder" | "moveFolder" | "exportBook" | "dissolveFolder";
 export type ShelfActionId = ShelfBookActionId | ShelfFolderActionId;
 
@@ -47,6 +47,8 @@ export interface ShelfBookActionContext {
   exportDisabled?: boolean;
   /** ER-0151: Windows/Android library shelf can upload the original file to the cloud drive. */
   cloudUpload?: { disabled: boolean };
+  /** Restore a missing local source file from the connected WebDAV space. */
+  cloudDownload?: { disabled: boolean };
   /** Windows: show the book's file in File Explorer. */
   canReveal?: boolean;
   /** The book's file is unavailable (moved or deleted). */
@@ -90,6 +92,7 @@ export function shelfBookActions(ctx: ShelfBookActionContext): ShelfAction[] {
   }
   if (ctx.canExport) actions.push({ id: "exportBook", group: "organize", label: "bookExport.action", disabled: ctx.busy || Boolean(ctx.exportDisabled) });
   if (ctx.cloudUpload) actions.push({ id: "uploadToCloud", group: "organize", label: "cloudSync.upload.action", disabled: ctx.busy || ctx.cloudUpload.disabled });
+  if (ctx.cloudDownload) actions.push({ id: "downloadFromCloud", group: "organize", label: "cloudSync.download.restoreAction", disabled: ctx.busy || ctx.cloudDownload.disabled });
   if (ctx.canReveal) actions.push({ id: "revealSource", group: "organize", label: "shelf.card.reveal", disabled: Boolean(ctx.revealDisabled) });
   if (ctx.canSelect) actions.push({ id: "select", group: "organize", label: "shelf.card.select", disabled: false });
   actions.push({ id: "delete", group: "danger", label: "shelf.card.delete", disabled: ctx.busy || ctx.deleteDisabled });

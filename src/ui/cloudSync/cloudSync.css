@@ -249,7 +249,54 @@
   font-variant-numeric: tabular-nums;
 }
 
+.cloud-sync-cloudbooks-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.cloud-sync-cloudbooks-head .cloud-sync-muted {
+  flex: 1 1 180px;
+}
+
+.cloud-sync-download-all-btn {
+  flex: 0 0 auto;
+  min-height: 30px;
+  padding: 0 12px;
+  font-size: var(--fs-caption);
+}
+
+.cloud-sync-sublist li.cloud-sync-cloudbook-row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 0;
+}
+
+.cloud-sync-cloudbook-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.cloud-sync-download-one-btn {
+  flex: 0 0 auto;
+  min-height: 28px;
+  padding: 0 10px;
+  font-size: var(--fs-caption);
+}
+
 .app[data-touch-ui="true"] .cloud-sync-field input {
   min-height: 44px;
   font-size: var(--fs-title);
+}
+
+.app[data-touch-ui="true"] .cloud-sync-download-all-btn,
+.app[data-touch-ui="true"] .cloud-sync-download-one-btn {
+  min-height: 36px;
 }

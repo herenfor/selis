@@ -94,8 +94,10 @@ import { ShelfFolderAddBooksDialog } from "./ShelfFolderAddBooksDialog";
 import { useAppUpdateDot } from "./appUpdate/appUpdateStore";
 import { useCloudSyncAttention } from "./cloudSync/cloudSyncStore";
 import { CloudBookUploadLayer } from "./cloudSync/CloudBookUploadPanel";
+import { CloudBookDownloadLayer } from "./cloudSync/CloudBookDownloadPanel";
 import { useBatchDockFit } from "./batchDockFit";
 import { cloudBookUploadBusy, requestCloudBookUpload, useCloudBookUpload } from "./cloudSync/cloudBookUploadStore";
+import { cloudBookDownloadBusy, requestCloudBookDownload, useCloudBookDownload } from "./cloudSync/cloudBookDownloadStore";
 import { uiText, useUiText } from "./localization/UiLanguageProvider";
 import type { PlainMessageKey } from "./localization/core";
 import {
@@ -541,10 +543,14 @@ export function ShelfView(props: ShelfViewProps) {
   const [selectionMode, setSelectionMode] = useState(false);
   const spatial = viewMode === "spatial" && !selectionMode;
   const flatMode = viewMode === "list" ? "list" : "grid";
-  // ER-0151: the upload panel (not its collapsed card) takes back presses; a running job disables new uploads.
+  // ER-0151: the upload/download panels (not their collapsed cards) take back presses; running jobs disable conflicting transfers.
   const cloudUpload = useCloudBookUpload();
+  const cloudDownload = useCloudBookDownload();
   const cloudUploadOpen = Boolean(props.cloudUpload) && cloudUpload.panel.kind !== "closed" && !cloudUpload.collapsed;
+  const cloudDownloadOpen = Boolean(props.cloudUpload) && cloudDownload.panel.kind !== "closed" && !cloudDownload.collapsed;
   const cloudUploadRunning = cloudBookUploadBusy(cloudUpload);
+  const cloudDownloadRunning = cloudBookDownloadBusy(cloudDownload);
+  const cloudTransferRunning = cloudUploadRunning || cloudDownloadRunning;
   const [dockClosing, setDockClosing] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [selectedEmptyFolderIds, setSelectedEmptyFolderIds] = useState<Set<string>>(new Set());
@@ -1839,6 +1845,10 @@ export function ShelfView(props: ShelfViewProps) {
         closeMenu({ restoreFocus: false });
         requestCloudBookUpload([entry.contentHash ?? entry.id]);
         return;
+      case "downloadFromCloud":
+        closeMenu({ restoreFocus: false });
+        requestCloudBookDownload([entry.contentHash ?? entry.id]);
+        return;
       case "revealSource":
         closeMenu();
         onRevealSource?.(entry);
@@ -1941,7 +1951,8 @@ export function ShelfView(props: ShelfViewProps) {
       canRemoveFromFolder: canOrganize,
       canExport: Boolean(onExportBooks),
       exportDisabled: Boolean(props.saveFileActive || props.lanTransferActive),
-      cloudUpload: props.cloudUpload ? { disabled: cloudUploadRunning } : undefined,
+      cloudUpload: props.cloudUpload ? { disabled: cloudTransferRunning } : undefined,
+      cloudDownload: props.cloudUpload && entry.available === false ? { disabled: cloudTransferRunning } : undefined,
       canReveal: Boolean(onRevealSource),
       revealDisabled: entry.available === false,
       // The move rebinds the original file, so it waits for the file and for imports.
@@ -1963,7 +1974,7 @@ export function ShelfView(props: ShelfViewProps) {
         : entry.title,
       groups: toItems(actions),
     };
-  }, [activeCustomShelf, activeFolders, bookExportDisabled, canOrganize, cloudUploadRunning, entriesById, folderSubtreeBooksMap, manualCustomShelves, menu, menuPending, menuTargetGone, organization, props.busy, props.cloudUpload, props.importActive, onExportBooks, onRevealSource, props.onUpdateBookTags, props.onUpdateBookReadingStatus, props.readerTabs, props.saveFileActive, props.lanTransferActive, props.shelfMove, selectionMode, t, thumbnailProvider, tn]);
+  }, [activeCustomShelf, activeFolders, bookExportDisabled, canOrganize, cloudTransferRunning, entriesById, folderSubtreeBooksMap, isPrivateSpace, menu, menuPending, menuTargetGone, organization, props.busy, props.cloudUpload, props.importActive, onExportBooks, onRevealSource, props.onUpdateBookTags, props.onUpdateBookReadingStatus, props.readerTabs, props.saveFileActive, props.lanTransferActive, props.shelfMove, selectionMode, t, thumbnailProvider, tn]);
 
   const openMenuKey = menu && !menuClosing
     ? (menu.target.kind === "book"
@@ -2008,6 +2019,13 @@ export function ShelfView(props: ShelfViewProps) {
     </button>
   );
 
+  const localCloudUploadHashes = useMemo(
+    () => props.cloudUpload
+      ? props.entries.filter((entry) => entry.available !== false).map((entry) => entry.contentHash ?? entry.id)
+      : undefined,
+    [props.cloudUpload, props.entries],
+  );
+
   const settingsPageProps = {
     presentation: props.touchUi || isCompactMobile ? "page" : "dialog",
     initialSection: settingsSection,
@@ -2016,6 +2034,7 @@ export function ShelfView(props: ShelfViewProps) {
     onReopenWhatsNew: props.onReopenWhatsNew,
     busy: Boolean(props.busy || props.settingsBackup?.busy),
     bookCount: props.entries.length,
+    localBookHashes: localCloudUploadHashes,
     theme: props.theme,
     onThemeChange: props.onThemeChange,
     customThemes: props.customThemes,
@@ -2122,6 +2141,7 @@ export function ShelfView(props: ShelfViewProps) {
     categoryMenuOpen ||
     folderActiveMoreOpen ||
     cloudUploadOpen ||
+    cloudDownloadOpen ||
     createFolderOpen !== null ||
     renameFolderTarget !== null ||
     moveFolderTarget !== null ||
@@ -2427,6 +2447,7 @@ export function ShelfView(props: ShelfViewProps) {
       <ShelfSettingsPage {...settingsPageProps} open={settingsOpen} onClose={closeSettings} />
       {props.settingsBackup?.dialog}
       {props.cloudUpload && <CloudBookUploadLayer onOpenSync={() => openSettings("sync")} />}
+      {props.cloudUpload && <CloudBookDownloadLayer onOpenSync={() => openSettings("sync")} />}
       {settingsWarm && <PanelPaintWarmup active>
         <ShelfSettingsPage {...settingsPageProps} initialSection={undefined} open warm={settingsWarm} onClose={closeSettings} />
       </PanelPaintWarmup>}
@@ -3612,7 +3633,7 @@ export function ShelfView(props: ShelfViewProps) {
               <button
                 className="shelf-batch-action-btn"
                 type="button"
-                disabled={noneBooksSelected || props.busy || batchDissolvingFolders || cloudUploadRunning}
+                disabled={noneBooksSelected || props.busy || batchDissolvingFolders || cloudTransferRunning}
                 onClick={() => {
                   const targets = props.entries.filter((e) => selectedIds.has(e.id));
                   if (targets.length > 0) requestCloudBookUpload(targets.map((entry) => entry.contentHash ?? entry.id));

@@ -194,6 +194,49 @@
   font-size: var(--fs-caption);
 }
 
+.cloud-download-select-bar {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: -4px;
+}
+
+.cloud-download-link-btn {
+  padding: 2px 6px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-size: var(--fs-caption);
+  cursor: pointer;
+}
+
+.cloud-download-link-btn:hover {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+.cloud-upload-list > li.cloud-download-selectable {
+  align-items: center;
+}
+
+.cloud-download-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+  cursor: pointer;
+}
+
+.cloud-download-check input[type="checkbox"] {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
 .cloud-upload-counts {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(72px, 1fr));

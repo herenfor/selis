@@ -104,6 +104,8 @@ export interface ShelfSettingsPageProps {
   onOpenDiagnostics?(): void;
   /** False on a shelf that keeps to itself: no data, sync, library, import-folder, index or diagnostics rows. */
   libraryServices?: boolean;
+  /** Content hashes of available local library books for one-click cloud backup from Settings -> Sync. */
+  localBookHashes?: string[];
   /** After a library location change (finished or not): the host re-reads the shelf. */
   onLibraryLocationChanged?(): void;
   /** Open Thanks & Sponsors on mount (What's New → View Full Credits). */
@@ -413,7 +415,7 @@ export function ShelfSettingsPage(props: ShelfSettingsPageProps) {
   }
   if (syncRow) {
     sections.push({ id: "sync", title: t("cloudSync.title"),
-      content: <CloudSyncPanel active={!props.warm && props.open} /> });
+      content: <CloudSyncPanel active={!props.warm && props.open} localBookHashes={props.localBookHashes} /> });
   }
   if (capabilities.supportsCacheStorage || body) {
     sections.push({ id: "storage", title: t("shelfSettings.section.storage"),

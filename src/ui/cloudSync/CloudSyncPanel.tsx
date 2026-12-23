@@ -13,7 +13,21 @@ import { useUiText } from "../localization/UiLanguageProvider";
 import type { PlainMessageKey } from "../localization/core";
 import { CHEVRON, Icon, SettingsRow } from "../settingsRows";
 import { adoptCloudSyncStatus, cloudSyncNeedsAttention, refreshCloudSyncStatus, runCloudSyncAction, useCloudSync } from "./cloudSyncStore";
-import { expandCloudBookUpload, rereadCloudBookUpload, useCloudBookUpload } from "./cloudBookUploadStore";
+import {
+  cloudBookUploadBusy,
+  expandCloudBookUpload,
+  requestCloudBookUpload,
+  rereadCloudBookUpload,
+  useCloudBookUpload,
+} from "./cloudBookUploadStore";
+import {
+  cloudBookDownloadBusy,
+  expandCloudBookDownload,
+  requestCloudBookDownload,
+  rereadCloudBookDownload,
+  useCloudBookDownload,
+} from "./cloudBookDownloadStore";
+import { downloadResultTitle } from "./cloudBookDownloadText";
 import { uploadResultTitle } from "./cloudBookUploadText";
 import "./cloudSync.css";
 
@@ -30,6 +44,7 @@ const ICONS = {
   devices: <Icon><rect x="3" y="5" width="12" height="9" rx="1.5" /><rect x="15" y="9" width="6" height="10" rx="1.2" /><path d="M6 18h7" /></Icon>,
   books: <Icon><path d="M5 4.5h5v15H5zM10 4.5h4v15h-4z" /><path d="m15 5.5 3.5-.9 3 14-3.5.9z" /></Icon>,
   upload: <Icon><path d="M7 18.5h10a4 4 0 0 0 .6-7.96A5.5 5.5 0 0 0 6.9 11.9 3.3 3.3 0 0 0 7 18.5z" /><path d="M12 16v-5.5M9.8 12.6 12 10.4l2.2 2.2" /></Icon>,
+  download: <Icon><path d="M7 18.5h10a4 4 0 0 0 .6-7.96A5.5 5.5 0 0 0 6.9 11.9 3.3 3.3 0 0 0 7 18.5z" /><path d="M12 10.5V16M9.8 13.8 12 16l2.2-2.2" /></Icon>,
 };
 
 /**
@@ -62,6 +77,33 @@ function BookUploadRow() {
     return null;
   }
   return <SettingsRow icon={ICONS.upload} title={t("cloudSync.upload.row")} detail={detail} onClick={expandCloudBookUpload} />;
+}
+
+/** Active or recently finished WebDAV original-book download batch row. */
+function BookDownloadRow() {
+  const ui = useUiText();
+  const { t } = ui;
+  const download = useCloudBookDownload();
+  const panel = download.panel;
+  let detail: string;
+  if (panel.kind === "running") {
+    const progress = panel.progress;
+    const done = progress ? Math.min(progress.index + 1, panel.count) : 1;
+    const percent = progress && progress.batchTotal > 0 ? Math.floor((progress.batchReceived / progress.batchTotal) * 100) : 0;
+    detail = t("cloudSync.download.row.running", { done, count: panel.count, percent });
+  } else if (panel.kind === "detached") {
+    detail = t("cloudSync.download.row.detached");
+  } else if (panel.kind === "result") {
+    detail = t("cloudSync.download.row.last", { title: downloadResultTitle(ui, panel.result) });
+  } else if (panel.kind === "failed") {
+    detail = t("cloudSync.download.title");
+  } else if (download.current === "unknown") {
+    return <SettingsRow icon={ICONS.download} title={t("cloudSync.download.row")} detail={t("cloudSync.download.row.unknown")}
+      onClick={() => void rereadCloudBookDownload()} />;
+  } else {
+    return null;
+  }
+  return <SettingsRow icon={ICONS.download} title={t("cloudSync.download.row")} detail={detail} onClick={expandCloudBookDownload} />;
 }
 
 function formatTime(ms: number): string {
@@ -317,14 +359,24 @@ function Disclosure({ open }: { open: boolean }) {
   return <span className={`about-disclosure${open ? " is-open" : ""}`}>{CHEVRON}</span>;
 }
 
-function ConnectedView({ status }: { status: CloudSyncStatus & { connection: NonNullable<CloudSyncStatus["connection"]> } }) {
+function ConnectedView({
+  status,
+  localBookHashes,
+}: {
+  status: CloudSyncStatus & { connection: NonNullable<CloudSyncStatus["connection"]> };
+  localBookHashes?: string[];
+}) {
   const { t } = useUiText();
   const connection = status.connection;
   const [confirm, setConfirm] = useState<"disconnect" | "identity" | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<CloudSyncFailure | null>(null);
   const [devicesOpen, toggleDevices, devices] = useOpenList<CloudSyncDevice>(cloudSyncNative.devices, status.lastSuccessAtMs);
-  const [booksOpen, toggleBooks, books] = useOpenList<CloudSyncBook>(cloudSyncNative.cloudBooks, status.lastSuccessAtMs);
+  const cloudBooksRevision = `${status.lastSuccessAtMs ?? ""}:${status.cloudOnlyBookCount}`;
+  const [booksOpen, toggleBooks, books] = useOpenList<CloudSyncBook>(cloudSyncNative.cloudBooks, cloudBooksRevision);
+  const uploadState = useCloudBookUpload();
+  const downloadState = useCloudBookDownload();
+  const transferBusy = cloudBookUploadBusy(uploadState) || cloudBookDownloadBusy(downloadState);
   const running = status.phase === "syncing" || status.phase === "queued";
   const identityTrouble = status.lastError?.code === "writer-identity-conflict" || status.lastError?.code === "own-file-unread";
 
@@ -392,13 +444,45 @@ function ConnectedView({ status }: { status: CloudSyncStatus & { connection: Non
         detail={t("cloudSync.cloudBooks.count", { count: status.cloudOnlyBookCount })}
         expanded={booksOpen} trailing={<Disclosure open={booksOpen} />} onClick={toggleBooks} />}
       {status.cloudOnlyBookCount > 0 && booksOpen && <div className="cloud-sync-sublist">
-        <p className="cloud-sync-muted">{t("cloudSync.cloudBooks.note")}</p>
-        {books && books.length > 0 && <ul>{books.map((book) => <li key={book.contentHash}>
-          <strong>{book.title || t("cloudSync.cloudBooks.untitled")}</strong>
-          {book.creator && <small>{book.creator}</small>}
+        <div className="cloud-sync-cloudbooks-head">
+          <p className="cloud-sync-muted">{t("cloudSync.cloudBooks.note")}</p>
+          {books && books.length > 0 && (
+            <button
+              type="button"
+              className="ui-btn is-primary cloud-sync-download-all-btn"
+              disabled={transferBusy}
+              onClick={() => requestCloudBookDownload(books.map((book) => book.contentHash))}
+            >
+              {t("cloudSync.download.all")}
+            </button>
+          )}
+        </div>
+        {books && books.length > 0 && <ul>{books.map((book) => <li key={book.contentHash} className="cloud-sync-cloudbook-row">
+          <div className="cloud-sync-cloudbook-meta">
+            <strong>{book.title || t("cloudSync.cloudBooks.untitled")}</strong>
+            {book.creator && <small>{book.creator}</small>}
+          </div>
+          <button
+            type="button"
+            className="ui-btn cloud-sync-download-one-btn"
+            disabled={transferBusy}
+            onClick={() => requestCloudBookDownload([book.contentHash])}
+          >
+            {t("cloudSync.download.one")}
+          </button>
         </li>)}</ul>}
       </div>}
+      {localBookHashes && localBookHashes.length > 0 && (
+        <SettingsRow
+          icon={ICONS.upload}
+          title={t("cloudSync.upload.allRow")}
+          detail={t("cloudSync.upload.allDetail", { count: localBookHashes.length })}
+          disabled={transferBusy}
+          onClick={() => requestCloudBookUpload(localBookHashes)}
+        />
+      )}
       <BookUploadRow />
+      <BookDownloadRow />
     </div>
 
     <div className="shelf-settings-card cloud-sync-disconnect">
@@ -444,7 +528,7 @@ function DisconnectedProblem({ problem }: { problem: CloudSyncFailure }) {
 }
 
 /** Settings → Sync. `active` is false for the warm-up copy, which must not call native code. */
-export function CloudSyncPanel({ active }: { active: boolean }) {
+export function CloudSyncPanel({ active, localBookHashes }: { active: boolean; localBookHashes?: string[] }) {
   const { t } = useUiText();
   const { status, readError } = useCloudSync();
   useEffect(() => {
@@ -459,7 +543,10 @@ export function CloudSyncPanel({ active }: { active: boolean }) {
     {status && !status.nativeReady && !status.connection && <p className="shelf-settings-error">
       {t(linuxKeyring() ? "cloudSync.unavailable.linux" : "cloudSync.unavailable")}</p>}
     {status && (status.connection
-      ? <ConnectedView status={status as CloudSyncStatus & { connection: NonNullable<CloudSyncStatus["connection"]> }} />
+      ? <ConnectedView
+        status={status as CloudSyncStatus & { connection: NonNullable<CloudSyncStatus["connection"]> }}
+        localBookHashes={localBookHashes}
+      />
       : status.phase === "error" && status.lastError
         ? <DisconnectedProblem problem={status.lastError} />
         : <ConnectForm status={status} />)}
