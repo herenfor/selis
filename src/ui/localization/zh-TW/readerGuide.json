@@ -48,6 +48,6 @@
   "readerGuide.feature.shelf.title": "書架整理與全文檢索",
   "readerGuide.feature.shelf.detail": "支援格狀、清單與立體書架檢視，自訂／智慧書架、手動閱讀狀態、依資料夾／系列／作者／自訂標籤整理，以及跨書全文搜尋與可選自帶 API 的 AI 閱讀助手。",
   "readerGuide.feature.sync.title": "同步、互傳與備份",
-  "readerGuide.feature.sync.detail": "支援 WebDAV 雲端同步、區網互傳、可攜存檔匯入匯出（支援缺書找回）、獨立設定與字型備份，以及 Readest / KOReader 遷移。",
+  "readerGuide.feature.sync.detail": "支援 WebDAV 雲端同步（含手動按需原書備份與還原）、區網互傳、可攜存檔匯入匯出（支援缺書找回）、獨立設定與字型備份，以及 Readest / KOReader 遷移。",
   "readerGuide.feature.sync.detailBasic": "支援匯出與匯入可攜存檔以及獨立設定與字型備份，方便在不同裝置間保留書庫、偏好與閱讀紀錄。"
 }

@@ -54,6 +54,6 @@ export const readerGuide = defineMessages("readerGuide", {
   "readerGuide.feature.shelf.title": "书架整理与全文检索",
   "readerGuide.feature.shelf.detail": "支持网格、列表与立体书架视图，自定义／智能书架、手动阅读状态、按文件夹／系列／作者／自定义标签整理，以及跨书全文搜索与可选自带 API 的 AI 阅读助手。",
   "readerGuide.feature.sync.title": "同步、互传与备份",
-  "readerGuide.feature.sync.detail": "支持 WebDAV 云同步、局域网互传、便携存档导入导出（支持缺书找回）、独立设置与字体备份，以及 Readest / KOReader 迁移。",
+  "readerGuide.feature.sync.detail": "支持 WebDAV 云同步（含手动按需原书备份与恢复）、局域网互传、便携存档导入导出（支持缺书找回）、独立设置与字体备份，以及 Readest / KOReader 迁移。",
   "readerGuide.feature.sync.detailBasic": "支持导出与导入便携存档及独立设置与字体备份，方便在不同设备间保留书库、偏好与阅读记录。",
 });

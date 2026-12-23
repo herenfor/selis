@@ -40,6 +40,16 @@ export const RELEASES_PAGE_URL = "https://github.com/herenfor/selis/releases";
 /** Bundled notes by version. About shows only the installed version's notes. */
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
   {
+    version: "0.4.31",
+    status: "released",
+    releasedOn: "2026-12-23",
+    items: [
+      { category: "new", textKey: "releaseNotes.0.4.31.webdavOriginalBookSync" },
+      { category: "new", textKey: "releaseNotes.0.4.31.webdavMissingRestoreAndResilience" },
+      { category: "fixed", textKey: "releaseNotes.0.4.31.cloudTransferGuardsAndMobilePolish" },
+    ],
+  },
+  {
     version: "0.4.30",
     status: "released",
     releasedOn: "2026-12-22",
