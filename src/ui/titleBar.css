@@ -20,7 +20,7 @@
 /* 沉浸顶栏悬浮于正文上方；固定时参与布局，全屏也尊重用户的选择。 */
 .titlebar-reader.is-floating {
   position: fixed;
-  top: 0;
+  top: var(--user-inset-top, 0px);
   left: 0;
   right: 0;
   z-index: var(--z-ui-mobile-bar);
@@ -59,7 +59,7 @@
 /* 沉浸隐藏时的顶部微感应边缘（0~40px 舒适召唤区） */
 .titlebar-zen-sensor {
   position: fixed;
-  top: 0;
+  top: var(--user-inset-top, 0px);
   left: 0;
   right: 0;
   height: 40px;
@@ -574,14 +574,14 @@
 
 /* ---- Android / mobile shell safe area（AF-1 最小避让，不承担 AF-3 的完整布局） ---- */
 .app[data-shell="mobile"] .titlebar {
-  height: calc(36px + env(safe-area-inset-top));
-  padding-top: env(safe-area-inset-top);
+  height: calc(36px + var(--safe-top));
+  padding-top: var(--safe-top);
 }
 
 /* ---- 手机/平板触摸顶栏：覆盖层显隐，不占正文布局，不触发 EPUB 重排 ---- */
 .titlebar.is-mobile-compact {
   position: fixed;
-  top: env(safe-area-inset-top, 0px);
+  top: var(--safe-top);
   left: 0;
   right: 0;
   height: var(--mobile-reader-topbar, 56px);
@@ -659,7 +659,7 @@
 }
 
 .titlebar.is-mobile-compact.tools-hidden {
-  transform: translateY(calc(-100% - env(safe-area-inset-top, 0px)));
+  transform: translateY(calc(-100% - var(--safe-top)));
   opacity: 0;
   pointer-events: none;
   visibility: hidden;
@@ -698,8 +698,8 @@
   top: auto;
   left: auto;
   right: auto;
-  height: calc(var(--mobile-reader-topbar, 56px) + env(safe-area-inset-top, 0px));
-  padding: env(safe-area-inset-top, 0px) 8px 0 8px;
+  height: calc(var(--mobile-reader-topbar, 56px) + var(--safe-top));
+  padding: var(--safe-top) 8px 0 8px;
   box-shadow: none;
 }
 

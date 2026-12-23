@@ -48,6 +48,11 @@
   --shelf-card-hover-shadow: 0 10px 22px -2px rgba(0, 0, 0, 0.12), 0 3px 6px -1px rgba(0, 0, 0, 0.05);
   --shelf-input-bg: rgba(0, 0, 0, 0.04);
   --shelf-badge-bg: rgba(0, 0, 0, 0.65);
+  /* 用户可调的额外上下留白，叠加在系统安全区之上，默认值 0 不改变既有布局 (#59)。 */
+  --user-inset-top: 0px;
+  --user-inset-bottom: 0px;
+  --safe-top: calc(env(safe-area-inset-top, 0px) + var(--user-inset-top, 0px));
+  --safe-bottom: calc(env(safe-area-inset-bottom, 0px) + var(--user-inset-bottom, 0px));
 }
 
 .app {
@@ -272,6 +277,12 @@ select option {
   color: var(--fg);
 }
 
+/* 桌面端将用户额外上下留白统一作用于外壳，书架与阅读器同步生效且不与移动端重复叠加 (#59)。 */
+.app:not([data-mobile-chrome="true"]) {
+  padding-top: var(--user-inset-top, 0px);
+  padding-bottom: var(--user-inset-bottom, 0px);
+}
+
 .app.is-fullscreen {
   width: 100%;
   height: 100%;
@@ -300,7 +311,7 @@ select option {
 
 /* EPUB 拖到文件夹卡片上：撤掉整屏遮罩，卡片自身高亮，底部只留一枚去向提示。 */
 .app.drag-active.drag-to-folder::after {
-  inset: auto auto calc(32px + env(safe-area-inset-bottom, 0px)) 50%;
+  inset: auto auto calc(32px + var(--safe-bottom)) 50%;
   transform: translateX(-50%);
   max-width: calc(100vw - 48px);
   padding: 10px 18px;
@@ -2939,12 +2950,12 @@ select option {
 /* 触摸阅读页：提示统一浮在底部工具栏之上，不盖住进度/状态行。 */
 .app[data-mobile-reader="true"] .shelf-toast,
 .app[data-mobile-reader="true"] .reader-bookmark-toast {
-  bottom: calc(var(--mobile-reader-bottombar, 124px) + env(safe-area-inset-bottom, 0px) + 12px);
+  bottom: calc(var(--mobile-reader-bottombar, 124px) + var(--safe-bottom) + 12px);
 }
 
 /* 书签和笔记的撤销条在手机上同样让开底栏（ER-0180）。 */
 .app[data-mobile-reader="true"] .reader-undo-pill {
-  bottom: calc(var(--mobile-reader-bottombar, 124px) + env(safe-area-inset-bottom, 0px) + 12px);
+  bottom: calc(var(--mobile-reader-bottombar, 124px) + var(--safe-bottom) + 12px);
 }
 
 /* ---- 书签状态轻量反馈弹窗（底部居中微光毛玻璃胶囊浮层） ---- */
@@ -4636,7 +4647,7 @@ select option {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: calc(24px + env(safe-area-inset-top, 0px)) calc(24px + env(safe-area-inset-right, 0px)) calc(24px + env(safe-area-inset-bottom, 0px)) calc(24px + env(safe-area-inset-left, 0px));
+  padding: calc(24px + var(--safe-top)) calc(24px + env(safe-area-inset-right, 0px)) calc(24px + var(--safe-bottom)) calc(24px + env(safe-area-inset-left, 0px));
   animation: var(--scrim-enter);
 }
 
@@ -4828,11 +4839,11 @@ select option {
 .app[data-mobile-reader="true"] {
   --mobile-reader-topbar: 56px;
   --mobile-reader-bottombar: 112px;
-  --reader-raised-bottom: calc(env(safe-area-inset-bottom, 0px) + var(--mobile-reader-bottombar) + 10px);
+  --reader-raised-bottom: calc(var(--safe-bottom) + var(--mobile-reader-bottombar) + 10px);
   --phone-search-nav-height: 52px;
   box-sizing: border-box;
-  padding-top: env(safe-area-inset-top, 0px);
-  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-top: var(--safe-top);
+  padding-bottom: var(--safe-bottom);
 }
 
 /* 工具层浮在正文之上，不再为它常驻预留上下空白：沉浸时版心用满屏高，
@@ -4843,7 +4854,7 @@ select option {
 
 /* 手机/平板新书架按实际可用宽度重排，不强制固定列数；底边距统一避让系统导航栏/手势条。 */
 .app[data-mobile-chrome="true"] .shelf-view {
-  --shelf-view-pad-bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+  --shelf-view-pad-bottom: calc(24px + var(--safe-bottom));
   padding: 0 28px var(--shelf-view-pad-bottom) 12px;
   scroll-padding-bottom: var(--shelf-view-pad-bottom);
   /* 安卓 WebView 不支持 scrollbar-width，滑动时右缘会冒出滚动条：滚动区向右多伸 16px，
@@ -5272,7 +5283,7 @@ select option {
 
 /* 底部操作栏留出位置，最后一排书不被盖住（覆盖手机与安卓平板）。 */
 .app[data-mobile-chrome="true"] .shelf-view.selection-mode {
-  --shelf-view-pad-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+  --shelf-view-pad-bottom: calc(96px + var(--safe-bottom));
   padding-bottom: var(--shelf-view-pad-bottom);
   scroll-padding-bottom: var(--shelf-view-pad-bottom);
 }
@@ -5312,12 +5323,12 @@ select option {
   position: fixed;
   left: 0;
   right: 0;
-  bottom: calc(env(safe-area-inset-bottom, 0px) + var(--ime-bottom, 0px));
+  bottom: calc(var(--safe-bottom) + var(--ime-bottom, 0px));
   z-index: calc(var(--z-ui-opening) + 1);
   display: flex;
   flex-direction: column;
   gap: 4px;
-  max-height: calc(var(--visual-viewport-height, 100vh) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 24px);
+  max-height: calc(var(--visual-viewport-height, 100vh) - var(--safe-top) - var(--safe-bottom) - 24px);
   padding: 12px 12px 12px;
   background: color-mix(in srgb, var(--panel-surface) 96%, transparent);
   color: var(--fg);
@@ -5367,7 +5378,7 @@ select option {
 /* 工具栏隐藏时保留一个有语义、可键盘/TalkBack 触达的唤出入口；不覆盖正文交互层。 */
 .reader-tools-reveal {
   position: fixed;
-  top: calc(env(safe-area-inset-top, 0px) + 6px);
+  top: calc(var(--safe-top) + 6px);
   right: 8px;
   z-index: calc(var(--z-ui-mobile-bar) + 20);
   min-width: 44px;
@@ -5403,7 +5414,7 @@ select option {
   position: fixed;
   top: auto;
   right: 0;
-  bottom: calc(env(safe-area-inset-bottom, 0px) + var(--ime-bottom, 0px));
+  bottom: calc(var(--safe-bottom) + var(--ime-bottom, 0px));
   left: 0;
   width: auto;
   max-width: none;
@@ -5424,9 +5435,9 @@ select option {
 }
 
 .app[data-mobile-chrome="true"] .search-panel {
-  top: calc(var(--visual-viewport-top, 0px) + (var(--visual-viewport-height, 100vh) + env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)) / 2);
-  height: min(560px, calc(var(--visual-viewport-height, 100vh) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 24px));
-  max-height: calc(var(--visual-viewport-height, 100vh) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 24px);
+  top: calc(var(--visual-viewport-top, 0px) + (var(--visual-viewport-height, 100vh) + var(--safe-top) - var(--safe-bottom)) / 2);
+  height: min(560px, calc(var(--visual-viewport-height, 100vh) - var(--safe-top) - var(--safe-bottom) - 24px));
+  max-height: calc(var(--visual-viewport-height, 100vh) - var(--safe-top) - var(--safe-bottom) - 24px);
 }
 
 /* 触摸面板内关键动作至少 44px 命中区；分段按钮在 controls.css 里用伪元素补命中区。 */
@@ -5631,15 +5642,15 @@ select option {
 
 .app[data-mobile-chrome="true"] .log-panel {
   top: auto;
-  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  bottom: calc(12px + var(--safe-bottom));
   left: 12px;
   right: 12px;
   width: auto;
-  max-height: min(82vh, calc(var(--visual-viewport-height, 100vh) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 24px));
+  max-height: min(82vh, calc(var(--visual-viewport-height, 100vh) - var(--safe-top) - var(--safe-bottom) - 24px));
   height: auto;
   border-radius: var(--r-xl);
   transform: none;
-  --sheet-y: calc(100% + 12px + env(safe-area-inset-bottom, 0px));
+  --sheet-y: calc(100% + 12px + var(--safe-bottom));
   animation: var(--sheet-enter);
 }
 
@@ -5856,7 +5867,7 @@ select option {
   top: auto !important;
   left: 0 !important;
   right: 0 !important;
-  bottom: calc(env(safe-area-inset-bottom, 0px) + var(--ime-bottom, 0px)) !important;
+  bottom: calc(var(--safe-bottom) + var(--ime-bottom, 0px)) !important;
   width: auto !important;
   /* 与 Aa 主面板同高：上方正文照样露出，选字体时就能看到效果；列表在面板内滚动。 */
   height: min(var(--aa-sheet-height, 404px), calc(var(--visual-viewport-height, 100vh) * 0.9)) !important;
@@ -6066,19 +6077,19 @@ select option {
 .app[data-mobile-chrome="true"] .sidebar-drawer.is-docked {
   top: 0;
   bottom: 0;
-  padding-top: env(safe-area-inset-top, 0px);
-  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-top: var(--safe-top);
+  padding-bottom: var(--safe-bottom);
 }
 
 .app[data-mobile-chrome="true"] .sidebar-drawer.is-overlay:not(.is-compact) {
-  top: calc(env(safe-area-inset-top, 0px) + 14px);
-  bottom: calc(env(safe-area-inset-bottom, 0px) + 14px);
+  top: calc(var(--safe-top) + 14px);
+  bottom: calc(var(--safe-bottom) + 14px);
 }
 
 /* 手机：与平板同一左侧浮岛语言，右侧留出遮罩可点关闭。 */
 .app[data-mobile-chrome="true"] .sidebar-drawer.is-compact.is-overlay {
-  top: calc(env(safe-area-inset-top, 0px) + 8px);
-  bottom: calc(env(safe-area-inset-bottom, 0px) + 8px);
+  top: calc(var(--safe-top) + 8px);
+  bottom: calc(var(--safe-bottom) + 8px);
   left: 8px;
   right: auto;
   width: min(340px, calc(100vw - 52px));
@@ -6223,9 +6234,9 @@ select option {
   top: auto;
   left: 0;
   right: 0;
-  bottom: calc(env(safe-area-inset-bottom, 0px) + var(--ime-bottom, 0px));
+  bottom: calc(var(--safe-bottom) + var(--ime-bottom, 0px));
   width: auto;
-  height: min(92vh, calc(var(--visual-viewport-height, 100vh) - env(safe-area-inset-top, 0px) - 12px));
+  height: min(92vh, calc(var(--visual-viewport-height, 100vh) - var(--safe-top) - 12px));
   max-height: none;
   border-radius: var(--r-xl) var(--r-xl) 0 0;
   border-bottom: none;

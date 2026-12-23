@@ -134,4 +134,9 @@ export const shelfSettings = defineMessages("shelfSettings", {
   "shelfSettings.footerProgress.default": { zh: "默认", max: 8 },
   "shelfSettings.footerProgress.remainingPages": { zh: "剩余页数", max: 10 },
   "shelfSettings.footerProgress.remainingChars": { zh: "剩余字数", max: 10 },
+  "shelfSettings.screenInsets.title": { zh: "上下间距调整", note: "Settings > Reading: extra top/bottom clearance on top of automatic system safe-area insets.", max: 14 },
+  "shelfSettings.screenInsets.top": { zh: "顶部额外间距", max: 12 },
+  "shelfSettings.screenInsets.bottom": { zh: "底部额外间距", max: 12 },
+  "shelfSettings.screenInsets.reset": { zh: "重置", max: 8 },
+  "shelfSettings.screenInsets.detail": { zh: "在系统安全区适配之外叠加额外留白，书架与阅读界面同时生效，用于避让状态栏、刘海或导航键遮挡。" },
 });

@@ -11,7 +11,7 @@
    useShelfReturn can sample it without DOM mutations. .app does not scroll,
    so scroll-padding-top is inert while resolving env() to computed pixels. */
 .app[data-mobile-chrome="true"] {
-  scroll-padding-top: env(safe-area-inset-top, 0px);
+  scroll-padding-top: var(--safe-top);
 }
 
 .shelf-stack.is-preparing,

@@ -25,7 +25,8 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  flex-shrink: 0;
+  min-width: 0;
+  flex-shrink: 1;
 }
 
 .shelf-logo-badge {
@@ -49,6 +50,17 @@
   font-weight: 700;
   letter-spacing: -0.02em;
   color: var(--fg, #1f2937);
+}
+
+/* 可用宽度不足以完整容纳一个全角汉字时，仅保留书架图标，杜绝半字裁切 (#60)。 */
+.shelf-brand-zone-zen[data-title-hidden="true"] .shelf-brand-title,
+.shelf-brand-zone-zen[data-title-hidden="true"] .shelf-space-switch > .shelf-svg-icon {
+  display: none;
+}
+
+.shelf-brand-zone-zen[data-title-hidden="true"] .shelf-space-switch {
+  gap: 0;
+  padding: 4px;
 }
 
 /* 书架切换器（ER-0044，日后多书架共用）：标题本身是按钮，菜单左对齐展开。
@@ -1574,7 +1586,7 @@
 }
 
 .app[data-mobile-chrome="true"] .shelf-table-hscroll {
-  bottom: calc(-1 * var(--shelf-view-pad-bottom, 0px) + env(safe-area-inset-bottom, 0px));
+  bottom: calc(-1 * var(--shelf-view-pad-bottom, 0px) + var(--safe-bottom));
 }
 
 /* Cover column: the largest thumbnail (comfortable, 40px) or the header
@@ -1950,7 +1962,7 @@
 
 .shelf-floating-batch-dock {
   position: fixed;
-  bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+  bottom: calc(24px + var(--safe-bottom));
   left: 50%;
   transform: translateX(-50%);
   width: max-content;
@@ -2079,11 +2091,11 @@
 
 /* 平板等非紧凑移动外壳：书架上方不再有桌面标题栏，书架头自行让出状态栏。 */
 .app[data-shell="mobile"][data-mobile-chrome="true"]:not([data-layout="compact"]) .shelf-head-zen {
-  padding-top: calc(12px + max(env(safe-area-inset-top, 0px), var(--shelf-return-safe-top, 0px)));
+  padding-top: calc(12px + max(var(--safe-top), var(--shelf-return-safe-top, 0px)));
 }
 
 .app[data-mobile-chrome="true"][data-layout="compact"] .shelf-head-zen {
-  padding-top: calc(8px + max(env(safe-area-inset-top, 0px), var(--shelf-return-safe-top, 0px)));
+  padding-top: calc(8px + max(var(--safe-top), var(--shelf-return-safe-top, 0px)));
   padding-bottom: 6px;
   padding-left: 12px;
   padding-right: 12px;
@@ -2451,13 +2463,13 @@
   left: 12px;
   right: 12px;
   width: auto;
-  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  bottom: calc(12px + var(--safe-bottom));
   transform: none;
   /* r-lg buttons 4px inside an r-xl bar: concentric. */
   padding: 4px;
   gap: 0;
   border-radius: var(--r-xl);
-  --sheet-y: calc(100% + 12px + env(safe-area-inset-bottom, 0px));
+  --sheet-y: calc(100% + 12px + var(--safe-bottom));
   animation: var(--sheet-enter);
 }
 
@@ -2513,7 +2525,7 @@
 /* 拖书时的文件夹落点条：贴顶浮出，横向可滚，悬停的文件夹高亮。 */
 .shelf-drag-folder-strip {
   position: fixed;
-  top: calc(env(safe-area-inset-top, 0px) + 8px);
+  top: calc(var(--safe-top) + 8px);
   left: 12px;
   right: 12px;
   z-index: var(--z-ui-folder-drag);
@@ -2582,7 +2594,7 @@
 }
 
 .shelf-drag-folder-strip.is-drag-out {
-  top: calc(8px + max(env(safe-area-inset-top, 0px), var(--shelf-return-safe-top, 0px)));
+  top: calc(8px + max(var(--safe-top), var(--shelf-return-safe-top, 0px)));
   width: fit-content;
   max-width: calc(100% - 24px);
   box-sizing: border-box;
@@ -3196,7 +3208,7 @@
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
-  padding: 0 8px calc(10px + env(safe-area-inset-bottom, 0px));
+  padding: 0 8px calc(10px + var(--safe-bottom));
   border-radius: var(--r-lg) var(--r-lg) 0 0;
   background: var(--panel-bg);
   color: var(--fg);

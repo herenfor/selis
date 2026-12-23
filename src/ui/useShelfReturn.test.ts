@@ -293,8 +293,8 @@ describe("return transition stylesheet", () => {
 
   it("exposes live safe-area-inset-top on the mobile root and floors mobile shelf headers during return", () => {
     const mobileRoot = declarationsFor(css, '.app[data-mobile-chrome="true"]');
-    expect(mobileRoot).toContain("scroll-padding-top: env(safe-area-inset-top, 0px)");
-    expect(shelfZen).toContain("max(env(safe-area-inset-top, 0px), var(--shelf-return-safe-top, 0px))");
+    expect(mobileRoot).toContain("scroll-padding-top: var(--safe-top)");
+    expect(shelfZen).toContain("max(var(--safe-top), var(--shelf-return-safe-top, 0px))");
   });
 
   it("keeps the preparing stack decodable and the covering stack above every reader layer", () => {

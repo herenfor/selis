@@ -100,7 +100,7 @@
   color: var(--rl-ink);
   overflow-x: hidden;
   overflow-y: auto;
-  padding-bottom: calc(36px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(36px + var(--safe-bottom));
 }
 
 .reading-letter-page[data-paper="sepia"] {
@@ -941,7 +941,7 @@
 .rl-modal-foot {
   border-bottom: 0;
   border-top: var(--hairline) solid var(--rl-line);
-  padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(12px + var(--safe-bottom));
 }
 
 .rl-modal-foot small {

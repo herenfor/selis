@@ -896,7 +896,7 @@
     max-height: calc(var(--visual-viewport-height, 100vh) - 24px);
     border-width: 1px 0 0;
     border-radius: var(--r-xl) var(--r-xl) 0 0;
-    padding-bottom: env(safe-area-inset-bottom, 0px);
+    padding-bottom: var(--safe-bottom);
     animation: var(--sheet-enter);
   }
 

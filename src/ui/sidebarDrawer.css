@@ -76,8 +76,8 @@
 /* 浮动微浮岛模式（Overlay - 用户原版设计弹窗模式） */
 .sidebar-drawer.is-overlay {
   position: fixed;
-  top: 48px;
-  bottom: 18px;
+  top: calc(48px + var(--user-inset-top, 0px));
+  bottom: calc(18px + var(--user-inset-bottom, 0px));
   z-index: var(--z-ui-drawer);
   border: var(--hairline) solid var(--panel-border);
   border-radius: var(--r-xl);
@@ -120,8 +120,8 @@
 /* 固定驻留模式（Docked Pin） */
 .sidebar-drawer.is-docked {
   position: fixed;
-  top: 38px;
-  bottom: 0;
+  top: calc(38px + var(--user-inset-top, 0px));
+  bottom: var(--user-inset-bottom, 0px);
   z-index: var(--z-ui-docked);
   width: var(--sidebar-dock-width, 320px);
   box-shadow: none;
@@ -902,8 +902,8 @@
 
 /* ---- 手机紧凑抽屉：覆盖层不占正文，安全区与 IME 由外层统一处理 ---- */
 .sidebar-drawer.is-compact.is-overlay {
-  top: env(safe-area-inset-top, 0px);
-  bottom: env(safe-area-inset-bottom, 0px);
+  top: var(--safe-top);
+  bottom: var(--safe-bottom);
   left: 0;
   right: 0;
   width: 100%;

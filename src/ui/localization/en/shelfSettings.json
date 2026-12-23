@@ -126,5 +126,10 @@
   "shelfSettings.footerProgress": "Footer progress",
   "shelfSettings.footerProgress.default": "Default",
   "shelfSettings.footerProgress.remainingPages": "Pages left",
-  "shelfSettings.footerProgress.remainingChars": "Chars left"
+  "shelfSettings.footerProgress.remainingChars": "Chars left",
+  "shelfSettings.screenInsets.title": "Top & bottom insets",
+  "shelfSettings.screenInsets.top": "Extra top inset",
+  "shelfSettings.screenInsets.bottom": "Extra bottom inset",
+  "shelfSettings.screenInsets.reset": "Reset",
+  "shelfSettings.screenInsets.detail": "Adds extra clearance on top of automatic system safe-area insets for both the shelf and reader to avoid notches, status bars, or navigation keys."
 }

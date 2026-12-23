@@ -15,6 +15,7 @@ import { SettingsSwitchRow } from "./settingsRows";
 import { Segmented } from "./controls/Segmented";
 import { SELECTION_SEARCH_ENGINES, useSelectionSearchEngine } from "./selectionSearch";
 import { FOOTER_PROGRESS_DISPLAYS, useFooterProgressDisplay } from "../features/reader-chrome/footerProgressDisplay";
+import { ScreenInsetsSection } from "./ScreenInsetsControl";
 
 /** Reading preferences shared by Settings › Reading on the shelf and the in-reader layer. */
 export interface ReadingSettingsProps {
@@ -79,6 +80,7 @@ export function useReadingSettingsTitles(props: ReadingSettingsProps): string[] 
   if (props.batteryIndicatorEnabled !== undefined && props.onBatteryIndicatorChange) titles.push(t("shelfMenu.battery"));
   if (props.returnPromptAutoHide !== undefined && props.onReturnPromptAutoHideChange) titles.push(t("shelfMenu.returnPromptAutoHide"));
   if (props.titlebarAutoHide !== undefined && props.onTitlebarAutoHideChange) titles.push(t("shelfMenu.titlebarAutoHide"));
+  titles.push(t("shelfSettings.screenInsets.title"));
   return titles;
 }
 
@@ -218,6 +220,7 @@ export function ReadingSettingsContent(props: ReadingSettingsProps) {
       </div>
       {switches.length > 0 && <div className="shelf-settings-card is-list">{switches}</div>}
     </section>
+    <ScreenInsetsSection />
     <section className="shelf-settings-group">
       <div className="shelf-settings-group-head">
         <span className="shelf-settings-group-label">{t("shelfSettings.group.selection")}</span>

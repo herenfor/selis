@@ -486,11 +486,11 @@ describe("第三步补修：书架触摸长按与子菜单 Back", () => {
     const shelfZenCss = readFileSync(resolve(process.cwd(), "src/ui/shelfZen.css"), "utf8");
     const shelfSettingsCss = readFileSync(resolve(process.cwd(), "src/ui/shelfSettings.css"), "utf8");
 
-    // 1. Mobile shelf view (covering both grid and list views) pads bottom with safe-area-inset-bottom.
+    // 1. Mobile shelf view (covering both grid and list views) pads bottom with safe-area-inset-bottom + user inset (--safe-bottom).
     const mobileShelfView = stylesCss.slice(stylesCss.indexOf('.app[data-mobile-chrome="true"] .shelf-view {'));
-    expect(mobileShelfView.slice(0, 320)).toContain("--shelf-view-pad-bottom: calc(24px + env(safe-area-inset-bottom, 0px))");
+    expect(mobileShelfView.slice(0, 320)).toContain("--shelf-view-pad-bottom: calc(24px + var(--safe-bottom))");
     const batchDock = shelfZenCss.slice(shelfZenCss.indexOf(".shelf-floating-batch-dock {"));
-    expect(batchDock.slice(0, 200)).toContain("bottom: calc(24px + env(safe-area-inset-bottom, 0px))");
+    expect(batchDock.slice(0, 200)).toContain("bottom: calc(24px + var(--safe-bottom))");
 
     // 2. Mobile list view displays full author line and hides series/tag meta so series never obscures author.
     const mobileAuthor = stylesCss.slice(stylesCss.indexOf('.app[data-mobile-chrome="true"] .shelf-table-title-author {'));

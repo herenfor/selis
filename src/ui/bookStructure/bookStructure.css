@@ -241,7 +241,7 @@
 }
 
 .app[data-mobile-reader="true"] .book-structure-banner {
-  top: calc(var(--mobile-reader-topbar, 56px) + env(safe-area-inset-top, 0px));
+  top: calc(var(--mobile-reader-topbar, 56px) + var(--safe-top));
 }
 
 .book-structure-banner-icon {

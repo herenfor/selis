@@ -425,8 +425,8 @@
   display: flex;
   flex-direction: column;
   width: 100%;
-  padding-top: env(safe-area-inset-top, 0px);
-  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-top: var(--safe-top);
+  padding-bottom: var(--safe-bottom);
   box-sizing: border-box;
   background: var(--panel-surface);
   color: var(--fg);
@@ -685,10 +685,10 @@
   bottom: var(--ime-bottom, 0px);
   width: auto;
   max-width: none;
-  max-height: min(86vh, calc(var(--visual-viewport-height, 100vh) - env(safe-area-inset-top, 0px) - 12px));
+  max-height: min(86vh, calc(var(--visual-viewport-height, 100vh) - var(--safe-top) - 12px));
   border-radius: var(--r-xl) var(--r-xl) 0 0;
   border-bottom: 0;
-  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-bottom: var(--safe-bottom);
   animation: var(--sheet-enter);
 }
 
@@ -1191,7 +1191,7 @@
   max-height: 82vh;
   border-radius: var(--r-xl) var(--r-xl) 0 0;
   border-bottom: 0;
-  padding-bottom: max(12px, env(safe-area-inset-bottom, 0px));
+  padding-bottom: max(12px, var(--safe-bottom));
   animation: var(--sheet-enter);
 }
 
@@ -1221,7 +1221,7 @@
     max-height: 82vh;
     border-radius: var(--r-xl) var(--r-xl) 0 0;
     border-bottom: 0;
-    padding-bottom: max(12px, env(safe-area-inset-bottom, 0px));
+    padding-bottom: max(12px, var(--safe-bottom));
     animation: var(--sheet-enter);
   }
 
@@ -1358,8 +1358,8 @@
   z-index: var(--z-ui-page);
   display: flex;
   flex-direction: column;
-  padding-top: env(safe-area-inset-top, 0px);
-  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-top: var(--safe-top);
+  padding-bottom: var(--safe-bottom);
   box-sizing: border-box;
   background: var(--bg);
   color: var(--fg);
@@ -1409,3 +1409,68 @@
 
 .reader-text-encoding .shelf-settings-row-text small { white-space: normal; }
 .reader-text-encoding select { flex: 0 1 auto; min-width: 0; max-width: 42%; }
+
+/* 上下间距调整滑块行 (#59) */
+.screen-insets-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.screen-inset-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.screen-inset-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: var(--fs-body);
+}
+
+.screen-inset-value {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  font-size: var(--fs-caption);
+}
+
+.screen-inset-row-ctrl {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.screen-inset-slider {
+  flex: 1;
+  min-width: 0;
+}
+
+.screen-inset-step-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: var(--ui-control-bg, color-mix(in srgb, var(--fg) 6%, transparent));
+  color: var(--fg);
+  font-size: var(--fs-title);
+  line-height: 1;
+  cursor: pointer;
+}
+
+.screen-inset-step-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.app[data-touch-ui="true"] .screen-inset-step-btn {
+  width: 36px;
+  height: 36px;
+}

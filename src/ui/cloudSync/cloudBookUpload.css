@@ -330,7 +330,7 @@
     position: relative;
     width: 100%;
     max-height: calc(var(--visual-viewport-height, 100vh) - 24px);
-    padding: 22px 16px calc(18px + env(safe-area-inset-bottom, 0px));
+    padding: 22px 16px calc(18px + var(--safe-bottom));
     border-width: 1px 0 0;
     border-radius: var(--r-xl) var(--r-xl) 0 0;
     animation: var(--sheet-enter);
@@ -351,14 +351,14 @@
   .cloud-upload-float {
     left: 12px;
     right: 12px;
-    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(12px + var(--safe-bottom));
     width: auto;
     border-radius: var(--r-lg);
   }
 
   /* The phone dock is two rows of icon buttons. */
   .app:has(.shelf-floating-batch-dock) .cloud-upload-float {
-    bottom: calc(152px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(152px + var(--safe-bottom));
   }
 
   /* Full-screen settings already show the live transfer row; keep the bottom

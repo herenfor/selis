@@ -19,7 +19,7 @@
 
 .reader-return.is-phone {
   left: 50%;
-  bottom: calc(env(safe-area-inset-bottom, 0px) + 20px);
+  bottom: calc(var(--safe-bottom) + 20px);
   transform: translateX(-50%); /* the toast's rise animates translate */
 }
 
@@ -46,7 +46,7 @@
   --reader-return-dock-left: 0px;
   --reader-return-dock-right: 0px;
   left: 20px;
-  bottom: 56px;
+  bottom: calc(56px + var(--user-inset-bottom, 0px));
   max-width: calc(100vw - 24px - var(--reader-return-dock-left) - var(--reader-return-dock-right));
   transform: translate3d(var(--reader-return-dock-left), 0, 0);
   transition: transform var(--ui-dock) var(--ease-emphasized);

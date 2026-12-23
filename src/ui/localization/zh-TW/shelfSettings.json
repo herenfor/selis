@@ -126,5 +126,10 @@
   "shelfSettings.footerProgress": "底欄進度顯示",
   "shelfSettings.footerProgress.default": "預設",
   "shelfSettings.footerProgress.remainingPages": "剩餘頁數",
-  "shelfSettings.footerProgress.remainingChars": "剩餘字數"
+  "shelfSettings.footerProgress.remainingChars": "剩餘字數",
+  "shelfSettings.screenInsets.title": "上下間距調整",
+  "shelfSettings.screenInsets.top": "頂部額外間距",
+  "shelfSettings.screenInsets.bottom": "底部額外間距",
+  "shelfSettings.screenInsets.reset": "重設",
+  "shelfSettings.screenInsets.detail": "在系統安全區適配之外疊加額外留白，書架與閱讀介面同時生效，用於避讓狀態列、瀏海或導覽鍵遮擋。"
 }

@@ -297,7 +297,7 @@
 .app[data-mobile-chrome="true"][data-layout="compact"] .aa-popover {
   top: auto;
   right: 0;
-  bottom: calc(env(safe-area-inset-bottom, 0px) + var(--ime-bottom, 0px));
+  bottom: calc(var(--safe-bottom) + var(--ime-bottom, 0px));
   left: 0;
   width: auto;
   max-width: none;
@@ -346,7 +346,7 @@
 
 @media (max-height: 480px) {
   .app[data-mobile-chrome="true"][data-layout="compact"] .aa-popover {
-    top: env(safe-area-inset-top, 0px);
+    top: var(--safe-top);
     bottom: var(--ime-bottom, 0px);
     max-height: none;
     height: auto;
@@ -701,7 +701,7 @@
 
 /* Bottom margin: the card moves to the top so the edge being set stays visible. */
 .app[data-mobile-chrome="true"][data-layout="compact"] .aa-popover[data-slider-focus="margin-bottom"] {
-  top: calc(env(safe-area-inset-top, 0px) + 12px);
+  top: calc(var(--safe-top) + 12px);
   bottom: auto;
 }
 

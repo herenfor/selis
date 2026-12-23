@@ -1,12 +1,14 @@
 import "./styles.css";
 import { bootstrapApp } from "./appBootstrap";
 import { applyUiMotion, readUiMotion } from "./ui/motionPreference";
+import { applyScreenInsets, readScreenInsets } from "./ui/screenInsets";
 import { installMenuEdgeFades } from "./ui/scrollEdgeFade";
 import { installBrowserContextMenuPolicy } from "./platform/browserContextMenu";
 import { CHROME_PRESS_SELECTOR, installPressFeedback } from "./ui/controls/pressFeedback";
 
-// Before the first paint, so a reduced-motion user never sees full animations.
+// Before the first paint, so reduced-motion and user safe-area insets never flash.
 applyUiMotion(readUiMotion());
+applyScreenInsets(readScreenInsets());
 
 const root = document.getElementById("root");
 if (root) {

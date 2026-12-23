@@ -2,7 +2,7 @@
 .native-import-pill {
   position: fixed;
   left: 50%;
-  bottom: calc(18px + env(safe-area-inset-bottom));
+  bottom: calc(18px + var(--safe-bottom));
   transform: translateX(-50%);
   z-index: calc(var(--z-ui-system) + 200);
   box-sizing: border-box;

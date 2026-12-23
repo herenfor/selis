@@ -248,15 +248,15 @@ describe("SelectionExplainPopover", () => {
 
     const css = readFileSync(new URL("./byokAi.css", import.meta.url), "utf8");
     const mobileDrawerRule = css.slice(css.indexOf('.app[data-mobile-chrome="true"] .byok-ai-drawer'));
-    expect(mobileDrawerRule).toContain("bottom: calc(env(safe-area-inset-bottom, 0px) + var(--ime-bottom, 0px))");
+    expect(mobileDrawerRule).toContain("bottom: calc(var(--safe-bottom) + var(--ime-bottom, 0px))");
     expect(mobileDrawerRule).toContain("var(--visual-viewport-height, 100vh)");
-    expect(mobileDrawerRule).toContain("env(safe-area-inset-top, 0px)");
-    expect(mobileDrawerRule).toContain("--sheet-y: calc(100% + env(safe-area-inset-bottom, 0px))");
+    expect(mobileDrawerRule).toContain("var(--safe-top)");
+    expect(mobileDrawerRule).toContain("--sheet-y: calc(100% + var(--safe-bottom))");
 
     const mobileExplainRule = css.slice(css.indexOf('.app[data-mobile-chrome="true"] .byok-explain-popover'));
-    expect(mobileExplainRule).toContain("bottom: calc(env(safe-area-inset-bottom, 0px) + var(--ime-bottom, 0px))");
+    expect(mobileExplainRule).toContain("bottom: calc(var(--safe-bottom) + var(--ime-bottom, 0px))");
     expect(mobileExplainRule).toContain("var(--visual-viewport-height, 100vh)");
-    expect(mobileExplainRule).toContain("env(safe-area-inset-top, 0px)");
+    expect(mobileExplainRule).toContain("var(--safe-top)");
     expect(mobileExplainRule).not.toContain("!important");
     expect(css).toContain("top: var(--explain-top, 12px);");
     expect(css).toContain("max-height: var(--explain-max-height,");

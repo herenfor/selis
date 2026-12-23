@@ -131,7 +131,7 @@
     transform: none;
     transform-origin: bottom center;
     width: 100%;
-    height: calc(var(--visual-viewport-height, 100dvh) - max(12px, env(safe-area-inset-top, 0px)));
+    height: calc(var(--visual-viewport-height, 100dvh) - max(12px, var(--safe-top)));
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr) auto auto auto;
     border-radius: var(--r-lg) var(--r-lg) 0 0;
@@ -152,7 +152,7 @@
   .share-fit-mobile { display: block; padding: 0 12px 6px; }
   .share-sheet .share-actions {
     flex-wrap: nowrap;
-    padding: 8px 12px calc(10px + env(safe-area-inset-bottom, 0px));
+    padding: 8px 12px calc(10px + var(--safe-bottom));
   }
   .share-action { flex: 1 1 0; min-height: 42px; padding: 0 6px; }
   .share-action.is-primary { flex: 1.15 1 0; margin: 0; }
@@ -174,7 +174,7 @@
   .share-recent { top: 6px; }
   .share-stage { padding: 4px 12px 9px; }
   .share-stage[data-long] .share-canvas { width: min(260px, 100%); }
-  .share-actions { padding: 5px 12px calc(5px + env(safe-area-inset-bottom, 0px)); }
+  .share-actions { padding: 5px 12px calc(5px + var(--safe-bottom)); }
   .share-action { min-height: 32px; }
 }
 
