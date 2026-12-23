@@ -598,7 +598,7 @@ pub async fn cloud_sync_get_status(app: AppHandle) -> Result<Status> {
     Ok(result)
 }
 
-fn ensure_interactive_foreground(app: &AppHandle) {
+pub(super) fn ensure_interactive_foreground(app: &AppHandle) {
     let manager = app.state::<CloudSyncManager>();
     let current = *manager.activity.borrow();
     if !current.foreground {

@@ -3559,13 +3559,17 @@ export function ShelfView(props: ShelfViewProps) {
             <p className="shelf-confirm-body">
               {t("cloudSync.download.missingDialog.body", { title: missingBookChoice.title || missingBookChoice.fileName })}
             </p>
-            <div className="shelf-confirm-actions">
+            <div className="shelf-confirm-choices">
               <button
                 type="button"
-                className="ui-btn"
-                onClick={() => setMissingBookChoice(null)}
+                className="ui-btn is-primary"
+                onClick={() => {
+                  const hash = missingBookChoice.contentHash ?? missingBookChoice.id;
+                  setMissingBookChoice(null);
+                  requestCloudBookDownload([hash]);
+                }}
               >
-                {t("cloudSync.upload.cancel")}
+                {t("cloudSync.download.restoreAction")}
               </button>
               <button
                 type="button"
@@ -3578,18 +3582,14 @@ export function ShelfView(props: ShelfViewProps) {
               >
                 {t("cloudSync.download.missingDialog.relocate")}
               </button>
-              <button
-                type="button"
-                className="ui-btn is-primary"
-                onClick={() => {
-                  const hash = missingBookChoice.contentHash ?? missingBookChoice.id;
-                  setMissingBookChoice(null);
-                  requestCloudBookDownload([hash]);
-                }}
-              >
-                {t("cloudSync.download.restoreAction")}
-              </button>
             </div>
+            <button
+              type="button"
+              className="ui-btn shelf-confirm-dismiss"
+              onClick={() => setMissingBookChoice(null)}
+            >
+              {t("cloudSync.upload.cancel")}
+            </button>
           </div>
         </div>
       )}

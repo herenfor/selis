@@ -471,6 +471,7 @@ pub async fn cloud_book_download_preview(
     app: AppHandle,
     book_hashes: Vec<String>,
 ) -> Result<BookDownloadPreview> {
+    commands::ensure_interactive_foreground(&app);
     let hashes = unique_hashes(book_hashes)?;
     commands::load_once(&app).await?;
     let Some(connection) = commands::current_connection(&app)? else {

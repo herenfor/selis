@@ -395,6 +395,17 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
+  line-height: 1.45;
+  text-wrap: balance;
+}
+
+.shelf-cloud-download-banner-text > svg {
+  flex: none;
+}
+
+.shelf-cloud-download-banner > .ui-btn {
+  flex: none;
+  white-space: nowrap;
 }
 
 .shelf-cloud-download-banner-text > svg {

@@ -67,11 +67,14 @@ describe("cloud sync triggers", () => {
 
     const stop = startCloudSync({ onLibraryChanged: () => undefined });
     await flush();
-    expect(calls()).toEqual([["cloud_sync_trigger", { reason: "startup" }]]);
+    expect(calls()).toEqual([
+      ["cloud_sync_set_context", { context: { foreground: true, interactionBusy: false } }],
+      ["cloud_sync_trigger", { reason: "startup" }],
+    ]);
 
     noteCloudSyncChange("progress-changed");
     noteCloudSyncChange("reader-closed");
-    expect(calls().slice(1)).toEqual([
+    expect(calls().slice(2)).toEqual([
       ["cloud_sync_trigger", { reason: "progress-changed" }],
       ["cloud_sync_trigger", { reason: "reader-closed" }],
     ]);
@@ -79,7 +82,7 @@ describe("cloud sync triggers", () => {
     await flush();
     expect(handlers.size).toBe(0);
     noteCloudSyncChange("data-changed");
-    expect(invoke).toHaveBeenCalledTimes(3);
+    expect(invoke).toHaveBeenCalledTimes(4);
   });
 
   it("reports only busy and foreground edges, and refreshes the shelf on library changes", async () => {

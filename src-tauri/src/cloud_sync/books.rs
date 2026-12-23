@@ -397,6 +397,7 @@ pub async fn cloud_book_upload_preview(
     app: AppHandle,
     book_hashes: Vec<String>,
 ) -> Result<BookUploadPreview> {
+    commands::ensure_interactive_foreground(&app);
     let hashes = unique_hashes(book_hashes)?;
     let snapshot = shelf_snapshot(&app).await?;
     Ok(preview_from_plans(&plans_from_snapshot(&snapshot, &hashes)))

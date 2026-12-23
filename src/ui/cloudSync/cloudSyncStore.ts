@@ -168,12 +168,10 @@ export function startCloudSync(options: { onLibraryChanged(): void }): () => voi
   const stopBusy = onInteractionBusyChange(() => sendContext("busy"));
   foreground = document.visibilityState !== "hidden";
   void (async () => {
-    // Desktop windows start hidden (`visible: false`) and may also reload after
-    // having previously reported `foreground: false`; always sync the true
-    // foreground state on desktop startup so Rust never stays stuck at false.
-    if (!foreground || getRuntimeCapabilities().platform !== "android") {
-      await cloudSyncNative.setContext(foreground, false).catch(() => undefined);
-    }
+    // Desktop windows start hidden (`visible: false`) and both desktop and
+    // Android WebViews can reload after reporting `foreground: false`; always
+    // sync the true foreground state on startup so Rust never stays stuck.
+    await cloudSyncNative.setContext(foreground, false).catch(() => undefined);
     const status = await cloudSyncNative.trigger("startup").catch(() => null);
     if (stopped) return;
     if (status) publish({ status, readError: null });
