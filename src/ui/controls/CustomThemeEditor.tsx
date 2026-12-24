@@ -11,6 +11,7 @@ import type { PlainMessageKey } from "../localization/core";
 import { useUiText } from "../localization/UiLanguageProvider";
 import type { CustomThemeControls } from "../useCustomThemes";
 import { ThemeBackgroundEditorSection } from "../themeBackground/ThemeBackgroundEditorSection";
+import { ActionButton, ConfirmDeleteButton } from "./ActionButton";
 import "./customThemeEditor.css";
 
 const ROLES: ReadonlyArray<{ key: keyof CustomThemeColors; labelKey: PlainMessageKey }> = [
@@ -103,12 +104,6 @@ export function CustomThemeEditor(props: {
 }) {
   const { t } = useUiText();
   const { theme, controls } = props;
-  const [confirmDelete, setConfirmDelete] = useState(false);
-  useEffect(() => {
-    if (!confirmDelete) return;
-    const timer = window.setTimeout(() => setConfirmDelete(false), 3000);
-    return () => window.clearTimeout(timer);
-  }, [confirmDelete]);
 
   const colors: CustomThemeColors = { background: theme.background, foreground: theme.foreground, accent: theme.accent };
   const latestRef = useRef({ id: theme.id, colors, controls });
@@ -252,20 +247,28 @@ export function CustomThemeEditor(props: {
     </div>
 
     <div className="cte-actions">
-      <button type="button" className="ui-text-btn cte-delete" onClick={() => {
-        if (confirmDelete) {
+      <ConfirmDeleteButton
+        key={theme.id}
+        className="cte-delete"
+        label={t("aa.customTheme.delete")}
+        confirmLabel={t("aa.customTheme.delete.confirm")}
+        onConfirm={() => {
           cancelPreviewFrame();
           pendingPatchRef.current = null;
           pickerDirtyRef.current = false;
           controls.remove(theme.id);
-        } else {
-          setConfirmDelete(true);
-        }
-      }}>{confirmDelete ? t("aa.customTheme.delete.confirm") : t("aa.customTheme.delete")}</button>
-      <button type="button" className="ui-btn is-primary" onClick={() => {
-        commitPickerSession();
-        props.onDone();
-      }}>{t("aa.customTheme.done")}</button>
+        }}
+      />
+      <ActionButton
+        variant="primary"
+        intent="confirm"
+        onClick={() => {
+          commitPickerSession();
+          props.onDone();
+        }}
+      >
+        {t("aa.customTheme.done")}
+      </ActionButton>
     </div>
   </div>;
 }

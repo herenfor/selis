@@ -12,6 +12,7 @@ import {
   type ThemeTexturePresetId,
 } from "../../config/customThemeBackground";
 import type { CustomTheme } from "../../config/customThemes";
+import { ActionButton } from "../controls/ActionButton";
 import { InfoTip } from "../controls/InfoTip";
 import { Segmented } from "../controls/Segmented";
 import { TouchSlider } from "../TouchSlider";
@@ -245,9 +246,8 @@ export function ThemeBackgroundEditorSection({ theme, controls }: ThemeBackgroun
               <span className="cte-bg-thumb is-empty" aria-hidden="true" />
             )}
             <div className="cte-bg-image-actions">
-              <button
-                type="button"
-                className="ui-btn"
+              <ActionButton
+                size="sm"
                 disabled={importing}
                 onClick={() => fileInputRef.current?.click()}
               >
@@ -256,16 +256,17 @@ export function ThemeBackgroundEditorSection({ theme, controls }: ThemeBackgroun
                   : imageId
                     ? t("aa.customTheme.bg.replaceImage")
                     : t("aa.customTheme.bg.chooseImage")}
-              </button>
+              </ActionButton>
               {imageId && (
-                <button
-                  type="button"
-                  className="ui-text-btn cte-delete"
+                <ActionButton
+                  variant="danger"
+                  intent="delete"
+                  size="sm"
                   disabled={importing}
                   onClick={() => commitBg({ ...bg, imageId: undefined })}
                 >
                   {t("aa.customTheme.bg.clearImage")}
-                </button>
+                </ActionButton>
               )}
             </div>
           </div>

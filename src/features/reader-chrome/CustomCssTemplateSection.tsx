@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
+import { ActionButton, ConfirmDeleteButton } from "../../ui/controls/ActionButton";
 import { useUiText } from "../../ui/localization/UiLanguageProvider";
 import { ChevronRightIcon } from "../../ui/readerIcons";
 import {
@@ -32,7 +33,6 @@ export function CustomCssTemplateSection({ customCss, onCustomCssChange, open, p
   const [editingId, setEditingId] = useState(activeId);
   const [cssDraft, setCssDraft] = useState(customCss);
   const [presetName, setPresetName] = useState("");
-  const [confirmDelete, setConfirmDelete] = useState(false);
   const selectedIndex = templates.findIndex((item) => item.id === editingId);
   const selectedTemplate = templates[selectedIndex] ?? null;
   const activeIndex = templates.findIndex((item) => item.id === activeId);
@@ -48,7 +48,6 @@ export function CustomCssTemplateSection({ customCss, onCustomCssChange, open, p
     setCssDraft(css);
     setEditingId(id);
     setPresetName(suggestedName);
-    setConfirmDelete(false);
   }
 
   // Editing and applying are separate. Only an external change or reopening discards a draft.
@@ -70,12 +69,6 @@ export function CustomCssTemplateSection({ customCss, onCustomCssChange, open, p
     loadDraft(customCss, activeId);
   }, [customCss, activeId, popoverOpen]);
 
-  useEffect(() => {
-    if (!confirmDelete) return;
-    const timer = window.setTimeout(() => setConfirmDelete(false), 3000);
-    return () => window.clearTimeout(timer);
-  }, [confirmDelete]);
-
   function persist(next: StoredCustomCssTemplates) {
     setStored(next);
     writeCustomCssTemplates(next);
@@ -95,7 +88,6 @@ export function CustomCssTemplateSection({ customCss, onCustomCssChange, open, p
   }
 
   function remove(template: CustomCssTemplate) {
-    if (!confirmDelete) return setConfirmDelete(true);
     const active = template.id === activeId;
     const selectedId = active ? null : activeId;
     persist({ templates: templates.filter((item) => item.id !== template.id), selectedId });
@@ -150,9 +142,14 @@ export function CustomCssTemplateSection({ customCss, onCustomCssChange, open, p
             const name = selectedTemplate.name.trim();
             if (name !== selectedTemplate.name) updateSelected({ name });
           }} />
-        <button type="button" className="ui-text-btn aa-css-delete-btn" onClick={() => remove(selectedTemplate)}>
-          {confirmDelete ? t("aa.css.deleteConfirm") : t("aa.css.delete")}
-        </button>
+        <ConfirmDeleteButton
+          key={selectedTemplate.id}
+          size="sm"
+          className="aa-css-delete-btn"
+          label={t("aa.css.delete")}
+          confirmLabel={t("aa.css.deleteConfirm")}
+          onConfirm={() => remove(selectedTemplate)}
+        />
       </div>}
       <span className="aa-css-hint">{t("aa.css.presets")}</span>
       <div className="aa-css-chips">
@@ -170,9 +167,9 @@ export function CustomCssTemplateSection({ customCss, onCustomCssChange, open, p
         }} />
       {(canSaveAs || canApply) && <div className="aa-css-actions">
         {canApply && (
-          <button type="button" className="ui-btn is-primary aa-btn-save-css" onClick={apply}>
+          <ActionButton variant="primary" intent="confirm" size="sm" className="aa-btn-save-css" onClick={apply}>
             {updating ? t("aa.css.updateTemplate") : t("aa.css.save")}
-          </button>
+          </ActionButton>
         )}
         {canSaveAs && (
           <button type="button" className="ui-btn aa-btn-save-template" onClick={saveAs} disabled={full}

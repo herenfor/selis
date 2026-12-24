@@ -5,6 +5,7 @@
  * instead of introducing one-off feature widgets or raw native `<select>`s.
  *
  * Available primitives:
+ * - `ActionButton` / `ConfirmDeleteButton` — capsule confirm/delete buttons with universal icons (`actionButton.css`)
  * - `Switch`          — binary on/off toggle (`switch.css`)
  * - `Segmented`       — compact single-select pill track (`controls.css`)
  * - `Select`          — frosted rounded dropdown select with portal + keyboard nav (`select.css`)
@@ -17,6 +18,16 @@
  * - `.ui-btn` / `.ui-chip` / `.ui-text-btn` / `.ui-quiet-btn` — shared button & chip classes (`controls.css`, `quietButton.css`)
  * - `navigateByArrow` — roving arrow-key navigation helper (`arrowNavigation.ts`)
  */
+export {
+  ActionButton,
+  ConfirmDeleteButton,
+  type ActionButtonIntent,
+  type ActionButtonProps,
+  type ActionButtonShape,
+  type ActionButtonSize,
+  type ActionButtonVariant,
+  type ConfirmDeleteButtonProps,
+} from "./ActionButton";
 export { CustomThemeEditor } from "./CustomThemeEditor";
 export { InfoTip, type InfoTipProps } from "./InfoTip";
 export { MarkdownText, type MarkdownTextProps } from "./MarkdownText";

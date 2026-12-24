@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
+import { ActionButton } from "./controls/ActionButton";
 import { isComposingKey } from "./keyboard";
 import { useUiText } from "./localization/UiLanguageProvider";
 
@@ -47,9 +48,10 @@ export function NoteComposer(props: NoteComposerProps) {
     textareaRef.current?.focus();
   }, []);
 
+  const { onDirtyChange } = props;
   useEffect(() => {
-    props.onDirtyChange?.(dirty);
-  }, [dirty, props.onDirtyChange]);
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
 
   const save = () => {
     if (valid) props.onSave(content.trim());
@@ -85,8 +87,8 @@ export function NoteComposer(props: NoteComposerProps) {
       {contentError === "empty" && content.length > 0 && <div className="note-composer-error">{t("notes.empty")}</div>}
       {contentError === "too-long" && <div className="note-composer-error">{t("notes.tooLong", { limit: NOTE_CONTENT_MAX_CODE_POINTS })}</div>}
       <div className="note-composer-actions">
-        <button type="button" className="tb-btn" onClick={props.onCancel}>{t("notes.cancel")}</button>
-        <button type="button" className="tb-btn active" disabled={!valid} onClick={save}>{t("notes.save")}</button>
+        <ActionButton intent="cancel" size="sm" onClick={props.onCancel}>{t("notes.cancel")}</ActionButton>
+        <ActionButton variant="primary" intent="confirm" size="sm" className="active" disabled={!valid} onClick={save}>{t("notes.save")}</ActionButton>
       </div>
     </div>
   );

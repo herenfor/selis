@@ -1,4 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { ActionButton } from "../controls/ActionButton";
 import { FolderNameField } from "../FolderNameField";
 import { useDismissLayer } from "../useDismissLayer";
 import { validateFolderNameDraft, folderNameDraftError } from "../folderNameDraft";
@@ -79,13 +80,19 @@ export function ShelfDeleteDialog({ books, folders, privateShelf, busy, closing,
           <div className="shelf-confirm-hint">{t("shelfMain.delete.unavailableFiles")}</div>
         )}
         <div className="shelf-confirm-actions">
-          <button ref={cancel} className="shelf-selection-cancel" type="button" onClick={onCancel}>
+          <ActionButton ref={cancel} className="shelf-selection-cancel" onClick={onCancel}>
             {t("shelfMain.delete.cancel")}
-          </button>
-          <button className="shelf-selection-delete" type="button" disabled={busy || closing || (!privateShelf && books.length > 0 && deletable === null)}
-            onClick={() => onConfirm(canDeleteFiles && checkbox.current?.checked === true)}>
+          </ActionButton>
+          <ActionButton
+            variant="danger"
+            intent="delete"
+            armed
+            className="shelf-selection-delete"
+            disabled={busy || closing || (!privateShelf && books.length > 0 && deletable === null)}
+            onClick={() => onConfirm(canDeleteFiles && checkbox.current?.checked === true)}
+          >
             {t(books.length ? "shelfMain.delete.confirm" : "shelfMain.delete.dissolveConfirm")}
-          </button>
+          </ActionButton>
         </div>
       </div>
     </div>
@@ -156,12 +163,12 @@ export function ShelfCreateFolderDialog(props: ShelfCreateFolderDialogProps) {
             />
           </div>
           <div className="shelf-confirm-actions">
-            <button className="shelf-selection-cancel" type="button" onClick={handleCancel} disabled={props.busy}>
+            <ActionButton className="shelf-selection-cancel" onClick={handleCancel} disabled={props.busy}>
               {t("shelfFolder.cancel")}
-            </button>
-            <button className="shelf-confirm-primary" type="submit" disabled={props.busy}>
+            </ActionButton>
+            <ActionButton variant="primary" intent="confirm" className="shelf-confirm-primary" type="submit" disabled={props.busy}>
               {props.busy ? t("shelfFolder.creating") : t("shelfFolder.create")}
-            </button>
+            </ActionButton>
           </div>
         </form>
       </div>
@@ -233,12 +240,12 @@ export function ShelfRenameDialog(props: ShelfRenameDialogProps) {
             />
           </div>
           <div className="shelf-confirm-actions">
-            <button className="shelf-selection-cancel" type="button" onClick={handleCancel} disabled={props.busy}>
+            <ActionButton className="shelf-selection-cancel" onClick={handleCancel} disabled={props.busy}>
               {t("shelfFolder.cancel")}
-            </button>
-            <button className="shelf-confirm-primary" type="submit" disabled={props.busy}>
+            </ActionButton>
+            <ActionButton variant="primary" intent="confirm" className="shelf-confirm-primary" type="submit" disabled={props.busy}>
               {props.busy ? t("shelfFolder.saving") : t("shelfFolder.confirm")}
-            </button>
+            </ActionButton>
           </div>
         </form>
       </div>
@@ -271,17 +278,19 @@ export function ShelfDissolveDialog(props: ShelfDissolveDialogProps) {
         <div id={titleId} className="shelf-confirm-title">{t("shelfFolder.dissolve.title", { name: props.folderName })}</div>
         <div className="shelf-confirm-hint">{t("shelfFolder.dissolve.hint")}</div>
         <div className="shelf-confirm-actions">
-          <button className="shelf-selection-cancel" type="button" onClick={handleCancel} disabled={props.busy}>
+          <ActionButton className="shelf-selection-cancel" onClick={handleCancel} disabled={props.busy}>
             {t("shelfFolder.cancel")}
-          </button>
-          <button
+          </ActionButton>
+          <ActionButton
+            variant="danger"
+            intent="delete"
+            armed
             className="shelf-selection-delete"
-            type="button"
             disabled={props.busy}
             onClick={() => void props.onDissolve(props.folderId)}
           >
             {props.busy ? t("shelfFolder.dissolving") : t("shelfFolder.dissolve")}
-          </button>
+          </ActionButton>
         </div>
       </div>
     </div>
@@ -462,21 +471,21 @@ export function ShelfMoveDialog(props: ShelfMoveDialogProps) {
                 }}
               />
               <div className="shelf-move-create-actions">
-                <button
+                <ActionButton
                   className="shelf-selection-cancel"
-                  type="button"
                   onClick={cancelCreate}
                 >
                   {t("shelfFolder.cancel")}
-                </button>
-                <button
+                </ActionButton>
+                <ActionButton
+                  variant="primary"
+                  intent="confirm"
                   className="shelf-confirm-primary"
-                  type="button"
                   disabled={props.busy}
                   onClick={() => void handleCreateInline()}
                 >
                   {t("shelfFolder.move.createAndSelect")}
-                </button>
+                </ActionButton>
               </div>
             </div>
           ) : (
@@ -491,17 +500,18 @@ export function ShelfMoveDialog(props: ShelfMoveDialogProps) {
                 <span>{t("shelfFolder.move.newInSelected")}</span>
               </button>
               <span style={{ flex: 1 }} />
-              <button className="shelf-selection-cancel" type="button" onClick={handleCancel} disabled={props.busy}>
+              <ActionButton className="shelf-selection-cancel" onClick={handleCancel} disabled={props.busy}>
                 {t("shelfFolder.cancel")}
-              </button>
-              <button
+              </ActionButton>
+              <ActionButton
+                variant="primary"
+                intent="confirm"
                 className="shelf-confirm-primary"
-                type="button"
                 disabled={props.busy || selectedBlock !== null}
                 onClick={() => void handleConfirmMove()}
               >
                 {props.busy ? t("shelfFolder.moving") : folderKind ? t("shelfFolder.move.confirmFolder") : t("shelfFolder.move.confirm")}
-              </button>
+              </ActionButton>
             </div>
           )}
           {error && !creating && <div className="shelf-dialog-error" role="alert">{error}</div>}
