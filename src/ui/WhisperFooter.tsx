@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isComposingKey } from "./keyboard";
-import { ChevronDownIcon, ChevronRightIcon, MenuHamburgerIcon, ReaderBarContentsIcon, SearchIcon } from "./readerIcons";
+import { ArrowLeftIcon, ChevronDownIcon, ChevronRightIcon, MenuHamburgerIcon, ReaderBarContentsIcon, SearchIcon } from "./readerIcons";
 import "./whisperFooter.css";
 import { FOOTER_REVEAL_EDGE_PX, useBottomEdgePointer, useDesktopBottomApproach } from "./readerPointerEdge";
 import {
@@ -115,9 +115,11 @@ export interface WhisperFooterProps {
   densityLayoutInput?: WhisperFooterDensityInput | null;
   /** Optional controlled override for progress display mode (tests). */
   progressDisplay?: FooterProgressDisplay;
-  /** Optional inline return-to-origin control inside the expanded progress island (#63). */
+  /** Optional inline return/forward navigation inside the unified Dynamic Island (#63). */
   returnBackLabel?: string | null;
   onReturnBack?: () => void;
+  returnForwardLabel?: string | null;
+  onReturnForward?: () => void;
 }
 
 interface WhisperFooterLiveProgress {
@@ -332,6 +334,8 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
   progressDisplay: propProgressDisplay,
   returnBackLabel = null,
   onReturnBack,
+  returnForwardLabel = null,
+  onReturnForward,
 }) => {
   const { t, locale } = useUiText();
   const [storedProgressDisplay, setStoredProgressDisplay] = useFooterProgressDisplay();
@@ -1251,139 +1255,197 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
         role="contentinfo"
         aria-label={mobile ? t("footer.region.mobile") : t("footer.region.desktop")}
       >
-        <div className="whisper-island-surface">
-          {/* 手机端默认收起的灵动进度胶囊：点击原地展开，防止误触底栏直接跳页（#63）。 */}
-          {mobile && !islandExpanded && (
-            <button
-              type="button"
-              className="whisper-island-pill"
-              aria-expanded={false}
-              aria-label={t("footer.island.expand")}
-              onClick={() => setMobileIslandExpanded(true)}
-            >
-              <span className="whisper-island-micro-track" aria-hidden="true">
-                <span className="whisper-island-micro-fill" style={{ transform: `scaleX(${activeScale})` }} />
-              </span>
-              <span className="whisper-island-pill-text">{textContent}</span>
-              {statusAccessory}
-              <ChevronDownIcon size={13} className="whisper-island-pill-chevron" />
-            </button>
-          )}
-
-          {/* 展开态 Scrubber 互动条（桌面视频播放器式预判展开 / 手机点击胶囊展开） */}
-          <div className="whisper-scrubber-wrap" dir={mobile ? "ltr" : undefined}>
-            {mobile && chapterJumpButton("left")}
-            <div
-              ref={trackRef}
-              className={`whisper-scrubber-track${isDragging ? " is-dragging" : ""}${rtl ? " is-rtl" : ""}`}
-              onPointerDown={handlePointerDown}
-              onPointerMove={handlePointerMove}
-              onPointerUp={handlePointerUp}
-              onPointerCancel={handlePointerCancel}
-              onLostPointerCapture={handleLostPointerCapture}
-              onKeyDown={handleKeyDown}
-              role="slider"
-              aria-label={t("footer.scrubber")}
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={Math.round(activePct)}
-              tabIndex={mobile && !islandExpanded ? -1 : 0}
-            >
-              {/* 全书进度填色 */}
-              <div className="whisper-scrubber-rail">
+        <div className={`whisper-island-surface${(onReturnBack || onReturnForward) ? " has-nav" : ""}`}>
+          {/* 上层折叠进度轴抽屉（grid-template-rows 0fr ↔ 1fr 平滑变形，零卸载闪烁） */}
+          <div className="whisper-scrubber-shelf">
+            <div className="whisper-scrubber-shelf-inner">
+              <div className="whisper-scrubber-wrap" dir={mobile ? "ltr" : undefined}>
+                {mobile && chapterJumpButton("left")}
                 <div
-                  ref={fillRef}
-                  className="whisper-scrubber-fill"
-                  style={{ transform: `scaleX(${activeScale})` }}
-                />
-              </div>
+                  ref={trackRef}
+                  className={`whisper-scrubber-track${isDragging ? " is-dragging" : ""}${rtl ? " is-rtl" : ""}`}
+                  onPointerDown={handlePointerDown}
+                  onPointerMove={handlePointerMove}
+                  onPointerUp={handlePointerUp}
+                  onPointerCancel={handlePointerCancel}
+                  onLostPointerCapture={handleLostPointerCapture}
+                  onKeyDown={handleKeyDown}
+                  role="slider"
+                  aria-label={t("footer.scrubber")}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={Math.round(activePct)}
+                  tabIndex={mobile && !islandExpanded ? -1 : 0}
+                >
+                  {/* 全书进度填色 */}
+                  <div className="whisper-scrubber-rail">
+                    <div
+                      ref={fillRef}
+                      className="whisper-scrubber-fill"
+                      style={{ transform: `scaleX(${activeScale})` }}
+                    />
+                  </div>
 
-              {/* 章节刻度点（仅展示，点击穿透至 track 由单一 commit 入口提交） */}
-              {/* 触摸底栏章节过多时刻度挤成一条虚线，只保留填色与滑块。 */}
-              {!(mobile && chapterTicks.length > 30) && chapterTicks.map((tick) => (
-                <div
-                  key={tick.spineIndex}
-                  className={`whisper-chapter-tick${tick.spineIndex === chapterIndex ? " current" : ""}`}
-                  style={{ left: `${tick.positionPct}%` }}
-                  title={tick.title}
-                  aria-hidden="true"
-                />
-              ))}
+                  {/* 章节刻度点（仅展示，点击穿透至 track 由单一 commit 入口提交） */}
+                  {/* 触摸底栏章节过多时刻度挤成一条虚线，只保留填色与滑块。 */}
+                  {!(mobile && chapterTicks.length > 30) && chapterTicks.map((tick) => (
+                    <div
+                      key={tick.spineIndex}
+                      className={`whisper-chapter-tick${tick.spineIndex === chapterIndex ? " current" : ""}`}
+                      style={{ left: `${tick.positionPct}%` }}
+                      title={tick.title}
+                      aria-hidden="true"
+                    />
+                  ))}
 
-              {/* 滑块按钮（指示当前位置并可拖拽） */}
-              <div
-                ref={thumbSlotRef}
-                className="whisper-scrubber-thumb-slot"
-                style={{ transform: `translate3d(${activePct}%,0,0)` }}
-                aria-hidden="true"
-              >
-                <div
-                  className={`whisper-scrubber-thumb${isDragging ? " is-dragging" : ""}`}
-                />
+                  {/* 滑块按钮（指示当前位置并可拖拽） */}
+                  <div
+                    ref={thumbSlotRef}
+                    className="whisper-scrubber-thumb-slot"
+                    style={{ transform: `translate3d(${activePct}%,0,0)` }}
+                    aria-hidden="true"
+                  >
+                    <div
+                      className={`whisper-scrubber-thumb${isDragging ? " is-dragging" : ""}`}
+                    />
+                  </div>
+                </div>
+                {mobile && chapterJumpButton("right")}
+
+                {/* 悬停/拖拽预览浮窗提示 */}
+                {(desktopIslandExpanded || isDragging) && (
+                  <div
+                    ref={attachTooltipSlot}
+                    className="whisper-scrub-tooltip-slot"
+                  >
+                    <div
+                      ref={attachTooltip}
+                      className="whisper-scrub-tooltip"
+                    />
+                  </div>
+                )}
               </div>
             </div>
-            {mobile && chapterJumpButton("right")}
-
-            {/* 悬停/拖拽预览浮窗提示 */}
-            {(desktopIslandExpanded || isDragging) && (
-              <div
-                ref={attachTooltipSlot}
-                className="whisper-scrub-tooltip-slot"
-              >
-                <div
-                  ref={attachTooltip}
-                  className="whisper-scrub-tooltip"
-                />
-              </div>
-            )}
           </div>
 
-          {/* 底部克制平静文本（桌面始终显示；手机在胶囊展开时提供模式切换、一键回到跳转前与收起）。 */}
-          <div className={`whisper-meta-line${mobile && !islandExpanded ? " is-collapsed-mobile" : ""}`}>
+          {/* 统一灵动底行：收起态与展开态共居同一容器原地变形，手机端把返回/前进与进度合进单枚胶囊（零叠叠乐 #63）。 */}
+          <div className="whisper-meta-line whisper-island-bar">
+            {mobile && onReturnBack && (
+              <>
+                <button
+                  type="button"
+                  className="whisper-island-nav-btn is-back whisper-island-return-btn"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onReturnBack();
+                  }}
+                  title={returnBackLabel ? t("readerMisc.return.backTo", { place: returnBackLabel }) : t("readerMisc.return.back")}
+                  aria-label={returnBackLabel ? t("readerMisc.return.backTo", { place: returnBackLabel }) : t("readerMisc.return.back")}
+                >
+                  <ArrowLeftIcon size={13} />
+                  <span className="whisper-island-nav-label">{returnBackLabel || t("readerMisc.return.back")}</span>
+                </button>
+                <span className="whisper-island-sep" aria-hidden="true" />
+              </>
+            )}
+
             {experimental && (
               <span className="whisper-experimental-badge" title={t("reader.pdf.experimental.hint")}>
                 {t("reader.pdf.experimental")}
               </span>
             )}
+
             <button
               type="button"
-              className="whisper-calm-text"
-              title={chapterTitle || t("footer.display.cycleHint")}
-              aria-label={`${textContent} — ${t("footer.display.cycleHint")}`}
+              className={`whisper-calm-text${mobile ? " whisper-island-progress-btn" : ""}`}
+              title={mobile && !islandExpanded ? t("footer.island.expand") : (chapterTitle || t("footer.display.cycleHint"))}
+              aria-label={mobile && !islandExpanded
+                ? `${textContent} — ${t("footer.island.expand")}`
+                : `${textContent} — ${t("footer.display.cycleHint")}`}
+              aria-expanded={mobile ? islandExpanded : undefined}
               onClick={(event) => {
                 event.stopPropagation();
+                if (mobile && !islandExpanded) {
+                  setMobileIslandExpanded(true);
+                  return;
+                }
                 if (propProgressDisplay === undefined) {
                   setStoredProgressDisplay(nextFooterProgressDisplay(activeProgressDisplay));
                 }
               }}
             >
-              {textContent}
+              {mobile && (
+                <span className="whisper-island-micro-track" aria-hidden="true">
+                  <span className="whisper-island-micro-fill" style={{ transform: `scaleX(${activeScale})` }} />
+                </span>
+              )}
+              <span className="whisper-island-progress-text">{textContent}</span>
             </button>
-            {islandExpanded && onReturnBack && (
+
+            {!mobile && islandExpanded && onReturnBack && (
               <button
                 type="button"
-                className="whisper-island-return-btn"
+                className="whisper-island-nav-btn is-back whisper-island-return-btn"
                 onClick={(event) => {
                   event.stopPropagation();
                   onReturnBack();
                 }}
                 title={returnBackLabel ? t("readerMisc.return.backTo", { place: returnBackLabel }) : t("footer.island.return")}
               >
-                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M10 12L6 8l4-4" />
-                </svg>
-                <span>{t("footer.island.return")}</span>
+                <ArrowLeftIcon size={12} />
+                <span className="whisper-island-nav-label">{t("footer.island.return")}</span>
               </button>
             )}
-            {(!mobile || islandExpanded) && statusAccessory}
-            {mobile && islandExpanded && (
+
+            {!mobile && islandExpanded && onReturnForward && (
               <button
                 type="button"
-                className="whisper-island-collapse-btn"
-                aria-label={t("footer.island.collapse")}
-                onClick={() => setMobileIslandExpanded(false)}
+                className="whisper-island-nav-btn is-forward"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onReturnForward();
+                }}
+                title={returnForwardLabel ? t("readerMisc.return.forwardTo", { place: returnForwardLabel }) : t("readerMisc.return.forward")}
               >
-                <ChevronDownIcon size={14} />
+                <span className="whisper-island-nav-label">{returnForwardLabel || t("readerMisc.return.forward")}</span>
+                <ChevronRightIcon size={12} />
+              </button>
+            )}
+
+            {statusAccessory}
+
+            {mobile && onReturnForward && (
+              <>
+                <span className="whisper-island-sep" aria-hidden="true" />
+                <button
+                  type="button"
+                  className="whisper-island-nav-btn is-forward"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onReturnForward();
+                  }}
+                  title={returnForwardLabel ? t("readerMisc.return.forwardTo", { place: returnForwardLabel }) : t("readerMisc.return.forward")}
+                  aria-label={returnForwardLabel ? t("readerMisc.return.forwardTo", { place: returnForwardLabel }) : t("readerMisc.return.forward")}
+                >
+                  <span className="whisper-island-nav-label">{returnForwardLabel || t("readerMisc.return.forward")}</span>
+                  <ChevronRightIcon size={13} />
+                </button>
+              </>
+            )}
+
+            {mobile && (
+              <button
+                type="button"
+                className="whisper-island-toggle-btn"
+                aria-expanded={islandExpanded}
+                aria-label={islandExpanded ? t("footer.island.collapse") : t("footer.island.expand")}
+                title={islandExpanded ? t("footer.island.collapse") : t("footer.island.expand")}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  setMobileIslandExpanded((prev) => !prev);
+                }}
+              >
+                <ChevronDownIcon size={14} className="whisper-island-toggle-chevron" />
               </button>
             )}
           </div>

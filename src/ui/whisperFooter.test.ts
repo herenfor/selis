@@ -603,9 +603,10 @@ describe("WhisperFooter Tier 0 拖拽合批与 Tier 1 Store 订阅交互", () =>
     }
   });
 
-  it("手机端默认收起为防误触灵动进度胶囊，点按展开后显示滑块与岛内返回按钮，关工具栏自动折叠 (#63)", async () => {
+  it("手机端单一灵动岛整合进度与返回/前进（零叠叠乐），原地变形展开滑块并在切面板时自动折叠 (#63)", async () => {
     const dom = createReactDomHarness();
     const onReturnBack = vi.fn();
+    const onReturnForward = vi.fn();
     const mobileProps: WhisperFooterProps = {
       currentPage: 2,
       pageCount: 10,
@@ -617,27 +618,41 @@ describe("WhisperFooter Tier 0 拖拽合批与 Tier 1 Store 订阅交互", () =>
       toolsVisible: true,
       returnBackLabel: "第一章",
       onReturnBack,
+      returnForwardLabel: "彩页",
+      onReturnForward,
     };
     try {
       await dom.render(createElement(WhisperFooter, mobileProps));
 
       const footer = dom.container.querySelector("footer.whisper-footer") as HTMLElement;
       expect(footer.classList.contains("is-island-collapsed")).toBe(true);
-      const pill = dom.container.querySelector<HTMLButtonElement>(".whisper-island-pill");
-      expect(pill).not.toBeNull();
-      expect(dom.container.querySelector(".whisper-island-return-btn")).toBeNull();
 
-      // Tap the pill to expand the Dynamic Island scrubber.
-      await dom.click(pill!);
-      expect(footer.classList.contains("is-island-expanded")).toBe(true);
-      expect(dom.container.querySelector(".whisper-island-pill")).toBeNull();
-
-      const returnBtn = dom.container.querySelector<HTMLButtonElement>(".whisper-island-return-btn");
-      expect(returnBtn).not.toBeNull();
-      await dom.click(returnBtn!);
+      // Collapsed single capsule already integrates Back & Forward actions (no stacked second pill).
+      const backBtn = dom.container.querySelector<HTMLButtonElement>(".whisper-island-nav-btn.is-back");
+      const fwdBtn = dom.container.querySelector<HTMLButtonElement>(".whisper-island-nav-btn.is-forward");
+      expect(backBtn?.textContent).toBe("第一章");
+      expect(fwdBtn?.textContent).toBe("彩页");
+      await dom.click(backBtn!);
       expect(onReturnBack).toHaveBeenCalledTimes(1);
+      await dom.click(fwdBtn!);
+      expect(onReturnForward).toHaveBeenCalledTimes(1);
 
-      // Opening another panel (e.g. TOC) collapses the island back to safe state.
+      // Tapping the progress trigger smoothly expands the same surface in-place.
+      const progressBtn = dom.container.querySelector<HTMLButtonElement>(".whisper-island-progress-btn")!;
+      expect(progressBtn.getAttribute("aria-expanded")).toBe("false");
+      await dom.click(progressBtn);
+      expect(footer.classList.contains("is-island-expanded")).toBe(true);
+      expect(progressBtn.getAttribute("aria-expanded")).toBe("true");
+
+      // Persistent morph chevron toggles back to collapsed state.
+      const toggleBtn = dom.container.querySelector<HTMLButtonElement>(".whisper-island-toggle-btn")!;
+      expect(toggleBtn.getAttribute("aria-expanded")).toBe("true");
+      await dom.click(toggleBtn);
+      expect(footer.classList.contains("is-island-collapsed")).toBe(true);
+
+      // Expanding again then opening another panel (e.g. TOC) auto-collapses the island.
+      await dom.click(toggleBtn);
+      expect(footer.classList.contains("is-island-expanded")).toBe(true);
       await dom.render(createElement(WhisperFooter, { ...mobileProps, sidebarOpen: true }));
       expect(footer.classList.contains("is-island-collapsed")).toBe(true);
     } finally {

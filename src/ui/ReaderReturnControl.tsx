@@ -1,6 +1,6 @@
 import { useEffect, useState, type CSSProperties } from "react";
 import { useUiText } from "./localization/UiLanguageProvider";
-import { CloseIcon } from "./readerIcons";
+import { ArrowLeftIcon, ChevronRightIcon, CloseIcon } from "./readerIcons";
 import { useReturnControlGesture } from "./useReturnControlGesture";
 import { DOCK_DEFAULT_WIDTH, clampDockWidth } from "./sidebarDock";
 import "./readerReturn.css";
@@ -74,26 +74,26 @@ export function ReaderReturnControl(props: ReaderReturnControlProps) {
       >
         {props.back !== null && (
           <button type="button" className="reader-return-btn is-back" onClick={tap(props.onBack)} title={t("readerMisc.return.back.tip")}>
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M10 12L6 8l4-4" />
-            </svg>
+            <ArrowLeftIcon size={14} />
             <span className="reader-return-label">
               {props.back ? t("readerMisc.return.backTo", { place: props.back }) : t("readerMisc.return.back")}
             </span>
           </button>
+        )}
+        {props.back !== null && props.forward !== null && (
+          <span className="reader-return-sep" aria-hidden="true" />
         )}
         {props.forward !== null && (
           <button type="button" className="reader-return-btn is-forward" onClick={tap(props.onForward)} title={t("readerMisc.return.forward.tip")}>
             <span className="reader-return-label">
               {props.forward ? t("readerMisc.return.forwardTo", { place: props.forward }) : t("readerMisc.return.forward")}
             </span>
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M6 4l4 4-4 4" />
-            </svg>
+            <ChevronRightIcon size={14} />
           </button>
         )}
+        <span className="reader-return-sep" aria-hidden="true" />
         <button type="button" className="reader-return-btn is-dismiss" onClick={tap(props.onDismiss)}
-          aria-label={t("readerMisc.return.dismiss")} title={t("readerMisc.return.dismiss")}><CloseIcon /></button>
+          aria-label={t("readerMisc.return.dismiss")} title={t("readerMisc.return.dismiss")}><CloseIcon size={13} /></button>
       </div>
     </div>
   );

@@ -357,9 +357,11 @@ export const ReaderFooterAndPanelsHost = memo(function ReaderFooterAndPanelsHost
           }
           returnBackLabel={footerControls.historyBackPlace}
           onReturnBack={footerControls.historyBackPlace !== null ? footerControls.goHistoryBack : undefined}
+          returnForwardLabel={footerControls.historyForwardPlace}
+          onReturnForward={footerControls.historyForwardPlace !== null ? footerControls.goHistoryForward : undefined}
         />
       )}
-      {view === "reader" && ready && footerControls.returnControlVisible && (
+      {view === "reader" && ready && footerControls.returnControlVisible && !(mobileChrome && readerToolsVisible) && (
         <ReaderReturnControl
           back={footerControls.historyBackPlace}
           forward={footerControls.historyForwardPlace}
