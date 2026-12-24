@@ -2,6 +2,12 @@ import { defineMessages } from "../defineMessages";
 
 /** Release note bullets, referenced by version in config/releaseNotes. */
 export const releaseNotes = defineMessages("releaseNotes", {
+  "releaseNotes.0.4.32.screenInsetCompensation": "阅读设置新增「上下间距调整」（顶部／底部 0–80 px 独立微调并支持一键重置），在系统安全区适配之外叠加额外留白，书架与阅读界面同时生效，用于避让状态栏、刘海与导航键遮挡。",
+  "releaseNotes.0.4.32.settingsTipsAndIllustratedGuide": "优化设置与使用说明界面：将过长的说明文案统一收纳进防裁切「?」注释浮层，精炼 WebDAV 自动云同步说明；「使用说明」正文升级为高对比度主内容样式，并为全部操作与核心功能新增自适应主题示意配图。",
+  "releaseNotes.0.4.32.readerNavigationAndBookmarks": "重构阅读器章节跳转与锚点定位状态机，修复双页模式下连续翻阅多张插图后点击书签可能误跳到书签后插图前、以及回翻上一章后再跳转残留章末标记的问题。",
+  "releaseNotes.0.4.32.narrowShelfTitleHide": "修复窄屏及安卓平板竖屏下剩余宽度不足一个全角汉字时书架名称被截断半字的问题：空间不足时自动仅显示图标标识。",
+  "releaseNotes.0.4.32.windowsFullscreenRestore": "修复 Windows 全屏模式下顶栏窗口按钮仍显示最大化且无法退出全屏的问题：全屏时切换为「向下还原」并支持点击退出全屏。",
+
   "releaseNotes.0.4.31.webdavOriginalBookSync": "WebDAV 在阅读记录与书架结构自动云同步的基础上，新增按需「原书备份与下载」（隐私书架保持隔离）：支持在设置或书架多选上传原书、在新设备一键下载，自动去重且同名不同书互不覆盖，下载后直接接回原目录与阅读进度。",
   "releaseNotes.0.4.31.webdavMissingRestoreAndResilience": "新增缺书「从网盘恢复原书」与传输保护：本地原文件丢失时可直接从网盘恢复或重新定位；传输支持自动重试、断点续传、实时速率、中断续传与收起悬浮阅读。",
   "releaseNotes.0.4.31.cloudTransferGuardsAndMobilePolish": "优化桌面端与 Android 传输体验：桌面最小化不断传，Android 返回手势自动收起为悬浮进度；修复误取消、状态归类异常与窄屏弹窗折行问题。",

@@ -1,4 +1,10 @@
 {
+  "releaseNotes.0.4.32.screenInsetCompensation": "閱讀設定新增「上下間距調整」（頂部／底部 0–80 px 獨立微調並支援一鍵重設），在系統安全區適配之外疊加額外留白，書架與閱讀介面同時生效，用於避讓狀態列、瀏海與導覽鍵遮擋。",
+  "releaseNotes.0.4.32.settingsTipsAndIllustratedGuide": "最佳化設定與使用說明介面：將過長的說明文案統一收納進防裁切「?」註釋浮層，精煉 WebDAV 自動雲端同步說明；「使用說明」內文升級為高對比度主內容樣式，並為全部操作與核心功能新增自適應主題示意配圖。",
+  "releaseNotes.0.4.32.readerNavigationAndBookmarks": "重構閱讀器章節跳轉與錨點定位狀態機，修正雙頁模式下連續翻閱多張插圖後點擊書籤可能誤跳到書籤後插圖前，以及回翻上一章後再跳轉殘留章末標記的問題。",
+  "releaseNotes.0.4.32.narrowShelfTitleHide": "修正窄螢幕及 Android 平板直向時剩餘寬度不足一個全形漢字導致書架名稱被截斷半字的問題：空間不足時自動僅顯示圖示標識。",
+  "releaseNotes.0.4.32.windowsFullscreenRestore": "修正 Windows 全螢幕模式下頂列視窗按鈕仍顯示最大化且無法退出全螢幕的問題：全螢幕時切換為「向下還原」並支援點擊退出全螢幕。",
+
   "releaseNotes.0.4.31.webdavOriginalBookSync": "WebDAV 在閱讀紀錄與書架結構自動雲端同步的基礎上，新增按需「原書備份與下載」（隱私書架保持隔離）：支援於設定或書架多選上傳原書、在新裝置一鍵下載，自動去重且同名不同書互不覆蓋，下載後直接接回原資料夾與閱讀進度。",
   "releaseNotes.0.4.31.webdavMissingRestoreAndResilience": "新增缺書「從網盤還原原書」與傳輸保護：本機原檔案遺失時可直接從網盤還原或重新定位；傳輸支援自動重試、斷點續傳、即時速率、中斷續傳與收合懸浮閱讀。",
   "releaseNotes.0.4.31.cloudTransferGuardsAndMobilePolish": "最佳化桌面端與 Android 傳輸體驗：桌面最小化不斷傳，Android 返回手勢自動收起為懸浮進度；修正誤取消、狀態歸類異常與窄螢幕對話框換行問題。",
