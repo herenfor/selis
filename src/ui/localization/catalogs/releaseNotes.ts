@@ -2,6 +2,10 @@ import { defineMessages } from "../defineMessages";
 
 /** Release note bullets, referenced by version in config/releaseNotes. */
 export const releaseNotes = defineMessages("releaseNotes", {
+  "releaseNotes.0.4.33.dynamicIslandScrubber": "阅读底栏升级为「灵动岛进度条」并支持进度跳转自动记原位：桌面端鼠标向下靠近底栏时预测展开为悬浮毛玻璃滑条并随移开或翻页自动收起；移动端整合为单枚流式变形玻璃胶囊（收纳进度、前后跳转记录与展开滑条，告别多层叠放）；拖动或点击进度条跳转前自动记录原位置（10 秒冷却防刷屏，覆盖单页、跨章与滚动模式），随时一键返回或前进。",
+  "releaseNotes.0.4.33.customThemeBackgrounds": "自定义主题新增「背景纹理与背景图」：内置 5 款随主题配色的自适应矢量纹理（细宣纸、素麻纹、水墨晕、点阵格、和纸纤），并支持导入本地自定义壁纸（自动压缩至适配尺寸并存于本机 IndexedDB，替换或删主题时自动回收孤立图片）；可独立调节填充方式、透明度、主题色柔光遮罩、模糊度与生效范围（书架／阅读页／两者），同时保证深色背景文字高对比度、零重排排版与立体书架兼容。",
+  "releaseNotes.0.4.33.unifiedActionPills": "统一设置与编辑器中的操作按钮与删除二次确认交互：引入通用图标胶囊按钮与两步确认删除组件（自定义主题、CSS 模板、笔记编辑与书架弹窗全面对齐），并将阅读跳转返回浮条统一为单枚毛玻璃胶囊样式。",
+
   "releaseNotes.0.4.32.screenInsetCompensation": "阅读设置新增「上下间距调整」（顶部／底部 0–80 px 独立微调并支持一键重置），在系统安全区适配之外叠加额外留白，书架与阅读界面同时生效，用于避让状态栏、刘海与导航键遮挡。",
   "releaseNotes.0.4.32.settingsTipsAndIllustratedGuide": "优化设置与使用说明界面：将过长的说明文案统一收纳进防裁切「?」注释浮层，精炼 WebDAV 自动云同步说明；「使用说明」正文升级为高对比度主内容样式，并为全部操作与核心功能新增自适应主题示意配图。",
   "releaseNotes.0.4.32.readerNavigationAndBookmarks": "重构阅读器章节跳转与锚点定位状态机，修复双页模式下连续翻阅多张插图后点击书签可能误跳到书签后插图前、以及回翻上一章后再跳转残留章末标记的问题。",
