@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { parseHTML } from "linkedom";
 import { describe, expect, it, vi } from "vitest";
 import { createReactDomHarness } from "../test/reactDomHarness";
-import { FOOTER_REVEAL_EDGE_PX, useBottomEdgePointer } from "./readerPointerEdge";
+import { classifyBottomApproach, FOOTER_REVEAL_EDGE_PX, useBottomEdgePointer } from "./readerPointerEdge";
 
 function Probe(props: { onNear(): void }) {
   useBottomEdgePointer(true, FOOTER_REVEAL_EDGE_PX, props.onNear);
@@ -67,5 +67,46 @@ describe("bottom-edge pointer: chapter documents", () => {
     } finally {
       await dom.dispose();
     }
+  });
+
+  it("predictively engages desktop progress island on downward center approach and retreats on upward move (#63)", () => {
+    const vw = 1280;
+    const vh = 800;
+
+    // Moving downward toward the bottom center corridor predictively engages before touching the bottom strip.
+    const approach = classifyBottomApproach({
+      x: 640,
+      y: 705, // 95px from bottom (inside 128px approach band)
+      nowMs: 1050,
+      previous: { x: 638, y: 690, t: 1000 },
+      viewportWidth: vw,
+      viewportHeight: vh,
+      directEdgePx: 48,
+    });
+    expect(approach).toEqual({ engaged: true, retreated: false });
+
+    // Far-left corner downward motion stays ignored so taskbar/sidebar hover does not flap the island.
+    const farCorner = classifyBottomApproach({
+      x: 40,
+      y: 705,
+      nowMs: 1050,
+      previous: { x: 40, y: 690, t: 1000 },
+      viewportWidth: vw,
+      viewportHeight: vh,
+      directEdgePx: 48,
+    });
+    expect(farCorner.engaged).toBe(false);
+
+    // Moving upward out of the bottom area signals retreat cleanly.
+    const retreat = classifyBottomApproach({
+      x: 640,
+      y: 620,
+      nowMs: 1120,
+      previous: { x: 640, y: 705, t: 1080 },
+      viewportWidth: vw,
+      viewportHeight: vh,
+      directEdgePx: 48,
+    });
+    expect(retreat).toEqual({ engaged: false, retreated: true });
   });
 });

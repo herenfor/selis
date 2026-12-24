@@ -21,6 +21,7 @@
   left: 50%;
   bottom: calc(var(--safe-bottom) + 20px);
   transform: translateX(-50%); /* the toast's rise animates translate */
+  transition: bottom 200ms var(--ease-emphasized);
 }
 
 .reader-return.is-phone.is-raised {
@@ -30,6 +31,15 @@
 .reader-return.is-phone.is-above-search-nav {
   --toast-side: -1;
   bottom: calc(var(--reader-raised-bottom) + var(--phone-search-nav-height) + 8px);
+}
+
+/* 手机端展开进度灵动岛时顺滑上移返回胶囊，杜绝遮挡展开后的进度条卡片 (#63)。 */
+.app:has(.whisper-footer.is-mobile.is-island-expanded) .reader-return.is-phone.is-raised {
+  bottom: calc(var(--reader-raised-bottom) + 52px);
+}
+
+.app:has(.whisper-footer.is-mobile.is-island-expanded) .reader-return.is-phone.is-above-search-nav {
+  bottom: calc(var(--reader-raised-bottom) + var(--phone-search-nav-height) + 60px);
 }
 
 .reader-return.is-desktop {

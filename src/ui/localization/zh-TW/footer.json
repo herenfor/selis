@@ -34,5 +34,8 @@
   "footer.action.layout.label": "外觀與排版設定",
   "footer.action.layout": "排版",
   "footer.action.more.label": "更多閱讀操作",
-  "footer.action.more": "更多"
+  "footer.action.more": "更多",
+  "footer.island.expand": "展開進度調整",
+  "footer.island.collapse": "收起進度調整",
+  "footer.island.return": "回到跳轉前"
 }

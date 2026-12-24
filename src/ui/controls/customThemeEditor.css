@@ -187,6 +187,141 @@
   background: color-mix(in srgb, var(--ui-warning, #f59e0b) 22%, var(--panel-card));
 }
 
+/* Background textures & custom image controls inside CustomThemeEditor (#65). */
+.cte-bg-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cte-bg-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+.cte-bg-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cte-bg-card {
+  gap: 10px;
+  padding: 10px 12px;
+}
+
+.cte-bg-presets {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
+  gap: 6px;
+}
+
+.cte-bg-preset-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 5px;
+  border: 1px solid var(--panel-border);
+  border-radius: var(--r-sm);
+  background: var(--panel-surface);
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--fs-caption);
+  cursor: pointer;
+}
+
+.cte-bg-preset-btn.active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.cte-bg-preset-swatch {
+  width: 100%;
+  height: 30px;
+  border-radius: calc(var(--r-sm) - 3px);
+  border: var(--hairline) solid color-mix(in srgb, var(--fg) 15%, transparent);
+}
+
+.cte-bg-image-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.cte-bg-file-input {
+  display: none;
+}
+
+.cte-bg-thumb {
+  flex: none;
+  width: 56px;
+  height: 38px;
+  border-radius: var(--r-sm);
+  border: var(--hairline) solid var(--panel-border);
+  background-color: var(--panel-surface);
+  background-size: cover;
+  background-position: center;
+}
+
+.cte-bg-thumb.is-empty {
+  background-image: linear-gradient(135deg, color-mix(in srgb, var(--fg) 8%, transparent) 25%, transparent 25%, transparent 50%, color-mix(in srgb, var(--fg) 8%, transparent) 50%, color-mix(in srgb, var(--fg) 8%, transparent) 75%, transparent 75%);
+  background-size: 12px 12px;
+}
+
+.cte-bg-image-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cte-bg-control-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  font-size: var(--fs-body);
+}
+
+.cte-bg-slider-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* Override TouchSlider's horizontal `flex: 1` inside a vertical column row. */
+.cte-bg-slider-row .touch-slider {
+  flex: none;
+  width: 100%;
+  height: 36px;
+}
+
+.cte-bg-slider-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  font-size: var(--fs-caption);
+}
+
+.cte-bg-val {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.cte-bg-error {
+  margin: 0;
+  font-size: var(--fs-caption);
+  color: var(--ui-danger, var(--error));
+}
+
 .cte-actions {
   display: flex;
   align-items: center;

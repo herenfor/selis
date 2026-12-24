@@ -4,6 +4,8 @@
  * half defined. Color data only: no DOM, storage or UI dependency.
  */
 
+import { sanitizeCustomThemeBackground, type CustomThemeBackground } from "./customThemeBackground";
+
 export interface CustomThemeColors {
   background: string;
   foreground: string;
@@ -13,6 +15,8 @@ export interface CustomThemeColors {
 export interface CustomTheme extends CustomThemeColors {
   id: string;
   name: string;
+  /** Optional preset paper texture or local background image attached to this theme (#65). */
+  backgroundMedia?: CustomThemeBackground;
 }
 
 /** Hard limits, also applied to whatever storage hands back. */
@@ -73,7 +77,15 @@ export function sanitizeCustomThemes(value: unknown): CustomTheme[] {
     const accent = normalizeHexColor(entry.accent);
     if (!id || seen.has(id) || !background || !foreground || !accent) continue;
     seen.add(id);
-    themes.push({ id, name: typeof entry.name === "string" ? clampThemeName(entry.name) : "", background, foreground, accent });
+    const backgroundMedia = sanitizeCustomThemeBackground(entry.backgroundMedia);
+    themes.push({
+      id,
+      name: typeof entry.name === "string" ? clampThemeName(entry.name) : "",
+      background,
+      foreground,
+      accent,
+      ...(backgroundMedia ? { backgroundMedia } : {}),
+    });
   }
   return themes;
 }

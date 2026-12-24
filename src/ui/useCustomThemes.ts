@@ -12,8 +12,10 @@ import {
   type CustomTheme,
   type CustomThemeColors,
 } from "../config/customThemes";
+import type { CustomThemeBackground } from "../config/customThemeBackground";
 import { isDarkReaderTheme } from "../config/readerPalette";
 import type { Theme } from "../render/settings";
+import { pruneUnusedThemeBackgroundImages } from "./themeBackground/themeBackgroundStore";
 
 const STORAGE_KEY = "epub-reader-custom-themes-v1";
 
@@ -64,6 +66,8 @@ export interface CustomThemeControls {
   themes: readonly CustomTheme[];
   /** The custom theme on screen, or null while a built-in theme is. */
   activeId: string | null;
+  /** The active custom theme record itself, including optional background media (#65). */
+  activeTheme?: CustomTheme | null;
   canCreate: boolean;
   select(id: string): void;
   /** Copies the theme on screen and selects it; null when the limit is reached. */
@@ -73,6 +77,12 @@ export interface CustomThemeControls {
   previewColors?(id: string, colors: CustomThemeColors): void;
   /** Flushes any in-memory color preview to localStorage once on drag release/close. */
   commitColors?(): void;
+  /** Set or clear background texture/image on a custom theme (#65). */
+  setBackground?(id: string, background: CustomThemeBackground | undefined): void;
+  /** Live in-memory background slider preview without writing to localStorage each frame. */
+  previewBackground?(id: string, background: CustomThemeBackground | undefined): void;
+  /** Flushes any in-memory background preview to localStorage. */
+  commitBackground?(): void;
   rename(id: string, name: string): void;
   remove(id: string): void;
 }
@@ -128,8 +138,22 @@ export function useCustomThemes(
     if (selected && customThemeKey(selected) === theme) return selected.id;
     return state.themes.find((item) => customThemeKey(item) === theme)?.id ?? null;
   }, [state, theme]);
+  const activeTheme = useMemo(
+    () => (activeId ? state.themes.find((item) => item.id === activeId) ?? null : null),
+    [state.themes, activeId],
+  );
   const activeIdRef = useRef(activeId);
   activeIdRef.current = activeId;
+
+  const pruneImages = useCallback((themes: readonly CustomTheme[]) => {
+    const ids = new Set<string>();
+    for (const item of themes) {
+      if (item.backgroundMedia?.kind === "image" && item.backgroundMedia.imageId) {
+        ids.add(item.backgroundMedia.imageId);
+      }
+    }
+    void pruneUnusedThemeBackgroundImages(ids);
+  }, []);
 
   const select = useCallback((id: string) => {
     const current = stateRef.current;
@@ -194,6 +218,47 @@ export function useCustomThemes(
     setPreviewActive(false);
   }, [persistIfDirty, setPreviewActive]);
 
+  const setBackground = useCallback((id: string, background: CustomThemeBackground | undefined) => {
+    const current = stateRef.current;
+    const index = current.themes.findIndex((item) => item.id === id);
+    if (index < 0) return;
+    const existing = current.themes[index];
+    const updated: CustomTheme = background
+      ? { ...existing, backgroundMedia: background }
+      : { id: existing.id, name: existing.name, background: existing.background, foreground: existing.foreground, accent: existing.accent };
+    const themes = current.themes.slice();
+    themes[index] = updated;
+    commit({ ...current, themes });
+    pruneImages(themes);
+  }, [commit, pruneImages]);
+
+  const previewBackground = useCallback((id: string, background: CustomThemeBackground | undefined) => {
+    const current = stateRef.current;
+    const index = current.themes.findIndex((item) => item.id === id);
+    if (index < 0) return;
+    setPreviewActive(true);
+    const existing = current.themes[index];
+    const updated: CustomTheme = background
+      ? { ...existing, backgroundMedia: background }
+      : { id: existing.id, name: existing.name, background: existing.background, foreground: existing.foreground, accent: existing.accent };
+    const themes = current.themes.slice();
+    themes[index] = updated;
+    const next: StoredCustomThemes = { ...current, themes };
+    stateRef.current = next;
+    setState(next);
+  }, [setPreviewActive]);
+
+  const commitBackground = useCallback(() => {
+    persistIfDirty(stateRef.current);
+    setPreviewActive(false);
+    pruneImages(stateRef.current.themes);
+  }, [persistIfDirty, setPreviewActive, pruneImages]);
+
+  const replaceAll = useCallback((next: StoredCustomThemes) => {
+    commit(next);
+    pruneImages(next.themes);
+  }, [commit, pruneImages]);
+
   const rename = useCallback((id: string, name: string) => {
     const current = stateRef.current;
     // Not trimmed while typing (a space may come before the next word); storage trims on read.
@@ -206,10 +271,12 @@ export function useCustomThemes(
     const target = current.themes.find((item) => item.id === id);
     if (!target) return;
     const wasActive = id === activeIdRef.current;
-    commit({ themes: current.themes.filter((item) => item.id !== id), selectedId: current.selectedId === id ? null : current.selectedId });
+    const remaining = current.themes.filter((item) => item.id !== id);
+    commit({ themes: remaining, selectedId: current.selectedId === id ? null : current.selectedId });
+    pruneImages(remaining);
     // Deleting the theme on screen falls back to the built-in of the same darkness.
     if (wasActive) changeTheme(isDarkReaderTheme(customThemeKey(target)) ? "dark" : "light");
-  }, [commit, changeTheme]);
+  }, [commit, changeTheme, pruneImages]);
 
   // Lifecycle safeguard: flush any uncommitted color-picker preview on pagehide,
   // visibilitychange (hidden), or unmount so edits are never lost.
@@ -235,16 +302,20 @@ export function useCustomThemes(
 
   return useMemo(() => ({
     stored: state,
-    replaceAll: commit,
+    replaceAll,
     themes: state.themes,
     activeId,
+    activeTheme,
     canCreate: state.themes.length < MAX_CUSTOM_THEMES,
     select,
     create,
     setColors,
     previewColors,
     commitColors,
+    setBackground,
+    previewBackground,
+    commitBackground,
     rename,
     remove,
-  }), [state, commit, activeId, select, create, setColors, previewColors, commitColors, rename, remove]);
+  }), [state, replaceAll, activeId, activeTheme, select, create, setColors, previewColors, commitColors, setBackground, previewBackground, commitBackground, rename, remove]);
 }

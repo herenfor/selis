@@ -54,6 +54,8 @@ export function buildThemeCss(theme: ReaderThemeKind, authorBgColor?: string | n
   return `/* [L2] 主题只覆盖背景色，不用 background 简写（会重置书的 body 背景图）。
    浅色主题下安全的书籍 bgcolor 作为默认值合入这里，用户 CSS 仍在本样式末尾。 */
 body { color: ${fg}; background-color: ${effectiveBg}; }
+html[data-reader-bg-media="true"],
+html[data-reader-bg-media="true"] body { background-color: transparent !important; }
 /* [L2] 笔记标记：CSS Custom Highlight 只绘制下划线，不包裹正文节点，
    因此不会改变文字几何尺寸、分页或作者选择器匹配。颜色按 iframe 主题固定，
    不依赖宿主页面变量；不设置背景，避免遮挡原书文字。 */
@@ -82,9 +84,12 @@ ${darkRules}`.trim();
 }
 
 /** Dark-paper repairs aim at the theme's own text color; a user theme is repaired like "dark". */
-function darkContrastTheme(theme: ReaderThemeKind): { theme: "dark" | "gray"; foreground?: string } {
-  if (theme === "gray") return { theme: "gray" };
-  return isBuiltinTheme(theme) ? { theme: "dark" } : { theme: "dark", foreground: resolveReaderPalette(theme).foreground };
+function darkContrastTheme(theme: ReaderThemeKind): { theme: "dark" | "gray"; foreground?: string; background: string } {
+  const palette = resolveReaderPalette(theme);
+  if (theme === "gray") return { theme: "gray", background: palette.background };
+  return isBuiltinTheme(theme)
+    ? { theme: "dark", background: palette.background }
+    : { theme: "dark", foreground: palette.foreground, background: palette.background };
 }
 
 /**
@@ -258,6 +263,13 @@ export function createReaderTheme(options: ReaderThemeOptions): ReaderThemeContr
         : null;
 
   if (doc) {
+    try {
+      const hostApp = doc.defaultView?.frameElement?.closest?.(".app");
+      if (hostApp?.getAttribute("data-reader-bg-media") === "true") {
+        doc.documentElement?.setAttribute("data-reader-bg-media", "true");
+        doc.documentElement?.setAttribute("data-reader-paper-bg", resolveReaderPalette(currentTheme).background);
+      }
+    } catch { /* Detached or non-frame document */ }
     if (existingState && existingState.currentTheme === currentTheme) {
       // 主题一致：沿用已有样式和修补，无需重复扫描或改写
       activeDocStates.set(doc, {

@@ -37,6 +37,8 @@ export interface DarkThemeContrastOptions {
   theme: "dark" | "light" | "sepia" | "gray";
   /** The theme's text color ("#rrggbb") when it is not the built-in one (user themes). */
   foreground?: string;
+  /** The theme's paper background ("#rrggbb") used as canvas baseline when body is transparent for background media (#65). */
+  background?: string;
   adapter?: DarkThemeStyleAdapter;
   /**
    * 本轮用户自定义 CSS 是否明确声明了该元素的 color。
@@ -1215,10 +1217,18 @@ function runDarkThemeContrastInternal(
   if (!adapter || !doc.body) return { appliedSync: 0, cancel: () => {} };
 
   // Compute the html ancestor baseline once (Phase 1 read).
+  // When a custom theme background image/texture makes html/body transparent (#65),
+  // seed rootBackground with the theme's underlying paper color instead of pure white,
+  // otherwise dark-theme light text would be misclassified as light-on-white and inverted to black.
+  const transparentMediaPaper = doc.documentElement?.getAttribute("data-reader-bg-media") === "true"
+    ? parseRgba(options.background ?? doc.documentElement.getAttribute("data-reader-paper-bg") ?? "")
+    : null;
   const ancestors: Element[] = [];
   for (let current = doc.body.parentElement; current; current = current.parentElement) ancestors.unshift(current);
   let rootBackground: BackgroundState = {
-    color: { r: 255, g: 255, b: 255, a: 1 },
+    color: transparentMediaPaper && transparentMediaPaper.a > 0
+      ? transparentMediaPaper
+      : { r: 255, g: 255, b: 255, a: 1 },
     unsafe: false,
   };
   for (const ancestor of ancestors) {

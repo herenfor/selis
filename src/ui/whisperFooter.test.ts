@@ -602,4 +602,46 @@ describe("WhisperFooter Tier 0 拖拽合批与 Tier 1 Store 订阅交互", () =>
       vi.useRealTimers();
     }
   });
+
+  it("手机端默认收起为防误触灵动进度胶囊，点按展开后显示滑块与岛内返回按钮，关工具栏自动折叠 (#63)", async () => {
+    const dom = createReactDomHarness();
+    const onReturnBack = vi.fn();
+    const mobileProps: WhisperFooterProps = {
+      currentPage: 2,
+      pageCount: 10,
+      readingMode: "paginated",
+      chapterIndex: 1,
+      totalChapters: 12,
+      bookProgressPct: 24,
+      mobile: true,
+      toolsVisible: true,
+      returnBackLabel: "第一章",
+      onReturnBack,
+    };
+    try {
+      await dom.render(createElement(WhisperFooter, mobileProps));
+
+      const footer = dom.container.querySelector("footer.whisper-footer") as HTMLElement;
+      expect(footer.classList.contains("is-island-collapsed")).toBe(true);
+      const pill = dom.container.querySelector<HTMLButtonElement>(".whisper-island-pill");
+      expect(pill).not.toBeNull();
+      expect(dom.container.querySelector(".whisper-island-return-btn")).toBeNull();
+
+      // Tap the pill to expand the Dynamic Island scrubber.
+      await dom.click(pill!);
+      expect(footer.classList.contains("is-island-expanded")).toBe(true);
+      expect(dom.container.querySelector(".whisper-island-pill")).toBeNull();
+
+      const returnBtn = dom.container.querySelector<HTMLButtonElement>(".whisper-island-return-btn");
+      expect(returnBtn).not.toBeNull();
+      await dom.click(returnBtn!);
+      expect(onReturnBack).toHaveBeenCalledTimes(1);
+
+      // Opening another panel (e.g. TOC) collapses the island back to safe state.
+      await dom.render(createElement(WhisperFooter, { ...mobileProps, sidebarOpen: true }));
+      expect(footer.classList.contains("is-island-collapsed")).toBe(true);
+    } finally {
+      await dom.dispose();
+    }
+  });
 });

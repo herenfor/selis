@@ -1,20 +1,20 @@
-/* ---- Zen UI Whisper Footer (微风低干扰状态栏与跳页器) ---- */
+/* ---- Zen UI Whisper Footer (微风低干扰状态栏 + 灵动岛跳页器 #63) ---- */
 .whisper-footer {
   position: fixed;
   bottom: var(--user-inset-bottom, 0px);
   left: 0;
   right: 0;
   z-index: 35;
-  height: 38px;
   display: flex;
   flex-direction: column;
+  align-items: center;
   justify-content: flex-end;
-  padding: 0 16px 4px;
+  padding: 0 16px 8px;
   box-sizing: border-box;
   user-select: none;
   -webkit-user-select: none;
-  pointer-events: auto;
-  transition: opacity var(--chrome-motion) var(--ease-emphasized), transform var(--chrome-motion) var(--ease-emphasized), background-color 200ms ease;
+  pointer-events: none;
+  transition: opacity var(--chrome-motion) var(--ease-emphasized), transform var(--chrome-motion) var(--ease-emphasized);
   background: transparent;
 }
 
@@ -29,6 +29,28 @@
   transform: translateY(0);
 }
 
+.whisper-island-surface {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: auto;
+  max-width: min(580px, calc(100vw - 32px));
+  padding: 3px 14px 4px;
+  border-radius: var(--r-full);
+  border: var(--hairline) solid transparent;
+  background: transparent;
+  pointer-events: auto;
+  transition:
+    width 240ms var(--ease-emphasized),
+    padding 220ms var(--ease-emphasized),
+    border-radius 220ms var(--ease-emphasized),
+    background-color 200ms ease,
+    border-color 200ms ease,
+    box-shadow 220ms ease,
+    transform 240ms var(--ease-emphasized);
+}
+
 /* 底栏隐藏时的 8px 底边感应区：与底栏同级、同为 35，不铺满正文。 */
 .whisper-footer-reveal-sensor {
   position: fixed;
@@ -40,12 +62,17 @@
   pointer-events: auto;
 }
 
-.whisper-footer.is-hovered {
-  background: color-mix(in srgb, var(--bg, #ffffff) 92%, transparent);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border-top: var(--hairline) solid color-mix(in srgb, var(--panel-border) 25%, transparent);
-  box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.04);
+/* 桌面端预判展开 / 悬停态：视频播放器式居中磨砂灵动浮岛 */
+.whisper-footer:not(.is-mobile).is-hovered .whisper-island-surface {
+  width: min(560px, calc(100vw - 32px));
+  padding: 10px 18px 7px;
+  border-radius: var(--r-xl);
+  background: color-mix(in srgb, var(--panel-bg, var(--bg, #ffffff)) 92%, transparent);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border-color: color-mix(in srgb, var(--panel-border) 55%, transparent);
+  box-shadow: 0 10px 30px color-mix(in srgb, var(--fg) 14%, transparent);
+  transform: translate3d(0, -4px, 0);
 }
 
 /* 进度条外壳 */
@@ -53,20 +80,136 @@
   position: relative;
   width: 100%;
   max-width: 520px;
-  margin: 0 auto 3px;
-  height: 12px;
+  margin: 0 auto;
+  height: 0;
   opacity: 0;
   pointer-events: none;
-  overflow: visible;
+  overflow: hidden;
   transform: translate3d(0, 4px, 0) scaleY(0.75);
   transform-origin: bottom center;
-  transition: opacity 180ms ease, transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition:
+    height 200ms var(--ease-emphasized),
+    margin 200ms var(--ease-emphasized),
+    opacity 180ms ease,
+    transform 200ms var(--ease-emphasized);
 }
 
-.whisper-footer.is-hovered .whisper-scrubber-wrap {
+.whisper-footer:not(.is-mobile).is-hovered .whisper-scrubber-wrap {
+  height: 16px;
+  margin: 0 auto 4px;
   opacity: 1;
+  overflow: visible;
   pointer-events: auto;
   transform: translate3d(0, 0, 0) scaleY(1);
+}
+
+/* 灵动岛内嵌「回到跳转前」紧凑药丸按钮（#63） */
+.whisper-island-return-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+  height: 22px;
+  padding: 0 8px 0 6px;
+  border: var(--hairline) solid color-mix(in srgb, var(--accent) 42%, var(--panel-border));
+  border-radius: var(--r-full);
+  background: color-mix(in srgb, var(--accent) 12%, var(--panel-bg));
+  color: var(--accent);
+  font: inherit;
+  font-size: var(--fs-micro);
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--ui-control-quick) var(--ui-ease), transform 120ms ease;
+}
+
+.whisper-island-return-btn:hover {
+  background: color-mix(in srgb, var(--accent) 20%, var(--panel-bg));
+}
+
+.whisper-island-return-btn:active {
+  transform: scale(0.96);
+}
+
+.whisper-island-collapse-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-full);
+  background: color-mix(in srgb, var(--fg) 7%, transparent);
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.whisper-island-collapse-btn:active {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+/* 手机端默认收起的灵动进度胶囊（点击原地展开，防止误触跳页） */
+.whisper-island-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  max-width: 100%;
+  min-height: 32px;
+  padding: 4px 12px;
+  border: var(--hairline) solid color-mix(in srgb, var(--panel-border) 58%, transparent);
+  border-radius: var(--r-full);
+  background: color-mix(in srgb, var(--panel-card, var(--panel-bg)) 90%, transparent);
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--fs-caption);
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow: 0 2px 10px color-mix(in srgb, var(--fg) 7%, transparent);
+  transition: transform 140ms var(--ease-emphasized), background-color 140ms ease, border-color 140ms ease;
+}
+
+.whisper-island-pill:active {
+  transform: scale(0.97);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--panel-border));
+}
+
+.whisper-island-micro-track {
+  position: relative;
+  flex: none;
+  width: 34px;
+  height: 4px;
+  border-radius: var(--r-full);
+  background: color-mix(in srgb, var(--fg) 16%, transparent);
+  overflow: hidden;
+}
+
+.whisper-island-micro-fill {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  border-radius: var(--r-full);
+  background: var(--accent);
+  transform-origin: left center;
+}
+
+.whisper-island-pill-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.86;
+}
+
+.whisper-island-pill-chevron {
+  flex: none;
+  color: var(--muted);
+  transform: rotate(180deg);
 }
 
 /* 拖拽专属全屏透明拦截罩：捕获鼠标并彻底屏蔽划词、点击与其它界面事件 */
@@ -229,6 +372,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
+  gap: 8px;
   width: 100%;
 }
 
@@ -291,16 +435,32 @@
 /* ---- 手机/平板触摸底部工具条：与顶栏共享 toolsVisible，覆盖层显隐不重排正文 ---- */
 .whisper-footer.is-mobile {
   bottom: var(--safe-bottom);
-  height: var(--mobile-reader-bottombar, 112px);
-  min-height: 0;
-  padding: 4px 10px 4px;
-  gap: 2px;
+  height: auto;
+  min-height: 92px;
+  padding: 6px 10px 4px;
+  gap: 4px;
+  align-items: stretch;
+  pointer-events: auto;
   z-index: var(--z-ui-mobile-bar);
   background: color-mix(in srgb, var(--bg) 94%, transparent);
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
   border-top: var(--hairline) solid color-mix(in srgb, var(--panel-border) 42%, transparent);
   box-shadow: 0 -5px 18px rgba(0, 0, 0, 0.07);
+}
+
+.whisper-footer.is-mobile .whisper-island-surface {
+  width: 100%;
+  max-width: none;
+  padding: 0;
+  border-radius: var(--r-lg);
+}
+
+.whisper-footer.is-mobile.is-island-expanded .whisper-island-surface {
+  padding: 8px 8px 6px;
+  border-color: color-mix(in srgb, var(--panel-border) 55%, transparent);
+  background: color-mix(in srgb, var(--panel-card, var(--panel-bg)) 92%, transparent);
+  box-shadow: 0 4px 16px color-mix(in srgb, var(--fg) 8%, transparent);
 }
 
 .whisper-footer.is-mobile {
@@ -329,12 +489,31 @@
   grid-template-columns: 36px minmax(0, 1fr) 36px;
   align-items: center;
   gap: 8px;
-  height: auto;
   max-width: none;
+  margin-bottom: 0;
+}
+
+.whisper-footer.is-mobile.is-island-collapsed .whisper-scrubber-wrap {
+  height: 0;
+  opacity: 0;
+  pointer-events: none;
+  overflow: hidden;
+  transform: translate3d(0, 6px, 0) scaleY(0.8);
+}
+
+.whisper-footer.is-mobile.is-island-expanded .whisper-scrubber-wrap {
+  height: 36px;
   opacity: 1;
   pointer-events: auto;
+  overflow: visible;
   transform: none;
-  margin-bottom: 0;
+}
+
+.whisper-footer.is-mobile .whisper-meta-line.is-collapsed-mobile {
+  height: 0;
+  opacity: 0;
+  pointer-events: none;
+  overflow: hidden;
 }
 
 /* 展开工具时进度轴真实命中高至少 48 CSS px；拖动仍走 pointer capture。 */
@@ -501,13 +680,13 @@
 .app[data-layout="wide"] .whisper-footer.is-mobile .mobile-reader-action:nth-child(3) { grid-column: 4; }
 .app[data-layout="wide"] .whisper-footer.is-mobile .mobile-reader-action:nth-child(4) { grid-column: 5; }
 
-.app[data-layout="wide"] .whisper-footer.is-mobile .whisper-scrubber-wrap {
+.app[data-layout="wide"] .whisper-footer.is-mobile .whisper-island-surface {
   grid-column: 3;
-  grid-row: 1;
+  grid-row: 1 / span 2;
+  align-self: center;
   padding: 0 12px;
 }
 
-.app[data-layout="wide"] .whisper-footer.is-mobile .whisper-meta-line {
-  grid-column: 3;
-  grid-row: 2;
+.app[data-layout="wide"] .whisper-footer.is-mobile.is-island-expanded .whisper-island-surface {
+  padding: 6px 10px 4px;
 }

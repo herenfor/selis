@@ -104,6 +104,7 @@ export function useReaderChapterCallbacks({
   beginExplicitNavigation,
   toPersistedReaderAnchor,
   onSearchPreciseSettledRef,
+  onResetScrubHistoryCooldown,
 }: {
   dispatchRestoreGate: ReaderSessionHost["dispatchRestoreGate"];
   dispatchReaderSession: ReaderSessionHost["dispatchReaderSession"];
@@ -143,6 +144,7 @@ export function useReaderChapterCallbacks({
   toPersistedReaderAnchor: ToPersistedReaderAnchor;
   /** Cross-chapter search navigation settles here: located=true only when the hit was found. */
   onSearchPreciseSettledRef?: MutableRefObject<((requestId: number, located: boolean) => void) | null>;
+  onResetScrubHistoryCooldown?: () => void;
 }): ReaderChapterCallbacks {
   /** 语义锚点失败：解除显示门，但守住进度，直到读者真实移动后再写。 */
   const handleReaderNavigationUnresolved = useCallback((reported: boolean, ticket?: RestoreTicket | null): void => {
@@ -198,13 +200,14 @@ export function useReaderChapterCallbacks({
     // 只有宿主实际用户位移才解除失败保护，重排和采样变化不能代替用户输入。
     dispatchReaderSession({ type: "user-position-committed" });
     setReturnPromptShown(false);
+    onResetScrubHistoryCooldown?.();
     if (ticket) {
       dispatchRestoreGate({ type: "user-position-committed", ticket });
       // A matching user commit normally clears the gate. If it did not match
       // (stale callback), keep whatever ticket the live gate still owns.
       if (!restoreGateRef.current) setInitialRestoreTicket(null);
     }
-  }, [dispatchRestoreGate]);
+  }, [dispatchRestoreGate, onResetScrubHistoryCooldown]);
 
   const onPageState = useCallback((s: ChapterState) => {
     publishChapterState(s);
@@ -401,6 +404,7 @@ export function useReaderChapterCallbacks({
       // 换章前先关闭图片浮层，避免继续引用即将撤销的资源 URL。
       closeImageOverlay();
       // 翻过章节边界也是用户自己往下读：收起跳转返回提示（跳转本身随后会重新显示它）。
+      onResetScrubHistoryCooldown?.();
       setReturnPromptShown(false);
       latestPreciseRequestRef.current = null;
       beginExplicitNavigation();

@@ -519,6 +519,8 @@ export class CoverPageMotion implements PageMotionSurfaceDriver {
     const body = this.doc.body;
     const bodyBg = body && win ? win.getComputedStyle(body).backgroundColor : "";
     if (!isTransparent(bodyBg)) return bodyBg;
+    const declaredPaper = this.doc.documentElement?.getAttribute("data-reader-paper-bg")?.trim();
+    if (declaredPaper && !isTransparent(declaredPaper)) return declaredPaper;
     const frame = win?.frameElement as HTMLElement | null;
     const host = frame?.parentElement;
     const hostWin = host?.ownerDocument.defaultView;

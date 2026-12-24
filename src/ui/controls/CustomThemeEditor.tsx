@@ -10,6 +10,7 @@ import {
 import type { PlainMessageKey } from "../localization/core";
 import { useUiText } from "../localization/UiLanguageProvider";
 import type { CustomThemeControls } from "../useCustomThemes";
+import { ThemeBackgroundEditorSection } from "../themeBackground/ThemeBackgroundEditorSection";
 import "./customThemeEditor.css";
 
 const ROLES: ReadonlyArray<{ key: keyof CustomThemeColors; labelKey: PlainMessageKey }> = [
@@ -242,6 +243,8 @@ export function CustomThemeEditor(props: {
         />
       ))}
     </div>
+
+    <ThemeBackgroundEditorSection theme={theme} controls={controls} />
 
     <div className={`cte-contrast${ratio < 4.5 ? " is-low" : ""}`} role="status">
       <strong>{t("aa.customTheme.contrast", { ratio: ratio.toFixed(1) })}</strong>

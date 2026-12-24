@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, type CSSProperties } from "react";
 import { READER_PALETTES } from "../../config/readerPalette";
 import { MAX_CUSTOM_THEMES, customReaderPalette, type CustomTheme } from "../../config/customThemes";
+import { buildPresetTextureImage } from "../themeBackground/texturePresets";
 import type { BuiltinTheme, Theme } from "../../render/settings";
 import type { PlainMessageKey } from "../localization/core";
 import { useUiText } from "../localization/UiLanguageProvider";
@@ -178,14 +179,25 @@ export function ThemeCards(props: {
       const palette = customReaderPalette(theme);
       const active = custom.activeId === theme.id;
       const name = customThemeName(theme, t("aa.customTheme.defaultName", { n: index + 1 }));
+      const bgMedia = theme.backgroundMedia;
+      const presetTex = bgMedia?.kind === "preset"
+        ? buildPresetTextureImage(bgMedia.presetId ?? "paper", theme)
+        : null;
+      const sampleStyle: CSSProperties | undefined = presetTex
+        ? {
+            backgroundImage: presetTex.cssImage,
+            backgroundSize: presetTex.tileSize ?? "cover",
+            backgroundRepeat: presetTex.tileSize ? "repeat" : "no-repeat",
+          }
+        : undefined;
       return <span key={theme.id} className="ui-theme-slot">
         <button type="button" role="radio" aria-checked={active}
-          className={`ui-theme-card${active ? " active" : ""}`}
+          className={`ui-theme-card${active ? " active" : ""}${bgMedia && bgMedia.kind !== "none" ? " has-bg-media" : ""}`}
           style={swatch(palette.background, palette.foreground, palette.previewBorder)}
           title={t("aa.theme.tip", { name })}
           disabled={props.disabled}
           onClick={() => { if (active) props.onEditCustom?.(theme.id); else custom.select(theme.id); }}>
-          <span className="ui-theme-card-sample" aria-hidden="true">Aa</span>
+          <span className="ui-theme-card-sample" style={sampleStyle} aria-hidden="true">Aa</span>
           <span className="ui-theme-card-name">{name}</span>
         </button>
         {active && props.onEditCustom && (

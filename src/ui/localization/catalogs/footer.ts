@@ -41,4 +41,7 @@ export const footer = defineMessages("footer", {
   "footer.action.layout": { zh: "排版", note: "Phone bottom action bar: typography/appearance.", max: 8 },
   "footer.action.more.label": "更多阅读操作",
   "footer.action.more": { zh: "更多", note: "Phone bottom action bar.", max: 8 },
+  "footer.island.expand": { zh: "展开进度调节", max: 16 },
+  "footer.island.collapse": { zh: "收起进度调节", max: 16 },
+  "footer.island.return": { zh: "回到跳转前", max: 14 },
 });

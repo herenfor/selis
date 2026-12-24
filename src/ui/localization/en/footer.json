@@ -34,5 +34,8 @@
   "footer.action.layout.label": "Appearance & typography",
   "footer.action.layout": "Layout",
   "footer.action.more.label": "More reading options",
-  "footer.action.more": "More"
+  "footer.action.more": "More",
+  "footer.island.expand": "Expand progress controls",
+  "footer.island.collapse": "Collapse progress controls",
+  "footer.island.return": "Return"
 }

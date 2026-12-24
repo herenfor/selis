@@ -1,0 +1,75 @@
+/* Custom theme background textures & images layer (#65). */
+
+/* Isolate stacking on `.app` so `.theme-bg-layer` (z-index: -1) paints above
+   `.app`'s own `background: var(--bg)` and below `.main` without trapping
+   fixed-position modals/popovers inside `.main`. */
+.app[data-shelf-bg-media="true"],
+.app[data-reader-bg-media="true"] {
+  position: relative;
+  isolation: isolate;
+}
+
+.theme-bg-layer {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  contain: strict;
+}
+
+/* 3D Spatial Shelf owns a full-viewport WebGL canvas; suppress 2D wallpaper behind it. */
+.app:has(.spatial-viewport) .theme-bg-layer {
+  display: none;
+}
+
+.theme-bg-media,
+.theme-bg-scrim {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+/* Shelf surface transparency + crisp frosted chrome when a theme background is active. */
+.app[data-shelf-bg-media="true"] .shelf-view:not(.view-spatial),
+.app[data-shelf-bg-media="true"] .shelf-view:not(.view-spatial) .shelf-content,
+.app[data-shelf-bg-media="true"] .shelf-view:not(.view-spatial) .shelf-zen-scroll {
+  background: transparent !important;
+}
+
+.app[data-shelf-bg-media="true"] .shelf-view:not(.view-spatial) .shelf-head-zen,
+.app[data-shelf-bg-media="true"] .shelf-view:not(.view-spatial) .shelf-zen-header,
+.app[data-shelf-bg-media="true"] .shelf-view:not(.view-spatial) .shelf-toolbar,
+.app[data-shelf-bg-media="true"] .shelf-view:not(.view-spatial) .shelf-mobile-header {
+  background: color-mix(in srgb, var(--bg) 74%, transparent);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+.app[data-shelf-bg-media="true"] .shelf-view:not(.view-spatial) .shelf-card-meta,
+.app[data-shelf-bg-media="true"] .shelf-view:not(.view-spatial) .shelf-list-row {
+  background: color-mix(in srgb, var(--bg) 72%, transparent);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.app[data-shelf-bg-media="true"] .shelf-view:not(.view-spatial) .shelf-card-meta {
+  border-radius: var(--r-sm);
+  padding: 4px 6px;
+}
+
+/* Reader stage transparency when a custom theme background applies to reading. */
+.app[data-reader-bg-media="true"] .reader,
+.app[data-reader-bg-media="true"] .reader-stage,
+.app[data-reader-bg-media="true"] .reader-presentation-host,
+.app[data-reader-bg-media="true"] .reader-tab-slot,
+.app[data-reader-bg-media="true"] .continuous-reader,
+.app[data-reader-bg-media="true"] .continuous-reader-scroller {
+  background: transparent !important;
+}
+
+.app[data-reader-bg-media="true"] .titlebar {
+  background: color-mix(in srgb, var(--bg) 78%, transparent);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}

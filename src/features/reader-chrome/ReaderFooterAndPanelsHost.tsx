@@ -355,6 +355,8 @@ export const ReaderFooterAndPanelsHost = memo(function ReaderFooterAndPanelsHost
             // 唯一电量订阅：工具栏仅用 CSS 隐藏仍挂载，必须传实际可见态以释放 receiver。
             <BatteryIndicator enabled={platformPrefs.batteryIndicatorEnabled && (!mobileChrome || readerToolsVisible)} />
           }
+          returnBackLabel={footerControls.historyBackPlace}
+          onReturnBack={footerControls.historyBackPlace !== null ? footerControls.goHistoryBack : undefined}
         />
       )}
       {view === "reader" && ready && footerControls.returnControlVisible && (

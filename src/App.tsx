@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { linearChapterTotal } from "./core/book";
+import { isThemeBackgroundActiveForView } from "./config/customThemeBackground";
+import { ThemeBackgroundLayer } from "./ui/themeBackground/ThemeBackgroundLayer";
 import type { Stamp } from "./core/portableState/portable-register-core";
 import type { ChapterState } from "./render/paginator";
 import { getRuntimeCapabilities } from "./platform/runtimeCapabilities";
@@ -215,6 +217,7 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
     handleFootnoteClose: chrome.handleFootnoteClose, beginExplicitNavigation: readerSession.beginExplicitNavigation,
     releaseRestoreForExplicitNavigation: readerSession.releaseRestoreForExplicitNavigation,
     dispatchReaderSession, toPersistedReaderAnchor, onFlushProgressRef,
+    onScrubCooldownRefresh: () => setReturnPromptShown(true),
   });
   const chapterCallbacks = useReaderChapterCallbacks({
     dispatchRestoreGate: readerSession.dispatchRestoreGate, dispatchReaderSession,
@@ -236,6 +239,7 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
     closeImageOverlay: chrome.closeImageOverlay, closeForeground: foregroundActions.closeForeground,
     beginExplicitNavigation: readerSession.beginExplicitNavigation, toPersistedReaderAnchor,
     onSearchPreciseSettledRef: searchCore.searchSettleRef,
+    onResetScrubHistoryCooldown: navigation.resetScrubHistoryCooldown,
   });
   const annotations = useReaderAnnotations({
     view, book, bookRef, spineIndex, currentShelfId, shelfEntries: shelfState.shelfEntries, shelfEntriesRef,
@@ -365,26 +369,20 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
   });
 
   const whatsNew = useShelfWhatsNew({
-    view,
-    phase,
-    launchContext: lifecycle.launchContext,
-    blocked: session.readerOpeningVisible
-      || Boolean(spaces.shelfSpaces.dialog)
-      || spaces.externalOpen.failed !== null
-      || saveFailurePrompt !== null
-      || localCheckpointConflict !== null
-      || progressChoice !== null
-      || Boolean(shelfImports.transferFlows.saveFileExportSetup)
-      || shelfImports.transferFlows.saveFileJobState.kind !== "idle"
-      || Boolean(shelfImports.transferFlows.folderImport)
-      || Boolean(shelfImports.transferFlows.nativeImport)
-      || shelfImports.transferFlows.lanSaveOpen
-      || spaces.activeLetter !== null
+    view, phase, launchContext: lifecycle.launchContext,
+    blocked: session.readerOpeningVisible || Boolean(spaces.shelfSpaces.dialog) || spaces.externalOpen.failed !== null
+      || saveFailurePrompt !== null || localCheckpointConflict !== null || progressChoice !== null
+      || Boolean(shelfImports.transferFlows.saveFileExportSetup) || shelfImports.transferFlows.saveFileJobState.kind !== "idle"
+      || Boolean(shelfImports.transferFlows.folderImport) || Boolean(shelfImports.transferFlows.nativeImport)
+      || shelfImports.transferFlows.lanSaveOpen || spaces.activeLetter !== null
       || shelfImports.transferFlows.readestImport.state.kind !== "idle"
       || shelfImports.transferFlows.koreaderImport.state.kind !== "idle"
-      || Boolean(shelfImports.transferFlows.originalRetry)
-      || shelfImports.shelfBusy,
+      || Boolean(shelfImports.transferFlows.originalRetry) || shelfImports.shelfBusy,
   });
+
+  const activeCustomTheme = displayPrefs.customThemes.activeTheme ?? null;
+  const activeBgMedia = spaces.activeLetter === null ? activeCustomTheme?.backgroundMedia : undefined;
+  const bgViewActive = isThemeBackgroundActiveForView(activeBgMedia, view);
 
   return (
     <div
@@ -400,12 +398,15 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
       data-tools-visible={mobileChrome && view === "reader" ? String(readerToolsVisible) : undefined}
       data-theme={displayPrefs.appThemeAttributes.theme}
       data-tone={displayPrefs.appThemeAttributes.tone}
+      data-shelf-bg-media={view === "shelf" && bgViewActive ? "true" : undefined}
+      data-reader-bg-media={view === "reader" && bgViewActive ? "true" : undefined}
       style={{
         "--visual-viewport-height": `${responsive.visualViewportHeight}px`,
         "--visual-viewport-top": `${responsive.visualViewportOffsetTop}px`,
         "--ime-bottom": `${responsive.imeBottom}px`,
       } as CSSProperties}
     >
+      <ThemeBackgroundLayer view={view} colors={activeCustomTheme} background={activeBgMedia} />
       <TitleBar
         view={spaces.activeLetter ? "letter" : shelfReturn.chromeView}
         title={spaces.activeLetter ? spaces.letterTitle : view === "reader" ? (ready ? book!.metadata.title : (book?.metadata.title ?? "")) : t("appUi.appName")}

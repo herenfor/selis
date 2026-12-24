@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isComposingKey } from "./keyboard";
-import { ChevronRightIcon, MenuHamburgerIcon, ReaderBarContentsIcon, SearchIcon } from "./readerIcons";
+import { ChevronDownIcon, ChevronRightIcon, MenuHamburgerIcon, ReaderBarContentsIcon, SearchIcon } from "./readerIcons";
 import "./whisperFooter.css";
-import { FOOTER_REVEAL_EDGE_PX, useBottomEdgePointer } from "./readerPointerEdge";
+import { FOOTER_REVEAL_EDGE_PX, useBottomEdgePointer, useDesktopBottomApproach } from "./readerPointerEdge";
 import {
   displayedScrubRatio,
   labelProgressPct,
@@ -115,6 +115,9 @@ export interface WhisperFooterProps {
   densityLayoutInput?: WhisperFooterDensityInput | null;
   /** Optional controlled override for progress display mode (tests). */
   progressDisplay?: FooterProgressDisplay;
+  /** Optional inline return-to-origin control inside the expanded progress island (#63). */
+  returnBackLabel?: string | null;
+  onReturnBack?: () => void;
 }
 
 interface WhisperFooterLiveProgress {
@@ -327,6 +330,8 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
   chapterCounts = null,
   densityLayoutInput = null,
   progressDisplay: propProgressDisplay,
+  returnBackLabel = null,
+  onReturnBack,
 }) => {
   const { t, locale } = useUiText();
   const [storedProgressDisplay, setStoredProgressDisplay] = useFooterProgressDisplay();
@@ -389,7 +394,10 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
   const chapterName = (spine: number): string =>
     t("footer.chapterN", { n: (linearSpine ? linearChapterNumber(linearSpine, spine) : null) ?? spine + 1 });
   const [isHovered, setIsHovered] = useState(false);
+  const [desktopPredicted, setDesktopPredicted] = useState(false);
+  const [mobileIslandExpanded, setMobileIslandExpanded] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
+  const predictRetreatTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [viewportSize, setViewportSize] = useState(() => ({
     width: typeof window !== "undefined" ? window.innerWidth : 800,
     height: typeof window !== "undefined" ? window.innerHeight : 640,
@@ -401,6 +409,69 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
   const footerReveal = useDesktopFooterReveal(!mobile && zenMode);
   // 底部 40px 内移动鼠标即唤出底栏，正文 iframe 上也算（它不把指针事件冒泡给窗口）。
   useBottomEdgePointer(!mobile && zenMode, FOOTER_REVEAL_EDGE_PX, footerReveal.reveal);
+
+  // #63 桌面端视频播放器式预判展开：鼠标向底部居中进度区移动时提前展开浮岛，上移离开或静止/翻页后平滑收起。
+  const isFocusedRef = useRef(false);
+  const clearPredictRetreatTimer = useCallback(() => {
+    if (predictRetreatTimerRef.current !== null) {
+      clearTimeout(predictRetreatTimerRef.current);
+      predictRetreatTimerRef.current = null;
+    }
+  }, []);
+  const schedulePredictCollapse = useCallback((delayMs: number) => {
+    clearPredictRetreatTimer();
+    if (isHoveredRef.current || isDraggingRef.current || isFocusedRef.current) return;
+    predictRetreatTimerRef.current = setTimeout(() => {
+      predictRetreatTimerRef.current = null;
+      if (!isHoveredRef.current && !isDraggingRef.current && !isFocusedRef.current) {
+        setDesktopPredicted(false);
+      }
+    }, delayMs);
+  }, [clearPredictRetreatTimer]);
+  const handleDesktopApproachEngage = useCallback(() => {
+    if (zenMode) footerReveal.reveal();
+    setDesktopPredicted(true);
+    schedulePredictCollapse(2200);
+  }, [zenMode, footerReveal, schedulePredictCollapse]);
+  const handleDesktopApproachRetreat = useCallback(() => {
+    if (isHoveredRef.current || isDraggingRef.current || isFocusedRef.current) return;
+    schedulePredictCollapse(450);
+  }, [schedulePredictCollapse]);
+  useDesktopBottomApproach(!mobile, {
+    directEdgePx: isHovered || desktopPredicted ? 96 : 48,
+    onEngage: handleDesktopApproachEngage,
+    onRetreat: handleDesktopApproachRetreat,
+  });
+  useEffect(() => () => clearPredictRetreatTimer(), [clearPredictRetreatTimer]);
+  useEffect(() => {
+    if (mobile || !desktopPredicted) return;
+    const collapseOnReading = () => {
+      if (!isHoveredRef.current && !isDraggingRef.current && !isFocusedRef.current) {
+        clearPredictRetreatTimer();
+        setDesktopPredicted(false);
+      }
+    };
+    const onWheel = (event: WheelEvent) => {
+      if (Math.abs(event.deltaY) > 6) collapseOnReading();
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!isComposingKey(event) && READING_KEYS.has(event.key)) collapseOnReading();
+    };
+    window.addEventListener("wheel", onWheel, { passive: true });
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("wheel", onWheel);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [mobile, desktopPredicted, clearPredictRetreatTimer]);
+
+  // #63 手机端灵动岛进度胶囊：工具栏收起或切到其它面板时自动折叠，保证下次呼出工具栏默认防误触。
+  useEffect(() => {
+    if (!mobileIslandExpanded) return;
+    if (!mobile || !toolsVisible || sidebarOpen || searchOpen || appearanceOpen || moreOpen) {
+      setMobileIslandExpanded(false);
+    }
+  }, [mobileIslandExpanded, mobile, toolsVisible, sidebarOpen, searchOpen, appearanceOpen, moreOpen]);
   const trackRef = useRef<HTMLDivElement>(null);
   const fillRef = useRef<HTMLDivElement>(null);
   const thumbSlotRef = useRef<HTMLDivElement>(null);
@@ -505,8 +576,10 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
   // Entering is not movement: the footer (or the sensor) appearing under a
   // resting pointer must not re-arm itself, or it would flash every cycle.
   const handleMouseEnter = () => {
+    clearPredictRetreatTimer();
     isHoveredRef.current = true;
     setIsHovered(true);
+    setDesktopPredicted(true);
     const track = trackRef.current;
     if (track) {
       const rect = track.getBoundingClientRect();
@@ -518,6 +591,7 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
     isHoveredRef.current = false;
     hoverTrackRectRef.current = null;
     setIsHovered(false);
+    setDesktopPredicted(false);
     if (!isDraggingRef.current) {
       cancelMoveRaf();
       hideTooltipDom();
@@ -1140,6 +1214,9 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
     );
   };
 
+  const desktopIslandExpanded = !mobile && (isHovered || isDragging || desktopPredicted);
+  const islandExpanded = mobile ? (mobileIslandExpanded || isDragging) : desktopIslandExpanded;
+
   return (
     <>
       {/* 拖动专属全屏拦截罩：屏蔽所有其他选择、点击与交互，杜绝拖拽时抽搐或失焦 */}
@@ -1160,106 +1237,156 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
 
       <footer
         ref={footerRef}
-        className={`whisper-footer${mobile ? " is-mobile" : ""}${isVisible ? " is-visible" : " is-hidden"}${isHovered || isDragging ? " is-hovered" : ""}`}
+        className={`whisper-footer${mobile ? " is-mobile" : ""}${isVisible ? " is-visible" : " is-hidden"}${desktopIslandExpanded ? " is-hovered" : ""}${islandExpanded ? " is-island-expanded" : " is-island-collapsed"}`}
         onMouseEnter={mobile ? undefined : handleMouseEnter}
         onMouseLeave={mobile ? undefined : handleMouseLeave}
-        onFocus={mobile ? undefined : () => footerReveal.setFocused(true)}
+        onFocus={mobile ? undefined : () => { isFocusedRef.current = true; clearPredictRetreatTimer(); setDesktopPredicted(true); footerReveal.setFocused(true); }}
         onBlur={mobile ? undefined : (event) => {
-          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) footerReveal.setFocused(false);
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+            isFocusedRef.current = false;
+            footerReveal.setFocused(false);
+            if (!isHoveredRef.current && !isDraggingRef.current) setDesktopPredicted(false);
+          }
         }}
         role="contentinfo"
         aria-label={mobile ? t("footer.region.mobile") : t("footer.region.desktop")}
       >
-        {/* 悬停展开的 Scrubber 互动条（24px 宽幅热区） */}
-        <div className="whisper-scrubber-wrap" dir={mobile ? "ltr" : undefined}>
-          {mobile && chapterJumpButton("left")}
-          <div
-            ref={trackRef}
-            className={`whisper-scrubber-track${isDragging ? " is-dragging" : ""}${rtl ? " is-rtl" : ""}`}
-            onPointerDown={handlePointerDown}
-            onPointerMove={handlePointerMove}
-            onPointerUp={handlePointerUp}
-            onPointerCancel={handlePointerCancel}
-            onLostPointerCapture={handleLostPointerCapture}
-            onKeyDown={handleKeyDown}
-            role="slider"
-            aria-label={t("footer.scrubber")}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={Math.round(activePct)}
-            tabIndex={0}
-          >
-            {/* 全书进度填色 */}
-            <div className="whisper-scrubber-rail">
-              <div
-                ref={fillRef}
-                className="whisper-scrubber-fill"
-                style={{ transform: `scaleX(${activeScale})` }}
-              />
-            </div>
+        <div className="whisper-island-surface">
+          {/* 手机端默认收起的灵动进度胶囊：点击原地展开，防止误触底栏直接跳页（#63）。 */}
+          {mobile && !islandExpanded && (
+            <button
+              type="button"
+              className="whisper-island-pill"
+              aria-expanded={false}
+              aria-label={t("footer.island.expand")}
+              onClick={() => setMobileIslandExpanded(true)}
+            >
+              <span className="whisper-island-micro-track" aria-hidden="true">
+                <span className="whisper-island-micro-fill" style={{ transform: `scaleX(${activeScale})` }} />
+              </span>
+              <span className="whisper-island-pill-text">{textContent}</span>
+              {statusAccessory}
+              <ChevronDownIcon size={13} className="whisper-island-pill-chevron" />
+            </button>
+          )}
 
-            {/* 章节刻度点（仅展示，点击穿透至 track 由单一 commit 入口提交） */}
-            {/* 触摸底栏章节过多时刻度挤成一条虚线，只保留填色与滑块。 */}
-            {!(mobile && chapterTicks.length > 30) && chapterTicks.map((tick) => (
+          {/* 展开态 Scrubber 互动条（桌面视频播放器式预判展开 / 手机点击胶囊展开） */}
+          <div className="whisper-scrubber-wrap" dir={mobile ? "ltr" : undefined}>
+            {mobile && chapterJumpButton("left")}
+            <div
+              ref={trackRef}
+              className={`whisper-scrubber-track${isDragging ? " is-dragging" : ""}${rtl ? " is-rtl" : ""}`}
+              onPointerDown={handlePointerDown}
+              onPointerMove={handlePointerMove}
+              onPointerUp={handlePointerUp}
+              onPointerCancel={handlePointerCancel}
+              onLostPointerCapture={handleLostPointerCapture}
+              onKeyDown={handleKeyDown}
+              role="slider"
+              aria-label={t("footer.scrubber")}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(activePct)}
+              tabIndex={mobile && !islandExpanded ? -1 : 0}
+            >
+              {/* 全书进度填色 */}
+              <div className="whisper-scrubber-rail">
+                <div
+                  ref={fillRef}
+                  className="whisper-scrubber-fill"
+                  style={{ transform: `scaleX(${activeScale})` }}
+                />
+              </div>
+
+              {/* 章节刻度点（仅展示，点击穿透至 track 由单一 commit 入口提交） */}
+              {/* 触摸底栏章节过多时刻度挤成一条虚线，只保留填色与滑块。 */}
+              {!(mobile && chapterTicks.length > 30) && chapterTicks.map((tick) => (
+                <div
+                  key={tick.spineIndex}
+                  className={`whisper-chapter-tick${tick.spineIndex === chapterIndex ? " current" : ""}`}
+                  style={{ left: `${tick.positionPct}%` }}
+                  title={tick.title}
+                  aria-hidden="true"
+                />
+              ))}
+
+              {/* 滑块按钮（指示当前位置并可拖拽） */}
               <div
-                key={tick.spineIndex}
-                className={`whisper-chapter-tick${tick.spineIndex === chapterIndex ? " current" : ""}`}
-                style={{ left: `${tick.positionPct}%` }}
-                title={tick.title}
+                ref={thumbSlotRef}
+                className="whisper-scrubber-thumb-slot"
+                style={{ transform: `translate3d(${activePct}%,0,0)` }}
                 aria-hidden="true"
-              />
-            ))}
-
-            {/* 滑块按钮（指示当前位置并可拖拽） */}
-            <div
-              ref={thumbSlotRef}
-              className="whisper-scrubber-thumb-slot"
-              style={{ transform: `translate3d(${activePct}%,0,0)` }}
-              aria-hidden="true"
-            >
-              <div
-                className={`whisper-scrubber-thumb${isDragging ? " is-dragging" : ""}`}
-              />
+              >
+                <div
+                  className={`whisper-scrubber-thumb${isDragging ? " is-dragging" : ""}`}
+                />
+              </div>
             </div>
+            {mobile && chapterJumpButton("right")}
+
+            {/* 悬停/拖拽预览浮窗提示 */}
+            {(desktopIslandExpanded || isDragging) && (
+              <div
+                ref={attachTooltipSlot}
+                className="whisper-scrub-tooltip-slot"
+              >
+                <div
+                  ref={attachTooltip}
+                  className="whisper-scrub-tooltip"
+                />
+              </div>
+            )}
           </div>
-          {mobile && chapterJumpButton("right")}
 
-          {/* 悬停/拖拽预览浮窗提示 */}
-          {(isHovered || isDragging) && (
-            <div
-              ref={attachTooltipSlot}
-              className="whisper-scrub-tooltip-slot"
+          {/* 底部克制平静文本（桌面始终显示；手机在胶囊展开时提供模式切换、一键回到跳转前与收起）。 */}
+          <div className={`whisper-meta-line${mobile && !islandExpanded ? " is-collapsed-mobile" : ""}`}>
+            {experimental && (
+              <span className="whisper-experimental-badge" title={t("reader.pdf.experimental.hint")}>
+                {t("reader.pdf.experimental")}
+              </span>
+            )}
+            <button
+              type="button"
+              className="whisper-calm-text"
+              title={chapterTitle || t("footer.display.cycleHint")}
+              aria-label={`${textContent} — ${t("footer.display.cycleHint")}`}
+              onClick={(event) => {
+                event.stopPropagation();
+                if (propProgressDisplay === undefined) {
+                  setStoredProgressDisplay(nextFooterProgressDisplay(activeProgressDisplay));
+                }
+              }}
             >
-              <div
-                ref={attachTooltip}
-                className="whisper-scrub-tooltip"
-              />
-            </div>
-          )}
-        </div>
-
-        {/* 底部克制平静文本：手机也保留精简阅读位置。 */}
-        <div className="whisper-meta-line">
-          {experimental && (
-            <span className="whisper-experimental-badge" title={t("reader.pdf.experimental.hint")}>
-              {t("reader.pdf.experimental")}
-            </span>
-          )}
-          <button
-            type="button"
-            className="whisper-calm-text"
-            title={chapterTitle || t("footer.display.cycleHint")}
-            aria-label={`${textContent} — ${t("footer.display.cycleHint")}`}
-            onClick={(event) => {
-              event.stopPropagation();
-              if (propProgressDisplay === undefined) {
-                setStoredProgressDisplay(nextFooterProgressDisplay(activeProgressDisplay));
-              }
-            }}
-          >
-            {textContent}
-          </button>
-          {statusAccessory}
+              {textContent}
+            </button>
+            {islandExpanded && onReturnBack && (
+              <button
+                type="button"
+                className="whisper-island-return-btn"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onReturnBack();
+                }}
+                title={returnBackLabel ? t("readerMisc.return.backTo", { place: returnBackLabel }) : t("footer.island.return")}
+              >
+                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M10 12L6 8l4-4" />
+                </svg>
+                <span>{t("footer.island.return")}</span>
+              </button>
+            )}
+            {(!mobile || islandExpanded) && statusAccessory}
+            {mobile && islandExpanded && (
+              <button
+                type="button"
+                className="whisper-island-collapse-btn"
+                aria-label={t("footer.island.collapse")}
+                onClick={() => setMobileIslandExpanded(false)}
+              >
+                <ChevronDownIcon size={14} />
+              </button>
+            )}
+          </div>
         </div>
 
         {/* 手机/平板触摸底部动作行；由 App 与顶栏共用 toolsVisible。 */}

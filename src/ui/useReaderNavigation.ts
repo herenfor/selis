@@ -1,4 +1,4 @@
-import { useCallback, useEffect, type Dispatch, type MutableRefObject, type RefObject, type SetStateAction } from "react";
+import { useCallback, useEffect, useRef, type Dispatch, type MutableRefObject, type RefObject, type SetStateAction } from "react";
 import { archiveHref } from "../core/archiveReferences";
 import { spineIndexForEntryKey, spineIndexForPath, spineItemHref } from "../core/book";
 import { isFragmentOnly, splitHref } from "../core/paths";
@@ -9,6 +9,7 @@ import type { ChapterState, MediaReadingAnchor } from "../render/paginator";
 import type { ReaderSettings } from "../render/settings";
 import { uiText } from "./localization/UiLanguageProvider";
 import { commitDirectHistory, commitHistoryTransition, sameChapterRoute } from "./sameChapterNavigation";
+import { createScrubHistoryCooldown } from "../features/reader-navigation/scrubHistoryCooldown";
 import {
   readerHistoryBack,
   readerHistoryForward,
@@ -100,6 +101,7 @@ export function useReaderNavigation({
   dispatchReaderSession,
   toPersistedReaderAnchor,
   onFlushProgressRef,
+  onScrubCooldownRefresh,
 }: {
   readReaderPosition: ReadReaderPosition;
   readerRef: RefObject<ReaderHandle>;
@@ -146,7 +148,18 @@ export function useReaderNavigation({
   dispatchReaderSession: ReaderSessionHost["dispatchReaderSession"];
   toPersistedReaderAnchor: ToPersistedReaderAnchor;
   onFlushProgressRef?: MutableRefObject<((reason: ProgressFlushReason, options?: { readonly force?: boolean }) => void) | null>;
+  /** Keeps the return prompt visible when a consecutive scrub lands inside the 10s cooldown window. */
+  onScrubCooldownRefresh?: () => void;
 }) {
+  const scrubCooldownRef = useRef(createScrubHistoryCooldown());
+  const onScrubCooldownRefreshRef = useRef(onScrubCooldownRefresh);
+  onScrubCooldownRefreshRef.current = onScrubCooldownRefresh;
+  const resetScrubHistoryCooldown = useCallback(() => {
+    scrubCooldownRef.current.reset();
+  }, []);
+  useEffect(() => {
+    scrubCooldownRef.current.reset();
+  }, [book]);
   const followTocAfterSeek = useCallback((token: ScrubToken) => {
     const seek = tocFollowSeekRef.current;
     if (!seek || seek.token.session !== token.session || seek.token.request !== token.request) return;
@@ -266,6 +279,7 @@ export function useReaderNavigation({
    * 很多书整段注释就是指回引用处的链接，点它常常还在同一页。
    */
   const handleFootnoteAnchor = useCallback((anchor: string) => {
+    scrubCooldownRef.current.reset();
     const snapshot = currentReaderPosition();
     if (readerRef.current?.navigateWithinCurrentChapter({ fragment: anchor })) {
       const landed = currentReaderPosition();
@@ -313,6 +327,7 @@ export function useReaderNavigation({
   }, [book, dispatchExplicitJump, settleNavigation, spineIndex]);
 
   const navigateHrefWithHistory = useCallback((href: string): boolean => {
+    scrubCooldownRef.current.reset();
     if (!book) return false;
     const target = spineIndexForPath(book, href);
     if (target < 0) return false;
@@ -343,6 +358,32 @@ export function useReaderNavigation({
   const handleCommitSeek = useCallback((ratio: number) => {
     const r = Math.max(0, Math.min(1, ratio));
     const axis = contentAxisRef.current;
+    // #63：进度条跳转前自动记录原位置；连续 10 秒内再次拖动不覆盖初始原位，也不堆叠中间点。
+    // 必须在 begin-scrub 把 historyCaptureAllowed 置为 false 之前采样快照，
+    // 并在目标确实有效并提交时写入返回栈，避免被 begin-scrub 的防重入门误拦。
+    const state = chapterStateRef.current;
+    const canCaptureFreshOrigin = Boolean(
+      bookRef.current &&
+      view === "reader" &&
+      historyCaptureAllowedRef.current &&
+      readerDisplayReadyRef.current &&
+      !(state.status === "ready" && state.empty),
+    );
+    const preSeekSnapshot = canCaptureFreshOrigin ? currentReaderPosition() : null;
+    const commitScrubOriginHistory = () => {
+      const now = Date.now();
+      if (scrubCooldownRef.current.isActive(now)) {
+        scrubCooldownRef.current.recordCommit(now);
+        onScrubCooldownRefreshRef.current?.();
+        return;
+      }
+      if (!preSeekSnapshot) return;
+      if (scrubCooldownRef.current.recordCommit(now)) {
+        lastStablePositionRef.current = preSeekSnapshot;
+        setReaderHistory((prev) => recordReaderNavigation(prev, preSeekSnapshot));
+      }
+    };
+
     scrubRequestIdRef.current += 1;
     const token: ScrubToken = {
       session: scrubSessionRef.current,
@@ -361,6 +402,7 @@ export function useReaderNavigation({
       if (axis) {
         const target = axis.locate(r);
         if (target) {
+          commitScrubOriginHistory();
           readerRef.current?.seekContentFraction?.(
             { key: target.key, spineIndex: target.spineIndex, fraction: target.fraction },
             token
@@ -368,6 +410,7 @@ export function useReaderNavigation({
           return;
         }
       }
+      commitScrubOriginHistory();
       readerRef.current?.scrollToRatio?.(r);
     } else {
       if (axis) {
@@ -376,6 +419,7 @@ export function useReaderNavigation({
           // Requested chapter index can change before its paginator is ready.
           // Keep a later fraction queued instead of applying it to the old document.
           if (target.spineIndex === spineIndexRef.current && readerDisplayReadyRef.current) {
+            commitScrubOriginHistory();
             readerRef.current?.seekContentFraction?.(
               { key: target.key, spineIndex: target.spineIndex, fraction: target.fraction },
               token
@@ -388,7 +432,10 @@ export function useReaderNavigation({
                 target: { key: target.key, spineIndex: target.spineIndex, fraction: target.fraction },
                 token,
               };
-              if (navigateHrefWithHistory(href)) return; // Settle only after the target chapter and page are ready.
+              if (navigateReaderHref(href)) {
+                commitScrubOriginHistory();
+                return; // Settle only after the target chapter and page are ready.
+              }
             }
             pendingChapterSeekRef.current = null;
             dropTocFollowSeek(token);
@@ -406,6 +453,7 @@ export function useReaderNavigation({
           return;
         }
       }
+      commitScrubOriginHistory();
       readerRef.current?.scrollToRatio?.(r);
       dispatchScrub({
         type: "settled",
@@ -414,9 +462,12 @@ export function useReaderNavigation({
       });
       dispatchReaderSession({ type: "scrub-local-settled" });
     }
-  }, [settings.readingMode, navigateHrefWithHistory, dispatchScrub, dispatchReaderSession, releaseRestoreForExplicitNavigation,
-    dropTocFollowSeek, activeHrefRef, bookRef, contentAxisRef, onFlushProgressRef, pendingChapterSeekRef, readerDisplayReadyRef,
-    readerRef, scrubRequestIdRef, scrubSessionRef, setReaderNotice, sidebarNavigationMemoryRef, spineIndexRef, tocFollowSeekRef]);
+  }, [settings.readingMode, view, currentReaderPosition, navigateReaderHref,
+    dispatchScrub, dispatchReaderSession, releaseRestoreForExplicitNavigation, dropTocFollowSeek,
+    activeHrefRef, bookRef, chapterStateRef, contentAxisRef, historyCaptureAllowedRef,
+    lastStablePositionRef, onFlushProgressRef, pendingChapterSeekRef, readerDisplayReadyRef,
+    readerRef, scrubRequestIdRef, scrubSessionRef, setReaderHistory, setReaderNotice,
+    sidebarNavigationMemoryRef, spineIndexRef, tocFollowSeekRef]);
 
   const handleScrubPreviewChange = useCallback((ratio: number | null) => {
     dispatchScrub({
@@ -480,6 +531,7 @@ export function useReaderNavigation({
    * display-ready / 精确目标结算后才算命中；`failed` 表示这次点击没有生效。
    */
   const handleSearchNavigate = useCallback((result: SearchResult): SearchNavigationOutcome => {
+    scrubCooldownRef.current.reset();
     if (!book || searchNavigationBusy || result.spineIndex < 0 || result.spineIndex >= book.spine.length) {
       return { status: "failed" };
     }
@@ -584,11 +636,13 @@ export function useReaderNavigation({
 
   /** iframe 普通书内链接：历史由 paginator 的 before 通知记录一次。 */
   const handleInternalNavigate = useCallback((href: string): void => {
+    scrubCooldownRef.current.reset();
     navigateReaderHref(href);
   }, [navigateReaderHref]);
 
 
   const handleHistoryBack = useCallback(() => {
+    scrubCooldownRef.current.reset();
     latestPreciseRequestRef.current = null;
     const current = currentReaderPosition();
     const transition = readerHistoryBack(readerHistory, current);
@@ -637,6 +691,7 @@ export function useReaderNavigation({
   }, [readerHistory, currentReaderPosition, dispatchExplicitJump, settleNavigation, spineIndex, handleFootnoteClose]);
 
   const handleHistoryForward = useCallback(() => {
+    scrubCooldownRef.current.reset();
     latestPreciseRequestRef.current = null;
     const current = currentReaderPosition();
     const transition = readerHistoryForward(readerHistory, current);
@@ -703,5 +758,6 @@ export function useReaderNavigation({
     handleHistoryForward,
     followTocAfterSeek,
     dropTocFollowSeek,
+    resetScrubHistoryCooldown,
   };
 }
