@@ -2,7 +2,7 @@
   "cloudSync.title": "同步",
   "cloudSync.detail.off": "堅果雲或 WebDAV 雲端硬碟",
   "cloudSync.detail.on": "已連線 {host}",
-  "cloudSync.intro": "把閱讀進度、書籤、筆記、收藏和分類同步到你自己的雲端硬碟，也支援按需上傳與下載書籍原檔案。",
+  "cloudSync.intro": "自動同步閱讀進度、書籤、筆記、收藏與分類到你的雲端硬碟，也支援按需備份與下載原書。",
   "cloudSync.unavailable": "這台裝置的安全儲存或憑證驗證暫不可用，不能連線雲端硬碟。閱讀不受影響。",
   "cloudSync.unavailable.linux": "沒有找到可用的系統金鑰圈，暫時不能儲存雲端硬碟密碼。啟動並解鎖金鑰圈（如 GNOME 金鑰圈、KeePassXC）後點「測試連線」重試。閱讀不受影響。",
   "cloudSync.readFailed": "讀取同步狀態失敗：{error}",

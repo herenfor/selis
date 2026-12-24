@@ -1,5 +1,6 @@
 import { Fragment } from "react";
 import { useUiText } from "../localization/UiLanguageProvider";
+import { ReaderGuideIllustration } from "./ReaderGuideIllustration";
 import { buildReaderGuide, type GuidePlatformMode, type GuideShortcutItem, type GuideTipItem } from "./readerGuideModel";
 import "./readerGuide.css";
 
@@ -37,8 +38,11 @@ function TipList({ items }: { items: readonly GuideTipItem[] }) {
     <ul className="reader-guide-list">
       {items.map((item) => (
         <li key={item.id} className="reader-guide-tip">
-          <span className="reader-guide-tip-title">{t(item.titleKey)}</span>
-          <span className="reader-guide-tip-detail">{t(item.detailKey)}</span>
+          <ReaderGuideIllustration id={item.illustration} />
+          <div className="reader-guide-tip-copy">
+            <h3 className="reader-guide-tip-title">{t(item.titleKey)}</h3>
+            <p className="reader-guide-tip-detail">{t(item.detailKey)}</p>
+          </div>
         </li>
       ))}
     </ul>

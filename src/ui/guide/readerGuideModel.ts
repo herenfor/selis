@@ -1,4 +1,5 @@
 import type { readerGuide } from "../localization/catalogs/readerGuide";
+import type { GuideIllustrationId } from "./ReaderGuideIllustration";
 
 export type GuidePlatformMode = "desktop" | "touch";
 export type ReaderGuideMessageKey = keyof typeof readerGuide.zh;
@@ -14,6 +15,7 @@ export interface GuideTipItem {
   readonly id: string;
   readonly titleKey: ReaderGuideMessageKey;
   readonly detailKey: ReaderGuideMessageKey;
+  readonly illustration: GuideIllustrationId;
 }
 
 export interface ReaderGuideOptions {
@@ -53,19 +55,19 @@ const IMAGE_VIEWER_SHORTCUTS: readonly GuideShortcutItem[] = [
 ];
 
 const DESKTOP_INTERACTIONS: readonly GuideTipItem[] = [
-  { id: "selection", titleKey: "readerGuide.tip.selection.title", detailKey: "readerGuide.tip.selection.detail" },
-  { id: "dockSidebar", titleKey: "readerGuide.tip.dockSidebar.title", detailKey: "readerGuide.tip.dockSidebar.detail" },
-  { id: "imageViewer", titleKey: "readerGuide.tip.imageDesktop.title", detailKey: "readerGuide.tip.imageDesktop.detail" },
-  { id: "progressBar", titleKey: "readerGuide.tip.progress.title", detailKey: "readerGuide.tip.progress.detail" },
+  { id: "selection", titleKey: "readerGuide.tip.selection.title", detailKey: "readerGuide.tip.selection.detail", illustration: "selection" },
+  { id: "dockSidebar", titleKey: "readerGuide.tip.dockSidebar.title", detailKey: "readerGuide.tip.dockSidebar.detail", illustration: "dockSidebar" },
+  { id: "imageViewer", titleKey: "readerGuide.tip.imageDesktop.title", detailKey: "readerGuide.tip.imageDesktop.detail", illustration: "imageDesktop" },
+  { id: "progressBar", titleKey: "readerGuide.tip.progress.title", detailKey: "readerGuide.tip.progress.detail", illustration: "progressBar" },
 ];
 
 const TOUCH_INTERACTIONS: readonly GuideTipItem[] = [
-  { id: "tapZones", titleKey: "readerGuide.tip.tapZones.title", detailKey: "readerGuide.tip.tapZones.detail" },
-  { id: "cornerBookmark", titleKey: "readerGuide.tip.cornerBookmark.title", detailKey: "readerGuide.tip.cornerBookmark.detail" },
-  { id: "volumeKeys", titleKey: "readerGuide.tip.volumeKeys.title", detailKey: "readerGuide.tip.volumeKeys.detail" },
-  { id: "selection", titleKey: "readerGuide.tip.selectionTouch.title", detailKey: "readerGuide.tip.selectionTouch.detail" },
-  { id: "imageViewer", titleKey: "readerGuide.tip.imageTouch.title", detailKey: "readerGuide.tip.imageTouch.detail" },
-  { id: "progressBar", titleKey: "readerGuide.tip.progress.title", detailKey: "readerGuide.tip.progress.detail" },
+  { id: "tapZones", titleKey: "readerGuide.tip.tapZones.title", detailKey: "readerGuide.tip.tapZones.detail", illustration: "tapZones" },
+  { id: "cornerBookmark", titleKey: "readerGuide.tip.cornerBookmark.title", detailKey: "readerGuide.tip.cornerBookmark.detail", illustration: "cornerBookmark" },
+  { id: "volumeKeys", titleKey: "readerGuide.tip.volumeKeys.title", detailKey: "readerGuide.tip.volumeKeys.detail", illustration: "volumeKeys" },
+  { id: "selection", titleKey: "readerGuide.tip.selectionTouch.title", detailKey: "readerGuide.tip.selectionTouch.detail", illustration: "selectionTouch" },
+  { id: "imageViewer", titleKey: "readerGuide.tip.imageTouch.title", detailKey: "readerGuide.tip.imageTouch.detail", illustration: "imageTouch" },
+  { id: "progressBar", titleKey: "readerGuide.tip.progress.title", detailKey: "readerGuide.tip.progress.detail", illustration: "progressBar" },
 ];
 
 /**
@@ -83,21 +85,22 @@ export function buildReaderGuide(options: ReaderGuideOptions): ReaderGuideConten
     ? TOUCH_INTERACTIONS.filter((item) => item.id !== "volumeKeys" || options.supportsVolumeKeyTurn !== false)
     : DESKTOP_INTERACTIONS;
 
-  const syncDetailKey: ReaderGuideMessageKey =
-    options.supportsCloudSync === false && options.supportsLanTransfer === false
-      ? "readerGuide.feature.sync.detailBasic"
-      : "readerGuide.feature.sync.detail";
+  const basicSyncOnly = options.supportsCloudSync === false && options.supportsLanTransfer === false;
+  const syncDetailKey: ReaderGuideMessageKey = basicSyncOnly
+    ? "readerGuide.feature.sync.detailBasic"
+    : "readerGuide.feature.sync.detail";
 
   const featureHighlights: GuideTipItem[] = [
     {
       id: "typography",
       titleKey: "readerGuide.feature.typography.title",
       detailKey: isTouch ? "readerGuide.feature.typography.detailTouch" : "readerGuide.feature.typography.detailDesktop",
+      illustration: "typography",
     },
-    { id: "formats", titleKey: "readerGuide.feature.formats.title", detailKey: "readerGuide.feature.formats.detail" },
-    { id: "annotations", titleKey: "readerGuide.feature.annotations.title", detailKey: "readerGuide.feature.annotations.detail" },
-    { id: "shelf", titleKey: "readerGuide.feature.shelf.title", detailKey: "readerGuide.feature.shelf.detail" },
-    { id: "sync", titleKey: "readerGuide.feature.sync.title", detailKey: syncDetailKey },
+    { id: "formats", titleKey: "readerGuide.feature.formats.title", detailKey: "readerGuide.feature.formats.detail", illustration: "formats" },
+    { id: "annotations", titleKey: "readerGuide.feature.annotations.title", detailKey: "readerGuide.feature.annotations.detail", illustration: "annotations" },
+    { id: "shelf", titleKey: "readerGuide.feature.shelf.title", detailKey: "readerGuide.feature.shelf.detail", illustration: "shelf" },
+    { id: "sync", titleKey: "readerGuide.feature.sync.title", detailKey: syncDetailKey, illustration: basicSyncOnly ? "syncBasic" : "sync" },
   ];
 
   return {

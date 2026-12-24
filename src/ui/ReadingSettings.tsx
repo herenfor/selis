@@ -1,5 +1,5 @@
 import { TEXT_ENCODINGS } from "../core/documentFormats";
-import { useMemo, useState, type ReactNode } from "react";
+import { useId, useMemo, useState, type ReactNode } from "react";
 import { useExitPresence } from "./menuMotion";
 import { useUiText } from "./localization/UiLanguageProvider";
 import { BookContentConsentDialog, type BookContentConsentKind } from "./BookContentConsentDialog";
@@ -12,6 +12,7 @@ import type { ReaderTapRegionSettings } from "./readerTapRouting";
 import "./readerTapRegions.css";
 import "./shelfSettings.css";
 import { SettingsSwitchRow } from "./settingsRows";
+import { InfoTip } from "./controls/InfoTip";
 import { Segmented } from "./controls/Segmented";
 import { SELECTION_SEARCH_ENGINES, useSelectionSearchEngine } from "./selectionSearch";
 import { FOOTER_PROGRESS_DISPLAYS, useFooterProgressDisplay } from "../features/reader-chrome/footerProgressDisplay";
@@ -86,6 +87,7 @@ export function useReadingSettingsTitles(props: ReadingSettingsProps): string[] 
 
 export function ReadingSettingsContent(props: ReadingSettingsProps) {
   const { t } = useUiText();
+  const txtEncodingId = useId();
   // Enabling either capability asks for consent first; the switch stays off until confirmed.
   const [consent, setConsent] = useState<BookContentConsentKind | null>(null);
   const [searchEngine, setSearchEngine] = useSelectionSearchEngine();
@@ -94,13 +96,20 @@ export function ReadingSettingsContent(props: ReadingSettingsProps) {
     .map(([field, key]) => [field, t(key)])) as unknown as ReaderTapRegionsLabels, [t]);
   const switches: ReactNode[] = [];
   if (props.textEncoding !== undefined && props.onTextEncodingChange) switches.push(
-    <label className="shelf-settings-row reader-text-encoding" key="txtEncoding"><span className="shelf-settings-row-text"><strong>{t("readerMisc.txt.encoding")}</strong><small>{t("readerMisc.txt.encodingHelp")}</small></span>
-      <select aria-label={t("readerMisc.txt.encoding")} value={props.textEncoding} onChange={e => props.onTextEncodingChange?.(e.target.value)}>
+    <div className="shelf-settings-row reader-text-encoding" key="txtEncoding">
+      <span className="shelf-settings-row-text">
+        <strong className="shelf-settings-inline-head">
+          <label htmlFor={txtEncodingId}>{t("readerMisc.txt.encoding")}</label>
+          <InfoTip text={t("readerMisc.txt.encodingHelp")} />
+        </strong>
+      </span>
+      <select id={txtEncodingId} aria-label={t("readerMisc.txt.encoding")} value={props.textEncoding} onChange={e => props.onTextEncodingChange?.(e.target.value)}>
         {TEXT_ENCODINGS.map(encoding => <option value={encoding} key={encoding}>{encoding === "auto" ? t("readerMisc.txt.auto") : encoding.toUpperCase()}</option>)}
-      </select></label>);
+      </select>
+    </div>);
 
   if (props.titlebarAutoHide !== undefined && props.onTitlebarAutoHideChange) {
-    switches.push(<SettingsSwitchRow key="titlebar" title={t("shelfMenu.titlebarAutoHide.tip")} checked={props.titlebarAutoHide} onChange={props.onTitlebarAutoHideChange} />);
+    switches.push(<SettingsSwitchRow key="titlebar" title={t("shelfMenu.titlebarAutoHide")} tip={t("shelfMenu.titlebarAutoHide.tip")} checked={props.titlebarAutoHide} onChange={props.onTitlebarAutoHideChange} />);
   }
   if (props.preloadNextChapter !== undefined && props.onPreloadNextChapterChange) {
     const preloadOn = props.preloadNextChapter && !props.preloadNextChapterDisabled;
@@ -108,7 +117,7 @@ export function ReadingSettingsContent(props: ReadingSettingsProps) {
       checked={props.preloadNextChapter} disabled={props.preloadNextChapterDisabled} onChange={props.onPreloadNextChapterChange} />);
     if (props.seamlessChapterTurn !== undefined && props.onSeamlessChapterTurnChange) {
       // 连续滑动依附高性能预读：预读关闭（或固定版式不可用）时这个开关也关着、不可点。
-      switches.push(<SettingsSwitchRow key="seamless" title={t("aa.seamlessTurn")} detail={t("aa.seamlessTurn.hint")}
+      switches.push(<SettingsSwitchRow key="seamless" title={t("aa.seamlessTurn")} tip={t("aa.seamlessTurn.hint")}
         checked={props.seamlessChapterTurn && preloadOn} disabled={!preloadOn} onChange={props.onSeamlessChapterTurnChange} />);
     }
   }
@@ -116,7 +125,7 @@ export function ReadingSettingsContent(props: ReadingSettingsProps) {
     switches.push(<SettingsSwitchRow key="screen" title={t("shelfMenu.keepScreenOn")} checked={props.keepScreenOnWhileReading} onChange={props.onKeepScreenOnWhileReadingChange} />);
   }
   if (props.volumeKeyTurn !== undefined && props.onVolumeKeyTurnChange) {
-    switches.push(<SettingsSwitchRow key="volume" title={t("shelfMenu.volumeKeys")} detail={t("shelfMenu.volumeKeys.tip")}
+    switches.push(<SettingsSwitchRow key="volume" title={t("shelfMenu.volumeKeys")} tip={t("shelfMenu.volumeKeys.tip")}
       checked={props.volumeKeyTurn} onChange={props.onVolumeKeyTurnChange} />);
     if (props.volumeKeyReverse !== undefined && props.onVolumeKeyReverseChange) {
       switches.push(<SettingsSwitchRow key="volumeReverse" title={t("shelfMenu.volumeKeys.reverse")} detail={t("shelfMenu.volumeKeys.reverse.tip")}
@@ -152,11 +161,13 @@ export function ReadingSettingsContent(props: ReadingSettingsProps) {
       </div>
       <div className="shelf-settings-card">
         <div className="shelf-settings-control">
-          <span>{t("aa.illustrationLayout")}</span>
+          <span className="shelf-settings-inline-head">
+            <span>{t("aa.illustrationLayout")}</span>
+            <InfoTip text={t("aa.illustrationLayout.hint")} />
+          </span>
           <Segmented label={t("aa.illustrationLayout")} value={normalizeIllustrationLayout(props.illustrationLayout)}
             onChange={(value) => props.onIllustrationLayoutChange!(value)} options={illustrationChoices} />
         </div>
-        <p className="shelf-settings-note">{t("aa.illustrationLayout.hint")}</p>
       </div>
     </section>}
     {bookContent && <section className="shelf-settings-group">
@@ -166,13 +177,13 @@ export function ReadingSettingsContent(props: ReadingSettingsProps) {
       <div className="shelf-settings-card is-list">
         <SettingsSwitchRow
           title={t("shelfSettings.bookNetwork")}
-          detail={t("shelfSettings.bookNetwork.detail")}
+          tip={t("shelfSettings.bookNetwork.detail")}
           checked={bookContent.networkEnabled}
           onChange={enabled => enabled ? setConsent("network") : bookContent.setNetworkEnabled(false)}
         />
         <SettingsSwitchRow
           title={t("shelfSettings.bookJavascript")}
-          detail={t("shelfSettings.bookJavascript.detail")}
+          tip={t("shelfSettings.bookJavascript.detail")}
           checked={bookContent.javascriptEnabled}
           onChange={enabled => enabled ? setConsent("javascript") : bookContent.setJavascriptEnabled(false)}
         />

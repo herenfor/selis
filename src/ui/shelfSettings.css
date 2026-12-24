@@ -286,8 +286,9 @@
   border-bottom: 0;
 }
 
-/* A row with a shortcut: the shortcut sits in the row's trailing slot, before the chevron's place. */
+/* A row with a shortcut or `?` annotation: sits outside the row button / switch label. */
 .shelf-settings-row-wrap {
+  position: relative;
   display: flex;
   align-items: center;
   border-bottom: var(--hairline) solid color-mix(in srgb, var(--panel-border) 60%, transparent);
@@ -301,6 +302,46 @@
   flex: 1;
   min-width: 0;
   border-bottom: 0;
+}
+
+.shelf-settings-row.has-tip .shelf-settings-row-text {
+  padding-right: 30px;
+}
+
+.shelf-settings-row-wrap.has-tip:not(.has-action) > .shelf-settings-row-tip {
+  position: absolute;
+  right: 36px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+}
+
+.shelf-settings-row-wrap.has-tip.is-switch > .shelf-settings-row-tip.is-switch-tip {
+  right: 62px;
+}
+
+.shelf-settings-row-wrap.has-action > .shelf-settings-row-tip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  margin-right: 6px;
+}
+
+.app[data-touch-ui="true"] .shelf-settings-row.has-tip .shelf-settings-row-text {
+  padding-right: 36px;
+}
+
+.app[data-touch-ui="true"] .shelf-settings-row-wrap.has-tip.is-switch > .shelf-settings-row-tip.is-switch-tip {
+  right: 68px;
+}
+
+.shelf-settings-inline-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
 }
 
 .shelf-settings-row:disabled {

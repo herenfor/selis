@@ -1,4 +1,5 @@
 import { TouchSlider } from "./TouchSlider";
+import { InfoTip } from "./controls/InfoTip";
 import { useUiText } from "./localization/UiLanguageProvider";
 import {
   readScreenInsets,
@@ -72,7 +73,10 @@ export function ScreenInsetsSection() {
   return (
     <section className="shelf-settings-group">
       <div className="shelf-settings-group-head">
-        <span className="shelf-settings-group-label">{t("shelfSettings.screenInsets.title")}</span>
+        <span className="shelf-settings-group-label">
+          <span>{t("shelfSettings.screenInsets.title")}</span>
+          <InfoTip text={t("shelfSettings.screenInsets.detail")} />
+        </span>
         <button type="button" className="ui-text-btn" disabled={!modified} onClick={reset}>
           {t("shelfSettings.screenInsets.reset")}
         </button>
@@ -90,7 +94,6 @@ export function ScreenInsetsSection() {
           value={insets.bottomPx}
           onChange={(bottomPx) => update({ bottomPx })}
         />
-        <p className="shelf-settings-note">{t("shelfSettings.screenInsets.detail")}</p>
       </div>
     </section>
   );

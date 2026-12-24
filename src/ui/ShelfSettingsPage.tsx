@@ -24,6 +24,7 @@ import { SearchIndexCard } from "./SearchPanel";
 import type { ShelfBodySearchProps } from "./ShelfView";
 import { useMetadataRefresh } from "./shelfView/useMetadataRefresh";
 import { ThemeCards } from "./controls/ThemeCards";
+import { InfoTip } from "./controls/InfoTip";
 import { Segmented as SegmentedControl } from "./controls/Segmented";
 import { CustomThemeEditor } from "./controls/CustomThemeEditor";
 import type { CustomThemeControls } from "./useCustomThemes";
@@ -202,7 +203,7 @@ export function FolderWatchCard(props: { view: FolderWatchView; windows: boolean
         detail={enabled && view.settings?.directory ? displayPath(view.settings.directory) : t("shelfSettings.watch.off")}
         onClick={() => props.onAction("pick")} />
       {props.windows && !(enabled && isLibraryInbox(view.settings?.directory ?? null)) && <SettingsRow icon={ROW_ICONS.inbox}
-        title={t("shelfSettings.watch.inbox")} detail={t("shelfSettings.watch.inbox.detail")} disabled={busy}
+        title={t("shelfSettings.watch.inbox")} tip={t("shelfSettings.watch.inbox.detail")} disabled={busy}
         onClick={() => props.onAction("libraryInbox")} />}
       {enabled && <SettingsRow icon={ROW_ICONS.scan} title={t("shelfSettings.watch.scan")} detail={folderWatchStatus(view, t)}
         disabled={busy} trailing={none} onClick={() => props.onAction("scan")} />}
@@ -343,7 +344,7 @@ export function ShelfSettingsPage(props: ShelfSettingsPageProps) {
       disabled={!props.lanTransferActive && (busy || props.importActive || props.saveFileActive)} onClick={() => props.onOpenLanTransfer!()} /> : null,
     <SettingsRow key="export" icon={ROW_ICONS.export} title={t("shelfMenu.export")} detail={t("shelfMenu.export.detail")}
       disabled={archiveBusy || props.bookCount === 0} onClick={props.onExportArchive} />,
-    props.onExportAllBooks ? <SettingsRow key="exportBooks" icon={ROW_ICONS.export} title={t("bookExport.all")} detail={t("bookExport.all.detail")}
+    props.onExportAllBooks ? <SettingsRow key="exportBooks" icon={ROW_ICONS.export} title={t("bookExport.all")} tip={t("bookExport.all.detail")}
       disabled={archiveBusy || props.bookCount === 0} onClick={props.onExportAllBooks} /> : null,
     <SettingsRow key="import" icon={ROW_ICONS.import} title={t("shelfMenu.importArchive")} detail={t("shelfMenu.importArchive.detail")}
       disabled={archiveBusy || props.importArchiveDisabled} onClick={props.onImportArchive} />,
@@ -353,15 +354,18 @@ export function ShelfSettingsPage(props: ShelfSettingsPageProps) {
       detail={t("shelfSettings.backup.import.detail")} disabled={archiveBusy} onClick={props.onImportSettingsBackup} />,
     props.onImportLegacyArchive ? <SettingsRow key="legacy" icon={ROW_ICONS.import} title={t("shelfMenu.importLegacy")} detail={t("shelfMenu.importLegacy.detail")}
       disabled={archiveBusy || props.importArchiveDisabled} onClick={props.onImportLegacyArchive} /> : null,
-    props.onImportReadest ? <SettingsRow key="readest" icon={ROW_ICONS.import} title={t("readestImport.entry")} detail={t("readestImport.entry.detail")}
+    props.onImportReadest ? <SettingsRow key="readest" icon={ROW_ICONS.import} title={t("readestImport.entry")} tip={t("readestImport.entry.detail")}
       disabled={archiveBusy || props.importArchiveDisabled} onClick={props.onImportReadest} /> : null,
-    props.onImportKoreader ? <SettingsRow key="koreader" icon={ROW_ICONS.import} title={t("koreaderImport.entry")} detail={t("koreaderImport.entry.detail")}
+    props.onImportKoreader ? <SettingsRow key="koreader" icon={ROW_ICONS.import} title={t("koreaderImport.entry")} tip={t("koreaderImport.entry.detail")}
       disabled={archiveBusy || props.importArchiveDisabled} onClick={props.onImportKoreader} /> : null,
     props.onRefreshBookMetadata && <div key="metadata" className="shelf-settings-row is-metadata">
       <span className="shelf-settings-row-icon">{ROW_ICONS.scan}</span>
       <span className="shelf-settings-row-text">
-        <strong>{t("shelfSettings.metadata")}</strong>
-        <small role="status">{metadata.message || t("shelfSettings.metadata.detail")}</small>
+        <strong className="shelf-settings-inline-head">
+          <span>{t("shelfSettings.metadata")}</span>
+          <InfoTip text={t("shelfSettings.metadata.detail")} />
+        </strong>
+        {metadata.message && <small role="status">{metadata.message}</small>}
       </span>
       <button type="button" className="ui-btn" disabled={busy || metadata.refreshing || !props.bookCount}
         onClick={() => void metadata.refresh()}>{t(metadata.refreshing ? "shelf.metadata.refreshing" : "shelfSettings.metadata.refresh")}</button>
@@ -425,11 +429,11 @@ export function ShelfSettingsPage(props: ShelfSettingsPageProps) {
             detail={displayPath(library.libraryDirectory) || t("shelfSettings.library.unknown")}
             onClick={() => { setLibraryOpenError(null); void openLibraryFolder().catch((error: unknown) => setLibraryOpenError(error ?? { code: "failed" })); }} />}
           <SettingsSwitchRow title={t("shelfSettings.library.copy")}
-            detail={t(capabilities.platform === "android" ? "shelfSettings.library.copy.detail.files" : "shelfSettings.library.copy.detail")}
+            tip={t(capabilities.platform === "android" ? "shelfSettings.library.copy.detail.files" : "shelfSettings.library.copy.detail")}
             checked={libraryCopyChoice(library) ?? true}
             onChange={(copy) => { setLibraryOpenError(null); void setCopyOnImport(copy).then((saved) => { if (saved === "busy") setLibraryOpenError(t("shelfSettings.library.copy.busy")); }); }} />
           {capabilities.supportsLibraryFolder && libraryLocationWarning !== undefined && <SettingsRow icon={ROW_ICONS.move} title={t("libraryLocation.row")}
-            detail={libraryLocationWarning ?? t("libraryLocation.row.detail")} dot={libraryLocationWarning ?? false}
+            detail={libraryLocationWarning ?? undefined} tip={libraryLocationWarning ? undefined : t("libraryLocation.row.detail")} dot={libraryLocationWarning ?? false}
             onClick={() => setLocationOpen(true)} />}
         </div>}
         {library && libraryServices && libraryError != null && <p className="shelf-settings-error" role="alert">{nativeErrorText(libraryError, t)}</p>}
@@ -439,8 +443,10 @@ export function ShelfSettingsPage(props: ShelfSettingsPageProps) {
           <SettingsRow icon={ROW_ICONS.cache} title={t("shelfMenu.cache")} detail={t("shelfMenu.cache.detail")} disabled={busy} onClick={() => setCacheOpen(true)} />
         </div>}
         {body && <div className="shelf-settings-card">
-          <div className="shelf-settings-card-title">{t("shelfSettings.index")}</div>
-          <p className="shelf-settings-note">{t("shelfSettings.index.detail")}</p>
+          <div className="shelf-settings-card-title shelf-settings-inline-head">
+            <span>{t("shelfSettings.index")}</span>
+            <InfoTip text={t("shelfSettings.index.detail")} />
+          </div>
           {body.indexStatus && <SearchIndexCard props={{ ...body, onClose: () => undefined}} />}
           {(body.onRebuildIndex || body.onClearIndex) && <div className="shelf-settings-actions">
             {body.onRebuildIndex && <button type="button" className="ui-btn" disabled={body.status === "searching" || indexing || indexBusy}

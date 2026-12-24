@@ -1,4 +1,5 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
+import { InfoTip } from "../controls/InfoTip";
 import { Segmented } from "../controls/Segmented";
 import { getRuntimeCapabilities } from "../../platform/runtimeCapabilities";
 import {
@@ -216,7 +217,16 @@ function ErrorLine({ failure }: { failure: CloudSyncFailure | null }) {
   return <p className="shelf-settings-error cloud-sync-error" role="alert">{cloudSyncFailureText(t, failure)}</p>;
 }
 
-function Field(props: { label: string; children: ReactNode; note?: string }) {
+function Field(props: { label: string; children: ReactNode; note?: string; tip?: string; htmlFor?: string }) {
+  if (props.tip) {
+    return <div className="cloud-sync-field">
+      <div className="cloud-sync-field-head">
+        <label htmlFor={props.htmlFor}>{props.label}</label>
+        <InfoTip text={props.tip} />
+      </div>
+      {props.children}
+    </div>;
+  }
   return <label className="cloud-sync-field">
     <span>{props.label}</span>
     {props.children}
@@ -240,6 +250,8 @@ function defaultDeviceLabel(t: Translate): string {
  */
 function ConnectForm({ status }: { status: CloudSyncStatus }) {
   const { t } = useUiText();
+  const passwordId = useId();
+  const deviceLabelId = useId();
   const [service, setService] = useState<"jianguoyun" | "custom">("jianguoyun");
   const [baseUrl, setBaseUrl] = useState("");
   const [username, setUsername] = useState("");
@@ -314,20 +326,22 @@ function ConnectForm({ status }: { status: CloudSyncStatus }) {
         placeholder={service === "jianguoyun" ? t("cloudSync.field.username.jianguoyun") : undefined}
         value={username} disabled={disabled} onChange={(event) => edit(setUsername)(event.target.value)} />
     </Field>
-    <Field label={t("cloudSync.field.password")}
-      note={t(service === "jianguoyun" ? "cloudSync.field.password.jianguoyun" : "cloudSync.field.password.custom")}>
-      <input type="password" autoComplete="current-password" value={password} disabled={disabled}
+    <Field
+      label={t("cloudSync.field.password")}
+      htmlFor={passwordId}
+      tip={`${t(service === "jianguoyun" ? "cloudSync.field.password.jianguoyun" : "cloudSync.field.password.custom")} ${t("cloudSync.passwordNote")}`}
+    >
+      <input id={passwordId} type="password" autoComplete="current-password" value={password} disabled={disabled}
         onChange={(event) => edit(setPassword)(event.target.value)} />
     </Field>
     <Field label={t("cloudSync.field.remoteRoot")}>
       <input type="text" autoCapitalize="none" spellCheck={false} value={remoteRoot} disabled={disabled}
         onChange={(event) => edit(setRemoteRoot)(event.target.value)} />
     </Field>
-    <Field label={t("cloudSync.field.deviceLabel")} note={t("cloudSync.field.deviceLabel.detail")}>
-      <input type="text" maxLength={128} value={deviceLabel} disabled={disabled}
+    <Field label={t("cloudSync.field.deviceLabel")} htmlFor={deviceLabelId} tip={t("cloudSync.field.deviceLabel.detail")}>
+      <input id={deviceLabelId} type="text" maxLength={128} value={deviceLabel} disabled={disabled}
         onChange={(event) => { setDeviceLabel(event.target.value); setFailure(null); }} />
     </Field>
-    <p className="shelf-settings-note cloud-sync-note">{t("cloudSync.passwordNote")}</p>
     <ErrorLine failure={failure} />
     {preview && <div className="cloud-sync-preview" role="status">
       <p>{preview.existingSpaceId

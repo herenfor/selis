@@ -58,17 +58,27 @@ describe("buildReaderGuide", () => {
 });
 
 describe("ReaderGuidePanel 与 ShelfSettingsPage 集成", () => {
-  it("渲染桌面快捷键键帽与触控手势卡片", () => {
+  it("渲染桌面快捷键键帽、高对比度说明与示意配图", async () => {
     const desktopHtml = renderToStaticMarkup(createElement(ReaderGuidePanel, { mode: "desktop" }));
     expect(desktopHtml).toContain("常用快捷键");
     expect(desktopHtml).toContain("<kbd class=\"reader-guide-kbd\">Ctrl</kbd>");
     expect(desktopHtml).toContain("保存原图");
     expect(desktopHtml).toContain("核心功能速览");
+    expect(desktopHtml).toContain("data-illustration=\"selection\"");
+    expect(desktopHtml).toContain("data-illustration=\"dockSidebar\"");
+    expect(desktopHtml).toContain("data-illustration=\"sync\"");
 
     const touchHtml = renderToStaticMarkup(createElement(ReaderGuidePanel, { mode: "touch", supportsVolumeKeyTurn: true }));
     expect(touchHtml).not.toContain("常用快捷键");
     expect(touchHtml).toContain("手势与触控操作");
     expect(touchHtml).toContain("音量键翻页");
+    expect(touchHtml).toContain("data-illustration=\"tapZones\"");
+    expect(touchHtml).toContain("data-illustration=\"cornerBookmark\"");
+    expect(touchHtml).toContain("data-illustration=\"selectionTouch\"");
+
+    const { readFileSync } = await import("node:fs");
+    const guideCss = readFileSync(new URL("./readerGuide.css", import.meta.url), "utf8");
+    expect(guideCss).toMatch(/\.reader-guide-tip-detail\s*\{[^}]*color:\s*var\(--fg\)/);
   });
 
   it("在书架设置桌面对话框中可切换到独立“使用说明”分区", async () => {

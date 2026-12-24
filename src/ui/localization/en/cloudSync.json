@@ -2,7 +2,7 @@
   "cloudSync.title": "Sync",
   "cloudSync.detail.off": "Jianguoyun or WebDAV storage",
   "cloudSync.detail.on": "Connected to {host}",
-  "cloudSync.intro": "Sync reading progress, bookmarks, notes, favorites and folders to your own cloud storage, and upload or download original book files on demand.",
+  "cloudSync.intro": "Automatically sync reading progress, bookmarks, notes, favorites and folders to your cloud drive, with on-demand original-book backup and download.",
   "cloudSync.unavailable": "Secure storage or certificate checks are not available on this device, so it cannot connect. Reading is not affected.",
   "cloudSync.unavailable.linux": "No system keyring was found, so the password cannot be saved yet. Start and unlock a keyring (such as GNOME Keyring or KeePassXC), then tap Test connection again. Reading is not affected.",
   "cloudSync.readFailed": "Could not read sync status: {error}",

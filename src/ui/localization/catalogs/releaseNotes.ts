@@ -2,9 +2,9 @@ import { defineMessages } from "../defineMessages";
 
 /** Release note bullets, referenced by version in config/releaseNotes. */
 export const releaseNotes = defineMessages("releaseNotes", {
-  "releaseNotes.0.4.31.webdavOriginalBookSync": "WebDAV 云同步新增完全手动、按需触发的「原书备份与下载」：常规云同步仍只同步进度、书签、笔记与文件夹结构，绝不后台静默上传原书（隐私书架严格隔离）；需要时可在「设置 → 云同步」或书架多选悬浮栏一键备份原书至网盘，或在新设备空书架／已同步文件夹顶部横幅与设置中勾选流式下载原书。云端按 SHA-256 内容指纹自动去重分片存储，本机已有副本自动跳过，同名但内容不同的书籍下载时自动安全改名隔离绝不互相覆盖，下载完成后无缝绑定既有目录层级、阅读进度与批注。",
-  "releaseNotes.0.4.31.webdavMissingRestoreAndResilience": "新增缺书一键「从网盘恢复原书」与传输容错增强：打开本地缺失或已移动的书籍时，弹窗提供「从网盘恢复原书」（自动回收原托管文件名）与「重新定位本机文件」双入口；原书上传／下载支持 429／锁定／超时／5xx 瞬态退避重试、HTTP Range 断点续传、实时速率显示、取消二次确认以及中断后「继续剩余」，传输期间可最小化为悬浮胶囊继续阅读不受干扰。",
-  "releaseNotes.0.4.31.cloudTransferGuardsAndMobilePolish": "完善桌面端与 Android 原书传输防护及移动端交互：桌面最小化保持传输不断开、Android 返回手势自动收起为悬浮进度而非误中止；修复启动隐藏或重载 WebView 后前台状态不同步导致的误取消、中途取消错误归类为失败，以及传输弹窗遮罩层级问题；同时优化 Android 窄屏缺书双选弹窗纵向排布与云端下载提示横幅折行。",
+  "releaseNotes.0.4.31.webdavOriginalBookSync": "WebDAV 在阅读记录与书架结构自动云同步的基础上，新增按需「原书备份与下载」（隐私书架保持隔离）：支持在设置或书架多选上传原书、在新设备一键下载，自动去重且同名不同书互不覆盖，下载后直接接回原目录与阅读进度。",
+  "releaseNotes.0.4.31.webdavMissingRestoreAndResilience": "新增缺书「从网盘恢复原书」与传输保护：本地原文件丢失时可直接从网盘恢复或重新定位；传输支持自动重试、断点续传、实时速率、中断续传与收起悬浮阅读。",
+  "releaseNotes.0.4.31.cloudTransferGuardsAndMobilePolish": "优化桌面端与 Android 传输体验：桌面最小化不断传，Android 返回手势自动收起为悬浮进度；修复误取消、状态归类异常与窄屏弹窗折行问题。",
 
   "releaseNotes.0.4.30.customShelvesAndReadingTimeSync": "本地数据库升级至 v13、便携同步协议升级至 v10：自定义／智能书架正式纳入 .epubsave 备份、局域网互传与 WebDAV 云同步（支持多端并发同步与永久删除标记，老版本本地自定义书架启动后自动一次无损迁移）；阅读时长升级为按设备分桶的无冲突累加同步，跨端汇总不重复翻倍并保持隐私书架严格隔离；同时新增历史升级快照自动滚动清理（保留最近 2 份并自动清理多端历史堆积，移入隐私书架时一并清除源库旧快照）。",
   "releaseNotes.0.4.30.bookInfoReadingTime": "「书籍信息」弹窗新增本书累计阅读时长展示：打开任意书籍信息即可直观查看该书的实际累计阅读时间，云同步或存档导入后自动刷新跨设备汇总时长（隐私书架不记录、不展示）。",

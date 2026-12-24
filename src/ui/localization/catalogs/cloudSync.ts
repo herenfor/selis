@@ -5,7 +5,7 @@ export const cloudSync = defineMessages("cloudSync", {
   "cloudSync.title": { zh: "同步", note: "Settings section title.", max: 8 },
   "cloudSync.detail.off": { zh: "坚果云或 WebDAV 网盘", note: "Settings row detail while not connected." },
   "cloudSync.detail.on": { zh: "已连接 {host}", note: "Settings row detail; {host} is the server's host name." },
-  "cloudSync.intro": "把阅读进度、书签、笔记、收藏和分类同步到你自己的网盘，也支持按需上传与下载书籍原文件。",
+  "cloudSync.intro": "自动同步阅读进度、书签、笔记、收藏与分类到你的网盘，也支持按需备份与下载原书。",
   "cloudSync.unavailable": "这台设备的安全存储或证书校验暂不可用，不能连接网盘。阅读不受影响。",
   "cloudSync.unavailable.linux": "没有找到可用的系统密钥环，暂时不能保存网盘密码。启动并解锁密钥环（如 GNOME 密钥环、KeePassXC）后点“测试连接”重试。阅读不受影响。",
   "cloudSync.readFailed": "读取同步状态失败：{error}",

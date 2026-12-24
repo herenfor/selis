@@ -214,8 +214,9 @@ it.each([false, true])("refreshes all books in data settings and shows the serie
     expect(checkbox.parentElement?.textContent).toContain("按系列自动归入文件夹");
     await dom.render(createElement(ShelfView, { ...base, settingsOpenRequest: { section: "data", nonce: 1 } }));
     const row = dom.container.querySelector(".shelf-settings-row.is-metadata")!;
-    expect(row.textContent).toContain("保留自定义标签与阅读进度");
-    const button = row.querySelector("button")!;
+    const tipBtn = row.querySelector<HTMLButtonElement>(".ui-info-tip-btn")!;
+    expect(tipBtn.getAttribute("aria-label")).toContain("保留自定义标签与阅读进度");
+    const button = row.querySelector<HTMLButtonElement>("button.ui-btn")!;
     await dom.click(button);
     expect(onRefreshBookMetadata).toHaveBeenCalledWith();
     expect(button.disabled).toBe(true);

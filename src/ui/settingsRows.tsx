@@ -1,11 +1,13 @@
 import type { ReactNode } from "react";
 import { useUiText } from "./localization/UiLanguageProvider";
+import { InfoTip } from "./controls/InfoTip";
 import { Switch } from "./controls/Switch";
 
 /*
  * Shared rows of the settings page: title (14px, touch 15), one optional
- * muted line, then the control, value or chevron. Only rows that open a
- * page carry an icon tile.
+ * muted line (keep brief) or an InfoTip `?` annotation for longer notes,
+ * then the control, value or chevron. Only rows that open a page carry an
+ * icon tile.
  */
 
 export function Icon({ children }: { children: ReactNode }) {
@@ -26,6 +28,8 @@ export function SettingsRow(props: {
   icon: ReactNode;
   title: string;
   detail?: ReactNode;
+  /** Longer explanation shown behind a compact `?` annotation trigger outside the row button. */
+  tip?: string;
   /** A red dot; a string is its accessible label. */
   dot?: boolean | string;
   disabled?: boolean;
@@ -36,7 +40,8 @@ export function SettingsRow(props: {
   action?: ReactNode;
   onClick(): void;
 }) {
-  const row = <button type="button" className="shelf-settings-row" disabled={props.disabled} aria-expanded={props.expanded}
+  const hasTip = Boolean(props.tip);
+  const row = <button type="button" className={`shelf-settings-row${hasTip ? " has-tip" : ""}`} disabled={props.disabled} aria-expanded={props.expanded}
     onClick={(event) => { event.currentTarget.blur(); props.onClick(); }}>
     <span className="shelf-settings-row-icon">{props.icon}</span>
     <span className="shelf-settings-row-text">
@@ -45,17 +50,37 @@ export function SettingsRow(props: {
     </span>
     {props.trailing ?? CHEVRON}
   </button>;
-  if (!props.action) return row;
-  return <div className="shelf-settings-row-wrap">{row}{props.action}</div>;
+  if (!props.action && !props.tip) return row;
+  return <div className={`shelf-settings-row-wrap${hasTip ? " has-tip" : ""}${props.action ? " has-action" : ""}`}>
+    {row}
+    {props.tip && <span className="shelf-settings-row-tip"><InfoTip text={props.tip} align="end" /></span>}
+    {props.action}
+  </div>;
 }
 
 /** A row whose trailing control is a switch; the whole row toggles it. */
-export function SettingsSwitchRow(props: { title: string; detail?: string; checked: boolean; disabled?: boolean; onChange(checked: boolean): void }) {
-  return <label className={`shelf-settings-row is-switch${props.disabled ? " is-disabled" : ""}`}>
+export function SettingsSwitchRow(props: {
+  title: string;
+  detail?: string;
+  /** Longer explanation shown behind a compact `?` annotation trigger outside the switch label. */
+  tip?: string;
+  checked: boolean;
+  disabled?: boolean;
+  onChange(checked: boolean): void;
+}) {
+  const hasTip = Boolean(props.tip);
+  const row = <label className={`shelf-settings-row is-switch${hasTip ? " has-tip" : ""}${props.disabled ? " is-disabled" : ""}`}>
     <span className="shelf-settings-row-text">
       <strong>{props.title}</strong>
       {props.detail && <small>{props.detail}</small>}
     </span>
     <Switch inRow checked={props.checked} disabled={props.disabled} onChange={props.onChange} />
   </label>;
+  if (!props.tip) return row;
+  return <div className="shelf-settings-row-wrap is-switch has-tip">
+    {row}
+    <span className="shelf-settings-row-tip is-switch-tip">
+      <InfoTip text={props.tip} align="end" />
+    </span>
+  </div>;
 }

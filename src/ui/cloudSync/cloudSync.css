@@ -114,8 +114,16 @@
   min-width: 0;
 }
 
-.cloud-sync-field > span {
+.cloud-sync-field > span,
+.cloud-sync-field-head {
   font-size: var(--fs-body);
+}
+
+.cloud-sync-field-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  align-self: flex-start;
 }
 
 .cloud-sync-field small {
