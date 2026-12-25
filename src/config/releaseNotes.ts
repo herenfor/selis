@@ -47,6 +47,7 @@ export const RELEASE_NOTES: readonly ReleaseNote[] = [
       { category: "fixed", textKey: "releaseNotes.0.4.34.joinedSpreadAnimation" },
       { category: "fixed", textKey: "releaseNotes.0.4.34.dynamicIslandAndColorCaption" },
       { category: "fixed", textKey: "releaseNotes.0.4.34.aiAssistantBubbleAndContext" },
+      { category: "fixed", textKey: "releaseNotes.0.4.34.manualReadingStatusPersist" },
     ],
   },
   {
