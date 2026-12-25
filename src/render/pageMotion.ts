@@ -8,8 +8,11 @@
  */
 import { readSnapPosition } from "./nativeSnapPosition";
 import {
-  createSpringSettlePlan,
+  createCompositorSettlePlan,
+  DESKTOP_CUBIC_CSS_EASING,
+  evaluateCubicBezier,
   evaluateSpringProgress,
+  type CubicBezierTuple,
   type SpringPlan,
 } from "../features/paged-reader/gesturePhysics";
 
@@ -26,11 +29,17 @@ export type InterruptResult =
 export interface SettlePlan {
   readonly durationMs: number;
   readonly tauMs: number;
-  readonly curve?: "spring" | "matched-ease" | "ease-out-cubic";
+  readonly curve?: "bezier" | "spring" | "matched-ease" | "ease-out-cubic";
   /** matched-ease 的起始斜率（进度/时间比例），= 松手速度 × 时长 / 剩余距离，限 0–4。 */
   readonly startSlope?: number;
   /** 临界阻尼弹簧参数（curve === "spring"）。 */
   readonly spring?: SpringPlan;
+  /** 原生合成器贝塞尔曲线参数（curve === "bezier"）。 */
+  readonly bezier?: CubicBezierTuple;
+  /** WAAPI 2 关键帧原生缓动字符串（存在时直接交由合成器线程插值，无需采样线性关键帧）。 */
+  readonly cssEasing?: string;
+  /** 可选 WAAPI 负延迟（ms）：顺向松手时跳过已绘制的松手同帧，消除 1–2 帧起跑卡顿。 */
+  readonly delayMs?: number;
 }
 
 /**
@@ -79,6 +88,7 @@ export function desktopSettlePlan(distance: number, span: number): SettlePlan {
     durationMs: ratio === 0 ? 0 : Math.round(Math.max(90, DESKTOP_SLIDE_FULL_MS * Math.sqrt(ratio))),
     tauMs: SETTLE_TAP_TAU_MS,
     curve: "ease-out-cubic",
+    cssEasing: DESKTOP_CUBIC_CSS_EASING,
   };
 }
 
@@ -88,13 +98,15 @@ export function desktopSettlePlan(distance: number, span: number): SettlePlan {
  * 反向或 null 时以 0 起步（不反向拉扯）。剩余位移 <= 0.5px 时返回 durationMs = 0，
  * 立即结算并释放 pageMotionIdle，彻底消除 602–686ms 长尾。
  */
-export function settlePlan(distance: number, velocity: number | null): SettlePlan {
-  const spring = createSpringSettlePlan(distance, velocity);
+export function settlePlan(distance: number, velocity: number | null, span?: number): SettlePlan {
+  const compositor = createCompositorSettlePlan(distance, velocity, span);
   return {
-    durationMs: spring.durationMs,
-    tauMs: Math.round(1000 / spring.omega),
-    curve: "spring",
-    spring,
+    durationMs: compositor.durationMs,
+    tauMs: SETTLE_TAP_TAU_MS,
+    curve: "bezier",
+    bezier: compositor.bezier,
+    cssEasing: compositor.cssEasing,
+    ...(compositor.delayMs ? { delayMs: compositor.delayMs } : {}),
   };
 }
 
@@ -102,6 +114,7 @@ export function settlePlan(distance: number, velocity: number | null): SettlePla
 export function settleProgress(plan: SettlePlan, t: number): number {
   if (plan.durationMs <= 0) return 1;
   const clamped = Math.max(0, Math.min(1, t));
+  if (plan.curve === "bezier" && plan.bezier) return evaluateCubicBezier(plan.bezier, clamped);
   if (plan.curve === "spring" && plan.spring) return evaluateSpringProgress(plan.spring, clamped);
   if (plan.curve === "ease-out-cubic") return 1 - (1 - clamped) ** 3;
   if (plan.curve === "matched-ease") {

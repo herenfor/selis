@@ -118,14 +118,14 @@ describe("paged swipe input", () => {
     expect(onPrev).not.toHaveBeenCalled();
   });
 
-  it("shows feedback before committing (subtracting the 8px deadzone) and clears it on a short drag", () => {
+  it("shows feedback before committing (subtracting the 5px deadzone) and clears it on a short drag", () => {
     const { onNext, onPreview, touchEvent } = setup();
     touchEvent("touchstart", 300, 200);
     touchEvent("touchmove", 288, 202);
-    expect(onPreview).toHaveBeenLastCalledWith(-4);
+    expect(onPreview).toHaveBeenLastCalledWith(-7);
     expect(onNext).not.toHaveBeenCalled();
     touchEvent("touchend", 288, 202);
-    expect(onPreview).toHaveBeenLastCalledWith(null);
+    expect(onPreview).toHaveBeenLastCalledWith(null, expect.any(Number));
     expect(onNext).not.toHaveBeenCalled();
   });
 
@@ -137,20 +137,20 @@ describe("paged swipe input", () => {
     touchEvent("touchmove", 260, 203);
     touchEvent("touchend", 260, 203);
     expect(onNext).not.toHaveBeenCalled();
-    expect(onPreview).toHaveBeenLastCalledWith(null);
+    expect(onPreview).toHaveBeenLastCalledWith(null, expect.any(Number));
   });
 
   it("keeps an acquired horizontal drag across its origin until the finger lifts", () => {
     const { onNext, onPrev, onPreview, touchEvent } = setup();
     touchEvent("touchstart", 300, 200);
-    touchEvent("touchmove", 220, 202); // 横向手势已成立（死区偏移 -8px）
-    touchEvent("touchmove", 299, 215); // rawDx=-1 → previewDx=+7，少量纵移不能取消已成立的横拖
-    expect(onPreview).toHaveBeenLastCalledWith(7);
-    touchEvent("touchmove", 340, 216); // 同一根手指仍能反向拖（rawDx=+40 → previewDx=+48）
-    expect(onPreview).toHaveBeenLastCalledWith(48);
+    touchEvent("touchmove", 220, 202); // 横向手势已成立（死区偏移 -5px）
+    touchEvent("touchmove", 299, 215); // rawDx=-1 → previewDx=+4，少量纵移不能取消已成立的横拖
+    expect(onPreview).toHaveBeenLastCalledWith(4);
+    touchEvent("touchmove", 340, 216); // 同一根手指仍能反向拖（rawDx=+40 → previewDx=+45）
+    expect(onPreview).toHaveBeenLastCalledWith(45);
     expect(onPreview.mock.calls.some(([dx]) => dx === null)).toBe(false);
     touchEvent("touchend", 340, 216);
-    expect(onPreview).toHaveBeenLastCalledWith(null);
+    expect(onPreview).toHaveBeenLastCalledWith(null, expect.any(Number));
     expect(onNext).not.toHaveBeenCalled();
     expect(onPrev).toHaveBeenCalledTimes(1); // 抬手后仍按最终方向决定，不能在中途取消
   });
@@ -167,7 +167,7 @@ describe("paged swipe input", () => {
     const { text, onNext, onPreview, touchEvent } = setup();
     touchEvent("touchstart", 100, 100, text, { x: 300, y: 200 });
     touchEvent("touchmove", 100, 100, text, { x: 270, y: 202 });
-    expect(onPreview).toHaveBeenLastCalledWith(-22);
+    expect(onPreview).toHaveBeenLastCalledWith(-25);
     touchEvent("touchend", 100, 100, text, { x: 260, y: 202 });
     expect(onNext).toHaveBeenCalledTimes(1);
   });
@@ -260,18 +260,18 @@ describe("paged swipe input", () => {
     dispatch("touchstart", 300, 200);
     dispatch("touchmove", 240, 200);
     dispatch("touchend", 220, 200);
-    expect(onCommitPreview).toHaveBeenCalledExactlyOnceWith(-72);
+    expect(onCommitPreview).toHaveBeenCalledExactlyOnceWith(-75, expect.any(Number));
     expect(onPreview).not.toHaveBeenCalledWith(null);
-    expect(order).toEqual(["preview:-52", "commit:-72", "next"]);
+    expect(order).toEqual(["preview:-55", "commit:-75", "next"]);
 
-    // Short drag still clears preview cleanly via onPreview(null).
+    // Short drag still clears preview cleanly via onPreview(null, velocity).
     order.length = 0;
     onCommitPreview.mockClear();
     dispatch("touchstart", 300, 200);
     dispatch("touchmove", 288, 200);
     dispatch("touchend", 288, 200);
     expect(onCommitPreview).not.toHaveBeenCalled();
-    expect(onPreview).toHaveBeenLastCalledWith(null);
+    expect(onPreview).toHaveBeenLastCalledWith(null, expect.any(Number));
   });
 
   it("P1-01: does not re-check HORIZONTAL_RATIO on touchend after locking horizontal (fixes one-hand thumb arc)", () => {
@@ -313,13 +313,14 @@ describe("paged swipe input", () => {
       text.dispatchEvent(event);
     };
 
-    // 1) Deadzone subtraction: rawDx = -9px → previewDx = -1px (no 9px jump!)
+    // 1) Deadzone subtraction (5px): rawDx = -9px → previewDx = -4px (no 9px jump!)
     //    Fast flick below 24px distance threshold (rawDx = -18px in 18ms → -1.0 px/ms) commits!
     fire("touchstart", 300, 200, 0);
     fire("touchmove", 291, 200, 9);
-    expect(onPreview).toHaveBeenLastCalledWith(-1);
+    expect(onPreview).toHaveBeenLastCalledWith(-4);
     fire("touchend", 282, 200, 9);
     expect(onNext).toHaveBeenCalledTimes(1);
+    expect(onPreview).toHaveBeenLastCalledWith(null, -1);
 
     // 2) Reverse flick cancels even when rawDx=-60 (>=24) and reversal=30 (<48)
     onNext.mockClear();
@@ -330,7 +331,18 @@ describe("paged swipe input", () => {
     fire("touchend", 240, 200, 10);  // rawDx=-60, velocity=+1.5 px/ms opposite to left
     expect(onNext).not.toHaveBeenCalled();
     expect(onPrev).not.toHaveBeenCalled();
-    expect(onPreview).toHaveBeenLastCalledWith(null);
+    expect(onPreview).toHaveBeenLastCalledWith(null, expect.closeTo(1.5, 2));
+
+    // 3) Stationary Android ACTION_UP lift (same x within 10ms) preserves true move velocity (-2.0 px/ms)
+    onNext.mockClear();
+    onPreview.mockClear();
+    fire("touchstart", 300, 200, 100);
+    fire("touchmove", 284, 200, 8);
+    fire("touchmove", 268, 200, 8);
+    fire("touchmove", 252, 200, 8);
+    fire("touchend", 252, 200, 10); // duplicate lift coordinate 10ms after last touchmove
+    expect(onNext).toHaveBeenCalledTimes(1);
+    expect(onPreview).toHaveBeenLastCalledWith(null, expect.closeTo(-2.0, 2));
   });
 
   it("同目标同时安装 pagedSwipe 与 plainTap 时，快速轻拂只翻页不触发轻点，且远端鼠标点击不被 700ms 误吞", async () => {
@@ -434,7 +446,7 @@ describe("paged swipe handing over to native scroll-snap", () => {
     const move = touch("touchmove", 250);
     touch("touchend", 180);
     expect(move.defaultPrevented).toBe(true);
-    expect(onPreview).toHaveBeenCalledWith(-42);
+    expect(onPreview).toHaveBeenCalledWith(-45);
     expect(onNext).toHaveBeenCalledTimes(1);
   });
 

@@ -124,8 +124,8 @@ import type { VisibleScreenTarget } from "../features/reader-runtime/visibleSpre
 
 export interface ReaderHandle {
   /** Carry an ongoing host gesture across prepared-layer promotion. */
-  previewSwipe?(dx: number | null): void;
-  commitSwipePreview?(dx: number): void;
+  previewSwipe?(dx: number | null, velocityPxPerMs?: number): void;
+  commitSwipePreview?(dx: number, velocityPxPerMs?: number): void;
   nextPage(): void;
   prevPage(): void;
   setPage(i: number): void;
@@ -502,9 +502,10 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
   const warmupIframeRef = useRef<HTMLIFrameElement>(null);
   const readerContainerRef = useRef<HTMLDivElement>(null);
   const swipeHintRef = useRef<HTMLDivElement>(null);
-  const swipePreviewRef = useRef<{ frame: number; dx: number | null }>({ frame: 0, dx: null });
-  const updateSwipePreviewRef = useRef<(dx: number | null) => void>(() => {});
-  const commitSwipePreviewRef = useRef<(dx: number) => void>(() => {});
+  const swipePreviewRef = useRef<{ active: boolean; dx: number | null }>({ active: false, dx: null });
+  const swipeReleaseVelocityRef = useRef<number | null>(null);
+  const updateSwipePreviewRef = useRef<(dx: number | null, velocityPxPerMs?: number) => void>(() => {});
+  const commitSwipePreviewRef = useRef<(dx: number, velocityPxPerMs?: number) => void>(() => {});
   const coldSwipeRef = useRef<{ direction: 1 | -1; offset: number; samples: { t: number; x: number }[] } | null>(null);
   const pendingColdCommitRef = useRef<{ offsetPx: number; velocityPxPerMs: number; consumed: boolean } | null>(null);
   const activeIframeRef = useRef<HTMLIFrameElement | null>(null);
@@ -1350,11 +1351,11 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
           inputPausedRef.current ||
           latestRenderSettingsRef.current.readingMode === "scroll" ||
           slot.state.status !== "ready",
-        onPreview: (dx) => {
-          if (isInputSlot(slot) || swipeSlotRef.current === slot) updateSwipePreviewRef.current(dx);
+        onPreview: (dx, velocityPxPerMs) => {
+          if (isInputSlot(slot) || swipeSlotRef.current === slot) updateSwipePreviewRef.current(dx, velocityPxPerMs);
         },
-        onCommitPreview: (dx) => {
-          if (isInputSlot(slot) || swipeSlotRef.current === slot) commitSwipePreviewRef.current(dx);
+        onCommitPreview: (dx, velocityPxPerMs) => {
+          if (isInputSlot(slot) || swipeSlotRef.current === slot) commitSwipePreviewRef.current(dx, velocityPxPerMs);
         },
         // 原生滚动接手前先落定进行中的 JS 翻页动画，吸附点按已提交页计算。
         // 运动层模式下按下不改任何东西：横向意图成立才接手，轻点不撤回旧命令。
@@ -3299,8 +3300,10 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       // 预约一次，到新章后执行（不连跨两章）。
       const seamDrag = seamEntry.drag;
       seamEntry.drag = null;
+      const seamReleaseSpeed = swipeReleaseVelocityRef.current;
+      swipeReleaseVelocityRef.current = null;
       if (seamDrag && seamEntry.seam.release(seamDrag.ticket, immediate,
-        releaseVelocity(seamDrag.samples, performance.now()))) return;
+        seamReleaseSpeed ?? releaseVelocity(seamDrag.samples, performance.now()))) return;
       // A→B→C 再反向回 B：C 只是预约时，反向只撤销预约，不把运动拉回。
       if (seamEntry.pending === -immediate) {
         seamEntry.pending = null;
@@ -3328,8 +3331,10 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       // 运动层：拖动松手属于同一手势，接续拖动；其他都是新的独立输入。
       const motionDrag = motionDragRef.current;
       motionDragRef.current = null;
+      const motionReleaseSpeed = swipeReleaseVelocityRef.current;
+      swipeReleaseVelocityRef.current = null;
       if (motionDrag && p.motionRelease(motionDrag.ticket, immediate,
-        releaseVelocity(motionDrag.samples, performance.now()))) {
+        motionReleaseSpeed ?? releaseVelocity(motionDrag.samples, performance.now()))) {
         idleGate.syncExternalBusy();
         return;
       }
@@ -3368,22 +3373,28 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     if (plan.kind === "chapter") crossBoundary(adjacent);
   };
 
-  const applySwipePreview = (dx: number | null): void => {
+  const applySwipePreview = (dx: number | null, velocityPxPerMs?: number): void => {
     const main = readerContainerRef.current;
     if (!main) return;
     if (dx === null) {
+      const logicalVelocity = velocityPxPerMs !== undefined && Number.isFinite(velocityPxPerMs)
+        ? -velocityPxPerMs * pageAxisSign(progressionNow())
+        : null;
+      swipeReleaseVelocityRef.current = logicalVelocity;
       coldSwipeRef.current = null;
       props.onBoundarySwipePreview?.(null);
       resetSwipeStyles(main);
       const seamEntry = seamRef.current;
-      if (seamEntry && !seamEntry.seam.done) seamEntry.external?.input.preview(null);
+      if (seamEntry && !seamEntry.seam.done) seamEntry.external?.input.preview(null, velocityPxPerMs);
       const seamDrag = seamEntry?.drag ?? null;
       if (seamEntry && seamDrag) {
         // 联动拖动同理：没有被翻页接手就回到起点屏（当前章）。
         queueMicrotask(() => {
           if (seamRef.current !== seamEntry || seamEntry.drag !== seamDrag) return;
           seamEntry.drag = null;
-          seamEntry.seam.release(seamDrag.ticket, 0, releaseVelocity(seamDrag.samples, performance.now()));
+          const speed = swipeReleaseVelocityRef.current ?? releaseVelocity(seamDrag.samples, performance.now());
+          swipeReleaseVelocityRef.current = null;
+          seamEntry.seam.release(seamDrag.ticket, 0, speed);
         });
       }
       joins.cancelDrag();
@@ -3393,8 +3404,9 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
         queueMicrotask(() => {
           if (motionDragRef.current !== motionDrag) return;
           motionDragRef.current = null;
-          paginatorRef.current?.motionRelease(motionDrag.ticket, 0,
-            releaseVelocity(motionDrag.samples, performance.now()));
+          const speed = swipeReleaseVelocityRef.current ?? releaseVelocity(motionDrag.samples, performance.now());
+          swipeReleaseVelocityRef.current = null;
+          paginatorRef.current?.motionRelease(motionDrag.ticket, 0, speed);
         });
       }
       const drag = slideDragRef.current;
@@ -3409,10 +3421,17 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       }
       return;
     }
+    swipeReleaseVelocityRef.current = null;
     const logicalDx = dx * pageAxisSign(progressionNow());
     if (fills.enabled) chapterTurn.interruptEntry();
     const direction = logicalDx < 0 ? 1 : -1;
     const p = paginatorRef.current;
+    const markSwipeFollowing = (): void => {
+      if (main.dataset.swipeFollow === "true") return;
+      main.classList.add("reader-swipe-dragging");
+      main.dataset.swipeFollow = "true";
+      main.style.removeProperty("--reader-swipe-offset");
+    };
     const followSeam = (): boolean => {
       const entry = liveSeam();
       if (!entry) return false;
@@ -3422,21 +3441,17 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       if (!entry.drag) {
         const ticket = entry.seam.beginDrag(direction);
         entry.drag = ticket === null ? null : { ticket, samples: [] };
+        if (entry.drag) markSwipeFollowing();
       }
       if (!entry.drag) return false;
       entry.seam.drag(entry.drag.ticket, logicalDx);
       entry.drag.samples.push({ t: performance.now(), x: -logicalDx });
       if (entry.drag.samples.length > 8) entry.drag.samples.shift();
-      main.classList.add("reader-swipe-dragging");
-      main.dataset.swipeFollow = "true";
-      main.style.removeProperty("--reader-swipe-offset");
       return true;
     };
     const followJoin = (): boolean => {
       if (!joins.drag(direction, logicalDx)) return false;
-      main.classList.add("reader-swipe-dragging");
-      main.dataset.swipeFollow = "true";
-      main.style.removeProperty("--reader-swipe-offset");
+      markSwipeFollowing();
       return true;
     };
     // 穿过拼接屏途中（含被新手势打断）：这次拖动交给接过运动的那一章。
@@ -3450,11 +3465,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
         const ticket = p.motionBeginDrag(direction);
         motionDrag = ticket === null ? null : { ticket, samples: [] };
         motionDragRef.current = motionDrag;
-        if (motionDrag) {
-          main.classList.add("reader-swipe-dragging");
-          main.dataset.swipeFollow = "true";
-          main.style.removeProperty("--reader-swipe-offset");
-        }
+        if (motionDrag) markSwipeFollowing();
       }
       if (motionDrag) {
         coldSwipeRef.current = null;
@@ -3475,6 +3486,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
         const frame = p.pagedSlideFrame(direction);
         drag = frame ? { dir: direction, frame, scrollLeft: frame.from, samples: [] } : null;
         slideDragRef.current = drag;
+        if (drag) markSwipeFollowing();
       }
       if (drag) {
         coldSwipeRef.current = null;
@@ -3483,9 +3495,6 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
         p.previewPagedScroll(drag.scrollLeft);
         drag.samples.push({ t: performance.now(), x: drag.scrollLeft });
         if (drag.samples.length > 8) drag.samples.shift();
-        main.classList.add("reader-swipe-dragging");
-        main.dataset.swipeFollow = "true";
-        main.style.removeProperty("--reader-swipe-offset");
         return;
       }
       delete main.dataset.swipeFollow;
@@ -3533,47 +3542,39 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       swipeHintRef.current.textContent = text;
     }
   };
-  updateSwipePreviewRef.current = (dx) => {
+  // Chromium/WebView 已将 touchmove 按 vsync 合批，直接同帧写入合成层 transform，
+  // 去掉额外的 requestAnimationFrame 延迟（省 1 整帧延迟）并避免逐帧重复写持锁/丝带计时器。
+  updateSwipePreviewRef.current = (dx, velocityPxPerMs) => {
     const preview = swipePreviewRef.current;
     if (dx !== null) {
-      idleGate.beginHold(swipePreviewHoldKey);
-      if (Math.abs(dx) > 2) markRibbonMotion();
-    } else {
+      if (!preview.active) {
+        preview.active = true;
+        idleGate.beginHold(swipePreviewHoldKey);
+      }
+      if (!ribbonMotionRef.current && Math.abs(dx) > 2) markRibbonMotion();
+      preview.dx = dx;
+      applySwipePreview(dx);
+      return;
+    }
+    preview.dx = null;
+    if (preview.active) {
+      preview.active = false;
       idleGate.endHold(swipePreviewHoldKey);
       if (ribbonMotionRef.current) markRibbonMotion(450);
     }
-    const pendingDx = preview.frame !== 0 ? preview.dx : null;
-    preview.dx = dx;
-    if (dx === null) {
-      if (preview.frame) {
-        window.cancelAnimationFrame(preview.frame);
-        preview.frame = 0;
-        // 松手回弹前先落定未执行的末帧触点样本，确保离手速度与最终位置一致（P1-01）。
-        if (pendingDx !== null && (motionDragRef.current || slideDragRef.current || liveSeam()?.drag || joins.dragging)) {
-          applySwipePreview(pendingDx);
-        }
-      }
-      applySwipePreview(null);
-    } else if (!preview.frame) {
-      preview.frame = window.requestAnimationFrame(() => {
-        preview.frame = 0;
-        applySwipePreview(preview.dx);
-      });
-    }
+    applySwipePreview(null, velocityPxPerMs);
   };
-  commitSwipePreviewRef.current = (dx) => {
+  commitSwipePreviewRef.current = (dx, velocityPxPerMs) => {
     const preview = swipePreviewRef.current;
-    const hadPendingFrame = preview.frame !== 0;
-    if (preview.frame) {
-      window.cancelAnimationFrame(preview.frame);
-      preview.frame = 0;
-    }
-    if (hadPendingFrame || preview.dx !== dx) {
+    if (preview.dx !== dx) {
       applySwipePreview(dx);
     }
     preview.dx = null;
-    idleGate.endHold(swipePreviewHoldKey);
-    if (ribbonMotionRef.current) markRibbonMotion(450);
+    if (preview.active) {
+      preview.active = false;
+      idleGate.endHold(swipePreviewHoldKey);
+      if (ribbonMotionRef.current) markRibbonMotion(450);
+    }
 
     const cold = coldSwipeRef.current;
     coldSwipeRef.current = null;
@@ -3611,7 +3612,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       });
       return;
     }
-    applySwipePreview(null);
+    applySwipePreview(null, velocityPxPerMs);
   };
 
   // The host margins own their own presses, not compatibility clicks retargeted
@@ -3624,8 +3625,8 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     const removeSwipe = paged ? installPagedSwipe(main, {
       onNext: () => turnPageRef.current(pageAxisSign(progressionNow()), "ui"),
       onPrev: () => turnPageRef.current((-pageAxisSign(progressionNow())) as 1 | -1, "ui"),
-      onPreview: (dx) => updateSwipePreviewRef.current(dx),
-      onCommitPreview: (dx) => commitSwipePreviewRef.current(dx),
+      onPreview: (dx, velocityPxPerMs) => updateSwipePreviewRef.current(dx, velocityPxPerMs),
+      onCommitPreview: (dx, velocityPxPerMs) => commitSwipePreviewRef.current(dx, velocityPxPerMs),
       onGestureStart: () => {
         idleGate.beginHold(hostGestureHoldKey);
         paginatorRef.current?.prepareMotion(true);
@@ -3690,8 +3691,8 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       applyTheme(theme) {
         applyThemeInPlaceRef.current(theme);
       },
-      previewSwipe(dx) { updateSwipePreviewRef.current(dx); },
-      commitSwipePreview(dx) { commitSwipePreviewRef.current(dx); },
+      previewSwipe(dx, velocityPxPerMs) { updateSwipePreviewRef.current(dx, velocityPxPerMs); },
+      commitSwipePreview(dx, velocityPxPerMs) { commitSwipePreviewRef.current(dx, velocityPxPerMs); },
       nextPage() {
         turnPageRef.current(1);
       },
@@ -4468,7 +4469,7 @@ export const ReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Rea
   const [seamInput] = useState(() => new SeamGestureInput({
     live: () => layerSeam.current,
     progression: () => progressionRef.current,
-    previewCurrent: (dx) => layerHandles.current.get(planRef.current?.mainKey ?? PAGED_LAYER)?.current?.previewSwipe?.(dx),
+    previewCurrent: (dx, velocityPxPerMs) => layerHandles.current.get(planRef.current?.mainKey ?? PAGED_LAYER)?.current?.previewSwipe?.(dx, velocityPxPerMs),
     turnCurrent: (direction) => {
       const current = layerHandles.current.get(planRef.current?.mainKey ?? PAGED_LAYER)?.current;
       if (direction === 1) current?.nextPage();
@@ -4689,7 +4690,7 @@ export const ReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Rea
         idleGate.endHold("layer-gesture");
       },
       shouldIgnore: () => !motionGesture.current || latestProps.current.inputPaused === true,
-      onPreview: (dx) => { if (motionGesture.current) seamInput.preview(dx); },
+      onPreview: (dx, velocityPxPerMs) => { if (motionGesture.current) seamInput.preview(dx, velocityPxPerMs); },
       onNext: () => { idleGate.noteInput(); seamInput.turn(pageAxisSign(progressionRef.current)); },
       onPrev: () => { idleGate.noteInput(); seamInput.turn((-pageAxisSign(progressionRef.current)) as 1 | -1); },
     });

@@ -324,8 +324,8 @@ it("routes blank-leaf, gutter and outer taps through their own surfaces without 
     props.onRequestChapter.mockClear();
     await touch("touchstart", 850);
     await touch("touchmove", 750);
-    // P1-01: 横向死区（8px）锁定后扣除死区偏移，rawDx=-100 -> previewDx=-92。
-    expect(previewSwipe).toHaveBeenCalledWith(-92);
+    // P1-01: 横向死区（5px）锁定后扣除死区偏移，rawDx=-100 -> previewDx=-95。
+    expect(previewSwipe).toHaveBeenCalledWith(-95);
     await touch("touchend", 750);
     await compatClick(750);
     expect(props.onRequestChapter).toHaveBeenCalledExactlyOnceWith(2, undefined);
@@ -338,7 +338,7 @@ it("routes blank-leaf, gutter and outer taps through their own surfaces without 
     await touch("touchmove", 700);
     await touch("touchmove", 840); // catch and reverse: return to the same page
     await touch("touchend", 840);
-    expect(previewSwipe).toHaveBeenLastCalledWith(null);
+    expect(previewSwipe).toHaveBeenLastCalledWith(null, expect.any(Number));
     expect(props.onRequestChapter).not.toHaveBeenCalled();
     expect(released).not.toHaveBeenCalled();
 

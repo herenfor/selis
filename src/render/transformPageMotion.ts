@@ -14,7 +14,7 @@ import type { InterruptResult, MotionSample, PageMotionDriver, SettlePlan } from
 import { settleProgress } from "./pageMotion";
 import { pageAxisSign, readPageScroll, writePageScroll, type PageProgression } from "./pagedDirection";
 import { holdInteractionBusy } from "../platform/cloudSyncActivity";
-import { highRefreshKeyframeCount } from "../features/paged-reader/gesturePhysics";
+import { DESKTOP_CUBIC_CSS_EASING, highRefreshKeyframeCount } from "../features/paged-reader/gesturePhysics";
 
 const WINDOW_SCREENS = 5;
 const WINDOW_PROPERTIES = ["width", "margin-left", "column-count", "transform", "will-change"] as const;
@@ -29,6 +29,8 @@ export interface TransformMotionLayout {
   readonly progression?: PageProgression;
   /** Native vertical text flows by block width, without CSS multicol. */
   readonly nativeVerticalFlow?: boolean;
+  /** Optional bounded compositor window width in screens (default 5; touch uses 3 to cut GPU texture memory by 40%). */
+  readonly windowScreens?: number;
 }
 
 /**
@@ -82,7 +84,8 @@ export class TransformPageMotion implements PageMotionSurfaceDriver {
   ) {
     this.held = initialPosition;
     this.progression = layout.progression ?? "ltr";
-    this.windowScreens = Math.min(WINDOW_SCREENS, layout.offsets.length);
+    const maxScreens = Math.max(1, Math.floor(layout.windowScreens ?? WINDOW_SCREENS));
+    this.windowScreens = Math.min(maxScreens, layout.offsets.length);
     this.windowMid = Math.floor(this.windowScreens / 2);
   }
 
@@ -162,9 +165,10 @@ export class TransformPageMotion implements PageMotionSurfaceDriver {
       return;
     }
     const frames: Keyframe[] = [];
-    const desktop = plan.curve === "ease-out-cubic";
-    const keyframeSegments = desktop ? 1 : highRefreshKeyframeCount(plan.durationMs);
-    if (desktop) {
+    const nativeEasing = plan.cssEasing ?? (plan.curve === "ease-out-cubic" ? DESKTOP_CUBIC_CSS_EASING : null);
+    const useNativeTwoFrame = nativeEasing !== null;
+    const keyframeSegments = useNativeTwoFrame ? 1 : highRefreshKeyframeCount(plan.durationMs);
+    if (useNativeTwoFrame) {
       frames.push({ transform: this.transformFor(from) }, { transform: this.transformFor(position) });
     } else {
       for (let k = 0; k <= keyframeSegments; k++) {
@@ -172,14 +176,23 @@ export class TransformPageMotion implements PageMotionSurfaceDriver {
         frames.push({ transform: this.transformFor(from + (position - from) * progress), offset: k / keyframeSegments });
       }
     }
+    const timing: KeyframeAnimationOptions = {
+      duration: plan.durationMs,
+      easing: nativeEasing ?? "linear",
+      fill: "both",
+      ...(plan.delayMs ? { delay: plan.delayMs } : {}),
+    };
     let animation: Animation;
+    let syncedStartTime: number | null = null;
     try {
-      animation = this.viewer.animate(frames, {
-        duration: plan.durationMs,
-        // Linear time coordinate and cubic position: exactly the desktop's easeOutCubic.
-        easing: desktop ? "cubic-bezier(0.3333333333, 1, 0.6666666667, 1)" : "linear",
-        fill: "both",
-      });
+      animation = this.viewer.animate(frames, timing);
+      // Bind startTime synchronously to the current document timeline vsync so Chromium's
+      // compositor does not stall 1–2 frames in the pending state repeating `from` on release.
+      const timelineNow = animation.timeline?.currentTime;
+      if (typeof timelineNow === "number" && Number.isFinite(timelineNow)) {
+        animation.startTime = timelineNow;
+        syncedStartTime = timelineNow;
+      }
     } catch (error) {
       this.onFault(error);
       if (this.disposed) return;
@@ -189,9 +202,9 @@ export class TransformPageMotion implements PageMotionSurfaceDriver {
     }
     this.animation = animation;
     const paired = this.animateCompanions(frames.map((frame, index) => {
-      const progress = desktop ? index : settleProgress(plan, index / keyframeSegments);
+      const progress = useNativeTwoFrame ? index : settleProgress(plan, index / keyframeSegments);
       return { position: from + (position - from) * progress, offset: frame.offset as number | undefined };
-    }), plan.durationMs, desktop);
+    }), timing, syncedStartTime);
     if (!paired) {
       // Never run just the viewer if the other half cannot be animated.
       void animation.finished.catch(() => {});
@@ -219,17 +232,43 @@ export class TransformPageMotion implements PageMotionSurfaceDriver {
     if (this.animation) expediteChapterHandoff([this.animation, ...this.companionAnimations]);
   }
 
-  /** 落定只更新视觉位置；窗口由分页器的空闲租约或显式导航撤除。 */
+  /** 落定只更新视觉位置；窗口停在边缘时静默居中，确保下一次向任意方向翻页零 scrollLeft 抖动。 */
   holdSettledAt(position: number): void {
     if (this.disposed) return;
     ++this.generation;
     const previous = this.animation;
     this.animation = null;
     this.held = position;
-    if (this.windowStart !== null) this.applyTransform();
-    else this.writeSettledScroll(position);
+    if (this.windowStart !== null) {
+      this.recenterWindowIfAtEdge(position);
+      this.applyTransform();
+    } else {
+      this.writeSettledScroll(position);
+    }
     this.holdCompanions(position);
     previous?.cancel();
+  }
+
+  /**
+   * 落定在窗口边缘且章节前后仍有未覆盖页时，在同一微任务内原子更新 scrollLeft + transform，
+   * 保持屏幕可见像素完全不变，使 3 屏触控窗口始终预热 [prev, current, next] 三屏。
+   */
+  private recenterWindowIfAtEdge(position: number): void {
+    if (this.windowStart === null || this.windowScreens >= this.layout.offsets.length) return;
+    const step = this.layout.step;
+    if (!(step > 0)) return;
+    const span = (this.windowScreens - 1) * step;
+    const start = this.windowStart;
+    const atLowEdge = position <= start + 0.5;
+    const atHighEdge = position >= start + span - 0.5;
+    if (!atLowEdge && !atHighEdge) return;
+    const maxStart = Math.max(0, this.viewer.scrollWidth - this.viewer.clientWidth);
+    const wanted = Math.round(position - this.windowMid * step);
+    const target = Math.max(0, Math.min(maxStart, wanted));
+    if (Math.abs(target - start) <= 0.5) return;
+    this.windowStart = target;
+    writePageScroll(this.viewer, target, this.progression);
+    this.windowStart = readPageScroll(this.viewer, this.progression);
   }
 
   /**
@@ -309,20 +348,17 @@ export class TransformPageMotion implements PageMotionSurfaceDriver {
     for (const animation of running) animation.cancel();
   }
 
-  /** 与本章内容同一时长、同一曲线；被中断或落定时随主动画一起收回。 */
-  private animateCompanions(samples: readonly { position: number; offset?: number }[], durationMs: number,
-    desktop: boolean): boolean {
+  /** 与本章内容同一时长、同一曲线、同一 startTime；被中断或落定时随主动画一起收回。 */
+  private animateCompanions(samples: readonly { position: number; offset?: number }[],
+    timing: KeyframeAnimationOptions, syncedStartTime: number | null): boolean {
     this.cancelCompanionAnimations();
     for (const companion of this.companions) {
       try {
         const animation = companion.element.animate(samples.map((sample) => ({
           transform: this.companionTransform(companion, sample.position),
           ...(sample.offset === undefined ? {} : { offset: sample.offset }),
-        })), {
-          duration: durationMs,
-          easing: desktop ? "cubic-bezier(0.3333333333, 1, 0.6666666667, 1)" : "linear",
-          fill: "both",
-        });
+        })), timing);
+        if (syncedStartTime !== null) animation.startTime = syncedStartTime;
         void animation.finished?.catch?.(() => {});
         this.companionAnimations.push(animation);
       } catch {

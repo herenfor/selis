@@ -434,7 +434,7 @@ describe("Zen UI Packet C: 硬件加速平滑翻页与边缘翻页交互契约",
     await act(async () => { vi.advanceTimersByTime(16); });
     expect(active.motionBeginDrag).toHaveBeenCalledWith(1);
     expect(active.pagedSlideFrame).toHaveBeenCalledWith(1);
-    expect(active.previewPagedScroll).toHaveBeenLastCalledWith(32);
+    expect(active.previewPagedScroll).toHaveBeenLastCalledWith(35);
     expect(reader.dataset.swipeFollow).toBe("true");
     expect(reader.dataset.swipeDirection).toBeUndefined();
     expect(props.onRequestChapter).not.toHaveBeenCalled();
@@ -505,15 +505,15 @@ describe("Zen UI Packet C: 硬件加速平滑翻页与边缘翻页交互契约",
       await touch("touchmove", 180);
       await act(async () => { vi.advanceTimersByTime(16); });
       expect(reader.classList.contains("reader-swipe-dragging")).toBe(true);
-      expect(reader.style.getPropertyValue("--reader-swipe-offset")).toBe("-28.8px");
+      expect(reader.style.getPropertyValue("--reader-swipe-offset")).toBe("-30px");
 
       await touch("touchend", 180, true);
       expect(props.onRequestChapter).toHaveBeenCalledWith(1);
       expect(reader.dataset.turnExit).toBe("next");
       expect(reader.dataset.turnExitFromSwipe).toBe("true");
-      expect(reader.style.getPropertyValue("--reader-turn-exit-from")).toBe("-28.8px");
+      expect(reader.style.getPropertyValue("--reader-turn-exit-from")).toBe("-30px");
       const exitTo = parseFloat(reader.style.getPropertyValue("--reader-turn-exit-to"));
-      expect(exitTo).toBeLessThan(-28.8);
+      expect(exitTo).toBeLessThan(-30);
       expect(reader.classList.contains("reader-swipe-dragging")).toBe(false);
       expect(reader.style.getPropertyValue("--reader-swipe-offset")).toBe("");
     }

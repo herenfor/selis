@@ -11,13 +11,13 @@ export interface PagedSwipeHandlers {
   onNext(): void;
   onPrev(): void;
   shouldIgnore(event: Event): boolean;
-  /** Drag feedback only; never changes the current page. null clears it. */
-  onPreview?(dx: number | null): void;
+  /** Drag feedback only; never changes the current page. null clears it (optionally carrying release velocity on touchend). */
+  onPreview?(dx: number | null, velocityPxPerMs?: number): void;
   /**
    * 抬手且满足翻页提交条件时，取代 `onPreview(null)` 通知宿主保留当前跟手位移、
    * 直接衔接后续翻页／跨章滑出，避免先归零回弹再反向滑出的视觉抽搐（P0-07）。
    */
-  onCommitPreview?(dx: number): void;
+  onCommitPreview?(dx: number, velocityPxPerMs?: number): void;
   /** 单指按下（含随后被忽略的手势）：宿主可在此落定进行中的翻页动画。 */
   onGestureStart?(): void;
   /**
@@ -35,7 +35,7 @@ export interface PagedSwipeHandlers {
 }
 
 const HORIZONTAL_RATIO = 1.2;
-export const PAGED_SWIPE_INTENT_PX = 8;
+export const PAGED_SWIPE_INTENT_PX = 5;
 export const PAGED_SWIPE_THRESHOLD_PX = 24;
 /** 快速轻拂触发翻页或反向取消的最小离手速度（px/ms）。 */
 export const PAGED_SWIPE_FLICK_VELOCITY = 0.35;
@@ -90,7 +90,7 @@ export function installPagedSwipe(target: Document | HTMLElement, handlers: Page
   let startClientY = Number.NaN;
   /** 一旦跨过横向死区并锁定为横向拖拽，touchend 严禁再复查 HORIZONTAL_RATIO。 */
   let lockedHorizontal = false;
-  /** 首次跨过死区时记录的带符号死区偏移（±8px），使第 1 帧预览从 0px 平滑起步。 */
+  /** 首次跨过死区时记录的带符号死区偏移（±PAGED_SWIPE_INTENT_PX），使第 1 帧预览从 0px 平滑起步。 */
   let deadzoneOffset = 0;
   let lastPreviewDx: number | null = null;
   let peakAbsDx = 0;
@@ -122,9 +122,10 @@ export function installPagedSwipe(target: Document | HTMLElement, handlers: Page
     velocityTracker.reset();
   };
 
-  const reset = (): void => {
+  const reset = (releaseVelocityPxPerMs?: number): void => {
     clearState();
-    handlers.onPreview?.(null);
+    if (releaseVelocityPxPerMs !== undefined) handlers.onPreview?.(null, releaseVelocityPxPerMs);
+    else handlers.onPreview?.(null);
   };
 
   // The preview moves the iframe. Screen coordinates stay stable as it moves.
@@ -216,8 +217,14 @@ export function installPagedSwipe(target: Document | HTMLElement, handlers: Page
     const rawDx = touch ? x(touch) - startX : 0;
     const dy = touch ? y(touch) - startY : 0;
     const endTime = now();
-    // 松手前先提交末帧触点样本再结算速度，确保快速轻拂与反向轻拂不被漏采样。
-    if (touch) velocityTracker.addSample(rawDx, endTime);
+    // 松手前先提交末帧触点样本再结算速度，确保快速轻拂与反向轻拂不被漏采样；
+    // 但 Android 触控屏抬手（ACTION_UP）常在 4–16ms 后重复上一帧完全相同的坐标，
+    // 跳过这类无位移重复点，避免 OLS 误将离手速度拉低 25–40% 造成松手顿挫。
+    if (touch) {
+      const prev = velocityTracker.samples[velocityTracker.samples.length - 1];
+      const stationaryLift = prev !== undefined && Math.abs(rawDx - prev.x) <= 0.5 && endTime - prev.t <= 24;
+      if (!stationaryLift) velocityTracker.addSample(rawDx, endTime);
+    }
     const releaseVelocityPxPerMs = velocityTracker.velocity(endTime);
     const previewDx = lockedHorizontal ? rawDx - deadzoneOffset : rawDx;
     const dxSign = Math.sign(previewDx !== 0 ? previewDx : rawDx);
@@ -249,7 +256,7 @@ export function installPagedSwipe(target: Document | HTMLElement, handlers: Page
       if (lockedHorizontal && touch && lastPreviewDx !== previewDx) {
         handlers.onPreview?.(previewDx);
       }
-      reset();
+      reset(lockedHorizontal ? releaseVelocityPxPerMs : undefined);
       return;
     }
     const commitDirNegative = previewDx !== 0 ? previewDx < 0 : rawDx < 0;
@@ -258,8 +265,8 @@ export function installPagedSwipe(target: Document | HTMLElement, handlers: Page
     const savedEndClientX = touch && Number.isFinite(touch.clientX) ? touch.clientX : Number.NaN;
     const savedEndClientY = touch && Number.isFinite(touch.clientY) ? touch.clientY : Number.NaN;
     clearState();
-    if (handlers.onCommitPreview) handlers.onCommitPreview(previewDx);
-    else handlers.onPreview?.(null);
+    if (handlers.onCommitPreview) handlers.onCommitPreview(previewDx, releaseVelocityPxPerMs);
+    else handlers.onPreview?.(null, releaseVelocityPxPerMs);
     suppressClickUntil = Date.now() + SUPPRESS_CLICK_MS;
     suppressStartClientX = savedStartClientX;
     suppressStartClientY = savedStartClientY;

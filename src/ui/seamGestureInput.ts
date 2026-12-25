@@ -7,7 +7,7 @@ interface Options {
   live(): ({ seam: ChapterSeam; landed: boolean } &
     ({ pending: 1 | -1 | null } | { intent: TurnIntentBuffer })) | null;
   progression(): PageProgression;
-  previewCurrent(dx: number | null): void;
+  previewCurrent(dx: number | null, velocityPxPerMs?: number): void;
   turnCurrent(direction: 1 | -1): void;
   pending(direction: 1 | -1 | null): void;
 }
@@ -19,19 +19,21 @@ interface Options {
 export class SeamGestureInput implements SeamInputPort {
   private inputId = 0;
   private drag: { seam: ChapterSeam; ticket: number; samples: Array<{ t: number; x: number }> } | null = null;
+  private releaseVelocityPxPerMs: number | null = null;
   private carriedPreview: number | null = null;
   private forwarding = false;
 
   constructor(private readonly options: Options) {}
 
-  preview(dx: number | null): void {
+  preview(dx: number | null, velocityPxPerMs?: number): void {
     if (this.forwarding) return;
     const live = this.options.live();
     if (!live) {
       this.drag = null;
+      this.releaseVelocityPxPerMs = null;
       this.carriedPreview = null;
       if (dx !== null) this.options.pending(null);
-      this.forward(dx);
+      this.forward(dx, velocityPxPerMs);
       return;
     }
     if (live.landed) {
@@ -40,15 +42,22 @@ export class SeamGestureInput implements SeamInputPort {
     }
     if (dx === null) {
       const drag = this.drag;
+      const logicalVelocity = velocityPxPerMs !== undefined && Number.isFinite(velocityPxPerMs)
+        ? -velocityPxPerMs * pageAxisSign(this.options.progression())
+        : null;
+      this.releaseVelocityPxPerMs = logicalVelocity;
       // touchend clears preview before synchronously committing its turn.
       // Only an unclaimed (cancelled/short) drag springs back here.
       if (drag) queueMicrotask(() => {
         if (this.drag !== drag || this.options.live()?.seam !== drag.seam) return;
         this.drag = null;
-        drag.seam.release(drag.ticket, 0, releaseVelocity(drag.samples, performance.now()));
+        const speed = this.releaseVelocityPxPerMs ?? releaseVelocity(drag.samples, performance.now());
+        this.releaseVelocityPxPerMs = null;
+        drag.seam.release(drag.ticket, 0, speed);
       });
       return;
     }
+    this.releaseVelocityPxPerMs = null;
     if (this.drag?.seam !== live.seam) this.drag = null;
     const logicalDx = dx * pageAxisSign(this.options.progression());
     if (!this.drag) {
@@ -86,10 +95,13 @@ export class SeamGestureInput implements SeamInputPort {
     const drag = this.drag;
     this.drag = null;
     if (drag?.seam === live.seam) {
+      const speed = this.releaseVelocityPxPerMs ?? releaseVelocity(drag.samples, performance.now());
+      this.releaseVelocityPxPerMs = null;
       this.options.pending(live.seam.releaseWouldOverflow(drag.ticket, direction) ? direction : null);
-      live.seam.release(drag.ticket, direction, releaseVelocity(drag.samples, performance.now()));
+      live.seam.release(drag.ticket, direction, speed);
       return "moving";
     }
+    this.releaseVelocityPxPerMs = null;
     const result = live.seam.turn(++this.inputId, direction);
     this.options.pending(result === "beyond" ? direction : null);
     // Beyond is accepted as one intent for the promoted reader, not a reason
@@ -106,12 +118,16 @@ export class SeamGestureInput implements SeamInputPort {
 
   cancel(): void {
     this.drag = null;
+    this.releaseVelocityPxPerMs = null;
     this.carriedPreview = null;
   }
 
-  private forward(dx: number | null): void {
+  private forward(dx: number | null, velocityPxPerMs?: number): void {
     this.forwarding = true;
-    try { this.options.previewCurrent(dx); }
+    try {
+      if (velocityPxPerMs !== undefined) this.options.previewCurrent(dx, velocityPxPerMs);
+      else this.options.previewCurrent(dx);
+    }
     finally { this.forwarding = false; }
   }
 }

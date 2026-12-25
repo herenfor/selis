@@ -138,27 +138,32 @@ describe("page motion session", () => {
     expect(driver.animations).toHaveLength(1);
   });
 
-  it("收尾曲线：临界阻尼弹簧消除 602ms 长尾；反向速度不接；<=0.5px 立即落定", () => {
+  it("收尾曲线：触控点按使用原生 2 关键帧柔滑贝塞尔（~340ms）；反向速度不接；<=0.5px 立即落定", () => {
     const zero = settlePlan(300, null);
     const reverse = settlePlan(300, -3);
-    expect(zero.curve).toBe("spring");
-    expect(reverse.curve).toBe("spring");
+    expect(zero.curve).toBe("bezier");
+    expect(zero.cssEasing).toBe("cubic-bezier(0.25, 0.25, 0.2, 1)");
+    expect(zero.delayMs).toBeUndefined();
+    expect(reverse.curve).toBe("bezier");
     expect(reverse.durationMs).toBe(zero.durationMs);
-    expect(reverse.spring?.initialVelocityNorm).toBe(0);
+    expect(reverse.bezier).toEqual(zero.bezier);
+    expect(reverse.delayMs).toBeUndefined();
     expect(settlePlan(0.2, null).durationMs).toBe(0);
-    expect(settlePlan(390, null).durationMs).toBeLessThanOrEqual(420);
-    expect(settlePlan(5000, null).durationMs).toBeLessThanOrEqual(420);
+    expect(settlePlan(384, null).durationMs).toBe(340);
+    expect(settlePlan(5000, null).durationMs).toBeLessThanOrEqual(380);
   });
 
-  it("松手漂移（临界阻尼弹簧）：首帧真实承接离手速度，严格单调零过冲，终点速度趋零", () => {
+  it("松手漂移（原生合成器贝塞尔）：首帧真实承接离手速度，严格单调零过冲，终点速度趋零", () => {
     const epsilon = 0.00001;
     const slopeOf = (plan: ReturnType<typeof settlePlan>) => (t: number) =>
       (settleProgress(plan, t + epsilon) - settleProgress(plan, t)) / epsilon;
     for (const [distance, velocity] of [[300, 1.5], [300, 3], [-166.5, -166.5 / 135], [384, 0.6], [200, 2.5]] as const) {
       const plan = settlePlan(distance, velocity);
-      expect(plan.curve).toBe("spring");
-      expect(plan.durationMs).toBeGreaterThanOrEqual(110);
-      expect(plan.durationMs).toBeLessThanOrEqual(420);
+      expect(plan.curve).toBe("bezier");
+      expect(plan.cssEasing).toMatch(/^cubic-bezier\(/);
+      expect(plan.delayMs).toBeUndefined();
+      expect(plan.durationMs).toBeGreaterThanOrEqual(180);
+      expect(plan.durationMs).toBeLessThanOrEqual(390);
       const slope = slopeOf(plan);
       // 起速精确承接松手速度（px/ms）。
       expect(Math.abs(distance) * slope(0) / plan.durationMs).toBeCloseTo(Math.abs(velocity), 1);
@@ -173,9 +178,9 @@ describe("page motion session", () => {
         previous = progress;
       }
     }
-    // 极快的甩动：动态收紧角频率自然缩短时长，仍严格单调零过冲。
+    // 极快的甩动：自然缩短时长，仍严格单调零过冲且不急停。
     const flick = settlePlan(300, 12);
     expect(flick.durationMs).toBeLessThan(settlePlan(300, 0).durationMs);
-    expect(flick.durationMs).toBeGreaterThanOrEqual(110);
+    expect(flick.durationMs).toBeGreaterThanOrEqual(220);
   });
 });

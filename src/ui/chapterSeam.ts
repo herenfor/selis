@@ -22,9 +22,9 @@ import {
 } from "../render/pageMotion";
 import { pageAxisSign, type PageProgression } from "../render/pagedDirection";
 import { expediteChapterHandoff } from "../render/chapterHandoffMotion";
+import { DESKTOP_CUBIC_CSS_EASING, highRefreshKeyframeCount } from "../features/paged-reader/gesturePhysics";
 import { surfaceBackground } from "./readerSurfaceBackground";
 
-const KEYFRAMES = 32;
 /** A cross-layer discrete handoff leaves time for display promotion within 200ms. */
 const HANDOFF_SETTLE_MS = 150;
 const MAX_SETTLE_MS = 420;
@@ -143,14 +143,15 @@ export class ChapterSeamDriver implements PageMotionDriver {
       done();
       return;
     }
-    const desktop = plan.curve === "ease-out-cubic";
+    const nativeEasing = plan.cssEasing ?? (plan.curve === "ease-out-cubic" ? DESKTOP_CUBIC_CSS_EASING : null);
+    const useNativeTwoFrame = nativeEasing !== null;
     const frames: Keyframe[][] = this.screens.map(() => []);
     const shadowFrames: Keyframe[] = [];
-    const steps = desktop ? 1 : KEYFRAMES;
+    const steps = useNativeTwoFrame ? 1 : highRefreshKeyframeCount(plan.durationMs);
     for (let k = 0; k <= steps; k++) {
-      const progress = desktop ? k : settleProgress(plan, k / KEYFRAMES);
+      const progress = useNativeTwoFrame ? k : settleProgress(plan, k / steps);
       const at = from + (position - from) * progress;
-      const offset = desktop ? undefined : k / KEYFRAMES;
+      const offset = useNativeTwoFrame ? undefined : k / steps;
       this.screens.forEach((_, index) => {
         const frame: Keyframe = this.cover && index === this.target
           ? { transform: this.transform(index, index * this.width) }
@@ -166,15 +167,20 @@ export class ChapterSeamDriver implements PageMotionDriver {
     }
     const timing: KeyframeAnimationOptions = {
       duration: plan.durationMs,
-      easing: desktop ? "cubic-bezier(0.3333333333, 1, 0.6666666667, 1)" : "linear",
+      easing: nativeEasing ?? "linear",
       fill: "both",
+      ...(plan.delayMs ? { delay: plan.delayMs } : {}),
     };
     const animations: Animation[] = [];
     try {
-      // 同一任务内创建：各段动画同帧开始，同一时长与曲线，始终严丝合缝。
+      // 同一任务内创建并绑定同一 timeline startTime：各段动画同帧起步，零 pending 重复帧。
       this.screens.forEach((screen, index) => animations.push(screen.animate(frames[index], timing)));
       if (this.coverShadowEl && typeof this.coverShadowEl.animate === "function") {
         animations.push(this.coverShadowEl.animate(shadowFrames, timing));
+      }
+      const timelineNow = animations[0]?.timeline?.currentTime;
+      if (typeof timelineNow === "number" && Number.isFinite(timelineNow)) {
+        for (const animation of animations) animation.startTime = timelineNow;
       }
     } catch (error) {
       // 只建成一部分时先收回；宿主在 onFault 里撤销整个联动（此后 done 不再有效）。
@@ -369,9 +375,9 @@ export class ChapterSeam {
       (page) => this.settled(page),
       (sample) => this.settled(Math.max(0, Math.min(this.screenCount - 1, Math.round(sample.position / width)))),
       (distance, velocity) => {
-        const plan = options.touch ? settlePlan(distance, velocity) : desktopSettlePlan(distance, width);
-        // An over-budget spring falls back to the existing cubic; shortening
-        // the spring itself would leave its final keyframe short of the target.
+        const plan = options.touch ? settlePlan(distance, velocity, width) : desktopSettlePlan(distance, width);
+        // An over-budget settle falls back to the existing cubic; shortening
+        // a sampled curve itself would leave its final keyframe short of the target.
         if (plan.durationMs > MAX_SETTLE_MS || (options.handoff && !options.touch && plan.durationMs > HANDOFF_SETTLE_MS)) {
           return { ...desktopSettlePlan(distance, width), durationMs: options.handoff && !options.touch ? HANDOFF_SETTLE_MS : MAX_SETTLE_MS };
         }
@@ -469,6 +475,6 @@ export interface ExternalSeam {
 }
 
 export interface SeamInputPort {
-  preview(dx: number | null): void;
+  preview(dx: number | null, velocityPxPerMs?: number): void;
   turn(direction: 1 | -1): SeamTurnResult;
 }

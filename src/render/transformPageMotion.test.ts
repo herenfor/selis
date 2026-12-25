@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { TransformPageMotion } from "./transformPageMotion";
-import { desktopSettlePlan } from "./pageMotion";
+import { desktopSettlePlan, settlePlan } from "./pageMotion";
 
 /** 只解析 matrix(a,b,c,d,e,f) 的 e（m41）；测试环境没有 DOMMatrix。 */
 class FakeMatrix {
@@ -32,7 +32,8 @@ function fakeViewer(options: { scrollWidth?: () => number } = {}) {
     get scrollWidth() { return Math.max(options.scrollWidth?.() ?? 1000, viewer.clientWidth); },
     get clientWidth() { return Number.parseFloat(style.get("width")?.value ?? "100"); },
     animations: [] as Array<{ cancelled: boolean; finishCalled: boolean; resolve: () => void;
-      frames: Keyframe[]; options?: KeyframeAnimationOptions }>,
+      frames: Keyframe[]; options?: KeyframeAnimationOptions; startTime: number | null;
+      timeline: { currentTime: number } }>,
     animate(frames: Keyframe[], options?: KeyframeAnimationOptions) {
       let resolve!: () => void;
       let reject!: (error: unknown) => void;
@@ -41,6 +42,8 @@ function fakeViewer(options: { scrollWidth?: () => number } = {}) {
         cancelled: false,
         finishCalled: false,
         frames, options,
+        startTime: null as number | null,
+        timeline: { currentTime: 1234.5 },
         resolve: () => resolve(),
         finished,
         cancel() { events.push("cancel"); record.cancelled = true; reject(new Error("AbortError")); },
@@ -472,5 +475,40 @@ describe("transform page motion driver", () => {
     expect(driver.active).toBe(false);
     expect(viewer.style.getPropertyValue("margin-left")).toBe(`${baseMarginLeft}px`);
     expect(viewer.scrollLeft).toBe(step);
+  });
+
+  it("touch uses 3-screen window, native 2-keyframe cubic-bezier + synced startTime, and recenters at window edge", async () => {
+    const viewer = fakeViewer();
+    viewer.scrollLeft = 200;
+    const faults: unknown[] = [];
+    const driver = new TransformPageMotion(
+      viewer as unknown as HTMLElement,
+      { ...layout, windowScreens: 3 },
+      200,
+      (error) => faults.push(error),
+    );
+    driver.write(200);
+    expect(viewer.clientWidth).toBe(300);
+    expect(driver.windowScroll).toBe(100); // covers [100, 200, 300]
+
+    // Forward drag release to page 3 (300): uses 2-keyframe native bezier + synced timeline startTime, zero scrollLeft shift.
+    viewer.events.length = 0;
+    const release = settlePlan(80, 1.5, 100);
+    driver.write(220);
+    driver.animateTo(300, release, () => driver.holdSettledAt(300));
+    expect(viewer.animations).toHaveLength(1);
+    expect(viewer.animations[0].frames).toHaveLength(2);
+    expect(viewer.animations[0].options?.easing).toMatch(/^cubic-bezier\(/);
+    expect(viewer.animations[0].startTime).toBe(1234.5);
+    expect(viewer.events.filter((e) => e.startsWith("scrollLeft="))).toEqual([]);
+
+    // On settle at window edge (300), holdSettledAt atomically recenters window to [200, 300, 400] without geometry teardown.
+    viewer.animations[0].resolve();
+    await Promise.resolve();
+    expect(driver.active).toBe(true);
+    expect(driver.windowScroll).toBe(200);
+    expect(driver.read().position).toBe(300);
+    expect(viewer.events.filter((e) => /(?:width|column-count|margin-left)=/.test(e))).toEqual([]);
+    expect(faults).toEqual([]);
   });
 });

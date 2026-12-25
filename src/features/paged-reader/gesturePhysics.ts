@@ -175,6 +175,142 @@ export const DEFAULT_SPRING_REST_VELOCITY = 0.015;
 export const DEFAULT_SPRING_MIN_MS = 110;
 export const DEFAULT_SPRING_MAX_MS = 420;
 
+export interface CubicBezierTuple {
+  readonly x1: number;
+  readonly y1: number;
+  readonly x2: number;
+  readonly y2: number;
+}
+
+export interface CompositorSettlePlan {
+  readonly durationMs: number;
+  readonly bezier: CubicBezierTuple;
+  readonly cssEasing: string;
+  /** Optional negative WAAPI delay (ms) to avoid duplicating the release frame when continuing a drag. */
+  readonly delayMs: number;
+  /** Effective forward release speed (px/ms) matched at t=0. */
+  readonly alongSpeedPxPerMs: number;
+}
+
+/** Silky Apple-Books-grade ease curve for zero-velocity touch taps and stationary snap-backs. */
+export const TOUCH_TAP_BEZIER: CubicBezierTuple = { x1: 0.25, y1: 0.25, x2: 0.2, y2: 1 };
+export const TOUCH_TAP_CSS_EASING = "cubic-bezier(0.25, 0.25, 0.2, 1)";
+/** Exact easeOutCubic in CSS cubic-bezier form for desktop click/key/wheel turns. */
+export const DESKTOP_CUBIC_CSS_EASING = "cubic-bezier(0.3333333333, 1, 0.6666666667, 1)";
+export const TOUCH_SETTLE_MIN_MS = 180;
+export const TOUCH_SETTLE_MAX_MS = 390;
+export const TOUCH_TAP_REFERENCE_SPAN_PX = 384;
+export const TOUCH_TAP_FULL_MS = 340;
+
+function formatCubicBezier(b: CubicBezierTuple): string {
+  const f = (n: number): string => Number(n.toFixed(4)).toString();
+  return `cubic-bezier(${f(b.x1)}, ${f(b.y1)}, ${f(b.x2)}, ${f(b.y2)})`;
+}
+
+/**
+ * 构建原生 2 关键帧合成器 `cubic-bezier(x1, y1, x2, 1)` 收尾计划：
+ *
+ * - 零速度点按/反向松手：使用快出柔落 `cubic-bezier(0.22, 1, 0.36, 1)`（~240ms），
+ *   消除临界阻尼弹簧 `v0=0` 起步延迟与 380ms 拖沓感；
+ * - 顺向拖放松手：解析求得满足初斜率 `y1 / x1 = v0 * T / D`、终点斜率为 0（`y2 = 1`）、
+ *   严格单调零过冲的 `cubic-bezier(x1, y1, x2, 1)`；当 `m >= 1.5` 时 `y1 = 1, x1 = 1/m`，
+ *   全域严格凹函数（纯减速、绝无中段加速），全程由 Chromium 120Hz 合成器线程原生插值。
+ */
+export function createCompositorSettlePlan(
+  distance: number,
+  velocityPxPerMs: number | null,
+  spanPx = TOUCH_TAP_REFERENCE_SPAN_PX,
+): CompositorSettlePlan {
+  const remaining = Math.abs(distance);
+  if (!(remaining > DEFAULT_SPRING_REST_PX)) {
+    return {
+      durationMs: 0,
+      bezier: TOUCH_TAP_BEZIER,
+      cssEasing: TOUCH_TAP_CSS_EASING,
+      delayMs: 0,
+      alongSpeedPxPerMs: 0,
+    };
+  }
+
+  const alongSpeed =
+    velocityPxPerMs !== null &&
+    Number.isFinite(velocityPxPerMs) &&
+    Math.sign(velocityPxPerMs) === Math.sign(distance)
+      ? Math.abs(velocityPxPerMs)
+      : 0;
+
+  if (alongSpeed <= 0) {
+    const refSpan = spanPx > 0 ? spanPx : TOUCH_TAP_REFERENCE_SPAN_PX;
+    const ratio = remaining / refSpan;
+    const rawMs = ratio <= 1
+      ? TOUCH_TAP_FULL_MS * Math.pow(ratio, 0.35)
+      : TOUCH_TAP_FULL_MS * Math.pow(ratio, 0.18);
+    const durationMs = Math.round(Math.max(190, Math.min(380, rawMs)));
+    return {
+      durationMs,
+      bezier: TOUCH_TAP_BEZIER,
+      cssEasing: TOUCH_TAP_CSS_EASING,
+      delayMs: 0,
+      alongSpeedPxPerMs: 0,
+    };
+  }
+
+  // Smooth viscous deceleration (shape factor ~3.2) with calm floor (180..230ms) and soft ceiling (390ms)
+  // so flicks never snap abruptly and slow drags never catapult-accelerate mid-air.
+  const minMs = Math.round(TOUCH_SETTLE_MIN_MS + 50 * Math.min(1, remaining / 140));
+  const naturalMs = (3.2 * remaining) / alongSpeed;
+  const durationMs = Math.round(Math.max(minMs, Math.min(TOUCH_SETTLE_MAX_MS, naturalMs)));
+  const m = Math.min(4.8, (alongSpeed * durationMs) / remaining);
+  let x1: number;
+  let y1: number;
+  if (m >= 1.65) {
+    x1 = 1 / m;
+    y1 = 1;
+  } else {
+    const alpha = m / 1.65;
+    x1 = 0.25 + alpha * (1 / 1.65 - 0.25);
+    y1 = m * x1;
+  }
+  const x2 = x1 + 0.18 * (1 - x1);
+  const bezier: CubicBezierTuple = { x1, y1, x2, y2: 1 };
+
+  return {
+    durationMs,
+    bezier,
+    cssEasing: formatCubicBezier(bezier),
+    delayMs: 0,
+    alongSpeedPxPerMs: alongSpeed,
+  };
+}
+
+/** 精确求值 CSS `cubic-bezier(x1, y1, x2, y2)` 在归一化时间 `u ∈ [0, 1]` 处的进度。 */
+export function evaluateCubicBezier(b: CubicBezierTuple, u: number): number {
+  const t = Math.max(0, Math.min(1, u));
+  if (t === 0) return 0;
+  if (t === 1) return 1;
+  let lo = 0;
+  let hi = 1;
+  let s = t;
+  for (let i = 0; i < 12; i++) {
+    const inv = 1 - s;
+    const x = 3 * inv * inv * s * b.x1 + 3 * inv * s * s * b.x2 + s * s * s;
+    const err = x - t;
+    if (Math.abs(err) < 1e-10) break;
+    if (err < 0) lo = s;
+    else hi = s;
+    const dx = 3 * inv * inv * b.x1 + 6 * inv * s * (b.x2 - b.x1) + 3 * s * s * (1 - b.x2);
+    if (dx > 1e-9) {
+      const next = s - err / dx;
+      s = next >= lo && next <= hi ? next : 0.5 * (lo + hi);
+    } else {
+      s = 0.5 * (lo + hi);
+    }
+  }
+  const inv = 1 - s;
+  const y = 3 * inv * inv * s * b.y1 + 3 * inv * s * s * b.y2 + s * s * s;
+  return Math.max(0, Math.min(1, y));
+}
+
 /**
  * 构建临界阻尼弹簧收敛计划（ζ = 1）：
  * `y(t) = (1 + (ω - v0_norm) * t) * exp(-ω * t)`

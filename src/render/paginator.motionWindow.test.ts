@@ -662,20 +662,82 @@ describe("paginator retained motion window", () => {
       expect(p.metrics.currentPage).toBe(0);
       expect(p.pageMotionLivePage).toBeNull();
 
-      // 4) P1-01: 1500ms 空闲租约到期后自动将 5× 合成层缩回 1×，下次触摸按下无感恢复。
+      // 4) 前台阅读停顿期保留合成层窗口（无 1500ms 拆建卡顿）；仅切后台或显式释放时收回并可无感恢复。
       p.pageMotion.lease.settled();
-      vi.advanceTimersByTime(1499);
+      vi.advanceTimersByTime(60_000);
       expect(p.pageMotion.driver.active).toBe(true);
-      vi.advanceTimersByTime(1);
-      expect(p.pageMotion.driver.active).toBe(false);
+      p.setMotionWindowForeground(false);
+      expect(p.pageMotion).toBeNull();
       expect(viewer.style.getPropertyValue("width")).toBe("100px");
-      p.prepareMotion(true);
+      p.setMotionWindowForeground(true);
       expect(p.pageMotion.driver.active).toBe(true);
       expect(p.pageMotion.driver.read().position).toBe(0);
-      p.endMotionContact();
     } finally {
       if (savedMatrix === undefined) delete globalObj.DOMMatrixReadOnly;
       else globalObj.DOMMatrixReadOnly = savedMatrix;
     }
+  });
+
+  it("触控使用 3× 常驻合成窗口且拖动期不向底栏推送 transient 状态", () => {
+    const styleMap = new Map<string, { value: string; priority: string }>([["width", { value: "384px", priority: "" }]]);
+    let widthPx = 384;
+    let scrollLeft = 768;
+    const viewer = {
+      get clientWidth() { return widthPx; },
+      clientLeft: 0,
+      get scrollWidth() { return Math.max(3840, widthPx); },
+      get scrollLeft() { return scrollLeft; },
+      set scrollLeft(v: number) { scrollLeft = v; },
+      style: {
+        getPropertyValue: (n: string) => styleMap.get(n)?.value ?? "",
+        getPropertyPriority: (n: string) => styleMap.get(n)?.priority ?? "",
+        setProperty: (n: string, v: string, p = "") => {
+          styleMap.set(n, { value: v, priority: p });
+          if (n === "width") widthPx = Number.parseFloat(v) || 384;
+        },
+        removeProperty: (n: string) => { styleMap.delete(n); },
+      },
+      animate: () => ({ finished: new Promise<void>(() => {}), cancel() {}, finish() {} }) as unknown as Animation,
+      getBoundingClientRect: () => ({ left: 0, top: 0 }),
+      ownerDocument: { defaultView: { getComputedStyle: () => ({ columnCount: "1", paddingLeft: "0", transform: "none" }) } },
+    };
+    const p = Object.create(ChapterPaginator.prototype) as Pager;
+    Object.assign(p, {
+      viewer,
+      contentDoc: { documentElement: { scrollLeft: 0, scrollTop: 0, clientWidth: 384 }, body: { scrollLeft: 0, scrollTop: 0 }, defaultView: viewer.ownerDocument.defaultView },
+      loadSeq: 1, displayReadySeq: 1, displayReadyResult: true,
+      disposed: false, verticalMode: null,
+      flowProgression: "ltr", nativeSnapArmed: false,
+      settings: { readingMode: "paginated" },
+      metrics: { currentPage: 2, pageCount: 10 },
+      motionWindowForeground: true, slideMotionWanted: true,
+      pageMotionUnsupportedKey: "", motionCompanions: [],
+      snapOffsetsCache: { key: "touch-3x", offsets: Array.from({ length: 10 }, (_, i) => i * 384) },
+      nativeSnapOffsets: () => p.snapOffsetsCache.offsets,
+      pageMotionCapable: () => true,
+      prefersTouchPaging: () => true,
+      closeFootnoteForNavigation: vi.fn(), clearSearchHighlightForDocument: vi.fn(),
+      cancelPendingAnchorSample: vi.fn(), scheduleAnchorSample: vi.fn(),
+      notifyUserCommit: vi.fn(), emit: vi.fn(), syncPageBackgroundSafe: vi.fn(),
+      readyState: (_e: boolean, page = p.metrics.currentPage) => ({ status: "ready", pageCount: 10, currentPage: page, empty: false }),
+    });
+
+    p.writePagedScroll(768);
+    p.prepareMotion();
+    // 3× window (3 * 384 = 1152px), NOT 5× (1920px).
+    expect(viewer.clientWidth).toBe(1152);
+    expect(p.pageMotion.driver.windowScroll).toBe(384);
+
+    p.emit.mockClear();
+    const ticket = p.motionBeginDrag(1);
+    expect(typeof ticket).toBe("number");
+    // Drag across halfway point into page 3: zero transient footer emits during active drag.
+    p.motionDrag(ticket, -260);
+    expect(p.emit).not.toHaveBeenCalled();
+
+    // Releasing reports the target page cleanly once.
+    expect(p.motionRelease(ticket, 1, 1.5)).toBe(true);
+    expect(p.emit).toHaveBeenCalledTimes(1);
+    expect(p.emit).toHaveBeenLastCalledWith(expect.objectContaining({ currentPage: 3, transient: true }));
   });
 });

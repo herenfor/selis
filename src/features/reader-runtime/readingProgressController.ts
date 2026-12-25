@@ -540,8 +540,12 @@ export function useReadingProgressCommit({
       ) {
         return false;
       }
-      // 自动保存不会消费运动预览；先跳过，避免为了丢弃它而强制同步采样正文。
-      if (!explicit && chapterStateRef.current.status === "ready" && chapterStateRef.current.transient === true) {
+      // 自动保存不会消费运动预览或拖动中帧；先跳过，避免为了丢弃它而强制同步采样正文（触发 50–90ms 主线程掉帧）。
+      if (
+        !explicit &&
+        ((chapterStateRef.current.status === "ready" && chapterStateRef.current.transient === true) ||
+          readerRef.current?.pageMotionIdle?.() === false)
+      ) {
         return false;
       }
       const currentBook = bookRef.current;

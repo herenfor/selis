@@ -16,7 +16,7 @@ import { settleProgress } from "../../render/pageMotion";
 import { pageAxisSign, writePageScroll, type PageProgression } from "../../render/pagedDirection";
 import { expediteChapterHandoff } from "../../render/chapterHandoffMotion";
 import type { MotionCompanion, PageMotionSurfaceDriver } from "../../render/transformPageMotion";
-import { highRefreshKeyframeCount } from "./gesturePhysics";
+import { DESKTOP_CUBIC_CSS_EASING, highRefreshKeyframeCount } from "./gesturePhysics";
 
 const COVER_LAYER_ATTR = "data-reader-cover-layer";
 const COVER_SHADOW_ATTR = "data-reader-cover-shadow";
@@ -179,7 +179,7 @@ export class CoverPageMotion implements PageMotionSurfaceDriver {
             turn,
             nextOriginOffset,
             finalTarget,
-            { ...plan, durationMs: phase2DurationMs },
+            { ...plan, durationMs: phase2DurationMs, delayMs: undefined },
             ticket,
             () => {
               this.finishTurn(turn, true, finalTarget, done);
@@ -235,10 +235,11 @@ export class CoverPageMotion implements PageMotionSurfaceDriver {
       return;
     }
 
-    const desktop = plan.curve === "ease-out-cubic";
-    const keyframeSegments = desktop ? 1 : highRefreshKeyframeCount(plan.durationMs);
+    const nativeEasing = plan.cssEasing ?? (plan.curve === "ease-out-cubic" ? DESKTOP_CUBIC_CSS_EASING : null);
+    const useNativeTwoFrame = nativeEasing !== null;
+    const keyframeSegments = useNativeTwoFrame ? 1 : highRefreshKeyframeCount(plan.durationMs);
     const frames: Keyframe[] = [];
-    if (desktop) {
+    if (useNativeTwoFrame) {
       frames.push(
         { transform: this.transformFor(turn.origin, from) },
         { transform: this.transformFor(turn.origin, to) },
@@ -257,9 +258,14 @@ export class CoverPageMotion implements PageMotionSurfaceDriver {
     try {
       animation = turn.layer.animate(frames, {
         duration: plan.durationMs,
-        easing: desktop ? "cubic-bezier(0.3333333333, 1, 0.6666666667, 1)" : "linear",
+        easing: nativeEasing ?? "linear",
         fill: "both",
+        ...(plan.delayMs ? { delay: plan.delayMs } : {}),
       });
+      const timelineNow = animation.timeline?.currentTime;
+      if (typeof timelineNow === "number" && Number.isFinite(timelineNow)) {
+        animation.startTime = timelineNow;
+      }
     } catch (error) {
       this.teardownTurn(turn, to);
       this.options.onFault(error);

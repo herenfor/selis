@@ -249,8 +249,8 @@ export const ImageSpreadReaderView = forwardRef<ReaderHandle, Props>(function Im
     };
     const removeSwipe = installPagedSwipe(surface, {
       shouldIgnore: paused,
-      onPreview: (dx) => leftHandle.current?.previewSwipe?.(dx),
-      onCommitPreview: (dx) => leftHandle.current?.commitSwipePreview?.(dx),
+      onPreview: (dx, v) => (v !== undefined ? leftHandle.current?.previewSwipe?.(dx, v) : leftHandle.current?.previewSwipe?.(dx)),
+      onCommitPreview: (dx, v) => (v !== undefined ? leftHandle.current?.commitSwipePreview?.(dx, v) : leftHandle.current?.commitSwipePreview?.(dx)),
       onNext: () => release(axis()),
       onPrev: () => release((-axis()) as 1 | -1),
     });
@@ -281,8 +281,8 @@ export const ImageSpreadReaderView = forwardRef<ReaderHandle, Props>(function Im
       leftHandle.current?.applyTheme(theme);
       rightHandle.current?.applyTheme(theme);
     },
-    previewSwipe: (dx) => active()?.previewSwipe?.(dx),
-    commitSwipePreview: (dx) => active()?.commitSwipePreview?.(dx),
+    previewSwipe: (dx, v) => (v !== undefined ? active()?.previewSwipe?.(dx, v) : active()?.previewSwipe?.(dx)),
+    commitSwipePreview: (dx, v) => (v !== undefined ? active()?.commitSwipePreview?.(dx, v) : active()?.commitSwipePreview?.(dx)),
     nextPage: () => turn(1),
     prevPage: () => turn(-1),
     wheelTurn: (direction) => turnRef.current(direction, "host"),

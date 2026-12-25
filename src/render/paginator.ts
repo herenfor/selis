@@ -1210,12 +1210,11 @@ export class ChapterPaginator {
     return result.ticket;
   }
 
-  /** 拖动跟手：dx 为手指横向位移（向左为负 = 下一页）。 */
+  /** 拖动跟手：dx 为手指横向位移（向左为负 = 下一页）。拖动中不推瞬态状态，避免底栏 React 重渲染。 */
   motionDrag(ticket: number, dx: number): void {
     const motion = this.pageMotion;
     if (!motion) return;
     motion.session.drag(ticket, this.pageMotionDragBase - dx);
-    this.reportPageMotionLivePage(motion.session.nearest(motion.driver.read().position));
   }
 
   /**
@@ -1283,6 +1282,7 @@ export class ChapterPaginator {
     const writeRest = (position: number): void => {
       if (!this.disposed && this.viewer === viewer) this.writePagedScroll(position);
     };
+    const touchPaging = this.prefersTouchPaging();
     const driver: PageMotionSurfaceDriver = this.coverMotionWanted
       ? new CoverPageMotion({
           viewer,
@@ -1304,6 +1304,7 @@ export class ChapterPaginator {
             columnsPerScreen: columns,
             progression: this.flowProgression,
             nativeVerticalFlow: Boolean(this.verticalMode),
+            windowScreens: touchPaging ? 3 : 5,
           },
           start,
           (error) => this.onPageMotionFault(error),
@@ -1316,7 +1317,7 @@ export class ChapterPaginator {
       (page) => this.commitPageMotion(page),
       (sample) => this.commitPageMotion(readSnapPosition(offsets, sample.position)?.page ?? 0),
       (distance, velocity) => this.prefersTouchPaging()
-        ? settlePlan(distance, velocity) : desktopSettlePlan(distance, step),
+        ? settlePlan(distance, velocity, step) : desktopSettlePlan(distance, step),
     );
     const lease = new MotionWindowIdleLease({
       after: (delay, callback) => setTimeout(callback, delay),
@@ -1325,7 +1326,7 @@ export class ChapterPaginator {
       canExitIdleWindow: () => !this.disposed && this.viewer === viewer &&
         this.pageMotion?.session === session && driver.active && session.state.kind === "idle",
       exitIdleWindow: () => this.exitIdlePageMotionWindow(),
-    }, 1500);
+    }, null);
     this.pageMotion = { session, driver, lease, key, viewer };
     if (this.motionCompanions.length) driver.setCompanions(this.resolvedMotionCompanions(offsets));
     return this.pageMotion;
@@ -2117,9 +2118,9 @@ export class ChapterPaginator {
           onNext: () => this.pagedSwipe?.onNext(),
           onPrev: () => this.pagedSwipe?.onPrev(),
           shouldIgnore: (event) => this.pagedSwipe?.shouldIgnore(event) ?? true,
-          onPreview: (dx) => this.pagedSwipe?.onPreview?.(dx),
+          onPreview: (dx, velocityPxPerMs) => this.pagedSwipe?.onPreview?.(dx, velocityPxPerMs),
           onCommitPreview: this.pagedSwipe.onCommitPreview
-            ? (dx) => this.pagedSwipe?.onCommitPreview?.(dx)
+            ? (dx, velocityPxPerMs) => this.pagedSwipe?.onCommitPreview?.(dx, velocityPxPerMs)
             : undefined,
           onGestureStart: () => {
             this.pagedSwipe?.onGestureStart?.();

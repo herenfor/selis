@@ -6,7 +6,7 @@ function fakeElement() {
   const styles = new Map<string, string>();
   const attrs = new Map<string, string>();
   const speed = vi.fn();
-  const runs: Array<{ finish(): void; cancelled: boolean }> = [];
+  const runs: Array<{ finish(): void; cancelled: boolean; frames: Keyframe[]; options?: KeyframeAnimationOptions; startTime: number | null }> = [];
   const element = {
     style: {
       setProperty: (name: string, value: string) => { styles.set(name, value); },
@@ -18,15 +18,24 @@ function fakeElement() {
     removeAttribute: (name: string) => { attrs.delete(name); },
     closest: () => null,
     ownerDocument: { defaultView: { getComputedStyle: () => ({ transform: "none" }) } },
-    animate: () => {
+    animate: (frames: Keyframe[], options?: KeyframeAnimationOptions) => {
       let resolve!: () => void;
       let reject!: (error: unknown) => void;
       const finished = new Promise<void>((ok, fail) => { resolve = ok; reject = fail; });
       finished.catch(() => {});
-      const run = { cancelled: false, finish: () => resolve(), cancel: () => { run.cancelled = true; reject(new Error("cancelled")); } };
+      const run = { cancelled: false, frames, options, startTime: null as number | null, finish: () => resolve(), cancel: () => { run.cancelled = true; reject(new Error("cancelled")); } };
       runs.push(run);
-      return { finished, cancel: run.cancel, currentTime: 20, playbackRate: 1,
-        effect: { getComputedTiming: () => ({ endTime: 260 }) }, updatePlaybackRate: speed };
+      return {
+        finished,
+        cancel: run.cancel,
+        currentTime: 20,
+        playbackRate: 1,
+        timeline: { currentTime: 900.5 },
+        get startTime() { return run.startTime; },
+        set startTime(value: number | null) { run.startTime = value; },
+        effect: { getComputedTiming: () => ({ endTime: 260 }) },
+        updatePlaybackRate: speed,
+      };
     },
   };
   return { element: element as unknown as HTMLElement, speed, transform: () => styles.get("transform") ?? null,
@@ -77,6 +86,10 @@ describe("ChapterSeam", () => {
     expect(instance.release(ticket, 1, 1.2)).toBe(true);
     expect(current.runs).toHaveLength(1);
     expect(neighbor.runs).toHaveLength(1);
+    expect(current.runs[0].frames).toHaveLength(2);
+    expect(current.runs[0].options?.easing).toMatch(/^cubic-bezier\(/);
+    expect(current.runs[0].startTime).toBe(900.5);
+    expect(neighbor.runs[0].startTime).toBe(900.5);
     await finishAll();
     expect(onSettled).toHaveBeenCalledWith(true);
     // Held until the host promotes the cached chapter; only then disposed.
@@ -240,6 +253,10 @@ describe("ChapterSeam", () => {
     expect(instance.release(ticket, 1, 1.2)).toBe(true);
     expect(current.runs).toHaveLength(1);
     expect(neighbor.runs).toHaveLength(1);
+    expect(current.runs[0].frames).toHaveLength(2);
+    expect(current.runs[0].options?.easing).toMatch(/^cubic-bezier\(/);
+    expect(current.runs[0].startTime).toBe(900.5);
+    expect(neighbor.runs[0].startTime).toBe(900.5);
     await finishAll();
     expect(onSettled).toHaveBeenCalledWith(true);
     expect(current.transform()).toBe("translate3d(-800px, 0, 0)");
