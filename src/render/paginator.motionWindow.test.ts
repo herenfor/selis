@@ -91,6 +91,22 @@ function pagerFixture() {
 }
 
 describe("paginator retained motion window", () => {
+  it.each(["ltr", "rtl"])("JS fallback moves the %s joined half with every preview, not just setPage", flowProgression => {
+    const { p } = pagerFixture();
+    const style = { setProperty: vi.fn() };
+    Object.assign(p, {
+      pageMotion: null, flowProgression, nativeSnapOffsets: () => [0, 500],
+      footnoteOpen: () => false, disarmNativeSnap: vi.fn(), writePagedScroll: vi.fn(),
+    });
+    p.setMotionCompanions([{ page: 1, element: { style } }]);
+    for (const position of [120, 480, 340, 500]) {
+      p.previewPagedScroll(position);
+      expect(p.writePagedScroll).toHaveBeenLastCalledWith(position);
+      const dx = (500 - position) * (flowProgression === "rtl" ? -1 : 1);
+      expect(style.setProperty).toHaveBeenLastCalledWith("transform", `translate3d(${dx}px, 0, 0)`);
+    }
+  });
+
   it("书签回翻：页边坐标不包含 iframe 滑入滑出时的屏幕位移", () => {
     const p = Object.create(ChapterPaginator.prototype) as Pager;
     let shift = -62;

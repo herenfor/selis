@@ -71,6 +71,40 @@ beforeAll(() => { (globalThis as Record<string, unknown>).DOMMatrixReadOnly = Fa
 afterAll(() => { delete (globalThis as Record<string, unknown>).DOMMatrixReadOnly; });
 
 describe("transform page motion driver", () => {
+  it.each(["ltr", "rtl"] as const)("keeps the companion locked to every %s drag sample, including an interrupted slide", progression => {
+    const viewer = fakeViewer();
+    const companion = fakeViewer();
+    const sign = progression === "rtl" ? -1 : 1;
+    viewer.scrollLeft = 300 * sign;
+    const driver = new TransformPageMotion(viewer as unknown as HTMLElement,
+      { ...layout, progression, columnsPerScreen: 2 }, 300, error => { throw error; });
+    driver.setCompanions([{ element: companion as unknown as HTMLElement, origin: 400 }]);
+    driver.animateTo(400, desktopSettlePlan(100, 100), () => {});
+    viewer.present(sign * (Math.abs(viewer.scrollLeft) + 200 - 336));
+    driver.interrupt();
+    for (const position of [340, 383, 355, 400, 382]) {
+      driver.write(position);
+      expect(companion.style.getPropertyValue("transform")).toBe(`translate3d(${sign * (400 - position)}px, 0, 0)`);
+      expect(driver.read().position).toBe(position);
+    }
+    driver.dispose();
+  });
+
+  it("never leaves just the main slide running if the companion animation cannot start", () => {
+    const viewer = fakeViewer();
+    const companion = fakeViewer();
+    companion.animate = () => { throw new Error("animation unavailable"); };
+    const driver = new TransformPageMotion(viewer as unknown as HTMLElement, layout, 300, error => { throw error; });
+    driver.setCompanions([{ element: companion as unknown as HTMLElement, origin: 400 }]);
+    let done = false;
+    driver.animateTo(400, desktopSettlePlan(100, 100), () => { done = true; });
+    expect(done).toBe(true);
+    expect(viewer.animations[0].cancelled).toBe(true);
+    expect(driver.read().position).toBe(400);
+    expect(companion.style.getPropertyValue("transform")).toBe("translate3d(0px, 0, 0)");
+    driver.dispose();
+  });
+
   it("moves companions with the content and holds them where the motion stops", async () => {
     const viewer = fakeViewer();
     const companion = fakeViewer();

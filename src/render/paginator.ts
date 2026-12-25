@@ -183,12 +183,18 @@ export class ChapterPaginator {
 
   /** Exact leaves, after display-ready. Reader blank/tail padding never count as book content. */
   get contentLeafLayout(): (ChapterLeafLayout & { readonly joinable: boolean }) | null {
-    const layout = this.spreadLayout;
-    if (!this.isDisplayReady || !layout || this.scrollMode || this.verticalMode || this.fixedLayout) return null;
     // A timed-out display gate is usable reading content, not an exact layout
     // result yet. The ordinary load/layout callbacks can publish it when ready.
     if (this.contentDoc?.fonts?.status === "loading" ||
       Array.from(this.contentDoc?.images ?? []).some((image) => !image.complete)) return null;
+    return this.displayLeafLayout;
+  }
+
+  /** Geometry already on screen can be clipped even while fonts/images are settling.
+   * Only contentLeafLayout may feed the exact chapter fill index. */
+  get displayLeafLayout(): (ChapterLeafLayout & { readonly joinable: boolean }) | null {
+    const layout = this.spreadLayout;
+    if (!this.isDisplayReady || !layout || this.scrollMode || this.verticalMode || this.fixedLayout) return null;
     const content = chapterLeafLayout(layout);
     return {
       ...content,
@@ -881,6 +887,8 @@ export class ChapterPaginator {
     // 运动层可用时同章触摸翻页由它驱动；原生吸附只作不支持 WAAPI 时的退路。
     return Boolean(
       this.nativeSnapEnabled && viewer && !this.scrollMode && !this.disposed &&
+      // A native pan scrolls only this document. Joined spreads need JS to move both.
+      !(this.chapterFill && this.spreadGeometry?.columns === 2) &&
       !this.pageMotionCapable() &&
       this.compositedPagedScrollViewer === viewer && win && "onscrollend" in win,
     );
@@ -1337,7 +1345,10 @@ export class ChapterPaginator {
       motion.driver.setCompanions(resolved);
       return;
     }
-    const position = this.readPagedScroll();
+    this.positionCompanions(resolved, this.readPagedScroll());
+  }
+
+  private positionCompanions(resolved: readonly MotionCompanion[], position: number): void {
     const sign = pageAxisSign(this.flowProgression);
     for (const companion of resolved) {
       companion.element.style.setProperty("transform", `translate3d(${sign * (companion.origin - position)}px, 0, 0)`);
@@ -7261,6 +7272,9 @@ export class ChapterPaginator {
     // JS 动画接手时吸附必须关闭，否则中间帧会被就近吸到整页。
     this.disarmNativeSnap();
     this.writePagedScroll(scrollLeft);
+    if (this.motionCompanions.length) {
+      this.positionCompanions(this.resolvedMotionCompanions(this.nativeSnapOffsets()), scrollLeft);
+    }
   }
 
   /** 跳到页内锚点（分页：元素所在屏；滚动：元素顶边）。 */

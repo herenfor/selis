@@ -217,6 +217,7 @@ function makeSetPageContext() {
     metrics: { pageCount: 4, currentPage: 0 },
     spreadLayout: null,
     pageMotion: null,
+    motionCompanions: [],
     adoptedPageUncommitted: false,
     userCommitHandler: null as (() => void) | null,
     footnotePinned: false,

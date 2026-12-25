@@ -138,6 +138,7 @@ export class TransformPageMotion implements PageMotionSurfaceDriver {
     this.held = position;
     if (!this.ensureWindow(position, position)) return;
     this.applyTransform();
+    this.holdCompanions(position);
   }
 
   animateTo(position: number, plan: SettlePlan, done: () => void): void {
@@ -187,10 +188,17 @@ export class TransformPageMotion implements PageMotionSurfaceDriver {
       return;
     }
     this.animation = animation;
-    this.animateCompanions(frames.map((frame, index) => {
+    const paired = this.animateCompanions(frames.map((frame, index) => {
       const progress = desktop ? index : settleProgress(plan, index / keyframeSegments);
       return { position: from + (position - from) * progress, offset: frame.offset as number | undefined };
     }), plan.durationMs, desktop);
+    if (!paired) {
+      // Never run just the viewer if the other half cannot be animated.
+      void animation.finished.catch(() => {});
+      this.holdSettledAt(position);
+      done();
+      return;
+    }
     void animation.finished.then(() => {
       if (this.disposed || ticket !== this.generation || this.animation !== animation) return;
       this.held = position;
@@ -303,7 +311,7 @@ export class TransformPageMotion implements PageMotionSurfaceDriver {
 
   /** 与本章内容同一时长、同一曲线；被中断或落定时随主动画一起收回。 */
   private animateCompanions(samples: readonly { position: number; offset?: number }[], durationMs: number,
-    desktop: boolean): void {
+    desktop: boolean): boolean {
     this.cancelCompanionAnimations();
     for (const companion of this.companions) {
       try {
@@ -318,10 +326,10 @@ export class TransformPageMotion implements PageMotionSurfaceDriver {
         void animation.finished?.catch?.(() => {});
         this.companionAnimations.push(animation);
       } catch {
-        // 伴随元素只是显示；动画建不起来时停在终点，主运动不受影响。
-        companion.element.style.setProperty("transform", this.companionTransform(companion, samples[samples.length - 1].position));
+        return false;
       }
     }
+    return true;
   }
 
   private transformFor(position: number): string {

@@ -16,13 +16,14 @@ describe("cross-chapter fill core", () => {
       chapterFill: { leadingBlankColumns: 0 }, leadingColumnSupported: true,
       contentDoc: { fonts: { status: "loading" }, images: [{ complete: true }] },
     };
-    const read = Object.getOwnPropertyDescriptor(ChapterPaginator.prototype, "contentLeafLayout")!.get!;
-    expect(read.call(context)).toBeNull();
+    const paginator = Object.setPrototypeOf(context, ChapterPaginator.prototype) as unknown as ChapterPaginator;
+    expect(paginator.displayLeafLayout).toMatchObject({ contentLeafCount: 3, joinable: true });
+    expect(paginator.contentLeafLayout).toBeNull();
     context.contentDoc.fonts.status = "loaded";
     context.contentDoc.images[0].complete = false;
-    expect(read.call(context)).toBeNull();
+    expect(paginator.contentLeafLayout).toBeNull();
     context.contentDoc.images[0].complete = true;
-    expect(read.call(context)).toMatchObject({ contentLeafCount: 3, joinable: true });
+    expect(paginator.contentLeafLayout).toMatchObject({ contentLeafCount: 3, joinable: true });
   });
   it("keeps the reader blank out of leaf numbers, bookmark lanes and exact content counts", () => {
     const geometry = createSpreadGeometry(800, 40, 2);
@@ -72,6 +73,20 @@ describe("cross-chapter fill core", () => {
     const nextLayout = new ChapterFillIndex("new-size", [{ chapter: 2 }, { chapter: 3 }]);
     expect(nextLayout.placement(3).known).toBe(false);
     expect(nextLayout.record("layout", 2, { contentLeafCount: 3, joinable: true })).toBe(false);
+  });
+
+  it("resolves a preloaded chapter after a late image boundary and clears the gap for an even prefix", () => {
+    const index = new ChapterFillIndex("layout", [8, 9, 10, 11].map(chapter => ({ chapter })));
+    index.record("layout", 8, { contentLeafCount: 2, joinable: true });
+    index.record("layout", 10, { contentLeafCount: 3, joinable: true });
+    index.record("layout", 11, { contentLeafCount: 47, joinable: true });
+    expect(index.placement(11)).toMatchObject({ known: false, leadingBlankColumns: 0 });
+
+    index.record("layout", 9, { contentLeafCount: 1, joinable: false });
+    expect(index.placement(10)).toMatchObject({ known: true, leadingBlankColumns: 0 });
+    expect(index.placement(11)).toMatchObject({ known: true, leadingBlankColumns: 1 });
+    index.record("layout", 10, { contentLeafCount: 4, joinable: true });
+    expect(index.placement(11)).toMatchObject({ known: true, leadingBlankColumns: 0 });
   });
 
   it.each([
