@@ -231,9 +231,9 @@ describe("vertical reader-owned page seams", () => {
         const screenW = 1000, padL = 50, padR = 50, leafW = 400, leafStep = 500;
         viewer.style.cssText = `position:relative;box-sizing:border-box;width:${screenW}px;height:640px;padding:36px ${padR}px 64px ${padL}px;writing-mode:vertical-lr;font-size:18px;line-height:1.6;overflow:auto;scrollbar-width:none`;
         const sample = "天地玄黃宇宙洪荒日月盈昃辰宿列張寒來暑往秋收冬藏閏餘成歲律呂調陽。";
-        for (let i = 0; i < 16; i++) {
+        for (let i = 0; i < 32; i++) {
           const p = document.createElement("p"); p.style.cssText = "margin:0 0 0 0.8em";
-          p.textContent = sample.repeat(4); viewer.append(p);
+          p.textContent = sample.repeat(6); viewer.append(p);
         }
         const gaps = new VerticalPageGaps();
         const layout = gaps.apply(viewer, "vertical-lr", screenW, padL, padR, null, { width: leafW, step: leafStep });
