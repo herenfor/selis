@@ -99,7 +99,7 @@ import { columnAtPoint, containingFragmentAtPoint } from "./fragmentGeometry";
 import type { FragmentSpace } from "./fragmentGeometry";
 import { foldSpreadIntoPages, resolveSpreadReadingArea } from "./spreadReadingArea";
 import type { SpreadReadingArea } from "./spreadReadingArea";
-import { applyBasicVerticalShell, applyBasicVerticalMediaBounds, basicVerticalAutoMargins, basicVerticalGridBottom, basicVerticalMode, verticalProgression } from "./basicVertical";
+import { applyBasicVerticalShell, applyBasicVerticalMediaBounds, basicVerticalAutoMargins, basicVerticalGridBottom, basicVerticalMode, basicVerticalSingleSideMargins, verticalProgression } from "./basicVertical";
 import type { VerticalWritingMode } from "./basicVertical";
 import { VerticalPageGaps } from "./vertical/pageGaps";
 import { installChapterMediaPlayback } from "./mediaPlayback";
@@ -1272,7 +1272,7 @@ export class ChapterPaginator {
     if (offsets.length === 0 || key === this.pageMotionUnsupportedKey) return null;
     const step = offsets.length > 1 ? offsets[1] - offsets[0] : viewer.clientWidth;
     const uniform = offsets.every((value, index) => Math.abs(value - offsets[0] - index * step) <= 0.5);
-    const columns = this.verticalMode ? 1 : Number.parseInt(
+    const columns = this.verticalMode ? this.effectiveColumns : Number.parseInt(
       this.contentDoc?.defaultView?.getComputedStyle(viewer).columnCount ?? "", 10);
     if (!(step > 0) || !uniform || !(columns >= 1)) {
       this.pageMotionUnsupportedKey = key;
@@ -2500,8 +2500,13 @@ export class ChapterPaginator {
     const wideAutoSide = !compactAuto && !this.verticalMode && pageW > 0 &&
       !pureImagePage && !fullpageVisual && !fullpageChild
       ? wideAutoSideMarginPx(em, pageW) : null;
-    const autoLeft = wideAutoSide ?? autoMargins.left;
-    const autoRight = wideAutoSide ?? autoMargins.right;
+    const verticalSingleSides = this.verticalMode && pageW > 0 &&
+      !pureImagePage && !fullpageVisual && !fullpageChild &&
+      margins.left === undefined && margins.right === undefined
+      ? basicVerticalSingleSideMargins(em, pageW, autoMargins.left, autoMargins.right)
+      : null;
+    const autoLeft = wideAutoSide ?? verticalSingleSides?.left ?? autoMargins.left;
+    const autoRight = wideAutoSide ?? verticalSingleSides?.right ?? autoMargins.right;
     const marginLeft = Math.max(0, margins.left ?? (scrollMode ? 16 : this.fixedLayout ? 0 : autoLeft));
     const marginRight = Math.max(0, margins.right ?? (scrollMode ? 16 : this.fixedLayout ? 0 : autoRight));
     const legacyW = scrollMode ? pageW : Math.max(0, pageW - marginLeft - marginRight);
@@ -2522,23 +2527,26 @@ export class ChapterPaginator {
     // it rather than pretending those lines still use the unspaced em grid.
     const padBottom = this.verticalMode && !pureImagePage && !this.settings.letterSpacingPx && !this.settings.wordSpacingPx
       ? basicVerticalGridBottom(h, padTop, minimumPadBottom, em) : minimumPadBottom;
-    // Basic vertical compatibility uses one native-flow viewport. Precise
-    // dual leaves are a separate feature; never feed vertical text to multicol.
-    const requestedColumns = this.fixedLayout || scrollMode || this.verticalMode ? 1 : this.settings.columnsPerView === 2 ? 2 : 1;
+    // 竖排分页同样支持单页与横屏双页跨页（見開き）：永不交给 CSS multicol，
+    // 由 VerticalPageGaps 按 SpreadGeometry 的每叶宽度与中缝步长插入页缝。
+    const requestedColumns = this.fixedLayout || scrollMode ? 1 : this.settings.columnsPerView === 2 ? 2 : 1;
 
-    // 舒适双页仅用于普通横排 LTR 可重排正文；eligible 与预算是否足够分开：
-    // 非横排/纯图 eligible=false，仍走原 requestedColumns 路径（横排 RTL 自 A9 起同样 eligible）；
-    // eligible=true 但核心返回 null 才是窄窗/大字号单页回退。
+    // 舒适双页用于普通横排与竖排可重排正文；纯图/整页插图走原有单页路径，
+    // 窄窗或大字号导致预算不足时由 resolveSpreadReadingArea 回退单页。
     const comfortSpreadRequested =
       requestedColumns === 2 && hasText && !pureImagePage && !fullpageVisual && !fullpageChild;
     let comfortEligible = false;
     if (comfortSpreadRequested) {
-      try {
-        const viewerCs = win?.getComputedStyle(viewer);
-        comfortEligible =
-          viewerCs?.writingMode.trim().toLowerCase() === "horizontal-tb";
-      } catch {
-        comfortEligible = false;
+      if (this.verticalMode) {
+        comfortEligible = true;
+      } else {
+        try {
+          const viewerCs = win?.getComputedStyle(viewer);
+          comfortEligible =
+            viewerCs?.writingMode.trim().toLowerCase() === "horizontal-tb";
+        } catch {
+          comfortEligible = false;
+        }
       }
     }
     let comfortArea: SpreadReadingArea | null = null;
@@ -2637,9 +2645,15 @@ export class ChapterPaginator {
       viewer.style.paddingRight = `${insetRight}px`;
     }
     if (this.verticalMode) {
-      viewer.style.marginLeft = "0px";
-      viewer.style.marginRight = "0px";
-      this.restoreVerticalMediaBounds = applyBasicVerticalMediaBounds(viewer, legacyW, Math.max(em, h - padTop - padBottom));
+      if (!comfortArea || spreadInsets) {
+        viewer.style.marginLeft = "0px";
+        viewer.style.marginRight = "0px";
+      }
+      this.restoreVerticalMediaBounds = applyBasicVerticalMediaBounds(
+        viewer,
+        geometry.columnWidth,
+        Math.max(em, h - padTop - padBottom),
+      );
     }
     viewer.style.paddingTop = `${padTop}px`;
     viewer.style.paddingBottom = `${padBottom}px`;
@@ -5241,8 +5255,16 @@ export class ChapterPaginator {
       const cs = this.contentDoc!.defaultView!.getComputedStyle(viewer);
       this.writePagedScroll(0);
       this.verticalPageGaps = new VerticalPageGaps();
-      const result = this.verticalPageGaps.apply(viewer, this.verticalMode, viewer.clientWidth,
-        parseFloat(cs.paddingLeft) || 0, parseFloat(cs.paddingRight) || 0, this.textProjectionSession);
+      const leafGeometry = this.spreadGeometry;
+      const result = this.verticalPageGaps.apply(
+        viewer,
+        this.verticalMode,
+        viewer.clientWidth,
+        parseFloat(cs.paddingLeft) || 0,
+        parseFloat(cs.paddingRight) || 0,
+        this.textProjectionSession,
+        leafGeometry ? { width: leafGeometry.columnWidth, step: leafGeometry.columnStep } : undefined,
+      );
       if (result.kind === "unsupported") console.warn("[reader] vertical page seams unavailable", result.reason);
       ++this.verticalLayoutGeneration;
       this.rebuildTextIndexForCurrentDoc();

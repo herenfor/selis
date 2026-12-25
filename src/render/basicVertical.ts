@@ -23,6 +23,26 @@ export function basicVerticalAutoMargins(
     right: Math.max(base.right, Math.round(2 * fontSize)) };
 }
 
+/** Comfortable single-leaf measure cap for wide screens when vertical single-page
+ * mode uses automatic side margins: keeps narrow screens untouched and centres
+ * one balanced vertical page on landscape tablets/desktops. */
+const MAX_SINGLE_VERTICAL_LEAF_EM = 36;
+const MIN_CAPPED_VERTICAL_LEAF_PX = 480;
+
+export function basicVerticalSingleSideMargins(
+  fontSize: number,
+  pageWidth: number,
+  baseLeft: number,
+  baseRight: number,
+): { left: number; right: number } {
+  const available = pageWidth - baseLeft - baseRight;
+  const maxLeaf = Math.max(MIN_CAPPED_VERTICAL_LEAF_PX, Math.round(MAX_SINGLE_VERTICAL_LEAF_EM * fontSize));
+  if (!(pageWidth > 0) || available <= maxLeaf) return { left: baseLeft, right: baseRight };
+  const surplus = available - maxLeaf;
+  const extra = Math.floor(surplus / 2);
+  return { left: baseLeft + extra, right: baseRight + (surplus - extra) };
+}
+
 /** JLREQ's integral base-character line length. Keep the head fixed and put
  * the fractional remainder at the foot. Paragraph ends/indentation are free
  * to leave space; this never edits text or forces a short line to justify. */

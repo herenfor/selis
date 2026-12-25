@@ -126,4 +126,139 @@ describe("vertical reader-owned page seams", () => {
     expect(result.restoredMarkup).toBe(true); expect(result.restoredNodes).toBe(true);
     expect(result.remainingSeams).toBe(0);
   });
+
+  it("paginates landscape vertical-rl into two-page spreads (見開き) with clean center gutter and handles tight line-height & authored margins", async () => {
+    const page = await browser.newPage({ viewport: { width: 1204, height: 753 } });
+    try {
+      await page.goto(`${url}fixture`);
+      const result = await page.evaluate(async () => {
+        const load = new Function("path", "return import(path)") as (path: string) => Promise<any>;
+        const { VerticalPageGaps } = await load("/src/render/vertical/pageGaps.ts");
+        const { buildVisibleTextIndex } = await load("/src/render/textAnchor.ts");
+        const { resolveSpreadReadingArea, foldSpreadIntoPages } = await load("/src/render/spreadReadingArea.ts");
+        document.documentElement.style.cssText = "overflow:hidden";
+        document.body.style.cssText = "margin:0;background:#fff;color:#111;overflow:hidden";
+        const viewer = document.createElement("div"); document.body.append(viewer);
+
+        const screenW = 1204, screenH = 753, fontSize = 18;
+        const area = resolveSpreadReadingArea({
+          availableWidth: screenW, fontSizePx: fontSize, viewerInsetLeft: 0, viewerInsetRight: 0,
+        })!;
+        const folded = foldSpreadIntoPages(area, { fullWidth: screenW, fontSizePx: fontSize })!;
+        const padL = folded.paddingLeftPx, padR = folded.paddingRightPx;
+        const leafW = folded.geometry.columnWidth, leafStep = folded.geometry.columnStep;
+        const gutterLeft = padL + leafW, gutterRight = screenW - padR - leafW;
+
+        viewer.style.cssText = `position:relative;box-sizing:border-box;width:${screenW}px;height:${screenH}px;padding:36px ${padR}px 72px ${padL}px;writing-mode:vertical-rl;font-size:${fontSize}px;line-height:1.25;overflow:auto;scrollbar-width:none`;
+        const sample = "文化祭振替休日明けの学校は、まだ文化祭の熱気と興奮が生徒から抜け切っていないのか、やや浮ついたような雰囲気だった。";
+        for (let i = 0; i < 24; i++) {
+          const p = document.createElement("p");
+          // Include authored wide margin / scene break in the middle of the chapter.
+          p.style.cssText = i === 10 ? "margin:0 0 0 180px" : "margin:0 0.6em 0 0";
+          p.innerHTML = i === 5
+            ? `　<ruby>真昼<rt>まひる</rt></ruby>と<span style="text-combine-upright:all">12</span>月の約束。` + sample.repeat(4)
+            : "　" + sample.repeat(5);
+          viewer.append(p);
+        }
+        const img = document.createElement("img");
+        img.style.cssText = `max-width:${leafW}px;max-height:540px;width:360px;height:480px;display:block`;
+        img.src = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="360" height="480"><rect width="360" height="480" fill="#468"/></svg>');
+        viewer.children[14].before(img);
+        await img.decode();
+
+        const originalMarkup = viewer.innerHTML;
+        const gaps = new VerticalPageGaps();
+        const layout = gaps.apply(viewer, "vertical-rl", screenW, padL, padR, null, { width: leafW, step: leafStep });
+        const spreadCount = Math.ceil((layout.pages ?? 0) / 2);
+        const tail = document.createElement("div"); tail.setAttribute("data-reader", "tail-spacer");
+        tail.style.cssText = `position:absolute;right:${spreadCount * screenW - 1}px;top:0;width:1px;height:1px`;
+        viewer.append(tail);
+
+        const index = buildVisibleTextIndex(document, viewer);
+        const marginCuts: number[] = [];
+        const gutterIntrusions: number[] = [];
+        const spreadLeafCounts: Array<{ rightLeaf: number; leftLeaf: number }> = [];
+        for (let s = 0; s < spreadCount; s++) {
+          viewer.scrollLeft = -s * screenW;
+          let rightLeaf = 0, leftLeaf = 0;
+          for (const range of index.collectTextRanges(document)) {
+            for (const r of Array.from(range.getClientRects()) as DOMRect[]) {
+              if (r.width <= 0 || r.right <= 0.5 || r.left >= screenW - 0.5) continue;
+              if (r.left < padL - 0.75 || r.right > screenW - padR + 0.75) marginCuts.push(s);
+              if (r.right > gutterLeft + 0.75 && r.left < gutterRight - 0.75) gutterIntrusions.push(s);
+              if (r.left >= gutterRight - 1) rightLeaf++;
+              else if (r.right <= gutterLeft + 1) leftLeaf++;
+            }
+          }
+          spreadLeafCounts.push({ rightLeaf, leftLeaf });
+        }
+        tail.remove();
+        gaps.dispose();
+        return {
+          layout,
+          spreadCount,
+          leafW: Math.round(leafW),
+          gutterWidth: Math.round(gutterRight - gutterLeft),
+          marginCuts: Array.from(new Set(marginCuts)),
+          gutterIntrusions: Array.from(new Set(gutterIntrusions)),
+          spreadLeafCounts,
+          restored: viewer.innerHTML === originalMarkup,
+        };
+      });
+      expect(result.layout.kind).toBe("ready");
+      expect(result.spreadCount).toBeGreaterThanOrEqual(3);
+      expect(result.gutterWidth).toBeGreaterThanOrEqual(80);
+      expect(result.marginCuts, JSON.stringify(result)).toEqual([]);
+      expect(result.gutterIntrusions, JSON.stringify(result)).toEqual([]);
+      // Spread 0 must populate BOTH right leaf and left leaf.
+      expect(result.spreadLeafCounts[0].rightLeaf).toBeGreaterThan(0);
+      expect(result.spreadLeafCounts[0].leftLeaf).toBeGreaterThan(0);
+      expect(result.restored).toBe(true);
+    } finally { await page.close(); }
+  });
+
+  it("paginates vertical-lr two-page spreads cleanly from left to right", async () => {
+    const page = await browser.newPage({ viewport: { width: 1000, height: 640 } });
+    try {
+      await page.goto(`${url}fixture`);
+      const result = await page.evaluate(async () => {
+        const load = new Function("path", "return import(path)") as (path: string) => Promise<any>;
+        const { VerticalPageGaps } = await load("/src/render/vertical/pageGaps.ts");
+        const { buildVisibleTextIndex } = await load("/src/render/textAnchor.ts");
+        document.documentElement.style.cssText = "overflow:hidden";
+        document.body.style.cssText = "margin:0;overflow:hidden";
+        const viewer = document.createElement("div"); document.body.append(viewer);
+        const screenW = 1000, padL = 50, padR = 50, leafW = 400, leafStep = 500;
+        viewer.style.cssText = `position:relative;box-sizing:border-box;width:${screenW}px;height:640px;padding:36px ${padR}px 64px ${padL}px;writing-mode:vertical-lr;font-size:18px;line-height:1.6;overflow:auto;scrollbar-width:none`;
+        const sample = "天地玄黃宇宙洪荒日月盈昃辰宿列張寒來暑往秋收冬藏閏餘成歲律呂調陽。";
+        for (let i = 0; i < 16; i++) {
+          const p = document.createElement("p"); p.style.cssText = "margin:0 0 0 0.8em";
+          p.textContent = sample.repeat(4); viewer.append(p);
+        }
+        const gaps = new VerticalPageGaps();
+        const layout = gaps.apply(viewer, "vertical-lr", screenW, padL, padR, null, { width: leafW, step: leafStep });
+        const spreadCount = Math.ceil((layout.pages ?? 0) / 2);
+        const tail = document.createElement("div"); tail.setAttribute("data-reader", "tail-spacer");
+        tail.style.cssText = `position:absolute;left:${spreadCount * screenW - 1}px;top:0;width:1px;height:1px`;
+        viewer.append(tail);
+        const index = buildVisibleTextIndex(document, viewer);
+        const cuts: number[] = [];
+        for (let s = 0; s < spreadCount; s++) {
+          viewer.scrollLeft = s * screenW;
+          for (const range of index.collectTextRanges(document)) {
+            for (const r of Array.from(range.getClientRects()) as DOMRect[]) {
+              if (r.width <= 0 || r.right <= 0.5 || r.left >= screenW - 0.5) continue;
+              if (r.left < padL - 0.75 || r.right > screenW - padR + 0.75) cuts.push(s);
+              if (r.right > padL + leafW + 0.75 && r.left < screenW - padR - leafW - 0.75) cuts.push(s);
+            }
+          }
+        }
+        tail.remove(); gaps.dispose();
+        return { layout, spreadCount, cuts: Array.from(new Set(cuts)) };
+      });
+      expect(result.layout.kind).toBe("ready");
+      expect(result.spreadCount).toBeGreaterThanOrEqual(2);
+      expect(result.cuts, JSON.stringify(result)).toEqual([]);
+    } finally { await page.close(); }
+  });
 });

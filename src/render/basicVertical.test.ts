@@ -1,7 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { applyBasicVerticalShell, applyBasicVerticalMediaBounds, basicVerticalAutoMargins, basicVerticalGridBottom, basicVerticalMode, verticalProgression } from "./basicVertical";
+import { applyBasicVerticalShell, applyBasicVerticalMediaBounds, basicVerticalAutoMargins, basicVerticalGridBottom, basicVerticalMode, basicVerticalSingleSideMargins, verticalProgression } from "./basicVertical";
 
 describe("basic vertical compatibility", () => {
+  it("centres wide single-page vertical text while keeping narrow viewports untouched", () => {
+    expect(basicVerticalSingleSideMargins(16, 384, 32, 32)).toEqual({ left: 32, right: 32 });
+    const wide = basicVerticalSingleSideMargins(18, 1205, 36, 36);
+    expect(1205 - wide.left - wide.right).toBe(648);
+    expect(Math.abs(wide.left - wide.right)).toBeLessThanOrEqual(1);
+    const smallEmWide = basicVerticalSingleSideMargins(12, 1200, 24, 24);
+    expect(1200 - smallEmWide.left - smallEmWide.right).toBe(480);
+  });
+
   it("keeps the head position, reserves the foot and fits a whole-character line length", () => {
     const margins = basicVerticalAutoMargins(16, { top: 42, bottom: 34, left: 20, right: 20 });
     expect(margins).toEqual({ top: 42, bottom: 64, left: 32, right: 32 });

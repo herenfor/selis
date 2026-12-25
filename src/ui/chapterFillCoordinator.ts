@@ -175,7 +175,7 @@ export class ChapterFillCoordinator {
     if (target < 0 || this.host.neighbor(owner.spineIndex, side) !== target) return null;
     const slot = spares.find(item => item.spineIndex === target && item.path === spineItemPath(book, target));
     if (!slot?.paginator || !slot.ready || !slot.paginator.isDisplayReady || slot.state.status !== "ready" ||
-        slot.state.empty || slot.paginator.flowsVertically || !sameRenderingSettings(slot.renderSettings, settings) ||
+        slot.state.empty || !sameRenderingSettings(slot.renderSettings, settings) ||
         !sameRenderingSettings(owner.renderSettings, settings) || !(owner.iframe.clientWidth > 0) ||
         slot.iframe.clientWidth !== owner.iframe.clientWidth || slot.iframe.clientHeight !== owner.iframe.clientHeight ||
         slot.paginator.pageProgression !== owner.paginator.pageProgression) return null;

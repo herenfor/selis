@@ -2018,8 +2018,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     const p = current?.paginator;
     if (!current || !p || !isActiveSlot(current) || current.spineIndex === null || !current.ready ||
       current.state.status !== "ready") return null;
-    // 竖排步长与方向另算，第二阶段再接。
-    if (p.flowsVertically || !p.pageMotionIdle) return null;
+    if (!p.pageMotionIdle) return null;
     if (direction === 1 ? p.currentPage < p.pageCount - 1 : p.currentPage > 0) return null;
     // 覆盖与章内共用 View Transition 驱动；驱动不可用时章内已退化为淡入，章边不单独做覆盖。
     if (mode === "cover" && !p.pageMotionAvailable) return null;
@@ -2074,7 +2073,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     const current = activeSlotRef.current;
     const p = current?.paginator;
     if (!current || !p || !isActiveSlot(current) || !current.ready || current.state.status !== "ready" ||
-      p.flowsVertically || !p.pageMotionIdle) {
+      !p.pageMotionIdle) {
       clearSeamPrewarm();
       return;
     }
@@ -3798,7 +3797,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
         const p = active?.paginator;
         if (!preloadAllowedRef.current || latestRenderSettingsRef.current.seamlessChapterTurn !== true || props.leafSlot ||
           !active || !p || active.spineIndex === null || !active.ready || active.state.status !== "ready" ||
-          active.state.empty || !p.pageMotionIdle || p.flowsVertically || liveSeam() || joins.moving ||
+          active.state.empty || !p.pageMotionIdle || liveSeam() || joins.moving ||
           p.currentPage !== (direction === 1 ? 0 : p.pageCount - 1)) return null;
         const chain = [active, ...chapterTrack.chain(active, direction, LIVE_READER_FRAMES.length - 1)];
         for (const slot of chain) {
