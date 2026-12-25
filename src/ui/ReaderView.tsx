@@ -1536,7 +1536,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
 
   const liveWindowIndices = (activeIndex: number): number[] => {
     if (server.mediaCacheBudgetExceeded) return [activeIndex];
-    return preloadSchedule.indices(book, activeIndex, approachingChapterEdge());
+    return preloadSchedule.indices(book, activeIndex, approachingChapterEdge(), props.seamTargetEligible);
   };
 
   const scheduleAdjacentPreloads = (): void => {
@@ -2955,9 +2955,23 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     else delete main.dataset.chapterJoin;
   };
 
+  const attachJoinFrame = (join: JoinAttachment, live: boolean, wasAttached: boolean): void => {
+    const neighborPaginator = join.slot.paginator;
+    if (neighborPaginator && neighborPaginator.currentPage !== join.neighborPage) {
+      neighborPaginator.setPage(join.neighborPage);
+    }
+    if (neighborPaginator && !wasAttached && join.slot.spineIndex !== null) {
+      // 新挂上的另一章：它的笔记高亮按它自己的章；书内链接交给宿主按它的章导航。
+      neighborPaginator.setNotes(notesForChapterRef.current?.(join.slot.spineIndex) ?? []);
+      neighborPaginator.setRouteLinksToHost?.(true);
+    }
+    styleJoinHalf(join.slot, join.side === 1 ? 1 : 0);
+    setJoinLive(join.slot, live);
+  };
+
   /**
-   * 按当前章停的位置挂上/撤下拼接屏两侧的另一章（离拼接屏两屏以内才挂，视口外的
-   * 跟着本章内容移动）。运动途中不动，落定后会再调用。
+   * 按当前章停的位置挂上/撤下拼接屏两侧的另一章（离拼接屏三屏以内才挂，视口外的
+   * 跟着本章内容移动）。运动途中不撤下，落定后会再调用。
    */
   const syncJoin = (): void => {
     if (joinMotionRef.current) return;
@@ -2967,7 +2981,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     if (p && !liveSeam()) {
       for (const direction of [1, -1] as const) {
         const join = joinNeighbor(direction);
-        if (join && Math.abs(p.currentPage - join.joinPage) <= 2) wanted.push(join);
+        if (join && Math.abs(p.currentPage - join.joinPage) <= 3) wanted.push(join);
       }
     }
     const previous = joinAttachRef.current;
@@ -2977,19 +2991,32 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     }
     joinAttachRef.current = wanted;
     for (const join of wanted) {
-      const neighborPaginator = join.slot.paginator;
-      if (neighborPaginator && neighborPaginator.currentPage !== join.neighborPage) neighborPaginator.setPage(join.neighborPage);
-      if (neighborPaginator && !previous.some((old) => old.slot === join.slot) && join.slot.spineIndex !== null) {
-        // 新挂上的另一章：它的笔记高亮按它自己的章；书内链接交给宿主按它的章导航。
-        neighborPaginator.setNotes(notesForChapterRef.current?.(join.slot.spineIndex) ?? []);
-        neighborPaginator.setRouteLinksToHost?.(true);
-      }
-      styleJoinHalf(join.slot, join.side === 1 ? 1 : 0);
-      setJoinLive(join.slot, p?.currentPage === join.joinPage);
+      attachJoinFrame(join, p?.currentPage === join.joinPage, previous.some((old) => old.slot === join.slot));
     }
     setJoinMarker(wanted.length > 0);
     p?.setMotionCompanions?.(wanted.map((join) => ({ element: join.slot.iframe, page: join.joinPage })));
     refreshRibbonsRef.current();
+  };
+
+  /**
+   * 快速连续翻页冲向拼接章边时，在 motionTurn 启动动画前补挂对应侧的就绪伴随章，
+   * 避免因之前离章边较远已撤下伴随章、连续运动期间 !pageMotionIdle 导致落到拼接页时半屏留白。
+   */
+  const ensureJoinForTurn = (direction: 1 | -1): void => {
+    if (joinMotionRef.current || liveSeam()) return;
+    const active = activeSlotRef.current;
+    const p = paginatorRef.current;
+    if (!active || !p) return;
+    if (joinAttachRef.current.some((item) => item.side === direction)) return;
+    const join = joinNeighbor(direction);
+    if (!join) return;
+    const livePage = active.state.status === "ready" ? active.state.currentPage : p.currentPage;
+    const nextTarget = Math.max(0, Math.min(p.pageCount - 1, livePage + direction));
+    if (Math.abs(nextTarget - join.joinPage) > 4 && Math.abs(p.currentPage - join.joinPage) > 4) return;
+    attachJoinFrame(join, false, false);
+    joinAttachRef.current = [...joinAttachRef.current, join];
+    setJoinMarker(true);
+    p.setMotionCompanions?.(joinAttachRef.current.map((item) => ({ element: item.slot.iframe, page: item.joinPage })));
   };
 
   const dropJoinSlot = (slot: PaginatorSlot): void => {
@@ -3354,7 +3381,9 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
         }
       }
       let activeSlot = departed;
-      if (explicitNavigation && preloadAllowedRef.current && !presentationStandbyRef.current && !settingsChanged &&
+      // 跨章回退加载（含相邻缓存未就绪或空栏过期）同样保留已就绪的上一章到缓存槽，
+      // 避免新章带 leadingBlankColumns=1 落定后因刚离开的伴随章被原地覆写销毁而出现半屏留白。
+      if (preloadAllowedRef.current && !presentationStandbyRef.current && !settingsChanged &&
         oldIndex !== null && oldIndex !== spineIndex && nextLiveWindow.includes(oldIndex) &&
         (!props.seamTargetEligible || props.seamTargetEligible(oldIndex)) &&
         departed.ready && departed.state.status === "ready" && departed.paginator.isDisplayReady &&
@@ -3912,6 +3941,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
         return;
       }
       const adjacent = neighbor(spineIndexRef.current, immediate);
+      ensureJoinForTurn(immediate);
       const outcome = p.motionTurn(immediate, ++motionInputIdRef.current, adjacent >= 0);
       if (outcome === "chapter") crossBoundary(adjacent);
       idleGate.syncExternalBusy();

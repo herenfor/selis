@@ -423,6 +423,72 @@ describe("ReaderView preload settings lifecycle", () => {
       expect(shifted.callbacks.iframe.dataset.joinLive).toBe("true");
     });
 
+    it("attaches ready join companion before motionTurn when fast-scrolling back from page 5 toward joined page 0", async () => {
+      const ref = createRef<ReaderHandle>();
+      const show = () => dom.render(createElement(ReaderView, { ...props, ref }));
+      props = { ...props, spineIndex: 0, navigation: createInitialNavigationCommand(0) };
+      await show();
+      // Chapter 0 has 3 leaves (odd) so chapter 1 gets leadingBlankColumns=1.
+      const ch0 = layout(live(0), 3);
+      await finish(ch0);
+      await finish(layout(live(1), 15));
+      const ch1Shifted = layout(live(1), 15);
+      await finish(ch1Shifted);
+
+      // Navigate into chapter 1 and settle at page 5 (> 3 pages away so chapter 0 detaches).
+      props = { ...props, spineIndex: 1, navigation: navExplicit(1, 1, { kind: "chapter-start" }) };
+      await show();
+      const active = live(1);
+      active.currentPage = 5;
+      active.state = { ...active.state, currentPage: 5 };
+      await finish(active);
+      // Ensure chapter 0 is prepared as spare, and detached while resting at page 5.
+      const ch0Spare = live(0);
+      expect(ch0Spare).toBeDefined();
+      expect(ch0Spare.callbacks.iframe.dataset.joinCompanion).toBeUndefined();
+
+      // Simulate an in-flight rapid backward burst (pageMotionIdle=false, transient page=4 -> turning -1 toward 3..0).
+      const activeRuntime = active as unknown as {
+        pageMotionIdle: boolean;
+        setMotionCompanions: ReturnType<typeof vi.fn>;
+        callbacks: { onState: (state: Record<string, unknown>) => void };
+      };
+      activeRuntime.pageMotionIdle = false;
+      activeRuntime.callbacks.onState({ ...active.state, currentPage: 4, transient: true });
+      activeRuntime.setMotionCompanions.mockClear();
+      await dom.run(() => ref.current!.prevPage());
+      expect(ch0Spare.callbacks.iframe.dataset.joinCompanion).toBe("true");
+      expect(activeRuntime.setMotionCompanions).toHaveBeenCalledWith(expect.arrayContaining([
+        expect.objectContaining({ element: ch0Spare.callbacks.iframe, page: 0 }),
+      ]));
+    });
+
+    it("preserves the departed chapter in a spare frame on boundary fallback so a shifted next chapter joins immediately without a blank left half", async () => {
+      const ref = createRef<ReaderHandle>();
+      const show = () => dom.render(createElement(ReaderView, { ...props, ref }));
+      props = { ...props, spineIndex: 0, navigation: createInitialNavigationCommand(0) };
+      await show();
+      const ch0 = layout(live(0), 3);
+      ch0.currentPage = 1;
+      await finish(ch0);
+      // Chapter 1 first loads unshifted (fillStale once measured), so a boundary turn cannot promote it.
+      const unshifted = layout(live(1), 15);
+      expect(unshifted.loadOptions.chapterFill).toEqual({ leadingBlankColumns: 0 });
+      await finish(unshifted);
+
+      // Boundary navigation falls back to loading chapter 1 with leadingBlankColumns=1;
+      // chapter 0 must be preserved in a spare frame instead of overwritten in place.
+      props = { ...props, spineIndex: 1, navigation: navBoundary(1, 1) };
+      await show();
+      expect(ch0.disposed).toBe(false);
+      const loadedCh1 = live(1);
+      expect(loadedCh1).not.toBe(ch0);
+      expect(loadedCh1.loadOptions.chapterFill).toEqual({ leadingBlankColumns: 1 });
+      await finish(layout(loadedCh1, 15));
+      expect(ch0.callbacks.iframe.dataset.joinCompanion).toBe("true");
+      expect(ch0.callbacks.iframe.dataset.joinLive).toBe("true");
+    });
+
     it("keeps a promotable neighbor at the edge when only its measurement option is missing", async () => {
       await render();
       await finish(layout(live(0), 2));

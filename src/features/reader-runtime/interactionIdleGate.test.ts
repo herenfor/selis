@@ -355,8 +355,18 @@ describe("InteractionIdleGate", () => {
     // Mid-book (back2 exists): approaching chapter edge does NOT swap out chapter 3 for chapter 8.
     expect(schedule.indices(book, 5, false)).toEqual([5, 6, 4, 7, 3]);
     expect(schedule.indices(book, 5, true)).toEqual([5, 6, 4, 7, 3]);
-    // Start of book (no back2): spare slot is still utilized for next3 when approaching edge.
+    // Start of book (no back2): keep [0, 1, 2] when not approaching, and expand to 3 when approaching.
+    expect(schedule.indices(book, 0, false)).toEqual([0, 1, 2]);
     expect(schedule.indices(book, 0, true)).toEqual([0, 1, 2, 3]);
+    // After an isolated ImageSpread boundary (chapters 6 & 7 ineligible): stepping back to 8
+    // keeps chapter 11 in the spare window instead of wasting backward slots and evicting it.
+    const book12 = {
+      spine: Array.from({ length: 13 }, (_, i) => ({ idref: String(i), linear: true })),
+    } as unknown as import("../../core/types").Book;
+    expect(schedule.indices(book12, 8, false, (i) => i !== 6 && i !== 7)).toEqual([8, 9, 10, 11]);
+    // Symmetric when entering chapter 8 while moving backward (direction = -1, approaching = true).
+    schedule.direction = -1;
+    expect(schedule.indices(book12, 8, true, (i) => i !== 6 && i !== 7)).toEqual([8, 9, 10, 11]);
     gate.dispose();
   });
 

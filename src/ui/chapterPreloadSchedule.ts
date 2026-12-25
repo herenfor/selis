@@ -32,18 +32,42 @@ export class ChapterPreloadSchedule {
     return remaining <= EDGE_LOOKAHEAD_PAGES;
   }
 
-  indices(book: Book, current: number, approaching: boolean): number[] {
+  indices(
+    book: Book,
+    current: number,
+    approaching: boolean,
+    eligible?: (index: number) => boolean,
+  ): number[] {
+    const rawStep = (from: number, dir: 1 | -1): number =>
+      from < 0 ? -1 : nextLinearIndex(book, from, dir);
+    const step = (from: number, dir: 1 | -1): number => {
+      const candidate = rawStep(from, dir);
+      return candidate >= 0 && (!eligible || eligible(candidate)) ? candidate : -1;
+    };
     const direction = approaching ? this.direction : 1;
     const opposite = direction === 1 ? -1 : 1;
-    const next = nextLinearIndex(book, current, direction);
-    const back = nextLinearIndex(book, current, opposite);
-    const next2 = next < 0 ? -1 : nextLinearIndex(book, next, direction);
-    const back2 = back < 0 ? -1 : nextLinearIndex(book, back, opposite);
-    // Only spend the 4th spare slot on next3 when back2 does not exist (e.g. start of book);
-    // otherwise keep [next, back, next2, back2] stable so approaching a chapter edge never
-    // evicts a live cache slot and triggers a surprise iframe load right before turning.
-    const next3 = approaching && back2 < 0 && next2 >= 0 ? nextLinearIndex(book, next2, direction) : -1;
-    const neighbors = [next, back, next2, back2 >= 0 ? back2 : next3];
+    const next = step(current, direction);
+    const back = step(current, opposite);
+    const next2 = step(next, direction);
+    const back2 = step(back, opposite);
+    const backBlocked =
+      (back < 0 && rawStep(current, opposite) >= 0) ||
+      (back >= 0 && back2 < 0 && rawStep(back, opposite) >= 0);
+    const nextBlocked =
+      (next < 0 && rawStep(current, direction) >= 0) ||
+      (next >= 0 && next2 < 0 && rawStep(next, direction) >= 0);
+    // Spend unused spare slots on the 3rd chapter in the open direction when
+    // approaching the boundary or when an ineligible (ImageSpread) boundary
+    // truncated the opposite side of the spare window.
+    const next3 = back2 < 0 && (approaching || backBlocked) ? step(next2, direction) : -1;
+    const back3 = next2 < 0 && (approaching || nextBlocked) ? step(back2, opposite) : -1;
+    const neighbors = [
+      next,
+      back,
+      next2,
+      back2 >= 0 ? back2 : next3,
+      ...(next2 < 0 && back3 >= 0 ? [back3] : []),
+    ];
     return [current, ...neighbors.filter((index) => index >= 0)];
   }
 
