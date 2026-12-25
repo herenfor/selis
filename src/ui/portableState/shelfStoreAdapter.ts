@@ -299,8 +299,18 @@ export class PortableShelfStore implements ShelfStore {
     const previous = this.localEntriesById.get(entry.id);
     if (previous) {
       const previousHash = hashForLocalEntry(previous);
-      if (previousHash === hashForLocalEntry(entry) && ((!entry.richMeta && previous.richMeta) || (!entry.tags && previous.tags))) {
-        entry = { ...entry, richMeta: entry.richMeta ?? previous.richMeta, tags: entry.tags ?? previous.tags };
+      if (
+        previousHash === hashForLocalEntry(entry) &&
+        ((!entry.richMeta && previous.richMeta) ||
+          (!entry.tags && previous.tags) ||
+          (entry.readingStatus === undefined && previous.readingStatus !== undefined))
+      ) {
+        entry = {
+          ...entry,
+          richMeta: entry.richMeta ?? previous.richMeta,
+          tags: entry.tags ?? previous.tags,
+          readingStatus: entry.readingStatus !== undefined ? entry.readingStatus : previous.readingStatus,
+        };
       }
       if (previousHash && this.localIdByHash.get(previousHash) === entry.id) {
         this.localIdByHash.delete(previousHash);

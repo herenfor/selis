@@ -199,6 +199,7 @@ export function projectShelfEntry(
     ...(local?.thumbnailMime ? { thumbnailMime: local.thumbnailMime } : {}),
     ...(local?.richMeta ? { richMeta: local.richMeta } : {}),
     ...(local?.tags ? { tags: local.tags } : {}),
+    ...(local?.readingStatus === undefined ? {} : { readingStatus: local.readingStatus }),
     chapterPath: fields.reading.chapterPath,
     portableLocator: fields.reading.portableLocator,
     portableProgressVersions: frontier,

@@ -1465,4 +1465,27 @@ describe("CP-I portable ShelfStore facade", () => {
     expect(reset.notes?.some((n) => n.id === noteId && n.content === "keep note")).toBe(true);
     expect(reset.bookmarks?.some((b) => b.id === bmId && b.text === "keep bookmark")).toBe(true);
   });
+
+  test("preserves manual readingStatus across cold store restart and partial local cache updates (#69)", async () => {
+    const legacy = new FakeLegacyStore([entry()]);
+    const service = new PortableStateService(new MemoryPortableStateStorage());
+    await activatePortableShelfStore(legacy, service);
+    const listSpy = vi.spyOn(bookCatalogStore, "list").mockResolvedValue({
+      [HASH]: { metaVersion: 1, tags: ["fav"], readingStatus: "finished" },
+    });
+    try {
+      // Simulate cold app restart with a brand-new PortableShelfStore instance.
+      const restarted = new PortableShelfStore(legacy, service);
+      const [loaded] = await restarted.list();
+      expect(loaded.readingStatus).toBe("finished");
+      expect(loaded.tags).toEqual(["fav"]);
+
+      // A partial legacy update (e.g. resetProgress / progress write) must retain cached readingStatus.
+      const reset = await restarted.resetProgress(LOCAL_ID);
+      expect(reset.readingStatus).toBe("finished");
+      expect(reset.tags).toEqual(["fav"]);
+    } finally {
+      listSpy.mockRestore();
+    }
+  });
 });
