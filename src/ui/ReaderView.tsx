@@ -1272,6 +1272,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     // A16-3：当前章的精确叶数也立即报告（预备层停靠的那一章同样需要）。
     const fill = fillIndex();
     if (fill) recordFill(fill, slot);
+    syncJoin();
     // B-151：空章是成功加载的一种终态。只有明确还有下一章且已经发起自动
     // 跳转时，旧空章不发布 active ready；末章空章必须解除 loading/turn intent。
     const hasNext = slot.spineIndex !== null && nextLinearIndex(book, slot.spineIndex, 1) >= 0;
@@ -1402,8 +1403,8 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       onExternalLink: (url) => {
         if (isInputSlot(slot)) onExternalLinkRef.current(url);
       },
-       onDisplayReady: () => {
-         if (slot.paginator !== paginator) return;
+      onDisplayReady: () => {
+        if (slot.paginator !== paginator) return;
         slot.ready = true;
         slot.state = paginator.getStateSnapshot();
         if (isActiveSlot(slot)) publishActiveDisplayReady();
@@ -2665,9 +2666,12 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     });
   };
 
-  const harvestFill = (index: ChapterFillIndex): void => {
-    recordFill(index, activeSlotRef.current);
-    for (const slot of spareSlotsRef.current) recordFill(index, slot);
+  const harvestFill = (index: ChapterFillIndex): boolean => {
+    let measured = recordFill(index, activeSlotRef.current);
+    for (const slot of spareSlotsRef.current) {
+      if (recordFill(index, slot)) measured = true;
+    }
+    return measured;
   };
 
   /** 进入这一章时冻结的读者空栏：索引已确定就按它，否则按旧配对（不估算）。不启用时不带选项。 */
@@ -2679,12 +2683,14 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     return { leadingBlankColumns: placement.known ? placement.leadingBlankColumns : 0 };
   };
 
+  const retainsFill = (p: ChapterPaginator, wanted: 0 | 1): boolean =>
+    (p.readerLeadingColumns ?? 0) === wanted && (wanted === 0 || p.chapterFillRequested === true);
+
   /** 缓存槽的空栏与现在进入它应有的一致（否则不能直接接任，见 fillStale）。 */
   const fillMatches = (slot: PaginatorSlot): boolean => {
     const p = slot.paginator;
     if (!p || slot.spineIndex === null) return false;
-    const wanted = fillOptionFor(slot.spineIndex)?.leadingBlankColumns ?? 0;
-    return (p.readerLeadingColumns ?? 0) === wanted && (wanted === 0 || p.chapterFillRequested === true);
+    return retainsFill(p, fillOptionFor(slot.spineIndex)?.leadingBlankColumns ?? 0);
   };
 
   /** 缓存槽需要在隐藏中重排：空栏不对，或启用后还不是带空栏选项排的（测不了叶数）。 */
@@ -2693,20 +2699,16 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     if (!p || !slot.ready || slot.spineIndex === null) return false;
     const motion = joinMotionRef.current;
     if (motion && (motion.owner === slot || motion.follower === slot)) return false;
-    // 读者临近章边时绝不销毁当前阅读方向的紧邻已就绪缓存，避免切章前一刻自我退化为冷加载。
+    const option = fillOptionFor(slot.spineIndex);
+    const wanted = option?.leadingBlankColumns ?? 0;
+    // 空栏不符的槽本就不能升格，短章也必须在空闲时补排。已要求过但版式保留不了的空栏不重试。
+    if (!retainsFill(p, wanted)) return slot.fillAsked !== wanted;
+    if (!option || p.chapterFillRequested) return false;
+
+    // 仅为补测叶数而重排时，保留临边阅读方向上仍可直接升格的紧邻缓存。
     const activeIndex = activeSlotRef.current?.spineIndex;
-    if (
-      activeIndex != null &&
-      approachingChapterEdge() &&
-      slot.spineIndex === nextLinearIndex(book, activeIndex, preloadSchedule.direction)
-    ) {
-      return false;
-    }
-    if (fillEnabled() && !p.chapterFillRequested) return true;
-    const wanted = fillOptionFor(slot.spineIndex)?.leadingBlankColumns ?? 0;
-    if ((p.readerLeadingColumns ?? 0) === wanted && (wanted === 0 || p.chapterFillRequested === true)) return false;
-    // 已按应有的空栏排过、分页器仍保留不了（作者版式挡住）：不反复重排，进入时走普通加载。
-    return slot.fillAsked !== wanted;
+    return activeIndex == null || !approachingChapterEdge() ||
+      slot.spineIndex !== nextLinearIndex(book, activeIndex, preloadSchedule.direction);
   };
 
   /**
@@ -2720,7 +2722,11 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     if (!index || !iframe || activeSpine == null || idleGate.isBusy() || isForegroundPending() || server.mediaCacheBudgetExceeded) {
       return false;
     }
-    harvestFill(index);
+    // 图片、字体可能到这一轮才定型。即使已无待测章，也要让新确定的空栏先落到邻章缓存。
+    if (harvestFill(index) && spareSlotsRef.current.some(fillStale)) {
+      queueAdjacentPreloads(150);
+      return true;
+    }
     // 已排好的缓存章只差分类时，补分类后直接记它，不再另排一次。
     const kindOf = chapterFillKindRef.current;
     const residentSlot = (chapter: number): PaginatorSlot | null =>

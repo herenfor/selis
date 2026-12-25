@@ -1,4 +1,4 @@
-import type { ChapterPaginatorOptions, WithinChapterNavigationOptions } from "../render/paginator";
+import type { ChapterPaginatorOptions, LoadOptions, WithinChapterNavigationOptions } from "../render/paginator";
 import { act, createElement, createRef, StrictMode, type ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_SETTINGS, type ReaderSettings } from "../render/settings";
@@ -49,13 +49,7 @@ class MockPaginator {
   readyWaiters: Array<(ready: boolean) => void> = [];
   callbacks: ChapterPaginatorOptions;
   settings: ReaderSettings;
-  loadOptions: {
-    startAtEnd?: boolean;
-    settings?: ReaderSettings;
-    restoreTicket?: { session: number; request: number; chapterPath: string } | null;
-    reportRestore?: boolean;
-    readingAnchor?: unknown;
-  } = {};
+  loadOptions: LoadOptions = {};
   restoreHandler: ((result: { located: boolean; ticket: { session: number; request: number; chapterPath: string } | null; loadSeq: number }) => void) | null = null;
   userCommitHandler: (() => void) | null = null;
   constructor(options: ChapterPaginatorOptions) {
@@ -63,13 +57,7 @@ class MockPaginator {
     this.callbacks = options;
     instances.push(this);
   }
-  load = vi.fn(async (path: string, options: {
-    startAtEnd?: boolean;
-    settings?: ReaderSettings;
-    restoreTicket?: { session: number; request: number; chapterPath: string } | null;
-    reportRestore?: boolean;
-    readingAnchor?: unknown;
-  } = {}) => {
+  load = vi.fn(async (path: string, options: LoadOptions = {}) => {
     this.path = path;
     this.loadOptions = options;
     if (options.settings) this.settings = options.settings;
@@ -83,8 +71,8 @@ class MockPaginator {
   setUserCommitHandler(handler: typeof this.userCommitHandler) {
     this.userCommitHandler = handler;
   }
-  loadAndWaitForDisplay = vi.fn(async (path: string) => {
-    await this.load(path);
+  loadAndWaitForDisplay = vi.fn(async (path: string, options: LoadOptions = {}) => {
+    await this.load(path, options);
     return new Promise<boolean>((resolve) => { this.complete = () => resolve(true); });
   });
   reloadWithSettings = vi.fn(async (settings: ReaderSettings) => {
@@ -283,6 +271,132 @@ describe("ReaderView preload settings lifecycle", () => {
     ]);
     Object.assign(active, { pageMotionIdle: false });
     expect(targets()).toHaveLength(1);
+  });
+
+  describe("near-edge double-page fill", () => {
+    beforeEach(() => {
+      dom.metrics(dom.window.HTMLIFrameElement.prototype, { clientWidth: 1066, clientHeight: 675 });
+      props.settings = { ...props.settings, readingMode: "paginated", columnsPerView: 2, spreadGapMode: "auto",
+        seamlessChapterTurn: true, turnAnimation: "slide" };
+    });
+
+    const live = (index: number) => instances.find(p => !p.disposed && p.path === `${index}.xhtml`)!;
+    const layout = (p: MockPaginator, contentLeafCount: number, leadingBlankColumns = p.loadOptions.chapterFill!.leadingBlankColumns) => {
+      p.pageCount = Math.ceil((contentLeafCount + leadingBlankColumns) / 2);
+      p.currentPage = p.loadOptions.startAtEnd ? p.pageCount - 1 : 0;
+      Object.assign(p, {
+        chapterFillRequested: true, readerLeadingColumns: leadingBlankColumns,
+        contentLeafLayout: { leadingBlankColumns, contentLeafCount, joinable: contentLeafCount > 1 },
+        pageMotionIdle: true, pageMotionAvailable: true, pageProgression: "ltr", spreadLaneSplitX: () => 533,
+        setMotionWindowForeground: vi.fn(), setMotionCompanions: vi.fn(), clearTextSelection: vi.fn(),
+        motionTurn(direction: 1 | -1) {
+          const page = p.currentPage + direction;
+          if (page < 0 || page >= p.pageCount) return "chapter";
+          p.currentPage = page;
+          p.state = { ...p.state, currentPage: page };
+          (p.callbacks.onState as Function)(p.state);
+          return "moving";
+        },
+      });
+      return p;
+    };
+
+    it.each(["preload", "idle"])("repairs a late image boundary during %s and crosses once each way", async (settled) => {
+      // The four linear chapters correspond to spine 8 (TOC), 9 (image), 10 (prologue), 11 (text).
+      const ref = createRef<ReaderHandle>();
+      const show = () => dom.render(createElement(ReaderView, { ...props, ref }));
+      const visible = () => ref.current!.getVisibleTargets!()!.map(t => [t.spineIndex, t.page]);
+      props = { ...props, spineIndex: 2, navigation: createInitialNavigationCommand(2) };
+      await show();
+      const active = layout(live(2), 3);
+      active.currentPage = 1;
+      await finish(active);
+      const unshifted = layout(live(3), 47);
+      expect(unshifted.loadOptions.chapterFill).toEqual({ leadingBlankColumns: 0 });
+      await finish(unshifted);
+      expect(visible()).toEqual([[2, 1]]);
+      const image = layout(live(1), 1);
+      if (settled === "idle") Object.assign(image, { contentLeafLayout: null });
+      await finish(image);
+      if (settled === "idle") {
+        // The image dimensions settle only after the last live slot is ready.
+        await finish(layout(live(0), 2));
+        expect(live(3)).toBe(unshifted);
+        layout(image, 1);
+        await dom.run(async () => { await vi.advanceTimersByTimeAsync(1000); });
+      }
+
+      expect(unshifted.disposed).toBe(true);
+      const shifted = live(3);
+      expect(shifted.loadOptions.chapterFill).toEqual({ leadingBlankColumns: 1 });
+      await finish(layout(shifted, 47));
+      if (settled === "preload") await finish(layout(live(0), 2));
+      expect(visible()).toEqual([[2, 1], [3, 0]]);
+      expect(shifted.callbacks.iframe.dataset.joinLive).toBe("true");
+      expect(image.disposed).toBe(false);
+
+      const prepared = instances.length;
+      await dom.run(() => ref.current!.nextPage());
+      expect(props.onRequestChapter).toHaveBeenCalledWith(3);
+      props = { ...props, spineIndex: 3, navigation: navBoundary(1, 3) };
+      await show();
+      expect(visible()).toEqual([[3, 1]]);
+      await dom.run(() => ref.current!.prevPage());
+      expect(visible()).toEqual([[2, 1], [3, 0]]);
+      await dom.run(() => ref.current!.prevPage());
+      expect(props.onRequestChapter).toHaveBeenLastCalledWith(2, { atEnd: true });
+      props = { ...props, spineIndex: 2, navigation: navBoundary(2, 2, true) };
+      await show();
+      expect(visible()).toEqual([[2, 0]]);
+      expect(active.load).toHaveBeenCalledOnce();
+      expect(shifted.load).toHaveBeenCalledOnce();
+      expect(instances).toHaveLength(prepared);
+    });
+
+    it("reattaches an already prepared neighbor when a jump reloads the current chapter at its last spread", async () => {
+      await render();
+      const active = layout(live(0), 3);
+      await finish(active);
+      await finish(layout(live(1), 3));
+      const shifted = layout(live(1), 3);
+      await finish(shifted);
+      expect(shifted.callbacks.iframe.dataset.joinCompanion).toBe("true");
+
+      props = { ...props, navigation: navExplicit(1, 0, { kind: "fragment", fragment: "last" }) };
+      await render();
+      active.currentPage = 1;
+      await dom.run(() => active.finish());
+      expect(shifted.callbacks.iframe.dataset.joinLive).toBe("true");
+      expect(shifted.load).toHaveBeenCalledOnce();
+    });
+
+    it("keeps a promotable neighbor at the edge when only its measurement option is missing", async () => {
+      await render();
+      await finish(layout(live(0), 2));
+      const next = live(1);
+      Object.assign(next, { chapterFillRequested: false, readerLeadingColumns: 0 });
+      await finish(next);
+      props = { ...props, spineIndex: 1, navigation: navBoundary(1, 1) };
+      await render();
+      expect(next.callbacks.iframe.dataset.frameActive).toBe("true");
+      expect(next.disposed).toBe(false);
+      expect(next.load).toHaveBeenCalledOnce();
+    });
+
+    it("tries a changed gap only once near the end of a long chapter when the layout cannot retain it", async () => {
+      await render();
+      const active = layout(live(0), 21);
+      active.currentPage = active.pageCount - 3;
+      await finish(active);
+      await finish(layout(live(1), 3));
+      const retry = live(1);
+      expect(retry.loadOptions.chapterFill).toEqual({ leadingBlankColumns: 1 });
+      await finish(layout(retry, 3, 0));
+      await finish(layout(live(2), 2));
+      await finish(layout(live(3), 2));
+      expect(retry.disposed).toBe(false);
+      expect(instances.filter(p => p.path === "1.xhtml")).toHaveLength(2);
+    });
   });
 
   it("promotes a ready non-adjacent TOC target and applies the fragment before publishing ready", async () => {

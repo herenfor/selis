@@ -74,6 +74,20 @@ describe("cross-chapter fill core", () => {
     expect(nextLayout.record("layout", 2, { contentLeafCount: 3, joinable: true })).toBe(false);
   });
 
+  it("resolves a preloaded chapter after a late image boundary and clears the gap for an even prefix", () => {
+    const index = new ChapterFillIndex("layout", [8, 9, 10, 11].map(chapter => ({ chapter })));
+    index.record("layout", 8, { contentLeafCount: 2, joinable: true });
+    index.record("layout", 10, { contentLeafCount: 3, joinable: true });
+    index.record("layout", 11, { contentLeafCount: 47, joinable: true });
+    expect(index.placement(11)).toMatchObject({ known: false, leadingBlankColumns: 0 });
+
+    index.record("layout", 9, { contentLeafCount: 1, joinable: false });
+    expect(index.placement(10)).toMatchObject({ known: true, leadingBlankColumns: 0 });
+    expect(index.placement(11)).toMatchObject({ known: true, leadingBlankColumns: 1 });
+    index.record("layout", 10, { contentLeafCount: 4, joinable: true });
+    expect(index.placement(11)).toMatchObject({ known: true, leadingBlankColumns: 0 });
+  });
+
   it.each([
     { counts: [2, 1, 3], shifted: [0, 0, 1] },
     { counts: [1, 1, 3], shifted: [0, 1, 0] },
