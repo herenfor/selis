@@ -2,6 +2,10 @@ import { defineMessages } from "../defineMessages";
 
 /** Release note bullets, referenced by version in config/releaseNotes. */
 export const releaseNotes = defineMessages("releaseNotes", {
+  "releaseNotes.0.4.34.joinedSpreadAnimation": "重构双页跨章拼接屏与转场动画状态机：彻底修复首次切入跨章拼接页时仅单半页播放动画、快速连翻跨章出现短暂半屏留白，以及彩页并排组后跨章衔接卡死的问题；支持两半页同帧整体平移并完整保留伴随页交互。",
+  "releaseNotes.0.4.34.dynamicIslandAndColorCaption": "修复桌面端灵动岛进度条与彩页链接排版问题（#67）：鼠标离开底栏或滑出窗口后立即收起、窄窗与宽屏下均不再与返回历史胶囊重叠、自动避让底部章节链接与脚注且保持底边稳定触发；同时修复彩页附带跳转说明文字被压至页面最底端的问题（现紧贴图片下方居中排布）。",
+  "releaseNotes.0.4.34.aiAssistantBubbleAndContext": "修复 AI 阅读助手消息气泡与正文上下文抽取问题（#66、#68）：修复长回答气泡高度计算异常导致的文字向下溢出；重构传给 AI 的章节文本抽取逻辑，按完整行与句界切分防止行内截断与片段重复，保留 Ruby 注音为「正文（注音）」并补全 EPUB 脚注内容。",
+
   "releaseNotes.0.4.33.dynamicIslandScrubber": "阅读底栏升级为「灵动岛进度条」并支持进度跳转自动记原位：桌面端鼠标向下靠近底栏时预测展开为悬浮毛玻璃滑条并随移开或翻页自动收起；移动端整合为单枚流式变形玻璃胶囊（收纳进度、前后跳转记录与展开滑条，告别多层叠放）；拖动或点击进度条跳转前自动记录原位置（10 秒冷却防刷屏，覆盖单页、跨章与滚动模式），随时一键返回或前进。",
   "releaseNotes.0.4.33.customThemeBackgrounds": "自定义主题新增「背景纹理与背景图」：内置 5 款随主题配色的自适应矢量纹理（细宣纸、素麻纹、水墨晕、点阵格、和纸纤），并支持导入本地自定义壁纸（自动压缩至适配尺寸并存于本机 IndexedDB，替换或删主题时自动回收孤立图片）；可独立调节填充方式、透明度、主题色柔光遮罩、模糊度与生效范围（书架／阅读页／两者），同时保证深色背景文字高对比度、零重排排版与立体书架兼容。",
   "releaseNotes.0.4.33.unifiedActionPills": "统一设置与编辑器中的操作按钮与删除二次确认交互：引入通用图标胶囊按钮与两步确认删除组件（自定义主题、CSS 模板、笔记编辑与书架弹窗全面对齐），并将阅读跳转返回浮条统一为单枚毛玻璃胶囊样式。",
