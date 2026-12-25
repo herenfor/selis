@@ -93,7 +93,7 @@ class AppUpdatePlugin(private val activity: Activity) : Plugin(activity) {
             file.parentFile?.mkdirs()
             if (file.exists()) file.delete()
             val request = DownloadManager.Request(Uri.parse(args.url))
-                .setTitle("EPUB Reader ${args.version}")
+                .setTitle("SeLis ${args.version}")
                 .setMimeType(APK_MIME)
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
                 .setDestinationUri(Uri.fromFile(file))

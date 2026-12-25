@@ -48,7 +48,7 @@ pub(crate) fn windows_product_name(
     let (expected_identifier, expected_name) = if test_mode {
         ("dev.epubreader.updatetest", "EPUB Reader Update Test")
     } else {
-        ("dev.epubreader.app", "EPUB Reader")
+        ("dev.epubreader.app", "SeLis")
     };
     (identifier == expected_identifier && product_name == Some(expected_name))
         .then_some(expected_name)
@@ -56,7 +56,7 @@ pub(crate) fn windows_product_name(
 
 #[cfg(any(windows, test))]
 pub(crate) fn windows_display_name_matches(product_name: &str, display_name: &str) -> bool {
-    display_name == product_name || (product_name == "EPUB Reader" && display_name == "SeLis")
+    display_name == product_name
 }
 
 // NSIS quotes InstallLocation; canonicalized Windows paths can also carry the
@@ -128,11 +128,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn windows_display_name_supports_rebranding_only_for_the_production_install() {
-        assert!(windows_display_name_matches("EPUB Reader", "EPUB Reader"));
-        assert!(windows_display_name_matches("EPUB Reader", "SeLis"));
-        assert!(!windows_display_name_matches("EPUB Reader", "SeLis AI"));
+    fn windows_display_name_matches_exact_product_name_only() {
+        assert!(windows_display_name_matches("SeLis", "SeLis"));
+        assert!(!windows_display_name_matches("SeLis", "EPUB Reader"));
+        assert!(!windows_display_name_matches("SeLis", "SeLis AI"));
         assert!(!windows_display_name_matches("EPUB Reader Update Test", "SeLis"));
+        assert_eq!(
+            windows_product_name("dev.epubreader.app", Some("SeLis"), false),
+            Some("SeLis")
+        );
+        assert_eq!(
+            windows_product_name("dev.epubreader.app", Some("EPUB Reader"), false),
+            None
+        );
     }
 
     fn installed() -> InstallEvidence<'static> {
@@ -142,10 +150,10 @@ mod tests {
             development: false,
             test_mode: false,
             identifier: "dev.epubreader.app",
-            product_name: Some("EPUB Reader"),
-            executable_directory: Some(r"\\?\C:\Users\A\EPUB Reader"),
+            product_name: Some("SeLis"),
+            executable_directory: Some(r"\\?\C:\Users\A\SeLis"),
             uninstaller_present: true,
-            registered_directory: Some(r#""c:\Users\A\EPUB Reader\""#),
+            registered_directory: Some(r#""c:\Users\A\SeLis\""#),
         }
     }
 

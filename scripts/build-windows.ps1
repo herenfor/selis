@@ -3,7 +3,7 @@
 # Version is read from src-tauri\tauri.conf.json (keep package.json /
 # tauri.conf.json / Cargo.toml / the epub-reader Cargo.lock entry in sync when bumping).
 # Output:
-#   Installer: src-tauri\target-core\release\bundle\nsis\EPUB Reader_<version>_x64-setup.exe
+#   Installer: src-tauri\target-core\release\bundle\nsis\SeLis_<version>_x64-setup.exe
 # Core is the only supported edition. Cargo has no default edition feature; this
 # script selects the `core` feature explicitly so the frontend and backend
 # cannot be mixed accidentally.
@@ -24,7 +24,7 @@ $env:VITE_APP_PLATFORM = "windows"
 $env:EPUB_READER_EXPECTED_EDITION = $editionLower
 $env:CARGO_TARGET_DIR = $targetDir
 
-Write-Host "== EPUB Reader $Edition edition ==" -ForegroundColor Magenta
+Write-Host "== SeLis $Edition edition ==" -ForegroundColor Magenta
 Write-Host "  Frontend edition: VITE_EDITION=$editionLower"
 Write-Host "  Rust features    : --features core (Cargo defaults are empty)"
 Write-Host "  Cargo target     : $targetDir"
@@ -59,7 +59,7 @@ Write-Host "== Done ==" -ForegroundColor Green
 # otherwise Windows PowerShell 5.1 decodes it as ANSI/GBK and the
 # Chinese window title breaks JSON parsing.
 $version = (Get-Content -Raw -Encoding UTF8 "src-tauri\tauri.conf.json" | ConvertFrom-Json).version
-$nsis = Join-Path $targetDir ("release\bundle\nsis\{0}_{1}_x64-setup.exe" -f "EPUB Reader", $version)
+$nsis = Join-Path $targetDir ("release\bundle\nsis\{0}_{1}_x64-setup.exe" -f "SeLis", $version)
 $portable = Join-Path $targetDir "release\epub-reader.exe"
 Write-Host "  Edition output  : $Edition" -ForegroundColor Green
 if (Test-Path $nsis) { Write-Host "  Installer: $(Resolve-Path $nsis)" -ForegroundColor Green }
