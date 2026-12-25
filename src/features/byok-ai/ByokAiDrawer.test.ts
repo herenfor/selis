@@ -365,4 +365,15 @@ describe("ByokAiDrawer", () => {
       await dom.dispose();
     }
   });
+
+  it("#66: keeps AI message bubbles content-sized so long text never overflows downward", async () => {
+    const { readFile } = await import("node:fs/promises");
+    const css = await readFile(new URL("./byokAi.css", import.meta.url), "utf8");
+    const answerBlock = css.match(/\.byok-ai-answer\s*\{[^}]+\}/)?.[0] ?? "";
+    expect(answerBlock).toContain("flex: 1 0 auto;");
+    expect(answerBlock).not.toMatch(/flex:\s*1\s*;/);
+    const turnBlock = css.match(/\.byok-ai-turn-user,\s*\.byok-ai-turn-assistant\s*\{[^}]+\}/)?.[0] ?? "";
+    expect(turnBlock).toContain("flex: none;");
+    expect(turnBlock).toContain("min-width: 0;");
+  });
 });

@@ -380,7 +380,9 @@ export function useReaderNavigation({
       if (!preSeekSnapshot) return;
       if (scrubCooldownRef.current.recordCommit(now)) {
         lastStablePositionRef.current = preSeekSnapshot;
-        setReaderHistory((prev) => recordReaderNavigation(prev, preSeekSnapshot));
+        // #67 灵动岛进度跳转静默记入历史，不弹出独立的悬浮前后跳转胶囊避免重复与遮挡。
+        setReaderHistory((prev) => recordReaderNavigation(prev, preSeekSnapshot, { suppressPrompt: true }));
+        onScrubCooldownRefreshRef.current?.();
       }
     };
 
@@ -641,11 +643,11 @@ export function useReaderNavigation({
   }, [navigateReaderHref]);
 
 
-  const handleHistoryBack = useCallback(() => {
+  const handleHistoryBack = useCallback((options?: { readonly suppressPrompt?: boolean }) => {
     scrubCooldownRef.current.reset();
     latestPreciseRequestRef.current = null;
     const current = currentReaderPosition();
-    const transition = readerHistoryBack(readerHistory, current);
+    const transition = readerHistoryBack(readerHistory, current, options);
     if (!transition.target) return;
     const pos = transition.target;
     if (
@@ -690,11 +692,11 @@ export function useReaderNavigation({
     closeForeground();
   }, [readerHistory, currentReaderPosition, dispatchExplicitJump, settleNavigation, spineIndex, handleFootnoteClose]);
 
-  const handleHistoryForward = useCallback(() => {
+  const handleHistoryForward = useCallback((options?: { readonly suppressPrompt?: boolean }) => {
     scrubCooldownRef.current.reset();
     latestPreciseRequestRef.current = null;
     const current = currentReaderPosition();
-    const transition = readerHistoryForward(readerHistory, current);
+    const transition = readerHistoryForward(readerHistory, current, options);
     if (!transition.target) return;
     const pos = transition.target;
     if (

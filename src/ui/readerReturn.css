@@ -75,13 +75,12 @@
   transition: none;
 }
 
-/* 桌面窄窗展开居中灵动岛时自动让位（岛内已内置返回/前进入口），避免左右碰撞。 */
-@media (max-width: 960px) {
-  .app:has(.whisper-footer:not(.is-mobile).is-hovered) .reader-return.is-desktop .reader-return-pill {
-    opacity: 0;
-    pointer-events: none;
-    transform: translateY(6px) scale(0.96);
-  }
+/* 桌面展开居中灵动岛时自动让位（岛内已内置返回/前进入口），杜绝任何宽度下的重叠与重复展示 (#67)。 */
+.app:has(.whisper-footer:not(.is-mobile).is-hovered) .reader-return.is-desktop .reader-return-pill,
+.app:has(.whisper-footer:not(.is-mobile).is-island-expanded) .reader-return.is-desktop .reader-return-pill {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(6px) scale(0.96);
 }
 
 .reader-return-btn {

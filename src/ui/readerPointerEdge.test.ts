@@ -108,5 +108,17 @@ describe("bottom-edge pointer: chapter documents", () => {
       directEdgePx: 48,
     });
     expect(retreat).toEqual({ engaged: false, retreated: true });
+
+    // #67: moving laterally outside the center corridor above directEdgePx retreats immediately instead of lingering.
+    const lateralRetreat = classifyBottomApproach({
+      x: 80,
+      y: 710,
+      nowMs: 1150,
+      previous: { x: 640, y: 710, t: 1100 },
+      viewportWidth: vw,
+      viewportHeight: vh,
+      directEdgePx: 76,
+    });
+    expect(lateralRetreat).toEqual({ engaged: false, retreated: true });
   });
 });

@@ -340,6 +340,19 @@ describe("OpenAI-compatible SSE parser", () => {
         config: cfg,
       });
       expect(capturedBodies[1]).toContain("温润的翠绿玉佩");
+
+      // 3. #68: explicit short-chapter question matching a keyword must NOT duplicate identical chapter text.
+      await runBookQaAgent({
+        book,
+        currentSpineIndex: 0,
+        allowSpoiler: false,
+        question: "第一章里阿明告别师父去了哪里？",
+        config: cfg,
+      });
+      const promptJson = JSON.parse(capturedBodies[2] ?? "{}") as { messages?: Array<{ content: string }> };
+      const userPrompt = promptJson.messages?.at(-1)?.content ?? "";
+      const occurrences = userPrompt.split("阿明告别师父，出发前往京城。").length - 1;
+      expect(occurrences).toBe(1);
     } finally {
       vi.unstubAllGlobals();
     }

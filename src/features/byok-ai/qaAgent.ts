@@ -8,6 +8,7 @@ import {
   read_chapter_slice,
   search_book,
   search_book_multi,
+  sliceCompleteLines,
   type BookToolScope,
   type ChapterSummary,
 } from "./bookContext";
@@ -297,8 +298,10 @@ export async function runBookQaAgent(options: BookQaAgentOptions): Promise<BookQ
   }
 
   const citations: BookQaCitation[] = [];
+  const citationRanges: Array<{ start: number; end: number; normalized: string }> = [];
   const seen = new Set<string>();
   const searchHitIds = new Set<string>();
+  const normalizeForDedup = (value: string): string => value.replace(/\s+/gu, " ").trim();
   const pushCitation = (
     spineIndex: number,
     charOffset: number,
@@ -306,11 +309,53 @@ export async function runBookQaAgent(options: BookQaAgentOptions): Promise<BookQ
     snippet: string,
     text: string,
     fromSearch = false,
-    meta?: { readonly searchResult?: SearchResult; readonly searchQuery?: string },
+    meta?: {
+      readonly searchResult?: SearchResult;
+      readonly searchQuery?: string;
+      readonly sliceStart?: number;
+      readonly sliceEnd?: number;
+    },
     maxTextChars = 2200,
   ) => {
+    const cleanText = text.length > maxTextChars
+      ? sliceCompleteLines(text, 0, maxTextChars).text
+      : text;
+    const normalized = normalizeForDedup(cleanText);
+    if (!normalized) return;
+    const sliceStart = meta?.sliceStart ?? charOffset;
+    const sliceEnd = meta?.sliceEnd ?? (sliceStart + cleanText.length);
     const key = `${spineIndex}:${charOffset}`;
     if (seen.has(key)) return;
+
+    // #68 去重：同一章（或任意片段）文本完全一致或已被更宽片段完整覆盖时不再重复发送；
+    // 若新片段严格覆盖旧片段，原地扩展旧片段文本并保留原跳转元数据。
+    for (let i = 0; i < citations.length; i += 1) {
+      const existing = citations[i]!;
+      const existingRange = citationRanges[i]!;
+      if (existingRange.normalized === normalized) {
+        if (fromSearch) searchHitIds.add(existing.id);
+        return;
+      }
+      if (existing.spineIndex === spineIndex) {
+        if (
+          (existingRange.start <= sliceStart && existingRange.end >= sliceEnd) ||
+          existingRange.normalized.includes(normalized)
+        ) {
+          if (fromSearch) searchHitIds.add(existing.id);
+          return;
+        }
+        if (
+          (sliceStart <= existingRange.start && sliceEnd >= existingRange.end) ||
+          normalized.includes(existingRange.normalized)
+        ) {
+          citations[i] = { ...existing, text: cleanText };
+          citationRanges[i] = { start: sliceStart, end: sliceEnd, normalized };
+          if (fromSearch) searchHitIds.add(existing.id);
+          return;
+        }
+      }
+    }
+
     seen.add(key);
     const id = `E${citations.length + 1}`;
     if (fromSearch) searchHitIds.add(id);
@@ -320,22 +365,23 @@ export async function runBookQaAgent(options: BookQaAgentOptions): Promise<BookQ
       chapterTitle,
       snippet,
       charOffset,
-      text: clip(text, maxTextChars),
+      text: cleanText,
       textOffset: meta?.searchResult?.textOffset,
       searchQuery: meta?.searchQuery,
       searchResult: meta?.searchResult,
     });
+    citationRanges.push({ start: sliceStart, end: sliceEnd, normalized });
   };
 
   for (const hit of hits.slice(0, 5)) {
     if (options.signal?.aborted) break;
-    const windowStart = Math.max(0, hit.charOffset - 500);
     const slice = await read_chapter_slice(
       options.book,
       hit.spineIndex,
-      windowStart,
+      hit.charOffset,
       2200,
       scope,
+      { centerAround: true },
     );
     record({
       tool: "read_chapter_slice",
@@ -348,7 +394,12 @@ export async function runBookQaAgent(options: BookQaAgentOptions): Promise<BookQ
       hit.snippet,
       slice.text || hit.snippet,
       true,
-      { searchResult: hit.searchResult, searchQuery: hit.searchQuery },
+      {
+        searchResult: hit.searchResult,
+        searchQuery: hit.searchQuery,
+        sliceStart: slice.charOffset,
+        sliceEnd: slice.charOffset + slice.text.length,
+      },
       2200,
     );
   }
@@ -362,22 +413,32 @@ export async function runBookQaAgent(options: BookQaAgentOptions): Promise<BookQ
       const head = await read_chapter_slice(options.book, ch.spineIndex, 0, perChapterBudget, scope).catch(() => null);
       if (!head || !head.text.trim()) continue;
       if (chapterRef.wantsEnding && head.charCount > perChapterBudget) {
-        const tailOffset = Math.max(0, head.charCount - perChapterBudget);
-        const tail = await read_chapter_slice(options.book, ch.spineIndex, tailOffset, perChapterBudget, scope).catch(() => null);
+        const tail = await read_chapter_slice(
+          options.book,
+          ch.spineIndex,
+          0,
+          perChapterBudget,
+          scope,
+          { align: "end" },
+        ).catch(() => null);
         if (tail && tail.text.trim()) {
-          const tailTarget = await buildSliceSearchResult(options.book, ch.spineIndex, tailOffset);
+          const tailTarget = await buildSliceSearchResult(options.book, ch.spineIndex, tail.charOffset);
           record({
             tool: "read_chapter_slice",
-            detail: `${formatChapterHeading(options.book, ch.spineIndex, tail.chapterTitle)} @${tailOffset}`,
+            detail: `${formatChapterHeading(options.book, ch.spineIndex, tail.chapterTitle)} @${tail.charOffset}`,
           });
           pushCitation(
             ch.spineIndex,
-            tailOffset,
+            tail.charOffset,
             tail.chapterTitle,
             tailTarget?.snippet || clip(tail.text, 240),
             tail.text,
             true,
-            { searchResult: tailTarget ?? undefined },
+            {
+              searchResult: tailTarget ?? undefined,
+              sliceStart: tail.charOffset,
+              sliceEnd: tail.charOffset + tail.text.length,
+            },
             perChapterBudget,
           );
           continue;
@@ -389,20 +450,27 @@ export async function runBookQaAgent(options: BookQaAgentOptions): Promise<BookQ
       const longSingleChapter = chapterRef.matched.length === 1 && head.charCount > perChapterBudget;
       if (!hitSpines.has(ch.spineIndex) || head.charCount <= perChapterBudget) {
         const headBudget = longSingleChapter ? 3000 : perChapterBudget;
-        const headText = head.text.slice(0, headBudget);
+        const headSlice = headBudget < perChapterBudget
+          ? await read_chapter_slice(options.book, ch.spineIndex, 0, headBudget, scope).catch(() => head)
+          : head;
+        const headText = headSlice.text;
         const headTarget = await buildSliceSearchResult(options.book, ch.spineIndex, 0);
         record({
           tool: "read_chapter_slice",
-          detail: `${formatChapterHeading(options.book, ch.spineIndex, head.chapterTitle)} @0`,
+          detail: `${formatChapterHeading(options.book, ch.spineIndex, headSlice.chapterTitle)} @0`,
         });
         pushCitation(
           ch.spineIndex,
           0,
-          head.chapterTitle,
+          headSlice.chapterTitle,
           headTarget?.snippet || clip(headText, 240),
           headText,
           true,
-          { searchResult: headTarget ?? undefined },
+          {
+            searchResult: headTarget ?? undefined,
+            sliceStart: headSlice.charOffset,
+            sliceEnd: headSlice.charOffset + headSlice.text.length,
+          },
           headBudget,
         );
       }
@@ -411,27 +479,38 @@ export async function runBookQaAgent(options: BookQaAgentOptions): Promise<BookQ
       if (longSingleChapter && !options.signal?.aborted) {
         const midOffset = Math.max(3000, Math.floor((head.charCount - 2000) / 2));
         const tailOffset = Math.max(midOffset + 2000, head.charCount - 2200);
-        const probes: ReadonlyArray<readonly [number, number]> = hitSpines.has(ch.spineIndex)
-          ? [[0, 2200], [midOffset, 2000], [tailOffset, 2200]]
-          : [[midOffset, 2000], [tailOffset, 2200]];
-        for (const [offset, size] of probes) {
+        const probes: ReadonlyArray<readonly [number, number, "start" | "end"]> = hitSpines.has(ch.spineIndex)
+          ? [[0, 2200, "start"], [midOffset, 2000, "start"], [tailOffset, 2200, "end"]]
+          : [[midOffset, 2000, "start"], [tailOffset, 2200, "end"]];
+        for (const [offset, size, align] of probes) {
           if (options.signal?.aborted || offset >= head.charCount) break;
           if (hitOffsetsInChapter.some((pos) => Math.abs(pos - offset) < 1200)) continue;
-          const part = await read_chapter_slice(options.book, ch.spineIndex, offset, size, scope).catch(() => null);
+          const part = await read_chapter_slice(
+            options.book,
+            ch.spineIndex,
+            offset,
+            size,
+            scope,
+            { align },
+          ).catch(() => null);
           if (!part || !part.text.trim()) continue;
-          const partTarget = await buildSliceSearchResult(options.book, ch.spineIndex, offset);
+          const partTarget = await buildSliceSearchResult(options.book, ch.spineIndex, part.charOffset);
           record({
             tool: "read_chapter_slice",
-            detail: `${formatChapterHeading(options.book, ch.spineIndex, part.chapterTitle)} @${offset}`,
+            detail: `${formatChapterHeading(options.book, ch.spineIndex, part.chapterTitle)} @${part.charOffset}`,
           });
           pushCitation(
             ch.spineIndex,
-            offset,
+            part.charOffset,
             part.chapterTitle,
             partTarget?.snippet || clip(part.text, 240),
             part.text,
             true,
-            { searchResult: partTarget ?? undefined },
+            {
+              searchResult: partTarget ?? undefined,
+              sliceStart: part.charOffset,
+              sliceEnd: part.charOffset + part.text.length,
+            },
             size,
           );
         }

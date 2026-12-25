@@ -74,8 +74,8 @@ export interface UseReaderInteractionControlsOptions {
   readonly showMenuSubview: (view: MenuSubview) => void;
   readonly handlePresentationChange: (patch: Partial<Pick<ReaderSettings, "columnsPerView" | "readingMode">>) => void;
   readonly handleChooseBooks: (target?: ImportFolderTarget | null) => Promise<void>;
-  readonly handleHistoryBack: () => void;
-  readonly handleHistoryForward: () => void;
+  readonly handleHistoryBack: (options?: { readonly suppressPrompt?: boolean }) => void;
+  readonly handleHistoryForward: (options?: { readonly suppressPrompt?: boolean }) => void;
   readonly handleBookmarkButton: () => void;
   readonly undoBookmarkRemoval: () => boolean;
   readonly handleToggleBookmarks: () => void;
@@ -257,13 +257,13 @@ export function useReaderInteractionControls({
   // 跳转返回 / 前进入口（与 Alt+← / Alt+→ 同一历史、同一就绪条件）。
   const historyBackPlace = view === "reader" ? historyPlaceLabel(readerHistory.back.at(-1)) : null;
   const historyForwardPlace = view === "reader" ? historyPlaceLabel(readerHistory.forward.at(-1)) : null;
-  const goHistoryBack = useCallback((): void => {
+  const goHistoryBack = useCallback((options?: { readonly suppressPrompt?: boolean }): void => {
     if (!readerDisplayReadyRef.current || navigationPendingRef.current) return;
-    handleHistoryBack();
+    handleHistoryBack(options);
   }, [handleHistoryBack, navigationPendingRef, readerDisplayReadyRef]);
-  const goHistoryForward = useCallback((): void => {
+  const goHistoryForward = useCallback((options?: { readonly suppressPrompt?: boolean }): void => {
     if (!readerDisplayReadyRef.current || navigationPendingRef.current) return;
-    handleHistoryForward();
+    handleHistoryForward(options);
   }, [handleHistoryForward, navigationPendingRef, readerDisplayReadyRef]);
 
   const toolsRevealed = mobileChrome && readerToolsVisible;

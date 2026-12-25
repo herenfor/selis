@@ -58,7 +58,11 @@ export function classifyBottomApproach(input: {
     return { engaged: true, retreated: false };
   }
 
-  if (bottomDist > leaveEdgePx || (bottomDist > input.directEdgePx + 24 && dy <= -6)) {
+  if (
+    bottomDist > leaveEdgePx ||
+    (bottomDist > input.directEdgePx + 16 && dy <= -4) ||
+    (bottomDist > input.directEdgePx && !inCenterCorridor)
+  ) {
     return { engaged: false, retreated: true };
   }
 
@@ -209,13 +213,13 @@ const READING_INPUT_EVENTS = ["pointerdown", "touchstart", "wheel", "keydown"] a
  * any chapter frame — the paths page turns, scrolling and navigation start
  * from. Captured and passive: the input itself is never delayed or consumed.
  */
-export function useReadingInputStart(active: boolean, onStart: () => void): void {
+export function useReadingInputStart(active: boolean, onStart: (event: Event) => void): void {
   const onStartRef = useRef(onStart);
   onStartRef.current = onStart;
   useEffect(() => {
     if (!active) return;
     return watchReaderDocuments((doc) => {
-      const onInput = (): void => onStartRef.current();
+      const onInput = (event: Event): void => onStartRef.current(event);
       for (const type of READING_INPUT_EVENTS) doc.addEventListener(type, onInput, { capture: true, passive: true });
       return () => {
         for (const type of READING_INPUT_EVENTS) doc.removeEventListener(type, onInput, { capture: true });

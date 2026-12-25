@@ -217,7 +217,7 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
     handleFootnoteClose: chrome.handleFootnoteClose, beginExplicitNavigation: readerSession.beginExplicitNavigation,
     releaseRestoreForExplicitNavigation: readerSession.releaseRestoreForExplicitNavigation,
     dispatchReaderSession, toPersistedReaderAnchor, onFlushProgressRef,
-    onScrubCooldownRefresh: () => setReturnPromptShown(true),
+    onScrubCooldownRefresh: () => setReturnPromptShown(false),
   });
   const chapterCallbacks = useReaderChapterCallbacks({
     dispatchRestoreGate: readerSession.dispatchRestoreGate, dispatchReaderSession,

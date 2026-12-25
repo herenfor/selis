@@ -79,6 +79,13 @@ const SELECTION_MODE_RULES: Record<SelectionExplainMode, string> = {
   translate: "读者想看这一段的译文。给出自然贴合原书语境与文风的翻译；如果句中有双关、隐喻或妙词，在译文后轻附一两句简短赏析或注释就好。",
 };
 
+function distinctContext(chapterContext: string | undefined, selectedText: string): string {
+  const ctx = chapterContext?.trim() ?? "";
+  if (!ctx) return "";
+  const norm = (s: string) => s.replace(/\s+/gu, " ").trim();
+  return norm(ctx) === norm(selectedText) ? "" : ctx;
+}
+
 export function buildSelectionExplainMessages(params: {
   readonly ctx: ByokBookPromptContext;
   readonly mode: SelectionExplainMode;
@@ -91,10 +98,9 @@ export function buildSelectionExplainMessages(params: {
     "聊这段内容时，只沿着当前章节及之前读到的情节展开，把后面的精彩留给读者自己翻开。",
   ].join("\n\n");
 
+  const context = distinctContext(params.chapterContext, params.selectedText);
   const userParts = [
-    params.chapterContext?.trim()
-      ? `当前章节的上下文：\n${params.chapterContext.trim()}`
-      : "",
+    context ? `当前章节的上下文：\n${context}` : "",
     `读者画下的句子：\n${params.selectedText.trim()}`,
   ].filter(Boolean);
 
@@ -121,10 +127,9 @@ export function buildSelectionFollowUpMessages(params: {
     "只沿着当前章节及之前读到的情节展开，把后续未读章节的惊喜留给读者自己翻开。",
   ].join("\n\n");
 
+  const context = distinctContext(params.chapterContext, params.selectedText);
   const contextParts = [
-    params.chapterContext?.trim()
-      ? `当前章节的上下文：\n${params.chapterContext.trim()}`
-      : "",
+    context ? `当前章节的上下文：\n${context}` : "",
     `读者画下的句子：\n${params.selectedText.trim()}`,
   ].filter(Boolean);
 
