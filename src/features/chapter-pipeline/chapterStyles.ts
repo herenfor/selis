@@ -314,14 +314,22 @@ ${VIEWER_TAG}#${VIEWER_ID} { display: block; height: 100%; overflow: hidden; mar
 
 export const LINKED_IMAGE_PAGES_CSS = `
 #${VIEWER_ID} [data-reader-image-page="linked"] {
-  display: flex; flex-direction: column; height: 100%; width: 100%;
+  display: flex; flex-direction: column; justify-content: center;
+  height: 100%; width: 100%; box-sizing: border-box;
+  padding-bottom: 28px;
   max-width: none !important; break-inside: avoid;
 }
 #${VIEWER_ID} [data-reader-image-page="linked"] > [data-reader-image-page-media] {
-  flex: 1; min-height: 0; height: auto !important;
+  flex: 0 1 auto; min-height: 0; height: auto !important; overflow: hidden;
+}
+#${VIEWER_ID} [data-reader-image-page="linked"] > [data-reader-image-page-media] img,
+#${VIEWER_ID} [data-reader-image-page="linked"] > [data-reader-image-page-media] svg {
+  width: auto !important; height: auto !important;
+  max-width: 100% !important; max-height: 100% !important;
+  display: block; object-fit: contain;
 }
 #${VIEWER_ID} [data-reader-image-page="linked"] > :not([data-reader-image-page-media]) {
-  flex: 0 0 auto; margin-top: 0 !important; margin-bottom: 0 !important;
+  flex: 0 0 auto; margin-top: 0.5em !important; margin-bottom: 0 !important;
 }`;
 
 export const FULLPAGE_IMAGE_CSS = `

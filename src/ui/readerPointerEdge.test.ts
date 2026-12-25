@@ -2,7 +2,13 @@ import { createElement } from "react";
 import { parseHTML } from "linkedom";
 import { describe, expect, it, vi } from "vitest";
 import { createReactDomHarness } from "../test/reactDomHarness";
-import { classifyBottomApproach, FOOTER_REVEAL_EDGE_PX, useBottomEdgePointer } from "./readerPointerEdge";
+import {
+  classifyBottomApproach,
+  FOOTER_EXPANDED_CORRIDOR_HALF_PX,
+  FOOTER_REVEAL_EDGE_PX,
+  isInteractiveChapterTarget,
+  useBottomEdgePointer,
+} from "./readerPointerEdge";
 
 function Probe(props: { onNear(): void }) {
   useBottomEdgePointer(true, FOOTER_REVEAL_EDGE_PX, props.onNear);
@@ -76,49 +82,97 @@ describe("bottom-edge pointer: chapter documents", () => {
     // Moving downward toward the bottom center corridor predictively engages before touching the bottom strip.
     const approach = classifyBottomApproach({
       x: 640,
-      y: 705, // 95px from bottom (inside 128px approach band)
+      y: 740, // 60px from bottom (inside 84px approach band)
       nowMs: 1050,
-      previous: { x: 638, y: 690, t: 1000 },
+      previous: { x: 638, y: 725, t: 1000 },
       viewportWidth: vw,
       viewportHeight: vh,
-      directEdgePx: 48,
+      directEdgePx: FOOTER_REVEAL_EDGE_PX,
     });
     expect(approach).toEqual({ engaged: true, retreated: false });
 
-    // Far-left corner downward motion stays ignored so taskbar/sidebar hover does not flap the island.
-    const farCorner = classifyBottomApproach({
-      x: 40,
-      y: 705,
+    // Bottom-left area (e.g. left page caption link in 2-column spread) must NEVER trigger even inside directEdgePx.
+    const bottomLeft = classifyBottomApproach({
+      x: 270,
+      y: 788, // 12px from bottom, left half of 1280px screen
       nowMs: 1050,
-      previous: { x: 40, y: 690, t: 1000 },
+      previous: { x: 270, y: 760, t: 1000 },
       viewportWidth: vw,
       viewportHeight: vh,
-      directEdgePx: 48,
+      directEdgePx: FOOTER_REVEAL_EDGE_PX,
     });
-    expect(farCorner.engaged).toBe(false);
+    expect(bottomLeft).toEqual({ engaged: false, retreated: true });
+
+    // Interactive link inside center corridor yields to reading content unless at extreme bottom 12px border.
+    const overCenterLink = classifyBottomApproach({
+      x: 640,
+      y: 780, // 20px from bottom (> 12px)
+      nowMs: 1060,
+      previous: { x: 640, y: 765, t: 1010 },
+      viewportWidth: vw,
+      viewportHeight: vh,
+      directEdgePx: FOOTER_REVEAL_EDGE_PX,
+      interactiveTarget: true,
+    });
+    expect(overCenterLink).toEqual({ engaged: false, retreated: true });
+
+    // Reaching extreme bottom border (<= 12px, above Windows ~6-8px frameless resize border) still summons the island.
+    const extremeBorder = classifyBottomApproach({
+      x: 640,
+      y: 790, // 10px from bottom
+      nowMs: 1070,
+      previous: { x: 640, y: 780, t: 1020 },
+      viewportWidth: vw,
+      viewportHeight: vh,
+      directEdgePx: FOOTER_REVEAL_EDGE_PX,
+      interactiveTarget: true,
+    });
+    expect(extremeBorder).toEqual({ engaged: true, retreated: false });
 
     // Moving upward out of the bottom area signals retreat cleanly.
     const retreat = classifyBottomApproach({
       x: 640,
-      y: 620,
+      y: 660,
       nowMs: 1120,
-      previous: { x: 640, y: 705, t: 1080 },
+      previous: { x: 640, y: 740, t: 1080 },
       viewportWidth: vw,
       viewportHeight: vh,
-      directEdgePx: 48,
+      directEdgePx: FOOTER_REVEAL_EDGE_PX,
     });
     expect(retreat).toEqual({ engaged: false, retreated: true });
 
-    // #67: moving laterally outside the center corridor above directEdgePx retreats immediately instead of lingering.
+    // #67: moving laterally outside the expanded corridor retreats immediately instead of lingering.
     const lateralRetreat = classifyBottomApproach({
       x: 80,
-      y: 710,
+      y: 740,
       nowMs: 1150,
-      previous: { x: 640, y: 710, t: 1100 },
+      previous: { x: 640, y: 740, t: 1100 },
       viewportWidth: vw,
       viewportHeight: vh,
       directEdgePx: 76,
+      corridorHalfPx: FOOTER_EXPANDED_CORRIDOR_HALF_PX,
     });
     expect(lateralRetreat).toEqual({ engaged: false, retreated: true });
+  });
+
+  it("identifies chapter links, footnotes, and linked color-page caption text as interactive while excluding full-page media", () => {
+    const { document } = parseHTML(`<html><body>
+      <a href="Section0003.xhtml#illus_02" data-reader-image-page="linked">
+        <div class="kuchie" data-reader-image-page-media=""><img src="co2.jpg" /></div>
+        <p class="center">定位至文章</p>
+      </a>
+      <p>正文<a href="#note1" epub:type="noteref">注1</a></p>
+      <p id="plain">普通正文</p>
+    </body></html>`);
+    const img = document.querySelector("img")!;
+    const caption = document.querySelector("p.center")!;
+    const footnote = document.querySelector('a[href="#note1"]')!;
+    const plain = document.getElementById("plain")!;
+
+    expect(isInteractiveChapterTarget(caption)).toBe(true);
+    expect(isInteractiveChapterTarget(caption.firstChild)).toBe(true);
+    expect(isInteractiveChapterTarget(footnote)).toBe(true);
+    expect(isInteractiveChapterTarget(img)).toBe(false);
+    expect(isInteractiveChapterTarget(plain)).toBe(false);
   });
 });

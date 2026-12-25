@@ -2,7 +2,14 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { isComposingKey } from "./keyboard";
 import { ArrowLeftIcon, ChevronDownIcon, ChevronRightIcon, MenuHamburgerIcon, ReaderBarContentsIcon, SearchIcon } from "./readerIcons";
 import "./whisperFooter.css";
-import { FOOTER_REVEAL_EDGE_PX, useBottomEdgePointer, useDesktopBottomApproach, useReadingInputStart } from "./readerPointerEdge";
+import {
+  FOOTER_EXPANDED_CORRIDOR_HALF_PX,
+  FOOTER_PREDICTIVE_CORRIDOR_HALF_PX,
+  FOOTER_REVEAL_EDGE_PX,
+  useBottomEdgePointer,
+  useDesktopBottomApproach,
+  useReadingInputStart,
+} from "./readerPointerEdge";
 import {
   displayedScrubRatio,
   labelProgressPct,
@@ -183,7 +190,7 @@ function selectWhisperFooterProgress(s: ReadingProgressSnapshot): WhisperFooterL
 const HIDE_DELAY_MS = 1800;
 const READING_KEYS = new Set([
   "ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight",
-  "PageDown", "PageUp", " ", "[", "]",
+  "PageDown", "PageUp", " ", "[", "]", "Escape",
 ]);
 
 /**
@@ -444,7 +451,8 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
     if (zenMode) footerReveal.hide();
   }, [clearPredictRetreatTimer, zenMode, footerReveal]);
   useDesktopBottomApproach(!mobile, {
-    directEdgePx: isHovered || desktopPredicted ? 76 : 48,
+    directEdgePx: isHovered || desktopPredicted ? 76 : FOOTER_REVEAL_EDGE_PX,
+    corridorHalfPx: isHovered || desktopPredicted ? FOOTER_EXPANDED_CORRIDOR_HALF_PX : FOOTER_PREDICTIVE_CORRIDOR_HALF_PX,
     onEngage: handleDesktopApproachEngage,
     onRetreat: handleDesktopApproachRetreat,
   });
@@ -1251,7 +1259,7 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
         <div
           className="whisper-footer-reveal-sensor"
           aria-hidden="true"
-          onMouseMove={footerReveal.reveal}
+          onMouseMove={handleDesktopApproachEngage}
         />
       )}
 
