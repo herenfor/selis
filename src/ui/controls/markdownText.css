@@ -4,6 +4,7 @@
 .ui-md {
   display: grid;
   gap: 8px;
+  min-width: 0;
   color: var(--fg);
   font-size: var(--fs-body);
   line-height: 1.65;

@@ -167,4 +167,25 @@ describe("floating reader navigation", () => {
       expect(t.root()!.style.getPropertyValue("--reader-return-dock-right")).toBe("0px");
     } finally { await t.dispose(); }
   });
+
+  it("#67: suppresses the standalone return popup when history is recorded from the Dynamic Island", async () => {
+    const t = setup();
+    try {
+      const silentHistory = recordReaderNavigation(
+        emptyReaderNavigationHistory(),
+        { spineIndex: 2, page: 0, anchor: null },
+        { suppressPrompt: true },
+      );
+      await t.render({ placement: "desktop", history: silentHistory });
+      expect(t.shown()).toBe(false);
+      expect(t.button()).toBeNull();
+      expect(silentHistory.back).toHaveLength(1);
+
+      // A normal TOC/search jump afterwards restores the floating prompt cleanly.
+      const normalHistory = recordReaderNavigation(silentHistory, { spineIndex: 4, page: 1, anchor: null });
+      await t.render({ placement: "desktop", history: normalHistory });
+      expect(t.shown()).toBe(true);
+      expect(t.button()).not.toBeNull();
+    } finally { await t.dispose(); }
+  });
 });

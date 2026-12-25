@@ -36,6 +36,16 @@ describe("BYOK AI prompt engineering", () => {
     expect(messages[0].content).not.toContain("禁止");
     expect(messages[1].content).toContain("一花天井之主");
     expect(messages[1].content).toContain("正文语境片段");
+
+    // #68: omit redundant chapter context when identical to the selected passage.
+    const deduped = buildSelectionExplainMessages({
+      ctx: CTX,
+      mode: "plain",
+      selectedText: "一花天井之主",
+      chapterContext: "  一花天井之主  ",
+    });
+    expect(deduped[1].content).not.toContain("当前章节的上下文");
+    expect(deduped[1].content).toContain("读者画下的句子：\n一花天井之主");
   });
 
   it("distinguishes anti-spoiler Q&A from spoiler-allowed direct-answer Q&A", () => {

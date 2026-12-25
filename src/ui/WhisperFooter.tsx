@@ -2,7 +2,14 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { isComposingKey } from "./keyboard";
 import { ArrowLeftIcon, ChevronDownIcon, ChevronRightIcon, MenuHamburgerIcon, ReaderBarContentsIcon, SearchIcon } from "./readerIcons";
 import "./whisperFooter.css";
-import { FOOTER_REVEAL_EDGE_PX, useBottomEdgePointer, useDesktopBottomApproach } from "./readerPointerEdge";
+import {
+  FOOTER_EXPANDED_CORRIDOR_HALF_PX,
+  FOOTER_PREDICTIVE_CORRIDOR_HALF_PX,
+  FOOTER_REVEAL_EDGE_PX,
+  useBottomEdgePointer,
+  useDesktopBottomApproach,
+  useReadingInputStart,
+} from "./readerPointerEdge";
 import {
   displayedScrubRatio,
   labelProgressPct,
@@ -183,7 +190,7 @@ function selectWhisperFooterProgress(s: ReadingProgressSnapshot): WhisperFooterL
 const HIDE_DELAY_MS = 1800;
 const READING_KEYS = new Set([
   "ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight",
-  "PageDown", "PageUp", " ", "[", "]",
+  "PageDown", "PageUp", " ", "[", "]", "Escape",
 ]);
 
 /**
@@ -290,7 +297,7 @@ function useDesktopFooterReveal(enabled: boolean) {
     };
   }, [enabled, clearHideTimer, commitRevealed, reveal, scheduleHide, hide]);
 
-  return { revealed, reveal, setFocused, setDragging, reset };
+  return { revealed, reveal, hide, setFocused, setDragging, reset };
 }
 
 export const WhisperFooter: React.FC<WhisperFooterProps> = ({
@@ -435,39 +442,55 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
   const handleDesktopApproachEngage = useCallback(() => {
     if (zenMode) footerReveal.reveal();
     setDesktopPredicted(true);
-    schedulePredictCollapse(2200);
+    schedulePredictCollapse(1600);
   }, [zenMode, footerReveal, schedulePredictCollapse]);
   const handleDesktopApproachRetreat = useCallback(() => {
     if (isHoveredRef.current || isDraggingRef.current || isFocusedRef.current) return;
-    schedulePredictCollapse(450);
-  }, [schedulePredictCollapse]);
+    clearPredictRetreatTimer();
+    setDesktopPredicted(false);
+    if (zenMode) footerReveal.hide();
+  }, [clearPredictRetreatTimer, zenMode, footerReveal]);
   useDesktopBottomApproach(!mobile, {
-    directEdgePx: isHovered || desktopPredicted ? 96 : 48,
+    directEdgePx: isHovered || desktopPredicted ? 76 : FOOTER_REVEAL_EDGE_PX,
+    corridorHalfPx: isHovered || desktopPredicted ? FOOTER_EXPANDED_CORRIDOR_HALF_PX : FOOTER_PREDICTIVE_CORRIDOR_HALF_PX,
     onEngage: handleDesktopApproachEngage,
     onRetreat: handleDesktopApproachRetreat,
   });
   useEffect(() => () => clearPredictRetreatTimer(), [clearPredictRetreatTimer]);
+
+  // #67 桌面端在正文 iframe 或主窗口翻页（点击/滚轮/按键）时立即关闭灵动岛，消除约 1 秒残留延迟。
+  const desktopIslandExpanded = !mobile && (isHovered || isDragging || desktopPredicted);
+  const collapseOnReadingInput = useCallback((event: Event) => {
+    if (isDraggingRef.current) return;
+    const target = event.target as { nodeType?: unknown } | null;
+    if (target && typeof target.nodeType === "number" && footerRef.current?.contains(target as Node)) return;
+    if (event.type === "keydown") {
+      const keyEvent = event as KeyboardEvent;
+      if (isComposingKey(keyEvent) || !READING_KEYS.has(keyEvent.key)) return;
+    } else if (event.type === "wheel") {
+      const wheelEvent = event as WheelEvent;
+      if (Math.abs(wheelEvent.deltaY) <= 4 && Math.abs(wheelEvent.deltaX) <= 4) return;
+    }
+    clearPredictRetreatTimer();
+    isHoveredRef.current = false;
+    hoverTrackRectRef.current = null;
+    setIsHovered(false);
+    setDesktopPredicted(false);
+    if (zenMode) footerReveal.hide();
+  }, [clearPredictRetreatTimer, zenMode, footerReveal]);
+  useReadingInputStart(!mobile && desktopIslandExpanded, collapseOnReadingInput);
+
+  // 页码或章节在非拖动、非悬停态发生变化（如翻页）时立即收起预测展开的灵动岛。
+  const prevPagePosRef = useRef({ currentPage, chapterIndex });
   useEffect(() => {
-    if (mobile || !desktopPredicted) return;
-    const collapseOnReading = () => {
-      if (!isHoveredRef.current && !isDraggingRef.current && !isFocusedRef.current) {
-        clearPredictRetreatTimer();
-        setDesktopPredicted(false);
-      }
-    };
-    const onWheel = (event: WheelEvent) => {
-      if (Math.abs(event.deltaY) > 6) collapseOnReading();
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!isComposingKey(event) && READING_KEYS.has(event.key)) collapseOnReading();
-    };
-    window.addEventListener("wheel", onWheel, { passive: true });
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener("wheel", onWheel);
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [mobile, desktopPredicted, clearPredictRetreatTimer]);
+    const prev = prevPagePosRef.current;
+    prevPagePosRef.current = { currentPage, chapterIndex };
+    if (prev.currentPage === currentPage && prev.chapterIndex === chapterIndex) return;
+    if (!desktopPredicted || mobile || isDraggingRef.current || isHoveredRef.current || isFocusedRef.current) return;
+    clearPredictRetreatTimer();
+    setDesktopPredicted(false);
+    if (zenMode) footerReveal.hide();
+  }, [currentPage, chapterIndex, desktopPredicted, mobile, clearPredictRetreatTimer, zenMode, footerReveal]);
 
   // #63 手机端灵动岛进度胶囊：工具栏收起或切到其它面板时自动折叠，保证下次呼出工具栏默认防误触。
   useEffect(() => {
@@ -592,6 +615,7 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
   };
 
   const handleMouseLeave = () => {
+    clearPredictRetreatTimer();
     isHoveredRef.current = false;
     hoverTrackRectRef.current = null;
     setIsHovered(false);
@@ -599,6 +623,7 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
     if (!isDraggingRef.current) {
       cancelMoveRaf();
       hideTooltipDom();
+      if (zenMode && !isFocusedRef.current) footerReveal.hide();
     }
   };
 
@@ -1218,7 +1243,6 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
     );
   };
 
-  const desktopIslandExpanded = !mobile && (isHovered || isDragging || desktopPredicted);
   const islandExpanded = mobile ? (mobileIslandExpanded || isDragging) : desktopIslandExpanded;
 
   return (
@@ -1235,7 +1259,7 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
         <div
           className="whisper-footer-reveal-sensor"
           aria-hidden="true"
-          onMouseMove={footerReveal.reveal}
+          onMouseMove={handleDesktopApproachEngage}
         />
       )}
 

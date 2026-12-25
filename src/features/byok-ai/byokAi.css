@@ -136,6 +136,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  flex-shrink: 0;
   gap: 6px;
 }
 
@@ -312,8 +313,13 @@
   overflow-y: auto;
 }
 
+.byok-ai-pane.is-qa {
+  overflow: hidden;
+}
+
 .byok-ai-confirm {
   display: grid;
+  flex-shrink: 0;
   gap: 4px;
   padding: 10px;
   border: var(--hairline) solid var(--panel-border);
@@ -329,6 +335,7 @@
 
 .byok-ai-progress-wrap {
   display: grid;
+  flex-shrink: 0;
   gap: 4px;
 }
 
@@ -352,13 +359,18 @@
 
 .byok-ai-busy-row {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
 }
 
 .byok-ai-answer {
-  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1 0 auto;
+  min-width: 0;
   min-height: 80px;
   padding: 12px 14px;
   border: var(--hairline) solid var(--ui-border-subtle, var(--panel-border));
@@ -382,6 +394,7 @@
 .byok-ai-qa-bar {
   display: flex;
   flex-wrap: wrap;
+  flex-shrink: 0;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
@@ -399,6 +412,7 @@
 }
 
 .byok-ai-warning {
+  flex-shrink: 0;
   margin: 0;
   padding: 8px 10px;
   border: var(--hairline) solid color-mix(in srgb, var(--error) 35%, transparent);
@@ -423,6 +437,7 @@
   display: flex;
   flex-direction: column;
   flex: none;
+  min-width: 0;
   gap: 8px;
 }
 
@@ -431,6 +446,7 @@
   display: flex;
   flex-direction: column;
   flex: none;
+  min-width: 0;
   gap: 4px;
   padding: 8px 10px;
   border-radius: var(--r-md);
@@ -513,6 +529,7 @@
 .byok-ai-qa-form,
 .byok-explain-followup {
   display: flex;
+  flex-shrink: 0;
   gap: 6px;
 }
 
@@ -636,6 +653,7 @@
 
 .byok-ai-recap-history {
   display: grid;
+  flex-shrink: 0;
   gap: 6px;
 }
 

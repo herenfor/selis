@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { parseHTML } from "linkedom";
 import { Profiler, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { WhisperFooter, type WhisperFooterProps } from "./WhisperFooter";
@@ -656,6 +657,67 @@ describe("WhisperFooter Tier 0 拖拽合批与 Tier 1 Store 订阅交互", () =>
       await dom.render(createElement(WhisperFooter, { ...mobileProps, sidebarOpen: true }));
       expect(footer.classList.contains("is-island-collapsed")).toBe(true);
     } finally {
+      await dom.dispose();
+    }
+  });
+
+  it("桌面端灵动岛在鼠标移出、向上撤离及章节 iframe 内翻页输入时立即收起 (#67)", async () => {
+    const dom = createReactDomHarness({ frames: true });
+    const doc = dom.container.ownerDocument;
+    const host = doc.createElement("div");
+    host.className = "reader-presentation-host";
+    const frame = doc.createElement("iframe");
+    const frameDoc = parseHTML("<html><body><p>chapter</p></body></html>").document;
+    Object.defineProperty(frame, "contentDocument", { configurable: true, get: () => frameDoc });
+    dom.rect(frame, { left: 0, top: 0, width: 1024, height: 768 });
+    host.appendChild(frame);
+    doc.body.appendChild(host);
+    try {
+      await dom.render(createElement(WhisperFooter, {
+        currentPage: 1,
+        pageCount: 10,
+        readingMode: "paginated",
+        chapterIndex: 0,
+        totalChapters: 5,
+        bookProgressPct: 12,
+      }));
+      const footer = dom.container.querySelector("footer.whisper-footer") as HTMLElement;
+      expect(footer.classList.contains("is-island-collapsed")).toBe(true);
+
+      // 1) Predictive approach inside bottom edge expands immediately, and upward retreat collapses immediately (0ms delay).
+      await dom.dispatch(doc as unknown as Element, makePointerEvent(dom.window, "pointermove", {
+        pointerType: "mouse", buttons: 0, clientX: 512, clientY: window.innerHeight - 20,
+      }));
+      expect(footer.classList.contains("is-island-expanded")).toBe(true);
+
+      await dom.dispatch(doc as unknown as Element, makePointerEvent(dom.window, "pointermove", {
+        pointerType: "mouse", buttons: 0, clientX: 512, clientY: window.innerHeight - 220,
+      }));
+      expect(footer.classList.contains("is-island-collapsed")).toBe(true);
+
+      // 2) Wheel page turn inside chapter iframe collapses an expanded desktop island immediately.
+      await dom.dispatch(doc as unknown as Element, makePointerEvent(dom.window, "pointermove", {
+        pointerType: "mouse", buttons: 0, clientX: 512, clientY: window.innerHeight - 20,
+      }));
+      expect(footer.classList.contains("is-island-expanded")).toBe(true);
+      await dom.dispatch(
+        frameDoc as unknown as Element,
+        Object.assign(new dom.window.Event("wheel", { bubbles: true }), { deltaY: 120 }),
+      );
+      expect(footer.classList.contains("is-island-collapsed")).toBe(true);
+
+      // 3) Keyboard page turn inside chapter iframe collapses immediately too.
+      await dom.dispatch(doc as unknown as Element, makePointerEvent(dom.window, "pointermove", {
+        pointerType: "mouse", buttons: 0, clientX: 512, clientY: window.innerHeight - 20,
+      }));
+      expect(footer.classList.contains("is-island-expanded")).toBe(true);
+      await dom.dispatch(
+        frameDoc as unknown as Element,
+        Object.assign(new dom.window.Event("keydown", { bubbles: true }), { key: "ArrowRight" }),
+      );
+      expect(footer.classList.contains("is-island-collapsed")).toBe(true);
+    } finally {
+      host.remove();
       await dom.dispose();
     }
   });

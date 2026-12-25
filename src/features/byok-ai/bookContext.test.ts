@@ -21,6 +21,8 @@ import {
   resolveCitationSearchResult,
   search_book,
   search_book_multi,
+  sliceCompleteLines,
+  sliceCompleteLinesAround,
 } from "./bookContext";
 
 import { bookPromptContextFrom } from "./prompts";
@@ -109,15 +111,66 @@ describe("book context tools", () => {
     expect(await search_book(book, "真相", 99, 10, scope)).toEqual([]);
   });
 
-  it("reads a bounded slice in the same offset space as search", async () => {
+  it("reads complete-line slices without mid-line truncation (#68)", async () => {
     const book = await loadTestBook();
     const scope = { currentSpineIndex: 1, allowSpoiler: false };
     const slice = await read_chapter_slice(book, 0, 0, 8, scope);
-    expect(slice.text.length).toBeLessThanOrEqual(8);
+    expect(slice.text).toBe("第一章 起点");
+    expect(slice.charOffset).toBe(0);
     expect(slice.charCount).toBeGreaterThan(slice.text.length);
     expect(slice.truncated).toBe(true);
+    // An interior offset snaps back to the start of its complete line instead of slicing mid-line.
     const offsetSlice = await read_chapter_slice(book, 0, 2, 4, scope);
-    expect(slice.text.slice(2, 6)).toBe(offsetSlice.text);
+    expect(offsetSlice.text).toBe("第一章 起点");
+    expect(offsetSlice.charOffset).toBe(0);
+    // Tail alignment returns complete trailing lines.
+    const tailSlice = await read_chapter_slice(book, 0, 0, 10, scope, { align: "end" });
+    expect(tailSlice.text).toBe("林间小道上，少年遇见了神秘老人。");
+  });
+
+  it("#68: preserves <ruby> base + annotations and <aside> notes for AI while keeping search/jumps accurate", async () => {
+    const rubyAsideChapter = `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+      <head><title>注音与注释章</title></head>
+      <body>
+        <h1>序章</h1>
+        <p>但是对于<ruby><rb>我</rb><rp>（</rp><rt>boku</rt><rp>）</rp></ruby>来说，<ruby><rb>東</rb><rt>とう</rt><rb>京</rb><rt>きょう</rt></ruby>很遥远。</p>
+        <note><p>涩谷10Q的商店窗户。</p><aside epub:type="footnote"><p>注：neta 涩谷 109。</p></aside></note>
+        <aside class="editor-note" hidden="hidden"><p>附注：星美次郎是穿女装的男生。</p></aside>
+      </body>
+    </html>`;
+    const bytes = await buildEpub({
+      version: 3,
+      title: "注音测试",
+      chapters: [{ id: "c1", href: "ch1.xhtml", content: rubyAsideChapter }],
+      toc: [{ label: "序章", href: "ch1.xhtml" }],
+    });
+    const book = await loadBook(bytes);
+    const scope = { currentSpineIndex: 0, allowSpoiler: false };
+    const text = await read_chapter_text(book, 0, scope);
+    expect(text).toContain("但是对于我（boku）来说，東（とう）京（きょう）很遥远。");
+    expect(text).not.toContain("（（boku））");
+    expect(text).toContain("注：neta 涩谷 109。");
+    expect(text).toContain("附注：星美次郎是穿女装的男生。");
+
+    // In-book search still matches base text and resolves jump targets cleanly even from ruby-formatted snippets.
+    const hits = await search_book(book, "但是对于我来说", 10, 5, scope);
+    expect(hits).toHaveLength(1);
+    expect(hits[0]?.searchResult?.textHits?.length).toBeGreaterThan(0);
+    const resolved = await resolveCitationSearchResult(book, {
+      spineIndex: 0,
+      chapterTitle: "序章",
+      snippet: "但是对于我（boku）来说，東（とう）京（きょう）很遥远。",
+      charOffset: hits[0]!.charOffset,
+    });
+    expect(resolved?.spineIndex).toBe(0);
+    expect(resolved?.textHits?.length).toBeGreaterThan(0);
+
+    // Line-aligned windowing never cuts mid-line even when budget is tighter than a single line.
+    const multiLine = "第一行完整内容\n第二行关键句子包含很多信息\n第三行收尾内容";
+    expect(sliceCompleteLines(multiLine, 10, 5).text).toBe("第二行关键句子包含很多信息");
+    expect(sliceCompleteLinesAround(multiLine, 12, 5).text).toBe("第二行关键句子包含很多信息");
+    expect(sliceCompleteLinesAround(multiLine, 12, 22).text).toBe("第二行关键句子包含很多信息\n第三行收尾内容");
+    expect(sliceCompleteLinesAround(multiLine, 12, 32).text).toBe(multiLine);
   });
 
   it("matches EPUB TOC titles with OEBPS/archiveReferences paths and excludes linear=no nav chapters", async () => {

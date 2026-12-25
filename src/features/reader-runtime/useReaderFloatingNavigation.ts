@@ -22,7 +22,7 @@ export function useReaderFloatingNavigation({ history, shown, setShown, autoHide
   const [dismissedHistory, setDismissedHistory] = useState<ReaderNavigationHistory | null>(null);
   const [interacting, setInteracting] = useState(false);
   const hasHistory = history.back.length > 0 || history.forward.length > 0;
-  useEffect(() => { setShown(hasHistory); }, [history, hasHistory, setShown]);
+  useEffect(() => { setShown(hasHistory && !history.suppressPrompt); }, [history, hasHistory, setShown]);
   useEffect(() => { if (!toolsRevealed) setDismissedHistory(null); }, [toolsRevealed]);
 
   const dismiss = useCallback(() => {

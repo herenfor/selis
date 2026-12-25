@@ -19,11 +19,17 @@ export interface ReaderNavigationPosition {
 export interface ReaderNavigationHistory {
   back: ReaderNavigationPosition[];
   forward: ReaderNavigationPosition[];
+  /** Suppress the standalone floating return pill when recorded from the Dynamic Island (#67). */
+  suppressPrompt?: boolean;
 }
 
 export interface HistoryTransition {
   history: ReaderNavigationHistory;
   target: ReaderNavigationPosition | null;
+}
+
+export interface HistoryRecordOptions {
+  readonly suppressPrompt?: boolean;
 }
 
 export function emptyReaderNavigationHistory(): ReaderNavigationHistory {
@@ -49,10 +55,12 @@ function pushBounded(
 export function recordReaderNavigation(
   history: ReaderNavigationHistory,
   current: ReaderNavigationPosition,
+  options?: HistoryRecordOptions,
 ): ReaderNavigationHistory {
   return {
     back: pushBounded(history.back, current),
     forward: [],
+    ...(options?.suppressPrompt ? { suppressPrompt: true } : {}),
   };
 }
 
@@ -60,6 +68,7 @@ export function recordReaderNavigation(
 export function readerHistoryBack(
   history: ReaderNavigationHistory,
   current: ReaderNavigationPosition,
+  options?: HistoryRecordOptions,
 ): HistoryTransition {
   const target = history.back.at(-1);
   if (!target) return { history, target: null };
@@ -68,6 +77,7 @@ export function readerHistoryBack(
     history: {
       back: history.back.slice(0, -1).map(clonePosition),
       forward: pushBounded(history.forward, current),
+      ...(options?.suppressPrompt ? { suppressPrompt: true } : {}),
     },
   };
 }
@@ -76,6 +86,7 @@ export function readerHistoryBack(
 export function readerHistoryForward(
   history: ReaderNavigationHistory,
   current: ReaderNavigationPosition,
+  options?: HistoryRecordOptions,
 ): HistoryTransition {
   const target = history.forward.at(-1);
   if (!target) return { history, target: null };
@@ -84,6 +95,7 @@ export function readerHistoryForward(
     history: {
       back: pushBounded(history.back, current),
       forward: history.forward.slice(0, -1).map(clonePosition),
+      ...(options?.suppressPrompt ? { suppressPrompt: true } : {}),
     },
   };
 }

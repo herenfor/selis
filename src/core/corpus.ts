@@ -213,7 +213,7 @@ export function extractVisibleText(root: XmlNodeLike): string {
   return parts.join(BLOCK_BOUNDARY).replace(new RegExp(`${BLOCK_BOUNDARY}+`, "g"), BLOCK_BOUNDARY);
 }
 
-async function parseCorpusDocument(source: string): Promise<Document> {
+export async function parseCorpusDocument(source: string): Promise<Document> {
   const document = await parseXmlText(source, "application/xml");
   return hasParserError(document) ? parseXmlText(normalizeChapterMarkup(source), "text/html") : document;
 }

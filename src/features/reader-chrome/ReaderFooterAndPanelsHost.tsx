@@ -278,6 +278,19 @@ export const ReaderFooterAndPanelsHost = memo(function ReaderFooterAndPanelsHost
     [onAddBookmark],
   );
 
+  const handleIslandReturnBack = useCallback(() => {
+    footerControls.goHistoryBack({ suppressPrompt: true });
+  }, [footerControls]);
+  const handleIslandReturnForward = useCallback(() => {
+    footerControls.goHistoryForward({ suppressPrompt: true });
+  }, [footerControls]);
+  const handleFloatingReturnBack = useCallback(() => {
+    footerControls.goHistoryBack();
+  }, [footerControls]);
+  const handleFloatingReturnForward = useCallback(() => {
+    footerControls.goHistoryForward();
+  }, [footerControls]);
+
   const densityLayoutInput = useMemo(() => (
     book
       ? {
@@ -356,17 +369,17 @@ export const ReaderFooterAndPanelsHost = memo(function ReaderFooterAndPanelsHost
             <BatteryIndicator enabled={platformPrefs.batteryIndicatorEnabled && (!mobileChrome || readerToolsVisible)} />
           }
           returnBackLabel={footerControls.historyBackPlace}
-          onReturnBack={footerControls.historyBackPlace !== null ? footerControls.goHistoryBack : undefined}
+          onReturnBack={footerControls.historyBackPlace !== null ? handleIslandReturnBack : undefined}
           returnForwardLabel={footerControls.historyForwardPlace}
-          onReturnForward={footerControls.historyForwardPlace !== null ? footerControls.goHistoryForward : undefined}
+          onReturnForward={footerControls.historyForwardPlace !== null ? handleIslandReturnForward : undefined}
         />
       )}
       {view === "reader" && ready && footerControls.returnControlVisible && !(mobileChrome && readerToolsVisible) && (
         <ReaderReturnControl
           back={footerControls.historyBackPlace}
           forward={footerControls.historyForwardPlace}
-          onBack={footerControls.goHistoryBack}
-          onForward={footerControls.goHistoryForward}
+          onBack={handleFloatingReturnBack}
+          onForward={handleFloatingReturnForward}
           onDismiss={footerControls.dismissReturnPrompt}
           onInteractionChange={footerControls.setReturnControlInteracting}
           aboveSearchNav={footerControls.searchNavVisible}

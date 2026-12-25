@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Book } from "../../core/types";
 import { MarkdownText } from "../../ui/controls";
 import { useUiText } from "../../ui/localization/UiLanguageProvider";
-import { chapterTitleAt, isLinearChapter, linearChapterOrder, read_chapter_text } from "./bookContext";
+import { chapterTitleAt, isLinearChapter, linearChapterOrder, read_chapter_text, sliceCompleteLines, sliceCompleteLinesAround } from "./bookContext";
 import { runByokChatStream } from "./client";
 import { byokAiErrorText, type ByokAiConfig } from "./config";
 import {
@@ -30,16 +30,22 @@ const MAX_CURRENT_CHAPTER_RECAP_CHARS = 4_500;
 const MAX_FULL_PROMPT_CHARS = 60_000;
 
 function sampleRecapExcerpt(text: string, isCurrentChapter: boolean): string {
-  if (!isCurrentChapter) return text.slice(0, MAX_CHAPTER_PROMPT_CHARS);
+  if (!isCurrentChapter) return sliceCompleteLines(text, 0, MAX_CHAPTER_PROMPT_CHARS).text;
   if (text.length <= MAX_CURRENT_CHAPTER_RECAP_CHARS) return text;
   const part = Math.floor(MAX_CURRENT_CHAPTER_RECAP_CHARS / 3);
-  const midStart = Math.max(part, Math.floor((text.length - part) / 2));
-  const tailStart = Math.max(midStart + part, text.length - part);
-  return [
-    text.slice(0, part),
-    text.slice(midStart, midStart + part),
-    text.slice(tailStart),
-  ].join("\n…\n");
+  const head = sliceCompleteLines(text, 0, part);
+  const mid = sliceCompleteLinesAround(text, Math.floor(text.length / 2), part);
+  const tail = sliceCompleteLines(text, 0, part, { align: "end" });
+  const parts: string[] = [];
+  let lastEnd = -1;
+  for (const seg of [head, mid, tail]) {
+    if (!seg.text.trim()) continue;
+    if (seg.endOffset <= lastEnd) continue;
+    if (parts.length > 0 && parts.at(-1) === seg.text) continue;
+    parts.push(seg.text);
+    lastEnd = seg.endOffset;
+  }
+  return parts.join("\n…\n");
 }
 
 function formatWan(chars: number): string {
@@ -275,7 +281,7 @@ export function ByokAiRecapTab({
               ctx: bookPromptContextFrom(book, spineIndex, locale),
               chapterIndex: index,
               chapterTitle: title,
-              text: text.slice(0, MAX_RECAP_CHAPTER_INPUT_CHARS),
+              text: sliceCompleteLines(text, 0, MAX_RECAP_CHAPTER_INPUT_CHARS).text,
             }),
             config,
             signal: controller.signal,
@@ -297,17 +303,20 @@ export function ByokAiRecapTab({
         setCacheVersion((version) => version + 1);
       }
       if (controller.signal.aborted) return;
-      const cachedSummaries = indices
-        .map((index) => {
-          const entry = getChapterRecap(bookHash, index);
-          const order = linearChapterOrder(book, index) || (index + 1);
-          return entry
-            ? `Chapter ${order}${entry.title ? ` (${entry.title})` : ""}\n${entry.summary}`
-            : "";
-        })
-        .filter(Boolean)
-        .join("\n\n")
-        .slice(0, MAX_FULL_PROMPT_CHARS);
+      const cachedSummaries = sliceCompleteLines(
+        indices
+          .map((index) => {
+            const entry = getChapterRecap(bookHash, index);
+            const order = linearChapterOrder(book, index) || (index + 1);
+            return entry
+              ? `Chapter ${order}${entry.title ? ` (${entry.title})` : ""}\n${entry.summary}`
+              : "";
+          })
+          .filter(Boolean)
+          .join("\n\n"),
+        0,
+        MAX_FULL_PROMPT_CHARS,
+      ).text;
       if (cachedSummaries) {
         const result = await runByokChatStream({
           messages: buildFullRecapMessages({

@@ -759,7 +759,8 @@ describe("sanitizeChapter", () => {
     const paged = await sanitizeChapter(html, opts());
     expect(paged.html).toContain('data-reader-image-page="linked"');
     expect(paged.html).toContain('data-reader-image-pages=""');
-    expect(paged.html).toContain("flex: 1; min-height: 0; height: auto !important");
+    expect(paged.html).toContain("flex: 0 1 auto; min-height: 0; height: auto !important");
+    expect(paged.html).toContain("justify-content: center");
     expect(paged.html).toContain("定位至文章");
     const scroll = await sanitizeChapter(html, { ...opts(), settings: { ...DEFAULT_SETTINGS, readingMode: "scroll" } });
     expect(scroll.html).not.toContain("data-reader-image-page=");

@@ -1,10 +1,11 @@
 import { spineItemPath } from "../../core/book";
-import { buildDocument, extractSearchText, type SearchDocument } from "../../core/corpus";
+import { buildDocument, extractVisibleText, parseCorpusDocument, type SearchDocument } from "../../core/corpus";
 import { normalizePath, resolvePath, splitHref } from "../../core/paths";
 import type { SearchResult } from "../../core/search";
 import { compileBookQuery, mayMatchChapter } from "../../core/searchChapterText";
 import { matchesForDocument, resolveChapterHits } from "../../core/searchMatches";
 import type { Book, TocNode } from "../../core/types";
+import { isElement, localNameOf, type XmlElementLike, type XmlNodeLike } from "../../core/xml";
 
 /** Hard spoiler boundary for every local text tool. */
 export interface BookToolScope {
@@ -162,6 +163,277 @@ export function linearChapterCount(book: Book): number {
   return count;
 }
 
+const AI_EXCLUDED_TAGS = new Set(["script", "style", "noscript", "template", "head"]);
+const AI_BLOCK_TAGS = new Set([
+  "address", "article", "aside", "blockquote", "body", "caption", "dd", "div", "dl",
+  "dt", "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6",
+  "header", "hr", "li", "main", "nav", "ol", "p", "pre", "section", "table", "tbody",
+  "td", "tfoot", "th", "thead", "tr", "ul",
+]);
+
+function hasHiddenAttribute(element: XmlElementLike): boolean {
+  const candidate = element as XmlNodeLike & { hasAttribute?: (name: string) => boolean };
+  if (typeof candidate.hasAttribute === "function") {
+    if (candidate.hasAttribute("hidden")) return true;
+  } else {
+    for (let i = 0; i < (element.attributes?.length ?? 0); i += 1) {
+      if (element.attributes?.[i]?.name.toLowerCase() === "hidden") return true;
+    }
+  }
+  return (element.getAttribute("aria-hidden") ?? "").trim().toLowerCase() === "true";
+}
+
+function isAiExcluded(element: XmlElementLike, tag: string): boolean {
+  if (AI_EXCLUDED_TAGS.has(tag)) return true;
+  // Preserve <aside> notes/footnotes for AI context even when visually hidden until tapped (#68).
+  if (tag === "aside") return false;
+  return hasHiddenAttribute(element);
+}
+
+function collectPlainText(node: XmlNodeLike): string {
+  if (node.nodeType === 3) return node.textContent ?? "";
+  if (!isElement(node)) return "";
+  const tag = localNameOf(node).toLowerCase();
+  if (tag === "rp" || isAiExcluded(node, tag)) return "";
+  let text = "";
+  for (let i = 0; i < node.childNodes.length; i += 1) {
+    text += collectPlainText(node.childNodes[i]);
+  }
+  return text;
+}
+
+/**
+ * Format `<ruby>` as `base（annotation）` so AI receives both the base text and
+ * furigana / gloss `<rt>` / `<rtc>` annotations without duplicate `<rp>` parens (#68).
+ */
+function formatRubyElement(ruby: XmlElementLike): string {
+  const segments: Array<{ base: string; rt: string }> = [];
+  let pendingBase = "";
+  const flushBase = () => {
+    if (pendingBase) {
+      segments.push({ base: pendingBase, rt: "" });
+      pendingBase = "";
+    }
+  };
+  for (let i = 0; i < ruby.childNodes.length; i += 1) {
+    const child = ruby.childNodes[i];
+    if (child.nodeType === 3) {
+      pendingBase += child.textContent ?? "";
+      continue;
+    }
+    if (!isElement(child)) continue;
+    const tag = localNameOf(child).toLowerCase();
+    if (tag === "rp" || isAiExcluded(child, tag)) continue;
+    if (tag === "rt" || tag === "rtc") {
+      const annotation = collectPlainText(child).replace(/\s+/gu, " ").trim();
+      if (pendingBase) {
+        segments.push({ base: pendingBase, rt: annotation });
+        pendingBase = "";
+      } else if (annotation) {
+        const last = segments.at(-1);
+        if (last && !last.rt) {
+          last.rt = annotation;
+        } else if (last) {
+          last.rt = `${last.rt} ${annotation}`.trim();
+        } else {
+          segments.push({ base: "", rt: annotation });
+        }
+      }
+      continue;
+    }
+    if (tag === "rb" || tag === "rbc") {
+      flushBase();
+      pendingBase = collectPlainText(child);
+      continue;
+    }
+    pendingBase += collectPlainText(child);
+  }
+  flushBase();
+  return segments
+    .map(({ base, rt }) => {
+      const cleanBase = base.replace(/[ \t\r\n\u00a0]+/g, " ");
+      const trimmedBase = cleanBase.trim();
+      if (!rt || rt === trimmedBase) return cleanBase;
+      if (!trimmedBase) return `（${rt}）`;
+      return `${cleanBase.trimEnd()}（${rt}）`;
+    })
+    .join("");
+}
+
+/**
+ * Extract AI-facing chapter plain text from a parsed XHTML/HTML document (#68):
+ * preserves `<ruby>` base + `<rt>`/`<rtc>` annotations and `<aside>` notes/footnotes
+ * while keeping compact newline-delimited paragraphs.
+ */
+export function extractAiTextFromDocument(root: XmlNodeLike): string {
+  const blocks: string[] = [];
+  let current = "";
+  const flush = (): void => {
+    const cleaned = current
+      .replace(/\r\n?/g, "\n")
+      .split("\n")
+      .map((line) => line.replace(/[ \t\u00a0]+/g, " ").trim())
+      .filter(Boolean)
+      .join(" ");
+    if (cleaned) blocks.push(cleaned);
+    current = "";
+  };
+  const walk = (node: XmlNodeLike): void => {
+    if (node.nodeType === 3) {
+      current += node.textContent ?? "";
+      return;
+    }
+    if (!isElement(node)) return;
+    const tag = localNameOf(node).toLowerCase();
+    if (isAiExcluded(node, tag)) return;
+    if (tag === "ruby") {
+      current += formatRubyElement(node);
+      return;
+    }
+    if (tag === "br" || tag === "hr") {
+      flush();
+      return;
+    }
+    const block = AI_BLOCK_TAGS.has(tag);
+    if (block) flush();
+    for (let i = 0; i < node.childNodes.length; i += 1) {
+      walk(node.childNodes[i]);
+    }
+    if (block) flush();
+  };
+  const documentElement = (root as unknown as { documentElement?: XmlNodeLike }).documentElement;
+  walk(documentElement ?? root);
+  flush();
+  return blocks.join("\n");
+}
+
+export interface LineSliceResult {
+  readonly text: string;
+  readonly charOffset: number;
+  readonly endOffset: number;
+  readonly truncated: boolean;
+}
+
+interface TextLineSpan {
+  readonly start: number;
+  readonly end: number;
+}
+
+function scanLineSpans(text: string): TextLineSpan[] {
+  if (!text) return [];
+  const spans: TextLineSpan[] = [];
+  let start = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    if (text[i] === "\n") {
+      spans.push({ start, end: i });
+      start = i + 1;
+    }
+  }
+  spans.push({ start, end: text.length });
+  return spans;
+}
+
+function findLineIndexAt(spans: readonly TextLineSpan[], offset: number): number {
+  if (spans.length === 0) return -1;
+  const clamped = Math.max(0, Math.min(offset, spans[spans.length - 1]!.end));
+  let lo = 0;
+  let hi = spans.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (spans[mid]!.end < clamped) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+/**
+ * Slice newline-delimited text strictly on complete line boundaries (#68):
+ * never truncates mid-line and always returns at least one complete line.
+ */
+export function sliceCompleteLines(
+  text: string,
+  startOffset = 0,
+  maxChars = 4000,
+  options?: { readonly align?: "start" | "end" },
+): LineSliceResult {
+  if (!text) return { text: "", charOffset: 0, endOffset: 0, truncated: false };
+  const bound = Number.isFinite(maxChars) ? Math.max(1, Math.floor(maxChars)) : 4000;
+  const spans = scanLineSpans(text);
+  if (spans.length === 0) return { text: "", charOffset: 0, endOffset: 0, truncated: false };
+
+  if (options?.align === "end") {
+    const lastIdx = spans.length - 1;
+    let firstIdx = lastIdx;
+    const endOffset = spans[lastIdx]!.end;
+    while (firstIdx > 0 && endOffset - spans[firstIdx - 1]!.start <= bound) {
+      firstIdx -= 1;
+    }
+    const charOffset = spans[firstIdx]!.start;
+    return {
+      text: text.slice(charOffset, endOffset),
+      charOffset,
+      endOffset,
+      truncated: charOffset > 0 || endOffset < text.length,
+    };
+  }
+
+  const safeOffset = Number.isFinite(startOffset) ? Math.max(0, Math.min(text.length, Math.floor(startOffset))) : 0;
+  const firstIdx = findLineIndexAt(spans, safeOffset);
+  const charOffset = spans[firstIdx]!.start;
+  let lastIdx = firstIdx;
+  while (lastIdx + 1 < spans.length && spans[lastIdx + 1]!.end - charOffset <= bound) {
+    lastIdx += 1;
+  }
+  const endOffset = spans[lastIdx]!.end;
+  return {
+    text: text.slice(charOffset, endOffset),
+    charOffset,
+    endOffset,
+    truncated: charOffset > 0 || endOffset < text.length,
+  };
+}
+
+/**
+ * Slice complete lines centered around `anchorOffset` (#68): always keeps the
+ * anchor's full line intact, then adds complete surrounding lines within `maxChars`.
+ */
+export function sliceCompleteLinesAround(
+  text: string,
+  anchorOffset: number,
+  maxChars = 2400,
+): LineSliceResult {
+  if (!text) return { text: "", charOffset: 0, endOffset: 0, truncated: false };
+  const bound = Number.isFinite(maxChars) ? Math.max(1, Math.floor(maxChars)) : 2400;
+  if (text.length <= bound) {
+    return { text, charOffset: 0, endOffset: text.length, truncated: false };
+  }
+  const spans = scanLineSpans(text);
+  const anchorIdx = findLineIndexAt(spans, Number.isFinite(anchorOffset) ? Math.floor(anchorOffset) : 0);
+  let startIdx = anchorIdx;
+  let endIdx = anchorIdx;
+  const anchorLen = spans[anchorIdx]!.end - spans[anchorIdx]!.start;
+  const leadTarget = Math.floor(Math.max(0, bound - anchorLen) * 0.45);
+
+  while (startIdx > 0 && spans[anchorIdx]!.start - spans[startIdx - 1]!.start <= leadTarget) {
+    startIdx -= 1;
+  }
+  while (endIdx + 1 < spans.length && spans[endIdx + 1]!.end - spans[startIdx]!.start <= bound) {
+    endIdx += 1;
+  }
+  while (startIdx > 0 && spans[endIdx]!.end - spans[startIdx - 1]!.start <= bound) {
+    startIdx -= 1;
+  }
+
+  const charOffset = spans[startIdx]!.start;
+  const endOffset = spans[endIdx]!.end;
+  return {
+    text: text.slice(charOffset, endOffset),
+    charOffset,
+    endOffset,
+    truncated: charOffset > 0 || endOffset < text.length,
+  };
+}
+
 /** Compact NUL-separated extracted corpus text so raw XHTML indentation/blank lines never waste LLM tokens. */
 export function compactExtractedText(raw: string): string {
   const blocks = raw
@@ -206,10 +478,11 @@ async function loadChapterTextEntry(book: Book, spineIndex: number): Promise<Cac
     if (!loaded?.data || loaded.data.byteLength === 0) return EMPTY_CHAPTER;
     const source = decodeBytes(loaded.data);
     try {
-      const raw = await extractSearchText(source);
+      const parsed = await parseCorpusDocument(source);
+      const raw = extractVisibleText(parsed);
       return {
         raw,
-        compact: compactExtractedText(raw),
+        compact: extractAiTextFromDocument(parsed),
         doc: buildDocument(raw),
       };
     } catch {
@@ -267,18 +540,47 @@ export function list_chapters(book: Book, maxSpineIndex: number, scope?: BookToo
   return chapters;
 }
 
-function compactOffsetForRawStart(raw: string, rawStart: number): number {
-  if (rawStart <= 0) return 0;
-  return compactExtractedText(raw.slice(0, Math.min(raw.length, rawStart))).length;
+function compactOffsetForRawStart(raw: string, compact: string, rawStart: number, hintText?: string): number {
+  if (rawStart <= 0 || !compact) return 0;
+  const rawCompactPrefixLen = compactExtractedText(raw.slice(0, Math.min(raw.length, rawStart))).length;
+  const rawCompactTotalLen = Math.max(1, compactExtractedText(raw).length);
+  const estimated = Math.max(0, Math.min(compact.length, Math.round((rawCompactPrefixLen / rawCompactTotalLen) * compact.length)));
+  const cleanHint = hintText?.replace(/\s+/gu, " ").trim() ?? "";
+  if (cleanHint.length >= 2) {
+    const probe = cleanHint.slice(0, Math.min(cleanHint.length, 32));
+    let bestPos = -1;
+    let bestDist = Number.POSITIVE_INFINITY;
+    let from = 0;
+    while (from < compact.length) {
+      const idx = compact.indexOf(probe, from);
+      if (idx < 0) break;
+      const dist = Math.abs(idx - estimated);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestPos = idx;
+      }
+      from = idx + 1;
+    }
+    if (bestPos >= 0) return bestPos;
+  }
+  return estimated;
 }
 
-function rawStartForCompactOffset(raw: string, targetCompactOffset: number): number {
+function stripInlineRubyParens(text: string): string {
+  return text.replace(/（[^（）\n]{1,40}）/gu, "");
+}
+
+function rawStartForCompactOffset(raw: string, compact: string, targetCompactOffset: number): number {
   if (targetCompactOffset <= 0 || !raw) return 0;
+  const clamped = Math.max(0, Math.min(compact.length, Math.floor(targetCompactOffset)));
+  const ratio = compact.length > 0 ? clamped / compact.length : 0;
+  const rawCompactTotal = compactExtractedText(raw).length;
+  const targetRawCompact = Math.round(ratio * rawCompactTotal);
   let lo = 0;
   let hi = raw.length;
   while (lo < hi) {
     const mid = (lo + hi) >> 1;
-    if (compactExtractedText(raw.slice(0, mid)).length < targetCompactOffset) {
+    if (compactExtractedText(raw.slice(0, mid)).length < targetRawCompact) {
       lo = mid + 1;
     } else {
       hi = mid;
@@ -542,7 +844,7 @@ export async function buildSliceSearchResult(
       const found = matchesForDocument(entry.doc, compiled, spineIndex, chapterPath, chapterTitle, 8);
       if (found.length > 0) {
         if (charOffset > 0) {
-          const targetRaw = rawStartForCompactOffset(entry.raw, charOffset);
+          const targetRaw = rawStartForCompactOffset(entry.raw, entry.compact, charOffset);
           return [...found].sort(
             (a, b) => Math.abs(a.originalRange.start - targetRaw) - Math.abs(b.originalRange.start - targetRaw),
           )[0] ?? found[0];
@@ -551,7 +853,7 @@ export async function buildSliceSearchResult(
       }
     }
   }
-  const rawOffset = rawStartForCompactOffset(entry.raw, charOffset);
+  const rawOffset = rawStartForCompactOffset(entry.raw, entry.compact, charOffset);
   return searchResultAtRawOffset(spineIndex, chapterPath, chapterTitle, entry.raw, rawOffset);
 }
 
@@ -639,7 +941,7 @@ export async function search_book_multi(
       totalOccurrences * 2 +
       titleMatches * 6;
     const charOffset = bestMatch
-      ? compactOffsetForRawStart(entry.raw, bestMatch.originalRange.start)
+      ? compactOffsetForRawStart(entry.raw, entry.compact, bestMatch.originalRange.start, bestMatch.matchedText)
       : 0;
     hits.push({
       spineIndex: index,
@@ -689,7 +991,7 @@ export async function search_book(
     const best = bodyMatches[0] ?? chapterLeadingSearchResult(index, chapterPath, title, entry.raw);
     const score = (titleMatched ? 4 : 0) + (bodyMatches.length > 0 ? 8 + bodyMatches.length * 2 : 0);
     const charOffset = bodyMatches[0]
-      ? compactOffsetForRawStart(entry.raw, bodyMatches[0].originalRange.start)
+      ? compactOffsetForRawStart(entry.raw, entry.compact, bodyMatches[0].originalRange.start, bodyMatches[0].matchedText)
       : 0;
     hits.push({
       spineIndex: index,
@@ -749,17 +1051,22 @@ export async function resolveCitationSearchResult(
     .filter((line) => line.length >= 2)
     .sort((a, b) => b.length - a.length);
   for (const line of lines.slice(0, 3)) {
-    const phrase = line.slice(0, Math.min(line.length, 32)).trim();
-    const compiled = compileBookQuery(phrase);
-    if (compiled.phrase && mayMatchChapter(entry.doc.normalized, compiled)) {
-      const found = matchesForDocument(entry.doc, compiled, citation.spineIndex, chapterPath, chapterTitle, 8);
-      const picked = pickClosest(found);
-      if (picked) return picked;
+    const candidates = [line];
+    const strippedRuby = stripInlineRubyParens(line).trim();
+    if (strippedRuby.length >= 2 && strippedRuby !== line) candidates.push(strippedRuby);
+    for (const candidate of candidates) {
+      const phrase = candidate.slice(0, Math.min(candidate.length, 32)).trim();
+      const compiled = compileBookQuery(phrase);
+      if (compiled.phrase && mayMatchChapter(entry.doc.normalized, compiled)) {
+        const found = matchesForDocument(entry.doc, compiled, citation.spineIndex, chapterPath, chapterTitle, 8);
+        const picked = pickClosest(found);
+        if (picked) return picked;
+      }
     }
   }
 
   if (citation.charOffset > 0) {
-    const rawOffset = rawStartForCompactOffset(entry.raw, citation.charOffset);
+    const rawOffset = rawStartForCompactOffset(entry.raw, entry.compact, citation.charOffset);
     const byOffset = searchResultAtRawOffset(citation.spineIndex, chapterPath, chapterTitle, entry.raw, rawOffset);
     if (byOffset) return byOffset;
   }
@@ -773,33 +1080,35 @@ export async function read_chapter_text(book: Book, spineIndex: number, scope?: 
   return (await loadChapterTextEntry(book, spineIndex)).compact;
 }
 
-/** Read a bounded slice of chapter plain text for grounding or recap work. */
+/** Read a bounded, complete-line slice of chapter plain text for grounding or recap work (#68). */
 export async function read_chapter_slice(
   book: Book,
   spineIndex: number,
   charOffset = 0,
   maxChars = 4000,
   scope?: BookToolScope,
+  options?: { readonly align?: "start" | "end"; readonly centerAround?: boolean },
 ): Promise<ChapterSlice> {
   assertChapterAllowed(book, spineIndex, scope);
   const plain = (await loadChapterTextEntry(book, spineIndex)).compact;
-  const offset = Number.isFinite(charOffset) ? Math.max(0, Math.min(plain.length, Math.floor(charOffset))) : 0;
   const bound = Number.isFinite(maxChars) ? Math.max(1, Math.min(20_000, Math.floor(maxChars))) : 4000;
-  const text = plain.slice(offset, offset + bound);
+  const sliced = options?.centerAround
+    ? sliceCompleteLinesAround(plain, charOffset, bound)
+    : sliceCompleteLines(plain, charOffset, bound, { align: options?.align });
   return {
     spineIndex,
     chapterTitle: chapterTitleAt(book, spineIndex),
-    text,
-    charOffset: offset,
+    text: sliced.text,
+    charOffset: sliced.charOffset,
     charCount: plain.length,
-    truncated: offset + text.length < plain.length,
+    truncated: sliced.truncated,
   };
 }
 
 /**
- * Read a bounded slice centered around a user's selected passage inside the
- * current chapter so selection-explain prompts always include the true
- * surrounding paragraphs even deep inside long chapters.
+ * Read a bounded, complete-line slice centered around a user's selected passage
+ * inside the current chapter so selection-explain prompts always include intact
+ * surrounding paragraphs even deep inside long chapters (#68).
  */
 export async function read_chapter_context_around_selection(
   book: Book,
@@ -839,23 +1148,26 @@ export async function read_chapter_context_around_selection(
         if (compiled.phrase && mayMatchChapter(entry.doc.normalized, compiled)) {
           const found = matchesForDocument(entry.doc, compiled, spineIndex, chapterPath, "", 1);
           if (found[0]) {
-            matchCompactOffset = compactOffsetForRawStart(entry.raw, found[0].originalRange.start);
+            matchCompactOffset = compactOffsetForRawStart(
+              entry.raw,
+              plain,
+              found[0].originalRange.start,
+              found[0].matchedText,
+            );
           }
         }
       }
     }
   }
-  const lead = Math.floor(bound * 0.45);
-  const start = matchCompactOffset >= 0
-    ? Math.max(0, Math.min(plain.length - bound, matchCompactOffset - lead))
-    : 0;
-  const text = plain.slice(start, start + bound);
+  const sliced = matchCompactOffset >= 0
+    ? sliceCompleteLinesAround(plain, matchCompactOffset, bound)
+    : sliceCompleteLines(plain, 0, bound);
   return {
     spineIndex,
     chapterTitle: chapterTitleAt(book, spineIndex),
-    text,
-    charOffset: start,
+    text: sliced.text,
+    charOffset: sliced.charOffset,
     charCount: plain.length,
-    truncated: start > 0 || start + text.length < plain.length,
+    truncated: sliced.truncated,
   };
 }
