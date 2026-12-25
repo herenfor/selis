@@ -2,6 +2,11 @@ import { defineMessages } from "../defineMessages";
 
 /** Release note bullets, referenced by version in config/releaseNotes. */
 export const releaseNotes = defineMessages("releaseNotes", {
+  "releaseNotes.0.4.35.mobilePageTurnFluidity": "深度优化移动端与触控翻页流畅度与跟手体验：改用原生合成器缓动曲线并同步时间轴消除松手停滞，全程锁定 120Hz 原生刷新率；翻页收尾实现零顿挫缓落到位，并将窗口重居中延后至静止空闲期执行；触控单页采用 K=3 轻量合成窗口，平板双页保持 K=5 窗口以兼顾连续翻页零白边与低显存占用。",
+  "releaseNotes.0.4.35.verticalSpreadPagination": "完善竖排书籍分页与双页排版支持（日版／台版竖排 EPUB）：横屏与平板双页新增标准竖排双页（見開き）分页，宽屏单页自动居中排布；增强紧凑行高与自定义边距下的页缝切分稳定性，并打通竖排跨章 120Hz 无缝翻页衔接。",
+  "releaseNotes.0.4.35.resumeCardMorph": "重做书架顶部「继续阅读」卡片展开与收起动效：以纯 GPU 三段式共享元素变形驱动封面缩放、标题位移与背景过渡（全程 120Hz 无闪烁），并统一手机端紧凑模式与平板端胶囊按钮排版对齐。",
+  "releaseNotes.0.4.35.windowsInstallerIdentity": "将 Windows 安装程序产品身份正式切换为 SeLis：安装／卸载向导、默认安装目录（%LOCALAPPDATA%\\SeLis）、程序属性与快捷方式全面统一显示 SeLis，内置自动平滑迁移钩子在升级后无缝清理旧版 EPUB Reader 安装残留并 100% 保留原有书架、阅读进度与凭据；同步将 Android 更新下载通知标题统一为 SeLis。",
+
   "releaseNotes.0.4.34.joinedSpreadAnimation": "重构双页跨章拼接屏与转场动画状态机：彻底修复首次切入跨章拼接页时仅单半页播放动画、快速连翻跨章出现短暂半屏留白，以及彩页并排组后跨章衔接卡死的问题；支持两半页同帧整体平移并完整保留伴随页交互。",
   "releaseNotes.0.4.34.dynamicIslandAndColorCaption": "修复桌面端灵动岛进度条与彩页链接排版问题（#67）：鼠标离开底栏或滑出窗口后立即收起、窄窗与宽屏下均不再与返回历史胶囊重叠、自动避让底部章节链接与脚注且保持底边稳定触发；同时修复彩页附带跳转说明文字被压至页面最底端的问题（现紧贴图片下方居中排布）。",
   "releaseNotes.0.4.34.aiAssistantBubbleAndContext": "修复 AI 阅读助手消息气泡与正文上下文抽取问题（#66、#68）：修复长回答气泡高度计算异常导致的文字向下溢出；重构传给 AI 的章节文本抽取逻辑，按完整行与句界切分防止行内截断与片段重复，保留 Ruby 注音为「正文（注音）」并补全 EPUB 脚注内容。",

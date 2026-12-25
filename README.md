@@ -93,7 +93,7 @@ Every release is published on [**GitHub Releases**](https://github.com/herenfor/
 
 | Format | Scope and Core Capabilities |
 | :--- | :--- |
-| **EPUB 2 / 3** | Reflowable & fixed-layout (`pre-paginated`), commercial font deobfuscation, embedded audio/video, RTL progression, experimental vertical writing mode (with force-horizontal toggle), consecutive single-image spread pairing, nonstandard structure diagnostics, and DRM notices |
+| **EPUB 2 / 3** | Reflowable & fixed-layout (`pre-paginated`), commercial font deobfuscation, embedded audio/video, RTL progression, vertical writing mode with single & two-page spread pagination (plus force-horizontal toggle), consecutive single-image spread pairing, nonstandard structure diagnostics, and DRM notices |
 | **AZW3 (KF8)** | Native offline parsing with full access to `Aa` live typography, contents drawer, full-text search, highlights/notes, and bookmark ribbons |
 | **FB2** | Native FictionBook parsing with chapter navigation, inline illustrations, and footnote popovers |
 | **TXT** | Auto-detection and manual selection for UTF-8, UTF-16, GB18030/GBK, Big5, and legacy encodings; automatic chapter extraction, paragraph indent and full-justification toggles, leaving source files untouched |
