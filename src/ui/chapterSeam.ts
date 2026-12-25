@@ -11,10 +11,10 @@
  */
 import { holdInteractionBusy } from "../platform/cloudSyncActivity";
 import {
+  buildSettleMotionKeyframes,
   desktopSettlePlan,
   PageMotionSession,
   settlePlan,
-  settleProgress,
   type InterruptResult,
   type MotionSample,
   type PageMotionDriver,
@@ -22,12 +22,11 @@ import {
 } from "../render/pageMotion";
 import { pageAxisSign, type PageProgression } from "../render/pagedDirection";
 import { expediteChapterHandoff } from "../render/chapterHandoffMotion";
-import { DESKTOP_CUBIC_CSS_EASING, highRefreshKeyframeCount } from "../features/paged-reader/gesturePhysics";
 import { surfaceBackground } from "./readerSurfaceBackground";
 
 /** A cross-layer discrete handoff leaves time for display promotion within 200ms. */
 const HANDOFF_SETTLE_MS = 150;
-const MAX_SETTLE_MS = 420;
+const MAX_SETTLE_MS = 560;
 const SETTLE_GRACE_MS = 50;
 /** Time for the host to acknowledge a cross-layer chapter request, not to lay it out. */
 export const LAYER_COMMIT_BUDGET_MS = 200;
@@ -143,34 +142,25 @@ export class ChapterSeamDriver implements PageMotionDriver {
       done();
       return;
     }
-    const nativeEasing = plan.cssEasing ?? (plan.curve === "ease-out-cubic" ? DESKTOP_CUBIC_CSS_EASING : null);
-    const useNativeTwoFrame = nativeEasing !== null;
+    const { samples, timing } = buildSettleMotionKeyframes(from, position, plan);
     const frames: Keyframe[][] = this.screens.map(() => []);
     const shadowFrames: Keyframe[] = [];
-    const steps = useNativeTwoFrame ? 1 : highRefreshKeyframeCount(plan.durationMs);
-    for (let k = 0; k <= steps; k++) {
-      const progress = useNativeTwoFrame ? k : settleProgress(plan, k / steps);
-      const at = from + (position - from) * progress;
-      const offset = useNativeTwoFrame ? undefined : k / steps;
+    for (const sample of samples) {
       this.screens.forEach((_, index) => {
         const frame: Keyframe = this.cover && index === this.target
           ? { transform: this.transform(index, index * this.width) }
-          : { transform: this.transform(index, at) };
-        if (offset !== undefined) frame.offset = offset;
+          : { transform: this.transform(index, sample.position) };
+        if (sample.offset !== undefined) frame.offset = sample.offset;
+        if (sample.easing !== undefined) frame.easing = sample.easing;
         frames[index].push(frame);
       });
       if (this.coverShadowEl) {
-        const frame: Keyframe = { transform: this.shadowTransform(at) };
-        if (offset !== undefined) frame.offset = offset;
+        const frame: Keyframe = { transform: this.shadowTransform(sample.position) };
+        if (sample.offset !== undefined) frame.offset = sample.offset;
+        if (sample.easing !== undefined) frame.easing = sample.easing;
         shadowFrames.push(frame);
       }
     }
-    const timing: KeyframeAnimationOptions = {
-      duration: plan.durationMs,
-      easing: nativeEasing ?? "linear",
-      fill: "both",
-      ...(plan.delayMs ? { delay: plan.delayMs } : {}),
-    };
     const animations: Animation[] = [];
     try {
       // 同一任务内创建并绑定同一 timeline startTime：各段动画同帧起步，零 pending 重复帧。

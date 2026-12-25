@@ -4,6 +4,7 @@ import {
   computeReleaseVelocity,
   createCompositorSettlePlan,
   createSpringSettlePlan,
+  evaluateCompositorStops,
   evaluateCubicBezier,
   evaluateSpringProgress,
   highRefreshKeyframeCount,
@@ -116,43 +117,70 @@ describe("gesturePhysics: critically damped spring solver", () => {
   });
 });
 
-describe("gesturePhysics: native 2-keyframe compositor cubic-bezier solver", () => {
-  it("uses silky ~340ms gentle-start bezier for touch taps and stationary snap-backs", () => {
+describe("gesturePhysics: native compositor zero-jerk slow-landing cubic-bezier solver", () => {
+  it("uses silky zero-jerk ~440ms slow-landing bezier for touch taps and scales gently on tablets", () => {
     const tap = createCompositorSettlePlan(384, null, 384);
-    expect(tap.durationMs).toBe(340);
+    expect(tap.durationMs).toBe(440);
     expect(tap.cssEasing).toBe(TOUCH_TAP_CSS_EASING);
+    expect(tap.bezier.y1).toBe(1);
+    expect(tap.bezier.y2).toBe(1);
     expect(tap.delayMs).toBe(0);
-    // Gentle launch (not a harsh 58px frame-1 snap): first 8.33ms frame stays <= 15px
-    const frame1Px = 384 * evaluateCubicBezier(tap.bezier, 8.333 / tap.durationMs);
-    expect(frame1Px).toBeGreaterThan(6);
-    expect(frame1Px).toBeLessThan(16);
+    // Final 10% glides in gently (>240ms) with virtually zero final-frame delta
+    const p50 = evaluateCubicBezier(tap.bezier, 0.5);
+    expect(p50).toBeGreaterThan(0.92);
+    const lastFramePx = 384 * (1 - evaluateCubicBezier(tap.bezier, (tap.durationMs - 8.333) / tap.durationMs));
+    expect(lastFramePx).toBeLessThan(0.05);
+
+    // Wide tablet spreads gently extend duration (~493ms at 1205px) so pixel landing speed stays feathery
+    const tabletTap = createCompositorSettlePlan(1205, null, 1205);
+    expect(tabletTap.durationMs).toBeGreaterThan(470);
+    expect(tabletTap.durationMs).toBeLessThanOrEqual(520);
+
     expect(createCompositorSettlePlan(0.3, 2).durationMs).toBe(0);
-    expect(createCompositorSettlePlan(80, 0, 384).durationMs).toBeLessThan(220);
+    expect(createCompositorSettlePlan(80, 0, 384).durationMs).toBeLessThan(270);
   });
 
-  it("matches release velocity accurately, stays monotonic with zero overshoot, and keeps calm viscous pacing", () => {
-    const eps = 1e-5;
-    for (const [distance, velocity] of [
-      [208, 0.5],
-      [230, 0.8],
-      [220, 1.3],
-      [240, 2.0],
-      [264, 3.0],
-      [-300, -5.0],
-      [80, 1.5],
+  it("matches release velocity accurately, stays monotonic with zero overshoot, and guarantees zero landing jerk across slow & fast drags", () => {
+    const eps = 1e-4;
+    const evalPlan = (plan: ReturnType<typeof createCompositorSettlePlan>, u: number) =>
+      plan.stops ? evaluateCompositorStops(plan.stops, u) : evaluateCubicBezier(plan.bezier, u);
+
+    for (const [distance, velocity, span] of [
+      [208, 0.5, 384],
+      [230, 0.8, 384],
+      [220, 1.3, 384],
+      [240, 2.0, 384],
+      [264, 3.0, 384],
+      [-300, -5.0, 384],
+      [80, 1.5, 384],
+      [600, 0.75, 1205],
+      [600, 2.0, 1205],
     ] as const) {
-      const plan = createCompositorSettlePlan(distance, velocity, 384);
-      expect(plan.durationMs).toBeGreaterThanOrEqual(180);
-      expect(plan.durationMs).toBeLessThanOrEqual(390);
+      const plan = createCompositorSettlePlan(distance, velocity, span);
+      expect(plan.durationMs).toBeGreaterThanOrEqual(230);
+      expect(plan.durationMs).toBeLessThanOrEqual(550);
       expect(plan.delayMs).toBe(0);
       expect(plan.cssEasing).toMatch(/^cubic-bezier\(/);
-      const initSpeed = (Math.abs(distance) * evaluateCubicBezier(plan.bezier, eps)) / (eps * plan.durationMs);
+      // Tail segment ALWAYS has y1 = 1 and y2 = 1 => zero velocity AND zero braking deceleration at t = 1
+      expect(plan.bezier.y1).toBe(1);
+      expect(plan.bezier.y2).toBe(1);
+
+      const initSpeed = (Math.abs(distance) * evalPlan(plan, eps)) / (eps * plan.durationMs);
       expect(initSpeed).toBeCloseTo(Math.abs(velocity), 1);
-      const endSpeed = (Math.abs(distance) * (1 - evaluateCubicBezier(plan.bezier, 1 - eps))) / (eps * plan.durationMs);
-      expect(endSpeed).toBeLessThan(0.01);
+
+      const endSpeed = (Math.abs(distance) * (1 - evalPlan(plan, 1 - eps))) / (eps * plan.durationMs);
+      expect(endSpeed).toBeLessThan(0.002);
+
+      // Finite-difference landing deceleration must be near zero (no hard brake hitch)
+      const p1 = evalPlan(plan, 1);
+      const p2 = evalPlan(plan, 1 - eps);
+      const p3 = evalPlan(plan, 1 - 2 * eps);
+      const endAccelPxPerMs2 = Math.abs(distance) * Math.abs(p1 - 2 * p2 + p3) / ((eps * plan.durationMs) ** 2);
+      expect(endAccelPxPerMs2).toBeLessThan(1e-4);
+
       let prev = 0;
       for (let i = 1; i <= 100; i++) {
-        const p = evaluateCubicBezier(plan.bezier, i / 100);
+        const p = evalPlan(plan, i / 100);
         expect(p).toBeGreaterThanOrEqual(prev);
         expect(p).toBeLessThanOrEqual(1);
         prev = p;

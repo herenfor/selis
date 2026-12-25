@@ -10,8 +10,11 @@ import { readSnapPosition } from "./nativeSnapPosition";
 import {
   createCompositorSettlePlan,
   DESKTOP_CUBIC_CSS_EASING,
+  evaluateCompositorStops,
   evaluateCubicBezier,
   evaluateSpringProgress,
+  highRefreshKeyframeCount,
+  type CompositorKeyframeStop,
   type CubicBezierTuple,
   type SpringPlan,
 } from "../features/paged-reader/gesturePhysics";
@@ -38,6 +41,8 @@ export interface SettlePlan {
   readonly bezier?: CubicBezierTuple;
   /** WAAPI 2 关键帧原生缓动字符串（存在时直接交由合成器线程插值，无需采样线性关键帧）。 */
   readonly cssEasing?: string;
+  /** 慢拖场景的 3 关键帧两段原生合成器曲线（每段自带独立 cubic-bezier，终点零顿挫）。 */
+  readonly stops?: readonly CompositorKeyframeStop[];
   /** 可选 WAAPI 负延迟（ms）：顺向松手时跳过已绘制的松手同帧，消除 1–2 帧起跑卡顿。 */
   readonly delayMs?: number;
 }
@@ -106,7 +111,56 @@ export function settlePlan(distance: number, velocity: number | null, span?: num
     curve: "bezier",
     bezier: compositor.bezier,
     cssEasing: compositor.cssEasing,
+    ...(compositor.stops ? { stops: compositor.stops } : {}),
     ...(compositor.delayMs ? { delayMs: compositor.delayMs } : {}),
+  };
+}
+
+export interface SettledKeyframeSample {
+  readonly position: number;
+  readonly offset?: number;
+  readonly easing?: string;
+}
+
+/**
+ * 统一构造 WAAPI 关键帧与 timing（供 TransformPageMotion / ChapterSeam / CoverPageMotion 共用）：
+ * - 3 关键帧两段原生贝塞尔（慢拖零顿挫）
+ * - 2 关键帧单段原生贝塞尔（点按/常规快滑/桌面）
+ * - 兼容显式构造的弹簧或 matched-ease 计划
+ */
+export function buildSettleMotionKeyframes(
+  from: number,
+  to: number,
+  plan: SettlePlan,
+): { readonly samples: SettledKeyframeSample[]; readonly timing: KeyframeAnimationOptions } {
+  const delayPart = plan.delayMs ? { delay: plan.delayMs } : {};
+  if (plan.stops && plan.stops.length > 2) {
+    const samples: SettledKeyframeSample[] = plan.stops.map((stop) => ({
+      position: from + (to - from) * stop.progress,
+      offset: stop.offset,
+      ...(stop.cssEasing ? { easing: stop.cssEasing } : {}),
+    }));
+    return {
+      samples,
+      timing: { duration: plan.durationMs, easing: "linear", fill: "both", ...delayPart },
+    };
+  }
+  const nativeEasing = plan.cssEasing ?? (plan.curve === "ease-out-cubic" ? DESKTOP_CUBIC_CSS_EASING : null);
+  if (nativeEasing !== null) {
+    return {
+      samples: [{ position: from }, { position: to }],
+      timing: { duration: plan.durationMs, easing: nativeEasing, fill: "both", ...delayPart },
+    };
+  }
+  const segments = highRefreshKeyframeCount(plan.durationMs);
+  const samples: SettledKeyframeSample[] = [];
+  for (let k = 0; k <= segments; k++) {
+    const progress = settleProgress(plan, k / segments);
+    samples.push({ position: from + (to - from) * progress, offset: k / segments });
+  }
+  return {
+    samples,
+    timing: { duration: plan.durationMs, easing: "linear", fill: "both", ...delayPart },
   };
 }
 
@@ -114,6 +168,7 @@ export function settlePlan(distance: number, velocity: number | null, span?: num
 export function settleProgress(plan: SettlePlan, t: number): number {
   if (plan.durationMs <= 0) return 1;
   const clamped = Math.max(0, Math.min(1, t));
+  if (plan.stops && plan.stops.length > 2) return evaluateCompositorStops(plan.stops, clamped);
   if (plan.curve === "bezier" && plan.bezier) return evaluateCubicBezier(plan.bezier, clamped);
   if (plan.curve === "spring" && plan.spring) return evaluateSpringProgress(plan.spring, clamped);
   if (plan.curve === "ease-out-cubic") return 1 - (1 - clamped) ** 3;

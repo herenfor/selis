@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { TransformPageMotion } from "./transformPageMotion";
 import { desktopSettlePlan, settlePlan } from "./pageMotion";
 
@@ -477,38 +477,71 @@ describe("transform page motion driver", () => {
     expect(viewer.scrollLeft).toBe(step);
   });
 
-  it("touch uses 3-screen window, native 2-keyframe cubic-bezier + synced startTime, and recenters at window edge", async () => {
+  it("touch uses 3-screen window, native cubic-bezier + synced startTime, zero landing-frame scrollLeft hitch, and quiet idle recenter", async () => {
+    vi.useFakeTimers();
+    try {
+      const viewer = fakeViewer();
+      viewer.scrollLeft = 200;
+      const faults: unknown[] = [];
+      const driver = new TransformPageMotion(
+        viewer as unknown as HTMLElement,
+        { ...layout, windowScreens: 3 },
+        200,
+        (error) => faults.push(error),
+      );
+      driver.write(200);
+      expect(viewer.clientWidth).toBe(300);
+      expect(driver.windowScroll).toBe(100); // covers [100, 200, 300]
+
+      // Forward drag release to page 3 (300): uses 2-keyframe native bezier + synced timeline startTime, zero scrollLeft shift.
+      viewer.events.length = 0;
+      const release = settlePlan(80, 1.5, 100);
+      driver.write(220);
+      driver.animateTo(300, release, () => driver.holdSettledAt(300));
+      expect(viewer.animations).toHaveLength(1);
+      expect(viewer.animations[0].frames).toHaveLength(2);
+      expect(viewer.animations[0].options?.easing).toMatch(/^cubic-bezier\(/);
+      expect(viewer.animations[0].startTime).toBe(1234.5);
+      expect(viewer.events.filter((e) => e.startsWith("scrollLeft="))).toEqual([]);
+
+      // On settle at window edge (300), landing frame performs ZERO scrollLeft jump (eliminates end-of-turn hitch).
+      viewer.animations[0].resolve();
+      await Promise.resolve();
+      expect(driver.active).toBe(true);
+      expect(driver.windowScroll).toBe(100);
+      expect(driver.read().position).toBe(300);
+      expect(viewer.events.filter((e) => e.startsWith("scrollLeft="))).toEqual([]);
+
+      // After 140ms quiet idle, window recenters silently to [200, 300, 400] without geometry teardown.
+      vi.advanceTimersByTime(150);
+      expect(driver.windowScroll).toBe(200);
+      expect(driver.read().position).toBe(300);
+      expect(viewer.events.filter((e) => /(?:width|column-count|margin-left)=/.test(e))).toEqual([]);
+      expect(faults).toEqual([]);
+      driver.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("slow drag releases emit 3-keyframe C1-continuous zero-jerk native compositor segments", () => {
     const viewer = fakeViewer();
     viewer.scrollLeft = 200;
-    const faults: unknown[] = [];
     const driver = new TransformPageMotion(
       viewer as unknown as HTMLElement,
       { ...layout, windowScreens: 3 },
       200,
-      (error) => faults.push(error),
+      (error) => { throw error; },
     );
     driver.write(200);
-    expect(viewer.clientWidth).toBe(300);
-    expect(driver.windowScroll).toBe(100); // covers [100, 200, 300]
-
-    // Forward drag release to page 3 (300): uses 2-keyframe native bezier + synced timeline startTime, zero scrollLeft shift.
-    viewer.events.length = 0;
-    const release = settlePlan(80, 1.5, 100);
-    driver.write(220);
-    driver.animateTo(300, release, () => driver.holdSettledAt(300));
+    const slowRelease = settlePlan(600, 0.75, 1205);
+    expect(slowRelease.stops).toHaveLength(3);
+    driver.animateTo(300, slowRelease, () => {});
     expect(viewer.animations).toHaveLength(1);
-    expect(viewer.animations[0].frames).toHaveLength(2);
-    expect(viewer.animations[0].options?.easing).toMatch(/^cubic-bezier\(/);
-    expect(viewer.animations[0].startTime).toBe(1234.5);
-    expect(viewer.events.filter((e) => e.startsWith("scrollLeft="))).toEqual([]);
-
-    // On settle at window edge (300), holdSettledAt atomically recenters window to [200, 300, 400] without geometry teardown.
-    viewer.animations[0].resolve();
-    await Promise.resolve();
-    expect(driver.active).toBe(true);
-    expect(driver.windowScroll).toBe(200);
-    expect(driver.read().position).toBe(300);
-    expect(viewer.events.filter((e) => /(?:width|column-count|margin-left)=/.test(e))).toEqual([]);
-    expect(faults).toEqual([]);
+    expect(viewer.animations[0].frames).toHaveLength(3);
+    expect(viewer.animations[0].frames[0].easing).toMatch(/^cubic-bezier\(/);
+    expect(viewer.animations[0].frames[1].easing).toBe("cubic-bezier(0.32, 1, 0.46, 1)");
+    expect(viewer.animations[0].options?.easing).toBe("linear");
+    driver.dispose();
   });
 });

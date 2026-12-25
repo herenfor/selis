@@ -12,11 +12,10 @@
  *    以及连续快速翻页时原地复用克隆层（零重复克隆）。
  */
 import type { InterruptResult, MotionSample, SettlePlan } from "../../render/pageMotion";
-import { settleProgress } from "../../render/pageMotion";
+import { buildSettleMotionKeyframes } from "../../render/pageMotion";
 import { pageAxisSign, writePageScroll, type PageProgression } from "../../render/pagedDirection";
 import { expediteChapterHandoff } from "../../render/chapterHandoffMotion";
 import type { MotionCompanion, PageMotionSurfaceDriver } from "../../render/transformPageMotion";
-import { DESKTOP_CUBIC_CSS_EASING, highRefreshKeyframeCount } from "./gesturePhysics";
 
 const COVER_LAYER_ATTR = "data-reader-cover-layer";
 const COVER_SHADOW_ATTR = "data-reader-cover-shadow";
@@ -235,33 +234,16 @@ export class CoverPageMotion implements PageMotionSurfaceDriver {
       return;
     }
 
-    const nativeEasing = plan.cssEasing ?? (plan.curve === "ease-out-cubic" ? DESKTOP_CUBIC_CSS_EASING : null);
-    const useNativeTwoFrame = nativeEasing !== null;
-    const keyframeSegments = useNativeTwoFrame ? 1 : highRefreshKeyframeCount(plan.durationMs);
-    const frames: Keyframe[] = [];
-    if (useNativeTwoFrame) {
-      frames.push(
-        { transform: this.transformFor(turn.origin, from) },
-        { transform: this.transformFor(turn.origin, to) },
-      );
-    } else {
-      for (let k = 0; k <= keyframeSegments; k++) {
-        const progress = settleProgress(plan, k / keyframeSegments);
-        frames.push({
-          transform: this.transformFor(turn.origin, from + (to - from) * progress),
-          offset: k / keyframeSegments,
-        });
-      }
-    }
+    const { samples, timing } = buildSettleMotionKeyframes(from, to, plan);
+    const frames: Keyframe[] = samples.map((sample) => ({
+      transform: this.transformFor(turn.origin, sample.position),
+      ...(sample.offset === undefined ? {} : { offset: sample.offset }),
+      ...(sample.easing === undefined ? {} : { easing: sample.easing }),
+    }));
 
     let animation: Animation;
     try {
-      animation = turn.layer.animate(frames, {
-        duration: plan.durationMs,
-        easing: nativeEasing ?? "linear",
-        fill: "both",
-        ...(plan.delayMs ? { delay: plan.delayMs } : {}),
-      });
+      animation = turn.layer.animate(frames, timing);
       const timelineNow = animation.timeline?.currentTime;
       if (typeof timelineNow === "number" && Number.isFinite(timelineNow)) {
         animation.startTime = timelineNow;

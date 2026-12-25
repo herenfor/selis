@@ -182,25 +182,46 @@ export interface CubicBezierTuple {
   readonly y2: number;
 }
 
+export interface CompositorKeyframeStop {
+  /** Normalized time offset in [0, 1]. */
+  readonly offset: number;
+  /** Normalized progress in [0, 1]. */
+  readonly progress: number;
+  /** Cubic-bezier easing for the segment starting at this stop (omitted on final stop). */
+  readonly bezier?: CubicBezierTuple;
+  readonly cssEasing?: string;
+}
+
 export interface CompositorSettlePlan {
   readonly durationMs: number;
   readonly bezier: CubicBezierTuple;
   readonly cssEasing: string;
+  /** Optional 3-stop (2-segment) C¹-continuous compositor curve for slow drags with zero landing jerk. */
+  readonly stops?: readonly CompositorKeyframeStop[];
   /** Optional negative WAAPI delay (ms) to avoid duplicating the release frame when continuing a drag. */
   readonly delayMs: number;
   /** Effective forward release speed (px/ms) matched at t=0. */
   readonly alongSpeedPxPerMs: number;
 }
 
-/** Silky Apple-Books-grade ease curve for zero-velocity touch taps and stationary snap-backs. */
-export const TOUCH_TAP_BEZIER: CubicBezierTuple = { x1: 0.25, y1: 0.25, x2: 0.2, y2: 1 };
-export const TOUCH_TAP_CSS_EASING = "cubic-bezier(0.25, 0.25, 0.2, 1)";
+/**
+ * Zero-jerk (y1 = 1, y2 = 1 => y'(1) = 0 AND y''(1) = 0) silky slow-landing curve
+ * for touch taps and stationary snap-backs: calm launch (~29px/f on 384px phone),
+ * long asymptotic feather-soft final glide (~265–300ms for the last 10%), zero braking hitch.
+ */
+export const TOUCH_TAP_BEZIER: CubicBezierTuple = { x1: 0.24, y1: 1, x2: 0.38, y2: 1 };
+export const TOUCH_TAP_CSS_EASING = "cubic-bezier(0.24, 1, 0.38, 1)";
 /** Exact easeOutCubic in CSS cubic-bezier form for desktop click/key/wheel turns. */
 export const DESKTOP_CUBIC_CSS_EASING = "cubic-bezier(0.3333333333, 1, 0.6666666667, 1)";
-export const TOUCH_SETTLE_MIN_MS = 180;
-export const TOUCH_SETTLE_MAX_MS = 390;
+export const TOUCH_SETTLE_MIN_MS = 230;
+export const TOUCH_SETTLE_MAX_MS = 480;
 export const TOUCH_TAP_REFERENCE_SPAN_PX = 384;
-export const TOUCH_TAP_FULL_MS = 340;
+export const TOUCH_TAP_FULL_MS = 440;
+
+const SLOW_DRAG_RAMP_OFFSET = 0.22;
+const SLOW_DRAG_TAIL_BEZIER: CubicBezierTuple = { x1: 0.32, y1: 1, x2: 0.46, y2: 1 };
+const SLOW_DRAG_TAIL_CSS_EASING = "cubic-bezier(0.32, 1, 0.46, 1)";
+const SINGLE_SEGMENT_MIN_SLOPE = 1.8;
 
 function formatCubicBezier(b: CubicBezierTuple): string {
   const f = (n: number): string => Number(n.toFixed(4)).toString();
@@ -208,13 +229,14 @@ function formatCubicBezier(b: CubicBezierTuple): string {
 }
 
 /**
- * 构建原生 2 关键帧合成器 `cubic-bezier(x1, y1, x2, 1)` 收尾计划：
+ * 构建 120Hz 原生合成器零顿挫慢滑落定计划（始终满足终点速度 y'(1)=0 且减速度 y''(1)=0）：
  *
- * - 零速度点按/反向松手：使用快出柔落 `cubic-bezier(0.22, 1, 0.36, 1)`（~240ms），
- *   消除临界阻尼弹簧 `v0=0` 起步延迟与 380ms 拖沓感；
- * - 顺向拖放松手：解析求得满足初斜率 `y1 / x1 = v0 * T / D`、终点斜率为 0（`y2 = 1`）、
- *   严格单调零过冲的 `cubic-bezier(x1, y1, x2, 1)`；当 `m >= 1.5` 时 `y1 = 1, x1 = 1/m`，
- *   全域严格凹函数（纯减速、绝无中段加速），全程由 Chromium 120Hz 合成器线程原生插值。
+ * - 点按/静止松手：单段 2 关键帧 `cubic-bezier(0.24, 1, 0.38, 1)`（手机 ~440ms、大屏平板按屏宽柔和延展至 ~490ms），
+ *   起步温和不突兀，末尾 10% 距离用 260–300ms 丝滑渐停，彻底消除 `y1 < 1` 导致的终点硬刹顿挫。
+ * - 常规/快滑松手（初斜率 m >= 1.8）：单段 2 关键帧 `cubic-bezier(1/m, 1, x2, 1)`，
+ *   精确承接离手速度 v0、全程纯减速零过冲，终点速度与减速度双零落定。
+ * - 慢拖松手（0 < m < 1.8）：3 关键帧两段原生合成器曲线——前 22% 由精确离手速度 v0 C¹ 连续平滑衔接，
+ *   后 78% 走 `cubic-bezier(0.32, 1, 0.46, 1)` 零顿挫慢滑到位，全程由 Chromium 120Hz 合成器线程原生插值。
  */
 export function createCompositorSettlePlan(
   distance: number,
@@ -232,6 +254,11 @@ export function createCompositorSettlePlan(
     };
   }
 
+  const refSpan = spanPx > 0 ? spanPx : TOUCH_TAP_REFERENCE_SPAN_PX;
+  // Gently scale pacing for wider tablet spreads (1.0x @ 384px phone, ~1.12x @ 1205px Tab S9)
+  // so 3x wider spreads retain the same unhurried, feathery landing speed.
+  const spanScale = Math.pow(Math.max(1, refSpan / TOUCH_TAP_REFERENCE_SPAN_PX), 0.1);
+
   const alongSpeed =
     velocityPxPerMs !== null &&
     Number.isFinite(velocityPxPerMs) &&
@@ -240,12 +267,12 @@ export function createCompositorSettlePlan(
       : 0;
 
   if (alongSpeed <= 0) {
-    const refSpan = spanPx > 0 ? spanPx : TOUCH_TAP_REFERENCE_SPAN_PX;
     const ratio = remaining / refSpan;
+    const baseMs = TOUCH_TAP_FULL_MS * spanScale;
     const rawMs = ratio <= 1
-      ? TOUCH_TAP_FULL_MS * Math.pow(ratio, 0.35)
-      : TOUCH_TAP_FULL_MS * Math.pow(ratio, 0.18);
-    const durationMs = Math.round(Math.max(190, Math.min(380, rawMs)));
+      ? baseMs * Math.pow(ratio, 0.35)
+      : baseMs * Math.pow(ratio, 0.18);
+    const durationMs = Math.round(Math.max(240, Math.min(540, rawMs)));
     return {
       durationMs,
       bezier: TOUCH_TAP_BEZIER,
@@ -255,32 +282,76 @@ export function createCompositorSettlePlan(
     };
   }
 
-  // Smooth viscous deceleration (shape factor ~3.2) with calm floor (180..230ms) and soft ceiling (390ms)
-  // so flicks never snap abruptly and slow drags never catapult-accelerate mid-air.
-  const minMs = Math.round(TOUCH_SETTLE_MIN_MS + 50 * Math.min(1, remaining / 140));
-  const naturalMs = (3.2 * remaining) / alongSpeed;
-  const durationMs = Math.round(Math.max(minMs, Math.min(TOUCH_SETTLE_MAX_MS, naturalMs)));
-  const m = Math.min(4.8, (alongSpeed * durationMs) / remaining);
-  let x1: number;
-  let y1: number;
-  if (m >= 1.65) {
-    x1 = 1 / m;
-    y1 = 1;
-  } else {
-    const alpha = m / 1.65;
-    x1 = 0.25 + alpha * (1 / 1.65 - 0.25);
-    y1 = m * x1;
+  // Viscous deceleration (shape factor 3.8) so every drag release flows into a
+  // calm, gradual slow-landing tail without snapping or braking abruptly.
+  const minMs = Math.round((TOUCH_SETTLE_MIN_MS + 50 * Math.min(1, remaining / 140)) * spanScale);
+  const maxMs = Math.round(TOUCH_SETTLE_MAX_MS * spanScale);
+  const naturalMs = (3.8 * remaining) / alongSpeed;
+  const durationMs = Math.round(Math.max(minMs, Math.min(maxMs, naturalMs)));
+  const rawSlope = (alongSpeed * durationMs) / remaining;
+
+  if (rawSlope >= SINGLE_SEGMENT_MIN_SLOPE) {
+    const m = Math.min(5.2, rawSlope);
+    const x1 = 1 / m;
+    const x2 = x1 + 0.2 * (1 - x1);
+    const bezier: CubicBezierTuple = { x1, y1: 1, x2, y2: 1 };
+    return {
+      durationMs,
+      bezier,
+      cssEasing: formatCubicBezier(bezier),
+      delayMs: 0,
+      alongSpeedPxPerMs: alongSpeed,
+    };
   }
-  const x2 = x1 + 0.18 * (1 - x1);
-  const bezier: CubicBezierTuple = { x1, y1, x2, y2: 1 };
+
+  // Slow drag (0 < rawSlope < 1.8): exact C¹ trapezoidal-Hermite ramp [0 -> u]
+  // joined to zero-jerk tail [u -> 1] (y1 = y2 = 1). Because s0 + s1 === 2 identically,
+  // b1 = s0/3 ∈ (0, 2/3) and b2 = 1 - s1/3 ∈ (1/3, 1) are guaranteed strictly monotonic.
+  const u = SLOW_DRAG_RAMP_OFFSET;
+  const kTail = 1 / ((1 - u) * SLOW_DRAG_TAIL_BEZIER.x1);
+  const midProgress = (0.5 * rawSlope + 0.5 * kTail) / (1 / u + 0.5 * kTail);
+  const vPeak = (1 - midProgress) * kTail;
+  const s0 = (rawSlope * u) / midProgress;
+  const s1 = (vPeak * u) / midProgress;
+  const rampBezier: CubicBezierTuple = {
+    x1: 1 / 3,
+    y1: Math.max(0, Math.min(1, s0 / 3)),
+    x2: 2 / 3,
+    y2: Math.max(0, Math.min(1, 1 - s1 / 3)),
+  };
+  const rampEasing = formatCubicBezier(rampBezier);
+  const stops: readonly CompositorKeyframeStop[] = [
+    { offset: 0, progress: 0, bezier: rampBezier, cssEasing: rampEasing },
+    { offset: u, progress: midProgress, bezier: SLOW_DRAG_TAIL_BEZIER, cssEasing: SLOW_DRAG_TAIL_CSS_EASING },
+    { offset: 1, progress: 1 },
+  ];
 
   return {
     durationMs,
-    bezier,
-    cssEasing: formatCubicBezier(bezier),
+    bezier: SLOW_DRAG_TAIL_BEZIER,
+    cssEasing: SLOW_DRAG_TAIL_CSS_EASING,
+    stops,
     delayMs: 0,
     alongSpeedPxPerMs: alongSpeed,
   };
+}
+
+/** Evaluate a multi-stop native compositor easing plan at normalized time `u ∈ [0, 1]`. */
+export function evaluateCompositorStops(stops: readonly CompositorKeyframeStop[], u: number): number {
+  const t = Math.max(0, Math.min(1, u));
+  if (t <= 0 || stops.length === 0) return 0;
+  if (t >= 1 || stops.length === 1) return 1;
+  for (let i = 0; i < stops.length - 1; i++) {
+    const a = stops[i];
+    const b = stops[i + 1];
+    if (t <= b.offset || i === stops.length - 2) {
+      const span = b.offset - a.offset;
+      const local = span > 0 ? Math.max(0, Math.min(1, (t - a.offset) / span)) : 1;
+      const eased = a.bezier ? evaluateCubicBezier(a.bezier, local) : local;
+      return a.progress + (b.progress - a.progress) * eased;
+    }
+  }
+  return 1;
 }
 
 /** 精确求值 CSS `cubic-bezier(x1, y1, x2, y2)` 在归一化时间 `u ∈ [0, 1]` 处的进度。 */

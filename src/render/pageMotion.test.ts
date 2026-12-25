@@ -138,22 +138,23 @@ describe("page motion session", () => {
     expect(driver.animations).toHaveLength(1);
   });
 
-  it("收尾曲线：触控点按使用原生 2 关键帧柔滑贝塞尔（~340ms）；反向速度不接；<=0.5px 立即落定", () => {
+  it("收尾曲线：触控点按使用原生 2 关键帧零顿挫慢滑贝塞尔（~440ms）；反向速度不接；<=0.5px 立即落定", () => {
     const zero = settlePlan(300, null);
     const reverse = settlePlan(300, -3);
     expect(zero.curve).toBe("bezier");
-    expect(zero.cssEasing).toBe("cubic-bezier(0.25, 0.25, 0.2, 1)");
+    expect(zero.cssEasing).toBe("cubic-bezier(0.24, 1, 0.38, 1)");
     expect(zero.delayMs).toBeUndefined();
     expect(reverse.curve).toBe("bezier");
     expect(reverse.durationMs).toBe(zero.durationMs);
     expect(reverse.bezier).toEqual(zero.bezier);
     expect(reverse.delayMs).toBeUndefined();
     expect(settlePlan(0.2, null).durationMs).toBe(0);
-    expect(settlePlan(384, null).durationMs).toBe(340);
-    expect(settlePlan(5000, null).durationMs).toBeLessThanOrEqual(380);
+    expect(settlePlan(384, null).durationMs).toBe(440);
+    expect(settlePlan(1205, null, 1205).durationMs).toBeGreaterThan(460);
+    expect(settlePlan(5000, null).durationMs).toBeLessThanOrEqual(540);
   });
 
-  it("松手漂移（原生合成器贝塞尔）：首帧真实承接离手速度，严格单调零过冲，终点速度趋零", () => {
+  it("松手漂移（原生合成器贝塞尔）：首帧真实承接离手速度，严格单调零过冲，终点速度与减速度双零落定", () => {
     const epsilon = 0.00001;
     const slopeOf = (plan: ReturnType<typeof settlePlan>) => (t: number) =>
       (settleProgress(plan, t + epsilon) - settleProgress(plan, t)) / epsilon;
@@ -162,14 +163,14 @@ describe("page motion session", () => {
       expect(plan.curve).toBe("bezier");
       expect(plan.cssEasing).toMatch(/^cubic-bezier\(/);
       expect(plan.delayMs).toBeUndefined();
-      expect(plan.durationMs).toBeGreaterThanOrEqual(180);
-      expect(plan.durationMs).toBeLessThanOrEqual(390);
+      expect(plan.durationMs).toBeGreaterThanOrEqual(230);
+      expect(plan.durationMs).toBeLessThanOrEqual(480);
       const slope = slopeOf(plan);
       // 起速精确承接松手速度（px/ms）。
       expect(Math.abs(distance) * slope(0) / plan.durationMs).toBeCloseTo(Math.abs(velocity), 1);
       expect(settleProgress(plan, 1)).toBe(1);
-      // 终点残余速度趋近于零，不硬停。
-      expect(Math.abs(distance) * slope(1 - epsilon) / plan.durationMs).toBeLessThan(0.03);
+      // 终点残余速度与减速度趋零，不硬停不顿挫。
+      expect(Math.abs(distance) * slope(1 - epsilon) / plan.durationMs).toBeLessThan(0.005);
       let previous = 0;
       for (let i = 1; i <= 100; i++) {
         const progress = settleProgress(plan, i / 100);
