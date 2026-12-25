@@ -370,6 +370,59 @@ describe("ReaderView preload settings lifecycle", () => {
       expect(shifted.load).toHaveBeenCalledOnce();
     });
 
+    it("harvests classified isolated image-spread boundaries deep in a book so an odd prologue immediately joins the next chapter", async () => {
+      const resize: Array<() => void> = [];
+      vi.stubGlobal("DOMParser", dom.window.DOMParser);
+      vi.stubGlobal("ResizeObserver", class {
+        constructor(callback: () => void) { resize.push(callback); }
+        observe() {}
+        disconnect() {}
+      });
+      const deepBook = {
+        ...props.book,
+        spine: Array.from({ length: 16 }, (_, i) => ({ idref: String(i), linear: true })),
+        manifest: new Map(Array.from({ length: 16 }, (_, i) => [String(i), { href: `${i}.xhtml` }])),
+      } as Book;
+      const htmlFor = (path: string) =>
+        path === "13.xhtml"
+          ? '<html><body><img src="art.jpg"/></body></html>'
+          : `<html><body><p>${"字".repeat(700)}</p></body></html>`;
+      const ref = createRef<ReaderHandle>();
+      props = {
+        ...props,
+        book: deepBook,
+        spineIndex: 14,
+        navigation: createInitialNavigationCommand(14),
+        server: {
+          revokeAll: vi.fn(),
+          textFor: vi.fn((p: string) => htmlFor(p)),
+          readTextFor: vi.fn(async (p: string) => htmlFor(p)),
+        } as unknown as ComponentProps<typeof ReaderView>["server"],
+      };
+      await dom.render(createElement(ReaderView, { ...props, ref }));
+      const host = dom.container.querySelector<HTMLElement>(".reader-presentation-host")!;
+      dom.metrics(host, { clientWidth: 1080, clientHeight: 671 });
+      await act(async () => { resize.slice().forEach((cb) => cb()); });
+      const active = layout(live(14), 5);
+      active.currentPage = 2;
+      await finish(active);
+      // Wait for async imageSpread classification of chapter 13 + first preload of chapter 15.
+      for (let i = 0; i < 20 && !live(15); i += 1) {
+        await dom.run(async () => { await vi.advanceTimersByTimeAsync(50); });
+      }
+      const firstNext = live(15);
+      expect(firstNext).toBeDefined();
+      await finish(layout(firstNext, 62));
+      for (let i = 0; i < 20 && !firstNext.disposed; i += 1) {
+        await dom.run(async () => { await vi.advanceTimersByTimeAsync(50); });
+      }
+      expect(firstNext.disposed).toBe(true);
+      const shifted = live(15);
+      expect(shifted.loadOptions.chapterFill).toEqual({ leadingBlankColumns: 1 });
+      await finish(layout(shifted, 62));
+      expect(shifted.callbacks.iframe.dataset.joinLive).toBe("true");
+    });
+
     it("keeps a promotable neighbor at the edge when only its measurement option is missing", async () => {
       await render();
       await finish(layout(live(0), 2));

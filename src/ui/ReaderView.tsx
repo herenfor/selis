@@ -1271,7 +1271,9 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     }
     // A16-3：当前章的精确叶数也立即报告（预备层停靠的那一章同样需要）。
     const fill = fillIndex();
-    if (fill) recordFill(fill, slot);
+    if (fill && harvestFill(fill) && preloadAllowedRef.current && spareSlotsRef.current.some(fillStale)) {
+      queueAdjacentPreloads(0);
+    }
     syncJoin();
     // B-151：空章是成功加载的一种终态。只有明确还有下一章且已经发起自动
     // 跳转时，旧空章不发布 active ready；末章空章必须解除 loading/turn intent。
@@ -2671,6 +2673,14 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     for (const slot of spareSlotsRef.current) {
       if (recordFill(index, slot)) measured = true;
     }
+    const kindOf = chapterFillKindRef.current;
+    if (kindOf) {
+      for (let i = 0; i < book.spine.length; i++) {
+        if (book.spine[i].linear && !index.has(i) && kindOf(i) === "isolated") {
+          if (index.record(index.layoutKey, i, { contentLeafCount: 0, joinable: false })) measured = true;
+        }
+      }
+    }
     return measured;
   };
 
@@ -3719,7 +3729,12 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
   // 未分类而跳过。分类完成后用新的 seamTargetEligible 身份重排一次，第一次章边
   // 翻页才来得及用上覆盖联动。
   useEffect(() => {
-    if (preloadAllowedRef.current && missingLiveWarmup()) queueAdjacentPreloads(0);
+    if (!preloadAllowedRef.current) return;
+    const fill = fillIndex();
+    const newlyHarvested = fill ? harvestFill(fill) : false;
+    if (missingLiveWarmup() || (newlyHarvested && spareSlotsRef.current.some(fillStale))) {
+      queueAdjacentPreloads(0);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only the classification identity should re-run it.
   }, [props.seamTargetEligible]);
 
