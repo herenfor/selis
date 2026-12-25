@@ -597,24 +597,94 @@
  * Level 2: 紧凑型“正在阅读”续读控制台 (Continue Reading Stage)
  * ========================================================================= */
 .shelf-resume-stage {
-  --resume-motion: 280ms;
+  --resume-motion: 360ms;
+  --resume-surface: color-mix(in srgb, var(--shelf-card-bg, #ffffff) 92%, var(--accent, #3b82f6) 8%);
+  --resume-border: color-mix(in srgb, var(--shelf-card-border, rgba(0, 0, 0, 0.08)) 80%, var(--accent, #3b82f6) 20%);
   position: relative;
   margin-bottom: 20px;
   border-radius: var(--r-md);
-  background: color-mix(in srgb, var(--shelf-card-bg, #ffffff) 92%, var(--accent, #3b82f6) 8%);
-  border: 1px solid color-mix(in srgb, var(--shelf-card-border, rgba(0, 0, 0, 0.08)) 80%, var(--accent, #3b82f6) 20%);
   overflow: visible;
   z-index: 10;
 }
 
-/* P1-05: 取消直接动画化 height 推挤整页网格，改为一次性布局提交 + 仅面板交叉淡入淡出。 */
+/* 独立合成背景壳：静止时为普通圆角面，形变期间切换为三段式纯 GPU 切片（顶帽+中段+底帽），零重排零畸变。 */
+.shelf-resume-backdrop {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--resume-surface);
+  border: 1px solid var(--resume-border);
+  pointer-events: none;
+  z-index: 0;
+}
 
-/* 离场层在前 24% 淡出，进场层从 22% 开始淡入：中途不空卡，也几乎不重影。 */
+.shelf-resume-cap {
+  display: none;
+  position: absolute;
+  left: 0;
+  right: 0;
+  box-sizing: border-box;
+  pointer-events: none;
+}
+
+.shelf-resume-stage[data-morphing] .shelf-resume-backdrop {
+  background: transparent;
+  border: 0;
+}
+
+.shelf-resume-stage[data-morphing] .shelf-resume-cap {
+  display: block;
+}
+
+.shelf-resume-cap-top {
+  top: 0;
+  height: calc(var(--resume-cap-r, var(--r-md)) + 0.5px);
+  background: var(--resume-surface);
+  border: 1px solid var(--resume-border);
+  border-bottom: 0;
+  border-top-left-radius: inherit;
+  border-top-right-radius: inherit;
+  transform: translateZ(0);
+  will-change: transform;
+}
+
+.shelf-resume-cap-mid {
+  top: var(--resume-cap-r, var(--r-md));
+  background: var(--resume-surface);
+  border-left: 1px solid var(--resume-border);
+  border-right: 1px solid var(--resume-border);
+  transform-origin: top center;
+  will-change: transform;
+}
+
+.shelf-resume-cap-bot {
+  bottom: 0;
+  height: calc(var(--resume-cap-r, var(--r-md)) + 0.5px);
+  background: var(--resume-surface);
+  border: 1px solid var(--resume-border);
+  border-top: 0;
+  border-bottom-left-radius: inherit;
+  border-bottom-right-radius: inherit;
+  will-change: transform;
+}
+
+/* 形变期间禁止按钮/封面触发 CSS transition 与同步 WAAPI 轨道冲突。 */
+.shelf-resume-stage[data-morphing] :is(
+  .shelf-resume-cover-box,
+  .shelf-resume-title,
+  .shelf-resume-continue,
+  .shelf-btn-resume,
+  .shelf-more-reading-btn,
+  .shelf-resume-toggle-btn
+) {
+  transition: none !important;
+}
+
 .shelf-resume-pane {
+  position: relative;
+  z-index: 1;
   opacity: 1;
   visibility: visible;
-  transition: opacity calc(var(--resume-motion) * 0.55) cubic-bezier(0.2, 0, 0, 1) calc(var(--resume-motion) * 0.22),
-              visibility 0s linear 0s;
 }
 
 /* 离场的一层脱离文档流叠在顶部：卡片高度只由当前状态决定。 */
@@ -627,8 +697,23 @@
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  transition: opacity calc(var(--resume-motion) * 0.24) ease-out,
-              visibility 0s linear var(--resume-motion);
+}
+
+/* 收起形变途中短暂保留展开层以淡出标签/作者等非共享细节，同时隐去共享元素避免重影。 */
+.shelf-resume-stage[data-morphing="collapsing"] .shelf-resume-pane-full {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: none;
+}
+
+.shelf-resume-stage[data-morphing="collapsing"] .shelf-resume-pane-full :is(
+  .shelf-resume-cover-box,
+  .shelf-resume-title,
+  .shelf-resume-anchor-row,
+  .shelf-btn-resume,
+  .shelf-resume-toggle-btn
+) {
+  opacity: 0;
 }
 
 /* 折叠后的单行条：封面缩略 + 书名（可两行）+ 章节进度，右侧按钮与收起键同高 */
@@ -1099,25 +1184,30 @@
 }
 
 .shelf-resume-toggle-btn {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 34px;
   height: 34px;
-  border-radius: var(--r-sm);
-  border: 1px solid var(--shelf-card-border, rgba(0, 0, 0, 0.08));
-  background: var(--shelf-card-bg, #ffffff);
+  border-radius: var(--r-full);
+  border: 1px solid transparent;
+  background: transparent;
   color: var(--muted, #6b7280);
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, color 0.15s ease, transform 0.15s ease;
 }
 
 @media (hover: hover) {
   .shelf-resume-toggle-btn:hover {
-    background: color-mix(in srgb, var(--accent, #2563eb) 8%, var(--shelf-card-bg, #fff));
-    border-color: color-mix(in srgb, var(--accent, #2563eb) 35%, transparent);
+    background: color-mix(in srgb, var(--accent, #2563eb) 10%, transparent);
     color: var(--accent, #2563eb);
   }
+}
+
+.shelf-resume-toggle-btn:active {
+  background: color-mix(in srgb, var(--fg, #000) 8%, transparent);
+  transform: scale(0.94);
 }
 
 /* =========================================================================
@@ -2355,42 +2445,119 @@
   justify-content: center;
 }
 
-/* 续读控制台移动端紧凑化 */
+/* 续读控制台移动端紧凑化：胶囊比例协调、无边框圆形折叠键、展开后底部全宽均衡操作栏 */
 .app[data-mobile-chrome="true"][data-layout="compact"] .shelf-resume-stage {
-  margin-bottom: 8px;
+  margin-bottom: 10px;
+  border-radius: var(--r-lg);
 }
 
 .app[data-mobile-chrome="true"][data-layout="compact"] .shelf-resume-collapsed {
+  gap: 8px;
+  padding: 8px 6px 8px 10px;
+  min-height: 66px;
+}
+
+.app[data-mobile-chrome="true"][data-layout="compact"] .shelf-resume-compact-open {
   gap: 10px;
-  padding: 6px 6px 6px 10px;
 }
 
-.app[data-mobile-chrome="true"][data-layout="compact"] .shelf-resume-toggle-btn {
-  min-width: 48px;
-  min-height: 48px;
+.app[data-mobile-chrome="true"][data-layout="compact"] .shelf-resume-stage .shelf-resume-mini-cover {
+  width: 36px;
+  height: 50px;
+  border-radius: var(--r-xs);
 }
 
-/* 展开后小封面和紧凑排版，避免245px膨胀 */
+.app[data-mobile-chrome="true"][data-layout="compact"] .shelf-resume-collapsed-right {
+  gap: 2px;
+}
+
+.app[data-mobile-chrome="true"][data-layout="compact"] .shelf-resume-stage .shelf-resume-continue {
+  position: relative;
+  height: 36px;
+  padding: 0 13px;
+  border-radius: var(--r-full);
+  font-size: var(--fs-body);
+  gap: 4px;
+}
+
+.app[data-mobile-chrome="true"][data-layout="compact"] .shelf-resume-stage .shelf-resume-continue::after {
+  content: "";
+  position: absolute;
+  inset: -6px -2px;
+}
+
+.app[data-mobile-chrome="true"][data-layout="compact"] .shelf-resume-stage .shelf-resume-toggle-btn {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+  border: 0;
+  background: transparent;
+  border-radius: var(--r-full);
+}
+
+/* 保留完整 48×48px 触控热区，视觉上保持轻盈无框。 */
+.app[data-mobile-chrome="true"][data-layout="compact"] .shelf-resume-stage .shelf-resume-toggle-btn::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
+}
+
+/* 展开后封面放大、信息区充裕、右上角锚定收起箭头、底部全宽胶囊按钮 */
 .app[data-mobile-chrome="true"][data-layout="compact"] .shelf-resume-expanded {
-  padding: 10px 12px;
-  gap: 10px;
+  padding: 12px 12px 12px 12px;
+  gap: 12px;
   flex-direction: column;
   align-items: stretch;
 }
 
 .app[data-mobile-chrome="true"][data-layout="compact"] .shelf-resume-main {
+  align-items: flex-start;
   gap: 12px;
 }
 
 .app[data-mobile-chrome="true"][data-layout="compact"] .shelf-resume-cover-box {
-  width: 48px;
-  height: 66px;
+  width: 56px;
+  height: 78px;
+  border-radius: var(--r-xs);
+}
+
+.app[data-mobile-chrome="true"][data-layout="compact"] .shelf-resume-meta-row {
+  padding-right: 38px;
+}
+
+.app[data-mobile-chrome="true"][data-layout="compact"] .shelf-resume-pane-full .shelf-resume-toggle-btn {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
 }
 
 .app[data-mobile-chrome="true"][data-layout="compact"] .shelf-resume-actions {
-  position: relative;
-  justify-content: flex-end;
+  position: static;
+  width: 100%;
+  justify-content: stretch;
   gap: 8px;
+}
+
+.app[data-mobile-chrome="true"][data-layout="compact"] .shelf-resume-stage .shelf-btn-resume {
+  flex: 1 1 auto;
+  justify-content: center;
+  height: 40px;
+  padding: 0 18px;
+  border-radius: var(--r-full);
+  font-size: var(--fs-emph);
+  gap: 6px;
+}
+
+.app[data-mobile-chrome="true"][data-layout="compact"] .shelf-resume-stage .shelf-more-reading-btn {
+  flex: 0 0 auto;
+  height: 40px;
+  padding: 0 14px;
+  border-radius: var(--r-full);
+  font-size: var(--fs-body);
+  background: color-mix(in srgb, var(--accent, #2563eb) 10%, var(--shelf-card-bg, #ffffff));
+  border-color: color-mix(in srgb, var(--accent, #2563eb) 22%, transparent);
 }
 
 /* 竖屏下按钮不在行尾，按按钮右缘展开 320px 会伸出屏幕左侧；改为与整行同宽。 */
@@ -2903,7 +3070,14 @@
 }
 
 .app[data-touch-ui="true"] :is(.shelf-btn-resume, .shelf-more-reading-btn, .shelf-resume-continue) {
-  height: 48px;
+  height: 40px;
+  border-radius: var(--r-full);
+}
+
+.app[data-touch-ui="true"]:not([data-layout="compact"]) .shelf-resume-toggle-btn {
+  width: 40px;
+  height: 40px;
+  border-radius: var(--r-full);
 }
 
 .app[data-touch-ui="true"] .shelf-import-split .shelf-import-caret {
@@ -3650,7 +3824,7 @@
   font-size: var(--fs-emph);
 }
 
-.app[data-touch-ui="true"]:not([data-layout="compact"]) :is(.shelf-icon-btn-zen, .shelf-resume-toggle-btn) {
+.app[data-touch-ui="true"]:not([data-layout="compact"]) .shelf-icon-btn-zen {
   border-radius: var(--r-md);
 }
 

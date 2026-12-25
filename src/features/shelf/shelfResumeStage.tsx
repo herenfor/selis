@@ -1,9 +1,14 @@
 /**
- * 书架续读控制台组件（P1-05）。
+ * 书架续读控制台组件（P1-05 / 120Hz 纯 GPU 三段式共享元素形变）。
  *
- * 彻底移除 `stage.style.height` 逐帧布局过渡与 `void stage.offsetHeight` 强制同步回流：
- * 折叠/展开时一次性提交真实布局，通过纯合成 WAAPI FLIP `translate3d` 让下方书架网格顺滑滑入新槽位，
- * 同时以纯 `opacity` 交叉淡入淡出展开/收起层，零逐帧 `ResizeObserver` 抖动。
+ * 1. 全程禁止动画化 `height` 与 `clip-path`（规避整页重排及 Android WebView 合成器
+ *    `ClipPathPaintWorklet` 白块/掉帧缺陷）：布局一次性提交后，完全用纯 GPU
+ *    `translate3d` + `scale` + `rotate` + `opacity` 驱动三段式无畸变背景壳（固定圆角顶帽 +
+ *    等宽 `scaleY` 中段 + 平移圆角底帽）、共享封面、书名（位移+等比字号缩放）、进度栏、
+ *    主按钮、折叠箭头旋转，以及下方全部同级书架节点同相位滑入新位置，并同步绑定
+ *    `animation.startTime = timeline.currentTime`，实现 120Hz 零闪现丝滑形变。
+ * 2. 移动端紧凑布局将收起态与展开态按钮统一为协调的胶囊比例：收起态为轻盈右侧胶囊
+ *    + 无边框圆形箭头，展开态为右上角无边框收起箭头 + 底部全宽居中主胶囊按钮。
  */
 
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -19,7 +24,88 @@ import { readShelfPlaceLabel } from "../../ui/shelfPlaceCache";
 import { linearChapterNumber } from "../../core/book";
 import { ArrowRightIcon, BookOpenIcon, ChevronDownIcon, ChevronUpIcon } from "../../ui/shelfView/icons";
 import { Cover, formatRelativeTime } from "./shelfCards";
-import { SHELF_FLIP_DURATION_MS, SHELF_FLIP_EASING } from "./shelfFlipController";
+
+const RESUME_MORPH_DURATION_MS = 360;
+const RESUME_MORPH_EASING = "cubic-bezier(0.2, 0.85, 0.25, 1)";
+const RESUME_DETAIL_ENTER_MS = 280;
+const RESUME_DETAIL_ENTER_DELAY_MS = 55;
+const RESUME_DETAIL_EXIT_MS = 140;
+
+interface RectBox {
+  readonly left: number;
+  readonly top: number;
+  readonly right: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+interface MorphSnapshot {
+  readonly stage: RectBox;
+  readonly radiusPx: number;
+  readonly cover: RectBox | null;
+  readonly title: RectBox | null;
+  readonly titleFontSize: number;
+  readonly meta: RectBox | null;
+  readonly cta: RectBox | null;
+  readonly toggle: RectBox | null;
+}
+
+function readBox(el: Element | null): RectBox | null {
+  if (!el || typeof el.getBoundingClientRect !== "function") return null;
+  const r = el.getBoundingClientRect();
+  if (r.width <= 0 && r.height <= 0) return null;
+  return { left: r.left, top: r.top, right: r.right, width: r.width, height: r.height };
+}
+
+function readFontSize(el: Element | null): number {
+  if (!el || typeof window === "undefined" || typeof window.getComputedStyle !== "function") return 16;
+  const parsed = Number.parseFloat(window.getComputedStyle(el).fontSize);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 16;
+}
+
+function captureMorphSnapshot(stage: HTMLElement, isCollapsed: boolean): MorphSnapshot | null {
+  const stageBox = readBox(stage);
+  if (!stageBox) return null;
+  const rawRadius = typeof window !== "undefined" && typeof window.getComputedStyle === "function"
+    ? Number.parseFloat(window.getComputedStyle(stage).borderTopLeftRadius)
+    : Number.NaN;
+  const radiusPx = Number.isFinite(rawRadius) && rawRadius > 0 ? rawRadius : 12;
+  const coverEl = stage.querySelector(isCollapsed ? ".shelf-resume-mini-cover" : ".shelf-resume-cover-box");
+  const titleEl = stage.querySelector(isCollapsed ? ".shelf-resume-compact-title" : ".shelf-resume-title");
+  const metaEl = stage.querySelector(isCollapsed ? ".shelf-resume-compact-meta" : ".shelf-resume-anchor-row");
+  const ctaEl = stage.querySelector(isCollapsed ? ".shelf-resume-continue" : ".shelf-btn-resume");
+  const toggleEl = stage.querySelector(
+    isCollapsed ? ".shelf-resume-pane-compact .shelf-resume-toggle-btn" : ".shelf-resume-pane-full .shelf-resume-toggle-btn",
+  );
+  return {
+    stage: stageBox,
+    radiusPx,
+    cover: readBox(coverEl),
+    title: readBox(titleEl),
+    titleFontSize: readFontSize(titleEl),
+    meta: readBox(metaEl),
+    cta: readBox(ctaEl),
+    toggle: readBox(toggleEl),
+  };
+}
+
+function collectFollowingFlowSiblings(stage: HTMLElement): HTMLElement[] {
+  const list: HTMLElement[] = [];
+  let cursor = stage.nextElementSibling as HTMLElement | null;
+  while (cursor) {
+    if (typeof cursor.animate === "function") {
+      const pos = typeof window !== "undefined" && typeof window.getComputedStyle === "function"
+        ? window.getComputedStyle(cursor).position
+        : "static";
+      if (pos !== "fixed" && pos !== "absolute") {
+        const rect = cursor.getBoundingClientRect();
+        if (rect.width > 0 || rect.height > 0) list.push(cursor);
+      }
+    }
+    cursor = cursor.nextElementSibling as HTMLElement | null;
+  }
+  return list;
+}
 
 export interface ShelfResumeStageProps {
   entries: ShelfEntry[];
@@ -76,15 +162,38 @@ export const ShelfResumeStage = memo(function ShelfResumeStage({
   });
 
   const stageRef = useRef<HTMLDivElement>(null);
-  const heightBeforeToggleRef = useRef<number | null>(null);
+  const backdropRef = useRef<HTMLDivElement>(null);
+  const capMidRef = useRef<HTMLSpanElement>(null);
+  const capBotRef = useRef<HTMLSpanElement>(null);
+  const morphSnapshotRef = useRef<MorphSnapshot | null>(null);
+  const morphGenRef = useRef(0);
   const runningAnimsRef = useRef<Animation[]>([]);
+  const restoreStylesRef = useRef<Array<() => void>>([]);
+
+  const clearActiveMorph = useCallback(() => {
+    for (const anim of runningAnimsRef.current) {
+      try { anim.cancel(); } catch { /* noop */ }
+    }
+    runningAnimsRef.current = [];
+    for (const restore of restoreStylesRef.current) {
+      try { restore(); } catch { /* noop */ }
+    }
+    restoreStylesRef.current = [];
+    const stage = stageRef.current;
+    if (stage) delete stage.dataset.morphing;
+    const backdrop = backdropRef.current;
+    if (backdrop) backdrop.style.removeProperty("--resume-cap-r");
+    const capMid = capMidRef.current;
+    if (capMid) capMid.style.removeProperty("height");
+  }, []);
 
   const toggleCollapse = useCallback(() => {
-    const stage = stageRef.current;
-    if (stage) {
-      heightBeforeToggleRef.current = stage.getBoundingClientRect().height;
-    }
+    setMoreOpen(false);
     setCollapsed((prev) => {
+      const stage = stageRef.current;
+      if (stage) {
+        morphSnapshotRef.current = captureMorphSnapshot(stage, prev);
+      }
       const next = !prev;
       try {
         localStorage.setItem("epub_shelf_resume_collapsed", String(next));
@@ -93,41 +202,220 @@ export const ShelfResumeStage = memo(function ShelfResumeStage({
     });
   }, []);
 
-  // P1-05: 禁止动画化 `height` 推挤整页网格。布局一次到位后，仅对下方紧邻容器播放单次纯合成 FLIP translate3d。
+  // 120Hz 纯合成器共享元素形变：零逐帧 height 回流，同步驱动卡片剪裁、底边线、
+  // 封面缩放位移、书名等比位移、进度条、按钮展收、箭头旋转及下方全部书架兄弟节点。
   useLayoutEffect(() => {
     const stage = stageRef.current;
-    const from = heightBeforeToggleRef.current;
-    heightBeforeToggleRef.current = null;
-    if (!stage || from === null || uiMotionReduced()) return;
+    const snap = morphSnapshotRef.current;
+    morphSnapshotRef.current = null;
+    clearActiveMorph();
+    if (!stage || !snap || uiMotionReduced() || typeof stage.animate !== "function") return;
 
-    const to = stage.getBoundingClientRect().height;
-    const dy = from - to;
-    if (Math.abs(dy) < 1) return;
+    const toStage = readBox(stage);
+    if (!toStage) return;
+    const dy = snap.stage.height - toStage.height;
+    const deltaH = Math.abs(dy);
+    if (deltaH < 1) return;
 
-    for (const anim of runningAnimsRef.current) {
-      try { anim.cancel(); } catch { /* noop */ }
-    }
-    runningAnimsRef.current = [];
-
-    const sibling = stage.nextElementSibling as HTMLElement | null;
-    if (sibling && typeof sibling.animate === "function") {
-      runningAnimsRef.current.push(
-        sibling.animate(
-          [
-            { transform: `translate3d(0, ${dy.toFixed(2)}px, 0)` },
-            { transform: "translate3d(0, 0, 0)" },
-          ],
-          { duration: SHELF_FLIP_DURATION_MS, easing: SHELF_FLIP_EASING },
-        ),
-      );
-    }
-    return () => {
-      for (const anim of runningAnimsRef.current) {
-        try { anim.cancel(); } catch { /* noop */ }
-      }
-      runningAnimsRef.current = [];
+    const gen = ++morphGenRef.current;
+    const expanding = !collapsed;
+    const anims: Animation[] = [];
+    const restores: Array<() => void> = [];
+    const timing: KeyframeAnimationOptions = {
+      duration: RESUME_MORPH_DURATION_MS,
+      easing: RESUME_MORPH_EASING,
     };
-  }, [collapsed]);
+
+    const pushAnim = (el: HTMLElement | SVGElement | null, frames: Keyframe[], opts: KeyframeAnimationOptions = timing) => {
+      if (!el || typeof el.animate !== "function") return;
+      anims.push(el.animate(frames, opts));
+    };
+
+    const setTempOrigin = (el: HTMLElement, origin: string) => {
+      const prev = el.style.transformOrigin;
+      el.style.transformOrigin = origin;
+      restores.push(() => {
+        if (prev) el.style.transformOrigin = prev;
+        else el.style.removeProperty("transform-origin");
+      });
+    };
+
+    stage.dataset.morphing = expanding ? "expanding" : "collapsing";
+    const backdrop = backdropRef.current;
+    const capMid = capMidRef.current;
+    const capBot = capBotRef.current;
+
+    // 1) 三段式纯 GPU 背景壳形变（固定圆角顶帽 + 等宽 scaleY 中段 + 平移圆角底帽）：
+    //    全程 0 clip-path、0 圆角/边框畸变，任意进度 p 下中段底缘与底帽顶缘严丝合缝。
+    const capR = Math.max(4, Math.min(20, snap.radiusPx, Math.floor(Math.min(snap.stage.height, toStage.height) / 2) - 2));
+    const midFrom = Math.max(2, snap.stage.height - capR * 2);
+    const midTo = Math.max(2, toStage.height - capR * 2);
+    if (backdrop) {
+      backdrop.style.setProperty("--resume-cap-r", `${capR}px`);
+    }
+    if (capMid) {
+      capMid.style.height = `${midTo.toFixed(2)}px`;
+      pushAnim(capMid, [
+        { transform: `scaleY(${(midFrom / midTo).toFixed(5)})` },
+        { transform: "scaleY(1)" },
+      ]);
+    }
+    if (capBot) {
+      pushAnim(capBot, [
+        { transform: `translate3d(0, ${dy.toFixed(2)}px, 0)` },
+        { transform: "translate3d(0, 0, 0)" },
+      ]);
+    }
+
+    // 2) 下方全部同级流节点（筛选轨、书架网格）同相位整体平移，与底帽间距恒定
+    for (const sibling of collectFollowingFlowSiblings(stage)) {
+      pushAnim(sibling, [
+        { transform: `translate3d(0, ${dy.toFixed(2)}px, 0)` },
+        { transform: "translate3d(0, 0, 0)" },
+      ]);
+    }
+
+    // 3) 共享封面：位移 + 缩放形变
+    const toCoverEl = stage.querySelector<HTMLElement>(expanding ? ".shelf-resume-cover-box" : ".shelf-resume-mini-cover");
+    const toCover = readBox(toCoverEl);
+    if (toCoverEl && snap.cover && toCover && toCover.width > 0 && toCover.height > 0) {
+      const cdx = snap.cover.left - toCover.left;
+      const cdy = snap.cover.top - toCover.top;
+      const sx = Math.max(0.4, Math.min(2.5, snap.cover.width / toCover.width));
+      const sy = Math.max(0.4, Math.min(2.5, snap.cover.height / toCover.height));
+      setTempOrigin(toCoverEl, "top left");
+      pushAnim(toCoverEl, [
+        { transform: `translate3d(${cdx.toFixed(2)}px, ${cdy.toFixed(2)}px, 0) scale(${sx.toFixed(4)}, ${sy.toFixed(4)})` },
+        { transform: "translate3d(0, 0, 0) scale(1, 1)" },
+      ]);
+    }
+
+    // 4) 共享书名：平滑位移 + 按真实字号等比缩放（绝不做非等比拉伸压扁字形）
+    const toTitleEl = stage.querySelector<HTMLElement>(expanding ? ".shelf-resume-title" : ".shelf-resume-compact-title");
+    const toTitle = readBox(toTitleEl);
+    if (toTitleEl && snap.title && toTitle) {
+      const tdx = snap.title.left - toTitle.left;
+      const tdy = snap.title.top - toTitle.top;
+      const toFontSize = readFontSize(toTitleEl);
+      const scale = Math.max(0.84, Math.min(1.18, snap.titleFontSize / toFontSize));
+      setTempOrigin(toTitleEl, "top left");
+      pushAnim(toTitleEl, [
+        { opacity: 0.72, transform: `translate3d(${tdx.toFixed(2)}px, ${tdy.toFixed(2)}px, 0) scale(${scale.toFixed(4)})` },
+        { opacity: 1, transform: "translate3d(0, 0, 0) scale(1)" },
+      ]);
+    }
+
+    // 5) 共享章节进度行：平滑位移过渡
+    const toMetaEl = stage.querySelector<HTMLElement>(expanding ? ".shelf-resume-anchor-row" : ".shelf-resume-compact-meta");
+    const toMeta = readBox(toMetaEl);
+    if (toMetaEl && snap.meta && toMeta) {
+      const mdx = snap.meta.left - toMeta.left;
+      const mdy = snap.meta.top - toMeta.top;
+      pushAnim(toMetaEl, [
+        { opacity: 0.72, transform: `translate3d(${mdx.toFixed(2)}px, ${mdy.toFixed(2)}px, 0)` },
+        { opacity: 1, transform: "translate3d(0, 0, 0)" },
+      ]);
+    }
+
+    // 6) 共享主操作按钮：纯 GPU 右缘对齐滑入 + 轻微等比缩放，规避 Android WebView clip-path 白块缺陷
+    const toCtaEl = stage.querySelector<HTMLElement>(expanding ? ".shelf-btn-resume" : ".shelf-resume-continue");
+    const toCta = readBox(toCtaEl);
+    if (toCtaEl && snap.cta && toCta) {
+      const bdx = snap.cta.right - toCta.right;
+      const bdy = snap.cta.top - toCta.top;
+      setTempOrigin(toCtaEl, "right center");
+      if (expanding && toCta.width > snap.cta.width + 20) {
+        pushAnim(toCtaEl, [
+          { opacity: 0.72, transform: `translate3d(${bdx.toFixed(2)}px, ${bdy.toFixed(2)}px, 0) scale(0.9)` },
+          { opacity: 1, transform: "translate3d(0, 0, 0) scale(1)" },
+        ]);
+      } else {
+        pushAnim(toCtaEl, [
+          { transform: `translate3d(${bdx.toFixed(2)}px, ${bdy.toFixed(2)}px, 0)` },
+          { transform: "translate3d(0, 0, 0)" },
+        ]);
+      }
+    }
+
+    // 7) 折叠/展开箭头按钮位移 + 图标 180° 顺滑旋转
+    const toToggleEl = stage.querySelector<HTMLElement>(
+      expanding ? ".shelf-resume-pane-full .shelf-resume-toggle-btn" : ".shelf-resume-pane-compact .shelf-resume-toggle-btn",
+    );
+    const toToggle = readBox(toToggleEl);
+    if (toToggleEl && snap.toggle && toToggle) {
+      const gdx = snap.toggle.left - toToggle.left;
+      const gdy = snap.toggle.top - toToggle.top;
+      if (Math.hypot(gdx, gdy) >= 0.5) {
+        pushAnim(toToggleEl, [
+          { transform: `translate3d(${gdx.toFixed(2)}px, ${gdy.toFixed(2)}px, 0)` },
+          { transform: "translate3d(0, 0, 0)" },
+        ]);
+      }
+      const icon = toToggleEl.querySelector<SVGElement>("svg");
+      if (icon) {
+        pushAnim(icon, [
+          { transform: `rotate(${expanding ? -180 : 180}deg)` },
+          { transform: "rotate(0deg)" },
+        ]);
+      }
+    }
+
+    // 8) 展开态独有辅助信息（正在阅读标签、作者、更多在读）柔和错峰显现 / 淡出
+    const detailSelectors = ".shelf-resume-meta-row, .shelf-resume-author, .shelf-more-reading-dropdown";
+    const details = stage.querySelectorAll<HTMLElement>(detailSelectors);
+    if (expanding) {
+      for (let i = 0; i < details.length; i++) {
+        pushAnim(
+          details[i],
+          [
+            { opacity: 0, transform: "translate3d(0, -6px, 0)" },
+            { opacity: 1, transform: "translate3d(0, 0, 0)" },
+          ],
+          {
+            duration: RESUME_DETAIL_ENTER_MS,
+            delay: RESUME_DETAIL_ENTER_DELAY_MS,
+            easing: RESUME_MORPH_EASING,
+            fill: "backwards",
+          },
+        );
+      }
+    } else {
+      for (let i = 0; i < details.length; i++) {
+        pushAnim(
+          details[i],
+          [
+            { opacity: 1, transform: "translate3d(0, 0, 0)" },
+            { opacity: 0, transform: "translate3d(0, -6px, 0)" },
+          ],
+          {
+            duration: RESUME_DETAIL_EXIT_MS,
+            easing: "ease-out",
+            fill: "forwards",
+          },
+        );
+      }
+    }
+
+    // 同步所有轨道的 WAAPI startTime，杜绝 pending 错相与首帧停顿
+    const timelineNow = anims[0]?.timeline?.currentTime;
+    if (typeof timelineNow === "number" && Number.isFinite(timelineNow)) {
+      for (const anim of anims) {
+        anim.startTime = timelineNow;
+      }
+    }
+
+    runningAnimsRef.current = anims;
+    restoreStylesRef.current = restores;
+
+    void Promise.all(
+      anims.map((anim) => (anim.finished ? anim.finished.catch(() => {}) : Promise.resolve())),
+    ).then(() => {
+      if (morphGenRef.current !== gen) return;
+      clearActiveMorph();
+    });
+  }, [collapsed, clearActiveMorph]);
+
+  useEffect(() => clearActiveMorph, [clearActiveMorph]);
 
   const activeBook = useMemo(() => {
     if (readingBooks.length === 0) return null;
@@ -174,6 +462,11 @@ export const ShelfResumeStage = memo(function ShelfResumeStage({
 
   return (
     <div ref={stageRef} className={`shelf-resume-stage${collapsed ? " is-collapsed" : " is-expanded"}`}>
+      <div ref={backdropRef} className="shelf-resume-backdrop" aria-hidden="true">
+        <span className="shelf-resume-cap shelf-resume-cap-top" />
+        <span ref={capMidRef} className="shelf-resume-cap shelf-resume-cap-mid" />
+        <span ref={capBotRef} className="shelf-resume-cap shelf-resume-cap-bot" />
+      </div>
       <div className="shelf-resume-pane shelf-resume-pane-compact" aria-hidden={!collapsed}>
         <div className="shelf-resume-collapsed">
           <button
