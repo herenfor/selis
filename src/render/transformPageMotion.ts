@@ -30,7 +30,7 @@ export interface TransformMotionLayout {
   readonly progression?: PageProgression;
   /** Native vertical text flows by block width, without CSS multicol. */
   readonly nativeVerticalFlow?: boolean;
-  /** Optional bounded compositor window width in screens (default 5; touch uses 3 to cut GPU texture memory by 40%). */
+  /** Optional bounded compositor window width in screens (default 5; single-page touch uses 3, spreads keep 5). */
   readonly windowScreens?: number;
 }
 

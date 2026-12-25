@@ -1304,7 +1304,7 @@ export class ChapterPaginator {
             columnsPerScreen: columns,
             progression: this.flowProgression,
             nativeVerticalFlow: Boolean(this.verticalMode),
-            windowScreens: touchPaging ? 3 : 5,
+            windowScreens: touchPaging && columns === 1 ? 3 : 5,
           },
           start,
           (error) => this.onPageMotionFault(error),
