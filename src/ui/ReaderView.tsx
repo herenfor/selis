@@ -80,7 +80,10 @@ import type { ScrubToken } from "./readerProgressAxis";
 import type { ExtendSelectionPageResult } from "../render/crossPageSelection";
 import { installPagedSwipe, PAGED_SWIPE_THRESHOLD_PX } from "../render/pagedSwipe";
 import { ChapterSeam, LAYER_COMMIT_BUDGET_MS, type ExternalSeam, type SeamMotion } from "./chapterSeam";
-import { ChapterFillIndex, chapterFillEntries } from "../render/chapterFill";
+import { ChapterFillCoordinator, type PaginatorSlot } from "./chapterFillCoordinator";
+import { JoinedSpreads } from "./joinedSpreads";
+import { ChapterTurn, resetSwipeStyles } from "./chapterTurn";
+import { ChapterTrack } from "./chapterTrack";
 import { ChapterPreloadSchedule, NEAR_EDGE_IDLE_DELAY_MS } from "./chapterPreloadSchedule";
 import {
   InteractionIdleGate,
@@ -89,7 +92,6 @@ import {
 import { interactionBusy, onInteractionBusyChange } from "../platform/cloudSyncActivity";
 import { useSeamPreparation } from "./useSeamPreparation";
 import { planFrontRun } from "./frontRunPlan";
-import { canJoinChapters, chapterFillLayoutKey, joinLaneClip, type JoinLeaves } from "./chapterJoin";
 import { presentationSeamTrack } from "./presentationSeamTrack";
 import { orderPresentationLayers, PAGED_LAYER, planPresentationLayers, standbyReaderProps, type PagedLayerKey, type PresentationLayer, type PresentationPlan } from "./presentationStack";
 import {
@@ -421,29 +423,6 @@ function linearSpineIndices(book: Book): number[] {
   return indices;
 }
 
-interface JoinAttachment {
-  slot: PaginatorSlot;
-  side: 1 | -1;
-  joinPage: number;
-  neighborPage: number;
-}
-
-interface PaginatorSlot {
-  frame: ReaderFrame;
-  iframe: HTMLIFrameElement;
-  paginator: ChapterPaginator | null;
-  path: string | null;
-  spineIndex: number | null;
-  state: ChapterState;
-  ready: boolean;
-  generation: number;
-  renderSettings: ReaderSettings;
-  /** One-shot restore identity for this load; null for normal navigation/preload. */
-  restoreTicket: RestoreReportTicket | null;
-  /** A13-2：这次加载要求的读者空栏（未带选项时为 undefined）。 */
-  fillAsked?: 0 | 1;
-}
-
 /** 触屏用松手漂移曲线，鼠标/触控板用桌面缓出（与章内运动同一判断）。 */
 function prefersCoarsePointer(): boolean {
   try {
@@ -622,7 +601,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       }).map((bookmark) => bookmark.id),
     }));
     // A13-2：拼接屏上另一半页属于另一章：按它自己的章、屏与书签计算。
-    for (const join of joinAttachRef.current) {
+    for (const join of joins.attachments) {
       const other = join.slot.paginator;
       const otherIndex = join.slot.spineIndex;
       const lane = join.side === 1 ? 1 : 0;
@@ -651,7 +630,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     ribbonSettleTimerRef.current = null;
     // 运动在途时画出来的是半路位置（会在新页某处闪一下）；保持隐藏，等落定的 ready 再画。
     const host = readerContainerRef.current;
-    if (paginatorRef.current?.pageMotionIdle === false || liveSeam() || joinMotionRef.current ||
+    if (paginatorRef.current?.pageMotionIdle === false || liveSeam() || joins.moving ||
       host?.dataset.turnExit || host?.dataset.turnEnter) {
       markRibbonMotion();
       return;
@@ -712,24 +691,24 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
   const slideDragRef = useRef<{ dir: 1 | -1; frame: SlideFrame & { page: number }; scrollLeft: number; samples: Array<{ t: number; x: number }> } | null>(null);
   /** A new committed navigation invalidates waits, including reentry into the same chapter. */
   const chapterNavigationRef = useRef(0);
-  /** Entry belongs to one target and one navigation, not to whichever chapter becomes ready first. */
-  const chapterEnterRef = useRef<{
-    direction: 1 | -1; spineIndex: number; book: Book; explicitEpoch: number; navigation: number | null;
-  } | null>(null);
-  const chapterTurnTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const chapterTurnPhaseRef = useRef(0);
+  const [chapterTurn] = useState(() => new ChapterTurn({
+    get container() { return readerContainerRef.current; },
+    get stage() { return frameStageRef.current; },
+    get axis() { return pageAxisSign(progressionNow()); },
+    gate: idleGate, holdKey: chapterTurnHoldKey,
+    ribbons: moving => moving ? markRibbonMotion() : refreshRibbonsRef.current(),
+  }));
 
   useEffect(() => {
     return () => {
       if (turnAnimTimerRef.current) clearTimeout(turnAnimTimerRef.current);
-      if (chapterTurnTimerRef.current) clearTimeout(chapterTurnTimerRef.current);
+      chapterTurn.clear(true);
       slideAnimRef.current?.cancel();
       slideAnimRef.current = null;
       idleGate.endHold(turnAnimHoldKey, { cooldown: false });
-      idleGate.endHold(chapterTurnHoldKey, { cooldown: false });
       idleGate.endHold(slideHoldKey, { cooldown: false });
     };
-  }, [idleGate, turnAnimHoldKey, chapterTurnHoldKey, slideHoldKey]);
+  }, [idleGate, turnAnimHoldKey, chapterTurn, slideHoldKey]);
 
   // 首帧前建立显示状态：活动帧可见、其余帧隐藏且不进无障碍树；之后由 stage 独占。
   useLayoutEffect(() => {
@@ -784,8 +763,6 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     drag: { ticket: number; samples: Array<{ t: number; x: number }> } | null;
     pending: 1 | -1 | null;
   } | null>(null);
-  /** 临边空闲时提前栅格化在视口外侧的单个紧邻缓存槽（避免章边首帧 visibility 翻转引发 GPU 卡顿）。 */
-  const seamPrewarmSlotRef = useRef<PaginatorSlot | null>(null);
   /** A16-3：外层轨道借用、需要收回的缓存章。 */
   const trackRevealRef = useRef<PaginatorSlot[]>([]);
   /** 升格后补执行的那一次同向翻页；只属于升格时的槽与导航，定位/退出即作废。 */
@@ -797,34 +774,6 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
   chapterFillKindRef.current = props.chapterFillKind;
   const resolveChapterFillKindRef = useRef(props.resolveChapterFillKind);
   resolveChapterFillKindRef.current = props.resolveChapterFillKind;
-  /** 本书本版式的精确叶数索引；版式身份一变就换新（见 chapterFillLayoutKey）。 */
-  const fillRef = useRef<{ book: Book; index: ChapterFillIndex } | null>(null);
-  /** 缓存 fillIndex 布局键，避免章边热路径重复执行 JSON.stringify(settings)。 */
-  const fillKeyCacheRef = useRef<{
-    width: number;
-    height: number;
-    settings: ReaderSettings;
-    projection: string | null;
-    key: string;
-  } | null>(null);
-  /** 本版式下测不出叶数的章（字体/图片未定型、加载失败），同一版式里不反复重测。 */
-  const fillTriedRef = useRef(new Set<number>());
-  /** 挂在拼接屏两侧的另一章；当前章停在 joinPage 时它恰好在原位（停在 neighborPage）。 */
-  const joinAttachRef = useRef<JoinAttachment[]>([]);
-  /** 穿过拼接屏的那一次滑动：另一章接过运动，当前章作为它的伴随元素一起移动。 */
-  const joinMotionRef = useRef<{
-    owner: PaginatorSlot;
-    follower: PaginatorSlot;
-    direction: 1 | -1;
-    homePage: number;
-    targetIndex: number;
-    drag: { ticket: number; samples: Array<{ t: number; x: number }> } | null;
-    landed: boolean;
-    landedWatchdog: ReturnType<typeof setTimeout> | null;
-    pending: 1 | -1 | null;
-  } | null>(null);
-  /** 穿越落定在另一章：升格时保留它当前这一屏（不回到章首/章末）。 */
-  const joinLandingRef = useRef<PaginatorSlot | null>(null);
   /** 最近一次打开脚注/选字菜单的槽（拼接屏另一半页也可以）；脚注卡片的固定/关闭交回给它。 */
   const uiOwnerRef = useRef<PaginatorSlot | null>(null);
   /** 这一次触摸手势从哪个槽开始：手势途中拼接屏变成运动，也由同一个槽把它收尾。 */
@@ -857,41 +806,6 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     }, 180);
   };
 
-  /**
-   * 跨章滑出/滑入用 dataset 同步切换（不经 React 渲染），避免清除滑出态与
-   * 加上滑入态之间漏出一帧已就位的新章。
-   */
-  const setChapterTurnPhase = (phase: "exit" | "enter" | null, dir: 1 | -1 = 1, durationMs = 0): void => {
-    const phaseTicket = ++chapterTurnPhaseRef.current;
-    if (chapterTurnTimerRef.current) clearTimeout(chapterTurnTimerRef.current);
-    chapterTurnTimerRef.current = null;
-    if (!readerContainerRef.current) {
-      if (phase === null) idleGate.endHold(chapterTurnHoldKey, { cooldown: false });
-      return;
-    }
-    const direction = (dir * pageAxisSign(progressionNow()) === 1 ? 1 : -1) as 1 | -1;
-    if (phase !== "exit") {
-      readerContainerRef.current.style.removeProperty("--reader-turn-exit-from");
-      readerContainerRef.current.style.removeProperty("--reader-turn-exit-to");
-      readerContainerRef.current.style.removeProperty("--reader-turn-exit-duration");
-      delete readerContainerRef.current.dataset.turnExitFromSwipe;
-    }
-    frameStageRef.current?.setTurnPhase(phase === null ? { kind: "idle" } : { kind: phase, direction });
-    if (phase === null) {
-      idleGate.endHold(chapterTurnHoldKey);
-      refreshRibbonsRef.current();
-      return;
-    }
-    idleGate.beginHold(chapterTurnHoldKey);
-    markRibbonMotion();
-    chapterTurnTimerRef.current = setTimeout(() => {
-      if (phaseTicket !== chapterTurnPhaseRef.current) return;
-      // 滑出兜底：新章失败/取消时不能让正文停在滑出态。
-      if (phase === "exit") chapterEnterRef.current = null;
-      setChapterTurnPhase(null);
-    }, durationMs);
-  };
-
   /** 跨章翻页：滑动/覆盖及冷跨章手势衔接让旧章平滑滑出并登记滑入方向；其他模式保持原落位动画。 */
   const beginChapterTurn = (dir: 1 | -1, targetIndex: number): void => {
     const pendingCold = pendingColdCommitRef.current;
@@ -906,42 +820,9 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       triggerTurnAnimation(dir);
       return;
     }
-    const main = readerContainerRef.current;
-    if (main) {
-      if (pendingCold) {
-        const direction = (dir * pageAxisSign(progressionNow()) === 1 ? 1 : -1) as 1 | -1;
-        const screenSign = direction === 1 ? -1 : 1;
-        const startPx = pendingCold.offsetPx * screenSign > 0 ? pendingCold.offsetPx : 0;
-        const viewportW = main.clientWidth || 390;
-        const baseExitDist = Math.max(Math.round(viewportW * 0.16), 96);
-        const targetDist = Math.max(baseExitDist, Math.abs(startPx) + 64);
-        const exitToPx = screenSign * targetDist;
-        const remainingPx = Math.abs(exitToPx - startPx);
-        const forwardSpeed = Math.max(0, pendingCold.velocityPxPerMs * screenSign);
-        const durationMs = forwardSpeed > 0.05
-          ? Math.max(90, Math.min(180, Math.round(remainingPx / (forwardSpeed * 0.65))))
-          : 150;
-        main.style.setProperty("--reader-turn-exit-from", `${startPx}px`);
-        main.style.setProperty("--reader-turn-exit-to", `${exitToPx}px`);
-        main.style.setProperty("--reader-turn-exit-duration", `${durationMs}ms`);
-        main.dataset.turnExitFromSwipe = "true";
-        // 同帧原子移交：清除跟手样式并立即切入 data-turn-exit（translate 已由 CSS 锁 0 且禁 transition），
-        // 彻底避免 applySwipePreview(null) 触发 120ms 向右归零回弹与向左滑出叠加抽搐。
-        main.classList.remove("reader-swipe-dragging");
-        main.style.removeProperty("--reader-swipe-offset");
-        main.style.removeProperty("--reader-swipe-opacity");
-        delete main.dataset.swipeDirection;
-        delete main.dataset.swipeReady;
-        delete main.dataset.swipeFollow;
-      } else {
-        main.style.removeProperty("--reader-turn-exit-from");
-        main.style.removeProperty("--reader-turn-exit-to");
-        main.style.removeProperty("--reader-turn-exit-duration");
-        delete main.dataset.turnExitFromSwipe;
-      }
-    }
-    chapterEnterRef.current = { direction: dir, spineIndex: targetIndex, book, explicitEpoch: props.navigation.explicitEpoch, navigation: null };
-    setChapterTurnPhase("exit", dir, 1500);
+    const active = activeSlotRef.current;
+    chapterTurn.begin({ direction: dir, spineIndex: targetIndex, book, explicitEpoch: props.navigation.explicitEpoch },
+      pendingCold, !!active && fills.candidate(active, dir) === targetIndex);
   };
 
   useLayoutEffect(() => {
@@ -957,25 +838,12 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     coldSwipeRef.current = null;
     pendingColdCommitRef.current = null;
     updateSwipePreviewRef.current(null);
-    const enter = chapterEnterRef.current;
-    if (enter && enter.navigation === null && enter.book === book &&
-        enter.spineIndex === spineIndex && enter.explicitEpoch === props.navigation.explicitEpoch) {
-      enter.navigation = navigation;
-    } else {
-      chapterEnterRef.current = null;
-      setChapterTurnPhase(null);
-    }
+    joins.cancelWait();
+    chapterTurn.bind(book, spineIndex, props.navigation.explicitEpoch, navigation);
     return () => { ++chapterNavigationRef.current; };
     // Only a new navigation changes ownership, not rerenders or theme updates.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [book, server, spineIndex, props.navigation.id]);
-
-  const redirectEmptyChapterEntry = (targetIndex: number): void => {
-    const enter = chapterEnterRef.current;
-    if (enter?.navigation === chapterNavigationRef.current) {
-      chapterEnterRef.current = { ...enter, spineIndex: targetIndex, navigation: null };
-    }
-  };
 
   const bindSlideAnim = (anim: ValueAnimation): void => {
     // animateValue 在 from === to 或 durationMs <= 0 时会同步完成并先回调 done；
@@ -1102,7 +970,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     outerWheelRef.current.reset();
     outerScrollWheelRef.current.reset();
     paginatorRef.current?.resetWheelAccumulator?.();
-    for (const join of joinAttachRef.current) {
+    for (const join of joins.attachments) {
       join.slot.paginator?.resetWheelAccumulator?.();
     }
   };
@@ -1225,15 +1093,65 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
 
   const isActiveSlot = (slot: PaginatorSlot): boolean =>
     activeSlotRef.current === slot && paginatorRef.current === slot.paginator && slot.paginator !== null;
+
+  const fills = useMemo(() => new ChapterFillCoordinator({
+    book,
+    get active() { return activeSlotRef.current; },
+    get spares() { return spareSlotsRef.current; },
+    get settings() { return latestRenderSettingsRef.current; },
+    get projection() { return textProjectionVersionRef.current; },
+    get slide() { return nativeSnapWantedRef.current && !leafSlotRef.current; },
+    get kind() { return chapterFillKindRef.current; },
+    get resolveKind() { return resolveChapterFillKindRef.current; },
+    neighbor: (index, direction) => chapterNeighborRef.current?.(index, direction) ?? nextLinearIndex(book, index, direction),
+    onLeaves: (index, leaves) => onChapterLeavesRef.current?.(index, leaves),
+  }), [book]);
+  const eligibleRef = useRef(props.seamTargetEligible);
+  eligibleRef.current = props.seamTargetEligible;
+  const chapterTrack = useMemo(() => new ChapterTrack({
+    fill: fills,
+    get container() { return readerContainerRef.current; },
+    eligible: index => eligibleRef.current?.(index) !== false,
+  }), [fills]);
+  const joins = useMemo(() => new JoinedSpreads({
+    fill: fills,
+    get active() { return activeSlotRef.current; },
+    get container() { return readerContainerRef.current; },
+    get seamActive() { return !!liveSeam(); },
+    notes: index => notesForChapterRef.current?.(index) ?? [],
+    releaseInput(slot) {
+      if (uiOwnerRef.current !== slot) return;
+      uiOwnerRef.current = null;
+      onFootnoteCloseRef.current();
+      onSelectionContextMenuRef.current?.(null);
+    },
+    claim: slot => chapterTrack.claim(slot),
+    changed: () => refreshRibbonsRef.current(),
+    moving(active) {
+      idleGate.setHold(joinHoldKey, active);
+      if (active) markRibbonMotion(1200);
+    },
+    nextInput: () => ++motionInputIdRef.current,
+    request(index, direction) {
+      if (direction === 1) onRequestChapterRef.current(index);
+      else onRequestChapterRef.current(index, { atEnd: true });
+    },
+    restore() {
+      const state = paginatorRef.current?.getStateSnapshot();
+      if (state?.status === "ready") onPageStateRef.current(state);
+      refreshRibbonsRef.current();
+    },
+    load: (index, slot) => loadJoinNeighbor(index, slot),
+    replay: direction => turnPageRef.current(direction, "ui"),
+    // Slots and callbacks are ref-owned. Replacing this owner mid-turn loses the drag/landing.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [fills, chapterTrack, server, idleGate, joinHoldKey]);
+
   /**
    * A13-2：静止的拼接屏上露出半页的另一章。它接收自己那半页上的点按、链接、选字、
    * 脚注（按它自己的章身份），但不发布状态、进度或恢复结果。
    */
-  const isJoinHalf = (slot: PaginatorSlot): boolean => {
-    const p = paginatorRef.current;
-    return slot.paginator !== null && !joinMotionRef.current && p?.pageMotionIdle !== false &&
-      joinAttachRef.current.some((join) => join.slot === slot && p?.currentPage === join.joinPage);
-  };
+  const isJoinHalf = (slot: PaginatorSlot): boolean => joins.live(slot);
   /** 接收用户输入的槽：当前章，或静止拼接屏上的另一半页。 */
   const isInputSlot = (slot: PaginatorSlot): boolean => isActiveSlot(slot) || isJoinHalf(slot);
   /** 脚注卡片/选字菜单属于哪个槽：拼接屏另一半页打开的交回给它，否则是当前章。 */
@@ -1263,6 +1181,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     const state = paginator.getStateSnapshot();
     lastStateRef.current = state.status;
     if (state.status !== "ready") return;
+    if (activeFrameRef.current !== slot.frame) setActiveFrameVisual(slot.frame as LiveReaderFrame);
     if (visualPaintActive()) {
       const bg = refreshSurfaceBackgroundCache(slot.iframe);
       paintHandlesRef.current.get(slot.iframe)?.setSurfaceBackground(bg);
@@ -1270,11 +1189,11 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       refreshSurfaceBackgroundCache(slot.iframe);
     }
     // A16-3：当前章的精确叶数也立即报告（预备层停靠的那一章同样需要）。
-    const fill = fillIndex();
-    if (fill && harvestFill(fill) && preloadAllowedRef.current && spareSlotsRef.current.some(fillStale)) {
+    const fill = fills.index();
+    if (fill && fills.harvest(fill) && preloadAllowedRef.current && spareSlotsRef.current.some(fillStale)) {
       queueAdjacentPreloads(0);
     }
-    syncJoin();
+    joins.sync();
     // B-151：空章是成功加载的一种终态。只有明确还有下一章且已经发起自动
     // 跳转时，旧空章不发布 active ready；末章空章必须解除 loading/turn intent。
     const hasNext = slot.spineIndex !== null && nextLinearIndex(book, slot.spineIndex, 1) >= 0;
@@ -1288,11 +1207,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     } else {
       armChapterTransitionDisplaySettled();
     }
-    const enter = chapterEnterRef.current;
-    if (enter !== null && enter.navigation === chapterNavigationRef.current && enter.spineIndex === slot.spineIndex) {
-      chapterEnterRef.current = null;
-      setChapterTurnPhase("enter", enter.direction, 280);
-    }
+    chapterTurn.reveal(chapterNavigationRef.current, slot.spineIndex);
     onDisplayReadyRef.current(slot.restoreTicket ?? null);
     const navigation = chapterNavigationRef.current;
     const queuedTurn = turnIntentRef.current.markReady(navigation);
@@ -1323,9 +1238,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
         slot.state = state;
         if (state.status !== "ready") slot.ready = false;
         // A13-2：接过穿越运动的那一章落定（它不是当前章，状态不对外发布）。
-        if (joinMotionRef.current?.owner === slot && state.status === "ready" && !state.transient) {
-          settleJoin(state.currentPage);
-        }
+        if (state.status === "ready" && !state.transient) joins.settled(slot, state.currentPage);
         if (!isActiveSlot(slot) || slot.spineIndex !== spineIndexRef.current) return;
         lastStateRef.current = state.status;
         if (state.status === "loading" || state.status === "measuring") {
@@ -1334,6 +1247,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
         } else if (state.status === "error") {
           turnIntentRef.current.reset();
           lastReadyEmptyRef.current = false;
+          if (activeFrameRef.current !== slot.frame) setActiveFrameVisual(slot.frame as LiveReaderFrame);
         } else {
           lastReadyEmptyRef.current = state.empty;
         }
@@ -1349,14 +1263,14 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
           } else {
             clearSeamPrewarm();
           }
-          syncJoin();
+          joins.sync();
           refreshRibbonsRef.current();
         } else {
           if (state.status === "ready" && state.transient) idleGate.beginHold(transientHoldKey);
           else idleGate.endHold(transientHoldKey, { cooldown: false });
           markRibbonMotion();
           // 开始移动：拼接屏另一半页不再接输入。
-          for (const join of joinAttachRef.current) setJoinLive(join.slot, false);
+          joins.suspendInput();
         }
         onPageStateRef.current(state);
         if (state.status === "ready") props.onFlowProgression?.(paginator.pageProgression);
@@ -1365,7 +1279,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
         if (next >= 0) {
           autoAdvanceRef.current = true;
           turnIntentRef.current.markLoading();
-          redirectEmptyChapterEntry(next);
+          chapterTurn.redirect(chapterNavigationRef.current, next);
           onRequestChapterRef.current(next);
         }
       },
@@ -1394,7 +1308,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       onFootnote: (payload) => {
         if (!isInputSlot(slot)) return;
         uiOwnerRef.current = slot;
-        const main = slot.iframe.parentElement;
+        const main = readerContainerRef.current;
         onFootnoteRef.current(main
           ? { ...payload, rect: iframeRectToHost(payload.rect, slot.iframe, main) }
           : payload);
@@ -1501,13 +1415,13 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
   const disposeSpareSlot = (slot: PaginatorSlot): void => {
     const index = spareSlotsRef.current.indexOf(slot);
     if (index < 0) return;
-    if (seamPrewarmSlotRef.current === slot) clearSeamPrewarm();
+    chapterTrack.discard(slot);
     if (seamRef.current?.slot === slot) abortSeam();
     if (preloadInFlightSlotRef.current === slot) preloadInFlightSlotRef.current = null;
     spareSlotsRef.current.splice(index, 1);
-    const joinMotion = joinMotionRef.current;
-    if (joinMotion && (joinMotion.owner === slot || joinMotion.follower === slot)) endJoinMotion();
-    dropJoinSlot(slot);
+    const visible = joins.live(slot);
+    joins.drop(slot);
+    if (visible) onVisibleTargetsChangeRef.current?.();
     preloadGenerationRef.current++;
     slot.generation++;
     slot.paginator?.clearSearchHighlight();
@@ -1519,6 +1433,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
   };
 
   const disposeSpareSlots = (): void => {
+    joins.cancelWait();
     clearSeamPrewarm();
     sparesStaleFromPreviewRef.current = false;
     clearPreloadTimer();
@@ -1537,6 +1452,79 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
   const liveWindowIndices = (activeIndex: number): number[] => {
     if (server.mediaCacheBudgetExceeded) return [activeIndex];
     return preloadSchedule.indices(book, activeIndex, approachingChapterEdge(), props.seamTargetEligible);
+  };
+
+  const loadNeighbor = async (frame: LiveReaderFrame, index: number, path: string, background: boolean): Promise<void> => {
+    const iframe = iframeForFrame(frame);
+    const active = activeSlotRef.current?.spineIndex;
+    if (!iframe || active == null) return;
+    const chapterFill = fills.optionFor(index);
+    const slot: PaginatorSlot = {
+      frame, iframe, paginator: null, path, spineIndex: index, state: { status: "loading" }, ready: false,
+      generation: ++preloadGenerationRef.current, renderSettings: latestRenderSettingsRef.current,
+      restoreTicket: null, fillAsked: chapterFill?.leadingBlankColumns,
+    };
+    spareSlotsRef.current.push(slot);
+    if (background) preloadInFlightSlotRef.current = slot;
+    const paginator = buildPaginator(slot, background);
+    const generation = slot.generation;
+    const task = (async () => {
+      const ready = await paginator.loadAndWaitForDisplay(path, {
+        resetPage: true, startAtEnd: index < active, chapterFill,
+      }).catch(() => false);
+      if (preloadInFlightSlotRef.current === slot) preloadInFlightSlotRef.current = null;
+      if (!spareSlotsRef.current.includes(slot) || slot.generation !== generation || slot.paginator !== paginator) return;
+      slot.state = paginator.getStateSnapshot();
+      slot.ready = ready && paginator.isDisplayReady;
+      if (!slot.ready) {
+        failedPreloadsRef.current.add(`${index}:${path}`);
+        disposeSpareSlot(slot);
+      } else {
+        if (!background) paginator.setBackgroundIdleGate?.(idleGate);
+        const latest = latestRenderSettingsRef.current;
+        if (slot.renderSettings.theme !== latest.theme && sameLayoutSettings(slot.renderSettings, latest) &&
+          paginator.updateTheme(latest.theme)) slot.renderSettings = { ...slot.renderSettings, theme: latest.theme };
+        if (visualPaintActive()) {
+          paintHandlesRef.current.get(slot.iframe)?.setSurfaceBackground(readerSurfaceBackground(slot.iframe));
+        }
+        const fill = fills.index();
+        if (fill) fills.record(fill, slot);
+        joins.sync();
+        if (isJoinHalf(slot)) onVisibleTargetsChangeRef.current?.();
+        scheduleSeamPrewarm();
+      }
+      queueAdjacentPreloads(150);
+    })().finally(() => {
+      if (slot.loading === task) slot.loading = undefined;
+    });
+    slot.loading = task;
+    await task;
+  };
+
+  /** An imminent shared screen needs the same display gate as a chapter request.
+   * Take over only its slot; all unrelated preload work remains idle-gated. */
+  const loadJoinNeighbor = async (index: number, existing?: PaginatorSlot): Promise<void> => {
+    const path = spineItemPath(book, index);
+    if (!path || failedPreloadsRef.current.has(`${index}:${path}`)) return;
+    const spares = spareSlotsRef.current;
+    if (existing?.paginator && !existing.ready) {
+      const pending = existing.paginator;
+      pending.setBackgroundIdleGate?.(null);
+      await (existing.loading ?? pending.waitForDisplayReady());
+      if (spareSlotsRef.current.includes(existing)) pending.setBackgroundIdleGate?.(idleGate);
+      return;
+    }
+    if (existing && joins.owns(existing)) return;
+    let frame = LIVE_READER_FRAMES.find(name => name !== activeSlotRef.current?.frame && !spares.some(s => s.frame === name));
+    // After several uninterrupted turns the entire idle window can still be
+    // behind us. Recycle the farthest unclaimed slot, not the visible pair.
+    const recycle = existing ?? (!frame && spares.filter(s => !joins.owns(s) && !trackRevealRef.current.includes(s))
+      .sort((a, b) => Math.abs(b.spineIndex! - index) - Math.abs(a.spineIndex! - index))[0]);
+    if (recycle) {
+      frame = recycle.frame as LiveReaderFrame;
+      disposeSpareSlot(recycle);
+    }
+    if (frame) await loadNeighbor(frame, index, path, false);
   };
 
   const scheduleAdjacentPreloads = (): void => {
@@ -1597,7 +1585,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     const kept = new Set<number>([active.spineIndex]);
     for (const slot of [...spareSlotsRef.current]) {
       // A moving track owns its visible frames through landing, even if input has reversed.
-      if (seamRef.current?.track.includes(slot) || trackRevealRef.current.includes(slot)) {
+      if (seamRef.current?.track.includes(slot) || trackRevealRef.current.includes(slot) || joins.owns(slot)) {
         if (slot.spineIndex !== null) kept.add(slot.spineIndex);
         continue;
       }
@@ -1683,70 +1671,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
           ...spareSlotsRef.current.map((slot) => slot.frame as LiveReaderFrame),
         ]);
         if (liveUsedFrames.has(frame)) return;
-        const targetIframe = iframeForFrame(frame);
-        if (!targetIframe) return;
-        const slot: PaginatorSlot = {
-          frame,
-          iframe: targetIframe,
-          paginator: null,
-          path,
-          spineIndex: index,
-          state: { status: "loading" },
-          ready: false,
-          generation: ++preloadGenerationRef.current,
-          renderSettings: latestRenderSettingsRef.current,
-          restoreTicket: null,
-        };
-        spareSlotsRef.current.push(slot);
-        preloadInFlightSlotRef.current = slot;
-        const paginator = buildPaginator(slot, true);
-        const generation = slot.generation;
-        const chapterFill = fillOptionFor(index);
-        slot.fillAsked = chapterFill?.leadingBlankColumns;
-        // 前向邻章预定位在章首、后向邻章直接预定位在章末，消除向后章边首帧的同步 setPage() 重排。
-        const preloadAtEnd = index < currentActive.spineIndex;
-        void paginator
-          .loadAndWaitForDisplay(path, { resetPage: true, startAtEnd: preloadAtEnd, chapterFill })
-          .then((ready) => {
-            if (preloadInFlightSlotRef.current === slot) preloadInFlightSlotRef.current = null;
-            if (
-              !spareSlotsRef.current.includes(slot) ||
-              slot.generation !== generation ||
-              slot.paginator !== paginator
-            ) {
-              return;
-            }
-            slot.state = paginator.getStateSnapshot();
-            slot.ready = ready && paginator.isDisplayReady;
-            if (!slot.ready) {
-              failedPreloadsRef.current.add(`${index}:${path}`);
-              disposeSpareSlot(slot);
-            } else {
-              const latest = latestRenderSettingsRef.current;
-              if (slot.renderSettings.theme !== latest.theme && sameLayoutSettings(slot.renderSettings, latest)) {
-                if (paginator.updateTheme(latest.theme)) {
-                  slot.renderSettings = { ...slot.renderSettings, theme: latest.theme };
-                }
-              }
-              if (visualPaintActive()) {
-                paintHandlesRef.current.get(slot.iframe)?.setSurfaceBackground(readerSurfaceBackground(slot.iframe));
-              }
-              syncJoin();
-              if (isJoinHalf(slot)) onVisibleTargetsChangeRef.current?.();
-              // 排好就记下精确叶数（预备层也报告，开书预备计划据此判断短章段在哪里结束）。
-              const fill = fillIndex();
-              if (fill) recordFill(fill, slot);
-              scheduleSeamPrewarm();
-            }
-            queueAdjacentPreloads(150);
-          })
-          .catch(() => {
-            if (preloadInFlightSlotRef.current === slot) preloadInFlightSlotRef.current = null;
-            if (!spareSlotsRef.current.includes(slot)) return;
-            failedPreloadsRef.current.add(`${index}:${path}`);
-            disposeSpareSlot(slot);
-            queueAdjacentPreloads(150);
-          });
+        void loadNeighbor(frame, index, path, true);
       }).catch(() => {
         if (preloadDispatchRef.current === controller) preloadDispatchRef.current = null;
       });
@@ -2105,60 +2030,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       return null;
     }
     const current = seamEdgeSlot(direction);
-    return current ? seamSlotBeside(current, direction) : null;
-  };
-
-  /** reference 一侧紧邻的缓存章：已排好、同一版式与方向、可以直接接任。 */
-  const seamSlotBeside = (reference: PaginatorSlot, direction: 1 | -1): PaginatorSlot | null => {
-    const p = reference.paginator;
-    if (!p || reference.spineIndex === null) return null;
-    const target = nextLinearIndex(book, reference.spineIndex, direction);
-    if (target < 0 || neighbor(reference.spineIndex, direction) !== target) return null;
-    if (props.seamTargetEligible && !props.seamTargetEligible(target)) return null;
-    const path = spineItemPath(book, target);
-    const slot = spareSlotsRef.current.find((candidate) => candidate.spineIndex === target && candidate.path === path);
-    const neighborPaginator = slot?.paginator;
-    if (!slot || !neighborPaginator || !slot.ready || !neighborPaginator.isDisplayReady ||
-      slot.state.status !== "ready" || slot.state.empty || neighborPaginator.flowsVertically) return null;
-    const latest = latestRenderSettingsRef.current;
-    if (!sameRenderingSettings(slot.renderSettings, latest) || !sameRenderingSettings(reference.renderSettings, latest)) {
-      return null;
-    }
-    // 空栏与现在进入它应有的不一致时不能直接接任（升格会失败），走原换章。
-    if (!fillMatches(slot)) return null;
-    const width = reference.iframe.clientWidth;
-    if (!(width > 0) || slot.iframe.clientWidth !== width || slot.iframe.clientHeight !== reference.iframe.clientHeight) {
-      return null;
-    }
-    return neighborPaginator.pageProgression === p.pageProgression ? slot : null;
-  };
-
-  /**
-   * A16-3：联动轨道。从相邻章起，只要上一屏是整章唯一的一屏、两章之间是普通章边（后一章没有
-   * 读者空栏，不会是拼接屏），就把再下一章也排上；当前章本身只有一屏时，另一侧的邻章也排上，
-   * 反向可以直接接住。只用活缓存里已排好的章，不为此加载任何东西。
-   */
-  const extendSeamChain = (current: PaginatorSlot, from: PaginatorSlot, dir: 1 | -1, limit: number): PaginatorSlot[] => {
-    const out: PaginatorSlot[] = [];
-    let reference = from;
-    while (out.length < limit && reference.paginator?.pageCount === 1) {
-      const next = seamSlotBeside(reference, dir);
-      // 普通章边：后一章没有读者空栏（有空栏的是拼接屏，走 A13-2 穿越）。
-      const later = dir === 1 ? next : reference;
-      if (!next || next === current || out.includes(next) || (later?.paginator?.readerLeadingColumns ?? 0) !== 0) break;
-      out.push(next);
-      reference = next;
-    }
-    return out;
-  };
-
-  const seamTrackSlots = (current: PaginatorSlot, first: PaginatorSlot, direction: 1 | -1): { slots: PaginatorSlot[]; origin: number } => {
-    const extend = (from: PaginatorSlot, dir: 1 | -1, limit: number) => extendSeamChain(current, from, dir, limit);
-    const ahead = [first, ...extend(first, direction, LIVE_READER_FRAMES.length - 2)];
-    const behind = extend(current, (-direction) as 1 | -1, 1).filter((slot) => !ahead.includes(slot));
-    const before = direction === 1 ? [...behind].reverse() : [...ahead].reverse();
-    const after = direction === 1 ? ahead : behind;
-    return { slots: [...before, current, ...after], origin: before.length };
+    return current ? chapterTrack.beside(current, direction) : null;
   };
 
   /** 进行中的联动；外层显示层之间的联动由外层结束，这里只认领还没结束的那一个。 */
@@ -2174,25 +2046,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
   /** 收回临边预热槽的视口外合成层；交给 startSeam 或升格接管时保留可见，避免 GPU 纹理反复销毁重建。 */
   const clearSeamPrewarm = (opts?: { keepSlotVisible?: PaginatorSlot | null }): void => {
     idleGate.cancel(prewarmTaskKey);
-    const prev = seamPrewarmSlotRef.current;
-    seamPrewarmSlotRef.current = null;
-    const main = readerContainerRef.current;
-    if (main) delete main.dataset.seamPrewarm;
-    if (!prev) return;
-    const iframe = prev.iframe;
-    delete iframe.dataset.seamPrewarm;
-    iframe.removeAttribute("tabindex");
-    if (opts?.keepSlotVisible === prev) return;
-    iframe.style.removeProperty("pointer-events");
-    iframe.style.removeProperty("transform");
-    const keptByActiveOrJoin = prev === activeSlotRef.current ||
-      joinAttachRef.current.some((join) => join.slot === prev) ||
-      seamRef.current?.track.includes(prev) === true ||
-      seamRef.current?.slot === prev;
-    if (!keptByActiveOrJoin) {
-      iframe.style.setProperty("visibility", "hidden", "important");
-      iframe.style.zIndex = "0";
-    }
+    chapterTrack.unpark(opts?.keepSlotVisible);
   };
 
   /**
@@ -2209,7 +2063,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       presentationStandbyRef.current ||
       (mode !== "slide" && mode !== "cover") ||
       liveSeam() ||
-      joinMotionRef.current ||
+      joins.moving ||
       idleGate.isBusy() ||
       !approachingChapterEdge()
     ) {
@@ -2223,36 +2077,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       clearSeamPrewarm();
       return;
     }
-    const width = current.iframe.clientWidth;
-    if (!(width > 0)) {
-      clearSeamPrewarm();
-      return;
-    }
-    const direction = preloadSchedule.direction;
-    const candidate = seamSlotBeside(current, direction);
-    if (!candidate || !candidate.paginator || joinAttachRef.current.some((join) => join.slot === candidate)) {
-      clearSeamPrewarm();
-      return;
-    }
-    const edge = direction === 1 ? 0 : Math.max(0, candidate.paginator.pageCount - 1);
-    if (candidate.paginator.currentPage !== edge) {
-      candidate.paginator.setPage(edge);
-    }
-    if (seamPrewarmSlotRef.current && seamPrewarmSlotRef.current !== candidate) {
-      clearSeamPrewarm();
-    }
-    const sign = pageAxisSign(p.pageProgression);
-    const offsetPx = sign * direction * width;
-    const iframe = candidate.iframe;
-    iframe.dataset.seamPrewarm = "true";
-    iframe.tabIndex = -1;
-    iframe.style.setProperty("transform", `translate3d(${offsetPx}px, 0, 0)`);
-    iframe.style.setProperty("visibility", "visible", "important");
-    iframe.style.zIndex = "0";
-    iframe.style.pointerEvents = "none";
-    const main = readerContainerRef.current;
-    if (main) main.dataset.seamPrewarm = "true";
-    seamPrewarmSlotRef.current = candidate;
+    chapterTrack.park(current, preloadSchedule.direction);
   };
 
   function scheduleSeamPrewarm(): void {
@@ -2286,17 +2111,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       return;
     }
     entry.seam.dispose();
-    const main = readerContainerRef.current;
-    if (main) delete main.dataset.chapterSeam;
-    const slots = entry.track.length ? entry.track : [entry.slot];
-    for (const slot of slots) {
-      delete slot.iframe.dataset.seamMember;
-      slot.iframe.style.removeProperty("pointer-events");
-      if (slot === activeSlotRef.current) continue;
-      slot.iframe.style.setProperty("visibility", "hidden", "important");
-      slot.iframe.style.zIndex = "0";
-    }
-    if (activeSlotRef.current) delete activeSlotRef.current.iframe.dataset.seamMember;
+    chapterTrack.release(entry.track, activeSlotRef.current);
     idleGate.endHold(seamHoldKey);
     syncVisualPaintDegraded();
   };
@@ -2308,7 +2123,8 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     if (replay) clearTimeout(replay.timer);
     clearSeamPrewarm();
     abortSeam();
-    endJoinMotion();
+    joins.cancelWait();
+    joins.end();
   };
 
   /**
@@ -2321,7 +2137,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     if (!landed) {
       abortSeam();
       // 弹回也是一次落定：重新发布当前状态，后台让路的安静期从真实结束算起；丝带画回来。
-      syncJoin();
+      joins.sync();
       const state = paginatorRef.current?.getStateSnapshot();
       if (state?.status === "ready") onPageStateRef.current(state);
       refreshRibbonsRef.current();
@@ -2339,7 +2155,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     // 目标与当前章一致时不会触发 spineIndex 切换：立刻恢复，杜绝 landed=true 永久死锁。
     if (entry.targetIndex === spineIndexRef.current) {
       abortSeam();
-      syncJoin();
+      joins.sync();
       const state = paginatorRef.current?.getStateSnapshot();
       if (state?.status === "ready") onPageStateRef.current(state);
       refreshRibbonsRef.current();
@@ -2352,7 +2168,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     entry.landedWatchdog = setTimeout(() => {
       if (seamRef.current !== entry || !entry.landed) return;
       abortSeam();
-      syncJoin();
+      joins.sync();
       const state = paginatorRef.current?.getStateSnapshot();
       if (state?.status === "ready") onPageStateRef.current(state);
       refreshRibbonsRef.current();
@@ -2382,19 +2198,12 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     if (!slot || !current || !p || !neighborPaginator || slot.spineIndex === null) return null;
     const motion: SeamMotion = resolvedTurnAnimation() === "cover" ? "cover" : "slide";
     // 拼接屏的另一章不跟普通联动走：先撤下（都在视口外），落定后按新位置重挂。
-    detachJoin();
+    joins.detach();
     // 保留已预热的相邻槽可见状态直接接力给 ChapterSeam，避免先藏再显把 GPU 纹理打掉。
     clearSeamPrewarm({ keepSlotVisible: slot });
     // 后面的章从第一屏、前面的章从最后一屏拼上来；缓存章停在哪里都先归位（隐藏中，不可见）。
     // 覆盖只有当前章与相邻章两层，不把更远的缓存章排进轨道。
-    const track = motion === "cover"
-      ? { slots: direction === 1 ? [current, slot] : [slot, current], origin: direction === 1 ? 0 : 1 }
-      : seamTrackSlots(current, slot, direction);
-    track.slots.forEach((member, index) => {
-      if (member === current || !member.paginator) return;
-      const edge = index > track.origin ? 0 : Math.max(0, member.paginator.pageCount - 1);
-      if (member.paginator.currentPage !== edge) member.paginator.setPage(edge);
-    });
+    const track = chapterTrack.prepare(current, slot, direction, motion);
     // Begin hold BEFORE creating ChapterSeam so prepareCover() reads the synchronously
     // degraded CSS filter rather than an SVG url("#...") that is about to be emptied.
     idleGate.beginHold(seamHoldKey);
@@ -2424,16 +2233,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       idleGate.endHold(seamHoldKey, { cooldown: false });
       return null;
     }
-    current.iframe.dataset.seamMember = "true";
-    for (const member of track.slots) {
-      if (member === current) continue;
-      member.iframe.dataset.seamMember = "true";
-      member.iframe.style.removeProperty("visibility");
-      member.iframe.style.zIndex = "1";
-      member.iframe.style.pointerEvents = "none";
-    }
-    const main = readerContainerRef.current;
-    if (main) main.dataset.chapterSeam = direction === 1 ? "next" : "prev";
+    chapterTrack.reveal(track.slots, current, direction);
     seamRef.current = { seam, slot, track: track.slots, origin: track.origin, external: null, targetIndex: slot.spineIndex,
       landed: false, landedWatchdog: null, drag: null, pending: null };
     markRibbonMotion(1200);
@@ -2470,7 +2270,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     const current = activeSlotRef.current;
     const next = spareSlotsRef.current.find((slot) => slot.path === path && slot.spineIndex === targetIndex);
     // A13-2：穿过拼接屏落定在这一章，它已停在要显示的那一屏。
-    const joinLanded = next !== undefined && joinLandingRef.current === next;
+    const joinLanded = joins.landed === next;
     // A16-3：联动轨道落定在这一章（可能隔着一章），它已在屏上的最终位置。
     const trackLanded = next !== undefined && (options?.fromTrack || (seamRef.current?.landed === true && seamRef.current.slot === next));
     if (next && next.paginator && sameLayoutSettings(next.renderSettings, latestRenderSettingsRef.current)) {
@@ -2493,7 +2293,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       !next.paginator.isDisplayReady ||
       next.state.status !== "ready" ||
       // 空栏与现在进入它应有的不一致：按普通加载重排（穿越或联动轨道落定的那一章已在屏上，绝不回闪冷加载）。
-      (!joinLanded && !trackLanded && !fillMatches(next))
+      (!joinLanded && !trackLanded && !fills.matches(next))
     ) {
       return false;
     }
@@ -2517,7 +2317,6 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       if (cmdFragment) p.jumpToAnchor(cmdFragment);
     }
     next.paginator.setBackgroundIdleGate?.(presentationStandbyRef.current ? idleGate : null);
-    joinLandingRef.current = null;
     spareSlotsRef.current = spareSlotsRef.current.filter((slot) => slot !== next);
     cacheDepartingChapter(current);
     activeSlotRef.current = next;
@@ -2554,21 +2353,15 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     }
     // 预读章升格：入场阶段先登记，再和帧可见性在同一次同步调用里落地。
     // 否则新章会先以“已可见、动画选择器未匹配”的状态画一帧（Issue #28）。
-    const enter = chapterEnterRef.current;
-    if (enter !== null && enter.navigation === chapterNavigationRef.current &&
-        enter.spineIndex === next.spineIndex && next.state.empty !== true) {
-      chapterEnterRef.current = null;
-      setChapterTurnPhase("enter", enter.direction, 280);
-    }
+    if (!next.state.empty) chapterTurn.reveal(chapterNavigationRef.current, next.spineIndex);
     setActiveFrameVisual(next.frame as LiveReaderFrame);
     // A16：联动停在这一章时，它已在屏上的最终位置；同一任务内撤掉平移，不闪旧章。
     const seam = seamRef.current;
     const seamPending = seam?.slot === next ? seam.pending : null;
     if (seam?.slot === next) abortSeam();
     // A13-2：穿越收尾（上一章留作伴随元素）或按新的当前章重挂拼接屏；同一任务内，不闪。
-    const joinPending = joinMotionRef.current?.owner === next ? joinMotionRef.current.pending : null;
-    if (joinMotionRef.current) endJoinMotion();
-    else syncJoin();
+    const joinPending = joins.end();
+    if (!joinLanded) joins.sync();
     if (visualPaintActive()) {
       paintHandlesRef.current.get(next.iframe)?.setSurfaceBackground(refreshSurfaceBackgroundCache(next.iframe));
     }
@@ -2599,7 +2392,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       if (nextIndex >= 0) {
         autoAdvanceRef.current = true;
         turnIntentRef.current.markLoading();
-        redirectEmptyChapterEntry(nextIndex);
+        chapterTurn.redirect(chapterNavigationRef.current, nextIndex);
         onRequestChapterRef.current(nextIndex);
         return true;
       }
@@ -2609,116 +2402,11 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
   };
 
 
-  // ---- A13-2 章边拼接屏：精确叶数索引、冻结的读者空栏、拼接显示与穿越 ----
-  /** 只在高性能预读 + 连续滑动 + 滑动动画 + 双页分页时启用；其他情况完全按旧显示。 */
-  const fillEnabled = (): boolean => {
-    const current = latestRenderSettingsRef.current;
-    return preloadAllowedRef.current && current.seamlessChapterTurn === true && current.readingMode !== "scroll" &&
-      current.columnsPerView === 2 && !book.fixedLayout && !leafSlotRef.current && resolvedTurnAnimation() === "slide";
-  };
-
-  const fillIndex = (): ChapterFillIndex | null => {
-    if (!fillEnabled()) return null;
-    const iframe = activeSlotRef.current?.iframe;
-    if (!iframe) return null;
-    const width = iframe.clientWidth;
-    const height = iframe.clientHeight;
-    if (!(width > 0) || !(height > 0)) return null;
-    const latest = latestRenderSettingsRef.current;
-    const projection = textProjectionVersionRef.current;
-    const cachedKey = fillKeyCacheRef.current;
-    let key: string;
-    if (
-      cachedKey &&
-      cachedKey.width === width &&
-      cachedKey.height === height &&
-      cachedKey.settings === latest &&
-      cachedKey.projection === projection
-    ) {
-      key = cachedKey.key;
-    } else {
-      const { theme: _theme, ...layout } = latest;
-      key = chapterFillLayoutKey(width, height, layout, projection);
-      fillKeyCacheRef.current = { width, height, settings: latest, projection, key };
-    }
-    const current = fillRef.current;
-    if (current?.book === book && current.index.layoutKey === key) return current.index;
-    fillTriedRef.current.clear();
-    const index = new ChapterFillIndex(key, chapterFillEntries(book));
-    fillRef.current = { book, index };
-    return index;
-  };
-
-  /** 已排好的槽把精确叶数记进索引；分类未知、未定型或不是带空栏选项加载的都不记。 */
-  const recordFill = (index: ChapterFillIndex, slot: PaginatorSlot | null): boolean => {
-    const p = slot?.paginator;
-    if (!slot || !p || slot.spineIndex === null || !slot.ready || !p.isDisplayReady || !p.chapterFillRequested) return false;
-    if (index.has(slot.spineIndex)) return false;
-    // 槽已改记新章、分页器仍是旧章内容（导航开始到加载之间）时不能记。
-    if (!slot.path || p.getCurrentPath() !== slot.path) return false;
-    if (!sameRenderingSettings(slot.renderSettings, latestRenderSettingsRef.current)) return false;
-    const kindOf = chapterFillKindRef.current;
-    const kind = kindOf ? kindOf(slot.spineIndex) : "ordinary";
-    const leaves = kind === undefined ? null : p.contentLeafLayout;
-    if (!leaves) return false;
-    onChapterLeavesRef.current?.(slot.spineIndex, leaves.contentLeafCount);
-    return index.record(index.layoutKey, slot.spineIndex, {
-      contentLeafCount: leaves.contentLeafCount,
-      joinable: leaves.joinable && kind === "ordinary",
-    });
-  };
-
-  const harvestFill = (index: ChapterFillIndex): boolean => {
-    let measured = recordFill(index, activeSlotRef.current);
-    for (const slot of spareSlotsRef.current) {
-      if (recordFill(index, slot)) measured = true;
-    }
-    const kindOf = chapterFillKindRef.current;
-    if (kindOf) {
-      for (let i = 0; i < book.spine.length; i++) {
-        if (book.spine[i].linear && !index.has(i) && kindOf(i) === "isolated") {
-          if (index.record(index.layoutKey, i, { contentLeafCount: 0, joinable: false })) measured = true;
-        }
-      }
-    }
-    return measured;
-  };
-
-  /** 进入这一章时冻结的读者空栏：索引已确定就按它，否则按旧配对（不估算）。不启用时不带选项。 */
-  const fillOptionFor = (spineIndex: number): { leadingBlankColumns: 0 | 1 } | undefined => {
-    const index = fillIndex();
-    if (!index) return undefined;
-    harvestFill(index);
-    const placement = index.placement(spineIndex);
-    return { leadingBlankColumns: placement.known ? placement.leadingBlankColumns : 0 };
-  };
-
-  const retainsFill = (p: ChapterPaginator, wanted: 0 | 1): boolean =>
-    (p.readerLeadingColumns ?? 0) === wanted && (wanted === 0 || p.chapterFillRequested === true);
-
-  /** 缓存槽的空栏与现在进入它应有的一致（否则不能直接接任，见 fillStale）。 */
-  const fillMatches = (slot: PaginatorSlot): boolean => {
-    const p = slot.paginator;
-    if (!p || slot.spineIndex === null) return false;
-    return retainsFill(p, fillOptionFor(slot.spineIndex)?.leadingBlankColumns ?? 0);
-  };
-
-  /** 缓存槽需要在隐藏中重排：空栏不对，或启用后还不是带空栏选项排的（测不了叶数）。 */
   const fillStale = (slot: PaginatorSlot): boolean => {
-    const p = slot.paginator;
-    if (!p || !slot.ready || slot.spineIndex === null) return false;
-    const motion = joinMotionRef.current;
-    if (motion && (motion.owner === slot || motion.follower === slot)) return false;
-    const option = fillOptionFor(slot.spineIndex);
-    const wanted = option?.leadingBlankColumns ?? 0;
-    // 空栏不符的槽本就不能升格，短章也必须在空闲时补排。已要求过但版式保留不了的空栏不重试。
-    if (!retainsFill(p, wanted)) return slot.fillAsked !== wanted;
-    if (!option || p.chapterFillRequested) return false;
-
-    // 仅为补测叶数而重排时，保留临边阅读方向上仍可直接升格的紧邻缓存。
+    if (joins.owns(slot)) return false;
     const activeIndex = activeSlotRef.current?.spineIndex;
-    return activeIndex == null || !approachingChapterEdge() ||
-      slot.spineIndex !== nextLinearIndex(book, activeIndex, preloadSchedule.direction);
+    return fills.stale(slot, activeIndex != null && approachingChapterEdge() &&
+      slot.spineIndex === nextLinearIndex(book, activeIndex, preloadSchedule.direction));
   };
 
   /**
@@ -2726,14 +2414,14 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
    * 准备同一空闲队列，输入/前台未稳定时让路，换版式即作废。返回是否接手了这一轮。
    */
   const runFillMeasurement = (): boolean => {
-    const index = fillIndex();
+    const index = fills.index();
     const iframe = warmupIframeRef.current;
     const activeSpine = activeSlotRef.current?.spineIndex;
     if (!index || !iframe || activeSpine == null || idleGate.isBusy() || isForegroundPending() || server.mediaCacheBudgetExceeded) {
       return false;
     }
     // 图片、字体可能到这一轮才定型。即使已无待测章，也要让新确定的空栏先落到邻章缓存。
-    if (harvestFill(index) && spareSlotsRef.current.some(fillStale)) {
+    if (fills.harvest(index) && spareSlotsRef.current.some(fillStale)) {
       queueAdjacentPreloads(150);
       return true;
     }
@@ -2742,7 +2430,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     const residentSlot = (chapter: number): PaginatorSlot | null =>
       [activeSlotRef.current, ...spareSlotsRef.current].find((slot) => slot?.spineIndex === chapter) ?? null;
     const resident = residentChapters();
-    const tried = fillTriedRef.current;
+    const tried = fills.tried;
     const skipUnneeded = (candidate: number): boolean =>
       tried.has(candidate) || (resident.has(candidate) && (!kindOf || kindOf(candidate) !== undefined));
     // 目录深跳到中后部（前缀缺测超过 8 章）时不从第 0 章把整本书用隐藏 iframe 全排一遍，避免持续卡顿。
@@ -2788,7 +2476,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
         }
         if (kind !== "ordinary") return;
         const cached = residentSlot(chapter);
-        if (cached && recordFill(index, cached)) {
+        if (cached && fills.record(index, cached)) {
           measured = true;
           return;
         }
@@ -2860,285 +2548,6 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     return true;
   };
 
-  const joinLeaves = (slot: PaginatorSlot): JoinLeaves | null => {
-    const p = slot.paginator;
-    if (!p || !slot.ready || !p.isDisplayReady || slot.state.status !== "ready" || slot.state.empty ||
-      !p.chapterFillRequested || p.flowsVertically) return null;
-    const leaves = p.contentLeafLayout;
-    return leaves && {
-      leading: leaves.leadingBlankColumns,
-      contentLeafCount: leaves.contentLeafCount,
-      joinable: leaves.joinable,
-      pageCount: p.pageCount,
-    };
-  };
-
-  /** 当前章与 direction 一侧的缓存章能否在章边拼成一屏（按两章实际排出的结果，不按索引推测）。 */
-  const joinNeighbor = (direction: 1 | -1): JoinAttachment | null => {
-    if (!fillEnabled()) return null;
-    const current = activeSlotRef.current;
-    const p = current?.paginator;
-    if (!current || !p || !isActiveSlot(current) || current.spineIndex === null) return null;
-    const target = nextLinearIndex(book, current.spineIndex, direction);
-    if (target < 0 || neighbor(current.spineIndex, direction) !== target) return null;
-    const kindOf = chapterFillKindRef.current;
-    if (kindOf && (kindOf(target) !== "ordinary" || kindOf(current.spineIndex) !== "ordinary")) return null;
-    const path = spineItemPath(book, target);
-    const slot = spareSlotsRef.current.find((candidate) => candidate.spineIndex === target && candidate.path === path);
-    const neighborPaginator = slot?.paginator;
-    if (!slot || !neighborPaginator) return null;
-    const latest = latestRenderSettingsRef.current;
-    if (!sameRenderingSettings(slot.renderSettings, latest) || !sameRenderingSettings(current.renderSettings, latest)) return null;
-    if (slot.iframe.clientWidth !== current.iframe.clientWidth || slot.iframe.clientHeight !== current.iframe.clientHeight) return null;
-    if (neighborPaginator.pageProgression !== p.pageProgression) return null;
-    const mine = joinLeaves(current);
-    const theirs = joinLeaves(slot);
-    if (!mine || !theirs) return null;
-    if (!canJoinChapters(direction === 1 ? mine : theirs, direction === 1 ? theirs : mine)) return null;
-    return {
-      slot,
-      side: direction,
-      joinPage: direction === 1 ? mine.pageCount - 1 : 0,
-      neighborPage: direction === 1 ? 0 : theirs.pageCount - 1,
-    };
-  };
-
-  /** 只露出 lane 那一页的半边，叠在上面（下一章露第二页，上一章露第一页）。 */
-  const styleJoinHalf = (slot: PaginatorSlot, lane: 0 | 1): void => {
-    const iframe = slot.iframe;
-    const width = iframe.clientWidth;
-    const split = slot.paginator?.spreadLaneSplitX() ?? width / 2;
-    iframe.dataset.joinCompanion = "true";
-    iframe.style.removeProperty("visibility");
-    iframe.style.setProperty("clip-path", joinLaneClip(lane, split, width, slot.paginator?.pageProgression ?? "ltr"));
-  };
-
-  /**
-   * 静止拼接屏上露出的半页接指针（裁剪外的部分仍落到当前章）；离开拼接屏或开始运动时收回，
-   * 并收起它打开的脚注、选字菜单。
-   */
-  const setJoinLive = (slot: PaginatorSlot, live: boolean): void => {
-    const iframe = slot.iframe;
-    if (live) {
-      iframe.dataset.joinLive = "true";
-      return;
-    }
-    if (!iframe.dataset.joinLive) return;
-    delete iframe.dataset.joinLive;
-    if (uiOwnerRef.current === slot) {
-      uiOwnerRef.current = null;
-      onFootnoteCloseRef.current();
-      onSelectionContextMenuRef.current?.(null);
-    }
-    slot.paginator?.closeForNavigation();
-    slot.paginator?.clearTextSelection();
-  };
-
-  const releaseJoinFrame = (slot: PaginatorSlot): void => {
-    const iframe = slot.iframe;
-    setJoinLive(slot, false);
-    slot.paginator?.setRouteLinksToHost?.(false);
-    delete iframe.dataset.joinCompanion;
-    delete iframe.dataset.joinOwner;
-    iframe.style.removeProperty("clip-path");
-    iframe.style.removeProperty("transform");
-    if (activeSlotRef.current !== slot) {
-      iframe.style.setProperty("visibility", "hidden", "important");
-      iframe.style.zIndex = "0";
-    }
-  };
-
-  const setJoinMarker = (on: boolean): void => {
-    const main = readerContainerRef.current;
-    if (!main) return;
-    if (on) main.dataset.chapterJoin = "true";
-    else delete main.dataset.chapterJoin;
-  };
-
-  const attachJoinFrame = (join: JoinAttachment, live: boolean, wasAttached: boolean): void => {
-    const neighborPaginator = join.slot.paginator;
-    if (neighborPaginator && neighborPaginator.currentPage !== join.neighborPage) {
-      neighborPaginator.setPage(join.neighborPage);
-    }
-    if (neighborPaginator && !wasAttached && join.slot.spineIndex !== null) {
-      // 新挂上的另一章：它的笔记高亮按它自己的章；书内链接交给宿主按它的章导航。
-      neighborPaginator.setNotes(notesForChapterRef.current?.(join.slot.spineIndex) ?? []);
-      neighborPaginator.setRouteLinksToHost?.(true);
-    }
-    styleJoinHalf(join.slot, join.side === 1 ? 1 : 0);
-    setJoinLive(join.slot, live);
-  };
-
-  /**
-   * 按当前章停的位置挂上/撤下拼接屏两侧的另一章（离拼接屏三屏以内才挂，视口外的
-   * 跟着本章内容移动）。运动途中不撤下，落定后会再调用。
-   */
-  const syncJoin = (): void => {
-    if (joinMotionRef.current) return;
-    const p = paginatorRef.current;
-    if (p && !p.pageMotionIdle) return;
-    const wanted: JoinAttachment[] = [];
-    if (p && !liveSeam()) {
-      for (const direction of [1, -1] as const) {
-        const join = joinNeighbor(direction);
-        if (join && Math.abs(p.currentPage - join.joinPage) <= 3) wanted.push(join);
-      }
-    }
-    const previous = joinAttachRef.current;
-    if (!previous.length && !wanted.length) return;
-    for (const old of previous) {
-      if (!wanted.some((join) => join.slot === old.slot)) releaseJoinFrame(old.slot);
-    }
-    joinAttachRef.current = wanted;
-    for (const join of wanted) {
-      attachJoinFrame(join, p?.currentPage === join.joinPage, previous.some((old) => old.slot === join.slot));
-    }
-    setJoinMarker(wanted.length > 0);
-    p?.setMotionCompanions?.(wanted.map((join) => ({ element: join.slot.iframe, page: join.joinPage })));
-    refreshRibbonsRef.current();
-  };
-
-  /**
-   * 快速连续翻页冲向拼接章边时，在 motionTurn 启动动画前补挂对应侧的就绪伴随章，
-   * 避免因之前离章边较远已撤下伴随章、连续运动期间 !pageMotionIdle 导致落到拼接页时半屏留白。
-   */
-  const ensureJoinForTurn = (direction: 1 | -1): void => {
-    if (joinMotionRef.current || liveSeam()) return;
-    const active = activeSlotRef.current;
-    const p = paginatorRef.current;
-    if (!active || !p) return;
-    if (joinAttachRef.current.some((item) => item.side === direction)) return;
-    const join = joinNeighbor(direction);
-    if (!join) return;
-    const livePage = active.state.status === "ready" ? active.state.currentPage : p.currentPage;
-    const nextTarget = Math.max(0, Math.min(p.pageCount - 1, livePage + direction));
-    if (Math.abs(nextTarget - join.joinPage) > 4 && Math.abs(p.currentPage - join.joinPage) > 4) return;
-    attachJoinFrame(join, false, false);
-    joinAttachRef.current = [...joinAttachRef.current, join];
-    setJoinMarker(true);
-    p.setMotionCompanions?.(joinAttachRef.current.map((item) => ({ element: item.slot.iframe, page: item.joinPage })));
-  };
-
-  const dropJoinSlot = (slot: PaginatorSlot): void => {
-    if (!joinAttachRef.current.some((join) => join.slot === slot)) return;
-    const visible = isJoinHalf(slot);
-    releaseJoinFrame(slot);
-    joinAttachRef.current = joinAttachRef.current.filter((join) => join.slot !== slot);
-    paginatorRef.current?.setMotionCompanions?.(joinAttachRef.current.map((join) => ({ element: join.slot.iframe, page: join.joinPage })));
-    setJoinMarker(joinAttachRef.current.length > 0);
-    if (visible) onVisibleTargetsChangeRef.current?.();
-  };
-
-  /** 撤下全部拼接（导航、普通联动、重排前）。 */
-  const detachJoin = (): void => {
-    endJoinMotion();
-    for (const join of joinAttachRef.current) releaseJoinFrame(join.slot);
-    const hadAttachments = joinAttachRef.current.length > 0;
-    joinAttachRef.current = [];
-    if (hadAttachments) paginatorRef.current?.setMotionCompanions?.([]);
-    setJoinMarker(false);
-  };
-
-  /** 停在拼接屏、向另一章翻：另一章接过运动，当前章只露出自己那半边，作为伴随元素一起移动。 */
-  const startJoinMotion = (direction: 1 | -1): NonNullable<typeof joinMotionRef.current> | null => {
-    const live = joinMotionRef.current;
-    if (live) return live.landed ? null : live;
-    if (liveSeam()) return null;
-    const active = activeSlotRef.current;
-    const p = active?.paginator;
-    const join = joinAttachRef.current.find((item) => item.side === direction);
-    const owner = join?.slot.paginator;
-    if (!active || !p || !join || !owner || join.slot.spineIndex === null || !p.pageMotionIdle ||
-      p.currentPage !== join.joinPage || owner.currentPage !== join.neighborPage) return null;
-    clearSeamPrewarm({ keepSlotVisible: join.slot });
-    owner.setMotionWindowForeground(true);
-    if (!owner.pageMotionAvailable) {
-      owner.setMotionWindowForeground(false);
-      return null;
-    }
-    p.setMotionCompanions?.([]);
-    setJoinLive(join.slot, false);
-    const ownerFrame = join.slot.iframe;
-    delete ownerFrame.dataset.joinCompanion;
-    ownerFrame.dataset.joinOwner = "true";
-    ownerFrame.style.removeProperty("clip-path");
-    ownerFrame.style.removeProperty("transform");
-    styleJoinHalf(active, direction === 1 ? 0 : 1);
-    owner.setMotionCompanions([{ element: active.iframe, page: join.neighborPage }]);
-    joinMotionRef.current = {
-      owner: join.slot,
-      follower: active,
-      direction,
-      homePage: join.neighborPage,
-      targetIndex: join.slot.spineIndex,
-      drag: null,
-      landed: false,
-      landedWatchdog: null,
-      pending: null,
-    };
-    idleGate.beginHold(joinHoldKey);
-    markRibbonMotion(1200);
-    return joinMotionRef.current;
-  };
-
-  const startJoinTurn = (direction: 1 | -1): boolean => {
-    const motion = startJoinMotion(direction);
-    const owner = motion?.owner.paginator;
-    if (!motion || !owner) return false;
-    if (owner.motionTurn(direction, ++motionInputIdRef.current, true) === "moving") return true;
-    endJoinMotion();
-    return false;
-  };
-
-  /** 穿越落定。回到拼接屏：当前章不变；停在另一章：提交换章，升格时保留它的这一屏。 */
-  const settleJoin = (page: number): void => {
-    const motion = joinMotionRef.current;
-    if (!motion || motion.landed) return;
-    if (page === motion.homePage || motion.targetIndex === spineIndexRef.current) {
-      endJoinMotion();
-      const state = paginatorRef.current?.getStateSnapshot();
-      if (state?.status === "ready") onPageStateRef.current(state);
-      refreshRibbonsRef.current();
-      return;
-    }
-    motion.landed = true;
-    joinLandingRef.current = motion.owner;
-    if (motion.landedWatchdog) clearTimeout(motion.landedWatchdog);
-    motion.landedWatchdog = setTimeout(() => {
-      if (joinMotionRef.current !== motion || !motion.landed) return;
-      endJoinMotion();
-      const state = paginatorRef.current?.getStateSnapshot();
-      if (state?.status === "ready") onPageStateRef.current(state);
-      refreshRibbonsRef.current();
-    }, 1200);
-    if (motion.direction === 1) onRequestChapterRef.current(motion.targetIndex);
-    else onRequestChapterRef.current(motion.targetIndex, { atEnd: true });
-  };
-
-  /**
-   * 结束穿越：落定升格后上一章留作伴随元素；没落定或被打断时另一章退回原位。
-   * 都在同一任务内按当前位置重挂，不闪。
-   */
-  const endJoinMotion = (): void => {
-    const motion = joinMotionRef.current;
-    if (!motion) return;
-    joinMotionRef.current = null;
-    if (motion.landedWatchdog) clearTimeout(motion.landedWatchdog);
-    idleGate.endHold(joinHoldKey);
-    if (joinLandingRef.current === motion.owner) joinLandingRef.current = null;
-    const owner = motion.owner.paginator;
-    owner?.setMotionCompanions([]);
-    if (activeSlotRef.current !== motion.owner && owner) {
-      owner.setMotionWindowForeground(false);
-      if (owner.currentPage !== motion.homePage) owner.setPage(motion.homePage);
-    }
-    releaseJoinFrame(motion.owner);
-    releaseJoinFrame(motion.follower);
-    // 其余挂着的（另一侧的伴随章）交给 syncJoin 按新位置决定留下还是撤下。
-    syncJoin();
-  };
-
-
   // 固定版式：分栏间距为 0（每章整页显示）
   const effSettings = effectiveReaderSettings(settings, book.fixedLayout);
   // 渲染层设置：把用户上传字体的 blob URL 注入分页器/sanitize
@@ -3200,6 +2609,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     setActiveFrameVisual("primary");
     return () => {
       cancelSeam();
+      joins.detach();
       idleGate.endHold(transientHoldKey, { cooldown: false });
       layoutCoordinatorRef.current.invalidate();
       resetFullBookWarmup();
@@ -3229,10 +2639,10 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
   const notesForChapter = props.notesForChapter;
   useEffect(() => {
     paginatorRef.current?.setNotes(props.notes);
-    for (const { slot } of joinAttachRef.current) {
+    for (const { slot } of joins.attachments) {
       if (slot.spineIndex !== null) slot.paginator?.setNotes(notesForChapter?.(slot.spineIndex) ?? []);
     }
-  }, [props.notes, notesForChapter]);
+  }, [props.notes, notesForChapter, joins]);
 
   // 章节切换 → 加载
   useEffect(() => {
@@ -3301,9 +2711,8 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       const seam = seamRef.current;
       const seamLanding = Boolean(seam && seam.landed && seam.targetIndex === spineIndex && !preciseTarget && !explicitNavigation);
       if (seam && !seamLanding) abortSeam();
-      const joinMotion = joinMotionRef.current;
-      const joinLanding = Boolean(joinMotion && joinMotion.landed && joinMotion.targetIndex === spineIndex && !preciseTarget && !explicitNavigation);
-      if (joinMotion && !joinLanding) endJoinMotion();
+      const joinLanding = joins.landed?.spineIndex === spineIndex && !preciseTarget && !explicitNavigation;
+      if (!joinLanding) joins.end();
       const seamlessLanding = seamLanding || joinLanding;
       if (!seamlessLanding) {
         triggerChapterTransitionWheelLock();
@@ -3352,7 +2761,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       // 没能升格（缓存失效等）：撤掉联动并补回冷加载滚轮保护，不把旧章留在平移位置。
       clearSeamPrewarm();
       abortSeam();
-      detachJoin();
+      joins.detach();
       if (seamlessLanding) {
         triggerChapterTransitionWheelLock();
         outerWheelRef.current.reset();
@@ -3363,7 +2772,9 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       const oldIndex = departed.spineIndex;
       const settingsChanged = !sameRenderingSettings(departed.renderSettings, latestRenderSettingsRef.current);
       // 先按索引冻结这一章的空栏（索引收录当前各槽时，当前槽仍是旧章）。
-      const chapterFill = fillOptionFor(spineIndex);
+      const chapterFill = fills.optionFor(spineIndex);
+      const sharedEdge = !explicitNavigation && oldIndex !== null &&
+        fills.candidate(departed, startAtEnd ? -1 : 1) === spineIndex;
       const nextLiveWindow = oldIndex !== spineIndex ? liveWindowIndices(spineIndex) : [];
       // Retain valid cached slots in the new live window; only evict distant or stale slots.
       if (settingsChanged) {
@@ -3384,10 +2795,10 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       // 跨章回退加载（含相邻缓存未就绪或空栏过期）同样保留已就绪的上一章到缓存槽，
       // 避免新章带 leadingBlankColumns=1 落定后因刚离开的伴随章被原地覆写销毁而出现半屏留白。
       if (preloadAllowedRef.current && !presentationStandbyRef.current && !settingsChanged &&
-        oldIndex !== null && oldIndex !== spineIndex && nextLiveWindow.includes(oldIndex) &&
-        (!props.seamTargetEligible || props.seamTargetEligible(oldIndex)) &&
+        oldIndex !== null && oldIndex !== spineIndex && (sharedEdge || nextLiveWindow.includes(oldIndex)) &&
+        (sharedEdge || !props.seamTargetEligible || props.seamTargetEligible(oldIndex)) &&
         departed.ready && departed.state.status === "ready" && departed.paginator.isDisplayReady &&
-        departed.path === departed.paginator.getCurrentPath() && !fillStale(departed)) {
+        departed.path === departed.paginator.getCurrentPath() && (sharedEdge || !fillStale(departed))) {
         const frame = LIVE_READER_FRAMES.find((candidate) => candidate !== departed.frame &&
           !spareSlotsRef.current.some((slot) => slot.frame === candidate));
         const iframe = frame && iframeForFrame(frame);
@@ -3402,7 +2813,8 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
           paginatorRef.current = paginator;
           activeIframeRef.current = iframe;
           paginator.setNotes(props.notes);
-          setActiveFrameVisual(frame);
+          // On a shared edge the departing frame stays visible until display-ready.
+          if (!sharedEdge) setActiveFrameVisual(frame);
         }
       }
       const p = activeSlot.paginator;
@@ -3759,8 +3171,9 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
   // 翻页才来得及用上覆盖联动。
   useEffect(() => {
     if (!preloadAllowedRef.current) return;
-    const fill = fillIndex();
-    const newlyHarvested = fill ? harvestFill(fill) : false;
+    const fill = fills.index();
+    const newlyHarvested = fill ? fills.harvest(fill) : false;
+    if (fill) joins.sync();
     if (missingLiveWarmup() || (newlyHarvested && spareSlotsRef.current.some(fillStale))) {
       queueAdjacentPreloads(0);
     }
@@ -3877,31 +3290,8 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       }
       return;
     }
-    const joinEntry = joinMotionRef.current;
-    if (joinEntry) {
-      // 穿过拼接屏途中：拖动松手续接同一手势；同向越界命令允许预约一次（与 ChapterSeam 一致），
-      // 反向先撤预约，落定升格后自动接续，避免短章拼接屏上吞滚轮。
-      const joinDrag = joinEntry.drag;
-      joinEntry.drag = null;
-      const owner = joinEntry.owner.paginator;
-      if (!owner) return;
-      if (joinEntry.pending === -immediate) {
-        joinEntry.pending = null;
-        return;
-      }
-      if (joinEntry.landed) {
-        if (immediate === joinEntry.direction) joinEntry.pending = immediate;
-        return;
-      }
-      if (joinDrag && owner.motionRelease(joinDrag.ticket, immediate,
-        releaseVelocity(joinDrag.samples, performance.now()))) return;
-      const joinAdjacent = neighbor(joinEntry.targetIndex, immediate) >= 0;
-      const joinOutcome = owner.motionTurn(immediate, ++motionInputIdRef.current, joinAdjacent);
-      if ((joinOutcome === "reserved" || joinOutcome === "chapter") && immediate === joinEntry.direction) {
-        joinEntry.pending = immediate;
-      }
-      return;
-    }
+    if (fills.enabled) chapterTurn.interruptEntry();
+    if (joins.turn(immediate)) return;
     const seamEntry = liveSeam();
     if (seamEntry) {
       if (seamEntry.external) { seamEntry.external.input.turn(immediate); return; }
@@ -3929,8 +3319,11 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     };
     const crossBoundary = (adjacent: number): void => {
       traceHandoff?.({ event: "intent", chapter: spineIndexRef.current, target: adjacent, direction: immediate, reason: "chapter-boundary" });
-      if (!startJoinTurn(immediate) && !startSeamTurn(immediate)) requestChapterTurn(adjacent);
+      if (joins.start(immediate)) joins.turn(immediate);
+      else if (!startSeamTurn(immediate)) requestChapterTurn(adjacent);
     };
+    if (!p.pageMotionAvailable) slideAnimRef.current?.finish();
+    if (!motionDragRef.current && !slideDragRef.current && joins.beforeStep(immediate)) return;
     if (p.pageMotionAvailable && isMotionTurn()) {
       // 运动层：拖动松手属于同一手势，接续拖动；其他都是新的独立输入。
       const motionDrag = motionDragRef.current;
@@ -3941,7 +3334,6 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
         return;
       }
       const adjacent = neighbor(spineIndexRef.current, immediate);
-      ensureJoinForTurn(immediate);
       const outcome = p.motionTurn(immediate, ++motionInputIdRef.current, adjacent >= 0);
       if (outcome === "chapter") crossBoundary(adjacent);
       idleGate.syncExternalBusy();
@@ -3982,12 +3374,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     if (dx === null) {
       coldSwipeRef.current = null;
       props.onBoundarySwipePreview?.(null);
-      main.classList.remove("reader-swipe-dragging");
-      main.style.removeProperty("--reader-swipe-offset");
-      main.style.removeProperty("--reader-swipe-opacity");
-      delete main.dataset.swipeDirection;
-      delete main.dataset.swipeReady;
-      delete main.dataset.swipeFollow;
+      resetSwipeStyles(main);
       const seamEntry = seamRef.current;
       if (seamEntry && !seamEntry.seam.done) seamEntry.external?.input.preview(null);
       const seamDrag = seamEntry?.drag ?? null;
@@ -3999,16 +3386,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
           seamEntry.seam.release(seamDrag.ticket, 0, releaseVelocity(seamDrag.samples, performance.now()));
         });
       }
-      const joinEntry = joinMotionRef.current;
-      const joinDrag = joinEntry?.drag ?? null;
-      if (joinEntry && joinDrag) {
-        // 穿越拖动同理：没有被翻页接手就回到拼接屏。
-        queueMicrotask(() => {
-          if (joinMotionRef.current !== joinEntry || joinEntry.drag !== joinDrag) return;
-          joinEntry.drag = null;
-          joinEntry.owner.paginator?.motionRelease(joinDrag.ticket, 0, releaseVelocity(joinDrag.samples, performance.now()));
-        });
-      }
+      joins.cancelDrag();
       const motionDrag = motionDragRef.current;
       if (motionDrag) {
         // 与下方 drag 同理：没有被翻页接手（距离不足/反悔/被拦截）就回到起点屏。
@@ -4032,6 +3410,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       return;
     }
     const logicalDx = dx * pageAxisSign(progressionNow());
+    if (fills.enabled) chapterTurn.interruptEntry();
     const direction = logicalDx < 0 ? 1 : -1;
     const p = paginatorRef.current;
     const followSeam = (): boolean => {
@@ -4054,19 +3433,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       return true;
     };
     const followJoin = (): boolean => {
-      const entry = joinMotionRef.current;
-      if (!entry) return false;
-      if (entry.landed) return true;
-      const owner = entry.owner.paginator;
-      if (!owner) return false;
-      if (!entry.drag) {
-        const ticket = owner.motionBeginDrag(direction);
-        entry.drag = ticket === null ? null : { ticket, samples: [] };
-      }
-      if (!entry.drag) return false;
-      owner.motionDrag(entry.drag.ticket, logicalDx);
-      entry.drag.samples.push({ t: performance.now(), x: -logicalDx });
-      if (entry.drag.samples.length > 8) entry.drag.samples.shift();
+      if (!joins.drag(direction, logicalDx)) return false;
       main.classList.add("reader-swipe-dragging");
       main.dataset.swipeFollow = "true";
       main.style.removeProperty("--reader-swipe-offset");
@@ -4076,6 +3443,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
     if (followJoin()) { coldSwipeRef.current = null; props.onBoundarySwipePreview?.(null); return; }
     // 联动进行中（含被新手势打断）：这次拖动属于联动。
     if (followSeam()) { coldSwipeRef.current = null; props.onBoundarySwipePreview?.(null); return; }
+    if (!motionDragRef.current && !slideDragRef.current && joins.beforeStep(direction, true)) return;
     if (p && isMotionTurn() && p.pageMotionAvailable) {
       let motionDrag = motionDragRef.current;
       if (!motionDrag) {
@@ -4123,12 +3491,12 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       delete main.dataset.swipeFollow;
     }
     // 停在拼接屏向另一章拖：另一章接过运动，当前章露出的半边跟着移出。
-    if (resolvedTurnAnimation() === "slide" && startJoinMotion(direction) && followJoin()) {
+    if (resolvedTurnAnimation() === "slide" && joins.start(direction) && followJoin()) {
       coldSwipeRef.current = null;
       props.onBoundarySwipePreview?.(null);
       return;
     }
-    if (joinMotionRef.current && !joinMotionRef.current.drag) endJoinMotion();
+    if (joins.moving && !joins.dragging) joins.end();
     // 静止在章边向外拖：相邻章已排好时两章一起跟手，否则走下方的跨章预览。
     if (isMotionTurn() && startSeam(direction) && followSeam()) {
       coldSwipeRef.current = null;
@@ -4181,7 +3549,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
         window.cancelAnimationFrame(preview.frame);
         preview.frame = 0;
         // 松手回弹前先落定未执行的末帧触点样本，确保离手速度与最终位置一致（P1-01）。
-        if (pendingDx !== null && (motionDragRef.current || slideDragRef.current || liveSeam()?.drag || joinMotionRef.current?.drag)) {
+        if (pendingDx !== null && (motionDragRef.current || slideDragRef.current || liveSeam()?.drag || joins.dragging)) {
           applySwipePreview(pendingDx);
         }
       }
@@ -4382,7 +3750,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
           fragmentTextOffsets: fs => p.fragmentTextOffsets(path, fs),
           get readingTextOffset() { return p.getReadingAnchor()?.textOffset ?? null; },
         };
-        const join = joinAttachRef.current.find(({ slot }) => isJoinHalf(slot));
+        const join = joins.attachments.find(({ slot }) => isJoinHalf(slot));
         if (!join) return [primary];
         const other = join.slot.paginator!;
         const otherPath = join.slot.path!;
@@ -4408,11 +3776,11 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
         return (
           (paginatorRef.current?.pageMotionIdle ?? true) &&
           liveSeam() === null &&
-          joinMotionRef.current === null &&
+          !joins.moving && !joins.waiting &&
           !(slideAnimRef.current?.active) &&
           slideDragRef.current === null &&
           motionDragRef.current === null &&
-          !chapterTurnTimerRef.current &&
+          !chapterTurn.busy &&
           !turnAnimTimerRef.current
         );
       },
@@ -4429,9 +3797,9 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
         const p = active?.paginator;
         if (!preloadAllowedRef.current || latestRenderSettingsRef.current.seamlessChapterTurn !== true || props.leafSlot ||
           !active || !p || active.spineIndex === null || !active.ready || active.state.status !== "ready" ||
-          active.state.empty || !p.pageMotionIdle || p.flowsVertically || liveSeam() || joinMotionRef.current ||
+          active.state.empty || !p.pageMotionIdle || p.flowsVertically || liveSeam() || joins.moving ||
           p.currentPage !== (direction === 1 ? 0 : p.pageCount - 1)) return null;
-        const chain = [active, ...extendSeamChain(active, active, direction, LIVE_READER_FRAMES.length - 1)];
+        const chain = [active, ...chapterTrack.chain(active, direction, LIVE_READER_FRAMES.length - 1)];
         for (const slot of chain) {
           if (slot === active || !slot.paginator) continue;
           const edge = direction === 1 ? 0 : Math.max(0, slot.paginator.pageCount - 1);
@@ -4478,7 +3846,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       },
       captureBookmarkAnchor(lane) {
         // A13-2：拼接屏上这一页属于另一章时，按那一章取位置。
-        const join = joinAttachRef.current.find((item) => (item.side === 1 ? 1 : 0) === lane && isJoinHalf(item.slot));
+        const join = joins.attachments.find((item) => (item.side === 1 ? 1 : 0) === lane && isJoinHalf(item.slot));
         if (join) {
           const other = join.slot.paginator;
           const captured = other?.captureLaneAnchor?.(lane);
@@ -4534,7 +3902,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
         const owner = uiSlot();
         const p = owner?.paginator ?? paginatorRef.current;
         const iframe = owner?.iframe ?? activeIframeRef.current;
-        const main = iframe?.parentElement;
+        const main = readerContainerRef.current;
         const r = p?.getFootnoteMarkerRect();
         return iframe && main && r ? iframeRectToHost(r, iframe, main) : null;
       },
@@ -4549,7 +3917,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       },
       clearTextSelection() {
         paginatorRef.current?.clearTextSelection();
-        for (const join of joinAttachRef.current) join.slot.paginator?.clearTextSelection();
+        for (const join of joins.attachments) join.slot.paginator?.clearTextSelection();
       },
       extendSelectionPage(direction) {
         pauseBackgroundWarmupForInput();
@@ -4667,8 +4035,10 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
           : undefined
       }
     >
+      <div className={book.fixedLayout ? "reader-fixed-frames" : "reader-turn-surface"}>
       {(book.fixedLayout || settings.preloadNextChapter === true || activeFrame === "primary") && (
         <iframe
+          className={book.fixedLayout ? "reader-turn-surface" : undefined}
           sandbox="allow-same-origin"
           ref={primaryIframeRef}
           title={activeFrame === "primary" ? "chapter" : "preloaded chapter"}
@@ -4732,6 +4102,7 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
           style={{ visibility: "hidden", zIndex: 0 }}
         />
       )}
+      </div>
       <div
         ref={visualOverlayRef}
         className="reader-visual-overlay-host"

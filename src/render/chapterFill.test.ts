@@ -16,13 +16,14 @@ describe("cross-chapter fill core", () => {
       chapterFill: { leadingBlankColumns: 0 }, leadingColumnSupported: true,
       contentDoc: { fonts: { status: "loading" }, images: [{ complete: true }] },
     };
-    const read = Object.getOwnPropertyDescriptor(ChapterPaginator.prototype, "contentLeafLayout")!.get!;
-    expect(read.call(context)).toBeNull();
+    const paginator = Object.setPrototypeOf(context, ChapterPaginator.prototype) as unknown as ChapterPaginator;
+    expect(paginator.displayLeafLayout).toMatchObject({ contentLeafCount: 3, joinable: true });
+    expect(paginator.contentLeafLayout).toBeNull();
     context.contentDoc.fonts.status = "loaded";
     context.contentDoc.images[0].complete = false;
-    expect(read.call(context)).toBeNull();
+    expect(paginator.contentLeafLayout).toBeNull();
     context.contentDoc.images[0].complete = true;
-    expect(read.call(context)).toMatchObject({ contentLeafCount: 3, joinable: true });
+    expect(paginator.contentLeafLayout).toMatchObject({ contentLeafCount: 3, joinable: true });
   });
   it("keeps the reader blank out of leaf numbers, bookmark lanes and exact content counts", () => {
     const geometry = createSpreadGeometry(800, 40, 2);

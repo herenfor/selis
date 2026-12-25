@@ -828,12 +828,23 @@ select option {
 /* ---- Zen UI Packet C: 硬件加速平滑翻页与边缘触控增强 ---- */
 .reader[data-swipe-input="true"] { overflow: clip; }
 
-.reader[data-swipe-input="true"] iframe[data-frame-active="true"] {
+/* Cold turns move the clipped viewport, never an individual half or its
+   page-motion transform. Offscreen companions stay clipped during entry. */
+.reader-fixed-frames { display: contents; }
+.reader > .reader-turn-surface {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  pointer-events: none;
+}
+.reader > .reader-turn-surface iframe { pointer-events: auto; }
+
+.reader[data-swipe-input="true"] .reader-turn-surface {
   translate: var(--reader-swipe-offset, 0px) 0;
   transition: translate 120ms ease-out;
 }
 
-.reader.reader-swipe-dragging iframe[data-frame-active="true"] {
+.reader.reader-swipe-dragging .reader-turn-surface {
   transition: none;
   will-change: translate;
 }
@@ -866,7 +877,7 @@ select option {
 
 @media (prefers-reduced-motion: reduce) {
   .reader-image-spread-pages { transition: none; }
-  .reader[data-swipe-input="true"] iframe[data-frame-active="true"] {
+  .reader[data-swipe-input="true"] .reader-turn-surface {
     translate: none;
     transition: none;
   }
@@ -879,33 +890,33 @@ select option {
 
 /* 跨章滑动：旧章朝翻页方向滑出，新章 display-ready 后从另一侧滑入（dataset 同步切换）。 */
 /* 冷跨章交接时冻结 translate 为 0 且关闭 transition，避免与 --reader-turn-exit-from 叠出反向回弹。 */
-.reader[data-turn-exit] iframe[data-frame-active="true"] {
+.reader[data-turn-exit] .reader-turn-surface {
   translate: 0 0;
   transition: none;
   will-change: transform, opacity;
 }
 
-.reader[data-turn-exit="next"] iframe[data-frame-active="true"] {
+.reader[data-turn-exit="next"] .reader-turn-surface {
   animation: readerChapterExitNext var(--reader-turn-exit-duration, var(--motion-fast)) var(--ease-exit) forwards;
 }
 
-.reader[data-turn-exit="prev"] iframe[data-frame-active="true"] {
+.reader[data-turn-exit="prev"] .reader-turn-surface {
   animation: readerChapterExitPrev var(--reader-turn-exit-duration, var(--motion-fast)) var(--ease-exit) forwards;
 }
 
-.reader[data-turn-exit="next"][data-turn-exit-from-swipe="true"] iframe[data-frame-active="true"] {
+.reader[data-turn-exit="next"][data-turn-exit-from-swipe="true"] .reader-turn-surface {
   animation: readerChapterExitNext var(--reader-turn-exit-duration, var(--motion-fast)) var(--ease-emphasized) forwards;
 }
 
-.reader[data-turn-exit="prev"][data-turn-exit-from-swipe="true"] iframe[data-frame-active="true"] {
+.reader[data-turn-exit="prev"][data-turn-exit-from-swipe="true"] .reader-turn-surface {
   animation: readerChapterExitPrev var(--reader-turn-exit-duration, var(--motion-fast)) var(--ease-emphasized) forwards;
 }
 
-.reader[data-turn-enter="next"] iframe[data-frame-active="true"] {
+.reader[data-turn-enter="next"] .reader-turn-surface {
   animation: readerChapterEnterNext var(--motion-base) var(--ease-emphasized) both;
 }
 
-.reader[data-turn-enter="prev"] iframe[data-frame-active="true"] {
+.reader[data-turn-enter="prev"] .reader-turn-surface {
   animation: readerChapterEnterPrev var(--motion-base) var(--ease-emphasized) both;
 }
 
@@ -6372,6 +6383,10 @@ select option {
 .reader-layer[data-role="standby"] {
   visibility: hidden;
   pointer-events: none;
+}
+.reader-layer[data-role="standby"]:not([data-seam-reveal]) iframe[data-join-companion] {
+  visibility: hidden !important;
+  pointer-events: none !important;
 }
 .reader-layer[data-seam-reveal] {
   visibility: visible;
