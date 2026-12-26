@@ -12,6 +12,7 @@ export interface ReaderDisplaySettingsPopoverProps {
   /** 回到 Aa 主面板（Aa 原位恢复，不重放入场）。 */
   onBack(): void;
   open?: boolean;
+  closing?: boolean;
   onSliderFocusChange?: (row: string | null) => void;
   children: ReactNode;
 }
@@ -24,21 +25,22 @@ export interface ReaderDisplaySettingsPopoverProps {
 export function ReaderDisplaySettingsPopover({
   onBack,
   open = true,
+  closing = false,
   onSliderFocusChange,
   children,
 }: ReaderDisplaySettingsPopoverProps) {
   const { t } = useUiText();
   const panelRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
-  const { dragging, grip } = useSheetDrag({ sheetRef: panelRef, onDismiss: onBack });
+  const { dragging, grip } = useSheetDrag({ sheetRef: panelRef, disabled: closing, onDismiss: onBack });
   useScrollEdgeFade(bodyRef);
   // Brightness, dim and the other filter sliders: hold one and only its row stays.
-  const sliderHost = useSliderFocus(panelRef, onSliderFocusChange, open);
+  const sliderHost = useSliderFocus(panelRef, onSliderFocusChange, open && !closing);
 
   return (
     <div
       ref={panelRef}
-      className={`font-settings-panel aa-display-panel${dragging ? " is-dragging" : ""}`}
+      className={`font-settings-panel aa-display-panel${dragging ? " is-dragging" : ""}${closing ? " is-closing" : ""}`}
       role="dialog"
       aria-modal="true"
       aria-label={t("display.dialog")}

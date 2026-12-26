@@ -2220,6 +2220,7 @@ export function ShelfView(props: ShelfViewProps) {
       ref={shelfViewRef}
       className={`shelf-view density-${density}${tabPick ? " is-tab-pick" : ""}${selectionMode ? " selection-mode" : ""} view-${viewMode}${props.busy ? " busy" : ""}${props.importActive ? " import-active" : ""}`}
       data-status-tab={statusTab}
+      data-dragging={draggedEntry !== null || props.externalDropFolderId != null ? "true" : undefined}
       aria-busy={props.busy || props.importActive}
       data-input={initialShelfInput}
       onPointerDownCapture={(e) => noteShelfInput(e.pointerType)}
@@ -2525,6 +2526,8 @@ export function ShelfView(props: ShelfViewProps) {
         entries={props.entries}
         provider={thumbnailProvider}
         busy={props.busy}
+        warmReady={shelfPainted && !props.busy && !props.returning}
+        idleGate={shelfIdleGate}
         onOpen={handleOpenBook}
       />}
 

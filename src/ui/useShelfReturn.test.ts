@@ -84,6 +84,38 @@ describe("useShelfReturn", () => {
     }
   });
 
+  it("defers reader teardown until an active Continue Reading morph settles", async () => {
+    const dom = createReactDomHarness();
+    stubFrames();
+    const api: { current: ShelfReturn | null } = { current: null };
+    const switchToShelf = vi.fn();
+    const { start, finish } = stubTransition();
+    const stage = document.createElement("div");
+    stage.className = "shelf-resume-stage";
+    document.body.appendChild(stage);
+    try {
+      await dom.render(createElement(Host, { view: "reader", api }));
+      const running = dom.run(() => api.current!.run(switchToShelf));
+      await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(1));
+
+      // Simulate user toggling Continue Reading during the tail of the return transition.
+      stage.dataset.morphing = "collapsing";
+      finish();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(switchToShelf).not.toHaveBeenCalled();
+
+      // Once the morph ends, reader teardown runs immediately.
+      delete stage.dataset.morphing;
+      await running;
+      expect(switchToShelf).toHaveBeenCalledTimes(1);
+      expect(api.current!.covering).toBe(false);
+    } finally {
+      stage.remove();
+      await dom.dispose();
+    }
+  });
+
   it("switches directly when the app or system asks for less motion", async () => {
     const dom = createReactDomHarness();
     const api: { current: ShelfReturn | null } = { current: null };

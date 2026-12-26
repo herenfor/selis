@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { MENU_CLOSE_MS } from "./menuMotion";
-import { useDismissLayer } from "./useDismissLayer";
+import { Select } from "./controls/Select";
 import { isComposingKey } from "./keyboard";
 import { useSheetDrag } from "./sheetDrag";
 import type { KeyboardEvent } from "react";
@@ -185,14 +184,6 @@ function resultSegments(result: SearchPanelResult): SearchTextSegment[] {
   return result.highlightedSnippet ?? highlightSearchSnippet(result.snippet, result.matchRanges);
 }
 
-function CheckIcon() {
-  return (
-    <svg className="shelf-svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <polyline points="20 6 9 17 4 12" />
-    </svg>
-  );
-}
-
 interface ConcurrencyOption {
   value: "automatic" | "manual";
   label: string;
@@ -205,93 +196,17 @@ function ConcurrencySelect(props: {
   title?: string;
   disabled?: boolean;
 }) {
-  const [open, setOpen] = useState(false);
-  const [closing, setClosing] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  const timerRef = useRef<number | null>(null);
-
-  const closeDropdown = useCallback(() => {
-    if (!open || closing) return;
-    setClosing(true);
-    timerRef.current = window.setTimeout(() => {
-      setOpen(false);
-      setClosing(false);
-      timerRef.current = null;
-    }, MENU_CLOSE_MS);
-  }, [open, closing]);
-
-  const toggleDropdown = useCallback(() => {
-    if (closing || props.disabled) return;
-    if (open) {
-      closeDropdown();
-    } else {
-      if (timerRef.current) {
-        clearTimeout(timerRef.current);
-        timerRef.current = null;
-      }
-      setClosing(false);
-      setOpen(true);
-    }
-  }, [open, closing, closeDropdown, props.disabled]);
-
-  useDismissLayer(open, closeDropdown);
-  useEffect(() => {
-    if (!open || closing) return;
-    const onDown = (e: PointerEvent): void => {
-      if (!ref.current?.contains(e.target as Node)) closeDropdown();
-    };
-    window.addEventListener("pointerdown", onDown);
-    return () => {
-      window.removeEventListener("pointerdown", onDown);
-    };
-  }, [open, closing, closeDropdown]);
-
-  useEffect(() => {
-    return () => {
-      if (timerRef.current) clearTimeout(timerRef.current);
-    };
-  }, []);
-
-  const current = props.options.find((o) => o.value === props.value) ?? props.options[0];
-
   return (
-    <div className="shelf-select-wrap search-concurrency-select-wrap" ref={ref}>
-      <button
-        type="button"
-        className={`shelf-select-btn${open && !closing ? " open" : ""}`}
-        title={props.title}
-        disabled={props.disabled}
-        aria-expanded={open && !closing}
-        onClick={toggleDropdown}
-      >
-        <span>{current.label}</span>
-        <span className="shelf-select-arrow" aria-hidden="true" />
-      </button>
-      {(open || closing) && (
-        <div className={`shelf-select-pop${closing ? " closing" : ""}`} role="listbox">
-          {props.options.map((o) => (
-            <button
-              key={o.value}
-              type="button"
-              className={`shelf-select-option${o.value === props.value ? " selected" : ""}`}
-              role="option"
-              aria-selected={o.value === props.value}
-              onClick={() => {
-                props.onChange(o.value);
-                closeDropdown();
-              }}
-            >
-              <span>{o.label}</span>
-              {o.value === props.value && (
-                <span className="shelf-select-check">
-                  <CheckIcon />
-                </span>
-              )}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
+    <Select
+      variant="shelf"
+      className="search-concurrency-select-wrap"
+      portal={false}
+      value={props.value}
+      options={props.options}
+      onChange={(value) => props.onChange(value as "automatic" | "manual")}
+      title={props.title}
+      disabled={props.disabled}
+    />
   );
 }
 
@@ -582,12 +497,12 @@ export function SearchPanel(props: SearchPanelProps) {
 
   // Header/handle input by layout, decided when the press starts:
   // - docked (PC): nothing to drag;
-  // - phone bottom sheet: the shared sheet grip (pull down to close); the
-  //   panel's own native scrolling is never claimed;
-  // - centered panel (desktop window, touch wide screen): free move, as before.
+  // - mobile/touch chrome bottom sheet (phone & tablet): the shared sheet grip
+  //   (pull down to close); native result scrolling is never claimed;
+  // - centered panel (desktop floating): free move, as before.
   const panelRef = useRef<HTMLDivElement>(null);
   const backdropRef = useRef<HTMLDivElement>(null);
-  const isPhoneSheet = () => Boolean(panelRef.current?.closest('.app[data-mobile-chrome="true"][data-layout="compact"]'));
+  const isTouchSheet = () => Boolean(panelRef.current?.closest('.app[data-mobile-chrome="true"]'));
   const sheet = useSheetDrag({ sheetRef: panelRef, backdropRef, disabled: props.closing || props.docked, onDismiss: props.onClose });
 
   // P1-04: 桌面居中浮窗自由拖拽改走 ref 直写 transform，拖动全程 0 次 React 重渲染。
@@ -639,7 +554,7 @@ export function SearchPanel(props: SearchPanelProps) {
       const target = e.target as HTMLElement;
       // Taps on the close button or a field stay taps; capture would retarget their click.
       if (target.closest("button, input, select, textarea")) return;
-      if (isPhoneSheet()) {
+      if (isTouchSheet()) {
         headModeRef.current = "sheet";
         sheet.grip.onPointerDown(e);
         return;

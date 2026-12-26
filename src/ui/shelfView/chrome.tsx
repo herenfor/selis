@@ -1,8 +1,7 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { createPortal } from "react-dom";
+import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { DropdownBackdrop, Select, useDropdownMorph, useDropdownPresence } from "../controls";
 import { formatListKey } from "../bookFormatText";
 import { compareShelfText } from "../shelf";
-import { MENU_CLOSE_MS, useExitPresence } from "../menuMotion";
 import { useUiText } from "../localization/UiLanguageProvider";
 import { shortTabTitle } from "../readerTabs";
 import type { ShelfSpaceKind } from "../shelfSpaces";
@@ -51,8 +50,11 @@ export function ShelfImportButton(props: ShelfImportButtonProps) {
     ? t(formatListKey("shelf.import.tip"))
     : t(formatListKey("shelf.import.toFolder.tip"), { name: props.targetName });
   const [open, setOpen] = useState(false);
-  const { present, closing } = useExitPresence(open);
+  const { present, closing } = useDropdownPresence(open);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useDropdownMorph(menuRef, { open: present, closing, openUp: false });
 
   useDismissLayer(open, () => setOpen(false));
 
@@ -134,58 +136,66 @@ export function ShelfImportButton(props: ShelfImportButtonProps) {
         </>
       )}
       {present && (
-        <div className={`shelf-import-menu${closing ? " is-closing" : ""}`} role="menu" aria-label={t("shelf.import.menu")}>
-          <button className="shelf-import-menu-item" type="button" role="menuitem" onClick={() => choose(props.onImport)}>
-            <span className="shelf-import-menu-icon"><BookAddIcon /></span>
-            <span className="shelf-import-menu-text">
-              <strong>{t("shelf.import.books")}</strong>
-              <small>{t(formatListKey("shelf.import.books.detail"))}</small>
-            </span>
-          </button>
-          {props.onImportFolder && (
-            <button className="shelf-import-menu-item" type="button" role="menuitem" onClick={() => choose(props.onImportFolder!)}>
-              <span className="shelf-import-menu-icon"><FolderAddIcon /></span>
+        <div
+          ref={menuRef}
+          className={`shelf-import-menu ui-dropdown-surface${closing ? " is-closing" : ""}`}
+          role="menu"
+          aria-label={t("shelf.import.menu")}
+        >
+          <DropdownBackdrop />
+          <div className="ui-dropdown-content">
+            <button className="shelf-import-menu-item" type="button" role="menuitem" onClick={() => choose(props.onImport)}>
+              <span className="shelf-import-menu-icon"><BookAddIcon /></span>
               <span className="shelf-import-menu-text">
-                <strong>{t("shelf.import.folder")}</strong>
-                <small>{t("shelf.import.folder.detail")}</small>
+                <strong>{t("shelf.import.books")}</strong>
+                <small>{t(formatListKey("shelf.import.books.detail"))}</small>
               </span>
             </button>
-          )}
-          {props.onOpenLanTransfer && (
-            <button
-              className="shelf-import-menu-item"
-              type="button"
-              role="menuitem"
-              disabled={props.lanTransferDisabled}
-              onClick={() => choose(props.onOpenLanTransfer!)}
-            >
-              <span className="shelf-import-menu-icon"><DeviceTransferIcon /></span>
-              <span className="shelf-import-menu-text">
-                <strong>{t("shelfMenu.lan")}</strong>
-                <small>{t("shelf.import.lan.detail")}</small>
-              </span>
-            </button>
-          )}
-          {props.copyToLibrary !== undefined && props.onCopyToLibraryChange && (
-            <label className="shelf-import-menu-check">
-              <input
-                type="checkbox"
-                checked={props.copyToLibrary}
-                onChange={(event) => props.onCopyToLibraryChange!(event.target.checked)}
-              />
-              <span className="shelf-import-menu-text">
-                <strong>{t("shelf.import.copy")}</strong>
-                <small>{t("shelf.import.copy.detail")}</small>
-              </span>
-            </label>
-          )}
-          {showSeries && (
-            <label className="shelf-import-menu-check">
-              <input type="checkbox" checked={autoSeriesFolder} onChange={event => onAutoSeriesFolderChange(event.target.checked)} />
-              <span className="shelf-import-menu-text"><strong>{t("shelf.import.autoSeriesFolder")}</strong></span>
-            </label>
-          )}
-          {props.showDropHint && <p className="shelf-import-menu-hint">{t(formatListKey(props.onImportFolder ? "shelf.import.dropHint" : "shelf.import.dropHint.booksOnly"))}</p>}
+            {props.onImportFolder && (
+              <button className="shelf-import-menu-item" type="button" role="menuitem" onClick={() => choose(props.onImportFolder!)}>
+                <span className="shelf-import-menu-icon"><FolderAddIcon /></span>
+                <span className="shelf-import-menu-text">
+                  <strong>{t("shelf.import.folder")}</strong>
+                  <small>{t("shelf.import.folder.detail")}</small>
+                </span>
+              </button>
+            )}
+            {props.onOpenLanTransfer && (
+              <button
+                className="shelf-import-menu-item"
+                type="button"
+                role="menuitem"
+                disabled={props.lanTransferDisabled}
+                onClick={() => choose(props.onOpenLanTransfer!)}
+              >
+                <span className="shelf-import-menu-icon"><DeviceTransferIcon /></span>
+                <span className="shelf-import-menu-text">
+                  <strong>{t("shelfMenu.lan")}</strong>
+                  <small>{t("shelf.import.lan.detail")}</small>
+                </span>
+              </button>
+            )}
+            {props.copyToLibrary !== undefined && props.onCopyToLibraryChange && (
+              <label className="shelf-import-menu-check">
+                <input
+                  type="checkbox"
+                  checked={props.copyToLibrary}
+                  onChange={(event) => props.onCopyToLibraryChange!(event.target.checked)}
+                />
+                <span className="shelf-import-menu-text">
+                  <strong>{t("shelf.import.copy")}</strong>
+                  <small>{t("shelf.import.copy.detail")}</small>
+                </span>
+              </label>
+            )}
+            {showSeries && (
+              <label className="shelf-import-menu-check">
+                <input type="checkbox" checked={autoSeriesFolder} onChange={event => onAutoSeriesFolderChange(event.target.checked)} />
+                <span className="shelf-import-menu-text"><strong>{t("shelf.import.autoSeriesFolder")}</strong></span>
+              </label>
+            )}
+            {props.showDropHint && <p className="shelf-import-menu-hint">{t(formatListKey(props.onImportFolder ? "shelf.import.dropHint" : "shelf.import.dropHint.booksOnly"))}</p>}
+          </div>
         </div>
       )}
     </div>
@@ -262,11 +272,13 @@ export function ShelfBrand(props: {
   const customShelves = props.customShelves;
   const [open, setOpen] = useState(false);
   const [titleHidden, setTitleHidden] = useState(false);
-  const { present, closing } = useExitPresence(open);
+  const { present, closing } = useDropdownPresence(open);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const switchRef = useRef<HTMLButtonElement>(null);
   const titleRef = useRef<HTMLSpanElement>(null);
   const shownChromeRef = useRef<{ padX: number; gap: number; chevronW: number } | null>(null);
+  useDropdownMorph(menuRef, { open: present, closing, openUp: false });
   useDismissLayer(open, () => setOpen(false));
   useEffect(() => {
     if (!open) return;
@@ -460,86 +472,94 @@ export function ShelfBrand(props: {
         </button>
       )}
       {present && (
-        <div className={`shelf-import-menu shelf-space-menu${closing ? " is-closing" : ""}`} role="menu" aria-label={t("shelfMain.space.switch")}>
-          <button className="shelf-import-menu-item" type="button" role="menuitemradio"
-            aria-checked={isLibraryActive} disabled={props.disabled} onClick={() => chooseSpace("library")}>
-            <span className="shelf-import-menu-icon"><BookLogoIcon /></span>
-            <span className="shelf-import-menu-text">
-              <strong>{t("shelfMain.brand")}</strong>
-              {customShelves?.libraryCount !== undefined && <small>{customShelves.libraryCount}</small>}
-            </span>
-            {isLibraryActive && <span className="shelf-space-check"><CheckIcon /></span>}
-          </button>
-          {customShelves && (
-            <>
-              <div className="shelf-space-divider" aria-hidden="true" />
-              <div className="shelf-space-section-label">{t("shelfMenu.customShelf.section")}</div>
-              {customShelves.shelves.map((shelf) => {
-                const active = !isPrivate && customShelves.activeId === shelf.id;
-                const kindLabel = t(shelf.kind === "smart" ? "shelfMenu.customShelf.kind.smart" : "shelfMenu.customShelf.kind.manual");
-                const sub = shelf.count !== undefined ? `${kindLabel} · ${shelf.count}` : kindLabel;
-                return (
-                  <div key={shelf.id} className="shelf-space-custom-row">
-                    <button
-                      className="shelf-import-menu-item shelf-space-custom-main"
-                      type="button"
-                      role="menuitemradio"
-                      aria-checked={active}
-                      data-custom-shelf={shelf.id}
-                      disabled={props.disabled}
-                      onClick={() => chooseCustomShelf(shelf.id)}
-                    >
-                      <span className="shelf-import-menu-icon"><ShelfIcon /></span>
-                      <span className="shelf-import-menu-text">
-                        <strong title={shelf.name}>{shelf.name}</strong>
-                        <small>{sub}</small>
-                      </span>
-                      {active && <span className="shelf-space-check"><CheckIcon /></span>}
-                    </button>
-                    {!isPrivate && customShelves.onEdit && (
+        <div
+          ref={menuRef}
+          className={`shelf-import-menu shelf-space-menu ui-dropdown-surface${closing ? " is-closing" : ""}`}
+          role="menu"
+          aria-label={t("shelfMain.space.switch")}
+        >
+          <DropdownBackdrop />
+          <div className="ui-dropdown-content">
+            <button className="shelf-import-menu-item" type="button" role="menuitemradio"
+              aria-checked={isLibraryActive} disabled={props.disabled} onClick={() => chooseSpace("library")}>
+              <span className="shelf-import-menu-icon"><BookLogoIcon /></span>
+              <span className="shelf-import-menu-text">
+                <strong>{t("shelfMain.brand")}</strong>
+                {customShelves?.libraryCount !== undefined && <small>{customShelves.libraryCount}</small>}
+              </span>
+              {isLibraryActive && <span className="shelf-space-check"><CheckIcon /></span>}
+            </button>
+            {customShelves && (
+              <>
+                <div className="shelf-space-divider" aria-hidden="true" />
+                <div className="shelf-space-section-label">{t("shelfMenu.customShelf.section")}</div>
+                {customShelves.shelves.map((shelf) => {
+                  const active = !isPrivate && customShelves.activeId === shelf.id;
+                  const kindLabel = t(shelf.kind === "smart" ? "shelfMenu.customShelf.kind.smart" : "shelfMenu.customShelf.kind.manual");
+                  const sub = shelf.count !== undefined ? `${kindLabel} · ${shelf.count}` : kindLabel;
+                  return (
+                    <div key={shelf.id} className="shelf-space-custom-row">
                       <button
-                        className="shelf-space-edit-btn"
+                        className="shelf-import-menu-item shelf-space-custom-main"
                         type="button"
+                        role="menuitemradio"
+                        aria-checked={active}
+                        data-custom-shelf={shelf.id}
                         disabled={props.disabled}
-                        aria-label={t("shelfMain.customShelf.edit")}
-                        title={t("shelfMain.customShelf.edit")}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          setOpen(false);
-                          customShelves.onEdit?.(shelf.id);
-                        }}
+                        onClick={() => chooseCustomShelf(shelf.id)}
                       >
-                        <EditIcon />
+                        <span className="shelf-import-menu-icon"><ShelfIcon /></span>
+                        <span className="shelf-import-menu-text">
+                          <strong title={shelf.name}>{shelf.name}</strong>
+                          <small>{sub}</small>
+                        </span>
+                        {active && <span className="shelf-space-check"><CheckIcon /></span>}
                       </button>
-                    )}
-                  </div>
-                );
-              })}
-              {!isPrivate && customShelves.onCreate && (
-                <button
-                  className="shelf-import-menu-item shelf-space-create-item"
-                  type="button"
-                  role="menuitem"
-                  disabled={props.disabled}
-                  onClick={() => {
-                    setOpen(false);
-                    customShelves.onCreate?.();
-                  }}
-                >
-                  <span className="shelf-import-menu-icon"><PlusIcon /></span>
-                  <span className="shelf-import-menu-text">
-                    <strong>{t("shelfMenu.customShelf.create")}</strong>
-                  </span>
-                </button>
-              )}
-            </>
-          )}
-          {hasSpaces && switcher && (
-            <>
-              <div className="shelf-space-divider" aria-hidden="true" />
-              {switcher.spaces.map(privateRow)}
-            </>
-          )}
+                      {!isPrivate && customShelves.onEdit && (
+                        <button
+                          className="shelf-space-edit-btn"
+                          type="button"
+                          disabled={props.disabled}
+                          aria-label={t("shelfMain.customShelf.edit")}
+                          title={t("shelfMain.customShelf.edit")}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setOpen(false);
+                            customShelves.onEdit?.(shelf.id);
+                          }}
+                        >
+                          <EditIcon />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+                {!isPrivate && customShelves.onCreate && (
+                  <button
+                    className="shelf-import-menu-item shelf-space-create-item"
+                    type="button"
+                    role="menuitem"
+                    disabled={props.disabled}
+                    onClick={() => {
+                      setOpen(false);
+                      customShelves.onCreate?.();
+                    }}
+                  >
+                    <span className="shelf-import-menu-icon"><PlusIcon /></span>
+                    <span className="shelf-import-menu-text">
+                      <strong>{t("shelfMenu.customShelf.create")}</strong>
+                    </span>
+                  </button>
+                )}
+              </>
+            )}
+            {hasSpaces && switcher && (
+              <>
+                <div className="shelf-space-divider" aria-hidden="true" />
+                {switcher.spaces.map(privateRow)}
+              </>
+            )}
+          </div>
         </div>
       )}
     </div>
@@ -609,166 +629,20 @@ export function ShelfSelect(props: {
   portal?: boolean;
   align?: "left" | "right";
 }) {
-  const [open, setOpen] = useState(false);
-  const [closing, setClosing] = useState(false);
-  const [portalStyle, setPortalStyle] = useState<{ style: CSSProperties; openUp: boolean } | null>(null);
-  const ref = useRef<HTMLDivElement>(null);
-  const popRef = useRef<HTMLDivElement>(null);
-  const timerRef = useRef<number | null>(null);
-
-  const closeDropdown = useCallback(() => {
-    if (!open || closing) return;
-    setClosing(true);
-    timerRef.current = window.setTimeout(() => {
-      setOpen(false);
-      setClosing(false);
-      timerRef.current = null;
-    }, MENU_CLOSE_MS);
-  }, [open, closing]);
-
-  useDismissLayer(open, closeDropdown);
-
-  const updatePortalPosition = useCallback(() => {
-    if (!props.portal || !ref.current || typeof window === "undefined") {
-      setPortalStyle(null);
-      return;
-    }
-    const rect = ref.current.getBoundingClientRect();
-    if (rect.width === 0 && rect.height === 0) {
-      setPortalStyle(null);
-      return;
-    }
-    const margin = 12;
-    const minWidth = Math.max(140, Math.round(rect.width));
-    const maxWidth = Math.min(360, Math.max(180, window.innerWidth - margin * 2));
-    const spaceBelow = Math.max(0, window.innerHeight - rect.bottom - margin);
-    const spaceAbove = Math.max(0, rect.top - margin);
-    const estHeight = Math.min(280, Math.max(48, props.options.length * 34 + 10));
-    const openUp = spaceBelow < estHeight && spaceAbove > spaceBelow;
-    const maxHeight = Math.max(120, Math.min(280, openUp ? spaceAbove : spaceBelow));
-    const preferRight = props.align === "right" || rect.left + minWidth > window.innerWidth - margin;
-    const style: CSSProperties = {
-      minWidth: `${minWidth}px`,
-      maxWidth: `${maxWidth}px`,
-      maxHeight: `${Math.round(maxHeight)}px`,
-      ...(preferRight
-        ? { right: `${Math.max(margin, Math.round(window.innerWidth - rect.right))}px`, left: "auto" }
-        : { left: `${Math.max(margin, Math.round(rect.left))}px`, right: "auto" }),
-      ...(openUp
-        ? { bottom: `${Math.max(margin, Math.round(window.innerHeight - rect.top + 5))}px`, top: "auto", transformOrigin: "bottom center" }
-        : { top: `${Math.round(rect.bottom + 5)}px`, bottom: "auto", transformOrigin: "top center" }),
-    };
-    setPortalStyle({ style, openUp });
-  }, [props.portal, props.align, props.options.length]);
-
-  const toggleDropdown = useCallback(() => {
-    if (closing) return;
-    if (open) {
-      closeDropdown();
-    } else {
-      if (timerRef.current) {
-        clearTimeout(timerRef.current);
-        timerRef.current = null;
-      }
-      setClosing(false);
-      setOpen(true);
-    }
-  }, [open, closing, closeDropdown]);
-
-  useLayoutEffect(() => {
-    if (!props.portal || (!open && !closing)) return;
-    updatePortalPosition();
-  }, [props.portal, open, closing, updatePortalPosition]);
-
-  useEffect(() => {
-    if (!open || closing) return;
-    const onDown = (e: PointerEvent): void => {
-      const target = e.target as Node | null;
-      if (!target) return;
-      if (!ref.current?.contains(target) && !popRef.current?.contains(target)) closeDropdown();
-    };
-    const onScroll = (e: Event): void => {
-      if (!props.portal) return;
-      const target = e.target as Node | null;
-      if (target && popRef.current?.contains(target)) return;
-      updatePortalPosition();
-    };
-    window.addEventListener("pointerdown", onDown);
-    if (props.portal) {
-      window.addEventListener("scroll", onScroll, true);
-      window.addEventListener("resize", updatePortalPosition);
-    }
-    return () => {
-      window.removeEventListener("pointerdown", onDown);
-      if (props.portal) {
-        window.removeEventListener("scroll", onScroll, true);
-        window.removeEventListener("resize", updatePortalPosition);
-      }
-    };
-  }, [open, closing, closeDropdown, props.portal, updatePortalPosition]);
-
-  useEffect(() => {
-    return () => {
-      if (timerRef.current) clearTimeout(timerRef.current);
-    };
-  }, []);
-
-  const matched = props.options.find((o) => o.value === props.value);
-  const label = matched?.label ?? props.placeholder ?? props.options[0]?.label ?? "";
-  const isPlaceholder = !matched && props.placeholder !== undefined;
-  const wrapClass = `shelf-select-wrap${props.className ? ` ${props.className}` : ""}`;
-
-  const popNode = (open || closing) ? (
-    <div
-      ref={popRef}
-      className={`shelf-select-pop${props.portal && portalStyle ? " is-portal" : ""}${portalStyle?.openUp ? " is-up" : ""}${closing ? " closing" : ""}`}
-      role="listbox"
-      style={props.portal ? portalStyle?.style : undefined}
-    >
-      {props.options.map((o) => (
-        <button
-          key={o.value}
-          type="button"
-          className={`shelf-select-option${o.value === props.value ? " selected" : ""}`}
-          role="option"
-          aria-selected={o.value === props.value}
-          disabled={o.disabled}
-          onClick={() => {
-            props.onChange(o.value);
-            closeDropdown();
-          }}
-        >
-          <span>{o.label}</span>
-          {o.value === props.value ? (
-            <span className="shelf-select-check">
-              <CheckIcon />
-            </span>
-          ) : null}
-        </button>
-      ))}
-    </div>
-  ) : null;
-
-  const portalHost = props.portal && typeof document !== "undefined"
-    ? ((ref.current?.closest(".app") as HTMLElement | null) ?? document.body)
-    : null;
-
   return (
-    <div className={wrapClass} ref={ref}>
-      <button
-        type="button"
-        className={`shelf-select-btn${open && !closing ? " open" : ""}${isPlaceholder ? " is-placeholder" : ""}`}
-        title={props.title}
-        aria-label={props.ariaLabel}
-        disabled={props.busy}
-        aria-expanded={open && !closing}
-        onClick={toggleDropdown}
-      >
-        <span>{label}</span>
-        <span className="shelf-select-arrow" aria-hidden="true" />
-      </button>
-      {popNode && (portalHost ? createPortal(popNode, portalHost) : popNode)}
-    </div>
+    <Select
+      variant="shelf"
+      value={props.value}
+      options={props.options}
+      onChange={props.onChange}
+      title={props.title}
+      ariaLabel={props.ariaLabel}
+      placeholder={props.placeholder}
+      className={props.className}
+      disabled={props.busy}
+      portal={props.portal ?? false}
+      align={props.align === "right" ? "end" : "start"}
+    />
   );
 }
 

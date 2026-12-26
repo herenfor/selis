@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { CheckIcon, ChevronDownIcon } from "../readerIcons";
 import { useDismissLayer } from "../useDismissLayer";
 import { navigateByArrow } from "./arrowNavigation";
+import { DropdownBackdrop, useDropdownMorph, useDropdownPresence } from "./dropdownMotion";
 import "./select.css";
 
 export interface SelectOption<T extends string = string> {
@@ -23,6 +24,8 @@ export interface SelectProps<T extends string = string> {
   /** Portal into `.app` / `document.body` so scroll containers never clip the menu. Defaults to true. */
   readonly portal?: boolean;
   readonly align?: "start" | "end";
+  /** Visual styling preset: `"default"` uses `.ui-select*`, `"shelf"` emits shelf toolbar classes too. */
+  readonly variant?: "default" | "shelf";
   readonly className?: string;
 }
 
@@ -33,10 +36,10 @@ const MENU_MAX_HEIGHT = 280;
 /**
  * Shared custom dropdown select (`src/ui/controls/Select`).
  *
- * Uses the reader's frosted rounded popover look, theme tokens, keyboard arrow
- * navigation, and dismiss-layer integration (`Escape` / Android Back closes
- * only the open dropdown). Pair with a sibling `<label htmlFor={id}>` instead
- * of nesting inside `<label>`.
+ * Uses the reader's 120Hz pure-GPU 3-slice unfurl/fold shell (`dropdownMotion.ts`),
+ * theme tokens, keyboard arrow navigation, and dismiss-layer integration (`Escape` /
+ * Android Back closes only the open dropdown). Pair with a sibling `<label htmlFor={id}>`
+ * instead of nesting inside `<label>`.
  */
 export function Select<T extends string = string>({
   value,
@@ -49,13 +52,16 @@ export function Select<T extends string = string>({
   disabled = false,
   portal = true,
   align = "start",
+  variant = "default",
   className = "",
 }: SelectProps<T>) {
   const [open, setOpen] = useState(false);
+  const { present, closing } = useDropdownPresence(open);
   const [portalPos, setPortalPos] = useState<{ style: CSSProperties; openUp: boolean } | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const popRef = useRef<HTMLDivElement | null>(null);
+  const isShelf = variant === "shelf";
 
   const close = useCallback((restoreFocus = false) => {
     setOpen(false);
@@ -97,9 +103,16 @@ export function Select<T extends string = string>({
   }, [align, options.length, portal]);
 
   useLayoutEffect(() => {
-    if (!open) return;
+    if (!present) return;
     updatePosition();
-  }, [open, updatePosition]);
+  }, [present, updatePosition]);
+
+  useDropdownMorph(popRef, {
+    open: present,
+    closing,
+    openUp: portalPos?.openUp ?? false,
+    ready: !portal || portalPos !== null,
+  });
 
   useEffect(() => {
     if (!open) return;
@@ -163,40 +176,52 @@ export function Select<T extends string = string>({
     navigateByArrow(event, ".ui-select-option", true);
   };
 
-  const popNode = open ? (
+  const popClass = [
+    isShelf ? "shelf-select-pop" : "ui-select-pop",
+    "ui-dropdown-surface",
+    portal && portalPos ? "is-portal" : "",
+    portalPos?.openUp ? "is-up" : "",
+    align === "end" ? "is-end" : "",
+    closing ? (isShelf ? "closing is-closing" : "is-closing") : "",
+  ].filter(Boolean).join(" ");
+
+  const popNode = present ? (
     <div
       ref={popRef}
-      className={`ui-select-pop${portal && portalPos ? " is-portal" : ""}${portalPos?.openUp ? " is-up" : ""}${align === "end" ? " is-end" : ""}`}
+      className={popClass}
       role="listbox"
       aria-label={ariaLabel}
       style={portal ? portalPos?.style : undefined}
       onKeyDown={onListKeyDown}
     >
-      {options.map((option) => {
-        const selected = option.value === value;
-        return (
-          <button
-            key={option.value}
-            type="button"
-            className={`ui-select-option${selected ? " is-selected" : ""}`}
-            role="option"
-            aria-selected={selected}
-            disabled={option.disabled}
-            title={option.label}
-            onClick={() => {
-              onChange(option.value);
-              close(true);
-            }}
-          >
-            <span className="ui-select-option-label">{option.label}</span>
-            {selected && (
-              <span className="ui-select-check" aria-hidden="true">
-                <CheckIcon size={13} />
-              </span>
-            )}
-          </button>
-        );
-      })}
+      <DropdownBackdrop />
+      <div className="ui-dropdown-content">
+        {options.map((option) => {
+          const selected = option.value === value;
+          return (
+            <button
+              key={option.value}
+              type="button"
+              className={`${isShelf ? "shelf-select-option " : ""}ui-select-option${selected ? (isShelf ? " selected is-selected" : " is-selected") : ""}`}
+              role="option"
+              aria-selected={selected}
+              disabled={option.disabled || closing}
+              title={option.label}
+              onClick={() => {
+                onChange(option.value);
+                close(true);
+              }}
+            >
+              <span className="ui-select-option-label">{option.label}</span>
+              {selected && (
+                <span className={isShelf ? "shelf-select-check ui-select-check" : "ui-select-check"} aria-hidden="true">
+                  <CheckIcon size={13} />
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
     </div>
   ) : null;
 
@@ -204,13 +229,18 @@ export function Select<T extends string = string>({
     ? ((wrapRef.current?.closest(".app") as HTMLElement | null) ?? document.body)
     : null;
 
+  const wrapClass = [isShelf ? "shelf-select-wrap" : "ui-select", className].filter(Boolean).join(" ");
+  const triggerClass = isShelf
+    ? `shelf-select-btn${open ? " open" : ""}${isPlaceholder ? " is-placeholder" : ""}`
+    : `ui-select-trigger${open ? " is-open" : ""}${isPlaceholder ? " is-placeholder" : ""}`;
+
   return (
-    <div className={`ui-select ${className}`.trim()} ref={wrapRef}>
+    <div className={wrapClass} ref={wrapRef}>
       <button
         ref={triggerRef}
         id={id}
         type="button"
-        className={`ui-select-trigger${open ? " is-open" : ""}${isPlaceholder ? " is-placeholder" : ""}`}
+        className={triggerClass}
         title={title ?? displayLabel}
         aria-label={ariaLabel}
         aria-haspopup="listbox"
@@ -219,8 +249,10 @@ export function Select<T extends string = string>({
         onKeyDown={onTriggerKeyDown}
         onClick={() => setOpen((previous) => !previous)}
       >
-        <span className="ui-select-value">{displayLabel}</span>
-        <ChevronDownIcon size={14} className="ui-select-chevron" />
+        <span className={isShelf ? undefined : "ui-select-value"}>{displayLabel}</span>
+        {isShelf
+          ? <span className="shelf-select-arrow" aria-hidden="true" />
+          : <ChevronDownIcon size={14} className="ui-select-chevron" />}
       </button>
       {popNode && (portalHost ? createPortal(popNode, portalHost) : popNode)}
     </div>

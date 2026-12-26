@@ -157,7 +157,7 @@ describe("CSD TitleBar 组件与样式契约（Zen UI Packet A）", () => {
     }
   });
 
-  it("左侧提供显著的 [目录] 按键；顶栏图钉与设置里的“自动隐藏”是同一个开关", () => {
+  it("左侧提供显著的 [导览] 按键；顶栏图钉与设置里的“自动隐藏”是同一个开关", () => {
     vi.stubGlobal("window", { __TAURI_INTERNALS__: {} });
     try {
       const html = renderToStaticMarkup(createElement(TitleBar, {
@@ -170,7 +170,7 @@ describe("CSD TitleBar 组件与样式契约（Zen UI Packet A）", () => {
         totalChapters: 10,
       }));
       expect(html).toContain("titlebar-toc-btn");
-      expect(html).toContain("目录");
+      expect(html).toContain("导览");
       // Without the toggle wired (phones) there is no pin.
       expect(html).not.toContain("titlebar-pin-btn");
       expect(html).toContain("titlebar-progress-pill");

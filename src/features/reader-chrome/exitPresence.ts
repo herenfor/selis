@@ -15,6 +15,8 @@ const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffec
 
 export const POPOVER_CLOSE_MS = 120;
 export const DIALOG_CLOSE_MS = 160;
+export const SUBPAGE_CLOSE_MS = 180;
+export const PUSH_CLOSE_MS = 240;
 
 function readCssDurationMs(name: string, fallback: number): number {
   if (typeof window === "undefined" || typeof window.getComputedStyle !== "function") return fallback;
@@ -31,6 +33,16 @@ export function popoverCloseMs(): number {
 /** 读取 `--dialog-out`（默认 160ms，减弱动效自动收敛为 0ms）。 */
 export function dialogCloseMs(): number {
   return readCssDurationMs("--dialog-out", DIALOG_CLOSE_MS);
+}
+
+/** 读取 `--subpage-out`（默认 180ms，减弱动效自动收敛为 100ms / 0ms）。 */
+export function subpageCloseMs(): number {
+  return readCssDurationMs("--subpage-out", SUBPAGE_CLOSE_MS);
+}
+
+/** 读取 `--push-out`（默认 240ms，减弱动效自动收敛为 120ms / 0ms）。 */
+export function pushCloseMs(): number {
+  return readCssDurationMs("--push-out", PUSH_CLOSE_MS);
 }
 
 export interface ExitValueState<T> {

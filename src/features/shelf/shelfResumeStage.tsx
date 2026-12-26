@@ -18,11 +18,13 @@ import { hasDismissOverlay, useDismissLayer } from "../../ui/useDismissLayer";
 import type { ShelfEntry } from "../../ui/shelf";
 import type { ThumbnailProvider } from "../../ui/thumbnail";
 import { uiMotionReduced } from "../../ui/motionPreference";
+import type { InteractionIdleGate } from "../reader-runtime/interactionIdleGate";
 import { isShelfProgressPending, shelfProgressLabel, shelfReadingStatus } from "../../ui/shelfProgressDisplay";
 import { readCachedLinearMask } from "../../ui/chapterCountCache";
 import { readShelfPlaceLabel } from "../../ui/shelfPlaceCache";
 import { linearChapterNumber } from "../../core/book";
 import { ArrowRightIcon, BookOpenIcon, ChevronDownIcon, ChevronUpIcon } from "../../ui/shelfView/icons";
+import { DropdownBackdrop, useDropdownMorph, useDropdownPresence } from "../../ui/controls/dropdownMotion";
 import { Cover, formatRelativeTime } from "./shelfCards";
 
 const RESUME_MORPH_DURATION_MS = 360;
@@ -30,6 +32,12 @@ const RESUME_MORPH_EASING = "cubic-bezier(0.2, 0.85, 0.25, 1)";
 const RESUME_DETAIL_ENTER_MS = 280;
 const RESUME_DETAIL_ENTER_DELAY_MS = 55;
 const RESUME_DETAIL_EXIT_MS = 140;
+const RESUME_WARM_IDLE_DELAY_MS = 0;
+const RESUME_WARM_HOLD_MS = 80;
+const RESUME_WARM_TASK_KEY = "resume-stage-warmup";
+
+/** Retained for test compatibility; warmup is now scoped per mounted stage instance. */
+export function resetResumeStageWarmupForTest(): void {}
 
 interface RectBox {
   readonly left: number;
@@ -112,6 +120,10 @@ export interface ShelfResumeStageProps {
   provider: ThumbnailProvider;
   busy?: boolean;
   compact?: boolean;
+  /** True once the shelf has painted and idle GPU prewarm may run. Defaults to true. */
+  warmReady?: boolean;
+  /** Shared shelf idle gate so prewarm yields immediately on touch, scroll or modals. */
+  idleGate?: InteractionIdleGate;
   onOpen(id: string): void;
 }
 
@@ -120,6 +132,8 @@ export const ShelfResumeStage = memo(function ShelfResumeStage({
   provider,
   busy,
   compact,
+  warmReady = true,
+  idleGate,
   onOpen,
 }: ShelfResumeStageProps) {
   const { t } = useUiText();
@@ -132,7 +146,15 @@ export const ShelfResumeStage = memo(function ShelfResumeStage({
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
+  const morePresence = useDropdownPresence(moreOpen);
   const moreDropdownRef = useRef<HTMLDivElement>(null);
+  const morePopoverRef = useRef<HTMLDivElement>(null);
+
+  useDropdownMorph(morePopoverRef, {
+    open: morePresence.present,
+    closing: morePresence.closing,
+    openUp: false,
+  });
 
   useDismissLayer(moreOpen, () => setMoreOpen(false));
 
@@ -169,6 +191,8 @@ export const ShelfResumeStage = memo(function ShelfResumeStage({
   const morphGenRef = useRef(0);
   const runningAnimsRef = useRef<Animation[]>([]);
   const restoreStylesRef = useRef<Array<() => void>>([]);
+  const cancelWarmupRef = useRef<() => void>(() => {});
+  const warmedKeyRef = useRef<string | null>(null);
 
   const clearActiveMorph = useCallback(() => {
     for (const anim of runningAnimsRef.current) {
@@ -188,6 +212,7 @@ export const ShelfResumeStage = memo(function ShelfResumeStage({
   }, []);
 
   const toggleCollapse = useCallback(() => {
+    cancelWarmupRef.current();
     setMoreOpen(false);
     setCollapsed((prev) => {
       const stage = stageRef.current;
@@ -396,13 +421,8 @@ export const ShelfResumeStage = memo(function ShelfResumeStage({
       }
     }
 
-    // 同步所有轨道的 WAAPI startTime，杜绝 pending 错相与首帧停顿
-    const timelineNow = anims[0]?.timeline?.currentTime;
-    if (typeof timelineNow === "number" && Number.isFinite(timelineNow)) {
-      for (const anim of anims) {
-        anim.startTime = timelineNow;
-      }
-    }
+    // 让同一批 useLayoutEffect 内创建的 WAAPI 轨道自然在合成器首帧就绪时同相位起步，
+    // 不手动回填可能滞后 30–50ms 的空闲 VSync `timeline.currentTime`（避免低频唤醒与首次光栅导致首帧瞬移）。
 
     runningAnimsRef.current = anims;
     restoreStylesRef.current = restores;
@@ -427,6 +447,165 @@ export const ShelfResumeStage = memo(function ShelfResumeStage({
   }, [readingBooks, selectedId]);
   const activeKey = activeBook ? activeBook.contentHash ?? activeBook.id : null;
   const linearMask = useMemo(() => readCachedLinearMask(activeKey), [activeKey]);
+
+  // 首帧绘制后即时双向 GPU 管线预热：每次挂载（冷启动与从书本返回书架）都会提前解码双态封面，
+  // 并以人眼不可见的 0.001 透明度 / 亚像素形变走通三段背景壳、展开/收起双态全部共享元素
+  // 及下方流层的真实合成与着色管线，把 PC WebView2 Dawn/Skia 与移动端首绘尖峰前置消化。
+  useEffect(() => {
+    if (!warmReady || busy || !activeKey || uiMotionReduced() || warmedKeyRef.current === activeKey) {
+      return;
+    }
+    let disposed = false;
+    let rafId = 0;
+    let holdTimer = 0;
+    let idleTimer = 0;
+    let warmAnims: Animation[] = [];
+
+    const clearWarmVisuals = () => {
+      if (rafId && typeof window !== "undefined" && typeof window.cancelAnimationFrame === "function") {
+        window.cancelAnimationFrame(rafId);
+      }
+      clearTimeout(holdTimer);
+      clearTimeout(idleTimer);
+      rafId = 0;
+      holdTimer = 0;
+      idleTimer = 0;
+      for (const anim of warmAnims) {
+        try { anim.cancel(); } catch { /* noop */ }
+      }
+      warmAnims = [];
+      const stage = stageRef.current;
+      if (stage) delete stage.dataset.warming;
+      const backdrop = backdropRef.current;
+      if (backdrop && !stage?.dataset.morphing) backdrop.style.removeProperty("--resume-cap-r");
+      const capMid = capMidRef.current;
+      if (capMid && !stage?.dataset.morphing) capMid.style.removeProperty("height");
+    };
+
+    const scheduleFrame = (cb: () => void) => {
+      if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+        rafId = window.requestAnimationFrame(cb);
+      } else {
+        holdTimer = window.setTimeout(cb, 16);
+      }
+    };
+
+    cancelWarmupRef.current = () => {
+      clearWarmVisuals();
+      idleGate?.cancel(RESUME_WARM_TASK_KEY);
+    };
+
+    const runWarm = () => {
+      if (disposed || warmedKeyRef.current === activeKey) return;
+      const stage = stageRef.current;
+      if (!stage || stage.dataset.morphing) return;
+
+      // 1) 提前在主线程之外解码全部封面位图，避免首次切换瞬间解码卡顿
+      const images = stage.querySelectorAll<HTMLImageElement>("img");
+      for (let i = 0; i < images.length; i++) {
+        const img = images[i];
+        if (typeof img.decode === "function") {
+          void img.decode().catch(() => {});
+        }
+      }
+
+      // 2) 以人眼不可见的 0.001 透明度刷出隐藏态与真实高度的三段背景壳
+      const stageBox = readBox(stage);
+      const rawRadius = typeof window !== "undefined" && typeof window.getComputedStyle === "function"
+        ? Number.parseFloat(window.getComputedStyle(stage).borderTopLeftRadius)
+        : Number.NaN;
+      const radiusPx = Number.isFinite(rawRadius) && rawRadius > 0 ? rawRadius : 12;
+      const stageH = stageBox && stageBox.height > 8 ? stageBox.height : 80;
+      const capR = Math.max(4, Math.min(20, radiusPx, Math.floor(stageH / 2) - 2));
+      const midH = Math.max(2, stageH - capR * 2);
+      const backdrop = backdropRef.current;
+      const capMid = capMidRef.current;
+      const capBot = capBotRef.current;
+      if (backdrop) backdrop.style.setProperty("--resume-cap-r", `${capR}px`);
+      if (capMid) capMid.style.height = `${midH.toFixed(2)}px`;
+      stage.dataset.warming = "true";
+
+      const pushWarm = (el: HTMLElement | SVGElement | null, frames: Keyframe[]) => {
+        if (!el || typeof el.animate !== "function") return;
+        warmAnims.push(el.animate(frames, { duration: 16 }));
+      };
+
+      // 3) 用肉眼不可察觉的亚像素/0.999 真实 WAAPI 轨道提前编译双方向 Skia/Dawn/Vulkan 管线
+      pushWarm(capMid, [{ transform: "scaleY(0.995)" }, { transform: "scaleY(1)" }]);
+      pushWarm(capBot, [{ transform: "translate3d(0, 0.5px, 0)" }, { transform: "translate3d(0, 0, 0)" }]);
+
+      const sharedSelector = [
+        ".shelf-resume-cover-box",
+        ".shelf-resume-mini-cover",
+        ".shelf-resume-title",
+        ".shelf-resume-compact-title",
+        ".shelf-resume-anchor-row",
+        ".shelf-resume-compact-meta",
+        ".shelf-btn-resume",
+        ".shelf-resume-continue",
+        ".shelf-resume-toggle-btn",
+        ".shelf-resume-meta-row",
+        ".shelf-resume-author",
+        ".shelf-more-reading-dropdown",
+      ].join(", ");
+      const sharedNodes = stage.querySelectorAll<HTMLElement>(sharedSelector);
+      for (let i = 0; i < sharedNodes.length; i++) {
+        pushWarm(sharedNodes[i], [
+          { opacity: 0.999, transform: "translate3d(0, 0, 0) scale(0.999)" },
+          { opacity: 1, transform: "translate3d(0, 0, 0) scale(1)" },
+        ]);
+      }
+      const toggleIcons = stage.querySelectorAll<SVGElement>(".shelf-resume-toggle-btn svg");
+      for (let i = 0; i < toggleIcons.length; i++) {
+        pushWarm(toggleIcons[i], [{ transform: "rotate(0.1deg)" }, { transform: "rotate(0deg)" }]);
+      }
+
+      // 4) 轻触紧邻可见下方流兄弟（导航栏与书架网格），确保其 GPU 瓦片提前光栅就绪
+      const siblings = collectFollowingFlowSiblings(stage).slice(0, 2);
+      for (const sibling of siblings) {
+        pushWarm(sibling, [{ transform: "translate3d(0, 0, 0)" }, { transform: "translate3d(0, 0, 0)" }]);
+      }
+
+      scheduleFrame(() => {
+        if (disposed) return;
+        scheduleFrame(() => {
+          if (disposed) return;
+          holdTimer = window.setTimeout(() => {
+            holdTimer = 0;
+            if (disposed) return;
+            warmedKeyRef.current = activeKey;
+            clearWarmVisuals();
+          }, RESUME_WARM_HOLD_MS);
+        });
+      });
+    };
+
+    let unsubscribeYield = () => {};
+    if (idleGate) {
+      unsubscribeYield = idleGate.subscribeYield(() => {
+        if (disposed || warmedKeyRef.current === activeKey) return;
+        clearWarmVisuals();
+        idleGate.scheduleWhenIdle(RESUME_WARM_TASK_KEY, runWarm, {
+          delayMs: RESUME_WARM_IDLE_DELAY_MS,
+          busyRetryMs: 80,
+        });
+      });
+      idleGate.scheduleWhenIdle(RESUME_WARM_TASK_KEY, runWarm, {
+        delayMs: RESUME_WARM_IDLE_DELAY_MS,
+        busyRetryMs: 80,
+      });
+    } else {
+      idleTimer = window.setTimeout(runWarm, RESUME_WARM_IDLE_DELAY_MS);
+    }
+
+    return () => {
+      disposed = true;
+      unsubscribeYield();
+      clearWarmVisuals();
+      idleGate?.cancel(RESUME_WARM_TASK_KEY);
+      cancelWarmupRef.current = () => {};
+    };
+  }, [warmReady, idleGate, activeKey, busy]);
 
   useEffect(() => {
     if (!activeBook) return;
@@ -569,36 +748,42 @@ export const ShelfResumeStage = memo(function ShelfResumeStage({
                   <span>{t("shelf.resume.more", { count: readingBooks.length })}</span>
                   <ChevronDownIcon />
                 </button>
-                {moreOpen && (
-                  <div className="shelf-more-reading-popover">
-                    {readingBooks.map((b) => (
-                      <div
-                        key={b.id}
-                        className={`shelf-more-reading-item${b.id === activeBook.id ? " active" : ""}`}
-                        onClick={() => {
-                          setSelectedId(b.id);
-                          setMoreOpen(false);
-                        }}
-                      >
-                        <div style={{ flex: 1, minWidth: 0 }}>
-                          <div className="shelf-more-reading-item-title">{b.title}</div>
-                          <div className="shelf-more-reading-item-meta">
-                            {shelfProgressLabel(b)} · {formatRelativeTime(b.lastReadAtMs)}
-                          </div>
-                        </div>
-                        <button
-                          className="shelf-more-reading-open"
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onOpen(b.id);
+                {morePresence.present && (
+                  <div
+                    ref={morePopoverRef}
+                    className={`shelf-more-reading-popover ui-dropdown-surface${morePresence.closing ? " is-closing" : ""}`}
+                  >
+                    <DropdownBackdrop />
+                    <div className="ui-dropdown-content">
+                      {readingBooks.map((b) => (
+                        <div
+                          key={b.id}
+                          className={`shelf-more-reading-item${b.id === activeBook.id ? " active" : ""}`}
+                          onClick={() => {
+                            setSelectedId(b.id);
                             setMoreOpen(false);
                           }}
                         >
-                          {t("shelf.resume.openBook")}
-                        </button>
-                      </div>
-                    ))}
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div className="shelf-more-reading-item-title">{b.title}</div>
+                            <div className="shelf-more-reading-item-meta">
+                              {shelfProgressLabel(b)} · {formatRelativeTime(b.lastReadAtMs)}
+                            </div>
+                          </div>
+                          <button
+                            className="shelf-more-reading-open"
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onOpen(b.id);
+                              setMoreOpen(false);
+                            }}
+                          >
+                            {t("shelf.resume.openBook")}
+                          </button>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 )}
               </div>

@@ -41,9 +41,19 @@
   z-index: calc(var(--z-ui-opening) + 2);
 }
 
-/* Desktop: switching sections fades the new content in with a slight rise. */
+/* Desktop: switching sections fades the new content in with a crisp GPU lift. */
 .shelf-settings-scroll.is-pane {
-  animation: shelf-settings-pane-in var(--popover-open) ease both;
+  animation: shelf-settings-pane-in var(--popover-open) var(--ease-emphasized) both;
+}
+
+:root[data-motion="reduced"] .shelf-settings-scroll.is-pane {
+  animation: motion-fade-in var(--popover-open) var(--ease-standard) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shelf-settings-scroll.is-pane {
+    animation: motion-fade-in var(--popover-open) var(--ease-standard) both;
+  }
 }
 
 /* Paint warm-up only: every section pane drawn at once, stacked. */
@@ -271,8 +281,8 @@
   align-items: center;
   gap: 12px;
   width: 100%;
-  min-height: 60px;
-  padding: 10px 14px;
+  min-height: 52px;
+  padding: 9px 14px;
   border: 0;
   border-bottom: var(--hairline) solid color-mix(in srgb, var(--panel-border) 60%, transparent);
   background: transparent;
@@ -394,7 +404,7 @@
 /* A list row that carries a switch (settingsRows SettingsSwitchRow). */
 .shelf-settings-row.is-switch {
   position: relative;
-  min-height: 52px;
+  min-height: 48px;
 }
 
 .shelf-settings-row.is-metadata { cursor: default; }
@@ -455,11 +465,12 @@
   color: var(--muted);
 }
 
-/* 触屏：首页放外观、阅读，其余分类是推进来的下一层页面 */
+/* 触屏：首页放外观、阅读，其余分类以纯 GPU 左右推入方式展开 */
 .shelf-settings-layer.is-page {
   padding: 0;
   align-items: stretch;
   justify-content: stretch;
+  overflow: hidden;
 }
 
 .shelf-settings-sheet {
@@ -471,23 +482,22 @@
   box-sizing: border-box;
   background: var(--panel-surface);
   color: var(--fg);
-  /* Full-screen page (motionKinds.css). The library is this layer's parent,
-     so it stays put instead of stepping back. */
-  animation: page-arrive var(--page-in) var(--ease-emphasized) both;
+  /* Native horizontal push from the right edge (motionKinds.css). */
+  animation: var(--push-enter);
 }
 
-/* A section page pushed over the home (sync, data, storage, about). The home
-   steps back beneath it and keeps its scroll position; once a page has been
-   pushed, the home settles with the returning motion so its arrival does not
-   replay. Closing the whole layer (below) wins over both. */
+/* A section page pushed horizontally over the home (sync, data, storage, about).
+   The home glides subtly left beneath it and keeps its scroll position; closing
+   the whole layer (below) wins over both. */
 .shelf-settings-sheet.is-sub {
   position: absolute;
   inset: 0;
   z-index: 1;
+  box-shadow: -8px 0 28px rgba(0, 0, 0, 0.14);
 }
 
 .shelf-settings-sheet.is-sub.is-leaving {
-  animation: page-depart var(--page-out) var(--ease-standard) both;
+  animation: var(--push-exit);
   pointer-events: none;
 }
 
@@ -496,15 +506,15 @@
 }
 
 .shelf-settings-sheet.is-home.is-covered {
-  animation: page-step-back var(--page-in) var(--ease-emphasized) both;
+  animation: var(--push-under-back);
 }
 
 .shelf-settings-sheet.is-home.is-returned {
-  animation: page-step-forward var(--page-out) var(--ease-standard) both;
+  animation: var(--push-under-forward);
 }
 
 .shelf-settings-layer.is-page.is-closing .shelf-settings-sheet {
-  animation: page-depart var(--page-out) var(--ease-standard) both;
+  animation: var(--push-exit);
 }
 
 .shelf-settings-sheet .shelf-settings-head {
@@ -747,10 +757,10 @@
 }
 
 .shelf-filter-grip-handle {
-  width: 36px;
-  height: 5px;
-  border-radius: var(--r-xs);
-  background: color-mix(in srgb, var(--fg) 22%, transparent);
+  width: var(--sheet-handle-w);
+  height: var(--sheet-handle-h);
+  border-radius: var(--r-full);
+  background: var(--sheet-handle-bg);
 }
 
 .shelf-filter-layer.is-sheet .shelf-filter-head {
@@ -1046,10 +1056,10 @@
 }
 
 .shelf-status-grip-handle {
-  width: 36px;
-  height: 4px;
+  width: var(--sheet-handle-w);
+  height: var(--sheet-handle-h);
   border-radius: var(--r-full);
-  background: color-mix(in srgb, var(--fg) 22%, transparent);
+  background: var(--sheet-handle-bg);
 }
 
 .shelf-status-head {
@@ -1247,8 +1257,12 @@
 }
 
 .shelf-status-layer.is-sheet .shelf-status-option {
-  min-height: 54px;
-  padding: 11px 12px;
+  min-height: 50px;
+  padding: 10px 12px;
+}
+
+.shelf-status-layer.is-sheet .shelf-status-option-title {
+  font-size: var(--fs-emph);
 }
 
 @media (max-width: 600px) {
@@ -1267,8 +1281,32 @@
   }
 
   .shelf-status-option {
-    min-height: 54px;
-    padding: 11px 12px;
+    min-height: 50px;
+    padding: 10px 12px;
+  }
+
+  .shelf-status-option-title {
+    font-size: var(--fs-emph);
+  }
+
+  /* 3-dot secondary dialogs (Tags / Book Info) align with bottom sheets on phones. */
+  .shelf-view > .save-file-backdrop:has(.shelf-tags-dialog, .shelf-book-info-dialog) {
+    align-items: end;
+    padding: 0;
+  }
+
+  .shelf-view > .save-file-backdrop > :is(.shelf-tags-dialog, .shelf-book-info-dialog) {
+    width: 100%;
+    max-width: none;
+    max-height: 86vh;
+    border-radius: var(--r-xl) var(--r-xl) 0 0;
+    border-bottom: 0;
+    padding-bottom: var(--safe-bottom);
+    animation: var(--sheet-enter);
+  }
+
+  .shelf-view > .save-file-backdrop > :is(.shelf-tags-dialog, .shelf-book-info-dialog) .save-file-dialog-head h2 {
+    font-size: var(--fs-emph);
   }
 }
 .shelf-tag-list:empty { display: none; }
@@ -1446,10 +1484,10 @@
   padding: 4px 16px 20px;
 }
 
-@keyframes shelf-settings-pane-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes shelf-settings-pane-in { from { opacity: 0; transform: translate3d(0, 6px, 0); } to { opacity: 1; transform: translate3d(0, 0, 0); } }
 
 .reader-text-encoding .shelf-settings-row-text small { white-space: normal; }
-.reader-text-encoding select { flex: 0 1 auto; min-width: 0; max-width: 42%; }
+.reader-text-encoding .reader-text-encoding-select { flex: 0 1 auto; width: auto; min-width: 120px; max-width: 46%; }
 
 /* 上下间距调整滑块行 (#59) */
 .screen-insets-card {

@@ -32,7 +32,38 @@ export interface ShelfReturn {
 const PREPARED_SHELF_DECODE_MS = 64;
 /** Bounded wait for Android to restore env(safe-area-inset-top) after leaving immersive reading. */
 const SAFE_TOP_SETTLE_MS = 250;
+/** Bounded wait so reader teardown never cuts across an active Continue Reading morph. */
+const SHELF_MORPH_YIELD_MAX_MS = 420;
 const RETURN_SAFE_TOP_VAR = "--shelf-return-safe-top";
+
+/**
+ * If the user toggled the Continue Reading card during the tail of the return
+ * transition, let its 360ms GPU morph settle before running the ~40ms reader
+ * and iframe teardown so the teardown never freezes the morph mid-flight.
+ */
+function waitForActiveShelfMorph(): Promise<void> | null {
+  if (typeof document === "undefined" || typeof document.querySelector !== "function") return null;
+  const stage = document.querySelector<HTMLElement>(".shelf-resume-stage[data-morphing]");
+  if (!stage) return null;
+  return new Promise<void>((resolve) => {
+    let settled = false;
+    let observer: MutationObserver | null = null;
+    const done = (): void => {
+      if (settled) return;
+      settled = true;
+      observer?.disconnect();
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = window.setTimeout(done, SHELF_MORPH_YIELD_MAX_MS);
+    if (typeof MutationObserver === "function") {
+      observer = new MutationObserver(() => {
+        if (!stage.isConnected || !stage.dataset.morphing) done();
+      });
+      observer.observe(stage, { attributes: true, attributeFilter: ["data-morphing"] });
+    }
+  });
+}
 
 type OrientationKey = "landscape" | "portrait";
 
@@ -197,6 +228,8 @@ export function useShelfReturn(view: "shelf" | "reader"): ShelfReturn {
       try {
         await waitForPreparedShelf();
         await runPageTransition("back", () => setPhase("covering"), { awaitAnimation: true });
+        const morphWait = waitForActiveShelfMorph();
+        if (morphWait) await morphWait;
       } catch {
         /* The switch below still lands on the shelf. */
       } finally {

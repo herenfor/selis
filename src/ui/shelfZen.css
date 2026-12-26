@@ -161,8 +161,6 @@
   width: 272px;
   max-width: calc(100vw - 24px);
   max-height: min(68vh, 460px);
-  overflow-y: auto;
-  overscroll-behavior: contain;
   transform-origin: top left;
 }
 
@@ -627,6 +625,33 @@
   pointer-events: none;
 }
 
+/* 开启动效时常驻三段切片与核心共享元素合成层：避免首次与每次切换临时拆建 GPU 纹理、
+   重复光栅化整块书架网格，以及 PC WebView2 Dawn/Skia 管线冷编译掉帧。 */
+:where(:root:not([data-motion="reduced"])) .shelf-resume-cap {
+  display: block;
+  opacity: 0;
+}
+
+:root:not([data-motion="reduced"]) .shelf-resume-stage :is(
+  .shelf-resume-backdrop,
+  .shelf-resume-cap,
+  .shelf-resume-cover-box,
+  .shelf-resume-mini-cover,
+  .shelf-resume-title,
+  .shelf-resume-compact-title,
+  .shelf-resume-anchor-row,
+  .shelf-resume-compact-meta,
+  .shelf-btn-resume,
+  .shelf-resume-continue,
+  .shelf-resume-toggle-btn,
+  .shelf-resume-toggle-btn svg,
+  .shelf-resume-meta-row,
+  .shelf-resume-author,
+  .shelf-more-reading-dropdown
+) {
+  will-change: transform, opacity;
+}
+
 .shelf-resume-stage[data-morphing] .shelf-resume-backdrop {
   background: transparent;
   border: 0;
@@ -634,6 +659,7 @@
 
 .shelf-resume-stage[data-morphing] .shelf-resume-cap {
   display: block;
+  opacity: 1;
 }
 
 .shelf-resume-cap-top {
@@ -650,6 +676,7 @@
 
 .shelf-resume-cap-mid {
   top: var(--resume-cap-r, var(--r-md));
+  bottom: var(--resume-cap-r, var(--r-md));
   background: var(--resume-surface);
   border-left: 1px solid var(--resume-border);
   border-right: 1px solid var(--resume-border);
@@ -665,6 +692,25 @@
   border-top: 0;
   border-bottom-left-radius: inherit;
   border-bottom-right-radius: inherit;
+  will-change: transform;
+}
+
+/* 续读卡下方文档流兄弟常驻轻合成层，杜绝每次点击整块书架网格临时升层重光栅化；
+   仅匹配正常文档流兄弟，绝不触碰 position: fixed 弹层/底坞/索引轨，且拖拽时让位，
+   保证拖放目标卡片可正常抬升到模糊遮罩层之上。 */
+:root:not([data-motion="reduced"]) .shelf-view:not([data-dragging="true"]) .shelf-resume-stage ~ :is(
+  .shelf-letter-slip,
+  .shelf-nav-rail,
+  .shelf-folder-path-bar,
+  .shelf-folder-path-meta,
+  .shelf-folder-level-hint,
+  .shelf-filter-summary,
+  .shelf-library-banner,
+  .shelf-cloud-download-banner,
+  .shelf-level-page,
+  .shelf-table-view,
+  .shelf-empty
+) {
   will-change: transform;
 }
 
@@ -697,6 +743,19 @@
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
+}
+
+/* 冷启动空闲双帧 GPU 预热：0.001 低于 8-bit 最小透明度步进，人眼不可见，提前光栅化隐藏态与三段背景壳。 */
+.shelf-resume-stage.is-collapsed[data-warming="true"] .shelf-resume-pane-full,
+.shelf-resume-stage.is-expanded[data-warming="true"] .shelf-resume-pane-compact {
+  opacity: 0.001;
+  visibility: visible;
+  pointer-events: none;
+}
+
+.shelf-resume-stage[data-warming="true"] .shelf-resume-cap {
+  display: block;
+  opacity: 0.001;
 }
 
 /* 收起形变途中短暂保留展开层以淡出标签/作者等非共享细节，同时隐去共享元素避免重影。 */
@@ -1122,29 +1181,34 @@
 }
 
 .shelf-more-reading-popover {
+  --dropdown-bg: var(--shelf-card-bg, #ffffff);
+  --dropdown-border: var(--shelf-card-border, rgba(0, 0, 0, 0.12));
+  --dropdown-shadow: 0 12px 32px rgba(0, 0, 0, 0.18), 0 2px 6px rgba(0, 0, 0, 0.08);
   position: absolute;
   top: calc(100% + 6px);
   right: 0;
   width: 320px;
+  max-width: calc(100vw - 24px);
   max-height: 280px;
-  overflow-y: auto;
   border-radius: var(--r-md);
-  background: var(--shelf-card-bg, #ffffff);
+  background: var(--dropdown-bg);
   /* 底色不透明，毛玻璃没有可见效果，只增加绘制开销。 */
-  border: var(--hairline) solid var(--shelf-card-border, rgba(0, 0, 0, 0.12));
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18), 0 2px 6px rgba(0, 0, 0, 0.08);
-  padding: 6px;
+  border: var(--hairline) solid var(--dropdown-border);
+  box-shadow: var(--dropdown-shadow);
   z-index: var(--z-ui-mobile-bar);
-  animation: var(--popover-enter);
+}
+
+.shelf-more-reading-popover > .ui-dropdown-content {
+  padding: 6px;
   scrollbar-width: thin;
   scrollbar-color: var(--scroll-thumb, rgba(128, 128, 128, 0.3)) transparent;
 }
 
-.shelf-more-reading-popover::-webkit-scrollbar {
+.shelf-more-reading-popover > .ui-dropdown-content::-webkit-scrollbar {
   width: 6px;
 }
 
-.shelf-more-reading-popover::-webkit-scrollbar-thumb {
+.shelf-more-reading-popover > .ui-dropdown-content::-webkit-scrollbar-thumb {
   background: var(--scroll-thumb, rgba(128, 128, 128, 0.3));
   border-radius: var(--r-full);
 }
@@ -1214,6 +1278,8 @@
  * Level 3: 状态与分类胶囊轨 (Capsule Rail)
  * ========================================================================= */
 .shelf-nav-rail {
+  position: relative;
+  z-index: 6;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2810,28 +2876,29 @@
 }
 
 .shelf-import-menu {
+  --dropdown-bg: var(--panel-surface);
+  --dropdown-border: var(--ui-border-control);
+  --dropdown-shadow: 0 16px 40px rgba(0, 0, 0, 0.18), 0 3px 10px rgba(0, 0, 0, 0.06);
   position: absolute;
   top: calc(100% + 8px);
   right: 0;
   z-index: calc(var(--z-ui-mobile-bar) + 20);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
   width: 288px;
   max-height: calc(100dvh - 100px);
-  overflow-y: auto;
-  padding: 6px;
   border-radius: var(--r-lg);
-  border: var(--hairline) solid var(--ui-border-control);
-  background: var(--panel-surface);
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.18), 0 3px 10px rgba(0, 0, 0, 0.06);
+  border: var(--hairline) solid var(--dropdown-border);
+  background: var(--dropdown-bg);
+  box-shadow: var(--dropdown-shadow);
   transform-origin: top right;
-  animation: var(--popover-enter);
+}
+
+.shelf-import-menu > .ui-dropdown-content {
+  gap: 2px;
+  padding: 6px;
 }
 
 .shelf-import-menu.is-closing {
   pointer-events: none;
-  animation: var(--popover-exit);
 }
 
 .shelf-import-menu-item {
@@ -3361,13 +3428,11 @@
   /* 遮罩上的手势只用来关闭，不滚动下面的书架。 */
   touch-action: none;
   animation: var(--scrim-enter);
-  transition: opacity var(--menu-close) ease;
 }
 
 .shelf-action-sheet-backdrop.is-closing {
-  opacity: 0;
   pointer-events: none;
-  animation: none;
+  animation: var(--scrim-exit);
 }
 
 .shelf-action-sheet {
@@ -3383,7 +3448,7 @@
   flex-direction: column;
   box-sizing: border-box;
   padding: 0 8px calc(10px + var(--safe-bottom));
-  border-radius: var(--r-lg) var(--r-lg) 0 0;
+  border-radius: var(--r-xl) var(--r-xl) 0 0;
   background: var(--panel-bg);
   color: var(--fg);
   box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.18);
@@ -3414,10 +3479,10 @@
 }
 
 .shelf-action-sheet-handle {
-  width: 36px;
-  height: 4px;
-  border-radius: var(--r-xs);
-  background: color-mix(in srgb, var(--fg) 22%, transparent);
+  width: var(--sheet-handle-w);
+  height: var(--sheet-handle-h);
+  border-radius: var(--r-full);
+  background: var(--sheet-handle-bg);
 }
 
 .shelf-action-sheet-head {
@@ -3504,7 +3569,7 @@
 }
 
 .shelf-action-sheet .shelf-action-item {
-  min-height: 52px;
+  min-height: 48px;
   padding: 0 14px;
   gap: 14px;
   border-radius: var(--r-md);
@@ -3993,6 +4058,8 @@
 
 /* ER-0170：文件夹页的路径栏与下拉树。 */
 .shelf-folder-path-bar {
+  position: relative;
+  z-index: 5;
   min-width: 0;
   max-width: 100%;
   display: flex;

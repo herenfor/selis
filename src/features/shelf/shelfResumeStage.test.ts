@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createReactDomHarness } from "../../test/reactDomHarness";
 import type { ShelfEntry } from "../../ui/shelf";
 import type { ThumbnailProvider } from "../../ui/thumbnail";
-import { ShelfResumeStage } from "./shelfResumeStage";
+import { InteractionIdleGate } from "../reader-runtime/interactionIdleGate";
+import { resetResumeStageWarmupForTest, ShelfResumeStage } from "./shelfResumeStage";
 
 function makeEntry(id: string, title: string): ShelfEntry {
   return {
@@ -85,6 +86,7 @@ function setRect(el: Element | null, rect: { left: number; top: number; width: n
 
 describe("ShelfResumeStage 120Hz shared-element morph", () => {
   afterEach(() => {
+    resetResumeStageWarmupForTest();
     vi.restoreAllMocks();
   });
 
@@ -157,9 +159,9 @@ describe("ShelfResumeStage 120Hz shared-element morph", () => {
 
       expect(stage.classList.contains("is-expanded")).toBe(true);
       expect(stage.dataset.morphing).toBe("expanding");
-      // Every animation shares synced timeline startTime
+      // All animations enter pending state together (never backdated to stale idle timeline.currentTime)
       expect(anims.length).toBeGreaterThanOrEqual(8);
-      expect(anims.every((a) => a.startTime === 500.5)).toBe(true);
+      expect(anims.every((a) => a.startTime === null)).toBe(true);
       // Both following siblings (nav AND book grid!) translate smoothly together
       expect(anims.some((a) => a.target === nav && String(a.frames[0].transform).includes("-94.00px"))).toBe(true);
       expect(anims.some((a) => a.target === grid && String(a.frames[0].transform).includes("-94.00px"))).toBe(true);
@@ -248,6 +250,61 @@ describe("ShelfResumeStage 120Hz shared-element morph", () => {
       expect(anims).toHaveLength(0);
     } finally {
       document.documentElement.removeAttribute("data-motion");
+      await dom.dispose();
+    }
+  });
+
+  it("prewarms both panes, 3-slice caps with real height, cover decode, and first flow siblings immediately on idle and re-warms on remount", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => (k === "epub_shelf_resume_collapsed" ? "true" : null),
+      setItem: vi.fn(),
+    });
+    const gate = new InteractionIdleGate({ cooldownMs: 0, externalBusyPollMs: 100 });
+    const dom = createReactDomHarness();
+    try {
+      await dom.render(
+        createElement(
+          "div",
+          { className: "shelf-view" },
+          createElement(ShelfResumeStage, {
+            entries: [makeEntry("b1", "冷启动预热测试书")],
+            provider: dummyProvider,
+            compact: true,
+            warmReady: true,
+            idleGate: gate,
+            onOpen: vi.fn(),
+          }),
+          createElement("nav", { className: "shelf-nav-rail" }, "nav"),
+          createElement("div", { className: "shelf-book-grid" }, "grid"),
+        ),
+      );
+      const stage = dom.container.querySelector(".shelf-resume-stage") as HTMLElement;
+      const capMid = stage.querySelector(".shelf-resume-cap-mid") as HTMLElement;
+      const nav = dom.container.querySelector(".shelf-nav-rail") as HTMLElement;
+      const grid = dom.container.querySelector(".shelf-book-grid") as HTMLElement;
+      setRect(stage, { left: 12, top: 160, width: 360, height: 68 });
+      setRect(nav, { left: 0, top: 100, width: 360, height: 40 });
+      setRect(grid, { left: 0, top: 150, width: 360, height: 400 });
+      const { anims } = installAnimateMock(dom.container);
+
+      // Immediate post-paint idle tick starts warmup without a 320ms dead window.
+      await vi.advanceTimersByTimeAsync(10);
+      expect(stage.dataset.warming).toBe("true");
+      expect(capMid.style.height).toBe("44.00px");
+      expect(anims.some((a) => a.target === capMid)).toBe(true);
+      expect(anims.some((a) => a.target === stage.querySelector(".shelf-resume-cover-box"))).toBe(true);
+      expect(anims.some((a) => a.target === stage.querySelector(".shelf-resume-mini-cover"))).toBe(true);
+      expect(anims.some((a) => a.target === nav)).toBe(true);
+      expect(anims.some((a) => a.target === grid)).toBe(true);
+
+      // Advance through 2 rAFs + hold -> warmup completes and clears inline height cleanly.
+      await vi.advanceTimersByTimeAsync(200);
+      expect(stage.dataset.warming).toBeUndefined();
+      expect(capMid.style.height).toBe("");
+    } finally {
+      gate.dispose();
+      vi.useRealTimers();
       await dom.dispose();
     }
   });

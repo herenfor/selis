@@ -42,6 +42,7 @@ export interface FontSettingsPanelProps {
   onDelete(id: string): void;
   onImport(files: File[], role?: FontRole): Promise<void> | void;
   onClose(): void;
+  closing?: boolean;
   nativeDragActive?: boolean;
   systemFontsStatus?: "idle" | "loading" | "ready" | "error";
   systemFontsError?: string | null;
@@ -193,9 +194,9 @@ export function FontSettingsPanel(props: FontSettingsPanelProps) {
   const effectiveBusy = props.busy || dropBusy;
   // Aa 的子页：把手下拉和左上返回都回到 Aa 主页，不关闭整个 Aa。
   const panelRef = useRef<HTMLDivElement>(null);
-  const { dragging, grip } = useSheetDrag({ sheetRef: panelRef, onDismiss: props.onClose });
+  const { dragging, grip } = useSheetDrag({ sheetRef: panelRef, disabled: Boolean(props.closing), onDismiss: props.onClose });
   useScrollEdgeFade(scrollRef);
-  return <div ref={panelRef} data-font-role={activeRole} className={`font-settings-panel${dragActive ? " font-drag-active" : ""}${dragging ? " is-dragging" : ""}`} role="dialog" aria-modal="true" aria-label={t("fonts.dialog")}
+  return <div ref={panelRef} data-font-role={activeRole} className={`font-settings-panel${dragActive ? " font-drag-active" : ""}${dragging ? " is-dragging" : ""}${props.closing ? " is-closing" : ""}`} role="dialog" aria-modal="true" aria-label={t("fonts.dialog")}
     onDragEnter={onDragEnter}
     onDragOver={(event) => { event.preventDefault(); event.stopPropagation(); event.dataTransfer.dropEffect = effectiveBusy ? "none" : "copy"; }}
     onDragLeave={onDragLeave} onDrop={onDrop}>
