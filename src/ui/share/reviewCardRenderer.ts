@@ -190,7 +190,7 @@ function drawRadarChart(
     if (Math.abs(cos) < 0.18) ctx.textAlign = "center";
     else ctx.textAlign = cos > 0 ? "left" : "right";
     ctx.fillStyle = palette.fg;
-    ctx.fillText(`${dim.label} ${dim.score}`, pt.labelX, pt.labelY);
+    ctx.fillText(`${dim.label} · ${dim.score}`, pt.labelX, pt.labelY);
   });
   ctx.restore();
 }

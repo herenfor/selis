@@ -107,7 +107,7 @@ export function RadarChartSvg({
             textAnchor={anchor}
             dominantBaseline="central"
           >
-            {`${dim.label} ${dim.score}`}
+            {`${dim.label} · ${dim.score}`}
           </text>
         );
       })}

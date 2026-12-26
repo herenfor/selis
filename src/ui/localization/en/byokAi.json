@@ -1,6 +1,6 @@
 {
-  "byokAi.toolbar.title": "AI assistant",
-  "byokAi.more.title": "AI assistant",
+  "byokAi.toolbar.title": "AI Assistant",
+  "byokAi.more.title": "AI Assistant",
   "byokAi.more.detail": "Recap · Book Q&A",
   "byokAi.settings.title": "AI assistant (bring your own API)",
   "byokAi.settings.enable": "Enable AI assistant",
@@ -39,7 +39,7 @@
   "byokAi.settings.cache.cleared": "Local AI cache cleared.",
   "byokAi.settings.note": "Settings stay on this device. While they are incomplete, no AI entry appears anywhere in the reader.",
   "byokAi.settings.webPreview": "In the web preview, the API key is kept only for this session and must be re-entered after reload.",
-  "byokAi.drawer.title": "AI assistant",
+  "byokAi.drawer.title": "AI Assistant",
   "byokAi.drawer.close": "Close AI assistant",
   "byokAi.drawer.tabs": "AI assistant features",
   "byokAi.drawer.tab.recap": "Recap",

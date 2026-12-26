@@ -32,11 +32,15 @@
 }
 
 .tts-player-bar.is-phone.is-raised {
-  bottom: calc(122px + var(--safe-bottom, 0px));
+  bottom: var(--reader-raised-bottom, calc(122px + var(--safe-bottom, 0px)));
 }
 
 .tts-player-bar.is-phone.is-above-search {
-  bottom: calc(76px + var(--safe-bottom, 0px));
+  bottom: calc(var(--safe-bottom, 0px) + var(--phone-search-nav-height, 52px) + 28px);
+}
+
+.tts-player-bar.is-phone.is-raised.is-above-search {
+  bottom: calc(var(--reader-raised-bottom, calc(122px + var(--safe-bottom, 0px))) + var(--phone-search-nav-height, 52px) + 10px);
 }
 
 .tts-bar-controls,
@@ -445,6 +449,11 @@
 }
 
 /* Full-screen audiobook Focus Listen View */
+.app:has(.tts-focus-view) .titlebar-zen-sensor,
+.app:has(.tts-settings-backdrop) .titlebar-zen-sensor {
+  display: none;
+}
+
 .tts-focus-view {
   position: fixed;
   inset: 0;

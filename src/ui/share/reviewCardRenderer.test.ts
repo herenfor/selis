@@ -72,7 +72,7 @@ describe("reviewCardRenderer", () => {
     expect(result.truncated).toBe(false);
     expect(calls.some((c) => c === "text:9")).toBe(true);
     expect(calls.some((c) => c === "text:神作")).toBe(true);
-    expect(calls.some((c) => c === "text:剧情 9")).toBe(true);
+    expect(calls.some((c) => c === "text:剧情 · 9")).toBe(true);
     expect(calls.some((c) => c === "text:#轻小说")).toBe(true);
     expect(calls.some((c) => c === "stroke")).toBe(true);
   });
