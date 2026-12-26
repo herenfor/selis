@@ -5367,7 +5367,7 @@ select option {
   gap: 4px;
   max-height: calc(var(--visual-viewport-height, 100vh) - var(--safe-top) - var(--safe-bottom) - 24px);
   padding: 12px 12px 12px;
-  background: color-mix(in srgb, var(--panel-surface) 96%, transparent);
+  background: var(--panel-surface);
   color: var(--fg);
   border-top: var(--hairline) solid color-mix(in srgb, var(--panel-border) 60%, transparent);
   border-radius: var(--r-xl) var(--r-xl) 0 0;
@@ -5491,7 +5491,7 @@ select option {
 /* 触摸面板内关键动作至少 44px 命中区；分段按钮在 controls.css 里用伪元素补命中区。 */
 .app[data-touch-ui="true"] .search-panel button,
 .app[data-touch-ui="true"] .sidebar-drawer button,
-.app[data-touch-ui="true"] .aa-popover button:not(:is(.ui-segmented, .aa-segmented-capsule, .shelf-segmented, .lan-segmented) > button),
+.app[data-touch-ui="true"] .aa-popover button:not(:is(.ui-segmented, .aa-segmented-capsule, .shelf-segmented, .lan-segmented) > button):not(.cte-swatch):not(.cte-preset),
 .app[data-touch-ui="true"] .aa-display-body button:not(:is(.ui-segmented, .aa-segmented-capsule, .shelf-segmented, .lan-segmented) > button),
 .app[data-touch-ui="true"] .note-composer button {
   min-height: 44px;
@@ -5747,7 +5747,7 @@ select option {
 
 .app[data-touch-ui="true"] .search-panel button,
 .app[data-touch-ui="true"] .sidebar-drawer button,
-.app[data-touch-ui="true"] .aa-popover button:not(:is(.ui-segmented, .aa-segmented-capsule, .shelf-segmented, .lan-segmented) > button),
+.app[data-touch-ui="true"] .aa-popover button:not(:is(.ui-segmented, .aa-segmented-capsule, .shelf-segmented, .lan-segmented) > button):not(.cte-swatch):not(.cte-preset),
 .app[data-touch-ui="true"] .aa-display-body button:not(:is(.ui-segmented, .aa-segmented-capsule, .shelf-segmented, .lan-segmented) > button),
 .app[data-touch-ui="true"] .note-composer button {
   min-height: 48px;
