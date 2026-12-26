@@ -25,7 +25,7 @@
 }
 
 .tts-player-bar.is-phone {
-  width: calc(100vw - 20px);
+  width: min(620px, calc(100vw - 20px));
   border-radius: var(--r-lg);
   bottom: calc(14px + var(--safe-bottom, 0px));
   padding: 8px 10px;
@@ -180,9 +180,11 @@
   left: 0;
   right: 0;
   bottom: 0;
+  max-width: 680px;
+  margin-inline: auto;
   max-height: 82vh;
-  border-left: none;
-  border-right: none;
+  border-left: 1px solid var(--panel-border);
+  border-right: 1px solid var(--panel-border);
   border-bottom: none;
   border-radius: var(--r-xl) var(--r-xl) 0 0;
   padding-bottom: var(--safe-bottom, 0px);

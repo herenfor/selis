@@ -6078,7 +6078,16 @@ export class ChapterPaginator {
     const map = this.ensureTtsTextMap();
     const index = this.textIndex;
     if (!map || !index) return null;
-    const anchorOffset = this.getReadingAnchor()?.textOffset ?? null;
+    let anchorOffset: number | null;
+    if (!this.scrollMode) {
+      anchorOffset = this.metrics.currentPage <= 0
+        ? 0
+        : (findVisiblePageTextSpan(this.contentDoc, this.viewer, index, this.flowProgression)?.start
+          ?? this.getReadingAnchor()?.textOffset
+          ?? 0);
+    } else {
+      anchorOffset = this.getReadingAnchor()?.textOffset ?? null;
+    }
     const visibleStartOffset = resolveVisibleTtsOffset(index, map, anchorOffset);
     const lang = (this.contentDoc.documentElement?.getAttribute("lang")
       ?? this.contentDoc.documentElement?.getAttribute("xml:lang")

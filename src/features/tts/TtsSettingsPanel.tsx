@@ -273,7 +273,7 @@ export function TtsSettingsPanel({
                 </div>
 
                 {nativeStatus?.available && (
-                  <div className="tts-field-row">
+                  <div className="tts-field-col">
                     <label className="tts-field-label" htmlFor="tts-native-voice">{t("tts.settings.voice")}</label>
                     <Select
                       id="tts-native-voice"
