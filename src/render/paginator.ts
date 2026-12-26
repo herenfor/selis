@@ -32,6 +32,9 @@ import type { ReaderSettings, Theme } from "./settings";
 import { VisibilityGate } from "./displayGate";
 import { clearDocumentSelection, isSelectAllShortcut, PagedScrollGuard, resetRootScrollOffsets } from "./selectionGuard";
 import { applySearchHighlight, clearSearchHighlight } from "./searchHighlight";
+import { applyTtsHighlight, clearTtsHighlight } from "./ttsHighlight";
+import { buildTtsChapterTextMap, buildTtsRange, resolveVisibleTtsOffset, type TtsChapterTextMap } from "./ttsChapterMap";
+import type { TtsReadOptions, TtsSpokenReplacement } from "../core/tts/types";
 import { buildNoteHighlightCss, groupNoteHighlights, LEGACY_NOTE_HIGHLIGHT_NAME, writeNoteHighlightStyle } from "./noteHighlights";
 import type { NoteHighlightGroup } from "./noteHighlights";
 import { createBackdropCompatibilitySession } from "./backdropCompatibility";
@@ -248,6 +251,9 @@ export class ChapterPaginator {
   private deferredContentReflowLoadSeq = -1;
   private metrics = { pageCount: 1, currentPage: 0 };
   private loadSeq = 0;
+  private ttsTextMap: TtsChapterTextMap | null = null;
+  private ttsTextMapKey = "";
+  private ttsHighlightSpan: { start: number; end: number } | null = null;
   /** loadSeq whose dropped Blob navigation was already requested again. */
   private renavigatedLoadSeq = -1;
   private disposed = false;
@@ -5562,12 +5568,15 @@ export class ChapterPaginator {
   private rebuildTextIndexForCurrentDoc(): void {
     if (!this.contentDoc || !this.viewer || this.disposed) {
       this.textIndex = null;
+      this.ttsTextMap = null;
       return;
     }
     this.textIndex = this.buildTextIndex(this.contentDoc, this.viewer);
+    this.ttsTextMap = null;
     // F4：设置重载后重建笔记/搜索高亮；重建不是一次新的用户跳转。
     this.applyNoteHighlights();
     this.reapplySearchHighlight();
+    this.reapplyTtsHighlight();
     this.noteHighlightsApplied = true;
   }
 
@@ -6051,6 +6060,118 @@ export class ChapterPaginator {
   clearSearchHighlight(): void {
     this.searchHighlightTarget = null;
     clearSearchHighlight(this.contentDoc);
+  }
+
+  private ensureTtsTextMap(options?: TtsReadOptions): TtsChapterTextMap | null {
+    if (!this.contentDoc || !this.viewer || this.disposed) return null;
+    if (!this.textIndex) {
+      this.textIndex = this.buildTextIndex(this.contentDoc, this.viewer);
+    }
+    if (!this.textIndex) return null;
+    const lang = (this.contentDoc.documentElement?.getAttribute("lang")
+      ?? this.contentDoc.documentElement?.getAttribute("xml:lang")
+      ?? "").trim();
+    const skipFootnotes = options?.skipFootnotes !== false;
+    const rubyMode = options?.rubyMode ?? "auto";
+    const key = `${skipFootnotes ? 1 : 0}:${rubyMode}:${lang}`;
+    if (!this.ttsTextMap || (options !== undefined && this.ttsTextMapKey !== key)) {
+      this.ttsTextMap = buildTtsChapterTextMap(this.textIndex, { skipFootnotes, rubyMode, lang });
+      this.ttsTextMapKey = key;
+    }
+    return this.ttsTextMap;
+  }
+
+  /** Read the current chapter's displayed text and current screen starting offset for TTS. */
+  readTtsChapterText(options?: TtsReadOptions): {
+    chapterPath: string;
+    lang: string;
+    text: string;
+    replacements: readonly TtsSpokenReplacement[];
+    visibleStartOffset: number;
+  } | null {
+    if (this.disposed || !this._currentPath || !this.contentDoc || !this.viewer) return null;
+    const map = this.ensureTtsTextMap(options);
+    const index = this.textIndex;
+    if (!map || !index) return null;
+    let anchorOffset: number | null;
+    if (!this.scrollMode) {
+      anchorOffset = this.metrics.currentPage <= 0
+        ? 0
+        : (findVisiblePageTextSpan(this.contentDoc, this.viewer, index, this.flowProgression)?.start
+          ?? this.getReadingAnchor()?.textOffset
+          ?? 0);
+    } else {
+      anchorOffset = this.getReadingAnchor()?.textOffset ?? null;
+    }
+    const visibleStartOffset = resolveVisibleTtsOffset(index, map, anchorOffset);
+    const lang = (this.contentDoc.documentElement?.getAttribute("lang")
+      ?? this.contentDoc.documentElement?.getAttribute("xml:lang")
+      ?? "").trim();
+    return {
+      chapterPath: this._currentPath,
+      lang,
+      text: map.text,
+      replacements: map.replacements,
+      visibleStartOffset,
+    };
+  }
+
+  /** Highlight a TTS sentence by UTF-16 display offset and optionally turn/scroll to keep it visible. */
+  setTtsHighlight(startOffset: number, endOffset: number, options?: { reveal?: boolean }): boolean {
+    const doc = this.contentDoc;
+    const viewer = this.viewer;
+    if (this.disposed || !doc || !viewer) return false;
+    const map = this.ensureTtsTextMap();
+    if (!map) return false;
+    const range = buildTtsRange(doc, map, startOffset, endOffset);
+    if (!range) return false;
+    this.ttsHighlightSpan = { start: startOffset, end: endOffset };
+    applyTtsHighlight(doc, [range]);
+    if (options?.reveal) {
+      if (this.scrollMode) {
+        const inset = Math.round(Math.min(36, Math.max(0, viewer.clientHeight * 0.12)));
+        const top = this.resolveScrollTopForRange(range, inset);
+        if (top !== null && (top < viewer.scrollTop || top > viewer.scrollTop + viewer.clientHeight * 0.72)) {
+          viewer.scrollTop = top;
+          this.syncScrollMetrics(true);
+        }
+      } else {
+        const page = this.resolveTextRangeCol(range);
+        if (page !== null && page >= 0 && page < this.metrics.pageCount && page !== this.metrics.currentPage) {
+          this.setPage(page);
+        }
+      }
+    }
+    return true;
+  }
+
+  /** Resolve a TTS sentence's contentY inside a continuous scroll slot. */
+  resolveTtsContentY(startOffset: number, endOffset: number): number | null {
+    const doc = this.contentDoc;
+    if (this.disposed || !doc || !this.viewer) return null;
+    const map = this.ensureTtsTextMap();
+    if (!map) return null;
+    const range = buildTtsRange(doc, map, startOffset, endOffset);
+    if (!range) return null;
+    return this.resolveScrollTopForRange(range, 0);
+  }
+
+  /** Clear only the TTS sentence highlight owned by this paginator. */
+  clearTtsHighlight(): void {
+    this.ttsHighlightSpan = null;
+    clearTtsHighlight(this.contentDoc);
+  }
+
+  private reapplyTtsHighlight(): void {
+    if (!this.ttsHighlightSpan || !this.contentDoc) return;
+    const map = this.ensureTtsTextMap();
+    if (!map) {
+      clearTtsHighlight(this.contentDoc);
+      return;
+    }
+    const range = buildTtsRange(this.contentDoc, map, this.ttsHighlightSpan.start, this.ttsHighlightSpan.end);
+    if (range) applyTtsHighlight(this.contentDoc, [range]);
+    else clearTtsHighlight(this.contentDoc);
   }
 
   private clearSearchHighlightForDocument(): void {
@@ -8936,6 +9057,8 @@ export class ChapterPaginator {
     this.verticalMode = null;
     this.clearNoteHighlights();
     this.clearSearchHighlightForDocument();
+    this.clearTtsHighlight();
+    this.ttsTextMap = null;
     this.pendingPrecise = null;
     this.pendingRestoreAnchor = null;
     this.restoreReport = null;

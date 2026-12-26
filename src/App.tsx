@@ -33,6 +33,7 @@ import { ShelfWorkspaceShell } from "./features/shelf/ShelfWorkspaceShell";
 import { ShelfTransferAndDialogHost } from "./features/shelf/ShelfTransferAndDialogHost";
 import { ReaderSidebarHost } from "./features/reader-chrome/ReaderSidebarHost";
 import { useByokAiReaderUi } from "./features/byok-ai/uiStore";
+import { useTtsPanelState } from "./features/tts/TtsPlayerLayer";
 import { ReaderStageShell } from "./features/reader-chrome/ReaderStageShell";
 import { ReaderFooterAndPanelsHost } from "./features/reader-chrome/ReaderFooterAndPanelsHost";
 import { AppToastHost } from "./features/reader-chrome/AppToastHost";
@@ -106,6 +107,7 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
   mobileChromeRef.current = mobileChrome;
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const byokAi = useByokAiReaderUi();
+  const tts = useTtsPanelState(view);
 
   const [foreground, setForeground] = useReaderForegroundState();
   const foregroundRef = useRef<ReaderForeground>({ kind: "none" });
@@ -439,17 +441,14 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
         progressPct={view === "reader" && ready ? bookSession.baselineProgressPctRef.current : undefined}
         chapterIndex={view === "reader" && ready && countsAndAxis.linearChapter !== null ? countsAndAxis.linearChapter - 1 : undefined}
         totalChapters={view === "reader" && ready ? linearChapterTotal(countsAndAxis.spineLinear) : undefined}
-        isFullscreen={chrome.isFullscreen}
-        fullscreenBusy={chrome.fullscreenBusy}
-        onToggleFullscreen={chrome.toggleFullscreen}
+        isFullscreen={chrome.isFullscreen} fullscreenBusy={chrome.fullscreenBusy} onToggleFullscreen={chrome.toggleFullscreen}
         onHistoryBack={interactions.historyBackPlace !== null ? interactions.goHistoryBack : undefined}
         onHistoryForward={interactions.historyForwardPlace !== null ? interactions.goHistoryForward : undefined}
-        historyBackLabel={interactions.historyBackPlace ?? undefined}
-        historyForwardLabel={interactions.historyForwardPlace ?? undefined}
+        historyBackLabel={interactions.historyBackPlace ?? undefined} historyForwardLabel={interactions.historyForwardPlace ?? undefined}
         onToggleReadingSettings={view === "reader" && !mobileChrome ? interactions.toggleReadingSettingsPanel : undefined}
         readingSettingsOpen={view === "reader" && surfaces.readingSettingsOpen}
-        onOpenByokAi={view === "reader" && ready && byokAi.ready ? interactions.toggleByokAiPanel : undefined}
-        byokAiOpen={view === "reader" && surfaces.aiOpen}
+        onOpenByokAi={view === "reader" && ready && byokAi.ready ? interactions.toggleByokAiPanel : undefined} byokAiOpen={view === "reader" && surfaces.aiOpen}
+        onToggleTts={view === "reader" && ready && !book!.fixedLayout ? tts.toggle : undefined} ttsOpen={view === "reader" && tts.open}
       />
       <ReaderSidebarHost
         view={view} ready={ready} mobileChrome={mobileChrome} phoneChrome={phoneChrome}
@@ -568,10 +567,11 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
         readerOpeningCreator={session.readerOpeningCreator} readerLoadFeedback={session.readerLoadFeedback}
         onOpenByokAi={view === "reader" && ready && byokAi.ready ? interactions.openByokAiPanel : undefined}
         byokAiOpen={view === "reader" && surfaces.aiOpen} foregroundOpen={foreground.kind !== "none"}
-        byokBookHash={currentShelfEntry?.contentHash ?? currentShelfId ?? ""}
-        currentShelfEntry={currentShelfEntry}
-        onWriteBookReview={shelfImports.handleWriteBookReview}
-        readingLog={spaces.libraryServices ? spaces.readingLetter.log : undefined}
+        ttsOpen={view === "reader" && tts.open} onOpenTts={view === "reader" && ready && !book!.fixedLayout ? tts.openPanel : undefined}
+        onCloseTts={tts.closePanel} bookKey={bookKey} readerDisplayReady={readerSession.readerDisplayReady}
+        onAdvanceChapterForTts={chapterCallbacks.handleRequestChapter}
+        byokBookHash={currentShelfEntry?.contentHash ?? currentShelfId ?? ""} currentShelfEntry={currentShelfEntry}
+        onWriteBookReview={shelfImports.handleWriteBookReview} readingLog={spaces.libraryServices ? spaces.readingLetter.log : undefined}
       />
       <AppToastHost
         shelfNotice={shelfNotices.shelfNotice} shelfNoticeFading={shelfNotices.shelfNoticeFading}

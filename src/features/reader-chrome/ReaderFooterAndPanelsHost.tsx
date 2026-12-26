@@ -37,6 +37,7 @@ import type { useBookOpen } from "../../ui/useBookOpen";
 import type { ReaderLoadFeedback } from "../../ui/loadingFeedback";
 import { useUiText } from "../../ui/localization/UiLanguageProvider";
 import { ByokAiReaderLayer } from "../byok-ai/ByokAiReaderLayer";
+import { TtsPlayerLayer } from "../tts/TtsPlayerLayer";
 import { resolveCitationSearchResult } from "../byok-ai/bookContext";
 import type { BookQaCitation } from "../byok-ai/client";
 import { totalReadingSecondsForBook, type ReadingLogData } from "../../ui/readingLetter/readingLogStore";
@@ -114,6 +115,12 @@ export interface ReaderFooterAndPanelsHostProps {
   /** BYOK AI 助手入口；仅在完整配置后由 App 提供。 */
   readonly onOpenByokAi?: () => void;
   readonly byokAiOpen?: boolean;
+  readonly ttsOpen?: boolean;
+  readonly onOpenTts?: () => void;
+  readonly onCloseTts?: () => void;
+  readonly bookKey?: string;
+  readonly readerDisplayReady?: boolean;
+  readonly onAdvanceChapterForTts?: (nextSpineIndex: number) => void;
   readonly foregroundOpen?: boolean;
   readonly byokBookHash?: string;
   readonly currentShelfEntry?: ShelfEntry | null;
@@ -188,6 +195,12 @@ export const ReaderFooterAndPanelsHost = memo(function ReaderFooterAndPanelsHost
   onCloseBookmarkPages,
   onOpenByokAi,
   byokAiOpen = false,
+  ttsOpen = false,
+  onOpenTts,
+  onCloseTts,
+  bookKey = "",
+  readerDisplayReady = false,
+  onAdvanceChapterForTts,
   foregroundOpen = false,
   byokBookHash,
   currentShelfEntry,
@@ -237,6 +250,7 @@ export const ReaderFooterAndPanelsHost = memo(function ReaderFooterAndPanelsHost
     && !foregroundOpen
     && !mobileMoreOpen
     && !byokAiOpen
+    && !ttsOpen
     && !reviewDialogOpen
     && !reviewShareDraft
     && !activeBookmarkPagesScreen,
@@ -490,6 +504,7 @@ export const ReaderFooterAndPanelsHost = memo(function ReaderFooterAndPanelsHost
             hideSystemStatusBar={platformPrefs.hideReaderSystemStatusBar}
             onHideSystemStatusBarChange={platformPrefs.changeHideReaderSystemStatusBar}
             onOpenReadingSettings={handleOpenReadingSettingsFromMore}
+            onOpenTts={onOpenTts ? () => { setMobileMoreOpen(false); onOpenTts(); } : undefined}
             onOpenByokAi={onOpenByokAi ? () => { setMobileMoreOpen(false); onOpenByokAi(); } : undefined}
           />
         </PanelPaintWarmup>
@@ -571,6 +586,24 @@ export const ReaderFooterAndPanelsHost = memo(function ReaderFooterAndPanelsHost
           onCloseDrawer={handleCloseByokAi}
           hasActiveSurface={foregroundOpen || mobileMoreOpen || Boolean(activeBookmarkPagesScreen) || reviewDialogOpen || Boolean(reviewShareDraft)}
           onJumpToCitation={handleJumpToAiCitation}
+        />
+      )}
+      {view === "reader" && ready && book && !book.fixedLayout && onCloseTts && onAdvanceChapterForTts && (
+        <TtsPlayerLayer
+          open={ttsOpen}
+          onClose={onCloseTts}
+          book={book}
+          bookKey={bookKey || currentShelfId || ""}
+          chapterTitle={chapterBaseLabel}
+          spineIndex={spineIndex}
+          readerDisplayReady={readerDisplayReady}
+          readerRef={readerRef}
+          onAdvanceChapter={onAdvanceChapterForTts}
+          mobileChrome={mobileChrome}
+          raised={mobileChrome && readerToolsVisible}
+          aboveSearchNav={footerControls.searchNavVisible}
+          dockedSide={mobileChrome ? null : dockedSidebarSide}
+          dockedWidth={dockedSidebarWidth}
         />
       )}
       <BookEndReviewSlip

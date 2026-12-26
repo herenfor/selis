@@ -213,6 +213,27 @@ export interface ReaderHandle {
   ): PreciseNavigationStatus;
   /** Exit text search without moving the reader (not needed for non-text hosts). */
   clearSearchHighlight?(): void;
+  /** Read the current chapter's visible text and screen starting offset for TTS. */
+  readTtsChapterText?(options?: {
+    readonly skipFootnotes?: boolean;
+    readonly rubyMode?: "auto" | "base" | "ruby";
+  }): {
+    chapterPath: string;
+    spineIndex: number;
+    lang: string;
+    text: string;
+    replacements?: readonly { readonly startOffset: number; readonly endOffset: number; readonly spoken: string }[];
+    visibleStartOffset: number;
+  } | null;
+  /** Highlight the spoken TTS sentence and optionally reveal its page/scroll offset. */
+  setTtsHighlight?(
+    chapterPath: string,
+    startOffset: number,
+    endOffset: number,
+    options?: { reveal?: boolean },
+  ): boolean;
+  /** Remove only the TTS sentence highlight without moving the reader. */
+  clearTtsHighlight?(): void;
   /** 脚注标记当前矩形（阅读区坐标系），弹层随重排重定位用。 */
   getFootnoteMarkerRect(): {
     left: number;
@@ -3897,6 +3918,21 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       },
       clearSearchHighlight() {
         paginatorRef.current?.clearSearchHighlight();
+      },
+      readTtsChapterText(options) {
+        const slot = activeSlotRef.current;
+        const raw = paginatorRef.current?.readTtsChapterText(options);
+        if (!raw || !slot || slot.spineIndex === null) return null;
+        return { ...raw, spineIndex: slot.spineIndex };
+      },
+      setTtsHighlight(chapterPath, startOffset, endOffset, options) {
+        const activePath = activeSlotRef.current?.path;
+        if (activePath && chapterPath !== activePath) return false;
+        return paginatorRef.current?.setTtsHighlight(startOffset, endOffset, options) ?? false;
+      },
+      clearTtsHighlight() {
+        paginatorRef.current?.clearTtsHighlight();
+        for (const join of joins.attachments) join.slot.paginator?.clearTtsHighlight();
       },
       getFootnoteMarkerRect() {
         const owner = uiSlot();

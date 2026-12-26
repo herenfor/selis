@@ -1,6 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Background audiobook read-aloud with lock-screen media controls. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- LAN address snapshot only; no location or Wi-Fi scan permission. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- CAMERA is only requested by LanScanActivity after the user taps scan. -->
@@ -56,6 +65,11 @@
           android:exported="false"
           android:theme="@style/Theme.epub_reader"
           android:screenOrientation="unspecified" />
+
+        <service
+          android:name=".TtsPlaybackService"
+          android:exported="false"
+          android:foregroundServiceType="mediaPlayback" />
 
         <provider
           android:name="androidx.core.content.FileProvider"

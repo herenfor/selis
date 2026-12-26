@@ -2,6 +2,7 @@ mod blocking_cmd;
 mod bangumi;
 mod book_remote_images;
 mod byok_ai;
+mod tts;
 mod document_formats;
 mod android_app_task;
 mod android_app_update;
@@ -59,6 +60,18 @@ macro_rules! configure_invoke_handler {
             byok_ai::byok_ai_list_models,
             byok_ai::byok_ai_stream_chat,
             byok_ai::byok_ai_cancel_chat,
+            tts::tts_native_status,
+            tts::tts_native_synthesize,
+            tts::tts_native_speak,
+            tts::tts_native_stop,
+            tts::tts_native_queue_start,
+            tts::tts_native_queue_control,
+            tts::tts_native_queue_wait,
+            tts::tts_online_get_config,
+            tts::tts_online_save_config,
+            tts::tts_online_clear_api_key,
+            tts::tts_online_synthesize,
+            tts::tts_online_cancel,
             bangumi::bangumi_get_config,
             bangumi::bangumi_save_token,
             bangumi::bangumi_clear_token,
@@ -326,6 +339,7 @@ pub fn run() {
         .manage(FontWriteState::default())
         .manage(book_remote_images::RemoteImageRequests::default())
         .manage(byok_ai::ByokAiRequests::default())
+        .manage(tts::TtsOnlineRequests::default())
         .manage(LinkedLibraryWriteState::default())
         .manage(linked_library::LibraryLocationState::default())
         .manage(linked_library::pdf_range::PdfRanges::default())
@@ -417,7 +431,8 @@ pub fn run() {
         .plugin(android_battery::plugin())
         .plugin(android_lan_network::plugin())
         .plugin(android_lan_scan::plugin())
-        .plugin(cloud_sync::android_plugin());
+        .plugin(cloud_sync::android_plugin())
+        .plugin(tts::android_plugin());
     let builder = builder.register_asynchronous_uri_scheme_protocol("selis", selis_protocol::handle);
 
     configure_invoke_handler!(builder)
@@ -425,6 +440,7 @@ pub fn run() {
         .expect("error while building tauri application")
         .run(|app, event| {
             if matches!(&event, tauri::RunEvent::Exit) {
+                tts::shutdown_on_exit(app);
                 #[cfg(desktop)]
                 window_state::save_on_exit(app);
                 lan_save::shutdown(app);
