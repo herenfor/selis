@@ -27,6 +27,8 @@ export interface ShelfActionMenuProps {
   focusFirstItem: boolean;
   onAction(id: ShelfActionId): void;
   onDismiss(): void;
+  /** True while hosted inside PanelPaintWarmup: skip focus stealing and dismiss-layer hooks. */
+  warm?: boolean;
 }
 
 function enabledItems(root: HTMLElement | null): HTMLElement[] {
@@ -187,9 +189,9 @@ function ShelfActionPopover(props: ShelfActionMenuProps) {
 function ShelfActionSheet(props: ShelfActionMenuProps) {
   const ref = useRef<HTMLDivElement>(null);
   const fresh = useFreshPress();
-  useInitialFocus(ref, props.focusFirstItem, true);
-  useDismissLayer(!props.closing, props.onDismiss);
-  const { dragging, grip } = useSheetDrag({ sheetRef: ref, disabled: props.closing, onDismiss: props.onDismiss });
+  useInitialFocus(ref, props.focusFirstItem, !props.warm);
+  useDismissLayer(!props.closing && !props.warm, props.onDismiss);
+  const { dragging, grip } = useSheetDrag({ sheetRef: ref, disabled: props.closing || Boolean(props.warm), onDismiss: props.onDismiss });
 
   return <>
     <div className={`shelf-action-sheet-backdrop${props.closing ? " is-closing" : ""}`}

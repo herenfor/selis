@@ -294,19 +294,14 @@ export function useReaderSessionLifecycle({
 
   // 标签条的“＋”（只开一本时也有）和“+N”面板也在阅读安静时画一次（电脑和安卓都画）。
   const readerTabsWarm = readerTabsVisible && view === "reader";
-  // 安卓本次运行：各面板与标签在阅读空闲时逐个画一次（几乎不可见、不可交互），
-  // 任何交互或动画立即让路，之后的首次打开不再承担 GPU 首绘。
-  const androidRuntime = runtime.platform === "android";
+  // 本次运行：电脑与移动端均在阅读空闲时逐个预绘二级面板（0.1% 透明、不可交互），
+  // 任何交互或动画立即让路，消除 PC WebView2 Dawn/Skia 与移动端首开掉帧。
   const panelWarmup = usePanelPaintWarmup(
     view === "reader" && ready && readerDisplayReady && !readerOpeningVisible && openingPanels.done &&
       foreground.kind === "none" && !mobileMoreOpen && !shelfReturning,
     [
-      ...(!androidRuntime
-        ? []
-        : [
-            ...PANEL_WARM_PRIORITY_BATCHES,
-            ...(mobileChrome ? PANEL_WARM_IDLE_BATCHES_MOBILE : PANEL_WARM_IDLE_BATCHES),
-          ]),
+      ...PANEL_WARM_PRIORITY_BATCHES,
+      ...(mobileChrome ? PANEL_WARM_IDLE_BATCHES_MOBILE : PANEL_WARM_IDLE_BATCHES),
       ...(readerTabsWarm ? PANEL_WARM_TAB_BATCHES : []),
     ],
     readerIdleGate,

@@ -224,10 +224,12 @@ export interface ShelfFilterPanelProps {
   onViewModeChange?(mode: ShelfViewMode): void;
   density?: "comfortable" | "standard" | "compact";
   onDensityChange?(density: "comfortable" | "standard" | "compact"): void;
+  /** True while hosted inside PanelPaintWarmup: skip dismiss-layer registration. */
+  warm?: boolean;
 }
 
 export function ShelfFilterPanel(props: ShelfFilterPanelProps) {
-  useDismissLayer(props.open, props.onClose);
+  useDismissLayer(props.open && !props.warm, props.onClose);
   const { t, tn } = useUiText();
   const { present, closing } = useExitPresence(props.open);
   const available = DIMENSIONS.filter((dimension) => props.facets[dimension.facet].options.length > 0);
