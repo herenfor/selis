@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties, type MutableRefObject } from "react";
+import { useCallback, useEffect, useState, type CSSProperties, type MutableRefObject } from "react";
 import type { Book } from "../../core/types";
 import { useUiText } from "../../ui/localization/UiLanguageProvider";
 import { popoverCloseMs, useExitPresence } from "../../ui/menuMotion";
@@ -16,6 +16,17 @@ import { TtsFocusView } from "./TtsFocusView";
 import { TtsSettingsPanel } from "./TtsSettingsPanel";
 import { useTtsController } from "./useTtsController";
 import "./tts.css";
+
+export function useTtsPanelState(view: "shelf" | "reader") {
+  const [open, setOpen] = useState(false);
+  const toggle = useCallback(() => setOpen((prev) => !prev), []);
+  const openPanel = useCallback(() => setOpen(true), []);
+  const closePanel = useCallback(() => setOpen(false), []);
+  useEffect(() => {
+    if (view !== "reader") setOpen(false);
+  }, [view]);
+  return { open, toggle, openPanel, closePanel };
+}
 
 export interface TtsPlayerLayerProps {
   readonly open: boolean;

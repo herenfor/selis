@@ -17,7 +17,9 @@ import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import java.util.concurrent.CountDownLatch
@@ -40,11 +42,14 @@ data class TtsQueueSnapshot(
 object TtsPlaybackCoordinator {
     private val stateLock = Object()
     private val engineLock = Any()
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     @Volatile private var engine: TextToSpeech? = null
     @Volatile private var engineReady = false
     @Volatile private var serviceRef: TtsPlaybackService? = null
     @Volatile private var appContextRef: Context? = null
+    @Volatile private var serviceDesired = false
+    @Volatile private var startRequestPending = false
 
     private var seq: Long = 0
     private var sessionId: String = ""
@@ -66,7 +71,16 @@ object TtsPlaybackCoordinator {
     }
 
     fun detachService(service: TtsPlaybackService) {
-        if (serviceRef === service) serviceRef = null
+        if (serviceRef === service) {
+            serviceRef = null
+            startRequestPending = false
+        }
+    }
+
+    fun isServiceDesired(): Boolean = synchronized(stateLock) { serviceDesired }
+
+    fun markStartDelivered() {
+        startRequestPending = false
     }
 
     fun currentMetadata(): Pair<String, String> = synchronized(stateLock) {
@@ -175,7 +189,6 @@ object TtsPlaybackCoordinator {
         }
 
         startService(context)
-        serviceRef?.requestFocusAndSync()
         speakCurrentLocked(tts)
         return snapshot()
     }
@@ -219,7 +232,6 @@ object TtsPlaybackCoordinator {
                 }
                 if (shouldSpeak) {
                     startService(context)
-                    serviceRef?.requestFocusAndSync()
                     speakCurrentLocked(tts)
                 }
             }
@@ -315,13 +327,20 @@ object TtsPlaybackCoordinator {
             currentIndex = 0
             status = "stopped"
             lastError = null
+            serviceDesired = false
             seq += 1
             stateLock.notifyAll()
         }
         try { engine?.stop() } catch (_: Throwable) {}
-        serviceRef?.stopServiceCleanly()
-        if (serviceRef == null && context != null) {
-            try { context.stopService(Intent(context, TtsPlaybackService::class.java)) } catch (_: Throwable) {}
+        mainHandler.post {
+            val desired = synchronized(stateLock) { serviceDesired }
+            if (desired) return@post
+            if (startRequestPending) {
+                // Keep the pending startForegroundService() alive until onStartCommand()
+                // calls startForeground(), which will then stopSelf(startId) safely.
+                return@post
+            }
+            serviceRef?.stopServiceCleanly()
         }
     }
 
@@ -335,15 +354,28 @@ object TtsPlaybackCoordinator {
     }
 
     private fun startService(context: Context) {
-        val intent = Intent(context, TtsPlaybackService::class.java).setAction(TtsPlaybackService.ACTION_START)
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
+        synchronized(stateLock) { serviceDesired = true }
+        val appCtx = context.applicationContext
+        mainHandler.post {
+            val desired = synchronized(stateLock) { serviceDesired }
+            if (!desired) return@post
+            val existing = serviceRef
+            if (existing != null && existing.isForegroundActive()) {
+                existing.requestFocusAndSync()
+                return@post
             }
-        } catch (_: Throwable) {
-            // Foreground start can be restricted in rare background edge cases; audio still plays.
+            if (startRequestPending) return@post
+            startRequestPending = true
+            val intent = Intent(appCtx, TtsPlaybackService::class.java).setAction(TtsPlaybackService.ACTION_START)
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    appCtx.startForegroundService(intent)
+                } else {
+                    appCtx.startService(intent)
+                }
+            } catch (_: Throwable) {
+                startRequestPending = false
+            }
         }
     }
 
@@ -429,7 +461,11 @@ object TtsPlaybackCoordinator {
     }
 
     private fun notifyServiceUpdate() {
-        serviceRef?.syncNotificationAndSession(currentMetadata(), snapshot())
+        val meta = currentMetadata()
+        val snap = snapshot()
+        mainHandler.post {
+            serviceRef?.syncNotificationAndSession(meta, snap)
+        }
     }
 }
 
@@ -452,7 +488,10 @@ class TtsPlaybackService : Service() {
     private var audioManager: AudioManager? = null
     private var audioFocusRequest: AudioFocusRequest? = null
     private var noisyRegistered = false
-    private var foregroundStarted = false
+    @Volatile private var foregroundStarted = false
+    private var lastStartId: Int = -1
+
+    fun isForegroundActive(): Boolean = foregroundStarted
 
     private val noisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -503,7 +542,13 @@ class TtsPlaybackService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastStartId = startId
+        TtsPlaybackCoordinator.markStartDelivered()
         ensureForeground(TtsPlaybackCoordinator.currentMetadata(), TtsPlaybackCoordinator.snapshot())
+        if (!TtsPlaybackCoordinator.isServiceDesired() && (intent == null || intent.action == ACTION_START)) {
+            stopServiceCleanly(startId)
+            return START_NOT_STICKY
+        }
         when (intent?.action) {
             ACTION_PLAY_PAUSE -> {
                 val st = TtsPlaybackCoordinator.snapshot().status
@@ -556,7 +601,7 @@ class TtsPlaybackService : Service() {
         syncNotificationAndSession(TtsPlaybackCoordinator.currentMetadata(), TtsPlaybackCoordinator.snapshot())
     }
 
-    fun stopServiceCleanly() {
+    fun stopServiceCleanly(targetStartId: Int = lastStartId) {
         abandonFocus()
         if (foregroundStarted) {
             try {
@@ -569,7 +614,11 @@ class TtsPlaybackService : Service() {
             } catch (_: Throwable) {}
             foregroundStarted = false
         }
-        stopSelf()
+        if (targetStartId > 0) {
+            stopSelf(targetStartId)
+        } else {
+            stopSelf()
+        }
     }
 
     fun syncNotificationAndSession(meta: Pair<String, String>, snap: TtsQueueSnapshot) {

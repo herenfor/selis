@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { linearChapterTotal } from "./core/book";
 import { isThemeBackgroundActiveForView } from "./config/customThemeBackground";
 import { ThemeBackgroundLayer } from "./ui/themeBackground/ThemeBackgroundLayer";
@@ -33,6 +33,7 @@ import { ShelfWorkspaceShell } from "./features/shelf/ShelfWorkspaceShell";
 import { ShelfTransferAndDialogHost } from "./features/shelf/ShelfTransferAndDialogHost";
 import { ReaderSidebarHost } from "./features/reader-chrome/ReaderSidebarHost";
 import { useByokAiReaderUi } from "./features/byok-ai/uiStore";
+import { useTtsPanelState } from "./features/tts/TtsPlayerLayer";
 import { ReaderStageShell } from "./features/reader-chrome/ReaderStageShell";
 import { ReaderFooterAndPanelsHost } from "./features/reader-chrome/ReaderFooterAndPanelsHost";
 import { AppToastHost } from "./features/reader-chrome/AppToastHost";
@@ -105,14 +106,8 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
   const mobileChromeRef = useRef(mobileChrome);
   mobileChromeRef.current = mobileChrome;
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
-  const [ttsOpen, setTtsOpen] = useState(false);
   const byokAi = useByokAiReaderUi();
-  const handleToggleTts = useCallback(() => setTtsOpen((prev) => !prev), []);
-  const handleOpenTts = useCallback(() => setTtsOpen(true), []);
-  const handleCloseTts = useCallback(() => setTtsOpen(false), []);
-  useEffect(() => {
-    if (view !== "reader") setTtsOpen(false);
-  }, [view]);
+  const tts = useTtsPanelState(view);
 
   const [foreground, setForeground] = useReaderForegroundState();
   const foregroundRef = useRef<ReaderForeground>({ kind: "none" });
@@ -446,19 +441,14 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
         progressPct={view === "reader" && ready ? bookSession.baselineProgressPctRef.current : undefined}
         chapterIndex={view === "reader" && ready && countsAndAxis.linearChapter !== null ? countsAndAxis.linearChapter - 1 : undefined}
         totalChapters={view === "reader" && ready ? linearChapterTotal(countsAndAxis.spineLinear) : undefined}
-        isFullscreen={chrome.isFullscreen}
-        fullscreenBusy={chrome.fullscreenBusy}
-        onToggleFullscreen={chrome.toggleFullscreen}
+        isFullscreen={chrome.isFullscreen} fullscreenBusy={chrome.fullscreenBusy} onToggleFullscreen={chrome.toggleFullscreen}
         onHistoryBack={interactions.historyBackPlace !== null ? interactions.goHistoryBack : undefined}
         onHistoryForward={interactions.historyForwardPlace !== null ? interactions.goHistoryForward : undefined}
-        historyBackLabel={interactions.historyBackPlace ?? undefined}
-        historyForwardLabel={interactions.historyForwardPlace ?? undefined}
+        historyBackLabel={interactions.historyBackPlace ?? undefined} historyForwardLabel={interactions.historyForwardPlace ?? undefined}
         onToggleReadingSettings={view === "reader" && !mobileChrome ? interactions.toggleReadingSettingsPanel : undefined}
         readingSettingsOpen={view === "reader" && surfaces.readingSettingsOpen}
-        onOpenByokAi={view === "reader" && ready && byokAi.ready ? interactions.toggleByokAiPanel : undefined}
-        byokAiOpen={view === "reader" && surfaces.aiOpen}
-        onToggleTts={view === "reader" && ready && !book!.fixedLayout ? handleToggleTts : undefined}
-        ttsOpen={view === "reader" && ttsOpen}
+        onOpenByokAi={view === "reader" && ready && byokAi.ready ? interactions.toggleByokAiPanel : undefined} byokAiOpen={view === "reader" && surfaces.aiOpen}
+        onToggleTts={view === "reader" && ready && !book!.fixedLayout ? tts.toggle : undefined} ttsOpen={view === "reader" && tts.open}
       />
       <ReaderSidebarHost
         view={view} ready={ready} mobileChrome={mobileChrome} phoneChrome={phoneChrome}
@@ -577,16 +567,11 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
         readerOpeningCreator={session.readerOpeningCreator} readerLoadFeedback={session.readerLoadFeedback}
         onOpenByokAi={view === "reader" && ready && byokAi.ready ? interactions.openByokAiPanel : undefined}
         byokAiOpen={view === "reader" && surfaces.aiOpen} foregroundOpen={foreground.kind !== "none"}
-        ttsOpen={view === "reader" && ttsOpen}
-        onOpenTts={view === "reader" && ready && !book!.fixedLayout ? handleOpenTts : undefined}
-        onCloseTts={handleCloseTts}
-        bookKey={bookKey}
-        readerDisplayReady={readerSession.readerDisplayReady}
+        ttsOpen={view === "reader" && tts.open} onOpenTts={view === "reader" && ready && !book!.fixedLayout ? tts.openPanel : undefined}
+        onCloseTts={tts.closePanel} bookKey={bookKey} readerDisplayReady={readerSession.readerDisplayReady}
         onAdvanceChapterForTts={chapterCallbacks.handleRequestChapter}
-        byokBookHash={currentShelfEntry?.contentHash ?? currentShelfId ?? ""}
-        currentShelfEntry={currentShelfEntry}
-        onWriteBookReview={shelfImports.handleWriteBookReview}
-        readingLog={spaces.libraryServices ? spaces.readingLetter.log : undefined}
+        byokBookHash={currentShelfEntry?.contentHash ?? currentShelfId ?? ""} currentShelfEntry={currentShelfEntry}
+        onWriteBookReview={shelfImports.handleWriteBookReview} readingLog={spaces.libraryServices ? spaces.readingLetter.log : undefined}
       />
       <AppToastHost
         shelfNotice={shelfNotices.shelfNotice} shelfNoticeFading={shelfNotices.shelfNoticeFading}

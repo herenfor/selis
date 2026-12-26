@@ -253,6 +253,7 @@
 .tts-settings-card {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   gap: 12px;
   padding: 12px;
   border-radius: var(--r-md);
@@ -263,6 +264,7 @@
 .tts-subblock {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   gap: 10px;
 }
 
@@ -283,6 +285,7 @@
 .tts-field-col {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   gap: 5px;
 }
 
@@ -527,6 +530,8 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, black 20px, black calc(100% - 20px), transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, black 20px, black calc(100% - 20px), transparent 100%);
 }
 
 .tts-focus-line {
