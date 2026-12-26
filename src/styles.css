@@ -5462,6 +5462,12 @@ select option {
   animation: var(--sheet-enter);
 }
 
+/* 平板等宽屏：写笔记与日志面板居中限宽，避免横贯整屏。 */
+.app[data-mobile-chrome="true"]:not([data-layout="compact"]) .note-composer {
+  max-width: 600px;
+  margin-inline: auto;
+}
+
 .app[data-mobile-chrome="true"] .note-composer.is-closing {
   animation: var(--sheet-exit);
 }
@@ -5700,6 +5706,11 @@ select option {
   transform: none;
   --sheet-y: calc(100% + 12px + var(--safe-bottom));
   animation: var(--sheet-enter);
+}
+
+.app[data-mobile-chrome="true"]:not([data-layout="compact"]) .log-panel {
+  max-width: 640px;
+  margin-inline: auto;
 }
 
 .app[data-mobile-chrome="true"] .log-panel.is-closing {

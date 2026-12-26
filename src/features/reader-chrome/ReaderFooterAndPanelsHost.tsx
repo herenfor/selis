@@ -77,6 +77,7 @@ export interface ReaderFooterAndPanelsHostProps {
   readonly onCommitSeek: (ratio: number) => void;
   readonly onScrubPreviewChange: (ratio: number | null) => void;
   readonly mobileChrome: boolean;
+  readonly phoneChrome: boolean;
   readonly readerToolsVisible: boolean;
   readonly readerZenMode: boolean;
   readonly onReaderZenModeChange: (zen: boolean) => void;
@@ -152,6 +153,7 @@ export const ReaderFooterAndPanelsHost = memo(function ReaderFooterAndPanelsHost
   onCommitSeek,
   onScrubPreviewChange,
   mobileChrome,
+  phoneChrome,
   readerToolsVisible,
   readerZenMode,
   onReaderZenModeChange,
@@ -499,7 +501,7 @@ export const ReaderFooterAndPanelsHost = memo(function ReaderFooterAndPanelsHost
             textEncoding={book?.sourceFormat === "txt" ? book.textEncoding || "auto" : undefined}
             onTextEncodingChange={handleTextEncodingChange}
             open={readingSettingsOpen || warming("reading")}
-            presentation={mobileChrome ? "page" : "dialog"}
+            presentation={phoneChrome ? "page" : "dialog"}
             onClose={handleCloseReadingSettings}
             tapRegions={footerControls.readerTapRegions}
             onTapRegionsChange={platformPrefs.changeTapRegionPreferences}

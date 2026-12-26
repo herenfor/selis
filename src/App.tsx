@@ -549,7 +549,7 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
         chapterTicks={countsAndAxis.chapterTicks} progressStore={progressStore} settings={settings}
         settingsActions={settingsActions} readerRef={readerRef} onTocNavigate={navigation.navigateHrefWithHistory} onSearchNavigate={navigation.handleSearchNavigate}
         onCommitSeek={navigation.handleCommitSeek} onScrubPreviewChange={navigation.handleScrubPreviewChange}
-        mobileChrome={mobileChrome} readerToolsVisible={readerToolsVisible} readerZenMode={chrome.readerZenMode}
+        mobileChrome={mobileChrome} phoneChrome={phoneChrome} readerToolsVisible={readerToolsVisible} readerZenMode={chrome.readerZenMode}
         onReaderZenModeChange={chrome.changeReaderZenMode} isFullscreen={chrome.isFullscreen}
         isSidebarOpen={chrome.isSidebarOpen} onToggleSidebar={chrome.handleToggleSidebar} searchOpen={surfaces.searchOpen}
         dockedSidebarSide={chrome.isDockedSidebarVisible ? chrome.sidebarSide : null}

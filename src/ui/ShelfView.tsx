@@ -239,7 +239,7 @@ export function ShelfView(props: ShelfViewProps) {
     ? entries.filter(e => e.available !== false).map(e => e.contentHash ?? e.id) : undefined, [props.cloudUpload, entries]);
   const settings: ShelfSettingsPageProps = {
     ...props,
-    open: settingsOpen, onClose: closeSettings, presentation: props.touchUi || compact ? "page" : "dialog",
+    open: settingsOpen, onClose: closeSettings, presentation: compact ? "page" : props.touchUi ? "split" : "dialog",
     initialSection: settingsSection, initialSponsorsOpen: sponsors?.sponsorsOpen === true, sponsorsOpenRequestNonce: sponsors?.nonce,
     busy: Boolean(busy || props.settingsBackup?.busy), bookCount: entries.length, localBookHashes,
     importArchiveDisabled: props.importActive,
