@@ -2,6 +2,12 @@ import { defineMessages } from "../defineMessages";
 
 /** Release note bullets, referenced by version in config/releaseNotes. */
 export const releaseNotes = defineMessages("releaseNotes", {
+  "releaseNotes.0.4.36.ttsReadAloud": "新增「听书朗读」功能：支持系统原生语音（Windows WinRT、Android 原生语音与锁屏媒体控制后台续播、Linux spd-say）与 OpenAI 兼容在线语音接口（/v1/audio/speech 及自定义端点）；提供正文实时同步高亮、日语注音三档规则（自动／仅底字／读注音）、脚注与上标自动跳过、自动跳过纯图空章、定时关闭、悬浮播放条与全屏「专注听书」滚动视图。",
+  "releaseNotes.0.4.36.bookReviewAndBangumi": "新增「书籍评分与书评」、「书评分享卡」与可选 Bangumi 同步：支持 1–10 分评分、3–6 轴自定义多维雷达图（内置小说／轻小说／社科／漫画预设）、长短评、精选摘录与 #标签，并完整纳入便携存档、局域网互传与 WebDAV 同步；支持一键生成 3 款风格 × 4 种比例的 1080px 书评分享图；可在设置中凭 Access Token（仅存系统凭证库）关联 Bangumi 条目并双向拉取／推送收藏状态、评分与短评。",
+  "releaseNotes.0.4.36.wideShelfAndSplitSettings": "重设计平板与桌面端的「双栏分屏设置」与宽屏书架顶栏：设置页改为左侧导航与居中限宽详情栏，告别超宽拉伸；统一宽屏书架顶栏与紧凑「继续阅读／更多在读」续读条，优化深色主题主按钮文字对比度（WCAG AA）及手机／平板弹窗与分享页布局。",
+  "releaseNotes.0.4.36.uiPolishAndPrewarm": "全面优化界面动效与冷启动响应：通过空闲期预热与纯 GPU 合成消除书架「继续阅读」卡片在冷启动、静置及退出书本返回时的首次变形卡顿；为书架下拉菜单统一 120Hz 三段式顺滑展开动画，精细打磨阅读器目录抽屉、底栏面板、Aa 子页面与移动端设置层级转场，并启用桌面面板预热与触控抽屉显存保活。",
+  "releaseNotes.0.4.36.architectureAndPerf": "全链路性能与内存减负：消除书架空闲态阅读快捷键定时轮询与全局 DOM 监听空转；Rust 全文搜索新增按章 UTF-16 切片复用缓存，加速连续检索与结果跳转；优化便携同步状态合并热路径并按需懒加载浏览器存储回退；阅读进度跳动刷新优化为 O(1) 并拆分阅读器专属样式减轻冷启动负担。",
+
   "releaseNotes.0.4.35.mobilePageTurnFluidity": "深度优化移动端与触控翻页流畅度与跟手体验：改用原生合成器缓动曲线并同步时间轴消除松手停滞，全程锁定 120Hz 原生刷新率；翻页收尾实现零顿挫缓落到位，并将窗口重居中延后至静止空闲期执行；触控单页采用 K=3 轻量合成窗口，平板双页保持 K=5 窗口以兼顾连续翻页零白边与低显存占用。",
   "releaseNotes.0.4.35.verticalSpreadPagination": "完善竖排书籍分页与双页排版支持（日版／台版竖排 EPUB）：横屏与平板双页新增标准竖排双页（見開き）分页，宽屏单页自动居中排布；增强紧凑行高与自定义边距下的页缝切分稳定性，并打通竖排跨章 120Hz 无缝翻页衔接。",
   "releaseNotes.0.4.35.resumeCardMorph": "重做书架顶部「继续阅读」卡片展开与收起动效：以纯 GPU 三段式共享元素变形驱动封面缩放、标题位移与背景过渡（全程 120Hz 无闪烁），并统一手机端紧凑模式与平板端胶囊按钮排版对齐。",
