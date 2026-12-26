@@ -2730,9 +2730,9 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
           if (isLinearNoChapter) return auxPaginatorRef.current?.clearSearchHighlight();
           for (const slot of slotsRef.current.values()) slot.paginator.clearSearchHighlight();
         },
-        readTtsChapterText() {
+        readTtsChapterText(options) {
           if (isLinearNoChapter) {
-            const raw = auxPaginatorRef.current?.readTtsChapterText();
+            const raw = auxPaginatorRef.current?.readTtsChapterText(options);
             return raw ? { ...raw, spineIndex: propsRef.current.spineIndex } : null;
           }
           const el = containerRef.current;
@@ -2740,7 +2740,7 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
           const currentAnchor = layoutRef.current.anchorAt(el.scrollTop, V, READING_LINE_RATIO * V);
           const slot = currentAnchor ? slotsRef.current.get(currentAnchor.key) ?? null : null;
           if (!slot || slot.status !== "ready" || !slot.paginator.isDisplayReady) return null;
-          const raw = slot.paginator.readTtsChapterText();
+          const raw = slot.paginator.readTtsChapterText(options);
           return raw ? { ...raw, spineIndex: slot.spineIndex } : null;
         },
         setTtsHighlight(chapterPath, startOffset, endOffset, options) {

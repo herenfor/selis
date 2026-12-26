@@ -504,6 +504,7 @@ export const ReaderFooterAndPanelsHost = memo(function ReaderFooterAndPanelsHost
           onClose={onCloseTts}
           book={book}
           bookKey={bookKey || currentShelfId || ""}
+          chapterTitle={chapterBaseLabel}
           spineIndex={spineIndex}
           readerDisplayReady={readerDisplayReady}
           readerRef={readerRef}

@@ -6,7 +6,7 @@ mod native;
 mod online;
 
 pub use config::{OnlineTtsConfigDto, SaveOnlineTtsConfigInput};
-pub use native::{NativeTtsSpeakResult, NativeTtsStatusDto};
+pub use native::{NativeTtsQueueStartInput, NativeTtsQueueStateDto, NativeTtsSpeakResult, NativeTtsStatusDto};
 pub use online::TtsOnlineRequests;
 
 #[cfg(target_os = "android")]
@@ -44,6 +44,34 @@ pub async fn tts_native_speak(
 #[tauri::command]
 pub async fn tts_native_stop(app: AppHandle) -> Result<(), String> {
     native::stop(app).await
+}
+
+#[tauri::command]
+pub async fn tts_native_queue_start(
+    app: AppHandle,
+    input: NativeTtsQueueStartInput,
+) -> Result<NativeTtsQueueStateDto, String> {
+    native::queue_start(app, input).await
+}
+
+#[tauri::command]
+pub async fn tts_native_queue_control(
+    app: AppHandle,
+    action: String,
+    index: Option<usize>,
+    rate: Option<f64>,
+    voice_id: Option<String>,
+) -> Result<NativeTtsQueueStateDto, String> {
+    native::queue_control(app, action, index, rate, voice_id).await
+}
+
+#[tauri::command]
+pub async fn tts_native_queue_wait(
+    app: AppHandle,
+    since_seq: u64,
+    timeout_ms: Option<u64>,
+) -> Result<NativeTtsQueueStateDto, String> {
+    native::queue_wait(app, since_seq, timeout_ms.unwrap_or(15_000)).await
 }
 
 #[tauri::command]

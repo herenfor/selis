@@ -34,6 +34,7 @@ import { clearDocumentSelection, isSelectAllShortcut, PagedScrollGuard, resetRoo
 import { applySearchHighlight, clearSearchHighlight } from "./searchHighlight";
 import { applyTtsHighlight, clearTtsHighlight } from "./ttsHighlight";
 import { buildTtsChapterTextMap, buildTtsRange, resolveVisibleTtsOffset, type TtsChapterTextMap } from "./ttsChapterMap";
+import type { TtsReadOptions, TtsSpokenReplacement } from "../core/tts/types";
 import { buildNoteHighlightCss, groupNoteHighlights, LEGACY_NOTE_HIGHLIGHT_NAME, writeNoteHighlightStyle } from "./noteHighlights";
 import type { NoteHighlightGroup } from "./noteHighlights";
 import { createBackdropCompatibilitySession } from "./backdropCompatibility";
@@ -251,6 +252,7 @@ export class ChapterPaginator {
   private metrics = { pageCount: 1, currentPage: 0 };
   private loadSeq = 0;
   private ttsTextMap: TtsChapterTextMap | null = null;
+  private ttsTextMapKey = "";
   private ttsHighlightSpan: { start: number; end: number } | null = null;
   /** loadSeq whose dropped Blob navigation was already requested again. */
   private renavigatedLoadSeq = -1;
@@ -6060,22 +6062,35 @@ export class ChapterPaginator {
     clearSearchHighlight(this.contentDoc);
   }
 
-  private ensureTtsTextMap(): TtsChapterTextMap | null {
+  private ensureTtsTextMap(options?: TtsReadOptions): TtsChapterTextMap | null {
     if (!this.contentDoc || !this.viewer || this.disposed) return null;
     if (!this.textIndex) {
       this.textIndex = this.buildTextIndex(this.contentDoc, this.viewer);
     }
     if (!this.textIndex) return null;
-    if (!this.ttsTextMap) {
-      this.ttsTextMap = buildTtsChapterTextMap(this.textIndex);
+    const lang = (this.contentDoc.documentElement?.getAttribute("lang")
+      ?? this.contentDoc.documentElement?.getAttribute("xml:lang")
+      ?? "").trim();
+    const skipFootnotes = options?.skipFootnotes !== false;
+    const rubyMode = options?.rubyMode ?? "auto";
+    const key = `${skipFootnotes ? 1 : 0}:${rubyMode}:${lang}`;
+    if (!this.ttsTextMap || (options !== undefined && this.ttsTextMapKey !== key)) {
+      this.ttsTextMap = buildTtsChapterTextMap(this.textIndex, { skipFootnotes, rubyMode, lang });
+      this.ttsTextMapKey = key;
     }
     return this.ttsTextMap;
   }
 
   /** Read the current chapter's displayed text and current screen starting offset for TTS. */
-  readTtsChapterText(): { chapterPath: string; lang: string; text: string; visibleStartOffset: number } | null {
+  readTtsChapterText(options?: TtsReadOptions): {
+    chapterPath: string;
+    lang: string;
+    text: string;
+    replacements: readonly TtsSpokenReplacement[];
+    visibleStartOffset: number;
+  } | null {
     if (this.disposed || !this._currentPath || !this.contentDoc || !this.viewer) return null;
-    const map = this.ensureTtsTextMap();
+    const map = this.ensureTtsTextMap(options);
     const index = this.textIndex;
     if (!map || !index) return null;
     let anchorOffset: number | null;
@@ -6096,6 +6111,7 @@ export class ChapterPaginator {
       chapterPath: this._currentPath,
       lang,
       text: map.text,
+      replacements: map.replacements,
       visibleStartOffset,
     };
   }

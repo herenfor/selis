@@ -327,7 +327,7 @@ export const ImageSpreadReaderView = forwardRef<ReaderHandle, Props>(function Im
       leftHandle.current?.clearSearchHighlight?.();
       rightHandle.current?.clearSearchHighlight?.();
     },
-    readTtsChapterText: () => active()?.readTtsChapterText?.() ?? null,
+    readTtsChapterText: (options) => active()?.readTtsChapterText?.(options) ?? null,
     setTtsHighlight: (chapterPath, startOffset, endOffset, options) =>
       active()?.setTtsHighlight?.(chapterPath, startOffset, endOffset, options) ?? false,
     clearTtsHighlight: () => {

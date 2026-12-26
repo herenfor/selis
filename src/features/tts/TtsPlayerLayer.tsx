@@ -12,6 +12,7 @@ import {
 } from "../../ui/readerIcons";
 import type { ReaderHandle } from "../../ui/ReaderView";
 import type { SidebarSide } from "../../ui/SidebarDrawer";
+import { TtsFocusView } from "./TtsFocusView";
 import { TtsSettingsPanel } from "./TtsSettingsPanel";
 import { useTtsController } from "./useTtsController";
 import "./tts.css";
@@ -21,6 +22,7 @@ export interface TtsPlayerLayerProps {
   readonly onClose: () => void;
   readonly book: Book;
   readonly bookKey: string;
+  readonly chapterTitle?: string;
   readonly spineIndex: number;
   readonly readerDisplayReady: boolean;
   readonly readerRef: MutableRefObject<ReaderHandle | null>;
@@ -66,6 +68,7 @@ export function TtsPlayerLayer({
   onClose,
   book,
   bookKey,
+  chapterTitle = "",
   spineIndex,
   readerDisplayReady,
   readerRef,
@@ -78,12 +81,15 @@ export function TtsPlayerLayer({
 }: TtsPlayerLayerProps) {
   const { t } = useUiText();
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [focusOpen, setFocusOpen] = useState(false);
   const settingsPresence = useExitPresence(open && settingsOpen, popoverCloseMs);
+  const focusPresence = useExitPresence(open && focusOpen, popoverCloseMs);
 
   const tts = useTtsController({
     open,
     book,
     bookKey,
+    chapterTitle,
     spineIndex,
     readerDisplayReady,
     readerRef,
@@ -91,7 +97,10 @@ export function TtsPlayerLayer({
   });
 
   useEffect(() => {
-    if (!open) setSettingsOpen(false);
+    if (!open) {
+      setSettingsOpen(false);
+      setFocusOpen(false);
+    }
   }, [open]);
 
   if (!open) return null;
@@ -104,8 +113,10 @@ export function TtsPlayerLayer({
     ? mapControllerError(tts.errorCode, t)
     : isLoading
       ? t("tts.status.loading")
-      : tts.infoKey === "emptyChapter"
-        ? t("tts.status.emptyChapter")
+      : tts.infoKey === "skippingEmpty"
+        ? t("tts.status.skippingEmpty")
+        : tts.infoKey === "emptyChapter"
+          ? t("tts.status.emptyChapter")
         : tts.infoKey === "bookEnd"
           ? t("tts.status.bookEnd")
           : tts.infoKey === "sleepEnded"
@@ -123,6 +134,7 @@ export function TtsPlayerLayer({
 
   const handleClose = () => {
     setSettingsOpen(false);
+    setFocusOpen(false);
     tts.stopAll({ keepPosition: false, clearHighlight: true });
     onClose();
   };
@@ -177,8 +189,14 @@ export function TtsPlayerLayer({
           </button>
         </div>
 
-        <div className="tts-bar-copy">
-          <span className={`tts-bar-text${tts.errorCode ? " is-error" : ""}`} title={statusLine}>
+        <button
+          type="button"
+          className="tts-bar-copy tts-bar-copy-btn"
+          aria-label={t("tts.action.expand")}
+          title={t("tts.action.expand")}
+          onClick={() => setFocusOpen(true)}
+        >
+          <span className={`tts-bar-text${tts.errorCode ? " is-error" : ""}`}>
             {statusLine}
           </span>
           {tts.sentences.length > 0 && !tts.errorCode && (
@@ -194,7 +212,7 @@ export function TtsPlayerLayer({
                   : ""}
             </span>
           )}
-        </div>
+        </button>
 
         <div className="tts-bar-right">
           {tts.errorCode ? (
@@ -238,6 +256,31 @@ export function TtsPlayerLayer({
         </div>
       </div>
 
+      {focusPresence.present && (
+        <TtsFocusView
+          open={focusOpen}
+          closing={focusPresence.closing}
+          bookTitle={book.metadata.title || ""}
+          author={book.metadata.creator || undefined}
+          chapterTitle={chapterTitle}
+          status={tts.status}
+          statusMessage={statusLine}
+          sentences={tts.sentences}
+          currentIndex={tts.currentIndex}
+          rateText={rateText}
+          sleepChoice={tts.sleepChoice}
+          sleepRemainingLabel={tts.sleepRemainingLabel}
+          onMinimize={() => setFocusOpen(false)}
+          onClose={handleClose}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onTogglePlayPause={tts.togglePlayPause}
+          onStepSentence={tts.stepSentence}
+          onStepChapter={tts.stepChapter}
+          onSelectSentence={tts.jumpToSentence}
+          onCycleRate={tts.cycleRate}
+        />
+      )}
+
       {settingsPresence.present && (
         <TtsSettingsPanel
           open={settingsOpen}
@@ -255,6 +298,8 @@ export function TtsPlayerLayer({
           onRateChange={tts.setRate}
           onAutoAdvanceChange={tts.setAutoAdvance}
           onFollowHighlightChange={tts.setFollowHighlight}
+          onSkipFootnotesChange={tts.setSkipFootnotes}
+          onRubyModeChange={tts.setRubyMode}
           onSleepChoiceChange={tts.selectSleepChoice}
           onRefreshNative={tts.refreshNativeStatus}
           onSaveOnline={tts.saveOnlineSettings}

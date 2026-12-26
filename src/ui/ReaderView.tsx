@@ -214,11 +214,15 @@ export interface ReaderHandle {
   /** Exit text search without moving the reader (not needed for non-text hosts). */
   clearSearchHighlight?(): void;
   /** Read the current chapter's visible text and screen starting offset for TTS. */
-  readTtsChapterText?(): {
+  readTtsChapterText?(options?: {
+    readonly skipFootnotes?: boolean;
+    readonly rubyMode?: "auto" | "base" | "ruby";
+  }): {
     chapterPath: string;
     spineIndex: number;
     lang: string;
     text: string;
+    replacements?: readonly { readonly startOffset: number; readonly endOffset: number; readonly spoken: string }[];
     visibleStartOffset: number;
   } | null;
   /** Highlight the spoken TTS sentence and optionally reveal its page/scroll offset. */
@@ -3915,9 +3919,9 @@ const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Paged
       clearSearchHighlight() {
         paginatorRef.current?.clearSearchHighlight();
       },
-      readTtsChapterText() {
+      readTtsChapterText(options) {
         const slot = activeSlotRef.current;
-        const raw = paginatorRef.current?.readTtsChapterText();
+        const raw = paginatorRef.current?.readTtsChapterText(options);
         if (!raw || !slot || slot.spineIndex === null) return null;
         return { ...raw, spineIndex: slot.spineIndex };
       },

@@ -11,6 +11,7 @@ import type {
   TtsOnlineAudioFormat,
   TtsOnlineConfig,
   TtsPreferences,
+  TtsRubyMode,
   TtsSleepTimerChoice,
 } from "../../core/tts/types";
 import { Segmented, Select, Switch } from "../../ui/controls";
@@ -35,6 +36,8 @@ export interface TtsSettingsPanelProps {
   readonly onRateChange: (rate: number) => void;
   readonly onAutoAdvanceChange: (value: boolean) => void;
   readonly onFollowHighlightChange: (value: boolean) => void;
+  readonly onSkipFootnotesChange: (value: boolean) => void;
+  readonly onRubyModeChange: (mode: TtsRubyMode) => void;
   readonly onSleepChoiceChange: (choice: TtsSleepTimerChoice) => void;
   readonly onRefreshNative: () => Promise<TtsNativeStatus>;
   readonly onSaveOnline: (input: SaveTtsOnlineConfigInput) => Promise<TtsOnlineConfig>;
@@ -82,6 +85,8 @@ export function TtsSettingsPanel({
   onRateChange,
   onAutoAdvanceChange,
   onFollowHighlightChange,
+  onSkipFootnotesChange,
+  onRubyModeChange,
   onSleepChoiceChange,
   onRefreshNative,
   onSaveOnline,
@@ -438,6 +443,28 @@ export function TtsSettingsPanel({
               <span>{t("tts.settings.followHighlight")}</span>
               <Switch inRow checked={preferences.followHighlight} onChange={onFollowHighlightChange} />
             </label>
+            <label className="tts-switch-row">
+              <span>{t("tts.settings.skipFootnotes")}</span>
+              <Switch inRow checked={preferences.skipFootnotes} onChange={onSkipFootnotesChange} />
+            </label>
+
+            <div className="tts-field-col">
+              <div className="tts-row-between">
+                <span className="tts-field-label">{t("tts.settings.rubyMode")}</span>
+                <Segmented
+                  label={t("tts.settings.rubyMode")}
+                  value={preferences.rubyMode}
+                  variant="compact"
+                  options={[
+                    { value: "auto", label: t("tts.settings.rubyMode.auto") },
+                    { value: "base", label: t("tts.settings.rubyMode.base") },
+                    { value: "ruby", label: t("tts.settings.rubyMode.ruby") },
+                  ]}
+                  onChange={onRubyModeChange}
+                />
+              </div>
+              <p className="tts-hint">{t("tts.settings.rubyMode.hint")}</p>
+            </div>
           </div>
         </div>
       </div>

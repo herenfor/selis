@@ -2,6 +2,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { parseTtsPreferences, DEFAULT_TTS_PREFERENCES } from "../core/tts/preferences";
 import type {
   SaveTtsOnlineConfigInput,
+  TtsNativeQueueStartInput,
+  TtsNativeQueueState,
   TtsNativeStatus,
   TtsOnlineConfig,
   TtsPreferences,
@@ -143,11 +145,39 @@ export async function probeNativeTtsStatus(): Promise<TtsNativeStatus> {
   }>("tts_native_status");
   return {
     available: Boolean(raw.available),
-    mode: raw.mode === "synthesize" ? "synthesize" : "speak",
+    mode: raw.mode === "synthesize" ? "synthesize" : raw.mode === "queue" ? "queue" : "speak",
     engineName: raw.engineName ?? null,
     reason: raw.reason ?? null,
     voices: Array.isArray(raw.voices) ? raw.voices : [],
   };
+}
+
+export async function startNativeTtsQueue(
+  input: TtsNativeQueueStartInput,
+): Promise<TtsNativeQueueState> {
+  if (!isTauriRuntime()) throw new Error("unsupported");
+  return invoke<TtsNativeQueueState>("tts_native_queue_start", { input });
+}
+
+export async function controlNativeTtsQueue(
+  action: "pause" | "resume" | "prev" | "next" | "seek" | "stop",
+  options?: { index?: number; rate?: number; voiceId?: string | null },
+): Promise<TtsNativeQueueState> {
+  if (!isTauriRuntime()) throw new Error("unsupported");
+  return invoke<TtsNativeQueueState>("tts_native_queue_control", {
+    action,
+    index: options?.index ?? null,
+    rate: options?.rate ?? null,
+    voiceId: options?.voiceId ?? null,
+  });
+}
+
+export async function waitNativeTtsQueueState(
+  sinceSeq: number,
+  timeoutMs = 15000,
+): Promise<TtsNativeQueueState> {
+  if (!isTauriRuntime()) throw new Error("unsupported");
+  return invoke<TtsNativeQueueState>("tts_native_queue_wait", { sinceSeq, timeoutMs });
 }
 
 export async function synthesizeNativeTtsWav(

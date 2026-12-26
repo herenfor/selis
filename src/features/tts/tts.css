@@ -92,6 +92,19 @@
   gap: 1px;
 }
 
+.tts-bar-copy-btn {
+  padding: 2px 6px;
+  border: none;
+  border-radius: var(--r-sm);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tts-bar-copy-btn:hover {
+  background: var(--btn-hover);
+}
+
 .tts-bar-text {
   font-size: var(--fs-body);
   line-height: 1.3;
@@ -423,6 +436,192 @@
 }
 
 .app[data-touch-ui="true"] .tts-player-bar,
-.app[data-touch-ui="true"] .tts-settings-panel {
+.app[data-touch-ui="true"] .tts-settings-panel,
+.app[data-touch-ui="true"] .tts-focus-view {
   backdrop-filter: none;
+}
+
+/* Full-screen audiobook Focus Listen View */
+.tts-focus-view {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-ui-panel);
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--fg);
+  padding-top: var(--safe-top, 0px);
+  padding-bottom: var(--safe-bottom, 0px);
+  animation: var(--sheet-enter);
+}
+
+.tts-focus-view.is-closing {
+  animation: var(--sheet-exit);
+  pointer-events: none;
+}
+
+.tts-focus-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--ui-border-subtle);
+}
+
+.tts-focus-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: var(--r-full);
+  font-size: var(--fs-body);
+  color: var(--fg);
+}
+
+.tts-focus-head-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tts-focus-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 6px;
+  padding: 18px 20px 10px;
+}
+
+.tts-focus-emblem {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  border-radius: var(--r-lg);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+}
+
+.tts-focus-book {
+  margin: 0;
+  max-width: min(640px, calc(100vw - 40px));
+  font-size: var(--fs-title);
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.tts-focus-sub {
+  margin: 0;
+  font-size: var(--fs-caption);
+  color: var(--muted);
+}
+
+.tts-focus-transcript {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  width: min(680px, calc(100vw - 24px));
+  margin: 0 auto;
+  padding: 20px 12px 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.tts-focus-line {
+  width: 100%;
+  text-align: left;
+  padding: 10px 14px;
+  border: none;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--fs-emph);
+  line-height: 1.7;
+  cursor: pointer;
+  transition: background-color 160ms ease, color 160ms ease;
+}
+
+.tts-focus-line:hover {
+  background: var(--btn-hover);
+}
+
+.tts-focus-line.is-active {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.tts-focus-empty {
+  text-align: center;
+  color: var(--muted);
+  font-size: var(--fs-body);
+  margin: auto 0;
+}
+
+.tts-focus-controls {
+  width: min(680px, 100vw);
+  margin: 0 auto;
+  padding: 12px 16px 20px;
+  border-top: 1px solid var(--ui-border-subtle);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.tts-focus-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: var(--fs-caption);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.tts-focus-transport {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+
+.tts-focus-step {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  border-radius: var(--r-full);
+  color: var(--fg);
+}
+
+.tts-focus-play {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+  border: none;
+  border-radius: var(--r-full);
+  background: var(--accent);
+  color: var(--ui-on-solid-accent, var(--accent-foreground));
+  cursor: pointer;
+  box-shadow: 0 8px 20px color-mix(in srgb, var(--accent) 32%, transparent);
+  transition: transform 140ms ease, opacity 140ms ease;
+}
+
+.tts-focus-play:active {
+  transform: scale(0.95);
+}
+
+.tts-focus-play.is-loading {
+  opacity: 0.72;
+}
+
+.tts-focus-secondary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }

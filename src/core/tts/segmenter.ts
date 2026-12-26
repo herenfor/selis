@@ -1,4 +1,5 @@
-import type { TtsSentence } from "./types";
+import type { TtsSentence, TtsSpokenReplacement } from "./types";
+import { buildSpokenSentenceText } from "./speechSanitizer";
 
 const MAX_CHUNK_CHARS = 240;
 const MIN_CLAUSE_SPLIT_CHARS = 60;
@@ -89,7 +90,11 @@ function trimSpan(source: string, span: RawSpan): RawSpan | null {
  * Segment chapter text (paragraphs separated by `\n`) into clean TTS utterances
  * preserving exact UTF-16 offsets back into `source`.
  */
-export function segmentChapterText(source: string, lang = ""): TtsSentence[] {
+export function segmentChapterText(
+  source: string,
+  lang = "",
+  replacements?: readonly TtsSpokenReplacement[],
+): TtsSentence[] {
   if (!source) return [];
   const sentences: TtsSentence[] = [];
   let cursor = 0;
@@ -103,9 +108,18 @@ export function segmentChapterText(source: string, lang = ""): TtsSentence[] {
         for (const bounded of splitLongSpan(source, raw)) {
           const trimmed = trimSpan(source, bounded);
           if (!trimmed) continue;
+          const displayText = source.slice(trimmed.start, trimmed.end);
+          const spokenText = buildSpokenSentenceText(
+            source,
+            trimmed.start,
+            trimmed.end,
+            replacements,
+          );
+          if (!SPEAKABLE_RE.test(spokenText)) continue;
           sentences.push({
             index: sentences.length,
-            text: source.slice(trimmed.start, trimmed.end),
+            text: displayText,
+            spokenText,
             startOffset: trimmed.start,
             endOffset: trimmed.end,
           });

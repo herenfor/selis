@@ -33,6 +33,29 @@ pub struct NativeTtsSpeakResult {
     pub status: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeTtsQueueStartInput {
+    pub session_id: String,
+    pub book_title: String,
+    pub chapter_title: String,
+    pub sentences: Vec<String>,
+    pub start_index: usize,
+    pub voice_id: Option<String>,
+    pub rate: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeTtsQueueStateDto {
+    pub seq: u64,
+    pub session_id: String,
+    pub status: String,
+    pub index: usize,
+    pub total: usize,
+    pub error: Option<String>,
+}
+
 pub(super) async fn status(app: AppHandle) -> Result<NativeTtsStatusDto, String> {
     #[cfg(windows)]
     {
@@ -108,11 +131,8 @@ pub(super) async fn speak(
     }
     #[cfg(target_os = "android")]
     {
-        tauri::async_runtime::spawn_blocking(move || {
-            android_impl::speak(&app, &utterance_id, &trimmed, voice_id.as_deref(), rate)
-        })
-        .await
-        .map_err(|_| "native-tts-failed".to_string())?
+        let _ = (app, utterance_id, text, voice_id, rate);
+        Err("unsupported".to_string())
     }
     #[cfg(target_os = "linux")]
     {
@@ -149,6 +169,65 @@ pub(super) async fn stop(app: AppHandle) -> Result<(), String> {
     {
         let _ = app;
         Ok(())
+    }
+}
+
+pub(super) async fn queue_start(
+    app: AppHandle,
+    input: NativeTtsQueueStartInput,
+) -> Result<NativeTtsQueueStateDto, String> {
+    #[cfg(target_os = "android")]
+    {
+        tauri::async_runtime::spawn_blocking(move || android_impl::start_queue(&app, input))
+            .await
+            .map_err(|_| "native-tts-failed".to_string())?
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (app, input);
+        Err("unsupported".to_string())
+    }
+}
+
+pub(super) async fn queue_control(
+    app: AppHandle,
+    action: String,
+    index: Option<usize>,
+    rate: Option<f64>,
+    voice_id: Option<String>,
+) -> Result<NativeTtsQueueStateDto, String> {
+    #[cfg(target_os = "android")]
+    {
+        tauri::async_runtime::spawn_blocking(move || {
+            android_impl::control_queue(&app, &action, index, rate, voice_id.as_deref())
+        })
+        .await
+        .map_err(|_| "native-tts-failed".to_string())?
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (app, action, index, rate, voice_id);
+        Err("unsupported".to_string())
+    }
+}
+
+pub(super) async fn queue_wait(
+    app: AppHandle,
+    since_seq: u64,
+    timeout_ms: u64,
+) -> Result<NativeTtsQueueStateDto, String> {
+    #[cfg(target_os = "android")]
+    {
+        tauri::async_runtime::spawn_blocking(move || {
+            android_impl::wait_queue(&app, since_seq, timeout_ms)
+        })
+        .await
+        .map_err(|_| "native-tts-failed".to_string())?
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (app, since_seq, timeout_ms);
+        Err("unsupported".to_string())
     }
 }
 
@@ -296,7 +375,7 @@ mod windows_impl {
 
 #[cfg(target_os = "android")]
 mod android_impl {
-    use super::{NativeTtsSpeakResult, NativeTtsStatusDto};
+    use super::{NativeTtsQueueStartInput, NativeTtsQueueStateDto, NativeTtsStatusDto};
     use serde::{Deserialize, Serialize};
     use tauri::plugin::{Builder as PluginBuilder, PluginHandle, TauriPlugin};
     use tauri::{AppHandle, Manager, Runtime};
@@ -310,11 +389,18 @@ mod android_impl {
 
     #[derive(Serialize)]
     #[serde(rename_all = "camelCase")]
-    struct SpeakRequest<'a> {
-        utterance_id: &'a str,
-        text: &'a str,
+    struct ControlQueueRequest<'a> {
+        action: &'a str,
+        index: Option<usize>,
+        rate: Option<f64>,
         voice_id: Option<&'a str>,
-        rate: f64,
+    }
+
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct WaitQueueRequest {
+        since_seq: u64,
+        timeout_ms: u64,
     }
 
     pub(crate) struct AndroidTts<R: Runtime>(PluginHandle<R>);
@@ -337,23 +423,52 @@ mod android_impl {
             .map_err(|_| "no-engine".to_string())
     }
 
-    pub(super) fn speak<R: Runtime>(
+    pub(super) fn start_queue<R: Runtime>(
         app: &AppHandle<R>,
-        utterance_id: &str,
-        text: &str,
-        voice_id: Option<&str>,
-        rate: f64,
-    ) -> Result<NativeTtsSpeakResult, String> {
+        input: NativeTtsQueueStartInput,
+    ) -> Result<NativeTtsQueueStateDto, String> {
         let handle = app.state::<AndroidTts<R>>();
         handle
             .0
-            .run_mobile_plugin::<NativeTtsSpeakResult>(
-                "speak",
-                SpeakRequest {
-                    utterance_id,
-                    text,
-                    voice_id,
+            .run_mobile_plugin::<NativeTtsQueueStateDto>("startQueue", input)
+            .map_err(|error| error.to_string())
+    }
+
+    pub(super) fn control_queue<R: Runtime>(
+        app: &AppHandle<R>,
+        action: &str,
+        index: Option<usize>,
+        rate: Option<f64>,
+        voice_id: Option<&str>,
+    ) -> Result<NativeTtsQueueStateDto, String> {
+        let handle = app.state::<AndroidTts<R>>();
+        handle
+            .0
+            .run_mobile_plugin::<NativeTtsQueueStateDto>(
+                "controlQueue",
+                ControlQueueRequest {
+                    action,
+                    index,
                     rate,
+                    voice_id,
+                },
+            )
+            .map_err(|error| error.to_string())
+    }
+
+    pub(super) fn wait_queue<R: Runtime>(
+        app: &AppHandle<R>,
+        since_seq: u64,
+        timeout_ms: u64,
+    ) -> Result<NativeTtsQueueStateDto, String> {
+        let handle = app.state::<AndroidTts<R>>();
+        handle
+            .0
+            .run_mobile_plugin::<NativeTtsQueueStateDto>(
+                "waitQueue",
+                WaitQueueRequest {
+                    since_seq,
+                    timeout_ms,
                 },
             )
             .map_err(|error| error.to_string())

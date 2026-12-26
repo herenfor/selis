@@ -11,6 +11,8 @@ export const DEFAULT_TTS_PREFERENCES: TtsPreferences = {
   rate: 1.0,
   autoAdvanceChapter: true,
   followHighlight: true,
+  skipFootnotes: true,
+  rubyMode: "auto",
 };
 
 export function clampTtsRate(rate: number): number {
@@ -38,6 +40,14 @@ export function parseTtsPreferences(raw: string | null): TtsPreferences {
       typeof obj.followHighlight === "boolean"
         ? obj.followHighlight
         : DEFAULT_TTS_PREFERENCES.followHighlight,
+    skipFootnotes:
+      typeof obj.skipFootnotes === "boolean"
+        ? obj.skipFootnotes
+        : DEFAULT_TTS_PREFERENCES.skipFootnotes,
+    rubyMode:
+      obj.rubyMode === "base" || obj.rubyMode === "ruby" || obj.rubyMode === "auto"
+        ? obj.rubyMode
+        : DEFAULT_TTS_PREFERENCES.rubyMode,
   };
 }
 
