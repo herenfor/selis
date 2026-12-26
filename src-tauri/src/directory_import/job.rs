@@ -6,6 +6,7 @@
 
 use super::activity::{ImportActivityGuard, ImportActivityState};
 use super::planner::directory_group_key;
+use super::policy::lock;
 use super::scanner::{scan_path_root_cancellable, ScanOutput};
 use super::types::{
     CancelStatus, DirectoryBinding, DirectoryCancelReply, DirectorySource, ImportIssue, InputPage,
@@ -21,16 +22,19 @@ pub struct DirectoryImportJob {
     id: String,
     source: DirectorySource,
     gate: Arc<super::policy::DirectoryJobGate>,
-    root: Mutex<Option<super::types::ImportRoot>>,
-    anchor: Mutex<Option<super::types::ImportAnchor>>,
-    target_snapshots: Mutex<BTreeMap<String, crate::portable_state::DirectoryTargetSnapshot>>,
-    entries: Mutex<Vec<ScannedEntry>>,
-    scan_result: Mutex<Option<ScanResult>>,
-    issues: Mutex<Vec<ImportIssue>>,
+    state: Mutex<JobData>,
     lifecycle: Mutex<Lifecycle>,
     worker_done: Condvar,
-    result: Mutex<Option<super::types::DirectoryImportResult>>,
-    activity: ImportActivityGuard,
+    _activity: ImportActivityGuard,
+}
+
+#[derive(Default)]
+struct JobData {
+    scan_result: Option<ScanResult>,
+    anchor: Option<super::types::ImportAnchor>,
+    target_snapshots: BTreeMap<String, crate::portable_state::DirectoryTargetSnapshot>,
+    entries: Vec<ScannedEntry>,
+    issues: Vec<ImportIssue>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -55,7 +59,7 @@ pub struct DirectoryWorkerGuard(Arc<DirectoryImportJob>);
 
 impl Drop for DirectoryWorkerGuard {
     fn drop(&mut self) {
-        let mut lifecycle = self.0.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
+        let mut lifecycle = lock(&self.0.lifecycle);
         lifecycle.phase = Phase::Idle;
         self.0.worker_done.notify_all();
     }
@@ -67,16 +71,10 @@ impl DirectoryImportJob {
             id,
             source,
             gate: Arc::new(super::policy::DirectoryJobGate::default()),
-            root: Mutex::new(None),
-            anchor: Mutex::new(None),
-            target_snapshots: Mutex::new(BTreeMap::new()),
-            entries: Mutex::new(Vec::new()),
-            scan_result: Mutex::new(None),
-            issues: Mutex::new(Vec::new()),
+            state: Mutex::new(JobData::default()),
             lifecycle: Mutex::new(Lifecycle::default()),
             worker_done: Condvar::new(),
-            result: Mutex::new(None),
-            activity,
+            _activity: activity,
         }
     }
 
@@ -88,12 +86,12 @@ impl DirectoryImportJob {
         &self.source
     }
 
-    pub fn gate(&self) -> Arc<super::policy::DirectoryJobGate> {
-        Arc::clone(&self.gate)
+    pub fn gate(&self) -> &Arc<super::policy::DirectoryJobGate> {
+        &self.gate
     }
 
     pub fn wait_for_workers(&self) {
-        let mut lifecycle = self.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
+        let mut lifecycle = lock(&self.lifecycle);
         while lifecycle.phase != Phase::Idle {
             lifecycle = self.worker_done.wait(lifecycle).unwrap_or_else(|e| e.into_inner());
         }
@@ -107,53 +105,60 @@ impl DirectoryImportJob {
     ) -> ScanResult {
         let result = ScanResult {
             job_id: self.id.clone(),
-            root: output.root.clone(),
+            root: output.root,
             input_count: output.entries.len(),
             skipped_directory_count: output.skipped_directory_count,
             unreadable_directory_count: output.unreadable_directory_count,
         };
-        *self.root.lock().unwrap() = Some(output.root);
-        *self.anchor.lock().unwrap() = anchor;
-        *self.target_snapshots.lock().unwrap() = target_snapshots;
-        *self.entries.lock().unwrap() = output.entries;
-        *self.scan_result.lock().unwrap() = Some(result.clone());
+        let mut state = lock(&self.state);
+        state.anchor = anchor;
+        state.target_snapshots = target_snapshots;
+        state.entries = output.entries;
+        state.scan_result = Some(result.clone());
         result
     }
 
-    pub fn scan_result(&self) -> Option<ScanResult> {
-        self.scan_result.lock().unwrap().clone()
-    }
-
     pub fn root(&self) -> Option<super::types::ImportRoot> {
-        self.root.lock().unwrap().clone()
+        lock(&self.state).scan_result.as_ref().map(|scan| scan.root.clone())
     }
 
-    pub fn anchor(&self) -> Option<super::types::ImportAnchor> {
-        self.anchor.lock().unwrap().clone()
-    }
-
+    // Only the admitted runner needs the target checks.
     pub fn target_snapshots(&self) -> BTreeMap<String, crate::portable_state::DirectoryTargetSnapshot> {
-        self.target_snapshots.lock().unwrap().clone()
+        std::mem::take(&mut lock(&self.state).target_snapshots)
     }
 
     pub fn entries(&self) -> Vec<ScannedEntry> {
-        self.entries.lock().unwrap().clone()
+        // The runner consumes its entries, but the preview stays pageable until disposal.
+        lock(&self.state).entries.clone()
     }
 
     pub fn begin_scan(self: &Arc<Self>) -> Option<DirectoryWorkerGuard> {
         self.begin_phase(Phase::Scanning)
     }
 
-    pub fn begin_import(self: &Arc<Self>) -> Option<DirectoryWorkerGuard> {
-        // Validate before admission: an early start cannot consume the one run.
-        if self.scan_result().is_none() {
-            return None;
+    pub fn begin_import(
+        self: &Arc<Self>,
+        anchor: Option<super::types::ImportAnchor>,
+    ) -> Result<(DirectoryWorkerGuard, Option<super::types::ImportAnchor>), String> {
+        // Validate before admission: an early or stale start cannot consume the one run.
+        let state = lock(&self.state);
+        if state.scan_result.is_none() {
+            return Err("目录扫描尚未完成，无法开始导入".into());
         }
-        self.begin_phase(Phase::Importing)
+        if let (Some(scanned), Some(provided)) = (&state.anchor, &anchor) {
+            if scanned != provided {
+                return Err("当前书架位置在预览后发生变化，请重新扫描".into());
+            }
+        }
+        let anchor = anchor.or_else(|| state.anchor.clone());
+        drop(state);
+        let worker = self.begin_phase(Phase::Importing)
+            .ok_or("该目录导入作业当前不可启动或只能启动一次")?;
+        Ok((worker, anchor))
     }
 
     fn begin_phase(self: &Arc<Self>, phase: Phase) -> Option<DirectoryWorkerGuard> {
-        let mut lifecycle = self.lifecycle.lock().unwrap();
+        let mut lifecycle = lock(&self.lifecycle);
         if lifecycle.disposing || lifecycle.import_started || lifecycle.phase != Phase::Idle {
             return None;
         }
@@ -165,34 +170,27 @@ impl DirectoryImportJob {
     }
 
     pub fn request_dispose(&self) {
-        self.lifecycle.lock().unwrap_or_else(|e| e.into_inner()).disposing = true;
+        lock(&self.lifecycle).disposing = true;
         self.gate.cancel();
     }
 
-    pub fn set_result(&self, result: super::types::DirectoryImportResult) {
-        *self.result.lock().unwrap() = Some(result);
-    }
-
-    pub fn result(&self) -> Option<super::types::DirectoryImportResult> {
-        self.result.lock().unwrap().clone()
-    }
-
     pub fn add_issue(&self, issue: ImportIssue) {
-        self.issues.lock().unwrap().push(issue);
+        lock(&self.state).issues.push(issue);
     }
 
     pub(super) fn failed_sources(&self) -> std::collections::HashSet<String> {
         use super::types::ImportIssueKind;
-        self.issues.lock().unwrap().iter()
+        lock(&self.state).issues.iter()
             .filter(|issue| issue.kind == ImportIssueKind::SourceFailed)
             .map(|issue| issue.input_id.clone()).collect()
     }
 
     pub fn page(&self, cursor: Option<&str>, app: &AppHandle) -> Result<InputPage, String> {
-        let root = self.root().ok_or_else(|| "目录扫描尚未完成".to_string())?;
-        let entries = self.entries.lock().unwrap();
-        let start = parse_cursor(cursor)?.min(entries.len());
-        if start == entries.len() {
+        let start = parse_cursor(cursor)?;
+        let state = lock(&self.state);
+        let scan = state.scan_result.as_ref().ok_or("目录扫描尚未完成")?;
+        let total = state.entries.len();
+        if start >= total {
             return Ok(InputPage {
                 items: Vec::new(),
                 bindings: Vec::new(),
@@ -200,17 +198,17 @@ impl DirectoryImportJob {
             });
         }
 
+        let root = scan.root.clone();
+        let anchor = state.anchor.clone();
+        let mut items: Vec<_> = state.entries[start..].iter().take(PAGE_MAX_ITEMS)
+            .map(|entry| entry.epub.clone()).collect();
+        drop(state);
+
         let bindings_map = directory_bindings(app)?;
-        let anchor = self.anchor();
-        let mut count = (entries.len() - start).min(PAGE_MAX_ITEMS);
         loop {
-            let end = start + count;
-            let items: Vec<ScannedEpub> = entries[start..end]
-                .iter()
-                .map(|entry| entry.epub.clone())
-                .collect();
+            let end = start + items.len();
             let bindings = page_bindings(&root, &items, &bindings_map, start == 0, anchor.as_ref());
-            let next_cursor = (end < entries.len()).then(|| end.to_string());
+            let next_cursor = (end < total).then(|| end.to_string());
             let mut page = InputPage {
                 items,
                 bindings,
@@ -219,7 +217,7 @@ impl DirectoryImportJob {
             let fits = serde_json::to_vec(&page)
                 .map(|raw| raw.len() <= PAGE_MAX_JSON_BYTES)
                 .unwrap_or(false);
-            if fits || count == 1 {
+            if fits || page.items.len() == 1 {
                 if !fits {
                     // A single item is never larger than the page budget, so
                     // only the page-local binding list can be the overflow.
@@ -227,27 +225,32 @@ impl DirectoryImportJob {
                 }
                 return Ok(page);
             }
-            count -= 1;
+            items = page.items;
+            items.pop();
         }
     }
 
     pub fn issues_page(&self, cursor: Option<&str>) -> Result<IssuePage, String> {
-        let issues = self.issues.lock().unwrap();
-        let start = parse_cursor(cursor)?.min(issues.len());
-        let mut count = (issues.len() - start).min(PAGE_MAX_ITEMS);
+        let start = parse_cursor(cursor)?;
+        let state = lock(&self.state);
+        let total = state.issues.len();
+        let start = start.min(total);
+        let end = (start + PAGE_MAX_ITEMS).min(total);
+        let mut items = state.issues[start..end].to_vec();
+        drop(state);
         loop {
-            let end = start + count;
-            let items = issues[start..end].to_vec();
-            let next_cursor = (end < issues.len()).then(|| end.to_string());
+            let end = start + items.len();
+            let next_cursor = (end < total).then(|| end.to_string());
             let page = IssuePage { items, next_cursor };
             if serde_json::to_vec(&page)
                 .map(|raw| raw.len() <= PAGE_MAX_JSON_BYTES)
                 .unwrap_or(false)
-                || count == 0
+                || page.items.is_empty()
             {
                 return Ok(page);
             }
-            count -= 1;
+            items = page.items;
+            items.pop();
         }
     }
 }
@@ -378,10 +381,10 @@ impl DirectoryImportState {
     }
 
     pub fn close_page(&self) {
-        self.selected_sources.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        lock(&self.selected_sources).clear();
         // Detach previews immediately. Admitted workers retain their own Arc
         // (and the activity guard) until cancellation and staging cleanup finish.
-        for (_, job) in self.jobs.lock().unwrap_or_else(|e| e.into_inner()).drain() {
+        for (_, job) in lock(&self.jobs).drain() {
             job.request_dispose();
         }
     }
@@ -468,7 +471,7 @@ pub fn scan_job(
         }
     }
     let target_snapshots = target_snapshots.unwrap_or_default();
-    let cancelled = || job.gate().cancelled();
+    let cancelled = || job.gate.cancelled();
     let root = crate::linked_library::library_root(app)?;
     let output = scan_source(app, job.source(), Some(&root), &cancelled)?;
     if output.cancelled {
@@ -602,7 +605,7 @@ mod tests {
             Some(anchor.clone()),
             snapshots.clone(),
         );
-        assert_eq!(job.anchor(), Some(anchor));
+        assert_eq!(lock(&job.state).anchor, Some(anchor));
         assert_eq!(job.target_snapshots(), snapshots);
     }
 
@@ -627,16 +630,10 @@ mod tests {
     }
 
     fn finish_scan(job: &DirectoryImportJob) {
-        *job.scan_result.lock().unwrap() = Some(ScanResult {
-            job_id: job.id.clone(),
-            root: ImportRoot {
-                source_root_key: "root".to_string(),
-                name: "books".to_string(),
-            },
-            input_count: 0,
-            skipped_directory_count: 0,
-            unreadable_directory_count: 0,
-        });
+        job.set_scan(ScanOutput::new(ImportRoot {
+            source_root_key: "root".to_string(),
+            name: "books".to_string(),
+        }), None, BTreeMap::new());
     }
 
     #[test]
@@ -644,17 +641,17 @@ mod tests {
         let job = registered_job();
         let scan = job.begin_scan().unwrap();
         assert!(job.begin_scan().is_none());
-        assert!(job.begin_import().is_none());
+        assert!(job.begin_import(None).is_err());
         finish_scan(&job);
-        assert!(job.begin_import().is_none());
+        assert!(job.begin_import(None).is_err());
         drop(scan);
-        let import = job.begin_import().unwrap();
-        assert!(job.begin_import().is_none());
+        let (import, _) = job.begin_import(None).unwrap();
+        assert!(job.begin_import(None).is_err());
         assert!(job.begin_scan().is_none());
         drop(import);
         job.request_dispose();
         assert!(job.begin_scan().is_none());
-        assert!(job.begin_import().is_none());
+        assert!(job.begin_import(None).is_err());
     }
 
     #[test]
@@ -696,7 +693,7 @@ mod tests {
         let other = job.clone();
         let thread = std::thread::spawn(move || {
             let _worker = worker;
-            let _lock = other.lifecycle.lock().unwrap();
+            let _lock = lock(&other.lifecycle);
             panic!("worker failed");
         });
         assert!(thread.join().is_err());
@@ -729,12 +726,12 @@ mod tests {
     #[test]
     fn missing_scan_does_not_consume_admission_and_dispose_closes_it() {
         let job = registered_job();
-        assert!(job.begin_import().is_none());
+        assert!(job.begin_import(None).is_err());
         let scan = job.begin_scan().unwrap();
         finish_scan(&job);
         drop(scan);
         job.request_dispose();
-        assert!(job.begin_import().is_none());
+        assert!(job.begin_import(None).is_err());
         job.wait_for_workers();
     }
 

@@ -63,7 +63,7 @@ pub async fn linked_library_import_documents(
 }
 
 #[tauri::command]
-pub fn linked_library_cancel_document_import(
+pub async fn linked_library_cancel_document_import(
     app: AppHandle,
     request_id: String,
 ) -> Result<CancelDocumentImportReply, NativeImportError> {

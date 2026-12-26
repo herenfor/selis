@@ -1,8 +1,9 @@
 import { createElement, useState } from "react";
 import type { ShelfWorkspaceShellProps } from "../../features/shelf/ShelfWorkspaceShell";
-import { saveFileErrorMessage, type SaveFileLocation } from "../../platform/saveFileNativeBridge";
+import type { SaveFileLocation } from "../../platform/saveFileNativeBridge";
 import { isTauriEnv } from "../fontStore";
 import { uiText, useUiText } from "../localization/UiLanguageProvider";
+import { nativeErrorText } from "../localization/nativeErrorText";
 import { setUiMotion, useUiMotion } from "../motionPreference";
 import { readShareOptions, writeShareOptions } from "../share/shareOptions";
 import { readShelfPreferences, restoreShelfPreferences } from "../shelfView/preferences";
@@ -71,7 +72,7 @@ export function useSettingsBackupFlow(host: BackupHost) {
         setShelfNotice({ kind: "error", text: uiText(error instanceof RangeError ? "shelfSettings.backup.unsupported" : "shelfSettings.backup.invalid") });
       }
     } catch (error) {
-      setShelfNotice({ kind: "error", text: uiText("shelfSettings.backup.failed", { error: saveFileErrorMessage(error) }) });
+      setShelfNotice({ kind: "error", text: uiText("shelfSettings.backup.failed", { error: nativeErrorText(error) }) });
     } finally {
       setBusy(false);
     }
@@ -118,7 +119,7 @@ export function useSettingsBackupFlow(host: BackupHost) {
           : { kind: "ok", text: uiText("shelfSettings.backup.exported") });
       }
     } catch (error) {
-      setShelfNotice({ kind: "error", text: uiText("shelfSettings.backup.failed", { error: saveFileErrorMessage(error) }) });
+      setShelfNotice({ kind: "error", text: uiText("shelfSettings.backup.failed", { error: nativeErrorText(error) }) });
     } finally {
       setBusy(false);
       setPending(null);

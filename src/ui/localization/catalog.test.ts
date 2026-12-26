@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { CATALOGS, EN_FILES, ZH_TW_FILES, en, zhCN, zhTW } from "./catalog";
 import { translate } from "./core";
 import { NATIVE_ERROR_KEYS, nativeErrorText } from "./nativeErrorText";
+import type { Translate } from "./UiLanguageProvider";
 
 const placeholders = (text: string) => [...text.matchAll(/\{(\w+)\}/g)].map((match) => match[1]).sort();
 
@@ -141,11 +142,24 @@ describe("UI message catalogs", () => {
     ] as const) {
       expect(messages["readerMisc.bookEnd"]).toBeTruthy();
       expect(messages["readerMisc.bookEnd.hint"]).toBeTruthy();
+      const t: Translate = (key, ...args) => translate(locale, key, ...args);
       for (const [code, key] of Object.entries(NATIVE_ERROR_KEYS)) {
         const message = messages[key];
         expect(message, `${locale}: ${key}`).toBeTruthy();
-        expect(nativeErrorText({ code, message: "raw native detail" }, (key, ...args) => translate(locale, key, ...args))).toBe(message);
+        expect(nativeErrorText({ code, message: "raw native detail" }, t)).toBe(message);
       }
+      expect(nativeErrorText({ code: "commit_failed" }, t)).toBe(messages["common.error.commitFailed"]);
+      expect(nativeErrorText({ code: "invalid_request" }, t)).toBe(messages["common.error.invalidRequest"]);
+      expect(nativeErrorText({ code: "stale-basis" }, t)).toBe(messages["common.error.staleState"]);
+      expect(nativeErrorText({ code: "invalid-entity" }, t)).toBe(messages["common.error.invalidData"]);
+      expect(nativeErrorText("storage-error: raw sqlite detail", t)).toBe(messages["common.error.storage"]);
+      expect(nativeErrorText("invalid-data：fontSizePx out of range", t)).toBe(messages["common.error.invalidData"]);
+      expect(nativeErrorText({ code: "unknown", message: "invalid-entity：missing binding" }, t)).toBe(
+        messages["common.error.invalidData"],
+      );
+      expect(nativeErrorText(new Error("storage_error: raw sqlite detail"), t)).toBe(messages["common.error.storage"]);
+      const wrapped = Object.assign(new Error("mobi.disabled: detail"), { code: "unknown" });
+      expect(nativeErrorText(wrapped, t)).toBe(messages["notice.kindle.mobiDisabled"]);
     }
     expect(nativeErrorText("busy")).toBe(zhCN["common.error.busy"]);
     expect(nativeErrorText({ code: "unknown", message: "Specific detail" })).toBe("Specific detail");

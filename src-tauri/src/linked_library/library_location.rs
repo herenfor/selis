@@ -155,11 +155,8 @@ impl Journal {
         if paths_overlap(&resolved(&source)?, &resolved(&target)?) {
             return Err(io_error("迁移日志的源和目标重叠，未删除任何文件"));
         }
-        let stage = target.with_file_name(format!(
-            "{}.moving-{}",
-            target.file_name().unwrap().to_string_lossy(),
-            self.job_id
-        ));
+        let name = target.file_name().ok_or_else(|| io_error("书库目标目录无效"))?;
+        let stage = target.with_file_name(format!("{}.moving-{}", name.to_string_lossy(), self.job_id));
         Ok((source, target, stage))
     }
 }
@@ -724,9 +721,10 @@ fn run_at(
         });
     }
     let (_, _, stage) = journal.paths(root)?;
+    let parent = stage.parent().ok_or_else(|| io_error("书库暂存目录无效"))?;
     write_journal(root, &journal)?;
     let prepare = (|| {
-        fs::create_dir_all(stage.parent().unwrap()).map_err(|e| io_error(e.to_string()))?;
+        fs::create_dir_all(parent).map_err(|e| io_error(e.to_string()))?;
         fs::create_dir(&stage).map_err(|e| io_error(e.to_string()))?;
         let mut owner = OpenOptions::new()
             .write(true)
@@ -992,7 +990,7 @@ pub async fn linked_library_location_start(
     .map_err(|e| io_error(e.to_string()))?
 }
 #[tauri::command]
-pub fn linked_library_location_cancel(app: AppHandle, job_id: String) -> Result<LocationCancel> {
+pub async fn linked_library_location_cancel(app: AppHandle, job_id: String) -> Result<LocationCancel> {
     let state = app.state::<LibraryLocationState>();
     let slot = state.0.lock().map_err(|_| busy())?;
     let status = match slot

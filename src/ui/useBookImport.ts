@@ -4,7 +4,7 @@ import { bookFileExtension, bookPickerExtensions, nativeOnlyBookName } from "./b
 import { kindleFailureIsFileProblem, kindleFailureNotice, kindleImportFailureKind } from "./kindleFormatNotice";
 import { useCallback, useEffect, useRef, useState, type Dispatch, type MutableRefObject, type RefObject, type SetStateAction } from "react";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
-import { disposeBook, DrmError } from "../core/book";
+import { disposeBook } from "../core/book";
 import type { DirectoryImportPort } from "../core/folderImport/contract";
 import type { NativeDirectorySource } from "../platform/directoryImportBridge";
 import type { RuntimeCapabilities } from "../platform/runtimeCapabilities";
@@ -19,6 +19,7 @@ import { formatImportNotice, findDuplicateEntry, mergeShelfEntries, sha256Hex, t
 import { liveFolderName, planImportIntoFolder, type ImportedBookRef } from "./importIntoFolder";
 import { bookOpenErrorMessage } from "./bookOpenFailure";
 import { uiText, uiPlural } from "./localization/UiLanguageProvider";
+import { nativeErrorText } from "./localization/nativeErrorText";
 import type { NativeImportCancelState } from "./NativeImportPanel";
 import { createNativeDirectoryImportPort, createWebDirectoryImportPort, supportsWebDirectoryPicker } from "./folderImport";
 import type { LibraryOrganization } from "./libraryOrganization";
@@ -241,7 +242,8 @@ export function useBookImport({
               cancelledCount += 1;
               continue;
             }
-            const error = kindle ? kindleFailureNotice(kindle).text : item.error || uiText("notice.import.failedShort");
+            const error = kindle ? kindleFailureNotice(kindle).text
+              : item.error ? nativeErrorText(item.error) : uiText("notice.import.failedShort");
             failed.push(uiText("notice.import.itemFailed", { name: fileName, error }));
             continue;
           }
@@ -331,10 +333,7 @@ export function useBookImport({
               }
             } finally { disposeBook(b); }
           } catch (error) {
-            const message = error instanceof Error ? error.message : String(error);
-            failed.push(
-              uiText("notice.import.itemFailed", { name: fileName, error: error instanceof DrmError ? error.message : message })
-            );
+            failed.push(uiText("notice.import.itemFailed", { name: fileName, error: nativeErrorText(error) }));
           }
         }
       }
@@ -393,7 +392,7 @@ export function useBookImport({
       return accepted;
     } catch (error) {
       if (getShelfStore() === store) {
-        setShelfNotice({ kind: "error", text: uiText("notice.import.failed", { error: String(error) }) });
+        setShelfNotice({ kind: "error", text: uiText("notice.import.failed", { error: nativeErrorText(error) }) });
       }
       return [];
     } finally {
@@ -458,7 +457,7 @@ export function useBookImport({
         }
       }
       if (!options.silentError) {
-        setShelfNotice({ kind: "error", text: uiText("notice.import.failed", { error: nativeError.message }) });
+        setShelfNotice({ kind: "error", text: uiText("notice.import.failed", { error: nativeErrorText(error) }) });
       }
       return null;
     } finally {
@@ -487,7 +486,8 @@ export function useBookImport({
       const label = document ? documentLabel(document) : uiText("notice.nthBook", { n: item.inputIndex + 1 });
       const kindle = item.status === "failed" ? kindleImportFailureKind(item.error) : null;
       if (item.status === "failed" && kindle !== "cancelled") {
-        const error = kindle ? kindleFailureNotice(kindle).text : item.error || uiText("notice.import.failedShort");
+        const error = kindle ? kindleFailureNotice(kindle).text
+          : item.error ? nativeErrorText(item.error) : uiText("notice.import.failedShort");
         const reason = uiText("notice.import.itemFailed", { name: label, error });
         failed.push(reason);
         // Copying cannot fix an encrypted, unsupported, damaged or oversized book.
@@ -568,7 +568,7 @@ export function useBookImport({
           : previous
       ));
     } catch (error) {
-      setShelfNotice({ kind: "error", text: uiText("notice.import.cancelFailed", { error: String(error) }) });
+      setShelfNotice({ kind: "error", text: uiText("notice.import.cancelFailed", { error: nativeErrorText(error) }) });
       setNativeImport((previous) => (
         previous && previous.requestId === current.requestId
           ? { ...previous, cancelState: "idle" }
@@ -631,7 +631,7 @@ export function useBookImport({
         text: cancelled
           ? uiText("notice.reimport.cancelled", { title: entry.title })
           // A reconnect names the native reason (mismatch, lost permission, …) instead of assuming a mismatch.
-          : relink && reason ? uiText("notice.reimport.relinkFailed", { title: entry.title, error: reason })
+          : relink && reason ? uiText("notice.reimport.relinkFailed", { title: entry.title, error: nativeErrorText(reason) })
           : uiText("notice.reimport.mismatch", { title: entry.title }),
       });
       return null;
@@ -685,7 +685,7 @@ export function useBookImport({
           });
         }
       } catch (error) {
-        setShelfNotice({ kind: "error", text: uiText("notice.picker.failed", { error: String(error) }) });
+        setShelfNotice({ kind: "error", text: uiText("notice.picker.failed", { error: nativeErrorText(error) }) });
       }
       return;
     }
@@ -707,7 +707,7 @@ export function useBookImport({
         target,
       );
     } catch (error) {
-      setShelfNotice({ kind: "error", text: uiText("notice.picker.failed", { error: String(error) }) });
+      setShelfNotice({ kind: "error", text: uiText("notice.picker.failed", { error: nativeErrorText(error) }) });
     }
   }, [applyNativeImportBatch, fileInputRef, handleImportSources, isTauriEnv, nativeImportRef, runNativeDocumentImport, runtime.platform, setShelfNotice]);
 
@@ -818,7 +818,7 @@ export function useFolderImport({
       });
     } catch (error) {
       if (nativeImportRef.current === FOLDER_IMPORT_SLOT) nativeImportRef.current = null;
-      setShelfNotice({ kind: "error", text: uiText("notice.folderImport.openFailed", { error: String(error) }) });
+      setShelfNotice({ kind: "error", text: uiText("notice.folderImport.openFailed", { error: nativeErrorText(error) }) });
     }
   }, [importContextRef, isTauriEnv, lanSaveActiveRef, nativeImportRef, organizationBusyRef, saveFileJobStateRef,
     saveFileLaunchRef, setFolderImport, setShelfNotice, shelfBusyRef]);

@@ -97,11 +97,11 @@ fn annotation_id(book: &str, hash: &str, kind: &str, key: &str) -> PortableResul
         digest.update(part.as_bytes());
         digest.update([0]);
     }
-    let mut bytes: [u8; 16] = digest.finalize()[..16].try_into().unwrap();
+    let mut bytes = digest.finalize();
     // UUID v8: application-defined SHA-256 identity, not a foreign device ID.
     bytes[6] = (bytes[6] & 15) | 0x80;
     bytes[8] = (bytes[8] & 63) | 0x80;
-    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    let hex = crate::digest_hex::encode(&bytes[..16]);
     Ok(format!(
         "{}-{}-{}-{}-{}",
         &hex[..8],
@@ -340,7 +340,7 @@ impl PortableStore {
                 }
             }
             macro_rules! append {
-                ($items:expr, $kind:literal, $validate:path, $load:path, $save:path, $count:ident) => {
+                ($items:expr, $kind:literal, $value:ty, $validate:path, $count:ident) => {
                     for item in $items {
                         if cancelled() {
                             return Err(import_error("cancelled", "迁入已取消"));
@@ -352,7 +352,7 @@ impl PortableStore {
                             $kind,
                             &item.source_key,
                         )?;
-                        if $load(&transaction, &book.book_hash, &id)?.is_some() {
+                        if load_annotation_row::<$value>(&transaction, $kind, &book.book_hash, &id)?.is_some() {
                             outcome.skipped_existing += 1;
                             continue;
                         }
@@ -368,8 +368,9 @@ impl PortableStore {
                             item.value.clone(),
                             now,
                         )?;
-                        $save(
+                        save_annotation_row(
                             &transaction,
+                            $kind,
                             &book.book_hash,
                             &id,
                             &Annotation {
@@ -386,17 +387,15 @@ impl PortableStore {
             append!(
                 &book.bookmarks,
                 "bookmark",
+                BookmarkValue,
                 dto::validate_bookmark,
-                load_bookmark_row,
-                save_bookmark_row,
                 bookmarks_added
             );
             append!(
                 &book.notes,
                 "note",
+                NoteValue,
                 dto::validate_note,
-                load_note_row,
-                save_note_row,
                 notes_added
             );
             if book_changed {
