@@ -19,7 +19,7 @@ const RUNTIME_VARIABLES = new Set(["--font-reading", "--reader-fill-height"]);
 
 /** Per-file ceilings, not targets. Unlisted stylesheets start at zero. */
 const IMPORTANT_BUDGET: Record<string, number> = {
-  "../styles.css": 49,
+  "../styles.css": 7,
   "../ui/aaPopover.css": 4,
   "../ui/bookmarkRibbons.css": 2,
   "../ui/controls/dropdownMotion.css": 5, // Reserved for UI polish batch 1.
@@ -29,6 +29,10 @@ const IMPORTANT_BUDGET: Record<string, number> = {
   "../ui/shelfDrag.css": 1,
   "../ui/shelfView/shelfResumeStage.css": 1,
   "../ui/sidebarDrawer.css": 2,
+  "../ui/styles/readerAnnotations.css": 1,
+  "../ui/styles/readerPanels.css": 18,
+  "../ui/styles/readerSearch.css": 3,
+  "../ui/styles/readerStage.css": 16,
   "../ui/themeBackground/themeBackground.css": 2,
   "../ui/themeTransition.css": 6,
   "../ui/titleBar.css": 6,
@@ -37,7 +41,7 @@ const IMPORTANT_BUDGET: Record<string, number> = {
 
 const RAW_HEX_BUDGET: Record<string, number> = {
   "../features/shelf/whatsNew/whatsNew.css": 1,
-  "../styles.css": 63,
+  "../styles.css": 39,
   "../ui/aaPopover.css": 4,
   "../ui/aboutInfo.css": 2,
   "../ui/appUpdate/appUpdate.css": 2,

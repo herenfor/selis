@@ -1,3 +1,7 @@
+import "./ui/styles/readerStage.css";
+import "./ui/styles/readerAnnotations.css";
+import "./ui/styles/readerPanels.css";
+import "./ui/styles/readerSearch.css";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { linearChapterTotal } from "./core/book";
 import { isThemeBackgroundActiveForView } from "./config/customThemeBackground";
@@ -7,23 +11,14 @@ import type { ChapterState } from "./render/paginator";
 import { getRuntimeCapabilities } from "./platform/runtimeCapabilities";
 import { useReadingProgressState } from "./features/reader-runtime/readingProgressController";
 import type { ProgressFlushReason } from "./features/reader-runtime/readingProgressStore";
-import {
-  toPersistedReaderAnchor,
-  type AppPhase,
-  type PortableProgressChoiceCandidate,
-  type ReaderHistoryPosition,
-} from "./features/reader-runtime/portableProgressHelpers";
+import { toPersistedReaderAnchor, type AppPhase, type PortableProgressChoiceCandidate, type ReaderHistoryPosition } from "./features/reader-runtime/portableProgressHelpers";
 import { navigationFragment } from "./features/reader-navigation/navigationCommand";
 import { useChapterNavigationState } from "./features/reader-navigation/useChapterNavigationState";
 import { useReaderChromeRuntime } from "./features/reader-runtime/useReaderChromeRuntime";
 import { useReaderDisplayPreferences } from "./features/reader-runtime/useReaderDisplayPreferences";
 import { useChapterCountAndAxis } from "./features/reader-runtime/useChapterCountAndAxis";
 import { useReaderAnnotations } from "./features/reader-runtime/useReaderAnnotations";
-import {
-  useReaderSearchControllerWiring,
-  useReaderSearchSessionEffects,
-  useReaderSearchStateCore,
-} from "./features/reader-runtime/useReaderSearchWorkspace";
+import { useReaderSearchControllerWiring, useReaderSearchSessionEffects, useReaderSearchStateCore } from "./features/reader-runtime/useReaderSearchWorkspace";
 import { useReaderSessionLifecycle } from "./features/reader-runtime/useReaderSessionLifecycle";
 import { useReaderInteractionControls } from "./features/reader-runtime/useReaderInteractionControls";
 import { useAppLifecyclePersistence } from "./features/reader-runtime/useAppLifecyclePersistence";
@@ -62,6 +57,29 @@ import { useShelfWhatsNew } from "./features/shelf/whatsNew/useShelfWhatsNew";
 import "./ui/readerDisplaySettings.css";
 import "./ui/themeTransition.css";
 
+interface ShelfLookupCache { entries: readonly ShelfEntry[]; byId: Map<string, ShelfEntry>; revision: number; signature: string }
+
+function syncShelfLookupCache(cache: ShelfLookupCache, next: readonly ShelfEntry[]): ShelfLookupCache {
+  const prev = cache.entries;
+  if (prev === next) return cache;
+  let indexChanged = false;
+  let orderChanged = prev.length !== next.length;
+  for (let i = 0; !orderChanged && i < next.length; i += 1) {
+    const before = prev[i], after = next[i];
+    if (before === after) continue;
+    if (before.id !== after.id) { orderChanged = true; break; }
+    cache.byId.set(after.id, after);
+    if (before.contentHash !== after.contentHash || (before.available === false) !== (after.available === false)) indexChanged = true;
+  }
+  if (orderChanged) {
+    cache.byId = new Map(next.map((entry) => [entry.id, entry]));
+    indexChanged = true;
+  }
+  cache.entries = next;
+  if (indexChanged) cache.signature = String((cache.revision += 1));
+  return cache;
+}
+
 export default function App({ savedSettings }: { savedSettings: SavedSettings }) {
   const { t } = useUiText();
   const runtime = getRuntimeCapabilities();
@@ -74,8 +92,7 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
 
   // ---- 顶层核心会话与视图状态 ----
   const [view, setView] = useState<"shelf" | "reader">("shelf");
-  const viewRef = useRef(view);
-  viewRef.current = view;
+  const viewRef = useRef(view); viewRef.current = view;
   const shelfReturn = useShelfReturn(view);
   const [phase, setPhase] = useState<AppPhase>({ phase: "idle" });
   const bookSession = useBookSession();
@@ -88,11 +105,9 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
 
   const chapterNav = useChapterNavigationState();
   const { spineIndex, spineIndexRef } = chapterNav;
-  const readingModeRef = useRef(settings.readingMode);
-  readingModeRef.current = settings.readingMode;
+  const readingModeRef = useRef(settings.readingMode); readingModeRef.current = settings.readingMode;
   const [currentShelfId, setCurrentShelfId] = useState<string | null>(null);
-  const currentShelfIdRef = useRef<string | null>(null);
-  currentShelfIdRef.current = currentShelfId;
+  const currentShelfIdRef = useRef<string | null>(null); currentShelfIdRef.current = currentShelfId;
   const [runtimeIssues, setRuntimeIssues] = useState<string[]>([]);
   const [diagText, setDiagText] = useState<string | null>(null);
   const preciseRequestRef = useRef(0);
@@ -101,27 +116,22 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
   const [fontNativeDragActive, setFontNativeDragActive] = useState(false);
 
   const [readerToolsVisible, setReaderToolsVisible] = useState(true);
-  const readerToolsVisibleRef = useRef(readerToolsVisible);
-  readerToolsVisibleRef.current = readerToolsVisible;
-  const mobileChromeRef = useRef(mobileChrome);
-  mobileChromeRef.current = mobileChrome;
+  const readerToolsVisibleRef = useRef(readerToolsVisible); readerToolsVisibleRef.current = readerToolsVisible;
+  const mobileChromeRef = useRef(mobileChrome); mobileChromeRef.current = mobileChrome;
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const byokAi = useByokAiReaderUi();
   const tts = useTtsPanelState(view);
 
   const [foreground, setForeground] = useReaderForegroundState();
-  const foregroundRef = useRef<ReaderForeground>({ kind: "none" });
-  foregroundRef.current = foreground;
+  const foregroundRef = useRef<ReaderForeground>({ kind: "none" }); foregroundRef.current = foreground;
   const overlayHoverRef = useRef(false);
   const noteComposerDirtyRef = useRef(false);
   const activeNoteEditContextRef = useNoteEditRef();
   const noteBusyState = useNoteBusyState();
   const surfaces = readerForegroundSurfaces(foreground);
   const foregroundActions = useReaderForeground({
-    foregroundRef, setForeground, overlayHoverRef,
-    reader: () => readerRef.current,
-    beforeOpenComposer: (draft) => replaceNoteEditContext(draft, activeNoteEditContextRef),
-    noteComposerDirtyRef,
+    foregroundRef, setForeground, overlayHoverRef, reader: () => readerRef.current,
+    beforeOpenComposer: (draft) => replaceNoteEditContext(draft, activeNoteEditContextRef), noteComposerDirtyRef,
   });
 
   const [readerHistory, setReaderHistory] = useState<ReaderNavigationHistory>(emptyReaderNavigationHistory);
@@ -148,10 +158,13 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
   const shelfEntriesRef = useRef<ShelfEntry[]>([]);
   shelfEntriesRef.current = shelfState.shelfEntries;
   const { contentHashByIdRef, entryByContentHashRef } = useShelfContentHashes(shelfState.shelfEntries);
-  const libraryIndexSignature = useMemo(
-    () => shelfState.shelfEntries.map((e) => `${e.id}:${e.contentHash ?? ""}:${e.available === false ? 0 : 1}`).join("|"),
+  const shelfLookupRef = useRef<ShelfLookupCache>({ entries: [], byId: new Map(), revision: 0, signature: "0" });
+  const shelfLookup = useMemo(
+    () => syncShelfLookupCache(shelfLookupRef.current, shelfState.shelfEntries),
     [shelfState.shelfEntries],
   );
+  const libraryIndexSignature = shelfLookup.signature;
+  const currentShelfEntry = currentShelfId !== null ? (shelfLookup.byId.get(currentShelfId) ?? null) : null;
   const progressRuntime = useProgressRuntime({ contentHashByIdRef, shelfEntriesRef, sessionGenerationRef });
   const ready = phase.phase === "ready" && book !== null && server !== null;
 
@@ -162,7 +175,7 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
   const chrome = useReaderChromeRuntime({
     appRootRef, runtime, responsive, mobileChrome, phoneChrome, view, viewRef, book, bookRef, bookKey,
     server, serverRef, currentShelfId, spineIndex, settings, setSettings, settingsActions, uiScale,
-    contentHash: shelfState.shelfEntries.find(entry => entry.id === currentShelfId)?.contentHash,
+    contentHash: currentShelfEntry?.contentHash,
     chapterShellState, progressStore, foreground, foregroundRef, setForeground,
     openPanel: foregroundActions.openPanel, closeForeground: foregroundActions.closeForeground,
     requestCloseForeground: foregroundActions.requestCloseForeground,
@@ -385,25 +398,16 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
   const activeCustomTheme = displayPrefs.customThemes.activeTheme ?? null;
   const activeBgMedia = spaces.activeLetter === null ? activeCustomTheme?.backgroundMedia : undefined;
   const bgViewActive = isThemeBackgroundActiveForView(activeBgMedia, view);
-  const currentShelfEntry = useMemo(
-    () => shelfState.shelfEntries.find((entry) => entry.id === currentShelfId) ?? null,
-    [shelfState.shelfEntries, currentShelfId],
-  );
 
   return (
     <div
-      ref={appRootRef}
-      data-drop-label={shelfImports.dragActive ? shelfImports.dropLabel : undefined}
+      ref={appRootRef} data-drop-label={shelfImports.dragActive ? shelfImports.dropLabel : undefined}
       className={`app${shelfImports.dragActive ? " drag-active" : ""}${shelfImports.dragActive && shelfImports.dropFolderId ? " drag-to-folder" : ""}${chrome.isFullscreen ? " is-fullscreen" : ""}${chrome.isDockedSidebarVisible ? ` has-docked-sidebar docked-side-${chrome.sidebarSide}` : ""}${chrome.dockResizing ? " is-dock-resizing" : ""}${chrome.isDockedSearch ? " has-docked-search" : ""}`}
-      data-platform={runtime.platform}
-      data-shell={runtime.shell}
-      data-layout={responsive.layout}
-      data-touch-ui={responsive.touchUi ? "true" : undefined}
-      data-mobile-chrome={mobileChrome ? "true" : undefined}
+      data-platform={runtime.platform} data-shell={runtime.shell} data-layout={responsive.layout}
+      data-touch-ui={responsive.touchUi ? "true" : undefined} data-mobile-chrome={mobileChrome ? "true" : undefined}
       data-mobile-reader={mobileChrome && view === "reader" ? "true" : undefined}
       data-tools-visible={mobileChrome && view === "reader" ? String(readerToolsVisible) : undefined}
-      data-theme={displayPrefs.appThemeAttributes.theme}
-      data-tone={displayPrefs.appThemeAttributes.tone}
+      data-theme={displayPrefs.appThemeAttributes.theme} data-tone={displayPrefs.appThemeAttributes.tone}
       data-shelf-bg-media={view === "shelf" && bgViewActive ? "true" : undefined}
       data-reader-bg-media={view === "reader" && bgViewActive ? "true" : undefined}
       style={{
@@ -420,24 +424,16 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
         chapterTitle={view === "reader" && ready ? countsAndAxis.chapterBaseLabel : undefined}
         progressStore={view === "reader" && ready ? progressStore : undefined}
         onBackToShelf={spaces.activeLetter ? spaces.readingLetter.closeLetter : view === "reader" ? session.handleBackToShelf : undefined}
-        extraActions={spaces.activeLetter?.isPreview ? (
-          <ReadingLetterPreviewSwitch letter={spaces.activeLetter} onSelect={spaces.readingLetter.switchPreviewMode} />
-        ) : undefined}
+        extraActions={spaces.activeLetter?.isPreview ? <ReadingLetterPreviewSwitch letter={spaces.activeLetter} onSelect={spaces.readingLetter.switchPreviewMode} /> : undefined}
         readerTabs={view === "reader" ? session.readerTabStrip : undefined}
-        onToggleSidebar={view === "reader" ? chrome.handleToggleSidebar : undefined}
-        sidebarOpen={view === "reader" && chrome.isSidebarOpen}
-        mobileCompact={phoneChrome || (mobileChrome && !runtime.hasDesktopWindowChrome)}
-        toolsVisible={spaces.activeLetter ? true : readerToolsVisible}
-        onToggleAppearance={view === "reader" ? interactions.toggleAppearancePanel : undefined}
-        appearanceOpen={view === "reader" && surfaces.menuOpen}
-        onOpenSearch={view === "reader" && ready && !book!.fixedLayout ? interactions.toggleSearchPanel : undefined}
-        searchOpen={view === "reader" && surfaces.searchOpen}
-        isBookmarked={false}
-        onToggleBookmark={view === "reader" ? annotations.handleBookmarkButton : undefined}
+        onToggleSidebar={view === "reader" ? chrome.handleToggleSidebar : undefined} sidebarOpen={view === "reader" && chrome.isSidebarOpen}
+        mobileCompact={phoneChrome || (mobileChrome && !runtime.hasDesktopWindowChrome)} toolsVisible={spaces.activeLetter ? true : readerToolsVisible}
+        onToggleAppearance={view === "reader" ? interactions.toggleAppearancePanel : undefined} appearanceOpen={view === "reader" && surfaces.menuOpen}
+        onOpenSearch={view === "reader" && ready && !book!.fixedLayout ? interactions.toggleSearchPanel : undefined} searchOpen={view === "reader" && surfaces.searchOpen}
+        isBookmarked={false} onToggleBookmark={view === "reader" ? annotations.handleBookmarkButton : undefined}
         bookmarkSpread={view === "reader" && chapterShellState.status === "ready" && chapterShellState.mode !== "scroll" && chapterShellState.effectiveColumns === 2}
         bookmarkPagesOpen={view === "reader" && annotations.bookmarkPagesOpen}
-        zenMode={view === "reader" && !mobileChrome && chrome.readerZenMode}
-        onToggleZenMode={view === "reader" && !mobileChrome ? chrome.toggleZenMode : undefined}
+        zenMode={view === "reader" && !mobileChrome && chrome.readerZenMode} onToggleZenMode={view === "reader" && !mobileChrome ? chrome.toggleZenMode : undefined}
         progressPct={view === "reader" && ready ? bookSession.baselineProgressPctRef.current : undefined}
         chapterIndex={view === "reader" && ready && countsAndAxis.linearChapter !== null ? countsAndAxis.linearChapter - 1 : undefined}
         totalChapters={view === "reader" && ready ? linearChapterTotal(countsAndAxis.spineLinear) : undefined}
