@@ -565,5 +565,23 @@ describe("Zen UI SidebarDrawer 组件与交互契约（Packet B）", () => {
         await dom.dispose();
       }
     });
+
+    it("renders the GPU sliding pill indicator synced with the active tab index", async () => {
+      const { dom, render } = setup();
+      try {
+        await render({ activeTab: "toc" });
+        const tabs = dom.container.querySelector(".sidebar-tabs") as HTMLElement;
+        expect(tabs.querySelector(".sidebar-tab-pill")).not.toBeNull();
+        expect(tabs.style.getPropertyValue("--sidebar-tab-index")).toBe("0");
+
+        await render({ activeTab: "bookmarks" });
+        expect(tabs.style.getPropertyValue("--sidebar-tab-index")).toBe("1");
+
+        await render({ activeTab: "notes" });
+        expect(tabs.style.getPropertyValue("--sidebar-tab-index")).toBe("2");
+      } finally {
+        await dom.dispose();
+      }
+    });
   });
 });

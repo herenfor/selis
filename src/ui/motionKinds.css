@@ -30,6 +30,15 @@
   /* The dimmed layer behind a dialog or sheet. */
   --scrim-enter: motion-fade-in var(--scrim-in) var(--ease-standard) both;
   --scrim-exit: motion-fade-out var(--scrim-out) var(--ease-exit) forwards;
+  /* Horizontal sub-page navigation inside a stationary panel/sheet (Aa subpages). */
+  --subpage-push-enter: subpage-push-in var(--subpage-in) var(--ease-emphasized) both;
+  --subpage-push-exit: subpage-push-out var(--subpage-out) var(--ease-exit) forwards;
+  --subpage-pop-enter: subpage-pop-in var(--subpage-in) var(--ease-emphasized) both;
+  /* Native horizontal full-screen page push/pop (mobile Settings). */
+  --push-enter: page-push-in var(--push-in) var(--ease-emphasized) both;
+  --push-exit: page-push-out var(--push-out) var(--ease-standard) both;
+  --push-under-back: page-under-back var(--push-in) var(--ease-emphasized) both;
+  --push-under-forward: page-under-forward var(--push-out) var(--ease-standard) both;
 }
 
 @keyframes motion-fade-in {
@@ -97,6 +106,59 @@
 
 @keyframes page-step-forward {
   from { transform: scale(var(--page-under)); }
+}
+
+@keyframes subpage-push-in {
+  from {
+    opacity: 0;
+    transform: translate3d(var(--subpage-travel), 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes subpage-push-out {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(var(--subpage-travel), 0, 0);
+  }
+}
+
+@keyframes subpage-pop-in {
+  from {
+    opacity: 0;
+    transform: translate3d(calc(0px - var(--subpage-travel) * 0.55), 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes page-push-in {
+  from { transform: translate3d(100%, 0, 0); }
+  to { transform: translate3d(0, 0, 0); }
+}
+
+@keyframes page-push-out {
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(100%, 0, 0); }
+}
+
+@keyframes page-under-back {
+  from { transform: translate3d(0, 0, 0); opacity: 1; }
+  to { transform: translate3d(var(--push-under-travel), 0, 0); opacity: 0.9; }
+}
+
+@keyframes page-under-forward {
+  from { transform: translate3d(var(--push-under-travel), 0, 0); opacity: 0.9; }
+  to { transform: translate3d(0, 0, 0); opacity: 1; }
 }
 
 /* View transitions snapshot the whole window; the title bar keeps its place

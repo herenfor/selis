@@ -425,6 +425,7 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
   };
 
   const restoredTabsRef = useRef<Set<SidebarTab>>(new Set());
+  const tabPillRef = useRef<HTMLSpanElement>(null);
 
   useLayoutEffect(() => {
     restoredTabsRef.current.clear();
@@ -438,6 +439,17 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
       adjacentIndex => {
         const adjacentTab = SIDEBAR_TABS[adjacentIndex];
         if (adjacentTab) revealTabRef.current(adjacentTab);
+      },
+      progress => {
+        const pill = tabPillRef.current;
+        if (!pill) return;
+        if (progress === null) {
+          pill.style.removeProperty("transition");
+          pill.style.removeProperty("transform");
+          return;
+        }
+        pill.style.transition = "none";
+        pill.style.transform = `translate3d(${progress * 100}%, 0, 0)`;
       },
     );
     motionRef.current = binding.motion;
@@ -537,6 +549,7 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
 
   const tocCount = tocIndex.entries.length;
   const locateLabel = t("sidebar.toc.locate");
+  const activeTabIndex = Math.max(0, SIDEBAR_TABS.indexOf(activeTab));
 
   return (
     <>
@@ -560,8 +573,14 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
       >
         {/* 抽屉顶栏：Segmented Tabs + Pin + 关闭 */}
         <div className="sidebar-header">
-          <div className="sidebar-tabs" role="tablist" aria-label={t("sidebar.drawer")}
-            onKeyDown={(event) => navigateByArrow(event, '[role="tab"]')?.click()}>
+          <div
+            className="sidebar-tabs"
+            role="tablist"
+            aria-label={t("sidebar.drawer")}
+            style={{ "--sidebar-tab-index": activeTabIndex } as React.CSSProperties}
+            onKeyDown={(event) => navigateByArrow(event, '[role="tab"]')?.click()}
+          >
+            <span ref={tabPillRef} className="sidebar-tab-pill" aria-hidden="true" />
             <button
               type="button"
               role="tab"

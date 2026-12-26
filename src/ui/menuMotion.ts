@@ -2,8 +2,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 export {
   DIALOG_CLOSE_MS,
   POPOVER_CLOSE_MS,
+  PUSH_CLOSE_MS,
+  SUBPAGE_CLOSE_MS,
   dialogCloseMs,
   popoverCloseMs,
+  pushCloseMs,
+  subpageCloseMs,
   useExitValue,
   type ExitValueState,
 } from "../features/reader-chrome/exitPresence";

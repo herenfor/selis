@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState, useCallback, useRef } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getRuntimeCapabilities } from "../platform/runtimeCapabilities";
-import { PinIcon, SparklesIcon } from "./readerIcons";
+import { PinIcon, ReaderBarContentsIcon, SparklesIcon } from "./readerIcons";
 import { isComposingKey } from "./keyboard";
 import { readScreenInsets } from "./screenInsets";
 import { ReaderTabStrip, type ReaderTabStripProps } from "./ReaderTabStrip";
@@ -403,11 +403,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
               aria-expanded={sidebarOpen}
               data-testid="titlebar-toc-btn"
             >
-              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <line x1="2" y1="4" x2="14" y2="4" />
-                <line x1="2" y1="8" x2="14" y2="8" />
-                <line x1="2" y1="12" x2="10" y2="12" />
-              </svg>
+              <ReaderBarContentsIcon size={15} />
               <span>{t("titlebar.toc")}</span>
             </button>
           )}

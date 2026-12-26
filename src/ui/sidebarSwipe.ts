@@ -108,8 +108,10 @@ export function installSidebarSwipe(
   onSelect: (index: number) => void,
   paneCount = 3,
   onRevealAdjacent?: (adjacentIndex: number) => void,
+  onDragProgress?: (progress: number | null) => void,
 ): { motion: SidebarSwipeMotion; dispose(): void } {
   let animation: Animation | undefined;
+  let draggingPill = false;
   const win = viewport.ownerDocument.defaultView!;
   const readPos = (): number => {
     const computed = win.getComputedStyle(track).transform;
@@ -119,7 +121,12 @@ export function installSidebarSwipe(
   const driver: SidebarMotionDriver = {
     read: readPos,
     stop: () => { animation?.cancel(); animation = undefined; },
-    write: position => { track.style.transform = `translate3d(${-position}px, 0, 0)`; },
+    write: position => {
+      track.style.transform = `translate3d(${-position}px, 0, 0)`;
+      if (draggingPill && onDragProgress && width > 0) {
+        onDragProgress(Math.max(0, Math.min(paneCount - 1, position / width)));
+      }
+    },
     animate: (position, done, velocityPxPerMs = 0) => {
       const fromPos = readPos();
       const fromX = -fromPos;
@@ -148,7 +155,13 @@ export function installSidebarSwipe(
   let revealedDir = 0;
   let suppressClick = false;
   const point = (touch: Touch) => ({ x: touch.clientX, y: touch.clientY });
-  const reset = () => { start = undefined; ticket = undefined; dx = 0; revealedDir = 0; velocityTracker.reset(); };
+  const reset = () => {
+    if (draggingPill) {
+      draggingPill = false;
+      onDragProgress?.(null);
+    }
+    start = undefined; ticket = undefined; dx = 0; revealedDir = 0; velocityTracker.reset();
+  };
   const onStart = (event: TouchEvent) => {
     if (ticket !== undefined) motion.end(ticket, dx, true);
     reset(); suppressClick = false;
@@ -168,6 +181,7 @@ export function installSidebarSwipe(
       if (Math.abs(dy) > 8 && Math.abs(dy) > Math.abs(dx) * 1.2) { reset(); return; }
       if (Math.abs(dx) < 8 || Math.abs(dx) <= Math.abs(dy) * 1.2) return;
       ticket = motion.begin();
+      draggingPill = true;
     }
     const dir = dx < 0 ? 1 : -1;
     if (dir !== revealedDir) {
@@ -189,11 +203,22 @@ export function installSidebarSwipe(
       }
       const releaseVelocity = velocityTracker.velocity(event.timeStamp);
       motion.move(ticket, dx);
+      if (draggingPill) {
+        draggingPill = false;
+        onDragProgress?.(null);
+      }
       motion.end(ticket, dx, false, releaseVelocity);
     }
     reset();
   };
-  const onCancel = () => { if (ticket !== undefined) motion.end(ticket, dx, true); reset(); };
+  const onCancel = () => {
+    if (draggingPill) {
+      draggingPill = false;
+      onDragProgress?.(null);
+    }
+    if (ticket !== undefined) motion.end(ticket, dx, true);
+    reset();
+  };
   const onClick = (event: Event) => {
     // A horizontal drag, including a boundary bounce, must not open a chapter/bookmark/note.
     if (suppressClick) { suppressClick = false; event.preventDefault(); event.stopImmediatePropagation(); }

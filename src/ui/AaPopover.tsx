@@ -343,11 +343,19 @@ export const AaPopover = React.memo(function AaPopover({
   const [advancedOpen, setAdvancedOpen] = useState(readAdvancedOpen);
   // The theme editor replaces the page in place, like the font sub-page.
   const [editingThemeId, setEditingThemeId] = useState<string | null>(null);
+  const [themeSubpageReturn, setThemeSubpageReturn] = useState(false);
   const editingIndex = editingThemeId && customThemes ? customThemes.themes.findIndex((item) => item.id === editingThemeId) : -1;
   const editingTheme = editingIndex >= 0 ? customThemes!.themes[editingIndex] : null;
   useEffect(() => {
-    if (!open) setEditingThemeId(null);
+    if (!open) {
+      setEditingThemeId(null);
+      setThemeSubpageReturn(false);
+    }
   }, [open]);
+  const closeThemeEditor = () => {
+    setThemeSubpageReturn(true);
+    setEditingThemeId(null);
+  };
   const { isClosing, requestClose } = useMenuClose(onClose, open);
   const visible = open || isClosing;
   // The closed "detailed" warm-up draws Advanced open; it is not a choice the reader made.
@@ -547,7 +555,7 @@ export const AaPopover = React.memo(function AaPopover({
   // One scrolling page: themes, the two sub-pages, text, layout and turning,
   // Advanced (expands in place), reset, and two quiet links.
   const body = (
-    <div className="aa-page-body aa-main-body scrollbar-hidden" ref={bodyRef}>
+    <div className={`aa-page-body aa-main-body scrollbar-hidden${themeSubpageReturn ? " is-subpage-return" : ""}`} ref={bodyRef}>
       <ThemeCards value={theme} onChange={onThemeChange} label={t("aa.themes")}
         custom={customThemes} onEditCustom={setEditingThemeId} />
 
@@ -748,10 +756,10 @@ export const AaPopover = React.memo(function AaPopover({
           {editingTheme && customThemes ? (
             <div className="aa-page-body aa-theme-editor-body scrollbar-hidden">
               <CustomThemeEditor theme={editingTheme} index={editingIndex} controls={customThemes}
-                onDone={() => setEditingThemeId(null)}
+                onDone={closeThemeEditor}
                 head={(
                   <div className="aa-subpage-head">
-                    <button type="button" className="aa-back-btn" onClick={() => setEditingThemeId(null)} title={t("aa.back")} aria-label={t("aa.back")}>
+                    <button type="button" className="aa-back-btn" onClick={closeThemeEditor} title={t("aa.back")} aria-label={t("aa.back")}>
                       <ArrowLeftIcon size={14} />
                       <span>{t("aa.back.short")}</span>
                     </button>

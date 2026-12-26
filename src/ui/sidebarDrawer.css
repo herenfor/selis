@@ -184,35 +184,64 @@
   align-items: center;
   justify-content: space-between;
   box-sizing: border-box;
-  height: 40px;
+  height: 44px;
   padding: 0 10px 0 12px;
   border-bottom: var(--hairline) solid color-mix(in srgb, var(--panel-border) 45%, transparent);
   flex-shrink: 0;
   gap: 8px;
 }
 
-/* Segmented Tabs 分段控制器 */
+/* Segmented Tabs 分段控制器（纯 GPU 滑动胶囊指示器） */
 .sidebar-tabs {
-  display: inline-flex;
+  --sidebar-tab-index: 0;
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   align-items: center;
   min-width: 0;
   background: var(--ui-control-bg);
   padding: 2px;
   border-radius: var(--r-sm);
-  gap: 2px;
   flex: 1;
 }
 
+.sidebar-tab-pill {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 2px;
+  width: calc((100% - 4px) / 3);
+  border-radius: calc(var(--r-sm) - 2px);
+  background: var(--ui-control-selected);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08), 0 0 1px rgba(0, 0, 0, 0.06);
+  transform: translate3d(calc(var(--sidebar-tab-index, 0) * 100%), 0, 0);
+  transition: transform 220ms var(--ease-emphasized);
+  pointer-events: none;
+  will-change: transform;
+  z-index: 0;
+}
+
+:root[data-motion="reduced"] .sidebar-tab-pill {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-tab-pill {
+    transition: none;
+  }
+}
+
 .sidebar-tab {
-  flex: 1 1 auto;
+  position: relative;
+  z-index: 1;
   min-width: 0;
-  height: 24px;
-  line-height: 24px;
+  height: 28px;
+  line-height: 28px;
   padding: 0 6px;
   border: none;
   background: transparent;
   color: var(--muted);
-  font-size: var(--fs-caption);
+  font-size: var(--fs-body);
   font-weight: 500;
   /* 2px inside the r-sm track. */
   border-radius: calc(var(--r-sm) - 2px);
@@ -221,7 +250,7 @@
   text-align: center;
   overflow: hidden;
   text-overflow: ellipsis;
-  transition: background-color var(--ui-control) var(--ui-ease), color var(--ui-control) var(--ui-ease), box-shadow var(--ui-control) var(--ui-ease);
+  transition: color var(--ui-control) var(--ui-ease);
   white-space: nowrap;
 }
 
@@ -232,10 +261,9 @@
 }
 
 .sidebar-tab.active {
-  background: var(--ui-control-selected);
+  background: transparent;
   color: var(--fg);
   font-weight: 600;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08), 0 0 1px rgba(0, 0, 0, 0.06);
 }
 
 [data-tone="dark"] .sidebar-tab.active {

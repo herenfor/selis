@@ -497,12 +497,12 @@ export function SearchPanel(props: SearchPanelProps) {
 
   // Header/handle input by layout, decided when the press starts:
   // - docked (PC): nothing to drag;
-  // - phone bottom sheet: the shared sheet grip (pull down to close); the
-  //   panel's own native scrolling is never claimed;
-  // - centered panel (desktop window, touch wide screen): free move, as before.
+  // - mobile/touch chrome bottom sheet (phone & tablet): the shared sheet grip
+  //   (pull down to close); native result scrolling is never claimed;
+  // - centered panel (desktop floating): free move, as before.
   const panelRef = useRef<HTMLDivElement>(null);
   const backdropRef = useRef<HTMLDivElement>(null);
-  const isPhoneSheet = () => Boolean(panelRef.current?.closest('.app[data-mobile-chrome="true"][data-layout="compact"]'));
+  const isTouchSheet = () => Boolean(panelRef.current?.closest('.app[data-mobile-chrome="true"]'));
   const sheet = useSheetDrag({ sheetRef: panelRef, backdropRef, disabled: props.closing || props.docked, onDismiss: props.onClose });
 
   // P1-04: 桌面居中浮窗自由拖拽改走 ref 直写 transform，拖动全程 0 次 React 重渲染。
@@ -554,7 +554,7 @@ export function SearchPanel(props: SearchPanelProps) {
       const target = e.target as HTMLElement;
       // Taps on the close button or a field stay taps; capture would retarget their click.
       if (target.closest("button, input, select, textarea")) return;
-      if (isPhoneSheet()) {
+      if (isTouchSheet()) {
         headModeRef.current = "sheet";
         sheet.grip.onPointerDown(e);
         return;

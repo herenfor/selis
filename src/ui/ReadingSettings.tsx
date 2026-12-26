@@ -1,6 +1,6 @@
 import { TEXT_ENCODINGS } from "../core/documentFormats";
 import { useId, useMemo, useState, type ReactNode } from "react";
-import { useExitPresence } from "./menuMotion";
+import { menuCloseMs, pushCloseMs, useExitPresence } from "./menuMotion";
 import { useUiText } from "./localization/UiLanguageProvider";
 import { BookContentConsentDialog, type BookContentConsentKind } from "./BookContentConsentDialog";
 import { TAP_REGION_LABEL_KEYS } from "./localization/catalogs/tapRegions";
@@ -271,7 +271,7 @@ export interface ReaderReadingSettingsProps extends ReadingSettingsProps {
  */
 export function ReaderReadingSettings(props: ReaderReadingSettingsProps) {
   const { t } = useUiText();
-  const { present, closing } = useExitPresence(props.open);
+  const { present, closing } = useExitPresence(props.open, props.presentation === "page" ? pushCloseMs : menuCloseMs);
   if (!present) return null;
   const dialog = props.presentation === "dialog";
   const title = t("appUi.reading.title");

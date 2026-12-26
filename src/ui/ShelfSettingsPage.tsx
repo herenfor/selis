@@ -11,7 +11,7 @@ import { CacheStoragePanel } from "./CacheStoragePanel";
 import { LibraryLocationPanel } from "./LibraryLocationPanel";
 import { CloudSyncPanel, CloudSyncQuickAction, useCloudSyncRowDetail } from "./cloudSync/CloudSyncPanel";
 import { refreshCloudSyncStatus, useCloudSyncAttention } from "./cloudSync/cloudSyncStore";
-import { menuCloseMs, pageCloseMs, useExitPresence } from "./menuMotion";
+import { menuCloseMs, pushCloseMs, useExitPresence } from "./menuMotion";
 import { useUiMotion } from "./motionPreference";
 import { uiPlural, useUiText } from "./localization/UiLanguageProvider";
 import { nativeErrorText } from "./localization/nativeErrorText";
@@ -238,13 +238,13 @@ export function ShelfSettingsPage(props: ShelfSettingsPageProps) {
   const language = useUiLanguageChoice();
   const [uiMotion, setUiMotion] = useUiMotion();
   const capabilities = getRuntimeCapabilities();
-  const { present, closing } = useExitPresence(props.open, props.presentation === "page" ? pageCloseMs : menuCloseMs);
+  const { present, closing } = useExitPresence(props.open, props.presentation === "page" ? pushCloseMs : menuCloseMs);
   const dialog = props.presentation === "dialog";
   const [section, setSection] = useState<ShelfSettingsSection | null>(() => openingSection(dialog, props.initialSection));
-  // Touch: the sub page stays mounted while it lifts away; once one has been
+  // Touch: the sub page stays mounted while it slides out; once one has been
   // pushed, the home settles with the "returned" motion instead of replaying
   // its arrival.
-  const pushed = useExitPresence(!dialog && section !== null, pageCloseMs);
+  const pushed = useExitPresence(!dialog && section !== null, pushCloseMs);
   const lastSectionRef = useRef(section);
   if (section !== null) lastSectionRef.current = section;
   const [stacked, setStacked] = useState(false);

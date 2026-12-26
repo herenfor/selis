@@ -189,10 +189,9 @@ export function BookOpenIcon({ size = 19, className = "", ...props }: IconProps)
 }
 
 /**
- * Contents (open book) for the reader bottom bar. The bar's four marks share
- * one vertical band — ink from y 3.25 to 16.75 of the 20-unit box (stroke
- * included) — so their tops and bottoms line up; BookOpenIcon keeps its
- * taller shape for other uses.
+ * Overview (contents lines + bookmark ribbon) for the reader bar and titlebar.
+ * The bar's four marks share one vertical band — ink from y 3.25 to 16.75 of
+ * the 20-unit box (stroke included) — so their tops and bottoms line up.
  */
 export function ReaderBarContentsIcon({ size = 19, className = "", ...props }: IconProps) {
   return (
@@ -209,7 +208,10 @@ export function ReaderBarContentsIcon({ size = 19, className = "", ...props }: I
       aria-hidden="true"
       {...props}
     >
-      <path d="M2.5 6A2 2 0 0 1 4.5 4H9v10H4.5A2 2 0 0 0 2.5 16V6zM17.5 6A2 2 0 0 0 15.5 4H11v10h4.5a2 2 0 0 1 2 2V6z" />
+      <line x1="3" y1="5.25" x2="9.75" y2="5.25" />
+      <line x1="3" y1="10" x2="9.75" y2="10" />
+      <line x1="3" y1="14.75" x2="9.75" y2="14.75" />
+      <path d="M12.5 4.75a.75.75 0 0 1 .75-.75h3.25a.75.75 0 0 1 .75.75v10.95a.3.3 0 0 1-.48.24L14.88 14.4l-1.9 1.54a.3.3 0 0 1-.48-.24V4.75z" />
     </svg>
   );
 }

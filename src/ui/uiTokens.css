@@ -74,12 +74,22 @@
      Controls keep 1px borders; their selected states draw on them. */
   --hairline: 1px;
 
+  /* Unified bottom-sheet grabber pill */
+  --sheet-handle-w: 36px;
+  --sheet-handle-h: 4px;
+
   /* Full-screen pages (motionKinds.css): forward, a page arrives from
      --page-lift and the one beneath steps back to --page-under; back reverses. */
   --page-in: 320ms;
   --page-out: 240ms;
   --page-lift: 1.04;
   --page-under: 0.98;
+  --push-in: 280ms;
+  --push-out: 240ms;
+  --push-under-travel: -24%;
+  --subpage-in: 220ms;
+  --subpage-out: 180ms;
+  --subpage-travel: 28px;
 
   /* The other kinds (motionKinds.css); --motion-defer stays 0ms so entrances start immediately. */
   --motion-defer: 0ms;
@@ -129,6 +139,7 @@
   --ui-on-solid-accent: #ffffff;
   --ui-backdrop: rgba(0, 0, 0, 0.38);
   --ui-backdrop-light: rgba(0, 0, 0, 0.28);
+  --sheet-handle-bg: color-mix(in srgb, var(--fg) 22%, transparent);
 }
 
 .app[data-tone="dark"] {

@@ -66,10 +66,19 @@
   z-index: var(--z-ui-warmup); /* above the opening veil, which covers the warm-up */
 }
 
-/* Back from a sub-page (fonts, display): in place, no entrance. */
+/* Back from a sub-page (fonts, display): outer shell stays anchored, inner body pops smoothly in. */
 .aa-popover.is-resumed,
 .aa-popover-backdrop.is-resumed {
   animation: none !important;
+}
+
+.aa-popover.is-resumed .aa-main-body,
+.aa-main-body.is-subpage-return {
+  animation: var(--subpage-pop-enter);
+}
+
+.aa-theme-editor-body {
+  animation: var(--subpage-push-enter);
 }
 
 /* 控件行布局 */
@@ -325,10 +334,10 @@
 }
 
 .aa-sheet-handle {
-  width: 36px;
-  height: 5px;
-  border-radius: var(--r-xs);
-  background: color-mix(in srgb, var(--fg) 22%, transparent);
+  width: var(--sheet-handle-w);
+  height: var(--sheet-handle-h);
+  border-radius: var(--r-full);
+  background: var(--sheet-handle-bg);
 }
 
 .app[data-mobile-chrome="true"][data-layout="compact"] .aa-popover.is-closing {

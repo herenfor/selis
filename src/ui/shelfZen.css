@@ -3378,13 +3378,11 @@
   /* 遮罩上的手势只用来关闭，不滚动下面的书架。 */
   touch-action: none;
   animation: var(--scrim-enter);
-  transition: opacity var(--menu-close) ease;
 }
 
 .shelf-action-sheet-backdrop.is-closing {
-  opacity: 0;
   pointer-events: none;
-  animation: none;
+  animation: var(--scrim-exit);
 }
 
 .shelf-action-sheet {
@@ -3400,7 +3398,7 @@
   flex-direction: column;
   box-sizing: border-box;
   padding: 0 8px calc(10px + var(--safe-bottom));
-  border-radius: var(--r-lg) var(--r-lg) 0 0;
+  border-radius: var(--r-xl) var(--r-xl) 0 0;
   background: var(--panel-bg);
   color: var(--fg);
   box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.18);
@@ -3431,10 +3429,10 @@
 }
 
 .shelf-action-sheet-handle {
-  width: 36px;
-  height: 4px;
-  border-radius: var(--r-xs);
-  background: color-mix(in srgb, var(--fg) 22%, transparent);
+  width: var(--sheet-handle-w);
+  height: var(--sheet-handle-h);
+  border-radius: var(--r-full);
+  background: var(--sheet-handle-bg);
 }
 
 .shelf-action-sheet-head {
@@ -3521,7 +3519,7 @@
 }
 
 .shelf-action-sheet .shelf-action-item {
-  min-height: 52px;
+  min-height: 48px;
   padding: 0 14px;
   gap: 14px;
   border-radius: var(--r-md);

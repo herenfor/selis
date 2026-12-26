@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createReactDomHarness } from "../../test/reactDomHarness";
-import { dialogCloseMs, popoverCloseMs, useExitValue, type ExitValueState } from "./exitPresence";
+import { dialogCloseMs, popoverCloseMs, pushCloseMs, subpageCloseMs, useExitValue, type ExitValueState } from "./exitPresence";
 
 describe("exitPresence (P1-04)", () => {
   afterEach(() => {
@@ -12,6 +12,8 @@ describe("exitPresence (P1-04)", () => {
     vi.useFakeTimers();
     expect(popoverCloseMs()).toBe(120);
     expect(dialogCloseMs()).toBe(160);
+    expect(subpageCloseMs()).toBe(180);
+    expect(pushCloseMs()).toBe(240);
 
     let latest: ExitValueState<{ id: string }> = { value: null, closing: false };
     function Harness({ item, immediate = false }: { item: { id: string } | null; immediate?: boolean }) {

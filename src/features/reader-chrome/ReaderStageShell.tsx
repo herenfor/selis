@@ -48,7 +48,7 @@ import { NoteComposer } from "../../ui/NoteComposer";
 import { FootnotePop } from "../../ui/FootnotePop";
 import { PanelPaintWarmup, type PanelWarmStage } from "../../ui/panelPaintWarmup";
 import { BookStructureWarningBanner, BookStructureWarningDialog, type useBookStructureWarning } from "../../ui/bookStructure";
-import { dialogCloseMs, popoverCloseMs, useExitPresence, useExitValue } from "../../ui/menuMotion";
+import { dialogCloseMs, popoverCloseMs, subpageCloseMs, useExitPresence, useExitValue } from "../../ui/menuMotion";
 import { highlightAtSelection } from "../../ui/highlightModel";
 import { readSelectionSearchEngine, selectionSearchUrl } from "../../ui/selectionSearch";
 import { chapterLabelForIndex } from "../../ui/useBookmarksAndNotes";
@@ -508,6 +508,25 @@ export const ReaderStageShell = memo(function ReaderStageShell({
     </div>
   );
 
+  const liveMenuSubview: "display" | "fonts" | null =
+    !hasActiveLetter && view === "reader" && menuOpen
+      ? displaySettingsOpen
+        ? "display"
+        : fontSettingsOpen
+          ? "fonts"
+          : null
+      : null;
+  const menuSubviewExit = useExitValue(liveMenuSubview, subpageCloseMs);
+  const menuSubviewClosing = liveMenuSubview === null && menuSubviewExit.closing;
+  const activeMenuSubview =
+    menuOpen || menuSubviewClosing
+      ? menuSubviewExit.value
+      : warming("display")
+        ? "display"
+        : warming("fonts")
+          ? "fonts"
+          : null;
+
   return (
     <>
       {!hasActiveLetter && view === "reader" && (
@@ -519,11 +538,17 @@ export const ReaderStageShell = memo(function ReaderStageShell({
               onClose={bookWarning.dismissBanner}
             />
           )}
-          {(menuOpen || warming("display") || warming("fonts")) && (
-            <PanelPaintWarmup active={!menuOpen}>
-              {menuOpen && <div className="menu-backdrop" onClick={closeForeground} />}
-              {(menuOpen ? displaySettingsOpen : warming("display")) ? (
+          {(menuOpen || menuSubviewClosing || warming("display") || warming("fonts")) && (
+            <PanelPaintWarmup active={!menuOpen && !menuSubviewClosing}>
+              {(menuOpen || menuSubviewClosing) && (
+                <div
+                  className={`menu-backdrop${!menuOpen && menuSubviewClosing ? " is-closing" : ""}`}
+                  onClick={closeForeground}
+                />
+              )}
+              {activeMenuSubview === "display" ? (
                 <ReaderDisplaySettingsPopover
+                  closing={menuSubviewClosing}
                   onBack={() => showMenuSubview("main")}
                   onSliderFocusChange={displayPrefs.setVisualSliderRow}
                 >
@@ -546,8 +571,9 @@ export const ReaderStageShell = memo(function ReaderStageShell({
                     }
                   />
                 </ReaderDisplaySettingsPopover>
-              ) : (menuOpen ? fontSettingsOpen : warming("fonts")) ? (
+              ) : activeMenuSubview === "fonts" ? (
                 <FontSettingsPanel
+                  closing={menuSubviewClosing}
                   source={settings.fontSource}
                   customFontId={settings.customFontId}
                   customFontName={settings.customFontName}
