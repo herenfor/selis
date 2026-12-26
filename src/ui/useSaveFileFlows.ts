@@ -14,7 +14,6 @@ import { bookPickerExtensions } from "./bookFileTypes";
 import {
   pickExportDestination,
   saveFileErrorCode,
-  saveFileErrorMessage,
   type SaveExportScope,
   type SaveFileCommitResult,
   type SaveFileLocation,
@@ -30,6 +29,7 @@ import { exportLibraryArchive, mergeLibraryArchives, parseLibraryArchive } from 
 import { archiveRecordsForBackend, buildLibraryArchiveWithIssues } from "./libraryArchiveBridge";
 import type { LibraryOrganization } from "./libraryOrganization";
 import { uiPlural, uiText } from "./localization/UiLanguageProvider";
+import { nativeErrorText } from "./localization/nativeErrorText";
 import type { ScopedProgressWriter } from "./progressWriter";
 import {
   activatePortableShelfState,
@@ -151,15 +151,13 @@ export function useSaveFileFlows({
     let rangeLabel: string;
     if (scopeChoice === "selected") {
       if (selectedEntries.length === 0) {
-        const error = new Error("没有选中的书可导出") as Error & { code: string };
-        error.code = "empty-selection";
-        throw error;
+        throw Object.assign(new Error(uiText("notice.archive.emptySelection")), { code: "empty-selection" });
       }
       const resolved: string[] = [];
       try {
         for (const entry of selectedEntries) resolved.push(await resolveContentHashForEntry(entry));
       } catch (error) {
-        throw new Error(uiText("notice.archive.hashResolveFailed", { error: saveFileErrorMessage(error) }));
+        throw new Error(uiText("notice.archive.hashResolveFailed", { error: nativeErrorText(error) }));
       }
       const bookHashes = [...new Set(resolved)];
       if (bookHashes.length === 0) {
@@ -182,7 +180,7 @@ export function useSaveFileFlows({
       const failed = results.find((result) => result.status === "failed");
       if (failed?.status === "failed") throw failed.error;
     } catch (error) {
-      throw new Error(uiText("notice.archive.progressFlushFailed", { error: saveFileErrorMessage(error) }));
+      throw new Error(uiText("notice.archive.progressFlushFailed", { error: nativeErrorText(error) }));
     }
     return { scope, rangeLabel };
   }, [persistShelfProgressRef, progressWriterRef, resolveContentHashForEntry]);
@@ -202,7 +200,7 @@ export function useSaveFileFlows({
     try {
       destination = await chooseSaveFileDestination();
     } catch (error) {
-      setShelfNotice({ kind: "error", text: uiText("notice.archive.savePickerFailed", { error: saveFileErrorMessage(error) }) });
+      setShelfNotice({ kind: "error", text: uiText("notice.archive.savePickerFailed", { error: nativeErrorText(error) }) });
       return;
     }
     if (!destination) return;
@@ -217,7 +215,7 @@ export function useSaveFileFlows({
       const emptySelection = saveFileErrorCode(error) === "empty-selection";
       setShelfNotice({
         kind: emptySelection ? "warn" : "error",
-        text: emptySelection ? uiText("notice.archive.emptySelection") : saveFileErrorMessage(error),
+        text: nativeErrorText(error),
       });
       return;
     }
@@ -245,7 +243,7 @@ export function useSaveFileFlows({
         setShelfNotice({ kind: "warn", text: uiText("notice.archive.exportCancelled") });
         return;
       }
-      setShelfNotice({ kind: "error", text: uiText("notice.archive.exportFailed", { error: saveFileErrorMessage(error) }) });
+      setShelfNotice({ kind: "error", text: uiText("notice.archive.exportFailed", { error: nativeErrorText(error) }) });
     }
     } finally {
       saveFileLaunchRef.current = false;
@@ -268,7 +266,7 @@ export function useSaveFileFlows({
         try {
           hashes = [...new Set(await Promise.all(selectedEntries.map((entry) => resolveContentHashForEntry(entry))))];
         } catch (error) {
-          setShelfNotice({ kind: "error", text: uiText("bookExport.failed", { error: saveFileErrorMessage(error) }) });
+          setShelfNotice({ kind: "error", text: uiText("bookExport.failed", { error: nativeErrorText(error) }) });
           return;
         }
         scope = { kind: "selected", bookHashes: hashes };
@@ -291,7 +289,7 @@ export function useSaveFileFlows({
           uiText(zip ? "bookExport.filter.zip" : "bookExport.filter.epub"),
           runtime.platform === "android" ? (zip ? "application/zip" : bookExportMimeType(defaultPath)) : defaultPath.split(".").pop()!);
       } catch (error) {
-        setShelfNotice({ kind: "error", text: uiText("notice.archive.savePickerFailed", { error: saveFileErrorMessage(error) }) });
+        setShelfNotice({ kind: "error", text: uiText("notice.archive.savePickerFailed", { error: nativeErrorText(error) }) });
         return;
       }
       if (!destination) return;
@@ -319,7 +317,7 @@ export function useSaveFileFlows({
     try {
       selected = await chooseSaveFileSource();
     } catch (error) {
-      setShelfNotice({ kind: "error", text: uiText("notice.archive.openPickerFailed", { error: saveFileErrorMessage(error) }) });
+      setShelfNotice({ kind: "error", text: uiText("notice.archive.openPickerFailed", { error: nativeErrorText(error) }) });
       return;
     }
     if (!selected) return;
@@ -334,7 +332,7 @@ export function useSaveFileFlows({
         setShelfNotice({ kind: "warn", text: uiText("notice.archive.importCancelled") });
         return;
       }
-      setShelfNotice({ kind: "error", text: uiText("notice.archive.prepareFailed", { error: saveFileErrorMessage(error) }) });
+      setShelfNotice({ kind: "error", text: uiText("notice.archive.prepareFailed", { error: nativeErrorText(error) }) });
     }
     } finally {
       saveFileLaunchRef.current = false;
@@ -366,7 +364,7 @@ export function useSaveFileFlows({
       await refreshShelfProjection();
     } catch (error) {
       refreshFailed = true;
-      setShelfError(uiText("notice.archive.committedRefreshFailed", { error: saveFileErrorMessage(error) }));
+      setShelfError(uiText("notice.archive.committedRefreshFailed", { error: nativeErrorText(error) }));
     }
 
     let preferencesFailed = false;
@@ -379,7 +377,7 @@ export function useSaveFileFlows({
         preferencesFailed = true;
         setShelfNotice({
           kind: "warn",
-          text: uiText("notice.archive.preferencesReadFailed", { error: saveFileErrorMessage(error) }),
+          text: uiText("notice.archive.preferencesReadFailed", { error: nativeErrorText(error) }),
         });
       }
     }
@@ -412,7 +410,7 @@ export function useSaveFileFlows({
       const result = await saveFileJob.commit(applyPreferences);
       await applySaveFileCommitResult(result, applyPreferences);
     } catch (error) {
-      setShelfNotice({ kind: "error", text: uiText("notice.archive.importFailed", { error: saveFileErrorMessage(error) }) });
+      setShelfNotice({ kind: "error", text: uiText("notice.archive.importFailed", { error: nativeErrorText(error) }) });
     }
   }, [applySaveFileCommitResult, saveFileJob, saveFileJobStateRef, setShelfNotice]);
 
@@ -425,7 +423,7 @@ export function useSaveFileFlows({
     const selected = await pick().catch((error: unknown) => {
       const next = saveFileJobStateRef.current;
       if (next.kind === "prepared" && next.jobId === current.jobId && !next.canceling) {
-        setShelfNotice({ kind: "error", text: uiText("saveFile.locate.failed", { error: saveFileErrorMessage(error) }) });
+        setShelfNotice({ kind: "error", text: uiText("saveFile.locate.failed", { error: nativeErrorText(error) }) });
       }
       return null;
     });
@@ -486,7 +484,7 @@ export function useSaveFileFlows({
     try {
       await saveFileJob.cancelCurrent();
     } catch (error) {
-      setShelfNotice({ kind: "warn", text: uiText("notice.archive.cancelFailed", { error: saveFileErrorMessage(error) }) });
+      setShelfNotice({ kind: "warn", text: uiText("notice.archive.cancelFailed", { error: nativeErrorText(error) }) });
     }
   }, [saveFileJob, saveFileJobStateRef, setSaveFileExportSetup, setShelfNotice]);
 
@@ -547,7 +545,7 @@ export function useSaveFileFlows({
         text: uiText("notice.legacy.exported", { count: Object.keys(built.archive.records).length }),
       });
     } catch (error) {
-      setShelfNotice({ kind: "error", text: uiText("notice.archive.exportFailed", { error: String(error) }) });
+      setShelfNotice({ kind: "error", text: uiText("notice.archive.exportFailed", { error: nativeErrorText(error) }) });
     }
   }, [isTauriEnv, organizationBusyRef, organizationRef, runtime.platform, setShelfNotice, settings, shelfEntriesRef, uiScale]);
 
@@ -650,7 +648,7 @@ export function useSaveFileFlows({
         text: uiText("notice.legacy.imported", { count: Math.max(0, Object.keys(incoming.archive.records).length - skippedCount) }) + (skippedNote ? uiText("notice.sep") + skippedNote : "") + (unavailableCount > 0 ? uiText("notice.sep") + uiText("notice.legacy.relocate", { count: unavailableCount }) : "") + uiText("notice.sep") + uiText("notice.legacy.preferencesNotApplied"),
       });
     } catch (error) {
-      setShelfNotice({ kind: "error", text: uiText("notice.archive.importFailed", { error: String(error) }) });
+      setShelfNotice({ kind: "error", text: uiText("notice.archive.importFailed", { error: nativeErrorText(error) }) });
     } finally {
       shelfBusyRef.current = false;
       organizationBusyRef.current = false;

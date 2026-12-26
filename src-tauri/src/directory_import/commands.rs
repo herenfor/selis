@@ -54,8 +54,8 @@ pub(crate) fn remember_dropped_directories(app: &AppHandle, paths: &[std::path::
 }
 
 #[tauri::command]
-pub fn directory_import_page_generation(page: State<'_, crate::MainPage>) -> u64 {
-    page.generation()
+pub async fn directory_import_page_generation(app: AppHandle) -> u64 {
+    app.state::<crate::MainPage>().generation()
 }
 
 #[tauri::command]
@@ -147,7 +147,7 @@ pub async fn directory_import_page(
 }
 
 #[tauri::command]
-pub fn directory_import_issues(
+pub async fn directory_import_issues(
     state: State<'_, DirectoryImportState>,
     job_id: String,
     cursor: Option<String>,
@@ -159,14 +159,14 @@ pub fn directory_import_issues(
 }
 
 #[tauri::command]
-pub fn directory_import_cancel(
+pub async fn directory_import_cancel(
     state: State<'_, DirectoryImportState>,
     job_id: String,
 ) -> Result<DirectoryCancelReply, String> {
     let job = state
         .get(&job_id)?
         .ok_or_else(|| "目录导入作业不存在或已释放".to_string())?;
-    Ok(cancel_reply(&job.gate()))
+    Ok(cancel_reply(job.gate()))
 }
 
 #[tauri::command]
@@ -183,19 +183,7 @@ pub async fn directory_import_start(
     let job = state
         .get(&job_id)?
         .ok_or_else(|| "目录导入作业不存在或已释放".to_string())?;
-    if job.scan_result().is_none() {
-        return Err("目录扫描尚未完成，无法开始导入".to_string());
-    }
-    let scanned_anchor = job.anchor();
-    if let (Some(scanned), Some(provided)) = (&scanned_anchor, &anchor) {
-        if scanned != provided {
-            return Err("当前书架位置在预览后发生变化，请重新扫描".to_string());
-        }
-    }
-    let anchor = anchor.or(scanned_anchor);
-    let worker = job
-        .begin_import()
-        .ok_or_else(|| "该目录导入作业当前不可启动或只能启动一次".to_string())?;
+    let (worker, anchor) = job.begin_import(anchor)?;
     let worker_job = Arc::clone(&job);
     let result = tauri::async_runtime::spawn_blocking(move || {
         let _worker = worker;
@@ -203,21 +191,8 @@ pub async fn directory_import_start(
         runner::run_import(&app, worker_job, options, targets, anchor, on_progress, copy)
     })
     .await;
-    match result {
-        Ok(Ok(result)) => {
-            job.set_result(result.clone());
-            job.gate().finish();
-            Ok(result)
-        }
-        Ok(Err(message)) => {
-            job.gate().finish();
-            Err(message)
-        }
-        Err(error) => {
-            job.gate().finish();
-            Err(format!("目录导入工作线程失败：{error}"))
-        }
-    }
+    job.gate().finish();
+    result.map_err(|error| format!("目录导入工作线程失败：{error}"))?
 }
 
 #[tauri::command]

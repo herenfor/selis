@@ -67,17 +67,14 @@ fn xml_tree(bytes: &[u8]) -> Result<Node, RemoteError> {
                 });
             }
             Event::End(_) => {
-                if stack.len() <= 1 {
-                    return Err(invalid());
-                }
-                let node = stack.pop().unwrap();
-                stack.last_mut().unwrap().children.push(node);
+                let node = stack.pop().ok_or_else(invalid)?;
+                stack.last_mut().ok_or_else(invalid)?.children.push(node);
             }
             // Text and CDATA events carry `str` already; entity references
             // arrive as separate `GeneralRef` events below, so no decoding or
             // unescaping happens here.
-            Event::Text(text) => stack.last_mut().unwrap().text.push_str(&text),
-            Event::CData(text) => stack.last_mut().unwrap().text.push_str(&text),
+            Event::Text(text) => stack.last_mut().ok_or_else(invalid)?.text.push_str(&text),
+            Event::CData(text) => stack.last_mut().ok_or_else(invalid)?.text.push_str(&text),
             Event::GeneralRef(reference) => {
                 let ch = reference
                     .resolve_char_ref()
@@ -91,7 +88,7 @@ fn xml_tree(bytes: &[u8]) -> Result<Node, RemoteError> {
                         _ => None,
                     })
                     .ok_or_else(invalid)?;
-                stack.last_mut().unwrap().text.push(ch);
+                stack.last_mut().ok_or_else(invalid)?.text.push(ch);
             }
             Event::DocType(_) => return Err(invalid()),
             Event::Eof => break,
@@ -101,11 +98,11 @@ fn xml_tree(bytes: &[u8]) -> Result<Node, RemoteError> {
     if stack.len() != 1 {
         return Err(invalid());
     }
-    let mut outer = stack.pop().unwrap();
+    let mut outer = stack.pop().ok_or_else(invalid)?;
     if !outer.text.trim().is_empty() || outer.children.len() != 1 {
         return Err(invalid());
     }
-    let root = outer.children.pop().unwrap();
+    let root = outer.children.pop().ok_or_else(invalid)?;
     if root.name != "multistatus" {
         return Err(invalid());
     }
@@ -255,6 +252,12 @@ mod tests {
 
     fn response(href: &str, resource_type: &str) -> String {
         format!("<d:response><d:href>{href}</d:href><d:propstat><d:prop><d:resourcetype>{resource_type}</d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>")
+    }
+
+    #[test]
+    fn unbalanced_xml_returns_an_error() {
+        assert!(xml_tree(b"<multistatus xmlns='DAV:'><response/>").is_err());
+        assert!(xml_tree(b"<multistatus xmlns='DAV:'/></multistatus>").is_err());
     }
 
     #[test]

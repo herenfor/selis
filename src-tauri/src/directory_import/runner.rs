@@ -1150,7 +1150,7 @@ pub fn run_import(
         app: app.clone(),
         job: Arc::clone(&job),
         root: root_path,
-        gate: job.gate(),
+        gate: Arc::clone(job.gate()),
         policy: options.existing_placement,
         target_specs,
         target_checks,
@@ -1344,15 +1344,13 @@ pub fn run_import(
         ImportJobStatus::Completed
     };
     state.performance.elapsed_micros = elapsed_micros(import_started);
-    let result = super::types::DirectoryImportResult {
+    Ok(super::types::DirectoryImportResult {
         job_id: job.id().to_string(),
         status,
-        counts: state.counts.clone(),
+        counts: state.counts,
         issue_count: state.issue_count,
         performance: Some(state.performance),
-    };
-    job.set_result(result.clone());
-    Ok(result)
+    })
 }
 
 #[cfg(test)]

@@ -38,15 +38,16 @@ fn open_source(app: &AppHandle, owner: PageOwner, hash: &str) -> Result<Session,
         if !crate::document_formats::pdf(&record.file_name) {
             return Err("不是 PDF 书籍".into());
         }
-        check_length(binding.file_size)?;
-        let (reader, guard) =
-            document_source::verified_document(app, binding.document_uri().unwrap(), hash)?;
+        let uri = binding.document_uri().ok_or_else(|| Error::from("缺少 Android 文档 URI"))?;
+        let (reader, guard) = document_source::verified_document(app, uri, hash)?;
+        let length = reader.len();
+        check_length(length)?;
         if !find_document_binding(app, hash)?.is_some_and(|(current, _)| current == binding) {
             return Err(Error::changed("原书绑定已变化"));
         }
         return Ok(Session {
             owner,
-            length: reader.len(),
+            length,
             closed: false.into(),
             input: Mutex::new((
                 Box::new(reader),
@@ -109,7 +110,6 @@ pub(crate) async fn pdf_range_open(
 }
 fn register<R: tauri::Runtime>(app: &AppHandle<R>, session: Session) -> Result<Opened, Error> {
     let length = session.length;
-    check_length(length)?;
     let id = random_uuid_v4()?;
     let state = app.state::<PdfRanges>();
     let mut sessions = state.0.lock().map_err(|_| "PDF 会话不可用")?;
@@ -163,7 +163,7 @@ pub(crate) async fn pdf_range_read(
     .map_err(|e| e.to_string())?
 }
 #[tauri::command]
-pub(crate) fn pdf_range_close(app: AppHandle, window: tauri::Window, session_id: String) {
+pub(crate) async fn pdf_range_close(app: AppHandle, window: tauri::Window, session_id: String) {
     close_matching(&app, |id, owner| {
         id == session_id && owner == window.label()
     });

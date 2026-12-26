@@ -1905,7 +1905,7 @@ pub async fn cloud_book_upload(
 }
 
 #[tauri::command]
-pub fn cloud_book_upload_cancel(app: AppHandle, job_id: String) -> bool {
+pub async fn cloud_book_upload_cancel(app: AppHandle, job_id: String) -> bool {
     if !valid_canonical_uuid(&job_id) {
         return false;
     }
@@ -1914,7 +1914,7 @@ pub fn cloud_book_upload_cancel(app: AppHandle, job_id: String) -> bool {
 }
 
 #[tauri::command]
-pub fn cloud_book_upload_current(app: AppHandle) -> Option<CurrentBookUpload> {
+pub async fn cloud_book_upload_current(app: AppHandle) -> Option<CurrentBookUpload> {
     app.try_state::<CloudBookUploadManager>()
         .and_then(|manager| manager.current())
 }

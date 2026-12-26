@@ -5,7 +5,6 @@ import {
   exportSaveFile,
   locateSaveFileMissingBooks,
   prepareSaveFileImport,
-  saveFileErrorMessage,
   type LocateMissingProgress,
   type LocateMissingSource,
   type SaveFileCancelResult,
@@ -19,6 +18,7 @@ import {
 } from "../platform/saveFileNativeBridge";
 import { exportBookSources, type BookSourceExportResult } from "../platform/bookExportNativeBridge";
 import { uiPlural, uiText } from "./localization/UiLanguageProvider";
+import { nativeErrorText } from "./localization/nativeErrorText";
 
 export type SaveFileJobState =
   | { kind: "idle" }
@@ -307,7 +307,7 @@ export function useSaveFileJob(): UseSaveFileJobResult {
         replaceState({
           ...next,
           locating: null,
-          lastLocateMessage: uiText("saveFile.locate.failed", { error: saveFileErrorMessage(error) }),
+          lastLocateMessage: uiText("saveFile.locate.failed", { error: nativeErrorText(error) }),
         });
       }
       throw error;

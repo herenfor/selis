@@ -5,7 +5,11 @@
 //! and cancellation rules unit-testable.
 
 use std::collections::BTreeMap;
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
+
+pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 /// Temporary file reservations, not an in-memory EPUB cache. This admits four
 /// typical 120MiB managed books without making book size a RAM estimate.
@@ -164,7 +168,7 @@ pub enum CancelReply {
 
 impl DirectoryJobGate {
     pub fn cancel(&self) -> CancelReply {
-        let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut state = lock(&self.0);
         if state.finished {
             return CancelReply::AlreadyFinished;
         }
@@ -177,12 +181,12 @@ impl DirectoryJobGate {
     }
 
     pub fn cancelled(&self) -> bool {
-        self.0.lock().unwrap().cancel_requested
+        lock(&self.0).cancel_requested
     }
 
     /// Serialize admission against cancel.  Coordinator alone calls begin/end.
     pub fn begin_batch(&self) -> bool {
-        let mut state = self.0.lock().unwrap();
+        let mut state = lock(&self.0);
         if state.finished || state.cancel_requested {
             return false;
         }
@@ -193,13 +197,13 @@ impl DirectoryJobGate {
 
     /// Must run on BOTH commit success and failure.
     pub fn end_batch(&self) {
-        self.0.lock().unwrap().committing = false;
+        lock(&self.0).committing = false;
     }
 
     /// Owner calls after all workers exit and owned staging is cleaned.
     /// Idempotent so `dispose` can be repeated.
     pub fn finish(&self) {
-        let mut state = self.0.lock().unwrap();
+        let mut state = lock(&self.0);
         state.committing = false;
         state.finished = true;
     }
