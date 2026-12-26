@@ -291,4 +291,43 @@ describe("CustomShelfDialog", () => {
       await dom.dispose();
     }
   });
+
+  it("preserves back-to-back book and rule toggles fired within the same React batch", async () => {
+    const dom = createReactDomHarness();
+    try {
+      const manualProps = await render(dom, { mode: "create", initialKind: "manual" });
+      const picks = [...dom.container.querySelectorAll<HTMLButtonElement>(".custom-shelf-dialog-pick")];
+      await dom.run(() => {
+        picks[0].click();
+        picks[1].click();
+        picks[2].click();
+      });
+      expect(status(dom)).toBe("已选 3 本");
+      await type(dom, dom.container.querySelector<HTMLInputElement>('input[aria-label="书架名称"]')!, "批量快选");
+      await dom.click(buttonByText(dom, ".save-file-dialog-actions button", "保存"));
+      expect((manualProps.onSave as ReturnType<typeof vi.fn>).mock.calls[0][0]).toMatchObject({
+        name: "批量快选",
+        kind: "manual",
+        bookHashes: ["hash-a", "hash-b", "hash-c"],
+      });
+
+      const smartProps = await render(dom, { mode: "create", initialKind: "smart" });
+      await dom.click(buttonByText(dom, ".custom-shelf-dialog-option", "智能书架"));
+      const readingChip = buttonByText(dom, ".custom-shelf-dialog-chip", "正在读");
+      const favChip = buttonByText(dom, ".custom-shelf-dialog-chip", "仅看收藏");
+      await dom.run(() => {
+        readingChip.click();
+        favChip.click();
+      });
+      await type(dom, dom.container.querySelector<HTMLInputElement>('input[aria-label="书架名称"]')!, "智能快选");
+      await dom.click(buttonByText(dom, ".save-file-dialog-actions button", "保存"));
+      expect((smartProps.onSave as ReturnType<typeof vi.fn>).mock.calls[0][0]).toMatchObject({
+        name: "智能快选",
+        kind: "smart",
+        rule: { statuses: ["reading"], favoritesOnly: true },
+      });
+    } finally {
+      await dom.dispose();
+    }
+  });
 });
