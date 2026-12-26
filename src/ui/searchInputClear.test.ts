@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { readShelfCss } from "../test/readShelfCss";
 
 // The native search cancel button lives in the browser's shadow UI, so a DOM test cannot see it.
 // Assert the stylesheet hides it wherever a component draws its own clear button instead
@@ -10,7 +11,7 @@ describe("search inputs with a custom clear button", () => {
   it("hide the native cancel button so only one X shows", () => {
     const css = [
       read(new URL("../styles.css", import.meta.url)),
-      read(new URL("./shelfZen.css", import.meta.url)),
+      readShelfCss(),
       read(new URL("./sidebarDrawer.css", import.meta.url)),
     ].join("\n");
     // .search-input pairs with .search-clear, .shelf-quick-filter-input with .shelf-quick-filter-clear,

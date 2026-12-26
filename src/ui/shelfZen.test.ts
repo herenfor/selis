@@ -5,6 +5,7 @@ import type { ShelfEntry } from "./shelf";
 import { emptyOrganization, type LibraryOrganization } from "./libraryOrganization";
 import { createShelfSessionMemory, ShelfView, type ShelfViewProps } from "./ShelfView";
 import { createReactDomHarness } from "../test/reactDomHarness";
+import { readShelfCss } from "../test/readShelfCss";
 
 function makeEntry(id: string, title: string, creator: string, progressPct: number, lastReadAtMs = 0): ShelfEntry {
   return {
@@ -419,15 +420,8 @@ describe("ShelfZen Packet 1 现代书架体验", () => {
       await dom.render(createElement(ShelfView, props));
 
       // 切换为书名排序
-      const sortSelect = dom.container.querySelector(".shelf-sort-select-zen") as HTMLSelectElement;
-      expect(sortSelect).not.toBeNull();
-      const option = sortSelect.querySelector('option[value="title"]') as HTMLOptionElement | null;
-      if (option) option.selected = true;
-      const changeEvt = new (dom.container.ownerDocument.defaultView as unknown as {
-        Event: new (type: string, init?: { bubbles?: boolean }) => Event;
-      }).Event("change", { bubbles: true });
-      Object.defineProperty(changeEvt, "target", { value: { value: "title" } });
-      await dom.dispatch(sortSelect, changeEvt);
+      await dom.click(dom.container.querySelector(".shelf-sort-select-container .shelf-select-btn")!);
+      await dom.click([...dom.container.querySelectorAll('[role="option"]')].find(o => o.textContent?.includes("书名"))!);
 
       // 重新渲染后 A-Z 索引轨出现
       const azRail = dom.container.querySelector(".shelf-az-rail");
@@ -674,10 +668,6 @@ describe("书架计数与最近在读补修", () => {
 });
 
 describe("莫兰迪兜底封套对比度（Issue #48）", () => {
-  const readCss = async (name: string) => {
-    const { readFile } = await import("node:fs/promises");
-    return readFile(new URL(name, import.meta.url), "utf8");
-  };
   /** Every `selector { body }` pair of a stylesheet, comments stripped. */
   const rulesOf = (css: string) =>
     [...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((match) => ({
@@ -692,7 +682,9 @@ describe("莫兰迪兜底封套对比度（Issue #48）", () => {
       .join("\n");
 
   it("书名继承封套的高对比 palette.fg，不再被旧 fallback 规则的 --muted 压暗", async () => {
-    const [base, shelf] = await Promise.all([readCss("../styles.css"), readCss("./shelfZen.css")]);
+    const { readFile } = await import("node:fs/promises");
+    const base = await readFile(new URL("../styles.css", import.meta.url), "utf8");
+    const shelf = readShelfCss();
 
     // 旧规则仍在，但只作用于非莫兰迪的普通 fallback 封套
     expect(declarationsFor(base, ".shelf-cover.fallback:not(.morandi-cover) .fallback-title")).toContain(
@@ -715,8 +707,8 @@ describe("莫兰迪兜底封套对比度（Issue #48）", () => {
     expect(title).not.toMatch(/opacity\s*:/);
   });
 
-  it("作者保持次要层级：继承同一颜色但透明度更低", async () => {
-    const shelf = await readCss("./shelfZen.css");
+  it("作者保持次要层级：继承同一颜色但透明度更低", () => {
+    const shelf = readShelfCss();
     const creator = declarationsFor(shelf, ".morandi-creator");
     const opacity = Number(/opacity\s*:\s*([\d.]+)/.exec(creator)?.[1]);
     expect(opacity).toBeGreaterThanOrEqual(0.72);

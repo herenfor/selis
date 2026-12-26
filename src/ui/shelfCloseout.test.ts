@@ -116,12 +116,8 @@ describe("书架最后收口：前缀所有权与缩放后字母定位", () => {
       await dom.render(createElement(ShelfView, makeProps(entries)));
       await dom.run(() => new Promise<void>((resolve) => setTimeout(resolve, 80)));
 
-      const sortSelect = dom.container.querySelector(".shelf-sort-select-zen") as HTMLSelectElement;
-      const option = sortSelect.querySelector('option[value="title"]') as HTMLOptionElement | null;
-      if (option) option.selected = true;
-      const changeEvent = new (win as unknown as { Event: typeof Event }).Event("change", { bubbles: true });
-      Object.defineProperty(changeEvent, "target", { value: { value: "title" } });
-      await dom.run(() => { sortSelect.dispatchEvent(changeEvent); });
+      await dom.click(dom.container.querySelector(".shelf-sort-select-container .shelf-select-btn")!);
+      await dom.click([...dom.container.querySelectorAll('[role="option"]')].find(o => o.textContent?.includes("书名"))!);
       await dom.run(() => new Promise<void>((resolve) => setTimeout(resolve, 80)));
 
       const rail = dom.container.querySelector(".shelf-az-rail");

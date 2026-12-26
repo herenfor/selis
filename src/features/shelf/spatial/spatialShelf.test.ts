@@ -5,6 +5,7 @@ import { createReactDomHarness } from "../../../test/reactDomHarness";
 import { ShelfView, type ShelfViewProps } from "../../../ui/ShelfView";
 import type { ShelfEntry } from "../../../ui/shelf";
 import { legacyThumbnailProvider } from "../../../ui/thumbnail";
+import { saveCustomShelves } from "../customShelves";
 import { SpatialShelfEngine } from "./spatialEngine";
 import { BOAT_LAYER, PAVILION_LAYER, TEMPLE, fillLandscapeRange, fishStart, landscapeCut } from "./spatialLandscape";
 import { MIST_LAYERS, mistHeight } from "./spatialMist";
@@ -900,6 +901,37 @@ describe("spatial shelf integration", () => {
       await dom.click(dom.container.querySelector('.shelf-grid [data-book-id="root"]')!);
       expect(dom.container.querySelector(".shelf-floating-batch-dock")?.textContent).toContain("已选 1 本");
       expect(localStorage.getItem("epub_shelf_view_mode")).toBe("spatial");
+    } finally { await dom.dispose(); }
+  });
+
+  it("shows books across folders when switching from a spatial folder to a custom shelf", async () => {
+    const dom = createReactDomHarness({ resizeObserver: true, matchMedia: () => false });
+    vi.mocked(SpatialShelfEngine.isSupported).mockReturnValue({} as WebGL2RenderingContext);
+    localStorage.setItem("epub_shelf_view_mode", "spatial");
+    saveCustomShelves([{ id: "mixed", name: "选集", kind: "manual", bookHashes: ["outer-book", "filed"], createdAtMs: 1 }]);
+    const props = shelfProps();
+    props.scope = { type: "folder", folderId: "outer" };
+    props.entries.push(entry("outer-book", 3));
+    const organization = props.organization!;
+    props.organization = {
+      ...organization,
+      books: {
+        ...organization.books,
+        "outer-book": { folderId: { value: "outer", stamp: { counter: 1, deviceId: "test" } } },
+      },
+    };
+    const ids = () => vi.mocked(SpatialShelfEngine.prototype.setBooks).mock.lastCall![0].map(book => book.id);
+    try {
+      await dom.render(createElement(ShelfView, props));
+      await dom.run(() => vi.dynamicImportSettled());
+      expect(ids()).toEqual(["outer-book"]);
+
+      await dom.click(dom.container.querySelector(".shelf-space-switch")!);
+      await dom.click(dom.container.querySelector('[data-custom-shelf="mixed"]')!);
+      expect(ids()).toEqual(["outer-book", "filed"]);
+
+      await dom.click(dom.container.querySelector("[data-custom-shelf-bar] .shelf-folder-path-action:last-child")!);
+      expect(ids()).toEqual(["outer-book"]);
     } finally { await dom.dispose(); }
   });
 

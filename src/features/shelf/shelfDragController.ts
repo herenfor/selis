@@ -33,16 +33,16 @@ export function sameShelfDropTarget(a: ShelfDropTarget, b: ShelfDropTarget): boo
 
 export interface ShelfDragControllerOptions {
   shelfViewRef: RefObject<HTMLDivElement | null>;
-  folderModalRef: RefObject<HTMLDivElement | null>;
-  folderModalClosingRef: RefObject<boolean>;
-  activeFolderModalRef: RefObject<{ folderId: string } | null>;
+  folderModalRef?: RefObject<HTMLDivElement | null>;
+  folderModalClosingRef?: RefObject<boolean>;
+  activeFolderModalRef?: RefObject<{ folderId: string } | null>;
   organization: LibraryOrganization;
   currentFolderId: string | null;
   mergeBlocked: boolean;
   entriesRef: RefObject<ShelfEntry[]>;
   entriesByIdRef: RefObject<Map<string, ShelfEntry>>;
   touchDragPossible: boolean;
-  onCloseFolderModal(): void;
+  onCloseFolderModal?(): void;
   markDragEnded(): void;
   onApplyOrganization?(command: OrganizationCommand): Promise<void>;
   onRequestMergeCreate(bookIds: string[], parentId: string | null): void;
@@ -168,7 +168,7 @@ export function useShelfDragController(options: ShelfDragControllerOptions): She
 
   const handleFolderBookDragStart = useCallback(
     (entry: ShelfEntry, pt: ShelfDragPoint) => {
-      if (!activeFolderModalRef.current) return;
+      if (!activeFolderModalRef?.current) return;
       startDrag(entry, pt, activeFolderModalRef.current.folderId);
     },
     [activeFolderModalRef, startDrag],
@@ -234,8 +234,8 @@ export function useShelfDragController(options: ShelfDragControllerOptions): She
       // 1. 从文件夹弹窗长按拖出的书籍移出弹窗时自动收起弹窗
       if (
         isDraggingFromFolderModalRef.current &&
-        folderModalRef.current &&
-        !folderModalClosingRef.current
+        folderModalRef?.current &&
+        !folderModalClosingRef?.current
       ) {
         const modalRect = folderModalRef.current.getBoundingClientRect();
         const padding = 8;
@@ -247,7 +247,7 @@ export function useShelfDragController(options: ShelfDragControllerOptions): She
 
         if (isOutside) {
           isDraggingFromFolderModalRef.current = false;
-          onCloseFolderModal();
+          onCloseFolderModal?.();
           // 弹窗退场类 (.closing -> pointer-events: none) 在下一次提交后生效，补测一次真实落点高亮。
           if (typeof window.requestAnimationFrame === "function") {
             if (reprobeFrame) window.cancelAnimationFrame(reprobeFrame);

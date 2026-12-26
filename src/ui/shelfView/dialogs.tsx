@@ -1,29 +1,15 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ActionButton } from "../controls/ActionButton";
 import { FolderNameField } from "../FolderNameField";
 import { useDismissLayer } from "../useDismissLayer";
 import { validateFolderNameDraft, folderNameDraftError } from "../folderNameDraft";
 import { MENU_CLOSE_MS } from "../menuMotion";
 import { useUiText } from "../localization/UiLanguageProvider";
-import { getShelfStore, type ShelfEntry, type ShelfSort } from "../shelf";
-import { isFavorite, type LibraryOrganization } from "../libraryOrganization";
+import { getShelfStore, type ShelfEntry } from "../shelf";
+import type { LibraryOrganization } from "../libraryOrganization";
 import { folderAlreadyAt,
   folderMoveBlockReason, shelfFolderPathLabel, shelfFolderSubtreeHeight } from "../shelfFolderTree";
-import type { ThumbnailProvider } from "../thumbnail";
-import type { ShelfLongPress } from "../shelfPress";
-import {
-  CheckListIcon,
-  CloseIcon,
-  DotsVerticalIcon,
-  EditIcon,
-  ExportIcon,
-  FolderIcon,
-  PlusIcon,
-  TrashIcon,
-} from "./icons";
-import { ShelfCard } from "./cards";
-import { ShelfSelect } from "./chrome";
-import { buttonMenuOpener, type ShelfMenuOpener, type ShelfMenuTarget } from "./menuTarget";
+import { FolderIcon, PlusIcon } from "./icons";
 import { useModalFocus } from "./useModalFocus";
 import { nativeErrorText } from "../localization/nativeErrorText";
 
@@ -302,7 +288,8 @@ interface ShelfMoveDialogProps {
   kind?: "book" | "folder";
   targets?: ShelfEntry[];
   folder?: { id: string; name: string };
-  currentFolderId: string | null;
+  /** `undefined` means a mixed-folder selection where no destination (including root) is blocked as already-here. */
+  currentFolderId?: string | null;
   folders: Array<{ id: string; name: string; parentId: string | null; depth: number; count: number }>;
   organization: LibraryOrganization;
   busy: boolean;
@@ -520,215 +507,3 @@ export function ShelfMoveDialog(props: ShelfMoveDialogProps) {
     </div>
   );
 }
-
-/* =========================================================================
- * 手机拟物居中文件夹弹窗组件（Folder Modal）
- * ========================================================================= */
-
-interface ShelfFolderModalProps {
-  folder: { id: string; name: string };
-  /** Already in the folder sort order. */
-  books: ShelfEntry[];
-  sort: ShelfSort;
-  sortDisabled?: boolean;
-  onSortChange(sort: ShelfSort): void;
-  provider: ThumbnailProvider;
-  originRect?: DOMRect;
-  closing: boolean;
-  draggedEntry: ShelfEntry | null;
-  organization: LibraryOrganization;
-  /** Book whose action menu is open, for the trigger's expanded state. */
-  menuBookId: string | null;
-  /** The folder's own action menu (phone header) is open. */
-  folderMenuOpen: boolean;
-  onClose(): void;
-  onOpenBook(id: string): void;
-  onRename(folderId: string, currentName: string): void;
-  onDissolve(folderId: string, folderName: string): void;
-  onExportBooks?(): void;
-  exportDisabled: boolean;
-  /** Import new EPUBs into this folder; absent hides it. */
-  onImportBooks?(): void;
-  /** Pick books already in the library; absent hides it. */
-  onAddBooks?(): void;
-  addDisabled: boolean;
-  onToggleFavorite(entry: ShelfEntry): void;
-  onRequestMenu(target: ShelfMenuTarget, opener: ShelfMenuOpener): void;
-  onLongPress(entry: ShelfEntry, kind: ShelfLongPress, point: { x: number; y: number; pointerId?: number }): void;
-  compact?: boolean;
-  modalRef: React.RefObject<HTMLDivElement>;
-}
-
-const noopToggle = (): void => {};
-
-export const ShelfFolderModal = memo(function ShelfFolderModal(props: ShelfFolderModalProps) {
-  const { t, tn } = useUiText();
-  const { folder, books, closing, modalRef } = props;
-  const { titleId, dialogProps } = useModalFocus(modalRef);
-  const morePressedWith = useRef("");
-  useDismissLayer(!closing, props.onClose, "panel");
-
-  return (
-    <div
-      className={`shelf-folder-modal-backdrop${closing ? " closing" : ""}`}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) {
-          props.onClose();
-        }
-      }}
-    >
-      <div
-        className="shelf-folder-modal"
-        {...dialogProps}
-      >
-        <div className="shelf-folder-modal-head">
-          <div className="shelf-folder-modal-title-box">
-            <FolderIcon />
-            <span id={titleId} className="shelf-folder-modal-title" title={folder.name}>{folder.name}</span>
-            <span className="shelf-folder-modal-count">{tn("shelfFolder.modal.count", books.length, { count: books.length })}</span>
-          </div>
-          <div className="shelf-folder-modal-sort">
-            <ShelfSelect
-              value={props.sort}
-              busy={props.sortDisabled}
-              title={t("shelfFolder.modal.sort")}
-              options={[
-                { value: "recent", label: t("shelfMain.sort.recent") },
-                { value: "added", label: t("shelfMain.sort.added") },
-                { value: "title", label: t("shelfMain.sort.title") },
-                { value: "series", label: t("shelfMain.sort.series") },
-                { value: "progress", label: t("shelfMain.sort.progress") },
-              ]}
-              onChange={(val) => props.onSortChange(val as ShelfSort)}
-            />
-          </div>
-          <div className="shelf-folder-modal-actions">
-            {/* 手机标题与动作同一行：导出/重命名/解散收进与文件夹卡片相同的操作面板。 */}
-            {props.compact && (
-              <button
-                className="shelf-folder-modal-action-btn"
-                type="button"
-                title={t("shelfFolder.options.tip")}
-                aria-label={t("shelfFolder.options", { name: folder.name })}
-                aria-haspopup="menu"
-                aria-expanded={props.folderMenuOpen}
-                onPointerDown={(e) => { morePressedWith.current = e.pointerType; }}
-                onClick={(e) => props.onRequestMenu(
-                  { kind: "folder", id: folder.id, surface: "folderModal" },
-                  buttonMenuOpener(e, morePressedWith.current),
-                )}
-              >
-                <DotsVerticalIcon />
-              </button>
-            )}
-            {!props.compact && props.onExportBooks && (
-              <button
-                className="shelf-folder-modal-action-btn"
-                type="button"
-                title={t("bookExport.action")}
-                aria-label={t("bookExport.action")}
-                disabled={props.exportDisabled || books.length === 0}
-                onClick={props.onExportBooks}
-              >
-                <ExportIcon />
-              </button>
-            )}
-            {!props.compact && (
-              <>
-                <button
-                  className="shelf-folder-modal-action-btn"
-                  type="button"
-                  title={t("shelfFolder.modal.rename")}
-                  aria-label={t("shelfFolder.modal.rename")}
-                  onClick={() => props.onRename(folder.id, folder.name)}
-                >
-                  <EditIcon />
-                </button>
-                <button
-                  className="shelf-folder-modal-action-btn danger"
-                  type="button"
-                  title={t("shelfFolder.dissolve")}
-                  aria-label={t("shelfFolder.dissolve")}
-                  onClick={() => props.onDissolve(folder.id, folder.name)}
-                >
-                  <TrashIcon />
-                </button>
-              </>
-            )}
-            <button
-              className="shelf-folder-modal-action-btn"
-              type="button"
-              title={t("shelfFolder.modal.close.tip")}
-              aria-label={t("shelfFolder.modal.close")}
-              onClick={props.onClose}
-            >
-              <CloseIcon />
-            </button>
-          </div>
-        </div>
-        <div className="shelf-folder-modal-body">
-          {books.length === 0 ? (
-            <div className="shelf-folder-modal-empty">
-              {props.compact
-                ? t("shelfFolder.modal.empty.touch")
-                : t("shelfFolder.modal.empty.pointer")}
-            </div>
-          ) : (
-            // 与书架共用 .shelf-grid：列数随排布密度，触屏卡片按钮也走同一套样式。
-            <div className="shelf-grid shelf-folder-modal-grid">
-              {books.map((entry) => (
-                <ShelfCard
-                  key={entry.id}
-                  entry={entry}
-                  surface="folderModalBook"
-                  selected={false}
-                  selectionMode={false}
-                  provider={props.provider}
-                  isFavorite={isFavorite(props.organization, entry.contentHash ?? entry.id)}
-                  isDragging={props.draggedEntry?.id === entry.id}
-                  isDropTargetBook={false}
-                  incomingEntry={null}
-                  menuOpen={props.menuBookId === entry.id}
-                  canDrag
-                  onOpen={props.onOpenBook}
-                  onToggleSelected={noopToggle}
-                  onToggleFavorite={props.onToggleFavorite}
-                  onRequestMenu={props.onRequestMenu}
-                  onLongPress={props.onLongPress}
-                />
-              ))}
-            </div>
-          )}
-        </div>
-        {(props.onImportBooks || props.onAddBooks) && (
-          <div className="shelf-folder-modal-foot">
-            {props.onImportBooks && (
-              <button
-                className="shelf-folder-modal-foot-btn"
-                type="button"
-                disabled={props.addDisabled}
-                title={t("shelfFolder.importHere.tip")}
-                onClick={props.onImportBooks}
-              >
-                <PlusIcon />
-                <span>{t("shelfFolder.importHere")}</span>
-              </button>
-            )}
-            {props.onAddBooks && (
-              <button
-                className="shelf-folder-modal-foot-btn"
-                type="button"
-                disabled={props.addDisabled}
-                title={t("shelfFolder.addBooks.open.tip")}
-                onClick={props.onAddBooks}
-              >
-                <CheckListIcon />
-                <span>{t("shelfFolder.addBooks.open")}</span>
-              </button>
-            )}
-          </div>
-        )}
-      </div>
-    </div>
-  );
-});

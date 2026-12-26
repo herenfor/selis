@@ -2,6 +2,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
 import { createReactDomHarness } from "../test/reactDomHarness";
 import { useShelfReturn, type ShelfReturn } from "./useShelfReturn";
+import { readShelfCss } from "../test/readShelfCss";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -310,7 +311,7 @@ describe("return transition stylesheet", () => {
     const { readFile } = await import("node:fs/promises");
     css = await readFile(new URL("./shelfReturn.css", import.meta.url), "utf8");
     motionKinds = await readFile(new URL("./motionKinds.css", import.meta.url), "utf8");
-    shelfZen = await readFile(new URL("./shelfZen.css", import.meta.url), "utf8");
+    shelfZen = readShelfCss();
   });
 
   it("anchors the return stack to the viewport, not to .main", () => {

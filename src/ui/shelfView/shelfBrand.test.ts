@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readFile } from "node:fs/promises";
+import { readShelfCss } from "../../test/readShelfCss";
 import { shouldHideShelfBrandTitle } from "./chrome";
 
 describe("ShelfBrand title fit (#60)", () => {
@@ -59,8 +59,8 @@ describe("ShelfBrand title fit (#60)", () => {
     })).toBe(false);
   });
 
-  it("hides both text and chevron cleanly via CSS when data-title-hidden=true", async () => {
-    const css = await readFile(new URL("../shelfZen.css", import.meta.url), "utf8");
+  it("hides both text and chevron cleanly via CSS when data-title-hidden=true", () => {
+    const css = readShelfCss();
     expect(css).toContain('.shelf-brand-zone-zen[data-title-hidden="true"] .shelf-brand-title');
     expect(css).toContain('.shelf-brand-zone-zen[data-title-hidden="true"] .shelf-space-switch > .shelf-svg-icon');
   });
