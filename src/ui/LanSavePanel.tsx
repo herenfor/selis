@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import * as QRCode from "qrcode";
 import type { ShelfEntry } from "./shelf";
 import { SaveFileImportPreview } from "./SaveFileDialogs";
@@ -18,6 +18,7 @@ import {
 import "./lanSavePanel.css";
 import { uiText, useUiText } from "./localization/UiLanguageProvider";
 import { Segmented } from "./controls/Segmented";
+import { Select } from "./controls/Select";
 
 export interface LanSavePanelProps {
   open: boolean;
@@ -118,6 +119,7 @@ export function LanSavePanel(props: LanSavePanelProps) {
   const [pasteOpen, setPasteOpen] = useState(false);
   const [bindIp, setBindIp] = useState("");
   const [addresses, setAddresses] = useState<LanAddressOption[]>([]);
+  const lanNetworkSelectId = useId();
   const [selectedAddress, setSelectedAddress] = useState("");
   const [scopeChoice, setScopeChoice] = useState<"all" | "selected">(
     props.selectedEntries.length > 0 ? "selected" : "all",
@@ -392,19 +394,19 @@ export function LanSavePanel(props: LanSavePanelProps) {
               <li>{t("lanPanel.help.firewall")}</li>
             </ul>
             {addresses.length > 1 && (
-              <label className="lan-field">
-                <span>{t("lanPanel.network")}</span>
-                <select
+              <div className="lan-field">
+                <label htmlFor={lanNetworkSelectId}>{t("lanPanel.network")}</label>
+                <Select
+                  id={lanNetworkSelectId}
+                  ariaLabel={t("lanPanel.network")}
                   value={selectedAddress || addresses[0]?.address || ""}
-                  onChange={(event) => setSelectedAddress(event.target.value)}
-                >
-                  {addresses.map((address) => (
-                    <option key={`${address.interfaceId}:${address.address}`} value={address.address}>
-                      {address.label} · {address.address}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                  options={addresses.map((address) => ({
+                    value: address.address,
+                    label: `${address.label} · ${address.address}`,
+                  }))}
+                  onChange={setSelectedAddress}
+                />
+              </div>
             )}
             <label className="lan-field">
               <span>{t("lanPanel.bindIp")}</span>

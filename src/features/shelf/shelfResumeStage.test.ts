@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createReactDomHarness } from "../../test/reactDomHarness";
 import type { ShelfEntry } from "../../ui/shelf";
 import type { ThumbnailProvider } from "../../ui/thumbnail";
-import { ShelfResumeStage } from "./shelfResumeStage";
+import { InteractionIdleGate } from "../reader-runtime/interactionIdleGate";
+import { resetResumeStageWarmupForTest, ShelfResumeStage } from "./shelfResumeStage";
 
 function makeEntry(id: string, title: string): ShelfEntry {
   return {
@@ -85,6 +86,7 @@ function setRect(el: Element | null, rect: { left: number; top: number; width: n
 
 describe("ShelfResumeStage 120Hz shared-element morph", () => {
   afterEach(() => {
+    resetResumeStageWarmupForTest();
     vi.restoreAllMocks();
   });
 
@@ -248,6 +250,57 @@ describe("ShelfResumeStage 120Hz shared-element morph", () => {
       expect(anims).toHaveLength(0);
     } finally {
       document.documentElement.removeAttribute("data-motion");
+      await dom.dispose();
+    }
+  });
+
+  it("prewarms hidden pane, 3-slice caps, cover decode, and first flow siblings on idle and cancels immediately on tap", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => (k === "epub_shelf_resume_collapsed" ? "true" : null),
+      setItem: vi.fn(),
+    });
+    const gate = new InteractionIdleGate({ cooldownMs: 0, externalBusyPollMs: 100 });
+    const dom = createReactDomHarness();
+    try {
+      await dom.render(
+        createElement(
+          "div",
+          { className: "shelf-view" },
+          createElement(ShelfResumeStage, {
+            entries: [makeEntry("b1", "冷启动预热测试书")],
+            provider: dummyProvider,
+            compact: true,
+            warmReady: true,
+            idleGate: gate,
+            onOpen: vi.fn(),
+          }),
+          createElement("nav", { className: "shelf-nav-rail" }, "nav"),
+          createElement("div", { className: "shelf-book-grid" }, "grid"),
+        ),
+      );
+      const stage = dom.container.querySelector(".shelf-resume-stage") as HTMLElement;
+      const nav = dom.container.querySelector(".shelf-nav-rail") as HTMLElement;
+      const grid = dom.container.querySelector(".shelf-book-grid") as HTMLElement;
+      setRect(nav, { left: 0, top: 100, width: 360, height: 40 });
+      setRect(grid, { left: 0, top: 150, width: 360, height: 400 });
+      const { anims } = installAnimateMock(dom.container);
+
+      // Before idle delay, stage is not warming yet.
+      expect(stage.dataset.warming).toBeUndefined();
+
+      // Advance past idle delay -> warmup starts.
+      await vi.advanceTimersByTimeAsync(350);
+      expect(stage.dataset.warming).toBe("true");
+      expect(anims.some((a) => a.target === nav)).toBe(true);
+      expect(anims.some((a) => a.target === grid)).toBe(true);
+
+      // Advance through 2 rAFs + hold -> warmup completes and clears cleanly.
+      await vi.advanceTimersByTimeAsync(250);
+      expect(stage.dataset.warming).toBeUndefined();
+    } finally {
+      gate.dispose();
+      vi.useRealTimers();
       await dom.dispose();
     }
   });

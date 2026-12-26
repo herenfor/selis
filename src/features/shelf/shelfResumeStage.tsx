@@ -18,11 +18,13 @@ import { hasDismissOverlay, useDismissLayer } from "../../ui/useDismissLayer";
 import type { ShelfEntry } from "../../ui/shelf";
 import type { ThumbnailProvider } from "../../ui/thumbnail";
 import { uiMotionReduced } from "../../ui/motionPreference";
+import type { InteractionIdleGate } from "../reader-runtime/interactionIdleGate";
 import { isShelfProgressPending, shelfProgressLabel, shelfReadingStatus } from "../../ui/shelfProgressDisplay";
 import { readCachedLinearMask } from "../../ui/chapterCountCache";
 import { readShelfPlaceLabel } from "../../ui/shelfPlaceCache";
 import { linearChapterNumber } from "../../core/book";
 import { ArrowRightIcon, BookOpenIcon, ChevronDownIcon, ChevronUpIcon } from "../../ui/shelfView/icons";
+import { DropdownBackdrop, useDropdownMorph, useDropdownPresence } from "../../ui/controls/dropdownMotion";
 import { Cover, formatRelativeTime } from "./shelfCards";
 
 const RESUME_MORPH_DURATION_MS = 360;
@@ -30,6 +32,16 @@ const RESUME_MORPH_EASING = "cubic-bezier(0.2, 0.85, 0.25, 1)";
 const RESUME_DETAIL_ENTER_MS = 280;
 const RESUME_DETAIL_ENTER_DELAY_MS = 55;
 const RESUME_DETAIL_EXIT_MS = 140;
+const RESUME_WARM_IDLE_DELAY_MS = 320;
+const RESUME_WARM_HOLD_MS = 140;
+const RESUME_WARM_TASK_KEY = "resume-stage-warmup";
+
+let resumeStageWarmedThisRun = false;
+
+/** Reset one-time GPU prewarm state between unit tests. */
+export function resetResumeStageWarmupForTest(): void {
+  resumeStageWarmedThisRun = false;
+}
 
 interface RectBox {
   readonly left: number;
@@ -112,6 +124,10 @@ export interface ShelfResumeStageProps {
   provider: ThumbnailProvider;
   busy?: boolean;
   compact?: boolean;
+  /** True once the shelf has painted and idle GPU prewarm may run. Defaults to true. */
+  warmReady?: boolean;
+  /** Shared shelf idle gate so prewarm yields immediately on touch, scroll or modals. */
+  idleGate?: InteractionIdleGate;
   onOpen(id: string): void;
 }
 
@@ -120,6 +136,8 @@ export const ShelfResumeStage = memo(function ShelfResumeStage({
   provider,
   busy,
   compact,
+  warmReady = true,
+  idleGate,
   onOpen,
 }: ShelfResumeStageProps) {
   const { t } = useUiText();
@@ -132,7 +150,15 @@ export const ShelfResumeStage = memo(function ShelfResumeStage({
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
+  const morePresence = useDropdownPresence(moreOpen);
   const moreDropdownRef = useRef<HTMLDivElement>(null);
+  const morePopoverRef = useRef<HTMLDivElement>(null);
+
+  useDropdownMorph(morePopoverRef, {
+    open: morePresence.present,
+    closing: morePresence.closing,
+    openUp: false,
+  });
 
   useDismissLayer(moreOpen, () => setMoreOpen(false));
 
@@ -169,6 +195,7 @@ export const ShelfResumeStage = memo(function ShelfResumeStage({
   const morphGenRef = useRef(0);
   const runningAnimsRef = useRef<Animation[]>([]);
   const restoreStylesRef = useRef<Array<() => void>>([]);
+  const cancelWarmupRef = useRef<() => void>(() => {});
 
   const clearActiveMorph = useCallback(() => {
     for (const anim of runningAnimsRef.current) {
@@ -188,6 +215,7 @@ export const ShelfResumeStage = memo(function ShelfResumeStage({
   }, []);
 
   const toggleCollapse = useCallback(() => {
+    cancelWarmupRef.current();
     setMoreOpen(false);
     setCollapsed((prev) => {
       const stage = stageRef.current;
@@ -428,6 +456,119 @@ export const ShelfResumeStage = memo(function ShelfResumeStage({
   const activeKey = activeBook ? activeBook.contentHash ?? activeBook.id : null;
   const linearMask = useMemo(() => readCachedLinearMask(activeKey), [activeKey]);
 
+  // 冷启动空闲 GPU 预热：书架绘制完且空闲后，提前解码展开态封面并以 0.001 透明度
+  // 光栅化隐藏层、三段背景切片与紧邻下方流层，消除首次点击展开时的首帧卡顿。
+  useEffect(() => {
+    if (resumeStageWarmedThisRun || !warmReady || busy || !activeKey || uiMotionReduced()) {
+      return;
+    }
+    let disposed = false;
+    let rafId = 0;
+    let holdTimer = 0;
+    let idleTimer = 0;
+    let warmAnims: Animation[] = [];
+
+    const clearWarmVisuals = () => {
+      if (rafId && typeof window !== "undefined" && typeof window.cancelAnimationFrame === "function") {
+        window.cancelAnimationFrame(rafId);
+      }
+      clearTimeout(holdTimer);
+      clearTimeout(idleTimer);
+      rafId = 0;
+      holdTimer = 0;
+      idleTimer = 0;
+      for (const anim of warmAnims) {
+        try { anim.cancel(); } catch { /* noop */ }
+      }
+      warmAnims = [];
+      const stage = stageRef.current;
+      if (stage) delete stage.dataset.warming;
+    };
+
+    const scheduleFrame = (cb: () => void) => {
+      if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+        rafId = window.requestAnimationFrame(cb);
+      } else {
+        holdTimer = window.setTimeout(cb, 16);
+      }
+    };
+
+    cancelWarmupRef.current = () => {
+      clearWarmVisuals();
+      idleGate?.cancel(RESUME_WARM_TASK_KEY);
+    };
+
+    const runWarm = () => {
+      if (disposed || resumeStageWarmedThisRun) return;
+      const stage = stageRef.current;
+      if (!stage || stage.dataset.morphing) return;
+
+      // 1) 提前在主线程之外解码封面位图，避免首次展开瞬间解码卡顿
+      const images = stage.querySelectorAll<HTMLImageElement>("img");
+      for (let i = 0; i < images.length; i++) {
+        const img = images[i];
+        if (typeof img.decode === "function") {
+          void img.decode().catch(() => {});
+        }
+      }
+
+      // 2) 以人眼不可见的 0.001 透明度刷出隐藏态与三段式背景壳
+      stage.dataset.warming = "true";
+
+      // 3) 轻触紧邻可见下方流兄弟（最多前 2 个，如导航栏与书架网格），提前建立合成层路径
+      const siblings = collectFollowingFlowSiblings(stage).slice(0, 2);
+      for (const sibling of siblings) {
+        if (typeof sibling.animate === "function") {
+          warmAnims.push(
+            sibling.animate(
+              [{ transform: "translate3d(0, 0, 0)" }, { transform: "translate3d(0, 0, 0)" }],
+              { duration: 16 },
+            ),
+          );
+        }
+      }
+
+      scheduleFrame(() => {
+        if (disposed) return;
+        scheduleFrame(() => {
+          if (disposed) return;
+          holdTimer = window.setTimeout(() => {
+            holdTimer = 0;
+            if (disposed) return;
+            resumeStageWarmedThisRun = true;
+            clearWarmVisuals();
+          }, RESUME_WARM_HOLD_MS);
+        });
+      });
+    };
+
+    let unsubscribeYield = () => {};
+    if (idleGate) {
+      unsubscribeYield = idleGate.subscribeYield(() => {
+        if (disposed || resumeStageWarmedThisRun) return;
+        clearWarmVisuals();
+        idleGate.scheduleWhenIdle(RESUME_WARM_TASK_KEY, runWarm, {
+          delayMs: RESUME_WARM_IDLE_DELAY_MS,
+          busyRetryMs: RESUME_WARM_IDLE_DELAY_MS,
+        });
+      });
+      idleGate.scheduleWhenIdle(RESUME_WARM_TASK_KEY, runWarm, {
+        delayMs: RESUME_WARM_IDLE_DELAY_MS,
+        busyRetryMs: RESUME_WARM_IDLE_DELAY_MS,
+      });
+    } else {
+      idleTimer = window.setTimeout(runWarm, RESUME_WARM_IDLE_DELAY_MS);
+    }
+
+    return () => {
+      disposed = true;
+      unsubscribeYield();
+      clearWarmVisuals();
+      idleGate?.cancel(RESUME_WARM_TASK_KEY);
+      cancelWarmupRef.current = () => {};
+    };
+  }, [warmReady, idleGate, activeKey, busy]);
+
   useEffect(() => {
     if (!activeBook) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -569,36 +710,42 @@ export const ShelfResumeStage = memo(function ShelfResumeStage({
                   <span>{t("shelf.resume.more", { count: readingBooks.length })}</span>
                   <ChevronDownIcon />
                 </button>
-                {moreOpen && (
-                  <div className="shelf-more-reading-popover">
-                    {readingBooks.map((b) => (
-                      <div
-                        key={b.id}
-                        className={`shelf-more-reading-item${b.id === activeBook.id ? " active" : ""}`}
-                        onClick={() => {
-                          setSelectedId(b.id);
-                          setMoreOpen(false);
-                        }}
-                      >
-                        <div style={{ flex: 1, minWidth: 0 }}>
-                          <div className="shelf-more-reading-item-title">{b.title}</div>
-                          <div className="shelf-more-reading-item-meta">
-                            {shelfProgressLabel(b)} · {formatRelativeTime(b.lastReadAtMs)}
-                          </div>
-                        </div>
-                        <button
-                          className="shelf-more-reading-open"
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onOpen(b.id);
+                {morePresence.present && (
+                  <div
+                    ref={morePopoverRef}
+                    className={`shelf-more-reading-popover ui-dropdown-surface${morePresence.closing ? " is-closing" : ""}`}
+                  >
+                    <DropdownBackdrop />
+                    <div className="ui-dropdown-content">
+                      {readingBooks.map((b) => (
+                        <div
+                          key={b.id}
+                          className={`shelf-more-reading-item${b.id === activeBook.id ? " active" : ""}`}
+                          onClick={() => {
+                            setSelectedId(b.id);
                             setMoreOpen(false);
                           }}
                         >
-                          {t("shelf.resume.openBook")}
-                        </button>
-                      </div>
-                    ))}
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div className="shelf-more-reading-item-title">{b.title}</div>
+                            <div className="shelf-more-reading-item-meta">
+                              {shelfProgressLabel(b)} · {formatRelativeTime(b.lastReadAtMs)}
+                            </div>
+                          </div>
+                          <button
+                            className="shelf-more-reading-open"
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onOpen(b.id);
+                              setMoreOpen(false);
+                            }}
+                          >
+                            {t("shelf.resume.openBook")}
+                          </button>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 )}
               </div>

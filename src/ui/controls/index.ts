@@ -33,6 +33,14 @@ export { InfoTip, type InfoTipProps } from "./InfoTip";
 export { MarkdownText, type MarkdownTextProps } from "./MarkdownText";
 export { Segmented, type SegmentedOption } from "./Segmented";
 export { Select, type SelectOption, type SelectProps } from "./Select";
+export {
+  DropdownBackdrop,
+  DROPDOWN_CLOSE_MS,
+  DROPDOWN_OPEN_MS,
+  useDropdownMorph,
+  useDropdownPresence,
+  type DropdownMorphOptions,
+} from "./dropdownMotion";
 export { SponsorBadge, type SponsorBadgeProps } from "./SponsorBadge";
 export { Switch, type SwitchProps } from "./Switch";
 export { ThemeCards } from "./ThemeCards";

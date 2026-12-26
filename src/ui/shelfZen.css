@@ -161,8 +161,6 @@
   width: 272px;
   max-width: calc(100vw - 24px);
   max-height: min(68vh, 460px);
-  overflow-y: auto;
-  overscroll-behavior: contain;
   transform-origin: top left;
 }
 
@@ -699,6 +697,19 @@
   pointer-events: none;
 }
 
+/* 冷启动空闲双帧 GPU 预热：0.001 低于 8-bit 最小透明度步进，人眼不可见，提前光栅化隐藏态与三段背景壳。 */
+.shelf-resume-stage.is-collapsed[data-warming="true"] .shelf-resume-pane-full,
+.shelf-resume-stage.is-expanded[data-warming="true"] .shelf-resume-pane-compact {
+  opacity: 0.001;
+  visibility: visible;
+  pointer-events: none;
+}
+
+.shelf-resume-stage[data-warming="true"] .shelf-resume-cap {
+  display: block;
+  opacity: 0.001;
+}
+
 /* 收起形变途中短暂保留展开层以淡出标签/作者等非共享细节，同时隐去共享元素避免重影。 */
 .shelf-resume-stage[data-morphing="collapsing"] .shelf-resume-pane-full {
   opacity: 1;
@@ -1122,29 +1133,34 @@
 }
 
 .shelf-more-reading-popover {
+  --dropdown-bg: var(--shelf-card-bg, #ffffff);
+  --dropdown-border: var(--shelf-card-border, rgba(0, 0, 0, 0.12));
+  --dropdown-shadow: 0 12px 32px rgba(0, 0, 0, 0.18), 0 2px 6px rgba(0, 0, 0, 0.08);
   position: absolute;
   top: calc(100% + 6px);
   right: 0;
   width: 320px;
+  max-width: calc(100vw - 24px);
   max-height: 280px;
-  overflow-y: auto;
   border-radius: var(--r-md);
-  background: var(--shelf-card-bg, #ffffff);
+  background: var(--dropdown-bg);
   /* 底色不透明，毛玻璃没有可见效果，只增加绘制开销。 */
-  border: var(--hairline) solid var(--shelf-card-border, rgba(0, 0, 0, 0.12));
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18), 0 2px 6px rgba(0, 0, 0, 0.08);
-  padding: 6px;
+  border: var(--hairline) solid var(--dropdown-border);
+  box-shadow: var(--dropdown-shadow);
   z-index: var(--z-ui-mobile-bar);
-  animation: var(--popover-enter);
+}
+
+.shelf-more-reading-popover > .ui-dropdown-content {
+  padding: 6px;
   scrollbar-width: thin;
   scrollbar-color: var(--scroll-thumb, rgba(128, 128, 128, 0.3)) transparent;
 }
 
-.shelf-more-reading-popover::-webkit-scrollbar {
+.shelf-more-reading-popover > .ui-dropdown-content::-webkit-scrollbar {
   width: 6px;
 }
 
-.shelf-more-reading-popover::-webkit-scrollbar-thumb {
+.shelf-more-reading-popover > .ui-dropdown-content::-webkit-scrollbar-thumb {
   background: var(--scroll-thumb, rgba(128, 128, 128, 0.3));
   border-radius: var(--r-full);
 }
@@ -2810,28 +2826,29 @@
 }
 
 .shelf-import-menu {
+  --dropdown-bg: var(--panel-surface);
+  --dropdown-border: var(--ui-border-control);
+  --dropdown-shadow: 0 16px 40px rgba(0, 0, 0, 0.18), 0 3px 10px rgba(0, 0, 0, 0.06);
   position: absolute;
   top: calc(100% + 8px);
   right: 0;
   z-index: calc(var(--z-ui-mobile-bar) + 20);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
   width: 288px;
   max-height: calc(100dvh - 100px);
-  overflow-y: auto;
-  padding: 6px;
   border-radius: var(--r-lg);
-  border: var(--hairline) solid var(--ui-border-control);
-  background: var(--panel-surface);
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.18), 0 3px 10px rgba(0, 0, 0, 0.06);
+  border: var(--hairline) solid var(--dropdown-border);
+  background: var(--dropdown-bg);
+  box-shadow: var(--dropdown-shadow);
   transform-origin: top right;
-  animation: var(--popover-enter);
+}
+
+.shelf-import-menu > .ui-dropdown-content {
+  gap: 2px;
+  padding: 6px;
 }
 
 .shelf-import-menu.is-closing {
   pointer-events: none;
-  animation: var(--popover-exit);
 }
 
 .shelf-import-menu-item {

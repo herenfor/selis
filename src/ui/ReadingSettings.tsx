@@ -14,6 +14,7 @@ import "./shelfSettings.css";
 import { SettingsSwitchRow } from "./settingsRows";
 import { InfoTip } from "./controls/InfoTip";
 import { Segmented } from "./controls/Segmented";
+import { Select } from "./controls/Select";
 import { SELECTION_SEARCH_ENGINES, useSelectionSearchEngine } from "./selectionSearch";
 import { FOOTER_PROGRESS_DISPLAYS, useFooterProgressDisplay } from "../features/reader-chrome/footerProgressDisplay";
 import { ScreenInsetsSection } from "./ScreenInsetsControl";
@@ -103,9 +104,18 @@ export function ReadingSettingsContent(props: ReadingSettingsProps) {
           <InfoTip text={t("readerMisc.txt.encodingHelp")} />
         </strong>
       </span>
-      <select id={txtEncodingId} aria-label={t("readerMisc.txt.encoding")} value={props.textEncoding} onChange={e => props.onTextEncodingChange?.(e.target.value)}>
-        {TEXT_ENCODINGS.map(encoding => <option value={encoding} key={encoding}>{encoding === "auto" ? t("readerMisc.txt.auto") : encoding.toUpperCase()}</option>)}
-      </select>
+      <Select
+        id={txtEncodingId}
+        className="reader-text-encoding-select"
+        ariaLabel={t("readerMisc.txt.encoding")}
+        value={props.textEncoding}
+        align="end"
+        options={TEXT_ENCODINGS.map((encoding) => ({
+          value: encoding,
+          label: encoding === "auto" ? t("readerMisc.txt.auto") : encoding.toUpperCase(),
+        }))}
+        onChange={(value) => props.onTextEncodingChange?.(value)}
+      />
     </div>);
 
   if (props.titlebarAutoHide !== undefined && props.onTitlebarAutoHideChange) {

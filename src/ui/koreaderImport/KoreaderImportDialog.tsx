@@ -1,4 +1,5 @@
 import { currentUiLocale, useUiText } from "../localization/UiLanguageProvider";
+import { Select } from "../controls/Select";
 import { useDismissLayer } from "../useDismissLayer";
 import { formatCachedRelativeYearDate } from "../../features/reader-chrome/dateFormatCache";
 import "../saveFileDialogs.css";
@@ -106,15 +107,15 @@ function ChooseStep(props: KoreaderImportDialogProps & { state: Extract<Koreader
                 <b>{t("koreaderImport.choose.other")}</b>
                 <span>{chosenOther ? bookDetail(t, others.find((book) => book.id === chosenOther)!) : t("koreaderImport.choose.otherHint")}</span>
               </span>
-              <select
+              <Select
                 className="readest-choose"
-                aria-label={t("koreaderImport.choose.other")}
+                ariaLabel={t("koreaderImport.choose.other")}
                 value={chosenOther}
-                onChange={(event) => { if (event.target.value) props.onChoose(event.target.value); }}
-              >
-                <option value="">{t("koreaderImport.choose.placeholder")}</option>
-                {others.map((book) => <option key={book.id} value={book.id}>{book.title}</option>)}
-              </select>
+                placeholder={t("koreaderImport.choose.placeholder")}
+                align="end"
+                options={others.map((book) => ({ value: book.id, label: book.title }))}
+                onChange={(value) => { if (value) props.onChoose(value); }}
+              />
             </div>
           )}
         </div>

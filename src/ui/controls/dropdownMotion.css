@@ -1,0 +1,97 @@
+/* Pure-GPU 120Hz 3-slice unfurl/fold shell shared by dropdowns and anchor menus.
+ * Zero clip-path (Android WebView safe) and zero corner-radius distortion. */
+
+.ui-dropdown-surface {
+  --dropdown-bg: color-mix(in srgb, var(--panel-bg) 96%, transparent);
+  --dropdown-border: var(--panel-border);
+  --dropdown-shadow: 0 14px 36px color-mix(in srgb, var(--fg) 20%, transparent),
+    0 2px 8px color-mix(in srgb, var(--fg) 8%, transparent);
+  display: flex;
+  flex-direction: column;
+  overflow: visible;
+  animation: none;
+}
+
+.ui-dropdown-surface.is-closing,
+.ui-dropdown-surface.closing {
+  pointer-events: none;
+  animation: none;
+}
+
+.ui-dropdown-backdrop {
+  display: none;
+  position: absolute;
+  /* Expand across the host's hairline border so resting and morphing borders align to 0px. */
+  inset: calc(0px - var(--hairline));
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.ui-dropdown-surface[data-dropdown-morphing] {
+  background: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+.ui-dropdown-surface[data-dropdown-morphing] > .ui-dropdown-backdrop {
+  display: block;
+}
+
+.ui-dropdown-shadow {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: var(--dropdown-shadow);
+  pointer-events: none;
+  transform: translateZ(0);
+  will-change: transform, opacity;
+}
+
+.ui-dropdown-cap {
+  position: absolute;
+  left: 0;
+  right: 0;
+  box-sizing: border-box;
+  background: var(--dropdown-bg);
+  pointer-events: none;
+  transform: translateZ(0);
+  will-change: transform;
+}
+
+.ui-dropdown-cap-top {
+  top: 0;
+  height: calc(var(--dropdown-cap-r, var(--r-md)) + 0.5px);
+  border: var(--hairline) solid var(--dropdown-border);
+  border-bottom: 0;
+  border-top-left-radius: inherit;
+  border-top-right-radius: inherit;
+}
+
+.ui-dropdown-cap-mid {
+  top: var(--dropdown-cap-r, var(--r-md));
+  border-left: var(--hairline) solid var(--dropdown-border);
+  border-right: var(--hairline) solid var(--dropdown-border);
+}
+
+.ui-dropdown-cap-bot {
+  bottom: 0;
+  height: calc(var(--dropdown-cap-r, var(--r-md)) + 0.5px);
+  border: var(--hairline) solid var(--dropdown-border);
+  border-top: 0;
+  border-bottom-left-radius: inherit;
+  border-bottom-right-radius: inherit;
+}
+
+.ui-dropdown-content {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}

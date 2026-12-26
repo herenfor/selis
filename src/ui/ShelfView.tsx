@@ -2525,6 +2525,8 @@ export function ShelfView(props: ShelfViewProps) {
         entries={props.entries}
         provider={thumbnailProvider}
         busy={props.busy}
+        warmReady={shelfPainted && !props.busy && !props.returning}
+        idleGate={shelfIdleGate}
         onOpen={handleOpenBook}
       />}
 
