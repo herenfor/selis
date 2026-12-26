@@ -78,6 +78,15 @@ html[data-reader-bg-media="true"] body { background-color: transparent !importan
   text-underline-offset: 0.15em;
   text-decoration-color: ${searchForeground};
 }
+/* [L2] 听书朗读当前句高亮：使用 CSS Custom Highlight，不改动正文 DOM 或分页几何。 */
+::highlight(reader-tts-sentence) {
+  background-color: color-mix(in srgb, ${noteUnderline} 22%, transparent);
+  text-decoration-line: underline;
+  text-decoration-style: solid;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.18em;
+  text-decoration-color: ${noteUnderline};
+}
 /* [L2] ruby 注音 rt 随主题换色（书常固定 ruby>rt{color:#333}）。 */
 #${VIEWER_ID} rt { color: ${fg}; }
 ${darkRules}`.trim();

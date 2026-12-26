@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { linearChapterTotal } from "./core/book";
 import { isThemeBackgroundActiveForView } from "./config/customThemeBackground";
 import { ThemeBackgroundLayer } from "./ui/themeBackground/ThemeBackgroundLayer";
@@ -105,7 +105,14 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
   const mobileChromeRef = useRef(mobileChrome);
   mobileChromeRef.current = mobileChrome;
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
+  const [ttsOpen, setTtsOpen] = useState(false);
   const byokAi = useByokAiReaderUi();
+  const handleToggleTts = useCallback(() => setTtsOpen((prev) => !prev), []);
+  const handleOpenTts = useCallback(() => setTtsOpen(true), []);
+  const handleCloseTts = useCallback(() => setTtsOpen(false), []);
+  useEffect(() => {
+    if (view !== "reader") setTtsOpen(false);
+  }, [view]);
 
   const [foreground, setForeground] = useReaderForegroundState();
   const foregroundRef = useRef<ReaderForeground>({ kind: "none" });
@@ -446,6 +453,8 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
         readingSettingsOpen={view === "reader" && surfaces.readingSettingsOpen}
         onOpenByokAi={view === "reader" && ready && byokAi.ready ? interactions.toggleByokAiPanel : undefined}
         byokAiOpen={view === "reader" && surfaces.aiOpen}
+        onToggleTts={view === "reader" && ready && !book!.fixedLayout ? handleToggleTts : undefined}
+        ttsOpen={view === "reader" && ttsOpen}
       />
       <ReaderSidebarHost
         view={view} ready={ready} mobileChrome={mobileChrome} phoneChrome={phoneChrome}
@@ -564,6 +573,12 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
         readerOpeningCreator={session.readerOpeningCreator} readerLoadFeedback={session.readerLoadFeedback}
         onOpenByokAi={view === "reader" && ready && byokAi.ready ? interactions.openByokAiPanel : undefined}
         byokAiOpen={view === "reader" && surfaces.aiOpen} foregroundOpen={foreground.kind !== "none"}
+        ttsOpen={view === "reader" && ttsOpen}
+        onOpenTts={view === "reader" && ready && !book!.fixedLayout ? handleOpenTts : undefined}
+        onCloseTts={handleCloseTts}
+        bookKey={bookKey}
+        readerDisplayReady={readerSession.readerDisplayReady}
+        onAdvanceChapterForTts={chapterCallbacks.handleRequestChapter}
         byokBookHash={shelfState.shelfEntries.find((entry) => entry.id === currentShelfId)?.contentHash ?? currentShelfId ?? ""}
       />
       <AppToastHost

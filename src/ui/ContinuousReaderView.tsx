@@ -2730,6 +2730,64 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
           if (isLinearNoChapter) return auxPaginatorRef.current?.clearSearchHighlight();
           for (const slot of slotsRef.current.values()) slot.paginator.clearSearchHighlight();
         },
+        readTtsChapterText() {
+          if (isLinearNoChapter) {
+            const raw = auxPaginatorRef.current?.readTtsChapterText();
+            return raw ? { ...raw, spineIndex: propsRef.current.spineIndex } : null;
+          }
+          const el = containerRef.current;
+          if (!el) return null;
+          const currentAnchor = layoutRef.current.anchorAt(el.scrollTop, V, READING_LINE_RATIO * V);
+          const slot = currentAnchor ? slotsRef.current.get(currentAnchor.key) ?? null : null;
+          if (!slot || slot.status !== "ready" || !slot.paginator.isDisplayReady) return null;
+          const raw = slot.paginator.readTtsChapterText();
+          return raw ? { ...raw, spineIndex: slot.spineIndex } : null;
+        },
+        setTtsHighlight(chapterPath, startOffset, endOffset, options) {
+          if (isLinearNoChapter) {
+            const aux = auxPaginatorRef.current;
+            if (!aux || aux.getCurrentPath() !== chapterPath) return false;
+            return aux.setTtsHighlight(startOffset, endOffset, options);
+          }
+          let targetSlot: ActiveSlot | null = null;
+          for (const slot of slotsRef.current.values()) {
+            if (slot.path === chapterPath) {
+              targetSlot = slot;
+            } else {
+              slot.paginator.clearTtsHighlight();
+            }
+          }
+          if (!targetSlot || targetSlot.status !== "ready" || !targetSlot.paginator.isDisplayReady) {
+            return false;
+          }
+          const applied = targetSlot.paginator.setTtsHighlight(startOffset, endOffset, { reveal: false });
+          if (applied && options?.reveal) {
+            const el = containerRef.current;
+            const box = layoutRef.current.boxFor(targetSlot.key);
+            const contentY = targetSlot.paginator.resolveTtsContentY(startOffset, endOffset);
+            if (el && box && contentY !== null) {
+              const absY = box.top + contentY;
+              const visibleTop = el.scrollTop + Math.min(24, V * 0.05);
+              const visibleBottom = el.scrollTop + V * 0.78;
+              if (absY < visibleTop || absY > visibleBottom) {
+                const hostS = layoutRef.current.clampScrollTop(absY - desiredScreenInset(V), V);
+                const accepted = commitContinuousGeometry({
+                  canvas: canvasRef.current,
+                  host: el,
+                  layout: layoutRef.current,
+                  scrollTop: hostS,
+                });
+                syncToScrollTop(accepted, false);
+                onInternalNavigationSettledRef.current?.();
+              }
+            }
+          }
+          return applied;
+        },
+        clearTtsHighlight() {
+          if (isLinearNoChapter) return auxPaginatorRef.current?.clearTtsHighlight();
+          for (const slot of slotsRef.current.values()) slot.paginator.clearTtsHighlight();
+        },
         navigateToSearchTarget(request) {
           const { chapterPath } = request;
           if (isLinearNoChapter) {

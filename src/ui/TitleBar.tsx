@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState, useCallback, useRef } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getRuntimeCapabilities } from "../platform/runtimeCapabilities";
-import { PinIcon, ReaderBarContentsIcon, SparklesIcon } from "./readerIcons";
+import { HeadphonesIcon, PinIcon, ReaderBarContentsIcon, SparklesIcon } from "./readerIcons";
 import { isComposingKey } from "./keyboard";
 import { readScreenInsets } from "./screenInsets";
 import { ReaderTabStrip, type ReaderTabStripProps } from "./ReaderTabStrip";
@@ -67,6 +67,9 @@ export interface TitleBarProps {
   /** BYOK AI 助手：仅在完整配置后由调用方提供；缺省则完全不渲染入口。 */
   onOpenByokAi?: () => void;
   byokAiOpen?: boolean;
+  /** 听书朗读（系统原生 TTS / 在线接口） */
+  onToggleTts?: () => void;
+  ttsOpen?: boolean;
   /** 日志 / 诊断 */
   onToggleLog?: () => void;
   logOpen?: boolean;
@@ -112,6 +115,8 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   readingSettingsOpen,
   onOpenByokAi,
   byokAiOpen = false,
+  onToggleTts,
+  ttsOpen = false,
   logOpen,
   onToggleLog,
   onHistoryBack,
@@ -493,6 +498,20 @@ export const TitleBar: React.FC<TitleBarProps> = ({
                   aria-expanded={byokAiOpen}
                 >
                   <SparklesIcon size={14} />
+                </button>
+              )}
+
+              {/* 听书朗读入口：桌面顶栏；手机端收进底部“更多”面板。 */}
+              {!mobileCompact && onToggleTts && (
+                <button
+                  type="button"
+                  className={`titlebar-action-btn titlebar-tts-btn${ttsOpen ? " active" : ""}`}
+                  onClick={onToggleTts}
+                  title={t("tts.toolbar.title")}
+                  aria-label={t("tts.toolbar.title")}
+                  aria-expanded={ttsOpen}
+                >
+                  <HeadphonesIcon size={15} />
                 </button>
               )}
 

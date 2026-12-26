@@ -23,6 +23,8 @@ export interface MobileMoreSheetProps {
   onOpenReadingSettings(): void;
   /** BYOK AI 助手：仅在完整配置后由调用方提供；缺省则完全不渲染入口。 */
   onOpenByokAi?: () => void;
+  /** 听书朗读入口（固定版式书籍不显示）。 */
+  onOpenTts?: () => void;
 }
 
 export const MobileMoreSheet: React.FC<MobileMoreSheetProps> = React.memo(({
@@ -36,6 +38,7 @@ export const MobileMoreSheet: React.FC<MobileMoreSheetProps> = React.memo(({
   onHideSystemStatusBarChange,
   onOpenReadingSettings,
   onOpenByokAi,
+  onOpenTts,
 }) => {
   const { t } = useUiText();
   const sheetRef = useRef<HTMLDivElement>(null);
@@ -81,6 +84,19 @@ export const MobileMoreSheet: React.FC<MobileMoreSheetProps> = React.memo(({
               checked={hideSystemStatusBar}
               onChange={onHideSystemStatusBarChange}
             />
+          )}
+          {onOpenTts && (
+            <button
+              type="button"
+              className="shelf-settings-row"
+              onClick={onOpenTts}
+            >
+              <span className="shelf-settings-row-text">
+                <strong>{t("tts.more.title")}</strong>
+                <small>{t("tts.more.detail")}</small>
+              </span>
+              <ChevronRightIcon size={15} className="shelf-settings-row-chevron" />
+            </button>
           )}
           {onOpenByokAi && (
             <button

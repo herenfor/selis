@@ -693,3 +693,126 @@ export function ExtendPageIcon({ size = 20, className = "", ...props }: IconProp
     </svg>
   );
 }
+
+/** Reader TTS entry: minimal headphones glyph. */
+export function HeadphonesIcon({ size = 16, className = "", ...props }: IconProps) {
+  return (
+    <svg
+      className={`reader-svg-icon icon-headphones ${className}`.trim()}
+      viewBox="0 0 20 20"
+      width={size}
+      height={size}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.5}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      {...props}
+    >
+      <path d="M3.5 12v-1.5a6.5 6.5 0 0 1 13 0V12" />
+      <rect x="3" y="11" width="3" height="5" rx="1.2" />
+      <rect x="14" y="11" width="3" height="5" rx="1.2" />
+    </svg>
+  );
+}
+
+export function PlayIcon({ size = 16, className = "", ...props }: IconProps) {
+  return (
+    <svg
+      className={`reader-svg-icon icon-play ${className}`.trim()}
+      viewBox="0 0 20 20"
+      width={size}
+      height={size}
+      fill="currentColor"
+      stroke="none"
+      aria-hidden="true"
+      {...props}
+    >
+      <path d="M6.2 4.6a1 1 0 0 1 1.5-.86l8.2 4.9a1 1 0 0 1 0 1.72l-8.2 4.9a1 1 0 0 1-1.5-.86z" />
+    </svg>
+  );
+}
+
+export function PauseIcon({ size = 16, className = "", ...props }: IconProps) {
+  return (
+    <svg
+      className={`reader-svg-icon icon-pause ${className}`.trim()}
+      viewBox="0 0 20 20"
+      width={size}
+      height={size}
+      fill="currentColor"
+      stroke="none"
+      aria-hidden="true"
+      {...props}
+    >
+      <rect x="5.5" y="4.5" width="3.2" height="11" rx="1" />
+      <rect x="11.3" y="4.5" width="3.2" height="11" rx="1" />
+    </svg>
+  );
+}
+
+export function SkipPrevIcon({ size = 16, className = "", ...props }: IconProps) {
+  return (
+    <svg
+      className={`reader-svg-icon icon-skip-prev ${className}`.trim()}
+      viewBox="0 0 20 20"
+      width={size}
+      height={size}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.5}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      {...props}
+    >
+      <path d="M5 5v10" />
+      <path d="M14.5 5.5 8.5 10l6 4.5z" fill="currentColor" />
+    </svg>
+  );
+}
+
+export function SkipNextIcon({ size = 16, className = "", ...props }: IconProps) {
+  return (
+    <svg
+      className={`reader-svg-icon icon-skip-next ${className}`.trim()}
+      viewBox="0 0 20 20"
+      width={size}
+      height={size}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.5}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      {...props}
+    >
+      <path d="M15 5v10" />
+      <path d="M5.5 5.5 11.5 10l-6 4.5z" fill="currentColor" />
+    </svg>
+  );
+}
+
+export function SlidersIcon({ size = 16, className = "", ...props }: IconProps) {
+  return (
+    <svg
+      className={`reader-svg-icon icon-sliders ${className}`.trim()}
+      viewBox="0 0 20 20"
+      width={size}
+      height={size}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.5}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      {...props}
+    >
+      <path d="M3.5 6h13M3.5 10h13M3.5 14h13" />
+      <circle cx="7" cy="6" r="1.6" fill="var(--panel-surface, var(--bg))" />
+      <circle cx="13" cy="10" r="1.6" fill="var(--panel-surface, var(--bg))" />
+      <circle cx="8.5" cy="14" r="1.6" fill="var(--panel-surface, var(--bg))" />
+    </svg>
+  );
+}

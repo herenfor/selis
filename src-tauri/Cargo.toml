@@ -99,6 +99,11 @@ winreg = "0.56"
 # Official windows-rs bindings (MIT OR Apache-2.0): DirectWrite font metadata
 # plus the Win32 IpHelper/Ndis network-adapter snapshot for LAN host selection.
 windows = { version = "0.101", features = [
+  "Foundation",
+  "Foundation_Collections",
+  "Media_Core",
+  "Media_SpeechSynthesis",
+  "Storage_Streams",
   "Win32_Foundation",
   "Win32_Graphics_DirectWrite",
   "Win32_NetworkManagement_IpHelper",

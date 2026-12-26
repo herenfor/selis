@@ -1,0 +1,426 @@
+/* Standalone TTS floating player bar and settings panel (100% token-driven). */
+
+.tts-player-bar {
+  position: fixed;
+  left: 50%;
+  bottom: calc(18px + var(--safe-bottom, 0px));
+  transform: translateX(calc(-50% + var(--tts-dock-offset, 0px) / 2));
+  z-index: var(--z-ui-popover);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: min(560px, calc(100vw - 24px));
+  padding: 7px 10px;
+  border-radius: var(--r-full);
+  background: var(--panel-surface);
+  border: 1px solid var(--panel-border);
+  color: var(--fg);
+  box-shadow: 0 10px 28px color-mix(in srgb, var(--fg) 14%, transparent);
+  transition: bottom 220ms cubic-bezier(0.22, 1, 0.36, 1), transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform, opacity;
+}
+
+.tts-player-bar.is-above-search {
+  bottom: calc(74px + var(--safe-bottom, 0px));
+}
+
+.tts-player-bar.is-phone {
+  width: calc(100vw - 20px);
+  border-radius: var(--r-lg);
+  bottom: calc(14px + var(--safe-bottom, 0px));
+  padding: 8px 10px;
+}
+
+.tts-player-bar.is-phone.is-raised {
+  bottom: calc(122px + var(--safe-bottom, 0px));
+}
+
+.tts-player-bar.is-phone.is-above-search {
+  bottom: calc(76px + var(--safe-bottom, 0px));
+}
+
+.tts-bar-controls,
+.tts-bar-right {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.tts-play-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: var(--r-full);
+  background: var(--accent);
+  color: var(--ui-on-solid-accent, var(--accent-foreground));
+  cursor: pointer;
+  transition: transform 140ms ease, opacity 140ms ease;
+}
+
+.tts-play-btn:active {
+  transform: scale(0.94);
+}
+
+.tts-play-btn.is-loading {
+  opacity: 0.72;
+}
+
+.tts-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--r-full);
+  color: var(--fg);
+}
+
+.tts-icon-btn.is-active {
+  background: var(--ui-control-hover);
+  color: var(--accent);
+}
+
+.tts-bar-copy {
+  min-width: 0;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.tts-bar-text {
+  font-size: var(--fs-body);
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--fg);
+}
+
+.tts-bar-text.is-error {
+  color: var(--ui-danger);
+}
+
+.tts-bar-meta {
+  font-size: var(--fs-micro);
+  line-height: 1.2;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.tts-pill-btn {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: var(--r-full);
+  border: 1px solid var(--ui-border-control);
+  background: var(--ui-control-bg);
+  color: var(--fg);
+  font-size: var(--fs-caption);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.tts-pill-btn:hover {
+  background: var(--ui-control-hover);
+}
+
+.tts-pill-btn.is-accent {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--ui-on-solid-accent, var(--accent-foreground));
+}
+
+/* Settings popover (desktop) & bottom sheet (phone) */
+.tts-settings-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-ui-panel);
+  background: var(--ui-backdrop);
+  animation: var(--scrim-enter);
+}
+
+.tts-settings-backdrop.is-closing {
+  animation: var(--scrim-exit);
+  pointer-events: none;
+}
+
+.tts-settings-panel {
+  position: fixed;
+  z-index: var(--z-ui-panel);
+  display: flex;
+  flex-direction: column;
+  background: var(--panel-surface);
+  color: var(--fg);
+  border: 1px solid var(--panel-border);
+  box-shadow: 0 16px 42px color-mix(in srgb, var(--fg) 18%, transparent);
+  will-change: transform, opacity;
+}
+
+.tts-settings-panel.is-popover {
+  left: 50%;
+  bottom: calc(74px + var(--safe-bottom, 0px));
+  transform: translateX(-50%);
+  width: min(460px, calc(100vw - 24px));
+  max-height: min(560px, calc(100vh - 110px));
+  border-radius: var(--r-lg);
+  animation: var(--popover-enter);
+}
+
+.tts-settings-panel.is-popover.is-closing {
+  animation: var(--popover-exit);
+  pointer-events: none;
+}
+
+.tts-settings-panel.is-sheet {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  max-height: 82vh;
+  border-left: none;
+  border-right: none;
+  border-bottom: none;
+  border-radius: var(--r-xl) var(--r-xl) 0 0;
+  padding-bottom: var(--safe-bottom, 0px);
+  animation: var(--sheet-enter);
+}
+
+.tts-settings-panel.is-sheet.is-closing {
+  animation: var(--sheet-exit);
+  pointer-events: none;
+}
+
+.tts-settings-panel.is-sheet.is-dragging {
+  animation: none;
+}
+
+.tts-settings-grip {
+  display: flex;
+  justify-content: center;
+  padding: 8px 0 2px;
+  touch-action: none;
+}
+
+.tts-settings-handle {
+  width: var(--sheet-handle-w);
+  height: var(--sheet-handle-h);
+  border-radius: var(--r-full);
+  background: var(--sheet-handle-bg);
+}
+
+.tts-settings-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px 10px 16px;
+  border-bottom: 1px solid var(--ui-border-subtle);
+}
+
+.tts-settings-head h2 {
+  margin: 0;
+  font-size: var(--fs-emph);
+  font-weight: 600;
+}
+
+.tts-settings-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 12px 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.tts-settings-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+  border-radius: var(--r-md);
+  background: var(--panel-card);
+  border: 1px solid var(--ui-border-subtle);
+}
+
+.tts-subblock {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.tts-row-between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.tts-field-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.tts-field-col {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.tts-field-label {
+  font-size: var(--fs-caption);
+  color: var(--muted);
+}
+
+.tts-hint {
+  margin: 0;
+  font-size: var(--fs-caption);
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.tts-probe-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: var(--r-sm);
+  background: var(--ui-control-bg);
+  border: 1px solid var(--ui-border-subtle);
+  font-size: var(--fs-caption);
+  line-height: 1.45;
+  color: var(--fg);
+}
+
+.tts-probe-banner.is-warn {
+  border-color: color-mix(in srgb, var(--ui-danger) 42%, transparent);
+  background: color-mix(in srgb, var(--ui-danger) 8%, transparent);
+}
+
+.tts-probe-actions,
+.tts-online-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.tts-mini-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: var(--r-sm);
+  font-size: var(--fs-caption);
+}
+
+.tts-mini-btn.is-accent {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--ui-on-solid-accent, var(--accent-foreground));
+}
+
+.tts-input {
+  width: 100%;
+  box-sizing: border-box;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--ui-border-control);
+  background: var(--ui-field-bg);
+  color: var(--fg);
+  font-size: var(--fs-body);
+}
+
+.tts-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.tts-grid-3 {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(88px, 0.8fr);
+  gap: 8px;
+}
+
+.tts-key-saved {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-micro);
+  color: var(--muted);
+}
+
+.tts-clear-key {
+  font-size: var(--fs-micro);
+  color: var(--ui-danger);
+}
+
+.tts-feedback {
+  margin: 0;
+  font-size: var(--fs-caption);
+  line-height: 1.4;
+}
+
+.tts-feedback.is-ok {
+  color: var(--accent);
+}
+
+.tts-feedback.is-error {
+  color: var(--ui-danger);
+}
+
+.tts-rate-value,
+.tts-sleep-remaining {
+  font-size: var(--fs-caption);
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.tts-range {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+.tts-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tts-chip {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--r-full);
+  border: 1px solid var(--ui-border-control);
+  background: var(--ui-control-bg);
+  color: var(--fg);
+  font-size: var(--fs-caption);
+  cursor: pointer;
+}
+
+.tts-chip.is-active {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+}
+
+.tts-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: var(--fs-body);
+  color: var(--fg);
+  cursor: pointer;
+}
+
+.app[data-touch-ui="true"] .tts-player-bar,
+.app[data-touch-ui="true"] .tts-settings-panel {
+  backdrop-filter: none;
+}
