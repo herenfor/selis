@@ -64,6 +64,7 @@ impl ImportGate {
 
     /// Called when the batch will not commit (all failed or cancelled after
     /// preparation). The caller must already have cleaned its staging files.
+    #[cfg(any(target_os = "android", test))]
     pub(crate) fn finish_preparing(&self) -> bool {
         match self
             .0

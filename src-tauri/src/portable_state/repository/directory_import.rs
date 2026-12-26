@@ -302,4 +302,28 @@ impl PortableStore {
         transaction.commit()?;
         Ok(())
     }
+
+    /// Direct typed path for in-process directory imports without JSON round-trips.
+    pub(crate) fn publish_directory_import_records(
+        &mut self,
+        records: &[crate::linked_library::LinkedLibraryRecord],
+        bindings: Vec<(String, String)>,
+        visible_hashes: Vec<String>,
+        is_new_hashes: Vec<String>,
+        catalog: &[crate::book_catalog::MetadataRow],
+    ) -> PortableResult<()> {
+        let transaction = self.connection.unchecked_transaction()?;
+        let mut new_records = Vec::new();
+        for record in records {
+            if !book_meta_exists(&transaction, &record.content_hash)? {
+                new_records.push(legacy::LegacyRecord::from(record));
+            }
+        }
+        publish_import_rows_typed(&transaction, &new_records, bindings, visible_hashes, is_new_hashes)?;
+        for (hash, rich) in catalog {
+            crate::book_catalog::save_metadata(&transaction, hash, rich.as_ref())?;
+        }
+        transaction.commit()?;
+        Ok(())
+    }
 }

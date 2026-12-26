@@ -90,26 +90,19 @@ fn publish_bindings(
 }
 
 /// Directory and Readest imports initialize only missing books, not the whole shelf.
-pub(super) fn publish_import_rows(
+pub(super) fn publish_import_rows_typed(
     connection: &Connection,
-    records: Vec<serde_json::Value>,
+    new_records: &[legacy::LegacyRecord],
     bindings: Vec<(String, String)>,
     visible_hashes: Vec<String>,
     is_new_hashes: Vec<String>,
 ) -> PortableResult<()> {
-    let parsed = legacy::parse_legacy_records(records)?;
     for (hash, raw) in &bindings {
         validate_binding(hash, raw)?;
     }
     validate_flags(&visible_hashes, &is_new_hashes)?;
     let installation_id = ensure_installation_id(connection)?;
     let mut counter = load_counter(connection)?;
-    let mut new_records = Vec::new();
-    for record in parsed {
-        if !book_meta_exists(connection, record.content_hash())? {
-            new_records.push(record);
-        }
-    }
     if !new_records.is_empty() {
         let empty = PortableStateV3 {
             schema_version: 3,
@@ -119,7 +112,7 @@ pub(super) fn publish_import_rows(
             reading_activity: BTreeMap::new(),
         };
         let incoming = legacy::build_import_state(
-            &empty, &new_records, &empty.organization, &mut counter, &installation_id,
+            &empty, new_records, &empty.organization, &mut counter, &installation_id,
         )?;
         for (hash, book) in &incoming.books {
             store_book_shape(connection, hash, book, &BTreeMap::new())?;
@@ -127,6 +120,23 @@ pub(super) fn publish_import_rows(
     }
     publish_bindings(connection, &bindings, visible_hashes, is_new_hashes)?;
     store_counter(connection, counter)
+}
+
+pub(super) fn publish_import_rows(
+    connection: &Connection,
+    records: Vec<serde_json::Value>,
+    bindings: Vec<(String, String)>,
+    visible_hashes: Vec<String>,
+    is_new_hashes: Vec<String>,
+) -> PortableResult<()> {
+    let parsed = legacy::parse_legacy_records(records)?;
+    let mut new_records = Vec::new();
+    for record in parsed {
+        if !book_meta_exists(connection, record.content_hash())? {
+            new_records.push(record);
+        }
+    }
+    publish_import_rows_typed(connection, &new_records, bindings, visible_hashes, is_new_hashes)
 }
 
 fn merge_linked_records(

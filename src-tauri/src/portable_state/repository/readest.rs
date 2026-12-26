@@ -236,13 +236,13 @@ impl PortableStore {
         finish: impl FnOnce(rusqlite::Transaction<'_>) -> PortableResult<()>,
     ) -> PortableResult<ReadestImportOutcome> {
         if books.is_empty() { return Err(PortableError::invalid_data("迁入批次为空")); }
-        self.import_readest_bundle(books, &[], now, cancelled, |tx, _| finish(tx))
+        self.import_readest_bundle::<legacy::LegacyRecord>(books, &[], now, cancelled, |tx, _| finish(tx))
     }
 
-    pub(crate) fn import_readest_bundle(
+    pub(crate) fn import_readest_bundle<R: legacy::IntoLegacyRecord>(
         &mut self,
         books: &[(ReadestTarget, ReadestBookImport)],
-        originals: &[(serde_json::Value, String, String, Option<String>)],
+        originals: &[(R, String, String, Option<String>)],
         now: u64,
         cancelled: &dyn Fn() -> bool,
         finish: impl FnOnce(rusqlite::Transaction<'_>, &BTreeSet<String>) -> PortableResult<()>,
@@ -290,10 +290,22 @@ impl PortableStore {
                 return Err(PortableError::stale_basis("书籍或原书绑定已变化，请重新预览"));
             }
         }
-        super::publish_import_rows(&transaction,
-            originals.iter().filter(|(_, h, _, _)| fresh.contains(h)).map(|(r, _, _, _)| r.clone()).collect(),
+        let mut fresh_records = Vec::with_capacity(fresh.len());
+        for (record, hash, _, _) in originals {
+            if fresh.contains(hash) {
+                let parsed = record.to_legacy_record()?;
+                if !book_meta_exists(&transaction, parsed.content_hash())? {
+                    fresh_records.push(parsed);
+                }
+            }
+        }
+        super::publish_import_rows_typed(
+            &transaction,
+            &fresh_records,
             originals.iter().filter(|(_, h, _, _)| published.contains(h)).map(|(_, h, b, _)| (h.clone(), b.clone())).collect(),
-            fresh.iter().cloned().collect(), fresh.iter().cloned().collect())?;
+            fresh.iter().cloned().collect(),
+            fresh.iter().cloned().collect(),
+        )?;
         let device_id = ensure_installation_id(&transaction)?;
         let mut counter = load_counter(&transaction)?;
         let mut outcome = ReadestImportOutcome::default();

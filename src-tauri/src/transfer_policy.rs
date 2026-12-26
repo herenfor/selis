@@ -157,6 +157,7 @@ pub fn validate_inventory_reply(
     Ok(())
 }
 
+#[cfg(test)]
 pub fn missing_indexes(present: &[bool]) -> impl Iterator<Item = usize> + '_ {
     present
         .iter()

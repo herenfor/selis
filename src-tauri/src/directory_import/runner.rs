@@ -254,10 +254,6 @@ impl RunnerState {
         bindings: &[DeviceBinding],
         published: &mut [PreparedSuccess],
     ) -> Result<(), String> {
-        let values = records
-            .iter()
-            .map(|record| serde_json::to_value(record).map_err(|error| error.to_string()))
-            .collect::<Result<Vec<_>, _>>()?;
         let rows = bindings
             .iter()
             .map(|binding| {
@@ -278,7 +274,7 @@ impl RunnerState {
         let catalog: Vec<_> = published.iter_mut()
             .map(|item| (item.content_hash.clone(), item.metadata.rich_meta.take())).collect();
         let result = crate::portable_state_commands::with_existing_store(&self.app, |store| {
-            store.publish_directory_import_batch(values, rows, visible_hashes, is_new_hashes, &catalog)
+            store.publish_directory_import_records(records, rows, visible_hashes, is_new_hashes, &catalog)
         })
         .map_err(|error| error.to_string())?;
         result.ok_or_else(|| "可移植资料仓储未激活".to_string())

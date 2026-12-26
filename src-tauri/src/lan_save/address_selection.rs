@@ -67,6 +67,7 @@ pub(crate) struct LanAddressInfo {
 
 /// Windows 的 IF_TYPE 和 MIB_IF_ROW2.InterfaceAndOperStatusFlags 映射。
 /// MAC 非空不等于物理网卡；虚拟 Ethernet 也可能有 MAC。
+#[cfg(any(target_os = "windows", test))]
 pub(crate) fn windows_link(if_type: u32, status_flags: u8) -> (LinkKind, bool) {
     let kind = match if_type {
         71 => LinkKind::Wifi,

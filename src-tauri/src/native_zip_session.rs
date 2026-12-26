@@ -100,24 +100,19 @@ impl ReaderHandle {
 struct ArchiveIndex {
     entries: Vec<Entry>,
     by_index: HashMap<usize, EntryMeta>,
-    by_name: HashMap<String, usize>,
 }
 
 impl ArchiveIndex {
     fn from_metas(metas: Vec<EntryMeta>) -> Self {
         let mut entries = Vec::with_capacity(metas.len());
         let mut by_index = HashMap::with_capacity(metas.len());
-        let mut by_name = HashMap::with_capacity(metas.len());
         for meta in metas {
             entries.push(meta.entry.clone());
-            // Last-entry-wins duplicate-name semantics match NativeArchiveClient.
-            by_name.insert(meta.entry.name.clone(), meta.entry.entry_index);
             by_index.insert(meta.entry.entry_index, meta);
         }
         Self {
             entries,
             by_index,
-            by_name,
         }
     }
 }
@@ -563,11 +558,18 @@ impl NativeZipSession {
         }
     }
 
+    #[cfg(test)]
     pub fn entry_index_by_name(&self, name: &str) -> Option<usize> {
         if self.cancelled.load(Ordering::Acquire) {
             return None;
         }
-        self.index.by_name.get(name).copied()
+        // Last-entry-wins duplicate-name semantics match NativeArchiveClient.
+        self.index
+            .entries
+            .iter()
+            .rev()
+            .find(|entry| entry.name == name)
+            .map(|entry| entry.entry_index)
     }
 
     pub fn directory_page(&self, start: usize) -> Result<DirectoryPage, Fault> {

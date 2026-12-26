@@ -176,10 +176,9 @@ fn stage_candidate<R: Runtime>(
     temp.as_file().sync_all()?;
     temp.persist(&staging_path).map_err(|error| error.error)?;
     Ok(Some(PreparedAttachment {
-        content_hash: hash.clone(),
+        content_hash: hash,
         staging_path,
         bytes,
-        sha256: hash,
     }))
 }
 
