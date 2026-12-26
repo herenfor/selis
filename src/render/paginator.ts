@@ -3,44 +3,32 @@ import { canInsertLeadingColumn, canRetainLeadingColumn, chapterLeafLayout, Lead
 import type { ChapterLeafLayout } from "./chapterFill";
 import { axisClientRect as resolveAxisClientRect, axisContentOrigin as resolveAxisContentOrigin, contentClientOrigin as resolveContentClientOrigin, pageAxisSign, pageContentX, readPageScroll, setPagedFlowDirection } from "./pagedDirection";
 import type { PageProgression } from "./pagedDirection";
-import { resolveArchiveHref, archiveHref } from "../core/archiveReferences";
 import { createPercentageSpacingSession } from "./percentageSpacing";
 import { createFloatWidthSession, createTrailingFloatSession } from "./floatCompensation";
 import { restoreInlineStyleProperty, snapshotInlineStyleProperty } from "./inlineStyleSnapshot";
 import type { InlineStyleValue } from "./inlineStyleSnapshot";
-import { buildFontFallbackCss, buildOverrideCss, buildUserCss, sanitizeChapter, VIEWER_ID } from "./sanitize";
+import { sanitizeChapter, VIEWER_ID } from "./sanitize";
 import { sniffRemoteImageMime } from "./bookContent/remoteImages";
-import { classifySettingsUpdate } from "./settingsUpdatePolicy";
 import { planCenteredTitleBody } from "./titlePageLayout";
-import { desktopSettlePlan, PageMotionSession, settlePlan } from "./pageMotion";
+import type { PageMotionSession } from "./pageMotion";
 import type { Direction as MotionDirection } from "./pageMotion";
-import { TransformPageMotion } from "./transformPageMotion";
-import type { MotionCompanion, PageMotionSurfaceDriver } from "./transformPageMotion";
-import { CoverPageMotion } from "./coverPageMotion";
-import { MotionWindowIdleLease } from "./motionWindowIdleLease";
-import { chooseNativeSwipeOwner, planPagedStep, readSnapPosition, visibleSnapColumnSampleX } from "./nativeSnapPosition";
+import { TransformPageMotion, type MotionCompanion, type PageMotionSurfaceDriver } from "./transformPageMotion";
+import type { MotionWindowIdleLease } from "./motionWindowIdleLease";
+import { visibleSnapColumnSampleX } from "./nativeSnapPosition";
 import type { PagedStepPlan, SnapPosition } from "./nativeSnapPosition";
-import { isExternalUrl, isFragmentOnly } from "../core/paths";
-import { applyBrowserContextMenuPolicy } from "../platform/browserContextMenu";
-import { getFootnoteHoverAnchor, isFootnoteLink, resolveFootnote } from "./footnotes";
-import { footnoteTypography } from "./footnoteTypography";
 import type { FootnoteInfo } from "./footnotes";
 import type { ResourceServer } from "./resources";
 import { OwnedStylesheetUrls } from "./stylesheetCache";
 import { TEXT_MEASURE } from "./settings";
 import type { ReaderSettings, Theme } from "./settings";
 import { VisibilityGate } from "./displayGate";
-import { clearDocumentSelection, isSelectAllShortcut, PagedScrollGuard, resetRootScrollOffsets } from "./selectionGuard";
-import { applySearchHighlight, clearSearchHighlight } from "./searchHighlight";
-import { applyTtsHighlight, clearTtsHighlight } from "./ttsHighlight";
-import { buildTtsChapterTextMap, buildTtsRange, resolveVisibleTtsOffset, type TtsChapterTextMap } from "./ttsChapterMap";
+import { PagedScrollGuard, resetRootScrollOffsets } from "./selectionGuard";
+import type { TtsChapterTextMap } from "./ttsChapterMap";
 import type { TtsReadOptions, TtsSpokenReplacement } from "../core/tts/types";
-import { buildNoteHighlightCss, groupNoteHighlights, LEGACY_NOTE_HIGHLIGHT_NAME, writeNoteHighlightStyle } from "./noteHighlights";
 import type { NoteHighlightGroup } from "./noteHighlights";
 import { createBackdropCompatibilitySession } from "./backdropCompatibility";
 import { clampMinDimensionCss, mediaFitCssSize, planBlockWidthFit, planMediaFit, planTableWidth, resolveAvailableInlineWidth, tableFitCssWidth, tableFitsInlineBounds } from "./contentFit";
 import type { InlineContentBounds } from "./contentFit";
-import { resolveSearchTarget, type SearchTargetRequest } from "./searchTarget";
 import { adaptNavigationAnchor } from "./navigationAnchor";
 import type { PersistedNavigationAnchor } from "./navigationAnchor";
 import { createReaderTheme } from "./readerTheme";
@@ -51,26 +39,14 @@ import { isLayoutResourceLoad } from "./resourceLoadReflow";
 import { observeFrameResize } from "./frameResize";
 import {
   buildVisibleTextIndex,
-  captureTextSelection,
   collectVisibleTextNodes,
-  MAX_SELECTION_CODE_POINTS,
   resolveTextAnchorOffset,
-  resolveTextRangeOffsets,
 } from "./textAnchor";
 import type { VisibleTextIndex } from "./textAnchor";
-import {
-  applySelectionOffsets,
-  collectVisibleSelectionVisual,
-  findVisiblePageTextSpan,
-  isSelectionNearPageEnd,
-  planCrossPageSelection,
-  resolveCaretOffsetAtPoint,
-  type ExtendSelectionPageResult,
-} from "./crossPageSelection";
+import type { ExtendSelectionPageResult } from "./crossPageSelection";
 import { compileTextProjection, isIdentityTextProjection, textProjectionVersion } from "./textProjection/compile";
 import type { CompiledTextProjection } from "./textProjection/compile";
 import { isProjectionExcludedTextNode, TextProjectionSession } from "./textProjection/session";
-import { projectFootnoteDisplay, projectFootnoteDisplayFromPrecomputed } from "./textProjection/footnoteProjection";
 import { sanitizeTextProjectionPreferences } from "./textProjection/preferences";
 import { DEFAULT_TEXT_PROJECTION_PREFERENCES } from "./textProjection/types";
 import type { TextProjectionPreferences } from "./textProjection/types";
@@ -80,8 +56,8 @@ import {
   type PrecomputedChapterProjection,
 } from "../features/chapter-pipeline";
 import { isLocalBookResourceUrl } from "../platform/selisProtocol";
-import { continuousWheelPixels, nextWheelTarget, scrollByViewportCommand, scrollMaxTop, scrollRatio, scrollTopForRange, scrollViewerStyles } from "./scrollLayout";
-import { dampedScrollStep, WheelInputClassifier } from "./dampedScroll";
+import { scrollByViewportCommand, scrollMaxTop, scrollRatio, scrollTopForRange, scrollViewerStyles } from "./scrollLayout";
+import type { WheelInputClassifier } from "./dampedScroll";
 import type { ScrollMetrics } from "./scrollLayout";
 import { autoPageMarginsPx, COMPACT_PAGE_WIDTH_PX, DEFAULT_PAGE_GAP_PX, MIN_COLUMN_WIDTH_PX, resolveLegacyPagedGeometry, wideAutoSideMarginPx } from "./pageLayout";
 import type { AppliedTextInsets } from "./pageLayout";
@@ -97,7 +73,7 @@ import {
   syncDualPageBackground,
   type PageBackgroundSlot,
 } from "./pageBackgroundLanes";
-import { imageRequestFromTarget, isImageBlankAtPoint, prepareImageHitAreas } from "./imageActivation";
+import { isImageBlankAtPoint, prepareImageHitAreas } from "./imageActivation";
 import { columnAtPoint, containingFragmentAtPoint } from "./fragmentGeometry";
 import type { FragmentSpace } from "./fragmentGeometry";
 import { foldSpreadIntoPages, resolveSpreadReadingArea } from "./spreadReadingArea";
@@ -108,14 +84,124 @@ import { VerticalPageGaps } from "./vertical/pageGaps";
 import { installChapterMediaPlayback } from "./mediaPlayback";
 import type { ChapterMediaPlayback, MediaPlaybackText } from "./mediaPlayback";
 import type { InteractionIdleGate } from "../features/reader-runtime/interactionIdleGate";
-import { DEFAULT_READER_END_TEXT, INITIAL_RENDER_GATE_TIMEOUT_MS, NATIVE_SNAP_SETTLE_MS, SPREAD_AREA_ROOT_STYLE_PROPERTIES, isChapterMeasurementCurrent, cloneSearchOccurrence, cloneExactTextHits, cloneDisplayTarget, visibleSamplePoints, captureAnchorAtPoint, verticalAnchorPoints, captureFirstAnchor, captureVisibleAnchor, hasModernReadingAnchor, hasSemanticRestoreTarget, resolveRestoredPage, columnToView, fragmentOffsetCache, getFragmentNavigation, syncFragmentHash, getBorderBoxWidth, hasPercentageHorizontalMargin, hasAuthoredHorizontalMargin, hasAuthoredSizingIntent, shouldApplyBookMarginCompensation, isMeaningfulHorizontalMargin, shouldProbeAuthoredHorizontalMargin, hasComputedPercentageHorizontalMargin, resolvedMarginKind, planAutoBlockBox, resolveBlockContainingContentWidth, readComputedHorizontalMarginSpecifiedValues, getActiveCssCondition, getAuthoredPercentageWidth, getPercentageFloatGroupMembers, getSafePercentageFloatGroupMembers, getPercentageFloatGroupTargetWidths, isPercentageFloatGroupGeometryValid, hasPercentageHorizontalMarginInRules, isPercentageMarginLayout, planColumnIndentMargins, shouldKeepContainingBlockMarginsWhenBaseWouldOverflow, isSymmetricHorizontalMargin, getReaderTopUaSymmetricInsetMaxWidth, isAutoLikeHorizontalMargin, shouldKeepSymmetricMarginsCentered, shouldKeepCenteredAuthorMargins, getReaderTopFloatLayoutMargins, getReaderAutoBlockInsets, getReaderTopFloatContainmentMargins, shouldRestoreReaderTopAutoMargin, createAutoMarginBatch, isAuthorFullWidthValue, hasAuthoredFullWidthIntentInRules, hasAuthorFullWidthIntent, hasAuthorMediaBreakoutIntent, isInsideAny, horizontalPaddingBorder, writeContentFitStyles, restoreContentFitStyles, hasTrailingManualPaddingWhitespace, hasVisibleInlineBox, shouldApplyInlineBoxOverflowFix } from "./paginator/helpers";
+import { DEFAULT_READER_END_TEXT, INITIAL_RENDER_GATE_TIMEOUT_MS, SPREAD_AREA_ROOT_STYLE_PROPERTIES, isChapterMeasurementCurrent, cloneSearchOccurrence, cloneExactTextHits, cloneDisplayTarget, visibleSamplePoints, captureAnchorAtPoint, verticalAnchorPoints, captureFirstAnchor, captureVisibleAnchor, hasModernReadingAnchor, hasSemanticRestoreTarget, resolveRestoredPage, columnToView, fragmentOffsetCache, getFragmentNavigation, syncFragmentHash, getBorderBoxWidth, hasPercentageHorizontalMargin, hasAuthoredHorizontalMargin, hasAuthoredSizingIntent, shouldApplyBookMarginCompensation, isMeaningfulHorizontalMargin, shouldProbeAuthoredHorizontalMargin, hasComputedPercentageHorizontalMargin, resolvedMarginKind, planAutoBlockBox, resolveBlockContainingContentWidth, readComputedHorizontalMarginSpecifiedValues, getActiveCssCondition, getAuthoredPercentageWidth, getPercentageFloatGroupMembers, getSafePercentageFloatGroupMembers, getPercentageFloatGroupTargetWidths, isPercentageFloatGroupGeometryValid, hasPercentageHorizontalMarginInRules, isPercentageMarginLayout, planColumnIndentMargins, shouldKeepContainingBlockMarginsWhenBaseWouldOverflow, isSymmetricHorizontalMargin, getReaderTopUaSymmetricInsetMaxWidth, isAutoLikeHorizontalMargin, shouldKeepSymmetricMarginsCentered, shouldKeepCenteredAuthorMargins, getReaderTopFloatLayoutMargins, getReaderAutoBlockInsets, getReaderTopFloatContainmentMargins, shouldRestoreReaderTopAutoMargin, createAutoMarginBatch, isAuthorFullWidthValue, hasAuthoredFullWidthIntentInRules, hasAuthorFullWidthIntent, hasAuthorMediaBreakoutIntent, isInsideAny, horizontalPaddingBorder, writeContentFitStyles, restoreContentFitStyles, hasTrailingManualPaddingWhitespace, hasVisibleInlineBox, shouldApplyInlineBoxOverflowFix } from "./paginator/helpers";
 import type { ReaderEndText, SpreadAreaSnapshot, ChapterState, ChapterMeasurementToken, FootnotePayload, ReaderNoteForPaginator, SelectionContextPayload, ImageActivationPayload, LoadOptions, RestoreReportTicket, RestoreReportResult, WithinChapterNavigationOptions, ReadingAnchor, ExternalScrollAdapter, ReadingAnchorAndContentY, MediaReadingAnchor, MediaAnchorAndContentY, ResolvedContentFraction, PreciseNavigationRequest, SearchHighlightTarget, PendingPreciseNavigation, VisibleSamplePoint, AnchorSampleOptions, VisibleMediaSample, PreciseNavigationStatus, ResolvedAnchorColumn, BookmarkPlacementInput, FragmentNavigation, AuthoredHorizontalMarginResult, AuthoredSizingIntentResult, BoxSizing, PercentageFloatGroupEntry, PercentageFloatGroupRect, ReaderTopUaSymmetricInsetInput, CenteredAuthorMarginInput, ReaderTopFloatContainmentInput, ReaderTopFloatLayoutInput, ReaderTopAutoMarginRestoreInput, AutoMarginFix, ContentFitWrite, ContentFitFix, CenteredTitleCandidate, CenteredTitleFix, ChapterPaginatorOptions } from "./paginator/helpers";
 
 
 export { isChapterMeasurementCurrent, hasSemanticRestoreTarget, resolveRestoredPage, columnToView, getFragmentNavigation, syncFragmentHash, getBorderBoxWidth, hasPercentageHorizontalMargin, hasAuthoredHorizontalMargin, hasAuthoredSizingIntent, shouldApplyBookMarginCompensation, isMeaningfulHorizontalMargin, shouldProbeAuthoredHorizontalMargin, hasComputedPercentageHorizontalMargin, resolvedMarginKind, planAutoBlockBox, readComputedHorizontalMarginSpecifiedValues, getAuthoredPercentageWidth, getPercentageFloatGroupMembers, getSafePercentageFloatGroupMembers, getPercentageFloatGroupTargetWidths, isPercentageFloatGroupGeometryValid, hasPercentageHorizontalMarginInRules, isPercentageMarginLayout, planColumnIndentMargins, shouldKeepContainingBlockMarginsWhenBaseWouldOverflow, isSymmetricHorizontalMargin, getReaderTopUaSymmetricInsetMaxWidth, isAutoLikeHorizontalMargin, shouldKeepSymmetricMarginsCentered, shouldKeepCenteredAuthorMargins, getReaderTopFloatLayoutMargins, getReaderAutoBlockInsets, getReaderTopFloatContainmentMargins, shouldRestoreReaderTopAutoMargin, createAutoMarginBatch, isAuthorFullWidthValue, hasAuthoredFullWidthIntentInRules, hasTrailingManualPaddingWhitespace, hasVisibleInlineBox, shouldApplyInlineBoxOverflowFix };
 export type { ReaderEndText, SpreadAreaSnapshot, ChapterState, ChapterMeasurementToken, FootnotePayload, ReaderNoteForPaginator, SelectionContextPayload, ImageActivationPayload, LoadOptions, RestoreReportTicket, RestoreReportResult, WithinChapterNavigationOptions, ReadingAnchor, ExternalScrollAdapter, ReadingAnchorAndContentY, MediaReadingAnchor, MediaAnchorAndContentY, ResolvedContentFraction, PreciseNavigationRequest, SearchHighlightTarget, PreciseNavigationStatus, BookmarkPlacementInput, FragmentNavigation, BoxSizing, PercentageFloatGroupEntry, PercentageFloatGroupRect, ReaderTopUaSymmetricInsetInput, CenteredAuthorMarginInput, ReaderTopFloatContainmentInput, ReaderTopFloatLayoutInput, ReaderTopAutoMarginRestoreInput, AutoMarginFix, ChapterPaginatorOptions };
 
-/** 当前章位置的一次同步读数：页号、锚点与书签文字出自同一屏，不拼接旧采样。anchorText 仅在 withText 时计算。 */
+import {
+  applyCompositedPagedScroll,
+  beginNativeSnapGesture,
+  disarmNativeSnap,
+  ensurePageMotion,
+  exitIdlePageMotionWindow,
+  nativeSnapOffsets,
+  onPageMotionFault,
+  pageMotionCapable,
+  pageMotionStarted,
+  positionCompanions,
+  reportPageMotionLivePage,
+  resolvedMotionCompanions,
+  canNativeScroll,
+  commitNativeSnap,
+  commitPageMotion,
+  disposePageMotion,
+  endMotionContact,
+  endNativeSnapGesture,
+  haltPageMotion,
+  handleNativeSnapScroll,
+  isPageMotionAvailable,
+  isPageMotionIdle,
+  isPageMotionMoving,
+  motionBeginDrag,
+  motionDrag,
+  motionRelease,
+  motionTurn,
+  planPagedTurn,
+  prefersTouchPaging,
+  prepareMotion,
+  readVisualPosition,
+  restoreCompositedPagedScroll,
+  setCoverPaging,
+  setMotionCompanions,
+  setMotionWindowForeground,
+  setNativeSnapPaging,
+  takeOverNativePaging,
+  visualOffset,
+  type ActivePageMotionEntry,
+  type NativeSnapAndMotionHost,
+} from "./paginator/nativeSnapAndMotion";
+import {
+  applyPaginatorNoteHighlights,
+  applyPaginatorPendingPreciseNavigation,
+  applyPaginatorSearchTargetHighlight,
+  clearPaginatorNoteHighlights,
+  clearPaginatorSearchHighlight,
+  clearPaginatorTextSelection,
+  clearPaginatorTtsHighlight,
+  extendPaginatorSelectionPage,
+  handlePaginatorContextMenu,
+  handlePaginatorSelectionChange,
+  movePaginatorCrossPageSelectionHandle,
+  navigatePaginatorToSearchTarget,
+  readPaginatorTtsChapterText,
+  reapplyPaginatorSearchHighlight,
+  reapplyPaginatorTtsHighlight,
+  reportPreciseNavigationStatus,
+  resolvePaginatorSearchTargetContentY,
+  resolvePaginatorTtsContentY,
+  setPaginatorNotes,
+  setPaginatorTtsHighlight,
+  type SelectionAndHighlightsHost,
+} from "./paginator/selectionAndHighlights";
+import {
+  activatePaginatorImage,
+  applyPaginatorExternalScrollOwnership,
+  cancelPaginatorScrollAnimation,
+  findPaginatorImageCandidate,
+  getPaginatorFootnoteMarkerRect,
+  handlePaginatorDocClick,
+  handlePaginatorFootnoteHoverIn,
+  handlePaginatorFootnoteHoverOut,
+  handlePaginatorKey,
+  handlePaginatorLinkClick,
+  handlePaginatorWheel,
+  isPaginatorAtScrollBoundary,
+  isPaginatorFootnoteOpen,
+  pinPaginatorFootnote,
+  projectPaginatorContinuousScroll,
+  renderPaginatorScrollChapterEnd,
+  resetPaginatorFootnote,
+  resetPaginatorWheelAccumulator,
+  restorePaginatorExternalScrollOwnership,
+  scrollPaginatorByDelta,
+  scrollPaginatorByViewport,
+  scrollPaginatorToEnd,
+  scrollPaginatorToStart,
+  setPaginatorEndText,
+  setPaginatorFootnoteOverlayHover,
+  showPaginatorFootnote,
+  type InputAndFootnotesHost,
+} from "./paginator/inputAndFootnotes";
+import {
+  clearPaginatorViewportReflowTimers,
+  diagnosePaginator,
+  flushPaginatorDeferredViewportReflow,
+  reloadPaginatorWithSettings,
+  reloadPaginatorWithSettingsAndWaitForDisplay,
+  reloadPaginatorWithTextProjection,
+  schedulePaginatorContentReflow,
+  schedulePaginatorDeferredViewportReflow,
+  schedulePaginatorFrameResizeReflow,
+  updatePaginatorSettingsInPlace,
+  updatePaginatorTheme,
+  waitForPaginatorBackgroundDomPermission,
+  wakePaginatorBackgroundGateWaiters,
+  type SettingsAndDiagnosticsHost,
+} from "./paginator/settingsAndDiagnostics";
+
 /** 当前章位置的一次同步读数：页号、锚点与书签文字出自同一屏，不拼接旧采样。anchorText 仅在 withText 时计算。 */
 export interface ReaderPositionSnapshot {
   chapterPath: string;
@@ -244,16 +330,16 @@ export class ChapterPaginator {
   /** 首次显示准备期间收到的重排请求所属 loadSeq；同一轮只排一次补做。 */
   private deferredReflowLoadSeq = -1;
   /** 翻页运动进行期间收到的视口尺寸重排请求所属 loadSeq。 */
-  private deferredViewportReflowLoadSeq = -1;
-  private viewportReflowTimer: number | undefined;
-  private frameResizeTimer: number | undefined;
+  protected deferredViewportReflowLoadSeq = -1;
+  protected viewportReflowTimer: number | undefined;
+  protected frameResizeTimer: number | undefined;
   /** 同上，针对图片/样式表 load 触发的内容重排。 */
-  private deferredContentReflowLoadSeq = -1;
+  protected deferredContentReflowLoadSeq = -1;
   private metrics = { pageCount: 1, currentPage: 0 };
   private loadSeq = 0;
-  private ttsTextMap: TtsChapterTextMap | null = null;
-  private ttsTextMapKey = "";
-  private ttsHighlightSpan: { start: number; end: number } | null = null;
+  protected ttsTextMap: TtsChapterTextMap | null = null;
+  protected ttsTextMapKey = "";
+  protected ttsHighlightSpan: { start: number; end: number } | null = null;
   /** loadSeq whose dropped Blob navigation was already requested again. */
   private renavigatedLoadSeq = -1;
   private disposed = false;
@@ -267,16 +353,16 @@ export class ChapterPaginator {
   };
   private linkHandler = (e: Event): void => this.handleLinkClick(e);
   private wheelHandler = (e: WheelEvent): void => this.handleWheel(e);
-  private wheelClassifier?: WheelInputClassifier;
-  private wheelAcc = 0;
-  private scrollWheelAcc = 0;
+  protected wheelClassifier?: WheelInputClassifier;
+  protected wheelAcc = 0;
+  protected scrollWheelAcc = 0;
   private scrollWheelResetTimer: number | undefined;
   private hasNextChapter = true;
-  private hasPrevChapter = true;
-  private endText: ReaderEndText = DEFAULT_READER_END_TEXT;
-  private lockedReverseDir: 1 | -1 | 0 = 0;
-  private reverseLockUntil = 0;
-  private sameDirThrottleUntil = 0;
+  protected hasPrevChapter = true;
+  protected endText: ReaderEndText = DEFAULT_READER_END_TEXT;
+  protected lockedReverseDir: 1 | -1 | 0 = 0;
+  protected reverseLockUntil = 0;
+  protected sameDirThrottleUntil = 0;
   private keyHandler = (e: KeyboardEvent): void => this.handleKey(e);
   private footnoteHoverInHandler = (e: Event): void => this.handleFootnoteHoverIn(e);
   private footnoteHoverOutHandler = (e: MouseEvent): void => this.handleFootnoteHoverOut(e);
@@ -288,12 +374,12 @@ export class ChapterPaginator {
   };
   private pointerDownHandler = (): void => this.handleScrollPointerDown();
   private pendingWheelTarget: number | null = null;
-  private scrollAnimFrame: number | null = null;
-  private noteHighlightsApplied = false;
+  protected scrollAnimFrame: number | null = null;
+  protected noteHighlightsApplied = false;
   private pendingAnchor: string | undefined;
   private pendingFallbackPage: number | null = null;
   private pendingPrecise: PendingPreciseNavigation | null = null;
-  private searchHighlightTarget: SearchHighlightTarget | null = null;
+  protected searchHighlightTarget: SearchHighlightTarget | null = null;
   /** Built once after current chapter layout is stable; never spans documents. */
   private textIndex: VisibleTextIndex | null = null;
   /** Current local display preference for this chapter. Defaults to original. */
@@ -308,18 +394,18 @@ export class ChapterPaginator {
   /** Shared compiled snapshot for the current stable version, supplied by App/ReaderView. */
   private compiledTextProjection: CompiledTextProjection | null = null;
   /** Compiled snapshot actually applied to the current document (null = identity). */
-  private activeCompiledTextProjection: CompiledTextProjection | null = null;
+  protected activeCompiledTextProjection: CompiledTextProjection | null = null;
   /** Worker-precomputed projection entries for the current document (zero main-thread OpenCC). */
   private precomputedTextProjection: PrecomputedChapterProjection | null = null;
-  private notes: ReaderNoteForPaginator[] = [];
+  protected notes: ReaderNoteForPaginator[] = [];
   /** Note groups currently registered, for clearing and theme switches. */
-  private noteHighlightGroups: NoteHighlightGroup<ReaderNoteForPaginator>[] = [];
+  protected noteHighlightGroups: NoteHighlightGroup<ReaderNoteForPaginator>[] = [];
   private selectionContextMenuHandler?: (payload: SelectionContextPayload | null) => void;
   private contextMenuHandler = (e: MouseEvent): void => this.handleContextMenu(e);
   private selectionChangeHandler = (): void => this.handleSelectionChange();
   private selectionContextMenuOpen = false;
-  private extendingSelectionPage = false;
-  private crossPageSelectionState: { anchorOffset: number; anchorAtEnd: boolean } | null = null;
+  protected extendingSelectionPage = false;
+  protected crossPageSelectionState: { anchorOffset: number; anchorAtEnd: boolean } | null = null;
   /** 本次加载需要“停在最后一页且翻好页再显示”（回翻上一章防闪页） */
   private pendingStartAtEnd = false;
   private lastState: ChapterState = { status: "loading" };
@@ -334,11 +420,11 @@ export class ChapterPaginator {
   /** reflow 序号：丢弃过期测量结果，防快速缩放时旧布局覆盖新布局 */
   private reflowSeq = 0;
   /** 最近点击的脚注标记元素（供弹层随重排重新定位） */
-  private lastFootnoteEl: HTMLElement | null = null;
+  protected lastFootnoteEl: HTMLElement | null = null;
   /** 最近显示的脚注内容；宿主点按卡片固定时原样重发。 */
-  private lastFootnoteInfo: FootnoteInfo | null = null;
+  protected lastFootnoteInfo: FootnoteInfo | null = null;
   /** 当前脚注是否被点击固定（固定时不随 hover 移出关闭） */
-  private footnotePinned = false;
+  protected footnotePinned = false;
   /** iframe 标记与宿主弹层共享的短暂 hover 交接窗口。 */
   private footnoteHoverGate: FootnoteHoverGate;
   /** 第二遍 margin 处理写回过的元素与原始 inline 值（下次测量前恢复） */
@@ -392,7 +478,7 @@ export class ChapterPaginator {
   /** 滚动模式：viewer 是唯一正文 scroller；分页专用补偿在滚动下不执行。 */
   private scrollStyleRestore: (() => void) | null = null;
   /** 连续宿主接管纵向 pan 时，临时覆盖 viewer 用户滚动；保留原内联值和 priority。 */
-  private externalScrollOwnershipRestore: (() => void) | null = null;
+  protected externalScrollOwnershipRestore: (() => void) | null = null;
   /** 单页分页折叠 body 左右 padding 前的内联值快照。 */
   private parentPaddingRestore: (() => void) | null = null;
   /** 连续滚动 iframe 上下缓冲（见 setContinuousBleed）。 */
@@ -400,46 +486,40 @@ export class ChapterPaginator {
   /** 当前 iframe 文档上的横滑清理函数；换章/销毁时必须解除。 */
   private pagedSwipeCleanup: (() => void) | null = null;
   /** 触摸分页时 viewer 改为合成滚动的原内联值快照；null 表示未接管。 */
-  private compositedPagedScrollRestore: (() => void) | null = null;
-  private compositedPagedScrollViewer: HTMLElement | null = null;
+  protected compositedPagedScrollRestore: (() => void) | null = null;
+  protected compositedPagedScrollViewer: HTMLElement | null = null;
   /**
    * 触摸“滑动”翻页交给原生横向滚动 + scroll-snap：拖动、惯性与落页都由合成线程
    * 逐帧推进。JS 逐帧写 scrollLeft 在 WebView 同步合成下约三成帧重复或跳两步。
    */
-  private nativeSnapEnabled = false;
+  protected nativeSnapEnabled = false;
   /** 仅在一次触摸手势内开启吸附，避免重排或程序化滚动被就近吸附。 */
   private nativeSnapArmed = false;
-  private nativeSnapScrolled = false;
+  protected nativeSnapScrolled = false;
   /** 原生吸附手势的手指仍在屏幕上。 */
-  private nativeSnapTouching = false;
+  protected nativeSnapTouching = false;
   /** 取消无滚动抬手后的收尾计时器。 */
-  private nativeSnapSettleCancel: (() => void) | null = null;
-  private nativeSnapLayer: HTMLElement | null = null;
-  private nativeSnapKey = "";
-  private nativeSnapListenersViewer: HTMLElement | null = null;
-  private readonly nativeSnapScrollHandler = (): void => {
-    if (!this.nativeSnapArmed) return;
-    this.nativeSnapScrolled = true;
-    // 页面一动就关弹注；正式提交要等滑动全部停下，不能等到那时。
-    if (this.footnoteOpen()) this.closeFootnoteForNavigation();
-    this.scheduleNativeSnapLivePage();
-  };
+  protected nativeSnapSettleCancel: (() => void) | null = null;
+  protected nativeSnapLayer: HTMLElement | null = null;
+  protected nativeSnapKey = "";
+  protected nativeSnapListenersViewer: HTMLElement | null = null;
+  protected readonly nativeSnapScrollHandler = (): void => handleNativeSnapScroll(this as unknown as NativeSnapAndMotionHost);
   /** 原生滚动途中已向宿主报告的页（只用于页码显示）；null 表示未报告。 */
-  private nativeSnapLivePage: number | null = null;
+  protected nativeSnapLivePage: number | null = null;
   /** 本次触摸手势按下时的视觉位置；决定该手势归原生还是 JS（跨章）。 */
-  private nativeGestureOrigin: SnapPosition | null = null;
+  protected nativeGestureOrigin: SnapPosition | null = null;
   /** 当前布局的吸附点缓存（scroll 热路径不重建数组）。 */
-  private snapOffsetsCache: { key: string; offsets: number[] } | null = null;
+  protected snapOffsetsCache: { key: string; offsets: number[] } | null = null;
   /** JS 接管时采纳了视觉页但尚未发正式状态；下一次 setPage 即使不移动也要补发。 */
   private adoptedPageUncommitted = false;
   /**
    * 宿主想要的滑动模式。支持 WAAPI 时双端共用可中断合成运动；
    * 不支持时触摸退回原生吸附，桌面继续使用原有数值动画。
    */
-  private slideMotionWanted = false;
+  protected slideMotionWanted = false;
   /** 覆盖翻页：正文 iframe 内的 View Transition 快照，不走合成窗口。 */
-  private coverMotionWanted = false;
-  private motionWindowForeground = false;
+  protected coverMotionWanted = false;
+  protected motionWindowForeground = false;
   /** 当前布局的运动会话；布局/章节/视口改变时销毁。 */
   private pageMotion: {
     session: PageMotionSession;
@@ -450,24 +530,24 @@ export class ChapterPaginator {
   } | null = null;
   private stopFrameResizeObserver: (() => void) | null = null;
   /** 该布局不满足窗口驱动前提（屏宽不均/栏数不定）时记下，避免反复尝试。 */
-  private pageMotionUnsupportedKey = "";
-  private pageMotionDragBase = 0;
+  protected pageMotionUnsupportedKey = "";
+  protected pageMotionDragBase = 0;
   /** 运动途中向宿主报告过的视觉页（transient）；null 为未报告。 */
   private pageMotionLivePage: number | null = null;
   /** 去末屏途中又收到同向独立命令：落定后最多执行一次跨章。 */
-  private pageMotionPendingChapter: MotionDirection | null = null;
-  private pageMotionChapterHandler: ((direction: MotionDirection) => void) | null = null;
+  protected pageMotionPendingChapter: MotionDirection | null = null;
+  protected pageMotionChapterHandler: ((direction: MotionDirection) => void) | null = null;
   /** A13-2：本章只是拼接屏上露出半页的另一章时，书内链接一律交给宿主（不在本 iframe 里跳）。 */
-  private routeLinksToHost = false;
+  protected routeLinksToHost = false;
   /** A13-2：随本章内容移动的另一章 iframe（宿主在章边拼接屏附近设置）。 */
   private motionCompanions: readonly { element: HTMLElement; page: number }[] = [];
   /** P0-02：后台预载/预备层的空闲门控；前台可见章为 null。 */
   private backgroundIdleGate: InteractionIdleGate | null = null;
   private backgroundHandoff = false;
-  private backgroundGateWaiters = new Set<() => void>();
+  protected backgroundGateWaiters = new Set<() => void>();
 
-  private nativeSnapLiveFrame: number | null = null;
-  private readonly nativeSnapScrollEndHandler = (): void => this.commitNativeSnap();
+  protected nativeSnapLiveFrame: number | null = null;
+  protected readonly nativeSnapScrollEndHandler = (): void => this.commitNativeSnap();
   /** 普通轻点检测清理函数；用于手机工具栏显隐。 */
   private imageHitCleanup: (() => void) | null = null;
   private plainTapCleanup: (() => void) | null = null;
@@ -534,21 +614,21 @@ export class ChapterPaginator {
   private restoreVerticalMediaBounds: (() => void) | null = null;
   private verticalPageGaps: VerticalPageGaps | null = null;
   private verticalLayoutGeneration = 0;
-  private onNavigate?: (href: string) => void;
-  private onBeforeInternalNavigate?: (href: string) => void;
-  private onInternalNavigationSettled?: () => void;
-  private onWheelNavigate?: (dir: 1 | -1) => void;
-  private onKeyNavigate?: (dir: 1 | -1, key?: string) => void;
-  private onFootnote?: (payload: FootnotePayload) => void;
-  private onFootnoteClose?: () => void;
-  private onExternalLink?: (url: string) => void;
+  protected onNavigate?: (href: string) => void;
+  protected onBeforeInternalNavigate?: (href: string) => void;
+  protected onInternalNavigationSettled?: () => void;
+  protected onWheelNavigate?: (dir: 1 | -1) => void;
+  protected onKeyNavigate?: (dir: 1 | -1, key?: string) => void;
+  protected onFootnote?: (payload: FootnotePayload) => void;
+  protected onFootnoteClose?: () => void;
+  protected onExternalLink?: (url: string) => void;
   private onDisplayReady?: () => void;
-  private onPreciseNavigationStatus?: (status: {
+  protected onPreciseNavigationStatus?: (status: {
       requestId: number;
       status: PreciseNavigationStatus;
       exact: boolean;
     }) => void;
-  private onImageActivation?: (image: ImageActivationPayload) => void;
+  protected onImageActivation?: (image: ImageActivationPayload) => void;
   private externalScroll?: ExternalScrollAdapter;
   private pagedSwipe?: PagedSwipeHandlers;
   private onPlainTap?: (tap: PlainTapInfo) => void;
@@ -721,143 +801,49 @@ export class ChapterPaginator {
    * 仅在外部适配器存在时生效；原内联值和 !important priority 在退出时恢复。
    */
   private applyExternalScrollOwnership(): void {
-    const viewer = this.viewer;
-    if (!viewer) return;
-    if (!this.externalScroll) {
-      this.restoreExternalScrollOwnership();
-      return;
-    }
-    if (!this.externalScrollOwnershipRestore) {
-      const value = viewer.style.getPropertyValue("overflow-y");
-      const priority = viewer.style.getPropertyPriority("overflow-y");
-      this.externalScrollOwnershipRestore = () => {
-        if (value) viewer.style.setProperty("overflow-y", value, priority);
-        else viewer.style.removeProperty("overflow-y");
-      };
-    }
-    viewer.style.setProperty("overflow-y", "hidden", "important");
+    applyPaginatorExternalScrollOwnership(this as unknown as InputAndFootnotesHost);
   }
 
   private restoreExternalScrollOwnership(): void {
-    this.externalScrollOwnershipRestore?.();
-    this.externalScrollOwnershipRestore = null;
+    restorePaginatorExternalScrollOwnership(this as unknown as InputAndFootnotesHost);
   }
 
-  /**
-   * 触摸分页的滑动翻页逐帧写 viewer.scrollLeft。overflow:hidden 的容器不走合成
-   * 滚动，每帧都要重新栅格化整屏文字，平板上掉到 30–60fps。主指针为触摸时改为
-   * overflow-x:scroll（隐藏滚动条、禁止原生横向 pan），滚动偏移交给合成器，
-   * 版面与分页几何不变；鼠标/触控板为主的桌面不接管，避免原生横向滚动绕过分页。
-   */
-  /** 主指针为触摸（手机/平板）：滑动翻页的观感优先。 */
-  private prefersTouchPaging(): boolean {
-    try {
-      return this.contentDoc?.defaultView?.matchMedia?.("(pointer: coarse)").matches === true;
-    } catch {
-      return false;
-    }
+  protected prefersTouchPaging(): boolean {
+    return prefersTouchPaging(this as unknown as NativeSnapAndMotionHost);
+  }
+
+  protected pageMotionCapable(): boolean {
+    return pageMotionCapable(this as unknown as NativeSnapAndMotionHost);
   }
 
   private applyCompositedPagedScroll(preserveOffset = true): void {
-    const viewer = this.viewer;
-    const coarse = this.prefersTouchPaging();
-    if (!viewer || !this.pagedSwipe || this.scrollMode || !coarse) {
-      this.restoreCompositedPagedScroll();
-      return;
-    }
-    if (this.compositedPagedScrollViewer === viewer) {
-      this.syncNativeSnapViewer();
-      return;
-    }
-    // 换章后旧 viewer 随旧文档丢弃，快照不再回写。
-    this.compositedPagedScrollRestore = null;
-    const properties = ["overflow-x", "scrollbar-width", "touch-action", "overscroll-behavior-x"] as const;
-    const snapshot = properties.map((property) => ({
-      property,
-      value: viewer.style.getPropertyValue(property),
-      priority: viewer.style.getPropertyPriority(property),
-    }));
-    const scrollLeft = preserveOffset ? viewer.scrollLeft : null;
-    viewer.style.setProperty("overflow-x", "scroll", "important");
-    viewer.style.setProperty("scrollbar-width", "none");
-    viewer.style.setProperty("touch-action", "pan-y pinch-zoom");
-    if (scrollLeft !== null) viewer.scrollLeft = scrollLeft;
-    this.compositedPagedScrollRestore = () => {
-      const left = viewer.scrollLeft;
-      for (const item of snapshot) {
-        if (item.value) viewer.style.setProperty(item.property, item.value, item.priority);
-        else viewer.style.removeProperty(item.property);
-      }
-      viewer.scrollLeft = left;
-    };
-    this.compositedPagedScrollViewer = viewer;
-    this.syncNativeSnapViewer();
+    applyCompositedPagedScroll(this as unknown as NativeSnapAndMotionHost, preserveOffset);
   }
 
   private restoreCompositedPagedScroll(discardDocument = false): void {
-    this.teardownNativeSnap(discardDocument);
-    if (!discardDocument && this.compositedPagedScrollViewer === this.viewer) this.compositedPagedScrollRestore?.();
-    this.compositedPagedScrollRestore = null;
-    this.compositedPagedScrollViewer = null;
+    restoreCompositedPagedScroll(this as unknown as NativeSnapAndMotionHost, discardDocument);
   }
 
-  /**
-   * 宿主按翻页动画设置开关（仅“滑动”）。触摸设备优先用可中断的合成层运动；
-   * 浏览器不支持 WAAPI 时退回原生吸附。关闭时两者都撤，恢复 JS 跟手。
-   */
   setNativeSnapPaging(enabled: boolean): void {
-    this.slideMotionWanted = enabled;
-    if (!enabled && !this.coverMotionWanted) this.disposePageMotion();
-    this.nativeSnapEnabled = enabled;
-    this.syncNativeSnapViewer();
-    if (enabled && this.isDisplayReady) this.prepareMotion();
+    setNativeSnapPaging(this as unknown as NativeSnapAndMotionHost, enabled);
   }
 
-  /**
-   * 覆盖翻页开关。与滑动互斥：开启时关掉原生吸附并重建运动会话，关闭时
-   * 交回滑动（如果滑动也开着）或直接释放。
-   */
   setCoverPaging(enabled: boolean): void {
-    if (this.coverMotionWanted === enabled) return;
-    this.coverMotionWanted = enabled;
-    if (enabled) {
-      this.slideMotionWanted = false;
-      this.nativeSnapEnabled = false;
-      this.syncNativeSnapViewer();
-      this.disposePageMotion();
-      if (this.isDisplayReady) this.prepareMotion();
-      return;
-    }
-    // Turning cover off always rebuilds: an existing cover driver must not
-    // keep serving a slide/fade mode just because the layout key matches.
-    this.disposePageMotion();
-    if (this.slideMotionWanted && this.isDisplayReady) this.prepareMotion();
+    setCoverPaging(this as unknown as NativeSnapAndMotionHost, enabled);
   }
 
-  /** Only the visible foreground chapter retains a bounded compositor window. */
   setMotionWindowForeground(foreground: boolean): void {
-    this.motionWindowForeground = foreground;
-    if (!foreground) this.mediaPlayback?.stop();
-    if (!foreground) this.disposePageMotion();
-    else if (this.isDisplayReady) this.prepareMotion();
+    setMotionWindowForeground(this as unknown as NativeSnapAndMotionHost, foreground);
   }
 
-  /** 宿主接收“落定后跨章”的预约结果（同向第二次命令在去末屏途中到达）。 */
-  /** Receives each load's one-shot first-restore outcome (see LoadOptions.reportRestore). */
   setRestoreResultHandler(handler: ((result: RestoreReportResult) => void) | null): void {
     this.restoreResultHandler = handler;
   }
 
-  /** Host notification for a successfully committed explicit user page turn. */
   setUserCommitHandler(handler: (() => void) | null): void {
     this.userCommitHandler = handler;
   }
 
-  /**
-   * Settle the owed first-restore report once. A load without a semantic
-   * target (chapter start / legacy page) counts as located; a semantic target
-   * counts only when it really resolved.
-   */
   private settleRestoreReport(semanticResolved: boolean): void {
     const report = this.restoreReport;
     if (!report || report.loadSeq !== this.loadSeq) return;
@@ -877,630 +863,144 @@ export class ChapterPaginator {
     this.pageMotionChapterHandler = handler;
   }
 
-  /** Points where repeated clicks turn pages; their double-click word selection is suppressed. */
   setPlainTapRepeatClaim(claim: ((point: PlainTapPoint) => boolean) | null): void {
     this.plainTapRepeatClaim = claim;
   }
 
-  private pageMotionCapable(): boolean {
-    const viewer = this.viewer;
-    return Boolean(viewer && typeof viewer.animate === "function");
-  }
-
-  private nativeSnapAvailable(): boolean {
-    const viewer = this.viewer;
-    const win = this.contentDoc?.defaultView as (Window & { onscrollend?: unknown }) | null | undefined;
-    // 运动层可用时同章触摸翻页由它驱动；原生吸附只作不支持 WAAPI 时的退路。
-    return Boolean(
-      this.nativeSnapEnabled && viewer && !this.scrollMode && !this.disposed &&
-      // A native pan scrolls only this document. Joined spreads need JS to move both.
-      !(this.chapterFill && this.spreadGeometry?.columns === 2) &&
-      !this.pageMotionCapable() &&
-      this.compositedPagedScrollViewer === viewer && win && "onscrollend" in win,
-    );
-  }
-
-  /** 横向 pan 与 scrollend 监听随 viewer 与开关同步。 */
-  private syncNativeSnapViewer(): void {
-    const viewer = this.viewer;
-    if (!this.nativeSnapAvailable() || !viewer) {
-      this.teardownNativeSnap();
-      if (viewer && this.compositedPagedScrollViewer === viewer && !this.scrollMode) {
-        viewer.style.setProperty("touch-action", "pan-y pinch-zoom", "important");
-      }
-      return;
-    }
-    viewer.style.setProperty("touch-action", "pan-x pan-y pinch-zoom", "important");
-    viewer.style.setProperty("overscroll-behavior-x", "contain");
-    if (this.nativeSnapListenersViewer !== viewer) {
-      this.removeNativeSnapListeners();
-      viewer.addEventListener("scroll", this.nativeSnapScrollHandler, { passive: true });
-      viewer.addEventListener("scrollend", this.nativeSnapScrollEndHandler);
-      this.nativeSnapListenersViewer = viewer;
-    }
-  }
-
-  private removeNativeSnapListeners(): void {
-    const viewer = this.nativeSnapListenersViewer;
-    if (!viewer) return;
-    viewer.removeEventListener("scroll", this.nativeSnapScrollHandler);
-    viewer.removeEventListener("scrollend", this.nativeSnapScrollEndHandler);
-    this.nativeSnapListenersViewer = null;
-  }
-
-  private teardownNativeSnap(discardDocument = false): void {
-    this.disarmNativeSnap(discardDocument);
-    this.nativeGestureOrigin = null;
-    this.removeNativeSnapListeners();
-    if (!discardDocument) this.nativeSnapLayer?.remove();
-    this.nativeSnapLayer = null;
-    this.nativeSnapKey = "";
-  }
-
-  /** 同章各屏的 scrollLeft 起点（双页跨页按 spread 起点）。 */
-  private nativeSnapOffsets(): number[] {
-    const count = this.metrics.pageCount;
-    const layout = this.spreadLayout;
-    const step = this.viewStepPx;
-    const key = `${this.flowProgression}:${this.verticalLayoutGeneration}:` + (layout
-      ? `s:${count}:${layout.requiredScrollWidth}:${count > 0 ? spreadStart(layout, count - 1) : 0}`
-      : `p:${count}:${step}`);
-    const cached = this.snapOffsetsCache;
-    if (cached && cached.key === key) return cached.offsets;
-    const offsets: number[] = [];
-    if (layout) {
-      for (let i = 0; i < count; i++) offsets.push(spreadStart(layout, i));
-    } else if (step > 0) {
-      for (let i = 0; i < count; i++) offsets.push(i * step);
-    }
-    this.snapOffsetsCache = { key, offsets };
-    return offsets;
-  }
-
-  /** 当前真实视觉位置（最近屏/是否对齐/是否在物理章首章尾）；只读，不写 DOM。 */
   private readVisualPosition(): SnapPosition | null {
-    if (!this.viewer || this.scrollMode) return null;
-    return readSnapPosition(this.nativeSnapOffsets(), this.visualOffset());
+    return readVisualPosition(this as unknown as NativeSnapAndMotionHost);
   }
 
-  /** 当前视觉阅读偏移：运动中取运动层位置，否则为正常 scrollLeft。 */
   private visualOffset(): number {
-    const motion = this.pageMotion;
-    if (motion && motion.viewer === this.viewer && motion.driver.active) return motion.driver.read().position;
-    return this.readPagedScroll();
+    return visualOffset(this as unknown as NativeSnapAndMotionHost);
   }
 
-  /**
-   * 横向意图成立时决定本手势归属（只决定，不移动、不认账）：按下时已在该方向
-   * 物理章边且现在仍在边上才交给 JS 跨章；其余（含本手势途中才滑到章边）归原生，
-   * 一次手势最多完成一屏或一次跨章。
-   */
   canNativeScroll(direction: 1 | -1): boolean {
-    if (!this.nativeSnapAvailable() || !this.viewer) return false;
-    const now = this.readVisualPosition();
-    if (!now) return false;
-    return chooseNativeSwipeOwner(this.nativeGestureOrigin ?? now, now, (direction * pageAxisSign(this.flowProgression)) as 1 | -1) === "native";
+    return canNativeScroll(this as unknown as NativeSnapAndMotionHost, direction);
   }
 
-  /** 手指按下：按当前排版放置吸附点（零尺寸裁剪层，不撑大 scrollWidth）并开启吸附。 */
   beginNativeSnapGesture(): void {
-    const viewer = this.viewer;
-    const doc = this.contentDoc;
-    if (!this.nativeSnapAvailable() || !viewer || !doc) return;
-    const offsets = this.nativeSnapOffsets();
-    this.nativeGestureOrigin = readSnapPosition(offsets, this.readPagedScroll());
-    if (offsets.length < 2) return;
-    const key = offsets.map((value) => value.toFixed(2)).join(",");
-    if (!this.nativeSnapLayer || this.nativeSnapLayer.parentNode !== viewer || this.nativeSnapKey !== key) {
-      this.nativeSnapLayer?.remove();
-      const layer = doc.createElement("epub-snap-points");
-      layer.setAttribute("aria-hidden", "true");
-      layer.style.cssText = `position:absolute;${this.flowProgression === "rtl" ? "right" : "left"}:0;top:0;width:0;height:0;overflow:clip;pointer-events:none;`;
-      for (const offset of offsets) {
-        const point = doc.createElement("span");
-        point.style.cssText = `position:absolute;top:0;${this.flowProgression === "rtl" ? "right" : "left"}:${offset}px;width:1px;height:1px;scroll-snap-align:start;scroll-snap-stop:always;`;
-        layer.appendChild(point);
-      }
-      viewer.appendChild(layer);
-      this.nativeSnapLayer = layer;
-      this.nativeSnapKey = key;
-    }
-    this.nativeSnapScrolled = false;
-    this.nativeSnapTouching = true;
-    this.clearNativeSnapSettle();
-    if (!this.nativeSnapArmed) {
-      viewer.style.setProperty("scroll-snap-type", "x mandatory");
-      this.nativeSnapArmed = true;
-    }
+    beginNativeSnapGesture(this as unknown as NativeSnapAndMotionHost);
   }
 
-  /**
-   * 手指抬起。本手势有原生滚动时等 scrollend 提交；没有时也不能立刻撤吸附：
-   * 上一次甩动/吸附动画可能仍在合成线程上进行（快速连翻时轻点会先打断再
-   * 续上），此刻撤掉 scroll-snap-type 会把动画截停在两页之间，或让屏幕停在
-   * 旧帧。短暂等待：期间出现滚动就交给 scrollend，否则按落点收尾。
-   */
   endNativeSnapGesture(): void {
-    this.endMotionContact();
-    this.nativeSnapTouching = false;
-    if (!this.nativeSnapArmed || this.nativeSnapScrolled) return;
-    this.clearNativeSnapSettle();
-    const win = this.contentDoc?.defaultView;
-    if (!win || typeof win.setTimeout !== "function") {
-      this.commitNativeSnap();
-      return;
-    }
-    const handle = win.setTimeout(() => {
-      this.nativeSnapSettleCancel = null;
-      if (this.nativeSnapArmed && !this.nativeSnapScrolled && !this.nativeSnapTouching) this.commitNativeSnap();
-    }, NATIVE_SNAP_SETTLE_MS);
-    this.nativeSnapSettleCancel = () => win.clearTimeout(handle);
+    endNativeSnapGesture(this as unknown as NativeSnapAndMotionHost);
   }
 
-  private clearNativeSnapSettle(): void {
-    const cancel = this.nativeSnapSettleCancel;
-    this.nativeSnapSettleCancel = null;
-    cancel?.();
+  protected nativeSnapOffsets(): number[] {
+    return nativeSnapOffsets(this as unknown as NativeSnapAndMotionHost);
   }
 
-  /**
-   * 原生滚动途中按最近的屏实时报告页码：连续翻页时 scrollend 要等全部停下才来，
-   * 只在提交时更新会让底栏页码停在起点。每帧最多算一次、只在跨过半屏换页时
-   * 才发状态（一次翻页约一次，与 JS 翻页同频）；不改 metrics、不采样锚点，
-   * 正式提交仍由 commitNativeSnap 完成。
-   */
-  private scheduleNativeSnapLivePage(): void {
-    const win = this.contentDoc?.defaultView;
-    if (this.nativeSnapLiveFrame !== null || !win || typeof win.requestAnimationFrame !== "function") return;
-    this.nativeSnapLiveFrame = win.requestAnimationFrame(() => {
-      this.nativeSnapLiveFrame = null;
-      if (!this.nativeSnapArmed || !this.viewer || this.disposed) return;
-      const page = this.nearestNativeSnapPage();
-      if (page === null) return;
-      if (page === (this.nativeSnapLivePage ?? this.metrics.currentPage)) return;
-      this.nativeSnapLivePage = page;
-      this.emit({ ...this.readyState(false, page), transient: true } as ChapterState);
-    });
+  protected disarmNativeSnap(discardDocument = false): void {
+    disarmNativeSnap(this as unknown as NativeSnapAndMotionHost, discardDocument);
   }
 
-  private nearestNativeSnapPage(): number | null {
-    if (!this.viewer) return null;
-    const offsets = this.nativeSnapOffsets();
-    if (offsets.length === 0) return null;
-    const left = this.readPagedScroll();
-    let page = 0;
-    for (let i = 1; i < offsets.length; i++) {
-      if (Math.abs(offsets[i] - left) < Math.abs(offsets[page] - left)) page = i;
-    }
-    return page;
+  protected positionCompanions(resolved: readonly MotionCompanion[], position: number): void {
+    positionCompanions(this as unknown as NativeSnapAndMotionHost, resolved, position);
   }
 
-  private clearNativeSnapLivePage(): void {
-    if (this.nativeSnapLiveFrame !== null) {
-      this.contentDoc?.defaultView?.cancelAnimationFrame?.(this.nativeSnapLiveFrame);
-      this.nativeSnapLiveFrame = null;
-    }
-    this.nativeSnapLivePage = null;
+  protected resolvedMotionCompanions(offsets: readonly number[]): MotionCompanion[] {
+    return resolvedMotionCompanions(this as unknown as NativeSnapAndMotionHost, offsets);
   }
 
-  private disarmNativeSnap(discardDocument = false): void {
-    this.clearNativeSnapSettle();
-    this.clearNativeSnapLivePage();
-    if (!this.nativeSnapArmed) return;
-    this.nativeSnapArmed = false;
-    this.nativeSnapScrolled = false;
-    if (!discardDocument) {
-      this.nativeSnapListenersViewer?.style.removeProperty("scroll-snap-type");
-      this.viewer?.style.removeProperty("scroll-snap-type");
-    }
-  }
-
-  /**
-   * JS 已获得输入所有权（轻点/按键/滚轮，或本手势判给 JS）时调用：取消原生
-   * 收尾计时与实时页码帧、撤吸附，并把正式页号采纳为当前视觉屏。不写
-   * scrollLeft、不 setPage、不采旧锚点；JS 动画从返回的真实 left 起步。
-   */
   takeOverNativePaging(): SnapPosition | null {
-    const position = this.readVisualPosition();
-    if (!position) return null;
-    const reported = this.nativeSnapLivePage !== null;
-    this.disarmNativeSnap();
-    if (position.page !== this.metrics.currentPage) {
-      this.cancelPendingAnchorSample?.();
-      this.metrics.currentPage = position.page;
-      this.adoptedPageUncommitted = true;
-    } else if (reported) {
-      // 途中报告过别的页、最后落回原页：宿主还停在 transient，需要补一次正式状态。
-      this.adoptedPageUncommitted = true;
-    }
-    return position;
+    return takeOverNativePaging(this as unknown as NativeSnapAndMotionHost);
   }
 
-  /**
-   * 一次离散翻页命令的计划：先接管原生滑动，再按真实视觉位置计算。同章 page
-   * 计划的 from 是实际 left；只有真正处于物理章边才给 chapter/book-edge。
-   */
   planPagedTurn(direction: 1 | -1, hasAdjacentChapter: boolean): PagedStepPlan | null {
-    const position = this.takeOverNativePaging();
-    if (!position) return null;
-    if (this.spreadLayout) this.viewportPort.ensureScrollWidth(this.spreadLayout.requiredScrollWidth);
-    return planPagedStep(this.nativeSnapOffsets(), position, direction, hasAdjacentChapter);
+    return planPagedTurn(this as unknown as NativeSnapAndMotionHost, direction, hasAdjacentChapter);
   }
 
-  /**
-   * 居中版心（手动双栏中缝）的屏步长小于 iframe 宽，或外边距大于中缝时：合成层窗口
-   * 把 viewer 扩成多屏后，页边距区域会露出相邻屏的列（Issue #28 后续）。这种布局不用
-   * TransformPageMotion，退回 JS 滑动：viewer 保持版心宽并由自身裁剪，和覆盖
-   * 模式的视图过渡快照同一几何。折叠版心（自动中缝）屏步长等于视口宽，不受影响。
-   */
-  private motionWindowExposesNeighborColumn(): boolean {
-    const geometry = this.spreadGeometry;
-    if (!geometry || geometry.columns !== 2) return false;
-    if (geometry.spreadStep + 0.5 < this.iframe.clientWidth) return true;
-    const area = this.spreadArea;
-    return Boolean(
-      area &&
-      area.viewerBorderBoxWidth + 0.5 < this.iframe.clientWidth &&
-      (area.marginLeftPx - geometry.gap > 0.5 || area.marginRightPx - geometry.gap > 0.5),
-    );
-  }
-
-  /** 同章滑动共用运动会话；指针类型只决定曲线，不决定是否走合成驱动。 */
   get pageMotionAvailable(): boolean {
-    const wanted = this.slideMotionWanted || this.coverMotionWanted;
-    return Boolean(
-      this.motionWindowForeground && wanted && this.viewer && !this.scrollMode && !this.disposed &&
-      this.pageMotionCapable() &&
-      (!this.coverMotionWanted || CoverPageMotion.supported(this.viewer)) &&
-      this.pageMotionUnsupportedKey !== this.snapOffsetsCache?.key &&
-      (this.coverMotionWanted || !this.motionWindowExposesNeighborColumn()),
-    );
+    return isPageMotionAvailable(this as unknown as NativeSnapAndMotionHost);
   }
 
-  /**
-   * 没有进行中的翻页运动（拖动、松手漂移、按键动画、原生吸附途中都算在途）。
-   * 屏上叠加物（书签丝带）只在此时按已提交页重画；落定会再发一次非 transient 的 ready。
-   */
   get pageMotionIdle(): boolean {
-    if (this.nativeSnapLivePage !== null) return false;
-    const kind = this.pageMotion?.session.state.kind;
-    return kind === undefined || kind === "idle" || kind === "disposed";
+    return isPageMotionIdle(this as unknown as NativeSnapAndMotionHost);
   }
 
-  /**
-   * 独立翻页命令（按钮/按键/滚轮）。"moving"：同章运动已开始或改了目标；
-   * "chapter"/"book-edge"：已真实落在章边；"reserved"：仍在去章边途中，落定后
-   * 由宿主处理器执行一次跨章；"unavailable"：该布局不能用运动驱动，走旧路径。
-   */
-  motionTurn(direction: MotionDirection, inputId: number, hasAdjacentChapter: boolean):
-    "moving" | "chapter" | "book-edge" | "reserved" | "duplicate" | "unavailable" {
-    const motion = this.ensurePageMotion();
-    if (!motion) return "unavailable";
-    if (this.pageMotionPendingChapter !== direction) this.pageMotionPendingChapter = null;
-    const result = motion.session.turn(inputId, direction);
-    // A geometry/driver fault disposes this owner synchronously. Let the caller
-    // use the normal paging fallback instead of publishing a target that cannot finish.
-    if (this.pageMotion !== motion) return "unavailable";
-    if (result.kind === "moving") {
-      this.pageMotionStarted(result.targetPage);
-      return "moving";
-    }
-    if (result.kind === "boundary") {
-      if (!hasAdjacentChapter) return "book-edge";
-      if (result.settled) return "chapter";
-      // 去章边途中的同向第二次独立命令：预约一次，落定于真实章边后执行。
-      this.pageMotionPendingChapter = direction;
-      if (this.settings.preloadNextChapter && this.settings.seamlessChapterTurn) motion.driver.expediteLanding();
-      return "reserved";
-    }
-    return result.kind === "duplicate" ? "duplicate" : "unavailable";
+  motionTurn(
+    direction: MotionDirection,
+    inputId: number,
+    hasAdjacentChapter: boolean,
+  ): "moving" | "chapter" | "book-edge" | "reserved" | "duplicate" | "unavailable" {
+    return motionTurn(this as unknown as NativeSnapAndMotionHost, direction, inputId, hasAdjacentChapter);
   }
 
-  /**
-   * 横向拖动意图成立：在当前视觉位置接手（会中断进行中的运动）。静止在章边且
-   * 向外拖时返回 null，由宿主走既有的跨章预览。
-   */
   motionBeginDrag(direction: MotionDirection): number | null {
-    const motion = this.ensurePageMotion();
-    if (!motion) return null;
-    const state = motion.session.state;
-    if (state.kind === "idle") {
-      const position = readSnapPosition(this.nativeSnapOffsets(), motion.session.read().position);
-      if (position && position.aligned && (direction === 1 ? position.atEnd : position.atStart)) return null;
-    }
-    this.pageMotionPendingChapter = null;
-    const result = motion.session.beginDrag(direction);
-    if (result.kind !== "dragging") return null;
-    this.pageMotionDragBase = result.sample.position;
-    this.pageMotionStarted(null);
-    return result.ticket;
+    return motionBeginDrag(this as unknown as NativeSnapAndMotionHost, direction);
   }
 
-  /** 拖动跟手：dx 为手指横向位移（向左为负 = 下一页）。拖动中不推瞬态状态，避免底栏 React 重渲染。 */
   motionDrag(ticket: number, dx: number): void {
-    const motion = this.pageMotion;
-    if (!motion) return;
-    motion.session.drag(ticket, this.pageMotionDragBase - dx);
+    motionDrag(this as unknown as NativeSnapAndMotionHost, ticket, dx);
   }
 
-  /**
-   * 松手：direction 为 0 时回到起点屏，±1 时去相邻屏；velocity 为位置单位
-   * px/ms（手指向左 = 正向）。返回是否接住了该拖动。
-   */
   motionRelease(ticket: number, direction: -1 | 0 | 1, velocity: number | null): boolean {
-    const motion = this.pageMotion;
-    if (!motion) return false;
-    const state = motion.session.state;
-    if (state.kind !== "dragging" || state.ticket !== ticket) return false;
-    const result = motion.session.releaseDrag(ticket, state.originPage + direction, velocity);
-    if (result?.kind === "moving") this.reportPageMotionLivePage(result.targetPage);
-    return result !== null;
+    return motionRelease(this as unknown as NativeSnapAndMotionHost, ticket, direction, velocity);
   }
 
-  /**
-   * 显示前或按下时在实际位置准备有限运动窗口。前台阅读期间保留，后台、
-   * 缓存章、重排或关闭由 owner 主动释放；不以用户阅读停顿反复拆建。
-   */
   prepareMotion(touchContact = false): void {
-    const motion = this.ensurePageMotion();
-    if (!motion) return;
-    if (touchContact) motion.lease.beginContact();
-    if (motion.session.state.kind === "idle" && !motion.driver.active) {
-      motion.driver.write(motion.driver.read().position);
-    }
-    if (!touchContact) motion.lease.settled();
-    this.syncPageBackgroundSafe();
+    prepareMotion(this as unknown as NativeSnapAndMotionHost, touchContact);
   }
 
-  /** iframe 和宿主留白的手势都必须配对结束（含 touchcancel）。 */
   endMotionContact(): void {
-    this.pageMotion?.lease.endContact();
+    endMotionContact(this as unknown as NativeSnapAndMotionHost);
   }
 
-  /** 空闲租约到期或显式导航：退回正常几何，位置不变。 */
-  private exitIdlePageMotionWindow(): void {
-    const motion = this.pageMotion;
-    if (!motion || !motion.driver.active || motion.session.state.kind !== "idle") return;
-    motion.driver.settleTo(motion.driver.read().position);
-    this.syncExpectedPagedScroll();
-    this.syncPageBackgroundSafe();
-  }
-
-  /** 当前布局的运动会话；前提不满足时返回 null（宿主走旧路径）。 */
-  private ensurePageMotion(): NonNullable<ChapterPaginator["pageMotion"]> | null {
-    const viewer = this.viewer;
-    if (!viewer || !this.pageMotionAvailable) return null;
-    const offsets = this.nativeSnapOffsets();
-    const key = this.snapOffsetsCache?.key ?? "";
-    const existing = this.pageMotion;
-    if (existing && existing.viewer === viewer && existing.key === key) return existing;
-    this.disposePageMotion();
-    if (offsets.length === 0 || key === this.pageMotionUnsupportedKey) return null;
-    const step = offsets.length > 1 ? offsets[1] - offsets[0] : viewer.clientWidth;
-    const uniform = offsets.every((value, index) => Math.abs(value - offsets[0] - index * step) <= 0.5);
-    const columns = this.verticalMode ? this.effectiveColumns : Number.parseInt(
-      this.contentDoc?.defaultView?.getComputedStyle(viewer).columnCount ?? "", 10);
-    if (!(step > 0) || !uniform || !(columns >= 1)) {
-      this.pageMotionUnsupportedKey = key;
-      return null;
-    }
-    const start = this.readPagedScroll();
-    const writeRest = (position: number): void => {
-      if (!this.disposed && this.viewer === viewer) this.writePagedScroll(position);
-    };
-    const touchPaging = this.prefersTouchPaging();
-    const driver: PageMotionSurfaceDriver = this.coverMotionWanted
-      ? new CoverPageMotion({
-          viewer,
-          offsets,
-          step,
-          progression: this.flowProgression,
-          preview: (position) => {
-            if (!this.disposed && this.viewer === viewer) this.previewPagedScroll(position);
-          },
-          writeRest,
-          read: () => this.readPagedScroll(),
-          onFault: (error) => this.onPageMotionFault(error),
-        })
-      : new TransformPageMotion(
-          viewer,
-          {
-            offsets,
-            step,
-            columnsPerScreen: columns,
-            progression: this.flowProgression,
-            nativeVerticalFlow: Boolean(this.verticalMode),
-            windowScreens: touchPaging && columns === 1 ? 3 : 5,
-          },
-          start,
-          (error) => this.onPageMotionFault(error),
-          writeRest,
-        );
-    const session = new PageMotionSession(
-      driver,
-      offsets,
-      readSnapPosition(offsets, start)?.page ?? this.metrics.currentPage,
-      (page) => this.commitPageMotion(page),
-      (sample) => this.commitPageMotion(readSnapPosition(offsets, sample.position)?.page ?? 0),
-      (distance, velocity) => this.prefersTouchPaging()
-        ? settlePlan(distance, velocity, step) : desktopSettlePlan(distance, step),
-    );
-    const lease = new MotionWindowIdleLease({
-      after: (delay, callback) => setTimeout(callback, delay),
-      cancel: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
-    }, {
-      canExitIdleWindow: () => !this.disposed && this.viewer === viewer &&
-        this.pageMotion?.session === session && driver.active && session.state.kind === "idle",
-      exitIdleWindow: () => this.exitIdlePageMotionWindow(),
-    }, null);
-    this.pageMotion = { session, driver, lease, key, viewer };
-    if (this.motionCompanions.length) driver.setCompanions(this.resolvedMotionCompanions(offsets));
-    return this.pageMotion;
-  }
-
-  /**
-   * A13-2：让这些元素跟着本章内容一起移动。page 是“元素恰好在原位”时本章停的那一屏；
-   * 立即按当前视觉位置摆好，之后的拖动、动画、中断、落定都同步写它们。空数组撤销
-   * （已摆的位置由宿主收回）。
-   */
   setMotionCompanions(companions: readonly { element: HTMLElement; page: number }[]): void {
-    this.motionCompanions = companions;
-    const offsets = this.nativeSnapOffsets();
-    const resolved = this.resolvedMotionCompanions(offsets);
-    const motion = this.pageMotion;
-    if (motion) {
-      motion.driver.setCompanions(resolved);
-      return;
-    }
-    this.positionCompanions(resolved, this.readPagedScroll());
+    setMotionCompanions(this as unknown as NativeSnapAndMotionHost, companions);
   }
 
-  private positionCompanions(resolved: readonly MotionCompanion[], position: number): void {
-    const sign = pageAxisSign(this.flowProgression);
-    for (const companion of resolved) {
-      companion.element.style.setProperty("transform", `translate3d(${sign * (companion.origin - position)}px, 0, 0)`);
-    }
-  }
-
-  private resolvedMotionCompanions(offsets: readonly number[]): MotionCompanion[] {
-    if (!offsets.length) return [];
-    return this.motionCompanions.map(({ element, page }) => ({
-      element,
-      origin: offsets[Math.max(0, Math.min(offsets.length - 1, page))],
-    }));
-  }
-
-  /** A13-2：开启后同章锚点与同章链接也交给宿主导航（onNavigate），不在本 iframe 内移动。 */
   setRouteLinksToHost(enabled: boolean): void {
     this.routeLinksToHost = enabled;
   }
 
-  /** 双页时两页的分界（中缝中线）在 iframe 视口里的横坐标；不是双页时为 null。 */
   spreadLaneSplitX(): number | null {
     const spread = this.visualSpreadOrigin();
     if (!spread || spread.geometry.columns !== 2) return null;
     return spread.contentLeft + (spread.geometry.columnWidth + spread.geometry.columnStep) / 2;
   }
 
-  /** 运动真正开始：关弹注/清高亮/作废待采样；目标页先以 transient 报给底栏。 */
-  private pageMotionStarted(targetPage: number | null): void {
-    // animateTo 可同步落定（剩余距离为零）；不能撤掉刚在 commit 中安排的回收。
-    if (this.pageMotion?.session.state.kind !== "idle") {
-      this.pageMotion?.lease.moving();
-    }
-    this.closeFootnoteForNavigation();
-    this.clearSearchHighlightForDocument();
-    this.cancelPendingAnchorSample?.();
-    if (targetPage !== null) this.reportPageMotionLivePage(targetPage);
+  protected commitPageMotion(page: number): void {
+    commitPageMotion(this as unknown as NativeSnapAndMotionHost, page);
   }
 
-  private reportPageMotionLivePage(page: number): void {
-    if (page === (this.pageMotionLivePage ?? this.metrics.currentPage)) return;
-    this.pageMotionLivePage = page;
-    this.emit({ ...this.readyState(false, page), transient: true } as ChapterState);
+  protected ensurePageMotion(): ActivePageMotionEntry | null {
+    return ensurePageMotion(this as unknown as NativeSnapAndMotionHost);
   }
 
-  /** 运动落定：立即提交页码/锚点；前台 owner 保留有限窗口。 */
-  private commitPageMotion(page: number): void {
-    const motion = this.pageMotion;
-    if (!motion || !this.viewer) return;
-    const previousPage = this.metrics.currentPage;
-    const committedNewPosition = page !== previousPage || this.adoptedPageUncommitted;
-    motion.driver.holdSettledAt(motion.session.offsetOf(page));
-    if (!motion.driver.active) this.syncExpectedPagedScroll();
-    motion.lease.settled();
-    this.pageMotionLivePage = null;
-    this.adoptedPageUncommitted = false;
-    this.metrics.currentPage = page;
-    this.scheduleAnchorSample();
-    this.emit(this.readyState(false));
-    if (committedNewPosition) this.notifyUserCommit();
-    const pending = this.pageMotionPendingChapter;
-    this.pageMotionPendingChapter = null;
-    if (pending !== null && (pending === 1 ? page === motion.session.pageCount - 1 : page === 0)) {
-      this.pageMotionChapterHandler?.(pending);
-    }
-    this.flushDeferredViewportReflow();
+  protected pageMotionStarted(targetPage: number | null): void {
+    pageMotionStarted(this as unknown as NativeSnapAndMotionHost, targetPage);
   }
 
-  private onPageMotionFault(error: unknown): void {
-    console.warn("[reader] page motion fault", error);
-    const motion = this.pageMotion;
-    if (!motion) return;
-    this.pageMotionUnsupportedKey = motion.key;
-    const position = motion.driver.read().position;
-    this.disposePageMotion();
-    this.setPage(readSnapPosition(this.nativeSnapOffsets(), position)?.page ?? this.metrics.currentPage);
-    this.flushDeferredViewportReflow();
+  protected reportPageMotionLivePage(page: number): void {
+    reportPageMotionLivePage(this as unknown as NativeSnapAndMotionHost, page);
   }
 
-  /**
-   * 导航/重排/换章前：停下进行中的运动并恢复正常几何（停在当前视觉位置），
-   * 采纳该屏为正式页号；调用方随后按自己的目标定位。
-   */
-  private haltPageMotion(): void {
-    const motion = this.pageMotion;
-    if (!motion || !motion.driver.active) return;
-    motion.lease.endContact();
-    motion.lease.moving();
-    if (motion.session.state.kind === "idle") {
-      this.exitIdlePageMotionWindow();
-      return;
-    }
-    const sample = motion.session.halt();
-    const position = sample?.position ?? motion.driver.read().position;
-    motion.driver.settleTo(position);
-    this.syncExpectedPagedScroll();
-    this.pageMotionPendingChapter = null;
-    if (this.pageMotionLivePage !== null) this.adoptedPageUncommitted = true;
-    this.pageMotionLivePage = null;
-    this.metrics.currentPage = readSnapPosition(this.nativeSnapOffsets(), position)?.page ?? this.metrics.currentPage;
-    this.syncPageBackgroundSafe();
+  protected onPageMotionFault(error: unknown): void {
+    onPageMotionFault(this as unknown as NativeSnapAndMotionHost, error);
   }
 
-  private disposePageMotion(): void {
-    this.pageMotion?.lease.dispose();
-    this.haltPageMotion();
-    this.pageMotion?.session.dispose();
-    this.pageMotion = null;
+  protected exitIdlePageMotionWindow(): void {
+    exitIdlePageMotionWindow(this as unknown as NativeSnapAndMotionHost);
   }
 
-  /**
-   * 原生滚动与吸附动画结束：按落点提交页码（关闭弹注、发布进度、采样锚点）。
-   * 手指仍按着时（新手势打断了上一次甩动）不提交，等抬手后再收尾，否则本
-   * 手势剩余的原生滚动会在没有吸附的情况下停在任意位置。
-   */
+  protected haltPageMotion(): void {
+    haltPageMotion(this as unknown as NativeSnapAndMotionHost);
+  }
+
+  protected disposePageMotion(): void {
+    disposePageMotion(this as unknown as NativeSnapAndMotionHost);
+  }
+
   private commitNativeSnap(): void {
-    if (!this.nativeSnapArmed || !this.viewer || this.nativeSnapTouching) return;
-    const offsets = this.nativeSnapOffsets();
-    const left = this.readPagedScroll();
-    const page = this.nearestNativeSnapPage() ?? 0;
-    const livePage = this.nativeSnapLivePage;
-    this.disarmNativeSnap();
-    this.syncExpectedPagedScroll();
-    if (offsets.length === 0) return;
-    if (page !== this.metrics.currentPage || Math.abs(offsets[page] - left) > 0.5) {
-      this.setPage(page, { userInitiated: true });
-    }
-    // 途中报告过别的页、最后又落回原页时 setPage 不会再发状态，这里补一次。
-    else if (livePage !== null && livePage !== page) this.emit(this.readyState(false));
-    this.flushDeferredViewportReflow();
+    commitNativeSnap(this as unknown as NativeSnapAndMotionHost);
   }
 
-  /**
-   * 每次重排完成最终测量及位置恢复后回调：滚动宿主重测章节高度，分页配对
-   * 宿主重读已提交的页宽/栏数。首次加载也可触发，宿主仍须等待首次display-ready；
-   * 此通知不重复报告首次display-ready、不代表其他章节已完成同一次窗口重排。
-   */
   setLayoutSettledHandler(handler?: () => void): void {
     this.onLayoutSettled = handler;
   }
 
-  /**
-   * 当前 iframe 视口是否已经完成过一次分页器测量。
-   * 连续视图在宿主尺寸变化后必须先等本方法为真再提交章节高度：否则会把
-   * iframe 刚改高度、内容尚未重排完的中间值当成真实内容高写进布局表。
-   */
   isMeasuredForViewport(): boolean {
     return (
       this.iframe.clientWidth === this.measuredViewport.width &&
@@ -1512,186 +1012,20 @@ export class ChapterPaginator {
     this.selectionContextMenuHandler = handler;
   }
 
-  /**
-   * 更新全书末尾提示文案。已渲染的提示只改文字，不重排、不改滚动位置；
-   * 提示不计入 contentHeight（见 getContinuousContentHeight）。
-   */
   setEndText(text: ReaderEndText): void {
-    if (text.title === this.endText.title && text.hint === this.endText.hint) return;
-    this.endText = { title: text.title, hint: text.hint };
-    const existing = this.viewer?.querySelector?.('[data-reader="chapter-end"]');
-    if (!existing) return;
-    const title = existing.querySelector(".chapter-end-divider > span");
-    const hint = existing.querySelector(".chapter-end-hint");
-    if (title) title.textContent = this.endText.title;
-    if (hint) hint.textContent = this.endText.hint;
+    setPaginatorEndText(this as unknown as InputAndFootnotesHost, text);
   }
 
-  /** 清除 iframe 内原生文本选区（关闭选区菜单或进入笔记编辑时使用）。 */
   clearTextSelection(): void {
-    this.selectionContextMenuOpen = false;
-    this.crossPageSelectionState = null;
-    this.contentDoc?.getSelection()?.removeAllRanges();
-    this.selectionContextMenuHandler?.(null);
+    clearPaginatorTextSelection(this as unknown as SelectionAndHighlightsHost);
   }
 
-  /**
-   * 分页模式下同章跨页扩选（#33）：无动画切到相邻页、保留原起点并把终点延展至
-   * 新页首句/末句，同时产出当前页可见高亮与水滴坐标，弥补 Android WebView
-   * 在 JS 修改选区后隐藏原生水滴句柄的限制。
-   */
   extendSelectionPage(direction: 1 | -1): ExtendSelectionPageResult {
-    if (this.scrollMode) return "unsupported";
-    const doc = this.contentDoc;
-    const viewer = this.viewer;
-    if (!doc || !viewer) return "no-selection";
-    const selection = doc.getSelection?.();
-    if (!selection || selection.rangeCount === 0 || selection.isCollapsed) return "no-selection";
-
-    const index = this.textIndex ?? this.buildTextIndex(doc, viewer);
-    this.textIndex = index;
-    const currentPayload = captureTextSelection(doc, viewer, index, selection);
-    if (!currentPayload) return "no-selection";
-
-    const targetPage = this.metrics.currentPage + direction;
-    if (targetPage < 0 || targetPage >= this.metrics.pageCount) return "boundary";
-
-    const previousPage = this.metrics.currentPage;
-    const previousCrossState = this.crossPageSelectionState;
-    const originalPlan = {
-      start: currentPayload.startTextOffset,
-      end: currentPayload.endTextOffset,
-      anchorAtEnd: previousCrossState?.anchorAtEnd ?? false,
-    };
-
-    this.extendingSelectionPage = true;
-    try {
-      // Collapse any lingering K-screen TransformPageMotion window back to resting
-      // single-screen scrollLeft geometry so page-text probing and handle hit-testing
-      // operate in clean viewport coordinates.
-      this.haltPageMotion();
-      this.setPage(targetPage, { userInitiated: true });
-      const targetSpan = findVisiblePageTextSpan(doc, viewer, index, this.flowProgression);
-      if (!targetSpan) {
-        // Pure illustration/blank page: stay on targetPage while preserving existing selection
-        // so one more step reaches the following text page.
-        const afterSelection = doc.getSelection?.();
-        if (!afterSelection || afterSelection.rangeCount === 0 || afterSelection.isCollapsed) {
-          applySelectionOffsets(doc, index, originalPlan);
-        }
-        this.guardPagedScroll();
-        this.crossPageSelectionState = previousCrossState ?? {
-          anchorOffset: currentPayload.startTextOffset,
-          anchorAtEnd: false,
-        };
-        const preservedPayload = captureTextSelection(doc, viewer, index, doc.getSelection?.()) ?? currentPayload;
-        this.selectionContextMenuOpen = true;
-        this.selectionContextMenuHandler?.(this.buildSelectionContextPayload(preservedPayload, doc, viewer, index));
-        return "preserved";
-      }
-
-      const plan = planCrossPageSelection(
-        { start: currentPayload.startTextOffset, end: currentPayload.endTextOffset },
-        targetSpan,
-        direction,
-        index,
-        MAX_SELECTION_CODE_POINTS,
-      );
-      if (plan === "limit") {
-        this.setPage(previousPage);
-        applySelectionOffsets(doc, index, originalPlan);
-        this.guardPagedScroll();
-        return "limit";
-      }
-
-      if (!applySelectionOffsets(doc, index, plan)) {
-        this.setPage(previousPage);
-        applySelectionOffsets(doc, index, originalPlan);
-        this.guardPagedScroll();
-        return "no-selection";
-      }
-      doc.defaultView?.focus?.();
-      this.guardPagedScroll();
-
-      const updatedPayload = captureTextSelection(doc, viewer, index, doc.getSelection?.());
-      if (!updatedPayload) {
-        this.setPage(previousPage);
-        applySelectionOffsets(doc, index, originalPlan);
-        this.guardPagedScroll();
-        return "limit";
-      }
-      this.crossPageSelectionState = {
-        anchorOffset: plan.anchorAtEnd ? plan.end : plan.start,
-        anchorAtEnd: plan.anchorAtEnd,
-      };
-      this.selectionContextMenuOpen = true;
-      this.selectionContextMenuHandler?.(this.buildSelectionContextPayload(updatedPayload, doc, viewer, index));
-      return "extended";
-    } finally {
-      this.extendingSelectionPage = false;
-    }
+    return extendPaginatorSelectionPage(this as unknown as SelectionAndHighlightsHost, direction);
   }
 
-  /**
-   * 拖拽跨页选区水滴手柄时实时调整活动端点（Tier 0 路径：拖动期间 commit=false
-   * 不触发 React 重渲染，松手 commit=true 统一回写菜单与最新选区文本）。
-   */
-  moveCrossPageSelectionHandle(
-    iframeX: number,
-    iframeY: number,
-    commit = false,
-  ): SelectionContextPayload | null {
-    if (this.scrollMode || !this.crossPageSelectionState) return null;
-    const doc = this.contentDoc;
-    const viewer = this.viewer;
-    if (!doc || !viewer) return null;
-    const index = this.textIndex ?? this.buildTextIndex(doc, viewer);
-    this.textIndex = index;
-
-    const hitOffset = resolveCaretOffsetAtPoint(doc, viewer, index, iframeX, iframeY);
-    if (hitOffset === null) {
-      if (!commit) return null;
-      const existing = captureTextSelection(doc, viewer, index, doc.getSelection?.());
-      if (!existing) return null;
-      const payload = this.buildSelectionContextPayload(existing, doc, viewer, index);
-      this.selectionContextMenuOpen = true;
-      this.selectionContextMenuHandler?.(payload);
-      return payload;
-    }
-
-    const { anchorOffset } = this.crossPageSelectionState;
-    let targetOffset = hitOffset;
-    if (targetOffset === anchorOffset) {
-      targetOffset = this.crossPageSelectionState.anchorAtEnd
-        ? Math.max(0, anchorOffset - 1)
-        : Math.min(index.totalChars, anchorOffset + 1);
-    }
-    if (targetOffset === anchorOffset) return null;
-
-    const anchorAtEnd = targetOffset < anchorOffset;
-    let start = Math.min(anchorOffset, targetOffset);
-    let end = Math.max(anchorOffset, targetOffset);
-    if (end - start > MAX_SELECTION_CODE_POINTS) {
-      if (anchorAtEnd) start = end - MAX_SELECTION_CODE_POINTS;
-      else end = start + MAX_SELECTION_CODE_POINTS;
-    }
-
-    this.extendingSelectionPage = true;
-    try {
-      if (!applySelectionOffsets(doc, index, { start, end, anchorAtEnd })) return null;
-      this.guardPagedScroll();
-      const captured = captureTextSelection(doc, viewer, index, doc.getSelection?.());
-      if (!captured) return null;
-      this.crossPageSelectionState = { anchorOffset, anchorAtEnd };
-      const payload = this.buildSelectionContextPayload(captured, doc, viewer, index);
-      if (commit) {
-        this.selectionContextMenuOpen = true;
-        this.selectionContextMenuHandler?.(payload);
-      }
-      return payload;
-    } finally {
-      this.extendingSelectionPage = false;
-    }
+  moveCrossPageSelectionHandle(iframeX: number, iframeY: number, commit = false): SelectionContextPayload | null {
+    return movePaginatorCrossPageSelectionHandle(this as unknown as SelectionAndHighlightsHost, iframeX, iframeY, commit);
   }
 
   /** 当前设置是否为滚动模式（fixedLayout 由调用方归一化为 paginated）。 */
@@ -1727,32 +1061,9 @@ export class ChapterPaginator {
   }
 
   setNotes(notes: ReaderNoteForPaginator[]): "applied" | "unsupported" | "deferred" {
-    const isSame =
-      this.notes.length === notes.length &&
-      this.notes.every(
-        (n, i) =>
-          n.id === notes[i].id &&
-          n.startTextOffset === notes[i].startTextOffset &&
-          n.endTextOffset === notes[i].endTextOffset &&
-          n.style === notes[i].style &&
-          n.color === notes[i].color
-      );
-    this.notes = notes.slice();
-    if (!this.contentDoc || !this.viewer || !this.textIndex) return "deferred";
-    if (isSame && this.noteHighlightsApplied) {
-      return "applied";
-    }
-    const result = this.applyNoteHighlights();
-    if (result === "applied") {
-      this.noteHighlightsApplied = true;
-    }
-    return result;
+    return setPaginatorNotes(this as unknown as SelectionAndHighlightsHost, notes);
   }
 
-  /**
-   * P0-02：切换后台预载/预备层的空闲门控。传入 `null` 代表升格为前台可见章，
-   * 会立即唤醒所有因动画/冷却挂起的后台 DOM 阶段（零等待继续完成）。
-   */
   setBackgroundIdleGate(gate: InteractionIdleGate | null): void {
     if (this.backgroundIdleGate === gate) return;
     this.backgroundIdleGate = gate;
@@ -1766,58 +1077,11 @@ export class ChapterPaginator {
   }
 
   private wakeBackgroundGateWaiters(): void {
-    const set = this.backgroundGateWaiters;
-    if (!set?.size) return;
-    const waiters = Array.from(set);
-    set.clear();
-    for (const wake of waiters) wake();
+    wakePaginatorBackgroundGateWaiters(this as unknown as SettingsAndDiagnosticsHost);
   }
 
-  /**
-   * 后台槽位进入同步 DOM 阶段（卸载/清洗/提交 iframe/测量/重算）前必须取得门控许可；
-   * 忙时原位挂起（不销毁槽位、不触发二次加载），升格前台时立刻放行。
-   */
-  private async waitForBackgroundDomPermission(seq: number, priority: 1 | 2 = 1): Promise<boolean> {
-    while (seq === this.loadSeq && !this.disposed) {
-      const gate = this.backgroundIdleGate;
-      if (!gate) return true;
-      const controller = new AbortController();
-      let promoted = false;
-      const wake = (): void => {
-        promoted = true;
-        controller.abort();
-      };
-      const waiters = (this.backgroundGateWaiters ??= new Set());
-      waiters.add(wake);
-      try {
-        if (this.backgroundHandoff) {
-          await gate.waitForHandoff(controller.signal);
-        } else if (gate.isBusy()) {
-          await gate.waitForIdle(controller.signal);
-        } else {
-          await gate.preparationLane.run(
-            { signal: controller.signal, priority: () => priority },
-            () => {},
-          );
-        }
-      } catch {
-        if (seq !== this.loadSeq || this.disposed) return false;
-        if (promoted) continue;
-        // 门控已销毁且仍处于后台：结束当前后台加载避免挂死。
-        if (this.backgroundIdleGate === gate) {
-          this.finishDisplayReady(seq, false);
-          this.displayGate.release(seq);
-          return false;
-        }
-        continue;
-      } finally {
-        waiters.delete(wake);
-      }
-      if (seq !== this.loadSeq || this.disposed) return false;
-      if (!this.backgroundIdleGate || (this.backgroundHandoff
-        ? !this.backgroundIdleGate.isBusyForHandoff() : !this.backgroundIdleGate.isBusy())) return true;
-    }
-    return false;
+  private waitForBackgroundDomPermission(seq: number, priority: 1 | 2 = 1): Promise<boolean> {
+    return waitForPaginatorBackgroundDomPermission(this as unknown as SettingsAndDiagnosticsHost, seq, priority);
   }
 
   async load(path: string, opts: LoadOptions = {}): Promise<void> {
@@ -3329,12 +2593,7 @@ export class ChapterPaginator {
   }
 
   private cancelScrollAnimation(): void {
-    if (typeof this.scrollAnimFrame === "number") {
-      const win = this.contentDoc?.defaultView ?? (typeof window !== "undefined" ? window : null);
-      win?.cancelAnimationFrame?.(this.scrollAnimFrame);
-      this.scrollAnimFrame = null;
-    }
-    this.pendingWheelTarget = null;
+    cancelPaginatorScrollAnimation(this as unknown as InputAndFootnotesHost);
   }
 
   /** 触摸/拖动开始不应沿用固定弹注（与滚动位置变化同一规则）。 */
@@ -5212,46 +4471,9 @@ export class ChapterPaginator {
     this.syncScrollMetrics(false);
   }
 
-  /** 滚动模式章末自然过渡卡片：本章完 / 进入下一章 / 全书完提示 */
   private renderScrollChapterEnd(): void {
-    if (
-      !this.scrollMode ||
-      !this.contentDoc ||
-      !this.viewer ||
-      typeof this.viewer.querySelector !== "function" ||
-      typeof this.contentDoc.createElement !== "function"
-    ) {
-      return;
-    }
-    const existing = this.viewer.querySelector('[data-reader="chapter-end"]');
-    if (existing) {
-      existing.remove();
-    }
-
-    // 连续滚动模式下章节自然连续衔接，不插入切章卡片或切章按钮；仅全书末尾保留结束提示。
-    if (this.hasNextChapter) {
-      return;
-    }
-
-    const endEl = this.contentDoc.createElement("div");
-    endEl.className = "reader-chapter-end";
-    endEl.setAttribute("data-reader", "chapter-end");
-
-    const divider = this.contentDoc.createElement("div");
-    divider.className = "chapter-end-divider";
-    const span = this.contentDoc.createElement("span");
-    span.textContent = this.endText.title;
-    divider.appendChild(span);
-    endEl.appendChild(divider);
-
-    const hint = this.contentDoc.createElement("div");
-    hint.className = "chapter-end-hint";
-    hint.textContent = this.endText.hint;
-    endEl.appendChild(hint);
-
-    this.viewer.appendChild(endEl);
+    renderPaginatorScrollChapterEnd(this as unknown as InputAndFootnotesHost);
   }
-
 
   private recomputeInner(useAnchor: boolean, loadSeq: number): void {
     if (loadSeq !== this.loadSeq) return; // 过期章节：丢弃
@@ -5580,82 +4802,12 @@ export class ChapterPaginator {
     this.noteHighlightsApplied = true;
   }
 
-  private buildSelectionContextPayload(
-    payload: NonNullable<ReturnType<typeof captureTextSelection>>,
-    doc: Document,
-    viewer: HTMLElement,
-    index: VisibleTextIndex,
-  ): SelectionContextPayload {
-    const canExtendPrev = !this.scrollMode && this.metrics.currentPage > 0;
-    const canExtendNext = !this.scrollMode && this.metrics.currentPage < this.metrics.pageCount - 1;
-    const nearPageEnd = canExtendNext && isSelectionNearPageEnd(
-      doc,
-      viewer,
-      index,
-      this.flowProgression,
-      payload.endTextOffset,
-      payload.rect,
-    );
-    const crossState = this.crossPageSelectionState;
-    const crossPageVisual = crossState
-      ? collectVisibleSelectionVisual(
-        doc,
-        viewer,
-        index,
-        { start: payload.startTextOffset, end: payload.endTextOffset },
-        crossState.anchorAtEnd,
-      )
-      : null;
-    return {
-      ...payload,
-      chapterPath: this._currentPath,
-      canExtendPrev,
-      canExtendNext,
-      nearPageEnd,
-      crossPage: Boolean(crossState),
-      crossPageVisual,
-    };
-  }
-
   private handleContextMenu(e: MouseEvent): void {
-    if (applyBrowserContextMenuPolicy(e)) return;
-    const doc = this.contentDoc;
-    const viewer = this.viewer;
-    if (!doc || !viewer || !viewer.contains(e.target as Node | null)) return;
-    const index = this.textIndex ?? this.buildTextIndex(doc, viewer);
-    this.textIndex = index;
-    const payload = captureTextSelection(doc, viewer, index);
-    this.crossPageSelectionState = null;
-    this.selectionContextMenuOpen = Boolean(payload);
-    this.selectionContextMenuHandler?.(
-      payload ? this.buildSelectionContextPayload(payload, doc, viewer, index) : null,
-    );
+    handlePaginatorContextMenu(this as unknown as SelectionAndHighlightsHost, e);
   }
 
   private handleSelectionChange(): void {
-    if (!this.scrollMode) this.guardPagedScroll();
-    else resetRootScrollOffsets(this.contentDoc);
-    if (this.extendingSelectionPage || !this.selectionContextMenuOpen) return;
-    const doc = this.contentDoc;
-    const viewer = this.viewer;
-    if (!doc || !viewer) return;
-    const selection = doc.getSelection?.();
-    if (!selection || selection.rangeCount === 0 || selection.isCollapsed) {
-      this.selectionContextMenuOpen = false;
-      this.crossPageSelectionState = null;
-      this.selectionContextMenuHandler?.(null);
-      return;
-    }
-    const index = this.textIndex ?? this.buildTextIndex(doc, viewer);
-    this.textIndex = index;
-    const payload = captureTextSelection(doc, viewer, index, selection);
-    if (!payload) {
-      this.selectionContextMenuOpen = false;
-      this.crossPageSelectionState = null;
-      this.selectionContextMenuHandler?.(null);
-      return;
-    }
-    this.selectionContextMenuHandler?.(this.buildSelectionContextPayload(payload, doc, viewer, index));
+    handlePaginatorSelectionChange(this as unknown as SelectionAndHighlightsHost);
   }
 
   private requestAnchorFrame(callback: () => void): number {
@@ -5996,92 +5148,21 @@ export class ChapterPaginator {
   }
 
   private resetFootnote(options: { notify: boolean; forceNotify?: boolean }): void {
-    const wasOpen = this.footnotePinned || this.footnoteHoverGate.isVisible();
-    if (this.footnoteHoverGate) {
-      this.footnotePinned = false;
-      this.lastFootnoteEl = null;
-      this.lastFootnoteInfo = null;
-      this.footnoteHoverGate.reset();
-    }
-    if (options.notify && (wasOpen || options.forceNotify)) this.onFootnoteClose?.();
+    resetPaginatorFootnote(this as unknown as InputAndFootnotesHost, options);
   }
 
   private clearNoteHighlights(): void {
-    const css = this.contentDoc?.defaultView?.CSS as
-      | (typeof CSS & { highlights?: { delete(name: string): boolean } })
-      | undefined;
-    const highlights = css?.highlights;
-    const groups = this.noteHighlightGroups;
-    this.noteHighlightGroups = [];
-    if (!highlights) {
-      return;
-    }
-    highlights.delete(LEGACY_NOTE_HIGHLIGHT_NAME);
-    for (const group of groups) highlights.delete(group.name);
+    clearPaginatorNoteHighlights(this as unknown as SelectionAndHighlightsHost);
   }
 
   private applyNoteHighlights(): "applied" | "unsupported" | "deferred" {
-    const doc = this.contentDoc;
-    const index = this.textIndex;
-    if (!doc || !this.viewer || !index) return "deferred";
-    const css = doc.defaultView?.CSS as
-      | (typeof CSS & {
-          highlights?: { set(name: string, value: Highlight): unknown; delete(name: string): boolean };
-        })
-      | undefined;
-    const highlights = css?.highlights;
-    const HighlightCtor = (doc.defaultView as (Window & { Highlight?: typeof Highlight }) | null)?.Highlight;
-    if (!highlights || !HighlightCtor) {
-      return "unsupported";
-    }
-    this.clearNoteHighlights();
-    // ER-0108: one Custom Highlight per style × color, fixed priorities.
-    const registered: NoteHighlightGroup<ReaderNoteForPaginator>[] = [];
-    for (const group of groupNoteHighlights(this.notes)) {
-      const ranges: Range[] = [];
-      for (const note of group.items) {
-        const resolved = resolveTextRangeOffsets(index, note, note.selectedText);
-        if (!resolved) continue;
-        const range = index.rangeForOffsets(doc, resolved.start, resolved.end);
-        if (range) ranges.push(range);
-      }
-      if (ranges.length === 0) continue;
-      const highlight = new HighlightCtor(...ranges);
-      highlight.priority = group.priority;
-      highlights.set(group.name, highlight);
-      registered.push(group);
-    }
-    this.noteHighlightGroups = registered;
-    writeNoteHighlightStyle(doc, buildNoteHighlightCss(registered, this.settings.theme));
-    return "applied";
+    return applyPaginatorNoteHighlights(this as unknown as SelectionAndHighlightsHost);
   }
 
-  /** Remove only the search highlight owned by this paginator. */
   clearSearchHighlight(): void {
-    this.searchHighlightTarget = null;
-    clearSearchHighlight(this.contentDoc);
+    clearPaginatorSearchHighlight(this as unknown as SelectionAndHighlightsHost);
   }
 
-  private ensureTtsTextMap(options?: TtsReadOptions): TtsChapterTextMap | null {
-    if (!this.contentDoc || !this.viewer || this.disposed) return null;
-    if (!this.textIndex) {
-      this.textIndex = this.buildTextIndex(this.contentDoc, this.viewer);
-    }
-    if (!this.textIndex) return null;
-    const lang = (this.contentDoc.documentElement?.getAttribute("lang")
-      ?? this.contentDoc.documentElement?.getAttribute("xml:lang")
-      ?? "").trim();
-    const skipFootnotes = options?.skipFootnotes !== false;
-    const rubyMode = options?.rubyMode ?? "auto";
-    const key = `${skipFootnotes ? 1 : 0}:${rubyMode}:${lang}`;
-    if (!this.ttsTextMap || (options !== undefined && this.ttsTextMapKey !== key)) {
-      this.ttsTextMap = buildTtsChapterTextMap(this.textIndex, { skipFootnotes, rubyMode, lang });
-      this.ttsTextMapKey = key;
-    }
-    return this.ttsTextMap;
-  }
-
-  /** Read the current chapter's displayed text and current screen starting offset for TTS. */
   readTtsChapterText(options?: TtsReadOptions): {
     chapterPath: string;
     lang: string;
@@ -6089,97 +5170,30 @@ export class ChapterPaginator {
     replacements: readonly TtsSpokenReplacement[];
     visibleStartOffset: number;
   } | null {
-    if (this.disposed || !this._currentPath || !this.contentDoc || !this.viewer) return null;
-    const map = this.ensureTtsTextMap(options);
-    const index = this.textIndex;
-    if (!map || !index) return null;
-    let anchorOffset: number | null;
-    if (!this.scrollMode) {
-      anchorOffset = this.metrics.currentPage <= 0
-        ? 0
-        : (findVisiblePageTextSpan(this.contentDoc, this.viewer, index, this.flowProgression)?.start
-          ?? this.getReadingAnchor()?.textOffset
-          ?? 0);
-    } else {
-      anchorOffset = this.getReadingAnchor()?.textOffset ?? null;
-    }
-    const visibleStartOffset = resolveVisibleTtsOffset(index, map, anchorOffset);
-    const lang = (this.contentDoc.documentElement?.getAttribute("lang")
-      ?? this.contentDoc.documentElement?.getAttribute("xml:lang")
-      ?? "").trim();
-    return {
-      chapterPath: this._currentPath,
-      lang,
-      text: map.text,
-      replacements: map.replacements,
-      visibleStartOffset,
-    };
+    return readPaginatorTtsChapterText(this as unknown as SelectionAndHighlightsHost, options);
   }
 
-  /** Highlight a TTS sentence by UTF-16 display offset and optionally turn/scroll to keep it visible. */
   setTtsHighlight(startOffset: number, endOffset: number, options?: { reveal?: boolean }): boolean {
-    const doc = this.contentDoc;
-    const viewer = this.viewer;
-    if (this.disposed || !doc || !viewer) return false;
-    const map = this.ensureTtsTextMap();
-    if (!map) return false;
-    const range = buildTtsRange(doc, map, startOffset, endOffset);
-    if (!range) return false;
-    this.ttsHighlightSpan = { start: startOffset, end: endOffset };
-    applyTtsHighlight(doc, [range]);
-    if (options?.reveal) {
-      if (this.scrollMode) {
-        const inset = Math.round(Math.min(36, Math.max(0, viewer.clientHeight * 0.12)));
-        const top = this.resolveScrollTopForRange(range, inset);
-        if (top !== null && (top < viewer.scrollTop || top > viewer.scrollTop + viewer.clientHeight * 0.72)) {
-          viewer.scrollTop = top;
-          this.syncScrollMetrics(true);
-        }
-      } else {
-        const page = this.resolveTextRangeCol(range);
-        if (page !== null && page >= 0 && page < this.metrics.pageCount && page !== this.metrics.currentPage) {
-          this.setPage(page);
-        }
-      }
-    }
-    return true;
+    return setPaginatorTtsHighlight(this as unknown as SelectionAndHighlightsHost, startOffset, endOffset, options);
   }
 
-  /** Resolve a TTS sentence's contentY inside a continuous scroll slot. */
   resolveTtsContentY(startOffset: number, endOffset: number): number | null {
-    const doc = this.contentDoc;
-    if (this.disposed || !doc || !this.viewer) return null;
-    const map = this.ensureTtsTextMap();
-    if (!map) return null;
-    const range = buildTtsRange(doc, map, startOffset, endOffset);
-    if (!range) return null;
-    return this.resolveScrollTopForRange(range, 0);
+    return resolvePaginatorTtsContentY(this as unknown as SelectionAndHighlightsHost, startOffset, endOffset);
   }
 
-  /** Clear only the TTS sentence highlight owned by this paginator. */
   clearTtsHighlight(): void {
-    this.ttsHighlightSpan = null;
-    clearTtsHighlight(this.contentDoc);
+    clearPaginatorTtsHighlight(this as unknown as SelectionAndHighlightsHost);
   }
 
   private reapplyTtsHighlight(): void {
-    if (!this.ttsHighlightSpan || !this.contentDoc) return;
-    const map = this.ensureTtsTextMap();
-    if (!map) {
-      clearTtsHighlight(this.contentDoc);
-      return;
-    }
-    const range = buildTtsRange(this.contentDoc, map, this.ttsHighlightSpan.start, this.ttsHighlightSpan.end);
-    if (range) applyTtsHighlight(this.contentDoc, [range]);
-    else clearTtsHighlight(this.contentDoc);
+    reapplyPaginatorTtsHighlight(this as unknown as SelectionAndHighlightsHost);
   }
 
   private clearSearchHighlightForDocument(): void {
-    this.searchHighlightTarget = null;
-    clearSearchHighlight(this.contentDoc);
+    clearPaginatorSearchHighlight(this as unknown as SelectionAndHighlightsHost);
   }
 
-  private resolveTextRangeCol(range: Range): number | null {
+  protected resolveTextRangeCol(range: Range): number | null {
     if (!this.contentDoc || !this.viewer || this.step <= 0) return null;
     try {
       const rects = Array.from(range.getClientRects())
@@ -6202,36 +5216,17 @@ export class ChapterPaginator {
   private reportPreciseStatus(
     request: PreciseNavigationRequest,
     status: PreciseNavigationStatus,
-    exact: boolean
+    exact: boolean,
   ): void {
-    this.onPreciseNavigationStatus?.({ requestId: request.requestId, status, exact });
+    reportPreciseNavigationStatus(this as unknown as SelectionAndHighlightsHost, request, status, exact);
   }
 
-  /** Rebuild the same target ranges after a real reflow; never reuse old Ranges. */
   private reapplySearchHighlight(): void {
-    const doc = this.contentDoc;
-    const index = this.textIndex;
-    if (!this.searchHighlightTarget) return;
-    if (!doc || !index) {
-      clearSearchHighlight(doc);
-      this.searchHighlightTarget = null;
-      return;
-    }
-    const resolved = this.resolveRequestedSearchTarget(index, this.searchHighlightTarget);
-    if (!resolved?.ranges) {
-      clearSearchHighlight(doc);
-      this.searchHighlightTarget = null;
-      return;
-    }
-    const result = applySearchHighlight(doc, resolved.ranges);
-    if (result === "unsupported") {
-      clearSearchHighlight(doc);
-      this.searchHighlightTarget = null;
-    }
+    reapplyPaginatorSearchHighlight(this as unknown as SelectionAndHighlightsHost);
   }
 
   /** Resolve an immutable request anchor without borrowing the live page sample. */
-  private resolveReferenceAnchor(anchor: ReadingAnchor | null): ResolvedAnchorColumn | null {
+  protected resolveReferenceAnchor(anchor: ReadingAnchor | null): ResolvedAnchorColumn | null {
     if (!anchor || !this.contentDoc || !this.viewer || this.step <= 0) return null;
     const previousAnchor = this.anchor;
     const previousPath = this.anchorPath;
@@ -6249,184 +5244,12 @@ export class ChapterPaginator {
     }
   }
 
-  private resolveRequestedSearchTarget(index: VisibleTextIndex, request: SearchTargetRequest) {
-    if (!this.contentDoc || !this.viewer) return null;
-    const version = request.displayTarget ? this.getTextProjectionVersion() : undefined;
-    return resolveSearchTarget(this.contentDoc, this.viewer, index, request, version);
-  }
-
-  private candidateForTextOffset(index: VisibleTextIndex, start: number): ReadingAnchor {
-    return {
-      index: -1,
-      ratio: 0,
-      charsRead: start,
-      totalChars: index.totalChars,
-      mediaUnits: index.mediaUnits,
-      textOffset: start,
-      textSnippet: index.snippetAt(start),
-    };
-  }
-
-  /**
-   * Resolve and commit a same-chapter exact search target.  Ranges are built
-   * before any page/hash commit, so a partial Range failure cannot fake a
-   * successful navigation.
-   */
   navigateToSearchTarget(request: PreciseNavigationRequest): PreciseNavigationStatus {
-    this.haltPageMotion();
-    const viewer = this.viewer;
-    const index = this.textIndex;
-    const doc = this.contentDoc;
-    if (
-      this.disposed ||
-      !viewer ||
-      !doc ||
-      !index ||
-      !this._currentPath ||
-      (!this.scrollMode && this.step <= 0) ||
-      this.metrics.pageCount <= 0 ||
-      this.lastState.status !== "ready"
-    ) {
-      return "unresolved";
-    }
-    if ((!request.textHits || request.textHits.length === 0) && !request.occurrence) return "unresolved";
-    const resolvedTarget = this.resolveRequestedSearchTarget(index, request);
-    if (!resolvedTarget?.ranges) return "unresolved";
-    const { ranges, anchorOffset } = resolvedTarget;
-    if (this.scrollMode) {
-      const inset = Math.round(Math.min(24, Math.max(0, viewer.clientHeight * 0.04)));
-      const resolvedTop = this.resolveScrollTopForRange(ranges[0], inset);
-      if (resolvedTop === null) return "unresolved";
-      this.cancelPendingAnchorSample?.();
-      this.closeFootnoteForNavigation();
-      this.clearSearchHighlightForDocument();
-      syncFragmentHash(this.iframe.contentWindow, "");
-      viewer.scrollTop = resolvedTop;
-      this.syncScrollMetrics(true);
-      const appliedInScroll = applySearchHighlight(doc, ranges);
-      if (appliedInScroll === "unsupported") {
-        this.clearSearchHighlightForDocument();
-        return "unsupported-highlight";
-      }
-      this.searchHighlightTarget = {
-        requestId: request.requestId,
-        textHits: cloneExactTextHits(request.textHits),
-        occurrence: cloneSearchOccurrence(request.occurrence),
-        displayTarget: cloneDisplayTarget(request.displayTarget),
-      };
-      return "located";
-    }
-    const page = this.resolveTextRangeCol(ranges[0]);
-    if (page === null || !Number.isSafeInteger(page) || page < 0 || page >= this.metrics.pageCount) {
-      return "unresolved";
-    }
-    const candidate = this.candidateForTextOffset(index, anchorOffset);
-    syncFragmentHash(this.iframe.contentWindow, "");
-    this.commitWithinChapterPage(page, candidate, { preserveCandidate: true });
-    const applied = applySearchHighlight(doc, ranges);
-    if (applied === "unsupported") {
-      this.clearSearchHighlightForDocument();
-      return "unsupported-highlight";
-    }
-    this.searchHighlightTarget = {
-      requestId: request.requestId,
-      textHits: cloneExactTextHits(request.textHits),
-      occurrence: cloneSearchOccurrence(request.occurrence),
-      displayTarget: cloneDisplayTarget(request.displayTarget),
-    };
-    return "located";
+    return navigatePaginatorToSearchTarget(this as unknown as SelectionAndHighlightsHost, request);
   }
 
-  /** Resolve a cross-chapter exact target after measure/index, before reveal. */
   private applyPendingPreciseNavigation(): PreciseNavigationStatus | null {
-    const pending = this.pendingPrecise;
-    if (!pending) return null;
-    this.pendingPrecise = null;
-    const { request, anchor } = pending;
-    const doc = this.contentDoc;
-    const index = this.textIndex;
-    if (!doc || !index || !this.viewer || (!this.scrollMode && this.step <= 0)) {
-      this.reportPreciseStatus(request, "unresolved", false);
-      return "unresolved";
-    }
-
-    const resolvedTarget = this.resolveRequestedSearchTarget(index, request);
-    // Resolve the original request anchor in a temporary slot.  The live
-    // this.anchor may already have been replaced by captureAnchor after a
-    // failed restore; that page-center sample must never prove success.
-    const reference = this.resolveReferenceAnchor(anchor);
-    const hasReference = reference !== null;
-
-    if (!resolvedTarget) {
-      if (request.kind === "note") {
-        const status: PreciseNavigationStatus = hasReference ? "located" : "unresolved";
-        this.reportPreciseStatus(request, status, false);
-        return status;
-      }
-      const status: PreciseNavigationStatus = hasReference ? "located-reference" : "unresolved";
-      this.reportPreciseStatus(request, status, false);
-      return status;
-    }
-
-    const { ranges, anchorOffset } = resolvedTarget;
-    if (!ranges) {
-      const status = hasReference ? "located-reference" : "unresolved";
-      this.reportPreciseStatus(request, status, false);
-      return status;
-    }
-    if (this.scrollMode) {
-      const viewer = this.viewer;
-      const inset = viewer ? Math.round(Math.min(24, Math.max(0, viewer.clientHeight * 0.04))) : 0;
-      const resolvedTop = viewer ? this.resolveScrollTopForRange(ranges[0], inset) : null;
-      if (resolvedTop === null || !viewer) {
-        const status: PreciseNavigationStatus = hasReference ? "located-reference" : "unresolved";
-        this.reportPreciseStatus(request, status, false);
-        return status;
-      }
-      this.closeFootnoteForNavigation();
-      this.clearSearchHighlightForDocument();
-      syncFragmentHash(this.iframe.contentWindow, "");
-      viewer.scrollTop = resolvedTop;
-      this.syncScrollMetrics(true);
-      const appliedInScroll = applySearchHighlight(doc, ranges);
-      if (appliedInScroll === "unsupported") {
-        this.clearSearchHighlightForDocument();
-        this.reportPreciseStatus(request, "unsupported-highlight", true);
-        return "unsupported-highlight";
-      }
-      this.searchHighlightTarget = {
-        requestId: request.requestId,
-        textHits: cloneExactTextHits(request.textHits),
-        occurrence: cloneSearchOccurrence(request.occurrence),
-        displayTarget: cloneDisplayTarget(request.displayTarget),
-      };
-      this.reportPreciseStatus(request, "located", true);
-      return "located";
-    }
-    const page = this.resolveTextRangeCol(ranges[0]);
-    if (page === null || !Number.isSafeInteger(page) || page < 0 || page >= this.metrics.pageCount) {
-      const status: PreciseNavigationStatus = hasReference ? "located-reference" : "unresolved";
-      this.reportPreciseStatus(request, status, false);
-      return status;
-    }
-
-    const candidate = this.candidateForTextOffset(index, anchorOffset);
-    syncFragmentHash(this.iframe.contentWindow, "");
-    this.commitWithinChapterPage(page, candidate, { preserveCandidate: request.kind === "search" });
-    const applied = applySearchHighlight(doc, ranges);
-    if (applied === "unsupported") {
-      this.clearSearchHighlightForDocument();
-      this.reportPreciseStatus(request, "unsupported-highlight", true);
-      return "unsupported-highlight";
-    }
-    this.searchHighlightTarget = {
-      requestId: request.requestId,
-      textHits: cloneExactTextHits(request.textHits),
-      occurrence: cloneSearchOccurrence(request.occurrence),
-      displayTarget: cloneDisplayTarget(request.displayTarget),
-    };
-    this.reportPreciseStatus(request, "located", true);
-    return "located";
+    return applyPaginatorPendingPreciseNavigation(this as unknown as SelectionAndHighlightsHost);
   }
 
   private getWithinChapterFragmentPage(fragmentValue: string): { hash: string; page: number; lane?: 0 | 1 } | null {
@@ -6670,106 +5493,27 @@ export class ChapterPaginator {
    * 返回是否发生真实移动（未移动说明已在章内边界）。
    */
   scrollByViewport(direction: 1 | -1): boolean {
-    if (!this.scrollMode || !this.viewer) return false;
-    this.cancelScrollAnimation();
-    const moved = scrollByViewportCommand(direction, this.scrollMetrics(), this.viewer.scrollTop);
-    if (moved.scrollTop === this.viewer.scrollTop) return false;
-    this.closeFootnoteForNavigation();
-    this.clearSearchHighlightForDocument();
-    this.viewer.scrollTop = moved.scrollTop;
-    this.syncScrollMetrics(true);
-    return true;
+    return scrollPaginatorByViewport(this as unknown as InputAndFootnotesHost, direction);
   }
 
-  /** 滚动到本章顶部；UI 的“上一章（从底部进入）”入口用它准备位置。 */
   scrollToStart(): void {
-    if (!this.scrollMode || !this.viewer) return;
-    this.cancelScrollAnimation();
-    this.closeFootnoteForNavigation();
-    this.clearSearchHighlightForDocument();
-    this.viewer.scrollTop = 0;
-    this.syncScrollMetrics(true);
+    scrollPaginatorToStart(this as unknown as InputAndFootnotesHost);
   }
 
-  /** 滚动到本章末尾；UI 的“下一章（从顶部进入）”入口用它准备位置。 */
   scrollToEnd(): void {
-    if (!this.scrollMode || !this.viewer) return;
-    this.cancelScrollAnimation();
-    this.closeFootnoteForNavigation();
-    this.clearSearchHighlightForDocument();
-    this.viewer.scrollTop = scrollMaxTop(this.scrollMetrics());
-    this.syncScrollMetrics(true);
+    scrollPaginatorToEnd(this as unknown as InputAndFootnotesHost);
   }
 
-  /** 滚动模式：按像素位移平滑滚动正文（模拟标准浏览器原生滚轮阻尼动量）。 */
   scrollByDelta(deltaY: number): void {
-    if (!this.scrollMode || !this.viewer || deltaY === 0) return;
-    const metrics = this.scrollMetrics();
-    const maxTop = scrollMaxTop(metrics);
-    const target = nextWheelTarget(this.viewer.scrollTop, this.pendingWheelTarget, deltaY, maxTop);
-    if (target === this.viewer.scrollTop && this.pendingWheelTarget === null) return;
-
-    const win = this.contentDoc?.defaultView;
-    const raf = win?.requestAnimationFrame?.bind(win);
-    if (!raf) {
-      this.cancelScrollAnimation();
-      this.viewer.scrollTop = target;
-      this.syncScrollMetrics(true);
-      return;
-    }
-
-    this.pendingWheelTarget = target;
-    if (typeof this.scrollAnimFrame === "number") return;
-
-    const startNow = typeof win?.performance?.now === "function" ? win.performance.now() : null;
-    let lastTime: number | null = startNow !== null && Number.isFinite(startNow) ? startNow : null;
-    const step = (now: number): void => {
-      if (!this.viewer || this.pendingWheelTarget === null) {
-        this.scrollAnimFrame = null;
-        this.pendingWheelTarget = null;
-        return;
-      }
-      const elapsed =
-        lastTime !== null && Number.isFinite(now) && now > lastTime && now - lastTime <= 100
-          ? now - lastTime
-          : null;
-      lastTime = now;
-      const current = this.viewer.scrollTop;
-      const result = dampedScrollStep({
-        current,
-        target: this.pendingWheelTarget,
-        deltaMs: elapsed,
-      });
-      this.viewer.scrollTop = result.position;
-      if (result.settled) {
-        this.scrollAnimFrame = null;
-        this.pendingWheelTarget = null;
-      } else {
-        this.scrollAnimFrame = raf(step);
-      }
-      this.syncScrollMetrics(true);
-    };
-
-    this.scrollAnimFrame = raf(step);
+    scrollPaginatorByDelta(this as unknown as InputAndFootnotesHost, deltaY);
   }
 
-  /** 当前位置是否已在章内真实边界（不是虚拟屏号边界）。 */
   atScrollBoundary(direction: 1 | -1): boolean {
-    if (!this.scrollMode || !this.viewer) return false;
-    return scrollByViewportCommand(direction, this.scrollMetrics(), this.viewer.scrollTop).atBoundary;
+    return isPaginatorAtScrollBoundary(this as unknown as InputAndFootnotesHost, direction);
   }
 
-  /**
-   * 连续滚动投影：直接设置 viewer.scrollTop 为 innerTop。
-   * 取消旧微动画，不平滑二次位移，不反向触发宿主滚动。
-   */
   projectContinuousScroll(innerTop: number): void {
-    if (!this.viewer) return;
-    this.cancelScrollAnimation();
-    this.isProjectingScroll = true;
-    this.viewer.scrollTop = innerTop;
-    this.lastScrollTop = innerTop;
-    this.isProjectingScroll = false;
+    projectPaginatorContinuousScroll(this as unknown as InputAndFootnotesHost, innerTop);
   }
 
   /**
@@ -7017,53 +5761,11 @@ export class ChapterPaginator {
    * 高亮应用仍由 navigateToSearchTarget 在提交时完成，本方法不改变位置/状态。
    */
   resolveSearchTargetContentY(request: PreciseNavigationRequest): number | null {
-    const viewer = this.viewer;
-    const doc = this.contentDoc;
-    const index = this.textIndex;
-    if (this.disposed || !viewer || !doc || !index) return null;
-    const resolved = this.resolveRequestedSearchTarget(index, request);
-    if (!resolved?.ranges) return null;
-    const target = resolved.ranges[0];
-    let rect: { top: number } | null = null;
-    try {
-      const rects = Array.from(target.getClientRects()).filter(
-        (candidate) => candidate.width > 0 || candidate.height > 0,
-      );
-      rect = rects[0] ?? target.getBoundingClientRect();
-    } catch {
-      return null;
-    }
-    if (!rect || !Number.isFinite(rect.top)) return null;
-    return rect.top - viewer.getBoundingClientRect().top + viewer.scrollTop;
+    return resolvePaginatorSearchTargetContentY(this as unknown as SelectionAndHighlightsHost, request);
   }
 
-  /**
-   * B-155/R2：只读解析并应用搜索高亮，不写 scrollTop、不重新采样、不切 hash、
-   * 不发送 paginator 内部定位状态。连续宿主据此在统一几何提交中使用同一份 ranges。
-   */
   applySearchTargetHighlight(request: PreciseNavigationRequest): PreciseNavigationStatus {
-    const viewer = this.viewer;
-    const doc = this.contentDoc;
-    const index = this.textIndex;
-    if (this.disposed || !viewer || !doc || !index || !this._currentPath) return "unresolved";
-    if ((!request.textHits || request.textHits.length === 0) && !request.occurrence) return "unresolved";
-    const resolved = this.resolveRequestedSearchTarget(index, request);
-    if (!resolved?.ranges) return "unresolved";
-    const { ranges } = resolved;
-    this.cancelPendingAnchorSample?.();
-    this.clearSearchHighlightForDocument();
-    const applied = applySearchHighlight(doc, ranges);
-    if (applied === "unsupported") {
-      this.clearSearchHighlightForDocument();
-      return "unsupported-highlight";
-    }
-    this.searchHighlightTarget = {
-      requestId: request.requestId,
-      textHits: cloneExactTextHits(request.textHits),
-      occurrence: cloneSearchOccurrence(request.occurrence),
-      displayTarget: cloneDisplayTarget(request.displayTarget),
-    };
-    return "located";
+    return applyPaginatorSearchTargetHighlight(this as unknown as SelectionAndHighlightsHost, request);
   }
 
   /** 本文档中参与纵向定位的媒体元素；顺序即身份，重排后不改变。媒体为 svg 时不二次计嵌套 image。 */
@@ -7821,452 +6523,31 @@ export class ChapterPaginator {
    * layout setting change. The old display snapshot is sampled in canonical
    * coordinates before the document is replaced and projected again.
    */
-  async reloadWithTextProjection(
+  reloadWithTextProjection(
     preferences: TextProjectionPreferences,
     anchor?: string,
     compiled: CompiledTextProjection | null = null,
   ): Promise<void> {
-    const path = this.currentPath;
-    if (!path) {
-      this.setTextProjectionPreferences(preferences, compiled);
-      return;
-    }
-    if (this.scrollMode) this.captureScrollAnchor();
-    else {
-      const position = this.readVisualPosition();
-      const transient = position && (position.page !== this.metrics.currentPage || !position.aligned ||
-        (this.pageMotion && this.pageMotion.session.state.kind !== "idle"));
-      if (position && (transient || this.pageMotion?.driver.active)) {
-        const sampled = this.sampleAnchorAtVisualPosition(position);
-        this.takeOverNativePaging();
-        if (sampled) {
-          this.anchor = sampled;
-          this.anchorPath = path;
-        }
-      } else if (!this.flushReadingAnchor()) this.captureAnchor();
-    }
-    const readingAnchor = this.anchor && this.anchorPath === path ? { ...this.anchor } : null;
-    const fallbackPage = this.metrics.currentPage;
-    this.setTextProjectionPreferences(preferences, compiled);
-    const preserveSearchHighlight = this.searchHighlightTarget
-      ? {
-          requestId: this.searchHighlightTarget.requestId,
-          textHits: cloneExactTextHits(this.searchHighlightTarget.textHits),
-          occurrence: cloneSearchOccurrence(this.searchHighlightTarget.occurrence),
-          displayTarget: cloneDisplayTarget(this.searchHighlightTarget.displayTarget),
-        }
-      : null;
-    await this.load(path, { anchor, readingAnchor, fallbackPage, preserveSearchHighlight });
+    return reloadPaginatorWithTextProjection(this as unknown as SettingsAndDiagnosticsHost, preferences, anchor, compiled);
   }
 
-  /**
-   * 原位同步更新主题（纯颜色、深色对比度修补、作者安全背景），
-   * 不重新加载章节、不重新测页、不重建 iframe 或正文节点，保留运动窗口与阅读位置。
-   */
   updateTheme(theme: Theme): boolean {
-    this.settings = { ...this.settings, theme };
-    if (this.themeController) {
-      try {
-        this.themeController.update(theme);
-        if (this.contentDoc && this.noteHighlightGroups.length > 0) {
-          writeNoteHighlightStyle(this.contentDoc, buildNoteHighlightCss(this.noteHighlightGroups, theme));
-        }
-        return true;
-      } catch {
-        return false;
-      }
-    }
-    return false;
+    return updatePaginatorTheme(this as unknown as SettingsAndDiagnosticsHost, theme);
   }
 
-  private findReaderStyleElement(doc: Document, marker: string): HTMLStyleElement | null {
-    if (typeof doc.querySelector === "function") {
-      const found = doc.querySelector<HTMLStyleElement>(`style[data-reader="${marker}"]`);
-      if (found) return found;
-    }
-    const styles = typeof doc.getElementsByTagName === "function"
-      ? Array.from(doc.getElementsByTagName("style"))
-      : [];
-    return (styles.find((el) => el.getAttribute?.("data-reader") === marker) as HTMLStyleElement | undefined) ?? null;
+  updateSettingsInPlace(settings: ReaderSettings, anchor?: string): Promise<boolean> {
+    return updatePaginatorSettingsInPlace(this as unknown as SettingsAndDiagnosticsHost, settings, anchor);
   }
 
-  private ensureReaderStyleElement(
-    doc: Document,
-    marker: "font-fallback" | "overrides" | "user-css",
-  ): HTMLStyleElement | null {
-    const existing = this.findReaderStyleElement(doc, marker);
-    if (existing) return existing;
-    const head =
-      doc.head ??
-      (typeof doc.getElementsByTagName === "function" ? doc.getElementsByTagName("head")[0] : undefined) ??
-      doc.documentElement;
-    if (!head || typeof doc.createElement !== "function") return null;
-    const styleEl = doc.createElement("style");
-    styleEl.setAttribute("data-reader", marker);
-    if (marker === "font-fallback") {
-      const firstStylesheet = Array.from(head.childNodes ?? [])
-        .filter((node): node is Element => node.nodeType === 1)
-        .find((el) =>
-          el.localName === "style" ||
-          (el.localName === "link" && /\bstylesheet\b/iu.test(el.getAttribute?.("rel") ?? ""))
-        ) ?? null;
-      if (typeof head.insertBefore === "function") {
-        head.insertBefore(styleEl, firstStylesheet);
-      } else if (typeof head.appendChild === "function") {
-        head.appendChild(styleEl);
-      }
-      return styleEl;
-    }
-    if (marker === "overrides") {
-      const target =
-        this.findReaderStyleElement(doc, "multi-image-groups") ??
-        this.findReaderStyleElement(doc, "theme") ??
-        this.findReaderStyleElement(doc, "user-css");
-      if (target?.parentNode && typeof target.parentNode.insertBefore === "function") {
-        target.parentNode.insertBefore(styleEl, target);
-      } else if (typeof head.appendChild === "function") {
-        head.appendChild(styleEl);
-      }
-      return styleEl;
-    }
-    const themeEl = this.findReaderStyleElement(doc, "theme");
-    if (themeEl?.parentNode && typeof themeEl.parentNode.insertBefore === "function") {
-      themeEl.parentNode.insertBefore(styleEl, themeEl.nextSibling ?? null);
-    } else if (typeof head.appendChild === "function") {
-      head.appendChild(styleEl);
-    }
-    return styleEl;
+  reloadWithSettings(settings: ReaderSettings, anchor?: string): Promise<void> {
+    return reloadPaginatorWithSettings(this as unknown as SettingsAndDiagnosticsHost, settings, anchor);
   }
 
-  /**
-   * 原位分级更新阅读设置（P0-05）：
-   * - `"none"`：仅刷新设置对象；
-   * - `"theme-only"`：仅原位切换主题样式；
-   * - `"style-reflow"`：保留粘性锚点后原位更新 CSS 变量 / 阅读器 `<style>` 并执行可中止重排；
-   * - `"document-reload"` 或未就绪 / 带锚点跳转：回退到 `reloadWithSettingsAndWaitForDisplay`。
-   */
-  async updateSettingsInPlace(settings: ReaderSettings, anchor?: string): Promise<boolean> {
-    if (this.disposed) return false;
-    const plan = classifySettingsUpdate(this.settings, settings);
-
-    if (plan.action === "none" && anchor === undefined) {
-      this.settings = settings;
-      return true;
-    }
-
-    if (plan.action === "theme-only" && anchor === undefined) {
-      const updated = this.updateTheme(settings.theme);
-      this.settings = settings;
-      return updated || !this.currentPath || this.isDisplayReady;
-    }
-
-    const path = this.currentPath;
-    if (!path) {
-      this.settings = settings;
-      return true;
-    }
-
-    const doc = this.contentDoc;
-    const viewer = this.viewer;
-    if (
-      plan.action === "document-reload" ||
-      !doc ||
-      !viewer ||
-      !this.isDisplayReady ||
-      anchor !== undefined
-    ) {
-      return this.reloadWithSettingsAndWaitForDisplay(settings, anchor);
-    }
-
-    // Step A — Preserve sticky reading anchor BEFORE mutating any styles.
-    if (this.scrollMode) {
-      if (
-        !this.anchor ||
-        this.anchorPath !== path ||
-        Math.abs(viewer.scrollTop - this.lastScrollTop) > 1
-      ) {
-        this.captureScrollAnchor();
-        this.cancelScrollFrame();
-      }
-      this.pendingRestoreAnchor = this.anchor && this.anchorPath === path ? { ...this.anchor } : null;
-      this.pendingFallbackPage = this.metrics.currentPage;
-    } else {
-      const position = this.readVisualPosition();
-      const transient = position && (
-        position.page !== this.metrics.currentPage ||
-        !position.aligned ||
-        (this.pageMotion && this.pageMotion.session.state.kind !== "idle")
-      );
-      if (position && (transient || (this.pageMotion?.driver.active && this.pendingAnchorFrame != null))) {
-        const sampled = this.sampleAnchorAtVisualPosition(position);
-        this.takeOverNativePaging();
-        this.cancelPendingAnchorSample?.();
-        if (sampled) {
-          this.anchor = sampled;
-          this.anchorPath = path;
-        }
-      } else if (this.pendingAnchorFrame != null) {
-        this.flushReadingAnchor();
-      } else if (!this.anchor || this.anchorPath !== path) {
-        this.captureAnchor();
-      }
-      this.pendingFallbackPage = this.metrics.currentPage;
-    }
-    this.closeFootnoteForNavigation();
-
-    // Step B — Mutate CSS variables and reader <style> elements in place.
-    const prev = this.settings;
-    this.settings = settings;
-
-    const rootStyle = doc.documentElement?.style as (CSSStyleDeclaration & Record<string, string>) | undefined;
-    if (rootStyle) {
-      if (typeof rootStyle.setProperty === "function") {
-        rootStyle.setProperty("--reader-font-size", `${settings.fontSizePx}px`);
-      } else {
-        rootStyle["--reader-font-size"] = `${settings.fontSizePx}px`;
-      }
-    }
-
-    const nextFallbackCss = buildFontFallbackCss(settings);
-    const existingFallback = this.findReaderStyleElement(doc, "font-fallback");
-    if (buildFontFallbackCss(prev) !== nextFallbackCss || !existingFallback) {
-      const fallbackEl = existingFallback ?? this.ensureReaderStyleElement(doc, "font-fallback");
-      if (fallbackEl && fallbackEl.textContent !== nextFallbackCss) {
-        fallbackEl.textContent = nextFallbackCss;
-      }
-    }
-
-    const existingOverrides = this.findReaderStyleElement(doc, "overrides");
-    const nonFontSizeOverrideChanged =
-      buildOverrideCss({ ...prev, fontSizePx: settings.fontSizePx }) !== buildOverrideCss(settings);
-    const missingFontSizeVar =
-      existingOverrides !== null && !(existingOverrides.textContent ?? "").includes("--reader-font-size");
-    if (nonFontSizeOverrideChanged || !existingOverrides || missingFontSizeVar) {
-      const nextOverrideCss = buildOverrideCss(settings);
-      const overridesEl = existingOverrides ?? this.ensureReaderStyleElement(doc, "overrides");
-      if (overridesEl && overridesEl.textContent !== nextOverrideCss) {
-        overridesEl.textContent = nextOverrideCss;
-      }
-    }
-
-    if (plan.customCssChanged) {
-      const nextUserCss = buildUserCss(settings.customCss);
-      const existingUserCss = this.findReaderStyleElement(doc, "user-css");
-      if (!nextUserCss) {
-        existingUserCss?.parentNode?.removeChild(existingUserCss);
-      } else {
-        const userStyleEl = existingUserCss ?? this.ensureReaderStyleElement(doc, "user-css");
-        if (userStyleEl && userStyleEl.textContent !== nextUserCss) {
-          userStyleEl.textContent = nextUserCss;
-        }
-      }
-      this.themeController?.dispose();
-      try {
-        this.themeController = createReaderTheme({
-          doc,
-          theme: settings.theme,
-          userOwnsColor: this.userOwnsColorForDocument(doc),
-        });
-      } catch {
-        this.themeController = null;
-      }
-      if (plan.themeChanged && this.noteHighlightGroups.length > 0) {
-        writeNoteHighlightStyle(doc, buildNoteHighlightCss(this.noteHighlightGroups, settings.theme));
-      }
-    } else if (plan.themeChanged) {
-      try {
-        if (this.themeController) {
-          this.themeController.update(settings.theme);
-        } else {
-          this.themeController = createReaderTheme({
-            doc,
-            theme: settings.theme,
-            userOwnsColor: this.userOwnsColorForDocument(doc),
-          });
-        }
-        if (this.noteHighlightGroups.length > 0) {
-          writeNoteHighlightStyle(doc, buildNoteHighlightCss(this.noteHighlightGroups, settings.theme));
-        }
-      } catch {
-        // Keep reflow proceeding on partial test documents.
-      }
-    }
-
-    // Step C — Serialized abortable measure() + rebuildTextIndex + recompute(true).
-    this.clearViewportReflowTimers?.();
-    this.deferredViewportReflowLoadSeq = -1;
-    this.chapterFill = null;
-    this.fillViewport = null;
-    this.recomputeRetries = 0;
-    this.reflowMeasureController?.abort();
-    this.reflowMeasureController = null;
-    const seq = ++this.reflowSeq;
-    const loadSeq = this.loadSeq;
-    // 自定义 CSS 变更可能解除原有隐藏规则（display:none / visibility:hidden），
-    // 若当前已开启非恒等文本投影（简繁/自定义替换），对新显现的未投影文本节点增量补跑投影。
-    if (
-      plan.customCssChanged &&
-      this.textProjectionSession &&
-      (this.activeCompiledTextProjection || this.precomputedTextProjection)
-    ) {
-      const session = this.textProjectionSession;
-      const unprojected = collectVisibleTextNodes(doc, viewer).filter(
-        (node) => !isProjectionExcludedTextNode(node) && !session.projectionForNode(node),
-      );
-      if (unprojected.length > 0) {
-        const isCurrentReflow = (): boolean =>
-          !this.disposed &&
-          seq === this.reflowSeq &&
-          loadSeq === this.loadSeq &&
-          doc === this.contentDoc &&
-          viewer === this.viewer;
-        if (this.activeCompiledTextProjection) {
-          await session.apply(unprojected, this.activeCompiledTextProjection, {
-            isCurrent: isCurrentReflow,
-          });
-        } else if (this.precomputedTextProjection) {
-          const currentPrecomputed = this.precomputedTextProjection;
-          const pipeline = getChapterPipelineClient();
-          const extra = await session.applyPrecomputed(
-            unprojected,
-            currentPrecomputed,
-            async (missing) => {
-              const computed = await pipeline.projectTexts(this.textProjectionPreferences, missing);
-              return computed.entries;
-            },
-            { isCurrent: isCurrentReflow },
-          );
-          if (extra && isCurrentReflow()) {
-            this.precomputedTextProjection = mergePrecomputedEntries(
-              currentPrecomputed,
-              extra,
-              currentPrecomputed.version,
-            );
-          }
-        }
-        if (this.disposed || seq !== this.reflowSeq || loadSeq !== this.loadSeq) {
-          return false;
-        }
-        this.textIndex = null;
-      }
-    }
-    const targetW = this.iframe.clientWidth;
-    const targetH = this.iframe.clientHeight;
-    this.measuringViewport = { loadSeq, width: targetW, height: targetH };
-    let measured = false;
-    try {
-      measured = await this.measure(loadSeq);
-    } finally {
-      if (this.measuringViewport?.loadSeq === loadSeq && seq === this.reflowSeq) {
-        this.measuringViewport = null;
-      }
-    }
-    if (!measured || this.disposed || seq !== this.reflowSeq || loadSeq !== this.loadSeq) {
-      return false;
-    }
-    if (!this.verticalMode && !this.scrollMode) {
-      this.rebuildTextIndexForCurrentDoc();
-    }
-    const recomputed = await this.recompute(true, loadSeq);
-    if (!recomputed || this.disposed || seq !== this.reflowSeq || loadSeq !== this.loadSeq) {
-      return false;
-    }
-    if (this.iframe.clientWidth !== targetW || this.iframe.clientHeight !== targetH) {
-      this.reflow();
-    }
-    return true;
+  reloadWithSettingsAndWaitForDisplay(settings: ReaderSettings, anchor?: string): Promise<boolean> {
+    return reloadPaginatorWithSettingsAndWaitForDisplay(this as unknown as SettingsAndDiagnosticsHost, settings, anchor);
   }
 
-  /** 设置变更（字号/主题/阅读方式）后整体重载（保留阅读位置）。 */
-  async reloadWithSettings(settings: ReaderSettings, anchor?: string): Promise<void> {
-    const path = this.currentPath;
-    if (!path) {
-      this.settings = settings;
-      return;
-    }
-    // 切换阅读方式前必须按旧模式采样：分页采样列中心，滚动采样可见区域
-    // 上方固定点。先更新 settings 会让采样读到新模式坐标。
-    if (this.scrollMode) this.captureScrollAnchor();
-    else {
-      const position = this.readVisualPosition();
-      const transient = position && (position.page !== this.metrics.currentPage || !position.aligned ||
-        (this.pageMotion && this.pageMotion.session.state.kind !== "idle"));
-      if (position && (transient || this.pageMotion?.driver.active)) {
-        // 原生滑动途中：按视觉屏采样，并把正式页号采纳为该屏后再重排。
-        const sampled = this.sampleAnchorAtVisualPosition(position);
-        this.takeOverNativePaging();
-        if (sampled) {
-          this.anchor = sampled;
-          this.anchorPath = path;
-        }
-      } else if (!this.flushReadingAnchor()) this.captureAnchor();
-    }
-    const readingAnchor = this.anchor && this.anchorPath === path ? { ...this.anchor } : null;
-    const fallbackPage = this.metrics.currentPage;
-    this.settings = settings;
-    // Preserve the committed search-hit identity across the same-chapter
-    // settings rebuild.  Only values are copied; old DOM Ranges are never kept.
-    const preserveSearchHighlight = this.searchHighlightTarget
-      ? {
-          requestId: this.searchHighlightTarget.requestId,
-          textHits: cloneExactTextHits(this.searchHighlightTarget.textHits),
-          occurrence: cloneSearchOccurrence(this.searchHighlightTarget.occurrence),
-          displayTarget: cloneDisplayTarget(this.searchHighlightTarget.displayTarget),
-        }
-      : null;
-    await this.load(path, { anchor, readingAnchor, fallbackPage, preserveSearchHighlight });
-  }
-
-  /**
-   * 设置变更后整体重载并等待该次重载对应的 display-ready。
-   * 返回 true 表示该次设置变更成功应用且已完成排版交互就绪；
-   * 若期间被更新的重载/加载取代、取消或加载失败，则返回 false。
-   */
-  async reloadWithSettingsAndWaitForDisplay(settings: ReaderSettings, anchor?: string): Promise<boolean> {
-    const path = this.currentPath;
-    if (!path) {
-      this.settings = settings;
-      return true;
-    }
-    if (this.scrollMode) this.captureScrollAnchor();
-    else {
-      const position = this.readVisualPosition();
-      const transient =
-        position &&
-        (position.page !== this.metrics.currentPage ||
-          !position.aligned ||
-          (this.pageMotion && this.pageMotion.session.state.kind !== "idle"));
-      if (position && (transient || this.pageMotion?.driver.active)) {
-        const sampled = this.sampleAnchorAtVisualPosition(position);
-        this.takeOverNativePaging();
-        if (sampled) {
-          this.anchor = sampled;
-          this.anchorPath = path;
-        }
-      } else if (!this.flushReadingAnchor()) this.captureAnchor();
-    }
-    const readingAnchor = this.anchor && this.anchorPath === path ? { ...this.anchor } : null;
-    const fallbackPage = this.metrics.currentPage;
-    this.settings = settings;
-    const preserveSearchHighlight = this.searchHighlightTarget
-      ? {
-          requestId: this.searchHighlightTarget.requestId,
-          textHits: cloneExactTextHits(this.searchHighlightTarget.textHits),
-          occurrence: cloneSearchOccurrence(this.searchHighlightTarget.occurrence),
-          displayTarget: cloneDisplayTarget(this.searchHighlightTarget.displayTarget),
-        }
-      : null;
-    const loading = this.load(path, { anchor, readingAnchor, fallbackPage, preserveSearchHighlight });
-    const expectedLoadSeq = this.loadSeq;
-    try {
-      await loading;
-      return await this.waitForDisplayReady(expectedLoadSeq);
-    } catch {
-      return false;
-    }
-  }
-
-  private get currentPath(): string {
+  protected get currentPath(): string {
     return this._currentPath;
   }
 
@@ -8276,98 +6557,28 @@ export class ChapterPaginator {
     return typeof window !== "undefined" ? window : globalThis;
   }
 
-  /**
-   * 仅在翻页动画/拖动/原生吸附进行中推迟重排。
-   * TransformPageMotion 前景空闲驻留窗口（driver.active=true, state.kind="idle"）
-   * 不算运动，必须允许窗口缩放、固定目录或资源加载立即重排，否则会无限延期。
-   */
   private isPageMotionMoving(): boolean {
-    if (this.nativeSnapLivePage != null) return true;
-    const kind = this.pageMotion?.session?.state?.kind;
-    return kind === "dragging" || kind === "settling" || kind === "external";
+    return isPageMotionMoving(this as unknown as NativeSnapAndMotionHost);
   }
 
   private clearViewportReflowTimers(): void {
-    const timers = this.timerHost();
-    if (this.frameResizeTimer !== undefined) {
-      timers.clearTimeout(this.frameResizeTimer);
-      this.frameResizeTimer = undefined;
-    }
-    if (this.viewportReflowTimer !== undefined) {
-      timers.clearTimeout(this.viewportReflowTimer);
-      this.viewportReflowTimer = undefined;
-    }
+    clearPaginatorViewportReflowTimers(this as unknown as SettingsAndDiagnosticsHost);
   }
 
-  /** 合并 iframe 直接 ResizeObserver 连续回调，与宿主 250ms 拖动防抖一致；主动 reflow() 会立即取消。 */
   private scheduleFrameResizeReflow(): void {
-    if (this.disposed) return;
-    const timers = this.timerHost();
-    if (this.frameResizeTimer !== undefined) timers.clearTimeout(this.frameResizeTimer);
-    const seq = this.loadSeq;
-    this.frameResizeTimer = timers.setTimeout(() => {
-      this.frameResizeTimer = undefined;
-      if (!this.disposed && seq === this.loadSeq) this.reflow();
-    }, 250) as unknown as number;
+    schedulePaginatorFrameResizeReflow(this as unknown as SettingsAndDiagnosticsHost);
   }
 
   private scheduleDeferredViewportReflow(loadSeq: number): void {
-    this.deferredViewportReflowLoadSeq = loadSeq;
-    const timers = this.timerHost();
-    if (this.viewportReflowTimer !== undefined) timers.clearTimeout(this.viewportReflowTimer);
-    this.viewportReflowTimer = timers.setTimeout(() => {
-      this.viewportReflowTimer = undefined;
-      if (!this.disposed && this.deferredViewportReflowLoadSeq === this.loadSeq) {
-        this.reflow();
-      }
-    }, 120) as unknown as number;
+    schedulePaginatorDeferredViewportReflow(this as unknown as SettingsAndDiagnosticsHost, loadSeq);
   }
 
-  private flushDeferredViewportReflow(): void {
-    if (
-      this.disposed ||
-      typeof this.deferredViewportReflowLoadSeq !== "number" ||
-      this.deferredViewportReflowLoadSeq < 0 ||
-      this.deferredViewportReflowLoadSeq !== this.loadSeq ||
-      this.isPageMotionMoving()
-    ) {
-      return;
-    }
-    this.deferredViewportReflowLoadSeq = -1;
-    if (this.viewportReflowTimer !== undefined) {
-      this.timerHost().clearTimeout(this.viewportReflowTimer);
-      this.viewportReflowTimer = undefined;
-    }
-    if (this.pendingAnchorFrame != null) this.flushReadingAnchor();
-    this.reflow();
+  protected flushDeferredViewportReflow(): void {
+    flushPaginatorDeferredViewportReflow(this as unknown as SettingsAndDiagnosticsHost);
   }
 
   private scheduleReflow(): void {
-    if (this.reflowTimer !== undefined) window.clearTimeout(this.reflowTimer);
-    const seq = this.loadSeq;
-    this.reflowTimer = window.setTimeout(() => {
-      this.reflowTimer = undefined;
-      if (this.disposed || seq !== this.loadSeq) return;
-      // 翻页快照/运动在途：图片或字体加载触发的重排会拆掉当前驱动，
-      // 让动画停在半页。等运动落定后再重排，最多多等一个收尾时长。
-      if (this.isPageMotionMoving()) {
-        this.scheduleReflow();
-        return;
-      }
-      // 本章首次显示还未结算：样式表/图片的 load 事件早于入口恢复时，非锚点
-      // 重排会在 recomputeInner 里把待恢复目标换成章首页心采样，随后恢复只能
-      // 解析到章首并当作成功写回（ER-0090）。等这一轮结算后再按当时内容重排。
-      if (this.displayReadySeq !== seq) {
-        if (this.deferredContentReflowLoadSeq === seq) return;
-        this.deferredContentReflowLoadSeq = seq;
-        void this.waitForDisplayReady(seq).then(() => {
-          if (this.deferredContentReflowLoadSeq === seq) this.deferredContentReflowLoadSeq = -1;
-          if (!this.disposed && seq === this.loadSeq) void this.recompute(false, seq);
-        });
-        return;
-      }
-      void this.recompute(false, seq);
-    }, 200);
+    schedulePaginatorContentReflow(this as unknown as SettingsAndDiagnosticsHost);
   }
 
   /** 外部触发重排（窗口尺寸变化等）。
@@ -8443,539 +6654,72 @@ export class ChapterPaginator {
     );
   }
 
-  /** 键盘翻页（书页内焦点）。 */
   private handleKey(e: KeyboardEvent): void {
-    if ((e.target as Element | null)?.closest?.("audio,video,[data-reader-media-player]")) return;
-    if (isSelectAllShortcut(e)) {
-      e.preventDefault();
-      clearDocumentSelection(this.contentDoc);
-      return;
-    }
-    if (this.externalScroll) {
-      const k = e.key;
-      if (k === "PageDown" || k === " ") {
-        e.preventDefault();
-        this.externalScroll.onViewportStep(1);
-      } else if (k === "PageUp") {
-        e.preventDefault();
-        this.externalScroll.onViewportStep(-1);
-      } else if (k === "ArrowDown") {
-        e.preventDefault();
-        this.externalScroll.onWheelPixels(40);
-      } else if (k === "ArrowUp") {
-        e.preventDefault();
-        this.externalScroll.onWheelPixels(-40);
-      }
-      return;
-    }
-    if (this.scrollMode) {
-      // 滚动模式：PageUp/PageDown/Space 走视口命令，方向键保留原生滚动。
-      const k = e.key;
-      if (k === "PageDown" || k === " ") {
-        e.preventDefault();
-        this.onKeyNavigate?.(1);
-      } else if (k === "PageUp") {
-        e.preventDefault();
-        this.onKeyNavigate?.(-1);
-      }
-      return;
-    }
-    const k = e.key;
-    if (k === "ArrowRight" || k === "PageDown" || k === " ") {
-      e.preventDefault();
-      this.onKeyNavigate?.(1, k);
-    } else if (k === "ArrowLeft" || k === "PageUp") {
-      e.preventDefault();
-      this.onKeyNavigate?.(-1, k);
-    }
+    handlePaginatorKey(this as unknown as InputAndFootnotesHost, e);
   }
 
-  /** 滚轮翻页：分页模式累积翻页；滚动模式到章首/章末边界时累积切换上一章/下一章。 */
   private handleWheel(e: WheelEvent): void {
-    if ((e.target as Element | null)?.closest?.("audio,video,[data-reader-media-player]")) return;
-    // P1-03：ctrl/meta 缩放手势一律放行给浏览器原生处理，绝不劫持为垂直滚轮或翻页。
-    if (e.ctrlKey || e.metaKey) return;
-    if (this.externalScroll) {
-      if (!this.viewer || e.deltaY === 0) return;
-      // 高精度触控板连续像素流不拦截，交给外层连续容器走原生 120Hz 合成滚动。
-      if ((this.wheelClassifier ??= new WheelInputClassifier()).shouldUseNativeScroll(e)) return;
-      const deltaY = continuousWheelPixels(
-        e.deltaY,
-        e.deltaMode,
-        28,
-        Math.max(1, (this.viewer?.clientHeight ?? 600) - 2 * this.continuousBleedPx)
-      );
-      e.preventDefault();
-      this.externalScroll.onWheelPixels(deltaY);
-      return;
-    }
-    if (this.scrollMode) {
-      if (!this.viewer || e.deltaY === 0) return;
-      if (this.lastState.status === "loading" || this.lastState.status === "measuring") return;
-
-      const metrics = this.scrollMetrics();
-      const maxTop = scrollMaxTop(metrics);
-      const currentTop = this.viewer.scrollTop;
-      const deltaY = e.deltaMode === 1
-        ? e.deltaY * 28
-        : e.deltaMode === 2
-          ? e.deltaY * Math.max(1, this.viewer.clientHeight - 2 * this.continuousBleedPx)
-          : e.deltaY;
-      const nativeTrackpad = (this.wheelClassifier ??= new WheelInputClassifier()).shouldUseNativeScroll(e);
-
-      if (deltaY > 0) {
-        // 向下滚动：若尚未到底部（容差 2px），高精度触控板放行原生 120Hz 滚动，离散鼠标滚轮走阻尼平滑滚动。
-        if (currentTop < maxTop - 2) {
-          this.scrollWheelAcc = 0;
-          if (nativeTrackpad) {
-            this.cancelScrollAnimation();
-            return;
-          }
-          this.scrollByDelta(deltaY);
-          e.preventDefault();
-          return;
-        }
-        this.cancelScrollAnimation();
-        if (!this.hasNextChapter) {
-          this.scrollWheelAcc = 0;
-          return;
-        }
-        // 已经在章末底部：检查是否处于反向保护期（刚从下一章回退到上一章时，向下回弹锁 800ms）
-        if (this.lockedReverseDir === 1 && Date.now() < this.reverseLockUntil) {
-          this.scrollWheelAcc = 0;
-          return;
-        }
-        // 同向连续换章微防抖（150ms）
-        if (Date.now() < this.sameDirThrottleUntil) {
-          this.scrollWheelAcc = 0;
-          return;
-        }
-        // 已经在章末底部：累积滚轮越界位移（阈值 160px 吸收连续手势与误触）
-        this.armScrollWheelReset();
-        this.scrollWheelAcc += deltaY;
-        if (this.scrollWheelAcc >= 160) {
-          this.scrollWheelAcc = 0;
-          this.lockedReverseDir = -1; // 进入下一章后，向上反向回弹锁 250ms
-          this.reverseLockUntil = Date.now() + 250;
-          this.sameDirThrottleUntil = Date.now() + 150;
-          if (this.scrollWheelResetTimer !== undefined) {
-            globalThis.clearTimeout(this.scrollWheelResetTimer);
-            this.scrollWheelResetTimer = undefined;
-          }
-          e.preventDefault();
-          this.onWheelNavigate?.(1);
-        }
-      } else {
-        // 向上滚动：若尚未到顶部（容差 2px），高精度触控板放行原生 120Hz 滚动，离散鼠标滚轮走阻尼平滑滚动。
-        if (currentTop > 2) {
-          this.scrollWheelAcc = 0;
-          if (nativeTrackpad) {
-            this.cancelScrollAnimation();
-            return;
-          }
-          this.scrollByDelta(deltaY);
-          e.preventDefault();
-          return;
-        }
-        this.cancelScrollAnimation();
-        if (!this.hasPrevChapter) {
-          this.scrollWheelAcc = 0;
-          return;
-        }
-        // 已经在章首顶部：检查是否处于反向保护期（刚从上一章前进到下一章时，向上回弹锁 250ms）
-        if (this.lockedReverseDir === -1 && Date.now() < this.reverseLockUntil) {
-          this.scrollWheelAcc = 0;
-          return;
-        }
-        // 同向连续换章微防抖（150ms）
-        if (Date.now() < this.sameDirThrottleUntil) {
-          this.scrollWheelAcc = 0;
-          return;
-        }
-        // 已经在章首顶部：累积滚轮越界位移（阈值 -160px 吸收连续手势与误触）
-        this.armScrollWheelReset();
-        this.scrollWheelAcc += deltaY;
-        if (this.scrollWheelAcc <= -160) {
-          this.scrollWheelAcc = 0;
-          this.lockedReverseDir = 1; // 进入上一章后，向下反向回弹锁 250ms
-          this.reverseLockUntil = Date.now() + 250;
-          this.sameDirThrottleUntil = Date.now() + 150;
-          if (this.scrollWheelResetTimer !== undefined) {
-            globalThis.clearTimeout(this.scrollWheelResetTimer);
-            this.scrollWheelResetTimer = undefined;
-          }
-          e.preventDefault();
-          this.onWheelNavigate?.(-1);
-        }
-      }
-      return;
-    }
-
-    if (e.deltaY === 0) return;
-    const pageDeltaY = e.deltaMode === 1
-      ? e.deltaY * 28
-      : e.deltaMode === 2
-        ? e.deltaY * Math.max(1, this.viewer?.clientHeight ?? 600)
-        : e.deltaY;
-    this.wheelAcc += pageDeltaY;
-    const threshold = 80;
-    if (this.wheelAcc >= threshold) {
-      this.wheelAcc = 0;
-      e.preventDefault();
-      this.onWheelNavigate?.(1);
-    } else if (this.wheelAcc <= -threshold) {
-      this.wheelAcc = 0;
-      e.preventDefault();
-      this.onWheelNavigate?.(-1);
-    }
+    handlePaginatorWheel(this as unknown as InputAndFootnotesHost, e);
   }
 
-  private armScrollWheelReset(): void {
-    if (this.scrollWheelResetTimer !== undefined) {
-      globalThis.clearTimeout(this.scrollWheelResetTimer);
-    }
-    this.scrollWheelResetTimer = globalThis.setTimeout(() => {
-      this.scrollWheelAcc = 0;
-      this.scrollWheelResetTimer = undefined;
-    }, 500) as unknown as number;
-  }
-
-  /** 书内链接点击处理：阻止 iframe 导航，路由到阅读器跳转。 */
   private handleLinkClick(e: Event): void {
-    const target = e.target as Element | null;
-    if (!target || typeof target.closest !== "function") return;
-    if (target.closest("audio,video,[data-reader-media-player]")) {
-      // Interactive media wins over a book's wrapping link, without leaving
-      // the anchor's native navigation free to unload the chapter iframe.
-      if (target.closest("a[href]")) e.preventDefault();
-      return;
-    }
-    const a = target.closest<HTMLAnchorElement>("a");
-    if (!a) return;
-    const href = (a.getAttribute("href") ?? "").trim();
-    if (!href) return;
-    // Linked full-page letterboxing is plain paper, not an image/link activation.
-    if ((e as MouseEvent).detail !== 0 && isImageBlankAtPoint(target, e as MouseEvent)) { e.preventDefault(); return; }
-    // 一律拦截：书内链接走阅读器，外部链接不跳转（防 iframe 被导航走）
-    e.preventDefault();
-    e.stopPropagation();
-    if (isExternalUrl(href) || href.startsWith("//")) {
-      const url = href.startsWith("//") ? `https:${href}` : href;
-      // 只放行可由系统默认应用安全打开的协议；data:/blob:/file: 等保持忽略
-      if (/^(https?|mailto|tel):/i.test(url)) this.onExternalLink?.(url);
-      return;
-    }
-    // 脚注标记：多看/掌阅式 + script.js 的 <note><sup><a href="#asideId"> 通用模式
-    if (isFootnoteLink(a) && this.contentDoc) {
-      const info = resolveFootnote(this.contentDoc, a);
-      if (info) {
-        if (this.prefersTouchPaging()) {
-          // 触摸：点标记只打开预览（不固定），点卡片才固定；再点同一标记关闭。
-          if (this.footnoteOpen() && this.lastFootnoteEl === a) {
-            this.resetFootnote({ notify: true });
-            return;
-          }
-          this.showFootnote(a, info, false);
-          return;
-        }
-        // 点击 = 固定弹窗；再次点击同一标记 = 取消固定并关闭
-        if (this.footnotePinned && this.lastFootnoteEl === a) {
-          this.resetFootnote({ notify: true });
-          return;
-        }
-        this.showFootnote(a, info, true);
-        return;
-      }
-    }
-    // 带链接的普通正文图片：用实际点击目标打开图片浮层；“打开链接”沿用
-    // 原书链接路由。不要用 a.querySelector('img')，否则图下文字链接会被误判。
-    if (this.activateImage(target, e as MouseEvent)) return;
-    if (this.routeLinksToHost && this._currentPath) {
-      // 拼接屏上露出半页的另一章：它不是当前章，同章跳转也按“去那一章的那个位置”交给宿主。
-      const fragment = isFragmentOnly(href) ? getFragmentNavigation(href) : null;
-      const local = fragment
-        ? { path: this._currentPath, anchor: fragment.anchor }
-        : resolveArchiveHref(this.server.archiveReferences, this._currentPath, href);
-      if (!local.path) return;
-      const destination = archiveHref(this.server.archiveReferences, local.path, local.anchor);
-      this.onBeforeInternalNavigate?.(destination);
-      this.onNavigate?.(destination);
-      return;
-    }
-    if (isFragmentOnly(href)) {
-      // 脚注已在上方提前返回；这里只处理普通同章锚点。先通过原生 hash
-      // 激活 :target，再由分页器将目标元素定位到对应分页列。
-      const fragment = getFragmentNavigation(href);
-      if (fragment) {
-        // 缺失目标只同步 hash，不制造一条“已跳转”的假历史；step/viewer
-        // 检查保证通知发生在实际可执行 jumpToAnchor 之前。
-        const target = this.contentDoc?.getElementById(fragment.anchor);
-        if (!target || !this.viewer || this.step <= 0) {
-          syncFragmentHash(this.iframe.contentWindow, fragment.hash);
-          return;
-        }
-        this.onBeforeInternalNavigate?.(href);
-        syncFragmentHash(this.iframe.contentWindow, fragment.hash);
-        this.jumpToAnchor(fragment.anchor);
-        this.onInternalNavigationSettled?.();
-      } else if (href === "#" && this.lastState.status === "ready") {
-        // An empty fragment is an explicit return to the natural chapter
-        // start; clear the old :target state without creating a fake target.
-        if (this.navigateWithinCurrentChapter({ fragment: "" })) {
-          this.onInternalNavigationSettled?.();
-        }
-      }
-      return;
-    }
-    const { path: resolved, anchor } = resolveArchiveHref(this.server.archiveReferences, this._currentPath, href);
-    if (!resolved) return;
-    const destination = archiveHref(this.server.archiveReferences, resolved, anchor);
-    if (resolved === this._currentPath) {
-      // Same-chapter links never leave the iframe. Preflight before notifying
-      // App so an invalid fragment cannot pollute navigation history.
-      const fragmentPage = anchor ? this.getWithinChapterFragmentPage(anchor) : null;
-      if (anchor ? !fragmentPage : this.lastState.status !== "ready") return;
-      this.onBeforeInternalNavigate?.(destination);
-      const navigated = this.navigateWithinCurrentChapter(
-        anchor ? { fragment: anchor } : { toStart: true }
-      );
-      if (navigated) this.onInternalNavigationSettled?.();
-      return;
-    }
-    this.onBeforeInternalNavigate?.(destination);
-    this.onNavigate?.(destination);
+    handlePaginatorLinkClick(this as unknown as InputAndFootnotesHost, e);
   }
 
-  /** 显示脚注弹层：记录标记（供重排重定位）并通知阅读器。 */
-  private showFootnote(a: HTMLAnchorElement, info: FootnoteInfo, pinned: boolean): void {
-    this.lastFootnoteEl = a;
-    this.lastFootnoteInfo = info;
-    this.footnotePinned = pinned;
-    this.footnoteHoverGate.show(pinned);
-    const typography = footnoteTypography(info, a, {
-      isAllowedFontUrl: (url) => this.server.ownsResourceUrl(url),
-    });
-    const display = typography ? { ...info, html: typography.html } : info;
-    const projected = this.contentDoc
-      ? this.activeCompiledTextProjection
-        ? projectFootnoteDisplay(display, this.activeCompiledTextProjection, this.contentDoc)
-        : this.precomputedTextProjection
-          ? projectFootnoteDisplayFromPrecomputed(display, this.precomputedTextProjection, this.contentDoc)
-          : null
-      : null;
-    const r = a.getBoundingClientRect();
-    this.onFootnote?.({
-      text: projected?.text ?? info.text,
-      html: projected?.html ?? display.html,
-      fontFaceCss: typography?.fontFaceCss,
-      pinned,
-      rect: { left: r.left, top: r.top, right: r.right, bottom: r.bottom },
-    });
+  protected showFootnote(a: HTMLAnchorElement, info: FootnoteInfo, pinned: boolean): void {
+    showPaginatorFootnote(this as unknown as InputAndFootnotesHost, a, info, pinned);
   }
 
-  /** 桌面 hover 弹注（script.js 的 mouseover 行为）；已固定时不切换。 */
   private handleFootnoteHoverIn(e: Event): void {
-    // 触摸点按会模拟 mouseover/mouseout；触摸的开关只由点按决定。
-    if (this.footnotePinned || this.prefersTouchPaging()) return;
-    const doc = this.contentDoc;
-    const a = getFootnoteHoverAnchor(e.target, doc);
-    if (!a || !doc) return;
-    this.footnoteHoverGate.markerEnter();
-    if (this.lastFootnoteEl === a && this.footnoteHoverGate.isVisible()) return;
-    const info = resolveFootnote(doc, a);
-    if (info) this.showFootnote(a, info, false);
+    handlePaginatorFootnoteHoverIn(this as unknown as InputAndFootnotesHost, e);
   }
 
-  /** hover 移出标记时关闭弹层；在标记内部移动不关闭；固定状态不关闭。 */
   private handleFootnoteHoverOut(e: MouseEvent): void {
-    if (this.footnotePinned || this.prefersTouchPaging()) return;
-    const a = (e.target as Element | null)?.closest<HTMLAnchorElement>("a");
-    if (!a || !isFootnoteLink(a)) return;
-    const rel = e.relatedTarget as Node | null;
-    if (rel && a.contains(rel)) return;
-    this.footnoteHoverGate.markerLeave();
+    handlePaginatorFootnoteHoverOut(this as unknown as InputAndFootnotesHost, e);
   }
 
-  /** 固定脚注后点击正文空白处关闭；无链接正文图片在这里激活浮层。 */
   private handleDocClick = (e: Event): void => {
-    const target = e.target as Element | null;
-    const a = target?.closest<HTMLAnchorElement>("a");
-    if (a && isFootnoteLink(a)) return; // 标记点击由 linkHandler 处理并 stopPropagation
-    // 带普通链接的图片已由 linkHandler 消费；这里只处理无链接的正文图片。
-    if (!a && this.activateImage(target, e as MouseEvent)) return;
-    if (this.prefersTouchPaging()) {
-      // 触摸：未固定的预览点外面即关；已固定只由关闭按钮或翻页关闭。
-      if (this.footnoteOpen() && !this.footnotePinned) this.resetFootnote({ notify: true });
-      return;
-    }
-    if (!this.footnotePinned) return;
-    this.resetFootnote({ notify: true });
+    handlePaginatorDocClick(this as unknown as InputAndFootnotesHost, e);
   };
 
-  /**
-   * 正文图片激活：脚注语义优先（调用前已返回），带普通链接的图片也可放大。
-   * 识别交给 AI-A 的 imageActivation；这里只做活动章节路由与链接原值转发。
-   */
-  private activateImage(target: Element | null, point: MouseEvent): boolean {
-    if (!this.contentDoc || !this.onImageActivation || this.disposed || !target) return false;
-    // 点击点可能落在包裹图片的链接/容器上；识别仍交给 A 的 img/image 判定。
-    const candidate = this.imageCandidate(target);
-    if (!candidate) return false;
-    const request = imageRequestFromTarget(candidate, this._currentPath, point.detail === 0 ? undefined : point);
-    if (!request) return false;
-    const linkHref = request.linkHref ?? "";
-    this.onImageActivation({
-      src: request.src,
-      alt: request.alt,
-      naturalWidth: request.naturalWidth,
-      naturalHeight: request.naturalHeight,
-      chapterPath: this._currentPath,
-      linkHref: linkHref || undefined,
-      gallery: request.gallery,
-    });
-    return true;
+  protected activateImage(target: Element | null, point: MouseEvent): boolean {
+    return activatePaginatorImage(this as unknown as InputAndFootnotesHost, target, point);
   }
 
-  /** 找到点击目标内可被 A 识别的图片节点，不向下遍历无关子树以免空白/段落误触发。 */
-  private imageCandidate(target: Element): Element | null {
-    const tag = (target.tagName ?? "").toLowerCase();
-    if (tag === "img" || tag === "image") return target;
-    if (tag === "svg") {
-      const imageChild = target.querySelector(":scope > image");
-      if (imageChild) return imageChild;
-    }
-    const innerImg = target.closest?.("img, image");
-    if (innerImg) return innerImg;
-    return null;
+  protected imageCandidate(target: Element): Element | null {
+    return findPaginatorImageCandidate(target);
   }
 
   private footnoteOpen(): boolean {
-    return this.footnotePinned || this.footnoteHoverGate.isVisible();
+    return isPaginatorFootnoteOpen(this as unknown as InputAndFootnotesHost);
   }
 
-  /** 宿主点按弹注卡片：把当前预览固定下来，并重新通知宿主（pinned=true）。 */
   pinFootnote(): void {
-    const a = this.lastFootnoteEl;
-    const info = this.lastFootnoteInfo;
-    if (this.footnotePinned || !this.footnoteOpen() || !a || !info) return;
-    if (!this.contentDoc?.contains(a)) return;
-    this.showFootnote(a as HTMLAnchorElement, info, true);
+    pinPaginatorFootnote(this as unknown as InputAndFootnotesHost);
   }
 
-  /** UI 层主动关闭固定脚注后，同步分页器状态（避免 hover 被锁住）。 */
   dismissFootnote(): void {
     this.resetFootnote({ notify: false });
   }
 
-  /** 宿主导航/预载提升前关闭旧活动槽弹注；与用户主动关闭区分。 */
   closeForNavigation(): void {
     this.closeFootnoteForNavigation();
   }
 
-  /** 重置滚轮累积量，用于切章或视图激活时清空残留的惯性 delta */
   resetWheelAccumulator(): void {
-    this.wheelAcc = 0;
-    this.scrollWheelAcc = 0;
-    if (this.scrollWheelResetTimer !== undefined) {
-      globalThis.clearTimeout(this.scrollWheelResetTimer);
-      this.scrollWheelResetTimer = undefined;
-    }
+    resetPaginatorWheelAccumulator(this as unknown as InputAndFootnotesHost);
   }
 
-  /** 宿主脚注卡片 hover 进入/离开时，同步 iframe 内 marker 的关闭 gate。 */
   setFootnoteOverlayHover(over: boolean): void {
-    if (over) this.footnoteHoverGate.overlayEnter();
-    else this.footnoteHoverGate.overlayLeave();
+    setPaginatorFootnoteOverlayHover(this as unknown as InputAndFootnotesHost, over);
   }
 
-  /** 当前脚注标记在 iframe 内的视口矩形（弹层随重排重定位用）；无则 null。 */
   getFootnoteMarkerRect(): { left: number; top: number; right: number; bottom: number } | null {
-    if (!(this.footnotePinned || this.footnoteHoverGate.isVisible())) return null;
-    if (!this.lastFootnoteEl || !this.contentDoc?.contains(this.lastFootnoteEl)) return null;
-    const r = this.lastFootnoteEl.getBoundingClientRect();
-    if (![r.left, r.top, r.right, r.bottom].every(Number.isFinite)) return null;
-    return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+    return getPaginatorFootnoteMarkerRect(this as unknown as InputAndFootnotesHost);
   }
 
-  /** 渲染诊断：输出当前章节的分页/布局关键数据（浏览器内调试用）。 */
   diagnose(): string {
-    const doc = this.contentDoc;
-    const viewer = this.viewer;
-    const lines: string[] = [];
-    lines.push(`state=${JSON.stringify(this.lastState)}`);
-    lines.push(
-      `step=${this.step} pageWidth=${this.pageWidth} metrics=${JSON.stringify(this.metrics)}`
-    );
-    lines.push(
-      `iframe=${this.iframe.clientWidth}x${this.iframe.clientHeight} src=${String(this.iframe.src).slice(0, 36)}`
-    );
-    if (doc && viewer) {
-      const cs = doc.defaultView ? doc.defaultView.getComputedStyle(viewer) : null;
-      lines.push(
-        `viewer=${viewer.clientWidth}x${viewer.clientHeight} sw=${viewer.scrollWidth} sh=${viewer.scrollHeight} scrollLeft=${viewer.scrollLeft}`
-      );
-      if (cs) {
-        lines.push(
-          `colW=${cs.columnWidth} colCount=${cs.columnCount} colFill=${cs.columnFill} overflow=${cs.overflow}`
-        );
-      }
-      lines.push(`children=${viewer.children.length} textLen=${(viewer.textContent ?? "").trim().length}`);
-      const imgs = Array.from(viewer.querySelectorAll("img"))
-        .slice(0, 6)
-        .map((im) => {
-          const r = (im as HTMLElement).getBoundingClientRect();
-          return `${im.getAttribute("alt") || "-"}:${Math.round(r.width)}x${Math.round(r.height)}@${Math.round(r.left)},${Math.round(r.top)}`;
-        })
-        .join(" ");
-      lines.push(`imgs=${imgs || "none"}`);
-      // 布局排障辅助：fit-content 在多栏里常异常；宽出栏宽的元素也需要列出来
-      const fitContentEls = Array.from(viewer.querySelectorAll("*"))
-        .filter((el) => {
-          const mw = doc.defaultView?.getComputedStyle(el as Element).maxWidth ?? "";
-          return mw.includes("fit-content");
-        })
-        .slice(0, 5)
-        .map((el) => {
-          const r = (el as HTMLElement).getBoundingClientRect();
-          return `${(el as Element).tagName.toLowerCase()}.${(el as Element).getAttribute("class") ?? ""}:${Math.round(r.width)}px`;
-        })
-        .join(" ");
-      lines.push(`fitContentEls=${fitContentEls || "none"}`);
-      const wideEls = Array.from(viewer.querySelectorAll("*"))
-        .filter((el) => {
-          // 多栏里 getBoundingClientRect 会把跨列碎片并成一个超宽矩形，
-          // 用 computed width 判断“真实盒宽”是否超栏，避免碎片误报。
-          const w = parseFloat(doc.defaultView?.getComputedStyle(el as Element).width ?? "");
-          return Number.isFinite(w) && w > this.step + 1;
-        })
-        .slice(0, 5)
-        .map((el) => {
-          const w = parseFloat(doc.defaultView?.getComputedStyle(el as Element).width ?? "");
-          return `${(el as Element).tagName.toLowerCase()}.${(el as Element).getAttribute("class") ?? ""}:${Math.round(w)}px`;
-        })
-        .join(" ");
-      lines.push(`wideEls=${wideEls || "none"}`);
-      lines.push(`sheets=${doc.styleSheets.length}`);
-      const fonts = (doc as unknown as { fonts?: { status?: string } }).fonts;
-      lines.push(`fontsStatus=${fonts?.status ?? "n/a"}`);
-      const anchorInfo = this.anchor
-        ? `anchor idx=${this.anchor.index} ratio=${this.anchor.ratio.toFixed(3)} path=${this.anchorPath}`
-        : "anchor=null";
-      lines.push(anchorInfo);
-      const body = doc.body;
-      if (body) {
-        lines.push(`bodyChildren=${body.children.length}`);
-        lines.push(`bodyHtml=${body.outerHTML.replace(/\s+/g, " ").slice(0, 300)}`);
-      }
-      lines.push(`viewerHtml=${viewer.outerHTML.replace(/\s+/g, " ").slice(0, 200)}`);
-      const links = Array.from(doc.getElementsByTagName("link"))
-        .map((l) => (l as HTMLLinkElement).getAttribute("href"))
-        .join(" , ");
-      lines.push(`linkHrefs=${links}`);
-    } else {
-      lines.push("viewer=null（章节尚未加载）");
-    }
-    return lines.join("\n");
+    return diagnosePaginator(this as unknown as SettingsAndDiagnosticsHost);
   }
 
   /**

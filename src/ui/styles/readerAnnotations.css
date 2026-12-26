@@ -1,0 +1,225 @@
+/* Reader footnotes, selection context menu, note composer & bookmark toast */
+
+/* ---- 脚注弹层（锚定标记右上方，不遮挡当前行） ---- */
+.footnote-pop {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-ui-popover);
+  pointer-events: none; /* 容器不拦截阅读区事件 */
+}
+
+.footnote-card {
+  position: absolute;
+  pointer-events: auto;
+  width: 300px;
+  max-height: 45%;
+  overflow-y: auto;
+  background: var(--panel-bg);
+  color: var(--fg);
+  border: var(--hairline) solid var(--panel-border);
+  border-radius: var(--r-md);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
+  padding: 10px 14px 12px;
+  animation: var(--popover-enter);
+}
+
+.footnote-pop.is-closing .footnote-card {
+  pointer-events: none;
+  animation: var(--popover-exit);
+}
+
+.footnote-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+  font-weight: 600;
+  font-size: var(--fs-body);
+}
+
+.footnote-text {
+  font-family: var(--footnote-font, inherit);
+  line-height: 1.6;
+}
+
+.footnote-pop.pinned .footnote-card {
+  border-color: var(--accent);
+}
+
+.footnote-html p {
+  margin: 4px 0;
+}
+
+.footnote-html ol,
+.footnote-html ul {
+  margin: 6px 0;
+  padding-left: 20px;
+}
+
+/* 多看脚注的 ol 在书籍 iframe 中由书 CSS 隐藏编号；富内容复制到 UI 弹层后，
+   需要在宿主页面保留同一语义，避免 li[value] 把注释序号重新绘制出来。 */
+.footnote-html ol.duokan-footnote-content,
+.footnote-html ol.duokan-footnote-content > li {
+  list-style: none;
+}
+
+.footnote-html ol.duokan-footnote-content {
+  padding-left: 0;
+}
+
+.footnote-html img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 8px auto;
+  border-radius: var(--r-sm);
+}
+
+/* 普通有序/无序列表仍为图片保留列表标记的缩进；多看脚注已清除标记，
+   覆盖为 0，避免图片继续向左偏移。 */
+.footnote-html li div:has(> img) {
+  margin-left: -20px;
+  margin-right: 0;
+  max-width: none !important;
+}
+
+.footnote-html ol.duokan-footnote-content > li > div:has(> img) {
+  margin-left: 0;
+}
+
+.footnote-html a {
+  color: inherit;
+  text-decoration: none;
+  cursor: inherit;
+}
+
+.note-composer {
+  position: absolute;
+  z-index: calc(var(--z-ui-inline) + 2);
+  top: 50%;
+  left: 50%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(460px, calc(100vw - 28px));
+  max-height: min(620px, calc(100% - 28px));
+  padding: 14px;
+  border: var(--hairline) solid var(--panel-border);
+  border-radius: var(--r-md);
+  color: var(--fg);
+  background: var(--panel-bg);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, .28);
+  transform: translate(-50%, -50%);
+  transform-origin: 0 0;
+  animation: var(--dialog-enter);
+}
+.note-composer.is-closing {
+  pointer-events: none;
+  animation: var(--dialog-exit);
+}
+.note-composer-backdrop {
+  /* A note editor owns the whole foreground. Cover the toolbar/status bar as
+     well as .main so controls do not look actionable while modal transitions
+     intentionally reject panel opens. */
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--z-ui-inline) + 1);
+  background: rgba(0, 0, 0, .28);
+  animation: var(--scrim-enter);
+}
+.note-composer-backdrop.is-closing {
+  pointer-events: none;
+  animation: var(--scrim-exit);
+}
+.note-composer-head { display: flex; align-items: center; gap: 8px; font-size: var(--fs-emph); font-weight: 600; }
+.note-composer-head > span { flex: 1; min-width: 0; }
+.note-selected-text {
+  max-height: 120px;
+  overflow: auto;
+  padding: 9px 10px;
+  color: var(--muted);
+  background: var(--btn-tint);
+  border-left: 3px solid var(--accent);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--fs-body);
+  line-height: 1.5;
+}
+.note-composer-input {
+  width: 100%;
+  min-height: 140px;
+  max-height: 320px;
+  box-sizing: border-box;
+  resize: vertical;
+  padding: 9px 10px;
+  border: 1px solid var(--panel-border);
+  border-radius: var(--r-sm);
+  color: var(--fg);
+  background: var(--bg);
+  font: inherit;
+  line-height: 1.5;
+}
+.note-composer-input:focus { outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 1px; }
+.note-composer-count { color: var(--muted); font-size: var(--fs-caption); text-align: right; }
+.note-composer-count.is-limit, .note-composer-error { color: var(--error); }
+.note-composer-error { margin-top: -6px; font-size: var(--fs-caption); }
+.note-composer-actions { display: flex; justify-content: flex-end; gap: 7px; }
+
+.note-selected-text { scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) transparent; }
+
+/* 输入法只顶起必要输入面板；正文与分词几何不随 IME 每帧重排。 */
+.app[data-mobile-chrome="true"] .note-composer {
+  position: fixed;
+  top: auto;
+  right: 0;
+  bottom: calc(var(--safe-bottom) + var(--ime-bottom, 0px));
+  left: 0;
+  width: auto;
+  max-width: none;
+  max-height: min(82vh, calc(var(--visual-viewport-height, 100vh) * 0.84));
+  border-radius: var(--r-lg) var(--r-lg) 0 0;
+  transform: none;
+  transform-origin: bottom center;
+  animation: var(--sheet-enter);
+}
+
+/* 平板等宽屏：写笔记与日志面板居中限宽，避免横贯整屏。 */
+.app[data-mobile-chrome="true"]:not([data-layout="compact"]) .note-composer {
+  max-width: 600px;
+  margin-inline: auto;
+}
+
+.app[data-mobile-chrome="true"] .note-composer.is-closing {
+  animation: var(--sheet-exit);
+}
+
+.app[data-mobile-chrome="true"] .note-composer-input {
+  min-height: 120px;
+  max-height: min(42vh, 280px);
+}
+
+/* 触摸面板内关键动作至少 44px 命中区；分段按钮在 controls.css 里用伪元素补命中区。 */
+.app[data-touch-ui="true"] .search-panel button,
+.app[data-touch-ui="true"] .sidebar-drawer button,
+.app[data-touch-ui="true"] .aa-popover button:not(:is(.ui-segmented, .aa-segmented-capsule, .shelf-segmented, .lan-segmented) > button):not(.cte-swatch):not(.cte-preset),
+.app[data-touch-ui="true"] .aa-display-body button:not(:is(.ui-segmented, .aa-segmented-capsule, .shelf-segmented, .lan-segmented) > button),
+.app[data-touch-ui="true"] .note-composer button {
+  min-height: 44px;
+}
+
+.app[data-touch-ui="true"] .search-panel button,
+.app[data-touch-ui="true"] .sidebar-drawer button,
+.app[data-touch-ui="true"] .aa-popover button:not(:is(.ui-segmented, .aa-segmented-capsule, .shelf-segmented, .lan-segmented) > button):not(.cte-swatch):not(.cte-preset),
+.app[data-touch-ui="true"] .aa-display-body button:not(:is(.ui-segmented, .aa-segmented-capsule, .shelf-segmented, .lan-segmented) > button),
+.app[data-touch-ui="true"] .note-composer button {
+  min-height: 48px;
+}
+
+/* 模态笔记必须高于手机工具层，遮罩低于面板但高于所有工具/抽屉。 */
+.note-composer-backdrop {
+  z-index: var(--z-ui-modal);
+}
+
+.note-composer {
+  z-index: calc(var(--z-ui-modal) + 1);
+}

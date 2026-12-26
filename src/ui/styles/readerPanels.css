@@ -1,0 +1,918 @@
+/* Reader typography/font/log/mobile-more panels & touch reader chrome */
+
+/* 不要滚到头的拉伸回弹（"果冻"）：安卓 WebView 会把滚到头的滚动区整块拉伸压缩，
+ * 只有 overscroll-behavior: none 能关掉（contain 仍会显示）。只加在真正滚动的区域上：
+ * 加在卡片这类"超出隐藏"的元素上会截断手势，书架就滚不动了。其余滚动区原本的 contain 也改成了 none。 */
+.shelf-view,
+.shelf-filter-body,
+.shelf-settings-scroll,
+.shelf-body-search-page-scroll,
+.shelf-body-search-dropdown,
+.shelf-move-list,
+.shelf-folder-modal-body,
+.shelf-folder-popover-menu,
+.shelf-more-reading-popover,
+.font-settings-scroll {
+  overscroll-behavior: none;
+}
+
+/* ---- 统一阅读器二级面板遮罩体系（轻柔微光蒙层） ---- */
+
+.menu-backdrop,
+.search-backdrop,
+.log-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--z-ui-drawer) - 10);
+  /* 只压暗、不模糊：边看边调，也省一层整屏合成。 */
+  background: rgba(0, 0, 0, 0.38);
+  animation: var(--scrim-enter);
+  pointer-events: auto;
+}
+
+/* ---- 面板入场方向动画（左侧、右侧、底部居中） ---- */
+
+/* 抽屉拖拽把手（移动端专属；统一胶囊尺寸与色阶） */
+.drawer-drag-handle {
+  display: none;
+}
+
+.app[data-mobile-chrome="true"] .drawer-drag-handle {
+  display: block;
+  width: var(--sheet-handle-w);
+  height: var(--sheet-handle-h);
+  border-radius: var(--r-full);
+  background: var(--sheet-handle-bg);
+  margin: 8px auto 4px;
+  flex-shrink: 0;
+  touch-action: none;
+  cursor: grab;
+}
+
+.drawer-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.menu-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 4px 12px;
+  border-bottom: var(--hairline) solid var(--panel-border);
+  background: var(--panel-bg);
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  font-weight: 600;
+  font-size: var(--fs-emph);
+  margin-bottom: 6px;
+}
+
+.menu-item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 34px;
+  text-align: left;
+  background: var(--btn-tint);
+  border: none;
+  border-radius: var(--r-sm);
+  color: var(--fg);
+  padding: 0 12px;
+  font-size: var(--fs-body);
+  cursor: pointer;
+  margin-bottom: 8px;
+}
+
+.menu-item:hover:not(:disabled) {
+  background: var(--btn-tint-hover);
+}
+
+.menu-item:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.menu-item.grow {
+  flex: 1;
+  text-align: center;
+}
+
+/* 排版滑块行 */
+.slider-row {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 12px;
+  align-items: flex-start;
+  min-width: 0;
+}
+
+.menu-label {
+  min-width: 56px;
+  font-size: var(--fs-caption);
+  color: var(--muted);
+  padding-top: 16px;
+}
+
+.slider-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.slider-value {
+  font-size: var(--fs-caption);
+  font-weight: 600;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+  min-height: 16px;
+}
+
+.step-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  border: none;
+  border-radius: var(--r-sm);
+  background: var(--btn-tint);
+  color: var(--fg);
+  font-size: var(--fs-body);
+  line-height: 1;
+  padding: 0;
+  cursor: pointer;
+  box-sizing: border-box;
+  box-shadow: inset 0 0 0 1px rgba(127, 127, 127, 0.15);
+}
+
+.step-btn:hover {
+  background: var(--btn-tint-hover);
+}
+
+.step-btn:active {
+  transform: scale(0.92);
+}
+
+.menu-head .tb-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: var(--r-sm);
+  color: var(--muted);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.menu-head .tb-close:hover {
+  background: var(--btn-tint-hover);
+  color: var(--fg);
+}
+
+/* ---- 阅读器辅助弹层滚动条（日志/脚注/书签弹层；书架 UI 独立设计） ---- */
+.log-panel,
+.footnote-card {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scroll-thumb) transparent;
+}
+
+.log-panel::-webkit-scrollbar,
+.footnote-card::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.log-panel::-webkit-scrollbar-track,
+.footnote-card::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.log-panel::-webkit-scrollbar-thumb,
+.footnote-card::-webkit-scrollbar-thumb {
+  background: var(--scroll-thumb);
+  border-radius: var(--r-full);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+.log-panel::-webkit-scrollbar-thumb:hover,
+.footnote-card::-webkit-scrollbar-thumb:hover {
+  background: var(--scroll-thumb-hover);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+/* ---- 底部居中升起微浮岛控制台：日志与诊断 ---- */
+.log-panel {
+  position: fixed;
+  bottom: 20px;
+  left: 50%;
+  z-index: calc(var(--z-ui-drawer) - 9);
+  width: min(640px, calc(100vw - 32px));
+  height: min(520px, calc(100vh - 40px));
+  display: flex;
+  flex-direction: column;
+  border: var(--hairline) solid var(--panel-border);
+  border-radius: var(--r-xl);
+  background: var(--panel-bg);
+  color: var(--fg);
+  box-shadow: 0 24px 54px rgba(0, 0, 0, 0.35), 0 6px 18px rgba(0, 0, 0, 0.12);
+  transform: translate(-50%, 0);
+  transform-origin: 0 50%; /* the visual center under the centering transform */
+  opacity: 1;
+  animation: var(--dialog-enter);
+  pointer-events: auto;
+  overflow: hidden;
+  box-sizing: border-box;
+  font-family: var(--font-ui);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-size: var(--fs-body);
+}
+
+.log-backdrop.is-closing {
+  pointer-events: none;
+  animation: var(--scrim-exit);
+}
+
+.log-panel.is-closing {
+  pointer-events: none;
+  animation: var(--dialog-exit);
+}
+
+.log-panel .log-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px 12px;
+  border-bottom: var(--hairline) solid var(--panel-border);
+  background: var(--panel-bg);
+  flex-shrink: 0;
+  font-weight: 600;
+  font-size: var(--fs-emph);
+}
+
+.log-badge {
+  padding: 2px 7px;
+  border-radius: var(--r-full);
+  font-size: var(--fs-caption);
+  font-weight: 500;
+  color: var(--muted);
+  background: color-mix(in srgb, var(--fg) 6%, transparent);
+}
+
+.log-badge.has-issues {
+  background: color-mix(in srgb, var(--error) 15%, transparent);
+  color: var(--error);
+}
+
+.log-panel .log-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 0 16px;
+  scrollbar-gutter: stable;
+}
+
+.log-panel .log-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 18px;
+  border-bottom: var(--hairline) solid color-mix(in srgb, var(--panel-border) 60%, transparent);
+  line-height: 1.4;
+}
+
+.log-panel .log-item:last-child {
+  border-bottom: none;
+}
+
+.log-panel .log-item .src {
+  flex-shrink: 0;
+  color: var(--muted);
+  font-size: var(--fs-caption);
+  font-family: monospace;
+}
+
+.log-panel .log-item .msg {
+  flex: 1;
+  word-break: break-all;
+}
+
+.log-panel .log-item.error {
+  color: var(--error);
+  background: color-mix(in srgb, var(--error) 4%, transparent);
+}
+
+.log-panel .log-empty {
+  padding: 20px 18px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.log-diag-pre {
+  margin: 0;
+  padding: 8px 18px 14px;
+  white-space: pre-wrap;
+  word-break: break-all;
+  font-size: var(--fs-caption);
+  font-family: monospace;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.log-panel .log-copy-diag {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 18px;
+}
+
+.log-panel .log-copy-diag-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: var(--fs-caption);
+  line-height: 1.4;
+}
+
+.log-panel .log-copy-diag-hint {
+  color: var(--muted);
+}
+
+.log-panel .log-copy-diag-status {
+  color: var(--accent);
+}
+
+.log-panel .log-copy-diag-status.is-error {
+  color: var(--error);
+}
+
+.log-panel .log-copy-diag-btn {
+  flex-shrink: 0;
+}
+
+.log-panel .log-section-title {
+  padding: 6px 12px 2px;
+  font-weight: 600;
+  font-size: var(--fs-caption);
+  color: var(--accent);
+  border-top: var(--hairline) solid var(--panel-border);
+}
+
+/* 字体页是 Aa 的子页：“‹ 排版”在左，标题居中；把手可下拉返回 Aa 主页。 */
+.font-settings-panel .font-settings-head {
+  margin: 0 -6px -4px;
+}
+
+.font-settings-panel .font-settings-grip {
+  touch-action: none;
+  cursor: grab;
+}
+
+/* Aa's sub-pages (fonts, characters and filters) open in Aa's own place and
+   size, so going in and back is a page change inside one panel. */
+.font-settings-panel {
+  position: fixed;
+  top: 44px;
+  right: 20px;
+  /* 需高于阅读面板遮罩(190)与阅读工具栏(100)，否则桌面端同样被模糊遮罩盖住且无法点选。 */
+  z-index: calc(var(--z-ui-panel) + 10);
+  width: 324px;
+  height: min(580px, calc(100vh - 60px));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 0 12px 12px;
+  border: var(--hairline) solid var(--ui-border-control);
+  border-radius: var(--r-lg);
+  background: var(--panel-surface);
+  color: var(--fg);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.18), 0 3px 10px rgba(0, 0, 0, 0.06);
+  opacity: 1;
+  animation: var(--subpage-push-enter);
+  pointer-events: auto;
+  overflow: hidden;
+  box-sizing: border-box;
+  font-family: var(--font-ui);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+.font-settings-panel.is-closing {
+  pointer-events: none;
+  animation: var(--subpage-push-exit);
+}
+.font-settings-panel.font-drag-active {
+  outline: 2px dashed var(--accent);
+  outline-offset: -7px;
+  background: color-mix(in srgb, var(--accent) 8%, var(--panel-bg));
+}
+.font-drop-zone {
+  flex: none;
+  min-height: 38px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 7px 10px;
+  border: 1px dashed var(--menu-surface-border);
+  border-radius: var(--r-xs);
+  color: var(--muted);
+  background: var(--menu-surface);
+  font-size: var(--fs-caption);
+  text-align: center;
+}
+.font-settings-panel.font-drag-active .font-drop-zone {
+  color: var(--accent);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+.font-settings-current { color: var(--muted); font-size: var(--fs-caption); }
+.font-settings-override-hint { color: var(--muted); font-size: var(--fs-caption); line-height: 1.45; }
+.font-search { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--panel-border); border-radius: var(--r-xs); background: var(--bg); color: var(--fg); }
+/* 搜索与导入一行，来源页签与“覆盖书籍字体”一行：上百个字体时列表仍占大半高度。 */
+.font-settings-toolbar { display: flex; flex: none; gap: 8px; }
+.font-settings-toolbar .font-search { flex: 1; min-width: 0; }
+.font-import-btn { flex: none; padding: 0 12px; border: 1px solid var(--panel-border); border-radius: var(--r-xs); background: transparent; color: var(--fg); font: inherit; font-size: var(--fs-body); cursor: pointer; white-space: nowrap; }
+.font-import-btn:disabled { opacity: 0.55; cursor: default; }
+.font-settings-filter { display: flex; flex: none; align-items: center; gap: 12px; }
+.font-settings-panel .font-settings-filter { flex-wrap: wrap; row-gap: 6px; }
+.font-settings-panel .font-settings-filter .font-override-switch { margin-left: auto; }
+.font-settings-tabs > button { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.font-override-switch > span:first-child { white-space: nowrap; }
+.font-override-switch { display: inline-flex; flex: none; align-items: center; gap: 8px; color: var(--fg); font-size: var(--fs-body); cursor: pointer; }
+.font-override-switch:has(input:disabled) { opacity: 0.5; cursor: default; }
+.font-settings-scroll { min-height: 0; flex: 1; overflow: auto; }
+.font-settings-section { padding: 10px 4px 5px; color: var(--muted); font-size: var(--fs-caption); font-weight: 700; }
+.font-settings-row-wrap { display: flex; align-items: center; min-height: 36px; }
+.font-settings-row { flex: none; width: 100%; min-width: 0; height: 36px; border: 0; background: transparent; color: var(--fg); text-align: left; padding: 8px 10px; border-radius: var(--r-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.font-settings-row-wrap > .font-settings-row { flex: 1; width: auto; }
+.font-settings-row:hover, .font-settings-row.active { background: var(--btn-tint-hover); }
+.font-settings-row.active { color: var(--accent); font-weight: 600; }
+
+/* ---- 移动端自适应底部抽屉（Bottom Sheet）全量统一规则 ---- */
+@media (max-width: 640px) {
+  .drawer-drag-handle {
+    display: block;
+    width: var(--sheet-handle-w);
+    height: var(--sheet-handle-h);
+    border-radius: var(--r-full);
+    background: var(--sheet-handle-bg);
+    margin: 8px auto 4px;
+    flex-shrink: 0;
+  }
+
+  .app:not([data-mobile-chrome="true"]) .search-panel,
+  .app:not([data-mobile-chrome="true"]) .log-panel {
+    top: auto !important;
+    bottom: 12px !important;
+    left: 12px !important;
+    right: 12px !important;
+    width: auto !important;
+    max-height: 82vh !important;
+    height: auto !important;
+    border-radius: var(--r-xl) !important;
+    transform: none !important;
+    transform-origin: 50% 50%;
+    animation: var(--dialog-enter) !important;
+  }
+  .note-composer { width: calc(100vw - 20px); }
+}
+
+.font-empty {
+  padding: 6px 4px;
+  font-size: var(--fs-caption);
+  color: var(--muted);
+}
+
+.font-delete {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border: none;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--error) 14%, var(--panel-bg));
+  color: var(--error);
+  cursor: pointer;
+}
+
+/* 手机“更多”底部弹层：复用同一组已有业务动作，不新增平行状态。 */
+.mobile-more-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-ui-opening);
+  background: rgba(0, 0, 0, 0.3);
+  animation: var(--scrim-enter);
+}
+
+.mobile-more-backdrop.is-closing {
+  pointer-events: none;
+  animation: var(--scrim-exit);
+}
+
+.mobile-more-sheet {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: calc(var(--safe-bottom) + var(--ime-bottom, 0px));
+  z-index: calc(var(--z-ui-opening) + 1);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: calc(var(--visual-viewport-height, 100vh) - var(--safe-top) - var(--safe-bottom) - 24px);
+  padding: 12px 12px 12px;
+  background: var(--panel-surface);
+  color: var(--fg);
+  border-top: var(--hairline) solid color-mix(in srgb, var(--panel-border) 60%, transparent);
+  border-radius: var(--r-xl) var(--r-xl) 0 0;
+  box-shadow: 0 -16px 40px rgba(0, 0, 0, 0.2);
+  /* 同搜索面板：底色 96% 不透明，不用毛玻璃（切后台回来首开会丢 9～16 帧）。 */
+  animation: var(--sheet-enter);
+}
+
+/* 平板等宽屏：底部弹层不横贯整屏，居中限宽。 */
+.app:not([data-layout="compact"]) .mobile-more-sheet {
+  max-width: 560px;
+  margin: 0 auto;
+}
+
+.mobile-more-title {
+  padding: 2px 6px 8px;
+  font-size: var(--fs-emph);
+  font-weight: 650;
+  color: var(--fg);
+}
+
+/* 方案 A：开关和入口同放一张卡片，行样式复用设置页（shelfSettings.css）。 */
+.mobile-more-list {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  border-radius: var(--r-md);
+  background: var(--panel-card);
+}
+
+.mobile-more-list .shelf-settings-row {
+  min-height: 48px;
+}
+
+.mobile-more-list .shelf-settings-row:hover,
+.mobile-more-list .shelf-settings-row:focus-visible {
+  background: var(--btn-tint-hover);
+}
+
+.mobile-more-list > :last-child {
+  border-bottom: 0;
+}
+
+.app[data-mobile-chrome="true"] .log-panel {
+  top: auto;
+  bottom: calc(12px + var(--safe-bottom));
+  left: 12px;
+  right: 12px;
+  width: auto;
+  max-height: min(82vh, calc(var(--visual-viewport-height, 100vh) - var(--safe-top) - var(--safe-bottom) - 24px));
+  height: auto;
+  border-radius: var(--r-xl);
+  transform: none;
+  --sheet-y: calc(100% + 12px + var(--safe-bottom));
+  animation: var(--sheet-enter);
+}
+
+.app[data-mobile-chrome="true"]:not([data-layout="compact"]) .log-panel {
+  max-width: 640px;
+  margin-inline: auto;
+}
+
+.app[data-mobile-chrome="true"] .log-panel.is-closing {
+  pointer-events: none;
+  animation: var(--sheet-exit);
+}
+
+.app[data-mobile-chrome="true"] .log-panel .tb-close {
+  width: 48px;
+  height: 48px;
+  min-width: 48px;
+  min-height: 48px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.app[data-touch-ui="true"] .sidebar-close-btn,
+.app[data-touch-ui="true"] .sidebar-icon-btn {
+  width: 48px;
+  height: 48px;
+  min-width: 48px;
+  min-height: 48px;
+}
+
+.app[data-touch-ui="true"] .sidebar-toc-filter-input {
+  height: auto;
+  min-height: 44px;
+  padding: 10px 32px 10px 12px;
+  font-size: var(--fs-emph);
+}
+
+.app[data-touch-ui="true"] .sidebar-toc-filter-clear {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.app[data-mobile-reader="true"] .titlebar.is-mobile-compact .titlebar-back-btn {
+  height: 48px;
+}
+
+.app[data-mobile-reader="true"] .titlebar.is-mobile-compact .titlebar-action-btn {
+  width: 48px;
+  height: 48px;
+}
+
+/* ---- 触摸端阅读面板：去掉整屏毛玻璃，字体面板置于遮罩之上并按设备成形 ---- */
+/* 遮罩保留毛玻璃；排版面板关闭时遮罩与面板同步淡出，避免面板退场后整屏亮度骤变。 */
+/* [F5] Aa 面板及其字体/显示子面板用于边调边看：遮罩只负责点外关闭，
+   不模糊、不压暗正文（与低特效开关无关）。 */
+.menu-backdrop.menu-backdrop {
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.menu-backdrop.is-closing,
+.app:has(.aa-popover.is-closing) .menu-backdrop {
+  animation: var(--scrim-exit);
+  pointer-events: none;
+}
+
+.app[data-mobile-chrome="true"] .font-settings-panel {
+  height: min(580px, calc(var(--visual-viewport-height, 100vh) - 60px - var(--ime-bottom, 0px)));
+}
+
+/* Touch, not a phone: as wide as Aa there. */
+.app[data-touch-ui="true"]:not([data-layout="compact"]) .font-settings-panel {
+  width: 380px;
+}
+
+/* 手机：与排版面板同一种贴底整宽面板，固定高度让字体列表可滚动，不再被窄屏规则缩成浮条。 */
+.app[data-mobile-chrome="true"][data-layout="compact"] .font-settings-panel {
+  top: auto !important;
+  left: 0 !important;
+  right: 0 !important;
+  bottom: calc(var(--safe-bottom) + var(--ime-bottom, 0px)) !important;
+  width: auto !important;
+  /* 与 Aa 主面板同高：上方正文照样露出，选字体时就能看到效果；列表在面板内滚动。 */
+  height: min(var(--aa-sheet-height, 404px), calc(var(--visual-viewport-height, 100vh) * 0.9)) !important;
+  max-height: none !important;
+  border-radius: var(--r-xl) var(--r-xl) 0 0 !important;
+  transform: none; /* drag-to-close moves it inline */
+  gap: 6px;
+  padding-bottom: 12px;
+}
+
+/* 手机：当前字体在列表里打勾、Aa 主页也显示；说明文字收进开关的提示；手机没有拖入。 */
+.app[data-mobile-chrome="true"][data-layout="compact"] .font-settings-current,
+.app[data-mobile-chrome="true"][data-layout="compact"] .font-settings-override-hint,
+.app[data-mobile-chrome="true"] .font-drop-zone {
+  display: none;
+}
+
+.app[data-touch-ui="true"] .font-settings-panel .aa-subpage-title {
+  font-size: var(--fs-emph);
+}
+
+.app[data-touch-ui="true"] .font-settings-current {
+  font-size: var(--fs-body);
+}
+
+.app[data-touch-ui="true"] .font-override-switch {
+  min-height: 44px;
+  font-size: var(--fs-emph);
+}
+
+.app[data-touch-ui="true"] .font-import-btn {
+  min-height: 44px;
+  border-radius: var(--r-md);
+  font-size: var(--fs-emph);
+}
+
+.app[data-touch-ui="true"] .font-settings-override-hint {
+  font-size: var(--fs-caption);
+}
+
+.app[data-touch-ui="true"] .font-search {
+  min-height: 44px;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  font-size: var(--fs-emph);
+}
+
+.app[data-touch-ui="true"] .font-settings-section {
+  font-size: var(--fs-caption);
+}
+
+.app[data-touch-ui="true"] .font-settings-row-wrap {
+  min-height: 48px;
+}
+
+.app[data-touch-ui="true"] .font-settings-row {
+  height: 48px;
+  padding: 0 12px;
+  border-radius: var(--r-md);
+  font-size: var(--fs-emph);
+  line-height: 48px;
+}
+
+/* ---- 触摸端目录抽屉：分段标签不溢出头部，正文字号放大；手机改为左侧浮岛不占满全屏 ---- */
+/* 通用触摸按钮 48px 下限会把 24px 分段标签撑出 40/52px 固定头部，头部改为随内容增高。 */
+/* The header's controls sit 6px inside the r-xl drawer on every side, so the
+   r-md tabs and close button share its corners; the tabs sit 3px inside their track. */
+.app[data-touch-ui="true"] .sidebar-drawer .sidebar-header {
+  height: auto;
+  min-height: 54px;
+  padding: 6px;
+  gap: 6px;
+}
+
+.app[data-touch-ui="true"] .sidebar-drawer .sidebar-tabs {
+  padding: 3px;
+  border-radius: var(--r-md);
+}
+
+.app[data-touch-ui="true"] .sidebar-drawer .sidebar-icon-btn {
+  border-radius: var(--r-md);
+}
+
+.app[data-touch-ui="true"] .sidebar-drawer .sidebar-header .sidebar-icon-btn {
+  width: 40px;
+  min-width: 40px;
+  height: 40px;
+  min-height: 40px;
+}
+
+.app[data-touch-ui="true"] .sidebar-drawer .sidebar-tab {
+  height: 40px;
+  min-height: 40px;
+  line-height: 40px;
+  padding: 0 5px;
+  border-radius: calc(var(--r-md) - 3px);
+  font-size: var(--fs-body);
+}
+
+.app[data-touch-ui="true"] .sidebar-drawer .sidebar-toc-filter-wrap {
+  padding: 4px 0;
+}
+
+.app[data-touch-ui="true"] .sidebar-drawer .sidebar-toc-filter-input {
+  height: 42px;
+  border-radius: var(--r-md);
+  padding: 0 44px 0 12px;
+  font-size: var(--fs-emph);
+}
+
+.app[data-touch-ui="true"] .sidebar-drawer .sidebar-toc-filter-clear {
+  right: 0;
+}
+
+.app[data-touch-ui="true"] .sidebar-drawer .sidebar-toc-item {
+  min-height: 46px;
+  box-sizing: border-box;
+  padding-top: 10px;
+  padding-bottom: 10px;
+  padding-right: 16px;
+  font-size: var(--fs-emph);
+  line-height: 1.45;
+}
+
+.app[data-touch-ui="true"] .sidebar-drawer .sidebar-toc-item.level-1 {
+  font-size: var(--fs-emph);
+}
+
+.app[data-touch-ui="true"] .sidebar-drawer .sidebar-toc-item.level-2,
+.app[data-touch-ui="true"] .sidebar-drawer .sidebar-toc-item.level-3 {
+  font-size: var(--fs-emph);
+}
+
+.app[data-touch-ui="true"] .sidebar-drawer .sidebar-empty {
+  font-size: var(--fs-emph);
+}
+
+.app[data-touch-ui="true"] .sidebar-drawer .sidebar-empty-tip {
+  font-size: var(--fs-body);
+}
+
+.app[data-touch-ui="true"] .sidebar-drawer .sidebar-bookmark-list,
+.app[data-touch-ui="true"] .sidebar-drawer .sidebar-notes-list {
+  padding: 0 10px;
+}
+
+.app[data-touch-ui="true"] .sidebar-drawer .sidebar-bookmark-card {
+  padding: 12px 52px 12px 12px;
+  border-radius: var(--r-md);
+}
+
+.app[data-touch-ui="true"] .sidebar-drawer .sidebar-bookmark-text {
+  font-size: var(--fs-emph);
+}
+
+.app[data-touch-ui="true"] .sidebar-drawer .sidebar-bookmark-chapter {
+  font-size: var(--fs-body);
+}
+
+/* 触摸无 hover，删除键常显；外观与 44px 命中区见 controls/quietButton.css。 */
+.app[data-touch-ui="true"] .sidebar-drawer .sidebar-bookmark-del-btn {
+  right: 8px;
+}
+
+.app[data-touch-ui="true"] .sidebar-drawer .sidebar-note-card {
+  padding: 12px;
+  border-radius: var(--r-md);
+}
+
+.app[data-touch-ui="true"] .sidebar-drawer .sidebar-note-content {
+  font-size: var(--fs-emph);
+}
+
+.app[data-touch-ui="true"] .sidebar-drawer .sidebar-note-meta {
+  font-size: var(--fs-caption);
+}
+
+.app[data-touch-ui="true"] .sidebar-drawer .sidebar-note-selection {
+  font-size: var(--fs-body);
+}
+
+.app[data-touch-ui="true"] .sidebar-drawer .sidebar-notes-bin-entry {
+  min-height: 44px;
+}
+
+.app[data-touch-ui="true"] .sidebar-drawer .sidebar-notes-bin-back {
+  width: 44px;
+  height: 44px;
+}
+
+.app[data-touch-ui="true"] .sidebar-drawer .sidebar-note-act {
+  font-size: var(--fs-body);
+}
+
+.app[data-touch-ui="true"] .sidebar-drawer .sidebar-note-act,
+.app[data-touch-ui="true"] .sidebar-drawer .ui-undo-pill-button {
+  min-height: 40px;
+  padding: 0 12px;
+}
+
+.app[data-touch-ui="true"] .sidebar-drawer .ui-undo-pill {
+  min-height: 48px;
+}
+
+/* 平板/移动外壳没有 38px 桌面常驻标题栏：固定侧栏贴齐屏顶/屏底，浮岛模式同步用对称边距。 */
+.app[data-mobile-chrome="true"] .sidebar-drawer.is-docked {
+  top: 0;
+  bottom: 0;
+  padding-top: var(--safe-top);
+  padding-bottom: var(--safe-bottom);
+}
+
+.app[data-mobile-chrome="true"] .sidebar-drawer.is-overlay:not(.is-compact) {
+  top: calc(var(--safe-top) + 14px);
+  bottom: calc(var(--safe-bottom) + 14px);
+}
+
+/* 手机：与平板同一左侧浮岛语言，右侧留出遮罩可点关闭。 */
+.app[data-mobile-chrome="true"] .sidebar-drawer.is-compact.is-overlay {
+  top: calc(var(--safe-top) + 8px);
+  bottom: calc(var(--safe-bottom) + 8px);
+  left: 8px;
+  right: auto;
+  width: min(340px, calc(100vw - 52px));
+  border: var(--hairline) solid var(--panel-border);
+  border-radius: var(--r-xl);
+  overflow: hidden;
+}
+
+/* PC 停靠搜索像窗口一样从右侧滑出、叠在正文上：正文不让位，避免开关时整页逐帧重排。 */
+
+.mobile-more-sheet.is-closing {
+  pointer-events: none;
+  animation: var(--sheet-exit);
+}
+
+.mobile-more-backdrop {
+  animation: var(--scrim-enter);
+}
