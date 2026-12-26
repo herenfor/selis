@@ -1,11 +1,23 @@
 import { defineConfig } from "vitest/config";
 import { loadEnv } from "vite";
-import packageJson from "./package.json";
+import { tsImport } from "tsx/esm/api";
+import packageJson from "./package.json" with { type: "json" };
 import { pdfAssets } from "./scripts/pdf-assets.mjs";
 import react from "@vitejs/plugin-react";
-import { APP_PRODUCT_NAME, normalizeAppEdition } from "./src/config/editionValue";
-import { frontendOutDir, normalizeAppPlatform, shellForPlatform } from "./src/config/platformValue";
-import { resolveAppUpdateSource } from "./src/config/appUpdateSourceValue";
+
+type EditionValueModule = typeof import("./src/config/editionValue");
+type PlatformValueModule = typeof import("./src/config/platformValue");
+type AppUpdateSourceValueModule = typeof import("./src/config/appUpdateSourceValue");
+
+const [
+  { APP_PRODUCT_NAME, normalizeAppEdition },
+  { frontendOutDir, normalizeAppPlatform, shellForPlatform },
+  { resolveAppUpdateSource },
+] = await Promise.all([
+  tsImport("./src/config/editionValue.ts", import.meta.url) as Promise<EditionValueModule>,
+  tsImport("./src/config/platformValue.ts", import.meta.url) as Promise<PlatformValueModule>,
+  tsImport("./src/config/appUpdateSourceValue.ts", import.meta.url) as Promise<AppUpdateSourceValueModule>,
+]);
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, ".", "");
