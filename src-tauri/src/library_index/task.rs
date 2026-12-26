@@ -38,8 +38,11 @@ impl TaskState {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum TaskTransition {
+    #[cfg(test)]
     Start,
+    #[cfg(test)]
     Pause,
+    #[cfg(test)]
     Resume,
     Complete,
     Fail(String),
@@ -51,12 +54,15 @@ pub(crate) fn next_state(
     transition: &TaskTransition,
 ) -> Result<TaskState, String> {
     let next = match (current, transition) {
+        #[cfg(test)]
         (TaskState::Queued, TaskTransition::Start) => TaskState::Running,
         (TaskState::Queued, TaskTransition::Cancel) => TaskState::Cancelled,
+        #[cfg(test)]
         (TaskState::Running, TaskTransition::Pause) => TaskState::Paused,
         (TaskState::Running, TaskTransition::Complete) => TaskState::Completed,
         (TaskState::Running, TaskTransition::Fail(_)) => TaskState::Failed,
         (TaskState::Running, TaskTransition::Cancel) => TaskState::Cancelled,
+        #[cfg(test)]
         (TaskState::Paused, TaskTransition::Resume) => TaskState::Running,
         (TaskState::Paused, TaskTransition::Cancel) => TaskState::Cancelled,
         _ => {

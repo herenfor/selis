@@ -582,6 +582,7 @@ fn allowed_entry_path(name: &str) -> bool {
     name=="manifest.json" || name=="state.json" || book_hash_from_path(name).is_some()
 }
 
+#[cfg(test)]
 pub(crate) fn validate_and_extract(
     source_path: &Path,
     staging_dir: &Path,
@@ -971,7 +972,6 @@ pub(crate) fn validate_and_extract_with_expectation(
             content_hash,
             staging_path: target_path,
             bytes: entry.bytes,
-            sha256: entry.sha256.clone(),
         });
     }
     reporter.force();

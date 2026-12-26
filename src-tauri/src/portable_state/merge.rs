@@ -9,8 +9,7 @@ use super::dto::{
     Register, Stamp, Version,
 };
 use super::error::{PortableError, PortableResult};
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde::{ser, Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
@@ -489,8 +488,106 @@ pub fn capture_read_basis<T: Clone + PartialEq + Serialize>(
     })
 }
 
-fn same_json_value<T: Serialize>(left: &T, right: &T) -> bool {
-    serde_json::to_value(left).ok() == serde_json::to_value(right).ok()
+#[derive(Debug)]
+struct NullCheckError;
+
+impl std::fmt::Display for NullCheckError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("null-check")
+    }
+}
+
+impl std::error::Error for NullCheckError {}
+
+impl ser::Error for NullCheckError {
+    fn custom<T: std::fmt::Display>(_msg: T) -> Self {
+        Self
+    }
+}
+
+struct IsNullSerializer;
+
+impl ser::Serializer for IsNullSerializer {
+    type Ok = bool;
+    type Error = NullCheckError;
+    type SerializeSeq = ser::Impossible<bool, NullCheckError>;
+    type SerializeTuple = ser::Impossible<bool, NullCheckError>;
+    type SerializeTupleStruct = ser::Impossible<bool, NullCheckError>;
+    type SerializeTupleVariant = ser::Impossible<bool, NullCheckError>;
+    type SerializeMap = ser::Impossible<bool, NullCheckError>;
+    type SerializeStruct = ser::Impossible<bool, NullCheckError>;
+    type SerializeStructVariant = ser::Impossible<bool, NullCheckError>;
+
+    fn serialize_bool(self, _v: bool) -> Result<bool, NullCheckError> { Ok(false) }
+    fn serialize_i8(self, _v: i8) -> Result<bool, NullCheckError> { Ok(false) }
+    fn serialize_i16(self, _v: i16) -> Result<bool, NullCheckError> { Ok(false) }
+    fn serialize_i32(self, _v: i32) -> Result<bool, NullCheckError> { Ok(false) }
+    fn serialize_i64(self, _v: i64) -> Result<bool, NullCheckError> { Ok(false) }
+    fn serialize_i128(self, _v: i128) -> Result<bool, NullCheckError> { Ok(false) }
+    fn serialize_u8(self, _v: u8) -> Result<bool, NullCheckError> { Ok(false) }
+    fn serialize_u16(self, _v: u16) -> Result<bool, NullCheckError> { Ok(false) }
+    fn serialize_u32(self, _v: u32) -> Result<bool, NullCheckError> { Ok(false) }
+    fn serialize_u64(self, _v: u64) -> Result<bool, NullCheckError> { Ok(false) }
+    fn serialize_u128(self, _v: u128) -> Result<bool, NullCheckError> { Ok(false) }
+    fn serialize_f32(self, _v: f32) -> Result<bool, NullCheckError> { Ok(false) }
+    fn serialize_f64(self, _v: f64) -> Result<bool, NullCheckError> { Ok(false) }
+    fn serialize_char(self, _v: char) -> Result<bool, NullCheckError> { Ok(false) }
+    fn serialize_str(self, _v: &str) -> Result<bool, NullCheckError> { Ok(false) }
+    fn serialize_bytes(self, _v: &[u8]) -> Result<bool, NullCheckError> { Ok(false) }
+    fn serialize_none(self) -> Result<bool, NullCheckError> { Ok(true) }
+    fn serialize_some<T: ?Sized + Serialize>(self, value: &T) -> Result<bool, NullCheckError> {
+        value.serialize(self)
+    }
+    fn serialize_unit(self) -> Result<bool, NullCheckError> { Ok(true) }
+    fn serialize_unit_struct(self, _name: &'static str) -> Result<bool, NullCheckError> { Ok(true) }
+    fn serialize_unit_variant(
+        self, _name: &'static str, _variant_index: u32, _variant: &'static str,
+    ) -> Result<bool, NullCheckError> {
+        Ok(false)
+    }
+    fn serialize_newtype_struct<T: ?Sized + Serialize>(
+        self, _name: &'static str, value: &T,
+    ) -> Result<bool, NullCheckError> {
+        value.serialize(self)
+    }
+    fn serialize_newtype_variant<T: ?Sized + Serialize>(
+        self, _name: &'static str, _variant_index: u32, _variant: &'static str, _value: &T,
+    ) -> Result<bool, NullCheckError> {
+        Ok(false)
+    }
+    fn serialize_seq(self, _len: Option<usize>) -> Result<Self::SerializeSeq, NullCheckError> {
+        Err(NullCheckError)
+    }
+    fn serialize_tuple(self, _len: usize) -> Result<Self::SerializeTuple, NullCheckError> {
+        Err(NullCheckError)
+    }
+    fn serialize_tuple_struct(
+        self, _name: &'static str, _len: usize,
+    ) -> Result<Self::SerializeTupleStruct, NullCheckError> {
+        Err(NullCheckError)
+    }
+    fn serialize_tuple_variant(
+        self, _name: &'static str, _variant_index: u32, _variant: &'static str, _len: usize,
+    ) -> Result<Self::SerializeTupleVariant, NullCheckError> {
+        Err(NullCheckError)
+    }
+    fn serialize_map(self, _len: Option<usize>) -> Result<Self::SerializeMap, NullCheckError> {
+        Err(NullCheckError)
+    }
+    fn serialize_struct(
+        self, _name: &'static str, _len: usize,
+    ) -> Result<Self::SerializeStruct, NullCheckError> {
+        Err(NullCheckError)
+    }
+    fn serialize_struct_variant(
+        self, _name: &'static str, _variant_index: u32, _variant: &'static str, _len: usize,
+    ) -> Result<Self::SerializeStructVariant, NullCheckError> {
+        Err(NullCheckError)
+    }
+}
+
+fn is_serialized_null<T: Serialize>(value: &T) -> bool {
+    value.serialize(IsNullSerializer).unwrap_or(false)
 }
 
 pub fn prepare_observed_write<T: Clone + PartialEq + Serialize>(
@@ -525,8 +622,7 @@ pub fn prepare_observed_write<T: Clone + PartialEq + Serialize>(
             return Err(PortableError::stale_choice("stale-choice"));
         }
         if intent == WriteIntent::Reset
-            && (entity.kind() != "progress"
-                || serde_json::to_value(&value).ok() != Some(Value::Null))
+            && (entity.kind() != "progress" || !is_serialized_null(&value))
         {
             return Err(PortableError::invalid_intent("invalid-intent"));
         }
@@ -535,7 +631,7 @@ pub fn prepare_observed_write<T: Clone + PartialEq + Serialize>(
     }
     if intent == WriteIntent::Auto
         && basis.observed.len() == 1
-        && same_json_value(&basis.observed[0].value, &value)
+        && basis.observed[0].value == value
     {
         return Ok(PreparedWrite::Unchanged);
     }

@@ -12,7 +12,12 @@ import type {
 } from "../../core/portableState/portable-state-types";
 import { MemoryPortableStateStorage } from "./memoryStorage";
 import { migrateLegacyShelfEntries, planLegacyShelfMigration } from "./legacyShelf";
-import { PortableStateError, PortableStateService, type PortableProgressEntityState } from "./service";
+import {
+  createBrowserPortableStateService,
+  PortableStateError,
+  PortableStateService,
+  type PortableProgressEntityState,
+} from "./service";
 
 const A = "00000000-0000-4000-8000-000000000001";
 const B = "00000000-0000-4000-8000-000000000002";
@@ -322,5 +327,28 @@ describe("Web portable-state service", () => {
     expect(cleared.value).toBeNull();
     const afterClear = await service.snapshot();
     expect(afterClear.books[HASH].review?.value).toBeNull();
+  });
+
+  test("createBrowserPortableStateService dynamically instantiates a stateful browser repository", async () => {
+    const { storage } = seeded();
+    const direct = await createBrowserPortableStateService(storage);
+    const status = await direct.runtimeStatus();
+    expect(status.repositoryReady).toBe(true);
+    const read = await direct.read({ bookHash: HASH });
+    expect(read.book?.metadata.value.title).toBe("Book");
+    const adopted = await direct.adopt({
+      readId: read.readId,
+      entity: { bookHash: HASH, kind: "progress" },
+      selection: { kind: "chosen", stamp: stamp(A, 2) },
+    });
+    const unchanged = await direct.write({
+      basisId: adopted.basisId,
+      intent: "auto",
+      value: progressValue(100),
+      updatedAtMs: 500,
+    });
+    expect(unchanged.status).toBe("unchanged");
+    await direct.release({ basisId: unchanged.nextBasisId });
+    await direct.release({ readId: read.readId });
   });
 });

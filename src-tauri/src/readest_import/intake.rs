@@ -216,7 +216,7 @@ impl Publication {
         scope: &ImportScope,
         prepared: &[Arc<Prepared>],
         check: &dyn Fn() -> PortableResult<()>,
-    ) -> PortableResult<Vec<(serde_json::Value, String, String, Option<String>)>> {
+    ) -> PortableResult<Vec<(library::LinkedLibraryRecord, String, String, Option<String>)>> {
         if !prepared.iter().any(|book| book.needs_copy) {
             return Ok(vec![]);
         }
@@ -252,7 +252,7 @@ impl Publication {
             let record =
                 library::make_managed_record(book.hash.clone(), book.name.clone(), &book.metadata);
             rows.push((
-                serde_json::to_value(record).map_err(storage)?,
+                record,
                 book.hash.clone(),
                 serde_json::to_string(&binding).map_err(storage)?,
                 book.existing.then(|| book.target.binding.clone()),

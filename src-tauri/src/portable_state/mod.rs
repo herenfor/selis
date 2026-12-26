@@ -1052,4 +1052,184 @@ mod tests {
         store_a.hide_linked_record(HASH).unwrap();
         assert!(!store_a.snapshot().unwrap().books.contains_key(HASH));
     }
+
+    #[test]
+    fn prepare_observed_write_uses_direct_equality_for_progress_floats_and_reset_null() {
+        let entity = EntityRef::Progress {
+            book_hash: HASH.to_string(),
+        };
+        let make_media_progress = |ratio: f64| -> ProgressValue {
+            Some(Progress {
+                locator: Locator::Modern(ModernLocator {
+                    locator_version: 1,
+                    chapter_path: "Text/chapter.xhtml".to_string(),
+                    spine_index_hint: 0,
+                    target: LocatorTarget::Media {
+                        signature: "img-1".to_string(),
+                        index_hint: 0,
+                        tag: MediaTag::Img,
+                        ratio,
+                    },
+                }),
+                progress_pct_hint: 25,
+            })
+        };
+        let initial = write_observed(
+            &[],
+            &[],
+            test_stamp(A, 1),
+            make_media_progress(0.0),
+            1000,
+        )
+        .unwrap();
+        let chosen = capture_read_basis(
+            entity.clone(),
+            &initial,
+            1,
+            AdoptSelection::Chosen {
+                stamp: test_stamp(A, 1),
+            },
+        )
+        .unwrap();
+
+        // IEEE-754 -0.0 and 0.0 represent the same media anchor ratio and must short-circuit as Unchanged.
+        let unchanged = prepare_observed_write(
+            entity.clone(),
+            &initial,
+            1,
+            &chosen,
+            WriteIntent::Auto,
+            test_stamp(A, 2),
+            make_media_progress(-0.0),
+            2000,
+        )
+        .unwrap();
+        assert_eq!(unchanged, PreparedWrite::Unchanged);
+
+        // Reset intent accepts None (serialized null) and rejects Some(...) without JSON tree allocation.
+        let shown = capture_read_basis(entity.clone(), &initial, 1, AdoptSelection::ShownAll).unwrap();
+        let bad_reset = prepare_observed_write(
+            entity.clone(),
+            &initial,
+            1,
+            &shown,
+            WriteIntent::Reset,
+            test_stamp(A, 2),
+            make_media_progress(0.5),
+            2000,
+        );
+        assert_eq!(bad_reset.unwrap_err().code, "invalid-intent");
+
+        let ok_reset = prepare_observed_write(
+            entity,
+            &initial,
+            1,
+            &shown,
+            WriteIntent::Reset,
+            test_stamp(A, 2),
+            None,
+            2000,
+        )
+        .unwrap();
+        assert!(matches!(ok_reset, PreparedWrite::Write { .. }));
+    }
+
+    #[test]
+    fn directory_import_records_convert_directly_without_touching_existing_books() {
+        use crate::linked_library::{
+            LinkedLibraryBookmark, LinkedLibraryMediaAnchor, LinkedLibraryNote, LinkedLibraryRecord,
+        };
+
+        let mut store = PortableStore::open_in_memory().unwrap();
+        let seed: PortableStateV3 = serde_json::from_value(state_json_with_one_book()).unwrap();
+        store.merge_validated_state(seed, false, None).unwrap();
+
+        let existing_record = LinkedLibraryRecord {
+            content_hash: HASH.to_string(),
+            title: "不应覆盖已有标题".to_string(),
+            creator: "不应覆盖作者".to_string(),
+            language: String::new(),
+            file_name: "ignored.epub".to_string(),
+            added_at_ms: 9999,
+            last_read_at_ms: 0,
+            spine_index: 0,
+            page: 0,
+            progress_pct: 0,
+            anchor_index: None,
+            anchor_ratio: None,
+            anchor_text_offset: None,
+            anchor_text_snippet: None,
+            media_anchor: None,
+            bookmarks: Vec::new(),
+            notes: Vec::new(),
+            is_new: false,
+        };
+        let fresh_record = LinkedLibraryRecord {
+            content_hash: HASH_2.to_string(),
+            title: "直通新书".to_string(),
+            creator: "新作者".to_string(),
+            language: "zh".to_string(),
+            file_name: "fresh.epub".to_string(),
+            added_at_ms: 3000,
+            last_read_at_ms: 3500,
+            spine_index: 2,
+            page: 4,
+            progress_pct: 35,
+            anchor_index: Some(1),
+            anchor_ratio: Some(0.25),
+            anchor_text_offset: Some(3),
+            anchor_text_snippet: Some("abc".to_string()),
+            media_anchor: Some(LinkedLibraryMediaAnchor {
+                index: 0,
+                tag: "img".to_string(),
+                signature: "cover".to_string(),
+                ratio: 0.5,
+            }),
+            bookmarks: vec![LinkedLibraryBookmark {
+                id: OLD_BOOKMARK_ID.to_string(),
+                spine_index: 1,
+                page: 2,
+                anchor_index: Some(1),
+                anchor_ratio: Some(0.5),
+                anchor_text_offset: Some(3),
+                anchor_text_snippet: Some("abc".to_string()),
+                media_anchor: None,
+                text: "直通书签".to_string(),
+                created_at_ms: 3100,
+            }],
+            notes: vec![LinkedLibraryNote {
+                id: OLD_NOTE_ID.to_string(),
+                spine_index: 1,
+                chapter_path: "Text/chapter.xhtml".to_string(),
+                start_text_offset: 0,
+                end_text_offset: 5,
+                start_text_snippet: "Hello".to_string(),
+                end_text_snippet: "world".to_string(),
+                selected_text: "Hello".to_string(),
+                content: "直通笔记".to_string(),
+                created_at_ms: 3200,
+                updated_at_ms: 3300,
+            }],
+            is_new: true,
+        };
+
+        store
+            .publish_directory_import_records(
+                &[existing_record, fresh_record],
+                vec![(HASH_2.to_string(), "{\"contentHash\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"}".to_string())],
+                vec![HASH.to_string(), HASH_2.to_string()],
+                vec![HASH_2.to_string()],
+                &[],
+            )
+            .unwrap();
+
+        let snap = store.snapshot().unwrap();
+        assert_eq!(snap.books[HASH].metadata.value.title, "书");
+        let fresh = &snap.books[HASH_2];
+        assert_eq!(fresh.metadata.value.title, "直通新书");
+        assert_eq!(fresh.metadata.value.language.as_deref(), Some("zh"));
+        assert!(fresh.bookmarks.contains_key(OLD_BOOKMARK_ID));
+        assert!(fresh.notes.contains_key(OLD_NOTE_ID));
+        assert!(store.local_is_new_hashes().unwrap().contains(&HASH_2.to_string()));
+    }
 }

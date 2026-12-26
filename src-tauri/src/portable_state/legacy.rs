@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::Path;
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct LegacyMediaAnchorJson {
     index: u64,
@@ -30,7 +30,7 @@ struct LegacyMediaAnchorJson {
     ratio: f64,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct LegacyBookmark {
     id: String,
@@ -48,7 +48,7 @@ struct LegacyBookmark {
     created_at_ms: u64,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct LegacyNote {
     id: String,
@@ -64,7 +64,7 @@ struct LegacyNote {
     updated_at_ms: u64,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct LegacyRecord {
     content_hash: String,
@@ -91,6 +91,171 @@ pub(crate) struct LegacyRecord {
     #[serde(default)]
     notes: Vec<LegacyNote>,
     is_new: bool,
+}
+
+impl From<&crate::linked_library::LinkedLibraryMediaAnchor> for LegacyMediaAnchorJson {
+    fn from(anchor: &crate::linked_library::LinkedLibraryMediaAnchor) -> Self {
+        Self {
+            index: anchor.index as u64,
+            tag: anchor.tag.clone(),
+            signature: anchor.signature.clone(),
+            ratio: anchor.ratio,
+        }
+    }
+}
+
+impl From<crate::linked_library::LinkedLibraryMediaAnchor> for LegacyMediaAnchorJson {
+    fn from(anchor: crate::linked_library::LinkedLibraryMediaAnchor) -> Self {
+        Self {
+            index: anchor.index as u64,
+            tag: anchor.tag,
+            signature: anchor.signature,
+            ratio: anchor.ratio,
+        }
+    }
+}
+
+impl From<&crate::linked_library::LinkedLibraryBookmark> for LegacyBookmark {
+    fn from(bookmark: &crate::linked_library::LinkedLibraryBookmark) -> Self {
+        Self {
+            id: bookmark.id.clone(),
+            spine_index: bookmark.spine_index as u64,
+            page: bookmark.page as u64,
+            anchor_index: bookmark.anchor_index.map(|index| index as u64),
+            anchor_ratio: bookmark.anchor_ratio,
+            anchor_text_offset: bookmark.anchor_text_offset,
+            anchor_text_snippet: bookmark.anchor_text_snippet.clone(),
+            media_anchor: bookmark.media_anchor.as_ref().map(LegacyMediaAnchorJson::from),
+            text: bookmark.text.clone(),
+            created_at_ms: bookmark.created_at_ms,
+        }
+    }
+}
+
+impl From<crate::linked_library::LinkedLibraryBookmark> for LegacyBookmark {
+    fn from(bookmark: crate::linked_library::LinkedLibraryBookmark) -> Self {
+        Self {
+            id: bookmark.id,
+            spine_index: bookmark.spine_index as u64,
+            page: bookmark.page as u64,
+            anchor_index: bookmark.anchor_index.map(|index| index as u64),
+            anchor_ratio: bookmark.anchor_ratio,
+            anchor_text_offset: bookmark.anchor_text_offset,
+            anchor_text_snippet: bookmark.anchor_text_snippet,
+            media_anchor: bookmark.media_anchor.map(LegacyMediaAnchorJson::from),
+            text: bookmark.text,
+            created_at_ms: bookmark.created_at_ms,
+        }
+    }
+}
+
+impl From<&crate::linked_library::LinkedLibraryNote> for LegacyNote {
+    fn from(note: &crate::linked_library::LinkedLibraryNote) -> Self {
+        Self {
+            id: note.id.clone(),
+            spine_index: note.spine_index as u64,
+            chapter_path: note.chapter_path.clone(),
+            start_text_offset: note.start_text_offset,
+            end_text_offset: note.end_text_offset,
+            start_text_snippet: note.start_text_snippet.clone(),
+            end_text_snippet: note.end_text_snippet.clone(),
+            selected_text: note.selected_text.clone(),
+            content: note.content.clone(),
+            created_at_ms: note.created_at_ms,
+            updated_at_ms: note.updated_at_ms,
+        }
+    }
+}
+
+impl From<crate::linked_library::LinkedLibraryNote> for LegacyNote {
+    fn from(note: crate::linked_library::LinkedLibraryNote) -> Self {
+        Self {
+            id: note.id,
+            spine_index: note.spine_index as u64,
+            chapter_path: note.chapter_path,
+            start_text_offset: note.start_text_offset,
+            end_text_offset: note.end_text_offset,
+            start_text_snippet: note.start_text_snippet,
+            end_text_snippet: note.end_text_snippet,
+            selected_text: note.selected_text,
+            content: note.content,
+            created_at_ms: note.created_at_ms,
+            updated_at_ms: note.updated_at_ms,
+        }
+    }
+}
+
+impl From<&crate::linked_library::LinkedLibraryRecord> for LegacyRecord {
+    fn from(record: &crate::linked_library::LinkedLibraryRecord) -> Self {
+        Self {
+            content_hash: record.content_hash.clone(),
+            title: record.title.clone(),
+            creator: record.creator.clone(),
+            language: record.language.clone(),
+            file_name: record.file_name.clone(),
+            added_at_ms: record.added_at_ms,
+            last_read_at_ms: record.last_read_at_ms,
+            spine_index: record.spine_index as u64,
+            page: record.page as u64,
+            progress_pct: f64::from(record.progress_pct),
+            anchor_index: record.anchor_index.map(|index| index as u64),
+            anchor_ratio: record.anchor_ratio,
+            anchor_text_offset: record.anchor_text_offset,
+            anchor_text_snippet: record.anchor_text_snippet.clone(),
+            media_anchor: record.media_anchor.as_ref().map(LegacyMediaAnchorJson::from),
+            bookmarks: record.bookmarks.iter().map(LegacyBookmark::from).collect(),
+            notes: record.notes.iter().map(LegacyNote::from).collect(),
+            is_new: record.is_new,
+        }
+    }
+}
+
+impl From<crate::linked_library::LinkedLibraryRecord> for LegacyRecord {
+    fn from(record: crate::linked_library::LinkedLibraryRecord) -> Self {
+        Self {
+            content_hash: record.content_hash,
+            title: record.title,
+            creator: record.creator,
+            language: record.language,
+            file_name: record.file_name,
+            added_at_ms: record.added_at_ms,
+            last_read_at_ms: record.last_read_at_ms,
+            spine_index: record.spine_index as u64,
+            page: record.page as u64,
+            progress_pct: f64::from(record.progress_pct),
+            anchor_index: record.anchor_index.map(|index| index as u64),
+            anchor_ratio: record.anchor_ratio,
+            anchor_text_offset: record.anchor_text_offset,
+            anchor_text_snippet: record.anchor_text_snippet,
+            media_anchor: record.media_anchor.map(LegacyMediaAnchorJson::from),
+            bookmarks: record.bookmarks.into_iter().map(LegacyBookmark::from).collect(),
+            notes: record.notes.into_iter().map(LegacyNote::from).collect(),
+            is_new: record.is_new,
+        }
+    }
+}
+
+pub(crate) trait IntoLegacyRecord {
+    fn to_legacy_record(&self) -> PortableResult<LegacyRecord>;
+}
+
+impl IntoLegacyRecord for LegacyRecord {
+    fn to_legacy_record(&self) -> PortableResult<LegacyRecord> {
+        Ok(self.clone())
+    }
+}
+
+impl IntoLegacyRecord for crate::linked_library::LinkedLibraryRecord {
+    fn to_legacy_record(&self) -> PortableResult<LegacyRecord> {
+        Ok(LegacyRecord::from(self))
+    }
+}
+
+impl IntoLegacyRecord for Value {
+    fn to_legacy_record(&self) -> PortableResult<LegacyRecord> {
+        serde_json::from_value::<LegacyRecord>(self.clone())
+            .map_err(|error| PortableError::invalid_data(format!("旧资料记录损坏：{error}")))
+    }
 }
 
 impl LegacyRecord {

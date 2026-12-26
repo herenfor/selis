@@ -1025,6 +1025,7 @@ impl AiStore {
             TaskTransition::Fail(error) => (Some(error.as_str()), false, current.progress),
             TaskTransition::Cancel => (Some("任务已取消"), true, current.progress),
             TaskTransition::Complete => (None, false, 1.0),
+            #[cfg(test)]
             _ => (current.error.as_deref(), current.cancel_requested, current.progress),
         };
         connection.execute(

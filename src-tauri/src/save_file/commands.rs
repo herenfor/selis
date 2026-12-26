@@ -1522,7 +1522,7 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let source = dir.join("incoming.epub");
         fs::write(&source, b"not an EPUB").unwrap();
-        let mut attachment = super::super::PreparedAttachment { content_hash:super::super::hex_digest(b"not an EPUB"), staging_path:source.clone(), bytes:11, sha256:String::new() };
+        let mut attachment = super::super::PreparedAttachment { content_hash:super::super::hex_digest(b"not an EPUB"), staging_path:source.clone(), bytes:11 };
         assert!(publish_attachment_binding(&attachment, &dir, &[]).is_err());
         assert!(!managed_book_path(&dir, &attachment.content_hash).unwrap().exists());
         let mut zip = zip::ZipWriter::new(fs::File::create(&source).unwrap());
@@ -1551,7 +1551,6 @@ mod tests {
             content_hash: super::super::hex_digest(bytes),
             staging_path: source.clone(),
             bytes: bytes.len() as u64,
-            sha256: super::super::hex_digest(bytes),
         };
 
         assert!(copy_attachment_exclusive(&attachment, &target).unwrap());
@@ -1582,7 +1581,6 @@ mod tests {
             content_hash: super::super::hex_digest(bytes),
             staging_path: source.clone(),
             bytes: bytes.len() as u64,
-            sha256: super::super::hex_digest(bytes),
         };
         fs::write(&target, b"existing user bytes").unwrap();
         assert_eq!(

@@ -193,6 +193,7 @@ pub(crate) fn read_bounded(
     )
 }
 
+#[cfg(test)]
 pub(crate) fn read_bounded_file(
     path: &std::path::Path,
     limit: u64,

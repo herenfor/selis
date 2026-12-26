@@ -347,6 +347,7 @@ impl LanSession {
         Self::new_inner(session_id, Some(token), Some(transfer_id), event_sink)
     }
 
+    #[cfg(test)]
     pub(crate) fn new_join(
         session_id: String,
         transfer_id: String,

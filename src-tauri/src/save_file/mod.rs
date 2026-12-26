@@ -89,6 +89,7 @@ impl SaveFileError {
         Self::new("cancelled", "任务已取消")
     }
 
+    #[cfg(not(target_os = "android"))]
     pub(crate) fn unsupported_platform(message: impl Into<String>) -> Self {
         Self::new("unsupported-platform", message)
     }
@@ -299,7 +300,6 @@ pub(crate) struct PreparedAttachment {
     pub content_hash: String,
     pub staging_path: PathBuf,
     pub bytes: u64,
-    pub sha256: String,
 }
 
 #[derive(Debug)]
