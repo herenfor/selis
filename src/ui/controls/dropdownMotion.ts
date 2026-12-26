@@ -268,13 +268,8 @@ export function useDropdownMorph(
       );
     }
 
-    const timelineNow = anims[0]?.timeline?.currentTime;
-    if (typeof timelineNow === "number" && Number.isFinite(timelineNow)) {
-      for (const anim of anims) {
-        anim.startTime = timelineNow;
-      }
-    }
-
+    // 让同一批 useLayoutEffect 内创建的 WAAPI 轨道在合成器首帧就绪时自然同相位起步，
+    // 不回填空闲 VSync 滞后的 `timeline.currentTime`（避免低频唤醒首帧跳变）。
     animsRef.current = anims;
 
     if (!closing) {

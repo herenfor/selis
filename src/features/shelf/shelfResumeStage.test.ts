@@ -159,9 +159,9 @@ describe("ShelfResumeStage 120Hz shared-element morph", () => {
 
       expect(stage.classList.contains("is-expanded")).toBe(true);
       expect(stage.dataset.morphing).toBe("expanding");
-      // Every animation shares synced timeline startTime
+      // All animations enter pending state together (never backdated to stale idle timeline.currentTime)
       expect(anims.length).toBeGreaterThanOrEqual(8);
-      expect(anims.every((a) => a.startTime === 500.5)).toBe(true);
+      expect(anims.every((a) => a.startTime === null)).toBe(true);
       // Both following siblings (nav AND book grid!) translate smoothly together
       expect(anims.some((a) => a.target === nav && String(a.frames[0].transform).includes("-94.00px"))).toBe(true);
       expect(anims.some((a) => a.target === grid && String(a.frames[0].transform).includes("-94.00px"))).toBe(true);
@@ -254,7 +254,7 @@ describe("ShelfResumeStage 120Hz shared-element morph", () => {
     }
   });
 
-  it("prewarms hidden pane, 3-slice caps, cover decode, and first flow siblings on idle and cancels immediately on tap", async () => {
+  it("prewarms both panes, 3-slice caps with real height, cover decode, and first flow siblings immediately on idle and re-warms on remount", async () => {
     vi.useFakeTimers();
     vi.stubGlobal("localStorage", {
       getItem: (k: string) => (k === "epub_shelf_resume_collapsed" ? "true" : null),
@@ -280,24 +280,28 @@ describe("ShelfResumeStage 120Hz shared-element morph", () => {
         ),
       );
       const stage = dom.container.querySelector(".shelf-resume-stage") as HTMLElement;
+      const capMid = stage.querySelector(".shelf-resume-cap-mid") as HTMLElement;
       const nav = dom.container.querySelector(".shelf-nav-rail") as HTMLElement;
       const grid = dom.container.querySelector(".shelf-book-grid") as HTMLElement;
+      setRect(stage, { left: 12, top: 160, width: 360, height: 68 });
       setRect(nav, { left: 0, top: 100, width: 360, height: 40 });
       setRect(grid, { left: 0, top: 150, width: 360, height: 400 });
       const { anims } = installAnimateMock(dom.container);
 
-      // Before idle delay, stage is not warming yet.
-      expect(stage.dataset.warming).toBeUndefined();
-
-      // Advance past idle delay -> warmup starts.
-      await vi.advanceTimersByTimeAsync(350);
+      // Immediate post-paint idle tick starts warmup without a 320ms dead window.
+      await vi.advanceTimersByTimeAsync(10);
       expect(stage.dataset.warming).toBe("true");
+      expect(capMid.style.height).toBe("44.00px");
+      expect(anims.some((a) => a.target === capMid)).toBe(true);
+      expect(anims.some((a) => a.target === stage.querySelector(".shelf-resume-cover-box"))).toBe(true);
+      expect(anims.some((a) => a.target === stage.querySelector(".shelf-resume-mini-cover"))).toBe(true);
       expect(anims.some((a) => a.target === nav)).toBe(true);
       expect(anims.some((a) => a.target === grid)).toBe(true);
 
-      // Advance through 2 rAFs + hold -> warmup completes and clears cleanly.
-      await vi.advanceTimersByTimeAsync(250);
+      // Advance through 2 rAFs + hold -> warmup completes and clears inline height cleanly.
+      await vi.advanceTimersByTimeAsync(200);
       expect(stage.dataset.warming).toBeUndefined();
+      expect(capMid.style.height).toBe("");
     } finally {
       gate.dispose();
       vi.useRealTimers();

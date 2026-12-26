@@ -625,6 +625,33 @@
   pointer-events: none;
 }
 
+/* 开启动效时常驻三段切片与核心共享元素合成层：避免首次与每次切换临时拆建 GPU 纹理、
+   重复光栅化整块书架网格，以及 PC WebView2 Dawn/Skia 管线冷编译掉帧。 */
+:where(:root:not([data-motion="reduced"])) .shelf-resume-cap {
+  display: block;
+  opacity: 0;
+}
+
+:root:not([data-motion="reduced"]) .shelf-resume-stage :is(
+  .shelf-resume-backdrop,
+  .shelf-resume-cap,
+  .shelf-resume-cover-box,
+  .shelf-resume-mini-cover,
+  .shelf-resume-title,
+  .shelf-resume-compact-title,
+  .shelf-resume-anchor-row,
+  .shelf-resume-compact-meta,
+  .shelf-btn-resume,
+  .shelf-resume-continue,
+  .shelf-resume-toggle-btn,
+  .shelf-resume-toggle-btn svg,
+  .shelf-resume-meta-row,
+  .shelf-resume-author,
+  .shelf-more-reading-dropdown
+) {
+  will-change: transform, opacity;
+}
+
 .shelf-resume-stage[data-morphing] .shelf-resume-backdrop {
   background: transparent;
   border: 0;
@@ -632,6 +659,7 @@
 
 .shelf-resume-stage[data-morphing] .shelf-resume-cap {
   display: block;
+  opacity: 1;
 }
 
 .shelf-resume-cap-top {
@@ -648,6 +676,7 @@
 
 .shelf-resume-cap-mid {
   top: var(--resume-cap-r, var(--r-md));
+  bottom: var(--resume-cap-r, var(--r-md));
   background: var(--resume-surface);
   border-left: 1px solid var(--resume-border);
   border-right: 1px solid var(--resume-border);
@@ -663,6 +692,25 @@
   border-top: 0;
   border-bottom-left-radius: inherit;
   border-bottom-right-radius: inherit;
+  will-change: transform;
+}
+
+/* 续读卡下方文档流兄弟常驻轻合成层，杜绝每次点击整块书架网格临时升层重光栅化；
+   仅匹配正常文档流兄弟，绝不触碰 position: fixed 弹层/底坞/索引轨，且拖拽时让位，
+   保证拖放目标卡片可正常抬升到模糊遮罩层之上。 */
+:root:not([data-motion="reduced"]) .shelf-view:not([data-dragging="true"]) .shelf-resume-stage ~ :is(
+  .shelf-letter-slip,
+  .shelf-nav-rail,
+  .shelf-folder-path-bar,
+  .shelf-folder-path-meta,
+  .shelf-folder-level-hint,
+  .shelf-filter-summary,
+  .shelf-library-banner,
+  .shelf-cloud-download-banner,
+  .shelf-level-page,
+  .shelf-table-view,
+  .shelf-empty
+) {
   will-change: transform;
 }
 
@@ -1230,6 +1278,8 @@
  * Level 3: 状态与分类胶囊轨 (Capsule Rail)
  * ========================================================================= */
 .shelf-nav-rail {
+  position: relative;
+  z-index: 6;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -4008,6 +4058,8 @@
 
 /* ER-0170：文件夹页的路径栏与下拉树。 */
 .shelf-folder-path-bar {
+  position: relative;
+  z-index: 5;
   min-width: 0;
   max-width: 100%;
   display: flex;

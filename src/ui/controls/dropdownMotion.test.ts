@@ -65,7 +65,7 @@ describe("useDropdownMorph (120Hz pure-GPU 3-slice dropdown)", () => {
     vi.restoreAllMocks();
   });
 
-  it("unfurls downward on open and folds back on close without clip-path, syncing startTime", async () => {
+  it("unfurls downward on open and folds back on close without clip-path or stale startTime backdating", async () => {
     const dom = createReactDomHarness();
     try {
       await dom.render(createElement(DropdownHarness, { open: false, closing: false }));
@@ -79,9 +79,9 @@ describe("useDropdownMorph (120Hz pure-GPU 3-slice dropdown)", () => {
 
       expect(surface.dataset.dropdownMorphing).toBe("opening");
       expect(anims.length).toBe(5);
-      // Zero clip-path across every animated frame (Android WebView safe).
+      // Zero clip-path and no forced startTime backdating across every animated frame.
       for (const a of anims) {
-        expect(a.startTime).toBe(240.25);
+        expect(a.startTime).toBeNull();
         for (const frame of a.frames) {
           expect(frame).not.toHaveProperty("clipPath");
         }
