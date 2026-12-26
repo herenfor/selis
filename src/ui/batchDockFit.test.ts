@@ -1,7 +1,9 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createElement, useRef } from "react";
 import { createReactDomHarness } from "../test/reactDomHarness";
-import { fitBatchDock, useBatchDockFit, type BatchDockFit } from "./batchDockFit";
+import { BATCH_DOCK_GUTTER, fitBatchDock, useBatchDockFit, type BatchDockFit } from "./batchDockFit";
 
 /** A dock whose width follows its data-fit, as the stylesheet makes it. */
 function dock(widths: Record<BatchDockFit, number>): HTMLElement {
@@ -86,5 +88,19 @@ describe("fitBatchDock", () => {
       Object.defineProperty(window, "innerWidth", { value: originalInnerWidth, configurable: true });
       await dom.dispose();
     }
+  });
+
+  it("clamps and wraps the compact dock inside the 640px desktop minWidth gutters when all 12 actions are active", () => {
+    // Measured on Windows WebView2 with 12 actions (tags + reading status + custom shelf + export + LAN + cloud).
+    const zh12 = { full: 1210, "no-info": 1098, compact: 752 };
+    const el = dock(zh12);
+    expect(fitBatchDock(el, 640)).toBe("compact");
+    expect(fitBatchDock(el, 1140)).toBe("no-info");
+    expect(fitBatchDock(el, 1280)).toBe("full");
+
+    const css = readFileSync(resolve(process.cwd(), "src/ui/shelfView/shelfBatchAndMenu.css"), "utf8");
+    expect(css).toContain(`max-width: calc(100vw - ${2 * BATCH_DOCK_GUTTER}px);`);
+    const actionsRule = css.slice(css.indexOf('.shelf-floating-batch-dock[data-fit="compact"] .shelf-floating-batch-actions'));
+    expect(actionsRule.slice(0, 200)).toContain("flex-wrap: wrap");
   });
 });

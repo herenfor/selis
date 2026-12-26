@@ -96,12 +96,19 @@
 /* 平板与窄窗口共用“图标在上、短字在下”。 */
 .app[data-touch-ui="true"]:not([data-layout="compact"]) .shelf-floating-batch-dock,
 .shelf-floating-batch-dock[data-fit="compact"] {
+  max-width: calc(100vw - 32px);
+  box-sizing: border-box;
   padding: 4px 4px 4px 18px;
   border-radius: var(--r-xl);
 }
 
 .app[data-touch-ui="true"]:not([data-layout="compact"]) .shelf-floating-batch-actions,
-.shelf-floating-batch-dock[data-fit="compact"] .shelf-floating-batch-actions { gap: 2px; }
+.shelf-floating-batch-dock[data-fit="compact"] .shelf-floating-batch-actions {
+  gap: 2px;
+  flex-wrap: wrap;
+  justify-content: center;
+  min-width: 0;
+}
 
 .app[data-touch-ui="true"]:not([data-layout="compact"]) .shelf-batch-action-btn,
 .shelf-floating-batch-dock[data-fit="compact"] .shelf-batch-action-btn {
