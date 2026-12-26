@@ -19,8 +19,14 @@ use crate::library_organization::{
     self, LibraryOrganization, OrganizationCommand, OrganizationEnvelope,
 };
 use crate::portable_state::{
-    Locator, LocatorTarget, MediaTag, PortableError, ShelfBookProjection, ShelfProjection,
+    code_point_count, normalized_code_point_count, valid_anchor_snippet, Locator, LocatorTarget,
+    MediaTag, PortableError, ShelfBookProjection, ShelfProjection,
+    MAX_NOTE_CONTENT_CODE_POINTS, MAX_NOTE_SELECTED_CODE_POINTS,
+    MAX_SAFE_COUNTER as MAX_ANCHOR_TEXT_OFFSET,
 };
+#[cfg(test)]
+use crate::portable_state::MAX_ANCHOR_SNIPPET_CODE_POINTS;
+pub(crate) use crate::portable_state::valid_content_hash;
 use serde::{
     Deserialize,
     Serialize,
@@ -81,7 +87,6 @@ pub(crate) use archive::native_archive_session;
 mod store;
 use store::*;
 pub(crate) use store::{
-    valid_content_hash,
     library_root,
     kindle_temp_root,
     load_bindings,
@@ -109,7 +114,6 @@ pub(crate) fn with_binding_lock<T>(
 use import::*;
 #[cfg(target_os = "android")]
 pub(crate) use import::ensure_import_idle;
-#[allow(unused_imports)]
 pub(crate) use import::{
     new_staging_path,
     stream_restricted_reader_to_staging,
@@ -261,10 +265,6 @@ const MAX_THUMBNAIL_BYTES: usize = 5 * 1024 * 1024;
 const MAX_XML_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_COVER_BYTES: u64 = 32 * 1024 * 1024;
 const THUMBNAIL_ACCESS_WRITE_INTERVAL_MS: u64 = 60 * 60 * 1000;
-const MAX_ANCHOR_SNIPPET_CODE_POINTS: usize = 32;
-const MAX_ANCHOR_TEXT_OFFSET: u64 = 9_007_199_254_740_991;
-const MAX_NOTE_SELECTED_CODE_POINTS: usize = 4_096;
-const MAX_NOTE_CONTENT_CODE_POINTS: usize = 10_000;
 static TEMP_FILE_NONCE: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Default)]
@@ -372,12 +372,14 @@ struct ImportJob {
 /// staging file created by this batch. Drop order is explicit: staging files
 /// are removed first, then the active slot is released. This also runs on a
 /// worker unwind, so a panic cannot leave the batch permanently busy.
+#[cfg(target_os = "android")]
 struct ImportTaskGuard {
     app: AppHandle,
     job: Arc<ImportJob>,
     staging_paths: Vec<PathBuf>,
 }
 
+#[cfg(target_os = "android")]
 impl ImportTaskGuard {
     fn new(app: AppHandle, job: Arc<ImportJob>) -> Self {
         Self {
@@ -392,6 +394,7 @@ impl ImportTaskGuard {
     }
 }
 
+#[cfg(target_os = "android")]
 impl Drop for ImportTaskGuard {
     fn drop(&mut self) {
         for path in self.staging_paths.drain(..) {
@@ -762,7 +765,7 @@ impl NativeImportError {
         }
     }
 
-    #[cfg_attr(target_os = "android", allow(dead_code))]
+    #[cfg(not(target_os = "android"))]
     fn unsupported_platform() -> Self {
         Self {
             code: "unsupported_platform".to_string(),
@@ -771,6 +774,7 @@ impl NativeImportError {
         }
     }
 
+    #[cfg(target_os = "android")]
     fn busy() -> Self {
         Self {
             code: "busy".to_string(),
@@ -779,6 +783,7 @@ impl NativeImportError {
         }
     }
 
+    #[cfg(any(target_os = "android", test))]
     fn storage_error(message: impl Into<String>) -> Self {
         Self {
             code: "storage_error".to_string(),
@@ -953,6 +958,28 @@ pub(crate) enum PrepareError {
     },
 }
 
+impl std::fmt::Display for PrepareError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Cancelled {
+                content_hash: Some(hash),
+            } => write!(f, "导入已取消 ({hash})"),
+            Self::Cancelled { content_hash: None } => f.write_str("导入已取消"),
+            Self::Failed {
+                content_hash: Some(hash),
+                message,
+            } => write!(f, "{message} ({hash})"),
+            Self::Failed {
+                content_hash: None,
+                message,
+            } => f.write_str(message),
+        }
+    }
+}
+
+impl std::error::Error for PrepareError {}
+
+#[cfg(any(target_os = "android", test))]
 #[derive(Debug)]
 struct PreparedDocument {
     input_index: usize,
@@ -962,6 +989,7 @@ struct PreparedDocument {
     metadata: ImportedMetadata,
 }
 
+#[cfg(any(target_os = "android", test))]
 #[derive(Debug)]
 enum PreparedItem {
     Ready(PreparedDocument),
@@ -979,7 +1007,9 @@ enum PreparedItem {
 #[derive(Debug, Default)]
 struct PublishOutcome {
     catalog: Vec<crate::book_catalog::MetadataRow>,
+    #[cfg(any(target_os = "android", test))]
     statuses: HashMap<String, String>,
+    #[cfg(any(target_os = "android", test))]
     failures: HashMap<String, String>,
     bindings_changed: bool,
     records_changed: bool,

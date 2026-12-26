@@ -46,62 +46,9 @@ pub(super) fn load_or_init_organization_at(path: &Path) -> Result<OrganizationEn
     }
 }
 
-/// 16 字节系统随机数的 UUID v4 小写规范形式；本机身份只在这里产生。
+/// 16 字节系统随机数的 UUID v4 小写规范形式；复用 portable_state 统一实现。
 pub(super) fn random_uuid_v4() -> Result<String, String> {
-    let mut bytes = [0_u8; 16];
-    fill_random_bytes(&mut bytes)?;
-    bytes[6] = (bytes[6] & 0x0f) | 0x40;
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    let mut value = String::with_capacity(36);
-    for (index, byte) in bytes.iter().enumerate() {
-        if matches!(index, 4 | 6 | 8 | 10) {
-            value.push('-');
-        }
-        value.push_str(&format!("{byte:02x}"));
-    }
-    Ok(value)
-}
-
-#[cfg(unix)]
-pub(super) fn fill_random_bytes(buffer: &mut [u8]) -> Result<(), String> {
-    let mut source =
-        File::open("/dev/urandom").map_err(|error| format!("无法读取系统随机数：{error}"))?;
-    source
-        .read_exact(buffer)
-        .map_err(|error| format!("无法读取系统随机数：{error}"))
-}
-
-#[cfg(windows)]
-pub(super) fn fill_random_bytes(buffer: &mut [u8]) -> Result<(), String> {
-    #[link(name = "bcrypt")]
-    unsafe extern "system" {
-        fn BCryptGenRandom(
-            algorithm: *mut core::ffi::c_void,
-            buffer: *mut u8,
-            length: u32,
-            flags: u32,
-        ) -> i32;
-    }
-    const BCRYPT_USE_SYSTEM_PREFERRED_RNG: u32 = 0x0000_0002;
-    // SAFETY: the buffer is a valid writable slice for `length` bytes.
-    let status = unsafe {
-        BCryptGenRandom(
-            std::ptr::null_mut(),
-            buffer.as_mut_ptr(),
-            buffer.len() as u32,
-            BCRYPT_USE_SYSTEM_PREFERRED_RNG,
-        )
-    };
-    if status == 0 {
-        Ok(())
-    } else {
-        Err(format!("无法取得系统随机数：NTSTATUS {status:#x}"))
-    }
-}
-
-#[cfg(not(any(unix, windows)))]
-pub(super) fn fill_random_bytes(_buffer: &mut [u8]) -> Result<(), String> {
-    Err("当前平台没有可用的系统随机数来源".into())
+    crate::portable_state::random_uuid_v4().map_err(|error| error.message)
 }
 
 pub(super) fn get_organization_state(app: &AppHandle) -> Result<LibraryOrganization, String> {

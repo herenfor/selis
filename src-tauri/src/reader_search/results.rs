@@ -37,19 +37,50 @@ pub(crate) struct WindowRow {
     target: Option<super::target::Target>,
 }
 
-pub(super) fn excerpts(text: &str, rows: Vec<Row>, include_target: bool) -> Vec<WindowRow> {
-    let units: Vec<_> = text.encode_utf16().collect();
+fn span_envelope(ranges: &[Span]) -> Option<(u32, u32)> {
+    let mut iter = ranges.iter();
+    let &[mut start, mut end] = iter.next()?;
+    if start > end {
+        return None;
+    }
+    for &[a, b] in iter {
+        if a > b {
+            return None;
+        }
+        start = start.min(a);
+        end = end.max(b);
+    }
+    Some((start, end))
+}
+
+pub(super) fn excerpts(chapter: &Chapter, rows: Vec<Row>, include_target: bool) -> Vec<WindowRow> {
+    if rows.is_empty() {
+        return Vec::new();
+    }
+    excerpts_from_units(chapter.utf16_units(), rows, include_target)
+}
+
+fn excerpts_from_units(units: &[u16], rows: Vec<Row>, include_target: bool) -> Vec<WindowRow> {
     rows.into_iter()
-        .map(|hit| {
-            let start = hit.ranges.iter().map(|r| r[0]).min().unwrap() as usize;
-            let end = hit.ranges.iter().map(|r| r[1]).max().unwrap() as usize;
-            let context = units[start.saturating_sub(48)..(end + 96).min(units.len())].to_vec();
-            let target = include_target.then(|| super::target::resolve(&units, &hit.ranges));
-            WindowRow {
+        .filter_map(|hit| {
+            let (start, end) = span_envelope(&hit.ranges)?;
+            let (start, end) = (start as usize, end as usize);
+            if end > units.len() {
+                return None;
+            }
+            let context_start = start.saturating_sub(48);
+            let context_end = end.saturating_add(96).min(units.len());
+            let context = units.get(context_start..context_end)?.to_vec();
+            let target = if include_target {
+                Some(super::target::resolve(units, &hit.ranges)?)
+            } else {
+                None
+            };
+            Some(WindowRow {
                 hit,
                 context,
                 target,
-            }
+            })
         })
         .collect()
 }
@@ -86,10 +117,17 @@ impl Matches {
             return Self::Phrase(Vec::new());
         }
         let map = chapter.raw_byte_spans();
-        let raw = |start: usize, end: usize| [map[start][0], map[end - 1][1]];
+        let raw = |start: usize, end: usize| -> Option<Span> {
+            if start >= end {
+                return None;
+            }
+            Some([map.get(start)?[0], map.get(end - 1)?[1]])
+        };
         let mut spans = Vec::new();
         for start in phrases {
-            let span = raw(start, start + phrase.needle().len());
+            let Some(span) = raw(start, start + phrase.needle().len()) else {
+                continue;
+            };
             if spans.last() != Some(&span) {
                 spans.push(span);
             }
@@ -112,9 +150,14 @@ impl Matches {
             })
             .collect();
         for block in blocks {
-            let ranges: Vec<_> = block.into_iter().map(|(a, b)| raw(a, b)).collect();
-            let start = ranges.iter().map(|r| r[0]).min().unwrap();
-            let end = ranges.iter().map(|r| r[1]).max().unwrap();
+            let Some(ranges): Option<Vec<_>> =
+                block.into_iter().map(|(a, b)| raw(a, b)).collect()
+            else {
+                continue;
+            };
+            let Some((start, end)) = span_envelope(&ranges) else {
+                continue;
+            };
             if seen.insert([start, end]) {
                 rows.push((
                     start,
@@ -223,12 +266,99 @@ mod tests {
         assert_eq!(hits.window(0, 1)[0].ranges, vec![[3, 4]]);
         assert_eq!(hits.window(2, 128)[0].ranges, vec![[7, 8]]);
         assert!(hits.window(3, 1).is_empty());
-        let rows = excerpts(&chapter.text, hits.window(2, 1), true);
+        let rows = excerpts(&chapter, hits.window(2, 1), true);
         assert_eq!(String::from_utf16(&rows[0].context).unwrap(), "😀字ﬃ f f");
         let target = serde_json::to_value(&rows[0]).unwrap();
         assert_eq!(target["target"]["textOffset"], 4);
         assert_eq!(target["target"]["textHits"][0]["exactText"], "f");
         assert_eq!(target["target"]["before"], "😀字ﬃf");
+    }
+
+    #[test]
+    fn reuses_chapter_utf16_buffer_across_multi_hit_cjk_and_surrogate_windows() {
+        let prefix = "😀测".repeat(20); // 0..60: [3n..3n+2]="😀", [3n+2..3n+3]="测"
+        let suffix = "🧪文".repeat(40); // 68..188: [68+3m..68+3m+2]="🧪", [68+3m+2..68+3m+3]="文"
+        let xml = format!(
+            "<body><p>{prefix}<ruby>字<rt>かんじ</rt></ruby>线索😀线索甲{suffix}</p><p>第二段𠀋线索末</p></body>"
+        );
+        let chapter = Chapter::parse(xml.as_bytes()).unwrap();
+        let hits = Matches::build(&chapter, &Finder::new("线索"), &[]);
+        assert_eq!(hits.len(), 3);
+        assert!(!chapter.has_cached_utf16());
+
+        assert!(excerpts(&chapter, Vec::new(), false).is_empty());
+        assert!(!chapter.has_cached_utf16());
+
+        let first_window = excerpts(&chapter, hits.window(0, 2), false);
+        assert!(chapter.has_cached_utf16());
+        let cached_ptr = chapter.utf16_units().as_ptr();
+        let cached_len = chapter.utf16_units().len();
+        assert_eq!(first_window.len(), 2);
+        // Hit 0 is [61, 63], so context [13..159] splits both leading "😀" (12..14) and trailing "🧪" (158..160).
+        assert_eq!(first_window[0].hit.ranges, vec![[61, 63]]);
+        assert!(String::from_utf16(&first_window[0].context).is_err());
+        assert!(String::from_utf16_lossy(&first_window[0].context).contains("字线索😀线索甲"));
+        // Hit 1 is [65, 67], so context [17..163] aligns cleanly on "测" (17) and after "🧪" (163).
+        assert_eq!(first_window[1].hit.ranges, vec![[65, 67]]);
+        assert!(String::from_utf16(&first_window[1].context).unwrap().contains("字线索😀线索甲"));
+
+        let second_window = excerpts(&chapter, hits.window(2, 1), true);
+        assert_eq!(chapter.utf16_units().as_ptr(), cached_ptr);
+        assert_eq!(chapter.utf16_units().len(), cached_len);
+        assert_eq!(second_window.len(), 1);
+        let target_json = serde_json::to_value(&second_window[0]).unwrap();
+        assert_eq!(target_json["target"]["matchedText"], "线索");
+        assert_eq!(target_json["target"]["textHits"][0]["exactText"], "线索");
+        assert_eq!(target_json["target"]["after"], "末");
+    }
+
+    #[test]
+    fn malformed_ranges_and_empty_needles_never_panic() {
+        let chapter = Chapter::parse("<p>😀漢字末</p>".as_bytes()).unwrap();
+        let units = chapter.utf16_units();
+        assert_eq!(units.len(), 5); // 😀 (2) + 漢 (1) + 字 (1) + 末 (1)
+
+        let bad_rows = vec![
+            Row {
+                ranges: Vec::new(),
+                keywords: false,
+            },
+            Row {
+                ranges: vec![[3, 2]],
+                keywords: false,
+            },
+            Row {
+                ranges: vec![[0, 6]],
+                keywords: false,
+            },
+            Row {
+                ranges: vec![[u32::MAX - 1, u32::MAX]],
+                keywords: false,
+            },
+            // Surrogate-splitting range [1, 2] rejected when resolving scalar targets:
+            Row {
+                ranges: vec![[1, 2]],
+                keywords: false,
+            },
+            // Valid CJK range [2, 4] ("漢字") succeeds alongside invalid rows:
+            Row {
+                ranges: vec![[2, 4]],
+                keywords: false,
+            },
+        ];
+        let valid = excerpts(&chapter, bad_rows, true);
+        assert_eq!(valid.len(), 1);
+        assert_eq!(valid[0].hit.ranges, vec![[2, 4]]);
+        let serialized = serde_json::to_value(&valid[0]).unwrap();
+        assert_eq!(serialized["target"]["matchedText"], "漢字");
+
+        // Empty needles in Matches::build return empty matches instead of underflowing end - 1.
+        let empty_hits = Matches::build(
+            &chapter,
+            &Finder::new(""),
+            &[Finder::new(""), Finder::new("字")],
+        );
+        assert_eq!(empty_hits.len(), 0);
     }
 
     #[test]
