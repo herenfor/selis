@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   BANGUMI_COMMENT_MAX_CHARS,
@@ -33,14 +33,60 @@ import {
   type BangumiBookItem,
   type BangumiConfigDto,
 } from "../../platform/bangumi";
-import { Switch } from "../../ui/controls";
+import { InfoTip, Segmented, Select, Switch } from "../../ui/controls";
 import type { PlainMessageKey } from "../../ui/localization/core";
 import { useUiText } from "../../ui/localization/UiLanguageProvider";
-import { CloseIcon, PlusIcon, ShareIcon, StarIcon } from "../../ui/readerIcons";
+import { CloseIcon, DownloadIcon, PlusIcon, SearchIcon, ShareIcon, StarIcon, TrashIcon } from "../../ui/readerIcons";
 import { useDismissLayer } from "../../ui/useDismissLayer";
 import { bangumiErrorText } from "./bangumiErrors";
 import { RadarChartSvg } from "./RadarChartSvg";
 import "./bookReview.css";
+
+function ExternalLinkIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg className="reader-svg-icon" viewBox="0 0 20 20" width={size} height={size} fill="none"
+      stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M11 4h5v5M16 4l-7.5 7.5M14.5 11.5V15a1 1 0 0 1-1 1h-8a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1H9" />
+    </svg>
+  );
+}
+
+function UploadIcon({ size = 15 }: { size?: number }) {
+  return (
+    <svg className="reader-svg-icon" viewBox="0 0 20 20" width={size} height={size} fill="none"
+      stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M10 12.5V3M6.5 6.5L10 3l3.5 3.5M4.5 11.5v4.5h11v-4.5" />
+    </svg>
+  );
+}
+
+function parseTagDraft(raw: string): string[] {
+  return raw
+    .split(/[,，、;；\s]+/)
+    .map((part) => part.trim().replace(/^#+/, "").trim())
+    .filter((part) => part.length > 0)
+    .map((part) => Array.from(part).slice(0, 32).join(""));
+}
+
+function useAutoGrowTextarea(
+  ref: React.RefObject<HTMLTextAreaElement | null>,
+  value: string,
+  open: boolean,
+  minPx: number,
+  maxPx: number,
+) {
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!open || !el) return;
+    el.style.height = "auto";
+    const measured = el.scrollHeight;
+    if (measured > 0) {
+      el.style.height = `${Math.max(minPx, Math.min(maxPx, measured))}px`;
+    } else {
+      el.style.height = `${minPx}px`;
+    }
+  }, [ref, value, open, minPx, maxPx]);
+}
 
 export interface BookReviewDialogProps {
   open: boolean;
@@ -113,6 +159,11 @@ export function BookReviewDialog({
 
   const [saving, setSaving] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
+  const commentTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const quoteTextareaRef = useRef<HTMLTextAreaElement>(null);
+
+  useAutoGrowTextarea(commentTextareaRef, comment, open, 118, 340);
+  useAutoGrowTextarea(quoteTextareaRef, featuredQuote, open, 62, 160);
 
   const buildPresetDimensions = useCallback(
     (id: ReviewPresetId): BookReviewDimension[] => {
@@ -224,13 +275,23 @@ export function BookReviewDialog({
   };
 
   const addTag = () => {
-    const cleaned = tagDraft.trim();
-    if (!cleaned || tags.length >= MAX_REVIEW_TAGS) return;
-    if (tags.some((item) => item.toLowerCase() === cleaned.toLowerCase())) {
+    const parsed = parseTagDraft(tagDraft);
+    if (parsed.length === 0 || tags.length >= MAX_REVIEW_TAGS) {
       setTagDraft("");
       return;
     }
-    setTags((prev) => [...prev, cleaned]);
+    setTags((prev) => {
+      const next = [...prev];
+      const seen = new Set(prev.map((item) => item.toLowerCase()));
+      for (const candidate of parsed) {
+        if (next.length >= MAX_REVIEW_TAGS) break;
+        const lower = candidate.toLowerCase();
+        if (seen.has(lower)) continue;
+        seen.add(lower);
+        next.push(candidate);
+      }
+      return next;
+    });
     setTagDraft("");
   };
 
@@ -463,451 +524,500 @@ export function BookReviewDialog({
         </header>
 
         <div className="book-review-body">
-          {/* 1. Bangumi 1..10 Score Selector */}
-          <section className="book-review-section">
-            <div className="book-review-section-head">
-              <strong>{t("bookReview.score.label")}</strong>
-              <div className="book-review-score-readout">
-                {rating !== undefined && (
-                  <span className="book-review-score-num">
-                    <StarIcon size={14} filled />
-                    {t("bookReview.score.outOf", { score: rating })}
-                  </span>
-                )}
-                <span className={`book-review-verdict${rating !== undefined ? " is-rated" : ""}`}>
-                  {verdictLabel}
-                </span>
-                {rating !== undefined && (
-                  <button
-                    type="button"
-                    className="book-review-link-btn"
-                    onClick={() => setRating(undefined)}
-                  >
-                    {t("bookReview.score.clear")}
-                  </button>
-                )}
-              </div>
-            </div>
-            <div className="book-review-score-grid" role="group" aria-label={t("bookReview.score.label")}>
-              {SCORES.map((score) => (
-                <button
-                  key={score}
-                  type="button"
-                  className={`book-review-score-btn${rating === score ? " is-active" : ""}${rating !== undefined && score < rating ? " is-filled" : ""}`}
-                  aria-pressed={rating === score}
-                  onClick={() => setRating((prev) => (prev === score ? undefined : score))}
-                >
-                  {score}
-                </button>
-              ))}
-            </div>
-          </section>
-
-          {/* 2. Review Text */}
-          <section className="book-review-section">
-            <div className="book-review-section-head">
-              <label htmlFor="book-review-comment-input">
-                <strong>{t("bookReview.comment.label")}</strong>
-              </label>
-              <span className="book-review-meta">
-                {t("bookReview.comment.count", { count: commentCount, max: MAX_REVIEW_COMMENT_CHARS })}
-              </span>
-            </div>
-            <textarea
-              id="book-review-comment-input"
-              className="book-review-textarea"
-              rows={4}
-              value={comment}
-              maxLength={MAX_REVIEW_COMMENT_CHARS}
-              placeholder={t("bookReview.comment.placeholder")}
-              onChange={(event) => setComment(event.target.value)}
-            />
-            {bangumiLink && commentCount > BANGUMI_COMMENT_MAX_CHARS && (
-              <p className="book-review-hint">{t("bookReview.comment.bangumiHint")}</p>
-            )}
-          </section>
-
-          {/* 3. Multi-Dimension Radar Chart */}
-          <section className="book-review-section">
-            <div className="book-review-section-head">
-              <div className="book-review-inline-meta">
-                <strong>{t("bookReview.dimensions.title")}</strong>
-                {dimAverage !== null && (
-                  <span className="book-review-pill">
-                    {t("bookReview.dimensions.avg", { avg: dimAverage })}
-                  </span>
-                )}
-              </div>
-              <Switch
-                checked={radarEnabled}
-                label={t("bookReview.dimensions.enable")}
-                onChange={toggleRadar}
-              />
-            </div>
-
-            {radarEnabled && (
-              <div className="book-review-radar-box">
-                <div className="book-review-presets" role="group" aria-label={t("bookReview.dimensions.preset")}>
-                  {REVIEW_DIMENSION_PRESETS.map((preset) => (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      className={`book-review-chip${presetId === preset.id ? " is-active" : ""}`}
-                      onClick={() => applyPreset(preset.id)}
-                    >
-                      {t(`bookReview.dimensions.preset.${preset.id}` as PlainMessageKey)}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="book-review-radar-layout">
-                  <div className="book-review-radar-canvas">
-                    <RadarChartSvg
-                      dimensions={dimensions}
-                      size={220}
-                      onChangeScore={updateDimensionScore}
-                    />
-                  </div>
-                  <div className="book-review-dim-list">
-                    {dimensions.map((dim) => (
-                      <div key={dim.id} className="book-review-dim-row">
-                        <input
-                          type="text"
-                          className="book-review-dim-name"
-                          value={dim.label}
-                          maxLength={24}
-                          placeholder={t("bookReview.dimensions.namePlaceholder")}
-                          aria-label={t("bookReview.dimensions.namePlaceholder")}
-                          onChange={(event) => updateDimensionLabel(dim.id, event.target.value)}
-                        />
-                        <input
-                          type="range"
-                          className="book-review-dim-slider"
-                          min={1}
-                          max={10}
-                          step={1}
-                          value={dim.score}
-                          aria-label={dim.label}
-                          onChange={(event) => updateDimensionScore(dim.id, Number(event.target.value))}
-                        />
-                        <span className="book-review-dim-val">{dim.score}</span>
-                        <button
-                          type="button"
-                          className="ui-quiet-btn book-review-dim-del"
-                          aria-label={t("bookReview.dimensions.remove")}
-                          disabled={dimensions.length <= MIN_REVIEW_DIMENSIONS}
-                          onClick={() => removeDimension(dim.id)}
-                        >
-                          <CloseIcon size={12} />
-                        </button>
-                      </div>
-                    ))}
-                    <div className="book-review-dim-foot">
-                      <span className="book-review-meta">{t("bookReview.dimensions.limitHint")}</span>
-                      {dimensions.length < MAX_REVIEW_DIMENSIONS && (
-                        <button type="button" className="ui-btn" onClick={addDimension}>
-                          <PlusIcon size={13} />
-                          <span>{t("bookReview.dimensions.add")}</span>
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )}
-          </section>
-
-          {/* 4. Tags */}
-          <section className="book-review-section">
-            <div className="book-review-section-head">
-              <strong>{t("bookReview.tags.label")}</strong>
-              <span className="book-review-meta">{`${tags.length} / ${MAX_REVIEW_TAGS}`}</span>
-            </div>
-            <div className="book-review-tag-input-row">
-              <input
-                type="text"
-                value={tagDraft}
-                maxLength={32}
-                placeholder={t("bookReview.tags.placeholder")}
-                disabled={tags.length >= MAX_REVIEW_TAGS}
-                onChange={(event) => setTagDraft(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") {
-                    event.preventDefault();
-                    addTag();
-                  }
-                }}
-              />
-              <button
-                type="button"
-                className="ui-btn"
-                disabled={!tagDraft.trim() || tags.length >= MAX_REVIEW_TAGS}
-                onClick={addTag}
-              >
-                {t("bookReview.tags.add")}
-              </button>
-            </div>
-            {tags.length > 0 && (
-              <div className="book-review-tag-list">
-                {tags.map((tag) => (
-                  <span key={tag} className="book-review-tag">
-                    <span>#{tag}</span>
-                    <button
-                      type="button"
-                      aria-label={t("bookReview.tags.remove", { tag })}
-                      onClick={() => removeTag(tag)}
-                    >
-                      <CloseIcon size={11} />
-                    </button>
-                  </span>
-                ))}
-              </div>
-            )}
-          </section>
-
-          {/* 5. Featured Excerpt Quote for Share Card */}
-          <section className="book-review-section">
-            <div className="book-review-section-head">
-              <label htmlFor="book-review-quote-input">
-                <strong>{t("bookReview.quote.label")}</strong>
-              </label>
-              {noteChoices.length > 0 && (
-                <select
-                  className="book-review-note-select"
-                  aria-label={t("bookReview.quote.pickFromNotes")}
-                  value={featuredNoteId}
-                  onChange={(event) => {
-                    const id = event.target.value;
-                    setFeaturedNoteId(id);
-                    if (!id) {
-                      setFeaturedQuote("");
-                    } else {
-                      const picked = noteChoices.find((n) => n.id === id);
-                      if (picked) setFeaturedQuote(picked.selectedText.trim().slice(0, MAX_REVIEW_QUOTE_CHARS));
-                    }
-                  }}
-                >
-                  <option value="">{t("bookReview.quote.pickFromNotes")}</option>
-                  {noteChoices.map((note) => {
-                    const preview = note.selectedText.trim().replace(/\s+/g, " ").slice(0, 36);
-                    return (
-                      <option key={note.id} value={note.id}>
-                        {preview}
-                      </option>
-                    );
-                  })}
-                </select>
-              )}
-            </div>
-            <textarea
-              id="book-review-quote-input"
-              className="book-review-textarea is-compact"
-              rows={2}
-              value={featuredQuote}
-              maxLength={MAX_REVIEW_QUOTE_CHARS}
-              placeholder={t("bookReview.quote.placeholder")}
-              onChange={(event) => {
-                setFeaturedQuote(event.target.value);
-                setFeaturedNoteId("");
-              }}
-            />
-          </section>
-
-          {/* 6. Bangumi Sync Section */}
-          {bangumiSupported && (
-            <section className="book-review-section book-review-bgm-section">
+          <div className="book-review-col-main">
+            {/* 1. Bangumi 1..10 Score Selector */}
+            <section className="book-review-section">
               <div className="book-review-section-head">
-                <strong>{t("bookReview.bangumi.panel.title")}</strong>
-                {bangumiLink && (
-                  <div className="book-review-inline-actions">
+                <strong>{t("bookReview.score.label")}</strong>
+                <div className="book-review-score-readout">
+                  {rating !== undefined && (
+                    <span className="book-review-score-num">
+                      <StarIcon size={14} filled />
+                      {t("bookReview.score.outOf", { score: rating })}
+                    </span>
+                  )}
+                  <span className={`book-review-verdict${rating !== undefined ? " is-rated" : ""}`}>
+                    {verdictLabel}
+                  </span>
+                  {rating !== undefined && (
                     <button
                       type="button"
-                      className="book-review-link-btn"
-                      onClick={() => setSearchOpen((prev) => !prev)}
+                      className="ui-quiet-btn book-review-clear-score"
+                      aria-label={t("bookReview.score.clear")}
+                      title={t("bookReview.score.clear")}
+                      onClick={() => setRating(undefined)}
                     >
-                      {t("bookReview.bangumi.panel.changeSubject")}
+                      <CloseIcon size={12} />
                     </button>
-                    <button
-                      type="button"
-                      className="book-review-link-btn is-danger"
-                      onClick={() => {
-                        setBangumiLink(undefined);
-                        setBgmNotice(null);
-                      }}
-                    >
-                      {t("bookReview.bangumi.panel.unbind")}
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              {bangumiLink && (
-                <div className="book-review-bgm-linked">
-                  <div className="book-review-bgm-linked-head">
-                    <div className="book-review-bgm-linked-title">
-                      <strong>{bangumiLink.subjectNameCn || bangumiLink.subjectName}</strong>
-                      <span>{`#${bangumiLink.subjectId}`}</span>
-                    </div>
-                    <button
-                      type="button"
-                      className="book-review-link-btn"
-                      onClick={() => {
-                        const url = `https://bgm.tv/subject/${bangumiLink.subjectId}`;
-                        void openUrl(url).catch(() => window.open(url, "_blank", "noopener,noreferrer"));
-                      }}
-                    >
-                      {t("bookReview.bangumi.panel.openWeb")}
-                    </button>
-                  </div>
-
-                  <div className="book-review-bgm-statuses" role="group" aria-label={t("bookReview.bangumi.panel.statusLabel")}>
-                    {COLLECTION_TYPES.map((ct) => (
-                      <button
-                        key={ct}
-                        type="button"
-                        className={`book-review-chip${collectionType === ct ? " is-active" : ""}`}
-                        onClick={() => setCollectionType(ct)}
-                      >
-                        {t(`bookReview.bangumi.panel.status.${ct}` as PlainMessageKey)}
-                      </button>
-                    ))}
-                  </div>
-
-                  <div className="book-review-bgm-options">
-                    <label className="book-review-checkbox">
-                      <input
-                        type="checkbox"
-                        checked={bangumiPrivate}
-                        onChange={(event) => setBangumiPrivate(event.target.checked)}
-                      />
-                      <span>{t("bookReview.bangumi.panel.private")}</span>
-                    </label>
-                    {radarEnabled && dimensions.length >= MIN_REVIEW_DIMENSIONS && (
-                      <label className="book-review-checkbox">
-                        <input
-                          type="checkbox"
-                          checked={appendDimsToBgm}
-                          onChange={(event) => setAppendDimsToBgm(event.target.checked)}
-                        />
-                        <span>{t("bookReview.bangumi.panel.appendDims")}</span>
-                      </label>
-                    )}
-                  </div>
-
-                  {bgmConfig?.connected ? (
-                    <div className="book-review-bgm-actions">
-                      <button
-                        type="button"
-                        className="ui-btn"
-                        disabled={bgmBusy !== null || saving}
-                        onClick={() => void handlePullBangumi()}
-                      >
-                        {bgmBusy === "pull"
-                          ? t("bookReview.bangumi.panel.pulling")
-                          : t("bookReview.bangumi.panel.pull")}
-                      </button>
-                      <button
-                        type="button"
-                        className="ui-btn is-primary"
-                        disabled={bgmBusy !== null || saving}
-                        onClick={() => void handlePushBangumi()}
-                      >
-                        {bgmBusy === "push"
-                          ? t("bookReview.bangumi.panel.pushing")
-                          : t("bookReview.bangumi.panel.push")}
-                      </button>
-                      {bangumiLink.lastSyncedAtMs && (
-                        <span className="book-review-meta">
-                          {t("bookReview.bangumi.panel.syncedAt", {
-                            time: formatSyncTime(bangumiLink.lastSyncedAtMs),
-                          })}
-                        </span>
-                      )}
-                    </div>
-                  ) : (
-                    <p className="book-review-hint">{t("bookReview.bangumi.panel.notConnectedHint")}</p>
                   )}
                 </div>
-              )}
+              </div>
+              <div className="book-review-score-grid" role="group" aria-label={t("bookReview.score.label")}>
+                {SCORES.map((score) => (
+                  <button
+                    key={score}
+                    type="button"
+                    className={`book-review-score-btn${rating === score ? " is-active" : ""}${rating !== undefined && score < rating ? " is-filled" : ""}`}
+                    aria-pressed={rating === score}
+                    onClick={() => setRating((prev) => (prev === score ? undefined : score))}
+                  >
+                    {score}
+                  </button>
+                ))}
+              </div>
+            </section>
 
-              {(!bangumiLink || searchOpen) && (
-                <div className="book-review-bgm-search">
-                  <div className="book-review-tag-input-row">
-                    <input
-                      type="search"
-                      value={searchQuery}
-                      placeholder={t("bookReview.bangumi.panel.searchPlaceholder")}
-                      disabled={bgmBusy !== null}
-                      onChange={(event) => setSearchQuery(event.target.value)}
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter") {
-                          event.preventDefault();
-                          void handleSearchBangumi();
+            {/* 2. Review Text */}
+            <section className="book-review-section book-review-writing-section">
+              <div className="book-review-section-head">
+                <div className="book-review-section-title">
+                  <label htmlFor="book-review-comment-input">
+                    <strong>{t("bookReview.comment.label")}</strong>
+                  </label>
+                  {bangumiLink && (
+                    <InfoTip text={t("bookReview.comment.bangumiHint")} size={14} />
+                  )}
+                </div>
+                <span className={`book-review-meta${bangumiLink && commentCount > BANGUMI_COMMENT_MAX_CHARS ? " is-warn" : ""}`}>
+                  {t("bookReview.comment.count", { count: commentCount, max: MAX_REVIEW_COMMENT_CHARS })}
+                </span>
+              </div>
+              <textarea
+                ref={commentTextareaRef}
+                id="book-review-comment-input"
+                className="book-review-textarea"
+                rows={5}
+                value={comment}
+                maxLength={MAX_REVIEW_COMMENT_CHARS}
+                placeholder={t("bookReview.comment.placeholder")}
+                onChange={(event) => setComment(event.target.value)}
+              />
+            </section>
+
+            {/* 3. Featured Excerpt Quote for Share Card */}
+            <section className="book-review-section">
+              <div className="book-review-section-head">
+                <div className="book-review-section-title">
+                  <label htmlFor="book-review-quote-input">
+                    <strong>{t("bookReview.quote.label")}</strong>
+                  </label>
+                  <InfoTip text={t("bookReview.quote.tip")} size={14} />
+                </div>
+                {noteChoices.length > 0 && (
+                  <div className="book-review-note-select-wrap">
+                    <Select
+                      ariaLabel={t("bookReview.quote.pickFromNotes")}
+                      placeholder={t("bookReview.quote.pickFromNotes")}
+                      value={featuredNoteId}
+                      align="end"
+                      options={[
+                        ...(featuredNoteId ? [{ value: "", label: t("bookReview.quote.none") }] : []),
+                        ...noteChoices.map((note) => ({
+                          value: note.id,
+                          label: note.selectedText.trim().replace(/\s+/g, " ").slice(0, 36),
+                        })),
+                      ]}
+                      onChange={(id) => {
+                        setFeaturedNoteId(id);
+                        if (!id) {
+                          setFeaturedQuote("");
+                        } else {
+                          const picked = noteChoices.find((n) => n.id === id);
+                          if (picked) setFeaturedQuote(picked.selectedText.trim().slice(0, MAX_REVIEW_QUOTE_CHARS));
                         }
                       }}
                     />
-                    <button
-                      type="button"
-                      className="ui-btn"
-                      disabled={bgmBusy !== null || !searchQuery.trim()}
-                      onClick={() => void handleSearchBangumi()}
-                    >
-                      {bgmBusy === "search"
-                        ? t("bookReview.bangumi.panel.searching")
-                        : t("bookReview.bangumi.panel.search")}
-                    </button>
                   </div>
+                )}
+              </div>
+              <textarea
+                ref={quoteTextareaRef}
+                id="book-review-quote-input"
+                className="book-review-textarea is-compact"
+                rows={2}
+                value={featuredQuote}
+                maxLength={MAX_REVIEW_QUOTE_CHARS}
+                placeholder={t("bookReview.quote.placeholder")}
+                onChange={(event) => {
+                  setFeaturedQuote(event.target.value);
+                  setFeaturedNoteId("");
+                }}
+              />
+            </section>
+          </div>
 
-                  {searchResults && searchResults.length === 0 && (
-                    <p className="book-review-hint">{t("bookReview.bangumi.panel.noResults")}</p>
-                  )}
-
-                  {searchResults && searchResults.length > 0 && (
-                    <ul className="book-review-bgm-results">
-                      {searchResults.map((item) => (
-                        <li key={item.id} className="book-review-bgm-item">
-                          <div className="book-review-bgm-item-info">
-                            <strong>{item.nameCn || item.name}</strong>
-                            <span>
-                              {[
-                                item.nameCn && item.name !== item.nameCn ? item.name : "",
-                                item.date ?? "",
-                                item.score ? t("bookReview.bangumi.panel.bgmScore", { score: item.score.toFixed(1) }) : "",
-                                item.rank ? t("bookReview.bangumi.panel.rank", { rank: item.rank }) : "",
-                              ]
-                                .filter(Boolean)
-                                .join(" · ")}
-                            </span>
-                          </div>
-                          <button
-                            type="button"
-                            className="ui-btn"
-                            disabled={bgmBusy !== null}
-                            onClick={() => void handleBindSubject(item)}
-                          >
-                            {t("bookReview.bangumi.panel.bind")}
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
+          <div className="book-review-col-side">
+            {/* 4. Multi-Dimension Radar Chart */}
+            <section className="book-review-section">
+              <div className="book-review-section-head">
+                <div className="book-review-section-title">
+                  <strong>{t("bookReview.dimensions.title")}</strong>
+                  {dimAverage !== null && (
+                    <span className="book-review-pill">
+                      {t("bookReview.dimensions.avg", { avg: dimAverage })}
+                    </span>
                   )}
                 </div>
-              )}
+                <Switch
+                  checked={radarEnabled}
+                  label={t("bookReview.dimensions.enable")}
+                  onChange={toggleRadar}
+                />
+              </div>
 
-              {bgmNotice && (
-                <p
-                  className={`book-review-status is-${bgmNotice.kind}`}
-                  role={bgmNotice.kind === "error" ? "alert" : "status"}
-                >
-                  {bgmNotice.text}
-                </p>
+              {radarEnabled && (
+                <div className="book-review-radar-box">
+                  <div className="book-review-presets" role="group" aria-label={t("bookReview.dimensions.preset")}>
+                    {REVIEW_DIMENSION_PRESETS.map((preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        className={`book-review-chip${presetId === preset.id ? " is-active" : ""}`}
+                        onClick={() => applyPreset(preset.id)}
+                      >
+                        {t(`bookReview.dimensions.preset.${preset.id}` as PlainMessageKey)}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="book-review-radar-layout">
+                    <div className="book-review-radar-canvas">
+                      <RadarChartSvg
+                        dimensions={dimensions}
+                        size={196}
+                        onChangeScore={updateDimensionScore}
+                      />
+                    </div>
+                    <div className="book-review-dim-list">
+                      {dimensions.map((dim) => (
+                        <div key={dim.id} className="book-review-dim-row">
+                          <input
+                            type="text"
+                            className="book-review-dim-name"
+                            value={dim.label}
+                            maxLength={24}
+                            placeholder={t("bookReview.dimensions.namePlaceholder")}
+                            aria-label={t("bookReview.dimensions.namePlaceholder")}
+                            onChange={(event) => updateDimensionLabel(dim.id, event.target.value)}
+                          />
+                          <input
+                            type="range"
+                            className="book-review-dim-slider"
+                            min={1}
+                            max={10}
+                            step={1}
+                            value={dim.score}
+                            aria-label={dim.label}
+                            onChange={(event) => updateDimensionScore(dim.id, Number(event.target.value))}
+                          />
+                          <span className="book-review-dim-val">{dim.score}</span>
+                          <button
+                            type="button"
+                            className="ui-quiet-btn book-review-dim-del"
+                            aria-label={t("bookReview.dimensions.remove")}
+                            disabled={dimensions.length <= MIN_REVIEW_DIMENSIONS}
+                            onClick={() => removeDimension(dim.id)}
+                          >
+                            <CloseIcon size={12} />
+                          </button>
+                        </div>
+                      ))}
+                      <div className="book-review-dim-foot">
+                        <span className="book-review-meta">{t("bookReview.dimensions.limitHint")}</span>
+                        {dimensions.length < MAX_REVIEW_DIMENSIONS && (
+                          <button type="button" className="ui-btn book-review-add-dim-btn" onClick={addDimension}>
+                            <PlusIcon size={13} />
+                            <span>{t("bookReview.dimensions.add")}</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
               )}
             </section>
-          )}
+
+            {/* 5. Tags with clear format InfoTip */}
+            <section className="book-review-section">
+              <div className="book-review-section-head">
+                <div className="book-review-section-title">
+                  <strong>{t("bookReview.tags.label")}</strong>
+                  <InfoTip text={t("bookReview.tags.formatTip")} size={14} />
+                </div>
+                <span className="book-review-meta">{`${tags.length} / ${MAX_REVIEW_TAGS}`}</span>
+              </div>
+              <div className="book-review-tag-input-row">
+                <input
+                  type="text"
+                  value={tagDraft}
+                  maxLength={120}
+                  placeholder={t("bookReview.tags.placeholder")}
+                  disabled={tags.length >= MAX_REVIEW_TAGS}
+                  onChange={(event) => setTagDraft(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      addTag();
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className="ui-btn"
+                  disabled={!tagDraft.trim() || tags.length >= MAX_REVIEW_TAGS}
+                  onClick={addTag}
+                >
+                  <PlusIcon size={13} />
+                  <span>{t("bookReview.tags.add")}</span>
+                </button>
+              </div>
+              {tags.length > 0 && (
+                <div className="book-review-tag-list">
+                  {tags.map((tag) => (
+                    <span key={tag} className="book-review-tag">
+                      <span>#{tag}</span>
+                      <button
+                        type="button"
+                        aria-label={t("bookReview.tags.remove", { tag })}
+                        onClick={() => removeTag(tag)}
+                      >
+                        <CloseIcon size={11} />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            {/* 6. Bangumi Sync Section — crisp sub-card, Segmented status, Switch toggles, clear buttons */}
+            {bangumiSupported && (
+              <section className="book-review-section book-review-bgm-section">
+                <div className="book-review-section-head">
+                  <div className="book-review-section-title">
+                    <strong>{t("bookReview.bangumi.panel.title")}</strong>
+                    <InfoTip text={t("bookReview.bangumi.panel.infoTip")} size={14} align="end" />
+                  </div>
+                  {bangumiLink?.lastSyncedAtMs && (
+                    <span className="book-review-meta">
+                      {t("bookReview.bangumi.panel.syncedAt", {
+                        time: formatSyncTime(bangumiLink.lastSyncedAtMs),
+                      })}
+                    </span>
+                  )}
+                </div>
+
+                {bangumiLink && (
+                  <div className="book-review-bgm-linked">
+                    <div className="book-review-bgm-subject">
+                      <div className="book-review-bgm-subject-info">
+                        <strong title={bangumiLink.subjectNameCn || bangumiLink.subjectName}>
+                          {bangumiLink.subjectNameCn || bangumiLink.subjectName}
+                        </strong>
+                        <span className="book-review-bgm-id-badge">{`#${bangumiLink.subjectId}`}</span>
+                      </div>
+                      <div className="book-review-bgm-subject-actions">
+                        <button
+                          type="button"
+                          className="book-review-bgm-icon-btn"
+                          title={t("bookReview.bangumi.panel.openWeb")}
+                          aria-label={t("bookReview.bangumi.panel.openWeb")}
+                          onClick={() => {
+                            const url = `https://bgm.tv/subject/${bangumiLink.subjectId}`;
+                            void openUrl(url).catch(() => window.open(url, "_blank", "noopener,noreferrer"));
+                          }}
+                        >
+                          <ExternalLinkIcon size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          className={`book-review-bgm-pill-btn${searchOpen ? " is-active" : ""}`}
+                          onClick={() => setSearchOpen((prev) => !prev)}
+                        >
+                          {t("bookReview.bangumi.panel.changeSubject")}
+                        </button>
+                        <button
+                          type="button"
+                          className="book-review-bgm-icon-btn is-danger"
+                          title={t("bookReview.bangumi.panel.unbind")}
+                          aria-label={t("bookReview.bangumi.panel.unbind")}
+                          onClick={() => {
+                            setBangumiLink(undefined);
+                            setSearchOpen(false);
+                            setBgmNotice(null);
+                          }}
+                        >
+                          <CloseIcon size={13} />
+                        </button>
+                      </div>
+                    </div>
+
+                    {!searchOpen && (
+                      <>
+                        <div className="book-review-bgm-status-group">
+                          <span className="book-review-sub-label">{t("bookReview.bangumi.panel.statusLabel")}</span>
+                          <Segmented
+                            className="is-fill book-review-bgm-segmented"
+                            label={t("bookReview.bangumi.panel.statusLabel")}
+                            value={String(collectionType)}
+                            options={COLLECTION_TYPES.map((ct) => ({
+                              value: String(ct),
+                              label: t(`bookReview.bangumi.panel.status.${ct}` as PlainMessageKey),
+                            }))}
+                            onChange={(val) => setCollectionType(Number(val) as BangumiCollectionType)}
+                          />
+                        </div>
+
+                        <div className="book-review-bgm-switches">
+                          <div className="book-review-bgm-switch-row">
+                            <span>{t("bookReview.bangumi.panel.private")}</span>
+                            <Switch
+                              checked={bangumiPrivate}
+                              label={t("bookReview.bangumi.panel.private")}
+                              onChange={setBangumiPrivate}
+                            />
+                          </div>
+                          {radarEnabled && dimensions.length >= MIN_REVIEW_DIMENSIONS && (
+                            <div className="book-review-bgm-switch-row">
+                              <span>{t("bookReview.bangumi.panel.appendDims")}</span>
+                              <Switch
+                                checked={appendDimsToBgm}
+                                label={t("bookReview.bangumi.panel.appendDims")}
+                                onChange={setAppendDimsToBgm}
+                              />
+                            </div>
+                          )}
+                        </div>
+
+                        {bgmConfig?.connected ? (
+                          <div className="book-review-bgm-actions">
+                            <button
+                              type="button"
+                              className="ui-btn book-review-bgm-sync-btn"
+                              disabled={bgmBusy !== null || saving}
+                              onClick={() => void handlePullBangumi()}
+                            >
+                              <DownloadIcon size={14} />
+                              <span>
+                                {bgmBusy === "pull"
+                                  ? t("bookReview.bangumi.panel.pulling")
+                                  : t("bookReview.bangumi.panel.pull")}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              className="ui-btn book-review-bgm-sync-btn is-push"
+                              disabled={bgmBusy !== null || saving}
+                              onClick={() => void handlePushBangumi()}
+                            >
+                              <UploadIcon size={14} />
+                              <span>
+                                {bgmBusy === "push"
+                                  ? t("bookReview.bangumi.panel.pushing")
+                                  : t("bookReview.bangumi.panel.push")}
+                              </span>
+                            </button>
+                          </div>
+                        ) : (
+                          <p className="book-review-bgm-banner">{t("bookReview.bangumi.panel.notConnectedHint")}</p>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
+
+                {(!bangumiLink || searchOpen) && (
+                  <div className="book-review-bgm-search">
+                    <div className="book-review-tag-input-row">
+                      <input
+                        type="search"
+                        value={searchQuery}
+                        placeholder={t("bookReview.bangumi.panel.searchPlaceholder")}
+                        disabled={bgmBusy !== null}
+                        onChange={(event) => setSearchQuery(event.target.value)}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter") {
+                            event.preventDefault();
+                            void handleSearchBangumi();
+                          }
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="ui-btn"
+                        disabled={bgmBusy !== null || !searchQuery.trim()}
+                        onClick={() => void handleSearchBangumi()}
+                      >
+                        <SearchIcon size={14} />
+                        <span>
+                          {bgmBusy === "search"
+                            ? t("bookReview.bangumi.panel.searching")
+                            : t("bookReview.bangumi.panel.search")}
+                        </span>
+                      </button>
+                      {bangumiLink && searchOpen && (
+                        <button
+                          type="button"
+                          className="ui-quiet-btn"
+                          onClick={() => setSearchOpen(false)}
+                        >
+                          {t("bookReview.bangumi.panel.cancelSearch")}
+                        </button>
+                      )}
+                    </div>
+
+                    {searchResults && searchResults.length === 0 && (
+                      <p className="book-review-bgm-banner">{t("bookReview.bangumi.panel.noResults")}</p>
+                    )}
+
+                    {searchResults && searchResults.length > 0 && (
+                      <ul className="book-review-bgm-results">
+                        {searchResults.map((item) => (
+                          <li key={item.id} className="book-review-bgm-item">
+                            <div className="book-review-bgm-item-info">
+                              <strong>{item.nameCn || item.name}</strong>
+                              <span>
+                                {[
+                                  item.nameCn && item.name !== item.nameCn ? item.name : "",
+                                  item.date ? item.date.slice(0, 7) : "",
+                                  item.score ? t("bookReview.bangumi.panel.bgmScore", { score: item.score.toFixed(1) }) : "",
+                                  item.rank ? t("bookReview.bangumi.panel.rank", { rank: item.rank }) : "",
+                                ]
+                                  .filter(Boolean)
+                                  .join(" · ")}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              className="ui-btn book-review-bgm-bind-btn"
+                              disabled={bgmBusy !== null}
+                              onClick={() => void handleBindSubject(item)}
+                            >
+                              {t("bookReview.bangumi.panel.bind")}
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
+
+                {bgmNotice && (
+                  <p
+                    className={`book-review-bgm-banner is-${bgmNotice.kind}`}
+                    role={bgmNotice.kind === "error" ? "alert" : "status"}
+                  >
+                    <span className="book-review-bgm-banner-dot" aria-hidden="true" />
+                    <span>{bgmNotice.text}</span>
+                  </p>
+                )}
+              </section>
+            )}
+          </div>
 
           {errorText && (
-            <p className="book-review-status is-error" role="alert">
-              {errorText}
+            <p className="book-review-bgm-banner is-error book-review-global-error" role="alert">
+              <span className="book-review-bgm-banner-dot" aria-hidden="true" />
+              <span>{errorText}</span>
             </p>
           )}
         </div>
@@ -920,7 +1030,8 @@ export function BookReviewDialog({
               disabled={saving}
               onClick={() => void handleClear()}
             >
-              {t("bookReview.action.clear")}
+              <TrashIcon size={14} />
+              <span>{t("bookReview.action.clear")}</span>
             </button>
           )}
           <div className="book-review-foot-right">

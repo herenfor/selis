@@ -36,11 +36,17 @@ interface ReviewCardPlan {
   palette: ShareCardPalette;
   cover: CanvasImageSource | null;
   headerH: number;
+  titleLines: FitResult;
+  displayTitle: string;
+  hang: number;
+  infoX: number;
+  titleMaxW: number;
   radarDims: readonly BookReviewDimension[];
   radarRadius: number;
   radarBlockH: number;
   commentFit: FitResult | null;
   quoteFit: FitResult | null;
+  quoteOmitted: boolean;
   tags: readonly string[];
   tagsH: number;
   footerH: number;
@@ -198,49 +204,92 @@ function planReviewCard(
   const W = SHARE_CARD_WIDTH;
   const cq = W / 100;
   const long = options.ratio === "long";
-  const pad = 8.5 * cq;
+  const compactSquare = options.ratio === "1:1";
+  const pad = compactSquare ? 7.2 * cq : 8.5 * cq;
   const contentW = W - pad * 2;
   const palette = shareCardPalette(options.template, "yellow", assets.coverTone);
   const cover = options.showCover ? assets.cover ?? null : null;
 
   const coverW = 13.5 * cq;
   const coverH = coverW * 1.48;
-  const headerH = cover ? coverH : 16 * cq;
+  const hasRating = typeof content.review.rating === "number";
+  let infoX = pad;
+  if (cover) infoX += coverW + 3.4 * cq;
+  const scoreBlockW = hasRating ? 22 * cq : 0;
+  const titleMaxW = W - pad - scoreBlockW - infoX - (hasRating ? 2 * cq : 0);
+
+  const titlePx = 4.3 * cq;
+  const metaPx = 2.75 * cq;
+  const bgmPx = 2.35 * cq;
+  const rawTitle = content.bookTitle.trim();
+  const displayTitle = isLatinText(rawTitle) ? rawTitle : `《${rawTitle}》`;
+  const hang = displayTitle.startsWith("《") ? titlePx * 0.42 : 0;
+  ctx.font = `600 ${titlePx}px ${BOOK_FONT}`;
+  const titleLines = fitText({
+    text: displayTitle,
+    lineLength: Math.max(8 * cq, titleMaxW + hang),
+    blockSize: titlePx * 1.32 * 2.2,
+    lineHeight: 1.32,
+    maxPx: titlePx,
+    minPx: 3.4 * cq,
+    measure: measureWith(ctx, `600 {px}px ${BOOK_FONT}`),
+    ellipsis: "…",
+  });
+
+  const renderedTitleLines = Math.min(2, titleLines.lines.length);
+  const hasMeta = Boolean(content.author?.trim() || (options.showTags && content.readingTimeLabel?.trim()));
+  const hasBangumi = Boolean(content.review.bangumi?.subjectId);
+  let leftHeaderH = 0.6 * cq + renderedTitleLines * (titleLines.fontPx * 1.32);
+  if (hasMeta) leftHeaderH += 0.8 * cq + metaPx * 1.45;
+  if (hasBangumi) leftHeaderH += 0.5 * cq + bgmPx * 1.35;
+  const rightHeaderH = hasRating ? 16.5 * cq : 0;
+  const headerH = Math.max(cover ? coverH : 15 * cq, leftHeaderH, rightHeaderH);
+
   const footerH = 4.6 * cq;
-  const topToBody = pad + headerH + 4.5 * cq;
-  const belowBody = 4 * cq + footerH + pad * 0.85;
+  const ruleTopOffset = 2.2 * cq;
+  const bodyStartAfterRule = compactSquare ? 2.6 * cq : 3.2 * cq;
+  const topToBody = pad + headerH + ruleTopOffset + bodyStartAfterRule;
+  const footerRuleGap = 2.4 * cq;
+  const belowBody = footerRuleGap + 1.6 * cq + footerH + pad * 0.85;
+
+  const commentText = content.review.comment.trim();
+  const quoteText = options.showQuote ? (content.review.featuredQuote?.trim() ?? "") : "";
 
   const radarDims =
     options.showRadar && (content.review.dimensions?.length ?? 0) >= MIN_REVIEW_DIMENSIONS
       ? content.review.dimensions!
       : [];
-  const compactSquare = options.ratio === "1:1";
-  const radarRadius = radarDims.length > 0 ? (compactSquare ? 13.5 * cq : 17.5 * cq) : 0;
-  const radarBlockH = radarDims.length > 0 ? radarRadius * 2 + 12.5 * cq : 0;
+  const radarRadius = radarDims.length > 0
+    ? (compactSquare ? (commentText ? 10.4 * cq : 13.0 * cq) : 17.0 * cq)
+    : 0;
+  const radarBlockH = radarDims.length > 0
+    ? radarRadius * 2 + (compactSquare ? 9.6 * cq : 12.0 * cq)
+    : 0;
 
   const tags = options.showTags ? (content.review.tags ?? []).slice(0, 6) : [];
-  const tagsH = tags.length > 0 ? 5.6 * cq : 0;
+  const tagsH = tags.length > 0 ? 5.2 * cq : 0;
 
-  const commentText = content.review.comment.trim();
-  const quoteText = options.showQuote ? (content.review.featuredQuote?.trim() ?? "") : "";
-  const commentPxMax = long ? 4.0 * cq : compactSquare ? 3.8 * cq : 4.3 * cq;
-  const commentPxMin = long ? 4.0 * cq : 3.2 * cq;
-  const quotePx = 3.1 * cq;
+  const commentPxMax = long ? 4.0 * cq : compactSquare ? 3.5 * cq : 4.3 * cq;
+  const commentPxMin = long ? 4.0 * cq : compactSquare ? 2.8 * cq : 3.0 * cq;
+  const quotePx = compactSquare ? 2.75 * cq : 3.1 * cq;
 
   const commentMeasure = measureWith(ctx, `{px}px ${BOOK_FONT}`, isLatinText(commentText) ? 0 : 0.015);
   const quoteMeasure = measureWith(ctx, `{px}px ${BOOK_FONT}`);
 
-  const gapUnit = 4.2 * cq;
-  const sectionGaps =
-    (radarBlockH > 0 && (commentText || quoteText) ? gapUnit : 0)
-    + (commentText && quoteText ? gapUnit : 0)
-    + (tagsH > 0 ? gapUnit * 0.85 : 0);
+  const radarAfterGap = radarBlockH > 0 ? (compactSquare ? 1.8 * cq : 2.6 * cq) : 0;
+  const commentAfterGapBase = compactSquare ? 2.4 * cq : 3.4 * cq;
+  const quoteAfterGapBase = compactSquare ? 2.2 * cq : 3.0 * cq;
 
   let H = shareCardSize(options.ratio).height;
   let commentFit: FitResult | null = null;
   let quoteFit: FitResult | null = null;
+  let quoteOmitted = false;
 
   if (long) {
+    const sectionGaps =
+      radarAfterGap
+      + (commentText && (quoteText || tagsH > 0) ? commentAfterGapBase : 0)
+      + (quoteText && tagsH > 0 ? quoteAfterGapBase : 0);
     if (commentText) {
       commentFit = fitText({
         text: commentText,
@@ -273,16 +322,29 @@ function planReviewCard(
     H = Math.min(SHARE_LONG_MAX_HEIGHT, Math.max(SHARE_LONG_MIN_HEIGHT, wanted));
   }
 
-  const bodyBudget = Math.max(10 * cq, H - topToBody - belowBody - radarBlockH - tagsH - sectionGaps);
-  if (!commentFit || !long) {
-    if (quoteText) {
+  if (!long) {
+    const baseRoom = Math.max(0, H - topToBody - belowBody - radarBlockH - radarAfterGap - tagsH);
+    const minCommentTwoLines = commentPxMin * COMMENT_LH * 2;
+    const minQuoteLine = quotePx * QUOTE_LH;
+    const canKeepQuoteWithComment =
+      !commentText || baseRoom >= minCommentTwoLines + minQuoteLine + commentAfterGapBase + (tagsH > 0 ? quoteAfterGapBase : 0);
+
+    const useQuote = Boolean(quoteText && canKeepQuoteWithComment);
+    if (quoteText && !useQuote) quoteOmitted = true;
+
+    const sectionGaps =
+      (commentText && (useQuote || tagsH > 0) ? commentAfterGapBase : 0)
+      + (useQuote && tagsH > 0 ? quoteAfterGapBase : 0);
+    const bodyBudget = Math.max(0, baseRoom - sectionGaps);
+
+    if (useQuote && bodyBudget >= minQuoteLine) {
       const quoteRoom = commentText
-        ? Math.min(bodyBudget * 0.34, quotePx * QUOTE_LH * 4.5)
+        ? Math.min(bodyBudget * 0.3, quotePx * QUOTE_LH * 4.0)
         : bodyBudget;
       quoteFit = fitText({
         text: `「${quoteText}」`,
         lineLength: contentW - 3.6 * cq,
-        blockSize: Math.max(quotePx * QUOTE_LH * 1.5, quoteRoom),
+        blockSize: Math.max(minQuoteLine, quoteRoom),
         lineHeight: QUOTE_LH,
         maxPx: quotePx,
         minPx: quotePx,
@@ -291,12 +353,12 @@ function planReviewCard(
       });
     }
     const quoteH = quoteFit ? fittedBlockSize(quoteFit, QUOTE_LH, 0) : 0;
-    if (commentText) {
-      const commentRoom = Math.max(commentPxMin * COMMENT_LH * 2, bodyBudget - quoteH);
+    const remainingForComment = Math.max(0, bodyBudget - quoteH);
+    if (commentText && remainingForComment >= commentPxMin * COMMENT_LH) {
       commentFit = fitText({
         text: commentText,
         lineLength: contentW,
-        blockSize: commentRoom,
+        blockSize: remainingForComment,
         lineHeight: COMMENT_LH,
         paragraphGap: COMMENT_PARAGRAPH_GAP,
         maxPx: commentPxMax,
@@ -317,11 +379,17 @@ function planReviewCard(
     palette,
     cover,
     headerH,
+    titleLines,
+    displayTitle,
+    hang,
+    infoX,
+    titleMaxW,
     radarDims,
     radarRadius,
     radarBlockH,
     commentFit,
     quoteFit,
+    quoteOmitted,
     tags,
     tagsH,
     footerH,
@@ -335,7 +403,11 @@ function drawReviewCardWithPlan(
   plan: ReviewCardPlan,
   makePath: (d: string) => Path2D,
 ): ReviewCardDrawResult {
-  const { W, H, cq, pad, contentW, palette, cover, headerH, radarDims, radarRadius, radarBlockH, commentFit, quoteFit, tags, footerH } = plan;
+  const {
+    W, H, cq, pad, contentW, palette, cover, headerH, titleLines, hang, infoX, titleMaxW,
+    radarDims, radarRadius, radarBlockH, commentFit, quoteFit, quoteOmitted, tags, footerH,
+  } = plan;
+  const compactSquare = options.ratio === "1:1";
 
   ctx.save();
   ctx.fillStyle = palette.bg;
@@ -344,36 +416,16 @@ function drawReviewCardWithPlan(
   // ---- Top Header: Cover + Book identity (left) + Bangumi-style score badge (right) ----
   const coverW = 13.5 * cq;
   const coverH = coverW * 1.48;
-  let infoX = pad;
   if (cover) {
     drawCover(ctx, cover, pad, pad, coverW, coverH, cq);
-    infoX += coverW + 3.4 * cq;
   }
 
   const hasRating = typeof content.review.rating === "number";
-  const scoreBlockW = hasRating ? 22 * cq : 0;
-  const titleMaxW = W - pad - scoreBlockW - infoX - (hasRating ? 2 * cq : 0);
-
-  const titlePx = 4.3 * cq;
   const metaPx = 2.75 * cq;
-  const rawTitle = content.bookTitle.trim();
-  const displayTitle = isLatinText(rawTitle) ? rawTitle : `《${rawTitle}》`;
-  const hang = displayTitle.startsWith("《") ? titlePx * 0.42 : 0;
 
   ctx.textAlign = "left";
   ctx.textBaseline = "top";
   ctx.fillStyle = palette.fg;
-  ctx.font = `600 ${titlePx}px ${BOOK_FONT}`;
-  const titleLines = fitText({
-    text: displayTitle,
-    lineLength: Math.max(8 * cq, titleMaxW + hang),
-    blockSize: titlePx * 1.32 * 2.2,
-    lineHeight: 1.32,
-    maxPx: titlePx,
-    minPx: 3.4 * cq,
-    measure: measureWith(ctx, `600 {px}px ${BOOK_FONT}`),
-    ellipsis: "…",
-  });
   let titleY = pad + 0.6 * cq;
   ctx.font = `600 ${titleLines.fontPx}px ${BOOK_FONT}`;
   titleLines.lines.slice(0, 2).forEach((line, idx) => {
@@ -399,7 +451,7 @@ function drawReviewCardWithPlan(
     const bgmPx = 2.35 * cq;
     ctx.fillStyle = palette.accent;
     ctx.font = `500 ${bgmPx}px ${UI_FONT}`;
-    ctx.fillText(`Bangumi #${content.review.bangumi.subjectId}`, infoX, Math.min(pad + headerH - bgmPx * 1.3, titleY + 0.6 * cq));
+    ctx.fillText(`Bangumi #${content.review.bangumi.subjectId}`, infoX, titleY + 0.5 * cq);
   }
 
   // Right-aligned score medal
@@ -432,11 +484,11 @@ function drawReviewCardWithPlan(
   ctx.fillRect(pad, ruleTopY, contentW, Math.max(1, 0.22 * cq));
 
   // ---- Body Flow ----
-  let y = ruleTopY + 3.2 * cq;
+  let y = ruleTopY + (compactSquare ? 2.6 * cq : 3.2 * cq);
   if (radarDims.length >= MIN_REVIEW_DIMENSIONS) {
-    const radarCenterY = y + radarRadius + 5.2 * cq;
+    const radarCenterY = y + radarRadius + (compactSquare ? 4.4 * cq : 5.0 * cq);
     drawRadarChart(ctx, radarDims, W / 2, radarCenterY, radarRadius, cq, palette);
-    y += radarBlockH + 2.4 * cq;
+    y += radarBlockH + (compactSquare ? 1.8 * cq : 2.6 * cq);
   }
 
   if (commentFit) {
@@ -450,7 +502,7 @@ function drawReviewCardWithPlan(
       ctx.fillText(line, pad, y + (commentFit.fontPx * COMMENT_LH) / 2);
       y += commentFit.fontPx * COMMENT_LH;
     });
-    y += 3.8 * cq;
+    if (quoteFit || tags.length > 0) y += compactSquare ? 2.4 * cq : 3.4 * cq;
   }
 
   if (quoteFit) {
@@ -467,7 +519,7 @@ function drawReviewCardWithPlan(
       ctx.fillText(line, pad + 3.2 * cq, y + (quoteFit.fontPx * QUOTE_LH) / 2);
       y += quoteFit.fontPx * QUOTE_LH;
     }
-    y += 3.4 * cq;
+    if (tags.length > 0) y += compactSquare ? 2.2 * cq : 3.0 * cq;
   }
 
   if (tags.length > 0) {
@@ -478,8 +530,8 @@ function drawReviewCardWithPlan(
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
     let tagX = pad;
-    const footerLimitY = H - pad * 0.85 - footerH - 4 * cq;
-    const tagY = Math.min(y, footerLimitY - pillH - 1.2 * cq);
+    const footerLimitY = H - pad * 0.85 - footerH - 3.6 * cq;
+    const tagY = Math.min(y, footerLimitY - pillH);
     for (const tag of tags) {
       const label = `#${tag}`;
       const textW = ctx.measureText(label).width;
@@ -518,7 +570,7 @@ function drawReviewCardWithPlan(
   return {
     width: W,
     height: H,
-    truncated: Boolean(commentFit?.truncated || quoteFit?.truncated),
+    truncated: Boolean(commentFit?.truncated || quoteFit?.truncated || quoteOmitted),
   };
 }
 

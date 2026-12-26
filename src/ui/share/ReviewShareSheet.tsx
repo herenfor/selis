@@ -221,6 +221,12 @@ export function ReviewShareSheet({
 
   const [copyImageFailed, setCopyImageFailed] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [mobileTab, setMobileTab] = useState<"style" | "content">("style");
+  const sideRef = useRef<HTMLDivElement>(null);
+  useScrollEdgeFade(sideRef);
+  useLayoutEffect(() => {
+    if (sideRef.current && sideRef.current.offsetWidth) sideRef.current.scrollTop = 0;
+  }, [mobileTab]);
   const actions = shareActions(surface, { clipboardImage: canCopyImage() && !copyImageFailed });
 
   const shareText = useMemo(
@@ -350,11 +356,25 @@ export function ReviewShareSheet({
             </div>
           )}
         </div>
-        <div className="share-side scrollbar-hidden" aria-label={t("share.settings")}>
-          <section className="share-side-panel">
+        <div role="tablist" className="share-tabs is-cols-2" aria-label={t("share.settings")}>
+          {(["style", "content"] as const).map((tab) => (
+            <button
+              key={tab}
+              type="button"
+              role="tab"
+              aria-selected={mobileTab === tab}
+              tabIndex={mobileTab === tab ? 0 : -1}
+              onClick={() => setMobileTab(tab)}
+            >
+              {t(tab === "style" ? "share.template" : "share.tab.content")}
+            </button>
+          ))}
+        </div>
+        <div ref={sideRef} className="share-side scrollbar-hidden" aria-label={t("share.settings")} data-section={mobileTab}>
+          <section className="share-side-panel" data-active={mobileTab === "style"}>
             <div className="share-group">
               <span className="share-label">{t("share.template")}</span>
-              <div className="share-look-grid" role="group" aria-label={t("share.template")}>
+              <div className="share-look-grid is-cols-3" role="group" aria-label={t("share.template")}>
                 {REVIEW_CARD_TEMPLATES.map((id) => {
                   const label = t(`share.template.${id}`);
                   const palette = shareCardPalette(id, "yellow", coverTone);
@@ -396,7 +416,7 @@ export function ReviewShareSheet({
               </div>
             </div>
           </section>
-          <section className="share-side-panel share-group">
+          <section className="share-side-panel share-group" data-active={mobileTab === "content"}>
             <span className="share-label">{t("share.content")}</span>
             <div className="share-param-card">
               {flags.map(({ key, label, disabled }) => (
