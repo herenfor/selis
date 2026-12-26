@@ -7,7 +7,7 @@ import { portableSchemaVersion } from "./portable-state-types";
  * scanner deliberately observes the RAW pre-merge state so a tombstone cannot
  * hide an edit counter.
  */
-import { mergeOrganization, type LibraryOrganization, type Register } from "../../ui/libraryOrganization";
+import { mergeOrganization, type LibraryOrganization, type Register } from "../libraryOrganization";
 import {
   compareStamp,
   compareJsonValue,

@@ -1,0 +1,12 @@
+:root {
+  --z-reader-base: 1;
+  --z-reader-overlay: 10;
+  --z-floating-pill: 30;
+  --z-sidebar: 40;
+  --z-popover: 60;
+  --z-drawer: 70;
+  --z-modal-backdrop: 90;
+  --z-modal: 100;
+  --z-toast: 120;
+  --z-transition-curtain: 200;
+}

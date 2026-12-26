@@ -17,7 +17,7 @@ import {
   type CompositorKeyframeStop,
   type CubicBezierTuple,
   type SpringPlan,
-} from "../features/paged-reader/gesturePhysics";
+} from "./gesturePhysics";
 
 export type Direction = -1 | 1;
 export interface MotionSample { readonly position: number }

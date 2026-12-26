@@ -12,7 +12,7 @@ import {
   normalizeNoteContent,
   type NoteColor,
   type NoteStyle,
-} from "../../ui/notes";
+} from "../notes";
 import type { Annotation, Json, Stamp, Version } from "./portable-register-core";
 import type {
   BookmarkValue,

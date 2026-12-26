@@ -1,5 +1,5 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
-import type { ShelfEntry } from "../ui/shelf";
+import type { ShelfEntry } from "../core/shelfTypes";
 
 export interface AndroidDocumentSelection {
   /** Full content:// URI returned by the Android picker; never a local path. */

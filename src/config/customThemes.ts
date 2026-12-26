@@ -29,6 +29,11 @@ export const MAX_CUSTOM_THEME_NAME = 12;
  */
 export type CustomThemeKey = `c:${string}`;
 
+export const BUILTIN_THEMES = ["light", "dark", "sepia", "gray"] as const;
+export type BuiltinTheme = (typeof BUILTIN_THEMES)[number];
+/** A built-in theme, or a user theme carried as its colors. */
+export type Theme = BuiltinTheme | CustomThemeKey;
+
 const HEX = /^#[0-9a-f]{6}$/;
 const KEY = /^c:([0-9a-f]{6})([0-9a-f]{6})([0-9a-f]{6})$/;
 const ID = /^[a-z0-9]{1,16}$/;

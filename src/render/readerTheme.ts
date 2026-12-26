@@ -6,12 +6,12 @@ import {
   type DarkThemeStyleAdapter,
 } from "./darkThemeContrast";
 import { VIEWER_ID } from "./sanitize";
-import { isCustomThemeKey } from "../config/customThemes";
+import { BUILTIN_THEMES, isCustomThemeKey } from "../config/customThemes";
 import { normalizeIllustrationLayout, type ReaderSettings, type Theme } from "./settings";
 
 export type ReaderThemeKind = Theme;
 
-export const READER_THEMES: readonly ReaderThemeKind[] = ["light", "dark", "sepia", "gray"] as const;
+export const READER_THEMES: readonly ReaderThemeKind[] = BUILTIN_THEMES;
 
 export function isReaderTheme(value: unknown): value is ReaderThemeKind {
   return isBuiltinTheme(value) || isCustomThemeKey(value);

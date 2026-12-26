@@ -5,12 +5,8 @@ import type { PageMarginsPx, ReadingMode, SpreadGapMode } from "./pageLayout";
 
 export type { PageMarginsPx, ReadingMode, SpreadGapMode };
 
-import type { CustomThemeKey } from "../config/customThemes";
-
-/** The four built-in themes. */
-export type BuiltinTheme = "light" | "dark" | "sepia" | "gray";
-/** A built-in theme, or a user theme carried as its colors (config/customThemes). */
-export type Theme = BuiltinTheme | CustomThemeKey;
+import type { Theme } from "../config/customThemes";
+export { BUILTIN_THEMES, type BuiltinTheme, type Theme } from "../config/customThemes";
 
 export type FontRole = "body" | "heading" | "footnote";
 

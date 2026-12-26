@@ -10,13 +10,13 @@ import { restoreInlineStyleProperty, snapshotInlineStyleProperty } from "./inlin
 import type { InlineStyleValue } from "./inlineStyleSnapshot";
 import { buildFontFallbackCss, buildOverrideCss, buildUserCss, sanitizeChapter, VIEWER_ID } from "./sanitize";
 import { sniffRemoteImageMime } from "./bookContent/remoteImages";
-import { classifySettingsUpdate } from "../features/reader-chrome/settingsUpdatePolicy";
+import { classifySettingsUpdate } from "./settingsUpdatePolicy";
 import { planCenteredTitleBody } from "./titlePageLayout";
 import { desktopSettlePlan, PageMotionSession, settlePlan } from "./pageMotion";
 import type { Direction as MotionDirection } from "./pageMotion";
 import { TransformPageMotion } from "./transformPageMotion";
 import type { MotionCompanion, PageMotionSurfaceDriver } from "./transformPageMotion";
-import { CoverPageMotion } from "../features/paged-reader/coverPageMotion";
+import { CoverPageMotion } from "./coverPageMotion";
 import { MotionWindowIdleLease } from "./motionWindowIdleLease";
 import { chooseNativeSwipeOwner, planPagedStep, readSnapPosition, visibleSnapColumnSampleX } from "./nativeSnapPosition";
 import type { PagedStepPlan, SnapPosition } from "./nativeSnapPosition";
@@ -78,7 +78,7 @@ import {
 } from "../features/chapter-pipeline";
 import { isLocalBookResourceUrl } from "../platform/selisProtocol";
 import { continuousWheelPixels, nextWheelTarget, scrollByViewportCommand, scrollMaxTop, scrollRatio, scrollTopForRange, scrollViewerStyles } from "./scrollLayout";
-import { dampedScrollStep, WheelInputClassifier } from "../ui/dampedScroll";
+import { dampedScrollStep, WheelInputClassifier } from "./dampedScroll";
 import type { ScrollMetrics } from "./scrollLayout";
 import { autoPageMarginsPx, COMPACT_PAGE_WIDTH_PX, DEFAULT_PAGE_GAP_PX, MIN_COLUMN_WIDTH_PX, resolveLegacyPagedGeometry, wideAutoSideMarginPx } from "./pageLayout";
 import type { AppliedTextInsets } from "./pageLayout";

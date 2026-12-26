@@ -1,5 +1,4 @@
-import type { PlainMessageKey } from "../ui/localization/core";
-
+export type ReleaseNoteMessageKey = `releaseNotes.${string}`;
 export type ReleaseNoteCategory = "new" | "improved" | "fixed";
 export type ReleaseNoteStatus = "released" | "development";
 
@@ -8,19 +7,19 @@ export type ReleaseNoteSponsor = Readonly<{
   name?: string;
 }>;
 
-export type ReleaseNoteItem = Readonly<{
+type NoteItem<Key extends ReleaseNoteMessageKey> = Readonly<{
   category: ReleaseNoteCategory;
-  textKey: Extract<PlainMessageKey, `releaseNotes.${string}`>;
+  textKey: Key;
   /** Optional starlight badge shown after this bullet in What's New and About. */
   sponsoredBy?: ReleaseNoteSponsor;
 }>;
 
-export type ReleaseNote = Readonly<{
+type Note<Key extends ReleaseNoteMessageKey> = Readonly<{
   version: string;
   status: ReleaseNoteStatus;
   /** Real public release date only; omitted for unreleased development versions. */
   releasedOn?: string;
-  items: readonly ReleaseNoteItem[];
+  items: readonly NoteItem<Key>[];
 }>;
 
 export const RELEASE_CATEGORY_LABELS: Readonly<Record<ReleaseNoteCategory, string>> = {
@@ -38,7 +37,7 @@ export const RELEASE_STATUS_LABELS: Readonly<Record<ReleaseNoteStatus, string>> 
 export const RELEASES_PAGE_URL = "https://github.com/herenfor/selis/releases";
 
 /** Bundled notes by version. About shows only the installed version's notes. */
-export const RELEASE_NOTES: readonly ReleaseNote[] = [
+const bundledNotes = [
   {
     version: "0.4.35",
     status: "released",
@@ -424,7 +423,13 @@ export const RELEASE_NOTES: readonly ReleaseNote[] = [
       { category: "fixed", textKey: "releaseNotes.0.4.2.miscFixes" },
     ],
   },
-];
+] as const satisfies readonly Note<ReleaseNoteMessageKey>[];
+
+// Preserve the exact keys for typed translators without depending on a UI catalog.
+type BundledKey = (typeof bundledNotes)[number]["items"][number]["textKey"];
+export type ReleaseNoteItem = NoteItem<BundledKey>;
+export type ReleaseNote = Note<BundledKey>;
+export const RELEASE_NOTES: readonly ReleaseNote[] = bundledNotes;
 
 function normalizeVersion(version: string): string {
   return version.trim().replace(/^v/i, "");
