@@ -51,6 +51,10 @@ export interface ReaderShortcutsDeps {
   handleTocNavigate: (href: string) => boolean;
 }
 
+function isIframeNode(node: unknown): node is HTMLIFrameElement {
+  return node instanceof Element && node.tagName.toUpperCase() === "IFRAME";
+}
+
 export function useReaderShortcuts({
   runtime,
   view,
@@ -85,83 +89,122 @@ export function useReaderShortcuts({
   closePanel,
   handleTocNavigate,
 }: ReaderShortcutsDeps) {
-  // 跨 iframe 键盘事件穿透代理：解决阅读器焦点落入正文 iframe 时桌面全局快捷键失效的问题
+  // 跨 iframe 键盘事件穿透代理：仅在阅读器态激活，避免书架态常驻轮询与全局 DOM 监听空转
   useEffect(() => {
-    const attachedDocs = new WeakSet<Document>();
+    if (view !== "reader") return;
 
-    const attachIframeKeyboardForwarder = (iframe: HTMLIFrameElement) => {
+    const attachedDocs = new WeakSet<Document>();
+    const trackedFrames = new Set<HTMLIFrameElement>();
+
+    const handleIframeKey = (e: KeyboardEvent) => {
+      const composing = isComposingKey(e);
+      if (composing || (e.key !== "Escape" && ownsPageKeys(e.target))) {
+        const pageKey = e.key === " " || e.key === "PageUp" || e.key === "PageDown" || e.key.startsWith("Arrow");
+        if (pageKey || (composing && isSelectAllShortcut(e))) e.stopPropagation();
+        return;
+      }
+
+      const isModifier = e.ctrlKey || e.metaKey || e.altKey;
+      const isSpecial =
+        e.key === "F11" ||
+        e.key === "Escape" ||
+        e.key === "[" ||
+        e.key === "]";
+
+      if (isModifier || isSpecial) {
+        // 构造合成事件分发至宿主主窗口
+        const init = {
+          key: e.key,
+          code: e.code,
+          keyCode: e.keyCode,
+          which: e.which,
+          ctrlKey: e.ctrlKey,
+          shiftKey: e.shiftKey,
+          altKey: e.altKey,
+          metaKey: e.metaKey,
+          repeat: e.repeat,
+        };
+        const synthetic = typeof KeyboardEvent === "function"
+          ? new KeyboardEvent(e.type, { ...init, bubbles: true, cancelable: true })
+          : Object.assign(new window.Event(e.type, { bubbles: true, cancelable: true }), init);
+        if (!window.dispatchEvent(synthetic)) e.preventDefault();
+      }
+    };
+
+    const attachIframeDoc = (iframe: HTMLIFrameElement) => {
       try {
         const doc = iframe.contentDocument || iframe.contentWindow?.document;
         if (!doc?.documentElement || attachedDocs.has(doc)) return;
         attachedDocs.add(doc);
-
-        const handleIframeKey = (e: KeyboardEvent) => {
-          const composing = isComposingKey(e);
-          if (composing || (e.key !== "Escape" && ownsPageKeys(e.target))) {
-            const pageKey = e.key === " " || e.key === "PageUp" || e.key === "PageDown" || e.key.startsWith("Arrow");
-            if (pageKey || (composing && isSelectAllShortcut(e))) e.stopPropagation();
-            return;
-          }
-
-          const isModifier = e.ctrlKey || e.metaKey || e.altKey;
-          const isSpecial =
-            e.key === "F11" ||
-            e.key === "Escape" ||
-            e.key === "[" ||
-            e.key === "]";
-
-          if (isModifier || isSpecial) {
-            // 构造合成事件分发至宿主主窗口
-            const synthetic = new KeyboardEvent(e.type, {
-              key: e.key,
-              code: e.code,
-              keyCode: e.keyCode,
-              which: e.which,
-              ctrlKey: e.ctrlKey,
-              shiftKey: e.shiftKey,
-              altKey: e.altKey,
-              metaKey: e.metaKey,
-              repeat: e.repeat,
-              bubbles: true,
-              cancelable: true,
-            });
-            if (!window.dispatchEvent(synthetic)) e.preventDefault();
-          }
-        };
-
         // Bubble after the focused control, but before the paginator's document listener.
         // Stopping propagation here preserves the control's handlers and native default.
         doc.documentElement.addEventListener("keydown", handleIframeKey);
       } catch { /* Ignore inaccessible iframe documents. */ }
     };
 
-    const scanAndAttach = () => {
-      const iframes = document.querySelectorAll<HTMLIFrameElement>("iframe");
-      iframes.forEach(attachIframeKeyboardForwarder);
+    const detachIframeDoc = (iframe: HTMLIFrameElement) => {
+      try {
+        const doc = iframe.contentDocument || iframe.contentWindow?.document;
+        if (!doc?.documentElement) return;
+        doc.documentElement.removeEventListener("keydown", handleIframeKey);
+        attachedDocs.delete(doc);
+      } catch { /* Ignore inaccessible iframe documents. */ }
     };
 
-    scanAndAttach();
-    const onLoad = (e: Event) => {
-      if (e.target instanceof HTMLIFrameElement) attachIframeKeyboardForwarder(e.target);
+    const onFrameLoad = (e: Event) => {
+      if (isIframeNode(e.currentTarget)) attachIframeDoc(e.currentTarget);
     };
-    document.addEventListener("load", onLoad, true);
 
-    const observer = new MutationObserver(() => {
-      scanAndAttach();
-    });
+    const registerIframe = (iframe: HTMLIFrameElement) => {
+      if (!trackedFrames.has(iframe)) {
+        trackedFrames.add(iframe);
+        iframe.addEventListener("load", onFrameLoad);
+      }
+      attachIframeDoc(iframe);
+    };
 
-    if (document.body) {
+    const unregisterIframe = (iframe: HTMLIFrameElement) => {
+      iframe.removeEventListener("load", onFrameLoad);
+      trackedFrames.delete(iframe);
+      detachIframeDoc(iframe);
+    };
+
+    const forEachNodeIframe = (node: Node, fn: (iframe: HTMLIFrameElement) => void) => {
+      if (!(node instanceof Element)) return;
+      if (isIframeNode(node)) {
+        fn(node);
+        return;
+      }
+      node.querySelectorAll<HTMLIFrameElement>("iframe").forEach(fn);
+    };
+
+    document.querySelectorAll<HTMLIFrameElement>("iframe").forEach(registerIframe);
+
+    const onDocumentLoad = (e: Event) => {
+      if (isIframeNode(e.target)) registerIframe(e.target);
+    };
+    document.addEventListener("load", onDocumentLoad, true);
+
+    const observer = typeof MutationObserver !== "undefined"
+      ? new MutationObserver((records) => {
+          for (const record of records) {
+            record.removedNodes.forEach((node) => forEachNodeIframe(node, unregisterIframe));
+            record.addedNodes.forEach((node) => forEachNodeIframe(node, registerIframe));
+          }
+        })
+      : null;
+
+    if (observer && document.body) {
       observer.observe(document.body, { childList: true, subtree: true });
     }
 
-    const timer = setInterval(scanAndAttach, 400);
-
     return () => {
-      document.removeEventListener("load", onLoad, true);
-      observer.disconnect();
-      clearInterval(timer);
+      document.removeEventListener("load", onDocumentLoad, true);
+      observer?.disconnect();
+      trackedFrames.forEach(unregisterIframe);
+      trackedFrames.clear();
     };
-  }, []);
+  }, [view]);
 
   // 保存快捷键所需最新状态 ref，避免闭包捕获旧状态或频繁解绑事件
   const shortcutState = {

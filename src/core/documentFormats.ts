@@ -4,6 +4,7 @@ import { createZipArchiveClient } from "./selectiveArchive";
 import { loadBook, loadBookFromArchive } from "./book";
 import { detectArchiveReferences } from "./archiveReferences";
 import { guessMediaType, isProtocolStreamableMediaType } from "./mime";
+import { parseXmlText } from "./parseXml";
 import type { Book, BookOptions } from "./types";
 import { MOBI_FORMAT_ENABLED } from "../config/mobiFormat";
 export type SourceFormat = "epub" | "txt" | "comic-zip" | "fb2" | "mobi" | "azw3" | "pdf";
@@ -178,7 +179,6 @@ export async function loadComicArchive(archive: ArchiveClient, title: string): P
         if (meta && archive.directory.get(meta)!.expandedBytes <= 1024 * 1024) {
             try {
                 const xml = new TextDecoder().decode((await archive.extract([meta])).get(meta));
-                const { parseXmlText } = await import("./parseXml");
                 const doc = await parseXmlText(xml);
                 const value = (tag: string) => doc.getElementsByTagName(tag)[0]?.textContent?.trim();
                 book.metadata.title = value("Title") || title;
