@@ -265,9 +265,11 @@ pub(crate) fn select_export_state(
 
     let mut hashes: Vec<String> = books.keys().cloned().collect();
     hashes.sort();
+    let schema_version =
+        crate::portable_state::portable_schema_version(&books, &organization, &reading_activity);
     Ok((
         PortableStateV3 {
-            schema_version: snapshot.schema_version,
+            schema_version,
             books,
             organization,
             preferences: snapshot.preferences.clone(),

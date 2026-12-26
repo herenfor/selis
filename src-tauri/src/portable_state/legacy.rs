@@ -413,6 +413,7 @@ fn convert_record(
         progress,
         bookmarks,
         notes,
+        review: None,
     })
 }
 

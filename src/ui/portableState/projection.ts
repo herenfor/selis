@@ -193,6 +193,7 @@ export function projectShelfEntry(
     isNew: local?.isNew ?? false,
     bookmarks,
     notes,
+    ...(book.review?.value ? { review: book.review.value } : {}),
     ...(local?.available === undefined ? {} : { available: local.available }),
     // Device-only: the book is read where it is (Android document link), never part of portable state.
     ...(local?.originalLocation ? { originalLocation: true } : {}),

@@ -9,6 +9,7 @@ pub enum SecretScope {
     WebDav,
     ByokAi,
     OnlineTts,
+    Bangumi,
 }
 
 impl SecretScope {
@@ -18,6 +19,7 @@ impl SecretScope {
             Self::WebDav => "WebDAV",
             Self::ByokAi => "BYOK AI",
             Self::OnlineTts => "Online TTS",
+            Self::Bangumi => "Bangumi",
         }
     }
 
@@ -28,6 +30,7 @@ impl SecretScope {
             Self::WebDav => "EPUBReader-WebDAV",
             Self::ByokAi => "EPUBReader-ByokAI",
             Self::OnlineTts => "EPUBReader-OnlineTTS",
+            Self::Bangumi => "EPUBReader-Bangumi",
         }
     }
 }

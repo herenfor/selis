@@ -5,6 +5,7 @@
  * provide one atomic read/write transaction. IndexedDB and the in-memory
  * backend used by direct tests fulfil the same contract.
  */
+import type { BookReviewValue } from "../../core/bookReview/types";
 import type { Stamp, Version } from "../../core/portableState/portable-register-core";
 import type {
   BookMetadata,
@@ -17,6 +18,7 @@ import type { OrganizationEnvelope, Register } from "../libraryOrganization";
 export interface PortableMetadataRow {
   readonly hash: string;
   readonly metadata: Register<BookMetadata>;
+  readonly review?: Register<BookReviewValue | null>;
 }
 
 export interface PortableProgressRow {

@@ -91,6 +91,14 @@ describe("sortShelfEntries", () => {
     const plain = entry({ title: "A 10" });
     expect(sortShelfEntries([next, first, plain], "series")).toEqual([plain, first, next]);
   });
+  it("rating 按个人评分降序排列，未评分置后并按最近阅读次序稳定排列", () => {
+    const high = entry({ id: "high", lastReadAtMs: 10, review: { rating: 9, comment: "", updatedAtMs: 1 } });
+    const midNew = entry({ id: "midNew", lastReadAtMs: 30, review: { rating: 7, comment: "", updatedAtMs: 1 } });
+    const midOld = entry({ id: "midOld", lastReadAtMs: 20, review: { rating: 7, comment: "", updatedAtMs: 1 } });
+    const unrated = entry({ id: "unrated", lastReadAtMs: 99 });
+    expect(sortShelfEntries([unrated, midOld, high, midNew], "rating").map((e) => e.id))
+      .toEqual(["high", "midNew", "midOld", "unrated"]);
+  });
 });
 
 describe("filterShelfEntries", () => {
@@ -164,6 +172,24 @@ describe("shelf filter metadata", () => {
     expect(model.facets.languages.counts["日语"]).toBe(1);
     expect(model.facets.languages.counts["未知语言"]).toBe(0);
     expect(buildShelfFilterFacets(books, {}, now).timeSegments.counts.today).toBe(1);
+    expect(buildShelfFilterFacets(books, {}, now).ratings.options).toEqual([]);
+  });
+
+  it("exposes rating facets once any book is rated and filters rated / high / unrated", () => {
+    const books = [
+      entry({ id: "high", review: { rating: 9, comment: "神作", updatedAtMs: 1 } }),
+      entry({ id: "mid", review: { rating: 6, comment: "还行", updatedAtMs: 1 } }),
+      entry({ id: "none" }),
+    ];
+    const all = buildShelfFilterFacets(books);
+    expect(all.ratings.options.map((o) => [o.value, o.count])).toEqual([
+      ["rated", 2],
+      ["high", 1],
+      ["unrated", 1],
+    ]);
+    expect(createShelfFilterModel(books, { ratings: ["high"] }).entries.map((b) => b.id)).toEqual(["high"]);
+    expect(createShelfFilterModel(books, { ratings: ["rated"] }).entries.map((b) => b.id)).toEqual(["high", "mid"]);
+    expect(createShelfFilterModel(books, { ratings: ["unrated"] }).entries.map((b) => b.id)).toEqual(["none"]);
   });
 });
 

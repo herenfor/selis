@@ -65,6 +65,15 @@ export interface MonthlyDaySummary {
   notes: LetterExcerpt[];
 }
 
+export interface LetterRatedBook {
+  bookKey: string;
+  title: string;
+  creator: string;
+  rating: number;
+  comment: string;
+  entry?: ShelfEntry;
+}
+
 export interface MonthlyLetterModel {
   year: number;
   month: number;
@@ -77,6 +86,9 @@ export interface MonthlyLetterModel {
   rhythm: number[];
   longestSession: LongestSessionRecord | null;
   excerpts: LetterExcerpt[];
+  ratedBooks: LetterRatedBook[];
+  ratedCount: number;
+  ratedAvg: number | null;
 }
 
 export interface AnnualMonthSummary {
@@ -98,6 +110,9 @@ export interface AnnualLetterModel {
   months: AnnualMonthSummary[];
   featuredBooks: Array<{ bookKey: string; title: string; creator: string; days: number; seconds: number; entry?: ShelfEntry }>;
   excerpts: LetterExcerpt[];
+  ratedBooks: LetterRatedBook[];
+  ratedCount: number;
+  ratedAvg: number | null;
 }
 
 export function emptyReadingLog(): ReadingLogData {
@@ -354,6 +369,26 @@ export function buildMonthlyLetterData(
   const longest = log.longestByMonth[mk];
   const longestValid = longest && !excludedBookKeys?.has(longest.bookKey) ? longest : null;
 
+  const ratedAll = books
+    .filter((b): b is MonthlyBookSummary & { entry: ShelfEntry } => typeof b.entry?.review?.rating === "number" && b.entry.review.rating >= 1)
+    .map((b) => ({
+      bookKey: b.bookKey,
+      title: b.title,
+      creator: b.creator,
+      rating: b.entry.review!.rating!,
+      comment: (b.entry.review!.comment ?? "").trim(),
+      seconds: b.seconds,
+      entry: b.entry,
+    }));
+  const ratedCount = ratedAll.length;
+  const ratedAvg = ratedCount > 0
+    ? Math.round((ratedAll.reduce((sum, item) => sum + item.rating, 0) / ratedCount) * 10) / 10
+    : null;
+  const ratedBooks: LetterRatedBook[] = ratedAll
+    .sort((a, b) => b.rating - a.rating || b.seconds - a.seconds)
+    .slice(0, 6)
+    .map(({ seconds: _seconds, ...rest }) => rest);
+
   return {
     year,
     month,
@@ -366,6 +401,9 @@ export function buildMonthlyLetterData(
     rhythm,
     longestSession: longestValid,
     excerpts,
+    ratedBooks,
+    ratedCount,
+    ratedAvg,
   };
 }
 
@@ -429,11 +467,32 @@ export function buildAnnualLetterData(
   }).sort((a, b) => b.seconds - a.seconds || b.days - a.days).slice(0, 6);
 
   let finishedCount = 0;
-  for (const bk of bookTotals.keys()) {
+  const annualRatedAll: Array<LetterRatedBook & { seconds: number }> = [];
+  for (const [bk, agg] of bookTotals.entries()) {
     const e = entryMap.get(bk);
-    const fm = log.bookMeta[bk]?.finishedMonth;
+    const snap = log.bookMeta[bk];
+    const fm = snap?.finishedMonth;
     if ((fm && fm.startsWith(yearPrefix)) || (e?.progressPct ?? 0) >= 99) finishedCount++;
+    if (typeof e?.review?.rating === "number" && e.review.rating >= 1) {
+      annualRatedAll.push({
+        bookKey: bk,
+        title: e.title || snap?.title || bk,
+        creator: e.creator || snap?.creator || "",
+        rating: e.review.rating,
+        comment: (e.review.comment ?? "").trim(),
+        seconds: agg.seconds,
+        entry: e,
+      });
+    }
   }
+  const ratedCount = annualRatedAll.length;
+  const ratedAvg = ratedCount > 0
+    ? Math.round((annualRatedAll.reduce((sum, item) => sum + item.rating, 0) / ratedCount) * 10) / 10
+    : null;
+  const ratedBooks: LetterRatedBook[] = annualRatedAll
+    .sort((a, b) => b.rating - a.rating || b.seconds - a.seconds)
+    .slice(0, 6)
+    .map(({ seconds: _seconds, ...rest }) => rest);
 
   return {
     year,
@@ -445,6 +504,9 @@ export function buildAnnualLetterData(
     months,
     featuredBooks,
     excerpts: collectExcerpts(entries, year),
+    ratedBooks,
+    ratedCount,
+    ratedAvg,
   };
 }
 

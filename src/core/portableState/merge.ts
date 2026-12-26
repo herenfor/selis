@@ -61,11 +61,17 @@ export function mergePortableBook(a: PortableBook, b: PortableBook): PortableBoo
     if (merged) notes[id] = merged;
   }
 
+  const review =
+    a.review && b.review
+      ? (mergeRegister(a.review as Register<Json>, b.review as Register<Json>) as PortableBook["review"])
+      : (a.review ?? b.review);
+
   return {
     metadata: mergeRegister(a.metadata, b.metadata) as Register<BookMetadata>,
     progress: { versions: mergeVersions(a.progress.versions, b.progress.versions) },
     bookmarks: bookmarks as PortableBook["bookmarks"],
     notes: notes as PortableBook["notes"],
+    ...(review === undefined ? {} : { review }),
   };
 }
 
@@ -162,8 +168,8 @@ export function mergePortableState(
     const a = local.books[hash];
     const b = incoming.books[hash];
     if (a && b) books[hash] = mergePortableBook(a, b);
-    else if (a) books[hash] = { metadata: a.metadata, progress: { versions: [...a.progress.versions] }, bookmarks: copyBookmarks(a.bookmarks), notes: copyNotes(a.notes) };
-    else if (b) books[hash] = { metadata: b.metadata, progress: { versions: [...b.progress.versions] }, bookmarks: copyBookmarks(b.bookmarks), notes: copyNotes(b.notes) };
+    else if (a) books[hash] = { metadata: a.metadata, progress: { versions: [...a.progress.versions] }, bookmarks: copyBookmarks(a.bookmarks), notes: copyNotes(a.notes), ...(a.review === undefined ? {} : { review: a.review }) };
+    else if (b) books[hash] = { metadata: b.metadata, progress: { versions: [...b.progress.versions] }, bookmarks: copyBookmarks(b.bookmarks), notes: copyNotes(b.notes), ...(b.review === undefined ? {} : { review: b.review }) };
   }
 
   const organization: LibraryOrganization = mergeOrganization(local.organization, incoming.organization);
@@ -203,6 +209,7 @@ export function maximumPortableStateReceivedCounter(state: PortableStateV3): num
   const tombstones: Stamp[] = [];
   for (const book of Object.values(state.books)) {
     observeRegister(book.metadata.stamp, registerStamps);
+    observeRegister(book.review?.stamp, registerStamps);
     for (const version of book.progress.versions) versions.push(version as Version<Json>);
     for (const annotation of Object.values(book.bookmarks)) observeAnnotation(annotation, versions, tombstones);
     for (const annotation of Object.values(book.notes)) observeAnnotation(annotation, versions, tombstones);

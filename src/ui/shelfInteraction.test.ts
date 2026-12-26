@@ -194,6 +194,11 @@ describe("shelf action descriptors", () => {
     expect(readingStatus(false)).toMatchObject({ group: "organize", label: "shelfMain.readingStatus.manage", disabled: false });
     expect(readingStatus(true)?.disabled).toBe(true);
     expect(ids({ ...base, canChangeReadingStatus: true } as typeof base)[1]).toBe("organize:favorite,move,readingStatus,removeFromFolder,select");
+    const reviewAction = (hasReview: boolean, busy = false) =>
+      shelfBookActions({ ...base, busy, canReview: true, hasReview }).find((a) => a.id === "rateReview");
+    expect(reviewAction(false)).toMatchObject({ group: "organize", label: "bookReview.action.rate", disabled: false });
+    expect(reviewAction(true)).toMatchObject({ group: "organize", label: "bookReview.action.edit", disabled: false });
+    expect(reviewAction(true, true)?.disabled).toBe(true);
     // A11: where tabs show, “open in a new tab” follows “open”; an open book switches, a full strip refuses.
     const tab = (open: boolean, full: boolean) => shelfBookActions({ ...base, tabs: { open, full } }).find((a) => a.id === "openInNewTab");
     expect(ids({ ...base, tabs: { open: false, full: false } } as typeof base)[0]).toBe("read:open,openInNewTab");

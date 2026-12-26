@@ -1,0 +1,583 @@
+/* 底部悬浮批量操作底坞 */
+.shelf-floating-batch-dock {
+  position: fixed;
+  bottom: calc(24px + var(--safe-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 8px 8px 8px 18px;
+  border-radius: var(--r-lg);
+  background: color-mix(in srgb, var(--shelf-card-bg) 92%, transparent);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: var(--hairline) solid var(--shelf-card-border);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.16), 0 2px 6px rgba(0, 0, 0, 0.08);
+  z-index: var(--z-ui-mobile-bar);
+  animation: var(--toast-enter);
+}
+
+.shelf-floating-batch-dock.is-closing { animation: var(--toast-exit); }
+
+.shelf-floating-batch-info,
+.shelf-floating-batch-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.shelf-floating-batch-info {
+  font-size: var(--fs-body);
+  font-weight: 600;
+  color: var(--fg);
+  white-space: nowrap;
+}
+
+.shelf-floating-batch-badge {
+  padding: 2px 8px;
+  border-radius: var(--r-full);
+  background: var(--accent);
+  color: var(--accent-foreground);
+  font-size: var(--fs-caption);
+  font-weight: 700;
+}
+
+.shelf-batch-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--shelf-card-border);
+  background: var(--shelf-card-bg);
+  color: var(--fg);
+  font-size: var(--fs-body);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+  white-space: nowrap;
+}
+
+.shelf-batch-action-btn:disabled { opacity: 0.4; cursor: default; }
+.shelf-batch-action-btn.danger { color: var(--error); }
+.shelf-batch-action-btn.cancel {
+  border: none;
+  background: color-mix(in srgb, var(--fg) 6%, transparent);
+  color: var(--muted);
+}
+
+@media (hover: hover) {
+  .shelf-batch-action-btn:hover:not(:disabled) {
+    border-color: var(--accent);
+    color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 8%, var(--shelf-card-bg));
+  }
+  .shelf-batch-action-btn.danger:hover:not(:disabled) {
+    border-color: var(--error);
+    color: var(--error);
+    background: color-mix(in srgb, var(--error) 10%, var(--shelf-card-bg));
+  }
+  .shelf-batch-action-btn.cancel:hover {
+    background: color-mix(in srgb, var(--fg) 12%, transparent);
+    color: var(--fg);
+  }
+}
+
+.shelf-batch-divider {
+  flex: none;
+  width: 1px;
+  height: 22px;
+  background: color-mix(in srgb, var(--fg) 12%, transparent);
+}
+
+/* 平板与窄窗口共用“图标在上、短字在下”。 */
+.app[data-touch-ui="true"]:not([data-layout="compact"]) .shelf-floating-batch-dock,
+.shelf-floating-batch-dock[data-fit="compact"] {
+  max-width: calc(100vw - 32px);
+  box-sizing: border-box;
+  padding: 4px 4px 4px 18px;
+  border-radius: var(--r-xl);
+}
+
+.app[data-touch-ui="true"]:not([data-layout="compact"]) .shelf-floating-batch-actions,
+.shelf-floating-batch-dock[data-fit="compact"] .shelf-floating-batch-actions {
+  gap: 2px;
+  flex-wrap: wrap;
+  justify-content: center;
+  min-width: 0;
+}
+
+.app[data-touch-ui="true"]:not([data-layout="compact"]) .shelf-batch-action-btn,
+.shelf-floating-batch-dock[data-fit="compact"] .shelf-batch-action-btn {
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  min-width: 68px;
+  height: auto;
+  min-height: 58px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--r-lg);
+  background: transparent;
+  font-size: var(--fs-caption);
+  line-height: 1.2;
+}
+
+.app[data-touch-ui="true"]:not([data-layout="compact"]) .shelf-batch-action-btn .shelf-svg-icon,
+.shelf-floating-batch-dock[data-fit="compact"] .shelf-batch-action-btn .shelf-svg-icon {
+  width: 21px;
+  height: 21px;
+}
+
+.app[data-touch-ui="true"]:not([data-layout="compact"]) .shelf-batch-action-btn:active:not(:disabled),
+.shelf-floating-batch-dock[data-fit="compact"] .shelf-batch-action-btn:active:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+.app[data-touch-ui="true"]:not([data-layout="compact"]) .shelf-batch-action-btn.cancel,
+.shelf-floating-batch-dock[data-fit="compact"] .shelf-batch-action-btn.cancel {
+  margin-left: 6px;
+  background: color-mix(in srgb, var(--fg) 6%, transparent);
+}
+
+/* batchDockFit.ts 实测后写 data-fit：先去掉与顶栏重复的已选数，再收窄按钮。 */
+.shelf-floating-batch-dock:is([data-fit="no-info"], [data-fit="compact"]) .shelf-floating-batch-info {
+  display: none;
+}
+
+.shelf-floating-batch-dock[data-fit="no-info"] { padding-left: 8px; }
+.app[data-touch-ui="true"]:not([data-layout="compact"]) .shelf-floating-batch-dock:is([data-fit="no-info"], [data-fit="compact"]) {
+  padding-left: 4px;
+}
+
+.shelf-floating-batch-dock[data-fit="compact"] { padding: 4px; }
+.shelf-floating-batch-dock[data-fit="compact"] .shelf-batch-action-btn {
+  min-width: 56px;
+  max-width: 84px;
+  padding: 6px;
+  white-space: normal;
+  text-align: center;
+}
+
+.shelf-selection-toggle-all .shelf-svg-icon {
+  width: 16px;
+  height: 16px;
+  color: var(--accent);
+}
+
+.shelf-selection-toggle-all[aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--shelf-card-border));
+  background: color-mix(in srgb, var(--accent) 10%, var(--shelf-input-bg));
+  color: var(--accent);
+}
+
+.shelf-confirm-backdrop { animation: var(--scrim-enter); }
+.shelf-confirm-backdrop.is-closing { animation: var(--scrim-exit); }
+.shelf-confirm { animation: var(--dialog-enter); }
+.shelf-confirm-backdrop.is-closing .shelf-confirm { animation: var(--dialog-exit); }
+
+/* shelfPress 写入 data-press：pressed (60ms) → charging (200ms) → 长按回弹 (500ms)。
+   不依赖 :active，安卓 WebView + pan-y 下它时有时无。 */
+.shelf-view .shelf-card[data-press="pressed"] .shelf-cover-box {
+  transform: scale(0.97);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+  transition-duration: 100ms;
+}
+
+.shelf-view .shelf-card[data-press="charging"] .shelf-cover-box {
+  transform: scale(0.94);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);
+  transition: transform 300ms cubic-bezier(0.4, 0, 0.6, 1), box-shadow 300ms ease;
+}
+
+.shelf-view .shelf-table-row[data-press="pressed"] {
+  background: color-mix(in srgb, var(--fg) 6%, var(--shelf-card-bg));
+}
+
+.shelf-view .shelf-table-row[data-press="charging"] {
+  background: color-mix(in srgb, var(--accent) 14%, var(--shelf-card-bg));
+  transition: background-color 300ms linear;
+}
+
+/* 共用菜单行 */
+.shelf-action-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  box-sizing: border-box;
+  border: none;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  line-height: 1.3;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease, transform 120ms ease;
+}
+
+.shelf-action-item:disabled { opacity: 0.45; cursor: default; }
+.shelf-action-item.is-pending { opacity: 0.75; cursor: progress; }
+.shelf-action-item.danger { color: var(--error); }
+.shelf-action-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.shelf-action-item:active:not(:disabled) { background: color-mix(in srgb, var(--fg) 9%, transparent); }
+.shelf-action-item.danger:active:not(:disabled) { background: color-mix(in srgb, var(--error) 14%, transparent); }
+
+.shelf-action-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+}
+
+.shelf-action-item.danger .shelf-action-icon { color: inherit; }
+.shelf-action-icon .shelf-svg-icon { width: 100%; height: 100%; }
+.shelf-action-label { min-width: 0; overflow-wrap: anywhere; }
+
+.shelf-action-separator {
+  height: 1px;
+  margin: 4px 6px;
+  background: color-mix(in srgb, var(--panel-border) 70%, transparent);
+}
+
+.shelf-action-error {
+  margin: 4px 6px 6px;
+  padding: 6px 8px;
+  border-radius: var(--r-sm);
+  font-size: var(--fs-caption);
+  line-height: 1.4;
+  color: var(--error);
+  background: color-mix(in srgb, var(--error) 10%, transparent);
+  overflow-wrap: anywhere;
+}
+
+/* PC 锚定浮层：点遮挡层只关闭菜单，不同时打开下面的书。 */
+.shelf-action-popover-scrim {
+  position: fixed;
+  inset: 0;
+  pointer-events: auto;
+  background: transparent;
+}
+
+.shelf-action-popover-scrim.is-closing { pointer-events: none; }
+
+.shelf-action-popover {
+  position: fixed;
+  width: max-content;
+  min-width: min(calc(240px * var(--ui-scale, 1)), calc(100vw - 24px));
+  max-width: min(calc(340px * var(--ui-scale, 1)), calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  box-sizing: border-box;
+  overflow-y: auto;
+  overscroll-behavior: none;
+  padding: 6px;
+  border-radius: var(--r-lg);
+  border: var(--hairline) solid var(--ui-border-control);
+  background: var(--panel-surface);
+  color: var(--fg);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.18), 0 3px 10px rgba(0, 0, 0, 0.06);
+  pointer-events: auto;
+  outline: none;
+  transform-origin: top right;
+  animation: var(--popover-enter);
+}
+
+.shelf-action-popover.placement-up {
+  --popover-side: 1;
+  transform-origin: bottom right;
+}
+
+.shelf-action-popover.is-closing {
+  pointer-events: none;
+  animation: var(--popover-exit);
+}
+
+.shelf-action-popover-title {
+  padding: 6px 10px 8px;
+  margin-bottom: 4px;
+  border-bottom: var(--hairline) solid color-mix(in srgb, var(--panel-border) 60%, transparent);
+  font-size: var(--fs-body);
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.shelf-action-popover .shelf-action-item {
+  min-height: 36px;
+  padding: 6px 10px;
+  font-size: var(--fs-body);
+}
+
+.shelf-action-popover .shelf-action-label { white-space: nowrap; }
+
+@media (hover: hover) {
+  .shelf-action-popover .shelf-action-item:hover:not(:disabled) { background: var(--btn-hover); }
+  .shelf-action-popover .shelf-action-item.danger:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--error) 12%, transparent);
+  }
+}
+
+/* 触屏底部操作面板 */
+.shelf-action-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  pointer-events: auto;
+  background: rgba(15, 23, 42, 0.38);
+  touch-action: none;
+  animation: var(--scrim-enter);
+}
+
+.shelf-action-sheet-backdrop.is-closing {
+  pointer-events: none;
+  animation: var(--scrim-exit);
+}
+
+.shelf-action-sheet {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  width: 100%;
+  max-width: 560px;
+  max-height: min(78vh, calc(var(--visual-viewport-height, 100vh) - 48px));
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  padding: 0 8px calc(10px + var(--safe-bottom));
+  border-radius: var(--r-xl) var(--r-xl) 0 0;
+  background: var(--panel-bg);
+  color: var(--fg);
+  box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.18);
+  pointer-events: auto;
+  outline: none;
+  will-change: transform;
+  animation: var(--sheet-enter);
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.shelf-action-sheet.is-dragging { transition: none; }
+.shelf-action-sheet.is-closing {
+  pointer-events: none;
+  transform: translateY(100%);
+  animation: none;
+  transition: transform var(--menu-close) cubic-bezier(0.4, 0, 1, 1);
+}
+
+.shelf-action-sheet-grip {
+  display: flex;
+  justify-content: center;
+  flex-shrink: 0;
+  padding: 8px 0 6px;
+  touch-action: none;
+  cursor: grab;
+}
+
+.shelf-action-sheet-handle {
+  width: var(--sheet-handle-w);
+  height: var(--sheet-handle-h);
+  border-radius: var(--r-full);
+  background: var(--sheet-handle-bg);
+}
+
+.shelf-action-sheet-head {
+  flex-shrink: 0;
+  padding: 2px 10px 12px;
+  border-bottom: var(--hairline) solid color-mix(in srgb, var(--panel-border) 60%, transparent);
+  touch-action: none;
+}
+
+.shelf-action-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.shelf-action-head-cover {
+  flex: 0 0 auto;
+  width: 40px;
+  aspect-ratio: 128 / 188;
+  overflow: hidden;
+  border-radius: var(--r-xs);
+  background: var(--shelf-card-bg);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.16);
+}
+
+.shelf-action-head-cover .shelf-cover { width: 100%; height: 100%; object-fit: cover; }
+.shelf-action-head-cover .shelf-cover.fallback { padding: 4px; }
+.shelf-action-head-cover .fallback-title { display: none; }
+
+.shelf-action-head-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+}
+
+.shelf-action-head-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.shelf-action-head-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: var(--fs-emph);
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.shelf-action-head-sub {
+  overflow: hidden;
+  font-size: var(--fs-caption);
+  color: var(--muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.shelf-action-sheet-list {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: none;
+  padding-top: 6px;
+}
+
+.shelf-action-sheet .shelf-action-item {
+  min-height: 48px;
+  padding: 0 14px;
+  gap: 14px;
+  border-radius: var(--r-md);
+  font-size: var(--fs-emph);
+}
+
+.shelf-action-sheet .shelf-action-item:active:not(:disabled) { transform: scale(0.985); }
+.shelf-action-sheet .shelf-action-icon { width: 20px; height: 20px; }
+.shelf-action-sheet .shelf-action-separator { margin: 6px 8px; }
+
+.shelf-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.app[data-mobile-chrome="true"][data-layout="compact"] .shelf-error { margin: 8px 12px 0; }
+
+/* 从书库添加 */
+.shelf-add-books-dialog {
+  width: min(460px, calc(100vw - 32px));
+  display: flex;
+  flex-direction: column;
+}
+
+.shelf-add-books-tools { display: flex; gap: 8px; margin-top: 14px; }
+
+.shelf-add-books-search {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--panel-border);
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--fs-body);
+}
+
+.shelf-add-books-search:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+
+.shelf-add-books-all {
+  flex-shrink: 0;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--panel-border);
+  background: transparent;
+  color: var(--fg);
+  font-size: var(--fs-body);
+  cursor: pointer;
+}
+
+.shelf-add-books-list {
+  max-height: min(360px, calc(var(--visual-viewport-height, 100vh) - 260px));
+  min-height: 120px;
+  overflow-y: auto;
+  overscroll-behavior: none;
+  margin: 10px 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.shelf-add-books-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 6px 10px;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+}
+
+.shelf-add-books-item.selected { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+@media (hover: hover) {
+  .shelf-add-books-item:not(.selected):hover { background: var(--btn-hover); }
+}
+
+.shelf-add-books-item input[type="checkbox"] { flex-shrink: 0; accent-color: var(--accent); }
+.shelf-add-books-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+
+.shelf-add-books-name,
+.shelf-add-books-author,
+.shelf-add-books-folder {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shelf-add-books-name { font-size: var(--fs-body); font-weight: 500; }
+.shelf-add-books-author,
+.shelf-add-books-folder { font-size: var(--fs-caption); color: var(--muted); }
+
+.shelf-add-books-folder {
+  flex-shrink: 0;
+  max-width: 38%;
+  padding: 2px 8px;
+  border-radius: var(--r-full);
+  background: var(--btn-hover);
+}
+
+.shelf-add-books-more {
+  margin: 6px auto;
+  padding: 6px 12px;
+  border: none;
+  background: transparent;
+  color: var(--accent);
+  font-size: var(--fs-body);
+  cursor: pointer;
+}
+
+.shelf-add-books-empty,
+.shelf-add-books-note {
+  margin: 10px 0 0;
+  font-size: var(--fs-body);
+  color: var(--muted);
+}

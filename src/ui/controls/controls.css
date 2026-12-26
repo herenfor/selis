@@ -159,6 +159,10 @@
   cursor: default;
 }
 
+.app[data-tone="dark"] .ui-btn.is-primary:disabled {
+  opacity: 0.6;
+}
+
 .ui-btn:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;

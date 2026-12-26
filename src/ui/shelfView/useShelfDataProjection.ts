@@ -1,0 +1,228 @@
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
+import { safeLocalStorage } from "../../platform/safeLocalStorage";
+import { effectiveFolderId, isFavorite, type LibraryOrganization, type ShelfScope } from "../libraryOrganization";
+import { useUiText } from "../localization/UiLanguageProvider";
+import {
+  EMPTY_SHELF_FACETS, buildShelfFilterFacets, buildShelfFilterIndex, compareShelfNumericText,
+  filterShelfEntriesByFacets, sortShelfEntries, type ShelfEntry, type ShelfSort,
+} from "../shelf";
+import { EMPTY_SHELF_FILTERS, shelfFilterCount } from "../ShelfFilterPanel";
+import { selectableBookIds, sortShelfFolders } from "../shelfFolderSelection";
+import { shelfFolderIndex, shelfFolderPath, type ShelfFolderNode } from "../shelfFolderTree";
+import { shelfReadingStatus } from "../shelfProgressDisplay";
+import { readFolderSort, writeFolderSort } from "./preferences";
+import type { ShelfSessionMemory, ShelfStatusTab, ShelfViewMode } from "./types";
+import { useShelfGrouping, useShelfItems } from "./useShelfGrouping";
+
+const TREE_KEY = "epub_shelf_folder_tree_expanded";
+const EMPTY_BOOKS: ShelfEntry[] = [];
+const CUSTOM_SCOPE: ShelfScope = { type: "all" };
+
+function readTreeExpansion(): Record<string, boolean> {
+  try {
+    const stored = JSON.parse(safeLocalStorage.getItem(TREE_KEY) ?? "{}");
+    return stored && typeof stored === "object" && !Array.isArray(stored) ? stored : {};
+  } catch {
+    return {};
+  }
+}
+
+function projectBooks(entries: ShelfEntry[], organization: LibraryOrganization,
+  index: ReturnType<typeof shelfFolderIndex>, sort: ShelfSort) {
+  const folderBooksMap = new Map<string, ShelfEntry[]>();
+  const unclassifiedBooks: ShelfEntry[] = [];
+  const favoriteBooks: ShelfEntry[] = [];
+  for (const id of index.byId.keys()) folderBooksMap.set(id, []);
+  for (const entry of entries) {
+    const hash = entry.contentHash ?? entry.id;
+    const id = effectiveFolderId(organization, hash);
+    const books = id ? folderBooksMap.get(id) : undefined;
+    (books ?? unclassifiedBooks).push(entry);
+    if (isFavorite(organization, hash)) favoriteBooks.push(entry);
+  }
+  // The first book represents the folder. Covers, counts, selection and export include descendants.
+  const folderSubtreeBooksMap = new Map<string, ShelfEntry[]>();
+  function collect(id: string): ShelfEntry[] {
+    const own = sortShelfEntries(folderBooksMap.get(id) ?? [], sort);
+    folderBooksMap.set(id, own);
+    const children = index.childrenByParent.get(id) ?? [];
+    if (!children.length) {
+      folderSubtreeBooksMap.set(id, own);
+      return own;
+    }
+    const books = [...own];
+    const seen = new Set(own.map(e => e.contentHash ?? e.id));
+    for (const child of children) {
+      for (const entry of collect(child.id)) {
+        const hash = entry.contentHash ?? entry.id;
+        if (seen.has(hash)) continue;
+        seen.add(hash);
+        books.push(entry);
+      }
+    }
+    const sorted = sortShelfEntries(books, sort);
+    folderSubtreeBooksMap.set(id, sorted);
+    return sorted;
+  }
+  for (const root of index.childrenByParent.get(null) ?? []) collect(root.id);
+  return { folderBooksMap, folderSubtreeBooksMap, unclassifiedBooks, favoriteBooks };
+}
+
+interface ProjectionOptions {
+  entries: ShelfEntry[];
+  organization: LibraryOrganization;
+  scope: ShelfScope;
+  customShelfBooks: ShelfEntry[] | null;
+  viewMode: ShelfViewMode;
+  spatial: boolean;
+  canOrganize: boolean;
+  filterOpen: boolean;
+  sessionMemory?: ShelfSessionMemory;
+  statusTab: ShelfStatusTab;
+  setStatusTab(tab: ShelfStatusTab): void;
+}
+
+export type ShelfData = ReturnType<typeof useShelfDataProjection>;
+
+export function useShelfDataProjection({ entries, organization, scope, customShelfBooks, viewMode,
+  spatial, canOrganize, filterOpen, sessionMemory, statusTab, setStatusTab }: ProjectionOptions) {
+  const { t } = useUiText();
+  const [query, setQuery] = useState(() => sessionMemory?.query ?? "");
+  const [shelfSort, setShelfSort] = useState<ShelfSort>(() => sessionMemory?.sort ?? "recent");
+  const [folderSort, setFolderSort] = useState(readFolderSort);
+  const [filters, setFilters] = useState(EMPTY_SHELF_FILTERS);
+  useEffect(() => {
+    if (!sessionMemory) return;
+    sessionMemory.query = query;
+    sessionMemory.sort = shelfSort;
+    sessionMemory.statusTab = statusTab;
+  }, [sessionMemory, query, shelfSort, statusTab]);
+
+  const entriesById = useMemo(() => new Map(entries.map(e => [e.id, e])), [entries]);
+  const folderIndex = useMemo(() => shelfFolderIndex(organization), [organization]);
+  const activeFolders = useMemo(() => [...folderIndex.byId.values()]
+    .sort((a, b) => compareShelfNumericText(a.name, b.name)), [folderIndex]);
+  const currentFolder = scope.type === "folder" ? folderIndex.byId.get(scope.folderId) : undefined;
+  const currentFolderPath = useMemo(() => currentFolder ? shelfFolderPath(organization, currentFolder.id) : [],
+    [organization, currentFolder]);
+  const currentFolderLevelFive = (currentFolder?.depth ?? 0) >= 5;
+  const { folderBooksMap, folderSubtreeBooksMap, unclassifiedBooks, favoriteBooks } = useMemo(
+    () => projectBooks(entries, organization, folderIndex, shelfSort), [entries, organization, folderIndex, shelfSort]);
+  const scopedBooks = spatial ? folderSubtreeBooksMap : folderBooksMap;
+  const source = customShelfBooks ?? (scope.type === "folder" ? scopedBooks.get(scope.folderId) ?? EMPTY_BOOKS
+    : scope.type === "favorites" ? favoriteBooks : entries);
+  const grouping = useShelfGrouping(customShelfBooks ? CUSTOM_SCOPE : scope, source, spatial);
+  const { groupBy, active, books } = grouping;
+  const inFolder = scope.type === "folder" && !customShelfBooks;
+  const inSeries = active?.groupBy === "series";
+  const sort = inSeries ? grouping.seriesSort : inFolder ? folderSort ?? shelfSort : shelfSort;
+  const setSort = (next: ShelfSort) => {
+    if (inSeries) grouping.setSeriesSort(next);
+    else if (inFolder) {
+      setFolderSort(next);
+      writeFolderSort(next);
+    } else setShelfSort(next);
+  };
+
+  const categoryLabels: Record<ShelfStatusTab, string> = {
+    all: t("shelfMain.category.all"), reading: t("shelfMain.category.reading"), unread: t("shelfMain.category.unread"),
+    finished: t("shelfMain.category.finished"), shelved: t("shelfMain.category.shelved"), favorites: t("shelfMain.category.favorites"),
+  };
+  const categoryCounts = useMemo(() => {
+    const counts = { all: books.length, reading: 0, unread: 0, finished: 0, shelved: 0, favorites: 0 };
+    for (const entry of books) {
+      counts[shelfReadingStatus(entry)]++;
+      if (isFavorite(organization, entry.contentHash ?? entry.id)) counts.favorites++;
+    }
+    return counts;
+  }, [books, organization]);
+
+  // Only the unfiltered root hides filed books. Search and virtual groups span folders.
+  const deferredQuery = useDeferredValue(query);
+  const rootOnly = !customShelfBooks && scope.type === "root" && groupBy === "folder" && !deferredQuery.trim() && !spatial;
+  const shelfFilterIndex = useMemo(() => {
+    if (statusTab === "all") return buildShelfFilterIndex(rootOnly ? unclassifiedBooks : books);
+    if (statusTab === "favorites") return buildShelfFilterIndex(books === entries ? favoriteBooks
+      : books.filter(e => isFavorite(organization, e.contentHash ?? e.id)));
+    return buildShelfFilterIndex(books.filter(e => shelfReadingStatus(e) === statusTab));
+  }, [statusTab, rootOnly, unclassifiedBooks, books, entries, favoriteBooks, organization]);
+  const filterSelection = useMemo(() => ({
+    authors: [...filters.authors], series: [...filters.series], tags: [...filters.tags], subjects: [...filters.subjects],
+    titles: [...filters.titles], timeSegments: [...filters.saved], languages: [...filters.languages],
+    ratings: [...filters.ratings], query: deferredQuery,
+  }), [filters, deferredQuery]);
+  const filterCount = shelfFilterCount(filters);
+  const filteredEntries = useMemo(() => {
+    const matches = filterShelfEntriesByFacets(shelfFilterIndex, filterSelection);
+    if (!spatial || !inFolder) return matches;
+    // Prefer direct matches, falling back to descendants in a grouping folder.
+    const direct = matches.filter(e => effectiveFolderId(organization, e.contentHash ?? e.id) === scope.folderId);
+    return direct.length ? direct : matches;
+  }, [shelfFilterIndex, filterSelection, spatial, inFolder, scope, organization]);
+  const filterFacets = useMemo(() => filterOpen || filterCount > 0
+    ? buildShelfFilterFacets(shelfFilterIndex, filterSelection) : EMPTY_SHELF_FACETS,
+  [filterOpen, filterCount, shelfFilterIndex, filterSelection]);
+  const { visible, items } = useShelfItems(filteredEntries, grouping.mode, sort);
+  const folderNameByBookId = useMemo(() => {
+    const names = new Map<string, string>();
+    if (!spatial) return names;
+    for (const entry of visible) {
+      const id = effectiveFolderId(organization, entry.contentHash ?? entry.id);
+      const folder = id && folderIndex.byId.get(id);
+      if (folder) names.set(entry.id, folder.name);
+    }
+    return names;
+  }, [spatial, visible, organization, folderIndex]);
+  const narrowedByFilters = statusTab !== "all" || filterCount > 0;
+  function clearShelfFilters() {
+    setStatusTab("all");
+    setFilters(EMPTY_SHELF_FILTERS);
+  }
+
+  const visibleFolders = useMemo(() => {
+    if (customShelfBooks || groupBy !== "folder" || active || statusTab !== "all") return [];
+    if (scope.type !== "root" && scope.type !== "folder") return [];
+    const parentId = scope.type === "folder" ? scope.folderId : null;
+    const q = deferredQuery.trim().normalize("NFKC").toLocaleLowerCase();
+    const siblings = folderIndex.childrenByParent.get(parentId) ?? [];
+    const matched = q ? siblings.filter(f => f.name.normalize("NFKC").toLocaleLowerCase().includes(q)) : siblings;
+    return sortShelfFolders(matched, folderSubtreeBooksMap, sort);
+  }, [customShelfBooks, scope, statusTab, folderIndex, deferredQuery, folderSubtreeBooksMap, sort, groupBy, active]);
+  const gridFolderCount = !spatial && viewMode !== "list" ? visibleFolders.length : 0;
+  const [expandedFolders, setExpandedFolders] = useState(readTreeExpansion);
+  function setFolderTreeOpen(id: string, open: boolean) {
+    const next = { ...expandedFolders, [id]: open };
+    setExpandedFolders(next);
+    safeLocalStorage.setItem(TREE_KEY, JSON.stringify(next));
+  }
+  const folderTreeRows = useMemo(() => {
+    const path = new Set(currentFolderPath.map(node => node.id));
+    const rows: { node: ShelfFolderNode; depth: number; hasChildren: boolean; expanded: boolean }[] = [];
+    function walk(parentId: string | null, depth: number) {
+      for (const node of folderIndex.childrenByParent.get(parentId) ?? []) {
+        const hasChildren = Boolean(folderIndex.childrenByParent.get(node.id)?.length);
+        const expanded = expandedFolders[node.id] ?? path.has(node.id);
+        rows.push({ node, depth, hasChildren, expanded });
+        if (hasChildren && expanded) walk(node.id, depth + 1);
+      }
+    }
+    walk(null, 0);
+    return rows;
+  }, [currentFolderPath, folderIndex, expandedFolders]);
+
+  // Selecting a folder includes all descendants regardless of the current book filters.
+  const selectableIds = useMemo(() => selectableBookIds(visible, visibleFolders.map(f => folderSubtreeBooksMap.get(f.id) ?? [])),
+    [visible, visibleFolders, folderSubtreeBooksMap]);
+  const selectableEmptyFolderIds = useMemo(() => new Set(canOrganize
+    ? visibleFolders.filter(f => !folderSubtreeBooksMap.get(f.id)?.length).map(f => f.id) : []),
+  [canOrganize, visibleFolders, folderSubtreeBooksMap]);
+
+  return {
+    entriesById, organization, scope, canOrganize, viewMode, spatial, folderIndex, activeFolders,
+    currentFolder, currentFolderPath, currentFolderLevelFive, folderBooksMap, folderSubtreeBooksMap, favoriteBooks,
+    source, grouping, sort, setSort, setFolderSort, categoryLabels, categoryCounts, statusTab, setStatusTab,
+    query, setQuery, deferredQuery, filters, setFilters, filterCount, filteredEntries, filterFacets,
+    visible, items, folderNameByBookId, narrowedByFilters, clearShelfFilters, visibleFolders, gridFolderCount,
+    folderTreeRows, setFolderTreeOpen, selectableIds, selectableEmptyFolderIds,
+  };
+}

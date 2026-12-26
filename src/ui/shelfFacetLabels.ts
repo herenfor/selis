@@ -1,6 +1,6 @@
 import type { PlainMessageKey } from "./localization/core";
 import type { Translate } from "./localization/UiLanguageProvider";
-import { UNKNOWN_SHELF_AUTHOR, UNKNOWN_SHELF_LANGUAGE, type ShelfFilterFacets, type ShelfTimeSegment } from "./shelf";
+import { UNKNOWN_SHELF_AUTHOR, UNKNOWN_SHELF_LANGUAGE, type ShelfFilterFacets, type ShelfRatingBucket, type ShelfTimeSegment } from "./shelf";
 
 /**
  * Facet values stay the stable ids produced by shelf.ts (filters keep using
@@ -26,6 +26,12 @@ const TIME_SEGMENT_KEYS: Readonly<Record<ShelfTimeSegment, PlainMessageKey>> = {
   older: "shelf.timeSegment.older",
 };
 
+const RATING_BUCKET_KEYS: Readonly<Record<ShelfRatingBucket, PlainMessageKey>> = {
+  rated: "bookReview.filter.rated",
+  high: "bookReview.filter.high",
+  unrated: "bookReview.filter.unrated",
+};
+
 export type ShelfFacetKind = keyof ShelfFilterFacets;
 
 export function localizeFacetOptions<T extends { value: string; label: string }>(
@@ -36,8 +42,9 @@ export function localizeFacetOptions<T extends { value: string; label: string }>
   return options.map((option) => {
     const key = kind === "timeSegments" ? TIME_SEGMENT_KEYS[option.value as ShelfTimeSegment]
       : kind === "languages" ? LANGUAGE_KEYS[option.value]
-        : kind === "authors" && option.value === UNKNOWN_SHELF_AUTHOR ? "shelf.unknownAuthor"
-          : undefined;
+        : kind === "ratings" ? RATING_BUCKET_KEYS[option.value as ShelfRatingBucket]
+          : kind === "authors" && option.value === UNKNOWN_SHELF_AUTHOR ? "shelf.unknownAuthor"
+            : undefined;
     return key ? { ...option, label: t(key) } : option;
   });
 }

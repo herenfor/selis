@@ -63,7 +63,21 @@ export function normalizeShelfLanguage(value?: string | null): string {
   return LANGUAGE_GROUPS[primary] ?? normalized;
 }
 
-interface CachedShelfEntryNorm extends Pick<ShelfEntry, "title" | "creator" | "language" | "richMeta" | "tags"> {
+export type ShelfRatingBucket = "rated" | "high" | "unrated";
+
+export const SHELF_RATING_BUCKETS: readonly ShelfRatingBucket[] = [
+  "rated",
+  "high",
+  "unrated",
+];
+
+export const SHELF_RATING_BUCKET_LABELS: Readonly<Record<ShelfRatingBucket, string>> = {
+  rated: "已评分",
+  high: "高分 8+",
+  unrated: "未评价",
+};
+
+interface CachedShelfEntryNorm extends Pick<ShelfEntry, "title" | "creator" | "language" | "richMeta" | "tags" | "review"> {
   values: Omit<IndexedShelfEntry, "entry" | "timeSegment">;
 }
 
@@ -77,10 +91,11 @@ function getCachedShelfEntryNorm(entry: ShelfEntry): CachedShelfEntryNorm["value
     hit.title === entry.title &&
     hit.creator === entry.creator &&
     hit.language === entry.language && hit.richMeta === entry.richMeta && hit.tags === entry.tags
+    && hit.review === entry.review
   ) {
     return hit.values;
   }
-  const { title, creator, language, richMeta, tags } = entry;
+  const { title, creator, language, richMeta, tags, review } = entry;
   const authorRoles = entryAuthorRoles(entry);
   const authors = [...authorRoles.keys()];
   const series = normalizeSeriesName(richMeta?.series?.name ?? "");
@@ -88,8 +103,12 @@ function getCachedShelfEntryNorm(entry: ShelfEntry): CachedShelfEntryNorm["value
   const names = richMeta?.creators.length ? richMeta.creators.map(c => c.name).join(" ") : creator;
   const searchText = [title, names, ...authors, richMeta?.series?.name, series, ...(tags ?? []), ...subjects]
     .join(" ").normalize("NFKC").toLocaleLowerCase();
-  const values = { title, authors, authorRoles, series, tags: [...new Set(tags)], subjects, language: normalizeShelfLanguage(language), searchText };
-  entryNormCache.set(entry, { title, creator, language, richMeta, tags, values });
+  const score = review?.rating;
+  const ratings: ShelfRatingBucket[] = typeof score === "number" && score >= 1
+    ? (score >= 8 ? ["rated", "high"] : ["rated"])
+    : ["unrated"];
+  const values = { title, authors, authorRoles, series, tags: [...new Set(tags)], subjects, language: normalizeShelfLanguage(language), ratings, searchText };
+  entryNormCache.set(entry, { title, creator, language, richMeta, tags, review, values });
   return values;
 }
 
@@ -162,6 +181,7 @@ export interface ShelfFilterSelection {
   titles?: readonly string[];
   timeSegments?: readonly ShelfTimeSegment[];
   languages?: readonly string[];
+  ratings?: readonly string[];
   /** Optional free-text search, kept here so the menu can use one model. */
   query?: string;
 }
@@ -186,6 +206,7 @@ export interface ShelfFilterFacets {
   titles: ShelfFacet;
   timeSegments: ShelfFacet;
   languages: ShelfFacet;
+  ratings: ShelfFacet;
 }
 
 const EMPTY_FACET: ShelfFacet = { options: [], counts: {} };
@@ -197,6 +218,7 @@ export const EMPTY_SHELF_FACETS: ShelfFilterFacets = {
   titles: EMPTY_FACET,
   timeSegments: EMPTY_FACET,
   languages: EMPTY_FACET,
+  ratings: EMPTY_FACET,
 };
 
 export interface IndexedShelfEntry {
@@ -209,6 +231,7 @@ export interface IndexedShelfEntry {
   title: string;
   timeSegment: ShelfTimeSegment;
   language: string;
+  ratings: ShelfRatingBucket[];
   searchText: string;
 }
 
@@ -243,6 +266,7 @@ export interface CompiledShelfFilterSelection {
   titles: Set<string>;
   timeSegments: Set<ShelfTimeSegment>;
   languages: Set<string>;
+  ratings: Set<string>;
   query: string;
 }
 
@@ -255,6 +279,7 @@ export function compileSelection(selection: ShelfFilterSelection): CompiledShelf
     titles: selectedSet(selection.titles),
     timeSegments: new Set(selection.timeSegments ?? []),
     languages: selectedSet(selection.languages, normalizeShelfLanguage),
+    ratings: selectedSet(selection.ratings),
     query: selection.query?.trim().normalize("NFKC").toLocaleLowerCase() ?? "",
   };
 }
@@ -272,6 +297,7 @@ export function matchesCompiledSelection(
   if (skip !== "titles" && selection.titles.size > 0 && !selection.titles.has(item.title)) return false;
   if (skip !== "timeSegments" && selection.timeSegments.size > 0 && !selection.timeSegments.has(item.timeSegment)) return false;
   if (skip !== "languages" && selection.languages.size > 0 && !selection.languages.has(item.language)) return false;
+  if (skip !== "ratings" && selection.ratings.size > 0 && !item.ratings.some(bucket => selection.ratings.has(bucket))) return false;
   if (skip !== "query" && query && !item.searchText.includes(query)) return false;
   return true;
 }
@@ -302,7 +328,7 @@ export function buildShelfFilterFacets(
   const counts = {
     authors: new Map<string, number>(), series: new Map<string, number>(), tags: new Map<string, number>(),
     subjects: new Map<string, number>(), titles: new Map<string, number>(), timeSegments: new Map<string, number>(),
-    languages: new Map<string, number>(),
+    languages: new Map<string, number>(), ratings: new Map<string, number>(),
   };
   const badges = new Map<string, Set<string>>();
   const seriesLabels = new Map<string, string>();
@@ -325,6 +351,7 @@ export function buildShelfFilterFacets(
     count("titles", [item.title]);
     count("timeSegments", [item.timeSegment]);
     count("languages", [item.language]);
+    count("ratings", item.ratings);
     for (const [name, roles] of item.authorRoles) {
       if (!roles.length) continue;
       const codes = badges.get(name) ?? new Set<string>();
@@ -338,6 +365,10 @@ export function buildShelfFilterFacets(
     const roles = badges.get(option.value);
     if (roles) option.badges = [...roles];
   }
+  const hasAnyRated = counts.ratings.has("rated");
+  const ratingValues = hasAnyRated || compiled.ratings.size > 0
+    ? SHELF_RATING_BUCKETS.filter(value => counts.ratings.has(value) || compiled.ratings.has(value))
+    : [];
   return {
     authors,
     series: facetFromValues([...counts.series.keys()].sort(compareShelfNumericText), counts.series, value => seriesLabels.get(value) ?? value),
@@ -346,6 +377,7 @@ export function buildShelfFilterFacets(
     titles: facet(counts.titles, compareShelfNumericText),
     timeSegments: facetFromValues(SHELF_TIME_SEGMENTS.filter(value => counts.timeSegments.has(value)), counts.timeSegments, value => SHELF_TIME_SEGMENT_LABELS[value as ShelfTimeSegment]),
     languages: facet(counts.languages),
+    ratings: facetFromValues(ratingValues, counts.ratings, value => SHELF_RATING_BUCKET_LABELS[value as ShelfRatingBucket] ?? value),
   };
 }
 

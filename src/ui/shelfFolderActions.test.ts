@@ -420,4 +420,44 @@ describe("ER-0204: 批量选择空文件夹与批量解散", () => {
     expect(starBlock).not.toMatch(/\btop:\s*\d/);
     expect(starBlock).not.toMatch(/\bleft:\s*\d/);
   });
+
+  it("跨文件夹混选批量移动时允许移回未分类根目录，不误标为已在当前位置", async () => {
+    const dom = createReactDomHarness();
+    const commands: OrganizationCommand[] = [];
+    try {
+      await dom.render(createElement(ShelfView, {
+        entries: [filedBook, looseBook],
+        organization: organizationWithFolder(),
+        scope: { type: "all" },
+        busy: false,
+        theme: "light",
+        onThemeChange: () => {},
+        onOpen: () => {},
+        onImport: () => {},
+        onImportArchive: () => {},
+        onExportArchive: () => {},
+        onDelete: () => {},
+        onDeleteMany: () => {},
+        onApplyOrganization: async (command) => { commands.push(command); },
+      }));
+      await dom.click(dom.container.querySelector(".shelf-manage-toggle-btn")!);
+      await dom.click(dom.container.querySelector(".shelf-selection-toggle-all")!);
+      const moveBtn = dom.container.querySelectorAll<HTMLButtonElement>(".shelf-batch-action-btn")[2];
+      expect(moveBtn?.disabled).toBe(false);
+      await dom.click(moveBtn);
+
+      const radios = Array.from(dom.container.querySelectorAll<HTMLButtonElement>('.shelf-move-dialog [role="radio"]'));
+      expect(radios).toHaveLength(2);
+      expect(radios[0].getAttribute("aria-disabled")).toBe("false");
+      expect(radios[1].getAttribute("aria-disabled")).toBe("false");
+      const confirm = dom.container.querySelector<HTMLButtonElement>(".shelf-move-dialog .shelf-confirm-primary")!;
+      await dom.click(confirm);
+
+      expect(commands).toEqual([
+        { type: "moveBooks", contentHashes: [HASH_FILED, HASH_LOOSE], folderId: null },
+      ]);
+    } finally {
+      await dom.dispose();
+    }
+  });
 });

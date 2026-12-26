@@ -1,4 +1,5 @@
 mod blocking_cmd;
+mod bangumi;
 mod book_remote_images;
 mod byok_ai;
 mod tts;
@@ -71,6 +72,13 @@ macro_rules! configure_invoke_handler {
             tts::tts_online_clear_api_key,
             tts::tts_online_synthesize,
             tts::tts_online_cancel,
+            bangumi::bangumi_get_config,
+            bangumi::bangumi_save_token,
+            bangumi::bangumi_clear_token,
+            bangumi::bangumi_verify_token,
+            bangumi::bangumi_search_books,
+            bangumi::bangumi_get_subject_collection,
+            bangumi::bangumi_push_collection,
             app_update::app_update_install_kind,
             cloud_sync::commands::cloud_sync_get_status,
             cloud_sync::commands::cloud_sync_test_connection,
@@ -186,6 +194,7 @@ macro_rules! configure_invoke_handler {
             portable_state_commands::portable_state_apply_organization,
             portable_state_commands::portable_state_merge_organization,
             portable_state_commands::portable_state_reserve_stamps,
+            portable_state_commands::portable_state_write_book_review,
             book_catalog::book_catalog_list,
             book_catalog::book_catalog_set_tags,
             book_catalog::book_catalog_set_reading_status,

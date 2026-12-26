@@ -20,6 +20,7 @@ export interface ShelfFilters {
   titles: Set<string>;
   saved: Set<ShelfTimeSegment>;
   languages: Set<string>;
+  ratings: Set<string>;
 }
 
 export const EMPTY_SHELF_FILTERS: ShelfFilters = {
@@ -30,6 +31,7 @@ export const EMPTY_SHELF_FILTERS: ShelfFilters = {
   titles: new Set(),
   saved: new Set(),
   languages: new Set(),
+  ratings: new Set(),
 };
 
 export function shelfFilterCount(filters: ShelfFilters): number {
@@ -43,6 +45,7 @@ const DIMENSIONS = [
   { key: "subjects", facet: "subjects", label: "shelfMenu.filter.subject" },
   { key: "languages", facet: "languages", label: "shelfMenu.filter.language" },
   { key: "saved", facet: "timeSegments", label: "shelfMenu.filter.saved" },
+  { key: "ratings", facet: "ratings", label: "bookReview.filter.label" },
 ] as const;
 
 export type ShelfFilterDimension = (typeof DIMENSIONS)[number]["key"];
@@ -262,6 +265,7 @@ export function ShelfFilterPanel(props: ShelfFilterPanelProps) {
           { value: "added", label: t("shelfMenu.sort.added") },
           { value: "title", label: t("shelfMenu.sort.title") },
           { value: "series", label: t("shelfMenu.sort.series") },
+          { value: "rating", label: t("bookReview.sort.myRating") },
         ]} />}
       {props.viewMode && props.onViewModeChange && <Segmented label={t("shelfMenu.viewMode")} value={props.viewMode} onChange={props.onViewModeChange}
         options={(["grid", "list", "spatial"] as const).map(value => ({ value, label: t(`shelfMenu.viewMode.${value}`) }))} />}

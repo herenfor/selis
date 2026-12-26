@@ -25,8 +25,8 @@
 .shelf-settings-window {
   position: relative;
   display: flex;
-  width: min(800px, 100%);
-  height: min(600px, calc(100vh - 48px));
+  width: min(840px, 100%);
+  height: min(640px, calc(100vh - 48px));
   border: var(--hairline) solid var(--panel-border);
   border-radius: var(--r-lg);
   background: var(--panel-surface);
@@ -35,6 +35,31 @@
   overflow: hidden;
   will-change: transform, opacity;
   animation: var(--dialog-enter);
+}
+
+/* 平板系统设置双栏工作区：左栏固定分区导航 + 右栏居中限宽内容，杜绝整屏拉伸。 */
+.shelf-settings-layer.is-split {
+  padding: 0;
+  align-items: stretch;
+  justify-content: stretch;
+  overflow: hidden;
+}
+
+.shelf-settings-split {
+  position: relative;
+  display: flex;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  background: var(--panel-surface);
+  color: var(--fg);
+  overflow: hidden;
+  will-change: transform;
+  animation: var(--push-enter);
+}
+
+.shelf-settings-layer.is-split.is-closing .shelf-settings-split {
+  animation: var(--push-exit);
 }
 
 /* 阅读器内的“阅读设置”：盖在阅读工具栏和“更多”弹层之上。 */
@@ -69,9 +94,9 @@
 
 /* 只有一节内容时不要左侧导航，窗口按内容收高。 */
 .shelf-settings-window.is-single {
-  width: min(560px, 100%);
+  width: min(580px, 100%);
   height: auto;
-  max-height: min(720px, calc(100vh - 48px));
+  max-height: min(720px, calc(var(--visual-viewport-height, 100dvh) - var(--safe-top) - var(--safe-bottom) - 48px));
 }
 
 .shelf-settings-layer.is-closing .shelf-settings-backdrop {
@@ -86,17 +111,44 @@
   flex: 0 0 clamp(196px, calc(204px * var(--ui-scale, 1)), 252px);
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  min-height: 0;
   padding: 18px 10px;
   box-sizing: border-box;
   background: var(--panel-bg);
   border-right: var(--hairline) solid var(--panel-border);
 }
 
+.shelf-settings-nav-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 2px 10px;
+  flex-shrink: 0;
+}
+
 .shelf-settings-nav-title {
   padding: 0 10px 14px;
   font-size: var(--fs-title);
   font-weight: 700;
+  flex-shrink: 0;
+}
+
+.shelf-settings-nav-head .shelf-settings-nav-title {
+  padding: 0 4px;
+}
+
+.shelf-settings-nav-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  scrollbar-width: none;
+}
+
+.shelf-settings-nav-list::-webkit-scrollbar {
+  display: none;
 }
 
 .shelf-settings-nav button {
@@ -114,12 +166,50 @@
   text-align: left;
   white-space: nowrap;
   cursor: pointer;
+  flex-shrink: 0;
+}
+
+.shelf-settings-nav-list button {
+  width: 100%;
+}
+
+.shelf-settings-nav-head > .shelf-settings-icon-btn.is-back {
+  flex: none;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  min-height: 44px;
+  padding: 0;
+  color: var(--fg);
+  border-radius: var(--r-md);
 }
 
 .shelf-settings-nav button.active {
   background: var(--panel-card);
   color: var(--fg);
   font-weight: 600;
+}
+
+.shelf-settings-split > .shelf-settings-nav {
+  flex: 0 0 clamp(232px, 26vw, 292px);
+  padding: calc(10px + var(--safe-top)) 12px calc(16px + var(--safe-bottom)) calc(10px + env(safe-area-inset-left, 0px));
+}
+
+.shelf-settings-split > .shelf-settings-nav .shelf-settings-nav-list {
+  gap: 4px;
+}
+
+.shelf-settings-split > .shelf-settings-nav .shelf-settings-nav-list button {
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: var(--r-md);
+}
+
+.shelf-settings-split > .shelf-settings-main {
+  padding-top: var(--safe-top);
+  padding-bottom: var(--safe-bottom);
+  padding-right: env(safe-area-inset-right, 0px);
+  box-sizing: border-box;
 }
 
 .shelf-settings-nav-icon {
@@ -146,6 +236,36 @@
   align-items: center;
   gap: 8px;
   padding: 16px 20px 8px 24px;
+}
+
+.shelf-settings-head-inner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.shelf-settings-pane-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+  min-width: 0;
+}
+
+.shelf-settings-split .shelf-settings-head {
+  padding: 18px 28px 10px;
+}
+
+.shelf-settings-split .shelf-settings-head-inner,
+.shelf-settings-split .shelf-settings-pane-inner {
+  max-width: 680px;
+  margin-inline: auto;
+}
+
+.shelf-settings-split .shelf-settings-scroll {
+  padding: 8px 28px 28px;
 }
 
 .shelf-settings-head h2 {
@@ -521,7 +641,11 @@
 
 .shelf-settings-sheet .shelf-settings-head {
   gap: 4px;
+  width: 100%;
+  max-width: 680px;
+  margin-inline: auto;
   padding: 8px 12px 6px 4px;
+  box-sizing: border-box;
 }
 
 .shelf-settings-sheet .shelf-settings-head h2 {
@@ -530,6 +654,13 @@
 
 .shelf-settings-sheet .shelf-settings-scroll {
   padding: 6px 16px 24px;
+}
+
+.shelf-settings-sheet .shelf-settings-scroll > * {
+  width: 100%;
+  max-width: 680px;
+  margin-inline: auto;
+  box-sizing: border-box;
 }
 
 /* ---- 筛选按钮、搜索范围 ---- */
@@ -588,9 +719,9 @@
 .shelf-quick-filter-anchor {
   position: relative;
   display: flex;
-  flex: 1 1 360px;
+  flex: 1 1 320px;
   min-width: 0;
-  max-width: 560px;
+  max-width: 480px;
 }
 
 .shelf-quick-filter-anchor > .shelf-quick-filter-box {
@@ -1456,7 +1587,11 @@
   display: flex;
   align-items: center;
   gap: 4px;
+  width: 100%;
+  max-width: 720px;
+  margin-inline: auto;
   padding: 8px 16px 8px 4px;
+  box-sizing: border-box;
 }
 
 .shelf-body-search-page-input {
@@ -1484,7 +1619,11 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
+  width: 100%;
+  max-width: 720px;
+  margin-inline: auto;
   padding: 4px 16px 20px;
+  box-sizing: border-box;
 }
 
 @keyframes shelf-settings-pane-in { from { opacity: 0; transform: translate3d(0, 6px, 0); } to { opacity: 1; transform: translate3d(0, 0, 0); } }

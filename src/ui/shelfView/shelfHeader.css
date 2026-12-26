@@ -1,0 +1,721 @@
+/* Level 1: 书架顶栏 */
+.shelf-head-zen {
+  --shelf-topbar-h: 34px;
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 10px 24px;
+  margin: 0 -20px 14px;
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border-bottom: var(--hairline) solid var(--shelf-card-border);
+  transition: background-color 0.2s ease, border-color 0.2s ease;
+}
+
+.shelf-brand-zone-zen {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex-shrink: 1;
+}
+
+.shelf-logo-badge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+}
+
+.shelf-brand-title {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--fs-title);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--fg);
+}
+
+/* 可用宽度不足以完整容纳一个全角汉字时，仅保留书架图标，杜绝半字裁切 (#60)。 */
+.shelf-brand-zone-zen[data-title-hidden="true"] .shelf-brand-title,
+.shelf-brand-zone-zen[data-title-hidden="true"] .shelf-space-switch > .shelf-svg-icon {
+  display: none;
+}
+
+.shelf-brand-zone-zen[data-title-hidden="true"] .shelf-space-switch {
+  gap: 0;
+  padding: 4px;
+}
+
+/* 书架切换器：标题本身是按钮，菜单左对齐展开。 */
+.shelf-space-zone {
+  position: relative;
+  min-width: 0;
+  gap: 6px;
+}
+
+.shelf-space-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  max-width: min(228px, 34vw);
+  margin-left: -4px;
+  padding: 4px 8px 4px 4px;
+  border: 0;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  transition: background-color var(--motion-fast, 140ms) ease;
+}
+
+.shelf-space-switch .shelf-logo-badge {
+  border-radius: calc(var(--r-md) - 4px);
+}
+
+.shelf-space-switch > .shelf-svg-icon {
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  color: var(--muted);
+  transition: transform var(--motion-base, 220ms) var(--ease-emphasized);
+}
+
+.shelf-space-switch[aria-expanded="true"] {
+  background: var(--btn-hover);
+}
+
+.shelf-space-switch[aria-expanded="true"] > .shelf-svg-icon {
+  transform: rotate(180deg);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .shelf-space-switch:hover:not(:disabled),
+  .shelf-space-lock:hover:not(:disabled) {
+    background: var(--btn-hover);
+  }
+}
+
+.shelf-space-switch:disabled,
+.shelf-space-lock:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.shelf-space-lock {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border: var(--hairline) solid var(--ui-border-control);
+  border-radius: var(--r-full);
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--fs-caption);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.shelf-space-lock .shelf-svg-icon,
+.shelf-space-edit-btn .shelf-svg-icon {
+  width: 15px;
+  height: 15px;
+}
+
+.shelf-space-menu {
+  right: auto;
+  left: -4px;
+  width: 272px;
+  max-width: calc(100vw - 24px);
+  max-height: min(68vh, 460px);
+  transform-origin: top left;
+}
+
+.shelf-space-divider {
+  height: 1px;
+  margin: 4px 10px;
+  background: color-mix(in srgb, var(--panel-border) 70%, transparent);
+}
+
+.shelf-space-section-label {
+  padding: 4px 10px 2px;
+  font-size: var(--fs-micro);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+}
+
+.shelf-space-custom-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.shelf-space-custom-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.shelf-space-custom-main .shelf-import-menu-text strong {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.shelf-space-edit-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 30px;
+  height: 30px;
+  margin-right: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background-color var(--motion-fast, 140ms) ease, color var(--motion-fast, 140ms) ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .shelf-space-edit-btn:hover:not(:disabled) {
+    background: var(--menu-surface-hover, var(--btn-hover));
+    color: var(--fg);
+  }
+}
+
+.shelf-space-edit-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.shelf-space-create-item .shelf-import-menu-icon {
+  background: color-mix(in srgb, var(--fg) 7%, transparent);
+  color: var(--fg);
+}
+
+.shelf-space-check {
+  display: inline-flex;
+  margin-left: auto;
+  color: var(--accent);
+}
+
+.shelf-space-check .shelf-svg-icon {
+  width: 16px;
+  height: 16px;
+}
+
+/* 隐私书架密码弹窗 */
+.private-shelf-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.private-shelf-title .shelf-svg-icon {
+  width: 18px;
+  height: 18px;
+  color: var(--accent);
+}
+
+.private-shelf-fields {
+  display: grid;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.private-shelf-error { margin-top: 6px; }
+.private-shelf-forgot { margin-right: auto; }
+
+/* 顶栏中间：快速过滤框 */
+.shelf-quick-filter-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 340px;
+  max-width: 44vw;
+  height: var(--shelf-topbar-h, 34px);
+  border-radius: var(--r-full);
+  background: var(--shelf-input-bg);
+  border: 1px solid var(--shelf-card-border);
+  padding: 0 10px 0 34px;
+  transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+/* Match the inset at the end of the pill to the top and bottom. */
+.shelf-quick-filter-box:not(.shelf-quick-filter-box-mobile):has(> .ui-segmented) {
+  padding-right: 3px;
+}
+
+.shelf-quick-filter-box:not(.shelf-quick-filter-box-mobile) > .ui-segmented {
+  --ui-seg-radius: var(--r-full);
+}
+
+.shelf-quick-filter-box:focus-within {
+  border-color: var(--accent);
+  background: var(--bg);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 15%, transparent);
+}
+
+.shelf-quick-filter-icon {
+  position: absolute;
+  left: 10px;
+  display: flex;
+  align-items: center;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.shelf-quick-filter-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  height: 100%;
+  border: none;
+  background: transparent;
+  color: var(--fg);
+  font-size: var(--fs-body);
+  outline: none;
+}
+
+.shelf-quick-filter-input::placeholder {
+  color: var(--muted);
+  font-size: var(--fs-caption);
+}
+
+/* 清除由右侧 .shelf-quick-filter-clear 承担，避免原生 search 再显示一个 X。 */
+.shelf-quick-filter-input::-webkit-search-cancel-button,
+.shelf-quick-filter-input::-webkit-search-decoration,
+.shelf-quick-filter-input::-webkit-search-results-button,
+.shelf-quick-filter-input::-webkit-search-results-decoration {
+  display: none;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.shelf-quick-filter-clear {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: none;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--fg) 12%, transparent);
+  color: var(--muted);
+  cursor: pointer;
+  padding: 0;
+  margin-left: 4px;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+@media (hover: hover) {
+  .shelf-quick-filter-clear:hover {
+    background: color-mix(in srgb, var(--fg) 22%, transparent);
+    color: var(--fg);
+  }
+}
+
+/* 顶栏右侧工具：主导入胶囊 + 统一轻质感工具胶囊 */
+.shelf-actions-zone-zen {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.shelf-tools-cluster {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: var(--shelf-topbar-h, 34px);
+  padding: 3px;
+  box-sizing: border-box;
+  border-radius: var(--r-full);
+  background: var(--shelf-input-bg);
+  border: 1px solid var(--shelf-card-border);
+}
+
+.shelf-tools-divider {
+  width: 1px;
+  height: 16px;
+  margin: 0 3px;
+  background: var(--shelf-card-border);
+  flex-shrink: 0;
+}
+
+.shelf-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--shelf-topbar-h, 34px);
+  padding: 0 14px;
+  border: none;
+  border-radius: var(--r-full);
+  background: var(--accent);
+  color: var(--accent-foreground);
+  font-size: var(--fs-body);
+  font-weight: 500;
+  cursor: pointer;
+  transition: transform 0.12s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+@media (hover: hover) {
+  .shelf-btn-primary:hover:not(:disabled) {
+    filter: brightness(1.06);
+  }
+}
+
+.shelf-btn-primary:active:not(:disabled) { transform: translateY(0); }
+.shelf-btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
+
+/* Spatial controls float over the viewport; gaps let gestures through. */
+.shelf-view.view-spatial:not(.selection-mode):has(> .spatial-viewport, > .spatial-unsupported) {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  padding-bottom: 0;
+}
+
+.app[data-mobile-chrome="true"] .shelf-view:has(> .spatial-viewport) {
+  margin-right: 0;
+  padding-right: 12px;
+  padding-bottom: 0;
+}
+
+.shelf-view:has(> .spatial-viewport) > .shelf-head-zen {
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border-bottom-color: transparent;
+  pointer-events: none;
+}
+
+.shelf-view:not(.busy):has(> .spatial-viewport) > .shelf-head-zen :is(
+  .shelf-brand-zone-zen, .shelf-quick-filter-anchor, .shelf-search-row > *, .shelf-actions-zone-zen
+) {
+  pointer-events: auto;
+}
+
+.shelf-view:has(> .spatial-viewport) > .shelf-head-zen :is(
+  .shelf-quick-filter-box, .shelf-tools-cluster, .shelf-mobile-more-btn
+) {
+  background: color-mix(in srgb, var(--panel-card) 72%, transparent);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+}
+
+.shelf-view:has(> .spatial-viewport) > .shelf-head-zen .shelf-search-row > .shelf-filter-btn {
+  background: color-mix(in srgb, var(--panel-card) 72%, transparent);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+}
+
+.shelf-view:has(> .spatial-viewport) > .shelf-head-zen .shelf-quick-filter-box:focus-within {
+  background: color-mix(in srgb, var(--panel-card) 88%, transparent);
+}
+
+.shelf-view:has(> .spatial-viewport) > .shelf-nav-rail {
+  position: relative;
+  z-index: 6;
+  margin-bottom: 4px;
+  background: transparent;
+  pointer-events: none;
+}
+
+.shelf-view:not(.busy):has(> .spatial-viewport) .shelf-nav-rail > div > * { pointer-events: auto; }
+
+.shelf-view:has(> .spatial-viewport) .shelf-nav-rail :is(.shelf-capsule-tabs, .shelf-category-dropdown-btn, .shelf-folder-dropdown-btn, .shelf-select-btn, .shelf-density-btn) {
+  background: color-mix(in srgb, var(--panel-card) 72%, transparent);
+  backdrop-filter: blur(12px);
+  border-radius: var(--r-full);
+}
+
+.shelf-view-toggle-group {
+  display: inline-flex;
+  align-items: center;
+  height: 100%;
+  padding: 0;
+  gap: 1px;
+  border-radius: var(--r-full);
+  background: transparent;
+  border: 0;
+}
+
+.shelf-view-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 26px;
+  border: none;
+  border-radius: var(--r-full);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+@media (hover: hover) {
+  .shelf-view-toggle-btn:hover:not(.active) {
+    color: var(--fg);
+    background: color-mix(in srgb, var(--fg) 5%, transparent);
+  }
+}
+
+.shelf-view-toggle-btn.active {
+  background: var(--bg);
+  color: var(--accent);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+  font-weight: 600;
+}
+
+.shelf-icon-btn-zen,
+.shelf-manage-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  border-radius: var(--r-full);
+  border: 1px solid var(--shelf-card-border);
+  background: var(--shelf-card-bg);
+  color: var(--fg);
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.shelf-icon-btn-zen {
+  justify-content: center;
+  width: 32px;
+}
+
+.shelf-manage-toggle-btn {
+  gap: 5px;
+  padding: 0 10px;
+  font-size: var(--fs-body);
+  white-space: nowrap;
+}
+
+/* 聚合工具胶囊内各按钮无外框，统一由外层胶囊承载视觉边界。 */
+.shelf-tools-cluster .shelf-manage-toggle-btn,
+.shelf-tools-cluster .shelf-filter-btn,
+.shelf-tools-cluster .shelf-icon-btn-zen {
+  height: 26px;
+  border: 0;
+  border-radius: var(--r-full);
+  background: transparent;
+  color: var(--fg);
+  font-weight: 500;
+}
+
+.shelf-tools-cluster .shelf-manage-toggle-btn,
+.shelf-tools-cluster .shelf-filter-btn {
+  padding: 0 10px;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.shelf-tools-cluster .shelf-icon-btn-zen {
+  position: relative;
+  width: 28px;
+}
+
+.shelf-tools-cluster .shelf-filter-btn.is-active {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+}
+
+/* 密度切换是文字按钮：宽度随文字，覆盖触屏的 48px 方形宽度。 */
+.app .shelf-view .shelf-icon-btn-zen.shelf-density-btn {
+  width: auto;
+  padding: 0 13px;
+  font-size: var(--fs-body);
+}
+
+@media (hover: hover) {
+  .shelf-icon-btn-zen:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--fg) 5%, var(--shelf-card-bg));
+    border-color: color-mix(in srgb, var(--accent) 30%, var(--shelf-card-border));
+    color: var(--accent);
+  }
+
+  .shelf-manage-toggle-btn:hover:not(:disabled) {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+
+  .shelf-tools-cluster :is(.shelf-manage-toggle-btn, .shelf-filter-btn, .shelf-icon-btn-zen):hover:not(:disabled) {
+    background: color-mix(in srgb, var(--bg) 78%, transparent);
+    color: var(--accent);
+  }
+}
+
+/* 导入入口：主按钮 + 下拉（宽屏），手机整颗“导入”打开同一菜单 */
+.shelf-import-split {
+  position: relative;
+  display: inline-flex;
+}
+
+.shelf-import-split .shelf-import-main {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.shelf-import-split .shelf-import-caret {
+  justify-content: center;
+  padding: 0 9px;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  border-left: 1px solid color-mix(in srgb, var(--accent-foreground) 28%, transparent);
+}
+
+.shelf-import-split .shelf-import-caret .shelf-svg-icon {
+  transition: transform var(--motion-base, 220ms) var(--ease-emphasized);
+}
+
+.shelf-import-split .shelf-import-caret[aria-expanded="true"] .shelf-svg-icon {
+  transform: rotate(180deg);
+}
+
+.shelf-import-menu {
+  --dropdown-bg: var(--panel-surface);
+  --dropdown-border: var(--ui-border-control);
+  --dropdown-shadow: 0 16px 40px rgba(0, 0, 0, 0.18), 0 3px 10px rgba(0, 0, 0, 0.06);
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: calc(var(--z-ui-mobile-bar) + 20);
+  width: 288px;
+  max-height: calc(100dvh - 100px);
+  border-radius: var(--r-lg);
+  border: var(--hairline) solid var(--dropdown-border);
+  background: var(--dropdown-bg);
+  box-shadow: var(--dropdown-shadow);
+  transform-origin: top right;
+}
+
+.shelf-import-menu > .ui-dropdown-content {
+  gap: 2px;
+  padding: 6px;
+}
+
+.shelf-import-menu.is-closing { pointer-events: none; }
+
+.shelf-import-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--motion-fast, 140ms) ease;
+}
+
+/* 触屏点按后 :hover 会粘住，只给真正可悬停的指针。 */
+@media (hover: hover) and (pointer: fine) {
+  .shelf-import-menu-item:hover:not(:disabled) {
+    background: var(--menu-surface-hover, var(--btn-hover));
+  }
+}
+
+.shelf-import-menu-item:disabled { opacity: 0.45; cursor: default; }
+
+.shelf-import-menu-item:focus-visible {
+  background: var(--menu-surface-hover, var(--btn-hover));
+  outline: none;
+}
+
+.shelf-import-menu-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+  color: var(--accent);
+}
+
+.shelf-import-menu-icon .shelf-svg-icon {
+  width: 18px;
+  height: 18px;
+}
+
+.shelf-import-menu-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.shelf-import-menu-text strong {
+  font-size: var(--fs-emph);
+  font-weight: 600;
+}
+
+.shelf-import-menu-text small {
+  color: var(--muted);
+  font-size: var(--fs-caption);
+  line-height: 1.4;
+}
+
+.shelf-import-menu-check {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 4px;
+  padding: 10px 10px 8px;
+  border-top: var(--hairline) solid color-mix(in srgb, var(--panel-border) 70%, transparent);
+  color: var(--fg);
+  cursor: pointer;
+}
+
+.shelf-import-menu-check + .shelf-import-menu-check {
+  margin-top: 0;
+  border-top: 0;
+}
+
+.shelf-import-menu-check input {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 0 8px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.shelf-import-menu-check + .shelf-import-menu-hint { margin-top: 0; }
+
+.shelf-import-menu-hint {
+  margin: 4px 10px 6px;
+  padding-top: 8px;
+  border-top: var(--hairline) solid color-mix(in srgb, var(--panel-border) 70%, transparent);
+  color: var(--muted);
+  font-size: var(--fs-caption);
+}

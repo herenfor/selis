@@ -329,6 +329,7 @@ export function shelfActionIcon(id: ShelfActionId): ReactNode {
     case "openInNewTab": return <NewTabIcon />;
     case "select": return <CheckListIcon />;
     case "bookInfo": return <BookOpenIcon />;
+    case "rateReview": return <EditIcon />;
     case "manageTags": return <TagIcon />;
     case "readingStatus": return <ReadingStatusIcon />;
     case "addToCustomShelf":

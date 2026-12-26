@@ -65,6 +65,7 @@ export const readingLetter = defineMessages("readingLetter", {
   "readingLetter.monthly.colophon": "这一页只为 {month} 月停驻。拆阅之后，明日便会收起；但你读过的每一个章节与笔记，仍静静留在原本的书页里。",
 
   "readingLetter.empty.title": "上个月，留白。",
+  "readingLetter.empty.annualTitle": "这一年，留白。",
   "readingLetter.empty.body": "{period}没有留下翻页记录，这完全不要紧——读书本就是顺其自然的事。若这个月想重新拿起一本书，它一直在书架上等你。",
 
   "readingLetter.annual.sub": "一月至十二月 · 那些漏收的月信，也都在这一年里汇齐",

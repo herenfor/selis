@@ -59,6 +59,7 @@ import { bookStructure } from "./catalogs/bookStructure";
 import { readerGuide } from "./catalogs/readerGuide";
 import { byokAi } from "./catalogs/byokAi";
 import { tts } from "./catalogs/tts";
+import { bookReview } from "./catalogs/bookReview";
 import commonEn from "./en/common.json";
 import folderEn from "./en/folder.json";
 import languageEn from "./en/language.json";
@@ -103,6 +104,7 @@ import bookStructureEn from "./en/bookStructure.json";
 import readerGuideEn from "./en/readerGuide.json";
 import byokAiEn from "./en/byokAi.json";
 import ttsEn from "./en/tts.json";
+import bookReviewEn from "./en/bookReview.json";
 import commonZhTW from "./zh-TW/common.json";
 import folderZhTW from "./zh-TW/folder.json";
 import languageZhTW from "./zh-TW/language.json";
@@ -147,8 +149,9 @@ import bookStructureZhTW from "./zh-TW/bookStructure.json";
 import readerGuideZhTW from "./zh-TW/readerGuide.json";
 import byokAiZhTW from "./zh-TW/byokAi.json";
 import ttsZhTW from "./zh-TW/tts.json";
+import bookReviewZhTW from "./zh-TW/bookReview.json";
 
-export const CATALOGS = [common, folder, language, reader, startup, titlebar, footer, sidebar, notes, imageViewer, search, aa, fonts, display, about, releaseNotes, cache, libraryLocation, saveFile, bookExport, readestImport, koreaderImport, share, importProgress, lan, lanPanel, folderImport, shelf, shelfFolder, shelfMenu, shelfMain, spatialShelf, shelfSettings, notice, appUi, readerMisc, tapRegions, log, cloudSync, readingLetter, bookStructure, readerGuide, byokAi, tts] as const;
+export const CATALOGS = [common, folder, language, reader, startup, titlebar, footer, sidebar, notes, imageViewer, search, aa, fonts, display, about, releaseNotes, cache, libraryLocation, saveFile, bookExport, readestImport, koreaderImport, share, importProgress, lan, lanPanel, folderImport, shelf, shelfFolder, shelfMenu, shelfMain, spatialShelf, shelfSettings, notice, appUi, readerMisc, tapRegions, log, cloudSync, readingLetter, bookStructure, readerGuide, byokAi, tts, bookReview] as const;
 
 export const zhCN = {
   ...common.zh,
@@ -195,6 +198,7 @@ export const zhCN = {
   ...readerGuide.zh,
   ...byokAi.zh,
   ...tts.zh,
+  ...bookReview.zh,
 };
 
 export type MessageKey = keyof typeof zhCN;
@@ -245,6 +249,7 @@ export const en: Partial<Record<MessageKey, string>> = {
   ...readerGuideEn,
   ...byokAiEn,
   ...ttsEn,
+  ...bookReviewEn,
 };
 
 /** Namespace → English file contents, for the integrity test and translation tooling. */
@@ -293,6 +298,7 @@ export const EN_FILES: Readonly<Record<string, Readonly<Record<string, string>>>
   readerGuide: readerGuideEn,
   byokAi: byokAiEn,
   tts: ttsEn,
+  bookReview: bookReviewEn,
 };
 
 /** Traditional Chinese (Taiwan wording); missing or empty entries fall back to Simplified at runtime. */
@@ -341,6 +347,7 @@ export const zhTW: Partial<Record<MessageKey, string>> = {
   ...readerGuideZhTW,
   ...byokAiZhTW,
   ...ttsZhTW,
+  ...bookReviewZhTW,
 };
 
 /** Namespace → Traditional Chinese file contents. */
@@ -389,4 +396,5 @@ export const ZH_TW_FILES: Readonly<Record<string, Readonly<Record<string, string
   readerGuide: readerGuideZhTW,
   byokAi: byokAiZhTW,
   tts: ttsZhTW,
+  bookReview: bookReviewZhTW,
 };

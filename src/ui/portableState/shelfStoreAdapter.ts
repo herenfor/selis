@@ -8,6 +8,7 @@ import { portableSchemaVersion } from "../../core/portableState/portable-state-t
  * visibility/binding authority so a deleted local binding never resurrects a
  * portable record into the shelf.
  */
+import type { BookReviewValue } from "../../core/bookReview/types";
 import type {
   Bookmark,
   LinkedImportBatchResult,
@@ -1062,6 +1063,14 @@ export class PortableShelfStore implements ShelfStore {
       );
     }
     await this.data.deleteAnnotation({ entity: { bookHash: hash, kind: "note", id: noteId } });
+    return this.currentProjectedEntry(hash);
+  }
+
+  async writeBookReview(id: string, review: BookReviewValue | null): Promise<ShelfEntry> {
+    const hash = await this.hashForId(id);
+    if (!hash) throw new Error("这本书尚未取得内容指纹，无法保存评价");
+    if (!this.data.writeBookReview) throw new Error("当前书库后端不支持保存书籍评价");
+    await this.data.writeBookReview({ bookHash: hash, review });
     return this.currentProjectedEntry(hash);
   }
 

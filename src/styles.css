@@ -2949,7 +2949,7 @@ select option {
   position: fixed;
   left: 50%;
   bottom: 28px;
-  z-index: calc(var(--z-ui-panel) + 30);
+  z-index: calc(var(--z-ui-modal) + 12);
   transform: translateX(-50%);
   max-width: min(520px, calc(100vw - 48px));
   padding: 10px 18px;
@@ -4956,6 +4956,12 @@ select option {
   display: none;
 }
 
+/* 手机窄卡片带评分微标时隐去尾部日期与分隔点，避免日期被挤压成“1...”。 */
+.app[data-mobile-chrome="true"][data-layout="compact"] .shelf-card-subline:has(.shelf-rating-badge) .shelf-rating-badge + .shelf-dot,
+.app[data-mobile-chrome="true"][data-layout="compact"] .shelf-card-subline:has(.shelf-rating-badge) .shelf-time {
+  display: none;
+}
+
 .app[data-mobile-chrome="true"][data-layout="compact"] .shelf-view.density-compact .shelf-card-title {
   font-size: var(--fs-caption);
 }
@@ -5084,6 +5090,45 @@ select option {
 .app[data-mobile-chrome="true"][data-layout="compact"] .shelf-table-title-cell {
   min-width: 0;
   width: 100%;
+  gap: 6px;
+}
+
+/* 手机竖屏列表（非紧凑单行模式）下把评分微标下沉到作者同行，为书名留足宽度。 */
+.app[data-mobile-chrome="true"][data-layout="compact"] .shelf-view:not(.density-compact) .shelf-table-title-cell:has(.shelf-rating-badge) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px 6px;
+}
+
+.app[data-mobile-chrome="true"][data-layout="compact"] .shelf-view:not(.density-compact) .shelf-table-title-cell:has(.shelf-rating-badge) .shelf-table-title-text {
+  display: contents;
+}
+
+.app[data-mobile-chrome="true"][data-layout="compact"] .shelf-view:not(.density-compact) .shelf-table-title-cell:has(.shelf-rating-badge) .shelf-table-title {
+  grid-column: 1 / -1;
+  grid-row: 1;
+}
+
+.app[data-mobile-chrome="true"][data-layout="compact"] .shelf-view:not(.density-compact) .shelf-table-title-cell:has(.shelf-rating-badge):has(.shelf-badge) .shelf-table-title {
+  grid-column: 1;
+}
+
+.app[data-mobile-chrome="true"][data-layout="compact"] .shelf-view:not(.density-compact) .shelf-table-title-cell:has(.shelf-rating-badge) .shelf-badge {
+  grid-column: 2;
+  grid-row: 1;
+  justify-self: end;
+}
+
+.app[data-mobile-chrome="true"][data-layout="compact"] .shelf-view:not(.density-compact) .shelf-table-title-cell:has(.shelf-rating-badge) .shelf-table-subline {
+  grid-column: 1;
+  grid-row: 2;
+}
+
+.app[data-mobile-chrome="true"][data-layout="compact"] .shelf-view:not(.density-compact) .shelf-table-title-cell:has(.shelf-rating-badge) .shelf-rating-badge {
+  grid-column: 2;
+  grid-row: 2;
+  justify-self: end;
 }
 
 .app[data-mobile-chrome="true"][data-layout="compact"] .shelf-table-title {
@@ -5462,6 +5507,12 @@ select option {
   animation: var(--sheet-enter);
 }
 
+/* 平板等宽屏：写笔记与日志面板居中限宽，避免横贯整屏。 */
+.app[data-mobile-chrome="true"]:not([data-layout="compact"]) .note-composer {
+  max-width: 600px;
+  margin-inline: auto;
+}
+
 .app[data-mobile-chrome="true"] .note-composer.is-closing {
   animation: var(--sheet-exit);
 }
@@ -5700,6 +5751,11 @@ select option {
   transform: none;
   --sheet-y: calc(100% + 12px + var(--safe-bottom));
   animation: var(--sheet-enter);
+}
+
+.app[data-mobile-chrome="true"]:not([data-layout="compact"]) .log-panel {
+  max-width: 640px;
+  margin-inline: auto;
 }
 
 .app[data-mobile-chrome="true"] .log-panel.is-closing {

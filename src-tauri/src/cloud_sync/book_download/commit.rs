@@ -186,6 +186,7 @@ pub(super) fn build_single_book_incoming(
                     },
                     bookmarks: BTreeMap::new(),
                     notes: BTreeMap::new(),
+                    review: None,
                 },
             );
         }

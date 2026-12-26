@@ -172,7 +172,7 @@ export function CustomShelfDialog(props: CustomShelfDialogProps) {
               {manualShelves.map((shelf) => {
                 const picked = pickedShelves.includes(shelf.id);
                 return <button key={shelf.id} type="button" className="custom-shelf-dialog-pick" aria-pressed={picked}
-                  onClick={() => setPickedShelves(toggle(pickedShelves, shelf.id))}>
+                  onClick={() => setPickedShelves(prev => toggle(prev, shelf.id))}>
                   <span className="custom-shelf-dialog-pick-name">{shelf.name}</span>
                   <small>{shelfCount(shelf)}</small>
                 </button>;
@@ -207,26 +207,29 @@ export function CustomShelfDialog(props: CustomShelfDialogProps) {
                 {STATUS_OPTIONS.map(({ status, label }) => {
                   const picked = (normalizedRule.statuses ?? []).includes(status);
                   return <button key={status} type="button" className="custom-shelf-dialog-chip" aria-pressed={picked}
-                    onClick={() => setRule({ ...rule, statuses: toggle(normalizedRule.statuses ?? [], status) })}>
+                    onClick={() => setRule(prev => ({ ...prev, statuses: toggle(normalizeSmartShelfRule(prev).statuses ?? [], status) }))}>
                     {t(label)}
                   </button>;
                 })}
                 <button type="button" className="custom-shelf-dialog-chip" aria-pressed={Boolean(normalizedRule.favoritesOnly)}
-                  onClick={() => setRule({ ...rule, favoritesOnly: !normalizedRule.favoritesOnly })}>
+                  onClick={() => setRule(prev => ({ ...prev, favoritesOnly: !prev.favoritesOnly }))}>
                   {t("shelfMain.customShelf.rule.favorites")}
                 </button>
               </div>
             </div>
             {ruleGroup("shelfMain.customShelf.rule.tags", tagOptions, normalizedRule.tags,
-              value => setRule({ ...rule, tags: toggle(normalizedRule.tags ?? [], value) }))}
+              value => setRule(prev => ({ ...prev, tags: toggle(normalizeSmartShelfRule(prev).tags ?? [], value) })))}
             {ruleGroup("shelfMain.customShelf.rule.authors", authorOptions, normalizedRule.authors,
-              value => setRule({ ...rule, authors: toggle(normalizedRule.authors ?? [], value) }))}
+              value => setRule(prev => ({ ...prev, authors: toggle(normalizeSmartShelfRule(prev).authors ?? [], value) })))}
             {ruleGroup("shelfMain.customShelf.rule.languages", languageOptions, normalizedRule.languages,
-              value => setRule({ ...rule, languages: toggle(normalizedRule.languages ?? [], value) }))}
+              value => setRule(prev => ({ ...prev, languages: toggle(normalizeSmartShelfRule(prev).languages ?? [], value) })))}
             <label className="custom-shelf-dialog-field">
               <span className="custom-shelf-dialog-caption">{t("shelfMain.customShelf.rule.query")}</span>
               <input type="text" value={rule.query ?? ""} maxLength={80} placeholder={t("shelfMain.customShelf.rule.query.placeholder")}
-                aria-label={t("shelfMain.customShelf.rule.query")} onChange={event => setRule({ ...rule, query: event.target.value })} />
+                aria-label={t("shelfMain.customShelf.rule.query")} onChange={event => {
+                  const query = event.target.value;
+                  setRule(prev => ({ ...prev, query }));
+                }} />
             </label>
             {ruleEmpty && <div className="save-file-muted">{t("shelfMain.customShelf.rule.empty")}</div>}
           </> : <>
@@ -242,7 +245,7 @@ export function CustomShelfDialog(props: CustomShelfDialogProps) {
                   const key = customShelfBookKey(entry);
                   const picked = manualHashes.includes(key);
                   return <button key={entry.id} type="button" className="custom-shelf-dialog-pick" aria-pressed={picked}
-                    onClick={() => setManualHashes(toggle(manualHashes, key))}>
+                    onClick={() => setManualHashes(prev => toggle(prev, key))}>
                     <span className="custom-shelf-dialog-pick-name">{entry.title}</span>
                     {entry.creator && <small>{entry.creator}</small>}
                   </button>;

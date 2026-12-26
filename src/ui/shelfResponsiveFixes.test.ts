@@ -10,6 +10,7 @@ import type { ShelfEntry } from "./shelf";
 import { createReactDomHarness } from "../test/reactDomHarness";
 import { MENU_CLOSE_MS, PAGE_CLOSE_MS } from "./menuMotion";
 import { dismissTopLayer } from "./useDismissLayer";
+import { readShelfCss } from "../test/readShelfCss";
 
 function makeEntry(id: string, title: string): ShelfEntry {
   return {
@@ -128,6 +129,33 @@ describe("第三步补修：书架触摸长按与子菜单 Back", () => {
       await dom.run(() => new Promise<void>((resolve) => setTimeout(resolve, PAGE_CLOSE_MS + 20)));
       expect(dom.container.querySelector(".shelf-settings-layer")).toBeNull();
       expect(dismissTopLayer()).toBe(false);
+    } finally {
+      await dom.dispose();
+    }
+  });
+
+  it("平板设置页：非紧凑触屏默认使用左右分栏系统设置布局，左栏切区右栏即刻切换", async () => {
+    const dom = createReactDomHarness();
+    try {
+      await dom.render(createElement(ShelfView, {
+        ...makeProps([makeEntry("b1", "第一本")]),
+        compact: false,
+        touchUi: true,
+      }));
+      await dom.click(dom.container.querySelector('[aria-label="设置"]') as HTMLElement);
+      expect(dom.container.querySelector(".shelf-settings-layer.is-split")).not.toBeNull();
+      expect(dom.container.querySelector(".shelf-settings-split")).not.toBeNull();
+      expect(dom.container.querySelector(".shelf-settings-sheet")).toBeNull();
+
+      const navButtons = [...dom.container.querySelectorAll<HTMLButtonElement>(".shelf-settings-nav-list button")];
+      const bangumiBtn = navButtons.find((btn) => btn.textContent?.includes("Bangumi"));
+      expect(bangumiBtn).toBeDefined();
+      await dom.click(bangumiBtn!);
+      expect(dom.container.querySelector(".shelf-settings-main h2")?.textContent).toBe("Bangumi 同步");
+      expect(dom.container.querySelector(".shelf-settings-pane-inner")).not.toBeNull();
+
+      await dom.run(() => { expect(dismissTopLayer()).toBe(true); });
+      expect(dom.container.querySelector(".shelf-settings-layer.is-split")?.className).toContain("is-closing");
     } finally {
       await dom.dispose();
     }
@@ -427,7 +455,7 @@ describe("第三步补修：书架触摸长按与子菜单 Back", () => {
 
     const settingsCss = readFileSync(resolve(process.cwd(), "src/ui/shelfSettings.css"), "utf8");
     expect(settingsCss).toMatch(/\.shelf-settings-nav button\s*\{[^}]*white-space:\s*nowrap/);
-    const zenCss = readFileSync(resolve(process.cwd(), "src/ui/shelfZen.css"), "utf8");
+    const zenCss = readShelfCss();
     expect(zenCss).toMatch(/\.shelf-action-popover\s*\{[^}]*width:\s*max-content/);
     expect(zenCss).toMatch(/\.shelf-action-popover\s*\{[^}]*min-width:\s*min\(calc\(240px/);
     expect(zenCss).toMatch(/\.shelf-action-popover \.shelf-action-label\s*\{[^}]*white-space:\s*nowrap/);
@@ -483,7 +511,7 @@ describe("第三步补修：书架触摸长按与子菜单 Back", () => {
 
   it("#53: 安卓书架列表只展示作者名不被系列挤挡、网格/列表避让底部导航栏、筛选排列选项不折行", () => {
     const stylesCss = readFileSync(resolve(process.cwd(), "src/styles.css"), "utf8");
-    const shelfZenCss = readFileSync(resolve(process.cwd(), "src/ui/shelfZen.css"), "utf8");
+    const shelfZenCss = readShelfCss();
     const shelfSettingsCss = readFileSync(resolve(process.cwd(), "src/ui/shelfSettings.css"), "utf8");
 
     // 1. Mobile shelf view (covering both grid and list views) pads bottom with safe-area-inset-bottom + user inset (--safe-bottom).
@@ -506,16 +534,16 @@ describe("第三步补修：书架触摸长按与子菜单 Back", () => {
   });
 
   it("#56: 安卓书架搜索栏书名/正文切换贴右且清除按钮不占位推挤", () => {
-    const shelfZenCss = readFileSync(resolve(process.cwd(), "src/ui/shelfZen.css"), "utf8");
+    const shelfZenCss = readShelfCss();
     const mobileBox = shelfZenCss.slice(shelfZenCss.indexOf(".shelf-quick-filter-box-mobile {"));
-    expect(mobileBox.slice(0, 320)).toContain("padding: 0 6px 0 36px !important");
+    expect(mobileBox.slice(0, 320)).toContain("padding: 0 6px 0 36px");
     expect(mobileBox.slice(0, 320)).not.toContain("padding: 0 52px");
 
     const mobileScope = shelfZenCss.slice(shelfZenCss.indexOf(".shelf-quick-filter-box-mobile > .shelf-search-scope {"));
     expect(mobileScope.slice(0, 140)).toContain("margin-left: auto");
 
     const mobileClear = shelfZenCss.slice(shelfZenCss.indexOf(".shelf-mobile-search-clear {"));
-    expect(mobileClear.slice(0, 240)).toContain("position: relative !important");
+    expect(mobileClear.slice(0, 240)).toContain("position: relative");
 
     const filterInput = shelfZenCss.slice(shelfZenCss.indexOf(".shelf-quick-filter-input {"));
     expect(filterInput.slice(0, 160)).toContain("flex: 1 1 auto");

@@ -1,6 +1,7 @@
 // Shelf domain types shared by the shelf facade, entries and stores.
 
 import type { ArchiveClient } from "../../core/selectiveArchive";
+import type { BookReviewValue } from "../../core/bookReview/types";
 import type { Bookmark, MediaReadingAnchor, ShelfEntry } from "../../core/shelfTypes";
 import type { Stamp, Version } from "../../core/portableState/portable-register-core";
 import type { ProgressLease } from "../portableState/ownedProgressSessions";
@@ -159,6 +160,8 @@ export interface ShelfStore {
   deleteBookmark?(id: string, bookmarkId: string): Promise<ShelfEntry>;
   createNote?(id: string, note: ReaderNote): Promise<ShelfEntry>;
   deleteNote?(id: string, noteId: string): Promise<ShelfEntry>;
+  /** Portable per-book rating & review (LWW register; null clears via tombstone). */
+  writeBookReview?(id: string, review: BookReviewValue | null): Promise<ShelfEntry>;
   /** B2: open a note edit context against the displayed version. */
   beginNoteEdit?(id: string, noteId: string, chosenStamp: Stamp): Promise<NoteEditContext | null>;
   writeNoteEdit?(id: string, note: ReaderNote, context: NoteEditContext): Promise<ShelfEntry>;

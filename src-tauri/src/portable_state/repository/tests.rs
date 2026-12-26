@@ -388,6 +388,7 @@ mod grouping_tests {
             progress: ProgressState::default(),
             bookmarks: BTreeMap::from([("id:with:colons".to_string(), bookmark)]),
             notes: BTreeMap::new(),
+            review: None,
         };
         let initial_revisions = BTreeMap::from([
             ("progress".to_string(), 7_u64),
