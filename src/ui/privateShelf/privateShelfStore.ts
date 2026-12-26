@@ -7,12 +7,13 @@
 import { createNativeArchiveClient, type ArchiveInvoke } from "../../platform/nativeArchiveClient";
 import { privateShelfError, type PrivateShelfNative, type PrivateShelfOperation } from "../../platform/privateShelf";
 import type { AndroidDocumentSelection, AndroidImportBatchResult, AndroidImportItemResult } from "../../platform/androidNativeBridge";
+import type { BookReviewValue } from "../../core/bookReview/types";
 import type { ArchiveClient } from "../../core/selectiveArchive";
 import type { EntityRef } from "../../core/portableState/portable-write-core";
 import type { PortableBook, PortableStateV3 } from "../../core/portableState/portable-state-types";
 import { portableSchemaVersion } from "../../core/portableState/portable-state-types";
 import type { Stamp } from "../../core/portableState/portable-register-core";
-import type { LibraryOrganization, OrganizationCommand } from "../libraryOrganization";
+import type { LibraryOrganization, OrganizationCommand, Register } from "../libraryOrganization";
 import type { LinkedImportBatchResult, LinkedImportItemResult, PortableRecordsImportResult, ShelfEntry, ShelfSaveResult, ShelfStore } from "../shelf";
 import type { ThumbnailAsset } from "../thumbnail";
 import type { PortableStateDataService, PortableLegacyImportResult } from "../portableState/dataService";
@@ -188,6 +189,17 @@ export class PrivatePortableData implements PortableStateDataService {
   mergeLegacyRecords(): Promise<PortableLegacyImportResult> { return unsupported("导入旧存档"); }
   mergeOrganization(): Promise<LibraryOrganization> { return unsupported("合并整理"); }
   reserveStamps(): Promise<Stamp> { return unsupported("预留版本号"); }
+
+  writeBookReview(input: {
+    readonly bookHash: string;
+    readonly review: BookReviewValue | null;
+  }): Promise<Register<BookReviewValue | null>> {
+    return this.route.call<Register<BookReviewValue | null>>({
+      kind: "writeBookReview",
+      bookHash: input.bookHash,
+      review: input.review,
+    });
+  }
 }
 
 function entryFromProjection(book: PrivateProjection["books"][number]): ShelfEntry {

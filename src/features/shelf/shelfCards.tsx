@@ -398,6 +398,14 @@ export const ShelfCard = memo(function ShelfCard(props: ShelfCardProps) {
             ) : (
               <span className="shelf-read-stat unread">{t("shelf.card.unread")}</span>
             )}
+            {typeof entry.review?.rating === "number" && (
+              <>
+                <span className="shelf-dot" aria-hidden="true">·</span>
+                <span className="shelf-rating-badge" aria-label={t("bookReview.score.outOf", { score: entry.review.rating })}>
+                  {t("bookReview.score.badge", { score: entry.review.rating })}
+                </span>
+              </>
+            )}
             <span className="shelf-dot" aria-hidden="true">·</span>
             <span className="shelf-time">{formatShelfTime(last) || t("shelf.time.justNow")}</span>
           </span>

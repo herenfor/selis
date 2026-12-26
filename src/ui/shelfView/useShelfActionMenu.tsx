@@ -19,7 +19,7 @@ import type { ShelfData } from "./useShelfDataProjection";
 
 interface MenuOptions {
   shelf: Pick<ShelfViewProps, "busy" | "importActive" | "saveFileActive" | "lanTransferActive" | "cloudUpload" |
-    "onApplyOrganization" | "onExportBooks" | "onRevealSource" | "onUpdateBookTags" | "onUpdateBookReadingStatus" | "shelfMove" | "readerTabs">;
+    "onApplyOrganization" | "onExportBooks" | "onRevealSource" | "onUpdateBookTags" | "onWriteBookReview" | "onUpdateBookReadingStatus" | "shelfMove" | "readerTabs">;
   data: Pick<ShelfData, "organization" | "entriesById" | "folderIndex" | "folderSubtreeBooksMap" | "canOrganize">;
   custom: Pick<CustomShelves, "activeCustomShelf" | "setCustomShelfDialog" | "removeBooksFromActiveCustomShelf">;
   shelfViewRef: RefObject<HTMLDivElement>;
@@ -165,6 +165,9 @@ export function useShelfActionMenu({ shelf, data, custom, shelfViewRef, coarsePo
       case "bookInfo":
         closeMenu({ immediate: true });
         return showDialog({ kind: "info", id });
+      case "rateReview":
+        closeMenu({ immediate: true });
+        return showDialog({ kind: "review", id });
       case "manageTags":
       case "readingStatus":
         closeMenu({ immediate: true });
@@ -224,6 +227,7 @@ export function useShelfActionMenu({ shelf, data, custom, shelfViewRef, coarsePo
       favorite: isFavorite(organization, hash), openDisabled: menu.target.surface === "spatial" && missing,
       inFolder: effectiveFolderId(organization, hash) !== null, busy: shelf.busy, deleteDisabled,
       canSelect: !selectionMode, canFavorite: canOrganize, canMove: canOrganize, canShowBookInfo: true,
+      canReview: Boolean(shelf.onWriteBookReview), hasReview: Boolean(entry.review),
       canManageTags: Boolean(shelf.onUpdateBookTags), canChangeReadingStatus: Boolean(shelf.onUpdateBookReadingStatus),
       canAddToCustomShelf: canOrganize && !isPrivateSpace, canRemoveFromCustomShelf: activeCustomShelf?.kind === "manual",
       canRemoveFromFolder: canOrganize, canExport: Boolean(onExportBooks),

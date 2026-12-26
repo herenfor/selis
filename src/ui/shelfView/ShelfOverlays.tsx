@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useMemo } from "react";
+import type { BookReviewValue } from "../../core/bookReview/types";
+import { BookReviewDialog } from "../../features/book-review/BookReviewDialog";
+import { ReviewShareOverlay } from "../../features/book-review/ReviewShareOverlay";
 import { requestCloudBookDownload } from "../cloudSync/cloudBookDownloadStore";
 import { effectiveFolderId, generateFolderId, type ShelfScope } from "../libraryOrganization";
 import { useUiText } from "../localization/UiLanguageProvider";
@@ -22,7 +25,8 @@ import type { ShelfSelection } from "./useShelfSelection";
 export type ShelfDialog =
   | { kind: "create"; parentId: string | null; mergeIds?: string[] }
   | { kind: "rename" | "dissolve" | "moveFolder" | "addBooks"; folderId: string }
-  | { kind: "info" | "missing"; id: string }
+  | { kind: "info" | "missing" | "review"; id: string }
+  | { kind: "reviewShare"; id: string; review: BookReviewValue }
   | { kind: "tags" | "status" | "move"; ids: string[] }
   | { kind: "delete"; ids: string[]; folderIds?: string[] };
 
@@ -37,8 +41,8 @@ function sharedFolder(books: ShelfEntry[], organization: ShelfData["organization
 
 interface OverlayProps {
   shelf: Pick<ShelfViewProps, "busy" | "importActive" | "compact" | "entries" | "libraryServices" | "readingLog" |
-    "onRefreshBookMetadata" | "onUpdateBookTags" | "onUpdateBookReadingStatus" | "onOpen" | "onApplyOrganization" |
-    "onDelete" | "onDeleteMany">;
+    "onRefreshBookMetadata" | "onUpdateBookTags" | "onWriteBookReview" | "onNotice" | "onUpdateBookReadingStatus" |
+    "onOpen" | "onApplyOrganization" | "onDelete" | "onDeleteMany">;
   data: ShelfData;
   custom: CustomShelves;
   selection: ShelfSelection;
@@ -135,7 +139,24 @@ export function ShelfOverlays({ shelf, data, custom, selection, dialog, setDialo
       readingSeconds={shelf.libraryServices !== false && shelf.readingLog ? totalReadingSecondsForBook(shelf.readingLog, entry) : undefined}
       hideLocation={shelf.libraryServices === false}
       onRefreshMetadata={onRefreshBookMetadata && (hash => onRefreshBookMetadata([hash]))}
-      onManageTags={shelf.onUpdateBookTags && (() => setDialog({ kind: "tags", ids: [entry.id] }))} />}
+      onManageTags={shelf.onUpdateBookTags && (() => setDialog({ kind: "tags", ids: [entry.id] }))}
+      onEditReview={shelf.onWriteBookReview && (() => setDialog({ kind: "review", id: entry.id }))}
+      onShareReviewCard={entry.review ? () => setDialog({ kind: "reviewShare", id: entry.id, review: entry.review! }) : undefined} />}
+    {dialog?.kind === "review" && entry && shelf.onWriteBookReview && <BookReviewDialog
+      open
+      entry={entry}
+      onSave={nextReview => shelf.onWriteBookReview!(entry.id, nextReview)}
+      onShareCard={draft => setDialog({ kind: "reviewShare", id: entry.id, review: draft })}
+      onClose={close}
+    />}
+    {dialog?.kind === "reviewShare" && entry && <ReviewShareOverlay
+      entry={entry}
+      review={dialog.review}
+      provider={provider}
+      readingSeconds={shelf.libraryServices !== false && shelf.readingLog ? totalReadingSecondsForBook(shelf.readingLog, entry) : undefined}
+      onNotice={(text, kind) => shelf.onNotice?.(text, kind)}
+      onClose={close}
+    />}
     {dialog?.kind === "tags" && !gone && shelf.onUpdateBookTags && <ShelfTagsDialog entries={books} library={shelf.entries}
       onUpdate={shelf.onUpdateBookTags} onClose={close} />}
     {dialog?.kind === "status" && !gone && shelf.onUpdateBookReadingStatus && <ShelfReadingStatusDialog entries={books}

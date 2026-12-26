@@ -107,6 +107,7 @@ impl PortableStore {
                 },
                 bookmarks: project_annotations(book.bookmarks)?,
                 notes: project_annotations(book.notes)?,
+                review: book.review.and_then(|register| register.value),
                 favorite: is_favorite(&state.organization, &hash),
                 folder_id: effective_folder_id(&state.organization, &hash).map(str::to_string),
                 book_hash: hash,

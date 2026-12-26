@@ -205,7 +205,10 @@ export function ShelfNavAndPathRail({ data, custom, busy, compact, entryCount, i
       {!compact && <div className="shelf-nav-rail-right">
         <div className="shelf-sort-select-container">
           <ShelfSelect value={sort} busy={busy} title={scope.type === "folder" ? t("shelfFolder.modal.sort") : t("shelfMain.sort")}
-            options={(["recent", "added", "title", "series", "progress"] as const).map(value => ({ value, label: t(`shelfMain.sort.${value}`) }))}
+            options={(["recent", "added", "title", "series", "progress", "rating"] as const).map(value => ({
+              value,
+              label: value === "rating" ? t("bookReview.sort.myRating") : t(`shelfMain.sort.${value}`),
+            }))}
             onChange={val => setSort(val as ShelfSort)} />
         </div>
         {!spatial && <button className="shelf-icon-btn-zen shelf-density-btn" type="button" onClick={() => setDensity(next)}

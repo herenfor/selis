@@ -276,4 +276,51 @@ describe("Web portable-state service", () => {
     await expect(service.mergeValidatedState({ schemaVersion: 1 } as unknown))
       .rejects.toMatchObject({ code: "invalid-data" });
   });
+
+  test("writeBookReview persists review registers, merges via LWW, and clears with null tombstone", async () => {
+    const { service } = seeded();
+    const saved = await service.writeBookReview({
+      bookHash: HASH,
+      review: {
+        rating: 9,
+        comment: "节奏扎实，余韵悠长",
+        dimensions: [
+          { id: "plot", label: "剧情", score: 9 },
+          { id: "writing", label: "文笔", score: 9 },
+          { id: "character", label: "人物", score: 10 },
+        ],
+        tags: ["神作"],
+        updatedAtMs: 500,
+      },
+    });
+    expect(saved.value?.rating).toBe(9);
+    expect(saved.value?.dimensions).toHaveLength(3);
+
+    // Older remote write must not overwrite newer local review
+    const staleRemote: PortableStateV3 = {
+      schemaVersion: 11,
+      books: {
+        [HASH]: {
+          metadata: metadata(),
+          progress: { versions: [] },
+          bookmarks: {},
+          notes: {},
+          review: {
+            value: { rating: 3, comment: "old", updatedAtMs: 100 },
+            stamp: stamp(B, 1),
+          },
+        },
+      },
+      organization: emptyOrganization(),
+    };
+    await service.mergeValidatedState(staleRemote);
+    const afterStale = await service.snapshot();
+    expect(afterStale.books[HASH].review?.value?.rating).toBe(9);
+
+    // Clearing writes a null tombstone that beats older values
+    const cleared = await service.writeBookReview({ bookHash: HASH, review: null });
+    expect(cleared.value).toBeNull();
+    const afterClear = await service.snapshot();
+    expect(afterClear.books[HASH].review?.value).toBeNull();
+  });
 });

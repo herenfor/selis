@@ -179,6 +179,15 @@ export const ShelfTableRow = memo(function ShelfTableRow({
               </div>}
             </div>
           </div>
+          {typeof entry.review?.rating === "number" && (
+            <span
+              className="shelf-rating-badge"
+              style={{ marginLeft: 6 }}
+              aria-label={t("bookReview.score.outOf", { score: entry.review.rating })}
+            >
+              {t("bookReview.score.badge", { score: entry.review.rating })}
+            </span>
+          )}
           {!selectionMode && (
             status === "shelved" ? (
               <span className="shelf-badge shelved" style={{ position: "static", marginLeft: 6 }}>

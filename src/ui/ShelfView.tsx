@@ -32,6 +32,7 @@ import { legacyThumbnailProvider } from "./thumbnail";
 import { useDismissLayer } from "./useDismissLayer";
 import "./shelfZen.css";
 import "./shelfDrag.css";
+import "../features/book-review/bookReview.css";
 
 export type { ShelfScope };
 export { createShelfSessionMemory, type ShelfBodySearchProps, type ShelfDensity, type ShelfSearchMode,

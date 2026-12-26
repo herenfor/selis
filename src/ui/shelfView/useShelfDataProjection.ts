@@ -148,7 +148,8 @@ export function useShelfDataProjection({ entries, organization, scope, customShe
   }, [statusTab, rootOnly, unclassifiedBooks, books, entries, favoriteBooks, organization]);
   const filterSelection = useMemo(() => ({
     authors: [...filters.authors], series: [...filters.series], tags: [...filters.tags], subjects: [...filters.subjects],
-    titles: [...filters.titles], timeSegments: [...filters.saved], languages: [...filters.languages], query: deferredQuery,
+    titles: [...filters.titles], timeSegments: [...filters.saved], languages: [...filters.languages],
+    ratings: [...filters.ratings], query: deferredQuery,
   }), [filters, deferredQuery]);
   const filterCount = shelfFilterCount(filters);
   const filteredEntries = useMemo(() => {

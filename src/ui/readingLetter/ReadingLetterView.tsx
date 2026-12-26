@@ -96,6 +96,7 @@ export function ReadingLetterView({
     if (letter.kind === "annual") {
       const list: Array<{ bookKey: string; entry?: ShelfEntry }> = annualModel.featuredBooks.map((b) => ({ bookKey: b.bookKey, entry: b.entry }));
       for (const m of annualModel.months) if (m.topBookKey) list.push({ bookKey: m.topBookKey, entry: m.topEntry });
+      for (const r of annualModel.ratedBooks) list.push({ bookKey: r.bookKey, entry: r.entry });
       return list;
     }
     return allMonthModel.books.map((b) => ({ bookKey: b.bookKey, entry: b.entry }));

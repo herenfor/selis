@@ -292,6 +292,37 @@ export function ReadingLetterMonthlyBody({
         </div>
       )}
 
+      {visibleModel.ratedBooks.length > 0 && (
+        <>
+          <div className="rl-fold">{t("bookReview.letter.monthlyTitle")}</div>
+          {visibleModel.ratedAvg != null && (
+            <p className="rl-intro">
+              {t("bookReview.letter.ratedCount", {
+                count: visibleModel.ratedCount,
+                avg: visibleModel.ratedAvg.toFixed(1),
+              })}
+            </p>
+          )}
+          <div className="rl-rated-list">
+            {visibleModel.ratedBooks.map((item) => (
+              <div className="rl-rated-row" key={item.bookKey}>
+                <div className="rl-rated-cover">
+                  <LetterBookCover bookKey={item.bookKey} title={item.title} covers={covers} mini />
+                </div>
+                <div className="rl-rated-meta">
+                  <div className="rl-rated-head">
+                    <strong>{item.title}</strong>
+                    <span className="rl-rated-score">{t("bookReview.score.badge", { score: item.rating })}</span>
+                  </div>
+                  {item.creator && <span className="rl-rated-author">{item.creator}</span>}
+                  {item.comment && <p className="rl-rated-comment">{item.comment}</p>}
+                </div>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+
       <footer className="rl-colophon">
         <p className="rl-prose">{t("readingLetter.monthly.colophon", { month: visibleModel.month })}</p>
         <div className="rl-keepsake-bar">

@@ -48,7 +48,7 @@ pub(super) fn purge(connection: &Connection, hashes: &[String]) -> PortableResul
             )?;
         }
     }
-    for table in ["annotations", "progress", "device_bindings", "book_local_catalog", "book_meta"] {
+    for table in ["annotations", "progress", "book_reviews", "device_bindings", "book_local_catalog", "book_meta"] {
         let mut delete = connection.prepare(&format!("DELETE FROM {table} WHERE hash=?1"))?;
         for hash in hashes {
             delete.execute([hash])?;
@@ -67,7 +67,7 @@ pub(super) fn purge(connection: &Connection, hashes: &[String]) -> PortableResul
 /// file is missing or its old visibleHashes flag was absent. Never stat sources.
 pub(super) fn purge_unbound(connection: &Connection) -> PortableResult<()> {
     let mut query = connection.prepare(
-        "SELECT hash FROM book_meta UNION SELECT hash FROM progress UNION SELECT hash FROM annotations",
+        "SELECT hash FROM book_meta UNION SELECT hash FROM progress UNION SELECT hash FROM annotations UNION SELECT hash FROM book_reviews",
     )?;
     let mut candidates = query
         .query_map([], |r| r.get::<_, String>(0))?

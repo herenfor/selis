@@ -30,9 +30,10 @@ import { CustomThemeEditor } from "./controls/CustomThemeEditor";
 import type { CustomThemeControls } from "./useCustomThemes";
 import { ReaderGuidePanel } from "./guide/ReaderGuidePanel";
 import { ByokAiSettingsPanel } from "../features/byok-ai/ByokAiSettingsPanel";
+import { BangumiSettingsPanel } from "../features/book-review/BangumiSettingsPanel";
 import "./shelfSettings.css";
 
-export type ShelfSettingsSection = "appearance" | "reading" | "ai" | "data" | "sync" | "storage" | "guide" | "about";
+export type ShelfSettingsSection = "appearance" | "reading" | "ai" | "bangumi" | "data" | "sync" | "storage" | "guide" | "about";
 
 /** External "open Settings" request, e.g. the What's New card's View Full Credits action. */
 export interface ShelfSettingsOpenRequest {
@@ -125,7 +126,7 @@ export interface ShelfSettingsPageProps {
 }
 
 /** Touch: sections that live a level down, behind a row on the home page. */
-const SUB_ORDER: readonly ShelfSettingsSection[] = ["sync", "data", "storage", "guide", "about"];
+const SUB_ORDER: readonly ShelfSettingsSection[] = ["sync", "bangumi", "data", "storage", "guide", "about"];
 const SUB_SECTIONS: ReadonlySet<ShelfSettingsSection> = new Set(SUB_ORDER);
 
 /** The section open when the settings open: the dialog always shows one; the touch page only a sub page. */
@@ -145,6 +146,7 @@ const SECTION_ICONS: Record<ShelfSettingsSection, ReactNode> = {
   appearance: <Icon><circle cx="12" cy="12" r="8.5" /><path d="M12 3.5v17" /><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor" stroke="none" /></Icon>,
   reading: <Icon><path d="M3 5.5c3-1.3 6-1.3 9 .8v13c-3-2.1-6-2.1-9-.8z" /><path d="M21 5.5c-3-1.3-6-1.3-9 .8v13c3-2.1 6-2.1 9-.8z" /></Icon>,
   ai: <Icon><path d="M12 3.5l1.7 4.4 4.4 1.7-4.4 1.7L12 15.7l-1.7-4.4L5.9 9.6l4.4-1.7z" /><path d="M18 15l.8 2.2L21 18l-2.2.8L18 21l-.8-2.2L15 18l2.2-.8z" /></Icon>,
+  bangumi: <Icon><path d="M12 3.5l2.6 5.25 5.8.85-4.2 4.1.99 5.78L12 16.75l-5.19 2.73.99-5.78-4.2-4.1 5.8-.85z" /></Icon>,
   data: <Icon><rect x="3" y="4" width="18" height="5" rx="1.5" /><path d="M5 9v9.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V9" /><path d="M10 13h4" /></Icon>,
   sync: <Icon><path d="M7 18.5a4.5 4.5 0 0 1-.6-9 6 6 0 0 1 11.5 1.6A3.8 3.8 0 0 1 17.5 18.5z" /><path d="m10 13.5 2-2 2 2M12 11.5V16" /></Icon>,
   storage: <Icon><rect x="3" y="13" width="18" height="7" rx="2" /><path d="M5.5 13 8 5h8l2.5 8" /><path d="M7 16.5h.01M10.5 16.5h.01" /></Icon>,
@@ -414,6 +416,12 @@ export function ShelfSettingsPage(props: ShelfSettingsPageProps) {
     content: <ByokAiSettingsPanel />,
   });
   if (libraryServices) {
+    sections.push({
+      id: "bangumi",
+      title: t("bookReview.bangumi.sectionTitle"),
+      navTitle: t("bookReview.bangumi.navTitle"),
+      content: <BangumiSettingsPanel active={!props.warm && props.open} />,
+    });
     sections.push({ id: "data", title: t("shelfSettings.section.data"),
       content: <div className="shelf-settings-card is-list">{dataRows}</div> });
   }

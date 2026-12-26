@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { clampReviewScore, MIN_REVIEW_DIMENSIONS } from "../../core/bookReview/presets";
 import type { BookCreator } from "../../core/types";
+import { RadarChartSvg } from "../../features/book-review/RadarChartSvg";
+import "../../features/book-review/bookReview.css";
 import { getRuntimeCapabilities } from "../../platform/runtimeCapabilities";
+import type { PlainMessageKey } from "../localization/core";
 import { useUiText } from "../localization/UiLanguageProvider";
 import { formatReadingDuration } from "../readingLetter/letterFormat";
 import { CopyIcon } from "../readerIcons";
@@ -22,6 +26,8 @@ interface Props {
   hideLocation?: boolean;
   loadLocation?: typeof readShelfBookLocation;
   onManageTags?(): void;
+  onEditReview?(): void;
+  onShareReviewCard?(): void;
   onRefreshMetadata?(hash: string): Promise<number>;
   onClose(): void;
 }
@@ -78,7 +84,7 @@ function LocationRows({ hash, load }: { hash: string; load: typeof readShelfBook
 }
 
 export function ShelfBookInfoDialog({ entry, provider, readingSeconds, hideLocation, loadLocation = readShelfBookLocation,
-  onManageTags, onRefreshMetadata, onClose }: Props) {
+  onManageTags, onEditReview, onShareReviewCard, onRefreshMetadata, onClose }: Props) {
   const { t, locale } = useUiText();
   const closeButton = useRef<HTMLButtonElement>(null);
   const { titleId, dialogProps } = useModalFocus(undefined, closeButton);
@@ -132,6 +138,65 @@ export function ShelfBookInfoDialog({ entry, provider, readingSeconds, hideLocat
                 : formatReadingDuration(readingSeconds, t),
           )}
           {entry.addedAtMs > 0 && row(t("shelf.info.added"), new Date(entry.addedAtMs).toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" }))}
+          {(entry.review || onEditReview) && (
+            <div className="shelf-book-description">
+              <dt>{t("bookReview.info.title")}</dt>
+              <dd>
+                <div className="shelf-info-review-box">
+                  {entry.review ? (
+                    <>
+                      <div className="shelf-info-review-head">
+                        <div className="book-review-score-readout">
+                          {typeof entry.review.rating === "number" ? (
+                            <>
+                              <span className="shelf-rating-badge">
+                                {t("bookReview.score.badge", { score: entry.review.rating })}
+                              </span>
+                              <span className="book-review-verdict is-rated">
+                                {t(`bookReview.verdict.${clampReviewScore(entry.review.rating)}` as PlainMessageKey)}
+                              </span>
+                            </>
+                          ) : (
+                            <span className="book-review-verdict">{t("bookReview.score.unrated")}</span>
+                          )}
+                        </div>
+                        {entry.review.bangumi?.subjectId && (
+                          <span className="book-review-meta">
+                            {t("bookReview.info.bangumiLinked", { id: entry.review.bangumi.subjectId })}
+                          </span>
+                        )}
+                      </div>
+                      {(entry.review.dimensions?.length ?? 0) >= MIN_REVIEW_DIMENSIONS && (
+                        <div className="book-review-radar-canvas">
+                          <RadarChartSvg dimensions={entry.review.dimensions!} size={168} compact />
+                        </div>
+                      )}
+                      {entry.review.comment && (
+                        <p className="shelf-info-review-comment">{entry.review.comment}</p>
+                      )}
+                      {!!entry.review.tags?.length && (
+                        <div className="book-review-tag-list">{pills(entry.review.tags)}</div>
+                      )}
+                    </>
+                  ) : (
+                    <p className="book-review-meta">{t("bookReview.info.empty")}</p>
+                  )}
+                  <div className="shelf-info-review-actions">
+                    {onEditReview && (
+                      <button type="button" className="ui-btn" onClick={onEditReview}>
+                        {t(entry.review ? "bookReview.action.edit" : "bookReview.action.rate")}
+                      </button>
+                    )}
+                    {onShareReviewCard && (
+                      <button type="button" className="ui-btn" onClick={onShareReviewCard}>
+                        {t("bookReview.action.shareCard")}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </dd>
+            </div>
+          )}
           {description && <div className="shelf-book-description"><dt>{t("shelf.info.description")}</dt><dd>{description}</dd></div>}
         </dl>
       </div>

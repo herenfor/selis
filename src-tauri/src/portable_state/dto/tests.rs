@@ -100,11 +100,11 @@ mod note_highlight_contract_tests {
         future_org["organization"]["schemaVersion"] = json!(4);
         assert!(parse_portable_state_value(future_org).is_err());
         let mut future_state = json!({
-            "schemaVersion":10,
+            "schemaVersion":11,
             "books":{},
             "organization":{"schemaVersion":3,"folders":{},"books":{}}
         });
-        future_state["schemaVersion"] = json!(11);
+        future_state["schemaVersion"] = json!(12);
         assert!(parse_portable_state_value(future_state).is_err());
 
         // Custom shelves and readingActivity require PortableState v10.
@@ -142,6 +142,60 @@ mod note_highlight_contract_tests {
         let mut v9_with_v10_data = v10;
         v9_with_v10_data["schemaVersion"] = json!(9);
         assert!(parse_portable_state_value(v9_with_v10_data).is_err());
+
+        // PortableState v11: book reviews require schemaVersion 11 and support null LWW tombstones.
+        let v11 = json!({
+            "schemaVersion": 11,
+            "books": {
+                "a".repeat(64): {
+                    "metadata": {
+                        "stamp": { "deviceId": device, "counter": 1 },
+                        "value": { "title": "Book", "creator": "Author", "fileName": "book.epub", "addedAtMs": 1 }
+                    },
+                    "progress": { "versions": [] },
+                    "bookmarks": {},
+                    "notes": {},
+                    "review": {
+                        "stamp": { "deviceId": device, "counter": 2 },
+                        "value": {
+                            "rating": 9,
+                            "comment": "余韵悠长",
+                            "dimensions": [
+                                { "id": "plot", "label": "剧情", "score": 9 },
+                                { "id": "writing", "label": "文笔", "score": 8 },
+                                { "id": "character", "label": "人物", "score": 10 }
+                            ],
+                            "dimensionPreset": "fiction",
+                            "tags": ["轻小说", "治愈"],
+                            "featuredQuote": "夜色落在书页上。",
+                            "bangumi": {
+                                "subjectId": 42,
+                                "subjectName": "Hoshimi",
+                                "subjectNameCn": "星美君",
+                                "collectionType": 2,
+                                "lastSyncedAtMs": 5000
+                            },
+                            "updatedAtMs": 5000
+                        }
+                    }
+                }
+            },
+            "organization": { "schemaVersion": 3, "folders": {}, "books": {} }
+        });
+        let parsed_v11 = parse_portable_state_value(v11.clone()).unwrap();
+        assert_eq!(parsed_v11.schema_version, 11);
+        assert_eq!(
+            portable_schema_version(&parsed_v11.books, &parsed_v11.organization, &parsed_v11.reading_activity),
+            11
+        );
+        let mut v10_with_review = v11.clone();
+        v10_with_review["schemaVersion"] = json!(10);
+        assert!(parse_portable_state_value(v10_with_review).is_err());
+
+        let mut v11_tombstone = v11;
+        v11_tombstone["books"]["a".repeat(64)]["review"]["value"] = json!(null);
+        let parsed_tombstone = parse_portable_state_value(v11_tombstone).unwrap();
+        assert!(parsed_tombstone.books[&"a".repeat(64)].review.as_ref().unwrap().value.is_none());
     }
 
     #[test]

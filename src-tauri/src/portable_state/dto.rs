@@ -8,10 +8,11 @@ mod tests;
 pub use validate::{
     code_point_count, normalize_portable_state, normalized_code_point_count, safe_counter,
     safe_time, valid_anchor_snippet, valid_canonical_uuid, valid_chapter_path, valid_content_hash,
-    validate_annotation, validate_book_metadata, validate_bookmark, validate_bookmark_version,
-    validate_clock, validate_locator, validate_note, validate_note_version, validate_organization,
-    validate_portable_book, validate_portable_state, validate_preferences, validate_progress,
-    validate_progress_version, validate_stamp, validate_version_shape,
+    validate_annotation, validate_book_metadata, validate_book_review, validate_bookmark,
+    validate_bookmark_version, validate_clock, validate_locator, validate_note,
+    validate_note_version, validate_organization, validate_portable_book, validate_portable_state,
+    validate_preferences, validate_progress, validate_progress_version, validate_stamp,
+    validate_version_shape,
 };
 pub(crate) use validate::{portable_schema_version, valid_date_key};
 pub(super) use validate::{source_schema_version, validate_reading_activity};
@@ -25,6 +26,11 @@ pub const MAX_SAFE_COUNTER: u64 = 9_007_199_254_740_991;
 pub const MAX_ANCHOR_SNIPPET_CODE_POINTS: usize = 32;
 pub const MAX_NOTE_SELECTED_CODE_POINTS: usize = 4096;
 pub const MAX_NOTE_CONTENT_CODE_POINTS: usize = 10_000;
+pub const MAX_REVIEW_COMMENT_CODE_POINTS: usize = 4_000;
+pub const MAX_REVIEW_QUOTE_CODE_POINTS: usize = 600;
+pub const MAX_REVIEW_DIMENSIONS: usize = 6;
+pub const MIN_REVIEW_DIMENSIONS: usize = 3;
+pub const MAX_REVIEW_TAGS: usize = 10;
 pub const TEXT_PROFILE: &str = "visible-codepoints-no-whitespace-v1";
 
 /// A missing key is None; an explicit null is invalid.
@@ -291,6 +297,48 @@ pub struct ProgressState {
     pub versions: Vec<Version<ProgressValue>>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BookReviewDimension {
+    pub id: String,
+    pub label: String,
+    pub score: u8,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BookReviewBangumiLink {
+    pub subject_id: u64,
+    pub subject_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_present")]
+    pub subject_name_cn: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_present")]
+    pub collection_type: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_present")]
+    pub last_synced_at_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BookReviewValue {
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_present")]
+    pub rating: Option<u8>,
+    pub comment: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dimensions: Vec<BookReviewDimension>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_present")]
+    pub dimension_preset: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_present")]
+    pub featured_note_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_present")]
+    pub featured_quote: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_present")]
+    pub bangumi: Option<BookReviewBangumiLink>,
+    pub updated_at_ms: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PortableBook {
@@ -298,6 +346,8 @@ pub struct PortableBook {
     pub progress: ProgressState,
     pub bookmarks: BTreeMap<String, Annotation<BookmarkValue>>,
     pub notes: BTreeMap<String, Annotation<NoteValue>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_present")]
+    pub review: Option<Register<Option<BookReviewValue>>>,
 }
 
 pub const MAX_READING_ACTIVITY_BUCKETS: usize = 50_000;

@@ -219,7 +219,7 @@ function drawShareCardWithPlan(
 
 
 /** Draws the icon and the SeLis wordmark ending at (right, bottom); returns the width used. */
-function drawBrand(ctx: ShareCardContext, palette: ShareCardPalette, right: number, bottom: number, cq: number, makePath: (d: string) => Path2D): number {
+export function drawBrand(ctx: ShareCardContext, palette: ShareCardPalette, right: number, bottom: number, cq: number, makePath: (d: string) => Path2D): number {
   const icon = 4 * cq, gap = 1.4 * cq, cap = 1.9 * cq;
   const wordScale = cap / WORDMARK_BASELINE;
   const wordW = WORDMARK_ADVANCE * wordScale;
@@ -245,7 +245,7 @@ function drawBrand(ctx: ShareCardContext, palette: ShareCardPalette, right: numb
   return total;
 }
 
-function drawCover(ctx: ShareCardContext, image: CanvasImageSource, x: number, y: number, w: number, h: number, cq: number) {
+export function drawCover(ctx: ShareCardContext, image: CanvasImageSource, x: number, y: number, w: number, h: number, cq: number) {
   const size = imageSize(image);
   ctx.save();
   ctx.shadowColor = "rgba(0,0,0,0.22)";
@@ -269,14 +269,14 @@ function drawCover(ctx: ShareCardContext, image: CanvasImageSource, x: number, y
   ctx.restore();
 }
 
-function imageSize(image: CanvasImageSource): { w: number; h: number } | null {
+export function imageSize(image: CanvasImageSource): { w: number; h: number } | null {
   const any = image as { naturalWidth?: number; naturalHeight?: number; videoWidth?: number; videoHeight?: number; width?: number | SVGAnimatedLength; height?: number | SVGAnimatedLength };
   const w = any.naturalWidth || any.videoWidth || (typeof any.width === "number" ? any.width : 0);
   const h = any.naturalHeight || any.videoHeight || (typeof any.height === "number" ? any.height : 0);
   return w && h ? { w, h } : null;
 }
 
-function roundRect(ctx: ShareCardContext, x: number, y: number, w: number, h: number, r: number) {
+export function roundRect(ctx: ShareCardContext, x: number, y: number, w: number, h: number, r: number) {
   const radius = Math.min(r, w / 2, h / 2);
   ctx.beginPath();
   ctx.moveTo(x + radius, y);

@@ -1,14 +1,18 @@
-import { memo, useCallback, useEffect, useMemo, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import { useDismissLayer } from "../../ui/useDismissLayer";
 import { spineItemHref } from "../../core/book";
+import type { BookReviewValue } from "../../core/bookReview/types";
 import type { SearchResult } from "../../core/search";
 import type { Book } from "../../core/types";
 import { normalizeIllustrationLayout, type ReaderSettings } from "../../render/settings";
 import type { RuntimeCapabilities } from "../../platform/runtimeCapabilities";
-import type { ReadingProgressStore } from "../reader-runtime/readingProgressStore";
+import { useReadingProgressSelector, type ReadingProgressStore } from "../reader-runtime/readingProgressStore";
 import { noopBookmarkPages, type AppPhase } from "../reader-runtime/portableProgressHelpers";
 import type { useReaderChromeRuntime } from "../reader-runtime/useReaderChromeRuntime";
 import type { useReaderInteractionControls } from "../reader-runtime/useReaderInteractionControls";
+import { BookEndReviewSlip } from "../book-review/BookEndReviewSlip";
+import { BookReviewDialog } from "../book-review/BookReviewDialog";
+import { ReviewShareOverlay } from "../book-review/ReviewShareOverlay";
 import { MobileMoreSheet } from "./MobileMoreSheet";
 import { BookOpenFailureView } from "../../ui/bookStructure";
 import { WhisperFooter, type WhisperFooterChapterTick } from "../../ui/WhisperFooter";
@@ -35,6 +39,8 @@ import { useUiText } from "../../ui/localization/UiLanguageProvider";
 import { ByokAiReaderLayer } from "../byok-ai/ByokAiReaderLayer";
 import { resolveCitationSearchResult } from "../byok-ai/bookContext";
 import type { BookQaCitation } from "../byok-ai/client";
+import { totalReadingSecondsForBook, type ReadingLogData } from "../../ui/readingLetter/readingLogStore";
+import { shelfThumbnailProvider, type ShelfEntry } from "../../ui/shelf";
 import type { SearchNavigationOutcome } from "../../ui/useReaderNavigation";
 
 type PlatformPrefs = ReturnType<typeof useReaderChromeRuntime>["platformPrefs"];
@@ -109,6 +115,9 @@ export interface ReaderFooterAndPanelsHostProps {
   readonly byokAiOpen?: boolean;
   readonly foregroundOpen?: boolean;
   readonly byokBookHash?: string;
+  readonly currentShelfEntry?: ShelfEntry | null;
+  readonly onWriteBookReview?: (id: string, review: BookReviewValue | null) => Promise<void>;
+  readonly readingLog?: ReadingLogData;
   readonly readerOpeningVisible: boolean;
   readonly readerOpeningTitle: string;
   readonly readerOpeningCreator: string | undefined;
@@ -179,6 +188,9 @@ export const ReaderFooterAndPanelsHost = memo(function ReaderFooterAndPanelsHost
   byokAiOpen = false,
   foregroundOpen = false,
   byokBookHash,
+  currentShelfEntry,
+  onWriteBookReview,
+  readingLog,
   readerOpeningVisible,
   readerOpeningTitle,
   readerOpeningCreator,
@@ -189,6 +201,81 @@ export const ReaderFooterAndPanelsHost = memo(function ReaderFooterAndPanelsHost
   const moreSheetPresence = useExitPresence(mobileChrome && view === "reader" && ready && mobileMoreOpen);
   const logPresence = useExitPresence(logOpen, dialogCloseMs);
   const bookmarkPagesPresence = useExitValue(activeBookmarkPagesScreen, popoverCloseMs);
+
+  const [dismissedBookEndIds, setDismissedBookEndIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [reviewDialogOpen, setReviewDialogOpen] = useState(false);
+  const [reviewShareDraft, setReviewShareDraft] = useState<BookReviewValue | null>(null);
+
+  useEffect(() => {
+    setReviewDialogOpen(false);
+    setReviewShareDraft(null);
+  }, [currentShelfId, view]);
+
+  const atChapterEnd = useReadingProgressSelector(
+    progressStore,
+    (snap) => snap.chapterState.status === "ready" && snap.chapterState.atEnd === true && !snap.chapterState.transient,
+    false,
+  );
+  const lastLinearSpineIndex = useMemo(() => {
+    for (let i = spineLinear.length - 1; i >= 0; i -= 1) {
+      if (spineLinear[i]) return i;
+    }
+    return spineLinear.length - 1;
+  }, [spineLinear]);
+  const atBookEnd = atChapterEnd && lastLinearSpineIndex >= 0 && spineIndex >= lastLinearSpineIndex;
+
+  const bookEndSlipVisible = Boolean(
+    view === "reader"
+    && ready
+    && atBookEnd
+    && currentShelfEntry
+    && onWriteBookReview
+    && !currentShelfEntry.review
+    && !dismissedBookEndIds.has(currentShelfEntry.id)
+    && !foregroundOpen
+    && !mobileMoreOpen
+    && !byokAiOpen
+    && !reviewDialogOpen
+    && !reviewShareDraft
+    && !activeBookmarkPagesScreen,
+  );
+
+  const dismissBookEndSlip = useCallback(() => {
+    if (!currentShelfEntry) return;
+    setDismissedBookEndIds((prev) => {
+      if (prev.has(currentShelfEntry.id)) return prev;
+      const next = new Set(prev);
+      next.add(currentShelfEntry.id);
+      return next;
+    });
+  }, [currentShelfEntry]);
+
+  const handleQuickRateBookEnd = useCallback((score: number) => {
+    if (!currentShelfEntry || !onWriteBookReview) return;
+    dismissBookEndSlip();
+    void onWriteBookReview(currentShelfEntry.id, {
+      rating: score,
+      comment: "",
+      updatedAtMs: Date.now(),
+    }).then(
+      () => showReaderNotice(t("bookReview.saved"), "ok"),
+      (error: unknown) => showReaderNotice(
+        t("bookReview.saveFailed", { error: error instanceof Error ? error.message : String(error) }),
+        "error",
+      ),
+    );
+  }, [currentShelfEntry, dismissBookEndSlip, onWriteBookReview, showReaderNotice, t]);
+
+  const handleOpenBookEndReview = useCallback(() => {
+    dismissBookEndSlip();
+    setReviewDialogOpen(true);
+  }, [dismissBookEndSlip]);
+
+  const handleSaveReaderReview = useCallback(async (nextReview: BookReviewValue | null) => {
+    if (!currentShelfEntry || !onWriteBookReview) return;
+    await onWriteBookReview(currentShelfEntry.id, nextReview);
+    showReaderNotice(t(nextReview ? "bookReview.saved" : "bookReview.cleared"), "ok");
+  }, [currentShelfEntry, onWriteBookReview, showReaderNotice, t]);
 
   const handleCloseFailureView = useCallback(() => {
     // 外部打开失败时，错误页替代“没能打开这本书”对话框；返回时一并放行队列。
@@ -480,8 +567,36 @@ export const ReaderFooterAndPanelsHost = memo(function ReaderFooterAndPanelsHost
           spineIndex={spineIndex}
           drawerOpen={byokAiOpen}
           onCloseDrawer={handleCloseByokAi}
-          hasActiveSurface={foregroundOpen || mobileMoreOpen || Boolean(activeBookmarkPagesScreen)}
+          hasActiveSurface={foregroundOpen || mobileMoreOpen || Boolean(activeBookmarkPagesScreen) || reviewDialogOpen || Boolean(reviewShareDraft)}
           onJumpToCitation={handleJumpToAiCitation}
+        />
+      )}
+      <BookEndReviewSlip
+        visible={bookEndSlipVisible}
+        onQuickRate={handleQuickRateBookEnd}
+        onOpenFull={handleOpenBookEndReview}
+        onDismiss={dismissBookEndSlip}
+      />
+      {view === "reader" && reviewDialogOpen && currentShelfEntry && onWriteBookReview && (
+        <BookReviewDialog
+          open
+          entry={currentShelfEntry}
+          onSave={handleSaveReaderReview}
+          onShareCard={(draft) => {
+            setReviewDialogOpen(false);
+            setReviewShareDraft(draft);
+          }}
+          onClose={() => setReviewDialogOpen(false)}
+        />
+      )}
+      {view === "reader" && reviewShareDraft && currentShelfEntry && (
+        <ReviewShareOverlay
+          entry={currentShelfEntry}
+          review={reviewShareDraft}
+          provider={shelfThumbnailProvider}
+          readingSeconds={readingLog ? totalReadingSecondsForBook(readingLog, currentShelfEntry) : undefined}
+          onNotice={(text, kind) => showReaderNotice(text, kind)}
+          onClose={() => setReviewShareDraft(null)}
         />
       )}
       <ReaderOpening

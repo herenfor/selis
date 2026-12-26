@@ -13,7 +13,7 @@ import type { ShelfDensity } from "./types";
 
 const DENSITY_KEY = "epub_shelf_density";
 const FOLDER_SORT_KEY = "epub_shelf_folder_sort";
-const SORTS: readonly ShelfSort[] = ["recent", "added", "title", "series", "progress"];
+const SORTS: readonly ShelfSort[] = ["recent", "added", "title", "series", "progress", "rating"];
 
 export interface ShelfPreferences {
   shelfDensity: ShelfDensity;

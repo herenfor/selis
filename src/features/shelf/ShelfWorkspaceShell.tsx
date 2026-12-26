@@ -165,6 +165,10 @@ export const ShelfWorkspaceShell = memo(function ShelfWorkspaceShell({
     (text: string) => setShelfNotice({ kind: "ok", text }),
     [setShelfNotice],
   );
+  const handleShelfNotice = useCallback(
+    (text: string, kind: "ok" | "warn" | "error" = "ok") => setShelfNotice({ kind, text }),
+    [setShelfNotice],
+  );
   const handleImportFolder = useCallback(() => {
     void workspaceLibrary.handleOpenFolderImport();
   }, [workspaceLibrary]);
@@ -380,6 +384,8 @@ export const ShelfWorkspaceShell = memo(function ShelfWorkspaceShell({
         onExportBooks={isNativeDesktopOrAndroid && libraryServices ? handleExportBooks : undefined}
         onRevealSource={runtime.supportsRevealSource && libraryServices ? workspaceLibrary.handleRevealSource : undefined}
         onUpdateBookTags={workspaceLibrary.handleUpdateBookTags}
+        onWriteBookReview={workspaceLibrary.handleWriteBookReview}
+        onNotice={handleShelfNotice}
         onUpdateBookReadingStatus={workspaceLibrary.handleUpdateBookReadingStatus}
         onRefreshBookMetadata={workspaceLibrary.handleRefreshBookMetadata}
         cloudUpload={runtime.supportsCloudSync && libraryServices && shelfSpaces.space.kind !== "private"}

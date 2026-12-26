@@ -1,3 +1,4 @@
+import type { BookReviewValue } from "../../core/bookReview/types";
 import type { useCustomShelves } from "../../features/shelf/useCustomShelves";
 import { safeLocalStorage } from "../../platform/safeLocalStorage";
 import type { IllustrationLayout, ReadingMode, Theme } from "../../render/settings";
@@ -81,6 +82,8 @@ export interface ShelfViewProps {
   onApplyOrganization?(command: OrganizationCommand): Promise<void>;
   onRefreshBookMetadata?(hashes?: string[]): Promise<number>;
   onUpdateBookTags?(hashes: string[], mode: TagEditMode, tags: string[]): Promise<void>;
+  onWriteBookReview?(id: string, review: BookReviewValue | null): Promise<void>;
+  onNotice?(text: string, kind?: "ok" | "warn" | "error"): void;
   onUpdateBookReadingStatus?(hashes: string[], status: ReadingStatusChoice): Promise<void>;
   /** Short global operations disable the shelf; imports and file jobs only block conflicting actions. */
   busy: boolean;

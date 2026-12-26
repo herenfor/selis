@@ -15,10 +15,11 @@ import {
   type PortableAdoptSelection,
   type PortableWriteIntent,
 } from "./service";
+import type { BookReviewValue } from "../../core/bookReview/types";
 import type { EntityRef } from "../../core/portableState/portable-write-core";
 import type { Stamp } from "../../core/portableState/portable-register-core";
 import type { PortableStateV3 } from "../../core/portableState/portable-state-types";
-import type { LibraryOrganization, OrganizationCommand } from "../libraryOrganization";
+import type { LibraryOrganization, OrganizationCommand, Register } from "../libraryOrganization";
 import type { PortableActivationResult, PortableLegacyImportInput, PortableLegacyImportResult, PortableMergeOptions, PortableStateDataService } from "./dataService";
 import type { ProgressRuntimeStatus } from "./progressRuntimeGate";
 import { noteCloudSyncChange } from "../cloudSync/cloudSyncStore";
@@ -218,6 +219,22 @@ export class TauriPortableStateService implements PortableStateDataService {
   async reserveStamps(count: number): Promise<Stamp> {
     try {
       return await invoke<Stamp>("portable_state_reserve_stamps", { count });
+    } catch (error) {
+      return nativeError(error);
+    }
+  }
+
+  async writeBookReview(input: {
+    readonly bookHash: string;
+    readonly review: BookReviewValue | null;
+  }): Promise<Register<BookReviewValue | null>> {
+    try {
+      return changed(
+        await invoke<Register<BookReviewValue | null>>("portable_state_write_book_review", {
+          bookHash: input.bookHash,
+          review: input.review,
+        }),
+      );
     } catch (error) {
       return nativeError(error);
     }

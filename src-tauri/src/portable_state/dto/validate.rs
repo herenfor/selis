@@ -277,6 +277,79 @@ pub fn validate_preferences(preferences: &PortablePreferences) -> PortableResult
     Ok(())
 }
 
+pub fn validate_book_review(review: &BookReviewValue) -> PortableResult<()> {
+    if review.rating.is_some_and(|score| !(1..=10).contains(&score)) {
+        return Err(PortableError::invalid_data("invalid-data：书籍评分必须在 1 到 10 之间"));
+    }
+    if code_point_count(&review.comment) > MAX_REVIEW_COMMENT_CODE_POINTS {
+        return Err(PortableError::invalid_data("invalid-data：书评内容超出长度上限"));
+    }
+    if !review.dimensions.is_empty()
+        && !(MIN_REVIEW_DIMENSIONS..=MAX_REVIEW_DIMENSIONS).contains(&review.dimensions.len())
+    {
+        return Err(PortableError::invalid_data("invalid-data：多维评分维度数量须为空或 3 到 6 项"));
+    }
+    let mut seen_dim_ids = std::collections::BTreeSet::new();
+    for dim in &review.dimensions {
+        if dim.id.trim().is_empty()
+            || code_point_count(&dim.id) > 40
+            || dim.id.chars().any(char::is_control)
+            || !seen_dim_ids.insert(dim.id.as_str())
+        {
+            return Err(PortableError::invalid_data("invalid-data：多维评分维度 ID 无效或重复"));
+        }
+        if dim.label.trim().is_empty()
+            || code_point_count(&dim.label) > 24
+            || dim.label.chars().any(char::is_control)
+        {
+            return Err(PortableError::invalid_data("invalid-data：多维评分维度名称无效"));
+        }
+        if !(1..=10).contains(&dim.score) {
+            return Err(PortableError::invalid_data("invalid-data：多维评分项分数必须在 1 到 10 之间"));
+        }
+    }
+    if review.dimension_preset.as_deref().is_some_and(|preset| {
+        preset.trim().is_empty() || code_point_count(preset) > 40 || preset.chars().any(char::is_control)
+    }) {
+        return Err(PortableError::invalid_data("invalid-data：评分维度预设 ID 无效"));
+    }
+    if review.tags.len() > MAX_REVIEW_TAGS {
+        return Err(PortableError::invalid_data("invalid-data：书评标签数量超出上限"));
+    }
+    for tag in &review.tags {
+        if tag.trim().is_empty() || code_point_count(tag) > 32 || tag.chars().any(char::is_control) {
+            return Err(PortableError::invalid_data("invalid-data：书评标签无效"));
+        }
+    }
+    if review.featured_note_id.as_deref().is_some_and(|id| id.trim().is_empty() || code_point_count(id) > 128) {
+        return Err(PortableError::invalid_data("invalid-data：featuredNoteId 无效"));
+    }
+    if review.featured_quote.as_deref().is_some_and(|quote| code_point_count(quote) > MAX_REVIEW_QUOTE_CODE_POINTS) {
+        return Err(PortableError::invalid_data("invalid-data：featuredQuote 超出长度上限"));
+    }
+    if let Some(bangumi) = &review.bangumi {
+        if !(1..=MAX_SAFE_COUNTER).contains(&bangumi.subject_id) {
+            return Err(PortableError::invalid_data("invalid-data：Bangumi 条目 ID 无效"));
+        }
+        if bangumi.subject_name.trim().is_empty() || code_point_count(&bangumi.subject_name) > 256 {
+            return Err(PortableError::invalid_data("invalid-data：Bangumi 条目名称无效"));
+        }
+        if bangumi.subject_name_cn.as_deref().is_some_and(|name| code_point_count(name) > 256) {
+            return Err(PortableError::invalid_data("invalid-data：Bangumi 中文名称超出长度上限"));
+        }
+        if bangumi.collection_type.is_some_and(|kind| !(1..=5).contains(&kind)) {
+            return Err(PortableError::invalid_data("invalid-data：Bangumi 收藏状态无效"));
+        }
+        if bangumi.last_synced_at_ms.is_some_and(|ts| !safe_time(ts)) {
+            return Err(PortableError::invalid_data("invalid-data：Bangumi 同步时间超出安全范围"));
+        }
+    }
+    if !safe_time(review.updated_at_ms) {
+        return Err(PortableError::invalid_data("invalid-data：书评 updatedAtMs 必须是非负安全整数"));
+    }
+    Ok(())
+}
+
 pub fn validate_portable_book(book: &PortableBook) -> PortableResult<()> {
     validate_book_metadata(&book.metadata.value)?;
     validate_stamp(&book.metadata.stamp)?;
@@ -290,6 +363,12 @@ pub fn validate_portable_book(book: &PortableBook) -> PortableResult<()> {
     for (id, annotation) in &book.notes {
         if id.is_empty() { return Err(PortableError::invalid_data("invalid-data：笔记 ID 不能为空")); }
         validate_annotation(annotation, validate_note_version)?;
+    }
+    if let Some(review_reg) = &book.review {
+        validate_stamp(&review_reg.stamp)?;
+        if let Some(review) = &review_reg.value {
+            validate_book_review(review)?;
+        }
     }
     Ok(())
 }
@@ -368,6 +447,9 @@ fn validate_bucket(bucket: &ReadingActivityBucket) -> PortableResult<()> {
 pub(crate) fn portable_schema_version(
     books: &BTreeMap<String, PortableBook>, organization: &LibraryOrganization, reading_activity: &PortableReadingActivity,
 ) -> u64 {
+    if books.values().any(|book| book.review.is_some()) {
+        return 11;
+    }
     if organization.schema_version == crate::library_organization::ORGANIZATION_SCHEMA_VERSION
         || !organization.shelves.is_empty() || !reading_activity.is_empty()
     {
@@ -380,7 +462,7 @@ pub(crate) fn portable_schema_version(
 }
 
 pub fn validate_portable_state(state: &PortableStateV3) -> PortableResult<()> {
-    if !(3..=10).contains(&state.schema_version) {
+    if !(3..=11).contains(&state.schema_version) {
         return Err(PortableError::invalid_data("invalid-data：不支持的 portable schemaVersion"));
     }
     if state.schema_version < source_schema_version(&state.books) {
@@ -388,6 +470,9 @@ pub fn validate_portable_state(state: &PortableStateV3) -> PortableResult<()> {
     }
     if state.schema_version < 10 && (!state.organization.shelves.is_empty() || !state.reading_activity.is_empty()) {
         return Err(PortableError::invalid_data("自定义书架或跨设备阅读时长需要 portable schemaVersion 10"));
+    }
+    if state.schema_version < 11 && state.books.values().any(|book| book.review.is_some()) {
+        return Err(PortableError::invalid_data("书籍评价数据需要 portable schemaVersion 11"));
     }
     for (book_hash, book) in &state.books {
         if !valid_content_hash(book_hash) {

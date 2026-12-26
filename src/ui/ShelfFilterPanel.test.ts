@@ -39,6 +39,13 @@ describe("shelf filter helpers", () => {
       expect(shelfFilterCount(filters)).toBe(3);
       expect(shelfFilterChips(filters, buildShelfFilterFacets([book]), t, false).map(chip => chip.label))
         .toEqual(["系列：系列一", "标签：推荐", "主题：小说"]);
+
+      book.review = { rating: 9, comment: "神作", updatedAtMs: 1 };
+      await render();
+      expect(tabs()).toEqual(["作者", "系列", "标签", "主题", "语言", "保存时间", "个人评价"]);
+      const ratedFilters = { ...EMPTY_SHELF_FILTERS, ratings: new Set(["high"]) };
+      expect(shelfFilterChips(ratedFilters, buildShelfFilterFacets([book]), t, false).map(chip => chip.label))
+        .toEqual(["个人评价：高分 8+"]);
     } finally { await dom.dispose(); }
   });
 

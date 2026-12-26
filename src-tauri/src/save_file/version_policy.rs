@@ -31,8 +31,8 @@ pub(crate) fn select_archive_reader(
     schema: u64,
 ) -> Result<ArchiveReader, VersionError> {
     match (container, schema) {
-        (1, 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10) => Ok(ArchiveReader::Container1State3),
-        (container, schema) if container > 1 || schema > 10 => Err(VersionError::NeedsNewerApp),
+        (1, 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11) => Ok(ArchiveReader::Container1State3),
+        (container, schema) if container > 1 || schema > 11 => Err(VersionError::NeedsNewerApp),
         _ => Err(VersionError::UnsupportedFormat),
     }
 }
@@ -85,6 +85,10 @@ mod tests {
         );
         assert_eq!(
             select_archive_reader(1, 11),
+            Ok(ArchiveReader::Container1State3)
+        );
+        assert_eq!(
+            select_archive_reader(1, 12),
             Err(VersionError::NeedsNewerApp)
         );
         assert_eq!(
