@@ -1,10 +1,12 @@
 //! Visible XHTML for the reader. Unsupported documents go through the reader's existing HTML parser.
 use icu_normalizer::ComposingNormalizer;
 use roxmltree::{Document, Node, ParsingOptions};
+use std::sync::OnceLock;
 
 pub(super) struct Chapter {
     pub text: String,
     pub normalized: String,
+    utf16: OnceLock<Box<[u16]>>,
 }
 
 fn block(tag: &str) -> bool {
@@ -146,11 +148,25 @@ impl Chapter {
         let text = visible.text;
         let mut normalized = String::with_capacity(text.len());
         for_normalized(&text, |point, _| normalized.push(point));
-        Some(Self { text, normalized })
+        Some(Self {
+            text,
+            normalized,
+            utf16: OnceLock::new(),
+        })
     }
 }
 
 impl Chapter {
+    pub(super) fn utf16_units(&self) -> &[u16] {
+        self.utf16
+            .get_or_init(|| self.text.encode_utf16().collect::<Vec<_>>().into_boxed_slice())
+    }
+
+    #[cfg(test)]
+    pub(super) fn has_cached_utf16(&self) -> bool {
+        self.utf16.get().is_some()
+    }
+
     pub(super) fn raw_byte_spans(&self) -> Vec<[u32; 2]> {
         let mut spans = Vec::with_capacity(self.normalized.len());
         for_normalized(&self.text, |c, raw| {

@@ -11,13 +11,6 @@ pub(super) fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-pub(crate) fn valid_content_hash(hash: &str) -> bool {
-    hash.len() == 64
-        && hash
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-}
-
 pub(super) fn valid_optional_ratio(ratio: Option<f64>) -> bool {
     ratio
         .map(|value| value.is_finite() && (0.0..=1.0).contains(&value))
@@ -34,11 +27,7 @@ pub(super) fn valid_optional_anchor_text(offset: Option<u64>, snippet: &Option<S
     match (offset, snippet) {
         (None, Some(_)) => false,
         (_, None) => true,
-        (_, Some(value)) => {
-            !value.is_empty()
-                && value.chars().count() <= MAX_ANCHOR_SNIPPET_CODE_POINTS
-                && !value.chars().any(char::is_whitespace)
-        }
+        (_, Some(value)) => valid_anchor_snippet(value),
     }
 }
 
@@ -54,33 +43,20 @@ pub(super) fn valid_optional_media_anchor(anchor: &Option<LinkedLibraryMediaAnch
     }
 }
 
-pub(super) fn valid_note_snippet(value: &str) -> bool {
-    !value.is_empty()
-        && value.chars().count() <= MAX_ANCHOR_SNIPPET_CODE_POINTS
-        && !value.chars().any(char::is_whitespace)
-}
-
-pub(super) fn normalized_code_point_count(value: &str) -> usize {
-    value
-        .chars()
-        .filter(|character| !character.is_whitespace())
-        .count()
-}
-
 pub(super) fn valid_note(note: &LinkedLibraryNote) -> bool {
     !note.id.trim().is_empty()
         && !note.chapter_path.trim().is_empty()
         && note.start_text_offset <= MAX_ANCHOR_TEXT_OFFSET
         && note.end_text_offset <= MAX_ANCHOR_TEXT_OFFSET
         && note.end_text_offset > note.start_text_offset
-        && valid_note_snippet(&note.start_text_snippet)
-        && valid_note_snippet(&note.end_text_snippet)
+        && valid_anchor_snippet(&note.start_text_snippet)
+        && valid_anchor_snippet(&note.end_text_snippet)
         && !note.selected_text.is_empty()
-        && note.selected_text.chars().count() <= MAX_NOTE_SELECTED_CODE_POINTS
+        && code_point_count(&note.selected_text) <= MAX_NOTE_SELECTED_CODE_POINTS
         && normalized_code_point_count(&note.selected_text)
             == (note.end_text_offset - note.start_text_offset) as usize
         && !note.content.trim().is_empty()
-        && note.content.chars().count() <= MAX_NOTE_CONTENT_CODE_POINTS
+        && code_point_count(&note.content) <= MAX_NOTE_CONTENT_CODE_POINTS
         && note.updated_at_ms >= note.created_at_ms
 }
 

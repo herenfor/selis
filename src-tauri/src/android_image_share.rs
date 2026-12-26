@@ -7,26 +7,41 @@
 //! Non-Android builds register the same commands and return `unavailable`
 //! before decoding the body or touching the disk.
 
+#[cfg(any(target_os = "android", test))]
 use std::collections::HashSet;
+#[cfg(any(target_os = "android", test))]
 use std::fs::{self, OpenOptions};
+#[cfg(any(target_os = "android", test))]
 use std::io::Write;
+#[cfg(any(target_os = "android", test))]
 use std::path::{Component, Path, PathBuf};
 #[cfg(target_os = "android")]
 use std::sync::{LazyLock, Mutex};
+#[cfg(any(target_os = "android", test))]
 use std::time::{Duration, SystemTime};
 
-use serde::{Deserialize, Serialize};
-use tauri::ipc::{InvokeBody, Request};
+#[cfg(any(target_os = "android", test))]
+use serde::Deserialize;
+use serde::Serialize;
+#[cfg(any(target_os = "android", test))]
+use tauri::ipc::InvokeBody;
+use tauri::ipc::Request;
 
 const CODE_UNAVAILABLE: &str = "unavailable";
 const CODE_IO: &str = "io";
+#[cfg(any(target_os = "android", test))]
 const CODE_PERMISSION: &str = "permission";
 
 /// Per-command ceiling for these two image commands. Book import keeps its own limit.
+#[cfg(any(target_os = "android", test))]
 pub(crate) const MAX_IMAGE_BYTES: usize = 64 * 1024 * 1024;
+#[cfg(any(target_os = "android", test))]
 const MAX_SHARE_TEXT_BYTES: usize = 64 * 1024;
+#[cfg(any(target_os = "android", test))]
 const COPY_CHUNK: usize = 64 * 1024;
+#[cfg(any(target_os = "android", test))]
 const REQUEST_ID_LEN: usize = 32;
+#[cfg(any(target_os = "android", test))]
 const STALE_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
 #[cfg(target_os = "android")]
 const IMAGE_SHARE_DIR: &str = "image-share";
@@ -37,6 +52,7 @@ enum ImageOp {
     Save,
 }
 
+#[cfg(any(target_os = "android", test))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ImageMeta {
     mime: &'static str,
@@ -44,6 +60,7 @@ struct ImageMeta {
     text: Option<String>,
 }
 
+#[cfg(any(target_os = "android", test))]
 #[derive(Debug)]
 struct StagedImage {
     share_root: PathBuf,
@@ -51,12 +68,14 @@ struct StagedImage {
     file: PathBuf,
 }
 
+#[cfg(any(target_os = "android", test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CacheDisposition {
     KeepUntilExpiry,
     RemoveNow,
 }
 
+#[cfg(any(target_os = "android", test))]
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 struct PluginBody {
     ok: bool,
@@ -66,6 +85,7 @@ struct PluginBody {
     uri: Option<String>,
 }
 
+#[cfg(any(target_os = "android", test))]
 #[derive(Debug, PartialEq, Eq)]
 enum PluginCall {
     ShareOpened,
@@ -79,6 +99,7 @@ pub struct GalleryUri {
     pub uri: String,
 }
 
+#[cfg(any(target_os = "android", test))]
 fn external_code(code: &str) -> &'static str {
     match code {
         CODE_PERMISSION => CODE_PERMISSION,
@@ -88,6 +109,7 @@ fn external_code(code: &str) -> &'static str {
     }
 }
 
+#[cfg(any(target_os = "android", test))]
 fn hex_value(byte: u8) -> Option<u8> {
     match byte {
         b'0'..=b'9' => Some(byte - b'0'),
@@ -99,6 +121,7 @@ fn hex_value(byte: u8) -> Option<u8> {
 
 /// Percent-decode UTF-8 the way `encodeURIComponent` encodes it.
 /// A literal `+` stays `+`. Incomplete or non-UTF-8 sequences fail.
+#[cfg(any(target_os = "android", test))]
 fn percent_decode_strict(input: &str) -> Result<String, &'static str> {
     let bytes = input.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -123,6 +146,7 @@ fn percent_decode_strict(input: &str) -> Result<String, &'static str> {
     String::from_utf8(out).map_err(|_| CODE_IO)
 }
 
+#[cfg(any(target_os = "android", test))]
 fn image_len_allowed(len: usize, max_bytes: usize) -> Result<(), &'static str> {
     if len == 0 || len > max_bytes {
         Err(CODE_IO)
@@ -131,6 +155,7 @@ fn image_len_allowed(len: usize, max_bytes: usize) -> Result<(), &'static str> {
     }
 }
 
+#[cfg(any(target_os = "android", test))]
 fn json_declared_len(value: &serde_json::Value) -> Option<usize> {
     value.as_array().map(Vec::len)
 }
@@ -138,6 +163,7 @@ fn json_declared_len(value: &serde_json::Value) -> Option<usize> {
 /// Raw invoke bodies ignore `decode_request_bytes`' `max_bytes`, so both shapes
 /// pass through this check. JSON arrays that declare a larger length are
 /// rejected before the Android decoder allocates them.
+#[cfg(any(target_os = "android", test))]
 fn take_image_bytes(body: &InvokeBody, max_bytes: usize) -> Result<Vec<u8>, &'static str> {
     if let InvokeBody::Json(value) = body {
         if json_declared_len(value).is_some_and(|len| len > max_bytes) {
@@ -154,6 +180,7 @@ fn take_image_bytes(body: &InvokeBody, max_bytes: usize) -> Result<Vec<u8>, &'st
     Ok(decoded.into_owned())
 }
 
+#[cfg(any(target_os = "android", test))]
 fn mime_and_extension(header: Option<&str>) -> Result<(&'static str, &'static str), &'static str> {
     let mime = match header {
         None => "image/png",
@@ -178,6 +205,7 @@ fn mime_and_extension(header: Option<&str>) -> Result<(&'static str, &'static st
     Ok((mime, extension))
 }
 
+#[cfg(any(target_os = "android", test))]
 fn is_single_file_name(name: &str) -> bool {
     if name.is_empty() || name == "." || name == ".." {
         return false;
@@ -192,6 +220,7 @@ fn is_single_file_name(name: &str) -> bool {
     }
 }
 
+#[cfg(any(target_os = "android", test))]
 fn limit_name(stem: &str, extension: &str) -> Result<String, &'static str> {
     const MAX_NAME_BYTES: usize = 200;
     if stem.len() + extension.len() <= MAX_NAME_BYTES {
@@ -222,6 +251,7 @@ fn limit_name(stem: &str, extension: &str) -> Result<String, &'static str> {
     }
 }
 
+#[cfg(any(target_os = "android", test))]
 fn safe_filename(decoded: &str, extension: &str) -> Result<String, &'static str> {
     let without_controls: String = decoded.chars().filter(|ch| !ch.is_control()).collect();
     let segment = without_controls
@@ -248,6 +278,7 @@ fn safe_filename(decoded: &str, extension: &str) -> Result<String, &'static str>
     limit_name(stem, extension)
 }
 
+#[cfg(any(target_os = "android", test))]
 fn decode_share_text(header: Option<&str>) -> Result<Option<String>, &'static str> {
     let Some(header) = header.filter(|value| !value.is_empty()) else {
         return Ok(None);
@@ -262,6 +293,7 @@ fn decode_share_text(header: Option<&str>) -> Result<Option<String>, &'static st
     Ok(Some(text))
 }
 
+#[cfg(any(target_os = "android", test))]
 fn prepare_headers(
     filename: Option<&str>,
     mime: Option<&str>,
@@ -307,6 +339,7 @@ fn prepare_request(
     Ok((meta, bytes))
 }
 
+#[cfg(any(target_os = "android", test))]
 fn is_request_id(name: &str) -> bool {
     name.len() == REQUEST_ID_LEN
         && name
@@ -326,6 +359,7 @@ fn new_request_id() -> Result<String, &'static str> {
     Ok(id)
 }
 
+#[cfg(any(target_os = "android", test))]
 fn file_in_request_dir(dir: &Path, filename: &str) -> Result<PathBuf, &'static str> {
     if !is_single_file_name(filename) {
         return Err(CODE_IO);
@@ -337,6 +371,7 @@ fn file_in_request_dir(dir: &Path, filename: &str) -> Result<PathBuf, &'static s
     }
 }
 
+#[cfg(any(target_os = "android", test))]
 fn write_exclusive(path: &Path, bytes: &[u8]) -> Result<(), &'static str> {
     let mut file = OpenOptions::new()
         .write(true)
@@ -353,6 +388,7 @@ fn write_exclusive(path: &Path, bytes: &[u8]) -> Result<(), &'static str> {
     Ok(())
 }
 
+#[cfg(any(target_os = "android", test))]
 fn ensure_regular_file_inside(
     share_root: &Path,
     request_dir: &Path,
@@ -371,6 +407,7 @@ fn ensure_regular_file_inside(
     Ok(())
 }
 
+#[cfg(any(target_os = "android", test))]
 fn is_stale(modified: SystemTime, now: SystemTime) -> bool {
     now.duration_since(modified)
         .is_ok_and(|age| age > STALE_AFTER)
@@ -378,6 +415,7 @@ fn is_stale(modified: SystemTime, now: SystemTime) -> bool {
 
 /// Removes one request directory this module created. Symlinks are unlinked
 /// and never followed. Paths outside `share_root` are left untouched.
+#[cfg(any(target_os = "android", test))]
 fn remove_owned_request(share_root: &Path, id: &str) -> Result<(), &'static str> {
     if !is_request_id(id) {
         return Err(CODE_IO);
@@ -415,6 +453,7 @@ fn remove_owned_request(share_root: &Path, id: &str) -> Result<(), &'static str>
     fs::remove_dir_all(&canonical).map_err(|_| CODE_IO)
 }
 
+#[cfg(any(target_os = "android", test))]
 fn prune_stale_requests(share_root: &Path, active: &HashSet<String>, now: SystemTime) {
     let Ok(root) = share_root.canonicalize() else {
         return;
@@ -446,6 +485,7 @@ fn prune_stale_requests(share_root: &Path, active: &HashSet<String>, now: System
     }
 }
 
+#[cfg(any(target_os = "android", test))]
 fn stage_image(
     share_root: &Path,
     id: &str,
@@ -488,6 +528,7 @@ fn stage_image(
     })
 }
 
+#[cfg(any(target_os = "android", test))]
 fn settle_cache(staged: &StagedImage, disposition: CacheDisposition) -> Result<(), &'static str> {
     match disposition {
         CacheDisposition::KeepUntilExpiry => Ok(()),
@@ -495,6 +536,7 @@ fn settle_cache(staged: &StagedImage, disposition: CacheDisposition) -> Result<(
     }
 }
 
+#[cfg(any(target_os = "android", test))]
 fn interpret(op: ImageOp, result: Result<PluginBody, ()>) -> PluginCall {
     let body = match result {
         Ok(body) => body,
@@ -514,6 +556,7 @@ fn interpret(op: ImageOp, result: Result<PluginBody, ()>) -> PluginCall {
     }
 }
 
+#[cfg(any(target_os = "android", test))]
 fn disposition(call: &PluginCall) -> CacheDisposition {
     match call {
         PluginCall::ShareOpened | PluginCall::Ambiguous => CacheDisposition::KeepUntilExpiry,

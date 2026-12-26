@@ -40,6 +40,7 @@ pub(crate) fn ensure_import_idle<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -
     Ok(())
 }
 
+#[cfg(target_os = "android")]
 pub(super) fn reserve_import(
     app: &AppHandle,
     request_id: &str,
@@ -95,6 +96,7 @@ pub(super) fn validate_document_request(
     Ok(())
 }
 
+#[cfg(target_os = "android")]
 pub(super) fn send_import_progress(
     channel: &Channel<ImportProgress>,
     request_id: &str,
@@ -110,6 +112,7 @@ pub(super) fn send_import_progress(
     });
 }
 
+#[cfg(target_os = "android")]
 pub(super) fn cleanup_stale_staging(root: &Path) -> Result<(), String> {
     let dir = managed_books_directory(root)?.join(".staging");
     let entries = match fs::read_dir(&dir) {
@@ -219,6 +222,7 @@ pub(crate) fn stream_restricted_reader_to_staging(
     Ok(StagedFile { content_hash })
 }
 
+#[cfg(any(target_os = "android", test))]
 pub(super) fn import_display_name(provider: Option<&str>, selected: Option<&str>) -> String {
     provider
         .into_iter()
@@ -232,6 +236,7 @@ pub(super) fn import_display_name(provider: Option<&str>, selected: Option<&str>
         .to_string()
 }
 
+#[cfg(target_os = "android")]
 pub(super) fn prepare_document_from_reader(
     reader: &mut RestrictedReader,
     gate: &ImportGate,
@@ -550,6 +555,7 @@ pub(super) fn persist_import_indexes(
     Ok(())
 }
 
+#[cfg(any(target_os = "android", test))]
 pub(super) fn build_no_commit_results(prepared: Vec<PreparedItem>) -> ImportBatchResult {
     ImportBatchResult {
         results: prepared
@@ -588,6 +594,7 @@ pub(super) fn build_no_commit_results(prepared: Vec<PreparedItem>) -> ImportBatc
     }
 }
 
+#[cfg(any(target_os = "android", test))]
 pub(super) fn build_committed_results<T: ThumbnailMimeLookup + ?Sized>(
     prepared: Vec<PreparedItem>,
     outcome: PublishOutcome,
@@ -892,6 +899,7 @@ pub(super) fn run_import_originals(
     Ok(ImportBatchResult { results })
 }
 
+#[cfg(not(target_os = "android"))]
 pub(super) fn import_paths_blocking(
     app: AppHandle,
     paths: Vec<String>,

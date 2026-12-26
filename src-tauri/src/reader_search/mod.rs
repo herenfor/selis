@@ -179,7 +179,7 @@ pub(crate) fn batch(
                         include_target,
                     } => Scan::Window {
                         rows: results::excerpts(
-                            &chapter.text,
+                            &chapter,
                             hits.window(*offset, *limit),
                             *include_target,
                         ),
