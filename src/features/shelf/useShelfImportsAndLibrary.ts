@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type 
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { stat as statFile } from "@tauri-apps/plugin-fs";
 import { supportedBookName } from "../../core/documentFormats";
+import type { BookReviewValue } from "../../core/bookReview/types";
 import type { PortablePreferences } from "../../core/portableState/portable-state-types";
 import type { ReaderSettings } from "../../render/settings";
 import type { RuntimeCapabilities } from "../../platform/runtimeCapabilities";
@@ -388,6 +389,22 @@ export function useShelfImportsAndLibrary({
     }));
   }, [setShelfEntries]);
 
+  const handleWriteBookReview = useCallback(async (id: string, review: BookReviewValue | null) => {
+    const store = getShelfStore();
+    if (!store.writeBookReview) {
+      throw new Error(uiText("bookReview.saveFailed", { error: "book review storage unavailable" }));
+    }
+    const updated = await store.writeBookReview(id, review);
+    if (getShelfStore() !== store) return;
+    setShelfEntries(entries => entries.map(entry => {
+      if (entry.id !== id) return entry;
+      const next = updated ?? { ...entry, review: review ?? undefined };
+      entryByContentHashRef.current.set(next.contentHash ?? next.id, next);
+      return next;
+    }));
+    setShelfNotice({ kind: "ok", text: uiText(review ? "bookReview.saved" : "bookReview.cleared") });
+  }, [entryByContentHashRef, setShelfEntries, setShelfNotice]);
+
   const handleUpdateBookReadingStatus = useCallback(async (hashes: string[], status: ManualReadingStatus | null) => {
     const store = getShelfStore();
     const restarted: ShelfEntry[] = [];
@@ -631,6 +648,7 @@ export function useShelfImportsAndLibrary({
     autoSeriesFolder,
     onAutoSeriesFolderChange,
     handleUpdateBookTags,
+    handleWriteBookReview,
     handleUpdateBookReadingStatus,
     handleApplyOrganization,
     shelfBusy,
@@ -661,6 +679,7 @@ export function useShelfImportsAndLibrary({
     autoSeriesFolder,
     onAutoSeriesFolderChange,
     handleUpdateBookTags,
+    handleWriteBookReview,
     handleUpdateBookReadingStatus,
     handleApplyOrganization,
     shelfBusy,
@@ -804,6 +823,7 @@ export function useShelfImportsAndLibrary({
     handleCopyToLibraryChange,
     handleLibraryLocationChanged,
     handleRevealSource,
+    handleWriteBookReview,
     handleShelfDelete,
     handleShelfDeleteMany,
     shelfDisplayEntries,

@@ -385,8 +385,13 @@ export const ShelfResumeStage = memo(function ShelfResumeStage({
       }
     }
 
-    // 8) 展开态独有辅助信息（正在阅读标签、作者、更多在读）柔和错峰显现 / 淡出
-    const detailSelectors = ".shelf-resume-meta-row, .shelf-resume-author, .shelf-more-reading-dropdown";
+    // 8) 展开态独有辅助信息（正在阅读标签、作者、更多在读、最近在读卡槽）柔和错峰显现 / 淡出
+    const detailSelectors = [
+      ".shelf-resume-meta-row",
+      ".shelf-resume-author",
+      ".shelf-more-reading-dropdown",
+      ".shelf-resume-recent-rail",
+    ].join(", ");
     const details = stage.querySelectorAll<HTMLElement>(detailSelectors);
     if (expanding) {
       for (let i = 0; i < details.length; i++) {
@@ -416,6 +421,22 @@ export const ShelfResumeStage = memo(function ShelfResumeStage({
             duration: RESUME_DETAIL_EXIT_MS,
             easing: "ease-out",
             fill: "forwards",
+          },
+        );
+      }
+      const compactRecent = stage.querySelector<HTMLElement>(".shelf-resume-recent-strip");
+      if (compactRecent) {
+        pushAnim(
+          compactRecent,
+          [
+            { opacity: 0, transform: "translate3d(0, 4px, 0)" },
+            { opacity: 1, transform: "translate3d(0, 0, 0)" },
+          ],
+          {
+            duration: RESUME_DETAIL_ENTER_MS,
+            delay: RESUME_DETAIL_ENTER_DELAY_MS,
+            easing: RESUME_MORPH_EASING,
+            fill: "backwards",
           },
         );
       }
@@ -547,6 +568,8 @@ export const ShelfResumeStage = memo(function ShelfResumeStage({
         ".shelf-resume-meta-row",
         ".shelf-resume-author",
         ".shelf-more-reading-dropdown",
+        ".shelf-resume-recent-strip",
+        ".shelf-resume-recent-rail",
       ].join(", ");
       const sharedNodes = stage.querySelectorAll<HTMLElement>(sharedSelector);
       for (let i = 0; i < sharedNodes.length; i++) {
@@ -627,6 +650,11 @@ export const ShelfResumeStage = memo(function ShelfResumeStage({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [activeBook, onOpen]);
 
+  const otherReadingBooks = useMemo(() => {
+    if (!activeBook) return [];
+    return readingBooks.filter((b) => b.id !== activeBook.id);
+  }, [readingBooks, activeBook]);
+
   if (!activeBook) return null;
 
   const barScale = isShelfProgressPending(activeBook)
@@ -639,8 +667,186 @@ export const ShelfResumeStage = memo(function ShelfResumeStage({
     ? t("shelf.resume.place", { chapter: placeName, progress: shelfProgressLabel(activeBook) })
     : t("shelf.resume.chapter", { n: chapterNumber, progress: shelfProgressLabel(activeBook) });
 
+  const wideLayoutClass = !compact
+    ? (otherReadingBooks.length > 0 ? " is-wide-multi" : " is-single-book")
+    : "";
+
+  const moreReadingDropdown = readingBooks.length > 1 ? (
+    <div className="shelf-more-reading-dropdown" ref={moreDropdownRef}>
+      <button
+        className="shelf-more-reading-btn"
+        type="button"
+        tabIndex={collapsed ? -1 : 0}
+        onClick={() => setMoreOpen(!moreOpen)}
+        aria-expanded={moreOpen}
+        title={t("shelf.resume.more.tip")}
+      >
+        <span>{t("shelf.resume.more", { count: readingBooks.length })}</span>
+        <ChevronDownIcon />
+      </button>
+      {morePresence.present && (
+        <div
+          ref={morePopoverRef}
+          className={`shelf-more-reading-popover ui-dropdown-surface${morePresence.closing ? " is-closing" : ""}`}
+        >
+          <DropdownBackdrop />
+          <div className="ui-dropdown-content">
+            {readingBooks.map((b) => (
+              <div
+                key={b.id}
+                className={`shelf-more-reading-item${b.id === activeBook.id ? " active" : ""}`}
+                onClick={() => {
+                  setSelectedId(b.id);
+                  setMoreOpen(false);
+                }}
+              >
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div className="shelf-more-reading-item-title">{b.title}</div>
+                  <div className="shelf-more-reading-item-meta">
+                    {shelfProgressLabel(b)} · {formatRelativeTime(b.lastReadAtMs)}
+                  </div>
+                </div>
+                <button
+                  className="shelf-more-reading-open"
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onOpen(b.id);
+                    setMoreOpen(false);
+                  }}
+                >
+                  {t("shelf.resume.openBook")}
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  ) : null;
+
+  const continueBtn = (
+    <button
+      className="shelf-resume-continue"
+      type="button"
+      tabIndex={collapsed ? 0 : -1}
+      onClick={() => onOpen(activeBook.id)}
+      disabled={busy}
+    >
+      <span>{t("shelf.resume.continue")}</span>
+      <ArrowRightIcon />
+    </button>
+  );
+
+  const expandBtn = (
+    <button
+      className="shelf-resume-toggle-btn"
+      type="button"
+      tabIndex={collapsed ? 0 : -1}
+      onClick={toggleCollapse}
+      title={t("shelf.resume.expand.tip")}
+      aria-label={t("shelf.resume.expand")}
+      aria-expanded={false}
+    >
+      <ChevronDownIcon />
+    </button>
+  );
+
+  const resumeBtn = (
+    <button
+      className="shelf-btn-resume"
+      type="button"
+      tabIndex={collapsed ? -1 : 0}
+      onClick={() => onOpen(activeBook.id)}
+      disabled={busy}
+      title={t("shelf.resume.continueReading.tip")}
+    >
+      <span>{t("shelf.resume.continueReading")}</span>
+      <ArrowRightIcon />
+      {!compact && <span className="shelf-resume-key-hint">Enter</span>}
+    </button>
+  );
+
+  const collapseBtn = (
+    <button
+      className="shelf-resume-toggle-btn"
+      type="button"
+      tabIndex={collapsed ? -1 : 0}
+      onClick={toggleCollapse}
+      title={t("shelf.resume.collapse.tip")}
+      aria-label={t("shelf.resume.collapse")}
+      aria-expanded={true}
+    >
+      <ChevronUpIcon />
+    </button>
+  );
+
+  const compactOpenBtn = (
+    <button
+      className="shelf-resume-compact-open"
+      type="button"
+      tabIndex={collapsed ? 0 : -1}
+      onClick={() => onOpen(activeBook.id)}
+      title={t("shelf.resume.open", { title: activeBook.title })}
+    >
+      <span className="shelf-resume-mini-cover" aria-hidden="true">
+        <Cover entry={activeBook} provider={provider} />
+      </span>
+      <span className="shelf-resume-compact-text">
+        <span className="shelf-resume-compact-title">{activeBook.title}</span>
+        <span className="shelf-resume-compact-meta">
+          <span>{chapterLabel}</span>
+          <span className="shelf-resume-mini-track" aria-hidden="true">
+            <span style={{ transform: `scaleX(${barScale})` }} />
+          </span>
+        </span>
+      </span>
+    </button>
+  );
+
+  const expandedMain = (
+    <div className="shelf-resume-main">
+      <button
+        className="shelf-resume-cover-box"
+        type="button"
+        tabIndex={collapsed ? -1 : 0}
+        onClick={() => onOpen(activeBook.id)}
+        title={t("shelf.resume.open", { title: activeBook.title })}
+      >
+        <Cover entry={activeBook} provider={provider} />
+      </button>
+      <div className="shelf-resume-info">
+        <div className="shelf-resume-meta-row">
+          <span className="shelf-resume-tag">
+            <BookOpenIcon />
+            <span>{t("shelf.resume.reading")}</span>
+          </span>
+          <span className="shelf-resume-time">
+            {formatRelativeTime(activeBook.lastReadAtMs)}
+          </span>
+        </div>
+        <button
+          className="shelf-resume-title"
+          type="button"
+          tabIndex={collapsed ? -1 : 0}
+          onClick={() => onOpen(activeBook.id)}
+          title={activeBook.title}
+        >
+          {activeBook.title}
+        </button>
+        <div className="shelf-resume-author">{activeBook.creator || t("shelf.unknownAuthor")}</div>
+        <div className="shelf-resume-anchor-row">
+          <div className="shelf-resume-anchor-text">{t("shelf.resume.lastAt", { place: chapterLabel })}</div>
+          <div className="shelf-resume-progress-track">
+            <div className="shelf-resume-progress-bar" style={{ transform: `scaleX(${barScale})` }} />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+
   return (
-    <div ref={stageRef} className={`shelf-resume-stage${collapsed ? " is-collapsed" : " is-expanded"}`}>
+    <div ref={stageRef} className={`shelf-resume-stage${collapsed ? " is-collapsed" : " is-expanded"}${wideLayoutClass}`}>
       <div ref={backdropRef} className="shelf-resume-backdrop" aria-hidden="true">
         <span className="shelf-resume-cap shelf-resume-cap-top" />
         <span ref={capMidRef} className="shelf-resume-cap shelf-resume-cap-mid" />
@@ -648,170 +854,119 @@ export const ShelfResumeStage = memo(function ShelfResumeStage({
       </div>
       <div className="shelf-resume-pane shelf-resume-pane-compact" aria-hidden={!collapsed}>
         <div className="shelf-resume-collapsed">
-          <button
-            className="shelf-resume-compact-open"
-            type="button"
-            tabIndex={collapsed ? 0 : -1}
-            onClick={() => onOpen(activeBook.id)}
-            title={t("shelf.resume.open", { title: activeBook.title })}
-          >
-            <span className="shelf-resume-mini-cover" aria-hidden="true">
-              <Cover entry={activeBook} provider={provider} />
-            </span>
-            <span className="shelf-resume-compact-text">
-              <span className="shelf-resume-compact-title">{activeBook.title}</span>
-              <span className="shelf-resume-compact-meta">
-                <span>{chapterLabel}</span>
-                <span className="shelf-resume-mini-track" aria-hidden="true">
-                  <span style={{ transform: `scaleX(${barScale})` }} />
-                </span>
-              </span>
-            </span>
-          </button>
-          <div className="shelf-resume-collapsed-right">
-            <button
-              className="shelf-resume-continue"
-              type="button"
-              tabIndex={collapsed ? 0 : -1}
-              onClick={() => onOpen(activeBook.id)}
-              disabled={busy}
-            >
-              <span>{t("shelf.resume.continue")}</span>
-              <ArrowRightIcon />
-            </button>
-            <button
-              className="shelf-resume-toggle-btn"
-              type="button"
-              tabIndex={collapsed ? 0 : -1}
-              onClick={toggleCollapse}
-              title={t("shelf.resume.expand.tip")}
-              aria-label={t("shelf.resume.expand")}
-              aria-expanded={false}
-            >
-              <ChevronDownIcon />
-            </button>
-          </div>
+          {compact ? (
+            <>
+              {compactOpenBtn}
+              <div className="shelf-resume-collapsed-right">
+                {continueBtn}
+                {expandBtn}
+              </div>
+            </>
+          ) : (
+            <>
+              {compactOpenBtn}
+              {otherReadingBooks.length > 0 && (
+                <div className="shelf-resume-recent-strip" aria-label={t("shelf.resume.recent")}>
+                  <span className="shelf-resume-recent-label">{t("shelf.resume.recent")}</span>
+                  <div className="shelf-resume-recent-covers">
+                    {otherReadingBooks.slice(0, 5).map((b) => (
+                      <button
+                        key={b.id}
+                        className="shelf-resume-recent-thumb"
+                        type="button"
+                        tabIndex={collapsed ? 0 : -1}
+                        disabled={busy}
+                        onClick={() => setSelectedId(b.id)}
+                        title={`${t("shelf.resume.switchTo", { title: b.title })} · ${shelfProgressLabel(b)}`}
+                        aria-label={t("shelf.resume.switchTo", { title: b.title })}
+                      >
+                        <Cover entry={b} provider={provider} />
+                      </button>
+                    ))}
+                    {otherReadingBooks.length > 5 && (
+                      <button
+                        className="shelf-resume-recent-overflow"
+                        type="button"
+                        tabIndex={collapsed ? 0 : -1}
+                        disabled={busy}
+                        onClick={toggleCollapse}
+                        title={t("shelf.resume.expand.tip")}
+                        aria-label={t("shelf.resume.more", { count: readingBooks.length })}
+                      >
+                        +{otherReadingBooks.length - 5}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+              <div className="shelf-resume-collapsed-right">
+                {continueBtn}
+                {expandBtn}
+              </div>
+            </>
+          )}
         </div>
       </div>
 
       <div className="shelf-resume-pane shelf-resume-pane-full" aria-hidden={collapsed}>
         <div className="shelf-resume-expanded">
-          <div className="shelf-resume-main">
-            <button
-              className="shelf-resume-cover-box"
-              type="button"
-              tabIndex={collapsed ? -1 : 0}
-              onClick={() => onOpen(activeBook.id)}
-              title={t("shelf.resume.open", { title: activeBook.title })}
-            >
-              <Cover entry={activeBook} provider={provider} />
-            </button>
-            <div className="shelf-resume-info">
-              <div className="shelf-resume-meta-row">
-                <span className="shelf-resume-tag">
-                  <BookOpenIcon />
-                  <span>{t("shelf.resume.reading")}</span>
-                </span>
-                <span className="shelf-resume-time">
-                  {formatRelativeTime(activeBook.lastReadAtMs)}
-                </span>
+          {compact ? (
+            <>
+              {expandedMain}
+              <div className="shelf-resume-actions">
+                {moreReadingDropdown}
+                {resumeBtn}
+                {collapseBtn}
               </div>
-              <button
-                className="shelf-resume-title"
-                type="button"
-                tabIndex={collapsed ? -1 : 0}
-                onClick={() => onOpen(activeBook.id)}
-                title={activeBook.title}
-              >
-                {activeBook.title}
-              </button>
-              <div className="shelf-resume-author">{activeBook.creator || t("shelf.unknownAuthor")}</div>
-              <div className="shelf-resume-anchor-row">
-                <div className="shelf-resume-anchor-text">{t("shelf.resume.lastAt", { place: chapterLabel })}</div>
-                <div className="shelf-resume-progress-track">
-                  <div className="shelf-resume-progress-bar" style={{ transform: `scaleX(${barScale})` }} />
-                </div>
-              </div>
-            </div>
-          </div>
-          <div className="shelf-resume-actions">
-            {readingBooks.length > 1 && (
-              <div className="shelf-more-reading-dropdown" ref={moreDropdownRef}>
-                <button
-                  className="shelf-more-reading-btn"
-                  type="button"
-                  tabIndex={collapsed ? -1 : 0}
-                  onClick={() => setMoreOpen(!moreOpen)}
-                  aria-expanded={moreOpen}
-                  title={t("shelf.resume.more.tip")}
-                >
-                  <span>{t("shelf.resume.more", { count: readingBooks.length })}</span>
-                  <ChevronDownIcon />
-                </button>
-                {morePresence.present && (
-                  <div
-                    ref={morePopoverRef}
-                    className={`shelf-more-reading-popover ui-dropdown-surface${morePresence.closing ? " is-closing" : ""}`}
-                  >
-                    <DropdownBackdrop />
-                    <div className="ui-dropdown-content">
-                      {readingBooks.map((b) => (
-                        <div
+            </>
+          ) : (
+            <>
+              {expandedMain}
+              {otherReadingBooks.length > 0 && (
+                <div className="shelf-resume-recent-rail" aria-label={t("shelf.resume.recent")}>
+                  <span className="shelf-resume-recent-label">{t("shelf.resume.recent")}</span>
+                  <div className="shelf-resume-recent-cards">
+                    {otherReadingBooks.slice(0, 3).map((b) => {
+                      const recentScale = isShelfProgressPending(b)
+                        ? 0
+                        : Math.max(0.02, Math.min(1, (b.progressPct ?? 0) / 100));
+                      return (
+                        <button
                           key={b.id}
-                          className={`shelf-more-reading-item${b.id === activeBook.id ? " active" : ""}`}
-                          onClick={() => {
-                            setSelectedId(b.id);
-                            setMoreOpen(false);
-                          }}
+                          className="shelf-resume-recent-card"
+                          type="button"
+                          tabIndex={collapsed ? -1 : 0}
+                          disabled={busy}
+                          onClick={() => onOpen(b.id)}
+                          title={t("shelf.resume.open", { title: b.title })}
                         >
-                          <div style={{ flex: 1, minWidth: 0 }}>
-                            <div className="shelf-more-reading-item-title">{b.title}</div>
-                            <div className="shelf-more-reading-item-meta">
+                          <span className="shelf-resume-recent-card-cover" aria-hidden="true">
+                            <Cover entry={b} provider={provider} />
+                          </span>
+                          <span className="shelf-resume-recent-card-copy">
+                            <span className="shelf-resume-recent-card-title">{b.title}</span>
+                            <span className="shelf-resume-recent-card-meta">
                               {shelfProgressLabel(b)} · {formatRelativeTime(b.lastReadAtMs)}
-                            </div>
-                          </div>
-                          <button
-                            className="shelf-more-reading-open"
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onOpen(b.id);
-                              setMoreOpen(false);
-                            }}
-                          >
-                            {t("shelf.resume.openBook")}
-                          </button>
-                        </div>
-                      ))}
-                    </div>
+                            </span>
+                            <span className="shelf-resume-recent-card-track" aria-hidden="true">
+                              <span style={{ transform: `scaleX(${recentScale})` }} />
+                            </span>
+                          </span>
+                        </button>
+                      );
+                    })}
                   </div>
-                )}
+                </div>
+              )}
+              <div className="shelf-resume-actions shelf-resume-actions-wide">
+                <div className="shelf-resume-actions-stack">
+                  {resumeBtn}
+                  {moreReadingDropdown}
+                </div>
+                {collapseBtn}
               </div>
-            )}
-            <button
-              className="shelf-btn-resume"
-              type="button"
-              tabIndex={collapsed ? -1 : 0}
-              onClick={() => onOpen(activeBook.id)}
-              disabled={busy}
-              title={t("shelf.resume.continueReading.tip")}
-            >
-              <span>{t("shelf.resume.continueReading")}</span>
-              <ArrowRightIcon />
-              {!compact && <span className="shelf-resume-key-hint">Enter</span>}
-            </button>
-            <button
-              className="shelf-resume-toggle-btn"
-              type="button"
-              tabIndex={collapsed ? -1 : 0}
-              onClick={toggleCollapse}
-              title={t("shelf.resume.collapse.tip")}
-              aria-label={t("shelf.resume.collapse")}
-              aria-expanded={true}
-            >
-              <ChevronUpIcon />
-            </button>
-          </div>
+            </>
+          )}
         </div>
       </div>
     </div>

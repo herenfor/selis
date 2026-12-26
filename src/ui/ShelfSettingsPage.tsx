@@ -30,9 +30,10 @@ import { CustomThemeEditor } from "./controls/CustomThemeEditor";
 import type { CustomThemeControls } from "./useCustomThemes";
 import { ReaderGuidePanel } from "./guide/ReaderGuidePanel";
 import { ByokAiSettingsPanel } from "../features/byok-ai/ByokAiSettingsPanel";
+import { BangumiSettingsPanel } from "../features/book-review/BangumiSettingsPanel";
 import "./shelfSettings.css";
 
-export type ShelfSettingsSection = "appearance" | "reading" | "ai" | "data" | "sync" | "storage" | "guide" | "about";
+export type ShelfSettingsSection = "appearance" | "reading" | "ai" | "bangumi" | "data" | "sync" | "storage" | "guide" | "about";
 
 /** External "open Settings" request, e.g. the What's New card's View Full Credits action. */
 export interface ShelfSettingsOpenRequest {
@@ -46,11 +47,12 @@ export interface ShelfSettingsOpenRequest {
 export interface ShelfSettingsPageProps {
   open: boolean;
   /**
-   * "dialog": desktop window with a section list; "page": touch full-screen
-   * page whose home holds appearance and reading, with the other sections
-   * one level down.
+   * "dialog": centered desktop window with a section list;
+   * "split": tablet full-screen two-pane System Settings (left nav + right detail);
+   * "page": phone full-screen stack whose home holds appearance and reading,
+   * with the other sections pushed one level down.
    */
-  presentation: "dialog" | "page";
+  presentation: "dialog" | "split" | "page";
   /** Section to show when opening (e.g. storage from the search box's "manage index"). */
   initialSection?: ShelfSettingsSection;
   busy: boolean;
@@ -125,12 +127,12 @@ export interface ShelfSettingsPageProps {
 }
 
 /** Touch: sections that live a level down, behind a row on the home page. */
-const SUB_ORDER: readonly ShelfSettingsSection[] = ["sync", "data", "storage", "guide", "about"];
+const SUB_ORDER: readonly ShelfSettingsSection[] = ["sync", "bangumi", "data", "storage", "guide", "about"];
 const SUB_SECTIONS: ReadonlySet<ShelfSettingsSection> = new Set(SUB_ORDER);
 
-/** The section open when the settings open: the dialog always shows one; the touch page only a sub page. */
-function openingSection(dialog: boolean, initial: ShelfSettingsSection | undefined): ShelfSettingsSection | null {
-  if (dialog) return initial ?? "appearance";
+/** The section open when the settings open: two-pane layouts always show one; the phone stack only a sub page. */
+function openingSection(twoPane: boolean, initial: ShelfSettingsSection | undefined): ShelfSettingsSection | null {
+  if (twoPane) return initial ?? "appearance";
   return initial && SUB_SECTIONS.has(initial) ? initial : null;
 }
 
@@ -145,6 +147,7 @@ const SECTION_ICONS: Record<ShelfSettingsSection, ReactNode> = {
   appearance: <Icon><circle cx="12" cy="12" r="8.5" /><path d="M12 3.5v17" /><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor" stroke="none" /></Icon>,
   reading: <Icon><path d="M3 5.5c3-1.3 6-1.3 9 .8v13c-3-2.1-6-2.1-9-.8z" /><path d="M21 5.5c-3-1.3-6-1.3-9 .8v13c3-2.1 6-2.1 9-.8z" /></Icon>,
   ai: <Icon><path d="M12 3.5l1.7 4.4 4.4 1.7-4.4 1.7L12 15.7l-1.7-4.4L5.9 9.6l4.4-1.7z" /><path d="M18 15l.8 2.2L21 18l-2.2.8L18 21l-.8-2.2L15 18l2.2-.8z" /></Icon>,
+  bangumi: <Icon><path d="M12 3.5l2.6 5.25 5.8.85-4.2 4.1.99 5.78L12 16.75l-5.19 2.73.99-5.78-4.2-4.1 5.8-.85z" /></Icon>,
   data: <Icon><rect x="3" y="4" width="18" height="5" rx="1.5" /><path d="M5 9v9.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V9" /><path d="M10 13h4" /></Icon>,
   sync: <Icon><path d="M7 18.5a4.5 4.5 0 0 1-.6-9 6 6 0 0 1 11.5 1.6A3.8 3.8 0 0 1 17.5 18.5z" /><path d="m10 13.5 2-2 2 2M12 11.5V16" /></Icon>,
   storage: <Icon><rect x="3" y="13" width="18" height="7" rx="2" /><path d="M5.5 13 8 5h8l2.5 8" /><path d="M7 16.5h.01M10.5 16.5h.01" /></Icon>,
@@ -238,13 +241,15 @@ export function ShelfSettingsPage(props: ShelfSettingsPageProps) {
   const language = useUiLanguageChoice();
   const [uiMotion, setUiMotion] = useUiMotion();
   const capabilities = getRuntimeCapabilities();
-  const { present, closing } = useExitPresence(props.open, props.presentation === "page" ? pushCloseMs : menuCloseMs);
+  const { present, closing } = useExitPresence(props.open, props.presentation === "dialog" ? menuCloseMs : pushCloseMs);
   const dialog = props.presentation === "dialog";
-  const [section, setSection] = useState<ShelfSettingsSection | null>(() => openingSection(dialog, props.initialSection));
-  // Touch: the sub page stays mounted while it slides out; once one has been
+  const split = props.presentation === "split";
+  const twoPane = dialog || split;
+  const [section, setSection] = useState<ShelfSettingsSection | null>(() => openingSection(twoPane, props.initialSection));
+  // Phone stack: the sub page stays mounted while it slides out; once one has been
   // pushed, the home settles with the "returned" motion instead of replaying
   // its arrival.
-  const pushed = useExitPresence(!dialog && section !== null, pushCloseMs);
+  const pushed = useExitPresence(!twoPane && section !== null, pushCloseMs);
   const lastSectionRef = useRef(section);
   if (section !== null) lastSectionRef.current = section;
   const [stacked, setStacked] = useState(false);
@@ -280,25 +285,25 @@ export function ShelfSettingsPage(props: ShelfSettingsPageProps) {
 
   useEffect(() => {
     if (props.open) {
-      setSection(openingSection(dialog, props.initialSection));
+      setSection(openingSection(twoPane, props.initialSection));
       setStacked(false);
     } else {
       setCacheOpen(false);
       setLocationOpen(false);
     }
-  }, [props.open, props.initialSection, dialog]);
+  }, [props.open, props.initialSection, twoPane]);
   useEffect(() => {
-    if (!props.open || dialog || props.warm || !props.initialSection || SUB_SECTIONS.has(props.initialSection)) return;
+    if (!props.open || twoPane || props.warm || !props.initialSection || SUB_SECTIONS.has(props.initialSection)) return;
     pageScrollRef.current?.querySelector(`[data-section="${props.initialSection}"]`)?.scrollIntoView({ block: "start" });
-  }, [props.open, props.initialSection, dialog, props.warm]);
-  // The touch home's sync row shows the last round before its page is opened.
+  }, [props.open, props.initialSection, twoPane, props.warm]);
+  // The phone home's sync row shows the last round before its page is opened.
   const syncRow = capabilities.supportsCloudSync && libraryServices;
   useEffect(() => {
-    if (props.open && !dialog && !props.warm && syncRow) void refreshCloudSyncStatus();
-  }, [props.open, dialog, props.warm, syncRow]);
+    if (props.open && !twoPane && !props.warm && syncRow) void refreshCloudSyncStatus();
+  }, [props.open, twoPane, props.warm, syncRow]);
 
   useDismissLayer(props.open && !props.warm, () => {
-    if (!dialog && section !== null) setSection(null);
+    if (!twoPane && section !== null) setSection(null);
     else props.onClose();
   }, "panel");
   useDismissLayer(locationOpen, () => { if (!locationRunningRef.current) setLocationOpen(false); });
@@ -414,6 +419,12 @@ export function ShelfSettingsPage(props: ShelfSettingsPageProps) {
     content: <ByokAiSettingsPanel />,
   });
   if (libraryServices) {
+    sections.push({
+      id: "bangumi",
+      title: t("bookReview.bangumi.sectionTitle"),
+      navTitle: t("bookReview.bangumi.navTitle"),
+      content: <BangumiSettingsPanel active={!props.warm && props.open} />,
+    });
     sections.push({ id: "data", title: t("shelfSettings.section.data"),
       content: <div className="shelf-settings-card is-list">{dataRows}</div> });
   }
@@ -488,25 +499,36 @@ export function ShelfSettingsPage(props: ShelfSettingsPageProps) {
   </button>;
 
   let content: ReactNode;
-  if (dialog) {
-    content = <div className="shelf-settings-window" role="dialog" aria-modal="true" aria-label={t("shelfSettings.title")}>
+  if (twoPane) {
+    content = <div className={split ? "shelf-settings-split" : "shelf-settings-window"} role="dialog" aria-modal="true" aria-label={t("shelfSettings.title")}>
       <nav className="shelf-settings-nav" aria-label={t("shelfSettings.nav")}>
-        <div className="shelf-settings-nav-title">{t("shelfSettings.title")}</div>
-        {sections.map((item) => <button key={item.id} type="button" aria-current={item.id === current?.id ? "page" : undefined}
-          className={item.id === current?.id ? "active" : ""} onClick={() => setSection(item.id)}>
-          <span className="shelf-settings-nav-icon">{SECTION_ICONS[item.id]}</span>
-          <span className="shelf-settings-nav-label">{item.navTitle ?? item.title}</span>
-          {sectionDot(item.id) && <UpdateDot label={sectionDot(item.id) || undefined} />}
-        </button>)}
+        {split ? (
+          <div className="shelf-settings-nav-head">
+            {backButton(props.onClose, t("shelfSettings.back"))}
+            <div className="shelf-settings-nav-title">{t("shelfSettings.title")}</div>
+          </div>
+        ) : (
+          <div className="shelf-settings-nav-title">{t("shelfSettings.title")}</div>
+        )}
+        <div className="shelf-settings-nav-list">
+          {sections.map((item) => <button key={item.id} type="button" aria-current={item.id === current?.id ? "page" : undefined}
+            className={item.id === current?.id ? "active" : ""} onClick={() => setSection(item.id)}>
+            <span className="shelf-settings-nav-icon">{SECTION_ICONS[item.id]}</span>
+            <span className="shelf-settings-nav-label">{item.navTitle ?? item.title}</span>
+            {sectionDot(item.id) && <UpdateDot label={sectionDot(item.id) || undefined} />}
+          </button>)}
+        </div>
       </nav>
       <section className="shelf-settings-main">
         <header className="shelf-settings-head">
-          <h2>{current?.title}</h2>
-          {closeButton}
+          <div className="shelf-settings-head-inner">
+            <h2>{current?.title}</h2>
+            {dialog && closeButton}
+          </div>
         </header>
         {props.warm === "pages"
-          ? sections.map((item) => <div className="shelf-settings-scroll is-warm-pane" key={item.id}>{item.content}</div>)
-          : <div className="shelf-settings-scroll is-pane" key={current?.id}>{current?.content}</div>}
+          ? sections.map((item) => <div className="shelf-settings-scroll is-warm-pane" key={item.id}><div className="shelf-settings-pane-inner">{item.content}</div></div>)
+          : <div className="shelf-settings-scroll is-pane" key={current?.id}><div className="shelf-settings-pane-inner">{current?.content}</div></div>}
       </section>
     </div>;
   } else {
@@ -518,6 +540,7 @@ export function ShelfSettingsPage(props: ShelfSettingsPageProps) {
       const sep = t("notice.listSep");
       switch (id) {
         case "sync": return syncDetail;
+        case "bangumi": return t("bookReview.bangumi.settings.entryDetail");
         case "data": return [
           capabilities.supportsLanTransfer && props.onOpenLanTransfer ? t("shelfSettings.entry.lan") : null,
           t("shelfSettings.entry.archive"),

@@ -383,6 +383,10 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
   const activeCustomTheme = displayPrefs.customThemes.activeTheme ?? null;
   const activeBgMedia = spaces.activeLetter === null ? activeCustomTheme?.backgroundMedia : undefined;
   const bgViewActive = isThemeBackgroundActiveForView(activeBgMedia, view);
+  const currentShelfEntry = useMemo(
+    () => shelfState.shelfEntries.find((entry) => entry.id === currentShelfId) ?? null,
+    [shelfState.shelfEntries, currentShelfId],
+  );
 
   return (
     <div
@@ -545,7 +549,7 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
         chapterTicks={countsAndAxis.chapterTicks} progressStore={progressStore} settings={settings}
         settingsActions={settingsActions} readerRef={readerRef} onTocNavigate={navigation.navigateHrefWithHistory} onSearchNavigate={navigation.handleSearchNavigate}
         onCommitSeek={navigation.handleCommitSeek} onScrubPreviewChange={navigation.handleScrubPreviewChange}
-        mobileChrome={mobileChrome} readerToolsVisible={readerToolsVisible} readerZenMode={chrome.readerZenMode}
+        mobileChrome={mobileChrome} phoneChrome={phoneChrome} readerToolsVisible={readerToolsVisible} readerZenMode={chrome.readerZenMode}
         onReaderZenModeChange={chrome.changeReaderZenMode} isFullscreen={chrome.isFullscreen}
         isSidebarOpen={chrome.isSidebarOpen} onToggleSidebar={chrome.handleToggleSidebar} searchOpen={surfaces.searchOpen}
         dockedSidebarSide={chrome.isDockedSidebarVisible ? chrome.sidebarSide : null}
@@ -564,7 +568,10 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
         readerOpeningCreator={session.readerOpeningCreator} readerLoadFeedback={session.readerLoadFeedback}
         onOpenByokAi={view === "reader" && ready && byokAi.ready ? interactions.openByokAiPanel : undefined}
         byokAiOpen={view === "reader" && surfaces.aiOpen} foregroundOpen={foreground.kind !== "none"}
-        byokBookHash={shelfState.shelfEntries.find((entry) => entry.id === currentShelfId)?.contentHash ?? currentShelfId ?? ""}
+        byokBookHash={currentShelfEntry?.contentHash ?? currentShelfId ?? ""}
+        currentShelfEntry={currentShelfEntry}
+        onWriteBookReview={shelfImports.handleWriteBookReview}
+        readingLog={spaces.libraryServices ? spaces.readingLetter.log : undefined}
       />
       <AppToastHost
         shelfNotice={shelfNotices.shelfNotice} shelfNoticeFading={shelfNotices.shelfNoticeFading}

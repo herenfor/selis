@@ -158,6 +158,48 @@ describe("readingLogStore", () => {
     expect(totalReadingSecondsForBook(log, makeEntry({ id: "missing", contentHash: "none" }))).toBe(0);
   });
 
+  it("collects rated book highlights and average rating for monthly and annual letters", () => {
+    const entries = [
+      makeEntry({
+        id: "1",
+        contentHash: "h-top",
+        title: "百年孤独",
+        creator: "马尔克斯",
+        review: { rating: 10, comment: "神作", updatedAtMs: 1 },
+      }),
+      makeEntry({
+        id: "2",
+        contentHash: "h-mid",
+        title: "局外人",
+        creator: "加缪",
+        review: { rating: 8, comment: "冷峻", updatedAtMs: 2 },
+      }),
+      makeEntry({ id: "3", contentHash: "h-unrated", title: "未评分" }),
+    ];
+    let log = emptyReadingLog();
+    log = recordReadingDelta(log, { bookKey: "h-top", title: "百年孤独", creator: "马尔克斯", seconds: 120, now: new Date(2026, 9, 5, 21, 0) });
+    log = recordReadingDelta(log, { bookKey: "h-mid", title: "局外人", creator: "加缪", seconds: 180, now: new Date(2026, 9, 6, 21, 0) });
+    log = recordReadingDelta(log, { bookKey: "h-unrated", title: "未评分", creator: "", seconds: 90, now: new Date(2026, 9, 7, 21, 0) });
+
+    const monthly = buildMonthlyLetterData(log, entries, 2026, 10);
+    expect(monthly.ratedCount).toBe(2);
+    expect(monthly.ratedAvg).toBe(9);
+    expect(monthly.ratedBooks.map((b) => [b.bookKey, b.rating])).toEqual([
+      ["h-top", 10],
+      ["h-mid", 8],
+    ]);
+
+    const filtered = buildMonthlyLetterData(log, entries, 2026, 10, new Set(["h-top"]));
+    expect(filtered.ratedCount).toBe(1);
+    expect(filtered.ratedAvg).toBe(8);
+    expect(filtered.ratedBooks.map((b) => b.bookKey)).toEqual(["h-mid"]);
+
+    const annual = buildAnnualLetterData(log, entries, 2026);
+    expect(annual.ratedCount).toBe(2);
+    expect(annual.ratedAvg).toBe(9);
+    expect(annual.ratedBooks.map((b) => b.bookKey)).toEqual(["h-top", "h-mid"]);
+  });
+
   it("#55: maps dark and graphite (#333333) themes to night paper and sets explicit ink color on letter buttons", () => {
     const grayAttrs = documentThemeAttributes("gray");
     expect(paperToneForAppTheme(grayAttrs.theme, grayAttrs.tone)).toBe("night");

@@ -164,20 +164,24 @@ export function ShelfTopHeader({ shelf, data, custom, selection, isPrivateSpace,
         </div>
         <div className="shelf-actions-zone-zen">
           {importButton}
-          <div className="shelf-view-toggle-group" role="group" aria-label={t("shelfMain.viewToggle")}>
-            {VIEW_MODES.map(([value, Icon]) => (
-              <button key={value} type="button" className={`shelf-view-toggle-btn${viewMode === value ? " active" : ""}`}
-                onClick={() => onViewModeChange(value)} title={t(`shelfMain.view.${value}`)} aria-label={t(`shelfMain.view.${value}`)}
-                aria-pressed={viewMode === value}><Icon /></button>
-            ))}
+          <div className="shelf-tools-cluster">
+            <div className="shelf-view-toggle-group" role="group" aria-label={t("shelfMain.viewToggle")}>
+              {VIEW_MODES.map(([value, Icon]) => (
+                <button key={value} type="button" className={`shelf-view-toggle-btn${viewMode === value ? " active" : ""}`}
+                  onClick={() => onViewModeChange(value)} title={t(`shelfMain.view.${value}`)} aria-label={t(`shelfMain.view.${value}`)}
+                  aria-pressed={viewMode === value}><Icon /></button>
+              ))}
+            </div>
+            <span className="shelf-tools-divider" aria-hidden="true" />
+            <button className="shelf-manage-toggle-btn" type="button" onClick={() => selection.enterSelection()}
+              disabled={busy || (!shelf.entries.length && !selectableEmptyFolderIds.size)}
+              title={t("shelfMain.batch.enter.tip")} data-testid="shelf-batch-select-btn">
+              <CheckListIcon /><span>{t("shelfMain.batch.enter")}</span>
+            </button>
+            {filterButton}
+            <span className="shelf-tools-divider" aria-hidden="true" />
+            {settingsButton}
           </div>
-          <button className="shelf-manage-toggle-btn" type="button" onClick={() => selection.enterSelection()}
-            disabled={busy || (!shelf.entries.length && !selectableEmptyFolderIds.size)}
-            title={t("shelfMain.batch.enter.tip")} data-testid="shelf-batch-select-btn">
-            <CheckListIcon /><span>{t("shelfMain.batch.enter")}</span>
-          </button>
-          {filterButton}
-          {settingsButton}
         </div>
       </div>
     )}

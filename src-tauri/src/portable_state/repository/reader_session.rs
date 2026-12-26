@@ -337,6 +337,36 @@ impl PortableStore {
         self.delete_annotation(EntityRef::Note { book_hash: book_hash.into(), id: id.into() })
     }
 
+    pub fn write_book_review(
+        &mut self,
+        book_hash: &str,
+        review: Option<BookReviewValue>,
+    ) -> PortableResult<Register<Option<BookReviewValue>>> {
+        if !dto::valid_content_hash(book_hash) {
+            return Err(PortableError::invalid_entity(
+                "invalid-entity：bookHash 必须是 64 位小写内容指纹",
+            ));
+        }
+        if let Some(ref value) = review {
+            dto::validate_book_review(value)?;
+        }
+        let transaction = self.connection.unchecked_transaction()?;
+        if !book_meta_exists(&transaction, book_hash)? {
+            return Err(PortableError::invalid_entity("invalid-entity：书籍不存在"));
+        }
+        let observed = load_book_review_row(&transaction, book_hash)?
+            .map(|existing| existing.stamp.counter)
+            .unwrap_or(0);
+        let stamp = next_stamp(&transaction, observed)?;
+        let counter = stamp.counter;
+        let register = Register { value: review, stamp };
+        save_book_review_row(&transaction, book_hash, &register)?;
+        store_counter(&transaction, counter)?;
+        transaction.commit()?;
+        self.reads.retain(|_, snapshot| snapshot.book_hash != book_hash);
+        Ok(register)
+    }
+
     pub fn release(&mut self, target: ReleaseTarget) -> PortableResult<()> {
         match target {
             ReleaseTarget::BasisId(basis_id) => {

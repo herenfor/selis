@@ -31,12 +31,15 @@ use std::{path::Path, time::Duration};
 //     G-Counter reading activity (`reading_activity_devices`). 12 -> 13 backs up
 //     via Backup API, creates `reading_activity_devices`, moves any existing local
 //     `reading_activity` rows under this installation's `installationId`, and stamps 13.
-const SCHEMA_VERSION: i64 = 13;
+// 14: portable per-book ratings & reviews (`book_reviews`). 13 -> 14 backs up
+//     via Backup API, creates `book_reviews`, and stamps 14 without rewriting rows.
+const SCHEMA_VERSION: i64 = 14;
 const MAX_RETAINED_SCHEMA_BACKUPS: usize = 2;
 const DIRECTORY_TABLE: &str = "directory_bindings";
 const READING_ACTIVITY_TABLE: &str = "reading_activity";
 const READING_ACTIVITY_DEVICES_TABLE: &str = "reading_activity_devices";
 const CATALOG_TABLE: &str = "book_local_catalog";
+const BOOK_REVIEWS_TABLE: &str = "book_reviews";
 /// v11 `book_local_catalog`: recognized so an existing shelf upgrades in place.
 const CATALOG_TABLE_V11_DDL: &str = "CREATE TABLE book_local_catalog (hash TEXT PRIMARY KEY NOT NULL,
                  meta_version INTEGER NOT NULL,
@@ -112,6 +115,11 @@ const TABLES: &[(&str, &str)] = &[
                  last_minute INTEGER,
                  PRIMARY KEY (device_id, date_key, book_hash))",
     ),
+    (
+        BOOK_REVIEWS_TABLE,
+        "CREATE TABLE book_reviews (hash TEXT PRIMARY KEY NOT NULL,
+                 json TEXT NOT NULL)",
+    ),
 ];
 
 fn normalized_ddl(sql: &str) -> String {
@@ -166,10 +174,12 @@ pub(super) fn initialize(connection: &mut Connection) -> PortableResult<()> {
     let has_reading_activity_devices = objects
         .iter()
         .any(|(name, _, _)| name == READING_ACTIVITY_DEVICES_TABLE);
+    let has_book_reviews = objects.iter().any(|(name, _, _)| name == BOOK_REVIEWS_TABLE);
     let missing_optional = usize::from(!has_directory && version == 0)
         + usize::from(!has_reading_activity && version < 10)
         + usize::from(!has_catalog && version < 11)
-        + usize::from(!has_reading_activity_devices && version < 13);
+        + usize::from(!has_reading_activity_devices && version < 13)
+        + usize::from(!has_book_reviews && version < 14);
     let known = objects.len() == TABLES.len() - missing_optional
         && objects.iter().all(|(name, kind, sql)| {
             kind == "table"
@@ -199,6 +209,7 @@ pub(super) fn initialize(connection: &mut Connection) -> PortableResult<()> {
             || (!has_reading_activity && *name == READING_ACTIVITY_TABLE)
             || (!has_catalog && *name == CATALOG_TABLE)
             || (!has_reading_activity_devices && *name == READING_ACTIVITY_DEVICES_TABLE)
+            || (!has_book_reviews && *name == BOOK_REVIEWS_TABLE)
         {
             transaction.execute_batch(ddl)?;
         }
@@ -887,5 +898,27 @@ mod schema_version_tests {
                 .unwrap(),
             1
         );
+    }
+
+    #[test]
+    fn v13_upgrades_to_v14_adding_book_reviews_with_backup() {
+        let (dir, path) = test_db();
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch(include_str!("testdata/local-schema-v1.sql")).unwrap();
+        db.execute_batch(TABLES.iter().find(|(name, _)| *name == READING_ACTIVITY_TABLE).unwrap().1).unwrap();
+        db.execute_batch(TABLES.iter().find(|(name, _)| *name == CATALOG_TABLE).unwrap().1).unwrap();
+        db.execute_batch(TABLES.iter().find(|(name, _)| *name == READING_ACTIVITY_DEVICES_TABLE).unwrap().1).unwrap();
+        db.execute_batch("PRAGMA user_version=13;").unwrap();
+        let store = PortableStore::open(&path).unwrap();
+        let copy = std::fs::read_dir(dir.path()).unwrap().flatten()
+            .find(|f| f.file_name().to_string_lossy().contains(&format!(".before-v{SCHEMA_VERSION}-")))
+            .expect("v13 -> v14 upgrade must write a pre-upgrade SQLite backup");
+        let backup = Connection::open(copy.path()).unwrap();
+        assert_eq!(backup.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), 13);
+        assert!(!backup.table_exists(None, BOOK_REVIEWS_TABLE).unwrap());
+        drop(store);
+        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+        assert_eq!(db.query_row("SELECT count(*) FROM book_reviews", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+        assert_eq!(db.query_row("SELECT count(*) FROM book_meta", [], |r| r.get::<_, i64>(0)).unwrap(), 3);
     }
 }

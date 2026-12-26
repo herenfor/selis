@@ -23,15 +23,17 @@ pub use dto::{
     code_point_count, normalized_code_point_count, parse_portable_state_json,
     parse_portable_state_value, safe_counter, safe_time, valid_anchor_snippet,
     valid_canonical_uuid, valid_chapter_path, valid_content_hash, validate_annotation,
-    validate_book_metadata, validate_bookmark, validate_bookmark_version, validate_clock,
-    validate_locator, validate_note, validate_note_version, validate_portable_book,
+    validate_book_metadata, validate_book_review, validate_bookmark, validate_bookmark_version,
+    validate_clock, validate_locator, validate_note, validate_note_version, validate_portable_book,
     validate_portable_state, validate_preferences, validate_progress, validate_progress_version,
-    validate_stamp, validate_version_shape, Annotation, BookMetadata, BookmarkValue, LegacyLocator,
-    LegacyMediaAnchor, Locator, LocatorTarget, MediaTag, ModernLocator, NoteStyle, NoteValue,
-    PortableBook, PortablePreferences, PortableReadingActivity, PortableStateV3, Progress,
-    ProgressState, ProgressValue, ReadingActivityBucket, Register, Stamp,
-    Theme, Version, MAX_ANCHOR_SNIPPET_CODE_POINTS, MAX_NOTE_CONTENT_CODE_POINTS,
-    MAX_NOTE_SELECTED_CODE_POINTS, MAX_SAFE_COUNTER, TEXT_PROFILE,
+    validate_stamp, validate_version_shape, Annotation, BookMetadata, BookReviewBangumiLink,
+    BookReviewDimension, BookReviewValue, BookmarkValue, LegacyLocator, LegacyMediaAnchor, Locator,
+    LocatorTarget, MediaTag, ModernLocator, NoteStyle, NoteValue, PortableBook,
+    PortablePreferences, PortableReadingActivity, PortableStateV3, Progress, ProgressState,
+    ProgressValue, ReadingActivityBucket, Register, Stamp, Theme, Version,
+    MAX_ANCHOR_SNIPPET_CODE_POINTS, MAX_NOTE_CONTENT_CODE_POINTS, MAX_NOTE_SELECTED_CODE_POINTS,
+    MAX_REVIEW_COMMENT_CODE_POINTS, MAX_REVIEW_DIMENSIONS, MAX_REVIEW_QUOTE_CODE_POINTS,
+    MAX_REVIEW_TAGS, MAX_SAFE_COUNTER, MIN_REVIEW_DIMENSIONS, TEXT_PROFILE,
 };
 pub use error::{PortableError, PortableResult};
 pub(crate) use legacy::random_uuid_v4;
@@ -995,5 +997,59 @@ mod tests {
             .local_visible_hashes()
             .unwrap()
             .contains(&HASH.to_string()));
+    }
+
+    #[test]
+    fn book_review_persists_projects_merges_lww_and_purges_on_delete() {
+        let mut store_a = PortableStore::open_in_memory().unwrap();
+        let mut store_b = PortableStore::open_in_memory().unwrap();
+        let seed: PortableStateV3 = serde_json::from_value(state_json_with_one_book()).unwrap();
+        store_a.merge_validated_state(seed.clone(), false, None).unwrap();
+        store_b.merge_validated_state(seed, false, None).unwrap();
+
+        let review_a = BookReviewValue {
+            rating: Some(9),
+            comment: "后劲很足。".into(),
+            dimensions: vec![
+                BookReviewDimension { id: "plot".into(), label: "剧情".into(), score: 9 },
+                BookReviewDimension { id: "writing".into(), label: "文笔".into(), score: 8 },
+                BookReviewDimension { id: "character".into(), label: "人物".into(), score: 10 },
+            ],
+            dimension_preset: Some("fiction".into()),
+            tags: vec!["轻小说".into()],
+            featured_note_id: None,
+            featured_quote: Some("夜色落在旧书页上。".into()),
+            bangumi: Some(BookReviewBangumiLink {
+                subject_id: 42,
+                subject_name: "Hoshimi".into(),
+                subject_name_cn: Some("星美君".into()),
+                collection_type: Some(2),
+                last_synced_at_ms: Some(1000),
+            }),
+            updated_at_ms: 1000,
+        };
+        let reg_a = store_a.write_book_review(HASH, Some(review_a.clone())).unwrap();
+        assert_eq!(reg_a.value.as_ref(), Some(&review_a));
+
+        let snap_a = store_a.snapshot().unwrap();
+        assert_eq!(snap_a.schema_version, 11);
+        let proj_a = store_a.project_shelf().unwrap();
+        assert_eq!(proj_a.books[0].review.as_ref(), Some(&review_a));
+
+        // Merge A -> B carries review cleanly.
+        let merged_b = store_b.merge_validated_state(snap_a.clone(), false, None).unwrap();
+        assert_eq!(merged_b.books[HASH].review.as_ref().and_then(|r| r.value.as_ref()), Some(&review_a));
+
+        // Clearing review on B produces a higher-counter LWW null tombstone that wins on merge back to A.
+        let cleared = store_b.write_book_review(HASH, None).unwrap();
+        assert!(cleared.value.is_none());
+        assert!(cleared.stamp.counter > reg_a.stamp.counter);
+        let merged_a = store_a.merge_validated_state(store_b.snapshot().unwrap(), false, None).unwrap();
+        assert!(merged_a.books[HASH].review.as_ref().unwrap().value.is_none());
+        assert!(store_a.project_shelf().unwrap().books[0].review.is_none());
+
+        // Local delete purges book_reviews row cleanly.
+        store_a.hide_linked_record(HASH).unwrap();
+        assert!(!store_a.snapshot().unwrap().books.contains_key(HASH));
     }
 }

@@ -1,4 +1,5 @@
-import type { LibraryOrganization, OrganizationCommand } from "../libraryOrganization";
+import type { BookReviewValue } from "../../core/bookReview/types";
+import type { LibraryOrganization, OrganizationCommand, Register } from "../libraryOrganization";
 import type { LibraryRecord } from "../libraryArchive";
 import type { PortableBook, PortableStateV3 } from "../../core/portableState/portable-state-types";
 import type { Stamp } from "../../core/portableState/portable-register-core";
@@ -54,6 +55,10 @@ export interface PortableStateDataService extends PortableStateCommandService {
   /** Web only: one repository transaction for a directory-import placement batch. */
   commitDirectoryPlacementBatch?(batch: DirectoryPlacementBatch): Promise<DirectoryPlacementBatchResult>;
   reserveStamps(count: number): Promise<Stamp>;
+  writeBookReview?(input: {
+    readonly bookHash: string;
+    readonly review: BookReviewValue | null;
+  }): Promise<Register<BookReviewValue | null>>;
   /** Read-only health probe; must not snapshot, migrate or activate a store. */
   runtimeStatus(): Promise<ProgressRuntimeStatus>;
   activate?(): Promise<PortableActivationResult>;

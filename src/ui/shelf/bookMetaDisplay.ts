@@ -125,7 +125,7 @@ export function compareSeriesEntries(a: ShelfEntry, b: ShelfEntry): number {
   return SHELF_NUMERIC_COLLATOR.compare(a.title, b.title);
 }
 
-export type ShelfSort = "recent" | "added" | "title" | "progress" | "series";
+export type ShelfSort = "recent" | "added" | "title" | "progress" | "series" | "rating";
 
 export function sortShelfEntries(entries: readonly ShelfEntry[], sort: ShelfSort): ShelfEntry[] {
   const list = [...entries];
@@ -134,6 +134,15 @@ export function sortShelfEntries(entries: readonly ShelfEntry[], sort: ShelfSort
     case "title": return list.sort((a, b) => SHELF_NUMERIC_COLLATOR.compare(a.title, b.title));
     case "added": return list.sort((a, b) => b.addedAtMs - a.addedAtMs);
     case "progress": return list.sort((a, b) => (b.progressPct ?? 0) - (a.progressPct ?? 0));
+    case "rating": {
+      const recent = (e: ShelfEntry) => e.lastReadAtMs > 0 ? e.lastReadAtMs : e.addedAtMs;
+      return list.sort((a, b) => {
+        const ra = typeof a.review?.rating === "number" ? a.review.rating : -1;
+        const rb = typeof b.review?.rating === "number" ? b.review.rating : -1;
+        if (ra !== rb) return rb - ra;
+        return recent(b) - recent(a);
+      });
+    }
     case "recent": {
       const recent = (e: ShelfEntry) => e.lastReadAtMs > 0 ? e.lastReadAtMs : e.addedAtMs;
       return list.sort((a, b) => recent(b) - recent(a));

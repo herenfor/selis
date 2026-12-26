@@ -107,6 +107,26 @@ export function BookmarkIcon({ size = 16, active = false, className = "", ...pro
   );
 }
 
+export function StarIcon({ size = 16, filled = false, className = "", ...props }: IconProps & { filled?: boolean }) {
+  return (
+    <svg
+      className={`reader-svg-icon icon-star ${filled ? "is-filled" : ""} ${className}`.trim()}
+      viewBox="0 0 20 20"
+      width={size}
+      height={size}
+      fill={filled ? "currentColor" : "none"}
+      stroke="currentColor"
+      strokeWidth={1.5}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      {...props}
+    >
+      <path d="M10 2.6l2.24 4.54 5.01.73-3.62 3.53.85 4.99L10 14.03l-4.48 2.36.85-4.99-3.62-3.53 5.01-.73L10 2.6z" />
+    </svg>
+  );
+}
+
 export function ChevronDownIcon({ size = 13, className = "", ...props }: IconProps) {
   return (
     <svg

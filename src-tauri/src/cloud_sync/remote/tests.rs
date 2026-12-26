@@ -1326,6 +1326,7 @@ async fn dav_original_book_download_restores_cloud_progress_verifies_hash_and_is
         },
         bookmarks: BTreeMap::new(),
         notes: BTreeMap::new(),
+        review: None,
     };
     let remote_view = PortableStateV3 {
         schema_version: 10,

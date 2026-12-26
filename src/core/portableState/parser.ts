@@ -1,3 +1,19 @@
+import type {
+  BangumiCollectionType,
+  BookReviewBangumiLink,
+  BookReviewDimension,
+  BookReviewValue,
+} from "../bookReview/types";
+import {
+  MAX_REVIEW_COMMENT_CHARS,
+  MAX_REVIEW_DIMENSION_ID_CHARS,
+  MAX_REVIEW_DIMENSION_LABEL_CHARS,
+  MAX_REVIEW_DIMENSIONS,
+  MAX_REVIEW_QUOTE_CHARS,
+  MAX_REVIEW_TAG_CHARS,
+  MAX_REVIEW_TAGS,
+  MIN_REVIEW_DIMENSIONS,
+} from "../bookReview/presets";
 import { portableSchemaVersion } from "./portable-state-types";
 import { validArchiveEntryKey } from "../archiveReferences";
 /**
@@ -714,8 +730,198 @@ function parsePreferences(raw: unknown, path: string, failures: PortableStateIss
   return out;
 }
 
+function parseBookReviewDimension(
+  raw: unknown,
+  path: string,
+  failures: PortableStateIssue[],
+): Result<BookReviewDimension> {
+  if (!objectLike(raw)) return fail(failures, path, "invalid-review", "expected a dimension object");
+  checkFields(raw, path, ["id", "label", "score"], failures, {});
+  const id = stringField(raw, "id", path, failures, true, true);
+  if (isBad(id)) return BAD;
+  if (id.trim().length === 0 || codePointCount(id) > MAX_REVIEW_DIMENSION_ID_CHARS) {
+    return fail(failures, `${path}.id`, "invalid-review", "invalid dimension id");
+  }
+  const label = stringField(raw, "label", path, failures, true, true);
+  if (isBad(label)) return BAD;
+  if (label.trim().length === 0 || codePointCount(label) > MAX_REVIEW_DIMENSION_LABEL_CHARS) {
+    return fail(failures, `${path}.label`, "invalid-review", "invalid dimension label");
+  }
+  const score = safeIntegerField(raw, "score", path, failures, true);
+  if (isBad(score)) return BAD;
+  if (score < 1 || score > 10) {
+    return fail(failures, `${path}.score`, "invalid-range", "dimension score must be between 1 and 10");
+  }
+  return { id, label, score };
+}
+
+function parseBookReviewBangumiLink(
+  raw: unknown,
+  path: string,
+  failures: PortableStateIssue[],
+): Result<BookReviewBangumiLink> {
+  if (!objectLike(raw)) return fail(failures, path, "invalid-review", "expected a bangumi link object");
+  checkFields(raw, path, ["subjectId", "subjectName", "subjectNameCn", "collectionType", "lastSyncedAtMs"], failures, {});
+  const subjectId = safeIntegerField(raw, "subjectId", path, failures, true);
+  if (isBad(subjectId)) return BAD;
+  if (subjectId < 1) return fail(failures, `${path}.subjectId`, "invalid-range", "subjectId must be positive");
+  const subjectName = stringField(raw, "subjectName", path, failures, true, true);
+  if (isBad(subjectName)) return BAD;
+  if (subjectName.trim().length === 0 || codePointCount(subjectName) > 256) {
+    return fail(failures, `${path}.subjectName`, "invalid-review", "invalid bangumi subjectName");
+  }
+  const subjectNameCn = stringField(raw, "subjectNameCn", path, failures, false);
+  if (isBad(subjectNameCn)) return BAD;
+  if (subjectNameCn !== undefined && codePointCount(subjectNameCn) > 256) {
+    return fail(failures, `${path}.subjectNameCn`, "invalid-review", "subjectNameCn exceeds limit");
+  }
+  const collectionType = safeIntegerField(raw, "collectionType", path, failures, false);
+  if (isBad(collectionType)) return BAD;
+  if (collectionType !== undefined && (collectionType < 1 || collectionType > 5)) {
+    return fail(failures, `${path}.collectionType`, "invalid-range", "collectionType must be 1..5");
+  }
+  const lastSyncedAtMs = safeIntegerField(raw, "lastSyncedAtMs", path, failures, false);
+  if (isBad(lastSyncedAtMs)) return BAD;
+  return {
+    subjectId,
+    subjectName,
+    ...(subjectNameCn === undefined ? {} : { subjectNameCn }),
+    ...(collectionType === undefined ? {} : { collectionType: collectionType as BangumiCollectionType }),
+    ...(lastSyncedAtMs === undefined ? {} : { lastSyncedAtMs }),
+  };
+}
+
+function parseBookReviewValueInput(
+  raw: unknown,
+  path: string,
+  failures: PortableStateIssue[],
+): Result<BookReviewValue | null> {
+  if (raw === null) return null;
+  if (!objectLike(raw)) return fail(failures, path, "invalid-review", "expected a review object or null");
+  checkFields(
+    raw,
+    path,
+    ["rating", "comment", "dimensions", "dimensionPreset", "tags", "featuredNoteId", "featuredQuote", "bangumi", "updatedAtMs"],
+    failures,
+    {},
+  );
+  const rating = safeIntegerField(raw, "rating", path, failures, false);
+  if (isBad(rating)) return BAD;
+  if (rating !== undefined && (rating < 1 || rating > 10)) {
+    return fail(failures, `${path}.rating`, "invalid-range", "rating must be between 1 and 10");
+  }
+  const comment = stringField(raw, "comment", path, failures, true);
+  if (isBad(comment)) return BAD;
+  if (codePointCount(comment) > MAX_REVIEW_COMMENT_CHARS) {
+    return fail(failures, `${path}.comment`, "invalid-review", "comment exceeds length limit");
+  }
+
+  let dimensions: BookReviewDimension[] | undefined;
+  const rawDimensions = readOptional(raw, "dimensions");
+  if (rawDimensions !== undefined) {
+    if (!Array.isArray(rawDimensions)) {
+      return fail(failures, `${path}.dimensions`, "invalid-array", "dimensions must be an array");
+    }
+    if (
+      rawDimensions.length > 0 &&
+      (rawDimensions.length < MIN_REVIEW_DIMENSIONS || rawDimensions.length > MAX_REVIEW_DIMENSIONS)
+    ) {
+      return fail(failures, `${path}.dimensions`, "invalid-review", "dimensions must be empty or 3..6 items");
+    }
+    const parsedDims: BookReviewDimension[] = [];
+    const seenIds = new Set<string>();
+    for (let i = 0; i < rawDimensions.length; i += 1) {
+      const parsed = parseBookReviewDimension(rawDimensions[i], `${path}.dimensions[${i}]`, failures);
+      if (isBad(parsed)) return BAD;
+      if (seenIds.has(parsed.id)) {
+        return fail(failures, `${path}.dimensions[${i}].id`, "invalid-review", "duplicate dimension id");
+      }
+      seenIds.add(parsed.id);
+      parsedDims.push(parsed);
+    }
+    if (parsedDims.length > 0) dimensions = parsedDims;
+  }
+
+  const dimensionPreset = stringField(raw, "dimensionPreset", path, failures, false);
+  if (isBad(dimensionPreset)) return BAD;
+  if (dimensionPreset !== undefined && (dimensionPreset.trim().length === 0 || codePointCount(dimensionPreset) > 40)) {
+    return fail(failures, `${path}.dimensionPreset`, "invalid-review", "invalid dimensionPreset");
+  }
+
+  let tags: string[] | undefined;
+  const rawTags = readOptional(raw, "tags");
+  if (rawTags !== undefined) {
+    if (!Array.isArray(rawTags)) return fail(failures, `${path}.tags`, "invalid-array", "tags must be an array");
+    if (rawTags.length > MAX_REVIEW_TAGS) {
+      return fail(failures, `${path}.tags`, "invalid-review", "tags exceed limit");
+    }
+    const parsedTags: string[] = [];
+    for (let i = 0; i < rawTags.length; i += 1) {
+      const item = rawTags[i];
+      if (typeof item !== "string" || item.trim().length === 0 || codePointCount(item) > MAX_REVIEW_TAG_CHARS) {
+        return fail(failures, `${path}.tags[${i}]`, "invalid-review", "invalid review tag");
+      }
+      parsedTags.push(item);
+    }
+    if (parsedTags.length > 0) tags = parsedTags;
+  }
+
+  const featuredNoteId = stringField(raw, "featuredNoteId", path, failures, false);
+  if (isBad(featuredNoteId)) return BAD;
+  if (featuredNoteId !== undefined && (featuredNoteId.trim().length === 0 || codePointCount(featuredNoteId) > 128)) {
+    return fail(failures, `${path}.featuredNoteId`, "invalid-review", "invalid featuredNoteId");
+  }
+
+  const featuredQuote = stringField(raw, "featuredQuote", path, failures, false);
+  if (isBad(featuredQuote)) return BAD;
+  if (featuredQuote !== undefined && codePointCount(featuredQuote) > MAX_REVIEW_QUOTE_CHARS) {
+    return fail(failures, `${path}.featuredQuote`, "invalid-review", "featuredQuote exceeds length limit");
+  }
+
+  let bangumi: BookReviewBangumiLink | undefined;
+  const rawBangumi = readOptional(raw, "bangumi");
+  if (rawBangumi !== undefined) {
+    const parsedBangumi = parseBookReviewBangumiLink(rawBangumi, `${path}.bangumi`, failures);
+    if (isBad(parsedBangumi)) return BAD;
+    bangumi = parsedBangumi;
+  }
+
+  const updatedAtMs = safeIntegerField(raw, "updatedAtMs", path, failures, true);
+  if (isBad(updatedAtMs)) return BAD;
+
+  return {
+    ...(rating === undefined ? {} : { rating }),
+    comment,
+    ...(dimensions === undefined ? {} : { dimensions }),
+    ...(dimensionPreset === undefined ? {} : { dimensionPreset }),
+    ...(tags === undefined ? {} : { tags }),
+    ...(featuredNoteId === undefined ? {} : { featuredNoteId }),
+    ...(featuredQuote === undefined ? {} : { featuredQuote }),
+    ...(bangumi === undefined ? {} : { bangumi }),
+    updatedAtMs,
+  };
+}
+
+function parseReviewRegister(
+  raw: Record<string, unknown>,
+  path: string,
+  failures: PortableStateIssue[],
+): Result<Register<BookReviewValue | null>> {
+  checkFields(raw, path, ["value", "stamp"], failures, {});
+  const rawValue = readOptional(raw, "value");
+  if (rawValue === undefined) return fail(failures, `${path}.value`, "missing-field", "required field is missing");
+  const value = parseBookReviewValueInput(rawValue, `${path}.value`, failures);
+  if (isBad(value)) return BAD;
+  const rawStamp = readOptional(raw, "stamp");
+  if (rawStamp === undefined) return fail(failures, `${path}.stamp`, "missing-field", "required field is missing");
+  if (!objectLike(rawStamp)) return fail(failures, `${path}.stamp`, "invalid-stamp", "expected a stamp object");
+  const stamp = parseStamp(rawStamp, `${path}.stamp`, failures);
+  if (isBad(stamp)) return BAD;
+  return { value, stamp };
+}
+
 function parsePortableBook(raw: Record<string, unknown>, path: string, failures: PortableStateIssue[]): Result<PortableBook> {
-  checkFields(raw, path, ["metadata", "progress", "bookmarks", "notes"], failures, {});
+  checkFields(raw, path, ["metadata", "progress", "bookmarks", "notes", "review"], failures, {});
   const rawMetadata = readOptional(raw, "metadata");
   if (!objectLike(rawMetadata)) return fail(failures, `${path}.metadata`, "invalid-metadata", "expected a metadata register");
   const metadata = parseMetadataRegister(rawMetadata, `${path}.metadata`, failures);
@@ -751,7 +957,18 @@ function parsePortableBook(raw: Record<string, unknown>, path: string, failures:
     notes[id] = annotation;
   }
 
-  return { metadata, progress: { versions: progressVersions }, bookmarks, notes };
+  const rawReview = readOptional(raw, "review");
+  let review: Register<BookReviewValue | null> | undefined;
+  if (rawReview !== undefined) {
+    if (!objectLike(rawReview)) return fail(failures, `${path}.review`, "invalid-review", "expected a review register");
+    const parsedReview = parseReviewRegister(rawReview, `${path}.review`, failures);
+    if (isBad(parsedReview)) return BAD;
+    review = parsedReview;
+  }
+
+  return review === undefined
+    ? { metadata, progress: { versions: progressVersions }, bookmarks, notes }
+    : { metadata, progress: { versions: progressVersions }, bookmarks, notes, review };
 }
 
 function parseBooks(raw: unknown, path: string, failures: PortableStateIssue[], options: PortableStateParseOptions): Result<Record<string, PortableBook>> {
@@ -888,9 +1105,10 @@ function parsePortableStateObject(raw: unknown, failures: PortableStateIssue[], 
     schemaVersion !== 7 &&
     schemaVersion !== 8 &&
     schemaVersion !== 9 &&
-    schemaVersion !== 10
+    schemaVersion !== 10 &&
+    schemaVersion !== 11
   ) {
-    fail(failures, "schemaVersion", "unsupported-schema-version", "portable state schemaVersion 3..10 is required");
+    fail(failures, "schemaVersion", "unsupported-schema-version", "portable state schemaVersion 3..11 is required");
     return null;
   }
   const rawBooks = readOptional(raw, "books");
@@ -941,7 +1159,7 @@ function parsePortableStateObject(raw: unknown, failures: PortableStateIssue[], 
   }
 
   const result: {
-    schemaVersion: 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10;
+    schemaVersion: 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11;
     books: Record<string, PortableBook>;
     organization: typeof organization;
     preferences?: PortablePreferences;
@@ -1015,6 +1233,13 @@ export function parseBookmarkValue(raw: unknown): BookmarkValue {
 export function parseNoteValue(raw: unknown): NoteValue {
   const failures: PortableStateIssue[] = [];
   const parsed = parseNoteValueInput(raw, "value", failures);
+  if (isBad(parsed) || failures.length > 0) throw new PortableStateParseError(failures);
+  return parsed;
+}
+
+export function parseBookReviewValue(raw: unknown): BookReviewValue | null {
+  const failures: PortableStateIssue[] = [];
+  const parsed = parseBookReviewValueInput(raw, "value", failures);
   if (isBad(parsed) || failures.length > 0) throw new PortableStateParseError(failures);
   return parsed;
 }

@@ -1,4 +1,5 @@
 /** Shared reading-state DTOs; decode untrusted data with the strict parser. */
+import type { BookReviewValue } from "../bookReview/types";
 import type { LibraryOrganization, Register } from "../libraryOrganization";
 import type { NoteColor, NoteStyle } from "../notes";
 import type { BuiltinTheme as Theme } from "../../config/customThemes";
@@ -55,6 +56,7 @@ export type PortableBook = {
   readonly progress: { readonly versions: readonly Version<ProgressValue>[] };
   readonly bookmarks: Readonly<Record<string, Annotation<BookmarkValue>>>;
   readonly notes: Readonly<Record<string, Annotation<NoteValue>>>;
+  readonly review?: Register<BookReviewValue | null>;
 };
 export type PortablePreferences = { readonly theme?: Theme; readonly fontSizePx?: number;
   readonly lineHeight?: number; readonly fontWeight?: number;
@@ -70,7 +72,7 @@ export type PortableReadingActivity = Readonly<
   Record<string, Readonly<Record<string, Readonly<Record<string, ReadingActivityBucket>>>>>
 >;
 export type PortableStateV3 = {
-  readonly schemaVersion: 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10;
+  readonly schemaVersion: 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11;
   readonly books: Readonly<Record<string, PortableBook>>;
   readonly organization: LibraryOrganization;
   readonly preferences?: PortablePreferences;
@@ -80,13 +82,17 @@ export type PortableStateV3 = {
 /**
  * v4: TXT/comics; v5: FB2; v6: pure highlights and note style/color; v7:
  * MOBI/AZW3; v8: nested folder parent relations; v9: PDF; v10: custom shelves
- * (organization schema 3) and per-device reading activity G-Counter.
+ * (organization schema 3) and per-device reading activity G-Counter;
+ * v11: portable per-book ratings & reviews.
  */
 export function portableSchemaVersion(
   books: Readonly<Record<string, PortableBook>>,
   organization?: LibraryOrganization,
   readingActivity?: PortableReadingActivity,
-): 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 {
+): 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 {
+  if (Object.values(books).some((book) => book.review !== undefined)) {
+    return 11;
+  }
   if (
     organization?.schemaVersion === 3 ||
     (organization?.shelves !== undefined && Object.keys(organization.shelves).length > 0) ||

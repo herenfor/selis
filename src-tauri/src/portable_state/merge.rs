@@ -349,6 +349,7 @@ pub fn merge_books(left: &PortableBook, right: &PortableBook) -> PortableResult<
         progress: merge_progress_states(&left.progress, &right.progress)?,
         bookmarks: merge_annotation_map(&left.bookmarks, &right.bookmarks)?,
         notes: merge_annotation_map(&left.notes, &right.notes)?,
+        review: merge_register(left.review.as_ref(), right.review.as_ref())?,
     })
 }
 
@@ -601,6 +602,9 @@ pub fn maximum_received_counter_from_state(state: &PortableStateV3) -> PortableR
     let mut maximum = 0_u64;
     for book in state.books.values() {
         maximum = maximum.max(book.metadata.stamp.counter);
+        if let Some(review) = &book.review {
+            maximum = maximum.max(review.stamp.counter);
+        }
         maximum = maximum.max(maximum_received_counter(&book.progress.versions, &[], &[])?);
         for annotation in book.bookmarks.values() {
             let tombstones: Vec<Stamp> = annotation.deleted.iter().cloned().collect();

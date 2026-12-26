@@ -1,3 +1,4 @@
+import type { BookReviewValue } from "./bookReview/types";
 import type { ReaderNote } from "./notes";
 import type { BookRichMetadata } from "./types";
 
@@ -71,6 +72,8 @@ export interface ShelfEntry {
   bookmarks?: Bookmark[];
   /** 该书的正文笔记（随书删除；旧条目缺省为空数组） */
   notes?: ReaderNote[];
+  /** 可移植个人评分与书评（随 WebDAV/备份同步，LWW 寄存器） */
+  review?: BookReviewValue;
   /** 链接式书库的源文件当前是否可用；浏览器旧后端缺省视为可用。 */
   available?: boolean;
   /** Android：书留在原位置（本机文档绑定），不在书库里；旧条目缺省为否。 */

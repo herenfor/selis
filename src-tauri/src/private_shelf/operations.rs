@@ -6,8 +6,8 @@ use crate::{
     linked_library::{self, DeviceBinding},
     native_zip_session::{Fault, NativeZipSession, CHUNK_BYTES},
     portable_state::{
-        AdoptSelection, BookmarkValue, EntityRef, NoteValue, PortableError, PortableResult, PortableStore, ProgressValue,
-        ReleaseTarget, WriteIntent,
+        AdoptSelection, BookReviewValue, BookmarkValue, EntityRef, NoteValue, PortableError,
+        PortableResult, PortableStore, ProgressValue, ReleaseTarget, WriteIntent,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -178,6 +178,10 @@ pub enum LibraryOperation {
     DeleteNote {
         book_hash: String,
         id: String,
+    },
+    WriteBookReview {
+        book_hash: String,
+        review: Option<BookReviewValue>,
     },
     ReleaseBasis {
         basis_id: String,
@@ -606,6 +610,9 @@ pub async fn private_shelf_library(
             } => repository(store.write_note(&basis_id, intent, value, updated_at_ms)),
             LibraryOperation::DeleteNote { book_hash, id } => {
                 repository(store.delete_note(&book_hash, &id))
+            }
+            LibraryOperation::WriteBookReview { book_hash, review } => {
+                repository(store.write_book_review(&book_hash, review))
             }
             LibraryOperation::ReleaseBasis { basis_id } => {
                 repository(store.release(ReleaseTarget::BasisId(basis_id)))

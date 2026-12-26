@@ -134,6 +134,33 @@ describe("第三步补修：书架触摸长按与子菜单 Back", () => {
     }
   });
 
+  it("平板设置页：非紧凑触屏默认使用左右分栏系统设置布局，左栏切区右栏即刻切换", async () => {
+    const dom = createReactDomHarness();
+    try {
+      await dom.render(createElement(ShelfView, {
+        ...makeProps([makeEntry("b1", "第一本")]),
+        compact: false,
+        touchUi: true,
+      }));
+      await dom.click(dom.container.querySelector('[aria-label="设置"]') as HTMLElement);
+      expect(dom.container.querySelector(".shelf-settings-layer.is-split")).not.toBeNull();
+      expect(dom.container.querySelector(".shelf-settings-split")).not.toBeNull();
+      expect(dom.container.querySelector(".shelf-settings-sheet")).toBeNull();
+
+      const navButtons = [...dom.container.querySelectorAll<HTMLButtonElement>(".shelf-settings-nav-list button")];
+      const bangumiBtn = navButtons.find((btn) => btn.textContent?.includes("Bangumi"));
+      expect(bangumiBtn).toBeDefined();
+      await dom.click(bangumiBtn!);
+      expect(dom.container.querySelector(".shelf-settings-main h2")?.textContent).toBe("Bangumi 同步");
+      expect(dom.container.querySelector(".shelf-settings-pane-inner")).not.toBeNull();
+
+      await dom.run(() => { expect(dismissTopLayer()).toBe(true); });
+      expect(dom.container.querySelector(".shelf-settings-layer.is-split")?.className).toContain("is-closing");
+    } finally {
+      await dom.dispose();
+    }
+  });
+
   it("触摸长按进入现有选择模式，不启动拖拽或开书", async () => {
     const dom = createReactDomHarness();
     const opened = vi.fn();

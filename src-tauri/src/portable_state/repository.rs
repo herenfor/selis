@@ -23,8 +23,8 @@ use bindings::*;
 use reader_session::{ReadSnapshot, StoredBasis};
 use rows::*;
 use super::dto::{
-    self, Annotation, BookMetadata, BookmarkValue, NoteValue, PortableBook, PortableStateV3,
-    ProgressState, ProgressValue, Register, Stamp, Version,
+    self, Annotation, BookMetadata, BookReviewValue, BookmarkValue, NoteValue, PortableBook,
+    PortableStateV3, ProgressState, ProgressValue, Register, Stamp, Version,
 };
 use super::error::{PortableError, PortableResult};
 use super::legacy;
@@ -69,6 +69,8 @@ pub struct ShelfBookProjection {
     pub progress: ProgressProjection,
     pub bookmarks: Vec<AnnotationProjection<BookmarkValue>>,
     pub notes: Vec<AnnotationProjection<NoteValue>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<BookReviewValue>,
     pub favorite: bool,
     pub folder_id: Option<String>,
 }

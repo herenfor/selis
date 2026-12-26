@@ -197,6 +197,29 @@ fn insert_annotation(book: &mut PortableBook, kind: &str, id: String, raw: &str)
     Ok(())
 }
 
+pub(super) fn load_book_review_row(
+    connection: &Connection,
+    book_hash: &str,
+) -> PortableResult<Option<Register<Option<BookReviewValue>>>> {
+    let raw: Option<String> = connection
+        .query_row("SELECT json FROM book_reviews WHERE hash = ?1", [book_hash], |row| row.get(0))
+        .optional()?;
+    raw.map(|raw| parse_json(&raw, "book_reviews")).transpose()
+}
+
+pub(super) fn save_book_review_row(
+    connection: &Connection,
+    book_hash: &str,
+    review: &Register<Option<BookReviewValue>>,
+) -> PortableResult<()> {
+    connection.execute(
+        "INSERT INTO book_reviews(hash, json) VALUES(?1, ?2)
+         ON CONFLICT(hash) DO UPDATE SET json = excluded.json",
+        params![book_hash, serialize_json(review)?],
+    )?;
+    Ok(())
+}
+
 pub(super) fn load_state_at_connection(connection: &Connection) -> PortableResult<PortableStateV3> {
     let mut books = BTreeMap::new();
     {
@@ -209,6 +232,7 @@ pub(super) fn load_state_at_connection(connection: &Connection) -> PortableResul
                 progress: ProgressState::default(),
                 bookmarks: BTreeMap::new(),
                 notes: BTreeMap::new(),
+                review: None,
             });
         }
     }
@@ -235,6 +259,17 @@ pub(super) fn load_state_at_connection(connection: &Connection) -> PortableResul
             insert_annotation(book, &kind, row.get(2)?, &raw)?;
         }
     }
+    {
+        let mut statement = connection.prepare("SELECT hash, json FROM book_reviews")?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            let hash: String = row.get(0)?;
+            let raw: String = row.get(1)?;
+            let book = books.get_mut(&hash)
+                .ok_or_else(|| PortableError::storage_error("book_reviews 行没有对应 book_meta"))?;
+            book.review = Some(parse_json(&raw, "book_reviews")?);
+        }
+    }
     let organization = load_organization(connection)?;
     let reading_activity = crate::reading_letter::export_portable_reading_activity(connection)?;
     let state = PortableStateV3 {
@@ -253,7 +288,8 @@ pub(super) fn load_read_snapshot(connection: &Connection, book_hash: &str) -> Po
     let Some(metadata) = load_book_meta_row(connection, book_hash)? else {
         let has_orphan: bool = connection.query_row(
             "SELECT EXISTS(SELECT 1 FROM progress WHERE hash = ?1
-             UNION ALL SELECT 1 FROM annotations WHERE hash = ?1)",
+             UNION ALL SELECT 1 FROM annotations WHERE hash = ?1
+             UNION ALL SELECT 1 FROM book_reviews WHERE hash = ?1)",
             [book_hash],
             |row| row.get(0),
         )?;
@@ -264,11 +300,13 @@ pub(super) fn load_read_snapshot(connection: &Connection, book_hash: &str) -> Po
     };
     let (progress, progress_revision) = load_progress_row(connection, book_hash)?.unwrap_or_default();
     revisions.insert("progress".to_owned(), progress_revision);
+    let review = load_book_review_row(connection, book_hash)?;
     let mut book = PortableBook {
         metadata,
         progress,
         bookmarks: BTreeMap::new(),
         notes: BTreeMap::new(),
+        review,
     };
     let mut statement = connection
         .prepare("SELECT kind, id, json, local_revision FROM annotations WHERE hash = ?1")?;
@@ -287,7 +325,8 @@ pub(super) fn load_read_snapshot(connection: &Connection, book_hash: &str) -> Po
 pub(super) fn has_portable_rows(connection: &Connection) -> PortableResult<bool> {
     Ok(connection.query_row(
         "SELECT EXISTS(SELECT 1 FROM book_meta UNION ALL SELECT 1 FROM progress
-                       UNION ALL SELECT 1 FROM annotations UNION ALL SELECT 1 FROM organization)",
+                       UNION ALL SELECT 1 FROM annotations UNION ALL SELECT 1 FROM book_reviews
+                       UNION ALL SELECT 1 FROM organization)",
         [],
         |row| row.get(0),
     )?)
@@ -317,6 +356,9 @@ pub(super) fn store_book_shape(
     for (id, annotation) in &book.notes {
         let rev = revision(&format!("note:{id}"));
         save_annotation_row(connection, "note", book_hash, id, annotation, rev)?;
+    }
+    if let Some(review) = &book.review {
+        save_book_review_row(connection, book_hash, review)?;
     }
     Ok(())
 }

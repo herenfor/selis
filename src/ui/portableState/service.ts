@@ -1,3 +1,4 @@
+import type { BookReviewValue } from "../../core/bookReview/types";
 import { portableSchemaVersion } from "../../core/portableState/portable-state-types";
 /**
  * Web portable-state service.
@@ -29,6 +30,7 @@ import { portableBookFromLegacySource } from "../../core/portableState/legacy";
 import { legacyShelfEntryToCandidate } from "./legacyShelf";
 import {
   PortableStateParseError,
+  parseBookReviewValue,
   parseBookmarkValue,
   parseNoteValue,
   parsePortablePreferences,
@@ -57,6 +59,7 @@ import {
   type LibraryOrganization,
   type OrganizationCommand,
   type OrganizationEnvelope,
+  type Register,
 } from "../libraryOrganization";
 import type { ShelfEntry } from "../shelf";
 import {
@@ -453,6 +456,7 @@ export class PortableStateService implements PortableStateCommandService {
         progress: { versions: progress ? [...progress.versions] : [] },
         bookmarks,
         notes,
+        ...(metadata.review === undefined ? {} : { review: metadata.review }),
       };
     }
 
@@ -474,7 +478,11 @@ export class PortableStateService implements PortableStateCommandService {
     revisions: ReadonlyMap<string, number>,
   ): Promise<void> {
     for (const [hash, book] of Object.entries(state.books)) {
-      await tx.putMetadata({ hash, metadata: book.metadata });
+      await tx.putMetadata({
+        hash,
+        metadata: book.metadata,
+        ...(book.review === undefined ? {} : { review: book.review }),
+      });
       const progressRevision = revisions.get(progressRevisionKey(hash));
       if (book.progress.versions.length > 0 || progressRevision !== undefined) {
         await tx.putProgress({
@@ -528,6 +536,7 @@ export class PortableStateService implements PortableStateCommandService {
       progress: { versions: snapshot.progress ? [...snapshot.progress.versions] : [] },
       bookmarks,
       notes,
+      ...(snapshot.metadata.review === undefined ? {} : { review: snapshot.metadata.review }),
     };
   }
 
@@ -1240,6 +1249,37 @@ export class PortableStateService implements PortableStateCommandService {
       else current.delete(bookHash);
       await tx.putMeta(META_LOCAL_VISIBLE, [...current].sort());
     }));
+  }
+
+  async writeBookReview(input: {
+    readonly bookHash: string;
+    readonly review: BookReviewValue | null;
+  }): Promise<Register<BookReviewValue | null>> {
+    const bookHash = validateBookHash(input?.bookHash);
+    let value: BookReviewValue | null;
+    try {
+      value = parseBookReviewValue(input?.review);
+    } catch (error) {
+      throw mapCoreError(error);
+    }
+    const register = await this.withStorage(async () => this.storage.transaction(async (tx) => {
+      const envelope = await this.requireEnvelope(tx);
+      const metadata = await tx.getMetadata(bookHash);
+      if (!metadata) throw new PortableStateError("invalid-entity", "portable book does not exist");
+      const observed = metadata.review?.stamp.counter ?? 0;
+      const stamp: Stamp = {
+        deviceId: envelope.deviceId,
+        counter: nextLocalCounter(envelope.counter, observed),
+      };
+      const nextRegister: Register<BookReviewValue | null> = { value, stamp };
+      await tx.putMetadata({ ...metadata, review: nextRegister });
+      await tx.putEnvelope({ deviceId: envelope.deviceId, counter: stamp.counter, state: envelope.state });
+      return nextRegister;
+    }));
+    for (const [id, snapshot] of this.reads) {
+      if (snapshot.bookHash === bookHash) this.reads.delete(id);
+    }
+    return cloneJson(register);
   }
 }
 

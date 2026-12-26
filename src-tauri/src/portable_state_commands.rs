@@ -8,9 +8,9 @@
 use crate::blocking_cmd::run_blocking_cmd;
 use crate::library_organization::{LibraryOrganization, OrganizationCommand};
 use crate::portable_state::{
-    AdoptSelection, BookmarkValue, EntityRef, LocalImportOutcome, MigrationOutcome, NoteValue,
-    PortableError, PortableResult, PortableStateV3, PortableStore, ProgressValue, ReleaseTarget,
-    WriteIntent,
+    AdoptSelection, BookReviewValue, BookmarkValue, EntityRef, LocalImportOutcome,
+    MigrationOutcome, NoteValue, PortableError, PortableResult, PortableStateV3, PortableStore,
+    ProgressValue, Register, ReleaseTarget, WriteIntent,
 };
 use serde::Serialize;
 use std::path::PathBuf;
@@ -585,6 +585,18 @@ pub async fn portable_state_reserve_stamps(
     run_portable_store_blocking(app, "预留时间戳工作线程失败", move |store| {
         let stamp = store.reserve_stamps(count)?;
         to_value(&stamp)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn portable_state_write_book_review(
+    app: AppHandle,
+    book_hash: String,
+    review: Option<BookReviewValue>,
+) -> PortableResult<Register<Option<BookReviewValue>>> {
+    run_portable_store_blocking(app, "保存书籍评价工作线程失败", move |store| {
+        store.write_book_review(&book_hash, review)
     })
     .await
 }

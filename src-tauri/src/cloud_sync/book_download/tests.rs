@@ -118,6 +118,7 @@ fn single_book_incoming_preserves_cloud_progress_and_excludes_other_books() {
         },
         bookmarks: BTreeMap::new(),
         notes: BTreeMap::new(),
+        review: None,
     };
 
     let remote_view = PortableStateV3 {

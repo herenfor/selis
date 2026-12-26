@@ -8,6 +8,7 @@ use zeroize::Zeroizing;
 pub enum SecretScope {
     WebDav,
     ByokAi,
+    Bangumi,
 }
 
 impl SecretScope {
@@ -16,6 +17,7 @@ impl SecretScope {
         match self {
             Self::WebDav => "WebDAV",
             Self::ByokAi => "BYOK AI",
+            Self::Bangumi => "Bangumi",
         }
     }
 
@@ -25,6 +27,7 @@ impl SecretScope {
         match self {
             Self::WebDav => "EPUBReader-WebDAV",
             Self::ByokAi => "EPUBReader-ByokAI",
+            Self::Bangumi => "EPUBReader-Bangumi",
         }
     }
 }
