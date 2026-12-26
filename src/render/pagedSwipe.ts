@@ -5,7 +5,7 @@
  * not calculate columns, chapter boundaries or page numbers.
  */
 import { holdInteractionBusy } from "../platform/cloudSyncActivity";
-import { VelocityTracker } from "../features/paged-reader/gesturePhysics";
+import { VelocityTracker } from "./gesturePhysics";
 
 export interface PagedSwipeHandlers {
   onNext(): void;

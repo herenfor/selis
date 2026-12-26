@@ -1,4 +1,4 @@
-import { normalizeChapterMarkup } from "../render/chapterDocument";
+import { normalizeChapterMarkup } from "./chapterMarkup";
 import { RUBY_ANNOTATION_TAGS } from "./rubyText";
 import { hasParserError, parseXmlText } from "./parseXml";
 import { isElement, localNameOf, type XmlElementLike, type XmlNodeLike } from "./xml";

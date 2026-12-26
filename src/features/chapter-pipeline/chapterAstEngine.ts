@@ -1,4 +1,5 @@
 import { ArchiveReferences, resolveArchiveHref } from "../../core/archiveReferences";
+import { MEDIA_UNIT_CHAR_WEIGHT } from "../../core/chapterCounts";
 import { isExternalUrl, isFragmentOnly, resolvePath, splitHref } from "../../core/paths";
 import { childElements } from "../../core/xml";
 import { buildBookChapterCsp, externalResource } from "../../render/bookContent/permissions";
@@ -30,7 +31,6 @@ import {
 } from "../../render/textProjection/compile";
 import { projectPipeline } from "../../render/textProjection/core";
 import type { TextProjectionPreferences } from "../../render/textProjection/types";
-import { MEDIA_UNIT_CHAR_WEIGHT } from "../../ui/chapterCounts";
 import {
   buildFontFallbackCss,
   buildOverrideCss,

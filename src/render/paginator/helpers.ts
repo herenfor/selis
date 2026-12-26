@@ -13,6 +13,7 @@ import { hasAuthoredCssProperty } from "../cssRewrite";
 import type { ExactTextHit } from "../../core/exactTextHits";
 import type { SearchOccurrence } from "../../core/searchOccurrence";
 import type { DisplaySearchTarget } from "../../core/search";
+import type { MediaReadingAnchor } from "../../core/shelfTypes";
 import type { PersistedNavigationAnchor } from "../navigationAnchor";
 import type { CrossPageSelectionVisual } from "../crossPageSelection";
 import type { TextAnchorData, TextRangeAnchorData, TextSelectionPayload, VisibleTextIndex } from "../textAnchor";
@@ -259,19 +260,7 @@ export interface ReadingAnchorAndContentY {
   contentY: number;
 }
 
-/**
- * 纯图片页的图内锚点（R3）。没有可解析文字时，只保存章内像素位置在窗口
- * 宽度变化后会落到图案之外；保存媒体身份与图内纵向比例才能重建同一图案。
- */
-export interface MediaReadingAnchor {
-  /** 媒体元素在本文档媒体列表中的顺序身份；同章重排/换设置后保持不变。 */
-  index: number;
-  tag: string;
-  /** 源签名（id/class/viewBox/src 尾部）；顺序身份失效时用于回退匹配。 */
-  signature: string;
-  /** (锚点内容 y - 媒体顶) / 媒体高，图内纵向比例。 */
-  ratio: number;
-}
+export type { MediaReadingAnchor };
 
 export interface MediaAnchorAndContentY {
   anchor: MediaReadingAnchor;

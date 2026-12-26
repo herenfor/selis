@@ -9,9 +9,10 @@
  */
 import { hasStructurallyExcludedAncestor } from "../textAnchor";
 import { ChapterTextIndex } from "./epubCfi";
+import { KOR_SIDECAR_BYTE_LIMIT } from "../../config/koreader";
 import type { ModernLocator } from "../../core/portableState/portable-state-types";
 
-export const KOR_SIDECAR_BYTE_LIMIT = 8 * 1024 * 1024;
+export { KOR_SIDECAR_BYTE_LIMIT };
 /** The only cre_dom_version with an external engine landing (ER-0113). */
 export const KOR_SUPPORTED_DOM_VERSION = 20240114;
 

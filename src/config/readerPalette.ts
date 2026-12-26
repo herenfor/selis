@@ -1,4 +1,4 @@
-import type { BuiltinTheme, Theme } from "../render/settings";
+import type { BuiltinTheme, Theme } from "./customThemes";
 import { customReaderPalette, isDarkPaper, mixHex, parseCustomThemeKey, rgba } from "./customThemes";
 
 interface ReaderPalette {

@@ -8,9 +8,7 @@ import type { Locator } from "../core/portableState/portable-state-types";
 import type { Version } from "../core/portableState/portable-register-core";
 import type { ProgressValue } from "../core/portableState/portable-state-types";
 import type { SaveFileLocation } from "./saveFileNativeBridge";
-import { KOR_SIDECAR_BYTE_LIMIT } from "../render/interop/koreaderProgress";
-
-export { KOR_SIDECAR_BYTE_LIMIT };
+export { KOR_SIDECAR_BYTE_LIMIT } from "../config/koreader";
 
 export type KoreaderImportScope = { kind: "public" } | { kind: "private"; sessionId: string };
 

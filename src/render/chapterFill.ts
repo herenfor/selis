@@ -1,6 +1,6 @@
 import type { OccupiedColumns, SpreadLayout } from "./pagedSpread";
 import type { Book } from "../core/types";
-import { joinCapable } from "../ui/chapterJoin";
+import { joinCapable } from "./chapterJoin";
 
 /** Runtime layout data only. Never serialize this into a bookmark or progress record. */
 export interface ChapterLeafLayout {

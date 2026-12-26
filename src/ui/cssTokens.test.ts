@@ -3,8 +3,12 @@ import { describe, expect, it } from "vitest";
 // Every stylesheet and source file as text, so the shared tokens stay the only source of radii and colours.
 // Vitest blanks CSS imports (even ?raw), so the glob only lists the paths and the files are read from disk.
 const fs: { readFileSync(path: URL, encoding: "utf8"): string } = await import("node:" + "fs");
+// Vite shortens ../ui/... to ./... for files in this directory. Keep one budget key per file.
 const read = (paths: Record<string, unknown>) =>
-  Object.fromEntries(Object.keys(paths).map((path) => [path, fs.readFileSync(new URL(path, import.meta.url), "utf8")]));
+  Object.fromEntries(Object.keys(paths).map((path) => [
+    path.replace(/^\.\//, "../ui/"),
+    fs.readFileSync(new URL(path, import.meta.url), "utf8"),
+  ]));
 const styles = read(import.meta.glob("../**/*.css"));
 const sources = read(import.meta.glob(["../**/*.{ts,tsx}", "!../**/*.test.{ts,tsx}"]));
 
@@ -12,6 +16,62 @@ const sources = read(import.meta.glob(["../**/*.{ts,tsx}", "!../**/*.test.{ts,ts
 const RADIUS_EXCEPTIONS = new Set<string>();
 /** Set where this scan cannot see it: inside the book's iframe, or reserved for a reading font. */
 const RUNTIME_VARIABLES = new Set(["--font-reading", "--reader-fill-height"]);
+
+/** Per-file ceilings, not targets. Unlisted stylesheets start at zero. */
+const IMPORTANT_BUDGET: Record<string, number> = {
+  "../styles.css": 49,
+  "../ui/aaPopover.css": 4,
+  "../ui/bookmarkRibbons.css": 2,
+  "../ui/controls/dropdownMotion.css": 5, // Reserved for UI polish batch 1.
+  "../ui/fontSettings.css": 1,
+  "../ui/lanSavePanel.css": 4,
+  "../ui/panelPaintWarmup.css": 3,
+  "../ui/shelfDrag.css": 1,
+  "../ui/shelfZen.css": 33,
+  "../ui/sidebarDrawer.css": 2,
+  "../ui/themeBackground/themeBackground.css": 2,
+  "../ui/themeTransition.css": 6,
+  "../ui/titleBar.css": 6,
+  "../ui/whisperFooter.css": 3,
+};
+
+const RAW_HEX_BUDGET: Record<string, number> = {
+  "../features/shelf/whatsNew/whatsNew.css": 1,
+  "../styles.css": 63,
+  "../ui/aaPopover.css": 4,
+  "../ui/aboutInfo.css": 2,
+  "../ui/appUpdate/appUpdate.css": 2,
+  "../ui/bookStructure/bookStructure.css": 5,
+  "../ui/bookmarkPagesPopover.css": 2,
+  "../ui/cacheStoragePanel.css": 5,
+  "../ui/cloudSync/cloudSync.css": 1,
+  "../ui/controls/actionButton.css": 6,
+  "../ui/controls/controls.css": 6,
+  "../ui/controls/customThemeEditor.css": 8,
+  "../ui/folderImport/folderImportPanel.css": 10,
+  "../ui/guide/readerGuide.css": 6,
+  "../ui/highlightMenu.css": 14,
+  "../ui/imageViewer.css": 4,
+  "../ui/lanSavePanel.css": 9,
+  "../ui/nativeImportPanel.css": 1,
+  "../ui/readerTapRegions.css": 12,
+  "../ui/readestImport/readestImport.css": 2,
+  "../ui/readingLetter/readingLetter.css": 9,
+  "../ui/saveFileDialogs.css": 1,
+  "../ui/scrollEdgeFade.css": 4,
+  "../ui/shelfDrag.css": 3,
+  "../ui/shelfSettings.css": 4,
+  "../ui/shelfZen.css": 215,
+  "../ui/sidebarDrawer.css": 1,
+  "../ui/textProjection/textProjectionPanel.css": 5,
+  "../ui/titleBar.css": 6,
+  "../ui/touchSlider.css": 3,
+  "../ui/whisperFooter.css": 9,
+};
+
+function withoutComments(css: string): string {
+  return css.replace(/\/\*[\s\S]*?\*\//g, "");
+}
 
 function radiusLiterals(css: string): string[] {
   const found: string[] = [];
@@ -34,6 +94,40 @@ describe("design tokens", () => {
     expect(Object.keys(styles).length).toBeGreaterThan(30);
     expect(styles["../styles.css"]).toContain("border-radius");
     expect(Object.keys(sources).length).toBeGreaterThan(100);
+  });
+
+  it("defines the canonical elevation scale in strictly ascending order", () => {
+    const css = withoutComments(styles["../ui/elevationTokens.css"]);
+    const root = css.match(/:root\s*\{([^}]*)\}/)?.[1] ?? "";
+    const scale = [...root.matchAll(/--z-([\w-]+)\s*:\s*(\d+)\s*;/g)]
+      .map(([, name, value]) => [name, Number(value)]);
+    expect(scale).toEqual([
+      ["reader-base", 1],
+      ["reader-overlay", 10],
+      ["floating-pill", 30],
+      ["sidebar", 40],
+      ["popover", 60],
+      ["drawer", 70],
+      ["modal-backdrop", 90],
+      ["modal", 100],
+      ["toast", 120],
+      ["transition-curtain", 200],
+    ]);
+  });
+
+  it("does not increase !important usage in any stylesheet", () => {
+    for (const [path, css] of Object.entries(styles)) {
+      const actual = withoutComments(css).match(/!\s*important\b/gi)?.length ?? 0;
+      expect(actual, path).toBeLessThanOrEqual(IMPORTANT_BUDGET[path] ?? 0);
+    }
+  });
+
+  it("does not add raw hex colors outside token definitions", () => {
+    for (const [path, css] of Object.entries(styles)) {
+      const properties = withoutComments(css).replace(/--[\w-]+\s*:[^;{}]+/g, "");
+      const actual = properties.match(/#[0-9a-fA-F]{3,8}\b/g)?.length ?? 0;
+      expect(actual, path).toBeLessThanOrEqual(RAW_HEX_BUDGET[path] ?? 0);
+    }
   });
 
   it("takes every radius from the radius tokens", () => {

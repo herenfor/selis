@@ -1,7 +1,7 @@
 /** Shared reading-state DTOs; decode untrusted data with the strict parser. */
-import type { LibraryOrganization, Register } from "../../ui/libraryOrganization";
-import type { NoteColor, NoteStyle } from "../../ui/notes";
-import type { BuiltinTheme as Theme } from "../../render/settings";
+import type { LibraryOrganization, Register } from "../libraryOrganization";
+import type { NoteColor, NoteStyle } from "../notes";
+import type { BuiltinTheme as Theme } from "../../config/customThemes";
 import type { Annotation, Version } from "./portable-register-core";
 
 export type ModernLocator = {

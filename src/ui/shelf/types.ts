@@ -1,8 +1,7 @@
 // Shelf domain types shared by the shelf facade, entries and stores.
 
 import type { ArchiveClient } from "../../core/selectiveArchive";
-import type { BookRichMetadata } from "../../core/types";
-import type { MediaReadingAnchor } from "../../render/paginator";
+import type { Bookmark, MediaReadingAnchor, ShelfEntry } from "../../core/shelfTypes";
 import type { Stamp, Version } from "../../core/portableState/portable-register-core";
 import type { ProgressLease } from "../portableState/ownedProgressSessions";
 import type { ProgressRuntimeStatus } from "../portableState/progressRuntimeGate";
@@ -16,69 +15,7 @@ import type { DirectoryPlacementBatch, DirectoryPlacementBatchResult } from "../
 import type { ReaderNote } from "../notes";
 import type { LibraryOrganization, OrganizationCommand } from "../libraryOrganization";
 
-export interface Bookmark {
-  id: string;
-  spineIndex: number;
-  page: number;
-  anchorIndex: number | null;
-  anchorRatio: number | null;
-  /** Optional on old records; all new writes use null when unavailable. */
-  anchorTextOffset?: number | null;
-  anchorTextSnippet?: string | null;
-  /** B-155：纯图片页的媒体身份/比例；旧记录缺省可读。 */
-  mediaAnchor?: MediaReadingAnchor | null;
-  /** v3 现代定位使用的 EPUB 内部章节路径；旧记录可缺省。 */
-  chapterPath?: string | null;
-  /** 创建时锚点所在行文字，用于列表展示 */
-  text: string;
-  createdAtMs: number;
-}
-
-/** 用户手动设置的阅读状态；缺省（null）表示按阅读进度自动判断。 */
-export type ManualReadingStatus = "reading" | "unread" | "finished" | "shelved";
-
-/** 书架条目（与 Rust ShelfEntry 字段一致，camelCase 序列化）。 */
-export interface ShelfEntry {
-  /** Canonical source chapter identity projected by the portable repository. */
-  chapterPath?: string | null;
-  id: string;
-  title: string;
-  creator: string;
-  richMeta?: BookRichMetadata;
-  tags?: string[];
-  /** 手动阅读状态：来自本机书目表，不进入可移植存档或云同步。 */
-  readingStatus?: ManualReadingStatus | null;
-  /** EPUB dc:language value; old shelf rows may omit it. */
-  language?: string;
-  fileName: string;
-  fileSize: number;
-  coverMime: string;
-  addedAtMs: number;
-  lastReadAtMs: number;
-  spineIndex: number;
-  page: number;
-  progressPct: number;
-  anchorIndex: number | null;
-  anchorRatio: number | null;
-  anchorTextOffset?: number | null;
-  anchorTextSnippet?: string | null;
-  /** B-155：纯图片页的媒体身份/比例；旧记录缺省可读。 */
-  mediaAnchor?: MediaReadingAnchor | null;
-  /** EPUB 原始字节的 SHA-256；0.1.5 旧条目允许缺失并在判重时懒补。 */
-  contentHash?: string;
-  /** 新导入且尚未打开过：书架显示“新”标记，第一次打开后清除 */
-  isNew: boolean;
-  /** 该书签（随书删除；旧条目缺省为空数组） */
-  bookmarks?: Bookmark[];
-  /** 该书的正文笔记（随书删除；旧条目缺省为空数组） */
-  notes?: ReaderNote[];
-  /** 链接式书库的源文件当前是否可用；浏览器旧后端缺省视为可用。 */
-  available?: boolean;
-  /** Android：书留在原位置（本机文档绑定），不在书库里；旧条目缺省为否。 */
-  originalLocation?: boolean;
-  /** 设备缩略图缓存的实际媒体类型；不进入可移植存档。 */
-  thumbnailMime?: string;
-}
+export type { Bookmark, ManualReadingStatus, ShelfEntry } from "../../core/shelfTypes";
 
 export interface LinkedImportItemResult {
   inputIndex: number;

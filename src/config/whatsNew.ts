@@ -1,6 +1,6 @@
 import { compareVersions } from "./appUpdate";
+import { setLocalPreference } from "./localPreferences";
 import type { ReleaseNote } from "./releaseNotes";
-import { safeLocalStorage } from "../platform/safeLocalStorage";
 
 /**
  * Startup "What's New / Welcome" policy and its one device-local marker.
@@ -64,19 +64,21 @@ interface WhatsNewWritePort extends WhatsNewReadPort {
 }
 
 /** Never throws: unavailable storage simply means "not shown yet". */
-export function readStoredWhatsNewVersion(storage: WhatsNewReadPort = safeLocalStorage): string | undefined {
+export function readStoredWhatsNewVersion(storage?: WhatsNewReadPort): string | undefined {
   try {
-    return cleanVersion(storage.getItem(STORAGE_KEY) ?? undefined);
+    // Accessing localStorage itself can throw in a restricted webview.
+    return cleanVersion((storage ?? localStorage).getItem(STORAGE_KEY) ?? undefined);
   } catch {
     return undefined;
   }
 }
 
 /** Records the acknowledged version; returns false when storage refused it. */
-export function writeStoredWhatsNewVersion(version: string, storage: WhatsNewWritePort = safeLocalStorage): boolean {
+export function writeStoredWhatsNewVersion(version: string, storage?: WhatsNewWritePort): boolean {
   const value = cleanVersion(version);
   if (!value) return false;
   try {
+    if (!storage) return setLocalPreference(STORAGE_KEY, value);
     return storage.setItem(STORAGE_KEY, value) !== false;
   } catch {
     return false;

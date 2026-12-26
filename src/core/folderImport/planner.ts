@@ -1,5 +1,5 @@
 /** Pure folder-import planning core (FI): grouping, naming, binding reuse, conditional placement. */
-import { MAX_FOLDER_DEPTH } from "../../ui/libraryOrganization";
+import { MAX_FOLDER_DEPTH } from "../libraryOrganization";
 
 export type PlacementPolicy = "fillUnclassified" | "preserveAll" | "replace";
 export interface ImportOptions {

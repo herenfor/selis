@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { Theme } from "../render/settings";
+import type { Theme } from "../config/customThemes";
 import { createReaderStatusBarCoordinator } from "./readerSystemStatusBar";
 import { isDarkReaderTheme } from "../config/readerPalette";
 

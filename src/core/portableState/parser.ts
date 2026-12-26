@@ -10,7 +10,7 @@ import { validArchiveEntryKey } from "../archiveReferences";
 import {
   MAX_ANCHOR_SNIPPET_CODE_POINTS,
   normalizeAnchorText,
-} from "../../render/textAnchor";
+} from "../textAnchorCore";
 import {
   MAX_SAFE_COUNTER,
   codePointCount,
@@ -18,7 +18,7 @@ import {
   validContentHash,
   validateOrganization,
   type Register,
-} from "../../ui/libraryOrganization";
+} from "../libraryOrganization";
 import {
   MAX_NOTE_CONTENT_CODE_POINTS,
   MAX_NOTE_SELECTED_CODE_POINTS,
@@ -28,7 +28,7 @@ import {
   normalizeNoteContent,
   type NoteColor,
   type NoteStyle,
-} from "../../ui/notes";
+} from "../notes";
 import {
   mergeVersions,
   type Annotation,
@@ -50,7 +50,7 @@ import type {
   ProgressValue,
   ReadingActivityBucket,
 } from "./portable-state-types";
-import type { BuiltinTheme as Theme } from "../../render/settings";
+import { BUILTIN_THEMES, type BuiltinTheme as Theme } from "../../config/customThemes";
 
 export const PORTABLE_STATE_SCHEMA_VERSION = 3 as const;
 
@@ -679,8 +679,6 @@ function parseNoteValueInput(raw: unknown, path: string, failures: PortableState
   };
 }
 
-const THEMES: readonly Theme[] = ["light", "dark", "sepia", "gray"];
-
 function parsePreferences(raw: unknown, path: string, failures: PortableStateIssue[]): Result<PortablePreferences> {
   if (!objectLike(raw)) return fail(failures, path, "invalid-preferences", "expected a preferences object");
   checkFields(raw, path, ["theme", "fontSizePx", "lineHeight", "fontWeight", "letterSpacingPx", "wordSpacingPx"], failures, {});
@@ -688,7 +686,7 @@ function parsePreferences(raw: unknown, path: string, failures: PortableStateIss
   const theme = stringField(raw, "theme", path, failures, false, true);
   if (isBad(theme)) return BAD;
   if (theme !== undefined) {
-    if (!THEMES.includes(theme as Theme)) return fail(failures, `${path}.theme`, "invalid-preference", "unsupported theme");
+    if (!BUILTIN_THEMES.includes(theme as Theme)) return fail(failures, `${path}.theme`, "invalid-preference", "unsupported theme");
     out.theme = theme as Theme;
   }
   const numeric = (key: keyof PortablePreferences, min: number, max: number): Result<void> => {
