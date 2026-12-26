@@ -1390,29 +1390,33 @@
 }
 
 .shelf-folder-popover-menu {
+  --dropdown-bg: color-mix(in srgb, var(--shelf-card-bg, #ffffff) 94%, transparent);
+  --dropdown-border: var(--shelf-card-border, rgba(0, 0, 0, 0.12));
+  --dropdown-shadow: 0 12px 32px rgba(0, 0, 0, 0.16), 0 2px 6px rgba(0, 0, 0, 0.06);
   position: absolute;
   top: calc(100% + 6px);
   left: 0;
   width: 240px;
   max-height: 360px;
-  overflow-y: auto;
   border-radius: var(--r-md);
-  background: color-mix(in srgb, var(--shelf-card-bg, #ffffff) 94%, transparent);
-  border: var(--hairline) solid var(--shelf-card-border, rgba(0, 0, 0, 0.12));
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.16), 0 2px 6px rgba(0, 0, 0, 0.06);
+  background: var(--dropdown-bg);
+  border: var(--hairline) solid var(--dropdown-border);
+  box-shadow: var(--dropdown-shadow);
   /* 底色 94% 不透明，不用毛玻璃（安卓首开省 0～2 帧）。 */
-  padding: 6px;
   z-index: var(--z-ui-bar);
-  scrollbar-width: thin;
-  animation: var(--popover-enter);
 }
 
-.shelf-folder-popover-menu::-webkit-scrollbar {
+.shelf-folder-popover-menu > .ui-dropdown-content {
+  padding: 6px;
+  scrollbar-width: thin;
+}
+
+.shelf-folder-popover-menu > .ui-dropdown-content::-webkit-scrollbar {
   width: 6px;
 }
 
-.shelf-folder-popover-menu::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--fg, #000) 20%, transparent);
+.shelf-folder-popover-menu > .ui-dropdown-content::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--fg) 20%, transparent);
   border-radius: var(--r-xs);
 }
 
@@ -2387,21 +2391,24 @@
 }
 
 .shelf-category-popover-menu {
+  --dropdown-bg: color-mix(in srgb, var(--panel-surface) 96%, transparent);
+  --dropdown-border: var(--ui-border-control);
+  --dropdown-shadow: 0 16px 40px rgba(0, 0, 0, 0.18), 0 3px 10px rgba(0, 0, 0, 0.06);
   position: absolute;
   top: calc(100% + 6px);
   left: 0;
   min-width: 160px;
   border-radius: var(--r-lg);
-  background: color-mix(in srgb, var(--panel-surface) 96%, transparent);
-  border: var(--hairline) solid var(--ui-border-control);
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.18), 0 3px 10px rgba(0, 0, 0, 0.06);
+  background: var(--dropdown-bg);
+  border: var(--hairline) solid var(--dropdown-border);
+  box-shadow: var(--dropdown-shadow);
   /* 底色 96% 不透明，不用毛玻璃（安卓冷启动首开会丢 7～11 帧）。 */
   z-index: var(--z-ui-popover);
+}
+
+.shelf-category-popover-menu > .ui-dropdown-content {
   padding: 4px;
-  display: flex;
-  flex-direction: column;
   gap: 2px;
-  animation: var(--popover-enter);
 }
 
 .shelf-category-menu-item {
@@ -2488,18 +2495,22 @@
 }
 
 .shelf-folder-active-menu {
+  --dropdown-bg: var(--panel-bg);
+  --dropdown-border: var(--panel-border);
+  --dropdown-shadow: 0 8px 24px rgba(0, 0, 0, 0.15);
   position: absolute;
   top: calc(100% + 4px);
   right: 0;
   min-width: 120px;
   border-radius: var(--r-sm);
-  background: var(--panel-bg, #ffffff);
-  border: var(--hairline) solid var(--panel-border, rgba(0, 0, 0, 0.1));
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.15);
+  background: var(--dropdown-bg);
+  border: var(--hairline) solid var(--dropdown-border);
+  box-shadow: var(--dropdown-shadow);
   z-index: var(--z-ui-popover);
+}
+
+.shelf-folder-active-menu > .ui-dropdown-content {
   padding: 4px;
-  display: flex;
-  flex-direction: column;
   gap: 2px;
 }
 
@@ -3454,6 +3465,7 @@
   box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.18);
   pointer-events: auto;
   outline: none;
+  will-change: transform;
   animation: var(--sheet-enter);
   transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
 }

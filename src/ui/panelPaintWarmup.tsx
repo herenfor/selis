@@ -16,8 +16,8 @@ import "./panelPaintWarmup.css";
  */
 export type PanelWarmStage =
   | "aa" | "aa-detailed" | "toc" | "more" | "search" | "reading" | "display" | "fonts" | "bookmark-pages"
-  /** Shelf settings: its home page, then every section page (ShelfView). */
-  | "shelf-settings" | "shelf-settings-pages"
+  /** Shelf settings, filter popover/sheet, and touch book action sheet (ShelfView). */
+  | "shelf-settings" | "shelf-settings-pages" | "shelf-filter" | "shelf-action-sheet"
   /** Reader tab strip: its “＋” and “+N” panels, once two books are open. */
   | "reader-tabs";
 export type PanelWarmBatch = readonly PanelWarmStage[];
@@ -69,7 +69,7 @@ export function usePanelPaintWarmup(
   const key = batches.map((b) => b.join("+")).join(",");
   useEffect(() => {
     setBatch(null);
-    if (!ready) return;
+    if (!ready || typeof requestAnimationFrame !== "function") return;
     const ownsGate = externalGate === null;
     const gate = externalGate ?? new InteractionIdleGate({
       // Legacy `() => boolean` callers rely on the warmup delay/retry cadence
@@ -86,7 +86,7 @@ export function usePanelPaintWarmup(
     let frame = 0;
     const clearActiveDraw = (): void => {
       clearTimeout(timer);
-      cancelAnimationFrame(frame);
+      if (frame && typeof cancelAnimationFrame === "function") cancelAnimationFrame(frame);
       timer = 0;
       frame = 0;
     };

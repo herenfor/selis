@@ -33,6 +33,7 @@
   color: var(--fg);
   box-shadow: 0 24px 60px rgba(20, 20, 30, 0.22);
   overflow: hidden;
+  will-change: transform, opacity;
   animation: var(--dialog-enter);
 }
 
@@ -482,6 +483,7 @@
   box-sizing: border-box;
   background: var(--panel-surface);
   color: var(--fg);
+  will-change: transform;
   /* Native horizontal push from the right edge (motionKinds.css). */
   animation: var(--push-enter);
 }
@@ -719,6 +721,7 @@
   color: var(--fg);
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.18), 0 3px 10px rgba(0, 0, 0, 0.06);
   overflow: hidden;
+  will-change: transform, opacity;
   animation: var(--popover-enter);
 }
 

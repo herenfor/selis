@@ -83,6 +83,7 @@
   border-radius: var(--r-xl);
   box-shadow: 0 20px 48px rgba(0, 0, 0, 0.3), 0 4px 14px rgba(0, 0, 0, 0.12);
   pointer-events: auto;
+  will-change: transform;
 }
 
 .sidebar-drawer.is-overlay.side-left {
@@ -115,6 +116,13 @@
   visibility: visible;
   opacity: 0.001;
   z-index: var(--z-ui-warmup); /* above the opening veil, which covers the warm-up */
+}
+
+/* 触屏端保持已预热导览抽屉的 GPU 瓦片常驻，避免退回 visibility: hidden 触发首次重光栅。 */
+:where(:root:not([data-motion="reduced"])) .app[data-touch-ui="true"] .sidebar-drawer.is-overlay.is-closed.is-warm:not(.is-paint-warm) {
+  visibility: visible;
+  opacity: 0.001;
+  z-index: -1;
 }
 
 /* 固定驻留模式（Docked Pin） */

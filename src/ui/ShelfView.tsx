@@ -1,4 +1,5 @@
 import { Segmented } from "./controls/Segmented";
+import { DropdownBackdrop, useDropdownMorph, useDropdownPresence } from "./controls/dropdownMotion";
 import type { ShelfLibraryView } from "./libraryLoad";
 import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { safeLocalStorage } from "../platform/safeLocalStorage";
@@ -415,8 +416,43 @@ const NEXT_SHELF_DENSITY: Record<ShelfDensity, ShelfDensity> = {
   compact: "comfortable",
 };
 
-/** Drawn incrementally once the shelf has painted and interaction is idle. */
-const SETTINGS_WARM_BATCHES: readonly PanelWarmBatch[] = [["shelf-settings"], ["shelf-settings-pages"]];
+/** Drawn incrementally once the shelf has painted and interaction is idle (desktop + mobile). */
+const SHELF_WARM_BATCHES_DESKTOP: readonly PanelWarmBatch[] = [
+  ["shelf-settings"],
+  ["shelf-settings-pages"],
+  ["shelf-filter"],
+];
+const SHELF_WARM_BATCHES_TOUCH: readonly PanelWarmBatch[] = [
+  ["shelf-settings"],
+  ["shelf-settings-pages"],
+  ["shelf-filter"],
+  ["shelf-action-sheet"],
+];
+const WARM_MENU_ANCHOR = { left: 0, right: 0, top: 0, bottom: 0 };
+const noopShelfWarmVoid = (): void => {};
+const noopShelfWarmAction = (_id: ShelfActionId): void => {};
+const WARM_ACTION_SHEET_GROUPS = [
+  {
+    group: "read" as const,
+    items: [
+      { id: "open" as const, label: " ", icon: null, disabled: false, pending: false },
+      { id: "favorite" as const, label: " ", icon: null, disabled: false, pending: false },
+    ],
+  },
+  {
+    group: "organize" as const,
+    items: [
+      { id: "move" as const, label: " ", icon: null, disabled: false, pending: false },
+      { id: "manageTags" as const, label: " ", icon: null, disabled: false, pending: false },
+    ],
+  },
+  {
+    group: "danger" as const,
+    items: [
+      { id: "delete" as const, label: " ", icon: null, disabled: false, pending: false },
+    ],
+  },
+];
 
 const FOLDER_TREE_EXPANDED_STORAGE_KEY = "epub_shelf_folder_tree_expanded";
 
@@ -495,8 +531,15 @@ export function ShelfView(props: ShelfViewProps) {
     sessionMemory.statusTab = statusTab;
   }, [sessionMemory, query, shelfSort, statusTab]);
   const [folderMenuOpen, setFolderMenuOpen] = useState(false);
+  const folderMenuPresence = useDropdownPresence(folderMenuOpen);
   const folderDropdownRef = useRef<HTMLDivElement | null>(null);
+  const folderPopoverRef = useRef<HTMLDivElement | null>(null);
   const folderDropdownButton = useRef<HTMLButtonElement>(null);
+  useDropdownMorph(folderPopoverRef, {
+    open: folderMenuPresence.present,
+    closing: folderMenuPresence.closing,
+    openUp: false,
+  });
 
   useEffect(() => {
     if (!folderMenuOpen) return;
@@ -614,11 +657,25 @@ export function ShelfView(props: ShelfViewProps) {
     ? t("shelfMain.empty.hint.android")
     : t("shelfMain.empty.hint.desktop");
   const [categoryMenuOpen, setCategoryMenuOpen] = useState(false);
+  const categoryMenuPresence = useDropdownPresence(categoryMenuOpen);
   const categoryDropdownRef = useRef<HTMLDivElement | null>(null);
+  const categoryPopoverRef = useRef<HTMLDivElement | null>(null);
+  useDropdownMorph(categoryPopoverRef, {
+    open: categoryMenuPresence.present,
+    closing: categoryMenuPresence.closing,
+    openUp: false,
+  });
 
   const [folderActiveMoreOpen, setFolderActiveMoreOpen] = useState(false);
+  const folderActiveMorePresence = useDropdownPresence(folderActiveMoreOpen);
   const folderActiveMoreRef = useRef<HTMLDivElement | null>(null);
+  const folderActiveMoreMenuRef = useRef<HTMLDivElement | null>(null);
   const folderActiveMoreButton = useRef<HTMLButtonElement>(null);
+  useDropdownMorph(folderActiveMoreMenuRef, {
+    open: folderActiveMorePresence.present,
+    closing: folderActiveMorePresence.closing,
+    openUp: false,
+  });
   const closeFolderActiveMore = () => {
     folderActiveMoreButton.current?.focus({ preventScroll: true });
     setFolderActiveMoreOpen(false);
@@ -2192,15 +2249,18 @@ export function ShelfView(props: ShelfViewProps) {
   useEffect(() => {
     shelfIdleGate.setHold("shelf-busy", shelfInteractionBusy);
   }, [shelfIdleGate, shelfInteractionBusy]);
-  // 安卓本次运行：书架画完且交互空闲后，把设置页（首页、再各分类页）几乎不可见地各画一次，
-  // 首次打开设置或进入分类时只播动画，不再承担 GPU 首绘。有滚动/触控/弹层时立即让路，安静后再补完。
+  // 本次运行：电脑与移动端均在书架画完且交互空闲后，逐个预绘设置页（首页、子页）、
+  // 筛选浮层及触屏书本底部菜单（0.1% 透明、不可交互），消除首次点开时的 GPU 着色与光栅尖峰。
+  const touchShelfWarmup = Boolean(props.touchUi || coarsePointer);
   const settingsWarmup = usePanelPaintWarmup(
-    shelfPainted && getRuntimeCapabilities().platform === "android" && !settingsOpen && !props.busy && !props.returning,
-    SETTINGS_WARM_BATCHES,
+    shelfPainted && !settingsOpen && !props.busy && !props.returning,
+    touchShelfWarmup ? SHELF_WARM_BATCHES_TOUCH : SHELF_WARM_BATCHES_DESKTOP,
     shelfIdleGate,
   );
   const settingsWarm = settingsWarmup.warming("shelf-settings-pages") ? "pages"
     : settingsWarmup.warming("shelf-settings") ? "home" : undefined;
+  const filterWarm = settingsWarmup.warming("shelf-filter") && !filterOpen;
+  const actionSheetWarm = settingsWarmup.warming("shelf-action-sheet") && !menu && touchShelfWarmup;
   /**
    * A11: the book a Ctrl+click or middle click opens in a new tab. null leaves
    * the click alone; "" swallows it (the tab limit is reached).
@@ -2487,6 +2547,43 @@ export function ShelfView(props: ShelfViewProps) {
         <ShelfSettingsPage {...settingsPageProps} initialSection={undefined} open warm={settingsWarm} onClose={closeSettings} />
       </PanelPaintWarmup>}
 
+      {filterWarm && <PanelPaintWarmup active>
+        <ShelfFilterPanel
+          open
+          warm
+          presentation={isCompactMobile ? "sheet" : "popover"}
+          anchor={filterButtonRef.current}
+          filters={filters}
+          facets={filterFacets}
+          matchingCount={visible.length}
+          groupBy={groupBy}
+          onGroupByChange={noopShelfWarmVoid}
+          onFiltersChange={noopShelfWarmVoid}
+          onClose={noopShelfWarmVoid}
+          sort={sort}
+          onSortChange={noopShelfWarmVoid}
+          viewMode={viewMode}
+          onViewModeChange={noopShelfWarmVoid}
+          density={density}
+          onDensityChange={noopShelfWarmVoid}
+        />
+      </PanelPaintWarmup>}
+
+      {actionSheetWarm && <PanelPaintWarmup active>
+        <ShelfActionMenu
+          warm
+          presentation="sheet"
+          closing={false}
+          label=""
+          header={<span className="shelf-action-sheet-title">&nbsp;</span>}
+          groups={WARM_ACTION_SHEET_GROUPS}
+          anchor={WARM_MENU_ANCHOR}
+          focusFirstItem={false}
+          onAction={noopShelfWarmAction}
+          onDismiss={noopShelfWarmVoid}
+        />
+      </PanelPaintWarmup>}
+
       {/* 筛选与排序：PC 浮层，手机底部面板（手机上兼管排序、视图、密度） */}
       <ShelfFilterPanel
         open={filterOpen}
@@ -2554,24 +2651,31 @@ export function ShelfView(props: ShelfViewProps) {
                 <span>{t("shelfMain.category.withCount", { label: categoryLabels[statusTab], count: categoryCounts[statusTab] })}</span>
                 <ChevronDownIcon />
               </button>
-              {categoryMenuOpen && (
-                <div className="shelf-category-popover-menu" role="menu">
-                  {(["all", "reading", "unread", "finished", "shelved", "favorites"] as ShelfStatusTab[]).map((tab) => (
-                    <button
-                      key={tab}
-                      className={`shelf-category-menu-item${statusTab === tab ? " selected" : ""}`}
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setStatusTab(tab);
-                        setCategoryMenuOpen(false);
-                      }}
-                    >
-                      {tab === "favorites" ? <StarIcon filled={statusTab === "favorites"} /> : null}
-                      <span>{categoryLabels[tab]}</span>
-                      <span className="shelf-capsule-count">{categoryCounts[tab]}</span>
-                    </button>
-                  ))}
+              {categoryMenuPresence.present && (
+                <div
+                  ref={categoryPopoverRef}
+                  className={`shelf-category-popover-menu ui-dropdown-surface${categoryMenuPresence.closing ? " is-closing" : ""}`}
+                  role="menu"
+                >
+                  <DropdownBackdrop />
+                  <div className="ui-dropdown-content">
+                    {(["all", "reading", "unread", "finished", "shelved", "favorites"] as ShelfStatusTab[]).map((tab) => (
+                      <button
+                        key={tab}
+                        className={`shelf-category-menu-item${statusTab === tab ? " selected" : ""}`}
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setStatusTab(tab);
+                          setCategoryMenuOpen(false);
+                        }}
+                      >
+                        {tab === "favorites" ? <StarIcon filled={statusTab === "favorites"} /> : null}
+                        <span>{categoryLabels[tab]}</span>
+                        <span className="shelf-capsule-count">{categoryCounts[tab]}</span>
+                      </button>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>
@@ -2670,8 +2774,13 @@ export function ShelfView(props: ShelfViewProps) {
               </span>
               <ChevronDownIcon />
             </button>
-            {folderMenuOpen && (
-              <div className="shelf-folder-popover-menu">
+            {folderMenuPresence.present && (
+              <div
+                ref={folderPopoverRef}
+                className={`shelf-folder-popover-menu ui-dropdown-surface${folderMenuPresence.closing ? " is-closing" : ""}`}
+              >
+                <DropdownBackdrop />
+                <div className="ui-dropdown-content">
                 {/* 书架排法：按文件夹、全部书籍平铺，非空间书架时叠加按系列/作者/标签分组。 */}
                 <button
                   className={`shelf-folder-menu-item shelf-folder-menu-mode${groupBy === "folder" && scope.type === "root" ? " selected" : ""}`}
@@ -2787,6 +2896,7 @@ export function ShelfView(props: ShelfViewProps) {
                       : t("shelfMain.folders.new")}
                   </span>
                 </button>
+                </div>
               </div>
             )}
           </div>
@@ -2959,8 +3069,14 @@ export function ShelfView(props: ShelfViewProps) {
               >
                 <DotsVerticalIcon />
               </button>
-              {folderActiveMoreOpen && (
-                <div className="shelf-folder-active-menu" role="menu">
+              {folderActiveMorePresence.present && (
+                <div
+                  ref={folderActiveMoreMenuRef}
+                  className={`shelf-folder-active-menu ui-dropdown-surface${folderActiveMorePresence.closing ? " is-closing" : ""}`}
+                  role="menu"
+                >
+                  <DropdownBackdrop />
+                  <div className="ui-dropdown-content">
                   <button
                     className="shelf-folder-menu-item shelf-folder-menu-compact-only"
                     type="button"
@@ -3049,6 +3165,7 @@ export function ShelfView(props: ShelfViewProps) {
                     <TrashIcon />
                     <span>{t("shelfMain.folder.dissolve")}</span>
                   </button>
+                  </div>
                 </div>
               )}
             </div>
