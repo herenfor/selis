@@ -40,6 +40,8 @@ export const shelf = defineMessages("shelf", {
   "shelf.resume.expand.tip": "展开 (显示封面与详细进度)",
   "shelf.resume.expand": "展开正在阅读",
   "shelf.resume.reading": { zh: "正在阅读", max: 14 },
+  "shelf.resume.recent": { zh: "最近在读", note: "Wide-screen resume card secondary rail heading for other in-progress books.", max: 16 },
+  "shelf.resume.switchTo": { zh: "切换到《{title}》", note: "Tooltip on a compact recent-reading cover to preview that book in the resume bar." },
   "shelf.resume.lastAt": { zh: "上次读到：{place}", note: "{place} is the chapter/progress text." },
   "shelf.resume.more.tip": "查看最近在读书籍（最多10本）",
   "shelf.resume.more": { zh: "更多在读 ({count})", max: 18 },

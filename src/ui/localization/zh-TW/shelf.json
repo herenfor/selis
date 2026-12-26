@@ -34,6 +34,8 @@
   "shelf.resume.expand.tip": "展開 (顯示封面與詳細進度)",
   "shelf.resume.expand": "展開正在閱讀",
   "shelf.resume.reading": "正在閱讀",
+  "shelf.resume.recent": "最近在讀",
+  "shelf.resume.switchTo": "切換到《{title}》",
   "shelf.resume.lastAt": "上次讀到：{place}",
   "shelf.resume.more.tip": "檢視最近在讀書籍（最多10本）",
   "shelf.resume.more": "更多在讀 ({count})",

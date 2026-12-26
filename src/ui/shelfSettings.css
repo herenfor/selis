@@ -719,9 +719,9 @@
 .shelf-quick-filter-anchor {
   position: relative;
   display: flex;
-  flex: 1 1 360px;
+  flex: 1 1 320px;
   min-width: 0;
-  max-width: 560px;
+  max-width: 480px;
 }
 
 .shelf-quick-filter-anchor > .shelf-quick-filter-box {

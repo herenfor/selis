@@ -308,4 +308,64 @@ describe("ShelfResumeStage 120Hz shared-element morph", () => {
       await dom.dispose();
     }
   });
+
+  it("renders wide-screen dual-zone recent reading rail for multi-book shelves and bounds single-book shelves", async () => {
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => (k === "epub_shelf_resume_collapsed" ? "true" : null),
+      setItem: vi.fn(),
+    });
+    const opened: string[] = [];
+    const books = Array.from({ length: 7 }, (_, i) => ({
+      ...makeEntry(`b${i + 1}`, `在读之书 ${i + 1}`),
+      lastReadAtMs: Date.now() - i * 60_000,
+    }));
+    const dom = createReactDomHarness();
+    try {
+      // Single reading book -> bounded width class, no recent rail
+      await dom.render(
+        createElement(ShelfResumeStage, {
+          entries: [books[0]],
+          provider: dummyProvider,
+          compact: false,
+          onOpen: (id) => opened.push(id),
+        }),
+      );
+      const singleStage = dom.container.querySelector(".shelf-resume-stage") as HTMLElement;
+      expect(singleStage.classList.contains("is-single-book")).toBe(true);
+      expect(dom.container.querySelector(".shelf-resume-recent-strip")).toBeNull();
+
+      // Multi reading books -> collapsed recent covers switch active book; overflow expands; expanded card opens directly
+      await dom.render(
+        createElement(ShelfResumeStage, {
+          entries: books,
+          provider: dummyProvider,
+          compact: false,
+          onOpen: (id) => opened.push(id),
+        }),
+      );
+      const multiStage = dom.container.querySelector(".shelf-resume-stage") as HTMLElement;
+      expect(multiStage.classList.contains("is-wide-multi")).toBe(true);
+      const thumbs = dom.container.querySelectorAll(".shelf-resume-recent-thumb");
+      expect(thumbs).toHaveLength(5);
+      const overflow = dom.container.querySelector(".shelf-resume-recent-overflow");
+      expect(overflow?.textContent).toBe("+1");
+
+      // Click first recent thumbnail (b2) -> switches active resume book without opening
+      await dom.click(thumbs[0]);
+      expect(dom.container.querySelector(".shelf-resume-compact-title")?.textContent).toBe("在读之书 2");
+      expect(opened).toEqual([]);
+
+      // Click overflow "+1" -> expands to full dual-zone stage
+      await dom.click(overflow!);
+      expect(multiStage.classList.contains("is-expanded")).toBe(true);
+      const recentCards = dom.container.querySelectorAll(".shelf-resume-recent-card");
+      expect(recentCards).toHaveLength(3);
+
+      // Click first recent card (b1, now first in otherReadingBooks) -> opens directly
+      await dom.click(recentCards[0]);
+      expect(opened).toEqual(["b1"]);
+    } finally {
+      await dom.dispose();
+    }
+  });
 });

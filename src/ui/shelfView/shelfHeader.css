@@ -1,14 +1,15 @@
 /* Level 1: 书架顶栏 */
 .shelf-head-zen {
+  --shelf-topbar-h: 34px;
   position: sticky;
   top: 0;
   z-index: 20;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  padding: 12px 24px;
-  margin: 0 -20px 16px;
+  gap: 14px;
+  padding: 10px 24px;
+  margin: 0 -20px 14px;
   background: color-mix(in srgb, var(--bg) 88%, transparent);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
@@ -249,27 +250,26 @@
   position: relative;
   display: flex;
   align-items: center;
-  width: 320px;
-  max-width: 40vw;
-  height: 34px;
+  width: 340px;
+  max-width: 44vw;
+  height: var(--shelf-topbar-h, 34px);
   border-radius: var(--r-full);
   background: var(--shelf-input-bg);
   border: 1px solid var(--shelf-card-border);
-  padding: 0 10px 0 32px;
-  transition: width 0.2s ease, border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+  padding: 0 10px 0 34px;
+  transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 /* Match the inset at the end of the pill to the top and bottom. */
-.app:not([data-touch-ui="true"]) .shelf-quick-filter-box:has(> .ui-segmented) {
-  padding-right: 1px;
+.shelf-quick-filter-box:not(.shelf-quick-filter-box-mobile):has(> .ui-segmented) {
+  padding-right: 3px;
 }
 
-.app:not([data-touch-ui="true"]) .shelf-quick-filter-box > .ui-segmented {
+.shelf-quick-filter-box:not(.shelf-quick-filter-box-mobile) > .ui-segmented {
   --ui-seg-radius: var(--r-full);
 }
 
 .shelf-quick-filter-box:focus-within {
-  width: 380px;
   border-color: var(--accent);
   background: var(--bg);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 15%, transparent);
@@ -334,11 +334,31 @@
   }
 }
 
-/* 顶栏右侧工具 */
+/* 顶栏右侧工具：主导入胶囊 + 统一轻质感工具胶囊 */
 .shelf-actions-zone-zen {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.shelf-tools-cluster {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: var(--shelf-topbar-h, 34px);
+  padding: 3px;
+  box-sizing: border-box;
+  border-radius: var(--r-full);
+  background: var(--shelf-input-bg);
+  border: 1px solid var(--shelf-card-border);
+}
+
+.shelf-tools-divider {
+  width: 1px;
+  height: 16px;
+  margin: 0 3px;
+  background: var(--shelf-card-border);
   flex-shrink: 0;
 }
 
@@ -346,10 +366,10 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 32px;
+  height: var(--shelf-topbar-h, 34px);
   padding: 0 14px;
   border: none;
-  border-radius: var(--r-sm);
+  border-radius: var(--r-full);
   background: var(--accent);
   color: var(--accent-foreground);
   font-size: var(--fs-body);
@@ -399,9 +419,14 @@
 }
 
 .shelf-view:has(> .spatial-viewport) > .shelf-head-zen :is(
-  .shelf-quick-filter-box, .shelf-view-toggle-group, .shelf-manage-toggle-btn,
-  .shelf-icon-btn-zen, .shelf-filter-btn, .shelf-mobile-more-btn
+  .shelf-quick-filter-box, .shelf-tools-cluster, .shelf-mobile-more-btn
 ) {
+  background: color-mix(in srgb, var(--panel-card) 72%, transparent);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+}
+
+.shelf-view:has(> .spatial-viewport) > .shelf-head-zen .shelf-search-row > .shelf-filter-btn {
   background: color-mix(in srgb, var(--panel-card) 72%, transparent);
   -webkit-backdrop-filter: blur(12px);
   backdrop-filter: blur(12px);
@@ -430,11 +455,12 @@
 .shelf-view-toggle-group {
   display: inline-flex;
   align-items: center;
-  height: 32px;
-  padding: 3px;
-  border-radius: var(--r-sm);
-  background: var(--shelf-input-bg);
-  border: 1px solid var(--shelf-card-border);
+  height: 100%;
+  padding: 0;
+  gap: 1px;
+  border-radius: var(--r-full);
+  background: transparent;
+  border: 0;
 }
 
 .shelf-view-toggle-btn {
@@ -442,13 +468,20 @@
   align-items: center;
   justify-content: center;
   width: 28px;
-  height: 24px;
+  height: 26px;
   border: none;
-  border-radius: var(--r-xs);
+  border-radius: var(--r-full);
   background: transparent;
   color: var(--muted);
   cursor: pointer;
   transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+@media (hover: hover) {
+  .shelf-view-toggle-btn:hover:not(.active) {
+    color: var(--fg);
+    background: color-mix(in srgb, var(--fg) 5%, transparent);
+  }
 }
 
 .shelf-view-toggle-btn.active {
@@ -463,12 +496,12 @@
   display: inline-flex;
   align-items: center;
   height: 32px;
-  border-radius: var(--r-sm);
+  border-radius: var(--r-full);
   border: 1px solid var(--shelf-card-border);
   background: var(--shelf-card-bg);
   color: var(--fg);
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
 .shelf-icon-btn-zen {
@@ -480,12 +513,42 @@
   gap: 5px;
   padding: 0 10px;
   font-size: var(--fs-body);
+  white-space: nowrap;
+}
+
+/* 聚合工具胶囊内各按钮无外框，统一由外层胶囊承载视觉边界。 */
+.shelf-tools-cluster .shelf-manage-toggle-btn,
+.shelf-tools-cluster .shelf-filter-btn,
+.shelf-tools-cluster .shelf-icon-btn-zen {
+  height: 26px;
+  border: 0;
+  border-radius: var(--r-full);
+  background: transparent;
+  color: var(--fg);
+  font-weight: 500;
+}
+
+.shelf-tools-cluster .shelf-manage-toggle-btn,
+.shelf-tools-cluster .shelf-filter-btn {
+  padding: 0 10px;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.shelf-tools-cluster .shelf-icon-btn-zen {
+  position: relative;
+  width: 28px;
+}
+
+.shelf-tools-cluster .shelf-filter-btn.is-active {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
 }
 
 /* 密度切换是文字按钮：宽度随文字，覆盖触屏的 48px 方形宽度。 */
 .app .shelf-view .shelf-icon-btn-zen.shelf-density-btn {
   width: auto;
-  padding: 0 12px;
+  padding: 0 13px;
   font-size: var(--fs-body);
 }
 
@@ -498,6 +561,11 @@
 
   .shelf-manage-toggle-btn:hover:not(:disabled) {
     border-color: var(--accent);
+    color: var(--accent);
+  }
+
+  .shelf-tools-cluster :is(.shelf-manage-toggle-btn, .shelf-filter-btn, .shelf-icon-btn-zen):hover:not(:disabled) {
+    background: color-mix(in srgb, var(--bg) 78%, transparent);
     color: var(--accent);
   }
 }

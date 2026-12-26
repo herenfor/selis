@@ -34,6 +34,8 @@
   "shelf.resume.expand.tip": "Expand (show cover and detailed progress)",
   "shelf.resume.expand": "Expand currently reading",
   "shelf.resume.reading": "Reading",
+  "shelf.resume.recent": "Recent",
+  "shelf.resume.switchTo": "Switch to \"{title}\"",
   "shelf.resume.lastAt": "Last read: {place}",
   "shelf.resume.more.tip": "View recent books (up to 10)",
   "shelf.resume.more": "More ({count})",
