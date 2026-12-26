@@ -195,6 +195,13 @@ function drawRadarChart(
   ctx.restore();
 }
 
+function formatReviewQuote(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  if (/^[「『“"《]/.test(trimmed)) return trimmed;
+  return `「${trimmed}」`;
+}
+
 function planReviewCard(
   ctx: ReviewCardContext,
   content: ReviewCardContent,
@@ -306,7 +313,7 @@ function planReviewCard(
     }
     if (quoteText) {
       quoteFit = fitText({
-        text: `「${quoteText}」`,
+        text: formatReviewQuote(quoteText),
         lineLength: contentW - 3.6 * cq,
         blockSize: SHARE_LONG_MAX_HEIGHT * 0.35,
         lineHeight: QUOTE_LH,
@@ -342,7 +349,7 @@ function planReviewCard(
         ? Math.min(bodyBudget * 0.3, quotePx * QUOTE_LH * 4.0)
         : bodyBudget;
       quoteFit = fitText({
-        text: `「${quoteText}」`,
+        text: formatReviewQuote(quoteText),
         lineLength: contentW - 3.6 * cq,
         blockSize: Math.max(minQuoteLine, quoteRoom),
         lineHeight: QUOTE_LH,

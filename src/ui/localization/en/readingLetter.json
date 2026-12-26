@@ -63,6 +63,7 @@
   "readingLetter.monthly.colophon": "This page lingers only for month {month}. Tomorrow it folds away, while every chapter and note stays safely inside your books.",
 
   "readingLetter.empty.title": "A quiet blank month.",
+  "readingLetter.empty.annualTitle": "A quiet blank year.",
   "readingLetter.empty.body": "{period} left no reading records behind — reading moves at its own pace. Whenever you reach for a book next, it will be waiting on your shelf.",
 
   "readingLetter.annual.sub": "January to December · gathered into one New Year letter",

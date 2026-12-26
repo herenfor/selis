@@ -78,12 +78,26 @@ function useAutoGrowTextarea(
   useLayoutEffect(() => {
     const el = ref.current;
     if (!open || !el) return;
-    el.style.height = "auto";
-    const measured = el.scrollHeight;
-    if (measured > 0) {
-      el.style.height = `${Math.max(minPx, Math.min(maxPx, measured))}px`;
+    const style = window.getComputedStyle(el);
+    const cssMin = Number.parseFloat(style.minHeight);
+    const cssMax = Number.parseFloat(style.maxHeight);
+    const effectiveMin = Number.isFinite(cssMin) && cssMin > 0 ? cssMin : minPx;
+    const effectiveMax = Number.isFinite(cssMax) && cssMax > 0 ? cssMax : maxPx;
+    const borderY =
+      (Number.parseFloat(style.borderTopWidth) || 0) +
+      (Number.parseFloat(style.borderBottomWidth) || 0);
+
+    el.style.overflowY = "hidden";
+    el.style.height = "0px";
+    const scrollH = el.scrollHeight;
+    if (scrollH > 0) {
+      const needed = Math.ceil(scrollH + borderY) + 1;
+      const clamped = Math.max(effectiveMin, Math.min(effectiveMax, needed));
+      el.style.height = `${clamped}px`;
+      el.style.overflowY = needed > effectiveMax ? "auto" : "hidden";
     } else {
-      el.style.height = `${minPx}px`;
+      el.style.height = `${effectiveMin}px`;
+      el.style.overflowY = "hidden";
     }
   }, [ref, value, open, minPx, maxPx]);
 }
@@ -161,6 +175,7 @@ export function BookReviewDialog({
   const [errorText, setErrorText] = useState<string | null>(null);
   const commentTextareaRef = useRef<HTMLTextAreaElement>(null);
   const quoteTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const activeSessionEntryIdRef = useRef<string | null>(null);
 
   useAutoGrowTextarea(commentTextareaRef, comment, open, 118, 340);
   useAutoGrowTextarea(quoteTextareaRef, featuredQuote, open, 62, 160);
@@ -177,9 +192,16 @@ export function BookReviewDialog({
     [rating, t],
   );
 
-  // Re-initialize draft when dialog opens for a book
+  // Initialize draft only when opening a dialog session or switching books,
+  // so in-dialog saves (e.g. Bangumi push) never wipe transient notices or edits.
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      activeSessionEntryIdRef.current = null;
+      return;
+    }
+    if (activeSessionEntryIdRef.current === entry.id) return;
+    activeSessionEntryIdRef.current = entry.id;
+
     const rev = entry.review;
     setRating(rev?.rating ?? initialRating);
     setComment(rev?.comment ?? "");
@@ -833,7 +855,7 @@ export function BookReviewDialog({
                           className={`book-review-bgm-pill-btn${searchOpen ? " is-active" : ""}`}
                           onClick={() => setSearchOpen((prev) => !prev)}
                         >
-                          {t("bookReview.bangumi.panel.changeSubject")}
+                          {t(searchOpen ? "bookReview.bangumi.panel.cancelSearch" : "bookReview.bangumi.panel.changeSubject")}
                         </button>
                         <button
                           type="button"
@@ -954,15 +976,6 @@ export function BookReviewDialog({
                             : t("bookReview.bangumi.panel.search")}
                         </span>
                       </button>
-                      {bangumiLink && searchOpen && (
-                        <button
-                          type="button"
-                          className="ui-quiet-btn"
-                          onClick={() => setSearchOpen(false)}
-                        >
-                          {t("bookReview.bangumi.panel.cancelSearch")}
-                        </button>
-                      )}
                     </div>
 
                     {searchResults && searchResults.length === 0 && (

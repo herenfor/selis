@@ -103,7 +103,7 @@ export function shareCardPalette(template: ShareTemplate, accent: string | undef
       return { bg: "#18191b", fg: "#e7e3da", muted: "#8d8a83", rule: "rgba(231,227,218,0.12)", markBg: "#e7e3da", markFg: "#18191b", accent: resolveAccent(accent, true) };
     case "cover": {
       const tone = coverTone && HEX.test(coverTone) ? coverTone : FALLBACK_COVER_TONE;
-      return { bg: tone, fg: "#f4f0e7", muted: "rgba(244,240,231,0.64)", rule: "rgba(244,240,231,0.18)", markBg: "#f4f0e7", markFg: tone, accent: "rgba(244,240,231,0.7)" };
+      return { bg: tone, fg: "#f4f0e7", muted: "rgba(244,240,231,0.68)", rule: "rgba(244,240,231,0.2)", markBg: "#f4f0e7", markFg: tone, accent: mixHex(tone, "#f7e7be", 0.82) };
     }
     case "vertical":
       return { bg: "#f2eee5", fg: "#2a2721", muted: "#8a8374", rule: "rgba(42,39,33,0.12)", markBg: "#2a2721", markFg: "#f2eee5", accent: resolveAccent(accent, false) };

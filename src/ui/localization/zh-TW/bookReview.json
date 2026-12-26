@@ -95,6 +95,7 @@
   "bookReview.letter.ratedCount": "已評 {count} 本 · 均分 {avg}",
   "bookReview.bangumi.sectionTitle": "Bangumi 同步",
   "bookReview.bangumi.navTitle": "Bangumi",
+  "bookReview.bangumi.settings.entryDetail": "關聯條目、雙向同步評分與短評",
   "bookReview.bangumi.settings.intro": "綁定 Bangumi（番組計畫）個人存取權杖（Personal Access Token），即可在書評視窗中關聯書籍條目，並雙向同步評分、收藏狀態、標籤與短評。權杖僅儲存在系統憑證庫中。",
   "bookReview.bangumi.settings.token": "Personal Access Token",
   "bookReview.bangumi.settings.tokenPlaceholder": "貼上在 next.bgm.tv 產生的個人權杖",

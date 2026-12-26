@@ -175,7 +175,9 @@ export function ShelfBookInfoDialog({ entry, provider, readingSeconds, hideLocat
                         <p className="shelf-info-review-comment">{entry.review.comment}</p>
                       )}
                       {!!entry.review.tags?.length && (
-                        <div className="book-review-tag-list">{pills(entry.review.tags)}</div>
+                        <div className="book-review-tag-list">
+                          {pills(entry.review.tags.map((tag) => `#${tag}`))}
+                        </div>
                       )}
                     </>
                   ) : (

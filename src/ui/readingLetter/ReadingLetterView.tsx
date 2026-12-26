@@ -332,7 +332,9 @@ export function ReadingLetterView({
 
             {isEmptyLetter ? (
               <>
-                <h1 className="rl-title">{t("readingLetter.empty.title")}</h1>
+                <h1 className="rl-title">
+                  {t(letter.kind === "annual" ? "readingLetter.empty.annualTitle" : "readingLetter.empty.title")}
+                </h1>
                 <p className="rl-prose">{t("readingLetter.empty.body", { period: periodLabel })}</p>
               </>
             ) : letter.kind === "annual" ? (

@@ -19,11 +19,14 @@ export function RadarChartSvg({
   const count = dimensions.length;
   if (count < MIN_REVIEW_DIMENSIONS) return null;
 
-  const viewBoxSize = 260;
-  const cx = viewBoxSize / 2;
-  const cy = viewBoxSize / 2;
-  const radius = compact ? 72 : 76;
-  const labelOffset = compact ? 22 : 26;
+  const viewBoxW = 360;
+  const viewBoxH = 236;
+  const cx = viewBoxW / 2;
+  const cy = viewBoxH / 2;
+  const radius = compact ? 60 : 66;
+  const labelOffset = compact ? 15 : 18;
+  const renderHeight = size;
+  const renderWidth = Math.round(renderHeight * (viewBoxW / viewBoxH));
 
   const outerPoints = computeRadarGeometry(count, cx, cy, radius, labelOffset);
   const dataPoints = computeRadarGeometry(
@@ -41,9 +44,9 @@ export function RadarChartSvg({
   return (
     <svg
       className={`book-review-radar-svg${compact ? " is-compact" : ""}`}
-      width={size}
-      height={size}
-      viewBox={`0 0 ${viewBoxSize} ${viewBoxSize}`}
+      width={renderWidth}
+      height={renderHeight}
+      viewBox={`0 0 ${viewBoxW} ${viewBoxH}`}
       role="img"
       aria-label={dimensions.map((d) => `${d.label} ${d.score}/${MAX_REVIEW_RATING}`).join(", ")}
     >

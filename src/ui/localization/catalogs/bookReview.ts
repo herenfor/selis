@@ -115,6 +115,7 @@ export const bookReview = defineMessages("bookReview", {
 
   "bookReview.bangumi.sectionTitle": { zh: "Bangumi 同步", max: 14 },
   "bookReview.bangumi.navTitle": { zh: "Bangumi", max: 12 },
+  "bookReview.bangumi.settings.entryDetail": { zh: "关联条目、双向同步评分与短评", max: 24 },
   "bookReview.bangumi.settings.intro": {
     zh: "绑定 Bangumi（番组计划）个人访问令牌（Personal Access Token），即可在书评窗口中关联书籍条目，并双向同步评分、收藏状态、标签与短评。令牌仅保存在系统凭证库中。",
   },

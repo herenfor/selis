@@ -119,4 +119,23 @@ describe("reviewCardRenderer", () => {
       expect(result.height).toBeGreaterThan(0);
     }
   });
+
+  it("does not double-wrap featured quotes that already start with quotation marks", () => {
+    const { ctx, calls } = fakeContext();
+    drawReviewCard(
+      ctx,
+      {
+        ...sampleContent,
+        review: {
+          ...sampleContent.review,
+          featuredQuote: "「夜色落在旧书页上。」",
+        },
+      },
+      DEFAULT_REVIEW_CARD_OPTIONS,
+      {},
+      () => ({} as Path2D),
+    );
+    expect(calls.some((c) => c.includes("「「"))).toBe(false);
+    expect(calls.some((c) => c.includes("「夜色落在旧书页上。」"))).toBe(true);
+  });
 });

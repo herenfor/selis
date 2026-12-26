@@ -86,10 +86,10 @@
   .share-tabs button[aria-selected="true"] { color: var(--accent); font-weight: 600; }
   .share-tabs button[aria-selected="true"]::after { content: ""; position: absolute; inset: auto 20% 0; height: 2px; border-radius: var(--r-full); background: var(--accent); }
   .share-tabs span { padding: 1px 5px; border-radius: var(--r-full); background: var(--ui-control-bg); color: var(--muted); font-size: var(--fs-micro); }
-  .share-side { grid-column: 1; grid-row: 4; max-height: min(33dvh, 248px); padding: 10px 14px; }
+  .share-side { grid-column: 1; grid-row: 4; max-height: min(35dvh, 272px); padding: 8px 14px; }
   .share-side-panel[data-active="false"], .share-side .share-fit { display: none; }
   .share-stepper button { width: 41px; height: 39px; }
-  .share-toggle-row { min-height: 42px; }
+  .share-toggle-row { min-height: 40px; }
 }
 
 @media (max-height: 560px) and (orientation: landscape) {

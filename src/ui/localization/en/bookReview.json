@@ -95,6 +95,7 @@
   "bookReview.letter.ratedCount": "{count} rated · Avg {avg}",
   "bookReview.bangumi.sectionTitle": "Bangumi Sync",
   "bookReview.bangumi.navTitle": "Bangumi",
+  "bookReview.bangumi.settings.entryDetail": "Link books & sync ratings and reviews",
   "bookReview.bangumi.settings.intro": "Connect a Bangumi Personal Access Token to link books and sync your ratings, reading status, tags, and comments. Your token is stored only in the system credential vault.",
   "bookReview.bangumi.settings.token": "Personal Access Token",
   "bookReview.bangumi.settings.tokenPlaceholder": "Paste your token created on next.bgm.tv",

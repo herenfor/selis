@@ -540,6 +540,7 @@ export function ShelfSettingsPage(props: ShelfSettingsPageProps) {
       const sep = t("notice.listSep");
       switch (id) {
         case "sync": return syncDetail;
+        case "bangumi": return t("bookReview.bangumi.settings.entryDetail");
         case "data": return [
           capabilities.supportsLanTransfer && props.onOpenLanTransfer ? t("shelfSettings.entry.lan") : null,
           t("shelfSettings.entry.archive"),

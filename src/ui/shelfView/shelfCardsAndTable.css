@@ -211,6 +211,26 @@
   display: block;
 }
 
+.shelf-table-thumb-box .morandi-cover {
+  padding: 2px;
+}
+
+.shelf-table-thumb-box .morandi-inner-frame {
+  padding: 1px;
+}
+
+.shelf-table-thumb-box .morandi-title,
+.shelf-table-thumb-box .morandi-creator {
+  display: none;
+}
+
+.shelf-table-thumb-box .morandi-watermark {
+  position: static;
+  font-size: var(--fs-caption);
+  font-weight: 700;
+  opacity: 0.82;
+}
+
 /* 列表文件夹行：首本封面 + 角标；空文件夹沿用图标底色。 */
 .shelf-table-folder-thumb { position: relative; overflow: visible; }
 .shelf-table-folder-thumb > .shelf-cover,

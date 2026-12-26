@@ -231,30 +231,52 @@
   display: block;
 }
 
-/* 迷你封面里的莫兰迪兜底封套改用极简首字徽章，避免小尺寸下边框与书名挤压。 */
+/* 迷你封面与续读主封面里的莫兰迪兜底封套改用极简首字徽章，避免小尺寸下边框与书名挤压。 */
 .shelf-resume-recent-thumb .morandi-cover,
-.shelf-resume-recent-card-cover .morandi-cover {
+.shelf-resume-recent-card-cover .morandi-cover,
+.shelf-resume-mini-cover .morandi-cover {
   padding: 2px;
 }
 
+.shelf-resume-cover-box .morandi-cover {
+  padding: 4px;
+}
+
 .shelf-resume-recent-thumb .morandi-inner-frame,
-.shelf-resume-recent-card-cover .morandi-inner-frame {
+.shelf-resume-recent-card-cover .morandi-inner-frame,
+.shelf-resume-mini-cover .morandi-inner-frame {
   padding: 1px;
+}
+
+.shelf-resume-cover-box .morandi-inner-frame {
+  padding: 3px;
 }
 
 .shelf-resume-recent-thumb .morandi-title,
 .shelf-resume-recent-thumb .morandi-creator,
 .shelf-resume-recent-card-cover .morandi-title,
-.shelf-resume-recent-card-cover .morandi-creator {
+.shelf-resume-recent-card-cover .morandi-creator,
+.shelf-resume-mini-cover .morandi-title,
+.shelf-resume-mini-cover .morandi-creator,
+.shelf-resume-cover-box .morandi-title,
+.shelf-resume-cover-box .morandi-creator {
   display: none;
 }
 
 .shelf-resume-recent-thumb .morandi-watermark,
-.shelf-resume-recent-card-cover .morandi-watermark {
+.shelf-resume-recent-card-cover .morandi-watermark,
+.shelf-resume-mini-cover .morandi-watermark {
   position: static;
   font-size: var(--fs-caption);
   font-weight: 700;
   opacity: 0.82;
+}
+
+.shelf-resume-cover-box .morandi-watermark {
+  position: static;
+  font-size: var(--fs-title);
+  font-weight: 700;
+  opacity: 0.84;
 }
 
 @media (hover: hover) {
@@ -501,17 +523,25 @@
   min-width: 0;
 }
 
+.shelf-resume-recent-rail:not(:has(.shelf-resume-recent-card:nth-child(2))) {
+  flex-basis: 240px;
+}
+
+.shelf-resume-recent-cards:not(:has(.shelf-resume-recent-card:nth-child(2))) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 /* 第 3 张最近在读卡片仅在更宽桌面屏幕展示，平板横屏展示 2 张以保证书名舒展可读。 */
 .shelf-resume-recent-card:nth-child(n + 3) {
   display: none;
 }
 
 @media (min-width: 1520px) {
-  .shelf-resume-recent-rail {
+  .shelf-resume-recent-rail:has(.shelf-resume-recent-card:nth-child(3)) {
     flex-basis: 600px;
   }
 
-  .shelf-resume-recent-cards {
+  .shelf-resume-recent-cards:has(.shelf-resume-recent-card:nth-child(3)) {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 

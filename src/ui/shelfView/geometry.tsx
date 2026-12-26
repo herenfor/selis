@@ -182,7 +182,6 @@ export const ShelfTableRow = memo(function ShelfTableRow({
           {typeof entry.review?.rating === "number" && (
             <span
               className="shelf-rating-badge"
-              style={{ marginLeft: 6 }}
               aria-label={t("bookReview.score.outOf", { score: entry.review.rating })}
             >
               {t("bookReview.score.badge", { score: entry.review.rating })}
@@ -190,15 +189,15 @@ export const ShelfTableRow = memo(function ShelfTableRow({
           )}
           {!selectionMode && (
             status === "shelved" ? (
-              <span className="shelf-badge shelved" style={{ position: "static", marginLeft: 6 }}>
+              <span className="shelf-badge shelved" style={{ position: "static" }}>
                 {t("shelf.card.shelved")}
               </span>
             ) : status === "finished" ? (
-              <span className="shelf-badge finished" style={{ position: "static", marginLeft: 6 }}>
+              <span className="shelf-badge finished" style={{ position: "static" }}>
                 {t("shelf.card.finished")}
               </span>
             ) : entry.isNew ? (
-              <span className="shelf-badge new" style={{ position: "static", marginLeft: 6 }}>
+              <span className="shelf-badge new" style={{ position: "static" }}>
                 {t("shelf.card.new")}
               </span>
             ) : null

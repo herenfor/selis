@@ -136,7 +136,7 @@
   --ui-danger: #f43f5e;
   --ui-bookmark: #f43f5e;
   --ui-switch-knob: #ffffff;
-  --ui-on-solid-accent: #ffffff;
+  --ui-on-solid-accent: var(--accent-foreground, #ffffff);
   --ui-backdrop: rgba(0, 0, 0, 0.38);
   --ui-backdrop-light: rgba(0, 0, 0, 0.28);
   --sheet-handle-bg: color-mix(in srgb, var(--fg) 22%, transparent);
