@@ -117,7 +117,7 @@ pub(crate) fn valid_library_file_name(name: &str) -> bool {
         && components.next().is_none()
         && !name.contains(['/', '\\', ':'])
         && !name.starts_with('.')
-        && crate::document_formats::supported(name)
+        && crate::document_formats::known(name)
         && name.rsplit_once('.').is_some_and(|(stem, _)| !stem.is_empty())
 }
 
@@ -831,6 +831,11 @@ pub(super) fn relink_blocking(
     if !valid_content_hash(&content_hash) {
         return Err("无效的书籍内容指纹".into());
     }
+    if crate::document_formats::mobi_disabled(&source_path) {
+        return Err(archive::kindle_open_error(
+            crate::document_formats::kindle::Failure::disabled(),
+        ));
+    }
     let path = canonical_epub_path(&source_path)?;
     let (actual_hash, hashed_snapshot) = hash_source_file(&path)?;
     if !actual_hash.eq_ignore_ascii_case(&content_hash) {
@@ -1259,6 +1264,11 @@ mod source_format_tests {
         }
         for name in ["../a.txt","a/b.cbz","a.exe",".txt"] {
             assert!(!super::valid_library_file_name(name));
+        }
+        #[cfg(not(mobi_format))]
+        {
+            let err = super::canonical_epub_path("sample.mobi").unwrap_err();
+            assert!(err.starts_with("mobi.disabled: "), "unexpected error: {err}");
         }
     }
 }

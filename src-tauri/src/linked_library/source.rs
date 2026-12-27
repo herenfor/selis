@@ -43,8 +43,16 @@ pub(super) fn is_epub(path: &Path) -> bool {
 
 pub(crate) fn canonical_epub_path(raw: &str) -> Result<PathBuf, String> {
     let path = PathBuf::from(raw);
+    if crate::document_formats::mobi_disabled(raw) {
+        return Err(crate::document_formats::kindle::Failure::disabled().import_message());
+    }
     if !is_epub(&path) {
-        return Err("支持 PDF、EPUB、TXT、CBZ、FB2、MOBI 和 AZW3 文件".into());
+        return Err(if crate::document_formats::MOBI_FORMAT_ENABLED {
+            "支持 PDF、EPUB、TXT、CBZ、FB2、MOBI 和 AZW3 文件"
+        } else {
+            "支持 PDF、EPUB、TXT、CBZ、FB2 和 AZW3 文件"
+        }
+        .into());
     }
     fs::canonicalize(&path).map_err(|error| format!("无法规范化源 EPUB 路径：{error}"))
 }

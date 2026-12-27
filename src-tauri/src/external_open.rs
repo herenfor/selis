@@ -244,19 +244,18 @@ mod external_open_tests {
         ]
         .into_iter()
         .map(OsString::from);
-        assert_eq!(
-            book_arguments(args, &cwd),
-            vec![
-                cwd.join("file.txt"),
-                cwd.join("comic.CBZ"),
-                cwd.join("book.fb2"),
-                cwd.join("paper.pdf"),
-                cwd.join("../next.epub"),
-                cwd.join("../next.mobi"),
-                cwd.join("../next.azw3"),
-                absolute,
-            ]
-        );
+        let mut expected = vec![
+            cwd.join("file.txt"),
+            cwd.join("comic.CBZ"),
+            cwd.join("book.fb2"),
+            cwd.join("paper.pdf"),
+            cwd.join("../next.epub"),
+        ];
+        #[cfg(mobi_format)]
+        expected.push(cwd.join("../next.mobi"));
+        expected.push(cwd.join("../next.azw3"));
+        expected.push(absolute);
+        assert_eq!(book_arguments(args, &cwd), expected);
     }
 
     #[test]

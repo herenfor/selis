@@ -54,6 +54,11 @@ pub(crate) fn archive_open_blocking(
 
     #[cfg(target_os = "android")]
     if let Some((binding, record)) = find_document_binding(&app, &content_hash)? {
+        if crate::document_formats::mobi_disabled(&record.file_name) {
+            return Err(kindle_open_error(
+                crate::document_formats::kindle::Failure::disabled(),
+            ));
+        }
         let (session, verify_ms, directory_ms) = document_source::document_archive(
             &app, binding.document_uri().unwrap(), &content_hash, &record.file_name, &record.title,
             text_encoding.as_deref(),
@@ -74,6 +79,11 @@ pub(crate) fn archive_open_blocking(
         old_snapshot,
         mut file,
     } = pending;
+    if crate::document_formats::mobi_disabled(&file_name) {
+        return Err(kindle_open_error(
+            crate::document_formats::kindle::Failure::disabled(),
+        ));
+    }
     let verify_started = std::time::Instant::now();
     // Only the default app-owned book directory qualifies. User-controlled
     // paths and custom locations retain whole-source verification.

@@ -13,14 +13,28 @@ use zip::{write::SimpleFileOptions, CompressionMethod, ZipArchive, ZipWriter};
 
 // Persisted chapter keys include these source-scalar boundaries; change only with a locator migration.
 pub const TEXT_PART_CHARS: usize = 32_768;
+/// ER-0153: mirrors frontend `VITE_MOBI_FORMAT` (default off; AZW3 is never gated).
+pub const MOBI_FORMAT_ENABLED: bool = cfg!(mobi_format);
 pub fn extension(name: &str) -> &str {
     name.rsplit_once('.').map(|(_, e)| e).unwrap_or("")
 }
-pub fn supported(name: &str) -> bool {
+pub fn mobi(name: &str) -> bool {
+    extension(name).eq_ignore_ascii_case("mobi")
+}
+pub fn mobi_disabled(name: &str) -> bool {
+    !MOBI_FORMAT_ENABLED && mobi(name)
+}
+/// All recognized book formats, including `.mobi` even when the MOBI6 switch is off.
+/// Use this for preserving/exporting existing library records and validating archives.
+pub fn known(name: &str) -> bool {
     matches!(
         extension(name).to_ascii_lowercase().as_str(),
         "pdf" | "epub" | "txt" | "cbz" | "zip" | "fb2" | "mobi" | "azw3"
     )
+}
+/// Formats accepted for new import, directory scan, external open, and cloud fetch.
+pub fn supported(name: &str) -> bool {
+    known(name) && !mobi_disabled(name)
 }
 pub fn pdf(name: &str) -> bool { extension(name).eq_ignore_ascii_case("pdf") }
 pub fn text(name: &str) -> bool {
@@ -120,6 +134,9 @@ pub fn natural_cmp(a: &str, b: &str) -> Ordering {
     (aa.len() - i).cmp(&(bb.len() - j)).then_with(|| a.cmp(b))
 }
 pub fn inspect(path: &Path, file_name: &str) -> Result<ImportedMetadata, String> {
+    if mobi_disabled(file_name) {
+        return Err(kindle::Failure::disabled().import_message());
+    }
     if text(file_name) {
         return inspect_reader(std::io::Cursor::new([]), file_name);
     }
@@ -137,6 +154,9 @@ pub(crate) fn inspect_reader<R: Read + Seek + Send>(
     reader: R,
     file_name: &str,
 ) -> Result<ImportedMetadata, String> {
+    if mobi_disabled(file_name) {
+        return Err(kindle::Failure::disabled().import_message());
+    }
     let title = Path::new(file_name)
         .file_stem()
         .and_then(|s| s.to_str())

@@ -1,10 +1,13 @@
 import type { ImportSkippedBook } from "../platform/saveFileNativeBridge";
+import { kindleFailureNotice, kindleImportFailureKind } from "./kindleFormatNotice";
 import { uiPlural, uiText } from "./localization/UiLanguageProvider";
 
 /** C6: why one incoming book was not accepted, localized by the stable reason code. */
 export function importSkippedReasonText(book: ImportSkippedBook): string {
   if (book.reason === "not-local") return uiText("saveFile.import.reason.notLocal");
   if (book.reason === "attachment-import-failed") {
+    const kindleFailure = kindleImportFailureKind(book.message);
+    if (kindleFailure) return kindleFailureNotice(kindleFailure).text;
     return book.message
       ? uiText("saveFile.import.reason.attachmentFailedWith", { message: book.message })
       : uiText("saveFile.import.reason.attachmentFailed");

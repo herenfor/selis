@@ -38,9 +38,9 @@ pub(super) fn safe_epub_name(
     hash: &str,
     used: &mut BTreeSet<String>,
 ) -> String {
-    let extension = if crate::document_formats::supported(raw) { crate::document_formats::extension(raw).to_ascii_lowercase() } else { "epub".into() };
+    let extension = if crate::document_formats::known(raw) { crate::document_formats::extension(raw).to_ascii_lowercase() } else { "epub".into() };
     let raw = if raw.trim().is_empty() { title } else { raw };
-    let raw = if crate::document_formats::supported(raw) {
+    let raw = if crate::document_formats::known(raw) {
         raw.rsplit_once('.').map(|(stem, _)| stem).unwrap_or(raw)
     } else {
         raw

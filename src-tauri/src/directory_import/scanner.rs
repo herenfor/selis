@@ -455,4 +455,24 @@ mod tests {
         std::os::unix::fs::symlink(&unapproved, &selected).unwrap();
         assert_eq!(scan().unwrap_err(), "所选目录已重定向，请重新选择");
     }
+
+    #[test]
+    fn path_scan_gates_mobi_by_build_switch_while_keeping_azw3() {
+        let temp = tempfile::tempdir().unwrap();
+        std::fs::write(temp.path().join("a.epub"), b"a").unwrap();
+        std::fs::write(temp.path().join("b.mobi"), b"b").unwrap();
+        std::fs::write(temp.path().join("c.AZW3"), b"c").unwrap();
+        let output = scan_path_root(&temp.path().canonicalize().unwrap(), "root".into()).unwrap();
+        let names: Vec<&str> = output
+            .entries
+            .iter()
+            .map(|entry| entry.epub.file_name.as_str())
+            .collect();
+        assert!(names.contains(&"a.epub"));
+        assert!(names.contains(&"c.AZW3"));
+        assert_eq!(
+            names.contains(&"b.mobi"),
+            crate::document_formats::MOBI_FORMAT_ENABLED
+        );
+    }
 }
