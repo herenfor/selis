@@ -9,7 +9,7 @@ describe("Reader Integrated HeaderBar & Desktop Flow (Packet 3)", () => {
     expect(ReaderHeaderBar).toBe(TitleBar);
   });
 
-  it("正确渲染一体化顶栏进度胶囊、章节指示与百分比", () => {
+  it("正确渲染极简无底衬一体化顶栏（移除中间进度胶囊）", () => {
     vi.stubGlobal("window", { __TAURI_INTERNALS__: {} });
     try {
       const html = renderToStaticMarkup(
@@ -27,17 +27,13 @@ describe("Reader Integrated HeaderBar & Desktop Flow (Packet 3)", () => {
         })
       );
 
-      // 左侧返回书架与书名；章节名在中央胶囊里
+      // 左侧无底衬导航双键组与书名；中央保持纯窗口拖拽区（进度统一由底部灵动岛承载）
+      expect(html).toContain("titlebar-nav-group");
       expect(html).toContain("titlebar-back-btn");
+      expect(html).toContain("titlebar-toc-btn");
       expect(html).toContain("三体");
-
-      // 中央进度指示胶囊：目录章名代替“第 N/M 章”
-      expect(html).toContain("titlebar-progress-pill");
-      expect(html).toContain("titlebar-chapter-badge is-name\">科学边界");
-      expect(html).not.toContain("第 3/36 章");
-      expect(html).toContain("titlebar-progress-track");
-      expect(html).toContain("titlebar-progress-fill");
-      expect(html).toContain("43%"); // 四舍五入为 43%
+      expect(html).not.toContain("titlebar-progress-pill");
+      expect(html).toContain('titlebar-drag-area titlebar-middle" data-tauri-drag-region');
     } finally {
       vi.unstubAllGlobals();
     }

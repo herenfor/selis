@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState, useCallback, useRef } from "react";
+import React, { useEffect, useState, useCallback, useRef } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getRuntimeCapabilities } from "../platform/runtimeCapabilities";
 import { HeadphonesIcon, PinIcon, ReaderBarContentsIcon, SparklesIcon } from "./readerIcons";
@@ -9,7 +9,6 @@ import "./titleBar.css";
 import { useUiText } from "./localization/UiLanguageProvider";
 import {
   ReadingProgressStore,
-  shallowEqual,
   useReadingProgressSelector,
   type ReadingProgressSnapshot,
 } from "../features/reader-runtime/readingProgressStore";
@@ -105,9 +104,6 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   mobileCompact = false,
   toolsVisible = true,
   onToggleTools,
-  progressPct,
-  chapterIndex,
-  totalChapters,
   isFullscreen = false,
   fullscreenBusy = false,
   onToggleFullscreen,
@@ -382,10 +378,44 @@ export const TitleBar: React.FC<TitleBarProps> = ({
               </svg>
             </button>
           )}
-          {(view === "reader" || view === "letter") && onBackToShelf && (
+          {view === "reader" && !mobileCompact && (onBackToShelf || onToggleSidebar) ? (
+            <>
+              <div className="titlebar-nav-group">
+                {onBackToShelf && (
+                  <button
+                    type="button"
+                    className="titlebar-action-btn titlebar-back-btn is-icon-only"
+                    onClick={onBackToShelf}
+                    title={t("titlebar.backToShelf.tip")}
+                    aria-label={t("titlebar.backToShelf")}
+                  >
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+                      <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+                    </svg>
+                  </button>
+                )}
+
+                {onToggleSidebar && (
+                  <button
+                    type="button"
+                    className={`titlebar-action-btn titlebar-toc-btn${sidebarOpen ? " active" : ""}`}
+                    onClick={() => onToggleSidebar("left")}
+                    title={t("titlebar.sidebar.tip")}
+                    aria-label={t("titlebar.sidebar")}
+                    aria-expanded={sidebarOpen}
+                    data-testid="titlebar-toc-btn"
+                  >
+                    <ReaderBarContentsIcon size={16} />
+                  </button>
+                )}
+              </div>
+              <span className="titlebar-nav-sep" aria-hidden="true" />
+            </>
+          ) : (view === "reader" || view === "letter") && onBackToShelf ? (
             <button
               type="button"
-              className="titlebar-btn-pill titlebar-back-btn"
+              className="titlebar-back-btn"
               onClick={onBackToShelf}
               title={t("titlebar.backToShelf.tip")}
               aria-label={t("titlebar.backToShelf")}
@@ -395,23 +425,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
               </svg>
               <span>{t("titlebar.shelf")}</span>
             </button>
-          )}
-
-          {/* 目录与侧边栏核心入口：手机放到共享底部栏。 */}
-          {view === "reader" && !mobileCompact && onToggleSidebar && (
-            <button
-              type="button"
-              className={`titlebar-btn-pill titlebar-toc-btn${sidebarOpen ? " active" : ""}`}
-              onClick={() => onToggleSidebar("left")}
-              title={t("titlebar.sidebar.tip")}
-              aria-label={t("titlebar.sidebar")}
-              aria-expanded={sidebarOpen}
-              data-testid="titlebar-toc-btn"
-            >
-              <ReaderBarContentsIcon size={15} />
-              <span>{t("titlebar.toc")}</span>
-            </button>
-          )}
+          ) : null}
 
           {/* 跳转历史：有可回去的位置才出现；快捷键 Alt+← / Alt+→ 同源。 */}
           {view === "reader" && !mobileCompact && (onHistoryBack || onHistoryForward) && (
@@ -455,19 +469,8 @@ export const TitleBar: React.FC<TitleBarProps> = ({
           )}
         </div>
 
-        {/* 中央：拖拽区域 + 沉浸进度指示胶囊 */}
-        <div className="titlebar-drag-area titlebar-middle" {...dragProps}>
-          {view === "reader" && !mobileCompact && (progressStore !== undefined || progressPct !== undefined || chapterTitle || (chapterIndex !== undefined && totalChapters !== undefined && totalChapters > 0)) && (
-            <TitleBarProgressCapsule
-              progressStore={progressStore}
-              progressPct={progressPct}
-              chapterTitle={chapterTitle}
-              chapterIndex={chapterIndex}
-              totalChapters={totalChapters}
-              dragProps={dragProps}
-            />
-          )}
-        </div>
+        {/* 中央：纯窗口拖拽留白区（阅读进度统一由底部灵动岛承载） */}
+        <div className="titlebar-drag-area titlebar-middle" {...dragProps} />
 
         {/* 右侧：操作区（目录抽屉、Aa 外观、搜索、书签、全屏、AI） + 窗口三联按键 */}
         <div className="titlebar-right">
@@ -734,88 +737,6 @@ function TitleBarBookmarkButton({
         <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
       </svg>
     </button>
-  );
-}
-
-interface TitleBarProgressCapsuleProps {
-  progressStore?: ReadingProgressStore;
-  progressPct?: number;
-  /** Contents name; without one the capsule falls back to "Ch. N/M". */
-  chapterTitle?: string;
-  chapterIndex?: number;
-  totalChapters?: number;
-  /** The capsule only shows progress; dragging it moves the window like the area around it. */
-  dragProps: Record<string, unknown>;
-}
-
-interface TitleBarCapsuleSlice {
-  readonly progressPct: number | undefined;
-  readonly chapterLabel: string;
-}
-
-const selectTitleBarCapsuleSlice = (s: ReadingProgressSnapshot): TitleBarCapsuleSlice => ({
-  progressPct: s.progressPct,
-  chapterLabel: s.chapterLabel,
-});
-
-/** Display only: the "目录" button is the one entry to the sidebar. */
-function TitleBarProgressCapsule({
-  progressStore,
-  progressPct,
-  chapterTitle,
-  chapterIndex,
-  totalChapters,
-  dragProps,
-}: TitleBarProgressCapsuleProps) {
-  const { t } = useUiText();
-  const fallback = useMemo<TitleBarCapsuleSlice>(
-    () => ({ progressPct, chapterLabel: "" }),
-    [progressPct],
-  );
-  const live = useReadingProgressSelector(
-    progressStore,
-    selectTitleBarCapsuleSlice,
-    fallback,
-    shallowEqual,
-  );
-  const resolvedPct = progressStore ? live.progressPct : progressPct;
-  const resolvedTitle = progressStore ? (live.chapterLabel || chapterTitle) : chapterTitle;
-
-  if (
-    resolvedPct === undefined &&
-    !resolvedTitle &&
-    !(chapterIndex !== undefined && totalChapters !== undefined && totalChapters > 0)
-  ) {
-    return null;
-  }
-
-  return (
-    <div
-      className="titlebar-progress-pill"
-      {...dragProps}
-      title={resolvedTitle
-        ? `${resolvedTitle} · ${t("titlebar.progress.tip", { percent: Math.round(resolvedPct ?? 0) })}`
-        : t("titlebar.progress.tip", { percent: Math.round(resolvedPct ?? 0) })}
-    >
-      {resolvedTitle ? (
-        <span className="titlebar-chapter-badge is-name">{resolvedTitle}</span>
-      ) : chapterIndex !== undefined && totalChapters !== undefined && totalChapters > 0 && (
-        <span className="titlebar-chapter-badge">
-          {t("titlebar.progress.chapter", { current: chapterIndex + 1, total: totalChapters })}
-        </span>
-      )}
-      {resolvedPct !== undefined && (
-        <>
-          <span className="titlebar-progress-track">
-            <span
-              className="titlebar-progress-fill"
-              style={{ transform: `scaleX(${Math.min(1, Math.max(0, resolvedPct / 100))})` }}
-            />
-          </span>
-          <span className="titlebar-progress-text">{Math.round(resolvedPct)}%</span>
-        </>
-      )}
-    </div>
   );
 }
 

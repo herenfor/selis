@@ -42,10 +42,10 @@ export interface ReaderTabStripProps {
 const PLUS_PX = 28;
 const MORE_PX = 48;
 const GAP_PX = 2;
-/** 中间进度胶囊至少留的宽度（够放章名、细条和百分比）。 */
-const MIDDLE_MIN_PX = 260;
-/** 标签条最多占两侧按钮之间的这么多。 */
-const TABS_SHARE = 0.6;
+/** 中央保留最小窗口拖拽空白区（顶栏不再放进度胶囊，多标签空间更充裕）。 */
+const MIDDLE_MIN_PX = 72;
+/** 标签条最多占两侧按钮之间的比例。 */
+const TABS_SHARE = 0.85;
 
 type MenuKind = "new" | "list";
 

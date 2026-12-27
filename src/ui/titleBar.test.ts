@@ -76,7 +76,7 @@ describe("CSD TitleBar 组件与样式契约（Zen UI Packet A）", () => {
       expect(htmlReader).toContain("titlebar-controls");
       expect(htmlReader).toContain("titlebar-close");
       expect(htmlReader).toContain("Moby-Dick");
-      expect(htmlReader).toContain("Chapter 1");
+      expect(htmlReader).not.toContain("titlebar-progress-pill");
       expect(htmlReader).toContain("titlebar-back-btn");
       // One entry to the sidebar: the "目录" button on the left.
       expect(htmlReader).toContain("titlebar-toc-btn");
@@ -157,7 +157,7 @@ describe("CSD TitleBar 组件与样式契约（Zen UI Packet A）", () => {
     }
   });
 
-  it("左侧提供显著的 [导览] 按键；顶栏图钉与设置里的“自动隐藏”是同一个开关", () => {
+  it("左侧提供无底衬纯图标 [书架] 与 [导览] 双键组，并移除冗余的顶栏进度胶囊；顶栏图钉与设置里的“自动隐藏”是同一个开关", () => {
     vi.stubGlobal("window", { __TAURI_INTERNALS__: {} });
     try {
       const html = renderToStaticMarkup(createElement(TitleBar, {
@@ -169,12 +169,13 @@ describe("CSD TitleBar 组件与样式契约（Zen UI Packet A）", () => {
         chapterIndex: 0,
         totalChapters: 10,
       }));
-      expect(html).toContain("titlebar-toc-btn");
-      expect(html).toContain("导览");
+      expect(html).toContain("titlebar-nav-group");
+      expect(html).toContain("titlebar-action-btn titlebar-back-btn is-icon-only");
+      expect(html).toContain("titlebar-action-btn titlebar-toc-btn");
+      expect(html).toContain('aria-label="切换导览侧边栏"');
       // Without the toggle wired (phones) there is no pin.
       expect(html).not.toContain("titlebar-pin-btn");
-      expect(html).toContain("titlebar-progress-pill");
-      expect(html).not.toContain("is-clickable");
+      expect(html).not.toContain("titlebar-progress-pill");
       const pinned = renderToStaticMarkup(createElement(TitleBar, {
         view: "reader", title: "Test Book", onBackToShelf: () => {}, zenMode: false, onToggleZenMode: () => {},
       }));
@@ -188,7 +189,7 @@ describe("CSD TitleBar 组件与样式契约（Zen UI Packet A）", () => {
     }
   });
 
-  it("阅读进度胶囊只做展示，拖动它也能移动窗口", () => {
+  it("顶栏中央保留纯窗口拖拽区，不再重复渲染进度胶囊", () => {
     vi.stubGlobal("window", { __TAURI_INTERNALS__: {} });
     try {
       const html = renderToStaticMarkup(createElement(TitleBar, {
@@ -200,17 +201,14 @@ describe("CSD TitleBar 组件与样式契约（Zen UI Packet A）", () => {
         chapterIndex: 0,
         totalChapters: 10,
       }));
-      expect(html).not.toMatch(/<button[^>]*titlebar-progress-pill/);
-      const pill = html.match(/<div[^>]*titlebar-progress-pill[^>]*>/);
-      expect(pill).not.toBeNull();
-      expect(pill![0]).toContain("data-tauri-drag-region");
+      expect(html).not.toContain("titlebar-progress-pill");
       expect(html).toContain('titlebar-drag-area titlebar-middle" data-tauri-drag-region');
     } finally {
       vi.unstubAllGlobals();
     }
   });
 
-  it("进度胶囊写目录章名；单本书显示书名 · 作者和“＋”；两本以上才显示标签条", () => {
+  it("单本书显示书名 · 作者和“＋”；两本以上才显示标签条，不再渲染顶栏进度胶囊", () => {
     vi.stubGlobal("window", { __TAURI_INTERNALS__: {} });
     try {
       const tabs = (n: number) => ({
@@ -231,9 +229,7 @@ describe("CSD TitleBar 组件与样式契约（Zen UI Packet A）", () => {
       expect(single).toMatch(/titlebar-reader-single[\s\S]*titlebar-author[\s\S]*titlebar-reader-tabs-new"[^>]*aria-label="新开一本"/);
       expect(single).toContain("titlebar-author");
       expect(single).toContain("雨穴");
-      expect(single).toMatch(/titlebar-chapter-badge is-name[^>]*>第三章 记忆中的平面图</);
-      expect(single).not.toContain("第 9/10 章");
-      expect(single).toContain("48%");
+      expect(single).not.toContain("titlebar-progress-pill");
 
       const many = renderToStaticMarkup(createElement(TitleBar, { ...props, readerTabs: tabs(2) }));
       expect(many).toContain('class="titlebar-reader-tabs"');
@@ -242,10 +238,6 @@ describe("CSD TitleBar 组件与样式契约（Zen UI Packet A）", () => {
       // At the limit the + button is off and says why.
       const full = renderToStaticMarkup(createElement(TitleBar, { ...props, readerTabs: tabs(5) }));
       expect(full).toMatch(/titlebar-reader-tabs-new"[^>]*aria-label="最多同时开 5 本，先关掉一本"[^>]*disabled/);
-
-      // Without a contents name the capsule keeps the chapter count.
-      const unnamed = renderToStaticMarkup(createElement(TitleBar, { ...props, chapterTitle: "" }));
-      expect(unnamed).toContain("第 9/10 章");
     } finally {
       vi.unstubAllGlobals();
     }
@@ -365,21 +357,12 @@ describe("CSD TitleBar 组件与样式契约（Zen UI Packet A）", () => {
     expect(uiTokensCss).toMatch(/--ui-pin:\s*var\(--accent\);/);
     expect(sidebarCss).toMatch(/\.sidebar-pin-btn\.active\s*\{[^}]*color:\s*var\(--ui-pin\);/);
     expect(titleBarCss).toMatch(
-      /\.titlebar-appearance-btn\.active\s+\.titlebar-aa-text,[\s\S]*?\.titlebar-ai-btn\.active,[\s\S]*?\.titlebar-tts-btn\.active,[\s\S]*?\.titlebar-search-btn\.active,[\s\S]*?\.titlebar-reading-settings-btn\.active,[\s\S]*?\.titlebar-log-btn\.active\s*\{\s*color:\s*var\(--accent\);/,
+      /\.titlebar-toc-btn\.active,[\s\S]*?\.titlebar-appearance-btn\.active\s+\.titlebar-aa-text,[\s\S]*?\.titlebar-ai-btn\.active,[\s\S]*?\.titlebar-tts-btn\.active,[\s\S]*?\.titlebar-search-btn\.active,[\s\S]*?\.titlebar-reading-settings-btn\.active,[\s\S]*?\.titlebar-log-btn\.active\s*\{\s*color:\s*var\(--accent\);/,
     );
     expect(titleBarCss).not.toMatch(/\.titlebar-fullscreen-btn\.active[\s\S]*?color:\s*var\(--accent\)/);
     expect(titleBarCss).not.toMatch(/\.titlebar-appearance-btn\.active[\s\S]*?#6366f1/);
     expect(titleBarCss).not.toMatch(/\.titlebar-search-btn\.active[\s\S]*?#0ea5e9/);
     expect(titleBarCss).toMatch(/\.titlebar-bookmark-btn\.active\s*\{[^}]*color:\s*var\(--ui-bookmark\);/);
-
-    // 顶栏进度胶囊为纯展示元素，不应提示点击切换目录 (#72)
-    const htmlWithPct = renderToStaticMarkup(createElement(TitleBar, {
-      view: "reader",
-      title: "Moby-Dick",
-      progressPct: 42,
-    }));
-    expect(htmlWithPct).toContain("阅读进度：42%");
-    expect(htmlWithPct).not.toContain("点击切换章节目录");
   });
 
   it("Windows 全屏模式下窗口操作按钮固定为向下还原，在书架与阅读器均可点击退出全屏 (#62)", async () => {
