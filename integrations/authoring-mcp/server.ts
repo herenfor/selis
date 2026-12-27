@@ -28,6 +28,15 @@ const SUPPORTED_PROTOCOL = "2024-11-05";
 
 const TOOLS = [
   {
+    name: "health_check",
+    description:
+      "Verify that SeLis's built frontend (dist/core) and headless Playwright Chromium runtime are ready before running layout audits or visual previews.",
+    inputSchema: {
+      type: "object",
+      properties: {},
+    },
+  },
+  {
     name: "inspect_epub",
     description:
       "Inspect an EPUB file using SeLis's real parsing kernel: metadata, cover status, spine chapters, TOC tree, writing mode, embedded fonts, and resource inventory.",
@@ -42,12 +51,17 @@ const TOOLS = [
   {
     name: "validate_epub",
     description:
-      "Validate an EPUB for structural errors and upstream authoring/typesetting traps (broken TOC/image/font/footnote links, hard-coded dark-mode colors, fixed-px overflow widths, oversized chapters), returning machine-readable diagnostics with fix hints.",
+      "Validate an EPUB for structural errors and upstream authoring/typesetting traps (broken TOC/image/font/footnote links including cross-chapter endnotes, hard-coded dark-mode colors in CSS/inline styles, fixed-px block & table-cell overflow widths, oversized chapters), returning machine-readable diagnostics with fix hints.",
     inputSchema: {
       type: "object",
       required: ["epubPath"],
       properties: {
         epubPath: { type: "string", description: "Path to the .epub file to validate." },
+        strict: {
+          type: "boolean",
+          default: false,
+          description: "When true, warnings (such as dark-mode contrast traps or fixed-px overflows) also mark ok=false.",
+        },
       },
     },
   },
@@ -130,6 +144,13 @@ function sendError(id: unknown, code: number, message: string): void {
 
 async function handleToolCall(name: string, args: Record<string, unknown>) {
   switch (name) {
+    case "health_check": {
+      const report = layoutSession.healthCheck();
+      return {
+        content: [{ type: "text", text: JSON.stringify(report, null, 2) }],
+        structuredContent: report,
+      };
+    }
     case "inspect_epub": {
       const report = await inspectEpub(String(args.epubPath ?? ""));
       return {
@@ -138,7 +159,9 @@ async function handleToolCall(name: string, args: Record<string, unknown>) {
       };
     }
     case "validate_epub": {
-      const report = await validateEpub(String(args.epubPath ?? ""));
+      const report = await validateEpub(String(args.epubPath ?? ""), {
+        strict: Boolean(args.strict),
+      });
       return {
         content: [{ type: "text", text: JSON.stringify(report, null, 2) }],
         structuredContent: report,
@@ -194,6 +217,7 @@ async function handleToolCall(name: string, args: Record<string, unknown>) {
         mode: preview.mode,
         chapterIndex: preview.chapterIndex,
         pageNumber: preview.pageNumber,
+        pageCount: preview.pageCount,
         footerLabel: preview.footerLabel,
       };
       return {

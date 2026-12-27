@@ -107,24 +107,53 @@ const CARD_SDK_SCRIPT = `
     }
   }
 
+  function waitForDomImages(el) {
+    var imgs = Array.from(el.querySelectorAll("img"));
+    if (!imgs.length) return Promise.resolve();
+    var waiters = imgs.map(function (img) {
+      if (img.complete && img.naturalWidth > 0) return Promise.resolve();
+      return new Promise(function (resolve) {
+        var done = function () { resolve(); };
+        img.addEventListener("load", done, { once: true });
+        img.addEventListener("error", done, { once: true });
+        if (typeof img.decode === "function") {
+          img.decode().then(done, done);
+        }
+      });
+    });
+    return Promise.race([
+      Promise.all(waiters),
+      new Promise(function (resolve) { setTimeout(resolve, 1500); })
+    ]);
+  }
+
   async function emitDom(el, meta) {
     try {
       var m = meta || {};
+      await waitForDomImages(el);
       var rect = el.getBoundingClientRect();
       var w = Number(m.width) || Math.round(rect.width) || 1080;
-      var h = Number(m.height) || Math.round(rect.height) || 1440;
+      var rawH = Number(m.height) || Math.max(Math.round(rect.height), Math.round(el.scrollHeight || 0)) || 1440;
+      var MAX_LONG_H = 12960;
+      var truncated = Boolean(m.truncated);
+      var h = rawH;
+      if (h > MAX_LONG_H) {
+        h = MAX_LONG_H;
+        truncated = true;
+      }
       var styles = Array.from(document.querySelectorAll("style"))
+        .filter(function (s) { return !el.contains(s); })
         .map(function (s) { return s.textContent || ""; })
         .join("\\n");
       var serialized = new XMLSerializer().serializeToString(el);
       var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '">'
         + '<foreignObject width="100%" height="100%">'
         + '<div xmlns="http://www.w3.org/1999/xhtml" style="width:' + w + 'px;height:' + h + 'px;margin:0;padding:0;overflow:hidden;">'
-        + '<style>' + styles.replace(/<\\/style>/gi, "") + '</style>'
+        + (styles ? '<style>' + styles.replace(/<\\/style>/gi, "") + '</style>' : '')
         + serialized
         + '</div></foreignObject></svg>';
       var png = await svgToPng(svg, w, h);
-      emitPng(png, { width: w, height: h, truncated: Boolean(m.truncated) });
+      emitPng(png, { width: w, height: h, truncated: truncated });
     } catch (err) {
       emitError(err);
     }

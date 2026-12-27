@@ -31,7 +31,12 @@ import type { CustomThemeControls } from "./useCustomThemes";
 import { ReaderGuidePanel } from "./guide/ReaderGuidePanel";
 import { ByokAiSettingsPanel } from "../features/byok-ai/ByokAiSettingsPanel";
 import { BangumiSettingsPanel } from "../features/book-review/BangumiSettingsPanel";
-import { ExtensionsSettingsPanel } from "../features/extensions";
+import {
+  ExtensionsSettingsPanel,
+  findActiveExtensionTheme,
+  setActiveExtensionTheme,
+  useExtensionsState,
+} from "../features/extensions";
 import "./shelfSettings.css";
 
 export type ShelfSettingsSection = "appearance" | "reading" | "ai" | "bangumi" | "extensions" | "data" | "sync" | "storage" | "guide" | "about";
@@ -128,7 +133,7 @@ export interface ShelfSettingsPageProps {
 }
 
 /** Touch: sections that live a level down, behind a row on the home page. */
-const SUB_ORDER: readonly ShelfSettingsSection[] = ["sync", "bangumi", "data", "storage", "guide", "about"];
+const SUB_ORDER: readonly ShelfSettingsSection[] = ["sync", "extensions", "bangumi", "data", "storage", "guide", "about"];
 const SUB_SECTIONS: ReadonlySet<ShelfSettingsSection> = new Set(SUB_ORDER);
 
 /** The section open when the settings open: two-pane layouts always show one; the phone stack only a sub page. */
@@ -241,6 +246,12 @@ function Segmented<T extends string>(props: { label: string; icon?: ReactNode; v
 export function ShelfSettingsPage(props: ShelfSettingsPageProps) {
   const { t } = useUiText();
   const language = useUiLanguageChoice();
+  const extState = useExtensionsState();
+  const activeExtTheme = findActiveExtensionTheme(extState);
+  const handleSelectBuiltInTheme = (nextTheme: Theme) => {
+    if (extState.activeThemeKey) setActiveExtensionTheme(null);
+    props.onThemeChange(nextTheme);
+  };
   const [uiMotion, setUiMotion] = useUiMotion();
   const capabilities = getRuntimeCapabilities();
   const { present, closing } = useExitPresence(props.open, props.presentation === "dialog" ? menuCloseMs : pushCloseMs);
@@ -393,7 +404,17 @@ export function ShelfSettingsPage(props: ShelfSettingsPageProps) {
   const appearance = <div className="shelf-settings-card">
     <div className="shelf-settings-control is-stacked">
       <span>{t("shelfMenu.theme")}</span>
-      <ThemeCards value={props.theme} onChange={props.onThemeChange} label={t("shelfMenu.theme")} disabled={busy}
+      {activeExtTheme && !extState.safeMode && (
+        <div className="ext-active-theme-row">
+          <span className="ext-active-theme-note">
+            {t("extensions.theme.activeBannerNamed", { name: activeExtTheme.contribution.name })}
+          </span>
+          <button type="button" className="ui-btn" onClick={() => setActiveExtensionTheme(null)}>
+            {t("extensions.theme.clear")}
+          </button>
+        </div>
+      )}
+      <ThemeCards value={props.theme} onChange={handleSelectBuiltInTheme} label={t("shelfMenu.theme")} disabled={busy}
         custom={props.customThemes} onEditCustom={setEditingThemeId} layout="grid" />
       {editingIndex >= 0 && props.customThemes && (
         <CustomThemeEditor theme={props.customThemes.themes[editingIndex]} index={editingIndex} controls={props.customThemes}
@@ -424,7 +445,7 @@ export function ShelfSettingsPage(props: ShelfSettingsPageProps) {
     id: "extensions",
     title: t("extensions.sectionTitle"),
     navTitle: t("extensions.navTitle"),
-    content: <ExtensionsSettingsPanel />,
+    content: <ExtensionsSettingsPanel warm={Boolean(props.warm)} />,
   });
   if (libraryServices) {
     sections.push({
@@ -548,6 +569,11 @@ export function ShelfSettingsPage(props: ShelfSettingsPageProps) {
       const sep = t("notice.listSep");
       switch (id) {
         case "sync": return syncDetail;
+        case "extensions": return activeExtTheme && !extState.safeMode
+          ? activeExtTheme.contribution.name
+          : extState.packs.length > 0
+            ? t("extensions.entry.count", { count: extState.packs.length })
+            : t("extensions.entry.empty");
         case "bangumi": return t("bookReview.bangumi.settings.entryDetail");
         case "data": return [
           capabilities.supportsLanTransfer && props.onOpenLanTransfer ? t("shelfSettings.entry.lan") : null,

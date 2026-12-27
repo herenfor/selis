@@ -11,7 +11,11 @@ import {
   defaultCardCustomOptions,
   imageElementToDataUrl,
   listActiveCardTemplates,
+  loadAllCardCustomOptionValues,
+  loadSelectedCardTemplateKey,
   renderCardTemplateInSandbox,
+  saveCardCustomOptionValues,
+  saveSelectedCardTemplateKey,
   useExtensionsState,
   type CardCustomOptionValues,
   type CardOptionValue,
@@ -136,15 +140,21 @@ export function ShareSheet({ draft, book, surface, closing = false, onClose, onN
   }, [options.ratio]);
   const [truncated, setTruncated] = useState(false);
 
-  // Community Extension Pack v1 custom excerpt card templates
+  // Community Extension Pack v1 custom excerpt card templates (persisted locally)
   const extState = useExtensionsState();
   const customTemplates = useMemo(() => listActiveCardTemplates("excerpt", extState), [extState]);
-  const [customTemplateKey, setCustomTemplateKey] = useState<string | null>(null);
+  const [customTemplateKey, setCustomTemplateKeyState] = useState<string | null>(() => loadSelectedCardTemplateKey("excerpt"));
+  const setCustomTemplateKey = useCallback((next: string | null) => {
+    setCustomTemplateKeyState(next);
+    saveSelectedCardTemplateKey("excerpt", next);
+  }, []);
   const activeCustomTemplate = useMemo(
     () => (customTemplateKey ? customTemplates.find((tpl) => tpl.key === customTemplateKey) ?? null : null),
     [customTemplateKey, customTemplates],
   );
-  const [customOptionMap, setCustomOptionMap] = useState<Record<string, CardCustomOptionValues>>({});
+  const [customOptionMap, setCustomOptionMap] = useState<Record<string, CardCustomOptionValues>>(() =>
+    loadAllCardCustomOptionValues(),
+  );
   const activeCustomOptions = useMemo(
     () =>
       activeCustomTemplate
@@ -163,13 +173,12 @@ export function ShareSheet({ draft, book, surface, closing = false, onClose, onN
   };
   const changeCustomOption = (key: string, value: CardOptionValue) => {
     if (!activeCustomTemplate) return;
-    setCustomOptionMap((prev) => ({
-      ...prev,
-      [activeCustomTemplate.key]: {
-        ...(prev[activeCustomTemplate.key] ?? {}),
-        [key]: value,
-      },
-    }));
+    const tplKey = activeCustomTemplate.key;
+    setCustomOptionMap((prev) => {
+      const nextForTpl: CardCustomOptionValues = { ...(prev[tplKey] ?? {}), [key]: value };
+      saveCardCustomOptionValues(tplKey, nextForTpl);
+      return { ...prev, [tplKey]: nextForTpl };
+    });
   };
 
   // P1-04: StrictMode 重放 effect 时必须为每次挂载创建配对的新 renderer，避免首次 cleanup 永久 dispose。

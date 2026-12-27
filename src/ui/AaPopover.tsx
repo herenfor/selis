@@ -42,6 +42,7 @@ import { SliderDragContext, TouchSlider } from "./TouchSlider";
 import { Switch } from "./controls/Switch";
 import { Segmented } from "./controls/Segmented";
 import { ThemeCards } from "./controls/ThemeCards";
+import { getExtensionsSnapshot, setActiveExtensionTheme } from "../features/extensions";
 import { readBookTypography, type BookTypography } from "./bookTypographyProbe";
 
 const TURN_ANIMATION_OPTIONS: ReadonlyArray<{ value: TurnAnimation; labelKey: PlainMessageKey }> = [
@@ -556,8 +557,16 @@ export const AaPopover = React.memo(function AaPopover({
   // Advanced (expands in place), reset, and two quiet links.
   const body = (
     <div className={`aa-page-body aa-main-body scrollbar-hidden${themeSubpageReturn ? " is-subpage-return" : ""}`} ref={bodyRef}>
-      <ThemeCards value={theme} onChange={onThemeChange} label={t("aa.themes")}
-        custom={customThemes} onEditCustom={setEditingThemeId} />
+      <ThemeCards
+        value={theme}
+        onChange={(next) => {
+          if (getExtensionsSnapshot().activeThemeKey) setActiveExtensionTheme(null);
+          onThemeChange(next);
+        }}
+        label={t("aa.themes")}
+        custom={customThemes}
+        onEditCustom={setEditingThemeId}
+      />
 
       <div className="aa-card is-list">
         <button type="button" className="aa-nav-row" onClick={() => onOpenFontSettings()} title={t("aa.font.tip")}>
