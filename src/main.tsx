@@ -6,6 +6,7 @@ import { applyScreenInsets, readScreenInsets } from "./ui/screenInsets";
 import { installMenuEdgeFades } from "./ui/scrollEdgeFade";
 import { installBrowserContextMenuPolicy } from "./platform/browserContextMenu";
 import { installDomHaptics } from "./features/haptics";
+import { initExtensionsRuntime } from "./features/extensions";
 import { CHROME_PRESS_SELECTOR, installPressFeedback } from "./ui/controls/pressFeedback";
 
 // Before the first paint, so reduced-motion and user safe-area insets never flash.
@@ -19,6 +20,8 @@ if (root) {
   installPressFeedback(document, { selector: CHROME_PRESS_SELECTOR });
   // Declarative outcome haptics ([data-haptic]); installs zero listeners on desktop/unsupported hosts.
   installDomHaptics(document);
+  // Community Extension Pack v1 runtime (themes + Safe Mode Ctrl+Shift+Alt+0 escape hatch).
+  initExtensionsRuntime(document);
   void bootstrapApp(root);
   // Scrolling menus fade the edge that still hides content (global menu rule).
   installMenuEdgeFades(root);

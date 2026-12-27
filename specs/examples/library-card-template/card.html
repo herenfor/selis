@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>Vintage Library Card</title>
+</head>
+<body>
+<script>
+(function () {
+  const PALETTES = {
+    cream: { bg: "#f5eedc", card: "#fbf7ec", fg: "#231e18", muted: "#6c6153", rule: "rgba(35,30,24,0.16)", line: "rgba(92,126,158,0.18)" },
+    archive: { bg: "#e7ece9", card: "#f3f6f4", fg: "#1c2623", muted: "#5a6863", rule: "rgba(28,38,35,0.16)", line: "rgba(44,97,93,0.16)" },
+    night: { bg: "#15181f", card: "#1d222c", fg: "#eee9de", muted: "#9ea4b0", rule: "rgba(238,233,222,0.16)", line: "rgba(216,180,106,0.14)" },
+  };
+
+  function wrapLines(ctx, text, maxWidth, maxLines) {
+    const paragraphs = String(text || "").split(/\n+/);
+    const out = [];
+    let truncated = false;
+    for (const para of paragraphs) {
+      let line = "";
+      for (const ch of Array.from(para)) {
+        const next = line + ch;
+        if (ctx.measureText(next).width > maxWidth && line) {
+          out.push(line);
+          line = ch;
+          if (maxLines && out.length >= maxLines) {
+            truncated = true;
+            break;
+          }
+        } else {
+          line = next;
+        }
+      }
+      if (truncated) break;
+      if (line) {
+        out.push(line);
+        if (maxLines && out.length >= maxLines) {
+          truncated = true;
+          break;
+        }
+      }
+    }
+    if (truncated && out.length) {
+      out[out.length - 1] = out[out.length - 1].slice(0, -1) + "…";
+    }
+    return { lines: out, truncated };
+  }
+
+  function loadImage(src) {
+    return new Promise((resolve) => {
+      if (!src) return resolve(null);
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => resolve(null);
+      img.src = src;
+    });
+  }
+
+  function drawRadar(ctx, cx, cy, r, dims, accent, ruleColor, fgColor) {
+    const n = dims.length;
+    if (n < 3) return;
+    ctx.save();
+    for (let ring = 1; ring <= 4; ring++) {
+      const rr = (r * ring) / 4;
+      ctx.beginPath();
+      for (let i = 0; i < n; i++) {
+        const a = -Math.PI / 2 + (Math.PI * 2 * i) / n;
+        const x = cx + Math.cos(a) * rr;
+        const y = cy + Math.sin(a) * rr;
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.closePath();
+      ctx.strokeStyle = ruleColor;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    for (let i = 0; i < n; i++) {
+      const a = -Math.PI / 2 + (Math.PI * 2 * i) / n;
+      const v = Math.max(0.1, Math.min(1, (dims[i].score || 5) / 10));
+      const x = cx + Math.cos(a) * r * v;
+      const y = cy + Math.sin(a) * r * v;
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    ctx.fillStyle = accent + "33";
+    ctx.fill();
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    ctx.font = '600 22px "Noto Serif CJK SC", "Songti SC", serif';
+    ctx.fillStyle = fgColor;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    for (let i = 0; i < n; i++) {
+      const a = -Math.PI / 2 + (Math.PI * 2 * i) / n;
+      const lx = cx + Math.cos(a) * (r + 34);
+      const ly = cy + Math.sin(a) * (r + 28);
+      ctx.fillText(dims[i].label + " " + dims[i].score, lx, ly);
+    }
+    ctx.restore();
+  }
+
+  window.SeLisCard.onData(async (payload) => {
+    const opts = payload.customOptions || {};
+    const pal = PALETTES[String(opts.paperTone || "cream")] || PALETTES.cream;
+    const accent = String(opts.accentColor || "#9e3b2e");
+    const stampText = String(opts.stampText || "SELIS 藏书").slice(0, 18);
+    const showLines = opts.showRuleLines !== false;
+
+    const W = payload.width || 1080;
+    const H = payload.height || 1440;
+    const canvas = document.createElement("canvas");
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext("2d");
+
+    // Outer archive mat + inner index card
+    ctx.fillStyle = pal.bg;
+    ctx.fillRect(0, 0, W, H);
+
+    const pad = 54;
+    ctx.fillStyle = pal.card;
+    ctx.fillRect(pad, pad, W - pad * 2, H - pad * 2);
+    ctx.strokeStyle = pal.rule;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(pad, pad, W - pad * 2, H - pad * 2);
+    ctx.strokeRect(pad + 12, pad + 12, W - (pad + 12) * 2, H - (pad + 12) * 2);
+
+    // Classic library punch hole at bottom center
+    ctx.beginPath();
+    ctx.arc(W / 2, H - pad - 42, 16, 0, Math.PI * 2);
+    ctx.fillStyle = pal.bg;
+    ctx.fill();
+    ctx.strokeStyle = pal.rule;
+    ctx.stroke();
+
+    // Header band
+    const left = pad + 48;
+    const right = W - pad - 48;
+    const contentW = right - left;
+    let y = pad + 72;
+
+    ctx.fillStyle = accent;
+    ctx.font = '700 22px "Noto Sans CJK SC", sans-serif';
+    ctx.fillText(payload.kind === "review" ? "READER ARCHIVE · 书评借阅卡" : "READER ARCHIVE · 摘录档案卡", left, y);
+
+    // Red stamp badge on top right
+    ctx.save();
+    ctx.translate(right - 84, y + 18);
+    ctx.rotate(-0.08);
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 3;
+    ctx.strokeRect(-86, -24, 172, 48);
+    ctx.font = '700 21px "Noto Serif CJK SC", serif';
+    ctx.fillStyle = accent;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(stampText, 0, 1);
+    ctx.restore();
+
+    y += 30;
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(left, y);
+    ctx.lineTo(right, y);
+    ctx.stroke();
+    y += 42;
+
+    // Cover + Book metadata row
+    const coverImg = (payload.review?.toggles.showCover ?? payload.excerpt?.toggles.showCover ?? true)
+      ? await loadImage(payload.book.coverDataUrl)
+      : null;
+    const titleX = coverImg ? left + 148 : left;
+    if (coverImg) {
+      ctx.save();
+      ctx.shadowColor = "rgba(0,0,0,0.16)";
+      ctx.shadowBlur = 18;
+      ctx.shadowOffsetY = 6;
+      ctx.drawImage(coverImg, left, y - 8, 118, 162);
+      ctx.restore();
+    }
+
+    ctx.fillStyle = pal.fg;
+    ctx.font = '700 44px "Noto Serif CJK SC", "Songti SC", serif';
+    const titleWrap = wrapLines(ctx, "《" + (payload.book.title || "未命名") + "》", right - titleX, 2);
+    let ty = y + 36;
+    for (const line of titleWrap.lines) {
+      ctx.fillText(line, titleX, ty);
+      ty += 56;
+    }
+    if (payload.book.author) {
+      ctx.fillStyle = pal.muted;
+      ctx.font = '400 26px "Noto Sans CJK SC", sans-serif';
+      ctx.fillText(payload.book.author, titleX, ty + 6);
+    }
+
+    if (payload.kind === "review" && payload.review) {
+      const score = payload.review.rating;
+      ctx.fillStyle = accent;
+      ctx.font = '700 48px "Noto Serif CJK SC", serif';
+      ctx.fillText(score + " / 10", titleX, Math.max(ty + 64, y + 146));
+      if (payload.review.verdictLabel) {
+        ctx.fillStyle = pal.muted;
+        ctx.font = '600 24px "Noto Sans CJK SC", sans-serif';
+        ctx.fillText("· " + payload.review.verdictLabel, titleX + 150, Math.max(ty + 60, y + 142));
+      }
+    }
+
+    y += coverImg ? 198 : 168;
+
+    // Optional ruled archive lines
+    if (showLines) {
+      ctx.strokeStyle = pal.line;
+      ctx.lineWidth = 1.5;
+      for (let ly = y; ly < H - pad - 120; ly += 52) {
+        ctx.beginPath();
+        ctx.moveTo(left, ly);
+        ctx.lineTo(right, ly);
+        ctx.stroke();
+      }
+    }
+
+    let truncated = false;
+    if (payload.kind === "review" && payload.review) {
+      const rv = payload.review;
+      if (rv.toggles.showRadar && rv.radarEnabled && rv.dimensions.length >= 3) {
+        drawRadar(ctx, W / 2, y + 152, 118, rv.dimensions, accent, pal.rule, pal.fg);
+        y += 342;
+      }
+      if (rv.comment) {
+        ctx.fillStyle = pal.fg;
+        ctx.font = '400 30px "Noto Serif CJK SC", serif';
+        const res = wrapLines(ctx, rv.comment, contentW, Math.max(3, Math.floor((H - pad - 240 - y) / 52)));
+        truncated = truncated || res.truncated;
+        for (const line of res.lines) {
+          ctx.fillText(line, left, y + 36);
+          y += 52;
+        }
+        y += 18;
+      }
+      if (rv.toggles.showQuote && rv.quote && y < H - pad - 180) {
+        ctx.fillStyle = accent;
+        ctx.fillRect(left, y + 6, 5, 44);
+        ctx.fillStyle = pal.muted;
+        ctx.font = '400 26px "Noto Serif CJK SC", serif';
+        const qRes = wrapLines(ctx, "「" + rv.quote + "」", contentW - 26, 2);
+        for (const ql of qRes.lines) {
+          ctx.fillText(ql, left + 22, y + 36);
+          y += 44;
+        }
+      }
+      if (rv.toggles.showTags && rv.tags.length) {
+        ctx.fillStyle = accent;
+        ctx.font = '600 22px "Noto Sans CJK SC", sans-serif';
+        ctx.fillText(rv.tags.map((t) => "#" + t).join("   "), left, H - pad - 118);
+      }
+    } else if (payload.excerpt) {
+      const ex = payload.excerpt;
+      ctx.fillStyle = pal.fg;
+      ctx.font = '400 34px "Noto Serif CJK SC", serif';
+      const maxLines = Math.max(4, Math.floor((H - pad - 240 - y) / 54));
+      const res = wrapLines(ctx, ex.quote, contentW, maxLines);
+      truncated = res.truncated;
+      for (const line of res.lines) {
+        ctx.fillText(line, left, y + 38);
+        y += 54;
+      }
+      if (ex.toggles.showNote && ex.notes.length && y < H - pad - 180) {
+        y += 18;
+        ctx.fillStyle = pal.muted;
+        ctx.font = '400 25px "Noto Sans CJK SC", sans-serif';
+        const nRes = wrapLines(ctx, "批注：" + ex.notes[0], contentW, 2);
+        for (const nl of nRes.lines) {
+          ctx.fillText(nl, left, y + 32);
+          y += 40;
+        }
+      }
+    }
+
+    // Footer metadata
+    ctx.fillStyle = pal.muted;
+    ctx.font = '500 22px "Noto Sans CJK SC", sans-serif';
+    ctx.fillText(payload.book.dateLabel || "", left, H - pad - 34);
+    if ((payload.review?.toggles.showBrand ?? payload.excerpt?.toggles.showBrand ?? true)) {
+      ctx.textAlign = "right";
+      ctx.fillText("SeLis · Vintage Card", right, H - pad - 34);
+      ctx.textAlign = "left";
+    }
+
+    window.SeLisCard.emitCanvas(canvas, { truncated });
+  });
+})();
+</script>
+</body>
+</html>

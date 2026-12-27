@@ -6,6 +6,12 @@ import { canUseVertical, shareCardPalette, SHARE_RATIOS, SHARE_TEMPLATES, type S
 import type { ShareSheetBook } from "./ShareSheet";
 import type { buildShareExcerpt, createShareSource, ShareSentenceRange } from "./shareSourceModel";
 import { ShareNoteChoices } from "./ShareNoteChoices";
+import {
+  CustomCardOptionsPanel,
+  type CardCustomOptionValues,
+  type CardOptionValue,
+  type ResolvedCardTemplate,
+} from "../../features/extensions";
 import "./shareControlsPanel.css";
 
 export function ShareFitWarning({ long, onLong }: { long: boolean; onLong(): void }) {
@@ -31,6 +37,11 @@ interface Props {
   onRange(edge: keyof ShareSentenceRange, step: number): void;
   onRestore(): void;
   onToggleNote(id: string): void;
+  customTemplates?: readonly ResolvedCardTemplate[];
+  activeCustomTemplateKey?: string | null;
+  customOptionValues?: Readonly<CardCustomOptionValues>;
+  onSelectCustomTemplate?(key: string): void;
+  onChangeCustomOption?(key: string, value: CardOptionValue): void;
 }
 
 const RATIO_SHAPES = {
@@ -47,7 +58,12 @@ function RatioIcon({ ratio }: { ratio: ShareRatio }) {
   </svg>;
 }
 
-export function ShareControlsPanel({ options, book, accent, coverTone, source, excerpt, section, truncated, onSection, onOptions, onRange, onRestore, onToggleNote }: Props) {
+export function ShareControlsPanel({
+  options, book, accent, coverTone, source, excerpt, section, truncated,
+  onSection, onOptions, onRange, onRestore, onToggleNote,
+  customTemplates = [], activeCustomTemplateKey = null, customOptionValues = {},
+  onSelectCustomTemplate, onChangeCustomOption,
+}: Props) {
   const { t } = useUiText();
   const side = useRef<HTMLDivElement>(null);
   useScrollEdgeFade(side);
@@ -92,7 +108,7 @@ export function ShareControlsPanel({ options, book, accent, coverTone, source, e
               const label = t(`share.template.${id}`);
               const disabled = id === "vertical" && !verticalAllowed;
               const palette = shareCardPalette(id, accent, coverTone);
-              return <button key={id} type="button" aria-pressed={id === activeTemplate} disabled={disabled}
+              return <button key={id} type="button" aria-pressed={!activeCustomTemplateKey && id === activeTemplate} disabled={disabled}
                 title={disabled ? t(locked ? "share.template.verticalNotLong" : "share.template.verticalOnlyCjk") : label}
                 onClick={() => onOptions({ template: id })}>
                 <span className="share-look-tile" data-vertical={id === "vertical"} style={{ background: palette.bg, color: palette.fg }} aria-hidden="true"><span>{id === "vertical" ? "文字" : "文"}</span></span>
@@ -101,6 +117,35 @@ export function ShareControlsPanel({ options, book, accent, coverTone, source, e
             })}
           </div>
         </div>
+        {customTemplates.length > 0 && onSelectCustomTemplate && (
+          <div className="share-group">
+            <span className="share-label">{t("extensions.card.customSection")}</span>
+            <div className="share-look-grid" role="group" aria-label={t("extensions.card.customSection")}>
+              {customTemplates.map((tpl) => {
+                const selected = activeCustomTemplateKey === tpl.key;
+                const p = tpl.contribution.preview;
+                return (
+                  <button key={tpl.key} type="button" aria-pressed={selected}
+                    title={`${tpl.contribution.name} (${tpl.packName})`}
+                    onClick={() => onSelectCustomTemplate(tpl.key)}>
+                    <span className="share-look-tile" style={{ background: p.bg, color: p.fg, borderColor: p.accent }} aria-hidden="true"><span>卡</span></span>
+                    <span>{tpl.contribution.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+            {activeCustomTemplateKey && onChangeCustomOption && (() => {
+              const active = customTemplates.find((tpl) => tpl.key === activeCustomTemplateKey);
+              return active ? (
+                <CustomCardOptionsPanel
+                  specs={active.contribution.options}
+                  values={customOptionValues}
+                  onChange={onChangeCustomOption}
+                />
+              ) : null;
+            })()}
+          </div>
+        )}
         <div className="share-group">
           <span className="share-label">{t("share.ratio")}</span>
           <div className="share-ratios" role="group" aria-label={t("share.ratio")}>
