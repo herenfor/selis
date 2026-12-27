@@ -25,6 +25,7 @@ import "../saveFileDialogs.css";
 import "./folderImportPanel.css";
 import { FolderIcon } from "../shelfView/icons";
 import { ShelfSelect } from "../shelfView/chrome";
+import { nativeErrorText } from "../localization/nativeErrorText";
 import { uiText, useUiText } from "../localization/UiLanguageProvider";
 import type { PlainMessageKey } from "../localization/core";
 
@@ -160,7 +161,7 @@ const PHASE_LABEL: Record<DirectoryProgress["phase"], PlainMessageKey> = {
 };
 
 function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return nativeErrorText(error);
 }
 
 export function FolderImportPanel(props: FolderImportPanelProps) {
@@ -706,7 +707,7 @@ export function FolderImportPanel(props: FolderImportPanelProps) {
                 <div className="folder-import-issues">
                   <ul>
                     {issues.items.map((item, index) => (
-                      <li key={`${item.inputId}-${index}`}>{item.message}</li>
+                      <li key={`${item.inputId}-${index}`}>{nativeErrorText(item.message, t)}</li>
                     ))}
                   </ul>
                   {issues.next !== null && (

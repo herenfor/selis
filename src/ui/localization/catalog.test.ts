@@ -157,6 +157,18 @@ describe("UI message catalogs", () => {
       expect(nativeErrorText({ code: "unknown", message: "invalid-entity：missing binding" }, t)).toBe(
         messages["common.error.invalidData"],
       );
+      expect(nativeErrorText({ code: "failed", message: "invalid-epub: 不是有效的 EPUB 文件" }, t)).toBe(
+        messages["common.error.invalidEpub"],
+      );
+      expect(nativeErrorText("backup-version-too-new: 设置备份版本过新", t)).toBe(
+        messages["common.error.backupVersionTooNew"],
+      );
+      expect(nativeErrorText("folder-redirected: 所选目录已重定向，请重新选择", t)).toBe(
+        messages["common.error.folderRedirected"],
+      );
+      expect(nativeErrorText("cache-unsupported-version: 索引数据库版本 999 高于当前支持版本", t)).toBe(
+        messages["common.error.cacheUnsupportedVersion"],
+      );
       expect(nativeErrorText(new Error("storage_error: raw sqlite detail"), t)).toBe(messages["common.error.storage"]);
       const wrapped = Object.assign(new Error("mobi.disabled: detail"), { code: "unknown" });
       expect(nativeErrorText(wrapped, t)).toBe(messages["notice.kindle.mobiDisabled"]);

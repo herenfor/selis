@@ -275,7 +275,7 @@ pub fn normalize_folder_name(raw: &str) -> Result<String, String> {
     let count = code_point_count(trimmed);
     if count == 0 || count > MAX_FOLDER_NAME_CODE_POINTS {
         return Err(format!(
-            "文件夹名称需为 1-{MAX_FOLDER_NAME_CODE_POINTS} 个字符"
+            "invalid-folder-name: 文件夹名称需为 1-{MAX_FOLDER_NAME_CODE_POINTS} 个字符"
         ));
     }
     Ok(trimmed.to_string())

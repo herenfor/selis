@@ -227,15 +227,15 @@ fn import_book(
         ImportSource::Path { path } => {
             #[cfg(not(target_os = "android"))]
             {
-                let path =
-                    linked_library::canonical_epub_path(&path).map_err(ShelfError::storage)?;
+                let path = linked_library::canonical_epub_path(&path)
+                    .map_err(ShelfError::from_coded_message)?;
                 let metadata = root
                     .join(super::METADATA)
                     .canonicalize()
                     .map_err(ShelfError::storage)?;
                 if path.starts_with(metadata) {
                     return Err(ShelfError::new(
-                        "invalid-source",
+                        "private-source-inside-dir",
                         "请选择隐私资料目录以外的原书",
                     ));
                 }
@@ -294,10 +294,10 @@ fn import_book(
         }
     };
     if crate::document_formats::pdf(&file_name) {
-        return Err(ShelfError::new("unsupported-format", "PDF 请导入普通书架阅读"));
+        return Err(ShelfError::new("private-pdf-unsupported", "PDF 请导入普通书架阅读"));
     }
-    let meta =
-        linked_library::epub_meta::inspect_book(&path, &file_name).map_err(ShelfError::storage)?;
+    let meta = linked_library::epub_meta::inspect_book(&path, &file_name)
+        .map_err(ShelfError::from_coded_message)?;
     if linked_library::snapshot(&path).map_err(ShelfError::storage)? != before {
         return Err(ShelfError::new("source-changed", "源书在导入时发生了变化"));
     }
@@ -324,7 +324,7 @@ fn import_book(
             let (actual, _) = linked_library::hash_file(&target).map_err(ShelfError::storage)?;
             if actual != hash {
                 return Err(ShelfError::new(
-                    "source-changed",
+                    "conflict",
                     "已有私密书籍副本的内容不一致",
                 ));
             }

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useDismissLayer } from "../useDismissLayer";
+import { nativeErrorText } from "../localization/nativeErrorText";
 import { useUiText } from "../localization/UiLanguageProvider";
 import { privateShelfError, type PrivateShelfNative } from "../../platform/privateShelf";
 
@@ -89,8 +90,8 @@ export function PrivateShelfDialog(props: {
       else if (failure.code === "not-configured") props.onModeChange("setup");
       else if (failure.code === "already-configured") props.onModeChange("unlock");
       else if (failure.code === "reset-required") props.onModeChange("reset", true);
-      else if (props.move) setError(t("shelfMain.move.failed", { error: failure.message }));
-      else setError(t("shelfMain.private.failed", { error: failure.message }));
+      else if (props.move) setError(t("shelfMain.move.failed", { error: nativeErrorText(failure, t) }));
+      else setError(t("shelfMain.private.failed", { error: nativeErrorText(failure, t) }));
     } finally {
       busyRef.current = false;
       setBusy(false);

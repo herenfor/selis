@@ -12,13 +12,13 @@ pub(super) fn kindle_open_error(failure: crate::document_formats::kindle::Failur
 
 pub(super) fn archive_fault_error(fault: Fault) -> LinkedLibraryError {
     match fault {
-        Fault::Closed => "原生归档会话已关闭".into(),
-        Fault::InvalidRequest => "原生归档请求无效".into(),
-        Fault::InvalidArchive => "EPUB 归档结构无效".into(),
-        Fault::CorruptEntry => "EPUB 资源校验失败".into(),
+        Fault::Closed => LinkedLibraryError::new("archive-closed", "原生归档会话已关闭"),
+        Fault::InvalidRequest => LinkedLibraryError::new("invalid-request", "原生归档请求无效"),
+        Fault::InvalidArchive => LinkedLibraryError::new("invalid-archive", "EPUB 归档结构无效"),
+        Fault::CorruptEntry => LinkedLibraryError::new("corrupt-entry", "EPUB 资源校验失败"),
         Fault::SourceChanged => LinkedLibraryError::changed("源 EPUB 在读取期间发生了变化；请重新导入或重新定位"),
-        Fault::DirectoryTooLarge => "EPUB 归档目录条目过大".into(),
-        Fault::Io => "读取源 EPUB 失败".into(),
+        Fault::DirectoryTooLarge => LinkedLibraryError::new("archive-too-large", "EPUB 归档目录条目过大"),
+        Fault::Io => LinkedLibraryError::new("source-io", "读取源 EPUB 失败"),
     }
 }
 
@@ -31,12 +31,12 @@ pub(crate) fn native_archive_session(
     let sessions = state
         .0
         .lock()
-        .map_err(|_| "原生归档会话表已损坏".to_string())?;
+        .map_err(|_| "storage-error: 原生归档会话表已损坏".to_string())?;
     let entry = sessions
         .get(session_id)
-        .ok_or_else(|| "原生归档会话不存在或已关闭".to_string())?;
+        .ok_or_else(|| "archive-closed: 原生归档会话不存在或已关闭".to_string())?;
     if entry.owner != owner {
-        return Err("原生归档会话不属于当前窗口".to_string());
+        return Err("invalid-request: 原生归档会话不属于当前窗口".to_string());
     }
     Ok(Arc::clone(&entry.session))
 }
@@ -49,7 +49,7 @@ pub(crate) fn archive_open_blocking(
 ) -> Result<ArchiveOpenView, LinkedLibraryError> {
     let _location_read = library_location::source_lease(&app)?;
     if !valid_content_hash(&content_hash) {
-        return Err("无效的书籍内容指纹".into());
+        return Err(LinkedLibraryError::new("invalid-request", "无效的书籍内容指纹"));
     }
 
     #[cfg(target_os = "android")]

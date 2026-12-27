@@ -15,7 +15,7 @@ import {
   readKoreaderSidecarText,
   type KoreaderImportScope,
 } from "../../platform/koreaderImportNativeBridge";
-import { saveFileErrorCode, saveFileErrorMessage, type SaveFileLocation } from "../../platform/saveFileNativeBridge";
+import { saveFileErrorCode, type SaveFileLocation } from "../../platform/saveFileNativeBridge";
 import { ChapterTextIndex } from "../../render/interop/epubCfi";
 import {
   readKoreaderProgressSidecar,
@@ -23,6 +23,7 @@ import {
   type KoreaderProgressSidecar,
 } from "../../render/interop/koreaderProgress";
 import { noteCloudSyncChange } from "../cloudSync/cloudSyncStore";
+import { nativeErrorText } from "../localization/nativeErrorText";
 import { uiText } from "../localization/UiLanguageProvider";
 import { activatePortableShelfState, getShelfStore, type ShelfEntry, type ShelfStore } from "../shelf";
 import { activeShelfSpace, subscribeShelfSpace } from "../shelfSpaces";
@@ -88,7 +89,7 @@ export function koreaderErrorText(error: unknown): string {
     case "locked": case "session-closed": case "cancelled": return uiText("koreaderImport.error.closed");
     case "busy": case "repository-unavailable": return uiText("koreaderImport.error.busy");
     case "random-access-required": case "unsupported-platform": return uiText("koreaderImport.error.randomAccess");
-    default: return uiText("koreaderImport.error.other", { error: saveFileErrorMessage(error) });
+    default: return uiText("koreaderImport.error.other", { error: nativeErrorText(error) });
   }
 }
 

@@ -30,11 +30,26 @@ pub(crate) fn init() -> TauriPlugin<Wry> {
                     }
                     // Log only the engine reason, never the current URL/book.
                     eprintln!("linux-webview-recovery: content process terminated: {reason:?}");
-                    let chinese = std::env::var("LC_ALL")
-                        .ok().filter(|value| !value.is_empty())
+                    let locale = std::env::var("LC_ALL")
+                        .ok()
+                        .filter(|value| !value.is_empty())
                         .or_else(|| std::env::var("LANG").ok())
-                        .is_some_and(|value| value.starts_with("zh"));
-                    let (message, restart, quit) = if chinese {
+                        .unwrap_or_default()
+                        .to_ascii_lowercase();
+                    let (message, restart, quit) = if locale.starts_with("zh_tw")
+                        || locale.starts_with("zh-tw")
+                        || locale.starts_with("zh_hk")
+                        || locale.starts_with("zh-hk")
+                        || locale.starts_with("zh_mo")
+                        || locale.starts_with("zh-mo")
+                        || locale.contains("hant")
+                    {
+                        (
+                            "閱讀介面程序已停止。最近儲存的書庫、進度與筆記仍會保留；尚未儲存的操作可能遺失。重新啟動 SeLis？",
+                            "重新啟動",
+                            "結束",
+                        )
+                    } else if locale.starts_with("zh") {
                         (
                             "阅读界面进程已停止。最近保存的书架、进度和笔记仍会保留；尚未保存的操作可能丢失。重新启动 SeLis？",
                             "重新启动", "退出",

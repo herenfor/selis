@@ -569,7 +569,7 @@ impl RunnerState {
                                 .cloned()
                                 .unwrap_or_else(|| request.content_hash.clone()),
                             ImportIssueKind::PlacementChanged,
-                            "可移植资料仓储未激活，未写入目录归属".to_string(),
+                            "storage-error: 可移植资料仓储未激活，未写入目录归属".to_string(),
                         );
                     }
                 }
@@ -582,7 +582,7 @@ impl RunnerState {
                                 .cloned()
                                 .unwrap_or_else(|| request.content_hash.clone()),
                             ImportIssueKind::PlacementChanged,
-                            format!("目录归属提交失败：{error}"),
+                            format!("commit-failed: 目录归属提交失败：{error}"),
                         );
                     }
                 }
@@ -620,7 +620,7 @@ impl RunnerState {
                             .cloned()
                             .unwrap_or_else(|| result.content_hash.clone()),
                         ImportIssueKind::PlacementChanged,
-                        "书籍归属在准备期间发生变化，已保留用户新归属".to_string(),
+                        "folder-placement-changed: 书籍归属在准备期间发生变化，已保留用户新归属".to_string(),
                     );
                 }
                 DirectoryPlacementDecision::TargetDeleted => {
@@ -631,7 +631,7 @@ impl RunnerState {
                             .cloned()
                             .unwrap_or_else(|| result.content_hash.clone()),
                         ImportIssueKind::TargetDeleted,
-                        "目标文件夹已解散，书籍保留为未归档".to_string(),
+                        "folder-target-deleted: 目标文件夹已解散，书籍保留为未归档".to_string(),
                     );
                 }
             }

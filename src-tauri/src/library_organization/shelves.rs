@@ -98,7 +98,7 @@ pub fn normalize_custom_shelf_name(raw: &str) -> Result<String, String> {
     let count = trimmed.chars().count();
     if count == 0 || count > MAX_CUSTOM_SHELF_NAME_CODE_POINTS {
         return Err(format!(
-            "书架名称需为 1-{MAX_CUSTOM_SHELF_NAME_CODE_POINTS} 个字符"
+            "invalid-shelf-name: 书架名称需为 1-{MAX_CUSTOM_SHELF_NAME_CODE_POINTS} 个字符"
         ));
     }
     Ok(trimmed.to_string())

@@ -25,8 +25,9 @@ import {
   type ReadestLibraryProbe,
   type ReadestTargetCandidate,
 } from "../../platform/readestImportNativeBridge";
-import { saveFileErrorCode, saveFileErrorMessage, type SaveFileLocation } from "../../platform/saveFileNativeBridge";
+import { saveFileErrorCode, type SaveFileLocation } from "../../platform/saveFileNativeBridge";
 import { noteCloudSyncChange } from "../cloudSync/cloudSyncStore";
+import { nativeErrorText } from "../localization/nativeErrorText";
 import { uiText } from "../localization/UiLanguageProvider";
 import { getShelfStore, type ShelfEntry, type ShelfStore } from "../shelf";
 import { activeShelfSpace, subscribeShelfSpace } from "../shelfSpaces";
@@ -98,7 +99,7 @@ export function readestErrorText(error: unknown): string {
     case "locked": case "session-closed": case "cancelled": return uiText("readestImport.error.closed");
     case "busy": case "repository-unavailable": return uiText("readestImport.error.busy");
     case "random-access-required": case "unsupported-platform": return uiText("readestImport.error.randomAccess");
-    default: return uiText("readestImport.error.other", { error: saveFileErrorMessage(error) });
+    default: return uiText("readestImport.error.other", { error: nativeErrorText(error) });
   }
 }
 

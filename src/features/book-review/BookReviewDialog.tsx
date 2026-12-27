@@ -35,6 +35,7 @@ import {
 } from "../../platform/bangumi";
 import { InfoTip, Segmented, Select, Switch } from "../../ui/controls";
 import type { PlainMessageKey } from "../../ui/localization/core";
+import { nativeErrorText } from "../../ui/localization/nativeErrorText";
 import { useUiText } from "../../ui/localization/UiLanguageProvider";
 import { CloseIcon, DownloadIcon, PlusIcon, SearchIcon, ShareIcon, StarIcon, TrashIcon } from "../../ui/readerIcons";
 import { useDismissLayer } from "../../ui/useDismissLayer";
@@ -338,7 +339,7 @@ export function BookReviewDialog({
       await onSave(normalized);
       onClose();
     } catch (error) {
-      setErrorText(t("bookReview.saveFailed", { error: error instanceof Error ? error.message : String(error) }));
+      setErrorText(t("bookReview.saveFailed", { error: nativeErrorText(error, t) }));
     } finally {
       setSaving(false);
     }
@@ -352,7 +353,7 @@ export function BookReviewDialog({
       await onSave(null);
       onClose();
     } catch (error) {
-      setErrorText(t("bookReview.saveFailed", { error: error instanceof Error ? error.message : String(error) }));
+      setErrorText(t("bookReview.saveFailed", { error: nativeErrorText(error, t) }));
     } finally {
       setSaving(false);
     }
