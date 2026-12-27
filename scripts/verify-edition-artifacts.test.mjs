@@ -15,6 +15,7 @@ test("Core rejects nested native AI libraries in the default and configured rele
   writeFileSync(join(dist, "edition-manifest.json"), JSON.stringify({
     schemaVersion: 1, edition: "core", platform: "windows", shell: "desktop",
     version: "test", expectedBackendFeature: "core", identifier: "dev.epubreader.app",
+    mobiFormat: false,
   }));
   writeFileSync(join(dist, "main.js"), "/* corpusWorker */");
   const verify = () => spawnSync(process.execPath, [fileURLToPath(new URL("./verify-edition-artifacts.mjs", import.meta.url)), "core"], {

@@ -2309,7 +2309,12 @@ async fn thumbnail_cache_coalesces_async_flushes_and_flush_now_persists_immediat
             .write_at_with_time(root, hash, "image/jpeg", b"more", 2_000 + idx as u64)
             .unwrap();
     }
-    tokio::time::sleep(std::time::Duration::from_millis(140)).await;
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(1_500);
+    while cache.stats().disk_index_writes < 2 && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    // Wait one more debounce window to confirm all 3 burst writes coalesced into a single flush.
+    tokio::time::sleep(std::time::Duration::from_millis(80)).await;
     assert_eq!(cache.stats().disk_index_writes, 2);
     assert_eq!(load_thumbnail_index_at(root).unwrap().entries.len(), 8);
 
