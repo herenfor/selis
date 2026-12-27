@@ -1,0 +1,14 @@
+/* 宋刻书卷正文排版示例 */
+body {
+  letter-spacing: 0.02em;
+}
+h1, h2, h3 {
+  letter-spacing: 0.08em;
+  border-bottom: 1px solid rgba(44, 97, 93, 0.22);
+  padding-bottom: 0.3em;
+}
+blockquote {
+  border-left: 3px solid #2c615d;
+  padding-left: 1em;
+  opacity: 0.9;
+}

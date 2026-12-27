@@ -1,0 +1,42 @@
+{
+  "specVersion": 1,
+  "id": "selis.example.library-card",
+  "name": "复古图书馆借书卡模板",
+  "version": "1.0.0",
+  "author": "SeLis",
+  "description": "将书评评分、多维雷达与正文摘录排成一张纸质图书馆借阅档案卡，支持自定义馆藏印章与纸色。",
+  "contributes": {
+    "cardTemplates": [
+      {
+        "id": "vintage-library-card",
+        "name": "复古借书卡",
+        "kinds": ["review", "excerpt"],
+        "entry": "card.html",
+        "preview": { "bg": "#f5eedc", "fg": "#241e18", "accent": "#9e3b2e" },
+        "options": [
+          { "key": "stampText", "label": "馆藏印章", "type": "text", "default": "SELIS 藏书" },
+          { "key": "accentColor", "label": "印泥颜色", "type": "color", "default": "#9e3b2e" },
+          {
+            "key": "paperTone",
+            "label": "卡片纸色",
+            "type": "select",
+            "default": "cream",
+            "choices": [
+              { "value": "cream", "label": "米黄旧卡" },
+              { "value": "archive", "label": "青灰档案" },
+              { "value": "night", "label": "暗夜藏书" }
+            ]
+          },
+          { "key": "showRuleLines", "label": "显示手账横线", "type": "boolean", "default": true }
+        ]
+      }
+    ],
+    "reviewPresets": [
+      {
+        "id": "mystery-5axis",
+        "name": "推理悬疑",
+        "dimensions": ["诡计", "伏笔", "节奏", "氛围", "收尾"]
+      }
+    ]
+  }
+}

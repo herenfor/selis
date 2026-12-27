@@ -31,9 +31,10 @@ import type { CustomThemeControls } from "./useCustomThemes";
 import { ReaderGuidePanel } from "./guide/ReaderGuidePanel";
 import { ByokAiSettingsPanel } from "../features/byok-ai/ByokAiSettingsPanel";
 import { BangumiSettingsPanel } from "../features/book-review/BangumiSettingsPanel";
+import { ExtensionsSettingsPanel } from "../features/extensions";
 import "./shelfSettings.css";
 
-export type ShelfSettingsSection = "appearance" | "reading" | "ai" | "bangumi" | "data" | "sync" | "storage" | "guide" | "about";
+export type ShelfSettingsSection = "appearance" | "reading" | "ai" | "bangumi" | "extensions" | "data" | "sync" | "storage" | "guide" | "about";
 
 /** External "open Settings" request, e.g. the What's New card's View Full Credits action. */
 export interface ShelfSettingsOpenRequest {
@@ -148,6 +149,7 @@ const SECTION_ICONS: Record<ShelfSettingsSection, ReactNode> = {
   reading: <Icon><path d="M3 5.5c3-1.3 6-1.3 9 .8v13c-3-2.1-6-2.1-9-.8z" /><path d="M21 5.5c-3-1.3-6-1.3-9 .8v13c3-2.1 6-2.1 9-.8z" /></Icon>,
   ai: <Icon><path d="M12 3.5l1.7 4.4 4.4 1.7-4.4 1.7L12 15.7l-1.7-4.4L5.9 9.6l4.4-1.7z" /><path d="M18 15l.8 2.2L21 18l-2.2.8L18 21l-.8-2.2L15 18l2.2-.8z" /></Icon>,
   bangumi: <Icon><path d="M12 3.5l2.6 5.25 5.8.85-4.2 4.1.99 5.78L12 16.75l-5.19 2.73.99-5.78-4.2-4.1 5.8-.85z" /></Icon>,
+  extensions: <Icon><path d="M10 4.5a2 2 0 1 1 4 0v1.5h3.5A1.5 1.5 0 0 1 19 7.5V11h-1.5a2 2 0 1 0 0 4H19v3.5a1.5 1.5 0 0 1-1.5 1.5H14v-1.5a2 2 0 1 0-4 0V20H6.5A1.5 1.5 0 0 1 5 18.5V15h1.5a2 2 0 1 0 0-4H5V7.5A1.5 1.5 0 0 1 6.5 6H10z" /></Icon>,
   data: <Icon><rect x="3" y="4" width="18" height="5" rx="1.5" /><path d="M5 9v9.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V9" /><path d="M10 13h4" /></Icon>,
   sync: <Icon><path d="M7 18.5a4.5 4.5 0 0 1-.6-9 6 6 0 0 1 11.5 1.6A3.8 3.8 0 0 1 17.5 18.5z" /><path d="m10 13.5 2-2 2 2M12 11.5V16" /></Icon>,
   storage: <Icon><rect x="3" y="13" width="18" height="7" rx="2" /><path d="M5.5 13 8 5h8l2.5 8" /><path d="M7 16.5h.01M10.5 16.5h.01" /></Icon>,
@@ -417,6 +419,12 @@ export function ShelfSettingsPage(props: ShelfSettingsPageProps) {
     title: t("byokAi.settings.title"),
     navTitle: t("byokAi.toolbar.title"),
     content: <ByokAiSettingsPanel />,
+  });
+  sections.push({
+    id: "extensions",
+    title: t("extensions.sectionTitle"),
+    navTitle: t("extensions.navTitle"),
+    content: <ExtensionsSettingsPanel />,
   });
   if (libraryServices) {
     sections.push({

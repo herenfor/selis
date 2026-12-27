@@ -2,6 +2,17 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { clampReviewScore, formatReviewShareText, MIN_REVIEW_DIMENSIONS } from "../../core/bookReview/presets";
 import type { BookReviewValue } from "../../core/bookReview/types";
 import { ShareCardAsyncRenderer } from "../../features/reader-chrome/shareCardAsyncRenderer";
+import {
+  CustomCardOptionsPanel,
+  dataUrlToPngBlob,
+  defaultCardCustomOptions,
+  imageElementToDataUrl,
+  listActiveCardTemplates,
+  renderCardTemplateInSandbox,
+  useExtensionsState,
+  type CardCustomOptionValues,
+  type SeLisCardPayload,
+} from "../../features/extensions";
 import type { PlainMessageKey } from "../localization/core";
 import { useUiText } from "../localization/UiLanguageProvider";
 import { CloseIcon, ShareIcon } from "../readerIcons";
@@ -172,6 +183,27 @@ export function ReviewShareSheet({
   const asyncRendererRef = useRef<ShareCardAsyncRenderer | null>(null);
   const [truncated, setTruncated] = useState(false);
 
+  // Community Extension Pack v1 custom review card templates
+  const extState = useExtensionsState();
+  const customTemplates = useMemo(() => listActiveCardTemplates("review", extState), [extState]);
+  const [customTemplateKey, setCustomTemplateKey] = useState<string | null>(null);
+  const activeCustomTemplate = useMemo(
+    () => (customTemplateKey ? customTemplates.find((tpl) => tpl.key === customTemplateKey) ?? null : null),
+    [customTemplateKey, customTemplates],
+  );
+  const [customOptionMap, setCustomOptionMap] = useState<Record<string, CardCustomOptionValues>>({});
+  const activeCustomOptions = useMemo(
+    () =>
+      activeCustomTemplate
+        ? { ...defaultCardCustomOptions(activeCustomTemplate), ...(customOptionMap[activeCustomTemplate.key] ?? {}) }
+        : {},
+    [activeCustomTemplate, customOptionMap],
+  );
+  const [customPreviewUrl, setCustomPreviewUrl] = useState<string | null>(null);
+  const [customError, setCustomError] = useState<string | null>(null);
+  const [customRendering, setCustomRendering] = useState(false);
+  const customRenderSeqRef = useRef(0);
+
   const isPortraitPhoneSheet = useCallback(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
     return window.matchMedia("(max-width: 620px) and (orientation: portrait)").matches;
@@ -208,6 +240,7 @@ export function ReviewShareSheet({
   }, []);
 
   useEffect(() => {
+    if (activeCustomTemplate) return;
     const renderer = asyncRendererRef.current;
     if (!renderer) return;
     renderer.schedule(() => {
@@ -217,7 +250,67 @@ export function ReviewShareSheet({
       if (result) setTruncated(result.truncated);
     });
     return () => renderer.cancelPending();
-  }, [content, options, cover, coverTone]);
+  }, [activeCustomTemplate, content, options, cover, coverTone]);
+
+  useEffect(() => {
+    if (!activeCustomTemplate) {
+      setCustomPreviewUrl(null);
+      setCustomError(null);
+      setCustomRendering(false);
+      return;
+    }
+    const controller = new AbortController();
+    const renderId = `rv-${++customRenderSeqRef.current}`;
+    const fixedHeight = options.ratio === "3:4" ? 1440 : options.ratio === "1:1" ? 1080 : options.ratio === "9:16" ? 1920 : null;
+    const payload: SeLisCardPayload = {
+      specVersion: 1,
+      renderId,
+      kind: "review",
+      width: 1080,
+      height: fixedHeight,
+      ratio: options.ratio,
+      book: {
+        title: content.bookTitle,
+        author: content.author,
+        coverDataUrl: imageElementToDataUrl(cover),
+        coverTone,
+        readingTimeLabel: content.readingTimeLabel,
+        dateLabel: content.dateLabel,
+      },
+      customOptions: activeCustomOptions,
+      review: {
+        rating: clampReviewScore(review.rating ?? 8),
+        verdictLabel: content.verdictLabel,
+        comment: review.comment ?? "",
+        quote: review.featuredQuote ?? "",
+        tags: review.tags ?? [],
+        radarEnabled: (review.dimensions?.length ?? 0) >= MIN_REVIEW_DIMENSIONS,
+        dimensions: review.dimensions ?? [],
+        toggles: {
+          showRadar: options.showRadar,
+          showQuote: options.showQuote,
+          showTags: options.showTags,
+          showCover: options.showCover,
+          showBrand: options.showBrand,
+        },
+      },
+    };
+    setCustomRendering(true);
+    setCustomError(null);
+    void renderCardTemplateInSandbox(activeCustomTemplate, payload, controller.signal)
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        setCustomPreviewUrl(res.pngDataUrl);
+        setTruncated(res.truncated);
+        setCustomRendering(false);
+      })
+      .catch((err: unknown) => {
+        if (controller.signal.aborted) return;
+        setCustomError(err instanceof Error ? err.message : String(err));
+        setCustomRendering(false);
+      });
+    return () => controller.abort();
+  }, [activeCustomTemplate, activeCustomOptions, content, options, cover, coverTone, review]);
 
   const [copyImageFailed, setCopyImageFailed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -246,8 +339,16 @@ export function ReviewShareSheet({
     setBusy(true);
     try {
       const fileName = shareFileName(`${book.title}-review`);
-      if (action !== "copyText") asyncRendererRef.current?.flush();
-      const png = action === "copyText" ? null : await shareCardPng(canvasRef.current!);
+      if (action !== "copyText" && !activeCustomTemplate) asyncRendererRef.current?.flush();
+      let png: Blob | null = null;
+      if (action !== "copyText") {
+        if (activeCustomTemplate) {
+          if (!customPreviewUrl) throw new Error(customError || t("extensions.card.rendering"));
+          png = dataUrlToPngBlob(customPreviewUrl);
+        } else {
+          png = await shareCardPng(canvasRef.current!);
+        }
+      }
       switch (action) {
         case "copyText":
           await copyShareText(shareText);
@@ -341,15 +442,37 @@ export function ReviewShareSheet({
         </header>
         <div className="share-stage-wrap">
           <div ref={stageRef} className="share-stage scrollbar-hidden" data-long={long || undefined}>
-            <canvas
-              ref={canvasRef}
-              className="share-canvas"
-              role="img"
-              aria-label={t("bookReview.card.preview")}
-              width={1080}
-              height={1440}
-            />
+            {activeCustomTemplate ? (
+              customPreviewUrl ? (
+                <img
+                  src={customPreviewUrl}
+                  alt={t("bookReview.card.preview")}
+                  className="share-canvas"
+                />
+              ) : (
+                <div className="share-canvas" role="status" style={{ display: "grid", placeItems: "center", minHeight: 260, opacity: 0.72 }}>
+                  {customRendering ? t("extensions.card.rendering") : ""}
+                </div>
+              )
+            ) : (
+              <canvas
+                ref={canvasRef}
+                className="share-canvas"
+                role="img"
+                aria-label={t("bookReview.card.preview")}
+                width={1080}
+                height={1440}
+              />
+            )}
           </div>
+          {customError && activeCustomTemplate && (
+            <div className="ext-card-error" role="alert">
+              <span>{t("extensions.card.failed", { reason: customError })}</span>
+              <button type="button" className="ui-btn" onClick={() => setCustomTemplateKey(null)}>
+                {t("extensions.card.fallback")}
+              </button>
+            </div>
+          )}
           {truncated && (
             <div className="share-fit-mobile">
               <ShareFitWarning long={long} onLong={() => updateOptions({ ratio: "long" })} />
@@ -382,9 +505,12 @@ export function ReviewShareSheet({
                     <button
                       key={id}
                       type="button"
-                      aria-pressed={id === options.template}
+                      aria-pressed={!activeCustomTemplate && id === options.template}
                       title={label}
-                      onClick={() => updateOptions({ template: id })}
+                      onClick={() => {
+                        setCustomTemplateKey(null);
+                        updateOptions({ template: id });
+                      }}
                     >
                       <span
                         className="share-look-tile"
@@ -399,6 +525,50 @@ export function ReviewShareSheet({
                 })}
               </div>
             </div>
+            {customTemplates.length > 0 && (
+              <div className="share-group">
+                <span className="share-label">{t("extensions.card.customSection")}</span>
+                <div className="share-look-grid is-cols-3" role="group" aria-label={t("extensions.card.customSection")}>
+                  {customTemplates.map((tpl) => {
+                    const selected = activeCustomTemplate?.key === tpl.key;
+                    const p = tpl.contribution.preview;
+                    return (
+                      <button
+                        key={tpl.key}
+                        type="button"
+                        aria-pressed={selected}
+                        title={`${tpl.contribution.name} (${tpl.packName})`}
+                        onClick={() => setCustomTemplateKey(tpl.key)}
+                      >
+                        <span
+                          className="share-look-tile"
+                          style={{ background: p.bg, color: p.fg, borderColor: p.accent }}
+                          aria-hidden="true"
+                        >
+                          <span>卡</span>
+                        </span>
+                        <span>{tpl.contribution.name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                {activeCustomTemplate && (
+                  <CustomCardOptionsPanel
+                    specs={activeCustomTemplate.contribution.options}
+                    values={activeCustomOptions}
+                    onChange={(key, value) =>
+                      setCustomOptionMap((prev) => ({
+                        ...prev,
+                        [activeCustomTemplate.key]: {
+                          ...(prev[activeCustomTemplate.key] ?? {}),
+                          [key]: value,
+                        },
+                      }))
+                    }
+                  />
+                )}
+              </div>
+            )}
             <div className="share-group">
               <span className="share-label">{t("share.ratio")}</span>
               <div className="share-ratios" role="group" aria-label={t("share.ratio")}>

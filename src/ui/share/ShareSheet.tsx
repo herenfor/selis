@@ -6,6 +6,17 @@ import { useSheetDrag } from "../sheetDrag";
 import { useUiText } from "../localization/UiLanguageProvider";
 import type { ShareDraft } from "../readerForeground";
 import { ShareCardAsyncRenderer } from "../../features/reader-chrome/shareCardAsyncRenderer";
+import {
+  dataUrlToPngBlob,
+  defaultCardCustomOptions,
+  imageElementToDataUrl,
+  listActiveCardTemplates,
+  renderCardTemplateInSandbox,
+  useExtensionsState,
+  type CardCustomOptionValues,
+  type CardOptionValue,
+  type SeLisCardPayload,
+} from "../../features/extensions";
 import { coverToneFromImage } from "./coverTone";
 import type { ShareCardContent, ShareCardOptions } from "./shareCardModel";
 import { renderShareCardToCanvas, shareCardPng } from "./shareCardRenderer";
@@ -59,6 +70,7 @@ export function ShareSheet({ draft, book, surface, closing = false, onClose, onN
 
   const changeView = (next: "proof" | "source") => { setView(next); setRecall(0); };
   const changeOptions = (patch: Partial<ShareCardOptions>) => {
+    if (patch.template) setCustomTemplateKey(null);
     if (patch.template || patch.ratio) changeView("proof");
     updateShareOptions(patch);
   };
@@ -124,6 +136,42 @@ export function ShareSheet({ draft, book, surface, closing = false, onClose, onN
   }, [options.ratio]);
   const [truncated, setTruncated] = useState(false);
 
+  // Community Extension Pack v1 custom excerpt card templates
+  const extState = useExtensionsState();
+  const customTemplates = useMemo(() => listActiveCardTemplates("excerpt", extState), [extState]);
+  const [customTemplateKey, setCustomTemplateKey] = useState<string | null>(null);
+  const activeCustomTemplate = useMemo(
+    () => (customTemplateKey ? customTemplates.find((tpl) => tpl.key === customTemplateKey) ?? null : null),
+    [customTemplateKey, customTemplates],
+  );
+  const [customOptionMap, setCustomOptionMap] = useState<Record<string, CardCustomOptionValues>>({});
+  const activeCustomOptions = useMemo(
+    () =>
+      activeCustomTemplate
+        ? { ...defaultCardCustomOptions(activeCustomTemplate), ...(customOptionMap[activeCustomTemplate.key] ?? {}) }
+        : {},
+    [activeCustomTemplate, customOptionMap],
+  );
+  const [customPreviewUrl, setCustomPreviewUrl] = useState<string | null>(null);
+  const [customError, setCustomError] = useState<string | null>(null);
+  const [customRendering, setCustomRendering] = useState(false);
+  const customRenderSeqRef = useRef(0);
+
+  const selectCustomTemplate = (key: string) => {
+    changeView("proof");
+    setCustomTemplateKey(key);
+  };
+  const changeCustomOption = (key: string, value: CardOptionValue) => {
+    if (!activeCustomTemplate) return;
+    setCustomOptionMap((prev) => ({
+      ...prev,
+      [activeCustomTemplate.key]: {
+        ...(prev[activeCustomTemplate.key] ?? {}),
+        [key]: value,
+      },
+    }));
+  };
+
   // P1-04: StrictMode 重放 effect 时必须为每次挂载创建配对的新 renderer，避免首次 cleanup 永久 dispose。
   useEffect(() => {
     const renderer = new ShareCardAsyncRenderer();
@@ -138,6 +186,7 @@ export function ShareSheet({ draft, book, surface, closing = false, onClose, onN
 
   // P1-04: 将 1080×1440+ 大画布预览渲染移出同步 useLayoutEffect，由 rAF 异步合并绘制且只执行单次排版测算。
   useEffect(() => {
+    if (activeCustomTemplate) return;
     const renderer = asyncRendererRef.current;
     if (!renderer) return;
     renderer.schedule(() => {
@@ -147,7 +196,64 @@ export function ShareSheet({ draft, book, surface, closing = false, onClose, onN
       if (result) setTruncated(result.truncated);
     });
     return () => renderer.cancelPending();
-  }, [content, options, cover, coverTone]);
+  }, [activeCustomTemplate, content, options, cover, coverTone]);
+
+  useEffect(() => {
+    if (!activeCustomTemplate) {
+      setCustomPreviewUrl(null);
+      setCustomError(null);
+      setCustomRendering(false);
+      return;
+    }
+    const controller = new AbortController();
+    const renderId = `ex-${++customRenderSeqRef.current}`;
+    const fixedHeight = options.ratio === "3:4" ? 1440 : options.ratio === "1:1" ? 1080 : options.ratio === "9:16" ? 1920 : null;
+    const payload: SeLisCardPayload = {
+      specVersion: 1,
+      renderId,
+      kind: "excerpt",
+      width: 1080,
+      height: fixedHeight,
+      ratio: options.ratio,
+      book: {
+        title: content.bookTitle,
+        author: content.author,
+        chapter: content.chapter,
+        coverDataUrl: imageElementToDataUrl(cover),
+        coverTone,
+      },
+      customOptions: activeCustomOptions,
+      excerpt: {
+        quote: content.quote,
+        notes: (content.notes ?? []).map((n) => n.note),
+        accent: content.accent,
+        marks: (content.marks ?? []).map((m) => ({ start: m.start, end: m.end, kind: m.style ?? "highlight" })),
+        rubies: (content.rubies ?? []).map((r) => ({ start: r.start, end: r.end, reading: r.text })),
+        toggles: {
+          showMarks: options.showMarks,
+          showNote: options.showNote,
+          showChapter: options.showChapter,
+          showCover: options.showCover,
+          showBrand: options.showBrand,
+        },
+      },
+    };
+    setCustomRendering(true);
+    setCustomError(null);
+    void renderCardTemplateInSandbox(activeCustomTemplate, payload, controller.signal)
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        setCustomPreviewUrl(res.pngDataUrl);
+        setTruncated(res.truncated);
+        setCustomRendering(false);
+      })
+      .catch((err: unknown) => {
+        if (controller.signal.aborted) return;
+        setCustomError(err instanceof Error ? err.message : String(err));
+        setCustomRendering(false);
+      });
+    return () => controller.abort();
+  }, [activeCustomTemplate, activeCustomOptions, content, options, cover, coverTone]);
 
   const [copyImageFailed, setCopyImageFailed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -159,8 +265,16 @@ export function ShareSheet({ draft, book, surface, closing = false, onClose, onN
     try {
       const fileName = shareFileName(book.title);
       // 若预览帧仍在排队，导出 PNG 前同步冲刷最新画布，确保导出绝不为空或旧图。
-      if (action !== "copyText") asyncRendererRef.current?.flush();
-      const png = action === "copyText" ? null : await shareCardPng(canvasRef.current!);
+      if (action !== "copyText" && !activeCustomTemplate) asyncRendererRef.current?.flush();
+      let png: Blob | null = null;
+      if (action !== "copyText") {
+        if (activeCustomTemplate) {
+          if (!customPreviewUrl) throw new Error(customError || t("extensions.card.rendering"));
+          png = dataUrlToPngBlob(customPreviewUrl);
+        } else {
+          png = await shareCardPng(canvasRef.current!);
+        }
+      }
       switch (action) {
         case "copyText":
           await copyShareText(formatShareCitation(content, { showChapter: options.showChapter }));
@@ -229,8 +343,26 @@ export function ShareSheet({ draft, book, surface, closing = false, onClose, onN
           {view === "source" && availableRecent && <button className="share-recent ui-quiet-btn" type="button" title={t("share.ink.recent")} aria-label={t("share.ink.recent")} onClick={() => setRecall((n) => n + 1)}><HistoryBackIcon size={14} /><span>{t("share.ink.recent")}</span></button>}
         </div>
         <div hidden={view !== "proof"} ref={stageRef} className="share-stage scrollbar-hidden" data-long={long || undefined}>
-          <canvas ref={canvasRef} className="share-canvas" role="img" aria-label={t("share.preview")} width={1080} height={1440} />
+          {activeCustomTemplate ? (
+            customPreviewUrl ? (
+              <img src={customPreviewUrl} alt={t("share.preview")} className="share-canvas" />
+            ) : (
+              <div className="share-canvas" role="status" style={{ display: "grid", placeItems: "center", minHeight: 260, opacity: 0.72 }}>
+                {customRendering ? t("extensions.card.rendering") : ""}
+              </div>
+            )
+          ) : (
+            <canvas ref={canvasRef} className="share-canvas" role="img" aria-label={t("share.preview")} width={1080} height={1440} />
+          )}
         </div>
+        {customError && activeCustomTemplate && (
+          <div className="ext-card-error" role="alert">
+            <span>{t("extensions.card.failed", { reason: customError })}</span>
+            <button type="button" className="ui-btn" onClick={() => setCustomTemplateKey(null)}>
+              {t("extensions.card.fallback")}
+            </button>
+          </div>
+        )}
         {view === "source" && <ShareSourceFolio book={book} source={source} excerpt={excerpt} inks={inks} recent={recent} recall={recall}
           long={long} showMarks={options.showMarks} showNote={options.showNote} onRange={changeRange} onToggleNote={toggleNote}
           onInk={(selection, ink) => { setInks((current) => paintShareInk(current, selection, ink)); setRecent(selection); }} />}
@@ -238,7 +370,10 @@ export function ShareSheet({ draft, book, surface, closing = false, onClose, onN
       </div>
       <ShareControlsPanel options={options} book={book} accent={draft.accent} coverTone={coverTone} source={source} excerpt={excerpt}
         section={section} truncated={truncated} onSection={setSection} onOptions={changeOptions} onRange={changeRange}
-        onRestore={() => setRange(source.full)} onToggleNote={toggleNote} />
+        onRestore={() => setRange(source.full)} onToggleNote={toggleNote}
+        customTemplates={customTemplates} activeCustomTemplateKey={activeCustomTemplate?.key ?? null}
+        customOptionValues={activeCustomOptions} onSelectCustomTemplate={selectCustomTemplate}
+        onChangeCustomOption={changeCustomOption} />
       <footer className="share-actions">
         {actions.map((action, index) => <button key={action} type="button" disabled={busy} aria-label={actionsText[action]} title={actionsText[action]}
           className={`share-action${index === actions.length - 1 ? " is-primary" : ""}`} onClick={() => void run(action)}>

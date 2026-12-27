@@ -1,0 +1,26 @@
+{
+  "specVersion": 1,
+  "id": "selis.example.song-edition",
+  "name": "宋刻青墨主题",
+  "version": "1.0.0",
+  "author": "SeLis",
+  "description": "仿古籍宣纸与石青点缀的示例主题包，演示语义 CSS 变量、相对路径纸纹与高自由度样式覆盖。",
+  "contributes": {
+    "themes": [
+      {
+        "id": "song-ink",
+        "name": "宋刻青墨",
+        "colorScheme": "light",
+        "entry": "theme.css",
+        "preview": { "bg": "#f3eee2", "fg": "#1e2523", "accent": "#2c615d" }
+      }
+    ],
+    "readerStyles": [
+      {
+        "id": "song-prose",
+        "name": "宋刻书卷正文",
+        "entry": "reader.css"
+      }
+    ]
+  }
+}

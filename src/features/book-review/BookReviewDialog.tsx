@@ -37,6 +37,7 @@ import { InfoTip, Segmented, Select, Switch } from "../../ui/controls";
 import type { PlainMessageKey } from "../../ui/localization/core";
 import { nativeErrorText } from "../../ui/localization/nativeErrorText";
 import { useUiText } from "../../ui/localization/UiLanguageProvider";
+import { listActiveReviewPresets, useExtensionsState } from "../extensions";
 import { CloseIcon, DownloadIcon, PlusIcon, SearchIcon, ShareIcon, StarIcon, TrashIcon } from "../../ui/readerIcons";
 import { useDismissLayer } from "../../ui/useDismissLayer";
 import { bangumiErrorText } from "./bangumiErrors";
@@ -267,6 +268,20 @@ export function BookReviewDialog({
     setPresetId(id);
     setRadarEnabled(true);
     setDimensions(buildPresetDimensions(id));
+  };
+
+  const extState = useExtensionsState();
+  const customPresets = useMemo(() => listActiveReviewPresets(extState), [extState]);
+  const applyCustomPreset = (presetKey: string, dimNames: readonly string[]) => {
+    setPresetId(presetKey as ReviewPresetId);
+    setRadarEnabled(true);
+    setDimensions(
+      dimNames.slice(0, MAX_REVIEW_DIMENSIONS).map((label, idx) => ({
+        id: `ext-${idx + 1}`,
+        label,
+        score: 7,
+      })),
+    );
   };
 
   const updateDimensionScore = (id: string, score: number) => {
@@ -699,6 +714,17 @@ export function BookReviewDialog({
                         onClick={() => applyPreset(preset.id)}
                       >
                         {t(`bookReview.dimensions.preset.${preset.id}` as PlainMessageKey)}
+                      </button>
+                    ))}
+                    {customPresets.map((preset) => (
+                      <button
+                        key={preset.key}
+                        type="button"
+                        className={`book-review-chip${(presetId as string) === preset.key ? " is-active" : ""}`}
+                        title={preset.packName}
+                        onClick={() => applyCustomPreset(preset.key, preset.contribution.dimensions)}
+                      >
+                        {preset.contribution.name}
                       </button>
                     ))}
                   </div>
