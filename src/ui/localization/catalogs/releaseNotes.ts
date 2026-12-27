@@ -2,6 +2,12 @@ import { defineMessages } from "../defineMessages";
 
 /** Release note bullets, referenced by version in config/releaseNotes. */
 export const releaseNotes = defineMessages("releaseNotes", {
+  "releaseNotes.0.4.37.titlebarMinimalAndAccents": "精简并统一桌面端阅读顶栏（#72）：左侧「返回书架」与「导览」整合为与右侧同规格的无底衬纯图标双键组，移除冗余的顶栏中央进度胶囊以释放多标签页与拖拽空间；将导览、AI 助手与听书朗读激活态统一跟随主题强调色，并将全屏模式与常驻顶栏激活态统一为字色。",
+  "releaseNotes.0.4.37.ttsDynamicIslandTakeover": "重构桌面端「听书朗读」与底部灵动岛衔接体验（#72）：开启听书时底部进度灵动岛平滑退场，由磨砂玻璃听书灵动岛无缝接管底部居中位（彻底消除重叠），内置纯 GPU 三柱音频波形播放动画、切入／切出形变动画及全书阅读百分比提示。",
+  "releaseNotes.0.4.37.footerTruncationAndClickCollapse": "修复阅读页脚进度显示的两处问题（#72）：修正桌面端未悬停时页脚进度文本在宽度充足下被提前截断省略的布局缺陷；区分鼠标点击与键盘 Tab 聚焦，修复点击切换进度显示方式（百分比／剩余页数／剩余字数）后鼠标移开灵动岛卡住不自动收回的问题。",
+  "releaseNotes.0.4.37.crossChapterSpreadBookmark": "修复双页跨章节拼接屏（同时显示两个 XHTML 页面）下创建书签后翻页或重开书籍时，顶栏书签按钮未点亮激活态的问题（#72）：分页模式统一依据实际屏上双页书签计算，并在伴随章预加载落位后自动同步刷新按钮状态。",
+  "releaseNotes.0.4.37.singleBookResumeWidth": "修复书库仅有一本书时，宽屏书架顶部「继续阅读」条被异常截短的问题（#72）：现与上下书架栏满宽对齐，同时保持内部进度条克制比例。",
+
   "releaseNotes.0.4.36.ttsReadAloud": "新增「听书朗读」功能：支持系统原生语音（Windows WinRT、Android 原生语音与锁屏媒体控制后台续播、Linux spd-say）与 OpenAI 兼容在线语音接口（/v1/audio/speech 及自定义端点）；提供正文实时同步高亮、日语注音三档规则（自动／仅底字／读注音）、脚注与上标自动跳过、自动跳过纯图空章、定时关闭、悬浮播放条与全屏「专注听书」滚动视图。",
   "releaseNotes.0.4.36.bookReviewAndBangumi": "新增「书籍评分与书评」、「书评分享卡」与可选 Bangumi 同步：支持 1–10 分评分、3–6 轴自定义多维雷达图（内置小说／轻小说／社科／漫画预设）、长短评、精选摘录与 #标签，并完整纳入便携存档、局域网互传与 WebDAV 同步；支持一键生成 3 款风格 × 4 种比例的 1080px 书评分享图；可在设置中凭 Access Token（仅存系统凭证库）关联 Bangumi 条目并双向拉取／推送收藏状态、评分与短评。",
   "releaseNotes.0.4.36.wideShelfAndSplitSettings": "重设计平板与桌面端的「双栏分屏设置」与宽屏书架顶栏：设置页改为左侧导航与居中限宽详情栏，告别超宽拉伸；统一宽屏书架顶栏与紧凑「继续阅读／更多在读」续读条，优化深色主题主按钮文字对比度（WCAG AA）及手机／平板弹窗与分享页布局。",
