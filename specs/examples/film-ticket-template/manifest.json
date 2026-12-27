@@ -1,0 +1,28 @@
+{
+  "specVersion": 1,
+  "id": "selis.example.film-ticket",
+  "name": "胶片票根模板示例",
+  "version": "1.0.0",
+  "author": "SeLis Team",
+  "description": "纯 HTML + CSS（零 Canvas）实现的电影票根风格书评/摘录卡模板，支持 3:4 / 1:1 / 9:16 / 自适应长图与自定义选项。",
+  "contributes": {
+    "cardTemplates": [
+      {
+        "id": "film-ticket",
+        "name": "胶片票根",
+        "kinds": ["review", "excerpt"],
+        "entry": "card.html",
+        "preview": {
+          "bg": "#141a24",
+          "fg": "#efe8da",
+          "accent": "#d9822b"
+        },
+        "options": [
+          { "key": "ticketAccent", "label": "票根主色", "type": "color", "default": "#d9822b" },
+          { "key": "watermarkText", "label": "副标题水印", "type": "text", "default": "MIDNIGHT · NO. 01" },
+          { "key": "showPerforation", "label": "显示胶片锯齿边", "type": "boolean", "default": true }
+        ]
+      }
+    ]
+  }
+}

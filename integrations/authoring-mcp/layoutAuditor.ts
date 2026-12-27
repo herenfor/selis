@@ -4,6 +4,7 @@
  * Boots a reusable ephemeral HTTP server serving SeLis's built frontend (`dist/core`)
  * and a single headless Playwright Chromium instance for the lifetime of the MCP
  * session, allowing upstream EPUB/translation/repair Agents to:
+ * - Verify environment readiness via `healthCheck()`;
  * - Run true layout geometry & WCAG dark-mode contrast audits inside SeLis's real paginator;
  * - Capture real PNG page previews returned directly to multimodal Agents.
  */
@@ -11,7 +12,7 @@ import { createServer, type Server } from "node:http";
 import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { extname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
-import { chromium, type Browser } from "playwright";
+import { chromium, type Browser, type Page } from "playwright";
 
 export type ViewportPreset = "phone" | "tablet-spread" | "desktop-spread";
 export type ReaderThemePreset = "light" | "sepia" | "gray" | "night";
@@ -33,6 +34,7 @@ export interface LayoutAuditReport {
   readonly mode: ReaderModePreset;
   readonly chapterIndex: number;
   readonly pageNumber: number;
+  readonly pageCount: number | null;
   readonly footerLabel: string;
   readonly ok: boolean;
   readonly metrics: {
@@ -41,6 +43,7 @@ export interface LayoutAuditReport {
     readonly brokenImages: number;
     readonly brokenImageSrcs: readonly string[];
     readonly lowContrastSamples: readonly { readonly text: string; readonly color: string; readonly background: string; readonly ratio: number }[];
+    readonly brightBoxesInDarkTheme: readonly { readonly tag: string; readonly text: string; readonly background: string }[];
     readonly isBlankPage: boolean;
     readonly loadedFonts: readonly string[];
   };
@@ -57,7 +60,17 @@ export interface PagePreviewResult {
   readonly mode: ReaderModePreset;
   readonly chapterIndex: number;
   readonly pageNumber: number;
+  readonly pageCount: number | null;
   readonly footerLabel: string;
+}
+
+export interface HealthCheckReport {
+  readonly ok: boolean;
+  readonly distCoreDir: string;
+  readonly distCoreBuilt: boolean;
+  readonly chromiumExecutable: string | null;
+  readonly chromiumAvailable: boolean;
+  readonly hints: readonly string[];
 }
 
 const VIEWPORTS: Record<ViewportPreset, { width: number; height: number; defaultMode: ReaderModePreset; mobile: boolean }> = {
@@ -87,6 +100,13 @@ const THEME_BUTTON_LABELS: Record<ReaderThemePreset, RegExp> = {
   night: /暗夜|Night/i,
 };
 
+function parsePageCount(footerLabel: string): number | null {
+  const match = /\b\d+\s*\/\s*(\d+)\b/.exec(footerLabel);
+  if (!match) return null;
+  const total = Number(match[1]);
+  return Number.isFinite(total) && total > 0 ? total : null;
+}
+
 export class SeLisLayoutSession {
   private readonly distDir: string;
   private server: Server | null = null;
@@ -95,6 +115,35 @@ export class SeLisLayoutSession {
 
   constructor(repoRoot: string) {
     this.distDir = resolve(repoRoot, "dist/core");
+  }
+
+  healthCheck(): HealthCheckReport {
+    const distCoreBuilt = existsSync(join(this.distDir, "index.html"));
+    let chromiumExecutable: string | null = null;
+    let chromiumAvailable = false;
+    try {
+      const exe = chromium.executablePath();
+      chromiumExecutable = exe || null;
+      chromiumAvailable = Boolean(exe && existsSync(exe));
+    } catch {
+      chromiumExecutable = null;
+      chromiumAvailable = false;
+    }
+    const hints: string[] = [];
+    if (!distCoreBuilt) {
+      hints.push('Run "pnpm build:core" in the SeLis repository root to build dist/core before using audit_layout or render_page_preview.');
+    }
+    if (!chromiumAvailable) {
+      hints.push('Playwright Chromium binary not found. Run "pnpm exec playwright install chromium".');
+    }
+    return {
+      ok: distCoreBuilt && chromiumAvailable,
+      distCoreDir: this.distDir,
+      distCoreBuilt,
+      chromiumExecutable,
+      chromiumAvailable,
+      hints,
+    };
   }
 
   private async ensureReady(): Promise<void> {
@@ -143,7 +192,42 @@ export class SeLisLayoutSession {
     }
   }
 
+  private async collectFailureDiagnostics(
+    page: Page,
+    consoleErrors: readonly string[],
+    httpErrors: readonly string[],
+  ): Promise<string> {
+    let url = "";
+    let domSummary = "";
+    try {
+      url = page.url();
+      domSummary = (await page.evaluate(`(() => {
+        const cards = document.querySelectorAll(".shelf-card").length;
+        const iframes = document.querySelectorAll("iframe").length;
+        const alerts = Array.from(document.querySelectorAll('[role="alert"], [role="status"]'))
+          .map(e => (e.textContent || "").trim())
+          .filter(Boolean)
+          .slice(0, 4);
+        const body = (document.body?.innerText || "").replace(/\\s+/g, " ").trim().slice(0, 220);
+        return JSON.stringify({ shelfCards: cards, iframes, alerts, bodySample: body });
+      })()`)) as string;
+    } catch {
+      domSummary = "(page closed or inaccessible)";
+    }
+    const parts = [
+      `url=${url}`,
+      `dom=${domSummary}`,
+      consoleErrors.length ? `consoleErrors=${JSON.stringify(consoleErrors.slice(0, 6))}` : "consoleErrors=[]",
+      httpErrors.length ? `httpErrors=${JSON.stringify(httpErrors.slice(0, 6))}` : "httpErrors=[]",
+    ];
+    return parts.join(" | ");
+  }
+
   private async openInReader(opts: LayoutAuditOptions) {
+    const absEpub = resolve(opts.epubPath);
+    if (!existsSync(absEpub)) {
+      throw new Error(`EPUB file not found: ${absEpub}`);
+    }
     await this.ensureReady();
     const preset: ViewportPreset = opts.viewport ?? "desktop-spread";
     const vp = VIEWPORTS[preset] ?? VIEWPORTS["desktop-spread"];
@@ -161,92 +245,118 @@ export class SeLisLayoutSession {
     });
 
     const page = await ctx.newPage();
-    await page.goto(`http://127.0.0.1:${this.port}/`, { waitUntil: "networkidle" });
-    await page.waitForTimeout(350);
+    const consoleErrors: string[] = [];
+    const httpErrors: string[] = [];
+    page.on("console", (m) => {
+      if (m.type() === "error") consoleErrors.push(m.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(`pageerror: ${err.message}`));
+    page.on("response", (res) => {
+      if (res.status() >= 400) httpErrors.push(`${res.status()} ${res.url()}`);
+    });
 
-    // Dismiss What's New dialog if shown
-    const wn = page.locator(".whats-new-layer button").first();
-    if (await wn.count()) await wn.click().catch(() => undefined);
-    await page.waitForTimeout(150);
-
-    // Import target EPUB
-    await page.locator('input[type="file"]').first().setInputFiles(resolve(opts.epubPath));
-    await page.waitForSelector(".shelf-card", { timeout: 25000 });
-    await page.waitForTimeout(500);
-
-    // Open book
-    await page.locator(".shelf-card").first().click();
-    await page.waitForSelector("iframe", { timeout: 20000 });
-    await page.waitForTimeout(900);
-
-    // Apply theme & reading mode via Aa panel (or settings) cleanly
-    if (vp.mobile) {
-      await page.touchscreen.tap(Math.round(vp.width / 2), Math.round(vp.height / 2));
+    try {
+      await page.goto(`http://127.0.0.1:${this.port}/`, { waitUntil: "networkidle" });
       await page.waitForTimeout(350);
-      const aaBtn = page.locator("button").filter({ hasText: /排版|Aa/ }).last();
-      if (await aaBtn.count()) {
-        await aaBtn.click();
-        await page.waitForTimeout(350);
-      }
-    } else {
-      await page.mouse.move(Math.round(vp.width / 2), 10);
-      await page.waitForTimeout(300);
-      const aaBtn = page.locator(".titlebar-appearance-btn, button:has(.titlebar-aa-text)").first();
-      if (await aaBtn.count()) {
-        await aaBtn.click();
-        await page.waitForTimeout(350);
-      }
-    }
 
-    const themeBtn = page.locator(".aa-popover button").filter({ hasText: THEME_BUTTON_LABELS[theme] }).first();
-    if (await themeBtn.count()) {
-      await themeBtn.click();
-      await page.waitForTimeout(250);
-    }
-    if (!vp.mobile) {
-      const modeBtn = page.locator(".aa-popover button").filter({ hasText: mode === "spread" ? /^双页$/ : /^单页$/ }).first();
-      if (await modeBtn.count()) {
-        await modeBtn.click();
-        await page.waitForTimeout(300);
-      }
-    }
-    await page.keyboard.press("Escape");
-    await page.waitForTimeout(300);
+      // Dismiss What's New dialog if shown
+      const wn = page.locator(".whats-new-layer button").first();
+      if (await wn.count()) await wn.click().catch(() => undefined);
+      await page.waitForTimeout(150);
 
-    // Jump to requested chapter via TOC if chapterIndex > 0
-    if (chapterIndex > 0) {
+      // Explicitly target the book file importer (accept includes ".epub"),
+      // avoiding any other file input (such as extension pack .zip inputs).
+      const bookInput = page.locator('input[type="file"][accept*=".epub"]').first();
+      await bookInput.waitFor({ state: "attached", timeout: 10000 });
+      await bookInput.setInputFiles(absEpub);
+      await page.waitForSelector(".shelf-card", { timeout: 25000 });
+      await page.waitForTimeout(500);
+
+      // Open book
+      await page.locator(".shelf-card").first().click();
+      await page.waitForSelector("iframe", { timeout: 20000 });
+      await page.waitForTimeout(900);
+
+      // Apply theme & reading mode via Aa popover cleanly
       if (vp.mobile) {
-        const tocBtn = page.locator("button").filter({ hasText: /导览|目录/ }).first();
-        if (await tocBtn.count()) await tocBtn.click();
+        await page.touchscreen.tap(Math.round(vp.width / 2), Math.round(vp.height / 2));
+        await page.waitForTimeout(380);
+        const aaBtn = page.locator("button").filter({ hasText: /排版|Aa|外观/ }).last();
+        if (await aaBtn.count()) {
+          await aaBtn.click();
+          await page.waitForTimeout(380);
+        }
       } else {
         await page.mouse.move(Math.round(vp.width / 2), 10);
-        await page.waitForTimeout(200);
-        await page.locator(".titlebar-toc-btn").first().click();
+        await page.waitForTimeout(300);
+        const aaBtn = page.locator(".titlebar-appearance-btn, button:has(.titlebar-aa-text)").first();
+        if (await aaBtn.count()) {
+          await aaBtn.click();
+          await page.waitForTimeout(350);
+        }
       }
-      await page.waitForTimeout(350);
-      const tocItems = page.locator(".sidebar-drawer .sidebar-toc-item:not(.disabled)");
-      const count = await tocItems.count();
-      if (count > 0) {
-        await tocItems.nth(Math.min(chapterIndex, count - 1)).click();
-        await page.waitForTimeout(700);
+
+      const themeBtn = page.locator(".aa-popover:not(.is-warm) button").filter({ hasText: THEME_BUTTON_LABELS[theme] }).first();
+      if (await themeBtn.count()) {
+        await themeBtn.click();
+        await page.waitForTimeout(300);
+      }
+      if (!vp.mobile) {
+        const modeBtn = page.locator(".aa-popover:not(.is-warm) button").filter({ hasText: mode === "spread" ? /^双页$/ : /^单页$/ }).first();
+        if (await modeBtn.count()) {
+          await modeBtn.click();
+          await page.waitForTimeout(320);
+        }
       }
       await page.keyboard.press("Escape");
-      await page.waitForTimeout(300);
-    }
-
-    // Turn to requested page (> 1)
-    for (let p = 1; p < pageNumber; p++) {
-      await page.keyboard.press("ArrowRight");
       await page.waitForTimeout(320);
-    }
 
-    // Move cursor to neutral spot so hover chrome settles
-    if (!vp.mobile) {
-      await page.mouse.move(24, Math.round(vp.height / 2));
-    }
-    await page.waitForTimeout(450);
+      // Jump to requested chapter via TOC if chapterIndex > 0
+      if (chapterIndex > 0) {
+        if (vp.mobile) {
+          const tocBtn = page.locator("button").filter({ hasText: /导览|目录/ }).first();
+          if (await tocBtn.count()) await tocBtn.click();
+        } else {
+          await page.mouse.move(Math.round(vp.width / 2), 10);
+          await page.waitForTimeout(200);
+          await page.locator(".titlebar-toc-btn").first().click();
+        }
+        await page.waitForTimeout(350);
+        const tocItems = page.locator(".sidebar-drawer .sidebar-toc-item:not(.disabled)");
+        const count = await tocItems.count();
+        if (count > 0) {
+          await tocItems.nth(Math.min(chapterIndex, count - 1)).click();
+          await page.waitForTimeout(700);
+        }
+        await page.keyboard.press("Escape");
+        await page.waitForTimeout(300);
+      }
 
-    return { ctx, page, preset, vp, theme, mode, chapterIndex, pageNumber };
+      // Turn to requested page (> 1)
+      for (let p = 1; p < pageNumber; p++) {
+        await page.keyboard.press("ArrowRight");
+        await page.waitForTimeout(320);
+      }
+
+      // Move cursor / dismiss mobile chrome so preview captures clean reading canvas
+      if (vp.mobile) {
+        const toolsVisible = await page.evaluate(() => document.querySelector(".app")?.getAttribute("data-tools-visible"));
+        if (toolsVisible === "true") {
+          await page.touchscreen.tap(Math.round(vp.width / 2), Math.round(vp.height / 2));
+          await page.waitForTimeout(300);
+        }
+      } else {
+        await page.mouse.move(24, Math.round(vp.height / 2));
+      }
+      await page.waitForTimeout(450);
+
+      return { ctx, page, preset, vp, theme, mode, chapterIndex, pageNumber };
+    } catch (err) {
+      const diag = await this.collectFailureDiagnostics(page, consoleErrors, httpErrors);
+      await ctx.close().catch(() => undefined);
+      const baseMsg = err instanceof Error ? err.message : String(err);
+      throw new Error(`Failed to open EPUB in SeLis reader (${opts.epubPath}): ${baseMsg}\nDiagnostics: ${diag}`);
+    }
   }
 
   async auditLayout(opts: LayoutAuditOptions): Promise<LayoutAuditReport> {
@@ -278,6 +388,7 @@ export class SeLisLayoutSession {
             brokenImages: 0,
             brokenImageSrcs: [],
             lowContrastSamples: [],
+            brightBoxesInDarkTheme: [],
             isBlankPage: true,
             loadedFonts: [],
           };
@@ -328,19 +439,38 @@ export class SeLisLayoutSession {
             if (bg && bg[3] > 0.1) return [bg[0], bg[1], bg[2]];
             cur = cur.parentElement;
           }
-          const outerBg = parseRgb(getComputedStyle(document.body).backgroundColor);
-          return outerBg ? [outerBg[0], outerBg[1], outerBg[2]] : [255, 255, 255];
+          const outerCandidates = [
+            document.querySelector(".reader-stage"),
+            document.querySelector(".app"),
+            document.body,
+          ];
+          for (const cand of outerCandidates) {
+            if (!cand) continue;
+            const bg = parseRgb(getComputedStyle(cand).backgroundColor);
+            if (bg && bg[3] > 0.1) return [bg[0], bg[1], bg[2]];
+          }
+          return [255, 255, 255];
         }
 
+        const isDarkTheme = ${JSON.stringify(theme === "night" || theme === "gray")};
         const lowContrastSamples = [];
+        const brightBoxesInDarkTheme = [];
         let visibleTextLen = 0;
-        for (const el of Array.from(bestDoc.querySelectorAll("p, h1, h2, h3, li, blockquote"))) {
+        for (const el of Array.from(bestDoc.querySelectorAll("p, h1, h2, h3, li, blockquote, td, th"))) {
           const txt = (el.textContent || "").trim();
           if (!txt) continue;
           const r = el.getBoundingClientRect();
           if (r.width <= 0 || r.height <= 0) continue;
           visibleTextLen += txt.length;
           const fg = parseRgb(win.getComputedStyle(el).color);
+          const ownBg = parseRgb(win.getComputedStyle(el).backgroundColor);
+          if (isDarkTheme && ownBg && ownBg[3] > 0.3 && lum(ownBg[0], ownBg[1], ownBg[2]) > 0.72 && brightBoxesInDarkTheme.length < 6) {
+            brightBoxesInDarkTheme.push({
+              tag: el.tagName.toLowerCase(),
+              text: txt.slice(0, 40),
+              background: "rgb(" + ownBg[0] + "," + ownBg[1] + "," + ownBg[2] + ")",
+            });
+          }
           const bg = effectiveBg(el);
           if (fg) {
             const ratio = Math.round(contrast([fg[0], fg[1], fg[2]], bg) * 100) / 100;
@@ -370,6 +500,7 @@ export class SeLisLayoutSession {
           brokenImages: brokenImageSrcs.length,
           brokenImageSrcs: brokenImageSrcs,
           lowContrastSamples: lowContrastSamples,
+          brightBoxesInDarkTheme: brightBoxesInDarkTheme,
           isBlankPage: visibleTextLen === 0 && !hasVisibleImages,
           loadedFonts: Array.from(new Set(loadedFonts)),
         };
@@ -379,6 +510,7 @@ export class SeLisLayoutSession {
         metrics.overflowingElements === 0 &&
         metrics.brokenImages === 0 &&
         metrics.lowContrastSamples.length === 0 &&
+        metrics.brightBoxesInDarkTheme.length === 0 &&
         !metrics.isBlankPage;
 
       return {
@@ -388,6 +520,7 @@ export class SeLisLayoutSession {
         mode,
         chapterIndex,
         pageNumber,
+        pageCount: parsePageCount(footerLabel),
         footerLabel,
         ok,
         metrics,
@@ -421,6 +554,7 @@ export class SeLisLayoutSession {
         mode,
         chapterIndex,
         pageNumber,
+        pageCount: parsePageCount(footerLabel),
         footerLabel,
       };
     } finally {

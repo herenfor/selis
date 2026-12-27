@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>胶片票根 · SeLis 纯 HTML/CSS 卡片示例</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 1080px;
+      background: #090c12;
+      color: #efe8da;
+      font-family: "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    .frame {
+      width: 1080px;
+      background: #090c12;
+      color: #efe8da;
+      padding: 44px 34px;
+      display: flex;
+      align-items: stretch;
+      gap: 20px;
+    }
+    .rail {
+      width: 22px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      align-items: center;
+      padding: 18px 0;
+      flex-shrink: 0;
+    }
+    .hole {
+      width: 16px;
+      height: 24px;
+      border-radius: 5px;
+      background: #171d29;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .ticket {
+      flex: 1;
+      min-width: 0;
+      background: #141a24;
+      border: 1px solid rgba(239, 232, 218, 0.14);
+      border-radius: 16px;
+      padding: 46px 52px 40px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 28px;
+    }
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding-bottom: 18px;
+      border-bottom: 1px solid rgba(239, 232, 218, 0.12);
+    }
+    .kicker {
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+    }
+    .watermark {
+      font-family: ui-monospace, Menlo, Consolas, monospace;
+      font-size: 16px;
+      letter-spacing: 0.14em;
+      color: rgba(239, 232, 218, 0.56);
+    }
+    .hero {
+      display: flex;
+      gap: 28px;
+      align-items: flex-start;
+    }
+    .cover {
+      width: 142px;
+      height: 198px;
+      border-radius: 8px;
+      object-fit: cover;
+      border: 1px solid rgba(239, 232, 218, 0.18);
+      flex-shrink: 0;
+    }
+    .book-title {
+      font-family: "Noto Serif CJK SC", "Songti SC", "STSong", Georgia, serif;
+      font-size: 40px;
+      line-height: 1.28;
+      font-weight: 700;
+      color: #f7f1e5;
+      margin-bottom: 12px;
+    }
+    .book-meta {
+      font-size: 21px;
+      color: #9ba5b8;
+      line-height: 1.5;
+    }
+    .score-bar {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      padding: 18px 24px;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.035);
+      border: 1px solid rgba(239, 232, 218, 0.09);
+    }
+    .score-val {
+      font-family: ui-monospace, Menlo, Consolas, monospace;
+      font-size: 44px;
+      font-weight: 800;
+      line-height: 1;
+    }
+    .score-max { font-size: 20px; color: #8f99ad; }
+    .verdict {
+      margin-left: auto;
+      padding: 6px 14px;
+      border-radius: 999px;
+      border: 1px solid;
+      font-size: 19px;
+      font-weight: 600;
+    }
+    .dims {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px 26px;
+      padding: 18px 22px;
+      border-radius: 12px;
+      background: rgba(9, 12, 18, 0.45);
+      border: 1px solid rgba(239, 232, 218, 0.08);
+    }
+    .dim-row { display: flex; align-items: center; gap: 12px; }
+    .dim-name { width: 84px; font-size: 19px; color: #c8c2b6; flex-shrink: 0; }
+    .dim-track { flex: 1; height: 8px; border-radius: 999px; background: rgba(239, 232, 218, 0.12); overflow: hidden; }
+    .dim-fill { height: 100%; border-radius: 999px; }
+    .dim-num { width: 28px; text-align: right; font-family: ui-monospace, Menlo, monospace; font-size: 18px; }
+    .body-text {
+      font-family: "Noto Serif CJK SC", "Songti SC", "STSong", Georgia, serif;
+      font-size: 29px;
+      line-height: 1.74;
+      color: #ede6d8;
+      word-break: break-word;
+    }
+    .quote {
+      border-left: 4px solid;
+      padding: 6px 0 6px 20px;
+      font-family: "Noto Serif CJK SC", "Songti SC", Georgia, serif;
+      font-size: 24px;
+      line-height: 1.62;
+      color: #a9b2c4;
+    }
+    .tear {
+      border-top: 2px dashed rgba(239, 232, 218, 0.24);
+      margin: 4px 0;
+    }
+    .tags { display: flex; flex-wrap: wrap; gap: 10px; }
+    .tag {
+      padding: 6px 14px;
+      border-radius: 999px;
+      border: 1px solid;
+      font-size: 18px;
+      font-weight: 600;
+    }
+    .footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-family: ui-monospace, Menlo, monospace;
+      font-size: 17px;
+      color: #8f99ad;
+    }
+  </style>
+</head>
+<body>
+  <div id="card"></div>
+  <script>
+    function esc(s) {
+      return String(s ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function railHtml(count) {
+      return '<div class="rail">' + '<div class="hole"></div>'.repeat(count) + "</div>";
+    }
+
+    window.SeLisCard.onData(async (payload) => {
+      const opts = payload.customOptions || {};
+      const accent = /^#[0-9a-f]{3,8}$/i.test(String(opts.ticketAccent || "")) ? opts.ticketAccent : "#d9822b";
+      const watermark = String(opts.watermarkText || "MIDNIGHT · NO. 01");
+      const showPerforation = opts.showPerforation !== false;
+      const isLong = payload.ratio === "long" || payload.height == null;
+      const isReview = payload.kind === "review" && Boolean(payload.review);
+      const book = payload.book || {};
+      const rv = payload.review || {};
+      const ex = payload.excerpt || {};
+      const toggles = isReview ? (rv.toggles || {}) : (ex.toggles || {});
+
+      const meta = [book.author, book.chapter, book.readingTimeLabel, book.dateLabel].filter(Boolean).map(esc).join(" · ");
+      const cover = toggles.showCover !== false && book.coverDataUrl
+        ? `<img class="cover" src="${esc(book.coverDataUrl)}" alt="" />`
+        : "";
+
+      let mainHtml = "";
+      let tagsHtml = "";
+      if (isReview) {
+        const score = Number(rv.rating || 0);
+        const dims = toggles.showRadar && rv.radarEnabled && Array.isArray(rv.dimensions)
+          ? `<div class="dims">${rv.dimensions.slice(0, 6).map((d) => `
+              <div class="dim-row">
+                <span class="dim-name">${esc(d.label)}</span>
+                <div class="dim-track"><div class="dim-fill" style="width:${Math.min(100, Math.max(0, Number(d.score) * 10))}%;background:${accent};"></div></div>
+                <span class="dim-num">${esc(d.score)}</span>
+              </div>`).join("")}</div>`
+          : "";
+        const quote = toggles.showQuote && rv.quote
+          ? `<blockquote class="quote" style="border-left-color:${accent};">「${esc(rv.quote)}」</blockquote>`
+          : "";
+        mainHtml = `
+          <div class="score-bar">
+            <span class="score-val" style="color:${accent};">${score.toFixed(1)}</span>
+            <span class="score-max">/ 10</span>
+            ${rv.verdictLabel ? `<span class="verdict" style="color:${accent};border-color:${accent};">${esc(rv.verdictLabel)}</span>` : ""}
+          </div>
+          ${dims}
+          ${rv.comment ? `<div class="body-text">${esc(rv.comment).replace(/\n/g, "<br/>")}</div>` : ""}
+          ${quote}
+        `;
+        if (toggles.showTags && Array.isArray(rv.tags) && rv.tags.length) {
+          tagsHtml = `<div class="tags">${rv.tags.slice(0, 6).map((t) => `<span class="tag" style="color:${accent};border-color:${accent};"># ${esc(t)}</span>`).join("")}</div>`;
+        }
+      } else {
+        const notes = toggles.showNote !== false && Array.isArray(ex.notes) && ex.notes.length
+          ? `<blockquote class="quote" style="border-left-color:${accent};">${esc(ex.notes.join("\n")).replace(/\n/g, "<br/>")}</blockquote>`
+          : "";
+        mainHtml = `
+          <div class="body-text">${esc(ex.quote || "").replace(/\n/g, "<br/>")}</div>
+          ${notes}
+        `;
+      }
+
+      const card = document.getElementById("card");
+      card.style.width = payload.width + "px";
+      card.style.height = isLong ? "auto" : payload.height + "px";
+      const rail = showPerforation ? railHtml(isLong ? 16 : 20) : "";
+
+      card.innerHTML = `
+        <div class="frame" style="${isLong ? "min-height:920px;" : `height:${payload.height}px;`}">
+          ${rail}
+          <div class="ticket">
+            <div style="display:flex;flex-direction:column;gap:26px;">
+              <div class="header">
+                <span class="kicker" style="color:${accent};">${isReview ? "CINEMA REVIEW STUB" : "EXCERPT STUB"}</span>
+                <span class="watermark">${esc(watermark)}</span>
+              </div>
+              <div class="hero">
+                ${cover}
+                <div>
+                  <h1 class="book-title">《${esc(book.title || "未命名")}》</h1>
+                  <div class="book-meta">${meta || "SeLis 私人书影"}</div>
+                </div>
+              </div>
+              ${mainHtml}
+            </div>
+            <div style="display:flex;flex-direction:column;gap:18px;">
+              ${showPerforation ? '<div class="tear"></div>' : ""}
+              ${tagsHtml}
+              <div class="footer">
+                <span>${isLong ? "LONG REEL" : esc(payload.ratio) + " PRINT"}</span>
+                ${toggles.showBrand !== false ? "<span>SeLis · 胶片书签</span>" : ""}
+              </div>
+            </div>
+          </div>
+          ${rail}
+        </div>
+      `;
+
+      // emitDom 自动等待 <img> 解码、合并 <head> 样式，并在长图模式自动测算高度
+      await window.SeLisCard.emitDom(card, isLong ? { width: payload.width } : { width: payload.width, height: payload.height });
+    });
+  </script>
+</body>
+</html>

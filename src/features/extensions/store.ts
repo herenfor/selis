@@ -21,6 +21,8 @@ const DB_NAME = "selis-extensions-v1";
 const DB_STORE = "packs";
 const SAFE_MODE_KEY = "selis.extensions.safeMode.v1";
 const ACTIVE_THEME_KEY = "selis.extensions.activeTheme.v1";
+const CARD_TEMPLATE_KEY_PREFIX = "selis.extensions.cardTemplate.v1.";
+const CARD_OPTIONS_KEY = "selis.extensions.cardOptions.v1";
 
 export interface ExtensionsSnapshot {
   readonly hydrated: boolean;
@@ -199,6 +201,71 @@ export function defaultCardCustomOptions(template: ResolvedCardTemplate): CardCu
   return out;
 }
 
+export function loadSelectedCardTemplateKey(kind: CardTemplateKind): string | null {
+  const raw = readLocalFlag(`${CARD_TEMPLATE_KEY_PREFIX}${kind}`);
+  return raw && raw.trim().length > 0 ? raw.trim() : null;
+}
+
+export function saveSelectedCardTemplateKey(kind: CardTemplateKind, key: string | null): void {
+  const normalized = key?.trim() || null;
+  writeLocalFlag(`${CARD_TEMPLATE_KEY_PREFIX}${kind}`, normalized);
+}
+
+export function loadAllCardCustomOptionValues(): Record<string, CardCustomOptionValues> {
+  const raw = readLocalFlag(CARD_OPTIONS_KEY);
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const out: Record<string, CardCustomOptionValues> = {};
+    for (const [tplKey, entry] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+      const clean: CardCustomOptionValues = {};
+      for (const [k, v] of Object.entries(entry as Record<string, unknown>)) {
+        if (typeof v === "string" || typeof v === "boolean" || typeof v === "number") {
+          clean[k] = v;
+        }
+      }
+      out[tplKey] = clean;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function saveCardCustomOptionValues(templateKey: string, values: CardCustomOptionValues): void {
+  if (!templateKey) return;
+  const all = loadAllCardCustomOptionValues();
+  all[templateKey] = values;
+  try {
+    writeLocalFlag(CARD_OPTIONS_KEY, JSON.stringify(all));
+  } catch {
+    /* ignore */
+  }
+}
+
+function pruneSavedCardPreferencesForPack(packId: string): void {
+  const prefix = `${packId}::`;
+  for (const kind of ["review", "excerpt"] as const) {
+    const saved = loadSelectedCardTemplateKey(kind);
+    if (saved && saved.startsWith(prefix)) {
+      saveSelectedCardTemplateKey(kind, null);
+    }
+  }
+  const all = loadAllCardCustomOptionValues();
+  let changed = false;
+  for (const key of Object.keys(all)) {
+    if (key.startsWith(prefix)) {
+      delete all[key];
+      changed = true;
+    }
+  }
+  if (changed) {
+    writeLocalFlag(CARD_OPTIONS_KEY, Object.keys(all).length ? JSON.stringify(all) : null);
+  }
+}
+
 // --- IndexedDB storage helpers (graceful in-memory fallback when IDB unavailable, e.g. Node unit tests) ---
 
 function openExtensionsDb(): Promise<IDBDatabase | null> {
@@ -332,6 +399,7 @@ export async function removeExtension(packId: string): Promise<void> {
     nextThemeKey = null;
     writeLocalFlag(ACTIVE_THEME_KEY, null);
   }
+  pruneSavedCardPreferencesForPack(packId);
   setState({ ...state, packs: nextPacks, activeThemeKey: nextThemeKey });
 }
 

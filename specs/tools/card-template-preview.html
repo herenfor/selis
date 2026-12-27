@@ -1,0 +1,381 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>SeLis 分享卡模板本地预览工作台（Extension Pack v1）</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif;
+      background: #12151c;
+      color: #e8ecf4;
+      display: grid;
+      grid-template-columns: 380px 1fr;
+    }
+    aside {
+      padding: 18px;
+      border-right: 1px solid rgba(255, 255, 255, 0.1);
+      background: #171b24;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      overflow-y: auto;
+      max-height: 100vh;
+    }
+    h1 { margin: 0; font-size: 16px; }
+    p.hint { margin: 0; font-size: 12px; color: #96a0b4; line-height: 1.5; }
+    label { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: #c4ccdc; }
+    select, textarea, input[type="file"], button {
+      font: inherit;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: #0e1118;
+      color: #e8ecf4;
+      padding: 8px 10px;
+    }
+    textarea { min-height: 110px; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; resize: vertical; }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .actions { display: flex; gap: 8px; }
+    button { cursor: pointer; font-weight: 600; }
+    button.primary { background: #3b82f6; border-color: #3b82f6; color: #fff; flex: 1; }
+    main {
+      padding: 24px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+      overflow: auto;
+      max-height: 100vh;
+    }
+    .meta-bar {
+      width: 100%;
+      max-width: 720px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12px;
+      color: #96a0b4;
+    }
+    .preview-box {
+      background: #0b0e14;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 12px;
+      padding: 16px;
+      max-width: 100%;
+    }
+    #preview-img {
+      display: block;
+      max-width: min(520px, 100%);
+      height: auto;
+      border-radius: 6px;
+    }
+    .err {
+      width: 100%;
+      max-width: 720px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: rgba(239, 68, 68, 0.15);
+      border: 1px solid rgba(239, 68, 68, 0.45);
+      color: #fca5a5;
+      font-size: 12px;
+      white-space: pre-wrap;
+      display: none;
+    }
+  </style>
+</head>
+<body>
+  <aside>
+    <h1>SeLis 分享卡本地调试工作台</h1>
+    <p class="hint">使用与 SeLis 宿主完全一致的沙盒 <code>&lt;iframe sandbox="allow-scripts"&gt;</code> + <code>window.SeLisCard</code> 桥接（含 <code>emitDom</code> / <code>emitCanvas</code> / <code>emitSvg</code>），无需打包即可秒看导出 PNG 效果。</p>
+
+    <label>
+      加载本地模板 HTML（如 <code>card.html</code>）
+      <input id="file-in" type="file" accept=".html,.htm" />
+    </label>
+
+    <div class="row">
+      <label>
+        卡片类型
+        <select id="kind-sel">
+          <option value="review">书评卡 (review)</option>
+          <option value="excerpt">摘录卡 (excerpt)</option>
+        </select>
+      </label>
+      <label>
+        画面比例
+        <select id="ratio-sel">
+          <option value="3:4">3:4 (1080×1440)</option>
+          <option value="1:1">1:1 (1080×1080)</option>
+          <option value="9:16">9:16 (1080×1920)</option>
+          <option value="long">长图 (自适应高度)</option>
+        </select>
+      </label>
+    </div>
+
+    <label>
+      自定义选项 JSON（<code>payload.customOptions</code>）
+      <textarea id="opts-json">{
+  "ticketAccent": "#d9822b",
+  "watermarkText": "MIDNIGHT · NO. 01",
+  "showPerforation": true
+}</textarea>
+    </label>
+
+    <label>
+      或直接粘贴 / 编辑 <code>card.html</code> 源码
+      <textarea id="html-src" style="min-height: 180px;" placeholder="拖入或加载 card.html，或直接粘贴模板源码..."></textarea>
+    </label>
+
+    <div class="actions">
+      <button id="render-btn" class="primary" type="button">立即渲染预览</button>
+      <button id="download-btn" type="button" disabled>下载 PNG</button>
+    </div>
+  </aside>
+
+  <main>
+    <div class="meta-bar">
+      <span id="status-txt">请先选择或粘贴一份 card.html</span>
+      <span id="dim-txt">—</span>
+    </div>
+    <div id="err-box" class="err"></div>
+    <div class="preview-box">
+      <img id="preview-img" alt="卡片预览" />
+    </div>
+  </main>
+
+  <script>
+    const SANDBOX_CSP = "default-src 'none'; script-src 'unsafe-inline' blob: data:; style-src 'unsafe-inline' blob: data:; img-src data: blob:; font-src data: blob:;";
+    const SDK = `<script>
+(function () {
+  var handler = null, pendingPayload = null, activeRenderId = "";
+  function post(m) { window.parent.postMessage(m, "*"); }
+  function svgToPng(svgStr, w, h) {
+    return new Promise(function (resolve, reject) {
+      var img = new Image();
+      img.onload = function () {
+        try {
+          var c = document.createElement("canvas");
+          c.width = w; c.height = h;
+          c.getContext("2d").drawImage(img, 0, 0, w, h);
+          resolve(c.toDataURL("image/png"));
+        } catch (e) { reject(e); }
+      };
+      img.onerror = function () { reject(new Error("SVG rasterization failed")); };
+      img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svgStr);
+    });
+  }
+  function emitPng(url, meta) {
+    var m = meta || {};
+    post({ type: "selis:card-result", renderId: activeRenderId, pngDataUrl: url, width: Number(m.width) || 1080, height: Number(m.height) || 1440, truncated: Boolean(m.truncated) });
+  }
+  function emitError(err) {
+    post({ type: "selis:card-error", renderId: activeRenderId, message: err && err.message ? String(err.message) : String(err || "Render failed") });
+  }
+  function waitForImgs(el) {
+    var imgs = Array.from(el.querySelectorAll("img"));
+    if (!imgs.length) return Promise.resolve();
+    return Promise.race([
+      Promise.all(imgs.map(function (img) {
+        if (img.complete && img.naturalWidth > 0) return Promise.resolve();
+        return new Promise(function (r) { img.onload = r; img.onerror = r; if (img.decode) img.decode().then(r, r); });
+      })),
+      new Promise(function (r) { setTimeout(r, 1500); })
+    ]);
+  }
+  window.SeLisCard = {
+    onData: function (fn) {
+      handler = fn;
+      if (pendingPayload) { var p = pendingPayload; pendingPayload = null; Promise.resolve().then(function () { return fn(p); }).catch(emitError); }
+    },
+    emitPng: emitPng,
+    emitCanvas: function (c, meta) { try { emitPng(c.toDataURL("image/png"), { width: c.width, height: c.height, truncated: Boolean(meta && meta.truncated) }); } catch (e) { emitError(e); } },
+    emitSvg: async function (svgEl, meta) {
+      try {
+        var m = meta || {};
+        var w = Number(m.width) || Number(svgEl.getAttribute("width")) || 1080;
+        var h = Number(m.height) || Number(svgEl.getAttribute("height")) || 1440;
+        var clone = svgEl.cloneNode(true);
+        clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+        clone.setAttribute("width", String(w)); clone.setAttribute("height", String(h));
+        emitPng(await svgToPng(new XMLSerializer().serializeToString(clone), w, h), { width: w, height: h, truncated: Boolean(m.truncated) });
+      } catch (e) { emitError(e); }
+    },
+    emitDom: async function (el, meta) {
+      try {
+        var m = meta || {};
+        await waitForImgs(el);
+        var rect = el.getBoundingClientRect();
+        var w = Number(m.width) || Math.round(rect.width) || 1080;
+        var rawH = Number(m.height) || Math.max(Math.round(rect.height), Math.round(el.scrollHeight || 0)) || 1440;
+        var truncated = Boolean(m.truncated);
+        var h = rawH > 12960 ? (truncated = true, 12960) : rawH;
+        var styles = Array.from(document.querySelectorAll("style")).filter(function (s) { return !el.contains(s); }).map(function (s) { return s.textContent || ""; }).join("\\n");
+        var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '"><foreignObject width="100%" height="100%"><div xmlns="http://www.w3.org/1999/xhtml" style="width:' + w + 'px;height:' + h + 'px;margin:0;padding:0;overflow:hidden;">' + (styles ? '<style>' + styles.replace(/<\\/style>/gi, "") + '</style>' : '') + new XMLSerializer().serializeToString(el) + '</div></foreignObject></svg>';
+        emitPng(await svgToPng(svg, w, h), { width: w, height: h, truncated: truncated });
+      } catch (e) { emitError(e); }
+    },
+    emitError: emitError
+  };
+  window.addEventListener("error", function (e) { emitError(e.error || e.message); });
+  window.addEventListener("unhandledrejection", function (e) { emitError(e.reason); });
+  window.addEventListener("message", function (ev) {
+    var msg = ev.data;
+    if (!msg || msg.type !== "selis:card-data") return;
+    activeRenderId = String(msg.payload && msg.payload.renderId || "");
+    if (handler) Promise.resolve().then(function () { return handler(msg.payload); }).catch(emitError);
+    else pendingPayload = msg.payload;
+  });
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", function () { post({ type: "selis:card-ready" }); });
+  else post({ type: "selis:card-ready" });
+})();
+<\/script>`;
+
+    function makeMockCover() {
+      const c = document.createElement("canvas");
+      c.width = 360; c.height = 510;
+      const ctx = c.getContext("2d");
+      const g = ctx.createLinearGradient(0, 0, 360, 510);
+      g.addColorStop(0, "#10203a"); g.addColorStop(1, "#2a4570");
+      ctx.fillStyle = g; ctx.fillRect(0, 0, 360, 510);
+      ctx.fillStyle = "#f4e6c6"; ctx.font = "bold 30px serif"; ctx.fillText("银河铁道之夜", 58, 170);
+      ctx.fillStyle = "#a5b8d4"; ctx.font = "20px sans-serif"; ctx.fillText("宫泽贤治", 136, 220);
+      return c.toDataURL("image/png");
+    }
+
+    const MOCK_COVER = makeMockCover();
+    let seq = 0, lastPng = "";
+    const fileIn = document.getElementById("file-in");
+    const htmlSrc = document.getElementById("html-src");
+    const kindSel = document.getElementById("kind-sel");
+    const ratioSel = document.getElementById("ratio-sel");
+    const optsJson = document.getElementById("opts-json");
+    const renderBtn = document.getElementById("render-btn");
+    const dlBtn = document.getElementById("download-btn");
+    const statusTxt = document.getElementById("status-txt");
+    const dimTxt = document.getElementById("dim-txt");
+    const errBox = document.getElementById("err-box");
+    const previewImg = document.getElementById("preview-img");
+
+    function showError(msg) {
+      errBox.textContent = msg;
+      errBox.style.display = "block";
+      statusTxt.textContent = "渲染失败";
+    }
+
+    function runRender() {
+      errBox.style.display = "none";
+      const rawHtml = htmlSrc.value.trim();
+      if (!rawHtml) { showError("请先加载或粘贴 card.html"); return; }
+      let customOptions = {};
+      try { customOptions = JSON.parse(optsJson.value || "{}"); } catch (e) { showError("自定义选项 JSON 格式有误：" + e.message); return; }
+
+      const kind = kindSel.value;
+      const ratio = ratioSel.value;
+      const height = ratio === "3:4" ? 1440 : ratio === "1:1" ? 1080 : ratio === "9:16" ? 1920 : null;
+      const renderId = "preview-" + (++seq);
+
+      const payload = {
+        specVersion: 1,
+        renderId,
+        kind,
+        width: 1080,
+        height,
+        ratio,
+        book: {
+          title: "银河铁道之夜",
+          author: "宫泽贤治",
+          chapter: "第六章 · 银河车站",
+          coverDataUrl: MOCK_COVER,
+          coverTone: "#233c63",
+          readingTimeLabel: "阅读 2.4 小时",
+          dateLabel: "2026.12.27",
+        },
+        customOptions,
+        ...(kind === "review" ? {
+          review: {
+            rating: 9,
+            verdictLabel: "神作",
+            comment: "列车驶过银白色芒草与磷光天河的那几页，安静得像把整片秋夜折进了纸页里。所有的告别都没有声音，只有星光在车窗外缓缓向后退去。",
+            quote: "把手里微弱的灯火，分给同行在夜色里的每一个人。",
+            tags: ["星夜", "治愈", "童话", "胶片"],
+            radarEnabled: true,
+            dimensions: [
+              { id: "plot", label: "剧情", score: 9 },
+              { id: "style", label: "文笔", score: 10 },
+              { id: "char", label: "人物", score: 9 },
+              { id: "world", label: "世界观", score: 10 },
+              { id: "pace", label: "节奏", score: 8 },
+              { id: "echo", label: "余韵", score: 10 },
+            ],
+            toggles: { showRadar: true, showQuote: true, showTags: true, showCover: true, showBrand: true },
+          }
+        } : {
+          excerpt: {
+            quote: "车窗外，银白色的芒草连绵起伏，如同磷光闪烁的銀河一直铺向天际，而远方三角标塔正静静发出琥珀色的光。",
+            notes: ["这一句的光影层次极其克制，像把深夜车厢里的静谧定格在了一格底片上。"],
+            accent: "#d9822b",
+            marks: [{ start: 14, end: 25, kind: "highlight" }],
+            rubies: [{ start: 20, end: 22, reading: "ぎんが" }],
+            toggles: { showMarks: true, showNote: true, showChapter: true, showCover: true, showBrand: true },
+          }
+        }),
+      };
+
+      const injection = `<meta http-equiv="Content-Security-Policy" content="${SANDBOX_CSP}" />\n${SDK}`;
+      const srcdoc = /<head\b[^>]*>/i.test(rawHtml)
+        ? rawHtml.replace(/<head\b[^>]*>/i, (m) => m + "\n" + injection)
+        : `<!doctype html><html><head><meta charset="utf-8" />${injection}</head><body>${rawHtml}</body></html>`;
+
+      statusTxt.textContent = "沙盒渲染中…";
+      const t0 = performance.now();
+      const iframe = document.createElement("iframe");
+      iframe.setAttribute("sandbox", "allow-scripts");
+      iframe.style.cssText = `position:fixed;left:-99999px;top:-99999px;width:1080px;height:${height || 1600}px;border:0;`;
+
+      const cleanup = () => { window.removeEventListener("message", onMsg); clearTimeout(timer); iframe.remove(); };
+      const timer = setTimeout(() => { cleanup(); showError("模板渲染超时（5000ms）"); }, 5000);
+      const onMsg = (ev) => {
+        if (ev.source !== iframe.contentWindow) return;
+        const msg = ev.data;
+        if (!msg) return;
+        if (msg.type === "selis:card-ready") {
+          iframe.contentWindow.postMessage({ type: "selis:card-data", payload }, "*");
+        } else if (msg.type === "selis:card-result" && msg.renderId === renderId) {
+          cleanup();
+          lastPng = msg.pngDataUrl;
+          previewImg.src = lastPng;
+          dlBtn.disabled = false;
+          statusTxt.textContent = `渲染成功 (${Math.round(performance.now() - t0)} ms)${msg.truncated ? " · 已截断" : ""}`;
+          dimTxt.textContent = `${msg.width} × ${msg.height} px`;
+        } else if (msg.type === "selis:card-error") {
+          cleanup();
+          showError(msg.message || "模板错误");
+        }
+      };
+      window.addEventListener("message", onMsg);
+      iframe.srcdoc = srcdoc;
+      document.body.appendChild(iframe);
+    }
+
+    fileIn.addEventListener("change", async () => {
+      const f = fileIn.files && fileIn.files[0];
+      if (!f) return;
+      htmlSrc.value = await f.text();
+      runRender();
+    });
+    renderBtn.addEventListener("click", runRender);
+    kindSel.addEventListener("change", runRender);
+    ratioSel.addEventListener("change", runRender);
+    dlBtn.addEventListener("click", () => {
+      if (!lastPng) return;
+      const a = document.createElement("a");
+      a.href = lastPng;
+      a.download = `selis-card-${kindSel.value}-${ratioSel.value}.png`;
+      a.click();
+    });
+  </script>
+</body>
+</html>

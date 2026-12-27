@@ -8,9 +8,14 @@ import {
   defaultCardCustomOptions,
   imageElementToDataUrl,
   listActiveCardTemplates,
+  loadAllCardCustomOptionValues,
+  loadSelectedCardTemplateKey,
   renderCardTemplateInSandbox,
+  saveCardCustomOptionValues,
+  saveSelectedCardTemplateKey,
   useExtensionsState,
   type CardCustomOptionValues,
+  type CardOptionValue,
   type SeLisCardPayload,
 } from "../../features/extensions";
 import type { PlainMessageKey } from "../localization/core";
@@ -183,21 +188,39 @@ export function ReviewShareSheet({
   const asyncRendererRef = useRef<ShareCardAsyncRenderer | null>(null);
   const [truncated, setTruncated] = useState(false);
 
-  // Community Extension Pack v1 custom review card templates
+  // Community Extension Pack v1 custom review card templates (persisted locally)
   const extState = useExtensionsState();
   const customTemplates = useMemo(() => listActiveCardTemplates("review", extState), [extState]);
-  const [customTemplateKey, setCustomTemplateKey] = useState<string | null>(null);
+  const [customTemplateKey, setCustomTemplateKeyState] = useState<string | null>(() => loadSelectedCardTemplateKey("review"));
+  const setCustomTemplateKey = useCallback((next: string | null) => {
+    setCustomTemplateKeyState(next);
+    saveSelectedCardTemplateKey("review", next);
+  }, []);
   const activeCustomTemplate = useMemo(
     () => (customTemplateKey ? customTemplates.find((tpl) => tpl.key === customTemplateKey) ?? null : null),
     [customTemplateKey, customTemplates],
   );
-  const [customOptionMap, setCustomOptionMap] = useState<Record<string, CardCustomOptionValues>>({});
+  const [customOptionMap, setCustomOptionMap] = useState<Record<string, CardCustomOptionValues>>(() =>
+    loadAllCardCustomOptionValues(),
+  );
   const activeCustomOptions = useMemo(
     () =>
       activeCustomTemplate
         ? { ...defaultCardCustomOptions(activeCustomTemplate), ...(customOptionMap[activeCustomTemplate.key] ?? {}) }
         : {},
     [activeCustomTemplate, customOptionMap],
+  );
+  const changeCustomOption = useCallback(
+    (key: string, value: CardOptionValue) => {
+      if (!activeCustomTemplate) return;
+      const tplKey = activeCustomTemplate.key;
+      setCustomOptionMap((prev) => {
+        const nextForTpl: CardCustomOptionValues = { ...(prev[tplKey] ?? {}), [key]: value };
+        saveCardCustomOptionValues(tplKey, nextForTpl);
+        return { ...prev, [tplKey]: nextForTpl };
+      });
+    },
+    [activeCustomTemplate],
   );
   const [customPreviewUrl, setCustomPreviewUrl] = useState<string | null>(null);
   const [customError, setCustomError] = useState<string | null>(null);
@@ -556,15 +579,7 @@ export function ReviewShareSheet({
                   <CustomCardOptionsPanel
                     specs={activeCustomTemplate.contribution.options}
                     values={activeCustomOptions}
-                    onChange={(key, value) =>
-                      setCustomOptionMap((prev) => ({
-                        ...prev,
-                        [activeCustomTemplate.key]: {
-                          ...(prev[activeCustomTemplate.key] ?? {}),
-                          [key]: value,
-                        },
-                      }))
-                    }
+                    onChange={changeCustomOption}
                   />
                 )}
               </div>

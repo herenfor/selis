@@ -21,7 +21,7 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-export function ExtensionsSettingsPanel() {
+export function ExtensionsSettingsPanel({ warm = false }: { warm?: boolean } = {}) {
   const { t } = useUiText();
   const snap = useExtensionsState();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -83,13 +83,15 @@ export function ExtensionsSettingsPanel() {
             void handleImportFile(e.dataTransfer.files?.[0]);
           }}
         >
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".zip,.selispack,application/zip"
-            className="ext-file-input"
-            onChange={(e) => void handleImportFile(e.target.files?.[0])}
-          />
+          {!warm && (
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".zip,.selispack,application/zip"
+              className="ext-file-input"
+              onChange={(e) => void handleImportFile(e.target.files?.[0])}
+            />
+          )}
           <button
             type="button"
             className="ui-btn is-primary"

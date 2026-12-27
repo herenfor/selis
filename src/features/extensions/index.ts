@@ -16,6 +16,7 @@ export {
   applyExtensionThemeCss,
   clearExtensionThemeCss,
   EXTENSION_THEME_STYLE_ID,
+  rewriteExtensionThemeRootSelectors,
 } from "./themeRuntime";
 export {
   buildSandboxedCardHtml,
@@ -34,9 +35,13 @@ export {
   listActiveReaderStyles,
   listActiveReviewPresets,
   listActiveThemes,
+  loadAllCardCustomOptionValues,
+  loadSelectedCardTemplateKey,
   makeContributionKey,
   removeExtension,
   resetExtensionsStateForTest,
+  saveCardCustomOptionValues,
+  saveSelectedCardTemplateKey,
   setActiveExtensionTheme,
   setExtensionEnabled,
   setExtensionSafeMode,

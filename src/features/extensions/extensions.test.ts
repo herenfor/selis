@@ -9,11 +9,16 @@ import {
   listActiveCardTemplates,
   listActiveReviewPresets,
   listActiveThemes,
+  loadAllCardCustomOptionValues,
+  loadSelectedCardTemplateKey,
   makeContributionKey,
   parseExtensionPackZip,
   removeExtension,
   resetExtensionsStateForTest,
   rewriteCssRelativeUrls,
+  rewriteExtensionThemeRootSelectors,
+  saveCardCustomOptionValues,
+  saveSelectedCardTemplateKey,
   setActiveExtensionTheme,
   setExtensionEnabled,
   setExtensionSafeMode,
@@ -141,5 +146,84 @@ describe("Extension Pack store & Safe Mode theme runtime", () => {
     expect(getExtensionsSnapshot().activeThemeKey).toBeNull();
     await removeExtension("community.song");
     expect(getExtensionsSnapshot().packs).toHaveLength(0);
+  });
+
+  it("expands :root selectors to override built-in [data-theme] and prepends colorScheme base layer", () => {
+    const rewritten = rewriteExtensionThemeRootSelectors(
+      '/* :root comment */ :root { --bg: #0b1220; } :root[data-theme="dark"] { color: red; } .x::after { content: ":root"; }',
+    );
+    expect(rewritten).toContain(":root, :root[data-theme], .app, .app[data-theme] { --bg: #0b1220; }");
+    expect(rewritten).toContain("/* :root comment */");
+    expect(rewritten).toContain(':root[data-theme="dark"]');
+    expect(rewritten).toContain('content: ":root"');
+
+    const zip = makePackZip({
+      "manifest.json": JSON.stringify({
+        specVersion: 1,
+        id: "community.midnight",
+        name: "Midnight",
+        version: "1.0.0",
+        contributes: {
+          themes: [{ id: "study", name: "Study", colorScheme: "dark", entry: "theme.css" }],
+        },
+      }),
+      "theme.css": ":root { --bg: #0b1220; --panel-bg: #10192b; }",
+    });
+    const pack = parseExtensionPackZip(zip);
+    const { document } = parseHTML("<!doctype html><html><head></head><body></body></html>");
+    applyExtensionThemeCss(
+      document,
+      {
+        key: "community.midnight::study",
+        packId: "community.midnight",
+        packName: "Midnight",
+        contribution: pack.manifest.contributes.themes[0],
+        pack,
+      },
+      false,
+    );
+    const css = document.getElementById(EXTENSION_THEME_STYLE_ID)?.textContent ?? "";
+    expect(css).toContain("color-scheme: dark;");
+    expect(css).toContain("--panel-surface:");
+    expect(css).toContain(":root, :root[data-theme], .app, .app[data-theme] { --bg: #0b1220;");
+  });
+
+  it("persists selected custom card templates and custom option values and prunes them on pack removal", async () => {
+    const store = new Map<string, string>();
+    const prevStorage = globalThis.localStorage;
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => store.set(k, v),
+        removeItem: (k: string) => store.delete(k),
+      },
+    });
+    try {
+      const zip = makePackZip({
+        "manifest.json": JSON.stringify({
+          specVersion: 1,
+          id: "community.ticket",
+          name: "Ticket",
+          version: "1.0.0",
+          contributes: {
+            cardTemplates: [{ id: "film", name: "Film", kinds: ["review", "excerpt"], entry: "card.html" }],
+          },
+        }),
+        "card.html": "<html><body></body></html>",
+      });
+      await installExtensionZip(zip);
+      const key = makeContributionKey("community.ticket", "film");
+      saveSelectedCardTemplateKey("review", key);
+      saveCardCustomOptionValues(key, { watermarkText: "NO. 42", showPerforation: false });
+      expect(loadSelectedCardTemplateKey("review")).toBe(key);
+      expect(loadAllCardCustomOptionValues()[key]).toEqual({ watermarkText: "NO. 42", showPerforation: false });
+
+      await removeExtension("community.ticket");
+      expect(loadSelectedCardTemplateKey("review")).toBeNull();
+      expect(loadAllCardCustomOptionValues()[key]).toBeUndefined();
+    } finally {
+      Object.defineProperty(globalThis, "localStorage", { configurable: true, value: prevStorage });
+    }
   });
 });
