@@ -299,17 +299,52 @@ fn store_parts<R: Runtime>(
     result.ok_or_else(|| SaveFileError::storage_error("可移植资料仓储尚未激活"))
 }
 
+fn disabled_mobi_attachments(
+    prepared: &PreparedImport,
+    locally_bound: &BTreeSet<String>,
+) -> BTreeSet<String> {
+    if crate::document_formats::MOBI_FORMAT_ENABLED {
+        return BTreeSet::new();
+    }
+    prepared
+        .attachments
+        .iter()
+        .filter(|attachment| {
+            !locally_bound.contains(&attachment.content_hash)
+                && attachment
+                    .staging_path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(crate::document_formats::mobi_disabled)
+        })
+        .map(|attachment| attachment.content_hash.clone())
+        .collect()
+}
+
 pub(super) fn build_prepare_preview<R: Runtime>(
     app: &AppHandle<R>,
     job_id: &str,
     prepared: &PreparedImport,
 ) -> Result<SaveFilePrepareResult, SaveFileError> {
-    let (local_snapshot, eligible) = with_existing_store(app, |store| {
-        Ok((store.snapshot()?, prepared.eligible_hashes(store)?))
+    let (local_snapshot, locally_bound, eligible) = with_existing_store(app, |store| {
+        Ok((
+            store.snapshot()?,
+            store.locally_bound_hashes()?,
+            prepared.eligible_hashes(store)?,
+        ))
     })?.ok_or_else(|| SaveFileError::storage_error("可移植资料仓储尚未激活"))?;
-    let selection = crate::portable_state::select_local_import(
-        &local_snapshot, &prepared.incoming, &eligible, &BTreeSet::new(),
+    let disabled_mobi = disabled_mobi_attachments(prepared, &locally_bound);
+    let mut selection = crate::portable_state::select_local_import(
+        &local_snapshot, &prepared.incoming, &eligible, &disabled_mobi,
     )?;
+    if !disabled_mobi.is_empty() {
+        let message = crate::document_formats::kindle::Failure::disabled().import_message();
+        for book in &mut selection.skipped_books {
+            if disabled_mobi.contains(&book.content_hash) {
+                book.message = Some(message.clone());
+            }
+        }
+    }
     let progress_conflict_count =
         super::archive::count_progress_conflicts(&local_snapshot, &selection.state)?;
     let new_book_count = selection.state.books.keys()
@@ -321,6 +356,7 @@ pub(super) fn build_prepare_preview<R: Runtime>(
         scope_kind: prepared.scope_kind.clone(),
         book_count: prepared.incoming.books.len(),
         attached_books: prepared.attachments.iter()
+            .filter(|attachment| !disabled_mobi.contains(&attachment.content_hash))
             .map(|attachment| attachment.content_hash.clone()).collect(),
         skipped_book_count: selection.skipped_books.len(),
         skipped_books: selection.skipped_books,
@@ -932,6 +968,17 @@ fn publish_attachment_binding(
     root: &Path,
     reservations: &[crate::linked_library::DeviceBinding],
 ) -> Result<(String, Option<PathBuf>), SaveFileError> {
+    if attachment
+        .staging_path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(crate::document_formats::mobi_disabled)
+    {
+        return Err(SaveFileError::new(
+            "mobi.disabled",
+            crate::document_formats::kindle::Failure::disabled().import_message(),
+        ));
+    }
     // inspect_epub dispatches to the source-format reader by the staged suffix.
     let cover = crate::linked_library::inspect_epub(&attachment.staging_path)
         .map_err(SaveFileError::invalid_data)?;
@@ -1608,5 +1655,152 @@ mod tests {
         task.cancelled.store(false, Ordering::Release);
         begin_publication(&task).unwrap();
         assert_eq!(*task.phase.lock().unwrap(), TaskPhase::Committing);
+    }
+
+    #[cfg(not(mobi_format))]
+    #[test]
+    fn er0153_archive_import_skips_disabled_mobi_keeps_other_books_and_existing_record() {
+        use crate::portable_state_commands::{activate_store, with_existing_store, PortableStateManager};
+        use serde_json::json;
+
+        let mut context = mock_context(noop_assets());
+        let id = new_uuid().unwrap();
+        context.config_mut().identifier = format!("test.er0153.{id}");
+        let app = mock_builder()
+            .manage(SaveFileManager::default())
+            .manage(crate::linked_library::LinkedLibraryWriteState::default())
+            .manage(crate::linked_library::ManagedImportState::default())
+            .manage(PortableStateManager::default())
+            .manage(crate::directory_import::job::DirectoryImportState::default())
+            .build(context)
+            .unwrap();
+        let handle = app.handle();
+        activate_store(handle).unwrap();
+        let data_root = handle.path().app_local_data_dir().unwrap();
+        let lib_root = library_root(handle).unwrap();
+
+        let txt_bytes = b"hello world text book";
+        let new_mobi_bytes = b"synthetic new mobi bytes";
+        let existing_mobi_bytes = b"synthetic existing mobi bytes";
+        let txt_hash = hex_digest(txt_bytes);
+        let new_mobi_hash = hex_digest(new_mobi_bytes);
+        let existing_mobi_hash = hex_digest(existing_mobi_bytes);
+
+        // Pre-populate an existing `.mobi` book in the local library.
+        let existing_books_dir = lib_root.join("books");
+        fs::create_dir_all(&existing_books_dir).unwrap();
+        let existing_path = existing_books_dir.join("existing.mobi");
+        fs::write(&existing_path, existing_mobi_bytes).unwrap();
+        let existing_meta = fs::metadata(&existing_path).unwrap();
+        let mut existing_binding = LocalBinding::new_managed(
+            &existing_mobi_hash,
+            existing_meta.len(),
+            metadata_mtime_ns(&existing_meta),
+        );
+        existing_binding.managed_file_name = Some("existing.mobi".into());
+        let existing_binding_raw = serde_json::to_string(&existing_binding).unwrap();
+        let seed_state = crate::portable_state::parse_portable_state_value(json!({
+            "schemaVersion": 9,
+            "books": {
+                &existing_mobi_hash: {
+                    "metadata": {
+                        "value": {"title": "Existing Mobi", "creator": "", "fileName": "existing.mobi", "addedAtMs": 1},
+                        "stamp": {"deviceId": id, "counter": 1}
+                    },
+                    "progress": {"versions": []}, "bookmarks": {}, "notes": {}
+                }
+            },
+            "organization": {"schemaVersion": 1, "folders": {}, "books": {}}
+        })).unwrap();
+        with_existing_store(handle, |store| {
+            store.merge_validated_import(seed_state, vec![(existing_mobi_hash.clone(), existing_binding_raw)], false)?;
+            Ok(())
+        }).unwrap().unwrap();
+
+        // Build an archive carrying ok.txt + new.mobi + existing.mobi attachments.
+        let folder = tempfile::tempdir().unwrap();
+        let txt_path = folder.path().join("ok.txt");
+        let new_mobi_path = folder.path().join("new.mobi");
+        let archive_existing_path = folder.path().join("existing.mobi");
+        fs::write(&txt_path, txt_bytes).unwrap();
+        fs::write(&new_mobi_path, new_mobi_bytes).unwrap();
+        fs::write(&archive_existing_path, existing_mobi_bytes).unwrap();
+        let incoming = crate::portable_state::parse_portable_state_value(json!({
+            "schemaVersion": 9,
+            "books": {
+                &txt_hash: {
+                    "metadata": {
+                        "value": {"title": "Ok Txt", "creator": "", "fileName": "ok.txt", "addedAtMs": 2},
+                        "stamp": {"deviceId": id, "counter": 2}
+                    },
+                    "progress": {"versions": []}, "bookmarks": {}, "notes": {}
+                },
+                &new_mobi_hash: {
+                    "metadata": {
+                        "value": {"title": "New Mobi", "creator": "", "fileName": "new.mobi", "addedAtMs": 3},
+                        "stamp": {"deviceId": id, "counter": 3}
+                    },
+                    "progress": {"versions": []}, "bookmarks": {}, "notes": {}
+                },
+                &existing_mobi_hash: {
+                    "metadata": {
+                        "value": {"title": "Existing Mobi", "creator": "", "fileName": "existing.mobi", "addedAtMs": 1},
+                        "stamp": {"deviceId": id, "counter": 4}
+                    },
+                    "progress": {"versions": []}, "bookmarks": {}, "notes": {}
+                }
+            },
+            "organization": {"schemaVersion": 1, "folders": {}, "books": {}}
+        })).unwrap();
+        let plans = vec![
+            super::super::archive::ExportBookPlan {
+                content_hash: txt_hash.clone(),
+                source: crate::linked_library::document_source::BookSource::Path(txt_path),
+                bytes: txt_bytes.len() as u64,
+            },
+            super::super::archive::ExportBookPlan {
+                content_hash: new_mobi_hash.clone(),
+                source: crate::linked_library::document_source::BookSource::Path(new_mobi_path),
+                bytes: new_mobi_bytes.len() as u64,
+            },
+            super::super::archive::ExportBookPlan {
+                content_hash: existing_mobi_hash.clone(),
+                source: crate::linked_library::document_source::BookSource::Path(archive_existing_path),
+                bytes: existing_mobi_bytes.len() as u64,
+            },
+        ];
+        let save_path = folder.path().join("mixed.epubsave");
+        let task = reserve_job(handle, &id).unwrap();
+        let mut reporter = ProgressReporter::new(Channel::new(|_| Ok(())), "writing", None);
+        write_export_archive(Some(handle), &save_path, &id, &incoming, &plans, "all", &[], &mut reporter, &task.cancelled).unwrap();
+
+        let preview = run_prepare(handle.clone(), task.clone(), path_location(&save_path), Channel::new(|_| Ok(()))).unwrap();
+        assert_eq!(preview.skipped_book_count, 1);
+        assert_eq!(preview.skipped_books[0].content_hash, new_mobi_hash);
+        assert_eq!(preview.skipped_books[0].reason, "attachment-import-failed");
+        assert!(preview.skipped_books[0].message.as_deref().unwrap_or("").starts_with("mobi.disabled: "));
+        assert!(!preview.attached_books.contains(&new_mobi_hash));
+
+        let prepared = take_prepared_for_commit(&task).unwrap();
+        let committed = run_commit(handle.clone(), task.clone(), prepared, false, Channel::new(|_| Ok(()))).unwrap();
+        assert!(committed.imported_books.contains(&txt_hash));
+        assert!(committed.imported_books.contains(&existing_mobi_hash));
+        assert!(!committed.imported_books.contains(&new_mobi_hash));
+        assert_eq!(committed.skipped_book_count, 1);
+        assert_eq!(committed.skipped_books[0].content_hash, new_mobi_hash);
+        assert_eq!(committed.skipped_books[0].reason, "attachment-import-failed");
+        assert!(committed.skipped_books[0].message.as_deref().unwrap_or("").starts_with("mobi.disabled: "));
+
+        // Existing `.mobi` record and binding survive untouched; new `.mobi` was not added.
+        let (snapshot, bindings) = store_parts(handle).unwrap();
+        assert!(snapshot.books.contains_key(&txt_hash));
+        assert!(snapshot.books.contains_key(&existing_mobi_hash));
+        assert!(!snapshot.books.contains_key(&new_mobi_hash));
+        assert!(bindings.contains_key(&existing_mobi_hash));
+        assert!(!bindings.contains_key(&new_mobi_hash));
+
+        finish_task(handle, &task);
+        drop(app);
+        let _ = fs::remove_dir_all(data_root);
     }
 }

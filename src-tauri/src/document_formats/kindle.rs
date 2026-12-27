@@ -71,6 +71,13 @@ impl Failure {
         }
     }
 
+    pub(crate) fn disabled() -> Self {
+        Self {
+            code: "mobi.disabled",
+            detail: "当前版本暂未开放 MOBI 格式".to_owned(),
+        }
+    }
+
     pub(crate) fn code(&self) -> &'static str {
         self.code
     }
@@ -318,17 +325,50 @@ mod tests {
 
     #[test]
     fn format_router_keeps_kindle_out_of_the_text_and_epub_paths() {
-        assert!(crate::document_formats::supported("book.MOBI"));
+        assert!(crate::document_formats::known("book.MOBI"));
         assert!(crate::document_formats::supported("book.AZW3"));
+        assert!(!crate::document_formats::mobi_disabled("book.AZW3"));
         assert!(crate::document_formats::kindle("book.mobi"));
+        assert!(crate::document_formats::kindle("book.azw3"));
         assert!(!crate::document_formats::virtual_archive("book.mobi"));
         assert_eq!(
-            crate::document_formats::inspect(Path::new("missing.mobi"), "book.mobi")
+            crate::document_formats::inspect(Path::new("missing.azw3"), "book.azw3")
                 .unwrap_err()
                 .split(':')
                 .next(),
             Some("mobi.io")
         );
+        #[cfg(mobi_format)]
+        {
+            assert!(crate::document_formats::supported("book.MOBI"));
+            assert!(!crate::document_formats::mobi_disabled("book.MOBI"));
+            assert_eq!(
+                crate::document_formats::inspect(Path::new("missing.mobi"), "book.mobi")
+                    .unwrap_err()
+                    .split(':')
+                    .next(),
+                Some("mobi.io")
+            );
+        }
+        #[cfg(not(mobi_format))]
+        {
+            assert!(!crate::document_formats::supported("book.MOBI"));
+            assert!(crate::document_formats::mobi_disabled("book.MOBI"));
+            assert_eq!(
+                crate::document_formats::inspect(Path::new("missing.mobi"), "book.mobi")
+                    .unwrap_err()
+                    .split(':')
+                    .next(),
+                Some("mobi.disabled")
+            );
+            assert_eq!(
+                crate::document_formats::inspect_reader(std::io::Cursor::new(b""), "book.mobi")
+                    .unwrap_err()
+                    .split(':')
+                    .next(),
+                Some("mobi.disabled")
+            );
+        }
     }
 
     #[test]

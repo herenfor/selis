@@ -4,6 +4,7 @@ import { MOBI_FORMAT_ENABLED } from "../config/mobiFormat";
 import { BOOK_FILE_TYPES, IMPORT_BOOK_FILE_TYPES, bookFileExtension, bookFileMime, bookPickerExtensions, importableBookFileTypes, nativeOnlyBookName, webBookAccept, type BookFileType } from "./bookFileTypes";
 import { formatListKey } from "./bookFormatText";
 import { kindleFailureIsFileProblem, kindleFailureKind, kindleFailureNotice, kindleImportFailureKind, kindleOpenFailureKind, type KindleFailureKind, mobiBookBlocked } from "./kindleFormatNotice";
+import { importSkippedReasonText } from "./importSkippedText";
 import { uiText } from "./localization/UiLanguageProvider";
 
 describe("book file types", () => {
@@ -100,5 +101,11 @@ describe("kindle failure notices", () => {
     expect(mobiBookBlocked("a.epub", false)).toBe(false);
     expect(mobiBookBlocked("a.mobi", true)).toBe(false);
     expect(mobiBookBlocked("a.mobi")).toBe(!MOBI_FORMAT_ENABLED);
+    expect(importSkippedReasonText({
+      contentHash: "a".repeat(64),
+      title: "Sample",
+      reason: "attachment-import-failed",
+      message: "mobi.disabled: 当前版本暂未开放 MOBI 格式",
+    })).toBe(kindleFailureNotice("disabled").text);
   });
 });

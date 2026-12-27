@@ -245,6 +245,12 @@ pub(super) fn prepare_document_from_reader(
     file_name: Option<String>,
 ) -> Result<PreparedDocument, PrepareError> {
     let file_name = import_display_name(reader.display_name(), file_name.as_deref());
+    if crate::document_formats::mobi_disabled(&file_name) {
+        return Err(PrepareError::Failed {
+            content_hash: None,
+            message: crate::document_formats::kindle::Failure::disabled().import_message(),
+        });
+    }
     let staged =
         stream_restricted_reader_to_staging(reader, staging_path, &|| gate.is_cancelled())?;
     let content_hash = staged.content_hash;
@@ -333,6 +339,15 @@ pub(super) fn prepare_original_document(
     let failed = |message: String| PrepareError::Failed { content_hash: None, message };
     let cancelled = || PrepareError::Cancelled { content_hash: None };
     if gate.is_cancelled() { return Err(cancelled()); }
+    if document
+        .file_name
+        .as_deref()
+        .is_some_and(crate::document_formats::mobi_disabled)
+    {
+        return Err(failed(
+            crate::document_formats::kindle::Failure::disabled().import_message(),
+        ));
+    }
     let file_name = document.file_name.as_ref()
         .filter(|name| crate::document_formats::supported(name))
         .ok_or_else(|| failed("无法确定原书格式，请使用复制导入".into()))?.clone();

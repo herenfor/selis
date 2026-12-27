@@ -20,9 +20,9 @@ const RESERVED_STEMS: [&str; 22] = [
 /// A Windows-safe `<stem>.epub` from the original file name, or the title
 /// when the name has nothing usable left.
 pub(crate) fn library_file_name(original: &str, title: &str) -> String {
-    let extension = if crate::document_formats::supported(original) { crate::document_formats::extension(original).to_ascii_lowercase() } else { "epub".into() };
+    let extension = if crate::document_formats::known(original) { crate::document_formats::extension(original).to_ascii_lowercase() } else { "epub".into() };
     let stem_of = |raw: &str| {
-        let raw = if crate::document_formats::supported(raw) {
+        let raw = if crate::document_formats::known(raw) {
             raw.rsplit_once('.').map(|(stem, _)| stem).unwrap_or(raw)
         } else {
             raw

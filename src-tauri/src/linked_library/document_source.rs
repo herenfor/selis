@@ -173,6 +173,11 @@ pub(crate) fn document_archive(
     title: &str,
     encoding: Option<&str>,
 ) -> Result<(crate::native_zip_session::NativeZipSession, u64, u64), super::LinkedLibraryError> {
+    if crate::document_formats::mobi_disabled(file_name) {
+        return Err(super::archive::kindle_open_error(
+            crate::document_formats::kindle::Failure::disabled(),
+        ));
+    }
     use super::archive::archive_fault_error;
     use crate::native_zip_session::NativeZipSession;
     let started = std::time::Instant::now();

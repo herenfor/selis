@@ -23,6 +23,19 @@ fn main() {
     println!("cargo:rerun-if-env-changed=DEBUG");
     println!("cargo:rerun-if-env-changed=EPUB_READER_UPDATE_TEST");
     println!("cargo:rerun-if-env-changed=EPUB_READER_UPDATE_TEST_DOWNLOAD_BASE");
+    println!("cargo:rerun-if-env-changed=VITE_MOBI_FORMAT");
+    println!("cargo:rustc-check-cfg=cfg(mobi_format)");
+    let mobi_format = env::var("VITE_MOBI_FORMAT")
+        .map(|value| {
+            let trimmed = value.trim();
+            trimmed == "1"
+                || trimmed.eq_ignore_ascii_case("on")
+                || trimmed.eq_ignore_ascii_case("true")
+        })
+        .unwrap_or(false);
+    if mobi_format {
+        println!("cargo:rustc-cfg=mobi_format");
+    }
 
     let core = env::var_os("CARGO_FEATURE_CORE").is_some();
     let profile = env::var("PROFILE").unwrap_or_else(|_| "dev".into());
