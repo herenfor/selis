@@ -2,6 +2,7 @@ mod blocking_cmd;
 mod bangumi;
 mod book_remote_images;
 mod byok_ai;
+mod haptics;
 mod tts;
 mod document_formats;
 mod android_app_task;
@@ -143,6 +144,7 @@ macro_rules! configure_invoke_handler {
             android_reader_system_bars::android_status_bar_appearance,
             reader_keep_screen_on::reader_set_keep_screen_on,
             android_volume_key::android_volume_key_set_mode,
+            haptics::haptics_impact,
             linked_library::linked_library_read_source_raw,
             linked_library::linked_library_read_cover_raw,
             linked_library::pdf_range::pdf_range_open,
@@ -432,6 +434,7 @@ pub fn run() {
         .plugin(android_lan_network::plugin())
         .plugin(android_lan_scan::plugin())
         .plugin(cloud_sync::android_plugin())
+        .plugin(haptics::plugin())
         .plugin(tts::android_plugin());
     let builder = builder.register_asynchronous_uri_scheme_protocol("selis", selis_protocol::handle);
 

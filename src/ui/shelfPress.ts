@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
+import { selectionImpact } from "../features/haptics";
 import { isShelfCardActionTarget } from "./shelfCardEventScope";
 
 /**
@@ -276,7 +277,7 @@ export function useShelfPress(options: ShelfPressOptions): ShelfPressBindings {
       detachRef.current?.();
       detachRef.current = null;
       if (gesture.pointerType === "touch") {
-        try { navigator.vibrate?.(SHELF_LONG_PRESS_VIBRATE_MS); } catch { /* unsupported */ }
+        selectionImpact();
       }
       const element = elementRef.current;
       if (element) optionsRef.current.onLongPress(kind, point, element);

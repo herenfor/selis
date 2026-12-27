@@ -136,6 +136,7 @@ export function ConfirmDeleteButton({
       title={title ?? activeText}
       aria-label={activeText}
       aria-live="polite"
+      data-haptic={armed ? "confirm" : undefined}
       onClick={() => {
         if (armed) {
           setArmed(false);

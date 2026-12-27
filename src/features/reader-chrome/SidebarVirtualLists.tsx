@@ -193,6 +193,7 @@ export const SidebarBookmarkList: React.FC<SidebarBookmarkListProps> = React.mem
             <button
               type="button"
               className="sidebar-bookmark-del-btn"
+              data-haptic="light"
               onClick={(e) => {
                 e.stopPropagation();
                 onDeleteBookmark(b.id);
@@ -323,6 +324,7 @@ export const SidebarNoteList: React.FC<SidebarNoteListProps> = React.memo(({
                   <button
                     type="button"
                     className="sidebar-note-act danger"
+                    data-haptic="light"
                     onClick={() => onDeleteNote(note)}
                   >
                     <TrashIcon size={14} />

@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { save as saveFileDialog } from "@tauri-apps/plugin-dialog";
 import { writeFile } from "@tauri-apps/plugin-fs";
+import { confirmImpact } from "../../features/haptics";
 
 /**
  * Where a share card can go on each platform (ER-0119). Desktop copies the
@@ -75,6 +76,7 @@ export async function saveShareImageToGallery(image: Blob, fileName: string, mim
   const headers: Record<string, string> = { "x-share-filename": encodeURIComponent(fileName) };
   if (mime) headers["x-share-mime"] = encodeURIComponent(mime);
   await invoke("save_image_to_gallery", new Uint8Array(await image.arrayBuffer()), { headers });
+  confirmImpact();
 }
 
 export async function shareImageNative(png: Blob, fileName: string, text: string): Promise<void> {
