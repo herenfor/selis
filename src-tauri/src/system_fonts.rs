@@ -39,7 +39,8 @@ pub struct SystemFontFamily {
 pub async fn system_fonts_list() -> Result<Vec<SystemFontFamily>, String> {
     tauri::async_runtime::spawn_blocking(list_system_fonts)
         .await
-        .map_err(|error| format!("系统字体读取任务失败：{error}"))?
+        .map_err(|error| format!("font-system-unavailable: 系统字体读取任务失败：{error}"))?
+        .map_err(|error| format!("font-system-unavailable: {error}"))
 }
 
 #[cfg(windows)]

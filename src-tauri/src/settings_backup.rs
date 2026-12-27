@@ -16,7 +16,7 @@ const VERSION: u64 = 1;
 const JSON_LIMIT: u64 = 2 * 1024 * 1024;
 const FONT_LIMIT: u64 = 64 * 1024 * 1024;
 const ARCHIVE_LIMIT: u64 = 256 * 1024 * 1024;
-const TOO_LARGE: &str = "设置备份超过 256 MiB 上限";
+const TOO_LARGE: &str = "backup-too-large: 设置备份超过 256 MiB 上限";
 
 type BackupResult<T> = Result<T, Box<dyn std::error::Error>>;
 
@@ -109,10 +109,10 @@ impl BackupFont {
 
 fn validate_settings(json: &str) -> BackupResult<()> {
     if json.len() as u64 > JSON_LIMIT {
-        return Err("settings.json 超过 2 MiB 上限".into());
+        return Err("backup-invalid-entry: settings.json 超过 2 MiB 上限".into());
     }
     if !serde_json::from_str::<serde_json::Value>(json)?.is_object() {
-        return Err("settings.json 必须是 JSON 对象".into());
+        return Err("backup-invalid-entry: settings.json 必须是 JSON 对象".into());
     }
     Ok(())
 }
@@ -174,7 +174,7 @@ fn write_backup(
     }
     let bytes = serde_json::to_vec(&manifest)?;
     if bytes.len() as u64 > JSON_LIMIT {
-        return Err("manifest.json 超过 2 MiB 上限".into());
+        return Err("backup-invalid-manifest: manifest.json 超过 2 MiB 上限".into());
     }
     zip.start_file("manifest.json", options)?;
     zip.write_all(&bytes)?;
@@ -192,10 +192,10 @@ fn write_backup(
 fn entry<'a>(zip: &'a mut ZipArchive<File>, name: &str) -> BackupResult<ZipFile<'a, File>> {
     let index = zip
         .index_for_name_raw(name.as_bytes())
-        .ok_or_else(|| format!("备份缺少 {name}"))?;
+        .ok_or_else(|| format!("backup-invalid-entry: 备份缺少 {name}"))?;
     let file = zip.by_index(index)?;
     if !file.is_file() {
-        return Err("设置备份不允许目录或符号链接".into());
+        return Err("backup-invalid-entry: 设置备份不允许目录或符号链接".into());
     }
     Ok(file)
 }
@@ -204,12 +204,12 @@ fn read_json(zip: &mut ZipArchive<File>, name: &str) -> BackupResult<String> {
     let file = entry(zip, name)?;
     let size = file.size();
     if size > JSON_LIMIT {
-        return Err(format!("{name} 超过 2 MiB 上限").into());
+        return Err(format!("backup-invalid-entry: {name} 超过 2 MiB 上限").into());
     }
     let mut text = String::new();
     file.take(size + 1).read_to_string(&mut text)?;
     if text.len() as u64 != size {
-        return Err(format!("{name} 长度与声明不符").into());
+        return Err(format!("backup-invalid-entry: {name} 长度与声明不符").into());
     }
     Ok(text)
 }
@@ -224,26 +224,28 @@ impl Backup {
     fn read(file: File) -> BackupResult<Self> {
         let metadata = file.metadata()?;
         if !metadata.is_file() {
-            return Err("设置备份不是普通文件".into());
+            return Err("backup-invalid-entry: 设置备份不是普通文件".into());
         }
         if metadata.len() > ARCHIVE_LIMIT {
             return Err(TOO_LARGE.into());
         }
-        let mut zip = ZipArchive::new(file)?;
-        let raw: serde_json::Value = serde_json::from_str(&read_json(&mut zip, "manifest.json")?)?;
+        let mut zip = ZipArchive::new(file).map_err(|error| format!("backup-not-selis: {error}"))?;
+        let raw: serde_json::Value = serde_json::from_str(&read_json(&mut zip, "manifest.json")?)
+            .map_err(|error| format!("backup-invalid-manifest: {error}"))?;
         if raw["format"] != FORMAT {
-            return Err("不是 SeLis 设置备份".into());
+            return Err("backup-not-selis: 不是 SeLis 设置备份".into());
         }
         if raw["version"].as_u64().is_some_and(|v| v > VERSION) {
-            return Err("设置备份版本过新，请升级 SeLis 后再导入".into());
+            return Err("backup-version-too-new: 设置备份版本过新，请升级 SeLis 后再导入".into());
         }
-        let manifest: Manifest = serde_json::from_value(raw)?;
+        let manifest: Manifest = serde_json::from_value(raw)
+            .map_err(|error| format!("backup-invalid-manifest: {error}"))?;
         if manifest.version != VERSION || (!manifest.includes_fonts && !manifest.fonts.is_empty()) {
-            return Err("无效的设置备份清单".into());
+            return Err("backup-invalid-manifest: 无效的设置备份清单".into());
         }
         // Exact raw-name lookups for every entry rule out traversal and extra paths.
         if zip.len() != manifest.fonts.len() + 2 {
-            return Err("设置备份条目与清单不符".into());
+            return Err("backup-invalid-manifest: 设置备份条目与清单不符".into());
         }
         zip.validate_header_consistency()?;
         let settings_json = read_json(&mut zip, "settings.json")?;
@@ -252,10 +254,10 @@ impl Backup {
         let mut total = 0;
         for font in &manifest.fonts {
             if !font.valid() || !ids.insert(&font.id) {
-                return Err("字体清单条目无效或重复".into());
+                return Err("backup-invalid-manifest: 字体清单条目无效或重复".into());
             }
             if entry(&mut zip, &font.archive_path())?.size() != font.size {
-                return Err("字体大小与清单不符".into());
+                return Err("backup-invalid-entry: 字体大小与清单不符".into());
             }
             total += font.size;
             if total > ARCHIVE_LIMIT {
@@ -298,12 +300,12 @@ impl Backup {
             let indexed = fonts.iter().any(|f| f.id == font.id);
             if target.try_exists()? {
                 if !font.copy_verified(input, io::sink())? {
-                    return Err("字体 SHA-256 校验失败".into());
+                    return Err("backup-font-checksum: 字体 SHA-256 校验失败".into());
                 }
                 if !target.symlink_metadata()?.is_file()
                     || !font.copy_verified(File::open(target)?, io::sink())?
                 {
-                    return Err("本地存在同名但内容不同的字体".into());
+                    return Err("backup-font-conflict: 本地存在同名但内容不同的字体".into());
                 }
                 if indexed {
                     existing_count += 1;
@@ -312,7 +314,7 @@ impl Backup {
             } else {
                 let mut temp = NamedTempFile::new_in(root)?;
                 if !font.copy_verified(input, &mut temp)? {
-                    return Err("字体 SHA-256 校验失败".into());
+                    return Err("backup-font-checksum: 字体 SHA-256 校验失败".into());
                 }
                 staged.push((temp.into_temp_path(), target));
             }
@@ -381,7 +383,7 @@ fn open_backup(_app: &AppHandle, source: SaveFileLocation) -> BackupResult<Backu
         #[cfg(target_os = "android")]
         SaveFileLocation::Uri { uri } => stage_uri(_app, &uri)?,
         #[cfg(not(target_os = "android"))]
-        SaveFileLocation::Uri { .. } => return Err("content URI 仅在 Android 可用".into()),
+        SaveFileLocation::Uri { .. } => return Err("unsupported-platform: content URI 仅在 Android 可用".into()),
     };
     Backup::read(file)
 }

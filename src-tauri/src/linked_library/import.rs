@@ -272,7 +272,7 @@ pub(super) fn prepare_document_from_reader(
     if metadata.spine.is_empty() {
         return Err(PrepareError::Failed {
             content_hash: Some(content_hash),
-            message: "EPUB OPF 没有可阅读的 spine 条目".to_string(),
+            message: "empty-spine: EPUB OPF 没有可阅读的 spine 条目".to_string(),
         });
     }
     if gate.is_cancelled() {
@@ -350,14 +350,14 @@ pub(super) fn prepare_original_document(
     }
     let file_name = document.file_name.as_ref()
         .filter(|name| crate::document_formats::supported(name))
-        .ok_or_else(|| failed("无法确定原书格式，请使用复制导入".into()))?.clone();
+        .ok_or_else(|| failed("android-format-unknown: 无法确定原书格式，请使用复制导入".into()))?.clone();
     let grant = PendingDocumentGrant::retain(app, &document.uri)
-        .map_err(|error| failed(format!("无法保留原书读取授权：{error}")))?;
+        .map_err(|error| failed(format!("permission: 无法保留原书读取授权：{error}")))?;
     let mut reader = grant.open()
-        .map_err(|error| failed(format!("原文件不能随机读取，请使用复制导入：{error}")))?;
+        .map_err(|error| failed(format!("android-random-access-required: 原文件不能随机读取，请使用复制导入：{error}")))?;
     let file_size = reader.len();
     if file_size == 0 {
-        return Err(failed("原书为空".into()));
+        return Err(failed("empty-book: 原书为空".into()));
     }
     let revision = reader.revision().map_err(|e| failed(e.to_string()))?;
     let (metadata, content_hash, _) = document_source::read_stable_document(revision, || {
@@ -368,20 +368,20 @@ pub(super) fn prepare_original_document(
                 if error.kind() == std::io::ErrorKind::Interrupted && gate.is_cancelled() {
                     cancelled()
                 } else {
-                    failed(error.to_string())
+                    failed(format!("source-io: {error}"))
                 }
             })?;
         if hashed_bytes != file_size {
-            return Err(failed("导入期间原文件长度发生变化".into()));
+            return Err(failed("source-changed: 导入期间原文件长度发生变化".into()));
         }
         reader.rewind().map_err(|e| failed(e.to_string()))?;
         let metadata = crate::document_formats::inspect_reader(&mut reader, &file_name)
             .map_err(failed)?;
         let after = reader.revision().map_err(|e| failed(e.to_string()))?;
         Ok((metadata, content_hash, after))
-    })?.ok_or_else(|| failed("导入期间原文件发生变化".into()))?;
+    })?.ok_or_else(|| failed("source-changed: 导入期间原文件发生变化".into()))?;
     if metadata.spine.is_empty() {
-        return Err(failed("书中没有可阅读的内容".into()));
+        return Err(failed("empty-spine: 书中没有可阅读的内容".into()));
     }
     if gate.is_cancelled() { return Err(cancelled()); }
     Ok(PreparedOriginalDocument {
@@ -828,7 +828,7 @@ pub(super) fn run_import_originals(
     let mut uris = HashSet::new();
     for (index, document) in documents.iter().enumerate() {
         let result = if !uris.insert(document.uri.as_str()) {
-            Err(PrepareError::Failed { content_hash: None, message: "同一文件已在本批选择".into() })
+            Err(PrepareError::Failed { content_hash: None, message: "duplicate-selection: 同一文件已在本批选择".into() })
         } else {
             prepare_original_document(&app, gate, document)
         };
@@ -872,7 +872,7 @@ pub(super) fn run_import_originals(
                         expected != hash || !existing || old.is_some_and(|binding| binding.storage_kind != StorageKind::AndroidDocument)
                     ) {
                         item.status = "failed".into();
-                        item.error = Some("所选文件与原书内容不一致，未更改书架".into());
+                        item.error = Some("relink-mismatch: 所选文件与原书内容不一致，未更改书架".into());
                     } else {
                         if old.is_none() || relink_hash.is_some() {
                             let uri = &documents[input_index].uri;
@@ -958,13 +958,13 @@ pub(super) fn import_paths_blocking(
             let (hash, hashed_snapshot) = hash_file(&path)?;
             let metadata = inspect_epub(&path)?;
             if metadata.spine.is_empty() {
-                return Err("EPUB OPF 没有可阅读的 spine 条目".into());
+                return Err("empty-spine: EPUB OPF 没有可阅读的 spine 条目".into());
             }
             let final_snapshot = snapshot(&path)?;
             if final_snapshot.size != hashed_snapshot.size
                 || final_snapshot.mtime_ns != hashed_snapshot.mtime_ns
             {
-                return Err("源 EPUB 在解析元数据期间发生了变化，请重新导入".into());
+                return Err("source-changed: 源 EPUB 在解析元数据期间发生了变化，请重新导入".into());
             }
             Ok((hash, metadata, path, final_snapshot))
         })();

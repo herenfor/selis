@@ -631,12 +631,15 @@ fn fonts_import_raw(
         .unwrap_or("")
         .to_string();
     if !valid_content_hash(&id) {
-        return Err("无效的字体指纹".into());
+        return Err("font-invalid: 无效的字体指纹".into());
     }
-    let bytes =
-        ipc_bytes::decode_request_bytes(request.body(), None, "字体保存请求必须使用原始二进制")?;
+    let bytes = ipc_bytes::decode_request_bytes(
+        request.body(),
+        None,
+        "invalid-request: 字体保存请求必须使用原始二进制",
+    )?;
     if bytes.is_empty() {
-        return Err("字体内容为空".into());
+        return Err("font-empty: 字体内容为空".into());
     }
     let file_name = request
         .headers()
@@ -652,9 +655,9 @@ fn fonts_import_raw(
         .unwrap_or_else(|| file_name.clone());
     let dir = fonts_root(&app)?;
     fs::create_dir_all(&dir).map_err(|e| format!("无法创建字体目录：{e}"))?;
-    let _guard = state.0.lock().map_err(|_| "字体写入锁已损坏".to_string())?;
+    let _guard = state.0.lock().map_err(|_| "storage-error: 字体写入锁已损坏".to_string())?;
     let file_path = dir.join(&id);
-    fs::write(&file_path, bytes.as_ref()).map_err(|e| format!("无法保存字体文件：{e}"))?;
+    fs::write(&file_path, bytes.as_ref()).map_err(|e| format!("storage-error: 无法保存字体文件：{e}"))?;
 
     let mut entries = load_fonts(&app)?;
     entries.retain(|e| e.id != id);

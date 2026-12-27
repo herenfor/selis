@@ -295,8 +295,10 @@ fn catalog(source: &mut (impl Read + Seek)) -> Result<Catalog> {
 }
 
 pub(super) fn inspect(source: impl Read + Seek, fallback: &str) -> Result<ImportedMetadata> {
-    let mut source = xml_source(source)?;
-    Ok(catalog(&mut source)?.metadata(fallback))
+    let mut source = xml_source(source).map_err(|error| format!("invalid-fb2: {error}"))?;
+    Ok(catalog(&mut source)
+        .map_err(|error| format!("invalid-fb2: {error}"))?
+        .metadata(fallback))
 }
 
 pub(crate) fn read_rich_metadata(path: &std::path::Path) -> Result<Option<BookRichMetadata>> {

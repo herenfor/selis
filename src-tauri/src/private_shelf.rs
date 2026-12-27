@@ -129,6 +129,22 @@ impl ShelfError {
     fn storage(error: impl std::fmt::Display) -> Self {
         Self::new("storage-error", format!("无法访问隐私书架资料：{error}"))
     }
+
+    pub(crate) fn from_coded_message(message: String) -> Self {
+        if let Some((prefix, _)) = message.split_once(':') {
+            let code = prefix.trim();
+            if !code.is_empty()
+                && code.len() <= 48
+                && code
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'.' | b'_'))
+            {
+                let code = code.to_owned();
+                return Self::new(code, message);
+            }
+        }
+        Self::storage(message)
+    }
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]

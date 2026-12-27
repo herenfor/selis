@@ -17,7 +17,7 @@
         let hash = "a".repeat(64);
         let records = vec![bk2_record(&hash, 77)];
         assert_eq!(prepare_source_read(&root, &records, &[], &hash).err().unwrap().code, "source-unbound");
-        assert_eq!(prepare_source_read(&root, &[], &[], &hash).err().unwrap().code, "failed");
+        assert_eq!(prepare_source_read(&root, &[], &[], &hash).err().unwrap().code, "book-not-found");
         fs::remove_dir_all(root).unwrap();
     }
 

@@ -70,7 +70,8 @@ fn prevent_source_overwrite(
         .ok_or_else(|| SaveFileError::invalid_request("目标路径缺少父目录"))?
         .canonicalize()?;
     if parent.starts_with(root.canonicalize()?) {
-        return Err(SaveFileError::invalid_request(
+        return Err(SaveFileError::new(
+            "export-target-inside-library",
             "请将原书导出到应用书库之外的位置",
         ));
     }
@@ -80,7 +81,8 @@ fn prevent_source_overwrite(
             .iter()
             .any(|book| book.source.path().and_then(|path| path.canonicalize().ok()).as_ref() == Some(&target))
         {
-            return Err(SaveFileError::invalid_request(
+            return Err(SaveFileError::new(
+                "export-target-overwrites-source",
                 "导出目标不能覆盖书架正在使用的源文件",
             ));
         }

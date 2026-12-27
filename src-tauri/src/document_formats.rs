@@ -169,7 +169,7 @@ pub(crate) fn inspect_reader<R: Read + Seek + Send>(
     if pdf(file_name) {
         let mut header = Vec::with_capacity(1024);
         reader.take(1024).read_to_end(&mut header).map_err(|e| e.to_string())?;
-        if !header.windows(5).any(|w| w == b"%PDF-") { return Err("不是有效的 PDF 文件".into()); }
+        if !header.windows(5).any(|w| w == b"%PDF-") { return Err("invalid-pdf: 不是有效的 PDF 文件".into()); }
         return Ok(ImportedMetadata { title, creator: String::new(), language: String::new(), rich_meta: None,
             spine: vec!["__reader__/pdf.xhtml".into()], cover_zip_path: None, cover_mime: String::new() });
     }
@@ -185,7 +185,7 @@ pub(crate) fn inspect_reader<R: Read + Seek + Send>(
             cover_mime: String::new(),
         });
     }
-    let mut zip = ZipArchive::new(reader).map_err(|e| e.to_string())?;
+    let mut zip = ZipArchive::new(reader).map_err(|e| format!("invalid-epub: {e}"))?;
     if zip.by_name("META-INF/container.xml").is_ok() {
         return crate::linked_library::epub_meta::inspect_epub_archive(zip);
     }
@@ -193,7 +193,7 @@ pub(crate) fn inspect_reader<R: Read + Seek + Send>(
         extension(file_name).to_ascii_lowercase().as_str(),
         "zip" | "cbz"
     ) {
-        return Err("不是有效的 EPUB 文件".into());
+        return Err("invalid-epub: 不是有效的 EPUB 文件".into());
     }
     // The shelf only needs a cover and proof of a readable image. The reader
     // builds its own ordered catalog when opened.
@@ -215,7 +215,7 @@ pub(crate) fn inspect_reader<R: Read + Seek + Send>(
             cover = Some(name.into_owned());
         }
     }
-    let cover = cover.ok_or("漫画压缩包内没有支持的图片")?;
+    let cover = cover.ok_or("invalid-comic-no-images: 漫画压缩包内没有支持的图片")?;
     let mime = match extension(&cover).to_ascii_lowercase().as_str() {
         "jpg" | "jpeg" => "image/jpeg",
         "webp" => "image/webp",

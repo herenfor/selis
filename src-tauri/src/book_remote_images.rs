@@ -16,12 +16,12 @@ const MAX_BYTES: usize = 4 * 1024 * 1024;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const TIMEOUT: Duration = Duration::from_secs(20);
 const QUEUE_TIMEOUT: Duration = Duration::from_secs(60);
-const ERR_DNS_LOOKUP: &str = "解析书籍图片域名失败";
-const ERR_ADDR_BLOCKED: &str = "书籍图片地址不可用";
-const ERR_REQUEST_TIMEOUT: &str = "书籍图片请求超时";
-const ERR_FETCH_FAILED: &str = "获取书籍图片失败";
-const ERR_UPSTREAM_BUSY: &str = "书籍图片服务暂时繁忙";
-const ERR_RESPONSE_UNSUPPORTED: &str = "书籍图片响应不受支持";
+const ERR_DNS_LOOKUP: &str = "remote-image-dns: 解析书籍图片域名失败";
+const ERR_ADDR_BLOCKED: &str = "remote-image-blocked: 书籍图片地址不可用";
+const ERR_REQUEST_TIMEOUT: &str = "remote-image-timeout: 书籍图片请求超时";
+const ERR_FETCH_FAILED: &str = "remote-image-failed: 获取书籍图片失败";
+const ERR_UPSTREAM_BUSY: &str = "remote-image-busy: 书籍图片服务暂时繁忙";
+const ERR_RESPONSE_UNSUPPORTED: &str = "remote-image-invalid: 书籍图片响应不受支持";
 static DOWNLOADS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
 static CLIENT: OnceLock<Result<reqwest::Client, &'static str>> = OnceLock::new();
 
@@ -131,7 +131,7 @@ fn shared_client() -> Result<&'static reqwest::Client, &'static str> {
                 .pool_max_idle_per_host(4)
                 .pool_idle_timeout(Duration::from_secs(30))
                 .build()
-                .map_err(|_| "无法创建书籍图片请求")
+                .map_err(|_| "remote-image-failed: 无法创建书籍图片请求")
         })
         .as_ref()
         .map_err(|err| *err)
@@ -170,7 +170,7 @@ fn validate_response_status(status: StatusCode) -> Result<(), &'static str> {
 }
 
 async fn download(source: &str) -> Result<Vec<u8>, &'static str> {
-    let url = image_url(source).ok_or("不支持的书籍图片地址")?;
+    let url = image_url(source).ok_or("remote-image-blocked: 不支持的书籍图片地址")?;
     let client = shared_client()?;
     let mut response = client
         .get(url)
@@ -190,11 +190,11 @@ async fn download(source: &str) -> Result<Vec<u8>, &'static str> {
         if err.is_timeout() {
             ERR_REQUEST_TIMEOUT
         } else {
-            "读取书籍图片失败"
+            "remote-image-failed: 读取书籍图片失败"
         }
     })? {
         if bytes.len() + chunk.len() > MAX_BYTES {
-            return Err("书籍图片体积过大");
+            return Err("remote-image-too-large: 书籍图片体积过大");
         }
         bytes.extend_from_slice(&chunk);
     }
@@ -208,16 +208,16 @@ async fn download(source: &str) -> Result<Vec<u8>, &'static str> {
 /// mismatch turned a common hosting quirk into missing illustrations.
 fn validate_image(bytes: &[u8]) -> Result<(), &'static str> {
     if raster_mime(bytes).is_none() {
-        return Err("书籍图片格式无效");
+        return Err("remote-image-invalid: 书籍图片格式无效");
     }
-    let size = imagesize::blob_size(bytes).map_err(|_| "书籍图片格式无效")?;
+    let size = imagesize::blob_size(bytes).map_err(|_| "remote-image-invalid: 书籍图片格式无效")?;
     if size.width == 0
         || size.height == 0
         || size.width > 8192
         || size.height > 8192
         || size.width * size.height > 16_000_000
     {
-        return Err("书籍图片尺寸不受支持");
+        return Err("remote-image-invalid: 书籍图片尺寸不受支持");
     }
     Ok(())
 }
@@ -246,10 +246,10 @@ async fn acquire_download_permit<'a>(
     tokio::select! {
         res = tokio::time::timeout(queue_timeout, semaphore.acquire()) => match res {
             Ok(Ok(permit)) => Ok(permit),
-            Ok(Err(_)) => Err("书籍图片服务不可用"),
-            Err(_) => Err("书籍图片请求排队超时"),
+            Ok(Err(_)) => Err("remote-image-failed: 书籍图片服务不可用"),
+            Err(_) => Err("remote-image-timeout: 书籍图片请求排队超时"),
         },
-        _ = cancelled => Err("书籍图片请求已取消"),
+        _ = cancelled => Err("remote-image-cancelled: 书籍图片请求已取消"),
     }
 }
 
@@ -261,20 +261,20 @@ pub(crate) async fn book_remote_image(
     request_id: String,
 ) -> Result<tauri::ipc::Response, &'static str> {
     if window.label() != "main" || !cfg!(any(target_os = "windows", target_os = "android")) {
-        return Err("书籍图片只在原生主阅读窗口可用");
+        return Err("unsupported-platform: 书籍图片只在原生主阅读窗口可用");
     }
     if request_id.len() != 36
         || !request_id
             .bytes()
             .all(|b| b.is_ascii_hexdigit() || b == b'-')
     {
-        return Err("书籍图片请求编号无效");
+        return Err("invalid-request: 书籍图片请求编号无效");
     }
     let (cancel, mut cancelled) = tokio::sync::oneshot::channel();
     {
-        let mut pending = requests.0.lock().map_err(|_| "书籍图片服务不可用")?;
+        let mut pending = requests.0.lock().map_err(|_| "remote-image-failed: 书籍图片服务不可用")?;
         if pending.contains_key(&request_id) {
-            return Err("重复的书籍图片请求");
+            return Err("invalid-request: 重复的书籍图片请求");
         }
         pending.insert(request_id.clone(), cancel);
     }
@@ -284,8 +284,8 @@ pub(crate) async fn book_remote_image(
     };
     let _permit = acquire_download_permit(&DOWNLOADS, &mut cancelled, QUEUE_TIMEOUT).await?;
     let result = tokio::select! {
-        result = tokio::time::timeout(TIMEOUT, download(&url)) => result.unwrap_or(Err("书籍图片请求超时")),
-        _ = &mut cancelled => Err("书籍图片请求已取消"),
+        result = tokio::time::timeout(TIMEOUT, download(&url)) => result.unwrap_or(Err(ERR_REQUEST_TIMEOUT)),
+        _ = &mut cancelled => Err("remote-image-cancelled: 书籍图片请求已取消"),
     };
     result.map(tauri::ipc::Response::new)
 }
@@ -370,7 +370,7 @@ mod tests {
             let err = acquire_download_permit(&sem, &mut rx, Duration::from_secs(5))
                 .await
                 .unwrap_err();
-            assert_eq!(err, "书籍图片请求已取消");
+            assert_eq!(err, "remote-image-cancelled: 书籍图片请求已取消");
 
             // Queued waiter succeeds once an active permit is released.
             let (_tx2, mut rx2) = tokio::sync::oneshot::channel();

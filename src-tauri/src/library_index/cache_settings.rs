@@ -45,7 +45,7 @@ pub(crate) fn load_startup_settings(app_data_dir: &Path) -> StartupCacheSettings
         Err(error) => {
             return StartupCacheSettings {
                 base_directory: None,
-                config_error: Some(format!("无法读取缓存设置：{error}")),
+                config_error: Some(format!("cache-config-corrupt: 无法读取缓存设置：{error}")),
             }
         }
     };
@@ -54,14 +54,14 @@ pub(crate) fn load_startup_settings(app_data_dir: &Path) -> StartupCacheSettings
         Err(error) => {
             return StartupCacheSettings {
                 base_directory: None,
-                config_error: Some(format!("缓存设置损坏：{error}")),
+                config_error: Some(format!("cache-config-corrupt: 缓存设置损坏：{error}")),
             }
         }
     };
     if parsed.schema_version != SETTINGS_SCHEMA_VERSION {
         return StartupCacheSettings {
             base_directory: None,
-            config_error: Some(format!("不支持的缓存设置版本：{}", parsed.schema_version)),
+            config_error: Some(format!("cache-config-unsupported-version: 不支持的缓存设置版本：{}", parsed.schema_version)),
         };
     }
     match parsed.custom_base_directory {
@@ -73,7 +73,7 @@ pub(crate) fn load_startup_settings(app_data_dir: &Path) -> StartupCacheSettings
             },
             Err(error) => StartupCacheSettings {
                 base_directory: None,
-                config_error: Some(format!("缓存目录设置无效：{error}")),
+                config_error: Some(format!("cache-invalid-path: 缓存目录设置无效：{error}")),
             },
         },
     }
@@ -100,17 +100,17 @@ pub(crate) fn custom_directory_supported() -> bool {
 fn parse_base_directory(raw: &str) -> Result<PathBuf, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.contains('\0') {
-        return Err("请选择有效的非空目录".into());
+        return Err("cache-invalid-path: 请选择有效的非空目录".into());
     }
     let path = Path::new(trimmed);
     if !path.is_absolute() {
-        return Err("请选择绝对目录".into());
+        return Err("cache-invalid-path: 请选择绝对目录".into());
     }
     if path
         .components()
         .any(|component| matches!(component, Component::ParentDir))
     {
-        return Err("目录路径不能包含 ..".into());
+        return Err("cache-invalid-path: 目录路径不能包含 ..".into());
     }
     Ok(path.to_path_buf())
 }
@@ -119,13 +119,13 @@ fn parse_base_directory(raw: &str) -> Result<PathBuf, String> {
 pub(crate) fn normalize_base_directory(raw: &str) -> Result<PathBuf, String> {
     let path = parse_base_directory(raw)?;
     if path.exists() {
-        let metadata = fs::metadata(&path).map_err(|error| format!("无法访问所选目录：{error}"))?;
+        let metadata = fs::metadata(&path).map_err(|error| format!("cache-not-writable: 无法访问所选目录：{error}"))?;
         if !metadata.is_dir() {
-            return Err("所选路径不是目录".into());
+            return Err("cache-not-directory: 所选路径不是目录".into());
         }
         return fs::canonicalize(&path)
             .map(simplify_windows_verbatim_path)
-            .map_err(|error| format!("无法规范化所选目录：{error}"));
+            .map_err(|error| format!("cache-invalid-path: 无法规范化所选目录：{error}"));
     }
     Ok(path)
 }
@@ -170,11 +170,11 @@ pub(crate) fn custom_cache_directory(
 /// or removes the selected root.
 pub(crate) fn prepare_custom_cache_directory(requested: &Path) -> Result<(), String> {
     if requested.as_os_str().is_empty() {
-        return Err("缓存目录为空".into());
+        return Err("cache-invalid-path: 缓存目录为空".into());
     }
-    fs::create_dir_all(requested).map_err(|error| format!("无法创建缓存目录：{error}"))?;
+    fs::create_dir_all(requested).map_err(|error| format!("cache-not-writable: 无法创建缓存目录：{error}"))?;
     if !requested.is_dir() {
-        return Err("缓存目录不是文件夹".into());
+        return Err("cache-not-directory: 缓存目录不是文件夹".into());
     }
     let database = super::store::AiStore::database_path_in(requested);
     if database.exists() {
@@ -182,7 +182,7 @@ pub(crate) fn prepare_custom_cache_directory(requested: &Path) -> Result<(), Str
             .read(true)
             .write(true)
             .open(&database)
-            .map_err(|error| format!("缓存数据库文件不可读写：{error}"))?;
+            .map_err(|error| format!("cache-not-writable: 缓存数据库文件不可读写：{error}"))?;
     }
     let nonce = PROBE_SEQUENCE.fetch_add(1, Ordering::Relaxed);
     let probe_path = requested.join(format!(
@@ -194,10 +194,10 @@ pub(crate) fn prepare_custom_cache_directory(requested: &Path) -> Result<(), Str
             .write(true)
             .create_new(true)
             .open(&probe_path)
-            .map_err(|error| format!("缓存目录不可写：{error}"))?;
+            .map_err(|error| format!("cache-not-writable: 缓存目录不可写：{error}"))?;
         file.write_all(b"ok")
             .and_then(|_| file.sync_all())
-            .map_err(|error| format!("缓存目录写入失败：{error}"))?;
+            .map_err(|error| format!("cache-not-writable: 缓存目录写入失败：{error}"))?;
         Ok(())
     })();
     let _ = fs::remove_file(&probe_path);

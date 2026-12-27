@@ -26,6 +26,7 @@ import { openingBaselinePct, persistCheckpointSample, planCheckpointOpen, stageC
 import { noteCloudSyncChange } from "./cloudSync/cloudSyncStore";
 import type { ProgressSourceCandidate } from "./cloudSync/ProgressSourceChoices";
 import type { LocalProgressCheckpoint } from "./localProgressCheckpoint";
+import { nativeErrorText } from "./localization/nativeErrorText";
 import { uiText } from "./localization/UiLanguageProvider";
 import type { ProgressLease } from "./portableState/ownedProgressSessions";
 import { progressValueFromPatch } from "./portableState/shelfStoreAdapter";
@@ -980,7 +981,7 @@ export function useBookOpen({
             if (activeProgressLeaseRef.current === lease) activeProgressLeaseRef.current = null;
             await getShelfStore().closeProgressLease?.(lease).catch(() => undefined);
           }
-          setShelfError(uiText("notice.progress.saveFailed", { error: String(finalFlush.error) }));
+          setShelfError(uiText("notice.progress.saveFailed", { error: nativeErrorText(finalFlush.error) }));
           outcome = "left-unsaved";
         } else {
           writer?.retire(lease);
@@ -997,7 +998,7 @@ export function useBookOpen({
         result: "failed",
         errorCode: (error as { readonly code?: unknown } | null)?.code as string | undefined,
       });
-      setSaveFailurePrompt({ kind: "shelf", error: String(error) });
+      setSaveFailurePrompt({ kind: "shelf", error: nativeErrorText(error) });
       shelfBusyRef.current = false;
       setShelfBusy(false);
       return false;

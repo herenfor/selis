@@ -41,6 +41,76 @@ export const NATIVE_ERROR_KEYS: Readonly<Record<string, PlainMessageKey>> = {
   "permission-denied": "common.error.permission",
   "library-settings-unreadable": "libraryLocation.error.settings-unreadable",
   "library-folder-unavailable": "libraryLocation.error.library-folder-unavailable",
+  conflict: "common.error.conflict",
+  "insufficient-space": "common.error.insufficientSpace",
+  "metadata-too-large": "common.error.metadataTooLarge",
+  "source-changed": "common.error.sourceChanged",
+  "source-missing": "common.error.sourceMissing",
+  "source-unbound": "common.error.sourceUnbound",
+  "source-unavailable": "common.error.sourceUnavailable",
+  "relink-mismatch": "common.error.relinkMismatch",
+  "export-target-inside-library": "common.error.exportTargetInsideLibrary",
+  "export-target-overwrites-source": "common.error.exportTargetOverwritesSource",
+  "output-cleanup-failed": "common.error.outputCleanupFailed",
+  "archive-closed": "common.error.archiveClosed",
+  "invalid-archive": "common.error.invalidArchive",
+  "corrupt-entry": "common.error.corruptEntry",
+  "archive-too-large": "common.error.archiveTooLarge",
+  "source-io": "common.error.sourceIo",
+  "book-not-found": "common.error.bookNotFound",
+  "unsupported-format": "common.error.unsupportedFormat",
+  "invalid-epub": "common.error.invalidEpub",
+  "invalid-pdf": "common.error.invalidPdf",
+  "invalid-fb2": "common.error.invalidFb2",
+  "invalid-comic-no-images": "common.error.invalidComicNoImages",
+  "empty-book": "common.error.emptyBook",
+  "empty-spine": "common.error.emptySpine",
+  "source-too-large": "common.error.sourceTooLarge",
+  "duplicate-selection": "common.error.duplicateSelection",
+  "android-format-unknown": "common.error.androidFormatUnknown",
+  "android-random-access-required": "common.error.androidRandomAccessRequired",
+  "private-pdf-unsupported": "common.error.privatePdfUnsupported",
+  "private-source-inside-dir": "common.error.privateSourceInsideDir",
+  "invalid-source": "common.error.invalidSource",
+  "import-failed": "common.error.importFailed",
+  "unsupported-verifier": "common.error.unsupportedVersion",
+  "confirmation-required": "common.error.confirmationRequired",
+  "invalid-folder-name": "common.error.invalidFolderName",
+  "invalid-shelf-name": "common.error.invalidShelfName",
+  "folder-invalid-source": "common.error.folderInvalidSource",
+  "folder-not-authorized": "common.error.folderNotAuthorized",
+  "folder-redirected": "common.error.folderRedirected",
+  "folder-job-missing": "common.error.folderJobMissing",
+  "folder-job-not-scannable": "common.error.folderJobNotScannable",
+  "folder-placement-changed": "common.error.folderPlacementChanged",
+  "folder-target-deleted": "common.error.folderTargetDeleted",
+  "backup-too-large": "common.error.backupTooLarge",
+  "backup-not-selis": "common.error.backupNotSelis",
+  "backup-version-too-new": "common.error.backupVersionTooNew",
+  "backup-invalid-manifest": "common.error.backupInvalidManifest",
+  "backup-invalid-entry": "common.error.backupInvalidEntry",
+  "backup-font-checksum": "common.error.backupFontChecksum",
+  "backup-font-conflict": "common.error.backupFontConflict",
+  "cache-invalid-path": "common.error.cacheInvalidPath",
+  "cache-not-directory": "common.error.cacheNotDirectory",
+  "cache-not-writable": "common.error.cacheNotWritable",
+  "cache-config-corrupt": "common.error.cacheConfigCorrupt",
+  "cache-config-unsupported-version": "common.error.cacheConfigUnsupportedVersion",
+  "cache-unsupported-version": "common.error.cacheUnsupportedVersion",
+  "cache-reset-busy": "common.error.cacheResetBusy",
+  "cache-reset-failed": "common.error.cacheResetFailed",
+  "cache-reset-cleanup-failed": "common.error.cacheResetCleanupFailed",
+  "remote-image-dns": "common.error.remoteImageDns",
+  "remote-image-blocked": "common.error.remoteImageBlocked",
+  "remote-image-timeout": "common.error.remoteImageTimeout",
+  "remote-image-busy": "common.error.remoteImageBusy",
+  "remote-image-too-large": "common.error.remoteImageTooLarge",
+  "remote-image-invalid": "common.error.remoteImageInvalid",
+  "remote-image-cancelled": "common.error.remoteImageCancelled",
+  "remote-image-failed": "common.error.remoteImageFailed",
+  "font-invalid": "common.error.fontInvalid",
+  "font-empty": "common.error.fontEmpty",
+  "font-system-unavailable": "common.error.fontSystemUnavailable",
 };
 
 /** Prefer a translated IPC code; keep useful details for unrecognized errors. */
@@ -49,9 +119,13 @@ export function nativeErrorText(error: unknown, t: Translate = uiText): string {
     ? (error as { code?: unknown; message?: unknown })
     : null;
   const message = typeof error === "string" ? error : typeof detail?.message === "string" ? detail.message : "";
-  const rawCode = typeof detail?.code === "string" && detail.code !== "unknown"
-    ? detail.code
-    : message.split(/[:：]/, 1)[0].trim();
-  if (rawCode && Object.hasOwn(NATIVE_ERROR_KEYS, rawCode)) return t(NATIVE_ERROR_KEYS[rawCode]);
+  const explicitCode = typeof detail?.code === "string" ? detail.code.trim() : "";
+  if (explicitCode && Object.hasOwn(NATIVE_ERROR_KEYS, explicitCode)) {
+    return t(NATIVE_ERROR_KEYS[explicitCode]);
+  }
+  const prefixCode = message.split(/[:：]/, 1)[0].trim();
+  if (prefixCode && Object.hasOwn(NATIVE_ERROR_KEYS, prefixCode)) {
+    return t(NATIVE_ERROR_KEYS[prefixCode]);
+  }
   return message || t("common.failed");
 }

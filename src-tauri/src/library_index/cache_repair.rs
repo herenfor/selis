@@ -22,16 +22,16 @@ fn reset_with(
 ) -> Result<AiStore, String> {
     // Never discard a database whose schema this build cannot verify.
     let database = AiStore::database_path_in(directory);
-    if database.try_exists().map_err(|error| format!("无法检查索引数据库：{error}"))? {
+    if database.try_exists().map_err(|error| format!("cache-reset-failed: 无法检查索引数据库：{error}"))? {
         verify_reset_source(&database)?;
     }
-    fs::create_dir_all(directory).map_err(|error| format!("无法访问索引缓存目录：{error}"))?;
+    fs::create_dir_all(directory).map_err(|error| format!("cache-not-writable: 无法访问索引缓存目录：{error}"))?;
     let backup = directory.join(format!(
         ".index-reset-{}-{}",
         std::process::id(),
         RESET_SEQUENCE.fetch_add(1, Ordering::Relaxed)
     ));
-    fs::create_dir(&backup).map_err(|error| format!("无法准备索引缓存恢复目录：{error}"))?;
+    fs::create_dir(&backup).map_err(|error| format!("cache-not-writable: 无法准备索引缓存恢复目录：{error}"))?;
     let mut moved = Vec::new();
     for name in CACHE_FILES {
         let source = directory.join(name);
@@ -42,14 +42,14 @@ fn reset_with(
             for old in moved.iter().rev() {
                 fs::rename(backup.join(old), directory.join(old)).map_err(|restore| {
                     format!(
-                        "重置未完成，旧库还原失败：{restore}；旧文件保留于 {}",
+                        "cache-reset-failed: 重置未完成，旧库还原失败：{restore}；旧文件保留于 {}",
                         backup.display()
                     )
                 })?;
             }
             let _ = fs::remove_dir(&backup);
             return Err(format!(
-                "无法关闭或移动索引缓存：{error}；请停止索引任务后重试"
+                "cache-reset-busy: 无法关闭或移动索引缓存：{error}；请停止索引任务后重试"
             ));
         }
         moved.push(name);
@@ -69,7 +69,7 @@ fn reset_with(
                 if partial.exists() {
                     fs::remove_file(partial).map_err(|restore| {
                         format!(
-                            "重置失败，无法移除未完成的新库：{restore}；原库位于 {}",
+                            "cache-reset-failed: 重置失败，无法移除未完成的新库：{restore}；原库位于 {}",
                             backup.display()
                         )
                     })?;
@@ -78,13 +78,13 @@ fn reset_with(
             for name in &moved {
                 fs::rename(backup.join(name), directory.join(name)).map_err(|restore| {
                     format!(
-                        "重置失败，旧库还原失败：{restore}；原文件位于 {}",
+                        "cache-reset-failed: 重置失败，旧库还原失败：{restore}；原文件位于 {}",
                         backup.display()
                     )
                 })?;
             }
             let _ = fs::remove_dir(&backup);
-            Err(format!("索引缓存重置失败，原库已还原：{error}"))
+            Err(format!("cache-reset-failed: 索引缓存重置失败，原库已还原：{error}"))
         }
     }
 }
@@ -97,16 +97,16 @@ fn verify_reset_source(database: &Path) -> Result<(), String> {
         });
     // AI has already verified the separate durable metadata store, so it
     // can repair an unreadable cache. Core has no such proof: leave it in place.
-    let (connection, version) = inspected.map_err(|error| format!("无法确认旧库版本，不能重置索引缓存：{error}"))?;
+    let (connection, version) = inspected.map_err(|error| format!("cache-reset-failed: 无法确认旧库版本，不能重置索引缓存：{error}"))?;
 
     if version > super::store::MAX_SUPPORTED_SCHEMA_VERSION {
-        return Err(format!("索引数据库版本 {version} 高于当前支持版本，请使用新版应用，不能重置"));
+        return Err(format!("cache-unsupported-version: 索引数据库版本 {version} 高于当前支持版本，请使用新版应用，不能重置"));
     }
     if version < 7 && connection.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND (name='provider_models' OR name GLOB 'model_*'))",
         [], |row| row.get::<_, bool>(0),
     ).map_err(|error| error.to_string())? {
-        return Err("持久配置尚未安全迁移，不能重置索引缓存".into());
+        return Err("cache-reset-failed: 持久配置尚未安全迁移，不能重置索引缓存".into());
     }
     Ok(())
 }
@@ -140,7 +140,7 @@ fn finish_backups(directory: &Path) -> Result<(), String> {
         Ok(())
     };
     finish()
-        .map_err(|error| format!("索引缓存已重置，但旧文件回收失败：{error}；请再次重置以完成清理"))
+        .map_err(|error| format!("cache-reset-cleanup-failed: 索引缓存已重置，但旧文件回收失败：{error}；请再次重置以完成清理"))
 }
 
 #[cfg(test)]

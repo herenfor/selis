@@ -14,20 +14,20 @@ use tauri::{AppHandle, Manager, State};
 #[cfg(not(target_os = "android"))]
 fn directory_path(path: &std::path::Path) -> Result<String, String> {
     if !path.is_absolute() {
-        return Err("目录导入来源必须是一个绝对目录路径".into());
+        return Err("folder-invalid-source: 目录导入来源必须是一个绝对目录路径".into());
     }
-    let path = path.canonicalize().map_err(|error| error.to_string())?;
+    let path = path.canonicalize().map_err(|error| format!("folder-invalid-source: {error}"))?;
     if !path.is_dir() {
-        return Err("目录导入来源必须是目录".into());
+        return Err("folder-invalid-source: 目录导入来源必须是目录".into());
     }
-    path.into_os_string().into_string().map_err(|_| "目录路径不是有效的 UTF-8".into())
+    path.into_os_string().into_string().map_err(|_| "folder-invalid-source: 目录路径不是有效的 UTF-8".into())
 }
 
 fn authorize_source(
     selected: &HashMap<DirectorySource, DirectorySource>,
     source: &DirectorySource,
 ) -> Result<DirectorySource, String> {
-    selected.get(source).cloned().ok_or_else(|| "请先选择或拖入要扫描的目录".into())
+    selected.get(source).cloned().ok_or_else(|| "folder-not-authorized: 请先选择或拖入要扫描的目录".into())
 }
 
 pub(crate) fn picked_source<R: tauri::Runtime>(
@@ -114,7 +114,7 @@ pub async fn directory_import_scan(
         let state = app.state::<DirectoryImportState>();
         let source = picked_source(&app, &source)?;
         let job = state.register(&app.state::<crate::MainPage>(), page_generation, &worker_id, source)?;
-        let _worker = job.begin_scan().ok_or("该目录导入作业当前不可扫描")?;
+        let _worker = job.begin_scan().ok_or("folder-job-not-scannable: 该目录导入作业当前不可扫描")?;
         let result = scan_job(&app, &job, anchor, &on_progress);
         if result.is_err() {
             let _ = state.remove(&worker_id);
@@ -140,7 +140,7 @@ pub async fn directory_import_page(
 ) -> Result<InputPage, String> {
     let job = state
         .get(&job_id)?
-        .ok_or_else(|| "目录导入作业不存在或已释放".to_string())?;
+        .ok_or_else(|| "folder-job-missing: 目录导入作业不存在或已释放".to_string())?;
     tauri::async_runtime::spawn_blocking(move || job.page(cursor.as_deref(), &app))
         .await
         .map_err(|error| error.to_string())?
@@ -154,7 +154,7 @@ pub async fn directory_import_issues(
 ) -> Result<IssuePage, String> {
     let job = state
         .get(&job_id)?
-        .ok_or_else(|| "目录导入作业不存在或已释放".to_string())?;
+        .ok_or_else(|| "folder-job-missing: 目录导入作业不存在或已释放".to_string())?;
     job.issues_page(cursor.as_deref())
 }
 
@@ -165,7 +165,7 @@ pub async fn directory_import_cancel(
 ) -> Result<DirectoryCancelReply, String> {
     let job = state
         .get(&job_id)?
-        .ok_or_else(|| "目录导入作业不存在或已释放".to_string())?;
+        .ok_or_else(|| "folder-job-missing: 目录导入作业不存在或已释放".to_string())?;
     Ok(cancel_reply(job.gate()))
 }
 
@@ -182,7 +182,7 @@ pub async fn directory_import_start(
 ) -> Result<DirectoryImportResult, String> {
     let job = state
         .get(&job_id)?
-        .ok_or_else(|| "目录导入作业不存在或已释放".to_string())?;
+        .ok_or_else(|| "folder-job-missing: 目录导入作业不存在或已释放".to_string())?;
     let (worker, anchor) = job.begin_import(anchor)?;
     let worker_job = Arc::clone(&job);
     let result = tauri::async_runtime::spawn_blocking(move || {

@@ -1,10 +1,12 @@
 import { expect, it } from "vitest";
 import { bookOpenErrorMessage, describeBookOpenFailure } from "./bookOpenFailure";
 
-it("开书保护保留原生字符串和结构化错误原因，不显示 undefined", () => {
-  for (const error of ["书库中没有这本书", new Error("权限不足"), { code: "storage-error", message: "磁盘不可写" }]) {
+it("开书保护本地化已知错误码，并保留未知原生字符串和结构化原因，不显示 undefined", () => {
+  for (const error of ["书库中没有这本书", new Error("权限不足"), { code: "unrecognized", message: "磁盘不可写" }]) {
     expect(bookOpenErrorMessage(error)).toBe(typeof error === "string" ? error : error.message);
   }
+  expect(bookOpenErrorMessage({ code: "storage-error", message: "磁盘不可写" })).toBe("无法读取或写入存储数据。");
+  expect(bookOpenErrorMessage({ code: "archive-closed", message: "原生归档会话已关闭" })).toBe("书籍读取会话已关闭，请重新打开。");
   expect(bookOpenErrorMessage(undefined)).toContain("未收到具体错误原因");
 });
 
@@ -18,17 +20,21 @@ it("开书保护只按机器码标记源文件不可用", () => {
   expect(describeBookOpenFailure({ code: "source-unavailable", message: "" }).message).toContain("重新导入或重新定位");
 });
 
-it("开书保护不从中文报错猜原因，failed 和未知码显示原文", () => {
+it("开书保护不从中文报错猜原因，failed 和未知码显示原文，已知原生码走本地化", () => {
   for (const error of [
     "源 EPUB 已变化或丢失；请重新导入或重新定位",
     { message: "本机没有这本书的源文件绑定" },
     { code: "failed", message: "无法读取源 EPUB：Permission denied" },
-    { code: "storage-error", message: "书库写入锁已损坏" },
+    { code: "unrecognized-code", message: "书库写入锁已损坏" },
   ]) {
     const failure = describeBookOpenFailure(error);
     expect(failure.sourceUnavailable).toBe(false);
     expect(failure.message).toBe(typeof error === "string" ? error : error.message);
   }
+  expect(describeBookOpenFailure({ code: "storage-error", message: "书库写入锁已损坏" })).toEqual({
+    sourceUnavailable: false,
+    message: "无法读取或写入存储数据。",
+  });
 });
 
 it("开书保护拒绝把另一版本重绑到旧书，并给出独立导入的办法", () => {

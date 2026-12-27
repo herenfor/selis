@@ -35,6 +35,7 @@ import { bookCatalogStore, type ManualReadingStatus, type TagEditMode } from "..
 import { projectShelfProgressReadiness } from "../../ui/shelfProgressDisplay";
 import { readKnownChapterProgressKeys } from "../../ui/chapterCountCache";
 import type { SaveFailurePrompt } from "../../ui/saveFailureExit";
+import { nativeErrorText } from "../../ui/localization/nativeErrorText";
 import { uiPlural, uiText } from "../../ui/localization/UiLanguageProvider";
 import type { useProgressRuntime } from "../../ui/useProgressRuntime";
 import { useShelfMetadata } from "./useShelfMetadata";
@@ -338,7 +339,7 @@ export function useShelfImportsAndLibrary({
   // Book paths may have switched: the next open resolves them natively again.
   const handleLibraryLocationChanged = useCallback((): void => {
     void refreshShelfProjection().catch((error: unknown) => {
-      setShelfError(uiText("libraryLocation.refreshFailed", { error: error instanceof Error ? error.message : String(error) }));
+      setShelfError(uiText("libraryLocation.refreshFailed", { error: nativeErrorText(error) }));
     });
   }, [refreshShelfProjection, setShelfError]);
 
@@ -354,7 +355,7 @@ export function useShelfImportsAndLibrary({
         // The settings show the reason; the shelf says it once per reason.
         if (manual || lastFolderWatchErrorRef.current === outcome.message) return;
         lastFolderWatchErrorRef.current = outcome.message;
-        setShelfNotice({ kind: "error", text: uiText("shelfSettings.watch.notice.error", { error: outcome.message }) });
+        setShelfNotice({ kind: "error", text: uiText("shelfSettings.watch.notice.error", { error: nativeErrorText(outcome.message) }) });
         return;
       }
       if (outcome.kind !== "result") return;
@@ -365,7 +366,7 @@ export function useShelfImportsAndLibrary({
       lastFolderWatchErrorRef.current = issueKey;
       if (imported > 0) {
         void refreshShelfProjection().catch((error: unknown) => {
-          setShelfError(uiText("shelfSettings.watch.refreshFailed", { error: error instanceof Error ? error.message : String(error) }));
+          setShelfError(uiText("shelfSettings.watch.refreshFailed", { error: nativeErrorText(error) }));
         });
       } else if (manual || !issueKey || repeated) {
         return;

@@ -1,5 +1,6 @@
 import { EpubFormatError, type EpubIssueCode } from "../core/epubValidation";
 import { kindleFailureNotice, kindleOpenFailureKind } from "./kindleFormatNotice";
+import { nativeErrorText } from "./localization/nativeErrorText";
 import { uiText } from "./localization/UiLanguageProvider";
 
 /** 开书失败的统一描述；UI 只按字段决定展示，不解析后端文案。 */
@@ -12,12 +13,14 @@ export interface BookOpenFailure {
   format?: { code: EpubIssueCode; detail: string };
 }
 
-/** Native commands may reject with a string rather than an Error. */
+/** Native commands may reject with a string or `{ code, message }` object. */
 export function bookOpenErrorMessage(error: unknown): string {
-  if (typeof error === "string" && error.trim()) return error;
-  if (typeof error === "object" && error !== null &&
-      "message" in error && typeof error.message === "string" && error.message.trim()) {
-    return error.message;
+  if (typeof error === "string" && error.trim()) return nativeErrorText(error);
+  if (typeof error === "object" && error !== null) {
+    const record = error as { code?: unknown; message?: unknown };
+    const hasCode = typeof record.code === "string" && record.code.trim().length > 0;
+    const hasMsg = typeof record.message === "string" && record.message.trim().length > 0;
+    if (hasCode || hasMsg) return nativeErrorText(error);
   }
   return uiText("notice.openFailure.noReason");
 }

@@ -28,7 +28,9 @@ describe("book export text", () => {
   it("says when the saved file may be incomplete and localizes known error codes", () => {
     expect(bookExportErrorNotice(failure("insufficient-space", true)).text).toBe("导出书籍失败：存储空间不足。保存的文件可能不完整，请删除后重试");
     expect(bookExportErrorNotice(failure("cancelled", true))).toEqual({ kind: "warn", text: "已取消导出书籍。保存的文件可能不完整，请删除后重试" });
-    expect(bookExportErrorNotice(failure("storage-error")).text).toBe("导出书籍失败：raw");
+    expect(bookExportErrorNotice(failure("storage-error")).text).toBe("导出书籍失败：无法读取或写入存储数据。");
+    expect(bookExportErrorNotice(failure("export-target-inside-library")).text).toBe("导出书籍失败：请将原书导出到应用书库之外的位置。");
+    expect(bookExportErrorNotice(failure("unrecognized-code")).text).toBe("导出书籍失败：raw");
   });
 
   it("suggests a safe .epub name and labels saved targets", () => {

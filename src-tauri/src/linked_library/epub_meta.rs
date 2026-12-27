@@ -407,22 +407,22 @@ pub(crate) fn inspect_book(path: &Path, file_name: &str) -> Result<ImportedMetad
 }
 
 pub(crate) fn inspect_epub_package(path: &Path) -> Result<ImportedMetadata, String> {
-    let file = File::open(path).map_err(|error| format!("无法打开 EPUB ZIP：{error}"))?;
+    let file = File::open(path).map_err(|error| format!("source-io: 无法打开 EPUB ZIP：{error}"))?;
     let archive =
-        ZipArchive::new(file).map_err(|error| format!("EPUB 不是有效 ZIP：{error}"))?;
+        ZipArchive::new(file).map_err(|error| format!("invalid-epub: EPUB 不是有效 ZIP：{error}"))?;
     inspect_epub_archive(archive)
 }
 
 fn read_package<R: Read + std::io::Seek>(archive: &mut ZipArchive<R>) -> Result<ParsedOpfMetadata, String> {
     let mut container_entry = archive
         .by_name("META-INF/container.xml")
-        .map_err(|_| "EPUB 缺少 META-INF/container.xml".to_string())?;
+        .map_err(|_| "invalid-epub: EPUB 缺少 META-INF/container.xml".to_string())?;
     let container = read_zip_entry_bounded(&mut container_entry, MAX_XML_BYTES, "container.xml")?;
     drop(container_entry);
     let opf_path = parse_container(&container)?;
     let mut opf_entry = archive
         .by_name(&opf_path)
-        .map_err(|_| "EPUB container.xml 指向的 OPF 不存在".to_string())?;
+        .map_err(|_| "invalid-epub: EPUB container.xml 指向的 OPF 不存在".to_string())?;
     let opf = read_zip_entry_bounded(&mut opf_entry, MAX_XML_BYTES, "OPF")?;
     parse_opf(&opf, &opf_path)
 }

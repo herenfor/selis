@@ -11,6 +11,7 @@ import {
   type CacheStorageStatus,
 } from "../platform/cacheStorage";
 import "./cacheStoragePanel.css";
+import { nativeErrorText } from "./localization/nativeErrorText";
 import { currentUiLocale, uiText, useUiText } from "./localization/UiLanguageProvider";
 import { clearAllByokAiCache } from "../features/byok-ai/recapCache";
 import { formatCachedDate } from "../features/reader-chrome/dateFormatCache";
@@ -81,7 +82,7 @@ export function CacheStoragePanel(props: CacheStoragePanelProps) {
     try {
       setStatus(await getCacheStorageStatus());
     } catch (reason) {
-      setError(String(reason));
+      setError(nativeErrorText(reason));
     } finally {
       setLoading(false);
     }
@@ -116,7 +117,7 @@ export function CacheStoragePanel(props: CacheStoragePanelProps) {
       setStatus(await setCacheStorageDirectory(selectedPath));
       setNotice(uiText("cache.saved"));
     } catch (reason) {
-      setError(String(reason));
+      setError(nativeErrorText(reason));
     } finally {
       setBusy(null);
     }
@@ -131,7 +132,7 @@ export function CacheStoragePanel(props: CacheStoragePanelProps) {
       setStatus(await setCacheStorageDirectory(null));
       setNotice(uiText("cache.restored"));
     } catch (reason) {
-      setError(String(reason));
+      setError(nativeErrorText(reason));
     } finally {
       setBusy(null);
     }
@@ -148,7 +149,7 @@ export function CacheStoragePanel(props: CacheStoragePanelProps) {
       setNotice(uiText("cache.cleared"));
     } catch (reason) {
       await refresh();
-      setError(String(reason));
+      setError(nativeErrorText(reason));
     } finally {
       setBusy(null);
     }
@@ -166,7 +167,7 @@ export function CacheStoragePanel(props: CacheStoragePanelProps) {
       setNotice(uiText("cache.reset.done"));
     } catch (reason) {
       await refresh();
-      setError(String(reason));
+      setError(nativeErrorText(reason));
     } finally {
       setBusy(null);
     }
@@ -200,7 +201,7 @@ export function CacheStoragePanel(props: CacheStoragePanelProps) {
         {error && <div className="cache-storage-alert is-error" role="alert">{error}</div>}
         {status?.fallbackReason && (
           <div className="cache-storage-alert is-warn" role="status">
-            {t("cache.fallback", { reason: status.fallbackReason })}
+            {t("cache.fallback", { reason: nativeErrorText(status.fallbackReason, t) })}
           </div>
         )}
         {notice && <div className="cache-storage-alert is-notice" role="status">{notice}</div>}

@@ -1,6 +1,7 @@
 import type { BookSourceExportError, BookSourceExportResult } from "../platform/bookExportNativeBridge";
 import type { SaveFileLocation } from "../platform/saveFileNativeBridge";
 import type { ShelfNotice } from "./useShelfLibrary";
+import { nativeErrorText } from "./localization/nativeErrorText";
 import { uiText } from "./localization/UiLanguageProvider";
 import { bookFileExtension, bookFileMime } from "./bookFileTypes";
 
@@ -78,6 +79,6 @@ export function bookExportErrorNotice(error: BookSourceExportError): NonNullable
   const detail = error.code === "insufficient-space" ? uiText("bookExport.error.space")
     : error.code === "busy" ? uiText("bookExport.error.busy")
       : error.code === "source-changed" ? uiText("bookExport.reason.changed")
-        : error.message;
+        : nativeErrorText(error);
   return { kind: "error", text: uiText("bookExport.failed", { error: detail }) + partial };
 }

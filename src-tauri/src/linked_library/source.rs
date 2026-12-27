@@ -4,9 +4,9 @@ use crate::digest_hex;
 use super::*;
 
 pub(crate) fn snapshot(path: &Path) -> Result<FileSnapshot, String> {
-    let metadata = fs::metadata(path).map_err(|error| format!("无法读取源 EPUB 属性：{error}"))?;
+    let metadata = fs::metadata(path).map_err(|error| format!("source-io: 无法读取源 EPUB 属性：{error}"))?;
     if !metadata.is_file() {
-        return Err("导入目标不是普通文件".into());
+        return Err("invalid-source: 导入目标不是普通文件".into());
     }
     Ok(file_snapshot_from_metadata(&metadata))
 }
@@ -14,9 +14,9 @@ pub(crate) fn snapshot(path: &Path) -> Result<FileSnapshot, String> {
 pub(crate) fn snapshot_file(file: &File) -> Result<FileSnapshot, String> {
     let metadata = file
         .metadata()
-        .map_err(|error| format!("无法读取源 EPUB 属性：{error}"))?;
+        .map_err(|error| format!("source-io: 无法读取源 EPUB 属性：{error}"))?;
     if !metadata.is_file() {
-        return Err("导入目标不是普通文件".into());
+        return Err("invalid-source: 导入目标不是普通文件".into());
     }
     Ok(file_snapshot_from_metadata(&metadata))
 }
@@ -48,13 +48,13 @@ pub(crate) fn canonical_epub_path(raw: &str) -> Result<PathBuf, String> {
     }
     if !is_epub(&path) {
         return Err(if crate::document_formats::MOBI_FORMAT_ENABLED {
-            "支持 PDF、EPUB、TXT、CBZ、FB2、MOBI 和 AZW3 文件"
+            "unsupported-format: 支持 PDF、EPUB、TXT、CBZ、FB2、MOBI 和 AZW3 文件"
         } else {
-            "支持 PDF、EPUB、TXT、CBZ、FB2 和 AZW3 文件"
+            "unsupported-format: 支持 PDF、EPUB、TXT、CBZ、FB2 和 AZW3 文件"
         }
         .into());
     }
-    fs::canonicalize(&path).map_err(|error| format!("无法规范化源 EPUB 路径：{error}"))
+    fs::canonicalize(&path).map_err(|error| format!("source-missing: 无法规范化源 EPUB 路径：{error}"))
 }
 
 pub(crate) fn hash_file(path: &Path) -> Result<(String, FileSnapshot), String> {
@@ -103,7 +103,7 @@ pub(super) fn prepare_source_read(
 ) -> Result<PendingSourceRead, LinkedLibraryError> {
     let record = records.iter().find(|record| record.content_hash == content_hash);
     observe_record_target(record.is_some());
-    let record = record.ok_or("书库中没有这本书")?;
+    let record = record.ok_or_else(|| LinkedLibraryError::new("book-not-found", "书库中没有这本书"))?;
     let binding = bindings
         .iter()
         .find(|binding| binding.content_hash == content_hash)

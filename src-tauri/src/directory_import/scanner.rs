@@ -165,18 +165,18 @@ pub fn scan_path_root_cancellable(
     cancelled: &dyn Fn() -> bool,
 ) -> Result<ScanOutput, String> {
     let canonical_root = std::fs::canonicalize(approved_root)
-        .map_err(|error| format!("无法解析所选目录：{error}"))?;
+        .map_err(|error| format!("folder-invalid-source: 无法解析所选目录：{error}"))?;
     if canonical_root != approved_root {
-        return Err("所选目录已重定向，请重新选择".into());
+        return Err("folder-redirected: 所选目录已重定向，请重新选择".into());
     }
     if let Some(root) = library_root {
         crate::linked_library::check_import_directory(&canonical_root, root)
             .map_err(|error| error.to_string())?;
     }
     let metadata = std::fs::metadata(&canonical_root)
-        .map_err(|error| format!("无法读取所选目录属性：{error}"))?;
+        .map_err(|error| format!("folder-invalid-source: 无法读取所选目录属性：{error}"))?;
     if !metadata.is_dir() {
-        return Err("所选来源不是文件夹".to_string());
+        return Err("folder-invalid-source: 所选来源不是文件夹".to_string());
     }
     let mut output = ScanOutput::new(ImportRoot {
         source_root_key: path_source_root_key(&canonical_root),
@@ -453,7 +453,7 @@ mod tests {
 
         std::fs::rename(&selected, temp.path().join("original")).unwrap();
         std::os::unix::fs::symlink(&unapproved, &selected).unwrap();
-        assert_eq!(scan().unwrap_err(), "所选目录已重定向，请重新选择");
+        assert_eq!(scan().unwrap_err(), "folder-redirected: 所选目录已重定向，请重新选择");
     }
 
     #[test]
