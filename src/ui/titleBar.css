@@ -473,10 +473,11 @@
   line-height: 1;
 }
 
-/* 顶栏功能面板与全屏激活态统一跟随主题强调色 */
+/* 顶栏功能面板与工具激活态统一跟随主题强调色（全屏与常驻顶栏同属窗口常驻态，统一沿用字色） */
 .titlebar-appearance-btn.active .titlebar-aa-text,
+.titlebar-ai-btn.active,
+.titlebar-tts-btn.active,
 .titlebar-search-btn.active,
-.titlebar-fullscreen-btn.active,
 .titlebar-reading-settings-btn.active,
 .titlebar-log-btn.active {
   color: var(--accent);

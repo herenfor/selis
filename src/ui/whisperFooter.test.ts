@@ -721,4 +721,43 @@ describe("WhisperFooter Tier 0 拖拽合批与 Tier 1 Store 订阅交互", () =>
       await dom.dispose();
     }
   });
+
+  it("桌面端鼠标点击切换进度显示方式不锁死灵动岛，鼠标移开后正常收起，且听书激活时平滑退让 (#72)", async () => {
+    const dom = createReactDomHarness();
+    const { readFile } = await import("node:fs/promises");
+    const css = await readFile(new URL("./whisperFooter.css", import.meta.url), "utf8");
+    // 防止 width:auto 收缩容器内 90% max-width 提前截断全书进度文案
+    expect(css).toMatch(/\.whisper-calm-text\s*\{[^}]*max-width:\s*100%;/);
+    try {
+      const baseProps: WhisperFooterProps = {
+        currentPage: 1,
+        pageCount: 10,
+        readingMode: "paginated",
+        chapterIndex: 0,
+        totalChapters: 5,
+        bookProgressPct: 18,
+      };
+      await dom.render(createElement(WhisperFooter, baseProps));
+      const footer = dom.container.querySelector("footer.whisper-footer") as HTMLElement;
+      const cycleBtn = dom.container.querySelector("button.whisper-calm-text") as HTMLButtonElement;
+
+      // Hover to expand, then simulate pointerdown -> focus -> mouse click (detail: 1) -> mouseleave.
+      await dom.dispatch(footer, new dom.window.Event("mouseover", { bubbles: true }));
+      expect(footer.classList.contains("is-island-expanded")).toBe(true);
+      await dom.dispatch(footer, makePointerEvent(dom.window, "pointerdown", { button: 0, pointerId: 1 }));
+      await dom.dispatch(cycleBtn, new dom.window.Event("focusin", { bubbles: true }));
+      await dom.dispatch(cycleBtn, Object.assign(new dom.window.Event("click", { bubbles: true }), { detail: 1 }));
+      await dom.dispatch(footer, makePointerEvent(dom.window, "pointerup", { button: 0, pointerId: 1 }));
+      await dom.dispatch(footer, new dom.window.Event("mouseout", { bubbles: true }));
+      expect(footer.classList.contains("is-island-collapsed")).toBe(true);
+
+      // TTS active on desktop yields WhisperFooter smoothly to the TTS playback island.
+      await dom.render(createElement(WhisperFooter, { ...baseProps, ttsActive: true, zenMode: true }));
+      expect(footer.classList.contains("is-tts-yielded")).toBe(true);
+      expect(footer.getAttribute("aria-hidden")).toBe("true");
+      expect(dom.container.querySelector(".whisper-footer-reveal-sensor")).toBeNull();
+    } finally {
+      await dom.dispose();
+    }
+  });
 });

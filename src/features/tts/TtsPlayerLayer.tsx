@@ -12,6 +12,11 @@ import {
 } from "../../ui/readerIcons";
 import type { ReaderHandle } from "../../ui/ReaderView";
 import type { SidebarSide } from "../../ui/SidebarDrawer";
+import {
+  useReadingProgressSelector,
+  type ReadingProgressSnapshot,
+  type ReadingProgressStore,
+} from "../reader-runtime/readingProgressStore";
 import { TtsFocusView } from "./TtsFocusView";
 import { TtsSettingsPanel } from "./TtsSettingsPanel";
 import { useTtsController } from "./useTtsController";
@@ -43,6 +48,16 @@ export interface TtsPlayerLayerProps {
   readonly aboveSearchNav: boolean;
   readonly dockedSide: SidebarSide | null;
   readonly dockedWidth: number;
+  readonly progressStore?: ReadingProgressStore;
+}
+
+const selectBookProgressPct = (s: ReadingProgressSnapshot): number | undefined => s.progressPct;
+
+function TtsBookProgressText({ progressStore }: { readonly progressStore?: ReadingProgressStore }) {
+  const { t } = useUiText();
+  const pct = useReadingProgressSelector(progressStore, selectBookProgressPct, undefined);
+  if (typeof pct !== "number" || !Number.isFinite(pct)) return null;
+  return <> · {t("footer.book", { progress: `${Math.round(pct)}%` })}</>;
 }
 
 function mapControllerError(code: string, t: ReturnType<typeof useUiText>["t"]): string {
@@ -89,10 +104,12 @@ export function TtsPlayerLayer({
   aboveSearchNav,
   dockedSide,
   dockedWidth,
+  progressStore,
 }: TtsPlayerLayerProps) {
   const { t } = useUiText();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [focusOpen, setFocusOpen] = useState(false);
+  const barPresence = useExitPresence(open, popoverCloseMs);
   const settingsPresence = useExitPresence(open && settingsOpen, popoverCloseMs);
   const focusPresence = useExitPresence(open && focusOpen, popoverCloseMs);
 
@@ -114,7 +131,7 @@ export function TtsPlayerLayer({
     }
   }, [open]);
 
-  if (!open) return null;
+  if (!barPresence.present) return null;
 
   const isPlaying = tts.status === "playing";
   const isLoading = tts.status === "loading";
@@ -153,7 +170,7 @@ export function TtsPlayerLayer({
   return (
     <>
       <div
-        className={`tts-player-bar${mobileChrome ? " is-phone" : " is-desktop"}${raised ? " is-raised" : ""}${aboveSearchNav ? " is-above-search" : ""}${tts.errorCode ? " is-error" : ""}`}
+        className={`tts-player-bar${mobileChrome ? " is-phone" : " is-desktop"}${raised ? " is-raised" : ""}${aboveSearchNav ? " is-above-search" : ""}${isPlaying ? " is-playing" : ""}${barPresence.closing ? " is-closing" : ""}${tts.errorCode ? " is-error" : ""}`}
         style={barStyle}
         role="region"
         aria-label={t("tts.title")}
@@ -207,15 +224,27 @@ export function TtsPlayerLayer({
           title={t("tts.action.expand")}
           onClick={() => setFocusOpen(true)}
         >
-          <span className={`tts-bar-text${tts.errorCode ? " is-error" : ""}`}>
-            {statusLine}
+          <span className="tts-bar-headline">
+            {!tts.errorCode && (
+              <span className={`tts-eq-wave${isPlaying ? " is-playing" : ""}`} aria-hidden="true">
+                <span />
+                <span />
+                <span />
+              </span>
+            )}
+            <span className={`tts-bar-text${tts.errorCode ? " is-error" : ""}`}>
+              {statusLine}
+            </span>
           </span>
-          {tts.sentences.length > 0 && !tts.errorCode && (
+          {!tts.errorCode && (
             <span className="tts-bar-meta">
-              {t("tts.progress.sentence", {
-                current: tts.currentIndex + 1,
-                total: tts.sentences.length,
-              })}
+              {tts.sentences.length > 0
+                ? t("tts.progress.sentence", {
+                    current: tts.currentIndex + 1,
+                    total: tts.sentences.length,
+                  })
+                : t("tts.title")}
+              <TtsBookProgressText progressStore={progressStore} />
               {tts.sleepRemainingLabel
                 ? ` · ${tts.sleepRemainingLabel}`
                 : tts.sleepChoice === -1

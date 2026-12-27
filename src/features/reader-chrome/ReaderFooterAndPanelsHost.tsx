@@ -475,9 +475,10 @@ export const ReaderFooterAndPanelsHost = memo(function ReaderFooterAndPanelsHost
           onReturnBack={footerControls.historyBackPlace !== null ? handleIslandReturnBack : undefined}
           returnForwardLabel={footerControls.historyForwardPlace}
           onReturnForward={footerControls.historyForwardPlace !== null ? handleIslandReturnForward : undefined}
+          ttsActive={Boolean(ttsOpen)}
         />
       )}
-      {view === "reader" && ready && footerControls.returnControlVisible && !(mobileChrome && readerToolsVisible) && (
+      {view === "reader" && ready && footerControls.returnControlVisible && !(mobileChrome && readerToolsVisible) && !(ttsOpen && !mobileChrome) && (
         <ReaderReturnControl
           back={footerControls.historyBackPlace}
           forward={footerControls.historyForwardPlace}
@@ -604,6 +605,7 @@ export const ReaderFooterAndPanelsHost = memo(function ReaderFooterAndPanelsHost
           aboveSearchNav={footerControls.searchNavVisible}
           dockedSide={mobileChrome ? null : dockedSidebarSide}
           dockedWidth={dockedSidebarWidth}
+          progressStore={progressStore}
         />
       )}
       <BookEndReviewSlip

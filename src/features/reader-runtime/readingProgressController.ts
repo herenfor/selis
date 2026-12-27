@@ -381,10 +381,28 @@ export function useReadingProgressCommit({
   );
 
   const refreshVisibleToc = useCallback(() => {
-    const toc = resolveChapterHrefAndLabel(chapterStateRef.current, spineIndexRef.current);
+    const state = chapterStateRef.current;
+    const targetSpineIndex = spineIndexRef.current;
+    const toc = resolveChapterHrefAndLabel(state, targetSpineIndex);
     activeHrefRef.current = toc.activeHref;
-    progressStore.patchDerived(toc);
-  }, [activeHrefRef, chapterStateRef, progressStore, resolveChapterHrefAndLabel, spineIndexRef]);
+    const settled = state.status === "ready" && !state.transient;
+    const bookmarks = currentBookmarksRef.current;
+    const isCurrentPageBookmarked = settled
+      ? (bookmarks.length === 0
+          ? false
+          : computeCurrentPageBookmarked({
+              currentBookmarks: bookmarks,
+              chapterState: state,
+              reader: readerRef.current,
+              spineIndex: targetSpineIndex,
+            }))
+      : undefined;
+    progressStore.patchDerived(
+      isCurrentPageBookmarked === undefined
+        ? toc
+        : { ...toc, isCurrentPageBookmarked },
+    );
+  }, [activeHrefRef, chapterStateRef, progressStore, readerRef, resolveChapterHrefAndLabel, spineIndexRef]);
 
   /** Live scroll and transient frames skip layout reads. Resolve a spread only once it settles. */
   const syncDerivedFromChapterState = useCallback(

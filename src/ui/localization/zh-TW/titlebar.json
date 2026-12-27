@@ -41,7 +41,7 @@
   "titlebar.restore": "向下還原",
   "titlebar.maximize": "最大化",
   "titlebar.close": "關閉",
-  "titlebar.progress.tip": "閱讀進度：{percent}% (點選切換章節目錄)",
+  "titlebar.progress.tip": "閱讀進度：{percent}%",
   "titlebar.progress.chapter": "第 {current}/{total} 章",
   "titlebar.tabs": "已開啟的書",
   "titlebar.tabs.close": "關閉 {title}",

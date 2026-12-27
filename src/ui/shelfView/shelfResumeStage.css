@@ -11,9 +11,9 @@
   z-index: 10;
 }
 
-/* 仅 1 本在读书时限宽，避免宽屏/超宽屏被拉成空洞长条；展开与收起同宽保证三段式 GPU 形变无畸变。 */
-.shelf-resume-stage.is-single-book {
-  max-width: 680px;
+/* 仅 1 本在读书时与上下书架栏保持同宽对齐，内部进度条保持克制长度不空洞拉伸。 */
+.shelf-resume-stage.is-single-book .shelf-resume-progress-track {
+  max-width: 320px;
 }
 
 /* 静止时为普通圆角面，形变期间切换为三段式 GPU 切片（顶帽+中段+底帽）。 */

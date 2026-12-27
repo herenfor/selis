@@ -544,10 +544,10 @@ export function computeCurrentPageBookmarked({
   readingAnchor?: ReadingAnchor | null;
 }): boolean {
   if (chapterState.status !== "ready" || currentBookmarks.length === 0) return false;
+  // 优先使用阅读器实测屏上书签：同步覆盖滚动模式与双页跨章节拼接屏（含伴随半页与并排插图页）。
+  const screen = reader?.screenBookmarks?.(currentBookmarks) ?? null;
+  if (screen) return screenBookmarkIds(screen).length > 0;
   if (chapterState.mode === "scroll") {
-    // A15：滚动模式下屏上能看到任何一条丝带就亮，不再要求恰好在那一行。
-    const scrollScreen = reader?.screenBookmarks?.(currentBookmarks) ?? null;
-    if (scrollScreen) return screenBookmarkIds(scrollScreen).length > 0;
     const anchor = readingAnchor !== undefined ? readingAnchor : (reader?.getReadingAnchor() ?? null);
     return currentBookmarks.some((bookmark) =>
       bookmarkMatchesPosition(

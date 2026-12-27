@@ -127,6 +127,8 @@ export interface WhisperFooterProps {
   onReturnBack?: () => void;
   returnForwardLabel?: string | null;
   onReturnForward?: () => void;
+  /** Desktop Dynamic Island yields its slot to the TTS playback island while active (#72). */
+  ttsActive?: boolean;
 }
 
 interface WhisperFooterLiveProgress {
@@ -343,6 +345,7 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
   onReturnBack,
   returnForwardLabel = null,
   onReturnForward,
+  ttsActive = false,
 }) => {
   const { t, locale } = useUiText();
   const [storedProgressDisplay, setStoredProgressDisplay] = useFooterProgressDisplay();
@@ -416,13 +419,15 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
   const densityTrackerRef = useRef<DensityTracker>(createDensityTracker());
   const [, setDensityVersion] = useState(0);
 
+  const desktopTtsYielded = !mobile && ttsActive;
   const footerRef = useRef<HTMLElement>(null);
-  const footerReveal = useDesktopFooterReveal(!mobile && zenMode);
+  const footerReveal = useDesktopFooterReveal(!mobile && zenMode && !ttsActive);
   // 底部 40px 内移动鼠标即唤出底栏，正文 iframe 上也算（它不把指针事件冒泡给窗口）。
-  useBottomEdgePointer(!mobile && zenMode, FOOTER_REVEAL_EDGE_PX, footerReveal.reveal);
+  useBottomEdgePointer(!mobile && zenMode && !ttsActive, FOOTER_REVEAL_EDGE_PX, footerReveal.reveal);
 
   // #63 桌面端视频播放器式预判展开：鼠标向底部居中进度区移动时提前展开浮岛，上移离开或静止/翻页后平滑收起。
   const isFocusedRef = useRef(false);
+  const pointerDownInsideRef = useRef(false);
   const clearPredictRetreatTimer = useCallback(() => {
     if (predictRetreatTimerRef.current !== null) {
       clearTimeout(predictRetreatTimerRef.current);
@@ -440,17 +445,18 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
     }, delayMs);
   }, [clearPredictRetreatTimer]);
   const handleDesktopApproachEngage = useCallback(() => {
+    if (ttsActive) return;
     if (zenMode) footerReveal.reveal();
     setDesktopPredicted(true);
     schedulePredictCollapse(1600);
-  }, [zenMode, footerReveal, schedulePredictCollapse]);
+  }, [ttsActive, zenMode, footerReveal, schedulePredictCollapse]);
   const handleDesktopApproachRetreat = useCallback(() => {
     if (isHoveredRef.current || isDraggingRef.current || isFocusedRef.current) return;
     clearPredictRetreatTimer();
     setDesktopPredicted(false);
     if (zenMode) footerReveal.hide();
   }, [clearPredictRetreatTimer, zenMode, footerReveal]);
-  useDesktopBottomApproach(!mobile, {
+  useDesktopBottomApproach(!mobile && !ttsActive, {
     directEdgePx: isHovered || desktopPredicted ? 76 : FOOTER_REVEAL_EDGE_PX,
     corridorHalfPx: isHovered || desktopPredicted ? FOOTER_EXPANDED_CORRIDOR_HALF_PX : FOOTER_PREDICTIVE_CORRIDOR_HALF_PX,
     onEngage: handleDesktopApproachEngage,
@@ -458,8 +464,20 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
   });
   useEffect(() => () => clearPredictRetreatTimer(), [clearPredictRetreatTimer]);
 
+  // 桌面听书开启时同步收起底栏悬停与聚焦态，避免切回进度岛时残留展开或锁定状态。
+  useEffect(() => {
+    if (!desktopTtsYielded) return;
+    clearPredictRetreatTimer();
+    isHoveredRef.current = false;
+    isFocusedRef.current = false;
+    pointerDownInsideRef.current = false;
+    setIsHovered(false);
+    setDesktopPredicted(false);
+    resetRevealRef.current();
+  }, [desktopTtsYielded, clearPredictRetreatTimer]);
+
   // #67 桌面端在正文 iframe 或主窗口翻页（点击/滚轮/按键）时立即关闭灵动岛，消除约 1 秒残留延迟。
-  const desktopIslandExpanded = !mobile && (isHovered || isDragging || desktopPredicted);
+  const desktopIslandExpanded = !mobile && !ttsActive && (isHovered || isDragging || desktopPredicted);
   const collapseOnReadingInput = useCallback((event: Event) => {
     if (isDraggingRef.current) return;
     const target = event.target as { nodeType?: unknown } | null;
@@ -1255,7 +1273,7 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
         />
       )}
 
-      {!mobile && zenMode && !isVisible && (
+      {!mobile && zenMode && !ttsActive && !isVisible && (
         <div
           className="whisper-footer-reveal-sensor"
           aria-hidden="true"
@@ -1265,13 +1283,27 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
 
       <footer
         ref={footerRef}
-        className={`whisper-footer${mobile ? " is-mobile" : ""}${isVisible ? " is-visible" : " is-hidden"}${desktopIslandExpanded ? " is-hovered" : ""}${islandExpanded ? " is-island-expanded" : " is-island-collapsed"}`}
-        onMouseEnter={mobile ? undefined : handleMouseEnter}
-        onMouseLeave={mobile ? undefined : handleMouseLeave}
-        onFocus={mobile ? undefined : () => { isFocusedRef.current = true; clearPredictRetreatTimer(); setDesktopPredicted(true); footerReveal.setFocused(true); }}
+        className={`whisper-footer${mobile ? " is-mobile" : ""}${isVisible ? " is-visible" : " is-hidden"}${desktopTtsYielded ? " is-tts-yielded" : ""}${desktopIslandExpanded ? " is-hovered" : ""}${islandExpanded ? " is-island-expanded" : " is-island-collapsed"}`}
+        aria-hidden={desktopTtsYielded || undefined}
+        onMouseEnter={mobile || ttsActive ? undefined : handleMouseEnter}
+        onMouseLeave={mobile || ttsActive ? undefined : handleMouseLeave}
+        onPointerDown={mobile ? undefined : () => { pointerDownInsideRef.current = true; }}
+        onPointerUp={mobile ? undefined : () => { queueMicrotask(() => { pointerDownInsideRef.current = false; }); }}
+        onFocus={mobile || ttsActive ? undefined : () => {
+          // 鼠标点击内部按钮（如切换全书进度显示方式）不应像键盘 Tab 那样锁死灵动岛收起（#72）。
+          if (pointerDownInsideRef.current) {
+            pointerDownInsideRef.current = false;
+            return;
+          }
+          isFocusedRef.current = true;
+          clearPredictRetreatTimer();
+          setDesktopPredicted(true);
+          footerReveal.setFocused(true);
+        }}
         onBlur={mobile ? undefined : (event) => {
           if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
             isFocusedRef.current = false;
+            pointerDownInsideRef.current = false;
             footerReveal.setFocused(false);
             if (!isHoveredRef.current && !isDraggingRef.current) setDesktopPredicted(false);
           }
@@ -1396,6 +1428,11 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
                 if (propProgressDisplay === undefined) {
                   setStoredProgressDisplay(nextFooterProgressDisplay(activeProgressDisplay));
                 }
+                if (!mobile && event.detail > 0) {
+                  isFocusedRef.current = false;
+                  footerReveal.setFocused(false);
+                  event.currentTarget.blur();
+                }
               }}
             >
               {mobile && (
@@ -1412,6 +1449,11 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
                 className="whisper-island-nav-btn is-back whisper-island-return-btn"
                 onClick={(event) => {
                   event.stopPropagation();
+                  if (event.detail > 0) {
+                    isFocusedRef.current = false;
+                    footerReveal.setFocused(false);
+                    event.currentTarget.blur();
+                  }
                   onReturnBack();
                 }}
                 title={returnBackLabel ? t("readerMisc.return.backTo", { place: returnBackLabel }) : t("footer.island.return")}
@@ -1427,6 +1469,11 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
                 className="whisper-island-nav-btn is-forward"
                 onClick={(event) => {
                   event.stopPropagation();
+                  if (event.detail > 0) {
+                    isFocusedRef.current = false;
+                    footerReveal.setFocused(false);
+                    event.currentTarget.blur();
+                  }
                   onReturnForward();
                 }}
                 title={returnForwardLabel ? t("readerMisc.return.forwardTo", { place: returnForwardLabel }) : t("readerMisc.return.forward")}

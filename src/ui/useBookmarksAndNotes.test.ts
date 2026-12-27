@@ -9,7 +9,7 @@ import type { ReaderHandle } from "./ReaderView";
 import { useShelfEntriesState } from "./useShelfLibrary";
 import { readerForegroundSurfaces, useReaderForeground, useReaderForegroundState } from "./useReaderForeground";
 import { useNoteEditRef, replaceNoteEditContext, useBookmarkToast,
-  useNoteBusyState, useNoteProjection, useNoteActions, useBookmarkProjection,
+  useNoteBusyState, useNoteProjection, useNoteActions, useBookmarkProjection, computeCurrentPageBookmarked,
   useBookmarkSidebarToggle, useBookmarkRibbonActions, useNoteEditRelease } from "./useBookmarksAndNotes";
 import { NOTE_UNDO_MS, usePendingNoteDelete, useVisibleChapterNotes } from "./pendingNoteDelete";
 
@@ -461,5 +461,42 @@ describe("annotation responsibilities extracted from App", () => {
     } finally {
       await dom.dispose();
     }
+  });
+
+  it("highlights the bookmark button in paged two-page cross-chapter spreads when only the companion chapter half is bookmarked (#72)", () => {
+    const pagedSpreadState: ChapterState = {
+      status: "ready",
+      mode: "paginated",
+      pageCount: 2,
+      currentPage: 1,
+      effectiveColumns: 2,
+      empty: false,
+    };
+    const companionBookmark: Bookmark = {
+      ...bookmark("bm-companion", 0),
+      spineIndex: 1,
+      page: 0,
+    };
+    const fakeReader = {
+      screenBookmarks: vi.fn(() => ({
+        kind: "paged" as const,
+        columns: 2 as const,
+        pages: [
+          { lane: 0 as const, side: "left" as const, spineIndex: 0, ids: [] },
+          { lane: 1 as const, side: "right" as const, spineIndex: 1, ids: ["bm-companion"] },
+        ],
+      })),
+      resolveBookmarkPage: vi.fn(() => 0),
+    } as unknown as ReaderHandle;
+
+    expect(
+      computeCurrentPageBookmarked({
+        currentBookmarks: [companionBookmark],
+        chapterState: pagedSpreadState,
+        reader: fakeReader,
+        spineIndex: 0,
+      }),
+    ).toBe(true);
+    expect(fakeReader.screenBookmarks).toHaveBeenCalledWith([companionBookmark]);
   });
 });

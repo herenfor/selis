@@ -365,11 +365,21 @@ describe("CSD TitleBar 组件与样式契约（Zen UI Packet A）", () => {
     expect(uiTokensCss).toMatch(/--ui-pin:\s*var\(--accent\);/);
     expect(sidebarCss).toMatch(/\.sidebar-pin-btn\.active\s*\{[^}]*color:\s*var\(--ui-pin\);/);
     expect(titleBarCss).toMatch(
-      /\.titlebar-appearance-btn\.active\s+\.titlebar-aa-text,[\s\S]*?\.titlebar-search-btn\.active,[\s\S]*?\.titlebar-fullscreen-btn\.active,[\s\S]*?\.titlebar-reading-settings-btn\.active,[\s\S]*?\.titlebar-log-btn\.active\s*\{\s*color:\s*var\(--accent\);/,
+      /\.titlebar-appearance-btn\.active\s+\.titlebar-aa-text,[\s\S]*?\.titlebar-ai-btn\.active,[\s\S]*?\.titlebar-tts-btn\.active,[\s\S]*?\.titlebar-search-btn\.active,[\s\S]*?\.titlebar-reading-settings-btn\.active,[\s\S]*?\.titlebar-log-btn\.active\s*\{\s*color:\s*var\(--accent\);/,
     );
+    expect(titleBarCss).not.toMatch(/\.titlebar-fullscreen-btn\.active[\s\S]*?color:\s*var\(--accent\)/);
     expect(titleBarCss).not.toMatch(/\.titlebar-appearance-btn\.active[\s\S]*?#6366f1/);
     expect(titleBarCss).not.toMatch(/\.titlebar-search-btn\.active[\s\S]*?#0ea5e9/);
     expect(titleBarCss).toMatch(/\.titlebar-bookmark-btn\.active\s*\{[^}]*color:\s*var\(--ui-bookmark\);/);
+
+    // 顶栏进度胶囊为纯展示元素，不应提示点击切换目录 (#72)
+    const htmlWithPct = renderToStaticMarkup(createElement(TitleBar, {
+      view: "reader",
+      title: "Moby-Dick",
+      progressPct: 42,
+    }));
+    expect(htmlWithPct).toContain("阅读进度：42%");
+    expect(htmlWithPct).not.toContain("点击切换章节目录");
   });
 
   it("Windows 全屏模式下窗口操作按钮固定为向下还原，在书架与阅读器均可点击退出全屏 (#62)", async () => {

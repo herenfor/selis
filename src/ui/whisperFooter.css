@@ -33,6 +33,17 @@
   transform: translateY(0);
 }
 
+/* 桌面端听书朗读开启时，底部灵动岛平滑退场并将舞台让给听书播放灵动岛（#72）。 */
+.whisper-footer.is-tts-yielded {
+  opacity: 0;
+  transform: translate3d(0, 10px, 0) scale(0.94);
+  pointer-events: none;
+}
+
+.whisper-footer.is-tts-yielded .whisper-island-surface {
+  pointer-events: none;
+}
+
 @keyframes whisper-island-chip-in {
   from {
     opacity: 0;
@@ -50,7 +61,8 @@
   flex-direction: column;
   align-items: center;
   width: auto;
-  max-width: min(580px, calc(100vw - 32px));
+  max-width: min(640px, calc(100vw - 32px));
+  box-sizing: border-box;
   padding: 3px 14px 4px;
   border-radius: var(--r-full);
   border: var(--hairline) solid transparent;
@@ -482,7 +494,9 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 90%;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
   text-align: center;
   cursor: pointer;
 }

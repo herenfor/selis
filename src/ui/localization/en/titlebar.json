@@ -41,7 +41,7 @@
   "titlebar.restore": "Restore Down",
   "titlebar.maximize": "Maximize",
   "titlebar.close": "Close",
-  "titlebar.progress.tip": "Reading progress: {percent}% (click to toggle contents)",
+  "titlebar.progress.tip": "Reading progress: {percent}%",
   "titlebar.progress.chapter": "Ch. {current}/{total}",
   "titlebar.tabs": "Open books",
   "titlebar.tabs.close": "Close {title}",
