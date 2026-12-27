@@ -2,6 +2,12 @@ import { defineMessages } from "../defineMessages";
 
 /** Release note bullets, referenced by version in config/releaseNotes. */
 export const releaseNotes = defineMessages("releaseNotes", {
+  "releaseNotes.0.4.38.extensionPackV1": "新增开放扩展包规范 v1（设置 → 扩展与模板）：支持离线导入 .zip 扩展包，自由定制高自由度 Chromium 应用主题（含深浅基线自动适配、本地图片／纹理／字体与安全模式 Ctrl+Shift+Alt+0 一键逃生）、沙盒隔离的纯 HTML/CSS（emitDom）／SVG／Canvas 2D 分享卡与书评卡模板（支持自适应长图与自定义选项持久化）、正文排版 CSS 及书评多维评分预设，并随仓库附带示例包与零安装本地 Chrome 卡片预览工作台。",
+  "releaseNotes.0.4.38.authoringMcpV1": "新增面向译书、EPUB 生成与自动修书工作流的上游 MCP v1（SeLis Authoring & QA MCP）：以纯本地只读 stdio 服务开放 7 项工具（环境自检、排版规范声明、全书结构画像、表格与纯净去注音章节提取、含行内样式与跨章尾注检查的静态体检、真实 Chromium 分页暗夜／溢出／刺眼白底块验收及多模态页面截图预览）。",
+  "releaseNotes.0.4.38.androidHaptics": "新增独立解耦的跨平台轻触感震动模块：在 Android 端提供细腻原生触感反馈，同时保持模块边界清晰便于后续扩展更多平台。",
+  "releaseNotes.0.4.38.backendErrorI18n": "全面升级 Rust 后端用户可见报错为结构化错误码，并在前端补齐简体中文、繁體中文与 English 三语友好提示。",
+  "releaseNotes.0.4.38.mobiBackendGate": "在 Rust 后端以编译开关隔离旧式 MOBI6 格式支持，保持 AZW3（KF8）原生阅读体验默认开放并维持核心发行包精简。",
+
   "releaseNotes.0.4.37.titlebarMinimalAndAccents": "精简并统一桌面端阅读顶栏（#72）：左侧「返回书架」与「导览」整合为与右侧同规格的无底衬纯图标双键组，移除冗余的顶栏中央进度胶囊以释放多标签页与拖拽空间；将导览、AI 助手与听书朗读激活态统一跟随主题强调色，并将全屏模式与常驻顶栏激活态统一为字色。",
   "releaseNotes.0.4.37.ttsDynamicIslandTakeover": "重构桌面端「听书朗读」与底部灵动岛衔接体验（#72）：开启听书时底部进度灵动岛平滑退场，由磨砂玻璃听书灵动岛无缝接管底部居中位（彻底消除重叠），内置纯 GPU 三柱音频波形播放动画、切入／切出形变动画及全书阅读百分比提示。",
   "releaseNotes.0.4.37.footerTruncationAndClickCollapse": "修复阅读页脚进度显示的两处问题（#72）：修正桌面端未悬停时页脚进度文本在宽度充足下被提前截断省略的布局缺陷；区分鼠标点击与键盘 Tab 聚焦，修复点击切换进度显示方式（百分比／剩余页数／剩余字数）后鼠标移开灵动岛卡住不自动收回的问题。",
