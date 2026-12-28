@@ -141,9 +141,27 @@ export function ShelfContentStage({ shelf, data, custom, selection, provider, sh
   const renderedFolders = !gridFolderCount ? EMPTY_FOLDERS : isVirtual ? visibleFolders.slice(startIndex, endIndex) : visibleFolders;
   const renderedItems = isVirtual ? items.slice(Math.max(0, startIndex - gridFolderCount), Math.max(0, endIndex - gridFolderCount)) : items;
   const levelPageRef = useLevelScroll(shelfViewRef, levelKey, data.currentFolderPath.length + Number(!!grouping.active), virtualizer.remeasure);
-  const orderKey = useMemo(() => `${levelKey}|${sort}|${visibleFolders.map(f => f.id).join(",")}|${visible.map(b => b.id).join(",")}`,
-    [levelKey, sort, visibleFolders, visible]);
-  useShelfCardFlip(levelPageRef, orderKey, !spatial && !list && !draggedEntry && !shelf.returning,
+  const flipEnabled = !spatial && !list && !draggedEntry && !shelf.returning;
+  const orderKey = useMemo(() => {
+    if (!flipEnabled) return "";
+    // Dual-seed FNV-1a digest preserves exact order sensitivity without multi-MB ID string joins at 10k+ books.
+    let h1 = 0x811c9dc5;
+    let h2 = 0x01000193;
+    const feed = (text: string) => {
+      for (let i = 0; i < text.length; i++) {
+        const code = text.charCodeAt(i);
+        h1 = Math.imul(h1 ^ code, 0x01000193);
+        h2 = Math.imul(h2 ^ (code + i), 0x85ebca6b);
+      }
+      h1 = Math.imul(h1 ^ 0x1f, 0x01000193);
+      h2 = Math.imul(h2 ^ 0x1f, 0x85ebca6b);
+    };
+    for (let i = 0; i < visibleFolders.length; i++) feed(visibleFolders[i].id);
+    feed("|");
+    for (let i = 0; i < visible.length; i++) feed(visible[i].id);
+    return `${levelKey}|${sort}|${visibleFolders.length}:${visible.length}|${(h1 >>> 0).toString(36)}:${(h2 >>> 0).toString(36)}`;
+  }, [flipEnabled, levelKey, sort, visibleFolders, visible]);
+  useShelfCardFlip(levelPageRef, orderKey, flipEnabled,
     { levelKey, onSettled: virtualizer.remeasure });
 
   function renderGroup(group: ShelfVirtualGroup) {

@@ -150,14 +150,29 @@ describe("private shelf store", () => {
     expect(onLocked).toHaveBeenCalled();
   });
 
-  test("derived thumbnails stay in the store's memory", async () => {
+  test("derived thumbnails stay in the store's memory and evict LRU entries beyond the byte budget", async () => {
     const { native } = fakeNative();
-    const store = createPrivateShelfStore(native, SESSION, () => undefined);
-    const asset = { bytes: new Uint8Array([1]), mime: "image/webp" };
-    await store.writeThumbnail(HASH, asset);
-    expect(await store.readThumbnail(HASH)).toBe(asset);
+    const store = createPrivateShelfStore(native, SESSION, () => undefined, { thumbnailBudgetBytes: 10 });
+    const a = { bytes: new Uint8Array(4), mime: "image/webp" };
+    const b = { bytes: new Uint8Array(4), mime: "image/webp" };
+    const c = { bytes: new Uint8Array(4), mime: "image/webp" };
+    await store.writeThumbnail("h1", a);
+    await store.writeThumbnail("h2", b);
+    // Touch h1 so h2 becomes the oldest entry.
+    expect(await store.readThumbnail("h1")).toBe(a);
+    // Writing 4 more bytes (total 12 > 10) evicts h2, keeping h1 and h3 (8 <= 10).
+    await store.writeThumbnail("h3", c);
+    expect(await store.readThumbnail("h2")).toBeNull();
+    expect(await store.readThumbnail("h1")).toBe(a);
+    expect(await store.readThumbnail("h3")).toBe(c);
+
+    // Oversized asset above total budget is not retained and removes any stale entry for its key.
+    await store.writeThumbnail("h1", { bytes: new Uint8Array(16), mime: "image/webp" });
+    expect(await store.readThumbnail("h1")).toBeNull();
+    expect(await store.readThumbnail("h3")).toBe(c);
+
     store.clear();
-    expect(await store.readThumbnail(HASH)).toBeNull();
+    expect(await store.readThumbnail("h3")).toBeNull();
   });
 });
 

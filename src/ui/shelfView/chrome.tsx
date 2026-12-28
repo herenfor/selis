@@ -682,16 +682,32 @@ const PINYIN_BOUNDS = [
   { letter: "Z", char: "帀" },
 ];
 
+const initialLetterCache = new Map<string, string>();
+
 export function getInitialLetter(str: string): string {
   if (!str) return "#";
   const ch = str.trim().charAt(0);
-  if (/[a-zA-Z]/.test(ch)) return ch.toUpperCase();
-  if (/[\u4e00-\u9fa5]/.test(ch)) {
-    for (let i = PINYIN_BOUNDS.length - 1; i >= 0; i--) {
-      if (compareShelfText(ch, PINYIN_BOUNDS[i].char) >= 0) {
-        return PINYIN_BOUNDS[i].letter;
+  if (!ch) return "#";
+  const code = ch.charCodeAt(0);
+  if ((code >= 65 && code <= 90) || (code >= 97 && code <= 122)) return ch.toUpperCase();
+  if (code >= 0x4e00 && code <= 0x9fa5) {
+    const cached = initialLetterCache.get(ch);
+    if (cached !== undefined) return cached;
+    // Binary search PINYIN_BOUNDS (max 5 ICU collator checks per unseen CJK char, then O(1) cache hit).
+    let lo = 0;
+    let hi = PINYIN_BOUNDS.length - 1;
+    let found = "#";
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1;
+      if (compareShelfText(ch, PINYIN_BOUNDS[mid].char) >= 0) {
+        found = PINYIN_BOUNDS[mid].letter;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
       }
     }
+    initialLetterCache.set(ch, found);
+    return found;
   }
   return "#";
 }

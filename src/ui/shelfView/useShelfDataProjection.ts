@@ -27,23 +27,40 @@ function readTreeExpansion(): Record<string, boolean> {
   }
 }
 
-function projectBooks(entries: ShelfEntry[], organization: LibraryOrganization,
-  index: ReturnType<typeof shelfFolderIndex>, sort: ShelfSort) {
-  const folderBooksMap = new Map<string, ShelfEntry[]>();
-  const unclassifiedBooks: ShelfEntry[] = [];
+function bucketBooks(entries: ShelfEntry[], organization: LibraryOrganization,
+  index: ReturnType<typeof shelfFolderIndex>) {
+  const rawFolderBooksMap = new Map<string, ShelfEntry[]>();
   const favoriteBooks: ShelfEntry[] = [];
-  for (const id of index.byId.keys()) folderBooksMap.set(id, []);
+  const hasFolders = index.byId.size > 0;
+  if (!hasFolders) {
+    for (const entry of entries) {
+      if (isFavorite(organization, entry.contentHash ?? entry.id)) favoriteBooks.push(entry);
+    }
+    return { rawFolderBooksMap, unclassifiedBooks: entries, favoriteBooks };
+  }
+  const unclassifiedBooks: ShelfEntry[] = [];
+  for (const id of index.byId.keys()) rawFolderBooksMap.set(id, []);
   for (const entry of entries) {
     const hash = entry.contentHash ?? entry.id;
     const id = effectiveFolderId(organization, hash);
-    const books = id ? folderBooksMap.get(id) : undefined;
+    const books = id ? rawFolderBooksMap.get(id) : undefined;
     (books ?? unclassifiedBooks).push(entry);
     if (isFavorite(organization, hash)) favoriteBooks.push(entry);
   }
-  // The first book represents the folder. Covers, counts, selection and export include descendants.
+  return { rawFolderBooksMap, unclassifiedBooks, favoriteBooks };
+}
+
+function sortFolderBooks(
+  rawFolderBooksMap: Map<string, ShelfEntry[]>,
+  index: ReturnType<typeof shelfFolderIndex>,
+  sort: ShelfSort,
+) {
+  const folderBooksMap = new Map<string, ShelfEntry[]>();
   const folderSubtreeBooksMap = new Map<string, ShelfEntry[]>();
+  if (!index.byId.size) return { folderBooksMap, folderSubtreeBooksMap };
+  // The first book represents the folder. Covers, counts, selection and export include descendants.
   function collect(id: string): ShelfEntry[] {
-    const own = sortShelfEntries(folderBooksMap.get(id) ?? [], sort);
+    const own = sortShelfEntries(rawFolderBooksMap.get(id) ?? [], sort);
     folderBooksMap.set(id, own);
     const children = index.childrenByParent.get(id) ?? [];
     if (!children.length) {
@@ -65,7 +82,7 @@ function projectBooks(entries: ShelfEntry[], organization: LibraryOrganization,
     return sorted;
   }
   for (const root of index.childrenByParent.get(null) ?? []) collect(root.id);
-  return { folderBooksMap, folderSubtreeBooksMap, unclassifiedBooks, favoriteBooks };
+  return { folderBooksMap, folderSubtreeBooksMap };
 }
 
 interface ProjectionOptions {
@@ -106,8 +123,11 @@ export function useShelfDataProjection({ entries, organization, scope, customShe
   const currentFolderPath = useMemo(() => currentFolder ? shelfFolderPath(organization, currentFolder.id) : [],
     [organization, currentFolder]);
   const currentFolderLevelFive = (currentFolder?.depth ?? 0) >= 5;
-  const { folderBooksMap, folderSubtreeBooksMap, unclassifiedBooks, favoriteBooks } = useMemo(
-    () => projectBooks(entries, organization, folderIndex, shelfSort), [entries, organization, folderIndex, shelfSort]);
+  // Separate bucketing from folder sorting so changing shelfSort doesn't invalidate filter indexes on 10k+ books.
+  const { rawFolderBooksMap, unclassifiedBooks, favoriteBooks } = useMemo(
+    () => bucketBooks(entries, organization, folderIndex), [entries, organization, folderIndex]);
+  const { folderBooksMap, folderSubtreeBooksMap } = useMemo(
+    () => sortFolderBooks(rawFolderBooksMap, folderIndex, shelfSort), [rawFolderBooksMap, folderIndex, shelfSort]);
   const scopedBooks = spatial ? folderSubtreeBooksMap : folderBooksMap;
   const source = customShelfBooks ?? (scope.type === "folder" ? scopedBooks.get(scope.folderId) ?? EMPTY_BOOKS
     : scope.type === "favorites" ? favoriteBooks : entries);
@@ -160,7 +180,7 @@ export function useShelfDataProjection({ entries, organization, scope, customShe
     return direct.length ? direct : matches;
   }, [shelfFilterIndex, filterSelection, spatial, inFolder, scope, organization]);
   const filterFacets = useMemo(() => filterOpen || filterCount > 0
-    ? buildShelfFilterFacets(shelfFilterIndex, filterSelection) : EMPTY_SHELF_FACETS,
+    ? buildShelfFilterFacets(shelfFilterIndex, filterSelection, shelfFilterIndex.nowMs, { includeTitles: false }) : EMPTY_SHELF_FACETS,
   [filterOpen, filterCount, shelfFilterIndex, filterSelection]);
   const { visible, items } = useShelfItems(filteredEntries, grouping.mode, sort);
   const folderNameByBookId = useMemo(() => {
