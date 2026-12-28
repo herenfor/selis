@@ -2,6 +2,12 @@ import { defineMessages } from "../defineMessages";
 
 /** Release note bullets, referenced by version in config/releaseNotes. */
 export const releaseNotes = defineMessages("releaseNotes", {
+  "releaseNotes.0.4.39.libraryIndexMemoryLeak": "修复大书库全库建索引时的内存持续攀升与异常退出问题（#74）：索引 Worker 完成单本书后立即回收实例、桌面端与移动端统一经原生归档流按章提取 EPUB 正文（不再整本载入内存或解压插图与字体）、移除多余临时索引表分配，并为 SQLite 索引库设定缓存上限与实时内存回收。",
+  "releaseNotes.0.4.39.desktopShelfScrollbar": "桌面端书架的网格与列表视图新增覆盖式自动淡出垂直滚动条（#77）：不挤压书架排布，支持拖动滑块、点击轨道快速定位与滚轮平滑滚动，空闲时自动隐藏，并自动避让按书名排序时的 A-Z 索引轨。",
+  "releaseNotes.0.4.39.customBgReturnAndOpacity": "优化自定义书架背景图体验（#78）：消除从阅读页返回书架时约 0.5 秒的背景图重新加载闪烁（过渡首帧即完整呈现已解码壁纸）；自定义主题背景设置新增「网格模式不透明度」与「列表模式不透明度」（0%–100% 独立调节，0% 时自动取消模糊以完整展现背景图）。",
+  "releaseNotes.0.4.39.aiMarkdownLineBreak": "修复 AI 助手回复的 Markdown 文本无法识别 <br> / <br/> / <br /> 换行标签的问题（#73）：段落、表格单元格与表头、列表及引用均正确换行，行内代码与代码块中的标签保持原样显示。",
+  "releaseNotes.0.4.39.shelfListSeriesAndMobileRadius": "修复两处书架列表视图排版细节（#75、#76）：修正列表模式「按系列」显示时系列行首张封面相对单书行右偏约 20px 的对齐问题；恢复 Android 手机端列表表头顶角圆角裁切，与桌面端保持统一。",
+
   "releaseNotes.0.4.38.extensionPackV1": "新增开放扩展包规范 v1（设置 → 扩展与模板）：支持离线导入 .zip 扩展包，自由定制高自由度 Chromium 应用主题（含深浅基线自动适配、本地图片／纹理／字体与安全模式 Ctrl+Shift+Alt+0 一键逃生）、沙盒隔离的纯 HTML/CSS（emitDom）／SVG／Canvas 2D 分享卡与书评卡模板（支持自适应长图与自定义选项持久化）、正文排版 CSS 及书评多维评分预设，并随仓库附带示例包与零安装本地 Chrome 卡片预览工作台。",
   "releaseNotes.0.4.38.authoringMcpV1": "新增面向译书、EPUB 生成与自动修书工作流的上游 MCP v1（SeLis Authoring & QA MCP）：以纯本地只读 stdio 服务开放 7 项工具（环境自检、排版规范声明、全书结构画像、表格与纯净去注音章节提取、含行内样式与跨章尾注检查的静态体检、真实 Chromium 分页暗夜／溢出／刺眼白底块验收及多模态页面截图预览）。",
   "releaseNotes.0.4.38.androidHaptics": "新增独立解耦的跨平台轻触感震动模块：在 Android 端提供细腻原生触感反馈，同时保持模块边界清晰便于后续扩展更多平台。",
