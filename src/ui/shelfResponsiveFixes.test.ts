@@ -88,7 +88,7 @@ describe("第三步补修：书架触摸长按与子菜单 Back", () => {
     }
   });
 
-  it("触屏设置页：外观留首页，数据与备份等是下一层，Back 先回首页再关闭", async () => {
+  it("触屏设置页：首页收拢为分类菜单入口，外观/阅读/AI/数据等全部推入子页，Back 先回首页再关闭", async () => {
     const dom = createReactDomHarness();
     try {
       await dom.render(createElement(ShelfView, {
@@ -98,30 +98,44 @@ describe("第三步补修：书架触摸长按与子菜单 Back", () => {
       }));
       await dom.click(dom.container.querySelector('.shelf-normal-bar-mobile [aria-label="设置"]') as HTMLElement);
       expect(dom.container.querySelectorAll(".shelf-settings-sheet")).toHaveLength(1);
-      const groups = [...dom.container.querySelectorAll(".shelf-settings-section")].map((item) => item.getAttribute("data-section"));
-      expect(groups).toContain("appearance");
-      expect(groups).not.toContain("data");
-      expect(groups).not.toContain("about");
+      const groups = [...dom.container.querySelectorAll(".shelf-settings-sheet.is-home .shelf-settings-section")]
+        .map((item) => item.getAttribute("data-section"));
+      expect(groups).toEqual(["general", "features", "data-storage", "support"]);
+      // Home stays compact: theme cards and AI form must not be dumped inline on the home menu.
+      expect(dom.container.querySelector(".shelf-settings-sheet.is-home .ui-theme-cards")).toBeNull();
       const entry = (title: string) => [...dom.container.querySelectorAll(".shelf-settings-sheet.is-home .shelf-settings-row")]
         .find((row) => row.querySelector("strong")?.textContent === title) as HTMLElement | undefined;
+      expect(entry("外观")).toBeDefined();
+      expect(entry("AI 助手")).toBeDefined();
       expect(entry("数据与备份")).toBeDefined();
       expect(entry("关于")).toBeDefined();
       const scroll = dom.container.querySelector(".shelf-settings-sheet.is-home .shelf-settings-scroll") as HTMLElement;
       scroll.scrollTop = 120;
 
-      await dom.click(entry("数据与备份")!);
-      const sub = dom.container.querySelector(".shelf-settings-sheet.is-sub") as HTMLElement;
-      expect(sub.querySelector("h2")?.textContent).toBe("数据与备份");
-      expect(sub.textContent).toContain("导出存档");
+      // Appearance pushes as a sub-page and renders theme cards inside it.
+      await dom.click(entry("外观")!);
+      const appearanceSub = dom.container.querySelector(".shelf-settings-sheet.is-sub") as HTMLElement;
+      expect(appearanceSub.querySelector("h2")?.textContent).toBe("外观");
+      expect(appearanceSub.querySelector(".ui-theme-cards")).not.toBeNull();
       expect(dom.container.querySelector(".shelf-settings-sheet.is-home")?.className).toContain("is-covered");
 
-      // Back leaves the sub page first; the home underneath was never remounted.
+      // Back returns to the home menu without remounting its scroll container.
       await dom.run(() => { expect(dismissTopLayer()).toBe(true); });
       expect(dom.container.querySelector(".shelf-settings-sheet.is-sub")?.className).toContain("is-leaving");
       await dom.run(() => new Promise<void>((resolve) => setTimeout(resolve, PAGE_CLOSE_MS + 20)));
       expect(dom.container.querySelector(".shelf-settings-sheet.is-sub")).toBeNull();
       expect(dom.container.querySelector(".shelf-settings-sheet.is-home .shelf-settings-scroll")).toBe(scroll);
       expect(dom.container.querySelector(".shelf-settings-layer")?.className).not.toContain("is-closing");
+
+      // Data & Backup also pushes cleanly and pops cleanly.
+      await dom.click(entry("数据与备份")!);
+      const sub = dom.container.querySelector(".shelf-settings-sheet.is-sub") as HTMLElement;
+      expect(sub.querySelector("h2")?.textContent).toBe("数据与备份");
+      expect(sub.textContent).toContain("导出存档");
+
+      await dom.run(() => { expect(dismissTopLayer()).toBe(true); });
+      await dom.run(() => new Promise<void>((resolve) => setTimeout(resolve, PAGE_CLOSE_MS + 20)));
+      expect(dom.container.querySelector(".shelf-settings-sheet.is-sub")).toBeNull();
 
       await dom.run(() => { expect(dismissTopLayer()).toBe(true); });
       expect(dom.container.querySelector(".shelf-settings-layer")?.className).toContain("is-closing");

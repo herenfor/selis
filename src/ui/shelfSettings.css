@@ -586,7 +586,7 @@
   color: var(--muted);
 }
 
-/* 触屏：首页放外观、阅读，其余分类以纯 GPU 左右推入方式展开 */
+/* 手机端设置栈：首页为分类菜单列表，全部分区以纯 GPU 左右推入方式展开 */
 .shelf-settings-layer.is-page {
   padding: 0;
   align-items: stretch;
@@ -654,6 +654,10 @@
 
 .shelf-settings-sheet .shelf-settings-scroll {
   padding: 6px 16px 24px;
+}
+
+.shelf-settings-sheet.is-home .shelf-settings-scroll {
+  gap: 16px;
 }
 
 .shelf-settings-sheet .shelf-settings-scroll > * {
