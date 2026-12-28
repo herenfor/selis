@@ -225,15 +225,27 @@ function entryFromProjection(book: PrivateProjection["books"][number]): ShelfEnt
   };
 }
 
+/** In-memory byte cap for private-shelf derived thumbnails (aligned with CoverUrlCache). */
+export const PRIVATE_THUMBNAIL_CACHE_BUDGET_BYTES = 12 * 1024 * 1024;
+
 /**
  * The byte/binding side the facade calls "legacy": sources, covers and
- * thumbnails. Derived thumbnails stay in this object's memory.
+ * thumbnails. Derived thumbnails stay in this object's memory under a bounded
+ * LRU byte cap so large private shelves never grow RAM unboundedly.
  */
 export class PrivateLocalStore implements ShelfStore {
   readonly archiveOnly = true;
   private readonly thumbnails = new Map<string, ThumbnailAsset>();
+  private thumbnailBytes = 0;
+  private readonly thumbnailBudgetBytes: number;
 
-  constructor(private readonly route: PrivateShelfRoute, private readonly data: PrivatePortableData) {}
+  constructor(
+    private readonly route: PrivateShelfRoute,
+    private readonly data: PrivatePortableData,
+    thumbnailBudgetBytes = PRIVATE_THUMBNAIL_CACHE_BUDGET_BYTES,
+  ) {
+    this.thumbnailBudgetBytes = Math.max(0, thumbnailBudgetBytes);
+  }
 
   async list(): Promise<ShelfEntry[]> {
     return (await this.data.list()).books.map(entryFromProjection);
@@ -315,22 +327,43 @@ export class PrivateLocalStore implements ShelfStore {
     return { ...entry, isNew: false };
   }
 
+  private removeThumbnailEntry(contentHash: string): void {
+    const existing = this.thumbnails.get(contentHash);
+    if (!existing) return;
+    this.thumbnails.delete(contentHash);
+    this.thumbnailBytes = Math.max(0, this.thumbnailBytes - existing.bytes.byteLength);
+  }
+
   async readThumbnail(contentHash: string): Promise<ThumbnailAsset | null> {
-    return this.thumbnails.get(contentHash) ?? null;
+    const hit = this.thumbnails.get(contentHash);
+    if (!hit) return null;
+    // Refresh recency for LRU eviction.
+    this.thumbnails.delete(contentHash);
+    this.thumbnails.set(contentHash, hit);
+    return hit;
   }
 
   async writeThumbnail(contentHash: string, asset: ThumbnailAsset): Promise<void> {
+    this.removeThumbnailEntry(contentHash);
+    const bytes = asset.bytes.byteLength;
+    if (bytes > this.thumbnailBudgetBytes) return;
     this.thumbnails.set(contentHash, asset);
+    this.thumbnailBytes += bytes;
+    while (this.thumbnailBytes > this.thumbnailBudgetBytes && this.thumbnails.size > 0) {
+      const oldestKey = this.thumbnails.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.removeThumbnailEntry(oldestKey);
+    }
   }
 
   async deleteThumbnail(contentHash: string): Promise<void> {
-    this.thumbnails.delete(contentHash);
+    this.removeThumbnailEntry(contentHash);
   }
 
   async deleteBook(id: string): Promise<void> {
     await purgeBookCaches([id]);
     await this.route.call({ kind: "delete", bookHash: id });
-    this.thumbnails.delete(id);
+    this.removeThumbnailEntry(id);
   }
 
   async deleteBooks(ids: string[]): Promise<void> {
@@ -351,6 +384,7 @@ export class PrivateLocalStore implements ShelfStore {
 
   clear(): void {
     this.thumbnails.clear();
+    this.thumbnailBytes = 0;
   }
 
   save(): Promise<ShelfSaveResult> { return unsupported("浏览器导入"); }
@@ -385,8 +419,13 @@ export class PrivateShelfStore extends PortableShelfStore {
   }
 }
 
-export function createPrivateShelfStore(native: PrivateShelfNative, sessionId: string, onLocked: () => void): PrivateShelfStore {
+export function createPrivateShelfStore(
+  native: PrivateShelfNative,
+  sessionId: string,
+  onLocked: () => void,
+  options?: { thumbnailBudgetBytes?: number },
+): PrivateShelfStore {
   const route = new PrivateShelfRoute(native, sessionId, onLocked);
   const data = new PrivatePortableData(route);
-  return new PrivateShelfStore(new PrivateLocalStore(route, data), data, sessionId);
+  return new PrivateShelfStore(new PrivateLocalStore(route, data, options?.thumbnailBudgetBytes), data, sessionId);
 }

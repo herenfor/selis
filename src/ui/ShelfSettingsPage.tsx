@@ -23,7 +23,7 @@ import { ReadingSettingsContent, useReadingSettingsTitles, type ReadingSettingsP
 import { SearchIndexCard } from "./SearchPanel";
 import type { ShelfBodySearchProps } from "./ShelfView";
 import { useMetadataRefresh } from "./shelfView/useMetadataRefresh";
-import { ThemeCards } from "./controls/ThemeCards";
+import { customThemeName, THEME_CHOICES, ThemeCards } from "./controls/ThemeCards";
 import { InfoTip } from "./controls/InfoTip";
 import { Segmented as SegmentedControl } from "./controls/Segmented";
 import { CustomThemeEditor } from "./controls/CustomThemeEditor";
@@ -55,8 +55,8 @@ export interface ShelfSettingsPageProps {
   /**
    * "dialog": centered desktop window with a section list;
    * "split": tablet full-screen two-pane System Settings (left nav + right detail);
-   * "page": phone full-screen stack whose home holds appearance and reading,
-   * with the other sections pushed one level down.
+   * "page": phone full-screen stack whose home is a categorized System Settings
+   * menu list, with every section pushed one level down.
    */
   presentation: "dialog" | "split" | "page";
   /** Section to show when opening (e.g. storage from the search box's "manage index"). */
@@ -132,14 +132,26 @@ export interface ShelfSettingsPageProps {
   warm?: "home" | "pages";
 }
 
-/** Touch: sections that live a level down, behind a row on the home page. */
-const SUB_ORDER: readonly ShelfSettingsSection[] = ["sync", "extensions", "bangumi", "data", "storage", "guide", "about"];
-const SUB_SECTIONS: ReadonlySet<ShelfSettingsSection> = new Set(SUB_ORDER);
+/** Phone settings home: categorized menu groups mirroring System Settings hierarchy. */
+const PHONE_HOME_GROUPS: ReadonlyArray<{
+  readonly id: string;
+  readonly labelKey:
+    | "shelfSettings.group.general"
+    | "shelfSettings.group.features"
+    | "shelfSettings.group.dataStorage"
+    | "shelfSettings.group.support";
+  readonly sections: readonly ShelfSettingsSection[];
+}> = [
+  { id: "general", labelKey: "shelfSettings.group.general", sections: ["appearance", "reading"] },
+  { id: "features", labelKey: "shelfSettings.group.features", sections: ["ai", "extensions", "bangumi"] },
+  { id: "data-storage", labelKey: "shelfSettings.group.dataStorage", sections: ["sync", "data", "storage"] },
+  { id: "support", labelKey: "shelfSettings.group.support", sections: ["guide", "about"] },
+];
 
-/** The section open when the settings open: two-pane layouts always show one; the phone stack only a sub page. */
+/** The section open when settings open: two-pane layouts always show one; the phone stack opens onto the menu unless deep-linked. */
 function openingSection(twoPane: boolean, initial: ShelfSettingsSection | undefined): ShelfSettingsSection | null {
   if (twoPane) return initial ?? "appearance";
-  return initial && SUB_SECTIONS.has(initial) ? initial : null;
+  return initial ?? null;
 }
 
 const UI_SCALES: Array<{ value: string; label: string }> = [
@@ -236,12 +248,11 @@ function Segmented<T extends string>(props: { label: string; icon?: ReactNode; v
 
 /**
  * Application settings opened from the shelf's gear: a desktop dialog with
- * a section list, or a full-screen touch page. The touch home lays out the
- * often changed groups (appearance, reading) in place; sync, data, storage
- * and about are rows that push their section as a page over it, so the home
- * keeps its scroll position underneath. Everything here is an app-level
- * preference or maintenance; view tools (search, filter, sort) stay on the
- * shelf itself.
+ * a section list, a tablet two-pane split workspace, or a phone full-screen
+ * categorized menu stack where every section pushes as a sub-page over the
+ * home list (preserving scroll position underneath). Everything here is an
+ * app-level preference or maintenance; view tools (search, filter, sort) stay
+ * on the shelf itself.
  */
 export function ShelfSettingsPage(props: ShelfSettingsPageProps) {
   const { t } = useUiText();
@@ -293,8 +304,6 @@ export function ShelfSettingsPage(props: ShelfSettingsPageProps) {
   const sectionDot = (id: ShelfSettingsSection): string | false =>
     id === "about" && updateDot ? t("about.update.dot") : id === "sync" && syncDot ? t("cloudSync.attention") : false;
   const syncDetail = useCloudSyncRowDetail();
-  // Touch home: opening onto appearance or reading scrolls its group into view.
-  const pageScrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (props.open) {
@@ -305,10 +314,6 @@ export function ShelfSettingsPage(props: ShelfSettingsPageProps) {
       setLocationOpen(false);
     }
   }, [props.open, props.initialSection, twoPane]);
-  useEffect(() => {
-    if (!props.open || twoPane || props.warm || !props.initialSection || SUB_SECTIONS.has(props.initialSection)) return;
-    pageScrollRef.current?.querySelector(`[data-section="${props.initialSection}"]`)?.scrollIntoView({ block: "start" });
-  }, [props.open, props.initialSection, twoPane, props.warm]);
   // The phone home's sync row shows the last round before its page is opened.
   const syncRow = capabilities.supportsCloudSync && libraryServices;
   useEffect(() => {
@@ -561,13 +566,35 @@ export function ShelfSettingsPage(props: ShelfSettingsPageProps) {
       </section>
     </div>;
   } else {
-    const homeSections = sections.filter((item) => !SUB_SECTIONS.has(item.id));
-    // The home lists sync first: its row carries the one-tap round.
-    const subSections = SUB_ORDER.flatMap((id) => sections.filter((item) => item.id === id));
+    const sectionById = new Map(sections.map((item) => [item.id, item]));
     const covered = pushed.present && !pushed.closing;
+    const sep = t("notice.listSep");
+    const activeThemeLabel = (): string => {
+      if (activeExtTheme && !extState.safeMode) return activeExtTheme.contribution.name;
+      if (props.customThemes?.activeId) {
+        const index = props.customThemes.themes.findIndex((item) => item.id === props.customThemes!.activeId);
+        if (index >= 0) {
+          return customThemeName(
+            props.customThemes.themes[index],
+            t("aa.customTheme.defaultName", { n: index + 1 }),
+          );
+        }
+      }
+      const builtin = THEME_CHOICES.find((choice) => choice.id === props.theme);
+      return builtin ? t(builtin.nameKey) : t("shelfMenu.theme");
+    };
     const entryDetail = (id: ShelfSettingsSection): ReactNode => {
-      const sep = t("notice.listSep");
       switch (id) {
+        case "appearance": {
+          const parts = [activeThemeLabel()];
+          const scaleOption = props.onUiScaleChange
+            ? UI_SCALES.find((option) => Math.abs(Number(option.value) - (props.uiScale ?? 1)) < 0.05)
+            : undefined;
+          if (scaleOption && scaleOption.value !== "1") parts.push(scaleOption.label);
+          return parts.join(sep);
+        }
+        case "reading": return readingTitles.slice(0, 3).join(sep) || undefined;
+        case "ai": return t("shelfSettings.entry.ai");
         case "sync": return syncDetail;
         case "extensions": return activeExtTheme && !extState.safeMode
           ? activeExtTheme.contribution.name
@@ -607,7 +634,7 @@ export function ShelfSettingsPage(props: ShelfSettingsPageProps) {
         </header>
         <div className="shelf-settings-scroll"><section className="shelf-settings-section">{item.content}</section></div>
       </section>;
-    const pageSection = subSections.find((item) => item.id === lastSectionRef.current) ?? null;
+    const pageSection = lastSectionRef.current ? sectionById.get(lastSectionRef.current) ?? null : null;
     const homeMotion = covered ? " is-covered" : stacked ? " is-returned" : "";
     content = <>
       <section className={`shelf-settings-sheet is-home${homeMotion}`} role="dialog" aria-modal="true" aria-label={t("shelfSettings.title")}
@@ -616,28 +643,28 @@ export function ShelfSettingsPage(props: ShelfSettingsPageProps) {
           {backButton(props.onClose, t("shelfSettings.back"))}
           <h2>{t("shelfSettings.title")}</h2>
         </header>
-        <div className="shelf-settings-scroll" ref={pageScrollRef}>
-          {homeSections.map((item) => <section key={item.id} className="shelf-settings-section" data-section={item.id} aria-label={item.title}>
-            {!item.grouped && <div className="shelf-settings-group-head">
-              <span className="shelf-settings-group-label">{item.title}{sectionDot(item.id) && <UpdateDot label={sectionDot(item.id) || undefined} />}</span>
-            </div>}
-            {item.content}
-          </section>)}
-          {subSections.length > 0 && <section className="shelf-settings-section" data-section="more" aria-label={t("shelfSettings.group.more")}>
-            <div className="shelf-settings-group-head">
-              <span className="shelf-settings-group-label">{t("shelfSettings.group.more")}</span>
-            </div>
-            <div className="shelf-settings-card is-list">
-              {subSections.map((item) => <SettingsRow key={item.id} icon={SECTION_ICONS[item.id]} title={item.title}
-                detail={entryDetail(item.id)} dot={entryDot(item.id)}
-                action={item.id === "sync" && !props.warm ? <CloudSyncQuickAction /> : undefined}
-                onClick={() => openSection(item.id)} />)}
-            </div>
-          </section>}
+        <div className="shelf-settings-scroll">
+          {PHONE_HOME_GROUPS.map((group) => {
+            const items = group.sections
+              .map((id) => sectionById.get(id))
+              .filter((item): item is (typeof sections)[number] => Boolean(item));
+            if (items.length === 0) return null;
+            return <section key={group.id} className="shelf-settings-section" data-section={group.id} aria-label={t(group.labelKey)}>
+              <div className="shelf-settings-group-head">
+                <span className="shelf-settings-group-label">{t(group.labelKey)}</span>
+              </div>
+              <div className="shelf-settings-card is-list">
+                {items.map((item) => <SettingsRow key={item.id} icon={SECTION_ICONS[item.id]} title={item.navTitle ?? item.title}
+                  detail={entryDetail(item.id)} dot={entryDot(item.id)}
+                  action={item.id === "sync" && !props.warm ? <CloudSyncQuickAction /> : undefined}
+                  onClick={() => openSection(item.id)} />)}
+              </div>
+            </section>;
+          })}
         </div>
       </section>
       {props.warm === "pages"
-        ? subSections.map((item) => subPage(item, " is-warm", () => undefined, false))
+        ? sections.map((item) => subPage(item, " is-warm", () => undefined, false))
         : pushed.present && pageSection && subPage(pageSection, pushed.closing ? " is-leaving" : "", () => setSection(null), true)}
     </>;
   }

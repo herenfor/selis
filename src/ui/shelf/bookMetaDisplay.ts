@@ -43,8 +43,20 @@ export function normalizeShelfAuthor(name: string): string {
   return normalizeSeriesName(name) || UNKNOWN_SHELF_AUTHOR;
 }
 
+interface CachedAuthorRoles {
+  readonly creator: string;
+  readonly richMeta: ShelfEntry["richMeta"];
+  readonly roles: Map<string, string[]>;
+}
+
+const authorRolesCache = new WeakMap<ShelfEntry, CachedAuthorRoles>();
+
 /** One bucket per author per book, even when the same person has several roles. */
 export function entryAuthorRoles(entry: ShelfEntry): Map<string, string[]> {
+  const hit = authorRolesCache.get(entry);
+  if (hit && hit.creator === entry.creator && hit.richMeta === entry.richMeta) {
+    return hit.roles;
+  }
   const authors = new Map<string, string[]>();
   for (const { name, role } of entryCreators(entry)) {
     const key = normalizeShelfAuthor(name);
@@ -53,6 +65,7 @@ export function entryAuthorRoles(entry: ShelfEntry): Map<string, string[]> {
     authors.set(key, roles);
   }
   if (!authors.size) authors.set(UNKNOWN_SHELF_AUTHOR, []);
+  authorRolesCache.set(entry, { creator: entry.creator, richMeta: entry.richMeta, roles: authors });
   return authors;
 }
 
@@ -111,26 +124,56 @@ function ordinal(title: string): number {
   return part ? "上中下前后".indexOf(part) : 5;
 }
 
-export function compareSeriesEntries(a: ShelfEntry, b: ShelfEntry): number {
-  const sa = seriesKey(a), sb = seriesKey(b);
-  const ka = sa || a.title, kb = sb || b.title;
-  if (ka !== kb) return SHELF_NUMERIC_COLLATOR.compare(ka, kb);
-  if (!sa || !sb) return Number(!!sb) - Number(!!sa);
-  const pa = position(a), pb = position(b);
-  if (pa !== pb) return (pa ?? Infinity) - (pb ?? Infinity);
-  if (pa == null) {
-    const order = ordinal(a.title) - ordinal(b.title);
+interface SeriesSortKey {
+  readonly entry: ShelfEntry;
+  readonly hasSeries: boolean;
+  readonly primary: string;
+  readonly position: number | undefined;
+  readonly ordinal: number;
+}
+
+function buildSeriesSortKey(entry: ShelfEntry): SeriesSortKey {
+  const series = seriesKey(entry);
+  const hasSeries = Boolean(series);
+  const pos = hasSeries ? position(entry) : undefined;
+  return {
+    entry,
+    hasSeries,
+    primary: series || entry.title,
+    position: pos,
+    ordinal: hasSeries && pos == null ? ordinal(entry.title) : 5,
+  };
+}
+
+function compareSeriesSortKeys(a: SeriesSortKey, b: SeriesSortKey): number {
+  if (a.primary !== b.primary) return SHELF_NUMERIC_COLLATOR.compare(a.primary, b.primary);
+  if (!a.hasSeries || !b.hasSeries) return Number(b.hasSeries) - Number(a.hasSeries);
+  if (a.position !== b.position) return (a.position ?? Infinity) - (b.position ?? Infinity);
+  if (a.position == null) {
+    const order = a.ordinal - b.ordinal;
     if (order) return order;
   }
-  return SHELF_NUMERIC_COLLATOR.compare(a.title, b.title);
+  return SHELF_NUMERIC_COLLATOR.compare(a.entry.title, b.entry.title);
+}
+
+/** Schwartzian transform: computes NFKC + volume regexes O(N) once instead of O(N log N) inside comparator. */
+function sortSeriesEntries(entries: readonly ShelfEntry[]): ShelfEntry[] {
+  if (entries.length <= 1) return [...entries];
+  const keyed = entries.map(buildSeriesSortKey);
+  keyed.sort(compareSeriesSortKeys);
+  return keyed.map((item) => item.entry);
+}
+
+export function compareSeriesEntries(a: ShelfEntry, b: ShelfEntry): number {
+  return compareSeriesSortKeys(buildSeriesSortKey(a), buildSeriesSortKey(b));
 }
 
 export type ShelfSort = "recent" | "added" | "title" | "progress" | "series" | "rating";
 
 export function sortShelfEntries(entries: readonly ShelfEntry[], sort: ShelfSort): ShelfEntry[] {
+  if (sort === "series") return sortSeriesEntries(entries);
   const list = [...entries];
   switch (sort) {
-    case "series": return list.sort(compareSeriesEntries);
     case "title": return list.sort((a, b) => SHELF_NUMERIC_COLLATOR.compare(a.title, b.title));
     case "added": return list.sort((a, b) => b.addedAtMs - a.addedAtMs);
     case "progress": return list.sort((a, b) => (b.progressPct ?? 0) - (a.progressPct ?? 0));
@@ -189,7 +232,7 @@ export function buildShelfVirtualGroups(entries: readonly ShelfEntry[], groupBy:
     items.forEach((item, index) => {
       if (item.kind === "book") return;
       if (item.books.length === 1) items[index] = { kind: "book", entry: item.books[0] };
-      else if (sort !== "series") item.books.sort(compareSeriesEntries);
+      else if (sort !== "series") item.books = sortSeriesEntries(item.books);
     });
   }
   if (sort === "title" || (sort === "series" && groupBy !== "series" && groupBy !== "folder")) {

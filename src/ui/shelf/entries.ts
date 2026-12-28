@@ -311,6 +311,25 @@ export function facetFromValues(values: readonly string[], counts: Map<string, n
   return { options, counts: Object.fromEntries(counts) };
 }
 
+function hasActiveSelection(selection: CompiledShelfFilterSelection): boolean {
+  return (
+    selection.authors.size > 0 ||
+    selection.series.size > 0 ||
+    selection.tags.size > 0 ||
+    selection.subjects.size > 0 ||
+    selection.titles.size > 0 ||
+    selection.timeSegments.size > 0 ||
+    selection.languages.size > 0 ||
+    selection.ratings.size > 0 ||
+    selection.query.length > 0
+  );
+}
+
+export interface BuildShelfFilterFacetsOptions {
+  /** Whether to collect and collator-sort per-book titles (unused by ShelfFilterPanel; skipping saves O(N log N) collator work on 10k+ shelves). */
+  readonly includeTitles?: boolean;
+}
+
 /**
  * Build all facet options and cross-filtered counts. Each entry is indexed
  * once, then contributes to each facet value at most once. This keeps
@@ -321,10 +340,12 @@ export function buildShelfFilterFacets(
   entriesOrIndex: ShelfEntry[] | ShelfFilterIndex,
   selection: ShelfFilterSelection = {},
   nowMs = Date.now(),
+  options?: BuildShelfFilterFacetsOptions,
 ): ShelfFilterFacets {
   const index = Array.isArray(entriesOrIndex)
     ? buildShelfFilterIndex(entriesOrIndex, nowMs)
     : entriesOrIndex;
+  const includeTitles = options?.includeTitles ?? true;
   const counts = {
     authors: new Map<string, number>(), series: new Map<string, number>(), tags: new Map<string, number>(),
     subjects: new Map<string, number>(), titles: new Map<string, number>(), timeSegments: new Map<string, number>(),
@@ -333,30 +354,56 @@ export function buildShelfFilterFacets(
   const badges = new Map<string, Set<string>>();
   const seriesLabels = new Map<string, string>();
   const compiled = compileSelection(selection);
-  for (const item of index.entries) {
-    const count = (kind: keyof ShelfFilterFacets, values: string[]) => {
-      const increment = Number(matchesCompiledSelection(item, compiled, kind));
-      const map = counts[kind];
-      for (const value of values) map.set(value, (map.get(value) ?? 0) + increment);
-    };
-    count("authors", item.authors);
-    if (item.series) {
-      count("series", [item.series]);
-      if (!seriesLabels.has(item.series)) {
-        seriesLabels.set(item.series, displaySeriesName(item.entry.richMeta?.series?.name ?? "") || item.series);
-      }
+  const active = hasActiveSelection(compiled);
+  const addOne = (map: Map<string, number>, value: string, increment: number) => {
+    map.set(value, (map.get(value) ?? 0) + increment);
+  };
+  const addMany = (map: Map<string, number>, values: readonly string[], increment: number) => {
+    for (let i = 0; i < values.length; i++) {
+      const value = values[i];
+      map.set(value, (map.get(value) ?? 0) + increment);
     }
-    count("tags", item.tags);
-    count("subjects", item.subjects);
-    count("titles", [item.title]);
-    count("timeSegments", [item.timeSegment]);
-    count("languages", [item.language]);
-    count("ratings", item.ratings);
+  };
+
+  for (let i = 0; i < index.entries.length; i++) {
+    const item = index.entries[i];
+    if (!active) {
+      addMany(counts.authors, item.authors, 1);
+      if (item.series) {
+        addOne(counts.series, item.series, 1);
+        if (!seriesLabels.has(item.series)) {
+          seriesLabels.set(item.series, displaySeriesName(item.entry.richMeta?.series?.name ?? "") || item.series);
+        }
+      }
+      if (item.tags.length) addMany(counts.tags, item.tags, 1);
+      if (item.subjects.length) addMany(counts.subjects, item.subjects, 1);
+      if (includeTitles) addOne(counts.titles, item.title, 1);
+      addOne(counts.timeSegments, item.timeSegment, 1);
+      addOne(counts.languages, item.language, 1);
+      addMany(counts.ratings, item.ratings, 1);
+    } else {
+      addMany(counts.authors, item.authors, Number(matchesCompiledSelection(item, compiled, "authors")));
+      if (item.series) {
+        addOne(counts.series, item.series, Number(matchesCompiledSelection(item, compiled, "series")));
+        if (!seriesLabels.has(item.series)) {
+          seriesLabels.set(item.series, displaySeriesName(item.entry.richMeta?.series?.name ?? "") || item.series);
+        }
+      }
+      if (item.tags.length) addMany(counts.tags, item.tags, Number(matchesCompiledSelection(item, compiled, "tags")));
+      if (item.subjects.length) addMany(counts.subjects, item.subjects, Number(matchesCompiledSelection(item, compiled, "subjects")));
+      if (includeTitles) addOne(counts.titles, item.title, Number(matchesCompiledSelection(item, compiled, "titles")));
+      addOne(counts.timeSegments, item.timeSegment, Number(matchesCompiledSelection(item, compiled, "timeSegments")));
+      addOne(counts.languages, item.language, Number(matchesCompiledSelection(item, compiled, "languages")));
+      addMany(counts.ratings, item.ratings, Number(matchesCompiledSelection(item, compiled, "ratings")));
+    }
     for (const [name, roles] of item.authorRoles) {
       if (!roles.length) continue;
-      const codes = badges.get(name) ?? new Set<string>();
+      let codes = badges.get(name);
+      if (!codes) {
+        codes = new Set<string>();
+        badges.set(name, codes);
+      }
       for (const role of roles) codes.add(role);
-      badges.set(name, codes);
     }
   }
   const facet = (map: Map<string, number>, compare = compareShelfText) => facetFromValues([...map.keys()].sort(compare), map);
@@ -374,7 +421,7 @@ export function buildShelfFilterFacets(
     series: facetFromValues([...counts.series.keys()].sort(compareShelfNumericText), counts.series, value => seriesLabels.get(value) ?? value),
     tags: facet(counts.tags),
     subjects: facet(counts.subjects),
-    titles: facet(counts.titles, compareShelfNumericText),
+    titles: includeTitles ? facet(counts.titles, compareShelfNumericText) : EMPTY_FACET,
     timeSegments: facetFromValues(SHELF_TIME_SEGMENTS.filter(value => counts.timeSegments.has(value)), counts.timeSegments, value => SHELF_TIME_SEGMENT_LABELS[value as ShelfTimeSegment]),
     languages: facet(counts.languages),
     ratings: facetFromValues(ratingValues, counts.ratings, value => SHELF_RATING_BUCKET_LABELS[value as ShelfRatingBucket] ?? value),
@@ -390,6 +437,9 @@ export function filterShelfEntriesByFacets(
     ? buildShelfFilterIndex(entriesOrIndex, nowMs)
     : entriesOrIndex;
   const compiled = compileSelection(selection);
+  if (!hasActiveSelection(compiled)) {
+    return index.entries.map((item) => item.entry);
+  }
   return index.entries.filter((item) => matchesCompiledSelection(item, compiled)).map((item) => item.entry);
 }
 

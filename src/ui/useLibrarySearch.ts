@@ -96,35 +96,81 @@ export function useLibrarySearchRuntime(isTauriEnv: () => boolean, readerPriorit
   ]);
 }
 
+const NON_INDEXABLE_EXT_RE = /\.(?:cbz|zip|pdf)$/i;
+
+export interface SearchCandidateKey {
+  readonly id: string;
+  readonly fileName: string;
+  readonly textEncoding: string;
+  readonly contentHash: string;
+  readonly title: string;
+  readonly creator: string;
+  readonly language: string;
+  readonly available: boolean;
+  readonly fileSize: number;
+}
+
+function isSearchCandidateEntry(entry: ShelfEntry): entry is ShelfEntry & { contentHash: string } {
+  return Boolean(entry.contentHash) && !NON_INDEXABLE_EXT_RE.test(entry.fileName);
+}
+
+export function snapshotSearchCandidates(entries: readonly ShelfEntry[]): SearchCandidateKey[] {
+  const candidates: SearchCandidateKey[] = [];
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
+    if (!isSearchCandidateEntry(entry)) continue;
+    candidates.push({
+      id: entry.id,
+      fileName: entry.fileName,
+      textEncoding: textEncodingFromPath(entry.chapterPath) ?? "",
+      contentHash: entry.contentHash,
+      title: entry.title,
+      creator: entry.creator,
+      language: entry.language ?? "",
+      available: entry.available !== false,
+      fileSize: entry.fileSize,
+    });
+  }
+  return candidates;
+}
+
+/** Zero-allocation structural diff against the last synced candidate snapshot. */
+export function searchCandidatesMatch(
+  entries: readonly ShelfEntry[],
+  previous: readonly SearchCandidateKey[],
+): boolean {
+  let matched = 0;
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
+    if (!isSearchCandidateEntry(entry)) continue;
+    if (matched >= previous.length) return false;
+    const prev = previous[matched++];
+    if (
+      prev.id !== entry.id ||
+      prev.fileName !== entry.fileName ||
+      prev.contentHash !== entry.contentHash ||
+      prev.title !== entry.title ||
+      prev.creator !== entry.creator ||
+      prev.language !== (entry.language ?? "") ||
+      prev.available !== (entry.available !== false) ||
+      prev.fileSize !== entry.fileSize ||
+      prev.textEncoding !== (textEncodingFromPath(entry.chapterPath) ?? "")
+    ) {
+      return false;
+    }
+  }
+  return matched === previous.length;
+}
+
 export function useLibrarySearchBooks({ runtime, librarySearchRuntime, shelfEntries, txtEncodingRevision = 0 }: {
   runtime: RuntimeCapabilities; librarySearchRuntime: LibrarySearchRuntime; shelfEntries: ShelfEntry[]; txtEncodingRevision?: number;
 }) {
-  const shelfEntriesRef = useRef(shelfEntries);
-  shelfEntriesRef.current = shelfEntries;
   const lastSyncedRef = useRef<{
     runtime: LibrarySearchRuntime;
     platform: RuntimeCapabilities["platform"];
-    signature: string;
+    candidates: SearchCandidateKey[];
     txtEncodingRevision: number;
   } | null>(null);
-  const candidateSignature = useMemo(() => {
-    const rows: Array<readonly [string, string, string, string, string, string, string, number, number]> = [];
-    for (const entry of shelfEntries) {
-      if (!entry.contentHash || /\.(?:cbz|zip|pdf)$/i.test(entry.fileName)) continue;
-      rows.push([
-        entry.id,
-        entry.fileName,
-        textEncodingFromPath(entry.chapterPath) ?? "",
-        entry.contentHash,
-        entry.title,
-        entry.creator,
-        entry.language ?? "",
-        entry.available !== false ? 1 : 0,
-        entry.fileSize,
-      ]);
-    }
-    return JSON.stringify(rows);
-  }, [shelfEntries]);
 
   // 全库搜索属于应用级运行时：两个 UI 入口只订阅，不以面板生命周期
   // 启停任务。书架变化只更新候选，下次状态检查/续建会精确补齐。
@@ -134,14 +180,15 @@ export function useLibrarySearchBooks({ runtime, librarySearchRuntime, shelfEntr
     if (
       lastSyncedRef.current?.runtime === librarySearchRuntime &&
       lastSyncedRef.current.platform === runtime.platform &&
-      lastSyncedRef.current.signature === candidateSignature &&
-      lastSyncedRef.current.txtEncodingRevision === txtEncodingRevision
+      lastSyncedRef.current.txtEncodingRevision === txtEncodingRevision &&
+      searchCandidatesMatch(shelfEntries, lastSyncedRef.current.candidates)
     ) {
       return;
     }
+    const candidates = snapshotSearchCandidates(shelfEntries);
     const nativeArchive = isTauriEnv() && Boolean(getShelfStore().openArchive);
-    librarySearchRuntime.setBooks(shelfEntriesRef.current
-      .filter((entry): entry is ShelfEntry & { contentHash: string } => Boolean(entry.contentHash) && !/\.(?:cbz|zip|pdf)$/i.test(entry.fileName))
+    librarySearchRuntime.setBooks(shelfEntries
+      .filter(isSearchCandidateEntry)
       .map((entry) => ({
         id: entry.id,
         fileName: entry.fileName,
@@ -162,10 +209,10 @@ export function useLibrarySearchBooks({ runtime, librarySearchRuntime, shelfEntr
     lastSyncedRef.current = {
       runtime: librarySearchRuntime,
       platform: runtime.platform,
-      signature: candidateSignature,
+      candidates,
       txtEncodingRevision,
     };
-  }, [librarySearchRuntime, runtime.platform, candidateSignature, txtEncodingRevision]);
+  }, [librarySearchRuntime, runtime.platform, shelfEntries, txtEncodingRevision]);
 }
 
 export function useLibrarySearchResults(librarySearchSnapshot: LibrarySearchSnapshot,
