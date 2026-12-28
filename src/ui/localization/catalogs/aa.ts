@@ -59,6 +59,8 @@ export const aa = defineMessages("aa", {
   "aa.customTheme.bg.opacity": { zh: "背景透明度", max: 10 },
   "aa.customTheme.bg.scrim": { zh: "柔和遮罩", max: 10 },
   "aa.customTheme.bg.blur": { zh: "背景模糊", max: 10 },
+  "aa.customTheme.bg.gridOpacity": "网格模式不透明度",
+  "aa.customTheme.bg.listOpacity": "列表模式不透明度",
   "aa.customTheme.bg.scope": { zh: "生效范围", max: 10 },
   "aa.customTheme.bg.scope.both": { zh: "书架+阅读", max: 10 },
   "aa.customTheme.bg.scope.shelf": { zh: "仅书架", max: 8 },

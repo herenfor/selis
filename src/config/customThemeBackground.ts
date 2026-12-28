@@ -8,6 +8,8 @@ export type ThemeBackgroundFit = "cover" | "contain" | "fill" | "tile";
 export type ThemeBackgroundScope = "both" | "shelf" | "reader";
 export type ThemeTexturePresetId = "paper" | "linen" | "inkwash" | "dotgrid" | "washi";
 
+export const DEFAULT_SHELF_SURFACE_OPACITY = 0.72;
+
 export interface CustomThemeBackground {
   readonly kind: ThemeBackgroundKind;
   readonly presetId?: ThemeTexturePresetId;
@@ -20,6 +22,10 @@ export interface CustomThemeBackground {
   /** Optional blur radius on the background media: 0..24 px. */
   readonly blurPx: number;
   readonly scope: ThemeBackgroundScope;
+  /** Optional Grid mode card info backdrop opacity (0..1, defaults to 0.72). */
+  readonly shelfGridOpacity?: number;
+  /** Optional List mode table backdrop opacity (0..1, defaults to 0.72). */
+  readonly shelfListOpacity?: number;
 }
 
 export interface ThemeTexturePresetMeta {
@@ -98,18 +104,47 @@ export function sanitizeCustomThemeBackground(raw: unknown): CustomThemeBackgrou
   const opacity = Math.round(clampNumber(entry.opacity, 0.05, 1, kind === "preset" ? 0.32 : 0.65) * 100) / 100;
   const scrimOpacity = Math.round(clampNumber(entry.scrimOpacity, 0, 0.85, kind === "preset" ? 0 : 0.45) * 100) / 100;
   const blurPx = Math.round(clampNumber(entry.blurPx, 0, 24, 0));
+  const shelfGridOpacity = entry.shelfGridOpacity !== undefined
+    ? Math.round(clampNumber(entry.shelfGridOpacity, 0, 1, DEFAULT_SHELF_SURFACE_OPACITY) * 100) / 100
+    : undefined;
+  const shelfListOpacity = entry.shelfListOpacity !== undefined
+    ? Math.round(clampNumber(entry.shelfListOpacity, 0, 1, DEFAULT_SHELF_SURFACE_OPACITY) * 100) / 100
+    : undefined;
+  const surfaceOverrides = {
+    ...(shelfGridOpacity !== undefined ? { shelfGridOpacity } : {}),
+    ...(shelfListOpacity !== undefined ? { shelfListOpacity } : {}),
+  };
 
   if (kind === "preset") {
     const presetId = typeof entry.presetId === "string" && VALID_PRESETS.has(entry.presetId)
       ? (entry.presetId as ThemeTexturePresetId)
       : "paper";
-    return { kind: "preset", presetId, fit, opacity, scrimOpacity, blurPx, scope };
+    return { kind: "preset", presetId, fit, opacity, scrimOpacity, blurPx, scope, ...surfaceOverrides };
   }
 
   const imageId = typeof entry.imageId === "string" && VALID_IMAGE_ID.test(entry.imageId)
     ? entry.imageId
     : undefined;
-  return { kind: "image", ...(imageId ? { imageId } : {}), fit, opacity, scrimOpacity, blurPx, scope };
+  return { kind: "image", ...(imageId ? { imageId } : {}), fit, opacity, scrimOpacity, blurPx, scope, ...surfaceOverrides };
+}
+
+/** CSS custom properties controlling shelf Grid & List backdrop opacity over custom backgrounds (#78). */
+export function shelfBackgroundSurfaceVars(
+  background: CustomThemeBackground | undefined,
+): Record<string, string> | undefined {
+  if (!isThemeBackgroundActiveForView(background, "shelf") || !background) return undefined;
+  const gridPct = Math.round(
+    clampNumber(background.shelfGridOpacity, 0, 1, DEFAULT_SHELF_SURFACE_OPACITY) * 100,
+  );
+  const listPct = Math.round(
+    clampNumber(background.shelfListOpacity, 0, 1, DEFAULT_SHELF_SURFACE_OPACITY) * 100,
+  );
+  return {
+    "--shelf-bg-grid-opacity": `${gridPct}%`,
+    "--shelf-bg-grid-blur": gridPct === 0 ? "0px" : "8px",
+    "--shelf-bg-list-opacity": `${listPct}%`,
+    "--shelf-bg-list-blur": listPct === 0 ? "0px" : "8px",
+  };
 }
 
 /** Whether a theme's background media is active on the given surface. */

@@ -13,6 +13,8 @@ export interface ThemeBackgroundLayerProps {
   readonly background: CustomThemeBackground | undefined;
   /** True when the 3D WebGL spatial shelf is active (keeps its own 3D landscape canvas). */
   readonly suppressed?: boolean;
+  /** Render inside a local overlay host (e.g. `.shelf-stack` during reader-to-shelf return) instead of fixed viewport root. */
+  readonly inline?: boolean;
 }
 
 function applyFrameMediaAttributes(active: boolean, paperBg: string): void {
@@ -91,7 +93,7 @@ function fitStyles(fit: CustomThemeBackground["fit"], tileSize?: string): CSSPro
  * Full-bleed decorative background texture/image + readability veil for custom themes (#65).
  * Placed directly inside `.app` beneath `.shelf-view` and `.reader`.
  */
-export function ThemeBackgroundLayer({ view, colors, background, suppressed = false }: ThemeBackgroundLayerProps) {
+export function ThemeBackgroundLayer({ view, colors, background, suppressed = false, inline = false }: ThemeBackgroundLayerProps) {
   const imageId = background?.kind === "image" ? background.imageId : undefined;
   const { url: imageUrl } = useThemeBackgroundImageUrl(imageId);
 
@@ -107,7 +109,7 @@ export function ThemeBackgroundLayer({ view, colors, background, suppressed = fa
   const visible = activeForView && Boolean(mediaCssImage);
 
   useSyncReaderIframeBackgroundMedia(
-    view === "reader" && visible,
+    !inline && view === "reader" && visible,
     colors?.background ?? "#ffffff",
   );
 
@@ -133,7 +135,10 @@ export function ThemeBackgroundLayer({ view, colors, background, suppressed = fa
     : undefined;
 
   return (
-    <div className={`theme-bg-layer is-${view}`} data-bg-kind={background.kind} aria-hidden="true">
+    <div className={`theme-bg-layer is-${view}${inline ? " is-inline" : ""}`} data-bg-kind={background.kind} aria-hidden="true">
+      {inline && background.kind === "image" && imageUrl && (
+        <img className="theme-bg-preload-img" src={imageUrl} alt="" decoding="async" />
+      )}
       <div className="theme-bg-media" style={mediaStyle} />
       {scrimStyle && <div className="theme-bg-scrim" style={scrimStyle} />}
     </div>

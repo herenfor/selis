@@ -1,4 +1,6 @@
-import { memo, useCallback, useMemo, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
+import { memo, useCallback, useMemo, type CSSProperties, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
+import { isThemeBackgroundActiveForView, shelfBackgroundSurfaceVars, type CustomThemeBackground } from "../../config/customThemeBackground";
+import type { CustomThemeColors } from "../../config/customThemes";
 import type { ReaderSettings } from "../../render/settings";
 import type { RuntimeCapabilities } from "../../platform/runtimeCapabilities";
 import { isTauriEnv } from "../reader-runtime/portableProgressHelpers";
@@ -27,6 +29,7 @@ import type { useLibrarySearchRuntime, useLibrarySearchResults } from "../../ui/
 import type { documentThemeAttributes } from "../../ui/themeTransitionHost";
 import { useUiText } from "../../ui/localization/UiLanguageProvider";
 import type { ShelfSettingsOpenRequest } from "../../ui/ShelfSettingsPage";
+import { ThemeBackgroundLayer } from "../../ui/themeBackground/ThemeBackgroundLayer";
 
 type ShelfSessionMemory = ReturnType<typeof createShelfSessionMemory>;
 type ReadingLetterHost = ReturnType<typeof useReadingLetterHost>;
@@ -48,6 +51,8 @@ export interface ShelfWorkspaceShellProps {
   readonly activeLetter: ReadingLetterHost["activeLetter"];
   readonly readingLetter: ReadingLetterHost;
   readonly appThemeAttributes: AppThemeAttributes;
+  readonly activeCustomTheme?: CustomThemeColors | null;
+  readonly activeBgMedia?: CustomThemeBackground;
   readonly shelfReturn: ShelfReturn;
   readonly shelfError: string | null;
   readonly shelfSpaces: ShelfSpacesController;
@@ -103,6 +108,8 @@ export const ShelfWorkspaceShell = memo(function ShelfWorkspaceShell({
   activeLetter,
   readingLetter,
   appThemeAttributes,
+  activeCustomTheme,
+  activeBgMedia,
   shelfReturn,
   shelfError,
   shelfSpaces,
@@ -298,13 +305,26 @@ export const ShelfWorkspaceShell = memo(function ShelfWorkspaceShell({
   if (!shelfReturn.visible) return null;
 
   const isNativeDesktopOrAndroid = runtime.platform !== "web" && isTauriEnv();
+  const returnBgActive = (shelfReturn.preparing || shelfReturn.covering)
+    && isThemeBackgroundActiveForView(activeBgMedia, "shelf");
+  const returnBgStyle = returnBgActive ? (shelfBackgroundSurfaceVars(activeBgMedia) as CSSProperties | undefined) : undefined;
 
   return (
     <div
       className={`shelf-stack${shelfReturn.preparing ? " is-preparing" : ""}${shelfReturn.covering ? " is-covering" : ""}`}
+      data-shelf-bg-media={returnBgActive ? "true" : undefined}
+      style={returnBgStyle}
       aria-hidden={shelfReturn.preparing || undefined}
       {...(shelfReturn.preparing ? { inert: "" } : {})}
     >
+      {returnBgActive && (
+        <ThemeBackgroundLayer
+          view="shelf"
+          colors={activeCustomTheme ?? null}
+          background={activeBgMedia}
+          inline
+        />
+      )}
       {shelfError && (
         <div className="shelf-error" role="alert">
           {shelfError}

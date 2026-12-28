@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent, type CSSProperties } from "react";
 import {
+  DEFAULT_SHELF_SURFACE_OPACITY,
   defaultBackgroundForImage,
   defaultBackgroundForPreset,
   THEME_BACKGROUND_FITS,
@@ -147,6 +148,46 @@ export function ThemeBackgroundEditorSection({ theme, controls }: ThemeBackgroun
   };
 
   const colors = { background: theme.background, foreground: theme.foreground, accent: theme.accent };
+  const gridOpacityPct = Math.round((bg?.shelfGridOpacity ?? DEFAULT_SHELF_SURFACE_OPACITY) * 100);
+  const listOpacityPct = Math.round((bg?.shelfListOpacity ?? DEFAULT_SHELF_SURFACE_OPACITY) * 100);
+
+  const renderShelfSurfaceSliders = () => {
+    if (!bg || bg.scope === "reader") return null;
+    return (
+      <>
+        <div className="cte-bg-slider-row">
+          <div className="cte-bg-slider-head">
+            <span>{t("aa.customTheme.bg.gridOpacity")}</span>
+            <span className="cte-bg-val">{gridOpacityPct}%</span>
+          </div>
+          <TouchSlider
+            min={0}
+            max={100}
+            step={1}
+            value={gridOpacityPct}
+            label={t("aa.customTheme.bg.gridOpacity")}
+            valueText={`${gridOpacityPct}%`}
+            onChange={(v) => patchBg({ shelfGridOpacity: v / 100 }, true)}
+          />
+        </div>
+        <div className="cte-bg-slider-row">
+          <div className="cte-bg-slider-head">
+            <span>{t("aa.customTheme.bg.listOpacity")}</span>
+            <span className="cte-bg-val">{listOpacityPct}%</span>
+          </div>
+          <TouchSlider
+            min={0}
+            max={100}
+            step={1}
+            value={listOpacityPct}
+            label={t("aa.customTheme.bg.listOpacity")}
+            valueText={`${listOpacityPct}%`}
+            onChange={(v) => patchBg({ shelfListOpacity: v / 100 }, true)}
+          />
+        </div>
+      </>
+    );
+  };
 
   return (
     <div className="cte-bg-section">
@@ -222,6 +263,7 @@ export function ThemeBackgroundEditorSection({ theme, controls }: ThemeBackgroun
               options={THEME_BACKGROUND_SCOPES.map((s) => ({ value: s, label: t(SCOPE_LABEL_KEYS[s]) }))}
             />
           </div>
+          {renderShelfSurfaceSliders()}
         </div>
       )}
 
@@ -345,6 +387,7 @@ export function ThemeBackgroundEditorSection({ theme, controls }: ThemeBackgroun
               options={THEME_BACKGROUND_SCOPES.map((s) => ({ value: s, label: t(SCOPE_LABEL_KEYS[s]) }))}
             />
           </div>
+          {renderShelfSurfaceSliders()}
         </div>
       )}
     </div>
