@@ -1,5 +1,6 @@
-import { loadSourceBook, loadSourceArchive } from "../../core/documentFormats";
-import { disposeBook, loadBook } from "../../core/book";
+import { loadSourceBook, loadSourceArchive, sourceFormat } from "../../core/documentFormats";
+import { disposeBook, loadBook, loadBookFromArchive } from "../../core/book";
+import { SyncArchiveClient } from "../../core/selectiveArchive";
 import {
   iterateBookChunkBatches,
   readBookResourceText,
@@ -50,13 +51,19 @@ async function build(request: CorpusWorkerStartMessage): Promise<void> {
   let book: Awaited<ReturnType<typeof loadBook>> | undefined;
   let archiveTransport: ReturnType<typeof createArchivePortInvoke> | undefined;
   try {
-    const nativeArchive = request.input.kind === "archive";
+    const fileName = request.input.fileName ?? "book.epub";
     if (request.input.kind === "bytes") {
-      book = await loadSourceBook(new Uint8Array(request.input.bytes), request.input.fileName ?? "book.epub", { transferBytes: true, scanUnlistedResources: false }, request.input.textEncoding);
+      const rawBytes = new Uint8Array(request.input.bytes);
+      if (sourceFormat(fileName) === "epub") {
+        // Selective archive avoids eagerly inflating cover/illustration/font entries into RAM.
+        book = await loadBookFromArchive(new SyncArchiveClient(rawBytes), { scanUnlistedResources: false });
+      } else {
+        book = await loadSourceBook(rawBytes, fileName, { transferBytes: true, scanUnlistedResources: false }, request.input.textEncoding);
+      }
     } else {
       archiveTransport = createArchivePortInvoke(request.input.port);
       const archive = await createNativeArchiveClient(request.book.contentHash, archiveTransport.invoke);
-      book = await loadSourceArchive(archive, request.input.fileName ?? "book.epub");
+      book = await loadSourceArchive(archive, fileName, { scanUnlistedResources: false });
     }
 
     const currentBook = book;
@@ -82,14 +89,12 @@ async function build(request: CorpusWorkerStartMessage): Promise<void> {
         sequence++;
         if (!(await waitForAck(request.jobId, sequence - 1)) || cancelled.has(request.jobId)) return;
       }
-      if (nativeArchive) {
-        // All chunks for this chapter were committed by the sink; this is the
-        // index-only Book, so release its chapter bytes immediately.
-        const resource = currentBook.resources.get(batch.chapterPath);
-        if (resource) {
-          resource.data = new Uint8Array(0);
-          resource.loaded = false;
-        }
+      // All chunks for this chapter were committed by the sink; this is the
+      // index-only Book, so release its chapter bytes immediately.
+      const resource = currentBook.resources.get(batch.chapterPath);
+      if (resource) {
+        resource.data = new Uint8Array(0);
+        resource.loaded = false;
       }
     }
     if (!cancelled.has(request.jobId)) {

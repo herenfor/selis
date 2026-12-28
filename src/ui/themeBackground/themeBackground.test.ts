@@ -6,6 +6,7 @@ import {
   defaultBackgroundForPreset,
   isThemeBackgroundActiveForView,
   sanitizeCustomThemeBackground,
+  shelfBackgroundSurfaceVars,
   THEME_TEXTURE_PRESETS,
 } from "../../config/customThemeBackground";
 import { sanitizeCustomThemes } from "../../config/customThemes";
@@ -97,6 +98,35 @@ describe("customThemeBackground data model (#65)", () => {
       scope: "both",
     }, "reader")).toBe(false);
   });
+
+  it("sanitizes 0-100% shelf grid/list opacity and builds matching CSS custom properties (#78)", () => {
+    const custom = sanitizeCustomThemeBackground({
+      kind: "image",
+      imageId: "bg_test_1234",
+      fit: "cover",
+      opacity: 0.8,
+      scrimOpacity: 0.2,
+      blurPx: 0,
+      scope: "shelf",
+      shelfGridOpacity: -0.5,
+      shelfListOpacity: 1.8,
+    });
+    expect(custom?.shelfGridOpacity).toBe(0);
+    expect(custom?.shelfListOpacity).toBe(1);
+    expect(shelfBackgroundSurfaceVars(custom)).toEqual({
+      "--shelf-bg-grid-opacity": "0%",
+      "--shelf-bg-grid-blur": "0px",
+      "--shelf-bg-list-opacity": "100%",
+      "--shelf-bg-list-blur": "8px",
+    });
+    expect(shelfBackgroundSurfaceVars(defaultBackgroundForPreset("paper", "shelf"))).toEqual({
+      "--shelf-bg-grid-opacity": "72%",
+      "--shelf-bg-grid-blur": "8px",
+      "--shelf-bg-list-opacity": "72%",
+      "--shelf-bg-list-blur": "8px",
+    });
+    expect(shelfBackgroundSurfaceVars(defaultBackgroundForPreset("paper", "reader"))).toBeUndefined();
+  });
 });
 
 describe("preset textures & ThemeBackgroundLayer (#65)", () => {
@@ -131,6 +161,11 @@ describe("preset textures & ThemeBackgroundLayer (#65)", () => {
       view: "reader", colors, background: { ...bg, scope: "shelf" },
     }));
     expect(shelfOnly).toBe("");
+
+    const inlineShelf = renderToStaticMarkup(createElement(ThemeBackgroundLayer, {
+      view: "shelf", colors, background: { ...bg, scope: "shelf" }, inline: true,
+    }));
+    expect(inlineShelf).toContain("theme-bg-layer is-shelf is-inline");
   });
 });
 

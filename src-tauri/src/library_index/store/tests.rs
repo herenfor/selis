@@ -988,3 +988,35 @@ fn begin_reclaims_same_book_and_open_reclaims_orphaned_staging() {
     drop(reopened);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn sqlite_page_cache_is_bounded_and_shrink_memory_succeeds() {
+    let (store, root) = test_store();
+    let cache_size: i64 = store
+        .with_connection(|connection| {
+            connection
+                .pragma_query_value(None, "cache_size", |row| row.get(0))
+                .map_err(|error| error.to_string())
+        })
+        .unwrap();
+    assert_eq!(cache_size, -2000);
+
+    let stage = store
+        .begin_index_stage(stage_begin_input('d', Some(1)))
+        .unwrap();
+    store
+        .append_index_stage(AiIndexStageAppendInput {
+            staging_id: stage.clone(),
+            chunks: vec![stage_chunk("c1", "全库索引内存回收验证正文")],
+        })
+        .unwrap();
+    assert_eq!(store.commit_index_stage(&stage).unwrap(), 1);
+    let job = store.acquire_library_index_task().unwrap();
+    let done = store
+        .transition_task(&job.id, TaskTransition::Complete)
+        .unwrap();
+    assert_eq!(done.state, TaskState::Completed);
+
+    drop(store);
+    fs::remove_dir_all(root).unwrap();
+}

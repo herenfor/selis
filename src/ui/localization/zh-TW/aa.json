@@ -53,6 +53,8 @@
   "aa.customTheme.bg.opacity": "背景透明度",
   "aa.customTheme.bg.scrim": "柔和遮罩",
   "aa.customTheme.bg.blur": "背景模糊",
+  "aa.customTheme.bg.gridOpacity": "網格模式不透明度",
+  "aa.customTheme.bg.listOpacity": "列表模式不透明度",
   "aa.customTheme.bg.scope": "套用範圍",
   "aa.customTheme.bg.scope.both": "書架+閱讀",
   "aa.customTheme.bg.scope.shelf": "僅書架",

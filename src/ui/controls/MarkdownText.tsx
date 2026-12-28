@@ -257,6 +257,18 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
       }
     }
 
+    // Explicit HTML line break: <br>, <br/>, <br /> (common in AI Markdown tables & paragraphs)
+    if (text[cursor] === "<") {
+      const brMatch = text.slice(cursor).match(/^<br\s*\/?>/i);
+      if (brMatch) {
+        flushPlain(cursor);
+        out.push(<br key={`${keyPrefix}-br-${tokenIndex++}`} />);
+        cursor += brMatch[0].length;
+        plainStart = cursor;
+        continue;
+      }
+    }
+
     // Bold: **...**
     if (text[cursor] === "*" && text[cursor + 1] === "*") {
       const close = text.indexOf("**", cursor + 2);

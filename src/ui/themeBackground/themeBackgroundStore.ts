@@ -328,7 +328,7 @@ export function useThemeBackgroundImageUrl(imageId?: string): { url: string | nu
   }, [imageId]);
 
   return {
-    url: state.id === imageId ? state.url : null,
+    url: state.id === imageId ? state.url : (imageId ? (urlCache.get(imageId)?.url ?? null) : null),
     missing: state.id === imageId ? state.missing : false,
   };
 }

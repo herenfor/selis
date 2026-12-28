@@ -429,8 +429,10 @@ select option {
 
 /* ---- 书架 ---- */
 .shelf-stack {
+  position: relative;
   flex: 1;
   min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
 }
@@ -3115,7 +3117,7 @@ select option {
 }
 
 .app[data-mobile-chrome="true"][data-layout="compact"] .shelf-table-view {
-  overflow: visible;
+  overflow: hidden;
 }
 
 /* 手机表格：# 约 28px，进度约 56px 居中且收起条形，操作 104px 居中，余宽留给书名 */

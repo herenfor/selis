@@ -81,4 +81,41 @@ describe("MarkdownText", () => {
     expect(rows[1].querySelector("code.ui-md-code")?.textContent).toBe("第 16 章");
     expect(dom.container.textContent).not.toContain(":---");
   });
+
+  it("renders <br>, <br/>, <br /> line breaks in paragraphs, tables, and lists while keeping code literal (#73)", async () => {
+    const dom = createReactDomHarness();
+    harnesses.push(dom);
+    const sample = [
+      "第一行<br>第二行<br/>第三行<br />第四行<BR />第五行",
+      "",
+      "| 角色<br>称号 | 说明 |",
+      "| --- | --- |",
+      "| **甲<br/>乙** | 第一条<br />第二条 |",
+      "",
+      "- 列表A<br>换行B",
+      "",
+      "行内 `<br>` 与 `<br />` 原样保留，流式未闭合<br",
+      "",
+      "```html",
+      "<p>a<br>b</p>",
+      "```",
+    ].join("\n");
+
+    await dom.render(createElement(MarkdownText, { content: sample }));
+
+    const p0 = dom.container.querySelectorAll("p.ui-md-p")[0];
+    expect(p0.querySelectorAll("br")).toHaveLength(4);
+    expect(p0.textContent).toBe("第一行第二行第三行第四行第五行");
+
+    const table = dom.container.querySelector("table.ui-md-table")!;
+    expect(table.querySelector("thead th")?.querySelectorAll("br")).toHaveLength(1);
+    expect(table.querySelector("tbody td strong")?.querySelectorAll("br")).toHaveLength(1);
+    expect(table.querySelectorAll("tbody td")[1]?.querySelectorAll("br")).toHaveLength(1);
+    expect(dom.container.querySelector("ul.ui-md-list li")?.querySelectorAll("br")).toHaveLength(1);
+
+    const codes = Array.from(dom.container.querySelectorAll("code.ui-md-code")).map((c) => c.textContent);
+    expect(codes).toEqual(["<br>", "<br />"]);
+    expect(dom.container.querySelector("pre.ui-md-codeblock code")?.textContent).toBe("<p>a<br>b</p>");
+    expect(dom.container.textContent).toContain("流式未闭合<br");
+  });
 });

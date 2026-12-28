@@ -104,6 +104,12 @@ function pendingCoverDecodes(): Promise<unknown>[] {
     // A broken cover rejects; it must not hold the return back.
     pending.push(Promise.resolve(image.decode()).catch(() => undefined));
   }
+  // Ensure custom shelf wallpaper bitmap is decoded before the view-transition snapshot (#78).
+  const bgImages = document.querySelectorAll<HTMLImageElement>(".shelf-stack.is-preparing img.theme-bg-preload-img");
+  for (const image of Array.from(bgImages)) {
+    if (typeof image.decode !== "function") continue;
+    pending.push(Promise.resolve(image.decode()).catch(() => undefined));
+  }
   return pending;
 }
 

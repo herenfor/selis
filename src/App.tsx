@@ -4,7 +4,7 @@ import "./ui/styles/readerPanels.css";
 import "./ui/styles/readerSearch.css";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { linearChapterTotal } from "./core/book";
-import { isThemeBackgroundActiveForView } from "./config/customThemeBackground";
+import { isThemeBackgroundActiveForView, shelfBackgroundSurfaceVars } from "./config/customThemeBackground";
 import { ThemeBackgroundLayer } from "./ui/themeBackground/ThemeBackgroundLayer";
 import type { Stamp } from "./core/portableState/portable-register-core";
 import type { ChapterState } from "./render/paginator";
@@ -398,6 +398,7 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
   const activeCustomTheme = displayPrefs.customThemes.activeTheme ?? null;
   const activeBgMedia = spaces.activeLetter === null ? activeCustomTheme?.backgroundMedia : undefined;
   const bgViewActive = isThemeBackgroundActiveForView(activeBgMedia, view);
+  const shelfBgSurfaceVars = view === "shelf" && bgViewActive ? shelfBackgroundSurfaceVars(activeBgMedia) : undefined;
 
   return (
     <div
@@ -414,6 +415,7 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
         "--visual-viewport-height": `${responsive.visualViewportHeight}px`,
         "--visual-viewport-top": `${responsive.visualViewportOffsetTop}px`,
         "--ime-bottom": `${responsive.imeBottom}px`,
+        ...shelfBgSurfaceVars,
       } as CSSProperties}
     >
       <ThemeBackgroundLayer view={view} colors={activeCustomTheme} background={activeBgMedia} />
@@ -458,7 +460,9 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
         <ShelfWorkspaceShell
           runtime={runtime} phoneChrome={phoneChrome} mobileChrome={mobileChrome}
           activeLetter={spaces.activeLetter} readingLetter={spaces.readingLetter}
-          appThemeAttributes={displayPrefs.appThemeAttributes} shelfReturn={shelfReturn}
+          appThemeAttributes={displayPrefs.appThemeAttributes}
+          activeCustomTheme={activeCustomTheme} activeBgMedia={activeBgMedia}
+          shelfReturn={shelfReturn}
           shelfError={shelfState.shelfError} shelfSpaces={spaces.shelfSpaces} libraryServices={spaces.libraryServices}
           shelfEntries={shelfState.shelfEntries} entryByContentHashRef={entryByContentHashRef}
           organization={shelfOrganization.organization} organizationSettled={shelfOrganization.organizationSettled}

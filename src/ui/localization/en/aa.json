@@ -30,6 +30,8 @@
   "aa.customTheme.bg.opacity": "Opacity",
   "aa.customTheme.bg.scrim": "Soft Veil",
   "aa.customTheme.bg.blur": "Blur",
+  "aa.customTheme.bg.gridOpacity": "Grid Card Opacity",
+  "aa.customTheme.bg.listOpacity": "List Table Opacity",
   "aa.customTheme.bg.scope": "Apply To",
   "aa.customTheme.bg.scope.both": "All",
   "aa.customTheme.bg.scope.shelf": "Shelf",

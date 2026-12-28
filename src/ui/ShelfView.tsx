@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ShelfDragOverlay, useShelfDragController } from "../features/shelf";
+import { ShelfVerticalScrollbar } from "../features/shelf/ShelfVerticalScrollbar";
 import { useCustomShelves } from "../features/shelf/useCustomShelves";
 import { safeLocalStorage } from "../platform/safeLocalStorage";
 import { cloudBookDownloadBusy, useCloudBookDownload } from "./cloudSync/cloudBookDownloadStore";
@@ -281,8 +282,9 @@ export function ShelfView(props: ShelfViewProps) {
   }
   const tabPick = readerTabs?.pick;
   return (
-    <div ref={shelfViewRef}
-      className={`shelf-view density-${density}${tabPick ? " is-tab-pick" : ""}${selectionMode ? " selection-mode" : ""} view-${viewMode}${busy ? " busy" : ""}${props.importActive ? " import-active" : ""}`}
+    <>
+      <div ref={shelfViewRef}
+        className={`shelf-view density-${density}${tabPick ? " is-tab-pick" : ""}${selectionMode ? " selection-mode" : ""} view-${viewMode}${busy ? " busy" : ""}${props.importActive ? " import-active" : ""}`}
       data-status-tab={statusTab} data-dragging={draggedEntry !== null || props.externalDropFolderId != null ? "true" : undefined}
       aria-busy={busy || props.importActive} data-input={initialShelfInput}
       onPointerDownCapture={e => noteShelfInput(e.pointerType)} onPointerMove={e => { if (e.pointerType === "mouse") noteShelfInput("mouse"); }}
@@ -338,6 +340,14 @@ export function ShelfView(props: ShelfViewProps) {
         applyFavorite={applyFavorite} addToShelf={data.canOrganize && !isPrivateSpace && custom.manualCustomShelves.length
           ? bookHashes => custom.setCustomShelfDialog({ mode: "add", bookHashes }) : undefined} />}
       {actions.portal}
-    </div>
+      </div>
+      {!props.touchUi && !coarsePointer && !spatial && (
+        <ShelfVerticalScrollbar
+          containerRef={shelfViewRef}
+          hidden={Boolean(settingsOpen || props.returning)}
+          layoutKey={`${viewMode}|${density}|${data.items.length}|${data.visibleFolders.length}|${props.libraryState?.kind ?? "ready"}`}
+        />
+      )}
+    </>
   );
 }
