@@ -1,4 +1,4 @@
-import { sourceFormat, textEncodingFromPath } from "../core/documentFormats";
+import { textEncodingFromPath } from "../core/documentFormats";
 import { safeLocalStorage } from "../platform/safeLocalStorage";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore,
   type Dispatch, type MutableRefObject, type SetStateAction } from "react";
@@ -153,9 +153,9 @@ export function useLibrarySearchBooks({ runtime, librarySearchRuntime, shelfEntr
         available: entry.available !== false,
         fileSize: entry.fileSize,
         read: createShelfBookReader(entry.id),
-        // Android reads every book through the archive channel; desktop needs it for
-        // non-EPUB sources (TXT, FB2) whose raw bytes the worker cannot parse.
-        ...(nativeArchive && (runtime.platform === "android" || sourceFormat(entry.fileName) !== "epub")
+        // All native platforms (Windows/Linux/macOS/Android) stream chapters on demand
+        // through NativeZipSession instead of copying entire 100MB+ EPUB files over IPC.
+        ...(nativeArchive
           ? { openArchiveInput: () => createShelfBookArchiveInput(entry.contentHash!, textEncodingFromPath(entry.chapterPath) || safeLocalStorage.getItem(`epub-reader:txt-encoding:${entry.id}`) || undefined) }
           : {}),
       })));

@@ -147,4 +147,41 @@ describe("corpus Worker pool", () => {
     expect(workers).toHaveLength(0);
     expect((await run).cancelled).toBe(true);
   });
+
+  it("terminates every per-job worker after completion or failure so large batches do not leak isolates (#74)", async () => {
+    const workers: FakeWorker[] = [];
+    const jobs = Array.from({ length: 12 }, (_, idx) => job(`book-${idx}`));
+    const pool = createCorpusWorkerPool({
+      jobs,
+      concurrency: 2,
+      sink: sink(),
+      workerFactory: () => {
+        const worker = new FakeWorker();
+        workers.push(worker);
+        return worker;
+      },
+    });
+    const run = pool.run();
+    for (let cursor = 0; cursor < jobs.length; cursor++) {
+      await flush();
+      const live = workers.filter((w) => !w.terminated);
+      expect(live.length).toBeLessThanOrEqual(2);
+      const next = live[0];
+      expect(next).toBeDefined();
+      const start = next.requests.find((r) => r.type === "start");
+      expect(start?.type).toBe("start");
+      if (start?.type === "start") {
+        if (start.jobId === "book-5") {
+          next.emitError("corrupt chapter");
+        } else {
+          next.emit({ protocol: 1, type: "done", jobId: start.jobId, batches: 0 });
+        }
+      }
+    }
+    const result = await run;
+    expect(result.completedJobs).toBe(11);
+    expect(result.failedJobs).toBe(1);
+    expect(workers).toHaveLength(12);
+    expect(workers.every((w) => w.terminated)).toBe(true);
+  });
 });

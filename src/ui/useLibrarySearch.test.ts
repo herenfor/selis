@@ -128,7 +128,7 @@ describe("library search host extraction", () => {
     } finally { await t.dispose(); }
   });
 
-  it("gives desktop FB2 and TXT books the native archive input and keeps EPUB on raw bytes", async () => {
+  it("gives desktop EPUB, FB2, and TXT books the native archive input to avoid loading whole EPUBs into RAM (#74)", async () => {
     const t = setup();
     try {
       await t.render();
@@ -136,9 +136,9 @@ describe("library search host extraction", () => {
         entry("a"), { ...entry("b"), fileName: "b.FB2" }, { ...entry("c"), fileName: "c.txt" },
       ]));
       const books = t.runtime.setBooks.mock.calls.at(-1)![0] as LibrarySearchBook[];
-      expect(books.map((b) => [b.id, Boolean(b.openArchiveInput)])).toEqual([["a", false], ["b", true], ["c", true]]);
-      const input = books[1].openArchiveInput!();
-      expect(ports.bridge.mock.calls[0][1]).toBe("b".repeat(64));
+      expect(books.map((b) => [b.id, Boolean(b.openArchiveInput)])).toEqual([["a", true], ["b", true], ["c", true]]);
+      const input = books[0].openArchiveInput!();
+      expect(ports.bridge.mock.calls[0][1]).toBe("a".repeat(64));
       input.dispose();
       ports.bridge.mock.calls[0][0].close();
     } finally { await t.dispose(); }

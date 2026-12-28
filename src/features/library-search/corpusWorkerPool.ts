@@ -133,6 +133,7 @@ export function createCorpusWorkerPool(options: CorpusWorkerPoolOptions): Corpus
 
   const finishRunIfIdle = (): void => {
     if (!started || settledJobs < options.jobs.length || slots.some((slot) => slot.active || slot.reservedJob)) return;
+    for (const slot of slots) terminate(slot);
     runResult ??= {
       completedJobs,
       failedJobs: failures.length,
@@ -168,7 +169,7 @@ export function createCorpusWorkerPool(options: CorpusWorkerPoolOptions): Corpus
       options.onJobSettled?.(active.job.jobId, status);
     }
     settledJobs++;
-    if (status === "failed") terminate(active.slot);
+    terminate(active.slot);
   };
 
   const fail = async (active: ActiveJob, error: unknown): Promise<void> => {
@@ -262,6 +263,7 @@ export function createCorpusWorkerPool(options: CorpusWorkerPoolOptions): Corpus
         finishRunIfIdle();
         return;
       }
+      terminate(slot);
       const worker = options.workerFactory();
       slot.worker = worker;
       active.onMessage = (event) => {

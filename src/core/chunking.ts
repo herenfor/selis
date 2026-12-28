@@ -85,9 +85,11 @@ interface Unit {
   anchorEnd: number;
 }
 
+const textEncoder = new TextEncoder();
+
 function fnv1a64(value: string): string {
   let hash = 0xcbf29ce484222325n;
-  for (const byte of new TextEncoder().encode(value)) {
+  for (const byte of textEncoder.encode(value)) {
     hash ^= BigInt(byte);
     hash = BigInt.asUintN(64, hash * 0x100000001b3n);
   }

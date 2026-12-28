@@ -465,7 +465,9 @@ export function createCorpusChapter(
     anchorStart = anchorEnd;
   }
   const text = parts.join(BLOCK_BOUNDARY);
-  buildDocument(text); // Validate chapter size and offsets.
+  if (text.length > 0xffffffff) throw new Error("搜索章节过大，超过 32-bit 偏移范围");
+  // Avoid allocating full code-point / Uint32Array index tables just to validate normal-sized chapters.
+  if (text.length > 100_000_000) buildDocument(text);
   return { ...metadata, ...versions, text, blocks: rebuilt };
 }
 

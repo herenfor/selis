@@ -80,6 +80,10 @@ impl AiStore {
         connection
             .pragma_update(None, "foreign_keys", true)
             .map_err(|error| format!("启用 AI SQLite 外键约束失败：{error}"))?;
+        // Cap page cache at ~2 MiB so full-library FTS5 builds stay bounded in RAM (#74).
+        connection
+            .pragma_update(None, "cache_size", -2000_i64)
+            .map_err(|error| format!("设置 AI SQLite 缓存上限失败：{error}"))?;
         connection
             .busy_timeout(std::time::Duration::from_millis(5000))
             .map_err(|error| format!("设置 SQLite 等待上限失败：{error}"))?;
@@ -425,7 +429,9 @@ impl AiStore {
             // transaction.
             connection
                 .execute_batch("VACUUM")
-                .map_err(|error| format!("全文索引已清除，但回收缓存空间失败：{error}"))
+                .map_err(|error| format!("全文索引已清除，但回收缓存空间失败：{error}"))?;
+            Self::shrink_connection_memory(connection);
+            Ok(())
         })
     }
 
@@ -507,6 +513,7 @@ impl AiStore {
             transaction
                 .commit()
                 .map_err(|error| format!("提交 AI 建库事务失败：{error}"))?;
+            Self::shrink_connection_memory(connection);
             Ok(input.chunks.len() as u64)
         })
     }
@@ -751,6 +758,7 @@ impl AiStore {
             transaction
                 .commit()
                 .map_err(|error| format!("提交 AI staging 事务失败：{error}"))?;
+            Self::shrink_connection_memory(connection);
             Ok(stage.chunk_count as u64)
         })
     }
@@ -1032,7 +1040,17 @@ impl AiStore {
             "UPDATE jobs SET state = ?1, progress = ?2, error = ?3, cancel_requested = ?4, updated_at_ms = ?5 WHERE id = ?6",
             params![next.as_str(), progress, error, cancel_requested as i64, now_ms() as i64, current.id],
         ).map_err(|error| format!("更新 AI 任务状态失败：{error}"))?;
+        if matches!(
+            transition,
+            TaskTransition::Complete | TaskTransition::Cancel | TaskTransition::Fail(_)
+        ) {
+            Self::shrink_connection_memory(connection);
+        }
         Ok(())
+    }
+
+    fn shrink_connection_memory(connection: &Connection) {
+        let _ = connection.execute_batch("PRAGMA shrink_memory;");
     }
 
     #[cfg(test)]
