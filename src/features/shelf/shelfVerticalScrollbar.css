@@ -1,0 +1,66 @@
+/* Interactive auto-fading desktop vertical overlay scrollbar for shelf grid & list (#77). */
+
+.shelf-vscroll-track {
+  position: absolute;
+  top: var(--shelf-sb-top, 6px);
+  right: 2px;
+  bottom: 8px;
+  width: 14px;
+  z-index: 20;
+  border-radius: var(--r-full);
+  opacity: 0;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+  transition:
+    opacity var(--motion-base) var(--ease-standard),
+    background-color var(--motion-fast) var(--ease-standard);
+}
+
+.shelf-vscroll-track[data-overflow="true"] {
+  pointer-events: auto;
+}
+
+.shelf-vscroll-track[data-overflow="true"][data-visible="true"],
+.shelf-vscroll-track[data-overflow="true"][data-hovered="true"],
+.shelf-vscroll-track[data-overflow="true"][data-dragging="true"] {
+  opacity: 1;
+}
+
+.shelf-vscroll-track[data-overflow="true"][data-hovered="true"],
+.shelf-vscroll-track[data-overflow="true"][data-dragging="true"] {
+  background: color-mix(in srgb, var(--fg) 5%, transparent);
+}
+
+.shelf-vscroll-thumb {
+  position: absolute;
+  top: 0;
+  right: 3px;
+  width: 5px;
+  border-radius: var(--r-full);
+  background: var(--scroll-thumb);
+  cursor: grab;
+  will-change: transform;
+  transition:
+    width var(--motion-fast) var(--ease-standard),
+    background-color var(--motion-fast) var(--ease-standard);
+}
+
+.shelf-vscroll-track[data-hovered="true"] .shelf-vscroll-thumb,
+.shelf-vscroll-track[data-dragging="true"] .shelf-vscroll-thumb {
+  width: 8px;
+  background: var(--scroll-thumb-hover);
+}
+
+.shelf-vscroll-track[data-dragging="true"] .shelf-vscroll-thumb {
+  cursor: grabbing;
+  background: color-mix(in srgb, var(--accent) 68%, var(--scroll-thumb-hover));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shelf-vscroll-track,
+  .shelf-vscroll-thumb {
+    transition: none;
+  }
+}
