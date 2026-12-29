@@ -28,16 +28,18 @@
 .shelf-sidebar.is-drawer {
   position: fixed;
   inset: 0 auto 0 0;
-  z-index: 42;
+  height: auto;
+  z-index: calc(var(--z-ui-bar) - 8);
+  touch-action: pan-y;
   background: color-mix(in srgb, var(--fg) 3.2%, var(--bg));
   box-shadow:
     10px 0 28px rgba(20, 18, 15, 0.14),
     1px 0 4px rgba(20, 18, 15, 0.06);
 }
 
-.app[data-tone="dark"] .shelf-sidebar.is-drawer,
-[data-theme="dark"] .shelf-sidebar.is-drawer,
-[data-theme="gray"] .shelf-sidebar.is-drawer {
+:root:not([data-ext-theme])[data-tone="dark"] .shelf-sidebar.is-drawer,
+:root:not([data-ext-theme]) .app[data-tone="dark"] .shelf-sidebar.is-drawer,
+:root[data-ext-theme-scheme="dark"] .shelf-sidebar.is-drawer {
   box-shadow:
     12px 0 32px rgba(0, 0, 0, 0.42),
     1px 0 4px rgba(0, 0, 0, 0.24);
@@ -53,7 +55,7 @@
 .shelf-sidebar-scrim {
   position: fixed;
   inset: 0;
-  z-index: 41;
+  z-index: calc(var(--z-ui-bar) - 9);
   background: rgba(20, 18, 15, 0.24);
   opacity: 0;
   pointer-events: none;
@@ -62,11 +64,25 @@
 .shelf-sidebar-scrim.is-open {
   opacity: 1;
   pointer-events: auto;
+  touch-action: none;
 }
 
-/* 拖书至侧栏目录时抬到拖拽压暗层之上，落点高亮保持清晰可投递。 */
+/* 窄桌面窗（< 960px）抽屉与遮罩让出桌面标题栏（38px 普通 / 40px 融合），移动外壳与 Web 保持 top: 0。 */
+.app:not([data-shell="mobile"]):has(> .titlebar:not(.is-mobile-compact)) .shelf-sidebar.is-drawer,
+.app:not([data-shell="mobile"]):has(> .titlebar:not(.is-mobile-compact)) .shelf-sidebar-scrim {
+  top: calc(38px + var(--user-inset-top, 0px));
+  bottom: var(--user-inset-bottom, 0px);
+}
+
+.app:not([data-shell="mobile"]):has(> .titlebar-shelf #selis-shelf-titlebar-host:not(:empty)) .shelf-sidebar.is-drawer,
+.app:not([data-shell="mobile"]):has(> .titlebar-shelf #selis-shelf-titlebar-host:not(:empty)) .shelf-sidebar-scrim {
+  top: calc(40px + var(--user-inset-top, 0px));
+  bottom: var(--user-inset-bottom, 0px);
+}
+
+/* 拖书至侧栏目录时抬到拖拽压暗层（--z-ui-inline）之上，同时保持在桌面标题栏（--z-ui-bar）之下。 */
 .shelf-sidebar.is-dragging {
-  z-index: var(--z-ui-bar);
+  z-index: calc(var(--z-ui-bar) - 1);
 }
 
 /* 移动外壳（安卓平板等）侧栏让出系统状态栏与底部安全区。 */
@@ -85,6 +101,10 @@
   overscroll-behavior: contain;
   padding: 12px 8px 10px;
   scrollbar-width: thin;
+}
+
+.shelf-sidebar.is-drawer .shelf-sidebar-scroll {
+  touch-action: pan-y;
 }
 
 /* 唯一共享的左侧滑移竖线：纯 GPU translate3d(0, y, 0) scaleY(h) 驱动 */

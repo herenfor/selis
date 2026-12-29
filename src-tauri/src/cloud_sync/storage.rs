@@ -113,16 +113,26 @@ fn version(json: &[u8]) -> Result<()> {
     #[serde(rename_all = "camelCase")]
     struct StateHeader {
         schema_version: u64,
+        #[serde(default)]
+        organization: Option<OrgHeader>,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct OrgHeader {
+        schema_version: u64,
     }
     let header: Header =
         serde_json::from_slice(json).map_err(|_| Failure::new(FailureCode::LocalStateInvalid))?;
     if header.schema_version > VERSION {
         return Err(Failure::new(FailureCode::UnsupportedLocalVersion));
     }
-    if header
-        .remote_view
-        .is_some_and(|state| state.schema_version > super::STATE_VERSION)
-    {
+    if header.remote_view.is_some_and(|state| {
+        state.schema_version > super::STATE_VERSION
+            || state.organization.is_some_and(|org| {
+                org.schema_version
+                    > u64::from(crate::library_organization::ORGANIZATION_SCHEMA_VERSION)
+            })
+    }) {
         return Err(Failure::new(FailureCode::UnsupportedLocalVersion));
     }
     if header.schema_version != VERSION {

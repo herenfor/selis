@@ -1,7 +1,8 @@
 import { parseHTML } from "linkedom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CoverPageMotion } from "./coverPageMotion";
+import { CoverPageMotion } from "../../render/coverPageMotion";
 import { desktopSettlePlan, settlePlan } from "../../render/pageMotion";
+import { interactionBusy } from "../../platform/cloudSyncActivity";
 
 interface FakeAnimationRun {
   frames: Keyframe[];
@@ -151,6 +152,8 @@ describe("CoverPageMotion (pure compositor driver)", () => {
     const layer = f.document.querySelector("[data-reader-cover-layer]") as HTMLElement;
     const shadow = f.document.querySelector("[data-reader-cover-shadow]") as HTMLElement;
     expect(layer).not.toBeNull();
+    expect(layer.querySelectorAll("[id]")).toHaveLength(0);
+    expect(layer.querySelector("[data-reader-viewer-clone]")).not.toBeNull();
     expect(layer.style.getPropertyValue("transform")).toBe("translate3d(-300px, 0, 0)");
     expect(layer.style.getPropertyValue("background-color")).toBe("rgb(250, 248, 240)");
     expect(shadow.getAttribute("data-reader-cover-shadow")).toBe("next");
@@ -162,13 +165,16 @@ describe("CoverPageMotion (pure compositor driver)", () => {
 
     // Release -> pure WAAPI compositor animation finishes cleanly and detaches cover layer.
     const done = vi.fn();
+    expect(interactionBusy()).toBe(false);
     f.driver.animateTo(800, settlePlan(500, 1.0), done);
+    expect(interactionBusy()).toBe(true);
     expect(f.runs).toHaveLength(1);
     expect(f.runs[0].frames[0].transform).toBe("translate3d(-300px, 0, 0)");
     expect(f.runs[0].frames.at(-1)?.transform).toBe("translate3d(-800px, 0, 0)");
 
     f.runs[0].finish();
     await flush();
+    expect(interactionBusy()).toBe(false);
     expect(done).toHaveBeenCalledTimes(1);
     expect(f.driver.active).toBe(false);
     expect(f.writeRest).toHaveBeenLastCalledWith(800);

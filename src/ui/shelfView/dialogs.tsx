@@ -3,7 +3,7 @@ import { ActionButton } from "../controls/ActionButton";
 import { FolderNameField } from "../FolderNameField";
 import { useDismissLayer } from "../useDismissLayer";
 import { validateFolderNameDraft, folderNameDraftError } from "../folderNameDraft";
-import { MENU_CLOSE_MS } from "../menuMotion";
+import { useMenuClose } from "../menuMotion";
 import { useUiText } from "../localization/UiLanguageProvider";
 import { getShelfStore, type ShelfEntry } from "../shelf";
 import type { LibraryOrganization } from "../libraryOrganization";
@@ -102,14 +102,10 @@ export function ShelfCreateFolderDialog(props: ShelfCreateFolderDialogProps) {
   const { t } = useUiText();
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [isClosing, setIsClosing] = useState(false);
+  const { isClosing, requestClose: handleCancel } = useMenuClose(props.onCancel);
   const inputRef = useRef<HTMLInputElement>(null);
   const { titleId, dialogProps } = useModalFocus(undefined, inputRef);
 
-  const handleCancel = () => {
-    setIsClosing(true);
-    window.setTimeout(props.onCancel, MENU_CLOSE_MS);
-  };
   useDismissLayer(!isClosing, handleCancel);
 
   const handleSubmit = async (e: React.FormEvent): Promise<void> => {
@@ -176,14 +172,10 @@ export function ShelfRenameDialog(props: ShelfRenameDialogProps) {
   const { t } = useUiText();
   const [name, setName] = useState(props.currentName);
   const [error, setError] = useState<string | null>(null);
-  const [isClosing, setIsClosing] = useState(false);
+  const { isClosing, requestClose: handleCancel } = useMenuClose(props.onCancel);
   const inputRef = useRef<HTMLInputElement>(null);
   const { titleId, dialogProps } = useModalFocus(undefined, inputRef);
 
-  const handleCancel = () => {
-    setIsClosing(true);
-    window.setTimeout(props.onCancel, MENU_CLOSE_MS);
-  };
   useDismissLayer(!isClosing, handleCancel);
 
   useEffect(() => {
@@ -250,13 +242,9 @@ interface ShelfDissolveDialogProps {
 
 export function ShelfDissolveDialog(props: ShelfDissolveDialogProps) {
   const { t } = useUiText();
-  const [isClosing, setIsClosing] = useState(false);
+  const { isClosing, requestClose: handleCancel } = useMenuClose(props.onCancel);
   const { titleId, dialogProps } = useModalFocus();
 
-  const handleCancel = () => {
-    setIsClosing(true);
-    window.setTimeout(props.onCancel, MENU_CLOSE_MS);
-  };
   useDismissLayer(!isClosing, handleCancel);
 
   return (
@@ -314,7 +302,7 @@ const MOVE_BLOCK_LABEL: Record<MoveBlock, "shelfFolder.move.block.already" | "sh
 
 export function ShelfMoveDialog(props: ShelfMoveDialogProps) {
   const { t, tn } = useUiText();
-  const [isClosing, setIsClosing] = useState(false);
+  const { isClosing, requestClose: handleCancel } = useMenuClose(props.onCancel);
   const [noteOpen, setNoteOpen] = useState(false);
   const noteId = useId();
   const createInputRef = useRef<HTMLInputElement>(null);
@@ -322,10 +310,6 @@ export function ShelfMoveDialog(props: ShelfMoveDialogProps) {
   const folderKind = props.kind === "folder";
   const movingFolder = folderKind ? props.folder : undefined;
 
-  const handleCancel = () => {
-    setIsClosing(true);
-    window.setTimeout(props.onCancel, MENU_CLOSE_MS);
-  };
   useDismissLayer(!isClosing, handleCancel);
 
   const { folders } = props;

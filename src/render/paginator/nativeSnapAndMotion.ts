@@ -19,6 +19,8 @@ import type { VerticalWritingMode } from "../basicVertical";
 import type { ChapterMediaPlayback } from "../mediaPlayback";
 import { NATIVE_SNAP_SETTLE_MS, type ChapterState, type LoadOptions } from "./helpers";
 
+export type TurnMotionMode = "none" | "slide" | OverlayMotion;
+
 export interface ActivePageMotionEntry {
   session: PageMotionSession;
   driver: PageMotionSurfaceDriver;
@@ -70,6 +72,8 @@ export interface NativeSnapAndMotionHost {
 
   slideMotionWanted: boolean;
   overlayMotion: OverlayMotion | null;
+  snapshotBlocked: boolean;
+  hasPhotoBackground: boolean;
   motionWindowForeground: boolean;
   pageMotion: ActivePageMotionEntry | null;
   pageMotionUnsupportedKey: string;
@@ -260,8 +264,8 @@ export function nativeSnapOffsets(host: NativeSnapAndMotionHost): number[] {
   const key =
     `${host.flowProgression}:${host.verticalLayoutGeneration}:` +
     (layout
-      ? `s:${count}:${layout.requiredScrollWidth}:${count > 0 ? spreadStart(layout, count - 1) : 0}`
-      : `p:${count}:${step}`);
+      ? `s:${layout.geometry.columns}:${count}:${layout.requiredScrollWidth}:${count > 0 ? spreadStart(layout, count - 1) : 0}`
+      : `p:${host.effectiveColumns}:${count}:${step}`);
   const cached = host.snapOffsetsCache;
   if (cached && cached.key === key) return cached.offsets;
   const offsets: number[] = [];
@@ -498,27 +502,42 @@ export function disposePageMotion(host: NativeSnapAndMotionHost): void {
   host.pageMotion = null;
 }
 
-export function setNativeSnapPaging(host: NativeSnapAndMotionHost, enabled: boolean): void {
-  host.slideMotionWanted = enabled;
-  if (!enabled && !host.overlayMotion) host.disposePageMotion();
-  host.nativeSnapEnabled = enabled;
-  syncNativeSnapViewer(host);
-  if (enabled && host.isDisplayReady) host.prepareMotion();
-}
-
-export function setOverlayPaging(host: NativeSnapAndMotionHost, mode: OverlayMotion | null): void {
-  if (host.overlayMotion === mode) return;
-  host.overlayMotion = mode;
-  if (mode) {
-    host.slideMotionWanted = false;
-    host.nativeSnapEnabled = false;
-    syncNativeSnapViewer(host);
-    host.disposePageMotion();
-    if (host.isDisplayReady) host.prepareMotion();
+export function setTurnMotion(host: NativeSnapAndMotionHost, mode: TurnMotionMode): void {
+  const nextSlide = mode === "slide";
+  const nextOverlay: OverlayMotion | null =
+    mode === "cover" || mode === "flip" || mode === "curl" ? mode : null;
+  if (
+    host.slideMotionWanted === nextSlide &&
+    host.overlayMotion === nextOverlay &&
+    host.nativeSnapEnabled === nextSlide
+  ) {
     return;
   }
-  host.disposePageMotion();
-  if (host.slideMotionWanted && host.isDisplayReady) host.prepareMotion();
+  const driverModeChanged = host.slideMotionWanted !== nextSlide || host.overlayMotion !== nextOverlay;
+  host.slideMotionWanted = nextSlide;
+  host.overlayMotion = nextOverlay;
+  host.nativeSnapEnabled = nextSlide;
+  syncNativeSnapViewer(host);
+  if (driverModeChanged) host.disposePageMotion();
+  if ((nextSlide || nextOverlay) && host.isDisplayReady) host.prepareMotion();
+}
+
+export function setSnapshotBlocked(host: NativeSnapAndMotionHost, blocked: boolean): void {
+  const next = Boolean(blocked);
+  if (host.snapshotBlocked === next) return;
+  host.snapshotBlocked = next;
+  if (host.pageMotion?.driver instanceof CurlPageMotion) {
+    host.pageMotion.driver.setSnapshotBlocked(next);
+  }
+}
+
+export function setHasPhotoBackground(host: NativeSnapAndMotionHost, active: boolean): void {
+  const next = Boolean(active);
+  if (host.hasPhotoBackground === next) return;
+  host.hasPhotoBackground = next;
+  if (host.pageMotion?.driver instanceof CurlPageMotion) {
+    host.pageMotion.driver.setHasPhotoBackground(next);
+  }
 }
 
 export function setMotionWindowForeground(host: NativeSnapAndMotionHost, foreground: boolean): void {
@@ -643,11 +662,12 @@ export function ensurePageMotion(host: NativeSnapAndMotionHost): ActivePageMotio
     ? new OverlayDriver({
         iframe: host.iframe,
         layoutKey: () => `${host.getCurrentPath()}:${host.snapOffsetsCache?.key}`,
+        snapshotBlocked: host.snapshotBlocked,
+        hasPhotoBackground: host.hasPhotoBackground,
         viewer,
         offsets,
         step,
         columnsPerScreen: columns,
-        nativeVerticalFlow: Boolean(host.verticalMode),
         progression: host.flowProgression,
         preview: (position) => {
           if (!host.disposed && host.viewer === viewer) host.previewPagedScroll(position);

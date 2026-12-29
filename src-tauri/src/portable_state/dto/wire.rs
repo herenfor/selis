@@ -69,6 +69,10 @@ fn validate_folders_wire(folders: &Value, label: &str) -> PortableResult<()> {
 fn validate_organization_wire(value: &Value) -> PortableResult<()> {
     let object = expect_object(value, "organization")?;
     reject_unknown_keys(object, &["schemaVersion", "folders", "books", "shelves"])?;
+    let allow_shelf_folders = object
+        .get("schemaVersion")
+        .and_then(Value::as_u64)
+        .is_some_and(|v| v >= u64::from(crate::library_organization::ORGANIZATION_SCHEMA_VERSION));
     if let Some(folders) = object.get("folders") {
         validate_folders_wire(folders, "organization.folders")?;
     }
@@ -82,11 +86,16 @@ fn validate_organization_wire(value: &Value) -> PortableResult<()> {
         }
     }
     if let Some(shelves) = object.get("shelves") {
+        let allowed_shelf_keys: &[&str] = if allow_shelf_folders {
+            &[
+                "name", "kind", "rule", "books", "folders", "bookFolders", "createdAtMs", "deleted",
+            ]
+        } else {
+            &["name", "kind", "rule", "books", "createdAtMs", "deleted"]
+        };
         for (id, shelf) in expect_object(shelves, "organization.shelves")? {
             let shelf = expect_object(shelf, &format!("shelf {id}"))?;
-            reject_unknown_keys(shelf, &[
-                "name", "kind", "rule", "books", "folders", "bookFolders", "createdAtMs", "deleted",
-            ])?;
+            reject_unknown_keys(shelf, allowed_shelf_keys)?;
             if let Some(name) = shelf.get("name") {
                 validate_register_wire(name, "shelf.name")?;
             }

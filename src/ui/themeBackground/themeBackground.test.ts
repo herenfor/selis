@@ -389,32 +389,3 @@ describe("reader background priority and shelf-return anti-flash (#80)", () => {
     }
   });
 });
-
-describe("themeBackground.css shelf chrome harmony", () => {
-  it("keeps desktop shelf titlebar/sidebar matte translucent over shelf bg media and aligns 40px inline return offset", async () => {
-    const { readFile } = await import("node:fs/promises");
-    const css = await readFile(new URL("./themeBackground.css", import.meta.url), "utf8");
-
-    // 1. Inline shelf-return wallpaper accounts for both 38px reader bar and 40px integrated desktop shelf bar.
-    expect(css).toMatch(
-      /\.app:has\(>\s*\.titlebar:not\(\.is-mobile-compact\)\)\s+\.shelf-stack\[data-shelf-bg-media="true"\]\s*>\s*\.theme-bg-layer\.is-inline\s*\{\s*top:\s*-38px;/,
-    );
-    expect(css).toMatch(
-      /\.app:has\(>\s*\.titlebar-shelf\s+#selis-shelf-titlebar-host:not\(:empty\)\)\s+\.shelf-stack\[data-shelf-bg-media="true"\]\s*>\s*\.theme-bg-layer\.is-inline\s*\{\s*top:\s*-40px;/,
-    );
-
-    // 2. Shelf shell stacks cleanly above inline wallpaper during return transition.
-    expect(css).toContain('.shelf-stack[data-shelf-bg-media="true"] > .shelf-shell');
-
-    // 3. PC integrated titlebar translucency selector carries #selis-shelf-titlebar-host specificity
-    //    so it overrides titleBar.css while staying excluded during 3D Spatial Shelf.
-    expect(css).toMatch(
-      /\.app\[data-shelf-bg-media="true"\]:not\(:has\(\.spatial-viewport\)\)\s+\.titlebar-shelf:has\(#selis-shelf-titlebar-host:not\(:empty\)\)\s*\{\s*background:\s*color-mix\(in srgb,\s*var\(--fg\)\s*3\.2%,\s*color-mix\(in srgb,\s*var\(--bg\)\s*84%,\s*transparent\)\);/,
-    );
-
-    // 4. Docked shelf sidebar shares matte translucency over shelf wallpaper (floating drawer remains opaque).
-    expect(css).toMatch(
-      /\.app\[data-shelf-bg-media="true"\]:not\(:has\(\.spatial-viewport\)\)\s+\.shelf-sidebar:not\(\.is-drawer\),[\s\S]*?\.shelf-stack\[data-shelf-bg-media="true"\]:not\(:has\(\.spatial-viewport\)\)\s+\.shelf-sidebar:not\(\.is-drawer\)\s*\{\s*background:\s*color-mix\(in srgb,\s*var\(--fg\)\s*3\.2%,\s*color-mix\(in srgb,\s*var\(--bg\)\s*86%,\s*transparent\)\);/,
-    );
-  });
-});

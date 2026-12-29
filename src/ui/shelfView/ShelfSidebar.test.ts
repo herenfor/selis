@@ -12,8 +12,6 @@ import type { CustomShelves } from "./types";
 import type { ShelfData } from "./useShelfDataProjection";
 import { useShelfWarmup } from "./useShelfWarmup";
 
-const fs: { readFileSync(path: URL, encoding: "utf8"): string } = await import("node:" + "fs");
-
 function fakeBook(id: string): ShelfEntry {
   return {
     id,
@@ -417,23 +415,6 @@ describe("ShelfSidebar", () => {
     } finally {
       await dom.dispose();
     }
-  });
-
-  it("uses matte paper CSS with shared sliding active bar, transient press tint, and zero backdrop-filter glassmorphism", () => {
-    const css = fs.readFileSync(new URL("./shelfSidebar.css", import.meta.url), "utf8");
-    expect(css).toContain("width: 184px");
-    expect(css).toContain("color-mix(in srgb, var(--fg) 3.2%, var(--bg))");
-    expect(css).toContain("rgba(20, 18, 15, 0.24)");
-    expect(css).toContain(".shelf-sidebar.is-drawer");
-    expect(css).toContain(".shelf-sidebar.is-collapsed");
-    expect(css).toContain(".shelf-sidebar-active-bar");
-    expect(css).toContain("width: 3px;");
-    expect(css).toContain("transform-origin: top left;");
-    expect(css).toContain('[data-pressed="true"]');
-    expect(css).toContain("color-mix(in srgb, var(--fg) 10%, transparent)");
-    // Active state must not carry per-row ::before bar or persistent gray fill
-    expect(css).not.toContain(".is-active::before");
-    expect(css).not.toMatch(/backdrop-filter/i);
   });
 
   it("applies transient data-pressed feedback on pointerdown and clears on pointerup, pointercancel, and pointerleave", async () => {

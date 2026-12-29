@@ -1,7 +1,7 @@
 use super::{MAX_BYTES, ViewportRect};
 use serde::Serialize;
 use std::sync::{
-    Mutex,
+    Mutex, MutexGuard,
     atomic::{AtomicI32, Ordering},
 };
 use tauri::{
@@ -38,14 +38,16 @@ static NEXT: AtomicI32 = AtomicI32::new(1);
 // CAPTURE serializes requests. A timed-out PixelCopy must not supply a later turn.
 static PENDING: Mutex<Option<(i32, oneshot::Sender<Image>)>> = Mutex::new(None);
 
+fn pending() -> MutexGuard<'static, Option<(i32, oneshot::Sender<Image>)>> {
+    PENDING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 // Also runs when the outer timeout drops the plugin future before JNI replies.
 struct Pending(i32);
 
 impl Drop for Pending {
     fn drop(&mut self) {
-        if let Ok(mut slot) = PENDING.lock() {
-            slot.take_if(|(id, _)| *id == self.0);
-        }
+        pending().take_if(|(id, _)| *id == self.0);
     }
 }
 
@@ -56,7 +58,7 @@ pub(super) async fn capture(
 ) -> Result<Image, String> {
     let ticket = NEXT.fetch_add(1, Ordering::Relaxed);
     let (tx, rx) = oneshot::channel();
-    *PENDING.lock().map_err(|_| "unavailable")? = Some((ticket, tx));
+    *pending() = Some((ticket, tx));
     let _pending = Pending(ticket);
     let handle = window.state::<SnapshotPlugin<tauri::Wry>>();
     let args = Args {
@@ -86,10 +88,7 @@ pub extern "system" fn Java_dev_herenfor_epubreader_ReaderSnapshotNative_deliver
         if jpeg.len(env)? > MAX_BYTES || width <= 0 || height <= 0 {
             return Ok(false);
         }
-        let sender = PENDING
-            .lock()
-            .ok()
-            .and_then(|mut slot| slot.take_if(|(id, _)| *id == ticket));
+        let sender = pending().take_if(|(id, _)| *id == ticket);
         let Some((_, tx)) = sender else {
             return Ok(false);
         };

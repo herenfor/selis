@@ -3,8 +3,8 @@
  *
  * Compositor drivers and the single-leaf WebGL overlay share one motion session.
  */
-export { CoverPageMotion, type CoverPageMotionOptions } from "./coverPageMotion";
-export { BookFlipPageMotion, type BookFlipPageMotionOptions } from "./bookFlipPageMotion";
+export { CoverPageMotion, type CoverPageMotionOptions } from "../../render/coverPageMotion";
+export { BookFlipPageMotion, type BookFlipPageMotionOptions } from "../../render/bookFlipPageMotion";
 export { CurlPageMotion, type CurlPageMotionOptions } from "../../render/curlPageMotion";
 export type { SnapshotProvider } from "../../render/readerViewportSnapshot";
 export {
@@ -26,7 +26,7 @@ export {
   type VelocityTrackerOptions,
   type SpringConfig,
   type SpringPlan,
-} from "./gesturePhysics";
+} from "../../render/gesturePhysics";
 export {
   TransformPageMotion,
   type MotionCompanion,

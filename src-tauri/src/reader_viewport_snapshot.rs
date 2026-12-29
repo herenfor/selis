@@ -64,14 +64,19 @@ pub(crate) struct ViewportRect {
 #[cfg(any(windows, test))]
 impl ViewportRect {
     fn crop(self, w: u32, h: u32) -> Option<(u32, u32, u32, u32)> {
-        let (sx, sy) = if self.viewport_width > 0.0 && self.viewport_height > 0.0 {
+        let (sx, sy) = if self.viewport_width >= 1.0 && self.viewport_height >= 1.0 {
             (
                 w as f64 / self.viewport_width,
                 h as f64 / self.viewport_height,
             )
-        } else {
+        } else if self.viewport_width == 0.0 && self.viewport_height == 0.0 {
             (1.0, 1.0)
+        } else {
+            return None;
         };
+        if !sx.is_finite() || !sy.is_finite() {
+            return None;
+        }
         // Round edges, not extents: adjacent fractional CSS boxes share a pixel boundary.
         let x = |v: f64| ((v * sx).round() as u32).min(w);
         let y = |v: f64| ((v * sy).round() as u32).min(h);
@@ -79,6 +84,23 @@ impl ViewportRect {
         let (right, bottom) = (x(self.left + self.width), y(self.top + self.height));
         (right > left && bottom > top).then(|| (left, top, right - left, bottom - top))
     }
+}
+
+fn valid_rect(rect: ViewportRect) -> bool {
+    rect.left.is_finite()
+        && rect.top.is_finite()
+        && rect.width.is_finite()
+        && rect.height.is_finite()
+        && rect.viewport_width.is_finite()
+        && rect.viewport_height.is_finite()
+        && rect.left >= 0.0
+        && rect.top >= 0.0
+        && rect.width > 0.0
+        && rect.height > 0.0
+        && (rect.viewport_width == 0.0 || rect.viewport_width >= 1.0)
+        && (rect.viewport_height == 0.0 || rect.viewport_height >= 1.0)
+        && rect.left + rect.width <= i32::MAX as f64
+        && rect.top + rect.height <= i32::MAX as f64
 }
 
 #[derive(Serialize)]
@@ -140,21 +162,7 @@ pub(crate) async fn reader_capture_viewport_snapshot(
         origin.as_str(),
         "http://tauri.localhost" | "https://tauri.localhost"
     );
-    if window.label() != "main"
-        || !(dev || packaged)
-        || !rect.left.is_finite()
-        || !rect.top.is_finite()
-        || !rect.width.is_finite()
-        || !rect.height.is_finite()
-        || !rect.viewport_width.is_finite()
-        || !rect.viewport_height.is_finite()
-        || rect.left < 0.0
-        || rect.top < 0.0
-        || rect.width <= 0.0
-        || rect.height <= 0.0
-        || rect.left + rect.width > i32::MAX as f64
-        || rect.top + rect.height > i32::MAX as f64
-    {
+    if window.label() != "main" || !(dev || packaged) || !valid_rect(rect) {
         return Err("unavailable".into());
     }
     let limit = max_pixels.unwrap_or(MAX_PIXELS).clamp(1, MAX_PIXELS);
@@ -247,7 +255,12 @@ pub(crate) fn serve(label: &str, request: &Request<Vec<u8>>) -> Response<Vec<u8>
             .body(entry.bytes),
         None => builder.status(StatusCode::NOT_FOUND).body(Vec::new()),
     }
-    .expect("validated snapshot headers")
+    .unwrap_or_else(|_| {
+        Response::builder()
+            .status(StatusCode::INTERNAL_SERVER_ERROR)
+            .body(Vec::new())
+            .unwrap_or_else(|_| Response::new(Vec::new()))
+    })
 }
 
 #[cfg(test)]
@@ -270,9 +283,47 @@ mod tests {
     fn legacy_physical_crop_needs_no_viewport() {
         let rect: ViewportRect =
             serde_json::from_str(r#"{"left":10,"top":40,"width":800,"height":600}"#).unwrap();
+        assert!(valid_rect(rect));
         assert_eq!(rect.crop(1440, 3120), Some((10, 40, 800, 600)));
         assert_eq!(rect.crop(600, 400), Some((10, 40, 590, 360)));
         assert_eq!(rect.crop(10, 400), None);
+    }
+
+    #[test]
+    fn rejects_subnormal_or_subpixel_viewport_dimensions() {
+        let tiny = ViewportRect {
+            left: 0.0,
+            top: 0.0,
+            width: 800.0,
+            height: 600.0,
+            viewport_width: 1e-309,
+            viewport_height: 600.0,
+        };
+        assert!(!valid_rect(tiny));
+        assert_eq!(tiny.crop(1080, 1920), None);
+
+        let subpixel = ViewportRect {
+            viewport_width: 800.0,
+            viewport_height: 0.5,
+            ..tiny
+        };
+        assert!(!valid_rect(subpixel));
+        assert_eq!(subpixel.crop(1080, 1920), None);
+
+        let negative = ViewportRect {
+            viewport_width: -800.0,
+            viewport_height: 600.0,
+            ..tiny
+        };
+        assert!(!valid_rect(negative));
+        assert_eq!(negative.crop(1080, 1920), None);
+
+        let valid = ViewportRect {
+            viewport_width: 1.0,
+            viewport_height: 1.0,
+            ..tiny
+        };
+        assert!(valid_rect(valid));
     }
 
     #[test]

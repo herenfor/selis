@@ -9,7 +9,7 @@
   --resume-surface: color-mix(in srgb, var(--fg) 3.8%, var(--bg));
   --resume-border: color-mix(in srgb, var(--fg) 10%, var(--bg));
   --resume-divider: color-mix(in srgb, var(--fg) 8.5%, var(--bg));
-  --resume-cta-bg: color-mix(in srgb, var(--accent) 74%, #18221e);
+  --resume-cta-bg: var(--accent);
   --resume-cta-fg: var(--accent-foreground, #ffffff);
   --resume-cover-pages: color-mix(in srgb, #f2ece0 86%, var(--fg) 14%);
   --resume-cover-pages-border: color-mix(in srgb, var(--fg) 16%, transparent);
@@ -41,18 +41,18 @@
   z-index: 18;
 }
 
-[data-theme="sepia"] .shelf-resume-stage {
-  --resume-cta-bg: color-mix(in srgb, var(--accent) 82%, #2c1e12);
+:root:not([data-ext-theme])[data-theme="sepia"] .shelf-resume-stage,
+:root:not([data-ext-theme]) .app[data-theme="sepia"] .shelf-resume-stage {
   --resume-cover-pages: #eae0c8;
   --resume-cover-pages-border: rgba(90, 62, 28, 0.22);
 }
 
-[data-theme="dark"] .shelf-resume-stage,
-[data-theme="gray"] .shelf-resume-stage {
+:root:not([data-ext-theme])[data-tone="dark"] .shelf-resume-stage,
+:root:not([data-ext-theme]) .app[data-tone="dark"] .shelf-resume-stage,
+:root[data-ext-theme-scheme="dark"] .shelf-resume-stage {
   --resume-surface: color-mix(in srgb, var(--fg) 5%, var(--bg));
   --resume-border: color-mix(in srgb, var(--fg) 11%, var(--bg));
   --resume-divider: color-mix(in srgb, var(--fg) 9%, var(--bg));
-  --resume-cta-bg: color-mix(in srgb, var(--accent) 82%, var(--bg));
   --resume-cover-pages: color-mix(in srgb, #cfc9bc 24%, var(--bg));
   --resume-cover-pages-border: rgba(0, 0, 0, 0.48);
   --resume-cover-shadow:
@@ -98,16 +98,10 @@
   box-sizing: border-box;
   pointer-events: none;
   background: var(--resume-surface);
-  will-change: transform;
 }
 
-/* 开启动效时常驻切片与共享元素合成层，避免每次切换临时拆建 GPU 纹理。 */
-:where(:root:not([data-motion="reduced"])) .shelf-resume-cap {
-  display: block;
-  opacity: 0;
-}
-
-:root:not([data-motion="reduced"]) .shelf-resume-stage :is(
+/* 仅在形变或冷启动预热期间提升合成层，静止时零常驻 GPU 纹理开销。 */
+:root:not([data-motion="reduced"]) .shelf-resume-stage:is([data-morphing], [data-warming="true"]) :is(
   .shelf-resume-backdrop, .shelf-resume-cap,
   .shelf-resume-cover-box, .shelf-resume-mini-cover,
   .shelf-resume-title, .shelf-resume-compact-title,
@@ -159,8 +153,8 @@
   border-bottom-right-radius: inherit;
 }
 
-/* 仅提升文档流兄弟，避开 fixed 弹层、底坞、索引轨。拖拽时让目标卡片升到遮罩之上。 */
-:root:not([data-motion="reduced"]) .shelf-view:not([data-dragging="true"]) .shelf-resume-stage ~ :is(
+/* 仅在形变/预热期间提升下方文档流兄弟，避开 fixed 弹层、底坞、索引轨与拖拽遮罩。 */
+:root:not([data-motion="reduced"]) .shelf-view:not([data-dragging="true"]) .shelf-resume-stage:is([data-morphing], [data-warming="true"]) ~ :is(
   .shelf-letter-slip, .shelf-nav-rail, .shelf-folder-path-bar, .shelf-folder-path-meta,
   .shelf-folder-level-hint, .shelf-filter-summary, .shelf-library-banner,
   .shelf-cloud-download-banner, .shelf-level-page, .shelf-table-view, .shelf-empty
@@ -281,7 +275,7 @@
   overflow: hidden;
   cursor: pointer;
   box-shadow: var(--resume-mini-cover-shadow);
-  transition: transform 0.16s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.15s ease;
+  transition: transform var(--motion-fast, 140ms) var(--ease-emphasized), box-shadow var(--motion-fast, 140ms) ease;
 }
 
 .shelf-resume-recent-thumb::after {
@@ -387,7 +381,7 @@
   font-size: var(--fs-caption);
   font-weight: 600;
   cursor: pointer;
-  transition: background-color 0.15s ease, border-color 0.15s ease;
+  transition: background-color var(--motion-fast, 140ms) ease, border-color var(--motion-fast, 140ms) ease;
 }
 
 @media (hover: hover) {
@@ -543,7 +537,7 @@
   white-space: nowrap;
   flex-shrink: 0;
   cursor: pointer;
-  transition: filter 0.15s ease, transform 0.15s ease;
+  transition: filter var(--motion-fast, 140ms) ease, transform var(--motion-fast, 140ms) ease;
 }
 
 @media (hover: hover) {
@@ -661,7 +655,7 @@
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+  transition: background-color var(--motion-fast, 140ms) ease, border-color var(--motion-fast, 140ms) ease, transform var(--motion-fast, 140ms) ease;
 }
 
 @media (hover: hover) {
@@ -785,7 +779,7 @@
   cursor: pointer;
   overflow: hidden;
   box-shadow: var(--resume-cover-shadow);
-  transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.18s ease;
+  transition: transform var(--motion-fast, 140ms) var(--ease-emphasized), box-shadow var(--motion-fast, 140ms) ease;
 }
 
 @media (hover: hover) {
@@ -922,7 +916,7 @@
   white-space: nowrap;
   flex-shrink: 0;
   cursor: pointer;
-  transition: filter 0.15s ease, transform 0.15s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: filter var(--motion-fast, 140ms) ease, transform var(--motion-fast, 140ms) var(--ease-emphasized);
 }
 
 @media (hover: hover) {
@@ -958,7 +952,7 @@
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
-  transition: background-color 0.15s ease, border-color 0.15s ease;
+  transition: background-color var(--motion-fast, 140ms) ease, border-color var(--motion-fast, 140ms) ease;
 }
 
 @media (hover: hover) {
@@ -971,7 +965,7 @@
 .shelf-more-reading-popover {
   --dropdown-bg: var(--bg);
   --dropdown-border: var(--resume-border);
-  --dropdown-shadow: 0 12px 32px rgba(24, 18, 12, 0.14), 0 2px 6px rgba(24, 18, 12, 0.06);
+  --dropdown-shadow: var(--shelf-paper-shadow);
   position: absolute;
   top: calc(100% + 6px);
   right: 0;
@@ -1005,7 +999,7 @@
   padding: 8px 10px;
   border-radius: var(--r-sm);
   cursor: pointer;
-  transition: background-color 0.15s ease;
+  transition: background-color var(--motion-fast, 140ms) ease;
 }
 
 @media (hover: hover) {
@@ -1037,7 +1031,7 @@
   background: transparent;
   color: var(--muted);
   cursor: pointer;
-  transition: background-color 0.15s ease, color 0.15s ease, transform 0.15s ease;
+  transition: background-color var(--motion-fast, 140ms) ease, color var(--motion-fast, 140ms) ease, transform var(--motion-fast, 140ms) ease;
 }
 
 @media (hover: hover) {
@@ -1050,4 +1044,24 @@
 .shelf-resume-toggle-btn:active {
   background: color-mix(in srgb, var(--fg) 8%, transparent);
   transform: scale(0.94);
+}
+
+:root[data-motion="reduced"] :is(
+  .shelf-resume-recent-thumb:hover:not(:disabled),
+  .shelf-resume-recent-thumb:active:not(:disabled),
+  .shelf-resume-recent-card:hover:not(:disabled),
+  .shelf-resume-recent-card:active:not(:disabled)
+) {
+  transform: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :is(
+    .shelf-resume-recent-thumb:hover:not(:disabled),
+    .shelf-resume-recent-thumb:active:not(:disabled),
+    .shelf-resume-recent-card:hover:not(:disabled),
+    .shelf-resume-recent-card:active:not(:disabled)
+  ) {
+    transform: none;
+  }
 }

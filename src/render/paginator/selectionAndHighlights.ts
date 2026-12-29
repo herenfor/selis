@@ -529,11 +529,13 @@ export function reapplyPaginatorTtsHighlight(host: SelectionAndHighlightsHost): 
   const map = ensurePaginatorTtsTextMap(host);
   if (!map) {
     clearTtsHighlight(host.contentDoc);
+    host.invalidateSnapshot?.();
     return;
   }
   const range = buildTtsRange(host.contentDoc, map, host.ttsHighlightSpan.start, host.ttsHighlightSpan.end);
   if (range) applyTtsHighlight(host.contentDoc, [range]);
   else clearTtsHighlight(host.contentDoc);
+  host.invalidateSnapshot?.();
 }
 
 export function clearPaginatorSearchHighlight(host: SelectionAndHighlightsHost): void {
@@ -571,18 +573,22 @@ export function reapplyPaginatorSearchHighlight(host: SelectionAndHighlightsHost
   if (!doc || !index) {
     clearSearchHighlight(doc);
     host.searchHighlightTarget = null;
+    host.invalidateSnapshot?.();
     return;
   }
   const resolved = resolveRequestedSearchTarget(host, index, host.searchHighlightTarget);
   if (!resolved?.ranges) {
     clearSearchHighlight(doc);
     host.searchHighlightTarget = null;
+    host.invalidateSnapshot?.();
     return;
   }
   const result = applySearchHighlight(doc, resolved.ranges);
   if (result === "unsupported") {
     clearSearchHighlight(doc);
     host.searchHighlightTarget = null;
+  } else {
+    host.invalidateSnapshot?.();
   }
 }
 
@@ -719,6 +725,7 @@ export function applyPaginatorPendingPreciseNavigation(
       reportPreciseNavigationStatus(host, request, "unsupported-highlight", true);
       return "unsupported-highlight";
     }
+    host.invalidateSnapshot?.();
     host.searchHighlightTarget = {
       requestId: request.requestId,
       textHits: cloneExactTextHits(request.textHits),
@@ -745,6 +752,7 @@ export function applyPaginatorPendingPreciseNavigation(
     reportPreciseNavigationStatus(host, request, "unsupported-highlight", true);
     return "unsupported-highlight";
   }
+  host.invalidateSnapshot?.();
   host.searchHighlightTarget = {
     requestId: request.requestId,
     textHits: cloneExactTextHits(request.textHits),

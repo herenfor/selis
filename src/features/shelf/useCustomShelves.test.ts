@@ -3,7 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createReactDomHarness } from "../../test/reactDomHarness";
 import {
   applyCommand,
+  effectiveFolderId,
+  effectiveFolderParent,
   emptyOrganization,
+  organizationForCustomShelf,
   validCanonicalUuid,
   type LibraryOrganization,
   type OrganizationCommand,
@@ -13,6 +16,8 @@ import type { ShelfEntry } from "../../ui/shelf/types";
 import {
   hasLegacyCustomShelvesToMigrate,
   loadCustomShelves,
+  normalizeCustomShelves,
+  projectCustomShelvesFromOrganization,
   saveCustomShelves,
   type CustomShelf,
 } from "./customShelves";
@@ -250,6 +255,148 @@ describe("useCustomShelves (LibraryOrganization v3 sync & migration)", () => {
       await new Promise((r) => setTimeout(r, 20));
       const org: LibraryOrganization = env.state;
       expect(org.shelves?.[shelfId]?.deleted).toBeDefined();
+    } finally {
+      await dom.dispose();
+    }
+  });
+
+  it("restores custom-shelf nested folders and book placements through Settings-Backup export -> restore and legacy migration", async () => {
+    const manualShelfId = "33333333-3333-4333-8333-333333333331";
+    const smartShelfId = "33333333-3333-4333-8333-333333333332";
+    const deletedShelfId = "33333333-3333-4333-8333-333333333333";
+    const rootFolderId = "44444444-4444-4444-8444-444444444441";
+    const nestedFolderId = "44444444-4444-4444-8444-444444444442";
+    const smartFolderId = "44444444-4444-4444-8444-444444444443";
+
+    // 1. Build a source organization with nested custom-shelf folders & placements on both manual and smart shelves.
+    let sourceEnv: OrganizationEnvelope = { deviceId: DEVICE_A, counter: 0, state: emptyOrganization() };
+    const sourceKnown = new Set([HASH_1, HASH_2, HASH_STALE]);
+    for (const cmd of [
+      { type: "upsertCustomShelf", shelfId: manualShelfId, name: "手选专题", kind: "manual", bookHashes: [HASH_1, HASH_2, HASH_STALE], createdAtMs: 1_000 },
+      { type: "createFolder", shelfId: manualShelfId, folderId: rootFolderId, name: "科幻", parentId: null },
+      { type: "createFolder", shelfId: manualShelfId, folderId: nestedFolderId, name: "硬科幻", parentId: rootFolderId },
+      { type: "moveBooks", shelfId: manualShelfId, contentHashes: [HASH_1], folderId: nestedFolderId },
+      { type: "moveBooks", shelfId: manualShelfId, contentHashes: [HASH_2, HASH_STALE], folderId: rootFolderId },
+      { type: "upsertCustomShelf", shelfId: smartShelfId, name: "在读智能", kind: "smart", rule: { statuses: ["reading"] }, createdAtMs: 2_000 },
+      { type: "createFolder", shelfId: smartShelfId, folderId: smartFolderId, name: "精选", parentId: null },
+      { type: "moveBooks", shelfId: smartShelfId, contentHashes: [HASH_1], folderId: smartFolderId },
+    ] satisfies OrganizationCommand[]) {
+      sourceEnv = applyCommand(sourceEnv, cmd, sourceKnown);
+    }
+
+    // Export to Settings-Backup JSON and parse back via normalizeCustomShelves.
+    const backupJson = JSON.stringify([
+      ...projectCustomShelvesFromOrganization(sourceEnv.state),
+      {
+        id: deletedShelfId,
+        name: "已删书架",
+        kind: "manual",
+        bookHashes: [HASH_1],
+        folders: { [rootFolderId]: { name: { value: "不应复活", stamp: { counter: 1, deviceId: DEVICE_A } } } },
+        createdAtMs: 3_000,
+      },
+    ]);
+    const restoredPayload = normalizeCustomShelves(backupJson);
+
+    // 2. Restore into a fresh target organization where deletedShelfId is tombstoned and HASH_STALE is unknown.
+    let targetEnv: OrganizationEnvelope = { deviceId: DEVICE_A, counter: 0, state: emptyOrganization() };
+    targetEnv = applyCommand(
+      targetEnv,
+      { type: "upsertCustomShelf", shelfId: deletedShelfId, name: "已删", kind: "manual", bookHashes: [], createdAtMs: 10 },
+      knownHashes,
+    );
+    targetEnv = applyCommand(
+      targetEnv,
+      { type: "deleteCustomShelf", shelfId: deletedShelfId },
+      knownHashes,
+    );
+
+    const onApplyOrganization = vi.fn(async (cmd: OrganizationCommand) => {
+      targetEnv = applyCommand(targetEnv, cmd, knownHashes);
+    });
+
+    const dom = createReactDomHarness();
+    try {
+      const host = mountHook(dom, {
+        entries,
+        organization: targetEnv.state,
+        migrationReady: true,
+        isPrivateSpace: false,
+        onApplyOrganization,
+      });
+      await host.ready;
+
+      await dom.run(() => {
+        host.current().importRestoredCustomShelves(restoredPayload);
+      });
+      await new Promise((r) => setTimeout(r, 30));
+
+      const manualView = organizationForCustomShelf(targetEnv.state, manualShelfId);
+      expect(manualView.folders[rootFolderId]?.name.value).toBe("科幻");
+      expect(manualView.folders[nestedFolderId]?.name.value).toBe("硬科幻");
+      expect(effectiveFolderParent(manualView, nestedFolderId)).toBe(rootFolderId);
+      expect(effectiveFolderId(manualView, HASH_1)).toBe(nestedFolderId);
+      expect(effectiveFolderId(manualView, HASH_2)).toBe(rootFolderId);
+      // Unknown hash from backup must be filtered out without failing restore.
+      expect(targetEnv.state.shelves?.[manualShelfId]?.bookFolders?.[HASH_STALE]).toBeUndefined();
+
+      const smartView = organizationForCustomShelf(targetEnv.state, smartShelfId);
+      expect(smartView.folders[smartFolderId]?.name.value).toBe("精选");
+      expect(effectiveFolderId(smartView, HASH_1)).toBe(smartFolderId);
+
+      // Tombstoned shelf stays deleted and receives no restored folders.
+      expect(targetEnv.state.shelves?.[deletedShelfId]?.deleted).toBeDefined();
+      expect(targetEnv.state.shelves?.[deletedShelfId]?.folders).toBeUndefined();
+    } finally {
+      await dom.dispose();
+    }
+  });
+
+  it("preserves custom-shelf nested folders and book placements during legacy localStorage migration", async () => {
+    const manualShelfId = "33333333-3333-4333-8333-333333333341";
+    const smartShelfId = "33333333-3333-4333-8333-333333333342";
+    const rootFolderId = "44444444-4444-4444-8444-444444444451";
+    const nestedFolderId = "44444444-4444-4444-8444-444444444452";
+    const smartFolderId = "44444444-4444-4444-8444-444444444453";
+
+    let sourceEnv: OrganizationEnvelope = { deviceId: DEVICE_A, counter: 0, state: emptyOrganization() };
+    const sourceKnown = new Set([HASH_1, HASH_2, HASH_STALE]);
+    for (const cmd of [
+      { type: "upsertCustomShelf", shelfId: manualShelfId, name: "手选专题", kind: "manual", bookHashes: [HASH_1, HASH_2, HASH_STALE], createdAtMs: 1_000 },
+      { type: "createFolder", shelfId: manualShelfId, folderId: rootFolderId, name: "科幻", parentId: null },
+      { type: "createFolder", shelfId: manualShelfId, folderId: nestedFolderId, name: "硬科幻", parentId: rootFolderId },
+      { type: "moveBooks", shelfId: manualShelfId, contentHashes: [HASH_1], folderId: nestedFolderId },
+      { type: "moveBooks", shelfId: manualShelfId, contentHashes: [HASH_2, HASH_STALE], folderId: rootFolderId },
+      { type: "upsertCustomShelf", shelfId: smartShelfId, name: "在读智能", kind: "smart", rule: { statuses: ["reading"] }, createdAtMs: 2_000 },
+      { type: "createFolder", shelfId: smartShelfId, folderId: smartFolderId, name: "精选", parentId: null },
+      { type: "moveBooks", shelfId: smartShelfId, contentHashes: [HASH_1], folderId: smartFolderId },
+    ] satisfies OrganizationCommand[]) {
+      sourceEnv = applyCommand(sourceEnv, cmd, sourceKnown);
+    }
+
+    saveCustomShelves(projectCustomShelvesFromOrganization(sourceEnv.state));
+    let migratedEnv: OrganizationEnvelope = { deviceId: DEVICE_A, counter: 0, state: emptyOrganization() };
+    const onMigrate = vi.fn(async (cmd: OrganizationCommand) => {
+      migratedEnv = applyCommand(migratedEnv, cmd, knownHashes);
+    });
+    const dom = createReactDomHarness();
+    try {
+      const host = mountHook(dom, {
+        entries,
+        organization: migratedEnv.state,
+        migrationReady: true,
+        isPrivateSpace: false,
+        onApplyOrganization: onMigrate,
+      });
+      await host.ready;
+      await new Promise((r) => setTimeout(r, 30));
+      const manualView = organizationForCustomShelf(migratedEnv.state, manualShelfId);
+      expect(effectiveFolderParent(manualView, nestedFolderId)).toBe(rootFolderId);
+      expect(effectiveFolderId(manualView, HASH_1)).toBe(nestedFolderId);
+      expect(effectiveFolderId(manualView, HASH_2)).toBe(rootFolderId);
+      expect(migratedEnv.state.shelves?.[manualShelfId]?.bookFolders?.[HASH_STALE]).toBeUndefined();
+      const smartView = organizationForCustomShelf(migratedEnv.state, smartShelfId);
+      expect(effectiveFolderId(smartView, HASH_1)).toBe(smartFolderId);
     } finally {
       await dom.dispose();
     }

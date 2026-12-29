@@ -702,7 +702,7 @@ export function usePagedTurnAndGestures(opts: UsePagedTurnAndGesturesOptions) {
     const removeSwipe = paged
       ? installPagedSwipe(main, {
           mouseEdges: () => {
-            const mode = opts.latestRenderSettingsRef.current.turnAnimation;
+            const mode = opts.resolvedTurnAnimation();
             return mode === "flip" || mode === "curl";
           },
           onPointerHint: (anchor, current) => opts.paginatorRef.current?.setPointerHint?.(anchor, current),

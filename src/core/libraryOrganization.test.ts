@@ -99,18 +99,60 @@ describe("shelf-scoped organization", () => {
     expect(maxObservedCounter(merged)).toBe(right.counter);
   });
 
-  it("keeps the legacy v3 shape and validates new maps instead of silently dropping malformed data", () => {
-    const legacy = start().state;
-    const shelf = legacy.shelves![shelfId];
-    const withFields = (fields: object) => ({ ...legacy, shelves: { [shelfId]: { ...shelf, ...fields } } });
-    expect(validateOrganization(legacy)).toEqual(legacy);
-    expect(validateOrganization(withFields({ folders: {}, bookFolders: {} }))).toEqual(legacy);
+  it("upgrades legacy v1/v2/v3 shapes, gates shelf folders to v4, rejects future v5 and unknown keys", () => {
+    const current = start().state;
+    expect(current.schemaVersion).toBe(4);
+    const shelf = current.shelves![shelfId];
+    const withFields = (fields: object, schemaVersion: number = 4) => ({
+      ...current,
+      schemaVersion,
+      shelves: { [shelfId]: { ...shelf, ...fields } },
+    });
+
+    // Legacy v1, v2, v3 upgrade cleanly to v4.
+    expect(validateOrganization({ schemaVersion: 1, folders: {}, books: {} }).schemaVersion).toBe(4);
+    expect(validateOrganization({ schemaVersion: 2, folders: {}, books: {} }).schemaVersion).toBe(4);
+    expect(validateOrganization({ ...current, schemaVersion: 3 })).toEqual(current);
+
+    // v3 must reject folders/bookFolders on custom shelves (even empty maps).
+    expect(() => validateOrganization(withFields({ folders: {} }, 3))).toThrow();
+    expect(() => validateOrganization(withFields({ bookFolders: {} }, 3))).toThrow();
+
+    // v4 allows empty or populated folders/bookFolders and rejects malformed inputs.
+    expect(validateOrganization(withFields({ folders: {}, bookFolders: {} }, 4))).toEqual(current);
     for (const fields of [
       { folders: null }, { folders: [] }, { folders: { bad: {} } }, { folders: { [uuid(1)]: { name: shelf.name, parentId: null } } },
       { bookFolders: null }, { bookFolders: [] }, { bookFolders: { bad: { value: null, stamp: shelf.name.stamp } } },
       { bookFolders: { [hash]: null } }, { bookFolders: { [hash]: { stamp: shelf.name.stamp } } },
       { bookFolders: { [hash]: { value: "not-a-uuid", stamp: shelf.name.stamp } } },
       { bookFolders: { [hash]: { value: null, stamp: { ...shelf.name.stamp, counter: 0 } } } },
-    ]) expect(() => validateOrganization(withFields(fields))).toThrow();
+    ]) expect(() => validateOrganization(withFields(fields, 4))).toThrow();
+
+    // Future version > 4 is rejected.
+    expect(() => validateOrganization({ ...current, schemaVersion: 5 })).toThrow();
+
+    // Unknown-key rejection parity with Rust wire.rs across organization, folders, books, shelves, registers, and stamps.
+    expect(() => validateOrganization({ ...current, extraKey: 1 })).toThrow(/未知字段/);
+    expect(() => validateOrganization(withFields({ extraShelfKey: true }, 4))).toThrow(/未知字段/);
+    expect(() => validateOrganization({
+      schemaVersion: 4,
+      folders: { [uuid(1)]: { name: shelf.name, unknownFolderKey: 1 } },
+      books: {},
+    })).toThrow(/未知字段/);
+    expect(() => validateOrganization({
+      schemaVersion: 4,
+      folders: {},
+      books: { [hash]: { favorite: { value: true, stamp: shelf.name.stamp }, unknownBookKey: 1 } },
+    })).toThrow(/未知字段/);
+    expect(() => validateOrganization({
+      schemaVersion: 4,
+      folders: {},
+      books: { [hash]: { favorite: { value: true, stamp: shelf.name.stamp, extraRegKey: 1 } } },
+    })).toThrow(/未知字段/);
+    expect(() => validateOrganization({
+      schemaVersion: 4,
+      folders: {},
+      books: { [hash]: { favorite: { value: true, stamp: { ...shelf.name.stamp, extraStampKey: 1 } } } },
+    })).toThrow(/未知字段/);
   });
 });

@@ -8,6 +8,7 @@ import { isComposingKey } from "../keyboard";
 import { useUiText } from "../localization/UiLanguageProvider";
 import { ShelfBodySearchDropdown } from "../ShelfBodySearch";
 import type { ShelfSettingsSection } from "../ShelfSettingsPage";
+import { SHELF_TITLEBAR_HOST_EVENT, SHELF_TITLEBAR_HOST_ID } from "../TitleBar";
 import { hasDismissOverlay, useDismissLayer } from "../useDismissLayer";
 import { ShelfBrand, ShelfImportButton } from "./chrome";
 import { BookLogoIcon, CheckListIcon, CheckSquareIcon, CloseIcon, LockIcon, SearchIcon, SettingsIcon } from "./icons";
@@ -15,8 +16,9 @@ import type { CustomShelves, ShelfViewProps } from "./types";
 import type { ShelfData } from "./useShelfDataProjection";
 import type { ShelfSelection } from "./useShelfSelection";
 
-const SHELF_TITLEBAR_HOST_ID = "selis-shelf-titlebar-host";
-const SHELF_TITLEBAR_HOST_EVENT = "selis:shelf-titlebar-host-change";
+function isTauriEnv(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
 
 function SidebarToggleIcon({ open }: { open: boolean }) {
   return (
@@ -38,7 +40,7 @@ function SidebarToggleIcon({ open }: { open: boolean }) {
 }
 
 interface HeaderProps {
-  shelf: Pick<ShelfViewProps, "compact" | "busy" | "shelfSwitch" | "entries" | "importActive" | "saveFileActive" |
+  shelf: Pick<ShelfViewProps, "compact" | "busy" | "returning" | "shelfSwitch" | "entries" | "importActive" | "saveFileActive" |
     "lanTransferActive" | "onImportIntoFolder" | "onImportFolder" | "onOpenLanTransfer" | "copyToLibrary" |
     "onCopyToLibraryChange" | "autoSeriesFolder" | "onAutoSeriesFolderChange" | "onSearchModeChange" | "searchMode" | "bodySearch">;
   data: Pick<ShelfData, "query" | "setQuery" | "currentFolder" | "selectableEmptyFolderIds" | "source" | "folderSubtreeBooksMap">;
@@ -339,30 +341,95 @@ export function ShelfTopHeader({ shelf, data, custom, selection, isPrivateSpace,
       ? `${currentFolder.name} · ${headingCountText}`
       : headingCountText;
 
+  // 返回书架 preparing 阶段 TitleBar 仍处于 reader 态尚未挂载 host，抑制 48px 回退顶栏以避免 covering 阶段跳动。
+  if (desktopChrome && shelf.returning && !activeTitlebarHost && isTauriEnv()) {
+    return null;
+  }
+
+  const renderSelectionBar = (integrated: boolean) => {
+    const dragAttrs = integrated ? { "data-tauri-drag-region": hostDragRegion } : {};
+    return (
+      <div className={`shelf-selection-bar${integrated ? " shelf-titlebar-selection-bar" : ""}`} {...dragAttrs}>
+        <div className="shelf-selection-left" {...dragAttrs}>
+          <button className="shelf-selection-exit" type="button" onClick={selection.exitSelection}>
+            {t("shelfMain.selection.cancel")}
+          </button>
+          <span className="shelf-selection-title" {...dragAttrs}>{selection.selectionSummaryText}</span>
+          <button
+            className="shelf-selection-toggle-all"
+            type="button"
+            aria-pressed={selection.allSelected}
+            disabled={busy || selection.batchDissolvingFolders || !selection.totalSelectableCount}
+            onClick={selection.toggleAll}
+          >
+            <CheckSquareIcon checked={selection.allSelected} />
+            <span>{selection.allSelected ? t("shelfMain.selection.clearAll") : t("shelfMain.selection.none")}</span>
+          </button>
+        </div>
+        {integrated && <div className="shelf-titlebar-drag-spacer" {...dragAttrs} />}
+      </div>
+    );
+  };
+
+  const renderSidebarToggle = (extraClass = "") => sidebarAvailable && (
+    <button
+      ref={sidebarToggleRef}
+      type="button"
+      className={`shelf-icon-btn-zen shelf-sidebar-toggle-btn${extraClass ? ` ${extraClass}` : ""}${sidebarOpen ? " is-open" : ""}`}
+      aria-label={t("shelfMain.sidebar.toggle")}
+      title={t("shelfMain.sidebar.toggle")}
+      aria-expanded={sidebarOpen}
+      disabled={busy}
+      onClick={onToggleSidebar}
+    >
+      <SidebarToggleIcon open={sidebarOpen} />
+    </button>
+  );
+
+  const renderPrivateLock = (extraClass = "") => isPrivateSpace && shelf.shelfSwitch && (
+    <button
+      className={`shelf-space-lock${extraClass ? ` ${extraClass}` : ""}`}
+      type="button"
+      onClick={shelf.shelfSwitch.onLock}
+      title={t("shelfMain.space.lock.tip")}
+      disabled={brandDisabled}
+    >
+      <LockIcon />
+      <span>{t("shelfMain.space.lock")}</span>
+    </button>
+  );
+
+  const bodySearchDropdown = body && (
+    <ShelfBodySearchDropdown
+      open={mode === "body" && bodySearchOpen}
+      body={body}
+      anchor={searchBoxRef.current}
+      onClose={() => setBodySearchOpen(false)}
+      onManageIndex={() => openSettings("storage")}
+    />
+  );
+
+  const renderBatchButton = (integrated: boolean) => (
+    <button
+      className={`shelf-manage-toggle-btn${integrated ? " shelf-titlebar-manage-btn" : ""}`}
+      type="button"
+      onClick={() => selection.enterSelection()}
+      disabled={busy || (!shelf.entries.length && !selectableEmptyFolderIds.size)}
+      title={t("shelfMain.batch.enter.tip")}
+      aria-label={t("shelfMain.batch.enter")}
+      data-testid="shelf-batch-select-btn"
+    >
+      <CheckListIcon />
+      <span>{t(integrated ? "shelfMain.batch.short" : "shelfMain.batch.enter")}</span>
+    </button>
+  );
+
   // PC 桌面原生窗口模式：将书架顶栏融合进 TitleBar 的 #selis-shelf-titlebar-host，消除双层顶栏。
   if (activeTitlebarHost) {
     const portalDragProps = { "data-tauri-drag-region": hostDragRegion };
     const integratedContent = selection.selectionMode ? (
       <div className="shelf-titlebar-integrated is-selection" {...portalDragProps}>
-        <div className="shelf-selection-bar shelf-titlebar-selection-bar" {...portalDragProps}>
-          <div className="shelf-selection-left" {...portalDragProps}>
-            <button className="shelf-selection-exit" type="button" onClick={selection.exitSelection}>
-              {t("shelfMain.selection.cancel")}
-            </button>
-            <span className="shelf-selection-title" {...portalDragProps}>{selection.selectionSummaryText}</span>
-            <button
-              className="shelf-selection-toggle-all"
-              type="button"
-              aria-pressed={selection.allSelected}
-              disabled={busy || selection.batchDissolvingFolders || !selection.totalSelectableCount}
-              onClick={selection.toggleAll}
-            >
-              <CheckSquareIcon checked={selection.allSelected} />
-              <span>{selection.allSelected ? t("shelfMain.selection.clearAll") : t("shelfMain.selection.none")}</span>
-            </button>
-          </div>
-          <div className="shelf-titlebar-drag-spacer" {...portalDragProps} />
-        </div>
+        {renderSelectionBar(true)}
       </div>
     ) : (
       <div
@@ -384,20 +451,7 @@ export function ShelfTopHeader({ shelf, data, custom, selection, isPrivateSpace,
               {brand}
             </div>
           )}
-          {sidebarAvailable && (
-            <button
-              ref={sidebarToggleRef}
-              type="button"
-              className={`shelf-icon-btn-zen shelf-sidebar-toggle-btn shelf-titlebar-icon-btn${sidebarOpen ? " is-open" : ""}`}
-              aria-label={t("shelfMain.sidebar.toggle")}
-              title={t("shelfMain.sidebar.toggle")}
-              aria-expanded={sidebarOpen}
-              disabled={busy}
-              onClick={onToggleSidebar}
-            >
-              <SidebarToggleIcon open={sidebarOpen} />
-            </button>
-          )}
+          {renderSidebarToggle("shelf-titlebar-icon-btn")}
           <button
             type="button"
             className={`shelf-icon-btn-zen shelf-titlebar-icon-btn shelf-titlebar-search-btn${desktopSearchExpanded ? " is-active" : ""}`}
@@ -422,18 +476,7 @@ export function ShelfTopHeader({ shelf, data, custom, selection, isPrivateSpace,
               <span className="shelf-titlebar-count shelf-head-count" {...portalDragProps}>
                 {headingCountText}
               </span>
-              {isPrivateSpace && shelf.shelfSwitch && (
-                <button
-                  className="shelf-space-lock shelf-titlebar-lock"
-                  type="button"
-                  onClick={shelf.shelfSwitch.onLock}
-                  title={t("shelfMain.space.lock.tip")}
-                  disabled={brandDisabled}
-                >
-                  <LockIcon />
-                  <span>{t("shelfMain.space.lock")}</span>
-                </button>
-              )}
+              {renderPrivateLock("shelf-titlebar-lock")}
             </div>
           )}
           <div
@@ -442,31 +485,12 @@ export function ShelfTopHeader({ shelf, data, custom, selection, isPrivateSpace,
             onBlur={handleSearchAnchorBlur}
           >
             {searchBox}
-            {body && (
-              <ShelfBodySearchDropdown
-                open={mode === "body" && bodySearchOpen}
-                body={body}
-                anchor={searchBoxRef.current}
-                onClose={() => setBodySearchOpen(false)}
-                onManageIndex={() => openSettings("storage")}
-              />
-            )}
+            {bodySearchDropdown}
           </div>
         </div>
 
         <div className="shelf-titlebar-right shelf-actions-zone-zen">
-          <button
-            className="shelf-manage-toggle-btn shelf-titlebar-manage-btn"
-            type="button"
-            onClick={() => selection.enterSelection()}
-            disabled={busy || (!shelf.entries.length && !selectableEmptyFolderIds.size)}
-            title={t("shelfMain.batch.enter.tip")}
-            aria-label={t("shelfMain.batch.enter")}
-            data-testid="shelf-batch-select-btn"
-          >
-            <CheckListIcon />
-            <span>{t("shelfMain.batch.short")}</span>
-          </button>
+          {renderBatchButton(true)}
           {importButton}
           {!dockedSidebarVisible && settingsButton}
         </div>
@@ -478,24 +502,7 @@ export function ShelfTopHeader({ shelf, data, custom, selection, isPrivateSpace,
   return (
     <header className="shelf-head shelf-head-zen">
       {selection.selectionMode ? (
-        <div className="shelf-selection-bar">
-          <div className="shelf-selection-left">
-            <button className="shelf-selection-exit" type="button" onClick={selection.exitSelection}>
-              {t("shelfMain.selection.cancel")}
-            </button>
-            <span className="shelf-selection-title">{selection.selectionSummaryText}</span>
-            <button
-              className="shelf-selection-toggle-all"
-              type="button"
-              aria-pressed={selection.allSelected}
-              disabled={busy || selection.batchDissolvingFolders || !selection.totalSelectableCount}
-              onClick={selection.toggleAll}
-            >
-              <CheckSquareIcon checked={selection.allSelected} />
-              <span>{selection.allSelected ? t("shelfMain.selection.clearAll") : t("shelfMain.selection.none")}</span>
-            </button>
-          </div>
-        </div>
+        renderSelectionBar(false)
       ) : compact ? (
         mobileSearchExpanded ? (
           <div className="shelf-normal-bar-mobile shelf-mobile-search-active">
@@ -532,36 +539,12 @@ export function ShelfTopHeader({ shelf, data, custom, selection, isPrivateSpace,
       ) : (
         <div className={`shelf-normal-bar shelf-normal-bar-zen${desktopSearchExpanded ? " is-search-expanded" : ""}`}>
           <div className="shelf-head-left">
-            {sidebarAvailable && (
-              <button
-                ref={sidebarToggleRef}
-                type="button"
-                className={`shelf-icon-btn-zen shelf-sidebar-toggle-btn${sidebarOpen ? " is-open" : ""}`}
-                aria-label={t("shelfMain.sidebar.toggle")}
-                title={t("shelfMain.sidebar.toggle")}
-                aria-expanded={sidebarOpen}
-                disabled={busy}
-                onClick={onToggleSidebar}
-              >
-                <SidebarToggleIcon open={sidebarOpen} />
-              </button>
-            )}
+            {renderSidebarToggle()}
             {dockedSidebarVisible ? (
               <div className="shelf-head-heading">
                 <h1 className="shelf-head-title" title={headingTitle}>{headingTitle}</h1>
                 <span className="shelf-head-count">{headingCountText}</span>
-                {isPrivateSpace && shelf.shelfSwitch && (
-                  <button
-                    className="shelf-space-lock"
-                    type="button"
-                    onClick={shelf.shelfSwitch.onLock}
-                    title={t("shelfMain.space.lock.tip")}
-                    disabled={brandDisabled}
-                  >
-                    <LockIcon />
-                    <span>{t("shelfMain.space.lock")}</span>
-                  </button>
-                )}
+                {renderPrivateLock()}
               </div>
             ) : (
               <div className="shelf-head-brand-wrap">
@@ -590,27 +573,9 @@ export function ShelfTopHeader({ shelf, data, custom, selection, isPrivateSpace,
                 </button>
               )}
               {searchBox}
-              {body && (
-                <ShelfBodySearchDropdown
-                  open={mode === "body" && bodySearchOpen}
-                  body={body}
-                  anchor={searchBoxRef.current}
-                  onClose={() => setBodySearchOpen(false)}
-                  onManageIndex={() => openSettings("storage")}
-                />
-              )}
+              {bodySearchDropdown}
             </div>
-            <button
-              className="shelf-manage-toggle-btn"
-              type="button"
-              onClick={() => selection.enterSelection()}
-              disabled={busy || (!shelf.entries.length && !selectableEmptyFolderIds.size)}
-              title={t("shelfMain.batch.enter.tip")}
-              data-testid="shelf-batch-select-btn"
-            >
-              <CheckListIcon />
-              <span>{t("shelfMain.batch.enter")}</span>
-            </button>
+            {renderBatchButton(false)}
             {importButton}
             {!dockedSidebarVisible && settingsButton}
           </div>

@@ -19,6 +19,7 @@ export interface UsePagedVisualPaintOptions {
   readonly idleGate: InteractionIdleGate;
   readonly activeIframeRef: MutableRefObject<HTMLIFrameElement | null>;
   readonly iframeForFrame: (frame: ReaderFrame) => HTMLIFrameElement | null;
+  readonly onVisualPaintChanged?: () => void;
 }
 
 export function usePagedVisualPaint({
@@ -31,10 +32,18 @@ export function usePagedVisualPaint({
   idleGate,
   activeIframeRef,
   iframeForFrame,
+  onVisualPaintChanged,
 }: UsePagedVisualPaintOptions) {
   const visualOverlayRef: RefObject<HTMLDivElement> = useRef<HTMLDivElement>(null);
   const paintHandlesRef = useRef(new Map<HTMLIFrameElement, ReaderPaintHandle>());
   const cachedSurfaceBgRef = useRef<string | null>(null);
+  const onVisualPaintChangedRef = useRef(onVisualPaintChanged);
+  onVisualPaintChangedRef.current = onVisualPaintChanged;
+  const appliedVisualStateRef = useRef<{
+    preferences: ReaderVisualPreferences;
+    compareOriginal: boolean;
+    surfaceBg: string | null;
+  } | null>(null);
 
   const visualPreferences = rawVisualPreferences ?? DEFAULT_VISUAL_PREFERENCES;
   const visualPreferencesRef = useRef(visualPreferences);
@@ -52,14 +61,16 @@ export function usePagedVisualPaint({
     return bg;
   };
 
-  const refreshVisualPaintBackgrounds = useCallback((): void => {
+  const refreshVisualPaintBackgrounds = useCallback((): boolean => {
     const activeIframe = activeIframeRef.current;
     const bg = activeIframe ? readerSurfaceBackground(activeIframe) : null;
+    const bgChanged = bg !== cachedSurfaceBgRef.current;
     if (bg) cachedSurfaceBgRef.current = bg;
-    if (!visualPreferencesRef.current.enabled || compareOriginalRef.current) return;
+    if (!visualPreferencesRef.current.enabled || compareOriginalRef.current) return false;
     for (const [iframe, handle] of paintHandlesRef.current.entries()) {
       handle.setSurfaceBackground(iframe === activeIframe ? bg : readerSurfaceBackground(iframe));
     }
+    return bgChanged;
   }, [activeIframeRef]);
 
   const syncVisualPaintDegraded = useCallback((busy = idleGate.isBusy()): void => {
@@ -111,10 +122,26 @@ export function usePagedVisualPaint({
   }, [book, settings.readingMode, settings.preloadNextChapter, activeFrame, idleGate]);
 
   useEffect(() => {
+    const nextCompare = compareOriginal === true;
     for (const handle of paintHandlesRef.current.values()) {
-      handle.update(visualPreferences, compareOriginal === true);
+      handle.update(visualPreferences, nextCompare);
     }
-    refreshVisualPaintBackgrounds();
+    const bgChanged = refreshVisualPaintBackgrounds();
+    const prev = appliedVisualStateRef.current;
+    const nextBg = cachedSurfaceBgRef.current;
+    appliedVisualStateRef.current = {
+      preferences: visualPreferences,
+      compareOriginal: nextCompare,
+      surfaceBg: nextBg,
+    };
+    if (
+      prev &&
+      (prev.preferences !== visualPreferences ||
+        prev.compareOriginal !== nextCompare ||
+        (bgChanged && prev.surfaceBg !== nextBg))
+    ) {
+      onVisualPaintChangedRef.current?.();
+    }
   }, [visualPreferences, compareOriginal, settings.theme, refreshVisualPaintBackgrounds]);
 
   useEffect(() => {

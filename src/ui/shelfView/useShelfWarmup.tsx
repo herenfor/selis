@@ -57,15 +57,18 @@ export function useShelfWarmup(
     };
     const endTouch = () => shelfIdleGate.endHold("shelf-touch");
     const onTouchEnd = (event: TouchEvent) => { if (!event.touches?.length) endTouch(); };
-    const inputEvents = ["pointerdown", "wheel", "keydown", "scroll"] as const;
-    for (const type of inputEvents) el.addEventListener(type, onInput, { capture: true, passive: true });
-    el.addEventListener("touchstart", onTouchStart, { capture: true, passive: true });
+    // 在 document 捕获层监听交互输入，确保点击侧栏、顶栏或融合标题栏时也能立即让出空闲预热。
+    const docInputEvents = ["pointerdown", "keydown", "wheel"] as const;
+    for (const type of docInputEvents) document.addEventListener(type, onInput, { capture: true, passive: true });
+    document.addEventListener("touchstart", onTouchStart, { capture: true, passive: true });
+    el.addEventListener("scroll", onInput, { capture: true, passive: true });
     window.addEventListener("touchend", onTouchEnd, { passive: true });
     window.addEventListener("touchcancel", onTouchEnd, { passive: true });
     window.addEventListener("blur", endTouch);
     return () => {
-      for (const type of inputEvents) el.removeEventListener(type, onInput, true);
-      el.removeEventListener("touchstart", onTouchStart, true);
+      for (const type of docInputEvents) document.removeEventListener(type, onInput, true);
+      document.removeEventListener("touchstart", onTouchStart, true);
+      el.removeEventListener("scroll", onInput, true);
       window.removeEventListener("touchend", onTouchEnd);
       window.removeEventListener("touchcancel", onTouchEnd);
       window.removeEventListener("blur", endTouch);

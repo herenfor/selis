@@ -7,9 +7,15 @@
 import { safeLocalStorage } from "../../platform/safeLocalStorage";
 import { matchesShelfFilterSelection, type ShelfFilterSelection } from "../../ui/shelf/entries";
 import {
+  MAX_FOLDER_DEPTH,
+  ORGANIZATION_SCHEMA_VERSION,
+  effectiveFolderId,
   generateFolderId,
   isFavorite,
+  normalizeFolderName,
+  projectFolderTree,
   validCanonicalUuid,
+  validContentHash,
   validateShelfFolderFields,
   type CustomShelfState,
   type LibraryOrganization,
@@ -231,6 +237,154 @@ export function buildUpsertCustomShelfCommand(
     bookHashes: [...(bookHashesOverride ?? shelf.bookHashes ?? [])],
     createdAtMs: shelf.createdAtMs,
   };
+}
+
+/**
+ * Builds deterministic `createFolder` and `moveBooks` commands to restore a
+ * custom shelf's nested folder tree and book placements from a Settings Backup
+ * or legacy localStorage snapshot.
+ */
+export function buildRestoreCustomShelfFolderCommands(
+  shelf: CustomShelf,
+  shelfId: string,
+  existingShelf: CustomShelfState | undefined,
+  knownBookKeys: ReadonlySet<string>,
+): OrganizationCommand[] {
+  if (!validCanonicalUuid(shelfId) || existingShelf?.deleted) return [];
+  const backupFolders = shelf.folders ?? {};
+  const backupBookFolders = shelf.bookFolders ?? {};
+  if (Object.keys(backupFolders).length === 0 && Object.keys(backupBookFolders).length === 0) {
+    return [];
+  }
+
+  const commands: OrganizationCommand[] = [];
+  const existingFolders = existingShelf?.folders ?? {};
+  const existingOrg: LibraryOrganization = {
+    schemaVersion: ORGANIZATION_SCHEMA_VERSION,
+    folders: existingFolders,
+    books: {},
+  };
+  const existingProjection = projectFolderTree(existingOrg);
+
+  const liveTargetIds = new Set<string>(existingProjection.depthById.keys());
+  const depthByTargetId = new Map<string, number>(existingProjection.depthById);
+  const siblingNameToId = new Map<string | null, Map<string, string>>();
+  const recordSibling = (parent: string | null, name: string, id: string): void => {
+    let map = siblingNameToId.get(parent);
+    if (!map) {
+      map = new Map<string, string>();
+      siblingNameToId.set(parent, map);
+    }
+    if (!map.has(name)) map.set(name, id);
+  };
+  for (const [id, parent] of existingProjection.parentById) {
+    const name = existingFolders[id]?.name.value;
+    if (name !== undefined) recordSibling(parent, name, id);
+  }
+
+  const backupOrg: LibraryOrganization = {
+    schemaVersion: ORGANIZATION_SCHEMA_VERSION,
+    folders: backupFolders,
+    books: {},
+  };
+  const backupProjection = projectFolderTree(backupOrg);
+  const liveBackupIds = [...backupProjection.depthById.keys()].sort((a, b) => {
+    const depthDiff = (backupProjection.depthById.get(a) ?? 0) - (backupProjection.depthById.get(b) ?? 0);
+    if (depthDiff !== 0) return depthDiff;
+    return a === b ? 0 : a < b ? -1 : 1;
+  });
+
+  const resolvedFolderId = new Map<string, string | null>();
+  for (const folderId of liveBackupIds) {
+    const backupFolder = backupFolders[folderId];
+    if (!backupFolder || !validCanonicalUuid(folderId)) continue;
+    const rawParent = backupProjection.parentById.get(folderId) ?? null;
+    const effectiveParent = rawParent === null ? null : (resolvedFolderId.get(rawParent) ?? null);
+
+    const existingFolder = existingFolders[folderId];
+    if (existingFolder) {
+      resolvedFolderId.set(folderId, existingFolder.deleted ? effectiveParent : folderId);
+      continue;
+    }
+
+    let name: string;
+    try {
+      name = normalizeFolderName(backupFolder.name.value);
+    } catch {
+      resolvedFolderId.set(folderId, effectiveParent);
+      continue;
+    }
+
+    const parentDepth = effectiveParent === null ? 0 : (depthByTargetId.get(effectiveParent) ?? 0);
+    if (effectiveParent !== null && (!liveTargetIds.has(effectiveParent) || parentDepth >= MAX_FOLDER_DEPTH)) {
+      resolvedFolderId.set(folderId, effectiveParent);
+      continue;
+    }
+
+    const existingSiblingId = siblingNameToId.get(effectiveParent)?.get(name);
+    if (existingSiblingId) {
+      resolvedFolderId.set(folderId, existingSiblingId);
+      continue;
+    }
+
+    commands.push({
+      type: "createFolder",
+      shelfId,
+      folderId,
+      name,
+      parentId: effectiveParent,
+    });
+    liveTargetIds.add(folderId);
+    depthByTargetId.set(folderId, parentDepth + 1);
+    recordSibling(effectiveParent, name, folderId);
+    resolvedFolderId.set(folderId, folderId);
+  }
+
+  const existingBookFolders = existingShelf?.bookFolders ?? {};
+  const movesByTarget = new Map<string | null, string[]>();
+  for (const hash of Object.keys(backupBookFolders).sort()) {
+    if (!validContentHash(hash) || !knownBookKeys.has(hash)) continue;
+    const reg = backupBookFolders[hash];
+    if (!reg) continue;
+    let targetFolderId: string | null = null;
+    if (reg.value !== null) {
+      if (resolvedFolderId.has(reg.value)) {
+        targetFolderId = resolvedFolderId.get(reg.value) ?? null;
+      } else if (backupFolders[reg.value]) {
+        const lifted = effectiveFolderId(
+          { ...backupOrg, books: { [hash]: { folderId: reg } } },
+          hash,
+        );
+        targetFolderId = lifted ? (resolvedFolderId.get(lifted) ?? null) : null;
+      } else if (liveTargetIds.has(reg.value)) {
+        targetFolderId = reg.value;
+      }
+    }
+    if (targetFolderId !== null && !liveTargetIds.has(targetFolderId)) {
+      targetFolderId = null;
+    }
+    const currentReg = existingBookFolders[hash];
+    if (targetFolderId === null && reg.value !== null && currentReg === undefined) continue;
+    if (currentReg !== undefined && currentReg.value === targetFolderId) continue;
+
+    let list = movesByTarget.get(targetFolderId);
+    if (!list) {
+      list = [];
+      movesByTarget.set(targetFolderId, list);
+    }
+    list.push(hash);
+  }
+
+  for (const [folderId, contentHashes] of movesByTarget) {
+    commands.push({
+      type: "moveBooks",
+      shelfId,
+      contentHashes,
+      folderId,
+    });
+  }
+
+  return commands;
 }
 
 function newShelfId(): string {

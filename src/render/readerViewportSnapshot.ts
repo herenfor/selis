@@ -1,8 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { selisProtocolOrigin } from "../platform/selisProtocol";
-import { DEFAULT_MAX_PIXELS } from "./curlPoc/curlGeometry";
-import { CurlMeshRenderer } from "./curlPoc/curlMeshRenderer";
-import type { CurlRenderer } from "./curlPoc/types";
+import { DEFAULT_MAX_PIXELS } from "./curl/curlGeometry";
+import { CurlMeshRenderer } from "./curl/curlMeshRenderer";
+import type { CurlRenderer } from "./curl/types";
 import { readSnapPosition } from "./nativeSnapPosition";
 import { paperBackground, reversePaperColor } from "./pageOverlay";
 
@@ -19,22 +19,6 @@ interface SnapshotMeta { id: string; url: string; width: number; height: number;
 export type SnapshotProvider = (viewport: Viewport, signal: AbortSignal) => Promise<ImageBitmap>;
 
 const RETRY_MS = [90, 240];
-export const PHOTO = '.theme-bg-layer.is-reader[data-bg-kind="image"]';
-const BLOCKED = "[data-chapter-seam], [data-turn-exit], [data-turn-enter]";
-const CHROME = `.aa-popover:not(.is-warm), .reader-toast, .reader-bookmark-toast, .shelf-toast,
-  .mobile-reader-header.is-visible, .whisper-footer.is-mobile, .reader-top-bar.is-visible,
-  .titlebar-reader, .tts-player-bar, [data-overlay-input="true"]`;
-
-function covered(doc: Document, rect: DOMRect): boolean {
-  for (const node of doc.querySelectorAll(CHROME)) {
-    const box = node.getBoundingClientRect();
-    if (!box.width || !box.height || box.left >= rect.left + rect.width || box.top >= rect.top + rect.height ||
-        box.left + box.width <= rect.left || box.top + box.height <= rect.top) continue;
-    const style = doc.defaultView?.getComputedStyle(node);
-    if (style?.display !== "none" && style?.visibility !== "hidden" && style?.opacity !== "0") return true;
-  }
-  return false;
-}
 
 function validSize({ width, height }: { width: number; height: number }): boolean {
   return Number.isInteger(width) && Number.isInteger(height) && width > 0 && height > 0 &&
@@ -75,6 +59,10 @@ export interface SnapshotOptions {
   readonly offsets: readonly number[];
   read(): number;
   layoutKey(): string;
+  /** Host-owned signal: true while any outer UI overlay or transition covers the viewport. */
+  snapshotBlocked?: boolean;
+  /** Host-owned signal: true when an image wallpaper sits behind the reader surface. */
+  hasPhotoBackground?: boolean;
   snapshotProvider?: SnapshotProvider;
   createRenderer?: (canvas: HTMLCanvasElement) => CurlRenderer;
 }
@@ -92,7 +80,6 @@ export class ReaderViewportSnapshot {
   private readonly provider: SnapshotProvider | undefined;
   private readonly listeners = new AbortController();
   private readonly observer?: MutationObserver;
-  private readonly visualHost: Element | null = null;
   private readonly resize?: ResizeObserver;
   private timer?: ReturnType<typeof setTimeout>;
   private frame?: number;
@@ -105,9 +92,13 @@ export class ReaderViewportSnapshot {
   private lost = false;
   private contact = false;
   private moving = false;
+  private blocked: boolean;
+  private photoBackground: boolean;
   private disabled = false;
 
   constructor(private readonly options: SnapshotOptions, private readonly onStale: () => void) {
+    this.blocked = Boolean(options.snapshotBlocked);
+    this.photoBackground = Boolean(options.hasPhotoBackground);
     this.provider = options.snapshotProvider ?? nativeProvider();
     if (!this.provider) return;
     const { viewer, iframe } = options;
@@ -154,21 +145,6 @@ export class ReaderViewportSnapshot {
       this.observer.observe(viewer, paint);
       this.observer.observe(doc.documentElement, { attributes: true });
       if (doc.body) this.observer.observe(doc.body, { attributes: true });
-      const stage = iframe.closest(".reader");
-      if (stage) this.observer.observe(stage, { attributes: true, attributeFilter: [
-        "data-chapter-seam", "data-turn-exit", "data-turn-enter",
-      ] });
-      // The SVG filter can change without changing its URL on the iframe.
-      const visual = stage?.querySelector(".reader-visual-overlay-host") ?? null;
-      this.visualHost = visual;
-      if (visual) this.observer.observe(visual, paint);
-      const app = iframe.closest(".app");
-      if (app) this.observer.observe(app, { childList: true, attributes: true, attributeFilter: [
-        "data-reader-bg-media", "data-theme", "style", "class",
-      ] });
-      const background = outer.querySelector(".theme-bg-layer.is-reader");
-      if (background) this.observer.observe(background, paint);
-      this.observer.observe(iframe, { attributes: true, attributeFilter: ["data-frame-active", "class", "style"] });
     }
     this.schedule();
   }
@@ -177,9 +153,9 @@ export class ReaderViewportSnapshot {
     const { iframe, viewer, read, offsets, layoutKey } = this.options;
     const doc = iframe.ownerDocument;
     const content = viewer.ownerDocument;
-    if (!iframe.isConnected || !viewer.isConnected || doc.hidden || iframe.style.visibility === "hidden" ||
+    if (this.blocked || this.photoBackground || !iframe.isConnected || !viewer.isConnected ||
+        doc.hidden || iframe.style.visibility === "hidden" ||
         (iframe.contentDocument && iframe.contentDocument !== content) || content.fonts?.status === "loading" ||
-        iframe.closest(BLOCKED) || doc.querySelector(PHOTO) ||
         content.defaultView?.getSelection?.()?.isCollapsed === false) return;
     const box = iframe.getBoundingClientRect();
     const { left, top, width, height } = box;
@@ -196,12 +172,6 @@ export class ReaderViewportSnapshot {
       if (!snap?.aligned) return;
       offset = snap.snapLeft;
       if (!this.pending && this.renderer?.usePageTexture(`${scope}:${offset}`)) return;
-      // Check before capture and again before upload. Chrome can animate out
-      // without a resize or a mutation inside the chapter.
-      if (covered(doc, box)) {
-        this.schedule(120);
-        return;
-      }
     }
     const rect = { left: Math.max(0, left), top: Math.max(0, top), width, height, viewportWidth, viewportHeight };
     return { rect, dpr, key: `${scope}:${offset}` };
@@ -209,14 +179,16 @@ export class ReaderViewportSnapshot {
 
   private unschedule(): void {
     clearTimeout(this.timer);
+    this.timer = undefined;
     if (this.frame !== undefined) cancelAnimationFrame(this.frame);
     this.frame = undefined;
   }
 
   private schedule(delay?: number): void {
-    if (!this.provider || this.disabled || this.moving || this.contact || this.lost) return;
+    if (!this.provider || this.disabled || this.moving || this.contact || this.lost ||
+        this.blocked || this.photoBackground) return;
     this.unschedule();
-    const start = () => { this.frame = undefined; void this.warm(); };
+    const start = () => { this.timer = undefined; this.frame = undefined; void this.warm(); };
     if (delay) this.timer = setTimeout(start, delay);
     else this.frame = requestAnimationFrame(() => { this.frame = requestAnimationFrame(start); });
   }
@@ -230,6 +202,30 @@ export class ReaderViewportSnapshot {
     if (this.moving) this.onStale();
     this.schedule();
   };
+
+  setBlocked(blocked: boolean): void {
+    const next = Boolean(blocked);
+    if (this.blocked === next) return;
+    this.blocked = next;
+    if (next) {
+      this.unschedule();
+      this.pending?.abort();
+    } else {
+      this.schedule();
+    }
+  }
+
+  setHasPhotoBackground(active: boolean): void {
+    const next = Boolean(active);
+    if (this.photoBackground === next) return;
+    this.photoBackground = next;
+    if (next) this.invalidate();
+    else this.schedule();
+  }
+
+  get hasPhotoBackground(): boolean {
+    return this.photoBackground;
+  }
 
   setContact(active: boolean): void {
     this.contact = active;
@@ -258,7 +254,8 @@ export class ReaderViewportSnapshot {
   }
 
   private async warm(): Promise<void> {
-    if (this.pending || this.disabled || this.moving || this.contact || this.lost || !this.provider) return;
+    if (this.pending || this.disabled || this.moving || this.contact || this.lost ||
+        this.blocked || this.photoBackground || !this.provider) return;
     const viewport = this.viewport();
     if (!viewport) return;
     const pending = this.pending = new AbortController();
@@ -291,17 +288,8 @@ export class ReaderViewportSnapshot {
   }
 
   private hasRelevantMutation(records: readonly MutationRecord[]): boolean {
-    if (!records.length) return false;
-    const { iframe } = this.options;
-    const visual = this.visualHost;
-    const visualDegraded = visual?.getAttribute("data-visual-degraded") === "true";
     for (const record of records) {
       if (record.type === "attributes" && record.attributeName === "data-reader-cursor-idle") continue;
-      if (record.type === "attributes" && record.attributeName === "data-visual-degraded") continue;
-      if (visualDegraded) {
-        if (visual && (record.target === visual || visual.contains(record.target))) continue;
-        if (record.target === iframe && record.type === "attributes" && record.attributeName === "style") continue;
-      }
       return true;
     }
     return false;

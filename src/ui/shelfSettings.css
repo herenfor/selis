@@ -355,7 +355,7 @@
 .shelf-settings-error {
   margin: 0;
   font-size: var(--fs-caption);
-  color: #b91c1c;
+  color: var(--error);
 }
 
 .shelf-settings-control {
@@ -720,31 +720,6 @@
   right: -5px;
   border: 2px solid var(--bg);
   line-height: 14px;
-}
-
-.shelf-quick-filter-anchor {
-  position: relative;
-  display: flex;
-  flex: 1 1 320px;
-  min-width: 0;
-  max-width: 480px;
-}
-
-.shelf-quick-filter-anchor > .shelf-quick-filter-box {
-  flex: 1;
-  min-width: 0;
-  max-width: none;
-}
-
-.shelf-search-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.shelf-search-row > .shelf-quick-filter-box {
-  flex: 1;
-  min-width: 0;
 }
 
 /* ---- 筛选摘要 ---- */

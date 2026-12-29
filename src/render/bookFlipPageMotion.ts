@@ -1,3 +1,4 @@
+import { holdInteractionBusy } from "../platform/cloudSyncActivity";
 import { createFlipSurface, flipFrames } from "./bookFlipSurface";
 import { expediteChapterHandoff } from "./chapterHandoffMotion";
 import { readSnapPosition } from "./nativeSnapPosition";
@@ -7,8 +8,6 @@ import type { MotionCompanion, PageMotionSurfaceDriver } from "./transformPageMo
 
 export interface BookFlipPageMotionOptions extends PageOverlayOptions {
   readonly columnsPerScreen: number;
-  /** Native vertical layouts keep their existing writing mode and logical scroll axis. */
-  readonly nativeVerticalFlow?: boolean;
 }
 
 interface Turn {
@@ -28,8 +27,19 @@ export class BookFlipPageMotion implements PageMotionSurfaceDriver {
   readonly windowScroll = null;
   private turn: Turn | null = null;
   private running: Animation[] = [];
+  private releaseBusy: (() => void) | null = null;
   private disposed = false;
   private expedited = false;
+
+  private setRunning(next: Animation[]): void {
+    this.running = next;
+    if (next.length > 0 && !this.releaseBusy) this.releaseBusy = holdInteractionBusy();
+    else if (next.length === 0 && this.releaseBusy) {
+      const release = this.releaseBusy;
+      this.releaseBusy = null;
+      release();
+    }
+  }
 
   constructor(private readonly options: BookFlipPageMotionOptions) {}
 
@@ -57,7 +67,7 @@ export class BookFlipPageMotion implements PageMotionSurfaceDriver {
 
   private cancel(): void {
     const previous = this.running;
-    this.running = [];
+    this.setRunning([]);
     for (const animation of previous) animation.cancel();
   }
 
@@ -144,7 +154,7 @@ export class BookFlipPageMotion implements PageMotionSurfaceDriver {
     if (distance < 0.5) return landed();
     const { samples, timing } = flipFrames(turn.held, end, { ...plan, durationMs });
     const animations: Animation[] = [];
-    this.running = animations;
+    this.setRunning(animations);
     for (const track of turn.surface.tracks) {
       const frames = samples.map(({ position, offset }) => ({
         offset, [track.property]: track.value(progress(turn, position)),
@@ -154,6 +164,7 @@ export class BookFlipPageMotion implements PageMotionSurfaceDriver {
       // Also handle cancellation if creation of a subsequent lighting track throws.
       void animation.finished.catch(() => {});
     }
+    this.setRunning(animations);
     const now = animations[0].timeline?.currentTime;
     if (typeof now === "number" && Number.isFinite(now)) {
       for (const animation of animations) animation.startTime = now;
@@ -194,6 +205,7 @@ export class BookFlipPageMotion implements PageMotionSurfaceDriver {
 
   dispose(): void {
     if (this.turn) this.settleTo(this.turn.origin);
+    this.setRunning([]);
     this.disposed = true;
   }
 }

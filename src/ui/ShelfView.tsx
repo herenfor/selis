@@ -173,9 +173,12 @@ export function ShelfView(props: ShelfViewProps) {
   const virtualizer = useShelfVirtualizer(shelfViewRef, spatial ? 0 : data.gridFolderCount + data.items.length,
     viewMode === "list" ? "list" : "grid", density, viewMode === "list" ? data.visibleFolders.length : 0, 40,
     `${custom.activeCustomShelfId ?? ""}|${shelfStyle}|${grouping.levelKey}|${grouping.mode}|${statusTab}|${data.deferredQuery}`);
+  const { remeasure: remeasureVirtualizer, syncForColumnChange, gridGeometry: virtualGridGeometry } = virtualizer;
   useLayoutEffect(() => {
     const pending = pendingSidebarAnimRef.current;
     if (!pending || compact) return;
+    // 深滚状态下若列数因侧栏切换发生变动，在绘制与起播 FLIP 前同步锚定虚拟窗口与 scrollTop，避免落定后卡片跳槽。
+    if (virtualGridGeometry && !isDrawer && syncForColumnChange()) return;
     pendingSidebarAnimRef.current = null;
     sidebarMotion.animateToggle(
       pending.opening,
@@ -186,11 +189,11 @@ export function ShelfView(props: ShelfViewProps) {
         scrim: scrimRef.current,
         scrollContainer: shelfViewRef.current,
         isDrawer,
-        onSettled: virtualizer.remeasure,
+        onSettled: remeasureVirtualizer,
       },
       pending.prevRects,
     );
-  }, [sidebarOpen, isDrawer, compact, sidebarMotion, virtualizer.remeasure]);
+  }, [sidebarOpen, isDrawer, compact, sidebarMotion, remeasureVirtualizer, syncForColumnChange, virtualGridGeometry]);
   const selection = useShelfSelection(data, selectionMode, setSelectionMode);
   const { clearSelection, enterSelection } = selection;
   clearSelectionRef.current = clearSelection;
@@ -216,11 +219,16 @@ export function ShelfView(props: ShelfViewProps) {
   }, [onScopeChange, clearSelection]);
   setScopeRef.current = setScope;
   const handleOpenFolder = useCallback((folderId: string) => setScope({ type: "folder", folderId }), [setScope]);
-  const { expandedFolders, setFolderTreeOpen } = data;
-  const customShelfSubfolders = useMemo<CustomShelfSubfoldersProps | undefined>(() => {
-    if (isPrivateSpace || !custom.customShelves.length) return undefined;
+  const { expandedFolders, setFolderTreeOpen, canOrganize } = data;
+  const { customShelves, activeCustomShelfId, enterCustomShelf } = custom;
+  const activeCustomScopeFolderId = activeCustomShelfId && scope.type === "folder" ? scope.folderId : null;
+  const activeCustomSubfolderId = activeCustomShelfId && scope.type === "folder"
+    ? (currentFolder?.id ?? scope.folderId)
+    : null;
+  const customSubfolderRowsByShelfId = useMemo(() => {
+    if (isPrivateSpace || !customShelves.length) return undefined;
     const rowsByShelfId = new Map<string, CustomShelfSubfolderItem[]>();
-    for (const shelf of custom.customShelves) {
+    for (const shelf of customShelves) {
       const shelfOrg = organizationForCustomShelf(organization, shelf.id);
       const idx = shelfFolderIndex(shelfOrg);
       if (idx.byId.size === 0) continue;
@@ -240,8 +248,8 @@ export function ShelfView(props: ShelfViewProps) {
         return total;
       };
       for (const root of idx.childrenByParent.get(null) ?? []) countSubtree(root.id);
-      const activePath = custom.activeCustomShelfId === shelf.id && scope.type === "folder"
-        ? new Set(shelfFolderPath(shelfOrg, scope.folderId).map(n => n.id))
+      const activePath = activeCustomShelfId === shelf.id && activeCustomScopeFolderId
+        ? new Set(shelfFolderPath(shelfOrg, activeCustomScopeFolderId).map(n => n.id))
         : new Set<string>();
       const rows: CustomShelfSubfolderItem[] = [];
       const walk = (parentId: string | null, depth: number) => {
@@ -262,20 +270,42 @@ export function ShelfView(props: ShelfViewProps) {
       walk(null, 0);
       if (rows.length > 0) rowsByShelfId.set(shelf.id, rows);
     }
+    return rowsByShelfId;
+  }, [isPrivateSpace, customShelves, organization, entries, activeCustomShelfId, activeCustomScopeFolderId, expandedFolders]);
+  const activeCustomShelfIdRef = useRef(activeCustomShelfId);
+  activeCustomShelfIdRef.current = activeCustomShelfId;
+  const groupingActiveRef = useRef(grouping.active);
+  groupingActiveRef.current = grouping.active;
+  const groupingBackRef = useRef(grouping.back);
+  groupingBackRef.current = grouping.back;
+  const handleSelectCustomSubfolder = useCallback((shelfId: string, subfolderId: string) => {
+    if (activeCustomShelfIdRef.current !== shelfId) enterCustomShelf(shelfId);
+    if (groupingActiveRef.current) groupingBackRef.current();
+    setScope({ type: "folder", folderId: subfolderId });
+  }, [enterCustomShelf, setScope]);
+  const handleToggleCustomSubfolder = useCallback((_shelfId: string, subfolderId: string, expanded: boolean) => {
+    setFolderTreeOpen(subfolderId, expanded);
+  }, [setFolderTreeOpen]);
+  const handleCreateCustomSubfolder = useCallback((shelfId: string) => {
+    setDialog({ kind: "create", parentId: null, shelfId });
+  }, []);
+  const customShelfSubfolders = useMemo<CustomShelfSubfoldersProps | undefined>(() => {
+    if (!customSubfolderRowsByShelfId) return undefined;
     return {
-      rowsByShelfId,
-      activeSubfolderId: custom.activeCustomShelfId && scope.type === "folder" ? (currentFolder?.id ?? scope.folderId) : null,
-      onSelectSubfolder: (shelfId, subfolderId) => {
-        if (custom.activeCustomShelfId !== shelfId) custom.enterCustomShelf(shelfId);
-        if (grouping.active) grouping.back();
-        setScope({ type: "folder", folderId: subfolderId });
-      },
-      onToggleSubfolder: (_shelfId, subfolderId, expanded) => setFolderTreeOpen(subfolderId, expanded),
-      onCreateSubfolder: data.canOrganize ? (shelfId) => {
-        setDialog({ kind: "create", parentId: null, shelfId });
-      } : undefined,
+      rowsByShelfId: customSubfolderRowsByShelfId,
+      activeSubfolderId: activeCustomSubfolderId,
+      onSelectSubfolder: handleSelectCustomSubfolder,
+      onToggleSubfolder: handleToggleCustomSubfolder,
+      onCreateSubfolder: canOrganize ? handleCreateCustomSubfolder : undefined,
     };
-  }, [isPrivateSpace, custom, organization, entries, scope, currentFolder, expandedFolders, setFolderTreeOpen, grouping, setScope, data.canOrganize]);
+  }, [
+    customSubfolderRowsByShelfId,
+    activeCustomSubfolderId,
+    handleSelectCustomSubfolder,
+    handleToggleCustomSubfolder,
+    canOrganize,
+    handleCreateCustomSubfolder,
+  ]);
   useEffect(() => {
     if (scope.type === "folder" && !currentFolder) setScope({ type: "root" });
   }, [scope, currentFolder, setScope]);
@@ -472,6 +502,7 @@ export function ShelfView(props: ShelfViewProps) {
     return () => {
       unsubscribeYield();
       warmup.shelfIdleGate.cancel("shelf-sidebar-warmup");
+      sidebarMotion.cancelWarmup();
     };
   }, [compact, warmup.ready, warmup.shelfIdleGate, sidebarMotion]);
 
@@ -535,7 +566,7 @@ export function ShelfView(props: ShelfViewProps) {
           data={data}
           custom={custom}
           shelfSwitch={props.shelfSwitch}
-          libraryCount={entries.length}
+          libraryCount={isPrivateSpace ? undefined : entries.length}
           isPrivateSpace={isPrivateSpace}
           busy={busy}
           dragging={!!draggedEntry}
@@ -636,6 +667,7 @@ export function ShelfView(props: ShelfViewProps) {
           custom={custom}
           selection={selection}
           provider={provider}
+          shelfStyle={shelfStyle}
           shelfViewRef={shelfViewRef}
           virtualizer={virtualizer}
           draggedEntry={draggedEntry}
@@ -695,7 +727,7 @@ export function ShelfView(props: ShelfViewProps) {
         <ShelfVerticalScrollbar
           containerRef={shelfViewRef}
           hidden={Boolean(settingsOpen || props.returning)}
-          layoutKey={`${viewMode}|${density}|${shelfStyle}|${sidebarOpen ? "1" : "0"}|${custom.activeCustomShelfId ?? ""}|${data.items.length}|${data.visibleFolders.length}|${props.libraryState?.kind ?? "ready"}`}
+          layoutKey={`${viewMode}|${density}|${shelfStyle}|${sidebarOpen ? "1" : "0"}|${tabPick ? "1" : "0"}|${custom.activeCustomShelfId ?? ""}|${data.items.length}|${data.visibleFolders.length}|${props.libraryState?.kind ?? "ready"}`}
         />
       )}
     </div>

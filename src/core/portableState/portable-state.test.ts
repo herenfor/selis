@@ -327,7 +327,7 @@ describe("portable state parser", () => {
     const ab = mergePortableState(parsedA, parsePortableStateV3(stateB));
     const ba = mergePortableState(parsePortableStateV3(stateB), parsedA);
     expect(ab).toEqual(ba);
-    expect(ab.schemaVersion).toBe(10);
+    expect(ab.schemaVersion).toBe(12);
     expect(ab.readingActivity?.[A]?.["2026-10-12"]?.[HASH]).toEqual({
       seconds: 180,
       hours: { "21": 180 },
@@ -339,5 +339,73 @@ describe("portable state parser", () => {
     // v9 must reject readingActivity or custom shelves.
     expect(() => parsePortableStateV3({ ...stateA, schemaVersion: 9 })).toThrow(/schemaVersion 10/);
     expect(() => parsePortableStateV3({ ...stateB, schemaVersion: 9 })).toThrow(/schemaVersion 10/);
+  });
+
+  test("v12 gates custom-shelf folders/bookFolders, rejects future v13, and advances the Lamport clock", () => {
+    const shelfId = "00000000-0000-4000-8000-000000000091";
+    const folderA = "00000000-0000-4000-8000-000000000092";
+    const folderB = "00000000-0000-4000-8000-000000000093";
+    const v12State: PortableStateV3 = {
+      ...fixture(),
+      schemaVersion: 12,
+      organization: {
+        schemaVersion: 4,
+        folders: {},
+        books: {},
+        shelves: {
+          [shelfId]: {
+            name: { value: "专题", stamp: stamp(A, 4) },
+            kind: { value: "manual", stamp: stamp(A, 4) },
+            createdAtMs: 1000,
+            folders: {
+              [folderA]: {
+                name: { value: "子夹A", stamp: stamp(A, 50) },
+                parentId: { value: null, stamp: stamp(B, 75) },
+              },
+              [folderB]: {
+                name: { value: "已删夹", stamp: stamp(A, 10) },
+                deleted: stamp(B, 120),
+              },
+            },
+            bookFolders: {
+              [HASH]: { value: folderA, stamp: stamp(B, 150) },
+            },
+          },
+        },
+      },
+    };
+
+    const parsed = parsePortableStateV3(v12State);
+    expect(parsed.schemaVersion).toBe(12);
+    expect(parsed.organization.schemaVersion).toBe(4);
+    expect(maximumPortableStateReceivedCounter(parsed)).toBe(150);
+    expect(nextLocalCounter(0, maximumPortableStateReceivedCounter(parsed))).toBe(151);
+
+    // Also verify deleted and parentId stamps on shelf.folders advance the clock when highest.
+    const deletedHighest: PortableStateV3 = {
+      ...v12State,
+      organization: {
+        ...v12State.organization,
+        shelves: {
+          [shelfId]: {
+            ...v12State.organization.shelves![shelfId],
+            bookFolders: { [HASH]: { value: folderA, stamp: stamp(B, 40) } },
+          },
+        },
+      },
+    };
+    expect(maximumPortableStateReceivedCounter(deletedHighest)).toBe(120);
+
+    // Older portable schema versions (< 12) must reject custom-shelf folders/bookFolders.
+    for (const oldVer of [10, 11]) {
+      expect(() => parsePortableStateV3({ ...v12State, schemaVersion: oldVer })).toThrow(/schemaVersion 12/);
+    }
+    // Older org v3 must reject custom-shelf folders/bookFolders even inside portable v12.
+    expect(() => parsePortableStateV3({
+      ...v12State,
+      organization: { ...v12State.organization, schemaVersion: 3 },
+    })).toThrow();
+    // Future portable schemaVersion > 12 is rejected.
+    expect(() => parsePortableStateV3({ ...v12State, schemaVersion: 13 })).toThrow(/3\.\.12/);
   });
 });

@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import { animateShelfLevelTransition, useShelfCardFlip } from "../../features/shelf";
 import { ShelfVirtualGroupCard } from "../../features/shelf/ShelfVirtualGroupCard";
 import type { ShelfDropTarget } from "../../features/shelf/shelfDragController";
+import type { ShelfStyleMode } from "../../features/shelf/shelfStylePreference";
 import { cloudSyncNative } from "../../platform/cloudSyncNative";
 import { getRuntimeCapabilities } from "../../platform/runtimeCapabilities";
 import { requestCloudBookDownload } from "../cloudSync/cloudBookDownloadStore";
@@ -31,6 +32,7 @@ interface ContentProps {
   selection: ShelfSelection;
   custom: Pick<CustomShelves, "activeCustomShelf" | "leaveCustomShelf" | "setCustomShelfDialog">;
   provider: ThumbnailProvider;
+  shelfStyle: ShelfStyleMode;
   shelfViewRef: RefObject<HTMLDivElement>;
   virtualizer: ReturnType<typeof useShelfVirtualizer>;
   draggedEntry: ShelfEntry | null;
@@ -125,7 +127,7 @@ function useLevelScroll(shelfViewRef: RefObject<HTMLDivElement>, levelKey: strin
   return page;
 }
 
-export function ShelfContentStage({ shelf, data, custom, selection, provider, shelfViewRef, virtualizer, draggedEntry, dropTarget,
+export function ShelfContentStage({ shelf, data, custom, selection, provider, shelfStyle, shelfViewRef, virtualizer, draggedEntry, dropTarget,
   openMenuKey, requestMenu, onLongPress, onOpen, onOpenFolder, onToggleFavorite, spatialToolsHost, blocked, exitSpatial,
   setScope, showDialog, importHere, cloudTransferRunning, cloudOnlyCount, openSync }: ContentProps) {
   const { t } = useUiText();
@@ -146,23 +148,37 @@ export function ShelfContentStage({ shelf, data, custom, selection, provider, sh
   const geomRowStep = virtualizer.gridGeometry?.rowStep ?? 0;
   useLayoutEffect(() => {
     const grid = gridRef.current;
-    if (!grid || list || spatial) {
+    if (shelfStyle !== "ledge" || !grid || list || spatial) {
       setLedgeMetrics(null);
       return;
     }
     const measure = () => {
+      if (
+        grid.closest('[data-sidebar-animating="true"]') ||
+        levelPageRef.current?.dataset.shelfAnimating === "true"
+      ) {
+        return;
+      }
       const firstCard = grid.querySelector<HTMLElement>(".shelf-card");
       const firstCover = firstCard?.querySelector<HTMLElement>(".shelf-cover-box");
       if (!firstCard || !firstCover) {
         setLedgeMetrics(null);
         return;
       }
+      if (firstCard.dataset.shelfFlipActive === "true") return;
+      const scroller = shelfViewRef.current;
+      const rawZoom = scroller && typeof window.getComputedStyle === "function"
+        ? Number.parseFloat(window.getComputedStyle(scroller).zoom)
+        : 1;
+      const zoom = Number.isFinite(rawZoom) && rawZoom > 0 ? rawZoom : 1;
       const cardRect = firstCard.getBoundingClientRect();
       const coverRect = firstCover.getBoundingClientRect();
-      const baseline = Math.round((coverRect.bottom - cardRect.top) * 10) / 10;
+      const baseline = Math.round(((coverRect.bottom - cardRect.top) / zoom) * 10) / 10;
       const computed = window.getComputedStyle(grid);
       const gap = Number.parseFloat(computed.rowGap || computed.gap || "") || 0;
-      const rowStep = geomRowStep > 0 ? Math.round(geomRowStep * 10) / 10 : Math.round((cardRect.height + gap) * 10) / 10;
+      const rowStep = geomRowStep > 0
+        ? Math.round(geomRowStep * 10) / 10
+        : Math.round((cardRect.height / zoom + gap) * 10) / 10;
       if (baseline > 0 && rowStep > baseline) {
         setLedgeMetrics(prev => (prev && prev.rowStep === rowStep && prev.baseline === baseline ? prev : { rowStep, baseline }));
       }
@@ -174,7 +190,7 @@ export function ShelfContentStage({ shelf, data, custom, selection, provider, sh
     const firstCard = grid.querySelector<HTMLElement>(".shelf-card");
     if (firstCard) ro.observe(firstCard);
     return () => ro.disconnect();
-  }, [list, spatial, geomRowStep, renderedFolders.length, renderedItems.length]);
+  }, [shelfStyle, list, spatial, geomRowStep, renderedFolders.length, renderedItems.length, levelPageRef, shelfViewRef]);
   const gridLedgeStyle: CSSProperties | undefined = ledgeMetrics
     ? ({
         "--shelf-ledge-row-step": `${ledgeMetrics.rowStep}px`,

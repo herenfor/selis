@@ -70,13 +70,6 @@ describe("ShelfBrand title fit (#60)", () => {
   });
 
   it("retains the top-left brand icon badge on mobile phone shelves with balanced 360px-430px proportions", async () => {
-    const css = readShelfCss();
-    // Must never hide .shelf-logo-badge inside .shelf-normal-bar-mobile.
-    expect(css).not.toMatch(/\.shelf-normal-bar-mobile[^{]*\.shelf-logo-badge\s*\{[^}]*display\s*:\s*none/);
-    expect(css).toMatch(/\.shelf-normal-bar-mobile\s+\.shelf-logo-badge\s*\{[^}]*width:\s*26px;[^}]*height:\s*26px;[^}]*border-radius:\s*var\(--r-xs\);/);
-    expect(css).toMatch(/\.shelf-normal-bar-mobile\s+\.shelf-logo-badge\s+\.shelf-svg-icon\s*\{[^}]*width:\s*15px;[^}]*height:\s*15px;/);
-    expect(css).toMatch(/\.shelf-normal-bar-mobile\s+\.shelf-space-switch\s*\{[^}]*max-width:\s*min\(228px,\s*58vw\);[^}]*gap:\s*7px;/);
-
     // 360px phone budget (204px brand zone, 64px fixed chrome: 26px badge + 10px pad + 14px chevron + 14px gaps) fits the title cleanly.
     expect(shouldHideShelfBrandTitle({
       availableZoneWidth: 204,

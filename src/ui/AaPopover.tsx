@@ -402,25 +402,25 @@ export const AaPopover = React.memo(function AaPopover({
   // Sub-pages (theme editor & turn-animation picker) replace the page in place.
   const [editingThemeId, setEditingThemeId] = useState<string | null>(null);
   const [turnPickerOpen, setTurnPickerOpen] = useState(false);
-  const [themeSubpageReturn, setThemeSubpageReturn] = useState(false);
+  const [subpageReturn, setSubpageReturn] = useState(false);
   const editingIndex = editingThemeId && customThemes ? customThemes.themes.findIndex((item) => item.id === editingThemeId) : -1;
   const editingTheme = editingIndex >= 0 ? customThemes!.themes[editingIndex] : null;
   useEffect(() => {
     if (!open) {
       setEditingThemeId(null);
       setTurnPickerOpen(false);
-      setThemeSubpageReturn(false);
+      setSubpageReturn(false);
     }
   }, [open]);
   useEffect(() => {
     if (readingMode === "scroll") setTurnPickerOpen(false);
   }, [readingMode]);
   const closeThemeEditor = () => {
-    setThemeSubpageReturn(true);
+    setSubpageReturn(true);
     setEditingThemeId(null);
   };
   const closeTurnPicker = () => {
-    setThemeSubpageReturn(true);
+    setSubpageReturn(true);
     setTurnPickerOpen(false);
   };
   useDismissLayer(open && turnPickerOpen, closeTurnPicker, "overlay");
@@ -624,7 +624,7 @@ export const AaPopover = React.memo(function AaPopover({
   // One scrolling page: themes, the two sub-pages, text, layout and turning,
   // Advanced (expands in place), reset, and two quiet links.
   const body = (
-    <div className={`aa-page-body aa-main-body scrollbar-hidden${themeSubpageReturn ? " is-subpage-return" : ""}`} ref={bodyRef}>
+    <div className={`aa-page-body aa-main-body scrollbar-hidden${subpageReturn ? " is-subpage-return" : ""}`} ref={bodyRef}>
       <ThemeCards
         value={theme}
         onChange={(next) => {
@@ -719,7 +719,6 @@ export const AaPopover = React.memo(function AaPopover({
             type="button"
             className="aa-nav-row aa-turn-entry"
             onClick={() => setTurnPickerOpen(true)}
-            aria-label={`${t("aa.turnAnimation")}：${t(currentTurnOption.labelKey)}`}
           >
             <span className="aa-nav-label">{t("aa.turnAnimation")}</span>
             <span className="aa-nav-value">{t(currentTurnOption.labelKey)}</span>

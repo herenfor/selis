@@ -1,11 +1,17 @@
 import { parseHTML } from "linkedom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CurlPageMotion, PageMotionSession, desktopSettlePlan } from "./index";
-import type { CurlState } from "../../render/curlPoc/curlGeometry";
-import { CurlGL } from "../../render/curlPoc/curlGL";
+import type { CurlState } from "../../render/curl/curlGeometry";
+import { CurlGL } from "../../render/curl/curlGL";
 import type { SnapshotProvider } from "../../render/readerViewportSnapshot";
+import { interactionBusy } from "../../platform/cloudSyncActivity";
 
-function fixture(columns = 1, deferred = false, progression: "ltr" | "rtl" = "ltr") {
+function fixture(
+  columns = 1,
+  deferred = false,
+  progression: "ltr" | "rtl" = "ltr",
+  extra: { snapshotBlocked?: boolean; hasPhotoBackground?: boolean } = {},
+) {
   vi.useFakeTimers();
   const { document, window } = parseHTML('<html><head><style data-reader="theme"></style></head><body><main class="reader"><iframe></iframe></main><epub-viewer>正文</epub-viewer></body></html>');
   const iframe = document.querySelector("iframe")!;
@@ -54,11 +60,13 @@ function fixture(columns = 1, deferred = false, progression: "ltr" | "rtl" = "lt
     viewer, iframe, columnsPerScreen: columns, step: 800, progression, offsets,
     read: () => position, preview, writeRest, onFault: e => { throw e; },
     layoutKey: () => key, snapshotProvider, createRenderer,
+    snapshotBlocked: extra.snapshotBlocked,
+    hasPhotoBackground: extra.hasPhotoBackground,
   });
   const commit = vi.fn();
   const session = new PageMotionSession(driver, offsets, 1, commit, () => { throw Error("mismatch"); });
   return {
-    driver, session, preview, writeRest, renderer, snapshotProvider, bitmap, createRenderer, document, commit, animate, viewer,
+    driver, session, iframe, preview, writeRest, renderer, snapshotProvider, bitmap, createRenderer, document, commit, animate, viewer,
     gl, selection, style, rect, position: () => position,
     warm: () => vi.advanceTimersByTimeAsync(32), resolve: () => resolve(bitmap),
     canvas: () => document.querySelector("canvas"), leaf: () => document.querySelector<HTMLElement>("epub-flip-leaf"),
@@ -86,13 +94,16 @@ describe("CurlPageMotion", () => {
     expect(f.renderer.setPageTexture).toHaveBeenCalledWith(f.bitmap, expect.any(String));
     expect(f.bitmap.close).toHaveBeenCalledOnce();
     expect(f.canvas()).toBeNull();
+    expect(interactionBusy()).toBe(false);
     expect(f.session.turn(1, 1).kind).toBe("moving");
+    expect(interactionBusy()).toBe(true);
     expect(f.preview).toHaveBeenCalledWith(1600);
     expect(f.canvas()).not.toBeNull();
     await vi.advanceTimersByTimeAsync(32);
-    expect(f.renderer.render.mock.calls.at(-1)![0].angle).toBeGreaterThan(0);
+    expect(f.renderer.render.mock.calls.at(-1)![0].normal.y).toBeGreaterThan(0);
     f.driver.expediteLanding();
     await vi.advanceTimersByTimeAsync(16);
+    expect(interactionBusy()).toBe(false);
     expect(f.canvas()).toBeNull();
     expect(f.commit).toHaveBeenCalledExactlyOnceWith(2, { position: 1600 });
     await f.warm();
@@ -160,22 +171,63 @@ describe("CurlPageMotion", () => {
     f.driver.dispose();
   });
 
-  it.each(["aa-popover", "reader-toast", "mobile-reader-header is-visible", "whisper-footer is-mobile is-visible",
-    "reader-top-bar is-visible", "titlebar-reader", "overlay"])("waits for overlapping %s, but allows adjacent desktop chrome", async name => {
-    const f = fixture();
-    const chrome = f.document.createElement("div");
-    chrome.className = name;
-    if (name === "overlay") chrome.setAttribute("data-overlay-input", "true");
-    const box = { left: 0, top: 0, width: 900, height: 44 };
-    chrome.getBoundingClientRect = () => box as DOMRect;
-    f.document.body.appendChild(chrome);
+  it("pauses snapshot warmup with zero polling timers while host blocks snapshots and captures once unblocked", async () => {
+    const f = fixture(1, false, "ltr", { snapshotBlocked: true });
     f.rect.left = 1.25;
     f.rect.top = 30.5;
     await f.warm();
+    await vi.advanceTimersByTimeAsync(10_000);
     expect(f.snapshotProvider).not.toHaveBeenCalled();
-    box.height = 30.5;
-    await vi.advanceTimersByTimeAsync(200);
+    expect(vi.getTimerCount()).toBe(0);
+    f.driver.setSnapshotBlocked(false);
+    await f.warm();
+    expect(f.snapshotProvider).toHaveBeenCalledOnce();
     expect(f.snapshotProvider.mock.calls[0][0].rect).toEqual({ ...f.rect, viewportWidth: 900, viewportHeight: 1300 });
+    f.driver.dispose();
+  });
+
+  it("aborts an in-flight capture immediately when the host blocks snapshots", async () => {
+    const f = fixture(1, true);
+    await f.warm();
+    expect(f.snapshotProvider).toHaveBeenCalledOnce();
+    f.driver.setSnapshotBlocked(true);
+    expect(f.snapshotProvider.mock.calls[0][1].aborted).toBe(true);
+    f.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(f.bitmap.close).toHaveBeenCalledOnce();
+    expect(f.renderer.setPageTexture).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+    f.driver.dispose();
+  });
+
+  it("aligns the curl canvas to the letterboxed iframe box for fixed-layout books", async () => {
+    const f = fixture();
+    Object.defineProperties(f.iframe, {
+      offsetLeft: { configurable: true, value: 120 },
+      offsetTop: { configurable: true, value: 24 },
+      offsetWidth: { configurable: true, value: 600 },
+      offsetHeight: { configurable: true, value: 900 },
+    });
+    await f.warm();
+    f.driver.write(1000);
+    const canvas = f.canvas()!;
+    expect(canvas).not.toBeNull();
+    expect(canvas.style.left).toBe("120px");
+    expect(canvas.style.top).toBe("24px");
+    expect(canvas.style.width).toBe("600px");
+    expect(canvas.style.height).toBe("900px");
+    f.driver.dispose();
+  });
+
+  it("settles synchronously when remaining curl segment duration is zero without deferring an extra rAF", async () => {
+    const f = fixture();
+    await f.warm();
+    f.driver.write(1600);
+    const done = vi.fn();
+    f.driver.animateTo(1600, desktopSettlePlan(800, 800), done);
+    expect(done).toHaveBeenCalledOnce();
+    expect(f.canvas()).toBeNull();
+    expect(interactionBusy()).toBe(false);
     f.driver.dispose();
   });
 
@@ -312,7 +364,7 @@ describe("CurlPageMotion", () => {
     f.driver.dispose();
   });
 
-  it.each(["theme", "layout", "resize", "outer-scroll", "selectionchange", "highlight", "paint", "body", "annotation"])("rejects stale sheets on %s", async cause => {
+  it.each(["theme", "layout", "resize", "outer-scroll", "selectionchange", "highlight", "body", "annotation"])("rejects stale sheets on %s", async cause => {
     const f = fixture();
     await f.warm();
     if (cause === "theme") f.document.querySelector("style")!.textContent = "body { color: red }";
@@ -320,7 +372,6 @@ describe("CurlPageMotion", () => {
     else if (cause === "resize") f.resize();
     else if (cause === "outer-scroll") f.document.dispatchEvent(f.event("scroll"));
     else if (cause === "highlight") f.driver.invalidateSnapshot();
-    else if (cause === "paint") f.document.querySelector("iframe")!.style.filter = "invert(1)";
     else if (cause === "body") f.document.body.setAttribute("class", "night");
     else if (cause === "annotation") f.viewer.textContent = "更新";
     else {
@@ -365,8 +416,7 @@ describe("CurlPageMotion", () => {
   });
 
   it("does not capture a photo wallpaper and starts the ordinary Cover animation at 0 ms", async () => {
-    const f = fixture();
-    f.document.body.insertAdjacentHTML("afterbegin", '<div class="theme-bg-layer is-reader" data-bg-kind="image"></div>');
+    const f = fixture(1, false, "ltr", { hasPhotoBackground: true });
     await f.warm();
     f.session.turn(1, 1);
     expect(f.cover()).not.toBeNull();
@@ -375,6 +425,9 @@ describe("CurlPageMotion", () => {
     expect(f.commit).toHaveBeenCalledExactlyOnceWith(2, { position: 1600 });
     expect(f.createRenderer).not.toHaveBeenCalled();
     expect(f.snapshotProvider).not.toHaveBeenCalled();
+    f.driver.setHasPhotoBackground(false);
+    await f.warm();
+    expect(f.snapshotProvider).toHaveBeenCalledOnce();
     f.driver.dispose();
   });
 
@@ -427,7 +480,7 @@ describe("CurlPageMotion", () => {
   it.each(["oversized", "upload", "rejected", "WebGL unavailable"])("rejects a bad warmup (%s) and never waits on input", async failure => {
     const f = fixture();
     if (failure === "oversized") Object.assign(f.bitmap, { width: 1200, height: 1200 });
-    if (failure === "upload") f.gl.getError = () => 1;
+    if (failure === "upload") f.gl.texImage2D.mockImplementationOnce(() => { throw new Error("upload failed"); });
     if (failure === "rejected") f.snapshotProvider.mockRejectedValueOnce(Error());
     if (failure === "WebGL unavailable") f.createRenderer.mockImplementation(() => { throw Error(); });
     await f.warm();

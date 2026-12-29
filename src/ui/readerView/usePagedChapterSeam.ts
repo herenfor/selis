@@ -45,6 +45,7 @@ export interface PagedChapterSeamContext {
   readonly refreshRibbonsRef: MutableRefObject<() => void>;
   readonly markRibbonMotion: (settleMs?: number) => void;
   readonly syncVisualPaintDegraded: (busy?: boolean) => void;
+  readonly syncSnapshotBlocked?: () => void;
   readonly isActiveSlot: ActivePaginatorChecker;
   readonly resolvedTurnAnimation: () => TurnAnimation;
   readonly backgroundHeld: () => boolean;
@@ -72,7 +73,7 @@ export function createPagedChapterSeamController(ctx: PagedChapterSeamContext) {
     if (!current || !p || !ctx.isActiveSlot(current) || current.spineIndex === null || !current.ready ||
       current.state.status !== "ready" || !p.pageMotionIdle) return null;
     if (direction === 1 ? p.currentPage < p.pageCount - 1 : p.currentPage > 0) return null;
-    // 覆盖与章内共用 View Transition 驱动；驱动不可用时章内已退化为淡入，章边不单独做覆盖。
+    // 覆盖/翻页/卷页与章内共用合成层驱动；驱动不可用时章内已退化为淡入，章边不单独做覆盖。
     if (isOverlayMotion(mode) && !p.pageMotionAvailable) return null;
     return current;
   };
@@ -150,12 +151,14 @@ export function createPagedChapterSeamController(ctx: PagedChapterSeamContext) {
       entry.external?.cancel();
       ctx.idleGate.endHold(ctx.seamHoldKey);
       ctx.syncVisualPaintDegraded();
+      ctx.syncSnapshotBlocked?.();
       return;
     }
     entry.seam.dispose();
     ctx.chapterTrack.release(entry.track, ctx.activeSlotRef.current);
     ctx.idleGate.endHold(ctx.seamHoldKey);
     ctx.syncVisualPaintDegraded();
+    ctx.syncSnapshotBlocked?.();
   };
 
   /** 外部意图（显式定位、暂停输入、退出）取消联动与待补的那一次翻页。 */
@@ -230,6 +233,7 @@ export function createPagedChapterSeamController(ctx: PagedChapterSeamContext) {
         seam: external.seam, slot: null, track: [], origin: 0, external, targetIndex: external.targetIndex,
         landed: false, landedWatchdog: null, drag: null, pending: null,
       };
+      ctx.syncSnapshotBlocked?.();
       ctx.markRibbonMotion(1200);
       return external.seam;
     }
@@ -278,6 +282,7 @@ export function createPagedChapterSeamController(ctx: PagedChapterSeamContext) {
       seam, slot, track: track.slots, origin: track.origin, external: null, targetIndex: slot.spineIndex,
       landed: false, landedWatchdog: null, drag: null, pending: null,
     };
+    ctx.syncSnapshotBlocked?.();
     ctx.markRibbonMotion(1200);
     return seam;
   };

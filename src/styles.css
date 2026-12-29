@@ -311,22 +311,6 @@ select option {
   text-overflow: ellipsis;
 }
 
-/* 文件夹弹窗盖在遮罩之上：拖入时给弹窗描边，说明会导入到这里。 */
-.app.drag-active .shelf-folder-modal {
-  outline: 3px dashed var(--accent);
-  outline-offset: 4px;
-}
-
-.chevron-open {
-  transform: rotate(180deg);
-}
-
-.toc-disabled-icon {
-  margin-left: 6px;
-  color: var(--muted);
-  opacity: 0.85;
-}
-
 .tb-btn {
   display: inline-flex;
   align-items: center;
@@ -372,13 +356,6 @@ select option {
   border-radius: var(--r-sm);
 }
 
-.tb-btn-text {
-  display: inline-block;
-  font-size: var(--fs-body);
-  font-weight: 500;
-  line-height: 1;
-}
-
 /* ---- 主区域 ---- */
 .main {
   display: flex;
@@ -421,12 +398,6 @@ select option {
   cursor: pointer;
 }
 
-.drop-hint {
-  border: 2px dashed var(--panel-border);
-  border-radius: var(--r-md);
-  padding: 28px 44px;
-}
-
 /* ---- 书架 ---- */
 .shelf-stack {
   position: relative;
@@ -456,191 +427,15 @@ select option {
   opacity: 0.75;
 }
 
-.shelf-head {
-  position: sticky;
-  top: 0;
-  z-index: 10;
-  margin: 0 -20px 20px;
-  padding: 12px 24px;
-  background: color-mix(in srgb, var(--bg) 92%, transparent);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border-bottom: var(--hairline) solid var(--shelf-card-border);
-  transition: background-color 0.2s ease, border-color 0.2s ease;
-}
-
-.shelf-normal-bar,
-.shelf-selection-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  width: 100%;
-  flex-wrap: wrap;
-}
-
-.shelf-brand-zone {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex: none;
-}
-
-.shelf-brand-identity {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.shelf-brand-icon-wrap {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  border-radius: var(--r-sm);
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
-  color: var(--accent);
-}
-
 .shelf-logo-svg {
   width: 16px;
   height: 16px;
 }
 
-.shelf-title {
-  font-size: var(--fs-title);
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  color: var(--fg);
-}
-
-.shelf-count-chip {
-  padding: 2px 7px;
-  border-radius: var(--r-full);
-  background: color-mix(in srgb, var(--fg) 6%, transparent);
-  color: var(--muted);
-  font-size: var(--fs-caption);
-  font-weight: 500;
-}
-
-.shelf-tools-zone {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-/* 顶部即时搜索胶囊：低调、清爽、不喧宾夺主 */
-.shelf-quick-search {
-  position: relative;
-  display: flex;
-  align-items: center;
-  width: 220px;
-  height: 32px;
-  border-radius: var(--r-sm);
-  background: var(--shelf-input-bg);
-  border: 1px solid var(--shelf-card-border);
-  transition: border-color 0.15s ease, background-color 0.15s ease, width 0.2s ease;
-}
-
-.shelf-quick-search:focus-within {
-  width: 260px;
-  border-color: var(--accent);
-  background: var(--bg);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent);
-}
-
-.shelf-quick-search-icon {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  color: var(--muted);
-  pointer-events: none;
-}
-
-.shelf-quick-search-icon .shelf-svg-icon {
-  width: 14px;
-  height: 14px;
-}
-
-.shelf-quick-search-input {
-  flex: 1;
-  min-width: 0;
-  height: 100%;
-  padding: 0 28px 0 0;
-  border: none;
-  background: transparent;
-  color: var(--fg);
-  font-size: var(--fs-caption);
-  outline: none;
-}
-
-.shelf-quick-search-input::placeholder {
-  color: var(--muted);
-  opacity: 0.8;
-}
-
-.shelf-quick-search-clear {
-  position: absolute;
-  right: 6px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  border: none;
-  border-radius: 50%;
-  background: transparent;
-  color: var(--muted);
-  cursor: pointer;
-  padding: 0;
-}
-
-@media (hover: hover) {
-  .shelf-quick-search-clear:hover {
-    background: color-mix(in srgb, var(--fg) 10%, transparent);
-    color: var(--fg);
-  }
-}
-
-.shelf-quick-search-clear .shelf-svg-icon {
-  width: 12px;
-  height: 12px;
-}
-
-/* 顶部操作条模式切换动效 */
-.shelf-normal-bar,
-.shelf-selection-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  width: 100%;
-  flex-wrap: wrap;
-  animation: shelf-bar-enter 0.18s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-
-@keyframes shelf-bar-enter {
-  from {
-    opacity: 0;
-    transform: translateY(-4px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-/* 顶部与管理操作按钮统一设计语言：32px 高度、8px 现代微圆角、统一字体与内边距 */
-.shelf-manage-btn,
-.shelf-import-btn,
+/* 弹窗与批选按钮统一设计语言：32px 高度、8px 微圆角、统一字体与内边距 */
 .shelf-confirm-primary,
 .shelf-selection-toggle-all,
 .shelf-selection-cancel,
-.shelf-action-folder,
 .shelf-selection-delete {
   display: inline-flex;
   align-items: center;
@@ -663,10 +458,7 @@ select option {
   will-change: transform;
 }
 
-.shelf-manage-btn > span,
-.shelf-import-btn > span,
 .shelf-confirm-primary > span,
-.shelf-action-folder > span,
 .shelf-selection-delete > span,
 .shelf-selection-toggle-all > span,
 .shelf-selection-cancel > span {
@@ -675,10 +467,7 @@ select option {
   line-height: 1;
 }
 
-.shelf-manage-btn .shelf-svg-icon,
-.shelf-import-btn .shelf-svg-icon,
 .shelf-confirm-primary .shelf-svg-icon,
-.shelf-action-folder .shelf-svg-icon,
 .shelf-selection-delete .shelf-svg-icon {
   display: block;
   width: 15px;
@@ -686,43 +475,29 @@ select option {
   flex-shrink: 0;
 }
 
-/* 次要/功能按钮统一质感（管理、全选、取消、文件夹） */
-.shelf-manage-btn,
+/* 次要/功能按钮统一质感（全选、取消） */
 .shelf-selection-toggle-all,
-.shelf-selection-cancel,
-.shelf-action-folder {
+.shelf-selection-cancel {
   border: 1px solid var(--shelf-card-border);
   background: var(--shelf-input-bg);
   color: var(--fg);
 }
 
 @media (hover: hover) {
-  .shelf-manage-btn:hover:not(:disabled),
   .shelf-selection-toggle-all:hover:not(:disabled),
-  .shelf-selection-cancel:hover:not(:disabled),
-  .shelf-action-folder:hover:not(:disabled) {
+  .shelf-selection-cancel:hover:not(:disabled) {
     background: var(--btn-hover);
     border-color: color-mix(in srgb, var(--accent) 30%, var(--shelf-card-border));
   }
 }
 
-.shelf-manage-btn:active:not(:disabled),
 .shelf-selection-toggle-all:active:not(:disabled),
-.shelf-selection-cancel:active:not(:disabled),
-.shelf-action-folder:active:not(:disabled) {
+.shelf-selection-cancel:active:not(:disabled) {
   transform: translateY(0.5px) scale(0.98);
   box-shadow: none;
 }
 
-@media (hover: hover) {
-  .shelf-manage-btn:hover:not(:disabled) .shelf-svg-icon {
-    transform: scale(1.08);
-    transition: transform 0.15s ease;
-  }
-}
-
-/* 主要行动与确认按钮（导入书籍、创建/重命名/移动确认）：主题色实心强调，与全局设计语言保持统一 */
-.shelf-import-btn,
+/* 主要确认按钮（创建/重命名/移动确认）：主题色实心强调，与全局设计语言保持统一 */
 .shelf-confirm-primary {
   border: 1px solid var(--accent);
   background: var(--accent);
@@ -731,14 +506,12 @@ select option {
 }
 
 @media (hover: hover) {
-  .shelf-import-btn:hover:not(:disabled),
   .shelf-confirm-primary:hover:not(:disabled) {
     background: color-mix(in srgb, var(--accent) 88%, #000);
     border-color: color-mix(in srgb, var(--accent) 88%, #000);
   }
 }
 
-.shelf-import-btn:active:not(:disabled),
 .shelf-confirm-primary:active:not(:disabled) {
   transform: translateY(0.5px) scale(0.98);
   box-shadow: none;
@@ -752,16 +525,6 @@ select option {
   cursor: not-allowed;
   transform: none;
   box-shadow: none;
-}
-
-.shelf-import-btn .shelf-svg-icon {
-  transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-@media (hover: hover) {
-  .shelf-import-btn:hover:not(:disabled) .shelf-svg-icon {
-    transform: rotate(90deg) scale(1.1);
-  }
 }
 
 /* 危险动作按钮（批量删除） */
@@ -817,78 +580,9 @@ select option {
   color: var(--accent);
 }
 
-.shelf-menu-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  margin-right: 2px;
-  padding: 0;
-  border: 1px solid var(--shelf-card-border);
-  border-radius: var(--r-sm);
-  background: var(--shelf-input-bg);
-  color: var(--fg);
-  cursor: pointer;
-  outline: none;
-  transition: transform 0.14s cubic-bezier(0.16, 1, 0.3, 1),
-              border-color 0.14s ease,
-              background-color 0.14s ease,
-              box-shadow 0.14s ease;
-  will-change: transform;
-}
-
-.shelf-menu-btn.open {
-  border-color: color-mix(in srgb, var(--accent) 30%, var(--shelf-card-border));
-  background: var(--btn-hover);
-}
-
-@media (hover: hover) {
-  .shelf-menu-btn:hover:not(:disabled) {
-    border-color: color-mix(in srgb, var(--accent) 30%, var(--shelf-card-border));
-    background: var(--btn-hover);
-  }
-}
-
-.shelf-menu-btn:active:not(:disabled) {
-  transform: translateY(0.5px) scale(0.97);
-  box-shadow: none;
-}
-
-.shelf-menu-btn:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-.shelf-menu-btn:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-  transform: none;
-  box-shadow: none;
-}
-
-.shelf-title-block {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex: none;
-}
-
-/* 书架二级菜单：抽屉只在打开时挂载，避免隐藏时为筛选选项创建大量 DOM。 */
-
-/* =========================================================================
- * 抽屉自闭环即时搜索结果直达列表（Command Palette / Spotlight 风格）
- * ========================================================================= */
-
-.shelf-body-search { min-width: 0; }
 .search-concurrency-select-wrap {
   width: auto;
   min-width: 140px;
-}
-
-.shelf-filter-clear:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
 }
 
 .shelf-filter-search {
@@ -908,31 +602,13 @@ select option {
   border-color: var(--accent);
 }
 
-.shelf-filter-empty,
-.shelf-filter-limit {
+.shelf-filter-empty {
   padding: 6px 4px;
   color: var(--muted);
   font-size: var(--fs-caption);
 }
 
-.shelf-filter-limit {
-  border-top: 1px dashed var(--panel-border);
-}
-
-.shelf-filter-clear {
-  margin: 8px 8px 0;
-  padding: 5px 0;
-  border: 0;
-  background: transparent;
-  color: var(--accent);
-  font: inherit;
-  font-size: var(--fs-caption);
-  cursor: pointer;
-}
-
 @media (prefers-reduced-motion: reduce) {
-  
-  .shelf-menu-btn,
   .shelf-cover-box {
     animation: none;
     transition: none;
@@ -942,39 +618,6 @@ select option {
   .shelf-card:has(> .shelf-card-primary:focus-visible) .shelf-cover-box {
     transform: none;
   }
-}
-
-.shelf-title {
-  font-size: var(--fs-title);
-  font-weight: 700;
-  letter-spacing: 1px;
-}
-
-.shelf-count {
-  color: var(--muted);
-  font-size: var(--fs-caption);
-}
-
-.shelf-controls {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.shelf-search {
-  width: 220px;
-  padding: 7px 12px;
-  border: 1px solid var(--panel-border);
-  border-radius: var(--r-full);
-  background: var(--panel-bg);
-  color: var(--fg);
-  font-size: var(--fs-body);
-  outline: none;
-}
-
-.shelf-search:focus {
-  border-color: var(--accent);
 }
 
 /* 书架自定义下拉：胶囊按钮 + 圆角浮层，完全跟随主题 */
@@ -1169,22 +812,6 @@ select option {
   height: 12px;
 }
 
-.shelf-import {
-  font-weight: 600;
-}
-
-.shelf-batch-btn {
-  color: var(--error);
-  border: 1px solid color-mix(in srgb, var(--error) 40%, transparent);
-  background: color-mix(in srgb, var(--error) 10%, var(--panel-bg));
-}
-
-@media (hover: hover) {
-  .shelf-batch-btn:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--error) 20%, var(--panel-bg));
-  }
-}
-
 /* =========================================================================
  * 现代极简书架：网格、卡片、徽标、内嵌进度与操作浮层
  * ========================================================================= */
@@ -1279,7 +906,7 @@ select option {
   outline-offset: 3px;
 }
 
-/* 封面封套：标准 128:188 开本比，极简 1px 细边框，轻微内敛阴影 */
+/* 封面封套：标准 128:188 开本比（悬停微抬与实体书脊投影由 shelfCardsAndTable.css 统一维护） */
 .shelf-cover-box {
   position: relative;
   width: 100%;
@@ -1289,21 +916,7 @@ select option {
   border-radius: var(--r-sm);
   overflow: hidden;
   box-shadow: var(--shelf-card-shadow);
-  transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.18s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.18s ease;
-}
-
-@media (hover: hover) {
-  :where(.shelf-view:not([data-input="touch"])) .shelf-card:hover .shelf-cover-box {
-    transform: translateY(-4px);
-    box-shadow: var(--shelf-card-hover-shadow);
-    border-color: color-mix(in srgb, var(--accent) 32%, var(--shelf-card-border));
-  }
-}
-
-.shelf-card:has(> .shelf-card-primary:focus-visible) .shelf-cover-box {
-  transform: translateY(-4px);
-  box-shadow: var(--shelf-card-hover-shadow);
-  border-color: color-mix(in srgb, var(--accent) 32%, var(--shelf-card-border));
+  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s ease;
 }
 
 .shelf-cover {
@@ -1620,40 +1233,6 @@ select option {
 
 .shelf-time {
   color: var(--muted);
-}
-
-/* 预留：文件夹路径面包屑导航 */
-.shelf-breadcrumb {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 14px;
-  font-size: var(--fs-caption);
-  color: var(--muted);
-}
-
-.shelf-breadcrumb-item {
-  border: none;
-  background: transparent;
-  color: var(--accent);
-  cursor: pointer;
-  padding: 2px 4px;
-  border-radius: var(--r-xs);
-}
-
-@media (hover: hover) {
-  .shelf-breadcrumb-item:hover {
-    background: var(--btn-hover);
-  }
-}
-
-.shelf-breadcrumb-sep {
-  opacity: 0.4;
-}
-
-.shelf-breadcrumb-current {
-  color: var(--fg);
-  font-weight: 500;
 }
 
 /* 空状态界面：精细 SVG 插画 + 温和提示 */
@@ -1998,8 +1577,7 @@ select option {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .app-busy-spinner,
-  .reader-load-feedback-spinner {
+  .app-busy-spinner {
     animation: none;
   }
 }
@@ -2044,91 +1622,8 @@ select option {
 .startup-failure code { display: block; max-width: 720px; padding: 10px 12px; overflow-wrap: anywhere; color: var(--error); background: var(--panel-bg); border: 1px solid var(--panel-border); border-radius: var(--r-sm); white-space: pre-wrap; }
 
 /* =========================================================================
- * 收藏与文件夹模块样式（双端一致、触控安全）
+ * 收藏与文件夹卡片样式（双端一致、触控安全）
  * ========================================================================= */
-
-.shelf-scope-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 4px 12px;
-  margin-bottom: 8px;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.shelf-scope-bar::-webkit-scrollbar {
-  display: none;
-}
-
-.shelf-scope-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 14px;
-  border-radius: var(--r-xl);
-  font-size: var(--fs-body);
-  font-weight: 500;
-  border: 1px solid var(--panel-border);
-  background: var(--btn-tint);
-  color: var(--fg);
-  cursor: pointer;
-  white-space: nowrap;
-  min-height: 36px;
-  transition: all 0.15s ease;
-}
-
-@media (hover: hover) {
-  .shelf-scope-item:hover {
-    background: var(--btn-hover);
-    border-color: var(--accent);
-  }
-}
-
-.shelf-scope-item.active {
-  background: var(--accent);
-  color: #ffffff;
-  border-color: var(--accent);
-}
-
-.shelf-scope-badge {
-  font-size: var(--fs-caption);
-  padding: 1px 6px;
-  border-radius: var(--r-md);
-  background: rgba(0, 0, 0, 0.12);
-}
-
-.shelf-scope-item.active .shelf-scope-badge {
-  background: rgba(255, 255, 255, 0.25);
-}
-
-.shelf-scope-spacer {
-  flex: 1;
-}
-
-.shelf-new-folder-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 14px;
-  border-radius: var(--r-xl);
-  font-size: var(--fs-caption);
-  font-weight: 500;
-  border: 1px solid var(--panel-border);
-  background: var(--btn-tint);
-  color: var(--fg);
-  cursor: pointer;
-  white-space: nowrap;
-  min-height: 36px;
-  transition: all 0.15s ease;
-}
-
-@media (hover: hover) {
-  .shelf-new-folder-btn:hover:not(:disabled) {
-    background: var(--btn-hover);
-    border-color: var(--accent);
-  }
-}
 
 /* 文件夹卡片与拼图 */
 .shelf-folder-card {
@@ -2146,20 +1641,7 @@ select option {
   border-radius: 0;
   overflow: visible;
   box-shadow: none !important;
-  transition: transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
-  will-change: transform;
-}
-
-@media (hover: hover) {
-  :where(.shelf-view:not([data-input="touch"])) .shelf-folder-card:hover .shelf-folder-face {
-    box-shadow: var(--shelf-card-hover-shadow);
-    border-color: color-mix(in srgb, var(--accent) 32%, var(--shelf-card-border));
-  }
-}
-
-.shelf-folder-card:has(> .shelf-card-primary:focus-visible) .shelf-folder-face {
-  box-shadow: var(--shelf-card-hover-shadow);
-  border-color: color-mix(in srgb, var(--accent) 32%, var(--shelf-card-border));
+  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .shelf-folder-card.selected .shelf-folder-cover-box {
@@ -2321,105 +1803,6 @@ select option {
   :where(.shelf-view:not([data-input="touch"])) .shelf-card-star-btn:hover {
     transform: scale(1.1);
     background: rgba(0, 0, 0, 0.7);
-  }
-}
-
-.shelf-action-fav {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 12px;
-  border-radius: var(--r-sm);
-  border: 1px solid var(--panel-border);
-  background: var(--btn-tint);
-  color: var(--fg);
-  font-size: var(--fs-body);
-  cursor: pointer;
-  min-height: 36px;
-  transition: all 0.15s ease;
-}
-
-@media (hover: hover) {
-  .shelf-action-fav:hover:not(:disabled) {
-    background: var(--btn-hover);
-    border-color: var(--accent);
-  }
-}
-
-/* 文件夹面包屑与动作栏 */
-.shelf-breadcrumb {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 4px 14px;
-  margin-bottom: 8px;
-  font-size: var(--fs-body);
-}
-
-.shelf-breadcrumb-item {
-  border: none;
-  background: transparent;
-  color: var(--accent);
-  cursor: pointer;
-  padding: 4px 8px;
-  border-radius: var(--r-sm);
-  font-weight: 500;
-}
-
-@media (hover: hover) {
-  .shelf-breadcrumb-item:hover {
-    background: var(--btn-hover);
-  }
-}
-
-.shelf-breadcrumb-sep {
-  color: var(--muted);
-  font-size: var(--fs-caption);
-}
-
-.shelf-breadcrumb-current {
-  font-weight: 600;
-  color: var(--fg);
-}
-
-.shelf-breadcrumb-count {
-  color: var(--muted);
-  font-size: var(--fs-caption);
-}
-
-.shelf-folder-actions {
-  margin-left: auto;
-  display: flex;
-  gap: 8px;
-}
-
-.shelf-folder-action-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 10px;
-  border-radius: var(--r-sm);
-  font-size: var(--fs-caption);
-  border: 1px solid var(--panel-border);
-  background: var(--btn-tint);
-  color: var(--fg);
-  cursor: pointer;
-  min-height: 32px;
-}
-
-@media (hover: hover) {
-  .shelf-folder-action-btn:hover {
-    background: var(--btn-hover);
-  }
-}
-
-.shelf-folder-action-btn.danger {
-  color: var(--error, #e53e3e);
-}
-
-@media (hover: hover) {
-  .shelf-folder-action-btn.danger:hover {
-    background: color-mix(in srgb, var(--error, #e53e3e) 15%, transparent);
   }
 }
 
@@ -2793,13 +2176,6 @@ select option {
   font-size: var(--fs-caption);
 }
 
-.shelf-section-title {
-  font-size: var(--fs-body);
-  font-weight: 600;
-  color: var(--muted);
-  margin: 20px 0 12px;
-}
-
 /* =========================================================================
  * 移动端/桌面长按拖拽交互样式（手机风格合并为文件夹与放入文件夹）
  * ========================================================================= */
@@ -2865,208 +2241,6 @@ select option {
   to { opacity: 1; }
 }
 
-/* =========================================================================
- * 手机拟物居中文件夹弹窗（Folder Modal）与开合动效
- * ========================================================================= */
-
-.shelf-folder-modal-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: var(--z-ui-system);
-  background: rgba(15, 23, 42, 0.45);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: calc(24px + var(--safe-top)) calc(24px + env(safe-area-inset-right, 0px)) calc(24px + var(--safe-bottom)) calc(24px + env(safe-area-inset-left, 0px));
-  animation: var(--scrim-enter);
-}
-
-.shelf-folder-modal-backdrop.closing {
-  animation: var(--scrim-exit);
-  pointer-events: none;
-}
-
-.shelf-folder-modal {
-  position: relative;
-  width: 100%;
-  max-width: 680px;
-  max-height: 82vh;
-  background: var(--panel-bg);
-  border: var(--hairline) solid var(--panel-border, rgba(0, 0, 0, 0.1));
-  border-radius: var(--r-xl);
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.28);
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-  animation: var(--dialog-enter);
-  transform-origin: center center;
-}
-
-.shelf-folder-modal::-webkit-scrollbar {
-  display: none;
-  width: 0;
-  height: 0;
-}
-
-.shelf-folder-modal-backdrop.closing .shelf-folder-modal {
-  animation: var(--dialog-exit);
-}
-
-.shelf-folder-modal-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 16px 20px;
-  border-bottom: var(--hairline) solid var(--panel-border, rgba(0, 0, 0, 0.08));
-  gap: 12px;
-  user-select: none;
-}
-
-.shelf-folder-modal-title-box {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.shelf-folder-modal-title-box .shelf-svg-icon {
-  width: 18px;
-  height: 18px;
-  color: var(--accent);
-  flex-shrink: 0;
-}
-
-.shelf-folder-modal-title {
-  flex: 1;
-  min-width: 0;
-  font-size: var(--fs-title);
-  font-weight: 600;
-  color: var(--fg);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.shelf-folder-modal-count {
-  font-size: var(--fs-caption);
-  font-weight: 500;
-  color: var(--muted);
-  background: var(--btn-hover, rgba(128, 128, 128, 0.12));
-  padding: 2px 8px;
-  border-radius: var(--r-full);
-  flex-shrink: 0;
-}
-
-.shelf-folder-modal-sort {
-  flex-shrink: 0;
-}
-
-.shelf-folder-modal-sort .shelf-select-btn {
-  min-width: 96px;
-}
-
-.shelf-folder-modal-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-}
-
-.shelf-folder-modal-action-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  border-radius: var(--r-sm);
-  border: none;
-  background: transparent;
-  color: var(--fg);
-  cursor: pointer;
-  transition: background 0.12s ease;
-}
-
-@media (hover: hover) {
-  .shelf-folder-modal-action-btn:hover {
-    background: var(--btn-hover, rgba(128, 128, 128, 0.14));
-  }
-}
-
-.shelf-folder-modal-action-btn.danger {
-  color: var(--error, #ef4444);
-}
-
-@media (hover: hover) {
-  .shelf-folder-modal-action-btn.danger:hover {
-    background: color-mix(in srgb, var(--error, #ef4444) 15%, transparent);
-  }
-}
-
-.app[data-mobile-chrome="true"] .shelf-folder-modal-action-btn {
-  min-width: 48px;
-  min-height: 48px;
-}
-
-/* 手机端文件夹弹窗：标题、本数、更多、关闭同一行；长名两行内截断，动作收进更多面板。 */
-.app[data-mobile-chrome="true"][data-layout="compact"] .shelf-folder-modal-head {
-  padding: 4px 4px 4px 20px;
-  gap: 4px;
-}
-
-.app[data-mobile-chrome="true"][data-layout="compact"] .shelf-folder-modal-title {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-
-.app[data-mobile-chrome="true"][data-layout="compact"] .shelf-folder-modal-actions {
-  gap: 0;
-}
-
-/* 手机一行放不下排序：换到标题下方单独一行，标题仍占满首行。 */
-.app[data-mobile-chrome="true"][data-layout="compact"] .shelf-folder-modal-head {
-  flex-wrap: wrap;
-  row-gap: 0;
-}
-
-.app[data-mobile-chrome="true"][data-layout="compact"] .shelf-folder-modal-sort {
-  order: 1;
-  flex-basis: 100%;
-  padding-bottom: 10px;
-}
-
-.shelf-folder-modal-body {
-  padding: 20px;
-  overflow-y: auto;
-  min-height: 180px;
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-}
-
-.shelf-folder-modal-body::-webkit-scrollbar {
-  display: none;
-  width: 0;
-  height: 0;
-}
-
-.shelf-folder-modal-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  min-height: 160px;
-  color: var(--muted);
-  font-size: var(--fs-body);
-  text-align: center;
-}
-
 /* ---- 第三步：手机/平板外壳安全区只扣一次；覆盖工具栏不进入 EPUB 几何 ---- */
 .app[data-mobile-reader="true"] {
   --mobile-reader-topbar: 56px;
@@ -3092,11 +2266,6 @@ select option {
   /* 安卓 WebView 不支持 scrollbar-width，滑动时右缘会冒出滚动条：滚动区向右多伸 16px，
    * 让滚动条落在屏幕外（内容位置不变，右侧多出的内边距正好抵消）。 */
   margin-right: -16px;
-}
-
-.app[data-mobile-chrome="true"] .shelf-head {
-  margin: 0 -12px 14px;
-  padding: 10px 12px;
 }
 
 /* 三档密度在触摸端必须拉开差距：平板按最小卡宽自动排（横屏约 6/8/10 列，竖屏约 4/5/6 列），
@@ -3570,18 +2739,6 @@ select option {
   display: none;
 }
 
-/* 触摸书架顶部按钮至少 44px，紧凑密度也不缩回小命中区。 */
-.app[data-touch-ui="true"] .shelf-btn-primary,
-.app[data-touch-ui="true"] .shelf-btn-secondary,
-.app[data-touch-ui="true"] .shelf-manage-toggle-btn,
-.app[data-touch-ui="true"] .shelf-view-toggle-btn,
-.app[data-touch-ui="true"] .shelf-icon-btn-zen,
-.app[data-touch-ui="true"] .shelf-selection-cancel,
-.app[data-touch-ui="true"] .shelf-selection-delete,
-.app[data-touch-ui="true"] .shelf-selection-toggle-all {
-  min-height: 44px;
-}
-
 .app[data-touch-ui="true"] .shelf-card-more-btn {
   width: 48px;
   height: 48px;
@@ -3661,58 +2818,6 @@ select option {
   height: 15px;
 }
 
-.app[data-touch-ui="true"] .shelf-btn-primary,
-.app[data-touch-ui="true"] .shelf-manage-toggle-btn,
-.app[data-touch-ui="true"] .shelf-selection-cancel,
-.app[data-touch-ui="true"] .shelf-selection-delete,
-.app[data-touch-ui="true"] .shelf-selection-toggle-all,
-.app[data-touch-ui="true"] .shelf-action-fav,
-.app[data-touch-ui="true"] .shelf-action-folder {
-  min-height: 48px;
-}
-
-.app[data-touch-ui="true"] .shelf-action-fav,
-.app[data-touch-ui="true"] .shelf-action-folder {
-  height: 48px;
-  box-sizing: border-box;
-}
-
-.app[data-touch-ui="true"] .shelf-view-toggle-group {
-  height: auto;
-  min-height: 48px;
-  padding: 2px;
-}
-
-.app[data-touch-ui="true"] .shelf-view-toggle-btn {
-  width: 48px;
-  height: 48px;
-  min-width: 48px;
-  min-height: 48px;
-}
-
-.app[data-touch-ui="true"] .shelf-icon-btn-zen {
-  width: 48px;
-  height: 48px;
-  min-width: 48px;
-  min-height: 48px;
-}
-
-.app[data-touch-ui="true"] .shelf-capsule-tabs {
-  height: auto;
-  min-height: 48px;
-}
-
-.app[data-touch-ui="true"] .shelf-capsule-tab {
-  height: auto;
-  min-height: 48px;
-  padding: 0 14px;
-}
-
-.shelf-capsule-count {
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
 .app[data-touch-ui="true"] .shelf-select-wrap {
   min-height: 48px;
 }
@@ -3721,46 +2826,6 @@ select option {
   height: auto;
   min-height: 48px;
 }
-
-.app[data-touch-ui="true"] .shelf-resume-toggle-btn {
-  width: 48px;
-  height: 48px;
-  min-width: 48px;
-  min-height: 48px;
-}
-
-.app[data-touch-ui="true"] .shelf-folder-dropdown-btn {
-  height: auto;
-  min-height: 48px;
-}
-
-.app[data-touch-ui="true"] .shelf-folder-menu-item,
-.app[data-touch-ui="true"] .shelf-folder-menu-new-btn {
-  min-height: 48px;
-  box-sizing: border-box;
-  padding: 10px 14px;
-}
-
-.app[data-touch-ui="true"] .shelf-sort-select-zen {
-  height: auto;
-  min-height: 48px;
-}
-
-.app[data-touch-ui="true"] .shelf-folder-action-btn {
-  min-height: 48px;
-  height: auto;
-}
-
-.app[data-touch-ui="true"] .shelf-folder-active-exit {
-  width: 48px;
-  height: 48px;
-  min-width: 48px;
-  min-height: 48px;
-}
-
-/* 平板宽屏模式限制 drawer 宽度，避免在宽屏下拉伸铺满整个屏幕 */
-
-/* 抽屉搜索模式、数据与管理动作及全选折叠按钮补齐 48px 触摸尺寸 */
 
 /* 共享书架菜单宿主：放在 .app 内，继承主题与移动选择器 */
 .shelf-menu-portal-host {

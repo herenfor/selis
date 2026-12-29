@@ -3,7 +3,6 @@ import type { ShelfDropTarget } from "../../features/shelf/shelfDragController";
 import { SidebarIndicatorMotionController } from "../../features/shelf/sidebarIndicatorMotion";
 import type { ShelfScope } from "../libraryOrganization";
 import { useUiText } from "../localization/UiLanguageProvider";
-import { uiMotionReduced } from "../motionPreference";
 import { useDismissLayer } from "../useDismissLayer";
 import type { ShelfSwitchProps } from "./chrome";
 import { BookLogoIcon, ChevronDownIcon, EditIcon, FolderIcon, LockIcon, PlusIcon, SettingsIcon } from "./icons";
@@ -12,7 +11,7 @@ import type { CustomShelves } from "./types";
 import type { ShelfData } from "./useShelfDataProjection";
 import "./shelfSidebar.css";
 
-/** 预留给后续自定义书架子文件夹树的行数据结构。 */
+/** 自定义书架子文件夹树的行数据结构。 */
 export interface CustomShelfSubfolderItem {
   readonly id: string;
   readonly name: string;
@@ -22,7 +21,7 @@ export interface CustomShelfSubfolderItem {
   readonly expanded?: boolean;
 }
 
-/** 预留给后续自定义书架子文件夹树的可选扩展接口（完全向后兼容）。 */
+/** 自定义书架子文件夹树的配置与回调接口。 */
 export interface CustomShelfSubfoldersProps {
   readonly rowsByShelfId?: ReadonlyMap<string, readonly CustomShelfSubfolderItem[]>;
   readonly activeSubfolderId?: string | null;
@@ -40,7 +39,7 @@ export interface ShelfSidebarProps {
   data: ShelfData;
   custom: CustomShelves;
   shelfSwitch?: ShelfSwitchProps;
-  libraryCount: number;
+  libraryCount?: number;
   isPrivateSpace: boolean;
   busy: boolean;
   dragging: boolean;
@@ -49,7 +48,7 @@ export interface ShelfSidebarProps {
   showDialog: ShowDialog;
   openSettings(): void;
   settingsAttention?: boolean;
-  /** 预留给自定义书架下属子文件夹树的可选接口，未传时不渲染。 */
+  /** 自定义书架下属子文件夹树（未传或空时跳过渲染）。 */
   customShelfSubfolders?: CustomShelfSubfoldersProps;
 }
 
@@ -116,20 +115,6 @@ export function ShelfSidebar({
     indicatorMotion.revive();
     return () => indicatorMotion.dispose();
   }, [indicatorMotion]);
-
-  useEffect(() => {
-    if (!open || uiMotionReduced()) return;
-    if (typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") return;
-    const rafId = window.requestAnimationFrame(() => {
-      if (uiMotionReduced()) return;
-      indicatorMotion.warmup(activeBarRef.current);
-    });
-    return () => {
-      if (typeof window.cancelAnimationFrame === "function") {
-        window.cancelAnimationFrame(rafId);
-      }
-    };
-  }, [open, indicatorMotion]);
 
   // 触屏与桌面统一按压瞬时底色反馈（仅按压期出现，松手/移出/取消立即退去，零额外 React 重渲染）。
   useEffect(() => {
@@ -232,6 +217,8 @@ export function ShelfSidebar({
     drawer,
   });
 
+  const customSubfolderRows = customShelfSubfolders?.rowsByShelfId;
+
   useLayoutEffect(() => {
     const prev = prevIndicatorSyncRef.current;
     prevIndicatorSyncRef.current = { activeKey: activeIndicatorKey, open, drawer };
@@ -249,8 +236,9 @@ export function ShelfSidebar({
     open,
     drawer,
     folderTreeRows,
+    mainFolderTreeRows,
     customShelves,
-    customShelfSubfolders,
+    customSubfolderRows,
     showSpaces,
     isPrivateSpace,
     indicatorMotion,
@@ -370,7 +358,9 @@ export function ShelfSidebar({
               onClick={handleSelectAllBooks}
             >
               <span className="shelf-sidebar-item-label">{t("shelfMain.sidebar.allBooks")}</span>
-              <span className="shelf-sidebar-item-count">{libraryCount}</span>
+              {!isPrivateSpace && libraryCount !== undefined && (
+                <span className="shelf-sidebar-item-count">{libraryCount}</span>
+              )}
             </button>
 
             {mainFolderTreeRows.length > 0 && (
@@ -598,9 +588,10 @@ export function ShelfSidebar({
               </div>
               {shelfSwitch.spaces.map((kind) => {
                 const isPrivate = kind === "private";
-                const active = shelfSwitch.active === kind || (isPrivate && isPrivateSpace);
+                const isCurrentSpace = shelfSwitch.active === kind || (isPrivate && isPrivateSpace);
+                const active = isCurrentSpace && activeFolderId === null && !activeCustomShelfId;
                 const label = isPrivate ? t("shelfMain.space.private") : t("shelfMain.brand");
-                const tip = active
+                const tip = isCurrentSpace
                   ? label
                   : isPrivate
                     ? (shelfSwitch.privateConfigured ? t("shelfMain.space.private.locked") : t("shelfMain.space.private.setup"))
@@ -620,7 +611,12 @@ export function ShelfSidebar({
                       disabled={busy}
                       title={tip}
                       onClick={() => {
-                        if (shelfSwitch.active !== kind) shelfSwitch.onSelect(kind);
+                        if (shelfSwitch.active !== kind) {
+                          shelfSwitch.onSelect(kind);
+                        } else {
+                          if (grouping.active) grouping.back();
+                          if (scope.type !== "root") setScope({ type: "root" });
+                        }
                         closeIfDrawer();
                       }}
                     >
@@ -629,7 +625,7 @@ export function ShelfSidebar({
                       </span>
                       <span className="shelf-sidebar-item-label">{label}</span>
                     </button>
-                    {isPrivate && active && (
+                    {isPrivate && isCurrentSpace && (
                       <button
                         type="button"
                         className="shelf-sidebar-lock-btn"

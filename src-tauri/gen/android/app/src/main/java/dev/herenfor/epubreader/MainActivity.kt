@@ -64,6 +64,7 @@ class MainActivity : TauriActivity() {
 
   override fun onWindowFocusChanged(hasFocus: Boolean) {
     super.onWindowFocusChanged(hasFocus)
+    if (!hasFocus) readerSnapshots.cancel()
     if (::readerSystemBars.isInitialized) readerSystemBars.onWindowFocusChanged(hasFocus)
     if (::readerKeepScreenOn.isInitialized) readerKeepScreenOn.onWindowFocusChanged(hasFocus)
     if (::readerVolumeKeys.isInitialized) readerVolumeKeys.onWindowFocusChanged(hasFocus)

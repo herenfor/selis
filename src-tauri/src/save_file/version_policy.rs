@@ -23,16 +23,18 @@ pub(crate) enum VersionError {
 ///
 /// Schema 4 permits TXT/comics, 5 adds FB2 identities, 6 adds highlight data,
 /// 7 adds MOBI/AZW3 identities, 8 adds nested folder parent relations, 9 adds
-/// PDF, and 10 adds portable custom shelves (org v3) and per-device reading
-/// activity. Do not turn this into a range check: old values can be invalid and
-/// must not be silently decoded by the current v3 reader.
+/// PDF, 10 adds portable custom shelves (org v3) and per-device reading
+/// activity, 11 adds per-book ratings/reviews, and 12 adds custom-shelf nested
+/// folders & book placements (org v4). Do not turn this into a range check: old
+/// values can be invalid and must not be silently decoded by the current v3
+/// reader.
 pub(crate) fn select_archive_reader(
     container: u32,
     schema: u64,
 ) -> Result<ArchiveReader, VersionError> {
     match (container, schema) {
-        (1, 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11) => Ok(ArchiveReader::Container1State3),
-        (container, schema) if container > 1 || schema > 11 => Err(VersionError::NeedsNewerApp),
+        (1, 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12) => Ok(ArchiveReader::Container1State3),
+        (container, schema) if container > 1 || schema > 12 => Err(VersionError::NeedsNewerApp),
         _ => Err(VersionError::UnsupportedFormat),
     }
 }
@@ -89,6 +91,10 @@ mod tests {
         );
         assert_eq!(
             select_archive_reader(1, 12),
+            Ok(ArchiveReader::Container1State3)
+        );
+        assert_eq!(
+            select_archive_reader(1, 13),
             Err(VersionError::NeedsNewerApp)
         );
         assert_eq!(

@@ -393,8 +393,8 @@
 
 @media (hover: hover) {
   .aa-step-reset-btn:hover {
-    color: var(--accent, #6366f1);
-    background: color-mix(in srgb, var(--accent, #6366f1) 12%, transparent);
+    color: var(--accent, #2b5b9e);
+    background: color-mix(in srgb, var(--accent, #2b5b9e) 12%, transparent);
   }
 }
 
@@ -445,7 +445,6 @@
   animation: var(--sheet-exit);
 }
 
-.app[data-mobile-chrome="true"] .aa-display-body .aa-step-btn,
 .app[data-mobile-chrome="true"] .aa-display-body .aa-step-reset-btn {
   min-width: 48px;
   min-height: 48px;
@@ -826,9 +825,9 @@
 .aa-margin-guide {
   position: fixed;
   z-index: calc(var(--z-ui-panel) - 5);
-  border: 1.5px dashed var(--accent, #6366f1);
+  border: 1.5px dashed var(--accent, #2b5b9e);
   border-radius: var(--r-xs);
-  background: color-mix(in srgb, var(--accent, #6366f1) 6%, transparent);
+  background: color-mix(in srgb, var(--accent, #2b5b9e) 6%, transparent);
   pointer-events: none;
 }
 

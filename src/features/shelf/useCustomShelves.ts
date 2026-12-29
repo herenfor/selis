@@ -7,6 +7,7 @@ import {
 import type { ShelfEntry } from "../../ui/shelf/types";
 import {
   addBooksToCustomShelf,
+  buildRestoreCustomShelfFolderCommands,
   buildUpsertCustomShelfCommand,
   deleteCustomShelf,
   filterEntriesByCustomShelf,
@@ -109,7 +110,11 @@ export function useCustomShelves({
           const keptBooks = shelf.kind === "manual"
             ? (shelf.bookHashes ?? []).filter((hash) => knownKeys.has(hash))
             : undefined;
-          await enqueueOrgCommand(buildUpsertCustomShelfCommand(shelf, keptBooks));
+          const upsertCmd = buildUpsertCustomShelfCommand(shelf, keptBooks);
+          await enqueueOrgCommand(upsertCmd);
+          for (const folderCmd of buildRestoreCustomShelfFolderCommands(shelf, upsertCmd.shelfId, existing, knownKeys)) {
+            await enqueueOrgCommand(folderCmd);
+          }
         }
         markLegacyCustomShelvesMigrated();
       } catch {
@@ -233,7 +238,11 @@ export function useCustomShelves({
           const keptBooks = shelf.kind === "manual"
             ? (shelf.bookHashes ?? []).filter((hash) => knownKeys.has(hash))
             : undefined;
-          await enqueueOrgCommand(buildUpsertCustomShelfCommand(shelf, keptBooks));
+          const upsertCmd = buildUpsertCustomShelfCommand(shelf, keptBooks);
+          await enqueueOrgCommand(upsertCmd);
+          for (const folderCmd of buildRestoreCustomShelfFolderCommands(shelf, upsertCmd.shelfId, existing, knownKeys)) {
+            await enqueueOrgCommand(folderCmd);
+          }
         }
         markLegacyCustomShelvesMigrated();
       } catch {

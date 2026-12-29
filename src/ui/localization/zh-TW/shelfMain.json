@@ -253,8 +253,8 @@
   "shelfMain.sidebar.allBooks": "全部藏書",
   "shelfMain.sidebar.customShelves": "自訂書架",
   "shelfMain.sidebar.spaces": "空間",
-  "shelfMain.sidebar.settings": "應用程式設定",
-  "shelfMain.sidebar.newFolder": "新建資料夾",
-  "shelfMain.sidebar.newShelf": "新建書架",
+  "shelfMain.sidebar.settings": "應用設定",
+  "shelfMain.sidebar.newFolder": "新增資料夾",
+  "shelfMain.sidebar.newShelf": "新增書架",
   "shelfMain.search.open": "搜尋"
 }

@@ -6,7 +6,7 @@ function fakeElement() {
   const styles = new Map<string, string>();
   const attrs = new Map<string, string>();
   const speed = vi.fn();
-  const runs: Array<{ finish(): void; cancelled: boolean; frames: Keyframe[]; options?: KeyframeAnimationOptions; startTime: number | null }> = [];
+  const runs: Array<{ finish(): void; fail(error: unknown): void; cancelled: boolean; frames: Keyframe[]; options?: KeyframeAnimationOptions; startTime: number | null }> = [];
   const element = {
     style: {
       setProperty: (name: string, value: string) => { styles.set(name, value); },
@@ -23,7 +23,7 @@ function fakeElement() {
       let reject!: (error: unknown) => void;
       const finished = new Promise<void>((ok, fail) => { resolve = ok; reject = fail; });
       finished.catch(() => {});
-      const run = { cancelled: false, frames, options, startTime: null as number | null, finish: () => resolve(), cancel: () => { run.cancelled = true; reject(new Error("cancelled")); } };
+      const run = { cancelled: false, frames, options, startTime: null as number | null, finish: () => resolve(), fail: (error: unknown) => reject(error), cancel: () => { run.cancelled = true; reject(new Error("cancelled")); } };
       runs.push(run);
       return {
         finished,
@@ -143,7 +143,7 @@ describe("ChapterSeam", () => {
     expect(current.transform()).toBeNull();
   });
 
-  it.each(["cover", "slide"] as const)("fails a stalled %s handoff once and ignores late animation callbacks", async (motion) => {
+  it.each(["cover", "slide"] as const)("does not abort a healthy %s handoff on slow frames, and reports a WAAPI fault once ignoring late callbacks", async (motion) => {
     vi.useFakeTimers();
     try {
       const current = fakeElement();
@@ -153,9 +153,14 @@ describe("ChapterSeam", () => {
       const instance = new ChapterSeam({ direction: 1, current: current.element, neighbor: neighbor.element,
         width: 800, progression: "ltr", motion, handoff: true, touch: false, onSettled, onFault });
       expect(instance.turn(1, 1)).toBe("moving");
-      await vi.advanceTimersByTimeAsync(199);
+      // Even a 600ms GPU raster hitch must NOT trip any hair-trigger deadline timer.
+      await vi.advanceTimersByTimeAsync(600);
       expect(onFault).not.toHaveBeenCalled();
-      await vi.advanceTimersByTimeAsync(1);
+      expect(instance.done).toBe(false);
+      // Real WAAPI animation rejection faults once and ignores subsequent completions.
+      current.runs[0].fail(new Error("animation aborted"));
+      await Promise.resolve();
+      await Promise.resolve();
       expect(onFault).toHaveBeenCalledExactlyOnceWith(expect.any(Error), 1);
       expect(instance.done).toBe(true);
       expect(current.transform()).toBeNull();
@@ -236,7 +241,7 @@ describe("ChapterSeam", () => {
       instance.drag(ticket, 200);
       expect(neighbor.transform()).toBe(`rotateY(${sign * 72}deg)`);
       instance.release(ticket, -1, -1);
-      expect(current.runs[0].frames.every(f => f.transform === "translate3d(0px, 0, 0)")).toBe(true);
+      expect(current.runs).toHaveLength(0);
       expect(neighbor.runs[0].frames.at(-1)!.transform).toBe("rotateY(0deg)");
       await finishAll();
       expect(onSettled).toHaveBeenCalledWith(true);
@@ -289,11 +294,10 @@ describe("ChapterSeam", () => {
     instance.drag(ticket, -500);
     expect(instance.release(ticket, 1, 1.2)).toBe(true);
     expect(current.runs).toHaveLength(1);
-    expect(neighbor.runs).toHaveLength(1);
+    expect(neighbor.runs).toHaveLength(0);
     expect(current.runs[0].frames).toHaveLength(2);
     expect(current.runs[0].options?.easing).toMatch(/^cubic-bezier\(/);
     expect(current.runs[0].startTime).toBe(900.5);
-    expect(neighbor.runs[0].startTime).toBe(900.5);
     await finishAll();
     expect(onSettled).toHaveBeenCalledWith(true);
     expect(current.transform()).toBe("translate3d(-800px, 0, 0)");

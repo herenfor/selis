@@ -1,4 +1,4 @@
-import { useDeferredValue, useEffect, useMemo, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
 import { safeLocalStorage } from "../../platform/safeLocalStorage";
 import {
   effectiveFolderId,
@@ -22,6 +22,7 @@ import { useShelfGrouping, useShelfItems } from "./useShelfGrouping";
 
 const TREE_KEY = "epub_shelf_folder_tree_expanded";
 const EMPTY_BOOKS: ShelfEntry[] = [];
+const ROOT_SCOPE: ShelfScope = { type: "root" };
 
 function readTreeExpansion(): Record<string, boolean> {
   try {
@@ -134,22 +135,23 @@ export function useShelfDataProjection({ entries, organization, scope, activeCus
   const activeFolders = useMemo(() => [...folderIndex.byId.values()]
     .sort((a, b) => compareShelfNumericText(a.name, b.name)), [folderIndex]);
   const currentFolder = scope.type === "folder" ? folderIndex.byId.get(scope.folderId) : undefined;
-  const effectiveScope: ShelfScope = scope.type === "folder" && !currentFolder ? { type: "root" } : scope;
+  const effectiveScope: ShelfScope = scope.type === "folder" && !currentFolder ? ROOT_SCOPE : scope;
   const currentFolderPath = useMemo(() => currentFolder ? shelfFolderPath(effectiveOrganization, currentFolder.id) : [],
     [effectiveOrganization, currentFolder]);
   const currentFolderLevelFive = (currentFolder?.depth ?? 0) >= 5;
   const scopedEntries = customShelfBooks ?? entries;
   // Separate bucketing from folder sorting so changing shelfSort doesn't invalidate filter indexes on 10k+ books.
-  const { rawFolderBooksMap: libraryRawFolderBooksMap } = useMemo(
-    () => bucketBooks(entries, organization, libraryFolderIndex), [entries, organization, libraryFolderIndex]);
-  const { folderSubtreeBooksMap: libraryFolderSubtreeBooksMap } = useMemo(
-    () => sortFolderBooks(libraryRawFolderBooksMap, libraryFolderIndex, shelfSort),
-    [libraryRawFolderBooksMap, libraryFolderIndex, shelfSort]);
   const { rawFolderBooksMap, unclassifiedBooks, favoriteBooks } = useMemo(
     () => bucketBooks(scopedEntries, effectiveOrganization, folderIndex),
     [scopedEntries, effectiveOrganization, folderIndex]);
   const { folderBooksMap, folderSubtreeBooksMap } = useMemo(
     () => sortFolderBooks(rawFolderBooksMap, folderIndex, shelfSort), [rawFolderBooksMap, folderIndex, shelfSort]);
+  const libraryRawFolderBooksMap = useMemo(
+    () => (activeCustomShelfId ? bucketBooks(entries, organization, libraryFolderIndex).rawFolderBooksMap : rawFolderBooksMap),
+    [activeCustomShelfId, entries, organization, libraryFolderIndex, rawFolderBooksMap]);
+  const libraryFolderSubtreeBooksMap = useMemo(
+    () => (activeCustomShelfId ? sortFolderBooks(libraryRawFolderBooksMap, libraryFolderIndex, shelfSort).folderSubtreeBooksMap : folderSubtreeBooksMap),
+    [activeCustomShelfId, libraryRawFolderBooksMap, libraryFolderIndex, shelfSort, folderSubtreeBooksMap]);
   const scopedBooks = spatial ? folderSubtreeBooksMap : folderBooksMap;
   const source = effectiveScope.type === "folder" ? scopedBooks.get(effectiveScope.folderId) ?? EMPTY_BOOKS
     : effectiveScope.type === "favorites" ? favoriteBooks : scopedEntries;
@@ -232,11 +234,14 @@ export function useShelfDataProjection({ entries, organization, scope, activeCus
   }, [effectiveScope, statusTab, folderIndex, deferredQuery, folderSubtreeBooksMap, sort, groupBy, active]);
   const gridFolderCount = !spatial && viewMode !== "list" ? visibleFolders.length : 0;
   const [expandedFolders, setExpandedFolders] = useState(readTreeExpansion);
-  function setFolderTreeOpen(id: string, open: boolean) {
-    const next = { ...expandedFolders, [id]: open };
-    setExpandedFolders(next);
-    safeLocalStorage.setItem(TREE_KEY, JSON.stringify(next));
-  }
+  const setFolderTreeOpen = useCallback((id: string, open: boolean) => {
+    setExpandedFolders((prev) => {
+      if (prev[id] === open) return prev;
+      const next = { ...prev, [id]: open };
+      safeLocalStorage.setItem(TREE_KEY, JSON.stringify(next));
+      return next;
+    });
+  }, []);
   const folderTreeRows = useMemo(() => {
     const path = new Set(currentFolderPath.map(node => node.id));
     const rows: { node: ShelfFolderNode; depth: number; hasChildren: boolean; expanded: boolean }[] = [];

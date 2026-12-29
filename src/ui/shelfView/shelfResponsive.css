@@ -157,6 +157,11 @@
   min-width: 0;
 }
 
+.shelf-search-row > .shelf-quick-filter-box {
+  flex: 1;
+  min-width: 0;
+}
+
 .shelf-mobile-search-cancel {
   flex: 0 0 auto;
   height: 36px;
@@ -574,7 +579,15 @@
   font-size: var(--fs-emph);
 }
 
-.app[data-touch-ui="true"] .shelf-confirm-primary { min-height: 48px; }
+.app[data-touch-ui="true"] :is(.shelf-confirm-primary, .shelf-selection-cancel, .shelf-selection-delete, .shelf-selection-toggle-all) {
+  min-height: 48px;
+}
+
+.app[data-touch-ui="true"] :is(.shelf-folder-menu-item, .shelf-folder-menu-new-btn) {
+  min-height: 48px;
+  box-sizing: border-box;
+  padding: 10px 14px;
+}
 .app[data-touch-ui="true"] :is(.shelf-btn-resume, .shelf-more-reading-btn, .shelf-resume-continue) {
   height: 40px;
   border-radius: var(--r-full);
@@ -852,10 +865,12 @@
   }
 }
 
-/* 路径栏压成一行横滑，操作收进更多菜单。 */
+/* 路径栏压成一行横滑，操作收进更多菜单；自定义书架单标签胶囊以省略号干净收敛不裁半字。 */
 .shelf-folder-path-bar.is-compact .shelf-folder-path-crumbs { flex: 1; white-space: nowrap; }
 .shelf-folder-path-bar.is-compact .shelf-folder-path-back,
 .shelf-folder-path-bar.is-compact .shelf-folder-path-more { width: 36px; height: 36px; }
+.shelf-folder-path-bar.is-compact[data-custom-shelf-bar] { padding: 4px 10px; }
+.shelf-folder-path-bar.is-compact[data-custom-shelf-bar] .shelf-folder-path-spacer { display: none; }
 
 @media (max-width: 720px) {
   .shelf-group-thumbs { display: none; }
@@ -864,10 +879,21 @@
     padding: 2px;
     gap: 2px;
   }
+  .shelf-folder-path-bar[data-custom-shelf-bar] {
+    padding: 4px 10px;
+  }
+  .shelf-folder-path-bar[data-custom-shelf-bar] .shelf-folder-path-spacer {
+    display: none;
+  }
   .shelf-folder-path-action,
   .shelf-folder-path-count { display: none; }
   .shelf-folder-path-crumbs { flex: 1; white-space: nowrap; }
   .shelf-folder-path-here { flex: none; }
+  .shelf-folder-path-bar[data-custom-shelf-bar] .shelf-folder-path-here {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
+  }
   .shelf-folder-path-back,
   .shelf-folder-path-more { width: 36px; height: 36px; }
   .shelf-folder-path-meta { display: block; }

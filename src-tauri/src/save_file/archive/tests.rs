@@ -652,7 +652,7 @@ fn selected_export_scopes_custom_shelves_and_reading_activity() {
             ]),
         )]),
     );
-    full.schema_version = 10;
+    full.schema_version = 12;
 
     let (scoped, hashes) = select_export_state(
         &full,
@@ -661,6 +661,7 @@ fn selected_export_scopes_custom_shelves_and_reading_activity() {
         },
     )
     .unwrap();
+    assert_eq!(scoped.schema_version, 12);
     assert_eq!(hashes, vec![HASH.to_string()]);
     assert_eq!(scoped.organization.shelves.len(), 1);
     assert!(scoped.organization.shelves.contains_key(shelf_id));
@@ -678,7 +679,8 @@ fn selected_smart_shelf_archive_keeps_only_assigned_paths_including_tombstones()
     let other = "b".repeat(64);
     let stamp = json!({"deviceId": A, "counter": 3});
     let mut full = test_state();
-    full.schema_version = 10;
+    full.schema_version = 12;
+    full.organization.schema_version = crate::library_organization::ORGANIZATION_SCHEMA_VERSION;
     full.books.insert(other.clone(), full.books[HASH].clone());
     full.organization.shelves.insert(shelf_id.into(), serde_json::from_value(json!({
         "name": {"value": "Smart", "stamp": stamp},
@@ -722,4 +724,78 @@ fn selected_smart_shelf_archive_keeps_only_assigned_paths_including_tombstones()
     assert!(round_trip(&scoped).unwrap_err().message.contains("范围外"));
     scoped.organization.shelves.get_mut(shelf_id).unwrap().book_folders = original.book_folders.clone();
     assert!(round_trip(&scoped).unwrap_err().message.contains("范围外"));
+}
+
+#[test]
+fn archive_roundtrip_accepts_legacy_v10_v11_and_requires_v12_for_shelf_folders() {
+    let dir = TempDir::new("v10-v12-compat");
+    let shelf_id = "00000000-0000-4000-8000-000000000073";
+    let stamp = json!({"deviceId": A, "counter": 2});
+
+    // Legacy v10 archive (org v3 custom shelf without folders) still validates and extracts cleanly.
+    let v10_state = parse_portable_state_value(json!({
+        "schemaVersion": 10,
+        "books": { HASH: test_state().books[HASH] },
+        "organization": {
+            "schemaVersion": 3,
+            "folders": {},
+            "books": {},
+            "shelves": {
+                shelf_id: {
+                    "name": { "value": "Legacy", "stamp": stamp },
+                    "kind": { "value": "manual", "stamp": stamp },
+                    "createdAtMs": 1000,
+                    "books": { HASH: { "value": true, "stamp": stamp } }
+                }
+            }
+        }
+    }))
+    .unwrap();
+    let v10_path = dir.path().join("legacy-v10.epubsave");
+    let mut reporter = ProgressReporter::new(channel(), "test", None);
+    let cancelled = AtomicBool::new(false);
+    write_export_archive(
+        None::<&tauri::AppHandle>,
+        &v10_path,
+        A,
+        &v10_state,
+        &[],
+        "all",
+        &[],
+        &mut reporter,
+        &cancelled,
+    )
+    .unwrap();
+    let extracted = validate_and_extract(&v10_path, &dir.path().join("v10-staging"), &mut reporter, &cancelled).unwrap();
+    assert_eq!(extracted.incoming.schema_version, 10);
+    assert_eq!(extracted.incoming.organization.schema_version, 4);
+
+    // Exported state from current app bumps schema_version to 12 for v0.4.40 forward-compat.
+    let (exported, _) = select_export_state(&extracted.incoming, &SaveExportScope::All).unwrap();
+    assert_eq!(exported.schema_version, 12);
+
+    // Future v13 archive fails early at the version probe with NeedsNewerApp message.
+    let future_path = dir.path().join("future-v13.epubsave");
+    let dummy_state = b"{}";
+    let manifest = json!({
+        "format": SAVE_FORMAT,
+        "containerVersion": CONTAINER_VERSION,
+        "stateSchemaVersion": 13,
+        "packageId": A,
+        "createdAtMs": 1,
+        "scope": { "kind": "all", "bookHashes": [] },
+        "entries": [{
+            "path": "state.json",
+            "bytes": dummy_state.len() as u64,
+            "sha256": hex_digest(dummy_state)
+        }]
+    });
+    let mut zip = ZipWriter::new(File::create(&future_path).unwrap());
+    zip.start_file("manifest.json", SimpleFileOptions::default()).unwrap();
+    zip.write_all(&serde_json::to_vec(&manifest).unwrap()).unwrap();
+    zip.start_file("state.json", SimpleFileOptions::default()).unwrap();
+    zip.write_all(dummy_state).unwrap();
+    zip.finish().unwrap();
+    let err = validate_and_extract(&future_path, &dir.path().join("v13-staging"), &mut reporter, &cancelled).unwrap_err();
+    assert!(err.message.contains("需要较新版本"), "{err}");
 }

@@ -72,7 +72,7 @@
   cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
-  transition: color 0.14s ease, background-color 0.14s ease;
+  transition: color var(--motion-fast, 140ms) ease, background-color var(--motion-fast, 140ms) ease;
 }
 
 .shelf-capsule-tab:first-child {
@@ -122,6 +122,8 @@
 
 /* 通用下拉计数（文件夹树、列表文件夹行、手机分类菜单复用） */
 .shelf-capsule-count {
+  flex-shrink: 0;
+  white-space: nowrap;
   font-size: var(--fs-caption);
   font-variant-numeric: tabular-nums;
   opacity: 0.85;
@@ -155,7 +157,7 @@
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
-  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+  transition: background-color var(--motion-fast, 140ms) ease, border-color var(--motion-fast, 140ms) ease, color var(--motion-fast, 140ms) ease;
 }
 
 .shelf-folder-dropdown-btn .shelf-svg-icon,
@@ -165,7 +167,7 @@
   width: 13px;
   height: 13px;
   color: var(--muted);
-  transition: transform 0.2s var(--ease-emphasized);
+  transition: transform var(--motion-base, 220ms) var(--ease-emphasized);
 }
 
 .shelf-folder-dropdown-btn[aria-expanded="true"],
@@ -291,7 +293,7 @@
   line-height: 1.2;
   white-space: nowrap;
   cursor: pointer;
-  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+  transition: background-color var(--motion-fast, 140ms) ease, border-color var(--motion-fast, 140ms) ease, color var(--motion-fast, 140ms) ease;
 }
 
 .shelf-category-dropdown-btn::after {
@@ -443,7 +445,7 @@
   padding: 0 10px;
   font-size: var(--fs-body);
   font-weight: 500;
-  transition: background-color 0.12s ease, color 0.12s ease;
+  transition: background-color var(--ui-control-quick, 120ms) ease, color var(--ui-control-quick, 120ms) ease;
 }
 
 .shelf-category-menu-lead {
@@ -499,7 +501,7 @@
   width: 100%;
   padding: 7px 10px;
   font-size: var(--fs-body);
-  transition: background-color 0.14s ease;
+  transition: background-color var(--motion-fast, 140ms) ease;
 }
 
 .shelf-folder-menu-item { text-align: left; }
@@ -578,7 +580,7 @@
 .shelf-folder-tree-caret { width: 24px; height: 28px; }
 .shelf-folder-tree-caret .shelf-svg-icon {
   transform: rotate(-90deg);
-  transition: transform 0.12s ease;
+  transition: transform var(--ui-control-quick, 120ms) ease;
 }
 .shelf-folder-tree-caret.expanded .shelf-svg-icon { transform: rotate(0deg); }
 .shelf-folder-tree-gap { flex: none; width: 24px; }
@@ -671,6 +673,16 @@
   text-overflow: ellipsis;
 }
 
+.shelf-folder-path-bar[data-custom-shelf-bar] .shelf-folder-path-crumbs {
+  overflow: hidden;
+}
+
+.shelf-folder-path-bar[data-custom-shelf-bar] .shelf-folder-path-here {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+
 .shelf-folder-path-count {
   flex: none;
   color: var(--muted);
@@ -734,9 +746,9 @@
   margin: -6px 0 16px;
   padding: 8px 10px;
   border-radius: var(--r-sm);
-  background: color-mix(in srgb, #d18a12 10%, var(--shelf-card-bg));
-  border: 1px solid color-mix(in srgb, #d18a12 38%, var(--shelf-card-border));
-  color: color-mix(in srgb, #7a5600 70%, var(--fg));
+  background: color-mix(in srgb, var(--ui-warning) 10%, var(--shelf-card-bg));
+  border: 1px solid color-mix(in srgb, var(--ui-warning) 38%, var(--shelf-card-border));
+  color: color-mix(in srgb, var(--ui-warning) 28%, var(--fg));
   font-size: var(--fs-caption);
   line-height: 1.5;
 }

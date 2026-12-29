@@ -95,7 +95,8 @@
   --shelf-ledge-row-step: 148px;
 }
 
-[data-theme="sepia"] .shelf-view {
+:root:not([data-ext-theme])[data-theme="sepia"] .shelf-view,
+:root:not([data-ext-theme]) .app[data-theme="sepia"] .shelf-view {
   --shelf-book-edge: rgba(60, 51, 42, 0.12);
   --shelf-book-pages: #eae0c8;
   --shelf-book-pages-border: rgba(90, 62, 28, 0.22);
@@ -117,8 +118,9 @@
   --shelf-ledge-shadow: rgba(74, 52, 24, 0.14);
 }
 
-[data-theme="dark"] .shelf-view,
-[data-theme="gray"] .shelf-view {
+:root:not([data-ext-theme])[data-tone="dark"] .shelf-view,
+:root:not([data-ext-theme]) .app[data-tone="dark"] .shelf-view,
+:root[data-ext-theme-scheme="dark"] .shelf-view {
   --shelf-book-edge: rgba(255, 255, 255, 0.08);
   --shelf-book-pages: color-mix(in srgb, #cfc9bc 24%, var(--bg));
   --shelf-book-pages-border: rgba(0, 0, 0, 0.48);
@@ -292,11 +294,20 @@
   );
 }
 
-/* 桌面悬停与键盘聚焦：克制微抬 3px + 接触投影柔和加深 */
+/* 桌面悬停与键盘聚焦：书籍与文件夹统一克制微抬 3px + 接触投影柔和加深 */
 @media (hover: hover) {
   :where(.shelf-view:not([data-input="touch"])) .shelf-card:not(.shelf-folder-card):not(.is-drop-target):hover .shelf-cover-box {
     transform: translateY(-3px);
     box-shadow: var(--shelf-book-hover-shadow);
+  }
+
+  :where(.shelf-view:not([data-input="touch"])) .shelf-card.shelf-folder-card:not(.is-drop-target):hover .shelf-folder-cover-box {
+    transform: translateY(-3px);
+  }
+
+  :where(.shelf-view:not([data-input="touch"])) .shelf-card.shelf-folder-card:not(.is-drop-target):hover .shelf-folder-face {
+    box-shadow: var(--shelf-book-hover-shadow);
+    border-color: color-mix(in srgb, var(--accent) 32%, var(--shelf-card-border));
   }
 }
 
@@ -305,12 +316,21 @@
   box-shadow: var(--shelf-book-hover-shadow);
 }
 
-:root[data-motion="reduced"] .shelf-card:not(.shelf-folder-card):is(:hover, :has(> .shelf-card-primary:focus-visible)) .shelf-cover-box {
+.shelf-card.shelf-folder-card:not(.is-drop-target):has(> .shelf-card-primary:focus-visible) .shelf-folder-cover-box {
+  transform: translateY(-3px);
+}
+
+.shelf-card.shelf-folder-card:not(.is-drop-target):has(> .shelf-card-primary:focus-visible) .shelf-folder-face {
+  box-shadow: var(--shelf-book-hover-shadow);
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--shelf-card-border));
+}
+
+:root[data-motion="reduced"] .shelf-card:is(:hover, :has(> .shelf-card-primary:focus-visible)) :is(.shelf-cover-box, .shelf-folder-cover-box) {
   transform: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .shelf-card:not(.shelf-folder-card):is(:hover, :has(> .shelf-card-primary:focus-visible)) .shelf-cover-box {
+  .shelf-card:is(:hover, :has(> .shelf-card-primary:focus-visible)) :is(.shelf-cover-box, .shelf-folder-cover-box) {
     transform: none;
   }
 }
@@ -623,7 +643,7 @@
   border-top-right-radius: calc(var(--r-md) - var(--hairline));
 }
 
-.shelf-table th.sortable { cursor: pointer; transition: color 0.15s ease; }
+.shelf-table th.sortable { cursor: pointer; transition: color var(--motion-fast, 140ms) ease; }
 .shelf-table th.sortable.active { color: var(--accent); }
 
 .shelf-table td {
@@ -633,7 +653,7 @@
   vertical-align: middle;
 }
 
-.shelf-table-row { transition: background-color 0.12s ease; cursor: pointer; }
+.shelf-table-row { transition: background-color var(--ui-control-quick, 120ms) ease; cursor: pointer; }
 
 @media (hover: hover) {
   .shelf-table th.sortable:hover { color: var(--accent); }
@@ -781,7 +801,7 @@
   line-height: 18px;
   font-weight: 600;
   color: var(--fg);
-  transition: color 0.12s ease;
+  transition: color var(--ui-control-quick, 120ms) ease;
 }
 
 @media (hover: hover) {
@@ -836,7 +856,7 @@
   background: color-mix(in srgb, var(--fg) 3.8%, var(--bg));
   border: var(--hairline) solid color-mix(in srgb, var(--fg) 10%, var(--bg));
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.06);
-  z-index: 30;
+  z-index: calc(var(--z-ui-docked) - 10);
   user-select: none;
 }
 
@@ -858,7 +878,7 @@
   font-weight: 700;
   cursor: pointer;
   padding: 0;
-  transition: all 0.12s ease;
+  transition: background-color var(--ui-control-quick, 120ms) ease, color var(--ui-control-quick, 120ms) ease, transform var(--ui-control-quick, 120ms) ease;
 }
 
 @media (hover: hover) {
@@ -881,7 +901,7 @@
   height: 64px;
   border-radius: var(--r-lg);
   background: rgba(0, 0, 0, 0.75);
-  color: #ffffff;
+  color: var(--shelf-badge-fg);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -891,6 +911,24 @@
   z-index: var(--z-ui-mobile-bar);
   pointer-events: none;
   animation: shelf-toast-pop 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+:root[data-motion="reduced"] .shelf-az-letter:hover:not(.disabled) {
+  transform: none;
+}
+
+:root[data-motion="reduced"] .shelf-az-toast {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shelf-az-letter:hover:not(.disabled) {
+    transform: none;
+  }
+
+  .shelf-az-toast {
+    animation: none;
+  }
 }
 
 @keyframes shelf-toast-pop {

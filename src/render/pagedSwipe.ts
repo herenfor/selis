@@ -217,76 +217,79 @@ export function installPagedSwipe(target: Document | HTMLElement, handlers: Page
   };
 
   const end = (event: Event, touch: Point | undefined, last: boolean): void => {
-    if (last) {
-      handlers.onGestureEnd?.();
-      endBusy();
-    }
-    if (!tracking) return;
-    if (native) {
-      reset();
-      return;
-    }
-    const rawDx = touch ? x(touch) - startX : 0;
-    const dy = touch ? y(touch) - startY : 0;
-    const endTime = now();
-    // 松手前先提交末帧触点样本再结算速度，确保快速轻拂与反向轻拂不被漏采样；
-    // 但 Android 触控屏抬手（ACTION_UP）常在 4–16ms 后重复上一帧完全相同的坐标，
-    // 跳过这类无位移重复点，避免 OLS 误将离手速度拉低 25–40% 造成松手顿挫。
-    if (touch) {
-      const prev = velocityTracker.samples[velocityTracker.samples.length - 1];
-      const stationaryLift = prev !== undefined && Math.abs(rawDx - prev.x) <= 0.5 && endTime - prev.t <= 24;
-      if (!stationaryLift) velocityTracker.addSample(rawDx, endTime);
-    }
-    const releaseVelocityPxPerMs = velocityTracker.velocity(endTime);
-    const previewDx = lockedHorizontal ? rawDx - deadzoneOffset : rawDx;
-    const dxSign = Math.sign(previewDx !== 0 ? previewDx : rawDx);
-    const reversedByDistance = peakAbsDx - Math.abs(previewDx) > PAGED_SWIPE_REVERSAL_PX;
-    const reversedByFlick =
-      dxSign !== 0 && releaseVelocityPxPerMs * dxSign <= -PAGED_SWIPE_FLICK_VELOCITY;
-    // 一旦锁定横向拖拽，严禁在 touchend 再次校验 HORIZONTAL_RATIO（修复单手拇指弧线误回弹）；
-    // 仅在事件合并导致未曾锁定横向时仍验证方向比以防纵向划动误翻页。
-    const horizontalEligible =
-      lockedHorizontal || Math.abs(rawDx) > Math.abs(dy) * HORIZONTAL_RATIO;
-    const qualifiedByDistance =
-      Math.abs(rawDx) >= threshold && !reversedByDistance && !reversedByFlick;
-    const qualifiedByFlick =
-      Math.abs(releaseVelocityPxPerMs) >= PAGED_SWIPE_FLICK_VELOCITY &&
-      Math.abs(rawDx) >= PAGED_SWIPE_MIN_FLICK_PX &&
-      (dxSign === 0 || Math.sign(releaseVelocityPxPerMs) === dxSign) &&
-      !reversedByDistance;
-    const committing =
-      last &&
-      !hasActiveSelection(doc) &&
-      !handlers.shouldIgnore(event) &&
-      horizontalEligible &&
-      (qualifiedByDistance || qualifiedByFlick);
-    if (lockedHorizontal || committing) {
-      touchEventsConsumedBySwipe.add(event);
-      if (touch) hint(touch);
-    }
-    if (!committing) {
-      // 回弹前若末帧坐标有位移，先把末帧样本提交到预览，再归零释放以精确承接离手速度。
-      if (lockedHorizontal && touch && lastPreviewDx !== previewDx) {
-        handlers.onPreview?.(previewDx);
+    try {
+      if (!tracking) return;
+      if (native) {
+        reset();
+        return;
       }
-      reset(lockedHorizontal ? releaseVelocityPxPerMs : undefined);
-      return;
+      const rawDx = touch ? x(touch) - startX : 0;
+      const dy = touch ? y(touch) - startY : 0;
+      const endTime = now();
+      // 松手前先提交末帧触点样本再结算速度，确保快速轻拂与反向轻拂不被漏采样；
+      // 但 Android 触控屏抬手（ACTION_UP）常在 4–16ms 后重复上一帧完全相同的坐标，
+      // 跳过这类无位移重复点，避免 OLS 误将离手速度拉低 25–40% 造成松手顿挫。
+      if (touch) {
+        const prev = velocityTracker.samples[velocityTracker.samples.length - 1];
+        const stationaryLift = prev !== undefined && Math.abs(rawDx - prev.x) <= 0.5 && endTime - prev.t <= 24;
+        if (!stationaryLift) velocityTracker.addSample(rawDx, endTime);
+      }
+      const releaseVelocityPxPerMs = velocityTracker.velocity(endTime);
+      const previewDx = lockedHorizontal ? rawDx - deadzoneOffset : rawDx;
+      const dxSign = Math.sign(previewDx !== 0 ? previewDx : rawDx);
+      const reversedByDistance = peakAbsDx - Math.abs(previewDx) > PAGED_SWIPE_REVERSAL_PX;
+      const reversedByFlick =
+        dxSign !== 0 && releaseVelocityPxPerMs * dxSign <= -PAGED_SWIPE_FLICK_VELOCITY;
+      // 一旦锁定横向拖拽，严禁在 touchend 再次校验 HORIZONTAL_RATIO（修复单手拇指弧线误回弹）；
+      // 仅在事件合并导致未曾锁定横向时仍验证方向比以防纵向划动误翻页。
+      const horizontalEligible =
+        lockedHorizontal || Math.abs(rawDx) > Math.abs(dy) * HORIZONTAL_RATIO;
+      const qualifiedByDistance =
+        Math.abs(rawDx) >= threshold && !reversedByDistance && !reversedByFlick;
+      const qualifiedByFlick =
+        Math.abs(releaseVelocityPxPerMs) >= PAGED_SWIPE_FLICK_VELOCITY &&
+        Math.abs(rawDx) >= PAGED_SWIPE_MIN_FLICK_PX &&
+        (dxSign === 0 || Math.sign(releaseVelocityPxPerMs) === dxSign) &&
+        !reversedByDistance;
+      const committing =
+        last &&
+        !hasActiveSelection(doc) &&
+        !handlers.shouldIgnore(event) &&
+        horizontalEligible &&
+        (qualifiedByDistance || qualifiedByFlick);
+      if (lockedHorizontal || committing) {
+        touchEventsConsumedBySwipe.add(event);
+        if (touch) hint(touch);
+      }
+      if (!committing) {
+        // 回弹前若末帧坐标有位移，先把末帧样本提交到预览，再归零释放以精确承接离手速度。
+        if (lockedHorizontal && touch && lastPreviewDx !== previewDx) {
+          handlers.onPreview?.(previewDx);
+        }
+        reset(lockedHorizontal ? releaseVelocityPxPerMs : undefined);
+        return;
+      }
+      const commitDirNegative = previewDx !== 0 ? previewDx < 0 : rawDx < 0;
+      const savedStartClientX = startClientX;
+      const savedStartClientY = startClientY;
+      const savedEndClientX = touch && Number.isFinite(touch.clientX) ? touch.clientX : Number.NaN;
+      const savedEndClientY = touch && Number.isFinite(touch.clientY) ? touch.clientY : Number.NaN;
+      clearState();
+      if (handlers.onCommitPreview) handlers.onCommitPreview(previewDx, releaseVelocityPxPerMs);
+      else handlers.onPreview?.(null, releaseVelocityPxPerMs);
+      suppressClickUntil = Date.now() + SUPPRESS_CLICK_MS;
+      suppressStartClientX = savedStartClientX;
+      suppressStartClientY = savedStartClientY;
+      suppressEndClientX = savedEndClientX;
+      suppressEndClientY = savedEndClientY;
+      if (commitDirNegative) handlers.onNext();
+      else handlers.onPrev();
+    } finally {
+      if (last) {
+        handlers.onGestureEnd?.();
+        endBusy();
+      }
     }
-    const commitDirNegative = previewDx !== 0 ? previewDx < 0 : rawDx < 0;
-    const savedStartClientX = startClientX;
-    const savedStartClientY = startClientY;
-    const savedEndClientX = touch && Number.isFinite(touch.clientX) ? touch.clientX : Number.NaN;
-    const savedEndClientY = touch && Number.isFinite(touch.clientY) ? touch.clientY : Number.NaN;
-    clearState();
-    if (handlers.onCommitPreview) handlers.onCommitPreview(previewDx, releaseVelocityPxPerMs);
-    else handlers.onPreview?.(null, releaseVelocityPxPerMs);
-    suppressClickUntil = Date.now() + SUPPRESS_CLICK_MS;
-    suppressStartClientX = savedStartClientX;
-    suppressStartClientY = savedStartClientY;
-    suppressEndClientX = savedEndClientX;
-    suppressEndClientY = savedEndClientY;
-    if (commitDirNegative) handlers.onNext();
-    else handlers.onPrev();
   };
 
   const onTouchStart = (e: TouchEvent) => start(e, e.touches[0], e.touches.length === 1);
@@ -298,21 +301,31 @@ export function installPagedSwipe(target: Document | HTMLElement, handlers: Page
     reset();
   };
 
+  const win = doc.defaultView;
+  const root = doc.documentElement;
+  const removeMouseWindowListeners = () => {
+    win?.removeEventListener("pointerup", mouseUp, true);
+    win?.removeEventListener("pointercancel", onPointerCancel, true);
+  };
   const mouseDown = (e: PointerEvent) => {
     if (e.pointerType !== "mouse" || e.button !== 0 || tracking || !handlers.mouseEdges?.() ||
         isInteractiveTarget(e.target) || hasActiveSelection(doc) || handlers.shouldIgnore(e)) return;
     const rect = target === doc ? undefined : surface.getBoundingClientRect();
-    const width = rect?.width ?? doc.defaultView?.innerWidth ?? 0;
+    const width = rect?.width ?? win?.innerWidth ?? 0;
     const local = e.clientX - (rect?.left ?? 0);
     if (width <= 0 || local < 0 || local > width || Math.min(local, width - local) > Math.min(72, width * 0.12)) return;
     mouse = e.pointerId;
+    win?.addEventListener("pointerup", mouseUp, true);
+    win?.addEventListener("pointercancel", onPointerCancel, true);
     start(e, e, true);
+    if (!tracking) cancelMouse();
   };
   const preventSelection = (e: Event) => { if (mouse !== null) e.preventDefault(); };
   const cancelMouse = () => {
     if (mouse === null) return;
     const id = mouse;
     mouse = null;
+    removeMouseWindowListeners();
     if (surface.hasPointerCapture?.(id)) surface.releasePointerCapture(id);
     onTouchCancel();
   };
@@ -333,6 +346,7 @@ export function installPagedSwipe(target: Document | HTMLElement, handlers: Page
   const mouseUp = (e: PointerEvent) => {
     if (mouse !== e.pointerId) return;
     mouse = null;
+    removeMouseWindowListeners();
     const dragged = lockedHorizontal;
     end(e, e, true);
     if (dragged) {
@@ -380,9 +394,9 @@ export function installPagedSwipe(target: Document | HTMLElement, handlers: Page
     target.addEventListener("mousedown", preventSelection, true);
     doc.addEventListener("pointermove", mouseMove, true);
     doc.addEventListener("pointerup", mouseUp, true);
-    doc.addEventListener("pointerleave", leaveDocument);
+    root?.addEventListener("pointerleave", leaveDocument);
     surface.addEventListener("lostpointercapture", lostCapture);
-    doc.defaultView?.addEventListener("blur", cancelMouse);
+    win?.addEventListener("blur", cancelMouse);
   }
   target.addEventListener("touchstart", onTouchStart as EventListener, { capture: true, passive: true });
   target.addEventListener("touchmove", onTouchMove as EventListener, { capture: true, passive: false });
@@ -397,9 +411,10 @@ export function installPagedSwipe(target: Document | HTMLElement, handlers: Page
       target.removeEventListener("mousedown", preventSelection, true);
       doc.removeEventListener("pointermove", mouseMove, true);
       doc.removeEventListener("pointerup", mouseUp, true);
-      doc.removeEventListener("pointerleave", leaveDocument);
+      root?.removeEventListener("pointerleave", leaveDocument);
       surface.removeEventListener("lostpointercapture", lostCapture);
-      doc.defaultView?.removeEventListener("blur", cancelMouse);
+      win?.removeEventListener("blur", cancelMouse);
+      removeMouseWindowListeners();
     }
     if (mouse !== null) cancelMouse();
     else if (releaseBusy) onTouchCancel();

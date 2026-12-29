@@ -7,6 +7,7 @@ import {
   type MutableRefObject,
   type SetStateAction,
 } from "react";
+import { isThemeBackgroundActiveForView } from "../../config/customThemeBackground";
 import { archiveHref, resolveArchiveHref } from "../../core/archiveReferences";
 import { spineIndexForEntryKey } from "../../core/book";
 import { isExternalUrl, isFragmentOnly } from "../../core/paths";
@@ -440,6 +441,7 @@ export const ReaderStageShell = memo(function ReaderStageShell({
   showReaderNotice,
 }: ReaderStageShellProps) {
   const { t } = useUiText();
+  const byokAi = useByokAiReaderUi();
 
   // P2-03: 退出动效计时状态收敛至当前 memo 壳层，避免动画结束卸载时重渲染整个 App 树。
   // Leaving the reader (or during the shelf-return overlay) immediately clears transient popovers so a pinned
@@ -535,6 +537,35 @@ export const ReaderStageShell = memo(function ReaderStageShell({
         : warming("fonts")
           ? "fonts"
           : null;
+
+  const activeBgMedia = hasActiveLetter ? undefined : displayPrefs.customThemes.activeTheme?.backgroundMedia;
+  const readerBgActive = view === "reader" && isThemeBackgroundActiveForView(activeBgMedia, "reader");
+  const hasPhotoBackground = readerBgActive && activeBgMedia?.kind === "image";
+  const backgroundMediaKey = readerBgActive && activeBgMedia
+    ? `${activeBgMedia.kind}:${activeBgMedia.presetId ?? ""}:${activeBgMedia.imageId ?? ""}:${activeBgMedia.opacity}:${activeBgMedia.blurPx}:${activeBgMedia.scrimOpacity}:${activeBgMedia.fit}:${activeBgMedia.priority ?? ""}`
+    : "";
+  const snapshotBlocked =
+    view !== "reader" ||
+    hasActiveLetter ||
+    returning ||
+    menuOpen ||
+    menuSubviewClosing ||
+    displaySettingsOpen ||
+    fontSettingsOpen ||
+    searchOpen ||
+    searchPresence.present ||
+    Boolean(selectionContext || selectionPresence.value) ||
+    Boolean(footnote || footnotePresence.value) ||
+    Boolean(noteComposer || noteComposerPresence.value) ||
+    Boolean(shareDraft || shareDraftPresence.value) ||
+    Boolean(bookWarningReport || bookWarning.banner) ||
+    imageRequest !== null ||
+    Boolean(readerLoadFeedback) ||
+    (sidebarDock.isSidebarOpen && !sidebarDock.isDockedSidebarVisible) ||
+    sidebarDock.dockResizing ||
+    stageControls.toolsRevealed ||
+    stageControls.searchNavVisible ||
+    byokAi.explain !== null;
 
   return (
     <>
@@ -756,6 +787,9 @@ export const ReaderStageShell = memo(function ReaderStageShell({
                 inputPaused: imageRequest !== null,
                 livePreview: displayPrefs.typographyPreview && menuOpen,
                 visualSharpenAdjusting: displayPrefs.visualSliderRow === "sharpen",
+                snapshotBlocked,
+                hasPhotoBackground,
+                backgroundMediaKey,
                 idleGate: readerIdleGate,
                 onPlainTap: mobileChrome ? stageControls.handleReaderPlainTap : undefined,
                 tapRegions,

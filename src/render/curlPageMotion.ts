@@ -1,10 +1,11 @@
+import { holdInteractionBusy } from "../platform/cloudSyncActivity";
 import { BookFlipPageMotion, type BookFlipPageMotionOptions } from "./bookFlipPageMotion";
 import { CoverPageMotion } from "./coverPageMotion";
-import { curlGeometry, unit } from "./curlPoc/curlGeometry";
+import { curlGeometry, unit } from "./curl/curlGeometry";
 import { readSnapPosition } from "./nativeSnapPosition";
 import { bookTurn } from "./pageOverlay";
 import { settleProgress, type InterruptResult, type MotionSample, type SettlePlan } from "./pageMotion";
-import { PHOTO, ReaderViewportSnapshot, type SnapshotOptions, type WarmSheet } from "./readerViewportSnapshot";
+import { ReaderViewportSnapshot, type SnapshotOptions, type WarmSheet } from "./readerViewportSnapshot";
 import type { MotionCompanion, PageMotionSurfaceDriver } from "./transformPageMotion";
 
 export type CurlPageMotionOptions = BookFlipPageMotionOptions & SnapshotOptions;
@@ -17,28 +18,50 @@ interface Turn extends WarmSheet {
   bookRtl: boolean;
 }
 
+interface CurlRun {
+  frame: number;
+  destination: number;
+  plan: SettlePlan;
+  deadline: number;
+  done: () => void;
+  expedite: boolean;
+}
+
 /** The earlier page is the moving sheet; the later page stays flat underneath. */
 export class CurlPageMotion implements PageMotionSurfaceDriver {
   readonly windowScroll = null;
   private fallback: BookFlipPageMotion | CoverPageMotion;
   private readonly snapshot?: ReaderViewportSnapshot;
+  private photoBackground: boolean;
   private turn?: Turn;
   private pointer?: { anchor: number; current: number };
-  private run?: { frame: number; destination: number; plan: SettlePlan; deadline: number; done: () => void; expedite: boolean };
+  private run?: CurlRun;
+  private releaseBusy: (() => void) | null = null;
   private disposed = false;
 
   constructor(private readonly options: CurlPageMotionOptions) {
+    this.photoBackground = Boolean(options.hasPhotoBackground);
     this.fallback = new BookFlipPageMotion(options);
     if (options.columnsPerScreen === 1) {
       this.snapshot = new ReaderViewportSnapshot(options, () => this.transfer());
     }
   }
 
+  private setRun(next: CurlRun | undefined): void {
+    this.run = next;
+    if (next && !this.releaseBusy) this.releaseBusy = holdInteractionBusy();
+    else if (!next && this.releaseBusy) {
+      const release = this.releaseBusy;
+      this.releaseBusy = null;
+      release();
+    }
+  }
+
   private prepareFallback(): void {
     if (!this.snapshot || this.fallback.active) return;
     this.snapshot.pause();
-    const { viewer, iframe } = this.options;
-    const Driver = BookFlipPageMotion.supported(viewer) && !iframe.ownerDocument.querySelector(PHOTO)
+    const { viewer } = this.options;
+    const Driver = BookFlipPageMotion.supported(viewer) && !this.photoBackground
       ? BookFlipPageMotion : CoverPageMotion;
     if (!(this.fallback instanceof Driver)) {
       this.fallback.dispose();
@@ -49,6 +72,11 @@ export class CurlPageMotion implements PageMotionSurfaceDriver {
   get active(): boolean { return !!this.turn || this.fallback.active; }
   read(): MotionSample { return this.turn ? { position: this.turn.held } : this.fallback.read(); }
   invalidateSnapshot(): void { this.snapshot?.invalidate(); }
+  setSnapshotBlocked(blocked: boolean): void { this.snapshot?.setBlocked(blocked); }
+  setHasPhotoBackground(active: boolean): void {
+    this.photoBackground = Boolean(active);
+    this.snapshot?.setHasPhotoBackground(this.photoBackground);
+  }
   setMotionContact(active: boolean): void {
     if (active || !this.active) this.pointer = undefined;
     this.snapshot?.setContact(active);
@@ -62,8 +90,23 @@ export class CurlPageMotion implements PageMotionSurfaceDriver {
   interrupt(): InterruptResult {
     if (!this.turn) return this.fallback.interrupt();
     if (this.run) cancelAnimationFrame(this.run.frame);
-    this.run = undefined;
+    this.setRun(undefined);
     return { kind: "held", sample: this.read() };
+  }
+
+  private alignCanvas(canvas: HTMLCanvasElement, iframe: HTMLIFrameElement): void {
+    const { style } = canvas;
+    if (iframe.offsetWidth > 0 && iframe.offsetHeight > 0) {
+      style.inset = "auto";
+      style.left = `${iframe.offsetLeft}px`;
+      style.top = `${iframe.offsetTop}px`;
+      style.width = `${iframe.offsetWidth}px`;
+      style.height = `${iframe.offsetHeight}px`;
+    } else {
+      style.inset = "0";
+      style.width = "100%";
+      style.height = "100%";
+    }
   }
 
   private begin(destination: number): Turn | undefined {
@@ -79,6 +122,7 @@ export class CurlPageMotion implements PageMotionSurfaceDriver {
     const sheet = this.snapshot.take(forward ? origin : target);
     if (!sheet) return;
     const turn = this.turn = { ...sheet, origin, target, held: origin, forward, bookRtl };
+    this.alignCanvas(turn.canvas, iframe);
     iframe.parentElement.appendChild(turn.canvas);
     if (forward) this.options.preview(target);
     return turn;
@@ -164,17 +208,26 @@ export class CurlPageMotion implements PageMotionSurfaceDriver {
     const start = turn.held;
     const end = turn.origin + (turn.target - turn.origin) * unit((destination - turn.origin) / (turn.target - turn.origin));
     const duration = plan.durationMs * Math.abs(end - start) / Math.max(0.001, Math.abs(destination - start));
+    if (duration <= 0) {
+      if (Math.abs(end - destination) > 0.5) {
+        this.detach();
+        this.options.writeRest(end);
+        return this.animateTo(destination, { ...plan, delayMs: 0 }, done);
+      }
+      this.settleTo(destination);
+      return done();
+    }
     const since = performance.now() + (plan.delayMs ?? 0);
-    const run = { frame: 0, destination, plan, deadline: since + plan.durationMs, done, expedite: false };
-    this.run = run;
+    const run: CurlRun = { frame: 0, destination, plan, deadline: since + plan.durationMs, done, expedite: false };
+    this.setRun(run);
     // Mount, preview and paint in the same task. A failed first draw must also
     // transfer ownership of this settlement's callback to the fallback.
     this.paint(turn, start);
     if (this.run !== run) return;
     const tick = (now: number) => {
       if (this.run !== run) return;
-      if (run.expedite || now - since >= duration || duration === 0) {
-        this.run = undefined;
+      if (run.expedite || now - since >= duration) {
+        this.setRun(undefined);
         // A rapid second input can request a page beyond this texture.
         if (!run.expedite && Math.abs(end - destination) > 0.5) {
           this.detach();
@@ -207,6 +260,7 @@ export class CurlPageMotion implements PageMotionSurfaceDriver {
   dispose(): void {
     if (this.disposed) return;
     if (this.turn) this.settleTo(this.turn.origin);
+    this.setRun(undefined);
     this.disposed = true;
     this.snapshot?.dispose();
     this.fallback.dispose();

@@ -81,6 +81,7 @@ describe("Aa 单层紧凑面板", () => {
   it("uses a single entry row on the main panel that opens a descriptive six-option sub-page, and hides it in scrolling mode", async () => {
     const main = html({ turnAnimation: "curl" });
     expect(main).toContain('class="aa-nav-row aa-turn-entry"');
+    expect(main).not.toMatch(/class="aa-nav-row aa-turn-entry"[^>]*aria-label=/);
     expect(main).toContain(">仿真卷页<");
     expect(main).not.toContain("aa-turn-picker-list");
     expect(html({ readingMode: "scroll" })).not.toContain("aa-turn-entry");

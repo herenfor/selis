@@ -1,8 +1,8 @@
 import { forwardRef, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { nextLinearIndex } from "../../core/book";
-import type { ChapterPaginator } from "../../render/paginator";
+import type { ChapterPaginator, TurnMotionMode } from "../../render/paginator";
 import { pageAxisSign } from "../../render/pagedDirection";
-import { effectivePageProgression, isOverlayMotion, normalizeTurnAnimation, type OverlayMotion, type ReaderSettings, type TurnAnimation } from "../../render/settings";
+import { effectivePageProgression, isOverlayMotion, normalizeTurnAnimation, type ReaderSettings, type TurnAnimation } from "../../render/settings";
 import type { PlainTapInfo, PlainTapPoint } from "../../render/plainTap";
 import { InteractionIdleGate } from "../../features/reader-runtime/interactionIdleGate";
 import type { ReaderFrameName } from "../readerFramePresentation";
@@ -113,11 +113,19 @@ export const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
     return mode === "slide" || isOverlayMotion(mode);
   };
 
-  const nativeSnapWantedRef = useRef(false);
-  const overlayMotionRef = useRef<OverlayMotion | null>(null);
+  const turnMotionRef = useRef<TurnMotionMode>("none");
   const turnMode = resolvedTurnAnimation();
-  nativeSnapWantedRef.current = turnMode === "slide";
-  overlayMotionRef.current = isOverlayMotion(turnMode) ? turnMode : null;
+  turnMotionRef.current = turnMode === "slide" || isOverlayMotion(turnMode) ? turnMode : "none";
+  const hasPhotoBackgroundRef = useRef(false);
+  hasPhotoBackgroundRef.current = props.hasPhotoBackground === true;
+  const propsSnapshotBlockedRef = useRef(false);
+  propsSnapshotBlockedRef.current = Boolean(
+    props.snapshotBlocked ||
+    props.inputPaused ||
+    props.livePreview ||
+    props.tabSuspended ||
+    props.presentationStandby,
+  );
 
   const progressionRef = useRef<"ltr" | "rtl">("ltr");
   progressionRef.current = effectivePageProgression(props.book.pageProgression, props.settings, props.book.fixedLayout);
@@ -237,6 +245,22 @@ export const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
     return seamRef.current;
   };
 
+  const invalidateAllSnapshots = (): void => {
+    activeSlotRef.current?.paginator?.invalidateSnapshot?.();
+    for (const slot of spareSlotsRef.current) slot.paginator?.invalidateSnapshot?.();
+  };
+
+  const chapterTurnBusyRef = useRef(false);
+  const isSnapshotBlocked = (): boolean =>
+    Boolean(propsSnapshotBlockedRef.current || seamRef.current || chapterTurnBusyRef.current);
+  const syncSnapshotBlocked = (): void => {
+    const blocked = isSnapshotBlocked();
+    activeSlotRef.current?.paginator?.setSnapshotBlocked?.(blocked);
+    for (const slot of spareSlotsRef.current) slot.paginator?.setSnapshotBlocked?.(blocked);
+  };
+  const syncSnapshotBlockedRef = useRef(syncSnapshotBlocked);
+  syncSnapshotBlockedRef.current = syncSnapshotBlocked;
+
   const visualPaint = usePagedVisualPaint({
     book,
     settings,
@@ -247,6 +271,7 @@ export const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
     idleGate,
     activeIframeRef,
     iframeForFrame,
+    onVisualPaintChanged: invalidateAllSnapshots,
   });
 
   const ribbons = usePagedBookmarkRibbons({
@@ -266,7 +291,12 @@ export const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
       get axis() { return pageAxisSign(progressionNow()); },
       gate: idleGate,
       holdKey: gateKeys.chapterTurnHoldKey,
-      ribbons: (moving) => (moving ? ribbons.markRibbonMotion() : ribbons.refreshRibbonsRef.current()),
+      ribbons: (moving) => {
+        chapterTurnBusyRef.current = moving;
+        if (moving) ribbons.markRibbonMotion();
+        else ribbons.refreshRibbonsRef.current();
+        syncSnapshotBlockedRef.current();
+      },
     }),
   );
 
@@ -305,7 +335,7 @@ export const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
         get spares() { return spareSlotsRef.current; },
         get settings() { return latestRenderSettingsRef.current; },
         get projection() { return textProjectionVersionRef.current; },
-        get slide() { return nativeSnapWantedRef.current && !ribbons.leafSlotRef.current; },
+        get slide() { return turnMotionRef.current === "slide" && !ribbons.leafSlotRef.current; },
         get kind() { return chapterFillKindRef.current; },
         get resolveKind() { return resolveChapterFillKindRef.current; },
         neighbor: (index, direction) => chapterNeighborRef.current?.(index, direction) ?? nextLinearIndex(book, index, direction),
@@ -511,6 +541,7 @@ export const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
     refreshRibbonsRef: ribbons.refreshRibbonsRef,
     markRibbonMotion: ribbons.markRibbonMotion,
     syncVisualPaintDegraded: visualPaint.syncVisualPaintDegraded,
+    syncSnapshotBlocked,
     isActiveSlot,
     resolvedTurnAnimation,
     backgroundHeld: preload.backgroundHeld,
@@ -613,8 +644,9 @@ export const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
     presentationStandbyRef,
     presentationHandoffRef,
     presentationInputRef,
-    nativeSnapWantedRef,
-    overlayMotionRef,
+    turnMotionRef,
+    hasPhotoBackgroundRef,
+    isSnapshotBlocked,
     endTextRef,
     leafSlotRef: ribbons.leafSlotRef,
     fills,
@@ -695,8 +727,9 @@ export const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
     presentationStandbyRef,
     presentationHandoffRef,
     standbyThroughRef,
-    nativeSnapWantedRef,
-    overlayMotionRef,
+    turnMotionRef,
+    hasPhotoBackgroundRef,
+    syncSnapshotBlocked,
     autoAdvanceRef,
     lastStateRef,
     chapterNavigationRef,

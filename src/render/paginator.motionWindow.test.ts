@@ -742,4 +742,79 @@ describe("paginator retained motion window", () => {
     expect(p.emit).toHaveBeenCalledTimes(1);
     expect(p.emit).toHaveBeenLastCalledWith(expect.objectContaining({ currentPage: 3, transient: true }));
   });
+
+  it("includes column count in snapOffsetsCache.key across 1 col <-> 2 col switches on both spread and non-spread paths", () => {
+    const p = Object.create(ChapterPaginator.prototype) as Pager;
+    Object.assign(p, {
+      flowProgression: "ltr",
+      verticalLayoutGeneration: 0,
+      metrics: { pageCount: 1, currentPage: 0 },
+      step: 800,
+      effectiveColumns: 1,
+      spreadLayout: {
+        geometry: { columns: 1, columnWidth: 800, columnStep: 800, spreadStep: 800, gap: 0, viewportWidth: 800 },
+        requiredScrollWidth: 800,
+        leadingColumns: 0,
+      },
+      snapOffsetsCache: null,
+    });
+    p.nativeSnapOffsets();
+    const keySpread1 = p.snapOffsetsCache.key;
+    p.spreadLayout = {
+      ...p.spreadLayout,
+      geometry: { ...p.spreadLayout.geometry, columns: 2 },
+    };
+    p.nativeSnapOffsets();
+    const keySpread2 = p.snapOffsetsCache.key;
+    expect(keySpread2).not.toBe(keySpread1);
+
+    p.spreadLayout = null;
+    p.effectiveColumns = 1;
+    p.nativeSnapOffsets();
+    const keyNonSpread1 = p.snapOffsetsCache.key;
+    p.effectiveColumns = 2;
+    p.nativeSnapOffsets();
+    const keyNonSpread2 = p.snapOffsetsCache.key;
+    expect(keyNonSpread2).not.toBe(keyNonSpread1);
+  });
+
+  it("setTurnMotion switches cleanly once without double dispose/prepare churn and updateTheme invalidates only on real change", () => {
+    const p = Object.create(ChapterPaginator.prototype) as Pager;
+    const disposePageMotion = vi.fn();
+    const prepareMotion = vi.fn();
+    const invalidateSnapshot = vi.fn();
+    const themeUpdate = vi.fn();
+    Object.assign(p, {
+      slideMotionWanted: false,
+      overlayMotion: null,
+      nativeSnapEnabled: false,
+      loadSeq: 1,
+      displayReadySeq: 1,
+      displayReadyResult: true,
+      viewer: null,
+      disposed: false,
+      settings: { theme: "light", readingMode: "paginated" },
+      themeController: { update: themeUpdate },
+      noteHighlightGroups: [],
+      disposePageMotion,
+      prepareMotion,
+      invalidateSnapshot,
+      disarmNativeSnap: vi.fn(),
+    });
+    p.setTurnMotion("curl");
+    expect(disposePageMotion).toHaveBeenCalledTimes(1);
+    expect(prepareMotion).toHaveBeenCalledTimes(1);
+    p.setTurnMotion("curl");
+    expect(disposePageMotion).toHaveBeenCalledTimes(1);
+    expect(prepareMotion).toHaveBeenCalledTimes(1);
+    p.setTurnMotion("slide");
+    expect(disposePageMotion).toHaveBeenCalledTimes(2);
+    expect(prepareMotion).toHaveBeenCalledTimes(2);
+
+    // Same-theme updateTheme is a no-op for snapshot invalidation.
+    p.updateTheme("light");
+    expect(invalidateSnapshot).not.toHaveBeenCalled();
+    p.updateTheme("dark");
+    expect(invalidateSnapshot).toHaveBeenCalledOnce();
+  });
 });

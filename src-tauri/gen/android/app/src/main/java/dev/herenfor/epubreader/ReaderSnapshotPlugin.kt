@@ -35,11 +35,26 @@ class ReaderSnapshotArgs {
   var maxPixels = MAX_PIXELS
 
   fun crop(web: WebView): Rect {
-    val css = viewportWidth > 0 && viewportHeight > 0
-    val sx = if (css) web.width / viewportWidth else 1.0
-    val sy = if (css) web.height / viewportHeight else 1.0
-    fun x(v: Double) = (v * sx).roundToInt().coerceIn(0, web.width)
-    fun y(v: Double) = (v * sy).roundToInt().coerceIn(0, web.height)
+    if (!left.isFinite() || !top.isFinite() || !width.isFinite() || !height.isFinite() ||
+      !viewportWidth.isFinite() || !viewportHeight.isFinite() ||
+      left < 0.0 || top < 0.0 || width <= 0.0 || height <= 0.0 ||
+      web.width <= 0 || web.height <= 0
+    ) {
+      return Rect()
+    }
+    val css = viewportWidth >= 1.0 && viewportHeight >= 1.0
+    if (!css && (viewportWidth != 0.0 || viewportHeight != 0.0)) return Rect()
+    val sx = if (css) web.width.toDouble() / viewportWidth else 1.0
+    val sy = if (css) web.height.toDouble() / viewportHeight else 1.0
+    if (!sx.isFinite() || !sy.isFinite()) return Rect()
+    fun x(v: Double): Int {
+      val scaled = v * sx
+      return if (scaled.isFinite()) scaled.roundToInt().coerceIn(0, web.width) else 0
+    }
+    fun y(v: Double): Int {
+      val scaled = v * sy
+      return if (scaled.isFinite()) scaled.roundToInt().coerceIn(0, web.height) else 0
+    }
     return Rect(x(left), y(top), x(left + width), y(top + height))
   }
 }
@@ -60,7 +75,13 @@ class ReaderSnapshotPlugin(activity: Activity) : Plugin(activity) {
   @Command
   fun capture(invoke: Invoke) {
     val args = invoke.parseArgs(ReaderSnapshotArgs::class.java)
-    main.runOnUiThread { main.readerSnapshots.capture(invoke, args) }
+    main.runOnUiThread {
+      try {
+        main.readerSnapshots.capture(invoke, args)
+      } catch (_: Throwable) {
+        main.readerSnapshots.failIfActive(invoke)
+      }
+    }
   }
 }
 
@@ -77,6 +98,11 @@ class ReaderSnapshotController(private val activity: Activity) {
     active?.let { finish(it, false) }
   }
 
+  fun failIfActive(invoke: Invoke) {
+    if (active === invoke) finish(invoke, false)
+    else invoke.reject("capture unavailable")
+  }
+
   fun destroy() {
     cancel()
     view = null
@@ -91,33 +117,39 @@ class ReaderSnapshotController(private val activity: Activity) {
   }
 
   fun capture(invoke: Invoke, args: ReaderSnapshotArgs) {
-    val web = view
-    if (active != null || web == null || !web.isShown || !web.hasWindowFocus() ||
-      activity.isFinishing || activity.isDestroyed || worker.isShutdown) {
-      invoke.reject("unavailable")
-      return
-    }
-    val rect = args.crop(web)
-    if (rect.isEmpty) {
-      invoke.reject("invalid viewport")
-      return
-    }
-    val width = rect.width()
-    val height = rect.height()
-    active = invoke
-    ui.postDelayed(timeout, 4_000)
-    worker.execute {
-      val limit = args.maxPixels.coerceIn(1, MAX_PIXELS)
-      val scale = min(1.0, sqrt(limit.toDouble() / width / height))
-      val w = (width * scale).toInt().coerceIn(1, limit)
-      val h = (height * scale).toInt().coerceIn(1, limit / w)
-      val bitmap = try {
-        Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-      } catch (_: OutOfMemoryError) {
-        ui.post { finish(invoke, false) }
-        return@execute
+    try {
+      val web = view
+      if (active != null || web == null || !web.isShown || !web.hasWindowFocus() ||
+        activity.isFinishing || activity.isDestroyed || worker.isShutdown) {
+        invoke.reject("unavailable")
+        return
       }
-      ui.post { request(invoke, args.ticket, web, rect, bitmap) }
+      val rect = args.crop(web)
+      if (rect.isEmpty) {
+        invoke.reject("invalid viewport")
+        return
+      }
+      val width = rect.width()
+      val height = rect.height()
+      active = invoke
+      ui.postDelayed(timeout, 4_000)
+      worker.execute {
+        val limit = args.maxPixels.coerceIn(1, MAX_PIXELS)
+        val scale = min(1.0, sqrt(limit.toDouble() / width / height))
+        val w = (width * scale).toInt().coerceIn(1, limit)
+        val h = (height * scale).toInt().coerceIn(1, limit / w)
+        val bitmap = try {
+          Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        } catch (_: OutOfMemoryError) {
+          ui.post { finish(invoke, false) }
+          return@execute
+        }
+        ui.post { request(invoke, args.ticket, web, rect, bitmap) }
+      }
+    } catch (_: RuntimeException) {
+      failIfActive(invoke)
+    } catch (_: OutOfMemoryError) {
+      failIfActive(invoke)
     }
   }
 

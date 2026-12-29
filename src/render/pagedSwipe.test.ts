@@ -75,6 +75,69 @@ describe("paged swipe input", () => {
     cleanup();
   });
 
+  it("cleans up a mouse-edge press when pointer leaves documentElement before crossing drag slop or releases on window", () => {
+    const f = setup(true);
+    f.cleanup();
+    const { document, text, surface, onNext, onPrev, onPreview } = f;
+    surface.getBoundingClientRect = () => ({ left: 10, top: 20, width: 800, height: 600 }) as DOMRect;
+    const onGestureEnd = vi.fn();
+    const cleanup = installPagedSwipe(surface, {
+      mouseEdges: () => true, onNext, onPrev, onPreview, onGestureEnd, shouldIgnore: () => false,
+    });
+    const dispatch = (target: EventTarget, type: string, x: number, y: number) => {
+      const event = new document.defaultView!.Event(type, { bubbles: type !== "pointerleave", cancelable: true });
+      target.dispatchEvent(Object.assign(event, {
+        clientX: x, clientY: y, pointerType: "mouse", pointerId: 1, button: 0, buttons: 1,
+      }));
+      return event;
+    };
+    // 1) Press on right edge, move < 5px (no pointer capture yet), leave documentElement -> must cancel cleanly.
+    dispatch(text, "pointerdown", 800, 100);
+    dispatch(text, "pointermove", 798, 100);
+    dispatch(document.documentElement, "pointerleave", 820, 100);
+    expect(onGestureEnd).toHaveBeenCalledTimes(1);
+    const mousedown = dispatch(text, "mousedown", 400, 100);
+    expect(mousedown.defaultPrevented).toBe(false);
+
+    // 2) Press on right edge, release on window (outside surface) -> must clean up without sticking.
+    dispatch(text, "pointerdown", 800, 100);
+    dispatch(document.defaultView!, "pointerup", 820, 100);
+    expect(onGestureEnd).toHaveBeenCalledTimes(2);
+    const mousedown2 = dispatch(text, "mousedown", 400, 100);
+    expect(mousedown2.defaultPrevented).toBe(false);
+    cleanup();
+  });
+
+  it("delivers pointer hint before onNext and calls onGestureEnd after onNext on a coalesced flick", () => {
+    const f = setup(true);
+    f.cleanup();
+    const { document, text, surface } = f;
+    surface.getBoundingClientRect = () => ({ left: 0, top: 0, width: 800, height: 600 }) as DOMRect;
+    let clock = 0;
+    const order: string[] = [];
+    const cleanup = installPagedSwipe(surface, {
+      onPointerHint: () => order.push("hint"),
+      onNext: () => order.push("next"),
+      onPrev: () => order.push("prev"),
+      onGestureStart: () => order.push("start"),
+      onGestureEnd: () => order.push("end"),
+      shouldIgnore: () => false,
+      now: () => clock,
+    });
+    const fire = (type: string, x: number, y: number, dt = 0) => {
+      clock += dt;
+      const event = new document.defaultView!.Event(type, { bubbles: true, cancelable: true });
+      const pt = { clientX: x, clientY: y, screenX: x, screenY: y };
+      Object.defineProperty(event, "touches", { value: type === "touchend" ? [] : [pt] });
+      Object.defineProperty(event, "changedTouches", { value: [pt] });
+      text.dispatchEvent(event);
+    };
+    fire("touchstart", 300, 150, 0);
+    fire("touchend", 260, 150, 15);
+    expect(order).toEqual(["start", "hint", "next", "end"]);
+    cleanup();
+  });
+
   it("commits one next step after a qualifying left swipe", () => {
     const { onNext, onPrev, touchEvent } = setup();
     touchEvent("touchstart", 300, 200);

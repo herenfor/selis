@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, type MutableRefObject, type RefObject } from "react";
 import { spineItemPath } from "../../core/book";
-import type { ChapterPaginator, ChapterState, ReaderEndText } from "../../render/paginator";
-import type { OverlayMotion, ReaderSettings } from "../../render/settings";
+import type { ChapterPaginator, ChapterState, ReaderEndText, TurnMotionMode } from "../../render/paginator";
+import type { ReaderSettings } from "../../render/settings";
 import { textProjectionVersion } from "../../render/textProjection/compile";
 import { DEFAULT_TEXT_PROJECTION_PREFERENCES } from "../../render/textProjection/types";
 import type { ReaderPaintHandle } from "../../render/visual/readerVisualPaint";
@@ -63,8 +63,9 @@ export interface UsePagedNavigationAndSettingsOptions {
   readonly presentationStandbyRef: MutableRefObject<boolean>;
   readonly presentationHandoffRef: MutableRefObject<boolean>;
   readonly standbyThroughRef: MutableRefObject<number | null>;
-  readonly nativeSnapWantedRef: MutableRefObject<boolean>;
-  readonly overlayMotionRef: MutableRefObject<OverlayMotion | null>;
+  readonly turnMotionRef: MutableRefObject<TurnMotionMode>;
+  readonly hasPhotoBackgroundRef: MutableRefObject<boolean>;
+  readonly syncSnapshotBlocked: () => void;
   readonly autoAdvanceRef: MutableRefObject<boolean>;
   readonly lastStateRef: MutableRefObject<string>;
   readonly chapterNavigationRef: MutableRefObject<number>;
@@ -698,15 +699,41 @@ export function usePagedNavigationAndSettings(opts: UsePagedNavigationAndSetting
   }, [props.inputPaused]);
 
   useEffect(() => {
-    const slide = opts.nativeSnapWantedRef.current;
-    const overlay = opts.overlayMotionRef.current;
-    opts.activeSlotRef.current?.paginator?.setNativeSnapPaging?.(slide);
-    opts.activeSlotRef.current?.paginator?.setOverlayPaging?.(overlay);
+    const mode = opts.turnMotionRef.current;
+    opts.activeSlotRef.current?.paginator?.setTurnMotion?.(mode);
     for (const slot of opts.spareSlotsRef.current) {
-      slot.paginator?.setNativeSnapPaging?.(slide);
-      slot.paginator?.setOverlayPaging?.(overlay);
+      slot.paginator?.setTurnMotion?.(mode);
     }
-  }, [settings.turnAnimation, opts.activeSlotRef, opts.spareSlotsRef, opts.nativeSnapWantedRef, opts.overlayMotionRef]);
+  }, [settings.turnAnimation, opts.activeSlotRef, opts.spareSlotsRef, opts.turnMotionRef]);
+
+  useEffect(() => {
+    opts.syncSnapshotBlocked();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- syncSnapshotBlocked reads current refs for active/spare slots.
+  }, [
+    props.snapshotBlocked,
+    props.inputPaused,
+    props.livePreview,
+    props.tabSuspended,
+    props.presentationStandby,
+  ]);
+
+  useEffect(() => {
+    const active = opts.hasPhotoBackgroundRef.current;
+    opts.activeSlotRef.current?.paginator?.setHasPhotoBackground?.(active);
+    for (const slot of opts.spareSlotsRef.current) {
+      slot.paginator?.setHasPhotoBackground?.(active);
+    }
+  }, [props.hasPhotoBackground, opts.activeSlotRef, opts.spareSlotsRef, opts.hasPhotoBackgroundRef]);
+
+  const prevBackgroundMediaKeyRef = useRef(props.backgroundMediaKey);
+  useEffect(() => {
+    if (prevBackgroundMediaKeyRef.current === props.backgroundMediaKey) return;
+    prevBackgroundMediaKeyRef.current = props.backgroundMediaKey;
+    opts.activeSlotRef.current?.paginator?.invalidateSnapshot?.();
+    for (const slot of opts.spareSlotsRef.current) {
+      slot.paginator?.invalidateSnapshot?.();
+    }
+  }, [props.backgroundMediaKey, opts.activeSlotRef, opts.spareSlotsRef]);
 
   return {
     applyThemeInPlaceRef,

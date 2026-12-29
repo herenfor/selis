@@ -1,9 +1,8 @@
 import { pixelSize, type CurlState } from "./curlGeometry";
-import type { CurlRenderer, CurlStats } from "./types";
+import type { CurlRenderer } from "./types";
 
 const MAX_TEXTURES = 6;
 
-/** The same paper, coordinate system and shadow profile for both pipelines. */
 export const header = `#version 300 es
 precision highp float;
 uniform vec2 origin, normal;
@@ -51,30 +50,43 @@ export abstract class CurlGL implements CurlRenderer {
   protected readonly gl: WebGL2RenderingContext;
   private readonly textures = new Map<string, WebGLTexture>();
   private readonly programs: WebGLProgram[] = [];
-  private stats: CurlStats = { width: 0, height: 0, uploadMs: 0, textureMB: 0 };
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     const gl = canvas.getContext("webgl2", {
       alpha: true, antialias: false, depth: false, stencil: false, powerPreference: "low-power",
     });
-    if (!gl) throw new Error("需要启用 WebGL2 才能运行卷页演示。");
+    if (!gl) throw new Error("WebGL2 context unavailable for page curl");
     this.gl = gl;
   }
 
   protected program(vertex: string, fragment: string) {
     const gl = this.gl;
     const program = gl.createProgram();
-    this.programs.push(program);
-    for (const [type, source] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]] as const) {
-      const shader = gl.createShader(type)!;
-      gl.shaderSource(shader, source);
-      gl.compileShader(shader);
-      gl.attachShader(program, shader);
-      gl.deleteShader(shader);
-      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(shader) ?? "Shader error");
+    if (!program) throw new Error("WebGL2 program allocation failed");
+    const shaders: WebGLShader[] = [];
+    try {
+      for (const [type, source] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]] as const) {
+        const shader = gl.createShader(type);
+        if (!shader) throw new Error("WebGL2 shader allocation failed");
+        shaders.push(shader);
+        gl.shaderSource(shader, source);
+        gl.compileShader(shader);
+        if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+          throw new Error(gl.getShaderInfoLog(shader) ?? "Shader compile error");
+        }
+        gl.attachShader(program, shader);
+      }
+      gl.linkProgram(program);
+      if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+        throw new Error(gl.getProgramInfoLog(program) ?? "Program link error");
+      }
+    } catch (error) {
+      gl.deleteProgram(program);
+      throw error;
+    } finally {
+      for (const shader of shaders) gl.deleteShader(shader);
     }
-    gl.linkProgram(program);
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program) ?? "Link error");
+    this.programs.push(program);
     const uniform = (name: string) => gl.getUniformLocation(program, name);
     const origin = uniform("origin"), normal = uniform("normal"), radius = uniform("radius");
     const height = uniform("height"), progress = uniform("progress"), backColor = uniform("backColor");
@@ -98,7 +110,6 @@ export abstract class CurlGL implements CurlRenderer {
       this.canvas.height = size.height;
     }
     this.gl.viewport(0, 0, size.width, size.height);
-    Object.assign(this.stats, size);
   }
 
   usePageTexture(key: string): boolean {
@@ -113,42 +124,42 @@ export abstract class CurlGL implements CurlRenderer {
   clearPageTextures(): void {
     for (const texture of this.textures.values()) this.gl.deleteTexture(texture);
     this.textures.clear();
-    this.stats.textureMB = 0;
   }
 
   setPageTexture(page: HTMLCanvasElement | ImageBitmap, key: string): void {
     const gl = this.gl;
     if (this.usePageTexture(key)) return;
+    if (gl.isContextLost()) throw new Error("Texture unavailable");
     if (this.textures.size === MAX_TEXTURES) {
       const oldest = this.textures.keys().next().value!;
       gl.deleteTexture(this.textures.get(oldest)!);
       this.textures.delete(oldest);
     }
-    const start = performance.now();
     const texture = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, texture);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    // UVs are normalized. Keep the native crop's exact scaled size even when
-    // the drawing buffer differs by a pixel due to fractional device scaling.
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, page);
-    if (gl.isContextLost() || gl.getError() !== gl.NO_ERROR) {
+    if (!texture) throw new Error("Texture unavailable");
+    try {
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      // UVs are normalized. Keep the native crop's exact scaled size even when
+      // the drawing buffer differs by a pixel due to fractional device scaling.
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, page);
+      if (gl.isContextLost()) throw new Error("Texture unavailable");
+    } catch (error) {
       gl.deleteTexture(texture);
-      throw Error("Texture unavailable");
+      throw error;
     }
     this.textures.set(key, texture);
-    this.stats.uploadMs = performance.now() - start;
-    this.stats.textureMB = this.textures.size * page.width * page.height * 4 / 1e6;
   }
 
   abstract render(state: CurlState): void;
-  getStats(): CurlStats { return { ...this.stats }; }
   dispose(): void {
     const gl = this.gl;
     gl.useProgram(null);
     for (const program of this.programs) gl.deleteProgram(program);
+    this.programs.length = 0;
     this.clearPageTextures();
   }
 }

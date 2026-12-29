@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { ShelfGroupPath } from "../../features/shelf/ShelfVirtualGroupCard";
 import type { ShelfDropTarget } from "../../features/shelf/shelfDragController";
-import { animateStatusIndicator } from "../../features/shelf/statusIndicatorMotion";
+import { createStatusIndicatorController } from "../../features/shelf/statusIndicatorMotion";
 import { DropdownBackdrop, useDropdownMorph, useDropdownPresence } from "../controls/dropdownMotion";
 import type { ShelfScope } from "../libraryOrganization";
 import { useUiText } from "../localization/UiLanguageProvider";
@@ -108,6 +108,12 @@ export function ShelfNavAndPathRail({ data, custom, busy, compact, entryCount, i
   const indicatorRef = useRef<HTMLSpanElement>(null);
   const tabBtnRefs = useRef<Partial<Record<ShelfStatusTab, HTMLButtonElement | null>>>({});
   const indicatorMountedRef = useRef(false);
+  const [statusIndicator] = useState(createStatusIndicatorController);
+
+  useEffect(() => {
+    statusIndicator.revive();
+    return () => statusIndicator.dispose();
+  }, [statusIndicator]);
 
   const dismiss = useCallback(() => setMenu(null), [setMenu]);
   const category = useRailDropdown(menu === "category", dismiss);
@@ -126,15 +132,15 @@ export function ShelfNavAndPathRail({ data, custom, busy, compact, entryCount, i
     }
     const immediate = !indicatorMountedRef.current;
     indicatorMountedRef.current = true;
-    animateStatusIndicator(tablistRef.current, indicatorRef.current, tabBtnRefs.current[statusTab] ?? null, immediate);
-  }, [compact, statusTab, categoryLabels.all, categoryLabels.reading, categoryLabels.unread, categoryLabels.finished, categoryLabels.shelved, categoryLabels.favorites]);
+    statusIndicator.animateTo(tablistRef.current, indicatorRef.current, tabBtnRefs.current[statusTab] ?? null, immediate);
+  }, [compact, statusTab, statusIndicator, categoryLabels.all, categoryLabels.reading, categoryLabels.unread, categoryLabels.finished, categoryLabels.shelved, categoryLabels.favorites]);
 
   useEffect(() => {
     if (compact) return;
     const list = tablistRef.current;
     if (!list) return;
     const resync = () => {
-      animateStatusIndicator(list, indicatorRef.current, tabBtnRefs.current[statusTab] ?? null, true);
+      statusIndicator.animateTo(list, indicatorRef.current, tabBtnRefs.current[statusTab] ?? null, true);
     };
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(resync);
     observer?.observe(list);
@@ -143,7 +149,7 @@ export function ShelfNavAndPathRail({ data, custom, busy, compact, entryCount, i
       observer?.disconnect();
       window.removeEventListener("resize", resync);
     };
-  }, [compact, statusTab]);
+  }, [compact, statusTab, statusIndicator]);
 
   useEffect(() => {
     // Narrow bars scroll horizontally. Reveal the current folder after navigation and resize.

@@ -10,11 +10,11 @@ use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
+use super::tree::stored_lineage;
 use super::{
     deserialize_present, is_js_trim_whitespace, max_folder_counter, merge_deletion, merge_folder,
-    merge_map, merge_register, stored_lineage, valid_canonical_uuid, valid_stamp,
-    validate_folder_reference, validate_folders, winning_register, FolderState, Register, Stamp,
-    MAX_SAFE_COUNTER,
+    merge_map, merge_register, valid_canonical_uuid, valid_stamp, validate_folder_reference,
+    validate_folders, winning_register, FolderState, Register, Stamp, MAX_SAFE_COUNTER,
 };
 
 pub const MAX_CUSTOM_SHELVES: usize = 64;
@@ -26,7 +26,7 @@ pub const MAX_CUSTOM_SHELF_RULE_QUERY_CODE_POINTS: usize = 80;
 
 const READING_STATUSES: &[&str] = &["reading", "unread", "finished", "shelved"];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CustomShelfKind {
     Manual,
@@ -227,6 +227,7 @@ pub(super) fn validate_smart_shelf_rule(rule: &SmartShelfRule) -> Result<(), Str
 pub(super) fn validate_custom_shelves(
     shelves: &BTreeMap<String, CustomShelfState>,
     allow_shelves: bool,
+    allow_shelf_folders: bool,
 ) -> Result<(), String> {
     if !allow_shelves && !shelves.is_empty() {
         return Err("旧版本组织数据不能包含自定义书架".into());
@@ -260,6 +261,9 @@ pub(super) fn validate_custom_shelves(
             if !valid_stamp(&register.stamp) {
                 return Err("自定义书架书籍成员含有无效的逻辑时钟".into());
             }
+        }
+        if !allow_shelf_folders && (!shelf.folders.is_empty() || !shelf.book_folders.is_empty()) {
+            return Err("旧版本组织数据不能包含自定义书架文件夹".into());
         }
         validate_folders(&shelf.folders, false)?;
         for (hash, register) in &shelf.book_folders {
@@ -300,21 +304,21 @@ fn merge_created_at(a: u64, b: u64) -> u64 {
 pub(super) fn merge_custom_shelf_state(
     a: &CustomShelfState,
     b: &CustomShelfState,
-) -> Result<CustomShelfState, String> {
-    Ok(CustomShelfState {
+) -> CustomShelfState {
+    CustomShelfState {
         name: winning_register(&a.name, &b.name, |l, r| compare_utf16(l, r)),
         kind: winning_register(&a.kind, &b.kind, |l, r| {
             compare_utf16(l.as_str(), r.as_str())
         }),
-        rule: merge_register(a.rule.as_ref(), b.rule.as_ref(), compare_rule)?,
-        books: merge_map(&a.books, &b.books, |l, r| Ok(winning_register(l, r, Ord::cmp)))?,
-        folders: merge_map(&a.folders, &b.folders, merge_folder)?,
+        rule: merge_register(a.rule.as_ref(), b.rule.as_ref(), compare_rule),
+        books: merge_map(&a.books, &b.books, |l, r| winning_register(l, r, Ord::cmp)),
+        folders: merge_map(&a.folders, &b.folders, merge_folder),
         book_folders: merge_map(&a.book_folders, &b.book_folders, |l, r| {
-            Ok(winning_register(l, r, Ord::cmp))
-        })?,
+            winning_register(l, r, Ord::cmp)
+        }),
         created_at_ms: merge_created_at(a.created_at_ms, b.created_at_ms),
         deleted: merge_deletion(a.deleted.as_ref(), b.deleted.as_ref()),
-    })
+    }
 }
 
 pub(super) fn max_shelf_counter(shelves: &BTreeMap<String, CustomShelfState>) -> u64 {

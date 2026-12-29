@@ -30,6 +30,7 @@ import {
 import {
   MAX_SAFE_COUNTER,
   codePointCount,
+  hasCustomShelfFolders,
   validCanonicalUuid,
   validContentHash,
   validateOrganization,
@@ -1106,9 +1107,10 @@ function parsePortableStateObject(raw: unknown, failures: PortableStateIssue[], 
     schemaVersion !== 8 &&
     schemaVersion !== 9 &&
     schemaVersion !== 10 &&
-    schemaVersion !== 11
+    schemaVersion !== 11 &&
+    schemaVersion !== 12
   ) {
-    fail(failures, "schemaVersion", "unsupported-schema-version", "portable state schemaVersion 3..11 is required");
+    fail(failures, "schemaVersion", "unsupported-schema-version", "portable state schemaVersion 3..12 is required");
     return null;
   }
   const rawBooks = readOptional(raw, "books");
@@ -1132,6 +1134,10 @@ function parsePortableStateObject(raw: unknown, failures: PortableStateIssue[], 
   const hasShelves = organization.shelves !== undefined && Object.keys(organization.shelves).length > 0;
   if (hasShelves && schemaVersion < 10) {
     fail(failures, "schemaVersion", "unsupported-schema-version", "custom shelves require portable state schemaVersion 10");
+    return null;
+  }
+  if (hasCustomShelfFolders(organization) && schemaVersion < 12) {
+    fail(failures, "schemaVersion", "unsupported-schema-version", "custom shelf folders require portable state schemaVersion 12");
     return null;
   }
 
@@ -1159,7 +1165,7 @@ function parsePortableStateObject(raw: unknown, failures: PortableStateIssue[], 
   }
 
   const result: {
-    schemaVersion: 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11;
+    schemaVersion: 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12;
     books: Record<string, PortableBook>;
     organization: typeof organization;
     preferences?: PortablePreferences;

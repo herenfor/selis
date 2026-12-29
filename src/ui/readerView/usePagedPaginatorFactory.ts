@@ -10,9 +10,10 @@ import {
   type ReaderEndText,
   type RestoreReportTicket,
   type SelectionContextPayload,
+  type TurnMotionMode,
 } from "../../render/paginator";
 import type { ResourceServer } from "../../render/resources";
-import { arrowKeyDirection, type OverlayMotion, type ReaderSettings } from "../../render/settings";
+import { arrowKeyDirection, type ReaderSettings } from "../../render/settings";
 import { pageAxisSign } from "../../render/pagedDirection";
 import type { SpreadLeafSlot } from "../../render/pagedSpread";
 import type { CompiledTextProjection } from "../../render/textProjection/compile";
@@ -65,8 +66,9 @@ export interface PagedPaginatorFactoryContext {
   readonly presentationStandbyRef: MutableRefObject<boolean>;
   readonly presentationHandoffRef: MutableRefObject<boolean>;
   readonly presentationInputRef: MutableRefObject<{ direction(direction: 1 | -1): void; defer(direction: 1 | -1): void } | undefined>;
-  readonly nativeSnapWantedRef: MutableRefObject<boolean>;
-  readonly overlayMotionRef: MutableRefObject<OverlayMotion | null>;
+  readonly turnMotionRef: MutableRefObject<TurnMotionMode>;
+  readonly hasPhotoBackgroundRef: MutableRefObject<boolean>;
+  readonly isSnapshotBlocked: () => boolean;
   readonly endTextRef: MutableRefObject<ReaderEndText>;
   readonly leafSlotRef: MutableRefObject<SpreadLeafSlot | undefined>;
   readonly fills: ChapterFillCoordinator;
@@ -336,8 +338,9 @@ export function createPagedPaginatorFactory(ctx: PagedPaginatorFactoryContext) {
       projection.preferences ?? DEFAULT_TEXT_PROJECTION_PREFERENCES,
       projection.compiled ?? null,
     );
-    paginator.setNativeSnapPaging?.(ctx.nativeSnapWantedRef.current);
-    paginator.setOverlayPaging?.(ctx.overlayMotionRef.current);
+    paginator.setSnapshotBlocked?.(ctx.isSnapshotBlocked());
+    paginator.setHasPhotoBackground?.(ctx.hasPhotoBackgroundRef.current);
+    paginator.setTurnMotion?.(ctx.turnMotionRef.current);
     paginator.setLayoutSettledHandler?.(() => {
       if (slot.ready && ctx.isActiveSlot(slot) && slot.spineIndex === ctx.spineIndexRef.current) {
         ctx.onLayoutSettledRef.current?.();

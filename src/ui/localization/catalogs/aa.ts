@@ -152,7 +152,7 @@ export const aa = defineMessages("aa", {
   "aa.preload": "高性能预读",
   "aa.preload.warning": "对硬件要求较高",
   "aa.seamlessTurn": { zh: "章节间连续翻页", note: "Switch under High-Performance Preloading: the next chapter continues like an ordinary page turn.", max: 12 },
-  "aa.seamlessTurn.hint": { zh: "翻到章末时，下一章像翻页一样直接接上；需开启高性能预读，翻页动画为“滑动”或“覆盖”", note: "Help text under the switch; it only works with High-Performance Preloading on and the Slide or Cover animation." },
+  "aa.seamlessTurn.hint": { zh: "翻到章末时，下一章像翻页一样直接接上；需开启高性能预读，适用于滑动、覆盖、精装翻页与仿真卷页", note: "Help text under the switch; it works with High-Performance Preloading on and the Slide, Cover, Book flip, or Page curl animation." },
   "aa.css": "自定义 CSS",
   "aa.css.placeholder": { zh: "/* 自定义注入 CSS */", note: "Placeholder inside a CSS editor; keep it a CSS comment." },
   "aa.css.save": "保存并应用 CSS",

@@ -2,6 +2,7 @@ import { createElement, useRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createReactDomHarness } from "../../test/reactDomHarness";
 import {
+  computeAnchoredScrollTop,
   computeShelfVirtualRowRange,
   resetShelfScrollMemoryForTest,
   useShelfVirtualizer,
@@ -219,6 +220,111 @@ describe("shelfVirtualizer & Tier-0 drag/FLIP (P1-05)", () => {
       const geom = measureShelfGridGeometry(container);
       expect(geom).not.toBeNull();
       expect(geom!.rowStep).toBe(196);
+    } finally {
+      await dom.dispose();
+    }
+  });
+
+  it("深滚（scrollTop=1600px, firstRow>0）列数切换时锚定首可见书卡索引，避免落定后卡片跳槽", async () => {
+    // 1. 纯函数验证：6 -> 7 列时保持首可见项索引停留在视口首行，浅滚（firstRow=0）保持 scrollTop 不变
+    const prevGeom = { columns: 6, rowStep: 300, contentTop: 100 };
+    const nextGeom = { columns: 7, rowStep: 300, contentTop: 100 };
+    // scrollTop=1600 -> relativeTop=1500 -> visibleRow=5 -> anchorItemIndex=30 -> 7 列下 row=floor(30/7)=4 -> scrollTop=1300
+    const anchored = computeAnchoredScrollTop(prevGeom, nextGeom, 120, 40, 1600, 800);
+    expect(anchored).toBe(1300);
+    const anchoredVisibleRow = Math.floor((anchored! - nextGeom.contentTop) / nextGeom.rowStep);
+    expect(anchoredVisibleRow * nextGeom.columns).toBeLessThanOrEqual(30);
+    expect((anchoredVisibleRow + 1) * nextGeom.columns).toBeGreaterThan(30);
+    // 浅滚（firstRow === 0）不扰动 scrollTop
+    expect(computeAnchoredScrollTop(prevGeom, nextGeom, 120, 40, 650, 800)).toBeNull();
+
+    // 2. Hook 集成验证：scrollTop=1600px 下 remeasure() 切换 6 -> 7 列，锚定项保持在视口首行且再次 remeasure 零跳变
+    let activeCols = 6;
+    const dom = createReactDomHarness({
+      animationFrames: 0,
+      resizeObserver: true,
+      computedStyle: (el) =>
+        el.classList.contains("shelf-book-grid")
+          ? { gridTemplateColumns: Array.from({ length: activeCols }, () => "140px").join(" "), rowGap: "20px" }
+          : { zoom: "1" },
+    });
+    dom.define(dom.window.HTMLElement.prototype, "scrollTop", {
+      get(this: HTMLElement & { _top?: number }) { return this._top ?? 0; },
+      set(this: HTMLElement & { _top?: number }, n: number) { this._top = n; },
+    });
+    dom.metrics(dom.window.HTMLElement.prototype, { clientHeight: 800 });
+    dom.rect(dom.window.HTMLElement.prototype, (el) => {
+      if (el.classList.contains("shelf-card") && el.parentElement) {
+        const idx = [...el.parentElement.children].indexOf(el);
+        const row = Math.floor(idx / activeCols);
+        return { top: 100 + row * 300, height: 280, width: 140 };
+      }
+      if (el.classList.contains("shelf-book-prefix")) {
+        const scroller = el.parentElement as (HTMLElement & { _top?: number }) | null;
+        return { top: 100 - (scroller?._top ?? 0), height: 6000, width: 1000 };
+      }
+      return { top: 0, height: 800, width: 1000 };
+    });
+
+    let latest: ReturnType<typeof useShelfVirtualizer> | null = null;
+    function Harness() {
+      const ref = useRef<HTMLDivElement>(null);
+      const v = useShelfVirtualizer(ref, 120, "grid", "standard", 0, 40, "deep|all|");
+      latest = v;
+      return createElement(
+        "div",
+        { ref, className: "shelf-view" },
+        createElement(
+          "div",
+          { className: "shelf-book-prefix" },
+          createElement(
+            "div",
+            { className: "shelf-book-grid" },
+            Array.from({ length: Math.max(activeCols * 2, v.endIndex - v.startIndex) }, (_, i) =>
+              createElement("div", { key: i, className: "shelf-card" }),
+            ),
+          ),
+        ),
+      );
+    }
+
+    try {
+      await dom.render(createElement(Harness));
+      await dom.run(() => new Promise<void>((r) => setTimeout(r, 30)));
+      const scroller = dom.container.querySelector<HTMLElement>(".shelf-view")!;
+
+      scroller.scrollTop = 1600;
+      await dom.dispatch(scroller, new dom.window.Event("scroll"));
+      await dom.run(() => new Promise<void>((r) => setTimeout(r, 30)));
+
+      expect(latest!.gridGeometry?.columns).toBe(6);
+      expect(latest!.topPadding).toBeGreaterThan(0);
+      const prevVisibleRow = Math.floor((scroller.scrollTop - latest!.gridGeometry!.contentTop) / latest!.gridGeometry!.rowStep);
+      const anchorItem = prevVisibleRow * 6;
+      expect(anchorItem).toBe(30);
+
+      // 模拟侧栏关闭列数 6 -> 7 后 remeasure()
+      activeCols = 7;
+      await dom.run(() => { latest!.remeasure(); });
+      await dom.run(() => new Promise<void>((r) => setTimeout(r, 30)));
+
+      expect(latest!.gridGeometry?.columns).toBe(7);
+      expect(scroller.scrollTop).toBe(1300);
+      const newVisibleRow = Math.floor((scroller.scrollTop - latest!.gridGeometry!.contentTop) / latest!.gridGeometry!.rowStep);
+      const topRowStart = newVisibleRow * 7;
+      const topRowEnd = topRowStart + 7;
+      expect(anchorItem).toBeGreaterThanOrEqual(topRowStart);
+      expect(anchorItem).toBeLessThan(topRowEnd);
+      // 首可见项索引仍落在渲染切片内，且无额外二次跳变
+      expect(anchorItem).toBeGreaterThanOrEqual(latest!.startIndex);
+      expect(anchorItem).toBeLessThan(latest!.endIndex);
+
+      const settledStart = latest!.startIndex;
+      const settledTop = scroller.scrollTop;
+      await dom.run(() => { latest!.remeasure(); });
+      await dom.run(() => new Promise<void>((r) => setTimeout(r, 30)));
+      expect(latest!.startIndex).toBe(settledStart);
+      expect(scroller.scrollTop).toBe(settledTop);
     } finally {
       await dom.dispose();
     }

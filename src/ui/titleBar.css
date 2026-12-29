@@ -455,11 +455,6 @@
   color: var(--ui-bookmark);
 }
 
-.titlebar-bookmark-list-btn.active {
-  opacity: 1;
-  background: var(--btn-tint-hover);
-}
-
 /* 窗口三联按键容器 */
 .titlebar-controls {
   display: flex;

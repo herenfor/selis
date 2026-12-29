@@ -155,3 +155,41 @@ it("renders single-book title in ShelfMoveDialog and supplies a moveFolder actio
     await dom.dispose();
   }
 });
+
+it("deduplicates double-close clicks and cancels pending close timers on unmount in folder dialogs", async () => {
+  vi.useFakeTimers();
+  const dom = createReactDomHarness();
+  const onCancel = vi.fn();
+  try {
+    await dom.render(createElement(ShelfCreateFolderDialog, {
+      existingNames: [],
+      busy: false,
+      onCancel,
+      onCreate: vi.fn(async () => {}),
+    }));
+    const cancelBtn = dom.container.querySelector<HTMLButtonElement>(".shelf-selection-cancel")!;
+    const backdrop = dom.container.querySelector<HTMLElement>(".shelf-confirm-backdrop")!;
+
+    // Double-clicking cancel + backdrop invokes onCancel only once after MENU_CLOSE_MS.
+    await dom.click(cancelBtn);
+    await dom.click(backdrop);
+    await dom.run(() => { vi.advanceTimersByTime(MENU_CLOSE_MS); });
+    expect(onCancel).toHaveBeenCalledTimes(1);
+
+    // Unmounting mid-close cancels the pending timeout so onCancel never fires late.
+    onCancel.mockClear();
+    await dom.render(createElement(ShelfCreateFolderDialog, {
+      existingNames: [],
+      busy: false,
+      onCancel,
+      onCreate: vi.fn(async () => {}),
+    }));
+    await dom.click(dom.container.querySelector<HTMLButtonElement>(".shelf-selection-cancel")!);
+    await dom.render(createElement("div"));
+    await dom.run(() => { vi.advanceTimersByTime(MENU_CLOSE_MS * 2); });
+    expect(onCancel).toHaveBeenCalledTimes(0);
+  } finally {
+    await dom.dispose();
+    vi.useRealTimers();
+  }
+});

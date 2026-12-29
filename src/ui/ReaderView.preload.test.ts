@@ -860,7 +860,7 @@ describe("ReaderView preload settings lifecycle", () => {
     }
     active.currentPage = active.pageCount - 1;
     await act(async () => { handle.current!.nextPage(); });
-    expect(animations.length).toBeGreaterThanOrEqual(2);
+    expect(animations).toHaveLength(1);
     expect(active.callbacks.iframe.style.zIndex).toBe("2");
     expect(next.callbacks.iframe.style.zIndex).toBe("1");
     expect(active.callbacks.iframe.getAttribute("data-cover-shadow")).toBe("next");
@@ -932,8 +932,9 @@ describe("ReaderView preload settings lifecycle", () => {
     }
     active.currentPage = active.pageCount - 1;
     await act(async () => { handle.current!.nextPage(); });
-    // Cover seam: the current chapter lifts above the prepared neighbour.
-    expect(animations.length).toBeGreaterThanOrEqual(2);
+    // Cover seam: the current chapter lifts above the prepared neighbour;
+    // the stationary neighbour underneath needs no redundant WAAPI track.
+    expect(animations).toHaveLength(1);
     expect(active.callbacks.iframe.style.zIndex).toBe("2");
     expect(next.callbacks.iframe.style.zIndex).toBe("1");
   });

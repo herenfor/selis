@@ -3,6 +3,7 @@ import { emptyOrganization, type LibraryOrganization } from "../../ui/libraryOrg
 import type { ShelfEntry } from "../../ui/shelf";
 import {
   addBooksToCustomShelf,
+  buildRestoreCustomShelfFolderCommands,
   buildUpsertCustomShelfCommand,
   createCustomShelf,
   customShelfBookKey,
@@ -330,5 +331,54 @@ describe("custom shelf matching", () => {
     expect(hasLegacyCustomShelvesToMigrate()).toBe(false);
     expect(loadCustomShelves()).toEqual([]);
     vi.unstubAllGlobals();
+  });
+
+  it("builds top-down folder and book placement commands while skipping tombstones and unknown hashes", () => {
+    const dev = "00000000-0000-4000-8000-000000000001";
+    const shelfId = "44444444-4444-4444-8444-444444444444";
+    const rootFolder = "55555555-5555-4555-8555-555555555551";
+    const childFolder = "55555555-5555-4555-8555-555555555552";
+    const deletedFolder = "55555555-5555-4555-8555-555555555553";
+    const promotedFolder = "55555555-5555-4555-8555-555555555554";
+    const h1 = "a".repeat(64);
+    const h2 = "b".repeat(64);
+    const unknown = "c".repeat(64);
+    const stamp = { counter: 1, deviceId: dev };
+
+    const cmds = buildRestoreCustomShelfFolderCommands(
+      {
+        id: shelfId,
+        name: "合集",
+        kind: "manual",
+        bookHashes: [h1, h2],
+        createdAtMs: 1_000,
+        folders: {
+          [childFolder]: { name: { value: "子夹", stamp }, parentId: { value: rootFolder, stamp } },
+          [rootFolder]: { name: { value: "根夹", stamp }, parentId: { value: null, stamp } },
+          [deletedFolder]: { name: { value: "已删", stamp }, parentId: { value: rootFolder, stamp }, deleted: stamp },
+          [promotedFolder]: { name: { value: "提升子夹", stamp }, parentId: { value: deletedFolder, stamp } },
+        },
+        bookFolders: {
+          [h1]: { value: childFolder, stamp },
+          [h2]: { value: deletedFolder, stamp },
+          [unknown]: { value: rootFolder, stamp },
+        },
+      },
+      shelfId,
+      undefined,
+      new Set([h1, h2]),
+    );
+
+    const creates = cmds.filter((c) => c.type === "createFolder");
+    expect(creates).toEqual([
+      { type: "createFolder", shelfId, folderId: rootFolder, name: "根夹", parentId: null },
+      { type: "createFolder", shelfId, folderId: childFolder, name: "子夹", parentId: rootFolder },
+      { type: "createFolder", shelfId, folderId: promotedFolder, name: "提升子夹", parentId: rootFolder },
+    ]);
+    const moves = cmds.filter((c) => c.type === "moveBooks");
+    expect(moves).toEqual([
+      { type: "moveBooks", shelfId, contentHashes: [h1], folderId: childFolder },
+      { type: "moveBooks", shelfId, contentHashes: [h2], folderId: rootFolder },
+    ]);
   });
 });

@@ -23,21 +23,20 @@ import {
 import { pageAxisSign, type PageProgression } from "../render/pagedDirection";
 import { expediteChapterHandoff } from "../render/chapterHandoffMotion";
 import { flipFrames, flipPerspective, SINGLE_LIFT_DEGREES, readFlipProgress, spineLight } from "../render/bookFlipSurface";
+import {
+  COVER_SHADOW_GRADIENT_NEXT,
+  COVER_SHADOW_GRADIENT_PREV,
+  COVER_SHADOW_WIDTH_PX,
+} from "../render/pageOverlay";
 import type { OverlayMotion } from "../render/settings";
 import { surfaceBackground } from "./readerSurfaceBackground";
 
 /** A cross-layer discrete handoff leaves time for display promotion within 200ms. */
 const HANDOFF_SETTLE_MS = 150;
 const MAX_SETTLE_MS = 560;
-const SETTLE_GRACE_MS = 50;
 /** Time for the host to acknowledge a cross-layer chapter request, not to lay it out. */
 export const LAYER_COMMIT_BUDGET_MS = 200;
 const COVER_SHADOW_ATTR = "data-cover-shadow";
-const COVER_SHADOW_WIDTH_PX = 28;
-const COVER_SHADOW_GRADIENT_NEXT =
-  "linear-gradient(to right, rgba(0, 0, 0, 0.24), rgba(0, 0, 0, 0.07) 45%, transparent)";
-const COVER_SHADOW_GRADIENT_PREV =
-  "linear-gradient(to left, rgba(0, 0, 0, 0.24), rgba(0, 0, 0, 0.07) 45%, transparent)";
 
 type SeamElement = HTMLElement;
 
@@ -62,7 +61,6 @@ export class ChapterSeamDriver implements PageMotionDriver {
   private releaseBusy: (() => void) | null = null;
   private held: number;
   private generation = 0;
-  private deadline: ReturnType<typeof setTimeout> | undefined;
   private disposed = false;
   private readonly sign: 1 | -1;
   private readonly cover: boolean;
@@ -128,7 +126,6 @@ export class ChapterSeamDriver implements PageMotionDriver {
   interrupt(): InterruptResult {
     const sample = this.read();
     ++this.generation;
-    clearTimeout(this.deadline);
     const previous = this.animations;
     this.animations = [];
     // 先写同位置的底层样式再撤动画呈现，同一任务内完成，不跳到旧目标。
@@ -156,14 +153,15 @@ export class ChapterSeamDriver implements PageMotionDriver {
     }
     const buildFrames: typeof buildSettleMotionKeyframes = this.flip ? flipFrames : buildSettleMotionKeyframes;
     const { samples, timing } = buildFrames(from, position, plan);
-    const frames: Keyframe[][] = this.screens.map(() => []);
+    const animatedIndices = this.cover ? [this.leaf] : this.screens.map((_, index) => index);
+    const frames: Keyframe[][] = animatedIndices.map(() => []);
     const shadowFrames: Keyframe[] = [];
     for (const sample of samples) {
-      this.screens.forEach((_, index) => {
-        const frame: Keyframe = { transform: this.transform(index, sample.position) };
+      animatedIndices.forEach((screenIndex, frameIndex) => {
+        const frame: Keyframe = { transform: this.transform(screenIndex, sample.position) };
         if (sample.offset !== undefined) frame.offset = sample.offset;
         if (sample.easing !== undefined) frame.easing = sample.easing;
-        frames[index].push(frame);
+        frames[frameIndex].push(frame);
       });
       if (this.coverShadowEl) {
         const frame: Keyframe = this.flip ? { opacity: spineLight(sample.position / this.width, false) }
@@ -176,7 +174,9 @@ export class ChapterSeamDriver implements PageMotionDriver {
     const animations: Animation[] = [];
     try {
       // 同一任务内创建并绑定同一 timeline startTime：各段动画同帧起步，零 pending 重复帧。
-      this.screens.forEach((screen, index) => animations.push(screen.animate(frames[index], timing)));
+      animatedIndices.forEach((screenIndex, frameIndex) =>
+        animations.push(this.screens[screenIndex].animate(frames[frameIndex], timing)),
+      );
       if (this.coverShadowEl && typeof this.coverShadowEl.animate === "function") {
         animations.push(this.coverShadowEl.animate(shadowFrames, timing));
       }
@@ -195,16 +195,12 @@ export class ChapterSeamDriver implements PageMotionDriver {
     const fail = (error: unknown) => {
       if (this.disposed || ticket !== this.generation) return;
       ++this.generation;
-      clearTimeout(this.deadline);
       this.animations = [];
       for (const animation of animations) animation.cancel();
       this.onFault(error);
     };
-    this.deadline = setTimeout(() => fail(new Error("Chapter seam settlement exceeded its budget")),
-      plan.durationMs + SETTLE_GRACE_MS);
     void Promise.all(animations.map((animation) => animation.finished)).then(() => {
       if (this.disposed || ticket !== this.generation) return;
-      clearTimeout(this.deadline);
       this.held = position;
       this.apply(position);
       this.animations = [];
@@ -223,16 +219,10 @@ export class ChapterSeamDriver implements PageMotionDriver {
     if (this.disposed) return;
     this.disposed = true;
     ++this.generation;
-    clearTimeout(this.deadline);
     for (const animation of this.animations) animation.cancel();
     this.animations = [];
     if (this.coverShadowEl) {
-      try {
-        if (typeof this.coverShadowEl.remove === "function") this.coverShadowEl.remove();
-        else this.coverShadowEl.parentNode?.removeChild(this.coverShadowEl);
-      } catch {
-        // Ignore already-detached nodes.
-      }
+      this.coverShadowEl.remove();
       this.coverShadowEl = null;
     }
     for (const screen of this.screens) {

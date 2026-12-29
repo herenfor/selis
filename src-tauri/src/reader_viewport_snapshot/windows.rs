@@ -11,8 +11,12 @@ use windows_webview::{
         Graphics::Imaging::*,
         System::Com::{StructuredStorage::CreateStreamOnHGlobal, *},
     },
-    core::{Error, Result as ComResult},
+    core::{Error, HRESULT, Result as ComResult},
 };
+
+const S_OK: HRESULT = HRESULT(0);
+const S_FALSE: HRESULT = HRESULT(1);
+const RPC_E_CHANGED_MODE: HRESULT = HRESULT(0x8001_0106u32 as i32);
 
 pub(super) async fn capture(
     window: &tauri::WebviewWindow,
@@ -54,8 +58,16 @@ pub(super) async fn capture(
         .map_err(|_| "capture unavailable")?
         .map_err(|e| e.to_string())?;
     tauri::async_runtime::spawn_blocking(move || unsafe {
-        CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
-        let _apartment = Apartment;
+        let _apartment = match CoInitializeEx(None, COINIT_MULTITHREADED) {
+            S_OK | S_FALSE => Some(Apartment),
+            // Blocking pool threads may already be initialized as STA; WIC works on both
+            // apartments, and we must not call CoUninitialize on an apartment we did not create.
+            RPC_E_CHANGED_MODE => None,
+            hr => {
+                hr.ok()?;
+                None
+            }
+        };
         crop(&jpeg, rect, limit)
     })
     .await

@@ -124,15 +124,18 @@ import {
   prepareMotion,
   readVisualPosition,
   restoreCompositedPagedScroll,
-  setOverlayPaging,
+  setHasPhotoBackground,
   setMotionCompanions,
   setMotionWindowForeground,
-  setNativeSnapPaging,
+  setSnapshotBlocked,
+  setTurnMotion,
   takeOverNativePaging,
   visualOffset,
   type ActivePageMotionEntry,
   type NativeSnapAndMotionHost,
+  type TurnMotionMode,
 } from "./paginator/nativeSnapAndMotion";
+export type { TurnMotionMode };
 import {
   applyPaginatorNoteHighlights,
   applyPaginatorPendingPreciseNavigation,
@@ -519,6 +522,8 @@ export class ChapterPaginator {
   protected slideMotionWanted = false;
   /** 叠层翻页不扩展正文滚动窗口。 */
   protected overlayMotion: OverlayMotion | null = null;
+  protected snapshotBlocked = false;
+  protected hasPhotoBackground = false;
   protected motionWindowForeground = false;
   /** 当前布局的运动会话；布局/章节/视口改变时销毁。 */
   private pageMotion: {
@@ -824,16 +829,16 @@ export class ChapterPaginator {
     restoreCompositedPagedScroll(this as unknown as NativeSnapAndMotionHost, discardDocument);
   }
 
-  setNativeSnapPaging(enabled: boolean): void {
-    setNativeSnapPaging(this as unknown as NativeSnapAndMotionHost, enabled);
+  setTurnMotion(mode: TurnMotionMode): void {
+    setTurnMotion(this as unknown as NativeSnapAndMotionHost, mode);
   }
 
-  setCoverPaging(enabled: boolean): void {
-    this.setOverlayPaging(enabled ? "cover" : null);
+  setSnapshotBlocked(blocked: boolean): void {
+    setSnapshotBlocked(this as unknown as NativeSnapAndMotionHost, blocked);
   }
 
-  setOverlayPaging(mode: OverlayMotion | null): void {
-    setOverlayPaging(this as unknown as NativeSnapAndMotionHost, mode);
+  setHasPhotoBackground(active: boolean): void {
+    setHasPhotoBackground(this as unknown as NativeSnapAndMotionHost, active);
   }
 
   setMotionWindowForeground(foreground: boolean): void {
@@ -943,7 +948,7 @@ export class ChapterPaginator {
     this.pageMotion?.driver.setPointerHint?.(anchorYNorm, currentYNorm);
   }
 
-  private invalidateSnapshot(): void {
+  invalidateSnapshot(): void {
     this.pageMotion?.driver.invalidateSnapshot?.();
   }
 
@@ -6546,8 +6551,10 @@ export class ChapterPaginator {
   }
 
   updateTheme(theme: Theme): boolean {
-    this.invalidateSnapshot();
-    return updatePaginatorTheme(this as unknown as SettingsAndDiagnosticsHost, theme);
+    const changed = this.settings.theme !== theme;
+    const updated = updatePaginatorTheme(this as unknown as SettingsAndDiagnosticsHost, theme);
+    if (changed && updated) this.invalidateSnapshot();
+    return updated;
   }
 
   updateSettingsInPlace(settings: ReaderSettings, anchor?: string): Promise<boolean> {

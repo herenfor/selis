@@ -76,9 +76,8 @@ function measureScrollBounds(scroller: HTMLElement): CachedScrollBounds {
   const strip = scroller.querySelector<HTMLElement>(".shelf-drag-folder-strip");
   // 固定落点条入场时有向上的位移；缓存最终位置，避免下沿仍触发滚屏。
   const stripBottom = strip ? strip.offsetTop + strip.offsetHeight : null;
-  const head = scroller.querySelector(".shelf-head")?.getBoundingClientRect();
   const dock = document.querySelector(".shelf-floating-batch-dock")?.getBoundingClientRect();
-  const top = Math.max(rect.top, head ? head.bottom : rect.top, stripBottom ?? rect.top);
+  const top = Math.max(rect.top, stripBottom ?? rect.top);
   const bottom = Math.min(rect.bottom, dock ? dock.top : rect.bottom);
   return { top, bottom, stripBottom };
 }

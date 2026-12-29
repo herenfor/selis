@@ -1,6 +1,13 @@
 import { parseRgba } from "./darkThemeContrast";
 import { pageAxisSign, type PageProgression } from "./pagedDirection";
 
+export const CLONE_VIEWER_ATTR = "data-reader-viewer-clone";
+export const COVER_SHADOW_WIDTH_PX = 28;
+export const COVER_SHADOW_GRADIENT_NEXT =
+  "linear-gradient(to right, rgba(0, 0, 0, 0.24), rgba(0, 0, 0, 0.07) 45%, transparent)";
+export const COVER_SHADOW_GRADIENT_PREV =
+  "linear-gradient(to left, rgba(0, 0, 0, 0.24), rgba(0, 0, 0, 0.07) 45%, transparent)";
+
 export interface PageOverlayOptions {
   readonly viewer: HTMLElement;
   readonly offsets: readonly number[];
@@ -54,10 +61,32 @@ export function populatePageClip(clip: HTMLElement, viewer: HTMLElement): HTMLEl
     }
   }
   const clone = viewer.cloneNode(true) as HTMLElement;
+  clone.removeAttribute("id");
+  clone.setAttribute(CLONE_VIEWER_ATTR, "1");
+  for (const el of clone.querySelectorAll?.("[id]") ?? []) el.removeAttribute("id");
   clone.setAttribute("aria-hidden", "true");
   clone.setAttribute("inert", "");
   clone.style.setProperty("pointer-events", "none");
   for (const media of clone.querySelectorAll?.("video, audio") ?? []) media.removeAttribute("autoplay");
   clip.appendChild(clone);
   return clone;
+}
+
+/** Mirror reader `#epub-viewer` rules onto `[data-reader-viewer-clone]` inside the
+ * ephemeral overlay layer so clones drop duplicate IDs without mutating `<head>`. */
+export function appendCloneViewerStyle(layer: HTMLElement, doc: Document): void {
+  const styles = doc.head?.querySelectorAll?.("style[data-reader]");
+  if (!styles?.length) return;
+  const parts: string[] = [];
+  for (const node of styles) {
+    const css = node.textContent;
+    if (css && css.includes("#epub-viewer")) {
+      parts.push(css.replace(/#epub-viewer\b/g, `[${CLONE_VIEWER_ATTR}]`));
+    }
+  }
+  if (!parts.length) return;
+  const styleEl = doc.createElement("style");
+  styleEl.setAttribute("data-reader-clone-style", "1");
+  styleEl.textContent = parts.join("\n");
+  layer.appendChild(styleEl);
 }

@@ -7,7 +7,7 @@ import { portableSchemaVersion } from "./portable-state-types";
  * scanner deliberately observes the RAW pre-merge state so a tombstone cannot
  * hide an edit counter.
  */
-import { mergeOrganization, type LibraryOrganization, type Register } from "../libraryOrganization";
+import { maxObservedCounter, mergeOrganization, type LibraryOrganization, type Register } from "../libraryOrganization";
 import {
   compareStamp,
   compareJsonValue,
@@ -214,23 +214,8 @@ export function maximumPortableStateReceivedCounter(state: PortableStateV3): num
     for (const annotation of Object.values(book.bookmarks)) observeAnnotation(annotation, versions, tombstones);
     for (const annotation of Object.values(book.notes)) observeAnnotation(annotation, versions, tombstones);
   }
-  for (const folder of Object.values(state.organization.folders)) {
-    observeRegister(folder.name.stamp, registerStamps);
-    observeRegister(folder.parentId?.stamp, registerStamps);
-    if (folder.deleted) tombstones.push(folder.deleted);
-  }
-  for (const book of Object.values(state.organization.books)) {
-    observeRegister(book.favorite?.stamp, registerStamps);
-    observeRegister(book.folderId?.stamp, registerStamps);
-  }
-  for (const shelf of Object.values(state.organization.shelves ?? {})) {
-    observeRegister(shelf.name.stamp, registerStamps);
-    observeRegister(shelf.kind.stamp, registerStamps);
-    observeRegister(shelf.rule?.stamp, registerStamps);
-    for (const member of Object.values(shelf.books ?? {})) {
-      observeRegister(member.stamp, registerStamps);
-    }
-    if (shelf.deleted) tombstones.push(shelf.deleted);
-  }
-  return maximumReceivedCounter({ versions, registerStamps, tombstones });
+  return Math.max(
+    maximumReceivedCounter({ versions, registerStamps, tombstones }),
+    maxObservedCounter(state.organization),
+  );
 }

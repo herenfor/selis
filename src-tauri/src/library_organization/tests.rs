@@ -1,5 +1,6 @@
 use super::*;
 use serde_json::json;
+use std::collections::HashSet;
 
 const DEVICE_A: &str = "0a0a0a0a-0000-4000-8000-00000000000a";
 const DEVICE_B: &str = "0b0b0b0b-0000-4000-8000-00000000000b";
@@ -168,7 +169,7 @@ fn legacy_parent_shape_and_future_versions_are_gated_at_validation() {
 
 fn frontend_future_state() -> LibraryOrganization {
     let mut state = state(vec![(FOLDER_F, folder("未来", 1, DEVICE_A))], vec![]);
-    state.schema_version = 4;
+    state.schema_version = 5;
     state
 }
 
@@ -1012,7 +1013,7 @@ fn command_and_state_json_are_camel_case_and_tagged() {
     assert_eq!(
         json,
         format!(
-            r#"{{"deviceId":"{DEVICE_A}","counter":4,"state":{{"schemaVersion":3,"folders":{{"{FOLDER_F}":{{"name":{{"value":"科幻","stamp":{{"counter":1,"deviceId":"{DEVICE_A}"}}}}}}}},"books":{{"{HASH_H1}":{{"favorite":{{"value":false,"stamp":{{"counter":2,"deviceId":"{DEVICE_A}"}}}},"folderId":{{"value":null,"stamp":{{"counter":3,"deviceId":"{DEVICE_A}"}}}}}}}}}}}}"#
+            r#"{{"deviceId":"{DEVICE_A}","counter":4,"state":{{"schemaVersion":4,"folders":{{"{FOLDER_F}":{{"name":{{"value":"科幻","stamp":{{"counter":1,"deviceId":"{DEVICE_A}"}}}}}}}},"books":{{"{HASH_H1}":{{"favorite":{{"value":false,"stamp":{{"counter":2,"deviceId":"{DEVICE_A}"}}}},"folderId":{{"value":null,"stamp":{{"counter":3,"deviceId":"{DEVICE_A}"}}}}}}}}}}}}"#
         )
     );
     assert_eq!(
@@ -1039,7 +1040,7 @@ fn validation_rejects_invalid_identity_hash_clock_and_names() {
     assert!(validate_envelope(&envelope(DEVICE_A, 3, valid.clone())).is_ok());
 
     let mut wrong_version = valid.clone();
-    wrong_version.schema_version = 4;
+    wrong_version.schema_version = 5;
     assert!(validate_organization(&wrong_version).is_err());
 
     let uppercase_folder = state(
@@ -1086,7 +1087,7 @@ fn clock_exhaustion_is_reported_without_overflow() {
 }
 
 #[test]
-fn legacy_v3_shelf_without_folder_fields_round_trips_unchanged() {
+fn legacy_v3_shelf_without_folder_fields_upgrades_and_rejects_v4_fields() {
     let legacy = serde_json::json!({
         "schemaVersion": 3, "folders": {}, "books": {},
         "shelves": { (FOLDER_F): {
@@ -1099,11 +1100,35 @@ fn legacy_v3_shelf_without_folder_fields_round_trips_unchanged() {
     let state: LibraryOrganization = serde_json::from_value(legacy.clone()).unwrap();
     validate_organization(&state).unwrap();
     let merged = merge_organization(&state, &empty_organization()).unwrap();
-    assert_eq!(serde_json::to_value(merged).unwrap(), legacy);
-    let mut explicit = legacy.clone();
-    explicit["shelves"][FOLDER_F]["folders"] = json!({});
-    explicit["shelves"][FOLDER_F]["bookFolders"] = json!({});
-    assert_eq!(serde_json::from_value::<LibraryOrganization>(explicit).unwrap(), state);
+    assert_eq!(merged.schema_version, ORGANIZATION_SCHEMA_VERSION);
+    let mut expected = legacy.clone();
+    expected["schemaVersion"] = json!(ORGANIZATION_SCHEMA_VERSION);
+    assert_eq!(serde_json::to_value(&merged).unwrap(), expected);
+
+    // Non-empty custom-shelf folders or bookFolders are rejected under org schema v3.
+    let mut v3_with_folder = state.clone();
+    v3_with_folder
+        .shelves
+        .get_mut(FOLDER_F)
+        .unwrap()
+        .folders
+        .insert(FOLDER_G.into(), folder("Nested", 3, DEVICE_A));
+    assert!(validate_organization(&v3_with_folder).is_err());
+
+    let mut v3_with_placement = state;
+    v3_with_placement
+        .shelves
+        .get_mut(FOLDER_F)
+        .unwrap()
+        .book_folders
+        .insert(HASH_H1.into(), reg(None, 3, DEVICE_A));
+    assert!(validate_organization(&v3_with_placement).is_err());
+
+    // Under org schema v4, both are valid.
+    v3_with_folder.schema_version = ORGANIZATION_SCHEMA_VERSION;
+    validate_organization(&v3_with_folder).unwrap();
+    v3_with_placement.schema_version = ORGANIZATION_SCHEMA_VERSION;
+    validate_organization(&v3_with_placement).unwrap();
 }
 
 fn run_command(
@@ -1435,7 +1460,7 @@ fn custom_shelves_crdt_converges_concurrent_edits_and_permanent_delete() {
     let ab = merge_organization(&env_a.state, &env_b.state).unwrap();
     let ba = merge_organization(&env_b.state, &env_a.state).unwrap();
     assert_eq!(ab, ba);
-    assert_eq!(ab.schema_version, 3);
+    assert_eq!(ab.schema_version, ORGANIZATION_SCHEMA_VERSION);
     assert_eq!(ab.shelves[shelf_a].name.value, "轻小说");
     assert!(ab.shelves[shelf_a].books[HASH_H1].value);
     assert!(ab.shelves[shelf_a].books[HASH_H2].value);

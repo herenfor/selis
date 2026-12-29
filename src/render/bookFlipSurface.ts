@@ -1,6 +1,6 @@
 import { highRefreshKeyframeCount } from "./gesturePhysics";
 import { settleProgress, type SettlePlan } from "./pageMotion";
-import { bookTurn, paperBackground, populatePageClip, reversePaperColor, type PageOverlayOptions } from "./pageOverlay";
+import { appendCloneViewerStyle, bookTurn, paperBackground, populatePageClip, reversePaperColor, type PageOverlayOptions } from "./pageOverlay";
 import { writePageScroll } from "./pagedDirection";
 
 export const SINGLE_LIFT_DEGREES = 96;
@@ -121,6 +121,7 @@ export function createFlipSurface(options: PageOverlayOptions, spread: boolean) 
     else if (Math.abs(options.read() - origin) > 1) options.preview(origin);
   }
 
+  appendCloneViewerStyle(layer, doc);
   host.appendChild(layer);
   return {
     align, tracks,

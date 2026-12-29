@@ -491,7 +491,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
           )}
         </div>
 
-        {/* 中央：纯窗口拖拽留白区（阅读进度统一由底部灵动岛承载） */}
+        {/* 中央：纯窗口拖拽留白区（阅读进度统一由底部状态胶囊承载） */}
         <div className="titlebar-drag-area titlebar-middle" {...dragProps} />
 
         {/* 右侧：操作区（目录抽屉、Aa 外观、搜索、书签、全屏、AI） + 窗口三联按键 */}

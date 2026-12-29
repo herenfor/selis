@@ -352,6 +352,12 @@ export interface ReaderViewProps {
   idleGate?: InteractionIdleGate;
   /** 拖动锐化滑块时保持锐化实时预览。 */
   visualSharpenAdjusting?: boolean;
+  /** Outer UI overlays or transitions covering the reader viewport block snapshot capture. */
+  snapshotBlocked?: boolean;
+  /** True when an image wallpaper sits behind the transparent reader surface. */
+  hasPhotoBackground?: boolean;
+  /** Opaque revision key of the active reader background media so preset/opacity tweaks invalidate snapshots. */
+  backgroundMediaKey?: string;
 }
 
 export type ReaderFrame = ReaderFrameName;

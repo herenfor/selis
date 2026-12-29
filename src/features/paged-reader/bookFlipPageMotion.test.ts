@@ -1,10 +1,11 @@
 import { parseHTML } from "linkedom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { desktopSettlePlan, PageMotionSession, settlePlan } from "../../render/pageMotion";
-import { BookFlipPageMotion } from "./bookFlipPageMotion";
+import { BookFlipPageMotion } from "../../render/bookFlipPageMotion";
+import { interactionBusy } from "../../platform/cloudSyncActivity";
 
 function fixture(columns = 2, progression: "ltr" | "rtl" = "ltr", initial = 0) {
-  const { document } = parseHTML(`<html><body><epub-viewer id="epub-viewer"><ruby>雪<rt>ゆき</rt></ruby><svg></svg><video autoplay></video></epub-viewer></body></html>`);
+  const { document } = parseHTML(`<html><head><style data-reader="theme">#epub-viewer rt { color: #111; }</style></head><body><epub-viewer id="epub-viewer"><p id="para-1"><ruby>雪<rt>ゆき</rt></ruby></p><svg></svg><video autoplay></video></epub-viewer></body></html>`);
   const viewer = document.getElementById("epub-viewer")!;
   let cosine = 1;
   vi.stubGlobal("DOMMatrixReadOnly", class { m11 = cosine; });
@@ -38,7 +39,7 @@ function fixture(columns = 2, progression: "ltr" | "rtl" = "ltr", initial = 0) {
   const onFault = vi.fn();
   const offsets = [0, 800, 1600, 2400];
   const driver = new BookFlipPageMotion({
-    viewer, offsets, step: 800, columnsPerScreen: columns, progression, nativeVerticalFlow: progression === "rtl",
+    viewer, offsets, step: 800, columnsPerScreen: columns, progression,
     preview, writeRest, read: () => scroll, onFault,
   });
   return {
@@ -81,6 +82,9 @@ describe("BookFlipPageMotion", () => {
         .toEqual(["16px", "20.25px", "9.5px", "20px"]);
     }
     expect(el("layer").querySelectorAll("ruby rt")).toHaveLength(3);
+    expect(el("layer").querySelectorAll("[id]")).toHaveLength(0);
+    expect(el("layer").querySelectorAll("[data-reader-viewer-clone]")).toHaveLength(3);
+    expect(el("layer").querySelector("style[data-reader-clone-style]")?.textContent).toContain("[data-reader-viewer-clone] rt");
     expect(el("layer").querySelector("[autoplay]")).toBeNull();
     expect(viewer.querySelector("[autoplay]")).not.toBeNull();
     expect(el("shadow").style.opacity).toBe("1");
@@ -184,18 +188,23 @@ describe("BookFlipPageMotion", () => {
   it("holds the compositor angle after 90°, reverses without committing stale callbacks", async () => {
     const { driver, runs, pose, el, writeRest, finish, onFault } = fixture();
     const stale = vi.fn(), done = vi.fn();
+    expect(interactionBusy()).toBe(false);
     driver.animateTo(800, desktopSettlePlan(800, 800), stale);
+    expect(interactionBusy()).toBe(true);
     expect(runs.every(r => r.startTime === 412.5)).toBe(true);
     expect(runs[1].frames.some(frame => Number(frame.opacity) > 0.95)).toBe(true);
     pose(135);
     expect(driver.interrupt().sample.position).toBeCloseTo(600);
+    expect(interactionBusy()).toBe(false);
     expect(runs.every(r => r.cancel.mock.calls.length === 1)).toBe(true);
     expect(el("leaf").style.transform).toBe("rotateY(-135deg)");
     driver.animateTo(0, settlePlan(-600, -1), done);
+    expect(interactionBusy()).toBe(true);
     expect(runs[4].frames[0].transform).toBe("rotateY(-135deg)");
     driver.expediteLanding();
     expect(runs.slice(4).every(run => run.updatePlaybackRate.mock.calls.length === 1)).toBe(true);
     await finish();
+    expect(interactionBusy()).toBe(false);
     expect(done).toHaveBeenCalledOnce();
     expect(stale).not.toHaveBeenCalled();
     expect(writeRest).toHaveBeenCalledWith(0);

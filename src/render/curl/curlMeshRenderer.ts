@@ -25,27 +25,37 @@ ${lighting}
 void main() { color = shadow(page); }`;
 
 export class CurlMeshRenderer extends CurlGL {
-  private readonly use = this.program(vertex, fragment);
-  private readonly useShadow = this.program(triangle, shade);
-  private readonly indices = this.gl.createBuffer();
+  private readonly use: (state: CurlState) => void;
+  private readonly useShadow: (state: CurlState) => void;
+  private indices: WebGLBuffer | null = null;
 
   constructor(canvas: HTMLCanvasElement) {
     super(canvas);
     const gl = this.gl;
-    const data: number[] = [];
-    for (let y = 0; y < rows; y++) {
-      for (let x = 0; x < columns; x++) {
-        const a = y * (columns + 1) + x, b = a + columns + 1;
-        data.push(a, b, a + 1, a + 1, b, b + 1);
+    try {
+      this.use = this.program(vertex, fragment);
+      this.useShadow = this.program(triangle, shade);
+      const indices = gl.createBuffer();
+      if (!indices) throw new Error("WebGL2 index buffer allocation failed");
+      this.indices = indices;
+      const data: number[] = [];
+      for (let y = 0; y < rows; y++) {
+        for (let x = 0; x < columns; x++) {
+          const a = y * (columns + 1) + x, b = a + columns + 1;
+          data.push(a, b, a + 1, a + 1, b, b + 1);
+        }
       }
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indices);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(data), gl.STATIC_DRAW);
+    } catch (error) {
+      this.dispose();
+      throw error;
     }
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.indices);
-    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(data), gl.STATIC_DRAW);
   }
 
   render(state: CurlState): void {
     const gl = this.gl;
-    if (gl.isContextLost()) throw Error("Context lost");
+    if (gl.isContextLost()) throw new Error("Context lost");
     this.useShadow(state);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     this.use(state);
@@ -59,7 +69,10 @@ export class CurlMeshRenderer extends CurlGL {
   }
 
   override dispose(): void {
-    this.gl.deleteBuffer(this.indices);
+    if (this.indices) {
+      this.gl.deleteBuffer(this.indices);
+      this.indices = null;
+    }
     super.dispose();
   }
 }

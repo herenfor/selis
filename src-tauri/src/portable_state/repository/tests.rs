@@ -14,7 +14,7 @@ mod file_import_tests {
         let mut store = PortableStore::open_in_memory().unwrap();
         let folder = "00000000-0000-4000-8000-0000000000f9";
         let high = serde_json::json!({
-            "schemaVersion": 4,
+            "schemaVersion": 5,
             "folders": {
                 folder: {"name": {"value": "未来", "stamp": {"deviceId": A, "counter": 1}}}
             },
@@ -59,12 +59,12 @@ mod file_import_tests {
             name: "根".into(),
             parent_id: None,
         }).unwrap();
-        assert_eq!(updated.schema_version, 3);
+        assert_eq!(updated.schema_version, 4);
         assert_eq!(updated.folders[folder].parent_id.as_ref().unwrap().value, None);
         let stored: LibraryOrganization = serde_json::from_str(
             &store.connection.query_row("SELECT json FROM organization WHERE key='state'", [], |row| row.get::<_, String>(0)).unwrap()
         ).unwrap();
-        assert_eq!(stored.schema_version, 3);
+        assert_eq!(stored.schema_version, 4);
         assert_eq!(stored.folders[folder].parent_id.as_ref().unwrap().value, None);
     }
 
