@@ -87,6 +87,8 @@ describe("readerTheme: 纯颜色与在位更新核心", () => {
     expect(cssLight).not.toContain("writing-mode:");
     expect(cssLight).toContain("::highlight(reader-notes)");
     expect(cssLight).toContain("::highlight(reader-search-hit)");
+    expect(cssLight).toContain(":where(html[data-reader-bg-media=\"true\"]:not([data-reader-bg-priority=\"force\"])) body { background-color: transparent; }");
+    expect(cssLight).toContain("html[data-reader-bg-media=\"true\"][data-reader-bg-priority=\"force\"] body { background-color: transparent !important; }");
     expect(cssLight).toContain("#epub-viewer rt { color: #1a1a1a; }");
     // 浅色主题不带深色 text-emphasis、text-shadow、toc 链接覆盖与图片投影清除
     expect(cssLight).not.toContain("-webkit-text-emphasis-color");

@@ -244,6 +244,7 @@ export interface ReaderStageShellProps {
   readonly runtime: RuntimeCapabilities;
   readonly view: "shelf" | "reader";
   readonly hasActiveLetter: boolean;
+  readonly returning?: boolean;
   readonly ready: boolean;
   readonly phase: AppPhase;
   readonly mobileChrome: boolean;
@@ -346,6 +347,7 @@ export const ReaderStageShell = memo(function ReaderStageShell({
   runtime,
   view,
   hasActiveLetter,
+  returning = false,
   ready,
   phase,
   mobileChrome,
@@ -440,11 +442,18 @@ export const ReaderStageShell = memo(function ReaderStageShell({
   const { t } = useUiText();
 
   // P2-03: 退出动效计时状态收敛至当前 memo 壳层，避免动画结束卸载时重渲染整个 App 树。
+  // Leaving the reader (or during the shelf-return overlay) immediately clears transient popovers so a pinned
+  // footnote cannot linger or flash above the shelf (#81).
+  const suppressReaderTransient = hasActiveLetter || view !== "reader" || returning;
   const searchPresence = useExitPresence(searchOpen);
-  const footnotePresence = useExitValue(footnote, popoverCloseMs);
-  const selectionPresence = useExitValue(selectionContext, popoverCloseMs, Boolean(noteComposer || shareDraft));
-  const noteComposerPresence = useExitValue(noteComposer, dialogCloseMs);
-  const shareDraftPresence = useExitValue(shareDraft, dialogCloseMs);
+  const footnotePresence = useExitValue(footnote, popoverCloseMs, suppressReaderTransient);
+  const selectionPresence = useExitValue(
+    selectionContext,
+    popoverCloseMs,
+    suppressReaderTransient || Boolean(noteComposer || shareDraft),
+  );
+  const noteComposerPresence = useExitValue(noteComposer, dialogCloseMs, suppressReaderTransient);
+  const shareDraftPresence = useExitValue(shareDraft, dialogCloseMs, suppressReaderTransient);
 
   const handleSelectionContextMenu = useCallback((payload: SelectionContextPayload | null) => {
     if (!payload) {
@@ -852,7 +861,7 @@ export const ReaderStageShell = memo(function ReaderStageShell({
           {!ready && !(readerTabsVisible && keptTabs.length > 0) && renderPlaceholder()}
         </>
       )}
-      {footnotePresence.value && (
+      {!suppressReaderTransient && footnotePresence.value && (
         <FootnotePop
           text={footnotePresence.value.text}
           html={footnotePresence.value.html}

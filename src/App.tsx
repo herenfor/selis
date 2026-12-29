@@ -4,7 +4,7 @@ import "./ui/styles/readerPanels.css";
 import "./ui/styles/readerSearch.css";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { linearChapterTotal } from "./core/book";
-import { isThemeBackgroundActiveForView, shelfBackgroundSurfaceVars } from "./config/customThemeBackground";
+import { isThemeBackgroundActiveForView, resolveThemeBackgroundPriority, shelfBackgroundSurfaceVars } from "./config/customThemeBackground";
 import { ThemeBackgroundLayer } from "./ui/themeBackground/ThemeBackgroundLayer";
 import type { Stamp } from "./core/portableState/portable-register-core";
 import type { ChapterState } from "./render/paginator";
@@ -411,6 +411,7 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
       data-theme={displayPrefs.appThemeAttributes.theme} data-tone={displayPrefs.appThemeAttributes.tone}
       data-shelf-bg-media={view === "shelf" && bgViewActive ? "true" : undefined}
       data-reader-bg-media={view === "reader" && bgViewActive ? "true" : undefined}
+      data-reader-bg-priority={view === "reader" && bgViewActive ? resolveThemeBackgroundPriority(activeBgMedia) : undefined}
       style={{
         "--visual-viewport-height": `${responsive.visualViewportHeight}px`,
         "--visual-viewport-top": `${responsive.visualViewportOffsetTop}px`,
@@ -488,7 +489,7 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
         />
         <ErrorBoundary resetKey={view} onReset={displayPrefs.resetDefaults} onBackToShelf={session.handleBackToShelf}>
           <ReaderStageShell
-            runtime={runtime} view={view} hasActiveLetter={spaces.activeLetter !== null} ready={ready} phase={phase}
+            runtime={runtime} view={view} hasActiveLetter={spaces.activeLetter !== null} returning={shelfReturn.preparing || shelfReturn.covering} ready={ready} phase={phase}
             mobileChrome={mobileChrome} phoneChrome={phoneChrome} book={book} server={server} bookKey={bookKey}
             currentShelfId={currentShelfId} spineIndex={spineIndex} navigation={chapterNav.navigation}
             initialRestoreTicket={readerSession.initialRestoreTicket} displayedOnce={readerSession.displayedOnce}

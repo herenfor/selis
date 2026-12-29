@@ -6,9 +6,12 @@
 export type ThemeBackgroundKind = "none" | "preset" | "image";
 export type ThemeBackgroundFit = "cover" | "contain" | "fill" | "tile";
 export type ThemeBackgroundScope = "both" | "shelf" | "reader";
+/** Whether reader background media yields to explicit book `body` background colors or overrides them (#80). */
+export type ThemeBackgroundPriority = "follow" | "force";
 export type ThemeTexturePresetId = "paper" | "linen" | "inkwash" | "dotgrid" | "washi";
 
 export const DEFAULT_SHELF_SURFACE_OPACITY = 0.72;
+export const DEFAULT_THEME_BACKGROUND_PRIORITY: ThemeBackgroundPriority = "follow";
 
 export interface CustomThemeBackground {
   readonly kind: ThemeBackgroundKind;
@@ -22,6 +25,8 @@ export interface CustomThemeBackground {
   /** Optional blur radius on the background media: 0..24 px. */
   readonly blurPx: number;
   readonly scope: ThemeBackgroundScope;
+  /** Optional reader background override priority ("follow" = respect book body bg, "force" = override; defaults to "follow"). */
+  readonly priority?: ThemeBackgroundPriority;
   /** Optional Grid mode card info backdrop opacity (0..1, defaults to 0.72). */
   readonly shelfGridOpacity?: number;
   /** Optional List mode table backdrop opacity (0..1, defaults to 0.72). */
@@ -46,10 +51,12 @@ export const THEME_TEXTURE_PRESETS: readonly ThemeTexturePresetMeta[] = [
 
 export const THEME_BACKGROUND_FITS: readonly ThemeBackgroundFit[] = ["cover", "contain", "fill", "tile"];
 export const THEME_BACKGROUND_SCOPES: readonly ThemeBackgroundScope[] = ["both", "shelf", "reader"];
+export const THEME_BACKGROUND_PRIORITIES: readonly ThemeBackgroundPriority[] = ["follow", "force"];
 
 const VALID_PRESETS = new Set<string>(THEME_TEXTURE_PRESETS.map((p) => p.id));
 const VALID_FITS = new Set<string>(THEME_BACKGROUND_FITS);
 const VALID_SCOPES = new Set<string>(THEME_BACKGROUND_SCOPES);
+const VALID_PRIORITIES = new Set<string>(THEME_BACKGROUND_PRIORITIES);
 const VALID_IMAGE_ID = /^[a-z0-9_-]{4,48}$/i;
 
 function clampNumber(value: unknown, min: number, max: number, fallback: number): number {
@@ -110,7 +117,12 @@ export function sanitizeCustomThemeBackground(raw: unknown): CustomThemeBackgrou
   const shelfListOpacity = entry.shelfListOpacity !== undefined
     ? Math.round(clampNumber(entry.shelfListOpacity, 0, 1, DEFAULT_SHELF_SURFACE_OPACITY) * 100) / 100
     : undefined;
-  const surfaceOverrides = {
+  const priority: ThemeBackgroundPriority | undefined =
+    typeof entry.priority === "string" && VALID_PRIORITIES.has(entry.priority)
+      ? (entry.priority as ThemeBackgroundPriority)
+      : undefined;
+  const optionalOverrides = {
+    ...(priority !== undefined ? { priority } : {}),
     ...(shelfGridOpacity !== undefined ? { shelfGridOpacity } : {}),
     ...(shelfListOpacity !== undefined ? { shelfListOpacity } : {}),
   };
@@ -119,13 +131,20 @@ export function sanitizeCustomThemeBackground(raw: unknown): CustomThemeBackgrou
     const presetId = typeof entry.presetId === "string" && VALID_PRESETS.has(entry.presetId)
       ? (entry.presetId as ThemeTexturePresetId)
       : "paper";
-    return { kind: "preset", presetId, fit, opacity, scrimOpacity, blurPx, scope, ...surfaceOverrides };
+    return { kind: "preset", presetId, fit, opacity, scrimOpacity, blurPx, scope, ...optionalOverrides };
   }
 
   const imageId = typeof entry.imageId === "string" && VALID_IMAGE_ID.test(entry.imageId)
     ? entry.imageId
     : undefined;
-  return { kind: "image", ...(imageId ? { imageId } : {}), fit, opacity, scrimOpacity, blurPx, scope, ...surfaceOverrides };
+  return { kind: "image", ...(imageId ? { imageId } : {}), fit, opacity, scrimOpacity, blurPx, scope, ...optionalOverrides };
+}
+
+/** Effective reader background priority ("follow" when unset, #80). */
+export function resolveThemeBackgroundPriority(
+  background: CustomThemeBackground | undefined,
+): ThemeBackgroundPriority {
+  return background?.priority === "force" ? "force" : DEFAULT_THEME_BACKGROUND_PRIORITY;
 }
 
 /** CSS custom properties controlling shelf Grid & List backdrop opacity over custom backgrounds (#78). */

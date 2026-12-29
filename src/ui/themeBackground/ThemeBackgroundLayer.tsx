@@ -1,6 +1,12 @@
 import { useEffect, useMemo, type CSSProperties } from "react";
-import { isThemeBackgroundActiveForView, type CustomThemeBackground } from "../../config/customThemeBackground";
+import {
+  isThemeBackgroundActiveForView,
+  resolveThemeBackgroundPriority,
+  type CustomThemeBackground,
+  type ThemeBackgroundPriority,
+} from "../../config/customThemeBackground";
 import type { CustomThemeColors } from "../../config/customThemes";
+import { syncReaderBackgroundMediaOnDocument } from "../../render/readerTheme";
 import { buildPresetTextureImage } from "./texturePresets";
 import { useThemeBackgroundImageUrl } from "./themeBackgroundStore";
 import "./themeBackground.css";
@@ -17,20 +23,17 @@ export interface ThemeBackgroundLayerProps {
   readonly inline?: boolean;
 }
 
-function applyFrameMediaAttributes(active: boolean, paperBg: string): void {
+function applyFrameMediaAttributes(
+  priority: ThemeBackgroundPriority | null,
+  paperBg: string,
+): void {
   if (typeof document === "undefined") return;
   const frames = document.querySelectorAll<HTMLIFrameElement>(READER_FRAMES);
   for (const frame of frames) {
     try {
-      const root = frame.contentDocument?.documentElement;
-      if (!root) continue;
-      if (active) {
-        root.setAttribute("data-reader-bg-media", "true");
-        root.setAttribute("data-reader-paper-bg", paperBg);
-      } else {
-        root.removeAttribute("data-reader-bg-media");
-        root.removeAttribute("data-reader-paper-bg");
-      }
+      const doc = frame.contentDocument;
+      if (!doc?.documentElement) continue;
+      syncReaderBackgroundMediaOnDocument(doc, priority !== null, priority ?? "follow", paperBg);
     } catch {
       /* Cross-origin or detached iframe */
     }
@@ -38,18 +41,28 @@ function applyFrameMediaAttributes(active: boolean, paperBg: string): void {
 }
 
 /**
- * Keeps reader chapter iframes synchronized with `data-reader-bg-media` so
- * toggling or tuning custom theme backgrounds is 100% paint-only (zero reflow).
+ * Keeps reader chapter iframes synchronized with `data-reader-bg-media` and
+ * `data-reader-bg-priority` so toggling or tuning custom theme backgrounds is
+ * 100% paint-only (zero reflow).
+ *
+ * Only the primary reader-view background layer (`enabled === true`) may mutate
+ * reader iframe attributes; inline shelf-return layers (`inline === true`) and
+ * shelf-view renders MUST NOT touch departing reader iframes, otherwise the
+ * book's underlying body background color flashes during shelf return (#80).
  */
-export function useSyncReaderIframeBackgroundMedia(active: boolean, paperBg: string): void {
+export function useSyncReaderIframeBackgroundMedia(
+  enabled: boolean,
+  priority: ThemeBackgroundPriority | null,
+  paperBg: string,
+): void {
   useEffect(() => {
-    if (typeof document === "undefined") return;
-    applyFrameMediaAttributes(active, paperBg);
-    if (!active) return;
+    if (!enabled || typeof document === "undefined") return;
+    applyFrameMediaAttributes(priority, paperBg);
+    if (priority === null) return;
 
     const onLoad = (event: Event) => {
       if (event.target instanceof HTMLIFrameElement && event.target.matches(READER_FRAMES)) {
-        applyFrameMediaAttributes(true, paperBg);
+        applyFrameMediaAttributes(priority, paperBg);
       }
     };
     const observer = typeof MutationObserver !== "undefined"
@@ -57,7 +70,7 @@ export function useSyncReaderIframeBackgroundMedia(active: boolean, paperBg: str
           const frameMutated = records.some((record) =>
             [...record.addedNodes].some((node) =>
               node instanceof Element && (node.tagName === "IFRAME" || node.querySelector("iframe") !== null)));
-          if (frameMutated) applyFrameMediaAttributes(true, paperBg);
+          if (frameMutated) applyFrameMediaAttributes(priority, paperBg);
         })
       : null;
     document.addEventListener("load", onLoad, true);
@@ -68,7 +81,7 @@ export function useSyncReaderIframeBackgroundMedia(active: boolean, paperBg: str
       document.removeEventListener("load", onLoad, true);
       observer?.disconnect();
     };
-  }, [active, paperBg]);
+  }, [enabled, priority, paperBg]);
 }
 
 function fitStyles(fit: CustomThemeBackground["fit"], tileSize?: string): CSSProperties {
@@ -109,7 +122,8 @@ export function ThemeBackgroundLayer({ view, colors, background, suppressed = fa
   const visible = activeForView && Boolean(mediaCssImage);
 
   useSyncReaderIframeBackgroundMedia(
-    !inline && view === "reader" && visible,
+    !inline && view === "reader",
+    visible ? resolveThemeBackgroundPriority(background) : null,
     colors?.background ?? "#ffffff",
   );
 
