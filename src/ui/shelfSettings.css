@@ -54,12 +54,12 @@
   background: var(--panel-surface);
   color: var(--fg);
   overflow: hidden;
-  will-change: transform;
-  animation: var(--push-enter);
+  will-change: transform, opacity;
+  animation: var(--dialog-enter);
 }
 
 .shelf-settings-layer.is-split.is-closing .shelf-settings-split {
-  animation: var(--push-exit);
+  animation: var(--dialog-exit);
 }
 
 /* 阅读器内的“阅读设置”：盖在阅读工具栏和“更多”弹层之上。 */
@@ -603,9 +603,9 @@
   box-sizing: border-box;
   background: var(--panel-surface);
   color: var(--fg);
-  will-change: transform;
-  /* Native horizontal push from the right edge (motionKinds.css). */
-  animation: var(--push-enter);
+  will-change: transform, opacity;
+  /* Full-screen settings page opens and closes as a floating layer (§2.1). */
+  animation: var(--dialog-enter);
 }
 
 /* A section page pushed horizontally over the home (sync, data, storage, about).
@@ -616,6 +616,8 @@
   inset: 0;
   z-index: 1;
   box-shadow: -8px 0 28px rgba(0, 0, 0, 0.14);
+  will-change: transform;
+  animation: var(--push-enter);
 }
 
 .shelf-settings-sheet.is-sub.is-leaving {
@@ -636,7 +638,7 @@
 }
 
 .shelf-settings-layer.is-page.is-closing .shelf-settings-sheet {
-  animation: var(--push-exit);
+  animation: var(--dialog-exit);
 }
 
 .shelf-settings-sheet .shelf-settings-head {

@@ -2423,18 +2423,137 @@ select option {
   }
 }
 
-/* 移动选择器弹层 */
-.shelf-move-dialog {
-  max-width: 420px;
+/* 移动选择器弹层（§2.1 规范：单行顶栏 + ? 注释折叠 + 洁净树列表 + 等高齐平底栏） */
+.shelf-confirm.shelf-move-dialog {
+  width: min(440px, calc(100vw - 32px));
+  max-width: none;
+  padding: 18px 18px 16px;
 }
 
-.shelf-move-list {
-  max-height: 240px;
+.shelf-move-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 30px;
+}
+
+.shelf-move-title {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-emph);
+  font-weight: 650;
+  line-height: 1.3;
+  overflow-wrap: normal;
+}
+
+.shelf-move-title-main {
+  flex: none;
+  white-space: nowrap;
+}
+
+.shelf-move-title-badge {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: var(--r-full);
+  background: color-mix(in srgb, var(--fg) 7%, transparent);
+  color: var(--muted);
+  font-size: var(--fs-caption);
+  font-weight: 500;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.shelf-move-title-sep {
+  flex: none;
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.shelf-move-title-subject {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.shelf-move-head-actions {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-right: -4px;
+}
+
+.shelf-move-icon-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.shelf-move-icon-btn .shelf-svg-icon {
+  width: 15px;
+  height: 15px;
+}
+
+@media (hover: hover) {
+  .shelf-move-icon-btn:hover {
+    background: color-mix(in srgb, var(--fg) 7%, transparent);
+    color: var(--fg);
+  }
+}
+
+.shelf-move-icon-btn.is-active,
+.shelf-move-icon-btn[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+}
+
+.shelf-move-icon-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.app[data-touch-ui="true"] .shelf-move-icon-btn::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
+}
+
+.shelf-move-note {
+  margin: 8px 0 2px;
+  padding: 8px 11px;
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--fg) 4%, var(--bg));
+  border: var(--hairline) solid color-mix(in srgb, var(--fg) 9%, transparent);
+  color: var(--muted);
+  font-size: var(--fs-caption);
+  line-height: 1.5;
+}
+
+.shelf-move-dialog .shelf-move-list {
+  max-height: 300px;
   overflow-y: auto;
-  margin: 14px 0;
+  margin: 10px 0 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
   scrollbar-width: none;
   -ms-overflow-style: none;
 }
@@ -2445,58 +2564,74 @@ select option {
   height: 0;
 }
 
-.shelf-move-item {
+.shelf-move-dialog button.shelf-move-item {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 10px 12px;
-  border-radius: var(--r-sm);
-  cursor: pointer;
+  width: 100%;
+  min-height: 40px;
+  padding: 6px 10px;
   border: 1px solid transparent;
-  transition: background 0.12s ease;
-  min-height: 44px;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
 }
 
 @media (hover: hover) {
-  .shelf-move-item:hover {
+  .shelf-move-dialog button.shelf-move-item:hover:not(.disabled) {
     background: var(--btn-hover);
   }
 }
 
-.shelf-move-item.selected {
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-  border-color: var(--accent);
+.shelf-move-dialog button.shelf-move-item.selected {
+  background: color-mix(in srgb, var(--accent) 11%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 42%, transparent);
 }
 
-.shelf-move-item.disabled,
-.shelf-move-item:has(input:disabled) {
-  opacity: 0.48;
+.shelf-move-dialog button.shelf-move-item.disabled {
+  opacity: 0.52;
+  color: var(--muted);
   cursor: not-allowed;
   pointer-events: none;
-  background: transparent !important;
+  background: transparent;
 }
 
-.shelf-move-current-badge {
-  font-size: var(--fs-caption);
-  font-weight: 500;
-  color: var(--muted);
-  background: color-mix(in srgb, var(--panel-border) 60%, transparent);
-  padding: 2px 6px;
-  border-radius: var(--r-xs);
-  margin-left: 6px;
+.shelf-move-dot {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  box-sizing: border-box;
+  border: 1.5px solid color-mix(in srgb, var(--fg) 40%, transparent);
+  border-radius: 50%;
+  background: var(--bg);
 }
 
-.shelf-move-item input[type="radio"] {
-  accent-color: var(--accent);
+.shelf-move-dot.checked {
+  border: 5px solid var(--accent);
+}
+
+.shelf-move-dot.disabled {
+  border-color: var(--panel-border);
+  background: var(--btn-tint);
 }
 
 .shelf-move-item-icon {
+  flex: none;
   display: flex;
   color: var(--accent);
 }
 
+.shelf-move-dialog button.shelf-move-item.disabled .shelf-move-item-icon {
+  color: var(--muted);
+}
+
 .shelf-move-item-name {
   flex: 1;
+  min-width: 0;
   font-size: var(--fs-body);
   font-weight: 500;
   overflow: hidden;
@@ -2504,49 +2639,137 @@ select option {
   white-space: nowrap;
 }
 
-.shelf-move-item-count {
-  font-size: var(--fs-caption);
+.shelf-move-why {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: var(--r-xs);
+  background: color-mix(in srgb, var(--fg) 6%, transparent);
   color: var(--muted);
+  font-size: var(--fs-micro);
+  line-height: 1.3;
+  white-space: nowrap;
 }
 
-.shelf-move-new-btn {
+.shelf-move-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: var(--hairline) solid color-mix(in srgb, var(--panel-border) 70%, transparent);
+}
+
+.shelf-move-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 8px 12px;
-  margin: 6px 0 12px;
-  border: 1px dashed var(--panel-border);
-  border-radius: var(--r-sm);
-  background: transparent;
-  color: var(--accent);
-  cursor: pointer;
-  font-size: var(--fs-body);
-  width: 100%;
+  gap: 8px;
+  flex-wrap: nowrap;
+}
+
+.shelf-move-actions-spacer {
+  flex: 1;
+  min-width: 4px;
+}
+
+.shelf-confirm.shelf-move-dialog .shelf-move-new-btn {
+  display: inline-flex;
+  align-items: center;
   justify-content: center;
-  min-height: 42px;
+  width: auto;
+  margin: 0;
+  border: 1px solid var(--shelf-card-border);
+  background: var(--shelf-input-bg);
+  color: var(--fg);
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, transform 0.11s ease;
+}
+
+.shelf-confirm.shelf-move-dialog .shelf-move-new-btn .shelf-svg-icon {
+  width: 14px;
+  height: 14px;
+  flex: none;
 }
 
 @media (hover: hover) {
-  .shelf-move-new-btn:hover {
+  .shelf-confirm.shelf-move-dialog .shelf-move-new-btn:hover:not(:disabled) {
     background: var(--btn-hover);
-    border-color: var(--accent);
+    border-color: color-mix(in srgb, var(--accent) 30%, var(--shelf-card-border));
   }
 }
 
+.shelf-confirm.shelf-move-dialog .shelf-move-new-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.shelf-confirm.shelf-move-dialog .shelf-move-new-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.shelf-confirm.shelf-move-dialog .shelf-move-new-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* 严格统一弹窗底栏与内联新建框内所有操作按钮的高度、圆角、字号与内边距（覆盖触屏 48px 单独拔高）。 */
+.shelf-confirm.shelf-move-dialog :is(.shelf-move-actions, .shelf-move-create-actions) :is(.shelf-move-new-btn, .shelf-selection-cancel, .shelf-confirm-primary) {
+  flex: none;
+  height: 36px;
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: var(--r-md);
+  font-size: var(--fs-body);
+  font-weight: 500;
+  line-height: 1;
+  gap: 5px;
+  box-sizing: border-box;
+  white-space: nowrap;
+}
+
+.shelf-confirm.shelf-move-dialog :is(.shelf-move-actions, .shelf-move-create-actions) .shelf-confirm-primary {
+  font-weight: 600;
+}
+
 .shelf-move-create-box {
-  margin: 8px 0 12px;
-  padding: 12px;
-  background: var(--btn-tint);
-  border-radius: var(--r-sm);
+  margin: 0;
+  padding: 10px;
+  background: color-mix(in srgb, var(--fg) 3.5%, var(--bg));
+  border: var(--hairline) solid color-mix(in srgb, var(--panel-border) 80%, transparent);
+  border-radius: var(--r-md);
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
+.shelf-confirm.shelf-move-dialog .shelf-move-create-box .shelf-dialog-input {
+  height: 36px;
+  padding: 0 11px;
+  border-radius: var(--r-md);
+  font-size: var(--fs-body);
+}
+
+.shelf-confirm.shelf-move-dialog .shelf-move-create-box .shelf-folder-name-hint {
+  margin-top: -2px;
+}
+
 .shelf-move-create-actions {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
   gap: 8px;
+}
+
+.app[data-touch-ui="true"] .shelf-confirm.shelf-move-dialog :is(.shelf-move-actions, .shelf-move-create-actions) :is(.shelf-move-new-btn, .shelf-selection-cancel, .shelf-confirm-primary) {
+  height: 42px;
+  min-height: 42px;
+  padding: 0 16px;
+  border-radius: var(--r-md);
+  font-size: var(--fs-emph);
+}
+
+.app[data-touch-ui="true"] .shelf-confirm.shelf-move-dialog .shelf-move-create-box .shelf-dialog-input {
+  height: 42px;
+  font-size: var(--fs-emph);
 }
 
 .shelf-dialog-input {
@@ -3677,133 +3900,4 @@ select option {
   font-size: var(--fs-caption);
   color: var(--muted);
   overflow-wrap: anywhere;
-}
-
-/* ER-0170：移动目标选择器改为书/文件夹共用的树形单选。 */
-.shelf-move-subtitle {
-  margin: -6px 0 8px;
-  color: var(--muted);
-  font-size: var(--fs-caption);
-  line-height: 1.5;
-}
-
-.shelf-move-dialog .shelf-move-list {
-  max-height: 320px;
-  margin: 8px 0;
-}
-
-.shelf-move-dialog button.shelf-move-item {
-  width: 100%;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--fg);
-  font: inherit;
-  text-align: left;
-}
-
-.shelf-move-dot {
-  flex: none;
-  width: 18px;
-  height: 18px;
-  box-sizing: border-box;
-  border: 1.5px solid color-mix(in srgb, var(--fg) 45%, transparent);
-  border-radius: 50%;
-  background: var(--bg);
-}
-
-.shelf-move-dot.checked {
-  border: 5px solid var(--accent);
-}
-
-.shelf-move-dot.disabled {
-  border-color: var(--panel-border);
-  background: var(--btn-tint);
-}
-
-.shelf-move-why {
-  flex: none;
-  color: var(--muted);
-  font-size: var(--fs-caption);
-}
-
-.shelf-move-foot {
-  display: grid;
-  gap: 8px;
-  margin-top: 6px;
-}
-
-.shelf-move-target-line {
-  color: var(--muted);
-  font-size: var(--fs-caption);
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-}
-
-.shelf-move-target-line b {
-  color: var(--fg);
-}
-
-.shelf-move-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.shelf-move-actions .shelf-move-new-btn {
-  width: auto;
-  margin: 0;
-  padding: 8px 10px;
-  justify-content: flex-start;
-  border-style: solid;
-}
-
-/* ER-0170 整改：移动目标弹窗的间距与底部按钮。 */
-.shelf-confirm.shelf-move-dialog {
-  width: min(460px, calc(100vw - 32px));
-  max-width: none;
-}
-
-.shelf-move-subtitle {
-  margin: 6px 0 4px;
-}
-
-.shelf-move-dialog .shelf-move-list {
-  gap: 2px;
-}
-
-.shelf-move-dialog button.shelf-move-item {
-  min-height: 40px;
-  padding-top: 6px;
-  padding-bottom: 6px;
-}
-
-.shelf-move-dialog button.shelf-move-item.disabled {
-  cursor: not-allowed;
-  color: var(--muted);
-}
-
-.shelf-move-item-name {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.shelf-move-actions {
-  flex-wrap: wrap;
-}
-
-.shelf-move-actions .shelf-move-new-btn {
-  border: 0;
-  padding: 8px 4px;
-  background: transparent;
-  color: var(--accent);
-  white-space: nowrap;
-}
-
-.shelf-move-actions .shelf-selection-cancel,
-.shelf-move-actions .shelf-confirm-primary {
-  flex: none;
-  white-space: nowrap;
 }

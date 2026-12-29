@@ -1,4 +1,5 @@
 use super::*;
+use serde_json::json;
 
 const DEVICE_A: &str = "0a0a0a0a-0000-4000-8000-00000000000a";
 const DEVICE_B: &str = "0b0b0b0b-0000-4000-8000-00000000000b";
@@ -6,6 +7,7 @@ const DEVICE_C: &str = "0c0c0c0c-0000-4000-8000-00000000000c";
 const FOLDER_F: &str = "00000000-0000-4000-8000-0000000000f0";
 const FOLDER_G: &str = "00000000-0000-4000-8000-0000000000f1";
 const FOLDER_X: &str = "00000000-0000-4000-8000-0000000000f2";
+const SHELF: &str = "00000000-0000-4000-8000-0000000000a1";
 const HASH_H1: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const HASH_H2: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
@@ -83,6 +85,7 @@ fn command_json_requires_an_explicit_folder_id_field() {
     assert_eq!(
         serde_json::from_str::<OrganizationCommand>(&with_target).unwrap(),
         OrganizationCommand::MoveBooks {
+            shelf_id: None,
             content_hashes: vec![HASH_H1.into()],
             folder_id: Some(FOLDER_F.into()),
         }
@@ -92,6 +95,7 @@ fn command_json_requires_an_explicit_folder_id_field() {
     assert_eq!(
         serde_json::from_str::<OrganizationCommand>(&explicit_null).unwrap(),
         OrganizationCommand::MoveBooks {
+            shelf_id: None,
             content_hashes: vec![HASH_H1.into()],
             folder_id: None,
         }
@@ -107,6 +111,7 @@ fn nested_commands_and_parent_registers_keep_explicit_null_semantics() {
     assert_eq!(
         serde_json::from_str::<OrganizationCommand>(&create).unwrap(),
         OrganizationCommand::CreateFolder {
+            shelf_id: None,
             folder_id: FOLDER_F.into(),
             name: "根".into(),
             parent_id: None,
@@ -117,6 +122,7 @@ fn nested_commands_and_parent_registers_keep_explicit_null_semantics() {
     assert_eq!(
         serde_json::from_str::<OrganizationCommand>(&move_root).unwrap(),
         OrganizationCommand::MoveFolder {
+            shelf_id: None,
             folder_id: FOLDER_F.into(),
             parent_id: None,
         }
@@ -266,6 +272,7 @@ fn deleted_folder_is_hidden_but_keeps_raw_reference_and_later_moves_work() {
     let moved = apply_command(
         &envelope(DEVICE_A, 10, merged),
         &OrganizationCommand::MoveBooks {
+            shelf_id: None,
             content_hashes: vec![HASH_H1.into()],
             folder_id: Some(FOLDER_G.into()),
         },
@@ -424,6 +431,7 @@ fn batch_commands_share_one_stamp_and_keep_explicit_false_and_null() {
     let unclassified = apply_command(
         &unfavorited,
         &OrganizationCommand::MoveBooks {
+            shelf_id: None,
             content_hashes: vec![HASH_H2.into()],
             folder_id: None,
         },
@@ -462,6 +470,7 @@ fn rejected_batches_leave_the_previous_envelope_untouched() {
     assert!(apply_command(
         &start,
         &OrganizationCommand::MoveBooks {
+            shelf_id: None,
             content_hashes: vec![HASH_H1.into()],
             folder_id: Some(FOLDER_X.into()),
         },
@@ -472,6 +481,7 @@ fn rejected_batches_leave_the_previous_envelope_untouched() {
     assert!(apply_command(
         &start,
         &OrganizationCommand::MoveBooks {
+            shelf_id: None,
             content_hashes: vec![HASH_H1.into()],
             folder_id: Some(FOLDER_F.into()),
         },
@@ -493,6 +503,7 @@ fn rejected_batches_leave_the_previous_envelope_untouched() {
     let noop_move = apply_command(
         &start,
         &OrganizationCommand::MoveBooks {
+            shelf_id: None,
             content_hashes: vec![],
             folder_id: Some(FOLDER_X.into()),
         },
@@ -599,6 +610,7 @@ fn nested_create_move_enforce_five_levels_and_no_cycles() {
         envelope = apply_command(
             &envelope,
             &OrganizationCommand::CreateFolder {
+                shelf_id: None,
                 folder_id: ids[index].into(),
                 name: names[index].into(),
                 parent_id: (index > 0).then(|| ids[index - 1].to_string()),
@@ -622,6 +634,7 @@ fn nested_create_move_enforce_five_levels_and_no_cycles() {
     );
 
     let sixth = OrganizationCommand::CreateFolder {
+        shelf_id: None,
         folder_id: ids[5].into(),
         name: names[5].into(),
         parent_id: Some(ids[4].into()),
@@ -633,6 +646,7 @@ fn nested_create_move_enforce_five_levels_and_no_cycles() {
     envelope = apply_command(
         &envelope,
         &OrganizationCommand::MoveFolder {
+            shelf_id: None,
             folder_id: ids[4].into(),
             parent_id: None,
         },
@@ -641,6 +655,7 @@ fn nested_create_move_enforce_five_levels_and_no_cycles() {
     .unwrap();
     assert_eq!(effective_folder_depth(&envelope.state, ids[4]), Some(1));
     let cycle = OrganizationCommand::MoveFolder {
+        shelf_id: None,
         folder_id: ids[0].into(),
         parent_id: Some(ids[3].into()),
     };
@@ -648,6 +663,7 @@ fn nested_create_move_enforce_five_levels_and_no_cycles() {
         .unwrap_err()
         .contains("形成环"));
     let self_parent = OrganizationCommand::MoveFolder {
+        shelf_id: None,
         folder_id: ids[0].into(),
         parent_id: Some(ids[0].into()),
     };
@@ -773,6 +789,7 @@ fn two_independently_legal_moves_merge_without_creating_a_sixth_level() {
     let left = apply_command(
         &envelope(DEVICE_A, 1, base.clone()),
         &OrganizationCommand::MoveFolder {
+            shelf_id: None,
             folder_id: a.into(),
             parent_id: Some(x.into()),
         },
@@ -783,6 +800,7 @@ fn two_independently_legal_moves_merge_without_creating_a_sixth_level() {
     let right = apply_command(
         &envelope(DEVICE_B, 1, base),
         &OrganizationCommand::MoveFolder {
+            shelf_id: None,
             folder_id: x.into(),
             parent_id: Some(y.into()),
         },
@@ -815,6 +833,7 @@ fn folder_lifecycle_trims_names_and_keeps_permanent_tombstones() {
     let created = apply_command(
         &envelope(DEVICE_A, 0, empty_organization()),
         &OrganizationCommand::CreateFolder {
+            shelf_id: None,
             folder_id: FOLDER_F.into(),
             name: "  科幻  ".into(),
             parent_id: None,
@@ -836,6 +855,7 @@ fn folder_lifecycle_trims_names_and_keeps_permanent_tombstones() {
     assert!(apply_command(
         &created,
         &OrganizationCommand::CreateFolder {
+            shelf_id: None,
             folder_id: FOLDER_F.into(),
             name: "另一个".into(),
             parent_id: None,
@@ -846,6 +866,7 @@ fn folder_lifecycle_trims_names_and_keeps_permanent_tombstones() {
     let renamed = apply_command(
         &created,
         &OrganizationCommand::RenameFolder {
+            shelf_id: None,
             folder_id: FOLDER_F.into(),
             name: "改名".into(),
         },
@@ -856,6 +877,7 @@ fn folder_lifecycle_trims_names_and_keeps_permanent_tombstones() {
     let deleted = apply_command(
         &renamed,
         &OrganizationCommand::DeleteFolder {
+            shelf_id: None,
             folder_id: FOLDER_F.into(),
         },
         &HashSet::new(),
@@ -875,6 +897,7 @@ fn folder_lifecycle_trims_names_and_keeps_permanent_tombstones() {
     let deleted_again = apply_command(
         &deleted,
         &OrganizationCommand::DeleteFolder {
+            shelf_id: None,
             folder_id: FOLDER_F.into(),
         },
         &HashSet::new(),
@@ -884,6 +907,7 @@ fn folder_lifecycle_trims_names_and_keeps_permanent_tombstones() {
     assert!(apply_command(
         &deleted,
         &OrganizationCommand::CreateFolder {
+            shelf_id: None,
             folder_id: FOLDER_F.into(),
             name: "复活".into(),
             parent_id: None,
@@ -894,6 +918,7 @@ fn folder_lifecycle_trims_names_and_keeps_permanent_tombstones() {
     assert!(apply_command(
         &deleted,
         &OrganizationCommand::RenameFolder {
+            shelf_id: None,
             folder_id: FOLDER_F.into(),
             name: "复活".into(),
         },
@@ -903,6 +928,7 @@ fn folder_lifecycle_trims_names_and_keeps_permanent_tombstones() {
     assert!(apply_command(
         &deleted,
         &OrganizationCommand::DeleteFolder {
+            shelf_id: None,
             folder_id: FOLDER_X.into(),
         },
         &HashSet::new(),
@@ -929,6 +955,7 @@ fn folder_name_validation_uses_javascript_trim_and_code_points() {
 #[test]
 fn command_and_state_json_are_camel_case_and_tagged() {
     let command = OrganizationCommand::MoveBooks {
+        shelf_id: None,
         content_hashes: vec![HASH_H1.into()],
         folder_id: None,
     };
@@ -943,6 +970,7 @@ fn command_and_state_json_are_camel_case_and_tagged() {
     );
     assert_eq!(
         serde_json::to_string(&OrganizationCommand::CreateFolder {
+            shelf_id: None,
             folder_id: FOLDER_F.into(),
             name: "科幻".into(),
             parent_id: None,
@@ -960,6 +988,7 @@ fn command_and_state_json_are_camel_case_and_tagged() {
     );
     assert_eq!(
         serde_json::to_string(&OrganizationCommand::DeleteFolder {
+            shelf_id: None,
             folder_id: FOLDER_F.into(),
         })
         .unwrap(),
@@ -1054,6 +1083,277 @@ fn clock_exhaustion_is_reported_without_overflow() {
         vec![(HASH_H1, book_favorite(true, MAX_SAFE_COUNTER, DEVICE_B))],
     );
     assert!(next_stamp(&envelope(DEVICE_A, 0, observed_at_limit)).is_err());
+}
+
+#[test]
+fn legacy_v3_shelf_without_folder_fields_round_trips_unchanged() {
+    let legacy = serde_json::json!({
+        "schemaVersion": 3, "folders": {}, "books": {},
+        "shelves": { (FOLDER_F): {
+            "name": reg("Shelf", 1, DEVICE_A),
+            "kind": reg("manual", 1, DEVICE_A),
+            "books": { (HASH_H1): reg(true, 2, DEVICE_A) },
+            "createdAtMs": 123,
+        } },
+    });
+    let state: LibraryOrganization = serde_json::from_value(legacy.clone()).unwrap();
+    validate_organization(&state).unwrap();
+    let merged = merge_organization(&state, &empty_organization()).unwrap();
+    assert_eq!(serde_json::to_value(merged).unwrap(), legacy);
+    let mut explicit = legacy.clone();
+    explicit["shelves"][FOLDER_F]["folders"] = json!({});
+    explicit["shelves"][FOLDER_F]["bookFolders"] = json!({});
+    assert_eq!(serde_json::from_value::<LibraryOrganization>(explicit).unwrap(), state);
+}
+
+fn run_command(
+    env: &OrganizationEnvelope,
+    wire: serde_json::Value,
+) -> Result<OrganizationEnvelope, String> {
+    let command: OrganizationCommand = serde_json::from_value(wire).unwrap();
+    apply_command(env, &command, &known(&[HASH_H1, HASH_H2]))
+}
+
+fn with_shelf(kind: CustomShelfKind) -> OrganizationEnvelope {
+    run_command(&envelope(DEVICE_A, 0, empty_organization()), json!({
+        "type": "upsertCustomShelf", "shelfId": SHELF, "kind": kind, "name": "Shelf",
+        "bookHashes": [HASH_H1]
+    })).unwrap()
+}
+
+fn create_in_shelf(
+    env: &OrganizationEnvelope,
+    id: &str,
+    parent: Option<&str>,
+    name: &str,
+) -> Result<OrganizationEnvelope, String> {
+    run_command(env, json!({
+        "type": "createFolder", "shelfId": SHELF, "folderId": id, "parentId": parent, "name": name
+    }))
+}
+
+#[test]
+fn nested_manual_and_smart_shelf_lifecycle_is_isolated_from_main_library() {
+    for kind in [CustomShelfKind::Manual, CustomShelfKind::Smart] {
+        let mut env = with_shelf(kind);
+        // Explicit null and omitted shelfId both address the main library.
+        env = run_command(&env, json!({
+            "type": "createFolder", "shelfId": null, "folderId": FOLDER_F, "name": "Main"
+        })).unwrap();
+        env = run_command(&env, json!({
+            "type": "moveBooks", "contentHashes": [HASH_H1], "folderId": FOLDER_F
+        })).unwrap();
+        env = run_command(&env, json!({
+            "type": "setFavorite", "contentHashes": [HASH_H1], "value": true
+        })).unwrap();
+        let before = env.state.clone();
+
+        // The same UUID can be used independently in each namespace.
+        env = create_in_shelf(&env, FOLDER_F, None, "Root").unwrap();
+        env = create_in_shelf(&env, FOLDER_G, None, "Second").unwrap();
+        env = create_in_shelf(&env, FOLDER_X, Some(FOLDER_G), "Child").unwrap();
+        env = run_command(&env, json!({
+            "type": "renameFolder", "shelfId": SHELF, "folderId": FOLDER_G, "name": "  Renamed  "
+        })).unwrap();
+        env = run_command(&env, json!({
+            "type": "moveFolder", "shelfId": SHELF, "folderId": FOLDER_G, "parentId": FOLDER_F
+        })).unwrap();
+        let move_books = json!({
+            "type": "moveBooks", "shelfId": SHELF, "folderId": FOLDER_G,
+            "contentHashes": [HASH_H1, HASH_H2, HASH_H1]
+        });
+        env = run_command(&env, move_books.clone()).unwrap();
+        let shelf = &env.state.shelves[SHELF];
+        assert_eq!(shelf.folders[FOLDER_G].name.value, "Renamed");
+        assert_eq!(project_folders(&shelf.folders).depth_by_id[FOLDER_X], 3);
+        assert_eq!(shelf.book_folders.len(), 2);
+        assert_eq!(shelf.book_folders[HASH_H1], reg(Some(FOLDER_G.into()), env.counter, DEVICE_A));
+        assert_eq!(shelf.book_folders[HASH_H2], shelf.book_folders[HASH_H1]);
+        assert_eq!(env.state.books, before.books);
+        assert_eq!(env.state.folders, before.folders);
+
+        let delete = json!({"type": "deleteFolder", "shelfId": SHELF, "folderId": FOLDER_G});
+        env = run_command(&env, delete.clone()).unwrap();
+        assert_eq!(run_command(&env, delete).unwrap(), env);
+        assert!(run_command(&env, move_books).unwrap_err().contains("已解散"));
+        assert!(create_in_shelf(&env, FOLDER_G, None, "Reused").is_err());
+        env = run_command(&env, json!({
+            "type": "moveBooks", "shelfId": SHELF, "folderId": null, "contentHashes": [HASH_H1]
+        })).unwrap();
+        let cleared_at = env.counter;
+        env = run_command(&env, json!({
+            "type": "upsertCustomShelf", "shelfId": SHELF, "kind": kind, "name": "Edited"
+        })).unwrap();
+        let shelf = &env.state.shelves[SHELF];
+        assert!(shelf.folders[FOLDER_G].deleted.is_some());
+        assert_eq!(parent_value(&shelf.folders[FOLDER_X]), Some(FOLDER_G));
+        assert_eq!(project_folders(&shelf.folders).parent_by_id[FOLDER_X].as_deref(), Some(FOLDER_F));
+        assert_eq!(shelf.book_folders[HASH_H1], reg(None, cleared_at, DEVICE_A));
+        assert_eq!(shelf.book_folders[HASH_H2].value.as_deref(), Some(FOLDER_G));
+        assert_eq!(shelf.books, before.shelves[SHELF].books);
+        assert_eq!(env.state.books, before.books);
+        assert_eq!(env.state.folders, before.folders);
+        validate_envelope(&env).unwrap();
+        let wire = serde_json::to_value(&env).unwrap();
+        assert_eq!(wire["state"]["shelves"][SHELF]["bookFolders"][HASH_H2]["value"], FOLDER_G);
+        assert_eq!(serde_json::from_value::<OrganizationEnvelope>(wire).unwrap(), env);
+    }
+}
+
+#[test]
+fn shelf_placement_rejects_cycles_overdeep_subtrees_and_duplicate_effective_siblings() {
+    let ids = [FOLDER_F, FOLDER_G, FOLDER_X, DEVICE_A, DEVICE_B];
+    let mut env = with_shelf(CustomShelfKind::Manual);
+    let mut parent = None;
+    for (id, name) in ids.into_iter().zip(["One", "Two", "Three", "Four", "Five"]) {
+        env = create_in_shelf(&env, id, parent, name).unwrap();
+        parent = Some(id);
+    }
+    assert!(create_in_shelf(&env, DEVICE_C, parent, "Six").unwrap_err().contains('5'));
+    let move_to = |id: &str, parent: &str| json!({
+        "type": "moveFolder", "shelfId": SHELF, "folderId": id, "parentId": parent
+    });
+    assert!(run_command(&env, move_to(FOLDER_F, ids[4])).unwrap_err().contains('环'));
+    assert!(create_in_shelf(&env, DEVICE_C, None, "  ").is_err());
+    assert!(create_in_shelf(&env, DEVICE_C, Some(FOLDER_F), " Two ").unwrap_err().contains("同名"));
+    env = create_in_shelf(&env, DEVICE_C, None, "Two").unwrap();
+    assert!(run_command(&env, move_to(FOLDER_F, DEVICE_C)).unwrap_err().contains('5'));
+    assert!(run_command(&env, move_to(DEVICE_C, FOLDER_F)).unwrap_err().contains("同名"));
+    assert!(run_command(&env, json!({
+        "type": "renameFolder", "shelfId": SHELF, "folderId": DEVICE_C, "name": "One"
+    })).unwrap_err().contains("同名"));
+    env = run_command(&env, json!({
+        "type": "deleteFolder", "shelfId": SHELF, "folderId": FOLDER_G
+    })).unwrap();
+    // Three is now an effective child of One, not a child of Two.
+    assert!(create_in_shelf(&env, SHELF, Some(FOLDER_F), "Three").unwrap_err().contains("同名"));
+    env = create_in_shelf(&env, SHELF, Some(FOLDER_F), "Another").unwrap();
+    assert!(run_command(&env, json!({
+        "type": "renameFolder", "shelfId": SHELF, "folderId": FOLDER_X, "name": "Another"
+    })).unwrap_err().contains("同名"));
+    // The historical main-library reducer still accepts duplicates.
+    for id in [FOLDER_F, FOLDER_G] {
+        env = run_command(&env, json!({
+            "type": "createFolder", "folderId": id, "name": "Same"
+        })).unwrap();
+    }
+}
+
+#[test]
+fn shelf_commands_reject_invalid_missing_deleted_and_cross_namespace_targets() {
+    let env = create_in_shelf(&with_shelf(CustomShelfKind::Manual), FOLDER_F, None, "A").unwrap();
+    let env = run_command(&env, json!({
+        "type": "upsertCustomShelf", "shelfId": DEVICE_B, "name": "B", "kind": "smart"
+    })).unwrap();
+    let env = run_command(&env, json!({
+        "type": "createFolder", "folderId": FOLDER_F, "name": "Main"
+    })).unwrap();
+    assert!(run_command(&env, json!({
+        "type": "moveBooks", "shelfId": DEVICE_B, "contentHashes": [HASH_H1], "folderId": FOLDER_F
+    })).unwrap_err().contains("文件夹不存在"));
+    assert!(run_command(&env, json!({
+        "type": "createFolder", "shelfId": DEVICE_B, "folderId": FOLDER_G, "parentId": FOLDER_F, "name": "B"
+    })).unwrap_err().contains("父文件夹不存在"));
+    for bad in ["bad".to_string(), "c".repeat(64)] {
+        assert!(run_command(&env, json!({
+            "type": "moveBooks", "shelfId": SHELF, "folderId": null, "contentHashes": [HASH_H1, bad]
+        })).is_err());
+    }
+    let env = run_command(&env, json!({"type": "deleteCustomShelf", "shelfId": SHELF})).unwrap();
+    for (id, error) in [
+        ("", "无效的书架 ID"),
+        (&SHELF.to_uppercase(), "无效的书架 ID"),
+        (DEVICE_C, "书架不存在"),
+        (SHELF, "书架已删除"),
+    ] {
+        for mut command in [
+            json!({"type": "createFolder", "folderId": FOLDER_G, "name": "Test"}),
+            json!({"type": "renameFolder", "folderId": FOLDER_F, "name": "Test"}),
+            json!({"type": "moveFolder", "folderId": FOLDER_F, "parentId": null}),
+            json!({"type": "deleteFolder", "folderId": FOLDER_F}),
+            json!({"type": "moveBooks", "folderId": null, "contentHashes": []}),
+        ] {
+            command["shelfId"] = json!(id);
+            let decoded: OrganizationCommand = serde_json::from_value(command.clone()).unwrap();
+            assert_eq!(serde_json::to_value(&decoded).unwrap(), command);
+            assert!(apply_command(&env, &decoded, &HashSet::new()).unwrap_err().contains(error));
+        }
+    }
+    assert!(serde_json::from_value::<OrganizationCommand>(json!({
+        "type": "deleteFolder", "shelfId": 1, "folderId": FOLDER_F
+    })).is_err());
+}
+
+#[test]
+fn concurrent_shelf_folder_edits_and_tombstones_converge_and_advance_clocks() {
+    let base = create_in_shelf(&with_shelf(CustomShelfKind::Smart), FOLDER_F, None, "Root").unwrap();
+    let base = create_in_shelf(&base, FOLDER_G, None, "Other").unwrap();
+    let mut left = run_command(&base, json!({
+        "type": "renameFolder", "shelfId": SHELF, "folderId": FOLDER_G, "name": "Edited"
+    })).unwrap();
+    let mut right = run_command(&envelope(DEVICE_B, 0, base.state.clone()), json!({
+        "type": "moveFolder", "shelfId": SHELF, "folderId": FOLDER_G, "parentId": FOLDER_F
+    })).unwrap();
+    assert_eq!(max_observed_counter(&left.state), left.counter);
+    assert_eq!(max_observed_counter(&right.state), right.counter);
+    left = run_command(&left, json!({
+        "type": "deleteFolder", "shelfId": SHELF, "folderId": FOLDER_G
+    })).unwrap();
+    assert_eq!(max_observed_counter(&left.state), left.counter);
+    right = run_command(&right, json!({
+        "type": "moveBooks", "shelfId": SHELF, "folderId": FOLDER_G, "contentHashes": [HASH_H1]
+    })).unwrap();
+    let merged = merge_organization(&left.state, &right.state).unwrap();
+    assert_eq!(merged, merge_organization(&right.state, &left.state).unwrap());
+    assert_eq!(merged, merge_organization(&merged, &base.state).unwrap());
+    assert_eq!(merged, merge_organization(&merged, &merged).unwrap());
+    let shelf = &merged.shelves[SHELF];
+    let edited = &shelf.folders[FOLDER_G];
+    assert_eq!(edited.name.value, "Edited");
+    assert_eq!(parent_value(edited), Some(FOLDER_F));
+    assert_eq!(edited.deleted, Some(stamp(left.counter, DEVICE_A)));
+    assert_eq!(shelf.book_folders[HASH_H1].value.as_deref(), Some(FOLDER_G));
+    validate_organization(&merged).unwrap();
+
+    let cleared = run_command(&envelope(DEVICE_A, 0, merged.clone()), json!({
+        "type": "moveBooks", "shelfId": SHELF, "folderId": null, "contentHashes": [HASH_H1]
+    })).unwrap();
+    assert_eq!(cleared.counter, right.counter + 1);
+    assert_eq!(cleared.state.shelves[SHELF].book_folders[HASH_H1].value, None);
+    assert_eq!(merge_organization(&merged, &cleared.state).unwrap(), cleared.state);
+    let received = merge_into_envelope(&base, &cleared.state).unwrap();
+    assert_eq!(received.counter, cleared.counter);
+    assert_eq!(next_stamp(&envelope(DEVICE_B, 0, received.state)).unwrap().counter, cleared.counter + 1);
+}
+
+#[test]
+fn shelf_folder_wire_rejects_malformed_maps_registers_and_tombstones() {
+    let base = serde_json::to_value(with_shelf(CustomShelfKind::Manual).state).unwrap();
+    let name = reg("Folder", 2, DEVICE_A);
+    for fields in [
+        json!({"folders": null}),
+        json!({"folders": []}),
+        json!({"folders": {"bad": {"name": name}}}),
+        json!({"folders": {FOLDER_F: {"name": reg(" Space", 2, DEVICE_A)}}}),
+        json!({"folders": {FOLDER_F: {"name": name, "parentId": null}}}),
+        json!({"folders": {FOLDER_F: {"name": name, "parentId": reg("bad", 3, DEVICE_A)}}}),
+        json!({"folders": {FOLDER_F: {"name": name, "deleted": null}}}),
+        json!({"folders": {FOLDER_F: {"name": name, "deleted": stamp(0, DEVICE_A)}}}),
+        json!({"bookFolders": null}),
+        json!({"bookFolders": []}),
+        json!({"bookFolders": {"bad": reg(FOLDER_F, 2, DEVICE_A)}}),
+        json!({"bookFolders": {HASH_H1: null}}),
+        json!({"bookFolders": {HASH_H1: {"stamp": stamp(2, DEVICE_A)}}}),
+        json!({"bookFolders": {HASH_H1: reg("bad", 2, DEVICE_A)}}),
+        json!({"bookFolders": {HASH_H1: reg(FOLDER_F, MAX_SAFE_COUNTER + 1, DEVICE_A)}}),
+        json!({"bookFolders": {HASH_H1: reg(FOLDER_F, 2, "bad")}}),
+    ] {
+        let mut raw = base.clone();
+        raw["shelves"][SHELF].as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+        if let Ok(state) = serde_json::from_value::<LibraryOrganization>(raw) {
+            assert!(validate_organization(&state).is_err(), "accepted {fields}");
+        }
+    }
 }
 
 #[test]

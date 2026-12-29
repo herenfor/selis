@@ -65,11 +65,11 @@ export function shelfFolderPath(state: LibraryOrganization, folderId: string): S
 }
 
 /** Display path used in the import preview and the move picker: 书架 › A › B. */
-export function shelfFolderPathLabel(state: LibraryOrganization, folderId: string | null): string {
+export function shelfFolderPathLabel(state: LibraryOrganization, folderId: string | null, rootLabel = "书架"): string {
   const names = folderId === null
     ? []
     : shelfFolderPath(state, folderId).map((node) => node.name);
-  return ["书架", ...names].join(" › ");
+  return [rootLabel, ...names].join(" › ");
 }
 
 /** All live descendants of a folder (excluding itself). */

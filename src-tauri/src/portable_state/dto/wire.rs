@@ -49,23 +49,28 @@ pub(super) fn deserialize_organization_strict<'de, D: Deserializer<'de>>(
     serde_json::from_value(value).map_err(serde::de::Error::custom)
 }
 
+fn validate_folders_wire(folders: &Value, label: &str) -> PortableResult<()> {
+    for (id, folder) in expect_object(folders, label)? {
+        let folder = expect_object(folder, &format!("folder {id}"))?;
+        reject_unknown_keys(folder, &["name", "parentId", "deleted"])?;
+        if let Some(name) = folder.get("name") {
+            validate_register_wire(name, "folder.name")?;
+        }
+        if let Some(parent) = folder.get("parentId").filter(|v| !v.is_null()) {
+            validate_register_wire(parent, "folder.parentId")?;
+        }
+        if let Some(deleted) = folder.get("deleted").filter(|v| !v.is_null()) {
+            validate_stamp_wire(deleted)?;
+        }
+    }
+    Ok(())
+}
+
 fn validate_organization_wire(value: &Value) -> PortableResult<()> {
     let object = expect_object(value, "organization")?;
     reject_unknown_keys(object, &["schemaVersion", "folders", "books", "shelves"])?;
     if let Some(folders) = object.get("folders") {
-        for (id, folder) in expect_object(folders, "organization.folders")? {
-            let folder = expect_object(folder, &format!("folder {id}"))?;
-            reject_unknown_keys(folder, &["name", "parentId", "deleted"])?;
-            if let Some(name) = folder.get("name") {
-                validate_register_wire(name, "folder.name")?;
-            }
-            if let Some(parent) = folder.get("parentId").filter(|v| !v.is_null()) {
-                validate_register_wire(parent, "folder.parentId")?;
-            }
-            if let Some(deleted) = folder.get("deleted").filter(|v| !v.is_null()) {
-                validate_stamp_wire(deleted)?;
-            }
-        }
+        validate_folders_wire(folders, "organization.folders")?;
     }
     if let Some(books) = object.get("books") {
         for (hash, book) in expect_object(books, "organization.books")? {
@@ -79,7 +84,9 @@ fn validate_organization_wire(value: &Value) -> PortableResult<()> {
     if let Some(shelves) = object.get("shelves") {
         for (id, shelf) in expect_object(shelves, "organization.shelves")? {
             let shelf = expect_object(shelf, &format!("shelf {id}"))?;
-            reject_unknown_keys(shelf, &["name", "kind", "rule", "books", "createdAtMs", "deleted"])?;
+            reject_unknown_keys(shelf, &[
+                "name", "kind", "rule", "books", "folders", "bookFolders", "createdAtMs", "deleted",
+            ])?;
             if let Some(name) = shelf.get("name") {
                 validate_register_wire(name, "shelf.name")?;
             }
@@ -89,9 +96,14 @@ fn validate_organization_wire(value: &Value) -> PortableResult<()> {
             if let Some(rule) = shelf.get("rule").filter(|v| !v.is_null()) {
                 validate_register_wire(rule, "shelf.rule")?;
             }
-            if let Some(books) = shelf.get("books") {
-                for (hash, register) in expect_object(books, "shelf.books")? {
-                    validate_register_wire(register, &format!("shelf.books.{hash}"))?;
+            if let Some(folders) = shelf.get("folders") {
+                validate_folders_wire(folders, "shelf.folders")?;
+            }
+            for key in ["books", "bookFolders"] {
+                if let Some(registers) = shelf.get(key) {
+                    for (hash, register) in expect_object(registers, &format!("shelf.{key}"))? {
+                        validate_register_wire(register, &format!("shelf.{key}.{hash}"))?;
+                    }
                 }
             }
             if let Some(deleted) = shelf.get("deleted").filter(|v| !v.is_null()) {

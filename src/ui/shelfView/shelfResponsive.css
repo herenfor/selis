@@ -1,14 +1,32 @@
+/* 移动/触屏外壳（顶栏固定在 .shelf-main-column 顶部） */
+.app[data-mobile-chrome="true"] .shelf-head.shelf-head-zen {
+  margin: 0;
+  padding: 8px 16px;
+}
+
+.app[data-mobile-chrome="true"]:not([data-layout="compact"]) .shelf-main-column > .shelf-view {
+  padding-top: 12px;
+}
+
+.app[data-mobile-chrome="true"][data-layout="compact"] .shelf-main-column > .shelf-view {
+  padding-top: 6px;
+}
+
+.app[data-mobile-chrome="true"] .shelf-main-column > .shelf-view.view-spatial:not(.selection-mode):has(> .spatial-viewport, > .spatial-unsupported) {
+  padding-top: 0;
+}
+
 /* 平板等非紧凑移动外壳：书架头自行让出状态栏。 */
 .app[data-shell="mobile"][data-mobile-chrome="true"]:not([data-layout="compact"]) .shelf-head-zen {
   padding-top: calc(8px + max(var(--safe-top), var(--shelf-return-safe-top, 0px)));
   padding-bottom: 8px;
-  margin-bottom: 12px;
+  margin: 0;
 }
 
 /* 手机端 M1-B 极简单行 ~44px 哑光纸面顶栏 */
 .app[data-mobile-chrome="true"][data-layout="compact"] .shelf-head-zen {
   padding: calc(4px + max(var(--safe-top), var(--shelf-return-safe-top, 0px))) 12px 4px;
-  margin: 0 -12px 6px;
+  margin: 0;
   min-height: 44px;
   display: flex;
   flex-direction: column;
@@ -628,18 +646,20 @@
 
 .app[data-touch-ui="true"]:not([data-layout="compact"]) .shelf-normal-bar-zen .shelf-quick-filter-box {
   height: var(--shelf-topbar-h);
-  border-radius: var(--r-md);
-  padding: 0 3px 0 34px;
+  border-radius: var(--r-sm);
+  padding: 0 3px 0 32px;
 }
 
 .app[data-touch-ui="true"]:not([data-layout="compact"]) .shelf-normal-bar-zen .ui-segmented.is-compact {
-  --ui-seg-inset: 3px;
-  --ui-seg-radius: calc(var(--r-md) - 2px);
+  --ui-seg-inset: 0px;
+  --ui-seg-radius: calc(var(--r-sm) - 2px);
+  height: calc(var(--shelf-topbar-h) - 6px);
 }
 
 .app[data-touch-ui="true"]:not([data-layout="compact"]) .shelf-normal-bar-zen .ui-segmented.is-compact > button {
-  min-height: 26px;
-  padding: 0 10px;
+  min-height: 0;
+  height: 100%;
+  padding: 0 9px;
   font-size: var(--fs-caption);
 }
 
@@ -735,10 +755,11 @@
   font-size: var(--fs-body);
 }
 
-/* 竖屏平板 / 窄桌面窗（600–880px）：按钮文字自动收敛为清爽图标，零裁切零溢出。 */
+/* 竖屏平板 / 窄桌面窗（600–900px）：按钮文字自动收敛为清爽图标，零裁切零溢出。 */
 @media (max-width: 900px) {
   .shelf-normal-bar-zen .shelf-manage-toggle-btn > span,
   .shelf-normal-bar-zen .shelf-search-trigger-btn > span,
+  .shelf-titlebar-integrated .shelf-titlebar-manage-btn > span,
   .shelf-nav-rail-right .shelf-filter-btn > span:not(.shelf-filter-badge) {
     display: none;
   }
@@ -749,13 +770,30 @@
     padding-inline: 8px;
   }
 
+  .shelf-titlebar-integrated .shelf-titlebar-manage-btn {
+    width: 28px;
+    padding-inline: 0;
+    justify-content: center;
+  }
+
   .shelf-normal-bar-zen.is-search-expanded .shelf-head-count {
     display: none;
   }
 
   .shelf-quick-filter-anchor.is-expanded .shelf-quick-filter-box {
-    width: clamp(180px, 34vw, 260px);
-    max-width: 48vw;
+    width: clamp(220px, 44vw, 340px);
+    max-width: 56vw;
+  }
+
+  .shelf-titlebar-search-anchor.is-expanded .shelf-quick-filter-box {
+    width: 100%;
+    max-width: 100%;
+  }
+}
+
+@media (max-width: 680px) {
+  .shelf-titlebar-integrated.is-search-expanded .shelf-titlebar-brand-name {
+    display: none;
   }
 }
 
@@ -779,6 +817,10 @@
 }
 
 @media (max-width: 640px) {
+  .shelf-titlebar-brand-name {
+    display: none;
+  }
+
   .shelf-view .shelf-nav-rail:not(.is-compact) .shelf-density-btn {
     display: none;
   }
@@ -835,6 +877,7 @@
 /* 减少动效：按压改为静态变暗，不缩放；菜单与面板直接出现/消失。 */
 :root[data-motion="reduced"] .shelf-resume-stage { --resume-motion: 0ms; }
 :root[data-motion="reduced"] .shelf-quick-filter-anchor.is-expanded .shelf-quick-filter-box,
+:root[data-motion="reduced"] .shelf-titlebar-search-anchor.is-expanded .shelf-quick-filter-box,
 :root[data-motion="reduced"] .shelf-mobile-search-active { animation: none; }
 :root[data-motion="reduced"] .shelf-view .shelf-card[data-press] .shelf-cover-box {
   transform: none;
@@ -851,6 +894,7 @@
 @media (prefers-reduced-motion: reduce) {
   .shelf-resume-stage { --resume-motion: 0ms; }
   .shelf-quick-filter-anchor.is-expanded .shelf-quick-filter-box,
+  .shelf-titlebar-search-anchor.is-expanded .shelf-quick-filter-box,
   .shelf-mobile-search-active { animation: none; }
   .shelf-view .shelf-card[data-press] .shelf-cover-box {
     transform: none;

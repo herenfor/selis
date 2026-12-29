@@ -325,7 +325,6 @@ export function ShelfNavAndPathRail({ data, custom, busy, compact, entryCount, i
                   type="button"
                   onClick={() => {
                     grouping.change("folder");
-                    leaveCustomShelf();
                     setScope({ type: "folder", folderId: node.id });
                     dismiss();
                   }}
@@ -509,12 +508,15 @@ export function ShelfNavAndPathRail({ data, custom, busy, compact, entryCount, i
         </>
       )}
     </nav>
-    {saved && <div className={barClass} data-custom-shelf-bar={saved.id}>
+    {saved && !folder && <div className={barClass} data-custom-shelf-bar={saved.id}>
       <nav className="shelf-folder-path-crumbs" aria-label={t("shelfMain.customShelf.current", { name: saved.name })}>
         <span className="shelf-folder-path-here" aria-current="page" title={saved.name}>{saved.name}</span>
       </nav>
       {!compact && <span className="shelf-folder-path-count">{tn("shelfMain.customShelf.match", data.source.length, { count: data.source.length })}</span>}
       <span className="shelf-folder-path-spacer" />
+      {canOrganize && <button className="shelf-folder-path-action" type="button" disabled={busy} onClick={() => showDialog({ kind: "create", parentId: null, shelfId: saved.id })}>
+        <PlusIcon /><span>{t("shelfMain.sidebar.newFolder")}</span>
+      </button>}
       <button className="shelf-folder-path-action" type="button" disabled={busy} onClick={() => setCustomShelfDialog({ mode: "edit", shelfId: saved.id })}>
         <EditIcon /><span>{t("shelfMain.customShelf.editAction")}</span>
       </button>
@@ -522,14 +524,14 @@ export function ShelfNavAndPathRail({ data, custom, busy, compact, entryCount, i
         <BookLogoIcon /><span>{t("shelfMain.customShelf.backToAll")}</span>
       </button>
     </div>}
-    {active ? <ShelfGroupPath group={active} onBack={grouping.back} /> : !saved && folder && <>
+    {active ? <ShelfGroupPath group={active} onBack={grouping.back} /> : folder && <>
       <div className={barClass}>
         <button {...pathDropProps("shelf-folder-path-back", parentId)} type="button"
           onClick={() => setScope(parentId === null ? { type: "root" } : { type: "folder", folderId: parentId })}
           title={t("shelfMain.folder.up")} aria-label={t("shelfMain.folder.up")}><ArrowLeftIcon /></button>
         <nav ref={crumbs} className="shelf-folder-path-crumbs" aria-label={t("shelfMain.folder.path")}>
           <button {...pathDropProps("shelf-folder-path-crumb", null)} type="button" onClick={() => setScope({ type: "root" })}>
-            {t("shelfMain.folder.root")}
+            {saved ? saved.name : t("shelfMain.folder.root")}
           </button>
           {currentFolderPath.map(node => <span key={node.id} className="shelf-folder-path-segment">
             <span className="shelf-folder-path-sep" aria-hidden="true">›</span>
@@ -543,9 +545,9 @@ export function ShelfNavAndPathRail({ data, custom, busy, compact, entryCount, i
         {groupBy === "folder" && !spatial && <button className="shelf-folder-series-toggle" type="button"
           aria-pressed={grouping.folderSeries} onClick={grouping.toggleFolderSeries}>{t("shelfMenu.group.folderSeries")}</button>}
         {!compact && <>
-          <button className="shelf-folder-path-action" type="button" onClick={importHere} disabled={busy || importActive}>
+          {!saved && <button className="shelf-folder-path-action" type="button" onClick={importHere} disabled={busy || importActive}>
             <PlusIcon /><span>{t("shelfFolder.importHere")}</span>
-          </button>
+          </button>}
           <button className="shelf-folder-path-action" type="button" disabled={busy || atLimit} title={newChild} onClick={create}>
             <PlusIcon /><span>{t("shelfMain.folder.newChild")}</span>
           </button>
@@ -558,8 +560,8 @@ export function ShelfNavAndPathRail({ data, custom, busy, compact, entryCount, i
           {more.present && <div ref={more.popover} className={`shelf-folder-active-menu ui-dropdown-surface${more.closing ? " is-closing" : ""}`} role="menu">
             <DropdownBackdrop />
             <div className="ui-dropdown-content">
-              <button className="shelf-folder-menu-item shelf-folder-menu-compact-only" type="button" disabled={busy || importActive}
-                onClick={() => { closeMore(); importHere(); }}><PlusIcon /><span>{t("shelfFolder.importHere")}</span></button>
+              {!saved && <button className="shelf-folder-menu-item shelf-folder-menu-compact-only" type="button" disabled={busy || importActive}
+                onClick={() => { closeMore(); importHere(); }}><PlusIcon /><span>{t("shelfFolder.importHere")}</span></button>}
               <button className="shelf-folder-menu-item shelf-folder-menu-compact-only" type="button" disabled={busy || atLimit}
                 onClick={() => { closeMore(); create(); }}><PlusIcon /><span>{newChild}</span></button>
               {canOrganize && <button className="shelf-folder-menu-item" type="button" disabled={busy}

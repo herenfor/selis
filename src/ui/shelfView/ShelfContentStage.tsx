@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { animateShelfLevelTransition, useShelfCardFlip } from "../../features/shelf";
 import { ShelfVirtualGroupCard } from "../../features/shelf/ShelfVirtualGroupCard";
 import type { ShelfDropTarget } from "../../features/shelf/shelfDragController";
@@ -141,6 +141,46 @@ export function ShelfContentStage({ shelf, data, custom, selection, provider, sh
   const renderedFolders = !gridFolderCount ? EMPTY_FOLDERS : isVirtual ? visibleFolders.slice(startIndex, endIndex) : visibleFolders;
   const renderedItems = isVirtual ? items.slice(Math.max(0, startIndex - gridFolderCount), Math.max(0, endIndex - gridFolderCount)) : items;
   const levelPageRef = useLevelScroll(shelfViewRef, levelKey, data.currentFolderPath.length + Number(!!grouping.active), virtualizer.remeasure);
+  const gridRef = useRef<HTMLDivElement>(null);
+  const [ledgeMetrics, setLedgeMetrics] = useState<{ rowStep: number; baseline: number } | null>(null);
+  const geomRowStep = virtualizer.gridGeometry?.rowStep ?? 0;
+  useLayoutEffect(() => {
+    const grid = gridRef.current;
+    if (!grid || list || spatial) {
+      setLedgeMetrics(null);
+      return;
+    }
+    const measure = () => {
+      const firstCard = grid.querySelector<HTMLElement>(".shelf-card");
+      const firstCover = firstCard?.querySelector<HTMLElement>(".shelf-cover-box");
+      if (!firstCard || !firstCover) {
+        setLedgeMetrics(null);
+        return;
+      }
+      const cardRect = firstCard.getBoundingClientRect();
+      const coverRect = firstCover.getBoundingClientRect();
+      const baseline = Math.round((coverRect.bottom - cardRect.top) * 10) / 10;
+      const computed = window.getComputedStyle(grid);
+      const gap = Number.parseFloat(computed.rowGap || computed.gap || "") || 0;
+      const rowStep = geomRowStep > 0 ? Math.round(geomRowStep * 10) / 10 : Math.round((cardRect.height + gap) * 10) / 10;
+      if (baseline > 0 && rowStep > baseline) {
+        setLedgeMetrics(prev => (prev && prev.rowStep === rowStep && prev.baseline === baseline ? prev : { rowStep, baseline }));
+      }
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(grid);
+    const firstCard = grid.querySelector<HTMLElement>(".shelf-card");
+    if (firstCard) ro.observe(firstCard);
+    return () => ro.disconnect();
+  }, [list, spatial, geomRowStep, renderedFolders.length, renderedItems.length]);
+  const gridLedgeStyle: CSSProperties | undefined = ledgeMetrics
+    ? ({
+        "--shelf-ledge-row-step": `${ledgeMetrics.rowStep}px`,
+        "--shelf-ledge-baseline": `${ledgeMetrics.baseline}px`,
+      } as CSSProperties)
+    : undefined;
   const flipEnabled = !spatial && !list && !draggedEntry && !shelf.returning;
   const orderKey = useMemo(() => {
     if (!flipEnabled) return "";
@@ -241,7 +281,7 @@ export function ShelfContentStage({ shelf, data, custom, selection, provider, sh
           <button className="shelf-empty-btn" onClick={shelf.onImport} disabled={importDisabled}><PlusIcon /><span>{t("shelfMain.empty.import")}</span></button>
         </div>
       </ShelfEmptyState>
-    ) : saved && !data.source.length ? (
+    ) : saved && scope.type !== "folder" && !data.source.length && !visibleFolders.length ? (
       <ShelfEmptyState icon={<ShelfIcon />} title={t(saved.kind === "smart" ? "shelfMain.customShelf.emptySmart" : "shelfMain.customShelf.empty")}
         hint={t(saved.kind === "smart" ? "shelfMain.customShelf.rule.empty" : "shelfMain.customShelf.add.hint")}>
         <div className="shelf-empty-actions">
@@ -259,10 +299,10 @@ export function ShelfContentStage({ shelf, data, custom, selection, provider, sh
           <BookLogoIcon /><span>{t("shelfMain.favorites.viewAll")}</span>
         </button>
       </ShelfEmptyState>
-    ) : !saved && scope.type === "folder" && !grouping.books.length && !visibleFolders.length ? (
+    ) : scope.type === "folder" && !grouping.books.length && !visibleFolders.length ? (
       <ShelfEmptyState icon={<FolderIcon />} title={t("shelfMain.folder.empty")} hint={t("shelfMain.folder.emptyHint")}>
         <div className="shelf-empty-actions">
-          {currentFolder && shelf.onImportIntoFolder && <button className="shelf-empty-btn" type="button" onClick={importHere} disabled={importDisabled}>
+          {!saved && currentFolder && shelf.onImportIntoFolder && <button className="shelf-empty-btn" type="button" onClick={importHere} disabled={importDisabled}>
             <PlusIcon /><span>{t("shelfFolder.importHere")}</span>
           </button>}
           {currentFolder && canOrganize && <button className="shelf-empty-btn" type="button" disabled={busy}
@@ -328,7 +368,7 @@ export function ShelfContentStage({ shelf, data, custom, selection, provider, sh
     ) : (
       <div key="grid" className="shelf-level-page" ref={levelPageRef}>
         <div className="shelf-book-prefix" style={{ paddingTop: topPadding || undefined, paddingBottom: bottomPadding || undefined }}>
-          <div className="shelf-grid shelf-book-grid">{renderedFolders.map(renderFolder)}{renderRows()}</div>
+          <div ref={gridRef} className="shelf-grid shelf-book-grid" style={gridLedgeStyle}>{renderedFolders.map(renderFolder)}{renderRows()}</div>
         </div>
       </div>
     )}

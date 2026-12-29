@@ -5,7 +5,7 @@
  * Mirrors `src-tauri/src/library_organization/shelves.rs` 1-to-1.
  */
 import type { ManualReadingStatus as ShelfReadingStatus } from "./shelfTypes";
-import type { Register, Stamp } from "./libraryOrganization";
+import { mergeShelfFolderFields, validateShelfFolderFields, type FolderState, type Register, type Stamp } from "./libraryOrganization";
 
 export const MAX_CUSTOM_SHELVES = 64;
 export const MAX_STORED_CUSTOM_SHELVES = 512;
@@ -35,6 +35,8 @@ export interface CustomShelfState {
   readonly kind: Register<OrganizationCustomShelfKind>;
   readonly rule?: Register<OrganizationSmartShelfRule>;
   readonly books?: Readonly<Record<string, Register<boolean>>>;
+  readonly folders?: Readonly<Record<string, FolderState>>;
+  readonly bookFolders?: Readonly<Record<string, Register<string | null>>>;
   readonly createdAtMs?: number;
   readonly deleted?: Stamp;
 }
@@ -279,6 +281,7 @@ export function validateCustomShelves(
       kind: { value: kindReg.value, stamp: { counter: kindReg.stamp.counter, deviceId: kindReg.stamp.deviceId } },
       ...(ruleReg ? { rule: ruleReg } : {}),
       ...(booksMap ? { books: booksMap } : {}),
+      ...validateShelfFolderFields(s.folders, s.bookFolders),
       createdAtMs,
       ...(deleted ? { deleted } : {}),
     };
@@ -328,6 +331,7 @@ export function mergeCustomShelfState(a: CustomShelfState, b: CustomShelfState):
     kind,
     ...(rule ? { rule } : {}),
     ...(Object.keys(books).length > 0 ? { books } : {}),
+    ...mergeShelfFolderFields(a, b),
     createdAtMs,
     ...(deleted ? { deleted } : {}),
   };
@@ -345,6 +349,10 @@ export function maxShelfCounter(shelves: Readonly<Record<string, CustomShelfStat
       }
     }
     if (shelf.deleted) max = Math.max(max, shelf.deleted.counter);
+    for (const folder of Object.values(shelf.folders ?? {})) {
+      max = Math.max(max, folder.name.stamp.counter, folder.parentId?.stamp.counter ?? 0, folder.deleted?.counter ?? 0);
+    }
+    for (const assignment of Object.values(shelf.bookFolders ?? {})) max = Math.max(max, assignment.stamp.counter);
   }
   return max;
 }

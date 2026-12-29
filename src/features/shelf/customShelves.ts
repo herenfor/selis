@@ -10,6 +10,8 @@ import {
   generateFolderId,
   isFavorite,
   validCanonicalUuid,
+  validateShelfFolderFields,
+  type CustomShelfState,
   type LibraryOrganization,
   type OrganizationCommand,
 } from "../../ui/libraryOrganization";
@@ -28,7 +30,9 @@ export interface SmartShelfRule {
   query?: string;
 }
 
-export interface CustomShelf {
+type ShelfFolderFields = Pick<CustomShelfState, "folders" | "bookFolders">;
+
+export interface CustomShelf extends ShelfFolderFields {
   id: string;
   name: string;
   kind: CustomShelfKind;
@@ -39,7 +43,7 @@ export interface CustomShelf {
   createdAtMs: number;
 }
 
-export interface CustomShelfDraft {
+export interface CustomShelfDraft extends ShelfFolderFields {
   name: string;
   kind: CustomShelfKind;
   bookHashes?: readonly string[];
@@ -109,9 +113,16 @@ function normalizeCustomShelf(raw: unknown, nowMs: number): CustomShelf | null {
   const createdAtMs = typeof raw.createdAtMs === "number" && Number.isFinite(raw.createdAtMs) && raw.createdAtMs >= 0
     ? raw.createdAtMs
     : nowMs;
+  let folderFields: ShelfFolderFields = {};
+  try {
+    folderFields = validateShelfFolderFields(raw.folders, raw.bookFolders);
+  } catch {
+    // Legacy settings are best-effort: keep the shelf even if its tree is malformed.
+  }
+  const base = { id, name, createdAtMs, ...folderFields };
   return raw.kind === "smart"
-    ? { id, name, kind: "smart", rule: normalizeSmartShelfRule(raw.rule), createdAtMs }
-    : { id, name, kind: "manual", bookHashes: cleanStrings(raw.bookHashes, MAX_SHELF_BOOKS), createdAtMs };
+    ? { ...base, kind: "smart", rule: normalizeSmartShelfRule(raw.rule) }
+    : { ...base, kind: "manual", bookHashes: cleanStrings(raw.bookHashes, MAX_SHELF_BOOKS) };
 }
 
 /** Accepts the stored JSON text or an already parsed value; bad records are dropped, never thrown. */
@@ -161,13 +172,16 @@ export function projectCustomShelvesFromOrganization(organization: LibraryOrgani
     const createdAtMs = typeof state.createdAtMs === "number" && Number.isFinite(state.createdAtMs) && state.createdAtMs >= 0
       ? state.createdAtMs
       : 0;
+    const base = {
+      id, name, createdAtMs,
+      ...(state.folders ? { folders: state.folders } : {}),
+      ...(state.bookFolders ? { bookFolders: state.bookFolders } : {}),
+    };
     if (state.kind.value === "smart") {
       shelves.push({
-        id,
-        name,
+        ...base,
         kind: "smart",
         rule: normalizeSmartShelfRule(state.rule?.value),
-        createdAtMs,
       });
     } else {
       const bookHashes = Object.entries(state.books ?? {})
@@ -175,11 +189,9 @@ export function projectCustomShelvesFromOrganization(organization: LibraryOrgani
         .map(([hash]) => hash)
         .sort();
       shelves.push({
-        id,
-        name,
+        ...base,
         kind: "manual",
         bookHashes,
-        createdAtMs,
       });
     }
   }
@@ -259,6 +271,8 @@ export function updateCustomShelf(
       name: patch.name === undefined ? shelf.name : patch.name,
       kind,
       createdAtMs: shelf.createdAtMs,
+      folders: patch.folders ?? shelf.folders,
+      bookFolders: patch.bookFolders ?? shelf.bookFolders,
     };
     const next = normalizeCustomShelf(kind === "smart"
       ? { ...base, rule: patch.rule ?? shelf.rule }
@@ -270,6 +284,8 @@ export function updateCustomShelf(
 function sameShelfContent(a: CustomShelf, b: CustomShelf): boolean {
   return a.id === b.id && a.name === b.name && a.kind === b.kind && a.createdAtMs === b.createdAtMs
     && JSON.stringify(a.bookHashes ?? []) === JSON.stringify(b.bookHashes ?? [])
+    && JSON.stringify(a.folders) === JSON.stringify(b.folders)
+    && JSON.stringify(a.bookFolders) === JSON.stringify(b.bookFolders)
     && JSON.stringify(normalizeSmartShelfRule(a.rule)) === JSON.stringify(normalizeSmartShelfRule(b.rule));
 }
 

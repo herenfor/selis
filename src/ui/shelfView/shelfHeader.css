@@ -1,5 +1,6 @@
 /* Two-column shelf shell + Level 1 matte paper header */
-.shelf-shell {
+.shelf-shell,
+.titlebar-shelf-host {
   --shelf-paper-elevated: color-mix(in srgb, var(--panel-card) 95%, var(--bg));
   --shelf-paper-tint: color-mix(in srgb, var(--fg) 4.5%, var(--bg));
   --shelf-paper-active: color-mix(in srgb, var(--fg) 7.5%, var(--bg));
@@ -8,6 +9,9 @@
   --shelf-paper-shadow: 0 12px 30px rgba(24, 20, 14, 0.14), 0 2px 8px rgba(24, 20, 14, 0.06);
   --shelf-ink-bg: color-mix(in srgb, var(--fg) 92%, var(--bg));
   --shelf-ink-fg: var(--bg);
+}
+
+.shelf-shell {
   position: relative;
   display: flex;
   flex-direction: row;
@@ -19,26 +23,54 @@
   background: var(--bg);
 }
 
-[data-theme="dark"] .shelf-shell,
-[data-theme="gray"] .shelf-shell {
+.titlebar-shelf-host :is(input, textarea) {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+[data-theme="dark"] :is(.shelf-shell, .titlebar-shelf-host),
+[data-theme="gray"] :is(.shelf-shell, .titlebar-shelf-host) {
   --shelf-paper-shadow: 0 14px 36px rgba(0, 0, 0, 0.44), 0 2px 10px rgba(0, 0, 0, 0.24);
 }
 
-.shelf-main-column.shelf-view {
+/* 主内容列：顶栏固定为顶部子项，内部 .shelf-view 独立滚动，绝不被回弹或滚动条带走 */
+.shelf-main-column {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+.shelf-main-column > .shelf-view {
   position: relative;
   flex: 1 1 auto;
   min-width: 0;
-  height: 100%;
+  min-height: 0;
+  height: auto;
+  padding-top: 12px;
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior-y: contain;
 }
 
-/* Level 1: 书架哑光单行顶栏 */
+.shelf-main-column > .shelf-view.view-spatial:not(.selection-mode):has(> .spatial-viewport, > .spatial-unsupported) {
+  padding-top: 0;
+}
+
+/* PC 原生融合标题栏生效时，.shelf-view 内无独立顶栏，为正文顶部保留 12px 呼吸感 */
+.app:has(.titlebar-shelf #selis-shelf-titlebar-host:not(:empty)) .shelf-view:not(.view-spatial) {
+  padding-top: 12px;
+}
+
+/* Level 1: 书架哑光单行顶栏（平板 / 手机 / Web 固定在 .shelf-main-column 顶部） */
 .shelf-head-zen {
   --shelf-topbar-h: 32px;
-  position: sticky;
-  top: 0;
+  flex: 0 0 auto;
+  position: relative;
   z-index: 20;
   display: flex;
   align-items: center;
@@ -47,12 +79,17 @@
   min-height: 48px;
   box-sizing: border-box;
   padding: 8px 20px;
-  margin: 0 -20px 12px;
+  margin: 0;
   background: var(--bg);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
   border-bottom: var(--hairline) solid var(--shelf-paper-hairline);
   transition: background-color 0.2s ease, border-color 0.2s ease;
+}
+
+.app[data-shelf-bg-media="true"] .shelf-main-column:not(:has(> .shelf-view.view-spatial)) > .shelf-head-zen,
+.shelf-stack[data-shelf-bg-media="true"] .shelf-main-column:not(:has(> .shelf-view.view-spatial)) > .shelf-head-zen {
+  background: color-mix(in srgb, var(--bg) 90%, transparent);
 }
 
 .shelf-normal-bar-zen {
@@ -428,9 +465,13 @@
   pointer-events: none;
 }
 
+.shelf-quick-filter-anchor.is-expanded {
+  max-width: none;
+}
+
 .shelf-quick-filter-anchor.is-expanded .shelf-quick-filter-box {
-  width: clamp(220px, 26vw, 320px);
-  max-width: 40vw;
+  width: clamp(280px, 36vw, 460px);
+  max-width: 56vw;
   transform-origin: right center;
   animation: shelf-search-expand 180ms var(--ease-emphasized) both;
 }
@@ -446,27 +487,72 @@
   }
 }
 
+@keyframes shelf-titlebar-search-expand {
+  from {
+    opacity: 0;
+    transform: scaleX(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+}
+
 .shelf-quick-filter-box {
   position: relative;
   display: flex;
   align-items: center;
-  width: 300px;
-  max-width: 42vw;
+  width: clamp(280px, 36vw, 460px);
+  max-width: 56vw;
   height: var(--shelf-topbar-h, 32px);
-  border-radius: var(--r-md);
+  border-radius: var(--r-sm);
   background: var(--shelf-paper-tint);
   border: var(--hairline) solid var(--shelf-paper-border);
-  padding: 0 8px 0 32px;
+  padding: 0 8px 0 30px;
   box-sizing: border-box;
   transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .shelf-quick-filter-box:not(.shelf-quick-filter-box-mobile):has(> .ui-segmented) {
   padding-right: 3px;
+  gap: 2px;
 }
 
-.shelf-quick-filter-box:not(.shelf-quick-filter-box-mobile) > .ui-segmented {
-  --ui-seg-radius: calc(var(--r-md) - 2px);
+/* 桌面搜索范围分段无缝融入搜索框右侧，消除双层灰底套娃感 */
+.shelf-quick-filter-box:not(.shelf-quick-filter-box-mobile) > .ui-segmented.shelf-search-scope {
+  --ui-seg-radius: calc(var(--r-sm) - 2px);
+  --ui-seg-inset: 0px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: calc(var(--shelf-topbar-h, 32px) - 6px);
+  min-height: 0;
+  margin-left: 4px;
+  padding: 0 0 0 5px;
+  border-radius: 0;
+  border-left: var(--hairline) solid var(--shelf-paper-hairline);
+  background: transparent;
+}
+
+.shelf-quick-filter-box:not(.shelf-quick-filter-box-mobile) > .ui-segmented.shelf-search-scope > button {
+  min-height: 0;
+  height: 100%;
+  padding: 0 8px;
+  border-radius: calc(var(--r-sm) - 2px);
+  font-size: var(--fs-caption);
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.shelf-quick-filter-box:not(.shelf-quick-filter-box-mobile) > .ui-segmented.shelf-search-scope > button:is(.active, [aria-checked="true"]) {
+  background: var(--bg);
+  color: var(--fg);
+  box-shadow: 0 1px 2px rgba(24, 20, 14, 0.08);
+}
+
+.shelf-quick-filter-box:not(.shelf-quick-filter-box-mobile):focus-within > .ui-segmented.shelf-search-scope > button:is(.active, [aria-checked="true"]) {
+  background: var(--shelf-paper-active);
+  box-shadow: none;
 }
 
 .shelf-quick-filter-box:focus-within {
@@ -477,7 +563,7 @@
 
 .shelf-quick-filter-icon {
   position: absolute;
-  left: 10px;
+  left: 9px;
   display: flex;
   align-items: center;
   color: var(--muted);
@@ -499,6 +585,15 @@
   color: var(--fg);
   font-size: var(--fs-body);
   outline: none;
+}
+
+.shelf-quick-filter-box:not(.shelf-quick-filter-box-mobile) .shelf-quick-filter-input {
+  min-width: 120px;
+}
+
+.shelf-head-zen .shelf-actions-zone-zen .shelf-body-search-dropdown {
+  left: auto;
+  right: 0;
 }
 
 .shelf-quick-filter-input::placeholder {
@@ -655,7 +750,8 @@
   padding-bottom: 0;
 }
 
-.shelf-view:has(> .spatial-viewport) > .shelf-head-zen {
+.shelf-view:has(> .spatial-viewport) > .shelf-head-zen,
+.shelf-main-column:has(> .shelf-view > .spatial-viewport) > .shelf-head-zen {
   background: transparent;
   border-bottom-color: transparent;
   pointer-events: none;
@@ -663,18 +759,25 @@
 
 .shelf-view:not(.busy):has(> .spatial-viewport) > .shelf-head-zen :is(
   .shelf-head-left, .shelf-brand-zone-zen, .shelf-quick-filter-anchor, .shelf-search-row > *, .shelf-actions-zone-zen
+),
+.shelf-main-column:has(> .shelf-view:not(.busy) > .spatial-viewport) > .shelf-head-zen :is(
+  .shelf-head-left, .shelf-brand-zone-zen, .shelf-quick-filter-anchor, .shelf-search-row > *, .shelf-actions-zone-zen
 ) {
   pointer-events: auto;
 }
 
 .shelf-view:has(> .spatial-viewport) > .shelf-head-zen :is(
   .shelf-quick-filter-box, .shelf-search-trigger-btn, .shelf-manage-toggle-btn, .shelf-sidebar-toggle-btn, .shelf-head-settings-btn, .shelf-mobile-more-btn, .shelf-mobile-search-btn
+),
+.shelf-main-column:has(> .shelf-view > .spatial-viewport) > .shelf-head-zen :is(
+  .shelf-quick-filter-box, .shelf-search-trigger-btn, .shelf-manage-toggle-btn, .shelf-sidebar-toggle-btn, .shelf-head-settings-btn, .shelf-mobile-more-btn, .shelf-mobile-search-btn
 ) {
   background: color-mix(in srgb, var(--panel-card) 92%, var(--bg));
   border: var(--hairline) solid var(--shelf-paper-border);
 }
 
-.shelf-view:has(> .spatial-viewport) > .shelf-head-zen .shelf-quick-filter-box:focus-within {
+.shelf-view:has(> .spatial-viewport) > .shelf-head-zen .shelf-quick-filter-box:focus-within,
+.shelf-main-column:has(> .shelf-view > .spatial-viewport) > .shelf-head-zen .shelf-quick-filter-box:focus-within {
   background: var(--bg);
 }
 
@@ -896,7 +999,11 @@
 }
 
 /* 批选顶栏取消按钮 */
-.shelf-selection-exit {
+.shelf-head-zen .shelf-selection-exit,
+.shelf-titlebar-integrated .shelf-selection-exit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   height: 30px;
   padding: 0 10px;
   border: var(--hairline) solid var(--shelf-paper-border);
@@ -907,4 +1014,283 @@
   font-size: var(--fs-body);
   font-weight: 500;
   cursor: pointer;
+}
+
+@media (hover: hover) {
+  .shelf-head-zen .shelf-selection-exit:hover,
+  .shelf-titlebar-integrated .shelf-selection-exit:hover {
+    background: var(--shelf-paper-active);
+  }
+}
+
+/* ---- PC 原生一体化书架标题栏（挂载于 TitleBar #selis-shelf-titlebar-host，单行 40px） ---- */
+.shelf-titlebar-integrated {
+  --shelf-topbar-h: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  padding: 0 6px 0 12px;
+  box-sizing: border-box;
+}
+
+.shelf-titlebar-left {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex: 0 0 auto;
+  min-width: 0;
+}
+
+.shelf-titlebar-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: 6px;
+  min-width: 0;
+  color: var(--fg);
+}
+
+.shelf-titlebar-logo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--r-xs);
+  background: var(--shelf-paper-tint);
+  color: var(--fg);
+}
+
+.shelf-titlebar-logo .shelf-svg-icon {
+  width: 13px;
+  height: 13px;
+}
+
+.shelf-titlebar-brand-name {
+  font-size: var(--fs-body);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--fg);
+  white-space: nowrap;
+}
+
+.shelf-titlebar-brand-switcher {
+  display: inline-flex;
+  align-items: center;
+  margin-right: 4px;
+}
+
+.shelf-titlebar-brand-switcher .shelf-logo-badge {
+  width: 22px;
+  height: 22px;
+  border-radius: var(--r-xs);
+}
+
+.shelf-titlebar-brand-switcher .shelf-brand-title {
+  font-size: var(--fs-body);
+}
+
+.shelf-titlebar-icon-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r-sm);
+  color: var(--muted);
+}
+
+.shelf-titlebar-icon-btn .shelf-svg-icon {
+  width: 15px;
+  height: 15px;
+}
+
+.shelf-titlebar-search-btn.is-active {
+  background: var(--shelf-paper-active);
+  color: var(--fg);
+}
+
+.shelf-titlebar-center {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  padding: 0 6px;
+}
+
+.shelf-titlebar-location {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.shelf-titlebar-heading {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--fs-body);
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+  color: var(--fg);
+}
+
+.shelf-titlebar-dot {
+  flex: none;
+  font-size: var(--fs-caption);
+  color: var(--muted);
+  opacity: 0.6;
+}
+
+.shelf-titlebar-count {
+  font-size: var(--fs-caption);
+}
+
+.shelf-titlebar-lock {
+  height: 24px;
+  margin-left: 4px;
+  padding: 0 8px;
+}
+
+.shelf-titlebar-search-anchor.is-expanded {
+  flex: 1 1 auto;
+  width: 100%;
+  max-width: min(520px, 56vw);
+  justify-content: center;
+}
+
+.shelf-titlebar-search-anchor.is-expanded .shelf-quick-filter-box {
+  width: 100%;
+  max-width: 100%;
+  height: 28px;
+  border-radius: var(--r-sm);
+  padding: 0 3px 0 28px;
+  transform-origin: center center;
+  animation: shelf-titlebar-search-expand 160ms var(--ease-emphasized) both;
+}
+
+.shelf-titlebar-search-anchor .shelf-quick-filter-icon {
+  left: 8px;
+}
+
+.shelf-titlebar-search-anchor .shelf-quick-filter-icon .shelf-svg-icon {
+  width: 13px;
+  height: 13px;
+}
+
+.shelf-titlebar-search-anchor .shelf-quick-filter-input {
+  font-size: var(--fs-caption);
+}
+
+.shelf-titlebar-search-anchor .shelf-quick-filter-clear {
+  width: 16px;
+  height: 16px;
+}
+
+.shelf-titlebar-search-anchor .shelf-body-search-dropdown {
+  left: 0;
+  right: auto;
+  width: max(100%, 480px);
+  max-width: calc(100vw - 32px);
+}
+
+.shelf-titlebar-right {
+  gap: 4px;
+}
+
+.shelf-titlebar-manage-btn {
+  height: 28px;
+  padding: 0 8px;
+  gap: 4px;
+  border-radius: var(--r-sm);
+  font-size: var(--fs-caption);
+}
+
+.shelf-titlebar-manage-btn .shelf-svg-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.shelf-titlebar-integrated .shelf-btn-primary {
+  height: 28px;
+  padding: 0 10px;
+  gap: 4px;
+  border-radius: var(--r-sm);
+  font-size: var(--fs-caption);
+}
+
+.shelf-titlebar-integrated .shelf-btn-primary .shelf-svg-icon {
+  width: 13px;
+  height: 13px;
+}
+
+.shelf-titlebar-integrated .shelf-import-split .shelf-import-main {
+  padding: 0 8px 0 9px;
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.shelf-titlebar-integrated .shelf-import-split .shelf-import-caret {
+  padding: 0 6px;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+.shelf-titlebar-integrated .shelf-head-settings-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r-sm);
+}
+
+.shelf-titlebar-integrated .shelf-head-settings-btn .shelf-svg-icon {
+  width: 15px;
+  height: 15px;
+}
+
+.shelf-titlebar-integrated .shelf-import-menu {
+  top: calc(100% + 6px);
+}
+
+/* PC 融合标题栏批量选择态：等高 28px 按钮 + 弹性拖拽区 */
+.shelf-titlebar-selection-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  width: 100%;
+  height: 100%;
+  flex-wrap: nowrap;
+}
+
+.shelf-titlebar-selection-bar .shelf-selection-left {
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.shelf-titlebar-selection-bar .shelf-selection-exit,
+.shelf-titlebar-selection-bar .shelf-selection-toggle-all {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--r-sm);
+  font-size: var(--fs-caption);
+}
+
+.shelf-titlebar-selection-bar .shelf-selection-title {
+  font-size: var(--fs-body);
+  white-space: nowrap;
+}
+
+.shelf-titlebar-drag-spacer {
+  flex: 1 1 auto;
+  height: 100%;
+  min-width: 24px;
 }

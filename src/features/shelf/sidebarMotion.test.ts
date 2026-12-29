@@ -1,6 +1,8 @@
 import { parseHTML } from "linkedom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  DEFAULT_CLOSE_CURVE,
+  DEFAULT_OPEN_CURVE,
   DEFAULT_SIDEBAR_WIDTH_PX,
   MAX_VISIBLE_BOOK_RECTS,
   SIDEBAR_CLOSE_SPRING,
@@ -171,6 +173,10 @@ describe("sidebarMotion spring physics", () => {
     // Closing stays crisp with < 1% overshoot and far tighter than opening
     expect(closePeak).toBeLessThan(1.01);
     expect(closePeak - 1).toBeLessThan((openPeak - 1) * 0.25);
+
+    // Precomputed zero-velocity curves match sampleSpringCurve exactly
+    expect([...DEFAULT_OPEN_CURVE]).toEqual(sampleSpringCurve(SIDEBAR_OPEN_SPRING));
+    expect([...DEFAULT_CLOSE_CURVE]).toEqual(sampleSpringCurve(SIDEBAR_CLOSE_SPRING));
   });
 });
 
@@ -534,6 +540,113 @@ describe("SidebarMotionController", () => {
       expect(calls).toEqual([true, false]);
 
       detach();
+    } finally {
+      controller.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("warms display:none sidebar offscreen along with main, scrim, and active bar, then restores inline styles cleanly", async () => {
+    vi.useFakeTimers();
+    const { document, app } = createDomEnv({
+      innerWidth: 1280,
+      innerHeight: 800,
+      computedStyle: (el) => {
+        if (el.className.includes("is-collapsed")) {
+          return { display: "none", visibility: "visible", opacity: "1" };
+        }
+        if (el.className.includes("scrim")) {
+          return { opacity: "0", display: "block" };
+        }
+        return {};
+      },
+    });
+
+    const sidebar = document.createElement("aside");
+    sidebar.className = "shelf-sidebar is-collapsed";
+    const activeBar = document.createElement("span");
+    activeBar.className = "shelf-sidebar-active-bar";
+    activeBar.style.transform = "translate3d(0px, 42.00px, 0px) scaleY(20.000)";
+    const item = document.createElement("div");
+    item.setAttribute("data-sidebar-item", "");
+    sidebar.append(activeBar, item);
+
+    const main = document.createElement("div");
+    main.className = "shelf-main-column";
+    const scrim = document.createElement("div");
+    scrim.className = "shelf-sidebar-scrim";
+    app.append(sidebar, main, scrim);
+
+    const { anims } = installAnimateMock(app);
+    const controller = new SidebarMotionController();
+
+    try {
+      controller.warmup(sidebar, main, scrim);
+      await vi.advanceTimersByTimeAsync(120);
+
+      // While 16ms warmup is running on a display:none sidebar, temporary offscreen styles are applied
+      expect(sidebar.style.visibility).toBe("hidden");
+      expect(sidebar.style.position).toBe("fixed");
+      expect(sidebar.style.left).toBe("-9999px");
+      expect(sidebar.style.display).toBe("flex");
+      expect(sidebar.style.pointerEvents).toBe("none");
+
+      // Sidebar, items, active bar, main, and scrim are all warmed
+      expect(anims.some((a) => a.target === sidebar)).toBe(true);
+      expect(anims.some((a) => a.target === item)).toBe(true);
+      expect(anims.some((a) => a.target === activeBar)).toBe(true);
+      expect(anims.some((a) => a.target === main)).toBe(true);
+      expect(anims.some((a) => a.target === scrim)).toBe(true);
+
+      // Active bar warmup preserves its existing Y offset (no jump to 0)
+      const barWarm = anims.find((a) => a.target === activeBar)!;
+      expect(String(barWarm.frames[1].transform)).toBe("translate3d(0px, 42.00px, 0px) scaleY(20.000)");
+
+      // Settling warmup restores all temporary inline styles immediately
+      for (const a of anims) a.finish();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sidebar.style.visibility).toBe("");
+      expect(sidebar.style.position).toBe("");
+      expect(sidebar.style.left).toBe("");
+      expect(sidebar.style.display).toBe("");
+      expect(sidebar.style.pointerEvents).toBe("");
+    } finally {
+      controller.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("cancels in-flight offscreen warmup and restores inline styles immediately if user toggles mid-warmup", async () => {
+    vi.useFakeTimers();
+    const { document, app } = createDomEnv({
+      computedStyle: (el) => (el.className.includes("is-collapsed") ? { display: "none" } : {}),
+    });
+
+    const sidebar = document.createElement("aside");
+    sidebar.className = "shelf-sidebar is-collapsed";
+    const main = document.createElement("div");
+    app.append(sidebar, main);
+    setRect(sidebar, 0, 0, 184, 800);
+    setRect(main, 184, 0, 1096, 800);
+
+    const { anims } = installAnimateMock(app);
+    const controller = new SidebarMotionController();
+
+    try {
+      controller.warmup(sidebar, main);
+      await vi.advanceTimersByTimeAsync(120);
+      const warmBatch = [...anims];
+      expect(warmBatch.length).toBeGreaterThanOrEqual(2);
+      expect(sidebar.style.left).toBe("-9999px");
+
+      // User clicks toggle while warmup is still active
+      sidebar.className = "shelf-sidebar";
+      controller.animateToggle(true, { sidebar, main, isDrawer: false });
+
+      expect(warmBatch.every((a) => a.cancelled)).toBe(true);
+      expect(sidebar.style.left).toBe("");
+      expect(sidebar.style.visibility).toBe("");
+      expect(sidebar.style.position).toBe("");
     } finally {
       controller.dispose();
       vi.useRealTimers();

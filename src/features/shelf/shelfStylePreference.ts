@@ -5,13 +5,13 @@ export type ShelfStyleMode = "ledge" | "gallery";
 export const SHELF_STYLE_MODE_KEY = "epub_shelf_style_mode";
 export const SHELF_SIDEBAR_OPEN_KEY = "epub_shelf_sidebar_open";
 
-const DEFAULT_SHELF_STYLE_MODE: ShelfStyleMode = "ledge";
+const DEFAULT_SHELF_STYLE_MODE: ShelfStyleMode = "gallery";
 const DEFAULT_SHELF_SIDEBAR_OPEN = true;
 
 const styleModeListeners = new Set<(mode: ShelfStyleMode) => void>();
 
 export function normalizeShelfStyleMode(value: unknown): ShelfStyleMode {
-  return value === "gallery" ? "gallery" : DEFAULT_SHELF_STYLE_MODE;
+  return value === "ledge" ? "ledge" : DEFAULT_SHELF_STYLE_MODE;
 }
 
 export function readShelfStyleMode(): ShelfStyleMode {

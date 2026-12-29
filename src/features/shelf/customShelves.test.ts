@@ -114,6 +114,24 @@ describe("custom shelf normalization", () => {
 });
 
 describe("custom shelf storage", () => {
+  it("preserves folder events in projections, local storage, and shelf kind changes", () => {
+    storage();
+    const id = "00000000-0000-4000-8000-000000000001";
+    const stamp = { counter: 7, deviceId: id };
+    const fields = {
+      folders: { [id]: { name: { value: "Nested", stamp }, deleted: stamp } },
+      bookFolders: { ["a".repeat(64)]: { value: null, stamp } },
+    };
+    const shelves = projectCustomShelvesFromOrganization({
+      ...emptyOrganization(), shelves: { [id]: { name: { value: "Shelf", stamp }, kind: { value: "manual", stamp }, ...fields } },
+    });
+    const smart = updateCustomShelf(shelves, id, { kind: "smart" });
+    saveCustomShelves(smart);
+    expect(loadCustomShelves()[0]).toMatchObject({ ...fields, kind: "smart" });
+    expect(normalizeCustomShelves([{ ...smart[0], bookFolders: null }])[0].bookFolders).toBeUndefined();
+    vi.unstubAllGlobals();
+  });
+
   it("round-trips through safeLocalStorage", () => {
     const values = storage();
     expect(loadCustomShelves()).toEqual([]);

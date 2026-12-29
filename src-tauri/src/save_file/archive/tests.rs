@@ -596,6 +596,11 @@ fn selected_export_scopes_custom_shelves_and_reading_activity() {
                 (HASH.into(), Register { value: true, stamp: Stamp { device_id: A.into(), counter: 2 } }),
                 (other_hash.clone(), Register { value: true, stamp: Stamp { device_id: A.into(), counter: 2 } }),
             ]),
+            folders: BTreeMap::new(),
+            book_folders: BTreeMap::from([
+                (HASH.into(), Register { value: None, stamp: Stamp { device_id: A.into(), counter: 3 } }),
+                (other_hash.clone(), Register { value: None, stamp: Stamp { device_id: A.into(), counter: 4 } }),
+            ]),
             deleted: None,
         },
     );
@@ -616,6 +621,8 @@ fn selected_export_scopes_custom_shelves_and_reading_activity() {
                 other_hash.clone(),
                 Register { value: true, stamp: Stamp { device_id: A.into(), counter: 2 } },
             )]),
+            folders: BTreeMap::new(),
+            book_folders: BTreeMap::new(),
             deleted: None,
         },
     );
@@ -659,6 +666,60 @@ fn selected_export_scopes_custom_shelves_and_reading_activity() {
     assert!(scoped.organization.shelves.contains_key(shelf_id));
     assert_eq!(scoped.organization.shelves[shelf_id].books.len(), 1);
     assert!(scoped.organization.shelves[shelf_id].books.contains_key(HASH));
+    assert_eq!(scoped.organization.shelves[shelf_id].book_folders.len(), 1);
+    assert_eq!(scoped.organization.shelves[shelf_id].book_folders[HASH].value, None);
     assert_eq!(scoped.reading_activity[A]["2026-10-12"].len(), 1);
     assert!(scoped.reading_activity[A]["2026-10-12"].contains_key(HASH));
+}
+
+#[test]
+fn selected_smart_shelf_archive_keeps_only_assigned_paths_including_tombstones() {
+    let shelf_id = "00000000-0000-4000-8000-000000000072";
+    let other = "b".repeat(64);
+    let stamp = json!({"deviceId": A, "counter": 3});
+    let mut full = test_state();
+    full.schema_version = 10;
+    full.books.insert(other.clone(), full.books[HASH].clone());
+    full.organization.shelves.insert(shelf_id.into(), serde_json::from_value(json!({
+        "name": {"value": "Smart", "stamp": stamp},
+        "kind": {"value": "smart", "stamp": stamp},
+        "folders": {
+            A: {"name": {"value": "Parent", "stamp": stamp}},
+            B: {"name": {"value": "Deleted", "stamp": stamp},
+                "parentId": {"value": A, "stamp": stamp}, "deleted": {"deviceId": A, "counter": 4}},
+            C: {"name": {"value": "Unrelated", "stamp": stamp}}
+        },
+        "bookFolders": {
+            HASH: {"value": B, "stamp": stamp},
+            (other.clone()): {"value": C, "stamp": stamp}
+        }
+    })).unwrap());
+    let (all, _) = select_export_state(&full, &SaveExportScope::All).unwrap();
+    assert_eq!(all.organization.shelves, full.organization.shelves);
+    let (mut scoped, hashes) = select_export_state(
+        &full, &SaveExportScope::Selected { book_hashes: vec![HASH.into()] },
+    ).unwrap();
+    let shelf = &scoped.organization.shelves[shelf_id];
+    assert!(shelf.books.is_empty());
+    assert_eq!(shelf.book_folders.len(), 1);
+    assert_eq!(shelf.book_folders[HASH].value.as_deref(), Some(B));
+    assert!(shelf.folders.contains_key(A));
+    assert!(shelf.folders[B].deleted.is_some());
+    assert!(!shelf.folders.contains_key(C));
+
+    let dir = TempDir::new("smart-shelf");
+    let round_trip = |state: &PortableStateV3| {
+        let path = dir.path().join("selected.epubsave");
+        let mut reporter = ProgressReporter::new(channel(), "test", None);
+        let cancelled = AtomicBool::new(false);
+        write_export_archive(None::<&tauri::AppHandle>, &path, A, state, &[], "selected",
+            &hashes, &mut reporter, &cancelled).unwrap();
+        validate_and_extract(&path, &dir.path().join("staging"), &mut reporter, &cancelled)
+    };
+    assert_eq!(round_trip(&scoped).unwrap().incoming, scoped);
+    let original = &full.organization.shelves[shelf_id];
+    scoped.organization.shelves.get_mut(shelf_id).unwrap().folders = original.folders.clone();
+    assert!(round_trip(&scoped).unwrap_err().message.contains("范围外"));
+    scoped.organization.shelves.get_mut(shelf_id).unwrap().book_folders = original.book_folders.clone();
+    assert!(round_trip(&scoped).unwrap_err().message.contains("范围外"));
 }

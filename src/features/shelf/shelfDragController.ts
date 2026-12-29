@@ -37,6 +37,7 @@ export interface ShelfDragControllerOptions {
   folderModalClosingRef?: RefObject<boolean>;
   activeFolderModalRef?: RefObject<{ folderId: string } | null>;
   organization: LibraryOrganization;
+  shelfId?: string | null;
   currentFolderId: string | null;
   mergeBlocked: boolean;
   entriesRef: RefObject<ShelfEntry[]>;
@@ -89,6 +90,7 @@ export function useShelfDragController(options: ShelfDragControllerOptions): She
     folderModalClosingRef,
     activeFolderModalRef,
     organization,
+    shelfId,
     currentFolderId,
     mergeBlocked,
     entriesRef,
@@ -329,6 +331,7 @@ export function useShelfDragController(options: ShelfDragControllerOptions): She
         const hash = currentDragged.contentHash ?? currentDragged.id;
         await onApplyOrganizationRef.current?.({
           type: "moveBooks",
+          ...(shelfId ? { shelfId } : {}),
           folderId: currentTarget.type === "root" ? null : currentTarget.id,
           contentHashes: [hash],
         }).catch(() => { /* App 已用书架提示报告失败 */ });
@@ -372,6 +375,7 @@ export function useShelfDragController(options: ShelfDragControllerOptions): She
     mergeBlocked,
     onCloseFolderModal,
     organization,
+    shelfId,
     shelfViewRef,
     syncGhostTransform,
     updateDropTarget,

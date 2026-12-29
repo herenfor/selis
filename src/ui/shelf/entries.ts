@@ -112,6 +112,41 @@ function getCachedShelfEntryNorm(entry: ShelfEntry): CachedShelfEntryNorm["value
   return values;
 }
 
+function hasFreshCachedShelfEntryNorm(entry: ShelfEntry): boolean {
+  const hit = entryNormCache.get(entry);
+  return Boolean(
+    hit &&
+    hit.title === entry.title &&
+    hit.creator === entry.creator &&
+    hit.language === entry.language &&
+    hit.richMeta === entry.richMeta &&
+    hit.tags === entry.tags &&
+    hit.review === entry.review,
+  );
+}
+
+/**
+ * 空闲期分批预热 `entryNormCache`（NFKC 检索键、作者角色、语言与标签归一化缓存），
+ * 避免首次切换文件夹或自定义书架时在点击帧同步归一化整库。
+ * 返回本次实际新预热的条目数；返回 0 表示当前列表已全部命中缓存。
+ */
+export function warmShelfFilterIndex(entries: readonly ShelfEntry[], budget = 80): number {
+  const limit = budget === Infinity
+    ? entries.length
+    : Number.isFinite(budget)
+      ? Math.max(0, Math.floor(budget))
+      : 80;
+  if (limit === 0 || entries.length === 0) return 0;
+  let warmed = 0;
+  for (let i = 0; i < entries.length && warmed < limit; i++) {
+    const entry = entries[i];
+    if (hasFreshCachedShelfEntryNorm(entry)) continue;
+    getCachedShelfEntryNorm(entry);
+    warmed += 1;
+  }
+  return warmed;
+}
+
 export type ShelfTimeSegment = "today" | "last7Days" | "last30Days" | "thisYear" | "older";
 
 export const SHELF_TIME_SEGMENTS: readonly ShelfTimeSegment[] = [

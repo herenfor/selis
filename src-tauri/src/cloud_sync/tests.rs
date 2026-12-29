@@ -455,13 +455,15 @@ fn highlight_cloud_uses_state_six_without_changing_the_outer_format() {
 
 #[test]
 fn v10_cloud_syncs_custom_shelves_and_per_device_reading_activity_with_c6_filter() {
-    use crate::library_organization::{CustomShelfKind, CustomShelfState, Register, Stamp};
+    use crate::library_organization::{CustomShelfKind, CustomShelfState, FolderState, Register, Stamp};
     use crate::portable_state::{select_local_import, ReadingActivityBucket};
     use std::collections::BTreeMap;
 
     let hash_a = "a".repeat(64);
     let hash_b = "b".repeat(64);
     let shelf_id = "00000000-0000-4000-8000-000000000050";
+    let folder_id = "00000000-0000-4000-8000-000000000051";
+    let stamp = |counter| Stamp { device_id: A.into(), counter };
 
     let mut state_a = book(A, &hash_a, 30);
     state_a.organization.shelves.insert(
@@ -480,6 +482,18 @@ fn v10_cloud_syncs_custom_shelves_and_per_device_reading_activity_with_c6_filter
             books: BTreeMap::from([
                 (hash_a.clone(), Register { value: true, stamp: Stamp { device_id: A.into(), counter: 2 } }),
                 (hash_b.clone(), Register { value: true, stamp: Stamp { device_id: A.into(), counter: 2 } }),
+            ]),
+            folders: BTreeMap::from([(
+                folder_id.into(),
+                FolderState {
+                    name: Register { value: "Series".into(), stamp: stamp(3) },
+                    parent_id: Some(Register { value: None, stamp: stamp(3) }),
+                    deleted: None,
+                },
+            )]),
+            book_folders: BTreeMap::from([
+                (hash_a.clone(), Register { value: Some(folder_id.into()), stamp: stamp(4) }),
+                (hash_b.clone(), Register { value: None, stamp: stamp(50) }),
             ]),
             deleted: None,
         },
@@ -545,17 +559,53 @@ fn v10_cloud_syncs_custom_shelves_and_per_device_reading_activity_with_c6_filter
     // Full cloud state preserves both devices' reading buckets and both hashes on the shelf.
     assert_eq!(plan.full.schema_version, 10);
     assert_eq!(plan.full.organization.shelves[shelf_id].books.len(), 2);
+    let full_shelf = &plan.full.organization.shelves[shelf_id];
+    assert_eq!(full_shelf.book_folders[&hash_b].value, None);
     assert_eq!(plan.full.reading_activity[A]["2026-10-12"][&hash_a].seconds, 120);
     assert_eq!(plan.full.reading_activity[A]["2026-10-12"][&hash_b].seconds, 60);
     assert_eq!(plan.full.reading_activity[B]["2026-10-12"][&hash_a].seconds, 90);
     // C6 local filter keeps the shelf and hash_a, but drops unbound hash_b from shelf books and reading activity.
     assert!(plan.apply_to_local);
-    let filtered = select_local_import(&local_b, &plan.full, &local_bound, &BTreeSet::new()).unwrap().state;
+    let selection = select_local_import(&local_b, &plan.full, &local_bound, &BTreeSet::new()).unwrap();
+    assert_eq!(selection.received_organization_counter, 50);
+    let filtered = selection.state;
     let local_shelf = &filtered.organization.shelves[shelf_id];
     assert_eq!(local_shelf.name.value, "轻小说");
     assert!(local_shelf.books.contains_key(&hash_a));
     assert!(!local_shelf.books.contains_key(&hash_b));
+    assert_eq!(local_shelf.folders, full_shelf.folders);
+    assert_eq!(local_shelf.book_folders.len(), 1);
+    assert_eq!(local_shelf.book_folders[&hash_a].value.as_deref(), Some(folder_id));
     assert_eq!(filtered.reading_activity[A]["2026-10-12"].len(), 1);
     assert!(filtered.reading_activity[A]["2026-10-12"].contains_key(&hash_a));
     assert!(!filtered.reading_activity[A]["2026-10-12"].contains_key(&hash_b));
+}
+
+#[test]
+fn smart_shelf_placements_are_filtered_even_without_membership_or_main_entries() {
+    let hash = "a".repeat(64);
+    let other = "b".repeat(64);
+    let stamp = json!({"deviceId": A, "counter": 5});
+    let mut remote = parse_portable_state_value(json!({
+        "schemaVersion": 10, "books": {},
+        "organization": {"schemaVersion": 3, "folders": {}, "books": {}, "shelves": { C: {
+            "name": {"value": "Smart", "stamp": stamp},
+            "kind": {"value": "smart", "stamp": stamp},
+            "bookFolders": {
+                (hash.clone()): {"value": null, "stamp": stamp},
+                (other.clone()): {"value": null, "stamp": stamp}
+            }
+        }}}
+    })).unwrap();
+    let local = book(B, &hash, 20);
+    let selection = select_local_import(&local, &remote, &BTreeSet::from([hash.clone()]), &BTreeSet::new()).unwrap();
+    let kept = &selection.state.organization.shelves[C].book_folders;
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[&hash].value, None);
+
+    // Forgetting a cached assignment alone still invalidates the seen generation.
+    let excluded = BTreeSet::from([other]);
+    assert!(storage::exclude_books(&mut remote, &excluded));
+    assert_eq!(&remote.organization.shelves[C].book_folders, kept);
+    assert!(!storage::exclude_books(&mut remote, &excluded));
 }

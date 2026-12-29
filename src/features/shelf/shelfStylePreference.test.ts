@@ -50,18 +50,18 @@ describe("shelfStylePreference", () => {
   });
 
   it("returns default values when storage is empty", () => {
-    expect(readShelfStyleMode()).toBe("ledge");
+    expect(readShelfStyleMode()).toBe("gallery");
     expect(readShelfSidebarOpen()).toBe(true);
   });
 
   it("reads and writes ShelfStyleMode values reliably", () => {
-    writeShelfStyleMode("gallery");
-    expect(storage.getItem(SHELF_STYLE_MODE_KEY)).toBe("gallery");
-    expect(readShelfStyleMode()).toBe("gallery");
-
     writeShelfStyleMode("ledge");
     expect(storage.getItem(SHELF_STYLE_MODE_KEY)).toBe("ledge");
     expect(readShelfStyleMode()).toBe("ledge");
+
+    writeShelfStyleMode("gallery");
+    expect(storage.getItem(SHELF_STYLE_MODE_KEY)).toBe("gallery");
+    expect(readShelfStyleMode()).toBe("gallery");
   });
 
   it("reads and writes sidebar open preference reliably", () => {
@@ -76,12 +76,14 @@ describe("shelfStylePreference", () => {
 
   it("falls back to defaults for invalid or corrupted stored values", () => {
     storage.setItem(SHELF_STYLE_MODE_KEY, "glass-floating");
-    expect(readShelfStyleMode()).toBe("ledge");
+    expect(readShelfStyleMode()).toBe("gallery");
 
     storage.setItem(SHELF_STYLE_MODE_KEY, "");
-    expect(readShelfStyleMode()).toBe("ledge");
-    expect(normalizeShelfStyleMode(null)).toBe("ledge");
-    expect(normalizeShelfStyleMode(42)).toBe("ledge");
+    expect(readShelfStyleMode()).toBe("gallery");
+    expect(normalizeShelfStyleMode(null)).toBe("gallery");
+    expect(normalizeShelfStyleMode(42)).toBe("gallery");
+    expect(normalizeShelfStyleMode("ledge")).toBe("ledge");
+    expect(normalizeShelfStyleMode("gallery")).toBe("gallery");
 
     storage.setItem(SHELF_SIDEBAR_OPEN_KEY, "not-a-bool");
     expect(readShelfSidebarOpen()).toBe(true);
@@ -103,9 +105,9 @@ describe("shelfStylePreference", () => {
       },
     });
 
-    expect(readShelfStyleMode()).toBe("ledge");
+    expect(readShelfStyleMode()).toBe("gallery");
     expect(readShelfSidebarOpen()).toBe(true);
-    expect(() => writeShelfStyleMode("gallery")).not.toThrow();
+    expect(() => writeShelfStyleMode("ledge")).not.toThrow();
     expect(() => writeShelfSidebarOpen(false)).not.toThrow();
   });
 

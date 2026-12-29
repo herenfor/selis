@@ -7,7 +7,8 @@
 //! already came from the IPC boundary or from that file.
 //!
 //! A book's identity is the full EPUB content SHA-256 and each book has at most
-//! one `folderId` register.  Favorites are an independent register.  Folders
+//! one folder register per namespace (main library or custom shelf). Favorites
+//! and manual shelf membership are independent of these placements. Folders
 //! form a tree through a stamped `parentId` register (max five levels).  Folder
 //! deletion is a permanent tombstone: raw book/folder references are kept and
 //! the view projection lifts children/books to the nearest live ancestor.
@@ -103,6 +104,8 @@ pub struct FolderState {
     pub deleted: Option<Stamp>,
 }
 
+type FolderMap = BTreeMap<String, FolderState>;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BookOrganization {
@@ -134,6 +137,20 @@ pub struct LibraryOrganization {
     pub shelves: BTreeMap<String, CustomShelfState>,
 }
 
+impl LibraryOrganization {
+    /// Prune book data from local storage/cache, not folder events or tombstones.
+    /// The result includes changes confined to a shelf (no main book entry).
+    pub(crate) fn retain_books(&mut self, keep: impl Fn(&str) -> bool) -> bool {
+        let before = self.books.len();
+        self.books.retain(|hash, _| keep(hash));
+        let mut changed = self.books.len() != before;
+        for shelf in self.shelves.values_mut() {
+            changed |= shelf.retain_books(&keep);
+        }
+        changed
+    }
+}
+
 /// Device-local envelope.  Only `state` is portable; the clock identity never
 /// travels to another device.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -152,6 +169,8 @@ pub struct OrganizationEnvelope {
 )]
 pub enum OrganizationCommand {
     CreateFolder {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        shelf_id: Option<String>,
         folder_id: String,
         name: String,
         /// Omitted or explicit null both mean the root for this create command.
@@ -159,16 +178,22 @@ pub enum OrganizationCommand {
         parent_id: Option<String>,
     },
     MoveFolder {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        shelf_id: Option<String>,
         folder_id: String,
         /// Must appear: null explicitly moves the folder to the root.
         #[serde(deserialize_with = "deserialize_required")]
         parent_id: Option<String>,
     },
     RenameFolder {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        shelf_id: Option<String>,
         folder_id: String,
         name: String,
     },
     DeleteFolder {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        shelf_id: Option<String>,
         folder_id: String,
     },
     SetFavorite {
@@ -176,6 +201,8 @@ pub enum OrganizationCommand {
         value: bool,
     },
     MoveBooks {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        shelf_id: Option<String>,
         content_hashes: Vec<String>,
         /// 必须出现：`null` 表示移出到未归类，缺字段不是同一次事件。
         #[serde(deserialize_with = "deserialize_required")]
@@ -200,6 +227,19 @@ pub enum OrganizationCommand {
     DeleteCustomShelf {
         shelf_id: String,
     },
+}
+
+impl OrganizationCommand {
+    fn folder_shelf_id(&self) -> Option<&str> {
+        match self {
+            Self::CreateFolder { shelf_id, .. }
+            | Self::MoveFolder { shelf_id, .. }
+            | Self::RenameFolder { shelf_id, .. }
+            | Self::DeleteFolder { shelf_id, .. }
+            | Self::MoveBooks { shelf_id, .. } => shelf_id.as_deref(),
+            _ => None,
+        }
+    }
 }
 
 pub fn empty_organization() -> LibraryOrganization {
@@ -299,10 +339,20 @@ fn merge_register<T: Clone>(
         (None, Some(right)) => return Ok(Some(right.clone())),
         (Some(left), Some(right)) => (left, right),
     };
+    Ok(Some(winning_register(left, right, compare_value)))
+}
+
+fn winning_register<T: Clone>(
+    left: &Register<T>,
+    right: &Register<T>,
+    compare_value: impl FnOnce(&T, &T) -> Ordering,
+) -> Register<T> {
     // A restored device may reuse a stamp. Break ties by the register value.
-    match compare_stamp(&left.stamp, &right.stamp).then_with(|| compare_value(&left.value, &right.value)) {
-        Ordering::Equal | Ordering::Greater => Ok(Some(left.clone())),
-        Ordering::Less => Ok(Some(right.clone())),
+    match compare_stamp(&left.stamp, &right.stamp)
+        .then_with(|| compare_value(&left.value, &right.value))
+    {
+        Ordering::Equal | Ordering::Greater => left.clone(),
+        Ordering::Less => right.clone(),
     }
 }
 
@@ -321,8 +371,7 @@ fn merge_deletion(a: Option<&Stamp>, b: Option<&Stamp>) -> Option<Stamp> {
 fn merge_folder(a: &FolderState, b: &FolderState) -> Result<FolderState, String> {
     Ok(FolderState {
         // Match JavaScript string ordering (UTF-16 code units).
-        name: merge_register(Some(&a.name), Some(&b.name), |a, b| a.encode_utf16().cmp(b.encode_utf16()))?
-            .expect("folder names are required"),
+        name: winning_register(&a.name, &b.name, |a, b| a.encode_utf16().cmp(b.encode_utf16())),
         parent_id: merge_register(a.parent_id.as_ref(), b.parent_id.as_ref(), Ord::cmp)?,
         deleted: merge_deletion(a.deleted.as_ref(), b.deleted.as_ref()),
     })
@@ -369,22 +418,29 @@ pub fn merge_organization(
         schema_version: ORGANIZATION_SCHEMA_VERSION,
         folders: merge_map(&a.folders, &b.folders, merge_folder)?,
         books: merge_map(&a.books, &b.books, merge_book)?,
-        shelves: merge_map(&a.shelves, &b.shelves, shelves::merge_custom_shelf)?,
+        shelves: merge_map(&a.shelves, &b.shelves, shelves::merge_custom_shelf_state)?,
     })
 }
 
+fn max_folder_counter(folders: &FolderMap) -> u64 {
+    folders
+        .values()
+        .map(|folder| {
+            folder.name.stamp.counter
+                .max(folder.parent_id.as_ref().map_or(0, |reg| reg.stamp.counter))
+                .max(folder.deleted.as_ref().map_or(0, |stamp| stamp.counter))
+        })
+        .max()
+        .unwrap_or(0)
+}
+
 pub fn max_observed_counter(state: &LibraryOrganization) -> u64 {
-    let mut maximum = 0;
+    let mut maximum = max_folder_counter(&state.folders);
     let mut observe = |stamp: Option<&Stamp>| {
         if let Some(stamp) = stamp {
             maximum = maximum.max(stamp.counter);
         }
     };
-    for folder in state.folders.values() {
-        observe(Some(&folder.name.stamp));
-        observe(folder.parent_id.as_ref().map(|register| &register.stamp));
-        observe(folder.deleted.as_ref());
-    }
     for book in state.books.values() {
         observe(book.favorite.as_ref().map(|register| &register.stamp));
         observe(book.folder_id.as_ref().map(|register| &register.stamp));
@@ -444,15 +500,15 @@ fn parent_value(folder: &FolderState) -> Option<&str> {
         .and_then(|register| register.value.as_deref())
 }
 
-fn live_ancestor_of(state: &LibraryOrganization, start: &str) -> Option<String> {
+fn live_ancestor_of(folders: &FolderMap, start: &str) -> Option<String> {
     let mut seen = std::collections::BTreeSet::new();
     seen.insert(start.to_string());
-    let mut current = state.folders.get(start).and_then(parent_value).map(str::to_string);
+    let mut current = folders.get(start).and_then(parent_value).map(str::to_string);
     while let Some(id) = current {
         if !seen.insert(id.clone()) {
             return (id == start).then_some(id);
         }
-        let folder = state.folders.get(&id)?;
+        let folder = folders.get(&id)?;
         if folder.deleted.is_none() {
             return Some(id);
         }
@@ -462,8 +518,11 @@ fn live_ancestor_of(state: &LibraryOrganization, start: &str) -> Option<String> 
 }
 
 pub fn project_folder_tree(state: &LibraryOrganization) -> FolderTreeProjection {
-    let mut live_ids: Vec<String> = state
-        .folders
+    project_folders(&state.folders)
+}
+
+fn project_folders(folders: &FolderMap) -> FolderTreeProjection {
+    let mut live_ids: Vec<String> = folders
         .iter()
         .filter(|(_, folder)| folder.deleted.is_none())
         .map(|(id, _)| id.clone())
@@ -473,7 +532,7 @@ pub fn project_folder_tree(state: &LibraryOrganization) -> FolderTreeProjection 
 
     let next_live: BTreeMap<String, Option<String>> = live_ids
         .iter()
-        .map(|id| (id.clone(), live_ancestor_of(state, id)))
+        .map(|id| (id.clone(), live_ancestor_of(folders, id)))
         .collect();
 
     // Break each functional-graph cycle at its smallest UUID.
@@ -609,7 +668,7 @@ pub fn effective_folder_id<'a>(
             state.folders.get_key_value(folder_id).map(|(id, _)| id.as_str())
         }
         Some(_) => {
-            let promoted = live_ancestor_of(state, folder_id)?;
+            let promoted = live_ancestor_of(&state.folders, folder_id)?;
             match state.folders.get(&promoted) {
                 Some(folder) if folder.deleted.is_none() => state
                     .folders
@@ -711,6 +770,10 @@ pub fn effective_folder_descendants(state: &LibraryOrganization, folder_id: &str
 /// ancestors are included because they are needed to preserve the placement.
 #[cfg_attr(not(test), allow(dead_code))]
 pub fn folder_stored_lineage(state: &LibraryOrganization, folder_id: &str) -> Vec<String> {
+    stored_lineage(&state.folders, folder_id)
+}
+
+fn stored_lineage(folders: &FolderMap, folder_id: &str) -> Vec<String> {
     let mut result = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
     let mut current = Some(folder_id.to_string());
@@ -718,7 +781,7 @@ pub fn folder_stored_lineage(state: &LibraryOrganization, folder_id: &str) -> Ve
         if !seen.insert(id.clone()) {
             break;
         }
-        let Some(folder) = state.folders.get(&id) else {
+        let Some(folder) = folders.get(&id) else {
             break;
         };
         result.push(id.clone());
@@ -753,7 +816,25 @@ pub fn validate_organization(state: &LibraryOrganization) -> Result<(), String> 
     }
     let legacy = state.schema_version == ORGANIZATION_LEGACY_SCHEMA_VERSION;
     let allow_shelves = state.schema_version == ORGANIZATION_SCHEMA_VERSION;
-    for (folder_id, folder) in &state.folders {
+    validate_folders(&state.folders, legacy)?;
+    for (content_hash, book) in &state.books {
+        if !crate::linked_library::valid_content_hash(content_hash) {
+            return Err("收藏与文件夹数据含有无效的书籍内容指纹".into());
+        }
+        if let Some(register) = &book.favorite {
+            if !valid_stamp(&register.stamp) {
+                return Err("收藏与文件夹数据含有无效的逻辑时钟".into());
+            }
+        }
+        if let Some(register) = &book.folder_id {
+            validate_folder_reference(register)?;
+        }
+    }
+    shelves::validate_custom_shelves(&state.shelves, allow_shelves)
+}
+
+fn validate_folders(folders: &FolderMap, legacy: bool) -> Result<(), String> {
+    for (folder_id, folder) in folders {
         if !valid_canonical_uuid(folder_id) {
             return Err("收藏与文件夹数据含有无效的文件夹 ID".into());
         }
@@ -767,14 +848,7 @@ pub fn validate_organization(state: &LibraryOrganization) -> Result<(), String> 
             return Err("版本 1 的文件夹不能包含 parentId".into());
         }
         if let Some(register) = &folder.parent_id {
-            if !valid_stamp(&register.stamp) {
-                return Err("收藏与文件夹数据含有无效的逻辑时钟".into());
-            }
-            if let Some(target) = &register.value {
-                if !valid_canonical_uuid(target) {
-                    return Err("收藏与文件夹数据含有无效的文件夹 ID".into());
-                }
-            }
+            validate_folder_reference(register)?;
         }
         if let Some(deleted) = &folder.deleted {
             if !valid_stamp(deleted) {
@@ -782,27 +856,16 @@ pub fn validate_organization(state: &LibraryOrganization) -> Result<(), String> 
             }
         }
     }
-    for (content_hash, book) in &state.books {
-        if !crate::linked_library::valid_content_hash(content_hash) {
-            return Err("收藏与文件夹数据含有无效的书籍内容指纹".into());
-        }
-        if let Some(register) = &book.favorite {
-            if !valid_stamp(&register.stamp) {
-                return Err("收藏与文件夹数据含有无效的逻辑时钟".into());
-            }
-        }
-        if let Some(register) = &book.folder_id {
-            if !valid_stamp(&register.stamp) {
-                return Err("收藏与文件夹数据含有无效的逻辑时钟".into());
-            }
-            if let Some(target) = &register.value {
-                if !valid_canonical_uuid(target) {
-                    return Err("收藏与文件夹数据含有无效的文件夹 ID".into());
-                }
-            }
-        }
+    Ok(())
+}
+
+fn validate_folder_reference(register: &Register<Option<String>>) -> Result<(), String> {
+    if !valid_stamp(&register.stamp) {
+        return Err("收藏与文件夹数据含有无效的逻辑时钟".into());
     }
-    shelves::validate_custom_shelves(&state.shelves, allow_shelves)?;
+    if register.value.as_ref().is_some_and(|id| !valid_canonical_uuid(id)) {
+        return Err("收藏与文件夹数据含有无效的文件夹 ID".into());
+    }
     Ok(())
 }
 
@@ -898,19 +961,22 @@ fn require_known_books(
     Ok(unique)
 }
 
-fn plan_folder_target(state: &LibraryOrganization, folder_id: &str) -> Result<(), String> {
-    if !valid_canonical_uuid(folder_id) {
-        return Err("无效的文件夹 ID".into());
+fn require_live_shelf<'a>(
+    state: &'a LibraryOrganization,
+    shelf_id: &str,
+) -> Result<&'a CustomShelfState, String> {
+    if !valid_canonical_uuid(shelf_id) {
+        return Err("无效的书架 ID".into());
     }
-    match state.folders.get(folder_id) {
-        Some(folder) if folder.deleted.is_none() => Ok(()),
-        Some(_) => Err("文件夹已解散，无法移入".into()),
-        None => Err("文件夹不存在".into()),
+    match state.shelves.get(shelf_id) {
+        None => Err("自定义书架不存在".into()),
+        Some(shelf) if shelf.deleted.is_some() => Err("自定义书架已删除".into()),
+        Some(shelf) => Ok(shelf),
     }
 }
 
 fn require_live_folder<'a>(
-    state: &'a LibraryOrganization,
+    folders: &'a FolderMap,
     folder_id: &str,
     missing: &str,
     deleted: &str,
@@ -918,16 +984,16 @@ fn require_live_folder<'a>(
     if !valid_canonical_uuid(folder_id) {
         return Err("无效的文件夹 ID".into());
     }
-    match state.folders.get(folder_id) {
+    match folders.get(folder_id) {
         Some(folder) if folder.deleted.is_none() => Ok(folder),
         Some(_) => Err(deleted.into()),
         None => Err(missing.into()),
     }
 }
 
-fn stored_subtree_ids(state: &LibraryOrganization, root: &str) -> std::collections::BTreeSet<String> {
+fn stored_subtree_ids(folders: &FolderMap, root: &str) -> std::collections::BTreeSet<String> {
     let mut children: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for (id, folder) in &state.folders {
+    for (id, folder) in folders {
         if let Some(parent) = parent_value(folder) {
             children.entry(parent.to_string()).or_default().push(id.clone());
         }
@@ -946,7 +1012,7 @@ fn stored_subtree_ids(state: &LibraryOrganization, root: &str) -> std::collectio
 }
 
 fn assert_no_stored_cycle(
-    state: &LibraryOrganization,
+    folders: &FolderMap,
     folder_id: &str,
     parent_id: &str,
 ) -> Result<(), String> {
@@ -959,7 +1025,7 @@ fn assert_no_stored_cycle(
         if !seen.insert(id.clone()) {
             return Err("文件夹层级存在循环".into());
         }
-        let Some(folder) = state.folders.get(&id) else {
+        let Some(folder) = folders.get(&id) else {
             break;
         };
         current = parent_value(folder).map(str::to_string);
@@ -970,7 +1036,7 @@ fn assert_no_stored_cycle(
 /// Validate a local create/move target: no raw cycle, and every affected live
 /// folder stays within five unclamped levels.
 fn assert_folder_placement(
-    state: &LibraryOrganization,
+    folders: &FolderMap,
     folder_id: &str,
     parent_id: Option<&str>,
     creating: bool,
@@ -979,9 +1045,9 @@ fn assert_folder_placement(
         counter: 1,
         device_id: "00000000-0000-4000-8000-000000000000".into(),
     };
-    let mut candidate = state.clone();
+    let mut candidate = folders.clone();
     if creating {
-        candidate.folders.insert(
+        candidate.insert(
             folder_id.to_string(),
             FolderState {
                 name: Register {
@@ -997,7 +1063,6 @@ fn assert_folder_placement(
         );
     } else {
         candidate
-            .folders
             .get_mut(folder_id)
             .expect("move source exists")
             .parent_id = Some(Register {
@@ -1006,16 +1071,16 @@ fn assert_folder_placement(
         });
     }
     if let Some(parent) = parent_id {
-        assert_no_stored_cycle(state, folder_id, parent)?;
+        assert_no_stored_cycle(folders, folder_id, parent)?;
     }
-    let projection = project_folder_tree(&candidate);
+    let projection = project_folders(&candidate);
     let affected = if creating {
         std::collections::BTreeSet::from([folder_id.to_string()])
     } else {
-        stored_subtree_ids(state, folder_id)
+        stored_subtree_ids(folders, folder_id)
     };
     for id in affected {
-        let Some(folder) = candidate.folders.get(&id) else {
+        let Some(folder) = candidate.get(&id) else {
             continue;
         };
         if folder.deleted.is_some() {
@@ -1035,65 +1100,84 @@ fn plan_command(
     known_content_hashes: &HashSet<String>,
 ) -> Result<Vec<Mutation>, String> {
     let mut mutations = Vec::new();
+    let shelf_id = command.folder_shelf_id();
+    let folders = match shelf_id {
+        None => &state.folders,
+        Some(id) => &require_live_shelf(state, id)?.folders,
+    };
+    // Only shelf-scoped commands enforce unique names. On rename, compare
+    // effective siblings (the stored parent may have been deleted remotely).
+    let check_name = |id: &str, new_parent: Option<&Option<String>>, name: &str| {
+        if shelf_id.is_some() {
+            let tree = project_folders(folders);
+            let parent = new_parent.unwrap_or_else(|| &tree.parent_by_id[id]);
+            if tree.children_by_parent.get(parent).is_some_and(|children| {
+                children.iter().any(|other| other != id && folders[other].name.value == name)
+            }) {
+                return Err("已存在同名文件夹".to_string());
+            }
+        }
+        Ok(())
+    };
     match command {
         OrganizationCommand::CreateFolder {
             folder_id,
             name,
             parent_id,
+            ..
         } => {
             if !valid_canonical_uuid(folder_id) {
                 return Err("无效的文件夹 ID".into());
             }
             // A tombstoned UUID counts as used; creating again would revive it.
-            if state.folders.contains_key(folder_id) {
+            if folders.contains_key(folder_id) {
                 return Err("该文件夹 ID 已被使用".into());
             }
             if let Some(parent) = parent_id {
-                require_live_folder(state, parent, "父文件夹不存在", "父文件夹已解散")?;
+                require_live_folder(folders, parent, "父文件夹不存在", "父文件夹已解散")?;
             }
-            assert_folder_placement(state, folder_id, parent_id.as_deref(), true)?;
+            assert_folder_placement(folders, folder_id, parent_id.as_deref(), true)?;
+            let name = normalize_folder_name(name)?;
+            check_name(folder_id, Some(parent_id), &name)?;
             mutations.push(Mutation::PutFolder {
                 folder_id: folder_id.clone(),
-                name: normalize_folder_name(name)?,
+                name,
                 parent_id: parent_id.clone(),
             });
         }
         OrganizationCommand::MoveFolder {
             folder_id,
             parent_id,
+            ..
         } => {
-            require_live_folder(state, folder_id, "文件夹不存在", "文件夹已解散")?;
+            let folder = require_live_folder(folders, folder_id, "文件夹不存在", "文件夹已解散")?;
             if parent_id.as_deref() == Some(folder_id.as_str()) {
                 return Err("文件夹不能移动到自身".into());
             }
             if let Some(parent) = parent_id {
-                require_live_folder(state, parent, "目标文件夹不存在", "目标文件夹已解散")?;
+                require_live_folder(folders, parent, "目标文件夹不存在", "目标文件夹已解散")?;
             }
-            assert_folder_placement(state, folder_id, parent_id.as_deref(), false)?;
+            assert_folder_placement(folders, folder_id, parent_id.as_deref(), false)?;
+            check_name(folder_id, Some(parent_id), &folder.name.value)?;
             mutations.push(Mutation::SetFolderParent {
                 folder_id: folder_id.clone(),
                 parent_id: parent_id.clone(),
             });
         }
-        OrganizationCommand::RenameFolder { folder_id, name } => {
-            if !valid_canonical_uuid(folder_id) {
-                return Err("无效的文件夹 ID".into());
-            }
-            match state.folders.get(folder_id) {
-                Some(folder) if folder.deleted.is_none() => {}
-                Some(_) => return Err("文件夹已解散".into()),
-                None => return Err("文件夹不存在".into()),
-            }
+        OrganizationCommand::RenameFolder { folder_id, name, .. } => {
+            require_live_folder(folders, folder_id, "文件夹不存在", "文件夹已解散")?;
+            let name = normalize_folder_name(name)?;
+            check_name(folder_id, None, &name)?;
             mutations.push(Mutation::RenameFolder {
                 folder_id: folder_id.clone(),
-                name: normalize_folder_name(name)?,
+                name,
             });
         }
-        OrganizationCommand::DeleteFolder { folder_id } => {
+        OrganizationCommand::DeleteFolder { folder_id, .. } => {
             if !valid_canonical_uuid(folder_id) {
                 return Err("无效的文件夹 ID".into());
             }
-            match state.folders.get(folder_id) {
+            match folders.get(folder_id) {
                 Some(folder) if folder.deleted.is_some() => {
                     // Already deleted: no-op, no new event, book references stay.
                 }
@@ -1117,12 +1201,13 @@ fn plan_command(
         OrganizationCommand::MoveBooks {
             content_hashes,
             folder_id,
+            ..
         } => {
             let content_hashes = require_known_books(content_hashes, known_content_hashes)?;
             // An empty batch is a no-op: it neither writes nor needs a target.
             if !content_hashes.is_empty() {
                 if let Some(target) = folder_id {
-                    plan_folder_target(state, target)?;
+                    require_live_folder(folders, target, "文件夹不存在", "文件夹已解散，无法移入")?;
                 }
                 for content_hash in content_hashes {
                     mutations.push(Mutation::SetFolder {
@@ -1221,17 +1306,10 @@ fn plan_command(
             content_hashes,
             member,
         } => {
-            if !valid_canonical_uuid(shelf_id) {
-                return Err("无效的书架 ID".into());
+            let shelf = require_live_shelf(state, shelf_id)?;
+            if shelf.kind.value != CustomShelfKind::Manual {
+                return Err("智能书架不支持手动增删书籍".into());
             }
-            let shelf = match state.shelves.get(shelf_id) {
-                Some(shelf) if shelf.deleted.is_some() => return Err("自定义书架已删除".into()),
-                Some(shelf) if shelf.kind.value != CustomShelfKind::Manual => {
-                    return Err("智能书架不支持手动增删书籍".into())
-                }
-                Some(shelf) => shelf,
-                None => return Err("自定义书架不存在".into()),
-            };
             let hashes = if *member {
                 require_known_books(content_hashes, known_content_hashes)?
             } else {
@@ -1278,6 +1356,7 @@ pub fn apply_command(
     }
     let stamp = next_stamp(envelope)?;
     let mut state = envelope.state.clone();
+    let shelf_id = command.folder_shelf_id();
     for mutation in mutations {
         match mutation {
             Mutation::PutFolder {
@@ -1285,7 +1364,7 @@ pub fn apply_command(
                 name,
                 parent_id,
             } => {
-                state.folders.insert(
+                folder_map_mut(&mut state, shelf_id).insert(
                     folder_id,
                     FolderState {
                         name: Register {
@@ -1302,7 +1381,7 @@ pub fn apply_command(
                 );
             }
             Mutation::RenameFolder { folder_id, name } => {
-                if let Some(folder) = state.folders.get_mut(&folder_id) {
+                if let Some(folder) = folder_map_mut(&mut state, shelf_id).get_mut(&folder_id) {
                     folder.name = Register {
                         value: name,
                         stamp: stamp.clone(),
@@ -1313,7 +1392,7 @@ pub fn apply_command(
                 folder_id,
                 parent_id,
             } => {
-                if let Some(folder) = state.folders.get_mut(&folder_id) {
+                if let Some(folder) = folder_map_mut(&mut state, shelf_id).get_mut(&folder_id) {
                     folder.parent_id = Some(Register {
                         value: parent_id,
                         stamp: stamp.clone(),
@@ -1321,7 +1400,7 @@ pub fn apply_command(
                 }
             }
             Mutation::MarkFolderDeleted { folder_id } => {
-                if let Some(folder) = state.folders.get_mut(&folder_id) {
+                if let Some(folder) = folder_map_mut(&mut state, shelf_id).get_mut(&folder_id) {
                     folder.deleted = Some(stamp.clone());
                 }
             }
@@ -1342,15 +1421,18 @@ pub fn apply_command(
                 content_hash,
                 folder_id,
             } => {
-                state
-                    .books
-                    .entry(content_hash)
-                    .or_insert_with(empty_book)
-                    .folder_id = Some(Register {
+                let assignment = Register {
                     // `null` is an explicit register, never a removed field.
                     value: folder_id,
                     stamp: stamp.clone(),
-                });
+                };
+                if let Some(id) = shelf_id {
+                    state.shelves.get_mut(id).expect("validated shelf")
+                        .book_folders.insert(content_hash, assignment);
+                } else {
+                    state.books.entry(content_hash).or_insert_with(empty_book).folder_id =
+                        Some(assignment);
+                }
             }
             Mutation::UpsertCustomShelf {
                 shelf_id,
@@ -1371,6 +1453,8 @@ pub fn apply_command(
                     },
                     rule: None,
                     books: BTreeMap::new(),
+                    folders: BTreeMap::new(),
+                    book_folders: BTreeMap::new(),
                     created_at_ms,
                     deleted: None,
                 });
@@ -1432,6 +1516,13 @@ pub fn apply_command(
         counter: stamp.counter,
         state,
     })
+}
+
+fn folder_map_mut<'a>(state: &'a mut LibraryOrganization, shelf_id: Option<&str>) -> &'a mut FolderMap {
+    match shelf_id {
+        None => &mut state.folders,
+        Some(id) => &mut state.shelves.get_mut(id).expect("validated shelf").folders,
+    }
 }
 
 fn empty_book() -> BookOrganization {

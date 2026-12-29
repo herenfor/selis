@@ -153,6 +153,10 @@ export function sampleSpringCurve(
   return values;
 }
 
+/** 模块加载时预计算并缓存零初速弹簧曲线，点击帧零三角函数采样开销直接复用。 */
+export const DEFAULT_OPEN_CURVE: readonly number[] = Object.freeze(sampleSpringCurve(SIDEBAR_OPEN_SPRING));
+export const DEFAULT_CLOSE_CURVE: readonly number[] = Object.freeze(sampleSpringCurve(SIDEBAR_CLOSE_SPRING));
+
 /**
  * 通过 `DOMMatrixReadOnly` 读取节点当前合成层实时平移与 X 缩放，供半途打断无缝反向接管。
  * 在未提供 `DOMMatrixReadOnly` 的测试环境下优雅回退到 `matrix(...)` / `matrix3d(...)` 解析。
@@ -450,6 +454,7 @@ export class SidebarMotionController {
 
   private warmed = false;
   private warmupAnims: Animation[] = [];
+  private warmupRestores: StyleRestore[] = [];
   private cancelWarmupSchedule: (() => void) | null = null;
 
   private swipeHandoff: SwipeHandoff | null = null;
@@ -509,7 +514,9 @@ export class SidebarMotionController {
       : Math.max(1, interrupted.openPx);
     const signedVelocity = opening ? interrupted.velocityPxPerMs : -interrupted.velocityPxPerMs;
     const initialVelocityNorm = signedVelocity > 0 ? (signedVelocity * 1000) / remainingPx : 0;
-    const curve = sampleSpringCurve(spring, undefined, initialVelocityNorm);
+    const curve = initialVelocityNorm === 0
+      ? (opening ? DEFAULT_OPEN_CURVE : DEFAULT_CLOSE_CURVE)
+      : sampleSpringCurve(spring, undefined, initialVelocityNorm);
     const springTiming: KeyframeAnimationOptions = {
       duration: spring.durationMs,
       easing: "linear",
@@ -629,50 +636,125 @@ export class SidebarMotionController {
   }
 
   /**
-   * 冷启动空闲 GPU 合成层预热：以人眼不可察觉的亚像素变换编译侧栏合成管线，零可见闪烁。
+   * 冷启动空闲 GPU 合成层预热：
+   * - 若侧边栏当前处于 `display: none` 收起态，短暂离屏以 `visibility: hidden; position: fixed;
+   *   left: -9999px; display: flex; pointer-events: none;` 触发布局/光栅化并运行 16ms 亚像素 WAAPI，
+   *   结束后立刻完整还原内联样式，确保真正编热侧栏字体、SVG 与合成层；
+   * - 同步预热主区 `main`（16ms 极微 `translate3d`）、`scrim` 与共享指示条 `.shelf-sidebar-active-bar`，
+   *   消除首次点击折叠/展开时主区整屏升层掉帧。
+   * 保持 1 参调用向后兼容。
    */
-  warmup(sidebar: HTMLElement | null): void {
-    if (this.disposed || this.warmed || !sidebar || uiMotionReduced()) return;
-    if (typeof sidebar.animate !== "function") return;
+  warmup(
+    sidebar: HTMLElement | null,
+    main?: HTMLElement | null,
+    scrim?: HTMLElement | null,
+  ): void {
+    if (this.disposed || this.warmed || uiMotionReduced()) return;
+    const hasAnimTarget =
+      (sidebar && typeof sidebar.animate === "function") ||
+      (main && typeof main.animate === "function") ||
+      (scrim && typeof scrim.animate === "function");
+    if (!hasAnimTarget) return;
 
     this.cancelWarmup();
 
     const runWarm = () => {
       this.cancelWarmupSchedule = null;
       if (this.disposed || this.warmed || this.activeTransition) return;
-      if (uiMotionReduced() || typeof sidebar.animate !== "function") return;
+      if (uiMotionReduced()) return;
 
       this.warmed = true;
       const warmAnims: Animation[] = [];
-      const pushWarm = (el: HTMLElement, frames: Keyframe[]) => {
-        if (typeof el.animate !== "function") return;
+      const warmRestores: StyleRestore[] = [];
+      const setWarmStyle = (el: HTMLElement, prop: string, value: string) => {
+        warmRestores.push(saveInlineProperty(el, prop));
+        el.style.setProperty(prop, value);
+      };
+      const pushWarm = (el: HTMLElement | null | undefined, frames: Keyframe[]) => {
+        if (!el || typeof el.animate !== "function") return;
         warmAnims.push(el.animate(frames, { duration: 16 }));
       };
 
-      pushWarm(sidebar, [
-        { transform: "translate3d(0px, 0px, 0px) scaleX(0.9995)" },
-        { transform: "translate3d(0px, 0px, 0px) scaleX(1)" },
-      ]);
+      if (sidebar) {
+        const computed = typeof window !== "undefined" && typeof window.getComputedStyle === "function"
+          ? window.getComputedStyle(sidebar)
+          : null;
+        if (computed?.display === "none") {
+          setWarmStyle(sidebar, "visibility", "hidden");
+          setWarmStyle(sidebar, "position", "fixed");
+          setWarmStyle(sidebar, "left", "-9999px");
+          setWarmStyle(sidebar, "display", "flex");
+          setWarmStyle(sidebar, "pointer-events", "none");
+          if (typeof sidebar.getBoundingClientRect === "function") {
+            void sidebar.getBoundingClientRect();
+          }
+        }
 
-      if (typeof sidebar.querySelectorAll === "function") {
-        const items = sidebar.querySelectorAll<HTMLElement>("[data-sidebar-item]");
-        const limit = Math.min(items.length, 6);
-        for (let i = 0; i < limit; i++) {
-          pushWarm(items[i], [
-            { opacity: 0.999, transform: "translate3d(0px, 0px, 0px)" },
-            { opacity: 1, transform: "translate3d(0px, 0px, 0px)" },
-          ]);
+        pushWarm(sidebar, [
+          { transform: "translate3d(0px, 0px, 0px) scaleX(0.9995)" },
+          { transform: "translate3d(0px, 0px, 0px) scaleX(1)" },
+        ]);
+
+        if (typeof sidebar.querySelectorAll === "function") {
+          const items = sidebar.querySelectorAll<HTMLElement>("[data-sidebar-item]");
+          const limit = Math.min(items.length, 6);
+          for (let i = 0; i < limit; i++) {
+            pushWarm(items[i], [
+              { opacity: 0.999, transform: "translate3d(0px, 0px, 0px)" },
+              { opacity: 1, transform: "translate3d(0px, 0px, 0px)" },
+            ]);
+          }
+        }
+
+        if (typeof sidebar.querySelector === "function") {
+          const activeBar = sidebar.querySelector<HTMLElement>(".shelf-sidebar-active-bar");
+          if (activeBar) {
+            pushWarm(activeBar, buildActiveBarWarmFrames(activeBar));
+          }
         }
       }
 
+      if (main) {
+        pushWarm(main, [
+          { transform: "translate3d(0px, 0px, 0px)" },
+          { transform: "translate3d(0.01px, 0px, 0px)" },
+          { transform: "translate3d(0px, 0px, 0px)" },
+        ]);
+      }
+
+      if (scrim) {
+        const currentOpacity = readCurrentOpacity(scrim, 0);
+        const nudge = currentOpacity < 0.01 ? 0.001 : Math.max(0, currentOpacity - 0.001);
+        pushWarm(scrim, [
+          { opacity: currentOpacity },
+          { opacity: nudge },
+          { opacity: currentOpacity },
+        ]);
+      }
+
       this.warmupAnims = warmAnims;
-      void Promise.all(
-        warmAnims.map((anim) => (anim.finished ? anim.finished.catch(() => {}) : Promise.resolve())),
-      ).then(() => {
+      this.warmupRestores = warmRestores;
+
+      const finishWarmup = () => {
         if (this.warmupAnims === warmAnims) {
           this.warmupAnims = [];
         }
-      });
+        if (this.warmupRestores === warmRestores) {
+          this.warmupRestores = [];
+          for (let i = warmRestores.length - 1; i >= 0; i--) {
+            try { warmRestores[i](); } catch { /* noop */ }
+          }
+        }
+      };
+
+      if (warmAnims.length === 0) {
+        finishWarmup();
+        return;
+      }
+
+      void Promise.all(
+        warmAnims.map((anim) => (anim.finished ? anim.finished.catch(() => {}) : Promise.resolve())),
+      ).then(finishWarmup);
     };
 
     const ric = typeof window !== "undefined"
@@ -950,7 +1032,7 @@ export class SidebarMotionController {
       }
 
       const spring = wasOpen ? SIDEBAR_OPEN_SPRING : SIDEBAR_CLOSE_SPRING;
-      const curve = sampleSpringCurve(spring);
+      const curve = wasOpen ? DEFAULT_OPEN_CURVE : DEFAULT_CLOSE_CURVE;
       const frames = wasOpen
         ? buildOpenSpringFrames(swipeWidth, openPx, curve).sidebarFrames
         : buildCloseSpringFrames(swipeWidth, openPx, curve, false).sidebarFrames;
@@ -1221,5 +1303,40 @@ export class SidebarMotionController {
         try { anims[i].cancel(); } catch { /* noop */ }
       }
     }
+    if (this.warmupRestores.length > 0) {
+      const restores = this.warmupRestores;
+      this.warmupRestores = [];
+      for (let i = restores.length - 1; i >= 0; i--) {
+        try { restores[i](); } catch { /* noop */ }
+      }
+    }
   }
+}
+
+function buildActiveBarWarmFrames(bar: HTMLElement): Keyframe[] {
+  const current = bar.style.transform;
+  if (current && current !== "none") {
+    const match = current.match(/translate3d\(([-\d.]+)px,\s*([-\d.]+)px,\s*([-\d.]+)px\)(.*)/);
+    if (match) {
+      const x = Number.parseFloat(match[1]);
+      const y = Number.parseFloat(match[2]);
+      const z = Number.parseFloat(match[3]);
+      const rest = match[4] ?? "";
+      if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)) {
+        return [
+          { transform: `translate3d(${x}px, ${(y + 0.01).toFixed(2)}px, ${z}px)${rest}` },
+          { transform: current },
+        ];
+      }
+    }
+    const baseOpacity = bar.style.opacity === "0" ? 0 : 1;
+    return [
+      { transform: current, opacity: baseOpacity === 0 ? 0 : 0.999 },
+      { transform: current, opacity: baseOpacity },
+    ];
+  }
+  return [
+    { transform: "translate3d(0px, 0px, 0px) scaleY(0.999)" },
+    { transform: "translate3d(0px, 0px, 0px) scaleY(1)" },
+  ];
 }

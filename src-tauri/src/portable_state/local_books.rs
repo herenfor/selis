@@ -18,14 +18,7 @@ pub(super) fn purge(connection: &Connection, hashes: &[String]) -> PortableResul
     if let Some(raw) = organization {
         let mut state: LibraryOrganization = serde_json::from_str(&raw)
             .map_err(|e| PortableError::storage_error(format!("分类资料无法读取：{e}")))?;
-        state
-            .books
-            .retain(|hash, _| !removed.contains(hash.as_str()));
-        for shelf in state.shelves.values_mut() {
-            shelf
-                .books
-                .retain(|hash, _| !removed.contains(hash.as_str()));
-        }
+        state.retain_books(|hash| !removed.contains(hash));
         let raw = serde_json::to_string(&state)
             .map_err(|e| PortableError::storage_error(format!("分类资料无法保存：{e}")))?;
         connection.execute("UPDATE organization SET json=?1 WHERE key='state'", [raw])?;
@@ -81,6 +74,10 @@ pub(super) fn purge_unbound(connection: &Connection) -> PortableResult<()> {
         let state: LibraryOrganization = serde_json::from_str(&raw)
             .map_err(|e| PortableError::storage_error(format!("分类资料无法读取：{e}")))?;
         candidates.extend(state.books.into_keys());
+        for shelf in state.shelves.into_values() {
+            candidates.extend(shelf.books.into_keys());
+            candidates.extend(shelf.book_folders.into_keys());
+        }
     }
     for key in ["visibleHashes", "isNewHashes"] {
         let raw: Option<String> = connection

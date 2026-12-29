@@ -31,59 +31,68 @@
   --shelf-ledge-face: color-mix(in srgb, #b89f7d 14%, color-mix(in srgb, var(--fg) 8%, var(--bg)));
   --shelf-ledge-edge: color-mix(in srgb, #8c7355 18%, color-mix(in srgb, var(--fg) 14%, var(--bg)));
   --shelf-ledge-shadow: color-mix(in srgb, var(--fg) 10%, transparent);
-  --shelf-ledge-col-gap: 18px;
-  --shelf-ledge-offset: -14px;
-  --shelf-ledge-h: 9px;
+  --shelf-ledge-h: 10px;
+  --shelf-ledge-row-gap: 28px;
+  --shelf-ledge-baseline: 224px;
+  --shelf-ledge-row-step: 252px;
 }
 
 .shelf-view.density-comfortable {
-  --shelf-ledge-col-gap: 22px;
-  --shelf-ledge-offset: -16px;
-  --shelf-ledge-h: 10px;
+  --shelf-ledge-h: 11px;
+  --shelf-ledge-row-gap: 32px;
+  --shelf-ledge-baseline: 256px;
+  --shelf-ledge-row-step: 288px;
 }
 
 .shelf-view.density-compact {
-  --shelf-ledge-col-gap: 10px;
-  --shelf-ledge-offset: -10px;
-  --shelf-ledge-h: 7px;
+  --shelf-ledge-h: 8px;
+  --shelf-ledge-row-gap: 20px;
+  --shelf-ledge-baseline: 184px;
+  --shelf-ledge-row-step: 204px;
 }
 
 .app[data-mobile-chrome="true"] .shelf-view,
 .app[data-mobile-chrome="true"] .shelf-view.density-standard {
-  --shelf-ledge-col-gap: 12px;
-  --shelf-ledge-offset: -11px;
-  --shelf-ledge-h: 8px;
+  --shelf-ledge-h: 9px;
+  --shelf-ledge-row-gap: 24px;
+  --shelf-ledge-baseline: 208px;
+  --shelf-ledge-row-step: 232px;
 }
 
 .app[data-mobile-chrome="true"] .shelf-view.density-comfortable {
-  --shelf-ledge-col-gap: 16px;
-  --shelf-ledge-offset: -13px;
-  --shelf-ledge-h: 9px;
+  --shelf-ledge-h: 10px;
+  --shelf-ledge-row-gap: 28px;
+  --shelf-ledge-baseline: 264px;
+  --shelf-ledge-row-step: 292px;
 }
 
 .app[data-mobile-chrome="true"] .shelf-view.density-compact {
-  --shelf-ledge-col-gap: 9px;
-  --shelf-ledge-offset: -9px;
-  --shelf-ledge-h: 6px;
+  --shelf-ledge-h: 7px;
+  --shelf-ledge-row-gap: 18px;
+  --shelf-ledge-baseline: 164px;
+  --shelf-ledge-row-step: 182px;
 }
 
 .app[data-mobile-chrome="true"][data-layout="compact"] .shelf-view,
 .app[data-mobile-chrome="true"][data-layout="compact"] .shelf-view.density-standard {
-  --shelf-ledge-col-gap: 10px;
-  --shelf-ledge-offset: -10px;
-  --shelf-ledge-h: 7px;
+  --shelf-ledge-h: 8px;
+  --shelf-ledge-row-gap: 20px;
+  --shelf-ledge-baseline: 176px;
+  --shelf-ledge-row-step: 196px;
 }
 
 .app[data-mobile-chrome="true"][data-layout="compact"] .shelf-view.density-comfortable {
-  --shelf-ledge-col-gap: 14px;
-  --shelf-ledge-offset: -12px;
-  --shelf-ledge-h: 8px;
+  --shelf-ledge-h: 9px;
+  --shelf-ledge-row-gap: 24px;
+  --shelf-ledge-baseline: 248px;
+  --shelf-ledge-row-step: 272px;
 }
 
 .app[data-mobile-chrome="true"][data-layout="compact"] .shelf-view.density-compact {
-  --shelf-ledge-col-gap: 7px;
-  --shelf-ledge-offset: -8px;
-  --shelf-ledge-h: 5px;
+  --shelf-ledge-h: 7px;
+  --shelf-ledge-row-gap: 16px;
+  --shelf-ledge-baseline: 132px;
+  --shelf-ledge-row-step: 148px;
 }
 
 [data-theme="sepia"] .shelf-view {
@@ -449,38 +458,100 @@
 }
 
 /* =========================================================================
- * 书架样式模式：shelf-style-ledge（哑光薄隔板） vs shelf-style-gallery（纯净画廊）
- * 虚拟网格 DOM 为扁平 .shelf-book-grid > .shelf-card，每张卡以绝对定位 ::before
- * 在行间隙内拼接成连续水平薄隔板，零额外 DOM 节点，且不改变卡片高度与虚拟行步长。
+ * 书架样式模式：shelf-style-gallery（默认纯净画廊） vs shelf-style-ledge（真贯通贴底隔板）
+ * 隔板模式采用整行贯通的纯 CSS repeating-linear-gradient 绘制在 .shelf-book-grid 背景层：
+ * - 书籍卡片仅展示立体封面（隐藏 .shelf-card-info，悬停/无障碍保留 title/aria-label），
+ *   封底边直接稳稳坐实在隔板上；
+ * - 文件夹/分组卡片保留紧凑单行名称贴于封面底部，与书籍保持完全一致的行高步长；
+ * - 即使末行只有 1~3 本书，隔板依然从左到右整行贯通不断头，零额外 DOM 节点。
  * ========================================================================= */
-.shelf-view.shelf-style-ledge .shelf-book-grid > .shelf-card::before {
-  content: "";
-  position: absolute;
-  left: calc(-0.5 * var(--shelf-ledge-col-gap, 18px) - 0.5px);
-  right: calc(-0.5 * var(--shelf-ledge-col-gap, 18px) - 0.5px);
-  bottom: var(--shelf-ledge-offset, -14px);
-  height: var(--shelf-ledge-h, 9px);
-  pointer-events: none;
-  z-index: 0;
-  background: linear-gradient(
+:is(
+  .shelf-view.shelf-style-ledge,
+  .app[data-mobile-chrome="true"] .shelf-view.shelf-style-ledge,
+  .app[data-mobile-chrome="true"][data-layout="compact"] .shelf-view.shelf-style-ledge.density-standard,
+  .app[data-mobile-chrome="true"][data-layout="compact"] .shelf-view.shelf-style-ledge.density-comfortable,
+  .app[data-mobile-chrome="true"][data-layout="compact"] .shelf-view.shelf-style-ledge.density-compact
+) .shelf-book-grid {
+  row-gap: var(--shelf-ledge-row-gap);
+  padding-bottom: calc(var(--shelf-ledge-h) + 8px);
+  background-image: repeating-linear-gradient(
     180deg,
-    var(--shelf-ledge-top) 0%,
-    var(--shelf-ledge-top) 12%,
-    var(--shelf-ledge-face) 14%,
-    var(--shelf-ledge-face) 46%,
-    var(--shelf-ledge-edge) 50%,
-    var(--shelf-ledge-edge) 58%,
-    var(--shelf-ledge-shadow) 62%,
-    transparent 100%
+    transparent 0,
+    transparent calc(var(--shelf-ledge-baseline) - 1px),
+    var(--shelf-ledge-top) calc(var(--shelf-ledge-baseline) - 1px),
+    var(--shelf-ledge-top) calc(var(--shelf-ledge-baseline) + 1px),
+    var(--shelf-ledge-face) calc(var(--shelf-ledge-baseline) + 1px),
+    var(--shelf-ledge-face) calc(var(--shelf-ledge-baseline) + var(--shelf-ledge-h) * 0.45),
+    var(--shelf-ledge-edge) calc(var(--shelf-ledge-baseline) + var(--shelf-ledge-h) * 0.45),
+    var(--shelf-ledge-edge) calc(var(--shelf-ledge-baseline) + var(--shelf-ledge-h) * 0.56),
+    var(--shelf-ledge-shadow) calc(var(--shelf-ledge-baseline) + var(--shelf-ledge-h) * 0.56),
+    transparent calc(var(--shelf-ledge-baseline) + var(--shelf-ledge-h)),
+    transparent var(--shelf-ledge-row-step)
   );
+  background-position: 0 0;
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
 }
 
-.shelf-view.shelf-style-ledge .shelf-book-grid > .shelf-card:is(.is-dragging, .is-drop-target)::before {
-  opacity: 0;
+.shelf-view.shelf-style-ledge .shelf-book-grid:empty {
+  background-image: none;
+  padding-bottom: 0;
 }
 
-.shelf-view.shelf-style-gallery .shelf-book-grid > .shelf-card::before {
-  content: none;
+.shelf-view.shelf-style-ledge .shelf-book-grid > .shelf-card {
+  gap: 0;
+}
+
+.shelf-view.shelf-style-ledge .shelf-book-grid > .shelf-card:not(.shelf-folder-card) > .shelf-card-info {
+  display: none;
+}
+
+.shelf-view.shelf-style-ledge .shelf-book-grid > .shelf-card.shelf-folder-card > .shelf-card-info {
+  position: absolute;
+  left: 5px;
+  right: 5px;
+  bottom: 5px;
+  z-index: 3;
+  gap: 0;
+  padding: 3px 6px;
+  border-radius: var(--r-xs);
+  background: color-mix(in srgb, var(--bg) 90%, transparent);
+  border: var(--hairline) solid color-mix(in srgb, var(--fg) 10%, transparent);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+  pointer-events: none;
+}
+
+.shelf-view.shelf-style-ledge .shelf-book-grid > .shelf-card.shelf-folder-card .shelf-card-meta {
+  display: none;
+}
+
+.shelf-view.shelf-style-ledge .shelf-book-grid > .shelf-card.shelf-folder-card .shelf-card-title {
+  min-height: 0;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--fs-caption);
+  line-height: 1.3;
+}
+
+.shelf-view.shelf-style-ledge .shelf-book-grid > .shelf-card.shelf-folder-card .shelf-card-title > .shelf-svg-icon {
+  margin-top: 0;
+}
+
+.shelf-view.shelf-style-ledge .shelf-book-grid > .shelf-card.shelf-folder-card .shelf-folder-card-title-text {
+  display: block;
+  -webkit-line-clamp: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.shelf-view.shelf-style-ledge .shelf-cover-box:not(.shelf-folder-cover-box) {
+  box-shadow:
+    0 0 0 0.5px var(--shelf-book-edge),
+    2px 0 0 -0.5px var(--shelf-book-pages),
+    2.5px 0 0 0 var(--shelf-book-pages-border),
+    0 1px 2px rgba(24, 18, 12, 0.24),
+    0 3px 6px -2px rgba(24, 18, 12, 0.18);
 }
 
 /* 列表模式 */

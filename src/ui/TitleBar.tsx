@@ -13,6 +13,9 @@ import {
   type ReadingProgressSnapshot,
 } from "../features/reader-runtime/readingProgressStore";
 
+export const SHELF_TITLEBAR_HOST_ID = "selis-shelf-titlebar-host";
+export const SHELF_TITLEBAR_HOST_EVENT = "selis:shelf-titlebar-host-change";
+
 function isTauriEnv(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
@@ -132,6 +135,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   isZenRevealedRef.current = isZenRevealed;
   const zenHideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pointerOverTitlebarRef = useRef(false);
+  const shelfHostWinRef = useRef<Window | null>(null);
 
   const runtime = getRuntimeCapabilities();
   const desktopChrome = runtime.hasDesktopWindowChrome;
@@ -139,6 +143,24 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   const dragRegion = isFullscreen || fullscreenBusy ? "false" : "";
 
   const dragProps = desktopChrome ? { "data-tauri-drag-region": dragRegion } : {};
+
+  const notifyShelfHostChange = useCallback((win: (Window & { Event?: typeof Event }) | null) => {
+    const EventCtor = win?.Event ?? (typeof Event !== "undefined" ? Event : null);
+    if (win && typeof win.dispatchEvent === "function" && typeof EventCtor === "function") {
+      win.dispatchEvent(new EventCtor(SHELF_TITLEBAR_HOST_EVENT));
+    }
+  }, []);
+
+  const handleShelfHostRef = useCallback((node: HTMLDivElement | null) => {
+    const win = node?.ownerDocument?.defaultView ?? shelfHostWinRef.current ?? (typeof window !== "undefined" ? window : null);
+    shelfHostWinRef.current = node ? win : null;
+    notifyShelfHostChange(win);
+  }, [notifyShelfHostChange]);
+
+  useEffect(() => {
+    if (view !== "shelf" || !desktopChrome) return;
+    notifyShelfHostChange(shelfHostWinRef.current ?? (typeof window !== "undefined" ? window : null));
+  }, [view, desktopChrome, dragRegion, notifyShelfHostChange]);
 
   const clearZenTimer = () => {
     if (zenHideTimerRef.current !== null) {
@@ -622,6 +644,15 @@ export const TitleBar: React.FC<TitleBarProps> = ({
 
           {view === "letter" && extraActions && (
             <div className="titlebar-actions">{extraActions}</div>
+          )}
+
+          {view === "shelf" && desktopChrome && (
+            <div
+              id={SHELF_TITLEBAR_HOST_ID}
+              ref={handleShelfHostRef}
+              className="titlebar-shelf-host"
+              {...dragProps}
+            />
           )}
 
           {/* 窗口三联按键（仅在 Tauri 桌面原生环境中渲染） */}

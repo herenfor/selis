@@ -8,11 +8,13 @@
 
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use super::{
-    compare_stamp, deserialize_present, is_js_trim_whitespace, merge_deletion, merge_map,
-    merge_register, valid_canonical_uuid, valid_stamp, Register, Stamp, MAX_SAFE_COUNTER,
+    deserialize_present, is_js_trim_whitespace, max_folder_counter, merge_deletion, merge_folder,
+    merge_map, merge_register, stored_lineage, valid_canonical_uuid, valid_stamp,
+    validate_folder_reference, validate_folders, winning_register, FolderState, Register, Stamp,
+    MAX_SAFE_COUNTER,
 };
 
 pub const MAX_CUSTOM_SHELVES: usize = 64;
@@ -74,6 +76,18 @@ pub struct CustomShelfState {
         deserialize_with = "super::deserialize_present_map"
     )]
     pub books: BTreeMap<String, Register<bool>>,
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "super::deserialize_present_map"
+    )]
+    pub folders: BTreeMap<String, FolderState>,
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "super::deserialize_present_map"
+    )]
+    pub book_folders: BTreeMap<String, Register<Option<String>>>,
     #[serde(default)]
     pub created_at_ms: u64,
     #[serde(
@@ -82,6 +96,24 @@ pub struct CustomShelfState {
         deserialize_with = "deserialize_present"
     )]
     pub deleted: Option<Stamp>,
+}
+
+impl CustomShelfState {
+    /// Smart shelves can have placements without any membership registers.
+    pub(crate) fn retain_books(&mut self, keep: impl Fn(&str) -> bool) -> bool {
+        let before = self.books.len() + self.book_folders.len();
+        self.books.retain(|hash, _| keep(hash));
+        self.book_folders.retain(|hash, _| keep(hash));
+        self.books.len() + self.book_folders.len() != before
+    }
+
+    pub(crate) fn assigned_folder_lineage(&self) -> BTreeSet<String> {
+        self.book_folders
+            .values()
+            .filter_map(|reg| reg.value.as_deref())
+            .flat_map(|id| stored_lineage(&self.folders, id))
+            .collect()
+    }
 }
 
 fn trim_js(value: &str) -> &str {
@@ -229,6 +261,13 @@ pub(super) fn validate_custom_shelves(
                 return Err("自定义书架书籍成员含有无效的逻辑时钟".into());
             }
         }
+        validate_folders(&shelf.folders, false)?;
+        for (hash, register) in &shelf.book_folders {
+            if !crate::linked_library::valid_content_hash(hash) {
+                return Err("自定义书架含有无效的书籍内容指纹".into());
+            }
+            validate_folder_reference(register)?;
+        }
         if shelf.created_at_ms > MAX_SAFE_COUNTER {
             return Err("自定义书架创建时间超出范围".into());
         }
@@ -258,23 +297,20 @@ fn merge_created_at(a: u64, b: u64) -> u64 {
     }
 }
 
-pub(super) fn merge_custom_shelf(
+pub(super) fn merge_custom_shelf_state(
     a: &CustomShelfState,
     b: &CustomShelfState,
 ) -> Result<CustomShelfState, String> {
     Ok(CustomShelfState {
-        name: merge_register(Some(&a.name), Some(&b.name), |l, r| compare_utf16(l, r))?
-            .expect("custom shelf name is required"),
-        kind: merge_register(Some(&a.kind), Some(&b.kind), |l, r| {
+        name: winning_register(&a.name, &b.name, |l, r| compare_utf16(l, r)),
+        kind: winning_register(&a.kind, &b.kind, |l, r| {
             compare_utf16(l.as_str(), r.as_str())
-        })?
-        .expect("custom shelf kind is required"),
+        }),
         rule: merge_register(a.rule.as_ref(), b.rule.as_ref(), compare_rule)?,
-        books: merge_map(&a.books, &b.books, |l, r| {
-            Ok(match compare_stamp(&l.stamp, &r.stamp).then_with(|| l.value.cmp(&r.value)) {
-                Ordering::Equal | Ordering::Greater => l.clone(),
-                Ordering::Less => r.clone(),
-            })
+        books: merge_map(&a.books, &b.books, |l, r| Ok(winning_register(l, r, Ord::cmp)))?,
+        folders: merge_map(&a.folders, &b.folders, merge_folder)?,
+        book_folders: merge_map(&a.book_folders, &b.book_folders, |l, r| {
+            Ok(winning_register(l, r, Ord::cmp))
         })?,
         created_at_ms: merge_created_at(a.created_at_ms, b.created_at_ms),
         deleted: merge_deletion(a.deleted.as_ref(), b.deleted.as_ref()),
@@ -290,6 +326,10 @@ pub(super) fn max_shelf_counter(shelves: &BTreeMap<String, CustomShelfState>) ->
             maximum = maximum.max(rule.stamp.counter);
         }
         for reg in shelf.books.values() {
+            maximum = maximum.max(reg.stamp.counter);
+        }
+        maximum = maximum.max(max_folder_counter(&shelf.folders));
+        for reg in shelf.book_folders.values() {
             maximum = maximum.max(reg.stamp.counter);
         }
         if let Some(deleted) = &shelf.deleted {

@@ -105,9 +105,9 @@ pub fn select_local_import(
     organization
         .folders
         .retain(|id, _| local.organization.folders.contains_key(id) || needed.contains(id));
-    // C6: Keep all custom shelves (smart rules, empty manual shelves, and
-    // deletion tombstones), but never store membership hashes for books that
-    // are not locally bound or attached in this import.
+    // C6: Keep all custom shelves (smart rules, empty manual shelves,
+    // folder trees and tombstones), but filter membership and placement
+    // registers independently to the same locally available hashes.
     let allowed_hashes: BTreeSet<&str> = local
         .books
         .keys()
@@ -115,9 +115,7 @@ pub fn select_local_import(
         .map(String::as_str)
         .collect();
     for shelf in organization.shelves.values_mut() {
-        shelf
-            .books
-            .retain(|hash, _| allowed_hashes.contains(hash.as_str()));
+        shelf.retain_books(|hash| allowed_hashes.contains(hash));
     }
     let mut reading_activity = super::dto::PortableReadingActivity::new();
     for (device_id, by_date) in &incoming.reading_activity {

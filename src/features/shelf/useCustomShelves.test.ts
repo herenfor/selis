@@ -77,6 +77,27 @@ describe("useCustomShelves (LibraryOrganization v3 sync & migration)", () => {
     vi.unstubAllGlobals();
   });
 
+  it("retains the fallback tree and explicit root assignment through a metadata-only edit", async () => {
+    const stamp = { counter: 1, deviceId: DEVICE_A };
+    const fields = {
+      folders: { [DEVICE_A]: { name: { value: "Nested", stamp } } },
+      bookFolders: { [HASH_1]: { value: null, stamp } },
+    };
+    const shelf: CustomShelf = { id: DEVICE_A, name: "Shelf", kind: "manual", createdAtMs: 1 };
+    saveCustomShelves([{ ...shelf, ...fields }]);
+    const dom = createReactDomHarness();
+    try {
+      const host = mountHook(dom, { entries, organization: emptyOrganization(), isPrivateSpace: false });
+      await host.ready;
+      await dom.run(() => host.current().enterCustomShelf(shelf.id));
+      await dom.run(() => host.current().saveCustomShelf({ ...shelf, name: "Renamed" }));
+      expect(host.current().activeCustomShelf).toMatchObject({ ...fields, name: "Renamed" });
+      expect(loadCustomShelves()[0]).toEqual(host.current().activeCustomShelf);
+    } finally {
+      await dom.dispose();
+    }
+  });
+
   it("migrates legacy localStorage shelves once after migrationReady and strips deleted books", async () => {
     const legacyManual: CustomShelf = {
       id: "legacy-non-uuid-id",

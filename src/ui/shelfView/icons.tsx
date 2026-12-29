@@ -120,6 +120,16 @@ export function FolderAddIcon() {
   );
 }
 
+export function FolderMoveIcon() {
+  return (
+    <svg className="shelf-svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+      <path d="M8.75 13h6.5" />
+      <path d="m12.75 10.5 2.5 2.5-2.5 2.5" />
+    </svg>
+  );
+}
+
 export function DeviceTransferIcon() {
   return (
     <svg className="shelf-svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -345,6 +355,7 @@ export function shelfActionIcon(id: ShelfActionId): ReactNode {
     case "move":
     case "removeFromFolder":
     case "openFolder": return <FolderIcon />;
+    case "moveFolder": return <FolderMoveIcon />;
     case "renameFolder": return <EditIcon />;
     case "delete":
     case "dissolveFolder": return <TrashIcon />;

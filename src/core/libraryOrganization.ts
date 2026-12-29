@@ -82,12 +82,12 @@ export interface OrganizationEnvelope {
 }
 
 export type OrganizationCommand =
-  | { readonly type: "createFolder"; readonly folderId: string; readonly name: string; readonly parentId?: string | null }
-  | { readonly type: "moveFolder"; readonly folderId: string; readonly parentId: string | null }
-  | { readonly type: "renameFolder"; readonly folderId: string; readonly name: string }
-  | { readonly type: "deleteFolder"; readonly folderId: string }
+  | { readonly type: "createFolder"; readonly shelfId?: string | null; readonly folderId: string; readonly name: string; readonly parentId?: string | null }
+  | { readonly type: "moveFolder"; readonly shelfId?: string | null; readonly folderId: string; readonly parentId: string | null }
+  | { readonly type: "renameFolder"; readonly shelfId?: string | null; readonly folderId: string; readonly name: string }
+  | { readonly type: "deleteFolder"; readonly shelfId?: string | null; readonly folderId: string }
   | { readonly type: "setFavorite"; readonly contentHashes: readonly string[]; readonly value: boolean }
-  | { readonly type: "moveBooks"; readonly contentHashes: readonly string[]; readonly folderId: string | null }
+  | { readonly type: "moveBooks"; readonly shelfId?: string | null; readonly contentHashes: readonly string[]; readonly folderId: string | null }
   | {
     readonly type: "upsertCustomShelf";
     readonly shelfId: string;
@@ -113,6 +113,20 @@ export type ShelfScope =
 
 export function emptyOrganization(): LibraryOrganization {
   return { schemaVersion: ORGANIZATION_SCHEMA_VERSION, folders: {}, books: {} };
+}
+
+/** A read-only folder view, not a membership filter. Never inherit a main-library placement. */
+export function organizationForCustomShelf(organization: LibraryOrganization, shelfId: string): LibraryOrganization {
+  const shelf = organization.shelves?.[shelfId];
+  const live = shelf?.deleted ? undefined : shelf;
+  const books: Record<string, BookOrganization> = {};
+  for (const [hash, book] of Object.entries(organization.books)) {
+    if (book.favorite) books[hash] = { favorite: book.favorite };
+  }
+  for (const [hash, folderId] of Object.entries(live?.bookFolders ?? {})) {
+    books[hash] = { ...books[hash], folderId };
+  }
+  return { schemaVersion: organization.schemaVersion, folders: live?.folders ?? {}, books };
 }
 
 const CANONICAL_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -223,6 +237,17 @@ function mergeMap<T>(
     }
   }
   return result;
+}
+
+type ShelfFolderFields = Pick<CustomShelfState, "folders" | "bookFolders">;
+
+export function mergeShelfFolderFields(a: ShelfFolderFields, b: ShelfFolderFields): ShelfFolderFields {
+  const folders = mergeMap(a.folders ?? {}, b.folders ?? {}, mergeFolder);
+  const bookFolders = mergeMap(a.bookFolders ?? {}, b.bookFolders ?? {}, (left, right) => mergeRegister(left, right)!);
+  return {
+    ...(Object.keys(folders).length ? { folders } : {}),
+    ...(Object.keys(bookFolders).length ? { bookFolders } : {}),
+  };
 }
 
 /** 有效事件集合上满足交换律、结合律、幂等律；不改写任何输入。 */
@@ -516,30 +541,13 @@ export function isFavorite(state: LibraryOrganization, contentHash: string): boo
   return state.books[contentHash]?.favorite?.value ?? false;
 }
 
-/** 边界数据校验：schema、UUID、hash、值类型、名称、时钟范围与禁止显式 null 掩盖字段 */
-export function validateOrganization(raw: unknown): LibraryOrganization {
+function validateFolders(raw: unknown, legacy: boolean): Record<string, FolderState> {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-    throw new Error("收藏与文件夹数据必须为对象");
-  }
-  const obj = raw as Record<string, unknown>;
-  if (
-    obj.schemaVersion !== ORGANIZATION_LEGACY_SCHEMA_VERSION
-    && obj.schemaVersion !== ORGANIZATION_V2_SCHEMA_VERSION
-    && obj.schemaVersion !== ORGANIZATION_SCHEMA_VERSION
-  ) {
-    throw new Error(`收藏与文件夹数据版本不受支持：${String(obj.schemaVersion)}`);
-  }
-  const legacy = obj.schemaVersion === ORGANIZATION_LEGACY_SCHEMA_VERSION;
-  const allowShelves = obj.schemaVersion === ORGANIZATION_SCHEMA_VERSION;
-  if (!obj.folders || typeof obj.folders !== "object" || Array.isArray(obj.folders)) {
     throw new Error("收藏与文件夹数据缺少有效的 folders 字典");
-  }
-  if (!obj.books || typeof obj.books !== "object" || Array.isArray(obj.books)) {
-    throw new Error("收藏与文件夹数据缺少有效的 books 字典");
   }
 
   const cleanFolders: Record<string, FolderState> = {};
-  for (const [folderId, folderRaw] of Object.entries(obj.folders)) {
+  for (const [folderId, folderRaw] of Object.entries(raw)) {
     if (!validCanonicalUuid(folderId)) {
       throw new Error(`收藏与文件夹数据含有无效的文件夹 ID: ${folderId}`);
     }
@@ -601,6 +609,55 @@ export function validateOrganization(raw: unknown): LibraryOrganization {
     };
   }
 
+  return cleanFolders;
+}
+
+function validateFolderAssignment(raw: unknown, hash: string): Register<string | null> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error(`书籍 ${hash} 的 folderId 寄存器无效`);
+  const fld = raw as Record<string, unknown>;
+  if (fld.value !== null && !validCanonicalUuid(fld.value)) {
+    throw new Error(`书籍 ${hash} 的 folderId.value 必须为有效 UUID 或 null`);
+  }
+  if (!validStamp(fld.stamp)) throw new Error(`书籍 ${hash} 的 folderId 含有无效的逻辑时钟`);
+  return { value: fld.value, stamp: { counter: fld.stamp.counter, deviceId: fld.stamp.deviceId } };
+}
+
+export function validateShelfFolderFields(rawFolders: unknown, rawAssignments: unknown): ShelfFolderFields {
+  const folders = rawFolders === undefined ? {} : validateFolders(rawFolders, false);
+  const bookFolders: Record<string, Register<string | null>> = {};
+  if (rawAssignments !== undefined) {
+    if (!rawAssignments || typeof rawAssignments !== "object" || Array.isArray(rawAssignments)) {
+      throw new Error("自定义书架的 bookFolders 必须为对象");
+    }
+    for (const [hash, value] of Object.entries(rawAssignments)) {
+      if (!validContentHash(hash)) throw new Error(`自定义书架含有无效书籍指纹: ${hash}`);
+      bookFolders[hash] = validateFolderAssignment(value, hash);
+    }
+  }
+  return {
+    ...(Object.keys(folders).length ? { folders } : {}),
+    ...(Object.keys(bookFolders).length ? { bookFolders } : {}),
+  };
+}
+
+/** 边界数据校验：schema、UUID、hash、值类型、名称、时钟范围与禁止显式 null 掩盖字段 */
+export function validateOrganization(raw: unknown): LibraryOrganization {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error("收藏与文件夹数据必须为对象");
+  }
+  const obj = raw as Record<string, unknown>;
+  if (
+    obj.schemaVersion !== ORGANIZATION_LEGACY_SCHEMA_VERSION
+    && obj.schemaVersion !== ORGANIZATION_V2_SCHEMA_VERSION
+    && obj.schemaVersion !== ORGANIZATION_SCHEMA_VERSION
+  ) {
+    throw new Error(`收藏与文件夹数据版本不受支持：${String(obj.schemaVersion)}`);
+  }
+  const allowShelves = obj.schemaVersion === ORGANIZATION_SCHEMA_VERSION;
+  const cleanFolders = validateFolders(obj.folders, obj.schemaVersion === ORGANIZATION_LEGACY_SCHEMA_VERSION);
+  if (!obj.books || typeof obj.books !== "object" || Array.isArray(obj.books)) {
+    throw new Error("收藏与文件夹数据缺少有效的 books 字典");
+  }
   const cleanBooks: Record<string, BookOrganization> = {};
   for (const [hash, bookRaw] of Object.entries(obj.books)) {
     if (!validContentHash(hash)) {
@@ -632,20 +689,7 @@ export function validateOrganization(raw: unknown): LibraryOrganization {
       };
     }
 
-    let folderReg: Register<string | null> | undefined = undefined;
-    if (b.folderId !== undefined) {
-      const fld = b.folderId as Record<string, unknown>;
-      if (fld.value !== null && !validCanonicalUuid(fld.value)) {
-        throw new Error(`书籍 ${hash} 的 folderId.value 必须为有效 UUID 或 null`);
-      }
-      if (!validStamp(fld.stamp)) {
-        throw new Error(`书籍 ${hash} 的 folderId 含有无效的逻辑时钟`);
-      }
-      folderReg = {
-        value: fld.value as string | null,
-        stamp: { counter: (fld.stamp as Stamp).counter, deviceId: (fld.stamp as Stamp).deviceId },
-      };
-    }
+    const folderReg = b.folderId === undefined ? undefined : validateFolderAssignment(b.folderId, hash);
 
     cleanBooks[hash] = {
       ...(favReg ? { favorite: favReg } : {}),
@@ -775,33 +819,54 @@ export function applyCommand(
   command: OrganizationCommand,
   knownContentHashes: ReadonlySet<string>,
 ): OrganizationEnvelope {
+  const shelfId = "folderId" in command ? command.shelfId ?? null : null;
+  let shelf: CustomShelfState | undefined;
+  if (shelfId !== null) {
+    if (!validCanonicalUuid(shelfId)) throw new Error("无效的书架 ID");
+    shelf = envelope.state.shelves?.[shelfId];
+    if (!shelf) throw new Error("自定义书架不存在");
+    if (shelf.deleted) throw new Error("自定义书架已删除");
+  }
+  // Placement reads only the target namespace; clocks always observe the full envelope.
+  const tree = shelf ? { ...envelope.state, folders: shelf.folders ?? {} } : envelope.state;
+  const withShelf = (stamp: Stamp, id: string, updated: CustomShelfState): OrganizationEnvelope => ({
+    ...envelope, counter: stamp.counter,
+    state: { ...envelope.state, schemaVersion: ORGANIZATION_SCHEMA_VERSION, shelves: { ...envelope.state.shelves, [id]: updated } },
+  });
+  const withFolders = (stamp: Stamp, folders: LibraryOrganization["folders"]): OrganizationEnvelope =>
+    shelf && shelfId !== null ? withShelf(stamp, shelfId, { ...shelf, folders }) : {
+      ...envelope, counter: stamp.counter,
+      state: { ...envelope.state, schemaVersion: ORGANIZATION_SCHEMA_VERSION, folders },
+    };
+  const checkSiblingName = (id: string, parent: string | null, name: string): void => {
+    // Main-library commands historically allow duplicates (its UI checks the draft).
+    if (shelf && effectiveFolderChildren(tree, parent).some(other => other !== id && tree.folders[other].name.value === name)) {
+      throw new Error("已存在同名文件夹");
+    }
+  };
   switch (command.type) {
     case "createFolder": {
       if (!validCanonicalUuid(command.folderId)) {
         throw new Error("无效的文件夹 ID");
       }
-      if (envelope.state.folders[command.folderId]) {
+      if (tree.folders[command.folderId]) {
         throw new Error("该文件夹 ID 已被使用");
       }
       const name = normalizeFolderName(command.name);
       const parentId = command.parentId ?? null;
       if (parentId !== null) {
-        requireLiveFolder(envelope.state, parentId, "父文件夹不存在", "父文件夹已解散");
+        requireLiveFolder(tree, parentId, "父文件夹不存在", "父文件夹已解散");
       }
-      assertFolderPlacement(envelope.state, command.folderId, parentId, true);
+      assertFolderPlacement(tree, command.folderId, parentId, true);
+      checkSiblingName(command.folderId, parentId, name);
       const stamp = nextStamp(envelope);
-      const nextFolders = {
-        ...envelope.state.folders,
+      return withFolders(stamp, {
+        ...tree.folders,
         [command.folderId]: {
           name: { value: name, stamp },
           parentId: { value: parentId, stamp },
         },
-      };
-      return {
-        deviceId: envelope.deviceId,
-        counter: stamp.counter,
-        state: { ...envelope.state, schemaVersion: ORGANIZATION_SCHEMA_VERSION, folders: nextFolders },
-      };
+      });
     }
 
     case "moveFolder": {
@@ -811,34 +876,30 @@ export function applyCommand(
       if (command.parentId !== null && !validCanonicalUuid(command.parentId)) {
         throw new Error("无效的文件夹 ID");
       }
-      const existing = requireLiveFolder(envelope.state, command.folderId, "文件夹不存在", "文件夹已解散");
+      const existing = requireLiveFolder(tree, command.folderId, "文件夹不存在", "文件夹已解散");
       if (command.parentId === command.folderId) {
         throw new Error("文件夹不能移动到自身");
       }
       if (command.parentId !== null) {
-        requireLiveFolder(envelope.state, command.parentId, "目标文件夹不存在", "目标文件夹已解散");
+        requireLiveFolder(tree, command.parentId, "目标文件夹不存在", "目标文件夹已解散");
       }
-      assertFolderPlacement(envelope.state, command.folderId, command.parentId, false);
+      assertFolderPlacement(tree, command.folderId, command.parentId, false);
+      checkSiblingName(command.folderId, command.parentId, existing.name.value);
       const stamp = nextStamp(envelope);
-      const nextFolders = {
-        ...envelope.state.folders,
+      return withFolders(stamp, {
+        ...tree.folders,
         [command.folderId]: {
           ...existing,
           parentId: { value: command.parentId, stamp },
         },
-      };
-      return {
-        deviceId: envelope.deviceId,
-        counter: stamp.counter,
-        state: { ...envelope.state, schemaVersion: ORGANIZATION_SCHEMA_VERSION, folders: nextFolders },
-      };
+      });
     }
 
     case "renameFolder": {
       if (!validCanonicalUuid(command.folderId)) {
         throw new Error("无效的文件夹 ID");
       }
-      const existing = envelope.state.folders[command.folderId];
+      const existing = tree.folders[command.folderId];
       if (!existing) {
         throw new Error("文件夹不存在");
       }
@@ -846,26 +907,22 @@ export function applyCommand(
         throw new Error("文件夹已解散");
       }
       const name = normalizeFolderName(command.name);
+      if (shelf) checkSiblingName(command.folderId, effectiveFolderParent(tree, command.folderId), name);
       const stamp = nextStamp(envelope);
-      const nextFolders = {
-        ...envelope.state.folders,
+      return withFolders(stamp, {
+        ...tree.folders,
         [command.folderId]: {
           ...existing,
           name: { value: name, stamp },
         },
-      };
-      return {
-        deviceId: envelope.deviceId,
-        counter: stamp.counter,
-        state: { ...envelope.state, schemaVersion: ORGANIZATION_SCHEMA_VERSION, folders: nextFolders },
-      };
+      });
     }
 
     case "deleteFolder": {
       if (!validCanonicalUuid(command.folderId)) {
         throw new Error("无效的文件夹 ID");
       }
-      const existing = envelope.state.folders[command.folderId];
+      const existing = tree.folders[command.folderId];
       if (!existing) {
         throw new Error("文件夹不存在");
       }
@@ -874,18 +931,13 @@ export function applyCommand(
         return envelope;
       }
       const stamp = nextStamp(envelope);
-      const nextFolders = {
-        ...envelope.state.folders,
+      return withFolders(stamp, {
+        ...tree.folders,
         [command.folderId]: {
           ...existing,
           deleted: stamp,
         },
-      };
-      return {
-        deviceId: envelope.deviceId,
-        counter: stamp.counter,
-        state: { ...envelope.state, schemaVersion: ORGANIZATION_SCHEMA_VERSION, folders: nextFolders },
-      };
+      });
     }
 
     case "setFavorite": {
@@ -922,12 +974,17 @@ export function applyCommand(
 
       if (command.folderId !== null) {
         if (!validCanonicalUuid(command.folderId)) throw new Error("无效的文件夹 ID");
-        const folder = envelope.state.folders[command.folderId];
+        const folder = tree.folders[command.folderId];
         if (!folder) throw new Error("文件夹不存在");
         if (folder.deleted) throw new Error("文件夹已解散，无法移入");
       }
 
       const stamp = nextStamp(envelope);
+      if (shelf && shelfId !== null) {
+        const bookFolders = { ...shelf.bookFolders };
+        for (const hash of uniqueHashes) bookFolders[hash] = { value: command.folderId, stamp };
+        return withShelf(stamp, shelfId, { ...shelf, bookFolders });
+      }
       const nextBooks = { ...envelope.state.books };
       for (const hash of uniqueHashes) {
         const book = nextBooks[hash] ?? {};
@@ -998,6 +1055,8 @@ export function applyCommand(
           }
           : existing?.rule ? { rule: existing.rule } : {}),
         ...(Object.keys(nextBooksMap).length > 0 ? { books: nextBooksMap } : {}),
+        ...(existing?.folders ? { folders: existing.folders } : {}),
+        ...(existing?.bookFolders ? { bookFolders: existing.bookFolders } : {}),
         createdAtMs,
       };
       return {

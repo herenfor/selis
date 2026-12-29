@@ -13,6 +13,7 @@ import {
   hasLegacyCustomShelvesToMigrate,
   loadCustomShelves,
   markLegacyCustomShelvesMigrated,
+  normalizeCustomShelves,
   projectCustomShelvesFromOrganization,
   removeBooksFromCustomShelf,
   saveCustomShelves,
@@ -165,7 +166,7 @@ export function useCustomShelves({
       return;
     }
     updateFallbackShelves((current) => (current.some((item) => item.id === shelf.id)
-      ? updateCustomShelf(current, shelf.id, { name: shelf.name, kind: shelf.kind, bookHashes: shelf.bookHashes, rule: shelf.rule })
+      ? updateCustomShelf(current, shelf.id, shelf)
       : [...current, shelf]));
     if (autoEnter) enterCustomShelf(shelf.id);
   }, [customShelfDialog?.mode, enqueueOrgCommand, enterCustomShelf, orgBacked, updateFallbackShelves]);
@@ -215,7 +216,7 @@ export function useCustomShelves({
 
   const importRestoredCustomShelves = useCallback((restored: readonly CustomShelf[]): void => {
     if (!orgBacked) {
-      setFallbackShelves([...restored]);
+      setFallbackShelves(normalizeCustomShelves(restored));
       return;
     }
     if (!restored.length) return;

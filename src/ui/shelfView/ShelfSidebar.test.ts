@@ -4,11 +4,13 @@ import type { CustomShelf } from "../../features/shelf/customShelves";
 import { createReactDomHarness } from "../../test/reactDomHarness";
 import type { ShelfScope } from "../libraryOrganization";
 import type { ShelfEntry } from "../shelf";
+import { warmShelfFilterIndex } from "../shelf/entries";
 import type { ShelfFolderNode } from "../shelfFolderTree";
 import type { ShelfSwitchProps } from "./chrome";
-import { ShelfSidebar, type ShelfSidebarProps } from "./ShelfSidebar";
+import { ShelfSidebar, type CustomShelfSubfoldersProps, type ShelfSidebarProps } from "./ShelfSidebar";
 import type { CustomShelves } from "./types";
 import type { ShelfData } from "./useShelfDataProjection";
+import { useShelfWarmup } from "./useShelfWarmup";
 
 const fs: { readFileSync(path: URL, encoding: "utf8"): string } = await import("node:" + "fs");
 
@@ -167,6 +169,13 @@ describe("ShelfSidebar", () => {
       expect(folderRows[1].textContent).toContain("日本文学");
       expect(folderRows[1].textContent).toContain("3");
       expect(folderRows[2].style.paddingLeft).toBe("12px");
+      // Each folder tree row renders a restrained 14px FolderIcon
+      expect(folderRows.every(row => row.querySelector(".shelf-sidebar-folder-icon svg") !== null)).toBe(true);
+
+      // Unique shared sliding active indicator bar lives inside .shelf-sidebar-scroll
+      const activeBars = dom.container.querySelectorAll(".shelf-sidebar-scroll > .shelf-sidebar-active-bar");
+      expect(activeBars).toHaveLength(1);
+      expect(activeBars[0].getAttribute("aria-hidden")).toBe("true");
 
       // Section 2: Custom shelves
       const customRows = [...dom.container.querySelectorAll<HTMLElement>("[data-sidebar-custom-shelf]")];
@@ -267,7 +276,7 @@ describe("ShelfSidebar", () => {
       expect(props.setScope).not.toHaveBeenCalled();
 
       await dom.click(dom.container.querySelector('[data-sidebar-action="new-folder"]')!);
-      expect(props.showDialog).toHaveBeenCalledWith({ kind: "create", parentId: null });
+      expect(props.showDialog).toHaveBeenCalledWith({ kind: "create", parentId: null, shelfId: null });
 
       await dom.click(dom.container.querySelector('[data-sidebar-action="new-shelf"]')!);
       expect(props.custom.setCustomShelfDialog).toHaveBeenCalledWith({ mode: "create" });
@@ -410,13 +419,224 @@ describe("ShelfSidebar", () => {
     }
   });
 
-  it("uses matte paper CSS with zero backdrop-filter glassmorphism", () => {
+  it("uses matte paper CSS with shared sliding active bar, transient press tint, and zero backdrop-filter glassmorphism", () => {
     const css = fs.readFileSync(new URL("./shelfSidebar.css", import.meta.url), "utf8");
     expect(css).toContain("width: 184px");
     expect(css).toContain("color-mix(in srgb, var(--fg) 3.2%, var(--bg))");
     expect(css).toContain("rgba(20, 18, 15, 0.24)");
     expect(css).toContain(".shelf-sidebar.is-drawer");
     expect(css).toContain(".shelf-sidebar.is-collapsed");
+    expect(css).toContain(".shelf-sidebar-active-bar");
+    expect(css).toContain("width: 3px;");
+    expect(css).toContain("transform-origin: top left;");
+    expect(css).toContain('[data-pressed="true"]');
+    expect(css).toContain("color-mix(in srgb, var(--fg) 10%, transparent)");
+    // Active state must not carry per-row ::before bar or persistent gray fill
+    expect(css).not.toContain(".is-active::before");
     expect(css).not.toMatch(/backdrop-filter/i);
+  });
+
+  it("applies transient data-pressed feedback on pointerdown and clears on pointerup, pointercancel, and pointerleave", async () => {
+    const dom = createReactDomHarness();
+    try {
+      const props = makeProps();
+      await dom.render(createElement(ShelfSidebar, props));
+
+      const dispatchPointer = async (target: EventTarget, type: string, extra: Record<string, unknown> = {}) => {
+        const ev = Object.assign(new dom.window.Event(type, { bubbles: type !== "pointerleave", cancelable: true }), {
+          pointerType: "touch",
+          isPrimary: true,
+          button: 0,
+          ...extra,
+        });
+        await dom.dispatch(target, ev);
+      };
+
+      // All books row: pointerdown -> pressed, pointerup -> cleared
+      const allBtn = dom.container.querySelector<HTMLElement>('[data-sidebar-entry="all-books"]')!;
+      await dispatchPointer(allBtn, "pointerdown");
+      expect(allBtn.dataset.pressed).toBe("true");
+      await dispatchPointer(allBtn, "pointerup");
+      expect(allBtn.dataset.pressed).toBeUndefined();
+
+      // Folder row button presses the whole folder row; pointercancel clears it
+      const folderRow = dom.container.querySelector<HTMLElement>('[data-sidebar-folder-id="f-jp"]')!;
+      const folderBtn = folderRow.querySelector<HTMLElement>(".shelf-sidebar-tree-btn")!;
+      await dispatchPointer(folderBtn, "pointerdown");
+      expect(folderRow.dataset.pressed).toBe("true");
+      await dispatchPointer(folderBtn, "pointercancel");
+      expect(folderRow.dataset.pressed).toBeUndefined();
+
+      // Folder caret must NOT press-highlight the whole folder row
+      const caret = folderRow.querySelector<HTMLElement>(".shelf-sidebar-tree-caret")!;
+      await dispatchPointer(caret, "pointerdown");
+      expect(folderRow.dataset.pressed).toBeUndefined();
+
+      // Custom shelf row: pointerleave clears pressed
+      const customRow = dom.container.querySelector<HTMLElement>('[data-sidebar-custom-shelf="cs-1"]')!;
+      const customBtn = customRow.querySelector<HTMLElement>(".shelf-sidebar-custom-btn")!;
+      await dispatchPointer(customBtn, "pointerdown");
+      expect(customRow.dataset.pressed).toBe("true");
+      await dispatchPointer(customRow, "pointerleave");
+      expect(customRow.dataset.pressed).toBeUndefined();
+
+      // Settings button gets transient press feedback too
+      const settingsBtn = dom.container.querySelector<HTMLElement>('[data-sidebar-action="settings"]')!;
+      await dispatchPointer(settingsBtn, "pointerdown");
+      expect(settingsBtn.dataset.pressed).toBe("true");
+      await dispatchPointer(dom.window, "pointerup");
+      expect(settingsBtn.dataset.pressed).toBeUndefined();
+
+      // Busy disables press state
+      await dom.render(createElement(ShelfSidebar, makeProps({ busy: true })));
+      await dispatchPointer(allBtn, "pointerdown");
+      expect(allBtn.dataset.pressed).toBeUndefined();
+    } finally {
+      await dom.dispose();
+    }
+  });
+
+  it("slides the shared active indicator bar via WAAPI when switching active items", async () => {
+    const dom = createReactDomHarness();
+    try {
+      const animCalls: Array<{ frames: Keyframe[]; options?: KeyframeAnimationOptions }> = [];
+      dom.rect(dom.window.HTMLElement.prototype, (el) => {
+        if (el.classList.contains("shelf-sidebar-scroll")) return { left: 0, top: 0, width: 184, height: 600 };
+        if (el.getAttribute("data-sidebar-entry") === "all-books") return { left: 8, top: 36, width: 168, height: 30 };
+        if (el.getAttribute("data-sidebar-folder-id") === "f-ln") return { left: 8, top: 76, width: 168, height: 30 };
+        if (el.getAttribute("data-sidebar-custom-shelf") === "cs-2") return { left: 8, top: 220, width: 168, height: 30 };
+        return { left: 0, top: 0, width: 0, height: 0 };
+      });
+      dom.define(dom.window.HTMLElement.prototype, "animate", {
+        writable: true,
+        value(frames: Keyframe[], options?: KeyframeAnimationOptions) {
+          animCalls.push({ frames, options });
+          return {
+            finished: Promise.resolve(),
+            timeline: { currentTime: 100 },
+            startTime: 100,
+            cancel() {},
+          };
+        },
+      });
+
+      await dom.render(createElement(ShelfSidebar, makeProps()));
+      const bar = dom.container.querySelector<HTMLElement>(".shelf-sidebar-active-bar")!;
+      // First render jumps immediately without animating
+      expect(animCalls).toHaveLength(0);
+      expect(bar.style.opacity).toBe("1");
+      expect(bar.style.transform).toBe("translate3d(0px, 41.00px, 0px) scaleY(20.000)");
+
+      // Switch to folder f-ln -> slides smoothly down
+      await dom.render(createElement(ShelfSidebar, makeProps({
+        data: makeData({ scope: { type: "folder", folderId: "f-ln" }, currentFolder: FOLDER_LN }),
+      })));
+      expect(animCalls).toHaveLength(1);
+      expect(animCalls[0].options?.duration).toBe(240);
+      expect(bar.style.transform).toBe("translate3d(0px, 81.00px, 0px) scaleY(20.000)");
+
+      // Switch to custom shelf cs-2 -> slides smoothly down to cs-2
+      await dom.render(createElement(ShelfSidebar, makeProps({
+        custom: makeCustom({ activeCustomShelfId: "cs-2" }),
+      })));
+      expect(animCalls).toHaveLength(2);
+      expect(bar.style.transform).toBe("translate3d(0px, 225.00px, 0px) scaleY(20.000)");
+    } finally {
+      await dom.dispose();
+    }
+  });
+
+  it("supports the reserved optional customShelfSubfolders prop cleanly", async () => {
+    const dom = createReactDomHarness();
+    try {
+      const onSelectSubfolder = vi.fn();
+      const onToggleSubfolder = vi.fn();
+      const customShelfSubfolders: CustomShelfSubfoldersProps = {
+        rowsByShelfId: new Map([
+          ["cs-2", [
+            { id: "sub-1", name: "2026 必读", depth: 0, count: 5, hasChildren: true, expanded: false },
+          ]],
+        ]),
+        activeSubfolderId: "sub-1",
+        onSelectSubfolder,
+        onToggleSubfolder,
+      };
+      await dom.render(createElement(ShelfSidebar, makeProps({
+        custom: makeCustom({ activeCustomShelfId: "cs-2" }),
+        customShelfSubfolders,
+      })));
+
+      const parentRow = dom.container.querySelector<HTMLElement>('[data-sidebar-custom-shelf="cs-2"]')!;
+      const subRow = dom.container.querySelector<HTMLElement>('[data-sidebar-custom-subfolder="sub-1"]')!;
+      expect(parentRow.className).not.toContain("is-active");
+      expect(subRow.className).toContain("is-active");
+      expect(subRow.dataset.sidebarActive).toBe("true");
+      expect(subRow.querySelector(".shelf-sidebar-folder-icon svg")).not.toBeNull();
+
+      await dom.click(subRow.querySelector(".shelf-sidebar-tree-caret")!);
+      expect(onToggleSubfolder).toHaveBeenCalledWith("cs-2", "sub-1", true);
+
+      await dom.click(subRow.querySelector(".shelf-sidebar-tree-btn")!);
+      expect(onSelectSubfolder).toHaveBeenCalledWith("cs-2", "sub-1");
+    } finally {
+      await dom.dispose();
+    }
+  });
+});
+
+describe("warmShelfFilterIndex and useShelfWarmup", () => {
+  it("warms entryNormCache in incremental batches and skips already-cached entries", () => {
+    const books = Array.from({ length: 12 }, (_, i) => fakeBook(`warm-${i}`));
+    expect(warmShelfFilterIndex(books, 5)).toBe(5);
+    expect(warmShelfFilterIndex(books, 5)).toBe(5);
+    expect(warmShelfFilterIndex(books, 5)).toBe(2);
+    expect(warmShelfFilterIndex(books, 5)).toBe(0);
+    expect(warmShelfFilterIndex(books, 0)).toBe(0);
+  });
+
+  it("warms .shelf-level-page GPU layer and entryNormCache during idle without blocking startup", async () => {
+    vi.useFakeTimers();
+    const dom = createReactDomHarness({ animationFrames: 16 });
+    try {
+      const books = Array.from({ length: 6 }, (_, i) => fakeBook(`idle-${i}`));
+      const pageAnims: Keyframe[][] = [];
+      const ref = createRef<HTMLDivElement>();
+
+      function Host({ entries }: { entries?: readonly ShelfEntry[] }) {
+        useShelfWarmup(ref, false, false, false, false, entries);
+        return createElement(
+          "div",
+          { ref, className: "shelf-view" },
+          createElement("div", { className: "shelf-level-page" }),
+        );
+      }
+
+      await dom.render(createElement(Host, { entries: books }));
+      const levelPage = dom.container.querySelector<HTMLElement>(".shelf-level-page")!;
+      (levelPage as unknown as { animate: unknown }).animate = (frames: Keyframe[]) => {
+        pageAnims.push(frames);
+        return { finished: Promise.resolve(), cancel() {} };
+      };
+
+      // Still 0 before two animation frames + idle delay elapse
+      expect(pageAnims).toHaveLength(0);
+
+      // Flush two animation frames so shelfPainted commits and schedules idle warmup tasks
+      await dom.run(async () => {
+        await vi.advanceTimersByTimeAsync(40);
+      });
+      // Advance past idle gate delays + idle callback frame
+      await dom.run(async () => {
+        await vi.advanceTimersByTimeAsync(400);
+      });
+
+      expect(pageAnims).toHaveLength(1);
+      expect(String(pageAnims[0][0].transform)).toContain("translate3d");
+      // All 6 entries should now be cached in entryNormCache
+      expect(warmShelfFilterIndex(books, 10)).toBe(0);
+    } finally {
+      await dom.dispose();
+      vi.useRealTimers();
+    }
   });
 });

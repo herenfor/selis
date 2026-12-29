@@ -56,7 +56,7 @@ describe("ShelfZen Packet 1 现代书架体验", () => {
       // 验证极速快速过滤框
       const quickFilter = dom.container.querySelector(".shelf-quick-filter-input") as HTMLInputElement;
       expect(quickFilter).not.toBeNull();
-      expect(quickFilter.getAttribute("placeholder")).toContain("快速搜书名... (按 / 键聚焦)");
+      expect(quickFilter.getAttribute("placeholder")).toContain("搜索书名或作者");
 
       // 验证视图切换按钮
       const viewToggles = dom.container.querySelectorAll(".shelf-view-toggle-btn");

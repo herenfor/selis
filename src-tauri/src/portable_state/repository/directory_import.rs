@@ -234,6 +234,7 @@ impl PortableStore {
                 envelope = apply_command(
                     &envelope,
                     &OrganizationCommand::CreateFolder {
+                        shelf_id: None,
                         folder_id: create.folder_id.clone(),
                         name: create.name.clone(),
                         parent_id: create.parent_id.clone(),
@@ -250,7 +251,11 @@ impl PortableStore {
         for (folder_id, content_hashes) in moves_by_folder {
             envelope = apply_command(
                 &envelope,
-                &OrganizationCommand::MoveBooks { content_hashes, folder_id: Some(folder_id) },
+                &OrganizationCommand::MoveBooks {
+                    shelf_id: None,
+                    content_hashes,
+                    folder_id: Some(folder_id),
+                },
                 &known_hashes,
             ).map_err(PortableError::invalid_data)?;
         }

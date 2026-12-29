@@ -68,10 +68,13 @@ impl Session {
 }
 
 pub(super) fn exclude_books(view: &mut PortableStateV3, hashes: &BTreeSet<String>) -> bool {
-    let before = (view.books.len(), view.organization.books.len());
+    if hashes.is_empty() {
+        return false;
+    }
+    let before = view.books.len();
     view.books.retain(|hash, _| !hashes.contains(hash));
-    view.organization.books.retain(|hash, _| !hashes.contains(hash));
-    before != (view.books.len(), view.organization.books.len())
+    let organization_changed = view.organization.retain_books(|hash| !hashes.contains(hash));
+    organization_changed || before != view.books.len()
 }
 
 #[derive(Clone)]

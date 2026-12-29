@@ -283,10 +283,13 @@ describe("nested shelf navigation", () => {
         .find((button) => button.textContent === "移动到…");
       await shelf.dom.click(move!);
       const dialog = shelf.dom.container.querySelector(".shelf-move-dialog")!;
-      expect(dialog.textContent).toContain("移动文件夹「系列」");
+      expect(dialog.querySelector(".shelf-move-title-main")?.textContent).toBe("移动文件夹");
+      expect(dialog.querySelector(".shelf-move-title-subject")?.textContent).toBe("系列");
+      expect(dialog.querySelector(".shelf-move-target-line")).toBeNull();
       const reasons = [...dialog.querySelectorAll(".shelf-move-why")].map((node) => node.textContent);
       expect(reasons).toEqual(expect.arrayContaining(["已经在这里", "就是它自己", "在它自己里面"]));
-      expect(dialog.querySelector(".shelf-move-new-btn")?.textContent).toContain("在选中的位置里新建文件夹");
+      expect(dialog.querySelector(".shelf-move-new-btn")?.textContent).toBe("新建");
+      expect(dialog.querySelector(".shelf-confirm-primary")?.textContent).toBe("移动");
     } finally {
       await shelf.dom.dispose();
     }

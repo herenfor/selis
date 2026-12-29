@@ -1,0 +1,116 @@
+import { describe, expect, it } from "vitest";
+import {
+  applyCommand, effectiveFolderDepth, effectiveFolderId, effectiveFolderParent, emptyOrganization,
+  maxObservedCounter, mergeOrganization, nextStamp, organizationForCustomShelf, validateOrganization,
+  type OrganizationCommand, type OrganizationEnvelope,
+} from "./libraryOrganization";
+import { shelfFolderPathLabel } from "../ui/shelfFolderTree";
+
+const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const shelfId = uuid(20);
+const hash = "a".repeat(64);
+const otherHash = "b".repeat(64);
+const known = new Set([hash, otherHash]);
+const apply = (env: OrganizationEnvelope, cmd: OrganizationCommand) => applyCommand(env, cmd, known);
+const fresh = (): OrganizationEnvelope => ({ deviceId: uuid(100), counter: 0, state: emptyOrganization() });
+const start = (kind: "manual" | "smart" = "manual") => apply(fresh(), { type: "upsertCustomShelf", shelfId, kind, name: "Curated" });
+const create = (env: OrganizationEnvelope, id: number, parent: number | null = null, name = `Folder ${id}`) =>
+  apply(env, { type: "createFolder", shelfId, folderId: uuid(id), parentId: parent === null ? null : uuid(parent), name });
+const view = (env: OrganizationEnvelope) => organizationForCustomShelf(env.state, shelfId);
+
+describe("shelf-scoped organization", () => {
+  it.each(["manual", "smart"] as const)("isolates %s edits and projects a dissolved folder through its live parent", kind => {
+    let env = start(kind);
+    env = apply(env, { type: "createFolder", shelfId: null, folderId: uuid(1), name: "Main" });
+    env = apply(env, { type: "moveBooks", contentHashes: [hash], folderId: uuid(1) });
+    env = apply(env, { type: "setFavorite", contentHashes: [hash], value: true });
+    const { books, folders } = env.state;
+    env = create(env, 1); // Same UUID in an independent namespace.
+    expect(effectiveFolderId(view(env), hash)).toBeNull();
+    env = create(create(env, 2), 3, 2);
+    env = apply(env, { type: "renameFolder", shelfId, folderId: uuid(2), name: "  Renamed  " });
+    env = apply(env, { type: "moveFolder", shelfId, folderId: uuid(2), parentId: uuid(1) });
+    env = apply(env, { type: "moveBooks", shelfId, contentHashes: [hash, otherHash, hash], folderId: uuid(2) });
+    const tree = view(env);
+    expect(tree.books[hash].favorite).toEqual(books[hash].favorite);
+    expect(tree.books[otherHash].folderId).toEqual(tree.books[hash].folderId);
+    expect(shelfFolderPathLabel(tree, uuid(2), "Curated")).toBe("Curated › Folder 1 › Renamed");
+    expect(shelfFolderPathLabel(tree, null)).toBe("书架");
+    expect(effectiveFolderDepth(tree, uuid(3))).toBe(3);
+    env = apply(env, { type: "deleteFolder", shelfId, folderId: uuid(2) });
+    expect(apply(env, { type: "deleteFolder", shelfId, folderId: uuid(2) })).toBe(env);
+    expect(effectiveFolderParent(view(env), uuid(3))).toBe(uuid(1));
+    expect(effectiveFolderId(view(env), hash)).toBe(uuid(1));
+    expect(env.state.shelves![shelfId].bookFolders![hash].value).toBe(uuid(2));
+    env = apply(env, { type: "moveBooks", shelfId, contentHashes: [hash], folderId: null });
+    env = apply(env, { type: "upsertCustomShelf", shelfId, kind, name: "Edited" });
+    expect(view(env).folders[uuid(2)].deleted).toBeDefined();
+    expect(view(env).books[hash].folderId?.value).toBeNull();
+    expect(env.state.books).toBe(books);
+    expect(env.state.folders).toBe(folders);
+    expect(validateOrganization(JSON.parse(JSON.stringify(env.state)))).toEqual(env.state);
+  });
+
+  it("enforces five levels, valid names, no cycles, and unique effective sibling names", () => {
+    let env = create(start(), 1);
+    for (let i = 2; i <= 5; i++) env = create(env, i, i - 1);
+    expect(() => create(env, 6, 5)).toThrow(/5/);
+    expect(() => apply(env, { type: "moveFolder", shelfId, folderId: uuid(1), parentId: uuid(5) })).toThrow(/环/);
+    expect(() => create(env, 6, 1, " ")).toThrow(/名称/);
+    expect(() => create(env, 6, 1, " Folder 2 ")).toThrow(/同名/);
+    env = create(env, 6, null, "Folder 2"); // Allowed under a different parent.
+    expect(() => apply(env, { type: "moveFolder", shelfId, folderId: uuid(6), parentId: uuid(1) })).toThrow(/同名/);
+    expect(() => apply(env, { type: "renameFolder", shelfId, folderId: uuid(6), name: "Folder 1" })).toThrow(/同名/);
+    env = apply(env, { type: "deleteFolder", shelfId, folderId: uuid(2) });
+    expect(() => create(env, 7, 1, "Folder 3")).toThrow(/同名/);
+    expect(() => create(env, 2)).toThrow(); // Permanent tombstone reserves the ID.
+  });
+
+  it("rejects invalid scopes, cross-shelf targets and invalid/unknown book hashes without a partial write", () => {
+    let env = create(start(), 1);
+    env = apply(env, { type: "upsertCustomShelf", shelfId: uuid(21), kind: "smart", name: "Other" });
+    expect(() => apply(env, { type: "moveBooks", shelfId: uuid(21), contentHashes: [hash], folderId: uuid(1) })).toThrow(/不存在/);
+    expect(() => apply(env, { type: "moveBooks", shelfId: uuid(22), contentHashes: [], folderId: null })).toThrow(/书架不存在/);
+    expect(() => apply(env, { type: "deleteFolder", shelfId: "", folderId: uuid(1) })).toThrow(/书架 ID/);
+    for (const bad of ["bad-hash", "c".repeat(64)]) {
+      expect(() => apply(env, { type: "moveBooks", shelfId, contentHashes: [hash, bad], folderId: null })).toThrow();
+    }
+    expect(env.state.shelves![shelfId].bookFolders).toBeUndefined();
+    env = apply(env, { type: "deleteCustomShelf", shelfId });
+    expect(() => create(env, 2)).toThrow(/书架已删除/);
+    expect(view(env).folders).toEqual({});
+  });
+
+  it("merges concurrent shelf folder fields, assignment registers, and permanent tombstones", () => {
+    const common = create(create(start(), 1), 2);
+    let left = apply(common, { type: "renameFolder", shelfId, folderId: uuid(2), name: "Renamed" });
+    let right = apply({ ...common, deviceId: uuid(101) }, { type: "moveFolder", shelfId, folderId: uuid(2), parentId: uuid(1) });
+    left = apply(left, { type: "deleteFolder", shelfId, folderId: uuid(2) });
+    right = apply(right, { type: "moveBooks", shelfId, contentHashes: [hash], folderId: uuid(2) });
+    const merged = mergeOrganization(left.state, right.state);
+    expect(merged).toEqual(mergeOrganization(right.state, left.state));
+    expect(mergeOrganization(merged, common.state)).toEqual(merged);
+    const tree = organizationForCustomShelf(merged, shelfId);
+    expect(tree.folders[uuid(2)]).toMatchObject({ name: { value: "Renamed" }, parentId: { value: uuid(1) }, deleted: { counter: left.counter } });
+    expect(effectiveFolderId(tree, hash)).toBe(uuid(1));
+    const newer = apply({ ...right, state: merged }, { type: "moveBooks", shelfId, contentHashes: [hash], folderId: null });
+    expect(mergeOrganization(newer.state, merged)).toEqual(newer.state);
+    expect(nextStamp({ ...left, state: newer.state, counter: 0 }).counter).toBe(newer.counter + 1);
+    expect(maxObservedCounter(merged)).toBe(right.counter);
+  });
+
+  it("keeps the legacy v3 shape and validates new maps instead of silently dropping malformed data", () => {
+    const legacy = start().state;
+    const shelf = legacy.shelves![shelfId];
+    const withFields = (fields: object) => ({ ...legacy, shelves: { [shelfId]: { ...shelf, ...fields } } });
+    expect(validateOrganization(legacy)).toEqual(legacy);
+    expect(validateOrganization(withFields({ folders: {}, bookFolders: {} }))).toEqual(legacy);
+    for (const fields of [
+      { folders: null }, { folders: [] }, { folders: { bad: {} } }, { folders: { [uuid(1)]: { name: shelf.name, parentId: null } } },
+      { bookFolders: null }, { bookFolders: [] }, { bookFolders: { bad: { value: null, stamp: shelf.name.stamp } } },
+      { bookFolders: { [hash]: null } }, { bookFolders: { [hash]: { stamp: shelf.name.stamp } } },
+      { bookFolders: { [hash]: { value: "not-a-uuid", stamp: shelf.name.stamp } } },
+      { bookFolders: { [hash]: { value: null, stamp: { ...shelf.name.stamp, counter: 0 } } } },
+    ]) expect(() => validateOrganization(withFields(fields))).toThrow();
+  });
+});
