@@ -162,9 +162,21 @@ export class ReaderViewportSnapshot {
     const { left, top, width, height } = box;
     const win = doc.defaultView;
     const dpr = win?.devicePixelRatio || 1;
-    const viewportWidth = win?.innerWidth, viewportHeight = win?.innerHeight;
-    if (!(width > 0 && height > 0) || left < -0.5 || top < -0.5 ||
-        left + width > (viewportWidth ?? Infinity) + 0.5 || top + height > (viewportHeight ?? Infinity) + 0.5) return;
+    // Fractional-DPR Chromium/WebView (e.g. 2560px @ dpr=2.125 -> 1204.7059 CSS px)
+    // truncates window.innerWidth/innerHeight to integers while getBoundingClientRect()
+    // reports the true sub-pixel layout box; prefer documentElement's box when larger so
+    // full-bleed iframes are not rejected and native crop scaling stays sub-pixel exact.
+    const rootBox = doc.documentElement?.getBoundingClientRect?.();
+    const rawViewportWidth = win?.innerWidth;
+    const rawViewportHeight = win?.innerHeight;
+    const viewportWidth = rawViewportWidth !== undefined
+      ? Math.max(rawViewportWidth, rootBox && rootBox.width > 0 ? rootBox.width : 0)
+      : (rootBox && rootBox.width > 0 ? rootBox.width : undefined);
+    const viewportHeight = rawViewportHeight !== undefined
+      ? Math.max(rawViewportHeight, rootBox && rootBox.height > 0 ? rootBox.height : 0)
+      : (rootBox && rootBox.height > 0 ? rootBox.height : undefined);
+    if (!(width > 0 && height > 0) || left < -1 || top < -1 ||
+        left + width > (viewportWidth ?? Infinity) + 1.5 || top + height > (viewportHeight ?? Infinity) + 1.5) return;
     const scope = [layoutKey(), this.generation, left, top, width, height, dpr, viewportWidth, viewportHeight].join(":");
     if (this.scope && this.scope !== scope) this.renderer?.clearPageTextures();
     this.scope = scope;
@@ -174,7 +186,11 @@ export class ReaderViewportSnapshot {
       offset = snap.snapLeft;
       if (!this.pending && this.renderer?.usePageTexture(`${scope}:${offset}`)) return;
     }
-    const rect = { left: Math.max(0, left), top: Math.max(0, top), width, height, viewportWidth, viewportHeight };
+    const rectLeft = Math.max(0, left);
+    const rectTop = Math.max(0, top);
+    const rectWidth = viewportWidth !== undefined ? Math.min(width, Math.max(1, viewportWidth - rectLeft)) : width;
+    const rectHeight = viewportHeight !== undefined ? Math.min(height, Math.max(1, viewportHeight - rectTop)) : height;
+    const rect = { left: rectLeft, top: rectTop, width: rectWidth, height: rectHeight, viewportWidth, viewportHeight };
     return { rect, dpr, key: `${scope}:${offset}` };
   }
 

@@ -687,8 +687,9 @@ export class SidebarMotionController {
 
     const plans: CardFlipPlan[] = [];
     const lastIdx = curve.length - 1;
-    for (const { node, prevRect, afterRect, dx, dy, sizeChanged, isCrossRow } of candidates) {
-      const softSettle = heavyReflow && isCrossRow;
+    for (const { node, prevRect, afterRect, dx, dy, visualDx, sizeChanged, isCrossRow } of candidates) {
+      const cardW = Math.max(afterRect.width, prevRect.width, 1);
+      const softSettle = heavyReflow && (isCrossRow || Math.abs(visualDx) > cardW * 1.1);
       if (!softSettle && Math.hypot(dx, dy) < 1 && !sizeChanged) continue;
       const startDx = softSettle ? clamp(dx, -SOFT_SETTLE_MAX_DX_PX, SOFT_SETTLE_MAX_DX_PX) : dx;
       const startDy = softSettle ? clamp(dy, -SOFT_SETTLE_MAX_DY_PX, SOFT_SETTLE_MAX_DY_PX) : dy;

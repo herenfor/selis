@@ -1117,4 +1117,34 @@ describe("CurlPageMotion", () => {
       await dom.dispose();
     }
   });
+
+  it("captures and renders WebGL2 curl on fractional-DPR displays where getBoundingClientRect exceeds integer innerHeight/innerWidth", async () => {
+    // Reproduces Samsung Galaxy Tab S9 (1600x2560 @ dpr=2.125): 2560/2.125 = 1204.7059 CSS px
+    // while Chromium WebView truncates window.innerHeight to 1204.
+    const f = fixture();
+    const view = f.document.defaultView as { devicePixelRatio: number; innerWidth: number; innerHeight: number };
+    view.devicePixelRatio = 2.125;
+    view.innerWidth = 752;
+    view.innerHeight = 1204;
+    f.rect.left = 0;
+    f.rect.top = 0;
+    f.rect.width = 752.9412;
+    f.rect.height = 1204.7059;
+    f.document.documentElement.getBoundingClientRect = () => ({
+      left: 0, top: 0, width: 752.9412, height: 1204.7059,
+    } as DOMRect);
+
+    await f.warm();
+    expect(f.snapshotProvider).toHaveBeenCalledTimes(1);
+    const [req] = f.snapshotProvider.mock.calls[0];
+    expect(req.rect.viewportWidth).toBeCloseTo(752.9412, 3);
+    expect(req.rect.viewportHeight).toBeCloseTo(1204.7059, 3);
+    expect(req.rect.height).toBeCloseTo(1204.7059, 3);
+
+    expect(f.session.turn(1, 1).kind).toBe("moving");
+    await vi.advanceTimersByTimeAsync(16);
+    expect(f.canvas()).not.toBeNull();
+    expect(f.leaf()).toBeNull();
+    f.session.dispose();
+  });
 });
