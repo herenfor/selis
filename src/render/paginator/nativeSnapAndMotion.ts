@@ -478,13 +478,16 @@ export function haltPageMotion(host: NativeSnapAndMotionHost): void {
     return;
   }
   const sample = motion.session.halt();
-  const position = sample?.position ?? motion.driver.read().position;
+  const rawPosition = sample?.position ?? motion.driver.read().position;
+  const offsets = host.nativeSnapOffsets();
+  const snapped = readSnapPosition(offsets, rawPosition);
+  const position = snapped ? offsets[snapped.page] : rawPosition;
   motion.driver.settleTo(position);
   host.syncExpectedPagedScroll();
   host.pageMotionPendingChapter = null;
   if (host.pageMotionLivePage !== null) host.adoptedPageUncommitted = true;
   host.pageMotionLivePage = null;
-  host.metrics.currentPage = readSnapPosition(host.nativeSnapOffsets(), position)?.page ?? host.metrics.currentPage;
+  host.metrics.currentPage = snapped?.page ?? host.metrics.currentPage;
   host.syncPageBackgroundSafe();
 }
 

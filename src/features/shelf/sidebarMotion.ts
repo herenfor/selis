@@ -724,10 +724,12 @@ export class SidebarMotionController {
     };
 
     const cancelSnapBack = () => {
+      if (!snapBackAnims.length) return;
       for (const anim of snapBackAnims) {
         try { anim.cancel(); } catch { /* noop */ }
       }
       snapBackAnims = [];
+      restoreDragStyles();
     };
 
     const resetGesture = () => {
@@ -998,6 +1000,11 @@ export class SidebarMotionController {
 
     this.edgeSwipeCleanups.add(detach);
     return detach;
+  }
+
+  /** React StrictMode 重新挂载时恢复控制器可用状态。 */
+  revive(): void {
+    this.disposed = false;
   }
 
   /** 清理全部在途动画、样式覆盖、空闲预热与手势监听。 */

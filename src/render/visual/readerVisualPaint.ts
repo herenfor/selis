@@ -399,6 +399,7 @@ function applyGroupPreferences(
   group.preferences = preferences;
   group.compareOriginal = compareOriginal;
   group.effectiveDegraded = degraded;
+  group.overlayHost.setAttribute("data-visual-degraded", degraded ? "true" : "false");
 
   const active = preferences.enabled && !compareOriginal;
   const colorAssistMatrix = active ? activeColorAssistMatrix(preferences) : null;

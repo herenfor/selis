@@ -74,6 +74,7 @@ export class ReaderViewportSnapshot {
   private readonly provider: SnapshotProvider | undefined;
   private readonly listeners = new AbortController();
   private readonly observer?: MutationObserver;
+  private readonly visualHost: Element | null = null;
   private readonly resize?: ResizeObserver;
   private timer?: ReturnType<typeof setTimeout>;
   private pending?: AbortController;
@@ -116,7 +117,9 @@ export class ReaderViewportSnapshot {
       this.resize.observe(viewer);
     }
     if (typeof MutationObserver !== "undefined") {
-      this.observer = new MutationObserver(this.invalidate);
+      this.observer = new MutationObserver(records => {
+        if (this.hasRelevantMutation(records)) this.invalidate();
+      });
       const paint = { attributes: true, childList: true, characterData: true, subtree: true };
       if (doc.head) this.observer.observe(doc.head, paint);
       this.observer.observe(viewer, paint);
@@ -127,7 +130,8 @@ export class ReaderViewportSnapshot {
         "data-overlay-input", "data-chapter-seam", "data-turn-exit", "data-turn-enter",
       ] });
       // The SVG filter can change without changing its URL on the iframe.
-      const visual = stage?.querySelector(".reader-visual-overlay-host");
+      const visual = stage?.querySelector(".reader-visual-overlay-host") ?? null;
+      this.visualHost = visual;
       if (visual) this.observer.observe(visual, paint);
       const app = iframe.closest(".app");
       if (app) this.observer.observe(app, { childList: true, attributes: true, attributeFilter: [
@@ -233,11 +237,28 @@ export class ReaderViewportSnapshot {
     this.cancel();
   }
 
+  private hasRelevantMutation(records: readonly MutationRecord[]): boolean {
+    if (!records.length) return false;
+    const { iframe } = this.options;
+    const visual = this.visualHost;
+    const visualDegraded = visual?.getAttribute("data-visual-degraded") === "true";
+    for (const record of records) {
+      if (record.type === "attributes" && record.attributeName === "data-reader-cursor-idle") continue;
+      if (record.type === "attributes" && record.attributeName === "data-visual-degraded") continue;
+      if (visualDegraded) {
+        if (visual && (record.target === visual || visual.contains(record.target))) continue;
+        if (record.target === iframe && record.type === "attributes" && record.attributeName === "style") continue;
+      }
+      return true;
+    }
+    return false;
+  }
+
   take(): WarmSheet | undefined {
     const key = this.ready;
     this.pause();
     // A setting and a turn may arrive in the same task, before the observer fires.
-    if (!key || this.observer?.takeRecords().length || !this.canvas || !this.renderer) return;
+    if (!key || this.hasRelevantMutation(this.observer?.takeRecords() ?? []) || !this.canvas || !this.renderer) return;
     const viewport = this.viewport();
     if (!viewport || key !== viewport.key) return;
     return { canvas: this.canvas, renderer: this.renderer, aspect: viewport.rect.height / viewport.rect.width };

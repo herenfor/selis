@@ -142,7 +142,10 @@ export function ShelfView(props: ShelfViewProps) {
       pending.prevRects,
     );
   }, [sidebarOpen, isDrawer, compact, sidebarMotion]);
-  useEffect(() => () => sidebarMotion.dispose(), [sidebarMotion]);
+  useEffect(() => {
+    sidebarMotion.revive();
+    return () => sidebarMotion.dispose();
+  }, [sidebarMotion]);
 
   const organization = useMemo(() => props.organization ?? emptyOrganization(), [props.organization]);
   const [internalScope, setInternalScope] = useState<ShelfScope>(props.scope ?? { type: "root" });

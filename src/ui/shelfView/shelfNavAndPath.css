@@ -1,7 +1,7 @@
 /* Level 3: 正交无框纯文本工具行（桌面 6 状态底线滑移 + 手机 M1-B 轻盈贴字与暖纸下拉） */
+/* 不建低 z-index 层叠上下文，避免内部弹出菜单被书卡 .shelf-card-actions-wrap (z-index: 6) 穿透。 */
 .shelf-nav-rail {
   position: relative;
-  z-index: 6;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -578,10 +578,9 @@
 .shelf-folder-tree-caret.expanded .shelf-svg-icon { transform: rotate(0deg); }
 .shelf-folder-tree-gap { flex: none; width: 24px; }
 
-/* 路径栏独占一行，温润哑光纸面层 */
+/* 路径栏独占一行，温润哑光纸面层（不建低 z-index 层叠上下文，保证操作菜单浮于卡片之上） */
 .shelf-folder-path-bar {
   position: relative;
-  z-index: 5;
   min-width: 0;
   max-width: 100%;
   display: flex;

@@ -63,7 +63,9 @@
   pointer-events: none;
 }
 
-/* Shelf surface transparency + crisp frosted chrome when a theme background is active. */
+/* Shelf surface transparency + crisp matte chrome when a theme background is active. */
+.app[data-shelf-bg-media="true"] .shelf-shell,
+.shelf-stack[data-shelf-bg-media="true"] .shelf-shell,
 .app[data-shelf-bg-media="true"] .shelf-view:not(.view-spatial),
 .app[data-shelf-bg-media="true"] .shelf-view:not(.view-spatial) .shelf-content,
 .app[data-shelf-bg-media="true"] .shelf-view:not(.view-spatial) .shelf-zen-scroll,
@@ -81,9 +83,9 @@
 .shelf-stack[data-shelf-bg-media="true"] .shelf-view:not(.view-spatial) .shelf-zen-header,
 .shelf-stack[data-shelf-bg-media="true"] .shelf-view:not(.view-spatial) .shelf-toolbar,
 .shelf-stack[data-shelf-bg-media="true"] .shelf-view:not(.view-spatial) .shelf-mobile-header {
-  background: color-mix(in srgb, var(--bg) 74%, transparent);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  background: color-mix(in srgb, var(--bg) 90%, transparent);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 
 /* Grid mode card info backdrop: user-tunable 0–100% opacity (#78). */
