@@ -1,12 +1,21 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ShelfDragOverlay, useShelfDragController } from "../features/shelf";
 import { ShelfVerticalScrollbar } from "../features/shelf/ShelfVerticalScrollbar";
+import {
+  readShelfSidebarOpen,
+  readShelfStyleMode,
+  subscribeShelfStyleMode,
+  writeShelfSidebarOpen,
+  type ShelfStyleMode,
+} from "../features/shelf/shelfStylePreference";
+import { SidebarMotionController, captureVisibleBookRects } from "../features/shelf/sidebarMotion";
 import { useCustomShelves } from "../features/shelf/useCustomShelves";
 import { safeLocalStorage } from "../platform/safeLocalStorage";
+import { useAppUpdateDot } from "./appUpdate/appUpdateStore";
 import { cloudBookDownloadBusy, useCloudBookDownload } from "./cloudSync/cloudBookDownloadStore";
 import { subscribeOpenCloudSyncSettings } from "./cloudSync/cloudBookTransferBus";
 import { cloudBookUploadBusy, useCloudBookUpload } from "./cloudSync/cloudBookUploadStore";
-import { useCloudSync } from "./cloudSync/cloudSyncStore";
+import { useCloudSync, useCloudSyncAttention } from "./cloudSync/cloudSyncStore";
 import { emptyOrganization, isFavorite, type ShelfScope } from "./libraryOrganization";
 import { ShelfLetterSlip } from "./readingLetter/ShelfLetterSlip";
 import type { ShelfEntry } from "./shelf";
@@ -23,6 +32,7 @@ import { ShelfContentStage } from "./shelfView/ShelfContentStage";
 import { ShelfNavAndPathRail, type RailMenu } from "./shelfView/ShelfNavAndPathRail";
 import { ShelfOverlays, type ShelfDialog } from "./shelfView/ShelfOverlays";
 import { ShelfResumeStage } from "./shelfView/ShelfResumeStage";
+import { ShelfSidebar } from "./shelfView/ShelfSidebar";
 import { ShelfTopHeader } from "./shelfView/ShelfTopHeader";
 import { parseStoredShelfViewMode, type ShelfDensity, type ShelfStatusTab, type ShelfViewMode, type ShelfViewProps } from "./shelfView/types";
 import { useShelfActionMenu } from "./shelfView/useShelfActionMenu";
@@ -42,14 +52,98 @@ export type { ShelfMenuOpener, ShelfMenuTarget } from "./shelfView/menuTarget";
 export type { ShelfSwitchProps } from "./shelfView/chrome";
 export { measureShelfGridGeometry, measureShelfListGeometry, ShelfTableScroller } from "./shelfView/geometry";
 
+const NARROW_SIDEBAR_QUERY = "(max-width: 959px)";
+
+function readNarrowSidebarViewport(): boolean {
+  if (typeof window === "undefined") return false;
+  const mql = typeof window.matchMedia === "function" ? window.matchMedia(NARROW_SIDEBAR_QUERY) : null;
+  if (mql && mql.matches) return true;
+  const width = window.innerWidth;
+  return Number.isFinite(width) && width > 0 && width < 960;
+}
+
 export function ShelfView(props: ShelfViewProps) {
   const { entries, sessionMemory, onScopeChange, onApplyOrganization, onExportBooks, onOpen,
     onImportContextChange, onSearchModeChange, readerTabs, busy } = props;
+  const shellRef = useRef<HTMLDivElement>(null);
   const shelfViewRef = useRef<HTMLDivElement>(null);
+  const sidebarRef = useRef<HTMLElement>(null);
+  const scrimRef = useRef<HTMLDivElement>(null);
+  const sidebarToggleRef = useRef<HTMLButtonElement>(null);
   const provider = props.thumbnailProvider ?? legacyThumbnailProvider;
   const compact = !!props.compact;
   const [coarsePointer] = useState(() => window.matchMedia?.("(pointer: coarse)")?.matches === true);
   const [initialShelfInput] = useState(() => window.matchMedia?.("(hover: none)")?.matches ? "touch" : undefined);
+  const [shelfStyle, setShelfStyle] = useState<ShelfStyleMode>(readShelfStyleMode);
+  useEffect(() => subscribeShelfStyleMode(setShelfStyle), []);
+
+  const [narrowViewport, setNarrowViewport] = useState<boolean>(readNarrowSidebarViewport);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const sync = () => setNarrowViewport(readNarrowSidebarViewport());
+    sync();
+    const mql = typeof window.matchMedia === "function" ? window.matchMedia(NARROW_SIDEBAR_QUERY) : null;
+    mql?.addEventListener?.("change", sync);
+    window.addEventListener("resize", sync, { passive: true });
+    return () => {
+      mql?.removeEventListener?.("change", sync);
+      window.removeEventListener("resize", sync);
+    };
+  }, []);
+
+  const isDrawer = !compact && narrowViewport;
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => (
+    compact || readNarrowSidebarViewport() ? false : readShelfSidebarOpen()
+  ));
+  const sidebarOpenRef = useRef(sidebarOpen);
+  sidebarOpenRef.current = sidebarOpen;
+  const prevDrawerRef = useRef(isDrawer);
+  useEffect(() => {
+    if (compact) {
+      prevDrawerRef.current = false;
+      setSidebarOpen(false);
+      return;
+    }
+    if (prevDrawerRef.current === isDrawer) return;
+    prevDrawerRef.current = isDrawer;
+    setSidebarOpen(isDrawer ? false : readShelfSidebarOpen());
+  }, [compact, isDrawer]);
+
+  const [sidebarMotion] = useState(() => new SidebarMotionController());
+  const pendingSidebarAnimRef = useRef<{ opening: boolean; prevRects: Map<string, DOMRect> } | null>(null);
+  const setSidebarOpenAnimated = useCallback((next: boolean) => {
+    if (compact || sidebarOpenRef.current === next) return;
+    const prevRects = !isDrawer ? captureVisibleBookRects(shelfViewRef.current) : new Map<string, DOMRect>();
+    pendingSidebarAnimRef.current = { opening: next, prevRects };
+    if (!isDrawer) writeShelfSidebarOpen(next);
+    setSidebarOpen(next);
+  }, [compact, isDrawer]);
+  const toggleSidebar = useCallback(() => {
+    setSidebarOpenAnimated(!sidebarOpenRef.current);
+  }, [setSidebarOpenAnimated]);
+  const closeDrawer = useCallback(() => {
+    setSidebarOpenAnimated(false);
+  }, [setSidebarOpenAnimated]);
+
+  useLayoutEffect(() => {
+    const pending = pendingSidebarAnimRef.current;
+    if (!pending || compact) return;
+    pendingSidebarAnimRef.current = null;
+    sidebarMotion.animateToggle(
+      pending.opening,
+      {
+        sidebar: sidebarRef.current,
+        main: shelfViewRef.current,
+        toggleBtn: sidebarToggleRef.current,
+        scrim: scrimRef.current,
+        scrollContainer: shelfViewRef.current,
+        isDrawer,
+      },
+      pending.prevRects,
+    );
+  }, [sidebarOpen, isDrawer, compact, sidebarMotion]);
+  useEffect(() => () => sidebarMotion.dispose(), [sidebarMotion]);
+
   const organization = useMemo(() => props.organization ?? emptyOrganization(), [props.organization]);
   const [internalScope, setInternalScope] = useState<ShelfScope>(props.scope ?? { type: "root" });
   const scope = props.scope ?? internalScope;
@@ -143,6 +237,9 @@ export function ShelfView(props: ShelfViewProps) {
   }, [applyFavorite, organization]);
 
   const cloud = useCloudSync();
+  const appUpdateDot = useAppUpdateDot();
+  const syncAttention = useCloudSyncAttention();
+  const settingsAttention = appUpdateDot || syncAttention;
   const upload = useCloudBookUpload();
   const download = useCloudBookDownload();
   const cloudPanelOpen = props.cloudUpload && ((upload.panel.kind !== "closed" && !upload.collapsed)
@@ -267,6 +364,44 @@ export function ShelfView(props: ShelfViewProps) {
     || railMenu || cloudPanelOpen || dialog || custom.customShelfDialog);
   const warmup = useShelfWarmup(shelfViewRef, interactionBusy, blocked, settingsOpen, Boolean(props.touchUi || coarsePointer));
 
+  const sidebarWarmedRef = useRef(false);
+  useEffect(() => {
+    if (compact || !warmup.ready || sidebarWarmedRef.current) return;
+    const run = () => {
+      if (sidebarWarmedRef.current) return;
+      sidebarWarmedRef.current = true;
+      sidebarMotion.warmup(sidebarRef.current);
+    };
+    warmup.shelfIdleGate.scheduleWhenIdle("shelf-sidebar-warmup", run, { delayMs: 80, busyRetryMs: 120 });
+    return () => warmup.shelfIdleGate.cancel("shelf-sidebar-warmup");
+  }, [compact, warmup.ready, warmup.shelfIdleGate, sidebarMotion]);
+
+  const isDrawerRef = useRef(isDrawer);
+  isDrawerRef.current = isDrawer;
+  const showSidebar = !compact && !spatial;
+  const showSidebarRef = useRef(showSidebar);
+  showSidebarRef.current = showSidebar;
+  const interactionBusyRef = useRef(interactionBusy);
+  interactionBusyRef.current = interactionBusy;
+  useEffect(() => {
+    const host = shellRef.current;
+    if (compact || !host) return;
+    return sidebarMotion.attachEdgeSwipe(host, {
+      enabled: () => showSidebarRef.current && isDrawerRef.current && !interactionBusyRef.current,
+      isOpen: () => sidebarOpenRef.current,
+      getSidebar: () => sidebarRef.current,
+      getScrim: () => scrimRef.current,
+      onSetOpen: next => {
+        setSidebarOpenAnimated(next);
+      },
+    });
+  }, [compact, sidebarMotion, setSidebarOpenAnimated]);
+
+  const toggleFilter = useCallback(() => {
+    setBodySearchOpen(false);
+    setFilterOpen(open => !open);
+  }, []);
+
   function noteShelfInput(pointerType: string) {
     const view = shelfViewRef.current;
     const input = pointerType === "touch" ? "touch" : "pointer";
@@ -281,73 +416,186 @@ export function ShelfView(props: ShelfViewProps) {
     return readerTabs.full && !readerTabs.openIds.has(id) ? "" : id;
   }
   const tabPick = readerTabs?.pick;
+  const shellClasses = [
+    "shelf-shell",
+    compact ? "is-compact" : showSidebar ? "has-sidebar" : "is-spatial",
+    showSidebar && sidebarOpen && !isDrawer ? "is-sidebar-open" : "",
+    showSidebar && isDrawer ? "is-sidebar-drawer" : "",
+    busy ? "is-busy" : "",
+  ].filter(Boolean).join(" ");
+
   return (
-    <>
-      <div ref={shelfViewRef}
-        className={`shelf-view density-${density}${tabPick ? " is-tab-pick" : ""}${selectionMode ? " selection-mode" : ""} view-${viewMode}${busy ? " busy" : ""}${props.importActive ? " import-active" : ""}`}
-      data-status-tab={statusTab} data-dragging={draggedEntry !== null || props.externalDropFolderId != null ? "true" : undefined}
-      aria-busy={busy || props.importActive} data-input={initialShelfInput}
-      onPointerDownCapture={e => noteShelfInput(e.pointerType)} onPointerMove={e => { if (e.pointerType === "mouse") noteShelfInput("mouse"); }}
-      onClickCapture={e => {
-        if (!(e.ctrlKey || e.metaKey)) return;
-        const id = newTabTarget(e.target);
-        if (id === null) return;
-        e.preventDefault();
-        e.stopPropagation();
-        if (id) readerTabs?.onOpenInNewTab(id);
-      }}
-      onMouseDown={e => { if (e.button === 1 && newTabTarget(e.target) !== null) e.preventDefault(); }}
-      onAuxClick={e => {
-        if (e.button !== 1) return;
-        const id = newTabTarget(e.target);
-        if (id === null) return;
-        e.preventDefault();
-        if (id) readerTabs?.onOpenInNewTab(id);
-      }}>
-      <ShelfTopHeader shelf={props} data={data} selection={selection} custom={custom} isPrivateSpace={isPrivateSpace}
-        coarsePointer={coarsePointer} cloudTransferRunning={cloudTransferRunning} menuButtonRef={menuButtonRef}
-        filterButtonRef={filterButtonRef} filterOpen={filterOpen} settingsOpen={settingsOpen} bodySearchOpen={bodySearchOpen}
-        setBodySearchOpen={setBodySearchOpen} toggleFilter={() => { setBodySearchOpen(false); setFilterOpen(open => !open); }}
-        openSettings={openSettings} importHere={importHere} onViewModeChange={changeView} />
-      {tabPick && <ShelfTabPickBar pick={tabPick} max={readerTabs.max} openIds={readerTabs.openIds} />}
-      <ShelfSettingsPage {...settings} />
-      {props.settingsBackup?.dialog}
-      <ShelfWarmupPortals warming={warmup.warming} settings={settings} filter={filter} menuOpen={actions.open} />
-      <ShelfFilterPanel {...filter} />
-      {bodySearch && compact && <ShelfBodySearchPage open={props.searchMode === "body" && bodySearchOpen} body={bodySearch}
-        busy={busy} onClose={leaveBodySearch} onManageIndex={() => openSettings("storage")} />}
-      {!spatial && <ShelfResumeStage compact={compact} entries={entries} provider={provider} busy={busy}
-        warmReady={warmup.ready} idleGate={warmup.shelfIdleGate} onOpen={handleOpenBook} />}
-      {props.libraryServices && props.readingLetterSlip && <ShelfLetterSlip {...props.readingLetterSlip} />}
-      <ShelfNavAndPathRail data={data} custom={custom} busy={busy} compact={compact} entryCount={entries.length}
-        importActive={props.importActive} density={density} setDensity={setDensity} setScope={setScope}
-        menu={railMenu} setMenu={setRailMenu} showDialog={setDialog} importHere={importHere} exportFolder={exportFolder}
-        bookExportDisabled={bookExportDisabled} dragging={!!draggedEntry} dropTarget={dropTarget} setSpatialToolsHost={setSpatialToolsHost} />
-      <ShelfFilterSummary filters={filters} facets={filterFacets} compact={compact} onFiltersChange={setFilters} />
-      <ShelfContentStage shelf={props} data={data} custom={custom} selection={selection} provider={provider}
-        shelfViewRef={shelfViewRef} virtualizer={virtualizer} draggedEntry={draggedEntry} dropTarget={dropTarget}
-        openMenuKey={actions.openMenuKey} requestMenu={actions.requestMenu} onLongPress={handleBookLongPress}
-        onOpen={handleOpenBook} onOpenFolder={handleOpenFolder} onToggleFavorite={toggleFavorite} spatialToolsHost={spatialToolsHost}
-        blocked={interactionBusy} exitSpatial={() => changeView("grid")} setScope={setScope} showDialog={setDialog}
-        importHere={importHere} cloudTransferRunning={cloudTransferRunning} cloudOnlyCount={connected ? cloud.status?.cloudOnlyBookCount ?? 0 : 0}
-        openSync={() => openSettings("sync")} />
-      <ShelfOverlays shelf={props} data={data} custom={custom} selection={selection} dialog={dialog} setDialog={setDialog}
-        provider={provider} setScope={setScope} />
-      <ShelfDragOverlay draggedEntry={draggedEntry} dropTarget={dropTarget} ghostRef={ghostRef} coarsePointer={coarsePointer}
-        showFolderStrip={scope.type === "root"} currentFolderId={folderId ?? null} parentFolder={data.currentFolderPath.at(-2) ?? null}
-        activeFolders={data.activeFolders} thumbnailProvider={provider} />
-      {(selectionMode || selection.dockClosing) && <ShelfBatchDock shelf={props} selection={selection} showDialog={setDialog} cloudTransferRunning={cloudTransferRunning}
-        applyFavorite={applyFavorite} addToShelf={data.canOrganize && !isPrivateSpace && custom.manualCustomShelves.length
-          ? bookHashes => custom.setCustomShelfDialog({ mode: "add", bookHashes }) : undefined} />}
-      {actions.portal}
+    <div ref={shellRef} className={shellClasses}>
+      {showSidebar && (
+        <ShelfSidebar
+          open={sidebarOpen}
+          drawer={isDrawer}
+          sidebarRef={sidebarRef}
+          scrimRef={scrimRef}
+          onCloseDrawer={closeDrawer}
+          data={data}
+          custom={custom}
+          shelfSwitch={props.shelfSwitch}
+          libraryCount={entries.length}
+          isPrivateSpace={isPrivateSpace}
+          busy={busy}
+          dragging={!!draggedEntry}
+          dropTarget={dropTarget}
+          setScope={setScope}
+          showDialog={setDialog}
+          openSettings={() => openSettings()}
+          settingsAttention={settingsAttention}
+        />
+      )}
+      <div
+        ref={shelfViewRef}
+        className={`shelf-view shelf-main-column shelf-style-${shelfStyle} density-${density}${tabPick ? " is-tab-pick" : ""}${selectionMode ? " selection-mode" : ""} view-${viewMode}${busy ? " busy" : ""}${props.importActive ? " import-active" : ""}`}
+        data-status-tab={statusTab}
+        data-dragging={draggedEntry !== null || props.externalDropFolderId != null ? "true" : undefined}
+        aria-busy={busy || props.importActive}
+        data-input={initialShelfInput}
+        onPointerDownCapture={e => noteShelfInput(e.pointerType)}
+        onPointerMove={e => { if (e.pointerType === "mouse") noteShelfInput("mouse"); }}
+        onClickCapture={e => {
+          if (!(e.ctrlKey || e.metaKey)) return;
+          const id = newTabTarget(e.target);
+          if (id === null) return;
+          e.preventDefault();
+          e.stopPropagation();
+          if (id) readerTabs?.onOpenInNewTab(id);
+        }}
+        onMouseDown={e => { if (e.button === 1 && newTabTarget(e.target) !== null) e.preventDefault(); }}
+        onAuxClick={e => {
+          if (e.button !== 1) return;
+          const id = newTabTarget(e.target);
+          if (id === null) return;
+          e.preventDefault();
+          if (id) readerTabs?.onOpenInNewTab(id);
+        }}
+      >
+        <ShelfTopHeader
+          shelf={props}
+          data={data}
+          selection={selection}
+          custom={custom}
+          isPrivateSpace={isPrivateSpace}
+          coarsePointer={coarsePointer}
+          cloudTransferRunning={cloudTransferRunning}
+          menuButtonRef={menuButtonRef}
+          sidebarToggleRef={sidebarToggleRef}
+          sidebarAvailable={showSidebar}
+          sidebarOpen={showSidebar && sidebarOpen}
+          isDrawer={isDrawer}
+          onToggleSidebar={toggleSidebar}
+          settingsOpen={settingsOpen}
+          bodySearchOpen={bodySearchOpen}
+          setBodySearchOpen={setBodySearchOpen}
+          openSettings={openSettings}
+          importHere={importHere}
+        />
+        {tabPick && <ShelfTabPickBar pick={tabPick} max={readerTabs.max} openIds={readerTabs.openIds} />}
+        <ShelfSettingsPage {...settings} />
+        {props.settingsBackup?.dialog}
+        <ShelfWarmupPortals warming={warmup.warming} settings={settings} filter={filter} menuOpen={actions.open} />
+        <ShelfFilterPanel {...filter} />
+        {bodySearch && compact && <ShelfBodySearchPage open={props.searchMode === "body" && bodySearchOpen} body={bodySearch}
+          busy={busy} onClose={leaveBodySearch} onManageIndex={() => openSettings("storage")} />}
+        {!spatial && <ShelfResumeStage compact={compact} entries={entries} provider={provider} busy={busy}
+          warmReady={warmup.ready} idleGate={warmup.shelfIdleGate} onOpen={handleOpenBook} />}
+        {props.libraryServices && props.readingLetterSlip && <ShelfLetterSlip {...props.readingLetterSlip} />}
+        <ShelfNavAndPathRail
+          data={data}
+          custom={custom}
+          busy={busy}
+          compact={compact}
+          entryCount={entries.length}
+          importActive={props.importActive}
+          viewMode={viewMode}
+          onViewModeChange={changeView}
+          density={density}
+          setDensity={setDensity}
+          setScope={setScope}
+          menu={railMenu}
+          setMenu={setRailMenu}
+          showDialog={setDialog}
+          importHere={importHere}
+          exportFolder={exportFolder}
+          bookExportDisabled={bookExportDisabled}
+          dragging={!!draggedEntry}
+          dropTarget={dropTarget}
+          filterButtonRef={filterButtonRef}
+          filterOpen={filterOpen}
+          toggleFilter={toggleFilter}
+          setSpatialToolsHost={setSpatialToolsHost}
+        />
+        <ShelfFilterSummary filters={filters} facets={filterFacets} compact={compact} onFiltersChange={setFilters} />
+        <ShelfContentStage
+          shelf={props}
+          data={data}
+          custom={custom}
+          selection={selection}
+          provider={provider}
+          shelfViewRef={shelfViewRef}
+          virtualizer={virtualizer}
+          draggedEntry={draggedEntry}
+          dropTarget={dropTarget}
+          openMenuKey={actions.openMenuKey}
+          requestMenu={actions.requestMenu}
+          onLongPress={handleBookLongPress}
+          onOpen={handleOpenBook}
+          onOpenFolder={handleOpenFolder}
+          onToggleFavorite={toggleFavorite}
+          spatialToolsHost={spatialToolsHost}
+          blocked={interactionBusy}
+          exitSpatial={() => changeView("grid")}
+          setScope={setScope}
+          showDialog={setDialog}
+          importHere={importHere}
+          cloudTransferRunning={cloudTransferRunning}
+          cloudOnlyCount={connected ? cloud.status?.cloudOnlyBookCount ?? 0 : 0}
+          openSync={() => openSettings("sync")}
+        />
+        <ShelfOverlays
+          shelf={props}
+          data={data}
+          custom={custom}
+          selection={selection}
+          dialog={dialog}
+          setDialog={setDialog}
+          provider={provider}
+          setScope={setScope}
+        />
+        <ShelfDragOverlay
+          draggedEntry={draggedEntry}
+          dropTarget={dropTarget}
+          ghostRef={ghostRef}
+          coarsePointer={coarsePointer}
+          showFolderStrip={scope.type === "root"}
+          currentFolderId={folderId ?? null}
+          parentFolder={data.currentFolderPath.at(-2) ?? null}
+          activeFolders={data.activeFolders}
+          thumbnailProvider={provider}
+        />
+        {(selectionMode || selection.dockClosing) && (
+          <ShelfBatchDock
+            shelf={props}
+            selection={selection}
+            showDialog={setDialog}
+            cloudTransferRunning={cloudTransferRunning}
+            applyFavorite={applyFavorite}
+            addToShelf={data.canOrganize && !isPrivateSpace && custom.manualCustomShelves.length
+              ? bookHashes => custom.setCustomShelfDialog({ mode: "add", bookHashes }) : undefined}
+          />
+        )}
+        {actions.portal}
       </div>
       {!props.touchUi && !coarsePointer && !spatial && (
         <ShelfVerticalScrollbar
           containerRef={shelfViewRef}
           hidden={Boolean(settingsOpen || props.returning)}
-          layoutKey={`${viewMode}|${density}|${data.items.length}|${data.visibleFolders.length}|${props.libraryState?.kind ?? "ready"}`}
+          layoutKey={`${viewMode}|${density}|${sidebarOpen ? "1" : "0"}|${data.items.length}|${data.visibleFolders.length}|${props.libraryState?.kind ?? "ready"}`}
         />
       )}
-    </>
+    </div>
   );
 }

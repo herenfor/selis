@@ -245,5 +245,14 @@
   "shelfMain.customShelf.empty": "This shelf has no books yet",
   "shelfMain.customShelf.emptySmart": "No books match this shelf",
   "shelfMain.dock.shelf": "Shelf",
-  "shelfMain.dock.shelf.tip": "Add to a custom shelf"
+  "shelfMain.dock.shelf.tip": "Add to a custom shelf",
+  "shelfMain.sidebar.toggle": "Toggle sidebar",
+  "shelfMain.sidebar.myLibrary": "My Library",
+  "shelfMain.sidebar.allBooks": "All Books",
+  "shelfMain.sidebar.customShelves": "Custom Shelves",
+  "shelfMain.sidebar.spaces": "Spaces",
+  "shelfMain.sidebar.settings": "Settings",
+  "shelfMain.sidebar.newFolder": "New folder",
+  "shelfMain.sidebar.newShelf": "New shelf",
+  "shelfMain.search.open": "Search"
 }

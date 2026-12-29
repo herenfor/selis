@@ -245,5 +245,14 @@
   "shelfMain.customShelf.empty": "這個書架還沒有書",
   "shelfMain.customShelf.emptySmart": "沒有符合條件的書籍",
   "shelfMain.dock.shelf": "書架",
-  "shelfMain.dock.shelf.tip": "加入自訂書架"
+  "shelfMain.dock.shelf.tip": "加入自訂書架",
+  "shelfMain.sidebar.toggle": "切換側邊欄",
+  "shelfMain.sidebar.myLibrary": "我的藏書",
+  "shelfMain.sidebar.allBooks": "全部藏書",
+  "shelfMain.sidebar.customShelves": "自訂書架",
+  "shelfMain.sidebar.spaces": "空間",
+  "shelfMain.sidebar.settings": "應用程式設定",
+  "shelfMain.sidebar.newFolder": "新建資料夾",
+  "shelfMain.sidebar.newShelf": "新建書架",
+  "shelfMain.search.open": "搜尋"
 }

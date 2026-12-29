@@ -156,7 +156,9 @@ describe("第三步补修：书架触摸长按与子菜单 Back", () => {
         compact: false,
         touchUi: true,
       }));
-      await dom.click(dom.container.querySelector('[aria-label="设置"]') as HTMLElement);
+      const settingsTrigger = dom.container.querySelector('[data-sidebar-action="settings"], [aria-label="设置"]') as HTMLElement;
+      expect(settingsTrigger).not.toBeNull();
+      await dom.click(settingsTrigger);
       expect(dom.container.querySelector(".shelf-settings-layer.is-split")).not.toBeNull();
       expect(dom.container.querySelector(".shelf-settings-split")).not.toBeNull();
       expect(dom.container.querySelector(".shelf-settings-sheet")).toBeNull();
@@ -297,7 +299,7 @@ describe("第三步补修：书架触摸长按与子菜单 Back", () => {
     }
   });
 
-  it("UI-2: 移动端紧凑模式简化重复入口、提供独立搜索行、分类单下拉与目录摘要", async () => {
+  it("UI-2: 移动端 M1-B 单行顶栏点按展开搜索、无框分类/分组/排序工具行与目录摘要", async () => {
     const dom = createReactDomHarness();
     const organization = {
       ...emptyOrganization(),
@@ -310,12 +312,18 @@ describe("第三步补修：书架触摸长按与子菜单 Back", () => {
         organization,
       }));
 
-      // 1. 移动端顶栏与搜索行
+      // 1. 移动端 M1-B 单行顶栏：常态无常驻搜索框，点按 🔍 在顶栏原地展开并可取消收起
       expect(dom.container.querySelector(".shelf-normal-bar-mobile")).not.toBeNull();
       expect(dom.container.querySelector(".shelf-view-toggle-group")).toBeNull();
+      expect(dom.container.querySelector(".shelf-search-row")).toBeNull();
+      const searchBtn = dom.container.querySelector(".shelf-mobile-search-btn") as HTMLButtonElement;
+      expect(searchBtn).not.toBeNull();
+      await dom.click(searchBtn);
       const searchInput = dom.container.querySelector(".shelf-search-row input") as HTMLInputElement;
       expect(searchInput).not.toBeNull();
       expect(searchInput.placeholder).toBe("搜书名或作者");
+      await dom.click(dom.container.querySelector(".shelf-mobile-search-cancel") as HTMLElement);
+      expect(dom.container.querySelector(".shelf-search-row")).toBeNull();
 
       // 2. 分类单下拉替代平铺胶囊
       expect(dom.container.querySelector(".shelf-capsule-tabs")).toBeNull();
@@ -352,11 +360,12 @@ describe("第三步补修：书架触摸长按与子菜单 Back", () => {
       expect(gridCards[0]?.classList.contains("shelf-folder-card")).toBe(true);
       expect(gridCards.some((card) => card.hasAttribute("data-book-id"))).toBe(true);
 
-      // 4. 外部右轨移除
+      // 4. 外部桌面右轨移除，手机无框排序与高级筛选并排在同一工具行
       expect(dom.container.querySelector(".shelf-nav-rail-right")).toBeNull();
+      expect(dom.container.querySelector(".shelf-mobile-sort-btn")).not.toBeNull();
 
       // 5. 视图、排序、密度在“筛选与排序”底部面板；批量选择在触屏上用长按，设置里不再重复
-      await dom.click(dom.container.querySelector(".shelf-search-row .shelf-filter-btn") as HTMLElement);
+      await dom.click(dom.container.querySelector(".shelf-nav-rail .shelf-filter-btn") as HTMLElement);
       const sheet = dom.container.querySelector(".shelf-filter-layer.is-sheet");
       expect(sheet).not.toBeNull();
       expect(sheet?.textContent).toContain("视图模式");

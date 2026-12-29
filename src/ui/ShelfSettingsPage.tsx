@@ -32,6 +32,12 @@ import { ReaderGuidePanel } from "./guide/ReaderGuidePanel";
 import { ByokAiSettingsPanel } from "../features/byok-ai/ByokAiSettingsPanel";
 import { BangumiSettingsPanel } from "../features/book-review/BangumiSettingsPanel";
 import {
+  readShelfStyleMode,
+  subscribeShelfStyleMode,
+  writeShelfStyleMode,
+  type ShelfStyleMode,
+} from "../features/shelf/shelfStylePreference";
+import {
   ExtensionsSettingsPanel,
   findActiveExtensionTheme,
   setActiveExtensionTheme,
@@ -264,6 +270,12 @@ export function ShelfSettingsPage(props: ShelfSettingsPageProps) {
     props.onThemeChange(nextTheme);
   };
   const [uiMotion, setUiMotion] = useUiMotion();
+  const [shelfStyle, setShelfStyle] = useState<ShelfStyleMode>(readShelfStyleMode);
+  useEffect(() => subscribeShelfStyleMode(setShelfStyle), []);
+  const handleShelfStyleChange = (mode: ShelfStyleMode) => {
+    setShelfStyle(mode);
+    writeShelfStyleMode(mode);
+  };
   const capabilities = getRuntimeCapabilities();
   const { present, closing } = useExitPresence(props.open, props.presentation === "dialog" ? menuCloseMs : pushCloseMs);
   const dialog = props.presentation === "dialog";
@@ -426,6 +438,16 @@ export function ShelfSettingsPage(props: ShelfSettingsPageProps) {
           onDone={() => setEditingThemeId(null)} />
       )}
     </div>
+    <Segmented
+      label={t("shelfSettings.appearance.shelfStyle")}
+      value={shelfStyle}
+      onChange={handleShelfStyleChange}
+      options={[
+        { value: "ledge", label: t("shelfSettings.appearance.shelfStyle.ledge") },
+        { value: "gallery", label: t("shelfSettings.appearance.shelfStyle.gallery") },
+      ]}
+    />
+    <p className="shelf-settings-note">{t("shelfSettings.appearance.shelfStyle.hint")}</p>
     <SettingsSwitchRow title={t("shelfMenu.motion.reduce")} detail={t("shelfMenu.motion.reduce.detail")}
       checked={uiMotion === "reduced"} onChange={(reduce) => setUiMotion(reduce ? "reduced" : "full")} />
     <Segmented label={language.label} icon={LANGUAGE_ICON} value={language.preference} onChange={(value) => language.choose(value as UiLanguagePreference)}
