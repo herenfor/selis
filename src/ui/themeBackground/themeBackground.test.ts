@@ -5,13 +5,17 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   defaultBackgroundForPreset,
   isThemeBackgroundActiveForView,
+  resolveThemeBackgroundPriority,
   sanitizeCustomThemeBackground,
   shelfBackgroundSurfaceVars,
   THEME_TEXTURE_PRESETS,
 } from "../../config/customThemeBackground";
 import { sanitizeCustomThemes } from "../../config/customThemes";
 import { applyDarkThemeContrast, DARK_THEME_CANDIDATE } from "../../render/darkThemeContrast";
+import { syncReaderBackgroundMediaOnDocument } from "../../render/readerTheme";
+import { createReactDomHarness } from "../../test/reactDomHarness";
 import { buildPresetTextureImage } from "./texturePresets";
+import { ThemeBackgroundEditorSection } from "./ThemeBackgroundEditorSection";
 import { ThemeBackgroundLayer } from "./ThemeBackgroundLayer";
 import {
   deleteThemeBackgroundImage,
@@ -127,6 +131,37 @@ describe("customThemeBackground data model (#65)", () => {
     });
     expect(shelfBackgroundSurfaceVars(defaultBackgroundForPreset("paper", "reader"))).toBeUndefined();
   });
+
+  it("sanitizes reader background priority (follow/force) and defaults to follow (#80)", () => {
+    expect(resolveThemeBackgroundPriority(undefined)).toBe("follow");
+    expect(resolveThemeBackgroundPriority(defaultBackgroundForPreset("paper", "both"))).toBe("follow");
+
+    const forced = sanitizeCustomThemeBackground({
+      kind: "image",
+      imageId: "bg_prio_1",
+      fit: "cover",
+      opacity: 0.7,
+      scrimOpacity: 0.2,
+      blurPx: 0,
+      scope: "both",
+      priority: "force",
+    });
+    expect(forced?.priority).toBe("force");
+    expect(resolveThemeBackgroundPriority(forced)).toBe("force");
+
+    const invalid = sanitizeCustomThemeBackground({
+      kind: "image",
+      imageId: "bg_prio_2",
+      fit: "cover",
+      opacity: 0.7,
+      scrimOpacity: 0.2,
+      blurPx: 0,
+      scope: "both",
+      priority: "bogus",
+    });
+    expect(invalid?.priority).toBeUndefined();
+    expect(resolveThemeBackgroundPriority(invalid)).toBe("follow");
+  });
 });
 
 describe("preset textures & ThemeBackgroundLayer (#65)", () => {
@@ -237,5 +272,120 @@ describe("darkThemeContrast with transparent background media (#65)", () => {
     expect(repairs.get(document.getElementById("normal")!)).toBeUndefined();
     expect(repairs.get(document.getElementById("hardcoded-black")!)).toBe("#a9b8c9");
     expect(repairs.get(document.getElementById("in-white")!)).toBe(DARK_THEME_CANDIDATE);
+  });
+});
+
+describe("reader background priority and shelf-return anti-flash (#80)", () => {
+  it("respects inline !important body background-color in follow mode and overrides/restores cleanly in force mode", () => {
+    const { document } = parseHTML(
+      `<html><body style="background-color: rgb(255, 240, 200) !important; color: rgb(20, 20, 20)"><p>Hi</p></body></html>`,
+    );
+    const doc = document as unknown as Document;
+
+    syncReaderBackgroundMediaOnDocument(doc, true, "follow", "#f7f3e8");
+    expect(doc.documentElement.getAttribute("data-reader-bg-media")).toBe("true");
+    expect(doc.documentElement.getAttribute("data-reader-bg-priority")).toBe("follow");
+    expect(doc.body.style.getPropertyValue("background-color")).toContain("rgb(255, 240, 200)");
+
+    syncReaderBackgroundMediaOnDocument(doc, true, "force", "#f7f3e8");
+    expect(doc.documentElement.getAttribute("data-reader-bg-priority")).toBe("force");
+    expect(doc.body.style.getPropertyValue("background-color")).toContain("transparent");
+    expect(doc.body.style.getPropertyValue("color")).toBe("rgb(20, 20, 20)");
+
+    syncReaderBackgroundMediaOnDocument(doc, true, "follow", "#f7f3e8");
+    expect(doc.documentElement.getAttribute("data-reader-bg-priority")).toBe("follow");
+    expect(doc.body.style.getPropertyValue("background-color")).toContain("rgb(255, 240, 200)");
+
+    syncReaderBackgroundMediaOnDocument(doc, true, "force", "#f7f3e8");
+    syncReaderBackgroundMediaOnDocument(doc, false, "follow", "#f7f3e8");
+    expect(doc.documentElement.hasAttribute("data-reader-bg-media")).toBe(false);
+    expect(doc.documentElement.hasAttribute("data-reader-bg-priority")).toBe(false);
+    expect(doc.body.style.getPropertyValue("background-color")).toContain("rgb(255, 240, 200)");
+  });
+
+  it("does not strip data-reader-bg-media from live reader iframes when inline shelf-return background mounts", async () => {
+    const dom = createReactDomHarness();
+    const colors = { background: "#f7f3e8", foreground: "#2c241d", accent: "#8c5a2b" };
+    const bg = { ...defaultBackgroundForPreset("paper", "both"), priority: "force" as const };
+    const host = document.createElement("div");
+    host.className = "reader-presentation-host";
+    const iframe = document.createElement("iframe");
+    const chapter = parseHTML(`<html><body style="background-color: #ffe0b2 !important"><p>Chapter</p></body></html>`);
+    Object.defineProperty(iframe, "contentDocument", { value: chapter.document, configurable: true });
+    host.appendChild(iframe);
+    document.body.appendChild(host);
+    try {
+      // 1. Reader is active with force background media.
+      await dom.render(createElement(ThemeBackgroundLayer, { view: "reader", colors, background: bg }));
+      expect(chapter.document.documentElement.getAttribute("data-reader-bg-media")).toBe("true");
+      expect(chapter.document.documentElement.getAttribute("data-reader-bg-priority")).toBe("force");
+      expect(chapter.document.body.style.getPropertyValue("background-color")).toContain("transparent");
+
+      // 2. Shelf return prepares an inline shelf ThemeBackgroundLayer while the reader iframe is still on screen.
+      await dom.render(createElement(
+        "div",
+        null,
+        createElement(ThemeBackgroundLayer, { view: "reader", colors, background: bg }),
+        createElement(ThemeBackgroundLayer, { view: "shelf", colors, background: bg, inline: true }),
+      ));
+      // Must NOT strip data-reader-bg-media or expose the book's body background color during return!
+      expect(chapter.document.documentElement.getAttribute("data-reader-bg-media")).toBe("true");
+      expect(chapter.document.documentElement.getAttribute("data-reader-bg-priority")).toBe("force");
+      expect(chapter.document.body.style.getPropertyValue("background-color")).toContain("transparent");
+
+      // 3. Disabling background while still inside reader cleans up and restores the book's background color.
+      await dom.render(createElement(ThemeBackgroundLayer, { view: "reader", colors, background: undefined }));
+      expect(chapter.document.documentElement.hasAttribute("data-reader-bg-media")).toBe(false);
+      expect(chapter.document.body.style.getPropertyValue("background-color")).toContain("#ffe0b2");
+    } finally {
+      host.remove();
+      await dom.dispose();
+    }
+  });
+
+  it("exposes follow/force priority control in ThemeBackgroundEditorSection only when reader scope is active", async () => {
+    const dom = createReactDomHarness();
+    const setBackground = (id: string, next: unknown) => calls.push([id, next]);
+    const calls: Array<[string, unknown]> = [];
+    const baseTheme = {
+      id: "t1",
+      name: "纸韵",
+      background: "#f7f3e8",
+      foreground: "#2c241d",
+      accent: "#8c5a2b",
+      backgroundMedia: defaultBackgroundForPreset("paper", "both"),
+    };
+    const controls = {
+      themes: [baseTheme],
+      activeId: "t1",
+      activeTheme: baseTheme,
+      canCreate: true,
+      select() {},
+      create: () => null,
+      setColors() {},
+      setBackground,
+      rename() {},
+      remove() {},
+    };
+    try {
+      await dom.render(createElement(ThemeBackgroundEditorSection, { theme: baseTheme, controls }));
+      const radios = [...dom.container.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
+      const forceBtn = radios.find((btn) => btn.textContent === "强制");
+      const followBtn = radios.find((btn) => btn.textContent === "跟随");
+      expect(followBtn?.getAttribute("aria-checked")).toBe("true");
+      expect(forceBtn?.getAttribute("aria-checked")).toBe("false");
+      await dom.click(forceBtn!);
+      expect(calls[calls.length - 1]?.[1]).toMatchObject({ priority: "force" });
+
+      // Shelf-only scope hides the reader priority control.
+      await dom.render(createElement(ThemeBackgroundEditorSection, {
+        theme: { ...baseTheme, backgroundMedia: defaultBackgroundForPreset("paper", "shelf") },
+        controls,
+      }));
+      const shelfRadios = [...dom.container.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
+      expect(shelfRadios.find((btn) => btn.textContent === "强制")).toBeUndefined();
+    } finally {
+      await dom.dispose();
+    }
   });
 });

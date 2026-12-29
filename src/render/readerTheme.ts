@@ -1,4 +1,5 @@
 import { isBuiltinTheme, isDarkReaderTheme, resolveReaderPalette } from "../config/readerPalette";
+import type { ThemeBackgroundPriority } from "../config/customThemeBackground";
 import {
   applyDarkThemeContrastProgressive,
   revertDarkThemeContrast,
@@ -54,8 +55,10 @@ export function buildThemeCss(theme: ReaderThemeKind, authorBgColor?: string | n
   return `/* [L2] 主题只覆盖背景色，不用 background 简写（会重置书的 body 背景图）。
    浅色主题下安全的书籍 bgcolor 作为默认值合入这里，用户 CSS 仍在本样式末尾。 */
 body { color: ${fg}; background-color: ${effectiveBg}; }
-html[data-reader-bg-media="true"],
-html[data-reader-bg-media="true"] body { background-color: transparent !important; }
+:where(html[data-reader-bg-media="true"]:not([data-reader-bg-priority="force"])),
+:where(html[data-reader-bg-media="true"]:not([data-reader-bg-priority="force"])) body { background-color: transparent; }
+html[data-reader-bg-media="true"][data-reader-bg-priority="force"],
+html[data-reader-bg-media="true"][data-reader-bg-priority="force"] body { background-color: transparent !important; }
 /* [L2] 笔记标记：CSS Custom Highlight 只绘制下划线，不包裹正文节点，
    因此不会改变文字几何尺寸、分页或作者选择器匹配。颜色按 iframe 主题固定，
    不依赖宿主页面变量；不设置背景，避免遮挡原书文字。 */
@@ -238,6 +241,79 @@ export function createUserOwnsColorFilter(doc: Document): (element: Element) => 
   };
 }
 
+interface SavedRootBgColor {
+  readonly value: string;
+  readonly priority: string;
+  readonly hadStyleAttr: boolean;
+}
+
+const forcedRootBgSaves = new WeakMap<HTMLElement, SavedRootBgColor>();
+
+function syncForcedRootBgOverride(doc: Document, force: boolean): void {
+  const candidates = [doc.documentElement, doc.body];
+  for (const el of candidates) {
+    if (!el || !el.style || typeof el.style.getPropertyValue !== "function") continue;
+    const htmlEl = el as HTMLElement;
+    if (force) {
+      if (forcedRootBgSaves.has(htmlEl)) continue;
+      const rawValue = htmlEl.style.getPropertyValue("background-color").trim();
+      const propPriority = typeof htmlEl.style.getPropertyPriority === "function"
+        ? htmlEl.style.getPropertyPriority("background-color")
+        : "";
+      const trailingImportant = /!important\s*$/i.test(rawValue);
+      const isImportant = propPriority === "important" || trailingImportant;
+      const cleanValue = trailingImportant
+        ? rawValue.replace(/\s*!important\s*$/i, "").trim()
+        : rawValue;
+      if (cleanValue && isImportant) {
+        forcedRootBgSaves.set(htmlEl, {
+          value: cleanValue,
+          priority: "important",
+          hadStyleAttr: htmlEl.hasAttribute("style"),
+        });
+        htmlEl.style.setProperty("background-color", "transparent", "important");
+      }
+    } else {
+      const saved = forcedRootBgSaves.get(htmlEl);
+      if (!saved) continue;
+      forcedRootBgSaves.delete(htmlEl);
+      if (saved.value) {
+        htmlEl.style.setProperty("background-color", saved.value, saved.priority);
+      } else {
+        htmlEl.style.removeProperty("background-color");
+        if (!saved.hadStyleAttr && !htmlEl.getAttribute("style")?.trim()) {
+          htmlEl.removeAttribute("style");
+        }
+      }
+    }
+  }
+}
+
+/**
+ * Synchronizes custom background media attributes & optional inline `!important`
+ * background-color override on a chapter document (paint-only, zero reflow; #65, #80).
+ */
+export function syncReaderBackgroundMediaOnDocument(
+  doc: Document,
+  active: boolean,
+  priority: ThemeBackgroundPriority,
+  paperBg: string,
+): void {
+  const root = doc.documentElement;
+  if (!root) return;
+  if (active) {
+    root.setAttribute("data-reader-bg-media", "true");
+    root.setAttribute("data-reader-bg-priority", priority);
+    root.setAttribute("data-reader-paper-bg", paperBg);
+    syncForcedRootBgOverride(doc, priority === "force");
+  } else {
+    root.removeAttribute("data-reader-bg-media");
+    root.removeAttribute("data-reader-bg-priority");
+    root.removeAttribute("data-reader-paper-bg");
+    syncForcedRootBgOverride(doc, false);
+  }
+}
+
 /**
  * 创建轻量主题原位更新控制器：
  * - 拥有 doc 的主题样式与深色对比度修补所有权；
@@ -275,8 +351,14 @@ export function createReaderTheme(options: ReaderThemeOptions): ReaderThemeContr
     try {
       const hostApp = doc.defaultView?.frameElement?.closest?.(".app");
       if (hostApp?.getAttribute("data-reader-bg-media") === "true") {
-        doc.documentElement?.setAttribute("data-reader-bg-media", "true");
-        doc.documentElement?.setAttribute("data-reader-paper-bg", resolveReaderPalette(currentTheme).background);
+        const priority: ThemeBackgroundPriority =
+          hostApp.getAttribute("data-reader-bg-priority") === "force" ? "force" : "follow";
+        syncReaderBackgroundMediaOnDocument(
+          doc,
+          true,
+          priority,
+          resolveReaderPalette(currentTheme).background,
+        );
       }
     } catch { /* Detached or non-frame document */ }
     if (existingState && existingState.currentTheme === currentTheme) {

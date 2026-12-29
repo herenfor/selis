@@ -67,7 +67,10 @@ it("mixes groups and books across folders in grid and list and drills down in vo
     expect(root.querySelectorAll(".shelf-group-card")).toHaveLength(1);
     expect(ids()).toEqual(["c"]);
     await dom.click(root.querySelectorAll(".shelf-view-toggle-btn")[1]);
-    expect(root.querySelectorAll(".shelf-group-row .shelf-table-thumb-box")).toHaveLength(2);
+    expect(root.querySelectorAll(".shelf-group-row .shelf-table-thumb-box")).toHaveLength(1);
+    expect(root.querySelector(".shelf-group-row .shelf-group-thumbs")).toBeNull();
+    expect(root.querySelector(".shelf-group-row td:nth-child(4)")?.textContent).toContain("A");
+    expect(root.querySelector(".shelf-group-row .shelf-table-title-author")?.textContent).toContain("A");
     await click(".shelf-group-row");
     expect(ids()).toEqual(["a", "b"]);
     expect(root.querySelector(".shelf-table-book-meta")?.textContent).toContain("夜航 #1");
@@ -120,5 +123,52 @@ it.each(["add", "remove"])("edits all selected books via %s without replacing ex
     await click(".shelf-tag-list [aria-pressed]");
     await click(mode === "add" ? ".shelf-tags-dialog .primary" : ".shelf-tags-dialog footer button:nth-child(2)");
     expect(update).toHaveBeenCalledWith([first.contentHash, second.contentHash], mode, ["B"]);
+  } finally { await dom.dispose(); }
+});
+
+it("shows only the most recently opened volume cover and its author for series rows in list mode (#79)", async () => {
+  const { dom, root, storage, click } = harness();
+  storage.set("epub_shelf_group_by", "series");
+  const vol1: ShelfEntry = {
+    ...volume("v1", 1),
+    title: "星尘 1",
+    creator: "作者甲",
+    lastReadAtMs: 1_000,
+    richMeta: { creators: [{ name: "作者甲", role: "aut" }], series: { name: "星尘", source: "epub3", positionNum: 1 } },
+  };
+  const vol2: ShelfEntry = {
+    ...volume("v2", 2),
+    title: "星尘 2",
+    creator: "作者乙",
+    lastReadAtMs: 9_000,
+    richMeta: {
+      creators: [{ name: "作者乙", role: "aut" }, { name: "画师丙", role: "ill" }],
+      series: { name: "星尘", source: "epub3", positionNum: 2 },
+    },
+  };
+  const requestedIds: string[] = [];
+  const origProvider = { get: vi.fn((id: string) => { requestedIds.push(id); return null; }) };
+  void origProvider;
+  try {
+    await dom.render(createElement(ShelfView, { ...props, entries: [vol1, vol2, loose] }));
+    // Switch to list mode
+    await dom.click(root.querySelectorAll(".shelf-view-toggle-btn")[1]);
+    const seriesRow = root.querySelector(".shelf-group-row")!;
+    expect(seriesRow).not.toBeNull();
+    // Single cover only — no extra .shelf-group-thumbs shifting the title out of alignment.
+    expect(seriesRow.querySelectorAll(".shelf-table-thumb-box")).toHaveLength(1);
+    expect(seriesRow.querySelector(".shelf-group-thumbs")).toBeNull();
+    // Cover fallback shows the most recently opened volume's title ("星尘 2"), not volume 1.
+    expect(seriesRow.querySelector(".shelf-table-cover-col")?.textContent).toContain("星尘 2");
+    // Desktop author column & portrait subline both reflect the most recently opened volume's creators.
+    const authorCell = seriesRow.querySelector("td:nth-child(4)")!;
+    expect(authorCell.textContent).toContain("作者乙");
+    expect(authorCell.textContent).toContain("画师丙");
+    expect(authorCell.querySelector(".shelf-filter-role-pill")?.textContent).toBe("绘");
+    expect(seriesRow.querySelector(".shelf-table-title-author")?.textContent).toContain("作者乙");
+
+    // Non-series group (tag) still renders in list mode without errors.
+    await click(".shelf-folder-dropdown-btn");
+    await click("[data-group-mode='tag']");
   } finally { await dom.dispose(); }
 });

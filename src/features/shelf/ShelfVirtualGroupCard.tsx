@@ -1,11 +1,30 @@
 import { useUiText, type Translate } from "../../ui/localization/UiLanguageProvider";
-import { UNKNOWN_SHELF_AUTHOR, type ShelfVirtualGroup } from "../../ui/shelf/bookMetaDisplay";
+import {
+  formatEntryCreators,
+  UNKNOWN_SHELF_AUTHOR,
+  type ShelfVirtualGroup,
+} from "../../ui/shelf/bookMetaDisplay";
+import type { ShelfEntry } from "../../ui/shelf/types";
 import { folderSelectionState } from "../../ui/shelfFolderSelection";
-import { RolePills } from "../../ui/shelfView/CreatorLabels";
+import { CreatorLabels, RolePills } from "../../ui/shelfView/CreatorLabels";
 import { ArrowLeftIcon, CheckIcon, TagIcon } from "../../ui/shelfView/icons";
 import type { ActiveVirtualGroup } from "../../ui/shelfView/useShelfGrouping";
 import type { ThumbnailProvider } from "../../ui/thumbnail";
 import { Cover, ShelfCoverMosaic } from "./shelfCards";
+
+/** Picks the most recently opened book in a series, falling back to the first volume when unread (#79). */
+export function pickSeriesFeaturedBook(books: readonly ShelfEntry[]): ShelfEntry {
+  let featured = books[0];
+  let latestReadAt = featured?.lastReadAtMs ?? 0;
+  for (let i = 1; i < books.length; i += 1) {
+    const candidate = books[i];
+    if (candidate.lastReadAtMs > latestReadAt) {
+      featured = candidate;
+      latestReadAt = candidate.lastReadAtMs;
+    }
+  }
+  return featured;
+}
 
 function groupName(group: ActiveVirtualGroup, t: Translate) {
   return group.groupBy === "author" && group.name === UNKNOWN_SHELF_AUTHOR ? t("shelf.unknownAuthor") : group.name;
@@ -48,15 +67,34 @@ export function ShelfVirtualGroupCard({ group, provider, list, selected, onActiv
   const props = { "data-group-key": group.key, title: `${name} · ${count}`, onClick: onActivate };
   const highlight = state === "all" ? " selected" : "";
   if (list) {
+    const isSeries = groupBy === "series";
+    const featured = isSeries ? pickSeriesFeaturedBook(books) : books[0];
+    const seriesCreators = isSeries ? (formatEntryCreators(featured, t) || t("shelf.unknownAuthor")) : "";
     const thumb = (book: typeof books[number]) => <div key={book.id} className="shelf-table-thumb-box"><Cover entry={book} provider={provider} /></div>;
     return <tr {...props} className={`shelf-table-row shelf-group-row${highlight}`}>
       <td>{button}{check ?? icon}</td>
-      <td className="shelf-table-cover-col">{thumb(books[0])}</td>
+      <td className="shelf-table-cover-col">{thumb(featured)}</td>
       <td><div className="shelf-table-title-cell">
-        {books.length > 1 && <div className="shelf-group-thumbs">{books.slice(1, 4).map(thumb)}</div>}
-        <span className="shelf-table-title">{name}<RolePills roles={badges} /></span>
+        {!isSeries && books.length > 1 && <div className="shelf-group-thumbs">{books.slice(1, 4).map(thumb)}</div>}
+        {isSeries ? (
+          <div className="shelf-table-title-text">
+            <span className="shelf-table-title">{name}<RolePills roles={badges} /></span>
+            <div className="shelf-table-subline">
+              <span className="shelf-table-title-author">{seriesCreators}</span>
+            </div>
+          </div>
+        ) : (
+          <span className="shelf-table-title">{name}<RolePills roles={badges} /></span>
+        )}
       </div></td>
-      <td /><td /><td /><td /><td className="shelf-table-action-cell"><span className="shelf-capsule-count">{count}</span></td>
+      {isSeries ? (
+        <td title={seriesCreators} style={{ color: "var(--muted)", maxWidth: 160, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+          <CreatorLabels entry={featured} text={seriesCreators} />
+        </td>
+      ) : (
+        <td />
+      )}
+      <td /><td /><td /><td className="shelf-table-action-cell"><span className="shelf-capsule-count">{count}</span></td>
     </tr>;
   }
   return <div {...props} className={`shelf-card shelf-folder-card shelf-group-card${highlight}`}>

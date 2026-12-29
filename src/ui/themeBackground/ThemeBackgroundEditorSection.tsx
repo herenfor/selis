@@ -3,12 +3,15 @@ import {
   DEFAULT_SHELF_SURFACE_OPACITY,
   defaultBackgroundForImage,
   defaultBackgroundForPreset,
+  resolveThemeBackgroundPriority,
   THEME_BACKGROUND_FITS,
+  THEME_BACKGROUND_PRIORITIES,
   THEME_BACKGROUND_SCOPES,
   THEME_TEXTURE_PRESETS,
   type CustomThemeBackground,
   type ThemeBackgroundFit,
   type ThemeBackgroundKind,
+  type ThemeBackgroundPriority,
   type ThemeBackgroundScope,
   type ThemeTexturePresetId,
 } from "../../config/customThemeBackground";
@@ -43,6 +46,11 @@ const SCOPE_LABEL_KEYS: Readonly<Record<ThemeBackgroundScope, PlainMessageKey>> 
   both: "aa.customTheme.bg.scope.both",
   shelf: "aa.customTheme.bg.scope.shelf",
   reader: "aa.customTheme.bg.scope.reader",
+};
+
+const PRIORITY_LABEL_KEYS: Readonly<Record<ThemeBackgroundPriority, PlainMessageKey>> = {
+  follow: "aa.customTheme.bg.priority.follow",
+  force: "aa.customTheme.bg.priority.force",
 };
 
 /**
@@ -97,7 +105,10 @@ export function ThemeBackgroundEditorSection({ theme, controls }: ThemeBackgroun
     }
     if (nextKind === "preset") {
       const presetId: ThemeTexturePresetId = bg?.presetId ?? "paper";
-      commitBg(defaultBackgroundForPreset(presetId, bg?.scope ?? "both"));
+      commitBg({
+        ...defaultBackgroundForPreset(presetId, bg?.scope ?? "both"),
+        ...(bg?.priority ? { priority: bg.priority } : {}),
+      });
       return;
     }
     if (bg?.kind === "image") return;
@@ -108,6 +119,7 @@ export function ThemeBackgroundEditorSection({ theme, controls }: ThemeBackgroun
       scrimOpacity: 0.45,
       blurPx: 0,
       scope: bg?.scope ?? "both",
+      ...(bg?.priority ? { priority: bg.priority } : {}),
     });
   };
 
@@ -150,6 +162,25 @@ export function ThemeBackgroundEditorSection({ theme, controls }: ThemeBackgroun
   const colors = { background: theme.background, foreground: theme.foreground, accent: theme.accent };
   const gridOpacityPct = Math.round((bg?.shelfGridOpacity ?? DEFAULT_SHELF_SURFACE_OPACITY) * 100);
   const listOpacityPct = Math.round((bg?.shelfListOpacity ?? DEFAULT_SHELF_SURFACE_OPACITY) * 100);
+
+  const renderReaderPriorityControl = () => {
+    if (!bg || bg.scope === "shelf") return null;
+    const priority = resolveThemeBackgroundPriority(bg);
+    return (
+      <div className="cte-bg-control-row">
+        <span className="cte-bg-title">
+          <span>{t("aa.customTheme.bg.priority")}</span>
+          <InfoTip text={t("aa.customTheme.bg.priority.tip")} />
+        </span>
+        <Segmented
+          label={t("aa.customTheme.bg.priority")}
+          value={priority}
+          onChange={(nextPriority) => patchBg({ priority: nextPriority })}
+          options={THEME_BACKGROUND_PRIORITIES.map((p) => ({ value: p, label: t(PRIORITY_LABEL_KEYS[p]) }))}
+        />
+      </div>
+    );
+  };
 
   const renderShelfSurfaceSliders = () => {
     if (!bg || bg.scope === "reader") return null;
@@ -231,6 +262,7 @@ export function ThemeBackgroundEditorSection({ theme, controls }: ThemeBackgroun
                     ...defaultBackgroundForPreset(preset.id, bg.scope),
                     opacity: preset.defaultOpacity,
                     scrimOpacity: preset.defaultScrimOpacity,
+                    ...(bg.priority ? { priority: bg.priority } : {}),
                   })}
                 >
                   <span className="cte-bg-preset-swatch" style={previewStyle} aria-hidden="true" />
@@ -263,6 +295,7 @@ export function ThemeBackgroundEditorSection({ theme, controls }: ThemeBackgroun
               options={THEME_BACKGROUND_SCOPES.map((s) => ({ value: s, label: t(SCOPE_LABEL_KEYS[s]) }))}
             />
           </div>
+          {renderReaderPriorityControl()}
           {renderShelfSurfaceSliders()}
         </div>
       )}
@@ -387,6 +420,7 @@ export function ThemeBackgroundEditorSection({ theme, controls }: ThemeBackgroun
               options={THEME_BACKGROUND_SCOPES.map((s) => ({ value: s, label: t(SCOPE_LABEL_KEYS[s]) }))}
             />
           </div>
+          {renderReaderPriorityControl()}
           {renderShelfSurfaceSliders()}
         </div>
       )}

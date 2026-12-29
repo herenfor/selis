@@ -1,4 +1,4 @@
-import { type CSSProperties, useLayoutEffect, useRef, useState } from "react";
+import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { DEFAULT_FONT_FAMILY, escapeCssString } from "../render/sanitize";
 import { placeFootnote } from "./footnotePlacement";
 import { useUiText } from "./localization/UiLanguageProvider";
@@ -44,6 +44,11 @@ export function FootnotePop(props: FootnotePopProps) {
     ? props.importedFontUrl ? `@font-face { font-family: selis-footnote-imported; src: url("${props.importedFontUrl}"); }` : undefined
     : props.fontFaceCss;
   const cardRef = useRef<HTMLDivElement>(null);
+  const onHoverChangeRef = useRef(props.onHoverChange);
+  onHoverChangeRef.current = props.onHoverChange;
+  useEffect(() => () => {
+    onHoverChangeRef.current(false);
+  }, []);
   const [size, setSize] = useState({ w: 300, h: 120 });
   const [containerSize, setContainerSize] = useState(() => {
     if (typeof document === "undefined") return { w: 0, h: 0 };
