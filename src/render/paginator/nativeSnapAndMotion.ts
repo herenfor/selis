@@ -5,10 +5,12 @@ import type { Direction as MotionDirection } from "../pageMotion";
 import { TransformPageMotion } from "../transformPageMotion";
 import type { MotionCompanion, PageMotionSurfaceDriver } from "../transformPageMotion";
 import { CoverPageMotion } from "../coverPageMotion";
+import { BookFlipPageMotion } from "../bookFlipPageMotion";
+import { CurlPageMotion } from "../curlPageMotion";
 import { MotionWindowIdleLease } from "../motionWindowIdleLease";
 import { chooseNativeSwipeOwner, planPagedStep, readSnapPosition } from "../nativeSnapPosition";
 import type { PagedStepPlan, SnapPosition } from "../nativeSnapPosition";
-import type { ReaderSettings } from "../settings";
+import type { OverlayMotion, ReaderSettings } from "../settings";
 import type { PagedSwipeHandlers } from "../pagedSwipe";
 import { spreadStart } from "../pagedSpread";
 import type { PagedViewportPort, SpreadGeometry, SpreadLayout } from "../pagedSpread";
@@ -31,6 +33,7 @@ export interface NativeSnapAndMotionHost {
   contentDoc: Document | null;
   disposed: boolean;
   isDisplayReady: boolean;
+  getCurrentPath(): string;
   readonly scrollMode: boolean;
   settings: ReaderSettings;
   pagedSwipe?: PagedSwipeHandlers;
@@ -66,7 +69,7 @@ export interface NativeSnapAndMotionHost {
   adoptedPageUncommitted: boolean;
 
   slideMotionWanted: boolean;
-  coverMotionWanted: boolean;
+  overlayMotion: OverlayMotion | null;
   motionWindowForeground: boolean;
   pageMotion: ActivePageMotionEntry | null;
   pageMotionUnsupportedKey: string;
@@ -432,7 +435,7 @@ export function motionWindowExposesNeighborColumn(host: NativeSnapAndMotionHost)
 }
 
 export function isPageMotionAvailable(host: NativeSnapAndMotionHost): boolean {
-  const wanted = host.slideMotionWanted || host.coverMotionWanted;
+  const wanted = host.slideMotionWanted || host.overlayMotion;
   return Boolean(
     host.motionWindowForeground &&
       wanted &&
@@ -440,9 +443,8 @@ export function isPageMotionAvailable(host: NativeSnapAndMotionHost): boolean {
       !host.scrollMode &&
       !host.disposed &&
       host.pageMotionCapable() &&
-      (!host.coverMotionWanted || CoverPageMotion.supported(host.viewer)) &&
       host.pageMotionUnsupportedKey !== host.snapOffsetsCache?.key &&
-      (host.coverMotionWanted || !motionWindowExposesNeighborColumn(host)),
+      (host.overlayMotion || !motionWindowExposesNeighborColumn(host)),
   );
 }
 
@@ -495,16 +497,16 @@ export function disposePageMotion(host: NativeSnapAndMotionHost): void {
 
 export function setNativeSnapPaging(host: NativeSnapAndMotionHost, enabled: boolean): void {
   host.slideMotionWanted = enabled;
-  if (!enabled && !host.coverMotionWanted) host.disposePageMotion();
+  if (!enabled && !host.overlayMotion) host.disposePageMotion();
   host.nativeSnapEnabled = enabled;
   syncNativeSnapViewer(host);
   if (enabled && host.isDisplayReady) host.prepareMotion();
 }
 
-export function setCoverPaging(host: NativeSnapAndMotionHost, enabled: boolean): void {
-  if (host.coverMotionWanted === enabled) return;
-  host.coverMotionWanted = enabled;
-  if (enabled) {
+export function setOverlayPaging(host: NativeSnapAndMotionHost, mode: OverlayMotion | null): void {
+  if (host.overlayMotion === mode) return;
+  host.overlayMotion = mode;
+  if (mode) {
     host.slideMotionWanted = false;
     host.nativeSnapEnabled = false;
     syncNativeSnapViewer(host);
@@ -632,11 +634,17 @@ export function ensurePageMotion(host: NativeSnapAndMotionHost): ActivePageMotio
     if (!host.disposed && host.viewer === viewer) host.writePagedScroll(position);
   };
   const touchPaging = host.prefersTouchPaging();
-  const driver: PageMotionSurfaceDriver = host.coverMotionWanted
-    ? new CoverPageMotion({
+  const OverlayDriver = host.overlayMotion === "curl" ? CurlPageMotion
+    : host.overlayMotion === "flip" ? BookFlipPageMotion : CoverPageMotion;
+  const driver: PageMotionSurfaceDriver = host.overlayMotion
+    ? new OverlayDriver({
+        iframe: host.iframe,
+        layoutKey: () => `${host.getCurrentPath()}:${host.snapOffsetsCache?.key}`,
         viewer,
         offsets,
         step,
+        columnsPerScreen: columns,
+        nativeVerticalFlow: Boolean(host.verticalMode),
         progression: host.flowProgression,
         preview: (position) => {
           if (!host.disposed && host.viewer === viewer) host.previewPagedScroll(position);
@@ -753,7 +761,10 @@ export function motionRelease(
 export function prepareMotion(host: NativeSnapAndMotionHost, touchContact = false): void {
   const motion = host.ensurePageMotion();
   if (!motion) return;
-  if (touchContact) motion.lease.beginContact();
+  if (touchContact) {
+    motion.lease.beginContact();
+    motion.driver.setMotionContact?.(true);
+  }
   if (motion.session.state.kind === "idle" && !motion.driver.active) {
     motion.driver.write(motion.driver.read().position);
   }
@@ -763,4 +774,5 @@ export function prepareMotion(host: NativeSnapAndMotionHost, touchContact = fals
 
 export function endMotionContact(host: Pick<NativeSnapAndMotionHost, "pageMotion">): void {
   host.pageMotion?.lease.endContact();
+  host.pageMotion?.driver.setMotionContact?.(false);
 }

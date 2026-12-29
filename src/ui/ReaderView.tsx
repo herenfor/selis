@@ -2,7 +2,7 @@ import "./styles/readerStage.css";
 import { forwardRef, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Book } from "../core/types";
 import { nextLinearIndex } from "../core/book";
-import { effectivePageProgression, normalizeTurnAnimation } from "../render/settings";
+import { effectivePageProgression, isOverlayMotion, normalizeTurnAnimation } from "../render/settings";
 import { DEFAULT_PAGE_GAP_PX, resolveLegacyPagedGeometry } from "../render/pageLayout";
 import { buildLayoutIdentityKey } from "../features/reader-chrome/settingsUpdatePolicy";
 import {
@@ -232,7 +232,7 @@ export const ReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Rea
   const seamTurnPossible =
     props.settings.preloadNextChapter === true &&
     props.settings.seamlessChapterTurn === true &&
-    (seamTurnAnimation === "slide" || seamTurnAnimation === "cover") &&
+    (seamTurnAnimation === "slide" || isOverlayMotion(seamTurnAnimation)) &&
     !prefersReducedMotion();
 
   const bumpClassified = useCallback(() => {
@@ -285,7 +285,7 @@ export const ReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Rea
     [bumpClassified],
   );
 
-  const immediateOnly = seamTurnAnimation === "cover" || props.server.mediaCacheBudgetExceeded;
+  const immediateOnly = isOverlayMotion(seamTurnAnimation) || props.server.mediaCacheBudgetExceeded;
   const runDirection = immediateOnly || !spreadsShown ? 0 : warmDirection.current;
   const nextLinearAfterCurrent = nextLinearIndex(props.book, pair?.right ?? pair?.left ?? props.spineIndex, 1);
   const frontRunNeeded = pair !== null || (nextLinearAfterCurrent >= 0 && imageSpreads.peek(nextLinearAfterCurrent) !== null);

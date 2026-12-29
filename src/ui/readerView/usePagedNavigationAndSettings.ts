@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, type MutableRefObject, type RefObject } from "react";
 import { spineItemPath } from "../../core/book";
 import type { ChapterPaginator, ChapterState, ReaderEndText } from "../../render/paginator";
-import type { ReaderSettings } from "../../render/settings";
+import type { OverlayMotion, ReaderSettings } from "../../render/settings";
 import { textProjectionVersion } from "../../render/textProjection/compile";
 import { DEFAULT_TEXT_PROJECTION_PREFERENCES } from "../../render/textProjection/types";
 import type { ReaderPaintHandle } from "../../render/visual/readerVisualPaint";
@@ -64,7 +64,7 @@ export interface UsePagedNavigationAndSettingsOptions {
   readonly presentationHandoffRef: MutableRefObject<boolean>;
   readonly standbyThroughRef: MutableRefObject<number | null>;
   readonly nativeSnapWantedRef: MutableRefObject<boolean>;
-  readonly coverMotionWantedRef: MutableRefObject<boolean>;
+  readonly overlayMotionRef: MutableRefObject<OverlayMotion | null>;
   readonly autoAdvanceRef: MutableRefObject<boolean>;
   readonly lastStateRef: MutableRefObject<string>;
   readonly chapterNavigationRef: MutableRefObject<number>;
@@ -699,14 +699,14 @@ export function usePagedNavigationAndSettings(opts: UsePagedNavigationAndSetting
 
   useEffect(() => {
     const slide = opts.nativeSnapWantedRef.current;
-    const cover = opts.coverMotionWantedRef.current;
+    const overlay = opts.overlayMotionRef.current;
     opts.activeSlotRef.current?.paginator?.setNativeSnapPaging?.(slide);
-    opts.activeSlotRef.current?.paginator?.setCoverPaging?.(cover);
+    opts.activeSlotRef.current?.paginator?.setOverlayPaging?.(overlay);
     for (const slot of opts.spareSlotsRef.current) {
       slot.paginator?.setNativeSnapPaging?.(slide);
-      slot.paginator?.setCoverPaging?.(cover);
+      slot.paginator?.setOverlayPaging?.(overlay);
     }
-  }, [settings.turnAnimation, opts.activeSlotRef, opts.spareSlotsRef, opts.nativeSnapWantedRef, opts.coverMotionWantedRef]);
+  }, [settings.turnAnimation, opts.activeSlotRef, opts.spareSlotsRef, opts.nativeSnapWantedRef, opts.overlayMotionRef]);
 
   return {
     applyThemeInPlaceRef,

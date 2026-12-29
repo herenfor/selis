@@ -1,6 +1,6 @@
 import { useContext, useEffect, useLayoutEffect, useRef, type MutableRefObject, type RefObject, type WheelEvent as ReactWheelEvent } from "react";
 import type { ChapterPaginator } from "../../render/paginator";
-import type { ReaderSettings, TurnAnimation } from "../../render/settings";
+import { isOverlayMotion, type ReaderSettings, type TurnAnimation } from "../../render/settings";
 import { pageAxisSign } from "../../render/pagedDirection";
 import { installPlainTap, type PlainTapInfo, type PlainTapPoint } from "../../render/plainTap";
 import { installPagedSwipe, PAGED_SWIPE_THRESHOLD_PX } from "../../render/pagedSwipe";
@@ -119,7 +119,7 @@ export function usePagedTurnAndGestures(opts: UsePagedTurnAndGesturesOptions) {
   /** 淡入模式的落位动画；滑动模式由 startSlideTurn / 跨章滑入自行绘制。 */
   const triggerTurnAnimation = (dir: 1 | -1): void => {
     const mode = opts.resolvedTurnAnimation();
-    if (mode !== "fade" && mode !== "cover") {
+    if (mode !== "fade" && !isOverlayMotion(mode)) {
       if (opts.turnAnimTimerRef.current) {
         clearTimeout(opts.turnAnimTimerRef.current);
         opts.turnAnimTimerRef.current = null;
@@ -467,7 +467,7 @@ export function usePagedTurnAndGestures(opts: UsePagedTurnAndGesturesOptions) {
     if (pendingCold) pendingCold.consumed = true;
     if (props.onBoundarySwipePreview) return;
     const anim = opts.resolvedTurnAnimation();
-    const useExitTransition = anim === "slide" || anim === "cover" || (pendingCold !== null && anim !== "none");
+    const useExitTransition = anim === "slide" || isOverlayMotion(anim) || (pendingCold !== null && anim !== "none");
     if (!useExitTransition) {
       if (pendingCold) applySwipePreview(null);
       triggerTurnAnimation(dir);
@@ -701,6 +701,11 @@ export function usePagedTurnAndGestures(opts: UsePagedTurnAndGesturesOptions) {
     if (paged) main.dataset.swipeInput = "true";
     const removeSwipe = paged
       ? installPagedSwipe(main, {
+          mouseEdges: () => {
+            const mode = opts.latestRenderSettingsRef.current.turnAnimation;
+            return mode === "flip" || mode === "curl";
+          },
+          onPointerHint: (anchor, current) => opts.paginatorRef.current?.setPointerHint?.(anchor, current),
           onNext: () => opts.turnPageRef.current(pageAxisSign(opts.progressionNow()), "ui"),
           onPrev: () => opts.turnPageRef.current((-pageAxisSign(opts.progressionNow())) as 1 | -1, "ui"),
           onPreview: (dx, velocityPxPerMs) => opts.updateSwipePreviewRef.current(dx, velocityPxPerMs),

@@ -8,6 +8,9 @@ import { holdInteractionBusy } from "../platform/cloudSyncActivity";
 import { VelocityTracker } from "./gesturePhysics";
 
 export interface PagedSwipeHandlers {
+  /** Only claim desktop drags from the paper edges; body text remains selectable. */
+  mouseEdges?(): boolean;
+  onPointerHint?(anchorYNorm: number, currentYNorm: number): void;
   onNext(): void;
   onPrev(): void;
   shouldIgnore(event: Event): boolean;
@@ -129,19 +132,25 @@ export function installPagedSwipe(target: Document | HTMLElement, handlers: Page
   };
 
   // The preview moves the iframe. Screen coordinates stay stable as it moves.
-  const x = (touch: Touch): number => touch.screenX ?? touch.clientX;
-  const y = (touch: Touch): number => touch.screenY ?? touch.clientY;
+  type Point = Touch | PointerEvent;
+  const x = (touch: Point): number => touch.screenX ?? touch.clientX;
+  const y = (touch: Point): number => touch.screenY ?? touch.clientY;
+  let mouse: number | null = null;
+  let top = 0, height = 1;
+  const hint = (point: Point) => handlers.onPointerHint?.(
+    (startClientY - top) / height, (point.clientY - top) / height,
+  );
 
-  const onTouchStart = (event: TouchEvent): void => {
+  const start = (event: Event, touch: Point, single: boolean): void => {
     // A new real touch starts a new gesture; do not let the previous swipe
     // suppression swallow this gesture's click.
     suppressClickUntil = 0;
     blockNative = false;
-    if (event.touches.length === 1) {
+    if (single) {
       handlers.onGestureStart?.();
       releaseBusy ??= holdInteractionBusy();
     }
-    if (event.touches.length !== 1 || hasActiveSelection(doc)) {
+    if (!single || hasActiveSelection(doc)) {
       reset();
       return;
     }
@@ -154,7 +163,11 @@ export function installPagedSwipe(target: Document | HTMLElement, handlers: Page
       blockNative = Boolean(handlers.nativeScroll);
       return;
     }
-    const touch = event.touches[0];
+    if (handlers.onPointerHint) {
+      const rect = target === doc ? undefined : surface.getBoundingClientRect();
+      top = rect?.top ?? 0;
+      height = rect?.height || doc.defaultView?.innerHeight || 1;
+    }
     clearState();
     tracking = true;
     startX = x(touch);
@@ -164,16 +177,15 @@ export function installPagedSwipe(target: Document | HTMLElement, handlers: Page
     velocityTracker.addSample(0, now());
   };
 
-  const onTouchMove = (event: TouchEvent): void => {
+  const move = (event: Event, touch: Point, single: boolean): void => {
     if (!tracking) {
-      if (blockNative && event.cancelable && event.touches.length === 1) event.preventDefault();
+      if (blockNative && event.cancelable && single) event.preventDefault();
       return;
     }
-    if (event.touches.length !== 1 || hasActiveSelection(doc) || handlers.shouldIgnore(event)) {
+    if (!single || hasActiveSelection(doc) || handlers.shouldIgnore(event)) {
       reset();
       return;
     }
-    const touch = event.touches[0];
     const rawDx = x(touch) - startX;
     const dy = y(touch) - startY;
     velocityTracker.addSample(rawDx, now());
@@ -199,12 +211,13 @@ export function installPagedSwipe(target: Document | HTMLElement, handlers: Page
       const previewDx = rawDx - deadzoneOffset;
       peakAbsDx = Math.max(peakAbsDx, Math.abs(previewDx));
       lastPreviewDx = previewDx;
+      hint(touch);
       handlers.onPreview?.(previewDx);
     }
   };
 
-  const onTouchEnd = (event: TouchEvent): void => {
-    if (event.touches.length === 0) {
+  const end = (event: Event, touch: Point | undefined, last: boolean): void => {
+    if (last) {
       handlers.onGestureEnd?.();
       endBusy();
     }
@@ -213,7 +226,6 @@ export function installPagedSwipe(target: Document | HTMLElement, handlers: Page
       reset();
       return;
     }
-    const touch = event.changedTouches[0];
     const rawDx = touch ? x(touch) - startX : 0;
     const dy = touch ? y(touch) - startY : 0;
     const endTime = now();
@@ -243,13 +255,14 @@ export function installPagedSwipe(target: Document | HTMLElement, handlers: Page
       (dxSign === 0 || Math.sign(releaseVelocityPxPerMs) === dxSign) &&
       !reversedByDistance;
     const committing =
-      !event.touches.length &&
+      last &&
       !hasActiveSelection(doc) &&
       !handlers.shouldIgnore(event) &&
       horizontalEligible &&
       (qualifiedByDistance || qualifiedByFlick);
     if (lockedHorizontal || committing) {
       touchEventsConsumedBySwipe.add(event);
+      if (touch) hint(touch);
     }
     if (!committing) {
       // 回弹前若末帧坐标有位移，先把末帧样本提交到预览，再归零释放以精确承接离手速度。
@@ -276,16 +289,64 @@ export function installPagedSwipe(target: Document | HTMLElement, handlers: Page
     else handlers.onPrev();
   };
 
+  const onTouchStart = (e: TouchEvent) => start(e, e.touches[0], e.touches.length === 1);
+  const onTouchMove = (e: TouchEvent) => move(e, e.touches[0], e.touches.length === 1);
+  const onTouchEnd = (e: TouchEvent) => end(e, e.changedTouches[0], !e.touches.length);
   const onTouchCancel = (): void => {
     handlers.onGestureEnd?.();
     endBusy();
     reset();
   };
 
+  const mouseDown = (e: PointerEvent) => {
+    if (e.pointerType !== "mouse" || e.button !== 0 || tracking || !handlers.mouseEdges?.() ||
+        isInteractiveTarget(e.target) || hasActiveSelection(doc) || handlers.shouldIgnore(e)) return;
+    const rect = target === doc ? undefined : surface.getBoundingClientRect();
+    const width = rect?.width ?? doc.defaultView?.innerWidth ?? 0;
+    const local = e.clientX - (rect?.left ?? 0);
+    if (width <= 0 || local < 0 || local > width || Math.min(local, width - local) > Math.min(72, width * 0.12)) return;
+    mouse = e.pointerId;
+    start(e, e, true);
+  };
+  const preventSelection = (e: Event) => { if (mouse !== null) e.preventDefault(); };
+  const cancelMouse = () => {
+    if (mouse === null) return;
+    const id = mouse;
+    mouse = null;
+    if (surface.hasPointerCapture?.(id)) surface.releasePointerCapture(id);
+    onTouchCancel();
+  };
+  const lostCapture = (e: PointerEvent) => {
+    if (mouse === e.pointerId) cancelMouse();
+  };
+  const leaveDocument = (e: PointerEvent) => {
+    if (!lockedHorizontal) lostCapture(e);
+  };
+  const mouseMove = (e: PointerEvent) => {
+    if (mouse !== e.pointerId) return;
+    if (e.buttons === 0) return cancelMouse();
+    move(e, e, true);
+    if (lockedHorizontal && !surface.hasPointerCapture?.(mouse)) {
+      try { surface.setPointerCapture?.(mouse); } catch { cancelMouse(); }
+    }
+  };
+  const mouseUp = (e: PointerEvent) => {
+    if (mouse !== e.pointerId) return;
+    mouse = null;
+    const dragged = lockedHorizontal;
+    end(e, e, true);
+    if (dragged) {
+      suppressClickUntil = Date.now() + SUPPRESS_CLICK_MS;
+      suppressEndClientX = e.clientX;
+      suppressEndClientY = e.clientY;
+    }
+  };
+
   // Android WebView 会在真实单指横滑仍继续发送 touch 事件时先发 touch 型 pointercancel；
   // 此时 touchcancel 才是触摸取消的权威信号，误用 pointercancel 会取消有效横滑。
   const onPointerCancel = (event: Event): void => {
     if ((event as PointerEvent).pointerType === "touch") return;
+    if (mouse !== null) return cancelMouse();
     reset();
   };
 
@@ -314,6 +375,15 @@ export function installPagedSwipe(target: Document | HTMLElement, handlers: Page
     event.stopImmediatePropagation();
   };
 
+  if (handlers.mouseEdges) {
+    target.addEventListener("pointerdown", mouseDown as EventListener, true);
+    target.addEventListener("mousedown", preventSelection, true);
+    doc.addEventListener("pointermove", mouseMove, true);
+    doc.addEventListener("pointerup", mouseUp, true);
+    doc.addEventListener("pointerleave", leaveDocument);
+    surface.addEventListener("lostpointercapture", lostCapture);
+    doc.defaultView?.addEventListener("blur", cancelMouse);
+  }
   target.addEventListener("touchstart", onTouchStart as EventListener, { capture: true, passive: true });
   target.addEventListener("touchmove", onTouchMove as EventListener, { capture: true, passive: false });
   target.addEventListener("touchend", onTouchEnd as EventListener, { capture: true, passive: true });
@@ -322,8 +392,18 @@ export function installPagedSwipe(target: Document | HTMLElement, handlers: Page
   target.addEventListener("click", onClickCapture, true);
 
   return () => {
-    reset();
-    endBusy();
+    if (handlers.mouseEdges) {
+      target.removeEventListener("pointerdown", mouseDown as EventListener, true);
+      target.removeEventListener("mousedown", preventSelection, true);
+      doc.removeEventListener("pointermove", mouseMove, true);
+      doc.removeEventListener("pointerup", mouseUp, true);
+      doc.removeEventListener("pointerleave", leaveDocument);
+      surface.removeEventListener("lostpointercapture", lostCapture);
+      doc.defaultView?.removeEventListener("blur", cancelMouse);
+    }
+    if (mouse !== null) cancelMouse();
+    else if (releaseBusy) onTouchCancel();
+    else reset();
     if (oldTouchAction) surface.style.setProperty("touch-action", oldTouchAction, oldTouchPriority);
     else surface.style.removeProperty("touch-action");
     target.removeEventListener("touchstart", onTouchStart as EventListener, true);

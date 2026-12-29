@@ -44,7 +44,7 @@ function fakeElement() {
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-function seam(direction: 1 | -1, progression: "ltr" | "rtl" = "ltr", motion: "slide" | "cover" = "slide") {
+function seam(direction: 1 | -1, progression: "ltr" | "rtl" = "ltr", motion: "slide" | "cover" | "flip" | "curl" = "slide") {
   const current = fakeElement();
   const neighbor = fakeElement();
   const onSettled = vi.fn();
@@ -206,6 +206,20 @@ describe("ChapterSeam", () => {
     await flush();
     expect(onSettled).toHaveBeenCalledWith(false);
     expect(instance.settledScreen).toBeNull();
+  });
+
+  it.each(["flip", "curl"] as const)("%s flips a whole RTL iframe without moving the neighbor and restores its geometry", async (motion) => {
+    const { instance, current, neighbor, onSettled, finishAll } = seam(1, "rtl", motion);
+    const ticket = instance.beginDrag(1)!;
+    instance.drag(ticket, -400);
+    expect(current.transform()).toBe("perspective(2200px) rotateY(54deg)");
+    expect(current.styleValue("transform-origin")).toBe("right center");
+    expect(neighbor.transform()).toBe("translate3d(0px, 0, 0)");
+    instance.release(ticket, 1, 1);
+    await finishAll();
+    expect(onSettled).toHaveBeenCalledWith(true);
+    instance.dispose();
+    expect(current.styleValue("transform-origin")).toBeNull();
   });
 
   it("cover keeps the next chapter underneath and slides only the current page out without mutating filter", () => {

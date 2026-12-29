@@ -12,7 +12,7 @@ import {
   type SelectionContextPayload,
 } from "../../render/paginator";
 import type { ResourceServer } from "../../render/resources";
-import { arrowKeyDirection, type ReaderSettings } from "../../render/settings";
+import { arrowKeyDirection, type OverlayMotion, type ReaderSettings } from "../../render/settings";
 import { pageAxisSign } from "../../render/pagedDirection";
 import type { SpreadLeafSlot } from "../../render/pagedSpread";
 import type { CompiledTextProjection } from "../../render/textProjection/compile";
@@ -66,7 +66,7 @@ export interface PagedPaginatorFactoryContext {
   readonly presentationHandoffRef: MutableRefObject<boolean>;
   readonly presentationInputRef: MutableRefObject<{ direction(direction: 1 | -1): void; defer(direction: 1 | -1): void } | undefined>;
   readonly nativeSnapWantedRef: MutableRefObject<boolean>;
-  readonly coverMotionWantedRef: MutableRefObject<boolean>;
+  readonly overlayMotionRef: MutableRefObject<OverlayMotion | null>;
   readonly endTextRef: MutableRefObject<ReaderEndText>;
   readonly leafSlotRef: MutableRefObject<SpreadLeafSlot | undefined>;
   readonly fills: ChapterFillCoordinator;
@@ -337,7 +337,7 @@ export function createPagedPaginatorFactory(ctx: PagedPaginatorFactoryContext) {
       projection.compiled ?? null,
     );
     paginator.setNativeSnapPaging?.(ctx.nativeSnapWantedRef.current);
-    paginator.setCoverPaging?.(ctx.coverMotionWantedRef.current);
+    paginator.setOverlayPaging?.(ctx.overlayMotionRef.current);
     paginator.setLayoutSettledHandler?.(() => {
       if (slot.ready && ctx.isActiveSlot(slot) && slot.spineIndex === ctx.spineIndexRef.current) {
         ctx.onLayoutSettledRef.current?.();

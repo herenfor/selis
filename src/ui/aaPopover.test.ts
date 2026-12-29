@@ -78,6 +78,13 @@ describe("Aa 单层紧凑面板", () => {
     }
   });
 
+  it("offers six distinct paged turns and hides the group in scrolling mode", () => {
+    const options = html({ turnAnimation: "curl" }).split("aa-turn-options")[1].split("</div>")[0];
+    expect(options.match(/role="radio"/g)).toHaveLength(6);
+    expect(options).toMatch(/滑动.*覆盖.*精装翻页.*aria-checked="true"[^>]*>仿真卷页.*淡入.*无/);
+    expect(html({ readingMode: "scroll" })).not.toContain("aa-turn-options");
+  });
+
   it("滑块显示档位名和数值，未设置显示跟随书籍或默认，并画成空心", () => {
     const main = html();
     expect(main).toContain("标准 1.7");

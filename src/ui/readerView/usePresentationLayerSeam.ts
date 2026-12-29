@@ -15,7 +15,7 @@ import {
 } from "react";
 import type { Book } from "../../core/types";
 import { pageAxisSign } from "../../render/pagedDirection";
-import { normalizeTurnAnimation } from "../../render/settings";
+import { isOverlayMotion, normalizeTurnAnimation } from "../../render/settings";
 import { installPlainTap } from "../../render/plainTap";
 import { installPagedSwipe } from "../../render/pagedSwipe";
 import type { InteractionIdleGate } from "../../features/reader-runtime/interactionIdleGate";
@@ -341,7 +341,8 @@ export function usePresentationLayerSeam<TEpoch extends {
     }
     const origin = latestProps.current.spineIndex;
     const source = trackSource.current;
-    const motion = normalizeTurnAnimation(latestProps.current.settings.turnAnimation) === "cover" ? "cover" : "slide";
+    const mode = normalizeTurnAnimation(latestProps.current.settings.turnAnimation);
+    const motion = isOverlayMotion(mode) ? mode : "slide";
     const { screens, at, elements: trackElements } = presentationSeamTrack({
       motion,
       direction,

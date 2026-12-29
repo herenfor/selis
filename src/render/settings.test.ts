@@ -28,6 +28,8 @@ describe("reader settings", () => {
 
   it("翻页动画识别覆盖，未知值回退滑动", () => {
     expect(normalizeTurnAnimation("cover")).toBe("cover");
+    expect(normalizeTurnAnimation("flip")).toBe("flip");
+    expect(normalizeTurnAnimation("curl")).toBe("curl");
     expect(normalizeTurnAnimation("slide")).toBe("slide");
     expect(normalizeTurnAnimation("fade")).toBe("fade");
     expect(normalizeTurnAnimation("none")).toBe("none");

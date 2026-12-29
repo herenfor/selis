@@ -1,6 +1,8 @@
 {
   "aa.turn.slide": "Slide",
   "aa.turn.cover": "Cover",
+  "aa.turn.flip": "Book flip",
+  "aa.turn.curl": "Page curl",
   "aa.turn.fade": "Fade",
   "aa.turn.none": "None",
   "aa.theme.light": "Light",

@@ -94,6 +94,9 @@ jni = { version = "0.22", default-features = false }
 rustls-platform-verifier = "0.7.1"
 
 [target.'cfg(windows)'.dependencies]
+# Match the COM ABI already used by Tauri's WebView2 controller.
+webview2-com = "0.39.1"
+windows-webview = { package = "windows", version = "0.62.2", features = ["Win32_System_Com_StructuredStorage", "Win32_Graphics_Imaging"] }
 tauri-plugin-updater = { version = "=2.14.1", default-features = false, features = ["rustls-tls", "system-proxy"] }
 winreg = "0.56"
 # Official windows-rs bindings (MIT OR Apache-2.0): DirectWrite font metadata

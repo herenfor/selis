@@ -506,6 +506,14 @@ pub fn handle(
     responder: UriSchemeResponder,
 ) {
     let guard = ResponderGuard::new(responder);
+    // Snapshot URLs must never inherit the public asset route's wildcard CORS.
+    if request.uri().path().starts_with("/__reader_snapshot/") {
+        guard.send(crate::reader_viewport_snapshot::serve(
+            ctx.webview_label(),
+            &request,
+        ));
+        return;
+    }
     let method = request.method().clone();
     if method == Method::OPTIONS {
         let response = base_response_builder(StatusCode::NO_CONTENT)

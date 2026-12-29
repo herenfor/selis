@@ -141,10 +141,10 @@ describe("saved reader settings", () => {
     expect(readSavedSettings()).toMatchObject({ theme: "dark", preloadNextChapter: true });
   });
 
-  it("保留覆盖翻页设置", () => {
+  it.each(["cover", "flip", "curl"] as const)("保留 %s 翻页设置", (turnAnimation) => {
     installStorage();
-    writeSavedSettings(toSavedReaderSettings({ ...DEFAULT_SETTINGS, turnAnimation: "cover" }, 1));
-    expect(readSavedSettings().turnAnimation).toBe("cover");
+    writeSavedSettings(toSavedReaderSettings({ ...DEFAULT_SETTINGS, turnAnimation }, 1));
+    expect(readSavedSettings().turnAnimation).toBe(turnAnimation);
   });
 
   it("saves a user theme as its colors plus a built-in fallback for older versions", () => {

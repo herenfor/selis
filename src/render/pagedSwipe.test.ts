@@ -39,6 +39,42 @@ function setup(host = false) {
 }
 
 describe("paged swipe input", () => {
+  it("tracks the mouse corner in two dimensions and releases the gesture if capture is lost", () => {
+    const f = setup(true);
+    f.cleanup();
+    const { document, text, surface, onNext, onPrev, onPreview } = f;
+    surface.getBoundingClientRect = () => ({ left: 10, top: 20, width: 800, height: 600 }) as DOMRect;
+    const onPointerHint = vi.fn();
+    const onGestureEnd = vi.fn();
+    const cleanup = installPagedSwipe(surface, {
+      mouseEdges: () => true, onPointerHint, onNext, onPrev, onPreview, onGestureEnd, shouldIgnore: () => false,
+    });
+    const pointer = (type: string, x: number, y: number) => {
+      const event = new document.defaultView!.Event(type, { bubbles: true, cancelable: true });
+      text.dispatchEvent(Object.assign(event, {
+        clientX: x, clientY: y, pointerType: "mouse", pointerId: 1, button: 0, buttons: 1,
+      }));
+    };
+    pointer("pointerdown", 410, 50);
+    pointer("pointermove", 350, 50);
+    expect(onPointerHint).not.toHaveBeenCalled();
+    pointer("pointerdown", 800, 50);
+    pointer("pointermove", 690, 110);
+    expect(onPointerHint).toHaveBeenLastCalledWith(.05, .15);
+    pointer("pointermove", 690, 320);
+    expect(onPointerHint).toHaveBeenLastCalledWith(.05, .5);
+    pointer("lostpointercapture", 690, 320);
+    pointer("pointerup", 690, 320);
+    expect(onGestureEnd).toHaveBeenCalledOnce();
+    expect(onNext).not.toHaveBeenCalled();
+    pointer("pointerdown", 800, 590);
+    pointer("pointermove", 690, 560);
+    pointer("pointerup", 600, 530);
+    expect(onPointerHint).toHaveBeenLastCalledWith(.95, .85);
+    expect(onNext).toHaveBeenCalledOnce();
+    cleanup();
+  });
+
   it("commits one next step after a qualifying left swipe", () => {
     const { onNext, onPrev, touchEvent } = setup();
     touchEvent("touchstart", 300, 200);
