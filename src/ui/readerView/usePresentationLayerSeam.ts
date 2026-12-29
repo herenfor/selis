@@ -39,6 +39,7 @@ import { normalizeWheelDeltaY, TurnIntentBuffer, WheelTurnAccumulator, type Whee
 import { allowPagedWheelTurn } from "../wheelTurnRouting";
 import { traceHandoff } from "../handoffTrace";
 import { prefersCoarsePointer, type ReaderHandle, type ReaderViewProps } from "./types";
+import { notifyExternalSeamEnded } from "./usePagedChapterSeam";
 
 export interface LayerSeamEntry<TEpoch> {
   epoch: TEpoch;
@@ -282,6 +283,7 @@ export function usePresentationLayerSeam<TEpoch extends {
       seamInput.cancel();
     }
     entry.seam.dispose();
+    notifyExternalSeamEnded(entry.seam);
     for (const element of entry.revealed) delete element.dataset.seamReveal;
     for (const handle of entry.tracked) handle.revealTrack?.(null);
     delete entry.host.dataset.chapterSeam;

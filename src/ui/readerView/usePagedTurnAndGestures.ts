@@ -253,7 +253,7 @@ export function usePagedTurnAndGestures(opts: UsePagedTurnAndGesturesOptions) {
     }
     opts.swipeReleaseVelocityRef.current = null;
     const logicalDx = dx * pageAxisSign(opts.progressionNow());
-    if (opts.fills.enabled) opts.chapterTurn.interruptEntry();
+    if (opts.fills.enabled || opts.chapterTurn.overlayActive) opts.chapterTurn.interruptEntry();
     const direction = logicalDx < 0 ? 1 : -1;
     const p = opts.paginatorRef.current;
     const markSwipeFollowing = (): void => {
@@ -475,7 +475,15 @@ export function usePagedTurnAndGestures(opts: UsePagedTurnAndGesturesOptions) {
     }
     const active = opts.activeSlotRef.current;
     opts.chapterTurn.begin(
-      { direction: dir, spineIndex: targetIndex, book, explicitEpoch: props.navigation.explicitEpoch },
+      {
+        direction: dir,
+        spineIndex: targetIndex,
+        book,
+        explicitEpoch: props.navigation.explicitEpoch,
+        overlay: isOverlayMotion(anim) ? anim : undefined,
+        outgoingIframe: active?.iframe ?? null,
+        outgoingSpineIndex: active?.spineIndex ?? null,
+      },
       pendingCold,
       !!active && opts.fills.candidate(active, dir) === targetIndex,
     );
@@ -603,7 +611,7 @@ export function usePagedTurnAndGestures(opts: UsePagedTurnAndGesturesOptions) {
       }
       return;
     }
-    if (opts.fills.enabled) opts.chapterTurn.interruptEntry();
+    if (opts.fills.enabled || opts.chapterTurn.overlayActive) opts.chapterTurn.interruptEntry();
     if (opts.joins.turn(immediate)) return;
     const seamEntry = opts.liveSeam();
     if (seamEntry) {

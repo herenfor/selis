@@ -2,7 +2,9 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useState,
+  useSyncExternalStore,
   type Dispatch,
   type MutableRefObject,
   type SetStateAction,
@@ -241,6 +243,43 @@ function ReaderSelectionMenu({
   );
 }
 
+const externalSnapshotBlockers = new Set<symbol>();
+const externalSnapshotListeners = new Set<() => void>();
+let externalSnapshotBlockedState = false;
+
+function notifyExternalSnapshotBlockers(): void {
+  const next = externalSnapshotBlockers.size > 0;
+  if (next === externalSnapshotBlockedState) return;
+  externalSnapshotBlockedState = next;
+  for (const listener of externalSnapshotListeners) listener();
+}
+
+/** Register sibling reader overlays (including their exit animations) as native snapshot blockers. */
+export function useRegisterReaderSnapshotBlocker(blocked: boolean): void {
+  useLayoutEffect(() => {
+    if (!blocked) return;
+    const token = Symbol("reader-snapshot-blocker");
+    externalSnapshotBlockers.add(token);
+    notifyExternalSnapshotBlockers();
+    return () => {
+      if (externalSnapshotBlockers.delete(token)) {
+        notifyExternalSnapshotBlockers();
+      }
+    };
+  }, [blocked]);
+}
+
+function subscribeExternalSnapshotBlockers(listener: () => void): () => void {
+  externalSnapshotListeners.add(listener);
+  return () => {
+    externalSnapshotListeners.delete(listener);
+  };
+}
+
+function getExternalSnapshotBlocked(): boolean {
+  return externalSnapshotBlockedState;
+}
+
 export interface ReaderStageShellProps {
   readonly runtime: RuntimeCapabilities;
   readonly view: "shelf" | "reader";
@@ -442,6 +481,11 @@ export const ReaderStageShell = memo(function ReaderStageShell({
 }: ReaderStageShellProps) {
   const { t } = useUiText();
   const byokAi = useByokAiReaderUi();
+  const externalSnapshotBlocked = useSyncExternalStore(
+    subscribeExternalSnapshotBlockers,
+    getExternalSnapshotBlocked,
+    getExternalSnapshotBlocked,
+  );
 
   // P2-03: 退出动效计时状态收敛至当前 memo 壳层，避免动画结束卸载时重渲染整个 App 树。
   // Leaving the reader (or during the shelf-return overlay) immediately clears transient popovers so a pinned
@@ -562,10 +606,12 @@ export const ReaderStageShell = memo(function ReaderStageShell({
     imageRequest !== null ||
     Boolean(readerLoadFeedback) ||
     (sidebarDock.isSidebarOpen && !sidebarDock.isDockedSidebarVisible) ||
+    sidebarDock.dockExiting ||
     sidebarDock.dockResizing ||
     stageControls.toolsRevealed ||
     stageControls.searchNavVisible ||
-    byokAi.explain !== null;
+    byokAi.explain !== null ||
+    externalSnapshotBlocked;
 
   return (
     <>

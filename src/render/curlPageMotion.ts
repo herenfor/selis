@@ -18,13 +18,21 @@ interface Turn extends WarmSheet {
   bookRtl: boolean;
 }
 
+/** Smooth compressed tail when rapid handoff expedites an in-flight curl. */
+const EXPEDITE_TAIL_MS = 80;
+
 interface CurlRun {
   frame: number;
   destination: number;
+  end: number;
   plan: SettlePlan;
+  duration: number;
+  elapsed: number;
+  lastNow: number;
+  rate: number;
   deadline: number;
   done: () => void;
-  expedite: boolean;
+  expedited: boolean;
 }
 
 /** The earlier page is the moving sheet; the later page stays flat underneath. */
@@ -32,7 +40,6 @@ export class CurlPageMotion implements PageMotionSurfaceDriver {
   readonly windowScroll = null;
   private fallback: BookFlipPageMotion | CoverPageMotion;
   private readonly snapshot?: ReaderViewportSnapshot;
-  private photoBackground: boolean;
   private turn?: Turn;
   private pointer?: { anchor: number; current: number };
   private run?: CurlRun;
@@ -40,7 +47,6 @@ export class CurlPageMotion implements PageMotionSurfaceDriver {
   private disposed = false;
 
   constructor(private readonly options: CurlPageMotionOptions) {
-    this.photoBackground = Boolean(options.hasPhotoBackground);
     this.fallback = new BookFlipPageMotion(options);
     if (options.columnsPerScreen === 1) {
       this.snapshot = new ReaderViewportSnapshot(options, () => this.transfer());
@@ -61,8 +67,7 @@ export class CurlPageMotion implements PageMotionSurfaceDriver {
     if (!this.snapshot || this.fallback.active) return;
     this.snapshot.pause();
     const { viewer } = this.options;
-    const Driver = BookFlipPageMotion.supported(viewer) && !this.photoBackground
-      ? BookFlipPageMotion : CoverPageMotion;
+    const Driver = BookFlipPageMotion.supported(viewer) ? BookFlipPageMotion : CoverPageMotion;
     if (!(this.fallback instanceof Driver)) {
       this.fallback.dispose();
       this.fallback = new Driver(this.options);
@@ -74,8 +79,7 @@ export class CurlPageMotion implements PageMotionSurfaceDriver {
   invalidateSnapshot(): void { this.snapshot?.invalidate(); }
   setSnapshotBlocked(blocked: boolean): void { this.snapshot?.setBlocked(blocked); }
   setHasPhotoBackground(active: boolean): void {
-    this.photoBackground = Boolean(active);
-    this.snapshot?.setHasPhotoBackground(this.photoBackground);
+    this.snapshot?.setHasPhotoBackground(Boolean(active));
   }
   setMotionContact(active: boolean): void {
     if (active || !this.active) this.pointer = undefined;
@@ -162,7 +166,7 @@ export class CurlPageMotion implements PageMotionSurfaceDriver {
     this.prepareFallback();
     this.fallback.write(turn.held);
     if (run) {
-      const durationMs = run.expedite ? 0 : Math.max(0, run.deadline - performance.now());
+      const durationMs = Math.max(0, run.deadline - performance.now());
       this.animateFallback(run.destination, { ...run.plan, delayMs: 0, durationMs }, run.done);
     }
   }
@@ -217,8 +221,20 @@ export class CurlPageMotion implements PageMotionSurfaceDriver {
       this.settleTo(destination);
       return done();
     }
-    const since = performance.now() + (plan.delayMs ?? 0);
-    const run: CurlRun = { frame: 0, destination, plan, deadline: since + plan.durationMs, done, expedite: false };
+    const now0 = performance.now();
+    const run: CurlRun = {
+      frame: 0,
+      destination,
+      end,
+      plan,
+      duration,
+      elapsed: -(plan.delayMs ?? 0),
+      lastNow: now0,
+      rate: 1,
+      deadline: now0 + (plan.delayMs ?? 0) + plan.durationMs,
+      done,
+      expedited: false,
+    };
     this.setRun(run);
     // Mount, preview and paint in the same task. A failed first draw must also
     // transfer ownership of this settlement's callback to the fallback.
@@ -226,28 +242,50 @@ export class CurlPageMotion implements PageMotionSurfaceDriver {
     if (this.run !== run) return;
     const tick = (now: number) => {
       if (this.run !== run) return;
-      if (run.expedite || now - since >= duration) {
+      const dt = Math.max(0, now - run.lastNow);
+      if (now > run.lastNow) run.lastNow = now;
+      run.elapsed += dt * run.rate;
+      if (run.elapsed + 1e-3 >= run.duration) {
         this.setRun(undefined);
         // A rapid second input can request a page beyond this texture.
-        if (!run.expedite && Math.abs(end - destination) > 0.5) {
+        if (Math.abs(end - destination) > 0.5) {
           this.detach();
           this.options.writeRest(end);
-          this.animateTo(destination, { ...plan, delayMs: 0, durationMs: plan.durationMs - duration }, done);
+          const remainingMs = Math.max(16, plan.durationMs - duration);
+          const nextDurationMs = run.expedited ? Math.min(EXPEDITE_TAIL_MS, remainingMs) : remainingMs;
+          this.animateTo(destination, { ...plan, delayMs: 0, durationMs: nextDurationMs }, done);
+          if (run.expedited && this.run) this.run.expedited = true;
         } else {
           this.settleTo(destination);
           done();
         }
         return;
       }
-      this.paint(turn, start + (end - start) * settleProgress(plan, (now - since) / duration));
+      this.paint(turn, start + (end - start) * settleProgress(plan, run.elapsed / run.duration));
       if (this.run === run) run.frame = requestAnimationFrame(tick);
     };
     run.frame = requestAnimationFrame(tick);
   }
 
   expediteLanding(): void {
-    if (this.run) this.run.expedite = true;
-    else this.fallback.expediteLanding();
+    const run = this.run;
+    if (!run) {
+      this.fallback.expediteLanding();
+      return;
+    }
+    const now = performance.now();
+    const dt = Math.max(0, now - run.lastNow);
+    if (now > run.lastNow) run.lastNow = now;
+    run.elapsed += dt * run.rate;
+    run.expedited = true;
+    const remaining = Math.max(0, run.duration - run.elapsed);
+    const targetRate = remaining / EXPEDITE_TAIL_MS;
+    if (targetRate > run.rate) run.rate = targetRate;
+    const realRemaining = remaining / run.rate;
+    const afterLeaf = Math.abs(run.end - run.destination) > 0.5
+      ? Math.min(EXPEDITE_TAIL_MS, Math.max(16, run.plan.durationMs - run.duration))
+      : 0;
+    run.deadline = now + realRemaining + afterLeaf;
   }
   setCompanions(_companions: readonly MotionCompanion[]): void { /* slide windows only */ }
   holdSettledAt(position: number): void { this.settleTo(position); }

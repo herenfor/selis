@@ -9,6 +9,7 @@ import {
   addBooksToCustomShelf,
   buildRestoreCustomShelfFolderCommands,
   buildUpsertCustomShelfCommand,
+  clearLegacyCustomShelvesMigrated,
   deleteCustomShelf,
   filterEntriesByCustomShelf,
   hasLegacyCustomShelvesToMigrate,
@@ -16,6 +17,7 @@ import {
   markLegacyCustomShelvesMigrated,
   normalizeCustomShelves,
   projectCustomShelvesFromOrganization,
+  registerCustomShelfRestorePromise,
   removeBooksFromCustomShelf,
   saveCustomShelves,
   updateCustomShelf,
@@ -33,7 +35,7 @@ export interface UseCustomShelvesOptions {
   readonly organization: LibraryOrganization;
   readonly migrationReady?: boolean;
   readonly isPrivateSpace: boolean;
-  readonly onApplyOrganization?: (command: OrganizationCommand) => Promise<void>;
+  readonly onApplyOrganization?: (command: OrganizationCommand) => Promise<boolean | void>;
   readonly onEnterShelf?: () => void;
 }
 
@@ -64,14 +66,21 @@ export function useCustomShelves({
   entriesRef.current = entries;
   const onApplyOrgRef = useRef(onApplyOrganization);
   onApplyOrgRef.current = onApplyOrganization;
+  const orgBackedRef = useRef(orgBacked);
+  orgBackedRef.current = orgBacked;
 
   // Serialize organization writes so quick sequences (e.g. create+add or multi-shelf add) never drop on busyRef.
   const opQueueRef = useRef<Promise<void>>(Promise.resolve());
   const enqueueOrgCommand = useCallback((command: OrganizationCommand): Promise<void> => {
     const run = async (): Promise<void> => {
       const apply = onApplyOrgRef.current;
-      if (!apply) return;
-      await apply(command);
+      if (!orgBackedRef.current || !apply) {
+        throw Object.assign(new Error("busy"), { code: "busy" });
+      }
+      const applied = await apply(command);
+      if (applied === false) {
+        throw Object.assign(new Error("busy"), { code: "busy" });
+      }
     };
     const next = opQueueRef.current.then(run, run);
     opQueueRef.current = next.catch(() => undefined);
@@ -106,19 +115,27 @@ export function useCustomShelves({
       try {
         for (const shelf of legacy) {
           const existing = validCanonicalUuid(shelf.id) ? organizationRef.current.shelves?.[shelf.id] : undefined;
-          if (existing) continue;
-          const keptBooks = shelf.kind === "manual"
-            ? (shelf.bookHashes ?? []).filter((hash) => knownKeys.has(hash))
-            : undefined;
-          const upsertCmd = buildUpsertCustomShelfCommand(shelf, keptBooks);
-          await enqueueOrgCommand(upsertCmd);
-          for (const folderCmd of buildRestoreCustomShelfFolderCommands(shelf, upsertCmd.shelfId, existing, knownKeys)) {
+          if (existing?.deleted) continue;
+          let targetShelfId: string;
+          if (existing) {
+            targetShelfId = shelf.id;
+          } else {
+            const keptBooks = shelf.kind === "manual"
+              ? (shelf.bookHashes ?? []).filter((hash) => knownKeys.has(hash))
+              : undefined;
+            const upsertCmd = buildUpsertCustomShelfCommand(shelf, keptBooks);
+            await enqueueOrgCommand(upsertCmd);
+            targetShelfId = upsertCmd.shelfId;
+          }
+          const latestExisting = organizationRef.current.shelves?.[targetShelfId] ?? existing;
+          if (latestExisting?.deleted) continue;
+          for (const folderCmd of buildRestoreCustomShelfFolderCommands(shelf, targetShelfId, latestExisting, knownKeys)) {
             await enqueueOrgCommand(folderCmd);
           }
         }
         markLegacyCustomShelvesMigrated();
       } catch {
-        // Leave legacy data intact so a transient error retries on the next shelf load.
+        // Leave legacy data intact so a transient error or busy rejection retries on the next shelf load.
       }
     })();
   }, [orgBacked, migrationReady, enqueueOrgCommand]);
@@ -219,36 +236,46 @@ export function useCustomShelves({
     updateFallbackShelves((current) => deleteCustomShelf(current, shelfId));
   }, [enqueueOrgCommand, orgBacked, updateFallbackShelves]);
 
-  const importRestoredCustomShelves = useCallback((restored: readonly CustomShelf[]): void => {
+  const importRestoredCustomShelves = useCallback((restored: readonly CustomShelf[]): Promise<void> => {
+    const normalized = normalizeCustomShelves(restored);
     if (!orgBacked) {
-      setFallbackShelves(normalizeCustomShelves(restored));
-      return;
+      setFallbackShelves(normalized);
+      return Promise.resolve();
     }
-    if (!restored.length) return;
+    if (!normalized.length) {
+      markLegacyCustomShelvesMigrated();
+      return Promise.resolve();
+    }
+    // Retain the restore payload and clear the migrated flag before writing CRDT
+    // commands so any interruption or busy rejection can safely resume on retry.
+    migrationAttemptedRef.current = true;
+    saveCustomShelves(normalized);
+    clearLegacyCustomShelvesMigrated();
+
     const knownKeys = new Set<string>();
     for (const entry of entriesRef.current) {
       if (entry.contentHash) knownKeys.add(entry.contentHash);
       knownKeys.add(entry.id);
     }
-    void (async () => {
-      try {
-        for (const shelf of restored) {
-          const existing = validCanonicalUuid(shelf.id) ? organizationRef.current.shelves?.[shelf.id] : undefined;
-          if (existing?.deleted) continue;
-          const keptBooks = shelf.kind === "manual"
-            ? (shelf.bookHashes ?? []).filter((hash) => knownKeys.has(hash))
-            : undefined;
-          const upsertCmd = buildUpsertCustomShelfCommand(shelf, keptBooks);
-          await enqueueOrgCommand(upsertCmd);
-          for (const folderCmd of buildRestoreCustomShelfFolderCommands(shelf, upsertCmd.shelfId, existing, knownKeys)) {
-            await enqueueOrgCommand(folderCmd);
-          }
+    const task = (async () => {
+      for (const shelf of normalized) {
+        const existing = validCanonicalUuid(shelf.id) ? organizationRef.current.shelves?.[shelf.id] : undefined;
+        if (existing?.deleted) continue;
+        const keptBooks = shelf.kind === "manual"
+          ? (shelf.bookHashes ?? []).filter((hash) => knownKeys.has(hash))
+          : undefined;
+        const upsertCmd = buildUpsertCustomShelfCommand(shelf, keptBooks);
+        await enqueueOrgCommand(upsertCmd);
+        const latestExisting = organizationRef.current.shelves?.[upsertCmd.shelfId] ?? existing;
+        if (latestExisting?.deleted) continue;
+        for (const folderCmd of buildRestoreCustomShelfFolderCommands(shelf, upsertCmd.shelfId, latestExisting, knownKeys)) {
+          await enqueueOrgCommand(folderCmd);
         }
-        markLegacyCustomShelvesMigrated();
-      } catch {
-        /* non-fatal */
       }
+      markLegacyCustomShelvesMigrated();
     })();
+    registerCustomShelfRestorePromise(task);
+    return task;
   }, [enqueueOrgCommand, orgBacked]);
 
   return {

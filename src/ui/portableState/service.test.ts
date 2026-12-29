@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { emptyOrganization } from "../libraryOrganization";
+import { effectiveFolderId, emptyOrganization, organizationForCustomShelf } from "../libraryOrganization";
 import {
   annotationFromInitialStamp,
   versionFromInitialStamp,
@@ -350,5 +350,120 @@ describe("Web portable-state service", () => {
     expect(unchanged.status).toBe("unchanged");
     await direct.release({ basisId: unchanged.nextBasisId });
     await direct.release({ readId: read.readId });
+  });
+
+  test("purgeLocalBooks clears custom-shelf bookFolders on manual and smart shelves without reviving on reimport", async () => {
+    const HASH_2 = "b".repeat(64);
+    const MANUAL_SHELF = "00000000-0000-4000-8000-000000000101";
+    const SMART_SHELF = "00000000-0000-4000-8000-000000000102";
+    const MANUAL_FOLDER = "00000000-0000-4000-8000-000000000201";
+    const MANUAL_DELETED = "00000000-0000-4000-8000-000000000202";
+    const SMART_FOLDER = "00000000-0000-4000-8000-000000000203";
+    const SMART_DELETED = "00000000-0000-4000-8000-000000000204";
+
+    const storage = new MemoryPortableStateStorage();
+    storage.seed({
+      envelope: { deviceId: A, counter: 3, state: emptyOrganization() },
+      metadata: [
+        { hash: HASH, metadata: metadata() },
+        { hash: HASH_2, metadata: metadata() },
+      ],
+      progress: [
+        { hash: HASH, versions: [versionFromInitialStamp(stamp(A, 2), progressValue(100), 100)], localRevision: 2 },
+        { hash: HASH_2, versions: [versionFromInitialStamp(stamp(A, 2), progressValue(100), 100)], localRevision: 2 },
+      ],
+    });
+    const service = new PortableStateService(storage);
+
+    await service.applyOrganization({
+      type: "upsertCustomShelf",
+      shelfId: MANUAL_SHELF,
+      name: "手选",
+      kind: "manual",
+      bookHashes: [HASH, HASH_2],
+      createdAtMs: 1_000,
+    });
+    await service.applyOrganization({
+      type: "createFolder",
+      shelfId: MANUAL_SHELF,
+      folderId: MANUAL_FOLDER,
+      name: "科幻",
+      parentId: null,
+    });
+    await service.applyOrganization({
+      type: "createFolder",
+      shelfId: MANUAL_SHELF,
+      folderId: MANUAL_DELETED,
+      name: "已删",
+      parentId: null,
+    });
+    await service.applyOrganization({
+      type: "deleteFolder",
+      shelfId: MANUAL_SHELF,
+      folderId: MANUAL_DELETED,
+    });
+    await service.applyOrganization({
+      type: "moveBooks",
+      shelfId: MANUAL_SHELF,
+      contentHashes: [HASH, HASH_2],
+      folderId: MANUAL_FOLDER,
+    });
+
+    await service.applyOrganization({
+      type: "upsertCustomShelf",
+      shelfId: SMART_SHELF,
+      name: "智能",
+      kind: "smart",
+      rule: { favoritesOnly: true },
+      createdAtMs: 2_000,
+    });
+    await service.applyOrganization({
+      type: "createFolder",
+      shelfId: SMART_SHELF,
+      folderId: SMART_FOLDER,
+      name: "精选",
+      parentId: null,
+    });
+    await service.applyOrganization({
+      type: "createFolder",
+      shelfId: SMART_SHELF,
+      folderId: SMART_DELETED,
+      name: "已删智能",
+      parentId: null,
+    });
+    await service.applyOrganization({
+      type: "deleteFolder",
+      shelfId: SMART_SHELF,
+      folderId: SMART_DELETED,
+    });
+    await service.applyOrganization({
+      type: "moveBooks",
+      shelfId: SMART_SHELF,
+      contentHashes: [HASH, HASH_2],
+      folderId: SMART_FOLDER,
+    });
+
+    await service.purgeLocalBooks([HASH]);
+
+    const afterPurge = await service.getOrganization();
+    expect(afterPurge.shelves?.[MANUAL_SHELF]?.books?.[HASH]).toBeUndefined();
+    expect(afterPurge.shelves?.[MANUAL_SHELF]?.books?.[HASH_2]?.value).toBe(true);
+    expect(afterPurge.shelves?.[MANUAL_SHELF]?.bookFolders?.[HASH]).toBeUndefined();
+    expect(afterPurge.shelves?.[MANUAL_SHELF]?.bookFolders?.[HASH_2]?.value).toBe(MANUAL_FOLDER);
+    expect(afterPurge.shelves?.[MANUAL_SHELF]?.folders?.[MANUAL_FOLDER]?.name.value).toBe("科幻");
+    expect(afterPurge.shelves?.[MANUAL_SHELF]?.folders?.[MANUAL_DELETED]?.deleted).toBeDefined();
+
+    expect(afterPurge.shelves?.[SMART_SHELF]?.bookFolders?.[HASH]).toBeUndefined();
+    expect(afterPurge.shelves?.[SMART_SHELF]?.bookFolders?.[HASH_2]?.value).toBe(SMART_FOLDER);
+    expect(afterPurge.shelves?.[SMART_SHELF]?.folders?.[SMART_FOLDER]?.name.value).toBe("精选");
+    expect(afterPurge.shelves?.[SMART_SHELF]?.folders?.[SMART_DELETED]?.deleted).toBeDefined();
+
+    // Reimporting the same content hash must NOT revive its old custom-shelf folder assignment.
+    await service.mergeValidatedState(stateWithProgress(progressValue(10), stamp(B, 20)));
+    const afterReimport = await service.getOrganization();
+    expect(effectiveFolderId(organizationForCustomShelf(afterReimport, MANUAL_SHELF), HASH)).toBeNull();
+    expect(effectiveFolderId(organizationForCustomShelf(afterReimport, SMART_SHELF), HASH)).toBeNull();
+    expect(effectiveFolderId(organizationForCustomShelf(afterReimport, MANUAL_SHELF), HASH_2)).toBe(MANUAL_FOLDER);
+    expect(effectiveFolderId(organizationForCustomShelf(afterReimport, SMART_SHELF), HASH_2)).toBe(SMART_FOLDER);
   });
 });

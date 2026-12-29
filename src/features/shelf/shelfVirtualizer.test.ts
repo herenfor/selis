@@ -2,11 +2,13 @@ import { createElement, useRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createReactDomHarness } from "../../test/reactDomHarness";
 import {
+  computeAnchoredScroll,
   computeAnchoredScrollTop,
   computeShelfVirtualRowRange,
   resetShelfScrollMemoryForTest,
   useShelfVirtualizer,
 } from "./shelfVirtualizer";
+import { SidebarMotionController } from "./sidebarMotion";
 import { formatShelfDragGhostTransform, sameShelfDropTarget } from "./shelfDragController";
 import { playShelfCardFlip } from "./shelfFlipController";
 
@@ -326,6 +328,254 @@ describe("shelfVirtualizer & Tier-0 drag/FLIP (P1-05)", () => {
       expect(latest!.startIndex).toBe(settledStart);
       expect(scroller.scrollTop).toBe(settledTop);
     } finally {
+      await dom.dispose();
+    }
+  });
+
+  it("连续往返切换列数（6 → 7 → 6）保留锚定项与行内偏移不向上漂移，仅在用户主动滚动后重置", async () => {
+    const geom6 = { columns: 6, rowStep: 300, contentTop: 100 };
+    const geom7 = { columns: 7, rowStep: 300, contentTop: 100 };
+
+    // 1. 纯函数验证：6 -> 7 -> 6 精确往返，含小数行内偏移与中间态落到 firstRow=0 的场景
+    const step1 = computeAnchoredScroll(geom6, geom7, 120, 40, 1600, 800);
+    expect(step1).toEqual({ scrollTop: 1300, anchor: { itemIndex: 30, rowFrac: 0 } });
+    const step2 = computeAnchoredScroll(geom7, geom6, 120, 40, 1300, 800, step1!.anchor);
+    expect(step2?.scrollTop).toBe(1600);
+
+    const frac1 = computeAnchoredScroll(geom6, geom7, 120, 40, 1690, 800);
+    expect(frac1?.scrollTop).toBeCloseTo(1390, 5);
+    const frac2 = computeAnchoredScroll(geom7, geom6, 120, 40, frac1!.scrollTop, 800, frac1!.anchor);
+    expect(frac2?.scrollTop).toBeCloseTo(1690, 5);
+
+    const edge1 = computeAnchoredScroll(geom6, geom7, 120, 40, 1000, 800);
+    expect(edge1?.scrollTop).toBe(700);
+    const edge2 = computeAnchoredScroll(geom7, geom6, 120, 40, 700, 800, edge1!.anchor);
+    expect(edge2?.scrollTop).toBe(1000);
+
+    // 2. Hook 集成验证：scrollTop=1600 下连续 6 -> 7 -> 6 -> 7 -> 6 零漂移；真实用户滚动后重置锚点
+    let activeCols = 6;
+    const dom = createReactDomHarness({
+      animationFrames: 0,
+      resizeObserver: true,
+      computedStyle: (el) =>
+        el.classList.contains("shelf-book-grid")
+          ? { gridTemplateColumns: Array.from({ length: activeCols }, () => "140px").join(" "), rowGap: "20px" }
+          : { zoom: "1" },
+    });
+    dom.define(dom.window.HTMLElement.prototype, "scrollTop", {
+      get(this: HTMLElement & { _top?: number }) { return this._top ?? 0; },
+      set(this: HTMLElement & { _top?: number }, n: number) { this._top = n; },
+    });
+    dom.metrics(dom.window.HTMLElement.prototype, { clientHeight: 800 });
+    dom.rect(dom.window.HTMLElement.prototype, (el) => {
+      if (el.classList.contains("shelf-card") && el.parentElement) {
+        const idx = [...el.parentElement.children].indexOf(el);
+        const row = Math.floor(idx / activeCols);
+        return { top: 100 + row * 300, height: 280, width: 140 };
+      }
+      if (el.classList.contains("shelf-book-prefix")) {
+        const scroller = el.parentElement as (HTMLElement & { _top?: number }) | null;
+        return { top: 100 - (scroller?._top ?? 0), height: 6000, width: 1000 };
+      }
+      return { top: 0, height: 800, width: 1000 };
+    });
+
+    let latest: ReturnType<typeof useShelfVirtualizer> | null = null;
+    function Harness() {
+      const ref = useRef<HTMLDivElement>(null);
+      const v = useShelfVirtualizer(ref, 120, "grid", "standard", 0, 40, "roundtrip|all|");
+      latest = v;
+      return createElement(
+        "div",
+        { ref, className: "shelf-view" },
+        createElement(
+          "div",
+          { className: "shelf-book-prefix" },
+          createElement(
+            "div",
+            { className: "shelf-book-grid" },
+            Array.from({ length: Math.max(activeCols * 2, v.endIndex - v.startIndex) }, (_, i) =>
+              createElement("div", { key: i, className: "shelf-card" }),
+            ),
+          ),
+        ),
+      );
+    }
+
+    try {
+      await dom.render(createElement(Harness));
+      await dom.run(() => new Promise<void>((r) => setTimeout(r, 30)));
+      const scroller = dom.container.querySelector<HTMLElement>(".shelf-view")!;
+
+      scroller.scrollTop = 1600;
+      await dom.dispatch(scroller, new dom.window.Event("scroll"));
+      await dom.run(() => new Promise<void>((r) => setTimeout(r, 20)));
+      expect(latest!.gridGeometry?.columns).toBe(6);
+
+      // 6 -> 7 同步锚定至 1300，并模拟浏览器因程序写入 scrollTop 触发的 scroll 事件
+      activeCols = 7;
+      let synced = false;
+      await dom.run(() => { synced = latest!.syncForColumnChange(); });
+      expect(synced).toBe(true);
+      expect(scroller.scrollTop).toBe(1300);
+      await dom.dispatch(scroller, new dom.window.Event("scroll"));
+      await dom.run(() => new Promise<void>((r) => setTimeout(r, 20)));
+
+      // 立即 7 -> 6 必须精确回到 1600，绝不向上漂移停留在 1300
+      activeCols = 6;
+      await dom.run(() => { synced = latest!.syncForColumnChange(); });
+      expect(synced).toBe(true);
+      expect(scroller.scrollTop).toBe(1600);
+      await dom.dispatch(scroller, new dom.window.Event("scroll"));
+      await dom.run(() => new Promise<void>((r) => setTimeout(r, 20)));
+
+      // 再经 remeasure() 往返 6 -> 7 -> 6 依然零漂移
+      activeCols = 7;
+      await dom.run(() => { latest!.remeasure(); });
+      await dom.run(() => new Promise<void>((r) => setTimeout(r, 20)));
+      expect(scroller.scrollTop).toBe(1300);
+
+      activeCols = 6;
+      await dom.run(() => { latest!.remeasure(); });
+      await dom.run(() => new Promise<void>((r) => setTimeout(r, 20)));
+      expect(scroller.scrollTop).toBe(1600);
+
+      // 用户真实滚动到 2200（row=7 -> itemIndex=42）后清空旧锚点，下一次 6 -> 7 基于 42 重算至 1900
+      scroller.scrollTop = 2200;
+      await dom.dispatch(scroller, new dom.window.Event("scroll"));
+      await dom.run(() => new Promise<void>((r) => setTimeout(r, 20)));
+
+      activeCols = 7;
+      await dom.run(() => { synced = latest!.syncForColumnChange(); });
+      expect(synced).toBe(true);
+      expect(scroller.scrollTop).toBe(1900);
+    } finally {
+      await dom.dispose();
+    }
+  });
+
+  it("侧栏动效途中快速折返（open → close → reopen）通过 prepareInterruptForLayout 同步锚定并维持实时起手位移", async () => {
+    let activeCols = 6;
+    let mainTransform = "none";
+    const dom = createReactDomHarness({
+      animationFrames: 0,
+      resizeObserver: true,
+      computedStyle: (el) => {
+        if (el.classList.contains("shelf-main-column")) return { transform: mainTransform, zoom: "1" };
+        if (el.classList.contains("shelf-book-grid")) {
+          return { gridTemplateColumns: Array.from({ length: activeCols }, () => "140px").join(" "), rowGap: "20px", zoom: "1" };
+        }
+        return { zoom: "1", transform: "none", paddingRight: "0px" };
+      },
+    });
+    dom.define(dom.window.HTMLElement.prototype, "scrollTop", {
+      get(this: HTMLElement & { _top?: number }) { return this._top ?? 0; },
+      set(this: HTMLElement & { _top?: number }, n: number) { this._top = n; },
+    });
+    dom.metrics(dom.window.HTMLElement.prototype, { clientHeight: 800 });
+    dom.rect(dom.window.HTMLElement.prototype, (el) => {
+      if (el.classList.contains("shelf-sidebar")) return { left: 0, top: 0, width: activeCols === 6 ? 184 : 0, height: 800 };
+      if (el.classList.contains("shelf-card") && el.parentElement) {
+        const idx = [...el.parentElement.children].indexOf(el);
+        const row = Math.floor(idx / activeCols);
+        return { left: 20 + (idx % activeCols) * 150, top: 100 + row * 300, height: 280, width: 140 };
+      }
+      if (el.classList.contains("shelf-book-prefix")) {
+        const scroller = el.parentElement as (HTMLElement & { _top?: number }) | null;
+        return { left: 0, top: 100 - (scroller?._top ?? 0), height: 6000, width: 1000 };
+      }
+      return { left: 0, top: 0, height: 800, width: 1000 };
+    });
+
+    const recorded: Array<{ target: Element; frames: Keyframe[]; cancelled: boolean }> = [];
+    const installMockAnimate = (el: HTMLElement) => {
+      (el as unknown as { animate: unknown }).animate = (frames: Keyframe[]) => {
+        let resolve!: () => void;
+        const finished = new Promise<void>((r) => { resolve = r; });
+        const rec = { target: el, frames, cancelled: false };
+        recorded.push(rec);
+        return {
+          finished,
+          timeline: { currentTime: 100 },
+          startTime: null as number | null,
+          cancel() { rec.cancelled = true; resolve(); },
+        };
+      };
+    };
+
+    let latest: ReturnType<typeof useShelfVirtualizer> | null = null;
+    function Harness() {
+      const ref = useRef<HTMLDivElement>(null);
+      const v = useShelfVirtualizer(ref, 120, "grid", "standard", 0, 40, "midflight|all|");
+      latest = v;
+      return createElement(
+        "div",
+        { className: "shelf-shell" },
+        createElement("aside", { className: "shelf-sidebar" }),
+        createElement(
+          "div",
+          { className: "shelf-main-column" },
+          createElement(
+            "div",
+            { ref, className: "shelf-view" },
+            createElement(
+              "div",
+              { className: "shelf-book-prefix" },
+              createElement(
+                "div",
+                { className: "shelf-book-grid" },
+                Array.from({ length: Math.max(activeCols * 2, v.endIndex - v.startIndex) }, (_, i) =>
+                  createElement("div", { key: i, className: "shelf-card" }),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    const motion = new SidebarMotionController();
+    try {
+      await dom.render(createElement(Harness));
+      await dom.run(() => new Promise<void>((r) => setTimeout(r, 30)));
+      const sidebar = dom.container.querySelector<HTMLElement>(".shelf-sidebar")!;
+      const main = dom.container.querySelector<HTMLElement>(".shelf-main-column")!;
+      const scroller = dom.container.querySelector<HTMLElement>(".shelf-view")!;
+      installMockAnimate(sidebar);
+      installMockAnimate(main);
+
+      scroller.scrollTop = 1600;
+      await dom.dispatch(scroller, new dom.window.Event("scroll"));
+      await dom.run(() => new Promise<void>((r) => setTimeout(r, 20)));
+
+      // Step 1: open (6 cols) -> close (7 cols) starts animation and holds data-sidebar-animating="true"
+      activeCols = 7;
+      await dom.run(() => { expect(latest!.syncForColumnChange()).toBe(true); });
+      expect(scroller.scrollTop).toBe(1300);
+      motion.animateToggle(false, { sidebar, main, scrollContainer: scroller, isDrawer: false });
+      expect(main.dataset.sidebarAnimating).toBe("true");
+
+      // Step 2: mid-flight reversal (close -> reopen, 7 -> 6 cols) while main is at tx=+92px
+      mainTransform = "matrix(1, 0, 0, 1, 92, 0)";
+      activeCols = 6;
+      // Without prepareInterruptForLayout, data-sidebar-animating would block syncForColumnChange
+      expect(latest!.syncForColumnChange()).toBe(false);
+
+      // With prepareInterruptForLayout, gating clears first so syncForColumnChange anchors immediately back to 1600
+      expect(motion.prepareInterruptForLayout(true, { sidebar, main, isDrawer: false })).toBe(true);
+      expect(main.dataset.sidebarAnimating).toBeUndefined();
+      await dom.run(() => { expect(latest!.syncForColumnChange()).toBe(true); });
+      expect(latest!.gridGeometry?.columns).toBe(6);
+      expect(scroller.scrollTop).toBe(1600);
+
+      // Replacement reopen FLIP resumes seamlessly from openPx=92 -> main starts at tx=-92px
+      recorded.length = 0;
+      motion.animateToggle(true, { sidebar, main, scrollContainer: scroller, isDrawer: false });
+      const reopenMain = recorded.find((a) => a.target === main)!;
+      expect(String(reopenMain.frames[0].transform)).toContain("translate3d(-92.00px");
+      expect(main.dataset.sidebarAnimating).toBe("true");
+    } finally {
+      motion.dispose();
       await dom.dispose();
     }
   });

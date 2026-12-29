@@ -1,5 +1,6 @@
-import { createElement } from "react";
+import { createElement, useRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getRuntimeCapabilities } from "../../platform/runtimeCapabilities";
 import { createReactDomHarness } from "../../test/reactDomHarness";
 import {
   applyCommand,
@@ -13,9 +14,11 @@ import {
   type OrganizationEnvelope,
 } from "../../ui/libraryOrganization";
 import type { ShelfEntry } from "../../ui/shelf/types";
+import { useShelfOrganizationActions, useShelfOrganizationState } from "../../ui/useShelfLibrary";
 import {
   hasLegacyCustomShelvesToMigrate,
   loadCustomShelves,
+  markLegacyCustomShelvesMigrated,
   normalizeCustomShelves,
   projectCustomShelvesFromOrganization,
   saveCustomShelves,
@@ -397,6 +400,186 @@ describe("useCustomShelves (LibraryOrganization v3 sync & migration)", () => {
       expect(migratedEnv.state.shelves?.[manualShelfId]?.bookFolders?.[HASH_STALE]).toBeUndefined();
       const smartView = organizationForCustomShelf(migratedEnv.state, smartShelfId);
       expect(effectiveFolderId(smartView, HASH_1)).toBe(smartFolderId);
+    } finally {
+      await dom.dispose();
+    }
+  });
+
+  it("retains legacy payload on interrupted or busy restoration and resumes missing folders on retry while respecting tombstones", async () => {
+    const manualShelfId = "33333333-3333-4333-8333-333333333361";
+    const smartShelfId = "33333333-3333-4333-8333-333333333362";
+    const deletedShelfId = "33333333-3333-4333-8333-333333333363";
+    const rootFolderId = "44444444-4444-4444-8444-444444444461";
+    const nestedFolderId = "44444444-4444-4444-8444-444444444462";
+    const tombstonedFolderId = "44444444-4444-4444-8444-444444444463";
+    const smartFolderId = "44444444-4444-4444-8444-444444444464";
+    const stamp = { counter: 1, deviceId: DEVICE_A };
+
+    const backupShelves: CustomShelf[] = [
+      {
+        id: manualShelfId,
+        name: "手选专题",
+        kind: "manual",
+        bookHashes: [HASH_1, HASH_2],
+        createdAtMs: 1_000,
+        folders: {
+          [rootFolderId]: { name: { value: "科幻", stamp }, parentId: { value: null, stamp } },
+          [nestedFolderId]: { name: { value: "硬科幻", stamp }, parentId: { value: rootFolderId, stamp } },
+          [tombstonedFolderId]: { name: { value: "已删子夹", stamp }, parentId: { value: rootFolderId, stamp } },
+        },
+        bookFolders: {
+          [HASH_1]: { value: nestedFolderId, stamp },
+          [HASH_2]: { value: tombstonedFolderId, stamp },
+        },
+      },
+      {
+        id: smartShelfId,
+        name: "在读智能",
+        kind: "smart",
+        rule: { statuses: ["reading"] },
+        createdAtMs: 2_000,
+        folders: {
+          [smartFolderId]: { name: { value: "精选", stamp }, parentId: { value: null, stamp } },
+        },
+        bookFolders: {
+          [HASH_1]: { value: smartFolderId, stamp },
+        },
+      },
+      {
+        id: deletedShelfId,
+        name: "已删书架",
+        kind: "manual",
+        bookHashes: [HASH_1],
+        createdAtMs: 3_000,
+      },
+    ];
+
+    // Simulate an install that previously completed migration before importing a settings backup.
+    markLegacyCustomShelvesMigrated();
+    expect(hasLegacyCustomShelvesToMigrate()).toBe(false);
+
+    let env: OrganizationEnvelope = { deviceId: DEVICE_A, counter: 0, state: emptyOrganization() };
+    env = applyCommand(
+      env,
+      { type: "upsertCustomShelf", shelfId: deletedShelfId, name: "已删书架", kind: "manual", bookHashes: [], createdAtMs: 1 },
+      knownHashes,
+    );
+    env = applyCommand(env, { type: "deleteCustomShelf", shelfId: deletedShelfId }, knownHashes);
+
+    // Attempt 1: shelf upsert succeeds, then folder creation hits a busy rejection (returns false).
+    const busyApply = vi.fn(async (cmd: OrganizationCommand): Promise<boolean | void> => {
+      if (cmd.type === "createFolder") return false;
+      env = applyCommand(env, cmd, knownHashes);
+      return true;
+    });
+
+    const dom = createReactDomHarness();
+    try {
+      let latest!: ReturnType<typeof useCustomShelves>;
+      function Harness(props: UseCustomShelvesOptions) {
+        latest = useCustomShelves(props);
+        return null;
+      }
+      await dom.render(createElement(Harness, {
+        key: "attempt-1",
+        entries,
+        organization: env.state,
+        migrationReady: true,
+        isPrivateSpace: false,
+        onApplyOrganization: busyApply,
+      }));
+
+      await dom.run(async () => {
+        await expect(latest.importRestoredCustomShelves(backupShelves)).rejects.toMatchObject({ code: "busy" });
+      });
+
+      // Manual shelf now exists live with zero folders; legacy payload MUST be retained for retry.
+      expect(env.state.shelves?.[manualShelfId]).toBeDefined();
+      expect(env.state.shelves?.[manualShelfId]?.folders).toBeUndefined();
+      expect(hasLegacyCustomShelvesToMigrate()).toBe(true);
+      expect(loadCustomShelves().map((s) => s.id)).toEqual([manualShelfId, smartShelfId, deletedShelfId]);
+
+      // Add a live folder tombstone on the existing manual shelf before retry to prove tombstones stay respected.
+      env = applyCommand(
+        env,
+        { type: "createFolder", shelfId: manualShelfId, folderId: tombstonedFolderId, name: "已删子夹", parentId: null },
+        knownHashes,
+      );
+      env = applyCommand(
+        env,
+        { type: "deleteFolder", shelfId: manualShelfId, folderId: tombstonedFolderId },
+        knownHashes,
+      );
+
+      // Attempt 2: remount (next shelf load) resumes migration, restores missing folders on the existing live shelf,
+      // creates the remaining smart shelf + folders, preserves tombstones, and only then clears legacy storage.
+      const resumeApply = vi.fn(async (cmd: OrganizationCommand) => {
+        env = applyCommand(env, cmd, knownHashes);
+      });
+      await dom.render(createElement(Harness, {
+        key: "attempt-2",
+        entries,
+        organization: env.state,
+        migrationReady: true,
+        isPrivateSpace: false,
+        onApplyOrganization: resumeApply,
+      }));
+      await dom.run(() => new Promise<void>((r) => setTimeout(r, 30)));
+
+      const manualView = organizationForCustomShelf(env.state, manualShelfId);
+      expect(manualView.folders[rootFolderId]?.name.value).toBe("科幻");
+      expect(manualView.folders[nestedFolderId]?.name.value).toBe("硬科幻");
+      expect(effectiveFolderParent(manualView, nestedFolderId)).toBe(rootFolderId);
+      expect(effectiveFolderId(manualView, HASH_1)).toBe(nestedFolderId);
+      // Tombstoned folder stays deleted and HASH_2 lifts to its live ancestor rootFolderId.
+      expect(manualView.folders[tombstonedFolderId]?.deleted).toBeDefined();
+      expect(effectiveFolderId(manualView, HASH_2)).toBe(rootFolderId);
+
+      const smartView = organizationForCustomShelf(env.state, smartShelfId);
+      expect(smartView.folders[smartFolderId]?.name.value).toBe("精选");
+      expect(effectiveFolderId(smartView, HASH_1)).toBe(smartFolderId);
+
+      expect(env.state.shelves?.[deletedShelfId]?.deleted).toBeDefined();
+      expect(hasLegacyCustomShelvesToMigrate()).toBe(false);
+      expect(loadCustomShelves()).toEqual([]);
+    } finally {
+      await dom.dispose();
+    }
+  });
+
+  it("rejects busy organization commands in handleApplyOrganization instead of silently succeeding", async () => {
+    const dom = createReactDomHarness();
+    const shelfBusyRef = { current: true };
+    const setShelfEntries = vi.fn();
+    const setShelfNotice = vi.fn();
+    let actions!: ReturnType<typeof useShelfOrganizationActions>;
+    let orgState!: ReturnType<typeof useShelfOrganizationState>;
+
+    function Harness() {
+      orgState = useShelfOrganizationState();
+      const entriesRef = useRef([...entries]);
+      actions = useShelfOrganizationActions({
+        runtime: getRuntimeCapabilities(),
+        shelfEntriesRef: entriesRef,
+        shelfBusyRef,
+        organizationState: orgState,
+        setShelfEntries,
+        setShelfNotice,
+      });
+      return null;
+    }
+
+    try {
+      await dom.render(createElement(Harness));
+      await expect(
+        actions.handleApplyOrganization({ type: "setFavorite", contentHashes: [HASH_1], value: true }),
+      ).rejects.toMatchObject({ code: "busy" });
+
+      shelfBusyRef.current = false;
+      orgState.organizationBusyRef.current = true;
+      await expect(
+        actions.handleApplyOrganization({ type: "setFavorite", contentHashes: [HASH_1], value: true }),
+      ).rejects.toMatchObject({ code: "busy" });
     } finally {
       await dom.dispose();
     }

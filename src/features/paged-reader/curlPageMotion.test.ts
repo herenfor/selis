@@ -5,6 +5,12 @@ import type { CurlState } from "../../render/curl/curlGeometry";
 import { CurlGL } from "../../render/curl/curlGL";
 import type { SnapshotProvider } from "../../render/readerViewportSnapshot";
 import { interactionBusy } from "../../platform/cloudSyncActivity";
+import { InteractionIdleGate } from "../reader-runtime/interactionIdleGate";
+import { ChapterSeam, type ExternalSeam } from "../../ui/chapterSeam";
+import { ChapterTurn } from "../../ui/chapterTurn";
+import { createPagedChapterSeamController, notifyExternalSeamEnded } from "../../ui/readerView/usePagedChapterSeam";
+import type { SeamSessionEntry } from "../../ui/readerView/types";
+import type { Book } from "../../core/types";
 
 function fixture(
   columns = 1,
@@ -39,7 +45,7 @@ function fixture(
   const gl = {
     viewport: vi.fn(), isContextLost: () => false, useProgram: vi.fn(),
     createTexture: vi.fn(() => ({})), bindTexture: vi.fn(), deleteTexture: vi.fn(),
-    texParameteri: vi.fn(), texImage2D: vi.fn(), getError: () => 0, NO_ERROR: 0,
+    texParameteri: vi.fn(), texImage2D: vi.fn(), getError: vi.fn(() => 0), NO_ERROR: 0, OUT_OF_MEMORY: 0x0505,
   };
   const renderer = new class extends CurlGL {
     render = vi.fn((_state: CurlState) => {});
@@ -101,8 +107,14 @@ describe("CurlPageMotion", () => {
     expect(f.canvas()).not.toBeNull();
     await vi.advanceTimersByTimeAsync(32);
     expect(f.renderer.render.mock.calls.at(-1)![0].normal.y).toBeGreaterThan(0);
+    const rendersBeforeExpedite = f.renderer.render.mock.calls.length;
     f.driver.expediteLanding();
+    // Expedite accelerates smoothly rather than snapping on the very next frame.
     await vi.advanceTimersByTimeAsync(16);
+    expect(f.canvas()).not.toBeNull();
+    expect(f.commit).not.toHaveBeenCalled();
+    expect(f.renderer.render.mock.calls.length).toBeGreaterThan(rendersBeforeExpedite);
+    await vi.advanceTimersByTimeAsync(64);
     expect(interactionBusy()).toBe(false);
     expect(f.canvas()).toBeNull();
     expect(f.commit).toHaveBeenCalledExactlyOnceWith(2, { position: 1600 });
@@ -324,7 +336,7 @@ describe("CurlPageMotion", () => {
       f.driver.animateTo(target, plan, done);
       expect(f.driver.read().position).toBeCloseTo(held);
       f.driver.expediteLanding();
-      await vi.advanceTimersByTimeAsync(16);
+      await vi.advanceTimersByTimeAsync(80);
       expect(f.position()).toBe(target);
       expect(f.canvas()).toBeNull();
     }
@@ -415,12 +427,13 @@ describe("CurlPageMotion", () => {
     f.driver.dispose();
   });
 
-  it("does not capture a photo wallpaper and starts the ordinary Cover animation at 0 ms", async () => {
+  it("does not capture a photo wallpaper and falls back to 3D book flip instead of flat 2D cover", async () => {
     const f = fixture(1, false, "ltr", { hasPhotoBackground: true });
     await f.warm();
     f.session.turn(1, 1);
-    expect(f.cover()).not.toBeNull();
-    expect(f.animate).toHaveBeenCalledOnce();
+    expect(f.leaf()).not.toBeNull();
+    expect(f.cover()).toBeNull();
+    expect(f.animate).toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1000);
     expect(f.commit).toHaveBeenCalledExactlyOnceWith(2, { position: 1600 });
     expect(f.createRenderer).not.toHaveBeenCalled();
@@ -545,5 +558,299 @@ describe("CurlPageMotion", () => {
     expect(f.bitmap.close).toHaveBeenCalledOnce();
     expect(f.renderer.setPageTexture).not.toHaveBeenCalled();
     expect(f.snapshotProvider).toHaveBeenCalledOnce();
+  });
+
+  it("smoothly compresses remaining curl frames on expediteLanding without snapping or skipping leaves", async () => {
+    const f = fixture();
+    await f.warm();
+    f.session.turn(1, 1);
+    await vi.advanceTimersByTimeAsync(32);
+    const beforeCalls = f.renderer.render.mock.calls.length;
+    const beforeProgress = f.renderer.render.mock.calls.at(-1)![0].progress;
+    f.driver.expediteLanding();
+    // Repeated expedite calls must never slow down an already accelerated curl.
+    f.driver.expediteLanding();
+
+    const intermediate: number[] = [];
+    for (let step = 0; step < 4; step++) {
+      await vi.advanceTimersByTimeAsync(16);
+      expect(f.canvas()).not.toBeNull();
+      expect(f.commit).not.toHaveBeenCalled();
+      const progress = f.renderer.render.mock.calls.at(-1)![0].progress;
+      expect(progress).toBeGreaterThan(beforeProgress);
+      expect(progress).toBeLessThan(1);
+      intermediate.push(progress);
+    }
+    expect(f.renderer.render.mock.calls.length - beforeCalls).toBe(4);
+    expect(intermediate[3]).toBeGreaterThan(intermediate[0]);
+
+    await vi.advanceTimersByTimeAsync(16);
+    expect(f.canvas()).toBeNull();
+    expect(f.commit).toHaveBeenCalledExactlyOnceWith(2, { position: 1600 });
+
+    // Multi-leaf rapid turn + expedite: finishes leaf 1 through seam, then continues to leaf 2.
+    f.driver.settleTo(800);
+    f.session.turn(2, 1);
+    await vi.advanceTimersByTimeAsync(16);
+    f.session.turn(3, 1);
+    f.driver.expediteLanding();
+    await vi.advanceTimersByTimeAsync(16);
+    expect(f.commit).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(f.commit).toHaveBeenCalledTimes(2);
+    expect(f.commit).toHaveBeenLastCalledWith(3, { position: 2400 });
+    f.driver.dispose();
+  });
+
+  it("discards a contaminated in-flight capture if setSnapshotBlocked(true) arrives before completion even when quickly unblocked", async () => {
+    const f = fixture();
+    let resolveFirst!: (image: ImageBitmap) => void;
+    const firstBitmap = { width: 894, height: 1341, close: vi.fn() } as unknown as ImageBitmap;
+    const cleanBitmap = { width: 894, height: 1341, close: vi.fn() } as unknown as ImageBitmap;
+    // Provider ignores AbortSignal to prove captureGeneration still discards stale results.
+    f.snapshotProvider
+      .mockImplementationOnce(() => new Promise<ImageBitmap>((resolve) => { resolveFirst = resolve; }))
+      .mockImplementationOnce(async () => cleanBitmap);
+
+    await f.warm();
+    expect(f.snapshotProvider).toHaveBeenCalledTimes(1);
+
+    // Overlay opens and closes while native capture is still in flight.
+    f.driver.setSnapshotBlocked(true);
+    expect(f.snapshotProvider.mock.calls[0][1].aborted).toBe(true);
+    f.driver.setSnapshotBlocked(false);
+
+    // Stale in-flight capture resolves: must be closed and NEVER committed to WebGL.
+    resolveFirst(firstBitmap);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(firstBitmap.close).toHaveBeenCalledOnce();
+    expect(f.renderer.setPageTexture).not.toHaveBeenCalled();
+
+    // Unblocked warmup then schedules a single clean capture and uploads it.
+    await f.warm();
+    expect(f.snapshotProvider).toHaveBeenCalledTimes(2);
+    expect(f.renderer.setPageTexture).toHaveBeenCalledExactlyOnceWith(cleanBitmap, expect.any(String));
+    expect(cleanBitmap.close).toHaveBeenCalledOnce();
+    f.driver.dispose();
+  });
+
+  it("does not poison the WebGL texture cache when gl.texImage2D sets OUT_OF_MEMORY and keeps render() free of gl.getError", async () => {
+    const f = fixture();
+    f.gl.getError.mockReturnValueOnce(f.gl.OUT_OF_MEMORY);
+    await f.warm();
+
+    expect(f.renderer.setPageTexture).toHaveBeenCalledOnce();
+    expect(f.renderer.setPageTexture).toHaveReturnedWith(false);
+    expect(f.gl.deleteTexture).toHaveBeenCalledOnce();
+    expect(f.bitmap.close).toHaveBeenCalledOnce();
+
+    // Turning must cleanly fall back to 3D book flip because the broken texture was never cached.
+    f.driver.write(1000);
+    expect(f.canvas()).toBeNull();
+    expect(f.leaf()).not.toBeNull();
+    expect(f.cover()).toBeNull();
+
+    // Subsequent clean upload caches and renders without calling gl.getError inside render().
+    f.driver.settleTo(800);
+    await f.warm();
+    const errorChecksBeforeRender = f.gl.getError.mock.calls.length;
+    f.driver.write(1000);
+    expect(f.canvas()).not.toBeNull();
+    expect(f.gl.getError.mock.calls.length).toBe(errorChecksBeforeRender);
+    f.driver.dispose();
+  });
+
+  it("unblocks snapshots immediately when an external chapter seam reverses, cancels, or is non-fresh rejected", () => {
+    const { document } = parseHTML("<html><body><div class='host'><iframe id='a'></iframe><iframe id='b'></iframe></div></body></html>");
+    const a = document.getElementById("a") as unknown as HTMLElement;
+    const b = document.getElementById("b") as unknown as HTMLElement;
+    for (const el of [a, b]) {
+      Object.assign(el, {
+        animate: () => ({ finished: new Promise<void>(() => {}), cancel: vi.fn() }),
+      });
+    }
+    const seamRef: { current: SeamSessionEntry | null } = { current: null };
+    let blocked = false;
+    const syncSnapshotBlocked = vi.fn(() => {
+      blocked = Boolean(seamRef.current && !seamRef.current.seam.done);
+    });
+    let nextExternal: ExternalSeam | null = null;
+    const idleGate = new InteractionIdleGate();
+    const activeSlot = {
+      frame: "primary",
+      iframe: a as unknown as HTMLIFrameElement,
+      paginator: {
+        currentPage: 1,
+        pageCount: 2,
+        pageMotionIdle: true,
+        pageMotionAvailable: true,
+        pageProgression: "ltr",
+      },
+      path: "0.xhtml",
+      spineIndex: 0,
+      state: { status: "ready", empty: false, pageCount: 2, currentPage: 1 },
+      ready: true,
+      generation: 1,
+      renderSettings: {},
+      restoreTicket: null,
+    };
+    const controller = createPagedChapterSeamController({
+      idleGate,
+      prewarmTaskKey: "prewarm",
+      seamHoldKey: "seam",
+      preloadSchedule: { direction: 1 } as never,
+      chapterTrack: {
+        beside: () => null,
+        unpark: vi.fn(),
+        park: vi.fn(),
+        prepare: vi.fn(),
+        reveal: vi.fn(),
+        release: vi.fn(),
+        chain: () => [],
+      } as never,
+      joinsRef: { current: null },
+      seamRef,
+      trackRevealRef: { current: [] },
+      seamReplayRef: { current: null },
+      activeSlotRef: { current: activeSlot as never },
+      spareSlotsRef: { current: [] },
+      paginatorRef: { current: activeSlot.paginator as never },
+      spineIndexRef: { current: 0 },
+      inputPausedRef: { current: false },
+      preloadAllowedRef: { current: true },
+      presentationStandbyRef: { current: false },
+      latestRenderSettingsRef: { current: { seamlessChapterTurn: true } as never },
+      cachedSurfaceBgRef: { current: "#fff" },
+      motionInputIdRef: { current: 0 },
+      onPageStateRef: { current: vi.fn() },
+      onRequestChapterRef: { current: vi.fn() },
+      refreshRibbonsRef: { current: vi.fn() },
+      markRibbonMotion: vi.fn(),
+      syncVisualPaintDegraded: vi.fn(),
+      syncSnapshotBlocked,
+      isActiveSlot: () => true,
+      resolvedTurnAnimation: () => "curl",
+      backgroundHeld: () => false,
+      approachingChapterEdge: () => true,
+      getLeafSlot: () => undefined,
+      getExternalSeam: () => () => nextExternal,
+    });
+
+    // 1. Reversed / cleaned-up external seam notifies and unblocks snapshots immediately.
+    const seam1 = new ChapterSeam({
+      direction: 1, current: a, neighbor: b, width: 800, progression: "ltr", touch: false,
+      motion: "curl", onSettled: vi.fn(), onFault: vi.fn(),
+    });
+    nextExternal = {
+      seam: seam1,
+      input: { preview: vi.fn(), turn: () => "moving" },
+      targetIndex: 1,
+      fresh: true,
+      cancel: vi.fn(),
+    };
+    expect(controller.startSeamTurn(1)).toBe(true);
+    expect(blocked).toBe(true);
+    seam1.dispose();
+    notifyExternalSeamEnded(seam1);
+    expect(seamRef.current).toBeNull();
+    expect(blocked).toBe(false);
+
+    // 2. Non-fresh external seam rejected by input.turn() unblocks snapshots immediately.
+    const seam2 = new ChapterSeam({
+      direction: 1, current: a, neighbor: b, width: 800, progression: "ltr", touch: false,
+      motion: "curl", onSettled: vi.fn(), onFault: vi.fn(),
+    });
+    nextExternal = {
+      seam: seam2,
+      input: { preview: vi.fn(), turn: () => "beyond" },
+      targetIndex: 1,
+      fresh: false,
+      cancel: vi.fn(),
+    };
+    expect(controller.startSeamTurn(1)).toBe(false);
+    expect(seamRef.current).toBeNull();
+    expect(blocked).toBe(false);
+    seam2.dispose();
+    idleGate.cancel();
+  });
+
+  it.each(["curl", "flip", "cover"] as const)("ChapterTurn retains outgoing surface on cold %s boundary and plays faithful overlay reveal", async (mode) => {
+    const { document } = parseHTML('<html><body><div class="reader"><iframe id="f0"></iframe><iframe id="f1"></iframe></div></body></html>');
+    const reader = document.querySelector<HTMLElement>(".reader")!;
+    const f0 = document.getElementById("f0") as unknown as HTMLIFrameElement;
+    const f1 = document.getElementById("f1") as unknown as HTMLIFrameElement;
+    const runs: Array<{ frames: Keyframe[]; finish: () => void }> = [];
+    for (const el of [f0, f1]) {
+      Object.defineProperties(el, {
+        clientWidth: { configurable: true, value: 800 },
+        animate: {
+          configurable: true,
+          value: (frames: Keyframe[]) => {
+            let finish!: () => void;
+            const finished = new Promise<void>((resolve) => { finish = resolve; });
+            runs.push({ frames, finish });
+            return { finished, cancel: vi.fn() };
+          },
+        },
+      });
+    }
+    const phaseCalls: unknown[] = [];
+    let stageActiveFrame: "primary" | "secondary" = "primary";
+    let activeFrame: "primary" | "secondary" = "primary";
+    let activeIframe: HTMLIFrameElement = f0;
+    const ribbons = vi.fn();
+    const idleGate = new InteractionIdleGate();
+    const book = { spine: [] } as unknown as Book;
+    const turn = new ChapterTurn({
+      container: reader,
+      stage: {
+        get activeFrame() { return stageActiveFrame; },
+        currentPhase: { kind: "idle" },
+        setTurnPhase: (phase: unknown) => { phaseCalls.push(phase); },
+      } as never,
+      axis: 1,
+      progression: "ltr",
+      touch: false,
+      get activeFrame() { return activeFrame; },
+      get activeIframe() { return activeIframe; },
+      surfaceBackground: "#fff",
+      isRetainedOutgoing: (iframe, index) => iframe === f0 && index === 0,
+      gate: idleGate,
+      holdKey: "turn",
+      ribbons,
+    });
+
+    turn.begin({ direction: 1, spineIndex: 1, book, explicitEpoch: 0, overlay: mode, outgoingIframe: f0, outgoingSpineIndex: 0 }, null, false);
+    expect(turn.retainingOutgoing).toBe(true);
+    expect(phaseCalls).toEqual([]);
+    expect(reader.dataset.turnExit).toBeUndefined();
+
+    turn.bind(book, 1, 0, 1);
+    activeFrame = "secondary";
+    activeIframe = f1;
+    // Simulate promotePreparedChapter calling reveal() right before setActiveFrameVisual().
+    turn.reveal(1, 1);
+    expect(phaseCalls).toEqual([]);
+    expect(runs).toHaveLength(0);
+    stageActiveFrame = "secondary";
+    f0.style.setProperty("visibility", "hidden", "important");
+    turn.afterFrameReveal();
+
+    expect(turn.overlayActive).toBe(true);
+    expect(reader.dataset.chapterSeam).toBe("next");
+    expect(f0.style.visibility).toBe("visible");
+    expect(runs).toHaveLength(1);
+    const endTransform = String(runs[0].frames.at(-1)?.transform ?? "");
+    if (mode === "cover") expect(endTransform).toContain("translate3d(");
+    else expect(endTransform).toContain("rotateY(");
+
+    runs[0].finish();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(turn.overlayActive).toBe(false);
+    expect(reader.dataset.chapterSeam).toBeUndefined();
+    expect(f0.style.visibility).toBe("hidden");
+    expect(ribbons).toHaveBeenLastCalledWith(false);
+    idleGate.cancel();
   });
 });

@@ -1501,3 +1501,119 @@ fn custom_shelves_crdt_converges_concurrent_edits_and_permanent_delete() {
     bad_v2.schema_version = 2;
     assert!(validate_organization(&bad_v2).is_err());
 }
+
+#[test]
+fn custom_shelf_membership_enforces_stored_register_limit_atomically() {
+    let hash_at = |n: usize| format!("{n:064x}");
+    let initial_hashes: Vec<String> = (1..=MAX_CUSTOM_SHELF_BOOKS).map(hash_at).collect();
+    let removed_hash = initial_hashes[MAX_CUSTOM_SHELF_BOOKS - 1].clone();
+    let overflow_hash = hash_at(MAX_CUSTOM_SHELF_BOOKS + 1);
+    let mut all_known: HashSet<String> = initial_hashes.iter().cloned().collect();
+    all_known.insert(overflow_hash.clone());
+
+    let mut env = apply_command(
+        &envelope(DEVICE_A, 0, empty_organization()),
+        &OrganizationCommand::UpsertCustomShelf {
+            shelf_id: SHELF.into(),
+            name: "Cap".into(),
+            kind: CustomShelfKind::Manual,
+            rule: None,
+            book_hashes: Some(initial_hashes.clone()),
+            created_at_ms: Some(1_000),
+        },
+        &all_known,
+    )
+    .unwrap();
+    // Removing one member writes `false` while keeping all 5,000 stored CRDT registers.
+    env = apply_command(
+        &env,
+        &OrganizationCommand::SetCustomShelfBooks {
+            shelf_id: SHELF.into(),
+            content_hashes: vec![removed_hash.clone()],
+            member: false,
+        },
+        &all_known,
+    )
+    .unwrap();
+    assert_eq!(env.state.shelves[SHELF].books.len(), MAX_CUSTOM_SHELF_BOOKS);
+    validate_organization(&env.state).unwrap();
+
+    // Pushing past 5,000 stored registers via SetCustomShelfBooks rejects atomically without mutating state.
+    let before = env.clone();
+    let err = apply_command(
+        &env,
+        &OrganizationCommand::SetCustomShelfBooks {
+            shelf_id: SHELF.into(),
+            content_hashes: vec![removed_hash.clone(), overflow_hash.clone()],
+            member: true,
+        },
+        &all_known,
+    )
+    .unwrap_err();
+    assert!(err.contains("5000"), "unexpected error: {err}");
+    assert_eq!(env, before);
+
+    // Pushing past 5,000 stored registers via UpsertCustomShelf rejects atomically.
+    let err = apply_command(
+        &env,
+        &OrganizationCommand::UpsertCustomShelf {
+            shelf_id: SHELF.into(),
+            name: "Cap".into(),
+            kind: CustomShelfKind::Manual,
+            rule: None,
+            book_hashes: Some(vec![overflow_hash.clone()]),
+            created_at_ms: None,
+        },
+        &all_known,
+    )
+    .unwrap_err();
+    assert!(err.contains("5000"), "unexpected error: {err}");
+    assert_eq!(env, before);
+
+    // Creating a shelf with > 5,000 distinct known hashes rejects instead of truncating.
+    let mut too_many = initial_hashes;
+    too_many.push(overflow_hash);
+    let err = apply_command(
+        &envelope(DEVICE_A, 0, empty_organization()),
+        &OrganizationCommand::UpsertCustomShelf {
+            shelf_id: SHELF.into(),
+            name: "TooMany".into(),
+            kind: CustomShelfKind::Manual,
+            rule: None,
+            book_hashes: Some(too_many),
+            created_at_ms: Some(1_000),
+        },
+        &all_known,
+    )
+    .unwrap_err();
+    assert!(err.contains("5000"), "unexpected error: {err}");
+
+    // Operations at the 5,000 cap that reuse stored keys or only rename still succeed and validate.
+    let reenabled = apply_command(
+        &env,
+        &OrganizationCommand::SetCustomShelfBooks {
+            shelf_id: SHELF.into(),
+            content_hashes: vec![removed_hash.clone()],
+            member: true,
+        },
+        &all_known,
+    )
+    .unwrap();
+    assert!(reenabled.state.shelves[SHELF].books[&removed_hash].value);
+    let renamed = apply_command(
+        &reenabled,
+        &OrganizationCommand::UpsertCustomShelf {
+            shelf_id: SHELF.into(),
+            name: "Renamed".into(),
+            kind: CustomShelfKind::Manual,
+            rule: None,
+            book_hashes: None,
+            created_at_ms: None,
+        },
+        &all_known,
+    )
+    .unwrap();
+    assert_eq!(renamed.state.shelves[SHELF].name.value, "Renamed");
+    assert_eq!(renamed.state.shelves[SHELF].books.len(), MAX_CUSTOM_SHELF_BOOKS);
+    validate_organization(&renamed.state).unwrap();
+}

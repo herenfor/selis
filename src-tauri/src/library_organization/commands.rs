@@ -468,6 +468,9 @@ fn plan_command(
             let mut set_books = Vec::new();
             if *kind == CustomShelfKind::Manual {
                 if let Some(raw_hashes) = book_hashes {
+                    let current_books = existing.map(|s| &s.books);
+                    let existing_key_count = current_books.map_or(0, BTreeMap::len);
+                    let mut added_key_count = 0usize;
                     let mut desired = HashSet::new();
                     let mut ordered = Vec::new();
                     for hash in raw_hashes {
@@ -478,13 +481,19 @@ fn plan_command(
                             continue;
                         }
                         if desired.insert(hash.clone()) {
-                            ordered.push(hash.clone());
-                            if ordered.len() >= MAX_CUSTOM_SHELF_BOOKS {
-                                break;
+                            let already_stored = current_books
+                                .is_some_and(|books| books.contains_key(hash));
+                            if !already_stored {
+                                added_key_count += 1;
+                                if existing_key_count + added_key_count > MAX_CUSTOM_SHELF_BOOKS {
+                                    return Err(format!(
+                                        "自定义书架书籍记录不能超过 {MAX_CUSTOM_SHELF_BOOKS} 条"
+                                    ));
+                                }
                             }
+                            ordered.push(hash.clone());
                         }
                     }
-                    let current_books = existing.map(|s| &s.books);
                     for hash in ordered {
                         let already = current_books
                             .and_then(|books| books.get(&hash))
@@ -537,9 +546,19 @@ fn plan_command(
             } else {
                 dedupe_hashes(content_hashes)?.unwrap_or_default()
             };
+            let existing_key_count = shelf.books.len();
+            let mut added_key_count = 0usize;
             for content_hash in hashes {
                 let current = shelf.books.get(&content_hash).is_some_and(|reg| reg.value);
                 if current != *member {
+                    if !shelf.books.contains_key(&content_hash) {
+                        added_key_count += 1;
+                        if existing_key_count + added_key_count > MAX_CUSTOM_SHELF_BOOKS {
+                            return Err(format!(
+                                "自定义书架书籍记录不能超过 {MAX_CUSTOM_SHELF_BOOKS} 条"
+                            ));
+                        }
+                    }
                     mutations.push(Mutation::SetCustomShelfBook {
                         shelf_id: shelf_id.clone(),
                         content_hash,

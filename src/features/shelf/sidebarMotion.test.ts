@@ -601,6 +601,146 @@ describe("SidebarMotionController", () => {
     }
   });
 
+  it("prepareInterruptForLayout clears data-sidebar-animating and temp styles for immediate geometry measurement while preserving mid-flight visual continuity", async () => {
+    let mainComputedTransform = "none";
+    let activeCols = 6;
+    const { document, app } = createDomEnv({
+      computedStyle: (el) => {
+        if (el.className === "shelf-main-column") return { transform: mainComputedTransform, zoom: "1" };
+        if (el.className.includes("shelf-book-grid")) {
+          return {
+            gridTemplateColumns: Array.from({ length: activeCols }, () => "120px").join(" "),
+            rowGap: "20px",
+            zoom: "1",
+          };
+        }
+        return { zoom: "1", transform: "none", paddingRight: "0px" };
+      },
+    });
+
+    class FakeDOMMatrixReadOnly {
+      readonly m11: number;
+      readonly m22: number;
+      readonly m41: number;
+      readonly m42: number;
+      constructor(init?: string) {
+        const m = init?.match(/matrix\(([^)]+)\)/);
+        const vals = m ? m[1].split(",").map((v) => Number.parseFloat(v.trim())) : [1, 0, 0, 1, 0, 0];
+        this.m11 = vals[0] ?? 1;
+        this.m22 = vals[3] ?? 1;
+        this.m41 = vals[4] ?? 0;
+        this.m42 = vals[5] ?? 0;
+      }
+    }
+    vi.stubGlobal("DOMMatrixReadOnly", FakeDOMMatrixReadOnly);
+
+    const sidebar = document.createElement("aside");
+    sidebar.className = "shelf-sidebar";
+    const main = document.createElement("div");
+    main.className = "shelf-main-column";
+    const scroller = document.createElement("div");
+    scroller.className = "shelf-view";
+    const prefix = document.createElement("div");
+    prefix.className = "shelf-book-prefix";
+    const grid = document.createElement("div");
+    grid.className = "shelf-book-grid";
+    const card = document.createElement("div");
+    card.className = "shelf-card";
+    card.setAttribute("data-book-id", "b1");
+    grid.appendChild(card);
+    prefix.appendChild(grid);
+    scroller.appendChild(prefix);
+    main.appendChild(scroller);
+    app.append(sidebar, main);
+
+    Object.defineProperty(scroller, "scrollTop", { value: 1300, writable: true, configurable: true });
+    setRect(sidebar, 0, 0, 0, 800);
+    setRect(main, 0, 0, 1280, 800);
+    setRect(scroller, 0, 48, 1280, 752);
+    setRect(prefix, 0, 48, 1280, 3000);
+    setRect(card, 260, 140, 120, 180);
+
+    const { anims } = installAnimateMock(app, 600);
+    const controller = new SidebarMotionController();
+
+    try {
+      // 1. Docked close (open -> close) is running in-flight
+      activeCols = 7;
+      controller.animateToggle(false, { sidebar, main, scrollContainer: scroller, isDrawer: false });
+      const closeBatch = [...anims];
+      expect(main.dataset.sidebarAnimating).toBe("true");
+      expect(sidebar.style.position).toBe("absolute");
+      expect(measureShelfGridGeometry(scroller)).toBeNull();
+
+      // 2. Rapid mid-flight reversal (close -> reopen) at main tx=+92px (openPx=92)
+      mainComputedTransform = "matrix(1, 0, 0, 1, 92, 0)";
+      const prevRects = captureVisibleBookRects(scroller);
+      expect(prevRects.get("b:b1")?.left).toBe(260);
+
+      // React commits reopened layout (sidebar width=184, 6 cols)
+      activeCols = 6;
+      setRect(sidebar, 0, 0, DEFAULT_SIDEBAR_WIDTH_PX, 800);
+      setRect(main, DEFAULT_SIDEBAR_WIDTH_PX, 0, 1096, 800);
+      setRect(scroller, DEFAULT_SIDEBAR_WIDTH_PX, 48, 1096, 752);
+
+      // prepareInterruptForLayout samples live openPx=92, cancels close anims, clears data-sidebar-animating & exiting styles
+      expect(controller.prepareInterruptForLayout(true, { sidebar, main, isDrawer: false })).toBe(true);
+      expect(closeBatch.every((a) => a.cancelled)).toBe(true);
+      expect(main.dataset.sidebarAnimating).toBeUndefined();
+      expect(sidebar.style.position).toBe("");
+
+      // Fresh column geometry is immediately measurable for synchronous virtualizer anchoring
+      const freshGeom = measureShelfGridGeometry(scroller);
+      expect(freshGeom).not.toBeNull();
+      expect(freshGeom!.columns).toBe(6);
+
+      // Idempotent second call (pass 2 after synchronous virtualizer re-render) preserves sampled interrupt state
+      expect(controller.prepareInterruptForLayout(true, { sidebar, main, isDrawer: false })).toBe(false);
+
+      // Anchored target rect for b1 before reopen FLIP starts
+      setRect(card, 320, 180, 120, 180);
+      anims.length = 0;
+      controller.animateToggle(true, { sidebar, main, scrollContainer: scroller, isDrawer: false }, prevRects);
+
+      expect(main.dataset.sidebarAnimating).toBe("true");
+      expect(main.style.marginRight).toBe(`-${DEFAULT_SIDEBAR_WIDTH_PX.toFixed(2)}px`);
+      expect(scroller.style.paddingRight).toBe(`${DEFAULT_SIDEBAR_WIDTH_PX.toFixed(2)}px`);
+
+      const reopenMain = anims.find((a) => a.target === main)!;
+      const reopenSidebar = anims.find((a) => a.target === sidebar)!;
+      const reopenCard = anims.find((a) => a.target === card)!;
+      // Seamless continuation from openPx=92: main & sidebar both start at tx = 92 - 184 = -92
+      expect(parseTransformValues(String(reopenMain.frames[0].transform)).tx).toBeCloseTo(-92, 1);
+      expect(parseTransformValues(String(reopenSidebar.frames[0].transform)).tx).toBeCloseTo(-92, 1);
+      // Card visual position at frame 0 matches live interrupted prevRect (320 + (-92) + 32 === 260, 180 + (-40) === 140)
+      const cardStart = parseTransformValues(String(reopenCard.frames[0].transform));
+      expect(320 - 92 + cardStart.tx).toBeCloseTo(260, 1);
+      expect(180 + cardStart.ty).toBeCloseTo(140, 1);
+
+      // 3. Opposite mid-flight reversal (open -> close) clears right-edge compensation styles before measurement
+      mainComputedTransform = "matrix(1, 0, 0, 1, -60, 0)";
+      activeCols = 7;
+      setRect(sidebar, 0, 0, 0, 800);
+      setRect(main, 0, 0, 1280, 800);
+      expect(controller.prepareInterruptForLayout(false, { sidebar, main, isDrawer: false })).toBe(true);
+      expect(main.dataset.sidebarAnimating).toBeUndefined();
+      expect(main.style.marginRight).toBe("");
+      expect(scroller.style.paddingRight).toBe("");
+      expect(measureShelfGridGeometry(scroller)?.columns).toBe(7);
+
+      anims.length = 0;
+      controller.animateToggle(false, { sidebar, main, scrollContainer: scroller, isDrawer: false });
+      const reverseCloseMain = anims.find((a) => a.target === main)!;
+      // visualOpenPx = 184 + (-60) = 124 -> close starts main smoothly at tx = +124
+      expect(parseTransformValues(String(reverseCloseMain.frames[0].transform)).tx).toBeCloseTo(124, 1);
+
+      for (const a of anims) a.finish();
+      await new Promise((r) => setTimeout(r, 0));
+    } finally {
+      controller.dispose();
+    }
+  });
+
   it("edge swipe fires light haptic exactly once per toggle and detach clears pending handoff and drag styles immediately", () => {
     const { window, document, app } = createDomEnv({ innerWidth: 768, innerHeight: 1024 });
     const sidebar = document.createElement("aside");

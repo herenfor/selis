@@ -167,11 +167,76 @@ export function computeShelfVirtualRowRange(
   return { firstRow, endRow, totalRows, isVirtual: true };
 }
 
+export interface ShelfColumnAnchor {
+  readonly itemIndex: number;
+  readonly rowFrac: number;
+}
+
+export interface AnchoredScrollResult {
+  readonly scrollTop: number;
+  readonly anchor: ShelfColumnAnchor;
+}
+
 /**
- * 纯函数：当深滚状态（`firstRow > 0 && scrollTop > 0`）下网格列数发生变化时，
- * 计算保持首可见书卡索引锚定不跳变的新 `scrollTop`。
+ * 纯函数：当深滚状态（`firstRow > 0 && scrollTop > 0`）或已持有连续列变锚点时，
+ * 网格列数变化下计算保持首可见书卡索引与行内偏移锚定不漂移的新 `scrollTop`。
  * 行步长不变时等价于 `scrollTop + (newVisibleRow - prevVisibleRow) * rowStep`。
  */
+export function computeAnchoredScroll(
+  prevGeom: ShelfGridGeometry,
+  nextGeom: ShelfGridGeometry,
+  totalCount: number,
+  threshold: number,
+  scrollTop: number,
+  viewportHeight: number,
+  retainedAnchor?: ShelfColumnAnchor | null,
+): AnchoredScrollResult | null {
+  if (
+    totalCount < threshold ||
+    prevGeom.columns === nextGeom.columns ||
+    prevGeom.columns <= 1 ||
+    nextGeom.columns <= 1
+  ) {
+    return null;
+  }
+
+  let anchor: ShelfColumnAnchor;
+  if (retainedAnchor) {
+    anchor = {
+      itemIndex: Math.max(0, Math.min(totalCount - 1, retainedAnchor.itemIndex)),
+      rowFrac: Math.max(0, Math.min(1, retainedAnchor.rowFrac)),
+    };
+  } else {
+    if (scrollTop <= 0) return null;
+    const prevRange = computeShelfVirtualRowRange(totalCount, threshold, prevGeom, scrollTop, viewportHeight);
+    if (!prevRange.isVirtual || prevRange.firstRow <= 0) return null;
+
+    const prevTotalRows = Math.ceil(totalCount / prevGeom.columns);
+    const prevRelativeTop = Math.min(
+      Math.max(0, scrollTop - prevGeom.contentTop),
+      Math.max(0, prevTotalRows * prevGeom.rowStep - viewportHeight),
+    );
+    const prevVisibleRow = Math.floor(prevRelativeTop / prevGeom.rowStep);
+    const prevRowFrac = (prevRelativeTop - prevVisibleRow * prevGeom.rowStep) / prevGeom.rowStep;
+    anchor = {
+      itemIndex: Math.min(totalCount - 1, prevVisibleRow * prevGeom.columns),
+      rowFrac: prevRowFrac,
+    };
+  }
+
+  const nextVisibleRow = Math.floor(anchor.itemIndex / nextGeom.columns);
+  const nextTotalRows = Math.ceil(totalCount / nextGeom.columns);
+  const maxNextRelativeTop = Math.max(0, nextTotalRows * nextGeom.rowStep - viewportHeight);
+  const nextRelativeTop = Math.max(
+    0,
+    Math.min(maxNextRelativeTop, (nextVisibleRow + anchor.rowFrac) * nextGeom.rowStep),
+  );
+  return {
+    scrollTop: Math.max(0, nextGeom.contentTop + nextRelativeTop),
+    anchor,
+  };
+}
+
 export function computeAnchoredScrollTop(
   prevGeom: ShelfGridGeometry,
   nextGeom: ShelfGridGeometry,
@@ -179,36 +244,19 @@ export function computeAnchoredScrollTop(
   threshold: number,
   scrollTop: number,
   viewportHeight: number,
+  retainedAnchor?: ShelfColumnAnchor | null,
 ): number | null {
-  if (
-    totalCount < threshold ||
-    scrollTop <= 0 ||
-    prevGeom.columns === nextGeom.columns ||
-    prevGeom.columns <= 1 ||
-    nextGeom.columns <= 1
-  ) {
-    return null;
-  }
-  const prevRange = computeShelfVirtualRowRange(totalCount, threshold, prevGeom, scrollTop, viewportHeight);
-  if (!prevRange.isVirtual || prevRange.firstRow <= 0) return null;
-
-  const prevTotalRows = Math.ceil(totalCount / prevGeom.columns);
-  const prevRelativeTop = Math.min(
-    Math.max(0, scrollTop - prevGeom.contentTop),
-    Math.max(0, prevTotalRows * prevGeom.rowStep - viewportHeight),
+  return (
+    computeAnchoredScroll(
+      prevGeom,
+      nextGeom,
+      totalCount,
+      threshold,
+      scrollTop,
+      viewportHeight,
+      retainedAnchor,
+    )?.scrollTop ?? null
   );
-  const prevVisibleRow = Math.floor(prevRelativeTop / prevGeom.rowStep);
-  const prevRowFrac = (prevRelativeTop - prevVisibleRow * prevGeom.rowStep) / prevGeom.rowStep;
-  const anchorItemIndex = Math.min(totalCount - 1, prevVisibleRow * prevGeom.columns);
-  const nextVisibleRow = Math.floor(anchorItemIndex / nextGeom.columns);
-
-  const nextTotalRows = Math.ceil(totalCount / nextGeom.columns);
-  const maxNextRelativeTop = Math.max(0, nextTotalRows * nextGeom.rowStep - viewportHeight);
-  const nextRelativeTop = Math.max(
-    0,
-    Math.min(maxNextRelativeTop, (nextVisibleRow + prevRowFrac) * nextGeom.rowStep),
-  );
-  return Math.max(0, nextGeom.contentTop + nextRelativeTop);
 }
 
 /**
@@ -257,6 +305,7 @@ export function useShelfVirtualizer(
   const scheduleLayoutMeasureRef = useRef<(() => void) | null>(null);
   const syncForColumnChangeRef = useRef<() => boolean>(() => false);
   const pendingAnchoredScrollTopRef = useRef<number | null>(null);
+  const columnAnchorRef = useRef<{ anchor: ShelfColumnAnchor; expectedScrollTop: number } | null>(null);
 
   useLayoutEffect(() => {
     const container = containerRef.current;
@@ -325,6 +374,40 @@ export function useShelfVirtualizer(
       );
     };
 
+    const anchorForColumnChange = (
+      prevGeom: ShelfGridGeometry,
+      nextGeom: ShelfGridGeometry,
+      scrollTop: number,
+      viewportHeight: number,
+    ): number | null => {
+      const current = columnAnchorRef.current;
+      const retained =
+        current && Math.abs(scrollTop - current.expectedScrollTop) <= 1
+          ? current.anchor
+          : null;
+      if (!retained) columnAnchorRef.current = null;
+      const result = computeAnchoredScroll(
+        prevGeom,
+        nextGeom,
+        totalCount,
+        threshold,
+        scrollTop,
+        viewportHeight,
+        retained,
+      );
+      if (!result) {
+        columnAnchorRef.current = null;
+        return null;
+      }
+      columnAnchorRef.current = {
+        anchor: result.anchor,
+        expectedScrollTop: result.scrollTop,
+      };
+      pendingAnchoredScrollTopRef.current = result.scrollTop;
+      container.scrollTop = result.scrollTop;
+      return result.scrollTop;
+    };
+
     // 仅在容器/子项尺寸变化、缩放变化或节点替换时重测几何；绝不在普通滚动帧内触发。
     const scheduleLayoutMeasure = () => {
       if (layoutFrame !== null) return;
@@ -353,19 +436,10 @@ export function useShelfVirtualizer(
         let scrollTop = container.scrollTop;
         let anchored = false;
         if (prevGeom && effective && prevGeom.columns !== effective.columns) {
-          const anchoredTop = computeAnchoredScrollTop(
-            prevGeom,
-            effective,
-            totalCount,
-            threshold,
-            scrollTop,
-            viewportHeight,
-          );
+          const anchoredTop = anchorForColumnChange(prevGeom, effective, scrollTop, viewportHeight);
           if (anchoredTop !== null) {
             scrollTop = anchoredTop;
             anchored = true;
-            pendingAnchoredScrollTopRef.current = anchoredTop;
-            container.scrollTop = anchoredTop;
           }
         }
 
@@ -379,11 +453,23 @@ export function useShelfVirtualizer(
 
     // 滚动快路径：零 getComputedStyle、零 getBoundingClientRect、零 querySelector；
     // 仅在可见行区间 [firstRow, endRow] 变化时才向 React 提交状态。
+    const clearColumnAnchorIfUserScrolled = (scrollTop: number) => {
+      const current = columnAnchorRef.current;
+      if (
+        current &&
+        pendingAnchoredScrollTopRef.current === null &&
+        Math.abs(scrollTop - current.expectedScrollTop) > 1
+      ) {
+        columnAnchorRef.current = null;
+      }
+    };
     const handleScroll = () => {
+      clearColumnAnchorIfUserScrolled(container.scrollTop);
       if (scrollFrame !== null) return;
       scrollFrame = requestFrame(() => {
         scrollFrame = null;
         const scrollTop = container.scrollTop;
+        clearColumnAnchorIfUserScrolled(scrollTop);
         const viewportHeight = viewportHeightRef.current || container.clientHeight || 800;
         commitScrollWindowIfNeeded(scrollTop, viewportHeight, geometryRef.current, false);
       });
@@ -398,17 +484,8 @@ export function useShelfVirtualizer(
       const viewportHeight = container.clientHeight || viewportHeightRef.current || 800;
       const next = measureGeometry(container);
       if (!next || next.columns === prevGeom.columns) return false;
-      const anchoredTop = computeAnchoredScrollTop(
-        prevGeom,
-        next,
-        totalCount,
-        threshold,
-        scrollTop,
-        viewportHeight,
-      );
+      const anchoredTop = anchorForColumnChange(prevGeom, next, scrollTop, viewportHeight);
       if (anchoredTop === null) return false;
-      pendingAnchoredScrollTopRef.current = anchoredTop;
-      container.scrollTop = anchoredTop;
       geometryRef.current = next;
       setGridGeometry(next);
       commitScrollWindowIfNeeded(anchoredTop, viewportHeight, next, true);
@@ -427,6 +504,8 @@ export function useShelfVirtualizer(
     return () => {
       scheduleLayoutMeasureRef.current = null;
       syncForColumnChangeRef.current = () => false;
+      columnAnchorRef.current = null;
+      pendingAnchoredScrollTopRef.current = null;
       if (layoutFrame !== null) cancelFrame(layoutFrame);
       if (scrollFrame !== null) cancelFrame(scrollFrame);
       observer?.disconnect();
@@ -445,6 +524,12 @@ export function useShelfVirtualizer(
       pendingAnchoredScrollTopRef.current = null;
       if (Math.abs(container.scrollTop - pendingTop) > 0.5) {
         container.scrollTop = pendingTop;
+      }
+      if (columnAnchorRef.current) {
+        columnAnchorRef.current = {
+          ...columnAnchorRef.current,
+          expectedScrollTop: container.scrollTop,
+        };
       }
     }
     if (!container || !totalCount) return;

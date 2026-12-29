@@ -831,15 +831,22 @@ export function applyCommand(
       const nextRule = command.kind === "smart" ? normalizeOrganizationSmartRule(command.rule) : undefined;
       const setBooks: Array<readonly [string, boolean]> = [];
       if (command.kind === "manual" && command.bookHashes !== undefined) {
+        const curBooks = existing?.books ?? {};
+        const existingKeyCount = Object.keys(curBooks).length;
+        let addedKeyCount = 0;
         const desired = new Set<string>();
         const ordered: string[] = [];
         for (const hash of command.bookHashes) {
           if (!validContentHash(hash) || !knownContentHashes.has(hash) || desired.has(hash)) continue;
+          if (!Object.prototype.hasOwnProperty.call(curBooks, hash)) {
+            addedKeyCount += 1;
+            if (existingKeyCount + addedKeyCount > MAX_CUSTOM_SHELF_BOOKS) {
+              throw new Error(`自定义书架书籍记录不能超过 ${MAX_CUSTOM_SHELF_BOOKS} 条`);
+            }
+          }
           desired.add(hash);
           ordered.push(hash);
-          if (ordered.length >= MAX_CUSTOM_SHELF_BOOKS) break;
         }
-        const curBooks = existing?.books ?? {};
         for (const hash of ordered) {
           if (!curBooks[hash]?.value) setBooks.push([hash, true]);
         }
@@ -906,6 +913,14 @@ export function applyCommand(
       const curBooks = existing.books ?? {};
       const changes = uniqueHashes.filter((hash) => Boolean(curBooks[hash]?.value) !== command.member);
       if (changes.length === 0) return envelope;
+      const existingKeyCount = Object.keys(curBooks).length;
+      let addedKeyCount = 0;
+      for (const hash of changes) {
+        if (!Object.prototype.hasOwnProperty.call(curBooks, hash)) addedKeyCount += 1;
+      }
+      if (addedKeyCount > 0 && existingKeyCount + addedKeyCount > MAX_CUSTOM_SHELF_BOOKS) {
+        throw new Error(`自定义书架书籍记录不能超过 ${MAX_CUSTOM_SHELF_BOOKS} 条`);
+      }
       const stamp = nextStamp(envelope);
       const nextBooksMap: Record<string, Register<boolean>> = { ...curBooks };
       for (const hash of changes) {

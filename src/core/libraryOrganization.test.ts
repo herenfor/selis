@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
-  applyCommand, effectiveFolderDepth, effectiveFolderId, effectiveFolderParent, emptyOrganization,
-  maxObservedCounter, mergeOrganization, nextStamp, organizationForCustomShelf, validateOrganization,
-  type OrganizationCommand, type OrganizationEnvelope,
+  MAX_CUSTOM_SHELF_BOOKS, applyCommand, effectiveFolderDepth, effectiveFolderId, effectiveFolderParent,
+  emptyOrganization, maxObservedCounter, mergeOrganization, nextStamp, organizationForCustomShelf,
+  validateOrganization, type OrganizationCommand, type OrganizationEnvelope,
 } from "./libraryOrganization";
 import { shelfFolderPathLabel } from "../ui/shelfFolderTree";
 
@@ -154,5 +154,69 @@ describe("shelf-scoped organization", () => {
       folders: {},
       books: { [hash]: { favorite: { value: true, stamp: { ...shelf.name.stamp, extraStampKey: 1 } } } },
     })).toThrow(/未知字段/);
+  });
+
+  it("enforces the 5,000 stored membership register limit atomically in setCustomShelfBooks and upsertCustomShelf", () => {
+    const hashAt = (n: number) => n.toString(16).padStart(64, "0");
+    const initialHashes = Array.from({ length: MAX_CUSTOM_SHELF_BOOKS }, (_, i) => hashAt(i + 1));
+    const removedHash = initialHashes[MAX_CUSTOM_SHELF_BOOKS - 1];
+    const overflowHash = hashAt(MAX_CUSTOM_SHELF_BOOKS + 1);
+    const allKnown = new Set([...initialHashes, overflowHash]);
+
+    let env = applyCommand(
+      fresh(),
+      { type: "upsertCustomShelf", shelfId, kind: "manual", name: "Cap", bookHashes: initialHashes },
+      allKnown,
+    );
+    // Flip one existing membership register to false: CRDT history retains all 5,000 stored keys.
+    env = applyCommand(
+      env,
+      { type: "setCustomShelfBooks", shelfId, contentHashes: [removedHash], member: false },
+      allKnown,
+    );
+    expect(Object.keys(env.state.shelves![shelfId].books!)).toHaveLength(MAX_CUSTOM_SHELF_BOOKS);
+    expect(validateOrganization(JSON.parse(JSON.stringify(env.state)))).toEqual(env.state);
+
+    // Pushing past 5,000 stored registers via setCustomShelfBooks (even batched with an existing key) rejects atomically.
+    const snapshotBefore = JSON.stringify(env);
+    expect(() => applyCommand(
+      env,
+      { type: "setCustomShelfBooks", shelfId, contentHashes: [removedHash, overflowHash], member: true },
+      allKnown,
+    )).toThrow(/5000/);
+    expect(JSON.stringify(env)).toBe(snapshotBefore);
+    expect(env.state.shelves![shelfId].books![removedHash].value).toBe(false);
+    expect(env.state.shelves![shelfId].books![overflowHash]).toBeUndefined();
+
+    // Pushing past 5,000 stored registers via upsertCustomShelf (even replacing live books) rejects atomically.
+    expect(() => applyCommand(
+      env,
+      { type: "upsertCustomShelf", shelfId, kind: "manual", name: "Cap", bookHashes: [overflowHash] },
+      allKnown,
+    )).toThrow(/5000/);
+    expect(JSON.stringify(env)).toBe(snapshotBefore);
+
+    // Creating a new shelf with > 5,000 distinct known books also rejects atomically rather than truncating.
+    expect(() => applyCommand(
+      fresh(),
+      { type: "upsertCustomShelf", shelfId, kind: "manual", name: "TooMany", bookHashes: [...initialHashes, overflowHash] },
+      allKnown,
+    )).toThrow(/5000/);
+
+    // Operations at the 5,000 cap that reuse existing stored keys or only edit metadata still succeed and validate.
+    const reenabled = applyCommand(
+      env,
+      { type: "setCustomShelfBooks", shelfId, contentHashes: [removedHash], member: true },
+      allKnown,
+    );
+    expect(reenabled.state.shelves![shelfId].books![removedHash].value).toBe(true);
+    const renamed = applyCommand(
+      reenabled,
+      { type: "upsertCustomShelf", shelfId, kind: "manual", name: "Renamed" },
+      allKnown,
+    );
+    expect(renamed.state.shelves![shelfId].name.value).toBe("Renamed");
+    expect(Object.keys(renamed.state.shelves![shelfId].books!)).toHaveLength(MAX_CUSTOM_SHELF_BOOKS);
+    expect(validateOrganization(JSON.parse(JSON.stringify(renamed.state)))).toEqual(renamed.state);
   });
 });

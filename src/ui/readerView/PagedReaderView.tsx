@@ -23,6 +23,7 @@ import {
   createPagedGateKeys,
   effectiveReaderSettings,
   parseViewport,
+  prefersCoarsePointer,
   type ColdSwipeState,
   type LiveReaderFrame,
   type MotionDragState,
@@ -236,15 +237,6 @@ export const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
   const claimsRepeatTapRef = useRef<(point: PlainTapPoint) => boolean>(() => false);
   const joinsRef = useRef<JoinedSpreads | null>(null);
 
-  const liveSeamQuick = (): SeamSessionEntry | null => {
-    const entry = seamRef.current;
-    if (entry?.seam.done) {
-      seamRef.current = null;
-      idleGate.endHold(gateKeys.seamHoldKey);
-    }
-    return seamRef.current;
-  };
-
   const invalidateAllSnapshots = (): void => {
     activeSlotRef.current?.paginator?.invalidateSnapshot?.();
     for (const slot of spareSlotsRef.current) slot.paginator?.invalidateSnapshot?.();
@@ -252,7 +244,7 @@ export const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
 
   const chapterTurnBusyRef = useRef(false);
   const isSnapshotBlocked = (): boolean =>
-    Boolean(propsSnapshotBlockedRef.current || seamRef.current || chapterTurnBusyRef.current);
+    Boolean(propsSnapshotBlockedRef.current || (seamRef.current && !seamRef.current.seam.done) || chapterTurnBusyRef.current);
   const syncSnapshotBlocked = (): void => {
     const blocked = isSnapshotBlocked();
     activeSlotRef.current?.paginator?.setSnapshotBlocked?.(blocked);
@@ -260,6 +252,16 @@ export const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
   };
   const syncSnapshotBlockedRef = useRef(syncSnapshotBlocked);
   syncSnapshotBlockedRef.current = syncSnapshotBlocked;
+
+  const liveSeamQuick = (): SeamSessionEntry | null => {
+    const entry = seamRef.current;
+    if (entry?.seam.done) {
+      seamRef.current = null;
+      idleGate.endHold(gateKeys.seamHoldKey);
+      syncSnapshotBlockedRef.current();
+    }
+    return seamRef.current;
+  };
 
   const visualPaint = usePagedVisualPaint({
     book,
@@ -289,6 +291,15 @@ export const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
       get container() { return readerContainerRef.current; },
       get stage() { return frameStageRef.current; },
       get axis() { return pageAxisSign(progressionNow()); },
+      get progression() { return progressionNow(); },
+      get touch() { return prefersCoarsePointer(); },
+      get activeFrame() { return activeSlotRef.current?.frame as LiveReaderFrame | undefined; },
+      get activeIframe() { return activeSlotRef.current?.iframe ?? null; },
+      get surfaceBackground() { return visualPaint.cachedSurfaceBgRef.current; },
+      isRetainedOutgoing: (iframe, index) =>
+        spareSlotsRef.current.some(
+          (slot) => slot.iframe === iframe && slot.spineIndex === index && slot.ready && slot.state.status === "ready",
+        ),
       gate: idleGate,
       holdKey: gateKeys.chapterTurnHoldKey,
       ribbons: (moving) => {
@@ -698,7 +709,10 @@ export const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
     scheduleSeamPrewarm: seam.scheduleSeamPrewarm,
   });
   buildPaginatorRef.current = factory.buildPaginator;
-  setActiveFrameVisualRef.current = factory.setActiveFrameVisual;
+  setActiveFrameVisualRef.current = (frame) => {
+    factory.setActiveFrameVisual(frame);
+    chapterTurn.afterFrameReveal();
+  };
   publishActiveDisplayReadyRef.current = factory.publishActiveDisplayReady;
 
   const navAndSettings = usePagedNavigationAndSettings({
@@ -747,7 +761,10 @@ export const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
     onPageStateRef,
     neighbor,
     buildPaginator: factory.buildPaginator,
-    setActiveFrameVisual: factory.setActiveFrameVisual,
+    setActiveFrameVisual: (frame) => {
+      if (chapterTurn.retainingOutgoing && !activeSlotRef.current?.ready) return;
+      factory.setActiveFrameVisual(frame);
+    },
     publishActiveDisplayReady: factory.publishActiveDisplayReady,
     liveWindowIndices: preload.liveWindowIndices,
     fillStale: preload.fillStale,

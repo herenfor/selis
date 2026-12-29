@@ -1,4 +1,5 @@
 import { createElement, useState } from "react";
+import { clearLegacyCustomShelvesMigrated, trackCustomShelfRestores } from "../../features/shelf/customShelves";
 import type { ShelfWorkspaceShellProps } from "../../features/shelf/ShelfWorkspaceShell";
 import type { SaveFileLocation } from "../../platform/saveFileNativeBridge";
 import { isTauriEnv } from "../fontStore";
@@ -100,9 +101,17 @@ export function useSettingsBackupFlow(host: BackupHost) {
     host.onReaderZenModeChange(prefs.titlebarAutoHide);
     host.updateHighlightPreferences(prefs.highlight);
     writeShareOptions(prefs.shareOptions);
-    restoreShelfPreferences(prefs);
     setUiMotion(prefs.uiMotion);
     setPreference(prefs.uiLanguage);
+    if (Array.isArray(prefs.customShelves) && prefs.customShelves.length > 0) {
+      clearLegacyCustomShelvesMigrated();
+    }
+    const customShelfRestores = trackCustomShelfRestores(() => {
+      restoreShelfPreferences(prefs);
+    });
+    if (customShelfRestores.length > 0) {
+      await Promise.all(customShelfRestores);
+    }
     setShelfNotice({ kind: "ok", text: uiText("shelfSettings.backup.imported") });
   }
 

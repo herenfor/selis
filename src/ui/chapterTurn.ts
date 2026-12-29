@@ -1,12 +1,20 @@
 import type { Book } from "../core/types";
 import type { InteractionIdleGate } from "../features/reader-runtime/interactionIdleGate";
-import type { TurnDirection } from "./readerFramePresentation";
+import type { OverlayMotion } from "../render/settings";
+import { ChapterSeam } from "./chapterSeam";
+import type { LiveReaderFrameName, TurnDirection } from "./readerFramePresentation";
 import type { ReaderFrameStage } from "./readerFrameStage";
 
 interface ChapterTurnHost {
   readonly container: HTMLElement | null;
   readonly stage: ReaderFrameStage | null;
   readonly axis: TurnDirection;
+  readonly progression?: "ltr" | "rtl";
+  readonly touch?: boolean;
+  readonly activeFrame?: LiveReaderFrameName;
+  readonly activeIframe?: HTMLIFrameElement | null;
+  readonly surfaceBackground?: string | null;
+  isRetainedOutgoing?(iframe: HTMLIFrameElement, spineIndex: number): boolean;
   readonly gate: InteractionIdleGate;
   readonly holdKey: string;
   ribbons(moving: boolean): void;
@@ -18,6 +26,22 @@ interface ChapterEntry {
   book: Book;
   explicitEpoch: number;
   navigation: number | null;
+  overlay?: OverlayMotion;
+  outgoingIframe?: HTMLIFrameElement | null;
+  outgoingSpineIndex?: number | null;
+}
+
+interface ActiveOverlayReveal {
+  readonly seam: ChapterSeam;
+  readonly outgoing: HTMLIFrameElement;
+  readonly incoming: HTMLIFrameElement;
+}
+
+interface PendingOverlayReveal {
+  readonly direction: TurnDirection;
+  readonly overlay: OverlayMotion;
+  readonly outgoing: HTMLIFrameElement;
+  readonly outgoingSpineIndex: number;
 }
 
 export function resetSwipeStyles(main: HTMLElement): void {
@@ -41,10 +65,22 @@ function resetExitStyles(main: HTMLElement): void {
 export class ChapterTurn {
   private entry: ChapterEntry | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
+  private overlayReveal: ActiveOverlayReveal | null = null;
+  private pendingOverlay: PendingOverlayReveal | null = null;
 
   constructor(private readonly host: ChapterTurnHost) {}
 
-  get busy(): boolean { return this.timer !== null || this.entry !== null; }
+  get busy(): boolean {
+    return this.timer !== null || this.entry !== null || this.overlayReveal !== null || this.pendingOverlay !== null;
+  }
+
+  get retainingOutgoing(): boolean {
+    return this.entry?.overlay !== undefined;
+  }
+
+  get overlayActive(): boolean {
+    return this.overlayReveal !== null || this.pendingOverlay !== null;
+  }
 
   begin(entry: Omit<ChapterEntry, "navigation">, swipe: { offsetPx: number; velocityPxPerMs: number } | null,
     sharedEdge: boolean): void {
@@ -60,6 +96,7 @@ export class ChapterTurn {
       return;
     }
     if (swipe) {
+      this.entry.overlay = undefined;
       const sign = -entry.direction * this.host.axis;
       const start = swipe.offsetPx * sign > 0 ? swipe.offsetPx : 0;
       const end = sign * Math.max(Math.round((main.clientWidth || 390) * 0.16), 96, Math.abs(start) + 64);
@@ -70,7 +107,12 @@ export class ChapterTurn {
       main.style.setProperty("--reader-turn-exit-duration", `${duration}ms`);
       main.dataset.turnExitFromSwipe = "true";
       resetSwipeStyles(main);
+      this.phase("exit", entry.direction, 1500);
+      return;
     }
+    // Overlay turns (cover/flip/curl): retain the outgoing surface intact until the
+    // incoming chapter is display-ready instead of fading/sliding out into a blank screen.
+    if (entry.overlay) return;
     this.phase("exit", entry.direction, 1500);
   }
 
@@ -89,11 +131,86 @@ export class ChapterTurn {
     const entry = this.entry;
     if (!entry || entry.navigation !== navigation || entry.spineIndex !== spineIndex) return;
     this.entry = null;
+    if (entry.overlay) {
+      const outgoing = entry.outgoingIframe ?? null;
+      const outgoingSpineIndex = entry.outgoingSpineIndex ?? null;
+      if (!outgoing || outgoingSpineIndex === null) return;
+      const pending: PendingOverlayReveal = {
+        direction: entry.direction,
+        overlay: entry.overlay,
+        outgoing,
+        outgoingSpineIndex,
+      };
+      if (this.host.activeFrame && this.host.stage && this.host.stage.activeFrame !== this.host.activeFrame) {
+        this.pendingOverlay = pending;
+        return;
+      }
+      this.startOverlayReveal(pending);
+      return;
+    }
     this.phase("enter", entry.direction, 280);
   }
 
+  afterFrameReveal(): void {
+    const pending = this.pendingOverlay;
+    if (!pending) return;
+    this.pendingOverlay = null;
+    this.startOverlayReveal(pending);
+  }
+
   interruptEntry(): void {
-    if (this.host.stage?.currentPhase.kind === "enter") this.clear();
+    if (this.host.stage?.currentPhase.kind === "enter" || this.overlayReveal || this.pendingOverlay) {
+      this.clear();
+    }
+  }
+
+  private startOverlayReveal(pending: PendingOverlayReveal): void {
+    const main = this.host.container;
+    const incoming = this.host.activeIframe ?? null;
+    const { outgoing, outgoingSpineIndex, direction, overlay } = pending;
+    if (
+      !main ||
+      !incoming ||
+      outgoing === incoming ||
+      !outgoing.isConnected ||
+      !incoming.isConnected ||
+      (this.host.isRetainedOutgoing && !this.host.isRetainedOutgoing(outgoing, outgoingSpineIndex))
+    ) {
+      return;
+    }
+    const width = incoming.clientWidth || main.clientWidth;
+    const leaf = overlay === "cover" || direction === 1 ? outgoing : incoming;
+    if (!(width > 0) || typeof leaf.animate !== "function") return;
+    let seam: ChapterSeam | null = null;
+    try {
+      seam = new ChapterSeam({
+        direction,
+        current: outgoing,
+        neighbor: incoming,
+        width,
+        progression: this.host.progression ?? (this.host.axis === -1 ? "rtl" : "ltr"),
+        touch: this.host.touch ?? false,
+        motion: overlay,
+        surfaceBackground: this.host.surfaceBackground ?? null,
+        onSettled: () => {
+          if (this.overlayReveal?.seam === seam) this.clear();
+        },
+        onFault: () => {
+          if (this.overlayReveal?.seam === seam) this.clear();
+        },
+      });
+    } catch {
+      return;
+    }
+    outgoing.style.setProperty("visibility", "visible", "important");
+    outgoing.style.setProperty("pointer-events", "none");
+    main.dataset.chapterSeam = direction === 1 ? "next" : "prev";
+    this.host.gate.beginHold(this.host.holdKey);
+    this.host.ribbons(true);
+    this.overlayReveal = { seam, outgoing, incoming };
+    if (seam.turn(1, direction) !== "moving") {
+      this.clear();
+    }
   }
 
   private phase(kind: "exit" | "enter", direction: TurnDirection, duration: number): void {
@@ -107,8 +224,23 @@ export class ChapterTurn {
 
   clear(dispose = false): void {
     this.entry = null;
+    this.pendingOverlay = null;
     if (this.timer !== null) clearTimeout(this.timer);
     this.timer = null;
+    const overlay = this.overlayReveal;
+    this.overlayReveal = null;
+    if (overlay) {
+      overlay.seam.dispose();
+      overlay.outgoing.style.removeProperty("pointer-events");
+      if (overlay.outgoing !== this.host.activeIframe) {
+        overlay.outgoing.style.setProperty("visibility", "hidden", "important");
+        overlay.outgoing.style.zIndex = "0";
+      }
+      if (overlay.incoming === this.host.activeIframe) {
+        overlay.incoming.style.zIndex = "1";
+      }
+      if (this.host.container) delete this.host.container.dataset.chapterSeam;
+    }
     if (this.host.container) resetExitStyles(this.host.container);
     this.host.stage?.setTurnPhase({ kind: "idle" });
     this.host.gate.endHold(this.host.holdKey, { cooldown: !dispose });

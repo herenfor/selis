@@ -54,12 +54,23 @@ export interface PagedChapterSeamContext {
   readonly getExternalSeam: () => ((direction: 1 | -1) => ExternalSeam | null) | undefined;
 }
 
+const externalSeamCleanupListeners = new WeakMap<ChapterSeam, Set<() => void>>();
+
+/** Notify any paged view holding this external seam that the presentation layer cleaned it up. */
+export function notifyExternalSeamEnded(seam: ChapterSeam): void {
+  const listeners = externalSeamCleanupListeners.get(seam);
+  if (!listeners) return;
+  externalSeamCleanupListeners.delete(seam);
+  for (const listener of listeners) listener();
+}
+
 export function createPagedChapterSeamController(ctx: PagedChapterSeamContext) {
   const liveSeam = (): SeamSessionEntry | null => {
     const entry = ctx.seamRef.current;
     if (entry?.seam.done) {
       ctx.seamRef.current = null;
       ctx.idleGate.endHold(ctx.seamHoldKey);
+      ctx.syncSnapshotBlocked?.();
     }
     return ctx.seamRef.current;
   };
@@ -228,11 +239,23 @@ export function createPagedChapterSeamController(ctx: PagedChapterSeamContext) {
       if (!externalFactory || !seamEdgeSlot(direction)) return null;
       clearSeamPrewarm();
       const external = externalFactory(direction);
-      if (!external) return null;
+      if (!external || external.seam.done) return null;
       ctx.seamRef.current = {
         seam: external.seam, slot: null, track: [], origin: 0, external, targetIndex: external.targetIndex,
         landed: false, landedWatchdog: null, drag: null, pending: null,
       };
+      let listeners = externalSeamCleanupListeners.get(external.seam);
+      if (!listeners) {
+        listeners = new Set();
+        externalSeamCleanupListeners.set(external.seam, listeners);
+      }
+      listeners.add(() => {
+        if (ctx.seamRef.current?.seam !== external.seam) return;
+        ctx.seamRef.current = null;
+        ctx.idleGate.endHold(ctx.seamHoldKey);
+        ctx.syncVisualPaintDegraded();
+        ctx.syncSnapshotBlocked?.();
+      });
       ctx.syncSnapshotBlocked?.();
       ctx.markRibbonMotion(1200);
       return external.seam;
@@ -296,6 +319,7 @@ export function createPagedChapterSeamController(ctx: PagedChapterSeamContext) {
     if (ctx.seamRef.current?.external && !ctx.seamRef.current.external.fresh) {
       ctx.seamRef.current = null;
       ctx.idleGate.endHold(ctx.seamHoldKey, { cooldown: false });
+      ctx.syncSnapshotBlocked?.();
     } else {
       abortSeam();
     }

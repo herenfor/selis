@@ -177,22 +177,23 @@ export function ShelfView(props: ShelfViewProps) {
   useLayoutEffect(() => {
     const pending = pendingSidebarAnimRef.current;
     if (!pending || compact) return;
-    // 深滚状态下若列数因侧栏切换发生变动，在绘制与起播 FLIP 前同步锚定虚拟窗口与 scrollTop，避免落定后卡片跳槽。
-    if (virtualGridGeometry && !isDrawer && syncForColumnChange()) return;
+    const targets = {
+      sidebar: sidebarRef.current,
+      main: mainColumnRef.current ?? shelfViewRef.current,
+      toggleBtn: sidebarToggleRef.current,
+      scrim: scrimRef.current,
+      scrollContainer: shelfViewRef.current,
+      isDrawer,
+      onSettled: remeasureVirtualizer,
+    };
+    // 深滚状态下若列数因侧栏切换发生变动，先采样并解除上一段动效门控与临时样式，
+    // 再在绘制与起播 FLIP 前同步锚定虚拟窗口与 scrollTop，避免快速折返或落定后卡片跳槽。
+    if (virtualGridGeometry && !isDrawer) {
+      sidebarMotion.prepareInterruptForLayout(pending.opening, targets);
+      if (syncForColumnChange()) return;
+    }
     pendingSidebarAnimRef.current = null;
-    sidebarMotion.animateToggle(
-      pending.opening,
-      {
-        sidebar: sidebarRef.current,
-        main: mainColumnRef.current ?? shelfViewRef.current,
-        toggleBtn: sidebarToggleRef.current,
-        scrim: scrimRef.current,
-        scrollContainer: shelfViewRef.current,
-        isDrawer,
-        onSettled: remeasureVirtualizer,
-      },
-      pending.prevRects,
-    );
+    sidebarMotion.animateToggle(pending.opening, targets, pending.prevRects);
   }, [sidebarOpen, isDrawer, compact, sidebarMotion, remeasureVirtualizer, syncForColumnChange, virtualGridGeometry]);
   const selection = useShelfSelection(data, selectionMode, setSelectionMode);
   const { clearSelection, enterSelection } = selection;
@@ -201,7 +202,7 @@ export function ShelfView(props: ShelfViewProps) {
   useEffect(() => onShelfPreferencesRestored(({ shelfDensity, folderSort, customShelves }) => {
     setDensityState(shelfDensity);
     setFolderSort(folderSort);
-    if (Array.isArray(customShelves)) importRestoredCustomShelves(customShelves);
+    if (Array.isArray(customShelves)) void importRestoredCustomShelves(customShelves).catch(() => undefined);
   }), [importRestoredCustomShelves, setFolderSort]);
   function setDensity(next: ShelfDensity) {
     setDensityState(next);

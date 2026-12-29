@@ -126,17 +126,17 @@ export abstract class CurlGL implements CurlRenderer {
     this.textures.clear();
   }
 
-  setPageTexture(page: HTMLCanvasElement | ImageBitmap, key: string): void {
+  setPageTexture(page: HTMLCanvasElement | ImageBitmap, key: string): boolean {
     const gl = this.gl;
-    if (this.usePageTexture(key)) return;
-    if (gl.isContextLost()) throw new Error("Texture unavailable");
+    if (this.usePageTexture(key)) return true;
+    if (gl.isContextLost()) return false;
     if (this.textures.size === MAX_TEXTURES) {
       const oldest = this.textures.keys().next().value!;
       gl.deleteTexture(this.textures.get(oldest)!);
       this.textures.delete(oldest);
     }
     const texture = gl.createTexture();
-    if (!texture) throw new Error("Texture unavailable");
+    if (!texture) return false;
     try {
       gl.bindTexture(gl.TEXTURE_2D, texture);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
@@ -146,12 +146,17 @@ export abstract class CurlGL implements CurlRenderer {
       // UVs are normalized. Keep the native crop's exact scaled size even when
       // the drawing buffer differs by a pixel due to fractional device scaling.
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, page);
-      if (gl.isContextLost()) throw new Error("Texture unavailable");
+      // Idle/off-frame upload path only: verify GPU upload succeeded before caching.
+      if (gl.isContextLost() || gl.getError() !== gl.NO_ERROR) {
+        gl.deleteTexture(texture);
+        return false;
+      }
     } catch (error) {
       gl.deleteTexture(texture);
       throw error;
     }
     this.textures.set(key, texture);
+    return true;
   }
 
   abstract render(state: CurlState): void;

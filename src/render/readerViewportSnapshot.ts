@@ -89,6 +89,7 @@ export class ReaderViewportSnapshot {
   private scope?: string;
   private retry = 0;
   private generation = 0;
+  private captureGeneration = 0;
   private lost = false;
   private contact = false;
   private moving = false;
@@ -195,6 +196,7 @@ export class ReaderViewportSnapshot {
 
   readonly invalidate = (): void => {
     this.generation++;
+    this.captureGeneration++;
     this.scope = undefined;
     this.renderer?.clearPageTextures();
     this.pending?.abort();
@@ -208,6 +210,8 @@ export class ReaderViewportSnapshot {
     if (this.blocked === next) return;
     this.blocked = next;
     if (next) {
+      this.captureGeneration++;
+      this.retry = 0;
       this.unschedule();
       this.pending?.abort();
     } else {
@@ -258,26 +262,33 @@ export class ReaderViewportSnapshot {
         this.blocked || this.photoBackground || !this.provider) return;
     const viewport = this.viewport();
     if (!viewport) return;
+    const captureGeneration = this.captureGeneration;
     const pending = this.pending = new AbortController();
     let bitmap: ImageBitmap | undefined;
     try {
       const renderer = this.renderer ??= this.create();
       bitmap = await this.provider(viewport, pending.signal);
-      if (pending.signal.aborted || this.viewport()?.key !== viewport.key) return;
+      if (pending.signal.aborted || captureGeneration !== this.captureGeneration ||
+          this.blocked || this.viewport()?.key !== viewport.key) return;
       if (!validSize(bitmap)) return;
       const { rect, dpr } = viewport;
       renderer.resize(rect.width, rect.height, dpr, DEFAULT_MAX_PIXELS);
-      renderer.setPageTexture(bitmap, viewport.key);
+      const uploaded: unknown = renderer.setPageTexture(bitmap, viewport.key);
+      if (uploaded === false) return;
       this.retry = 0;
     } catch (error) {
       if (!this.renderer && !this.lost) this.dispose();
-      else if (!pending.signal.aborted && this.retry < RETRY_MS.length && /busy|unavailable|timeout/i.test(String(error))) {
+      else if (!pending.signal.aborted && captureGeneration === this.captureGeneration &&
+          this.retry < RETRY_MS.length && /busy|unavailable|timeout/i.test(String(error))) {
         this.schedule(RETRY_MS[this.retry++]);
       }
     } finally {
       bitmap?.close();
-      this.pending = undefined;
-      if (pending.signal.aborted) this.schedule();
+      if (this.pending === pending) this.pending = undefined;
+      if (pending.signal.aborted && !this.blocked && !this.pending &&
+          this.frame === undefined && this.timer === undefined) {
+        this.schedule();
+      }
     }
   }
 

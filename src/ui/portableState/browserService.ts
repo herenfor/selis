@@ -1142,15 +1142,26 @@ export class BrowserPortableStateService implements PortableStateCommandService 
         if (shelves) {
           const nextShelves: Record<string, typeof shelves[string]> = {};
           for (const [shelfId, shelf] of Object.entries(shelves)) {
-            if (!shelf.books) {
+            const hasPurgedBook = shelf.books !== undefined
+              && Object.keys(shelf.books).some((bookHash) => purgeSet.has(bookHash));
+            const hasPurgedFolderPlacement = shelf.bookFolders !== undefined
+              && Object.keys(shelf.bookFolders).some((bookHash) => purgeSet.has(bookHash));
+            if (!hasPurgedBook && !hasPurgedFolderPlacement) {
               nextShelves[shelfId] = shelf;
               continue;
             }
-            const nextBooks = Object.fromEntries(
-              Object.entries(shelf.books).filter(([bookHash]) => !purgeSet.has(bookHash)),
-            );
-            const { books: _removed, ...rest } = shelf;
-            nextShelves[shelfId] = Object.keys(nextBooks).length > 0 ? { ...rest, books: nextBooks } : rest;
+            const { books: prevBooks, bookFolders: prevBookFolders, ...rest } = shelf;
+            const nextBooks = prevBooks
+              ? Object.fromEntries(Object.entries(prevBooks).filter(([bookHash]) => !purgeSet.has(bookHash)))
+              : undefined;
+            const nextBookFolders = prevBookFolders
+              ? Object.fromEntries(Object.entries(prevBookFolders).filter(([bookHash]) => !purgeSet.has(bookHash)))
+              : undefined;
+            nextShelves[shelfId] = {
+              ...rest,
+              ...(nextBooks && Object.keys(nextBooks).length > 0 ? { books: nextBooks } : {}),
+              ...(nextBookFolders && Object.keys(nextBookFolders).length > 0 ? { bookFolders: nextBookFolders } : {}),
+            };
           }
           shelves = nextShelves;
         }

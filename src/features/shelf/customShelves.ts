@@ -164,9 +164,37 @@ export function hasLegacyCustomShelvesToMigrate(): boolean {
   return loadCustomShelves().length > 0;
 }
 
+export function clearLegacyCustomShelvesMigrated(): void {
+  safeLocalStorage.removeItem(MIGRATED_V3_KEY);
+}
+
 export function markLegacyCustomShelvesMigrated(): void {
   safeLocalStorage.setItem(MIGRATED_V3_KEY, "1");
   safeLocalStorage.removeItem(STORAGE_KEY);
+}
+
+let activeRestorePromises: Promise<void>[] | null = null;
+
+/** Registers an async custom-shelf restore promise launched inside `trackCustomShelfRestores`. */
+export function registerCustomShelfRestorePromise(promise: Promise<void>): void {
+  activeRestorePromises?.push(promise);
+}
+
+/**
+ * Collects any async custom-shelf restore promises started synchronously by `run`
+ * (e.g. via `restoreShelfPreferences` listeners) so callers can await completion
+ * before announcing success.
+ */
+export function trackCustomShelfRestores(run: () => void): Promise<void>[] {
+  const previous = activeRestorePromises;
+  const collected: Promise<void>[] = [];
+  activeRestorePromises = collected;
+  try {
+    run();
+  } finally {
+    activeRestorePromises = previous;
+  }
+  return collected;
 }
 
 /** Projects live (non-deleted) custom & smart shelves from `LibraryOrganization` v3 CRDT state. */
@@ -478,8 +506,9 @@ export function removeBooksFromCustomShelf(
 }
 
 /**
- * Drops deleted books from every manual shelf so a removed book cannot leave a
- * stale hash behind. Smart shelves keep their rule: they re-evaluate anyway.
+ * Drops deleted books from manual shelf memberships and from custom-shelf folder
+ * placements on both manual and smart shelves, while preserving folder definitions,
+ * folder tombstones, and smart-shelf rules.
  */
 export function purgeBooksFromCustomShelves(
   shelves: readonly CustomShelf[],
@@ -489,9 +518,24 @@ export function purgeBooksFromCustomShelves(
   if (!removed.size) return shelves as CustomShelf[];
   let changed = false;
   const next = shelves.map((shelf) => {
-    if (shelf.kind !== "manual" || !shelf.bookHashes?.some(hash => removed.has(hash))) return shelf;
+    const hasPurgedBook = Boolean(shelf.bookHashes?.some(hash => removed.has(hash)));
+    const hasPurgedPlacement = Boolean(
+      shelf.bookFolders && Object.keys(shelf.bookFolders).some(hash => removed.has(hash)),
+    );
+    if (!hasPurgedBook && !hasPurgedPlacement) return shelf;
     changed = true;
-    return { ...shelf, bookHashes: shelf.bookHashes.filter(hash => !removed.has(hash)) };
+    const { bookFolders: prevBookFolders, ...rest } = shelf;
+    const nextBookHashes = hasPurgedBook
+      ? shelf.bookHashes!.filter(hash => !removed.has(hash))
+      : shelf.bookHashes;
+    const nextBookFolders = hasPurgedPlacement
+      ? Object.fromEntries(Object.entries(prevBookFolders!).filter(([hash]) => !removed.has(hash)))
+      : prevBookFolders;
+    return {
+      ...rest,
+      ...(nextBookHashes !== undefined ? { bookHashes: nextBookHashes } : {}),
+      ...(nextBookFolders && Object.keys(nextBookFolders).length > 0 ? { bookFolders: nextBookFolders } : {}),
+    };
   });
   return changed ? next : shelves as CustomShelf[];
 }

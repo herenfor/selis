@@ -101,6 +101,12 @@ interface CardFlipPlan {
   readonly softSettle: boolean;
 }
 
+interface InterruptedState {
+  readonly openPx: number;
+  readonly velocityPxPerMs: number;
+  readonly scrimOpacity: number | null;
+}
+
 const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
 
 function intersects(rect: DOMRect, b: Bounds, top = b.top, bottom = b.bottom): boolean {
@@ -213,6 +219,7 @@ export class SidebarMotionController {
   private runningAnims: Animation[] = [];
   private styleRestores: StyleRestore[] = [];
   private activeTransition: { opening: boolean; isDrawer: boolean; width: number } | null = null;
+  private preparedInterrupt: InterruptedState | null = null;
   private activeOnSettled: (() => void) | null = null;
   private lastSidebarWidth = DEFAULT_SIDEBAR_WIDTH_PX;
 
@@ -228,6 +235,30 @@ export class SidebarMotionController {
 
   get isWarmed(): boolean {
     return this.warmed;
+  }
+
+  /**
+   * 快速折返中断动效前，先采样当前合成层实时位置，再取消旧动画并恢复临时样式
+   * （清除 `data-sidebar-animating`、侧栏退场定位及右缘防裁切补偿），
+   * 使虚拟列表在起播替代 FLIP 前能够同步重测列几何并锚定 `scrollTop`。
+   */
+  prepareInterruptForLayout(
+    opening: boolean,
+    targets: Pick<SidebarMotionTargets, "sidebar" | "main" | "scrim" | "isDrawer">,
+  ): boolean {
+    if (this.disposed) return false;
+    this.cancelWarmup();
+    if (!this.activeTransition && !this.swipeHandoff) return false;
+
+    const { sidebar, main, scrim, isDrawer } = targets;
+    const width = measureWidth(sidebar, this.lastSidebarWidth);
+    if (width >= 20) this.lastSidebarWidth = width;
+
+    const interrupted = this.captureInterruptState(opening, isDrawer, width, sidebar, main, scrim ?? null);
+    this.cancelActiveAnimations();
+    this.flushPendingSwipeStyles();
+    this.preparedInterrupt = interrupted;
+    return true;
   }
 
   /** 在 React 提交新布局后的 `useLayoutEffect` 内同步驱动侧边栏展开/收起弹簧动效。 */
@@ -371,7 +402,7 @@ export class SidebarMotionController {
     scrim?: HTMLElement | null,
     scrollContainer?: HTMLElement | null,
   ): void {
-    if (this.disposed || this.warmed || this.activeTransition || uiMotionReduced()) return;
+    if (this.disposed || this.warmed || this.activeTransition || this.preparedInterrupt || uiMotionReduced()) return;
     this.cancelWarmup();
 
     const warmGen = ++this.warmupGeneration;
@@ -533,7 +564,12 @@ export class SidebarMotionController {
     sidebar: HTMLElement | null,
     main: HTMLElement | null,
     scrim: HTMLElement | null,
-  ): { openPx: number; velocityPxPerMs: number; scrimOpacity: number | null } {
+  ): InterruptedState {
+    if (this.preparedInterrupt) {
+      const p = this.preparedInterrupt;
+      this.preparedInterrupt = null;
+      return { openPx: clamp(p.openPx, 0, width), velocityPxPerMs: p.velocityPxPerMs, scrimOpacity: p.scrimOpacity };
+    }
     if (this.swipeHandoff) {
       const h = this.swipeHandoff;
       this.swipeHandoff = null;
@@ -691,6 +727,7 @@ export class SidebarMotionController {
     this.styleRestores = [];
     restoreAllStyles(restores);
     this.activeTransition = null;
+    this.preparedInterrupt = null;
     const onSettled = this.activeOnSettled;
     this.activeOnSettled = null;
     if (invokeSettled && onSettled) onSettled();

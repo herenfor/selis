@@ -219,6 +219,63 @@ describe("custom shelf CRUD", () => {
     expect(purgeBooksFromCustomShelves(shelves, [])).toBe(shelves);
     expect(purgeBooksFromCustomShelves(shelves, ["missing"])).toBe(shelves);
   });
+
+  it("purges bookFolders on both manual and smart shelves while preserving folder definitions and tombstones", () => {
+    const dev = "00000000-0000-4000-8000-000000000001";
+    const liveFolder = "00000000-0000-4000-8000-000000000011";
+    const deletedFolder = "00000000-0000-4000-8000-000000000012";
+    const hashA = "a".repeat(64);
+    const hashB = "b".repeat(64);
+    const stamp = { counter: 5, deviceId: dev };
+    const folders = {
+      [liveFolder]: { name: { value: "科幻", stamp }, parentId: { value: null, stamp } },
+      [deletedFolder]: { name: { value: "已删", stamp }, parentId: { value: null, stamp }, deleted: stamp },
+    };
+    const shelves: CustomShelf[] = [
+      {
+        id: "m1",
+        name: "手选",
+        kind: "manual",
+        bookHashes: [hashA, hashB],
+        folders,
+        bookFolders: {
+          [hashA]: { value: liveFolder, stamp },
+          [hashB]: { value: liveFolder, stamp },
+        },
+        createdAtMs: 1,
+      },
+      {
+        id: "s1",
+        name: "智能",
+        kind: "smart",
+        rule: { favoritesOnly: true },
+        folders,
+        bookFolders: {
+          [hashA]: { value: liveFolder, stamp },
+        },
+        createdAtMs: 2,
+      },
+    ];
+
+    const purged = purgeBooksFromCustomShelves(shelves, [hashA]);
+    expect(purged[0].bookHashes).toEqual([hashB]);
+    expect(purged[0].bookFolders).toEqual({ [hashB]: { value: liveFolder, stamp } });
+    expect(purged[0].folders).toEqual(folders);
+    expect(purged[1].rule).toEqual({ favoritesOnly: true });
+    expect(purged[1].bookFolders).toBeUndefined();
+    expect(purged[1].folders).toEqual(folders);
+
+    storage();
+    saveCustomShelves(shelves);
+    purgeBooksFromStoredCustomShelves([hashA]);
+    const stored = loadCustomShelves();
+    expect(stored[0].bookHashes).toEqual([hashB]);
+    expect(stored[0].bookFolders).toEqual({ [hashB]: { value: liveFolder, stamp } });
+    expect(stored[0].folders).toEqual(folders);
+    expect(stored[1].bookFolders).toBeUndefined();
+    expect(stored[1].folders).toEqual(folders);
+    vi.unstubAllGlobals();
+  });
 });
 
 describe("custom shelf matching", () => {
