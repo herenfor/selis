@@ -75,6 +75,7 @@ export {
   MAX_CUSTOM_SHELVES,
   MAX_CUSTOM_SHELF_BOOKS,
   MAX_CUSTOM_SHELF_NAME_CODE_POINTS,
+  MAX_STORED_CUSTOM_SHELVES,
   normalizeCustomShelfName,
   normalizeOrganizationSmartRule,
   validCustomShelfName,
@@ -836,6 +837,9 @@ export function applyCommand(
       if (existing?.deleted) throw new Error("自定义书架已删除");
       if (!existing && liveCustomShelfCount(currentShelves) >= MAX_CUSTOM_SHELVES) {
         throw new Error(`自定义书架最多创建 ${MAX_CUSTOM_SHELVES} 个`);
+      }
+      if (!existing && Object.keys(currentShelves).length >= MAX_STORED_CUSTOM_SHELVES) {
+        throw new Error(`自定义书架记录数量不能超过 ${MAX_STORED_CUSTOM_SHELVES} 个`);
       }
       const nextRule = command.kind === "smart" ? normalizeOrganizationSmartRule(command.rule) : undefined;
       const setBooks: Array<readonly [string, boolean]> = [];

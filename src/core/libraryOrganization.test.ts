@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  MAX_CUSTOM_SHELF_BOOKS, applyCommand, effectiveFolderDepth, effectiveFolderId, effectiveFolderParent,
+  MAX_CUSTOM_SHELF_BOOKS, MAX_STORED_CUSTOM_SHELVES, applyCommand, effectiveFolderDepth, effectiveFolderId, effectiveFolderParent,
   emptyOrganization, maxObservedCounter, mergeIntoEnvelope, mergeOrganization, nextStamp, organizationForCustomShelf,
   validateOrganization, type OrganizationCommand, type OrganizationEnvelope,
 } from "./libraryOrganization";
@@ -272,5 +272,30 @@ describe("shelf-scoped organization", () => {
     const mergedAtCap = mergeOrganization(replicaA.state, replicaBSameKey.state);
     expect(Object.keys(mergedAtCap.shelves![shelfId].books!)).toHaveLength(MAX_CUSTOM_SHELF_BOOKS);
     expect(validateOrganization(JSON.parse(JSON.stringify(mergedAtCap)))).toEqual(mergedAtCap);
+  });
+
+  it("rejects creating a new shelf when 512 stored tombstoned shelves already exist", () => {
+    const tombstonedShelves = Object.fromEntries(
+      Array.from({ length: MAX_STORED_CUSTOM_SHELVES }, (_, i) => [
+        uuid(1000 + i),
+        {
+          name: { value: `Old ${i}`, stamp: { counter: 1, deviceId: uuid(100) } },
+          kind: { value: "manual" as const, stamp: { counter: 1, deviceId: uuid(100) } },
+          createdAtMs: 1_700_000_000_000 + i,
+          deleted: { counter: 2, deviceId: uuid(100) },
+        },
+      ]),
+    );
+    const env: OrganizationEnvelope = {
+      deviceId: uuid(100),
+      counter: 2,
+      state: { ...emptyOrganization(), shelves: tombstonedShelves },
+    };
+    expect(validateOrganization(JSON.parse(JSON.stringify(env.state)))).toEqual(env.state);
+    expect(() => applyCommand(
+      env,
+      { type: "upsertCustomShelf", shelfId: uuid(9999), kind: "manual", name: "Overflow" },
+      known,
+    )).toThrow(/512/);
   });
 });

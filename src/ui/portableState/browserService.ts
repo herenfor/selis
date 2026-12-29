@@ -956,9 +956,10 @@ export class BrowserPortableStateService implements PortableStateCommandService 
       const knownHashes = new Set((await tx.listMetadata()).map((row) => row.hash));
       const counter = await organizationCounter(tx);
       const next = applyCommand({ ...envelope, counter }, command, knownHashes);
-      await tx.putEnvelope({ ...envelope, state: next.state });
+      const validated = validateOrganization(next.state);
+      await tx.putEnvelope({ ...envelope, state: validated });
       await tx.putMeta(META_ORGANIZATION_COUNTER, next.counter);
-      return next.state;
+      return validated;
     }));
   }
 

@@ -1701,3 +1701,40 @@ fn merge_rejects_two_valid_5000_register_replicas_that_union_to_5001() {
     assert_eq!(merged_at_cap.shelves[SHELF].books.len(), MAX_CUSTOM_SHELF_BOOKS);
     validate_organization(&merged_at_cap).unwrap();
 }
+
+#[test]
+fn upsert_rejects_new_shelf_when_512_tombstoned_shelves_exist() {
+    let mut org = state(vec![], vec![]);
+    for i in 0..super::shelves::MAX_STORED_CUSTOM_SHELVES {
+        let id = format!("00000000-0000-4000-8000-{:012}", 1000 + i);
+        org.shelves.insert(
+            id,
+            CustomShelfState {
+                name: reg(format!("Old {i}"), 1, DEVICE_A),
+                kind: reg(CustomShelfKind::Manual, 1, DEVICE_A),
+                rule: None,
+                books: BTreeMap::new(),
+                folders: BTreeMap::new(),
+                book_folders: BTreeMap::new(),
+                created_at_ms: 1_700_000_000_000 + i as u64,
+                deleted: Some(stamp(2, DEVICE_A)),
+            },
+        );
+    }
+    validate_organization(&org).unwrap();
+    let env = envelope(DEVICE_A, 2, org);
+    let err = apply_command(
+        &env,
+        &OrganizationCommand::UpsertCustomShelf {
+            shelf_id: "00000000-0000-4000-8000-000000009999".into(),
+            name: "Overflow".into(),
+            kind: CustomShelfKind::Manual,
+            rule: None,
+            book_hashes: None,
+            created_at_ms: Some(1_700_000_001_000),
+        },
+        &HashSet::new(),
+    )
+    .unwrap_err();
+    assert!(err.contains("512"), "unexpected error: {err}");
+}

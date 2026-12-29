@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use super::shelves::live_custom_shelf_count;
+use super::shelves::{live_custom_shelf_count, MAX_STORED_CUSTOM_SHELVES};
 use super::tree::{parent_value, project_folders, stored_subtree_ids, FolderTreeProjection};
 use super::{
     deserialize_required, next_stamp, normalize_custom_shelf_name, normalize_folder_name,
@@ -458,6 +458,8 @@ fn plan_command(
                 }
             } else if live_custom_shelf_count(&state.shelves) >= MAX_CUSTOM_SHELVES {
                 return Err(format!("自定义书架最多创建 {MAX_CUSTOM_SHELVES} 个"));
+            } else if state.shelves.len() >= MAX_STORED_CUSTOM_SHELVES {
+                return Err(format!("自定义书架记录数量不能超过 {MAX_STORED_CUSTOM_SHELVES} 个"));
             }
             let normalized_rule = match kind {
                 CustomShelfKind::Smart => Some(normalize_smart_shelf_rule(
