@@ -719,4 +719,31 @@ describe("莫兰迪兜底封套对比度（Issue #48）", () => {
     expect(declarationsFor(shelf, ".morandi-title")).not.toContain("opacity");
     expect(Number(declarationsFor(shelf, ".morandi-title").match(/font-weight\s*:\s*(\d+)/)?.[1])).toBeGreaterThan(600);
   });
+
+  it("筛选轨与路径栏层级高于 will-change 书架正文且低于固定顶栏，续读卡仅在更多在读弹出时抬升", () => {
+    const shelf = readShelfCss();
+    const rules = rulesOf(shelf);
+    const bodyFor = (selector: string) =>
+      rules.filter((rule) => rule.selector === selector).map((rule) => rule.body).join("\n");
+    const zOf = (selector: string) => Number(/z-index\s*:\s*(\d+)/.exec(bodyFor(selector))?.[1]);
+    const headZ = zOf(".shelf-head-zen");
+    const resumeZ = zOf(".shelf-resume-stage");
+    const navZ = zOf(".shelf-nav-rail");
+    const pathZ = zOf(".shelf-folder-path-bar");
+    const navOpenZ = zOf('.shelf-nav-rail:has([aria-expanded="true"], .ui-dropdown-surface, .shelf-select-pop)');
+    const pathOpenZ = zOf('.shelf-folder-path-bar:has([aria-expanded="true"], .ui-dropdown-surface)');
+    const resumeOpenZ = zOf('.shelf-resume-stage:has(.shelf-more-reading-btn[aria-expanded="true"], .shelf-more-reading-popover)');
+
+    expect(pathZ).toBeGreaterThan(5);
+    expect(navZ).toBeGreaterThan(pathZ);
+    expect(resumeZ).toBeGreaterThan(navZ);
+    expect(navOpenZ).toBeGreaterThan(resumeZ);
+    expect(pathOpenZ).toBeGreaterThan(resumeZ);
+    expect(resumeOpenZ).toBeGreaterThan(resumeZ);
+    expect(navOpenZ).toBeLessThan(headZ);
+    expect(pathOpenZ).toBeLessThan(headZ);
+    expect(resumeOpenZ).toBeLessThan(headZ);
+    // 禁止对续读卡使用泛化 [aria-expanded="true"]，否则隐藏态收起按钮会长期抬高层级
+    expect(bodyFor('.shelf-resume-stage:has([aria-expanded="true"], .shelf-more-reading-popover)')).toBe("");
+  });
 });

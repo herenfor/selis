@@ -1,7 +1,8 @@
 /* Level 3: 正交无框纯文本工具行（桌面 6 状态底线滑移 + 手机 M1-B 轻盈贴字与暖纸下拉） */
-/* 不建低 z-index 层叠上下文，避免内部弹出菜单被书卡 .shelf-card-actions-wrap (z-index: 6) 穿透。 */
+/* 高于 .shelf-level-page(0) 与书卡操作(5)，低于续读卡(10)；任一下拉展开时抬至 18（高于续读卡，低于顶栏 20 与侧栏 41），避免被 will-change 兄弟层盖住。 */
 .shelf-nav-rail {
   position: relative;
+  z-index: 9;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -11,6 +12,10 @@
   border-bottom: var(--hairline) solid var(--shelf-paper-hairline);
   flex-wrap: nowrap;
   min-width: 0;
+}
+
+.shelf-nav-rail:has([aria-expanded="true"], .ui-dropdown-surface, .shelf-select-pop) {
+  z-index: 18;
 }
 
 .shelf-nav-rail-left {
@@ -578,9 +583,10 @@
 .shelf-folder-tree-caret.expanded .shelf-svg-icon { transform: rotate(0deg); }
 .shelf-folder-tree-gap { flex: none; width: 24px; }
 
-/* 路径栏独占一行，温润哑光纸面层（不建低 z-index 层叠上下文，保证操作菜单浮于卡片之上） */
+/* 路径栏独占一行，温润哑光纸面层（高于书卡与列表层，菜单展开时抬至弹出层） */
 .shelf-folder-path-bar {
   position: relative;
+  z-index: 8;
   min-width: 0;
   max-width: 100%;
   display: flex;
@@ -591,6 +597,10 @@
   border-radius: var(--r-md);
   background: var(--shelf-paper-tint);
   border: var(--hairline) solid var(--shelf-paper-border);
+}
+
+.shelf-folder-path-bar:has([aria-expanded="true"], .ui-dropdown-surface) {
+  z-index: 18;
 }
 
 .shelf-folder-path-back,

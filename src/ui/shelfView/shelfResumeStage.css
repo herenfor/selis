@@ -37,6 +37,10 @@
   z-index: 10;
 }
 
+.shelf-resume-stage:has(.shelf-more-reading-btn[aria-expanded="true"], .shelf-more-reading-popover) {
+  z-index: 18;
+}
+
 [data-theme="sepia"] .shelf-resume-stage {
   --resume-cta-bg: color-mix(in srgb, var(--accent) 82%, #2c1e12);
   --resume-cover-pages: #eae0c8;
