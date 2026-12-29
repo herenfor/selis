@@ -9,6 +9,8 @@ import android.view.KeyEvent
 import androidx.activity.enableEdgeToEdge
 
 class MainActivity : TauriActivity() {
+  // Available during super.onCreate, when Tauri can already load its plugins.
+  val readerSnapshots = ReaderSnapshotController(this)
   lateinit var readerSystemBars: ReaderSystemBarsController
     private set
   lateinit var readerKeepScreenOn: ReaderKeepScreenOnController
@@ -44,6 +46,7 @@ class MainActivity : TauriActivity() {
   }
 
   override fun onPause() {
+    readerSnapshots.cancel()
     if (::readerVolumeKeys.isInitialized) readerVolumeKeys.onPause()
     readerKeepScreenOn.onPause()
     readerSystemBars.onPause()
@@ -72,6 +75,7 @@ class MainActivity : TauriActivity() {
   }
 
   override fun onDestroy() {
+    readerSnapshots.destroy()
     if (isFinishing) ExternalOpenInbox.clear()
     if (::readerVolumeKeys.isInitialized) readerVolumeKeys.destroy()
     if (::readerKeepScreenOn.isInitialized) readerKeepScreenOn.destroy()

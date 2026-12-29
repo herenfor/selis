@@ -479,7 +479,7 @@ describe("Zen UI Packet C: 硬件加速平滑翻页与边缘翻页交互契约",
 
   it("冷跨章手势松手直接从跟手位移衔接滑出（不归零回弹），且覆盖模式同样衔接滑出", async () => {
     dom.animationFrames();
-    for (const turnAnimation of ["slide", "cover"] as const) {
+    for (const turnAnimation of ["slide", "cover", "flip", "curl"] as const) {
       props = {
         ...props,
         spineIndex: 0,

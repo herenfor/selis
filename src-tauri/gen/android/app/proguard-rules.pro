@@ -23,3 +23,6 @@
 # WebDAV sync: rustls-platform-verifier reaches these classes only through JNI
 # from Rust, so the shrinker cannot see them being used.
 -keep, includedescriptorclasses class org.rustls.platformverifier.** { *; }
+
+# The Rust JNI export is named after this class and its static method.
+-keep class dev.herenfor.epubreader.ReaderSnapshotNative { *; }

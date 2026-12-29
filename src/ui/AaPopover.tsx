@@ -48,6 +48,8 @@ import { readBookTypography, type BookTypography } from "./bookTypographyProbe";
 const TURN_ANIMATION_OPTIONS: ReadonlyArray<{ value: TurnAnimation; labelKey: PlainMessageKey }> = [
   { value: "slide", labelKey: "aa.turn.slide" },
   { value: "cover", labelKey: "aa.turn.cover" },
+  { value: "flip", labelKey: "aa.turn.flip" },
+  { value: "curl", labelKey: "aa.turn.curl" },
   { value: "fade", labelKey: "aa.turn.fade" },
   { value: "none", labelKey: "aa.turn.none" },
 ];
@@ -647,7 +649,7 @@ export const AaPopover = React.memo(function AaPopover({
           <div className="aa-section-note" role="status">{t("aa.presentation.narrow")}</div>
         )}
         {onTurnAnimationChange && presentation !== "scroll" && (
-          <div className="aa-control-row">
+          <div className="aa-control-row aa-turn-options">
             <span className="aa-row-label">{t("aa.turnAnimation")}</span>
             {segmented(t("aa.turnAnimation"), turnAnimation,
               TURN_ANIMATION_OPTIONS.map((option) => ({ value: option.value, label: t(option.labelKey) })),

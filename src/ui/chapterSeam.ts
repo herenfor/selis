@@ -22,6 +22,8 @@ import {
 } from "../render/pageMotion";
 import { pageAxisSign, type PageProgression } from "../render/pagedDirection";
 import { expediteChapterHandoff } from "../render/chapterHandoffMotion";
+import { flipFrames, LIFT_DEGREES, perspective, readFlipProgress, spineLight } from "../render/bookFlipSurface";
+import type { OverlayMotion } from "../render/settings";
 import { surfaceBackground } from "./readerSurfaceBackground";
 
 /** A cross-layer discrete handoff leaves time for display promotion within 200ms. */
@@ -43,8 +45,8 @@ function isTransparent(value: string): boolean {
   return !value || value === "transparent" || value === "rgba(0, 0, 0, 0)";
 }
 
-/** 章边联动的呈现：滑动（两章并排移动）或覆盖（当前章滑出，下一章在下方露出）。 */
-export type SeamMotion = "slide" | "cover";
+/** Independent chapter iframes turn as whole sheets, never cloned browsing contexts. */
+export type SeamMotion = "slide" | OverlayMotion;
 
 /**
  * 若干屏的同步平移；与章内 TransformPageMotion 同一套中断/收尾约定。屏按阅读顺序排列，
@@ -64,6 +66,8 @@ export class ChapterSeamDriver implements PageMotionDriver {
   private disposed = false;
   private readonly sign: 1 | -1;
   private readonly cover: boolean;
+  private readonly flip: boolean;
+  private readonly flipRestore = new Map<string, string>();
   private readonly origin: number;
   private readonly target: number;
   private readonly physicalNext: boolean;
@@ -97,7 +101,9 @@ export class ChapterSeamDriver implements PageMotionDriver {
     this.sign = pageAxisSign(progression);
     this.origin = origin;
     this.target = screens.length === 2 ? 1 - origin : -1;
-    this.cover = motion === "cover" && this.target >= 0;
+    this.cover = motion !== "slide" && this.target >= 0;
+    // Different chapter documents do not share a warmed viewport texture.
+    this.flip = (motion === "flip" || motion === "curl") && this.cover;
     this.physicalNext = (this.target > this.origin ? 1 : -1) * this.sign === 1;
     this.held = initialPosition;
     if (this.cover) this.prepareCover();
@@ -107,6 +113,10 @@ export class ChapterSeamDriver implements PageMotionDriver {
   read(): MotionSample {
     if (this.animations.length === 0) return { position: this.held };
     const anchor = this.screens[this.origin];
+    if (this.flip) {
+      const p = readFlipProgress(anchor, LIFT_DEGREES, this.flipProgress(this.held));
+      return { position: (this.origin + (this.target - this.origin) * p) * this.width };
+    }
     const value = anchor.ownerDocument.defaultView?.getComputedStyle(anchor).transform;
     if (!value) return { position: this.held };
     const x = value === "none" ? 0 : new DOMMatrixReadOnly(value).m41;
@@ -142,7 +152,8 @@ export class ChapterSeamDriver implements PageMotionDriver {
       done();
       return;
     }
-    const { samples, timing } = buildSettleMotionKeyframes(from, position, plan);
+    const buildFrames: typeof buildSettleMotionKeyframes = this.flip ? flipFrames : buildSettleMotionKeyframes;
+    const { samples, timing } = buildFrames(from, position, plan);
     const frames: Keyframe[][] = this.screens.map(() => []);
     const shadowFrames: Keyframe[] = [];
     for (const sample of samples) {
@@ -155,7 +166,8 @@ export class ChapterSeamDriver implements PageMotionDriver {
         frames[index].push(frame);
       });
       if (this.coverShadowEl) {
-        const frame: Keyframe = { transform: this.shadowTransform(sample.position) };
+        const frame: Keyframe = this.flip ? { opacity: spineLight(this.flipProgress(sample.position), false) }
+          : { transform: this.shadowTransform(sample.position) };
         if (sample.offset !== undefined) frame.offset = sample.offset;
         if (sample.easing !== undefined) frame.easing = sample.easing;
         shadowFrames.push(frame);
@@ -235,9 +247,22 @@ export class ChapterSeamDriver implements PageMotionDriver {
       else entry.screen.style.removeProperty("background-color");
     }
     this.coverRestore.length = 0;
+    const moving = this.screens[this.origin];
+    for (const [name, value] of this.flipRestore) {
+      if (value) moving.style.setProperty(name, value);
+      else moving.style.removeProperty(name);
+    }
+  }
+
+  private flipProgress(position: number): number {
+    return (position / this.width - this.origin) / (this.target - this.origin);
   }
 
   private transform(index: number, position: number): string {
+    if (this.flip && index === this.origin) {
+      const angle = (this.physicalNext ? -1 : 1) * LIFT_DEGREES * this.flipProgress(position);
+      return `perspective(${perspective}) rotateY(${angle}deg)`;
+    }
     return `translate3d(${this.sign * (index * this.width - position)}px, 0, 0)`;
   }
 
@@ -253,7 +278,8 @@ export class ChapterSeamDriver implements PageMotionDriver {
       this.screens[this.origin].style.setProperty("transform", this.transform(this.origin, position));
       this.screens[this.target].style.setProperty("transform", this.transform(this.target, this.target * this.width));
       if (this.coverShadowEl) {
-        this.coverShadowEl.style.setProperty("transform", this.shadowTransform(position));
+        if (this.flip) this.coverShadowEl.style.setProperty("opacity", String(spineLight(this.flipProgress(position), false)));
+        else this.coverShadowEl.style.setProperty("transform", this.shadowTransform(position));
       }
       return;
     }
@@ -277,6 +303,13 @@ export class ChapterSeamDriver implements PageMotionDriver {
     if (isTransparent(moving.style.getPropertyValue("background-color"))) moving.style.setProperty("background-color", page);
     if (isTransparent(revealed.style.getPropertyValue("background-color"))) revealed.style.setProperty("background-color", page);
     moving.setAttribute?.(COVER_SHADOW_ATTR, side);
+    if (this.flip) {
+      for (const key of ["transform-origin", "backface-visibility"]) {
+        this.flipRestore.set(key, moving.style.getPropertyValue(key));
+      }
+      moving.style.setProperty("transform-origin", this.physicalNext ? "left center" : "right center");
+      moving.style.setProperty("backface-visibility", "hidden");
+    }
 
     const doc = moving.ownerDocument;
     const host = moving.parentElement;
@@ -288,11 +321,11 @@ export class ChapterSeamDriver implements PageMotionDriver {
       shadow.style.setProperty("position", "absolute");
       shadow.style.setProperty("top", "0");
       shadow.style.setProperty("bottom", "0");
-      shadow.style.setProperty("left", "0");
-      shadow.style.setProperty("width", `${COVER_SHADOW_WIDTH_PX}px`);
-      shadow.style.setProperty("z-index", "2");
+      shadow.style.setProperty(this.flip && !this.physicalNext ? "right" : "left", "0");
+      shadow.style.setProperty("width", this.flip ? "22%" : `${COVER_SHADOW_WIDTH_PX}px`);
+      shadow.style.setProperty("z-index", this.flip ? "1" : "2");
       shadow.style.setProperty("pointer-events", "none");
-      shadow.style.setProperty("will-change", "transform");
+      shadow.style.setProperty("will-change", this.flip ? "opacity" : "transform");
       shadow.style.setProperty(
         "background",
         this.physicalNext ? COVER_SHADOW_GRADIENT_NEXT : COVER_SHADOW_GRADIENT_PREV,
@@ -348,7 +381,7 @@ export class ChapterSeam {
     const width = options.width;
     const motion = options.motion ?? "slide";
     // 覆盖模式只有“当前章滑出、相邻章露出”两层；多屏轨道不参与，避免第三层从下方透出。
-    const screens = motion === "cover"
+    const screens = motion !== "slide"
       ? (options.direction === 1 ? [options.current, options.neighbor] : [options.neighbor, options.current])
       : options.track ?? (options.direction === 1
         ? [options.current, options.neighbor] : [options.neighbor, options.current]);

@@ -34,6 +34,7 @@ mod ipc_bytes;
 mod lan_save;
 pub(crate) mod native_zip_session;
 mod reader_search;
+mod reader_viewport_snapshot;
 mod selis_protocol;
 pub(crate) mod transfer_policy;
 mod portable_state_commands;
@@ -145,6 +146,8 @@ macro_rules! configure_invoke_handler {
             reader_keep_screen_on::reader_set_keep_screen_on,
             android_volume_key::android_volume_key_set_mode,
             haptics::haptics_impact,
+            reader_viewport_snapshot::reader_capture_viewport_snapshot,
+            reader_viewport_snapshot::reader_release_viewport_snapshot,
             linked_library::linked_library_read_source_raw,
             linked_library::linked_library_read_cover_raw,
             linked_library::pdf_range::pdf_range_open,
@@ -427,6 +430,7 @@ pub fn run() {
         .plugin(android_app_task::plugin())
         .plugin(android_app_update::plugin())
         .plugin(android_image_share::plugin())
+        .plugin(reader_viewport_snapshot::android::plugin())
         .plugin(android_reader_system_bars::plugin())
         .plugin(reader_keep_screen_on::plugin())
         .plugin(android_volume_key::plugin())
@@ -491,6 +495,7 @@ pub fn run() {
                 ..
             } = &event
             {
+                reader_viewport_snapshot::clear();
                 lan_save::shutdown(app);
                 cloud_sync::commands::shutdown(app);
                 readest_import::shutdown(app);
@@ -515,6 +520,7 @@ impl MainPage {
 
 fn close_window_resources(app: &AppHandle, label: Option<&str>) {
     if label.is_none_or(|owner| owner == "main") {
+        reader_viewport_snapshot::clear();
         app.state::<directory_import::job::DirectoryImportState>().close_page();
     }
     linked_library::pdf_range::close_window(app, label);

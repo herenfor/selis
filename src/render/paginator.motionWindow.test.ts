@@ -186,7 +186,7 @@ describe("paginator retained motion window", () => {
       columnStep: columns === 2 ? 500 : 1000, spreadStep,
     });
     Object.assign(p, {
-      viewer: { animate: vi.fn() }, slideMotionWanted: true, coverMotionWanted: false, disposed: false,
+      viewer: { animate: vi.fn() }, slideMotionWanted: true, overlayMotion: null, disposed: false,
       motionWindowForeground: true,
       settings: { readingMode: "paginated" }, pageMotionUnsupportedKey: null, snapOffsetsCache: { key: "layout" },
       prefersTouchPaging: () => false,
@@ -215,8 +215,10 @@ describe("paginator retained motion window", () => {
     // 覆盖模式使用纯合成器双页层，viewer 不扩窗且不依赖 startViewTransition，全平台保持可用。
     p.spreadGeometry = geometry(2, 1000);
     p.slideMotionWanted = false;
-    p.coverMotionWanted = true;
+    p.overlayMotion = "cover";
     p.contentDoc = {};
+    expect(p.pageMotionAvailable).toBe(true);
+    p.overlayMotion = "flip";
     expect(p.pageMotionAvailable).toBe(true);
   });
   it("背景/缓存章立即释放；恢复前台只对已完成定位的当前章准备", () => {

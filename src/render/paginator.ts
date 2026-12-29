@@ -20,7 +20,7 @@ import type { FootnoteInfo } from "./footnotes";
 import type { ResourceServer } from "./resources";
 import { OwnedStylesheetUrls } from "./stylesheetCache";
 import { TEXT_MEASURE } from "./settings";
-import type { ReaderSettings, Theme } from "./settings";
+import type { OverlayMotion, ReaderSettings, Theme } from "./settings";
 import { VisibilityGate } from "./displayGate";
 import { PagedScrollGuard, resetRootScrollOffsets } from "./selectionGuard";
 import type { TtsChapterTextMap } from "./ttsChapterMap";
@@ -124,7 +124,7 @@ import {
   prepareMotion,
   readVisualPosition,
   restoreCompositedPagedScroll,
-  setCoverPaging,
+  setOverlayPaging,
   setMotionCompanions,
   setMotionWindowForeground,
   setNativeSnapPaging,
@@ -517,8 +517,8 @@ export class ChapterPaginator {
    * 不支持时触摸退回原生吸附，桌面继续使用原有数值动画。
    */
   protected slideMotionWanted = false;
-  /** 覆盖翻页：正文 iframe 内的 View Transition 快照，不走合成窗口。 */
-  protected coverMotionWanted = false;
+  /** 叠层翻页不扩展正文滚动窗口。 */
+  protected overlayMotion: OverlayMotion | null = null;
   protected motionWindowForeground = false;
   /** 当前布局的运动会话；布局/章节/视口改变时销毁。 */
   private pageMotion: {
@@ -829,7 +829,11 @@ export class ChapterPaginator {
   }
 
   setCoverPaging(enabled: boolean): void {
-    setCoverPaging(this as unknown as NativeSnapAndMotionHost, enabled);
+    this.setOverlayPaging(enabled ? "cover" : null);
+  }
+
+  setOverlayPaging(mode: OverlayMotion | null): void {
+    setOverlayPaging(this as unknown as NativeSnapAndMotionHost, mode);
   }
 
   setMotionWindowForeground(foreground: boolean): void {
@@ -933,6 +937,14 @@ export class ChapterPaginator {
 
   motionDrag(ticket: number, dx: number): void {
     motionDrag(this as unknown as NativeSnapAndMotionHost, ticket, dx);
+  }
+
+  setPointerHint(anchorYNorm: number, currentYNorm: number): void {
+    this.pageMotion?.driver.setPointerHint?.(anchorYNorm, currentYNorm);
+  }
+
+  private invalidateSnapshot(): void {
+    this.pageMotion?.driver.invalidateSnapshot?.();
   }
 
   motionRelease(ticket: number, direction: -1 | 0 | 1, velocity: number | null): boolean {
@@ -1385,6 +1397,8 @@ export class ChapterPaginator {
       if (this.pagedSwipe && !this.scrollMode) {
         this.pagedSwipeCleanup?.();
         this.pagedSwipeCleanup = installPagedSwipe(doc, {
+          mouseEdges: () => this.overlayMotion === "flip" || this.overlayMotion === "curl",
+          onPointerHint: (anchor, current) => this.setPointerHint(anchor, current),
           onNext: () => this.pagedSwipe?.onNext(),
           onPrev: () => this.pagedSwipe?.onPrev(),
           shouldIgnore: (event) => this.pagedSwipe?.shouldIgnore(event) ?? true,
@@ -5988,6 +6002,7 @@ export class ChapterPaginator {
    */
   setPage(i: number, options?: { userInitiated?: boolean }): void {
     if (!this.viewer) return;
+    this.invalidateSnapshot();
     if (
       !this.scrollMode &&
       this.pageMotion &&
@@ -6532,10 +6547,12 @@ export class ChapterPaginator {
   }
 
   updateTheme(theme: Theme): boolean {
+    this.invalidateSnapshot();
     return updatePaginatorTheme(this as unknown as SettingsAndDiagnosticsHost, theme);
   }
 
   updateSettingsInPlace(settings: ReaderSettings, anchor?: string): Promise<boolean> {
+    this.invalidateSnapshot();
     return updatePaginatorSettingsInPlace(this as unknown as SettingsAndDiagnosticsHost, settings, anchor);
   }
 

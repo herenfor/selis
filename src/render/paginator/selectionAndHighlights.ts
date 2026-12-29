@@ -46,6 +46,7 @@ import {
 } from "./helpers";
 
 export interface SelectionAndHighlightsHost {
+  invalidateSnapshot?(): void;
   iframe: HTMLIFrameElement;
   viewer: HTMLElement | null;
   contentDoc: Document | null;
@@ -337,6 +338,7 @@ export function clearPaginatorNoteHighlights(host: SelectionAndHighlightsHost): 
   const groups = host.noteHighlightGroups;
   host.noteHighlightGroups = [];
   if (!highlights) return;
+  host.invalidateSnapshot?.();
   highlights.delete(LEGACY_NOTE_HIGHLIGHT_NAME);
   for (const group of groups) highlights.delete(group.name);
 }
@@ -482,6 +484,7 @@ export function setPaginatorTtsHighlight(
   const range = buildTtsRange(doc, map, startOffset, endOffset);
   if (!range) return false;
   host.ttsHighlightSpan = { start: startOffset, end: endOffset };
+  host.invalidateSnapshot?.();
   applyTtsHighlight(doc, [range]);
   if (options?.reveal) {
     if (host.scrollMode) {
@@ -516,6 +519,7 @@ export function resolvePaginatorTtsContentY(
 }
 
 export function clearPaginatorTtsHighlight(host: SelectionAndHighlightsHost): void {
+  if (host.ttsHighlightSpan) host.invalidateSnapshot?.();
   host.ttsHighlightSpan = null;
   clearTtsHighlight(host.contentDoc);
 }
@@ -533,6 +537,7 @@ export function reapplyPaginatorTtsHighlight(host: SelectionAndHighlightsHost): 
 }
 
 export function clearPaginatorSearchHighlight(host: SelectionAndHighlightsHost): void {
+  if (host.searchHighlightTarget) host.invalidateSnapshot?.();
   host.searchHighlightTarget = null;
   clearSearchHighlight(host.contentDoc);
 }
@@ -644,6 +649,7 @@ export function navigatePaginatorToSearchTarget(
   const candidate = candidateForTextOffset(index, anchorOffset);
   syncFragmentHash(host.iframe.contentWindow, "");
   host.commitWithinChapterPage(page, candidate, { preserveCandidate: true });
+  host.invalidateSnapshot?.();
   const applied = applySearchHighlight(doc, ranges);
   if (applied === "unsupported") {
     clearPaginatorSearchHighlight(host);
@@ -787,6 +793,7 @@ export function applyPaginatorSearchTargetHighlight(
   const { ranges } = resolved;
   host.cancelPendingAnchorSample?.();
   clearPaginatorSearchHighlight(host);
+  host.invalidateSnapshot?.();
   const applied = applySearchHighlight(doc, ranges);
   if (applied === "unsupported") {
     clearPaginatorSearchHighlight(host);

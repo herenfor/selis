@@ -13,8 +13,9 @@
  */
 import type { InterruptResult, MotionSample, SettlePlan } from "./pageMotion";
 import { buildSettleMotionKeyframes } from "./pageMotion";
-import { pageAxisSign, writePageScroll, type PageProgression } from "./pagedDirection";
+import { pageAxisSign, writePageScroll } from "./pagedDirection";
 import { expediteChapterHandoff } from "./chapterHandoffMotion";
+import { paperBackground, populatePageClip, type PageOverlayOptions } from "./pageOverlay";
 import type { MotionCompanion, PageMotionSurfaceDriver } from "./transformPageMotion";
 
 const COVER_LAYER_ATTR = "data-reader-cover-layer";
@@ -25,18 +26,7 @@ const SHADOW_GRADIENT_NEXT =
 const SHADOW_GRADIENT_PREV =
   "linear-gradient(to left, rgba(0, 0, 0, 0.24), rgba(0, 0, 0, 0.07) 45%, transparent)";
 
-export interface CoverPageMotionOptions {
-  readonly viewer: HTMLElement;
-  readonly offsets: readonly number[];
-  readonly step: number;
-  readonly progression: PageProgression;
-  /** 只写视觉滚动位置，不提交页码；用于在覆盖层下方露出目标页。 */
-  readonly preview: (position: number) => void;
-  /** 正常几何的滚动写入；取消/落定时使用。 */
-  readonly writeRest: (position: number) => void;
-  readonly read: () => number;
-  readonly onFault: (error: unknown) => void;
-}
+export type CoverPageMotionOptions = PageOverlayOptions;
 
 interface ActiveCoverTurn {
   origin: number;
@@ -49,10 +39,6 @@ interface ActiveCoverTurn {
   readonly clone: HTMLElement;
   readonly shadow: HTMLElement;
   animation: Animation | null;
-}
-
-function isTransparent(value: string): boolean {
-  return !value || value === "transparent" || value === "rgba(0, 0, 0, 0)";
 }
 
 export class CoverPageMotion implements PageMotionSurfaceDriver {
@@ -324,7 +310,7 @@ export class CoverPageMotion implements PageMotionSurfaceDriver {
     const origin = this.options.offsets[currentPage];
     const target = this.options.offsets[targetPage];
     const physicalNext = direction * this.sign === 1;
-    const pageBg = this.pageBackground();
+    const pageBg = paperBackground(this.doc);
 
     // 使用自定义标签（非 div）避免作者 CSS 中的 `div p` / `div img` 意外命中覆盖层副本，
     // 并将 body 的 padding/border 精确同步到 clipBox 以保持与真实 #epub-viewer 完全一致的几何偏移。
@@ -347,18 +333,7 @@ export class CoverPageMotion implements PageMotionSurfaceDriver {
     clipBox.style.setProperty("box-sizing", "border-box");
     clipBox.style.setProperty("overflow", "hidden");
     clipBox.style.setProperty("background-color", pageBg);
-    this.syncBodyBoxInsets(clipBox, host);
-
-    const clone = this.options.viewer.cloneNode(true) as HTMLElement;
-    clone.setAttribute("aria-hidden", "true");
-    clone.style.setProperty("pointer-events", "none");
-    if (typeof clone.querySelectorAll === "function") {
-      const media = clone.querySelectorAll("video, audio");
-      for (let i = 0; i < media.length; i += 1) {
-        media[i].removeAttribute("autoplay");
-      }
-    }
-    clipBox.appendChild(clone);
+    const clone = populatePageClip(clipBox, this.options.viewer);
 
     const shadow = this.doc.createElement("epub-cover-shadow");
     shadow.setAttribute(COVER_SHADOW_ATTR, physicalNext ? "next" : "prev");
@@ -389,27 +364,6 @@ export class CoverPageMotion implements PageMotionSurfaceDriver {
     this.applyTransform(turn, origin);
     this.turn = turn;
     return turn;
-  }
-
-  private syncBodyBoxInsets(clipBox: HTMLElement, host: HTMLElement): void {
-    const view = this.doc.defaultView;
-    if (!view || typeof view.getComputedStyle !== "function") return;
-    try {
-      const style = view.getComputedStyle(host);
-      if (!style) return;
-      const sumInset = (pad: string, border: string): string => {
-        const p = Number.parseFloat(pad) || 0;
-        const b = Number.parseFloat(border) || 0;
-        const total = p + b;
-        return total > 0 ? `${total}px` : "0px";
-      };
-      clipBox.style.setProperty("padding-top", sumInset(style.paddingTop, style.borderTopWidth));
-      clipBox.style.setProperty("padding-right", sumInset(style.paddingRight, style.borderRightWidth));
-      clipBox.style.setProperty("padding-bottom", sumInset(style.paddingBottom, style.borderBottomWidth));
-      clipBox.style.setProperty("padding-left", sumInset(style.paddingLeft, style.borderLeftWidth));
-    } catch {
-      /* 降级无 body 内边距同步 */
-    }
   }
 
   private retargetTurn(turn: ActiveCoverTurn, direction: 1 | -1, nextOrigin: number): void {
@@ -500,20 +454,5 @@ export class CoverPageMotion implements PageMotionSurfaceDriver {
       }
     }
     return best;
-  }
-
-  private pageBackground(): string {
-    const win = this.doc.defaultView;
-    const body = this.doc.body;
-    const bodyBg = body && win ? win.getComputedStyle(body).backgroundColor : "";
-    if (!isTransparent(bodyBg)) return bodyBg;
-    const declaredPaper = this.doc.documentElement?.getAttribute("data-reader-paper-bg")?.trim();
-    if (declaredPaper && !isTransparent(declaredPaper)) return declaredPaper;
-    const frame = win?.frameElement as HTMLElement | null;
-    const host = frame?.parentElement;
-    const hostWin = host?.ownerDocument.defaultView;
-    const hostBg = host && hostWin ? hostWin.getComputedStyle(host).backgroundColor : "";
-    if (!isTransparent(hostBg)) return hostBg;
-    return "#fff";
   }
 }

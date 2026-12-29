@@ -16,6 +16,7 @@
     "tauri:dev:core": "node scripts/build-frontend.mjs tauri-dev core",
     "verify:edition:core": "node scripts/verify-edition-artifacts.mjs core",
     "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
     "test": "node scripts/test-scoped.mjs",
     "test:all": "node scripts/test-scoped.mjs --all",
     "test:scripts": "node --import tsx --test scripts/*.test.mjs",

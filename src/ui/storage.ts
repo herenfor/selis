@@ -93,7 +93,7 @@ export interface SavedSettings {
   /** 章节间连续滑动（需高性能预读）；旧设置缺省为 false。只存本机，不进存档。 */
   seamlessChapterTurn?: boolean;
   /** 翻页动画；旧设置缺省为滑动 */
-  turnAnimation?: "slide" | "cover" | "fade" | "none";
+  turnAnimation?: ReaderSettings["turnAnimation"];
   /** 翻页方向；旧设置缺省为跟随书籍。只存本机，不进存档。 */
   pageDirection?: "book" | "ltr";
   /** 正文内 `.illus` 插图排版；旧设置缺省为 auto。 */

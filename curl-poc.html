@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SeLis · 卷页实验室</title>
+  <link rel="stylesheet" href="/src/render/curlPoc/sandbox.css">
+</head>
+<body>
+  <header>
+    <strong>SeLis <span>卷页实验室</span></strong>
+    <label>引擎<select id="engine">
+      <option value="analytical">解析 Shader (Analytical)</option>
+      <option value="mesh">64×32 顶点网格 (Mesh)</option>
+    </select></label>
+    <label>分辨率<select id="cap">
+      <option value="capped">≤1.2MP 限流 (推荐)</option>
+      <option value="full">全分辨率 DPR</option>
+    </select></label>
+    <label>排版<select id="direction">
+      <option value="ltr">横排 LTR</option>
+      <option value="rtl">竖排 RTL</option>
+    </select></label>
+  </header>
+  <main>
+    <section id="book" aria-label="卷页交互区">
+      <article id="next"></article>
+      <canvas id="curl" aria-label="拖动页角或页边翻页"></canvas>
+    </section>
+  </main>
+  <footer>
+    <div><output id="status" aria-live="polite">正在预热纸面…</output><small id="metrics"></small></div>
+    <button id="benchmark" disabled>运行自动基准压测 (Run 3s Benchmark)</button>
+  </footer>
+  <aside hidden>
+    <button id="close" aria-label="关闭结果">×</button>
+    <strong>卷页基准 · 4 × 750 ms</strong>
+    <div class="scroll"><table>
+      <thead><tr><th>引擎 / 模式</th><th>像素</th><th>CPU p95</th><th>FPS</th><th>上传</th><th>纹理</th><th>起拖</th><th>判定</th></tr></thead>
+      <tbody></tbody>
+    </table></div>
+    <small id="gates"></small>
+    <small>FPS 为实测 rAF 估算；CPU、上传和起拖为主线程提交耗时，不含 GPU 完成时间。显存仅计单张 RGBA8 纹理。</small>
+  </aside>
+  <script type="module" src="/src/render/curlPoc/curlPocApp.ts"></script>
+</body>
+</html>

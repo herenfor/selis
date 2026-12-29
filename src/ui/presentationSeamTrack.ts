@@ -45,6 +45,6 @@ export function presentationSeamTrack(options: TrackOptions) {
     return { screens: track.screens.slice(low, high + 1), current: at - low };
   }
   // Cover animates two whole layers: moving an inner iframe would leave its parent's stacking context behind.
-  const track = options.motion === "cover" ? adjacent() : sliding();
+  const track = options.motion === "slide" ? sliding() : adjacent();
   return { screens: track.screens, at: track.current, elements: track.screens.map(screen => elementOf(screen)!) };
 }

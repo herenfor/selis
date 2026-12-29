@@ -1,6 +1,6 @@
 import type { MutableRefObject } from "react";
 import type { ChapterPaginator, ChapterState } from "../../render/paginator";
-import type { ReaderSettings, TurnAnimation } from "../../render/settings";
+import { isOverlayMotion, type ReaderSettings, type TurnAnimation } from "../../render/settings";
 import type { SpreadLeafSlot } from "../../render/pagedSpread";
 import type { InteractionIdleGate } from "../../features/reader-runtime/interactionIdleGate";
 import { ChapterSeam, type ExternalSeam, type SeamMotion } from "../chapterSeam";
@@ -66,14 +66,14 @@ export function createPagedChapterSeamController(ctx: PagedChapterSeamContext) {
   /** 当前章静止在 direction 一侧的章边、可以开始联动（来源另行判断）。 */
   const seamEdgeSlot = (direction: 1 | -1): PaginatorSlot | null => {
     const mode = ctx.resolvedTurnAnimation();
-    if ((mode !== "slide" && mode !== "cover") || ctx.inputPausedRef.current) return null;
+    if ((mode !== "slide" && !isOverlayMotion(mode)) || ctx.inputPausedRef.current) return null;
     const current = ctx.activeSlotRef.current;
     const p = current?.paginator;
     if (!current || !p || !ctx.isActiveSlot(current) || current.spineIndex === null || !current.ready ||
       current.state.status !== "ready" || !p.pageMotionIdle) return null;
     if (direction === 1 ? p.currentPage < p.pageCount - 1 : p.currentPage > 0) return null;
     // 覆盖与章内共用 View Transition 驱动；驱动不可用时章内已退化为淡入，章边不单独做覆盖。
-    if (mode === "cover" && !p.pageMotionAvailable) return null;
+    if (isOverlayMotion(mode) && !p.pageMotionAvailable) return null;
     return current;
   };
 
@@ -103,7 +103,7 @@ export function createPagedChapterSeamController(ctx: PagedChapterSeamContext) {
       ctx.getLeafSlot() ||
       ctx.backgroundHeld() ||
       ctx.presentationStandbyRef.current ||
-      (mode !== "slide" && mode !== "cover") ||
+      (mode !== "slide" && !isOverlayMotion(mode)) ||
       liveSeam() ||
       ctx.joinsRef.current?.moving ||
       ctx.idleGate.isBusy() ||
@@ -131,7 +131,7 @@ export function createPagedChapterSeamController(ctx: PagedChapterSeamContext) {
       ctx.getLeafSlot() ||
       ctx.backgroundHeld() ||
       ctx.presentationStandbyRef.current ||
-      (mode !== "slide" && mode !== "cover") ||
+      (mode !== "slide" && !isOverlayMotion(mode)) ||
       !ctx.approachingChapterEdge()
     ) {
       clearSeamPrewarm();
@@ -237,7 +237,8 @@ export function createPagedChapterSeamController(ctx: PagedChapterSeamContext) {
     const p = current?.paginator;
     const neighborPaginator = slot.paginator;
     if (!current || !p || !neighborPaginator || slot.spineIndex === null) return null;
-    const motion: SeamMotion = ctx.resolvedTurnAnimation() === "cover" ? "cover" : "slide";
+    const mode = ctx.resolvedTurnAnimation();
+    const motion: SeamMotion = isOverlayMotion(mode) ? mode : "slide";
     ctx.joinsRef.current?.detach();
     clearSeamPrewarm({ keepSlotVisible: slot });
     const track = ctx.chapterTrack.prepare(current, slot, direction, motion);

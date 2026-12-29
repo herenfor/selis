@@ -2,7 +2,7 @@ import { forwardRef, useEffect, useLayoutEffect, useMemo, useRef, useState } fro
 import { nextLinearIndex } from "../../core/book";
 import type { ChapterPaginator } from "../../render/paginator";
 import { pageAxisSign } from "../../render/pagedDirection";
-import { effectivePageProgression, normalizeTurnAnimation, type ReaderSettings, type TurnAnimation } from "../../render/settings";
+import { effectivePageProgression, isOverlayMotion, normalizeTurnAnimation, type OverlayMotion, type ReaderSettings, type TurnAnimation } from "../../render/settings";
 import type { PlainTapInfo, PlainTapPoint } from "../../render/plainTap";
 import { InteractionIdleGate } from "../../features/reader-runtime/interactionIdleGate";
 import type { ReaderFrameName } from "../readerFramePresentation";
@@ -110,13 +110,14 @@ export const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
   };
   const isMotionTurn = (): boolean => {
     const mode = resolvedTurnAnimation();
-    return mode === "slide" || mode === "cover";
+    return mode === "slide" || isOverlayMotion(mode);
   };
 
   const nativeSnapWantedRef = useRef(false);
-  const coverMotionWantedRef = useRef(false);
-  nativeSnapWantedRef.current = resolvedTurnAnimation() === "slide";
-  coverMotionWantedRef.current = resolvedTurnAnimation() === "cover";
+  const overlayMotionRef = useRef<OverlayMotion | null>(null);
+  const turnMode = resolvedTurnAnimation();
+  nativeSnapWantedRef.current = turnMode === "slide";
+  overlayMotionRef.current = isOverlayMotion(turnMode) ? turnMode : null;
 
   const progressionRef = useRef<"ltr" | "rtl">("ltr");
   progressionRef.current = effectivePageProgression(props.book.pageProgression, props.settings, props.book.fixedLayout);
@@ -613,7 +614,7 @@ export const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
     presentationHandoffRef,
     presentationInputRef,
     nativeSnapWantedRef,
-    coverMotionWantedRef,
+    overlayMotionRef,
     endTextRef,
     leafSlotRef: ribbons.leafSlotRef,
     fills,
@@ -695,7 +696,7 @@ export const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
     presentationHandoffRef,
     standbyThroughRef,
     nativeSnapWantedRef,
-    coverMotionWantedRef,
+    overlayMotionRef,
     autoAdvanceRef,
     lastStateRef,
     chapterNavigationRef,
