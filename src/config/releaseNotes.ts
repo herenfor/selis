@@ -39,6 +39,18 @@ export const RELEASES_PAGE_URL = "https://github.com/herenfor/selis/releases";
 /** Bundled notes by version. About shows only the installed version's notes. */
 const bundledNotes = [
   {
+    version: "0.4.40",
+    status: "released",
+    releasedOn: "2026-12-28",
+    items: [
+      { category: "improved", textKey: "releaseNotes.0.4.40.phoneSettingsNavigation" },
+      { category: "improved", textKey: "releaseNotes.0.4.40.shelfScale10kAndPrivateCache" },
+      { category: "improved", textKey: "releaseNotes.0.4.40.shelfListSeriesSingleCoverAndAuthor" },
+      { category: "fixed", textKey: "releaseNotes.0.4.40.customBgPriorityAndReturnFix" },
+      { category: "fixed", textKey: "releaseNotes.0.4.40.pinnedFootnoteReturnFix" },
+    ],
+  },
+  {
     version: "0.4.39",
     status: "released",
     releasedOn: "2026-12-27",

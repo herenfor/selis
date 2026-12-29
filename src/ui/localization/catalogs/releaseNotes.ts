@@ -2,6 +2,12 @@ import { defineMessages } from "../defineMessages";
 
 /** Release note bullets, referenced by version in config/releaseNotes. */
 export const releaseNotes = defineMessages("releaseNotes", {
+  "releaseNotes.0.4.40.phoneSettingsNavigation": "重构手机端设置页面导航逻辑：将原先较长的平铺主页收拢为 4 个系统设置风格的紧凑分组卡片（常规与阅读、功能与扩展、数据与存储、支持与关于），各项均支持平滑推入二级子页与系统返回栈，同时保持平板双栏与桌面弹窗布局不变。",
+  "releaseNotes.0.4.40.shelfScale10kAndPrivateCache": "全面优化万本级大书库流畅度与内存上限：优化系列排序、作者角色缓存、零分配搜索候选比对、筛选分面计算、FLIP 顺序摘要与 A-Z 索引定位（实测 1 万至 5 万本书仍保持轻快响应与低 DOM／堆内存占用）；同步为隐私书架缩略图内存缓存补齐 12 MiB LRU 上限保护，防止无界增长。",
+  "releaseNotes.0.4.40.shelfListSeriesSingleCoverAndAuthor": "优化列表模式「按系列」条目显示（#79）：系列行仅展示最近打开的单本书籍封面（均未读时回退第一卷），去除标题列前多余缩略图使系列标题与单书行对齐，并在桌面作者列与手机竖屏副行补充该书作者及角色徽标。",
+  "releaseNotes.0.4.40.customBgPriorityAndReturnFix": "自定义主题背景新增「背景优先级（跟随／强制）」并修复返回书架书籍背景色闪烁（#80）：默认「跟随」尊重书籍 body 自身声明的背景色（含 !important 与内联样式），切换「强制」时可强行覆盖并无损还原；同时消除返回书架过渡准备期误清阅读器背景属性导致的约 0.5 秒书籍底色闪烁。",
+  "releaseNotes.0.4.40.pinnedFootnoteReturnFix": "修复在阅读界面固定注释后返回书架时，固定注释短暂闪烁残留约 0.5 秒的问题（#81）：离开阅读或进入返回书架过渡态时立即卸载注释等瞬态浮层并重置悬停状态。",
+
   "releaseNotes.0.4.39.libraryIndexMemoryLeak": "修复大书库全库建索引时的内存持续攀升与异常退出问题（#74）：索引 Worker 完成单本书后立即回收实例、桌面端与移动端统一经原生归档流按章提取 EPUB 正文（不再整本载入内存或解压插图与字体）、移除多余临时索引表分配，并为 SQLite 索引库设定缓存上限与实时内存回收。",
   "releaseNotes.0.4.39.desktopShelfScrollbar": "桌面端书架的网格与列表视图新增覆盖式自动淡出垂直滚动条（#77）：不挤压书架排布，支持拖动滑块、点击轨道快速定位与滚轮平滑滚动，空闲时自动隐藏，并自动避让按书名排序时的 A-Z 索引轨。",
   "releaseNotes.0.4.39.customBgReturnAndOpacity": "优化自定义书架背景图体验（#78）：消除从阅读页返回书架时约 0.5 秒的背景图重新加载闪烁（过渡首帧即完整呈现已解码壁纸）；自定义主题背景设置新增「网格模式不透明度」与「列表模式不透明度」（0%–100% 独立调节，0% 时自动取消模糊以完整展现背景图）。",
