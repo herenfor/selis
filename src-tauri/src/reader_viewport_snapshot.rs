@@ -47,13 +47,38 @@ pub(crate) fn clear() {
     store.entries.clear();
 }
 
-/// WebView-relative physical pixels, not screen or window coordinates.
+/// WebView-relative CSS pixels. Older clients omit the viewport and send physical pixels.
 #[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct ViewportRect {
-    left: u32,
-    top: u32,
-    width: u32,
-    height: u32,
+    left: f64,
+    top: f64,
+    width: f64,
+    height: f64,
+    #[serde(default)]
+    viewport_width: f64,
+    #[serde(default)]
+    viewport_height: f64,
+}
+
+#[cfg(any(windows, test))]
+impl ViewportRect {
+    fn crop(self, w: u32, h: u32) -> Option<(u32, u32, u32, u32)> {
+        let (sx, sy) = if self.viewport_width > 0.0 && self.viewport_height > 0.0 {
+            (
+                w as f64 / self.viewport_width,
+                h as f64 / self.viewport_height,
+            )
+        } else {
+            (1.0, 1.0)
+        };
+        // Round edges, not extents: adjacent fractional CSS boxes share a pixel boundary.
+        let x = |v: f64| ((v * sx).round() as u32).min(w);
+        let y = |v: f64| ((v * sy).round() as u32).min(h);
+        let (left, top) = (x(self.left), y(self.top));
+        let (right, bottom) = (x(self.left + self.width), y(self.top + self.height));
+        (right > left && bottom > top).then(|| (left, top, right - left, bottom - top))
+    }
 }
 
 #[derive(Serialize)]
@@ -117,10 +142,18 @@ pub(crate) async fn reader_capture_viewport_snapshot(
     );
     if window.label() != "main"
         || !(dev || packaged)
-        || rect.width == 0
-        || rect.height == 0
-        || rect.left.saturating_add(rect.width) > i32::MAX as u32
-        || rect.top.saturating_add(rect.height) > i32::MAX as u32
+        || !rect.left.is_finite()
+        || !rect.top.is_finite()
+        || !rect.width.is_finite()
+        || !rect.height.is_finite()
+        || !rect.viewport_width.is_finite()
+        || !rect.viewport_height.is_finite()
+        || rect.left < 0.0
+        || rect.top < 0.0
+        || rect.width <= 0.0
+        || rect.height <= 0.0
+        || rect.left + rect.width > i32::MAX as f64
+        || rect.top + rect.height > i32::MAX as f64
     {
         return Err("unavailable".into());
     }
@@ -220,6 +253,27 @@ pub(crate) fn serve(label: &str, request: &Request<Vec<u8>>) -> Response<Vec<u8>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn proportional_crop_rounds_edges_and_clips_to_the_frame() {
+        let rect: ViewportRect = serde_json::from_value(serde_json::json!({
+            "left": 12.4, "top": 30.5, "width": 700.25, "height": 900,
+            "viewportWidth": 800, "viewportHeight": 600
+        }))
+        .unwrap();
+        assert_eq!(rect.crop(1000, 900), Some((16, 46, 875, 854)));
+        assert_eq!(rect.crop(1200, 900), Some((19, 46, 1050, 854)));
+        assert_eq!(serde_json::to_value(rect).unwrap()["viewportWidth"], 800.0);
+    }
+
+    #[test]
+    fn legacy_physical_crop_needs_no_viewport() {
+        let rect: ViewportRect =
+            serde_json::from_str(r#"{"left":10,"top":40,"width":800,"height":600}"#).unwrap();
+        assert_eq!(rect.crop(1440, 3120), Some((10, 40, 800, 600)));
+        assert_eq!(rect.crop(600, 400), Some((10, 40, 590, 360)));
+        assert_eq!(rect.crop(10, 400), None);
+    }
 
     #[test]
     fn restricted_bounded_one_shot() {

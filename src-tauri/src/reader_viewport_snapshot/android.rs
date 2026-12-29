@@ -28,6 +28,7 @@ pub(crate) fn plugin<R: Runtime>() -> TauriPlugin<R> {
 struct Args {
     ticket: i32,
     max_pixels: u32,
+    // Forward fractional CSS edges and viewport dimensions unchanged to the WebView.
     #[serde(flatten)]
     rect: ViewportRect,
 }

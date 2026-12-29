@@ -9,7 +9,9 @@ function fixture(columns = 2, progression: "ltr" | "rtl" = "ltr", initial = 0) {
   let cosine = 1;
   vi.stubGlobal("DOMMatrixReadOnly", class { m11 = cosine; });
   Object.defineProperty(document, "defaultView", { value: {
-    getComputedStyle: () => ({ transform: "matrix3d(...)", backgroundColor: "#fee", paddingTop: "14px", borderTopWidth: "2px" }),
+    innerWidth: 810,
+    getComputedStyle: () => ({ transform: "matrix3d(...)", backgroundColor: "#fee", paddingTop: "14px", borderTopWidth: "2px",
+      paddingLeft: "19.25px", borderLeftWidth: "1px", paddingRight: "20px", paddingBottom: "9.5px" }),
   }});
   function createRun(frames: Keyframe[], timing: KeyframeAnimationOptions) {
     let finish!: () => void;
@@ -40,7 +42,7 @@ function fixture(columns = 2, progression: "ltr" | "rtl" = "ltr", initial = 0) {
     preview, writeRest, read: () => scroll, onFault,
   });
   return {
-    driver, viewer, preview, writeRest, runs, offsets, onFault,
+    driver, viewer, preview, writeRest, runs, offsets, onFault, live: () => scroll,
     pose: (degrees: number) => { cosine = Math.cos(degrees * Math.PI / 180); },
     el: (part: string) => document.querySelector<HTMLElement>(`epub-flip-${part}`)!,
     finish: async () => { for (const run of runs) run.finish(); await new Promise(resolve => setTimeout(resolve, 0)); },
@@ -61,7 +63,8 @@ describe("BookFlipPageMotion", () => {
     const { driver, el, preview, viewer } = fixture();
     expect(BookFlipPageMotion.supported(viewer)).toBe(true);
     driver.write(400);
-    expect(el("layer").style.perspective).toBe("2200px");
+    expect(el("layer").style.perspective).toBe("4050px");
+    expect(el("layer").style.perspectiveOrigin).toBe("center center");
     expect(el("stationary").style.left).toBe("0%");
     expect(el("leaf").style.left).toBe("50%");
     expect(el("leaf").style.transformOrigin).toBe("left center");
@@ -71,7 +74,12 @@ describe("BookFlipPageMotion", () => {
     expect(el("back").style.transform).toBe("rotateY(180deg)");
     expect(el("back").querySelector("epub-viewer")!.scrollLeft).toBe(800);
     expect(el("front").querySelector("epub-viewer")!.scrollLeft).toBe(0);
-    expect(el("clip").style.getPropertyValue("padding-top")).toBe("16px");
+    for (const clip of el("layer").querySelectorAll<HTMLElement>("epub-flip-clip")) {
+      expect(clip.style.width).toBe("200%");
+      expect(clip.style.getPropertyValue("box-sizing")).toBe("border-box");
+      expect(["top", "left", "bottom", "right"].map(side => clip.style.getPropertyValue(`padding-${side}`)))
+        .toEqual(["16px", "20.25px", "9.5px", "20px"]);
+    }
     expect(el("layer").querySelectorAll("ruby rt")).toHaveLength(3);
     expect(el("layer").querySelector("[autoplay]")).toBeNull();
     expect(viewer.querySelector("[autoplay]")).not.toBeNull();
@@ -86,18 +94,76 @@ describe("BookFlipPageMotion", () => {
     expect(el("layer")).toBeNull();
   });
 
-  it.each([["ltr", 1, -1], ["ltr", -1, 1], ["rtl", 1, 1], ["rtl", -1, -1]] as const)(
-    "mirrors single-page lifting in %s direction %i", (progression, direction, sign) => {
-      const { driver, el } = fixture(1, progression, 800);
-      driver.write(800 + direction * 400);
+  it.each([["ltr", 1, -1], ["ltr", -1, -1], ["rtl", 1, 1], ["rtl", -1, 1]] as const)(
+    "anchors both single-page turns to the %s spine, direction %i", (progression, direction, sign) => {
+      const { driver, el, preview, live, writeRest } = fixture(1, progression, 1600);
+      const target = 1600 + direction * 800;
+      driver.write(1600 + direction * 200);
       expect(el("leaf").style.transformOrigin).toBe(sign < 0 ? "left center" : "right center");
-      expect(el("leaf").style.transform).toBe(`rotateY(${sign * 54}deg)`);
-      expect(el("back")).toBeNull();
+      expect(el("leaf").style.transform).toBe(`rotateY(${sign * (direction > 0 ? 24 : 72)}deg)`);
+      expect(el("layer").style.perspectiveOrigin).toBe("center center");
+      expect(el("clip").style.width).toBe("100%");
+      expect(el("front").querySelector("epub-viewer")!.scrollLeft).toBe(-sign * (direction > 0 ? 1600 : target));
+      expect(el("back").style.transform).toBe("rotateY(180deg)");
+      expect(el("back").style.backfaceVisibility).toBe("hidden");
+      expect(el("back").style.backgroundColor).toMatch(/^rgb/);
+      expect(el("back").querySelector("epub-viewer")).toBeNull();
       expect(el("stationary")).toBeNull();
-      driver.write(800 + direction * 800);
-      expect(el("leaf").style.transform).toBe(`rotateY(${sign * 108}deg)`);
+      driver.write(target);
+      expect(el("leaf").style.transform).toBe(`rotateY(${direction > 0 ? sign * 96 : 0}deg)`);
       expect(el("shadow").style.opacity).toBe("0");
+      expect(live()).toBe(direction > 0 ? target : 1600);
+      if (direction < 0) expect(preview).not.toHaveBeenCalled();
+      driver.settleTo(target);
+      expect(writeRest).toHaveBeenCalledExactlyOnceWith(target);
     });
+
+  it.each(["ltr", "rtl"] as const)("inverts a backward %s compositor pose and reverses at the same angle", async progression => {
+    const { driver, runs, pose, el, finish, live } = fixture(1, progression, 1600);
+    const stale = vi.fn(), done = vi.fn();
+    driver.animateTo(800, desktopSettlePlan(-800, 800), stale);
+    pose(24);
+    expect(driver.interrupt().sample.position).toBeCloseTo(1000);
+    const held = el("leaf").style.transform;
+    driver.animateTo(1600, desktopSettlePlan(600, 800), done);
+    expect(runs[4].frames[0].transform).toBe(held);
+    expect(live()).toBe(1600);
+    await finish();
+    expect(done).toHaveBeenCalledOnce();
+    expect(stale).not.toHaveBeenCalled();
+  });
+
+  it("reuses a single leaf when dragging through the origin in either direction", () => {
+    const { driver, el, live } = fixture(1, "ltr", 1600);
+    driver.write(1800);
+    const leaf = el("leaf");
+    driver.write(1400);
+    expect(live()).toBe(1600);
+    expect(leaf.style.transform).toBe("rotateY(-72deg)");
+    expect(el("front").querySelector("epub-viewer")!.scrollLeft).toBe(800);
+    driver.write(1800);
+    expect(el("leaf")).toBe(leaf);
+    expect(leaf.style.transform).toBe("rotateY(-24deg)");
+    expect(live()).toBe(2400);
+  });
+
+  it("survives 20 rapid interrupted single-page turns without stale commits or orphaned tracks", async () => {
+    const { driver, pose, finish, live, el, onFault } = fixture(1, "rtl", 800);
+    const stale = vi.fn(), done = vi.fn();
+    for (let i = 0; i < 20; i++) {
+      const target = i % 2 ? 800 : 1600;
+      driver.animateTo(target, desktopSettlePlan(target - live(), 800), stale);
+      pose(30);
+      expect(driver.interrupt().sample.position).toBeCloseTo(1050);
+      driver.animateTo(target, desktopSettlePlan(target - 1050, 800), done);
+      await finish();
+      expect(live()).toBe(target);
+      expect(el("layer")).toBeNull();
+    }
+    expect(done).toHaveBeenCalledTimes(20);
+    expect(stale).not.toHaveBeenCalled();
+    expect(onFault).not.toHaveBeenCalled();
+  });
 
   it("reuses all faces across origin and target in native vertical RTL", () => {
     const { driver, el, preview } = fixture(2, "rtl", 800);

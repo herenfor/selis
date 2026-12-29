@@ -2,6 +2,8 @@ import { parseHTML } from "linkedom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CurlPageMotion, PageMotionSession, desktopSettlePlan } from "./index";
 import type { CurlState } from "../../render/curlPoc/curlGeometry";
+import { CurlGL } from "../../render/curlPoc/curlGL";
+import type { SnapshotProvider } from "../../render/readerViewportSnapshot";
 
 function fixture(columns = 1, deferred = false, progression: "ltr" | "rtl" = "ltr") {
   vi.useFakeTimers();
@@ -13,29 +15,41 @@ function fixture(columns = 1, deferred = false, progression: "ltr" | "rtl" = "lt
     const finished = new Promise<void>(resolve => setTimeout(resolve, Number(timing.duration)));
     return { finished, cancel: vi.fn() };
   });
+  Object.assign(viewer, { animate });
   document.createElement = ((name: string) => Object.assign(create(name), { animate })) as typeof document.createElement;
   const rect = { width: 800, height: 1200, left: 0, top: 30 };
   iframe.getBoundingClientRect = () => rect as DOMRect;
   vi.stubGlobal("MutationObserver", window.MutationObserver);
   vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => setTimeout(() => cb(performance.now()), 16));
   vi.stubGlobal("cancelAnimationFrame", clearTimeout);
+  const selection = { isCollapsed: true };
+  const style = { backgroundColor: "#fff", transform: "none" };
   Object.defineProperty(document, "defaultView", { value: {
-    getComputedStyle: () => ({ backgroundColor: "#fff", transform: "none" }), devicePixelRatio: 2,
+    getComputedStyle: () => style, devicePixelRatio: 2, innerWidth: 900, innerHeight: 1300,
+    getSelection: () => selection,
     addEventListener: vi.fn(),
   }});
-  const renderer = {
-    render: vi.fn((_state: CurlState) => {}), resize: vi.fn(), setPageTexture: vi.fn(),
-    dispose: vi.fn(), getStats: vi.fn(),
+  // Exercise the real GL texture store, including its eviction and release paths.
+  const gl = {
+    viewport: vi.fn(), isContextLost: () => false, useProgram: vi.fn(),
+    createTexture: vi.fn(() => ({})), bindTexture: vi.fn(), deleteTexture: vi.fn(),
+    texParameteri: vi.fn(), texImage2D: vi.fn(), getError: () => 0, NO_ERROR: 0,
   };
+  const renderer = new class extends CurlGL {
+    render = vi.fn((_state: CurlState) => {});
+  }({ getContext: () => gl } as unknown as HTMLCanvasElement);
+  vi.spyOn(renderer, "setPageTexture");
+  vi.spyOn(renderer, "resize");
+  vi.spyOn(renderer, "dispose");
   const createRenderer = vi.fn((_canvas: HTMLCanvasElement) => renderer);
   const bitmap = { width: 894, height: 1341, close: vi.fn() } as unknown as ImageBitmap;
   let resolve!: (image: ImageBitmap) => void;
   const pending = new Promise<ImageBitmap>(r => { resolve = r; });
-  const snapshotProvider = vi.fn(async () => deferred ? pending : bitmap);
+  const snapshotProvider = vi.fn<SnapshotProvider>(async () => deferred ? pending : bitmap);
   let position = 800, key = "chapter:layout";
   const preview = vi.fn((offset: number) => { position = offset; });
   const writeRest = vi.fn((offset: number) => { position = offset; });
-  const offsets = [0, 800, 1600, 2400];
+  const offsets = Array.from({ length: 9 }, (_, i) => i * 800);
   const driver = new CurlPageMotion({
     viewer, iframe, columnsPerScreen: columns, step: 800, progression, offsets,
     read: () => position, preview, writeRest, onFault: e => { throw e; },
@@ -45,7 +59,8 @@ function fixture(columns = 1, deferred = false, progression: "ltr" | "rtl" = "lt
   const session = new PageMotionSession(driver, offsets, 1, commit, () => { throw Error("mismatch"); });
   return {
     driver, session, preview, writeRest, renderer, snapshotProvider, bitmap, createRenderer, document, commit, animate, viewer,
-    warm: () => vi.advanceTimersByTimeAsync(180), resolve: () => resolve(bitmap),
+    gl, selection, style, rect, position: () => position,
+    warm: () => vi.advanceTimersByTimeAsync(32), resolve: () => resolve(bitmap),
     canvas: () => document.querySelector("canvas"), leaf: () => document.querySelector<HTMLElement>("epub-flip-leaf"),
     cover: () => document.querySelector<HTMLElement>("epub-cover-layer"),
     event: (name: string) => new window.Event(name, { cancelable: true }),
@@ -59,16 +74,16 @@ afterEach(() => {
 });
 
 describe("CurlPageMotion", () => {
-  it("warms only after 180 idle ms, closes the bitmap, previews under one temporary canvas and commits once", async () => {
+  it("warms after two idle frames, closes the bitmap, previews under one temporary canvas and commits once", async () => {
     const f = fixture();
     f.driver.setMotionContact(true);
     await f.warm();
     f.driver.setMotionContact(false);
-    await vi.advanceTimersByTimeAsync(179);
+    await vi.advanceTimersByTimeAsync(31);
     expect(f.snapshotProvider).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
     expect(f.renderer.resize).toHaveBeenCalledWith(800, 1200, 2, 1_200_000);
-    expect(f.renderer.setPageTexture).toHaveBeenCalledWith(f.bitmap);
+    expect(f.renderer.setPageTexture).toHaveBeenCalledWith(f.bitmap, expect.any(String));
     expect(f.bitmap.close).toHaveBeenCalledOnce();
     expect(f.canvas()).toBeNull();
     expect(f.session.turn(1, 1).kind).toBe("moving");
@@ -87,12 +102,194 @@ describe("CurlPageMotion", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it("starts Cover synchronously rather than waiting for a pending capture or upgrading an ongoing fallback", async () => {
+  it("keeps a completing capture through touchstart and ordinary collapsed caret events before a tap", async () => {
+    const f = fixture(1, true);
+    await f.warm();
+    f.driver.setMotionContact(true);
+    expect(f.snapshotProvider.mock.calls[0][1].aborted).toBe(false);
+    f.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    f.driver.setMotionContact(false);
+    f.document.dispatchEvent(f.event("selectionchange"));
+    f.document.dispatchEvent(f.event("selectionchange"));
+    f.session.turn(1, 1);
+    expect(f.canvas()).not.toBeNull();
+    expect(f.gl.deleteTexture).not.toHaveBeenCalled();
+    f.session.dispose();
+  });
+
+  it("does not upload a selection, rewarms on collapse and ignores later caret changes", async () => {
+    const f = fixture();
+    await f.warm();
+    f.selection.isCollapsed = false;
+    f.document.dispatchEvent(f.event("selectionchange"));
+    await f.warm();
+    expect(f.snapshotProvider).toHaveBeenCalledOnce();
+    f.selection.isCollapsed = true;
+    f.document.dispatchEvent(f.event("selectionchange"));
+    await f.warm();
+    f.document.dispatchEvent(f.event("selectionchange"));
+    await f.warm();
+    expect(f.snapshotProvider).toHaveBeenCalledTimes(2);
+    expect(f.gl.deleteTexture).toHaveBeenCalledOnce();
+    f.driver.dispose();
+  });
+
+  it.each(["busy", "capture unavailable", "timeout"])("retries %s after 90 and 240 ms, then stops", async reason => {
+    const f = fixture();
+    f.snapshotProvider.mockRejectedValue(reason);
+    await f.warm();
+    await vi.advanceTimersByTimeAsync(89);
+    expect(f.snapshotProvider).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(240);
+    expect(f.snapshotProvider).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(f.snapshotProvider).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(f.snapshotProvider).toHaveBeenCalledTimes(3);
+    f.driver.dispose();
+  });
+
+  it("recovers a transient capture failure without another turn", async () => {
+    const f = fixture();
+    f.snapshotProvider.mockRejectedValueOnce(Error("busy"));
+    await f.warm();
+    await vi.advanceTimersByTimeAsync(90);
+    f.driver.write(900);
+    expect(f.canvas()).not.toBeNull();
+    f.driver.dispose();
+  });
+
+  it.each(["aa-popover", "reader-toast", "mobile-reader-header is-visible", "whisper-footer is-mobile is-visible",
+    "reader-top-bar is-visible", "titlebar-reader", "overlay"])("waits for overlapping %s, but allows adjacent desktop chrome", async name => {
+    const f = fixture();
+    const chrome = f.document.createElement("div");
+    chrome.className = name;
+    if (name === "overlay") chrome.setAttribute("data-overlay-input", "true");
+    const box = { left: 0, top: 0, width: 900, height: 44 };
+    chrome.getBoundingClientRect = () => box as DOMRect;
+    f.document.body.appendChild(chrome);
+    f.rect.left = 1.25;
+    f.rect.top = 30.5;
+    await f.warm();
+    expect(f.snapshotProvider).not.toHaveBeenCalled();
+    box.height = 30.5;
+    await vi.advanceTimersByTimeAsync(200);
+    expect(f.snapshotProvider.mock.calls[0][0].rect).toEqual({ ...f.rect, viewportWidth: 900, viewportHeight: 1300 });
+    f.driver.dispose();
+  });
+
+  it.each(["ltr", "rtl"] as const)("uncurls cached A onto live B in %s without changing the spine or recapturing", async progression => {
+    const f = fixture(1, false, progression);
+    await f.warm();
+    f.driver.write(1000);
+    const sheet = f.gl.bindTexture.mock.calls.at(-1)![1];
+    const axis = progression === "rtl" ? -1 : 1;
+    expect(Math.sign(f.renderer.render.mock.calls[0][0].normal.x)).toBe(axis);
+    f.driver.settleTo(1600);
+    f.viewer.dispatchEvent(f.event("scroll"));
+    await f.warm();
+    expect(f.gl.bindTexture.mock.calls.at(-1)![1]).not.toBe(sheet);
+    f.driver.animateTo(800, desktopSettlePlan(-800, 800), vi.fn());
+    expect(f.gl.bindTexture.mock.calls.at(-1)![1]).toBe(sheet);
+    f.driver.write(1400);
+    f.driver.write(800);
+    const states = f.renderer.render.mock.calls.map(([state]) => state);
+    expect(states.map(s => s.progress)).toEqual([.25, 1, .75, 0]);
+    expect(states.every(s => Math.sign(s.normal.x) === axis)).toBe(true);
+    expect(f.position()).toBe(1600);
+    expect(f.preview).toHaveBeenCalledExactlyOnceWith(1600);
+    f.driver.settleTo(800);
+    await f.warm();
+    expect(f.position()).toBe(800);
+    expect(f.snapshotProvider).toHaveBeenCalledTimes(2);
+    expect(f.gl.texImage2D).toHaveBeenCalledTimes(2);
+    f.driver.dispose();
+  });
+
+  it("evicts only the least recently used texture on page seven and frees all six on invalidation", async () => {
+    const f = fixture();
+    for (const page of [1, 2, 3, 4, 5, 6, 1, 7]) {
+      f.driver.settleTo(page * 800);
+      await f.warm();
+    }
+    expect(f.gl.createTexture).toHaveBeenCalledTimes(7);
+    expect(f.gl.deleteTexture).toHaveBeenCalledOnce();
+    expect(f.gl.deleteTexture.mock.calls[0][0]).toBe(f.gl.createTexture.mock.results[1].value);
+    f.driver.invalidateSnapshot();
+    expect(f.gl.deleteTexture).toHaveBeenCalledTimes(7);
+    await f.warm();
+    f.driver.dispose();
+    expect(f.gl.deleteTexture).toHaveBeenCalledTimes(8);
+  });
+
+  it.each(["#fff", "#f4ecd8", "rgb(45, 45, 48)", "#1e1e1e"])("tints the shader paper back from %s", async color => {
+    const f = fixture();
+    f.style.backgroundColor = color;
+    await f.warm();
+    f.driver.write(1200);
+    const [r, g, b] = f.renderer.render.mock.calls[0][0].backColor;
+    if (color === "#fff") {
+      expect(r).toBe(g);
+      expect(g).toBe(b);
+      expect(b).toBeLessThan(1);
+    } else if (color === "#f4ecd8") {
+      expect(r).toBeGreaterThan(g);
+      expect(g).toBeGreaterThan(b);
+      expect(r).toBeLessThan(244 / 255);
+    } else {
+      expect(r).toBeGreaterThan((color.startsWith("rgb") ? 45 : 30) / 255);
+      expect(b).toBeLessThan(.25);
+    }
+    f.driver.dispose();
+  });
+
+  it("falls back to an incoming hardcover leaf on a cold backward miss", async () => {
+    const f = fixture();
+    await f.warm();
+    f.driver.write(600);
+    expect(f.canvas()).toBeNull();
+    expect(f.cover()).toBeNull();
+    expect(f.leaf()?.style.transformOrigin).toBe("left center");
+    expect(f.leaf()?.style.transform).toBe("rotateY(-72deg)");
+    expect(f.preview).not.toHaveBeenCalled();
+    expect(f.position()).toBe(800);
+    f.driver.dispose();
+  });
+
+  it("handles 20 rapid interrupted forward/back turns using just one cached leaf", async () => {
+    const f = fixture();
+    await f.warm();
+    const stale = vi.fn(), done = vi.fn();
+    for (let i = 0; i < 20; i++) {
+      const target = i % 2 ? 800 : 1600;
+      const plan = desktopSettlePlan(target - f.position(), 800);
+      f.driver.animateTo(target, plan, stale);
+      await vi.advanceTimersByTimeAsync(16);
+      const held = f.driver.interrupt().sample.position;
+      expect(held).toBeGreaterThan(800);
+      expect(held).toBeLessThan(1600);
+      f.driver.animateTo(target, plan, done);
+      expect(f.driver.read().position).toBeCloseTo(held);
+      f.driver.expediteLanding();
+      await vi.advanceTimersByTimeAsync(16);
+      expect(f.position()).toBe(target);
+      expect(f.canvas()).toBeNull();
+    }
+    expect(stale).not.toHaveBeenCalled();
+    expect(done).toHaveBeenCalledTimes(20);
+    expect(f.animate).not.toHaveBeenCalled();
+    expect(f.snapshotProvider).toHaveBeenCalledOnce();
+    f.driver.dispose();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("starts flip synchronously rather than waiting for a pending capture or upgrading an ongoing fallback", async () => {
     const f = fixture(1, true);
     await f.warm();
     f.driver.write(1000);
-    expect(f.cover()?.style.transform).toBe("translate3d(-200px, 0, 0)");
-    expect(f.leaf()).toBeNull();
+    expect(f.leaf()?.style.transform).toBe("rotateY(-24deg)");
+    expect(f.cover()).toBeNull();
     expect(f.preview).toHaveBeenCalledWith(1600);
     f.resolve();
     await vi.advanceTimersByTimeAsync(0);
@@ -102,7 +299,7 @@ describe("CurlPageMotion", () => {
     await f.warm();
     expect(f.snapshotProvider).toHaveBeenCalledOnce();
     f.driver.dispose();
-    expect(f.cover()).toBeNull();
+    expect(f.leaf()).toBeNull();
   });
 
   it("delegates spreads to the 180 degree spine flip without a capture", async () => {
@@ -115,24 +312,26 @@ describe("CurlPageMotion", () => {
     f.driver.dispose();
   });
 
-  it.each(["theme", "layout", "resize", "scroll", "outer-scroll", "selectionchange", "highlight", "photo", "paint", "body", "annotation"])("rejects stale sheets on %s", async cause => {
+  it.each(["theme", "layout", "resize", "outer-scroll", "selectionchange", "highlight", "paint", "body", "annotation"])("rejects stale sheets on %s", async cause => {
     const f = fixture();
     await f.warm();
     if (cause === "theme") f.document.querySelector("style")!.textContent = "body { color: red }";
     else if (cause === "layout") f.layout();
     else if (cause === "resize") f.resize();
-    else if (cause === "scroll") f.viewer.dispatchEvent(f.event(cause));
     else if (cause === "outer-scroll") f.document.dispatchEvent(f.event("scroll"));
     else if (cause === "highlight") f.driver.invalidateSnapshot();
     else if (cause === "paint") f.document.querySelector("iframe")!.style.filter = "invert(1)";
     else if (cause === "body") f.document.body.setAttribute("class", "night");
     else if (cause === "annotation") f.viewer.textContent = "更新";
-    else if (cause === "photo") f.document.body.insertAdjacentHTML("afterbegin", '<div class="theme-bg-layer is-reader" data-bg-kind="image"></div>');
-    else f.document.dispatchEvent(f.event(cause));
+    else {
+      f.selection.isCollapsed = false;
+      f.document.dispatchEvent(f.event(cause));
+    }
     await vi.advanceTimersByTimeAsync(0);
     f.driver.write(1100);
     expect(f.canvas()).toBeNull();
-    expect(f.cover()).not.toBeNull();
+    expect(f.leaf()).not.toBeNull();
+    expect(f.gl.deleteTexture).toHaveBeenCalledOnce();
     f.driver.dispose();
   });
 
@@ -143,7 +342,8 @@ describe("CurlPageMotion", () => {
     const canvas = f.canvas()!;
     canvas.dispatchEvent(f.event("webglcontextlost"));
     expect(f.canvas()).toBeNull();
-    expect(f.cover()).not.toBeNull();
+    expect(f.leaf()).not.toBeNull();
+    expect(f.gl.deleteTexture).toHaveBeenCalledOnce();
     expect(f.driver.read().position).toBe(1050);
     f.driver.settleTo(800);
     canvas.dispatchEvent(f.event("webglcontextrestored"));
@@ -160,7 +360,7 @@ describe("CurlPageMotion", () => {
     f.document.documentElement.setAttribute("data-reader-paper-bg", "#111");
     f.driver.write(1200);
     expect(f.canvas()).toBeNull();
-    expect(f.cover()).not.toBeNull();
+    expect(f.leaf()).not.toBeNull();
     f.driver.dispose();
   });
 
@@ -186,14 +386,14 @@ describe("CurlPageMotion", () => {
     expect(f.renderer.render.mock.calls.at(-1)![0].normal.x).toBeLessThan(0);
     expect(f.canvas()).not.toBeNull();
     f.driver.invalidateSnapshot();
-    expect(f.cover()?.style.transform).toBe("translate3d(300px, 0, 0)");
+    expect(f.leaf()?.style.transform).toBe("rotateY(36deg)");
     expect(f.driver.read().position).toBe(1100);
     await f.warm();
     expect(f.snapshotProvider).toHaveBeenCalledOnce();
     f.driver.dispose();
   });
 
-  it.each(["context loss", "draw error"])("finishes once on Cover after %s during a settlement", async cause => {
+  it.each(["context loss", "draw error"])("finishes once on flip after %s during a settlement", async cause => {
     const f = fixture();
     await f.warm();
     f.session.turn(1, 1);
@@ -204,10 +404,10 @@ describe("CurlPageMotion", () => {
       await vi.advanceTimersByTimeAsync(16);
     }
     expect(f.canvas()).toBeNull();
-    expect(f.cover()).not.toBeNull();
+    expect(f.leaf()).not.toBeNull();
     await vi.advanceTimersByTimeAsync(1000);
     expect(f.commit).toHaveBeenCalledExactlyOnceWith(2, { position: 1600 });
-    expect(f.cover()).toBeNull();
+    expect(f.leaf()).toBeNull();
     f.driver.dispose();
   });
 
@@ -218,7 +418,7 @@ describe("CurlPageMotion", () => {
     await vi.advanceTimersByTimeAsync(32);
     f.session.turn(2, 1);
     await vi.advanceTimersByTimeAsync(1000);
-    expect(f.animate).toHaveBeenCalledOnce();
+    expect(f.animate.mock.calls[0][0].at(-1)!.transform).toBe("rotateY(-96deg)");
     expect(f.commit).toHaveBeenCalledExactlyOnceWith(3, { position: 2400 });
     expect(f.snapshotProvider).toHaveBeenCalledTimes(2);
     f.driver.dispose();
@@ -227,19 +427,22 @@ describe("CurlPageMotion", () => {
   it.each(["oversized", "upload", "rejected", "WebGL unavailable"])("rejects a bad warmup (%s) and never waits on input", async failure => {
     const f = fixture();
     if (failure === "oversized") Object.assign(f.bitmap, { width: 1200, height: 1200 });
-    if (failure === "upload") f.renderer.setPageTexture.mockImplementation(() => { throw Error(); });
+    if (failure === "upload") f.gl.getError = () => 1;
     if (failure === "rejected") f.snapshotProvider.mockRejectedValueOnce(Error());
     if (failure === "WebGL unavailable") f.createRenderer.mockImplementation(() => { throw Error(); });
     await f.warm();
     f.driver.write(1000);
     expect(f.canvas()).toBeNull();
-    expect(f.cover()).not.toBeNull();
+    expect(f.leaf()).not.toBeNull();
     if (failure === "oversized" || failure === "upload") expect(f.bitmap.close).toHaveBeenCalledOnce();
     f.driver.dispose();
   });
 
   it("holds a mid-settle frame, tracks both corners, reverses over the origin and cancels old callbacks", async () => {
     const f = fixture();
+    f.driver.settleTo(0);
+    await f.warm();
+    f.driver.settleTo(800);
     await f.warm();
     const stale = vi.fn();
     f.driver.animateTo(1600, desktopSettlePlan(800, 800), stale);
@@ -254,11 +457,30 @@ describe("CurlPageMotion", () => {
     f.driver.setPointerHint(.95, .8);
     f.driver.write(600);
     expect(f.renderer.render.mock.calls.at(-1)![0].normal.y).toBeGreaterThan(0);
-    expect(f.preview).toHaveBeenLastCalledWith(0);
+    expect(f.preview).toHaveBeenLastCalledWith(800);
+    expect(f.gl.bindTexture.mock.calls.at(-1)![1]).toBe(f.gl.createTexture.mock.results[0].value);
+    f.driver.write(1000);
+    expect(f.preview).toHaveBeenLastCalledWith(1600);
+    expect(f.gl.bindTexture.mock.calls.at(-1)![1]).toBe(f.gl.createTexture.mock.results[1].value);
     f.driver.dispose();
     expect(f.writeRest).toHaveBeenLastCalledWith(800);
     expect(f.canvas()).toBeNull();
     expect(stale).not.toHaveBeenCalled();
+  });
+
+  it("rearms after a scroll outlives the previous page's in-flight capture", async () => {
+    const f = fixture(1, true);
+    await f.warm();
+    f.writeRest(1600);
+    f.viewer.dispatchEvent(f.event("scroll"));
+    await f.warm();
+    f.resolve();
+    await f.warm();
+    expect(f.snapshotProvider).toHaveBeenCalledTimes(2);
+    expect(f.gl.texImage2D).toHaveBeenCalledOnce();
+    f.driver.write(1800);
+    expect(f.canvas()).not.toBeNull();
+    f.driver.dispose();
   });
 
   it("discards a late bitmap after disposal", async () => {

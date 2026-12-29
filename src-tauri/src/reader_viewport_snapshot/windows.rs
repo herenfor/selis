@@ -105,17 +105,13 @@ fn crop(jpeg: &[u8], r: ViewportRect, limit: u32) -> ComResult<(Vec<u8>, u32, u3
         let frame = decoder.GetFrame(0)?;
         let (mut w, mut h) = (0, 0);
         frame.GetSize(&mut w, &mut h)?;
-        let width = r.width.min(w.saturating_sub(r.left));
-        let height = r.height.min(h.saturating_sub(r.top));
-        if width == 0 || height == 0 {
-            return Err(Error::empty());
-        }
+        let (left, top, width, height) = r.crop(w, h).ok_or_else(Error::empty)?;
         let clip = factory.CreateBitmapClipper()?;
         clip.Initialize(
             &frame,
             &WICRect {
-                X: r.left as i32,
-                Y: r.top as i32,
+                X: left as i32,
+                Y: top as i32,
                 Width: width as i32,
                 Height: height as i32,
             },

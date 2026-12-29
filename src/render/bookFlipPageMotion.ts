@@ -22,8 +22,8 @@ function progress(turn: Turn, position: number) {
   return Math.min(1, Math.max(0, (position - turn.origin) / (turn.target - turn.origin)));
 }
 
-/** One reusable set of faces per uninterrupted sequence of turns. The real viewer
- * stays at target; only the session may publish a new reading position. */
+/** Reuse the same faces until settlement. The live viewer is always the
+ * underlying sheet, not necessarily the destination of this turn. */
 export class BookFlipPageMotion implements PageMotionSurfaceDriver {
   readonly windowScroll = null;
   private turn: Turn | null = null;

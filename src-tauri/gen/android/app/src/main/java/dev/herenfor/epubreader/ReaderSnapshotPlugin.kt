@@ -18,6 +18,7 @@ import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 private const val MAX_PIXELS = 1_200_000
@@ -25,11 +26,22 @@ private const val MAX_PIXELS = 1_200_000
 @InvokeArg
 class ReaderSnapshotArgs {
   var ticket = 0
-  var left = 0
-  var top = 0
-  var width = 0
-  var height = 0
+  var left = 0.0
+  var top = 0.0
+  var width = 0.0
+  var height = 0.0
+  var viewportWidth = 0.0
+  var viewportHeight = 0.0
   var maxPixels = MAX_PIXELS
+
+  fun crop(web: WebView): Rect {
+    val css = viewportWidth > 0 && viewportHeight > 0
+    val sx = if (css) web.width / viewportWidth else 1.0
+    val sy = if (css) web.height / viewportHeight else 1.0
+    fun x(v: Double) = (v * sx).roundToInt().coerceIn(0, web.width)
+    fun y(v: Double) = (v * sy).roundToInt().coerceIn(0, web.height)
+    return Rect(x(left), y(top), x(left + width), y(top + height))
+  }
 }
 
 object ReaderSnapshotNative {
@@ -85,13 +97,13 @@ class ReaderSnapshotController(private val activity: Activity) {
       invoke.reject("unavailable")
       return
     }
-    val width = min(args.width, web.width - args.left)
-    val height = min(args.height, web.height - args.top)
-    if (args.left < 0 || args.top < 0 || width <= 0 || height <= 0) {
+    val rect = args.crop(web)
+    if (rect.isEmpty) {
       invoke.reject("invalid viewport")
       return
     }
-    val rect = Rect(args.left, args.top, args.left + width, args.top + height)
+    val width = rect.width()
+    val height = rect.height()
     active = invoke
     ui.postDelayed(timeout, 4_000)
     worker.execute {
@@ -121,6 +133,12 @@ class ReaderSnapshotController(private val activity: Activity) {
         val location = IntArray(2)
         web.getLocationInWindow(location)
         val source = Rect(rect).apply { offset(location[0], location[1]) }
+        val decor = activity.window.decorView
+        if (!source.intersect(0, 0, decor.width, decor.height)) {
+          bitmap.recycle()
+          finish(invoke, false)
+          return
+        }
         PixelCopy.request(activity.window, source, bitmap, { result ->
           if (result == PixelCopy.SUCCESS && active === invoke) encode(invoke, ticket, bitmap)
           else {

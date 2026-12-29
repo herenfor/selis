@@ -22,7 +22,7 @@ import {
 } from "../render/pageMotion";
 import { pageAxisSign, type PageProgression } from "../render/pagedDirection";
 import { expediteChapterHandoff } from "../render/chapterHandoffMotion";
-import { flipFrames, LIFT_DEGREES, perspective, readFlipProgress, spineLight } from "../render/bookFlipSurface";
+import { flipFrames, flipPerspective, SINGLE_LIFT_DEGREES, readFlipProgress, spineLight } from "../render/bookFlipSurface";
 import type { OverlayMotion } from "../render/settings";
 import { surfaceBackground } from "./readerSurfaceBackground";
 
@@ -67,9 +67,9 @@ export class ChapterSeamDriver implements PageMotionDriver {
   private readonly sign: 1 | -1;
   private readonly cover: boolean;
   private readonly flip: boolean;
-  private readonly flipRestore = new Map<string, string>();
+  private readonly flipRestore: Array<() => void> = [];
   private readonly origin: number;
-  private readonly target: number;
+  private readonly leaf: number;
   private readonly physicalNext: boolean;
   private readonly coverRestore: Array<{ screen: SeamElement; background: string }> = [];
   private coverShadowEl: HTMLElement | null = null;
@@ -100,11 +100,13 @@ export class ChapterSeamDriver implements PageMotionDriver {
   ) {
     this.sign = pageAxisSign(progression);
     this.origin = origin;
-    this.target = screens.length === 2 ? 1 - origin : -1;
-    this.cover = motion !== "slide" && this.target >= 0;
+    this.cover = motion !== "slide" && screens.length === 2;
     // Different chapter documents do not share a warmed viewport texture.
     this.flip = (motion === "flip" || motion === "curl") && this.cover;
-    this.physicalNext = (this.target > this.origin ? 1 : -1) * this.sign === 1;
+    // Screens are in reading order. The earlier chapter is always on top:
+    // position 0 is flat, position W is lifted, whichever way we arrive.
+    this.leaf = this.flip ? 0 : origin;
+    this.physicalNext = (this.leaf === 0 ? 1 : -1) * this.sign === 1;
     this.held = initialPosition;
     if (this.cover) this.prepareCover();
     this.apply(initialPosition);
@@ -112,10 +114,10 @@ export class ChapterSeamDriver implements PageMotionDriver {
 
   read(): MotionSample {
     if (this.animations.length === 0) return { position: this.held };
-    const anchor = this.screens[this.origin];
+    const anchor = this.screens[this.leaf];
     if (this.flip) {
-      const p = readFlipProgress(anchor, LIFT_DEGREES, this.flipProgress(this.held));
-      return { position: (this.origin + (this.target - this.origin) * p) * this.width };
+      const lift = readFlipProgress(anchor, SINGLE_LIFT_DEGREES, this.held / this.width);
+      return { position: lift * this.width };
     }
     const value = anchor.ownerDocument.defaultView?.getComputedStyle(anchor).transform;
     if (!value) return { position: this.held };
@@ -158,15 +160,13 @@ export class ChapterSeamDriver implements PageMotionDriver {
     const shadowFrames: Keyframe[] = [];
     for (const sample of samples) {
       this.screens.forEach((_, index) => {
-        const frame: Keyframe = this.cover && index === this.target
-          ? { transform: this.transform(index, index * this.width) }
-          : { transform: this.transform(index, sample.position) };
+        const frame: Keyframe = { transform: this.transform(index, sample.position) };
         if (sample.offset !== undefined) frame.offset = sample.offset;
         if (sample.easing !== undefined) frame.easing = sample.easing;
         frames[index].push(frame);
       });
       if (this.coverShadowEl) {
-        const frame: Keyframe = this.flip ? { opacity: spineLight(this.flipProgress(sample.position), false) }
+        const frame: Keyframe = this.flip ? { opacity: spineLight(sample.position / this.width, false) }
           : { transform: this.shadowTransform(sample.position) };
         if (sample.offset !== undefined) frame.offset = sample.offset;
         if (sample.easing !== undefined) frame.easing = sample.easing;
@@ -247,21 +247,14 @@ export class ChapterSeamDriver implements PageMotionDriver {
       else entry.screen.style.removeProperty("background-color");
     }
     this.coverRestore.length = 0;
-    const moving = this.screens[this.origin];
-    for (const [name, value] of this.flipRestore) {
-      if (value) moving.style.setProperty(name, value);
-      else moving.style.removeProperty(name);
-    }
-  }
-
-  private flipProgress(position: number): number {
-    return (position / this.width - this.origin) / (this.target - this.origin);
+    for (const restore of this.flipRestore) restore();
   }
 
   private transform(index: number, position: number): string {
-    if (this.flip && index === this.origin) {
-      const angle = (this.physicalNext ? -1 : 1) * LIFT_DEGREES * this.flipProgress(position);
-      return `perspective(${perspective}) rotateY(${angle}deg)`;
+    if (this.cover && index !== this.leaf) return "translate3d(0px, 0, 0)";
+    if (this.flip) {
+      const angle = -this.sign * SINGLE_LIFT_DEGREES * (position / this.width);
+      return `rotateY(${angle}deg)`;
     }
     return `translate3d(${this.sign * (index * this.width - position)}px, 0, 0)`;
   }
@@ -274,22 +267,18 @@ export class ChapterSeamDriver implements PageMotionDriver {
 
   /** 覆盖模式：当前章与静态渐变前缘阴影同步滑出，相邻章停在原位且不改 filter。 */
   private apply(position: number): void {
-    if (this.cover) {
-      this.screens[this.origin].style.setProperty("transform", this.transform(this.origin, position));
-      this.screens[this.target].style.setProperty("transform", this.transform(this.target, this.target * this.width));
-      if (this.coverShadowEl) {
-        if (this.flip) this.coverShadowEl.style.setProperty("opacity", String(spineLight(this.flipProgress(position), false)));
-        else this.coverShadowEl.style.setProperty("transform", this.shadowTransform(position));
-      }
-      return;
-    }
     this.screens.forEach((screen, index) => screen.style.setProperty("transform", this.transform(index, position)));
+    if (this.coverShadowEl) {
+      if (this.flip) this.coverShadowEl.style.setProperty("opacity", String(spineLight(position / this.width, false)));
+      else this.coverShadowEl.style.setProperty("transform", this.shadowTransform(position));
+    }
   }
 
   /** 覆盖模式只在开始时摆一次：层级、页面底色与静态渐变前缘阴影层（零动态 brightness()）。 */
   private prepareCover(): void {
-    const moving = this.screens[this.origin];
-    const revealed = this.screens[this.target];
+    const moving = this.screens[this.leaf];
+    const revealed = this.screens[1 - this.leaf];
+    const host = moving.parentElement;
     const page = this.cachedSurfaceBackground || surfaceBackground(moving, ".reader") || "#fff";
     const side = this.physicalNext ? "next" : "prev";
     for (const screen of [moving, revealed]) {
@@ -304,15 +293,20 @@ export class ChapterSeamDriver implements PageMotionDriver {
     if (isTransparent(revealed.style.getPropertyValue("background-color"))) revealed.style.setProperty("background-color", page);
     moving.setAttribute?.(COVER_SHADOW_ATTR, side);
     if (this.flip) {
-      for (const key of ["transform-origin", "backface-visibility"]) {
-        this.flipRestore.set(key, moving.style.getPropertyValue(key));
+      const set = (node: HTMLElement, name: string, value: string) => {
+        const previous = node.style.getPropertyValue(name);
+        this.flipRestore.push(() => previous ? node.style.setProperty(name, previous) : node.style.removeProperty(name));
+        node.style.setProperty(name, value);
+      };
+      set(moving, "transform-origin", this.physicalNext ? "left center" : "right center");
+      set(moving, "backface-visibility", "hidden");
+      if (host) {
+        set(host, "perspective", flipPerspective(this.width));
+        set(host, "perspective-origin", "center center");
       }
-      moving.style.setProperty("transform-origin", this.physicalNext ? "left center" : "right center");
-      moving.style.setProperty("backface-visibility", "hidden");
     }
 
     const doc = moving.ownerDocument;
-    const host = moving.parentElement;
     if (doc && host && typeof doc.createElement === "function" && typeof host.appendChild === "function") {
       const shadow = doc.createElement("div");
       shadow.className = "reader-cover-seam-shadow";

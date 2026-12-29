@@ -10,6 +10,8 @@ bool inside(vec2 p) {
   return p.x >= 0. && p.x <= 1. && p.y >= 0. && p.y <= height;
 }
 void main() {
+  if (progress <= 0.) { color = paper(page,0.,false); return; }
+  if (progress >= 1.) { color = vec4(0.); return; }
   float x = dot(page-origin,normal);
   if (x > radius) { color = shadow(page); return; }
   float theta = asin(clamp(x / radius, 0., 1.));
@@ -25,6 +27,7 @@ export class CurlShaderRenderer extends CurlGL {
   private readonly use = this.program(triangle, fragment);
 
   render(state: CurlState): void {
+    if (this.gl.isContextLost()) throw Error("Context lost");
     this.use(state);
     this.gl.drawArrays(this.gl.TRIANGLES, 0, 3);
   }

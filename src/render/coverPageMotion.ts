@@ -330,7 +330,6 @@ export class CoverPageMotion implements PageMotionSurfaceDriver {
     clipBox.style.setProperty("display", "block");
     clipBox.style.setProperty("position", "absolute");
     clipBox.style.setProperty("inset", "0");
-    clipBox.style.setProperty("box-sizing", "border-box");
     clipBox.style.setProperty("overflow", "hidden");
     clipBox.style.setProperty("background-color", pageBg);
     const clone = populatePageClip(clipBox, this.options.viewer);

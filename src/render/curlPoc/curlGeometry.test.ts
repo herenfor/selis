@@ -3,20 +3,26 @@ import { curlGeometry, pixelSize, releaseSpring } from "./curlGeometry";
 
 describe("cylindrical paper", () => {
   it("keeps a flat start, and clears the far edge at the end", () => {
-    expect(curlGeometry(0, 1, 0, 1.5, false).origin.x).toBe(1);
-    expect(curlGeometry(0, .5, -1, 1.5, false).normal.x).toBe(1);
     for (const rtl of [true, false]) {
+      const start = curlGeometry(0, .5, -1, 1.5, rtl);
+      expect(start.origin.x).toBe(rtl ? 0 : 1);
+      expect(start.normal.x).toBe(rtl ? -1 : 1);
+      expect(start.radius).toBe(0);
       const end = curlGeometry(1, 1, -1, 1.5, rtl);
-      expect((end.origin.x - Number(rtl)) * end.normal.x + end.radius).toBeLessThan(0);
-      expect(end.radius).toBeGreaterThan(0);
+      expect(end.origin.x).toBe(rtl ? 1 : 0);
+      expect(end.radius).toBe(0);
+      expect(Math.abs(end.normal.y)).toBe(0);
+      for (const p of [.0001, .9999]) expect(curlGeometry(p, 1, 0, 1.5, rtl).radius).toBeLessThan(.001);
     }
   });
   it("fits the unfolded distance including the cylinder arc to the pointer", () => {
     const edge = curlGeometry(0.28, 0.5, 0, 1.5, false);
     const corner = curlGeometry(0.28, 0, 0, 1.5, false);
-    expect(edge.angle).toBe(0);
+    expect(edge.angle).toBeGreaterThan(0);
+    expect(edge.angle).toBeLessThan(.1);
+    expect(corner.angle).toBeLessThan(-edge.angle);
     expect(edge.radius).toBeGreaterThan(corner.radius);
-    expect(2 * (1 - edge.origin.x) - Math.PI * edge.radius).toBeCloseTo(0.56);
+    expect(2 * (1 - edge.origin.x) - Math.PI * edge.radius * edge.normal.x).toBeCloseTo(0.56);
   });
   it.each([0.01, 0.2, 0.6, 0.99])("mirrors the angled cylinder at %f", p => {
     const a = curlGeometry(p, 1, -0.45, 1.6, false);

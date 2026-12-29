@@ -6002,7 +6002,6 @@ export class ChapterPaginator {
    */
   setPage(i: number, options?: { userInitiated?: boolean }): void {
     if (!this.viewer) return;
-    this.invalidateSnapshot();
     if (
       !this.scrollMode &&
       this.pageMotion &&

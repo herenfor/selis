@@ -9,7 +9,7 @@ void main() {
   vec2 uv = vec2(gl_VertexID % ${columns + 1}, gl_VertexID / ${columns + 1}) / vec2(${columns}.,${rows}.);
   source = uv * vec2(1.,height);
   float d = dot(source-origin,normal);
-  angle = clamp(d/radius,0.,PI);
+  angle = clamp(d/max(radius,.000001),0.,PI);
   float x = min(d,0.) + radius*sin(angle) - max(0.,d-PI*radius);
   vec2 p = source + normal*(x-d);
   gl_Position = vec4(p.x*2.-1.,1.-2.*p.y/height,0.,1.);

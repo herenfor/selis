@@ -1,6 +1,8 @@
 import { pixelSize, type CurlState } from "./curlGeometry";
 import type { CurlRenderer, CurlStats } from "./types";
 
+const MAX_TEXTURES = 6;
+
 /** The same paper, coordinate system and shadow profile for both pipelines. */
 export const header = `#version 300 es
 precision highp float;
@@ -17,28 +19,37 @@ void main() {
 }`;
 export const lighting = `
 uniform sampler2D sheet;
+uniform vec3 backColor;
 out vec4 color;
 vec4 shadow(vec2 p) {
+  if (radius <= 0.) return vec4(0.);
   float x = dot(p-origin,normal) - radius;
   float across = dot(p-origin,vec2(-normal.y,normal.x));
-  float width = radius * (1.5 + .75 * exp(-4.*across*across));
-  float a = .32 * (1.-smoothstep(0.,width,max(x,0.))) * (1.-smoothstep(.78,1.,progress));
+  float width = radius * (1.35 + .6 * exp(-4.*across*across));
+  float fade = smoothstep(0.,.08,progress) * (1.-smoothstep(.76,1.,progress));
+  float a = .24 * (1.-smoothstep(0.,width,x)) * fade;
   return vec4(0.,0.,0.,a);
 }
 vec4 paper(vec2 source, float angle, bool reverse) {
   vec3 ink = texture(sheet,source / vec2(1.,height)).rgb;
-  float roll = sin(angle);
-  float gleam = pow(max(0.,cos(angle-1.03)),26.);
-  vec3 base = reverse ? mix(vec3(1.,.954,.856),ink,.16) : ink;
-  float alpha = reverse ? .965 : 1.;
-  vec3 rgb = base * (1.-.30*roll) + .21*gleam;
-  return vec4(rgb*alpha,alpha);
+  vec3 base = reverse ? mix(backColor,ink,.09) : ink;
+  float shade = .21*sin(angle);
+  if (!reverse && radius > 0.) {
+    // Project the free edge of the reflected sheet onto the flat paper.
+    float d = dot(source-origin,normal);
+    vec2 tip = source + normal*(PI*radius-2.*d);
+    vec2 outside = max(-tip,tip-vec2(1.,height));
+    shade += .13*(1.-smoothstep(0.,.65*radius,max(outside.x,outside.y))) * step(d,0.);
+  }
+  float crest = pow(max(0.,cos(angle-1.65)),52.);
+  vec3 gleam = (.035 + .19*backColor) * crest;
+  return vec4(base*(1.-shade) + gleam,1.);
 }`;
 
-/** One RGBA8 page, no mip chain or readback. Upload timings are CPU submission times. */
+/** One LRU per WebGL context. No mip chain, CPU bitmap cache or readback. */
 export abstract class CurlGL implements CurlRenderer {
   protected readonly gl: WebGL2RenderingContext;
-  private readonly texture: WebGLTexture;
+  private readonly textures = new Map<string, WebGLTexture>();
   private readonly programs: WebGLProgram[] = [];
   private stats: CurlStats = { width: 0, height: 0, uploadMs: 0, textureMB: 0 };
 
@@ -48,12 +59,6 @@ export abstract class CurlGL implements CurlRenderer {
     });
     if (!gl) throw new Error("需要启用 WebGL2 才能运行卷页演示。");
     this.gl = gl;
-    this.texture = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, this.texture);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   }
 
   protected program(vertex: string, fragment: string) {
@@ -72,7 +77,7 @@ export abstract class CurlGL implements CurlRenderer {
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program) ?? "Link error");
     const uniform = (name: string) => gl.getUniformLocation(program, name);
     const origin = uniform("origin"), normal = uniform("normal"), radius = uniform("radius");
-    const height = uniform("height"), progress = uniform("progress");
+    const height = uniform("height"), progress = uniform("progress"), backColor = uniform("backColor");
     return (s: CurlState) => {
       gl.useProgram(program);
       gl.uniform2f(origin, s.origin.x, s.origin.y);
@@ -80,6 +85,7 @@ export abstract class CurlGL implements CurlRenderer {
       gl.uniform1f(radius, s.radius);
       gl.uniform1f(height, s.height);
       gl.uniform1f(progress, s.progress);
+      gl.uniform3fv(backColor, s.backColor);
     };
   }
 
@@ -95,22 +101,46 @@ export abstract class CurlGL implements CurlRenderer {
     Object.assign(this.stats, size);
   }
 
-  setPageTexture(page: HTMLCanvasElement | ImageBitmap): void {
+  usePageTexture(key: string): boolean {
+    const texture = this.textures.get(key);
+    if (!texture || this.gl.isContextLost()) return false;
+    this.textures.delete(key);
+    this.textures.set(key, texture);
+    this.gl.bindTexture(this.gl.TEXTURE_2D, texture);
+    return true;
+  }
+
+  clearPageTextures(): void {
+    for (const texture of this.textures.values()) this.gl.deleteTexture(texture);
+    this.textures.clear();
+    this.stats.textureMB = 0;
+  }
+
+  setPageTexture(page: HTMLCanvasElement | ImageBitmap, key: string): void {
     const gl = this.gl;
-    const { width, height } = this.stats;
-    if (page.width !== width || page.height !== height) {
-      const scaled = document.createElement("canvas");
-      scaled.width = width;
-      scaled.height = height;
-      scaled.getContext("2d")!.drawImage(page, 0, 0, width, height);
-      page = scaled;
+    if (this.usePageTexture(key)) return;
+    if (this.textures.size === MAX_TEXTURES) {
+      const oldest = this.textures.keys().next().value!;
+      gl.deleteTexture(this.textures.get(oldest)!);
+      this.textures.delete(oldest);
     }
     const start = performance.now();
-    gl.bindTexture(gl.TEXTURE_2D, this.texture);
+    const texture = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    // UVs are normalized. Keep the native crop's exact scaled size even when
+    // the drawing buffer differs by a pixel due to fractional device scaling.
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, page);
-    if (gl.isContextLost() || gl.getError() !== gl.NO_ERROR) throw Error("Texture unavailable");
+    if (gl.isContextLost() || gl.getError() !== gl.NO_ERROR) {
+      gl.deleteTexture(texture);
+      throw Error("Texture unavailable");
+    }
+    this.textures.set(key, texture);
     this.stats.uploadMs = performance.now() - start;
-    this.stats.textureMB = width * height * 4 / 1e6;
+    this.stats.textureMB = this.textures.size * page.width * page.height * 4 / 1e6;
   }
 
   abstract render(state: CurlState): void;
@@ -119,6 +149,6 @@ export abstract class CurlGL implements CurlRenderer {
     const gl = this.gl;
     gl.useProgram(null);
     for (const program of this.programs) gl.deleteProgram(program);
-    gl.deleteTexture(this.texture);
+    this.clearPageTextures();
   }
 }

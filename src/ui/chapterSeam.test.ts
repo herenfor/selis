@@ -47,6 +47,8 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 function seam(direction: 1 | -1, progression: "ltr" | "rtl" = "ltr", motion: "slide" | "cover" | "flip" | "curl" = "slide") {
   const current = fakeElement();
   const neighbor = fakeElement();
+  const host = fakeElement();
+  for (const screen of [current, neighbor]) Object.assign(screen.element, { parentElement: host.element });
   const onSettled = vi.fn();
   const instance = new ChapterSeam({
     direction, current: current.element, neighbor: neighbor.element, width: 800, progression,
@@ -56,7 +58,7 @@ function seam(direction: 1 | -1, progression: "ltr" | "rtl" = "ltr", motion: "sl
     for (const run of [...current.runs, ...neighbor.runs]) if (!run.cancelled) run.finish();
     await flush();
   };
-  return { instance, current, neighbor, onSettled, finishAll };
+  return { instance, current, neighbor, host, onSettled, finishAll };
 }
 
 describe("ChapterSeam", () => {
@@ -212,7 +214,7 @@ describe("ChapterSeam", () => {
     const { instance, current, neighbor, onSettled, finishAll } = seam(1, "rtl", motion);
     const ticket = instance.beginDrag(1)!;
     instance.drag(ticket, -400);
-    expect(current.transform()).toBe("perspective(2200px) rotateY(54deg)");
+    expect(current.transform()).toBe("rotateY(48deg)");
     expect(current.styleValue("transform-origin")).toBe("right center");
     expect(neighbor.transform()).toBe("translate3d(0px, 0, 0)");
     instance.release(ticket, 1, 1);
@@ -221,6 +223,27 @@ describe("ChapterSeam", () => {
     instance.dispose();
     expect(current.styleValue("transform-origin")).toBeNull();
   });
+
+  it.each([["flip", "ltr", -1], ["curl", "ltr", -1], ["flip", "rtl", 1], ["curl", "rtl", 1]] as const)(
+    "%s brings the previous chapter down from the %s spine over the stationary origin", async (motion, progression, sign) => {
+      const { instance, current, neighbor, host, onSettled, finishAll } = seam(-1, progression, motion);
+      expect(host.styleValue("perspective")).toBe("4000px");
+      expect(host.styleValue("perspective-origin")).toBe("center center");
+      expect(neighbor.styleValue("z-index")).toBe("2");
+      expect(neighbor.styleValue("transform-origin")).toBe(sign < 0 ? "left center" : "right center");
+      expect(neighbor.transform()).toBe(`rotateY(${sign * 96}deg)`);
+      const ticket = instance.beginDrag(-1)!;
+      instance.drag(ticket, 200);
+      expect(neighbor.transform()).toBe(`rotateY(${sign * 72}deg)`);
+      instance.release(ticket, -1, -1);
+      expect(current.runs[0].frames.every(f => f.transform === "translate3d(0px, 0, 0)")).toBe(true);
+      expect(neighbor.runs[0].frames.at(-1)!.transform).toBe("rotateY(0deg)");
+      await finishAll();
+      expect(onSettled).toHaveBeenCalledWith(true);
+      instance.dispose();
+      expect(neighbor.styleValue("transform-origin")).toBeNull();
+      expect(host.styleValue("perspective")).toBeNull();
+    });
 
   it("cover keeps the next chapter underneath and slides only the current page out without mutating filter", () => {
     const { instance, current, neighbor } = seam(1, "ltr", "cover");

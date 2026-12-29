@@ -7,29 +7,34 @@ export interface CurlState {
   radius: number;
   height: number;
   progress: number;
+  backColor: [number, number, number];
 }
 
 export const unit = (x: number) => Math.max(0, Math.min(1, x));
 
 /** anchorY is the initial edge height as a fraction. One width of finger
  * travel puts the folded tip at the spine, two take it clear of the viewport. */
-export function curlGeometry(progress: number, anchorY: number, deltaY: number, height: number, rtl: boolean): CurlState {
+export function curlGeometry(progress: number, anchorY: number, deltaY: number, height: number, rtl: boolean,
+  backColor: CurlState["backColor"] = [1, 1, 1]): CurlState {
   const p = unit(progress);
   const anchor = unit(anchorY);
   const corner = Math.abs(2 * anchor - 1);
   const direction = rtl ? -1 : 1;
   const travel = 2 * p;
-  // Release gradually straightens the axis, including when pulled nearly vertically.
-  const maxSlope = Math.min(0.85, travel * 4);
-  const slope = deltaY === 0 ? 0 : Math.max(-maxSlope, Math.min(maxSlope, -deltaY / (travel + 0.05))) * (1 - p);
+  // A horizontal pull still lifts the nearer corner first. Ease the tilt out
+  // toward both flat poses, including for near-vertical finger movement.
+  const lift = 4 * p * (1 - p);
+  const bias = (anchor < 0.5 ? -1 : 1) * (0.045 + 0.12 * corner);
+  const slope = (bias - 0.6 * Math.tanh(deltaY / (travel + 0.12))) * lift;
   const length = Math.hypot(1, slope);
   const normal = { x: direction / length, y: slope / length };
   const pull = travel * length;
-  const radius = Math.max(0.0001, Math.min(pull / Math.PI, (0.12 - 0.068 * corner) * (1 - 0.28 * p)));
+  const peak = 0.12 - 0.055 * corner;
+  const radius = peak * Math.tanh(pull / (Math.PI * peak)) * (1 - p ** 4);
   // A half-circle consumes πr of paper. The remaining material reflects about the axis.
-  const distance = p === 0 ? 0 : (pull + Math.PI * radius) / 2;
+  const distance = (pull + Math.PI * radius) / 2;
   const origin = { x: (rtl ? 0 : 1) - normal.x * distance, y: anchor * height - normal.y * distance };
-  return { origin, normal, angle: Math.atan2(normal.y, normal.x), radius, height, progress: p };
+  return { origin, normal, angle: Math.atan2(normal.y, normal.x), radius, height, progress: p, backColor };
 }
 
 /** Closed-form critical damping: independent of rAF frequency. Velocity in progress/s. */

@@ -2,9 +2,9 @@ import { BookFlipPageMotion, type BookFlipPageMotionOptions } from "./bookFlipPa
 import { CoverPageMotion } from "./coverPageMotion";
 import { curlGeometry, unit } from "./curlPoc/curlGeometry";
 import { readSnapPosition } from "./nativeSnapPosition";
-import { pageAxisSign } from "./pagedDirection";
+import { bookTurn } from "./pageOverlay";
 import { settleProgress, type InterruptResult, type MotionSample, type SettlePlan } from "./pageMotion";
-import { ReaderViewportSnapshot, type SnapshotOptions, type WarmSheet } from "./readerViewportSnapshot";
+import { PHOTO, ReaderViewportSnapshot, type SnapshotOptions, type WarmSheet } from "./readerViewportSnapshot";
 import type { MotionCompanion, PageMotionSurfaceDriver } from "./transformPageMotion";
 
 export type CurlPageMotionOptions = BookFlipPageMotionOptions & SnapshotOptions;
@@ -13,13 +13,14 @@ interface Turn extends WarmSheet {
   origin: number;
   target: number;
   held: number;
+  forward: boolean;
+  bookRtl: boolean;
 }
 
-/** The session owns page commits. A texture only covers the outgoing leaf;
- * the live viewer underneath is always previewing the incoming page. */
+/** The earlier page is the moving sheet; the later page stays flat underneath. */
 export class CurlPageMotion implements PageMotionSurfaceDriver {
   readonly windowScroll = null;
-  private readonly fallback: BookFlipPageMotion | CoverPageMotion;
+  private fallback: BookFlipPageMotion | CoverPageMotion;
   private readonly snapshot?: ReaderViewportSnapshot;
   private turn?: Turn;
   private pointer?: { anchor: number; current: number };
@@ -27,11 +28,21 @@ export class CurlPageMotion implements PageMotionSurfaceDriver {
   private disposed = false;
 
   constructor(private readonly options: CurlPageMotionOptions) {
+    this.fallback = new BookFlipPageMotion(options);
     if (options.columnsPerScreen === 1) {
-      this.fallback = new CoverPageMotion(options);
       this.snapshot = new ReaderViewportSnapshot(options, () => this.transfer());
-    } else {
-      this.fallback = new BookFlipPageMotion(options);
+    }
+  }
+
+  private prepareFallback(): void {
+    if (!this.snapshot || this.fallback.active) return;
+    this.snapshot.pause();
+    const { viewer, iframe } = this.options;
+    const Driver = BookFlipPageMotion.supported(viewer) && !iframe.ownerDocument.querySelector(PHOTO)
+      ? BookFlipPageMotion : CoverPageMotion;
+    if (!(this.fallback instanceof Driver)) {
+      this.fallback.dispose();
+      this.fallback = new Driver(this.options);
     }
   }
 
@@ -64,11 +75,12 @@ export class CurlPageMotion implements PageMotionSurfaceDriver {
     const target = offsets[index + Math.sign(destination - origin)];
     if (target == null || target === origin || current === destination ||
         !iframe.parentElement || Math.abs(current - origin) > 1) return;
-    const sheet = this.snapshot.take();
+    const { forward, bookRtl } = bookTurn(origin, target, this.options.progression);
+    const sheet = this.snapshot.take(forward ? origin : target);
     if (!sheet) return;
-    const turn = this.turn = { ...sheet, origin, target, held: origin };
+    const turn = this.turn = { ...sheet, origin, target, held: origin, forward, bookRtl };
     iframe.parentElement.appendChild(turn.canvas);
-    this.options.preview(target);
+    if (forward) this.options.preview(target);
     return turn;
   }
 
@@ -77,22 +89,21 @@ export class CurlPageMotion implements PageMotionSurfaceDriver {
     const p = unit((position - turn.origin) / span);
     const anchor = this.pointer?.anchor ?? 0.96;
     const dy = this.pointer ? (this.pointer.current - anchor) * turn.aspect : 0;
-    const arc = (0.5 - anchor) * (this.pointer ? 0.24 : 0.65) * Math.sin(Math.PI * p);
-    const rtl = span * pageAxisSign(this.options.progression) < 0;
+    const curlP = turn.forward ? p : 1 - p;
     turn.held = turn.origin + p * span;
     try {
-      turn.renderer.render(curlGeometry(p, anchor, dy + arc, turn.aspect, rtl));
+      turn.renderer.render(curlGeometry(curlP, anchor, dy, turn.aspect, turn.bookRtl, turn.backColor));
     } catch { this.transfer(); }
   }
 
   private detach(): void {
     this.turn?.canvas.remove();
     this.turn = undefined;
-    this.pointer = undefined;
   }
 
   private clear(): void {
     this.detach();
+    this.pointer = undefined;
     this.snapshot?.settled();
   }
 
@@ -103,7 +114,8 @@ export class CurlPageMotion implements PageMotionSurfaceDriver {
     const run = this.run;
     this.interrupt();
     this.detach();
-    this.options.preview(turn.origin);
+    if (turn.forward) this.options.preview(turn.origin);
+    this.prepareFallback();
     this.fallback.write(turn.held);
     if (run) {
       const durationMs = run.expedite ? 0 : Math.max(0, run.deadline - performance.now());
@@ -118,30 +130,25 @@ export class CurlPageMotion implements PageMotionSurfaceDriver {
     if (!this.active && position === this.options.read()) return;
     const turn = this.begin(position);
     if (!turn) {
-      this.snapshot?.pause();
+      this.prepareFallback();
       this.fallback.write(position);
       if (!this.fallback.active) this.snapshot?.settled();
       return;
     }
     const p = (position - turn.origin) / (turn.target - turn.origin);
-    if (p < 0) {
-      // Dragging back past the origin still uses the same outgoing texture.
-      const index = this.options.offsets.indexOf(turn.origin);
-      const target = this.options.offsets[index + Math.sign(position - turn.origin)];
-      if (target != null) {
-        turn.target = target;
-        this.options.preview(target);
-      }
-    } else if (p > 1) {
+    if (p < 0 || p > 1) {
+      // A different leaf starts at this flat seam. Rebind its own texture,
+      // or start the hardcover fallback there if it has never been seen.
+      const seam = p < 0 ? turn.origin : turn.target;
       this.detach();
-      this.options.writeRest(turn.target);
-      return this.fallback.write(position);
+      this.options.preview(seam);
+      return this.write(position);
     }
     this.paint(turn, position);
   }
 
   private animateFallback(position: number, plan: SettlePlan, done: () => void): void {
-    this.snapshot?.pause();
+    this.prepareFallback();
     this.fallback.animateTo(position, plan, () => { this.clear(); done(); });
   }
 
@@ -161,7 +168,7 @@ export class CurlPageMotion implements PageMotionSurfaceDriver {
     const run = { frame: 0, destination, plan, deadline: since + plan.durationMs, done, expedite: false };
     this.run = run;
     // Mount, preview and paint in the same task. A failed first draw must also
-    // transfer ownership of this settlement's callback to Cover.
+    // transfer ownership of this settlement's callback to the fallback.
     this.paint(turn, start);
     if (this.run !== run) return;
     const tick = (now: number) => {
@@ -172,7 +179,7 @@ export class CurlPageMotion implements PageMotionSurfaceDriver {
         if (!run.expedite && Math.abs(end - destination) > 0.5) {
           this.detach();
           this.options.writeRest(end);
-          this.animateFallback(destination, { ...plan, delayMs: 0, durationMs: plan.durationMs - duration }, done);
+          this.animateTo(destination, { ...plan, delayMs: 0, durationMs: plan.durationMs - duration }, done);
         } else {
           this.settleTo(destination);
           done();

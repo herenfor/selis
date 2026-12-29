@@ -1,20 +1,40 @@
 import { invoke } from "@tauri-apps/api/core";
 import { selisProtocolOrigin } from "../platform/selisProtocol";
-import { DEFAULT_MAX_PIXELS, pixelSize } from "./curlPoc/curlGeometry";
+import { DEFAULT_MAX_PIXELS } from "./curlPoc/curlGeometry";
 import { CurlMeshRenderer } from "./curlPoc/curlMeshRenderer";
 import type { CurlRenderer } from "./curlPoc/types";
+import { readSnapPosition } from "./nativeSnapPosition";
+import { paperBackground, reversePaperColor } from "./pageOverlay";
 
+interface ViewportRect extends Pick<DOMRect, "left" | "top" | "width" | "height"> {
+  viewportWidth?: number;
+  viewportHeight?: number;
+}
 interface Viewport {
-  rect: DOMRect;
+  rect: ViewportRect;
   dpr: number;
   key: string;
 }
 interface SnapshotMeta { id: string; url: string; width: number; height: number; mime: string }
 export type SnapshotProvider = (viewport: Viewport, signal: AbortSignal) => Promise<ImageBitmap>;
 
-const IDLE_MS = 180;
-const PHOTO = '.theme-bg-layer.is-reader[data-bg-kind="image"]';
-const BLOCKED = '[data-overlay-input="true"], [data-chapter-seam], [data-turn-exit], [data-turn-enter]';
+const RETRY_MS = [90, 240];
+export const PHOTO = '.theme-bg-layer.is-reader[data-bg-kind="image"]';
+const BLOCKED = "[data-chapter-seam], [data-turn-exit], [data-turn-enter]";
+const CHROME = `.aa-popover:not(.is-warm), .reader-toast, .reader-bookmark-toast, .shelf-toast,
+  .mobile-reader-header.is-visible, .whisper-footer.is-mobile, .reader-top-bar.is-visible,
+  .titlebar-reader, .tts-player-bar, [data-overlay-input="true"]`;
+
+function covered(doc: Document, rect: DOMRect): boolean {
+  for (const node of doc.querySelectorAll(CHROME)) {
+    const box = node.getBoundingClientRect();
+    if (!box.width || !box.height || box.left >= rect.left + rect.width || box.top >= rect.top + rect.height ||
+        box.left + box.width <= rect.left || box.top + box.height <= rect.top) continue;
+    const style = doc.defaultView?.getComputedStyle(node);
+    if (style?.display !== "none" && style?.visibility !== "hidden" && style?.opacity !== "0") return true;
+  }
+  return false;
+}
 
 function validSize({ width, height }: { width: number; height: number }): boolean {
   return Number.isInteger(width) && Number.isInteger(height) && width > 0 && height > 0 &&
@@ -24,13 +44,9 @@ function validSize({ width, height }: { width: number; height: number }): boolea
 function nativeProvider(): SnapshotProvider | undefined {
   const origin = selisProtocolOrigin();
   if (!origin?.startsWith("http") || typeof createImageBitmap !== "function") return;
-  return async ({ rect, dpr }, signal) => {
+  return async ({ rect }, signal) => {
     const meta = await invoke<SnapshotMeta>("reader_capture_viewport_snapshot", {
-      rect: {
-        left: Math.max(0, Math.round(rect.left * dpr)), top: Math.max(0, Math.round(rect.top * dpr)),
-        width: Math.round(rect.width * dpr), height: Math.round(rect.height * dpr),
-      },
-      maxPixels: DEFAULT_MAX_PIXELS,
+      rect, maxPixels: DEFAULT_MAX_PIXELS,
     });
     let consumed = false;
     try {
@@ -45,8 +61,8 @@ function nativeProvider(): SnapshotProvider | undefined {
       consumed = true;
       const blob = await response.blob();
       signal.throwIfAborted();
-      const size = pixelSize(rect.width, rect.height, dpr);
-      return await createImageBitmap(blob, { resizeWidth: size.width, resizeHeight: size.height });
+      // PixelCopy/WIC already cropped and capped the JPEG.
+      return await createImageBitmap(blob);
     } finally {
       if (!consumed) void invoke("reader_release_viewport_snapshot", { id: meta.id }).catch(() => {});
     }
@@ -56,6 +72,7 @@ function nativeProvider(): SnapshotProvider | undefined {
 export interface SnapshotOptions {
   iframe: HTMLIFrameElement;
   viewer: HTMLElement;
+  readonly offsets: readonly number[];
   read(): number;
   layoutKey(): string;
   snapshotProvider?: SnapshotProvider;
@@ -66,9 +83,10 @@ export interface WarmSheet {
   renderer: CurlRenderer;
   canvas: HTMLCanvasElement;
   aspect: number;
+  backColor: [number, number, number];
 }
 
-/** A single texture, scoped to one paginator document (book/chapter) and layout.
+/** Page textures scoped to one paginator document (book/chapter) and layout.
  * Only the idle path may allocate/decode/upload. take() never starts work. */
 export class ReaderViewportSnapshot {
   private readonly provider: SnapshotProvider | undefined;
@@ -77,10 +95,12 @@ export class ReaderViewportSnapshot {
   private readonly visualHost: Element | null = null;
   private readonly resize?: ResizeObserver;
   private timer?: ReturnType<typeof setTimeout>;
+  private frame?: number;
   private pending?: AbortController;
   private canvas?: HTMLCanvasElement;
   private renderer?: CurlRenderer;
-  private ready?: string;
+  private scope?: string;
+  private retry = 0;
   private generation = 0;
   private lost = false;
   private contact = false;
@@ -94,11 +114,20 @@ export class ReaderViewportSnapshot {
     const doc = viewer.ownerDocument;
     const outer = iframe.ownerDocument;
     const signal = this.listeners.signal;
-    // The one intentional scroll while moving is the live target preview.
-    viewer.addEventListener("scroll", () => { if (!this.moving) this.invalidate(); }, { signal });
-    doc.addEventListener("selectionchange", this.invalidate, { signal });
-    doc.addEventListener("load", this.invalidate, { signal, capture: true });
-    doc.addEventListener("error", this.invalidate, { signal, capture: true });
+    viewer.addEventListener("scroll", () => { if (!this.moving) this.settled(); }, { signal });
+    const selected = () => doc.defaultView?.getSelection?.()?.isCollapsed === false;
+    let visible = selected();
+    doc.addEventListener("selectionchange", () => {
+      const wasVisible = visible;
+      visible = selected();
+      if (visible || wasVisible) this.invalidate();
+    }, { signal });
+    const onResource = (event: Event) => {
+      // A fallback flip's temporary media clones don't change the chapter.
+      if (!(event.target as Element)?.closest?.("[data-reader-flip-layer], [data-reader-cover-layer]")) this.invalidate();
+    };
+    doc.addEventListener("load", onResource, { signal, capture: true });
+    doc.addEventListener("error", onResource, { signal, capture: true });
     doc.fonts?.addEventListener("loading", this.invalidate, { signal });
     doc.fonts?.addEventListener("loadingdone", this.invalidate, { signal });
     doc.fonts?.addEventListener("loadingerror", this.invalidate, { signal });
@@ -127,7 +156,7 @@ export class ReaderViewportSnapshot {
       if (doc.body) this.observer.observe(doc.body, { attributes: true });
       const stage = iframe.closest(".reader");
       if (stage) this.observer.observe(stage, { attributes: true, attributeFilter: [
-        "data-overlay-input", "data-chapter-seam", "data-turn-exit", "data-turn-enter",
+        "data-chapter-seam", "data-turn-exit", "data-turn-enter",
       ] });
       // The SVG filter can change without changing its URL on the iframe.
       const visual = stage?.querySelector(".reader-visual-overlay-host") ?? null;
@@ -144,45 +173,67 @@ export class ReaderViewportSnapshot {
     this.schedule();
   }
 
-  private viewport(): Viewport | undefined {
-    const { iframe, viewer, read, layoutKey } = this.options;
+  private viewport(offset?: number): Viewport | undefined {
+    const { iframe, viewer, read, offsets, layoutKey } = this.options;
     const doc = iframe.ownerDocument;
     const content = viewer.ownerDocument;
     if (!iframe.isConnected || !viewer.isConnected || doc.hidden || iframe.style.visibility === "hidden" ||
         (iframe.contentDocument && iframe.contentDocument !== content) || content.fonts?.status === "loading" ||
         iframe.closest(BLOCKED) || doc.querySelector(PHOTO) ||
         content.defaultView?.getSelection?.()?.isCollapsed === false) return;
-    const rect = iframe.getBoundingClientRect();
-    const dpr = doc.defaultView?.devicePixelRatio || 1;
-    if (!(rect.width > 0 && rect.height > 0) || rect.left < -0.5 || rect.top < -0.5 ||
-        rect.right > (doc.defaultView?.innerWidth ?? Infinity) + 0.5 ||
-        rect.bottom > (doc.defaultView?.innerHeight ?? Infinity) + 0.5) return;
-    const key = [layoutKey(), read(), this.generation, rect.left, rect.top, rect.width, rect.height, dpr].join(":");
-    return { rect, dpr, key };
+    const box = iframe.getBoundingClientRect();
+    const { left, top, width, height } = box;
+    const win = doc.defaultView;
+    const dpr = win?.devicePixelRatio || 1;
+    const viewportWidth = win?.innerWidth, viewportHeight = win?.innerHeight;
+    if (!(width > 0 && height > 0) || left < -0.5 || top < -0.5 ||
+        left + width > (viewportWidth ?? Infinity) + 0.5 || top + height > (viewportHeight ?? Infinity) + 0.5) return;
+    const scope = [layoutKey(), this.generation, left, top, width, height, dpr, viewportWidth, viewportHeight].join(":");
+    if (this.scope && this.scope !== scope) this.renderer?.clearPageTextures();
+    this.scope = scope;
+    if (offset === undefined) {
+      const snap = readSnapPosition(offsets, read());
+      if (!snap?.aligned) return;
+      offset = snap.snapLeft;
+      if (!this.pending && this.renderer?.usePageTexture(`${scope}:${offset}`)) return;
+      // Check before capture and again before upload. Chrome can animate out
+      // without a resize or a mutation inside the chapter.
+      if (covered(doc, box)) {
+        this.schedule(120);
+        return;
+      }
+    }
+    const rect = { left: Math.max(0, left), top: Math.max(0, top), width, height, viewportWidth, viewportHeight };
+    return { rect, dpr, key: `${scope}:${offset}` };
   }
 
-  private cancel(): void {
+  private unschedule(): void {
     clearTimeout(this.timer);
-    this.pending?.abort();
+    if (this.frame !== undefined) cancelAnimationFrame(this.frame);
+    this.frame = undefined;
   }
 
-  private schedule(): void {
-    if (!this.provider || this.disabled || this.moving || this.contact || this.lost || this.ready) return;
-    clearTimeout(this.timer);
-    this.timer = setTimeout(() => void this.warm(), IDLE_MS);
+  private schedule(delay?: number): void {
+    if (!this.provider || this.disabled || this.moving || this.contact || this.lost) return;
+    this.unschedule();
+    const start = () => { this.frame = undefined; void this.warm(); };
+    if (delay) this.timer = setTimeout(start, delay);
+    else this.frame = requestAnimationFrame(() => { this.frame = requestAnimationFrame(start); });
   }
 
   readonly invalidate = (): void => {
     this.generation++;
-    this.ready = undefined;
-    this.cancel();
+    this.scope = undefined;
+    this.renderer?.clearPageTextures();
+    this.pending?.abort();
+    this.retry = 0;
     if (this.moving) this.onStale();
     this.schedule();
   };
 
   setContact(active: boolean): void {
     this.contact = active;
-    if (active) this.cancel();
+    if (active) this.unschedule();
     else this.schedule();
   }
 
@@ -219,11 +270,13 @@ export class ReaderViewportSnapshot {
       if (!validSize(bitmap)) return;
       const { rect, dpr } = viewport;
       renderer.resize(rect.width, rect.height, dpr, DEFAULT_MAX_PIXELS);
-      renderer.setPageTexture(bitmap);
-      this.ready = viewport.key;
-    } catch {
-      // No WebGL or native bridge: keep ordinary turns usable without diagnostics.
+      renderer.setPageTexture(bitmap, viewport.key);
+      this.retry = 0;
+    } catch (error) {
       if (!this.renderer && !this.lost) this.dispose();
+      else if (!pending.signal.aborted && this.retry < RETRY_MS.length && /busy|unavailable|timeout/i.test(String(error))) {
+        this.schedule(RETRY_MS[this.retry++]);
+      }
     } finally {
       bitmap?.close();
       this.pending = undefined;
@@ -233,8 +286,8 @@ export class ReaderViewportSnapshot {
 
   pause(): void {
     this.moving = true;
-    this.ready = undefined;
-    this.cancel();
+    this.unschedule();
+    this.pending?.abort();
   }
 
   private hasRelevantMutation(records: readonly MutationRecord[]): boolean {
@@ -254,25 +307,30 @@ export class ReaderViewportSnapshot {
     return false;
   }
 
-  take(): WarmSheet | undefined {
-    const key = this.ready;
+  take(offset: number): WarmSheet | undefined {
     this.pause();
     // A setting and a turn may arrive in the same task, before the observer fires.
-    if (!key || this.hasRelevantMutation(this.observer?.takeRecords() ?? []) || !this.canvas || !this.renderer) return;
-    const viewport = this.viewport();
-    if (!viewport || key !== viewport.key) return;
-    return { canvas: this.canvas, renderer: this.renderer, aspect: viewport.rect.height / viewport.rect.width };
+    if (this.hasRelevantMutation(this.observer?.takeRecords() ?? [])) this.invalidate();
+    if (!this.canvas || !this.renderer) return;
+    const viewport = this.viewport(offset);
+    if (!viewport || !this.renderer.usePageTexture(viewport.key)) return;
+    const backColor = reversePaperColor(paperBackground(this.options.viewer.ownerDocument));
+    return { canvas: this.canvas, renderer: this.renderer, aspect: viewport.rect.height / viewport.rect.width, backColor };
   }
 
   settled(): void {
     this.moving = false;
-    this.invalidate();
+    // The old page may still be in native capture when a scroll lands. Its
+    // completion will rearm warmup if the two-frame window has already passed.
+    this.pending?.abort();
+    this.retry = 0;
+    this.schedule();
   }
 
   dispose(): void {
     this.disabled = true;
-    this.cancel();
-    this.ready = undefined;
+    this.unschedule();
+    this.pending?.abort();
     this.listeners.abort();
     this.observer?.disconnect();
     this.resize?.disconnect();
