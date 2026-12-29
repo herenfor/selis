@@ -134,6 +134,7 @@ export function useShelfDataProjection({ entries, organization, scope, activeCus
   const activeFolders = useMemo(() => [...folderIndex.byId.values()]
     .sort((a, b) => compareShelfNumericText(a.name, b.name)), [folderIndex]);
   const currentFolder = scope.type === "folder" ? folderIndex.byId.get(scope.folderId) : undefined;
+  const effectiveScope: ShelfScope = scope.type === "folder" && !currentFolder ? { type: "root" } : scope;
   const currentFolderPath = useMemo(() => currentFolder ? shelfFolderPath(effectiveOrganization, currentFolder.id) : [],
     [effectiveOrganization, currentFolder]);
   const currentFolderLevelFive = (currentFolder?.depth ?? 0) >= 5;
@@ -150,11 +151,11 @@ export function useShelfDataProjection({ entries, organization, scope, activeCus
   const { folderBooksMap, folderSubtreeBooksMap } = useMemo(
     () => sortFolderBooks(rawFolderBooksMap, folderIndex, shelfSort), [rawFolderBooksMap, folderIndex, shelfSort]);
   const scopedBooks = spatial ? folderSubtreeBooksMap : folderBooksMap;
-  const source = scope.type === "folder" ? scopedBooks.get(scope.folderId) ?? EMPTY_BOOKS
-    : scope.type === "favorites" ? favoriteBooks : scopedEntries;
-  const grouping = useShelfGrouping(scope, source, spatial);
+  const source = effectiveScope.type === "folder" ? scopedBooks.get(effectiveScope.folderId) ?? EMPTY_BOOKS
+    : effectiveScope.type === "favorites" ? favoriteBooks : scopedEntries;
+  const grouping = useShelfGrouping(effectiveScope, source, spatial);
   const { groupBy, active, books } = grouping;
-  const inFolder = scope.type === "folder";
+  const inFolder = effectiveScope.type === "folder";
   const inSeries = active?.groupBy === "series";
   const sort = inSeries ? grouping.seriesSort : inFolder ? folderSort ?? shelfSort : shelfSort;
   const setSort = (next: ShelfSort) => {
@@ -180,7 +181,7 @@ export function useShelfDataProjection({ entries, organization, scope, activeCus
 
   // Only the unfiltered root hides filed books. Search and virtual groups span folders.
   const deferredQuery = useDeferredValue(query);
-  const rootOnly = scope.type === "root" && groupBy === "folder" && !deferredQuery.trim() && !spatial;
+  const rootOnly = effectiveScope.type === "root" && groupBy === "folder" && !deferredQuery.trim() && !spatial;
   const shelfFilterIndex = useMemo(() => {
     if (statusTab === "all") return buildShelfFilterIndex(rootOnly ? unclassifiedBooks : books);
     if (statusTab === "favorites") return buildShelfFilterIndex(books === scopedEntries ? favoriteBooks
@@ -197,9 +198,9 @@ export function useShelfDataProjection({ entries, organization, scope, activeCus
     const matches = filterShelfEntriesByFacets(shelfFilterIndex, filterSelection);
     if (!spatial || !inFolder) return matches;
     // Prefer direct matches, falling back to descendants in a grouping folder.
-    const direct = matches.filter(e => effectiveFolderId(effectiveOrganization, e.contentHash ?? e.id) === scope.folderId);
+    const direct = matches.filter(e => effectiveFolderId(effectiveOrganization, e.contentHash ?? e.id) === effectiveScope.folderId);
     return direct.length ? direct : matches;
-  }, [shelfFilterIndex, filterSelection, spatial, inFolder, scope, effectiveOrganization]);
+  }, [shelfFilterIndex, filterSelection, spatial, inFolder, effectiveScope, effectiveOrganization]);
   const filterFacets = useMemo(() => filterOpen || filterCount > 0
     ? buildShelfFilterFacets(shelfFilterIndex, filterSelection, shelfFilterIndex.nowMs, { includeTitles: false }) : EMPTY_SHELF_FACETS,
   [filterOpen, filterCount, shelfFilterIndex, filterSelection]);
@@ -222,13 +223,13 @@ export function useShelfDataProjection({ entries, organization, scope, activeCus
 
   const visibleFolders = useMemo(() => {
     if (groupBy !== "folder" || active || statusTab !== "all") return [];
-    if (scope.type !== "root" && scope.type !== "folder") return [];
-    const parentId = scope.type === "folder" ? scope.folderId : null;
+    if (effectiveScope.type !== "root" && effectiveScope.type !== "folder") return [];
+    const parentId = effectiveScope.type === "folder" ? effectiveScope.folderId : null;
     const q = deferredQuery.trim().normalize("NFKC").toLocaleLowerCase();
     const siblings = folderIndex.childrenByParent.get(parentId) ?? [];
     const matched = q ? siblings.filter(f => f.name.normalize("NFKC").toLocaleLowerCase().includes(q)) : siblings;
     return sortShelfFolders(matched, folderSubtreeBooksMap, sort);
-  }, [scope, statusTab, folderIndex, deferredQuery, folderSubtreeBooksMap, sort, groupBy, active]);
+  }, [effectiveScope, statusTab, folderIndex, deferredQuery, folderSubtreeBooksMap, sort, groupBy, active]);
   const gridFolderCount = !spatial && viewMode !== "list" ? visibleFolders.length : 0;
   const [expandedFolders, setExpandedFolders] = useState(readTreeExpansion);
   function setFolderTreeOpen(id: string, open: boolean) {
@@ -274,7 +275,7 @@ export function useShelfDataProjection({ entries, organization, scope, activeCus
 
   return {
     entriesById, organization, effectiveOrganization, activeShelfId: activeCustomShelfId,
-    scope, canOrganize, viewMode, spatial, folderIndex, activeFolders,
+    scope: effectiveScope, canOrganize, viewMode, spatial, folderIndex, activeFolders,
     currentFolder, currentFolderPath, currentFolderLevelFive, folderBooksMap, folderSubtreeBooksMap, favoriteBooks,
     libraryFolderTreeRows, libraryFolderSubtreeBooksMap,
     source, grouping, sort, setSort, setFolderSort, categoryLabels, categoryCounts, statusTab, setStatusTab,

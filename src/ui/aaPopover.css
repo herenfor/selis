@@ -190,8 +190,8 @@
 }
 
 .app[data-touch-ui="true"] .aa-turn-option {
-  min-height: 58px;
-  padding: 10px 14px;
+  min-height: 50px;
+  padding: 7px 14px;
 }
 
 .app[data-touch-ui="true"] .aa-turn-option-title {

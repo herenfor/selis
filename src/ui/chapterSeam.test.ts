@@ -227,7 +227,7 @@ describe("ChapterSeam", () => {
   it.each([["flip", "ltr", -1], ["curl", "ltr", -1], ["flip", "rtl", 1], ["curl", "rtl", 1]] as const)(
     "%s brings the previous chapter down from the %s spine over the stationary origin", async (motion, progression, sign) => {
       const { instance, current, neighbor, host, onSettled, finishAll } = seam(-1, progression, motion);
-      expect(host.styleValue("perspective")).toBe("4000px");
+      expect(host.styleValue("perspective")).toBe("6800px");
       expect(host.styleValue("perspective-origin")).toBe("center center");
       expect(neighbor.styleValue("z-index")).toBe("2");
       expect(neighbor.styleValue("transform-origin")).toBe(sign < 0 ? "left center" : "right center");

@@ -4,7 +4,8 @@ import { bookTurn, paperBackground, populatePageClip, reversePaperColor, type Pa
 import { writePageScroll } from "./pagedDirection";
 
 export const SINGLE_LIFT_DEGREES = 96;
-export const flipPerspective = (width: number) => `${Math.max(2200, Math.round(width * 5))}px`;
+export const flipPerspective = (width: number, spread = false) =>
+  `${Math.max(spread ? 2200 : 3200, Math.round(width * (spread ? 5 : 8.5)))}px`;
 const clamp = (p: number) => Math.min(1, Math.max(0, p));
 
 /** Sample once, not per frame. Rotation and nonlinear lighting share the same timeline. */
@@ -55,7 +56,7 @@ export function createFlipSurface(options: PageOverlayOptions, spread: boolean) 
   layer.setAttribute("aria-hidden", "true");
   Object.assign(layer.style, {
     position: "fixed", zIndex: "2", perspectiveOrigin: "center center",
-    perspective: flipPerspective(doc.defaultView?.innerWidth || options.step),
+    perspective: flipPerspective(doc.defaultView?.innerWidth || options.step, spread),
   });
   const width = spread ? "50%" : "100%";
   function face(name: string, parent: HTMLElement) {
