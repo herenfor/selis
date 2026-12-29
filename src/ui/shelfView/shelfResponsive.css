@@ -45,14 +45,22 @@
   box-sizing: border-box;
 }
 
-/* 手机端 M1-B 标题纯净大字号：常态隐去厚重徽章，仅极窄屏 data-title-hidden 时回退为图标。 */
-.shelf-normal-bar-mobile .shelf-brand-zone-zen:not([data-title-hidden="true"]) .shelf-logo-badge {
-  display: none;
+/* 手机端保留左上角书架品牌图标（与 PC / 平板横屏一致），极窄屏仍按 #60 自动回退为纯图标。 */
+.shelf-normal-bar-mobile .shelf-logo-badge {
+  width: 26px;
+  height: 26px;
+  border-radius: var(--r-xs);
+}
+
+.shelf-normal-bar-mobile .shelf-logo-badge .shelf-svg-icon {
+  width: 15px;
+  height: 15px;
 }
 
 .shelf-normal-bar-mobile .shelf-brand-title {
-  font-size: calc(20px * var(--ui-scale, 1));
+  font-size: calc(18px * var(--ui-scale, 1));
   font-weight: 700;
+  line-height: 1.25;
   letter-spacing: -0.02em;
 }
 
@@ -62,8 +70,8 @@
 }
 
 .shelf-normal-bar-mobile .shelf-space-switch {
-  max-width: min(192px, 52vw);
-  gap: 5px;
+  max-width: min(228px, 58vw);
+  gap: 7px;
   padding: 4px 6px 4px 4px;
 }
 

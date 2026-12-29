@@ -1,16 +1,15 @@
 /**
- * 2D 书架侧边栏 120Hz「Q 弹丝滑」纯 GPU 弹簧动效控制器。
+ * 2D 书架侧边栏 120Hz 丝滑纯 GPU 弹簧动效控制器。
  *
  * 设计约束：
- * 1. 绝不逐帧修改 `width` 触发万本书架整页重排：布局一次性提交后，完全由 WAAPI 采样欠阻尼/高阻尼
- *    物理弹簧驱动 `translate3d`、`scaleX` 与 `opacity`，所有轨道同步绑定 `timeline.currentTime`；
- * 2. 展开使用欠阻尼弹簧（k=320, c=24, ζ≈0.67, 380ms），以 `transform-origin: left center`
- *    弹性 `scaleX(0.94→1.018→1)` 吸收微过冲，既杜绝左缘露缝又与右侧主区严丝合缝咬合；
- *    收起使用高阻尼利落弹簧（k=420, c=34, ζ≈0.83–0.86, 260ms）；
- * 3. 半途反复狂点时通过 `DOMMatrixReadOnly` 实时读取合成器位置，反向无缝接管不闪跳；
- *    落定/取消/销毁时立即清除临时内联样式与 `will-change`，零显存与层叠上下文残留；
- * 4. 窄平板抽屉态支持屏幕左缘 24px 右滑跟手拉出、已开态左滑收起，按位移与离手速度回弹或弹开，
- *    并在支持平台联动轻震；严格遵守 `uiMotionReduced()` 无障碍减弱动效偏好。
+ * 1. 绝不逐帧修改 `width` 触发万本书架整页重排：布局一次性提交后，完全由 WAAPI 采样近临界阻尼
+ *    物理弹簧驱动纯 `translate3d` 与 `opacity`，所有轨道同步绑定 `timeline.currentTime`；
+ * 2. 展开（k=340, c=36, ζ≈0.976, 320ms）与收起（k=420, c=40, ζ≈0.976, 260ms）均严格单调无回弹抖动，
+ *    侧栏与右侧主区共享纯平移接缝 `sidebarRight === mainLeft`，绝不横向挤压侧栏文字；
+ * 3. 停靠展开期间施加右缘防裁切补偿（`main` 负 `margin-right` + 滚动容器与顶栏等宽 `padding-right`），
+ *    在启动 `main` 动画前采集全部可见书卡目标矩形，并沿与 `main` 完全一致的弹簧采样曲线驱动书卡滑位与尺寸缩放；
+ * 4. 停靠动效期间标记 `main.dataset.sidebarAnimating = "true"` 门控虚拟列表几何重测，落定或取消后即刻清理
+ *    全部临时内联样式，并于自然落定后回调 `onSettled`；空闲预热以 `opacity: 0.001` 在屏光栅化并保持 150ms。
  */
 
 import { lightImpact } from "../../platform/haptics";
@@ -24,6 +23,7 @@ export interface SidebarMotionTargets {
   scrim?: HTMLElement | null;
   scrollContainer?: HTMLElement | null;
   isDrawer: boolean;
+  onSettled?: () => void;
 }
 
 export interface EdgeSwipeOptions {
@@ -47,27 +47,33 @@ export interface TransformSnapshot {
   readonly sx: number;
 }
 
-/** 展开：欠阻尼 Q 弹弹簧（ζ ≈ 0.67，~380ms）。 */
+/** 展开：近临界阻尼丝滑弹簧（ζ ≈ 0.976，320ms，零回弹过冲）。 */
 export const SIDEBAR_OPEN_SPRING: SpringParams = {
-  stiffness: 320,
-  damping: 24,
+  stiffness: 340,
+  damping: 36,
   mass: 1,
-  durationMs: 380,
+  durationMs: 320,
 };
 
-/** 收起：高阻尼利落回弹（ζ ≈ 0.83–0.86，~260ms）。 */
+/** 收起：近临界阻尼利落丝滑弹簧（ζ ≈ 0.976，260ms，零回弹过冲）。 */
 export const SIDEBAR_CLOSE_SPRING: SpringParams = {
   stiffness: 420,
-  damping: 34,
+  damping: 40,
   mass: 1,
   durationMs: 260,
 };
 
 export const DEFAULT_SIDEBAR_WIDTH_PX = 184;
-export const MAX_VISIBLE_BOOK_RECTS = 40;
+export const MAX_VISIBLE_BOOK_RECTS = 56;
 export const SIDEBAR_ITEM_STAGGER_MS = 12;
+export const SIDEBAR_WARMUP_HOLD_MS = 150;
 
 const MAX_STAGGER_ITEMS = 16;
+const SIDEBAR_WARMUP_MAX_ITEMS = 12;
+const SIDEBAR_WARMUP_MAX_CARDS = 32;
+const CAPTURE_OVERSCAN_TOP_PX = 200;
+const CAPTURE_OVERSCAN_BOTTOM_PX = 420;
+const CARD_SCALE_EPSILON_PX = 1.5;
 const SIDEBAR_ITEM_ENTER_MS = 240;
 const SCRIM_OPEN_MS = 240;
 const SCRIM_CLOSE_MS = 200;
@@ -78,7 +84,12 @@ const SWIPE_LOCK_SLOP_PX = 8;
 const SWIPE_OPEN_RATIO = 0.36;
 const SWIPE_FLICK_VELOCITY_PX_PER_MS = 0.35;
 const TAIL_FADE_START = 0.82;
-const WARMUP_FALLBACK_DELAY_MS = 80;
+
+const SUBPIXEL_WARM_FRAMES: Keyframe[] = [
+  { transform: "translate3d(0px, 0px, 0px)" },
+  { transform: "translate3d(0.01px, 0px, 0px)" },
+  { transform: "translate3d(0px, 0px, 0px)" },
+];
 
 /** 计算弹簧阻尼比 ζ = c / (2 * sqrt(k * m))。 */
 export function springDampingRatio(params: Pick<SpringParams, "stiffness" | "damping" | "mass">): number {
@@ -300,8 +311,8 @@ function computeViewportBounds(container: HTMLElement): {
 }
 
 /**
- * 采集当前视口内可见书籍与文件夹卡片的屏幕矩形，严格截断在 40 项以内，
- * 确保万本书架场景下单次采集耗时 <1.5ms。
+ * 采集当前视口（含上下预扫余量 `[-200px, +420px]`）内可见书籍与文件夹卡片的屏幕矩形，
+ * 严格截断在 56 项以内，兼顾收起时下方卡片平滑上滑与万本书架 <1.5ms 采集开销。
  */
 export function captureVisibleBookRects(container: HTMLElement | null): Map<string, DOMRect> {
   const rects = new Map<string, DOMRect>();
@@ -310,6 +321,8 @@ export function captureVisibleBookRects(container: HTMLElement | null): Map<stri
   const bounds = computeViewportBounds(container);
   if (bounds.bottom <= bounds.top || bounds.right <= bounds.left) return rects;
 
+  const scanTop = bounds.top - CAPTURE_OVERSCAN_TOP_PX;
+  const scanBottom = bounds.bottom + CAPTURE_OVERSCAN_BOTTOM_PX;
   const nodes = container.querySelectorAll<HTMLElement>("[data-book-id], [data-folder-id]");
   for (let i = 0; i < nodes.length; i++) {
     if (rects.size >= MAX_VISIBLE_BOOK_RECTS) break;
@@ -320,8 +333,8 @@ export function captureVisibleBookRects(container: HTMLElement | null): Map<stri
     const rect = node.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) continue;
     if (
-      rect.bottom > bounds.top &&
-      rect.top < bounds.bottom &&
+      rect.bottom > scanTop &&
+      rect.top < scanBottom &&
       rect.right > bounds.left &&
       rect.left < bounds.right
     ) {
@@ -356,6 +369,33 @@ function saveInlineProperty(el: HTMLElement, prop: string): StyleRestore {
   };
 }
 
+interface CardFlipPlan {
+  readonly node: HTMLElement;
+  readonly frames: Keyframe[];
+  readonly sizeChanged: boolean;
+}
+
+function readComputedPaddingRight(el: HTMLElement): number {
+  if (typeof window !== "undefined" && typeof window.getComputedStyle === "function") {
+    const parsed = Number.parseFloat(window.getComputedStyle(el).paddingRight);
+    if (Number.isFinite(parsed) && parsed >= 0) return parsed;
+  }
+  const inlineParsed = Number.parseFloat(el.style.paddingRight);
+  return Number.isFinite(inlineParsed) && inlineParsed >= 0 ? inlineParsed : 0;
+}
+
+function findDirectShelfHeadZen(main: HTMLElement): HTMLElement | null {
+  const children = main.children;
+  if (!children) return null;
+  for (let i = 0; i < children.length; i++) {
+    const child = children[i] as HTMLElement;
+    if (child.classList?.contains("shelf-head-zen")) {
+      return child;
+    }
+  }
+  return null;
+}
+
 function buildOpenSpringFrames(
   width: number,
   startOpenPx: number,
@@ -364,44 +404,23 @@ function buildOpenSpringFrames(
   const sidebarFrames: Keyframe[] = new Array(curve.length);
   const mainFrames: Keyframe[] = new Array(curve.length);
   const lastIdx = curve.length - 1;
-  let mainStartTx = startOpenPx - width;
+  const clampedStart = Math.max(0, Math.min(width, startOpenPx));
+  const mainStartTx = clampedStart - width;
 
   for (let i = 0; i < curve.length; i++) {
     const p = curve[i];
     const offset = i / lastIdx;
-    const seamPx = startOpenPx + (width - startOpenPx) * p;
-    const ratio = width > 0 ? seamPx / width : 1;
+    const seamPx = Math.max(0, Math.min(width, clampedStart + (width - clampedStart) * p));
+    // 纯 translate3d 同步推入，保证左缘贴边 <= 0 且 sidebarRight === mainLeft === seamPx
+    const tx = seamPx - width;
+    const transform = `translate3d(${tx.toFixed(2)}px, 0px, 0px)`;
 
-    let sx: number;
-    let sidebarTx: number;
-    if (ratio <= 1) {
-      const clampedRatio = Math.max(0, ratio);
-      // 左侧锚定弹性伸缩：0.94 -> 1.00，保持左缘始终 <= 0 不露缝，右缘严格落在 seamPx
-      sx = 0.94 + 0.06 * clampedRatio;
-      sidebarTx = (clampedRatio - sx) * width;
-    } else {
-      // Q 弹微过冲由左侧锚定的弹性 scaleX(1 -> ~1.018 -> 1) 承接，左缘牢牢贴边零缝隙
-      const overshoot = ratio - 1;
-      sx = 1 + Math.min(0.028, overshoot * 0.31);
-      sidebarTx = 0;
-    }
-
-    // 严丝合缝咬合恒等式：mainLeft(W + mainTx) === sidebarRight(sidebarTx + W * sx)
-    const mainTx = sidebarTx + width * (sx - 1);
-    if (i === 0) mainStartTx = mainTx;
-
-    sidebarFrames[i] = {
-      offset,
-      transform: `translate3d(${sidebarTx.toFixed(2)}px, 0px, 0px) scaleX(${sx.toFixed(5)})`,
-    };
-    mainFrames[i] = {
-      offset,
-      transform: `translate3d(${mainTx.toFixed(2)}px, 0px, 0px)`,
-    };
+    sidebarFrames[i] = { offset, transform };
+    mainFrames[i] = { offset, transform };
   }
 
   // 保证末帧完全回归单位变换
-  sidebarFrames[lastIdx] = { offset: 1, transform: "translate3d(0px, 0px, 0px) scaleX(1)" };
+  sidebarFrames[lastIdx] = { offset: 1, transform: "translate3d(0px, 0px, 0px)" };
   mainFrames[lastIdx] = { offset: 1, transform: "translate3d(0px, 0px, 0px)" };
   return { sidebarFrames, mainFrames, mainStartTx };
 }
@@ -415,12 +434,12 @@ function buildCloseSpringFrames(
   const sidebarFrames: Keyframe[] = new Array(curve.length);
   const mainFrames: Keyframe[] = new Array(curve.length);
   const lastIdx = curve.length - 1;
-  const clampedStart = Math.max(0, Math.min(width * 1.08, startOpenPx));
+  const clampedStart = Math.max(0, Math.min(width, startOpenPx));
 
   for (let i = 0; i < curve.length; i++) {
     const p = curve[i];
     const offset = i / lastIdx;
-    const openPx = Math.max(0, clampedStart * (1 - p));
+    const openPx = Math.max(0, Math.min(width, clampedStart * (1 - p)));
     const sidebarTx = openPx - width;
     const mainTx = openPx;
 
@@ -450,17 +469,22 @@ export class SidebarMotionController {
   private runningAnims: Animation[] = [];
   private styleRestores: StyleRestore[] = [];
   private activeTransition: ActiveTransitionMeta | null = null;
+  private activeOnSettled: (() => void) | null = null;
   private lastSidebarWidth = DEFAULT_SIDEBAR_WIDTH_PX;
 
   private warmed = false;
+  private warmupGeneration = 0;
   private warmupAnims: Animation[] = [];
   private warmupRestores: StyleRestore[] = [];
-  private cancelWarmupSchedule: (() => void) | null = null;
 
   private swipeHandoff: SwipeHandoff | null = null;
   private clearPendingSwipeStyles: (() => void) | null = null;
   private edgeSwipeCleanups = new Set<() => void>();
   private disposed = false;
+
+  get isWarmed(): boolean {
+    return this.warmed;
+  }
 
   /**
    * 播放侧边栏展开/收起 120Hz 纯 GPU 弹簧动效。
@@ -475,7 +499,7 @@ export class SidebarMotionController {
 
     this.cancelWarmup();
 
-    const { sidebar, main, toggleBtn, scrim, scrollContainer, isDrawer } = targets;
+    const { sidebar, main, toggleBtn, scrim, scrollContainer, isDrawer, onSettled } = targets;
     const width = measureSidebarWidth(sidebar, this.lastSidebarWidth);
     if (width >= 20) this.lastSidebarWidth = width;
 
@@ -523,10 +547,9 @@ export class SidebarMotionController {
     };
 
     if (isDrawer) {
-      // 窄平板抽屉态：sidebar 从 -100% Q 弹滑入 + scrim 柔和淡入，零主区重排。
+      // 窄平板抽屉态：sidebar 纯平移滑入 + scrim 柔和淡入，零主区重排。
       if (sidebar) {
         setTempStyle(sidebar, "will-change", "transform");
-        setTempStyle(sidebar, "transform-origin", "left center");
         if (!opening) {
           this.ensureVisibleWhileExiting(sidebar, width, true, setTempStyle);
         }
@@ -562,14 +585,46 @@ export class SidebarMotionController {
         this.animateSidebarItems(sidebar, pushAnim, setTempStyle);
       }
     } else {
-      // 宽屏停靠态：单次布局提交 + WAAPI 采样弹簧 + 右侧主区严丝合缝反向位移 + 可见书卡 FLIP。
+      // 宽屏停靠态：单次布局提交 + 同步弹簧曲线 + 展开右缘防裁切补偿 + 零双重偏移书卡 FLIP。
       const framePlan = opening
         ? buildOpenSpringFrames(width, interrupted.openPx, curve)
         : buildCloseSpringFrames(width, interrupted.openPx, curve, true);
 
+      if (main) {
+        const prevAnimating = main.dataset.sidebarAnimating;
+        restores.push(() => {
+          if (prevAnimating === undefined) delete main.dataset.sidebarAnimating;
+          else main.dataset.sidebarAnimating = prevAnimating;
+        });
+        main.dataset.sidebarAnimating = "true";
+
+        if (opening) {
+          // 展开期间扩展 main 裁切盒与滚动容器/顶栏等宽右内边距，内容宽保持 0.00px 不变，
+          // 既消除 t=0 右缘空白与书卡裁切，又确保落定清理时零列重排。
+          const padTarget = scrollContainer ?? main;
+          const basePadRight = readComputedPaddingRight(padTarget);
+          const headZen = findDirectShelfHeadZen(main);
+          const headBasePadRight = headZen ? readComputedPaddingRight(headZen) : 0;
+
+          setTempStyle(main, "margin-right", `-${width.toFixed(2)}px`);
+          setTempStyle(padTarget, "box-sizing", "border-box");
+          setTempStyle(padTarget, "padding-right", `${(basePadRight + width).toFixed(2)}px`);
+
+          if (headZen) {
+            setTempStyle(headZen, "box-sizing", "border-box");
+            setTempStyle(headZen, "padding-right", `${(headBasePadRight + width).toFixed(2)}px`);
+          }
+        }
+      }
+
+      // 必须在 pushAnim(main, ...) 之前采集全部书卡目标矩形，避免计入 main 的初始平移导致双重位移闪跳。
+      const flipRoot = scrollContainer ?? main;
+      const cardPlans = prevBookRects && prevBookRects.size > 0 && flipRoot
+        ? this.planBookCardFlip(flipRoot, main, prevBookRects, framePlan.mainStartTx, curve)
+        : [];
+
       if (sidebar) {
         setTempStyle(sidebar, "will-change", "transform");
-        setTempStyle(sidebar, "transform-origin", "left center");
         if (!opening) {
           this.ensureVisibleWhileExiting(sidebar, width, false, setTempStyle);
         }
@@ -585,18 +640,13 @@ export class SidebarMotionController {
         this.animateSidebarItems(sidebar, pushAnim, setTempStyle);
       }
 
-      // 若传入旧视口书卡快照，对新视口内匹配卡片执行纯 GPU translate3d FLIP 滑位。
-      const flipRoot = scrollContainer ?? main;
-      if (prevBookRects && prevBookRects.size > 0 && flipRoot) {
-        this.animateBookCardFlip(
-          flipRoot,
-          main,
-          prevBookRects,
-          framePlan.mainStartTx,
-          spring.durationMs,
-          pushAnim,
-          setTempStyle,
-        );
+      for (let i = 0; i < cardPlans.length; i++) {
+        const plan = cardPlans[i];
+        setTempStyle(plan.node, "will-change", "transform");
+        if (plan.sizeChanged) {
+          setTempStyle(plan.node, "transform-origin", "top left");
+        }
+        pushAnim(plan.node, plan.frames, springTiming);
       }
     }
 
@@ -618,15 +668,17 @@ export class SidebarMotionController {
       return;
     }
 
-    // 所有 WAAPI 轨道同步对齐同一 timeline.currentTime，消除主区与侧栏相位撕裂。
+    // 所有 WAAPI 轨道同步对齐同一 timeline.currentTime，消除主区、侧栏与书卡相位撕裂。
     syncAnimationStartTimes(anims);
 
     this.runningAnims = anims;
     this.styleRestores = restores;
     this.activeTransition = { opening, isDrawer, width };
+    this.activeOnSettled = onSettled ?? null;
 
     const settle = () => {
       if (this.generation !== gen) return;
+      this.warmed = true;
       this.cleanupCurrentRun();
     };
 
@@ -636,144 +688,156 @@ export class SidebarMotionController {
   }
 
   /**
-   * 冷启动空闲 GPU 合成层预热：
-   * - 若侧边栏当前处于 `display: none` 收起态，短暂离屏以 `visibility: hidden; position: fixed;
-   *   left: -9999px; display: flex; pointer-events: none;` 触发布局/光栅化并运行 16ms 亚像素 WAAPI，
-   *   结束后立刻完整还原内联样式，确保真正编热侧栏字体、SVG 与合成层；
-   * - 同步预热主区 `main`（16ms 极微 `translate3d`）、`scrim` 与共享指示条 `.shelf-sidebar-active-bar`，
-   *   消除首次点击折叠/展开时主区整屏升层掉帧。
-   * 保持 1 参调用向后兼容。
+   * 真实在屏 GPU 合成层预热：
+   * - 立即执行（由外部 `shelfIdleGate` 控制空闲时机，避免二次 `requestIdleCallback` 延迟）；
+   * - 若侧边栏处于 `display: none` 收起态，以 `opacity: 0.001` 在屏定位光栅化并保持 150ms，
+   *   避开 Blink/WebView2 对 `visibility: hidden`/离屏层及短于 150ms 瓦片缓存的跳过与丢弃；
+   * - 同步预热侧栏条目（最多 12 项）、共享竖线、主区 `main`、`scrim` 及视口内最多 32 张 `.shelf-card`；
+   * - 仅在预热完整结束（或真实切换动画落定）后标记 `warmed = true`，中途取消或结束后立即还原全部内联样式。
    */
   warmup(
     sidebar: HTMLElement | null,
     main?: HTMLElement | null,
     scrim?: HTMLElement | null,
+    scrollContainer?: HTMLElement | null,
   ): void {
-    if (this.disposed || this.warmed || uiMotionReduced()) return;
+    if (this.disposed || this.warmed || this.activeTransition || uiMotionReduced()) return;
     const hasAnimTarget =
       (sidebar && typeof sidebar.animate === "function") ||
       (main && typeof main.animate === "function") ||
-      (scrim && typeof scrim.animate === "function");
+      (scrim && typeof scrim.animate === "function") ||
+      Boolean(scrollContainer && typeof scrollContainer.querySelectorAll === "function");
     if (!hasAnimTarget) return;
 
     this.cancelWarmup();
 
-    const runWarm = () => {
-      this.cancelWarmupSchedule = null;
-      if (this.disposed || this.warmed || this.activeTransition) return;
-      if (uiMotionReduced()) return;
-
-      this.warmed = true;
-      const warmAnims: Animation[] = [];
-      const warmRestores: StyleRestore[] = [];
-      const setWarmStyle = (el: HTMLElement, prop: string, value: string) => {
-        warmRestores.push(saveInlineProperty(el, prop));
-        el.style.setProperty(prop, value);
-      };
-      const pushWarm = (el: HTMLElement | null | undefined, frames: Keyframe[]) => {
-        if (!el || typeof el.animate !== "function") return;
-        warmAnims.push(el.animate(frames, { duration: 16 }));
-      };
-
-      if (sidebar) {
-        const computed = typeof window !== "undefined" && typeof window.getComputedStyle === "function"
-          ? window.getComputedStyle(sidebar)
-          : null;
-        if (computed?.display === "none") {
-          setWarmStyle(sidebar, "visibility", "hidden");
-          setWarmStyle(sidebar, "position", "fixed");
-          setWarmStyle(sidebar, "left", "-9999px");
-          setWarmStyle(sidebar, "display", "flex");
-          setWarmStyle(sidebar, "pointer-events", "none");
-          if (typeof sidebar.getBoundingClientRect === "function") {
-            void sidebar.getBoundingClientRect();
-          }
-        }
-
-        pushWarm(sidebar, [
-          { transform: "translate3d(0px, 0px, 0px) scaleX(0.9995)" },
-          { transform: "translate3d(0px, 0px, 0px) scaleX(1)" },
-        ]);
-
-        if (typeof sidebar.querySelectorAll === "function") {
-          const items = sidebar.querySelectorAll<HTMLElement>("[data-sidebar-item]");
-          const limit = Math.min(items.length, 6);
-          for (let i = 0; i < limit; i++) {
-            pushWarm(items[i], [
-              { opacity: 0.999, transform: "translate3d(0px, 0px, 0px)" },
-              { opacity: 1, transform: "translate3d(0px, 0px, 0px)" },
-            ]);
-          }
-        }
-
-        if (typeof sidebar.querySelector === "function") {
-          const activeBar = sidebar.querySelector<HTMLElement>(".shelf-sidebar-active-bar");
-          if (activeBar) {
-            pushWarm(activeBar, buildActiveBarWarmFrames(activeBar));
-          }
-        }
-      }
-
-      if (main) {
-        pushWarm(main, [
-          { transform: "translate3d(0px, 0px, 0px)" },
-          { transform: "translate3d(0.01px, 0px, 0px)" },
-          { transform: "translate3d(0px, 0px, 0px)" },
-        ]);
-      }
-
-      if (scrim) {
-        const currentOpacity = readCurrentOpacity(scrim, 0);
-        const nudge = currentOpacity < 0.01 ? 0.001 : Math.max(0, currentOpacity - 0.001);
-        pushWarm(scrim, [
-          { opacity: currentOpacity },
-          { opacity: nudge },
-          { opacity: currentOpacity },
-        ]);
-      }
-
-      this.warmupAnims = warmAnims;
-      this.warmupRestores = warmRestores;
-
-      const finishWarmup = () => {
-        if (this.warmupAnims === warmAnims) {
-          this.warmupAnims = [];
-        }
-        if (this.warmupRestores === warmRestores) {
-          this.warmupRestores = [];
-          for (let i = warmRestores.length - 1; i >= 0; i--) {
-            try { warmRestores[i](); } catch { /* noop */ }
-          }
-        }
-      };
-
-      if (warmAnims.length === 0) {
-        finishWarmup();
-        return;
-      }
-
-      void Promise.all(
-        warmAnims.map((anim) => (anim.finished ? anim.finished.catch(() => {}) : Promise.resolve())),
-      ).then(finishWarmup);
+    const warmGen = ++this.warmupGeneration;
+    const warmAnims: Animation[] = [];
+    const warmRestores: StyleRestore[] = [];
+    const setWarmStyle = (el: HTMLElement, prop: string, value: string) => {
+      warmRestores.push(saveInlineProperty(el, prop));
+      el.style.setProperty(prop, value);
+    };
+    const pushWarm = (el: HTMLElement | null | undefined, frames: Keyframe[]) => {
+      if (!el || typeof el.animate !== "function") return;
+      warmAnims.push(el.animate(frames, { duration: SIDEBAR_WARMUP_HOLD_MS }));
     };
 
-    const ric = typeof window !== "undefined"
-      ? (window as Window & {
-        requestIdleCallback?: (cb: () => void, opts?: { timeout?: number }) => number;
-        cancelIdleCallback?: (id: number) => void;
-      }).requestIdleCallback
-      : undefined;
+    if (sidebar) {
+      const computed = typeof window !== "undefined" && typeof window.getComputedStyle === "function"
+        ? window.getComputedStyle(sidebar)
+        : null;
+      if (computed?.display === "none") {
+        const width = measureSidebarWidth(sidebar, this.lastSidebarWidth);
+        setWarmStyle(sidebar, "position", "fixed");
+        setWarmStyle(sidebar, "top", "0px");
+        setWarmStyle(sidebar, "bottom", "0px");
+        setWarmStyle(sidebar, "left", "0px");
+        setWarmStyle(sidebar, "width", `${width}px`);
+        setWarmStyle(sidebar, "display", "flex");
+        setWarmStyle(sidebar, "visibility", "visible");
+        setWarmStyle(sidebar, "opacity", "0.001");
+        setWarmStyle(sidebar, "pointer-events", "none");
+        setWarmStyle(sidebar, "z-index", "var(--z-ui-warmup, 400)");
+        if (typeof sidebar.getBoundingClientRect === "function") {
+          void sidebar.getBoundingClientRect();
+        }
+      } else if (sidebar.classList?.contains("is-collapsed")) {
+        setWarmStyle(sidebar, "visibility", "visible");
+        setWarmStyle(sidebar, "opacity", "0.001");
+        setWarmStyle(sidebar, "pointer-events", "none");
+        setWarmStyle(sidebar, "z-index", "var(--z-ui-warmup, 400)");
+      }
 
-    if (typeof ric === "function") {
-      const id = ric(runWarm, { timeout: 600 });
-      this.cancelWarmupSchedule = () => {
-        const cic = (window as Window & { cancelIdleCallback?: (handle: number) => void }).cancelIdleCallback;
-        cic?.(id);
-      };
-    } else {
-      const timer = setTimeout(runWarm, WARMUP_FALLBACK_DELAY_MS);
-      this.cancelWarmupSchedule = () => clearTimeout(timer);
+      pushWarm(sidebar, SUBPIXEL_WARM_FRAMES);
+
+      if (typeof sidebar.querySelectorAll === "function") {
+        const items = sidebar.querySelectorAll<HTMLElement>("[data-sidebar-item]");
+        const limit = Math.min(items.length, SIDEBAR_WARMUP_MAX_ITEMS);
+        for (let i = 0; i < limit; i++) {
+          pushWarm(items[i], [
+            { opacity: 0.999, transform: "translate3d(0px, 0px, 0px)" },
+            { opacity: 1, transform: "translate3d(0.01px, 0px, 0px)" },
+            { opacity: 1, transform: "translate3d(0px, 0px, 0px)" },
+          ]);
+        }
+      }
+
+      if (typeof sidebar.querySelector === "function") {
+        const activeBar = sidebar.querySelector<HTMLElement>(".shelf-sidebar-active-bar");
+        if (activeBar) {
+          pushWarm(activeBar, buildActiveBarWarmFrames(activeBar));
+        }
+      }
     }
+
+    if (main) {
+      pushWarm(main, SUBPIXEL_WARM_FRAMES);
+    }
+
+    if (scrim) {
+      const currentOpacity = readCurrentOpacity(scrim, 0);
+      const nudge = currentOpacity < 0.01 ? 0.001 : Math.max(0, currentOpacity - 0.001);
+      pushWarm(scrim, [
+        { opacity: currentOpacity },
+        { opacity: nudge },
+        { opacity: currentOpacity },
+      ]);
+    }
+
+    if (scrollContainer && typeof scrollContainer.querySelectorAll === "function") {
+      const bounds = computeViewportBounds(scrollContainer);
+      if (bounds.bottom > bounds.top && bounds.right > bounds.left) {
+        const cards = scrollContainer.querySelectorAll<HTMLElement>(".shelf-card");
+        let warmedCards = 0;
+        for (let i = 0; i < cards.length && warmedCards < SIDEBAR_WARMUP_MAX_CARDS; i++) {
+          const card = cards[i];
+          if (typeof card.animate !== "function" || card.dataset?.shelfFlipActive === "true") continue;
+          if (typeof card.getBoundingClientRect === "function") {
+            const rect = card.getBoundingClientRect();
+            if (rect.width <= 0 || rect.height <= 0) continue;
+            if (
+              rect.bottom <= bounds.top ||
+              rect.top >= bounds.bottom ||
+              rect.right <= bounds.left ||
+              rect.left >= bounds.right
+            ) {
+              continue;
+            }
+          }
+          pushWarm(card, SUBPIXEL_WARM_FRAMES);
+          warmedCards += 1;
+        }
+      }
+    }
+
+    if (warmAnims.length === 0) {
+      for (let i = warmRestores.length - 1; i >= 0; i--) {
+        try { warmRestores[i](); } catch { /* noop */ }
+      }
+      return;
+    }
+
+    this.warmupAnims = warmAnims;
+    this.warmupRestores = warmRestores;
+
+    const finishWarmup = () => {
+      if (this.disposed || this.warmupGeneration !== warmGen) return;
+      this.warmed = true;
+      if (this.warmupAnims === warmAnims) {
+        this.warmupAnims = [];
+      }
+      if (this.warmupRestores === warmRestores) {
+        this.warmupRestores = [];
+        for (let i = warmRestores.length - 1; i >= 0; i--) {
+          try { warmRestores[i](); } catch { /* noop */ }
+        }
+      }
+    };
+
+    void Promise.all(
+      warmAnims.map((anim) => (anim.finished ? anim.finished.catch(() => {}) : Promise.resolve())),
+    ).then(finishWarmup);
   }
 
   /**
@@ -935,18 +999,8 @@ export class SidebarMotionController {
       const rawOpenPx = wasOpen ? swipeWidth + dx : dx;
       currentOpenPx = Math.max(0, Math.min(swipeWidth, rawOpenPx));
 
-      let sidebarTransform: string;
-      if (!wasOpen && rawOpenPx > swipeWidth) {
-        // 超出满宽时给予柔和弹性阻尼微拉伸，不露左缝
-        const over = rawOpenPx - swipeWidth;
-        const stretch = 1 + Math.min(0.038, (over / Math.max(1, swipeWidth)) * 0.14);
-        sidebarTransform = `translate3d(0px, 0px, 0px) scaleX(${stretch.toFixed(4)})`;
-      } else {
-        const tx = currentOpenPx - swipeWidth;
-        sidebarTransform = `translate3d(${tx.toFixed(2)}px, 0px, 0px)`;
-      }
-
-      sidebar.style.transform = sidebarTransform;
+      const tx = currentOpenPx - swipeWidth;
+      sidebar.style.transform = `translate3d(${tx.toFixed(2)}px, 0px, 0px)`;
       const ratio = swipeWidth > 0 ? currentOpenPx / swipeWidth : 0;
       if (scrim) {
         scrim.style.opacity = Math.max(0, Math.min(1, ratio)).toFixed(3);
@@ -1084,6 +1138,29 @@ export class SidebarMotionController {
     return detach;
   }
 
+  /** 取消在途 GPU 预热并立即还原临时内联样式，返回是否实际取消了进行中的预热。 */
+  cancelWarmup(): boolean {
+    const hadActive = this.warmupAnims.length > 0 || this.warmupRestores.length > 0;
+    if (hadActive) {
+      this.warmupGeneration += 1;
+    }
+    if (this.warmupAnims.length > 0) {
+      const anims = this.warmupAnims;
+      this.warmupAnims = [];
+      for (let i = 0; i < anims.length; i++) {
+        try { anims[i].cancel(); } catch { /* noop */ }
+      }
+    }
+    if (this.warmupRestores.length > 0) {
+      const restores = this.warmupRestores;
+      this.warmupRestores = [];
+      for (let i = restores.length - 1; i >= 0; i--) {
+        try { restores[i](); } catch { /* noop */ }
+      }
+    }
+    return hadActive;
+  }
+
   /** React StrictMode 重新挂载时恢复控制器可用状态。 */
   revive(): void {
     this.disposed = false;
@@ -1115,7 +1192,7 @@ export class SidebarMotionController {
       const handoff = this.swipeHandoff;
       this.swipeHandoff = null;
       return {
-        openPx: Math.max(0, Math.min(width * 1.08, handoff.openPx)),
+        openPx: Math.max(0, Math.min(width, handoff.openPx)),
         velocityPxPerMs: handoff.velocityPxPerMs,
         scrimOpacity: handoff.scrimOpacity,
       };
@@ -1134,7 +1211,7 @@ export class SidebarMotionController {
         visualOpenPx = sidebarMatrix.tx + refWidth * sidebarMatrix.sx;
       }
       return {
-        openPx: Math.max(0, Math.min(width * 1.08, visualOpenPx)),
+        openPx: Math.max(0, Math.min(width, visualOpenPx)),
         velocityPxPerMs: 0,
         scrimOpacity: scrim ? readCurrentOpacity(scrim, opening ? 0 : 1) : null,
       };
@@ -1206,21 +1283,22 @@ export class SidebarMotionController {
     }
   }
 
-  private animateBookCardFlip(
+  private planBookCardFlip(
     container: HTMLElement,
     main: HTMLElement | null,
     prevBookRects: Map<string, DOMRect>,
     mainStartTx: number,
-    durationMs: number,
-    pushAnim: (el: HTMLElement | null | undefined, frames: Keyframe[], opts: KeyframeAnimationOptions) => Animation | null,
-    setTempStyle: (el: HTMLElement, prop: string, value: string) => void,
-  ): void {
-    if (typeof container.querySelectorAll !== "function") return;
+    curve: readonly number[],
+  ): CardFlipPlan[] {
+    if (typeof container.querySelectorAll !== "function") return [];
     const bounds = computeViewportBounds(container);
+    const scanTop = bounds.top - CAPTURE_OVERSCAN_TOP_PX;
+    const scanBottom = bounds.bottom + CAPTURE_OVERSCAN_BOTTOM_PX;
     const nodes = container.querySelectorAll<HTMLElement>("[data-book-id], [data-folder-id]");
-    let animatedCount = 0;
+    const plans: CardFlipPlan[] = [];
+    const lastIdx = curve.length - 1;
 
-    for (let i = 0; i < nodes.length && animatedCount < MAX_VISIBLE_BOOK_RECTS; i++) {
+    for (let i = 0; i < nodes.length && plans.length < MAX_VISIBLE_BOOK_RECTS; i++) {
       const node = nodes[i];
       if (isNonGridTarget(node) || typeof node.getBoundingClientRect !== "function") continue;
       const key = cardFlipKey(node);
@@ -1231,44 +1309,68 @@ export class SidebarMotionController {
       const afterRect = node.getBoundingClientRect();
       if (afterRect.width <= 0 || afterRect.height <= 0) continue;
       if (
-        afterRect.bottom <= bounds.top ||
-        afterRect.top >= bounds.bottom ||
+        afterRect.bottom <= scanTop ||
+        afterRect.top >= scanBottom ||
         afterRect.right <= bounds.left ||
         afterRect.left >= bounds.right
       ) {
         continue;
       }
 
-      // 若卡片位于 main 内部，扣除 main 自身在 t=0 的平移补偿，杜绝双重位移闪跳。
+      // 若卡片位于 main 内部，扣除 main 在 t=0 的平移补偿，使每帧真实视口坐标严格为 prev + (after - prev) * p(t)。
       const inheritedTx = main && typeof main.contains === "function" && main.contains(node)
         ? mainStartTx
         : 0;
       const dx = prevRect.left - (afterRect.left + inheritedTx);
       const dy = prevRect.top - afterRect.top;
-      if (Math.hypot(dx, dy) < 1) continue;
+      const sizeChanged =
+        Math.abs(prevRect.width - afterRect.width) > CARD_SCALE_EPSILON_PX ||
+        Math.abs(prevRect.height - afterRect.height) > CARD_SCALE_EPSILON_PX;
+      if (Math.hypot(dx, dy) < 1 && !sizeChanged) continue;
 
-      setTempStyle(node, "will-change", "transform");
-      pushAnim(
-        node,
-        [
-          { transform: `translate3d(${dx.toFixed(2)}px, ${dy.toFixed(2)}px, 0px)` },
-          { transform: "translate3d(0px, 0px, 0px)" },
-        ],
-        {
-          duration: durationMs,
-          easing: FLIP_EASING,
-        },
-      );
-      animatedCount += 1;
+      const sx0 = sizeChanged ? prevRect.width / afterRect.width : 1;
+      const sy0 = sizeChanged ? prevRect.height / afterRect.height : 1;
+      const frames: Keyframe[] = new Array(curve.length);
+
+      for (let j = 0; j < curve.length; j++) {
+        const p = Math.max(0, Math.min(1, curve[j]));
+        const inv = 1 - p;
+        const offset = j / lastIdx;
+        const tx = dx * inv;
+        const ty = dy * inv;
+        if (sizeChanged) {
+          const sx = 1 + (sx0 - 1) * inv;
+          const sy = 1 + (sy0 - 1) * inv;
+          frames[j] = {
+            offset,
+            transform: `translate3d(${tx.toFixed(2)}px, ${ty.toFixed(2)}px, 0px) scale(${sx.toFixed(5)}, ${sy.toFixed(5)})`,
+          };
+        } else {
+          frames[j] = {
+            offset,
+            transform: `translate3d(${tx.toFixed(2)}px, ${ty.toFixed(2)}px, 0px)`,
+          };
+        }
+      }
+      frames[lastIdx] = {
+        offset: 1,
+        transform: sizeChanged
+          ? "translate3d(0px, 0px, 0px) scale(1, 1)"
+          : "translate3d(0px, 0px, 0px)",
+      };
+
+      plans.push({ node, frames, sizeChanged });
     }
+
+    return plans;
   }
 
   private cancelActiveAnimations(): void {
     this.generation += 1;
-    this.cleanupCurrentRun();
+    this.cleanupCurrentRun(false);
   }
 
-  private cleanupCurrentRun(): void {
+  private cleanupCurrentRun(invokeSettled = true): void {
     const anims = this.runningAnims;
     this.runningAnims = [];
     for (let i = 0; i < anims.length; i++) {
@@ -1280,6 +1382,11 @@ export class SidebarMotionController {
       try { restores[i](); } catch { /* noop */ }
     }
     this.activeTransition = null;
+    const onSettled = this.activeOnSettled;
+    this.activeOnSettled = null;
+    if (invokeSettled && onSettled) {
+      try { onSettled(); } catch { /* noop */ }
+    }
   }
 
   private flushPendingSwipeStyles(): void {
@@ -1287,28 +1394,6 @@ export class SidebarMotionController {
       const fn = this.clearPendingSwipeStyles;
       this.clearPendingSwipeStyles = null;
       fn();
-    }
-  }
-
-  private cancelWarmup(): void {
-    if (this.cancelWarmupSchedule) {
-      const cancel = this.cancelWarmupSchedule;
-      this.cancelWarmupSchedule = null;
-      cancel();
-    }
-    if (this.warmupAnims.length > 0) {
-      const anims = this.warmupAnims;
-      this.warmupAnims = [];
-      for (let i = 0; i < anims.length; i++) {
-        try { anims[i].cancel(); } catch { /* noop */ }
-      }
-    }
-    if (this.warmupRestores.length > 0) {
-      const restores = this.warmupRestores;
-      this.warmupRestores = [];
-      for (let i = restores.length - 1; i >= 0; i--) {
-        try { restores[i](); } catch { /* noop */ }
-      }
     }
   }
 }

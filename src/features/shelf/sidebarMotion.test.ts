@@ -1,5 +1,6 @@
 import { parseHTML } from "linkedom";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { measureShelfGridGeometry, measureShelfListGeometry } from "./shelfVirtualizer";
 import {
   DEFAULT_CLOSE_CURVE,
   DEFAULT_OPEN_CURVE,
@@ -8,6 +9,7 @@ import {
   SIDEBAR_CLOSE_SPRING,
   SIDEBAR_ITEM_STAGGER_MS,
   SIDEBAR_OPEN_SPRING,
+  SIDEBAR_WARMUP_HOLD_MS,
   SidebarMotionController,
   captureVisibleBookRects,
   sampleSpringCurve,
@@ -60,6 +62,8 @@ function createDomEnv(options?: {
       opacity: "1",
       visibility: "visible",
       display: "block",
+      paddingRight: "0px",
+      zoom: "1",
       ...custom,
       getPropertyValue(prop: string) {
         const val = styleRecord[prop] ?? styleRecord[prop.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase())];
@@ -85,13 +89,18 @@ function createDomEnv(options?: {
   return { window: win, document: win.document, app: win.document.getElementById("app") as HTMLElement };
 }
 
-function installAnimateMock(root: HTMLElement, timelineNow = 420.25) {
+function installAnimateMock(
+  root: HTMLElement,
+  timelineNow = 420.25,
+  onAnimate?: (el: Element, frames: Keyframe[], options?: KeyframeAnimationOptions) => void,
+) {
   const anims: RecordedAnim[] = [];
   const attach = (el: Element) => {
     (el as unknown as { animate: unknown }).animate = (
       frames: Keyframe[],
       options?: KeyframeAnimationOptions,
     ) => {
+      onAnimate?.(el, frames, options);
       let resolve!: () => void;
       const finished = new Promise<void>((ok) => {
         resolve = ok;
@@ -126,21 +135,23 @@ function installAnimateMock(root: HTMLElement, timelineNow = 420.25) {
   return { anims, attach };
 }
 
-function parseTransformValues(transform: string): { tx: number; sx: number } {
-  const txMatch = transform.match(/translate3d\(([-\d.]+)px/);
-  const sxMatch = transform.match(/scaleX\(([-\d.]+)\)/);
+function parseTransformValues(transform: string): { tx: number; ty: number; sx: number; sy: number } {
+  const t3d = transform.match(/translate3d\(([-\d.]+)px,\s*([-\d.]+)px/);
+  const scale2d = transform.match(/scale\(([-\d.]+),\s*([-\d.]+)\)/);
+  const scaleX = transform.match(/scaleX\(([-\d.]+)\)/);
   return {
-    tx: txMatch ? Number.parseFloat(txMatch[1]) : 0,
-    sx: sxMatch ? Number.parseFloat(sxMatch[1]) : 1,
+    tx: t3d ? Number.parseFloat(t3d[1]) : 0,
+    ty: t3d ? Number.parseFloat(t3d[2]) : 0,
+    sx: scale2d ? Number.parseFloat(scale2d[1]) : scaleX ? Number.parseFloat(scaleX[1]) : 1,
+    sy: scale2d ? Number.parseFloat(scale2d[2]) : 1,
   };
 }
 
 describe("sidebarMotion spring physics", () => {
-  it("models underdamped Q-bounce opening spring (stiffness=320, damping=24, zeta~0.67, ~380ms)", () => {
+  it("models near-critically damped silky opening spring (k=340, c=36, zeta~0.976, 320ms) with strict monotonicity and zero bounce", () => {
     const zeta = springDampingRatio(SIDEBAR_OPEN_SPRING);
-    expect(zeta).toBeGreaterThan(0.64);
-    expect(zeta).toBeLessThan(0.71);
-    expect(SIDEBAR_OPEN_SPRING.durationMs).toBe(380);
+    expect(zeta).toBeCloseTo(0.976, 2);
+    expect(SIDEBAR_OPEN_SPRING).toEqual({ stiffness: 340, damping: 36, mass: 1, durationMs: 320 });
 
     const curve = sampleSpringCurve(SIDEBAR_OPEN_SPRING);
     expect(curve.length).toBeGreaterThanOrEqual(49);
@@ -148,35 +159,28 @@ describe("sidebarMotion spring physics", () => {
     expect(curve[curve.length - 1]).toBe(1);
 
     const peak = Math.max(...curve);
-    const peakIndex = curve.indexOf(peak);
-    // Clear underdamped overshoot past 1.0 in mid-to-late flight, settling back to 1.0
-    expect(peak).toBeGreaterThan(1.03);
-    expect(peak).toBeLessThan(1.08);
-    expect(peakIndex).toBeGreaterThan(Math.floor(curve.length * 0.45));
-    expect(peakIndex).toBeLessThan(curve.length - 1);
+    expect(peak).toBeLessThanOrEqual(1.002);
+    for (let i = 1; i < curve.length; i++) {
+      expect(curve[i]).toBeGreaterThanOrEqual(curve[i - 1]);
+    }
+    expect([...DEFAULT_OPEN_CURVE]).toEqual(curve);
   });
 
-  it("models high-damping crisp closing spring (stiffness=420, damping=34, ~260ms) with minimal overshoot", () => {
-    const openZeta = springDampingRatio(SIDEBAR_OPEN_SPRING);
+  it("models near-critically damped silky closing spring (k=420, c=40, zeta~0.976, 260ms) with strict monotonicity and zero bounce", () => {
     const closeZeta = springDampingRatio(SIDEBAR_CLOSE_SPRING);
-    expect(closeZeta).toBeGreaterThan(openZeta);
-    expect(closeZeta).toBeGreaterThan(0.8);
-    expect(SIDEBAR_CLOSE_SPRING.durationMs).toBe(260);
+    expect(closeZeta).toBeCloseTo(0.976, 2);
+    expect(SIDEBAR_CLOSE_SPRING).toEqual({ stiffness: 420, damping: 40, mass: 1, durationMs: 260 });
     expect(SIDEBAR_CLOSE_SPRING.durationMs).toBeLessThan(SIDEBAR_OPEN_SPRING.durationMs);
 
-    const openPeak = Math.max(...sampleSpringCurve(SIDEBAR_OPEN_SPRING));
     const closeCurve = sampleSpringCurve(SIDEBAR_CLOSE_SPRING);
     const closePeak = Math.max(...closeCurve);
-
     expect(closeCurve[0]).toBe(0);
     expect(closeCurve[closeCurve.length - 1]).toBe(1);
-    // Closing stays crisp with < 1% overshoot and far tighter than opening
-    expect(closePeak).toBeLessThan(1.01);
-    expect(closePeak - 1).toBeLessThan((openPeak - 1) * 0.25);
-
-    // Precomputed zero-velocity curves match sampleSpringCurve exactly
-    expect([...DEFAULT_OPEN_CURVE]).toEqual(sampleSpringCurve(SIDEBAR_OPEN_SPRING));
-    expect([...DEFAULT_CLOSE_CURVE]).toEqual(sampleSpringCurve(SIDEBAR_CLOSE_SPRING));
+    expect(closePeak).toBeLessThanOrEqual(1.002);
+    for (let i = 1; i < closeCurve.length; i++) {
+      expect(closeCurve[i]).toBeGreaterThanOrEqual(closeCurve[i - 1]);
+    }
+    expect([...DEFAULT_CLOSE_CURVE]).toEqual(closeCurve);
   });
 });
 
@@ -186,7 +190,7 @@ describe("captureVisibleBookRects", () => {
     vi.restoreAllMocks();
   });
 
-  it("captures visible [data-book-id] and [data-folder-id] cards, ignores offscreen/sidebar items, and caps at 40", () => {
+  it("captures visible + overscan [-200, +420] cards, ignores far-offscreen/sidebar items, and caps at 56", () => {
     const { document, app } = createDomEnv({ innerWidth: 1280, innerHeight: 800 });
     setRect(app, 0, 0, 1280, 800);
 
@@ -200,19 +204,35 @@ describe("captureVisibleBookRects", () => {
     sidebar.appendChild(sidebarFolder);
     app.appendChild(sidebar);
 
-    // Offscreen card above viewport
-    const offscreen = document.createElement("div");
-    offscreen.setAttribute("data-book-id", "offscreen-top");
-    setRect(offscreen, 20, -300, 120, 180);
-    app.appendChild(offscreen);
+    // Far offscreen above (-200px overscan) and below (+420px overscan) must be ignored
+    const farTop = document.createElement("div");
+    farTop.setAttribute("data-book-id", "far-top");
+    setRect(farTop, 20, -450, 120, 180);
+    app.appendChild(farTop);
 
-    // 1 visible folder card + 65 visible book cards => must cap strictly at 40
+    const farBottom = document.createElement("div");
+    farBottom.setAttribute("data-book-id", "far-bottom");
+    setRect(farBottom, 20, 1260, 120, 180);
+    app.appendChild(farBottom);
+
+    // Overscan cards just above (-180..0) and just below (800..1220) MUST be captured
+    const nearTop = document.createElement("div");
+    nearTop.setAttribute("data-book-id", "near-top");
+    setRect(nearTop, 20, -180, 120, 160);
+    app.appendChild(nearTop);
+
+    const nearBottom = document.createElement("div");
+    nearBottom.setAttribute("data-book-id", "near-bottom");
+    setRect(nearBottom, 20, 1020, 120, 180);
+    app.appendChild(nearBottom);
+
+    // 1 visible folder card + 2 overscan cards + 70 visible book cards => strictly capped at 56
     const folderCard = document.createElement("div");
     folderCard.setAttribute("data-folder-id", "fld-1");
     setRect(folderCard, 20, 20, 120, 160);
     app.appendChild(folderCard);
 
-    for (let i = 0; i < 65; i++) {
+    for (let i = 0; i < 70; i++) {
       const book = document.createElement("div");
       book.setAttribute("data-book-id", `book-${i}`);
       setRect(book, 20 + (i % 6) * 140, 200 + Math.floor(i / 6) * 40, 120, 160);
@@ -221,10 +241,13 @@ describe("captureVisibleBookRects", () => {
 
     const rects = captureVisibleBookRects(app);
     expect(rects.size).toBe(MAX_VISIBLE_BOOK_RECTS);
-    expect(rects.size).toBe(40);
+    expect(rects.size).toBe(56);
     expect(rects.has("f:fld-1")).toBe(true);
+    expect(rects.has("b:near-top")).toBe(true);
+    expect(rects.has("b:near-bottom")).toBe(true);
     expect(rects.has("f:sidebar-only")).toBe(false);
-    expect(rects.has("b:offscreen-top")).toBe(false);
+    expect(rects.has("b:far-top")).toBe(false);
+    expect(rects.has("b:far-bottom")).toBe(false);
     expect(captureVisibleBookRects(null).size).toBe(0);
   });
 });
@@ -235,8 +258,14 @@ describe("SidebarMotionController", () => {
     vi.restoreAllMocks();
   });
 
-  it("animates docked open/close with synchronized startTime, flush sidebar/main seam, 12ms item stagger, FLIP cards, and cleans will-change", async () => {
-    const { document, app } = createDomEnv();
+  it("animates docked open/close with pure translate3d flush seam, right-edge compensation, zero double-count exact-curve card FLIP, and virtualizer guard", async () => {
+    const { document, app } = createDomEnv({
+      computedStyle: (el) => {
+        if (el.className.includes("shelf-view")) return { paddingRight: "20px" };
+        if (el.className.includes("shelf-head-zen")) return { paddingRight: "16px" };
+        return {};
+      },
+    });
     const sidebar = document.createElement("aside");
     sidebar.className = "shelf-sidebar";
     const items: HTMLElement[] = [];
@@ -249,61 +278,108 @@ describe("SidebarMotionController", () => {
 
     const main = document.createElement("div");
     main.className = "shelf-main-column";
-    const card = document.createElement("div");
-    card.setAttribute("data-book-id", "b1");
-    main.appendChild(card);
+    const headZen = document.createElement("header");
+    headZen.className = "shelf-head shelf-head-zen";
+    const scroller = document.createElement("div");
+    scroller.className = "shelf-view";
+
+    // Card 1: pure translation (same size), reflowed from col 5 row 1 -> col 1 row 2
+    const cardA = document.createElement("div");
+    cardA.setAttribute("data-book-id", "b1");
+    // Card 2: position + size changed (> 1.5px), verifying transform-origin: top left + smooth scale interpolation
+    const cardB = document.createElement("div");
+    cardB.setAttribute("data-book-id", "b2");
+    scroller.append(cardA, cardB);
+    main.append(headZen, scroller);
 
     const toggleBtn = document.createElement("button");
     app.append(sidebar, main, toggleBtn);
 
     setRect(sidebar, 0, 0, DEFAULT_SIDEBAR_WIDTH_PX, 800);
     setRect(main, DEFAULT_SIDEBAR_WIDTH_PX, 0, 1096, 800);
-    // Card reflowed from col 5 row 1 to col 1 row 2
-    setRect(card, 204, 340, 120, 180);
+    setRect(scroller, DEFAULT_SIDEBAR_WIDTH_PX, 48, 1096, 752);
 
-    const prevRects = new Map<string, DOMRect>([["b:b1", makeRect(720, 100, 120, 180)]]);
-    const { anims } = installAnimateMock(app, 777.5);
+    // Simulate real browser behavior: once main.animate() starts, card.getBoundingClientRect() would include mainStartTx!
+    // Measuring cards BEFORE pushAnim(main, ...) must completely avoid this double-count bug.
+    let mainAnimStarted = false;
+    const afterA = { left: 204, top: 340, width: 120, height: 180 };
+    const afterB = { left: 344, top: 340, width: 112, height: 168 };
+    cardA.getBoundingClientRect = () =>
+      makeRect(afterA.left + (mainAnimStarted ? -DEFAULT_SIDEBAR_WIDTH_PX : 0), afterA.top, afterA.width, afterA.height);
+    cardB.getBoundingClientRect = () =>
+      makeRect(afterB.left + (mainAnimStarted ? -DEFAULT_SIDEBAR_WIDTH_PX : 0), afterB.top, afterB.width, afterB.height);
+
+    const prevA = makeRect(720, 100, 120, 180);
+    const prevB = makeRect(980, 100, 128, 192);
+    const prevRects = new Map<string, DOMRect>([
+      ["b:b1", prevA],
+      ["b:b2", prevB],
+    ]);
+
+    const { anims } = installAnimateMock(app, 777.5, (el) => {
+      if (el === main) mainAnimStarted = true;
+    });
     const controller = new SidebarMotionController();
+    const settledCalls: string[] = [];
 
     try {
       controller.animateToggle(
         true,
-        { sidebar, main, toggleBtn, scrollContainer: main, isDrawer: false },
+        {
+          sidebar,
+          main,
+          toggleBtn,
+          scrollContainer: scroller,
+          isDrawer: false,
+          onSettled: () => {
+            // data-sidebar-animating must already be cleaned up BEFORE onSettled fires!
+            expect(main.dataset.sidebarAnimating).toBeUndefined();
+            settledCalls.push("open");
+          },
+        },
         prevRects,
       );
 
       // All WAAPI tracks share the exact same timeline anchor
-      expect(anims.length).toBeGreaterThanOrEqual(7);
+      expect(anims.length).toBeGreaterThanOrEqual(8);
       expect(anims.every((a) => a.startTime === 777.5)).toBe(true);
 
-      // Sidebar has left-anchored elastic scaleX(0.94 -> >1.01 -> 1) and never detaches left edge (>0)
-      const sidebarAnim = anims.find((a) => a.target === sidebar);
-      const mainAnim = anims.find((a) => a.target === main);
+      // Virtualizer guard active during docked animation
+      expect(main.dataset.sidebarAnimating).toBe("true");
+      expect(scroller.closest('[data-sidebar-animating="true"]')).toBe(main);
+
+      // Right-edge clip compensation applied during docked OPEN
+      expect(main.style.marginRight).toBe(`-${DEFAULT_SIDEBAR_WIDTH_PX.toFixed(2)}px`);
+      expect(scroller.style.boxSizing).toBe("border-box");
+      expect(scroller.style.paddingRight).toBe(`${(20 + DEFAULT_SIDEBAR_WIDTH_PX).toFixed(2)}px`);
+      expect(headZen.style.boxSizing).toBe("border-box");
+      expect(headZen.style.paddingRight).toBe(`${(16 + DEFAULT_SIDEBAR_WIDTH_PX).toFixed(2)}px`);
+
+      // Sidebar and main move with pure translate3d (zero scaleX squish, zero overshoot bounce, strict flush seam)
+      const sidebarAnim = anims.find((a) => a.target === sidebar)!;
+      const mainAnim = anims.find((a) => a.target === main)!;
       expect(sidebarAnim).toBeDefined();
       expect(mainAnim).toBeDefined();
-      expect(sidebar.style.transformOrigin).toBe("left center");
+      expect(sidebarAnim.options).toEqual({ duration: SIDEBAR_OPEN_SPRING.durationMs, easing: "linear" });
       expect(sidebar.style.willChange).toBe("transform");
       expect(main.style.willChange).toBe("transform");
 
-      const firstSidebar = parseTransformValues(String(sidebarAnim!.frames[0].transform));
-      expect(firstSidebar.sx).toBeCloseTo(0.94, 2);
-
-      let maxSx = 0;
-      let maxMainTx = -Infinity;
-      for (let i = 0; i < sidebarAnim!.frames.length; i++) {
-        const s = parseTransformValues(String(sidebarAnim!.frames[i].transform));
-        const m = parseTransformValues(String(mainAnim!.frames[i].transform));
-        maxSx = Math.max(maxSx, s.sx);
-        maxMainTx = Math.max(maxMainTx, m.tx);
-        // Left edge never exposes a bezel gap
+      let prevSeam = -Infinity;
+      for (let i = 0; i < sidebarAnim.frames.length; i++) {
+        const sStr = String(sidebarAnim.frames[i].transform);
+        expect(sStr).not.toContain("scaleX");
+        const s = parseTransformValues(sStr);
+        const m = parseTransformValues(String(mainAnim.frames[i].transform));
+        // Left edge never detaches > 0, no overshoot > 0 on main
         expect(s.tx).toBeLessThanOrEqual(0.01);
-        // Right edge of sidebar meets left edge of main flush at every single frame
-        const sidebarRight = s.tx + DEFAULT_SIDEBAR_WIDTH_PX * s.sx;
+        expect(m.tx).toBeLessThanOrEqual(0.01);
+        const sidebarRight = s.tx + DEFAULT_SIDEBAR_WIDTH_PX;
         const mainLeft = DEFAULT_SIDEBAR_WIDTH_PX + m.tx;
-        expect(Math.abs(sidebarRight - mainLeft)).toBeLessThan(0.15);
+        expect(Math.abs(sidebarRight - mainLeft)).toBeLessThan(0.05);
+        // Strictly monotonic seam progression
+        expect(sidebarRight).toBeGreaterThanOrEqual(prevSeam - 0.01);
+        prevSeam = sidebarRight;
       }
-      expect(maxSx).toBeGreaterThan(1.01);
-      expect(maxMainTx).toBeGreaterThan(1);
 
       // Sidebar items stagger by 12ms
       const itemAnims = items.map((el) => anims.find((a) => a.target === el));
@@ -315,41 +391,96 @@ describe("SidebarMotionController", () => {
         SIDEBAR_ITEM_STAGGER_MS * 3,
       ]);
 
-      // Card FLIP compensates for main's inherited -184px start transform so visual start matches prevRect
-      const cardAnim = anims.find((a) => a.target === card);
-      expect(cardAnim).toBeDefined();
-      const cardStart = String(cardAnim!.frames[0].transform);
-      expect(cardStart).toContain("700.00px");
-      expect(cardStart).toContain("-240.00px");
+      // Card A FLIP: driven along the EXACT SAME sampled curve as main, zero frame-0 jump, strictly monotonic
+      const cardAAnim = anims.find((a) => a.target === cardA)!;
+      expect(cardAAnim).toBeDefined();
+      expect(cardAAnim.options).toEqual({ duration: SIDEBAR_OPEN_SPRING.durationMs, easing: "linear" });
+      expect(cardAAnim.frames.length).toBe(mainAnim.frames.length);
+      expect(cardA.style.transformOrigin).toBe("");
 
-      // Settling clears will-change and temporary transform-origin cleanly
+      let prevVisualLeftA = Infinity;
+      let prevVisualTopA = -Infinity;
+      for (let i = 0; i < cardAAnim.frames.length; i++) {
+        const p = DEFAULT_OPEN_CURVE[i];
+        const m = parseTransformValues(String(mainAnim.frames[i].transform));
+        const c = parseTransformValues(String(cardAAnim.frames[i].transform));
+        const visualLeft = afterA.left + m.tx + c.tx;
+        const visualTop = afterA.top + c.ty;
+        const expectedLeft = prevA.left + (afterA.left - prevA.left) * p;
+        const expectedTop = prevA.top + (afterA.top - prevA.top) * p;
+        expect(Math.abs(visualLeft - expectedLeft)).toBeLessThan(0.05);
+        expect(Math.abs(visualTop - expectedTop)).toBeLessThan(0.05);
+        // Strictly monotonic toward target (left decreases 720 -> 204, top increases 100 -> 340)
+        expect(visualLeft).toBeLessThanOrEqual(prevVisualLeftA + 0.02);
+        expect(visualTop).toBeGreaterThanOrEqual(prevVisualTopA - 0.02);
+        prevVisualLeftA = visualLeft;
+        prevVisualTopA = visualTop;
+      }
+
+      // Card B FLIP: also interpolates scale(sx, sy) with transform-origin: top left along the exact same curve
+      const cardBAnim = anims.find((a) => a.target === cardB)!;
+      expect(cardBAnim).toBeDefined();
+      expect(cardB.style.transformOrigin).toBe("top left");
+      const cardBStart = parseTransformValues(String(cardBAnim.frames[0].transform));
+      expect(afterB.width * cardBStart.sx).toBeCloseTo(prevB.width, 1);
+      expect(afterB.height * cardBStart.sy).toBeCloseTo(prevB.height, 1);
+      const cardBEnd = parseTransformValues(String(cardBAnim.frames[cardBAnim.frames.length - 1].transform));
+      expect(cardBEnd).toEqual({ tx: 0, ty: 0, sx: 1, sy: 1 });
+
+      // Settling restores all temporary styles, clears data-sidebar-animating, marks warmed, and invokes onSettled
       for (const a of anims) a.finish();
       await new Promise((r) => setTimeout(r, 0));
+      expect(controller.isWarmed).toBe(true);
+      expect(settledCalls).toEqual(["open"]);
+      expect(main.dataset.sidebarAnimating).toBeUndefined();
+      expect(main.style.marginRight).toBe("");
+      expect(scroller.style.paddingRight).toBe("");
+      expect(scroller.style.boxSizing).toBe("");
+      expect(headZen.style.paddingRight).toBe("");
+      expect(headZen.style.boxSizing).toBe("");
       expect(sidebar.style.willChange).toBe("");
       expect(main.style.willChange).toBe("");
-      expect(sidebar.style.transformOrigin).toBe("");
+      expect(cardB.style.transformOrigin).toBe("");
 
-      // Closing in docked mode keeps flush seam and cleans temporary exit styles on settle
+      // Closing in docked mode: NO right-edge compensation, flush seam, monotonic close, virtualizer guard + onSettled
       anims.length = 0;
       setRect(sidebar, 0, 0, 0, 800);
       setRect(main, 0, 0, 1280, 800);
-      controller.animateToggle(false, { sidebar, main, toggleBtn, isDrawer: false });
+      controller.animateToggle(false, {
+        sidebar,
+        main,
+        toggleBtn,
+        scrollContainer: scroller,
+        isDrawer: false,
+        onSettled: () => settledCalls.push("close"),
+      });
       expect(anims.every((a) => a.startTime === 777.5)).toBe(true);
-      const closeSidebarAnim = anims.find((a) => a.target === sidebar);
-      const closeMainAnim = anims.find((a) => a.target === main);
+      expect(main.dataset.sidebarAnimating).toBe("true");
+      expect(main.style.marginRight).toBe("");
+      expect(scroller.style.paddingRight).toBe("");
+      expect(headZen.style.paddingRight).toBe("");
+
+      const closeSidebarAnim = anims.find((a) => a.target === sidebar)!;
+      const closeMainAnim = anims.find((a) => a.target === main)!;
       expect(closeSidebarAnim).toBeDefined();
       expect(closeMainAnim).toBeDefined();
       expect(sidebar.style.position).toBe("absolute");
       expect(sidebar.style.pointerEvents).toBe("none");
-      for (let i = 0; i < closeSidebarAnim!.frames.length; i++) {
-        const s = parseTransformValues(String(closeSidebarAnim!.frames[i].transform));
-        const m = parseTransformValues(String(closeMainAnim!.frames[i].transform));
+
+      let prevCloseSeam = Infinity;
+      for (let i = 0; i < closeSidebarAnim.frames.length; i++) {
+        const s = parseTransformValues(String(closeSidebarAnim.frames[i].transform));
+        const m = parseTransformValues(String(closeMainAnim.frames[i].transform));
         const sidebarRight = s.tx + DEFAULT_SIDEBAR_WIDTH_PX;
-        expect(Math.abs(sidebarRight - m.tx)).toBeLessThan(0.15);
+        expect(Math.abs(sidebarRight - m.tx)).toBeLessThan(0.05);
+        expect(sidebarRight).toBeLessThanOrEqual(prevCloseSeam + 0.01);
+        prevCloseSeam = sidebarRight;
       }
 
       for (const a of anims) a.finish();
       await new Promise((r) => setTimeout(r, 0));
+      expect(settledCalls).toEqual(["open", "close"]);
+      expect(main.dataset.sidebarAnimating).toBeUndefined();
       expect(sidebar.style.willChange).toBe("");
       expect(sidebar.style.position).toBe("");
       expect(sidebar.style.pointerEvents).toBe("");
@@ -359,7 +490,68 @@ describe("SidebarMotionController", () => {
     }
   });
 
-  it("animates narrow tablet drawer mode without touching main", async () => {
+  it("gates shelfVirtualizer geometry measurements while data-sidebar-animating is active", () => {
+    const { document, app } = createDomEnv({
+      computedStyle: (el) => {
+        if (el.className.includes("shelf-book-grid")) {
+          return { gridTemplateColumns: "120px 120px", rowGap: "16px", zoom: "1" };
+        }
+        return { zoom: "1", transform: "none" };
+      },
+    });
+
+    const main = document.createElement("div");
+    main.className = "shelf-main-column";
+    const container = document.createElement("div");
+    container.className = "shelf-view";
+
+    // Grid DOM
+    const prefix = document.createElement("div");
+    prefix.className = "shelf-book-prefix";
+    const grid = document.createElement("div");
+    grid.className = "shelf-book-grid";
+    const card = document.createElement("div");
+    card.className = "shelf-card";
+    grid.appendChild(card);
+    prefix.appendChild(grid);
+
+    // List DOM
+    const table = document.createElement("table");
+    const tbody = document.createElement("tbody");
+    const startRow = document.createElement("tr");
+    startRow.className = "shelf-table-book-start";
+    const bookRow = document.createElement("tr");
+    bookRow.className = "shelf-table-row";
+    tbody.append(startRow, bookRow);
+    table.appendChild(tbody);
+
+    container.append(prefix, table);
+    main.appendChild(container);
+    app.appendChild(main);
+
+    Object.defineProperty(container, "scrollTop", { value: 0, configurable: true });
+    setRect(container, 0, 0, 1000, 800);
+    setRect(prefix, 0, 40, 1000, 400);
+    setRect(card, 0, 40, 120, 180);
+    setRect(startRow, 0, 40, 1000, 1);
+    setRect(bookRow, 0, 40, 1000, 60);
+
+    // Normal measurement succeeds
+    expect(measureShelfGridGeometry(container)).not.toBeNull();
+    expect(measureShelfListGeometry(container)).not.toBeNull();
+
+    // While sidebar is animating, both skip cleanly (returning null so virtualizer preserves geometryRef.current)
+    main.dataset.sidebarAnimating = "true";
+    expect(measureShelfGridGeometry(container)).toBeNull();
+    expect(measureShelfListGeometry(container)).toBeNull();
+
+    // After cleanup, measurement resumes immediately
+    delete main.dataset.sidebarAnimating;
+    expect(measureShelfGridGeometry(container)).not.toBeNull();
+    expect(measureShelfListGeometry(container)).not.toBeNull();
+  });
+
+  it("animates narrow tablet drawer mode without touching main or setting sidebarAnimating", () => {
     const { document, app } = createDomEnv({ innerWidth: 768, innerHeight: 1024 });
     const sidebar = document.createElement("aside");
     const main = document.createElement("div");
@@ -375,12 +567,14 @@ describe("SidebarMotionController", () => {
       expect(anims.some((a) => a.target === sidebar)).toBe(true);
       expect(anims.some((a) => a.target === scrim)).toBe(true);
       expect(anims.some((a) => a.target === main)).toBe(false);
+      expect(main.dataset.sidebarAnimating).toBeUndefined();
+      expect(main.style.marginRight).toBe("");
     } finally {
       controller.dispose();
     }
   });
 
-  it("handles rapid mid-flight interruptions using DOMMatrixReadOnly without throwing or jumping", () => {
+  it("handles rapid mid-flight interruptions using DOMMatrixReadOnly without throwing or jumping", async () => {
     let mainComputedTransform = "none";
     const { document, app } = createDomEnv({
       computedStyle: (el) => (el.className === "shelf-main-column" ? { transform: mainComputedTransform } : {}),
@@ -409,10 +603,11 @@ describe("SidebarMotionController", () => {
 
     const { anims } = installAnimateMock(app, 250);
     const controller = new SidebarMotionController();
+    const settled = vi.fn();
 
     try {
       // Open starts
-      controller.animateToggle(true, { sidebar, main, isDrawer: false });
+      controller.animateToggle(true, { sidebar, main, isDrawer: false, onSettled: settled });
       const openBatch = [...anims];
       expect(openBatch.length).toBeGreaterThan(0);
 
@@ -426,6 +621,8 @@ describe("SidebarMotionController", () => {
       }).not.toThrow();
 
       expect(openBatch.every((a) => a.cancelled)).toBe(true);
+      // Interrupted runs suppress onSettled so spam clicks don't trigger mid-flight virtualizer remeasures
+      expect(settled).toHaveBeenCalledTimes(0);
       const closeMainAnim = anims.find((a) => a.target === main);
       expect(closeMainAnim).toBeDefined();
       const firstCloseMain = parseTransformValues(String(closeMainAnim!.frames[0].transform));
@@ -435,7 +632,7 @@ describe("SidebarMotionController", () => {
       mainComputedTransform = "matrix(1, 0, 0, 1, 46, 0)";
       anims.length = 0;
       expect(() => {
-        controller.animateToggle(true, { sidebar, main, isDrawer: false });
+        controller.animateToggle(true, { sidebar, main, isDrawer: false, onSettled: settled });
       }).not.toThrow();
 
       const reopenMainAnim = anims.find((a) => a.target === main);
@@ -443,6 +640,11 @@ describe("SidebarMotionController", () => {
       const firstReopenMain = parseTransformValues(String(reopenMainAnim!.frames[0].transform));
       // New open layout has main at 184px, so visual 46px => mainTx = 46 - 184 = -138px
       expect(firstReopenMain.tx).toBeCloseTo(-138, 1);
+
+      // Final interrupting animation calls onSettled once upon natural completion
+      for (const a of anims) a.finish();
+      await new Promise((r) => setTimeout(r, 0));
+      expect(settled).toHaveBeenCalledTimes(1);
     } finally {
       controller.dispose();
     }
@@ -467,33 +669,25 @@ describe("SidebarMotionController", () => {
       expect(anims).toHaveLength(0);
       expect(sidebar.style.willChange).toBe("");
       expect(main.style.willChange).toBe("");
+      expect(main.dataset.sidebarAnimating).toBeUndefined();
     } finally {
       delete document.documentElement.dataset.motion;
       controller.dispose();
     }
   });
 
-  it("runs idle GPU warmup once and supports left-edge swipe open/close", async () => {
-    vi.useFakeTimers();
+  it("supports left-edge swipe open/close in drawer mode", () => {
     const { window, document, app } = createDomEnv({ innerWidth: 768, innerHeight: 1024 });
     const sidebar = document.createElement("aside");
-    const item = document.createElement("div");
-    item.setAttribute("data-sidebar-item", "");
-    sidebar.appendChild(item);
     const scrim = document.createElement("div");
     app.append(sidebar, scrim);
     setRect(app, 0, 0, 768, 1024);
     setRect(sidebar, 0, 0, 184, 1024);
 
-    const { anims } = installAnimateMock(app);
+    installAnimateMock(app);
     const controller = new SidebarMotionController();
 
     try {
-      controller.warmup(sidebar);
-      await vi.advanceTimersByTimeAsync(120);
-      expect(anims.some((a) => a.target === sidebar)).toBe(true);
-      expect(anims.some((a) => a.target === item)).toBe(true);
-
       let isOpen = false;
       const calls: boolean[] = [];
       const detach = controller.attachEdgeSwipe(app, {
@@ -542,12 +736,10 @@ describe("SidebarMotionController", () => {
       detach();
     } finally {
       controller.dispose();
-      vi.useRealTimers();
     }
   });
 
-  it("warms display:none sidebar offscreen along with main, scrim, and active bar, then restores inline styles cleanly", async () => {
-    vi.useFakeTimers();
+  it("performs real on-screen GPU paint prewarm (opacity 0.001, 150ms hold) for collapsed sidebar, up to 12 items, active bar, main, scrim, and up to 32 visible cards", async () => {
     const { document, app } = createDomEnv({
       innerWidth: 1280,
       innerHeight: 800,
@@ -567,12 +759,37 @@ describe("SidebarMotionController", () => {
     const activeBar = document.createElement("span");
     activeBar.className = "shelf-sidebar-active-bar";
     activeBar.style.transform = "translate3d(0px, 42.00px, 0px) scaleY(20.000)";
-    const item = document.createElement("div");
-    item.setAttribute("data-sidebar-item", "");
-    sidebar.append(activeBar, item);
+    sidebar.appendChild(activeBar);
+
+    const sidebarItems: HTMLElement[] = [];
+    for (let i = 0; i < 16; i++) {
+      const item = document.createElement("div");
+      item.setAttribute("data-sidebar-item", "");
+      sidebar.appendChild(item);
+      sidebarItems.push(item);
+    }
 
     const main = document.createElement("div");
     main.className = "shelf-main-column";
+    const scroller = document.createElement("div");
+    scroller.className = "shelf-view";
+    setRect(scroller, 0, 0, 1280, 800);
+
+    // 40 visible .shelf-card nodes + 1 offscreen .shelf-card node => must warm exactly 32 visible cards
+    const visibleCards: HTMLElement[] = [];
+    for (let i = 0; i < 40; i++) {
+      const card = document.createElement("div");
+      card.className = "shelf-card";
+      setRect(card, 20 + (i % 8) * 140, 20 + Math.floor(i / 8) * 120, 120, 160);
+      scroller.appendChild(card);
+      visibleCards.push(card);
+    }
+    const offscreenCard = document.createElement("div");
+    offscreenCard.className = "shelf-card";
+    setRect(offscreenCard, 20, 1200, 120, 160);
+    scroller.appendChild(offscreenCard);
+
+    main.appendChild(scroller);
     const scrim = document.createElement("div");
     scrim.className = "shelf-sidebar-scrim";
     app.append(sidebar, main, scrim);
@@ -581,43 +798,66 @@ describe("SidebarMotionController", () => {
     const controller = new SidebarMotionController();
 
     try {
-      controller.warmup(sidebar, main, scrim);
-      await vi.advanceTimersByTimeAsync(120);
+      // Executes promptly/synchronously without nested requestIdleCallback delay
+      controller.warmup(sidebar, main, scrim, scroller);
 
-      // While 16ms warmup is running on a display:none sidebar, temporary offscreen styles are applied
-      expect(sidebar.style.visibility).toBe("hidden");
+      // Not marked warmed until warmup actually finishes
+      expect(controller.isWarmed).toBe(false);
+
+      // Collapsed sidebar is primed ON-SCREEN at opacity 0.001 so Blink/WebView2 really rasterizes it
       expect(sidebar.style.position).toBe("fixed");
-      expect(sidebar.style.left).toBe("-9999px");
+      expect(sidebar.style.top).toBe("0px");
+      expect(sidebar.style.bottom).toBe("0px");
+      expect(sidebar.style.left).toBe("0px");
+      expect(sidebar.style.width).toBe(`${DEFAULT_SIDEBAR_WIDTH_PX}px`);
       expect(sidebar.style.display).toBe("flex");
+      expect(sidebar.style.visibility).toBe("visible");
+      expect(sidebar.style.opacity).toBe("0.001");
       expect(sidebar.style.pointerEvents).toBe("none");
+      expect(sidebar.style.zIndex).toBe("var(--z-ui-warmup, 400)");
 
-      // Sidebar, items, active bar, main, and scrim are all warmed
+      // Hold duration is 150ms across all warmup animations
+      expect(SIDEBAR_WARMUP_HOLD_MS).toBe(150);
+      expect(anims.every((a) => a.options?.duration === 150)).toBe(true);
+
+      // Targets warmed: sidebar, up to 12 items, activeBar, main, scrim, and 32 visible cards (not offscreenCard)
       expect(anims.some((a) => a.target === sidebar)).toBe(true);
-      expect(anims.some((a) => a.target === item)).toBe(true);
+      expect(anims.filter((a) => sidebarItems.includes(a.target as HTMLElement))).toHaveLength(12);
       expect(anims.some((a) => a.target === activeBar)).toBe(true);
       expect(anims.some((a) => a.target === main)).toBe(true);
       expect(anims.some((a) => a.target === scrim)).toBe(true);
+      expect(anims.filter((a) => visibleCards.includes(a.target as HTMLElement))).toHaveLength(32);
+      expect(anims.some((a) => a.target === offscreenCard)).toBe(false);
 
-      // Active bar warmup preserves its existing Y offset (no jump to 0)
+      // Active bar warmup preserves its existing Y offset
       const barWarm = anims.find((a) => a.target === activeBar)!;
       expect(String(barWarm.frames[1].transform)).toBe("translate3d(0px, 42.00px, 0px) scaleY(20.000)");
 
-      // Settling warmup restores all temporary inline styles immediately
+      // Completing warmup restores all temporary inline styles and marks isWarmed = true
       for (const a of anims) a.finish();
-      await vi.advanceTimersByTimeAsync(0);
-      expect(sidebar.style.visibility).toBe("");
+      await new Promise((r) => setTimeout(r, 0));
+      expect(controller.isWarmed).toBe(true);
       expect(sidebar.style.position).toBe("");
+      expect(sidebar.style.top).toBe("");
+      expect(sidebar.style.bottom).toBe("");
       expect(sidebar.style.left).toBe("");
+      expect(sidebar.style.width).toBe("");
       expect(sidebar.style.display).toBe("");
+      expect(sidebar.style.visibility).toBe("");
+      expect(sidebar.style.opacity).toBe("");
       expect(sidebar.style.pointerEvents).toBe("");
+      expect(sidebar.style.zIndex).toBe("");
+
+      // Calling warmup again after completion is a no-op
+      anims.length = 0;
+      controller.warmup(sidebar, main, scrim, scroller);
+      expect(anims).toHaveLength(0);
     } finally {
       controller.dispose();
-      vi.useRealTimers();
     }
   });
 
-  it("cancels in-flight offscreen warmup and restores inline styles immediately if user toggles mid-warmup", async () => {
-    vi.useFakeTimers();
+  it("cancels in-flight warmup cleanly without marking warmed so retry works, and restores styles immediately on user toggle", async () => {
     const { document, app } = createDomEnv({
       computedStyle: (el) => (el.className.includes("is-collapsed") ? { display: "none" } : {}),
     });
@@ -633,23 +873,38 @@ describe("SidebarMotionController", () => {
     const controller = new SidebarMotionController();
 
     try {
+      // Case 1: Early cancel (e.g. idle gate yield) leaves isWarmed === false so retry succeeds later
       controller.warmup(sidebar, main);
-      await vi.advanceTimersByTimeAsync(120);
-      const warmBatch = [...anims];
-      expect(warmBatch.length).toBeGreaterThanOrEqual(2);
-      expect(sidebar.style.left).toBe("-9999px");
+      const firstBatch = [...anims];
+      expect(firstBatch.length).toBeGreaterThanOrEqual(2);
+      expect(sidebar.style.opacity).toBe("0.001");
 
-      // User clicks toggle while warmup is still active
+      expect(controller.cancelWarmup()).toBe(true);
+      expect(firstBatch.every((a) => a.cancelled)).toBe(true);
+      expect(sidebar.style.opacity).toBe("");
+      expect(sidebar.style.position).toBe("");
+      await new Promise((r) => setTimeout(r, 0));
+      expect(controller.isWarmed).toBe(false);
+
+      // Retry starts a fresh warmup batch
+      anims.length = 0;
+      controller.warmup(sidebar, main);
+      const secondBatch = [...anims];
+      expect(secondBatch.length).toBeGreaterThanOrEqual(2);
+      expect(sidebar.style.opacity).toBe("0.001");
+
+      // Case 2: User clicks toggle while warmup is in-flight -> cancels warmup and restores styles immediately
       sidebar.className = "shelf-sidebar";
       controller.animateToggle(true, { sidebar, main, isDrawer: false });
 
-      expect(warmBatch.every((a) => a.cancelled)).toBe(true);
+      expect(secondBatch.every((a) => a.cancelled)).toBe(true);
+      expect(sidebar.style.opacity).toBe("");
       expect(sidebar.style.left).toBe("");
       expect(sidebar.style.visibility).toBe("");
       expect(sidebar.style.position).toBe("");
+      expect(sidebar.style.zIndex).toBe("");
     } finally {
       controller.dispose();
-      vi.useRealTimers();
     }
   });
 });

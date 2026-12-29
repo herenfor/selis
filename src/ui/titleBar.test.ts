@@ -446,6 +446,45 @@ describe("CSD TitleBar 组件与样式契约（Zen UI Packet A）", () => {
     expect(shelfCss).toMatch(/\.shelf-head-zen\s*\{[^}]*flex:\s*0 0 auto;[^}]*position:\s*relative;/);
   });
 
+  it("PC 融合书架顶栏在所有主题下统一哑光底色、强调色主按钮、悬停对比度与暗色阴影契约", async () => {
+    const { readFile } = await import("node:fs/promises");
+    const titleBarCss = await readFile(new URL("./titleBar.css", import.meta.url), "utf8");
+    const shelfCss = readShelfCss();
+
+    // 1. PC 融合顶栏与左侧栏共用 3.2% 哑光底色，3D 空间书架时回落为 var(--bg)
+    expect(titleBarCss).toMatch(
+      /\.titlebar-shelf:has\(#selis-shelf-titlebar-host:not\(:empty\)\)\s*\{[^}]*background:\s*color-mix\(in srgb,\s*var\(--fg\)\s*3\.2%,\s*var\(--bg\)\);/,
+    );
+    expect(titleBarCss).toMatch(
+      /\.app:has\(\.spatial-viewport\)\s+\.titlebar-shelf:has\(#selis-shelf-titlebar-host:not\(:empty\)\)\s*\{\s*background:\s*var\(--bg\);/,
+    );
+
+    // 2. 主导入按钮与搜索激活态跟随当前主题 --accent / --accent-foreground，深灰主题悬停向深底微压保对比度
+    expect(shelfCss).toMatch(/--shelf-ink-bg:\s*var\(--accent\);/);
+    expect(shelfCss).toMatch(/--shelf-ink-fg:\s*var\(--accent-foreground,\s*#ffffff\);/);
+    expect(shelfCss).toMatch(
+      /\.shelf-btn-primary:hover:not\(:disabled\)\s*\{\s*background:\s*color-mix\(in srgb,\s*var\(--accent\)\s*88%,\s*var\(--fg\)\);/,
+    );
+    expect(shelfCss).toMatch(
+      /:root:not\(\[data-ext-theme\]\)\s+\[data-theme="gray"\]\s+\.shelf-btn-primary:hover:not\(:disabled\)\s*\{\s*background:\s*color-mix\(in srgb,\s*var\(--accent\)\s*86%,\s*var\(--bg\)\);/,
+    );
+    expect(shelfCss).toMatch(
+      /\.shelf-titlebar-search-btn\.is-active\s*\{[^}]*background:\s*color-mix\(in srgb,\s*var\(--accent\)\s*12%,\s*transparent\);[^}]*color:\s*var\(--accent\);/,
+    );
+    expect(shelfCss).toMatch(
+      /\.shelf-titlebar-search-btn\.is-active:hover:not\(:disabled\)\s*\{[^}]*background:\s*color-mix\(in srgb,\s*var\(--accent\)\s*18%,\s*transparent\);[^}]*color:\s*var\(--accent\);/,
+    );
+
+    // 3. 顶栏宿主使用透明叠加态以在 3.2% 哑光底与壁纸半透态上保持清晰对比
+    expect(shelfCss).toMatch(
+      /\.titlebar-shelf-host\s*\{[^}]*--shelf-paper-tint:\s*color-mix\(in srgb,\s*var\(--fg\)\s*6\.5%,\s*transparent\);[^}]*--shelf-paper-active:\s*color-mix\(in srgb,\s*var\(--fg\)\s*11%,\s*transparent\);/,
+    );
+
+    // 4. 暗色投影规则覆盖自定义暗色主题 ([data-tone="dark"]) 与社区暗色扩展主题 ([data-ext-theme-scheme="dark"])
+    expect(shelfCss).toContain('[data-tone="dark"] :is(.shelf-shell, .titlebar-shelf-host)');
+    expect(shelfCss).toContain('[data-ext-theme-scheme="dark"] :is(.shelf-shell, .titlebar-shelf-host)');
+  });
+
   it("PC 原生模式下 ShelfTopHeader 通过 Portal 融合进 TitleBar，展开搜索用极简短词且支持批选与返回重挂", async () => {
     const dom = createReactDomHarness();
     (dom.window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};

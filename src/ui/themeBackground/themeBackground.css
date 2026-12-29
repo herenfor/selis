@@ -24,6 +24,7 @@
   overflow: hidden;
 }
 
+.shelf-stack[data-shelf-bg-media="true"] > .shelf-shell,
 .shelf-stack[data-shelf-bg-media="true"] > .shelf-view,
 .shelf-stack[data-shelf-bg-media="true"] > .shelf-error {
   position: relative;
@@ -36,10 +37,14 @@
   z-index: 0;
 }
 
-/* Match viewport-anchored `.app > .theme-bg-layer` coordinates across desktop's 38px titlebar
-   so handoff after the return animation has 0px vertical shift. */
+/* Match viewport-anchored `.app > .theme-bg-layer` coordinates across desktop's titlebar
+   (38px reader / 40px integrated shelf) so handoff after the return animation has 0px vertical shift. */
 .app:has(> .titlebar:not(.is-mobile-compact)) .shelf-stack[data-shelf-bg-media="true"] > .theme-bg-layer.is-inline {
   top: -38px;
+}
+
+.app:has(> .titlebar-shelf #selis-shelf-titlebar-host:not(:empty)) .shelf-stack[data-shelf-bg-media="true"] > .theme-bg-layer.is-inline {
+  top: -40px;
 }
 
 .theme-bg-preload-img {
@@ -73,6 +78,16 @@
 .shelf-stack[data-shelf-bg-media="true"] .shelf-view:not(.view-spatial) .shelf-content,
 .shelf-stack[data-shelf-bg-media="true"] .shelf-view:not(.view-spatial) .shelf-zen-scroll {
   background: transparent !important;
+}
+
+.app[data-shelf-bg-media="true"]:not(:has(.spatial-viewport)) .titlebar-shelf,
+.app[data-shelf-bg-media="true"]:not(:has(.spatial-viewport)) .titlebar-shelf:has(#selis-shelf-titlebar-host:not(:empty)) {
+  background: color-mix(in srgb, var(--fg) 3.2%, color-mix(in srgb, var(--bg) 84%, transparent));
+}
+
+.app[data-shelf-bg-media="true"]:not(:has(.spatial-viewport)) .shelf-sidebar:not(.is-drawer),
+.shelf-stack[data-shelf-bg-media="true"]:not(:has(.spatial-viewport)) .shelf-sidebar:not(.is-drawer) {
+  background: color-mix(in srgb, var(--fg) 3.2%, color-mix(in srgb, var(--bg) 86%, transparent));
 }
 
 .app[data-shelf-bg-media="true"] .shelf-view:not(.view-spatial) .shelf-head-zen,

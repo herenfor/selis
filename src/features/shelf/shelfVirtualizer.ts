@@ -73,8 +73,13 @@ function isShelfLevelAnimating(container: HTMLElement, anchor: Element | null): 
   return hasActiveTransform(container, levelPage);
 }
 
+function isSidebarAnimating(container: HTMLElement): boolean {
+  return Boolean(typeof container.closest === "function" && container.closest('[data-sidebar-animating="true"]'));
+}
+
 /** 读取书籍 grid 的真实列数/行步长，以及书籍占位容器的稳定内容起点。 */
 export function measureShelfGridGeometry(container: HTMLElement): ShelfGridGeometry | null {
+  if (isSidebarAnimating(container)) return null;
   const anchor = container.querySelector<HTMLElement>(".shelf-book-prefix");
   if (!anchor) return null;
   if (isShelfLevelAnimating(container, anchor)) return null;
@@ -112,6 +117,7 @@ export function measureShelfGridGeometry(container: HTMLElement): ShelfGridGeome
  * 虚拟 topPadding 高度，所以虚拟化后重测不会累计偏移。
  */
 export function measureShelfListGeometry(container: HTMLElement): ShelfGridGeometry | null {
+  if (isSidebarAnimating(container)) return null;
   const start = container.querySelector<HTMLElement>(".shelf-table-book-start");
   if (!start) return null;
   if (isShelfLevelAnimating(container, start)) return null;
@@ -292,8 +298,9 @@ export function useShelfVirtualizer(
         observedAnchorRef.current = container.querySelector(anchorSelector);
 
         const next = measureGeometry(container);
-        // 若当前因层级切换动效正在变换而跳过测量，保留既有有效几何直至动画结束触发 remeasure()。
-        const effective = next ?? (isShelfLevelAnimating(container, observedAnchorRef.current) ? geometryRef.current : null);
+        // 若当前因层级切换或侧边栏折叠动效正在变换而跳过测量，保留既有有效几何直至动画结束触发 remeasure()。
+        const skipActive = isSidebarAnimating(container) || isShelfLevelAnimating(container, observedAnchorRef.current);
+        const effective = next ?? (skipActive ? geometryRef.current : null);
         geometryRef.current = effective;
         setGridGeometry((previous) => (effective && previous && sameShelfGridGeometry(previous, effective) ? previous : effective));
 

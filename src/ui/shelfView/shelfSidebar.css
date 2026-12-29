@@ -9,6 +9,7 @@
   height: 100%;
   min-height: 0;
   box-sizing: border-box;
+  contain: layout style;
   background: color-mix(in srgb, var(--fg) 3.2%, var(--bg));
   color: var(--fg);
   border-right: 1px solid color-mix(in srgb, var(--fg) 8%, transparent);

@@ -134,23 +134,6 @@ export function ShelfView(props: ShelfViewProps) {
     setSidebarOpenAnimated(false);
   }, [setSidebarOpenAnimated]);
 
-  useLayoutEffect(() => {
-    const pending = pendingSidebarAnimRef.current;
-    if (!pending || compact) return;
-    pendingSidebarAnimRef.current = null;
-    sidebarMotion.animateToggle(
-      pending.opening,
-      {
-        sidebar: sidebarRef.current,
-        main: mainColumnRef.current ?? shelfViewRef.current,
-        toggleBtn: sidebarToggleRef.current,
-        scrim: scrimRef.current,
-        scrollContainer: shelfViewRef.current,
-        isDrawer,
-      },
-      pending.prevRects,
-    );
-  }, [sidebarOpen, isDrawer, compact, sidebarMotion]);
   useEffect(() => {
     sidebarMotion.revive();
     return () => sidebarMotion.dispose();
@@ -190,6 +173,24 @@ export function ShelfView(props: ShelfViewProps) {
   const virtualizer = useShelfVirtualizer(shelfViewRef, spatial ? 0 : data.gridFolderCount + data.items.length,
     viewMode === "list" ? "list" : "grid", density, viewMode === "list" ? data.visibleFolders.length : 0, 40,
     `${custom.activeCustomShelfId ?? ""}|${shelfStyle}|${grouping.levelKey}|${grouping.mode}|${statusTab}|${data.deferredQuery}`);
+  useLayoutEffect(() => {
+    const pending = pendingSidebarAnimRef.current;
+    if (!pending || compact) return;
+    pendingSidebarAnimRef.current = null;
+    sidebarMotion.animateToggle(
+      pending.opening,
+      {
+        sidebar: sidebarRef.current,
+        main: mainColumnRef.current ?? shelfViewRef.current,
+        toggleBtn: sidebarToggleRef.current,
+        scrim: scrimRef.current,
+        scrollContainer: shelfViewRef.current,
+        isDrawer,
+        onSettled: virtualizer.remeasure,
+      },
+      pending.prevRects,
+    );
+  }, [sidebarOpen, isDrawer, compact, sidebarMotion, virtualizer.remeasure]);
   const selection = useShelfSelection(data, selectionMode, setSelectionMode);
   const { clearSelection, enterSelection } = selection;
   clearSelectionRef.current = clearSelection;
@@ -443,16 +444,35 @@ export function ShelfView(props: ShelfViewProps) {
     || railMenu || cloudPanelOpen || dialog || custom.customShelfDialog);
   const warmup = useShelfWarmup(shelfViewRef, interactionBusy, blocked, settingsOpen, Boolean(props.touchUi || coarsePointer), entries);
 
-  const sidebarWarmedRef = useRef(false);
   useEffect(() => {
-    if (compact || !warmup.ready || sidebarWarmedRef.current) return;
-    const run = () => {
-      if (sidebarWarmedRef.current) return;
-      sidebarWarmedRef.current = true;
-      sidebarMotion.warmup(sidebarRef.current, mainColumnRef.current ?? shelfViewRef.current, scrimRef.current);
+    if (compact || !warmup.ready || sidebarMotion.isWarmed) return;
+    const schedule = () => {
+      if (sidebarMotion.isWarmed) return;
+      warmup.shelfIdleGate.scheduleWhenIdle(
+        "shelf-sidebar-warmup",
+        () => {
+          if (sidebarMotion.isWarmed) return;
+          sidebarMotion.warmup(
+            sidebarRef.current,
+            mainColumnRef.current ?? shelfViewRef.current,
+            scrimRef.current,
+            shelfViewRef.current,
+          );
+        },
+        { delayMs: 40, busyRetryMs: 120 },
+      );
     };
-    warmup.shelfIdleGate.scheduleWhenIdle("shelf-sidebar-warmup", run, { delayMs: 80, busyRetryMs: 120 });
-    return () => warmup.shelfIdleGate.cancel("shelf-sidebar-warmup");
+    const unsubscribeYield = warmup.shelfIdleGate.subscribeYield(() => {
+      if (sidebarMotion.isWarmed) return;
+      if (sidebarMotion.cancelWarmup()) {
+        schedule();
+      }
+    });
+    schedule();
+    return () => {
+      unsubscribeYield();
+      warmup.shelfIdleGate.cancel("shelf-sidebar-warmup");
+    };
   }, [compact, warmup.ready, warmup.shelfIdleGate, sidebarMotion]);
 
   const isDrawerRef = useRef(isDrawer);

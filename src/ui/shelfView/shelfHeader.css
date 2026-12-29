@@ -7,8 +7,14 @@
   --shelf-paper-border: color-mix(in srgb, var(--fg) 11%, transparent);
   --shelf-paper-hairline: color-mix(in srgb, var(--fg) 7%, transparent);
   --shelf-paper-shadow: 0 12px 30px rgba(24, 20, 14, 0.14), 0 2px 8px rgba(24, 20, 14, 0.06);
-  --shelf-ink-bg: color-mix(in srgb, var(--fg) 92%, var(--bg));
-  --shelf-ink-fg: var(--bg);
+  --shelf-ink-bg: var(--accent);
+  --shelf-ink-fg: var(--accent-foreground, #ffffff);
+}
+
+/* PC 融合标题栏已带 3.2% 哑光主题底色，透明叠加态兼顾全主题对比度与壁纸半透层次。 */
+.titlebar-shelf-host {
+  --shelf-paper-tint: color-mix(in srgb, var(--fg) 6.5%, transparent);
+  --shelf-paper-active: color-mix(in srgb, var(--fg) 11%, transparent);
 }
 
 .shelf-shell {
@@ -29,7 +35,9 @@
 }
 
 [data-theme="dark"] :is(.shelf-shell, .titlebar-shelf-host),
-[data-theme="gray"] :is(.shelf-shell, .titlebar-shelf-host) {
+[data-theme="gray"] :is(.shelf-shell, .titlebar-shelf-host),
+[data-tone="dark"] :is(.shelf-shell, .titlebar-shelf-host),
+[data-ext-theme-scheme="dark"] :is(.shelf-shell, .titlebar-shelf-host) {
   --shelf-paper-shadow: 0 14px 36px rgba(0, 0, 0, 0.44), 0 2px 10px rgba(0, 0, 0, 0.24);
 }
 
@@ -661,7 +669,12 @@
 
 @media (hover: hover) {
   .shelf-btn-primary:hover:not(:disabled) {
-    background: var(--fg);
+    background: color-mix(in srgb, var(--accent) 88%, var(--fg));
+  }
+
+  /* 深灰主题强调色配白字：悬停向深底微压以维持清晰对比度。 */
+  :root:not([data-ext-theme]) [data-theme="gray"] .shelf-btn-primary:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--accent) 86%, var(--bg));
   }
 }
 
@@ -1108,8 +1121,15 @@
 }
 
 .shelf-titlebar-search-btn.is-active {
-  background: var(--shelf-paper-active);
-  color: var(--fg);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+}
+
+@media (hover: hover) {
+  .shelf-titlebar-search-btn.is-active:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--accent) 18%, transparent);
+    color: var(--accent);
+  }
 }
 
 .shelf-titlebar-center {

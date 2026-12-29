@@ -3,6 +3,7 @@ import type { ShelfDropTarget } from "../../features/shelf/shelfDragController";
 import { SidebarIndicatorMotionController } from "../../features/shelf/sidebarIndicatorMotion";
 import type { ShelfScope } from "../libraryOrganization";
 import { useUiText } from "../localization/UiLanguageProvider";
+import { uiMotionReduced } from "../motionPreference";
 import { useDismissLayer } from "../useDismissLayer";
 import type { ShelfSwitchProps } from "./chrome";
 import { BookLogoIcon, ChevronDownIcon, EditIcon, FolderIcon, LockIcon, PlusIcon, SettingsIcon } from "./icons";
@@ -115,6 +116,20 @@ export function ShelfSidebar({
     indicatorMotion.revive();
     return () => indicatorMotion.dispose();
   }, [indicatorMotion]);
+
+  useEffect(() => {
+    if (!open || uiMotionReduced()) return;
+    if (typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") return;
+    const rafId = window.requestAnimationFrame(() => {
+      if (uiMotionReduced()) return;
+      indicatorMotion.warmup(activeBarRef.current);
+    });
+    return () => {
+      if (typeof window.cancelAnimationFrame === "function") {
+        window.cancelAnimationFrame(rafId);
+      }
+    };
+  }, [open, indicatorMotion]);
 
   // 触屏与桌面统一按压瞬时底色反馈（仅按压期出现，松手/移出/取消立即退去，零额外 React 重渲染）。
   useEffect(() => {

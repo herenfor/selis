@@ -77,11 +77,18 @@
   display: none;
 }
 
-/* 桌面原生一体化书架标题栏：Portal 挂载后隐藏兜底标题区，铺满窗口控制键左侧 */
+/* 桌面原生一体化书架标题栏：Portal 挂载后隐藏兜底标题区，铺满窗口控制键左侧；
+   采用与左侧栏同源的哑光主题底色，全主题自然融为统一边框而不割裂 */
 .titlebar-shelf:has(#selis-shelf-titlebar-host:not(:empty)) {
   height: 40px;
   padding: 0;
+  background: color-mix(in srgb, var(--fg) 3.2%, var(--bg));
   border-bottom: var(--hairline) solid color-mix(in srgb, var(--fg) 8%, transparent);
+}
+
+/* 3D 空间书架时顶栏回归与舞台一致的主题底色 */
+.app:has(.spatial-viewport) .titlebar-shelf:has(#selis-shelf-titlebar-host:not(:empty)) {
+  background: var(--bg);
 }
 
 .titlebar-shelf:has(#selis-shelf-titlebar-host:not(:empty)) .titlebar-left,
