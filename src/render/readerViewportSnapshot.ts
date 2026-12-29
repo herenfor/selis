@@ -277,9 +277,9 @@ export class ReaderViewportSnapshot {
       if (uploaded === false) return;
       this.retry = 0;
     } catch (error) {
+      if (pending.signal.aborted || captureGeneration !== this.captureGeneration || this.disabled) return;
       if (!this.renderer && !this.lost) this.dispose();
-      else if (!pending.signal.aborted && captureGeneration === this.captureGeneration &&
-          this.retry < RETRY_MS.length && /busy|unavailable|timeout/i.test(String(error))) {
+      else if (this.retry < RETRY_MS.length && /busy|unavailable|timeout/i.test(String(error))) {
         this.schedule(RETRY_MS[this.retry++]);
       }
     } finally {

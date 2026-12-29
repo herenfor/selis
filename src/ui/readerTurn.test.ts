@@ -477,12 +477,72 @@ describe("Zen UI Packet C: 硬件加速平滑翻页与边缘翻页交互契约",
     expect(props.onRequestChapter).not.toHaveBeenCalled();
   });
 
-  it("冷跨章手势松手直接从跟手位移衔接滑出（不归零回弹），且覆盖模式同样衔接滑出", async () => {
+  it("冷跨章手势松手：滑动模式从跟手位移衔接滑出，覆盖/翻页/卷页模式保留原覆盖动效不退化（含 preloadNextChapter: false 与中途重渲染）", async () => {
     dom.animationFrames();
-    for (const turnAnimation of ["slide", "cover", "flip", "curl"] as const) {
+    const touch = async (target: HTMLElement, type: string, x: number, changed = false) => {
+      const event = new (window as unknown as { Event: typeof Event }).Event(type, { bubbles: true, cancelable: true });
+      const pt = [{ screenX: x, screenY: 100, clientX: x, clientY: 100 }];
+      Object.assign(event, changed ? { touches: [], changedTouches: pt } : { touches: pt, changedTouches: pt });
+      await dom.dispatch(target, event);
+    };
+
+    // 1. Slide mode keeps direct swipe-to-exit continuation.
+    props = {
+      ...props,
+      spineIndex: 0,
+      onRequestChapter: vi.fn(),
+      settings: { ...props.settings, turnAnimation: "slide", preloadNextChapter: false },
+    };
+    await render();
+    const slideActive = await finishActive();
+    slideActive.currentPage = 4;
+    slideActive.pageCount = 5;
+    slideActive.pagedSlideFrame.mockReturnValue(null);
+    slideActive.motionBeginDrag.mockReturnValue(null);
+    const slideReader = dom.container.querySelector(".reader") as HTMLElement;
+
+    await touch(slideReader, "touchstart", 260);
+    await touch(slideReader, "touchmove", 180);
+    await act(async () => { vi.advanceTimersByTime(16); });
+    expect(slideReader.classList.contains("reader-swipe-dragging")).toBe(true);
+    expect(slideReader.style.getPropertyValue("--reader-swipe-offset")).toBe("-30px");
+
+    await touch(slideReader, "touchend", 180, true);
+    expect(props.onRequestChapter).toHaveBeenCalledWith(1);
+    expect(slideReader.dataset.turnExit).toBe("next");
+    expect(slideReader.dataset.turnExitFromSwipe).toBe("true");
+    expect(slideReader.style.getPropertyValue("--reader-turn-exit-from")).toBe("-30px");
+    const exitTo = parseFloat(slideReader.style.getPropertyValue("--reader-turn-exit-to"));
+    expect(exitTo).toBeLessThan(-30);
+    expect(slideReader.classList.contains("reader-swipe-dragging")).toBe(false);
+    expect(slideReader.style.getPropertyValue("--reader-swipe-offset")).toBe("");
+
+    // 2. Cover/flip/curl cold swipes preserve overlay animation without degrading to slide/fade.
+    for (const turnAnimation of ["cover", "flip", "curl"] as const) {
+      await dom.dispose();
+      instances.length = 0;
+      dom = createReactDomHarness({ resizeObserver: true });
+      const divProto = Object.getPrototypeOf(dom.container) as object;
+      dom.metrics(divProto, { clientWidth: 1000 });
+      dom.rect(divProto, { width: 1000, height: 800 });
+      dom.animationFrames();
+      const runs: Array<{ frames: Keyframe[]; finish: () => void }> = [];
+      Object.defineProperties(dom.window.HTMLIFrameElement.prototype, {
+        clientWidth: { configurable: true, value: 800 },
+        animate: {
+          configurable: true,
+          value: (frames: Keyframe[]) => {
+            let finish!: () => void;
+            const finished = new Promise<void>((resolve) => { finish = resolve; });
+            runs.push({ frames, finish });
+            return { finished, cancel: vi.fn() };
+          },
+        },
+      });
       props = {
         ...props,
         spineIndex: 0,
+        navigation: { id: 0, explicitEpoch: 0, spineIndex: 0, target: { kind: "chapter-start" }, settled: true },
         onRequestChapter: vi.fn(),
         settings: { ...props.settings, turnAnimation, preloadNextChapter: false },
       };
@@ -492,30 +552,62 @@ describe("Zen UI Packet C: 硬件加速平滑翻页与边缘翻页交互契约",
       active.pageCount = 5;
       active.pagedSlideFrame.mockReturnValue(null);
       active.motionBeginDrag.mockReturnValue(null);
-      const reader = dom.container.querySelector(".reader") as HTMLElement;
+      const readerEl = dom.container.querySelector(".reader") as HTMLElement;
 
-      const touch = async (type: string, x: number, changed = false) => {
-        const event = new (window as unknown as { Event: typeof Event }).Event(type, { bubbles: true, cancelable: true });
-        const pt = [{ screenX: x, screenY: 100, clientX: x, clientY: 100 }];
-        Object.assign(event, changed ? { touches: [], changedTouches: pt } : { touches: pt, changedTouches: pt });
-        await dom.dispatch(reader, event);
-      };
-
-      await touch("touchstart", 260);
-      await touch("touchmove", 180);
+      await touch(readerEl, "touchstart", 260);
+      await touch(readerEl, "touchmove", 180);
       await act(async () => { vi.advanceTimersByTime(16); });
-      expect(reader.classList.contains("reader-swipe-dragging")).toBe(true);
-      expect(reader.style.getPropertyValue("--reader-swipe-offset")).toBe("-30px");
+      expect(readerEl.classList.contains("reader-swipe-dragging")).toBe(true);
 
-      await touch("touchend", 180, true);
+      await touch(readerEl, "touchend", 180, true);
       expect(props.onRequestChapter).toHaveBeenCalledWith(1);
-      expect(reader.dataset.turnExit).toBe("next");
-      expect(reader.dataset.turnExitFromSwipe).toBe("true");
-      expect(reader.style.getPropertyValue("--reader-turn-exit-from")).toBe("-30px");
-      const exitTo = parseFloat(reader.style.getPropertyValue("--reader-turn-exit-to"));
-      expect(exitTo).toBeLessThan(-30);
-      expect(reader.classList.contains("reader-swipe-dragging")).toBe(false);
-      expect(reader.style.getPropertyValue("--reader-swipe-offset")).toBe("");
+      expect(readerEl.dataset.turnExit).toBeUndefined();
+      expect(readerEl.dataset.turnExitFromSwipe).toBeUndefined();
+      expect(readerEl.classList.contains("reader-swipe-dragging")).toBe(false);
+      expect(readerEl.style.getPropertyValue("--reader-swipe-offset")).toBe("");
+
+      // Incoming chapter mounts in a distinct standby iframe while outgoing stays visibly rendered.
+      props = {
+        ...props,
+        spineIndex: 1,
+        navigation: { id: 1, explicitEpoch: 0, spineIndex: 1, target: { kind: "boundary", edge: "start" }, settled: false },
+      };
+      await render();
+      const incoming = instances.find((p) => p !== active && p.path === "1.xhtml")!;
+      expect(incoming).toBeDefined();
+      expect(incoming.callbacks.iframe).not.toBe(active.callbacks.iframe);
+      expect(active.callbacks.iframe.getAttribute("data-frame-active")).toBe("true");
+      expect(active.callbacks.iframe.style.visibility).not.toBe("hidden");
+
+      // Incoming display-ready triggers faithful overlay ChapterSeam reveal.
+      await act(async () => { incoming.finish(); });
+      expect(readerEl.dataset.chapterSeam).toBe("next");
+      expect(active.callbacks.iframe.style.visibility).toBe("visible");
+      expect(active.callbacks.iframe.style.zIndex).toBe("2");
+      expect(incoming.callbacks.iframe.style.zIndex).toBe("1");
+      expect(runs).toHaveLength(1);
+      const endTransform = String(runs[0].frames.at(-1)?.transform ?? "");
+      if (turnAnimation === "cover") expect(endTransform).toContain("translate3d(");
+      else expect(endTransform).toContain("rotateY(");
+
+      // An unrelated React re-render mid-seam must NOT hide or zero-zIndex the retained outgoing frame.
+      props = { ...props, notes: [] };
+      await render();
+      expect(active.callbacks.iframe.style.visibility).toBe("visible");
+      expect(active.callbacks.iframe.style.zIndex).toBe("2");
+      expect(incoming.callbacks.iframe.style.zIndex).toBe("1");
+
+      // Completing the seam hides outgoing and cleans up the temporary outgoing paginator.
+      await act(async () => {
+        runs[0].finish();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(readerEl.dataset.chapterSeam).toBeUndefined();
+      expect(active.callbacks.iframe.style.visibility).toBe("hidden");
+      expect(active.callbacks.iframe.style.zIndex).toBe("0");
+      expect(incoming.callbacks.iframe.style.zIndex).toBe("1");
+      expect(active.disposed).toBe(true);
     }
   });
 

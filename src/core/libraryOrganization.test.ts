@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   MAX_CUSTOM_SHELF_BOOKS, applyCommand, effectiveFolderDepth, effectiveFolderId, effectiveFolderParent,
-  emptyOrganization, maxObservedCounter, mergeOrganization, nextStamp, organizationForCustomShelf,
+  emptyOrganization, maxObservedCounter, mergeIntoEnvelope, mergeOrganization, nextStamp, organizationForCustomShelf,
   validateOrganization, type OrganizationCommand, type OrganizationEnvelope,
 } from "./libraryOrganization";
 import { shelfFolderPathLabel } from "../ui/shelfFolderTree";
@@ -218,5 +218,59 @@ describe("shelf-scoped organization", () => {
     expect(renamed.state.shelves![shelfId].name.value).toBe("Renamed");
     expect(Object.keys(renamed.state.shelves![shelfId].books!)).toHaveLength(MAX_CUSTOM_SHELF_BOOKS);
     expect(validateOrganization(JSON.parse(JSON.stringify(renamed.state)))).toEqual(renamed.state);
+  });
+
+  it("rejects merging two valid 5,000-register replicas whose union reaches 5,001 without corrupting inputs", () => {
+    const hashAt = (n: number) => n.toString(16).padStart(64, "0");
+    const sharedHashes = Array.from({ length: MAX_CUSTOM_SHELF_BOOKS - 1 }, (_, i) => hashAt(i + 1));
+    const hashA = hashAt(MAX_CUSTOM_SHELF_BOOKS);
+    const hashB = hashAt(MAX_CUSTOM_SHELF_BOOKS + 1);
+    const allKnown = new Set([...sharedHashes, hashA, hashB]);
+
+    let base = applyCommand(
+      fresh(),
+      { type: "upsertCustomShelf", shelfId, kind: "manual", name: "Shared", bookHashes: sharedHashes },
+      allKnown,
+    );
+    // Include a false membership register in the shared 4,999 set to prove stored registers (not only live ones) are enforced.
+    base = applyCommand(
+      base,
+      { type: "setCustomShelfBooks", shelfId, contentHashes: [sharedHashes[0]], member: false },
+      allKnown,
+    );
+
+    const replicaA = applyCommand(
+      base,
+      { type: "setCustomShelfBooks", shelfId, contentHashes: [hashA], member: true },
+      allKnown,
+    );
+    const replicaB = applyCommand(
+      { ...base, deviceId: uuid(101) },
+      { type: "setCustomShelfBooks", shelfId, contentHashes: [hashB], member: true },
+      allKnown,
+    );
+
+    expect(Object.keys(replicaA.state.shelves![shelfId].books!)).toHaveLength(MAX_CUSTOM_SHELF_BOOKS);
+    expect(Object.keys(replicaB.state.shelves![shelfId].books!)).toHaveLength(MAX_CUSTOM_SHELF_BOOKS);
+    expect(validateOrganization(JSON.parse(JSON.stringify(replicaA.state)))).toEqual(replicaA.state);
+    expect(validateOrganization(JSON.parse(JSON.stringify(replicaB.state)))).toEqual(replicaB.state);
+
+    const beforeA = JSON.stringify(replicaA);
+    const beforeB = JSON.stringify(replicaB);
+    expect(() => mergeOrganization(replicaA.state, replicaB.state)).toThrow(/5000/);
+    expect(() => mergeOrganization(replicaB.state, replicaA.state)).toThrow(/5000/);
+    expect(() => mergeIntoEnvelope(replicaA, replicaB.state)).toThrow(/5000/);
+    expect(JSON.stringify(replicaA)).toBe(beforeA);
+    expect(JSON.stringify(replicaB)).toBe(beforeB);
+
+    // Merging two 5,000-register replicas with the same 5,000 keys still succeeds and validates cleanly.
+    const replicaBSameKey = applyCommand(
+      { ...base, deviceId: uuid(101) },
+      { type: "setCustomShelfBooks", shelfId, contentHashes: [hashA], member: false },
+      allKnown,
+    );
+    const mergedAtCap = mergeOrganization(replicaA.state, replicaBSameKey.state);
+    expect(Object.keys(mergedAtCap.shelves![shelfId].books!)).toHaveLength(MAX_CUSTOM_SHELF_BOOKS);
+    expect(validateOrganization(JSON.parse(JSON.stringify(mergedAtCap)))).toEqual(mergedAtCap);
   });
 });

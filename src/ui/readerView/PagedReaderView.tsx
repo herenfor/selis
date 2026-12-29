@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { forwardRef, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import { nextLinearIndex } from "../../core/book";
 import type { ChapterPaginator, TurnMotionMode } from "../../render/paginator";
 import { pageAxisSign } from "../../render/pagedDirection";
@@ -20,6 +20,7 @@ import { prefersReducedMotion, type ValueAnimation } from "../pagedSlide";
 import { useUiText } from "../localization/UiLanguageProvider";
 import { BookmarkRibbonLayer } from "../BookmarkRibbonLayer";
 import {
+  LIVE_READER_FRAMES,
   createPagedGateKeys,
   effectiveReaderSettings,
   parseViewport,
@@ -58,12 +59,12 @@ export const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
   const neighbor = (index: number, dir: 1 | -1): number =>
     chapterNeighborRef.current?.(index, dir) ?? nextLinearIndex(book, index, dir);
 
-  const primaryIframeRef = useRef<HTMLIFrameElement>(null);
-  const secondaryIframeRef = useRef<HTMLIFrameElement>(null);
-  const tertiaryIframeRef = useRef<HTMLIFrameElement>(null);
-  const quaternaryIframeRef = useRef<HTMLIFrameElement>(null);
-  const quinaryIframeRef = useRef<HTMLIFrameElement>(null);
-  const warmupIframeRef = useRef<HTMLIFrameElement>(null);
+  const primaryIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const secondaryIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const tertiaryIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const quaternaryIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const quinaryIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const warmupIframeRef = useRef<HTMLIFrameElement | null>(null);
   const readerContainerRef = useRef<HTMLDivElement>(null);
   const swipeHintRef = useRef<HTMLDivElement>(null);
 
@@ -88,7 +89,40 @@ export const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
 
   const [activeFrame, setActiveFrame] = useState<ReaderFrame>("primary");
   const activeFrameRef = useRef<ReaderFrame>("primary");
+  const [retainedOutgoingFrame, setRetainedOutgoingFrame] = useState<LiveReaderFrame | null>(null);
+  const retainedOutgoingFrameRef = useRef<LiveReaderFrame | null>(null);
+  const fixedLayoutRef = useRef(book.fixedLayout);
+  fixedLayoutRef.current = book.fixedLayout;
+  const disposeAllSpareSlotsRef = useRef<() => void>(() => {});
   const frameStageRef = useRef<ReaderFrameStage | null>(null);
+  const frameRefCallbacks = useMemo(() => {
+    const bind = (
+      frame: ReaderFrame,
+      target: MutableRefObject<HTMLIFrameElement | null>,
+    ) => (el: HTMLIFrameElement | null): void => {
+      target.current = el;
+      if (!el || fixedLayoutRef.current) return;
+      if (frame === activeFrameRef.current) {
+        el.setAttribute("aria-hidden", "false");
+        el.setAttribute("data-frame-active", "true");
+        el.style.removeProperty("visibility");
+        el.style.zIndex = "1";
+      } else if (frame !== retainedOutgoingFrameRef.current) {
+        el.setAttribute("aria-hidden", "true");
+        el.removeAttribute("data-frame-active");
+        el.style.setProperty("visibility", "hidden", "important");
+        el.style.zIndex = "0";
+      }
+    };
+    return {
+      primary: bind("primary", primaryIframeRef),
+      secondary: bind("secondary", secondaryIframeRef),
+      tertiary: bind("tertiary", tertiaryIframeRef),
+      quaternary: bind("quaternary", quaternaryIframeRef),
+      quinary: bind("quinary", quinaryIframeRef),
+      warmup: bind("warmup", warmupIframeRef),
+    };
+  }, []);
   const activeIframeRef = useRef<HTMLIFrameElement | null>(null);
   const paginatorRef = useRef<ChapterPaginator | null>(null);
   const activeSlotRef = useRef<PaginatorSlot | null>(null);
@@ -300,6 +334,22 @@ export const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
         spareSlotsRef.current.some(
           (slot) => slot.iframe === iframe && slot.spineIndex === index && slot.ready && slot.state.status === "ready",
         ),
+      onRetainedOutgoingChange: (iframe) => {
+        let next: LiveReaderFrame | null = null;
+        if (iframe) {
+          for (const frame of LIVE_READER_FRAMES) {
+            if (iframeForFrame(frame) === iframe) {
+              next = frame;
+              break;
+            }
+          }
+        }
+        retainedOutgoingFrameRef.current = next;
+        setRetainedOutgoingFrame(next);
+        if (next === null && !preloadAllowedRef.current) {
+          disposeAllSpareSlotsRef.current();
+        }
+      },
       gate: idleGate,
       holdKey: gateKeys.chapterTurnHoldKey,
       ribbons: (moving) => {
@@ -526,6 +576,7 @@ export const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
     seamOpsRef,
   });
   loadJoinNeighborRef.current = preload.loadJoinNeighbor;
+  disposeAllSpareSlotsRef.current = preload.disposeSpareSlots;
 
   const seam = createPagedChapterSeamController({
     idleGate,
@@ -561,6 +612,33 @@ export const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
     getExternalSeam: () => props.externalSeam,
   });
   seamOpsRef.current = seam;
+
+  const disposeSpareSlotsKeepingRetained = (): void => {
+    const retained = chapterTurn.retainedOutgoingIframe;
+    if (!retained) {
+      preload.disposeSpareSlots();
+      return;
+    }
+    joins.cancelWait();
+    seam.clearSeamPrewarm();
+    sparesStaleFromPreviewRef.current = false;
+    preload.clearPreloadTimer();
+    for (const slot of [...spareSlotsRef.current]) {
+      if (slot.iframe !== retained) preload.disposeSpareSlot(slot);
+    }
+  };
+
+  const queueAdjacentPreloadsSafe = (delayMs?: number): void => {
+    if (!preloadAllowedRef.current && chapterTurn.retainedOutgoingIframe) {
+      disposeSpareSlotsKeepingRetained();
+      return;
+    }
+    preload.queueAdjacentPreloads(delayMs);
+  };
+
+  useEffect(() => {
+    if (isTabSuspended) chapterTurn.clear();
+  }, [isTabSuspended, chapterTurn]);
 
   const turns = usePagedTurnAndGestures({
     props,
@@ -615,7 +693,7 @@ export const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
     isWheelGestureSuppressed,
     triggerChapterTransitionWheelLock,
     approachingChapterEdge: preload.approachingChapterEdge,
-    queueAdjacentPreloads: preload.queueAdjacentPreloads,
+    queueAdjacentPreloads: queueAdjacentPreloadsSafe,
     pauseBackgroundWarmupForInput: preload.pauseBackgroundWarmupForInput,
     liveSeam: seam.liveSeam,
     abortSeam: seam.abortSeam,
@@ -704,7 +782,7 @@ export const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
     armChapterTransitionDisplaySettled,
     approachingChapterEdge: preload.approachingChapterEdge,
     fillStale: preload.fillStale,
-    queueAdjacentPreloads: preload.queueAdjacentPreloads,
+    queueAdjacentPreloads: queueAdjacentPreloadsSafe,
     clearSeamPrewarm: seam.clearSeamPrewarm,
     scheduleSeamPrewarm: seam.scheduleSeamPrewarm,
   });
@@ -754,6 +832,7 @@ export const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
     seamRef,
     fills,
     joins,
+    chapterTurn,
     preloadSchedule: preload.preloadSchedule,
     paintHandlesRef: visualPaint.paintHandlesRef,
     refreshVisualPaintBackgrounds: visualPaint.refreshVisualPaintBackgrounds,
@@ -771,9 +850,9 @@ export const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
     missingLiveWarmup: preload.missingLiveWarmup,
     clearPreloadTimer: preload.clearPreloadTimer,
     disposeSpareSlot: preload.disposeSpareSlot,
-    disposeSpareSlots: preload.disposeSpareSlots,
+    disposeSpareSlots: disposeSpareSlotsKeepingRetained,
     resetFullBookWarmup: preload.resetFullBookWarmup,
-    queueAdjacentPreloads: preload.queueAdjacentPreloads,
+    queueAdjacentPreloads: queueAdjacentPreloadsSafe,
     pauseBackgroundWarmupForInput: preload.pauseBackgroundWarmupForInput,
     cacheDepartingChapter: preload.cacheDepartingChapter,
     promotePreparedChapter: preload.promotePreparedChapter,
@@ -821,6 +900,7 @@ export const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
 
   const vp = parseViewport(book.viewport);
   const overlayInputActive = props.inputPaused === true;
+  const overlayStandby = !book.fixedLayout && isOverlayMotion(turnMode);
 
   return (
     <>
@@ -841,11 +921,11 @@ export const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
         }
       >
         <div className={book.fixedLayout ? "reader-fixed-frames" : "reader-turn-surface"}>
-          {(book.fixedLayout || settings.preloadNextChapter === true || activeFrame === "primary") && (
+          {(book.fixedLayout || settings.preloadNextChapter === true || activeFrame === "primary" || retainedOutgoingFrame === "primary" || overlayStandby) && (
             <iframe
               className={book.fixedLayout ? "reader-turn-surface" : undefined}
               sandbox="allow-same-origin"
-              ref={primaryIframeRef}
+              ref={frameRefCallbacks.primary}
               title={activeFrame === "primary" ? "chapter" : "preloaded chapter"}
               style={
                 book.fixedLayout && vp
@@ -858,50 +938,43 @@ export const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
                       maxWidth: "100%",
                       maxHeight: "100%",
                     }
-                  : activeFrame === "primary"
-                    ? undefined
-                    : { visibility: "hidden", zIndex: 0 }
+                  : undefined
               }
             />
           )}
-          {!book.fixedLayout && (settings.preloadNextChapter === true || activeFrame === "secondary") && (
+          {!book.fixedLayout && (settings.preloadNextChapter === true || activeFrame === "secondary" || retainedOutgoingFrame === "secondary" || (overlayStandby && activeFrame === "primary")) && (
             <iframe
               sandbox="allow-same-origin"
-              ref={secondaryIframeRef}
+              ref={frameRefCallbacks.secondary}
               title={activeFrame === "secondary" ? "chapter" : "preloaded chapter"}
-              style={activeFrame === "secondary" ? undefined : { visibility: "hidden", zIndex: 0 }}
             />
           )}
-          {!book.fixedLayout && (settings.preloadNextChapter === true || activeFrame === "tertiary") && (
+          {!book.fixedLayout && (settings.preloadNextChapter === true || activeFrame === "tertiary" || retainedOutgoingFrame === "tertiary") && (
             <iframe
               sandbox="allow-same-origin"
-              ref={tertiaryIframeRef}
+              ref={frameRefCallbacks.tertiary}
               title={activeFrame === "tertiary" ? "chapter" : "preloaded chapter"}
-              style={activeFrame === "tertiary" ? undefined : { visibility: "hidden", zIndex: 0 }}
             />
           )}
-          {!book.fixedLayout && (settings.preloadNextChapter === true || activeFrame === "quaternary") && (
+          {!book.fixedLayout && (settings.preloadNextChapter === true || activeFrame === "quaternary" || retainedOutgoingFrame === "quaternary") && (
             <iframe
               sandbox="allow-same-origin"
-              ref={quaternaryIframeRef}
+              ref={frameRefCallbacks.quaternary}
               title={activeFrame === "quaternary" ? "chapter" : "preloaded chapter"}
-              style={activeFrame === "quaternary" ? undefined : { visibility: "hidden", zIndex: 0 }}
             />
           )}
-          {!book.fixedLayout && (settings.preloadNextChapter === true || activeFrame === "quinary") && (
+          {!book.fixedLayout && (settings.preloadNextChapter === true || activeFrame === "quinary" || retainedOutgoingFrame === "quinary") && (
             <iframe
               sandbox="allow-same-origin"
-              ref={quinaryIframeRef}
+              ref={frameRefCallbacks.quinary}
               title={activeFrame === "quinary" ? "chapter" : "preloaded chapter"}
-              style={activeFrame === "quinary" ? undefined : { visibility: "hidden", zIndex: 0 }}
             />
           )}
           {!book.fixedLayout && settings.preloadNextChapter === true && (
             <iframe
               sandbox="allow-same-origin"
-              ref={warmupIframeRef}
+              ref={frameRefCallbacks.warmup}
               title="preloaded chapter"
-              style={{ visibility: "hidden", zIndex: 0 }}
             />
           )}
         </div>

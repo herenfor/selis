@@ -35,6 +35,7 @@ import {
 import {
   MAX_CUSTOM_SHELVES,
   MAX_CUSTOM_SHELF_BOOKS,
+  MAX_STORED_CUSTOM_SHELVES,
   liveCustomShelfCount,
   maxShelfCounter,
   mergeCustomShelfState,
@@ -171,6 +172,14 @@ function mergeBook(a: BookOrganization, b: BookOrganization): BookOrganization {
 /** 有效事件集合上满足交换律、结合律、幂等律；不改写任何输入。 */
 export function mergeOrganization(a: LibraryOrganization, b: LibraryOrganization): LibraryOrganization {
   const mergedShelves = mergeMap(a.shelves ?? {}, b.shelves ?? {}, mergeCustomShelfState);
+  if (Object.keys(mergedShelves).length > MAX_STORED_CUSTOM_SHELVES) {
+    throw new Error("自定义书架数量超出安全上限");
+  }
+  for (const shelf of Object.values(mergedShelves)) {
+    if (shelf.books && Object.keys(shelf.books).length > MAX_CUSTOM_SHELF_BOOKS) {
+      throw new Error(`自定义书架书籍记录不能超过 ${MAX_CUSTOM_SHELF_BOOKS} 条`);
+    }
+  }
   return {
     schemaVersion: ORGANIZATION_SCHEMA_VERSION,
     folders: mergeMap(a.folders, b.folders, mergeFolder),

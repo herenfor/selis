@@ -1,3 +1,4 @@
+import { createElement } from "react";
 import { parseHTML } from "linkedom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CurlPageMotion, PageMotionSession, desktopSettlePlan } from "./index";
@@ -6,6 +7,13 @@ import { CurlGL } from "../../render/curl/curlGL";
 import type { SnapshotProvider } from "../../render/readerViewportSnapshot";
 import { interactionBusy } from "../../platform/cloudSyncActivity";
 import { InteractionIdleGate } from "../reader-runtime/interactionIdleGate";
+import { ReadingProgressStore } from "../reader-runtime/readingProgressStore";
+import { AppToastHost, type AppToastHostProps } from "../reader-chrome/AppToastHost";
+import { ReaderFooterAndPanelsHost, type ReaderFooterAndPanelsHostProps } from "../reader-chrome/ReaderFooterAndPanelsHost";
+import { useExternalReaderSnapshotBlocked } from "../reader-chrome/ReaderStageShell";
+import { getRuntimeCapabilities } from "../../platform/runtimeCapabilities";
+import { DEFAULT_SETTINGS } from "../../render/settings";
+import { createReactDomHarness } from "../../test/reactDomHarness";
 import { ChapterSeam, type ExternalSeam } from "../../ui/chapterSeam";
 import { ChapterTurn } from "../../ui/chapterTurn";
 import { createPagedChapterSeamController, notifyExternalSeamEnded } from "../../ui/readerView/usePagedChapterSeam";
@@ -852,5 +860,261 @@ describe("CurlPageMotion", () => {
     expect(f0.style.visibility).toBe("hidden");
     expect(ribbons).toHaveBeenLastCalledWith(false);
     idleGate.cancel();
+  });
+
+  it("Astra #8: stays alive and warms cleanly when webglcontextrestored arrives before a stale aborted capture rejects", async () => {
+    const f = fixture();
+    let rejectStale!: (reason?: unknown) => void;
+    const cleanBitmap = { width: 894, height: 1341, close: vi.fn() } as unknown as ImageBitmap;
+    f.snapshotProvider
+      .mockImplementationOnce(() => new Promise<ImageBitmap>((_resolve, reject) => { rejectStale = reject; }))
+      .mockImplementationOnce(async () => cleanBitmap);
+
+    // 1. Start capture #1 so canvas + renderer are created and capture is in flight.
+    await f.warm();
+    expect(f.snapshotProvider).toHaveBeenCalledTimes(1);
+    expect(f.createRenderer).toHaveBeenCalledTimes(1);
+    const canvas = f.createRenderer.mock.calls[0][0];
+
+    // 2. Context loss aborts capture #1 and clears renderer.
+    canvas.dispatchEvent(f.event("webglcontextlost"));
+    expect(f.snapshotProvider.mock.calls[0][1].aborted).toBe(true);
+    expect(f.renderer.dispose).toHaveBeenCalledTimes(1);
+
+    // 3. Context restores BEFORE stale aborted capture #1 rejects.
+    canvas.dispatchEvent(f.event("webglcontextrestored"));
+
+    // 4. Stale capture #1 rejects: catch must NOT call dispose() and kill warmup.
+    rejectStale(new Error("aborted"));
+    await vi.advanceTimersByTimeAsync(0);
+
+    // 5. Warmup runs capture #2 on the restored context and renders the live curl canvas.
+    await f.warm();
+    expect(f.createRenderer).toHaveBeenCalledTimes(2);
+    expect(f.snapshotProvider).toHaveBeenCalledTimes(2);
+    expect(f.renderer.setPageTexture).toHaveBeenCalledExactlyOnceWith(cleanBitmap, expect.any(String));
+    expect(cleanBitmap.close).toHaveBeenCalledOnce();
+    f.driver.write(1000);
+    expect(f.canvas()).toBe(canvas);
+    f.driver.dispose();
+  });
+
+  it("Astra #7: AppToastHost and ReaderFooterAndPanelsHost mobile tools exit hold snapshotBlocked until cleared", async () => {
+    vi.useFakeTimers();
+    const dom = createReactDomHarness();
+    let blocked = false;
+    function SnapshotBlockerObserver() {
+      blocked = useExternalReaderSnapshotBlocked();
+      return null;
+    }
+
+    const noop = () => {};
+    const baseToastProps: AppToastHostProps = {
+      shelfNotice: null,
+      shelfNoticeFading: false,
+      readerNotice: null,
+      readerNoticeFading: false,
+      exitBackHint: false,
+      annotations: {
+        showNoteUndo: false,
+        floatingDelete: null,
+        floatingDeletedNote: null,
+        undoNoteDelete: noop,
+        bookmarkUndoToast: null,
+        undoBookmarkRemoval: () => false,
+        bookmarkToast: null,
+      },
+    };
+
+    try {
+      // Gap A: AppToastHost registers snapshot blocker for every visible/exiting toast, notice, or undo pill.
+      const renderToasts = (patch: Partial<AppToastHostProps> = {}) =>
+        dom.render(
+          createElement(
+            "div",
+            null,
+            createElement(SnapshotBlockerObserver),
+            createElement(AppToastHost, { ...baseToastProps, ...patch }),
+          ),
+        );
+
+      await renderToasts();
+      expect(blocked).toBe(false);
+
+      await renderToasts({ readerNotice: { kind: "ok", text: "Saved" }, readerNoticeFading: false });
+      expect(blocked).toBe(true);
+      await renderToasts({ readerNotice: { kind: "ok", text: "Saved" }, readerNoticeFading: true });
+      expect(blocked).toBe(true);
+      await renderToasts({ readerNotice: null, readerNoticeFading: false });
+      expect(blocked).toBe(false);
+
+      await renderToasts({
+        annotations: {
+          ...baseToastProps.annotations,
+          bookmarkToast: { id: 1, action: "add", text: "Bookmarked", undo: false, closing: true, atMs: Date.now() },
+        },
+      });
+      expect(blocked).toBe(true);
+
+      await renderToasts({
+        annotations: {
+          ...baseToastProps.annotations,
+          bookmarkUndoToast: { id: 2, action: "remove", text: "Bookmark removed", undo: true, closing: false, atMs: Date.now() },
+        },
+      });
+      expect(blocked).toBe(true);
+
+      await renderToasts({
+        annotations: {
+          ...baseToastProps.annotations,
+          showNoteUndo: true,
+          floatingDelete: { shelfId: "s1", noteId: "n1", origin: "reader", atMs: Date.now() },
+          floatingDeletedNote: { id: "n1", content: "Note", selectedText: "text" } as never,
+        },
+      });
+      expect(blocked).toBe(true);
+
+      await renderToasts({ exitBackHint: true });
+      expect(blocked).toBe(true);
+
+      await renderToasts();
+      expect(blocked).toBe(false);
+
+      // Gap B: Mobile tools exit holds snapshotBlocked through the --motion-fast (140ms) transition.
+      const progressStore = new ReadingProgressStore();
+      const baseFooterProps: ReaderFooterAndPanelsHostProps = {
+        runtime: getRuntimeCapabilities(),
+        view: "reader",
+        ready: true,
+        phase: { phase: "idle" },
+        setPhase: noop,
+        setView: noop,
+        setShelfError: noop,
+        hasExternalOpenFailure: false,
+        onDismissExternalOpenFailure: noop,
+        book: null,
+        currentShelfId: null,
+        spineIndex: 0,
+        spineLinear: [true],
+        chapterBaseLabel: "Ch 1",
+        baselineProgressPct: 0,
+        contentAxis: null,
+        chapterTicks: [],
+        progressStore,
+        settings: DEFAULT_SETTINGS,
+        settingsActions: {} as never,
+        readerRef: { current: null },
+        onTocNavigate: () => false,
+        onSearchNavigate: () => ({ status: "failed" }) as never,
+        onCommitSeek: noop,
+        onScrubPreviewChange: noop,
+        mobileChrome: true,
+        phoneChrome: true,
+        readerToolsVisible: true,
+        readerZenMode: false,
+        onReaderZenModeChange: noop,
+        isFullscreen: false,
+        isSidebarOpen: false,
+        onToggleSidebar: noop,
+        dockedSidebarSide: null,
+        dockedSidebarWidth: 0,
+        searchOpen: false,
+        menuOpen: false,
+        mobileMoreOpen: false,
+        setMobileMoreOpen: noop,
+        footerControls: {
+          returnControlVisible: false,
+          historyBackPlace: null,
+          historyForwardPlace: null,
+          searchNavVisible: false,
+          pageProgression: "ltr",
+          readerTapRegions: {} as never,
+          goHistoryBack: noop,
+          goHistoryForward: noop,
+          dismissReturnPrompt: noop,
+          setReturnControlInteracting: noop,
+          toggleSearchPanel: noop,
+          toggleAppearancePanel: noop,
+          handleOpenMobileMore: noop,
+        } as never,
+        platformPrefs: {
+          batteryIndicatorEnabled: false,
+          keepScreenOnWhileReading: false,
+          volumeKeyTurn: false,
+          volumeKeyReverse: false,
+          hideReaderSystemStatusBar: false,
+          returnPromptAutoHide: true,
+          changeKeepScreenOnWhileReading: noop,
+          changeHideReaderSystemStatusBar: noop,
+          changeTapRegionPreferences: noop,
+          changeVolumeKeyTurn: noop,
+          changeVolumeKeyReverse: noop,
+          changeBatteryIndicatorEnabled: noop,
+          changeReturnPromptAutoHide: noop,
+        } as never,
+        readingSettingsOpen: false,
+        bookContentPermissions: {} as never,
+        setTxtEncodingRevision: noop,
+        onShelfOpen: vi.fn() as never,
+        showReaderNotice: noop,
+        openPanel: noop,
+        closePanel: noop,
+        logOpen: false,
+        logItems: [],
+        diagText: null,
+        setDiagText: noop,
+        onRefreshLogDiagnostics: noop,
+        warming: () => false,
+        activeBookmarkPagesScreen: null,
+        onRemoveBookmarks: noop,
+        onAddBookmark: () => false,
+        onHintBookmarks: noop,
+        onCloseBookmarkPages: noop,
+        readerOpeningVisible: false,
+        readerOpeningTitle: "",
+        readerOpeningCreator: undefined,
+        readerLoadFeedback: null,
+      };
+
+      const renderFooter = (readerToolsVisible: boolean) =>
+        dom.render(
+          createElement(
+            "div",
+            null,
+            createElement(SnapshotBlockerObserver),
+            createElement(ReaderFooterAndPanelsHost, { ...baseFooterProps, readerToolsVisible }),
+          ),
+        );
+
+      await renderFooter(true);
+      expect(blocked).toBe(true);
+
+      // Hide mobile tools: blocker stays active through the 140ms CSS exit transition.
+      await renderFooter(false);
+      expect(blocked).toBe(true);
+      await dom.run(() => { vi.advanceTimersByTime(139); });
+      expect(blocked).toBe(true);
+      await dom.run(() => { vi.advanceTimersByTime(1); });
+      expect(blocked).toBe(false);
+
+      // Re-opening mid-exit cancels the exit timer and stays blocked.
+      await renderFooter(true);
+      expect(blocked).toBe(true);
+      await renderFooter(false);
+      await dom.run(() => { vi.advanceTimersByTime(80); });
+      expect(blocked).toBe(true);
+      await renderFooter(true);
+      await dom.run(() => { vi.advanceTimersByTime(200); });
+      expect(blocked).toBe(true);
+
+      // Unmounting mid-exit releases the blocker cleanly.
+      await renderFooter(false);
+      await dom.run(() => { vi.advanceTimersByTime(50); });
+      expect(blocked).toBe(true);
+      await dom.render(createElement(SnapshotBlockerObserver));
+      expect(blocked).toBe(false);
+    } finally {
+      await dom.dispose();
+    }
   });
 });

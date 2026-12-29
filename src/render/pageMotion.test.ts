@@ -100,6 +100,54 @@ describe("page motion session", () => {
     expect(s2.beginDrag(-1)).toMatchObject({ kind: "dragging", originPage: 1 });
   });
 
+  it("Astra #4: interrupting a rapid multi-page 0→2 animation at 300px continues dragging smoothly with zero jump", () => {
+    const wideOffsets = [0, 800, 1600, 2400];
+    const driver = new FakeDriver(0);
+    const s = new PageMotionSession(driver, wideOffsets, 0, () => {}, () => {});
+
+    // Rapidly request page 2 from page 0.
+    expect(s.turn(1, 1)).toMatchObject({ kind: "moving", targetPage: 1 });
+    expect(s.turn(2, 1)).toMatchObject({ kind: "moving", targetPage: 2 });
+
+    // First leaf is visually at 300px (between page 0 and page 1).
+    driver.position = 300;
+    const drag = s.beginDrag(1);
+    expect(drag).toMatchObject({ kind: "dragging", originPage: 1, sample: { position: 300 } });
+    if (drag.kind !== "dragging") throw new Error("expected dragging");
+
+    // First small forward drag must continue smoothly from 300px (never jumping to >= 800px).
+    s.drag(drag.ticket, 310);
+    expect(driver.position).toBe(310);
+    s.drag(drag.ticket, 290);
+    expect(driver.position).toBe(290);
+    s.drag(drag.ticket, 850);
+    expect(driver.position).toBe(850);
+
+    // Past-midpoint interruption (500px) on rapid 0→2 also keeps zero jump.
+    const driverMid = new FakeDriver(0);
+    const sMid = new PageMotionSession(driverMid, wideOffsets, 0, () => {}, () => {});
+    sMid.turn(1, 1);
+    sMid.turn(2, 1);
+    driverMid.position = 500;
+    const dragMid = sMid.beginDrag(1);
+    expect(dragMid).toMatchObject({ kind: "dragging", originPage: 1, sample: { position: 500 } });
+    if (dragMid.kind !== "dragging") throw new Error("expected dragging");
+    sMid.drag(dragMid.ticket, 510);
+    expect(driverMid.position).toBe(510);
+
+    // Symmetric rapid backward 3→1 interrupted at 2100px produces zero backward jump.
+    const driverBack = new FakeDriver(2400);
+    const sBack = new PageMotionSession(driverBack, wideOffsets, 3, () => {}, () => {});
+    sBack.turn(1, -1);
+    sBack.turn(2, -1);
+    driverBack.position = 2100;
+    const dragBack = sBack.beginDrag(-1);
+    expect(dragBack).toMatchObject({ kind: "dragging", originPage: 2, sample: { position: 2100 } });
+    if (dragBack.kind !== "dragging") throw new Error("expected dragging");
+    sBack.drag(dragBack.ticket, 2090);
+    expect(driverBack.position).toBe(2090);
+  });
+
   it("旧动画/旧拖动完成不能提交新目标", () => {
     const { driver, s, commits } = session(100);
     s.turn(1, 1); // → 2

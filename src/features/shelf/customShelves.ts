@@ -58,6 +58,8 @@ export interface CustomShelfDraft extends ShelfFolderFields {
 
 const STORAGE_KEY = "epub_shelf_custom_shelves";
 const MIGRATED_V3_KEY = "epub_shelf_custom_shelves_migrated_v3";
+const PENDING_BACKUP_RESTORE_KEY = "epub_shelf_custom_shelves_pending_restore";
+const LEGACY_SHELF_ID_PREFIX = "epub-read:custom-shelf-id:v1:";
 const MAX_SHELVES = 64;
 export const MAX_CUSTOM_SHELF_NAME = 16;
 const MAX_SHELF_BOOKS = 5000;
@@ -159,9 +161,20 @@ export function saveCustomShelves(shelves: readonly CustomShelf[]): void {
   safeLocalStorage.setItem(STORAGE_KEY, JSON.stringify(normalizeCustomShelves(shelves)));
 }
 
+export function hasPendingCustomShelfBackupRestore(): boolean {
+  return safeLocalStorage.getItem(PENDING_BACKUP_RESTORE_KEY) === "1"
+    && loadCustomShelves().length > 0;
+}
+
 export function hasLegacyCustomShelvesToMigrate(): boolean {
+  if (hasPendingCustomShelfBackupRestore()) return true;
   if (safeLocalStorage.getItem(MIGRATED_V3_KEY) === "1") return false;
   return loadCustomShelves().length > 0;
+}
+
+export function markPendingCustomShelfBackupRestore(): void {
+  safeLocalStorage.setItem(PENDING_BACKUP_RESTORE_KEY, "1");
+  safeLocalStorage.removeItem(MIGRATED_V3_KEY);
 }
 
 export function clearLegacyCustomShelvesMigrated(): void {
@@ -170,6 +183,7 @@ export function clearLegacyCustomShelvesMigrated(): void {
 
 export function markLegacyCustomShelvesMigrated(): void {
   safeLocalStorage.setItem(MIGRATED_V3_KEY, "1");
+  safeLocalStorage.removeItem(PENDING_BACKUP_RESTORE_KEY);
   safeLocalStorage.removeItem(STORAGE_KEY);
 }
 
@@ -233,12 +247,121 @@ export function projectCustomShelvesFromOrganization(organization: LibraryOrgani
   return shelves;
 }
 
+/** Pure synchronous SHA-1 (FIPS 180-4) used to derive RFC 4122 v5 UUIDs for legacy shelf IDs. */
+function sha1Bytes(data: Uint8Array): Uint8Array {
+  const bitLen = data.length * 8;
+  const paddedLen = Math.ceil((data.length + 9) / 64) * 64;
+  const padded = new Uint8Array(paddedLen);
+  padded.set(data);
+  padded[data.length] = 0x80;
+  const view = new DataView(padded.buffer);
+  view.setUint32(paddedLen - 8, Math.floor(bitLen / 0x100000000), false);
+  view.setUint32(paddedLen - 4, bitLen >>> 0, false);
+
+  let h0 = 0x67452301;
+  let h1 = 0xefcdab89;
+  let h2 = 0x98badcfe;
+  let h3 = 0x10325476;
+  let h4 = 0xc3d2e1f0;
+  const w = new Int32Array(80);
+
+  for (let offset = 0; offset < paddedLen; offset += 64) {
+    for (let i = 0; i < 16; i += 1) {
+      w[i] = view.getInt32(offset + i * 4, false);
+    }
+    for (let i = 16; i < 80; i += 1) {
+      const x = w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16];
+      w[i] = (x << 1) | (x >>> 31);
+    }
+    let a = h0;
+    let b = h1;
+    let c = h2;
+    let d = h3;
+    let e = h4;
+    for (let i = 0; i < 80; i += 1) {
+      let f: number;
+      let k: number;
+      if (i < 20) {
+        f = (b & c) | (~b & d);
+        k = 0x5a827999;
+      } else if (i < 40) {
+        f = b ^ c ^ d;
+        k = 0x6ed9eba1;
+      } else if (i < 60) {
+        f = (b & c) | (b & d) | (c & d);
+        k = 0x8f1bbcdc;
+      } else {
+        f = b ^ c ^ d;
+        k = 0xca62c1d6;
+      }
+      const temp = (((a << 5) | (a >>> 27)) + f + e + k + w[i]) | 0;
+      e = d;
+      d = c;
+      c = (b << 30) | (b >>> 2);
+      b = a;
+      a = temp;
+    }
+    h0 = (h0 + a) | 0;
+    h1 = (h1 + b) | 0;
+    h2 = (h2 + c) | 0;
+    h3 = (h3 + d) | 0;
+    h4 = (h4 + e) | 0;
+  }
+
+  const out = new Uint8Array(20);
+  const outView = new DataView(out.buffer);
+  outView.setInt32(0, h0, false);
+  outView.setInt32(4, h1, false);
+  outView.setInt32(8, h2, false);
+  outView.setInt32(12, h3, false);
+  outView.setInt32(16, h4, false);
+  return out;
+}
+
+function deterministicLegacyShelfUuid(rawId: string): string {
+  const bytes = sha1Bytes(new TextEncoder().encode(`${LEGACY_SHELF_ID_PREFIX}${rawId}`)).slice(0, 16);
+  bytes[6] = (bytes[6] & 0x0f) | 0x50;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+}
+
+/**
+ * Returns a guaranteed canonical lowercase UUID for a shelf ID.
+ * Noncanonical legacy IDs map deterministically to the same UUID across retries.
+ */
+export function canonicalizeCustomShelfId(id: string): string {
+  const trimmed = id.trim();
+  if (!trimmed) return generateFolderId();
+  const lowered = trimmed.toLowerCase();
+  if (validCanonicalUuid(lowered)) return lowered;
+  return deterministicLegacyShelfUuid(trimmed);
+}
+
+/** Canonicalizes all shelf IDs in place (returning the same array when already canonical). */
+export function canonicalizeCustomShelves(shelves: readonly CustomShelf[]): CustomShelf[] {
+  let changed = false;
+  const seen = new Set<string>();
+  const result: CustomShelf[] = [];
+  for (const shelf of shelves) {
+    const id = canonicalizeCustomShelfId(shelf.id);
+    if (id !== shelf.id) changed = true;
+    if (seen.has(id)) {
+      changed = true;
+      continue;
+    }
+    seen.add(id);
+    result.push(id === shelf.id ? shelf : { ...shelf, id });
+  }
+  return changed ? result : shelves as CustomShelf[];
+}
+
 /** Builds a v3 `upsertCustomShelf` CRDT command with a guaranteed canonical lowercase UUID. */
 export function buildUpsertCustomShelfCommand(
   shelf: CustomShelf,
   bookHashesOverride?: readonly string[],
 ): Extract<OrganizationCommand, { type: "upsertCustomShelf" }> {
-  const shelfId = validCanonicalUuid(shelf.id) ? shelf.id : generateFolderId();
+  const shelfId = canonicalizeCustomShelfId(shelf.id);
   if (shelf.kind === "smart") {
     const normalized = normalizeSmartShelfRule(shelf.rule);
     return {

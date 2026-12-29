@@ -978,11 +978,23 @@ export class BrowserPortableStateService implements PortableStateCommandService 
   }
 
   async mergeOrganization(incoming: LibraryOrganization): Promise<LibraryOrganization> {
-    const validated = validateOrganization(incoming);
+    let validated: LibraryOrganization;
+    try {
+      validated = validateOrganization(incoming);
+    } catch (error) {
+      throw new PortableStateError("invalid-data", error instanceof Error ? error.message : String(error));
+    }
     return this.withStorage(async () => this.storage.transaction(async (tx) => {
       const envelope = await this.requireEnvelope(tx);
       const counter = await organizationCounter(tx);
-      const next = mergeIntoEnvelope({ ...envelope, counter }, validated);
+      let next: OrganizationEnvelope;
+      try {
+        next = mergeIntoEnvelope({ ...envelope, counter }, validated);
+        validateOrganization(next.state);
+      } catch (error) {
+        if (error instanceof PortableStateError) throw error;
+        throw new PortableStateError("invalid-data", error instanceof Error ? error.message : String(error));
+      }
       await tx.putEnvelope({ ...envelope, state: next.state });
       await tx.putMeta(META_ORGANIZATION_COUNTER, next.counter);
       return next.state;
@@ -1045,9 +1057,16 @@ export class BrowserPortableStateService implements PortableStateCommandService 
       if (!Number.isSafeInteger(nextCounter) || nextCounter < 0 || nextCounter > Number.MAX_SAFE_INTEGER) {
         throw new PortableStateError("clock-exhausted", "installation counter is exhausted");
       }
-      const merged = mergePortableState(local.state, incoming, {
-        applyPreferences: options.applyPreferences === true,
-      });
+      let merged: PortableStateV3;
+      try {
+        merged = mergePortableState(local.state, incoming, {
+          applyPreferences: options.applyPreferences === true,
+        });
+        validateOrganization(merged.organization);
+      } catch (error) {
+        if (error instanceof PortableStateError) throw error;
+        throw new PortableStateError("invalid-data", error instanceof Error ? error.message : String(error));
+      }
       await this.writeStateRows(tx, merged, local.revisions);
       await tx.putEnvelope({ deviceId: envelope.deviceId, counter: nextCounter, state: merged.organization });
       if (options.applyPreferences === true) {
@@ -1096,7 +1115,14 @@ export class BrowserPortableStateService implements PortableStateCommandService 
         receivedMaximum,
         receivedMaximum,
       );
-      const merged = mergePortableState(local.state, built.state);
+      let merged: PortableStateV3;
+      try {
+        merged = mergePortableState(local.state, built.state);
+        validateOrganization(merged.organization);
+      } catch (error) {
+        if (error instanceof PortableStateError) throw error;
+        throw new PortableStateError("invalid-data", error instanceof Error ? error.message : String(error));
+      }
       await this.writeStateRows(tx, merged, local.revisions);
       const nextCounter = Math.max(receivedMaximum, built.nextCounter);
       await tx.putEnvelope({

@@ -15,6 +15,7 @@ interface ChapterTurnHost {
   readonly activeIframe?: HTMLIFrameElement | null;
   readonly surfaceBackground?: string | null;
   isRetainedOutgoing?(iframe: HTMLIFrameElement, spineIndex: number): boolean;
+  onRetainedOutgoingChange?(iframe: HTMLIFrameElement | null): void;
   readonly gate: InteractionIdleGate;
   readonly holdKey: string;
   ribbons(moving: boolean): void;
@@ -67,6 +68,7 @@ export class ChapterTurn {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private overlayReveal: ActiveOverlayReveal | null = null;
   private pendingOverlay: PendingOverlayReveal | null = null;
+  private lastNotifiedOutgoing: HTMLIFrameElement | null = null;
 
   constructor(private readonly host: ChapterTurnHost) {}
 
@@ -78,8 +80,22 @@ export class ChapterTurn {
     return this.entry?.overlay !== undefined;
   }
 
+  get retainedOutgoingIframe(): HTMLIFrameElement | null {
+    if (this.overlayReveal) return this.overlayReveal.outgoing;
+    if (this.pendingOverlay) return this.pendingOverlay.outgoing;
+    if (this.entry?.overlay) return this.entry.outgoingIframe ?? null;
+    return null;
+  }
+
   get overlayActive(): boolean {
     return this.overlayReveal !== null || this.pendingOverlay !== null;
+  }
+
+  private syncRetainedOutgoing(notify = true): void {
+    const next = this.retainedOutgoingIframe;
+    if (next === this.lastNotifiedOutgoing) return;
+    this.lastNotifiedOutgoing = next;
+    if (notify) this.host.onRetainedOutgoingChange?.(next);
   }
 
   begin(entry: Omit<ChapterEntry, "navigation">, swipe: { offsetPx: number; velocityPxPerMs: number } | null,
@@ -92,11 +108,20 @@ export class ChapterTurn {
     // The outgoing leaf is part of the incoming spread. Keep it in place
     // until the other document is ready; reveal the pair in one phase.
     if (sharedEdge) {
+      this.entry.overlay = undefined;
       if (swipe) resetSwipeStyles(main);
+      this.syncRetainedOutgoing();
+      return;
+    }
+    // Overlay turns (cover/flip/curl): retain the outgoing surface intact until the
+    // incoming chapter is display-ready, including cold swipe commits, instead of
+    // degrading to slide/fade exit into a blank screen.
+    if (entry.overlay) {
+      if (swipe) resetSwipeStyles(main);
+      this.syncRetainedOutgoing();
       return;
     }
     if (swipe) {
-      this.entry.overlay = undefined;
       const sign = -entry.direction * this.host.axis;
       const start = swipe.offsetPx * sign > 0 ? swipe.offsetPx : 0;
       const end = sign * Math.max(Math.round((main.clientWidth || 390) * 0.16), 96, Math.abs(start) + 64);
@@ -110,9 +135,6 @@ export class ChapterTurn {
       this.phase("exit", entry.direction, 1500);
       return;
     }
-    // Overlay turns (cover/flip/curl): retain the outgoing surface intact until the
-    // incoming chapter is display-ready instead of fading/sliding out into a blank screen.
-    if (entry.overlay) return;
     this.phase("exit", entry.direction, 1500);
   }
 
@@ -134,7 +156,10 @@ export class ChapterTurn {
     if (entry.overlay) {
       const outgoing = entry.outgoingIframe ?? null;
       const outgoingSpineIndex = entry.outgoingSpineIndex ?? null;
-      if (!outgoing || outgoingSpineIndex === null) return;
+      if (!outgoing || outgoingSpineIndex === null) {
+        this.syncRetainedOutgoing();
+        return;
+      }
       const pending: PendingOverlayReveal = {
         direction: entry.direction,
         overlay: entry.overlay,
@@ -143,6 +168,7 @@ export class ChapterTurn {
       };
       if (this.host.activeFrame && this.host.stage && this.host.stage.activeFrame !== this.host.activeFrame) {
         this.pendingOverlay = pending;
+        this.syncRetainedOutgoing();
         return;
       }
       this.startOverlayReveal(pending);
@@ -176,11 +202,15 @@ export class ChapterTurn {
       !incoming.isConnected ||
       (this.host.isRetainedOutgoing && !this.host.isRetainedOutgoing(outgoing, outgoingSpineIndex))
     ) {
+      this.syncRetainedOutgoing();
       return;
     }
     const width = incoming.clientWidth || main.clientWidth;
     const leaf = overlay === "cover" || direction === 1 ? outgoing : incoming;
-    if (!(width > 0) || typeof leaf.animate !== "function") return;
+    if (!(width > 0) || typeof leaf.animate !== "function") {
+      this.syncRetainedOutgoing();
+      return;
+    }
     let seam: ChapterSeam | null = null;
     try {
       seam = new ChapterSeam({
@@ -200,6 +230,7 @@ export class ChapterTurn {
         },
       });
     } catch {
+      this.syncRetainedOutgoing();
       return;
     }
     outgoing.style.setProperty("visibility", "visible", "important");
@@ -208,6 +239,7 @@ export class ChapterTurn {
     this.host.gate.beginHold(this.host.holdKey);
     this.host.ribbons(true);
     this.overlayReveal = { seam, outgoing, incoming };
+    this.syncRetainedOutgoing();
     if (seam.turn(1, direction) !== "moving") {
       this.clear();
     }
@@ -245,5 +277,6 @@ export class ChapterTurn {
     this.host.stage?.setTurnPhase({ kind: "idle" });
     this.host.gate.endHold(this.host.holdKey, { cooldown: !dispose });
     if (!dispose) this.host.ribbons(false);
+    this.syncRetainedOutgoing(!dispose);
   }
 }

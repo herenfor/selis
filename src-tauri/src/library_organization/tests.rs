@@ -1617,3 +1617,87 @@ fn custom_shelf_membership_enforces_stored_register_limit_atomically() {
     assert_eq!(renamed.state.shelves[SHELF].books.len(), MAX_CUSTOM_SHELF_BOOKS);
     validate_organization(&renamed.state).unwrap();
 }
+
+#[test]
+fn merge_rejects_two_valid_5000_register_replicas_that_union_to_5001() {
+    let hash_at = |n: usize| format!("{n:064x}");
+    let shared_hashes: Vec<String> = (1..MAX_CUSTOM_SHELF_BOOKS).map(hash_at).collect();
+    let hash_a = hash_at(MAX_CUSTOM_SHELF_BOOKS);
+    let hash_b = hash_at(MAX_CUSTOM_SHELF_BOOKS + 1);
+    let mut all_known: HashSet<String> = shared_hashes.iter().cloned().collect();
+    all_known.insert(hash_a.clone());
+    all_known.insert(hash_b.clone());
+
+    let mut base = apply_command(
+        &envelope(DEVICE_A, 0, empty_organization()),
+        &OrganizationCommand::UpsertCustomShelf {
+            shelf_id: SHELF.into(),
+            name: "Shared".into(),
+            kind: CustomShelfKind::Manual,
+            rule: None,
+            book_hashes: Some(shared_hashes.clone()),
+            created_at_ms: Some(1_000),
+        },
+        &all_known,
+    )
+    .unwrap();
+    // Include a false membership register in the shared 4,999 keys.
+    base = apply_command(
+        &base,
+        &OrganizationCommand::SetCustomShelfBooks {
+            shelf_id: SHELF.into(),
+            content_hashes: vec![shared_hashes[0].clone()],
+            member: false,
+        },
+        &all_known,
+    )
+    .unwrap();
+
+    let replica_a = apply_command(
+        &base,
+        &OrganizationCommand::SetCustomShelfBooks {
+            shelf_id: SHELF.into(),
+            content_hashes: vec![hash_a.clone()],
+            member: true,
+        },
+        &all_known,
+    )
+    .unwrap();
+    let replica_b = apply_command(
+        &envelope(DEVICE_B, base.counter, base.state.clone()),
+        &OrganizationCommand::SetCustomShelfBooks {
+            shelf_id: SHELF.into(),
+            content_hashes: vec![hash_b.clone()],
+            member: true,
+        },
+        &all_known,
+    )
+    .unwrap();
+
+    assert_eq!(replica_a.state.shelves[SHELF].books.len(), MAX_CUSTOM_SHELF_BOOKS);
+    assert_eq!(replica_b.state.shelves[SHELF].books.len(), MAX_CUSTOM_SHELF_BOOKS);
+    validate_organization(&replica_a.state).unwrap();
+    validate_organization(&replica_b.state).unwrap();
+
+    let err_ab = merge_organization(&replica_a.state, &replica_b.state).unwrap_err();
+    assert!(err_ab.contains("5000"), "unexpected error: {err_ab}");
+    let err_ba = merge_organization(&replica_b.state, &replica_a.state).unwrap_err();
+    assert!(err_ba.contains("5000"), "unexpected error: {err_ba}");
+    let err_env = merge_into_envelope(&replica_a, &replica_b.state).unwrap_err();
+    assert!(err_env.contains("5000"), "unexpected error: {err_env}");
+
+    // Merging two 5,000-register replicas with the same 5,000 keys stays at 5,000 and validates.
+    let replica_b_same_key = apply_command(
+        &envelope(DEVICE_B, base.counter, base.state),
+        &OrganizationCommand::SetCustomShelfBooks {
+            shelf_id: SHELF.into(),
+            content_hashes: vec![hash_a],
+            member: false,
+        },
+        &all_known,
+    )
+    .unwrap();
+    let merged_at_cap = merge_organization(&replica_a.state, &replica_b_same_key.state).unwrap();
+    assert_eq!(merged_at_cap.shelves[SHELF].books.len(), MAX_CUSTOM_SHELF_BOOKS);
+    validate_organization(&merged_at_cap).unwrap();
+}

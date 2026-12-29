@@ -5,13 +5,17 @@ import {
   addBooksToCustomShelf,
   buildRestoreCustomShelfFolderCommands,
   buildUpsertCustomShelfCommand,
+  canonicalizeCustomShelfId,
+  canonicalizeCustomShelves,
   createCustomShelf,
   customShelfBookKey,
   deleteCustomShelf,
   filterEntriesByCustomShelf,
   hasLegacyCustomShelvesToMigrate,
+  hasPendingCustomShelfBackupRestore,
   loadCustomShelves,
   markLegacyCustomShelvesMigrated,
+  markPendingCustomShelfBackupRestore,
   matchesCustomShelf,
   normalizeCustomShelves,
   normalizeSmartShelfRule,
@@ -437,5 +441,53 @@ describe("custom shelf matching", () => {
       { type: "moveBooks", shelfId, contentHashes: [h1], folderId: childFolder },
       { type: "moveBooks", shelfId, contentHashes: [h2], folderId: rootFolder },
     ]);
+  });
+
+  it("canonicalizes noncanonical legacy shelf IDs deterministically across retries and tracks pending backup restores", () => {
+    const h1 = "a".repeat(64);
+    const canonical = "11111111-1111-4111-8111-111111111111";
+    const legacyShelf: CustomShelf = {
+      id: "legacy-shelf-1",
+      name: "旧书架",
+      kind: "manual",
+      bookHashes: [h1],
+      createdAtMs: 100,
+    };
+
+    const cmd1 = buildUpsertCustomShelfCommand(legacyShelf);
+    const cmd2 = buildUpsertCustomShelfCommand(legacyShelf);
+    expect(validCanonicalUuid(cmd1.shelfId)).toBe(true);
+    expect(cmd2.shelfId).toBe(cmd1.shelfId);
+    expect(canonicalizeCustomShelfId("legacy-shelf-2")).not.toBe(cmd1.shelfId);
+    expect(canonicalizeCustomShelfId(canonical)).toBe(canonical);
+    expect(canonicalizeCustomShelfId(canonical.toUpperCase())).toBe(canonical);
+
+    const alreadyCanonical: CustomShelf[] = [
+      { id: canonical, name: "规范", kind: "manual", bookHashes: [], createdAtMs: 1 },
+    ];
+    expect(canonicalizeCustomShelves(alreadyCanonical)).toBe(alreadyCanonical);
+
+    const canonicalized = canonicalizeCustomShelves([
+      legacyShelf,
+      { id: canonical.toUpperCase(), name: "大写", kind: "smart", rule: {}, createdAtMs: 2 },
+    ]);
+    expect(canonicalized.map((s) => s.id)).toEqual([cmd1.shelfId, canonical]);
+    expect(canonicalizeCustomShelves(canonicalized)).toBe(canonicalized);
+
+    storage();
+    markLegacyCustomShelvesMigrated();
+    expect(hasPendingCustomShelfBackupRestore()).toBe(false);
+    expect(hasLegacyCustomShelvesToMigrate()).toBe(false);
+
+    saveCustomShelves(canonicalized);
+    markPendingCustomShelfBackupRestore();
+    expect(hasPendingCustomShelfBackupRestore()).toBe(true);
+    expect(hasLegacyCustomShelvesToMigrate()).toBe(true);
+
+    markLegacyCustomShelvesMigrated();
+    expect(hasPendingCustomShelfBackupRestore()).toBe(false);
+    expect(hasLegacyCustomShelvesToMigrate()).toBe(false);
+    expect(loadCustomShelves()).toEqual([]);
+    vi.unstubAllGlobals();
   });
 });

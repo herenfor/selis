@@ -9,12 +9,14 @@ import {
   addBooksToCustomShelf,
   buildRestoreCustomShelfFolderCommands,
   buildUpsertCustomShelfCommand,
-  clearLegacyCustomShelvesMigrated,
+  canonicalizeCustomShelves,
   deleteCustomShelf,
   filterEntriesByCustomShelf,
   hasLegacyCustomShelvesToMigrate,
+  hasPendingCustomShelfBackupRestore,
   loadCustomShelves,
   markLegacyCustomShelvesMigrated,
+  markPendingCustomShelfBackupRestore,
   normalizeCustomShelves,
   projectCustomShelvesFromOrganization,
   registerCustomShelfRestorePromise,
@@ -92,17 +94,24 @@ export function useCustomShelves({
     [orgBacked, organization, fallbackShelves],
   );
 
-  // One-time seamless migration of pre-v3 localStorage custom shelves into LibraryOrganization v3.
+  // One-time seamless migration of pre-v3 localStorage custom shelves (or retry of an interrupted Settings Backup restore).
   const migrationAttemptedRef = useRef(false);
   useEffect(() => {
     if (!orgBacked || !migrationReady || migrationAttemptedRef.current) return;
     if (!hasLegacyCustomShelvesToMigrate()) return;
     migrationAttemptedRef.current = true;
 
-    const legacy = loadCustomShelves();
-    if (!legacy.length) {
+    const isPendingBackupRestore = hasPendingCustomShelfBackupRestore();
+    const rawLegacy = loadCustomShelves();
+    if (!rawLegacy.length) {
       markLegacyCustomShelvesMigrated();
       return;
+    }
+    // Persist canonicalized IDs before issuing the first organization command so
+    // any retry targets the exact same UUIDs instead of creating duplicates.
+    const legacy = canonicalizeCustomShelves(rawLegacy);
+    if (legacy !== rawLegacy) {
+      saveCustomShelves(legacy);
     }
 
     const knownKeys = new Set<string>();
@@ -117,7 +126,7 @@ export function useCustomShelves({
           const existing = validCanonicalUuid(shelf.id) ? organizationRef.current.shelves?.[shelf.id] : undefined;
           if (existing?.deleted) continue;
           let targetShelfId: string;
-          if (existing) {
+          if (existing && !isPendingBackupRestore) {
             targetShelfId = shelf.id;
           } else {
             const keptBooks = shelf.kind === "manual"
@@ -135,7 +144,7 @@ export function useCustomShelves({
         }
         markLegacyCustomShelvesMigrated();
       } catch {
-        // Leave legacy data intact so a transient error or busy rejection retries on the next shelf load.
+        // Leave retained payload & pending-restore flag intact so a transient error or busy rejection retries on the next shelf load.
       }
     })();
   }, [orgBacked, migrationReady, enqueueOrgCommand]);
@@ -246,11 +255,13 @@ export function useCustomShelves({
       markLegacyCustomShelvesMigrated();
       return Promise.resolve();
     }
-    // Retain the restore payload and clear the migrated flag before writing CRDT
-    // commands so any interruption or busy rejection can safely resume on retry.
+    // Canonicalize IDs and persist the pending Settings-Backup payload + flag before
+    // writing CRDT commands so any interruption or busy rejection replays both upserts
+    // and folders against the exact same UUIDs on retry.
+    const canonicalized = canonicalizeCustomShelves(normalized);
     migrationAttemptedRef.current = true;
-    saveCustomShelves(normalized);
-    clearLegacyCustomShelvesMigrated();
+    saveCustomShelves(canonicalized);
+    markPendingCustomShelfBackupRestore();
 
     const knownKeys = new Set<string>();
     for (const entry of entriesRef.current) {
@@ -258,7 +269,7 @@ export function useCustomShelves({
       knownKeys.add(entry.id);
     }
     const task = (async () => {
-      for (const shelf of normalized) {
+      for (const shelf of canonicalized) {
         const existing = validCanonicalUuid(shelf.id) ? organizationRef.current.shelves?.[shelf.id] : undefined;
         if (existing?.deleted) continue;
         const keptBooks = shelf.kind === "manual"

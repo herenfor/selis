@@ -16,7 +16,9 @@ import {
 import type { ShelfEntry } from "../../ui/shelf/types";
 import { useShelfOrganizationActions, useShelfOrganizationState } from "../../ui/useShelfLibrary";
 import {
+  canonicalizeCustomShelfId,
   hasLegacyCustomShelvesToMigrate,
+  hasPendingCustomShelfBackupRestore,
   loadCustomShelves,
   markLegacyCustomShelvesMigrated,
   normalizeCustomShelves,
@@ -580,6 +582,253 @@ describe("useCustomShelves (LibraryOrganization v3 sync & migration)", () => {
       await expect(
         actions.handleApplyOrganization({ type: "setFavorite", contentHashes: [HASH_1], value: true }),
       ).rejects.toMatchObject({ code: "busy" });
+    } finally {
+      await dom.dispose();
+    }
+  });
+
+  it("replays upsertCustomShelf for an existing manual shelf with modified membership on remount after busy-failed backup restore", async () => {
+    const existingShelfId = "33333333-3333-4333-8333-333333333371";
+    const folderId = "44444444-4444-4444-8444-444444444471";
+    const stamp = { counter: 1, deviceId: DEVICE_A };
+
+    // Existing live manual shelf currently contains only HASH_1 under an older name.
+    let env: OrganizationEnvelope = { deviceId: DEVICE_A, counter: 0, state: emptyOrganization() };
+    env = applyCommand(
+      env,
+      { type: "upsertCustomShelf", shelfId: existingShelfId, name: "当前书架", kind: "manual", bookHashes: [HASH_1], createdAtMs: 1_000 },
+      knownHashes,
+    );
+    markLegacyCustomShelvesMigrated();
+
+    // Settings Backup restores the SAME shelf UUID with modified membership ([HASH_2]), updated name, and a folder placement.
+    const backupShelves: CustomShelf[] = [
+      {
+        id: existingShelfId,
+        name: "备份书架",
+        kind: "manual",
+        bookHashes: [HASH_2],
+        createdAtMs: 1_000,
+        folders: {
+          [folderId]: { name: { value: "精选", stamp }, parentId: { value: null, stamp } },
+        },
+        bookFolders: {
+          [HASH_2]: { value: folderId, stamp },
+        },
+      },
+    ];
+
+    // Attempt 1: upsertCustomShelf itself fails with busy before applying the restored membership.
+    const busyUpsertApply = vi.fn(async (cmd: OrganizationCommand): Promise<boolean | void> => {
+      if (cmd.type === "upsertCustomShelf") return false;
+      env = applyCommand(env, cmd, knownHashes);
+      return true;
+    });
+
+    const dom = createReactDomHarness();
+    try {
+      let latest!: ReturnType<typeof useCustomShelves>;
+      function Harness(props: UseCustomShelvesOptions) {
+        latest = useCustomShelves(props);
+        return null;
+      }
+      await dom.render(createElement(Harness, {
+        key: "backup-busy-1",
+        entries,
+        organization: env.state,
+        migrationReady: true,
+        isPrivateSpace: false,
+        onApplyOrganization: busyUpsertApply,
+      }));
+
+      await dom.run(async () => {
+        await expect(latest.importRestoredCustomShelves(backupShelves)).rejects.toMatchObject({ code: "busy" });
+      });
+
+      // Membership was not applied yet; pending backup flag & payload must stay persisted.
+      expect(projectCustomShelvesFromOrganization(env.state)[0]).toMatchObject({
+        id: existingShelfId,
+        name: "当前书架",
+        bookHashes: [HASH_1],
+      });
+      expect(hasPendingCustomShelfBackupRestore()).toBe(true);
+      expect(hasLegacyCustomShelvesToMigrate()).toBe(true);
+
+      // Attempt 2: remount replays unfinished upsertCustomShelf AND folder commands, then clears flag & payload.
+      const replayedTypes: OrganizationCommand["type"][] = [];
+      const resumeApply = vi.fn(async (cmd: OrganizationCommand) => {
+        replayedTypes.push(cmd.type);
+        env = applyCommand(env, cmd, knownHashes);
+      });
+      await dom.render(createElement(Harness, {
+        key: "backup-busy-2",
+        entries,
+        organization: env.state,
+        migrationReady: true,
+        isPrivateSpace: false,
+        onApplyOrganization: resumeApply,
+      }));
+      await dom.run(() => new Promise<void>((r) => setTimeout(r, 30)));
+
+      expect(replayedTypes).toEqual(["upsertCustomShelf", "createFolder", "moveBooks"]);
+      expect(projectCustomShelvesFromOrganization(env.state)).toEqual([
+        expect.objectContaining({
+          id: existingShelfId,
+          name: "备份书架",
+          bookHashes: [HASH_2],
+        }),
+      ]);
+      const view = organizationForCustomShelf(env.state, existingShelfId);
+      expect(view.folders[folderId]?.name.value).toBe("精选");
+      expect(effectiveFolderId(view, HASH_2)).toBe(folderId);
+      expect(hasPendingCustomShelfBackupRestore()).toBe(false);
+      expect(hasLegacyCustomShelvesToMigrate()).toBe(false);
+      expect(loadCustomShelves()).toEqual([]);
+
+      // Initial legacy migration (without pending backup flag) must still NOT overwrite an existing live shelf's membership.
+      saveCustomShelves([{ id: existingShelfId, name: "旧本地缓存", kind: "manual", bookHashes: [HASH_1], createdAtMs: 1_000 }]);
+      localStorage.removeItem("epub_shelf_custom_shelves_migrated_v3");
+      expect(hasPendingCustomShelfBackupRestore()).toBe(false);
+      const legacyCommands: OrganizationCommand["type"][] = [];
+      await dom.render(createElement(Harness, {
+        key: "legacy-no-overwrite",
+        entries,
+        organization: env.state,
+        migrationReady: true,
+        isPrivateSpace: false,
+        onApplyOrganization: async (cmd) => {
+          legacyCommands.push(cmd.type);
+          env = applyCommand(env, cmd, knownHashes);
+        },
+      }));
+      await dom.run(() => new Promise<void>((r) => setTimeout(r, 30)));
+      expect(legacyCommands).not.toContain("upsertCustomShelf");
+      expect(projectCustomShelvesFromOrganization(env.state)[0]).toMatchObject({
+        id: existingShelfId,
+        name: "备份书架",
+        bookHashes: [HASH_2],
+      });
+    } finally {
+      await dom.dispose();
+    }
+  });
+
+  it("keeps the same canonical UUID across retries for noncanonical legacy shelf IDs without creating duplicates", async () => {
+    const legacyId = "legacy-noncanonical-shelf-42";
+    const expectedUuid = canonicalizeCustomShelfId(legacyId);
+    expect(validCanonicalUuid(expectedUuid)).toBe(true);
+    const folderId = "44444444-4444-4444-8444-444444444481";
+    const stamp = { counter: 1, deviceId: DEVICE_A };
+
+    const legacyShelf: CustomShelf = {
+      id: legacyId,
+      name: "旧非规范书架",
+      kind: "manual",
+      bookHashes: [HASH_1],
+      createdAtMs: 1_500,
+      folders: {
+        [folderId]: { name: { value: "子分类", stamp }, parentId: { value: null, stamp } },
+      },
+      bookFolders: {
+        [HASH_1]: { value: folderId, stamp },
+      },
+    };
+
+    const dom = createReactDomHarness();
+    try {
+      let latest!: ReturnType<typeof useCustomShelves>;
+      function Harness(props: UseCustomShelvesOptions) {
+        latest = useCustomShelves(props);
+        return null;
+      }
+
+      // Case 1: Initial legacy migration interrupted after upsert succeeds and before folder creation completes.
+      saveCustomShelves([legacyShelf]);
+      let legacyEnv: OrganizationEnvelope = { deviceId: DEVICE_A, counter: 0, state: emptyOrganization() };
+      const attempt1Applied: OrganizationCommand[] = [];
+      const busyAfterUpsert = vi.fn(async (cmd: OrganizationCommand): Promise<boolean | void> => {
+        if (cmd.type === "createFolder") return false;
+        attempt1Applied.push(cmd);
+        legacyEnv = applyCommand(legacyEnv, cmd, knownHashes);
+        return true;
+      });
+
+      await dom.render(createElement(Harness, {
+        key: "noncanonical-legacy-1",
+        entries,
+        organization: legacyEnv.state,
+        migrationReady: true,
+        isPrivateSpace: false,
+        onApplyOrganization: busyAfterUpsert,
+      }));
+      await dom.run(() => new Promise<void>((r) => setTimeout(r, 30)));
+
+      expect(attempt1Applied).toHaveLength(1);
+      expect(attempt1Applied[0]).toMatchObject({ type: "upsertCustomShelf", shelfId: expectedUuid });
+      // Retained payload MUST already hold the canonical UUID before retry.
+      expect(loadCustomShelves().map((s) => s.id)).toEqual([expectedUuid]);
+      expect(Object.keys(legacyEnv.state.shelves ?? {})).toEqual([expectedUuid]);
+
+      // Retry on remount must NOT create a second shelf; it resumes folders on the exact same UUID.
+      const retryCommands: OrganizationCommand[] = [];
+      await dom.render(createElement(Harness, {
+        key: "noncanonical-legacy-2",
+        entries,
+        organization: legacyEnv.state,
+        migrationReady: true,
+        isPrivateSpace: false,
+        onApplyOrganization: async (cmd) => {
+          retryCommands.push(cmd);
+          legacyEnv = applyCommand(legacyEnv, cmd, knownHashes);
+        },
+      }));
+      await dom.run(() => new Promise<void>((r) => setTimeout(r, 30)));
+
+      expect(retryCommands.map((c) => c.type)).toEqual(["createFolder", "moveBooks"]);
+      expect(Object.keys(legacyEnv.state.shelves ?? {})).toEqual([expectedUuid]);
+      expect(projectCustomShelvesFromOrganization(legacyEnv.state)).toHaveLength(1);
+      expect(effectiveFolderId(organizationForCustomShelf(legacyEnv.state, expectedUuid), HASH_1)).toBe(folderId);
+      expect(hasLegacyCustomShelvesToMigrate()).toBe(false);
+
+      // Case 2: Settings-Backup restore of a noncanonical legacy ID interrupted after upsert before folder creation.
+      let backupEnv: OrganizationEnvelope = { deviceId: DEVICE_A, counter: 0, state: emptyOrganization() };
+      markLegacyCustomShelvesMigrated();
+      await dom.render(createElement(Harness, {
+        key: "noncanonical-backup-1",
+        entries,
+        organization: backupEnv.state,
+        migrationReady: true,
+        isPrivateSpace: false,
+        onApplyOrganization: async (cmd): Promise<boolean | void> => {
+          if (cmd.type === "createFolder") return false;
+          backupEnv = applyCommand(backupEnv, cmd, knownHashes);
+          return true;
+        },
+      }));
+      await dom.run(async () => {
+        await expect(latest.importRestoredCustomShelves([legacyShelf])).rejects.toMatchObject({ code: "busy" });
+      });
+      expect(loadCustomShelves().map((s) => s.id)).toEqual([expectedUuid]);
+      expect(hasPendingCustomShelfBackupRestore()).toBe(true);
+      expect(Object.keys(backupEnv.state.shelves ?? {})).toEqual([expectedUuid]);
+
+      await dom.render(createElement(Harness, {
+        key: "noncanonical-backup-2",
+        entries,
+        organization: backupEnv.state,
+        migrationReady: true,
+        isPrivateSpace: false,
+        onApplyOrganization: async (cmd) => {
+          backupEnv = applyCommand(backupEnv, cmd, knownHashes);
+        },
+      }));
+      await dom.run(() => new Promise<void>((r) => setTimeout(r, 30)));
+
+      expect(Object.keys(backupEnv.state.shelves ?? {})).toEqual([expectedUuid]);
+      expect(projectCustomShelvesFromOrganization(backupEnv.state)).toHaveLength(1);
+      expect(effectiveFolderId(organizationForCustomShelf(backupEnv.state, expectedUuid), HASH_1)).toBe(folderId);
+      expect(hasPendingCustomShelfBackupRestore()).toBe(false);
+      expect(hasLegacyCustomShelvesToMigrate()).toBe(false);
     } finally {
       await dom.dispose();
     }

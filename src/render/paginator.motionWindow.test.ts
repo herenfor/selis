@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChapterPaginator } from "./paginator";
 import { MotionWindowIdleLease } from "./motionWindowIdleLease";
+import { PageMotionSession } from "./pageMotion";
 import { TransformPageMotion } from "./transformPageMotion";
 
 beforeEach(() => vi.useFakeTimers());
@@ -816,5 +817,58 @@ describe("paginator retained motion window", () => {
     expect(invalidateSnapshot).not.toHaveBeenCalled();
     p.updateTheme("dark");
     expect(invalidateSnapshot).toHaveBeenCalledOnce();
+  });
+
+  it("Astra #4: motionBeginDrag + motionDrag during interrupted 0→2 settle continues smoothly from 300px without clamping jump", () => {
+    let visualPosition = 0;
+    const offsets = [0, 800, 1600, 2400];
+    const driver = {
+      active: true,
+      windowScroll: 0,
+      read: () => ({ position: visualPosition }),
+      interrupt: () => ({ kind: "held" as const, sample: { position: visualPosition } }),
+      write: (position: number) => { visualPosition = position; },
+      animateTo: vi.fn(),
+      holdSettledAt: vi.fn(),
+      settleTo: vi.fn(),
+      expediteLanding: vi.fn(),
+      setCompanions: vi.fn(),
+      dispose: vi.fn(),
+    };
+    const p = Object.create(ChapterPaginator.prototype) as Pager;
+    const lease = leaseFixture().lease;
+    Object.assign(p, {
+      viewer: { clientWidth: 800 },
+      disposed: false,
+      settings: { readingMode: "paginated" },
+      metrics: { currentPage: 0, pageCount: 4 },
+      pageMotionPendingChapter: null,
+      snapOffsetsCache: { key: "800x4", offsets },
+      nativeSnapOffsets: () => offsets,
+      closeFootnoteForNavigation: vi.fn(),
+      clearSearchHighlightForDocument: vi.fn(),
+      reportPageMotionLivePage: vi.fn(),
+      ensurePageMotion: () => p.pageMotion,
+    });
+    const session = new PageMotionSession(
+      driver,
+      offsets,
+      0,
+      () => {},
+      () => {},
+    );
+    p.pageMotion = { session, driver, lease, key: "800x4", viewer: p.viewer };
+
+    expect(p.motionTurn(1, 1, false)).toBe("moving");
+    expect(p.motionTurn(1, 2, false)).toBe("moving");
+    expect(session.state).toMatchObject({ kind: "settling", targetPage: 2 });
+
+    visualPosition = 300;
+    const ticket = p.motionBeginDrag(1);
+    expect(typeof ticket).toBe("number");
+    p.motionDrag(ticket, -10);
+    expect(visualPosition).toBe(310);
+    p.motionDrag(ticket, -40);
+    expect(visualPosition).toBe(340);
   });
 });

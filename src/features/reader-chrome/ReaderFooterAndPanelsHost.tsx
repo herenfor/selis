@@ -134,6 +134,13 @@ export interface ReaderFooterAndPanelsHostProps {
 }
 
 const openingCloseMs = (): number => 16 + pageCloseMs();
+const MOBILE_TOOLS_EXIT_MS = 140;
+const mobileToolsCloseMs = (): number => {
+  if (typeof window === "undefined" || typeof window.getComputedStyle !== "function") return MOBILE_TOOLS_EXIT_MS;
+  const raw = window.getComputedStyle(document.documentElement).getPropertyValue("--motion-fast").trim();
+  if (!/^\d+(?:\.\d+)?m?s$/.test(raw)) return MOBILE_TOOLS_EXIT_MS;
+  return parseFloat(raw) * (raw.endsWith("ms") ? 1 : 1000);
+};
 
 export const ReaderFooterAndPanelsHost = memo(function ReaderFooterAndPanelsHost({
   runtime,
@@ -226,6 +233,10 @@ export const ReaderFooterAndPanelsHost = memo(function ReaderFooterAndPanelsHost
   const byokAiPresence = useExitPresence(view === "reader" && ready && byokAiOpen, menuCloseMs);
   const ttsPresence = useExitPresence(view === "reader" && ready && ttsOpen, popoverCloseMs);
   const openingPresence = useExitPresence(readerOpeningVisible, openingCloseMs);
+  const mobileToolsPresence = useExitPresence(
+    mobileChrome && view === "reader" && ready && readerToolsVisible,
+    mobileToolsCloseMs,
+  );
 
   const [dismissedBookEndIds, setDismissedBookEndIds] = useState<ReadonlySet<string>>(() => new Set());
   const [reviewDialogOpen, setReviewDialogOpen] = useState(false);
@@ -287,7 +298,7 @@ export const ReaderFooterAndPanelsHost = memo(function ReaderFooterAndPanelsHost
     (view === "reader" && reviewDialogOpen && Boolean(currentShelfEntry && onWriteBookReview)) ||
     (view === "reader" && Boolean(reviewShareDraft && currentShelfEntry)) ||
     (phase.phase === "error" && Boolean(phase.failure?.format)) ||
-    (mobileChrome && view === "reader" && ready && readerToolsVisible);
+    mobileToolsPresence.present;
   useRegisterReaderSnapshotBlocker(footerSnapshotBlocked);
 
   const dismissBookEndSlip = useCallback(() => {

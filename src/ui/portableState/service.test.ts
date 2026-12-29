@@ -1,5 +1,11 @@
 import { describe, expect, test } from "vitest";
-import { effectiveFolderId, emptyOrganization, organizationForCustomShelf } from "../libraryOrganization";
+import {
+  MAX_CUSTOM_SHELF_BOOKS,
+  effectiveFolderId,
+  emptyOrganization,
+  organizationForCustomShelf,
+  type LibraryOrganization,
+} from "../libraryOrganization";
 import {
   annotationFromInitialStamp,
   versionFromInitialStamp,
@@ -465,5 +471,87 @@ describe("Web portable-state service", () => {
     expect(effectiveFolderId(organizationForCustomShelf(afterReimport, SMART_SHELF), HASH)).toBeNull();
     expect(effectiveFolderId(organizationForCustomShelf(afterReimport, MANUAL_SHELF), HASH_2)).toBe(MANUAL_FOLDER);
     expect(effectiveFolderId(organizationForCustomShelf(afterReimport, SMART_SHELF), HASH_2)).toBe(SMART_FOLDER);
+  });
+
+  test("mergeOrganization and mergeValidatedState reject 5,000 + 5,000 -> 5,001 shelf unions without overwriting stored state", async () => {
+    const SHELF_ID = "00000000-0000-4000-8000-000000000501";
+    const hashAt = (n: number) => n.toString(16).padStart(64, "0");
+    const shared = Array.from({ length: MAX_CUSTOM_SHELF_BOOKS - 1 }, (_, i) => hashAt(i + 1));
+    const localExtra = hashAt(MAX_CUSTOM_SHELF_BOOKS);
+    const remoteExtra = hashAt(MAX_CUSTOM_SHELF_BOOKS + 1);
+
+    const makeBooks = (extra: string, deviceId: string, extraCounter: number) => {
+      const books: Record<string, { value: boolean; stamp: { counter: number; deviceId: string } }> = {};
+      for (const h of shared) books[h] = { value: true, stamp: stamp(A, 1) };
+      books[extra] = { value: true, stamp: stamp(deviceId, extraCounter) };
+      return books;
+    };
+
+    const localOrg: LibraryOrganization = {
+      schemaVersion: 4,
+      folders: {},
+      books: {},
+      shelves: {
+        [SHELF_ID]: {
+          name: { value: "满载书架", stamp: stamp(A, 1) },
+          kind: { value: "manual", stamp: stamp(A, 1) },
+          books: makeBooks(localExtra, A, 2),
+          createdAtMs: 1_000,
+        },
+      },
+    };
+    const remoteOrg: LibraryOrganization = {
+      schemaVersion: 4,
+      folders: {},
+      books: {},
+      shelves: {
+        [SHELF_ID]: {
+          name: { value: "远端重命名", stamp: stamp(B, 99) },
+          kind: { value: "manual", stamp: stamp(A, 1) },
+          books: makeBooks(remoteExtra, B, 99),
+          createdAtMs: 1_000,
+        },
+      },
+    };
+
+    const storage = new MemoryPortableStateStorage();
+    storage.seed({
+      envelope: { deviceId: A, counter: 3, state: localOrg },
+      metadata: [{ hash: HASH, metadata: metadata() }],
+      progress: [{ hash: HASH, versions: [versionFromInitialStamp(stamp(A, 2), progressValue(100), 100)], localRevision: 2 }],
+    });
+    const service = new PortableStateService(storage);
+
+    await expect(service.mergeOrganization(remoteOrg)).rejects.toMatchObject({
+      code: "invalid-data",
+    });
+
+    // Stored organization and organization counter remain completely untouched and reloadable.
+    const afterOrgReject = await service.getOrganization();
+    expect(afterOrgReject).toEqual(localOrg);
+    const afterOrgCounter = await storage.transaction((tx) => tx.getMeta("organizationCounter"));
+    expect(afterOrgCounter).toBeUndefined();
+
+    // Whole-state sync merge (mergeValidatedState) must also reject atomically without mutating books or counters.
+    const remoteState: PortableStateV3 = {
+      schemaVersion: 12,
+      books: {
+        [HASH]: {
+          metadata: metadata(),
+          progress: { versions: [versionFromInitialStamp(stamp(B, 99), progressValue(500, 50), 200)] },
+          bookmarks: {},
+          notes: {},
+        },
+      },
+      organization: remoteOrg,
+    };
+    await expect(service.mergeValidatedState(remoteState)).rejects.toMatchObject({
+      code: "invalid-data",
+    });
+
+    const snap = await service.snapshot();
+    expect(snap.organization).toEqual(localOrg);
+    expect(snap.books[HASH].progress.versions).toHaveLength(1);
+    expect((await service.reserveStamps(1)).counter).toBe(4);
   });
 });

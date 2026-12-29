@@ -280,6 +280,15 @@ function getExternalSnapshotBlocked(): boolean {
   return externalSnapshotBlockedState;
 }
 
+/** Reactive read of whether any sibling overlay currently blocks native viewport snapshots. */
+export function useExternalReaderSnapshotBlocked(): boolean {
+  return useSyncExternalStore(
+    subscribeExternalSnapshotBlockers,
+    getExternalSnapshotBlocked,
+    getExternalSnapshotBlocked,
+  );
+}
+
 export interface ReaderStageShellProps {
   readonly runtime: RuntimeCapabilities;
   readonly view: "shelf" | "reader";
@@ -481,11 +490,7 @@ export const ReaderStageShell = memo(function ReaderStageShell({
 }: ReaderStageShellProps) {
   const { t } = useUiText();
   const byokAi = useByokAiReaderUi();
-  const externalSnapshotBlocked = useSyncExternalStore(
-    subscribeExternalSnapshotBlockers,
-    getExternalSnapshotBlocked,
-    getExternalSnapshotBlocked,
-  );
+  const externalSnapshotBlocked = useExternalReaderSnapshotBlocked();
 
   // P2-03: 退出动效计时状态收敛至当前 memo 壳层，避免动画结束卸载时重渲染整个 App 树。
   // Leaving the reader (or during the shelf-return overlay) immediately clears transient popovers so a pinned

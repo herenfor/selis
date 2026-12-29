@@ -352,11 +352,22 @@ pub fn merge_organization(
     a: &LibraryOrganization,
     b: &LibraryOrganization,
 ) -> Result<LibraryOrganization, String> {
+    let shelves = merge_map(&a.shelves, &b.shelves, shelves::merge_custom_shelf_state);
+    if shelves.len() > shelves::MAX_STORED_CUSTOM_SHELVES {
+        return Err("自定义书架数量超出安全上限".into());
+    }
+    for shelf in shelves.values() {
+        if shelf.books.len() > MAX_CUSTOM_SHELF_BOOKS {
+            return Err(format!(
+                "自定义书架书籍记录不能超过 {MAX_CUSTOM_SHELF_BOOKS} 条"
+            ));
+        }
+    }
     Ok(LibraryOrganization {
         schema_version: ORGANIZATION_SCHEMA_VERSION,
         folders: merge_map(&a.folders, &b.folders, merge_folder),
         books: merge_map(&a.books, &b.books, merge_book),
-        shelves: merge_map(&a.shelves, &b.shelves, shelves::merge_custom_shelf_state),
+        shelves,
     })
 }
 

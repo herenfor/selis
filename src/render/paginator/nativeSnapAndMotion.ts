@@ -755,7 +755,10 @@ export function motionBeginDrag(host: NativeSnapAndMotionHost, direction: Motion
   host.pageMotionPendingChapter = null;
   const result = motion.session.beginDrag(direction);
   if (result.kind !== "dragging") return null;
-  host.pageMotionDragBase = result.sample.position;
+  const offsets = host.nativeSnapOffsets();
+  host.pageMotionDragBase = offsets.length > 0
+    ? Math.max(offsets[0], Math.min(offsets[offsets.length - 1], result.sample.position))
+    : result.sample.position;
   host.pageMotionStarted(null);
   return result.ticket;
 }

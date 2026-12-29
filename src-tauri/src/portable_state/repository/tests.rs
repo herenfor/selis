@@ -1143,4 +1143,111 @@ mod directory_import_batch_tests {
         assert!(store.local_is_new_hashes().unwrap().contains(&HASH_A.to_string()));
     }
 
+    #[test]
+    fn merge_organization_and_validated_state_reject_5001_shelf_union_without_corrupting_store() {
+        use crate::library_organization::{
+            CustomShelfKind, CustomShelfState, LibraryOrganization, Register, Stamp,
+            MAX_CUSTOM_SHELF_BOOKS,
+        };
+        let shelf_id = "00000000-0000-4000-8000-000000000501";
+        let device_b = "00000000-0000-4000-8000-00000000000b";
+        let hash_at = |n: usize| format!("{n:064x}");
+        let build_org = |extra_n: usize, device_id: &str, extra_counter: u64, name: &str| {
+            let mut books = BTreeMap::new();
+            for n in 1..MAX_CUSTOM_SHELF_BOOKS {
+                books.insert(
+                    hash_at(n),
+                    Register {
+                        value: true,
+                        stamp: Stamp {
+                            counter: 1,
+                            device_id: DEVICE.into(),
+                        },
+                    },
+                );
+            }
+            books.insert(
+                hash_at(extra_n),
+                Register {
+                    value: true,
+                    stamp: Stamp {
+                        counter: extra_counter,
+                        device_id: device_id.into(),
+                    },
+                },
+            );
+            let mut shelves = BTreeMap::new();
+            shelves.insert(
+                shelf_id.to_string(),
+                CustomShelfState {
+                    name: Register {
+                        value: name.into(),
+                        stamp: Stamp {
+                            counter: extra_counter,
+                            device_id: device_id.into(),
+                        },
+                    },
+                    kind: Register {
+                        value: CustomShelfKind::Manual,
+                        stamp: Stamp {
+                            counter: 1,
+                            device_id: DEVICE.into(),
+                        },
+                    },
+                    rule: None,
+                    books,
+                    folders: BTreeMap::new(),
+                    book_folders: BTreeMap::new(),
+                    created_at_ms: 1_000,
+                    deleted: None,
+                },
+            );
+            LibraryOrganization {
+                schema_version: 4,
+                folders: BTreeMap::new(),
+                books: BTreeMap::new(),
+                shelves,
+            }
+        };
+
+        let local_org = build_org(MAX_CUSTOM_SHELF_BOOKS, DEVICE, 2, "本地满载");
+        let remote_org = build_org(MAX_CUSTOM_SHELF_BOOKS + 1, device_b, 99, "远端溢出");
+
+        let mut store = PortableStore::open_in_memory().unwrap();
+        store.merge_organization_state(&local_org).unwrap();
+        let before_org = load_organization(&store.connection).unwrap();
+        let before_org_counter: Option<u64> =
+            load_meta_json(&store.connection, KEY_ORGANIZATION_COUNTER).unwrap();
+        let before_counter = store.counter().unwrap();
+        assert_eq!(before_org, local_org);
+
+        // Direct organization merge rejects and leaves stored org & counter untouched.
+        let err = store.merge_organization_state(&remote_org).unwrap_err();
+        assert_eq!(err.code, "invalid-data");
+        assert!(err.message.contains("5000"), "unexpected error: {}", err.message);
+        assert_eq!(load_organization(&store.connection).unwrap(), before_org);
+        assert_eq!(
+            load_meta_json::<u64>(&store.connection, KEY_ORGANIZATION_COUNTER).unwrap(),
+            before_org_counter
+        );
+
+        // Whole-state sync merge also rejects atomically without corrupting stored org or counters.
+        let remote_state = PortableStateV3 {
+            schema_version: 12,
+            books: BTreeMap::new(),
+            organization: remote_org,
+            preferences: None,
+            reading_activity: BTreeMap::new(),
+        };
+        let err = store.merge_validated_state(remote_state, false, None).unwrap_err();
+        assert_eq!(err.code, "invalid-data");
+        assert!(err.message.contains("5000"), "unexpected error: {}", err.message);
+        assert_eq!(store.snapshot().unwrap().organization, before_org);
+        assert_eq!(
+            load_meta_json::<u64>(&store.connection, KEY_ORGANIZATION_COUNTER).unwrap(),
+            before_org_counter
+        );
+        assert_eq!(store.counter().unwrap(), before_counter);
+    }
+
 }

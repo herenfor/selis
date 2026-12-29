@@ -20,6 +20,7 @@ import { observePagedReaderResize } from "../pagedReaderResize";
 import { PagedLayoutTransactionCoordinator } from "../pagedLayoutTransaction";
 import { createLatestReloadRunner, createSettingsReloadDebouncer } from "../settingsReload";
 import type { ChapterFillCoordinator, PaginatorSlot } from "../chapterFillCoordinator";
+import type { ChapterTurn } from "../chapterTurn";
 import type { JoinedSpreads } from "../joinedSpreads";
 import type { ChapterPreloadSchedule } from "../chapterPreloadSchedule";
 import type { TurnIntentBuffer, WheelTurnAccumulator, WheelTurnRateLimiter } from "../turnIntent";
@@ -76,6 +77,7 @@ export interface UsePagedNavigationAndSettingsOptions {
   readonly seamRef: MutableRefObject<SeamSessionEntry | null>;
   readonly fills: ChapterFillCoordinator;
   readonly joins: JoinedSpreads;
+  readonly chapterTurn: ChapterTurn;
   readonly preloadSchedule: ChapterPreloadSchedule;
   readonly paintHandlesRef: MutableRefObject<Map<HTMLIFrameElement, ReaderPaintHandle>>;
   readonly refreshVisualPaintBackgrounds: () => void;
@@ -328,9 +330,12 @@ export function usePagedNavigationAndSettings(opts: UsePagedNavigationAndSetting
         !explicitNavigation && oldIndex !== null && opts.fills.candidate(departed, startAtEnd ? -1 : 1) === spineIndex;
       const nextLiveWindow = oldIndex !== spineIndex ? opts.liveWindowIndices(spineIndex) : [];
       if (settingsChanged) {
+        if (opts.chapterTurn.retainedOutgoingIframe) opts.chapterTurn.clear();
         opts.disposeSpareSlots();
       } else if (oldIndex !== spineIndex) {
+        const retainedOutgoing = opts.chapterTurn.retainedOutgoingIframe;
         for (const slot of [...opts.spareSlotsRef.current]) {
+          if (slot.iframe === retainedOutgoing) continue;
           if (
             slot.spineIndex === null ||
             slot.spineIndex === spineIndex ||
@@ -341,23 +346,30 @@ export function usePagedNavigationAndSettings(opts: UsePagedNavigationAndSetting
           }
         }
       }
+      const retainOverlayOutgoing =
+        !explicitNavigation &&
+        opts.chapterTurn.retainingOutgoing &&
+        opts.chapterTurn.retainedOutgoingIframe === departed.iframe;
       let activeSlot = departed;
       if (
-        opts.preloadAllowedRef.current &&
+        (opts.preloadAllowedRef.current || retainOverlayOutgoing) &&
         !opts.presentationStandbyRef.current &&
         !settingsChanged &&
         oldIndex !== null &&
         oldIndex !== spineIndex &&
-        (sharedEdge || nextLiveWindow.includes(oldIndex)) &&
-        (sharedEdge || !props.seamTargetEligible || props.seamTargetEligible(oldIndex)) &&
+        (retainOverlayOutgoing || sharedEdge || nextLiveWindow.includes(oldIndex)) &&
+        (retainOverlayOutgoing || sharedEdge || !props.seamTargetEligible || props.seamTargetEligible(oldIndex)) &&
         departed.ready &&
         departed.state.status === "ready" &&
         departed.paginator.isDisplayReady &&
         departed.path === departed.paginator.getCurrentPath() &&
-        (sharedEdge || !opts.fillStale(departed))
+        (retainOverlayOutgoing || sharedEdge || !opts.fillStale(departed))
       ) {
         const frame = LIVE_READER_FRAMES.find(
-          (candidate) => candidate !== departed.frame && !opts.spareSlotsRef.current.some((slot) => slot.frame === candidate),
+          (candidate) =>
+            candidate !== departed.frame &&
+            !opts.spareSlotsRef.current.some((slot) => slot.frame === candidate) &&
+            opts.iframeForFrame(candidate) !== null,
         );
         const iframe = frame && opts.iframeForFrame(frame);
         if (frame && iframe) {
@@ -485,6 +497,7 @@ export function usePagedNavigationAndSettings(opts: UsePagedNavigationAndSetting
       } else {
         opts.clearSeamPrewarm();
         opts.resetFullBookWarmup();
+        if (opts.chapterTurn.retainedOutgoingIframe) opts.chapterTurn.clear();
         opts.disposeSpareSlots();
       }
       settingsIdentityRef.current = { settings, userFonts: props.userFonts };
@@ -500,6 +513,7 @@ export function usePagedNavigationAndSettings(opts: UsePagedNavigationAndSetting
     if (plan.action === "document-reload" || !opts.livePreviewRef.current) {
       opts.sparesStaleFromPreviewRef.current = false;
       opts.resetFullBookWarmup();
+      if (opts.chapterTurn.retainedOutgoingIframe) opts.chapterTurn.clear();
       opts.disposeSpareSlots();
     } else {
       if (!opts.sparesStaleFromPreviewRef.current) {
@@ -587,6 +601,7 @@ export function usePagedNavigationAndSettings(opts: UsePagedNavigationAndSetting
     livePreviewSeenRef.current = false;
     if (opts.sparesStaleFromPreviewRef.current) {
       opts.sparesStaleFromPreviewRef.current = false;
+      if (opts.chapterTurn.retainedOutgoingIframe) opts.chapterTurn.clear();
       opts.disposeSpareSlots();
     }
     if (previewReflowRafRef.current !== 0) {
@@ -615,6 +630,7 @@ export function usePagedNavigationAndSettings(opts: UsePagedNavigationAndSetting
     if (opts.textProjectionVersionRef.current === version) return;
     opts.textProjectionVersionRef.current = version;
     opts.resetFullBookWarmup();
+    if (opts.chapterTurn.retainedOutgoingIframe) opts.chapterTurn.clear();
     opts.disposeSpareSlots();
     const p = opts.paginatorRef.current;
     if (!p) return;
@@ -681,6 +697,7 @@ export function usePagedNavigationAndSettings(opts: UsePagedNavigationAndSetting
         if (!props.wheelTurnLimiter) wheelTurnLimiter.reset();
         opts.clearSeamPrewarm();
         opts.resetFullBookWarmup();
+        if (opts.chapterTurn.retainedOutgoingIframe) opts.chapterTurn.clear();
         opts.disposeSpareSlots();
       },
       () => {
