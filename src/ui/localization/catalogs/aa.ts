@@ -6,11 +6,17 @@ import { defineMessages } from "../defineMessages";
  */
 export const aa = defineMessages("aa", {
   "aa.turn.slide": { zh: "滑动", note: "Page-turn animation option.", max: 8 },
+  "aa.turn.slide.desc": { zh: "左右平推切页，跟手流畅", note: "Short description of the Slide page-turn animation." },
   "aa.turn.cover": { zh: "覆盖", note: "Page-turn animation option: the current page slides away and reveals the next.", max: 8 },
+  "aa.turn.cover.desc": { zh: "当前页滑离，露出下一页", note: "Short description of the Cover page-turn animation." },
   "aa.turn.flip": { zh: "精装翻页", note: "Page-turn animation option: a hardcover leaf rotates around the spine.", max: 12 },
+  "aa.turn.flip.desc": { zh: "沿书脊 3D 翻页，立体利落", note: "Short description of the Book flip page-turn animation." },
   "aa.turn.curl": { zh: "仿真卷页", note: "Page-turn animation option: soft paper curls from a corner.", max: 12 },
+  "aa.turn.curl.desc": { zh: "拟真纸页卷角，单页柔和弯曲", note: "Short description of the Page curl animation." },
   "aa.turn.fade": { zh: "淡入", note: "Page-turn animation option.", max: 8 },
+  "aa.turn.fade.desc": { zh: "柔和渐变切换，减少视觉位移", note: "Short description of the Fade page-turn animation." },
   "aa.turn.none": { zh: "无", note: "Page-turn animation option: none.", max: 8 },
+  "aa.turn.none.desc": { zh: "即时切换页面，零过渡延迟", note: "Short description of the None page-turn animation." },
   "aa.theme.light": { zh: "白底", note: "Theme name: white paper.", max: 8 },
   "aa.theme.sepia": { zh: "羊皮纸", note: "Theme name: sepia/parchment.", max: 8 },
   "aa.theme.gray": { zh: "深灰", note: "Theme name: dark gray.", max: 8 },

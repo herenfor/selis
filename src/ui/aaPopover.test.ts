@@ -71,18 +71,43 @@ describe("Aa 单层紧凑面板", () => {
     for (const text of ["文字", "版式与翻页", "翻页动画", "始终从左往右翻页", "高级排版", "恢复默认设置", "导入书籍", "诊断日志 (2)"]) {
       expect(main).toContain(text);
     }
-    expect(main).toMatch(/aria-checked="true"[^>]*>无</);
+    expect(main).toMatch(/class="aa-nav-row aa-turn-entry"[^>]*>.*<span class="aa-nav-label">翻页动画<\/span><span class="aa-nav-value">无<\/span>/);
     // Moved to Settings, or the same setting already there.
     for (const text of ["更多设置", "界面文字大小", "高性能预读", "章节间连续滑动", "简化界面动画", "界面语言"]) {
       expect(main).not.toContain(text);
     }
   });
 
-  it("offers six distinct paged turns and hides the group in scrolling mode", () => {
-    const options = html({ turnAnimation: "curl" }).split("aa-turn-options")[1].split("</div>")[0];
-    expect(options.match(/role="radio"/g)).toHaveLength(6);
-    expect(options).toMatch(/滑动.*覆盖.*精装翻页.*aria-checked="true"[^>]*>仿真卷页.*淡入.*无/);
-    expect(html({ readingMode: "scroll" })).not.toContain("aa-turn-options");
+  it("uses a single entry row on the main panel that opens a descriptive six-option sub-page, and hides it in scrolling mode", async () => {
+    const main = html({ turnAnimation: "curl" });
+    expect(main).toContain('class="aa-nav-row aa-turn-entry"');
+    expect(main).toContain(">仿真卷页<");
+    expect(main).not.toContain("aa-turn-picker-list");
+    expect(html({ readingMode: "scroll" })).not.toContain("aa-turn-entry");
+
+    const onTurnAnimationChange = vi.fn();
+    const dom = createReactDomHarness({ resizeObserver: true, animationFrames: 0 });
+    try {
+      await dom.render(createElement(AaPopover, { ...baseProps, turnAnimation: "curl", onTurnAnimationChange }));
+      await dom.click(dom.container.querySelector(".aa-turn-entry")!);
+      expect(dom.container.querySelector(".aa-main-body")).toBeNull();
+      expect(dom.container.querySelector(".aa-subpage-title")?.textContent).toBe("翻页动画");
+      const radios = Array.from(dom.container.querySelectorAll('.aa-turn-picker-list [role="radio"]'));
+      expect(radios).toHaveLength(6);
+      expect(radios.map((node) => node.querySelector(".aa-turn-option-title")?.textContent)).toEqual([
+        "滑动", "覆盖", "精装翻页", "仿真卷页", "淡入", "无",
+      ]);
+      for (const radio of radios) {
+        expect(radio.querySelector(".aa-turn-option-desc")?.textContent?.trim().length).toBeGreaterThan(4);
+      }
+      expect(radios[3].getAttribute("aria-checked")).toBe("true");
+      await dom.click(radios[2]);
+      expect(onTurnAnimationChange).toHaveBeenCalledWith("flip");
+      await dom.click(dom.container.querySelector(".aa-back-btn")!);
+      expect(dom.container.querySelector(".aa-main-body")).not.toBeNull();
+    } finally {
+      await dom.dispose();
+    }
   });
 
   it("滑块显示档位名和数值，未设置显示跟随书籍或默认，并画成空心", () => {

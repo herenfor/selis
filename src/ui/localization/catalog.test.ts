@@ -11,6 +11,9 @@ describe("UI message catalogs", () => {
     expect([zhCN, zhTW, en].map(c => c["aa.turn.curl"])).toEqual(["仿真卷页", "仿真捲頁", "Page curl"]);
     for (const catalog of [zhCN, zhTW, en]) {
       expect(catalog["aa.turn.flip"]).not.toBe(catalog["aa.turn.curl"]);
+      for (const mode of ["slide", "cover", "flip", "curl", "fade", "none"] as const) {
+        expect(catalog[`aa.turn.${mode}.desc`], mode).toBeTruthy();
+      }
     }
   });
 
