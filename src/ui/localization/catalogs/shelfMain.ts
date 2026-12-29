@@ -252,4 +252,13 @@ export const shelfMain = defineMessages("shelfMain", {
   "shelfMain.customShelf.emptySmart": "没有符合条件的书籍",
   "shelfMain.dock.shelf": { zh: "书架", note: "Batch dock button: tablet shows an icon above this short text.", max: 8 },
   "shelfMain.dock.shelf.tip": "加入自定义书架",
+  "shelfMain.sidebar.toggle": { zh: "切换侧边栏", note: "Desktop/tablet header button to collapse or expand the bookshelf sidebar.", max: 20 },
+  "shelfMain.sidebar.myLibrary": { zh: "我的藏书", note: "Sidebar section heading for the main library and folder tree.", max: 20 },
+  "shelfMain.sidebar.allBooks": { zh: "全部藏书", note: "Sidebar root item showing every book in the library.", max: 20 },
+  "shelfMain.sidebar.customShelves": { zh: "自定义书架", note: "Sidebar section heading for user-created manual and smart shelves.", max: 24 },
+  "shelfMain.sidebar.spaces": { zh: "空间", note: "Sidebar section heading for spaces such as the private shelf.", max: 16 },
+  "shelfMain.sidebar.settings": { zh: "应用设置", note: "Sidebar footer button that opens application settings.", max: 20 },
+  "shelfMain.sidebar.newFolder": { zh: "新建文件夹", note: "Sidebar action to create a new folder.", max: 20 },
+  "shelfMain.sidebar.newShelf": { zh: "新建书架", note: "Sidebar action to create a new custom shelf.", max: 20 },
+  "shelfMain.search.open": { zh: "搜索", note: "Collapsed search trigger button in the shelf header.", max: 14 },
 });

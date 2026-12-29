@@ -1,16 +1,17 @@
-import { useCallback, useEffect, useRef, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 import { ShelfGroupPath } from "../../features/shelf/ShelfVirtualGroupCard";
 import type { ShelfDropTarget } from "../../features/shelf/shelfDragController";
+import { animateStatusIndicator } from "../../features/shelf/statusIndicatorMotion";
 import { DropdownBackdrop, useDropdownMorph, useDropdownPresence } from "../controls/dropdownMotion";
 import type { ShelfScope } from "../libraryOrganization";
 import { useUiText } from "../localization/UiLanguageProvider";
 import type { ShelfSort } from "../shelf";
 import { useDismissLayer } from "../useDismissLayer";
 import { ShelfSelect } from "./chrome";
-import { ArrowLeftIcon, BookLogoIcon, CheckListIcon, ChevronDownIcon, DotsVerticalIcon, EditIcon, ExportIcon,
+import { ArrowLeftIcon, BookLogoIcon, CheckIcon, CheckListIcon, ChevronDownIcon, DotsVerticalIcon, EditIcon, ExportIcon,
   FolderIcon, PlusIcon, StarIcon, TrashIcon } from "./icons";
 import type { ShowDialog } from "./ShelfOverlays";
-import type { CustomShelves, ShelfDensity, ShelfStatusTab } from "./types";
+import { VIEW_MODES, type CustomShelves, type ShelfDensity, type ShelfStatusTab, type ShelfViewMode } from "./types";
 import type { ShelfData } from "./useShelfDataProjection";
 
 const NEXT_DENSITY: Record<ShelfDensity, ShelfDensity> = { comfortable: "standard", standard: "compact", compact: "comfortable" };
@@ -18,6 +19,25 @@ const TABS: ShelfStatusTab[] = ["all", "reading", "unread", "finished", "shelved
 const MODES = [
   ["folder", "byFolder"], ["flat", "flat"], ["series", "bySeries"], ["author", "byAuthor"], ["tag", "byTag"],
 ] as const;
+const SORT_VALUES: readonly ShelfSort[] = ["recent", "added", "title", "series", "progress", "rating"];
+
+function FilterLinesIcon() {
+  return (
+    <svg
+      className="shelf-svg-icon"
+      width="15"
+      height="15"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      aria-hidden="true"
+    >
+      <path d="M4 6h16M7 12h10M10 18h4" />
+    </svg>
+  );
+}
 
 function useOutsidePointerDismiss(open: boolean, ref: RefObject<HTMLElement>, onDismiss: () => void) {
   useEffect(() => {
@@ -43,7 +63,8 @@ function useRailDropdown(open: boolean, dismiss: () => void, button?: RefObject<
   return { wrap, popover, present, closing };
 }
 
-export type RailMenu = "category" | "folder" | "more" | null;
+export type RailMenu = "category" | "folder" | "sort" | "more" | null;
+
 interface RailProps {
   data: ShelfData;
   custom: Pick<CustomShelves, "activeCustomShelf" | "leaveCustomShelf" | "setCustomShelfDialog">;
@@ -51,6 +72,8 @@ interface RailProps {
   compact: boolean;
   entryCount: number;
   importActive?: boolean;
+  viewMode: ShelfViewMode;
+  onViewModeChange(mode: ShelfViewMode): void;
   density: ShelfDensity;
   setDensity(next: ShelfDensity): void;
   setScope(scope: ShelfScope): void;
@@ -62,28 +85,66 @@ interface RailProps {
   bookExportDisabled: boolean;
   dragging: boolean;
   dropTarget: ShelfDropTarget;
+  filterButtonRef: RefObject<HTMLButtonElement>;
+  filterOpen: boolean;
+  toggleFilter(): void;
   setSpatialToolsHost(node: HTMLDivElement | null): void;
 }
 
-export function ShelfNavAndPathRail({ data, custom, busy, compact, entryCount, importActive, density, setDensity, setScope,
-  menu, setMenu, showDialog, importHere, exportFolder, bookExportDisabled, dragging, dropTarget, setSpatialToolsHost }: RailProps) {
+export function ShelfNavAndPathRail({ data, custom, busy, compact, entryCount, importActive, viewMode, onViewModeChange,
+  density, setDensity, setScope, menu, setMenu, showDialog, importHere, exportFolder, bookExportDisabled, dragging,
+  dropTarget, filterButtonRef, filterOpen, toggleFilter, setSpatialToolsHost }: RailProps) {
   const { t, tn } = useUiText();
-  const { scope, grouping, spatial, categoryCounts, categoryLabels, statusTab, setStatusTab, sort, setSort,
+  const { scope, grouping, spatial, categoryCounts, categoryLabels, statusTab, setStatusTab, sort, setSort, filterCount,
     currentFolder: folder, currentFolderLevelFive: atLimit, currentFolderPath, folderIndex, folderBooksMap,
     folderSubtreeBooksMap, folderTreeRows, setFolderTreeOpen, canOrganize } = data;
   const { activeCustomShelf: saved, leaveCustomShelf, setCustomShelfDialog } = custom;
   const { groupBy, active } = grouping;
   const folderButton = useRef<HTMLButtonElement>(null);
+  const sortButton = useRef<HTMLButtonElement>(null);
   const moreButton = useRef<HTMLButtonElement>(null);
   const crumbs = useRef<HTMLElement>(null);
+  const tablistRef = useRef<HTMLDivElement>(null);
+  const indicatorRef = useRef<HTMLSpanElement>(null);
+  const tabBtnRefs = useRef<Partial<Record<ShelfStatusTab, HTMLButtonElement | null>>>({});
+  const indicatorMountedRef = useRef(false);
+
   const dismiss = useCallback(() => setMenu(null), [setMenu]);
   const category = useRailDropdown(menu === "category", dismiss);
-  const folders = useRailDropdown(menu === "folder", dismiss);
+  const folders = useRailDropdown(menu === "folder", dismiss, folderButton);
+  const mobileSort = useRailDropdown(menu === "sort", dismiss, sortButton);
   const more = useRailDropdown(menu === "more", dismiss, moreButton);
   const closeMore = () => {
     moreButton.current?.focus({ preventScroll: true });
     dismiss();
   };
+
+  useLayoutEffect(() => {
+    if (compact) {
+      indicatorMountedRef.current = false;
+      return;
+    }
+    const immediate = !indicatorMountedRef.current;
+    indicatorMountedRef.current = true;
+    animateStatusIndicator(tablistRef.current, indicatorRef.current, tabBtnRefs.current[statusTab] ?? null, immediate);
+  }, [compact, statusTab, categoryLabels.all, categoryLabels.reading, categoryLabels.unread, categoryLabels.finished, categoryLabels.shelved, categoryLabels.favorites]);
+
+  useEffect(() => {
+    if (compact) return;
+    const list = tablistRef.current;
+    if (!list) return;
+    const resync = () => {
+      animateStatusIndicator(list, indicatorRef.current, tabBtnRefs.current[statusTab] ?? null, true);
+    };
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(resync);
+    observer?.observe(list);
+    window.addEventListener("resize", resync, { passive: true });
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", resync);
+    };
+  }, [compact, statusTab]);
+
   useEffect(() => {
     // Narrow bars scroll horizontally. Reveal the current folder after navigation and resize.
     const node = crumbs.current;
@@ -102,6 +163,7 @@ export function ShelfNavAndPathRail({ data, custom, busy, compact, entryCount, i
     return { className: target ? `${className} is-drop-target` : className,
       "data-shelf-target": id === null ? "root" : "folder", "data-folder-id": id ?? undefined };
   }
+
   const parentId = folder?.parentId ?? null;
   const total = folder ? folderSubtreeBooksMap.get(folder.id)?.length ?? 0 : 0;
   const folderCount = folder && folderIndex.childrenByParent.get(folder.id)?.length
@@ -111,112 +173,341 @@ export function ShelfNavAndPathRail({ data, custom, busy, compact, entryCount, i
   const label = !spatial && groupBy !== "folder" && modeLabel ? t(`shelfMain.folders.${modeLabel}`)
     : scope.type === "folder" ? folder?.name ?? t("shelfMain.folders.fallback")
       : scope.type === "all" ? t("shelfMain.folders.flat") : t("shelfMain.folders.byFolder");
-  const tabs = TABS.map(tab => {
+
+  const shortSortLabel = (value: ShelfSort): string => {
+    switch (value) {
+      case "recent": return t("shelfMenu.sort.recent");
+      case "added": return t("shelfMenu.sort.added");
+      case "title": return t("shelfMenu.sort.title");
+      case "series": return t("shelfMenu.sort.series");
+      case "progress": return t("shelfMain.table.progress");
+      case "rating": return t("bookReview.sort.myRating");
+    }
+  };
+
+  const desktopTabs = TABS.map(tab => {
     const selected = statusTab === tab;
-    if (!compact && tab === "shelved" && !selected && !categoryCounts.shelved) return null;
-    return <button key={tab} type="button" role={compact ? "menuitem" : "tab"} aria-selected={compact ? undefined : selected}
-      className={compact ? `shelf-category-menu-item${selected ? " selected" : ""}` : `shelf-capsule-tab${selected ? " active" : ""}`}
-      onClick={() => { setStatusTab(tab); dismiss(); }}>
-      {tab === "favorites" && <StarIcon filled={selected} />}
-      <span>{categoryLabels[tab]}</span><span className="shelf-capsule-count">{categoryCounts[tab]}</span>
-    </button>;
+    return (
+      <button
+        key={tab}
+        ref={el => { tabBtnRefs.current[tab] = el; }}
+        type="button"
+        role="tab"
+        aria-selected={selected}
+        data-status-tab={tab}
+        className={`shelf-capsule-tab shelf-status-tab${selected ? " active" : ""}`}
+        title={t("shelfMain.category.withCount", { label: categoryLabels[tab], count: categoryCounts[tab] })}
+        onClick={() => { setStatusTab(tab); dismiss(); }}
+      >
+        <span>{categoryLabels[tab]}</span>
+        <span className="shelf-capsule-count">{categoryCounts[tab]}</span>
+      </button>
+    );
   });
+
+  const mobileCategoryItems = TABS.map(tab => {
+    const selected = statusTab === tab;
+    const isFavorites = tab === "favorites";
+    return (
+      <div key={tab} className="shelf-category-menu-entry">
+        {isFavorites && <div className="shelf-category-menu-divider" role="separator" />}
+        <button
+          type="button"
+          role="menuitemradio"
+          aria-checked={selected}
+          className={`shelf-category-menu-item${selected ? " selected" : ""}${isFavorites ? " is-favorites" : ""}`}
+          onClick={() => { setStatusTab(tab); dismiss(); }}
+        >
+          <span className="shelf-category-menu-lead">
+            {isFavorites ? (
+              <span className="shelf-category-menu-glyph" aria-hidden="true">
+                <StarIcon filled={selected} />
+              </span>
+            ) : selected ? (
+              <span className="shelf-category-menu-glyph is-check" aria-hidden="true">
+                <CheckIcon />
+              </span>
+            ) : null}
+            <span className="shelf-category-menu-label">{categoryLabels[tab]}</span>
+          </span>
+          <span className="shelf-capsule-count shelf-category-menu-count">{categoryCounts[tab]}</span>
+        </button>
+      </div>
+    );
+  });
+
+  const filterButton = (
+    <button
+      ref={filterButtonRef}
+      className={`shelf-filter-btn${compact ? " is-icon" : ""}${filterCount > 0 ? " is-active" : ""}`}
+      type="button"
+      aria-haspopup="dialog"
+      aria-expanded={filterOpen}
+      aria-label={filterCount > 0 ? t("shelfSettings.filter.button.count", { count: filterCount }) : t("shelfSettings.filter.button")}
+      title={t("shelfSettings.filter.button")}
+      disabled={busy}
+      onClick={toggleFilter}
+    >
+      <FilterLinesIcon />
+      {!compact && <span>{t("shelfSettings.filter.button")}</span>}
+      {filterCount > 0 && <span className="shelf-filter-badge" aria-hidden="true">{filterCount}</span>}
+    </button>
+  );
+
+  const folderDropdown = (
+    <div className="shelf-folder-dropdown-wrap" ref={folders.wrap}>
+      <button
+        ref={folderButton}
+        className={`shelf-folder-dropdown-btn${scope.type === "folder" || (!spatial && groupBy !== "folder") ? " active" : ""}`}
+        type="button"
+        onClick={() => setMenu(menu === "folder" ? null : "folder")}
+        aria-expanded={menu === "folder"}
+        title={t("shelfMain.folders.choose")}
+      >
+        <span className="shelf-folder-dropdown-label" title={folder?.name}>{label}</span>
+        <ChevronDownIcon />
+      </button>
+      {folders.present && (
+        <div
+          ref={folders.popover}
+          className={`shelf-folder-popover-menu ui-dropdown-surface${folders.closing ? " is-closing" : ""}`}
+        >
+          <DropdownBackdrop />
+          <div className="ui-dropdown-content">
+            {MODES.map(([mode, key]) => {
+              const byFolder = mode === "folder" || mode === "flat";
+              if (spatial && !byFolder) return null;
+              const target = mode === "flat" ? "all" : "root";
+              const selected = byFolder ? groupBy === "folder" && scope.type === target : groupBy === mode;
+              return (
+                <button
+                  key={mode}
+                  type="button"
+                  data-group-mode={mode === "flat" ? undefined : mode}
+                  className={`shelf-folder-menu-item shelf-folder-menu-mode${selected ? " selected" : ""}`}
+                  onClick={() => {
+                    if (byFolder || scope.type !== "root") setScope({ type: target });
+                    grouping.change(mode === "flat" ? "folder" : mode);
+                    dismiss();
+                  }}
+                >
+                  <span className="shelf-folder-menu-mode-text">
+                    <span>{t(`shelfMain.folders.${key}`)}</span>
+                    <small>{t(`shelfMain.folders.${key}.detail`)}</small>
+                  </span>
+                  {mode === "flat" && <span className="shelf-capsule-count">{entryCount}</span>}
+                </button>
+              );
+            })}
+            <div className="shelf-folder-menu-divider" />
+            {folderTreeRows.length > 0 && <div className="shelf-folder-menu-caption">{t("shelfMain.folders.open")}</div>}
+            {folderTreeRows.map(({ node, depth, hasChildren, expanded }) => (
+              <div
+                key={node.id}
+                className={`shelf-folder-tree-row${groupBy === "folder" && folder?.id === node.id ? " selected" : ""}`}
+                style={{ paddingLeft: `${depth * 16}px` }}
+              >
+                {hasChildren ? (
+                  <button
+                    className={`shelf-folder-tree-caret${expanded ? " expanded" : ""}`}
+                    type="button"
+                    aria-label={t(expanded ? "shelfMain.folders.collapse.one" : "shelfMain.folders.expand.one", { name: node.name })}
+                    aria-expanded={expanded}
+                    onClick={() => setFolderTreeOpen(node.id, !expanded)}
+                  >
+                    <ChevronDownIcon />
+                  </button>
+                ) : (
+                  <span className="shelf-folder-tree-gap" aria-hidden="true" />
+                )}
+                <button
+                  className="shelf-folder-menu-item"
+                  type="button"
+                  onClick={() => {
+                    grouping.change("folder");
+                    leaveCustomShelf();
+                    setScope({ type: "folder", folderId: node.id });
+                    dismiss();
+                  }}
+                >
+                  <span>{node.name}</span>
+                  <span className="shelf-capsule-count">{folderSubtreeBooksMap.get(node.id)?.length ?? 0}</span>
+                </button>
+              </div>
+            ))}
+            <div className="shelf-folder-menu-divider" />
+            <button
+              className="shelf-folder-menu-new-btn"
+              type="button"
+              disabled={atLimit}
+              onClick={() => {
+                folderButton.current?.focus({ preventScroll: true });
+                dismiss();
+                showDialog({ kind: "create", parentId: folder?.id ?? null });
+              }}
+            >
+              <PlusIcon />
+              <span>{folder ? t("shelfMain.folders.newIn", { name: folder.name }) : t("shelfMain.folders.new")}</span>
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+
   const next = NEXT_DENSITY[density];
   const barClass = `shelf-folder-path-bar${compact ? " is-compact" : ""}`;
   const newChild = atLimit ? t("shelfMain.folder.levelFive.short") : t("shelfMain.folder.newChild");
   const create = () => showDialog({ kind: "create", parentId: folder?.id ?? null });
 
   return <>
-    <nav className="shelf-nav-rail" aria-label={t("shelfMain.nav")}>
-      <div className="shelf-nav-rail-left">
-        {compact ? (
-          <div className="shelf-category-select-wrap" ref={category.wrap}>
-            <button className="shelf-category-dropdown-btn" type="button" onClick={() => setMenu(menu === "category" ? null : "category")}
-              aria-expanded={menu === "category"} title={t("shelfMain.category.choose")}>
-              <span>{t("shelfMain.category.withCount", { label: categoryLabels[statusTab], count: categoryCounts[statusTab] })}</span>
-              <ChevronDownIcon />
-            </button>
-            {category.present && <div ref={category.popover} role="menu"
-              className={`shelf-category-popover-menu ui-dropdown-surface${category.closing ? " is-closing" : ""}`}>
-              <DropdownBackdrop />
-              <div className="ui-dropdown-content">{tabs}</div>
-            </div>}
-          </div>
-        ) : <div className="shelf-capsule-tabs" role="tablist" aria-label={t("shelfMain.category.tabs")}>{tabs}</div>}
-        <div className="shelf-folder-dropdown-wrap" ref={folders.wrap}>
-          <button ref={folderButton} className={`shelf-folder-dropdown-btn${scope.type === "folder" || (!spatial && groupBy !== "folder") ? " active" : ""}`}
-            type="button" onClick={() => setMenu(menu === "folder" ? null : "folder")} aria-expanded={menu === "folder"}
-            title={t("shelfMain.folders.choose")}>
-            <FolderIcon /><span className="shelf-folder-dropdown-label" title={folder?.name}>{label}</span><ChevronDownIcon />
-          </button>
-          {folders.present && <div ref={folders.popover}
-            className={`shelf-folder-popover-menu ui-dropdown-surface${folders.closing ? " is-closing" : ""}`}>
-            <DropdownBackdrop />
-            <div className="ui-dropdown-content">
-              {MODES.map(([mode, key]) => {
-                const byFolder = mode === "folder" || mode === "flat";
-                if (spatial && !byFolder) return null;
-                const target = mode === "flat" ? "all" : "root";
-                const selected = byFolder ? groupBy === "folder" && scope.type === target : groupBy === mode;
-                return <button key={mode} type="button" data-group-mode={mode === "flat" ? undefined : mode}
-                  className={`shelf-folder-menu-item shelf-folder-menu-mode${selected ? " selected" : ""}`}
-                  onClick={() => {
-                    if (byFolder || scope.type !== "root") setScope({ type: target });
-                    grouping.change(mode === "flat" ? "folder" : mode);
-                    dismiss();
-                  }}>
-                  <span className="shelf-folder-menu-mode-text">
-                    <span>{t(`shelfMain.folders.${key}`)}</span><small>{t(`shelfMain.folders.${key}.detail`)}</small>
-                  </span>
-                  {mode === "flat" && <span className="shelf-capsule-count">{entryCount}</span>}
-                </button>;
-              })}
-              <div className="shelf-folder-menu-divider" />
-              {folderTreeRows.length > 0 && <div className="shelf-folder-menu-caption">{t("shelfMain.folders.open")}</div>}
-              {folderTreeRows.map(({ node, depth, hasChildren, expanded }) => (
-                <div key={node.id} className={`shelf-folder-tree-row${groupBy === "folder" && folder?.id === node.id ? " selected" : ""}`}
-                  style={{ paddingLeft: `${depth * 16}px` }}>
-                  {hasChildren ? <button className={`shelf-folder-tree-caret${expanded ? " expanded" : ""}`} type="button"
-                    aria-label={t(expanded ? "shelfMain.folders.collapse.one" : "shelfMain.folders.expand.one", { name: node.name })}
-                    aria-expanded={expanded} onClick={() => setFolderTreeOpen(node.id, !expanded)}><ChevronDownIcon /></button>
-                    : <span className="shelf-folder-tree-gap" aria-hidden="true" />}
-                  <button className="shelf-folder-menu-item" type="button" onClick={() => {
-                    grouping.change("folder");
-                    leaveCustomShelf();
-                    setScope({ type: "folder", folderId: node.id });
-                    dismiss();
-                  }}>
-                    <span>{node.name}</span><span className="shelf-capsule-count">{folderSubtreeBooksMap.get(node.id)?.length ?? 0}</span>
-                  </button>
-                </div>
-              ))}
-              <div className="shelf-folder-menu-divider" />
-              <button className="shelf-folder-menu-new-btn" type="button" disabled={atLimit} onClick={() => {
-                folderButton.current?.focus({ preventScroll: true });
-                dismiss();
-                create();
-              }}>
-                <PlusIcon /><span>{folder ? t("shelfMain.folders.newIn", { name: folder.name }) : t("shelfMain.folders.new")}</span>
+    <nav className={`shelf-nav-rail${compact ? " is-compact" : ""}`} aria-label={t("shelfMain.nav")}>
+      {compact ? (
+        <>
+          <div className="shelf-nav-rail-left">
+            <div className="shelf-category-select-wrap" ref={category.wrap}>
+              <button
+                className="shelf-category-dropdown-btn"
+                type="button"
+                onClick={() => setMenu(menu === "category" ? null : "category")}
+                aria-expanded={menu === "category"}
+                aria-haspopup="menu"
+                title={t("shelfMain.category.choose")}
+              >
+                <span className="shelf-category-trigger-label">{categoryLabels[statusTab]}</span>
+                <span className="shelf-category-trigger-count">{categoryCounts[statusTab]}</span>
+                <ChevronDownIcon />
               </button>
+              {category.present && (
+                <div
+                  ref={category.popover}
+                  role="menu"
+                  className={`shelf-category-popover-menu ui-dropdown-surface${category.closing ? " is-closing" : ""}`}
+                >
+                  <DropdownBackdrop />
+                  <div className="ui-dropdown-content">{mobileCategoryItems}</div>
+                </div>
+              )}
             </div>
-          </div>}
-        </div>
-      </div>
-      {!compact && <div className="shelf-nav-rail-right">
-        <div className="shelf-sort-select-container">
-          <ShelfSelect value={sort} busy={busy} title={scope.type === "folder" ? t("shelfFolder.modal.sort") : t("shelfMain.sort")}
-            options={(["recent", "added", "title", "series", "progress", "rating"] as const).map(value => ({
-              value,
-              label: value === "rating" ? t("bookReview.sort.myRating") : t(`shelfMain.sort.${value}`),
-            }))}
-            onChange={val => setSort(val as ShelfSort)} />
-        </div>
-        {!spatial && <button className="shelf-icon-btn-zen shelf-density-btn" type="button" onClick={() => setDensity(next)}
-          title={t("shelfMain.density.tip", { current: t(`shelfMain.density.${density}`), next: t(`shelfMain.density.${next}`) })}>
-          {t(`shelfMain.density.${density}`)}
-        </button>}
-      </div>}
-      {compact && spatial && <div className="shelf-nav-rail-spatial-slot" ref={setSpatialToolsHost} />}
+            {spatial && folderDropdown}
+          </div>
+          {spatial ? (
+            <div className="shelf-nav-rail-spatial-slot" ref={setSpatialToolsHost} />
+          ) : (
+            <div className="shelf-nav-rail-mobile-tools">
+              {folderDropdown}
+              <div className="shelf-mobile-sort-wrap" ref={mobileSort.wrap}>
+                <button
+                  ref={sortButton}
+                  type="button"
+                  className="shelf-mobile-sort-btn"
+                  aria-expanded={menu === "sort"}
+                  aria-haspopup="menu"
+                  disabled={busy}
+                  title={scope.type === "folder" ? t("shelfFolder.modal.sort") : t("shelfMain.sort")}
+                  onClick={() => setMenu(menu === "sort" ? null : "sort")}
+                >
+                  <span className="shelf-mobile-sort-label">{shortSortLabel(sort)}</span>
+                  <ChevronDownIcon />
+                </button>
+                {mobileSort.present && (
+                  <div
+                    ref={mobileSort.popover}
+                    role="menu"
+                    className={`shelf-mobile-sort-popover ui-dropdown-surface${mobileSort.closing ? " is-closing" : ""}`}
+                  >
+                    <DropdownBackdrop />
+                    <div className="ui-dropdown-content">
+                      {SORT_VALUES.map(value => {
+                        const selected = sort === value;
+                        return (
+                          <button
+                            key={value}
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={selected}
+                            className={`shelf-category-menu-item${selected ? " selected" : ""}`}
+                            onClick={() => {
+                              setSort(value);
+                              dismiss();
+                            }}
+                          >
+                            <span className="shelf-category-menu-lead">
+                              {selected && (
+                                <span className="shelf-category-menu-glyph is-check" aria-hidden="true">
+                                  <CheckIcon />
+                                </span>
+                              )}
+                              <span className="shelf-category-menu-label">{shortSortLabel(value)}</span>
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+              {filterButton}
+            </div>
+          )}
+        </>
+      ) : (
+        <>
+          <div className="shelf-nav-rail-left">
+            <div
+              ref={tablistRef}
+              className="shelf-capsule-tabs shelf-status-tabs"
+              role="tablist"
+              aria-label={t("shelfMain.category.tabs")}
+            >
+              {desktopTabs}
+              <span ref={indicatorRef} className="shelf-status-indicator" aria-hidden="true" />
+            </div>
+          </div>
+          <div className="shelf-nav-rail-right">
+            {folderDropdown}
+            <div className="shelf-sort-select-container">
+              <ShelfSelect
+                value={sort}
+                busy={busy}
+                align="right"
+                title={scope.type === "folder" ? t("shelfFolder.modal.sort") : t("shelfMain.sort")}
+                options={SORT_VALUES.map(value => ({
+                  value,
+                  label: value === "rating" ? t("bookReview.sort.myRating") : t(`shelfMain.sort.${value}`),
+                }))}
+                onChange={val => setSort(val as ShelfSort)}
+              />
+            </div>
+            {filterButton}
+            <div className="shelf-view-toggle-group" role="group" aria-label={t("shelfMain.viewToggle")}>
+              {VIEW_MODES.map(([value, Icon]) => (
+                <button
+                  key={value}
+                  type="button"
+                  className={`shelf-view-toggle-btn${viewMode === value ? " active" : ""}`}
+                  onClick={() => onViewModeChange(value)}
+                  title={t(`shelfMain.view.${value}`)}
+                  aria-label={t(`shelfMain.view.${value}`)}
+                  aria-pressed={viewMode === value}
+                >
+                  <Icon />
+                </button>
+              ))}
+            </div>
+            {!spatial && (
+              <button
+                className="shelf-icon-btn-zen shelf-density-btn"
+                type="button"
+                onClick={() => setDensity(next)}
+                title={t("shelfMain.density.tip", { current: t(`shelfMain.density.${density}`), next: t(`shelfMain.density.${next}`) })}
+              >
+                {t(`shelfMain.density.${density}`)}
+              </button>
+            )}
+          </div>
+        </>
+      )}
     </nav>
     {saved && <div className={barClass} data-custom-shelf-bar={saved.id}>
       <nav className="shelf-folder-path-crumbs" aria-label={t("shelfMain.customShelf.current", { name: saved.name })}>

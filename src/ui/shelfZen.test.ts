@@ -223,16 +223,17 @@ describe("ShelfZen Packet 1 现代书架体验", () => {
     try {
       await dom.render(createElement(ShelfView, props));
 
-      // 验证各胶囊按钮计数
+      // 验证全部 6 种阅读状态平等直达且计数正确
       const capsules = Array.from(dom.container.querySelectorAll(".shelf-capsule-tab"));
-      expect(capsules.length).toBe(5);
+      expect(capsules.length).toBe(6);
 
       const texts = capsules.map((c) => c.textContent?.trim());
       expect(texts[0]).toContain("全部3");
       expect(texts[1]).toContain("正在读1");
       expect(texts[2]).toContain("未读1");
       expect(texts[3]).toContain("已读完1");
-      expect(texts[4]).toContain("收藏0");
+      expect(texts[4]).toContain("搁置0");
+      expect(texts[5]).toContain("收藏0");
 
       // 点击“正在读”胶囊
       await dom.click(capsules[1]);
@@ -574,7 +575,7 @@ describe("书架计数与最近在读补修", () => {
       await dom.render(createElement(ShelfView, props(entries)));
       const tabs = () => [...dom.container.querySelectorAll(".shelf-capsule-tab")];
       const counts = () => tabs().map(tab => tab.querySelector(".shelf-capsule-count")?.textContent);
-      expect(counts()).toEqual(["23", "21", "1", "1", "0"]);
+      expect(counts()).toEqual(["23", "21", "1", "1", "0", "0"]);
       await dom.click(tabs()[2]);
       expect([...dom.container.querySelectorAll(".shelf-card")].map(e => e.getAttribute("data-book-id"))).toEqual(["unread"]);
       await dom.click(dom.container.querySelector('[aria-label="列表视图"]')!);
@@ -583,7 +584,7 @@ describe("书架计数与最近在读补修", () => {
       expect(dom.container.querySelectorAll(".shelf-table-row[data-book-id]")).toHaveLength(21);
       await dom.render(createElement(ShelfView, props(entries.map(e => e.id === "pending-0"
         ? { ...e, progressPct: 25, progressPctPending: false } : e))));
-      expect(counts()).toEqual(["23", "21", "1", "1", "0"]);
+      expect(counts()).toEqual(["23", "21", "1", "1", "0", "0"]);
       await dom.click(tabs()[3]);
       expect([...dom.container.querySelectorAll(".shelf-table-row[data-book-id]")].map(e => e.getAttribute("data-book-id"))).toEqual(["finished"]);
     } finally { await dom.dispose(); }
