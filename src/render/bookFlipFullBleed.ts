@@ -517,13 +517,22 @@ interface FullBleedFlipDom {
   readonly paper: string;
 }
 
+interface FlipMountTarget {
+  readonly host: HTMLElement;
+  readonly width: number;
+  readonly height: number;
+  readonly fixed: boolean;
+  readonly left?: number;
+  readonly top?: number;
+  readonly zIndex: string;
+}
+
 function mountFullBleedFlipDom(
-  host: HTMLElement,
-  width: number,
-  height: number,
+  target: FlipMountTarget,
   paper: string,
   spread: boolean,
 ): FullBleedFlipDom | null {
+  const { host, width, height, fixed, left, top, zIndex } = target;
   const outerDoc = host.ownerDocument;
   if (!outerDoc || typeof outerDoc.createElement !== "function" || typeof host.appendChild !== "function") return null;
   const reverse = reversePaperColor(paper);
@@ -547,18 +556,44 @@ function mountFullBleedFlipDom(
   const layer = box("layer");
   layer.setAttribute("data-reader-flip-layer", "1");
   layer.setAttribute("aria-hidden", "true");
-  Object.assign(layer.style, {
-    position: "fixed",
-    inset: "auto",
-    left: "0px",
-    top: "0px",
-    width: `${width}px`,
-    height: `${height}px`,
-    zIndex: "30",
-    overflow: "hidden",
-    perspectiveOrigin: "center center",
-    perspective: flipPerspective(width, spread),
-  });
+  if (fixed) {
+    Object.assign(layer.style, {
+      position: "fixed",
+      inset: "auto",
+      left: `${left ?? 0}px`,
+      top: `${top ?? 0}px`,
+      width: `${width}px`,
+      height: `${height}px`,
+      zIndex,
+      overflow: "hidden",
+      perspectiveOrigin: "center center",
+      perspective: flipPerspective(width, spread),
+    });
+  } else if (left !== undefined && top !== undefined && width > 0 && height > 0) {
+    Object.assign(layer.style, {
+      position: "absolute",
+      inset: "auto",
+      left: `${left}px`,
+      top: `${top}px`,
+      width: `${width}px`,
+      height: `${height}px`,
+      zIndex,
+      overflow: "hidden",
+      perspectiveOrigin: "center center",
+      perspective: flipPerspective(width, spread),
+    });
+  } else {
+    Object.assign(layer.style, {
+      position: "absolute",
+      inset: "0",
+      width: "100%",
+      height: "100%",
+      zIndex,
+      overflow: "hidden",
+      perspectiveOrigin: "center center",
+      perspective: flipPerspective(width, spread),
+    });
+  }
 
   const faceWidth = spread ? "50%" : "100%";
   let stationary: FullBleedFlipDom["stationary"] = null;
@@ -645,9 +680,15 @@ export function createFullBleedFlipSurface(
   if (!contentDoc) return null;
   const paper = paperBackground(contentDoc);
   const dom = mountFullBleedFlipDom(
-    resolvedLayout.fullBleed!.host,
-    resolvedLayout.fullBleed!.width,
-    resolvedLayout.fullBleed!.height,
+    {
+      host: resolvedLayout.fullBleed!.host,
+      width: resolvedLayout.fullBleed!.width,
+      height: resolvedLayout.fullBleed!.height,
+      fixed: true,
+      left: 0,
+      top: 0,
+      zIndex: "30",
+    },
     paper,
     spread,
   );
@@ -731,12 +772,16 @@ export interface ChapterSeamFlipSurface {
 }
 
 /**
- * Full-bleed mobile/tablet cross-chapter hardcover flip surface mounted on `.app` (`z-index: 30`),
- * covering both 1-column 96° single-leaf seams and 2-column 180° center-spine spread seams.
+ * Cross-chapter / cross-layer hardcover flip surface covering:
+ * - 2-column 180° center-spine spread seams on ALL platforms (mobile/tablet full-bleed `.app`
+ *   at `z-index: 30`, as well as desktop & `ImageSpreadReaderView` container mounts at `z-index: 5`,
+ *   preventing any fallback to an outer-edge 96° single-leaf hinge).
+ * - 1-column 96° full-bleed seams on mobile devices with top/bottom safe-area bands.
  * Progress `p ∈ [0, 1]` always runs in reading order (`0` = earlier chapter flat, `1` = later chapter revealed).
  */
 export function createChapterSeamFullBleedFlip(options: {
   readonly iframe: HTMLIFrameElement;
+  readonly mountAnchor?: HTMLElement | null;
   readonly earlier: CurlPageSource;
   readonly later?: CurlPageSource | null;
   readonly progression: PageProgression;
@@ -744,7 +789,7 @@ export function createChapterSeamFullBleedFlip(options: {
   readonly direction: 1 | -1;
   readonly hasPhotoBackground?: boolean;
 }): ChapterSeamFlipSurface | null {
-  const { iframe, earlier, later, progression, spread, direction, hasPhotoBackground } = options;
+  const { iframe, mountAnchor, earlier, later, progression, spread, direction, hasPhotoBackground } = options;
   if (hasPhotoBackground) return null;
   if (spread && !later) return null;
 
@@ -754,12 +799,48 @@ export function createChapterSeamFullBleedFlip(options: {
     photoBackground: false,
     checkOwnViewer: false,
   });
-  if (!layout?.fullBleed || (!spread && !needsSafeAreaBleed(layout))) return null;
+  if (!layout) return null;
+  if (!spread && !needsSafeAreaBleed(layout)) return null;
+
+  let mountTarget: FlipMountTarget | null = null;
+  if (layout.fullBleed) {
+    mountTarget = {
+      host: layout.fullBleed.host,
+      width: layout.fullBleed.width,
+      height: layout.fullBleed.height,
+      fixed: true,
+      left: 0,
+      top: 0,
+      zIndex: "30",
+    };
+  } else {
+    const anchor = mountAnchor ?? iframe;
+    const host = anchor?.parentElement ?? null;
+    if (!host) return null;
+    const hasBox = anchor.offsetWidth > 0 && anchor.offsetHeight > 0;
+    mountTarget = hasBox
+      ? {
+          host,
+          width: anchor.offsetWidth,
+          height: anchor.offsetHeight,
+          fixed: false,
+          left: anchor.offsetLeft,
+          top: anchor.offsetTop,
+          zIndex: "5",
+        }
+      : {
+          host,
+          width: layout.rect.width,
+          height: layout.rect.height,
+          fixed: false,
+          zIndex: "5",
+        };
+  }
 
   const contentDoc = (direction === 1 ? earlier : (later ?? earlier)).viewer.ownerDocument;
   if (!contentDoc) return null;
   const paper = paperBackground(contentDoc);
-  const dom = mountFullBleedFlipDom(layout.fullBleed.host, layout.fullBleed.width, layout.fullBleed.height, paper, spread);
+  const dom = mountFullBleedFlipDom(mountTarget, paper, spread);
   if (!dom) return null;
 
   const degrees = spread ? 180 : SINGLE_LIFT_DEGREES;

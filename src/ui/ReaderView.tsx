@@ -387,6 +387,7 @@ export const ReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Rea
     props,
     ref,
     stackOn,
+    spreadsShown,
     plan,
     pair,
     imageSpreads,

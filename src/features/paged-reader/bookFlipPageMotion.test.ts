@@ -2,6 +2,7 @@ import { parseHTML } from "linkedom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { desktopSettlePlan, PageMotionSession, settlePlan } from "../../render/pageMotion";
 import { BookFlipPageMotion } from "../../render/bookFlipPageMotion";
+import { createChapterSeamFullBleedFlip } from "../../render/bookFlipFullBleed";
 import { FLIP_TAP_SINGLE_MS, FLIP_TAP_SPREAD_MS } from "../../render/bookFlipSurface";
 import { interactionBusy } from "../../platform/cloudSyncActivity";
 
@@ -336,4 +337,96 @@ describe("BookFlipPageMotion", () => {
     expect(innerDoc.querySelector("epub-flip-layer")).not.toBeNull();
     driver.dispose();
   });
+
+  it.each([
+    ["ltr", 1, "50%", "left center", "rotateY(-90deg)", "rotateY(-180deg)"],
+    ["ltr", -1, "0%", "right center", "rotateY(90deg)", "rotateY(0deg)"],
+    ["rtl", 1, "0%", "right center", "rotateY(90deg)", "rotateY(180deg)"],
+    ["rtl", -1, "50%", "left center", "rotateY(-90deg)", "rotateY(0deg)"],
+  ] as const)(
+    "mounts 2-col cross-chapter / presentation-layer hardcover flip around the center spine on desktop & pair layers (%s dir=%i)",
+    (progression, direction, expectedLeafLeft, expectedOrigin, expectedMid, expectedEnd) => {
+      const { document: outerDoc } = parseHTML(
+        '<html><body><div class="app" data-shell="desktop"><div class="reader-presentation-host"><div class="reader-layer" data-role="main"><div class="reader-image-leaf"><iframe id="f-earlier"></iframe></div></div><div class="reader-layer" data-role="standby"><iframe id="f-later"></iframe></div></div></div></body></html>',
+      );
+      const { document: docEarlier } = parseHTML('<html><body><epub-viewer id="v-earlier"><p>Earlier</p></epub-viewer></body></html>');
+      const { document: docCompanion } = parseHTML('<html><body><epub-viewer id="v-comp"><p>Companion</p></epub-viewer></body></html>');
+      const { document: docLater } = parseHTML('<html><body><epub-viewer id="v-later"><p>Later</p></epub-viewer></body></html>');
+
+      const host = outerDoc.querySelector<HTMLElement>(".reader-presentation-host")!;
+      const mainLayer = outerDoc.querySelector<HTMLElement>('.reader-layer[data-role="main"]')!;
+      const iframeEarlier = outerDoc.getElementById("f-earlier") as HTMLIFrameElement;
+      const iframeLater = outerDoc.getElementById("f-later") as HTMLIFrameElement;
+      const vEarlier = docEarlier.getElementById("v-earlier")!;
+      const vCompanion = docCompanion.getElementById("v-comp")!;
+      const vLater = docLater.getElementById("v-later")!;
+
+      Object.defineProperty(outerDoc, "defaultView", {
+        value: { innerWidth: 1200, innerHeight: 800, devicePixelRatio: 2, getComputedStyle: () => ({ translate: "none", backgroundColor: "#fff" }) },
+      });
+      const styleStub = () => ({
+        transform: "none", backgroundColor: "#fdfbf7", display: "block", visibility: "visible",
+        opacity: "1", fontSize: "16px", fontFamily: "serif", color: "#111", writingMode: "horizontal-tb",
+      });
+      Object.defineProperty(docEarlier, "defaultView", { value: { innerWidth: 1200, frameElement: iframeEarlier, getComputedStyle: styleStub } });
+      Object.defineProperty(docCompanion, "defaultView", { value: { innerWidth: 1200, frameElement: iframeEarlier, getComputedStyle: styleStub } });
+      Object.defineProperty(docLater, "defaultView", { value: { innerWidth: 1200, frameElement: iframeLater, getComputedStyle: styleStub } });
+      for (const f of [iframeEarlier, iframeLater]) {
+        (f as unknown as { getBoundingClientRect: unknown }).getBoundingClientRect = () => ({
+          left: 0, top: 0, width: 1200, height: 800, right: 1200, bottom: 800,
+        });
+      }
+
+      const fakeCtx = {
+        save: vi.fn(), restore: vi.fn(), setTransform: vi.fn(), scale: vi.fn(),
+        beginPath: vi.fn(), rect: vi.fn(), clip: vi.fn(), fillRect: vi.fn(),
+        drawImage: vi.fn(), fillText: vi.fn(), measureText: () => ({ width: 20 }),
+        fillStyle: "", font: "", textAlign: "left", textBaseline: "alphabetic", globalAlpha: 1,
+      };
+      const origCreate = outerDoc.createElement.bind(outerDoc);
+      outerDoc.createElement = ((tag: string) => {
+        const el = origCreate(tag);
+        if (tag.toLowerCase() === "canvas") {
+          (el as unknown as { getContext: unknown }).getContext = () => fakeCtx;
+        }
+        return el;
+      }) as typeof outerDoc.createElement;
+
+      // Test pair<->paged where anchor iframe is inside .reader-image-leaf on desktop (no fullBleed).
+      const surface = createChapterSeamFullBleedFlip({
+        iframe: iframeEarlier,
+        mountAnchor: mainLayer,
+        earlier: {
+          viewer: vEarlier,
+          progression,
+          offset: 0,
+          companion: { viewer: vCompanion, progression, offset: 0, lane: 1, shift: progression === "rtl" ? -600 : 600 },
+        },
+        later: { viewer: vLater, progression, offset: 0 },
+        progression,
+        spread: true,
+        direction,
+      });
+
+      expect(surface).not.toBeNull();
+      expect(surface!.spread).toBe(true);
+      expect(surface!.degrees).toBe(180);
+
+      const layer = host.querySelector<HTMLElement>(".reader-flip-bleed-layer");
+      const leaf = host.querySelector<HTMLElement>(".reader-flip-bleed-leaf");
+      expect(layer).not.toBeNull();
+      expect(layer?.style.position).toBe("absolute");
+      expect(layer?.style.zIndex).toBe("5");
+      // Hinge MUST be at the center spine (50% with left center OR 0% with right center).
+      expect(leaf?.style.left).toBe(expectedLeafLeft);
+      expect(leaf?.style.transformOrigin).toBe(expectedOrigin);
+
+      surface!.paint(0.5);
+      expect(leaf?.style.transform).toBe(expectedMid);
+      surface!.paint(1);
+      expect(leaf?.style.transform).toBe(expectedEnd);
+      surface!.remove();
+      expect(host.querySelector(".reader-flip-bleed-layer")).toBeNull();
+    },
+  );
 });

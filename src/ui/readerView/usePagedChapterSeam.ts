@@ -287,10 +287,13 @@ export function createPagedChapterSeamController(ctx: PagedChapterSeamContext) {
     } else if (motion === "flip") {
       const earlierSource = (direction === 1 ? p : neighborPaginator).getCurlSource?.() ?? null;
       const laterSource = (direction === 1 ? neighborPaginator : p).getCurlSource?.() ?? null;
-      const isSpread = current.state.status === "ready" && current.state.effectiveColumns === 2;
+      const isSpread =
+        (current.state.status === "ready" && current.state.effectiveColumns === 2) ||
+        (slot.state.status === "ready" && slot.state.effectiveColumns === 2);
       if (earlierSource && (!isSpread || laterSource)) {
         flipSurface = createChapterSeamFullBleedFlip({
           iframe: current.iframe,
+          mountAnchor: current.iframe,
           earlier: earlierSource,
           later: isSpread ? laterSource : undefined,
           progression: p.pageProgression,

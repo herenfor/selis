@@ -253,6 +253,7 @@ export class ChapterTurn {
       if (earlierSource && (!isSpread || laterSource)) {
         flipSurface = createChapterSeamFullBleedFlip({
           iframe: incoming,
+          mountAnchor: incoming,
           earlier: earlierSource,
           later: isSpread ? laterSource : undefined,
           progression,

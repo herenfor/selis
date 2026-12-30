@@ -14,7 +14,9 @@ import {
   type WheelEvent as ReactWheelEvent,
 } from "react";
 import type { Book } from "../../core/types";
+import { createChapterSeamFullBleedFlip, type ChapterSeamFlipSurface } from "../../render/bookFlipFullBleed";
 import type { ChapterSeamCurlSheet } from "../../render/curlPageMotion";
+import type { CurlPageSource } from "../../render/readerViewportSnapshot";
 import { pageAxisSign } from "../../render/pagedDirection";
 import { isOverlayMotion, normalizeTurnAnimation } from "../../render/settings";
 import { installPlainTap } from "../../render/plainTap";
@@ -66,6 +68,7 @@ export interface UsePresentationLayerSeamOptions<TEpoch extends {
   readonly props: ReaderViewProps;
   readonly ref: ForwardedRef<ReaderHandle>;
   readonly stackOn: boolean;
+  readonly spreadsShown: boolean;
   readonly plan: PresentationPlan | null;
   readonly pair: SingleLeafSpread | null;
   readonly imageSpreads: SingleLeafSpreads;
@@ -99,6 +102,7 @@ export function usePresentationLayerSeam<TEpoch extends {
     props,
     ref,
     stackOn,
+    spreadsShown,
     plan,
     pair,
     imageSpreads,
@@ -148,6 +152,8 @@ export function usePresentationLayerSeam<TEpoch extends {
   latestProps.current = props;
   const progressionRef = useRef(progression);
   progressionRef.current = progression;
+  const spreadsShownRef = useRef(spreadsShown);
+  spreadsShownRef.current = spreadsShown;
   const tapRoutingRef = useRef(tapRouting);
   tapRoutingRef.current = tapRouting;
 
@@ -362,12 +368,45 @@ export function usePresentationLayerSeam<TEpoch extends {
     });
     const mainHandle = layerHandles.current.get(current.mainKey)?.current;
     let curlSheet: ChapterSeamCurlSheet | null = null;
+    let flipSurface: ChapterSeamFlipSurface | null = null;
     if (motion === "curl") {
       if (direction === 1) {
         curlSheet = mainHandle?.takeCurlSheet?.() ?? null;
       } else {
         const source = target?.getCurlSource?.() ?? null;
         curlSheet = source ? (mainHandle?.takeCurlSheet?.(source) ?? null) : null;
+      }
+    } else if (motion === "flip") {
+      const earlierSource = (direction === 1 ? mainHandle : target)?.getCurlSource?.() ?? null;
+      const laterSource = (direction === 1 ? target : mainHandle)?.getCurlSource?.() ?? null;
+      const isSpread =
+        spreadsShownRef.current ||
+        Boolean(source.pair) ||
+        Boolean(earlierSource?.companion) ||
+        Boolean(laterSource?.companion);
+      const frameOf = (src: CurlPageSource | null | undefined): HTMLIFrameElement | null =>
+        (src?.viewer?.ownerDocument?.defaultView?.frameElement as HTMLIFrameElement | null) ?? null;
+      const earlierFrame = frameOf(earlierSource);
+      const laterFrame = frameOf(laterSource);
+      const primaryFrame = direction === 1 ? (earlierFrame ?? laterFrame) : (laterFrame ?? earlierFrame);
+      const alternateFrame = primaryFrame === earlierFrame ? laterFrame : earlierFrame;
+      // Prefer a non-leaf PagedReaderView iframe when available so mobile safe-area full-bleed
+      // resolves cleanly; fall back to the unshifted left leaf iframe for pair<->pair transitions.
+      const anchorIframe =
+        primaryFrame && !primaryFrame.closest?.(".reader-image-leaf")
+          ? primaryFrame
+          : (alternateFrame && !alternateFrame.closest?.(".reader-image-leaf") ? alternateFrame : primaryFrame);
+      if (earlierSource && anchorIframe && (!isSpread || laterSource)) {
+        flipSurface = createChapterSeamFullBleedFlip({
+          iframe: anchorIframe,
+          mountAnchor: trackElements[at],
+          earlier: earlierSource,
+          later: isSpread ? laterSource : undefined,
+          progression: progressionRef.current,
+          spread: isSpread,
+          direction,
+          hasPhotoBackground: Boolean(latestProps.current.hasPhotoBackground),
+        });
       }
     }
     idleGate.beginHold("layer-seam");
@@ -384,6 +423,7 @@ export function usePresentationLayerSeam<TEpoch extends {
         touch: prefersCoarsePointer(),
         handoff: true,
         curlSheet,
+        flipSurface,
         laterSource: curlSheet?.setLaterSource ? (direction === 1 ? target : mainHandle)?.getCurlSource?.() : null,
         onSettled: (landed) => {
           const entry = layerSeam.current;
@@ -446,6 +486,7 @@ export function usePresentationLayerSeam<TEpoch extends {
       });
     } catch {
       curlSheet?.release();
+      flipSurface?.remove();
       idleGate.endHold("layer-seam", { cooldown: false });
       presentationInput.direction(direction);
       traceHandoff?.({ event: "seam-fallback", chapter: origin, target: targetIndex, direction, reason: "construction" });
