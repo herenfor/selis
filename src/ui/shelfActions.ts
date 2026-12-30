@@ -8,7 +8,7 @@ import type { PlainMessageKey } from "./localization/core";
 
 export type ShelfActionGroup = "read" | "organize" | "danger";
 export type ShelfBookActionId = "open" | "openInNewTab" | "select" | "favorite" | "unfavorite" | "move" | "bookInfo" | "rateReview" | "manageTags" | "readingStatus" | "addToCustomShelf" | "removeFromCustomShelf" | "removeFromFolder" | "moveToPrivate" | "moveToLibrary" | "exportBook" | "uploadToCloud" | "downloadFromCloud" | "revealSource" | "delete";
-export type ShelfFolderActionId = "openFolder" | "renameFolder" | "moveFolder" | "exportBook" | "dissolveFolder";
+export type ShelfFolderActionId = "openFolder" | "createSubfolder" | "renameFolder" | "moveFolder" | "exportBook" | "dissolveFolder";
 export type ShelfActionId = ShelfBookActionId | ShelfFolderActionId;
 
 export interface ShelfAction {
@@ -111,6 +111,8 @@ export function shelfBookActions(ctx: ShelfBookActionContext): ShelfAction[] {
 
 export function shelfFolderActions(ctx: {
   canOpen: boolean;
+  canCreateSubfolder?: boolean;
+  createSubfolderDisabled?: boolean;
   canExport: boolean;
   exportDisabled: boolean;
   canMove?: boolean;
@@ -118,6 +120,14 @@ export function shelfFolderActions(ctx: {
 }): ShelfAction[] {
   const actions: ShelfAction[] = [];
   if (ctx.canOpen) actions.push({ id: "openFolder", group: "read", label: "shelfFolder.open", disabled: false });
+  if (ctx.canCreateSubfolder) {
+    actions.push({
+      id: "createSubfolder",
+      group: "organize",
+      label: "shelfFolder.newSubfolder",
+      disabled: Boolean(ctx.createSubfolderDisabled),
+    });
+  }
   actions.push({ id: "renameFolder", group: "organize", label: "shelfFolder.rename", disabled: false });
   if (ctx.canMove) actions.push({ id: "moveFolder", group: "organize", label: "shelfFolder.moveFolder", disabled: Boolean(ctx.moveDisabled) });
   if (ctx.canExport) actions.push({ id: "exportBook", group: "organize", label: "bookExport.action", disabled: ctx.exportDisabled });

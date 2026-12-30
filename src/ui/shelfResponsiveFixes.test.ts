@@ -177,7 +177,7 @@ describe("第三步补修：书架触摸长按与子菜单 Back", () => {
     }
   });
 
-  it("触摸长按进入现有选择模式，不启动拖拽或开书", async () => {
+  it("触摸长按抬起后原地松手进入选择模式，不启动拖拽或开书", async () => {
     const dom = createReactDomHarness();
     const opened = vi.fn();
     const props = { ...makeProps([makeEntry("b1", "第一本"), makeEntry("b2", "第二本")]), onOpen: opened };
@@ -194,8 +194,19 @@ describe("第三步补修：书架触摸长按与子菜单 Back", () => {
           pointerType: "touch",
         }));
       });
-      await dom.run(() => new Promise<void>((resolve) => setTimeout(resolve, 550)));
+      await dom.run(() => new Promise<void>((resolve) => setTimeout(resolve, 400)));
+      expect(card.dataset.press).toBe("lifted");
+      expect(dom.container.querySelector(".shelf-drag-ghost")).toBeNull();
+      await dom.run(() => {
+        win.dispatchEvent(pointerEvent(win, "pointerup", {
+          button: 0,
+          clientX: 100,
+          clientY: 100,
+          pointerType: "touch",
+        }));
+      });
       expect(dom.container.querySelector(".shelf-view")?.classList.contains("selection-mode")).toBe(true);
+      expect(dom.container.querySelector(".shelf-drag-ghost")).toBeNull();
       expect(opened).not.toHaveBeenCalled();
     } finally {
       await dom.dispose();

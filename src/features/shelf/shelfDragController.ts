@@ -181,7 +181,8 @@ export function useShelfDragController(options: ShelfDragControllerOptions): She
     syncGhostTransform(dragPointRef.current.x, dragPointRef.current.y);
   }, [draggedEntry, syncGhostTransform]);
 
-  useEffect(() => {
+  // 与浮层同在提交阶段挂载 window 指针监听，消除直接触屏抬起拖动在首帧/高刷屏上的空窗。
+  useLayoutEffect(() => {
     if (!draggedEntry) return;
 
     // 根书架搜索结果也可包含已归类的书，页面所在层不一定是书的归属。

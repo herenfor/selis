@@ -148,6 +148,7 @@ export function useShelfActionMenu({ shelf, data, custom, shelfViewRef, coarsePo
       const folderId = folder.id;
       closeMenu({ restoreFocus: action !== "openFolder" });
       if (action === "openFolder") handleOpenFolder(folderId);
+      else if (action === "createSubfolder") showDialog({ kind: "create", parentId: folderId, shelfId: activeCustomShelf?.id ?? null });
       else if (action === "renameFolder") showDialog({ kind: "rename", folderId });
       else if (action === "moveFolder") showDialog({ kind: "moveFolder", folderId });
       else if (action === "dissolveFolder") showDialog({ kind: "dissolve", folderId });
@@ -220,8 +221,14 @@ export function useShelfActionMenu({ shelf, data, custom, shelfViewRef, coarsePo
             <span className="shelf-action-head-sub">{tn("shelfFolder.bookCount", count, { count })}</span>
           </span>
         </div> : folder.name,
-        groups: toItems(shelfFolderActions({ canOpen: true, canExport: Boolean(exportFolder),
-          exportDisabled: bookExportDisabled || !count, canMove: canOrganize })),
+        groups: toItems(shelfFolderActions({
+          canOpen: true,
+          canCreateSubfolder: canOrganize && folder.depth < 5,
+          createSubfolderDisabled: shelf.busy,
+          canExport: Boolean(exportFolder),
+          exportDisabled: bookExportDisabled || !count,
+          canMove: canOrganize,
+        })),
       };
     }
     if (!entry) return null;

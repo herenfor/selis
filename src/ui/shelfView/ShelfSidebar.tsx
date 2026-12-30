@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import type { ShelfDropTarget } from "../../features/shelf/shelfDragController";
 import { SidebarIndicatorMotionController } from "../../features/shelf/sidebarIndicatorMotion";
+import { safeLocalStorage } from "../../platform/safeLocalStorage";
 import type { ShelfScope } from "../libraryOrganization";
 import { useUiText } from "../localization/UiLanguageProvider";
 import { useDismissLayer } from "../useDismissLayer";
@@ -69,10 +70,36 @@ const PRESS_EXCLUDED_CONTROL_SELECTOR = [
 ].join(", ");
 
 const ROW_PRIMARY_BUTTON_SELECTOR = [
+  ".shelf-sidebar-all-btn",
   ".shelf-sidebar-tree-btn",
   ".shelf-sidebar-custom-btn",
   ".shelf-sidebar-space-btn",
 ].join(", ");
+
+export const SIDEBAR_GROUPS_EXPANDED_KEY = "epub_shelf_sidebar_groups_expanded";
+export const SIDEBAR_MAX_INDENT_DEPTH = 4;
+export const SIDEBAR_INDENT_STEP_PX = 10;
+
+export function sidebarTreeIndentDepth(depth: number, offset = 0): number {
+  const normalized = Number.isFinite(depth) ? Math.max(0, Math.floor(depth)) + offset : offset;
+  return Math.min(normalized, SIDEBAR_MAX_INDENT_DEPTH);
+}
+
+function readSidebarGroupsExpanded(): Record<string, boolean> {
+  try {
+    const raw = safeLocalStorage.getItem(SIDEBAR_GROUPS_EXPANDED_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const out: Record<string, boolean> = {};
+    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof value === "boolean") out[key] = value;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
 
 export function ShelfSidebar({
   open,
@@ -103,6 +130,17 @@ export function ShelfSidebar({
   const scrollRef = useRef<HTMLElement>(null);
   const activeBarRef = useRef<HTMLSpanElement>(null);
   const [indicatorMotion] = useState(() => new SidebarIndicatorMotionController());
+  const [groupsExpanded, setGroupsExpanded] = useState<Record<string, boolean>>(readSidebarGroupsExpanded);
+
+  const isGroupExpanded = (groupKey: string) => groupsExpanded[groupKey] !== false;
+  const toggleGroupExpanded = (groupKey: string) => {
+    setGroupsExpanded((prev) => {
+      const nextExpanded = prev[groupKey] === false;
+      const next = { ...prev, [groupKey]: nextExpanded };
+      safeLocalStorage.setItem(SIDEBAR_GROUPS_EXPANDED_KEY, JSON.stringify(next));
+      return next;
+    });
+  };
 
   useDismissLayer(drawer && open, onCloseDrawer, "panel");
 
@@ -187,6 +225,7 @@ export function ShelfSidebar({
     };
   }
 
+  const customSubfolderRows = customShelfSubfolders?.rowsByShelfId;
   const activeCustomSubfolderId = activeCustomShelfId
     ? (customShelfSubfolders?.activeSubfolderId ?? null)
     : null;
@@ -194,15 +233,27 @@ export function ShelfSidebar({
     ? (currentFolder?.id ?? scope.folderId)
     : null;
   const allBooksActive = !isPrivateSpace && !activeCustomShelfId && activeFolderId === null;
+  const hasMainFolders = mainFolderTreeRows.length > 0;
+  const allBooksExpanded = isGroupExpanded("all-books");
+  const allBooksHasActiveChild = hasMainFolders && !allBooksExpanded && activeFolderId !== null;
+  const activeCustomShelfHasSubfolders = Boolean(
+    activeCustomShelfId && (customSubfolderRows?.get(activeCustomShelfId)?.length ?? 0) > 0,
+  );
+  const activeCustomShelfHasActiveChild = Boolean(
+    activeCustomShelfId &&
+      activeCustomSubfolderId !== null &&
+      activeCustomShelfHasSubfolders &&
+      !isGroupExpanded(`custom:${activeCustomShelfId}`),
+  );
   const showNewFolder = !isPrivateSpace && canOrganize;
   const showSpaces = Boolean(shelfSwitch && shelfSwitch.spaces.length > 0);
 
   const activeIndicatorKey = activeCustomShelfId
-    ? (activeCustomSubfolderId
+    ? (activeCustomSubfolderId && !activeCustomShelfHasActiveChild
       ? `custom-sub:${activeCustomShelfId}:${activeCustomSubfolderId}`
       : `custom:${activeCustomShelfId}`)
     : activeFolderId
-      ? `folder:${activeFolderId}`
+      ? (allBooksHasActiveChild ? "all-books" : `folder:${activeFolderId}`)
       : allBooksActive
         ? "all-books"
         : isPrivateSpace
@@ -216,8 +267,6 @@ export function ShelfSidebar({
     open: false,
     drawer,
   });
-
-  const customSubfolderRows = customShelfSubfolders?.rowsByShelfId;
 
   useLayoutEffect(() => {
     const prev = prevIndicatorSyncRef.current;
@@ -239,6 +288,7 @@ export function ShelfSidebar({
     mainFolderTreeRows,
     customShelves,
     customSubfolderRows,
+    groupsExpanded,
     showSpaces,
     isPrivateSpace,
     indicatorMotion,
@@ -320,7 +370,12 @@ export function ShelfSidebar({
     dragging ? "is-dragging" : "",
   ].filter(Boolean).join(" ");
 
-  const allBooksClass = `shelf-sidebar-row shelf-sidebar-all-btn${allBooksActive ? " is-active" : ""}`;
+  const allBooksRowClass = [
+    "shelf-sidebar-row",
+    allBooksActive ? "is-active" : "",
+    allBooksHasActiveChild ? "has-active-child" : "",
+    hasMainFolders ? "has-caret" : "",
+  ].filter(Boolean).join(" ");
 
   return (
     <>
@@ -347,28 +402,51 @@ export function ShelfSidebar({
               <span className="shelf-sidebar-section-title">{t("shelfMain.sidebar.myLibrary")}</span>
             </div>
 
-            <button
-              type="button"
-              {...(activeCustomShelfId ? { className: allBooksClass } : sidebarDropProps(allBooksClass, null))}
+            <div
+              {...(activeCustomShelfId ? { className: allBooksRowClass } : sidebarDropProps(allBooksRowClass, null))}
               data-sidebar-item=""
               data-sidebar-entry="all-books"
               data-sidebar-active={activeIndicatorKey === "all-books" ? "true" : undefined}
-              aria-current={allBooksActive ? "page" : undefined}
-              disabled={busy}
-              onClick={handleSelectAllBooks}
             >
-              <span className="shelf-sidebar-item-label">{t("shelfMain.sidebar.allBooks")}</span>
-              {!isPrivateSpace && libraryCount !== undefined && (
-                <span className="shelf-sidebar-item-count">{libraryCount}</span>
+              {hasMainFolders && (
+                <button
+                  type="button"
+                  className={`shelf-sidebar-tree-caret${allBooksExpanded ? " is-expanded" : ""}`}
+                  aria-label={t(
+                    allBooksExpanded ? "shelfMain.folders.collapse.one" : "shelfMain.folders.expand.one",
+                    { name: t("shelfMain.sidebar.allBooks") },
+                  )}
+                  aria-expanded={allBooksExpanded}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    toggleGroupExpanded("all-books");
+                  }}
+                >
+                  <ChevronDownIcon />
+                </button>
               )}
-            </button>
+              <button
+                type="button"
+                className="shelf-sidebar-all-btn"
+                aria-current={allBooksActive ? "page" : undefined}
+                disabled={busy}
+                title={t("shelfMain.sidebar.allBooks")}
+                onClick={handleSelectAllBooks}
+              >
+                <span className="shelf-sidebar-item-label">{t("shelfMain.sidebar.allBooks")}</span>
+                {!isPrivateSpace && libraryCount !== undefined && (
+                  <span className="shelf-sidebar-item-count">{libraryCount}</span>
+                )}
+              </button>
+            </div>
 
-            {mainFolderTreeRows.length > 0 && (
+            {hasMainFolders && allBooksExpanded && (
               <div className="shelf-sidebar-tree" role="group" aria-label={t("shelfMain.folders.open")}>
                 {mainFolderTreeRows.map(({ node, depth, hasChildren, expanded }) => {
                   const selected = activeFolderId === node.id;
                   const count = mainFolderSubtreeBooksMap.get(node.id)?.length ?? 0;
                   const rowClass = `shelf-sidebar-tree-row${selected ? " is-active" : ""}`;
+                  const indentDepth = sidebarTreeIndentDepth(depth);
                   return (
                     <div
                       key={node.id}
@@ -376,7 +454,8 @@ export function ShelfSidebar({
                       data-sidebar-item=""
                       data-sidebar-folder-id={node.id}
                       data-sidebar-active={activeIndicatorKey === `folder:${node.id}` ? "true" : undefined}
-                      style={{ paddingLeft: `${depth * 12}px` }}
+                      data-depth={indentDepth}
+                      style={{ paddingLeft: `${indentDepth * SIDEBAR_INDENT_STEP_PX}px` }}
                     >
                       {hasChildren ? (
                         <button
@@ -453,15 +532,44 @@ export function ShelfSidebar({
               {customShelves.map((shelf) => {
                 const selected = activeCustomShelfId === shelf.id && !activeCustomSubfolderId;
                 const count = customShelfCounts?.get(shelf.id);
-                const subfolders = customShelfSubfolders?.rowsByShelfId?.get(shelf.id);
+                const subfolders = customSubfolderRows?.get(shelf.id);
+                const hasSubfolders = Boolean(subfolders && subfolders.length > 0);
+                const shelfGroupKey = `custom:${shelf.id}`;
+                const shelfExpanded = isGroupExpanded(shelfGroupKey);
+                const shelfHasActiveChild = Boolean(
+                  hasSubfolders && !shelfExpanded && activeCustomShelfId === shelf.id && activeCustomSubfolderId !== null,
+                );
+                const customRowClass = [
+                  "shelf-sidebar-custom-row",
+                  selected ? "is-active" : "",
+                  shelfHasActiveChild ? "has-active-child" : "",
+                  hasSubfolders ? "has-caret" : "",
+                ].filter(Boolean).join(" ");
                 return (
                   <div key={shelf.id} className="shelf-sidebar-custom-group">
                     <div
-                      {...(activeCustomShelfId === shelf.id ? sidebarDropProps(`shelf-sidebar-custom-row${selected ? " is-active" : ""}`, null) : { className: `shelf-sidebar-custom-row${selected ? " is-active" : ""}` })}
+                      {...(activeCustomShelfId === shelf.id ? sidebarDropProps(customRowClass, null) : { className: customRowClass })}
                       data-sidebar-item=""
                       data-sidebar-custom-shelf={shelf.id}
                       data-sidebar-active={activeIndicatorKey === `custom:${shelf.id}` ? "true" : undefined}
                     >
+                      {hasSubfolders && (
+                        <button
+                          type="button"
+                          className={`shelf-sidebar-tree-caret${shelfExpanded ? " is-expanded" : ""}`}
+                          aria-label={t(
+                            shelfExpanded ? "shelfMain.folders.collapse.one" : "shelfMain.folders.expand.one",
+                            { name: shelf.name },
+                          )}
+                          aria-expanded={shelfExpanded}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            toggleGroupExpanded(shelfGroupKey);
+                          }}
+                        >
+                          <ChevronDownIcon />
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="shelf-sidebar-custom-btn"
@@ -488,11 +596,12 @@ export function ShelfSidebar({
                         <EditIcon />
                       </button>
                     </div>
-                    {subfolders && subfolders.length > 0 && (
+                    {hasSubfolders && shelfExpanded && subfolders && (
                       <div className="shelf-sidebar-tree shelf-sidebar-custom-subfolders" role="group" aria-label={shelf.name}>
                         {subfolders.map((sub) => {
                           const subSelected = activeCustomShelfId === shelf.id && activeCustomSubfolderId === sub.id;
                           const subRowClass = `shelf-sidebar-tree-row${subSelected ? " is-active" : ""}`;
+                          const subIndentDepth = sidebarTreeIndentDepth(sub.depth, 1);
                           return (
                             <div
                               key={sub.id}
@@ -500,7 +609,8 @@ export function ShelfSidebar({
                               data-sidebar-item=""
                               data-sidebar-custom-subfolder={sub.id}
                               data-sidebar-active={activeIndicatorKey === `custom-sub:${shelf.id}:${sub.id}` ? "true" : undefined}
-                              style={{ paddingLeft: `${(sub.depth + 1) * 12}px` }}
+                              data-depth={subIndentDepth}
+                              style={{ paddingLeft: `${subIndentDepth * SIDEBAR_INDENT_STEP_PX}px` }}
                             >
                               {sub.hasChildren ? (
                                 <button

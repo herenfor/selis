@@ -529,14 +529,35 @@ describe("CSD TitleBar 组件与样式契约（Zen UI Packet A）", () => {
       await dom.click(searchBtn);
       expect(host!.querySelector(".shelf-titlebar-location")).not.toBeNull();
 
-      // 批量选择态：融合顶栏清晰显示取消 / 已选 N 本 / 全选 + 拖拽留白
+      // 批量选择态：融合顶栏左侧为无文字纯关闭图标 + 已选计数，中间为弹性拖拽区，右侧独立挂出全选键
       await dom.click(host!.querySelector(".shelf-titlebar-manage-btn")!);
       expect(host!.querySelector(".shelf-titlebar-integrated.is-selection")).not.toBeNull();
-      expect(host!.querySelector(".shelf-selection-exit")?.textContent).toBe("取消");
-      expect(host!.querySelector(".shelf-selection-title")?.textContent).toContain("已选 0 本");
-      expect(host!.querySelector(".shelf-selection-toggle-all")?.textContent).toContain("全选");
-      expect(host!.querySelector(".shelf-titlebar-drag-spacer")?.getAttribute("data-tauri-drag-region")).toBe("");
-      await dom.click(host!.querySelector(".shelf-selection-exit")!);
+      const selectionBar = host!.querySelector(".shelf-titlebar-selection-bar")!;
+      const selectionLeft = selectionBar.querySelector(".shelf-selection-left")!;
+      const exitBtn = selectionLeft.querySelector(".shelf-selection-exit") as HTMLButtonElement;
+      const toggleAllBtn = selectionBar.querySelector(":scope > .shelf-selection-toggle-all") as HTMLButtonElement;
+      expect(exitBtn).not.toBeNull();
+      expect(exitBtn.textContent?.trim()).toBe("");
+      expect(exitBtn.querySelector("svg")).not.toBeNull();
+      expect(exitBtn.getAttribute("aria-label")).toBe("取消");
+      expect(exitBtn.getAttribute("title")).toBe("取消");
+      expect(exitBtn.hasAttribute("data-tauri-drag-region")).toBe(false);
+      expect(selectionLeft.querySelector(".shelf-selection-title")?.textContent).toContain("已选 0 本");
+      expect(selectionLeft.querySelector(".shelf-selection-toggle-all")).toBeNull();
+      expect(selectionBar.querySelector(":scope > .shelf-titlebar-drag-spacer")?.getAttribute("data-tauri-drag-region")).toBe("");
+      expect(toggleAllBtn).not.toBeNull();
+      expect(toggleAllBtn.hasAttribute("data-tauri-drag-region")).toBe(false);
+      expect(toggleAllBtn.getAttribute("aria-pressed")).toBe("false");
+      expect(toggleAllBtn.getAttribute("aria-label")).toBe("全选");
+      expect(toggleAllBtn.getAttribute("title")).toBe("全选");
+      expect(toggleAllBtn.querySelector(".shelf-selection-toggle-label")?.textContent).toBe("全选");
+      await dom.click(toggleAllBtn);
+      expect(selectionLeft.querySelector(".shelf-selection-title")?.textContent).toContain("已选 2 本");
+      expect(toggleAllBtn.getAttribute("aria-pressed")).toBe("true");
+      expect(toggleAllBtn.getAttribute("aria-label")).toBe("取消全选");
+      expect(toggleAllBtn.getAttribute("title")).toBe("取消全选");
+      expect(toggleAllBtn.querySelector(".shelf-selection-toggle-label")?.textContent).toBe("取消全选");
+      await dom.click(exitBtn);
 
       // 模拟返回书架（preparing -> covering）：TitleBar 从 reader 切回 shelf 时自动重新挂载 Portal
       await dom.render(renderApp("reader"));
@@ -548,5 +569,91 @@ describe("CSD TitleBar 组件与样式契约（Zen UI Packet A）", () => {
     } finally {
       await dom.dispose();
     }
+  });
+
+  it("非融合外壳（Web / 平板 / 手机）批选顶栏采用纯图标退出 + 独立右置全选键，并清除旧版 48px 触屏膨胀规则", async () => {
+    setAppBuildSession({ source: "browser", edition: "core", debug: true });
+    const dom = createReactDomHarness();
+    const makeBook = (id: string, title: string): ShelfEntry => ({
+      id,
+      title,
+      creator: "作者",
+      fileName: `${title}.epub`,
+      fileSize: 1024,
+      coverMime: "image/jpeg",
+      addedAtMs: 1000,
+      lastReadAtMs: 0,
+      spineIndex: 0,
+      page: 0,
+      progressPct: 0,
+      anchorIndex: null,
+      anchorRatio: null,
+      contentHash: id.repeat(4),
+      isNew: false,
+    });
+    const shelfProps: ShelfViewProps = {
+      entries: [makeBook("b1", "三体"), makeBook("b2", "球状闪电")],
+      organization: emptyOrganization(),
+      busy: false,
+      theme: "light",
+      onThemeChange: () => {},
+      onOpen: () => {},
+      onImport: () => {},
+      onImportArchive: () => {},
+      onExportArchive: () => {},
+      onDelete: () => {},
+      onDeleteMany: () => {},
+    };
+
+    try {
+      await dom.render(createElement("div", { className: "app" }, createElement(ShelfView, shelfProps)));
+      await dom.click(dom.container.querySelector(".shelf-manage-toggle-btn")!);
+
+      const bar = dom.container.querySelector(".shelf-head-zen > .shelf-selection-bar")!;
+      expect(bar).not.toBeNull();
+      expect(bar.classList.contains("shelf-titlebar-selection-bar")).toBe(false);
+      expect(bar.querySelector(".shelf-titlebar-drag-spacer")).toBeNull();
+
+      const left = bar.querySelector(":scope > .shelf-selection-left")!;
+      const exitBtn = left.querySelector(".shelf-selection-exit") as HTMLButtonElement;
+      const toggleAllBtn = bar.querySelector(":scope > .shelf-selection-toggle-all") as HTMLButtonElement;
+      expect(exitBtn.textContent?.trim()).toBe("");
+      expect(exitBtn.querySelector("svg")).not.toBeNull();
+      expect(exitBtn.getAttribute("aria-label")).toBe("取消");
+      expect(exitBtn.getAttribute("title")).toBe("取消");
+      expect(left.querySelector(".shelf-selection-toggle-all")).toBeNull();
+      expect(toggleAllBtn.getAttribute("aria-label")).toBe("全选");
+      expect(toggleAllBtn.getAttribute("title")).toBe("全选");
+      expect(toggleAllBtn.getAttribute("aria-pressed")).toBe("false");
+      expect(toggleAllBtn.querySelector(".shelf-selection-toggle-label")?.textContent).toBe("全选");
+      expect(toggleAllBtn.querySelector("svg")).not.toBeNull();
+
+      await dom.click(toggleAllBtn);
+      expect(toggleAllBtn.getAttribute("aria-pressed")).toBe("true");
+      expect(toggleAllBtn.getAttribute("aria-label")).toBe("取消全选");
+      expect(toggleAllBtn.querySelector(".shelf-selection-toggle-label")?.textContent).toBe("取消全选");
+    } finally {
+      await dom.dispose();
+    }
+
+    const { readFile } = await import("node:fs/promises");
+    const [stylesCss, headerCss, responsiveCss, batchCss] = await Promise.all([
+      readFile(new URL("../styles.css", import.meta.url), "utf8"),
+      readFile(new URL("./shelfView/shelfHeader.css", import.meta.url), "utf8"),
+      readFile(new URL("./shelfView/shelfResponsive.css", import.meta.url), "utf8"),
+      readFile(new URL("./shelfView/shelfBatchAndMenu.css", import.meta.url), "utf8"),
+    ]);
+
+    // Legacy selection-bar rules must be removed from styles.css and shelfBatchAndMenu.css
+    expect(stylesCss).not.toMatch(/\.shelf-selection-(?:toggle-all|left|title|exit)\b/);
+    expect(batchCss).not.toMatch(/\.shelf-selection-toggle-all\b/);
+    // Legacy 48px touch override must no longer inflate .shelf-selection-toggle-all
+    expect(responsiveCss).not.toMatch(/\.app\[data-touch-ui="true"\]\s*:is\([^)]*\.shelf-selection-toggle-all[^)]*\)/);
+    // Uniform heights & symmetric compact phone grid
+    expect(headerCss).toMatch(/\.shelf-selection-bar\s*\{[^}]*flex-wrap:\s*nowrap/);
+    expect(headerCss).toMatch(/\.shelf-titlebar-selection-bar\s+\.shelf-selection-exit\s*\{[^}]*width:\s*28px;[^}]*height:\s*28px;/);
+    expect(headerCss).toMatch(/\.shelf-titlebar-selection-bar\s+\.shelf-selection-toggle-all\s*\{[^}]*height:\s*28px;/);
+    expect(responsiveCss).toMatch(/\.app\[data-mobile-chrome="true"\]\[data-layout="compact"\]\s+\.shelf-selection-bar\s*\{[^}]*grid-template-columns:\s*36px\s+minmax\(0,\s*1fr\)\s+36px/);
+    expect(responsiveCss).toMatch(/\.app\[data-mobile-chrome="true"\]\[data-layout="compact"\]\s+\.shelf-selection-bar\s+\.shelf-selection-toggle-label\s*\{[^}]*clip:\s*rect\(0,\s*0,\s*0,\s*0\)/);
   });
 });

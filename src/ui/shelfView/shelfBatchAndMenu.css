@@ -162,18 +162,6 @@
   text-align: center;
 }
 
-.shelf-selection-toggle-all .shelf-svg-icon {
-  width: 16px;
-  height: 16px;
-  color: var(--accent);
-}
-
-.shelf-selection-toggle-all[aria-pressed="true"] {
-  border-color: color-mix(in srgb, var(--accent) 45%, var(--shelf-card-border));
-  background: color-mix(in srgb, var(--accent) 10%, var(--shelf-input-bg));
-  color: var(--accent);
-}
-
 .shelf-confirm-backdrop { animation: var(--scrim-enter); }
 .shelf-confirm-backdrop.is-closing { animation: var(--scrim-exit); }
 .shelf-confirm { animation: var(--dialog-enter); }

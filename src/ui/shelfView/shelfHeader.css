@@ -1037,28 +1037,151 @@
   font-size: var(--fs-caption);
 }
 
-/* 批选顶栏取消按钮 */
-.shelf-head-zen .shelf-selection-exit,
-.shelf-titlebar-integrated .shelf-selection-exit {
+/* 批选顶栏：左（无框退出图标 + 已选计数）与右（无框全选键）严格同高、零垂直跳变 */
+.shelf-selection-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+  flex-wrap: nowrap;
+}
+
+.shelf-selection-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.shelf-selection-title {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--fs-body);
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
+
+.shelf-selection-exit,
+.shelf-selection-toggle-all {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 30px;
-  padding: 0 10px;
-  border: var(--hairline) solid var(--shelf-paper-border);
+  flex: 0 0 auto;
+  height: var(--shelf-topbar-h, 32px);
+  box-sizing: border-box;
+  border: 0;
   border-radius: var(--r-sm);
-  background: var(--shelf-paper-tint);
-  color: var(--fg);
+  background: transparent;
+  color: var(--muted);
   font: inherit;
   font-size: var(--fs-body);
   font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
   cursor: pointer;
+  user-select: none;
+  transition:
+    background-color var(--motion-fast, 140ms) ease,
+    color var(--motion-fast, 140ms) ease,
+    opacity var(--motion-fast, 140ms) ease,
+    transform var(--ui-control-quick, 120ms) ease;
 }
 
-@media (hover: hover) {
-  .shelf-head-zen .shelf-selection-exit:hover,
-  .shelf-titlebar-integrated .shelf-selection-exit:hover {
-    background: var(--shelf-paper-active);
+.shelf-selection-exit {
+  width: var(--shelf-topbar-h, 32px);
+  padding: 0;
+}
+
+.shelf-selection-exit .shelf-svg-icon {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+
+.shelf-selection-toggle-all {
+  gap: 6px;
+  padding: 0 10px;
+}
+
+.shelf-selection-toggle-all .shelf-svg-icon {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+
+.shelf-selection-toggle-label {
+  display: inline-flex;
+  align-items: center;
+  line-height: 1;
+}
+
+.shelf-selection-toggle-all[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .shelf-selection-exit:hover:not(:disabled),
+  .shelf-selection-toggle-all:hover:not(:disabled) {
+    background: var(--shelf-paper-tint);
+    color: var(--fg);
+  }
+
+  .shelf-selection-toggle-all[aria-pressed="true"]:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--accent) 18%, transparent);
+    color: var(--accent);
+  }
+}
+
+.shelf-selection-exit:active:not(:disabled),
+.shelf-selection-toggle-all:active:not(:disabled) {
+  background: var(--shelf-paper-active);
+  color: var(--fg);
+  transform: scale(0.96);
+}
+
+.shelf-selection-toggle-all[aria-pressed="true"]:active:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  color: var(--accent);
+}
+
+.shelf-selection-exit:focus-visible,
+.shelf-selection-toggle-all:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.shelf-selection-exit:disabled,
+.shelf-selection-toggle-all:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+:root[data-motion="reduced"] :is(.shelf-selection-exit, .shelf-selection-toggle-all) {
+  transition: none;
+}
+
+:root[data-motion="reduced"] :is(.shelf-selection-exit, .shelf-selection-toggle-all):active:not(:disabled) {
+  transform: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shelf-selection-exit,
+  .shelf-selection-toggle-all {
+    transition: none;
+  }
+
+  .shelf-selection-exit:active:not(:disabled),
+  .shelf-selection-toggle-all:active:not(:disabled) {
+    transform: none;
   }
 }
 
@@ -1306,33 +1429,55 @@
   top: calc(100% + 6px);
 }
 
-/* PC 融合标题栏批量选择态：等高 28px 按钮 + 弹性拖拽区 */
+/* PC 融合标题栏批量选择态：等高 28px 无框哑光按钮 + 弹性拖拽区 */
 .shelf-titlebar-selection-bar {
   display: flex;
   align-items: center;
-  justify-content: flex-start;
-  gap: 10px;
+  justify-content: space-between;
+  gap: 8px;
   width: 100%;
   height: 100%;
+  min-width: 0;
   flex-wrap: nowrap;
 }
 
 .shelf-titlebar-selection-bar .shelf-selection-left {
   gap: 8px;
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  min-width: 0;
 }
 
-.shelf-titlebar-selection-bar .shelf-selection-exit,
+.shelf-titlebar-selection-bar .shelf-selection-exit {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: var(--r-sm);
+}
+
+.shelf-titlebar-selection-bar .shelf-selection-exit .shelf-svg-icon {
+  width: 15px;
+  height: 15px;
+}
+
 .shelf-titlebar-selection-bar .shelf-selection-toggle-all {
   height: 28px;
-  padding: 0 10px;
+  padding: 0 8px;
+  gap: 5px;
   border-radius: var(--r-sm);
   font-size: var(--fs-caption);
+  font-weight: 500;
+}
+
+.shelf-titlebar-selection-bar .shelf-selection-toggle-all .shelf-svg-icon {
+  width: 14px;
+  height: 14px;
 }
 
 .shelf-titlebar-selection-bar .shelf-selection-title {
   font-size: var(--fs-body);
-  white-space: nowrap;
+  font-weight: 600;
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
 }
 
 .shelf-titlebar-drag-spacer {

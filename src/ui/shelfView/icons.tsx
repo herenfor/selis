@@ -355,6 +355,7 @@ export function shelfActionIcon(id: ShelfActionId): ReactNode {
     case "move":
     case "removeFromFolder":
     case "openFolder": return <FolderIcon />;
+    case "createSubfolder": return <FolderAddIcon />;
     case "moveFolder": return <FolderMoveIcon />;
     case "renameFolder": return <EditIcon />;
     case "delete":

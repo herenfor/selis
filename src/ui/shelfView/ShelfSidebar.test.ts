@@ -1,16 +1,51 @@
+import { readFileSync } from "node:fs";
 import { createElement, createRef } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { CustomShelf } from "../../features/shelf/customShelves";
+import { SidebarMotionController } from "../../features/shelf/sidebarMotion";
 import { createReactDomHarness } from "../../test/reactDomHarness";
 import type { ShelfScope } from "../libraryOrganization";
 import type { ShelfEntry } from "../shelf";
 import { warmShelfFilterIndex } from "../shelf/entries";
 import type { ShelfFolderNode } from "../shelfFolderTree";
 import type { ShelfSwitchProps } from "./chrome";
-import { ShelfSidebar, type CustomShelfSubfoldersProps, type ShelfSidebarProps } from "./ShelfSidebar";
+import {
+  SIDEBAR_GROUPS_EXPANDED_KEY,
+  SIDEBAR_INDENT_STEP_PX,
+  SIDEBAR_MAX_INDENT_DEPTH,
+  ShelfSidebar,
+  sidebarTreeIndentDepth,
+  type CustomShelfSubfolderItem,
+  type CustomShelfSubfoldersProps,
+  type ShelfSidebarProps,
+} from "./ShelfSidebar";
 import type { CustomShelves } from "./types";
 import type { ShelfData } from "./useShelfDataProjection";
 import { useShelfWarmup } from "./useShelfWarmup";
+
+function createMemoryStorage(initial: Record<string, string> = {}): Storage {
+  const store = new Map<string, string>(Object.entries(initial));
+  return {
+    get length() {
+      return store.size;
+    },
+    clear() {
+      store.clear();
+    },
+    getItem(key: string) {
+      return store.has(key) ? store.get(key)! : null;
+    },
+    key(index: number) {
+      return [...store.keys()][index] ?? null;
+    },
+    removeItem(key: string) {
+      store.delete(key);
+    },
+    setItem(key: string, value: string) {
+      store.set(key, String(value));
+    },
+  };
+}
 
 function fakeBook(id: string): ShelfEntry {
   return {
@@ -154,11 +189,14 @@ describe("ShelfSidebar", () => {
       expect(dom.container.querySelector(".shelf-sidebar-scrim")).toBeNull();
 
       // Section 1: All books + folder tree + new folder
-      const allBtn = dom.container.querySelector<HTMLButtonElement>('[data-sidebar-entry="all-books"]')!;
-      expect(allBtn.textContent).toContain("全部藏书");
-      expect(allBtn.textContent).toContain("128");
-      expect(allBtn.className).toContain("is-active");
+      const allRow = dom.container.querySelector<HTMLElement>('[data-sidebar-entry="all-books"]')!;
+      const allBtn = allRow.querySelector<HTMLButtonElement>(".shelf-sidebar-all-btn")!;
+      expect(allRow.textContent).toContain("全部藏书");
+      expect(allRow.textContent).toContain("128");
+      expect(allRow.className).toContain("is-active");
+      expect(allRow.className).toContain("has-caret");
       expect(allBtn.getAttribute("aria-current")).toBe("page");
+      expect(allRow.querySelector<HTMLButtonElement>(".shelf-sidebar-tree-caret")?.getAttribute("aria-expanded")).toBe("true");
 
       const folderRows = [...dom.container.querySelectorAll<HTMLElement>("[data-sidebar-folder-id]")];
       expect(folderRows.map(el => el.dataset.sidebarFolderId)).toEqual(["f-ln", "f-jp", "f-burai"]);
@@ -166,7 +204,8 @@ describe("ShelfSidebar", () => {
       expect(folderRows[0].textContent).toContain("2");
       expect(folderRows[1].textContent).toContain("日本文学");
       expect(folderRows[1].textContent).toContain("3");
-      expect(folderRows[2].style.paddingLeft).toBe("12px");
+      expect(folderRows[2].style.paddingLeft).toBe("10px");
+      expect(folderRows[2].dataset.depth).toBe("1");
       // Each folder tree row renders a restrained 14px FolderIcon
       expect(folderRows.every(row => row.querySelector(".shelf-sidebar-folder-icon svg") !== null)).toBe(true);
 
@@ -227,7 +266,7 @@ describe("ShelfSidebar", () => {
       expect(dom.container.querySelector('[data-sidebar-folder-id="f-ln"]')!.className).toContain("is-active");
 
       // Click All Books -> leaves custom shelf, clears active virtual group, sets root scope.
-      await dom.click(dom.container.querySelector('[data-sidebar-entry="all-books"]')!);
+      await dom.click(dom.container.querySelector('[data-sidebar-entry="all-books"] .shelf-sidebar-all-btn')!);
       expect(props.custom.leaveCustomShelf).toHaveBeenCalledTimes(1);
       expect(groupingBack).toHaveBeenCalledTimes(1);
       expect(props.setScope).toHaveBeenCalledWith({ type: "root" });
@@ -304,7 +343,7 @@ describe("ShelfSidebar", () => {
       await dom.click(lockBtn);
       expect(props.shelfSwitch!.onLock).toHaveBeenCalledTimes(1);
 
-      await dom.click(dom.container.querySelector('[data-sidebar-entry="all-books"]')!);
+      await dom.click(dom.container.querySelector('[data-sidebar-entry="all-books"] .shelf-sidebar-all-btn')!);
       expect(props.shelfSwitch!.onSelect).toHaveBeenCalledWith("library");
       expect(props.setScope).toHaveBeenCalledWith({ type: "root" });
     } finally {
@@ -433,12 +472,17 @@ describe("ShelfSidebar", () => {
         await dom.dispatch(target, ev);
       };
 
-      // All books row: pointerdown -> pressed, pointerup -> cleared
-      const allBtn = dom.container.querySelector<HTMLElement>('[data-sidebar-entry="all-books"]')!;
+      // All books row: pointerdown on primary button -> pressed, pointerup -> cleared; caret must NOT press-highlight row
+      const allRow = dom.container.querySelector<HTMLElement>('[data-sidebar-entry="all-books"]')!;
+      const allBtn = allRow.querySelector<HTMLElement>(".shelf-sidebar-all-btn")!;
       await dispatchPointer(allBtn, "pointerdown");
-      expect(allBtn.dataset.pressed).toBe("true");
+      expect(allRow.dataset.pressed).toBe("true");
       await dispatchPointer(allBtn, "pointerup");
-      expect(allBtn.dataset.pressed).toBeUndefined();
+      expect(allRow.dataset.pressed).toBeUndefined();
+
+      const allCaret = allRow.querySelector<HTMLElement>(".shelf-sidebar-tree-caret")!;
+      await dispatchPointer(allCaret, "pointerdown");
+      expect(allRow.dataset.pressed).toBeUndefined();
 
       // Folder row button presses the whole folder row; pointercancel clears it
       const folderRow = dom.container.querySelector<HTMLElement>('[data-sidebar-folder-id="f-jp"]')!;
@@ -471,7 +515,7 @@ describe("ShelfSidebar", () => {
       // Busy disables press state
       await dom.render(createElement(ShelfSidebar, makeProps({ busy: true })));
       await dispatchPointer(allBtn, "pointerdown");
-      expect(allBtn.dataset.pressed).toBeUndefined();
+      expect(allRow.dataset.pressed).toBeUndefined();
     } finally {
       await dom.dispose();
     }
@@ -559,6 +603,370 @@ describe("ShelfSidebar", () => {
 
       await dom.click(subRow.querySelector(".shelf-sidebar-tree-btn")!);
       expect(onSelectSubfolder).toHaveBeenCalledWith("cs-2", "sub-1");
+    } finally {
+      await dom.dispose();
+    }
+  });
+
+  it("collapses and expands All Books folder subtree with localStorage persistence and active-indicator fallback", async () => {
+    const dom = createReactDomHarness();
+    const storage = createMemoryStorage();
+    vi.stubGlobal("localStorage", storage);
+    try {
+      // No folders -> no caret on All Books row
+      await dom.render(createElement(ShelfSidebar, makeProps({
+        data: makeData({ folderTreeRows: [] }),
+      })));
+      const emptyAllRow = dom.container.querySelector<HTMLElement>('[data-sidebar-entry="all-books"]')!;
+      expect(emptyAllRow.querySelector(".shelf-sidebar-tree-caret")).toBeNull();
+      expect(emptyAllRow.className).not.toContain("has-caret");
+
+      // With folders in drawer mode, active folder inside All Books
+      const animCalls: Array<{ frames: Keyframe[]; options?: KeyframeAnimationOptions }> = [];
+      dom.rect(dom.window.HTMLElement.prototype, (el) => {
+        if (el.classList.contains("shelf-sidebar-scroll")) return { left: 0, top: 0, width: 184, height: 600 };
+        if (el.getAttribute("data-sidebar-entry") === "all-books") return { left: 8, top: 36, width: 168, height: 30 };
+        if (el.getAttribute("data-sidebar-folder-id") === "f-ln") return { left: 8, top: 76, width: 168, height: 30 };
+        return { left: 0, top: 0, width: 0, height: 0 };
+      });
+      dom.define(dom.window.HTMLElement.prototype, "animate", {
+        writable: true,
+        value(frames: Keyframe[], options?: KeyframeAnimationOptions) {
+          animCalls.push({ frames, options });
+          return {
+            finished: Promise.resolve(),
+            timeline: { currentTime: 100 },
+            startTime: 100,
+            cancel() {},
+          };
+        },
+      });
+
+      const onCloseDrawer = vi.fn();
+      const setScope = vi.fn();
+      const props = makeProps({
+        drawer: true,
+        open: true,
+        onCloseDrawer,
+        setScope,
+        data: makeData({
+          scope: { type: "folder", folderId: "f-ln" },
+          currentFolder: FOLDER_LN,
+        }),
+      });
+      await dom.render(createElement(ShelfSidebar, props));
+
+      const allRow = dom.container.querySelector<HTMLElement>('[data-sidebar-entry="all-books"]')!;
+      const caret = allRow.querySelector<HTMLButtonElement>(".shelf-sidebar-tree-caret")!;
+      expect(caret.getAttribute("aria-expanded")).toBe("true");
+      expect(caret.getAttribute("aria-label")).toBe("收起 全部藏书");
+      expect(dom.container.querySelectorAll("[data-sidebar-folder-id]")).toHaveLength(3);
+      expect(allRow.getAttribute("data-sidebar-active")).toBeNull();
+      expect(dom.container.querySelector<HTMLElement>('[data-sidebar-folder-id="f-ln"]')!.getAttribute("data-sidebar-active")).toBe("true");
+
+      // Click caret -> collapses tree, persists, keeps + 新建文件夹 visible, does NOT navigate or close drawer
+      animCalls.length = 0;
+      await dom.click(caret);
+      expect(setScope).not.toHaveBeenCalled();
+      expect(onCloseDrawer).not.toHaveBeenCalled();
+      expect(dom.container.querySelector(".shelf-sidebar-tree")).toBeNull();
+      expect(dom.container.querySelector('[data-sidebar-action="new-folder"]')).not.toBeNull();
+      expect(caret.getAttribute("aria-expanded")).toBe("false");
+      expect(caret.getAttribute("aria-label")).toBe("展开 全部藏书");
+      expect(JSON.parse(storage.getItem(SIDEBAR_GROUPS_EXPANDED_KEY) ?? "{}")).toEqual({ "all-books": false });
+
+      // Active indicator smoothly anchors to All Books with .has-active-child
+      expect(allRow.getAttribute("data-sidebar-active")).toBe("true");
+      expect(allRow.className).toContain("has-active-child");
+      expect(allRow.className).not.toContain("is-active");
+      expect(allRow.querySelector(".shelf-sidebar-all-btn")?.getAttribute("aria-current")).toBeNull();
+      expect(animCalls).toHaveLength(1);
+      const bar = dom.container.querySelector<HTMLElement>(".shelf-sidebar-active-bar")!;
+      expect(bar.style.opacity).toBe("1");
+      expect(bar.style.transform).toBe("translate3d(0px, 41.00px, 0px) scaleY(20.000)");
+
+      // Remounting reads persisted collapsed state from localStorage
+      await dom.render(createElement("div"));
+      await dom.render(createElement(ShelfSidebar, props));
+      expect(dom.container.querySelector(".shelf-sidebar-tree")).toBeNull();
+      const remountedAllRow = dom.container.querySelector<HTMLElement>('[data-sidebar-entry="all-books"]')!;
+      expect(remountedAllRow.getAttribute("data-sidebar-active")).toBe("true");
+      expect(remountedAllRow.className).toContain("has-active-child");
+
+      // Expand again -> restores tree and moves active indicator back to f-ln
+      const remountedCaret = remountedAllRow.querySelector<HTMLButtonElement>(".shelf-sidebar-tree-caret")!;
+      await dom.click(remountedCaret);
+      expect(remountedCaret.getAttribute("aria-expanded")).toBe("true");
+      expect(dom.container.querySelectorAll("[data-sidebar-folder-id]")).toHaveLength(3);
+      expect(remountedAllRow.getAttribute("data-sidebar-active")).toBeNull();
+      expect(remountedAllRow.className).not.toContain("has-active-child");
+      expect(dom.container.querySelector<HTMLElement>('[data-sidebar-folder-id="f-ln"]')!.getAttribute("data-sidebar-active")).toBe("true");
+      expect(JSON.parse(storage.getItem(SIDEBAR_GROUPS_EXPANDED_KEY) ?? "{}")).toEqual({ "all-books": true });
+
+      // Collapsing All Books while a custom shelf below it is active immediately syncs the bar to the shelf's shifted Y
+      let cs2Top = 220;
+      dom.rect(dom.window.HTMLElement.prototype, (el) => {
+        if (el.classList.contains("shelf-sidebar-scroll")) return { left: 0, top: 0, width: 184, height: 600 };
+        if (el.getAttribute("data-sidebar-entry") === "all-books") return { left: 8, top: 36, width: 168, height: 30 };
+        if (el.getAttribute("data-sidebar-custom-shelf") === "cs-2") return { left: 8, top: cs2Top, width: 168, height: 30 };
+        return { left: 0, top: 0, width: 0, height: 0 };
+      });
+      await dom.render(createElement(ShelfSidebar, makeProps({
+        custom: makeCustom({ activeCustomShelfId: "cs-2" }),
+      })));
+      const remountedBar = dom.container.querySelector<HTMLElement>(".shelf-sidebar-active-bar")!;
+      expect(remountedBar.style.transform).toBe("translate3d(0px, 225.00px, 0px) scaleY(20.000)");
+      cs2Top = 120;
+      animCalls.length = 0;
+      await dom.click(dom.container.querySelector('[data-sidebar-entry="all-books"] .shelf-sidebar-tree-caret')!);
+      expect(animCalls).toHaveLength(0);
+      expect(remountedBar.style.transform).toBe("translate3d(0px, 125.00px, 0px) scaleY(20.000)");
+    } finally {
+      await dom.dispose();
+    }
+  });
+
+  it("collapses and expands custom shelf subfolder trees with persistence and active-indicator fallback", async () => {
+    const dom = createReactDomHarness();
+    const storage = createMemoryStorage();
+    vi.stubGlobal("localStorage", storage);
+    try {
+      const onCloseDrawer = vi.fn();
+      const custom = makeCustom({ activeCustomShelfId: "cs-2" });
+      const customShelfSubfolders: CustomShelfSubfoldersProps = {
+        rowsByShelfId: new Map([
+          ["cs-2", [
+            { id: "sub-1", name: "2026 必读", depth: 0, count: 5, hasChildren: true, expanded: true },
+            { id: "sub-2", name: "推理精选", depth: 1, count: 2, hasChildren: false, expanded: false },
+          ]],
+        ]),
+        activeSubfolderId: "sub-2",
+        onSelectSubfolder: vi.fn(),
+        onToggleSubfolder: vi.fn(),
+        onCreateSubfolder: vi.fn(),
+      };
+      const props = makeProps({
+        drawer: true,
+        open: true,
+        onCloseDrawer,
+        custom,
+        customShelfSubfolders,
+      });
+      await dom.render(createElement(ShelfSidebar, props));
+
+      // cs-1 has no subfolders -> no caret; cs-2 has subfolders -> caret expanded
+      const cs1Row = dom.container.querySelector<HTMLElement>('[data-sidebar-custom-shelf="cs-1"]')!;
+      expect(cs1Row.querySelector(".shelf-sidebar-tree-caret")).toBeNull();
+
+      const cs2Row = dom.container.querySelector<HTMLElement>('[data-sidebar-custom-shelf="cs-2"]')!;
+      const cs2Caret = cs2Row.querySelector<HTMLButtonElement>(".shelf-sidebar-tree-caret")!;
+      expect(cs2Caret.getAttribute("aria-expanded")).toBe("true");
+      expect(cs2Caret.getAttribute("aria-label")).toBe("收起 年度精选");
+      expect(dom.container.querySelectorAll("[data-sidebar-custom-subfolder]")).toHaveLength(2);
+      expect(cs2Row.getAttribute("data-sidebar-active")).toBeNull();
+      expect(dom.container.querySelector<HTMLElement>('[data-sidebar-custom-subfolder="sub-2"]')!.getAttribute("data-sidebar-active")).toBe("true");
+
+      // Pointerdown on custom shelf caret does NOT press-highlight the custom shelf row
+      await dom.dispatch(cs2Caret, Object.assign(new dom.window.Event("pointerdown", { bubbles: true }), {
+        pointerType: "touch",
+        isPrimary: true,
+        button: 0,
+      }));
+      expect(cs2Row.dataset.pressed).toBeUndefined();
+
+      // Clicking caret collapses custom subfolders without entering shelf or closing drawer
+      await dom.click(cs2Caret);
+      expect(custom.enterCustomShelf).not.toHaveBeenCalled();
+      expect(onCloseDrawer).not.toHaveBeenCalled();
+      expect(dom.container.querySelector(".shelf-sidebar-custom-subfolders")).toBeNull();
+      expect(cs2Caret.getAttribute("aria-expanded")).toBe("false");
+      expect(cs2Caret.getAttribute("aria-label")).toBe("展开 年度精选");
+      expect(JSON.parse(storage.getItem(SIDEBAR_GROUPS_EXPANDED_KEY) ?? "{}")).toEqual({ "custom:cs-2": false });
+
+      // Active indicator falls back cleanly to parent custom shelf row with .has-active-child
+      expect(cs2Row.getAttribute("data-sidebar-active")).toBe("true");
+      expect(cs2Row.className).toContain("has-active-child");
+      expect(cs2Row.className).not.toContain("is-active");
+      expect(cs2Row.querySelector(".shelf-sidebar-custom-btn")?.getAttribute("aria-current")).toBeNull();
+
+      // Remounting preserves collapsed custom shelf state
+      await dom.render(createElement("div"));
+      await dom.render(createElement(ShelfSidebar, props));
+      expect(dom.container.querySelector(".shelf-sidebar-custom-subfolders")).toBeNull();
+      expect(dom.container.querySelector<HTMLElement>('[data-sidebar-custom-shelf="cs-2"]')!.getAttribute("data-sidebar-active")).toBe("true");
+
+      // Expanding restores custom subfolders and active indicator on sub-2
+      await dom.click(dom.container.querySelector<HTMLButtonElement>('[data-sidebar-custom-shelf="cs-2"] .shelf-sidebar-tree-caret')!);
+      expect(dom.container.querySelectorAll("[data-sidebar-custom-subfolder]")).toHaveLength(2);
+      expect(dom.container.querySelector<HTMLElement>('[data-sidebar-custom-shelf="cs-2"]')!.getAttribute("data-sidebar-active")).toBeNull();
+      expect(dom.container.querySelector<HTMLElement>('[data-sidebar-custom-subfolder="sub-2"]')!.getAttribute("data-sidebar-active")).toBe("true");
+    } finally {
+      await dom.dispose();
+    }
+  });
+
+  it("handles 200 folders, 5-level deep ultra-long CJK/ASCII names, deep-scroll indicator positioning, and bounded motion stagger", async () => {
+    const dom = createReactDomHarness();
+    const storage = createMemoryStorage();
+    vi.stubGlobal("localStorage", storage);
+    try {
+      const longCjk = "这是一个非常非常长的中文文件夹名称用来测试侧边栏五级深度下的省略号截断效果";
+      const longAscii = "https://example.invalid/super-long-unbroken-segment-without-any-whitespace-0123456789";
+
+      const treeRows: ShelfData["folderTreeRows"] = [];
+      const subtreeMap = new Map<string, ShelfEntry[]>();
+      for (let i = 0; i < 200; i++) {
+        const depth = i % 5; // depths 0..4 (levels 1..5)
+        const id = `stress-f-${i}`;
+        const name = i % 3 === 0 ? `${longCjk}-${i}` : i % 3 === 1 ? `${longAscii}-${i}` : `Folder ${i}`;
+        treeRows.push({
+          node: { id, name, parentId: depth === 0 ? null : `stress-f-${i - 1}`, depth: depth + 1 },
+          depth,
+          hasChildren: depth < 4 && i < 199,
+          expanded: depth < 4,
+        });
+        subtreeMap.set(id, [fakeBook(`b-${i}`)]);
+      }
+
+      const deepCustomSubs: CustomShelfSubfolderItem[] = Array.from({ length: 5 }, (_, depth) => ({
+        id: `csub-${depth}`,
+        name: depth % 2 === 0 ? `${longCjk}-c${depth}` : `${longAscii}-c${depth}`,
+        depth,
+        count: 10 + depth,
+        hasChildren: depth < 4,
+        expanded: depth < 4,
+      }));
+      const longCustomShelf: CustomShelf = {
+        id: "cs-long",
+        name: `${longAscii}-custom-shelf`,
+        kind: "manual",
+        bookHashes: [],
+        createdAtMs: 30,
+      };
+
+      const animCalls: Array<{ target: Element; frames: Keyframe[]; options?: KeyframeAnimationOptions }> = [];
+      let scrollTop = 5400;
+      dom.rect(dom.window.HTMLElement.prototype, (el) => {
+        if (el.classList.contains("shelf-sidebar")) return { left: 0, top: 0, width: 184, height: 600 };
+        if (el.classList.contains("shelf-sidebar-scroll")) return { left: 0, top: 0, width: 184, height: 600 };
+        if (el.getAttribute("data-sidebar-entry") === "all-books") return { left: 8, top: 36 - scrollTop, width: 168, height: 30 };
+        const fid = el.getAttribute("data-sidebar-folder-id");
+        if (fid?.startsWith("stress-f-")) {
+          const idx = Number.parseInt(fid.slice("stress-f-".length), 10);
+          return { left: 8, top: 70 + idx * 30 - scrollTop, width: 168, height: 30 };
+        }
+        return { left: 0, top: 0, width: 0, height: 0 };
+      });
+      dom.define(dom.window.HTMLElement.prototype, "animate", {
+        writable: true,
+        value(this: Element, frames: Keyframe[], options?: KeyframeAnimationOptions) {
+          animCalls.push({ target: this, frames, options });
+          return {
+            finished: Promise.resolve(),
+            timeline: { currentTime: 100 },
+            startTime: 100,
+            cancel() {},
+          };
+        },
+      });
+
+      const makeStressProps = (activeId: string): ShelfSidebarProps => makeProps({
+        data: makeData({
+          scope: { type: "folder", folderId: activeId },
+          currentFolder: treeRows.find(r => r.node.id === activeId)?.node,
+          folderTreeRows: treeRows,
+          folderSubtreeBooksMap: subtreeMap,
+        }),
+        custom: makeCustom({
+          customShelves: [longCustomShelf],
+          customShelfCounts: new Map(), // intentionally undefined count to cover edit-button collision rule
+        }),
+        customShelfSubfolders: {
+          rowsByShelfId: new Map([["cs-long", deepCustomSubs]]),
+          activeSubfolderId: null,
+        },
+      });
+
+      await dom.render(createElement(ShelfSidebar, makeStressProps("stress-f-180")));
+
+      const scrollEl = dom.container.querySelector<HTMLElement>(".shelf-sidebar-scroll")!;
+      dom.define(scrollEl, "scrollTop", {
+        get: () => scrollTop,
+        set: (v: number) => { scrollTop = v; },
+      });
+      dom.define(scrollEl, "clientHeight", { get: () => 600 });
+
+      // All 200 folder rows rendered cleanly with bounded indent <= 40px and full title tooltip
+      const folderRows = [...dom.container.querySelectorAll<HTMLElement>("[data-sidebar-folder-id]")];
+      expect(folderRows).toHaveLength(200);
+      for (let i = 0; i < folderRows.length; i++) {
+        const expectedDepth = sidebarTreeIndentDepth(i % 5);
+        expect(expectedDepth).toBeLessThanOrEqual(SIDEBAR_MAX_INDENT_DEPTH);
+        expect(folderRows[i].dataset.depth).toBe(String(expectedDepth));
+        expect(folderRows[i].style.paddingLeft).toBe(`${expectedDepth * SIDEBAR_INDENT_STEP_PX}px`);
+        expect(Number.parseInt(folderRows[i].style.paddingLeft, 10)).toBeLessThanOrEqual(40);
+        const btn = folderRows[i].querySelector<HTMLButtonElement>(".shelf-sidebar-tree-btn")!;
+        expect(btn.title).toBe(treeRows[i].node.name);
+      }
+
+      // Custom shelf deep subfolders are also strictly bounded at <= 40px (depths 0..4 -> 10, 20, 30, 40, 40)
+      const customSubRows = [...dom.container.querySelectorAll<HTMLElement>("[data-sidebar-custom-subfolder]")];
+      expect(customSubRows.map(r => r.style.paddingLeft)).toEqual(["10px", "20px", "30px", "40px", "40px"]);
+      expect(customSubRows[4].querySelector<HTMLButtonElement>(".shelf-sidebar-tree-btn")!.title).toBe(deepCustomSubs[4].name);
+
+      // Re-sync scrolled active indicator at folder #181 (content top = 70 + 181*30 = 5500 -> +5 inset = 5505)
+      animCalls.length = 0;
+      await dom.render(createElement(ShelfSidebar, makeStressProps("stress-f-181")));
+      const bar = dom.container.querySelector<HTMLElement>(".shelf-sidebar-active-bar")!;
+      expect(bar.style.transform).toBe("translate3d(0px, 5505.00px, 0px) scaleY(20.000)");
+      expect(bar.style.opacity).toBe("1");
+
+      // Nearby switch while deeply scrolled (f-181 -> f-182, both inside scrollTop=5400..6000) glides smoothly via WAAPI
+      animCalls.length = 0;
+      await dom.render(createElement(ShelfSidebar, makeStressProps("stress-f-182")));
+      expect(animCalls.filter(c => c.target === bar)).toHaveLength(1);
+      expect(bar.style.transform).toBe("translate3d(0px, 5535.00px, 0px) scaleY(20.000)");
+
+      // Collapsing All Books from deeply scrolled folder #182 snaps indicator immediately to All Books (y=41px)
+      // instead of animating across 5500px of ghost overflow
+      scrollTop = 0;
+      animCalls.length = 0;
+      await dom.click(dom.container.querySelector('[data-sidebar-entry="all-books"] .shelf-sidebar-tree-caret')!);
+      expect(dom.container.querySelectorAll("[data-sidebar-folder-id]")).toHaveLength(0);
+      expect(animCalls.filter(c => c.target === bar)).toHaveLength(0);
+      expect(bar.style.transform).toBe("translate3d(0px, 41.00px, 0px) scaleY(20.000)");
+
+      // Hiding indicator after deep scroll (no matching active target) resets transform to 0 so scrollHeight is never inflated
+      await dom.render(createElement(ShelfSidebar, makeProps({
+        isPrivateSpace: true,
+        shelfSwitch: undefined,
+        data: makeData({ folderTreeRows: [] }),
+      })));
+      expect(bar.style.opacity).toBe("0");
+      expect(bar.style.transform).toBe("translate3d(0px, 0px, 0px) scaleY(1)");
+
+      // Re-expand 200 folders and verify SidebarMotionController caps stagger items cleanly (<= 16, NOT 200)
+      await dom.render(createElement(ShelfSidebar, makeStressProps("stress-f-182")));
+      await dom.click(dom.container.querySelector('[data-sidebar-entry="all-books"] .shelf-sidebar-tree-caret')!);
+      expect(dom.container.querySelectorAll("[data-sidebar-folder-id]")).toHaveLength(200);
+      const sidebar = dom.container.querySelector<HTMLElement>("aside.shelf-sidebar")!;
+      const motion = new SidebarMotionController();
+      animCalls.length = 0;
+      try {
+        motion.animateToggle(true, { sidebar, main: null, isDrawer: true });
+        const itemAnims = animCalls.filter(c => c.target.hasAttribute("data-sidebar-item"));
+        expect(itemAnims).toHaveLength(16);
+      } finally {
+        motion.dispose();
+      }
+
+      // CSS hardening contract checks for ultra-long names & touch hit expansion
+      const css = readFileSync(new URL("./shelfSidebar.css", import.meta.url), "utf8");
+      expect(css).toMatch(/\.shelf-sidebar-all-btn,[\s\S]*?\.shelf-sidebar-tree-btn,[\s\S]*?\.shelf-sidebar-custom-btn,[\s\S]*?\.shelf-sidebar-space-btn\s*\{[^}]*min-width:\s*0;[^}]*overflow:\s*hidden;/);
+      expect(css).toMatch(/\.shelf-sidebar-custom-row:hover\s+\.shelf-sidebar-custom-btn\s*\{[^}]*padding-right:\s*32px;/);
+      expect(css).toMatch(/\.shelf-sidebar-custom-row:focus-within\s+\.shelf-sidebar-custom-btn\s*\{[^}]*padding-right:\s*32px;/);
+      expect(css).toMatch(/\.app\[data-touch-ui="true"\]\s+\.shelf-sidebar-tree-caret::after\s*\{[^}]*inset:/);
+      expect(css).not.toMatch(/\.app\[data-touch-ui="true"\]\s+\.shelf-sidebar-tree-gap\s*\{\s*width:\s*26px;/);
     } finally {
       await dom.dispose();
     }

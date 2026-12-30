@@ -6,13 +6,14 @@ import { validateFolderNameDraft, folderNameDraftError } from "../folderNameDraf
 import { useMenuClose } from "../menuMotion";
 import { useUiText } from "../localization/UiLanguageProvider";
 import { getShelfStore, type ShelfEntry } from "../shelf";
-import type { LibraryOrganization } from "../libraryOrganization";
+import { MAX_FOLDER_DEPTH, type LibraryOrganization } from "../libraryOrganization";
 import { folderAlreadyAt,
   folderMoveBlockReason, shelfFolderSubtreeHeight } from "../shelfFolderTree";
 import { HelpCircleIcon } from "../readerIcons";
-import { CloseIcon, FolderIcon, PlusIcon } from "./icons";
+import { CloseIcon, FolderAddIcon, FolderIcon, PlusIcon } from "./icons";
 import { useModalFocus } from "./useModalFocus";
 import { nativeErrorText } from "../localization/nativeErrorText";
+import "./shelfMoveDialog.css";
 
 export function ShelfDeleteDialog({ books, folders, privateShelf, busy, closing, onCancel, onConfirm }: {
   books: readonly Pick<ShelfEntry, "id" | "title">[];
@@ -313,22 +314,30 @@ export function ShelfMoveDialog(props: ShelfMoveDialogProps) {
   useDismissLayer(!isClosing, handleCancel);
 
   const { folders } = props;
-  const rows = useMemo(() => {
+  const { rows, rowById } = useMemo(() => {
     const byParent = new Map<string | null, typeof folders>();
     for (const folder of folders) {
       const list = byParent.get(folder.parentId) ?? [];
       list.push(folder);
       byParent.set(folder.parentId, list);
     }
-    const result: Array<{ folder: (typeof folders)[number] | null; depth: number }> = [{ folder: null, depth: 0 }];
+    const result: Array<{ folder: (typeof folders)[number] | null; depth: number; treeDepth: number }> = [
+      { folder: null, depth: 0, treeDepth: 0 },
+    ];
+    const map = new Map<string, { folder: (typeof folders)[number]; depth: number; treeDepth: number }>();
+    const seen = new Set<string>();
     const walk = (parentId: string | null, depth: number): void => {
       for (const folder of byParent.get(parentId) ?? []) {
-        result.push({ folder, depth });
+        if (seen.has(folder.id)) continue;
+        seen.add(folder.id);
+        const row = { folder, depth, treeDepth: depth + 1 };
+        result.push(row);
+        map.set(folder.id, row);
         walk(folder.id, depth + 1);
       }
     };
     walk(null, 0);
-    return result;
+    return { rows: result, rowById: map };
   }, [folders]);
 
   const initialSelected = (): string | null => {
@@ -337,14 +346,27 @@ export function ShelfMoveDialog(props: ShelfMoveDialogProps) {
   };
   const [selectedFolderId, setSelectedFolderId] = useState<string | null>(initialSelected);
   const [creating, setCreating] = useState(false);
+  const [createParentId, setCreateParentId] = useState<string | null>(null);
   const [newName, setNewName] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const cancelCreate = () => { setCreating(false); setNewName(""); setError(null); };
+  const cancelCreate = () => {
+    setCreating(false);
+    setCreateParentId(null);
+    setNewName("");
+    setError(null);
+  };
+  const openCreateFor = (parentId: string | null) => {
+    setCreateParentId(parentId);
+    setCreating(true);
+    setNewName("");
+    setError(null);
+    createInputRef.current?.focus();
+  };
   useDismissLayer(creating, cancelCreate);
 
   useEffect(() => {
     if (creating) createInputRef.current?.focus();
-  }, [creating]);
+  }, [creating, createParentId]);
 
   const blockFor = (targetFolderId: string | null): MoveBlock | null => {
     if (folderKind && movingFolder) {
@@ -357,12 +379,27 @@ export function ShelfMoveDialog(props: ShelfMoveDialogProps) {
     return null;
   };
 
+  const canCreateChildIn = (folderId: string | null): boolean => {
+    if (folderId === null) return true;
+    const row = rowById.get(folderId);
+    if (!row || row.treeDepth >= MAX_FOLDER_DEPTH) return false;
+    if (folderKind) {
+      const block = blockFor(folderId);
+      if (block === "self" || block === "inside") return false;
+    }
+    return true;
+  };
+
   const selectedBlock = blockFor(selectedFolderId);
   const rootLabel = props.rootLabel ?? (folderKind ? t("shelfFolder.move.rootFolder") : t("shelfFolder.move.root"));
+  const effectiveCreateParentId = createParentId !== null && canCreateChildIn(createParentId) ? createParentId : null;
+  const createParentName = effectiveCreateParentId !== null
+    ? (rowById.get(effectiveCreateParentId)?.folder.name ?? rootLabel)
+    : rootLabel;
 
   const handleCreateInline = async (): Promise<void> => {
     const existingNames = props.folders
-      .filter((folder) => folder.parentId === selectedFolderId)
+      .filter((folder) => folder.parentId === effectiveCreateParentId)
       .map((folder) => folder.name);
     const draft = validateFolderNameDraft(newName, existingNames);
     if (!draft.ok) {
@@ -370,9 +407,10 @@ export function ShelfMoveDialog(props: ShelfMoveDialogProps) {
       return;
     }
     try {
-      const createdId = await props.onCreateFolder(draft.name, selectedFolderId);
+      const createdId = await props.onCreateFolder(draft.name, effectiveCreateParentId);
       setSelectedFolderId(createdId);
       setCreating(false);
+      setCreateParentId(null);
       setNewName("");
       setError(null);
     } catch (err) {
@@ -457,30 +495,46 @@ export function ShelfMoveDialog(props: ShelfMoveDialogProps) {
             const id = folder?.id ?? null;
             const block = blockFor(id);
             const checked = selectedFolderId === id;
+            const showAddChild = folder !== null && canCreateChildIn(folder.id);
+            const addChildLabel = folder ? t("shelfFolder.move.newChildIn", { name: folder.name }) : "";
+            const addChildActive = creating && effectiveCreateParentId === id;
             return (
-              <button
-                key={id ?? "__root"}
-                className={`shelf-move-item${checked ? " selected" : ""}${block ? " disabled" : ""}`}
-                type="button"
-                role="radio"
-                aria-checked={checked}
-                aria-disabled={block !== null}
-                style={{ paddingLeft: `${10 + depth * 20}px` }}
-                onClick={() => {
-                  if (block) return;
-                  setSelectedFolderId(id);
-                  setError(null);
-                }}
-              >
-                <span className={`shelf-move-dot${checked ? " checked" : ""}${block ? " disabled" : ""}`} aria-hidden="true" />
-                <span className="shelf-move-item-icon"><FolderIcon /></span>
-                <span className="shelf-move-item-name" title={folder?.name ?? rootLabel}>
-                  {folder?.name ?? rootLabel}
-                </span>
-                {block && (
-                  <span className="shelf-move-why">{t(MOVE_BLOCK_LABEL[block])}</span>
+              <div key={id ?? "__root"} className="shelf-move-row">
+                <button
+                  className={`shelf-move-item${checked ? " selected" : ""}${block ? " disabled" : ""}`}
+                  type="button"
+                  role="radio"
+                  aria-checked={checked}
+                  aria-disabled={block !== null}
+                  style={{ paddingLeft: `${10 + depth * 20}px` }}
+                  onClick={() => {
+                    if (block) return;
+                    setSelectedFolderId(id);
+                    setError(null);
+                  }}
+                >
+                  <span className={`shelf-move-dot${checked ? " checked" : ""}${block ? " disabled" : ""}`} aria-hidden="true" />
+                  <span className="shelf-move-item-icon"><FolderIcon /></span>
+                  <span className="shelf-move-item-name" title={folder?.name ?? rootLabel}>
+                    {folder?.name ?? rootLabel}
+                  </span>
+                  {block && (
+                    <span className="shelf-move-why">{t(MOVE_BLOCK_LABEL[block])}</span>
+                  )}
+                </button>
+                {showAddChild && folder && (
+                  <button
+                    type="button"
+                    className={`shelf-move-row-add${addChildActive ? " is-active" : ""}`}
+                    aria-label={addChildLabel}
+                    title={addChildLabel}
+                    disabled={props.busy}
+                    onClick={() => openCreateFor(folder.id)}
+                  >
+                    <FolderAddIcon />
+                  </button>
                 )}
-              </button>
+              </div>
             );
           })}
         </div>
@@ -494,6 +548,11 @@ export function ShelfMoveDialog(props: ShelfMoveDialogProps) {
                 void handleCreateInline();
               }}
             >
+              <div className="shelf-move-create-parent" title={createParentName}>
+                <span className="shelf-move-create-parent-label">{t("shelfFolder.move.createParent")}</span>
+                <span className="shelf-move-create-parent-icon" aria-hidden="true"><FolderIcon /></span>
+                <span className="shelf-move-create-parent-name">{createParentName}</span>
+              </div>
               <FolderNameField
                 inputRef={createInputRef}
                 value={newName}
@@ -533,7 +592,7 @@ export function ShelfMoveDialog(props: ShelfMoveDialogProps) {
                 className="shelf-move-new-btn"
                 type="button"
                 title={t("shelfFolder.move.newInSelectedTip")}
-                onClick={() => setCreating(true)}
+                onClick={() => openCreateFor(selectedFolderId !== null && canCreateChildIn(selectedFolderId) ? selectedFolderId : null)}
                 disabled={props.busy}
               >
                 <PlusIcon />

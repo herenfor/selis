@@ -348,25 +348,35 @@ export function ShelfTopHeader({ shelf, data, custom, selection, isPrivateSpace,
 
   const renderSelectionBar = (integrated: boolean) => {
     const dragAttrs = integrated ? { "data-tauri-drag-region": hostDragRegion } : {};
+    const exitLabel = t("shelfMain.selection.cancel");
+    const toggleAllLabel = selection.allSelected ? t("shelfMain.selection.clearAll") : t("shelfMain.selection.none");
     return (
       <div className={`shelf-selection-bar${integrated ? " shelf-titlebar-selection-bar" : ""}`} {...dragAttrs}>
         <div className="shelf-selection-left" {...dragAttrs}>
-          <button className="shelf-selection-exit" type="button" onClick={selection.exitSelection}>
-            {t("shelfMain.selection.cancel")}
+          <button
+            className="shelf-selection-exit"
+            type="button"
+            aria-label={exitLabel}
+            title={exitLabel}
+            onClick={selection.exitSelection}
+          >
+            <CloseIcon />
           </button>
           <span className="shelf-selection-title" {...dragAttrs}>{selection.selectionSummaryText}</span>
-          <button
-            className="shelf-selection-toggle-all"
-            type="button"
-            aria-pressed={selection.allSelected}
-            disabled={busy || selection.batchDissolvingFolders || !selection.totalSelectableCount}
-            onClick={selection.toggleAll}
-          >
-            <CheckSquareIcon checked={selection.allSelected} />
-            <span>{selection.allSelected ? t("shelfMain.selection.clearAll") : t("shelfMain.selection.none")}</span>
-          </button>
         </div>
         {integrated && <div className="shelf-titlebar-drag-spacer" {...dragAttrs} />}
+        <button
+          className="shelf-selection-toggle-all"
+          type="button"
+          aria-label={toggleAllLabel}
+          title={toggleAllLabel}
+          aria-pressed={selection.allSelected}
+          disabled={busy || selection.batchDissolvingFolders || !selection.totalSelectableCount}
+          onClick={selection.toggleAll}
+        >
+          <CheckSquareIcon checked={selection.allSelected} />
+          <span className="shelf-selection-toggle-label">{toggleAllLabel}</span>
+        </button>
       </div>
     );
   };

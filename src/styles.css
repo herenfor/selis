@@ -434,7 +434,6 @@ select option {
 
 /* 弹窗与批选按钮统一设计语言：32px 高度、8px 微圆角、统一字体与内边距 */
 .shelf-confirm-primary,
-.shelf-selection-toggle-all,
 .shelf-selection-cancel,
 .shelf-selection-delete {
   display: inline-flex;
@@ -460,7 +459,6 @@ select option {
 
 .shelf-confirm-primary > span,
 .shelf-selection-delete > span,
-.shelf-selection-toggle-all > span,
 .shelf-selection-cancel > span {
   display: inline-flex;
   align-items: center;
@@ -475,8 +473,7 @@ select option {
   flex-shrink: 0;
 }
 
-/* 次要/功能按钮统一质感（全选、取消） */
-.shelf-selection-toggle-all,
+/* 次要/功能按钮统一质感（取消） */
 .shelf-selection-cancel {
   border: 1px solid var(--shelf-card-border);
   background: var(--shelf-input-bg);
@@ -484,14 +481,12 @@ select option {
 }
 
 @media (hover: hover) {
-  .shelf-selection-toggle-all:hover:not(:disabled),
   .shelf-selection-cancel:hover:not(:disabled) {
     background: var(--btn-hover);
     border-color: color-mix(in srgb, var(--accent) 30%, var(--shelf-card-border));
   }
 }
 
-.shelf-selection-toggle-all:active:not(:disabled),
 .shelf-selection-cancel:active:not(:disabled) {
   transform: translateY(0.5px) scale(0.98);
   box-shadow: none;
@@ -565,19 +560,6 @@ select option {
   cursor: not-allowed;
   transform: none;
   box-shadow: none;
-}
-
-/* 多选管理工具栏状态布局 */
-.shelf-selection-left {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.shelf-selection-title {
-  font-size: var(--fs-emph);
-  font-weight: 600;
-  color: var(--accent);
 }
 
 .search-concurrency-select-wrap {
@@ -2661,70 +2643,6 @@ select option {
 /* 触摸端网格删除透明仍可点的star入口，收藏沿既有更多菜单，列表按钮/桌面hover保留 */
 .app[data-mobile-chrome="true"] .shelf-grid .shelf-card-star-btn {
   display: none;
-}
-
-/* 多选顶栏只放“取消 · 已选 N 本 · 全选”；批量动作在所有布局都只走底部操作栏。 */
-.shelf-selection-exit {
-  display: none;
-}
-
-.app[data-mobile-chrome="true"][data-layout="compact"] .shelf-selection-left {
-  flex: 1 1 100%;
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-/* 取消与全选同为无框文字按钮、左右对称；可见只有文字，命中区仍保持 44px 高。 */
-.app[data-mobile-chrome="true"][data-layout="compact"] .shelf-selection-exit,
-.app[data-mobile-chrome="true"][data-layout="compact"] .shelf-selection-toggle-all {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 44px;
-  min-height: 44px;
-  min-width: 56px;
-  padding: 0 10px;
-  border: none;
-  border-radius: var(--r-md);
-  background: transparent;
-  color: var(--fg);
-  font-size: var(--fs-emph);
-  font-weight: 500;
-  cursor: pointer;
-  transition: background-color var(--motion-fast, 140ms) ease;
-}
-
-.app[data-mobile-chrome="true"][data-layout="compact"] .shelf-selection-toggle-all {
-  justify-self: end;
-  color: var(--accent);
-}
-
-.app[data-mobile-chrome="true"][data-layout="compact"] .shelf-selection-toggle-all:disabled {
-  opacity: 0.4;
-}
-
-/* 触摸后 hover 会粘住，不能把桌面的底色/上浮/阴影带回来。 */
-.app[data-mobile-chrome="true"][data-layout="compact"] .shelf-selection-toggle-all:hover:not(:disabled) {
-  background: transparent;
-  box-shadow: none;
-  transform: none;
-}
-
-.app[data-mobile-chrome="true"][data-layout="compact"] .shelf-selection-exit:active,
-.app[data-mobile-chrome="true"][data-layout="compact"] .shelf-selection-toggle-all:active:not(:disabled) {
-  background: color-mix(in srgb, var(--fg) 8%, transparent);
-}
-
-.app[data-mobile-chrome="true"][data-layout="compact"] .shelf-selection-title {
-  justify-self: center;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--fs-title);
-  font-weight: 600;
 }
 
 /* 底部操作栏留出位置，最后一排书不被盖住（覆盖手机与安卓平板）。 */

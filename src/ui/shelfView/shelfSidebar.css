@@ -197,21 +197,12 @@
   display: flex;
   align-items: center;
   min-width: 0;
+  max-width: 100%;
   min-height: 30px;
+  box-sizing: border-box;
   border-radius: var(--r-sm);
   color: color-mix(in srgb, var(--fg) 84%, transparent);
   transition: background-color var(--motion-fast, 140ms) var(--ui-ease), color var(--motion-fast, 140ms) var(--ui-ease), box-shadow var(--motion-fast, 140ms) var(--ui-ease);
-}
-
-.shelf-sidebar-all-btn {
-  width: 100%;
-  padding: 5px 9px 5px 10px;
-  border: 0;
-  background: transparent;
-  font: inherit;
-  font-size: var(--fs-body);
-  text-align: left;
-  cursor: pointer;
 }
 
 .shelf-sidebar-tree {
@@ -227,21 +218,17 @@
 }
 
 .shelf-sidebar-tree-row {
-  padding-right: 4px;
-  box-sizing: border-box;
-}
-
-.shelf-sidebar-tree-caret,
-.shelf-sidebar-tree-gap {
-  flex: none;
-  width: 18px;
-  height: 24px;
+  padding-right: 2px;
 }
 
 .shelf-sidebar-tree-caret {
+  position: relative;
+  flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  width: 16px;
+  height: 24px;
   padding: 0;
   margin-left: 2px;
   border: 0;
@@ -253,7 +240,15 @@
 }
 
 .shelf-sidebar-tree-gap {
+  flex: none;
+  width: 12px;
+  height: 24px;
   margin-left: 2px;
+}
+
+.shelf-sidebar-tree-row:is([data-depth="2"], [data-depth="3"], [data-depth="4"]) .shelf-sidebar-tree-gap {
+  width: 8px;
+  margin-left: 0;
 }
 
 .shelf-sidebar-tree-caret .shelf-svg-icon {
@@ -267,16 +262,18 @@
   transform: rotate(0deg);
 }
 
+.shelf-sidebar-all-btn,
 .shelf-sidebar-tree-btn,
 .shelf-sidebar-custom-btn,
 .shelf-sidebar-space-btn {
   flex: 1 1 auto;
   min-width: 0;
+  overflow: hidden;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   min-height: 30px;
-  padding: 5px 5px 5px 4px;
+  padding: 5px 4px 5px 3px;
   border: 0;
   border-radius: var(--r-sm);
   background: transparent;
@@ -287,9 +284,16 @@
   cursor: pointer;
 }
 
+.shelf-sidebar-all-btn,
 .shelf-sidebar-custom-btn,
 .shelf-sidebar-space-btn {
+  gap: 6px;
   padding: 5px 9px 5px 10px;
+}
+
+.shelf-sidebar-row.has-caret .shelf-sidebar-all-btn,
+.shelf-sidebar-custom-row.has-caret .shelf-sidebar-custom-btn {
+  padding-left: 3px;
 }
 
 .shelf-sidebar-all-btn:disabled,
@@ -343,7 +347,7 @@
 
 .shelf-sidebar-item-count {
   flex: none;
-  margin-left: 6px;
+  margin-left: 2px;
   font-size: var(--fs-caption);
   font-weight: 400;
   font-variant-numeric: tabular-nums;
@@ -360,14 +364,27 @@
   font-weight: 600;
 }
 
+/* 折叠组内含当前激活子目录时，给予克制的前景提示，并由共享左侧竖线锚定 */
+.shelf-sidebar-row.has-active-child,
+.shelf-sidebar-custom-row.has-active-child {
+  color: var(--fg);
+  font-weight: 500;
+}
+
+.shelf-sidebar-row.has-active-child .shelf-sidebar-tree-caret,
+.shelf-sidebar-custom-row.has-active-child .shelf-sidebar-tree-caret {
+  color: var(--accent);
+}
+
 .shelf-sidebar-tree-row.is-active .shelf-sidebar-folder-icon,
 .shelf-sidebar-space-row.is-active .shelf-sidebar-item-icon {
   color: var(--accent);
 }
 
-/* 拖拽落点高亮：全部藏书与文件夹树行共用 */
+/* 拖拽落点高亮：全部藏书、文件夹树与自定义书架共用 */
 .shelf-sidebar-row.is-drop-target,
-.shelf-sidebar-tree-row.is-drop-target {
+.shelf-sidebar-tree-row.is-drop-target,
+.shelf-sidebar-custom-row.is-drop-target {
   background: color-mix(in srgb, var(--accent) 16%, transparent);
   color: var(--accent);
   box-shadow: inset 0 0 0 1.5px var(--accent);
@@ -375,6 +392,7 @@
 
 .shelf-sidebar-row.is-drop-target .shelf-sidebar-item-count,
 .shelf-sidebar-tree-row.is-drop-target .shelf-sidebar-item-count,
+.shelf-sidebar-custom-row.is-drop-target .shelf-sidebar-item-count,
 .shelf-sidebar-tree-row.is-drop-target .shelf-sidebar-folder-icon {
   color: var(--accent);
 }
@@ -385,6 +403,8 @@
   align-items: center;
   gap: 6px;
   width: 100%;
+  min-width: 0;
+  overflow: hidden;
   min-height: 28px;
   margin-top: 2px;
   padding: 4px 10px;
@@ -444,8 +464,16 @@
   pointer-events: auto;
 }
 
+.shelf-sidebar-custom-row:focus-within .shelf-sidebar-custom-btn {
+  padding-right: 32px;
+}
+
 .shelf-sidebar-custom-row:focus-within .shelf-sidebar-item-count {
+  max-width: 0;
+  margin-left: -6px;
+  overflow: hidden;
   opacity: 0;
+  pointer-events: none;
 }
 
 /* 隐私书架已进入时的锁定快捷按钮 */
@@ -478,6 +506,8 @@
   align-items: center;
   gap: 8px;
   width: 100%;
+  min-width: 0;
+  overflow: hidden;
   min-height: 32px;
   padding: 5px 10px;
   border: 0;
@@ -524,8 +554,16 @@
     pointer-events: auto;
   }
 
+  .shelf-sidebar-custom-row:hover .shelf-sidebar-custom-btn {
+    padding-right: 32px;
+  }
+
   .shelf-sidebar-custom-row:hover .shelf-sidebar-item-count {
+    max-width: 0;
+    margin-left: -6px;
+    overflow: hidden;
     opacity: 0;
+    pointer-events: none;
   }
 
   .shelf-sidebar-lock-btn:hover:not(:disabled) {
@@ -538,39 +576,25 @@
 /* 按压瞬时深底反馈：仅按压期间显现，松手后底色立即退去，左侧共享竖线丝滑移向新选中项 */
 .shelf-sidebar .shelf-sidebar-row[data-pressed="true"]:not(.is-drop-target),
 .shelf-sidebar .shelf-sidebar-tree-row[data-pressed="true"]:not(.is-drop-target),
-.shelf-sidebar .shelf-sidebar-custom-row[data-pressed="true"],
+.shelf-sidebar .shelf-sidebar-custom-row[data-pressed="true"]:not(.is-drop-target),
 .shelf-sidebar .shelf-sidebar-space-row[data-pressed="true"],
 .shelf-sidebar .shelf-sidebar-action-btn[data-pressed="true"]:not(:disabled),
 .shelf-sidebar .shelf-sidebar-settings-btn[data-pressed="true"]:not(:disabled),
-.shelf-sidebar .shelf-sidebar-row:active:not(:disabled):not(.is-drop-target),
 .shelf-sidebar .shelf-sidebar-action-btn:active:not(:disabled),
 .shelf-sidebar .shelf-sidebar-settings-btn:active:not(:disabled),
+.shelf-sidebar .shelf-sidebar-row:not(.is-drop-target):has(.shelf-sidebar-all-btn:active:not(:disabled)),
 .shelf-sidebar .shelf-sidebar-tree-row:not(.is-drop-target):has(.shelf-sidebar-tree-btn:active:not(:disabled)),
-.shelf-sidebar .shelf-sidebar-custom-row:has(.shelf-sidebar-custom-btn:active:not(:disabled)),
+.shelf-sidebar .shelf-sidebar-custom-row:not(.is-drop-target):has(.shelf-sidebar-custom-btn:active:not(:disabled)),
 .shelf-sidebar .shelf-sidebar-space-row:has(.shelf-sidebar-space-btn:active:not(:disabled)) {
   background: color-mix(in srgb, var(--fg) 10%, transparent);
   transition-duration: 0ms;
-}
-
-/* 触屏平板无 hover：自定义书架编辑按钮保持内联轻显，行高微抬便于点按。 */
-@media (hover: none) {
-  .shelf-sidebar-edit-btn {
-    position: static;
-    transform: none;
-    margin-right: 4px;
-    opacity: 0.72;
-    pointer-events: auto;
-  }
-
-  .shelf-sidebar-custom-row:focus-within .shelf-sidebar-item-count {
-    opacity: 1;
-  }
 }
 
 .app[data-touch-ui="true"] .shelf-sidebar-row,
 .app[data-touch-ui="true"] .shelf-sidebar-tree-row,
 .app[data-touch-ui="true"] .shelf-sidebar-custom-row,
 .app[data-touch-ui="true"] .shelf-sidebar-space-row,
+.app[data-touch-ui="true"] .shelf-sidebar-all-btn,
 .app[data-touch-ui="true"] .shelf-sidebar-tree-btn,
 .app[data-touch-ui="true"] .shelf-sidebar-custom-btn,
 .app[data-touch-ui="true"] .shelf-sidebar-space-btn,
@@ -583,18 +607,68 @@
 }
 
 .app[data-touch-ui="true"] .shelf-sidebar-tree-caret {
-  width: 26px;
+  z-index: 1;
+  width: 18px;
   height: 32px;
+  margin-left: 1px;
+}
+
+/* 触屏展开折叠箭头的无布局占位命中区（约 32×40px），避免在深层缩进中挤占目录名称宽度 */
+.app[data-touch-ui="true"] .shelf-sidebar-tree-caret::after {
+  content: "";
+  position: absolute;
+  inset: -4px -5px -4px -9px;
 }
 
 .app[data-touch-ui="true"] .shelf-sidebar-tree-gap {
-  width: 26px;
+  width: 14px;
+  margin-left: 1px;
+}
+
+.app[data-touch-ui="true"] .shelf-sidebar-tree-row:is([data-depth="2"], [data-depth="3"], [data-depth="4"]) .shelf-sidebar-tree-gap {
+  width: 8px;
+  margin-left: 0;
 }
 
 .app[data-touch-ui="true"] .shelf-sidebar-section-add,
 .app[data-touch-ui="true"] .shelf-sidebar-edit-btn {
   width: 30px;
   height: 30px;
+}
+
+.app[data-touch-ui="true"] .shelf-sidebar-custom-row:focus-within .shelf-sidebar-custom-btn {
+  padding-right: 38px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .app[data-touch-ui="true"] .shelf-sidebar-custom-row:hover .shelf-sidebar-custom-btn {
+    padding-right: 38px;
+  }
+}
+
+/* 触屏平板无 hover：自定义书架编辑按钮保持内联轻显，行高微抬便于点按。 */
+@media (hover: none) {
+  .shelf-sidebar-edit-btn {
+    position: static;
+    transform: none;
+    margin-right: 4px;
+    opacity: 0.72;
+    pointer-events: auto;
+  }
+
+  .shelf-sidebar-custom-row .shelf-sidebar-custom-btn,
+  .shelf-sidebar-custom-row:focus-within .shelf-sidebar-custom-btn,
+  .app[data-touch-ui="true"] .shelf-sidebar-custom-row:focus-within .shelf-sidebar-custom-btn {
+    padding-right: 6px;
+  }
+
+  .shelf-sidebar-custom-row:focus-within .shelf-sidebar-item-count {
+    max-width: none;
+    margin-left: 2px;
+    overflow: visible;
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 
 /* 键盘焦点轮廓 */

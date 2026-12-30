@@ -3,12 +3,25 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { createReactDomHarness } from "../../test/reactDomHarness";
 import { emptyOrganization } from "../../ui/libraryOrganization";
 import type { ShelfEntry } from "../../ui/shelf";
-import { sameShelfDropTarget, useShelfDragController, type ShelfDragControllerResult } from "./shelfDragController";
+import {
+  formatShelfDragGhostTransform,
+  sameShelfDropTarget,
+  useShelfDragController,
+  type ShelfDragControllerResult,
+} from "./shelfDragController";
 
 const book: ShelfEntry = {
   id: "book", contentHash: "a".repeat(64), title: "Book", creator: "", fileName: "book.epub", fileSize: 1,
   coverMime: "", addedAtMs: 1, lastReadAtMs: 2, spineIndex: 0, page: 1, progressPct: 0,
   anchorIndex: null, anchorRatio: null, isNew: false,
+};
+
+const otherBook: ShelfEntry = {
+  ...book,
+  id: "book-2",
+  contentHash: "b".repeat(64),
+  title: "Other Book",
+  fileName: "other.epub",
 };
 
 async function startDrag(fromModal = false) {
@@ -116,5 +129,85 @@ describe("shelf drag controller", () => {
     await t.pointer("pointermove", 80);
     await t.dom.run(() => { vi.advanceTimersByTime(32); });
     expect(t.scroller.scrollTop).toBeLessThan(200);
+  });
+
+  it("locks touchmove synchronously from direct touch startDrag at moved point, syncs ghost, and supports folder/book drop", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => { vi.useRealTimers(); });
+    const dom = createReactDomHarness({ animationFrames: true });
+    onTestFinished(dom.dispose);
+    const win = dom.window;
+    const scroller = win.document.createElement("div");
+    dom.rect(scroller, { height: 600 });
+    const target = scroller.appendChild(win.document.createElement("div"));
+    dom.define(win.document, "elementFromPoint", { value: () => target });
+
+    const onApplyOrganization = vi.fn(async () => {});
+    const onRequestMergeCreate = vi.fn();
+    const markDragEnded = vi.fn();
+    let drag!: ShelfDragControllerResult;
+
+    function Host() {
+      drag = useShelfDragController({
+        shelfViewRef: { current: scroller },
+        organization: emptyOrganization(),
+        currentFolderId: null,
+        mergeBlocked: false,
+        entriesRef: { current: [book, otherBook] },
+        entriesByIdRef: { current: new Map([[book.id, book], [otherBook.id, otherBook]]) },
+        touchDragPossible: true,
+        markDragEnded,
+        onApplyOrganization,
+        onRequestMergeCreate,
+      });
+      return createElement("div", { ref: drag.ghostRef, className: "shelf-drag-ghost" });
+    }
+
+    await dom.render(createElement(Host));
+
+    // Before drag starts: touchmove is never prevented (native scrolling untouched).
+    const idleMove = new win.Event("touchmove", { bubbles: true, cancelable: true });
+    await dom.dispatch(win, idleMove);
+    expect(idleMove.defaultPrevented).toBe(false);
+
+    // Calling handleDragStart synchronously locks touchmove on the ref BEFORE React commits.
+    let syncMovePrevented = false;
+    await dom.run(() => {
+      drag.handleDragStart(book, { x: 124, y: 218, pointerId: 7 });
+      const syncMove = new win.Event("touchmove", { bubbles: true, cancelable: true });
+      win.dispatchEvent(syncMove);
+      syncMovePrevented = syncMove.defaultPrevented;
+    });
+    expect(syncMovePrevented).toBe(true);
+    expect(drag.ghostRef.current?.style.transform).toBe(formatShelfDragGhostTransform(124, 218));
+
+    // Dropping onto another book requests merge-create folder and unlocks touchmove.
+    target.dataset.shelfTarget = "book";
+    target.dataset.bookId = otherBook.id;
+    await dom.dispatch(win, Object.assign(new win.Event("pointermove"), { pointerId: 7, clientX: 200, clientY: 220 }));
+    expect(drag.dropTarget).toEqual({ type: "book", id: otherBook.id });
+    await dom.dispatch(win, Object.assign(new win.Event("pointerup"), { pointerId: 7, clientX: 200, clientY: 220 }));
+    expect(onRequestMergeCreate).toHaveBeenCalledExactlyOnceWith([book.id, otherBook.id], null);
+    expect(drag.draggedEntry).toBeNull();
+
+    const afterDropMove = new win.Event("touchmove", { bubbles: true, cancelable: true });
+    await dom.dispatch(win, afterDropMove);
+    expect(afterDropMove.defaultPrevented).toBe(false);
+
+    // Starting another direct drag and dropping onto a folder applies moveBooks; cancel also unlocks touchmove.
+    await dom.run(() => {
+      drag.handleDragStart(book, { x: 90, y: 150, pointerId: 8 });
+    });
+    target.dataset.shelfTarget = "folder";
+    target.dataset.folderId = "folder-target";
+    delete target.dataset.bookId;
+    await dom.dispatch(win, Object.assign(new win.Event("pointermove"), { pointerId: 8, clientX: 160, clientY: 160 }));
+    expect(drag.dropTarget).toEqual({ type: "folder", id: "folder-target" });
+    await dom.dispatch(win, Object.assign(new win.Event("pointerup"), { pointerId: 8, clientX: 160, clientY: 160 }));
+    expect(onApplyOrganization).toHaveBeenCalledExactlyOnceWith({
+      type: "moveBooks",
+      folderId: "folder-target",
+      contentHashes: [book.contentHash],
+    });
   });
 });

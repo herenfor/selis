@@ -13,31 +13,46 @@ import { isShelfCardActionTarget } from "./shelfCardEventScope";
  */
 
 export type ShelfLongPress = "select" | "drag" | "menu";
+/** Recognition mode returned by `shelfLongPressKind`; `"selectOrDrag"` lifts first, then resolves on move vs release. */
+export type ShelfLongPressMode = ShelfLongPress | "selectOrDrag";
 /** Where the press happens; decides what a long press means. */
 export type ShelfPressSurface = "book" | "folderModalBook" | "row" | "folder";
-export type ShelfPressPhase = "pressed" | "charging";
+export type ShelfPressPhase = "pressed" | "charging" | "lifted";
 
 /** Feedback waits a beat so a scroll starting on a card does not flash it. */
 export const SHELF_PRESS_FEEDBACK_MS = 60;
-/** From here the cover keeps sinking until the long press fires. */
+/** From here the cover keeps sinking until the hold threshold fires or lifts. */
 export const SHELF_PRESS_CHARGE_MS = 200;
+/** Unified touch hold-to-lift threshold for books outside selection mode (iOS/Apple Books feel). */
+export const SHELF_TOUCH_HOLD_MS = 350;
 export const SHELF_LONG_PRESS_MS = 500;
 export const SHELF_PRESS_SLOP_PX = 8;
 /** A click later than this after the gesture ended is not that gesture's click. */
 export const SHELF_PRESS_CLICK_TAIL_MS = 700;
 export const SHELF_LONG_PRESS_VIBRATE_MS = 15;
 
-/** Current product semantics: touch long press selects first; drag happens from selection. */
+/**
+ * Product semantics:
+ * - Touch book outside selection: unified hold-to-lift (`selectOrDrag`) when both select & drag are available;
+ *   move > slop drags immediately, release in place enters selection mode.
+ * - Touch book inside selection: long press drags.
+ * - Desktop mouse book outside selection: long press drags.
+ */
 export function shelfLongPressKind(
   surface: ShelfPressSurface,
   pointerType: string,
   selectionMode: boolean,
   can: { select?: boolean; drag?: boolean; menu?: boolean },
-): ShelfLongPress | null {
+): ShelfLongPressMode | null {
   const touch = pointerType === "touch";
   switch (surface) {
     case "book":
-      if (touch) return selectionMode ? (can.drag ? "drag" : null) : (can.select ? "select" : null);
+      if (touch) {
+        if (selectionMode) return can.drag ? "drag" : null;
+        if (can.select && can.drag) return "selectOrDrag";
+        if (can.select) return "select";
+        return can.drag ? "drag" : null;
+      }
       return !selectionMode && can.drag ? "drag" : null;
     case "folderModalBook":
       return can.drag ? "drag" : null;
@@ -61,11 +76,14 @@ export interface ShelfPressPoint {
   x: number;
   y: number;
   pointerId?: number;
+  /** True when the long press resolved on pointer release (e.g. lifted touch hold released in place to select). */
+  released?: boolean;
 }
 
 export interface ShelfPressCallbacks {
-  longPressKind(pointerType: string): ShelfLongPress | null;
+  longPressKind(pointerType: string): ShelfLongPressMode | null;
   onLongPress(kind: ShelfLongPress, point: ShelfPressPoint): void;
+  onArm?(point: ShelfPressPoint): void;
   setPhase(phase: ShelfPressPhase | null): void;
 }
 
@@ -86,7 +104,7 @@ interface ActivePress {
   pointerType: string;
   x: number;
   y: number;
-  status: "pending" | "fired" | "withdrawn";
+  status: "pending" | "armed" | "fired" | "withdrawn";
 }
 
 export class ShelfPressGesture {
@@ -100,7 +118,11 @@ export class ShelfPressGesture {
   constructor(private readonly callbacks: ShelfPressCallbacks, private readonly clock: ShelfPressClock = browserClock) {}
 
   get active(): boolean {
-    return this.press?.status === "pending";
+    return this.press?.status === "pending" || this.press?.status === "armed";
+  }
+
+  get armed(): boolean {
+    return this.press?.status === "armed";
   }
 
   /** The pointer type of the gesture in progress or the one that just ended. */
@@ -115,6 +137,9 @@ export class ShelfPressGesture {
       return;
     }
     if (pointer.button !== 0) return;
+    if (this.press && (this.press.status === "pending" || this.press.status === "armed")) {
+      this.callbacks.setPhase(null);
+    }
     this.clearTimers();
     this.consumed = false;
     this.lastPointerType = pointer.pointerType;
@@ -123,7 +148,11 @@ export class ShelfPressGesture {
     this.schedule(SHELF_PRESS_FEEDBACK_MS, () => this.callbacks.setPhase("pressed"));
     if (!kind) return;
     this.schedule(SHELF_PRESS_CHARGE_MS, () => this.callbacks.setPhase("charging"));
-    this.schedule(SHELF_LONG_PRESS_MS, () => this.fire(kind));
+    if (kind === "selectOrDrag") {
+      this.schedule(SHELF_TOUCH_HOLD_MS, () => this.arm());
+    } else {
+      this.schedule(SHELF_LONG_PRESS_MS, () => this.fire(kind));
+    }
   }
 
   /**
@@ -141,12 +170,34 @@ export class ShelfPressGesture {
 
   move(pointer: Pick<ShelfPressPointer, "pointerId" | "clientX" | "clientY">): void {
     const press = this.press;
-    if (!press || press.pointerId !== pointer.pointerId || press.status !== "pending") return;
-    if (Math.hypot(pointer.clientX - press.x, pointer.clientY - press.y) > SHELF_PRESS_SLOP_PX) this.withdraw();
+    if (!press || press.pointerId !== pointer.pointerId) return;
+    if (press.status !== "pending" && press.status !== "armed") return;
+    if (Math.hypot(pointer.clientX - press.x, pointer.clientY - press.y) <= SHELF_PRESS_SLOP_PX) return;
+    if (press.status === "armed") {
+      press.status = "fired";
+      this.consumed = true;
+      this.clearTimers();
+      this.callbacks.setPhase(null);
+      this.callbacks.onLongPress("drag", { x: pointer.clientX, y: pointer.clientY, pointerId: press.pointerId });
+      return;
+    }
+    this.withdraw();
   }
 
-  /** Pointer released normally: a still-pending press leaves its click to act. */
+  /** Pointer released normally: an armed hold selects in place; a still-pending press leaves its click to act. */
   up(pointer: Pick<ShelfPressPointer, "pointerId">): void {
+    const press = this.press;
+    if (!press || press.pointerId !== pointer.pointerId) return;
+    if (press.status === "armed") {
+      press.status = "fired";
+      this.consumed = true;
+      this.clearTimers();
+      this.callbacks.setPhase(null);
+      this.endedAt = this.clock.now();
+      this.press = null;
+      this.callbacks.onLongPress("select", { x: press.x, y: press.y, pointerId: press.pointerId, released: true });
+      return;
+    }
     this.finish(pointer.pointerId, false);
   }
 
@@ -158,7 +209,7 @@ export class ShelfPressGesture {
   /** External reasons: scroll, blur, background, another pointer, unmount. */
   withdraw(): void {
     const press = this.press;
-    if (!press || press.status !== "pending") return;
+    if (!press || (press.status !== "pending" && press.status !== "armed")) return;
     press.status = "withdrawn";
     this.clearTimers();
     this.callbacks.setPhase(null);
@@ -179,6 +230,16 @@ export class ShelfPressGesture {
     this.clearTimers();
   }
 
+  private arm(): void {
+    const press = this.press;
+    if (!press || press.status !== "pending") return;
+    press.status = "armed";
+    this.consumed = true;
+    this.clearTimers();
+    this.callbacks.setPhase("lifted");
+    this.callbacks.onArm?.({ x: press.x, y: press.y, pointerId: press.pointerId });
+  }
+
   private fire(kind: ShelfLongPress): void {
     const press = this.press;
     if (!press || press.status !== "pending") return;
@@ -192,7 +253,7 @@ export class ShelfPressGesture {
   private finish(pointerId: number, cancelled: boolean): void {
     const press = this.press;
     if (!press || press.pointerId !== pointerId) return;
-    if (press.status === "pending") {
+    if (press.status === "pending" || press.status === "armed") {
       this.clearTimers();
       this.callbacks.setPhase(null);
     }
@@ -221,8 +282,12 @@ export class ShelfGestureTail {
 
   constructor(private readonly now: () => number = () => Date.now()) {}
 
-  arm(): void {
-    this.state = { released: false, until: 0 };
+  arm(options?: { released?: boolean }): void {
+    if (options?.released) {
+      this.state = { released: true, until: this.now() + SHELF_PRESS_CLICK_TAIL_MS };
+    } else {
+      this.state = { released: false, until: 0 };
+    }
   }
 
   pointerDown(): void {
@@ -247,7 +312,7 @@ export class ShelfGestureTail {
 }
 
 export interface ShelfPressOptions {
-  longPressKind(pointerType: string): ShelfLongPress | null;
+  longPressKind(pointerType: string): ShelfLongPressMode | null;
   onLongPress(kind: ShelfLongPress, point: ShelfPressPoint, element: HTMLElement): void;
 }
 
@@ -269,18 +334,42 @@ export function useShelfPress(options: ShelfPressOptions): ShelfPressBindings {
   const optionsRef = useRef(options);
   optionsRef.current = options;
   const elementRef = useRef<HTMLElement | null>(null);
-  const detachRef = useRef<(() => void) | null>(null);
+  const detachPendingRef = useRef<(() => void) | null>(null);
+  const detachArmedRef = useRef<(() => void) | null>(null);
+  const armedHapticRef = useRef(false);
+
+  const detach = useCallback(() => {
+    armedHapticRef.current = false;
+    detachArmedRef.current?.();
+    detachArmedRef.current = null;
+    detachPendingRef.current?.();
+    detachPendingRef.current = null;
+  }, []);
+
+  const attachArmedRef = useRef<() => void>(() => {});
 
   const gesture = useMemo(() => new ShelfPressGesture({
     longPressKind: (pointerType) => optionsRef.current.longPressKind(pointerType),
-    onLongPress: (kind, point) => {
-      detachRef.current?.();
-      detachRef.current = null;
+    onArm: () => {
+      armedHapticRef.current = true;
       if (gesture.pointerType === "touch") {
         selectionImpact();
       }
+      attachArmedRef.current();
+    },
+    onLongPress: (kind, point) => {
+      const haptickedOnArm = armedHapticRef.current;
+      armedHapticRef.current = false;
+      if (!haptickedOnArm && gesture.pointerType === "touch") {
+        selectionImpact();
+      }
       const element = elementRef.current;
-      if (element) optionsRef.current.onLongPress(kind, point, element);
+      try {
+        // Run before releasing armed touchmove lock so drag handoff has a 0ms gap.
+        if (element) optionsRef.current.onLongPress(kind, point, element);
+      } finally {
+        detach();
+      }
     },
     setPhase: (phase) => {
       const element = elementRef.current;
@@ -288,12 +377,37 @@ export function useShelfPress(options: ShelfPressOptions): ShelfPressBindings {
       if (phase) element.dataset.press = phase;
       else delete element.dataset.press;
     },
-  }), []);
+  }), [detach]);
 
-  const detach = useCallback(() => {
-    detachRef.current?.();
-    detachRef.current = null;
-  }, []);
+  const attachArmed = useCallback(() => {
+    detachArmedRef.current?.();
+    const blockArmedScroll = (event: TouchEvent) => {
+      if (event.cancelable) event.preventDefault();
+    };
+    const onArmedMove = (event: PointerEvent) => {
+      gesture.move(event);
+      if (!gesture.active) detach();
+    };
+    const onArmedUp = (event: PointerEvent) => {
+      gesture.up(event);
+      if (!gesture.active) detach();
+    };
+    const onArmedCancel = (event: PointerEvent) => {
+      gesture.pointerCancel(event);
+      if (!gesture.active) detach();
+    };
+    window.addEventListener("touchmove", blockArmedScroll, { passive: false });
+    window.addEventListener("pointermove", onArmedMove, { passive: true, capture: true });
+    window.addEventListener("pointerup", onArmedUp, true);
+    window.addEventListener("pointercancel", onArmedCancel, true);
+    detachArmedRef.current = () => {
+      window.removeEventListener("touchmove", blockArmedScroll);
+      window.removeEventListener("pointermove", onArmedMove, true);
+      window.removeEventListener("pointerup", onArmedUp, true);
+      window.removeEventListener("pointercancel", onArmedCancel, true);
+    };
+  }, [detach, gesture]);
+  attachArmedRef.current = attachArmed;
 
   const attach = useCallback((pointerId: number) => {
     detach();
@@ -304,7 +418,7 @@ export function useShelfPress(options: ShelfPressOptions): ShelfPressBindings {
     window.addEventListener("blur", withdraw);
     window.addEventListener("pointerdown", onOtherPointer, true);
     document.addEventListener("visibilitychange", onVisibility);
-    detachRef.current = () => {
+    detachPendingRef.current = () => {
       window.removeEventListener("scroll", withdraw, true);
       window.removeEventListener("blur", withdraw);
       window.removeEventListener("pointerdown", onOtherPointer, true);
@@ -324,6 +438,7 @@ export function useShelfPress(options: ShelfPressOptions): ShelfPressBindings {
         return;
       }
       elementRef.current = event.currentTarget;
+      armedHapticRef.current = false;
       gesture.down(event);
       if (gesture.active) attach(event.pointerId);
     },
@@ -333,16 +448,16 @@ export function useShelfPress(options: ShelfPressOptions): ShelfPressBindings {
     },
     onPointerUp(event) {
       gesture.up(event);
-      detach();
+      if (!gesture.active) detach();
     },
     onPointerCancel(event) {
       gesture.pointerCancel(event);
-      detach();
+      if (!gesture.active) detach();
     },
   }), [attach, detach, gesture]);
 
   const swallowClick = useCallback((event: React.MouseEvent): boolean => {
-    if (!gesture.takeClick()) return false;
+    if (event.detail === 0 || !gesture.takeClick()) return false;
     event.preventDefault();
     event.stopPropagation();
     return true;

@@ -30,7 +30,7 @@ import type { ShelfEntry } from "./shelf";
 import { ShelfBodySearchPage } from "./ShelfBodySearch";
 import { isShelfCardActionTarget } from "./shelfCardEventScope";
 import { ShelfFilterPanel, ShelfFilterSummary, type ShelfFilterPanelProps } from "./ShelfFilterPanel";
-import { ShelfGestureTail, type ShelfLongPress } from "./shelfPress";
+import { ShelfGestureTail, type ShelfLongPress, type ShelfPressPoint } from "./shelfPress";
 import { ShelfSettingsPage, type ShelfSettingsPageProps, type ShelfSettingsSection } from "./ShelfSettingsPage";
 import { ShelfTabPickBar } from "./shelfView/chrome";
 import { useShelfVirtualizer } from "./shelfView/geometry";
@@ -382,10 +382,10 @@ export function ShelfView(props: ShelfViewProps) {
   const { draggedEntry, draggedEntryRef, dropTarget, ghostRef, handleDragStart } = useShelfDragController({
     shelfViewRef, organization: data.effectiveOrganization, shelfId: custom.activeCustomShelfId,
     currentFolderId: folderId ?? null, mergeBlocked: data.currentFolderLevelFive,
-    entriesRef, entriesByIdRef, touchDragPossible: selectionMode, markDragEnded, onApplyOrganization, onRequestMergeCreate: requestMerge,
+    entriesRef, entriesByIdRef, touchDragPossible: data.canOrganize, markDragEnded, onApplyOrganization, onRequestMergeCreate: requestMerge,
   });
-  const handleBookLongPress = useCallback((entry: ShelfEntry, kind: ShelfLongPress, point: { x: number; y: number; pointerId?: number }) => {
-    gestureTail.arm();
+  const handleBookLongPress = useCallback((entry: ShelfEntry, kind: ShelfLongPress, point: ShelfPressPoint) => {
+    gestureTail.arm({ released: point.released });
     if (kind === "select") enterSelection(entry.id);
     else if (kind === "drag") handleDragStart(entry, point);
   }, [gestureTail, handleDragStart, enterSelection]);
