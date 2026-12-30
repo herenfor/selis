@@ -55,7 +55,8 @@ Each component remains subject to its respective license.
 | rusqlite | 0.43.0 | MIT | https://github.com/rusqlite/rusqlite |
 | libsqlite3-sys | 0.40.0 | MIT | https://github.com/rusqlite/rusqlite/tree/master/libsqlite3-sys |
 | SQLite (bundled) | 3.54.1 | Public Domain | https://www.sqlite.org/copyright.html |
-| windows (Windows target) | 0.101.0 | MIT OR Apache-2.0 | https://crates.io/crates/windows |
+| windows (Windows target) | 0.101.0 / 0.62.2 | MIT OR Apache-2.0 | https://crates.io/crates/windows |
+| webview2-com (Windows target) | 0.39.1 | MIT OR Apache-2.0 | https://crates.io/crates/webview2-com |
 | reqwest (Rust, blocking + rustls) | 0.13.5 | MIT OR Apache-2.0 | https://github.com/seanmonstar/reqwest |
 | fs4 (Rust file locks and disk-space checks) | 1.1.1 | MIT OR Apache-2.0 | https://github.com/al8n/fs4 |
 
@@ -65,9 +66,10 @@ only for the optional camera QR-scan entry. The scanner is offline and does
 not require Google Play services; the camera permission is requested only
 after the user taps the scan action.
 
-The Windows target dependency `windows` 0.101.0 is used for DirectWrite system
-font enumeration and native LAN adapter selection, and is recorded under its MIT OR Apache-2.0 terms. This
-feature adds no GPL dependency. Android system-font enumeration is not
+The Windows target dependencies `windows` (0.101.0 / 0.62.2) and `webview2-com`
+(0.39.1) are used for DirectWrite system font enumeration, native LAN adapter
+selection, and WebView2 native viewport snapshot capture, and are recorded
+under their MIT OR Apache-2.0 terms. This feature adds no GPL dependency. Android system-font enumeration is not
 implemented in this release; only the frontend interface space is reserved.
 
 The optional AI/RAG derived-data store uses `rusqlite` with its bundled SQLite

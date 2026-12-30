@@ -10,7 +10,7 @@ describe("application build session", () => {
 
   it("stores an immutable desktop build projection", () => {
     const buildInfo = {
-      version: "0.4.40",
+      version: "0.5.0",
       edition: "core" as const,
       protocolVersion: 1 as const,
       target: "x86_64-pc-windows-msvc",

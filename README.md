@@ -48,7 +48,7 @@ SeLis is an offline-first, ad-free, telemetry-free local ebook and comic reader 
   <tr>
     <td width="50%" valign="top">
       <h3>Fluid Motion, Read-Aloud &amp; Share Cards</h3>
-      <p>Desktop brings a theme-matched custom title bar and up to 5 book tabs; touch devices offer 120Hz interruptible finger-following page turns and volume-key turning. Includes native &amp; online TTS with Android lock-screen playback, 1–10 radar-chart book reviews, 1080px excerpt/review share cards, and optional Bangumi &amp; BYOK AI aids.</p>
+      <p>Desktop pairs a collapsible 2D shelf sidebar and theme-matched title bar with up to 5 book tabs; reading offers 120Hz finger-following Slide, Cover, Hardcover 3D Flip, and WebGL2 Paper Curl page turns plus volume-key turning. Includes native &amp; online TTS with Android lock-screen playback, 1–10 radar-chart book reviews, 1080px excerpt/review share cards, and optional Bangumi &amp; BYOK AI aids.</p>
     </td>
     <td width="50%" valign="top">
       <h3>Local First, Private by Design</h3>

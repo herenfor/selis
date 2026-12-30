@@ -2,6 +2,12 @@ import { defineMessages } from "../defineMessages";
 
 /** Release note bullets, referenced by version in config/releaseNotes. */
 export const releaseNotes = defineMessages("releaseNotes", {
+  "releaseNotes.0.5.0.shelfRedesignV2": "全新 2D 书架界面重设计：新增丝滑可折叠侧边栏与共享左侧滑移指示条，桌面端采用一体化自适应主题顶栏，手机端改为单行可展开状态筛选栏；自定义书架现完整支持多级子文件夹、弹窗内直接建文件夹、触控长按拖拽归类，以及分组折叠与隐私书架未解锁防窥。",
+  "releaseNotes.0.5.0.hardcoverAndPaperCurl": "新增「精装翻页」（3D 书脊折翻）与「仿真卷页」（WebGL2 锥面纸张卷曲）两种拟真翻页动画：完整覆盖单页与双页中缝翻折、正反向从左往右／从右往左翻书、120Hz 跟手拖拽及全屏安全区延伸，基于原生 HiDPI 快照并精准校准书籍自带字体与中日文标点；同步将 6 种翻页动画整合进 Aa 独立图文选择子页。",
+  "releaseNotes.0.5.0.weakCpuShelfAndTypography": "深度优化弱 CPU 与大书库流畅度：消除百本以上书库首次冷启动的并发动画与封面缩略图派生卡顿，关闭态预热面板零无效重渲染、大库筛选分面空闲计算；正文排版滑块（字号、行高、字重、字距、词距、四边距）改用根 CSS 变量热更新并暂停拖拽期冗余拆建与离屏章重排，在低算力设备上流畅跟手。",
+  "releaseNotes.0.5.0.unifiedHighlightsAndMotion": "统一全应用视觉细节与动效语言：建立全局圆角内缩「着重提示」规范，同步统一目录、翻页动画列表、字体列表、多标签切换、设置导航、筛选列表与移动端菜单的悬停／按压／选中质感；对齐所有菜单与工具栏图标占位，居中状态页签滑动下划线，应用设置改用浮屏转场并移除书架拉拽果冻回弹。",
+  "releaseNotes.0.5.0.schemaAndStability": "数据结构升级支持自定义书架子文件夹同步并加强边界校验；优化开篇连续彩页与章节边缘快翻稳定性（告别降级与错位），保持 3D 立体书架在空筛选分类下不意外回退至 2D 视图。",
+
   "releaseNotes.0.4.40.phoneSettingsNavigation": "重构手机端设置页面导航逻辑：将原先较长的平铺主页收拢为 4 个系统设置风格的紧凑分组卡片（常规与阅读、功能与扩展、数据与存储、支持与关于），各项均支持平滑推入二级子页与系统返回栈，同时保持平板双栏与桌面弹窗布局不变。",
   "releaseNotes.0.4.40.shelfScale10kAndPrivateCache": "全面优化万本级大书库流畅度与内存上限：优化系列排序、作者角色缓存、零分配搜索候选比对、筛选分面计算、FLIP 顺序摘要与 A-Z 索引定位（实测 1 万至 5 万本书仍保持轻快响应与低 DOM／堆内存占用）；同步为隐私书架缩略图内存缓存补齐 12 MiB LRU 上限保护，防止无界增长。",
   "releaseNotes.0.4.40.shelfListSeriesSingleCoverAndAuthor": "优化列表模式「按系列」条目显示（#79）：系列行仅展示最近打开的单本书籍封面（均未读时回退第一卷），去除标题列前多余缩略图使系列标题与单书行对齐，并在桌面作者列与手机竖屏副行补充该书作者及角色徽标。",

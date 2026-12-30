@@ -27,6 +27,7 @@ src-tauri/gen/android/**/build/
 .cache/
 .img-repro.png
 src-tauri/target2/
+src-tauri/target-core-linux/
 src-tauri/target-android-core/
 src-tauri/target-android-ai/
 
