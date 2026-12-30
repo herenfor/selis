@@ -12,6 +12,8 @@ import {
   type SelectionContextPayload,
   type TurnMotionMode,
 } from "../../render/paginator";
+import { warmCurlRendererPool } from "../../render/curl/curlRenderPool";
+import { warmCurlPageSource } from "../../render/readerViewportSnapshot";
 import type { ResourceServer } from "../../render/resources";
 import { arrowKeyDirection, type ReaderSettings } from "../../render/settings";
 import { pageAxisSign } from "../../render/pagedDirection";
@@ -68,6 +70,8 @@ export interface PagedPaginatorFactoryContext {
   readonly presentationInputRef: MutableRefObject<{ direction(direction: 1 | -1): void; defer(direction: 1 | -1): void } | undefined>;
   readonly turnMotionRef: MutableRefObject<TurnMotionMode>;
   readonly hasPhotoBackgroundRef: MutableRefObject<boolean>;
+  readonly initialCurlWarmDoneRef: MutableRefObject<boolean>;
+  readonly scheduleCurlTextureWarmup: (delayMs?: number) => void;
   readonly isSnapshotBlocked: () => boolean;
   readonly endTextRef: MutableRefObject<ReaderEndText>;
   readonly leafSlotRef: MutableRefObject<SpreadLeafSlot | undefined>;
@@ -136,7 +140,9 @@ export function createPagedPaginatorFactory(ctx: PagedPaginatorFactoryContext) {
     ctx.setActiveFrame(frame);
   };
 
-  const publishActiveDisplayReady = (options?: { seamless?: boolean }): void => {
+  const INITIAL_CURL_WARM_CEILING_MS = 400;
+
+  const finishPublishActiveDisplayReady = (options?: { seamless?: boolean }): void => {
     const slot = ctx.activeSlotRef.current;
     const paginator = ctx.paginatorRef.current;
     if (!slot || !paginator || !ctx.isActiveSlot(slot) || slot.spineIndex !== ctx.spineIndexRef.current) return;
@@ -174,6 +180,7 @@ export function createPagedPaginatorFactory(ctx: PagedPaginatorFactoryContext) {
     }
     ctx.queueAdjacentPreloads(500);
     ctx.scheduleSeamPrewarm();
+    ctx.scheduleCurlTextureWarmup();
     if (queuedTurn !== null && !ctx.inputPausedRef.current) {
       queueMicrotask(() => {
         if (
@@ -186,6 +193,66 @@ export function createPagedPaginatorFactory(ctx: PagedPaginatorFactoryContext) {
         }
       });
     }
+  };
+
+  const publishActiveDisplayReady = (options?: { seamless?: boolean }): void => {
+    const slot = ctx.activeSlotRef.current;
+    const paginator = ctx.paginatorRef.current;
+    if (!slot || !paginator || !ctx.isActiveSlot(slot) || slot.spineIndex !== ctx.spineIndexRef.current) return;
+    const state = paginator.getStateSnapshot();
+    if (state.status !== "ready") {
+      ctx.lastStateRef.current = state.status;
+      return;
+    }
+    // Initial book-open only: pre-compile WebGL2 + warm the restored page (and immediate neighbor)
+    // while the opening veil is still up so the very first gesture never cold-stalls on Frame 1.
+    if (
+      !ctx.initialCurlWarmDoneRef.current &&
+      !options?.seamless &&
+      !state.empty &&
+      ctx.turnMotionRef.current === "curl" &&
+      !ctx.hasPhotoBackgroundRef.current &&
+      !ctx.presentationStandbyRef.current &&
+      !ctx.tabSuspendedRef.current &&
+      typeof createImageBitmap === "function"
+    ) {
+      ctx.initialCurlWarmDoneRef.current = true;
+      const navigation = ctx.chapterNavigationRef.current;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), INITIAL_CURL_WARM_CEILING_MS);
+      const outerDoc = slot.iframe.ownerDocument;
+      warmCurlRendererPool(outerDoc, {
+        width: slot.iframe.clientWidth,
+        height: slot.iframe.clientHeight,
+        spread: state.effectiveColumns === 2,
+      });
+      const pagesToWarm: number[] = [paginator.currentPage];
+      if (paginator.currentPage + 1 < paginator.pageCount) pagesToWarm.push(paginator.currentPage + 1);
+      if (paginator.currentPage > 0) pagesToWarm.push(paginator.currentPage - 1);
+      void (async () => {
+        try {
+          for (const pageIndex of pagesToWarm) {
+            if (controller.signal.aborted || ctx.chapterNavigationRef.current !== navigation) break;
+            const source = paginator.getCurlSource(pageIndex);
+            if (!source) continue;
+            await warmCurlPageSource(slot.iframe, source, {
+              signal: controller.signal,
+              hasPhotoBackground: ctx.hasPhotoBackgroundRef.current,
+              getLatestRevision: () => paginator.getCurlSource(pageIndex)?.paintRevision ?? -1,
+            });
+          }
+        } catch {
+          // Bounded best-effort warm; never block opening.
+        } finally {
+          clearTimeout(timer);
+          if (ctx.chapterNavigationRef.current === navigation && ctx.activeSlotRef.current === slot && slot.ready) {
+            finishPublishActiveDisplayReady(options);
+          }
+        }
+      })();
+      return;
+    }
+    finishPublishActiveDisplayReady(options);
   };
 
   const buildPaginator = (slot: PaginatorSlot, background = false): ChapterPaginator => {
@@ -220,6 +287,7 @@ export function createPagedPaginatorFactory(ctx: PagedPaginatorFactoryContext) {
           }
           ctx.joinsRef.current?.sync();
           ctx.refreshRibbonsRef.current();
+          if (slot.ready) ctx.scheduleCurlTextureWarmup();
         } else {
           if (state.status === "ready" && state.transient) ctx.idleGate.beginHold(ctx.gateKeys.transientHoldKey);
           else ctx.idleGate.endHold(ctx.gateKeys.transientHoldKey, { cooldown: false });

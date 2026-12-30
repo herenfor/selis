@@ -139,9 +139,10 @@ describe("第三步补修：书架触摸长按与子菜单 Back", () => {
 
       await dom.run(() => { expect(dismissTopLayer()).toBe(true); });
       expect(dom.container.querySelector(".shelf-settings-layer")?.className).toContain("is-closing");
-      // The phone settings page leaves as a page, on the page exit time.
+      // The phone settings page leaves as a page, on the page exit time, returning to prepared inert rest.
       await dom.run(() => new Promise<void>((resolve) => setTimeout(resolve, PAGE_CLOSE_MS + 20)));
-      expect(dom.container.querySelector(".shelf-settings-layer")).toBeNull();
+      expect(dom.container.querySelector(".shelf-settings-layer:not(.is-prepared)")).toBeNull();
+      expect(dom.container.querySelector('[role="dialog"]')).toBeNull();
       expect(dismissTopLayer()).toBe(false);
     } finally {
       await dom.dispose();

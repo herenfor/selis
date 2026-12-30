@@ -4,7 +4,8 @@ import { isComposingKey } from "../../ui/keyboard";
 import { hasDismissOverlay } from "../../ui/useDismissLayer";
 import type { Stamp } from "../../core/portableState/portable-register-core";
 import type { ChapterState } from "../../render/paginator";
-import type { ReaderSettings } from "../../render/settings";
+import { normalizeTurnAnimation, type ReaderSettings } from "../../render/settings";
+import { resetCurlRendererPool, warmCurlRendererPool } from "../../render/curl/curlRenderPool";
 import type { RuntimeCapabilities } from "../../platform/runtimeCapabilities";
 import { useKeepAliveTabRuntime } from "./readerTabs";
 import { useReadingProgressCommit, type useReadingProgressState } from "./readingProgressController";
@@ -262,6 +263,25 @@ export function useReaderSessionLifecycle({
       ? { ...chapterShellState, empty: chapterShellState.empty ?? false, pageCount: 1, currentPage: 0 }
       : chapterShellState,
   }), [view, ready, readerDisplayReady, displayedOnce, chapterShellState]);
+
+  // Reader-session WebGL2 curl renderer lifecycle: warm behind book-open loading veil,
+  // reset session textures on book switch, and fully release WebGL2 when returning to Shelf.
+  const curlPoolActive =
+    view === "reader" &&
+    settings.readingMode !== "scroll" &&
+    normalizeTurnAnimation(settings.turnAnimation) === "curl";
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    if (!curlPoolActive) {
+      resetCurlRendererPool(document, { dispose: true });
+      return;
+    }
+    warmCurlRendererPool(document, { spread: settings.columnsPerView === 2 });
+  }, [curlPoolActive, settings.columnsPerView]);
+  useEffect(() => {
+    if (typeof document === "undefined" || !curlPoolActive || !bookKey) return;
+    resetCurlRendererPool(document, { dispose: false });
+  }, [bookKey, curlPoolActive]);
 
   // A11：多本书标签页。只挂一个阅读器：切标签 = 走现有“返回书架”保存并释放当前书，
   // 等会话清理 effect 提交后再走现有“从书架打开”。阅读层与分页器不感知标签。

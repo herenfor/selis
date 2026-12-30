@@ -84,6 +84,8 @@ export interface NativeSnapAndMotionHost {
   pageMotionPendingChapter: MotionDirection | null;
   pageMotionChapterHandler: ((direction: MotionDirection) => void) | null;
   motionCompanions: readonly PageCompanion[];
+  curlSourceId?: number;
+  curlPaintRevision?: number;
 
   readPagedScroll(): number;
   writePagedScroll(value: number): void;
@@ -668,6 +670,11 @@ export function ensurePageMotion(host: NativeSnapAndMotionHost): ActivePageMotio
     ? new OverlayDriver({
         iframe: host.iframe,
         layoutKey: () => `${host.getCurrentPath()}:${host.snapOffsetsCache?.key}`,
+        sourceId: () => host.curlSourceId ?? 0,
+        paintRevision: () => host.curlPaintRevision ?? 0,
+        bumpPaintRevision: () => {
+          if (typeof host.curlPaintRevision === "number") host.curlPaintRevision++;
+        },
         snapshotBlocked: host.snapshotBlocked,
         hasPhotoBackground: host.hasPhotoBackground,
         viewer,
@@ -811,14 +818,31 @@ export function endMotionContact(host: Pick<NativeSnapAndMotionHost, "pageMotion
 
 export function getCurlSource(
   host: Pick<NativeSnapAndMotionHost, "viewer" | "flowProgression" | "readPagedScroll"> &
-    Partial<Pick<NativeSnapAndMotionHost, "motionCompanions" | "metrics">>,
+    Partial<Pick<NativeSnapAndMotionHost, "motionCompanions" | "metrics" | "curlSourceId" | "curlPaintRevision" | "snapOffsetsCache" | "getCurrentPath" | "nativeSnapOffsets">>,
+  pageIndex?: number,
 ): CurlPageSource | null {
   if (!host.viewer) return null;
-  const companion = host.motionCompanions?.find(item => item.page === host.metrics?.currentPage)?.leaf;
+  let offset = host.readPagedScroll();
+  let targetPage = host.metrics?.currentPage;
+  if (pageIndex !== undefined && typeof host.nativeSnapOffsets === "function") {
+    const offsets = host.nativeSnapOffsets();
+    if (offsets.length > 0) {
+      const clamped = Math.max(0, Math.min(offsets.length - 1, pageIndex));
+      offset = offsets[clamped];
+      targetPage = clamped;
+    }
+  }
+  const companion = host.motionCompanions?.find(item => item.page === targetPage)?.leaf;
+  const layoutKey = host.getCurrentPath && host.snapOffsetsCache?.key !== undefined
+    ? `${host.getCurrentPath()}:${host.snapOffsetsCache.key}`
+    : undefined;
   return {
     viewer: host.viewer,
     progression: host.flowProgression,
-    offset: host.readPagedScroll(),
+    offset,
+    ...(host.curlSourceId ? { sourceId: host.curlSourceId } : {}),
+    ...(host.curlPaintRevision !== undefined ? { paintRevision: host.curlPaintRevision } : {}),
+    ...(layoutKey !== undefined ? { layoutKey } : {}),
     companion,
   };
 }

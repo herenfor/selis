@@ -266,6 +266,8 @@ export function ShelfBrand(props: {
   switcher?: ShelfSwitchProps;
   customShelves?: ShelfBrandCustomShelvesProps;
   disabled: boolean;
+  /** Retain the real switcher menu DOM warm & inert while closed for zero-hitch first open. */
+  prepared?: boolean;
 }) {
   const { t } = useUiText();
   const switcher = props.switcher;
@@ -273,6 +275,28 @@ export function ShelfBrand(props: {
   const [open, setOpen] = useState(false);
   const [titleHidden, setTitleHidden] = useState(false);
   const { present, closing } = useDropdownPresence(open);
+  const retainPrepared = Boolean(props.prepared);
+  const [preparedWarmed, setPreparedWarmed] = useState(false);
+  useEffect(() => {
+    if (!retainPrepared || preparedWarmed) return;
+    if (present) {
+      setPreparedWarmed(true);
+      return;
+    }
+    if (typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") {
+      setPreparedWarmed(true);
+      return;
+    }
+    let second = 0;
+    const first = window.requestAnimationFrame(() => {
+      second = window.requestAnimationFrame(() => setPreparedWarmed(true));
+    });
+    return () => {
+      window.cancelAnimationFrame(first);
+      window.cancelAnimationFrame(second);
+    };
+  }, [retainPrepared, preparedWarmed, present]);
+  const preparedHidden = !present && retainPrepared;
   const wrapRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const switchRef = useRef<HTMLButtonElement>(null);
@@ -471,12 +495,14 @@ export function ShelfBrand(props: {
           <span>{t("shelfMain.space.lock")}</span>
         </button>
       )}
-      {present && (
+      {(present || preparedHidden) && (
         <div
           ref={menuRef}
-          className={`shelf-import-menu shelf-space-menu ui-dropdown-surface${closing ? " is-closing" : ""}`}
-          role="menu"
+          className={`shelf-import-menu shelf-space-menu ui-dropdown-surface${closing ? " is-closing" : ""}${preparedHidden ? (preparedWarmed ? " is-prepared" : " is-prepared is-warming") : ""}`}
+          role={preparedHidden ? undefined : "menu"}
           aria-label={t("shelfMain.space.switch")}
+          aria-hidden={preparedHidden || undefined}
+          {...(preparedHidden ? { inert: "" } : {})}
         >
           <DropdownBackdrop />
           <div className="ui-dropdown-content">

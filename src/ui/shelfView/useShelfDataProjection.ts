@@ -1,4 +1,4 @@
-import { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { safeLocalStorage } from "../../platform/safeLocalStorage";
 import {
   effectiveFolderId,
@@ -25,6 +25,8 @@ const TREE_KEY = FOLDER_TREE_EXPANDED_KEY;
 const EMPTY_BOOKS: ShelfEntry[] = [];
 const EMPTY_EXPANDED_FOLDERS: Record<string, boolean> = {};
 const ROOT_SCOPE: ShelfScope = { type: "root" };
+/** Libraries up to this size build facets eagerly so Filter first-click never blocks. */
+const EAGER_FACET_BOOK_LIMIT = 1500;
 
 function readTreeExpansion(): Record<string, boolean> {
   try {
@@ -206,9 +208,41 @@ export function useShelfDataProjection({ entries, organization, scope, activeCus
     const direct = matches.filter(e => effectiveFolderId(effectiveOrganization, e.contentHash ?? e.id) === effectiveScope.folderId);
     return direct.length ? direct : matches;
   }, [shelfFilterIndex, filterSelection, spatial, inFolder, effectiveScope, effectiveOrganization]);
-  const filterFacets = useMemo(() => filterOpen || filterCount > 0
-    ? buildShelfFilterFacets(shelfFilterIndex, filterSelection, shelfFilterIndex.nowMs, { includeTitles: false }) : EMPTY_SHELF_FACETS,
-  [filterOpen, filterCount, shelfFilterIndex, filterSelection]);
+  const eagerFacets = shelfFilterIndex.entries.length <= EAGER_FACET_BOOK_LIMIT || filterOpen || filterCount > 0;
+  const syncFilterFacets = useMemo(
+    () => (eagerFacets
+      ? buildShelfFilterFacets(shelfFilterIndex, filterSelection, shelfFilterIndex.nowMs, { includeTitles: false })
+      : null),
+    [eagerFacets, shelfFilterIndex, filterSelection],
+  );
+  const lastFacetsRef = useRef(EMPTY_SHELF_FACETS);
+  if (syncFilterFacets !== null) lastFacetsRef.current = syncFilterFacets;
+  const [deferredFacetsState, setDeferredFacetsState] = useState<{
+    index: typeof shelfFilterIndex | null;
+    facets: typeof EMPTY_SHELF_FACETS;
+  }>({ index: null, facets: EMPTY_SHELF_FACETS });
+  useEffect(() => {
+    if (syncFilterFacets !== null) return;
+    let cancelled = false;
+    const compute = () => {
+      if (cancelled) return;
+      const computed = buildShelfFilterFacets(shelfFilterIndex, filterSelection, shelfFilterIndex.nowMs, { includeTitles: false });
+      lastFacetsRef.current = computed;
+      setDeferredFacetsState((prev) => (prev.index === shelfFilterIndex && prev.facets === computed ? prev : { index: shelfFilterIndex, facets: computed }));
+    };
+    const win = typeof window !== "undefined" ? (window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    }) : null;
+    if (win && typeof win.requestIdleCallback === "function") {
+      const id = win.requestIdleCallback(compute, { timeout: 600 });
+      return () => { cancelled = true; win.cancelIdleCallback?.(id); };
+    }
+    const timer = setTimeout(compute, 0);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [syncFilterFacets, shelfFilterIndex, filterSelection]);
+  const filterFacets = syncFilterFacets
+    ?? (deferredFacetsState.index === shelfFilterIndex ? deferredFacetsState.facets : lastFacetsRef.current);
   const { visible, items } = useShelfItems(filteredEntries, grouping.mode, sort);
   const folderNameByBookId = useMemo(() => {
     const names = new Map<string, string>();

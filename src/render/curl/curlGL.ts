@@ -1,7 +1,36 @@
 import { pixelSize, type CurlState } from "./curlGeometry";
-import type { CurlRenderer } from "./types";
+import type { CurlRenderer, PageTextureUploadOptions, TextureQuality } from "./types";
 
-const MAX_TEXTURES = 12;
+const MAX_TEXTURES_DESKTOP = 12;
+const MAX_TEXTURES_MOBILE = 8;
+const MAX_TEXTURE_BYTES_DESKTOP = 60 * 1024 * 1024;
+const MAX_TEXTURE_BYTES_MOBILE = 40 * 1024 * 1024;
+
+interface CachedTexture {
+  texture: WebGLTexture;
+  quality: TextureQuality;
+  bytes: number;
+}
+
+function defaultTextureBudget(canvas: HTMLCanvasElement): { maxCount: number; maxBytes: number } {
+  let coarse = false;
+  try {
+    coarse = canvas.ownerDocument?.defaultView?.matchMedia?.("(pointer: coarse)")?.matches === true;
+  } catch { /* Non-browser host */ }
+  return coarse
+    ? { maxCount: MAX_TEXTURES_MOBILE, maxBytes: MAX_TEXTURE_BYTES_MOBILE }
+    : { maxCount: MAX_TEXTURES_DESKTOP, maxBytes: MAX_TEXTURE_BYTES_DESKTOP };
+}
+
+function textureBytesOf(page: HTMLCanvasElement | ImageBitmap): number {
+  const w = Math.max(1, page.width || 1);
+  const h = Math.max(1, page.height || 1);
+  return w * h * 4;
+}
+
+function qualitySatisfies(actual: TextureQuality, required: TextureQuality): boolean {
+  return required === "dom" || actual === "native";
+}
 
 export const header = `#version 300 es
 precision highp float;
@@ -101,12 +130,16 @@ vec4 paper(vec2 source, float angle, float r, bool reverse) {
   return vec4(mix(col, rimColor, edge), 1.0);
 }`;
 
-/** One LRU per WebGL context. No mip chain, CPU bitmap cache or readback. */
+/** One byte- and count-bounded LRU per WebGL context. No mip chain or CPU readback. */
 export abstract class CurlGL implements CurlRenderer {
   protected readonly gl: WebGL2RenderingContext;
-  private readonly textures = new Map<string, WebGLTexture>();
+  private readonly textures = new Map<string, CachedTexture>();
   private readonly transient = new Map<"earlier" | "later", WebGLTexture>();
+  private readonly pinned = new Set<string>();
   private readonly programs: WebGLProgram[] = [];
+  private readonly maxTextures: number;
+  private readonly maxTextureBytes: number;
+  private totalTextureBytes = 0;
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     const gl = canvas.getContext("webgl2", {
@@ -114,6 +147,9 @@ export abstract class CurlGL implements CurlRenderer {
     });
     if (!gl) throw new Error("WebGL2 context unavailable for page curl");
     this.gl = gl;
+    const budget = defaultTextureBudget(canvas);
+    this.maxTextures = budget.maxCount;
+    this.maxTextureBytes = budget.maxBytes;
   }
 
   protected program(vertex: string, fragment: string) {
@@ -146,8 +182,13 @@ export abstract class CurlGL implements CurlRenderer {
     this.programs.push(program);
     const uniform = (name: string) => gl.getUniformLocation(program, name);
     const origin = uniform("origin"), normal = uniform("normal"), radius = uniform("radius");
-    const spread = uniform("spread"), later = uniform("later");
+    const spread = uniform("spread"), sheet = uniform("sheet"), later = uniform("later");
     const cone = uniform("cone"), height = uniform("height"), progress = uniform("progress"), backColor = uniform("backColor");
+    gl.useProgram(program);
+    if (typeof gl.uniform1i === "function") {
+      if (sheet) gl.uniform1i(sheet, 0);
+      if (later) gl.uniform1i(later, 1);
+    }
     return (s: CurlState) => {
       gl.useProgram(program);
       gl.uniform2f(origin, s.origin.x, s.origin.y);
@@ -174,20 +215,73 @@ export abstract class CurlGL implements CurlRenderer {
     this.gl.viewport(0, 0, size.width, size.height);
   }
 
-  usePageTexture(key: string): boolean {
-    const texture = this.textures.get(key);
-    if (!texture || this.gl.isContextLost()) return false;
+  hasPageTexture(key: string, minQuality: TextureQuality = "dom"): boolean {
+    if (this.gl.isContextLost()) return false;
+    const entry = this.textures.get(key);
+    return Boolean(entry && qualitySatisfies(entry.quality, minQuality));
+  }
+
+  touchPageTexture(key: string): boolean {
+    const entry = this.textures.get(key);
+    if (!entry || this.gl.isContextLost()) return false;
     this.textures.delete(key);
-    this.textures.set(key, texture);
-    this.gl.bindTexture(this.gl.TEXTURE_2D, texture);
+    this.textures.set(key, entry);
     return true;
   }
 
+  usePageTexture(key: string, face: "earlier" | "later" = "earlier"): boolean {
+    const entry = this.textures.get(key);
+    if (!entry || this.gl.isContextLost()) return false;
+    this.textures.delete(key);
+    this.textures.set(key, entry);
+    const gl = this.gl;
+    if (face === "later") gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, entry.texture);
+    if (face === "later") gl.activeTexture(gl.TEXTURE0);
+    return true;
+  }
+
+  pinPageTextures(keys: readonly string[]): void {
+    this.pinned.clear();
+    for (const key of keys) {
+      if (key) this.pinned.add(key);
+    }
+  }
+
+  unpinPageTextures(): void {
+    this.pinned.clear();
+  }
+
+  evictPageTexturesByPrefix(prefix: string): void {
+    if (!prefix) return;
+    for (const [key, entry] of [...this.textures.entries()]) {
+      if (!key.startsWith(prefix) || this.pinned.has(key)) continue;
+      this.gl.deleteTexture(entry.texture);
+      this.textures.delete(key);
+      this.totalTextureBytes = Math.max(0, this.totalTextureBytes - entry.bytes);
+    }
+  }
+
   clearPageTextures(): void {
-    for (const texture of this.textures.values()) this.gl.deleteTexture(texture);
+    for (const entry of this.textures.values()) this.gl.deleteTexture(entry.texture);
     this.textures.clear();
+    this.totalTextureBytes = 0;
+    this.pinned.clear();
     for (const texture of this.transient.values()) this.gl.deleteTexture(texture);
     this.transient.clear();
+  }
+
+  private evictForBudget(incomingBytes: number): void {
+    if (this.textures.size === 0) return;
+    for (const [key, entry] of this.textures) {
+      const overCount = this.textures.size >= this.maxTextures;
+      const overBytes = this.totalTextureBytes + incomingBytes > this.maxTextureBytes;
+      if (!overCount && !overBytes) break;
+      if (this.pinned.has(key)) continue;
+      this.gl.deleteTexture(entry.texture);
+      this.textures.delete(key);
+      this.totalTextureBytes = Math.max(0, this.totalTextureBytes - entry.bytes);
+    }
   }
 
   setTransientPageTexture(page: HTMLCanvasElement | ImageBitmap, face: "earlier" | "later" = "earlier"): boolean {
@@ -216,16 +310,26 @@ export abstract class CurlGL implements CurlRenderer {
     return false;
   }
 
-  setPageTexture(page: HTMLCanvasElement | ImageBitmap, key: string): boolean {
+  setPageTexture(
+    page: HTMLCanvasElement | ImageBitmap,
+    key: string,
+    options?: PageTextureUploadOptions,
+  ): boolean {
     const gl = this.gl;
-    if (this.usePageTexture(key)) return true;
     if (gl.isContextLost()) return false;
-    if (this.textures.size === MAX_TEXTURES) {
-      const oldest = this.textures.keys().next().value!;
-      gl.deleteTexture(this.textures.get(oldest)!);
-      this.textures.delete(oldest);
+    const quality: TextureQuality = options?.quality ?? "native";
+    const bind = options?.bind !== false;
+    const existing = this.textures.get(key);
+    if (existing) {
+      // Never downgrade a pixel-exact native capture with a late DOM raster,
+      // and never mutate a texture currently pinned by an active turn.
+      if (qualitySatisfies(existing.quality, quality) || this.pinned.has(key)) {
+        return bind ? this.usePageTexture(key) : true;
+      }
     }
-    const texture = gl.createTexture();
+    const bytes = textureBytesOf(page);
+    if (!existing) this.evictForBudget(bytes);
+    const texture = existing ? existing.texture : gl.createTexture();
     if (!texture) return false;
     try {
       gl.bindTexture(gl.TEXTURE_2D, texture);
@@ -238,14 +342,21 @@ export abstract class CurlGL implements CurlRenderer {
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, page);
       // Idle/off-frame upload path only: verify GPU upload succeeded before caching.
       if (gl.isContextLost() || gl.getError() !== gl.NO_ERROR) {
-        gl.deleteTexture(texture);
+        if (!existing) gl.deleteTexture(texture);
         return false;
       }
     } catch (error) {
-      gl.deleteTexture(texture);
+      if (!existing) gl.deleteTexture(texture);
       throw error;
     }
-    this.textures.set(key, texture);
+    if (existing) {
+      this.totalTextureBytes = Math.max(0, this.totalTextureBytes - existing.bytes) + bytes;
+      this.textures.delete(key);
+      this.textures.set(key, { texture, quality, bytes });
+    } else {
+      this.totalTextureBytes += bytes;
+      this.textures.set(key, { texture, quality, bytes });
+    }
     return true;
   }
 

@@ -224,6 +224,8 @@ function ensurePagedScrollGuard(host: object): PagedScrollGuard {
   return (slot.scrollGuardState ??= new PagedScrollGuard());
 }
 
+let nextCurlSourceId = 0;
+
 export class ChapterPaginator {
   private blobUrl?: string;
   /** Chapter-owned fallback URLs plus leases of server-owned external CSS. */
@@ -606,6 +608,10 @@ export class ChapterPaginator {
   private isProjectingScroll = false;
   /** 主题原位更新控制器：管理当前加载文档的纯主题颜色与深色对比度修补生命周期。 */
   private themeController: ReaderThemeController | null = null;
+  /** Persistent Curl document identity & paint revision surviving motion-driver disposal. */
+  protected curlSourceId = 0;
+  protected curlPaintRevision = 0;
+  private curlRevisionAbort: AbortController | null = null;
 
   private iframe: HTMLIFrameElement;
   private server: ResourceServer;
@@ -954,11 +960,12 @@ export class ChapterPaginator {
   }
 
   invalidateSnapshot(): void {
+    this.curlPaintRevision++;
     this.pageMotion?.driver.invalidateSnapshot?.();
   }
 
-  getCurlSource(): CurlPageSource | null {
-    return getCurlSource(this as unknown as NativeSnapAndMotionHost);
+  getCurlSource(pageIndex?: number): CurlPageSource | null {
+    return getCurlSource(this as unknown as NativeSnapAndMotionHost, pageIndex);
   }
 
   takeChapterSeamSheet(source?: CurlPageSource): ChapterSeamCurlSheet | null {
@@ -1406,6 +1413,21 @@ export class ChapterPaginator {
         return;
       }
       this.viewer = viewer;
+      this.curlRevisionAbort?.abort();
+      this.curlSourceId = ++nextCurlSourceId;
+      this.curlPaintRevision = 0;
+      const revAbort = this.curlRevisionAbort = new AbortController();
+      const bumpOnResource = (event: Event) => {
+        if (!(event.target as Element)?.closest?.("[data-reader-flip-layer], [data-reader-cover-layer]")) {
+          this.curlPaintRevision++;
+        }
+      };
+      const bumpRev = () => { this.curlPaintRevision++; };
+      doc.addEventListener?.("load", bumpOnResource, { signal: revAbort.signal, capture: true });
+      doc.addEventListener?.("error", bumpOnResource, { signal: revAbort.signal, capture: true });
+      doc.fonts?.addEventListener?.("loading", bumpRev, { signal: revAbort.signal });
+      doc.fonts?.addEventListener?.("loadingdone", bumpRev, { signal: revAbort.signal });
+      doc.fonts?.addEventListener?.("loadingerror", bumpRev, { signal: revAbort.signal });
       this.mediaPlayback = installChapterMediaPlayback(doc, this.server, {
         text: this.mediaText,
         onMetadata: () => this.scheduleReflow(),
@@ -6850,6 +6872,9 @@ export class ChapterPaginator {
     this.spreadLayout = null;
     this.spreadGeometry = null;
     this.spreadArea = null;
+    this.curlRevisionAbort?.abort();
+    this.curlRevisionAbort = null;
+    this.curlPaintRevision++;
     this.contentDoc = null;
     this.viewer = null;
     this.textIndex = null;

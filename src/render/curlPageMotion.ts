@@ -232,8 +232,18 @@ export class CurlPageMotion implements PageMotionSurfaceDriver {
 
   private joinedSource(offset: number): CurlPageSource | undefined {
     const companion = this.companions.find(c => Math.abs(c.origin - offset) <= 0.5)?.leaf;
-    const { viewer, progression } = this.options;
-    return companion && { viewer, progression, offset, companion };
+    const { viewer, progression, sourceId, paintRevision, layoutKey } = this.options;
+    if (!companion) return undefined;
+    const id = sourceId?.();
+    return {
+      viewer,
+      progression: progression ?? "ltr",
+      offset,
+      ...(id && id > 0 ? { sourceId: id } : {}),
+      ...(paintRevision ? { paintRevision: paintRevision() } : {}),
+      layoutKey: layoutKey(),
+      companion,
+    };
   }
 
   private begin(destination: number): Turn | undefined {
@@ -251,10 +261,16 @@ export class CurlPageMotion implements PageMotionSurfaceDriver {
     if (!sheet) return;
     if (this.options.columnsPerScreen >= 2) {
       const later = forward ? target : origin;
-      if (!this.snapshot.take(later, this.joinedSource(later), "later")) return;
+      if (!this.snapshot.take(later, this.joinedSource(later), "later")) {
+        this.snapshot.releaseLease();
+        return;
+      }
       sheet.spread = true;
     }
-    if (!mountCurlCanvas(sheet, iframe)) return;
+    if (!mountCurlCanvas(sheet, iframe)) {
+      this.snapshot.releaseLease();
+      return;
+    }
     const sheetIsOrigin = forward;
     const turn = this.turn = { ...sheet, origin, target, held: origin, forward, bookRtl, sheetIsOrigin };
     if (sheet.spread || sheetIsOrigin) {

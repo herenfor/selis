@@ -147,4 +147,27 @@ describe("useDropdownMorph (120Hz pure-GPU 3-slice dropdown)", () => {
       await dom.dispose();
     }
   });
+
+  it("performs zero backdrop layout reads after mutating data-dropdown-morphing", async () => {
+    const dom = createReactDomHarness();
+    try {
+      await dom.render(createElement(DropdownHarness, { open: false, closing: false }));
+      const surface = dom.container.querySelector(".ui-dropdown-surface") as HTMLElement;
+      const backdrop = surface.querySelector(".ui-dropdown-backdrop") as HTMLElement;
+      const backdropRead = vi.fn(() => ({
+        left: 0, top: 0, right: 200, bottom: 200, width: 200, height: 200, x: 0, y: 0, toJSON() { return this; },
+      }) as DOMRect);
+      backdrop.getBoundingClientRect = backdropRead;
+      surface.getBoundingClientRect = () => ({
+        left: 20, top: 60, right: 220, bottom: 260, width: 200, height: 200, x: 20, y: 60, toJSON() { return this; },
+      }) as DOMRect;
+      installAnimateMock(surface);
+
+      await dom.render(createElement(DropdownHarness, { open: true, closing: false, openUp: false }));
+      expect(surface.dataset.dropdownMorphing).toBe("opening");
+      expect(backdropRead).not.toHaveBeenCalled();
+    } finally {
+      await dom.dispose();
+    }
+  });
 });

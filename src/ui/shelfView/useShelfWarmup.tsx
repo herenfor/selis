@@ -5,11 +5,12 @@ import { PanelPaintWarmup, usePanelPaintWarmup, type PanelWarmBatch } from "../p
 import { warmShelfFilterIndex } from "../shelf/entries";
 import type { ShelfEntry } from "../shelf/types";
 import { ShelfActionMenu, type ShelfActionMenuProps } from "../ShelfActionMenu";
-import { ShelfFilterPanel, type ShelfFilterPanelProps } from "../ShelfFilterPanel";
 import { ShelfSettingsPage, type ShelfSettingsPageProps } from "../ShelfSettingsPage";
 
-const desktop: readonly PanelWarmBatch[] = [["shelf-settings"], ["shelf-settings-pages"], ["shelf-filter"]];
-const touch: readonly PanelWarmBatch[] = [...desktop, ["shelf-action-sheet"]];
+// Real first-contact Shelf controls (Settings home, Filter sheet, Space Switcher) are
+// prepared & retained directly on ShelfView; keep only optional secondary panels here.
+const desktop: readonly PanelWarmBatch[] = [["shelf-settings-pages"]];
+const touch: readonly PanelWarmBatch[] = [["shelf-action-sheet"], ["shelf-settings-pages"]];
 const LEVEL_PAGE_WARM_TASK_KEY = "shelf-level-page-warmup";
 const FILTER_INDEX_WARM_TASK_KEY = "shelf-filter-index-warmup";
 const FILTER_INDEX_WARM_BATCH_SIZE = 80;
@@ -162,20 +163,14 @@ export function useShelfWarmup(
   return { ready, shelfIdleGate, warming };
 }
 
-export function ShelfWarmupPortals({ warming, settings, filter, menuOpen }: {
+export function ShelfWarmupPortals({ warming, settings, menuOpen }: {
   warming: ReturnType<typeof usePanelPaintWarmup>["warming"];
   settings: ShelfSettingsPageProps;
-  filter: ShelfFilterPanelProps;
   menuOpen: boolean;
 }) {
-  const section = warming("shelf-settings-pages") ? "pages" : warming("shelf-settings") ? "home" : undefined;
   return <>
-    {section && !settings.open && <PanelPaintWarmup active>
-      <ShelfSettingsPage {...settings} initialSection={undefined} open warm={section} onClose={noop} />
-    </PanelPaintWarmup>}
-    {warming("shelf-filter") && !filter.open && <PanelPaintWarmup active>
-      <ShelfFilterPanel {...filter} open warm onClose={noop} onGroupByChange={noop} onFiltersChange={noop}
-        onSortChange={noop} onViewModeChange={noop} onDensityChange={noop} />
+    {warming("shelf-settings-pages") && !settings.open && <PanelPaintWarmup active>
+      <ShelfSettingsPage {...settings} initialSection={undefined} open warm="pages" onClose={noop} />
     </PanelPaintWarmup>}
     {warming("shelf-action-sheet") && !menuOpen && <PanelPaintWarmup active>
       <ShelfActionMenu warm presentation="sheet" closing={false} label="" groups={groups}

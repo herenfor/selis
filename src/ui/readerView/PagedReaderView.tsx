@@ -138,6 +138,12 @@ export const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
   const renderSettings: ReaderSettings = { ...effSettings, customFonts: props.userFonts };
   const latestRenderSettingsRef = useRef(renderSettings);
   latestRenderSettingsRef.current = renderSettings;
+  const initialCurlWarmDoneRef = useRef(false);
+  const initialCurlScopeRef = useRef<{ book: typeof book; server: typeof server }>({ book, server });
+  if (initialCurlScopeRef.current.book !== book || initialCurlScopeRef.current.server !== server) {
+    initialCurlScopeRef.current = { book, server };
+    initialCurlWarmDoneRef.current = false;
+  }
 
   const resolvedTurnAnimation = (): TurnAnimation => {
     const value = normalizeTurnAnimation(settings.turnAnimation);
@@ -547,6 +553,8 @@ export const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
     scrollReverseDirRef,
     scrollReverseLockUntilRef,
     latestRenderSettingsRef,
+    turnMotionRef,
+    hasPhotoBackgroundRef,
     preloadAllowedRef,
     livePreviewRef,
     tabSuspendedRef,
@@ -737,6 +745,8 @@ export const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
     presentationInputRef,
     turnMotionRef,
     hasPhotoBackgroundRef,
+    initialCurlWarmDoneRef,
+    scheduleCurlTextureWarmup: preload.scheduleCurlTextureWarmup,
     isSnapshotBlocked,
     endTextRef,
     leafSlotRef: ribbons.leafSlotRef,

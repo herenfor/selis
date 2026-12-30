@@ -11,6 +11,11 @@ export interface PageSource {
   readonly viewer: HTMLElement;
   readonly progression: PageProgression;
   readonly offset: number;
+  /** Persistent document identity surviving paginator motion-driver disposal. */
+  readonly sourceId?: number;
+  readonly paintRevision?: number;
+  readonly layoutKey?: string;
+  readonly flushMutations?: () => void;
 }
 
 /** A clipped second document, in reading order. Only isolated image pairs

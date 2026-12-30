@@ -60,11 +60,12 @@ interface HeaderProps {
   setBodySearchOpen(open: boolean): void;
   openSettings(section?: ShelfSettingsSection): void;
   importHere(): void;
+  prepared?: boolean;
 }
 
 export function ShelfTopHeader({ shelf, data, custom, selection, isPrivateSpace, coarsePointer, cloudTransferRunning,
   menuButtonRef, sidebarToggleRef, sidebarAvailable, sidebarOpen, isDrawer, onToggleSidebar, settingsOpen, bodySearchOpen,
-  setBodySearchOpen, openSettings, importHere }: HeaderProps) {
+  setBodySearchOpen, openSettings, importHere, prepared }: HeaderProps) {
   const { t, tn } = useUiText();
   const { query, setQuery, currentFolder, selectableEmptyFolderIds, source, folderSubtreeBooksMap } = data;
   const { compact, busy, onImportFolder, onOpenLanTransfer, lanTransferActive, saveFileActive, onSearchModeChange } = shelf;
@@ -209,6 +210,7 @@ export function ShelfTopHeader({ shelf, data, custom, selection, isPrivateSpace,
     <ShelfBrand
       switcher={shelf.shelfSwitch}
       disabled={brandDisabled}
+      prepared={prepared}
       customShelves={{
         shelves: custom.customShelves.map(({ id, name, kind }) => ({ id, name, kind, count: custom.customShelfCounts?.get(id) })),
         activeId: isPrivateSpace ? null : custom.activeCustomShelfId,

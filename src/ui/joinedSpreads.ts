@@ -122,8 +122,20 @@ export class JoinedSpreads {
       const base = { element: slot.iframe, page: joinPage };
       const source = this.host.fill.motion !== "slide" && slot.paginator?.getCurlSource?.();
       if (!source) return base;
-      const { viewer, offset, progression } = source;
-      return { ...base, leaf: { viewer, offset, progression, lane: side === 1 ? 1 : 0 } };
+      const { viewer, offset, progression, sourceId, paintRevision, layoutKey, flushMutations } = source;
+      return {
+        ...base,
+        leaf: {
+          viewer,
+          offset,
+          progression,
+          ...(sourceId !== undefined ? { sourceId } : {}),
+          ...(paintRevision !== undefined ? { paintRevision } : {}),
+          ...(layoutKey !== undefined ? { layoutKey } : {}),
+          ...(flushMutations ? { flushMutations } : {}),
+          lane: side === 1 ? 1 : 0,
+        },
+      };
     }));
     this.host.changed();
   }

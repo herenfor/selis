@@ -599,6 +599,7 @@ export function ShelfView(props: ShelfViewProps) {
           setBodySearchOpen={setBodySearchOpen}
           openSettings={openSettings}
           importHere={importHere}
+          prepared={warmup.ready}
         />
         {tabPick && <ShelfTabPickBar pick={tabPick} max={readerTabs.max} openIds={readerTabs.openIds} />}
         <div
@@ -627,10 +628,10 @@ export function ShelfView(props: ShelfViewProps) {
             if (id) readerTabs?.onOpenInNewTab(id);
           }}
         >
-        <ShelfSettingsPage {...settings} />
+        <ShelfSettingsPage {...settings} prepared={warmup.ready} />
         {props.settingsBackup?.dialog}
-        <ShelfWarmupPortals warming={warmup.warming} settings={settings} filter={filter} menuOpen={actions.open} />
-        <ShelfFilterPanel {...filter} />
+        <ShelfWarmupPortals warming={warmup.warming} settings={settings} menuOpen={actions.open} />
+        <ShelfFilterPanel {...filter} prepared={warmup.ready} />
         {bodySearch && compact && <ShelfBodySearchPage open={props.searchMode === "body" && bodySearchOpen} body={bodySearch}
           busy={busy} onClose={leaveBodySearch} onManageIndex={() => openSettings("storage")} />}
         {!spatial && <ShelfResumeStage compact={compact} entries={entries} provider={provider} busy={busy}

@@ -1,5 +1,5 @@
 import { CurlGL, header, lighting, triangle } from "./curlGL";
-import type { CurlState } from "./curlGeometry";
+import { curlGeometry, type CurlState } from "./curlGeometry";
 
 const columns = 80, rows = 48;
 const vertex = `${header}
@@ -86,6 +86,42 @@ export class CurlMeshRenderer extends CurlGL {
     } catch (error) {
       this.dispose();
       throw error;
+    }
+  }
+
+  /** Compile & link GPU PSOs via a representative shadow + mesh draw behind loading. */
+  warmPipelines(spread = false): boolean {
+    const gl = this.gl;
+    if (gl.isContextLost()) return false;
+    const dummy = gl.createTexture();
+    if (!dummy) return false;
+    const pixel = new Uint8Array([255, 255, 255, 255]);
+    try {
+      for (const unit of [gl.TEXTURE0, gl.TEXTURE1]) {
+        gl.activeTexture(unit);
+        gl.bindTexture(gl.TEXTURE_2D, dummy);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+      }
+      gl.activeTexture(gl.TEXTURE0);
+      this.render(curlGeometry(0.35, 0.82, -0.18, 1.6, false, [0.96, 0.95, 0.92]));
+      if (spread) {
+        this.render(curlGeometry(0.35, 0.65, -0.12, 0.72, false, [0.96, 0.95, 0.92], "later"));
+      }
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      return !gl.isContextLost();
+    } catch {
+      return false;
+    } finally {
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      gl.deleteTexture(dummy);
     }
   }
 

@@ -938,6 +938,20 @@
 
 .shelf-import-menu.is-closing { pointer-events: none; }
 
+/* Prepared-closed Space Switcher menu: 2-frame invisible raster warm, then zero-layer rest. */
+.shelf-import-menu.shelf-space-menu.is-prepared {
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  animation: none;
+  transition: none;
+}
+
+.shelf-import-menu.shelf-space-menu.is-prepared.is-warming {
+  visibility: visible;
+  opacity: 0.001;
+}
+
 .shelf-import-menu-item {
   display: flex;
   align-items: center;

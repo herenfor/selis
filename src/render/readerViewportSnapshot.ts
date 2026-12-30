@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { selisProtocolOrigin } from "../platform/selisProtocol";
 import { DEFAULT_MAX_PIXELS } from "./curl/curlGeometry";
 import { CurlMeshRenderer } from "./curl/curlMeshRenderer";
+import { getCurlRenderPool, type CurlPoolLease, type CurlRenderPool } from "./curl/curlRenderPool";
 import { rasterizePageToCanvas } from "./curl/pageCanvasSnapshot";
 import type { CurlRenderer } from "./curl/types";
 import type { CompanionLeaf, PageSource } from "./chapterJoin";
@@ -13,7 +14,7 @@ interface ViewportRect extends Pick<DOMRect, "left" | "top" | "width" | "height"
   viewportWidth?: number;
   viewportHeight?: number;
 }
-interface SurfaceLayout {
+export interface SurfaceLayout {
   rect: ViewportRect;
   dpr: number;
   restLeft: number;
@@ -47,6 +48,15 @@ export interface CurlFullBleedMount {
 }
 
 const RETRY_MS = [90, 240];
+const MEDIA_READY_TIMEOUT_MS = 350;
+const MAX_DECODED_SVG_HREFS = 128;
+const decodedSvgHrefs = new Set<string>();
+let nextLocalSnapshotId = 0;
+
+function round2(value: number): number {
+  const rounded = Math.round(value * 100) / 100;
+  return Object.is(rounded, -0) ? 0 : rounded;
+}
 
 function isTransientOverlayNode(node: Node | null): boolean {
   let current: Node | null = node;
@@ -101,6 +111,362 @@ function nativeProvider(): SnapshotProvider | undefined {
   };
 }
 
+export function resolveSurfaceLayoutForIframe(
+  iframe: HTMLIFrameElement,
+  viewer: HTMLElement,
+  opts: { allowBlocked: boolean; blocked: boolean; photoBackground: boolean; checkOwnViewer: boolean },
+): SurfaceLayout | undefined {
+  const doc = iframe.ownerDocument;
+  if ((!opts.allowBlocked && opts.blocked) || opts.photoBackground || !iframe.isConnected || !doc || doc.hidden) return;
+  if (!opts.allowBlocked && iframe.style.visibility === "hidden") return;
+  if (opts.checkOwnViewer) {
+    const content = viewer.ownerDocument;
+    if (!viewer.isConnected || !content || (iframe.contentDocument && iframe.contentDocument !== content)) return;
+    if (!opts.allowBlocked && (content.fonts?.status === "loading" ||
+        content.defaultView?.getSelection?.()?.isCollapsed === false)) return;
+  }
+  const box = iframe.getBoundingClientRect();
+  const win = doc.defaultView;
+  const swipeOffset = parseFloat(
+    iframe.closest?.<HTMLElement>(".reader")?.style.getPropertyValue("--reader-swipe-offset") ?? "",
+  ) || 0;
+  // After resetSwipeStyles() clears --reader-swipe-offset, .reader-turn-surface still
+  // animates back via `transition: translate 120ms ease-out`. Compensate for the live
+  // computed translate so an immediate opposite-direction turn never fails restLeft < -1.
+  const surface = iframe.closest?.<HTMLElement>(".reader-turn-surface") ?? null;
+  const rawTranslate = surface ? win?.getComputedStyle?.(surface)?.translate : "";
+  const surfaceTranslate = rawTranslate && rawTranslate !== "none" ? (parseFloat(rawTranslate) || 0) : 0;
+  const activeSwipeOffset = Math.abs(surfaceTranslate) > Math.abs(swipeOffset) ? surfaceTranslate : swipeOffset;
+  // A prewarmed or clipped companion can still be translated offscreen. DOM
+  // rasterization is in iframe coordinates, not the compositor's coordinates.
+  let rawRestLeft: number;
+  if (opts.allowBlocked && (iframe.dataset.joinCompanion || iframe.dataset.seamPrewarm)) {
+    const parent = iframe.parentElement;
+    const parentLeft = parent && typeof parent.getBoundingClientRect === "function"
+      ? parent.getBoundingClientRect().left - activeSwipeOffset
+      : 0;
+    rawRestLeft = parentLeft + iframe.offsetLeft;
+  } else {
+    rawRestLeft = box.left - activeSwipeOffset;
+  }
+  const restLeft = Math.abs(rawRestLeft) < 1e-3 ? 0 : rawRestLeft;
+  const { top, width, height } = box;
+  const dpr = win?.devicePixelRatio || 1;
+  // Fractional-DPR Chromium/WebView (e.g. 2560px @ dpr=2.125 -> 1204.7059 CSS px)
+  // truncates window.innerWidth/innerHeight to integers while getBoundingClientRect()
+  // reports the true sub-pixel layout box; prefer documentElement's box when larger so
+  // full-bleed iframes are not rejected and native crop scaling stays sub-pixel exact.
+  const rootBox = doc.documentElement?.getBoundingClientRect?.();
+  const rawViewportWidth = win?.innerWidth;
+  const rawViewportHeight = win?.innerHeight;
+  const viewportWidth = rawViewportWidth !== undefined
+    ? Math.max(rawViewportWidth, rootBox && rootBox.width > 0 ? rootBox.width : 0)
+    : (rootBox && rootBox.width > 0 ? rootBox.width : undefined);
+  const viewportHeight = rawViewportHeight !== undefined
+    ? Math.max(rawViewportHeight, rootBox && rootBox.height > 0 ? rootBox.height : 0)
+    : (rootBox && rootBox.height > 0 ? rootBox.height : undefined);
+  if (!(width > 0 && height > 0) || restLeft < -1 || top < -1 ||
+      restLeft + width > (viewportWidth ?? Infinity) + 1.5 || top + height > (viewportHeight ?? Infinity) + 1.5) return;
+
+  const appEl = iframe.closest?.<HTMLElement>(".app") ?? null;
+  if (
+    appEl &&
+    appEl.dataset.mobileReader === "true" &&
+    appEl.dataset.shell !== "desktop" &&
+    !doc.querySelector?.(".titlebar-reader:not(.is-mobile-compact)") &&
+    !iframe.closest?.(".reader-image-leaf") &&
+    viewportWidth !== undefined && viewportWidth > 0 &&
+    viewportHeight !== undefined && viewportHeight > 0 &&
+    Math.abs(restLeft) <= 1.5 &&
+    Math.abs(width - viewportWidth) <= 2 &&
+    top >= -1 &&
+    top + height <= viewportHeight + 1.5
+  ) {
+    const contentOffsetX = Math.max(0, restLeft);
+    const contentOffsetY = Math.max(0, top);
+    const surfaceWidth = viewportWidth;
+    const surfaceHeight = viewportHeight;
+    return {
+      rect: {
+        left: 0,
+        top: 0,
+        width: surfaceWidth,
+        height: surfaceHeight,
+        viewportWidth,
+        viewportHeight,
+      },
+      dpr,
+      restLeft,
+      top,
+      boxWidth: width,
+      boxHeight: height,
+      swipeOffset,
+      contentOffsetX,
+      contentOffsetY,
+      contentWidth: Math.min(width, Math.max(1, surfaceWidth - contentOffsetX)),
+      contentHeight: Math.min(height, Math.max(1, surfaceHeight - contentOffsetY)),
+      fullBleed: { host: appEl, width: surfaceWidth, height: surfaceHeight },
+    };
+  }
+
+  const rectLeft = Math.max(0, restLeft);
+  const rectTop = Math.max(0, top);
+  const rectWidth = viewportWidth !== undefined ? Math.min(width, Math.max(1, viewportWidth - rectLeft)) : width;
+  const rectHeight = viewportHeight !== undefined ? Math.min(height, Math.max(1, viewportHeight - rectTop)) : height;
+  return {
+    rect: { left: rectLeft, top: rectTop, width: rectWidth, height: rectHeight, viewportWidth, viewportHeight },
+    dpr,
+    restLeft,
+    top,
+    boxWidth: width,
+    boxHeight: height,
+    swipeOffset,
+    contentOffsetX: 0,
+    contentOffsetY: 0,
+    contentWidth: rectWidth,
+    contentHeight: rectHeight,
+  };
+}
+
+export function buildCurlTextureKey(
+  sessionEpoch: number,
+  page: PageSource,
+  layout: SurfaceLayout,
+  companion?: CompanionLeaf,
+  localSourceTag?: string,
+): string {
+  const src = page.sourceId && page.sourceId > 0 ? `s${page.sourceId}` : (localSourceTag ?? "l0");
+  const rev = page.paintRevision ?? 0;
+  const lk = page.layoutKey ?? "";
+  const surface = [
+    layout.fullBleed ? 1 : 0,
+    round2(layout.restLeft),
+    round2(layout.top),
+    round2(layout.boxWidth),
+    round2(layout.boxHeight),
+    layout.dpr,
+    layout.rect.viewportWidth ?? "",
+    layout.rect.viewportHeight ?? "",
+  ].join(",");
+  let key = `${sessionEpoch}:${src}:${rev}:${lk}:${surface}:${round2(page.offset)}`;
+  if (companion) {
+    const cSrc = companion.sourceId && companion.sourceId > 0 ? `s${companion.sourceId}` : "c";
+    key += `|c:${cSrc}:${companion.paintRevision ?? 0}:${companion.layoutKey ?? ""}:${round2(companion.offset)}:${companion.lane}:${round2(companion.shift ?? 0)}`;
+  }
+  return key;
+}
+
+function raceWithTimeout<T>(promise: Promise<T>, timeoutMs: number, signal?: AbortSignal): Promise<T | "timeout"> {
+  if (signal?.aborted) return Promise.resolve("timeout");
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (value: T | "timeout") => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      resolve(value);
+    };
+    const onAbort = () => finish("timeout");
+    const timer = setTimeout(() => finish("timeout"), timeoutMs);
+    signal?.addEventListener("abort", onAbort, { once: true });
+    promise.then((val) => finish(val), () => finish("timeout"));
+  });
+}
+
+async function waitForVisibleMediaReady(viewer: HTMLElement, signal?: AbortSignal): Promise<boolean> {
+  if (signal?.aborted) return false;
+  const doc = viewer.ownerDocument;
+  if (!doc || !viewer.isConnected) return false;
+  if (doc.fonts?.status === "loading" && doc.fonts.ready) {
+    const res = await raceWithTimeout(doc.fonts.ready, MEDIA_READY_TIMEOUT_MS, signal);
+    if (res === "timeout" || signal?.aborted || doc.fonts.status === "loading") return false;
+  }
+
+  const imgs = Array.from(viewer.querySelectorAll?.("img") ?? []) as HTMLImageElement[];
+  const pending: Array<Promise<unknown>> = [];
+  for (const img of imgs) {
+    if (isTransientOverlayNode(img)) continue;
+    const rect = img.getBoundingClientRect?.();
+    if (!rect || !(rect.width > 0 && rect.height > 0)) continue;
+    if (!img.complete) {
+      if (typeof img.decode === "function") {
+        pending.push(img.decode().catch(() => {}));
+      } else {
+        pending.push(new Promise<void>((resolve) => {
+          img.addEventListener("load", () => resolve(), { once: true });
+          img.addEventListener("error", () => resolve(), { once: true });
+        }));
+      }
+    }
+  }
+
+  // Probe SVG <image> hrefs once per run so full-page SVG illustrations are decoded before caching.
+  if (typeof Image === "function" && typeof createImageBitmap === "function") {
+    const svgImages = Array.from(viewer.querySelectorAll?.("image") ?? []);
+    for (const el of svgImages) {
+      if (isTransientOverlayNode(el)) continue;
+      const href = el.getAttribute("href") || el.getAttribute("xlink:href") || "";
+      if (!href || decodedSvgHrefs.has(href)) continue;
+      const rect = el.getBoundingClientRect?.();
+      if (!rect || !(rect.width > 0 && rect.height > 0)) continue;
+      pending.push(new Promise<void>((resolve) => {
+        const probe = new Image();
+        if (/^https?:\/\//i.test(href)) probe.crossOrigin = "anonymous";
+        const done = (ok: boolean) => {
+          if (ok) {
+            if (decodedSvgHrefs.size >= MAX_DECODED_SVG_HREFS) {
+              const oldest = decodedSvgHrefs.values().next().value;
+              if (oldest !== undefined) decodedSvgHrefs.delete(oldest);
+            }
+            decodedSvgHrefs.add(href);
+          }
+          resolve();
+        };
+        probe.onload = () => {
+          if (typeof probe.decode === "function") {
+            void probe.decode().then(() => done(true), () => done(true));
+          } else {
+            done(true);
+          }
+        };
+        probe.onerror = () => done(false);
+        probe.src = href;
+      }));
+    }
+  }
+
+  if (pending.length > 0) {
+    const res = await raceWithTimeout(Promise.all(pending), MEDIA_READY_TIMEOUT_MS, signal);
+    if (res === "timeout" || signal?.aborted) return false;
+  }
+
+  for (const img of imgs) {
+    if (isTransientOverlayNode(img)) continue;
+    const rect = img.getBoundingClientRect?.();
+    if (!rect || !(rect.width > 0 && rect.height > 0)) continue;
+    if (!img.complete || !(img.naturalWidth > 0)) return false;
+  }
+  return !signal?.aborted && viewer.isConnected;
+}
+
+export interface WarmCurlPageOptions {
+  readonly signal?: AbortSignal;
+  readonly hasPhotoBackground?: boolean;
+  readonly getLatestRevision?: () => number;
+}
+
+/**
+ * Off-frame async DOM -> ImageBitmap -> shared WebGL2 GPU LRU warm-up.
+ * Runs during book-open loading (while native PixelCopy is blocked by the veil)
+ * and in idle slices for adjacent pages & preloaded frontmatter/neighbor chapters.
+ */
+export async function warmCurlPageSource(
+  iframe: HTMLIFrameElement,
+  source: CurlPageSource,
+  options?: WarmCurlPageOptions,
+): Promise<boolean> {
+  const signal = options?.signal;
+  if (signal?.aborted || options?.hasPhotoBackground || typeof createImageBitmap !== "function") return false;
+  const outerDoc = iframe.ownerDocument;
+  if (!outerDoc || !iframe.isConnected || !source.viewer.isConnected) return false;
+  const pool = getCurlRenderPool(outerDoc);
+  if (pool.isContextLost || pool.isLeased) return false;
+  const sessionEpoch = pool.sessionEpoch;
+  const expectedRev = source.paintRevision;
+  const expectedCompanionRev = source.companion?.paintRevision;
+
+  const layout = resolveSurfaceLayoutForIframe(iframe, source.viewer, {
+    allowBlocked: true,
+    blocked: false,
+    photoBackground: false,
+    checkOwnViewer: false,
+  });
+  if (!layout) return false;
+
+  const key = buildCurlTextureKey(sessionEpoch, source, layout, source.companion);
+  if (pool.currentRenderer?.hasPageTexture?.(key, "dom")) return true;
+
+  const mediaReady = await waitForVisibleMediaReady(source.viewer, signal);
+  if (!mediaReady || signal?.aborted || pool.isContextLost || pool.isLeased || pool.sessionEpoch !== sessionEpoch) {
+    return false;
+  }
+  if (source.companion) {
+    const companionReady = await waitForVisibleMediaReady(source.companion.viewer, signal);
+    if (!companionReady || signal?.aborted || pool.isContextLost || pool.isLeased || pool.sessionEpoch !== sessionEpoch) {
+      return false;
+    }
+  }
+  if (options?.getLatestRevision && expectedRev !== undefined && options.getLatestRevision() !== expectedRev) {
+    return false;
+  }
+
+  return pool.runSerializedRaster(async (getScratch, setScratch) => {
+    if (signal?.aborted || pool.isContextLost || pool.isLeased || pool.sessionEpoch !== sessionEpoch) return false;
+    if (!iframe.isConnected || !source.viewer.isConnected) return false;
+    if (options?.getLatestRevision && expectedRev !== undefined && options.getLatestRevision() !== expectedRev) {
+      return false;
+    }
+    if (source.companion && expectedCompanionRev !== undefined && source.companion.paintRevision !== expectedCompanionRev) {
+      return false;
+    }
+    if (pool.currentRenderer?.hasPageTexture?.(key, "dom")) return true;
+
+    const paint = (page: PageSource, lane?: 0 | 1, shift = 0): HTMLCanvasElement | null => {
+      const doc = page.viewer.ownerDocument;
+      if (!doc || !page.viewer.isConnected) return null;
+      const canvas = rasterizePageToCanvas({
+        viewer: page.viewer,
+        iframe: (doc.defaultView?.frameElement as HTMLIFrameElement | null) ?? iframe,
+        progression: page.progression,
+        targetOffset: page.offset - shift * pageAxisSign(page.progression),
+        lane,
+        surfaceWidth: layout.rect.width,
+        surfaceHeight: layout.rect.height,
+        contentOffsetX: layout.contentOffsetX,
+        contentOffsetY: layout.contentOffsetY,
+        contentWidth: layout.contentWidth,
+        contentHeight: layout.contentHeight,
+        dpr: layout.dpr,
+        maxPixels: DEFAULT_MAX_PIXELS,
+        paperColor: paperBackground(doc),
+      }, getScratch());
+      if (canvas) setScratch(canvas);
+      return canvas;
+    };
+
+    const companion = source.companion;
+    try {
+      if (!paint(source, companion && (companion.lane === 0 ? 1 : 0))) return false;
+      if (companion && !paint(companion, companion.lane, companion.shift)) return false;
+    } catch {
+      return false;
+    }
+    const scratch = getScratch();
+    if (!scratch || !validSize(scratch)) return false;
+
+    let bitmap: ImageBitmap | undefined;
+    try {
+      bitmap = await createImageBitmap(scratch);
+      if (signal?.aborted || pool.isContextLost || pool.isLeased || pool.sessionEpoch !== sessionEpoch) return false;
+      if (options?.getLatestRevision && expectedRev !== undefined && options.getLatestRevision() !== expectedRev) {
+        return false;
+      }
+      if (!validSize(bitmap)) return false;
+      const ready = pool.ensureRenderer();
+      if (!ready) return false;
+      ready.renderer.resize(layout.rect.width, layout.rect.height, layout.dpr, DEFAULT_MAX_PIXELS);
+      const uploaded = ready.renderer.setPageTexture(bitmap, key, { quality: "dom", bind: false });
+      return uploaded !== false;
+    } catch {
+      setScratch(undefined);
+      return false;
+    } finally {
+      bitmap?.close();
+    }
+  });
+}
+
 export interface SnapshotOptions {
   iframe: HTMLIFrameElement;
   viewer: HTMLElement;
@@ -108,6 +474,10 @@ export interface SnapshotOptions {
   progression?: PageProgression;
   read(): number;
   layoutKey(): string;
+  /** Persistent document identity surviving motion-driver disposal. */
+  sourceId?: () => number;
+  paintRevision?: () => number;
+  bumpPaintRevision?: () => void;
   /** Host-owned signal: true while any outer UI overlay or transition covers the viewport. */
   snapshotBlocked?: boolean;
   /** Host-owned signal: true when an image wallpaper sits behind the reader surface. */
@@ -164,25 +534,29 @@ export function mountCurlCanvas(sheet: WarmSheet, anchorEl: HTMLElement): boolea
   return true;
 }
 
-/** Page textures scoped to one paginator document (book/chapter) and layout.
- * Idle warmup populates the native PixelCopy LRU; take() hits LRU first and
- * otherwise synchronously rasterizes into a dedicated transient WebGL texture slot. */
+/** Page textures bound to a chapter paginator, borrowing the reader session's
+ * shared WebGL2 CurlRenderPool (or an isolated local renderer when injected). */
 export class ReaderViewportSnapshot {
   private readonly provider: SnapshotProvider | undefined;
+  private readonly pool?: CurlRenderPool;
+  private readonly unsubscribePool?: () => void;
+  private readonly localSourceTag: string;
   private readonly listeners = new AbortController();
   private readonly observer?: MutationObserver;
   private readonly resize?: ResizeObserver;
   private timer?: ReturnType<typeof setTimeout>;
   private frame?: number;
   private pending?: AbortController;
-  private canvas?: HTMLCanvasElement;
-  private scratchCanvas?: HTMLCanvasElement;
-  private renderer?: CurlRenderer;
+  private localCanvas?: HTMLCanvasElement;
+  private localScratchCanvas?: HTMLCanvasElement;
+  private localRenderer?: CurlRenderer;
+  private activeLease: CurlPoolLease | null = null;
+  private pinnedKeys: string[] = [];
   private scope?: string;
   private retry = 0;
   private generation = 0;
   private captureGeneration = 0;
-  private lost = false;
+  private localLost = false;
   private contact = false;
   private moving = false;
   private externalHold = false;
@@ -192,9 +566,23 @@ export class ReaderViewportSnapshot {
   private disabled = false;
 
   constructor(private readonly options: SnapshotOptions, private readonly onStale: () => void) {
+    this.localSourceTag = `l${++nextLocalSnapshotId}`;
     this.blocked = Boolean(options.snapshotBlocked);
     this.photoBackground = Boolean(options.hasPhotoBackground);
     this.provider = options.snapshotProvider ?? nativeProvider();
+    if (!options.createRenderer && options.iframe.ownerDocument) {
+      this.pool = getCurlRenderPool(options.iframe.ownerDocument);
+      this.unsubscribePool = this.pool.subscribeContextEvents(
+        () => {
+          this.activeLease = null;
+          this.pinnedKeys = [];
+          this.invalidateInternal(false);
+        },
+        () => {
+          this.invalidateInternal(false);
+        },
+      );
+    }
     const { viewer, iframe } = options;
     const doc = viewer.ownerDocument;
     const outer = iframe.ownerDocument;
@@ -243,122 +631,69 @@ export class ReaderViewportSnapshot {
     this.schedule();
   }
 
-  private resolveSurfaceLayout(allowBlocked = false, checkOwnViewer = true): SurfaceLayout | undefined {
-    const { iframe, viewer } = this.options;
-    const doc = iframe.ownerDocument;
-    if ((!allowBlocked && this.blocked) || this.photoBackground || !iframe.isConnected || !doc || doc.hidden) return;
-    if (!allowBlocked && iframe.style.visibility === "hidden") return;
-    if (checkOwnViewer) {
-      const content = viewer.ownerDocument;
-      if (!viewer.isConnected || !content || (iframe.contentDocument && iframe.contentDocument !== content)) return;
-      if (!allowBlocked && (content.fonts?.status === "loading" ||
-          content.defaultView?.getSelection?.()?.isCollapsed === false)) return;
-    }
-    const box = iframe.getBoundingClientRect();
-    const win = doc.defaultView;
-    const swipeOffset = parseFloat(
-      iframe.closest?.<HTMLElement>(".reader")?.style.getPropertyValue("--reader-swipe-offset") ?? "",
-    ) || 0;
-    // After resetSwipeStyles() clears --reader-swipe-offset, .reader-turn-surface still
-    // animates back via `transition: translate 120ms ease-out`. Compensate for the live
-    // computed translate so an immediate opposite-direction turn never fails restLeft < -1.
-    const surface = iframe.closest?.<HTMLElement>(".reader-turn-surface") ?? null;
-    const rawTranslate = surface ? win?.getComputedStyle?.(surface)?.translate : "";
-    const surfaceTranslate = rawTranslate && rawTranslate !== "none" ? (parseFloat(rawTranslate) || 0) : 0;
-    const activeSwipeOffset = Math.abs(surfaceTranslate) > Math.abs(swipeOffset) ? surfaceTranslate : swipeOffset;
-    // A prewarmed or clipped companion can still be translated offscreen. DOM
-    // rasterization is in iframe coordinates, not the compositor's coordinates.
-    const rawRestLeft = allowBlocked && (iframe.dataset.joinCompanion || iframe.dataset.seamPrewarm)
-      ? iframe.offsetLeft : box.left - activeSwipeOffset;
-    const restLeft = Math.abs(rawRestLeft) < 1e-3 ? 0 : rawRestLeft;
-    const { top, width, height } = box;
-    const dpr = win?.devicePixelRatio || 1;
-    // Fractional-DPR Chromium/WebView (e.g. 2560px @ dpr=2.125 -> 1204.7059 CSS px)
-    // truncates window.innerWidth/innerHeight to integers while getBoundingClientRect()
-    // reports the true sub-pixel layout box; prefer documentElement's box when larger so
-    // full-bleed iframes are not rejected and native crop scaling stays sub-pixel exact.
-    const rootBox = doc.documentElement?.getBoundingClientRect?.();
-    const rawViewportWidth = win?.innerWidth;
-    const rawViewportHeight = win?.innerHeight;
-    const viewportWidth = rawViewportWidth !== undefined
-      ? Math.max(rawViewportWidth, rootBox && rootBox.width > 0 ? rootBox.width : 0)
-      : (rootBox && rootBox.width > 0 ? rootBox.width : undefined);
-    const viewportHeight = rawViewportHeight !== undefined
-      ? Math.max(rawViewportHeight, rootBox && rootBox.height > 0 ? rootBox.height : 0)
-      : (rootBox && rootBox.height > 0 ? rootBox.height : undefined);
-    if (!(width > 0 && height > 0) || restLeft < -1 || top < -1 ||
-        restLeft + width > (viewportWidth ?? Infinity) + 1.5 || top + height > (viewportHeight ?? Infinity) + 1.5) return;
+  private get lost(): boolean {
+    return this.pool ? this.pool.isContextLost : this.localLost;
+  }
 
-    const appEl = iframe.closest?.<HTMLElement>(".app") ?? null;
-    if (
-      appEl &&
-      appEl.dataset.mobileReader === "true" &&
-      appEl.dataset.shell !== "desktop" &&
-      !doc.querySelector?.(".titlebar-reader:not(.is-mobile-compact)") &&
-      !iframe.closest?.(".reader-image-leaf") &&
-      viewportWidth !== undefined && viewportWidth > 0 &&
-      viewportHeight !== undefined && viewportHeight > 0 &&
-      Math.abs(restLeft) <= 1.5 &&
-      Math.abs(width - viewportWidth) <= 2 &&
-      top >= -1 &&
-      top + height <= viewportHeight + 1.5
-    ) {
-      const contentOffsetX = Math.max(0, restLeft);
-      const contentOffsetY = Math.max(0, top);
-      const surfaceWidth = viewportWidth;
-      const surfaceHeight = viewportHeight;
-      return {
-        rect: {
-          left: 0,
-          top: 0,
-          width: surfaceWidth,
-          height: surfaceHeight,
-          viewportWidth,
-          viewportHeight,
-        },
-        dpr,
-        restLeft,
-        top,
-        boxWidth: width,
-        boxHeight: height,
-        swipeOffset,
-        contentOffsetX,
-        contentOffsetY,
-        contentWidth: Math.min(width, Math.max(1, surfaceWidth - contentOffsetX)),
-        contentHeight: Math.min(height, Math.max(1, surfaceHeight - contentOffsetY)),
-        fullBleed: { host: appEl, width: surfaceWidth, height: surfaceHeight },
-      };
-    }
+  private get sessionEpoch(): number {
+    return this.pool ? this.pool.sessionEpoch : 0;
+  }
 
-    const rectLeft = Math.max(0, restLeft);
-    const rectTop = Math.max(0, top);
-    const rectWidth = viewportWidth !== undefined ? Math.min(width, Math.max(1, viewportWidth - rectLeft)) : width;
-    const rectHeight = viewportHeight !== undefined ? Math.min(height, Math.max(1, viewportHeight - rectTop)) : height;
+  private get currentRenderer(): CurlRenderer | undefined {
+    return this.pool ? this.pool.currentRenderer : this.localRenderer;
+  }
+
+  private get currentCanvas(): HTMLCanvasElement | undefined {
+    return this.pool ? this.pool.currentCanvas : this.localCanvas;
+  }
+
+  private ownSourceTag(): string {
+    const id = this.options.sourceId?.();
+    return id && id > 0 ? `s${id}` : this.localSourceTag;
+  }
+
+  private ownPage(offset: number): PageSource {
+    const id = this.options.sourceId?.();
+    const rev = this.options.paintRevision ? this.options.paintRevision() : this.generation;
     return {
-      rect: { left: rectLeft, top: rectTop, width: rectWidth, height: rectHeight, viewportWidth, viewportHeight },
-      dpr,
-      restLeft,
-      top,
-      boxWidth: width,
-      boxHeight: height,
-      swipeOffset,
-      contentOffsetX: 0,
-      contentOffsetY: 0,
-      contentWidth: rectWidth,
-      contentHeight: rectHeight,
+      viewer: this.options.viewer,
+      progression: this.options.progression ?? "ltr",
+      offset,
+      ...(id && id > 0 ? { sourceId: id } : {}),
+      paintRevision: rev,
+      layoutKey: this.options.layoutKey(),
     };
   }
 
-  private viewport(offset?: number): Viewport | undefined {
-    const layout = this.resolveSurfaceLayout(false, true);
-    if (!layout) return;
-    if (offset === undefined && Math.abs(layout.swipeOffset) > 0.5) return;
-    const { read, offsets, layoutKey } = this.options;
+  private resolveSurfaceLayout(allowBlocked = false, checkOwnViewer = true): SurfaceLayout | undefined {
+    return resolveSurfaceLayoutForIframe(this.options.iframe, this.options.viewer, {
+      allowBlocked,
+      blocked: this.blocked,
+      photoBackground: this.photoBackground,
+      checkOwnViewer,
+    });
+  }
+
+  private evictOwnTextures(): void {
+    const renderer = this.currentRenderer;
+    if (!renderer) return;
+    if (!this.pool) {
+      renderer.clearPageTextures();
+      return;
+    }
+    const prefix = `${this.sessionEpoch}:${this.ownSourceTag()}:`;
+    renderer.evictPageTexturesByPrefix?.(prefix);
+  }
+
+  private ownScope(layout: SurfaceLayout): string {
     const { rect, dpr, restLeft, top, boxWidth, boxHeight, fullBleed } = layout;
-    const scopeLeft = Math.abs(restLeft) < 1e-3 ? 0 : Math.round(restLeft * 100) / 100;
-    const scope = [
-      layoutKey(),
-      this.generation,
+    const scopeLeft = Math.abs(restLeft) < 1e-3 ? 0 : round2(restLeft);
+    const rev = this.options.paintRevision ? this.options.paintRevision() : this.generation;
+    return [
+      this.sessionEpoch,
+      this.ownSourceTag(),
+      rev,
+      this.options.layoutKey(),
       fullBleed ? 1 : 0,
       scopeLeft,
       top,
@@ -368,15 +703,36 @@ export class ReaderViewportSnapshot {
       rect.viewportWidth,
       rect.viewportHeight,
     ].join(":");
-    if (this.scope && this.scope !== scope) this.renderer?.clearPageTextures();
+  }
+
+  private viewport(offset?: number): Viewport | undefined {
+    const layout = this.resolveSurfaceLayout(false, true);
+    if (!layout) return;
+    if (offset === undefined && Math.abs(layout.swipeOffset) > 0.5) return;
+    const { read, offsets } = this.options;
+    const { rect, dpr, fullBleed } = layout;
+    const scope = this.ownScope(layout);
+    if (this.scope && this.scope !== scope) this.evictOwnTextures();
     this.scope = scope;
     if (offset === undefined) {
       const snap = readSnapPosition(offsets, read());
       if (!snap?.aligned) return;
       offset = snap.snapLeft;
-      if (!this.pending && this.renderer?.usePageTexture(`${scope}:${offset}`)) return;
+      const key = buildCurlTextureKey(this.sessionEpoch, this.ownPage(offset), layout, undefined, this.localSourceTag);
+      const renderer = this.currentRenderer;
+      if (!this.pending && renderer) {
+        const alreadyNative = renderer.hasPageTexture
+          ? renderer.hasPageTexture(key, "native")
+          : renderer.usePageTexture(key);
+        if (alreadyNative) {
+          renderer.touchPageTexture?.(key);
+          return;
+        }
+      }
+      return { rect, dpr, key, fullBleed };
     }
-    return { rect, dpr, key: `${scope}:${offset}`, fullBleed };
+    const key = buildCurlTextureKey(this.sessionEpoch, this.ownPage(offset), layout, undefined, this.localSourceTag);
+    return { rect, dpr, key, fullBleed };
   }
 
   private unschedule(): void {
@@ -397,8 +753,13 @@ export class ReaderViewportSnapshot {
   }
 
   readonly invalidate = (): void => {
+    this.invalidateInternal(true);
+  };
+
+  private invalidateInternal(bumpSourceRevision: boolean): void {
     this.generation++;
     this.captureGeneration++;
+    if (bumpSourceRevision) this.options.bumpPaintRevision?.();
     this.scope = undefined;
     this.pending?.abort();
     this.retry = 0;
@@ -408,10 +769,10 @@ export class ReaderViewportSnapshot {
       this.pendingInvalidate = true;
       return;
     }
-    this.renderer?.clearPageTextures();
+    this.evictOwnTextures();
     if (this.moving) this.onStale();
     this.schedule();
-  };
+  }
 
   setBlocked(blocked: boolean): void {
     const next = Boolean(blocked);
@@ -445,49 +806,60 @@ export class ReaderViewportSnapshot {
     else this.schedule();
   }
 
-  private create(): CurlRenderer {
-    if (!this.canvas) {
-      const canvas = this.canvas = this.options.iframe.ownerDocument.createElement("canvas");
+  private ensureRenderer(): { canvas: HTMLCanvasElement; renderer: CurlRenderer } | undefined {
+    if (this.pool) {
+      const ready = this.pool.ensureRenderer();
+      return ready ? { canvas: ready.canvas, renderer: ready.renderer } : undefined;
+    }
+    if (!this.localCanvas) {
+      const canvas = this.localCanvas = this.options.iframe.ownerDocument.createElement("canvas");
       canvas.style.cssText = "position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:5";
       canvas.setAttribute("aria-hidden", "true");
       canvas.addEventListener("webglcontextlost", event => {
         event.preventDefault();
-        this.lost = true;
+        this.localLost = true;
         this.invalidate();
-        this.renderer?.dispose();
-        this.renderer = undefined;
+        this.localRenderer?.dispose();
+        this.localRenderer = undefined;
       }, { signal: this.listeners.signal });
       canvas.addEventListener("webglcontextrestored", () => {
-        this.lost = false;
+        this.localLost = false;
         this.invalidate();
       }, { signal: this.listeners.signal });
     }
-    return this.options.createRenderer?.(this.canvas) ?? new CurlMeshRenderer(this.canvas);
+    this.localRenderer ??= this.options.createRenderer?.(this.localCanvas) ?? new CurlMeshRenderer(this.localCanvas);
+    return { canvas: this.localCanvas, renderer: this.localRenderer };
   }
 
   private async warm(): Promise<void> {
     if (this.pending || this.disabled || this.moving || this.externalHold || this.contact || this.lost ||
-        this.blocked || this.photoBackground || !this.provider) return;
+        this.blocked || this.photoBackground || !this.provider || this.pool?.isLeased) return;
     const viewport = this.viewport();
     if (!viewport) return;
     const captureGeneration = this.captureGeneration;
+    const expectedContextEpoch = this.pool?.contextEpoch ?? 0;
     const pending = this.pending = new AbortController();
     let bitmap: ImageBitmap | undefined;
     try {
-      const renderer = this.renderer ??= this.create();
+      const ready = this.ensureRenderer();
+      if (!ready) return;
+      const postEnsureContextEpoch = this.pool?.contextEpoch ?? expectedContextEpoch;
       bitmap = await this.provider(viewport, pending.signal);
       if (pending.signal.aborted || captureGeneration !== this.captureGeneration ||
-          this.blocked || this.viewport()?.key !== viewport.key) return;
+          this.blocked || this.moving || this.externalHold || this.pool?.isLeased ||
+          (this.pool && this.pool.contextEpoch !== postEnsureContextEpoch) ||
+          this.viewport()?.key !== viewport.key) return;
       if (!validSize(bitmap)) return;
       const { rect, dpr } = viewport;
-      renderer.resize(rect.width, rect.height, dpr, DEFAULT_MAX_PIXELS);
-      const uploaded: unknown = renderer.setPageTexture(bitmap, viewport.key);
+      ready.renderer.resize(rect.width, rect.height, dpr, DEFAULT_MAX_PIXELS);
+      const uploaded: unknown = ready.renderer.setPageTexture(bitmap, viewport.key);
       if (uploaded === false) return;
       this.retry = 0;
     } catch (error) {
       if (pending.signal.aborted || captureGeneration !== this.captureGeneration || this.disabled) return;
-      if (!this.renderer && !this.lost) this.dispose();
-      else if (this.retry < RETRY_MS.length && /busy|unavailable|timeout/i.test(String(error))) {
+      if (!this.currentRenderer && !this.lost) {
+        if (!this.pool) this.dispose();
+      } else if (this.retry < RETRY_MS.length && /busy|unavailable|timeout/i.test(String(error))) {
         this.schedule(RETRY_MS[this.retry++]);
       }
     } finally {
@@ -504,6 +876,17 @@ export class ReaderViewportSnapshot {
     this.moving = true;
     this.unschedule();
     this.pending?.abort();
+  }
+
+  releaseLease(): void {
+    if (this.activeLease) {
+      const lease = this.activeLease;
+      this.activeLease = null;
+      lease.release();
+    } else {
+      this.currentRenderer?.unpinPageTextures?.();
+    }
+    this.pinnedKeys = [];
   }
 
   private hasRelevantMutation(records: readonly MutationRecord[]): boolean {
@@ -530,12 +913,15 @@ export class ReaderViewportSnapshot {
     this.externalHold = next;
     if (next) {
       this.pause();
-    } else if (this.pendingInvalidate) {
-      this.pendingInvalidate = false;
-      this.moving = false;
-      this.invalidate();
     } else {
-      this.settled();
+      this.releaseLease();
+      if (this.pendingInvalidate) {
+        this.pendingInvalidate = false;
+        this.moving = false;
+        this.invalidate();
+      } else {
+        this.settled();
+      }
     }
   }
 
@@ -547,28 +933,39 @@ export class ReaderViewportSnapshot {
     return this.take(snap.snapLeft);
   }
 
+  private acquirePoolLeaseIfNeeded(face: "earlier" | "later"): { canvas: HTMLCanvasElement; renderer: CurlRenderer } | undefined {
+    if (!this.pool) {
+      try {
+        return this.ensureRenderer();
+      } catch {
+        if (!this.localRenderer && !this.localLost) this.dispose();
+        return undefined;
+      }
+    }
+    if (this.activeLease) {
+      return { canvas: this.activeLease.canvas, renderer: this.activeLease.renderer };
+    }
+    if (face === "later") return undefined;
+    const lease = this.pool.acquireLease(() => {
+      this.activeLease = null;
+      this.pinnedKeys = [];
+      this.onStale();
+    });
+    if (!lease) return undefined;
+    this.activeLease = lease;
+    return { canvas: lease.canvas, renderer: lease.renderer };
+  }
+
   take(offset: number, sourceOverride?: CurlPageSource, face: "earlier" | "later" = "earlier"): WarmSheet | undefined {
     // A setting and a turn may arrive in the same task, before the observer fires.
-    if (this.hasRelevantMutation(this.observer?.takeRecords() ?? [])) this.invalidate();
+    if (sourceOverride) {
+      sourceOverride.flushMutations?.();
+    } else if (this.hasRelevantMutation(this.observer?.takeRecords() ?? [])) {
+      this.invalidate();
+    }
     this.pause();
     if (this.disabled || this.lost || this.photoBackground) return;
 
-    // 1. Fast Path: bit-exact Native PixelCopy LRU texture.
-    if (face === "earlier" && !sourceOverride && !this.blocked && this.canvas && this.renderer) {
-      const viewport = this.viewport(offset);
-      if (viewport && this.renderer.usePageTexture(viewport.key)) {
-        const backColor = reversePaperColor(paperBackground(this.options.viewer.ownerDocument));
-        return {
-          canvas: this.canvas,
-          renderer: this.renderer,
-          aspect: viewport.rect.height / viewport.rect.width,
-          backColor,
-          fullBleed: viewport.fullBleed,
-        };
-      }
-    }
-
-    // 2. Zero-Degrade Transient DOM->Canvas 2D Fallback.
     const viewer = sourceOverride ? sourceOverride.viewer : this.options.viewer;
     const activeDoc = viewer.ownerDocument;
     if (!viewer.isConnected || !activeDoc) return;
@@ -576,15 +973,62 @@ export class ReaderViewportSnapshot {
 
     const layout = this.resolveSurfaceLayout(true, !sourceOverride);
     if (!layout) return;
+    if (!sourceOverride) {
+      const scope = this.ownScope(layout);
+      if (this.scope && this.scope !== scope) this.evictOwnTextures();
+      this.scope = scope;
+    }
 
+    const companion = sourceOverride?.companion;
+    const page: PageSource = sourceOverride ?? this.ownPage(offset);
+    const textureKey = buildCurlTextureKey(this.sessionEpoch, page, layout, companion, this.localSourceTag);
+
+    // 1. Fast Path: cross-chapter, face-aware GPU LRU hit (Native PixelCopy or off-frame DOM bitmap).
+    const existingRenderer = this.currentRenderer;
+    const existingCanvas = this.currentCanvas;
+    if (existingCanvas && existingRenderer) {
+      const canUseCache = !this.pool || !this.pool.isLeased || this.activeLease !== null;
+      if (canUseCache) {
+        const hit = existingRenderer.hasPageTexture
+          ? existingRenderer.hasPageTexture(textureKey, "dom")
+          : existingRenderer.usePageTexture(textureKey, face);
+        if (hit) {
+          const leased = this.acquirePoolLeaseIfNeeded(face);
+          if (leased) {
+            if (existingRenderer.hasPageTexture) {
+              leased.renderer.usePageTexture(textureKey, face);
+            }
+            if (face === "earlier") this.pinnedKeys = [textureKey];
+            else this.pinnedKeys.push(textureKey);
+            leased.renderer.pinPageTextures?.(this.pinnedKeys);
+            leased.renderer.resize(layout.rect.width, layout.rect.height, layout.dpr, DEFAULT_MAX_PIXELS);
+            const backColor = reversePaperColor(paperBackground(activeDoc));
+            return {
+              canvas: leased.canvas,
+              renderer: leased.renderer,
+              aspect: layout.rect.height / layout.rect.width,
+              backColor,
+              fullBleed: layout.fullBleed,
+            };
+          }
+        }
+      }
+    }
+
+    // 2. Zero-Degrade Transient DOM->Canvas 2D Fallback (true cold miss only).
     const paperColor = paperBackground(activeDoc);
-    const paint = (page: PageSource, lane?: 0 | 1, shift = 0) => {
-      const doc = page.viewer.ownerDocument;
+    const getScratch = () => (this.pool ? this.pool.getScratchCanvas() : this.localScratchCanvas);
+    const setScratch = (c: HTMLCanvasElement | undefined) => {
+      if (this.pool) this.pool.setScratchCanvas(c);
+      else this.localScratchCanvas = c;
+    };
+    const paint = (targetPage: PageSource, lane?: 0 | 1, shift = 0) => {
+      const doc = targetPage.viewer.ownerDocument;
       const canvas = rasterizePageToCanvas({
-        viewer: page.viewer,
+        viewer: targetPage.viewer,
         iframe: (doc.defaultView?.frameElement as HTMLIFrameElement | null) ?? this.options.iframe,
-        progression: page.progression,
-        targetOffset: page.offset - shift * pageAxisSign(page.progression),
+        progression: targetPage.progression,
+        targetOffset: targetPage.offset - shift * pageAxisSign(targetPage.progression),
         lane,
         surfaceWidth: layout.rect.width,
         surfaceHeight: layout.rect.height,
@@ -595,44 +1039,35 @@ export class ReaderViewportSnapshot {
         dpr: layout.dpr,
         maxPixels: DEFAULT_MAX_PIXELS,
         paperColor: paperBackground(doc),
-      }, this.scratchCanvas);
-      if (canvas) this.scratchCanvas = canvas;
+      }, getScratch());
+      if (canvas) setScratch(canvas);
       return canvas;
     };
-    const companion = sourceOverride?.companion;
-    const page = sourceOverride ?? { viewer, progression: this.options.progression ?? "ltr", offset };
-    let renderer = this.renderer;
     try {
       if (!paint(page, companion && (companion.lane === 0 ? 1 : 0))) return;
       if (companion && !paint(companion, companion.lane, companion.shift)) return;
     } catch { return; }
-    const canvas2d = this.scratchCanvas;
+    const canvas2d = getScratch();
     if (!canvas2d) return;
-    if (!renderer) {
-      try {
-        renderer = this.renderer = this.create();
-      } catch {
-        if (!this.renderer && !this.lost) this.dispose();
-        return;
-      }
-    }
-    const canvas = this.canvas;
-    if (!canvas) return;
+    const leased = this.acquirePoolLeaseIfNeeded(face);
+    if (!leased) return;
     try {
-      renderer.resize(layout.rect.width, layout.rect.height, layout.dpr, DEFAULT_MAX_PIXELS);
-      if (renderer.setTransientPageTexture?.(canvas2d, face) !== true) {
-        this.scratchCanvas = undefined;
+      leased.renderer.resize(layout.rect.width, layout.rect.height, layout.dpr, DEFAULT_MAX_PIXELS);
+      if (leased.renderer.setTransientPageTexture?.(canvas2d, face) !== true) {
+        setScratch(undefined);
+        if (face === "earlier") this.releaseLease();
         return;
       }
     } catch {
-      this.scratchCanvas = undefined;
+      setScratch(undefined);
+      if (face === "earlier") this.releaseLease();
       return;
     }
 
     const backColor = reversePaperColor(paperColor);
     return {
-      canvas,
-      renderer,
+      canvas: leased.canvas,
+      renderer: leased.renderer,
       aspect: layout.rect.height / layout.rect.width,
       backColor,
       fullBleed: layout.fullBleed,
@@ -641,6 +1076,7 @@ export class ReaderViewportSnapshot {
 
   settled(): void {
     this.moving = false;
+    if (!this.externalHold) this.releaseLease();
     if (this.pendingInvalidate && !this.externalHold) {
       this.pendingInvalidate = false;
       this.invalidate();
@@ -657,21 +1093,25 @@ export class ReaderViewportSnapshot {
     this.unschedule();
     this.pending?.abort();
     this.listeners.abort();
+    this.unsubscribePool?.();
     this.observer?.disconnect();
     this.resize?.disconnect();
-    this.canvas?.remove();
-    this.renderer?.dispose();
-    // The canvas belongs to this chapter only. Release even a partially built
-    // mesh on shader failure, rather than exhausting WebView's context quota.
-    if (this.canvas && !this.options.createRenderer && !this.lost) {
-      this.canvas.getContext("webgl2")?.getExtension("WEBGL_lose_context")?.loseContext();
+    this.releaseLease();
+    if (!this.pool) {
+      this.localCanvas?.remove();
+      this.localRenderer?.dispose();
+      // The canvas belongs to this test/chapter only. Release even a partially built
+      // mesh on shader failure, rather than exhausting WebView's context quota.
+      if (this.localCanvas && !this.options.createRenderer && !this.localLost) {
+        this.localCanvas.getContext("webgl2")?.getExtension("WEBGL_lose_context")?.loseContext();
+      }
+      if (this.localScratchCanvas) {
+        this.localScratchCanvas.width = 0;
+        this.localScratchCanvas.height = 0;
+        this.localScratchCanvas = undefined;
+      }
+      this.localRenderer = undefined;
+      this.localCanvas = undefined;
     }
-    if (this.scratchCanvas) {
-      this.scratchCanvas.width = 0;
-      this.scratchCanvas.height = 0;
-      this.scratchCanvas = undefined;
-    }
-    this.renderer = undefined;
-    this.canvas = undefined;
   }
 }

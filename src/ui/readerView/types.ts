@@ -414,6 +414,7 @@ export interface PagedGateKeys {
   readonly preloadTaskKey: string;
   readonly warmupTaskKey: string;
   readonly prewarmTaskKey: string;
+  readonly curlWarmTaskKey: string;
   readonly motionProbeKey: string;
   readonly activityHoldKey: string;
   readonly hiddenHoldKey: string;
@@ -434,6 +435,7 @@ export function createPagedGateKeys(gateScope: string): PagedGateKeys {
     preloadTaskKey: `${gateScope}:preload`,
     warmupTaskKey: `${gateScope}:warmup`,
     prewarmTaskKey: `${gateScope}:seam-prewarm`,
+    curlWarmTaskKey: `${gateScope}:curl-warm`,
     motionProbeKey: `${gateScope}:paginator-motion`,
     activityHoldKey: `${gateScope}:interaction-activity`,
     hiddenHoldKey: `${gateScope}:hidden`,
