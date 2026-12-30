@@ -24,11 +24,11 @@
   --motion-base: 220ms;
   --motion-slow: 320ms;
   /* 菜单/面板/弹层统一：打开 440ms、关闭 200ms；JS 卸载定时见 src/ui/menuMotion.ts。 */
-  /* 动效分档：面板/抽屉/底部面板 300/200ms，轻浮层 160/120ms，顶栏和底栏显隐 200ms。 */
+  /* 动效分档：面板/抽屉/底部面板 300/200ms，浮层与下拉统一 220/160ms，顶栏和底栏显隐 200ms。 */
   --menu-open: 300ms;
   --menu-close: 200ms;
-  --popover-open: 160ms;
-  --popover-close: 120ms;
+  --popover-open: 220ms;
+  --popover-close: 160ms;
   --chrome-motion: 200ms;
   --ease-standard: cubic-bezier(0.2, 0, 0, 1);
   --ease-emphasized: cubic-bezier(0.16, 1, 0.3, 1);

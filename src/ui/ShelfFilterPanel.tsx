@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperti
 import { useDismissLayer } from "./useDismissLayer";
 import type { ShelfViewMode } from "./ShelfView";
 import { Segmented as SegmentedControl } from "./controls/Segmented";
-import { useExitPresence } from "./menuMotion";
+import { popoverCloseMs, useExitPresence } from "./menuMotion";
 import { useSheetDrag } from "./sheetDrag";
 import { useUiText, type Translate } from "./localization/UiLanguageProvider";
 import { localizeFacetOptions } from "./shelfFacetLabels";
@@ -239,7 +239,10 @@ export interface ShelfFilterPanelProps {
 export function ShelfFilterPanel(props: ShelfFilterPanelProps) {
   useDismissLayer(props.open && !props.warm, props.onClose);
   const { t, tn } = useUiText();
-  const { present, closing } = useExitPresence(props.open);
+  const { present, closing } = useExitPresence(
+    props.open,
+    props.presentation === "sheet" ? undefined : popoverCloseMs,
+  );
   const retainPrepared = Boolean(props.prepared && !props.warm);
   const [preparedWarmed, setPreparedWarmed] = useState(false);
   useEffect(() => {

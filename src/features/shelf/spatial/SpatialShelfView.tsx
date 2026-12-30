@@ -20,6 +20,14 @@ import {
 import { useSpatialInput } from "./useSpatialInput";
 import "./spatialShelf.css";
 
+interface SpatialEmptyOverlay {
+  readonly title: string;
+  readonly hint?: string;
+  readonly onClearQuery?: () => void;
+  readonly onClearFilters?: () => void;
+  readonly onResetStatus?: () => void;
+}
+
 interface SpatialShelfProps {
   entries: readonly ShelfEntry[];
   folderNameByBookId: ReadonlyMap<string, string>;
@@ -34,6 +42,7 @@ interface SpatialShelfProps {
   onRequestMenu(target: ShelfMenuTarget, opener: ShelfMenuOpener): void;
   onExitSpatial(): void;
   toolsHost?: HTMLElement | null;
+  emptyOverlay?: SpatialEmptyOverlay;
 }
 
 export default function SpatialShelfView(props: SpatialShelfProps) {
@@ -192,6 +201,25 @@ export default function SpatialShelfView(props: SpatialShelfProps) {
   return <div className="spatial-viewport"><div className="spatial-stage" ref={stage}>
     <canvas tabIndex={0} ref={canvas} aria-label={t("shelfMain.view.spatial")} {...input} />
     {toolsHost ? createPortal(tools, toolsHost) : tools}
+    {!books.length && props.emptyOverlay && (
+      <div className="spatial-empty-card spatial-surface" role="status">
+        <div className="spatial-empty-title">{props.emptyOverlay.title}</div>
+        {props.emptyOverlay.hint && <p className="spatial-empty-hint">{props.emptyOverlay.hint}</p>}
+        {(props.emptyOverlay.onClearQuery || props.emptyOverlay.onClearFilters || props.emptyOverlay.onResetStatus) && (
+          <div className="spatial-empty-actions">
+            {props.emptyOverlay.onClearQuery && (
+              <button type="button" onClick={props.emptyOverlay.onClearQuery}>{t("shelfMain.search.clearQuery")}</button>
+            )}
+            {props.emptyOverlay.onClearFilters && (
+              <button type="button" onClick={props.emptyOverlay.onClearFilters}>{t("shelfMain.filter.clear")}</button>
+            )}
+            {props.emptyOverlay.onResetStatus && (
+              <button type="button" onClick={props.emptyOverlay.onResetStatus}>{t("shelfMain.category.all")}</button>
+            )}
+          </div>
+        )}
+      </div>
+    )}
     {engine && stats && stats.totalRows > 1 && <ShelfRuler engine={engine} stats={stats} />}
     {stats?.building && stats.buildTotal > CONFIRM_SPLATS ? <div className="spatial-notice spatial-surface" role="status">
       {t("spatialShelf.building", { percent: Math.floor(stats.buildDone * 100 / stats.buildTotal) })}

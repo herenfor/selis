@@ -34,12 +34,13 @@
   flex-shrink: 0;
 }
 
-/* 桌面端 6 状态纯文本平铺轨（无胶囊外框，窄窗平滑横滑不换行） */
+/* 桌面端 6 状态纯文本平铺轨（无胶囊外框，对称内边距保证底线与文案绝对居中，负左外边距齐平左侧网格） */
 .shelf-capsule-tabs {
   position: relative;
   display: flex;
   align-items: center;
   gap: 2px;
+  margin-left: -10px;
   padding: 0 0 2px;
   border: 0;
   border-radius: 0;
@@ -48,7 +49,7 @@
   overflow-y: hidden;
   scrollbar-width: none;
   flex-wrap: nowrap;
-  max-width: 100%;
+  max-width: calc(100% + 10px);
 }
 
 .shelf-capsule-tabs::-webkit-scrollbar {
@@ -72,11 +73,14 @@
   cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
-  transition: color var(--motion-fast, 140ms) ease, background-color var(--motion-fast, 140ms) ease;
+  transition:
+    color var(--motion-fast, 140ms) var(--ease-standard),
+    background-color var(--motion-fast, 140ms) var(--ease-standard),
+    transform var(--ui-control-quick, 120ms) var(--ease-emphasized);
 }
 
-.shelf-capsule-tab:first-child {
-  padding-left: 2px;
+.shelf-capsule-tab:active:not(:disabled) {
+  transform: scale(0.97);
 }
 
 @media (hover: hover) {
@@ -157,7 +161,19 @@
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
-  transition: background-color var(--motion-fast, 140ms) ease, border-color var(--motion-fast, 140ms) ease, color var(--motion-fast, 140ms) ease;
+  transition:
+    background-color var(--motion-fast, 140ms) var(--ease-standard),
+    border-color var(--motion-fast, 140ms) var(--ease-standard),
+    color var(--motion-fast, 140ms) var(--ease-standard),
+    transform var(--ui-control-quick, 120ms) var(--ease-emphasized);
+}
+
+.shelf-folder-dropdown-btn:active:not(:disabled),
+.shelf-mobile-sort-btn:active:not(:disabled),
+.shelf-category-dropdown-btn:active:not(:disabled),
+.shelf-nav-rail-right .shelf-select-btn:active:not(:disabled),
+.shelf-nav-rail-right .shelf-filter-btn:active:not(:disabled) {
+  transform: scale(0.97);
 }
 
 .shelf-folder-dropdown-btn .shelf-svg-icon,
@@ -213,6 +229,11 @@
   font-size: var(--fs-caption);
   font-weight: 500;
   box-shadow: none;
+  transition:
+    background-color var(--motion-fast, 140ms) var(--ease-standard),
+    border-color var(--motion-fast, 140ms) var(--ease-standard),
+    color var(--motion-fast, 140ms) var(--ease-standard),
+    transform var(--ui-control-quick, 120ms) var(--ease-emphasized);
 }
 
 @media (hover: hover) {
@@ -251,6 +272,17 @@
   font-size: var(--fs-caption);
   font-weight: 500;
   white-space: nowrap;
+  transition:
+    background-color var(--motion-fast, 140ms) var(--ease-standard),
+    border-color var(--motion-fast, 140ms) var(--ease-standard),
+    color var(--motion-fast, 140ms) var(--ease-standard),
+    transform var(--ui-control-quick, 120ms) var(--ease-emphasized);
+}
+
+.shelf-nav-rail-right .shelf-filter-btn[aria-expanded="true"] {
+  background: var(--shelf-paper-active);
+  border-color: var(--shelf-paper-border);
+  color: var(--fg);
 }
 
 @media (hover: hover) {
@@ -293,7 +325,11 @@
   line-height: 1.2;
   white-space: nowrap;
   cursor: pointer;
-  transition: background-color var(--motion-fast, 140ms) ease, border-color var(--motion-fast, 140ms) ease, color var(--motion-fast, 140ms) ease;
+  transition:
+    background-color var(--motion-fast, 140ms) var(--ease-standard),
+    border-color var(--motion-fast, 140ms) var(--ease-standard),
+    color var(--motion-fast, 140ms) var(--ease-standard),
+    transform var(--ui-control-quick, 120ms) var(--ease-emphasized);
 }
 
 .shelf-category-dropdown-btn::after {

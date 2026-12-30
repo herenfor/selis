@@ -107,6 +107,8 @@ export function ShelfNavAndPathRail({ data, custom, busy, compact, entryCount, i
   const tablistRef = useRef<HTMLDivElement>(null);
   const indicatorRef = useRef<HTMLSpanElement>(null);
   const tabBtnRefs = useRef<Partial<Record<ShelfStatusTab, HTMLButtonElement | null>>>({});
+  const statusTabRef = useRef(statusTab);
+  statusTabRef.current = statusTab;
   const indicatorMountedRef = useRef(false);
   const [statusIndicator] = useState(createStatusIndicatorController);
 
@@ -139,17 +141,31 @@ export function ShelfNavAndPathRail({ data, custom, busy, compact, entryCount, i
     if (compact) return;
     const list = tablistRef.current;
     if (!list) return;
+    statusIndicator.warmup(indicatorRef.current);
+    let lastOuterWidth = Math.round(list.getBoundingClientRect().width);
     const resync = () => {
-      statusIndicator.animateTo(list, indicatorRef.current, tabBtnRefs.current[statusTab] ?? null, true);
+      lastOuterWidth = Math.round(list.getBoundingClientRect().width);
+      statusIndicator.animateTo(list, indicatorRef.current, tabBtnRefs.current[statusTabRef.current] ?? null, true);
     };
-    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(resync);
-    observer?.observe(list);
+    // Re-sync after spatial <-> 2D layout mode switches change capsule padding/border
+    // (including when lazy SpatialShelfView mounts .spatial-viewport), without cancelling
+    // tab-click glide animations on sub-pixel font-weight shifts.
+    const raf = typeof requestAnimationFrame === "function" ? requestAnimationFrame(resync) : 0;
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => {
+      const nextWidth = Math.round(list.getBoundingClientRect().width);
+      if (Math.abs(nextWidth - lastOuterWidth) < 2) return;
+      resync();
+    });
+    if (observer) {
+      try { observer.observe(list, { box: "border-box" }); } catch { observer.observe(list); }
+    }
     window.addEventListener("resize", resync, { passive: true });
     return () => {
+      if (raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);
       observer?.disconnect();
       window.removeEventListener("resize", resync);
     };
-  }, [compact, statusTab, statusIndicator]);
+  }, [compact, spatial, statusIndicator]);
 
   useEffect(() => {
     // Narrow bars scroll horizontally. Reveal the current folder after navigation and resize.

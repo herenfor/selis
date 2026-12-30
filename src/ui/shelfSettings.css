@@ -894,6 +894,7 @@
   color: var(--fg);
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.18), 0 3px 10px rgba(0, 0, 0, 0.06);
   overflow: hidden;
+  transform-origin: top right;
   will-change: transform, opacity;
   animation: var(--popover-enter);
 }
@@ -916,6 +917,7 @@
   border-radius: var(--r-xl) var(--r-xl) 0 0;
   border-bottom: 0;
   padding-bottom: var(--safe-bottom);
+  transform-origin: bottom center;
   animation: var(--sheet-enter);
 }
 

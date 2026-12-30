@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Segmented } from "../../../ui/controls/Segmented";
 import { Switch } from "../../../ui/controls/Switch";
 import { useUiText } from "../../../ui/localization/UiLanguageProvider";
+import { popoverCloseMs, useExitPresence } from "../../../ui/menuMotion";
 import { useDismissLayer } from "../../../ui/useDismissLayer";
 import {
   CONFIRM_SPLATS, DEFAULT_SPLATS, MIN_SPLATS, SPATIAL_SEASONS, SPLAT_PRESETS,
@@ -19,6 +20,7 @@ export function SpatialLab({ prefs, update, reset, build }: LabProps) {
   const { t } = useUiText();
   const host = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
+  const { present, closing } = useExitPresence(open, popoverCloseMs);
   const [draft, setDraft] = useState<number | null>(null);
   useDismissLayer(open, () => setOpen(false));
   useEffect(() => {
@@ -45,7 +47,7 @@ export function SpatialLab({ prefs, update, reset, build }: LabProps) {
         <circle cx="7" cy="6" r="2" /><circle cx="13" cy="14" r="2" />
       </svg>
     </button>
-    {open && <div className="spatial-popover spatial-surface" role="dialog" aria-label={title}>
+    {present && <div className={`spatial-popover spatial-surface${closing ? " is-closing" : ""}`} role="dialog" aria-label={title}>
       <header>
         <h2>{title}</h2>
         <button type="button" className="spatial-link" onClick={reset}>{t("spatialShelf.reset")}</button>

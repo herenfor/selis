@@ -9,7 +9,7 @@ export const STATUS_INDICATOR_SPRING: SpringParams = {
   stiffness: 380,
   damping: 26,
   mass: 1,
-  durationMs: 320,
+  durationMs: 280,
 };
 
 const DEFAULT_STATUS_INDICATOR_CURVE: readonly number[] = Object.freeze(
@@ -21,6 +21,7 @@ export function createStatusIndicatorController(): ElasticIndicatorController {
     axis: "x",
     spring: STATUS_INDICATOR_SPRING,
     curve: DEFAULT_STATUS_INDICATOR_CURVE,
+    insetPx: 8,
     stretchFactor: 0.22,
     maxStretchPx: 28,
     positiveTrailRatio: 0.35,

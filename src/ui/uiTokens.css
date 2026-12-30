@@ -104,8 +104,8 @@
   --dialog-to: 0.98;
   --popover-in: var(--popover-open);
   --popover-out: var(--popover-close);
-  --popover-from: 0.98;
-  --popover-travel: 4px;
+  --popover-from: 0.96;
+  --popover-travel: 6px;
   --sheet-in: var(--menu-open);
   --sheet-out: var(--menu-close);
   --toast-in: 200ms;

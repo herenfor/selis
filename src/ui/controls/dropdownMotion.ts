@@ -11,13 +11,13 @@ import "./dropdownMotion.css";
  * with zero `clip-path` (avoiding Android WebView `ClipPathPaintWorklet` stalls)
  * and zero corner-radius or hairline-border distortion at every frame.
  */
-export const DROPDOWN_OPEN_MS = 240;
+export const DROPDOWN_OPEN_MS = 220;
 export const DROPDOWN_OPEN_EASING = "cubic-bezier(0.2, 0.88, 0.22, 1)";
-export const DROPDOWN_CONTENT_OPEN_MS = 190;
-export const DROPDOWN_CONTENT_OPEN_DELAY_MS = 24;
-export const DROPDOWN_CLOSE_MS = 175;
+export const DROPDOWN_CONTENT_OPEN_MS = 175;
+export const DROPDOWN_CONTENT_OPEN_DELAY_MS = 20;
+export const DROPDOWN_CLOSE_MS = 160;
 export const DROPDOWN_CLOSE_EASING = "cubic-bezier(0.32, 0.02, 0.24, 1)";
-export const DROPDOWN_CONTENT_CLOSE_MS = 105;
+export const DROPDOWN_CONTENT_CLOSE_MS = 100;
 
 export function supportsDropdownMorph(): boolean {
   if (uiMotionReduced()) return false;

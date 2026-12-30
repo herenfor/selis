@@ -945,13 +945,13 @@ describe("animateStatusIndicator", () => {
 
     animateStatusIndicator(tablist, indicator, btn1);
     expect(anims).toHaveLength(0);
-    expect(indicator.style.transform).toBe("translate3d(10.00px, 0px, 0px) scaleX(48.000)");
+    expect(indicator.style.transform).toBe("translate3d(18.00px, 0px, 0px) scaleX(32.000)");
 
     animateStatusIndicator(tablist, indicator, btn2);
     expect(anims).toHaveLength(1);
     expect(anims[0].startTime).toBe(300);
     const widths = anims[0].frames.map((f) => parseTransformValues(String(f.transform)).sx);
-    expect(Math.max(...widths)).toBeGreaterThan(72);
+    expect(Math.max(...widths)).toBeGreaterThan(56);
 
     animateStatusIndicator(tablist, indicator, btn1);
     expect(anims[0].cancelled).toBe(true);

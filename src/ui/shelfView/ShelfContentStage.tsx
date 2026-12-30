@@ -334,7 +334,21 @@ export function ShelfContentStage({ shelf, data, custom, selection, provider, sh
       <ShelfEmptyState icon={<TagIcon />} title={t("shelf.tags.empty")} hint={t("shelf.tags.hint")}>
         <button className="shelf-empty-btn" type="button" onClick={() => grouping.change("folder")}>{t("shelfMain.folder.back")}</button>
       </ShelfEmptyState>
-    ) : !visible.length && (spatial || !visibleFolders.length) ? (
+    ) : spatial ? (
+      <Suspense fallback={<div className="shelf-empty" role="status">{t("shelfMain.library.loading")}</div>}>
+        <SpatialShelfView entries={visible} folderNameByBookId={data.folderNameByBookId} organization={organization}
+          provider={provider} theme={shelf.theme} blocked={blocked} canOrganize={canOrganize} onToggleFavorite={onToggleFavorite}
+          onOpen={onOpen} onOpenInNewTab={tabs && (id => { if (!tabs.full || tabs.openIds.has(id)) tabs.onOpenInNewTab(id); })}
+          onRequestMenu={requestMenu} onExitSpatial={exitSpatial} toolsHost={shelf.compact ? spatialToolsHost : null}
+          emptyOverlay={!visible.length ? {
+            title: query.trim() ? t("shelfMain.search.none") : t("shelfMain.filter.none"),
+            hint: query.trim() ? t("shelfMain.search.noneHint") : t("shelfMain.filter.noneHint"),
+            onClearQuery: query ? () => setQuery("") : undefined,
+            onClearFilters: narrowedByFilters ? clearShelfFilters : undefined,
+            onResetStatus: !narrowedByFilters && data.statusTab !== "all" ? () => data.setStatusTab("all") : undefined,
+          } : undefined} />
+      </Suspense>
+    ) : !visible.length && !visibleFolders.length ? (
       <ShelfEmptyState icon={<SearchIcon />} title={query.trim() ? t("shelfMain.search.none") : t("shelfMain.filter.none")}
         hint={query.trim() ? t("shelfMain.search.noneHint") : t("shelfMain.filter.noneHint")}>
         {(query || narrowedByFilters) && <div className="shelf-empty-actions">
@@ -342,13 +356,6 @@ export function ShelfContentStage({ shelf, data, custom, selection, provider, sh
           {narrowedByFilters && <button className="shelf-selection-cancel" type="button" onClick={clearShelfFilters}>{t("shelfMain.filter.clear")}</button>}
         </div>}
       </ShelfEmptyState>
-    ) : spatial ? (
-      <Suspense fallback={<div className="shelf-empty" role="status">{t("shelfMain.library.loading")}</div>}>
-        <SpatialShelfView entries={visible} folderNameByBookId={data.folderNameByBookId} organization={organization}
-          provider={provider} theme={shelf.theme} blocked={blocked} canOrganize={canOrganize} onToggleFavorite={onToggleFavorite}
-          onOpen={onOpen} onOpenInNewTab={tabs && (id => { if (!tabs.full || tabs.openIds.has(id)) tabs.onOpenInNewTab(id); })}
-          onRequestMenu={requestMenu} onExitSpatial={exitSpatial} toolsHost={shelf.compact ? spatialToolsHost : null} />
-      </Suspense>
     ) : list ? (
       <ShelfTableScroller>
         <table className="shelf-table">

@@ -13,7 +13,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
-export const POPOVER_CLOSE_MS = 120;
+export const POPOVER_CLOSE_MS = 160;
 export const DIALOG_CLOSE_MS = 160;
 export const SUBPAGE_CLOSE_MS = 180;
 export const PUSH_CLOSE_MS = 240;
@@ -25,7 +25,7 @@ function readCssDurationMs(name: string, fallback: number): number {
   return parseFloat(raw) * (raw.endsWith("ms") ? 1 : 1000);
 }
 
-/** 读取 `--popover-close`（默认 120ms，减弱动效自动收敛为 80ms / 0ms）。 */
+/** 读取 `--popover-close`（默认 160ms，减弱动效自动收敛为 80ms / 0ms）。 */
 export function popoverCloseMs(): number {
   return readCssDurationMs("--popover-close", POPOVER_CLOSE_MS);
 }

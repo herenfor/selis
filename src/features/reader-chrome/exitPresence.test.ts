@@ -10,7 +10,7 @@ describe("exitPresence (P1-04)", () => {
 
   it("读取默认 popover/dialog 退场时长并在退场期间保留数据快照", async () => {
     vi.useFakeTimers();
-    expect(popoverCloseMs()).toBe(120);
+    expect(popoverCloseMs()).toBe(160);
     expect(dialogCloseMs()).toBe(160);
     expect(subpageCloseMs()).toBe(180);
     expect(pushCloseMs()).toBe(240);
