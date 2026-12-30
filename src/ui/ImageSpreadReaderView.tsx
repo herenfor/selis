@@ -110,6 +110,15 @@ export const ImageSpreadReaderView = forwardRef<ReaderHandle, Props>(function Im
   const latest = useRef(props);
   latest.current = props;
   const active = () => latest.current.spineIndex === latest.current.spread.left ? leftHandle.current : rightHandle.current;
+  const getCurlSource = (): ReturnType<NonNullable<ReaderHandle["getCurlSource"]>> => {
+    const first = leftHandle.current?.getCurlSource?.();
+    if (!first || latest.current.spread.right === null) return first ?? null;
+    const second = rightHandle.current?.getCurlSource?.();
+    const layout = rightHandle.current?.spreadLeafLayout?.();
+    if (!second || !layout || layout === "pending") return null;
+    const shift = (first.progression === "rtl" ? -1 : 1) * layout.columnStep;
+    return { ...first, companion: { ...second, lane: 1, shift } };
+  };
   const spreadState = (state: ChapterState): ChapterState => {
     const p = latest.current;
     const last = p.spread.right ?? p.spread.left;
@@ -308,6 +317,8 @@ export const ImageSpreadReaderView = forwardRef<ReaderHandle, Props>(function Im
       [leftHandle.current, rightHandle.current].every((leaf) => leaf?.pageMotionIdle?.() ?? true),
     // 一组只有一屏：排好并显示就绪就能作为联动的任一侧。
     seamReady: () => readyRef.current,
+    getCurlSource,
+    takeCurlSheet: source => leftHandle.current?.takeCurlSheet?.(source ?? getCurlSource() ?? undefined) ?? null,
     screenBookmarks: (bookmarks) => {
       const leaves = [leftHandle.current, rightHandle.current];
       const pages = leaves.flatMap((leaf, lane) => (leaf?.screenBookmarks?.(bookmarks)?.pages ?? [])

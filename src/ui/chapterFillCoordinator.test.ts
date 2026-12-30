@@ -65,7 +65,7 @@ describe("ChapterFillCoordinator vertical seam support", () => {
       projection: null,
       active,
       spares: [spare],
-      slide: true,
+      motion: "slide",
       neighbor: (idx, dir) => idx + dir,
       onLeaves: () => {},
     });
@@ -84,11 +84,32 @@ describe("ChapterFillCoordinator vertical seam support", () => {
       projection: null,
       active,
       spares: [mismatched],
-      slide: true,
+      motion: "slide",
       neighbor: (idx, dir) => idx + dir,
       onLeaves: () => {},
     });
 
     expect(coord.beside(active, 1)).toBeNull();
+  });
+
+  it("enables joined spreads for slide and curl only, keeping flip/cover/none disabled", () => {
+    const active = makeSlot(0, { flowsVertically: false, pageProgression: "ltr" });
+    const makeCoord = (motion: "slide" | "curl" | "flip" | "cover" | "none") =>
+      new ChapterFillCoordinator({
+        book: makeBook(),
+        settings: active.renderSettings,
+        projection: null,
+        active,
+        spares: [],
+        motion,
+        neighbor: (idx, dir) => idx + dir,
+        onLeaves: () => {},
+      });
+
+    expect(makeCoord("slide").enabled).toBe(true);
+    expect(makeCoord("curl").enabled).toBe(true);
+    expect(makeCoord("flip").enabled).toBe(false);
+    expect(makeCoord("cover").enabled).toBe(false);
+    expect(makeCoord("none").enabled).toBe(false);
   });
 });

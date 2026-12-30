@@ -331,6 +331,7 @@ export const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
       get activeIframe() { return activeSlotRef.current?.iframe ?? null; },
       get surfaceBackground() { return visualPaint.cachedSurfaceBgRef.current; },
       takeActiveCurlSheet: () => activeSlotRef.current?.paginator?.takeChapterSeamSheet?.() ?? null,
+      getActiveCurlSource: () => activeSlotRef.current?.paginator?.getCurlSource?.() ?? null,
       isRetainedOutgoing: (iframe, index) =>
         spareSlotsRef.current.some(
           (slot) => slot.iframe === iframe && slot.spineIndex === index && slot.ready && slot.state.status === "ready",
@@ -397,7 +398,7 @@ export const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
         get spares() { return spareSlotsRef.current; },
         get settings() { return latestRenderSettingsRef.current; },
         get projection() { return textProjectionVersionRef.current; },
-        get slide() { return turnMotionRef.current === "slide" && !ribbons.leafSlotRef.current; },
+        get motion() { return ribbons.leafSlotRef.current ? "none" as const : turnMotionRef.current; },
         get kind() { return chapterFillKindRef.current; },
         get resolveKind() { return resolveChapterFillKindRef.current; },
         neighbor: (index, direction) => chapterNeighborRef.current?.(index, direction) ?? nextLinearIndex(book, index, direction),

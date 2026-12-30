@@ -2,6 +2,7 @@ import { nextLinearIndex, spineItemPath } from "../core/book";
 import type { Book } from "../core/types";
 import { ChapterFillIndex, chapterFillEntries } from "../render/chapterFill";
 import type { ChapterPaginator, ChapterState, RestoreReportTicket } from "../render/paginator";
+import type { TurnMotionMode } from "../render/paginator/nativeSnapAndMotion";
 import { sameRenderingSettings } from "../render/readerTheme";
 import type { ReaderSettings } from "../render/settings";
 import { canJoinChapters, chapterFillLayoutKey, joinCapable, type JoinLeaves } from "./chapterJoin";
@@ -35,7 +36,7 @@ interface FillHost {
   readonly projection: string | null;
   readonly active: PaginatorSlot | null;
   readonly spares: readonly PaginatorSlot[];
-  readonly slide: boolean;
+  readonly motion: TurnMotionMode;
   readonly kind?: (index: number) => "ordinary" | "isolated" | undefined;
   readonly resolveKind?: (index: number, signal: AbortSignal) => Promise<"ordinary" | "isolated">;
   neighbor(index: number, direction: TurnDirection): number;
@@ -65,10 +66,13 @@ export class ChapterFillCoordinator {
 
   constructor(private readonly host: FillHost) {}
 
+  get motion(): TurnMotionMode { return this.host.motion; }
+
   get enabled(): boolean {
-    const { settings, slide, book } = this.host;
-    return slide && settings.preloadNextChapter === true && settings.seamlessChapterTurn === true &&
-      settings.readingMode !== "scroll" && settings.columnsPerView === 2 && !book.fixedLayout;
+    const { settings, motion, book } = this.host;
+    return (motion === "slide" || motion === "curl") && settings.preloadNextChapter === true &&
+      settings.seamlessChapterTurn === true && settings.readingMode !== "scroll" &&
+      settings.columnsPerView === 2 && !book.fixedLayout;
   }
 
   index(): ChapterFillIndex | null {

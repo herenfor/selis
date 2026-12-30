@@ -458,7 +458,7 @@ export const ReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Rea
             {...routedProps}
             ref={stack.handleRefFor(layer.key)}
             idleGate={idleGate}
-            onChapterLeaves={seamTurnAnimation === "slide" ? onChapterLeaves : undefined}
+            onChapterLeaves={seamTurnPossible ? onChapterLeaves : undefined}
             onFlowProgression={main ? onFlowProgression : undefined}
             seamTargetEligible={seamTargetEligible}
             chapterFillKind={chapterFillKind}

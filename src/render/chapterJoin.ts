@@ -7,6 +7,25 @@
  */
 import type { PageProgression } from "./pagedDirection";
 
+export interface PageSource {
+  readonly viewer: HTMLElement;
+  readonly progression: PageProgression;
+  readonly offset: number;
+}
+
+/** A clipped second document, in reading order. Only isolated image pairs
+ * require a physical x shift; ordinary joins already have a leading column. */
+export interface CompanionLeaf extends PageSource {
+  readonly lane: 0 | 1;
+  readonly shift?: number;
+}
+
+export interface PageCompanion {
+  readonly element: HTMLElement;
+  readonly page: number;
+  readonly leaf?: CompanionLeaf;
+}
+
 /** Set to 1 once the host supports joined screens touching both chapter edges. */
 export const JOIN_MIN_LEAVES: number = 2;
 

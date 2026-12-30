@@ -10,6 +10,7 @@
  * 视觉阅读偏移 = 窗口 scrollLeft + MID 屏宽 − translateX。
  */
 import { expediteChapterHandoff } from "./chapterHandoffMotion";
+import type { PageCompanion } from "./chapterJoin";
 import type { InterruptResult, MotionSample, PageMotionDriver, SettlePlan, SettledKeyframeSample } from "./pageMotion";
 import { buildSettleMotionKeyframes } from "./pageMotion";
 import { pageAxisSign, readPageScroll, writePageScroll, type PageProgression } from "./pagedDirection";
@@ -38,8 +39,7 @@ export interface TransformMotionLayout {
  * 跟着本章内容一起移动的另一个元素（A13-2 章边拼接屏的另一章 iframe）：位置 origin 时
  * 停在原位，内容每前进 1px 它也同向移动 1px。只写它的 transform，不读它。
  */
-export interface MotionCompanion {
-  readonly element: HTMLElement;
+export interface MotionCompanion extends Omit<PageCompanion, "page"> {
   /** 与 offsets 同一坐标：本章停在这里时伴随元素恰好在原位。 */
   readonly origin: number;
 }

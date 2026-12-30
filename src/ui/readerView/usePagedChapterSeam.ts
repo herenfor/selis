@@ -296,6 +296,7 @@ export function createPagedChapterSeamController(ctx: PagedChapterSeamContext) {
         motion,
         surfaceBackground: ctx.cachedSurfaceBgRef.current,
         curlSheet,
+        laterSource: curlSheet?.setLaterSource ? (direction === 1 ? neighborPaginator : p).getCurlSource?.() : null,
         onSettled: (landed) => { if (seam) settleSeam(seam, landed); },
         onFault: (error, targetScreen) => {
           if (ctx.seamRef.current?.seam !== seam) return;

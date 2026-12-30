@@ -8,6 +8,7 @@ import { CoverPageMotion } from "../coverPageMotion";
 import { BookFlipPageMotion } from "../bookFlipPageMotion";
 import { CurlPageMotion, type ChapterSeamCurlSheet } from "../curlPageMotion";
 import type { CurlPageSource } from "../readerViewportSnapshot";
+import type { PageCompanion } from "../chapterJoin";
 import { MotionWindowIdleLease } from "../motionWindowIdleLease";
 import { chooseNativeSwipeOwner, planPagedStep, readSnapPosition } from "../nativeSnapPosition";
 import type { PagedStepPlan, SnapPosition } from "../nativeSnapPosition";
@@ -82,7 +83,7 @@ export interface NativeSnapAndMotionHost {
   pageMotionLivePage: number | null;
   pageMotionPendingChapter: MotionDirection | null;
   pageMotionChapterHandler: ((direction: MotionDirection) => void) | null;
-  motionCompanions: readonly { element: HTMLElement; page: number }[];
+  motionCompanions: readonly PageCompanion[];
 
   readPagedScroll(): number;
   writePagedScroll(value: number): void;
@@ -553,8 +554,8 @@ export function resolvedMotionCompanions(
   offsets: readonly number[],
 ): MotionCompanion[] {
   if (!offsets.length) return [];
-  return host.motionCompanions.map(({ element, page }) => ({
-    element,
+  return host.motionCompanions.map(({ page, ...companion }) => ({
+    ...companion,
     origin: offsets[Math.max(0, Math.min(offsets.length - 1, page))],
   }));
 }
@@ -572,7 +573,7 @@ export function positionCompanions(
 
 export function setMotionCompanions(
   host: NativeSnapAndMotionHost,
-  companions: readonly { element: HTMLElement; page: number }[],
+  companions: readonly PageCompanion[],
 ): void {
   host.motionCompanions = companions;
   const offsets = host.nativeSnapOffsets();
@@ -580,7 +581,7 @@ export function setMotionCompanions(
   const motion = host.pageMotion;
   if (motion) {
     motion.driver.setCompanions(resolved);
-    return;
+    if (!host.overlayMotion) return;
   }
   host.positionCompanions(resolved, host.readPagedScroll());
 }
@@ -654,7 +655,11 @@ export function ensurePageMotion(host: NativeSnapAndMotionHost): ActivePageMotio
   }
   const start = host.readPagedScroll();
   const writeRest = (position: number): void => {
-    if (!host.disposed && host.viewer === viewer) host.writePagedScroll(position);
+    if (host.disposed || host.viewer !== viewer) return;
+    host.writePagedScroll(position);
+    if (host.overlayMotion && host.motionCompanions?.length) {
+      host.positionCompanions(host.resolvedMotionCompanions(offsets), position);
+    }
   };
   const touchPaging = host.prefersTouchPaging();
   const OverlayDriver = host.overlayMotion === "curl" ? CurlPageMotion
@@ -805,13 +810,16 @@ export function endMotionContact(host: Pick<NativeSnapAndMotionHost, "pageMotion
 }
 
 export function getCurlSource(
-  host: Pick<NativeSnapAndMotionHost, "viewer" | "flowProgression" | "readPagedScroll">,
+  host: Pick<NativeSnapAndMotionHost, "viewer" | "flowProgression" | "readPagedScroll"> &
+    Partial<Pick<NativeSnapAndMotionHost, "motionCompanions" | "metrics">>,
 ): CurlPageSource | null {
   if (!host.viewer) return null;
+  const companion = host.motionCompanions?.find(item => item.page === host.metrics?.currentPage)?.leaf;
   return {
     viewer: host.viewer,
     progression: host.flowProgression,
     offset: host.readPagedScroll(),
+    companion,
   };
 }
 

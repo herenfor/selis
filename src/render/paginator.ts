@@ -1,6 +1,7 @@
 import { effectivePageProgression } from "./settings";
 import { canInsertLeadingColumn, canRetainLeadingColumn, chapterLeafLayout, LeadingColumnGap } from "./chapterFill";
 import type { ChapterLeafLayout } from "./chapterFill";
+import type { PageCompanion } from "./chapterJoin";
 import { axisClientRect as resolveAxisClientRect, axisContentOrigin as resolveAxisContentOrigin, contentClientOrigin as resolveContentClientOrigin, pageAxisSign, pageContentX, readPageScroll, setPagedFlowDirection } from "./pagedDirection";
 import type { PageProgression } from "./pagedDirection";
 import { createPercentageSpacingSession } from "./percentageSpacing";
@@ -549,7 +550,7 @@ export class ChapterPaginator {
   /** A13-2：本章只是拼接屏上露出半页的另一章时，书内链接一律交给宿主（不在本 iframe 里跳）。 */
   protected routeLinksToHost = false;
   /** A13-2：随本章内容移动的另一章 iframe（宿主在章边拼接屏附近设置）。 */
-  private motionCompanions: readonly { element: HTMLElement; page: number }[] = [];
+  private motionCompanions: readonly PageCompanion[] = [];
   /** P0-02：后台预载/预备层的空闲门控；前台可见章为 null。 */
   private backgroundIdleGate: InteractionIdleGate | null = null;
   private backgroundHandoff = false;
@@ -976,7 +977,7 @@ export class ChapterPaginator {
     endMotionContact(this as unknown as NativeSnapAndMotionHost);
   }
 
-  setMotionCompanions(companions: readonly { element: HTMLElement; page: number }[]): void {
+  setMotionCompanions(companions: readonly PageCompanion[]): void {
     setMotionCompanions(this as unknown as NativeSnapAndMotionHost, companions);
   }
 
@@ -1415,7 +1416,10 @@ export class ChapterPaginator {
         this.pagedSwipeCleanup?.();
         this.pagedSwipeCleanup = installPagedSwipe(doc, {
           mouseEdges: () => this.overlayMotion === "flip" || this.overlayMotion === "curl",
-          onPointerHint: (anchor, current) => this.setPointerHint(anchor, current),
+          onPointerHint: (anchor, current) => {
+            if (this.pagedSwipe?.onPointerHint) this.pagedSwipe.onPointerHint(anchor, current);
+            else this.setPointerHint(anchor, current);
+          },
           onNext: () => this.pagedSwipe?.onNext(),
           onPrev: () => this.pagedSwipe?.onPrev(),
           shouldIgnore: (event) => this.pagedSwipe?.shouldIgnore(event) ?? true,

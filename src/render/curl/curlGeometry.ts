@@ -8,6 +8,8 @@ export interface CurlState {
   height: number;
   progress: number;
   backColor: [number, number, number];
+  /** A spread has two real faces. The destination remains live under the mesh. */
+  spread?: { live: "earlier" | "later"; anchor: number; twist: number };
 }
 
 export const unit = (x: number) => Math.max(0, Math.min(1, x));
@@ -21,11 +23,22 @@ export function curlGeometry(
   height: number,
   rtl: boolean,
   backColor: CurlState["backColor"] = [1, 1, 1],
+  liveSpread?: "earlier" | "later",
 ): CurlState {
   const p = unit(progress);
   const anchor = unit(anchorY);
   const corner = Math.abs(2 * anchor - 1);
   const direction = rtl ? -1 : 1;
+  if (liveSpread) {
+    // The edge at the grabbed row follows x = 1-p (LTR), including through the
+    // spine. Other rows lag a little. Keep the page pinned along the entire hinge.
+    const twist = (0.18 * (anchor - 0.5) - 0.15 * Math.tanh(2 * deltaY)) * 4 * p * (1 - p);
+    return {
+      origin: { x: 0.5, y: anchor * height }, normal: { x: direction, y: 0 },
+      radius: 0, cone: 0, height, progress: p, backColor,
+      spread: { live: liveSpread, anchor, twist },
+    };
+  }
   const coneSign = anchor < 0.5 ? -1 : 1;
   const travel = 2 * p;
   // A horizontal pull still lifts the nearer corner first. Ease the tilt out

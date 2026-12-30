@@ -17,6 +17,8 @@ export interface PageCanvasSnapshotInput {
   readonly dpr: number;
   readonly maxPixels?: number;
   readonly paperColor?: string;
+  /** Paint only this reading-order lane, preserving the other document's pixels. */
+  readonly lane?: 0 | 1;
 }
 
 interface BoxRect {
@@ -1176,6 +1178,14 @@ export function rasterizePageToCanvas(
       ctx.scale(scaleX, scaleY);
     }
     ctx.globalAlpha = 1;
+
+    if (input.lane !== undefined) {
+      const left = (input.lane === 0) === (progression === "ltr");
+      const half = Math.round(size.width / 2) / scaleX;
+      ctx.beginPath();
+      ctx.rect(left ? 0 : half, 0, left ? half : surfaceWidth - half, surfaceHeight);
+      ctx.clip();
+    }
 
     // Fill the entire surface (including mobile top/bottom safe areas) with paper color.
     ctx.fillStyle = paper;

@@ -335,7 +335,7 @@ export function usePagedTurnAndGestures(opts: UsePagedTurnAndGesturesOptions) {
       }
       delete main.dataset.swipeFollow;
     }
-    if (opts.resolvedTurnAnimation() === "slide" && opts.joins.start(direction) && followJoin()) {
+    if (opts.isMotionTurn() && opts.joins.start(direction) && followJoin()) {
       opts.coldSwipeRef.current = null;
       props.onBoundarySwipePreview?.(null);
       return;
@@ -475,7 +475,9 @@ export function usePagedTurnAndGestures(opts: UsePagedTurnAndGesturesOptions) {
       return;
     }
     const active = opts.activeSlotRef.current;
-    const sharedEdge = !!active && opts.fills.candidate(active, dir) === targetIndex;
+    // Overlay modes use JoinedSpreads for a confirmed common screen. A mere
+    // candidate (e.g. an unmeasured short chapter) must not suppress the turn.
+    const sharedEdge = anim === "slide" && !!active && opts.fills.candidate(active, dir) === targetIndex;
     let curlSheet: ChapterSeamCurlSheet | null = null;
     if (anim === "curl" && !sharedEdge && dir === 1) {
       if (pendingCold && opts.readerContainerRef.current) {
@@ -644,7 +646,7 @@ export function usePagedTurnAndGestures(opts: UsePagedTurnAndGesturesOptions) {
         return;
       }
       if (!seamEntry.landed && seamEntry.seam.turn(++opts.motionInputIdRef.current, immediate) !== "beyond") return;
-      if (immediate === seamEntry.seam.direction) seamEntry.pending = immediate;
+      if (seamEntry.landed || immediate === seamEntry.seam.direction) seamEntry.pending = immediate;
       return;
     }
     const requestChapterTurn = (adjacent: number): void => {
@@ -724,7 +726,7 @@ export function usePagedTurnAndGestures(opts: UsePagedTurnAndGesturesOptions) {
             return mode === "flip" || mode === "curl";
           },
           onPointerHint: (anchor, current) => {
-            opts.paginatorRef.current?.setPointerHint?.(anchor, current);
+            opts.joins.setPointerHint(anchor, current);
             opts.seamRef.current?.seam.setPointerHint?.(anchor, current);
           },
           onNext: () => opts.turnPageRef.current(pageAxisSign(opts.progressionNow()), "ui"),

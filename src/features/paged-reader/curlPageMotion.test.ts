@@ -57,6 +57,7 @@ function fixture(
   }});
   // Exercise the real GL texture store, including its eviction and release paths.
   const gl = {
+    activeTexture: vi.fn(), TEXTURE0: 0, TEXTURE1: 1,
     viewport: vi.fn(), isContextLost: () => false, useProgram: vi.fn(),
     createTexture: vi.fn(() => ({})), bindTexture: vi.fn(), deleteTexture: vi.fn(),
     texParameteri: vi.fn(), texImage2D: vi.fn(), getError: vi.fn(() => 0), NO_ERROR: 0, OUT_OF_MEMORY: 0x0505,
@@ -464,23 +465,29 @@ describe("CurlPageMotion", () => {
     expect(f.leaf()).toBeNull();
   });
 
-  it("renders real WebGL2 3D curl on 2-column spreads when warm and falls back to 180 degree spine flip when cold", async () => {
+  it("keeps the native earlier spread bound while uploading the real later spread, even on a cold turn", async () => {
     const warmSpread = fixture(2);
+    enableMock2dCanvas(warmSpread.document);
     await warmSpread.warm();
     expect(warmSpread.snapshotProvider).toHaveBeenCalledOnce();
     warmSpread.driver.write(1200);
     expect(warmSpread.canvas()).not.toBeNull();
     expect(warmSpread.leaf()).toBeNull();
     expect(warmSpread.renderer.render.mock.calls.at(-1)![0].progress).toBeCloseTo(0.5);
+    expect(warmSpread.gl.activeTexture.mock.calls).toEqual([[1], [0]]);
+    expect(warmSpread.gl.createTexture).toHaveBeenCalledTimes(2);
     warmSpread.driver.dispose();
 
     const coldSpread = fixture(2, true);
+    enableMock2dCanvas(coldSpread.document);
     await coldSpread.warm();
     coldSpread.driver.write(1200);
-    expect(coldSpread.canvas()).toBeNull();
-    expect(coldSpread.leaf()?.style.transform).toBe("rotateY(-90deg)");
-    expect(coldSpread.document.querySelector("epub-flip-back")).not.toBeNull();
+    expect(coldSpread.canvas()).not.toBeNull();
+    expect(coldSpread.gl.createTexture).toHaveBeenCalledTimes(2);
+    expect(coldSpread.leaf()).toBeNull();
+    expect(coldSpread.renderer.render.mock.calls.at(-1)![0].spread?.live).toBe("later");
     coldSpread.driver.dispose();
+    expect(coldSpread.gl.deleteTexture).toHaveBeenCalledTimes(2);
   });
 
   it.each(["theme", "layout", "resize", "outer-scroll", "selectionchange", "highlight", "body", "annotation"])("rejects stale sheets on %s", async cause => {
@@ -551,7 +558,7 @@ describe("CurlPageMotion", () => {
     f.driver.dispose();
   });
 
-  it("keeps the live preview scroll but transfers on an actual paint change during an RTL drag", async () => {
+  it("defers paint invalidation while an RTL drag owns the texture, then discards the stale frame", async () => {
     const f = fixture(1, false, "rtl");
     await f.warm();
     f.driver.write(1100);
@@ -559,10 +566,13 @@ describe("CurlPageMotion", () => {
     expect(f.renderer.render.mock.calls.at(-1)![0].normal.x).toBeLessThan(0);
     expect(f.canvas()).not.toBeNull();
     f.driver.invalidateSnapshot();
-    expect(f.leaf()?.style.transform).toBe("rotateY(36deg)");
+    expect(f.leaf()).toBeNull();
+    expect(f.gl.deleteTexture).not.toHaveBeenCalled();
     expect(f.driver.read().position).toBe(1100);
     await f.warm();
     expect(f.snapshotProvider).toHaveBeenCalledOnce();
+    f.driver.settleTo(1600);
+    expect(f.gl.deleteTexture).toHaveBeenCalledOnce();
     f.driver.dispose();
   });
 

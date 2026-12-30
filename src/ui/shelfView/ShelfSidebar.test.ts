@@ -1620,4 +1620,25 @@ describe("useShelfDataProjection private folder tree isolation", () => {
       await dom.dispose();
     }
   });
+
+  it("disables overscroll stretch ('jelly') across shelf, sidebar, dropdown, and shelf dialog scroll containers", () => {
+    const files = [
+      "./shelfHeader.css",
+      "./shelfSidebar.css",
+      "./customShelfDialog.css",
+      "./shelfBookInfoDialog.css",
+      "../shelfSettings.css",
+      "../controls/dropdownMotion.css",
+      "../saveFileDialogs.css",
+      "../../features/shelf/spatial/spatialShelf.css",
+    ];
+    for (const rel of files) {
+      const css = readFileSync(new URL(rel, import.meta.url), "utf8");
+      expect(css, `${rel} must not use overscroll-behavior: contain`).not.toMatch(/overscroll-behavior(?:-x|-y)?:\s*contain\b/);
+    }
+    const headerCss = readFileSync(new URL("./shelfHeader.css", import.meta.url), "utf8");
+    expect(headerCss).toMatch(/\.shelf-main-column\s*>\s*\.shelf-view\s*\{[^}]*overscroll-behavior:\s*none;/);
+    const sidebarCss = readFileSync(new URL("./shelfSidebar.css", import.meta.url), "utf8");
+    expect(sidebarCss).toMatch(/\.shelf-sidebar-scroll\s*\{[^}]*overscroll-behavior:\s*none;/);
+  });
 });

@@ -384,6 +384,7 @@ export function usePresentationLayerSeam<TEpoch extends {
         touch: prefersCoarsePointer(),
         handoff: true,
         curlSheet,
+        laterSource: curlSheet?.setLaterSource ? (direction === 1 ? target : mainHandle)?.getCurlSource?.() : null,
         onSettled: (landed) => {
           const entry = layerSeam.current;
           if (!entry || entry.seam !== seam || currentEpoch.current !== epoch) return;

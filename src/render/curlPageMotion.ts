@@ -19,6 +19,8 @@ export type CurlPageMotionOptions = BookFlipPageMotionOptions & SnapshotOptions;
 
 export interface ChapterSeamCurlSheet {
   readonly sheet: WarmSheet;
+  /** Bind the other face once the later document is ready (possibly after a cold load). */
+  setLaterSource?(source: CurlPageSource): boolean;
   readonly pointer?: { readonly anchor: number; readonly current: number };
   setPointerListener?(listener: ((anchor: number, current: number) => void) | null): void;
   release(): void;
@@ -33,7 +35,7 @@ interface Turn extends WarmSheet {
   sheetIsOrigin: boolean;
 }
 
-interface CurlReleaseContext {
+export interface CurlReleaseContext {
   readonly pointer: { readonly anchor: number; readonly current: number } | undefined;
   readonly u: number;
   readonly leafFraction: number;
@@ -81,6 +83,20 @@ export function releaseCurlAnchorAndDelta(
   };
 }
 
+/** Progress always runs from the earlier spread to the later spread. Time
+ * reverses on a backward gesture, but texture order and the binding do not. */
+export function paintCurlFrame(
+  sheet: WarmSheet, progress: number, rtl: boolean, forward: boolean,
+  pointer: CurlReleaseContext["pointer"], release?: CurlReleaseContext,
+): void {
+  const { aspect, renderer, backColor, spread } = sheet;
+  const { anchor, dy } = releaseCurlAnchorAndDelta(
+    progress, aspect, release ? release.pointer : pointer, forward, release?.u ?? 0, release?.leafFraction ?? 0,
+  );
+  const live = spread ? (forward ? "later" : "earlier") : undefined;
+  renderer.render(curlGeometry(progress, anchor, dy, aspect, rtl, backColor, live));
+}
+
 interface CurlRun {
   frame: number;
   destination: number;
@@ -112,6 +128,7 @@ export class CurlPageMotion implements PageMotionSurfaceDriver {
   private fallback: BookFlipPageMotion | CoverPageMotion;
   private readonly snapshot?: ReaderViewportSnapshot;
   private turn?: Turn;
+  private companions: readonly MotionCompanion[] = [];
   private pointer?: { anchor: number; current: number };
   private run?: CurlRun;
   private releaseBusy: (() => void) | null = null;
@@ -171,13 +188,21 @@ export class CurlPageMotion implements PageMotionSurfaceDriver {
     if (this.disposed || this.turn || this.fallback.active || this.leasedSheet || !this.snapshot) {
       return null;
     }
-    const sheet = this.snapshot.takeWarmSheet(undefined, source);
-    if (!sheet) return null;
+    const sheet = this.snapshot.takeWarmSheet(undefined, source ?? this.joinedSource(this.options.read()));
+    if (!sheet) {
+      this.snapshot.settled();
+      return null;
+    }
     this.snapshot.setExternalHold(true);
     const lease: LeasedSheet = { canvas: sheet.canvas, released: false };
     this.leasedSheet = lease;
     return {
       sheet,
+      setLaterSource: this.options.columnsPerScreen >= 2 ? later => {
+        if (lease.released || !this.snapshot?.take(later.offset, later, "later")) return false;
+        sheet.spread = true;
+        return true;
+      } : undefined,
       pointer: this.pointer ? { ...this.pointer } : undefined,
       setPointerListener: (listener) => {
         if (!lease.released) lease.onPointerHint = listener ?? undefined;
@@ -205,6 +230,12 @@ export class CurlPageMotion implements PageMotionSurfaceDriver {
     return { kind: "held", sample: this.read() };
   }
 
+  private joinedSource(offset: number): CurlPageSource | undefined {
+    const companion = this.companions.find(c => Math.abs(c.origin - offset) <= 0.5)?.leaf;
+    const { viewer, progression } = this.options;
+    return companion && { viewer, progression, offset, companion };
+  }
+
   private begin(destination: number): Turn | undefined {
     if (this.turn || this.fallback.active || this.leasedSheet || !this.snapshot) return this.turn;
     const { offsets, iframe } = this.options;
@@ -216,12 +247,17 @@ export class CurlPageMotion implements PageMotionSurfaceDriver {
     const { forward, bookRtl } = bookTurn(origin, target, this.options.progression);
     // Physical book invariant: always curl the earlier page in reading order.
     const sheetOffset = forward ? origin : target;
-    const sheet = this.snapshot.take(sheetOffset);
+    const sheet = this.snapshot.take(sheetOffset, this.joinedSource(sheetOffset));
     if (!sheet) return;
+    if (this.options.columnsPerScreen >= 2) {
+      const later = forward ? target : origin;
+      if (!this.snapshot.take(later, this.joinedSource(later), "later")) return;
+      sheet.spread = true;
+    }
     if (!mountCurlCanvas(sheet, iframe)) return;
     const sheetIsOrigin = forward;
     const turn = this.turn = { ...sheet, origin, target, held: origin, forward, bookRtl, sheetIsOrigin };
-    if (sheetIsOrigin) {
+    if (sheet.spread || sheetIsOrigin) {
       this.options.preview(target);
     } else if (Math.abs(current - origin) > 1) {
       this.options.preview(origin);
@@ -233,31 +269,9 @@ export class CurlPageMotion implements PageMotionSurfaceDriver {
     const span = turn.target - turn.origin;
     const p = unit((position - turn.origin) / span);
     const curlP = turn.sheetIsOrigin ? p : 1 - p;
-    const curlRtl = turn.bookRtl;
-    let anchor: number;
-    let dy: number;
-    if (releaseCtx) {
-      const release = releaseCurlAnchorAndDelta(
-        curlP,
-        turn.aspect,
-        releaseCtx.pointer,
-        turn.sheetIsOrigin,
-        releaseCtx.u,
-        releaseCtx.leafFraction,
-      );
-      anchor = release.anchor;
-      dy = release.dy;
-    } else if (this.pointer) {
-      anchor = this.pointer.anchor;
-      dy = (turn.sheetIsOrigin ? 1 : -1) * (this.pointer.current - anchor) * turn.aspect;
-    } else {
-      const tap = tapCurlAnchorAndDelta(curlP, turn.aspect);
-      anchor = tap.anchor;
-      dy = tap.dy;
-    }
     turn.held = turn.origin + p * span;
     try {
-      turn.renderer.render(curlGeometry(curlP, anchor, dy, turn.aspect, curlRtl, turn.backColor));
+      paintCurlFrame(turn, curlP, turn.bookRtl, turn.forward, this.pointer, releaseCtx);
     } catch { this.transfer(); }
   }
 
@@ -279,7 +293,7 @@ export class CurlPageMotion implements PageMotionSurfaceDriver {
     const run = this.run;
     this.interrupt();
     this.detach();
-    if (turn.sheetIsOrigin) this.options.preview(turn.origin);
+    if (turn.sheetIsOrigin || turn.spread) this.options.preview(turn.origin);
     this.prepareFallback();
     this.fallback.write(turn.held);
     if (run) {
@@ -443,7 +457,10 @@ export class CurlPageMotion implements PageMotionSurfaceDriver {
       : 0;
     run.deadline = now + realRemaining + afterLeaf;
   }
-  setCompanions(_companions: readonly MotionCompanion[]): void { /* slide windows only */ }
+  setCompanions(companions: readonly MotionCompanion[]): void {
+    this.companions = companions;
+    this.fallback.setCompanions(companions);
+  }
   holdSettledAt(position: number): void { this.settleTo(position); }
   settleTo(position: number): void {
     if (this.disposed) return;

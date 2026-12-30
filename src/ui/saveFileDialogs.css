@@ -54,7 +54,7 @@
 .save-file-import-preview .save-file-dialog-body {
   min-height: 0;
   overflow-y: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior: none;
 }
 
 .save-file-missing-books {

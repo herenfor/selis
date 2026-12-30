@@ -1,6 +1,7 @@
 import type { Book } from "../core/types";
 import type { InteractionIdleGate } from "../features/reader-runtime/interactionIdleGate";
 import type { ChapterSeamCurlSheet } from "../render/curlPageMotion";
+import type { CurlPageSource } from "../render/readerViewportSnapshot";
 import type { OverlayMotion } from "../render/settings";
 import { ChapterSeam } from "./chapterSeam";
 import type { LiveReaderFrameName, TurnDirection } from "./readerFramePresentation";
@@ -16,6 +17,7 @@ interface ChapterTurnHost {
   readonly activeIframe?: HTMLIFrameElement | null;
   readonly surfaceBackground?: string | null;
   takeActiveCurlSheet?: () => ChapterSeamCurlSheet | null;
+  getActiveCurlSource?: () => CurlPageSource | null;
   isRetainedOutgoing?(iframe: HTMLIFrameElement, spineIndex: number): boolean;
   onRetainedOutgoingChange?(iframe: HTMLIFrameElement | null): void;
   readonly gate: InteractionIdleGate;
@@ -33,6 +35,7 @@ interface ChapterEntry {
   outgoingIframe?: HTMLIFrameElement | null;
   outgoingSpineIndex?: number | null;
   curlSheet?: ChapterSeamCurlSheet | null;
+  outgoingSource?: CurlPageSource | null;
 }
 
 interface ActiveOverlayReveal {
@@ -47,6 +50,7 @@ interface PendingOverlayReveal {
   readonly outgoing: HTMLIFrameElement;
   readonly outgoingSpineIndex: number;
   readonly curlSheet: ChapterSeamCurlSheet | null;
+  readonly outgoingSource?: CurlPageSource | null;
 }
 
 export function resetSwipeStyles(main: HTMLElement): void {
@@ -126,6 +130,9 @@ export class ChapterTurn {
     // incoming chapter is display-ready, including cold swipe commits, instead of
     // degrading to slide/fade exit into a blank screen.
     if (entry.overlay) {
+      if (entry.overlay === "curl" && entry.direction === -1) {
+        this.entry.outgoingSource = this.host.getActiveCurlSource?.();
+      }
       if (swipe) resetSwipeStyles(main);
       this.syncRetainedOutgoing();
       return;
@@ -178,6 +185,7 @@ export class ChapterTurn {
         outgoing,
         outgoingSpineIndex,
         curlSheet: entry.curlSheet ?? null,
+        outgoingSource: entry.outgoingSource,
       };
       if (this.host.activeFrame && this.host.stage && this.host.stage.activeFrame !== this.host.activeFrame) {
         this.pendingOverlay = pending;
@@ -244,6 +252,8 @@ export class ChapterTurn {
         motion: overlay,
         surfaceBackground: this.host.surfaceBackground ?? null,
         curlSheet: resolvedCurlSheet,
+        laterSource: resolvedCurlSheet?.setLaterSource
+          ? (direction === 1 ? this.host.getActiveCurlSource?.() : pending.outgoingSource) : null,
         onSettled: () => {
           if (this.overlayReveal?.seam === seam) this.clear();
         },

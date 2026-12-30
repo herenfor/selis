@@ -21,18 +21,18 @@ import {
   type PageMotionDriver,
   type SettlePlan,
 } from "../render/pageMotion";
-import { curlGeometry, unit } from "../render/curl/curlGeometry";
+import { unit } from "../render/curl/curlGeometry";
 import {
   CURL_DRAG_BEZIER,
   CURL_DRAG_MIN_MS,
   CURL_EXPEDITE_TAIL_MS,
   CURL_TAP_BEZIER,
   CURL_TAP_MIN_MS,
-  releaseCurlAnchorAndDelta,
-  tapCurlAnchorAndDelta,
+  paintCurlFrame,
+  type CurlReleaseContext,
   type ChapterSeamCurlSheet,
 } from "../render/curlPageMotion";
-import { mountCurlCanvas } from "../render/readerViewportSnapshot";
+import { mountCurlCanvas, type CurlPageSource } from "../render/readerViewportSnapshot";
 import { evaluateCubicBezier } from "../render/gesturePhysics";
 import { pageAxisSign, type PageProgression } from "../render/pagedDirection";
 import { expediteChapterHandoff } from "../render/chapterHandoffMotion";
@@ -70,12 +70,6 @@ export type SeamMotion = "slide" | OverlayMotion;
  * 在合成层滑出（不再使用全屏动态 `filter: brightness()`，避免每帧重算整屏滤镜）；
  * 位置仍是同一阅读偏移，拖动/中断/落定不变。
  */
-interface SeamCurlReleaseContext {
-  readonly pointer: { readonly anchor: number; readonly current: number } | undefined;
-  readonly u: number;
-  readonly leafFraction: number;
-}
-
 interface SeamCurlRun {
   frame: number;
   from: number;
@@ -199,11 +193,13 @@ export class ChapterSeamDriver implements PageMotionDriver {
         else node.style.removeProperty(prop);
       });
     };
-    save(earlier, "visibility");
-    save(earlier, "opacity");
-    save(earlier, "z-index");
-    save(later, "visibility");
-    save(later, "z-index");
+    const backwardSpread = curl.sheet.spread && this.origin === 1;
+    const live = backwardSpread ? earlier : later;
+    const covered = backwardSpread ? later : earlier;
+    save(covered, "visibility");
+    save(covered, "opacity");
+    save(live, "visibility");
+    save(live, "z-index");
     if (curl.pointer) this.pointer = { ...curl.pointer };
     curl.setPointerListener?.((anchor, current) => this.setPointerHint(anchor, current));
     if (!mountCurlCanvas(curl.sheet, anchorEl)) {
@@ -213,10 +209,10 @@ export class ChapterSeamDriver implements PageMotionDriver {
       curl.release();
       return false;
     }
-    later.style.setProperty("visibility", "visible", "important");
-    later.style.setProperty("z-index", "1");
-    earlier.style.setProperty("visibility", "hidden", "important");
-    earlier.style.setProperty("opacity", "0", "important");
+    live.style.setProperty("visibility", "visible", "important");
+    live.style.setProperty("z-index", "1");
+    covered.style.setProperty("visibility", "hidden", "important");
+    covered.style.setProperty("opacity", "0", "important");
     try {
       this.renderCurlFrame(initialPosition);
       return true;
@@ -230,38 +226,14 @@ export class ChapterSeamDriver implements PageMotionDriver {
     }
   }
 
-  private renderCurlFrame(position: number, releaseCtx?: SeamCurlReleaseContext): void {
+  private renderCurlFrame(position: number, releaseCtx?: CurlReleaseContext): void {
     const curl = this.curlSheet;
     if (!curl) return;
     const curlP = unit(position / Math.max(1, this.width));
-    const curlRtl = this.sign < 0;
-    const sheetIsOrigin = this.origin === 0;
-    const { aspect, backColor, renderer } = curl.sheet;
-    let anchor: number;
-    let dy: number;
-    if (releaseCtx) {
-      const released = releaseCurlAnchorAndDelta(
-        curlP,
-        aspect,
-        releaseCtx.pointer,
-        sheetIsOrigin,
-        releaseCtx.u,
-        releaseCtx.leafFraction,
-      );
-      anchor = released.anchor;
-      dy = released.dy;
-    } else if (this.pointer) {
-      anchor = this.pointer.anchor;
-      dy = (sheetIsOrigin ? 1 : -1) * (this.pointer.current - anchor) * aspect;
-    } else {
-      const tap = tapCurlAnchorAndDelta(curlP, aspect);
-      anchor = tap.anchor;
-      dy = tap.dy;
-    }
-    renderer.render(curlGeometry(curlP, anchor, dy, aspect, curlRtl, backColor));
+    paintCurlFrame(curl.sheet, curlP, this.sign < 0, this.origin === 0, this.pointer, releaseCtx);
   }
 
-  private paintCurl(position: number, releaseCtx?: SeamCurlReleaseContext): boolean {
+  private paintCurl(position: number, releaseCtx?: CurlReleaseContext): boolean {
     try {
       this.renderCurlFrame(position, releaseCtx);
       return true;
@@ -617,8 +589,9 @@ export interface ChapterSeamOptions {
   motion?: SeamMotion;
   /** 宿主已缓存的纸面底色（覆盖模式跳过首帧 getComputedStyle）。 */
   surfaceBackground?: string | null;
-  /** Optional warmed WebGL2 sheet for outgoing page when motion === "curl". */
+  /** In reading order, even on backward turns. */
   curlSheet?: ChapterSeamCurlSheet | null;
+  laterSource?: CurlPageSource | null;
   /** 落定：landed=true 停在别的屏（见 settledScreen），false 回到当前章。 */
   onSettled(landed: boolean): void;
   onFault(error: unknown, targetScreen: number | null): void;
@@ -654,8 +627,13 @@ export class ChapterSeam {
     if (this.currentPage < 0 || !screens.includes(options.neighbor)) throw new Error("seam track lacks its own screens");
     this.screenCount = screens.length;
     const start = this.currentPage * width;
+    let curlSheet = options.curlSheet ?? null;
+    if (curlSheet?.setLaterSource && (!options.laterSource || !curlSheet.setLaterSource(options.laterSource))) {
+      curlSheet.release();
+      curlSheet = null;
+    }
     this.driver = new ChapterSeamDriver(screens, width, options.progression, start, (error) => this.fault(error),
-      motion, this.currentPage, options.surfaceBackground ?? null, options.curlSheet ?? null);
+      motion, this.currentPage, options.surfaceBackground ?? null, curlSheet);
     this.session = new PageMotionSession(
       this.driver,
       screens.map((_, index) => index * width),
@@ -666,8 +644,9 @@ export class ChapterSeam {
         const plan = options.touch ? settlePlan(distance, velocity, width) : desktopSettlePlan(distance, width);
         // An over-budget settle falls back to the existing cubic; shortening
         // a sampled curve itself would leave its final keyframe short of the target.
-        if (plan.durationMs > MAX_SETTLE_MS || (options.handoff && !options.touch && plan.durationMs > HANDOFF_SETTLE_MS)) {
-          return { ...desktopSettlePlan(distance, width), durationMs: options.handoff && !options.touch ? HANDOFF_SETTLE_MS : MAX_SETTLE_MS };
+        const shortHandoff = options.handoff && !options.touch && !this.driver.usesWebGLCurl;
+        if (plan.durationMs > MAX_SETTLE_MS || (shortHandoff && plan.durationMs > HANDOFF_SETTLE_MS)) {
+          return { ...desktopSettlePlan(distance, width), durationMs: shortHandoff ? HANDOFF_SETTLE_MS : MAX_SETTLE_MS };
         }
         return plan;
       },

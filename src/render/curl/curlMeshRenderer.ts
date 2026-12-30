@@ -6,8 +6,29 @@ const vertex = `${header}
 out vec2 source;
 out float angle;
 out float vRadius;
+// Integrate a unit-length strip whose tangent rotates linearly through 2b.
+// Solve its mean angle from the desired tip x, rather than rotating a board
+// at a constant angular speed. The bind and the fingertip are exact constraints.
+float sinc(float x) { return abs(x) < .0001 ? 1. : sin(x) / x; }
+void bookVertex(vec2 uv) {
+  float u = normal.x > 0. ? uv.x : 1. - uv.x;
+  float p = rowProgress(uv.y);
+  float b = (1.04 + .20 * abs(uv.y - spread.y)) * sin(PI * p);
+  float mean = acos(clamp((1. - 2. * p) / sinc(b), -1., 1.));
+  float phi = mean + b * (u - 1.);
+  float chord = u * sinc(b * u);
+  float x = normal.x * chord * cos(phi);
+  float z = chord * sin(phi);
+  float w = 1. - .12 * z;
+  // Keep the projected tip at the pointer even with perspective lift.
+  gl_Position = vec4(x * (1. - .12 * u * z), (1. - 2. * uv.y) * (1. - .08 * z), 0., w);
+  source = vec2(.5 + .5 * normal.x * u, uv.y);
+  angle = mean + b * (2. * u - 1.);
+  vRadius = 0.;
+}
 void main() {
   vec2 uv = vec2(gl_VertexID % ${columns + 1}, gl_VertexID / ${columns + 1}) / vec2(${columns}.,${rows}.);
+  if (spread.x != 0.) { bookVertex(uv); return; }
   source = uv * vec2(1., height);
   float d = dot(source - origin, normal);
   vec2 tangent = vec2(-normal.y, normal.x);
@@ -30,11 +51,14 @@ in vec2 source;
 in float angle;
 in float vRadius;
 ${lighting}
-void main() { color = paper(source, angle, vRadius, !gl_FrontFacing); }`;
+void main() {
+  color = spread.x == 0. ? paper(source, angle, vRadius, !gl_FrontFacing)
+                         : bookPaper(source, angle, !gl_FrontFacing);
+}`;
 const shade = `${header}
 in vec2 page;
 ${lighting}
-void main() { color = shadow(page); }`;
+void main() { color = spread.x == 0. ? shadow(page) : bookBase(page / vec2(1., height)); }`;
 
 export class CurlMeshRenderer extends CurlGL {
   private readonly use: (state: CurlState) => void;

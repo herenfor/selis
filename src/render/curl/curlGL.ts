@@ -7,7 +7,9 @@ export const header = `#version 300 es
 precision highp float;
 uniform vec2 origin, normal;
 uniform float radius, cone, height, progress;
+uniform vec3 spread; // live side (-1 earlier, +1 later, 0 single), anchor, twist
 const float PI = 3.14159265;
+float rowProgress(float y) { return clamp(progress + spread.z * (y - spread.y), 0., 1.); }
 `;
 export const triangle = `${header}
 out vec2 page;
@@ -18,8 +20,33 @@ void main() {
 }`;
 export const lighting = `
 uniform sampler2D sheet;
+uniform sampler2D later;
 uniform vec3 backColor;
 out vec4 color;
+// Behind a turning leaf, the earlier leading page and later trailing page
+// never move. Draw just the stationary origin half over the live destination.
+vec4 bookBase(vec2 uv) {
+  float x = normal.x * (2. * uv.x - 1.);
+  float p = rowProgress(uv.y);
+  float lift = sin(PI * p);
+  float crease = .19 * exp(-abs(x) * 37.);
+  float edge = 1. - 2. * p;
+  float penumbra = .22 * exp(-abs(x - edge) / (.024 + .25 * lift));
+  float shade = lift * (crease + penumbra);
+  if (x * spread.x > 0.) return vec4(0., 0., 0., shade);
+  vec3 ink = x < 0. ? texture(sheet, uv).rgb : texture(later, uv).rgb;
+  return vec4(ink * (1. - shade), 1.);
+}
+vec4 bookPaper(vec2 uv, float angle, bool reverse) {
+  // The back is printed in its final orientation. Reverse the material UV,
+  // not the glyphs. Neither face is a tinted copy of the other.
+  vec3 ink = reverse ? texture(later, vec2(1. - uv.x, uv.y)).rgb : texture(sheet, uv).rgb;
+  float lift = sin(PI * progress);
+  float crease = .19 * exp(-abs(2. * uv.x - 1.) * 37.);
+  float shade = .26 * sin(angle) + crease;
+  float shoulder = pow(max(0., cos(angle - (reverse ? 2.12 : .98))), 14.);
+  return vec4(ink * (1. - lift * shade) + lift * shoulder * (.025 + .105 * backColor), 1.);
+}
 float localRadius(vec2 p) {
   if (radius <= 0.0) return 0.0;
   vec2 tangent = vec2(-normal.y, normal.x);
@@ -78,7 +105,7 @@ vec4 paper(vec2 source, float angle, float r, bool reverse) {
 export abstract class CurlGL implements CurlRenderer {
   protected readonly gl: WebGL2RenderingContext;
   private readonly textures = new Map<string, WebGLTexture>();
-  private transientTexture: WebGLTexture | null = null;
+  private readonly transient = new Map<"earlier" | "later", WebGLTexture>();
   private readonly programs: WebGLProgram[] = [];
 
   constructor(private readonly canvas: HTMLCanvasElement) {
@@ -119,6 +146,7 @@ export abstract class CurlGL implements CurlRenderer {
     this.programs.push(program);
     const uniform = (name: string) => gl.getUniformLocation(program, name);
     const origin = uniform("origin"), normal = uniform("normal"), radius = uniform("radius");
+    const spread = uniform("spread"), later = uniform("later");
     const cone = uniform("cone"), height = uniform("height"), progress = uniform("progress"), backColor = uniform("backColor");
     return (s: CurlState) => {
       gl.useProgram(program);
@@ -129,6 +157,9 @@ export abstract class CurlGL implements CurlRenderer {
       gl.uniform1f(height, s.height);
       gl.uniform1f(progress, s.progress);
       gl.uniform3fv(backColor, s.backColor);
+      const book = s.spread;
+      gl.uniform3fv(spread, book ? [book.live === "earlier" ? -1 : 1, book.anchor, book.twist] : [0, 0, 0]);
+      if (book) gl.uniform1i(later, 1);
     };
   }
 
@@ -155,21 +186,16 @@ export abstract class CurlGL implements CurlRenderer {
   clearPageTextures(): void {
     for (const texture of this.textures.values()) this.gl.deleteTexture(texture);
     this.textures.clear();
-    if (this.transientTexture) {
-      this.gl.deleteTexture(this.transientTexture);
-      this.transientTexture = null;
-    }
+    for (const texture of this.transient.values()) this.gl.deleteTexture(texture);
+    this.transient.clear();
   }
 
-  setTransientPageTexture(page: HTMLCanvasElement | ImageBitmap): boolean {
+  setTransientPageTexture(page: HTMLCanvasElement | ImageBitmap, face: "earlier" | "later" = "earlier"): boolean {
     const gl = this.gl;
     if (gl.isContextLost()) return false;
-    let texture = this.transientTexture;
-    if (!texture) {
-      texture = gl.createTexture();
-      if (!texture) return false;
-      this.transientTexture = texture;
-    }
+    const texture = this.transient.get(face) ?? gl.createTexture();
+    if (!texture) return false;
+    if (face === "later") gl.activeTexture(gl.TEXTURE1);
     try {
       gl.bindTexture(gl.TEXTURE_2D, texture);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
@@ -177,17 +203,17 @@ export abstract class CurlGL implements CurlRenderer {
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, page);
-      if (gl.isContextLost() || gl.getError() !== gl.NO_ERROR) {
-        gl.deleteTexture(texture);
-        this.transientTexture = null;
-        return false;
+      if (!gl.isContextLost() && gl.getError() === gl.NO_ERROR) {
+        this.transient.set(face, texture);
+        return true;
       }
-    } catch {
-      gl.deleteTexture(texture);
-      this.transientTexture = null;
-      return false;
+    } catch { /* Invalid or cross-origin canvas. */ }
+    finally {
+      if (face === "later") gl.activeTexture(gl.TEXTURE0);
     }
-    return true;
+    gl.deleteTexture(texture);
+    this.transient.delete(face);
+    return false;
   }
 
   setPageTexture(page: HTMLCanvasElement | ImageBitmap, key: string): boolean {

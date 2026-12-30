@@ -4,8 +4,9 @@ import { DEFAULT_MAX_PIXELS } from "./curl/curlGeometry";
 import { CurlMeshRenderer } from "./curl/curlMeshRenderer";
 import { rasterizePageToCanvas } from "./curl/pageCanvasSnapshot";
 import type { CurlRenderer } from "./curl/types";
+import type { CompanionLeaf, PageSource } from "./chapterJoin";
 import { readSnapPosition } from "./nativeSnapPosition";
-import type { PageProgression } from "./pagedDirection";
+import { pageAxisSign, type PageProgression } from "./pagedDirection";
 import { paperBackground, reversePaperColor } from "./pageOverlay";
 
 interface ViewportRect extends Pick<DOMRect, "left" | "top" | "width" | "height"> {
@@ -35,10 +36,8 @@ interface Viewport {
 interface SnapshotMeta { id: string; url: string; width: number; height: number; mime: string }
 export type SnapshotProvider = (viewport: Viewport, signal: AbortSignal) => Promise<ImageBitmap>;
 
-export interface CurlPageSource {
-  readonly viewer: HTMLElement;
-  readonly progression: PageProgression;
-  readonly offset: number;
+export interface CurlPageSource extends PageSource {
+  readonly companion?: CompanionLeaf;
 }
 
 export interface CurlFullBleedMount {
@@ -123,6 +122,8 @@ export interface WarmSheet {
   aspect: number;
   backColor: [number, number, number];
   fullBleed?: CurlFullBleedMount;
+  /** Dimensions and UVs remain those of the full viewport, not one leaf. */
+  spread?: boolean;
 }
 
 export function mountCurlCanvas(sheet: WarmSheet, anchorEl: HTMLElement): boolean {
@@ -257,7 +258,10 @@ export class ReaderViewportSnapshot {
     const swipeOffset = parseFloat(
       iframe.closest?.<HTMLElement>(".reader")?.style.getPropertyValue("--reader-swipe-offset") ?? "",
     ) || 0;
-    const rawRestLeft = box.left - swipeOffset;
+    // A prewarmed or clipped companion can still be translated offscreen. DOM
+    // rasterization is in iframe coordinates, not the compositor's coordinates.
+    const rawRestLeft = allowBlocked && (iframe.dataset.joinCompanion || iframe.dataset.seamPrewarm)
+      ? iframe.offsetLeft : box.left - swipeOffset;
     const restLeft = Math.abs(rawRestLeft) < 1e-3 ? 0 : rawRestLeft;
     const { top, width, height } = box;
     const win = doc.defaultView;
@@ -391,7 +395,9 @@ export class ReaderViewportSnapshot {
     this.scope = undefined;
     this.pending?.abort();
     this.retry = 0;
-    if (this.externalHold) {
+    // A page already in flight owns immutable textures. Preload, font and
+    // filter notifications must not delete them mid-frame or change drivers.
+    if (this.externalHold || (this.moving && !this.lost)) {
       this.pendingInvalidate = true;
       return;
     }
@@ -530,18 +536,18 @@ export class ReaderViewportSnapshot {
     if (sourceOverride) return this.take(offset ?? sourceOverride.offset, sourceOverride);
     if (offset !== undefined) return this.take(offset);
     const snap = readSnapPosition(this.options.offsets, this.options.read());
-    if (!snap?.aligned) return;
+    if (!snap) return;
     return this.take(snap.snapLeft);
   }
 
-  take(offset: number, sourceOverride?: CurlPageSource): WarmSheet | undefined {
-    this.pause();
+  take(offset: number, sourceOverride?: CurlPageSource, face: "earlier" | "later" = "earlier"): WarmSheet | undefined {
     // A setting and a turn may arrive in the same task, before the observer fires.
     if (this.hasRelevantMutation(this.observer?.takeRecords() ?? [])) this.invalidate();
+    this.pause();
     if (this.disabled || this.lost || this.photoBackground) return;
 
     // 1. Fast Path: bit-exact Native PixelCopy LRU texture.
-    if (!sourceOverride && !this.blocked && this.canvas && this.renderer) {
+    if (face === "earlier" && !sourceOverride && !this.blocked && this.canvas && this.renderer) {
       const viewport = this.viewport(offset);
       if (viewport && this.renderer.usePageTexture(viewport.key)) {
         const backColor = reversePaperColor(paperBackground(this.options.viewer.ownerDocument));
@@ -565,18 +571,14 @@ export class ReaderViewportSnapshot {
     if (!layout) return;
 
     const paperColor = paperBackground(activeDoc);
-    const sourceIframe = sourceOverride
-      ? ((activeDoc.defaultView?.frameElement as HTMLIFrameElement | null) ?? this.options.iframe)
-      : this.options.iframe;
-    const progression = sourceOverride?.progression ?? this.options.progression ?? "ltr";
-    const targetOffset = Number.isFinite(offset) ? offset : (sourceOverride?.offset ?? 0);
-
-    const canvas2d = rasterizePageToCanvas(
-      {
-        viewer,
-        iframe: sourceIframe,
-        progression,
-        targetOffset,
+    const paint = (page: PageSource, lane?: 0 | 1, shift = 0) => {
+      const doc = page.viewer.ownerDocument;
+      const canvas = rasterizePageToCanvas({
+        viewer: page.viewer,
+        iframe: (doc.defaultView?.frameElement as HTMLIFrameElement | null) ?? this.options.iframe,
+        progression: page.progression,
+        targetOffset: page.offset - shift * pageAxisSign(page.progression),
+        lane,
         surfaceWidth: layout.rect.width,
         surfaceHeight: layout.rect.height,
         contentOffsetX: layout.contentOffsetX,
@@ -585,14 +587,20 @@ export class ReaderViewportSnapshot {
         contentHeight: layout.contentHeight,
         dpr: layout.dpr,
         maxPixels: DEFAULT_MAX_PIXELS,
-        paperColor,
-      },
-      this.scratchCanvas,
-    );
-    if (!canvas2d) return;
-    this.scratchCanvas = canvas2d;
-
+        paperColor: paperBackground(doc),
+      }, this.scratchCanvas);
+      if (canvas) this.scratchCanvas = canvas;
+      return canvas;
+    };
+    const companion = sourceOverride?.companion;
+    const page = sourceOverride ?? { viewer, progression: this.options.progression ?? "ltr", offset };
     let renderer = this.renderer;
+    try {
+      if (!paint(page, companion && (companion.lane === 0 ? 1 : 0))) return;
+      if (companion && !paint(companion, companion.lane, companion.shift)) return;
+    } catch { return; }
+    const canvas2d = this.scratchCanvas;
+    if (!canvas2d) return;
     if (!renderer) {
       try {
         renderer = this.renderer = this.create();
@@ -605,7 +613,7 @@ export class ReaderViewportSnapshot {
     if (!canvas) return;
     try {
       renderer.resize(layout.rect.width, layout.rect.height, layout.dpr, DEFAULT_MAX_PIXELS);
-      if (renderer.setTransientPageTexture?.(canvas2d) !== true) return;
+      if (renderer.setTransientPageTexture?.(canvas2d, face) !== true) return;
     } catch {
       return;
     }
@@ -622,6 +630,10 @@ export class ReaderViewportSnapshot {
 
   settled(): void {
     this.moving = false;
+    if (this.pendingInvalidate && !this.externalHold) {
+      this.pendingInvalidate = false;
+      this.invalidate();
+    }
     // The old page may still be in native capture when a scroll lands. Its
     // completion will rearm warmup if the frame window has already passed.
     this.pending?.abort();

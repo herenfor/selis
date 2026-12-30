@@ -160,6 +160,7 @@ export function usePagedPreloadAndWarmup(opts: UsePagedPreloadAndWarmupOptions) 
     preloadSchedule.nearBoundary(opts.activeSlotRef.current?.state);
 
   const disposeSpareSlot = (slot: PaginatorSlot): void => {
+    if (slot.iframe === opts.chapterTurn.retainedOutgoingIframe) return;
     const index = opts.spareSlotsRef.current.indexOf(slot);
     if (index < 0) return;
     opts.chapterTrack.discard(slot);

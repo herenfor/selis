@@ -296,6 +296,7 @@ export function createPagedPaginatorFactory(ctx: PagedPaginatorFactoryContext) {
       },
       externalScroll: undefined,
       pagedSwipe: {
+        onPointerHint: (anchor, current) => ctx.joinsRef.current?.setPointerHint(anchor, current),
         onNext: () => ctx.turnPageRef.current(pageAxisSign(ctx.progressionNow()), "ui"),
         onPrev: () => ctx.turnPageRef.current((-pageAxisSign(ctx.progressionNow())) as 1 | -1, "ui"),
         shouldIgnore: () =>

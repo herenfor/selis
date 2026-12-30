@@ -7,7 +7,7 @@
 
 .shelf-book-info-scroll {
   overflow: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior: none;
 }
 
 .shelf-book-info-dialog header {
