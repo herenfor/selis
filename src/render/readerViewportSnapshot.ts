@@ -255,16 +255,23 @@ export class ReaderViewportSnapshot {
           content.defaultView?.getSelection?.()?.isCollapsed === false)) return;
     }
     const box = iframe.getBoundingClientRect();
+    const win = doc.defaultView;
     const swipeOffset = parseFloat(
       iframe.closest?.<HTMLElement>(".reader")?.style.getPropertyValue("--reader-swipe-offset") ?? "",
     ) || 0;
+    // After resetSwipeStyles() clears --reader-swipe-offset, .reader-turn-surface still
+    // animates back via `transition: translate 120ms ease-out`. Compensate for the live
+    // computed translate so an immediate opposite-direction turn never fails restLeft < -1.
+    const surface = iframe.closest?.<HTMLElement>(".reader-turn-surface") ?? null;
+    const rawTranslate = surface ? win?.getComputedStyle?.(surface)?.translate : "";
+    const surfaceTranslate = rawTranslate && rawTranslate !== "none" ? (parseFloat(rawTranslate) || 0) : 0;
+    const activeSwipeOffset = Math.abs(surfaceTranslate) > Math.abs(swipeOffset) ? surfaceTranslate : swipeOffset;
     // A prewarmed or clipped companion can still be translated offscreen. DOM
     // rasterization is in iframe coordinates, not the compositor's coordinates.
     const rawRestLeft = allowBlocked && (iframe.dataset.joinCompanion || iframe.dataset.seamPrewarm)
-      ? iframe.offsetLeft : box.left - swipeOffset;
+      ? iframe.offsetLeft : box.left - activeSwipeOffset;
     const restLeft = Math.abs(rawRestLeft) < 1e-3 ? 0 : rawRestLeft;
     const { top, width, height } = box;
-    const win = doc.defaultView;
     const dpr = win?.devicePixelRatio || 1;
     // Fractional-DPR Chromium/WebView (e.g. 2560px @ dpr=2.125 -> 1204.7059 CSS px)
     // truncates window.innerWidth/innerHeight to integers while getBoundingClientRect()
@@ -613,8 +620,12 @@ export class ReaderViewportSnapshot {
     if (!canvas) return;
     try {
       renderer.resize(layout.rect.width, layout.rect.height, layout.dpr, DEFAULT_MAX_PIXELS);
-      if (renderer.setTransientPageTexture?.(canvas2d, face) !== true) return;
+      if (renderer.setTransientPageTexture?.(canvas2d, face) !== true) {
+        this.scratchCanvas = undefined;
+        return;
+      }
     } catch {
+      this.scratchCanvas = undefined;
       return;
     }
 

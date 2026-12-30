@@ -139,7 +139,24 @@ describe("ResourceServer zero-copy selis:// integration", () => {
         settings: DEFAULT_SETTINGS,
       });
       expect(sanitized.html).toContain(`src="${protocolMap["OEBPS/Images/hero.jpg"]}"`);
+      expect(sanitized.html).toContain(`crossorigin="anonymous"`);
       expect(sanitized.html).toContain(`img-src blob: data: ${scope};`);
+
+      // Fixed-layout SVG <image xlink:href> (Taiwanese/Japanese covers & illustrations) must also opt into anonymous CORS
+      // so 2D/WebGL2 page-curl rasterization never taints the canvas with SecurityError.
+      const svgCover = await sanitizeChapter(
+        `<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head></head><body><svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1375 2048"><image width="1375" height="2048" xlink:href="../Images/hero.jpg"/></svg></body></html>`,
+        {
+          basePath: "OEBPS/Text/cover.xhtml",
+          strictXml: true,
+          urlFor: (p) => server.urlFor(p),
+          getText: (p) => server.textFor(p),
+          protocolScopePrefix: server.protocolScopePrefix,
+          settings: DEFAULT_SETTINGS,
+        },
+      );
+      expect(svgCover.html).toContain(protocolMap["OEBPS/Images/hero.jpg"]);
+      expect(svgCover.html).toMatch(/<image\b[^>]*crossorigin="anonymous"/);
 
       // Comic/media acquireResource returns protocol URL directly without extracting into JS cache.
       const lease = await server.acquireResource("OEBPS/Images/hero.jpg");

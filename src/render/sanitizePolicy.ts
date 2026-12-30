@@ -75,3 +75,14 @@ export function restoreStyleEntities(text: string): string {
 export function escapeStyleRawText(text: string): string {
   return text.replace(/</g, "&lt;");
 }
+
+/**
+ * Local `selis://` / `http(s)://selis.localhost` archive assets already emit
+ * `Access-Control-Allow-Origin: *`, but HTML `<img>` and SVG `<image>` still
+ * taint 2D/WebGL canvases unless they opt into anonymous CORS fetching.
+ */
+export function needsAnonymousCrossOrigin(tag: string, url: string, protocolScopePrefix?: string): boolean {
+  if (tag !== "img" && tag !== "image") return false;
+  if (protocolScopePrefix && url.includes(protocolScopePrefix)) return true;
+  return /(?:^|[\s,])(?:https?:\/\/selis\.localhost\/|selis:\/\/)/i.test(url);
+}

@@ -1899,4 +1899,36 @@ describe("CurlPageMotion", () => {
     f.driver.dispose();
     idleGate.cancel();
   });
+
+  it("compensates for live .reader-turn-surface CSS translate return transition and drops a tainted scratchCanvas", () => {
+    const f = fixture(1, true);
+    enableMock2dCanvas(f.document);
+    // Wrap iframe inside .reader > .reader-turn-surface whose --reader-swipe-offset was already
+    // cleared by resetSwipeStyles(), while the 120ms CSS translate return transition is still at -6px.
+    const reader = f.document.querySelector(".reader")!;
+    const surface = f.document.createElement("div");
+    surface.className = "reader-turn-surface";
+    reader.append(surface);
+    surface.append(f.iframe);
+    const origGetCS = f.document.defaultView!.getComputedStyle;
+    f.document.defaultView!.getComputedStyle = ((el: Element) => {
+      const base = origGetCS(el);
+      return el === surface ? ({ ...base, translate: "-6px 0px" } as CSSStyleDeclaration) : base;
+    }) as typeof origGetCS;
+    f.iframe.getBoundingClientRect = () => ({ left: -6, top: 30, width: 800, height: 1200, right: 794, bottom: 1230, x: -6, y: 30, toJSON: () => ({}) } as DOMRect);
+
+    // 1. Even with box.left === -6 and --reader-swipe-offset === "", takeChapterSeamSheet succeeds!
+    const leased = f.driver.takeChapterSeamSheet();
+    expect(leased).not.toBeNull();
+    leased?.release();
+
+    // 2. If texImage2D fails once (e.g. SecurityError), scratchCanvas is discarded so a subsequent clean capture succeeds.
+    f.gl.texImage2D.mockImplementationOnce(() => { throw new Error("SecurityError: tainted canvas"); });
+    const failed = f.driver.takeChapterSeamSheet();
+    expect(failed).toBeNull();
+    const recovered = f.driver.takeChapterSeamSheet();
+    expect(recovered).not.toBeNull();
+    recovered?.release();
+    f.driver.dispose();
+  });
 });
