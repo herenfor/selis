@@ -2,6 +2,10 @@ import { defineMessages } from "../defineMessages";
 
 /** Release note bullets, referenced by version in config/releaseNotes. */
 export const releaseNotes = defineMessages("releaseNotes", {
+  "releaseNotes.0.5.1.spatialShelfMobileAndLandscape": "紧急修复移动端与横屏 3D 立体书架交互缺陷：手机竖屏与横屏工具栏补齐一键切回 2D 网格与筛选入口（告别无法退出立体书架），短视口横屏改用单行紧凑工具栏释放 74% 以上立体展示空间；修正文件夹下拉菜单左缘裁切、计数显示、路径栏层级遮挡、横屏子文件夹菜单缺失以及空自定义书架误报筛选为空的问题。",
+  "releaseNotes.0.5.1.spatialSettingsOverlayAndStatusBar": "彻底修复从 3D 立体书架打开应用设置时两层设置面板与书架顶栏重叠串层的问题：将设置、筛选与书本操作弹窗提升出 3D 隔离层，打开设置自动收起立体调节面板并消除关闭串影；同步修正立体调节面板与桌面筛选／右键菜单碰撞、自定义粒子数弹窗避让安卓输入法键盘、批选模式视图指示一致，以及安卓亮色主题旋转后系统状态栏图标变白的问题。",
+  "releaseNotes.0.5.1.mobileCoverPageTurn": "修复移动端「覆盖翻页」起手闪烁、拖移迟滞与顶部安全区截断问题：改用预热好的全出血 HiDPI 快照合成层，实现 120Hz 零延迟 1:1 跟手覆盖翻页并完整延伸至屏幕顶部状态栏保护区。",
+
   "releaseNotes.0.5.0.shelfRedesignV2": "全新 2D 书架界面重设计：新增丝滑可折叠侧边栏与共享左侧滑移指示条，桌面端采用一体化自适应主题顶栏，手机端改为单行可展开状态筛选栏；自定义书架现完整支持多级子文件夹、弹窗内直接建文件夹、触控长按拖拽归类，以及分组折叠与隐私书架未解锁防窥。",
   "releaseNotes.0.5.0.hardcoverAndPaperCurl": "新增「精装翻页」（3D 书脊折翻）与「仿真卷页」（WebGL2 锥面纸张卷曲）两种拟真翻页动画：完整覆盖单页与双页中缝翻折、正反向从左往右／从右往左翻书、120Hz 跟手拖拽及全屏安全区延伸，基于原生 HiDPI 快照并精准校准书籍自带字体与中日文标点；同步将 6 种翻页动画整合进 Aa 独立图文选择子页。",
   "releaseNotes.0.5.0.weakCpuShelfAndTypography": "深度优化弱 CPU 与大书库流畅度：消除百本以上书库首次冷启动的并发动画与封面缩略图派生卡顿，关闭态预热面板零无效重渲染、大库筛选分面空闲计算；正文排版滑块（字号、行高、字重、字距、词距、四边距）改用根 CSS 变量热更新并暂停拖拽期冗余拆建与离屏章重排，在低算力设备上流畅跟手。",
