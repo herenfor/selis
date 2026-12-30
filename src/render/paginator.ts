@@ -532,6 +532,8 @@ export class ChapterPaginator {
   protected snapshotBlocked = false;
   protected hasPhotoBackground = false;
   protected motionWindowForeground = false;
+  /** True while a typography/margin slider drag is in progress: defer motion-window prep until release. */
+  protected livePreview = false;
   /** 当前布局的运动会话；布局/章节/视口改变时销毁。 */
   private pageMotion: {
     session: PageMotionSession;
@@ -854,6 +856,25 @@ export class ChapterPaginator {
 
   setMotionWindowForeground(foreground: boolean): void {
     setMotionWindowForeground(this as unknown as NativeSnapAndMotionHost, foreground);
+  }
+
+  /**
+   * Live-preview fast path for typography/margin slider drags:
+   * - While active (`true`), skips tearing down and rebuilding `prepareMotion()`
+   *   (and its Curl/Flip render pool / expanded motion window) on intermediate ticks.
+   * - On release (`false`), invalidates snapshots and restores `prepareMotion()`
+   *   immediately so the next page turn uses fresh layout snapshots.
+   */
+  setLivePreview(active: boolean): void {
+    const next = Boolean(active);
+    if (this.livePreview === next) return;
+    this.livePreview = next;
+    if (!next) {
+      this.invalidateSnapshot();
+      if (!this.disposed && this.isDisplayReady && !this.scrollMode && !this.measuringViewport) {
+        this.prepareMotion();
+      }
+    }
   }
 
   setRestoreResultHandler(handler: ((result: RestoreReportResult) => void) | null): void {
@@ -1680,7 +1701,7 @@ export class ChapterPaginator {
       this.setPage(Math.max(0, this.metrics.pageCount - 1));
     }
     if (!this.pageMotion?.driver.active) this.syncExpectedPagedScroll();
-    this.prepareMotion();
+    if (!this.livePreview) this.prepareMotion();
     if (atEnd && !this.scrollMode) this.flushReadingAnchor();
     return true;
   }
@@ -1715,7 +1736,10 @@ export class ChapterPaginator {
   }
 
 
-  private async measure(expectedLoadSeq: number = this.loadSeq): Promise<boolean> {
+  private async measure(
+    expectedLoadSeq: number = this.loadSeq,
+    options?: { preserveTextIndex?: boolean },
+  ): Promise<boolean> {
     const doc = this.contentDoc;
     const viewer = this.viewer;
     const expectedReflowSeq = this.reflowSeq;
@@ -1737,10 +1761,13 @@ export class ChapterPaginator {
     // Measurements must never read the expanded motion-window column geometry.
     this.disposePageMotion();
     this.textInsets = undefined;
+    const hadVerticalPageGaps = Boolean(this.verticalPageGaps);
     if (this.verticalPageGaps) this.cancelPendingAnchorSample?.();
     this.verticalPageGaps?.dispose();
     this.verticalPageGaps = null;
-    this.textIndex = null;
+    if (options?.preserveTextIndex !== true || hadVerticalPageGaps) {
+      this.textIndex = null;
+    }
     const win = doc.defaultView;
     const measuredWidth = this.iframe.clientWidth;
     const measuredHeight = this.iframe.clientHeight;
@@ -1775,6 +1802,7 @@ export class ChapterPaginator {
     this.trailingFloatSession.restore();
     this.percentageSpacingSession.restore();
     this.verticalMode = basicVerticalMode(win?.getComputedStyle(viewer).writingMode ?? "", this.fixedLayout, this.scrollMode);
+    if (this.verticalMode) this.textIndex = null;
     this.configurePageProgression(viewer, measuredWidth, measuredHeight);
     if (this.verticalMode) this.restoreVerticalShell = applyBasicVerticalShell(viewer, this.verticalMode);
     this.percentageSpacingSession.applyRoot(
@@ -2400,6 +2428,7 @@ export class ChapterPaginator {
     parent.insertBefore(wrapper, candidate.heading);
     wrapper.appendChild(candidate.heading);
     this.centeredTitleFix = { wrapper, heading: candidate.heading };
+    this.textIndex = null;
   }
 
   /** 精确恢复 reader-owned 结构：标题回到原位置，内层盒移除。 */
@@ -4492,7 +4521,8 @@ export class ChapterPaginator {
     this.recomputeInner(useAnchor, loadSeq);
     // Initial loading primes only after exact navigation. Later reflows prime
     // after restoration and anchor sampling have finished on normal geometry.
-    if (this.isDisplayReady) this.prepareMotion();
+    // During live-preview slider drags, defer motion prep until slider release.
+    if (this.isDisplayReady && !this.livePreview) this.prepareMotion();
     const settled = !this.disposed && loadSeq === this.loadSeq;
     if (settled) this.onLayoutSettled?.();
     return settled;
@@ -4521,11 +4551,13 @@ export class ChapterPaginator {
       this.emit(this.readyState(true));
       return;
     }
-    this.renderScrollChapterEnd();
+    if (this.renderScrollChapterEnd()) this.textIndex = null;
     const metrics = this.scrollMetrics();
     const pageCount = Math.max(1, Math.ceil(metrics.contentHeight / Math.max(1, metrics.viewportHeight)));
-    // 索引、笔记与搜索高亮必须在入口定位前重建（F4 保持）。
-    this.rebuildTextIndexForCurrentDoc();
+    // 索引、笔记与搜索高亮必须在入口定位前重建（F4 保持）；纯样式重排若已保留索引则免重建。
+    if (!this.textIndex) {
+      this.rebuildTextIndexForCurrentDoc();
+    }
     const scrollLocated = this.applyScrollRestore(this.pendingFallbackPage, this.pendingRestoreAnchor);
     this.settleRestoreReport(scrollLocated);
     this.pendingFallbackPage = null;
@@ -4535,8 +4567,8 @@ export class ChapterPaginator {
     this.syncScrollMetrics(false);
   }
 
-  private renderScrollChapterEnd(): void {
-    renderPaginatorScrollChapterEnd(this as unknown as InputAndFootnotesHost);
+  private renderScrollChapterEnd(): boolean {
+    return renderPaginatorScrollChapterEnd(this as unknown as InputAndFootnotesHost);
   }
 
   private recomputeInner(useAnchor: boolean, loadSeq: number): void {
@@ -6125,7 +6157,7 @@ export class ChapterPaginator {
       if (moved) this.scheduleAnchorSample();
       this.emit(this.readyState(false));
       if (options?.userInitiated && moved) this.notifyUserCommit();
-      if (this.isDisplayReady) this.prepareMotion();
+      if (this.isDisplayReady && !this.livePreview) this.prepareMotion();
       return;
     }
     const targetScrollLeft = target * this.viewStepPx;
@@ -6139,7 +6171,7 @@ export class ChapterPaginator {
         this.emit(this.readyState(false));
         if (options?.userInitiated) this.notifyUserCommit();
       }
-      if (this.isDisplayReady) this.prepareMotion();
+      if (this.isDisplayReady && !this.livePreview) this.prepareMotion();
       return;
     }
     this.adoptedPageUncommitted = false;
@@ -6152,7 +6184,7 @@ export class ChapterPaginator {
     // 空章判定只由 recompute 负责（此处标记 false，避免误触发自动跳章）
     this.emit(this.readyState(false));
     if (options?.userInitiated) this.notifyUserCommit();
-    if (this.isDisplayReady) this.prepareMotion();
+    if (this.isDisplayReady && !this.livePreview) this.prepareMotion();
   }
 
   /**

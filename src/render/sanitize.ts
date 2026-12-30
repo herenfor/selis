@@ -26,10 +26,12 @@ import {
   buildUserCss,
   DEFAULT_FONT_FAMILY,
   escapeCssString,
+  fontFallbackCssChanged,
   FULLPAGE_IMAGE_CSS,
   getChapterPipelineClient,
   isSafeColor,
   LINKED_IMAGE_PAGES_CSS,
+  overrideStylesheetChanged,
   parseChapterAst,
   sanitizeChapterAst,
   SCROLL_MODE_CSS,
@@ -48,7 +50,9 @@ export {
   buildUserCss,
   DEFAULT_FONT_FAMILY,
   escapeCssString,
+  fontFallbackCssChanged,
   isSafeColor,
+  overrideStylesheetChanged,
   VIEWER_ID,
 };
 

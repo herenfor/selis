@@ -109,7 +109,7 @@ export function useShelfWarmup(
       }
     };
     shelfIdleGate.scheduleWhenIdle(LEVEL_PAGE_WARM_TASK_KEY, run, {
-      delayMs: 120,
+      delayMs: 450,
       busyRetryMs: 160,
       preferIdleCallback: true,
     });
@@ -136,7 +136,7 @@ export function useShelfWarmup(
       });
     };
     shelfIdleGate.scheduleWhenIdle(FILTER_INDEX_WARM_TASK_KEY, runSlice, {
-      delayMs: 160,
+      delayMs: 220,
       busyRetryMs: 160,
       preferIdleCallback: true,
     });

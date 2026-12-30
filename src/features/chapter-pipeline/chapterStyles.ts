@@ -47,6 +47,66 @@ export function buildFontFallbackCss(s: ReaderSettings): string {
     : ""} :where(html[data-reader-sample-fonts]) { font-family: ${DEFAULT_FONT_FAMILY}; } :where(html[data-reader-sample-fonts]) :where(h1,h2,h3,h4,h5,h6) { font-family: inherit; } }`;
 }
 
+export function fontFallbackCssChanged(prev: ReaderSettings, next: ReaderSettings): boolean {
+  return (
+    (prev.customFontName || "") !== (next.customFontName || "") ||
+    (prev.splitHeadingFont === true) !== (next.splitHeadingFont === true) ||
+    (next.splitHeadingFont === true && (prev.headingFontName || "") !== (next.headingFontName || ""))
+  );
+}
+
+function sameCustomFonts(
+  a?: readonly { family: string; url: string }[],
+  b?: readonly { family: string; url: string }[],
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return (a?.length ?? 0) === 0 && (b?.length ?? 0) === 0;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i].family !== b[i].family || a[i].url !== b[i].url) return false;
+  }
+  return true;
+}
+
+/**
+ * True only when the static CSS rules produced by `buildOverrideCss` change
+ * structurally (not merely numeric typography values updated via root CSS
+ * custom properties `--reader-font-size`, `--reader-line-height`,
+ * `--reader-font-weight`, `--reader-letter-spacing`, `--reader-word-spacing`).
+ */
+export function overrideStylesheetChanged(prev: ReaderSettings, next: ReaderSettings): boolean {
+  if ((prev.lineHeight !== undefined) !== (next.lineHeight !== undefined)) return true;
+  if ((prev.fontWeight !== undefined) !== (next.fontWeight !== undefined)) return true;
+  if ((prev.letterSpacingPx !== undefined) !== (next.letterSpacingPx !== undefined)) return true;
+  if ((prev.wordSpacingPx !== undefined) !== (next.wordSpacingPx !== undefined)) return true;
+  if (prev.readingMode !== next.readingMode) return true;
+  if (normalizeIllustrationLayout(prev.illustrationLayout) !== normalizeIllustrationLayout(next.illustrationLayout)) {
+    return true;
+  }
+  if ((prev.fontFamily || "") !== (next.fontFamily || "")) return true;
+  if ((prev.forceFontOverride === true) !== (next.forceFontOverride === true)) return true;
+  if ((prev.forceHorizontal === true) !== (next.forceHorizontal === true)) return true;
+  if ((prev.txtIndent === true) !== (next.txtIndent === true)) return true;
+  if ((prev.splitHeadingFont === true) !== (next.splitHeadingFont === true)) return true;
+  const prevImportedBody = prev.fontSource !== "system" ? (prev.customFontName || "") : "";
+  const nextImportedBody = next.fontSource !== "system" ? (next.customFontName || "") : "";
+  if (prevImportedBody !== nextImportedBody) return true;
+  const prevImportedHeading =
+    prev.splitHeadingFont === true && prev.headingFontSource !== "system" ? (prev.headingFontName || "") : "";
+  const nextImportedHeading =
+    next.splitHeadingFont === true && next.headingFontSource !== "system" ? (next.headingFontName || "") : "";
+  if (prevImportedHeading !== nextImportedHeading) return true;
+  const prevBodyOverride = prev.forceFontOverride === true ? (prev.customFontName || "") : "";
+  const nextBodyOverride = next.forceFontOverride === true ? (next.customFontName || "") : "";
+  if (prevBodyOverride !== nextBodyOverride) return true;
+  const prevHeadingOverride =
+    prev.forceFontOverride === true && prev.splitHeadingFont === true ? (prev.headingFontName || "") : "";
+  const nextHeadingOverride =
+    next.forceFontOverride === true && next.splitHeadingFont === true ? (next.headingFontName || "") : "";
+  if (prevHeadingOverride !== nextHeadingOverride) return true;
+  return !sameCustomFonts(prev.customFonts, next.customFonts);
+}
+
 export function buildUserCss(customCss?: string): string {
   if (!customCss) return "";
   return `/* [L2] 用户自定义 CSS（允许覆盖） */\n${customCss}`;
@@ -104,15 +164,17 @@ export function buildOverrideCss(s: ReaderSettings, options?: OverrideCssOptions
 #${VIEWER_ID},
 :where(#${VIEWER_ID}) :is(p, h1, h2, h3, h4, h5, h6, li, dt, dd,
   blockquote, figcaption, address, pre, td, th) {
-  line-height: ${s.lineHeight} !important;
+  line-height: var(--reader-line-height, ${s.lineHeight}) !important;
 }`
     : "";
   const typeCss = [
-    s.fontWeight !== undefined ? `font-weight: ${s.fontWeight} !important;` : "",
+    s.fontWeight !== undefined ? `font-weight: var(--reader-font-weight, ${s.fontWeight}) !important;` : "",
     s.letterSpacingPx !== undefined
-      ? `letter-spacing: ${s.letterSpacingPx}px !important;`
+      ? `letter-spacing: var(--reader-letter-spacing, ${s.letterSpacingPx}px) !important;`
       : "",
-    s.wordSpacingPx !== undefined ? `word-spacing: ${s.wordSpacingPx}px !important;` : "",
+    s.wordSpacingPx !== undefined
+      ? `word-spacing: var(--reader-word-spacing, ${s.wordSpacingPx}px) !important;`
+      : "",
   ]
     .filter(Boolean)
     .join(" ");

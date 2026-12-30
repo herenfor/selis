@@ -49,8 +49,6 @@ export const DEFAULT_OPEN_CURVE: readonly number[] = Object.freeze(sampleSpringC
 export const DEFAULT_CLOSE_CURVE: readonly number[] = Object.freeze(sampleSpringCurve(SIDEBAR_CLOSE_SPRING));
 
 const MAX_STAGGER_ITEMS = 16;
-const SIDEBAR_WARMUP_MAX_ITEMS = 12;
-const SIDEBAR_WARMUP_MAX_CARDS = 32;
 const CAPTURE_OVERSCAN_TOP_PX = 200;
 const CAPTURE_OVERSCAN_BOTTOM_PX = 420;
 const CARD_SCALE_EPSILON_PX = 1.5;
@@ -395,12 +393,12 @@ export class SidebarMotionController {
     });
   }
 
-  /** 空闲期真实在屏 GPU 光栅化预热（保持 150ms），覆盖侧栏、条目、共享竖线、主区、遮罩及可见书卡。 */
+  /** 空闲期轻量化在屏 GPU 合成壳预热（保持 150ms），仅预热侧栏、共享竖线、主区与遮罩（最多 4 层）。 */
   warmup(
     sidebar: HTMLElement | null,
     main?: HTMLElement | null,
     scrim?: HTMLElement | null,
-    scrollContainer?: HTMLElement | null,
+    _scrollContainer?: HTMLElement | null,
   ): void {
     if (this.disposed || this.warmed || this.activeTransition || this.preparedInterrupt || uiMotionReduced()) return;
     this.cancelWarmup();
@@ -438,15 +436,6 @@ export class SidebarMotionController {
       }
       pushWarm(sidebar, SUBPIXEL_WARM_FRAMES);
 
-      const items = sidebar.querySelectorAll<HTMLElement>("[data-sidebar-item]");
-      for (let i = 0; i < Math.min(items.length, SIDEBAR_WARMUP_MAX_ITEMS); i++) {
-        pushWarm(items[i], [
-          { opacity: 0.999, transform: "translate3d(0px, 0px, 0px)" },
-          { opacity: 1, transform: "translate3d(0.01px, 0px, 0px)" },
-          { opacity: 1, transform: "translate3d(0px, 0px, 0px)" },
-        ]);
-      }
-
       const activeBar = sidebar.querySelector<HTMLElement>(".shelf-sidebar-active-bar");
       if (activeBar) {
         const cur = activeBar.style.transform;
@@ -464,20 +453,6 @@ export class SidebarMotionController {
     if (scrim) {
       const op = readCurrentOpacity(scrim, 0);
       pushWarm(scrim, [{ opacity: op }, { opacity: op < 0.01 ? 0.001 : Math.max(0, op - 0.001) }, { opacity: op }]);
-    }
-
-    if (scrollContainer) {
-      const b = viewportBounds(scrollContainer);
-      if (b.bottom > b.top && b.right > b.left) {
-        const cards = scrollContainer.querySelectorAll<HTMLElement>(".shelf-card");
-        let warmedCards = 0;
-        for (let i = 0; i < cards.length && warmedCards < SIDEBAR_WARMUP_MAX_CARDS; i++) {
-          const card = cards[i];
-          if (card.dataset?.shelfFlipActive === "true" || !intersects(card.getBoundingClientRect(), b)) continue;
-          pushWarm(card, SUBPIXEL_WARM_FRAMES);
-          warmedCards += 1;
-        }
-      }
     }
 
     if (warmAnims.length === 0) return restoreAllStyles(warmRestores);

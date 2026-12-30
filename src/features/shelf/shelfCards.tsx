@@ -18,9 +18,8 @@ import { isShelfCardActionTarget } from "../../ui/shelfCardEventScope";
 import { getRuntimeCapabilities } from "../../platform/runtimeCapabilities";
 import {
   descriptorForEntry,
+  enqueueThumbnailLoad,
   isAbortError,
-  loadThumbnailAsset,
-  thumbnailTaskQueue,
   type ThumbnailProvider,
 } from "../../ui/thumbnail";
 import { acquireCoverUrl, peekCoverUrl, storeCoverUrl, type HeldCoverUrl } from "../../ui/coverUrlCache";
@@ -107,11 +106,7 @@ export const Cover = memo(function Cover({
     loadedFor.current = entry.id;
     setUrl(null);
     setFromCache(false);
-    void thumbnailTaskQueue
-      .enqueue(
-        (signal) => loadThumbnailAsset(provider, descriptorForEntry(entry), signal),
-        controller.signal,
-      )
+    void enqueueThumbnailLoad(provider, descriptorForEntry(entry), controller.signal)
       .then((asset) => {
         if (controller.signal.aborted || !asset || asset.bytes.byteLength === 0) return;
         const nextUrl = URL.createObjectURL(

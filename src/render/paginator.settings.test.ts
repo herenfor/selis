@@ -349,7 +349,7 @@ describe("updateSettingsInPlace", () => {
     expect(f.captureAnchorSpy).not.toHaveBeenCalled();
     expect(f.measureSpy).toHaveBeenCalledWith(1);
     expect(f.rebuildTextIndexSpy).toHaveBeenCalledTimes(1);
-    expect(f.recomputeSpy).toHaveBeenCalledWith(true, 1);
+    expect(f.recomputeSpy).toHaveBeenCalledWith(true, 1, { contentFitFresh: true });
     expect(f.paginator.pageCount).toBe(7);
     expect(f.p.settings.fontSizePx).toBe(21);
   });
@@ -385,10 +385,14 @@ describe("updateSettingsInPlace", () => {
     });
     expect(f.loadSpy).not.toHaveBeenCalled();
     const overridesCss = f.doc.querySelector('style[data-reader="overrides"]')?.textContent ?? "";
-    expect(overridesCss).toContain("line-height: 1.9 !important;");
-    expect(overridesCss).toContain("font-weight: 600 !important;");
-    expect(overridesCss).toContain("letter-spacing: 1px !important;");
-    expect(overridesCss).toContain("word-spacing: 2px !important;");
+    expect(overridesCss).toContain("line-height: var(--reader-line-height, 1.9) !important;");
+    expect(overridesCss).toContain("font-weight: var(--reader-font-weight, 600) !important;");
+    expect(overridesCss).toContain("letter-spacing: var(--reader-letter-spacing, 1px) !important;");
+    expect(overridesCss).toContain("word-spacing: var(--reader-word-spacing, 2px) !important;");
+    expect(f.doc.documentElement.style.getPropertyValue("--reader-line-height")).toBe("1.9");
+    expect(f.doc.documentElement.style.getPropertyValue("--reader-font-weight")).toBe("600");
+    expect(f.doc.documentElement.style.getPropertyValue("--reader-letter-spacing")).toBe("1px");
+    expect(f.doc.documentElement.style.getPropertyValue("--reader-word-spacing")).toBe("2px");
     expect(overridesCss).toContain('font-family: "LXGW WenKai" !important;');
     expect(overridesCss).toContain("--reader-txt-indent: 2em;");
     expect(overridesCss).toContain("writing-mode: horizontal-tb !important;");
@@ -454,7 +458,7 @@ describe("updateSettingsInPlace", () => {
     expect(await p24).toBe(true);
     expect(f.doc.documentElement.style.getPropertyValue("--reader-font-size")).toBe("24px");
     expect(f.p.anchor).toEqual(anchor());
-    expect(f.recomputeSpy).toHaveBeenLastCalledWith(true, 1);
+    expect(f.recomputeSpy).toHaveBeenLastCalledWith(true, 1, { contentFitFresh: true });
   });
 
   it("applies combined theme + fontSizePx changes in place (updating theme, note highlights, and layout without load)", async () => {

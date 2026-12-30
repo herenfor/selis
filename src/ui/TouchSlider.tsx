@@ -94,6 +94,7 @@ export function TouchSlider({ min, max, step, value, onChange, label, valueText,
       startX: number;
       startY: number;
       startValue: number;
+      dragTrackWidth: number;
       state: SliderGesture;
       token: number | null;
       releaseBusy?: () => void;
@@ -150,9 +151,10 @@ export function TouchSlider({ min, max, step, value, onChange, label, valueText,
       }
       pendingValue = next;
     };
-    const startDrag = (): void => {
+    const startDrag = (cachedWidth?: number): void => {
       if (!gesture) return;
       gesture.state = "drag";
+      gesture.dragTrackWidth = cachedWidth !== undefined && cachedWidth > 0 ? cachedWidth : trackWidth();
       gesture.releaseBusy = holdInteractionBusy();
       element.setAttribute("data-dragging", "");
       try { element.setPointerCapture(gesture.pointerId); } catch { /* pointer already gone */ }
@@ -180,7 +182,7 @@ export function TouchSlider({ min, max, step, value, onChange, label, valueText,
       if (latest.current.disabled || gesture) return;
       if (event.pointerType === "mouse" && event.button !== 0) return;
       const { min: lo, max: hi, step: st } = latest.current;
-      gesture = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, startValue: latest.current.value, state: "pending", token: null };
+      gesture = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, startValue: latest.current.value, dragTrackWidth: 0, state: "pending", token: null };
       if (event.pointerType === "mouse") {
         // Desktop: the press itself lands the thumb and starts the drag.
         const rect = element.getBoundingClientRect();
@@ -188,7 +190,7 @@ export function TouchSlider({ min, max, step, value, onChange, label, valueText,
         const at = width > 0 ? lo + ((event.clientX - rect.left - THUMB_INSET_PX) / width) * (hi - lo) : latest.current.value;
         const landed = sliderDragValue(at, 0, width, lo, hi, st);
         gesture.startValue = landed;
-        startDrag();
+        startDrag(width);
         emitDuringDrag(landed);
         event.preventDefault();
       }
@@ -216,7 +218,8 @@ export function TouchSlider({ min, max, step, value, onChange, label, valueText,
       }
       event.preventDefault();
       const { min: lo, max: hi, step: st } = latest.current;
-      emitDuringDrag(sliderDragValue(gesture.startValue, event.clientX - gesture.startX, trackWidth(), lo, hi, st));
+      const width = gesture.dragTrackWidth > 0 ? gesture.dragTrackWidth : (gesture.dragTrackWidth = trackWidth());
+      emitDuringDrag(sliderDragValue(gesture.startValue, event.clientX - gesture.startX, width, lo, hi, st));
     };
     const up = (event: PointerEvent): void => {
       if (gesture && event.pointerId === gesture.pointerId) finish();

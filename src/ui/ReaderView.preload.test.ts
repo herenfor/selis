@@ -87,6 +87,7 @@ class MockPaginator {
     this.settings = { ...this.settings, theme };
     return true;
   }
+  setLivePreview = vi.fn();
   finish() {
     this.isDisplayReady = true;
     this.state = { status: "ready", empty: false, pageCount: this.pageCount, currentPage: this.currentPage };
@@ -1302,6 +1303,7 @@ describe("ReaderView preload settings lifecycle", () => {
     await finish(active);
     props = { ...props, livePreview: true };
     await render();
+    expect(active.setLivePreview).toHaveBeenLastCalledWith(true);
     props = { ...props, settings: { ...props.settings, fontSizePx: 18 } };
     await render();
     await settle();
@@ -1326,6 +1328,7 @@ describe("ReaderView preload settings lifecycle", () => {
     expect(instances).toHaveLength(count);
     props = { ...props, livePreview: false };
     await render();
+    expect(active.setLivePreview).toHaveBeenLastCalledWith(false);
     await act(async () => { vi.advanceTimersByTime(499); });
     expect(instances).toHaveLength(count);
     await act(async () => { vi.advanceTimersByTime(1); });
@@ -1341,6 +1344,7 @@ describe("ReaderView preload settings lifecycle", () => {
     await finish(active);
     props = { ...props, livePreview: true };
     await render();
+    expect(active.setLivePreview).toHaveBeenLastCalledWith(true);
     props = { ...props, settings: { ...props.settings, fontSizePx: 18 } };
     await render();
     await settle();

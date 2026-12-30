@@ -237,7 +237,7 @@ export function setPaginatorEndText(host: InputAndFootnotesHost, text: ReaderEnd
   if (hint) hint.textContent = host.endText.hint;
 }
 
-export function renderPaginatorScrollChapterEnd(host: InputAndFootnotesHost): void {
+export function renderPaginatorScrollChapterEnd(host: InputAndFootnotesHost): boolean {
   if (
     !host.scrollMode ||
     !host.contentDoc ||
@@ -245,11 +245,22 @@ export function renderPaginatorScrollChapterEnd(host: InputAndFootnotesHost): vo
     typeof host.viewer.querySelector !== "function" ||
     typeof host.contentDoc.createElement !== "function"
   ) {
-    return;
+    return false;
   }
   const existing = host.viewer.querySelector('[data-reader="chapter-end"]');
+  if (host.hasNextChapter) {
+    if (!existing) return false;
+    existing.remove();
+    return true;
+  }
+  if (existing && existing === host.viewer.lastElementChild) {
+    const title = existing.querySelector(".chapter-end-divider > span");
+    const hint = existing.querySelector(".chapter-end-hint");
+    if (title?.textContent === host.endText.title && hint?.textContent === host.endText.hint) {
+      return false;
+    }
+  }
   if (existing) existing.remove();
-  if (host.hasNextChapter) return;
 
   const endEl = host.contentDoc.createElement("div");
   endEl.className = "reader-chapter-end";
@@ -268,6 +279,7 @@ export function renderPaginatorScrollChapterEnd(host: InputAndFootnotesHost): vo
   endEl.appendChild(hint);
 
   host.viewer.appendChild(endEl);
+  return true;
 }
 
 export function handlePaginatorKey(host: InputAndFootnotesHost, e: KeyboardEvent): void {

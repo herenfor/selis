@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { DropdownBackdrop, Select, useDropdownMorph, useDropdownPresence } from "../controls";
 import "../controls/switch.css";
 import { formatListKey } from "../bookFormatText";
@@ -280,6 +280,159 @@ export function shouldHideShelfBrandTitle(input: ShelfBrandTitleFitInput): boole
   return availableTitleWidth < Math.ceil(input.fullWidthCharPx);
 }
 
+interface ShelfBrandSpaceMenuProps {
+  menuRef: RefObject<HTMLDivElement>;
+  present: boolean;
+  closing: boolean;
+  preparedHidden: boolean;
+  preparedWarmed: boolean;
+  disabled: boolean;
+  isPrivate: boolean;
+  isLibraryActive: boolean;
+  hasSpaces: boolean;
+  switcher?: ShelfSwitchProps;
+  customShelves?: ShelfBrandCustomShelvesProps;
+  onChooseSpace(kind: ShelfSpaceKind): void;
+  onChooseCustomShelf(shelfId: string): void;
+  onClose(): void;
+}
+
+function areShelfBrandMenuPropsEqual(
+  prev: ShelfBrandSpaceMenuProps,
+  next: ShelfBrandSpaceMenuProps,
+): boolean {
+  if (prev.present || next.present) return false;
+  return prev.preparedHidden === next.preparedHidden && prev.preparedWarmed === next.preparedWarmed;
+}
+
+const ShelfBrandSpaceMenu = memo(function ShelfBrandSpaceMenu(props: ShelfBrandSpaceMenuProps) {
+  const { t } = useUiText();
+  const {
+    menuRef,
+    closing,
+    preparedHidden,
+    preparedWarmed,
+    disabled,
+    isPrivate,
+    isLibraryActive,
+    hasSpaces,
+    switcher,
+    customShelves,
+    onChooseSpace,
+    onChooseCustomShelf,
+    onClose,
+  } = props;
+  const privateRow = (kind: ShelfSpaceKind) => {
+    const active = switcher?.active === kind;
+    const detail = active ? null
+      : switcher?.privateConfigured ? t("shelfMain.space.private.locked") : t("shelfMain.space.private.setup");
+    return (
+      <button key={kind} className="shelf-import-menu-item" type="button" role="menuitemradio"
+        aria-checked={active} disabled={disabled} onClick={() => onChooseSpace(kind)}>
+        <span className="shelf-import-menu-icon" aria-hidden="true"><LockIcon /></span>
+        <span className="shelf-import-menu-text">
+          <strong>{t("shelfMain.space.private")}</strong>
+          {detail && <small title={detail}>{detail}</small>}
+        </span>
+        {active && <span className="shelf-space-check" aria-hidden="true"><CheckIcon /></span>}
+      </button>
+    );
+  };
+  return (
+    <div
+      ref={menuRef}
+      className={`shelf-import-menu shelf-space-menu ui-dropdown-surface${closing ? " is-closing" : ""}${preparedHidden ? (preparedWarmed ? " is-prepared" : " is-prepared is-warming") : ""}`}
+      role={preparedHidden ? undefined : "menu"}
+      aria-label={t("shelfMain.space.switch")}
+      aria-hidden={preparedHidden || undefined}
+      {...(preparedHidden ? { inert: "" } : {})}
+    >
+      <DropdownBackdrop />
+      <div className="ui-dropdown-content">
+        <button className="shelf-import-menu-item" type="button" role="menuitemradio"
+          aria-checked={isLibraryActive} disabled={disabled} onClick={() => onChooseSpace("library")}>
+          <span className="shelf-import-menu-icon" aria-hidden="true"><BookLogoIcon /></span>
+          <span className="shelf-import-menu-text">
+            <strong>{t("shelfMain.brand")}</strong>
+            {customShelves?.libraryCount !== undefined && <small>{customShelves.libraryCount}</small>}
+          </span>
+          {isLibraryActive && <span className="shelf-space-check" aria-hidden="true"><CheckIcon /></span>}
+        </button>
+        {customShelves && (
+          <>
+            <div className="shelf-space-divider" aria-hidden="true" />
+            <div className="shelf-space-section-label">{t("shelfMenu.customShelf.section")}</div>
+            {customShelves.shelves.map((shelf) => {
+              const active = !isPrivate && customShelves.activeId === shelf.id;
+              const kindLabel = t(shelf.kind === "smart" ? "shelfMenu.customShelf.kind.smart" : "shelfMenu.customShelf.kind.manual");
+              const sub = shelf.count !== undefined ? `${kindLabel} · ${shelf.count}` : kindLabel;
+              return (
+                <div key={shelf.id} className="shelf-space-custom-row">
+                  <button
+                    className="shelf-import-menu-item shelf-space-custom-main"
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={active}
+                    data-custom-shelf={shelf.id}
+                    disabled={disabled}
+                    onClick={() => onChooseCustomShelf(shelf.id)}
+                  >
+                    <span className="shelf-import-menu-icon" aria-hidden="true"><ShelfIcon /></span>
+                    <span className="shelf-import-menu-text">
+                      <strong title={shelf.name}>{shelf.name}</strong>
+                      <small title={sub}>{sub}</small>
+                    </span>
+                    {active && <span className="shelf-space-check" aria-hidden="true"><CheckIcon /></span>}
+                  </button>
+                  {!isPrivate && customShelves.onEdit && (
+                    <button
+                      className="shelf-space-edit-btn"
+                      type="button"
+                      disabled={disabled}
+                      aria-label={t("shelfMain.customShelf.edit")}
+                      title={t("shelfMain.customShelf.edit")}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onClose();
+                        customShelves.onEdit?.(shelf.id);
+                      }}
+                    >
+                      <EditIcon />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+            {!isPrivate && customShelves.onCreate && (
+              <button
+                className="shelf-import-menu-item shelf-space-create-item"
+                type="button"
+                role="menuitem"
+                disabled={disabled}
+                onClick={() => {
+                  onClose();
+                  customShelves.onCreate?.();
+                }}
+              >
+                <span className="shelf-import-menu-icon" aria-hidden="true"><PlusIcon /></span>
+                <span className="shelf-import-menu-text">
+                  <strong>{t("shelfMenu.customShelf.create")}</strong>
+                </span>
+              </button>
+            )}
+          </>
+        )}
+        {hasSpaces && switcher && (
+          <>
+            <div className="shelf-space-divider" aria-hidden="true" />
+            {switcher.spaces.map(privateRow)}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}, areShelfBrandMenuPropsEqual);
+
 /**
  * The shelf title. With other spaces or custom shelves available it is a
  * switcher: the menu lists the library, user-created custom/smart shelves, and
@@ -486,22 +639,6 @@ export function ShelfBrand(props: {
     customShelves?.onSelectShelf(shelfId);
   };
   const isLibraryActive = !isPrivate && !activeCustom;
-  const privateRow = (kind: ShelfSpaceKind) => {
-    const active = switcher?.active === kind;
-    const detail = active ? null
-      : switcher?.privateConfigured ? t("shelfMain.space.private.locked") : t("shelfMain.space.private.setup");
-    return (
-      <button key={kind} className="shelf-import-menu-item" type="button" role="menuitemradio"
-        aria-checked={active} disabled={props.disabled} onClick={() => chooseSpace(kind)}>
-        <span className="shelf-import-menu-icon" aria-hidden="true"><LockIcon /></span>
-        <span className="shelf-import-menu-text">
-          <strong>{t("shelfMain.space.private")}</strong>
-          {detail && <small title={detail}>{detail}</small>}
-        </span>
-        {active && <span className="shelf-space-check" aria-hidden="true"><CheckIcon /></span>}
-      </button>
-    );
-  };
   return (
     <div className="shelf-brand-zone-zen shelf-space-zone" ref={wrapRef} data-title-hidden={titleHidden ? "true" : undefined}>
       <button ref={switchRef} className="shelf-space-switch" type="button" aria-haspopup="menu" aria-expanded={open}
@@ -519,97 +656,22 @@ export function ShelfBrand(props: {
         </button>
       )}
       {(present || preparedHidden) && (
-        <div
-          ref={menuRef}
-          className={`shelf-import-menu shelf-space-menu ui-dropdown-surface${closing ? " is-closing" : ""}${preparedHidden ? (preparedWarmed ? " is-prepared" : " is-prepared is-warming") : ""}`}
-          role={preparedHidden ? undefined : "menu"}
-          aria-label={t("shelfMain.space.switch")}
-          aria-hidden={preparedHidden || undefined}
-          {...(preparedHidden ? { inert: "" } : {})}
-        >
-          <DropdownBackdrop />
-          <div className="ui-dropdown-content">
-            <button className="shelf-import-menu-item" type="button" role="menuitemradio"
-              aria-checked={isLibraryActive} disabled={props.disabled} onClick={() => chooseSpace("library")}>
-              <span className="shelf-import-menu-icon" aria-hidden="true"><BookLogoIcon /></span>
-              <span className="shelf-import-menu-text">
-                <strong>{t("shelfMain.brand")}</strong>
-                {customShelves?.libraryCount !== undefined && <small>{customShelves.libraryCount}</small>}
-              </span>
-              {isLibraryActive && <span className="shelf-space-check" aria-hidden="true"><CheckIcon /></span>}
-            </button>
-            {customShelves && (
-              <>
-                <div className="shelf-space-divider" aria-hidden="true" />
-                <div className="shelf-space-section-label">{t("shelfMenu.customShelf.section")}</div>
-                {customShelves.shelves.map((shelf) => {
-                  const active = !isPrivate && customShelves.activeId === shelf.id;
-                  const kindLabel = t(shelf.kind === "smart" ? "shelfMenu.customShelf.kind.smart" : "shelfMenu.customShelf.kind.manual");
-                  const sub = shelf.count !== undefined ? `${kindLabel} · ${shelf.count}` : kindLabel;
-                  return (
-                    <div key={shelf.id} className="shelf-space-custom-row">
-                      <button
-                        className="shelf-import-menu-item shelf-space-custom-main"
-                        type="button"
-                        role="menuitemradio"
-                        aria-checked={active}
-                        data-custom-shelf={shelf.id}
-                        disabled={props.disabled}
-                        onClick={() => chooseCustomShelf(shelf.id)}
-                      >
-                        <span className="shelf-import-menu-icon" aria-hidden="true"><ShelfIcon /></span>
-                        <span className="shelf-import-menu-text">
-                          <strong title={shelf.name}>{shelf.name}</strong>
-                          <small title={sub}>{sub}</small>
-                        </span>
-                        {active && <span className="shelf-space-check" aria-hidden="true"><CheckIcon /></span>}
-                      </button>
-                      {!isPrivate && customShelves.onEdit && (
-                        <button
-                          className="shelf-space-edit-btn"
-                          type="button"
-                          disabled={props.disabled}
-                          aria-label={t("shelfMain.customShelf.edit")}
-                          title={t("shelfMain.customShelf.edit")}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            setOpen(false);
-                            customShelves.onEdit?.(shelf.id);
-                          }}
-                        >
-                          <EditIcon />
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
-                {!isPrivate && customShelves.onCreate && (
-                  <button
-                    className="shelf-import-menu-item shelf-space-create-item"
-                    type="button"
-                    role="menuitem"
-                    disabled={props.disabled}
-                    onClick={() => {
-                      setOpen(false);
-                      customShelves.onCreate?.();
-                    }}
-                  >
-                    <span className="shelf-import-menu-icon" aria-hidden="true"><PlusIcon /></span>
-                    <span className="shelf-import-menu-text">
-                      <strong>{t("shelfMenu.customShelf.create")}</strong>
-                    </span>
-                  </button>
-                )}
-              </>
-            )}
-            {hasSpaces && switcher && (
-              <>
-                <div className="shelf-space-divider" aria-hidden="true" />
-                {switcher.spaces.map(privateRow)}
-              </>
-            )}
-          </div>
-        </div>
+        <ShelfBrandSpaceMenu
+          menuRef={menuRef}
+          present={present}
+          closing={closing}
+          preparedHidden={preparedHidden}
+          preparedWarmed={preparedWarmed}
+          disabled={props.disabled}
+          isPrivate={isPrivate}
+          isLibraryActive={isLibraryActive}
+          hasSpaces={hasSpaces}
+          switcher={switcher}
+          customShelves={customShelves}
+          onChooseSpace={chooseSpace}
+          onChooseCustomShelf={chooseCustomShelf}
+          onClose={() => setOpen(false)}
+        />
       )}
     </div>
   );

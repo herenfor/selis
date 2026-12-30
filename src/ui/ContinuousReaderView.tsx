@@ -167,6 +167,32 @@ export function continuousSurfaceBackground(surface: HTMLElement): string | null
   return surfaceBackground(surface, ".reader");
 }
 
+/**
+ * Selects which projected chapter slots should reflow immediately on a settings change.
+ * During live-preview slider drags, prioritizes only the visible and anchor slot(s),
+ * deferring off-screen overscan buffer slots until slider release.
+ */
+export function selectSettingsReloadKeys(
+  projections: readonly Pick<ChapterProjection, "box" | "visible">[],
+  livePreview: boolean,
+  anchorKey?: string | null,
+): Set<string> {
+  if (!livePreview) {
+    return new Set(projections.map((projection) => projection.box.key));
+  }
+  const keys = new Set<string>();
+  for (const projection of projections) {
+    if (projection.visible) keys.add(projection.box.key);
+  }
+  if (anchorKey && projections.some((projection) => projection.box.key === anchorKey)) {
+    keys.add(anchorKey);
+  }
+  if (keys.size === 0) {
+    for (const projection of projections) keys.add(projection.box.key);
+  }
+  return keys;
+}
+
 interface ActiveSlot {
   key: string;
   spineIndex: number;
@@ -519,6 +545,8 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
     const desiredSettingsRef = useRef(renderSettings);
     const previewReflowRafRef = useRef<number>(0);
     const previewPendingReloadRef = useRef<(() => void) | null>(null);
+    const livePreviewSeenRef = useRef(false);
+    const deferredPreviewBufferSyncRef = useRef(false);
     const cancelPreviewReflowRaf = (): void => {
       if (previewReflowRafRef.current !== 0 && typeof cancelAnimationFrame === "function") {
         cancelAnimationFrame(previewReflowRafRef.current);
@@ -1808,7 +1836,19 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
           const extent = measurement.kind === "empty" ? V : measurement.height;
           commitLayoutBatchRef.current([{ key, height: extent, measured: true }], null);
         }
-        void reloadSlotSettingsRef.current(slot);
+        const slotDelta = classifySettingsUpdate(slot.renderSettings, desiredSettingsRef.current);
+        if (slotDelta.action !== "none") {
+          const priorityKeys = selectSettingsReloadKeys(
+            projectionsRef.current,
+            livePreviewRef.current,
+            pendingSpotRef.current?.key ?? lastStableSpotRef.current?.key ?? null,
+          );
+          if (!livePreviewRef.current || slotDelta.action === "theme-only" || priorityKeys.has(key)) {
+            void reloadSlotSettingsRef.current(slot);
+          } else {
+            deferredPreviewBufferSyncRef.current = true;
+          }
+        }
         if (!sameChapterReload) {
           // 显式导航票据优先：目标章 ready 后先由宿主统一提交 scrollTop/高亮，
           // 再报告 settled；没有待处理导航才走普通 ready 发布。
@@ -2089,6 +2129,7 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
       const debouncer = settingsReloadDebouncerRef.current;
       if (!debouncer) return;
       const reload = (): void => {
+        const livePreviewActive = livePreviewRef.current;
         const projected = new Set(projectionsRef.current.map((projection) => projection.box.key));
         // 等宽/字体重排期间若仍有旧阻尼在跑，它的目标基于旧几何，会把位置拉回。
         dampedScrollRef.current.stop();
@@ -2096,8 +2137,23 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
         const spot =
           stored && layoutRef.current.boxFor(stored.key) ? stored : captureReadingSpot();
         if (spot && !pendingSpotRef.current) pendingSpotRef.current = spot;
+        const targetKeys = selectSettingsReloadKeys(
+          projectionsRef.current,
+          livePreviewActive,
+          spot?.key ?? pendingSpotRef.current?.key ?? null,
+        );
+        let deferredAny = false;
         for (const [key, slot] of slotsRef.current.entries()) {
-          if (projected.has(key)) void reloadSlotSettingsRef.current(slot);
+          if (targetKeys.has(key)) {
+            void reloadSlotSettingsRef.current(slot);
+          } else if (livePreviewActive && projected.has(key)) {
+            deferredAny = true;
+          }
+        }
+        if (livePreviewActive) {
+          if (deferredAny) deferredPreviewBufferSyncRef.current = true;
+        } else {
+          deferredPreviewBufferSyncRef.current = false;
         }
         const aux = auxPaginatorRef.current;
         if (aux) {
@@ -2171,14 +2227,40 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
     }, [captureReadingSpot, scheduleLayoutRemeasure, renderSettings]);
 
     useEffect(() => {
-      if (props.livePreview) return;
+      if (props.livePreview) {
+        livePreviewSeenRef.current = true;
+        return;
+      }
+      const hadLivePreview = livePreviewSeenRef.current;
+      livePreviewSeenRef.current = false;
       if (previewReflowRafRef.current !== 0) {
         cancelPreviewReflowRaf();
         const pending = previewPendingReloadRef.current;
         previewPendingReloadRef.current = null;
         pending?.();
+        return;
       }
-    }, [props.livePreview]);
+      if (!hadLivePreview) return;
+      deferredPreviewBufferSyncRef.current = false;
+      const projected = new Set(projectionsRef.current.map((projection) => projection.box.key));
+      const staleSlots: ActiveSlot[] = [];
+      for (const [key, slot] of slotsRef.current.entries()) {
+        if (!projected.has(key) || slot.unmounted || slot.status !== "ready") continue;
+        if (classifySettingsUpdate(slot.renderSettings, desiredSettingsRef.current).action !== "none") {
+          staleSlots.push(slot);
+        }
+      }
+      if (staleSlots.length === 0) return;
+      settingsReloadDebouncerRef.current?.cancel();
+      const stored = lastStableSpotRef.current;
+      const spot =
+        stored && layoutRef.current.boxFor(stored.key) ? stored : captureReadingSpot();
+      if (spot && !pendingSpotRef.current) pendingSpotRef.current = spot;
+      for (const slot of staleSlots) {
+        void reloadSlotSettingsRef.current(slot);
+      }
+      scheduleLayoutRemeasure(pendingSpotRef.current);
+    }, [captureReadingSpot, props.livePreview, scheduleLayoutRemeasure]);
 
     // T-1 配置变化：所有存活槽位统一换版本，按同一阅读点重载并重测章节高度。
     // 同一 version 只更新 latest ref；compiled 稍后抵达不会先取消再跳过。

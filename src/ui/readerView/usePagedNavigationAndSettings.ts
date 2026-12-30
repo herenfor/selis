@@ -594,11 +594,14 @@ export function usePagedNavigationAndSettings(opts: UsePagedNavigationAndSetting
     idleGate.setHold(gateKeys.livePreviewHoldKey, !opts.presentationStandbyRef.current && livePreview);
     if (livePreview) {
       livePreviewSeenRef.current = true;
+      opts.syncSnapshotBlocked();
+      opts.activeSlotRef.current?.paginator?.setLivePreview?.(true);
       opts.pauseBackgroundWarmupForInput();
       return;
     }
     if (!livePreviewSeenRef.current) return;
     livePreviewSeenRef.current = false;
+    opts.syncSnapshotBlocked();
     if (opts.sparesStaleFromPreviewRef.current) {
       opts.sparesStaleFromPreviewRef.current = false;
       if (opts.chapterTurn.retainedOutgoingIframe) opts.chapterTurn.clear();
@@ -612,6 +615,7 @@ export function usePagedNavigationAndSettings(opts: UsePagedNavigationAndSetting
         settingsReloadRunnerRef.current?.run(pending);
       }
     }
+    opts.activeSlotRef.current?.paginator?.setLivePreview?.(false);
     const deferred = previewDeferredReloadRef.current;
     previewDeferredReloadRef.current = null;
     if (deferred) settingsReloadDebouncerRef.current?.schedule(() => settingsReloadRunnerRef.current?.run(deferred));

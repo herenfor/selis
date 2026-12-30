@@ -4,7 +4,13 @@ import {
   type PrecomputedChapterProjection,
 } from "../../features/chapter-pipeline";
 import type { InteractionIdleGate } from "../../features/reader-runtime/interactionIdleGate";
-import { buildFontFallbackCss, buildOverrideCss, buildUserCss } from "../sanitize";
+import {
+  buildFontFallbackCss,
+  buildOverrideCss,
+  buildUserCss,
+  fontFallbackCssChanged,
+  overrideStylesheetChanged,
+} from "../sanitize";
 import { classifySettingsUpdate } from "../settingsUpdatePolicy";
 import type { ReaderSettings, Theme } from "../settings";
 import { createReaderTheme, type ReaderThemeController } from "../readerTheme";
@@ -55,7 +61,9 @@ export interface SettingsAndDiagnosticsHost {
   pendingFallbackPage: number | null;
 
   themeController: ReaderThemeController | null;
+  notes?: readonly ReaderNoteForPaginator[];
   noteHighlightGroups: NoteHighlightGroup<ReaderNoteForPaginator>[];
+  noteHighlightsApplied?: boolean;
   searchHighlightTarget: SearchHighlightTarget | null;
 
   textIndex: VisibleTextIndex | null;
@@ -96,9 +104,13 @@ export interface SettingsAndDiagnosticsHost {
   closeFootnoteForNavigation(): void;
   userOwnsColorForDocument(doc: Document): (element: Element) => boolean;
   clearViewportReflowTimers?(): void;
-  measure(expectedLoadSeq?: number): Promise<boolean>;
+  measure(expectedLoadSeq?: number, options?: { preserveTextIndex?: boolean }): Promise<boolean>;
   rebuildTextIndexForCurrentDoc(): void;
-  recompute(useAnchor: boolean, expectedLoadSeq?: number): Promise<boolean>;
+  recompute(
+    useAnchor: boolean,
+    expectedLoadSeq?: number,
+    options?: { contentFitFresh: boolean },
+  ): Promise<boolean>;
   reflow(): void;
   load(path: string, opts?: LoadOptions): Promise<void>;
   waitForDisplayReady(expectedLoadSeq?: number): Promise<boolean>;
@@ -272,6 +284,33 @@ export async function reloadPaginatorWithSettingsAndWaitForDisplay(
   }
 }
 
+function syncRootCssVar(
+  rootStyle: (CSSStyleDeclaration & Record<string, string>) | undefined,
+  name: string,
+  value: string | null,
+): void {
+  if (!rootStyle) return;
+  if (value === null) {
+    if (typeof rootStyle.getPropertyValue === "function" && rootStyle.getPropertyValue(name) === "") {
+      return;
+    }
+    if (typeof rootStyle.removeProperty === "function") {
+      rootStyle.removeProperty(name);
+    } else {
+      delete rootStyle[name];
+    }
+    return;
+  }
+  if (typeof rootStyle.setProperty === "function") {
+    if (typeof rootStyle.getPropertyValue === "function" && rootStyle.getPropertyValue(name) === value) {
+      return;
+    }
+    rootStyle.setProperty(name, value);
+  } else {
+    rootStyle[name] = value;
+  }
+}
+
 export async function updatePaginatorSettingsInPlace(
   host: SettingsAndDiagnosticsHost,
   settings: ReaderSettings,
@@ -338,17 +377,31 @@ export async function updatePaginatorSettingsInPlace(
   host.settings = settings;
 
   const rootStyle = doc.documentElement?.style as (CSSStyleDeclaration & Record<string, string>) | undefined;
-  if (rootStyle) {
-    if (typeof rootStyle.setProperty === "function") {
-      rootStyle.setProperty("--reader-font-size", `${settings.fontSizePx}px`);
-    } else {
-      rootStyle["--reader-font-size"] = `${settings.fontSizePx}px`;
-    }
-  }
+  syncRootCssVar(rootStyle, "--reader-font-size", `${settings.fontSizePx}px`);
+  syncRootCssVar(
+    rootStyle,
+    "--reader-line-height",
+    settings.lineHeight !== undefined ? String(settings.lineHeight) : null,
+  );
+  syncRootCssVar(
+    rootStyle,
+    "--reader-font-weight",
+    settings.fontWeight !== undefined ? String(settings.fontWeight) : null,
+  );
+  syncRootCssVar(
+    rootStyle,
+    "--reader-letter-spacing",
+    settings.letterSpacingPx !== undefined ? `${settings.letterSpacingPx}px` : null,
+  );
+  syncRootCssVar(
+    rootStyle,
+    "--reader-word-spacing",
+    settings.wordSpacingPx !== undefined ? `${settings.wordSpacingPx}px` : null,
+  );
 
-  const nextFallbackCss = buildFontFallbackCss(settings);
   const existingFallback = findReaderStyleElement(doc, "font-fallback");
-  if (buildFontFallbackCss(prev) !== nextFallbackCss || !existingFallback) {
+  if (!existingFallback || fontFallbackCssChanged(prev, settings)) {
+    const nextFallbackCss = buildFontFallbackCss(settings);
     const fallbackEl = existingFallback ?? ensureReaderStyleElement(doc, "font-fallback");
     if (fallbackEl && fallbackEl.textContent !== nextFallbackCss) {
       fallbackEl.textContent = nextFallbackCss;
@@ -356,11 +409,15 @@ export async function updatePaginatorSettingsInPlace(
   }
 
   const existingOverrides = findReaderStyleElement(doc, "overrides");
-  const nonFontSizeOverrideChanged =
-    buildOverrideCss({ ...prev, fontSizePx: settings.fontSizePx }) !== buildOverrideCss(settings);
-  const missingFontSizeVar =
-    existingOverrides !== null && !(existingOverrides.textContent ?? "").includes("--reader-font-size");
-  if (nonFontSizeOverrideChanged || !existingOverrides || missingFontSizeVar) {
+  const existingOverridesText = existingOverrides?.textContent ?? "";
+  const missingTypographyVar =
+    existingOverrides !== null &&
+    (!existingOverridesText.includes("--reader-font-size") ||
+      (settings.lineHeight !== undefined && !existingOverridesText.includes("--reader-line-height")) ||
+      (settings.fontWeight !== undefined && !existingOverridesText.includes("--reader-font-weight")) ||
+      (settings.letterSpacingPx !== undefined && !existingOverridesText.includes("--reader-letter-spacing")) ||
+      (settings.wordSpacingPx !== undefined && !existingOverridesText.includes("--reader-word-spacing")));
+  if (!existingOverrides || overrideStylesheetChanged(prev, settings) || missingTypographyVar) {
     const nextOverrideCss = buildOverrideCss(settings);
     const overridesEl = existingOverrides ?? ensureReaderStyleElement(doc, "overrides");
     if (overridesEl && overridesEl.textContent !== nextOverrideCss) {
@@ -468,12 +525,22 @@ export async function updatePaginatorSettingsInPlace(
     }
   }
 
+  const highlightsFresh =
+    host.noteHighlightsApplied === true || (host.notes?.length ?? 0) === 0;
+  const preserveTextIndex =
+    !plan.customCssChanged &&
+    !host.verticalMode &&
+    host.textIndex !== null &&
+    highlightsFresh;
+
   const targetW = host.iframe.clientWidth;
   const targetH = host.iframe.clientHeight;
   host.measuringViewport = { loadSeq, width: targetW, height: targetH };
   let measured = false;
   try {
-    measured = await host.measure(loadSeq);
+    measured = preserveTextIndex
+      ? await host.measure(loadSeq, { preserveTextIndex: true })
+      : await host.measure(loadSeq);
   } finally {
     if (host.measuringViewport?.loadSeq === loadSeq && seq === host.reflowSeq) {
       host.measuringViewport = null;
@@ -482,10 +549,10 @@ export async function updatePaginatorSettingsInPlace(
   if (!measured || host.disposed || seq !== host.reflowSeq || loadSeq !== host.loadSeq) {
     return false;
   }
-  if (!host.verticalMode && !host.scrollMode) {
+  if (!host.verticalMode && !host.scrollMode && (!preserveTextIndex || host.textIndex === null)) {
     host.rebuildTextIndexForCurrentDoc();
   }
-  const recomputed = await host.recompute(true, loadSeq);
+  const recomputed = await host.recompute(true, loadSeq, { contentFitFresh: true });
   if (!recomputed || host.disposed || seq !== host.reflowSeq || loadSeq !== host.loadSeq) {
     return false;
   }

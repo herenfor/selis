@@ -254,7 +254,7 @@ describe("ShelfResumeStage 120Hz shared-element morph", () => {
     }
   });
 
-  it("prewarms both panes, 3-slice caps with real height, cover decode, and first flow siblings immediately on idle and re-warms on remount", async () => {
+  it("prewarms only the backdrop shell and stage container after a calm 240ms idle beat without an eager 18-layer burst", async () => {
     vi.useFakeTimers();
     vi.stubGlobal("localStorage", {
       getItem: (k: string) => (k === "epub_shelf_resume_collapsed" ? "true" : null),
@@ -281,6 +281,7 @@ describe("ShelfResumeStage 120Hz shared-element morph", () => {
       );
       const stage = dom.container.querySelector(".shelf-resume-stage") as HTMLElement;
       const capMid = stage.querySelector(".shelf-resume-cap-mid") as HTMLElement;
+      const capBot = stage.querySelector(".shelf-resume-cap-bot") as HTMLElement;
       const nav = dom.container.querySelector(".shelf-nav-rail") as HTMLElement;
       const grid = dom.container.querySelector(".shelf-book-grid") as HTMLElement;
       setRect(stage, { left: 12, top: 160, width: 360, height: 68 });
@@ -288,15 +289,23 @@ describe("ShelfResumeStage 120Hz shared-element morph", () => {
       setRect(grid, { left: 0, top: 150, width: 360, height: 400 });
       const { anims } = installAnimateMock(dom.container);
 
-      // Immediate post-paint idle tick starts warmup without a 320ms dead window.
-      await vi.advanceTimersByTimeAsync(10);
+      // Must NOT fire eagerly at cold mount (t=100ms < 240ms idle beat).
+      await vi.advanceTimersByTimeAsync(100);
+      expect(stage.dataset.warming).toBeUndefined();
+      expect(anims).toHaveLength(0);
+
+      // After the 240ms calm idle beat + idle callback tick, warms only stage + capMid + capBot (3 layers).
+      await vi.advanceTimersByTimeAsync(160);
       expect(stage.dataset.warming).toBe("true");
       expect(capMid.style.height).toBe("44.00px");
+      expect(anims).toHaveLength(3);
+      expect(anims.some((a) => a.target === stage)).toBe(true);
       expect(anims.some((a) => a.target === capMid)).toBe(true);
-      expect(anims.some((a) => a.target === stage.querySelector(".shelf-resume-cover-box"))).toBe(true);
-      expect(anims.some((a) => a.target === stage.querySelector(".shelf-resume-mini-cover"))).toBe(true);
-      expect(anims.some((a) => a.target === nav)).toBe(true);
-      expect(anims.some((a) => a.target === grid)).toBe(true);
+      expect(anims.some((a) => a.target === capBot)).toBe(true);
+      expect(anims.some((a) => a.target === stage.querySelector(".shelf-resume-cover-box"))).toBe(false);
+      expect(anims.some((a) => a.target === stage.querySelector(".shelf-resume-mini-cover"))).toBe(false);
+      expect(anims.some((a) => a.target === nav)).toBe(false);
+      expect(anims.some((a) => a.target === grid)).toBe(false);
 
       // Advance through 2 rAFs + hold -> warmup completes and clears inline height cleanly.
       await vi.advanceTimersByTimeAsync(200);

@@ -32,7 +32,7 @@ const RESUME_MORPH_EASING = "cubic-bezier(0.2, 0.85, 0.25, 1)";
 const RESUME_DETAIL_ENTER_MS = 280;
 const RESUME_DETAIL_ENTER_DELAY_MS = 55;
 const RESUME_DETAIL_EXIT_MS = 140;
-const RESUME_WARM_IDLE_DELAY_MS = 0;
+const RESUME_WARM_IDLE_DELAY_MS = 240;
 const RESUME_WARM_HOLD_MS = 80;
 const RESUME_WARM_TASK_KEY = "resume-stage-warmup";
 
@@ -469,9 +469,8 @@ export const ShelfResumeStage = memo(function ShelfResumeStage({
   const activeKey = activeBook ? activeBook.contentHash ?? activeBook.id : null;
   const linearMask = useMemo(() => readCachedLinearMask(activeKey), [activeKey]);
 
-  // 首帧绘制后即时双向 GPU 管线预热：每次挂载（冷启动与从书本返回书架）都会提前解码双态封面，
-  // 并以人眼不可见的 0.001 透明度 / 亚像素形变走通三段背景壳、展开/收起双态全部共享元素
-  // 及下方流层的真实合成与着色管线，把 PC WebView2 Dawn/Skia 与移动端首绘尖峰前置消化。
+  // 空闲期轻量化 GPU 壳预热：仅在稳定空闲（240ms）后解码当前续读主书封面并轻触
+  // 三段背景壳（capMid/capBot）与舞台容器，避免冷启动首帧触发 18+ 并发 WAAPI 升层风暴。
   useEffect(() => {
     if (!warmReady || busy || !activeKey || uiMotionReduced() || warmedKeyRef.current === activeKey) {
       return;
@@ -521,16 +520,21 @@ export const ShelfResumeStage = memo(function ShelfResumeStage({
       const stage = stageRef.current;
       if (!stage || stage.dataset.morphing) return;
 
-      // 1) 提前在主线程之外解码全部封面位图，避免首次切换瞬间解码卡顿
-      const images = stage.querySelectorAll<HTMLImageElement>("img");
-      for (let i = 0; i < images.length; i++) {
-        const img = images[i];
+      // 1) 仅解码当前续读主书封面，不触发其它最近在读缩略图批量解码
+      const activeCovers = stage.querySelectorAll<HTMLImageElement>(
+        ".shelf-resume-cover-box img, .shelf-resume-mini-cover img",
+      );
+      const decodedSrcs = new Set<string>();
+      for (let i = 0; i < activeCovers.length; i++) {
+        const img = activeCovers[i];
+        if (img.src && decodedSrcs.has(img.src)) continue;
+        if (img.src) decodedSrcs.add(img.src);
         if (typeof img.decode === "function") {
           void img.decode().catch(() => {});
         }
       }
 
-      // 2) 以人眼不可见的 0.001 透明度刷出隐藏态与真实高度的三段背景壳
+      // 2) 仅预热三段背景壳（capMid/capBot）与舞台容器本身（最多 3 层）
       const stageBox = readBox(stage);
       const rawRadius = typeof window !== "undefined" && typeof window.getComputedStyle === "function"
         ? Number.parseFloat(window.getComputedStyle(stage).borderTopLeftRadius)
@@ -546,48 +550,18 @@ export const ShelfResumeStage = memo(function ShelfResumeStage({
       if (capMid) capMid.style.height = `${midH.toFixed(2)}px`;
       stage.dataset.warming = "true";
 
-      const pushWarm = (el: HTMLElement | SVGElement | null, frames: Keyframe[]) => {
+      const pushWarm = (el: HTMLElement | null, frames: Keyframe[]) => {
         if (!el || typeof el.animate !== "function") return;
         warmAnims.push(el.animate(frames, { duration: 16 }));
       };
 
-      // 3) 用肉眼不可察觉的亚像素/0.999 真实 WAAPI 轨道提前编译双方向 Skia/Dawn/Vulkan 管线
+      pushWarm(stage, [
+        { transform: "translate3d(0, 0, 0)" },
+        { transform: "translate3d(0, 0.01px, 0)" },
+        { transform: "translate3d(0, 0, 0)" },
+      ]);
       pushWarm(capMid, [{ transform: "scaleY(0.995)" }, { transform: "scaleY(1)" }]);
       pushWarm(capBot, [{ transform: "translate3d(0, 0.5px, 0)" }, { transform: "translate3d(0, 0, 0)" }]);
-
-      const sharedSelector = [
-        ".shelf-resume-cover-box",
-        ".shelf-resume-mini-cover",
-        ".shelf-resume-title",
-        ".shelf-resume-compact-title",
-        ".shelf-resume-anchor-row",
-        ".shelf-resume-compact-meta",
-        ".shelf-btn-resume",
-        ".shelf-resume-continue",
-        ".shelf-resume-toggle-btn",
-        ".shelf-resume-meta-row",
-        ".shelf-resume-author",
-        ".shelf-more-reading-dropdown",
-        ".shelf-resume-recent-strip",
-        ".shelf-resume-recent-rail",
-      ].join(", ");
-      const sharedNodes = stage.querySelectorAll<HTMLElement>(sharedSelector);
-      for (let i = 0; i < sharedNodes.length; i++) {
-        pushWarm(sharedNodes[i], [
-          { opacity: 0.999, transform: "translate3d(0, 0, 0) scale(0.999)" },
-          { opacity: 1, transform: "translate3d(0, 0, 0) scale(1)" },
-        ]);
-      }
-      const toggleIcons = stage.querySelectorAll<SVGElement>(".shelf-resume-toggle-btn svg");
-      for (let i = 0; i < toggleIcons.length; i++) {
-        pushWarm(toggleIcons[i], [{ transform: "rotate(0.1deg)" }, { transform: "rotate(0deg)" }]);
-      }
-
-      // 4) 轻触紧邻可见下方流兄弟（导航栏与书架网格），确保其 GPU 瓦片提前光栅就绪
-      const siblings = collectFollowingFlowSiblings(stage).slice(0, 2);
-      for (const sibling of siblings) {
-        pushWarm(sibling, [{ transform: "translate3d(0, 0, 0)" }, { transform: "translate3d(0, 0, 0)" }]);
-      }
 
       scheduleFrame(() => {
         if (disposed) return;
@@ -610,12 +584,14 @@ export const ShelfResumeStage = memo(function ShelfResumeStage({
         clearWarmVisuals();
         idleGate.scheduleWhenIdle(RESUME_WARM_TASK_KEY, runWarm, {
           delayMs: RESUME_WARM_IDLE_DELAY_MS,
-          busyRetryMs: 80,
+          busyRetryMs: 120,
+          preferIdleCallback: true,
         });
       });
       idleGate.scheduleWhenIdle(RESUME_WARM_TASK_KEY, runWarm, {
         delayMs: RESUME_WARM_IDLE_DELAY_MS,
-        busyRetryMs: 80,
+        busyRetryMs: 120,
+        preferIdleCallback: true,
       });
     } else {
       idleTimer = window.setTimeout(runWarm, RESUME_WARM_IDLE_DELAY_MS);

@@ -885,12 +885,19 @@ describe("SidebarMotionController", () => {
     const controller = new SidebarMotionController();
 
     try {
-      // Early cancel leaves isWarmed === false and cleans inline styles so retry works
+      // Early cancel leaves isWarmed === false and cleans inline styles so retry works.
+      // Warmup only promotes the bounded structural shell (sidebar, activeBar, main, scrim <= 4 layers),
+      // never promoting 12 sidebar items or 32 book cards simultaneously.
       controller.warmup(sidebar, main, scrim, scroller);
       expect(controller.isWarmed).toBe(false);
       expect(sidebar.style.opacity).toBe("0.001");
-      expect(anims.filter((a) => sidebarItems.includes(a.target as HTMLElement))).toHaveLength(12);
-      expect(anims.filter((a) => visibleCards.includes(a.target as HTMLElement))).toHaveLength(32);
+      expect(anims).toHaveLength(4);
+      expect(anims.some((a) => a.target === sidebar)).toBe(true);
+      expect(anims.some((a) => a.target === activeBar)).toBe(true);
+      expect(anims.some((a) => a.target === main)).toBe(true);
+      expect(anims.some((a) => a.target === scrim)).toBe(true);
+      expect(anims.filter((a) => sidebarItems.includes(a.target as HTMLElement))).toHaveLength(0);
+      expect(anims.filter((a) => visibleCards.includes(a.target as HTMLElement))).toHaveLength(0);
       expect(anims.some((a) => a.target === offscreenCard)).toBe(false);
       const barWarm = anims.find((a) => a.target === activeBar)!;
       expect(String(barWarm.frames[1].transform)).toBe("translate3d(0px, 42.00px, 0px) scaleY(20.000)");

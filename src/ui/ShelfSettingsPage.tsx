@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useRef, useState, type ReactNode } from "react";
 import { useDismissLayer } from "./useDismissLayer";
 import type { IllustrationLayout, ReadingMode, Theme } from "../render/settings";
 import { getRuntimeCapabilities } from "../platform/runtimeCapabilities";
@@ -260,6 +260,20 @@ function Segmented<T extends string>(props: { label: string; icon?: ReactNode; t
   </div>;
 }
 
+function areShelfSettingsPropsEqual(
+  prev: ShelfSettingsPageProps,
+  next: ShelfSettingsPageProps,
+): boolean {
+  if (prev.open || next.open) return false;
+  return (
+    prev.prepared === next.prepared &&
+    prev.presentation === next.presentation &&
+    prev.warm === next.warm &&
+    prev.theme === next.theme &&
+    prev.uiScale === next.uiScale
+  );
+}
+
 /**
  * Application settings opened from the shelf's gear: a desktop dialog with
  * a section list, a tablet two-pane split workspace, or a phone full-screen
@@ -268,7 +282,7 @@ function Segmented<T extends string>(props: { label: string; icon?: ReactNode; t
  * app-level preference or maintenance; view tools (search, filter, sort) stay
  * on the shelf itself.
  */
-export function ShelfSettingsPage(props: ShelfSettingsPageProps) {
+export const ShelfSettingsPage = memo(function ShelfSettingsPage(props: ShelfSettingsPageProps) {
   const { t } = useUiText();
   const language = useUiLanguageChoice();
   const extState = useExtensionsState();
@@ -766,4 +780,4 @@ export function ShelfSettingsPage(props: ShelfSettingsPageProps) {
       onChanged={() => props.onLibraryLocationChanged?.()} onRunningChange={(running) => { locationRunningRef.current = running; }}
       onClose={() => setLocationOpen(false)} />}
   </div>;
-}
+}, areShelfSettingsPropsEqual);

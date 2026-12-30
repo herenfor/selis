@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useDismissLayer } from "./useDismissLayer";
 import type { ShelfViewMode } from "./ShelfView";
 import { Segmented as SegmentedControl } from "./controls/Segmented";
@@ -236,7 +236,19 @@ export interface ShelfFilterPanelProps {
   prepared?: boolean;
 }
 
-export function ShelfFilterPanel(props: ShelfFilterPanelProps) {
+function areShelfFilterPanelPropsEqual(
+  prev: ShelfFilterPanelProps,
+  next: ShelfFilterPanelProps,
+): boolean {
+  if (prev.open || next.open) return false;
+  return (
+    prev.prepared === next.prepared &&
+    prev.presentation === next.presentation &&
+    prev.warm === next.warm
+  );
+}
+
+export const ShelfFilterPanel = memo(function ShelfFilterPanel(props: ShelfFilterPanelProps) {
   useDismissLayer(props.open && !props.warm, props.onClose);
   const { t, tn } = useUiText();
   const { present, closing } = useExitPresence(
@@ -345,7 +357,7 @@ export function ShelfFilterPanel(props: ShelfFilterPanelProps) {
       </div>}
     </ShelfFilterSection>
   </div>;
-}
+}, areShelfFilterPanelPropsEqual);
 
 interface ShelfFilterSectionProps {
   sheet: boolean;

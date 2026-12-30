@@ -475,8 +475,9 @@ export function ShelfView(props: ShelfViewProps) {
     || railMenu || cloudPanelOpen || dialog || custom.customShelfDialog);
   const warmup = useShelfWarmup(shelfViewRef, interactionBusy, blocked, settingsOpen, Boolean(props.touchUi || coarsePointer), entries);
 
+  const showSidebar = !compact && !spatial;
   useEffect(() => {
-    if (compact || !warmup.ready || sidebarMotion.isWarmed) return;
+    if (!showSidebar || !warmup.ready || sidebarMotion.isWarmed) return;
     const schedule = () => {
       if (sidebarMotion.isWarmed) return;
       warmup.shelfIdleGate.scheduleWhenIdle(
@@ -487,10 +488,9 @@ export function ShelfView(props: ShelfViewProps) {
             sidebarRef.current,
             mainColumnRef.current ?? shelfViewRef.current,
             scrimRef.current,
-            shelfViewRef.current,
           );
         },
-        { delayMs: 40, busyRetryMs: 120 },
+        { delayMs: 280, busyRetryMs: 160, preferIdleCallback: true },
       );
     };
     const unsubscribeYield = warmup.shelfIdleGate.subscribeYield(() => {
@@ -505,11 +505,10 @@ export function ShelfView(props: ShelfViewProps) {
       warmup.shelfIdleGate.cancel("shelf-sidebar-warmup");
       sidebarMotion.cancelWarmup();
     };
-  }, [compact, warmup.ready, warmup.shelfIdleGate, sidebarMotion]);
+  }, [showSidebar, warmup.ready, warmup.shelfIdleGate, sidebarMotion]);
 
   const isDrawerRef = useRef(isDrawer);
   isDrawerRef.current = isDrawer;
-  const showSidebar = !compact && !spatial;
   const showSidebarRef = useRef(showSidebar);
   showSidebarRef.current = showSidebar;
   const interactionBusyRef = useRef(interactionBusy);

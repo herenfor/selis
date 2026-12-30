@@ -77,6 +77,7 @@ export interface NativeSnapAndMotionHost {
   snapshotBlocked: boolean;
   hasPhotoBackground: boolean;
   motionWindowForeground: boolean;
+  livePreview?: boolean;
   pageMotion: ActivePageMotionEntry | null;
   pageMotionUnsupportedKey: string;
   pageMotionDragBase: number;
@@ -523,7 +524,7 @@ export function setTurnMotion(host: NativeSnapAndMotionHost, mode: TurnMotionMod
   host.nativeSnapEnabled = nextSlide;
   syncNativeSnapViewer(host);
   if (driverModeChanged) host.disposePageMotion();
-  if ((nextSlide || nextOverlay) && host.isDisplayReady) host.prepareMotion();
+  if ((nextSlide || nextOverlay) && host.isDisplayReady && !host.livePreview) host.prepareMotion();
 }
 
 export function setSnapshotBlocked(host: NativeSnapAndMotionHost, blocked: boolean): void {
@@ -548,7 +549,7 @@ export function setMotionWindowForeground(host: NativeSnapAndMotionHost, foregro
   host.motionWindowForeground = foreground;
   if (!foreground) host.mediaPlayback?.stop();
   if (!foreground) host.disposePageMotion();
-  else if (host.isDisplayReady) host.prepareMotion();
+  else if (host.isDisplayReady && !host.livePreview) host.prepareMotion();
 }
 
 export function resolvedMotionCompanions(

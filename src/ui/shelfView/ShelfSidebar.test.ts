@@ -1450,13 +1450,18 @@ describe("warmShelfFilterIndex and useShelfWarmup", () => {
       // Still 0 before two animation frames + idle delay elapse
       expect(pageAnims).toHaveLength(0);
 
-      // Flush two animation frames so shelfPainted commits and schedules idle warmup tasks
+      // Flush two animation frames so shelfPainted commits and schedules staggered idle warmup tasks
       await dom.run(async () => {
         await vi.advanceTimersByTimeAsync(40);
       });
-      // Advance past idle gate delays + idle callback frame
+      // Staggered warmup must NOT fire in the first 120ms cold-start window
       await dom.run(async () => {
-        await vi.advanceTimersByTimeAsync(400);
+        await vi.advanceTimersByTimeAsync(120);
+      });
+      expect(pageAnims).toHaveLength(0);
+      // Advance past staggered idle gate delays (220ms filter index, 450ms level page) + idle callback frame
+      await dom.run(async () => {
+        await vi.advanceTimersByTimeAsync(450);
       });
 
       expect(pageAnims).toHaveLength(1);

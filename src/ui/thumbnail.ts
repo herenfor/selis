@@ -132,6 +132,7 @@ export class ThumbnailTaskQueue {
 }
 
 export const thumbnailTaskQueue = new ThumbnailTaskQueue(4);
+export const thumbnailDerivationQueue = new ThumbnailTaskQueue(2);
 
 export function abortError(): Error {
   return new DOMException("缩略图读取已取消", "AbortError");
@@ -495,6 +496,88 @@ export async function deriveThumbnail(
   }
 }
 
+function yieldDerivationSlice(signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.reject(abortError());
+  return new Promise<void>((resolve, reject) => {
+    const win = typeof window !== "undefined"
+      ? (window as Window & {
+          requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+          cancelIdleCallback?: (id: number) => void;
+        })
+      : null;
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let idleId: number | null = null;
+    const cleanup = () => {
+      signal.removeEventListener("abort", onAbort);
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      if (idleId !== null) {
+        win?.cancelIdleCallback?.(idleId);
+        idleId = null;
+      }
+    };
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(abortError());
+    };
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve();
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    if (win && typeof win.requestIdleCallback === "function") {
+      idleId = win.requestIdleCallback(done, { timeout: 60 });
+    } else {
+      timer = setTimeout(done, 0);
+    }
+  });
+}
+
+function deriveAndCacheThumbnail(
+  provider: ThumbnailProvider,
+  descriptor: ThumbnailDescriptor,
+  signal: AbortSignal,
+): Promise<ThumbnailAsset | null> {
+  return thumbnailDerivationQueue.enqueue(async (deriveSignal) => {
+    if (deriveSignal.aborted) throw abortError();
+    const source = await provider.readSourceCover(descriptor);
+    if (deriveSignal.aborted) throw abortError();
+    if (!source?.bytes.byteLength) return null;
+    await yieldDerivationSlice(deriveSignal);
+    const derived = await deriveThumbnail(source);
+    if (deriveSignal.aborted) throw abortError();
+    if (!derived) return null;
+    try {
+      await provider.writeDerivedThumbnail(descriptor, derived);
+    } catch {
+      // A cache write failure must not hide a usable derived cover.
+    }
+    return derived;
+  }, signal);
+}
+
+/** Read cached thumbnail at concurrency 4, handing cache misses to the bounded concurrency-2 derivation gate. */
+export async function enqueueThumbnailLoad(
+  provider: ThumbnailProvider,
+  descriptor: ThumbnailDescriptor,
+  signal: AbortSignal,
+): Promise<ThumbnailAsset | null> {
+  const cached = await thumbnailTaskQueue.enqueue(async (readSignal) => {
+    if (readSignal.aborted) throw abortError();
+    return provider.readCachedThumbnail(descriptor);
+  }, signal);
+  if (signal.aborted) throw abortError();
+  if (cached?.bytes.byteLength) return cached;
+  return deriveAndCacheThumbnail(provider, descriptor, signal);
+}
+
 export async function loadThumbnailAsset(
   provider: ThumbnailProvider,
   descriptor: ThumbnailDescriptor,
@@ -504,16 +587,5 @@ export async function loadThumbnailAsset(
   const cached = await provider.readCachedThumbnail(descriptor);
   if (signal.aborted) throw abortError();
   if (cached?.bytes.byteLength) return cached;
-  const source = await provider.readSourceCover(descriptor);
-  if (signal.aborted) throw abortError();
-  if (!source?.bytes.byteLength) return null;
-  const derived = await deriveThumbnail(source);
-  if (signal.aborted) throw abortError();
-  if (!derived) return null;
-  try {
-    await provider.writeDerivedThumbnail(descriptor, derived);
-  } catch {
-    // A cache write failure must not hide a usable derived cover.
-  }
-  return derived;
+  return deriveAndCacheThumbnail(provider, descriptor, signal);
 }
