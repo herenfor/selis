@@ -1435,6 +1435,65 @@ describe("rasterizePageToCanvas", () => {
     expect(recordedSpacing[1].letterSpacing).toBe("-0.83px");
     expect(mock.ctx.letterSpacing).toBe("0px");
   });
+
+  it("substitutes U+2014 em-dashes with U+2500 box-drawing dashes only when Canvas 2D falls back to a narrower Latin em-dash than Blink", () => {
+    const doc = setupDocument(
+      '<html lang="zh-CN"><body><div id="viewer"><p id="p1">因此——就拜托你</p><p id="p2">——</p></div></body></html>',
+      {
+        defaultStyle: { fontSize: "14px", fontFamily: "Segoe UI, Noto Sans CJK SC, sans-serif", textAlign: "justify" },
+        rangeRects: (node) => {
+          const text = node.nodeType === 3 ? (node as Text).data : "";
+          if (text === "中") return [{ left: -99999, top: 10, width: 13.3, height: 20.71 }];
+          if (text === "因此——就拜托你") return [{ left: 20, top: 50, width: 106.4, height: 20.71 }];
+          if (text === "\u2014\u2014") {
+            return (node.parentElement as Element | null)?.id === "p2"
+              ? [{ left: 20, top: 80, width: 26.6, height: 20.71 }]
+              : [{ left: -99999, top: 10, width: 26.6, height: 20.71 }];
+          }
+          return [];
+        },
+      },
+    );
+    const origCreate = doc.createElement.bind(doc);
+    doc.createElement = ((tag: string) => {
+      const el = origCreate(tag);
+      if (tag.toLowerCase() === "span") {
+        (el as unknown as { getBoundingClientRect: () => DOMRect }).getBoundingClientRect = () =>
+          makeDomRect({ left: -99999, top: 10 + 16.47, width: 0, height: 0 });
+      }
+      return el;
+    }) as typeof doc.createElement;
+
+    const viewer = doc.getElementById("viewer")!;
+    Object.defineProperty(viewer, "scrollLeft", { configurable: true, value: 0 });
+    const mock = createMock2dContext({ ascent: 15, charWidth: 13.3 });
+    mock.ctx.measureText = vi.fn((t: string) => {
+      let width = 0;
+      for (const ch of t) {
+        width += ch === "\u2014" ? 11.886 : 13.3;
+      }
+      return { width, fontBoundingBoxAscent: 15 };
+    });
+
+    rasterizePageToCanvas(
+      {
+        viewer,
+        progression: "ltr",
+        targetOffset: 0,
+        surfaceWidth: 400,
+        surfaceHeight: 300,
+        contentOffsetX: 0,
+        contentOffsetY: 0,
+        contentWidth: 400,
+        contentHeight: 300,
+        dpr: 1,
+        paperColor: "#ffffff",
+      },
+      makeMockCanvas(doc, mock.ctx),
+    );
+
+    expect(mock.fillTexts.map((t) => t.text)).toEqual(["因此\u2500\u2500就拜托你", "\u2500\u2500"]);
+  });
 });
 
 describe("CurlGL.setTransientPageTexture", () => {

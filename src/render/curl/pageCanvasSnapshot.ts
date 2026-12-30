@@ -57,9 +57,17 @@ interface PaintContext {
 interface BlinkBaselineMetrics {
   readonly ascent: number;
   readonly height: number;
+  /**
+   * When Chromium Canvas 2D resolves U+2014 (`—`) to a narrower/broken Latin fallback glyph
+   * while Blink DOM renders full-width connected CJK em-dashes (e.g. Samsung SEC CJK SC),
+   * substitute the width-matched box-drawing dash (`\u2500`) so both glyph shape and line
+   * width match live Blink to <0.01 CSS px.
+   */
+  readonly emDashReplacement: string | null;
 }
 
 const CJK_BASELINE_RE = /[\u2E80-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFFEF]/;
+const CJK_LANG_RE = /^(?:zh|ja|ko)\b/i;
 const blinkBaselineCacheByDoc = new WeakMap<Document, Map<string, BlinkBaselineMetrics | null>>();
 const MAX_BASELINE_CACHE_PER_DOC = 64;
 
@@ -739,7 +747,24 @@ function measureBlinkBaseline(
     ) {
       const ascent = strutRect.top - textRect.top;
       if (Number.isFinite(ascent) && ascent > 0 && ascent <= textRect.height + 2) {
-        result = { ascent, height: textRect.height };
+        let emDashReplacement: string | null = null;
+        if (isCjk && typeof p.ctx.measureText === "function") {
+          const canvasEmW = p.ctx.measureText("\u2014\u2014").width;
+          if (Number.isFinite(canvasEmW) && canvasEmW > 0) {
+            sampleNode.data = "\u2014\u2014";
+            range.selectNodeContents(sampleNode);
+            const dashRect = range.getBoundingClientRect();
+            const blinkEmW = dashRect?.width ?? 0;
+            const emDiff = Math.abs(blinkEmW - canvasEmW);
+            if (Number.isFinite(blinkEmW) && blinkEmW > 1 && emDiff > 0.5) {
+              const canvasBoxW = p.ctx.measureText("\u2500\u2500").width;
+              if (Number.isFinite(canvasBoxW) && Math.abs(blinkEmW - canvasBoxW) < emDiff * 0.35) {
+                emDashReplacement = "\u2500";
+              }
+            }
+          }
+        }
+        result = { ascent, height: textRect.height, emDashReplacement };
       }
     }
   } catch {
@@ -799,9 +824,15 @@ function drawHorizontalLine(
       }
     }
 
-    const metrics = typeof ctx.measureText === "function" ? ctx.measureText(text) : undefined;
-    const isCjk = CJK_BASELINE_RE.test(text);
+    const isCjk =
+      CJK_BASELINE_RE.test(text) ||
+      (text.includes("\u2014") && CJK_LANG_RE.test(p.doc.documentElement?.lang || ""));
     const calibrated = measureBlinkBaseline(p, cs, p.lastFont, isCjk);
+    const renderText =
+      calibrated?.emDashReplacement && text.includes("\u2014")
+        ? text.replace(/\u2014/g, calibrated.emDashReplacement)
+        : text;
+    const metrics = typeof ctx.measureText === "function" ? ctx.measureText(renderText) : undefined;
     if (calibrated) {
       const extraHeight = rect.height - calibrated.height;
       const halfLeading =
@@ -824,7 +855,7 @@ function drawHorizontalLine(
     if (metrics && typeof metrics.width === "number" && metrics.width > 0) {
       const deficit = rect.width - metrics.width;
       if (justifyLine && deficit > 0.5 && deficit < rect.width * 0.45) {
-        const spaceMatches = text.match(/ /g);
+        const spaceMatches = renderText.match(/ /g);
         const spaceCount = spaceMatches ? spaceMatches.length : 0;
         if (spaceCount > 0 && "wordSpacing" in ctx) {
           const extra = Math.min(fontSizePx * 1.2, deficit / spaceCount);
@@ -834,8 +865,8 @@ function drawHorizontalLine(
           } catch {
             // Unsupported in this engine.
           }
-        } else if (text.length > 1 && "letterSpacing" in ctx) {
-          const gaps = Math.max(1, Array.from(text).length - 1);
+        } else if (renderText.length > 1 && "letterSpacing" in ctx) {
+          const gaps = Math.max(1, Array.from(renderText).length - 1);
           const extra = Math.min(fontSizePx * 0.35, deficit / gaps);
           try {
             ctx.letterSpacing = `${(baseLetterSpacing + extra).toFixed(2)}px`;
@@ -845,12 +876,12 @@ function drawHorizontalLine(
           }
         }
       } else if (
-        text.length > 1 &&
+        renderText.length > 1 &&
         "letterSpacing" in ctx &&
         ((justifyLine && deficit < -0.5 && deficit > -rect.width * 0.15) ||
           (!justifyLine && deficit < -0.8 && deficit > -rect.width * 0.12))
       ) {
-        const gaps = Math.max(1, Array.from(text).length - 1);
+        const gaps = Math.max(1, Array.from(renderText).length - 1);
         const extra = Math.max(-fontSizePx * 0.12, deficit / gaps);
         try {
           ctx.letterSpacing = `${(baseLetterSpacing + extra).toFixed(2)}px`;
@@ -860,7 +891,7 @@ function drawHorizontalLine(
         }
       }
     }
-    ctx.fillText(text, x, baselineY);
+    ctx.fillText(renderText, x, baselineY);
   } finally {
     if (appliedWordSpacing) {
       try {
