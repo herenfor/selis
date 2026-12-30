@@ -586,12 +586,11 @@ function drawHorizontalLine(
   const { ctx, shiftX, contentOffsetX, contentOffsetY } = p;
   const x = contentOffsetX + rect.left + shiftX;
   const topY = contentOffsetY + rect.top;
-  const metrics = typeof ctx.measureText === "function" ? ctx.measureText(text) : undefined;
-  const fontAscent = metrics?.fontBoundingBoxAscent;
-  const ascent = typeof fontAscent === "number" && Number.isFinite(fontAscent) && fontAscent > 0
-    ? fontAscent
-    : rect.height * 0.82;
-  const baselineY = topY + ascent;
+
+  const baseLetterSpacing =
+    cs.letterSpacing && cs.letterSpacing !== "normal" ? parsePx(cs.letterSpacing) : 0;
+  const baseWordSpacing =
+    cs.wordSpacing && cs.wordSpacing !== "normal" ? parsePx(cs.wordSpacing) : 0;
 
   ctx.textAlign = "left";
   ctx.textBaseline = "alphabetic";
@@ -599,16 +598,47 @@ function drawHorizontalLine(
 
   let appliedWordSpacing = false;
   let appliedLetterSpacing = false;
+  let baselineY = topY + rect.height * 0.82;
   try {
+    if (Math.abs(baseLetterSpacing) > 0.01 && "letterSpacing" in ctx) {
+      try {
+        ctx.letterSpacing = `${baseLetterSpacing.toFixed(2)}px`;
+        appliedLetterSpacing = true;
+      } catch {
+        // Unsupported in this engine.
+      }
+    }
+    if (Math.abs(baseWordSpacing) > 0.01 && "wordSpacing" in ctx) {
+      try {
+        ctx.wordSpacing = `${baseWordSpacing.toFixed(2)}px`;
+        appliedWordSpacing = true;
+      } catch {
+        // Unsupported in this engine.
+      }
+    }
+
+    const metrics = typeof ctx.measureText === "function" ? ctx.measureText(text) : undefined;
+    const fontAscent = metrics?.fontBoundingBoxAscent;
+    const fontDescent = metrics?.fontBoundingBoxDescent;
+    const hasFontAscent = typeof fontAscent === "number" && Number.isFinite(fontAscent) && fontAscent > 0;
+    const hasFontDescent = typeof fontDescent === "number" && Number.isFinite(fontDescent) && fontDescent >= 0;
+    const rawHalfLeading =
+      hasFontAscent && hasFontDescent && rect.height > fontAscent + fontDescent
+        ? (rect.height - (fontAscent + fontDescent)) * 0.5
+        : 0;
+    const halfLeading = Math.min(rawHalfLeading, fontSizePx * 0.5);
+    const ascent = hasFontAscent ? fontAscent + halfLeading : rect.height * 0.82;
+    baselineY = topY + ascent;
+
     if (justifyLine && metrics && typeof metrics.width === "number" && metrics.width > 0) {
       const deficit = rect.width - metrics.width;
-      if (deficit > 2.5 && deficit < rect.width * 0.45) {
+      if (deficit > 1.5 && deficit < rect.width * 0.45) {
         const spaceMatches = text.match(/ /g);
         const spaceCount = spaceMatches ? spaceMatches.length : 0;
         if (spaceCount > 0 && "wordSpacing" in ctx) {
           const extra = Math.min(fontSizePx * 1.2, deficit / spaceCount);
           try {
-            ctx.wordSpacing = `${extra.toFixed(2)}px`;
+            ctx.wordSpacing = `${(baseWordSpacing + extra).toFixed(2)}px`;
             appliedWordSpacing = true;
           } catch {
             // Unsupported in this engine.
@@ -617,7 +647,7 @@ function drawHorizontalLine(
           const gaps = Math.max(1, Array.from(text).length - 1);
           const extra = Math.min(fontSizePx * 0.35, deficit / gaps);
           try {
-            ctx.letterSpacing = `${extra.toFixed(2)}px`;
+            ctx.letterSpacing = `${(baseLetterSpacing + extra).toFixed(2)}px`;
             appliedLetterSpacing = true;
           } catch {
             // Unsupported in this engine.
@@ -1113,6 +1143,39 @@ function applyDimOverlay(
 }
 
 /**
+ * Per-document scratch canvas cache so Canvas 2D `ctx.font` resolves `@font-face` rules
+ * loaded in `viewer.ownerDocument.fonts` (the chapter iframe) rather than the outer app shell.
+ */
+const docScratchCanvases = new WeakMap<Document, HTMLCanvasElement>();
+
+function read2dContext(canvas: HTMLCanvasElement): CanvasSpacingContext | null {
+  return (
+    typeof canvas.getContext === "function"
+      ? (canvas.getContext("2d", { alpha: false }) ?? canvas.getContext("2d"))
+      : null
+  ) as CanvasSpacingContext | null;
+}
+
+function acquireDocumentCanvas(
+  doc: Document,
+  width: number,
+  height: number,
+): { canvas: HTMLCanvasElement; ctx: CanvasSpacingContext } | null {
+  if (!doc.defaultView || typeof doc.createElement !== "function") return null;
+  let canvas = docScratchCanvases.get(doc);
+  if (!canvas) {
+    canvas = doc.createElement("canvas");
+    docScratchCanvases.set(doc, canvas);
+  }
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width;
+    canvas.height = height;
+  }
+  const ctx = read2dContext(canvas);
+  return ctx ? { canvas, ctx } : null;
+}
+
+/**
  * Synchronous, read-only DOM-to-Canvas 2D page rasterizer for zero-degrade 3D page curls.
  * Never mutates `viewer.scrollLeft`; returns `null` only when no 2D context is available.
  */
@@ -1144,20 +1207,31 @@ export function rasterizePageToCanvas(
   const dpr = input.dpr > 0 && Number.isFinite(input.dpr) ? input.dpr : 1;
   const size = pixelSize(surfaceWidth, surfaceHeight, dpr, input.maxPixels);
   const doc = viewer.ownerDocument;
+  // Always own long-lived/returned scratch canvases in the persistent outer shell document
+  // (`iframe.ownerDocument`), NEVER in a transient chapter iframe whose unloading zeroes out
+  // any canvas created by that iframe's document.
   const canvasDoc = iframe?.ownerDocument ?? doc;
-  const canvas = targetCanvas ?? canvasDoc.createElement("canvas");
+  const outCanvas =
+    targetCanvas ??
+    (typeof canvasDoc.createElement === "function" ? canvasDoc.createElement("canvas") : null);
+  if (!outCanvas) return null;
 
-  if (canvas.width !== size.width || canvas.height !== size.height) {
-    canvas.width = size.width;
-    canvas.height = size.height;
+  if (outCanvas.width !== size.width || outCanvas.height !== size.height) {
+    outCanvas.width = size.width;
+    outCanvas.height = size.height;
   }
+  const outCtx = read2dContext(outCanvas);
+  if (!outCtx) return null;
 
-  const ctx = (
-    typeof canvas.getContext === "function"
-      ? (canvas.getContext("2d", { alpha: false }) ?? canvas.getContext("2d"))
-      : null
-  ) as CanvasSpacingContext | null;
-  if (!ctx) return null;
+  // Canvas 2D resolves `ctx.font` strictly against `canvas.ownerDocument.fonts`.
+  // When `outCanvas` lives in another document (e.g., outer app shell vs EPUB iframe),
+  // paint onto a cached per-chapter scratch canvas owned by the live `doc` so embedded
+  // `@font-face` fonts match live DOM glyph metrics, then blit into `outCanvas`.
+  const docScratch =
+    outCanvas.ownerDocument !== doc ? acquireDocumentCanvas(doc, size.width, size.height) : null;
+  const canvas = docScratch ? docScratch.canvas : outCanvas;
+  const ctx = docScratch ? docScratch.ctx : outCtx;
+  const drawDoc = canvas.ownerDocument ?? doc;
 
   const scaleX = size.width / surfaceWidth;
   const scaleY = size.height / surfaceHeight;
@@ -1234,7 +1308,7 @@ export function rasterizePageToCanvas(
       const activeFilter = readIframeFilter(iframe);
       if (activeFilter) {
         applyIframeFilter(
-          canvasDoc,
+          drawDoc,
           canvas,
           ctx,
           activeFilter,
@@ -1253,5 +1327,26 @@ export function rasterizePageToCanvas(
     ctx.restore();
   }
 
-  return canvas;
+  if (docScratch) {
+    outCtx.save();
+    try {
+      if (typeof outCtx.setTransform === "function") {
+        outCtx.setTransform(1, 0, 0, 1, 0, 0);
+      }
+      outCtx.globalAlpha = 1;
+      if (input.lane !== undefined) {
+        const left = (input.lane === 0) === (progression === "ltr");
+        const halfPx = Math.round(size.width / 2);
+        const sx = left ? 0 : halfPx;
+        const sw = left ? halfPx : size.width - halfPx;
+        outCtx.drawImage(canvas, sx, 0, sw, size.height, sx, 0, sw, size.height);
+      } else {
+        outCtx.drawImage(canvas, 0, 0);
+      }
+    } finally {
+      outCtx.restore();
+    }
+  }
+
+  return outCanvas;
 }

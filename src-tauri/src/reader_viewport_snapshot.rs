@@ -14,8 +14,8 @@ pub(crate) mod android;
 mod windows;
 
 const TTL: Duration = Duration::from_secs(10);
-const MAX_PIXELS: u32 = 1_200_000;
-const MAX_BYTES: usize = 4 * 1024 * 1024;
+const MAX_PIXELS: u32 = 2_600_000;
+const MAX_BYTES: usize = 6 * 1024 * 1024;
 const MIME: &str = "image/jpeg";
 const PREFIX: &str = "/__reader_snapshot/";
 static CAPTURE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());

@@ -706,6 +706,120 @@ describe("rasterizePageToCanvas", () => {
       globalAlpha: 0.25,
     });
   });
+
+  it("renders text on viewer.ownerDocument's canvas (preserving iframe @font-face) and blits lane-accurately into an outer-document targetCanvas", () => {
+    const outer = parseHTML("<html><body><iframe></iframe></body></html>");
+    const iframe = outer.document.querySelector("iframe") as HTMLIFrameElement;
+
+    const innerDoc = setupDocument(
+      '<html><body><div id="viewer"><p>EmbeddedFontLine</p></div></body></html>',
+      {
+        rangeRects: () => [{ left: 20, top: 30, width: 140, height: 18 }],
+        defaultStyle: {
+          fontFamily: "main, sym",
+          fontSize: "14px",
+          letterSpacing: "1.2px",
+        },
+      },
+    );
+    const viewer = innerDoc.getElementById("viewer") as HTMLElement;
+    Object.defineProperty(viewer, "scrollLeft", { value: 0, writable: false });
+
+    // Give innerDoc a working 2D context so rasterizePageToCanvas renders on innerDoc's canvas.
+    const innerMock = createMock2dContext({ ascent: 12 });
+    const innerLetterSpacings: string[] = [];
+    const origFillText = innerMock.ctx.fillText;
+    innerMock.ctx.fillText = vi.fn((text: string, x: number, y: number) => {
+      innerLetterSpacings.push(innerMock.ctx.letterSpacing);
+      origFillText(text, x, y);
+    });
+    const origInnerCreate = innerDoc.createElement.bind(innerDoc);
+    let innerCanvasCreated: HTMLCanvasElement | null = null;
+    innerDoc.createElement = ((tag: string) => {
+      const el = origInnerCreate(tag);
+      if (tag.toLowerCase() === "canvas") {
+        innerCanvasCreated = el as HTMLCanvasElement;
+        Object.defineProperty(el, "getContext", {
+          configurable: true,
+          value: vi.fn((type: string) => (type === "2d" ? innerMock.ctx : null)),
+        });
+      }
+      return el;
+    }) as typeof innerDoc.createElement;
+
+    const outerMock = createMock2dContext({ ascent: 15 });
+    const outerTarget = makeMockCanvas(outer.document, outerMock.ctx);
+
+    const out = rasterizePageToCanvas(
+      {
+        viewer,
+        iframe,
+        progression: "ltr",
+        targetOffset: 0,
+        lane: 1,
+        surfaceWidth: 800,
+        surfaceHeight: 600,
+        contentOffsetX: 0,
+        contentOffsetY: 0,
+        contentWidth: 800,
+        contentHeight: 600,
+        dpr: 1,
+        paperColor: "#fdfbf7",
+      },
+      outerTarget,
+    );
+
+    expect(out).toBe(outerTarget);
+    // Text rendering must happen on innerDoc's canvas (resolving iframe @font-face), NEVER outerTarget!
+    expect(innerCanvasCreated).not.toBeNull();
+    expect(innerMock.fillTexts).toHaveLength(1);
+    expect(innerMock.fillTexts[0]).toMatchObject({
+      text: "EmbeddedFontLine",
+      font: "14px main, sym",
+    });
+    expect(innerLetterSpacings).toEqual(["1.20px"]);
+    expect(innerMock.ctx.letterSpacing).toBe("0px");
+    expect(outerMock.fillTexts).toHaveLength(0);
+    // Outer target receives strictly the lane-1 right half (sx=400, sw=400) blitted from innerCanvas.
+    expect(outerMock.drawImages).toHaveLength(1);
+    expect(outerMock.drawImages[0]).toMatchObject({
+      source: innerCanvasCreated,
+      args: [400, 0, 400, 600, 400, 0, 400, 600],
+    });
+
+    // When targetCanvas is omitted, the returned canvas MUST still be owned by iframe.ownerDocument
+    // (persistent outer shell, never the transient chapter iframe) while drawing via innerDoc's canvas!
+    const origOuterCreate = outer.document.createElement.bind(outer.document);
+    const outerAllocMock = createMock2dContext({ ascent: 15 });
+    outer.document.createElement = ((tag: string) => {
+      const el = origOuterCreate(tag);
+      if (tag.toLowerCase() === "canvas") {
+        Object.defineProperty(el, "getContext", {
+          configurable: true,
+          value: vi.fn((type: string) => (type === "2d" ? outerAllocMock.ctx : null)),
+        });
+      }
+      return el;
+    }) as typeof outer.document.createElement;
+    const allocated = rasterizePageToCanvas({
+      viewer,
+      iframe,
+      progression: "ltr",
+      targetOffset: 0,
+      surfaceWidth: 800,
+      surfaceHeight: 600,
+      contentOffsetX: 0,
+      contentOffsetY: 0,
+      contentWidth: 800,
+      contentHeight: 600,
+      dpr: 1,
+      paperColor: "#fdfbf7",
+    });
+    expect(allocated?.ownerDocument).toBe(outer.document);
+    expect(outerAllocMock.fillTexts).toHaveLength(0);
+    expect(outerAllocMock.drawImages).toHaveLength(1);
+    expect(outerAllocMock.drawImages[0].source).toBe(innerCanvasCreated);
+  });
 });
 
 describe("CurlGL.setTransientPageTexture", () => {

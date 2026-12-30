@@ -31,8 +31,20 @@ interface FlipBitmapEntry {
 }
 
 const MAX_FLIP_BITMAPS = 6;
-const MAX_FLIP_BYTES = 30 * 1024 * 1024;
+const MAX_FLIP_BYTES = 56 * 1024 * 1024;
 const RETRY_MS = [90, 240];
+
+/**
+ * Only mount a bitmap-backed full-bleed `.app` overlay for intra-chapter hardcover flips
+ * when the iframe actually leaves top status-bar or bottom gesture-bar safe-area bands
+ * uncovered. Devices with zero safe-area insets (e.g. fullscreen landscape tablets) get
+ * 100% native vector sharpness via live DOM clones inside the iframe (`createFlipSurface`).
+ */
+function needsSafeAreaBleed(layout: SurfaceLayout | undefined): boolean {
+  if (!layout?.fullBleed) return false;
+  const bottomGap = layout.fullBleed.height - (layout.contentOffsetY + layout.contentHeight);
+  return layout.contentOffsetY > 1 || bottomGap > 1;
+}
 
 function validBitmapSize(bmp: { width: number; height: number }): boolean {
   return Number.isInteger(bmp.width) && Number.isInteger(bmp.height) &&
@@ -202,10 +214,11 @@ export async function warmFlipPageSource(
     photoBackground: false,
     checkOwnViewer: false,
   });
-  if (!layout?.fullBleed) return false;
+  if (!needsSafeAreaBleed(layout)) return false;
+  const resolvedLayout = layout!;
   const pool = getFlipSnapshotPool(outerDoc);
   const sessionEpoch = pool.sessionEpoch;
-  const initialKey = buildCurlTextureKey(sessionEpoch, source, layout, source.companion);
+  const initialKey = buildCurlTextureKey(sessionEpoch, source, resolvedLayout, source.companion);
   if (pool.has(initialKey, "dom")) return true;
 
   const mediaReady = await waitForVisibleMediaReady(source.viewer, signal);
@@ -219,7 +232,7 @@ export async function warmFlipPageSource(
   const stableRev = latestRev ?? source.paintRevision;
   const stableSource: CurlPageSource =
     stableRev !== undefined && stableRev !== source.paintRevision ? { ...source, paintRevision: stableRev } : source;
-  const key = buildCurlTextureKey(sessionEpoch, stableSource, layout, source.companion);
+  const key = buildCurlTextureKey(sessionEpoch, stableSource, resolvedLayout, source.companion);
   if (pool.has(key, "dom")) return true;
 
   return pool.runSerializedRaster(async (getScratch, setScratch) => {
@@ -237,13 +250,13 @@ export async function warmFlipPageSource(
         progression: page.progression,
         targetOffset: page.offset - shift * pageAxisSign(page.progression),
         lane,
-        surfaceWidth: layout.rect.width,
-        surfaceHeight: layout.rect.height,
-        contentOffsetX: layout.contentOffsetX,
-        contentOffsetY: layout.contentOffsetY,
-        contentWidth: layout.contentWidth,
-        contentHeight: layout.contentHeight,
-        dpr: layout.dpr,
+        surfaceWidth: resolvedLayout.rect.width,
+        surfaceHeight: resolvedLayout.rect.height,
+        contentOffsetX: resolvedLayout.contentOffsetX,
+        contentOffsetY: resolvedLayout.contentOffsetY,
+        contentWidth: resolvedLayout.contentWidth,
+        contentHeight: resolvedLayout.contentHeight,
+        dpr: resolvedLayout.dpr,
         maxPixels: DEFAULT_MAX_PIXELS,
         paperColor: paperBackground(doc),
       }, getScratch());
@@ -403,15 +416,16 @@ export class FlipViewportCapture {
       photoBackground: this.photoBackground,
       checkOwnViewer: true,
     });
-    if (!layout?.fullBleed || Math.abs(layout.swipeOffset) > 0.5) return;
-    const resolved = this.resolveKey(layout);
+    if (!needsSafeAreaBleed(layout) || Math.abs(layout!.swipeOffset) > 0.5) return;
+    const resolvedLayout = layout!;
+    const resolved = this.resolveKey(resolvedLayout);
     if (!resolved || this.pool.has(resolved.key, "native")) return;
     const gen = this.generation;
     const epoch = this.pool.sessionEpoch;
     const pending = this.pending = new AbortController();
     try {
       const bitmap = await this.provider(
-        { rect: layout.rect, dpr: layout.dpr, key: resolved.key, fullBleed: layout.fullBleed },
+        { rect: resolvedLayout.rect, dpr: resolvedLayout.dpr, key: resolved.key, fullBleed: resolvedLayout.fullBleed },
         pending.signal,
       );
       if (pending.signal.aborted || this.disposed || gen !== this.generation ||
@@ -624,12 +638,19 @@ export function createFullBleedFlipSurface(
     photoBackground: Boolean(options.hasPhotoBackground),
     checkOwnViewer: false,
   });
-  if (!layout?.fullBleed) return null;
+  if (!needsSafeAreaBleed(layout)) return null;
+  const resolvedLayout = layout!;
 
   const contentDoc = options.viewer.ownerDocument;
   if (!contentDoc) return null;
   const paper = paperBackground(contentDoc);
-  const dom = mountFullBleedFlipDom(layout.fullBleed.host, layout.fullBleed.width, layout.fullBleed.height, paper, spread);
+  const dom = mountFullBleedFlipDom(
+    resolvedLayout.fullBleed!.host,
+    resolvedLayout.fullBleed!.width,
+    resolvedLayout.fullBleed!.height,
+    paper,
+    spread,
+  );
   if (!dom) return null;
 
   const degrees = spread ? 180 : SINGLE_LIFT_DEGREES;
@@ -733,7 +754,7 @@ export function createChapterSeamFullBleedFlip(options: {
     photoBackground: false,
     checkOwnViewer: false,
   });
-  if (!layout?.fullBleed) return null;
+  if (!layout?.fullBleed || (!spread && !needsSafeAreaBleed(layout))) return null;
 
   const contentDoc = (direction === 1 ? earlier : (later ?? earlier)).viewer.ownerDocument;
   if (!contentDoc) return null;

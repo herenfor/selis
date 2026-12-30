@@ -323,6 +323,17 @@ describe("BookFlipPageMotion", () => {
     driver.write(192);
     expect(app.querySelector(".reader-flip-bleed-layer")).toBeNull();
     expect(innerDoc.querySelector("epub-flip-layer")).not.toBeNull();
+    driver.settleTo(0);
+
+    // Fullscreen landscape tablet (mobile shell, zero safe-area insets: iframe already fills 0..height)
+    // must also keep classic live vector DOM clones instead of bitmap canvas overlay.
+    delete app.dataset.shell;
+    (iframe as unknown as { getBoundingClientRect: unknown }).getBoundingClientRect = () => ({
+      left: 0, top: 0, width: 384, height: 832, right: 384, bottom: 832,
+    });
+    driver.write(192);
+    expect(app.querySelector(".reader-flip-bleed-layer")).toBeNull();
+    expect(innerDoc.querySelector("epub-flip-layer")).not.toBeNull();
     driver.dispose();
   });
 });

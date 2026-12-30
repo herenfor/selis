@@ -60,7 +60,7 @@ export function curlGeometry(
   return { origin, normal, radius, cone, height, progress: p, backColor };
 }
 
-export const DEFAULT_MAX_PIXELS = 1_200_000;
+export const DEFAULT_MAX_PIXELS = 2_600_000;
 export function pixelSize(width: number, height: number, dpr: number, maxPixels = DEFAULT_MAX_PIXELS) {
   const scale = Math.min(dpr, Math.sqrt(maxPixels / (width * height)));
   // Clamping the short edge up to one must not allow the long edge over budget.

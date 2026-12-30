@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { curlGeometry, pixelSize } from "./curlGeometry";
+import { curlGeometry, DEFAULT_MAX_PIXELS, pixelSize } from "./curlGeometry";
 import { CurlMeshRenderer } from "./curlMeshRenderer";
 
 const angleOf = (n: { x: number; y: number }) => Math.atan2(n.y, n.x);
@@ -52,7 +52,7 @@ describe("cylindrical paper", () => {
   });
   it("caps both axes proportionally and preserves full DPR when uncapped", () => {
     const { width, height } = pixelSize(1080, 1920, 3);
-    expect(width * height).toBeLessThanOrEqual(1_200_000);
+    expect(width * height).toBeLessThanOrEqual(DEFAULT_MAX_PIXELS);
     expect(width / height).toBeCloseTo(1080 / 1920);
     expect(pixelSize(1080, 1920, 3, Infinity)).toEqual({ width: 3240, height: 5760 });
     expect(pixelSize(240, 360, 2)).toEqual({ width: 480, height: 720 });

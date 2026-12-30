@@ -1,6 +1,7 @@
 import { createElement } from "react";
 import { parseHTML } from "linkedom";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { DEFAULT_MAX_PIXELS } from "../../render/curl/curlGeometry";
 import { CurlPageMotion, PageMotionSession, desktopSettlePlan, settlePlan } from "./index";
 import {
   CURL_DRAG_MIN_MS,
@@ -169,7 +170,7 @@ describe("CurlPageMotion", () => {
     await vi.advanceTimersByTimeAsync(31);
     expect(f.snapshotProvider).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
-    expect(f.renderer.resize).toHaveBeenCalledWith(800, 1200, 2, 1_200_000);
+    expect(f.renderer.resize).toHaveBeenCalledWith(800, 1200, 2, DEFAULT_MAX_PIXELS);
     expect(f.renderer.setPageTexture).toHaveBeenCalledWith(f.bitmap, expect.any(String));
     expect(f.bitmap.close).toHaveBeenCalledOnce();
     expect(f.canvas()).toBeNull();
@@ -609,7 +610,7 @@ describe("CurlPageMotion", () => {
 
   it.each(["oversized", "upload", "rejected", "WebGL unavailable"])("rejects a bad warmup (%s) and never waits on input", async failure => {
     const f = fixture();
-    if (failure === "oversized") Object.assign(f.bitmap, { width: 1200, height: 1200 });
+    if (failure === "oversized") Object.assign(f.bitmap, { width: 2000, height: 2000 });
     if (failure === "upload") f.gl.texImage2D.mockImplementationOnce(() => { throw new Error("upload failed"); });
     if (failure === "rejected") f.snapshotProvider.mockRejectedValueOnce(Error());
     if (failure === "WebGL unavailable") f.createRenderer.mockImplementation(() => { throw Error(); });
