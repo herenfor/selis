@@ -180,7 +180,7 @@
   min-height: 38px;
   padding: 0 10px;
   border: 0;
-  border-radius: var(--r-sm);
+  border-radius: var(--ui-highlight-radius);
   background: transparent;
   color: var(--muted);
   font: inherit;
@@ -189,6 +189,19 @@
   white-space: nowrap;
   cursor: pointer;
   flex-shrink: 0;
+  transition: var(--ui-highlight-transition);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .shelf-settings-nav-list button:not(.active):hover {
+    background: var(--ui-highlight-hover);
+    color: var(--fg);
+  }
+}
+
+.shelf-settings-nav-list button:active {
+  background: var(--ui-highlight-press);
+  transition-duration: 0ms;
 }
 
 .shelf-settings-nav-list button {
@@ -1145,9 +1158,21 @@
   align-items: center;
   gap: 10px;
   min-height: 40px;
-  padding: 0 4px;
-  border-radius: var(--r-sm);
+  padding: 0 8px;
+  border-radius: var(--ui-highlight-radius);
   cursor: pointer;
+  transition: var(--ui-highlight-transition);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .shelf-filter-value:hover {
+    background: var(--ui-highlight-hover);
+  }
+}
+
+.shelf-filter-value:active {
+  background: var(--ui-highlight-press);
+  transition-duration: 0ms;
 }
 
 .shelf-filter-value.is-empty {

@@ -113,24 +113,30 @@
   gap: 10px;
   width: 100%;
   min-height: 52px;
-  padding: 8px 12px;
+  padding: 8px 10px;
   border: 0;
+  border-radius: calc(var(--ui-highlight-radius) - 2px);
   background: transparent;
   color: var(--fg);
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: background-color var(--ui-control-quick) var(--ui-ease);
+  transition: var(--ui-highlight-transition);
 }
 
 .aa-turn-option.is-selected {
-  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  background: var(--ui-highlight-selected-accent);
 }
 
-@media (hover: hover) {
+@media (hover: hover) and (pointer: fine) {
   .aa-turn-option:hover:not(.is-selected) {
-    background: var(--btn-tint-hover);
+    background: var(--ui-highlight-hover);
   }
+}
+
+.aa-turn-option:active {
+  background: var(--ui-highlight-press);
+  transition-duration: 0ms;
 }
 
 .aa-turn-option:focus-visible {
@@ -558,11 +564,16 @@
 }
 
 .aa-card.is-list {
-  padding: 0;
+  padding: 4px;
+  gap: 2px;
 }
 
 .aa-card > * + * {
   border-top: var(--hairline) solid var(--ui-border-subtle);
+}
+
+.aa-card.is-list > * + * {
+  border-top: 0;
 }
 
 .aa-nav-row {
@@ -573,11 +584,24 @@
   min-height: 44px;
   padding: 0 10px 0 12px;
   border: 0;
+  border-radius: calc(var(--ui-highlight-radius) - 2px);
   background: transparent;
   color: var(--fg);
   font: inherit;
   text-align: left;
   cursor: pointer;
+  transition: var(--ui-highlight-transition);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .aa-nav-row:hover {
+    background: var(--ui-highlight-hover);
+  }
+}
+
+.aa-nav-row:active {
+  background: var(--ui-highlight-press);
+  transition-duration: 0ms;
 }
 
 .aa-nav-label {

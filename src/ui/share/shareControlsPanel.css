@@ -68,8 +68,25 @@
 .share-stepper { display: flex; gap: 4px; }
 .share-stepper button { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--r-xs); background: var(--ui-control-bg); color: var(--fg); }
 .share-stepper button:hover:not(:disabled) { background: var(--ui-control-hover); color: var(--accent); }
-.share-toggle-row { width: 100%; border: 0; background: transparent; color: var(--fg); font: inherit; text-align: start; }
-.share-toggle-row:hover:not(:disabled) { background: var(--ui-control-bg); }
+.share-toggle-row {
+  width: calc(100% - 8px);
+  margin: 2px 4px;
+  border: 0;
+  border-radius: var(--ui-highlight-radius);
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition: var(--ui-highlight-transition);
+}
+@media (hover: hover) and (pointer: fine) {
+  .share-toggle-row:hover:not(:disabled) { background: var(--ui-highlight-hover); }
+}
+.share-toggle-row:active:not(:disabled) {
+  background: var(--ui-highlight-press);
+  transition-duration: 0ms;
+}
 .share-toggle-row > :first-child { flex: none; }
 .share-toggle-row > .share-meta { flex: 1; overflow: hidden; text-align: end; text-overflow: ellipsis; white-space: nowrap; }
 .share-switch { flex: none; width: 27px; height: 15px; padding: 2px; border-radius: var(--r-full); background: color-mix(in srgb, var(--fg) 22%, transparent); }

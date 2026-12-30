@@ -159,4 +159,72 @@ describe("design tokens", () => {
     }
     expect([...missing]).toEqual([]);
   });
+
+  it("defines shared emphasis highlight tokens and forbids square list/nav/menu highlights", () => {
+    const tokensCss = withoutComments(styles["../ui/uiTokens.css"]);
+    for (const token of [
+      "--ui-highlight-radius",
+      "--ui-highlight-inset",
+      "--ui-highlight-transition",
+      "--ui-highlight-hover",
+      "--ui-highlight-press",
+      "--ui-highlight-selected",
+      "--ui-highlight-selected-accent",
+    ]) {
+      expect(tokensCss, `missing ${token} in uiTokens.css`).toContain(`${token}:`);
+    }
+
+    // Collect every class across all stylesheets that declares a non-zero border-radius.
+    const roundedClasses = new Set<string>();
+    const roundedElementRules = new Set<string>();
+    for (const css of Object.values(styles)) {
+      const clean = withoutComments(css);
+      for (const [, rawSel, body] of clean.matchAll(/([^{}@]+)\{([^{}]+)\}/g)) {
+        if (!/border(?:-[a-z]+)*-radius\s*:\s*(?!0(?:\s|;|px))[^;]+/.test(body)) continue;
+        for (const part of rawSel.split(",")) {
+          const norm = part.trim().replace(/\s+/g, " ");
+          for (const cls of norm.match(/\.[a-zA-Z0-9_-]+/g) ?? []) roundedClasses.add(cls);
+          const parentBtn = norm.match(/(\.[a-zA-Z0-9_-]+)\s+(?:>\s*)?(button|a|li)\b/);
+          if (parentBtn) roundedElementRules.add(`${parentBtn[1]} ${parentBtn[2]}`);
+        }
+      }
+    }
+
+    // Structural exceptions only: HTML <tr> table rows cannot clip border-radius on <tr> itself.
+    const SQUARE_HIGHLIGHT_ALLOWLIST = new Set<string>([".shelf-table-row"]);
+    const itemRe = /(item|row|option|result|entry|nav|menu|tab|choice|branch|tree|folder|font|chapter|bookmark|note|picker|shelf)$/i;
+    const stateRe = /(:hover|\.active|\.is-active|\.selected|\.is-selected|aria-selected|aria-checked|aria-current|\[data-pressed)/;
+
+    const offenders: string[] = [];
+    for (const [path, css] of Object.entries(styles)) {
+      const clean = withoutComments(css);
+      for (const [, rawSel, body] of clean.matchAll(/([^{}@]+)\{([^{}]+)\}/g)) {
+        const bgMatch = body.match(/background(?:-color)?\s*:\s*([^;]+)/);
+        if (!bgMatch) continue;
+        const bg = bgMatch[1].trim();
+        if (/^(?:transparent|none|inherit)$/i.test(bg)) continue;
+
+        for (const part of rawSel.split(",")) {
+          const sel = part.trim().replace(/\s+/g, " ");
+          if (!stateRe.test(sel) || sel.includes("::before") || sel.includes("::after") || sel.includes("::-webkit-")) {
+            continue;
+          }
+          const classes = sel.match(/\.[a-zA-Z0-9_-]+/g) ?? [];
+          const itemClasses = classes.filter(
+            (cls) => !/^\.(active|is-active|selected|is-selected|disabled|danger|open|is-open)$/.test(cls) && itemRe.test(cls),
+          );
+          if (itemClasses.length === 0) continue;
+          if (itemClasses.some((cls) => SQUARE_HIGHLIGHT_ALLOWLIST.has(cls))) continue;
+          const elemMatch = sel.match(/(\.[a-zA-Z0-9_-]+)\s+(?:>\s*)?(button|a|li)\b/);
+          const hasRadius =
+            itemClasses.some((cls) => roundedClasses.has(cls)) ||
+            (elemMatch ? roundedElementRules.has(`${elemMatch[1]} ${elemMatch[2]}`) : false);
+          if (!hasRadius) {
+            offenders.push(`${path}: "${sel}" paints highlight background without rounded border-radius (use var(--ui-highlight-radius))`);
+          }
+        }
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
 });

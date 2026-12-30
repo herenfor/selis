@@ -587,8 +587,10 @@
   grid-template-columns: 36px 1fr auto;
   align-items: center;
   gap: 14px;
-  padding: 12px 6px;
+  padding: 12px 10px;
+  border-radius: var(--ui-highlight-radius);
   border-bottom: var(--hairline) solid var(--rl-line);
+  transition: var(--ui-highlight-transition);
 }
 
 .rl-book-row.active {

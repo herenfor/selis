@@ -108,9 +108,10 @@
 .reader-tab-panel-card {
   display: flex;
   flex-direction: column;
+  gap: 2px;
+  padding: 4px;
   overflow: hidden;
-  /* Panel lg with an 8px inset. */
-  border-radius: var(--r-sm);
+  border-radius: var(--r-md);
   background: var(--panel-card);
 }
 
@@ -121,19 +122,17 @@
   min-height: 44px;
   padding: 0 6px 0 0;
   border: none;
+  border-radius: var(--ui-highlight-radius);
   background: none;
   color: var(--fg);
   font: inherit;
   text-align: left;
   cursor: pointer;
-}
-
-.reader-tab-panel-row + .reader-tab-panel-row {
-  border-top: var(--hairline) solid var(--panel-border);
+  transition: var(--ui-highlight-transition);
 }
 
 .reader-tab-panel-row.is-active {
-  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  background: var(--ui-highlight-selected-accent);
 }
 
 .reader-tab-panel-text {
@@ -190,23 +189,31 @@
   min-height: 38px;
   padding: 0 12px;
   border: none;
+  border-radius: var(--ui-highlight-radius);
   color: var(--accent);
   font: inherit;
   font-size: var(--fs-body);
   font-weight: 600;
   cursor: pointer;
+  transition: var(--ui-highlight-transition);
 }
 
-@media (hover: hover) {
+@media (hover: hover) and (pointer: fine) {
   .reader-tab-panel-row:not(.is-active):hover,
   .reader-tab-panel-shelf:hover {
-    background: var(--btn-hover);
+    background: var(--ui-highlight-hover);
   }
 
   .reader-tab-panel-close:hover {
-    background: color-mix(in srgb, var(--fg) 10%, transparent);
+    background: var(--ui-highlight-press);
     color: var(--fg);
   }
+}
+
+.reader-tab-panel-row:active,
+.reader-tab-panel-shelf:active {
+  background: var(--ui-highlight-press);
+  transition-duration: 0ms;
 }
 
 :root[data-motion="reduced"] .reader-tab-panel {

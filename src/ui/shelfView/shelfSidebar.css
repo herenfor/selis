@@ -261,7 +261,7 @@
   max-width: 100%;
   min-height: 30px;
   box-sizing: border-box;
-  border-radius: var(--r-sm);
+  border-radius: var(--ui-highlight-radius);
   color: color-mix(in srgb, var(--fg) 84%, transparent);
   transition: background-color var(--motion-fast, 140ms) var(--ui-ease), color var(--motion-fast, 140ms) var(--ui-ease), box-shadow var(--motion-fast, 140ms) var(--ui-ease);
 }
@@ -671,7 +671,7 @@
 .shelf-sidebar .shelf-sidebar-tree-row:not(.is-drop-target):has(.shelf-sidebar-tree-btn:active:not(:disabled)),
 .shelf-sidebar .shelf-sidebar-custom-row:not(.is-drop-target):has(.shelf-sidebar-custom-btn:active:not(:disabled)),
 .shelf-sidebar .shelf-sidebar-space-row:not(.is-drop-target):has(.shelf-sidebar-space-btn:active:not(:disabled)) {
-  background: color-mix(in srgb, var(--fg) 10%, transparent);
+  background: var(--ui-highlight-press);
   transition-duration: 0ms;
 }
 

@@ -470,37 +470,56 @@
   padding: 2px;
 }
 
-/* 目录项样式 */
+/* 目录项样式（统一使用圆角内缩着重提示，不改变单行高度以免影响虚拟列表偏移） */
 .sidebar-toc-branch {
   display: flex;
   flex-direction: column;
+  padding: 0 var(--ui-highlight-inset);
 }
 
 .sidebar-toc-item {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 7px 12px 7px 14px;
+  padding: 7px 10px;
+  border-radius: var(--ui-highlight-radius);
   font-size: var(--fs-caption);
   line-height: 1.4;
   color: color-mix(in srgb, var(--fg) 85%, transparent);
   cursor: pointer;
-  transition: background-color var(--ui-control-quick) var(--ui-ease), color var(--ui-control-quick) var(--ui-ease);
-  border-left: 2px solid transparent;
+  transition: var(--ui-highlight-transition);
 }
 
-@media (hover: hover) {
-  .sidebar-toc-item:hover {
-    background: color-mix(in srgb, var(--btn-tint-hover) 60%, transparent);
+@media (hover: hover) and (pointer: fine) {
+  .sidebar-toc-item:not(.active):hover {
+    background: var(--ui-highlight-hover);
     color: var(--fg);
   }
 }
 
+.sidebar-toc-item:active:not(.disabled),
+.sidebar-toc-item[data-pressed]:not(.disabled) {
+  background: var(--ui-highlight-press);
+  transition-duration: 0ms;
+}
+
 .sidebar-toc-item.active {
-  background: color-mix(in srgb, var(--ui-navigation-active) 12%, transparent);
+  background: var(--ui-highlight-selected-accent);
   color: var(--ui-navigation-active);
   font-weight: 600;
-  border-left-color: var(--ui-navigation-active);
+}
+
+.sidebar-toc-item.active::before {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 7px;
+  bottom: 7px;
+  width: 3px;
+  border-radius: var(--r-full);
+  background: var(--ui-navigation-active);
+  pointer-events: none;
 }
 
 .sidebar-toc-text {

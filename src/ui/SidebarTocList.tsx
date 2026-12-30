@@ -193,7 +193,7 @@ export function SidebarTocList({ rows, activeKey, activeKeys, nested, filtering,
       const active = activeKeys ? activeKeys.has(key) : key === activeKey, canToggle = parent && !filtering;
       return <div key={key} data-toc-key={key} data-toc-level={Math.min(level, 3)}
         className={`sidebar-toc-item level-${Math.min(level, 3)}${active ? " active" : ""}${node.disabled ? " disabled" : ""}${nested ? " has-toggle-column" : ""}`}
-        style={{ paddingLeft: (nested ? 4 : 14) + level * 16 }}
+        style={{ paddingLeft: (nested ? 8 : 12) + level * 16 }}
         title={node.disabled ? t("sidebar.toc.unavailable", { href: node.href || t("sidebar.toc.noLink") }) : node.label}
         role="treeitem" tabIndex={0} aria-level={level + 1} aria-posinset={position} aria-setsize={siblings}
         aria-current={active ? "location" : undefined} aria-expanded={parent ? open : undefined} aria-disabled={node.disabled || undefined}

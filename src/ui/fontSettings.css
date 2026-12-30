@@ -54,20 +54,24 @@
 .font-settings-panel .font-settings-row-wrap {
   gap: 2px;
   padding-right: 4px;
-  border-radius: var(--r-xs);
+  border-radius: var(--ui-highlight-radius);
+  transition: var(--ui-highlight-transition);
 }
 /* 整行只画一次底色：名称按钮保持透明，避免选中/悬停叠出两层蓝。 */
 .font-settings-panel .font-settings-row,
 .font-settings-panel .font-settings-row:hover,
 .font-settings-panel .font-settings-row.active { background: transparent; }
-.font-settings-row-wrap.active { background: var(--btn-tint-hover); }
-@media (hover: hover) {
-  .font-settings-row-wrap:hover:not(.active) { background: var(--btn-tint-hover); }
+.font-settings-row-wrap.active { background: var(--ui-highlight-selected-accent); }
+@media (hover: hover) and (pointer: fine) {
+  .font-settings-row-wrap:hover:not(.active) { background: var(--ui-highlight-hover); }
+}
+.font-settings-row-wrap:active {
+  background: var(--ui-highlight-press);
+  transition-duration: 0ms;
 }
 .font-follow-book {
-  margin-bottom: 4px;
-  border-bottom: var(--hairline) solid color-mix(in srgb, var(--panel-border) 55%, transparent);
-  border-radius: var(--r-xs) var(--r-xs) 0 0;
+  margin-bottom: 6px;
+  border-radius: var(--ui-highlight-radius);
 }
 .font-settings-row-wrap.active .font-settings-row { color: var(--accent); font-weight: 600; }
 .font-settings-panel .font-settings-row-wrap > .font-settings-row { flex: 1 1 0; width: 0; padding-right: 4px; }
