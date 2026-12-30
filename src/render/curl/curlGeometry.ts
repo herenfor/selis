@@ -4,6 +4,7 @@ export interface CurlState {
   origin: Point;
   normal: Point;
   radius: number;
+  cone: number;
   height: number;
   progress: number;
   backColor: [number, number, number];
@@ -25,21 +26,25 @@ export function curlGeometry(
   const anchor = unit(anchorY);
   const corner = Math.abs(2 * anchor - 1);
   const direction = rtl ? -1 : 1;
+  const coneSign = anchor < 0.5 ? -1 : 1;
   const travel = 2 * p;
   // A horizontal pull still lifts the nearer corner first. Ease the tilt out
   // toward both flat poses, including for near-vertical finger movement.
   const lift = 4 * p * (1 - p);
-  const bias = (anchor < 0.5 ? -1 : 1) * (0.045 + 0.12 * corner);
+  const bias = coneSign * (0.07 + 0.25 * corner);
   const slope = (bias - 0.6 * Math.tanh(deltaY / (travel + 0.12))) * lift;
   const length = Math.hypot(1, slope);
   const normal = { x: direction / length, y: slope / length };
   const pull = travel * length;
-  const peak = 0.12 - 0.055 * corner;
+  const peak = 0.165 - 0.04 * corner;
   const radius = peak * Math.tanh(pull / (Math.PI * peak)) * (1 - p ** 4);
+  const cone = p <= 0 || p >= 1
+    ? 0
+    : coneSign * (0.14 + 0.16 * corner) * Math.sin(Math.PI * p) * direction;
   // A half-circle consumes πr of paper. The remaining material reflects about the axis.
   const distance = (pull + Math.PI * radius) / 2;
   const origin = { x: (rtl ? 0 : 1) - normal.x * distance, y: anchor * height - normal.y * distance };
-  return { origin, normal, radius, height, progress: p, backColor };
+  return { origin, normal, radius, cone, height, progress: p, backColor };
 }
 
 export const DEFAULT_MAX_PIXELS = 1_200_000;

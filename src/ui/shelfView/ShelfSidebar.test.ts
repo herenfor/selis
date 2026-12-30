@@ -4,7 +4,8 @@ import { describe, expect, it, vi } from "vitest";
 import type { CustomShelf } from "../../features/shelf/customShelves";
 import { SidebarMotionController } from "../../features/shelf/sidebarMotion";
 import { createReactDomHarness } from "../../test/reactDomHarness";
-import type { ShelfScope } from "../libraryOrganization";
+import { emptyOrganization, type LibraryOrganization, type ShelfScope } from "../libraryOrganization";
+import { ShelfView, type ShelfViewProps } from "../ShelfView";
 import type { ShelfEntry } from "../shelf";
 import { warmShelfFilterIndex } from "../shelf/entries";
 import type { ShelfFolderNode } from "../shelfFolderTree";
@@ -20,8 +21,8 @@ import {
   type CustomShelfSubfoldersProps,
   type ShelfSidebarProps,
 } from "./ShelfSidebar";
-import type { CustomShelves } from "./types";
-import type { ShelfData } from "./useShelfDataProjection";
+import type { CustomShelves, ShelfStatusTab } from "./types";
+import { FOLDER_TREE_EXPANDED_KEY, useShelfDataProjection, type ShelfData } from "./useShelfDataProjection";
 import { useShelfWarmup } from "./useShelfWarmup";
 
 function createMemoryStorage(initial: Record<string, string> = {}): Storage {
@@ -1465,6 +1466,158 @@ describe("warmShelfFilterIndex and useShelfWarmup", () => {
     } finally {
       await dom.dispose();
       vi.useRealTimers();
+    }
+  });
+});
+
+describe("useShelfDataProjection private folder tree isolation", () => {
+  function nestedOrg(parentId: string, parentName: string, childId: string, childName: string): LibraryOrganization {
+    return {
+      ...emptyOrganization(),
+      folders: {
+        [parentId]: {
+          name: { value: parentName, stamp: { counter: 1, deviceId: "test" } },
+          parentId: { value: null, stamp: { counter: 2, deviceId: "test" } },
+        },
+        [childId]: {
+          name: { value: childName, stamp: { counter: 3, deviceId: "test" } },
+          parentId: { value: parentId, stamp: { counter: 4, deviceId: "test" } },
+        },
+      },
+    };
+  }
+
+  it("never reads or writes FOLDER_TREE_EXPANDED_KEY in Private Space, clears in-memory state on leave, and preserves normal library persistence", async () => {
+    const dom = createReactDomHarness();
+    const storage = createMemoryStorage({
+      [FOLDER_TREE_EXPANDED_KEY]: JSON.stringify({ "lib-parent": true }),
+    });
+    const getItemSpy = vi.spyOn(storage, "getItem");
+    const setItemSpy = vi.spyOn(storage, "setItem");
+    vi.stubGlobal("localStorage", storage);
+
+    const privateOrg = nestedOrg("priv-parent-uuid", "私密父目录", "priv-child-uuid", "私密子目录");
+    const libraryOrg = nestedOrg("lib-parent", "普通父目录", "lib-child", "普通子目录");
+    let latest!: ShelfData;
+
+    function Harness({ isPrivateSpace, organization }: { isPrivateSpace: boolean; organization: LibraryOrganization }) {
+      latest = useShelfDataProjection({
+        entries: [],
+        organization,
+        scope: { type: "root" },
+        customShelfBooks: null,
+        isPrivateSpace,
+        viewMode: "grid",
+        spatial: false,
+        canOrganize: true,
+        filterOpen: false,
+        statusTab: "all" as ShelfStatusTab,
+        setStatusTab: () => {},
+      });
+      return createElement("div");
+    }
+
+    try {
+      // 1. Mount directly in Private Space: ZERO reads or writes to FOLDER_TREE_EXPANDED_KEY
+      await dom.render(createElement(Harness, { isPrivateSpace: true, organization: privateOrg }));
+      expect(getItemSpy.mock.calls.filter(([k]) => k === FOLDER_TREE_EXPANDED_KEY)).toHaveLength(0);
+      expect(setItemSpy.mock.calls.filter(([k]) => k === FOLDER_TREE_EXPANDED_KEY)).toHaveLength(0);
+      expect(latest.expandedFolders).toEqual({});
+      expect(latest.folderTreeRows.map((r) => r.node.id)).toEqual(["priv-parent-uuid"]);
+
+      // 2. Toggle nested subfolder expansion in Private Space: works in memory, ZERO localStorage writes
+      await dom.run(() => {
+        latest.setFolderTreeOpen("priv-parent-uuid", true);
+      });
+      expect(latest.expandedFolders).toEqual({ "priv-parent-uuid": true });
+      expect(latest.folderTreeRows.map((r) => r.node.id)).toEqual(["priv-parent-uuid", "priv-child-uuid"]);
+      expect(getItemSpy.mock.calls.filter(([k]) => k === FOLDER_TREE_EXPANDED_KEY)).toHaveLength(0);
+      expect(setItemSpy.mock.calls.filter(([k]) => k === FOLDER_TREE_EXPANDED_KEY)).toHaveLength(0);
+      expect(storage.getItem(FOLDER_TREE_EXPANDED_KEY)).toBe(JSON.stringify({ "lib-parent": true }));
+
+      // 3. Leave / lock Private Space -> returns to normal library persistence & clears private in-memory state
+      getItemSpy.mockClear();
+      setItemSpy.mockClear();
+      await dom.render(createElement(Harness, { isPrivateSpace: false, organization: libraryOrg }));
+      expect(latest.expandedFolders).toEqual({ "lib-parent": true });
+      expect(latest.folderTreeRows.map((r) => r.node.id)).toEqual(["lib-parent", "lib-child"]);
+
+      // Normal library toggling still persists to localStorage without leaking any private UUID
+      await dom.run(() => {
+        latest.setFolderTreeOpen("lib-parent", false);
+      });
+      expect(latest.folderTreeRows.map((r) => r.node.id)).toEqual(["lib-parent"]);
+      expect(JSON.parse(storage.getItem(FOLDER_TREE_EXPANDED_KEY) ?? "{}")).toEqual({ "lib-parent": false });
+      expect(storage.getItem(FOLDER_TREE_EXPANDED_KEY)).not.toContain("priv-parent-uuid");
+
+      // 4. Re-enter Private Space -> previous private expansion state was cleared on leave, zero localStorage access
+      getItemSpy.mockClear();
+      setItemSpy.mockClear();
+      await dom.render(createElement(Harness, { isPrivateSpace: true, organization: privateOrg }));
+      expect(latest.expandedFolders).toEqual({});
+      expect(latest.folderTreeRows.map((r) => r.node.id)).toEqual(["priv-parent-uuid"]);
+      expect(getItemSpy.mock.calls.filter(([k]) => k === FOLDER_TREE_EXPANDED_KEY)).toHaveLength(0);
+      expect(setItemSpy.mock.calls.filter(([k]) => k === FOLDER_TREE_EXPANDED_KEY)).toHaveLength(0);
+    } finally {
+      getItemSpy.mockRestore();
+      setItemSpy.mockRestore();
+      await dom.dispose();
+    }
+  });
+
+  it("wires ShelfView isPrivateSpace into folder tree carets so private subfolder toggles never leak to localStorage", async () => {
+    const dom = createReactDomHarness();
+    const storage = createMemoryStorage();
+    vi.stubGlobal("localStorage", storage);
+
+    const privateOrg = nestedOrg("priv-top-uuid", "绝密分类", "priv-sub-uuid", "绝密子卷");
+    const libraryOrg = nestedOrg("pub-top-uuid", "公开分类", "pub-sub-uuid", "公开子卷");
+    const makeShelfProps = (isPrivate: boolean): ShelfViewProps => ({
+      entries: [],
+      organization: isPrivate ? privateOrg : libraryOrg,
+      busy: false,
+      theme: "light",
+      libraryServices: !isPrivate,
+      shelfSwitch: makeSwitch({ active: isPrivate ? "private" : "library" }),
+      onThemeChange: () => {},
+      onOpen: () => {},
+      onImport: () => {},
+      onImportArchive: () => {},
+      onExportArchive: () => {},
+      onDelete: () => {},
+      onDeleteMany: () => {},
+      onApplyOrganization: async () => {},
+    });
+
+    try {
+      await dom.render(createElement(ShelfView, makeShelfProps(true)));
+      // Open sidebar folder caret inside Private Space
+      const privCaret = dom.container.querySelector<HTMLButtonElement>(
+        '[data-sidebar-folder-id="priv-top-uuid"] .shelf-sidebar-tree-caret',
+      )!;
+      expect(privCaret).not.toBeNull();
+      expect(dom.container.querySelector('[data-sidebar-folder-id="priv-sub-uuid"]')).toBeNull();
+      await dom.click(privCaret);
+      expect(dom.container.querySelector('[data-sidebar-folder-id="priv-sub-uuid"]')).not.toBeNull();
+      // ZERO leak in localStorage
+      expect(storage.getItem(FOLDER_TREE_EXPANDED_KEY)).toBeNull();
+
+      // Switch to normal library: expanding normal folder persists normally
+      await dom.render(createElement(ShelfView, makeShelfProps(false)));
+      const pubCaret = dom.container.querySelector<HTMLButtonElement>(
+        '[data-sidebar-folder-id="pub-top-uuid"] .shelf-sidebar-tree-caret',
+      )!;
+      expect(pubCaret).not.toBeNull();
+      await dom.click(pubCaret);
+      expect(dom.container.querySelector('[data-sidebar-folder-id="pub-sub-uuid"]')).not.toBeNull();
+      expect(JSON.parse(storage.getItem(FOLDER_TREE_EXPANDED_KEY) ?? "{}")).toEqual({ "pub-top-uuid": true });
+
+      // Re-enter Private Space: private expansion state was cleared on lock/leave
+      await dom.render(createElement(ShelfView, makeShelfProps(true)));
+      expect(dom.container.querySelector('[data-sidebar-folder-id="priv-sub-uuid"]')).toBeNull();
+      expect(JSON.parse(storage.getItem(FOLDER_TREE_EXPANDED_KEY) ?? "{}")).toEqual({ "pub-top-uuid": true });
+    } finally {
+      await dom.dispose();
     }
   });
 });

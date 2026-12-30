@@ -20,8 +20,10 @@ import { readFolderSort, writeFolderSort } from "./preferences";
 import type { ShelfSessionMemory, ShelfStatusTab, ShelfViewMode } from "./types";
 import { useShelfGrouping, useShelfItems } from "./useShelfGrouping";
 
-const TREE_KEY = "epub_shelf_folder_tree_expanded";
+export const FOLDER_TREE_EXPANDED_KEY = "epub_shelf_folder_tree_expanded";
+const TREE_KEY = FOLDER_TREE_EXPANDED_KEY;
 const EMPTY_BOOKS: ShelfEntry[] = [];
+const EMPTY_EXPANDED_FOLDERS: Record<string, boolean> = {};
 const ROOT_SCOPE: ShelfScope = { type: "root" };
 
 function readTreeExpansion(): Record<string, boolean> {
@@ -97,6 +99,7 @@ interface ProjectionOptions {
   scope: ShelfScope;
   activeCustomShelfId?: string | null;
   customShelfBooks: ShelfEntry[] | null;
+  isPrivateSpace?: boolean;
   viewMode: ShelfViewMode;
   spatial: boolean;
   canOrganize: boolean;
@@ -108,8 +111,8 @@ interface ProjectionOptions {
 
 export type ShelfData = ReturnType<typeof useShelfDataProjection>;
 
-export function useShelfDataProjection({ entries, organization, scope, activeCustomShelfId = null, customShelfBooks, viewMode,
-  spatial, canOrganize, filterOpen, sessionMemory, statusTab, setStatusTab }: ProjectionOptions) {
+export function useShelfDataProjection({ entries, organization, scope, activeCustomShelfId = null, customShelfBooks,
+  isPrivateSpace = false, viewMode, spatial, canOrganize, filterOpen, sessionMemory, statusTab, setStatusTab }: ProjectionOptions) {
   const { t } = useUiText();
   const [query, setQuery] = useState(() => sessionMemory?.query ?? "");
   const [shelfSort, setShelfSort] = useState<ShelfSort>(() => sessionMemory?.sort ?? "recent");
@@ -233,15 +236,32 @@ export function useShelfDataProjection({ entries, organization, scope, activeCus
     return sortShelfFolders(matched, folderSubtreeBooksMap, sort);
   }, [effectiveScope, statusTab, folderIndex, deferredQuery, folderSubtreeBooksMap, sort, groupBy, active]);
   const gridFolderCount = !spatial && viewMode !== "list" ? visibleFolders.length : 0;
-  const [expandedFolders, setExpandedFolders] = useState(readTreeExpansion);
+  // 隐私空间文件夹展开态仅驻留内存并在离开隐私空间后清空，严禁读写 localStorage 泄露私密文件夹 UUID。
+  const [libraryExpandedFolders, setLibraryExpandedFolders] = useState<Record<string, boolean> | null>(() =>
+    isPrivateSpace ? null : readTreeExpansion(),
+  );
+  const [privateExpandedFolders, setPrivateExpandedFolders] = useState<Record<string, boolean>>({});
+  useEffect(() => {
+    if (isPrivateSpace) return;
+    setPrivateExpandedFolders((prev) => (Object.keys(prev).length > 0 ? {} : prev));
+    setLibraryExpandedFolders((prev) => (prev === null ? readTreeExpansion() : prev));
+  }, [isPrivateSpace]);
+  const expandedFolders = isPrivateSpace
+    ? privateExpandedFolders
+    : (libraryExpandedFolders ?? EMPTY_EXPANDED_FOLDERS);
   const setFolderTreeOpen = useCallback((id: string, open: boolean) => {
-    setExpandedFolders((prev) => {
-      if (prev[id] === open) return prev;
-      const next = { ...prev, [id]: open };
+    if (isPrivateSpace) {
+      setPrivateExpandedFolders((prev) => (prev[id] === open ? prev : { ...prev, [id]: open }));
+      return;
+    }
+    setLibraryExpandedFolders((prev) => {
+      const base = prev ?? readTreeExpansion();
+      if (base[id] === open) return base;
+      const next = { ...base, [id]: open };
       safeLocalStorage.setItem(TREE_KEY, JSON.stringify(next));
       return next;
     });
-  }, []);
+  }, [isPrivateSpace]);
   const folderTreeRows = useMemo(() => {
     const path = new Set(currentFolderPath.map(node => node.id));
     const rows: { node: ShelfFolderNode; depth: number; hasChildren: boolean; expanded: boolean }[] = [];

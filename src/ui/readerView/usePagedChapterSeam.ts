@@ -272,6 +272,7 @@ export function createPagedChapterSeamController(ctx: PagedChapterSeamContext) {
     // Begin hold BEFORE creating ChapterSeam so prepareCover() reads the synchronously
     // degraded CSS filter rather than an SVG url("#...") that is about to be emptied.
     ctx.idleGate.beginHold(ctx.seamHoldKey);
+    const curlSheet = motion === "curl" ? p.takeChapterSeamSheet?.() ?? null : null;
     let seam: ChapterSeam | null = null;
     try {
       seam = new ChapterSeam({
@@ -284,6 +285,7 @@ export function createPagedChapterSeamController(ctx: PagedChapterSeamContext) {
         touch: prefersCoarsePointer(),
         motion,
         surfaceBackground: ctx.cachedSurfaceBgRef.current,
+        curlSheet,
         onSettled: (landed) => { if (seam) settleSeam(seam, landed); },
         onFault: (error, targetScreen) => {
           if (ctx.seamRef.current?.seam !== seam) return;
@@ -297,6 +299,7 @@ export function createPagedChapterSeamController(ctx: PagedChapterSeamContext) {
         },
       });
     } catch {
+      curlSheet?.release();
       ctx.idleGate.endHold(ctx.seamHoldKey, { cooldown: false });
       return null;
     }

@@ -166,7 +166,7 @@ export function ShelfView(props: ShelfViewProps) {
     },
   });
   const data = useShelfDataProjection({ entries, organization, scope, activeCustomShelfId: custom.activeCustomShelfId,
-    customShelfBooks: custom.customShelfBooks,
+    customShelfBooks: custom.customShelfBooks, isPrivateSpace,
     viewMode, spatial, canOrganize: Boolean(onApplyOrganization), filterOpen, sessionMemory, statusTab, setStatusTab });
   const { entriesById, currentFolder, grouping, setFolderSort, filters, filterFacets, setFilters } = data;
   // Restore and measure in the scroller's owner: child layout effects run before this ref attaches.

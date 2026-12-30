@@ -474,6 +474,11 @@ export function usePagedTurnAndGestures(opts: UsePagedTurnAndGesturesOptions) {
       return;
     }
     const active = opts.activeSlotRef.current;
+    const sharedEdge = !!active && opts.fills.candidate(active, dir) === targetIndex;
+    const curlSheet =
+      anim === "curl" && !sharedEdge
+        ? active?.paginator?.takeChapterSeamSheet?.() ?? null
+        : null;
     opts.chapterTurn.begin(
       {
         direction: dir,
@@ -483,9 +488,10 @@ export function usePagedTurnAndGestures(opts: UsePagedTurnAndGesturesOptions) {
         overlay: isOverlayMotion(anim) ? anim : undefined,
         outgoingIframe: active?.iframe ?? null,
         outgoingSpineIndex: active?.spineIndex ?? null,
+        curlSheet,
       },
       pendingCold,
-      !!active && opts.fills.candidate(active, dir) === targetIndex,
+      sharedEdge,
     );
   };
 
@@ -713,7 +719,10 @@ export function usePagedTurnAndGestures(opts: UsePagedTurnAndGesturesOptions) {
             const mode = opts.resolvedTurnAnimation();
             return mode === "flip" || mode === "curl";
           },
-          onPointerHint: (anchor, current) => opts.paginatorRef.current?.setPointerHint?.(anchor, current),
+          onPointerHint: (anchor, current) => {
+            opts.paginatorRef.current?.setPointerHint?.(anchor, current);
+            opts.seamRef.current?.seam.setPointerHint?.(anchor, current);
+          },
           onNext: () => opts.turnPageRef.current(pageAxisSign(opts.progressionNow()), "ui"),
           onPrev: () => opts.turnPageRef.current((-pageAxisSign(opts.progressionNow())) as 1 | -1, "ui"),
           onPreview: (dx, velocityPxPerMs) => opts.updateSwipePreviewRef.current(dx, velocityPxPerMs),

@@ -1,5 +1,6 @@
 import type { Book } from "../core/types";
 import type { InteractionIdleGate } from "../features/reader-runtime/interactionIdleGate";
+import type { ChapterSeamCurlSheet } from "../render/curlPageMotion";
 import type { OverlayMotion } from "../render/settings";
 import { ChapterSeam } from "./chapterSeam";
 import type { LiveReaderFrameName, TurnDirection } from "./readerFramePresentation";
@@ -30,6 +31,7 @@ interface ChapterEntry {
   overlay?: OverlayMotion;
   outgoingIframe?: HTMLIFrameElement | null;
   outgoingSpineIndex?: number | null;
+  curlSheet?: ChapterSeamCurlSheet | null;
 }
 
 interface ActiveOverlayReveal {
@@ -43,6 +45,7 @@ interface PendingOverlayReveal {
   readonly overlay: OverlayMotion;
   readonly outgoing: HTMLIFrameElement;
   readonly outgoingSpineIndex: number;
+  readonly curlSheet: ChapterSeamCurlSheet | null;
 }
 
 export function resetSwipeStyles(main: HTMLElement): void {
@@ -101,7 +104,10 @@ export class ChapterTurn {
   begin(entry: Omit<ChapterEntry, "navigation">, swipe: { offsetPx: number; velocityPxPerMs: number } | null,
     sharedEdge: boolean): void {
     const main = this.host.container;
-    if (!main) return;
+    if (!main) {
+      entry.curlSheet?.release();
+      return;
+    }
     if (this.busy) this.clear();
     this.entry = { ...entry, navigation: null };
     resetExitStyles(main);
@@ -109,6 +115,8 @@ export class ChapterTurn {
     // until the other document is ready; reveal the pair in one phase.
     if (sharedEdge) {
       this.entry.overlay = undefined;
+      this.entry.curlSheet?.release();
+      this.entry.curlSheet = null;
       if (swipe) resetSwipeStyles(main);
       this.syncRetainedOutgoing();
       return;
@@ -121,6 +129,8 @@ export class ChapterTurn {
       this.syncRetainedOutgoing();
       return;
     }
+    this.entry.curlSheet?.release();
+    this.entry.curlSheet = null;
     if (swipe) {
       const sign = -entry.direction * this.host.axis;
       const start = swipe.offsetPx * sign > 0 ? swipe.offsetPx : 0;
@@ -157,6 +167,7 @@ export class ChapterTurn {
       const outgoing = entry.outgoingIframe ?? null;
       const outgoingSpineIndex = entry.outgoingSpineIndex ?? null;
       if (!outgoing || outgoingSpineIndex === null) {
+        entry.curlSheet?.release();
         this.syncRetainedOutgoing();
         return;
       }
@@ -165,6 +176,7 @@ export class ChapterTurn {
         overlay: entry.overlay,
         outgoing,
         outgoingSpineIndex,
+        curlSheet: entry.curlSheet ?? null,
       };
       if (this.host.activeFrame && this.host.stage && this.host.stage.activeFrame !== this.host.activeFrame) {
         this.pendingOverlay = pending;
@@ -174,6 +186,7 @@ export class ChapterTurn {
       this.startOverlayReveal(pending);
       return;
     }
+    entry.curlSheet?.release();
     this.phase("enter", entry.direction, 280);
   }
 
@@ -193,7 +206,7 @@ export class ChapterTurn {
   private startOverlayReveal(pending: PendingOverlayReveal): void {
     const main = this.host.container;
     const incoming = this.host.activeIframe ?? null;
-    const { outgoing, outgoingSpineIndex, direction, overlay } = pending;
+    const { outgoing, outgoingSpineIndex, direction, overlay, curlSheet } = pending;
     if (
       !main ||
       !incoming ||
@@ -202,12 +215,14 @@ export class ChapterTurn {
       !incoming.isConnected ||
       (this.host.isRetainedOutgoing && !this.host.isRetainedOutgoing(outgoing, outgoingSpineIndex))
     ) {
+      curlSheet?.release();
       this.syncRetainedOutgoing();
       return;
     }
     const width = incoming.clientWidth || main.clientWidth;
     const leaf = overlay === "cover" || direction === 1 ? outgoing : incoming;
-    if (!(width > 0) || typeof leaf.animate !== "function") {
+    if (!(width > 0) || (!curlSheet && typeof leaf.animate !== "function")) {
+      curlSheet?.release();
       this.syncRetainedOutgoing();
       return;
     }
@@ -222,6 +237,7 @@ export class ChapterTurn {
         touch: this.host.touch ?? false,
         motion: overlay,
         surfaceBackground: this.host.surfaceBackground ?? null,
+        curlSheet,
         onSettled: () => {
           if (this.overlayReveal?.seam === seam) this.clear();
         },
@@ -230,10 +246,13 @@ export class ChapterTurn {
         },
       });
     } catch {
+      curlSheet?.release();
       this.syncRetainedOutgoing();
       return;
     }
-    outgoing.style.setProperty("visibility", "visible", "important");
+    if (!seam.usesWebGLCurl) {
+      outgoing.style.setProperty("visibility", "visible", "important");
+    }
     outgoing.style.setProperty("pointer-events", "none");
     main.dataset.chapterSeam = direction === 1 ? "next" : "prev";
     this.host.gate.beginHold(this.host.holdKey);
@@ -255,7 +274,9 @@ export class ChapterTurn {
   }
 
   clear(dispose = false): void {
+    this.entry?.curlSheet?.release();
     this.entry = null;
+    this.pendingOverlay?.curlSheet?.release();
     this.pendingOverlay = null;
     if (this.timer !== null) clearTimeout(this.timer);
     this.timer = null;

@@ -1,24 +1,36 @@
 import { CurlGL, header, lighting, triangle } from "./curlGL";
 import type { CurlState } from "./curlGeometry";
 
-const columns = 64, rows = 32;
+const columns = 80, rows = 48;
 const vertex = `${header}
 out vec2 source;
 out float angle;
+out float vRadius;
 void main() {
   vec2 uv = vec2(gl_VertexID % ${columns + 1}, gl_VertexID / ${columns + 1}) / vec2(${columns}.,${rows}.);
-  source = uv * vec2(1.,height);
-  float d = dot(source-origin,normal);
-  angle = clamp(d/max(radius,.000001),0.,PI);
-  float x = min(d,0.) + radius*sin(angle) - max(0.,d-PI*radius);
-  vec2 p = source + normal*(x-d);
-  gl_Position = vec4(p.x*2.-1.,1.-2.*p.y/height,0.,1.);
+  source = uv * vec2(1., height);
+  float d = dot(source - origin, normal);
+  vec2 tangent = vec2(-normal.y, normal.x);
+  float along = dot(source - origin, tangent);
+  float r = radius > 0.0
+    ? max(0.0001, radius * (1.0 + cone * clamp(along / max(1.0, height), -0.85, 0.85)))
+    : 0.0;
+  vRadius = r;
+  angle = r > 0.0 ? clamp(d / r, 0.0, PI) : 0.0;
+  float x = min(d, 0.0) + r * sin(angle) - max(0.0, d - PI * r);
+  float z = r > 0.0 ? (d <= 0.0 ? 0.0 : (d < PI * r ? r * (1.0 - cos(angle)) : 2.0 * r)) : 0.0;
+  vec2 p = source + normal * (x - d);
+  vec2 center = vec2(0.5, 0.5 * height);
+  float persp = 3.2 / max(0.8, 3.2 - z);
+  vec2 proj = center + (p - center) * persp;
+  gl_Position = vec4(proj.x * 2.0 - 1.0, 1.0 - 2.0 * proj.y / height, 0.0, 1.0);
 }`;
 const fragment = `${header}
 in vec2 source;
 in float angle;
+in float vRadius;
 ${lighting}
-void main() { color = paper(source,angle,!gl_FrontFacing); }`;
+void main() { color = paper(source, angle, vRadius, !gl_FrontFacing); }`;
 const shade = `${header}
 in vec2 page;
 ${lighting}

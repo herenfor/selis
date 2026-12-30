@@ -542,6 +542,35 @@
   opacity: 0.45;
 }
 
+/* 非列表卡片本身已带 14px 16px 内边距与 14px 纵向间距，直属行控件与兄弟控件保持左右齐平且不画多余分隔线。 */
+.shelf-settings-card:not(.is-list) > .shelf-settings-row,
+.shelf-settings-card:not(.is-list) > .shelf-settings-row-wrap > .shelf-settings-row {
+  min-height: 36px;
+  padding: 0;
+  border-bottom: 0;
+}
+
+.app[data-touch-ui="true"] .shelf-settings-card:not(.is-list) > .shelf-settings-row,
+.app[data-touch-ui="true"] .shelf-settings-card:not(.is-list) > .shelf-settings-row-wrap > .shelf-settings-row {
+  min-height: 44px;
+}
+
+.shelf-settings-card:not(.is-list) > .shelf-settings-row-wrap {
+  border-bottom: 0;
+}
+
+.shelf-settings-card:not(.is-list) > .shelf-settings-row-wrap.has-tip:not(.has-action) > .shelf-settings-row-tip {
+  right: 22px;
+}
+
+.shelf-settings-card:not(.is-list) > .shelf-settings-row-wrap.has-tip.is-switch > .shelf-settings-row-tip.is-switch-tip {
+  right: 48px;
+}
+
+.app[data-touch-ui="true"] .shelf-settings-card:not(.is-list) > .shelf-settings-row-wrap.has-tip.is-switch > .shelf-settings-row-tip.is-switch-tip {
+  right: 54px;
+}
+
 .shelf-settings-actions {
   display: flex;
   flex-wrap: wrap;

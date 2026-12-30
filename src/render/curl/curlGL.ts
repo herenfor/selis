@@ -1,12 +1,12 @@
 import { pixelSize, type CurlState } from "./curlGeometry";
 import type { CurlRenderer } from "./types";
 
-const MAX_TEXTURES = 6;
+const MAX_TEXTURES = 12;
 
 export const header = `#version 300 es
 precision highp float;
 uniform vec2 origin, normal;
-uniform float radius, height, progress;
+uniform float radius, cone, height, progress;
 const float PI = 3.14159265;
 `;
 export const triangle = `${header}
@@ -20,29 +20,58 @@ export const lighting = `
 uniform sampler2D sheet;
 uniform vec3 backColor;
 out vec4 color;
-vec4 shadow(vec2 p) {
-  if (radius <= 0.) return vec4(0.);
-  float x = dot(p-origin,normal) - radius;
-  float across = dot(p-origin,vec2(-normal.y,normal.x));
-  float width = radius * (1.35 + .6 * exp(-4.*across*across));
-  float fade = smoothstep(0.,.08,progress) * (1.-smoothstep(.76,1.,progress));
-  float a = .24 * (1.-smoothstep(0.,width,x)) * fade;
-  return vec4(0.,0.,0.,a);
+float localRadius(vec2 p) {
+  if (radius <= 0.0) return 0.0;
+  vec2 tangent = vec2(-normal.y, normal.x);
+  float along = dot(p - origin, tangent);
+  return max(0.0001, radius * (1.0 + cone * clamp(along / max(1.0, height), -0.85, 0.85)));
 }
-vec4 paper(vec2 source, float angle, bool reverse) {
-  vec3 ink = texture(sheet,source / vec2(1.,height)).rgb;
-  vec3 base = reverse ? mix(backColor,ink,.09) : ink;
-  float shade = .21*sin(angle);
-  if (!reverse && radius > 0.) {
-    // Project the free edge of the reflected sheet onto the flat paper.
-    float d = dot(source-origin,normal);
-    vec2 tip = source + normal*(PI*radius-2.*d);
-    vec2 outside = max(-tip,tip-vec2(1.,height));
-    shade += .13*(1.-smoothstep(0.,.65*radius,max(outside.x,outside.y))) * step(d,0.);
+vec4 shadow(vec2 p) {
+  float r = localRadius(p);
+  if (r <= 0.0) return vec4(0.0);
+  vec2 center = vec2(0.5, 0.5 * height);
+  vec2 projected = center + (p - center) * (max(0.8, 3.2 - r) / 3.2);
+  float x = dot(projected - origin, normal) - r;
+  float across = dot(projected - origin, vec2(-normal.y, normal.x));
+  float fade = smoothstep(0.0, 0.06, progress) * (1.0 - smoothstep(0.80, 1.0, progress));
+  float contactWidth = max(0.012, r * 0.42);
+  float contact = 0.16 * (1.0 - smoothstep(0.0, contactWidth, x));
+  float ambientWidth = max(0.02, r * (1.75 + 0.65 * exp(-3.0 * across * across)));
+  float ambient = 0.15 * pow(max(0.0, 1.0 - smoothstep(0.0, ambientWidth, x)), 1.35);
+  float a = min(0.31, contact + ambient) * fade;
+  return vec4(0.0, 0.0, 0.0, a);
+}
+vec4 paper(vec2 source, float angle, float r, bool reverse) {
+  vec2 uv = source / vec2(1.0, height);
+  vec3 ink = texture(sheet, uv).rgb;
+  if (!reverse) {
+    float shade = 0.18 * sin(angle);
+    if (r > 0.0) {
+      // Project the free edge of the reflected sheet onto the flat paper.
+      float d = dot(source - origin, normal);
+      vec2 tip = source + normal * (PI * r - 2.0 * d);
+      vec2 outside = max(-tip, tip - vec2(1.0, height));
+      shade += 0.14 * (1.0 - smoothstep(0.0, 0.72 * r, max(outside.x, outside.y))) * step(d, 0.0);
+    }
+    float shoulder = pow(max(0.0, cos(angle - 1.2)), 20.0);
+    vec3 gleam = (0.04 + 0.14 * backColor) * shoulder;
+    return vec4(ink * (1.0 - shade) + gleam, 1.0);
   }
-  float crest = pow(max(0.,cos(angle-1.65)),52.);
-  vec3 gleam = (.035 + .19*backColor) * crest;
-  return vec4(base*(1.-shade) + gleam,1.);
+  vec3 base = mix(backColor, ink, 0.16);
+  float shade = 0.26 * sin(angle);
+  if (r > 0.0) {
+    float d = dot(source - origin, normal);
+    shade += 0.045 * (1.0 - smoothstep(0.0, 2.2 * r, max(0.0, d - PI * r)));
+  }
+  float crest = pow(max(0.0, cos(angle - 1.72)), 36.0);
+  vec3 gleam = (0.05 + 0.22 * backColor) * crest;
+  vec3 col = base * (1.0 - shade) + gleam;
+  float edgeX = max(1.0 - smoothstep(0.0, 0.006, uv.x), 1.0 - smoothstep(0.0, 0.006, 1.0 - uv.x));
+  float edgeY = max(1.0 - smoothstep(0.0, 0.004, uv.y), 1.0 - smoothstep(0.0, 0.004, 1.0 - uv.y));
+  float edge = max(edgeX, edgeY) * smoothstep(0.0, 0.04, progress);
+  float luma = dot(backColor, vec3(0.299, 0.587, 0.114));
+  vec3 rimColor = mix(min(vec3(1.0), base + vec3(0.15)), base * 0.76, smoothstep(0.35, 0.65, luma));
+  return vec4(mix(col, rimColor, edge), 1.0);
 }`;
 
 /** One LRU per WebGL context. No mip chain, CPU bitmap cache or readback. */
@@ -89,12 +118,13 @@ export abstract class CurlGL implements CurlRenderer {
     this.programs.push(program);
     const uniform = (name: string) => gl.getUniformLocation(program, name);
     const origin = uniform("origin"), normal = uniform("normal"), radius = uniform("radius");
-    const height = uniform("height"), progress = uniform("progress"), backColor = uniform("backColor");
+    const cone = uniform("cone"), height = uniform("height"), progress = uniform("progress"), backColor = uniform("backColor");
     return (s: CurlState) => {
       gl.useProgram(program);
       gl.uniform2f(origin, s.origin.x, s.origin.y);
       gl.uniform2f(normal, s.normal.x, s.normal.y);
       gl.uniform1f(radius, s.radius);
+      gl.uniform1f(cone, s.cone);
       gl.uniform1f(height, s.height);
       gl.uniform1f(progress, s.progress);
       gl.uniform3fv(backColor, s.backColor);

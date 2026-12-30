@@ -20,6 +20,26 @@ export type SnapshotProvider = (viewport: Viewport, signal: AbortSignal) => Prom
 
 const RETRY_MS = [90, 240];
 
+function isTransientOverlayNode(node: Node | null): boolean {
+  let current: Node | null = node;
+  while (current) {
+    if (current.nodeType === 1) {
+      const el = current as Element;
+      const tag = el.tagName?.toLowerCase() ?? "";
+      if (
+        tag.startsWith("epub-flip-") ||
+        tag.startsWith("epub-cover-") ||
+        el.hasAttribute?.("data-reader-flip-layer") ||
+        el.hasAttribute?.("data-reader-cover-layer")
+      ) {
+        return true;
+      }
+    }
+    current = current.parentNode;
+  }
+  return false;
+}
+
 function validSize({ width, height }: { width: number; height: number }): boolean {
   return Number.isInteger(width) && Number.isInteger(height) && width > 0 && height > 0 &&
     width * height <= DEFAULT_MAX_PIXELS;
@@ -93,6 +113,8 @@ export class ReaderViewportSnapshot {
   private lost = false;
   private contact = false;
   private moving = false;
+  private externalHold = false;
+  private pendingInvalidate = false;
   private blocked: boolean;
   private photoBackground: boolean;
   private disabled = false;
@@ -201,12 +223,13 @@ export class ReaderViewportSnapshot {
     this.frame = undefined;
   }
 
-  private schedule(delay?: number): void {
-    if (!this.provider || this.disabled || this.moving || this.contact || this.lost ||
+  private schedule(delay?: number, frames: 1 | 2 = 2): void {
+    if (!this.provider || this.disabled || this.moving || this.externalHold || this.contact || this.lost ||
         this.blocked || this.photoBackground) return;
     this.unschedule();
     const start = () => { this.timer = undefined; this.frame = undefined; void this.warm(); };
     if (delay) this.timer = setTimeout(start, delay);
+    else if (frames === 1) this.frame = requestAnimationFrame(start);
     else this.frame = requestAnimationFrame(() => { this.frame = requestAnimationFrame(start); });
   }
 
@@ -214,9 +237,13 @@ export class ReaderViewportSnapshot {
     this.generation++;
     this.captureGeneration++;
     this.scope = undefined;
-    this.renderer?.clearPageTextures();
     this.pending?.abort();
     this.retry = 0;
+    if (this.externalHold) {
+      this.pendingInvalidate = true;
+      return;
+    }
+    this.renderer?.clearPageTextures();
     if (this.moving) this.onStale();
     this.schedule();
   };
@@ -274,7 +301,7 @@ export class ReaderViewportSnapshot {
   }
 
   private async warm(): Promise<void> {
-    if (this.pending || this.disabled || this.moving || this.contact || this.lost ||
+    if (this.pending || this.disabled || this.moving || this.externalHold || this.contact || this.lost ||
         this.blocked || this.photoBackground || !this.provider) return;
     const viewport = this.viewport();
     if (!viewport) return;
@@ -317,9 +344,41 @@ export class ReaderViewportSnapshot {
   private hasRelevantMutation(records: readonly MutationRecord[]): boolean {
     for (const record of records) {
       if (record.type === "attributes" && record.attributeName === "data-reader-cursor-idle") continue;
+      if (isTransientOverlayNode(record.target)) continue;
+      if (record.type === "childList") {
+        const added = Array.from(record.addedNodes ?? []);
+        const removed = Array.from(record.removedNodes ?? []);
+        if ((added.length > 0 || removed.length > 0) &&
+            added.every(isTransientOverlayNode) &&
+            removed.every(isTransientOverlayNode)) {
+          continue;
+        }
+      }
       return true;
     }
     return false;
+  }
+
+  setExternalHold(held: boolean): void {
+    const next = Boolean(held);
+    if (this.externalHold === next) return;
+    this.externalHold = next;
+    if (next) {
+      this.pause();
+    } else if (this.pendingInvalidate) {
+      this.pendingInvalidate = false;
+      this.moving = false;
+      this.invalidate();
+    } else {
+      this.settled();
+    }
+  }
+
+  takeWarmSheet(offset?: number): WarmSheet | undefined {
+    if (offset !== undefined) return this.take(offset);
+    const snap = readSnapPosition(this.options.offsets, this.options.read());
+    if (!snap?.aligned) return;
+    return this.take(snap.snapLeft);
   }
 
   take(offset: number): WarmSheet | undefined {
@@ -336,10 +395,10 @@ export class ReaderViewportSnapshot {
   settled(): void {
     this.moving = false;
     // The old page may still be in native capture when a scroll lands. Its
-    // completion will rearm warmup if the two-frame window has already passed.
+    // completion will rearm warmup if the frame window has already passed.
     this.pending?.abort();
     this.retry = 0;
-    this.schedule();
+    this.schedule(undefined, 1);
   }
 
   dispose(): void {

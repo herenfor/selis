@@ -69,7 +69,7 @@ function fixture(
   let position = 800, key = "chapter:layout";
   const preview = vi.fn((offset: number) => { position = offset; });
   const writeRest = vi.fn((offset: number) => { position = offset; });
-  const offsets = Array.from({ length: 9 }, (_, i) => i * 800);
+  const offsets = Array.from({ length: 15 }, (_, i) => i * 800);
   const driver = new CurlPageMotion({
     viewer, iframe, columnsPerScreen: columns, step: 800, progression, offsets,
     read: () => position, preview, writeRest, onFault: e => { throw e; },
@@ -279,20 +279,20 @@ describe("CurlPageMotion", () => {
     f.driver.dispose();
   });
 
-  it("evicts only the least recently used texture on page seven and frees all six on invalidation", async () => {
+  it("evicts only the least recently used texture on page thirteen and frees all twelve on invalidation", async () => {
     const f = fixture();
-    for (const page of [1, 2, 3, 4, 5, 6, 1, 7]) {
+    for (const page of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 1, 13]) {
       f.driver.settleTo(page * 800);
       await f.warm();
     }
-    expect(f.gl.createTexture).toHaveBeenCalledTimes(7);
+    expect(f.gl.createTexture).toHaveBeenCalledTimes(13);
     expect(f.gl.deleteTexture).toHaveBeenCalledOnce();
     expect(f.gl.deleteTexture.mock.calls[0][0]).toBe(f.gl.createTexture.mock.results[1].value);
     f.driver.invalidateSnapshot();
-    expect(f.gl.deleteTexture).toHaveBeenCalledTimes(7);
+    expect(f.gl.deleteTexture).toHaveBeenCalledTimes(13);
     await f.warm();
     f.driver.dispose();
-    expect(f.gl.deleteTexture).toHaveBeenCalledTimes(8);
+    expect(f.gl.deleteTexture).toHaveBeenCalledTimes(14);
   });
 
   it.each(["#fff", "#f4ecd8", "rgb(45, 45, 48)", "#1e1e1e"])("tints the shader paper back from %s", async color => {
@@ -316,8 +316,30 @@ describe("CurlPageMotion", () => {
     f.driver.dispose();
   });
 
-  it("falls back to an incoming hardcover leaf on a cold backward miss", async () => {
-    const f = fixture();
+  it.each(["ltr", "rtl"] as const)("uses warm origin for a reverse WebGL2 curl on cold backward turns in %s and restores origin on transfer", async progression => {
+    const f = fixture(1, false, progression);
+    await f.warm();
+    f.driver.write(600);
+    expect(f.canvas()).not.toBeNull();
+    expect(f.leaf()).toBeNull();
+    expect(f.preview).toHaveBeenCalledExactlyOnceWith(0);
+    const state = f.renderer.render.mock.calls.at(-1)![0];
+    expect(state.progress).toBeCloseTo(0.25);
+    // Reversed curl direction relative to forward turn: LTR peels left->right (normal.x < 0), RTL peels right->left (normal.x > 0).
+    expect(Math.sign(state.normal.x)).toBe(progression === "ltr" ? -1 : 1);
+    expect(state.normal.y).toBeGreaterThan(0);
+
+    // Context loss mid-cold-backward restores origin before handing off to fallback.
+    f.canvas()!.dispatchEvent(f.event("webglcontextlost"));
+    expect(f.canvas()).toBeNull();
+    expect(f.leaf()).not.toBeNull();
+    expect(f.preview).toHaveBeenCalledWith(800);
+    expect(f.driver.read().position).toBe(600);
+    f.driver.dispose();
+  });
+
+  it("falls back to an incoming hardcover leaf on a cold backward miss when neither target nor origin is warm", async () => {
+    const f = fixture(1, true);
     await f.warm();
     f.driver.write(600);
     expect(f.canvas()).toBeNull();
@@ -374,14 +396,23 @@ describe("CurlPageMotion", () => {
     expect(f.leaf()).toBeNull();
   });
 
-  it("delegates spreads to the 180 degree spine flip without a capture", async () => {
-    const f = fixture(2);
-    await f.warm();
-    f.driver.write(1200);
-    expect(f.leaf()?.style.transform).toBe("rotateY(-90deg)");
-    expect(f.document.querySelector("epub-flip-back")).not.toBeNull();
-    expect(f.snapshotProvider).not.toHaveBeenCalled();
-    f.driver.dispose();
+  it("renders real WebGL2 3D curl on 2-column spreads when warm and falls back to 180 degree spine flip when cold", async () => {
+    const warmSpread = fixture(2);
+    await warmSpread.warm();
+    expect(warmSpread.snapshotProvider).toHaveBeenCalledOnce();
+    warmSpread.driver.write(1200);
+    expect(warmSpread.canvas()).not.toBeNull();
+    expect(warmSpread.leaf()).toBeNull();
+    expect(warmSpread.renderer.render.mock.calls.at(-1)![0].progress).toBeCloseTo(0.5);
+    warmSpread.driver.dispose();
+
+    const coldSpread = fixture(2, true);
+    await coldSpread.warm();
+    coldSpread.driver.write(1200);
+    expect(coldSpread.canvas()).toBeNull();
+    expect(coldSpread.leaf()?.style.transform).toBe("rotateY(-90deg)");
+    expect(coldSpread.document.querySelector("epub-flip-back")).not.toBeNull();
+    coldSpread.driver.dispose();
   });
 
   it.each(["theme", "layout", "resize", "outer-scroll", "selectionchange", "highlight", "body", "annotation"])("rejects stale sheets on %s", async cause => {
@@ -1146,5 +1177,227 @@ describe("CurlPageMotion", () => {
     expect(f.canvas()).not.toBeNull();
     expect(f.leaf()).toBeNull();
     f.session.dispose();
+  });
+
+  it("paces tap turns with the 460ms paper-curl S-curve and lush diagonal corner arc without breaking drag-release timing", async () => {
+    const f = fixture();
+    await f.warm();
+    // 1. Touch tap via session.turn (default settlePlan): S-curve keeps corner peel calm at ~64ms (not >0.8).
+    expect(f.session.turn(1, 1).kind).toBe("moving");
+
+    await vi.advanceTimersByTimeAsync(64);
+    const early = f.renderer.render.mock.calls.at(-1)![0];
+    expect(early.progress).toBeGreaterThan(0.05);
+    expect(early.progress).toBeLessThan(0.28);
+    expect(early.normal.y).toBeGreaterThan(0);
+
+    // Mid-turn (~160ms): unmistakable diagonal corner peel (>20deg tilt), plump roll radius (>0.11), active cone taper.
+    await vi.advanceTimersByTimeAsync(96);
+    const mid = f.renderer.render.mock.calls.at(-1)![0];
+    expect(mid.progress).toBeGreaterThan(0.32);
+    expect(mid.progress).toBeLessThan(0.75);
+    expect(Math.atan2(mid.normal.y, Math.abs(mid.normal.x))).toBeGreaterThan(0.35);
+    expect(mid.radius).toBeGreaterThan(0.11);
+    expect(Math.abs(mid.cone)).toBeGreaterThan(0.15);
+
+    await vi.advanceTimersByTimeAsync(384);
+    expect(f.commit).toHaveBeenCalledExactlyOnceWith(2, { position: 1600 });
+    expect(f.canvas()).toBeNull();
+
+    // 2. Desktop tap (desktopSettlePlan = 280ms) is lifted to >= 460ms with the same paper-curl S-curve.
+    await f.warm();
+    const desktopDone = vi.fn();
+    f.driver.animateTo(2400, desktopSettlePlan(800, 800), desktopDone);
+    await vi.advanceTimersByTimeAsync(288);
+    expect(desktopDone).not.toHaveBeenCalled();
+    expect(f.canvas()).not.toBeNull();
+    await vi.advanceTimersByTimeAsync(192);
+    expect(desktopDone).toHaveBeenCalledOnce();
+    expect(f.canvas()).toBeNull();
+
+    // 3. Drag-release from mid-page (|start - origin| > 0.5) honors the caller's momentum plan (e.g. 200ms).
+    await f.warm();
+    f.driver.write(2800);
+    const dragDone = vi.fn();
+    f.driver.animateTo(3200, { ...desktopSettlePlan(400, 800), durationMs: 200 }, dragDone);
+    await vi.advanceTimersByTimeAsync(208);
+    expect(dragDone).toHaveBeenCalledOnce();
+    f.session.dispose();
+  });
+
+  it("ignores temporary flip/cover overlay DOM mutations in hasRelevantMutation and re-arms in 1 rAF on settled()", async () => {
+    const f = fixture();
+    await f.warm();
+    expect(f.snapshotProvider).toHaveBeenCalledTimes(1);
+
+    // Inject temporary fallback flip/cover overlay nodes inside the observed viewer subtree.
+    const flipLayer = f.document.createElement("epub-flip-layer");
+    flipLayer.setAttribute("data-reader-flip-layer", "1");
+    const flipLeaf = f.document.createElement("epub-flip-leaf");
+    flipLayer.appendChild(flipLeaf);
+    f.viewer.appendChild(flipLayer);
+    flipLeaf.style.setProperty("transform", "rotateY(-24deg)");
+    flipLayer.remove();
+
+    const coverLayer = f.document.createElement("epub-cover-layer");
+    coverLayer.setAttribute("data-reader-cover-layer", "1");
+    f.viewer.appendChild(coverLayer);
+    coverLayer.remove();
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(f.gl.deleteTexture).not.toHaveBeenCalled();
+    f.driver.write(1000);
+    expect(f.canvas()).not.toBeNull();
+
+    // settled() re-arms warmup in a single rAF (16ms) instead of waiting 2 rAFs (32ms).
+    f.driver.settleTo(1600);
+    await vi.advanceTimersByTimeAsync(16);
+    expect(f.snapshotProvider).toHaveBeenCalledTimes(2);
+    f.driver.dispose();
+  });
+
+  it.each([
+    { direction: 1 as const, progression: "ltr" as const, expectedNormalX: 1 },
+    { direction: -1 as const, progression: "ltr" as const, expectedNormalX: -1 },
+    { direction: 1 as const, progression: "rtl" as const, expectedNormalX: -1 },
+    { direction: -1 as const, progression: "rtl" as const, expectedNormalX: 1 },
+  ])("drives ChapterSeam WebGL2 3D curl on direction=$direction progression=$progression with tap pacing, expedite, and clean release", async ({ direction, progression, expectedNormalX }) => {
+    const f = fixture(1, false, progression);
+    await f.warm();
+    const sheet = f.driver.takeChapterSeamSheet();
+    expect(sheet).not.toBeNull();
+
+    const host = f.iframe.parentElement!;
+    const neighbor = f.document.createElement("iframe");
+    host.appendChild(neighbor);
+    const onSettled = vi.fn();
+    const seam = new ChapterSeam({
+      direction,
+      current: f.iframe,
+      neighbor,
+      width: 800,
+      progression,
+      touch: false,
+      motion: "curl",
+      curlSheet: sheet,
+      onSettled,
+      onFault: vi.fn(),
+    });
+
+    expect(seam.usesWebGLCurl).toBe(true);
+    expect(f.canvas()).not.toBeNull();
+    expect(f.iframe.style.visibility).toBe("hidden");
+    expect(neighbor.style.zIndex).toBe("1");
+
+    // Drag tracks progress directly.
+    const ticket = seam.beginDrag(direction)!;
+    seam.drag(ticket, direction === 1 ? -320 : 320);
+    const dragState = f.renderer.render.mock.calls.at(-1)![0];
+    expect(dragState.progress).toBeCloseTo(0.4);
+    expect(Math.sign(dragState.normal.x)).toBe(expectedNormalX);
+
+    // Return back to origin, then run a tap turn from rest and verify S-curve pacing + expedite.
+    seam.drag(ticket, 0);
+    seam.release(ticket, 0, null);
+    expect(onSettled).toHaveBeenCalledWith(false);
+    onSettled.mockClear();
+
+    f.renderer.render.mockClear();
+    expect(seam.turn(1, direction)).toBe("moving");
+    await vi.advanceTimersByTimeAsync(64);
+    const earlyTap = f.renderer.render.mock.calls.at(-1)![0];
+    expect(earlyTap.progress).toBeGreaterThan(0.05);
+    expect(earlyTap.progress).toBeLessThan(0.28);
+    expect(Math.sign(earlyTap.normal.x)).toBe(expectedNormalX);
+    expect(earlyTap.normal.y).toBeGreaterThan(0);
+
+    // A second turn in the same direction expedites landing cleanly in ~80ms.
+    expect(seam.turn(2, direction)).toBe("beyond");
+    await vi.advanceTimersByTimeAsync(16);
+    expect(onSettled).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(80);
+    expect(onSettled).toHaveBeenCalledExactlyOnceWith(true);
+
+    // Disposing restores outgoing visibility, removes canvas, and returns snapshot to CurlPageMotion.
+    seam.dispose();
+    expect(f.canvas()).toBeNull();
+    expect(f.iframe.style.visibility).toBe("");
+    // Returning to normal intra-chapter curl works again because driver was not disposed.
+    f.driver.write(1000);
+    expect(f.canvas()).not.toBeNull();
+    f.driver.dispose();
+  });
+
+  it("handoffs a warm WebGL2 curl sheet through cold ChapterTurn even when outgoing CurlPageMotion disposes during chapter load", async () => {
+    const f = fixture();
+    await f.warm();
+    const curlSheet = f.driver.takeChapterSeamSheet();
+    expect(curlSheet).not.toBeNull();
+
+    const reader = f.iframe.parentElement!;
+    const f0 = f.iframe;
+    const f1 = f.document.createElement("iframe");
+    reader.appendChild(f1);
+    for (const el of [f0, f1]) {
+      Object.defineProperty(el, "clientWidth", { configurable: true, value: 800 });
+    }
+
+    let stageActiveFrame: "primary" | "secondary" = "primary";
+    let activeFrame: "primary" | "secondary" = "primary";
+    let activeIframe: HTMLIFrameElement = f0;
+    const idleGate = new InteractionIdleGate();
+    const book = { spine: [] } as unknown as Book;
+    const turn = new ChapterTurn({
+      container: reader,
+      stage: {
+        get activeFrame() { return stageActiveFrame; },
+        currentPhase: { kind: "idle" },
+        setTurnPhase: vi.fn(),
+      } as never,
+      axis: 1,
+      progression: "ltr",
+      touch: false,
+      get activeFrame() { return activeFrame; },
+      get activeIframe() { return activeIframe; },
+      surfaceBackground: "#fff",
+      isRetainedOutgoing: (iframe, index) => iframe === f0 && index === 0,
+      gate: idleGate,
+      holdKey: "turn",
+      ribbons: vi.fn(),
+    });
+
+    turn.begin(
+      { direction: 1, spineIndex: 1, book, explicitEpoch: 0, overlay: "curl", outgoingIframe: f0, outgoingSpineIndex: 0, curlSheet },
+      null,
+      false,
+    );
+    // Simulate setActiveFrameVisual disposing the departing paginator's CurlPageMotion while incoming chapter loads.
+    f.driver.dispose();
+    expect(f.renderer.dispose).not.toHaveBeenCalled();
+
+    turn.bind(book, 1, 0, 1);
+    activeFrame = "secondary";
+    activeIframe = f1;
+    turn.reveal(1, 1);
+    stageActiveFrame = "secondary";
+    turn.afterFrameReveal();
+
+    expect(turn.overlayActive).toBe(true);
+    expect(f.canvas()).not.toBeNull();
+    expect(f0.style.visibility).toBe("hidden");
+    expect(f.animate).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(160);
+    const mid = f.renderer.render.mock.calls.at(-1)![0];
+    expect(mid.progress).toBeGreaterThan(0.3);
+    expect(mid.progress).toBeLessThan(0.8);
+    expect(mid.normal.x).toBeGreaterThan(0);
+
+    // Finish the 460ms curl reveal; deferred WebGL2 snapshot is now disposed cleanly.
+    await vi.advanceTimersByTimeAsync(340);
+    expect(turn.overlayActive).toBe(false);
+    expect(f.canvas()).toBeNull();
+    expect(f.renderer.dispose).toHaveBeenCalledOnce();
+    idleGate.cancel();
   });
 });

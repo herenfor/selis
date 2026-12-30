@@ -626,4 +626,92 @@ describe("第三步补修：书架触摸长按与子菜单 Back", () => {
     expect(filterInput.slice(0, 160)).toContain("flex: 1 1 auto");
     expect(filterInput.slice(0, 160)).toContain("min-width: 0");
   });
+
+  it("Polish #1: 手机分类与排序下拉菜单全部项统一渲染 .shelf-category-menu-glyph 对齐占位槽", async () => {
+    const dom = createReactDomHarness();
+    try {
+      await dom.render(createElement(ShelfView, {
+        ...makeProps([makeEntry("b1", "爱丽丝漫游仙境")]),
+        compact: true,
+      }));
+
+      // 1. 手机状态分类下拉（全部 / 正在读 / 未读 / 已读完 / 搁置 / 收藏）：全部 6 项必须携带固定宽度的 .shelf-category-menu-glyph
+      await dom.click(dom.container.querySelector(".shelf-category-dropdown-btn") as HTMLElement);
+      const catItems = [...dom.container.querySelectorAll<HTMLButtonElement>(".shelf-category-popover-menu .shelf-category-menu-item")];
+      expect(catItems).toHaveLength(6);
+      for (const item of catItems) {
+        const glyph = item.querySelector<HTMLElement>(".shelf-category-menu-lead > .shelf-category-menu-glyph");
+        expect(glyph).not.toBeNull();
+        expect(glyph?.getAttribute("aria-hidden")).toBe("true");
+      }
+      // 默认选中「全部」带勾选图标；未选中的 4 项普通状态为空占位槽；「收藏」带星标
+      expect(catItems[0].querySelector(".shelf-category-menu-glyph.is-check svg")).not.toBeNull();
+      for (const unselectedItem of catItems.slice(1, 5)) {
+        const spacer = unselectedItem.querySelector<HTMLElement>(".shelf-category-menu-glyph")!;
+        expect(spacer.classList.contains("is-check")).toBe(false);
+        expect(spacer.children).toHaveLength(0);
+      }
+      expect(catItems[5].querySelector(".shelf-category-menu-glyph svg")).not.toBeNull();
+
+      // 2. 手机排序下拉同样为所有未选项渲染对齐占位槽
+      await dom.click(dom.container.querySelector(".shelf-mobile-sort-btn") as HTMLElement);
+      const sortItems = [...dom.container.querySelectorAll<HTMLButtonElement>(".shelf-mobile-sort-popover .shelf-category-menu-item")];
+      expect(sortItems).toHaveLength(6);
+      for (const item of sortItems) {
+        const glyph = item.querySelector<HTMLElement>(".shelf-category-menu-lead > .shelf-category-menu-glyph");
+        expect(glyph).not.toBeNull();
+        expect(glyph?.getAttribute("aria-hidden")).toBe("true");
+      }
+      expect(sortItems.filter((item) => item.querySelector(".shelf-category-menu-glyph.is-check svg") !== null)).toHaveLength(1);
+    } finally {
+      await dom.dispose();
+    }
+
+    const navCss = readFileSync(resolve(process.cwd(), "src/ui/shelfView/shelfNavAndPath.css"), "utf8");
+    const glyphStart = navCss.indexOf(".shelf-category-menu-glyph {");
+    const glyphBlock = navCss.slice(glyphStart, navCss.indexOf("}", glyphStart));
+    expect(glyphBlock).toContain("width: 15px");
+    expect(glyphBlock).toContain("height: 15px");
+    expect(glyphBlock).toContain("flex-shrink: 0");
+  });
+
+  it("Polish #2: 外观设置非列表卡片内的开关行左右齐平且无多余底线，列表卡片样式不受影响", async () => {
+    const dom = createReactDomHarness();
+    try {
+      await dom.render(createElement(ShelfSettingsPage, {
+        open: true,
+        presentation: "page",
+        initialSection: "appearance",
+        busy: false,
+        bookCount: 2,
+        theme: "light",
+        onThemeChange: vi.fn(),
+        onImportArchive: vi.fn(),
+        onExportArchive: vi.fn(),
+        onClose: vi.fn(),
+      }));
+
+      const appearanceCard = dom.container.querySelector<HTMLElement>(".shelf-settings-sheet.is-sub .shelf-settings-card:not(.is-list)");
+      expect(appearanceCard).not.toBeNull();
+      const reduceMotionRow = appearanceCard?.querySelector<HTMLElement>(":scope > label.shelf-settings-row.is-switch");
+      expect(reduceMotionRow).not.toBeNull();
+      expect(reduceMotionRow?.textContent).toContain("减少动效");
+      expect(appearanceCard?.querySelector(":scope > .shelf-settings-control")).not.toBeNull();
+    } finally {
+      await dom.dispose();
+    }
+
+    const settingsCss = readFileSync(resolve(process.cwd(), "src/ui/shelfSettings.css"), "utf8");
+    expect(settingsCss).toMatch(
+      /\.shelf-settings-card:not\(\.is-list\)\s*>\s*\.shelf-settings-row,\s*\.shelf-settings-card:not\(\.is-list\)\s*>\s*\.shelf-settings-row-wrap\s*>\s*\.shelf-settings-row\s*\{[^}]*padding:\s*0;[^}]*border-bottom:\s*0;/,
+    );
+    expect(settingsCss).toMatch(
+      /\.shelf-settings-card:not\(\.is-list\)\s*>\s*\.shelf-settings-row-wrap\s*\{[^}]*border-bottom:\s*0;/,
+    );
+    // Ensure .is-list base row padding & divider remain intact
+    const baseRowStart = settingsCss.indexOf(".shelf-settings-row {");
+    const baseRowBlock = settingsCss.slice(baseRowStart, settingsCss.indexOf("}", baseRowStart));
+    expect(baseRowBlock).toContain("padding: 9px 14px");
+    expect(baseRowBlock).toContain("border-bottom:");
+  });
 });

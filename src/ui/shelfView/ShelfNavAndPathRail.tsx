@@ -233,7 +233,9 @@ export function ShelfNavAndPathRail({ data, custom, busy, compact, entryCount, i
               <span className="shelf-category-menu-glyph is-check" aria-hidden="true">
                 <CheckIcon />
               </span>
-            ) : null}
+            ) : (
+              <span className="shelf-category-menu-glyph" aria-hidden="true" />
+            )}
             <span className="shelf-category-menu-label">{categoryLabels[tab]}</span>
           </span>
           <span className="shelf-capsule-count shelf-category-menu-count">{categoryCounts[tab]}</span>
@@ -438,10 +440,12 @@ export function ShelfNavAndPathRail({ data, custom, busy, compact, entryCount, i
                             }}
                           >
                             <span className="shelf-category-menu-lead">
-                              {selected && (
+                              {selected ? (
                                 <span className="shelf-category-menu-glyph is-check" aria-hidden="true">
                                   <CheckIcon />
                                 </span>
+                              ) : (
+                                <span className="shelf-category-menu-glyph" aria-hidden="true" />
                               )}
                               <span className="shelf-category-menu-label">{shortSortLabel(value)}</span>
                             </span>
