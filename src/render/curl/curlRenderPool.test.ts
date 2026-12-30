@@ -2,7 +2,7 @@ import { parseHTML } from "linkedom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CurlGL } from "./curlGL";
 import { getCurlRenderPool, resetCurlRendererPool } from "./curlRenderPool";
-import { ReaderViewportSnapshot, type SnapshotProvider } from "../readerViewportSnapshot";
+import { ReaderViewportSnapshot, waitForVisibleMediaReady, type SnapshotProvider } from "../readerViewportSnapshot";
 
 function createFakeGL() {
   let lost = false;
@@ -350,5 +350,39 @@ describe("CurlGL face-aware quality LRU and CurlRenderPool", () => {
     expect(second).not.toBeNull();
     expect(second?.canvas).not.toBe(disposedCanvas);
     resetCurlRendererPool(document, { dispose: true });
+  });
+
+  it("waitForVisibleMediaReady eagerly loads unloaded FontFace entries (capped at 12) and ignores broken font failures", async () => {
+    const { document } = parseHTML('<html><body><div id="viewer"><p>Custom font</p></div></body></html>');
+    const viewer = document.getElementById("viewer") as HTMLElement;
+
+    const alreadyLoaded = { status: "loaded", load: vi.fn(async () => {}) };
+    const workingFaces = Array.from({ length: 13 }, (_, idx) => ({
+      status: "unloaded",
+      load: vi.fn(async () => {
+        if (idx === 1) throw new Error("404 missing epub font");
+      }),
+    }));
+    const allFaces = [alreadyLoaded, ...workingFaces];
+    Object.defineProperty(document, "fonts", {
+      configurable: true,
+      value: {
+        status: "loaded",
+        size: allFaces.length,
+        ready: Promise.resolve(),
+        [Symbol.iterator]: () => allFaces[Symbol.iterator](),
+      },
+    });
+
+    const ready = await waitForVisibleMediaReady(viewer);
+    expect(ready).toBe(true);
+    // Already-loaded face is never reloaded.
+    expect(alreadyLoaded.load).not.toHaveBeenCalled();
+    // First 12 unloaded faces are eagerly triggered (including the rejecting broken one, which is swallowed).
+    for (let i = 0; i < 12; i++) {
+      expect(workingFaces[i].load).toHaveBeenCalledTimes(1);
+    }
+    // 13th unloaded face stays beyond MAX_EAGER_PREWARM_FONTS (12).
+    expect(workingFaces[12].load).not.toHaveBeenCalled();
   });
 });

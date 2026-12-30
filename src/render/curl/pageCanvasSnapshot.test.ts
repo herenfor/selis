@@ -45,10 +45,12 @@ interface RecordedFillText {
   x: number;
   y: number;
   font: string;
+  lang: string;
   fillStyle: string;
   textAlign: string;
   textBaseline: string;
   rotated: boolean;
+  scaled: [number, number] | null;
   translate: [number, number] | null;
 }
 
@@ -78,18 +80,22 @@ function createMock2dContext(options?: { ascent?: number; charWidth?: number; om
     translate: [number, number] | null;
     matrix: [number, number, number, number, number, number] | null;
     rotated: boolean;
+    scaled: [number, number] | null;
     globalAlpha: number;
     fillStyle: string;
     filter: string;
+    lang: string;
   }
   const stack: State[] = [];
   let current: State = {
     translate: null,
     matrix: null,
     rotated: false,
+    scaled: null,
     globalAlpha: 1,
     fillStyle: "#000",
     filter: "none",
+    lang: "inherit",
   };
   let lastPathRect: { x: number; y: number; w: number; h: number } | null = null;
 
@@ -101,6 +107,12 @@ function createMock2dContext(options?: { ascent?: number; charWidth?: number; om
     lineWidth: 1,
     letterSpacing: "0px",
     wordSpacing: "0px",
+    get lang() {
+      return current.lang;
+    },
+    set lang(v: string) {
+      current.lang = v;
+    },
     get globalAlpha() {
       return current.globalAlpha;
     },
@@ -124,9 +136,11 @@ function createMock2dContext(options?: { ascent?: number; charWidth?: number; om
         translate: current.translate ? [...current.translate] : null,
         matrix: current.matrix ? [...current.matrix] : null,
         rotated: current.rotated,
+        scaled: current.scaled ? [...current.scaled] : null,
         globalAlpha: current.globalAlpha,
         fillStyle: current.fillStyle,
         filter: current.filter,
+        lang: current.lang,
       });
     }),
     restore: vi.fn(() => {
@@ -137,6 +151,7 @@ function createMock2dContext(options?: { ascent?: number; charWidth?: number; om
       transforms.push({ sx, sy });
     }),
     scale: vi.fn((sx: number, sy: number) => {
+      current.scaled = [sx, sy];
       transforms.push({ sx, sy });
     }),
     translate: vi.fn((x: number, y: number) => {
@@ -191,17 +206,19 @@ function createMock2dContext(options?: { ascent?: number; charWidth?: number; om
         x,
         y,
         font: ctx.font,
+        lang: current.lang,
         fillStyle: current.fillStyle,
         textAlign: ctx.textAlign,
         textBaseline: ctx.textBaseline,
         rotated: current.rotated,
+        scaled: current.scaled ? [...current.scaled] : null,
         translate: current.translate ? [...current.translate] : null,
       });
     }),
     drawImage: vi.fn((source: unknown, ...args: number[]) => {
       drawImages.push({ source, args, filter: current.filter });
     }),
-    measureText: vi.fn((text: string) => ({
+    measureText: vi.fn((text: string): Partial<TextMetrics> & { width: number } => ({
       width: text.length * charWidth,
       fontBoundingBoxAscent: ascent,
     })),
@@ -626,10 +643,10 @@ describe("rasterizePageToCanvas", () => {
     expect(mock.fillTexts[1].x).toBe(310);
     expect(mock.fillTexts[1].y).toBe(50);
     expect(mock.fillTexts[2].rotated).toBe(true);
-    // Corner punctuation `。` is nudged by (+0.28*w, -0.28*h) in vertical-rl.
+    // Fallback corner punctuation `。` (when font lacks U+FE12) nudges by (+0.42*fontSize, -0.42*fontSize) in vertical-rl.
     expect(mock.fillTexts[3].rotated).toBe(false);
-    expect(mock.fillTexts[3].x).toBeCloseTo(310 + 0.28 * 20);
-    expect(mock.fillTexts[3].y).toBeCloseTo(90 - 0.28 * 20);
+    expect(mock.fillTexts[3].x).toBeCloseTo(310 + 0.42 * 16);
+    expect(mock.fillTexts[3].y).toBeCloseTo(90 - 0.42 * 16);
     expect(mock.fillTexts[4].rotated).toBe(true);
   });
 
@@ -1493,6 +1510,518 @@ describe("rasterizePageToCanvas", () => {
     );
 
     expect(mock.fillTexts.map((t) => t.text)).toEqual(["因此\u2500\u2500就拜托你", "\u2500\u2500"]);
+  });
+
+  it("preserves small-caps and font-stretch in ctx.font and invalidates baseline cache when doc.fonts loadedCount changes", () => {
+    const doc = setupDocument(
+      '<html><body><div id="viewer"><p id="p1">CustomFontSample</p></div></body></html>',
+      {
+        defaultStyle: {
+          fontStyle: "italic",
+          fontVariantCaps: "small-caps",
+          fontWeight: "600",
+          fontStretch: "condensed",
+          fontSize: "18px",
+          fontFamily: '"BookSerif", serif',
+        },
+        rangeRects: (node) => {
+          const text = node.nodeType === 3 ? (node as Text).data : "";
+          if (text === "Hg") return [{ left: -99999, top: 10, width: 18, height: 22 }];
+          if (text === "CustomFontSample") return [{ left: 20, top: 40, width: 150, height: 22 }];
+          return [];
+        },
+      },
+    );
+
+    let currentAscent = 14.0;
+    let probeCreates = 0;
+    const origCreate = doc.createElement.bind(doc);
+    doc.createElement = ((tag: string) => {
+      const el = origCreate(tag);
+      if (tag.toLowerCase() === "span") {
+        (el as unknown as { getBoundingClientRect: () => DOMRect }).getBoundingClientRect = () =>
+          makeDomRect({ left: -99999, top: 10 + currentAscent, width: 0, height: 0 });
+        const origSetAttr = el.setAttribute.bind(el);
+        el.setAttribute = (k: string, v: string) => {
+          if (k === "data-reader-flip-layer") probeCreates++;
+          origSetAttr(k, v);
+        };
+      }
+      return el;
+    }) as typeof doc.createElement;
+
+    const face = { status: "unloaded" };
+    Object.defineProperty(doc, "fonts", {
+      configurable: true,
+      value: {
+        status: "loaded",
+        size: 1,
+        [Symbol.iterator]: () => [face][Symbol.iterator](),
+      },
+    });
+
+    const viewer = doc.getElementById("viewer")!;
+    Object.defineProperty(viewer, "scrollLeft", { configurable: true, value: 0 });
+
+    const mock1 = createMock2dContext({ ascent: 14 });
+    rasterizePageToCanvas(
+      {
+        viewer,
+        progression: "ltr",
+        targetOffset: 0,
+        surfaceWidth: 400,
+        surfaceHeight: 300,
+        contentOffsetX: 0,
+        contentOffsetY: 0,
+        contentWidth: 400,
+        contentHeight: 300,
+        dpr: 1,
+        paperColor: "#ffffff",
+      },
+      makeMockCanvas(doc, mock1.ctx),
+    );
+    expect(mock1.fillTexts[0].font).toBe('italic small-caps 600 condensed 18px "BookSerif", serif');
+    expect(mock1.fillTexts[0].y).toBeCloseTo(40 + 14.0, 2);
+    expect(probeCreates).toBe(1);
+
+    // Same loadedCount -> cached (no new probe).
+    const mock2 = createMock2dContext({ ascent: 14 });
+    rasterizePageToCanvas(
+      {
+        viewer,
+        progression: "ltr",
+        targetOffset: 0,
+        surfaceWidth: 400,
+        surfaceHeight: 300,
+        contentOffsetX: 0,
+        contentOffsetY: 0,
+        contentWidth: 400,
+        contentHeight: 300,
+        dpr: 1,
+        paperColor: "#ffffff",
+      },
+      makeMockCanvas(doc, mock2.ctx),
+    );
+    expect(probeCreates).toBe(1);
+
+    // Font transitions unloaded -> loaded while doc.fonts.status remains "loaded" -> cache invalidates!
+    face.status = "loaded";
+    currentAscent = 17.5;
+    const mock3 = createMock2dContext({ ascent: 14 });
+    rasterizePageToCanvas(
+      {
+        viewer,
+        progression: "ltr",
+        targetOffset: 0,
+        surfaceWidth: 400,
+        surfaceHeight: 300,
+        contentOffsetX: 0,
+        contentOffsetY: 0,
+        contentWidth: 400,
+        contentHeight: 300,
+        dpr: 1,
+        paperColor: "#ffffff",
+      },
+      makeMockCanvas(doc, mock3.ctx),
+    );
+    expect(probeCreates).toBe(2);
+    expect(mock3.fillTexts[0].y).toBeCloseTo(40 + 17.5, 2);
+  });
+
+  it("does NOT replace U+2014 when a custom font matches Blink or renders a narrow decorative dash", () => {
+    const runCase = (opts: { cjkW: number; blinkEmW: number; canvasEmW: number; canvasBoxW: number }) => {
+      const doc = setupDocument(
+        '<html lang="zh-CN"><body><div id="viewer"><p id="p1">测试——内容</p></div></body></html>',
+        {
+          defaultStyle: { fontSize: "16px", fontFamily: '"CustomBook", serif' },
+          rangeRects: (node) => {
+            const text = node.nodeType === 3 ? (node as Text).data : "";
+            if (text === "中") return [{ left: -99999, top: 10, width: opts.cjkW, height: 22 }];
+            if (text === "\u2014\u2014") return [{ left: -99999, top: 10, width: opts.blinkEmW, height: 22 }];
+            if (text === "测试——内容") return [{ left: 20, top: 50, width: opts.cjkW * 4 + opts.blinkEmW, height: 22 }];
+            return [];
+          },
+        },
+      );
+      const origCreate = doc.createElement.bind(doc);
+      doc.createElement = ((tag: string) => {
+        const el = origCreate(tag);
+        if (tag.toLowerCase() === "span") {
+          (el as unknown as { getBoundingClientRect: () => DOMRect }).getBoundingClientRect = () =>
+            makeDomRect({ left: -99999, top: 10 + 17, width: 0, height: 0 });
+        }
+        return el;
+      }) as typeof doc.createElement;
+      const viewer = doc.getElementById("viewer")!;
+      Object.defineProperty(viewer, "scrollLeft", { configurable: true, value: 0 });
+      const mock = createMock2dContext({ ascent: 17, charWidth: opts.cjkW });
+      mock.ctx.measureText = vi.fn((t: string) => {
+        if (t === "\u2014\u2014") return { width: opts.canvasEmW, fontBoundingBoxAscent: 17 };
+        if (t === "\u2500\u2500") return { width: opts.canvasBoxW, fontBoundingBoxAscent: 17 };
+        return { width: t.length * opts.cjkW, fontBoundingBoxAscent: 17 };
+      });
+      rasterizePageToCanvas(
+        {
+          viewer,
+          progression: "ltr",
+          targetOffset: 0,
+          surfaceWidth: 400,
+          surfaceHeight: 300,
+          contentOffsetX: 0,
+          contentOffsetY: 0,
+          contentWidth: 400,
+          contentHeight: 300,
+          dpr: 1,
+          paperColor: "#ffffff",
+        },
+        makeMockCanvas(doc, mock.ctx),
+      );
+      return mock.fillTexts.map((t) => t.text);
+    };
+
+    // 1. Custom font renders its own U+2014 matching Blink -> untouched.
+    expect(runCase({ cjkW: 16, blinkEmW: 32, canvasEmW: 32, canvasBoxW: 32 })).toEqual(["测试——内容"]);
+    // 2. Narrow decorative dash (< 1.85 * cjkW) -> untouched even if shrink > 0.8 and U+2500 matches.
+    expect(runCase({ cjkW: 16, blinkEmW: 24, canvasEmW: 20, canvasBoxW: 24 })).toEqual(["测试——内容"]);
+    // 3. U+2500 width mismatch (> 0.35px) -> untouched.
+    expect(runCase({ cjkW: 16, blinkEmW: 32, canvasEmW: 26, canvasBoxW: 31.2 })).toEqual(["测试——内容"]);
+  });
+
+  it("propagates document and per-element lang/xml:lang to ctx.lang and baseline probes", () => {
+    const doc = setupDocument(
+      '<html xml:lang="ja"><body><div id="viewer"><p id="ja">日本語、。</p><p id="tw" lang="zh-TW">繁體、。</p></div></body></html>',
+      {
+        defaultStyle: { fontSize: "20px", fontFamily: '"Noto Sans CJK SC", sans-serif' },
+        rangeRects: (node) => {
+          const text = node.nodeType === 3 ? (node as Text).data : "";
+          if (text === "中") return [{ left: -99999, top: 10, width: 20, height: 28 }];
+          if (text === "日本語、。") return [{ left: 20, top: 30, width: 100, height: 28 }];
+          if (text === "繁體、。") return [{ left: 20, top: 70, width: 80, height: 28 }];
+          return [];
+        },
+      },
+    );
+
+    const probeLangs: string[] = [];
+    const origCreate = doc.createElement.bind(doc);
+    doc.createElement = ((tag: string) => {
+      const el = origCreate(tag);
+      if (tag.toLowerCase() === "span") {
+        (el as unknown as { getBoundingClientRect: () => DOMRect }).getBoundingClientRect = () =>
+          makeDomRect({ left: -99999, top: 10 + 22, width: 0, height: 0 });
+        const origSetAttr = el.setAttribute.bind(el);
+        el.setAttribute = (k: string, v: string) => {
+          if (k === "lang") probeLangs.push(v);
+          origSetAttr(k, v);
+        };
+      }
+      return el;
+    }) as typeof doc.createElement;
+
+    const viewer = doc.getElementById("viewer")!;
+    Object.defineProperty(viewer, "scrollLeft", { configurable: true, value: 0 });
+    const mock = createMock2dContext({ ascent: 22, charWidth: 20 });
+    rasterizePageToCanvas(
+      {
+        viewer,
+        progression: "ltr",
+        targetOffset: 0,
+        surfaceWidth: 400,
+        surfaceHeight: 300,
+        contentOffsetX: 0,
+        contentOffsetY: 0,
+        contentWidth: 400,
+        contentHeight: 300,
+        dpr: 1,
+        paperColor: "#ffffff",
+      },
+      makeMockCanvas(doc, mock.ctx),
+    );
+
+    expect(mock.fillTexts).toHaveLength(2);
+    expect(mock.fillTexts[0]).toMatchObject({ text: "日本語、。", lang: "ja" });
+    expect(mock.fillTexts[1]).toMatchObject({ text: "繁體、。", lang: "zh-TW" });
+    expect(probeLangs).toEqual(["ja", "zh-TW"]);
+  });
+
+  it("splits horizontal lines around text-spacing-trim half-width CJK punctuation and distributes <rt> furigana with space-around", () => {
+    const line = "（テスト）。次";
+    // Char x positions: （:20..30 (trimmed open 10px), テ:30..50, ス:50..70, ト:70..90, ）:90..100 (trimmed close 10px), 。:100..120, 次:120..140
+    const charBoxes: RectSpec[] = [
+      { left: 20, top: 30, width: 10, height: 28 },
+      { left: 30, top: 30, width: 20, height: 28 },
+      { left: 50, top: 30, width: 20, height: 28 },
+      { left: 70, top: 30, width: 20, height: 28 },
+      { left: 90, top: 30, width: 10, height: 28 },
+      { left: 100, top: 30, width: 20, height: 28 },
+      { left: 120, top: 30, width: 20, height: 28 },
+    ];
+    const doc = setupDocument(
+      `<html lang="ja"><body><div id="viewer"><p id="p1">${line}</p><ruby id="r1">真摯<rt id="rt1">しんし</rt></ruby></div></body></html>`,
+      {
+        defaultStyle: { fontSize: "20px", fontFamily: '"Noto Serif CJK JP", serif', textAlign: "justify" },
+        rangeRects: (node, start, end) => {
+          const text = node.nodeType === 3 ? (node as Text).data : "";
+          if (text === line) {
+            const slice = charBoxes.slice(start, end);
+            if (slice.length === 0) return [];
+            const left = slice[0].left;
+            const right = slice[slice.length - 1].left + slice[slice.length - 1].width;
+            return [{ left, top: 30, width: right - left, height: 28 }];
+          }
+          if (text === "真摯") return [{ left: 20, top: 90, width: 40, height: 28 }];
+          if (text === "しんし") return [{ left: 20, top: 75, width: 40, height: 14 }];
+          return [];
+        },
+      },
+    );
+    const rtEl = doc.getElementById("rt1")!;
+    const origStyle = doc.defaultView!.getComputedStyle;
+    Object.defineProperty(doc, "defaultView", {
+      configurable: true,
+      value: {
+        getComputedStyle: (el: Element) => ({
+          ...origStyle(el),
+          ...(el === rtEl
+            ? { display: "ruby-text", fontSize: "10px", textAlign: "start" }
+            : {}),
+        }),
+      },
+    });
+
+    const viewer = doc.getElementById("viewer")!;
+    Object.defineProperty(viewer, "scrollLeft", { configurable: true, value: 0 });
+    const mock = createMock2dContext({ ascent: 22, charWidth: 20 });
+    mock.ctx.measureText = vi.fn((t: string) => ({
+      width: t.length * (mock.ctx.font.includes("10px") ? 10 : 20),
+      fontBoundingBoxAscent: mock.ctx.font.includes("10px") ? 11 : 22,
+    }));
+
+    rasterizePageToCanvas(
+      {
+        viewer,
+        progression: "ltr",
+        targetOffset: 0,
+        surfaceWidth: 400,
+        surfaceHeight: 300,
+        contentOffsetX: 0,
+        contentOffsetY: 0,
+        contentWidth: 400,
+        contentHeight: 300,
+        dpr: 1,
+        paperColor: "#ffffff",
+      },
+      makeMockCanvas(doc, mock.ctx),
+    );
+
+    // Trimmed opening `（` shifts left by (cw - pb.width) -> 30 - 20 = 10; trimmed closing `）` stays at pb.left = 90.
+    const p1Draws = mock.fillTexts.slice(0, 4);
+    expect(p1Draws.map((t) => ({ text: t.text, x: t.x }))).toEqual([
+      { text: "（", x: 10 },
+      { text: "テスト", x: 30 },
+      { text: "）", x: 90 },
+      { text: "。次", x: 100 },
+    ]);
+
+    // `<rt>しんし</rt>` (30px in 40px box) distributes with space-around: gap = 10/3 -> starts at 20 + 5/3, 35, 48.33.
+    const rtDraws = mock.fillTexts.filter((t) => t.text === "し" || t.text === "ん");
+    expect(rtDraws.map((t) => t.text)).toEqual(["し", "ん", "し"]);
+    expect(rtDraws[0].x).toBeCloseTo(20 + 10 / 6, 2);
+    expect(rtDraws[1].x).toBeCloseTo(20 + 10 / 6 + 10 + 10 / 3, 2);
+    expect(rtDraws[2].x).toBeCloseTo(20 + 10 / 6 + 20 + (2 * 10) / 3, 2);
+  });
+
+  it("renders vertical-rl Japanese using Unicode vertical forms, half-height trim anchoring, wave-dash flip+rotate, small kana nudge, and alphabetic tcy", () => {
+    const sample = "「、。」〜っ…";
+    // Trimmed `「` (h=10 at top=20..30), untrimmed `、` (h=20 at 30..50), trimmed `。` (h=10 at 50..60),
+    // untrimmed `」` (h=20 at 60..80), `〜` (h=20 at 80..100), `っ` (h=20 at 100..120), `…` (h=20 at 120..140).
+    const boxes: RectSpec[] = [
+      { left: 300, top: 20, width: 29, height: 10 },
+      { left: 300, top: 30, width: 29, height: 20 },
+      { left: 300, top: 50, width: 29, height: 10 },
+      { left: 300, top: 60, width: 29, height: 20 },
+      { left: 300, top: 80, width: 29, height: 20 },
+      { left: 300, top: 100, width: 29, height: 20 },
+      { left: 300, top: 120, width: 29, height: 20 },
+    ];
+    const doc = setupDocument(
+      `<html lang="ja"><body><div id="viewer"><p id="v">${sample}<span id="tcy">！？</span></p></div></body></html>`,
+      {
+        defaultStyle: { writingMode: "vertical-rl", fontSize: "20px", fontFamily: '"Noto Serif CJK JP", serif' },
+        rangeRects: (node, start, end) => {
+          const text = node.nodeType === 3 ? (node as Text).data : "";
+          if (text === "中") return [{ left: -99999, top: 10, width: 20, height: 29 }];
+          if (text === "\u2014\u2014") return [{ left: -99999, top: 10, width: 40, height: 29 }];
+          if (text === "！？") return [{ left: 304.5, top: 140, width: 20, height: 20 }];
+          if (text === sample) {
+            if (end - start === 1 && boxes[start]) return [boxes[start]];
+            return [{ left: 300, top: 20, width: 29, height: 120 }];
+          }
+          return [];
+        },
+      },
+    );
+    const tcyEl = doc.getElementById("tcy")!;
+    const origStyle = doc.defaultView!.getComputedStyle;
+    Object.defineProperty(doc, "defaultView", {
+      configurable: true,
+      value: {
+        getComputedStyle: (el: Element) => ({
+          ...origStyle(el),
+          ...(el === tcyEl ? { textCombineUpright: "all" } : {}),
+        }),
+      },
+    });
+    const origCreate = doc.createElement.bind(doc);
+    doc.createElement = ((tag: string) => {
+      const el = origCreate(tag);
+      if (tag.toLowerCase() === "span") {
+        (el as unknown as { getBoundingClientRect: () => DOMRect }).getBoundingClientRect = () =>
+          makeDomRect({ left: -99999, top: 10 + 23, width: 0, height: 0 });
+      }
+      return el;
+    }) as typeof doc.createElement;
+
+    const viewer = doc.getElementById("viewer")!;
+    Object.defineProperty(viewer, "scrollLeft", { configurable: true, value: 0 });
+    const mock = createMock2dContext({ ascent: 23, charWidth: 20 });
+    mock.ctx.measureText = vi.fn((t: string) => {
+      if (t === "\uFE11") {
+        return { width: 20, actualBoundingBoxLeft: -3, actualBoundingBoxRight: 9, actualBoundingBoxAscent: 9.4, actualBoundingBoxDescent: -3.4 };
+      }
+      if (t === "\uFE41") {
+        return { width: 20, actualBoundingBoxLeft: 5, actualBoundingBoxRight: 10, actualBoundingBoxAscent: -2.6, actualBoundingBoxDescent: 9.6 };
+      }
+      if (t === "\u2026") {
+        return { width: 20, actualBoundingBoxAscent: 9, actualBoundingBoxDescent: -6 };
+      }
+      if (t === "中") {
+        return mock.ctx.textBaseline === "middle"
+          ? { width: 20, actualBoundingBoxAscent: 9.5, actualBoundingBoxDescent: 9.5 }
+          : { width: 20, actualBoundingBoxAscent: 17.5, actualBoundingBoxDescent: 2.5 };
+      }
+      return { width: t.length * 20, fontBoundingBoxAscent: 23 };
+    });
+
+    rasterizePageToCanvas(
+      {
+        viewer,
+        progression: "rtl",
+        targetOffset: 0,
+        surfaceWidth: 400,
+        surfaceHeight: 300,
+        contentOffsetX: 0,
+        contentOffsetY: 0,
+        contentWidth: 400,
+        contentHeight: 300,
+        dpr: 1,
+        paperColor: "#ffffff",
+      },
+      makeMockCanvas(doc, mock.ctx),
+    );
+
+    expect(mock.fillTexts.map((t) => t.text)).toEqual([
+      "\uFE41", // 「 -> ﹁
+      "\uFE11", // 、 -> ︑
+      "\uFE12", // 。 -> ︒
+      "\uFE42", // 」 -> ﹂
+      "〜",
+      "っ",
+      "\uFE19", // … -> ︙
+      "！？",
+    ]);
+    // Trimmed opener `「` (top=20, bottom=30) anchors cy to bottom - 10 = 20.
+    expect(mock.fillTexts[0]).toMatchObject({ rotated: false, x: 314.5, y: 20 });
+    // Untrimmed `、` draws upright U+FE11 at center (314.5, 40).
+    expect(mock.fillTexts[1]).toMatchObject({ rotated: false, x: 314.5, y: 40 });
+    // Trimmed closer `。` (top=50, bottom=60) anchors cy to top + 10 = 60.
+    expect(mock.fillTexts[2]).toMatchObject({ rotated: false, x: 314.5, y: 60 });
+    // Wave dash `〜` (U+301C) applies scale(1, -1) + rotate(+90deg).
+    expect(mock.fillTexts[4]).toMatchObject({ rotated: true, scaled: [1, -1], translate: [314.5, 90] });
+    // Small kana `っ` nudges (+0.12*20, -0.12*20) toward top-right.
+    expect(mock.fillTexts[5].x).toBeCloseTo(314.5 + 2.4, 2);
+    expect(mock.fillTexts[5].y).toBeCloseTo(110 - 2.4, 2);
+    // CJK ellipsis `…` draws upright U+FE19.
+    expect(mock.fillTexts[6]).toMatchObject({ rotated: false, x: 314.5, y: 130 });
+    // `text-combine-upright` (`！？`) uses alphabetic baseline at box.top + ascent - (height - box.h)/2 = 140 + 23 - 4.5 = 158.5.
+    expect(mock.fillTexts[7]).toMatchObject({ textBaseline: "alphabetic", translate: [314.5, 158.5] });
+  });
+
+  it("calibrates Latin-primary vertical-rl CJK central-axis X/Y offsets without distorting Latin ellipsis/ASCII", () => {
+    const sample = "漢…A";
+    const doc = setupDocument(
+      `<html lang="ja"><body><div id="viewer"><p id="v">${sample}</p></div></body></html>`,
+      {
+        defaultStyle: { writingMode: "vertical-rl", fontSize: "20px", fontFamily: '"Liberation Serif", serif' },
+        rangeRects: (node, start, end) => {
+          const text = node.nodeType === 3 ? (node as Text).data : "";
+          if (text === "中") return [{ left: -99999, top: 10, width: 20, height: 22 }];
+          if (text === "\u2014\u2014") return [{ left: -99999, top: 10, width: 40, height: 22 }];
+          if (text === sample) {
+            if (end - start === 1) return [{ left: 300, top: 20 + start * 20, width: 22, height: 20 }];
+            return [{ left: 300, top: 20, width: 22, height: 60 }];
+          }
+          return [];
+        },
+      },
+    );
+    const origCreate = doc.createElement.bind(doc);
+    doc.createElement = ((tag: string) => {
+      const el = origCreate(tag);
+      if (tag.toLowerCase() === "span") {
+        (el as unknown as { getBoundingClientRect: () => DOMRect }).getBoundingClientRect = () =>
+          makeDomRect({ left: -99999, top: 10 + 17, width: 0, height: 0 });
+      }
+      return el;
+    }) as typeof doc.createElement;
+
+    const viewer = doc.getElementById("viewer")!;
+    Object.defineProperty(viewer, "scrollLeft", { configurable: true, value: 0 });
+    const mock = createMock2dContext({ ascent: 17, charWidth: 20 });
+    mock.ctx.measureText = vi.fn((t: string) => {
+      if (t === "\uFE11") {
+        return { width: 20, actualBoundingBoxLeft: -3, actualBoundingBoxRight: 9, actualBoundingBoxAscent: 9.4, actualBoundingBoxDescent: -3.4 };
+      }
+      if (t === "\uFE41") {
+        return { width: 20, actualBoundingBoxLeft: 5, actualBoundingBoxRight: 10, actualBoundingBoxAscent: -2.6, actualBoundingBoxDescent: 9.6 };
+      }
+      if (t === "\u2026") {
+        // Latin baseline ellipsis dots (actualBoundingBoxDescent = 0).
+        return { width: 20, actualBoundingBoxAscent: 3, actualBoundingBoxDescent: 0 };
+      }
+      if (t === "中") {
+        return mock.ctx.textBaseline === "middle"
+          ? { width: 20, actualBoundingBoxAscent: 12.75, actualBoundingBoxDescent: 7.25 }
+          : { width: 20, actualBoundingBoxAscent: 18, actualBoundingBoxDescent: 2 };
+      }
+      return { width: t.length * 20, fontBoundingBoxAscent: 17 };
+    });
+
+    rasterizePageToCanvas(
+      {
+        viewer,
+        progression: "rtl",
+        targetOffset: 0,
+        surfaceWidth: 400,
+        surfaceHeight: 300,
+        contentOffsetX: 0,
+        contentOffsetY: 0,
+        contentWidth: 400,
+        contentHeight: 300,
+        dpr: 1,
+        paperColor: "#ffffff",
+      },
+      makeMockCanvas(doc, mock.ctx),
+    );
+
+    // priHalf = (17 - 5)/2 = 6, cjkInkMid = (18 - 2)/2 = 8 -> verticalXAdjust = 8 + 0.3 - 6 = 2.3; verticalYAdjust = (12.75 - 7.25)/2 = 2.75.
+    expect(mock.fillTexts[0].text).toBe("漢");
+    expect(mock.fillTexts[0].x).toBeCloseTo(311 + 2.3, 2);
+    expect(mock.fillTexts[0].y).toBeCloseTo(30 + 2.75, 2);
+    // Latin `…` stays rotated around unshifted baseCx (311, 50) instead of substituting CJK U+FE19.
+    expect(mock.fillTexts[1]).toMatchObject({ text: "…", rotated: true, translate: [311, 50], y: 0 });
+    // ASCII `A` stays rotated around unshifted baseCx (311, 70).
+    expect(mock.fillTexts[2]).toMatchObject({ text: "A", rotated: true, translate: [311, 70], y: 0 });
   });
 });
 

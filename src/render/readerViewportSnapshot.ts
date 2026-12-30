@@ -273,13 +273,34 @@ function raceWithTimeout<T>(promise: Promise<T>, timeoutMs: number, signal?: Abo
   });
 }
 
+const MAX_EAGER_PREWARM_FONTS = 12;
+
 export async function waitForVisibleMediaReady(viewer: HTMLElement, signal?: AbortSignal): Promise<boolean> {
   if (signal?.aborted) return false;
   const doc = viewer.ownerDocument;
   if (!doc || !viewer.isConnected) return false;
-  if (doc.fonts?.status === "loading" && doc.fonts.ready) {
-    const res = await raceWithTimeout(doc.fonts.ready, MEDIA_READY_TIMEOUT_MS, signal);
-    if (res === "timeout" || signal?.aborted || doc.fonts.status === "loading") return false;
+  if (doc.fonts) {
+    // Off-screen pages & preloaded chapters can reference author/user @font-face rules
+    // that remain status === "unloaded" even while doc.fonts.status === "loaded".
+    // Trigger their local loads before DOM->Canvas 2D rasterization so animation faces
+    // always render with the book's own fonts instead of system fallbacks.
+    const unloadedLoads: Array<Promise<unknown>> = [];
+    if (typeof doc.fonts[Symbol.iterator] === "function") {
+      for (const face of doc.fonts) {
+        if (unloadedLoads.length >= MAX_EAGER_PREWARM_FONTS) break;
+        if (face && face.status === "unloaded" && typeof face.load === "function") {
+          unloadedLoads.push(Promise.resolve(face.load()).catch(() => {}));
+        }
+      }
+    }
+    if (unloadedLoads.length > 0) {
+      const loadRes = await raceWithTimeout(Promise.all(unloadedLoads), MEDIA_READY_TIMEOUT_MS, signal);
+      if (loadRes === "timeout" || signal?.aborted) return false;
+    }
+    if (doc.fonts.status === "loading" && doc.fonts.ready) {
+      const res = await raceWithTimeout(doc.fonts.ready, MEDIA_READY_TIMEOUT_MS, signal);
+      if (res === "timeout" || signal?.aborted || doc.fonts.status === "loading") return false;
+    }
   }
 
   const imgs = Array.from(viewer.querySelectorAll?.("img") ?? []) as HTMLImageElement[];

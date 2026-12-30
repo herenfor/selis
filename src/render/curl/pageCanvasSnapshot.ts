@@ -33,11 +33,14 @@ interface BoxRect {
 type CanvasSpacingContext = CanvasRenderingContext2D & {
   letterSpacing?: string;
   wordSpacing?: string;
+  lang?: string;
 };
 
 type ExtendedStyle = CSSStyleDeclaration & {
   readonly textCombineUpright?: string;
   readonly textOrientation?: string;
+  readonly textSpacingTrim?: string;
+  readonly rubyAlign?: string;
 };
 
 interface PaintContext {
@@ -52,6 +55,7 @@ interface PaintContext {
   readonly contentWidth: number;
   readonly contentHeight: number;
   lastFont: string;
+  lastLang: string;
 }
 
 interface BlinkBaselineMetrics {
@@ -64,9 +68,20 @@ interface BlinkBaselineMetrics {
    * width match live Blink to <0.01 CSS px.
    */
   readonly emDashReplacement: string | null;
+  /** Vertical-rl central-axis horizontal shift when primary Latin font metrics are smaller than CJK fallback. */
+  readonly verticalXAdjust: number;
+  /** Vertical offset to align Canvas `textBaseline="middle"` to the CJK glyph's true em-box center. */
+  readonly verticalYAdjust: number;
+  /** Whether the font renders true top-right Unicode vertical corner punctuation (U+FE10-FE12). */
+  readonly hasVerticalCornerForms: boolean;
+  /** Whether the font renders true vertical Unicode bracket forms (U+FE35-FE48). */
+  readonly hasVerticalBracketForms: boolean;
+  /** Whether the font renders CJK vertical ellipsis/em-dash forms (U+FE19/FE30/FE31) rather than Latin glyphs. */
+  readonly hasVerticalEllipsisForms: boolean;
 }
 
 const CJK_BASELINE_RE = /[\u2E80-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFFEF]/;
+const CJK_SHARED_PUNCT_RE = /[\u2014\u2015\u2026\u2018-\u201D]/;
 const CJK_LANG_RE = /^(?:zh|ja|ko)\b/i;
 const blinkBaselineCacheByDoc = new WeakMap<Document, Map<string, BlinkBaselineMetrics | null>>();
 const MAX_BASELINE_CACHE_PER_DOC = 64;
@@ -122,9 +137,45 @@ const FLOW_CONTAINER_CULL_TAGS = new Set([
   "THEAD",
   "TFOOT",
 ]);
-const VERTICAL_ROTATE_CJK_RE = /[「」『』（）［］｛｝〈〉《》【】〔〕—―…‥ー～\-–]/u;
+const VERTICAL_ROTATE_CJK_RE = /[「」『』（）［］｛｝〈〉《》【】〔〕—―…‥ー〜～\-–]/u;
+const VERTICAL_WAVE_DASH_RE = /^[〜～]$/;
 const ASCII_PRINTABLE_RE = /^[!-~]$/;
 const CORNER_PUNCT_RE = /^[、。，．]$/;
+const SMALL_KANA_RE = /^[ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ]$/;
+const OPENING_CJK_PUNCT_RE = /[「『（［｛〈《【〔]/;
+const CLOSING_CJK_PUNCT_RE = /[、。，．」』）］｝〉》】〕？！：；]/;
+const TRIM_CJK_PUNCT_RE = /[、。，．「」『』（）［］｛｝〈〉《》【】〔〕？！：；]/;
+const VERTICAL_CORNER_FORM_MAP: Record<string, string> = {
+  "\u3001": "\uFE11", // 、 -> ︑
+  "\u3002": "\uFE12", // 。 -> ︒
+  "\uFF0C": "\uFE10", // ， -> ︐
+};
+const VERTICAL_BRACKET_FORM_MAP: Record<string, string> = {
+  "\u300C": "\uFE41", // 「 -> ﹁
+  "\u300D": "\uFE42", // 」 -> ﹂
+  "\u300E": "\uFE43", // 『 -> ﹃
+  "\u300F": "\uFE44", // 』 -> ﹄
+  "\uFF08": "\uFE35", // （ -> ︵
+  "\uFF09": "\uFE36", // ） -> ︶
+  "\uFF5B": "\uFE37", // ｛ -> ︷
+  "\uFF5D": "\uFE38", // ｝ -> ︸
+  "\u3014": "\uFE39", // 〔 -> ︹
+  "\u3015": "\uFE3A", // 〕 -> ︺
+  "\u3010": "\uFE3B", // 【 -> ︻
+  "\u3011": "\uFE3C", // 】 -> ︼
+  "\u300A": "\uFE3D", // 《 -> ︽
+  "\u300B": "\uFE3E", // 》 -> ︾
+  "\u3008": "\uFE3F", // 〈 -> ︿
+  "\u3009": "\uFE40", // 〉 -> ﹀
+  "\uFF3B": "\uFE47", // ［ -> ﹇
+  "\uFF3D": "\uFE48", // ］ -> ﹈
+};
+const VERTICAL_ELLIPSIS_DASH_FORM_MAP: Record<string, string> = {
+  "\u2026": "\uFE19", // … -> ︙
+  "\u2025": "\uFE30", // ‥ -> ︰
+  "\u2014": "\uFE31", // — -> ︱
+  "\u2015": "\uFE31", // ― -> ︱
+};
 const SVG_NS = "http://www.w3.org/2000/svg";
 
 let cachedSegmenter: Intl.Segmenter | null | undefined;
@@ -621,16 +672,50 @@ function normalizeWhitespace(
 
 function buildFontString(cs: CSSStyleDeclaration): string {
   const style = cs.fontStyle && cs.fontStyle !== "normal" ? cs.fontStyle : "";
+  const variant =
+    cs.fontVariantCaps === "small-caps" || cs.fontVariant === "small-caps" ? "small-caps" : "";
   const weight = cs.fontWeight && cs.fontWeight !== "normal" && cs.fontWeight !== "400" ? cs.fontWeight : "";
+  const stretch =
+    cs.fontStretch && cs.fontStretch !== "normal" && cs.fontStretch !== "100%" ? cs.fontStretch : "";
   const size = cs.fontSize || "16px";
   const family = cs.fontFamily || "serif";
-  return [style, weight, size, family].filter(Boolean).join(" ");
+  return [style, variant, weight, stretch, size, family].filter(Boolean).join(" ");
+}
+
+function readElementLang(el: Element | null | undefined): string {
+  if (!el || typeof el.getAttribute !== "function") return "";
+  const raw = el.getAttribute("lang") || el.getAttribute("xml:lang") || "";
+  return raw.trim();
+}
+
+function resolveInheritedLang(el: Element | null, doc: Document): string {
+  let cur: Element | null = el;
+  while (cur) {
+    const lang = readElementLang(cur);
+    if (lang) return lang;
+    cur = cur.parentElement;
+  }
+  return readElementLang(doc.documentElement);
 }
 
 function setFontIfChanged(p: PaintContext, font: string): void {
   if (p.lastFont !== font) {
     p.ctx.font = font;
     p.lastFont = font;
+  }
+}
+
+function setLangIfChanged(p: PaintContext, lang: string): void {
+  const target = lang || "inherit";
+  if (p.lastLang !== target) {
+    p.lastLang = target;
+    if ("lang" in p.ctx) {
+      try {
+        p.ctx.lang = target;
+      } catch {
+        // Unsupported in this engine.
+      }
+    }
   }
 }
 
@@ -691,11 +776,23 @@ function drawTextDecorations(
   }
 }
 
+function countLoadedFonts(doc: Document): number {
+  const fonts = doc.fonts;
+  if (!fonts || typeof fonts[Symbol.iterator] !== "function") return 0;
+  let loaded = 0;
+  for (const face of fonts) {
+    if (face?.status === "loaded") loaded++;
+  }
+  return loaded;
+}
+
 function measureBlinkBaseline(
   p: PaintContext,
   cs: ExtendedStyle,
   fontKey: string,
+  fontSizePx: number,
   isCjk: boolean,
+  lang: string,
 ): BlinkBaselineMetrics | null {
   const { doc } = p;
   const body = doc.body;
@@ -709,7 +806,8 @@ function measureBlinkBaseline(
   }
   const fontStatus = doc.fonts?.status ?? "";
   const fontCount = doc.fonts?.size ?? 0;
-  const cacheKey = `${fontKey}|${isCjk ? "1" : "0"}|${fontStatus}|${fontCount}`;
+  const loadedCount = countLoadedFonts(doc);
+  const cacheKey = `${fontKey}|${lang}|${isCjk ? "1" : "0"}|${fontStatus}|${fontCount}|${loadedCount}`;
   if (docCache.has(cacheKey)) {
     return docCache.get(cacheKey) ?? null;
   }
@@ -718,12 +816,19 @@ function measureBlinkBaseline(
   const probe = doc.createElement("span");
   probe.setAttribute("data-reader-flip-layer", "1");
   probe.setAttribute("aria-hidden", "true");
+  if (lang) probe.setAttribute("lang", lang);
   probe.style.cssText =
     "position:fixed;left:-99999px;top:0;visibility:hidden;pointer-events:none;white-space:nowrap;line-height:normal;padding:0;margin:0;border:0;writing-mode:horizontal-tb";
   probe.style.fontStyle = cs.fontStyle || "normal";
   probe.style.fontWeight = cs.fontWeight || "400";
   probe.style.fontSize = cs.fontSize || "16px";
   probe.style.fontFamily = cs.fontFamily || "serif";
+  if (cs.fontVariantCaps && cs.fontVariantCaps !== "normal") {
+    probe.style.fontVariantCaps = cs.fontVariantCaps;
+  }
+  if (cs.fontStretch && cs.fontStretch !== "normal" && cs.fontStretch !== "100%") {
+    probe.style.fontStretch = cs.fontStretch;
+  }
 
   const strut = doc.createElement("span");
   strut.style.cssText = "display:inline-block;width:0;height:0;vertical-align:baseline";
@@ -748,23 +853,103 @@ function measureBlinkBaseline(
       const ascent = strutRect.top - textRect.top;
       if (Number.isFinite(ascent) && ascent > 0 && ascent <= textRect.height + 2) {
         let emDashReplacement: string | null = null;
-        if (isCjk && typeof p.ctx.measureText === "function") {
+        let verticalXAdjust = 0;
+        let verticalYAdjust = 0;
+        let hasVerticalCornerForms = false;
+        let hasVerticalBracketForms = false;
+        let hasVerticalEllipsisForms = false;
+        if (isCjk && typeof p.ctx.measureText === "function" && Number.isFinite(textRect.width) && textRect.width > 1) {
           const canvasEmW = p.ctx.measureText("\u2014\u2014").width;
           if (Number.isFinite(canvasEmW) && canvasEmW > 0) {
             sampleNode.data = "\u2014\u2014";
             range.selectNodeContents(sampleNode);
             const dashRect = range.getBoundingClientRect();
             const blinkEmW = dashRect?.width ?? 0;
-            const emDiff = Math.abs(blinkEmW - canvasEmW);
-            if (Number.isFinite(blinkEmW) && blinkEmW > 1 && emDiff > 0.5) {
+            const shrink = blinkEmW - canvasEmW;
+            // Only substitute when Blink clearly rendered a full-width CJK 2-em dash while
+            // Canvas 2D fell back to a notably narrower Latin glyph, AND U+2500 matches Blink
+            // tightly. Author/custom fonts that render their own U+2014 stay 100% untouched.
+            if (
+              Number.isFinite(blinkEmW) &&
+              blinkEmW >= textRect.width * 1.85 &&
+              shrink > Math.max(0.8, fontSizePx * 0.06)
+            ) {
               const canvasBoxW = p.ctx.measureText("\u2500\u2500").width;
-              if (Number.isFinite(canvasBoxW) && Math.abs(blinkEmW - canvasBoxW) < emDiff * 0.35) {
+              if (Number.isFinite(canvasBoxW) && Math.abs(blinkEmW - canvasBoxW) <= 0.35) {
                 emDashReplacement = "\u2500";
               }
             }
           }
+
+          const prevAlign = p.ctx.textAlign;
+          const prevBase = p.ctx.textBaseline;
+          try {
+            p.ctx.textAlign = "center";
+            p.ctx.textBaseline = "alphabetic";
+            const mAlpha = p.ctx.measureText("中");
+            p.ctx.textBaseline = "middle";
+            const mMid = p.ctx.measureText("中");
+            if (
+              typeof mMid.actualBoundingBoxAscent === "number" &&
+              typeof mMid.actualBoundingBoxDescent === "number"
+            ) {
+              const rawY = (mMid.actualBoundingBoxAscent - mMid.actualBoundingBoxDescent) * 0.5;
+              if (Number.isFinite(rawY) && Math.abs(rawY) < fontSizePx * 0.4) {
+                verticalYAdjust = rawY;
+              }
+            }
+            if (
+              typeof mAlpha.actualBoundingBoxAscent === "number" &&
+              typeof mAlpha.actualBoundingBoxDescent === "number"
+            ) {
+              const cjkInkMid = (mAlpha.actualBoundingBoxAscent - mAlpha.actualBoundingBoxDescent) * 0.5;
+              const priHalf = (ascent - (textRect.height - ascent)) * 0.5;
+              const rawX = cjkInkMid + fontSizePx * 0.015 - priHalf;
+              if (Number.isFinite(rawX) && rawX > 0.35 && rawX < fontSizePx * 0.35) {
+                verticalXAdjust = rawX;
+              }
+            }
+            const mCorner = p.ctx.measureText("\uFE11");
+            hasVerticalCornerForms =
+              typeof mCorner.actualBoundingBoxAscent === "number" &&
+              typeof mCorner.actualBoundingBoxDescent === "number" &&
+              typeof mCorner.actualBoundingBoxLeft === "number" &&
+              typeof mCorner.actualBoundingBoxRight === "number" &&
+              mCorner.width > 0 &&
+              mCorner.actualBoundingBoxAscent > mCorner.actualBoundingBoxDescent + fontSizePx * 0.15 &&
+              mCorner.actualBoundingBoxRight > mCorner.actualBoundingBoxLeft + fontSizePx * 0.15;
+
+            const mBrk = p.ctx.measureText("\uFE41");
+            hasVerticalBracketForms =
+              typeof mBrk.actualBoundingBoxAscent === "number" &&
+              typeof mBrk.actualBoundingBoxDescent === "number" &&
+              mBrk.width > 0 &&
+              mBrk.actualBoundingBoxDescent > mBrk.actualBoundingBoxAscent + fontSizePx * 0.15;
+
+            // Only substitute CJK vertical ellipsis/em-dash forms when Blink itself renders U+2026
+            // with a CJK centered ellipsis (not a Latin primary font's baseline dots rotated sideways).
+            if (hasVerticalBracketForms && verticalXAdjust === 0) {
+              p.ctx.textBaseline = "alphabetic";
+              const mEll = p.ctx.measureText("\u2026");
+              hasVerticalEllipsisForms =
+                typeof mEll.actualBoundingBoxDescent === "number" &&
+                mEll.actualBoundingBoxDescent < -fontSizePx * 0.15;
+            }
+          } finally {
+            p.ctx.textAlign = prevAlign;
+            p.ctx.textBaseline = prevBase;
+          }
         }
-        result = { ascent, height: textRect.height, emDashReplacement };
+        result = {
+          ascent,
+          height: textRect.height,
+          emDashReplacement,
+          verticalXAdjust,
+          verticalYAdjust,
+          hasVerticalCornerForms,
+          hasVerticalBracketForms,
+          hasVerticalEllipsisForms,
+        };
       }
     }
   } catch {
@@ -781,31 +966,31 @@ function measureBlinkBaseline(
   return result;
 }
 
-function drawHorizontalLine(
-  p: PaintContext,
+function splitGraphemes(text: string): string[] {
+  const seg = getGraphemeSegmenter();
+  if (seg) {
+    const out: string[] = [];
+    for (const s of seg.segment(text)) out.push(s.segment);
+    return out;
+  }
+  return Array.from(text);
+}
+
+function fillHorizontalSegment(
+  ctx: CanvasSpacingContext,
   text: string,
-  rect: BoxRect,
-  cs: ExtendedStyle,
+  x: number,
+  baselineY: number,
+  targetWidth: number,
   fontSizePx: number,
+  baseLetterSpacing: number,
+  baseWordSpacing: number,
   justifyLine: boolean,
+  premeasuredWidth?: number,
 ): void {
   if (!text) return;
-  const { ctx, shiftX, contentOffsetX, contentOffsetY } = p;
-  const x = contentOffsetX + rect.left + shiftX;
-  const topY = contentOffsetY + rect.top;
-
-  const baseLetterSpacing =
-    cs.letterSpacing && cs.letterSpacing !== "normal" ? parsePx(cs.letterSpacing) : 0;
-  const baseWordSpacing =
-    cs.wordSpacing && cs.wordSpacing !== "normal" ? parsePx(cs.wordSpacing) : 0;
-
-  ctx.textAlign = "left";
-  ctx.textBaseline = "alphabetic";
-  ctx.fillStyle = cs.color || "#000";
-
   let appliedWordSpacing = false;
   let appliedLetterSpacing = false;
-  let baselineY = topY + rect.height * 0.82;
   try {
     if (Math.abs(baseLetterSpacing) > 0.01 && "letterSpacing" in ctx) {
       try {
@@ -824,38 +1009,13 @@ function drawHorizontalLine(
       }
     }
 
-    const isCjk =
-      CJK_BASELINE_RE.test(text) ||
-      (text.includes("\u2014") && CJK_LANG_RE.test(p.doc.documentElement?.lang || ""));
-    const calibrated = measureBlinkBaseline(p, cs, p.lastFont, isCjk);
-    const renderText =
-      calibrated?.emDashReplacement && text.includes("\u2014")
-        ? text.replace(/\u2014/g, calibrated.emDashReplacement)
-        : text;
-    const metrics = typeof ctx.measureText === "function" ? ctx.measureText(renderText) : undefined;
-    if (calibrated) {
-      const extraHeight = rect.height - calibrated.height;
-      const halfLeading =
-        extraHeight > fontSizePx * 0.25 ? Math.min(extraHeight * 0.5, fontSizePx * 0.5) : 0;
-      baselineY = topY + calibrated.ascent + halfLeading;
-    } else {
-      const fontAscent = metrics?.fontBoundingBoxAscent;
-      const fontDescent = metrics?.fontBoundingBoxDescent;
-      const hasFontAscent = typeof fontAscent === "number" && Number.isFinite(fontAscent) && fontAscent > 0;
-      const hasFontDescent = typeof fontDescent === "number" && Number.isFinite(fontDescent) && fontDescent >= 0;
-      const rawHalfLeading =
-        hasFontAscent && hasFontDescent && rect.height > fontAscent + fontDescent
-          ? (rect.height - (fontAscent + fontDescent)) * 0.5
-          : 0;
-      const halfLeading = Math.min(rawHalfLeading, fontSizePx * 0.5);
-      const ascent = hasFontAscent ? fontAscent + halfLeading : rect.height * 0.82;
-      baselineY = topY + ascent;
-    }
-
-    if (metrics && typeof metrics.width === "number" && metrics.width > 0) {
-      const deficit = rect.width - metrics.width;
-      if (justifyLine && deficit > 0.5 && deficit < rect.width * 0.45) {
-        const spaceMatches = renderText.match(/ /g);
+    const measuredWidth =
+      premeasuredWidth ??
+      (typeof ctx.measureText === "function" ? ctx.measureText(text).width : 0);
+    if (typeof measuredWidth === "number" && measuredWidth > 0) {
+      const deficit = targetWidth - measuredWidth;
+      if (justifyLine && deficit > 0.5 && deficit < targetWidth * 0.45) {
+        const spaceMatches = text.match(/ /g);
         const spaceCount = spaceMatches ? spaceMatches.length : 0;
         if (spaceCount > 0 && "wordSpacing" in ctx) {
           const extra = Math.min(fontSizePx * 1.2, deficit / spaceCount);
@@ -865,8 +1025,8 @@ function drawHorizontalLine(
           } catch {
             // Unsupported in this engine.
           }
-        } else if (renderText.length > 1 && "letterSpacing" in ctx) {
-          const gaps = Math.max(1, Array.from(renderText).length - 1);
+        } else if (text.length > 1 && "letterSpacing" in ctx) {
+          const gaps = Math.max(1, Array.from(text).length - 1);
           const extra = Math.min(fontSizePx * 0.35, deficit / gaps);
           try {
             ctx.letterSpacing = `${(baseLetterSpacing + extra).toFixed(2)}px`;
@@ -876,12 +1036,12 @@ function drawHorizontalLine(
           }
         }
       } else if (
-        renderText.length > 1 &&
+        text.length > 1 &&
         "letterSpacing" in ctx &&
-        ((justifyLine && deficit < -0.5 && deficit > -rect.width * 0.15) ||
-          (!justifyLine && deficit < -0.8 && deficit > -rect.width * 0.12))
+        ((justifyLine && deficit < -0.5 && deficit > -targetWidth * 0.15) ||
+          (!justifyLine && deficit < -0.8 && deficit > -targetWidth * 0.12))
       ) {
-        const gaps = Math.max(1, Array.from(renderText).length - 1);
+        const gaps = Math.max(1, Array.from(text).length - 1);
         const extra = Math.max(-fontSizePx * 0.12, deficit / gaps);
         try {
           ctx.letterSpacing = `${(baseLetterSpacing + extra).toFixed(2)}px`;
@@ -891,7 +1051,7 @@ function drawHorizontalLine(
         }
       }
     }
-    ctx.fillText(renderText, x, baselineY);
+    ctx.fillText(text, x, baselineY);
   } finally {
     if (appliedWordSpacing) {
       try {
@@ -908,7 +1068,212 @@ function drawHorizontalLine(
       }
     }
   }
+}
 
+interface TrimmedPunctItem {
+  readonly idx: number;
+  readonly ch: string;
+  readonly pb: BoxRect;
+  readonly cw: number;
+  readonly isOpen: boolean;
+}
+
+function drawHorizontalLine(
+  p: PaintContext,
+  text: string,
+  rect: BoxRect,
+  cs: ExtendedStyle,
+  fontSizePx: number,
+  justifyLine: boolean,
+  lang: string,
+  sourceSlice?: {
+    readonly textNode: Text;
+    readonly start: number;
+    readonly end: number;
+    readonly whiteSpace: string;
+    readonly trimLead: boolean;
+    readonly trimTrail: boolean;
+    readonly textTransform: string;
+  },
+): void {
+  if (!text) return;
+  const { ctx, shiftX, contentOffsetX, contentOffsetY } = p;
+  const x = contentOffsetX + rect.left + shiftX;
+  const topY = contentOffsetY + rect.top;
+
+  const baseLetterSpacing =
+    cs.letterSpacing && cs.letterSpacing !== "normal" ? parsePx(cs.letterSpacing) : 0;
+  const baseWordSpacing =
+    cs.wordSpacing && cs.wordSpacing !== "normal" ? parsePx(cs.wordSpacing) : 0;
+
+  ctx.textAlign = "left";
+  ctx.textBaseline = "alphabetic";
+  ctx.fillStyle = cs.color || "#000";
+
+  const isCjk =
+    CJK_BASELINE_RE.test(text) ||
+    (CJK_LANG_RE.test(lang) && CJK_SHARED_PUNCT_RE.test(text));
+  const calibrated = measureBlinkBaseline(p, cs, p.lastFont, fontSizePx, isCjk, lang);
+  const applyEmDash = (s: string): string =>
+    calibrated?.emDashReplacement && s.includes("\u2014")
+      ? s.replace(/\u2014/g, calibrated.emDashReplacement)
+      : s;
+  const renderText = applyEmDash(text);
+
+  let appliedBaseSpacingForMeasure = false;
+  if (Math.abs(baseLetterSpacing) > 0.01 && "letterSpacing" in ctx) {
+    try {
+      ctx.letterSpacing = `${baseLetterSpacing.toFixed(2)}px`;
+      appliedBaseSpacingForMeasure = true;
+    } catch {
+      // Unsupported in this engine.
+    }
+  }
+  const metrics = typeof ctx.measureText === "function" ? ctx.measureText(renderText) : undefined;
+  if (appliedBaseSpacingForMeasure) {
+    try {
+      ctx.letterSpacing = "0px";
+    } catch {
+      // Ignore reset failure.
+    }
+  }
+
+  let baselineY = topY + rect.height * 0.82;
+  if (calibrated) {
+    const extraHeight = rect.height - calibrated.height;
+    const halfLeading =
+      extraHeight > fontSizePx * 0.25 ? Math.min(extraHeight * 0.5, fontSizePx * 0.5) : 0;
+    baselineY = topY + calibrated.ascent + halfLeading;
+  } else {
+    const fontAscent = metrics?.fontBoundingBoxAscent;
+    const fontDescent = metrics?.fontBoundingBoxDescent;
+    const hasFontAscent = typeof fontAscent === "number" && Number.isFinite(fontAscent) && fontAscent > 0;
+    const hasFontDescent = typeof fontDescent === "number" && Number.isFinite(fontDescent) && fontDescent >= 0;
+    const rawHalfLeading =
+      hasFontAscent && hasFontDescent && rect.height > fontAscent + fontDescent
+        ? (rect.height - (fontAscent + fontDescent)) * 0.5
+        : 0;
+    const halfLeading = Math.min(rawHalfLeading, fontSizePx * 0.5);
+    const ascent = hasFontAscent ? fontAscent + halfLeading : rect.height * 0.82;
+    baselineY = topY + ascent;
+  }
+
+  // Distribute `<rt>` furigana according to `ruby-align` (Blink defaults to `space-around`).
+  if (
+    cs.display === "ruby-text" &&
+    metrics &&
+    typeof metrics.width === "number" &&
+    metrics.width > 0 &&
+    rect.width - metrics.width > 0.6 &&
+    rect.width - metrics.width < rect.width * 0.75
+  ) {
+    const deficit = rect.width - metrics.width;
+    const rubyAlign = (cs.rubyAlign || "space-around").trim().toLowerCase();
+    const graphemes = splitGraphemes(renderText);
+    if (rubyAlign === "center" || graphemes.length === 1) {
+      ctx.fillText(renderText, x + (rubyAlign === "start" ? 0 : deficit * 0.5), baselineY);
+    } else if (rubyAlign === "start") {
+      ctx.fillText(renderText, x, baselineY);
+    } else {
+      const gap = rubyAlign === "space-between" ? deficit / (graphemes.length - 1) : deficit / graphemes.length;
+      let cursor = x + (rubyAlign === "space-between" ? 0 : gap * 0.5);
+      for (const g of graphemes) {
+        ctx.fillText(g, cursor, baselineY);
+        cursor += ctx.measureText(g).width + gap;
+      }
+    }
+    drawTextDecorations(ctx, cs, x, topY, baselineY, rect.width, rect.height, fontSizePx, false);
+    return;
+  }
+
+  // Chromium enables `text-spacing-trim: normal` (CJK fullwidth punctuation trimming) in Blink
+  // DOM, whereas Canvas 2D draws untrimmed fullwidth advances. Split only around punctuation
+  // characters that Blink actually trimmed to ~half-width so normal lines stay on the 1-call path.
+  if (
+    sourceSlice &&
+    p.probeRange &&
+    typeof p.probeRange.getBoundingClientRect === "function" &&
+    typeof ctx.measureText === "function" &&
+    sourceSlice.textTransform === "none" &&
+    !isPreservedWhiteSpace(sourceSlice.whiteSpace) &&
+    cs.textSpacingTrim !== "space-all"
+  ) {
+    const rawSlice = sourceSlice.textNode.data.slice(sourceSlice.start, sourceSlice.end);
+    if (TRIM_CJK_PUNCT_RE.test(rawSlice)) {
+      const trimmed: TrimmedPunctItem[] = [];
+      for (let i = 0; i < rawSlice.length; i++) {
+        const ch = rawSlice[i];
+        if (!TRIM_CJK_PUNCT_RE.test(ch)) continue;
+        p.probeRange.setStart(sourceSlice.textNode, sourceSlice.start + i);
+        p.probeRange.setEnd(sourceSlice.textNode, sourceSlice.start + i + 1);
+        const pb = toBoxRect(p.probeRange.getBoundingClientRect());
+        if (
+          !pb ||
+          Math.abs(pb.top - rect.top) > fontSizePx ||
+          pb.left < rect.left - 1.5 ||
+          pb.right > rect.right + 1.5
+        ) {
+          continue;
+        }
+        const cw = ctx.measureText(ch).width;
+        if (cw > 1 && pb.width < cw * 0.72) {
+          trimmed.push({ idx: i, ch, pb, cw, isOpen: OPENING_CJK_PUNCT_RE.test(ch) });
+        }
+      }
+      if (trimmed.length > 0) {
+        let segStart = 0;
+        const paintSubSlice = (from: number, to: number): void => {
+          if (from >= to) return;
+          const sub = applyEmDash(
+            normalizeWhitespace(
+              rawSlice.slice(from, to),
+              sourceSlice.whiteSpace,
+              from === 0 && sourceSlice.trimLead,
+              to === rawSlice.length && sourceSlice.trimTrail,
+            ),
+          );
+          if (!sub) return;
+          p.probeRange!.setStart(sourceSlice.textNode, sourceSlice.start + from);
+          p.probeRange!.setEnd(sourceSlice.textNode, sourceSlice.start + to);
+          const subBox = unionRects(getRangeRects(p.probeRange!));
+          if (!subBox) return;
+          fillHorizontalSegment(
+            ctx,
+            sub,
+            contentOffsetX + subBox.left + shiftX,
+            baselineY,
+            subBox.width,
+            fontSizePx,
+            baseLetterSpacing,
+            baseWordSpacing,
+            justifyLine,
+          );
+        };
+        for (const item of trimmed) {
+          paintSubSlice(segStart, item.idx);
+          const drawX = contentOffsetX + (item.isOpen ? item.pb.right - item.cw : item.pb.left) + shiftX;
+          ctx.fillText(item.ch, drawX, baselineY);
+          segStart = item.idx + 1;
+        }
+        paintSubSlice(segStart, rawSlice.length);
+        drawTextDecorations(ctx, cs, x, topY, baselineY, rect.width, rect.height, fontSizePx, false);
+        return;
+      }
+    }
+  }
+
+  fillHorizontalSegment(
+    ctx,
+    renderText,
+    x,
+    baselineY,
+    rect.width,
+    fontSizePx,
+    baseLetterSpacing,
+    baseWordSpacing,
+    justifyLine,
+    metrics?.width,
+  );
   drawTextDecorations(ctx, cs, x, topY, baselineY, rect.width, rect.height, fontSizePx, false);
 }
 
@@ -976,6 +1341,7 @@ function paintVerticalText(
   raw: string,
   cs: ExtendedStyle,
   fontSizePx: number,
+  lang: string,
   p: PaintContext,
 ): void {
   const { ctx, fullRange, probeRange, shiftX, contentOffsetX, contentOffsetY, contentWidth, contentHeight } = p;
@@ -989,6 +1355,10 @@ function paintVerticalText(
 
   ctx.fillStyle = cs.color || "#000";
 
+  const calibrated = measureBlinkBaseline(p, cs, p.lastFont, fontSizePx, true, lang);
+  const cjkXAdjust = isVerticalRl ? (calibrated?.verticalXAdjust ?? 0) : -(calibrated?.verticalXAdjust ?? 0);
+  const cjkYAdjust = calibrated?.verticalYAdjust ?? 0;
+
   if (cs.textCombineUpright && cs.textCombineUpright !== "none") {
     const rects = getRangeRects(fullRange);
     const box = unionRects(rects);
@@ -996,16 +1366,22 @@ function paintVerticalText(
     const text = applyTextTransform(normalizeWhitespace(raw, whiteSpace, true, true), textTransform);
     if (!text) return;
     const cx = contentOffsetX + box.left + shiftX + box.width * 0.5;
-    const cy = contentOffsetY + box.top + box.height * 0.5;
+    const tcyBaselineY =
+      contentOffsetY +
+      box.top +
+      (calibrated
+        ? calibrated.ascent - Math.max(0, (calibrated.height - box.height) * 0.5)
+        : box.height * 0.85);
     ctx.save();
     try {
-      ctx.translate(cx, cy);
-      const measured = typeof ctx.measureText === "function" ? ctx.measureText(text).width : 0;
-      if (measured > box.width * 1.05 && box.width > 0) {
-        ctx.scale(box.width / measured, 1);
-      }
+      ctx.translate(cx, tcyBaselineY);
       ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
+      ctx.textBaseline = "alphabetic";
+      const measured = typeof ctx.measureText === "function" ? ctx.measureText(text).width : 0;
+      const maxSpan = Math.min(box.width, fontSizePx * 1.15);
+      if (measured > maxSpan * 1.05 && maxSpan > 0) {
+        ctx.scale(maxSpan / measured, 1);
+      }
       ctx.fillText(text, 0, 0);
     } finally {
       ctx.restore();
@@ -1015,6 +1391,11 @@ function paintVerticalText(
 
   const rotateAngle = writingMode === "sideways-lr" ? -Math.PI / 2 : Math.PI / 2;
   const forceSideways = writingMode.startsWith("sideways-") || textOrientation === "sideways";
+  const textAlign = cs.textAlign || "";
+  const hasVerticalExpand =
+    textAlign === "justify" ||
+    textAlign === "justify-all" ||
+    (cs.letterSpacing && cs.letterSpacing !== "normal" && parsePx(cs.letterSpacing) > 0.1);
 
   const drawGrapheme = (segment: string, start: number, end: number): void => {
     if (!segment || /^\s+$/.test(segment)) return;
@@ -1026,11 +1407,69 @@ function paintVerticalText(
     if (!box || !isRectVisible(box, shiftX, contentWidth, contentHeight)) return;
 
     const ch = applyTextTransform(segment, textTransform);
-    const cx = contentOffsetX + box.left + shiftX + box.width * 0.5;
-    const cy = contentOffsetY + box.top + box.height * 0.5;
+    const baseCx = contentOffsetX + box.left + shiftX + box.width * 0.5;
+    const isAscii = ASCII_PRINTABLE_RE.test(ch);
+    const isLatinEllipsisDash =
+      Boolean(VERTICAL_ELLIPSIS_DASH_FORM_MAP[ch]) && !calibrated?.hasVerticalEllipsisForms;
+    const cx = isAscii || isLatinEllipsisDash ? baseCx : baseCx + cjkXAdjust;
+
+    // Blink trims vertical punctuation advances to ~0.5em (`text-spacing-trim: normal`), and
+    // appends justify/letter-spacing after the glyph (`box.height > fontSizePx`). Anchor to the
+    // true 1em glyph cell rather than the expanded/trimmed advance midpoint.
+    let cy = contentOffsetY + box.top + box.height * 0.5;
+    if (!isAscii && !forceSideways) {
+      if (box.height < fontSizePx * 0.72) {
+        if (OPENING_CJK_PUNCT_RE.test(ch)) {
+          cy = contentOffsetY + box.bottom - fontSizePx * 0.5;
+        } else if (CLOSING_CJK_PUNCT_RE.test(ch)) {
+          cy = contentOffsetY + box.top + fontSizePx * 0.5;
+        }
+      } else if (hasVerticalExpand && box.height > fontSizePx && box.height < fontSizePx * 1.4) {
+        cy = contentOffsetY + box.top + fontSizePx * 0.5;
+      }
+    }
+
+    if (!forceSideways) {
+      const vCorner = isVerticalRl && calibrated?.hasVerticalCornerForms ? VERTICAL_CORNER_FORM_MAP[ch] : undefined;
+      if (vCorner) {
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(vCorner, cx, cy + cjkYAdjust);
+        return;
+      }
+      const vBracket = calibrated?.hasVerticalBracketForms ? VERTICAL_BRACKET_FORM_MAP[ch] : undefined;
+      if (vBracket) {
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(vBracket, cx, cy + cjkYAdjust);
+        return;
+      }
+      const vEllDash = calibrated?.hasVerticalEllipsisForms ? VERTICAL_ELLIPSIS_DASH_FORM_MAP[ch] : undefined;
+      if (vEllDash) {
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(vEllDash, cx, cy + cjkYAdjust);
+        return;
+      }
+      if (VERTICAL_WAVE_DASH_RE.test(ch)) {
+        ctx.save();
+        try {
+          ctx.translate(cx, cy);
+          ctx.scale(1, -1);
+          ctx.rotate(rotateAngle);
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(ch, 0, cjkYAdjust);
+        } finally {
+          ctx.restore();
+        }
+        return;
+      }
+    }
+
     const shouldRotate =
       forceSideways ||
-      (textOrientation !== "upright" && ASCII_PRINTABLE_RE.test(ch)) ||
+      (textOrientation !== "upright" && isAscii) ||
       VERTICAL_ROTATE_CJK_RE.test(ch);
 
     if (shouldRotate) {
@@ -1040,16 +1479,38 @@ function paintVerticalText(
         ctx.rotate(rotateAngle);
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.fillText(ch, 0, 0);
+        ctx.fillText(ch, 0, isAscii || isLatinEllipsisDash ? 0 : cjkYAdjust);
       } finally {
         ctx.restore();
       }
     } else {
       let drawX = cx;
-      let drawY = cy;
+      let drawY = cy + cjkYAdjust;
       if (isVerticalRl && CORNER_PUNCT_RE.test(ch)) {
-        drawX += 0.28 * box.width;
-        drawY -= 0.28 * box.height;
+        // Fallback for fonts without U+FE10-FE12 or U+FF0E (`．`): mirror bottom-left ink to top-right.
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        const m = typeof ctx.measureText === "function" ? ctx.measureText(ch) : undefined;
+        if (
+          m &&
+          typeof m.actualBoundingBoxLeft === "number" &&
+          typeof m.actualBoundingBoxRight === "number" &&
+          typeof m.actualBoundingBoxAscent === "number" &&
+          typeof m.actualBoundingBoxDescent === "number" &&
+          m.actualBoundingBoxLeft > m.actualBoundingBoxRight
+        ) {
+          const inkCx = (m.actualBoundingBoxRight - m.actualBoundingBoxLeft) * 0.5;
+          const inkCy = (m.actualBoundingBoxDescent - m.actualBoundingBoxAscent) * 0.5;
+          drawX -= inkCx * 1.85;
+          drawY -= inkCy * 1.85;
+        } else {
+          drawX += 0.42 * fontSizePx;
+          drawY -= 0.42 * fontSizePx;
+        }
+      } else if (isVerticalRl && SMALL_KANA_RE.test(ch)) {
+        // Vertical Japanese (`vert`) positions small kana toward top-right of the 1em cell.
+        drawX += 0.12 * fontSizePx;
+        drawY -= 0.12 * fontSizePx;
       }
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
@@ -1114,7 +1575,7 @@ function paintVerticalText(
   }
 }
 
-function paintTextNode(textNode: Text, cs: ExtendedStyle, p: PaintContext): void {
+function paintTextNode(textNode: Text, cs: ExtendedStyle, lang: string, p: PaintContext): void {
   const { fullRange, probeRange, shiftX, contentWidth, contentHeight } = p;
   if (!fullRange || !probeRange) return;
 
@@ -1131,11 +1592,12 @@ function paintTextNode(textNode: Text, cs: ExtendedStyle, p: PaintContext): void
   if (!coarse || !isRectVisible(coarse, shiftX, contentWidth, contentHeight)) return;
 
   const fontSizePx = parsePx(cs.fontSize) || 16;
+  setLangIfChanged(p, lang);
   setFontIfChanged(p, buildFontString(cs));
 
   const writingMode = cs.writingMode || "horizontal-tb";
   if (writingMode.startsWith("vertical-") || writingMode.startsWith("sideways-")) {
-    paintVerticalText(textNode, raw, cs, fontSizePx, p);
+    paintVerticalText(textNode, raw, cs, fontSizePx, lang, p);
     return;
   }
 
@@ -1152,7 +1614,16 @@ function paintTextNode(textNode: Text, cs: ExtendedStyle, p: PaintContext): void
     const trimLead = shouldTrimLeadingSpace(raw, textNode, lineBox, probeRange, whiteSpace);
     const trimTrail = shouldTrimTrailingSpace(raw, textNode, lineBox, probeRange, whiteSpace);
     const text = applyTextTransform(normalizeWhitespace(raw, whiteSpace, trimLead, trimTrail), textTransform);
-    drawHorizontalLine(p, text, lineBox, cs, fontSizePx, textAlign === "justify-all");
+    drawHorizontalLine(
+      p,
+      text,
+      lineBox,
+      cs,
+      fontSizePx,
+      textAlign === "justify" || textAlign === "justify-all",
+      lang,
+      { textNode, start: 0, end: raw.length, whiteSpace, trimLead, trimTrail, textTransform },
+    );
     return;
   }
 
@@ -1241,7 +1712,15 @@ function paintTextNode(textNode: Text, cs: ExtendedStyle, p: PaintContext): void
         textTransform,
       );
       const justify = textAlign === "justify-all" || (textAlign === "justify" && !isFinalLine);
-      drawHorizontalLine(p, slice, lineBox, cs, fontSizePx, justify);
+      drawHorizontalLine(p, slice, lineBox, cs, fontSizePx, justify, lang, {
+        textNode,
+        start: lineStart,
+        end: lineEnd,
+        whiteSpace,
+        trimLead,
+        trimTrail: !isFinalLine,
+        textTransform,
+      });
     }
 
     lineStart = lineEnd;
@@ -1285,13 +1764,13 @@ function canCullSubtreeBeforeStyle(
   );
 }
 
-function walkChildren(parent: Node, parentStyle: ExtendedStyle, p: PaintContext): void {
+function walkChildren(parent: Node, parentStyle: ExtendedStyle, parentLang: string, p: PaintContext): void {
   const children = parent.childNodes;
   for (let i = 0; i < children.length; i++) {
     const child = children[i];
     if (child.nodeType === 3) {
       if (parentStyle.visibility !== "hidden" && parentStyle.visibility !== "collapse") {
-        paintTextNode(child as Text, parentStyle, p);
+        paintTextNode(child as Text, parentStyle, parentLang, p);
       }
       continue;
     }
@@ -1306,6 +1785,7 @@ function walkChildren(parent: Node, parentStyle: ExtendedStyle, p: PaintContext)
 
     const cs = (p.win?.getComputedStyle?.(el) as ExtendedStyle | undefined) ?? parentStyle;
     if (cs.display === "none") continue;
+    const elLang = readElementLang(el) || parentLang;
 
     const opacity = cs.opacity !== undefined && cs.opacity !== "" ? Number.parseFloat(cs.opacity) : 1;
     if (Number.isFinite(opacity) && opacity <= 0) continue;
@@ -1323,7 +1803,7 @@ function walkChildren(parent: Node, parentStyle: ExtendedStyle, p: PaintContext)
         paintMediaElement(el, cs, p);
       }
       if (el.childNodes && el.childNodes.length > 0) {
-        walkChildren(el, cs, p);
+        walkChildren(el, cs, elLang, p);
       }
     } finally {
       if (hasOpacity) {
@@ -1611,6 +2091,7 @@ export function rasterizePageToCanvas(
         ctx.clip();
 
         const viewerStyle = (win?.getComputedStyle?.(viewer) as ExtendedStyle | undefined) ?? EMPTY_STYLE;
+        const rootLang = resolveInheritedLang(viewer, doc);
         const paintCtx: PaintContext = {
           doc,
           ctx,
@@ -1623,8 +2104,9 @@ export function rasterizePageToCanvas(
           contentWidth,
           contentHeight,
           lastFont: "",
+          lastLang: "",
         };
-        walkChildren(viewer, viewerStyle, paintCtx);
+        walkChildren(viewer, viewerStyle, rootLang, paintCtx);
       } finally {
         ctx.restore();
       }

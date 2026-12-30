@@ -1426,10 +1426,14 @@ export class ChapterPaginator {
         }
       };
       const bumpRev = () => { this.curlPaintRevision++; };
+      const onFontLoaded = () => {
+        this.curlPaintRevision++;
+        this.pageMotion?.driver.invalidateSnapshot?.();
+      };
       doc.addEventListener?.("load", bumpOnResource, { signal: revAbort.signal, capture: true });
       doc.addEventListener?.("error", bumpOnResource, { signal: revAbort.signal, capture: true });
       doc.fonts?.addEventListener?.("loading", bumpRev, { signal: revAbort.signal });
-      doc.fonts?.addEventListener?.("loadingdone", bumpRev, { signal: revAbort.signal });
+      doc.fonts?.addEventListener?.("loadingdone", onFontLoaded, { signal: revAbort.signal });
       doc.fonts?.addEventListener?.("loadingerror", bumpRev, { signal: revAbort.signal });
       this.mediaPlayback = installChapterMediaPlayback(doc, this.server, {
         text: this.mediaText,
