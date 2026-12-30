@@ -9,7 +9,7 @@ import type { ShelfSort } from "../shelf";
 import { useDismissLayer } from "../useDismissLayer";
 import { ShelfSelect } from "./chrome";
 import { ArrowLeftIcon, BookLogoIcon, CheckIcon, CheckListIcon, ChevronDownIcon, DotsVerticalIcon, EditIcon, ExportIcon,
-  FolderIcon, PlusIcon, StarIcon, TrashIcon } from "./icons";
+  FolderIcon, GridIcon, PlusIcon, StarIcon, TrashIcon } from "./icons";
 import type { ShowDialog } from "./ShelfOverlays";
 import { VIEW_MODES, type CustomShelves, type ShelfDensity, type ShelfStatusTab, type ShelfViewMode } from "./types";
 import type { ShelfData } from "./useShelfDataProjection";
@@ -194,7 +194,8 @@ export function ShelfNavAndPathRail({ data, custom, busy, compact, entryCount, i
   const modeLabel = MODES.find(([mode]) => mode === groupBy)?.[1];
   const label = !spatial && groupBy !== "folder" && modeLabel ? t(`shelfMain.folders.${modeLabel}`)
     : scope.type === "folder" ? folder?.name ?? t("shelfMain.folders.fallback")
-      : scope.type === "all" ? t("shelfMain.folders.flat") : t("shelfMain.folders.byFolder");
+      : spatial ? t("shelfMain.folders.flat")
+        : scope.type === "all" ? t("shelfMain.folders.flat") : t("shelfMain.folders.byFolder");
 
   const shortSortLabel = (value: ShelfSort): string => {
     switch (value) {
@@ -288,6 +289,7 @@ export function ShelfNavAndPathRail({ data, custom, busy, compact, entryCount, i
         aria-expanded={menu === "folder"}
         title={t("shelfMain.folders.choose")}
       >
+        {compact && spatial && <FolderIcon />}
         <span className="shelf-folder-dropdown-label" title={folder?.name}>{label}</span>
         <ChevronDownIcon />
       </button>
@@ -298,9 +300,24 @@ export function ShelfNavAndPathRail({ data, custom, busy, compact, entryCount, i
         >
           <DropdownBackdrop />
           <div className="ui-dropdown-content">
-            {MODES.map(([mode, key]) => {
+            {spatial ? (
+              <button
+                type="button"
+                className={`shelf-folder-menu-item shelf-folder-menu-mode${scope.type !== "folder" ? " selected" : ""}`}
+                onClick={() => {
+                  setScope({ type: "root" });
+                  grouping.change("folder");
+                  dismiss();
+                }}
+              >
+                <span className="shelf-folder-menu-mode-text">
+                  <span>{t("shelfMain.folders.flat")}</span>
+                  <small>{t("shelfMain.folders.flat.detail")}</small>
+                </span>
+                <span className="shelf-capsule-count">{saved ? data.source.length : entryCount}</span>
+              </button>
+            ) : MODES.map(([mode, key]) => {
               const byFolder = mode === "folder" || mode === "flat";
-              if (spatial && !byFolder) return null;
               const target = mode === "flat" ? "all" : "root";
               const selected = byFolder ? groupBy === "folder" && scope.type === target : groupBy === mode;
               return (
@@ -319,7 +336,7 @@ export function ShelfNavAndPathRail({ data, custom, busy, compact, entryCount, i
                     <span>{t(`shelfMain.folders.${key}`)}</span>
                     <small>{t(`shelfMain.folders.${key}.detail`)}</small>
                   </span>
-                  {mode === "flat" && <span className="shelf-capsule-count">{entryCount}</span>}
+                  {mode === "flat" && <span className="shelf-capsule-count">{saved ? data.source.length : entryCount}</span>}
                 </button>
               );
             })}
@@ -415,7 +432,20 @@ export function ShelfNavAndPathRail({ data, custom, busy, compact, entryCount, i
             {spatial && folderDropdown}
           </div>
           {spatial ? (
-            <div className="shelf-nav-rail-spatial-slot" ref={setSpatialToolsHost} />
+            <div className="shelf-nav-rail-spatial-actions">
+              <div className="shelf-nav-rail-spatial-slot" ref={setSpatialToolsHost} />
+              <button
+                type="button"
+                className="shelf-spatial-exit-btn"
+                onClick={() => onViewModeChange("grid")}
+                aria-label={t("shelfMain.view.grid")}
+                title={t("shelfMain.view.grid")}
+                disabled={busy}
+              >
+                <GridIcon />
+              </button>
+              {filterButton}
+            </div>
           ) : (
             <div className="shelf-nav-rail-mobile-tools">
               {folderDropdown}
@@ -506,19 +536,22 @@ export function ShelfNavAndPathRail({ data, custom, busy, compact, entryCount, i
             </div>
             {filterButton}
             <div className="shelf-view-toggle-group" role="group" aria-label={t("shelfMain.viewToggle")}>
-              {VIEW_MODES.map(([value, Icon]) => (
+              {VIEW_MODES.map(([value, Icon]) => {
+                const effectiveMode = viewMode === "spatial" && !spatial ? "grid" : viewMode;
+                return (
                 <button
                   key={value}
                   type="button"
-                  className={`shelf-view-toggle-btn${viewMode === value ? " active" : ""}`}
+                  className={`shelf-view-toggle-btn${effectiveMode === value ? " active" : ""}`}
                   onClick={() => onViewModeChange(value)}
                   title={t(`shelfMain.view.${value}`)}
                   aria-label={t(`shelfMain.view.${value}`)}
-                  aria-pressed={viewMode === value}
+                  aria-pressed={effectiveMode === value}
                 >
                   <Icon />
                 </button>
-              ))}
+                );
+              })}
             </div>
             {!spatial && (
               <button
@@ -534,7 +567,7 @@ export function ShelfNavAndPathRail({ data, custom, busy, compact, entryCount, i
         </>
       )}
     </nav>
-    {saved && !folder && <div className={barClass} data-custom-shelf-bar={saved.id}>
+    {saved && !folder && !active && !compact && <div className={barClass} data-custom-shelf-bar={saved.id}>
       <nav className="shelf-folder-path-crumbs" aria-label={t("shelfMain.customShelf.current", { name: saved.name })}>
         <span className="shelf-folder-path-here" aria-current="page" title={saved.name}>{saved.name}</span>
       </nav>

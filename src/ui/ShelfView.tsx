@@ -422,6 +422,7 @@ export function ShelfView(props: ShelfViewProps) {
   const openSettings = useCallback((section?: ShelfSettingsSection) => {
     setBodySearchOpen(false);
     setFilterOpen(false);
+    setRailMenu(null);
     setSettingsSection(section);
     setSettingsOpen(true);
   }, []);
@@ -627,15 +628,9 @@ export function ShelfView(props: ShelfViewProps) {
             if (id) readerTabs?.onOpenInNewTab(id);
           }}
         >
-        <ShelfSettingsPage {...settings} prepared={warmup.ready} />
-        {props.settingsBackup?.dialog}
-        <ShelfWarmupPortals warming={warmup.warming} settings={settings} menuOpen={actions.open} />
-        <ShelfFilterPanel {...filter} prepared={warmup.ready} />
-        {bodySearch && compact && <ShelfBodySearchPage open={props.searchMode === "body" && bodySearchOpen} body={bodySearch}
-          busy={busy} onClose={leaveBodySearch} onManageIndex={() => openSettings("storage")} />}
         {!spatial && <ShelfResumeStage compact={compact} entries={entries} provider={provider} busy={busy}
           warmReady={warmup.ready} idleGate={warmup.shelfIdleGate} onOpen={handleOpenBook} />}
-        {props.libraryServices && props.readingLetterSlip && <ShelfLetterSlip {...props.readingLetterSlip} />}
+        {!spatial && props.libraryServices && props.readingLetterSlip && <ShelfLetterSlip {...props.readingLetterSlip} />}
         <ShelfNavAndPathRail
           data={data}
           custom={custom}
@@ -689,38 +684,47 @@ export function ShelfView(props: ShelfViewProps) {
           cloudOnlyCount={connected ? cloud.status?.cloudOnlyBookCount ?? 0 : 0}
           openSync={() => openSettings("sync")}
         />
-        <ShelfOverlays
-          shelf={props}
-          data={data}
-          custom={custom}
-          selection={selection}
-          dialog={dialog}
-          setDialog={setDialog}
-          provider={provider}
-          setScope={setScope}
-        />
-        <ShelfDragOverlay
-          draggedEntry={draggedEntry}
-          dropTarget={dropTarget}
-          ghostRef={ghostRef}
-          currentFolderId={folderId ?? null}
-          parentFolder={data.currentFolderPath.at(-2) ?? null}
-          thumbnailProvider={provider}
-        />
-        {(selectionMode || selection.dockClosing) && (
-          <ShelfBatchDock
-            shelf={props}
-            selection={selection}
-            showDialog={setDialog}
-            cloudTransferRunning={cloudTransferRunning}
-            applyFavorite={applyFavorite}
-            addToShelf={data.canOrganize && !isPrivateSpace && custom.manualCustomShelves.length
-              ? bookHashes => custom.setCustomShelfDialog({ mode: "add", bookHashes }) : undefined}
-          />
-        )}
-        {actions.portal}
         </div>
       </div>
+      {/* Render fixed modals, sheets, and full-screen pages as siblings of .shelf-main-column inside .shelf-shell
+          so neither 3D spatial .shelf-view (isolation: isolate) nor sidebar transform animations trap them below
+          .shelf-head-zen (z-index: 20) or desktop .titlebar (z-index: 50). */}
+      <ShelfSettingsPage {...settings} prepared={warmup.ready} />
+      {props.settingsBackup?.dialog}
+      <ShelfWarmupPortals warming={warmup.warming} settings={settings} menuOpen={actions.open} />
+      <ShelfFilterPanel {...filter} prepared={warmup.ready} />
+      {bodySearch && compact && <ShelfBodySearchPage open={props.searchMode === "body" && bodySearchOpen} body={bodySearch}
+        busy={busy} onClose={leaveBodySearch} onManageIndex={() => openSettings("storage")} />}
+      <ShelfOverlays
+        shelf={props}
+        data={data}
+        custom={custom}
+        selection={selection}
+        dialog={dialog}
+        setDialog={setDialog}
+        provider={provider}
+        setScope={setScope}
+      />
+      <ShelfDragOverlay
+        draggedEntry={draggedEntry}
+        dropTarget={dropTarget}
+        ghostRef={ghostRef}
+        currentFolderId={folderId ?? null}
+        parentFolder={data.currentFolderPath.at(-2) ?? null}
+        thumbnailProvider={provider}
+      />
+      {(selectionMode || selection.dockClosing) && (
+        <ShelfBatchDock
+          shelf={props}
+          selection={selection}
+          showDialog={setDialog}
+          cloudTransferRunning={cloudTransferRunning}
+          applyFavorite={applyFavorite}
+          addToShelf={data.canOrganize && !isPrivateSpace && custom.manualCustomShelves.length
+            ? bookHashes => custom.setCustomShelfDialog({ mode: "add", bookHashes }) : undefined}
+        />
+      )}
+      {actions.portal}
       {!props.touchUi && !coarsePointer && !spatial && (
         <ShelfVerticalScrollbar
           containerRef={shelfViewRef}

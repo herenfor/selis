@@ -299,7 +299,7 @@ export const ShelfFilterPanel = memo(function ShelfFilterPanel(props: ShelfFilte
   let controls: ReactNode = null;
   if (sheet) {
     controls = <div className="shelf-filter-controls">
-      {props.groupBy && props.onGroupByChange && <Segmented label={t("shelfMenu.group")} value={props.groupBy}
+      {props.viewMode !== "spatial" && props.groupBy && props.onGroupByChange && <Segmented label={t("shelfMenu.group")} value={props.groupBy}
         onChange={props.onGroupByChange} options={shelfGroupOptions(t)} />}
       {props.sort && props.onSortChange && <Segmented label={t("shelfMenu.sort")} value={props.sort} onChange={props.onSortChange}
         options={[

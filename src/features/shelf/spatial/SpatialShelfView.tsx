@@ -41,12 +41,13 @@ interface SpatialShelfProps {
   onOpenInNewTab?(id: string): void;
   onRequestMenu(target: ShelfMenuTarget, opener: ShelfMenuOpener): void;
   onExitSpatial(): void;
+  compact?: boolean;
   toolsHost?: HTMLElement | null;
   emptyOverlay?: SpatialEmptyOverlay;
 }
 
 export default function SpatialShelfView(props: SpatialShelfProps) {
-  const { entries, folderNameByBookId, organization, provider, theme, toolsHost = null } = props;
+  const { entries, folderNameByBookId, organization, provider, theme, compact = false, toolsHost = null } = props;
   const { t, tn } = useUiText();
   const [uiMotion] = useUiMotion();
   const stage = useRef<HTMLDivElement>(null);
@@ -185,18 +186,38 @@ export default function SpatialShelfView(props: SpatialShelfProps) {
   const build = (n: number, highPerf: boolean) => engine?.startSplatBuild(n, highPerf);
   const reset = () => engine?.resetCamera();
 
-  const tools = <div className="spatial-tools spatial-surface">
-    <button type="button" aria-label={t("imageViewer.zoomOut")} title={t("imageViewer.zoomOut")} onClick={() => engine?.zoom(1 / 1.2)}>
-      <MinusIcon size={18} />
-    </button>
-    <button type="button" aria-label={t("imageViewer.zoomIn")} title={t("imageViewer.zoomIn")} onClick={() => engine?.zoom(1.2)}>
-      <PlusIcon size={18} />
-    </button>
-    <button type="button" aria-label={t("spatialShelf.reset")} title={t("spatialShelf.reset")} onClick={reset}>
-      <RotateCcwIcon size={17} />
-    </button>
-    <SpatialLab prefs={prefs} update={update} reset={reset} build={build} />
-  </div>;
+  const zoomIn = () => engine?.zoom(1.2);
+  const zoomOut = () => engine?.zoom(1 / 1.2);
+
+  // On compact touch screens (phone portrait & landscape), pinch-to-zoom is native and zoom/reset
+  // live inside SpatialLab so the single-row nav rail stays uncluttered alongside Exit-to-2D & Filter.
+  const tools = compact && toolsHost ? (
+    <div className="spatial-tools is-compact-slot">
+      <SpatialLab
+        prefs={prefs}
+        update={update}
+        reset={reset}
+        build={build}
+        blocked={props.blocked}
+        compact
+        onZoomIn={zoomIn}
+        onZoomOut={zoomOut}
+      />
+    </div>
+  ) : (
+    <div className={`spatial-tools spatial-surface${props.blocked ? " is-blocked" : ""}`}>
+      <button type="button" aria-label={t("imageViewer.zoomOut")} title={t("imageViewer.zoomOut")} onClick={zoomOut}>
+        <MinusIcon size={18} />
+      </button>
+      <button type="button" aria-label={t("imageViewer.zoomIn")} title={t("imageViewer.zoomIn")} onClick={zoomIn}>
+        <PlusIcon size={18} />
+      </button>
+      <button type="button" aria-label={t("spatialShelf.reset")} title={t("spatialShelf.reset")} onClick={reset}>
+        <RotateCcwIcon size={17} />
+      </button>
+      <SpatialLab prefs={prefs} update={update} reset={reset} build={build} blocked={props.blocked} />
+    </div>
+  );
 
   return <div className="spatial-viewport"><div className="spatial-stage" ref={stage}>
     <canvas tabIndex={0} ref={canvas} aria-label={t("shelfMain.view.spatial")} {...input} />

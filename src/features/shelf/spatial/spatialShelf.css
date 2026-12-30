@@ -31,14 +31,14 @@
 .spatial-stage canvas:focus-visible { outline-offset: -3px; }
 
 .spatial-surface {
-  background: color-mix(in srgb, var(--panel-card) 94%, transparent);
+  background: var(--shelf-paper-elevated, var(--panel-card));
   color: var(--fg);
-  border: 1px solid var(--panel-border);
+  border: var(--hairline, 1px) solid var(--shelf-paper-border, var(--panel-border));
   border-radius: var(--r-md);
-  box-shadow: 0 4px 18px rgb(0 0 0 / 7%);
+  box-shadow: var(--shelf-paper-shadow, 0 4px 18px rgb(0 0 0 / 7%));
 }
 
-:is(.spatial-stage, .spatial-tools, .spatial-confirm) button:where(:not([role="radio"])) {
+:is(.spatial-stage, .spatial-tools, .spatial-popover, .spatial-confirm) button:where(:not([role="radio"])) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -58,11 +58,11 @@
     color var(--motion-fast, 140ms) var(--ease-standard),
     transform var(--ui-control-quick, 120ms) var(--ease-emphasized);
 }
-:is(.spatial-stage, .spatial-tools, .spatial-confirm) button:where(:not([role="radio"])):active:enabled {
+:is(.spatial-stage, .spatial-tools, .spatial-popover, .spatial-confirm) button:where(:not([role="radio"])):active:enabled {
   transform: scale(0.95);
 }
-:is(.spatial-stage, .spatial-tools, .spatial-confirm) button:disabled { opacity: .5; cursor: default; }
-:is(.spatial-stage, .spatial-tools, .spatial-confirm) button:where(:not([role="radio"], .spatial-primary)):is([aria-pressed="true"], [aria-expanded="true"], :active:enabled) {
+:is(.spatial-stage, .spatial-tools, .spatial-popover, .spatial-confirm) button:disabled { opacity: .5; cursor: default; }
+:is(.spatial-stage, .spatial-tools, .spatial-popover, .spatial-confirm) button:where(:not([role="radio"], .spatial-primary)):is([aria-pressed="true"], [aria-expanded="true"], :active:enabled) {
   background: color-mix(in srgb, var(--accent) 12%, transparent);
   color: var(--accent);
 }
@@ -74,7 +74,7 @@
   height: 38px;
 }
 @media (hover: hover) {
-  :is(.spatial-stage, .spatial-tools, .spatial-confirm) button:where(:not([role="radio"], .spatial-primary)):hover:enabled {
+  :is(.spatial-stage, .spatial-tools, .spatial-popover, .spatial-confirm) button:where(:not([role="radio"], .spatial-primary)):hover:enabled {
     background: color-mix(in srgb, var(--accent) 12%, transparent);
     color: var(--accent);
   }
@@ -88,49 +88,62 @@
 }
 .spatial-tools {
   position: absolute;
-  top: calc(var(--spatial-top-inset) + 12px);
+  top: calc(var(--spatial-top-inset) + 10px);
   right: calc(18px + env(safe-area-inset-right, 0px));
   z-index: 2;
-  gap: 1px;
-  padding: 3px;
-  border-radius: var(--r-full);
-  background: color-mix(in srgb, var(--panel-card) 74%, transparent);
-  backdrop-filter: blur(16px);
-  box-shadow: 0 2px 10px rgb(0 0 0 / 5%);
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--r-sm);
+  background: var(--shelf-paper-elevated, var(--panel-card));
+  box-shadow: 0 2px 10px rgb(0 0 0 / 6%);
+  transition: opacity var(--motion-fast, 140ms) var(--ease-standard);
+}
+.spatial-tools.is-blocked {
+  opacity: 0;
+  pointer-events: none;
+}
+.spatial-tools.is-compact-slot {
+  position: static;
+  top: auto;
+  right: auto;
+  padding: 0;
+  gap: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
 .shelf-nav-rail-spatial-slot {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
-  margin-left: auto;
 }
 .shelf-nav-rail-spatial-slot > .spatial-tools {
   position: relative;
   top: auto;
   right: auto;
-  height: 40px;
-  box-sizing: border-box;
   font-size: var(--fs-body);
   font-variant-numeric: tabular-nums;
   accent-color: var(--accent);
 }
-.shelf-nav-rail-spatial-slot > .spatial-tools > button,
-.shelf-nav-rail-spatial-slot > .spatial-tools .spatial-lab > button {
-  width: 31px;
-  min-width: 31px;
+.shelf-nav-rail-spatial-slot .spatial-lab > button {
+  width: 34px;
+  min-width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: var(--r-sm);
+  background: var(--shelf-paper-elevated, var(--panel-card));
+  border: var(--hairline, 1px) solid var(--shelf-paper-border, var(--panel-border));
+  color: var(--fg);
 }
-.shelf-nav-rail-spatial-slot .spatial-popover {
-  width: min(344px, calc(100vw - 24px));
-  max-height: min(620px, calc(100dvh - 196px));
-}
-.shelf-nav-rail-spatial-slot .spatial-hint span:first-child { display: none; }
-.shelf-nav-rail-spatial-slot .spatial-hint span:last-child { display: inline; }
 .spatial-lab { display: flex; }
 .spatial-tools > button, .spatial-lab > button {
   position: relative;
-  width: 32px;
+  width: 30px;
+  min-width: 30px;
+  height: 30px;
   padding: 0;
-  border-radius: 50%;
+  border-radius: calc(var(--r-sm) - 2px);
 }
 
 .spatial-rows {
@@ -161,23 +174,47 @@
 
 .spatial-popover, .spatial-popover section, .spatial-confirm form { display: grid; gap: 14px; }
 .spatial-popover {
-  position: absolute;
-  top: calc(100% + 8px);
-  right: 0;
+  position: fixed;
+  z-index: var(--z-ui-popover, 60);
   box-sizing: border-box;
-  width: min(344px, 100cqw - 16px);
-  max-height: calc(100cqh - var(--spatial-top-inset) - 72px);
+  width: min(344px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px - var(--safe-top, 0px) - var(--safe-bottom, 0px));
   overflow: auto;
   overscroll-behavior: none;
   padding: 16px;
   transform-origin: top right;
-  backdrop-filter: blur(16px);
-  box-shadow: 0 8px 32px rgb(0 0 0 / 12%);
+  font-size: var(--fs-body);
+  font-variant-numeric: tabular-nums;
+  accent-color: var(--accent);
+  box-shadow: 0 12px 34px rgb(0 0 0 / 16%);
   animation: var(--popover-enter);
 }
 .spatial-popover.is-closing {
   pointer-events: none;
   animation: var(--popover-exit);
+}
+.spatial-popover-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.spatial-popover button.spatial-popover-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  min-width: 30px;
+  height: 30px;
+  padding: 0;
+  border: var(--hairline, 1px) solid var(--shelf-paper-border, var(--panel-border));
+  border-radius: var(--r-sm);
+  background: var(--shelf-paper-tint, var(--panel-surface));
+  color: var(--fg);
+  cursor: pointer;
+}
+.spatial-popover button.spatial-popover-icon-btn:active {
+  background: var(--ui-highlight-press, var(--shelf-paper-active));
+  transform: scale(0.95);
 }
 .spatial-popover header, .spatial-popover label, .spatial-confirm label {
   display: flex;
@@ -224,22 +261,42 @@
   border-color: color-mix(in srgb, var(--accent) 60%, var(--panel-border));
   font-weight: 600;
 }
-.spatial-popover button.spatial-custom { background: var(--panel-surface); }
-.spatial-confirm { box-sizing: border-box; width: min(410px, 94vw); background: var(--panel-card); padding: 20px; line-height: 1.6; }
+.spatial-popover button.spatial-custom {
+  background: var(--panel-surface);
+  border: var(--hairline, 1px) solid var(--panel-border);
+}
+.spatial-confirm {
+  box-sizing: border-box;
+  inset: max(12px, var(--safe-top, 0px)) 0 calc(var(--ime-bottom, 0px) + var(--safe-bottom, 0px) + 12px) 0;
+  margin: auto;
+  width: min(410px, calc(100vw - 24px));
+  max-height: calc(var(--visual-viewport-height, 100dvh) - var(--safe-top, 0px) - 24px);
+  overflow-y: auto;
+  overscroll-behavior: none;
+  background: var(--panel-card);
+  padding: 18px 20px;
+  line-height: 1.55;
+}
+.spatial-confirm h3 { margin: 0; font-size: var(--fs-emph); font-weight: 600; }
 .spatial-confirm::backdrop { background: rgb(0 0 0 / 36%); }
 .spatial-confirm input[type="number"] {
   background: var(--bg);
   color: inherit;
-  padding: 8px;
+  padding: 8px 10px;
   border: 1px solid var(--panel-border);
   border-radius: var(--r-sm);
   width: 55%;
+  outline: none;
+}
+.spatial-confirm input[type="number"]:focus-visible {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 24%, transparent);
 }
 .spatial-confirm p { margin: 4px 0 0; color: var(--muted); font-size: var(--fs-caption); }
 .spatial-confirm .spatial-actions { justify-content: end; flex-wrap: wrap; }
 .spatial-notice {
   position: absolute;
-  bottom: 64px;
+  bottom: calc(64px + var(--safe-bottom, 0px));
   left: 50%;
   transform: translateX(-50%);
   width: max-content;
@@ -250,7 +307,7 @@
 
 .spatial-empty-card {
   position: absolute;
-  top: 50%;
+  top: calc(var(--spatial-top-inset, 0px) + (100% - var(--spatial-top-inset, 0px)) / 2);
   left: 50%;
   transform: translate(-50%, -50%);
   display: flex;
@@ -296,14 +353,13 @@
   box-sizing: border-box;
   left: 50%;
   transform: translateX(-50%);
-  bottom: 14px;
-  max-width: min(560px, 92%);
+  bottom: calc(14px + var(--safe-bottom, 0px));
+  max-width: min(560px, calc(100% - 24px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)));
   height: 40px;
   padding: 0 6px 0 14px;
   gap: 8px;
-  border-radius: var(--r-full);
-  background: color-mix(in srgb, var(--panel-card) 82%, transparent);
-  backdrop-filter: blur(14px);
+  border-radius: var(--r-md);
+  background: var(--shelf-paper-elevated, var(--panel-card));
   overflow: hidden;
 }
 .spatial-dock strong {
@@ -335,7 +391,7 @@
 }
 
 @container (width <= 760px) {
-  .spatial-tools { top: calc(var(--spatial-top-inset) + 4px); right: calc(12px + env(safe-area-inset-right, 0px)); }
+  .spatial-tools { top: calc(var(--spatial-top-inset) + 6px); right: calc(12px + env(safe-area-inset-right, 0px)); }
   .spatial-hint span:first-child { display: none; }
   .spatial-hint span:last-child { display: inline; }
   .spatial-rows {
@@ -345,34 +401,36 @@
     flex-direction: row;
     gap: 2px;
     padding: 0 4px;
-    border-radius: var(--r-full);
-    background: color-mix(in srgb, var(--panel-card) 74%, transparent);
-    backdrop-filter: blur(16px);
+    border-radius: var(--r-sm);
+    background: var(--shelf-paper-elevated, var(--panel-card));
   }
   #ruler { display: none; }
   .spatial-rows span:last-of-type::before { content: '/ '; }
 }
 
+@media (max-height: 460px) {
+  .spatial-popover, .spatial-popover section { gap: 8px; }
+  .spatial-popover { padding: 10px 12px; }
+  .spatial-field { gap: 4px; }
+  .spatial-popover .spatial-hint { padding-top: 6px; }
+  .spatial-confirm { padding: 14px 16px; }
+  .spatial-confirm form { gap: 10px; }
+}
+
 @container (height <= 460px) {
   .spatial-rows {
-    inset: auto calc(16px + env(safe-area-inset-right, 0px)) 14px auto;
+    inset: auto calc(12px + env(safe-area-inset-right, 0px)) calc(12px + var(--safe-bottom, 0px)) auto;
     height: 32px;
     box-sizing: border-box;
     flex-direction: row;
     gap: 2px;
     padding: 0 4px;
-    border-radius: var(--r-full);
-    background: color-mix(in srgb, var(--panel-card) 74%, transparent);
-    backdrop-filter: blur(16px);
+    border-radius: var(--r-sm);
+    background: var(--shelf-paper-elevated, var(--panel-card));
+  }
+  .spatial-stage:has(> .spatial-dock) .spatial-rows {
+    bottom: calc(60px + var(--safe-bottom, 0px));
   }
   #ruler { display: none; }
   .spatial-rows span:last-of-type::before { content: '/ '; }
-}
-
-@media (max-width: 365px) {
-  .shelf-nav-rail-spatial-slot > .spatial-tools > button,
-  .shelf-nav-rail-spatial-slot > .spatial-tools .spatial-lab > button {
-    width: 28px;
-    min-width: 28px;
-  }
 }

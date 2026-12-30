@@ -116,14 +116,20 @@ function ShelfActionPopover(props: ShelfActionMenuProps) {
     const rect = element.getBoundingClientRect();
     const measuredWidth = Math.ceil(rect.width) || element.offsetWidth || 240;
     const measuredHeight = Math.ceil(rect.height) || element.offsetHeight || 240;
+    const baseTop = vv ? vv.offsetTop : 0;
+    const baseHeight = vv ? vv.height : window.innerHeight;
+    const headerEl = document.querySelector<HTMLElement>(".shelf-head-zen, .titlebar");
+    const headerBottom = headerEl ? Math.ceil(headerEl.getBoundingClientRect().bottom) : 0;
+    const keepBelowHeader = headerBottom > baseTop && props.anchor.top >= headerBottom;
+    const viewportTop = keepBelowHeader ? headerBottom : baseTop;
     const result = placeShelfMenu(props.anchor, {
       width: measuredWidth,
       height: measuredHeight,
     }, {
       left: vv ? vv.offsetLeft : 0,
-      top: vv ? vv.offsetTop : 0,
+      top: viewportTop,
       width: vv ? vv.width : window.innerWidth,
-      height: vv ? vv.height : window.innerHeight,
+      height: Math.max(120, baseHeight - (viewportTop - baseTop)),
     }, props.anchor.left === props.anchor.right && props.anchor.top === props.anchor.bottom ? "start" : "end");
     setPlace({
       ...result,

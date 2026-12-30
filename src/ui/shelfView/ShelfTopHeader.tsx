@@ -337,11 +337,9 @@ export function ShelfTopHeader({ shelf, data, custom, selection, isPrivateSpace,
       ? source.length
       : shelf.entries.length;
   const headingCountText = tn("shelfMain.table.folderCount", headingCount, { count: headingCount });
-  const collapsedSubMeta = activeCustomShelf
-    ? `${currentFolder ? `${activeCustomShelf.name} › ${currentFolder.name}` : t("shelfMenu.customShelf.section")} · ${headingCountText}`
-    : currentFolder
-      ? `${currentFolder.name} · ${headingCountText}`
-      : headingCountText;
+  const collapsedSubMeta = currentFolder
+    ? `${currentFolder.name} · ${headingCountText}`
+    : headingCountText;
 
   // 返回书架 preparing 阶段 TitleBar 仍处于 reader 态尚未挂载 host，抑制 48px 回退顶栏以避免 covering 阶段跳动。
   if (desktopChrome && shelf.returning && !activeTitlebarHost && isTauriEnv()) {
@@ -481,14 +479,32 @@ export function ShelfTopHeader({ shelf, data, custom, selection, isPrivateSpace,
         <div className="shelf-titlebar-center" {...portalDragProps}>
           {!desktopSearchExpanded && (
             <div className="shelf-titlebar-location" {...portalDragProps}>
-              <h1 className="shelf-titlebar-heading shelf-head-title" title={headingTitle} {...portalDragProps}>
-                {headingTitle}
-              </h1>
-              <span className="shelf-titlebar-dot" aria-hidden="true" {...portalDragProps}>·</span>
-              <span className="shelf-titlebar-count shelf-head-count" {...portalDragProps}>
-                {headingCountText}
-              </span>
-              {renderPrivateLock("shelf-titlebar-lock")}
+              {sidebarAvailable ? (
+                <>
+                  <h1 className="shelf-titlebar-heading shelf-head-title" title={headingTitle} {...portalDragProps}>
+                    {headingTitle}
+                  </h1>
+                  <span className="shelf-titlebar-dot" aria-hidden="true" {...portalDragProps}>·</span>
+                  <span className="shelf-titlebar-count shelf-head-count" {...portalDragProps}>
+                    {headingCountText}
+                  </span>
+                  {renderPrivateLock("shelf-titlebar-lock")}
+                </>
+              ) : (
+                <>
+                  {currentFolder && (
+                    <>
+                      <h1 className="shelf-titlebar-heading shelf-head-title" title={currentFolder.name} {...portalDragProps}>
+                        {currentFolder.name}
+                      </h1>
+                      <span className="shelf-titlebar-dot" aria-hidden="true" {...portalDragProps}>·</span>
+                    </>
+                  )}
+                  <span className="shelf-titlebar-count shelf-head-count" {...portalDragProps}>
+                    {headingCountText}
+                  </span>
+                </>
+              )}
             </div>
           )}
           <div

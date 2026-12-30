@@ -297,7 +297,7 @@ export function ShelfContentStage({ shelf, data, custom, selection, provider, sh
           <button className="shelf-empty-btn" onClick={shelf.onImport} disabled={importDisabled}><PlusIcon /><span>{t("shelfMain.empty.import")}</span></button>
         </div>
       </ShelfEmptyState>
-    ) : saved && scope.type !== "folder" && !data.source.length && !visibleFolders.length ? (
+    ) : saved && scope.type !== "folder" && !data.source.length && (spatial || !visibleFolders.length) ? (
       <ShelfEmptyState icon={<ShelfIcon />} title={t(saved.kind === "smart" ? "shelfMain.customShelf.emptySmart" : "shelfMain.customShelf.empty")}
         hint={t(saved.kind === "smart" ? "shelfMain.customShelf.rule.empty" : "shelfMain.customShelf.add.hint")}>
         <div className="shelf-empty-actions">
@@ -339,10 +339,11 @@ export function ShelfContentStage({ shelf, data, custom, selection, provider, sh
         <SpatialShelfView entries={visible} folderNameByBookId={data.folderNameByBookId} organization={organization}
           provider={provider} theme={shelf.theme} blocked={blocked} canOrganize={canOrganize} onToggleFavorite={onToggleFavorite}
           onOpen={onOpen} onOpenInNewTab={tabs && (id => { if (!tabs.full || tabs.openIds.has(id)) tabs.onOpenInNewTab(id); })}
-          onRequestMenu={requestMenu} onExitSpatial={exitSpatial} toolsHost={shelf.compact ? spatialToolsHost : null}
+          onRequestMenu={requestMenu} onExitSpatial={exitSpatial} compact={Boolean(shelf.compact)}
+          toolsHost={shelf.compact ? spatialToolsHost : null}
           emptyOverlay={!visible.length ? {
-            title: query.trim() ? t("shelfMain.search.none") : t("shelfMain.filter.none"),
-            hint: query.trim() ? t("shelfMain.search.noneHint") : t("shelfMain.filter.noneHint"),
+            title: query.trim() ? t("shelfMain.search.none") : (narrowedByFilters || data.statusTab !== "all" ? t("shelfMain.filter.none") : t("shelfMain.empty.title")),
+            hint: query.trim() ? t("shelfMain.search.noneHint") : (narrowedByFilters || data.statusTab !== "all" ? t("shelfMain.filter.noneHint") : undefined),
             onClearQuery: query ? () => setQuery("") : undefined,
             onClearFilters: narrowedByFilters ? clearShelfFilters : undefined,
             onResetStatus: !narrowedByFilters && data.statusTab !== "all" ? () => data.setStatusTab("all") : undefined,

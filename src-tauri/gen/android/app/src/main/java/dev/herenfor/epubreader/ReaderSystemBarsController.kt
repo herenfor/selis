@@ -54,6 +54,7 @@ class ReaderSystemBarsController(private val window: Window) {
     needsApply = true
     appearanceDirty = wantedDarkIcons != null
     reconcile()
+    postReapplyAppearance()
   }
 
   fun onPause() {
@@ -74,6 +75,16 @@ class ReaderSystemBarsController(private val window: Window) {
     needsApply = true
     appearanceDirty = wantedDarkIcons != null
     reconcile()
+    postReapplyAppearance()
+  }
+
+  private fun postReapplyAppearance() {
+    if (wantedDarkIcons == null) return
+    decor.post {
+      val dark = wantedDarkIcons ?: return@post
+      if (!resumed || !focused) return@post
+      WindowCompat.getInsetsController(window, decor).isAppearanceLightStatusBars = dark
+    }
   }
 
   fun destroy() {
@@ -107,6 +118,7 @@ class ReaderSystemBarsController(private val window: Window) {
         if (snapshot.visible) controller.show(statusBars) else controller.hide(statusBars)
       }
       previous = null
+      postReapplyAppearance()
     }
     needsApply = false
   }

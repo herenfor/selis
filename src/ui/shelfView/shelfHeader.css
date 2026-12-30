@@ -65,12 +65,15 @@
 }
 
 .shelf-main-column > .shelf-view.view-spatial:not(.selection-mode):has(> .spatial-viewport, > .spatial-unsupported) {
-  padding-top: 0;
+  padding-top: 6px;
 }
 
-/* PC 原生融合标题栏生效时，.shelf-view 内无独立顶栏，为正文顶部保留 12px 呼吸感 */
+/* PC 原生融合标题栏生效时，.shelf-view 内无独立顶栏，为正文/立体书架顶部保留呼吸感 */
 .app:has(.titlebar-shelf #selis-shelf-titlebar-host:not(:empty)) .shelf-view:not(.view-spatial) {
   padding-top: 12px;
+}
+.app:has(.titlebar-shelf #selis-shelf-titlebar-host:not(:empty)) .shelf-view.view-spatial {
+  padding-top: 8px;
 }
 
 /* Level 1: 书架哑光单行顶栏（平板 / 手机 / Web 固定在 .shelf-main-column 顶部） */
@@ -196,7 +199,10 @@
 }
 
 .shelf-head-count {
-  flex-shrink: 0;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: var(--fs-caption);
   font-weight: 500;
   font-variant-numeric: tabular-nums;
@@ -828,31 +834,9 @@
 
 .app[data-mobile-chrome="true"] .shelf-view:has(> .spatial-viewport) {
   margin-right: 0;
-  padding-right: 12px;
+  padding-left: calc(12px + env(safe-area-inset-left, 0px));
+  padding-right: calc(12px + env(safe-area-inset-right, 0px));
   padding-bottom: 0;
-}
-
-.shelf-main-column:has(> .shelf-view > .spatial-viewport) > .shelf-head-zen {
-  background: transparent;
-  border-bottom-color: transparent;
-  pointer-events: none;
-}
-
-.shelf-main-column:has(> .shelf-view:not(.busy) > .spatial-viewport) > .shelf-head-zen :is(
-  .shelf-head-left, .shelf-brand-zone-zen, .shelf-quick-filter-anchor, .shelf-search-row > *, .shelf-actions-zone-zen
-) {
-  pointer-events: auto;
-}
-
-.shelf-main-column:has(> .shelf-view > .spatial-viewport) > .shelf-head-zen :is(
-  .shelf-quick-filter-box, .shelf-search-trigger-btn, .shelf-manage-toggle-btn, .shelf-sidebar-toggle-btn, .shelf-head-settings-btn, .shelf-mobile-more-btn, .shelf-mobile-search-btn
-) {
-  background: color-mix(in srgb, var(--panel-card) 92%, var(--bg));
-  border: var(--hairline) solid var(--shelf-paper-border);
-}
-
-.shelf-main-column:has(> .shelf-view > .spatial-viewport) > .shelf-head-zen .shelf-quick-filter-box:focus-within {
-  background: var(--bg);
 }
 
 .shelf-view:has(> .spatial-viewport) > .shelf-nav-rail {
@@ -863,6 +847,11 @@
   border-bottom: 0;
   background: transparent;
   pointer-events: none;
+}
+
+/* Ensure open nav-rail dropdowns always rise above .shelf-folder-path-bar (z-index: 8) in spatial mode. */
+.shelf-view:has(> .spatial-viewport) > .shelf-nav-rail:has([aria-expanded="true"], .ui-dropdown-surface, .shelf-select-pop) {
+  z-index: 18;
 }
 
 .shelf-view:not(.busy):has(> .spatial-viewport) .shelf-nav-rail > div > * { pointer-events: auto; }
@@ -936,6 +925,13 @@
   color: var(--fg);
   box-shadow: 0 1px 2px rgba(24, 20, 14, 0.1);
   font-weight: 600;
+}
+
+:root:not([data-ext-theme])[data-tone="dark"] .shelf-view-toggle-btn.active,
+:root:not([data-ext-theme]) .app[data-tone="dark"] .shelf-view-toggle-btn.active,
+:root[data-ext-theme-scheme="dark"] .shelf-view-toggle-btn.active {
+  background: color-mix(in srgb, var(--fg) 14%, var(--bg));
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.32);
 }
 
 /* 导入入口：主按钮 + 下拉（宽屏），手机无框 + 图标打开同一菜单 */

@@ -898,6 +898,9 @@ describe("spatial shelf integration", () => {
       await dom.render(createElement(ShelfView, props));
       await dom.click(dom.container.querySelector(".shelf-manage-toggle-btn")!);
       expect(dom.container.querySelector(".spatial-stage")).toBeNull();
+      const togglesDuringBatch = dom.container.querySelectorAll(".shelf-view-toggle-btn");
+      expect(togglesDuringBatch[0].getAttribute("aria-pressed")).toBe("true");
+      expect(togglesDuringBatch[2].getAttribute("aria-pressed")).toBe("false");
       await dom.click(dom.container.querySelector('.shelf-grid [data-book-id="root"]')!);
       expect(dom.container.querySelector(".shelf-floating-batch-dock")?.textContent).toContain("已选 1 本");
       expect(localStorage.getItem("epub_shelf_view_mode")).toBe("spatial");
@@ -935,20 +938,87 @@ describe("spatial shelf integration", () => {
     } finally { await dom.dispose(); }
   });
 
-  it("docks spatial tools inline in the compact mobile nav rail and opens the settings popover", async () => {
+  it("docks spatial tools inline in the compact mobile nav rail with 1-tap 2D exit, filter button, and portaled settings", async () => {
     const dom = createReactDomHarness({ resizeObserver: true, matchMedia: () => false });
     vi.mocked(SpatialShelfEngine.isSupported).mockReturnValue({} as WebGL2RenderingContext);
     localStorage.setItem("epub_shelf_view_mode", "spatial");
     try {
       await dom.render(createElement(ShelfView, { ...shelfProps(), compact: true, touchUi: true }));
       await dom.run(() => vi.dynamicImportSettled());
-      const docked = dom.container.querySelector(".shelf-nav-rail > .shelf-nav-rail-spatial-slot > .spatial-tools");
+      const docked = dom.container.querySelector(".shelf-nav-rail .shelf-nav-rail-spatial-actions > .shelf-nav-rail-spatial-slot > .spatial-tools");
       expect(docked).not.toBeNull();
       expect(dom.container.querySelector(".spatial-stage > .spatial-tools")).toBeNull();
+      expect(dom.container.querySelector(".shelf-nav-rail-spatial-actions .shelf-filter-btn")).not.toBeNull();
+      const exitBtn = dom.container.querySelector(".shelf-nav-rail-spatial-actions .shelf-spatial-exit-btn");
+      expect(exitBtn).not.toBeNull();
+
       const settings = docked!.querySelector("[aria-expanded]")!;
       await dom.click(settings);
       expect(settings.getAttribute("aria-expanded")).toBe("true");
-      expect(docked!.querySelector(".spatial-popover .spatial-hint")).not.toBeNull();
+      const popover = dom.container.querySelector(".shelf-shell > .spatial-popover");
+      expect(popover).not.toBeNull();
+      expect(popover!.querySelector(".spatial-hint")).not.toBeNull();
+      expect(popover!.querySelectorAll(".spatial-popover-icon-btn")).toHaveLength(3);
+
+      // 1-tap exit returns directly to the 2D grid shelf without needing landscape rotation.
+      await dom.click(exitBtn!);
+      expect(localStorage.getItem("epub_shelf_view_mode")).toBe("grid");
+      expect(dom.container.querySelector(".shelf-grid")).not.toBeNull();
+    } finally { await dom.dispose(); }
+  });
+
+  it("mounts settings and filter overlays outside .shelf-view and closes SpatialLab when Settings opens", async () => {
+    const dom = createReactDomHarness({ resizeObserver: true, matchMedia: () => false });
+    vi.mocked(SpatialShelfEngine.isSupported).mockReturnValue({} as WebGL2RenderingContext);
+    localStorage.setItem("epub_shelf_view_mode", "spatial");
+    try {
+      await dom.render(createElement(ShelfView, { ...shelfProps(), compact: true, touchUi: true }));
+      await dom.run(() => vi.dynamicImportSettled());
+      const spatialSettingsBtn = dom.container.querySelector(".shelf-nav-rail-spatial-slot [aria-expanded]")!;
+      await dom.click(spatialSettingsBtn);
+      expect(spatialSettingsBtn.getAttribute("aria-expanded")).toBe("true");
+      expect(dom.container.querySelector(".spatial-popover")).not.toBeNull();
+
+      // Opening App Settings must immediately dismiss SpatialLab and render outside .shelf-view (escaping isolation: isolate).
+      const appSettingsBtn = dom.container.querySelector<HTMLButtonElement>(".shelf-head-zen .shelf-settings-btn, .shelf-head-zen [aria-label='设置']")!;
+      expect(appSettingsBtn).not.toBeNull();
+      await dom.click(appSettingsBtn);
+
+      expect(spatialSettingsBtn.getAttribute("aria-expanded")).toBe("false");
+      expect(dom.container.querySelector(".spatial-popover")).toBeNull();
+      expect(dom.container.querySelector(".shelf-shell > .shelf-settings-layer")).not.toBeNull();
+      expect(dom.container.querySelector(".shelf-view .shelf-settings-layer")).toBeNull();
+
+      // Close App Settings and open Filter Panel: also mounted outside .shelf-view and hides inapplicable groupBy in spatial mode.
+      await dom.click(dom.container.querySelector(".shelf-settings-layer .shelf-settings-icon-btn")!);
+      await dom.click(dom.container.querySelector(".shelf-nav-rail-spatial-actions .shelf-filter-btn")!);
+      expect(dom.container.querySelector(".shelf-shell > .shelf-filter-layer")).not.toBeNull();
+      expect(dom.container.querySelector(".shelf-view .shelf-filter-layer")).toBeNull();
+      expect(dom.container.querySelector('.shelf-filter-layer [aria-label="分组"]')).toBeNull();
+    } finally { await dom.dispose(); }
+  });
+
+  it("keeps compact 3D exit/filter controls visible on empty custom shelves and deduplicates spatial folder dropdown root", async () => {
+    const dom = createReactDomHarness({ resizeObserver: true, matchMedia: () => false });
+    vi.mocked(SpatialShelfEngine.isSupported).mockReturnValue({} as WebGL2RenderingContext);
+    localStorage.setItem("epub_shelf_view_mode", "spatial");
+    saveCustomShelves([{ id: "empty-shelf", name: "空书架", kind: "manual", bookHashes: [], createdAtMs: 1 }]);
+    try {
+      await dom.render(createElement(ShelfView, { ...shelfProps(), compact: true, touchUi: true }));
+      await dom.run(() => vi.dynamicImportSettled());
+
+      // Spatial folder dropdown collapses duplicate "按文件夹" / "全部书籍" into a single root mode item.
+      const folderBtn = dom.container.querySelector(".shelf-folder-dropdown-btn")!;
+      await dom.click(folderBtn);
+      const modeItems = dom.container.querySelectorAll(".shelf-folder-menu-mode");
+      expect(modeItems).toHaveLength(1);
+      await dom.click(folderBtn);
+
+      // Switching to an empty custom shelf still keeps the 1-tap 2D exit and filter buttons accessible.
+      await dom.click(dom.container.querySelector(".shelf-space-switch")!);
+      await dom.click(dom.container.querySelector('[data-custom-shelf="empty-shelf"]')!);
+      expect(dom.container.querySelector(".shelf-nav-rail-spatial-actions .shelf-spatial-exit-btn")).not.toBeNull();
+      expect(dom.container.querySelector(".shelf-nav-rail-spatial-actions .shelf-filter-btn")).not.toBeNull();
     } finally { await dom.dispose(); }
   });
 });

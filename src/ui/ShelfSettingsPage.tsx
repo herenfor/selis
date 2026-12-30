@@ -348,6 +348,14 @@ export const ShelfSettingsPage = memo(function ShelfSettingsPage(props: ShelfSet
       setLocationOpen(false);
     }
   }, [props.open, props.initialSection, twoPane]);
+  // Reset phone stack state once the close transition finishes so reopening never
+  // flashes a stale subpage above the home sheet while prepared-hidden.
+  useEffect(() => {
+    if (!present && !props.open && !twoPane) {
+      setSection(null);
+      setStacked(false);
+    }
+  }, [present, props.open, twoPane]);
   // The phone home's sync row shows the last round before its page is opened.
   const syncRow = capabilities.supportsCloudSync && libraryServices;
   useEffect(() => {

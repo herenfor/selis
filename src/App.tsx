@@ -89,6 +89,7 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
   const readerRef = useRef<ReaderHandle | null>(null);
   const mobileChrome = responsive.touchUi;
   const phoneChrome = mobileChrome && responsive.layout === "compact";
+  const shelfCompact = mobileChrome && (responsive.layout === "compact" || responsive.shortViewport);
 
   // ---- 顶层核心会话与视图状态 ----
   const [view, setView] = useState<"shelf" | "reader">("shelf");
@@ -121,7 +122,6 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const byokAi = useByokAiReaderUi();
   const tts = useTtsPanelState(view);
-
   const [foreground, setForeground] = useReaderForegroundState();
   const foregroundRef = useRef<ReaderForeground>({ kind: "none" }); foregroundRef.current = foreground;
   const overlayHoverRef = useRef(false);
@@ -147,9 +147,7 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
   const [localCheckpointConflict, setLocalCheckpointConflict] = useState<{ title: string; hasSynced: boolean } | null>(null);
   const localCheckpointResolverRef = useRef<((choice: "local" | "synced" | null) => void) | null>(null);
   const [saveFailurePrompt, setSaveFailurePrompt] = useState<SaveFailurePrompt | null>(null);
-  const saveFailurePromptRef = useRef(saveFailurePrompt);
-  saveFailurePromptRef.current = saveFailurePrompt;
-
+  const saveFailurePromptRef = useRef(saveFailurePrompt); saveFailurePromptRef.current = saveFailurePrompt;
   // ---- 书架基础状态与进度运行时 ----
   const shelfState = useShelfEntriesState();
   const shelfNotices = useShelfNoticeState();
@@ -405,6 +403,7 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
       ref={appRootRef} data-drop-label={shelfImports.dragActive ? shelfImports.dropLabel : undefined}
       className={`app${shelfImports.dragActive ? " drag-active" : ""}${shelfImports.dragActive && shelfImports.dropFolderId ? " drag-to-folder" : ""}${chrome.isFullscreen ? " is-fullscreen" : ""}${chrome.isDockedSidebarVisible ? ` has-docked-sidebar docked-side-${chrome.sidebarSide}` : ""}${chrome.dockResizing ? " is-dock-resizing" : ""}${chrome.isDockedSearch ? " has-docked-search" : ""}`}
       data-platform={runtime.platform} data-shell={runtime.shell} data-layout={responsive.layout}
+      data-short-viewport={responsive.shortViewport ? "true" : undefined}
       data-touch-ui={responsive.touchUi ? "true" : undefined} data-mobile-chrome={mobileChrome ? "true" : undefined}
       data-mobile-reader={mobileChrome && view === "reader" ? "true" : undefined}
       data-tools-visible={mobileChrome && view === "reader" ? String(readerToolsVisible) : undefined}
@@ -459,7 +458,7 @@ export default function App({ savedSettings }: { savedSettings: SavedSettings })
       />
       <div className="main">
         <ShelfWorkspaceShell
-          runtime={runtime} phoneChrome={phoneChrome} mobileChrome={mobileChrome}
+          runtime={runtime} phoneChrome={shelfCompact} mobileChrome={mobileChrome}
           activeLetter={spaces.activeLetter} readingLetter={spaces.readingLetter}
           appThemeAttributes={displayPrefs.appThemeAttributes}
           activeCustomTheme={activeCustomTheme} activeBgMedia={activeBgMedia}

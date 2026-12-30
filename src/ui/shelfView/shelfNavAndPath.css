@@ -193,9 +193,9 @@
   color: var(--fg);
 }
 
-.shelf-folder-dropdown-btn[aria-expanded="true"] .shelf-svg-icon,
-.shelf-mobile-sort-btn[aria-expanded="true"] .shelf-svg-icon,
-.shelf-category-dropdown-btn[aria-expanded="true"] .shelf-svg-icon {
+.shelf-folder-dropdown-btn[aria-expanded="true"] .shelf-svg-icon:last-child,
+.shelf-mobile-sort-btn[aria-expanded="true"] .shelf-svg-icon:last-child,
+.shelf-category-dropdown-btn[aria-expanded="true"] .shelf-svg-icon:last-child {
   transform: rotate(180deg);
 }
 
@@ -398,6 +398,13 @@
   border-radius: var(--r-md);
   z-index: var(--z-ui-popover);
   transform-origin: top right;
+}
+
+/* When folderDropdown sits in the left rail cluster (compact 3D shelf), anchor left so it never clips offscreen. */
+.shelf-nav-rail-left .shelf-folder-popover-menu {
+  left: 0;
+  right: auto;
+  transform-origin: top left;
 }
 
 .shelf-folder-active-more-wrap { margin-left: auto; flex-shrink: 0; }
@@ -672,6 +679,12 @@
 
 .shelf-folder-path-bar:has([aria-expanded="true"], .ui-dropdown-surface) {
   z-index: 18;
+}
+
+/* Prevent negative -6px pull-up from overlapping the compact spatial nav rail (both populated and empty folders). */
+.shelf-view.view-spatial .shelf-folder-path-bar,
+.shelf-view:has(> .spatial-viewport) .shelf-folder-path-bar {
+  margin: 4px 0 8px;
 }
 
 .shelf-folder-path-back,

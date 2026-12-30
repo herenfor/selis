@@ -26,7 +26,7 @@
   position: relative;
   display: flex;
   width: min(840px, 100%);
-  height: min(640px, calc(100vh - 48px));
+  height: min(640px, calc(var(--visual-viewport-height, 100dvh) - var(--safe-top) - var(--safe-bottom) - 48px));
   border: var(--hairline) solid var(--panel-border);
   border-radius: var(--r-lg);
   background: var(--panel-surface);
@@ -227,7 +227,7 @@
 
 .shelf-settings-split > .shelf-settings-nav {
   flex: 0 0 clamp(232px, 26vw, 292px);
-  padding: calc(10px + var(--safe-top)) 12px calc(16px + var(--safe-bottom)) calc(10px + env(safe-area-inset-left, 0px));
+  padding: calc(10px + max(var(--safe-top), var(--shelf-return-safe-top, 0px))) 12px calc(16px + var(--safe-bottom) + var(--ime-bottom, 0px)) calc(10px + env(safe-area-inset-left, 0px));
 }
 
 .shelf-settings-split > .shelf-settings-nav .shelf-settings-nav-list {
@@ -241,8 +241,8 @@
 }
 
 .shelf-settings-split > .shelf-settings-main {
-  padding-top: var(--safe-top);
-  padding-bottom: var(--safe-bottom);
+  padding-top: max(var(--safe-top), var(--shelf-return-safe-top, 0px));
+  padding-bottom: calc(var(--safe-bottom) + var(--ime-bottom, 0px));
   padding-right: env(safe-area-inset-right, 0px);
   box-sizing: border-box;
 }
@@ -666,8 +666,10 @@
   display: flex;
   flex-direction: column;
   width: 100%;
-  padding-top: var(--safe-top);
-  padding-bottom: var(--safe-bottom);
+  padding-top: max(var(--safe-top), var(--shelf-return-safe-top, 0px));
+  padding-right: env(safe-area-inset-right, 0px);
+  padding-bottom: calc(var(--safe-bottom) + var(--ime-bottom, 0px));
+  padding-left: env(safe-area-inset-left, 0px);
   box-sizing: border-box;
   background: var(--panel-surface);
   color: var(--fg);
@@ -707,6 +709,11 @@
 
 .shelf-settings-layer.is-page.is-closing .shelf-settings-sheet {
   animation: var(--dialog-exit);
+}
+
+.shelf-settings-layer.is-page.is-closing .shelf-settings-sheet.is-home.is-covered {
+  visibility: hidden;
+  animation: none;
 }
 
 .shelf-settings-layer.is-page.is-prepared .shelf-settings-sheet,
@@ -1236,7 +1243,7 @@
 }
 
 /* Book info and tags may open on top of the folder dialog or selection dock. */
-.shelf-view > .save-file-backdrop { z-index: calc(var(--z-ui-system) + 200); }
+:is(.shelf-shell, .shelf-view) > .save-file-backdrop { z-index: calc(var(--z-ui-system) + 200); }
 .shelf-tags-dialog { overflow-wrap: anywhere; }
 .shelf-tags-dialog .save-file-dialog-actions { flex-wrap: wrap; }
 .shelf-tags-dialog .shelf-filter-search:focus-within { outline: 2px solid var(--accent); }
@@ -1517,12 +1524,12 @@
   }
 
   /* 3-dot secondary dialogs (Tags / Book Info) align with bottom sheets on phones. */
-  .shelf-view > .save-file-backdrop:has(.shelf-tags-dialog, .shelf-book-info-dialog) {
+  :is(.shelf-shell, .shelf-view) > .save-file-backdrop:has(.shelf-tags-dialog, .shelf-book-info-dialog) {
     align-items: end;
     padding: 0;
   }
 
-  .shelf-view > .save-file-backdrop > :is(.shelf-tags-dialog, .shelf-book-info-dialog) {
+  :is(.shelf-shell, .shelf-view) > .save-file-backdrop > :is(.shelf-tags-dialog, .shelf-book-info-dialog) {
     width: 100%;
     max-width: none;
     max-height: 86vh;
@@ -1532,7 +1539,7 @@
     animation: var(--sheet-enter);
   }
 
-  .shelf-view > .save-file-backdrop > :is(.shelf-tags-dialog, .shelf-book-info-dialog) .save-file-dialog-head h2 {
+  :is(.shelf-shell, .shelf-view) > .save-file-backdrop > :is(.shelf-tags-dialog, .shelf-book-info-dialog) .save-file-dialog-head h2 {
     font-size: var(--fs-emph);
   }
 }
@@ -1665,8 +1672,10 @@
   z-index: var(--z-ui-page);
   display: flex;
   flex-direction: column;
-  padding-top: var(--safe-top);
-  padding-bottom: var(--safe-bottom);
+  padding-top: max(var(--safe-top), var(--shelf-return-safe-top, 0px));
+  padding-right: env(safe-area-inset-right, 0px);
+  padding-bottom: calc(var(--safe-bottom) + var(--ime-bottom, 0px));
+  padding-left: env(safe-area-inset-left, 0px);
   box-sizing: border-box;
   background: var(--bg);
   color: var(--fg);

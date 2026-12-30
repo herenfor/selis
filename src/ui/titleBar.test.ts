@@ -653,7 +653,7 @@ describe("CSD TitleBar 组件与样式契约（Zen UI Packet A）", () => {
     expect(headerCss).toMatch(/\.shelf-selection-bar\s*\{[^}]*flex-wrap:\s*nowrap/);
     expect(headerCss).toMatch(/\.shelf-titlebar-selection-bar\s+\.shelf-selection-exit\s*\{[^}]*width:\s*28px;[^}]*height:\s*28px;/);
     expect(headerCss).toMatch(/\.shelf-titlebar-selection-bar\s+\.shelf-selection-toggle-all\s*\{[^}]*height:\s*28px;/);
-    expect(responsiveCss).toMatch(/\.app\[data-mobile-chrome="true"\]\[data-layout="compact"\]\s+\.shelf-selection-bar\s*\{[^}]*grid-template-columns:\s*36px\s+minmax\(0,\s*1fr\)\s+36px/);
-    expect(responsiveCss).toMatch(/\.app\[data-mobile-chrome="true"\]\[data-layout="compact"\]\s+\.shelf-selection-bar\s+\.shelf-selection-toggle-label\s*\{[^}]*clip:\s*rect\(0,\s*0,\s*0,\s*0\)/);
+    expect(responsiveCss).toMatch(/\.app\[data-mobile-chrome="true"\](?:\[data-layout="compact"\]|:is\(\[data-layout="compact"\],\s*\[data-short-viewport="true"\]\))\s+\.shelf-selection-bar\s*\{[^}]*grid-template-columns:\s*36px\s+minmax\(0,\s*1fr\)\s+36px/);
+    expect(responsiveCss).toMatch(/\.app\[data-mobile-chrome="true"\](?:\[data-layout="compact"\]|:is\(\[data-layout="compact"\],\s*\[data-short-viewport="true"\]\))\s+\.shelf-selection-bar\s+\.shelf-selection-toggle-label\s*\{[^}]*clip:\s*rect\(0,\s*0,\s*0,\s*0\)/);
   });
 });

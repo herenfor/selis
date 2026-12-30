@@ -194,6 +194,7 @@
   .cache-storage-panel {
     width: 100%;
     max-height: 88vh;
+    padding-bottom: calc(20px + var(--safe-bottom));
     border-radius: var(--r-lg) var(--r-lg) 0 0;
   }
 }
