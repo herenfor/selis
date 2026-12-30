@@ -14,6 +14,7 @@ import {
   type WheelEvent as ReactWheelEvent,
 } from "react";
 import type { Book } from "../../core/types";
+import type { ChapterSeamCurlSheet } from "../../render/curlPageMotion";
 import { pageAxisSign } from "../../render/pagedDirection";
 import { isOverlayMotion, normalizeTurnAnimation } from "../../render/settings";
 import { installPlainTap } from "../../render/plainTap";
@@ -359,6 +360,16 @@ export function usePresentationLayerSeam<TEpoch extends {
       inner: (key, dir) => layerHandles.current.get(key)?.current?.trackChain?.(dir) ?? null,
       layerElement: (key) => layerElements.current.get(key),
     });
+    const mainHandle = layerHandles.current.get(current.mainKey)?.current;
+    let curlSheet: ChapterSeamCurlSheet | null = null;
+    if (motion === "curl") {
+      if (direction === 1) {
+        curlSheet = mainHandle?.takeCurlSheet?.() ?? null;
+      } else {
+        const source = target?.getCurlSource?.() ?? null;
+        curlSheet = source ? (mainHandle?.takeCurlSheet?.(source) ?? null) : null;
+      }
+    }
     idleGate.beginHold("layer-seam");
     let seam: ChapterSeam | null = null;
     try {
@@ -372,6 +383,7 @@ export function usePresentationLayerSeam<TEpoch extends {
         progression: progressionRef.current,
         touch: prefersCoarsePointer(),
         handoff: true,
+        curlSheet,
         onSettled: (landed) => {
           const entry = layerSeam.current;
           if (!entry || entry.seam !== seam || currentEpoch.current !== epoch) return;
@@ -432,6 +444,7 @@ export function usePresentationLayerSeam<TEpoch extends {
         },
       });
     } catch {
+      curlSheet?.release();
       idleGate.endHold("layer-seam", { cooldown: false });
       presentationInput.direction(direction);
       traceHandoff?.({ event: "seam-fallback", chapter: origin, target: targetIndex, direction, reason: "construction" });
@@ -512,6 +525,9 @@ export function usePresentationLayerSeam<TEpoch extends {
       },
       onGestureEnd: () => {
         idleGate.endHold("layer-gesture");
+      },
+      onPointerHint: (anchor, current) => {
+        layerSeam.current?.seam.setPointerHint?.(anchor, current);
       },
       shouldIgnore: () => !motionGesture.current || latestProps.current.inputPaused === true,
       onPreview: (dx, velocityPxPerMs) => {

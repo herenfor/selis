@@ -23,12 +23,16 @@ import {
 } from "../render/pageMotion";
 import { curlGeometry, unit } from "../render/curl/curlGeometry";
 import {
+  CURL_DRAG_BEZIER,
+  CURL_DRAG_MIN_MS,
   CURL_EXPEDITE_TAIL_MS,
   CURL_TAP_BEZIER,
   CURL_TAP_MIN_MS,
+  releaseCurlAnchorAndDelta,
   tapCurlAnchorAndDelta,
   type ChapterSeamCurlSheet,
 } from "../render/curlPageMotion";
+import { mountCurlCanvas } from "../render/readerViewportSnapshot";
 import { evaluateCubicBezier } from "../render/gesturePhysics";
 import { pageAxisSign, type PageProgression } from "../render/pagedDirection";
 import { expediteChapterHandoff } from "../render/chapterHandoffMotion";
@@ -66,16 +70,24 @@ export type SeamMotion = "slide" | OverlayMotion;
  * 在合成层滑出（不再使用全屏动态 `filter: brightness()`，避免每帧重算整屏滤镜）；
  * 位置仍是同一阅读偏移，拖动/中断/落定不变。
  */
+interface SeamCurlReleaseContext {
+  readonly pointer: { readonly anchor: number; readonly current: number } | undefined;
+  readonly u: number;
+  readonly leafFraction: number;
+}
+
 interface SeamCurlRun {
   frame: number;
   from: number;
   to: number;
   plan: SettlePlan;
-  useTapCurve: boolean;
+  curve: "tap" | "drag" | "plan";
   duration: number;
   elapsed: number;
   lastNow: number;
   rate: number;
+  releasePointer: { readonly anchor: number; readonly current: number } | undefined;
+  leafFraction: number;
   done: () => void;
 }
 
@@ -172,10 +184,10 @@ export class ChapterSeamDriver implements PageMotionDriver {
   private prepareCurl(initialPosition: number): boolean {
     const curl = this.curlSheet;
     if (!curl) return false;
-    const outgoing = this.screens[this.origin];
-    const incoming = this.screens[1 - this.origin];
-    const host = outgoing.parentElement;
-    if (!host || typeof host.appendChild !== "function") {
+    const earlier = this.screens[0];
+    const later = this.screens[1];
+    const anchorEl = this.screens[this.origin];
+    if (!earlier || !later || !anchorEl) {
       curl.release();
       return false;
     }
@@ -187,34 +199,30 @@ export class ChapterSeamDriver implements PageMotionDriver {
         else node.style.removeProperty(prop);
       });
     };
-    save(outgoing, "visibility");
-    save(outgoing, "z-index");
-    save(incoming, "z-index");
+    save(earlier, "visibility");
+    save(earlier, "opacity");
+    save(earlier, "z-index");
+    save(later, "visibility");
+    save(later, "z-index");
     if (curl.pointer) this.pointer = { ...curl.pointer };
     curl.setPointerListener?.((anchor, current) => this.setPointerHint(anchor, current));
-    const { canvas } = curl.sheet;
-    const { style } = canvas;
-    if (outgoing.offsetWidth > 0 && outgoing.offsetHeight > 0) {
-      style.inset = "auto";
-      style.left = `${outgoing.offsetLeft}px`;
-      style.top = `${outgoing.offsetTop}px`;
-      style.width = `${outgoing.offsetWidth}px`;
-      style.height = `${outgoing.offsetHeight}px`;
-    } else {
-      style.inset = "0";
-      style.width = "100%";
-      style.height = "100%";
+    if (!mountCurlCanvas(curl.sheet, anchorEl)) {
+      curl.setPointerListener?.(null);
+      for (const restore of this.curlRestore) restore();
+      this.curlRestore.length = 0;
+      curl.release();
+      return false;
     }
-    style.zIndex = "5";
-    incoming.style.setProperty("z-index", "1");
-    outgoing.style.setProperty("visibility", "hidden", "important");
-    host.appendChild(canvas);
+    later.style.setProperty("visibility", "visible", "important");
+    later.style.setProperty("z-index", "1");
+    earlier.style.setProperty("visibility", "hidden", "important");
+    earlier.style.setProperty("opacity", "0", "important");
     try {
       this.renderCurlFrame(initialPosition);
       return true;
     } catch {
       curl.setPointerListener?.(null);
-      canvas.remove();
+      curl.sheet.canvas.remove();
       for (const restore of this.curlRestore) restore();
       this.curlRestore.length = 0;
       curl.release();
@@ -222,19 +230,29 @@ export class ChapterSeamDriver implements PageMotionDriver {
     }
   }
 
-  private renderCurlFrame(position: number): void {
+  private renderCurlFrame(position: number, releaseCtx?: SeamCurlReleaseContext): void {
     const curl = this.curlSheet;
     if (!curl) return;
-    const outgoingPos = this.origin * this.width;
-    const curlP = unit(Math.abs(position - outgoingPos) / Math.max(1, this.width));
-    const bookRtl = this.sign < 0;
-    const curlRtl = this.origin === 0 ? bookRtl : !bookRtl;
+    const curlP = unit(position / Math.max(1, this.width));
+    const curlRtl = this.sign < 0;
+    const sheetIsOrigin = this.origin === 0;
     const { aspect, backColor, renderer } = curl.sheet;
     let anchor: number;
     let dy: number;
-    if (this.pointer) {
+    if (releaseCtx) {
+      const released = releaseCurlAnchorAndDelta(
+        curlP,
+        aspect,
+        releaseCtx.pointer,
+        sheetIsOrigin,
+        releaseCtx.u,
+        releaseCtx.leafFraction,
+      );
+      anchor = released.anchor;
+      dy = released.dy;
+    } else if (this.pointer) {
       anchor = this.pointer.anchor;
-      dy = (this.pointer.current - anchor) * aspect;
+      dy = (sheetIsOrigin ? 1 : -1) * (this.pointer.current - anchor) * aspect;
     } else {
       const tap = tapCurlAnchorAndDelta(curlP, aspect);
       anchor = tap.anchor;
@@ -243,9 +261,9 @@ export class ChapterSeamDriver implements PageMotionDriver {
     renderer.render(curlGeometry(curlP, anchor, dy, aspect, curlRtl, backColor));
   }
 
-  private paintCurl(position: number): boolean {
+  private paintCurl(position: number, releaseCtx?: SeamCurlReleaseContext): boolean {
     try {
-      this.renderCurlFrame(position);
+      this.renderCurlFrame(position, releaseCtx);
       return true;
     } catch (error) {
       if (this.curlRun) {
@@ -316,26 +334,32 @@ export class ChapterSeamDriver implements PageMotionDriver {
         return;
       }
       const outgoingPos = this.origin * this.width;
-      const tapFromRest = !this.pointer && Math.abs(from - outgoingPos) <= 0.5 && plan.durationMs >= 160;
+      const releasePointer = this.pointer ? { ...this.pointer } : undefined;
+      const tapFromRest = !releasePointer && Math.abs(from - outgoingPos) <= 0.5 && plan.durationMs >= 160;
+      const dragRelease = !tapFromRest && plan.curve === "bezier" && plan.durationMs >= 160;
       const leafFraction = Math.abs(position - from) / Math.max(1, this.width);
       const duration = tapFromRest
         ? Math.max(plan.durationMs, Math.round(CURL_TAP_MIN_MS * leafFraction))
-        : plan.durationMs;
+        : dragRelease
+          ? Math.max(plan.durationMs, Math.round(CURL_DRAG_MIN_MS * leafFraction))
+          : plan.durationMs;
       const now0 = performance.now();
       const run: SeamCurlRun = {
         frame: 0,
         from,
         to: position,
         plan,
-        useTapCurve: tapFromRest,
+        curve: tapFromRest ? "tap" : dragRelease ? "drag" : "plan",
         duration,
         elapsed: -(plan.delayMs ?? 0),
         lastNow: now0,
         rate: 1,
+        releasePointer,
+        leafFraction,
         done,
       };
       this.setCurlRun(run);
-      if (!this.paintCurl(from)) return;
+      if (!this.paintCurl(from, { pointer: releasePointer, u: 0, leafFraction })) return;
       if (this.disposed || this.generation !== ticket || this.curlRun !== run) return;
       const tick = (now: number) => {
         if (this.disposed || this.generation !== ticket || this.curlRun !== run) return;
@@ -345,15 +369,29 @@ export class ChapterSeamDriver implements PageMotionDriver {
         if (run.elapsed + 1e-3 >= run.duration) {
           this.setCurlRun(undefined);
           this.held = run.to;
-          if (this.paintCurl(run.to) && !this.disposed && this.generation === ticket) run.done();
+          if (
+            this.paintCurl(run.to, { pointer: run.releasePointer, u: 1, leafFraction: run.leafFraction }) &&
+            !this.disposed &&
+            this.generation === ticket
+          ) {
+            run.done();
+          }
           return;
         }
-        const u = run.elapsed / run.duration;
-        const eased = run.useTapCurve
-          ? evaluateCubicBezier(CURL_TAP_BEZIER, u)
-          : settleProgress(run.plan, u);
+        const u = unit(run.elapsed / run.duration);
+        const eased =
+          run.curve === "tap"
+            ? evaluateCubicBezier(CURL_TAP_BEZIER, u)
+            : run.curve === "drag"
+              ? evaluateCubicBezier(CURL_DRAG_BEZIER, u)
+              : settleProgress(run.plan, u);
         this.held = run.from + (run.to - run.from) * eased;
-        if (this.paintCurl(this.held) && !this.disposed && this.generation === ticket && this.curlRun === run) {
+        if (
+          this.paintCurl(this.held, { pointer: run.releasePointer, u, leafFraction: run.leafFraction }) &&
+          !this.disposed &&
+          this.generation === ticket &&
+          this.curlRun === run
+        ) {
           run.frame = requestAnimationFrame(tick);
         }
       };

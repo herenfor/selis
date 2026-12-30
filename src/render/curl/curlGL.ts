@@ -78,6 +78,7 @@ vec4 paper(vec2 source, float angle, float r, bool reverse) {
 export abstract class CurlGL implements CurlRenderer {
   protected readonly gl: WebGL2RenderingContext;
   private readonly textures = new Map<string, WebGLTexture>();
+  private transientTexture: WebGLTexture | null = null;
   private readonly programs: WebGLProgram[] = [];
 
   constructor(private readonly canvas: HTMLCanvasElement) {
@@ -154,6 +155,39 @@ export abstract class CurlGL implements CurlRenderer {
   clearPageTextures(): void {
     for (const texture of this.textures.values()) this.gl.deleteTexture(texture);
     this.textures.clear();
+    if (this.transientTexture) {
+      this.gl.deleteTexture(this.transientTexture);
+      this.transientTexture = null;
+    }
+  }
+
+  setTransientPageTexture(page: HTMLCanvasElement | ImageBitmap): boolean {
+    const gl = this.gl;
+    if (gl.isContextLost()) return false;
+    let texture = this.transientTexture;
+    if (!texture) {
+      texture = gl.createTexture();
+      if (!texture) return false;
+      this.transientTexture = texture;
+    }
+    try {
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, page);
+      if (gl.isContextLost() || gl.getError() !== gl.NO_ERROR) {
+        gl.deleteTexture(texture);
+        this.transientTexture = null;
+        return false;
+      }
+    } catch {
+      gl.deleteTexture(texture);
+      this.transientTexture = null;
+      return false;
+    }
+    return true;
   }
 
   setPageTexture(page: HTMLCanvasElement | ImageBitmap, key: string): boolean {

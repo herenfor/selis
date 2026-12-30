@@ -330,6 +330,7 @@ export const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
       get activeFrame() { return activeSlotRef.current?.frame as LiveReaderFrame | undefined; },
       get activeIframe() { return activeSlotRef.current?.iframe ?? null; },
       get surfaceBackground() { return visualPaint.cachedSurfaceBgRef.current; },
+      takeActiveCurlSheet: () => activeSlotRef.current?.paginator?.takeChapterSeamSheet?.() ?? null,
       isRetainedOutgoing: (iframe, index) =>
         spareSlotsRef.current.some(
           (slot) => slot.iframe === iframe && slot.spineIndex === index && slot.ready && slot.state.status === "ready",

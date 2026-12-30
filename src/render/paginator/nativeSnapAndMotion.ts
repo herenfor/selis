@@ -7,6 +7,7 @@ import type { MotionCompanion, PageMotionSurfaceDriver } from "../transformPageM
 import { CoverPageMotion } from "../coverPageMotion";
 import { BookFlipPageMotion } from "../bookFlipPageMotion";
 import { CurlPageMotion, type ChapterSeamCurlSheet } from "../curlPageMotion";
+import type { CurlPageSource } from "../readerViewportSnapshot";
 import { MotionWindowIdleLease } from "../motionWindowIdleLease";
 import { chooseNativeSwipeOwner, planPagedStep, readSnapPosition } from "../nativeSnapPosition";
 import type { PagedStepPlan, SnapPosition } from "../nativeSnapPosition";
@@ -803,9 +804,22 @@ export function endMotionContact(host: Pick<NativeSnapAndMotionHost, "pageMotion
   host.pageMotion?.driver.setMotionContact?.(false);
 }
 
+export function getCurlSource(
+  host: Pick<NativeSnapAndMotionHost, "viewer" | "flowProgression" | "readPagedScroll">,
+): CurlPageSource | null {
+  if (!host.viewer) return null;
+  return {
+    viewer: host.viewer,
+    progression: host.flowProgression,
+    offset: host.readPagedScroll(),
+  };
+}
+
 export function takeChapterSeamSheet(
-  host: Pick<NativeSnapAndMotionHost, "pageMotion">,
+  host: Pick<NativeSnapAndMotionHost, "ensurePageMotion" | "pageMotion">,
+  source?: CurlPageSource,
 ): ChapterSeamCurlSheet | null {
-  const driver = host.pageMotion?.driver;
-  return driver instanceof CurlPageMotion ? driver.takeChapterSeamSheet() : null;
+  const motion = host.ensurePageMotion();
+  const driver = motion?.driver;
+  return driver instanceof CurlPageMotion ? driver.takeChapterSeamSheet(source) : null;
 }

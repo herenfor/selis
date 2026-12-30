@@ -6,7 +6,13 @@ import { evaluateCubicBezier, type CubicBezierTuple } from "./gesturePhysics";
 import { readSnapPosition } from "./nativeSnapPosition";
 import { bookTurn } from "./pageOverlay";
 import { settleProgress, type InterruptResult, type MotionSample, type SettlePlan } from "./pageMotion";
-import { ReaderViewportSnapshot, type SnapshotOptions, type WarmSheet } from "./readerViewportSnapshot";
+import {
+  mountCurlCanvas,
+  ReaderViewportSnapshot,
+  type CurlPageSource,
+  type SnapshotOptions,
+  type WarmSheet,
+} from "./readerViewportSnapshot";
 import type { MotionCompanion, PageMotionSurfaceDriver } from "./transformPageMotion";
 
 export type CurlPageMotionOptions = BookFlipPageMotionOptions & SnapshotOptions;
@@ -27,12 +33,22 @@ interface Turn extends WarmSheet {
   sheetIsOrigin: boolean;
 }
 
+interface CurlReleaseContext {
+  readonly pointer: { readonly anchor: number; readonly current: number } | undefined;
+  readonly u: number;
+  readonly leafFraction: number;
+}
+
 /** Smooth compressed tail when rapid handoff expedites an in-flight curl. */
 export const CURL_EXPEDITE_TAIL_MS = 80;
 /** Dedicated physical paper-curl S-curve for tap/click/key turns from rest. */
 export const CURL_TAP_BEZIER: CubicBezierTuple = { x1: 0.36, y1: 0.05, x2: 0.34, y2: 1 };
 /** Minimum duration for a full single-leaf tap curl so the 3D roll reads unmistakably. */
 export const CURL_TAP_MIN_MS = 500;
+/** Dedicated physical paper-curl release curve for touch drag handoffs. */
+export const CURL_DRAG_BEZIER: CubicBezierTuple = { x1: 0.22, y1: 0.68, x2: 0.36, y2: 1 };
+/** Minimum duration for a full-leaf touch drag-release curl so short swipes bloom naturally. */
+export const CURL_DRAG_MIN_MS = 400;
 
 export function tapCurlAnchorAndDelta(curlP: number, aspect: number): { anchor: number; dy: number } {
   const arc = Math.sin(Math.PI * Math.pow(unit(curlP), 0.82));
@@ -42,12 +58,38 @@ export function tapCurlAnchorAndDelta(curlP: number, aspect: number): { anchor: 
   };
 }
 
+export function releaseCurlAnchorAndDelta(
+  curlP: number,
+  aspect: number,
+  pointer: { readonly anchor: number; readonly current: number } | undefined,
+  sheetIsOrigin: boolean,
+  u: number,
+  leafFraction: number,
+): { anchor: number; dy: number } {
+  if (!pointer) return tapCurlAnchorAndDelta(curlP, aspect);
+  const dragAnchor = pointer.anchor;
+  const dragDy = (sheetIsOrigin ? 1 : -1) * (pointer.current - dragAnchor) * aspect;
+  const s = unit(u / 0.45);
+  const smooth = s * s * (3 - 2 * s);
+  const blend = smooth * unit(leafFraction);
+  const targetAnchor = dragAnchor < 0.38 ? 0.14 : 0.86;
+  const baseTap = tapCurlAnchorAndDelta(curlP, aspect);
+  const targetDy = dragAnchor < 0.38 ? -baseTap.dy : baseTap.dy;
+  return {
+    anchor: dragAnchor + (targetAnchor - dragAnchor) * blend,
+    dy: dragDy + (targetDy - dragDy) * blend,
+  };
+}
+
 interface CurlRun {
   frame: number;
   destination: number;
   end: number;
   plan: SettlePlan;
   useTapCurve: boolean;
+  useDragCurve: boolean;
+  releasePointer: { readonly anchor: number; readonly current: number } | undefined;
+  leafFraction: number;
   duration: number;
   elapsed: number;
   lastNow: number;
@@ -63,8 +105,8 @@ interface LeasedSheet {
   onPointerHint?: (anchor: number, current: number) => void;
 }
 
-/** The earlier page is the moving sheet when cached; on a cold backward turn,
- * a warm origin sheet peels smoothly to the opposite edge over the live target. */
+/** The earlier page in reading order is always the curling WebGL sheet,
+ * over the later page rendered live underneath. */
 export class CurlPageMotion implements PageMotionSurfaceDriver {
   readonly windowScroll = null;
   private fallback: BookFlipPageMotion | CoverPageMotion;
@@ -125,11 +167,11 @@ export class CurlPageMotion implements PageMotionSurfaceDriver {
     }
   }
 
-  takeChapterSeamSheet(): ChapterSeamCurlSheet | null {
+  takeChapterSeamSheet(source?: CurlPageSource): ChapterSeamCurlSheet | null {
     if (this.disposed || this.turn || this.fallback.active || this.leasedSheet || !this.snapshot) {
       return null;
     }
-    const sheet = this.snapshot.takeWarmSheet();
+    const sheet = this.snapshot.takeWarmSheet(undefined, source);
     if (!sheet) return null;
     this.snapshot.setExternalHold(true);
     const lease: LeasedSheet = { canvas: sheet.canvas, released: false };
@@ -163,21 +205,6 @@ export class CurlPageMotion implements PageMotionSurfaceDriver {
     return { kind: "held", sample: this.read() };
   }
 
-  private alignCanvas(canvas: HTMLCanvasElement, iframe: HTMLIFrameElement): void {
-    const { style } = canvas;
-    if (iframe.offsetWidth > 0 && iframe.offsetHeight > 0) {
-      style.inset = "auto";
-      style.left = `${iframe.offsetLeft}px`;
-      style.top = `${iframe.offsetTop}px`;
-      style.width = `${iframe.offsetWidth}px`;
-      style.height = `${iframe.offsetHeight}px`;
-    } else {
-      style.inset = "0";
-      style.width = "100%";
-      style.height = "100%";
-    }
-  }
-
   private begin(destination: number): Turn | undefined {
     if (this.turn || this.fallback.active || this.leasedSheet || !this.snapshot) return this.turn;
     const { offsets, iframe } = this.options;
@@ -185,42 +212,44 @@ export class CurlPageMotion implements PageMotionSurfaceDriver {
     const index = readSnapPosition(offsets, current)?.page ?? 0;
     const origin = offsets[index];
     const target = offsets[index + Math.sign(destination - origin)];
-    if (target == null || target === origin || current === destination ||
-        !iframe.parentElement || Math.abs(current - origin) > 1) return;
+    if (target == null || target === origin || current === destination) return;
     const { forward, bookRtl } = bookTurn(origin, target, this.options.progression);
-    let sheet: WarmSheet | undefined;
-    let sheetIsOrigin: boolean;
-    if (forward) {
-      sheet = this.snapshot.take(origin);
-      sheetIsOrigin = true;
-    } else {
-      const targetSheet = this.snapshot.take(target);
-      if (targetSheet) {
-        sheet = targetSheet;
-        sheetIsOrigin = false;
-      } else {
-        sheet = this.snapshot.take(origin);
-        sheetIsOrigin = true;
-      }
-    }
+    // Physical book invariant: always curl the earlier page in reading order.
+    const sheetOffset = forward ? origin : target;
+    const sheet = this.snapshot.take(sheetOffset);
     if (!sheet) return;
+    if (!mountCurlCanvas(sheet, iframe)) return;
+    const sheetIsOrigin = forward;
     const turn = this.turn = { ...sheet, origin, target, held: origin, forward, bookRtl, sheetIsOrigin };
-    this.alignCanvas(turn.canvas, iframe);
-    iframe.parentElement.appendChild(turn.canvas);
-    if (sheetIsOrigin) this.options.preview(target);
+    if (sheetIsOrigin) {
+      this.options.preview(target);
+    } else if (Math.abs(current - origin) > 1) {
+      this.options.preview(origin);
+    }
     return turn;
   }
 
-  private paint(turn: Turn, position: number): void {
+  private paint(turn: Turn, position: number, releaseCtx?: CurlReleaseContext): void {
     const span = turn.target - turn.origin;
     const p = unit((position - turn.origin) / span);
     const curlP = turn.sheetIsOrigin ? p : 1 - p;
-    const curlRtl = turn.sheetIsOrigin ? (turn.forward ? turn.bookRtl : !turn.bookRtl) : turn.bookRtl;
+    const curlRtl = turn.bookRtl;
     let anchor: number;
     let dy: number;
-    if (this.pointer) {
+    if (releaseCtx) {
+      const release = releaseCurlAnchorAndDelta(
+        curlP,
+        turn.aspect,
+        releaseCtx.pointer,
+        turn.sheetIsOrigin,
+        releaseCtx.u,
+        releaseCtx.leafFraction,
+      );
+      anchor = release.anchor;
+      dy = release.dy;
+    } else if (this.pointer) {
       anchor = this.pointer.anchor;
-      dy = (this.pointer.current - anchor) * turn.aspect;
+      dy = (turn.sheetIsOrigin ? 1 : -1) * (this.pointer.current - anchor) * turn.aspect;
     } else {
       const tap = tapCurlAnchorAndDelta(curlP, turn.aspect);
       anchor = tap.anchor;
@@ -264,6 +293,15 @@ export class CurlPageMotion implements PageMotionSurfaceDriver {
     if (this.run) this.interrupt();
     // prepareMotion primes at the current (possibly fractional) offset.
     if (!this.active && position === this.options.read()) return;
+    if (!this.turn && !this.fallback.active) {
+      // Never latch hardcover fallback on a micro-roll past chapter edges (e.g. Page 0).
+      const { offsets } = this.options;
+      const current = this.options.read();
+      const index = readSnapPosition(offsets, current)?.page ?? 0;
+      const origin = offsets[index];
+      const target = offsets[index + Math.sign(position - origin)];
+      if (target == null || target === origin) return;
+    }
     const turn = this.begin(position);
     if (!turn) {
       this.prepareFallback();
@@ -273,9 +311,16 @@ export class CurlPageMotion implements PageMotionSurfaceDriver {
     }
     const p = (position - turn.origin) / (turn.target - turn.origin);
     if (p < 0 || p > 1) {
-      // A different leaf starts at this flat seam. Rebind its own texture,
-      // or start the hardcover fallback there if it has never been seen.
+      // A different leaf starts at this flat seam. At chapter edges (no adjacent
+      // page beyond the seam), clamp cleanly instead of detaching into fallback.
       const seam = p < 0 ? turn.origin : turn.target;
+      const { offsets } = this.options;
+      const seamIndex = readSnapPosition(offsets, seam)?.page ?? 0;
+      const nextTarget = offsets[seamIndex + Math.sign(position - seam)];
+      if (nextTarget == null || nextTarget === seam) {
+        this.paint(turn, seam);
+        return;
+      }
       this.detach();
       this.options.preview(seam);
       return this.write(position);
@@ -309,11 +354,15 @@ export class CurlPageMotion implements PageMotionSurfaceDriver {
       this.settleTo(destination);
       return done();
     }
-    const tapFromRest = !this.pointer && Math.abs(start - turn.origin) <= 0.5 && Math.abs(end - destination) <= 0.5 && plan.durationMs >= 160;
+    const releasePointer = this.pointer ? { ...this.pointer } : undefined;
+    const tapFromRest = !releasePointer && Math.abs(start - turn.origin) <= 0.5 && Math.abs(end - destination) <= 0.5 && plan.durationMs >= 160;
+    const dragRelease = !tapFromRest && plan.curve === "bezier" && Math.abs(end - destination) <= 0.5 && plan.durationMs >= 160;
     const leafFraction = Math.abs(end - start) / Math.max(0.001, Math.abs(turn.target - turn.origin));
     const duration = tapFromRest
       ? Math.max(baseDuration, Math.round(CURL_TAP_MIN_MS * leafFraction))
-      : baseDuration;
+      : dragRelease
+        ? Math.max(baseDuration, Math.round(CURL_DRAG_MIN_MS * leafFraction))
+        : baseDuration;
     const now0 = performance.now();
     const run: CurlRun = {
       frame: 0,
@@ -321,6 +370,9 @@ export class CurlPageMotion implements PageMotionSurfaceDriver {
       end,
       plan,
       useTapCurve: tapFromRest,
+      useDragCurve: dragRelease,
+      releasePointer,
+      leafFraction,
       duration,
       elapsed: -(plan.delayMs ?? 0),
       lastNow: now0,
@@ -332,7 +384,7 @@ export class CurlPageMotion implements PageMotionSurfaceDriver {
     this.setRun(run);
     // Mount, preview and paint in the same task. A failed first draw must also
     // transfer ownership of this settlement's callback to the fallback.
-    this.paint(turn, start);
+    this.paint(turn, start, { pointer: releasePointer, u: 0, leafFraction });
     if (this.run !== run) return;
     const tick = (now: number) => {
       if (this.run !== run) return;
@@ -355,11 +407,17 @@ export class CurlPageMotion implements PageMotionSurfaceDriver {
         }
         return;
       }
-      const u = run.elapsed / run.duration;
+      const u = unit(run.elapsed / run.duration);
       const eased = run.useTapCurve
         ? evaluateCubicBezier(CURL_TAP_BEZIER, u)
-        : settleProgress(plan, u);
-      this.paint(turn, start + (end - start) * eased);
+        : run.useDragCurve
+          ? evaluateCubicBezier(CURL_DRAG_BEZIER, u)
+          : settleProgress(plan, u);
+      this.paint(turn, start + (end - start) * eased, {
+        pointer: run.releasePointer,
+        u,
+        leafFraction: run.leafFraction,
+      });
       if (this.run === run) run.frame = requestAnimationFrame(tick);
     };
     run.frame = requestAnimationFrame(tick);

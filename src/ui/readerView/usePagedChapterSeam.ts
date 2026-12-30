@@ -1,5 +1,6 @@
 import type { MutableRefObject } from "react";
 import type { ChapterPaginator, ChapterState } from "../../render/paginator";
+import type { ChapterSeamCurlSheet } from "../../render/curlPageMotion";
 import { isOverlayMotion, type ReaderSettings, type TurnAnimation } from "../../render/settings";
 import type { SpreadLeafSlot } from "../../render/pagedSpread";
 import type { InteractionIdleGate } from "../../features/reader-runtime/interactionIdleGate";
@@ -272,7 +273,16 @@ export function createPagedChapterSeamController(ctx: PagedChapterSeamContext) {
     // Begin hold BEFORE creating ChapterSeam so prepareCover() reads the synchronously
     // degraded CSS filter rather than an SVG url("#...") that is about to be emptied.
     ctx.idleGate.beginHold(ctx.seamHoldKey);
-    const curlSheet = motion === "curl" ? p.takeChapterSeamSheet?.() ?? null : null;
+    let curlSheet: ChapterSeamCurlSheet | null = null;
+    if (motion === "curl") {
+      if (direction === 1) {
+        curlSheet = p.takeChapterSeamSheet?.() ?? null;
+      } else {
+        const source = neighborPaginator.getCurlSource?.() ?? null;
+        curlSheet = source ? (p.takeChapterSeamSheet?.(source) ?? null) : null;
+      }
+    }
+    ctx.chapterTrack.reveal(track.slots, current, direction);
     let seam: ChapterSeam | null = null;
     try {
       seam = new ChapterSeam({
@@ -300,10 +310,10 @@ export function createPagedChapterSeamController(ctx: PagedChapterSeamContext) {
       });
     } catch {
       curlSheet?.release();
+      ctx.chapterTrack.release(track.slots, current);
       ctx.idleGate.endHold(ctx.seamHoldKey, { cooldown: false });
       return null;
     }
-    ctx.chapterTrack.reveal(track.slots, current, direction);
     ctx.seamRef.current = {
       seam, slot, track: track.slots, origin: track.origin, external: null, targetIndex: slot.spineIndex,
       landed: false, landedWatchdog: null, drag: null, pending: null,

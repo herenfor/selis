@@ -1,5 +1,6 @@
 import { useContext, useEffect, useLayoutEffect, useRef, type MutableRefObject, type RefObject, type WheelEvent as ReactWheelEvent } from "react";
 import type { ChapterPaginator } from "../../render/paginator";
+import type { ChapterSeamCurlSheet } from "../../render/curlPageMotion";
 import { isOverlayMotion, type ReaderSettings, type TurnAnimation } from "../../render/settings";
 import { pageAxisSign } from "../../render/pagedDirection";
 import { installPlainTap, type PlainTapInfo, type PlainTapPoint } from "../../render/plainTap";
@@ -475,10 +476,13 @@ export function usePagedTurnAndGestures(opts: UsePagedTurnAndGesturesOptions) {
     }
     const active = opts.activeSlotRef.current;
     const sharedEdge = !!active && opts.fills.candidate(active, dir) === targetIndex;
-    const curlSheet =
-      anim === "curl" && !sharedEdge
-        ? active?.paginator?.takeChapterSeamSheet?.() ?? null
-        : null;
+    let curlSheet: ChapterSeamCurlSheet | null = null;
+    if (anim === "curl" && !sharedEdge && dir === 1) {
+      if (pendingCold && opts.readerContainerRef.current) {
+        resetSwipeStyles(opts.readerContainerRef.current);
+      }
+      curlSheet = active?.paginator?.takeChapterSeamSheet?.() ?? null;
+    }
     opts.chapterTurn.begin(
       {
         direction: dir,

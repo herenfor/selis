@@ -15,6 +15,7 @@ interface ChapterTurnHost {
   readonly activeFrame?: LiveReaderFrameName;
   readonly activeIframe?: HTMLIFrameElement | null;
   readonly surfaceBackground?: string | null;
+  takeActiveCurlSheet?: () => ChapterSeamCurlSheet | null;
   isRetainedOutgoing?(iframe: HTMLIFrameElement, spineIndex: number): boolean;
   onRetainedOutgoingChange?(iframe: HTMLIFrameElement | null): void;
   readonly gate: InteractionIdleGate;
@@ -219,10 +220,15 @@ export class ChapterTurn {
       this.syncRetainedOutgoing();
       return;
     }
+    const resolvedCurlSheet =
+      curlSheet ??
+      (overlay === "curl" && direction === -1
+        ? (this.host.takeActiveCurlSheet?.() ?? null)
+        : null);
     const width = incoming.clientWidth || main.clientWidth;
     const leaf = overlay === "cover" || direction === 1 ? outgoing : incoming;
-    if (!(width > 0) || (!curlSheet && typeof leaf.animate !== "function")) {
-      curlSheet?.release();
+    if (!(width > 0) || (!resolvedCurlSheet && typeof leaf.animate !== "function")) {
+      resolvedCurlSheet?.release();
       this.syncRetainedOutgoing();
       return;
     }
@@ -237,7 +243,7 @@ export class ChapterTurn {
         touch: this.host.touch ?? false,
         motion: overlay,
         surfaceBackground: this.host.surfaceBackground ?? null,
-        curlSheet,
+        curlSheet: resolvedCurlSheet,
         onSettled: () => {
           if (this.overlayReveal?.seam === seam) this.clear();
         },
@@ -246,7 +252,7 @@ export class ChapterTurn {
         },
       });
     } catch {
-      curlSheet?.release();
+      resolvedCurlSheet?.release();
       this.syncRetainedOutgoing();
       return;
     }
@@ -290,6 +296,7 @@ export class ChapterTurn {
         overlay.outgoing.style.zIndex = "0";
       }
       if (overlay.incoming === this.host.activeIframe) {
+        overlay.incoming.style.removeProperty("visibility");
         overlay.incoming.style.zIndex = "1";
       }
       if (this.host.container) delete this.host.container.dataset.chapterSeam;

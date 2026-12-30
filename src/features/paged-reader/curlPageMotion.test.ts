@@ -1,7 +1,13 @@
 import { createElement } from "react";
 import { parseHTML } from "linkedom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CurlPageMotion, PageMotionSession, desktopSettlePlan } from "./index";
+import { CurlPageMotion, PageMotionSession, desktopSettlePlan, settlePlan } from "./index";
+import {
+  CURL_DRAG_MIN_MS,
+  releaseCurlAnchorAndDelta,
+  tapCurlAnchorAndDelta,
+} from "../../render/curlPageMotion";
+import { getCurlSource, takeChapterSeamSheet } from "../../render/paginator/nativeSnapAndMotion";
 import type { CurlState } from "../../render/curl/curlGeometry";
 import { CurlGL } from "../../render/curl/curlGL";
 import type { SnapshotProvider } from "../../render/readerViewportSnapshot";
@@ -88,6 +94,64 @@ function fixture(
     event: (name: string) => new window.Event(name, { cancelable: true }),
     resize: () => { rect.width += 10; }, layout: () => { key += ":new"; },
   };
+}
+
+function enableMock2dCanvas(document: Document) {
+  const ctx2d = {
+    fillStyle: "",
+    strokeStyle: "",
+    lineWidth: 1,
+    font: "",
+    textBaseline: "alphabetic",
+    textAlign: "left",
+    globalAlpha: 1,
+    filter: "none",
+    letterSpacing: "0px",
+    wordSpacing: "0px",
+    direction: "ltr",
+    save: vi.fn(),
+    restore: vi.fn(),
+    scale: vi.fn(),
+    translate: vi.fn(),
+    rotate: vi.fn(),
+    setTransform: vi.fn(),
+    resetTransform: vi.fn(),
+    beginPath: vi.fn(),
+    rect: vi.fn(),
+    clip: vi.fn(),
+    roundRect: vi.fn(),
+    moveTo: vi.fn(),
+    lineTo: vi.fn(),
+    arcTo: vi.fn(),
+    closePath: vi.fn(),
+    stroke: vi.fn(),
+    fill: vi.fn(),
+    fillRect: vi.fn(),
+    clearRect: vi.fn(),
+    strokeRect: vi.fn(),
+    fillText: vi.fn(),
+    strokeText: vi.fn(),
+    drawImage: vi.fn(),
+    measureText: vi.fn((text: string) => ({
+      width: text.length * 8,
+      fontBoundingBoxAscent: 13,
+      fontBoundingBoxDescent: 3,
+      actualBoundingBoxAscent: 12,
+      actualBoundingBoxDescent: 3,
+    })),
+  };
+  const origCreate = document.createElement.bind(document);
+  document.createElement = ((name: string) => {
+    const el = origCreate(name);
+    if (name.toLowerCase() === "canvas") {
+      Object.defineProperty(el, "getContext", {
+        configurable: true,
+        value: (kind: string) => (kind === "2d" ? ctx2d : null),
+      });
+    }
+    return el;
+  }) as typeof document.createElement;
+  return ctx2d;
 }
 
 afterEach(() => {
@@ -316,24 +380,28 @@ describe("CurlPageMotion", () => {
     f.driver.dispose();
   });
 
-  it.each(["ltr", "rtl"] as const)("uses warm origin for a reverse WebGL2 curl on cold backward turns in %s and restores origin on transfer", async progression => {
+  it.each(["ltr", "rtl"] as const)("uncurls cold backward target via transient 2D rasterizer in %s with strict bookRtl and keeps live origin underneath", async progression => {
     const f = fixture(1, false, progression);
+    const ctx2d = enableMock2dCanvas(f.document);
     await f.warm();
     f.driver.write(600);
     expect(f.canvas()).not.toBeNull();
     expect(f.leaf()).toBeNull();
-    expect(f.preview).toHaveBeenCalledExactlyOnceWith(0);
+    // Strict physical backward un-curl keeps live origin (800) underneath and never previews target (0).
+    expect(f.preview).not.toHaveBeenCalled();
+    expect(f.position()).toBe(800);
+    expect(ctx2d.fillRect).toHaveBeenCalled();
     const state = f.renderer.render.mock.calls.at(-1)![0];
-    expect(state.progress).toBeCloseTo(0.25);
-    // Reversed curl direction relative to forward turn: LTR peels left->right (normal.x < 0), RTL peels right->left (normal.x > 0).
-    expect(Math.sign(state.normal.x)).toBe(progression === "ltr" ? -1 : 1);
+    expect(state.progress).toBeCloseTo(0.75);
+    // Pure bookRtl normal — never flipped to !bookRtl.
+    expect(Math.sign(state.normal.x)).toBe(progression === "rtl" ? -1 : 1);
     expect(state.normal.y).toBeGreaterThan(0);
 
-    // Context loss mid-cold-backward restores origin before handing off to fallback.
+    // Context loss mid-cold-backward hands off cleanly to fallback leaf with live origin intact.
     f.canvas()!.dispatchEvent(f.event("webglcontextlost"));
     expect(f.canvas()).toBeNull();
     expect(f.leaf()).not.toBeNull();
-    expect(f.preview).toHaveBeenCalledWith(800);
+    expect(f.position()).toBe(800);
     expect(f.driver.read().position).toBe(600);
     f.driver.dispose();
   });
@@ -1258,10 +1326,10 @@ describe("CurlPageMotion", () => {
 
   it.each([
     { direction: 1 as const, progression: "ltr" as const, expectedNormalX: 1 },
-    { direction: -1 as const, progression: "ltr" as const, expectedNormalX: -1 },
+    { direction: -1 as const, progression: "ltr" as const, expectedNormalX: 1 },
     { direction: 1 as const, progression: "rtl" as const, expectedNormalX: -1 },
-    { direction: -1 as const, progression: "rtl" as const, expectedNormalX: 1 },
-  ])("drives ChapterSeam WebGL2 3D curl on direction=$direction progression=$progression with tap pacing, expedite, and clean release", async ({ direction, progression, expectedNormalX }) => {
+    { direction: -1 as const, progression: "rtl" as const, expectedNormalX: -1 },
+  ])("drives ChapterSeam WebGL2 3D curl on direction=$direction progression=$progression with strict bookRtl un-curl, tap pacing, expedite, and clean release", async ({ direction, progression, expectedNormalX }) => {
     const f = fixture(1, false, progression);
     await f.warm();
     const sheet = f.driver.takeChapterSeamSheet();
@@ -1286,14 +1354,17 @@ describe("CurlPageMotion", () => {
 
     expect(seam.usesWebGLCurl).toBe(true);
     expect(f.canvas()).not.toBeNull();
-    expect(f.iframe.style.visibility).toBe("hidden");
-    expect(neighbor.style.zIndex).toBe("1");
+    const earlier = direction === 1 ? f.iframe : neighbor;
+    const later = direction === 1 ? neighbor : f.iframe;
+    expect(earlier.style.visibility).toBe("hidden");
+    expect(later.style.visibility).toBe("visible");
+    expect(later.style.zIndex).toBe("1");
 
-    // Drag tracks progress directly.
+    // Drag tracks curlP = position / width (0 -> 0.4 forward, 1 -> 0.6 backward).
     const ticket = seam.beginDrag(direction)!;
     seam.drag(ticket, direction === 1 ? -320 : 320);
     const dragState = f.renderer.render.mock.calls.at(-1)![0];
-    expect(dragState.progress).toBeCloseTo(0.4);
+    expect(dragState.progress).toBeCloseTo(direction === 1 ? 0.4 : 0.6);
     expect(Math.sign(dragState.normal.x)).toBe(expectedNormalX);
 
     // Return back to origin, then run a tap turn from rest and verify S-curve pacing + expedite.
@@ -1306,8 +1377,13 @@ describe("CurlPageMotion", () => {
     expect(seam.turn(1, direction)).toBe("moving");
     await vi.advanceTimersByTimeAsync(64);
     const earlyTap = f.renderer.render.mock.calls.at(-1)![0];
-    expect(earlyTap.progress).toBeGreaterThan(0.03);
-    expect(earlyTap.progress).toBeLessThan(0.25);
+    if (direction === 1) {
+      expect(earlyTap.progress).toBeGreaterThan(0.03);
+      expect(earlyTap.progress).toBeLessThan(0.25);
+    } else {
+      expect(earlyTap.progress).toBeGreaterThan(0.75);
+      expect(earlyTap.progress).toBeLessThan(0.97);
+    }
     expect(Math.sign(earlyTap.normal.x)).toBe(expectedNormalX);
     expect(earlyTap.normal.y).toBeGreaterThan(0);
 
@@ -1318,10 +1394,11 @@ describe("CurlPageMotion", () => {
     await vi.advanceTimersByTimeAsync(80);
     expect(onSettled).toHaveBeenCalledExactlyOnceWith(true);
 
-    // Disposing restores outgoing visibility, removes canvas, and returns snapshot to CurlPageMotion.
+    // Disposing restores both screens' visibility, removes canvas, and returns snapshot to CurlPageMotion.
     seam.dispose();
     expect(f.canvas()).toBeNull();
-    expect(f.iframe.style.visibility).toBe("");
+    expect(earlier.style.visibility).toBe("");
+    expect(later.style.visibility).toBe("");
     // Returning to normal intra-chapter curl works again because driver was not disposed.
     f.driver.write(1000);
     expect(f.canvas()).not.toBeNull();
@@ -1398,6 +1475,418 @@ describe("CurlPageMotion", () => {
     expect(turn.overlayActive).toBe(false);
     expect(f.canvas()).toBeNull();
     expect(f.renderer.dispose).toHaveBeenCalledOnce();
+    idleGate.cancel();
+  });
+
+  it("mounts full-bleed onto .app[data-mobile-reader='true'] at z-index 30 covering the top safe-area band, while non-mobile and fixed-layout letterbox stay on iframe.parentElement", async () => {
+    const f = fixture();
+    const ctx2d = enableMock2dCanvas(f.document);
+    const app = f.document.createElement("div");
+    app.className = "app";
+    app.setAttribute("data-mobile-reader", "true");
+    const main = f.document.querySelector("main.reader")!;
+    main.parentElement!.insertBefore(app, main);
+    app.appendChild(main);
+
+    const view = f.document.defaultView as { innerWidth: number; innerHeight: number; devicePixelRatio: number };
+    view.innerWidth = 384;
+    view.innerHeight = 832;
+    f.rect.left = 0;
+    f.rect.top = 34;
+    f.rect.width = 384;
+    f.rect.height = 798;
+
+    await f.warm();
+    expect(f.snapshotProvider).toHaveBeenCalledTimes(1);
+    expect(f.snapshotProvider.mock.calls[0][0].rect).toEqual({
+      left: 0,
+      top: 0,
+      width: 384,
+      height: 832,
+      viewportWidth: 384,
+      viewportHeight: 832,
+    });
+
+    f.driver.write(1000);
+    const canvas = f.canvas()!;
+    expect(canvas).not.toBeNull();
+    expect(canvas.parentElement).toBe(app);
+    expect(canvas.style.position).toBe("fixed");
+    expect(canvas.style.left).toBe("0px");
+    expect(canvas.style.top).toBe("0px");
+    expect(canvas.style.width).toBe("384px");
+    expect(canvas.style.height).toBe("832px");
+    expect(canvas.style.zIndex).toBe("30");
+
+    // 2D fallback under full-bleed also clips at contentOffsetY = iframe.top (34px) on the 384x832 surface.
+    f.driver.settleTo(800);
+    ctx2d.rect.mockClear();
+    f.driver.write(600);
+    expect(f.canvas()?.parentElement).toBe(app);
+    expect(ctx2d.rect).toHaveBeenCalledWith(0, 34, 384, 798);
+    f.driver.settleTo(800);
+
+    // Non-mobile (without data-mobile-reader="true") stays on iframe.parentElement at z-index 5.
+    app.removeAttribute("data-mobile-reader");
+    f.driver.invalidateSnapshot();
+    await f.warm();
+    f.driver.write(1000);
+    expect(f.canvas()?.parentElement).toBe(main);
+    expect(f.canvas()?.style.position).toBe("absolute");
+    expect(f.canvas()?.style.zIndex).toBe("5");
+    f.driver.settleTo(800);
+
+    // Fixed-layout letterbox (narrower than viewport) stays on iframe.parentElement even when mobileReader is true.
+    app.setAttribute("data-mobile-reader", "true");
+    view.innerWidth = 900;
+    view.innerHeight = 1300;
+    f.rect.left = 150;
+    f.rect.top = 24;
+    f.rect.width = 600;
+    f.rect.height = 900;
+    f.driver.invalidateSnapshot();
+    await f.warm();
+    f.driver.write(1000);
+    expect(f.canvas()?.parentElement).toBe(main);
+    expect(f.canvas()?.style.position).toBe("absolute");
+    expect(f.canvas()?.style.zIndex).toBe("5");
+    f.driver.dispose();
+  });
+
+  it("zero-degrade 2D rasterizer curls rapid mid-settle Page N+1 and snapshotBlocked turns without falling back to hardcover flip", async () => {
+    // 1. Rapid mid-settle interruption crossing into un-warmed Page 2 -> Page 3.
+    const f = fixture();
+    const ctx2d = enableMock2dCanvas(f.document);
+    await f.warm();
+    expect(f.session.turn(1, 1).kind).toBe("moving");
+    // Advance deep into off-screen feather tail, interrupt, and push past Page 2 (1600) into Page 3 (2400).
+    await vi.advanceTimersByTimeAsync(240);
+    const held = f.driver.interrupt().sample.position;
+    expect(held).toBeGreaterThan(800);
+    expect(held).toBeLessThan(1600);
+    ctx2d.fillRect.mockClear();
+    f.driver.write(1760);
+    expect(f.leaf()).toBeNull();
+    expect(f.canvas()).not.toBeNull();
+    expect(ctx2d.fillRect).toHaveBeenCalled();
+    expect(f.preview).toHaveBeenLastCalledWith(2400);
+    expect(f.renderer.render.mock.calls.at(-1)![0].progress).toBeCloseTo(0.2);
+    f.driver.dispose();
+
+    // 2. snapshotBlocked: true blocks native PixelCopy, yet turning still 3D-curls via DOM->Canvas 2D.
+    const blocked = fixture(1, false, "ltr", { snapshotBlocked: true });
+    const blockedCtx = enableMock2dCanvas(blocked.document);
+    await blocked.warm();
+    expect(blocked.snapshotProvider).not.toHaveBeenCalled();
+    expect(blocked.session.turn(1, 1).kind).toBe("moving");
+    expect(blocked.snapshotProvider).not.toHaveBeenCalled();
+    expect(blockedCtx.fillRect).toHaveBeenCalled();
+    expect(blocked.canvas()).not.toBeNull();
+    expect(blocked.leaf()).toBeNull();
+    await vi.advanceTimersByTimeAsync(520);
+    expect(blocked.commit).toHaveBeenCalledExactlyOnceWith(2, { position: 1600 });
+    blocked.session.dispose();
+  });
+
+  it("prevents left-side thumb micro-roll at Page 0 from latching fallback and paces short left-side drag-release with C1 corner bloom", async () => {
+    const f = fixture();
+    f.driver.settleTo(0);
+    await f.warm();
+
+    // 1. Thumb micro-roll backward at Page 0 (position < 0) must NOT latch fallback.active.
+    f.driver.write(-0.5);
+    f.driver.write(-4);
+    expect(f.leaf()).toBeNull();
+    expect(f.cover()).toBeNull();
+
+    // Subsequent forward pull curls immediately via WebGL2 with zero hardcover fallback.
+    f.driver.setPointerHint(0.5, 0.5);
+    f.driver.write(144); // p_start = 0.18, leafFraction = 0.82
+    expect(f.leaf()).toBeNull();
+    expect(f.canvas()).not.toBeNull();
+    const dragFrame = f.renderer.render.mock.calls.at(-1)![0];
+    expect(dragFrame.progress).toBeCloseTo(0.18);
+
+    // 2. Touch drag-release (curve: "bezier") lifts a fast flick (durationMs=301 < 328, raw y1=1,y2=1 dump)
+    // to CURL_DRAG_MIN_MS * leafFraction (328ms) with CURL_DRAG_BEZIER and C1 pointer-to-arc blend.
+    const touchPlan = settlePlan(800 - 144, 9.0, 800);
+    expect(touchPlan.curve).toBe("bezier");
+    expect(touchPlan.durationMs).toBeGreaterThanOrEqual(160);
+    expect(touchPlan.durationMs).toBeLessThan(Math.round(CURL_DRAG_MIN_MS * 0.82));
+    const done = vi.fn();
+    f.renderer.render.mockClear();
+    f.driver.animateTo(800, touchPlan, done);
+
+    // Frame 0 (u = 0): exact continuity with horizontal mid-height drag pose.
+    const releaseFrame0 = f.renderer.render.mock.calls[0][0];
+    expect(releaseFrame0.progress).toBeCloseTo(dragFrame.progress, 4);
+    expect(releaseFrame0.normal.y).toBeCloseTo(dragFrame.normal.y, 4);
+
+    // Early/mid-release (~64ms, ~96ms, ~160ms): NOT dumped off-screen (>0.82) in 55ms, and blooms into diagonal corner peel.
+    await vi.advanceTimersByTimeAsync(64);
+    expect(done).not.toHaveBeenCalled();
+    const earlyRelease = f.renderer.render.mock.calls.at(-1)![0];
+    expect(earlyRelease.progress).toBeLessThan(0.75);
+
+    await vi.advanceTimersByTimeAsync(32);
+    expect(done).not.toHaveBeenCalled();
+    expect(f.canvas()).not.toBeNull();
+    const bloomPeak = f.renderer.render.mock.calls.at(-1)![0];
+    expect(Math.abs(bloomPeak.normal.y)).toBeGreaterThan(Math.abs(releaseFrame0.normal.y) + 0.15);
+    expect(Math.abs(bloomPeak.cone)).toBeGreaterThan(Math.abs(releaseFrame0.cone) + 0.05);
+
+    await vi.advanceTimersByTimeAsync(64);
+    expect(done).not.toHaveBeenCalled();
+    expect(f.canvas()).not.toBeNull();
+    const midRelease = f.renderer.render.mock.calls.at(-1)![0];
+    expect(midRelease.progress).toBeGreaterThan(bloomPeak.progress);
+    expect(midRelease.progress).toBeLessThan(0.98);
+    expect(Math.abs(midRelease.normal.y)).toBeGreaterThan(Math.abs(releaseFrame0.normal.y) * 2);
+
+    // Still animating past the raw 2D settlePlan duration (301ms) because duration is lifted to round(CURL_DRAG_MIN_MS * 0.82) = 328ms.
+    await vi.advanceTimersByTimeAsync(152);
+    expect(done).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(48);
+    expect(done).toHaveBeenCalledOnce();
+    expect(f.canvas()).toBeNull();
+
+    // 3. Direct mathematical verification of releaseCurlAnchorAndDelta continuity and upper/lower targets.
+    const aspect = 1.5;
+    const atZeroFwd = releaseCurlAnchorAndDelta(0.2, aspect, { anchor: 0.5, current: 0.6 }, true, 0, 0.8);
+    expect(atZeroFwd.anchor).toBeCloseTo(0.5);
+    expect(atZeroFwd.dy).toBeCloseTo(0.1 * aspect);
+
+    const atZeroBack = releaseCurlAnchorAndDelta(0.8, aspect, { anchor: 0.5, current: 0.6 }, false, 0, 0.8);
+    expect(atZeroBack.anchor).toBeCloseTo(0.5);
+    expect(atZeroBack.dy).toBeCloseTo(-0.1 * aspect);
+
+    const lowerBloom = releaseCurlAnchorAndDelta(0.5, aspect, { anchor: 0.5, current: 0.5 }, true, 0.45, 1);
+    const tapAtMid = tapCurlAnchorAndDelta(0.5, aspect);
+    expect(lowerBloom.anchor).toBeCloseTo(0.86);
+    expect(lowerBloom.dy).toBeCloseTo(tapAtMid.dy);
+
+    const upperBloom = releaseCurlAnchorAndDelta(0.5, aspect, { anchor: 0.25, current: 0.25 }, true, 0.45, 1);
+    expect(upperBloom.anchor).toBeCloseTo(0.14);
+    expect(upperBloom.dy).toBeCloseTo(-tapAtMid.dy);
+    f.driver.dispose();
+  });
+
+  it.each(["ltr", "rtl"] as const)("backward ChapterTurn resolves incoming curl sheet in startOverlayReveal and un-curls incoming over visible outgoing (%s)", async (progression) => {
+    const f = fixture(1, false, progression);
+    await f.warm();
+    const incomingSheet = f.driver.takeChapterSeamSheet();
+    expect(incomingSheet).not.toBeNull();
+
+    const reader = f.iframe.parentElement!;
+    const outgoing = f.document.createElement("iframe");
+    const incoming = f.iframe;
+    reader.appendChild(outgoing);
+    for (const el of [outgoing, incoming]) {
+      Object.defineProperty(el, "clientWidth", { configurable: true, value: 800 });
+    }
+    // Remove WAAPI animate on incoming to verify takeActiveCurlSheet resolves BEFORE the leaf.animate guard.
+    (incoming as unknown as { animate?: unknown }).animate = undefined;
+
+    let stageActiveFrame: "primary" | "secondary" = "primary";
+    let activeFrame: "primary" | "secondary" = "primary";
+    let activeIframe: HTMLIFrameElement = outgoing;
+    const takeActiveCurlSheet = vi.fn(() => incomingSheet);
+    const idleGate = new InteractionIdleGate();
+    const book = { spine: [] } as unknown as Book;
+    const turn = new ChapterTurn({
+      container: reader,
+      stage: {
+        get activeFrame() { return stageActiveFrame; },
+        currentPhase: { kind: "idle" },
+        setTurnPhase: vi.fn(),
+      } as never,
+      axis: progression === "rtl" ? -1 : 1,
+      progression,
+      touch: false,
+      get activeFrame() { return activeFrame; },
+      get activeIframe() { return activeIframe; },
+      surfaceBackground: "#fff",
+      takeActiveCurlSheet,
+      isRetainedOutgoing: (iframe, index) => iframe === outgoing && index === 1,
+      gate: idleGate,
+      holdKey: "turn",
+      ribbons: vi.fn(),
+    });
+
+    // Backward cold begin passes curlSheet: null so outgoing stays intact while incoming loads atEnd.
+    turn.begin(
+      { direction: -1, spineIndex: 0, book, explicitEpoch: 0, overlay: "curl", outgoingIframe: outgoing, outgoingSpineIndex: 1, curlSheet: null },
+      null,
+      false,
+    );
+    expect(takeActiveCurlSheet).not.toHaveBeenCalled();
+
+    turn.bind(book, 0, 0, 1);
+    activeFrame = "secondary";
+    activeIframe = incoming;
+    turn.reveal(1, 0);
+    stageActiveFrame = "secondary";
+    outgoing.style.setProperty("visibility", "hidden", "important");
+    outgoing.style.zIndex = "0";
+    incoming.style.removeProperty("visibility");
+    incoming.style.zIndex = "1";
+    turn.afterFrameReveal();
+
+    expect(takeActiveCurlSheet).toHaveBeenCalledOnce();
+    expect(turn.overlayActive).toBe(true);
+    expect(f.canvas()).not.toBeNull();
+    // screens = [incoming (Earlier), outgoing (Later)]: incoming is hidden, outgoing stays visible underneath.
+    expect(incoming.style.visibility).toBe("hidden");
+    expect(outgoing.style.visibility).toBe("visible");
+    expect(outgoing.style.zIndex).toBe("1");
+
+    // Un-curls from 1 -> 0 with strict bookRtl normal.
+    await vi.advanceTimersByTimeAsync(208);
+    const mid = f.renderer.render.mock.calls.at(-1)![0];
+    expect(mid.progress).toBeGreaterThan(0.2);
+    expect(mid.progress).toBeLessThan(0.75);
+    expect(Math.sign(mid.normal.x)).toBe(progression === "rtl" ? -1 : 1);
+
+    await vi.advanceTimersByTimeAsync(320);
+    expect(turn.overlayActive).toBe(false);
+    expect(f.canvas()).toBeNull();
+    expect(incoming.style.visibility).toBe("");
+    expect(incoming.style.zIndex).toBe("1");
+    expect(outgoing.style.visibility).toBe("hidden");
+    expect(outgoing.style.zIndex).toBe("0");
+    f.driver.dispose();
+    idleGate.cancel();
+  });
+
+  it("lazily initializes pageMotion in takeChapterSeamSheet and wires neighbor getCurlSource into backward paged chapter seams", async () => {
+    const f = fixture(1, false, "ltr");
+    const ctx2d = enableMock2dCanvas(f.document);
+    await f.warm();
+
+    // 1. getCurlSource returns viewer/progression/offset when viewer is present, else null.
+    expect(getCurlSource({ viewer: null, flowProgression: "ltr", readPagedScroll: () => 0 })).toBeNull();
+    const neighborViewer = f.document.createElement("epub-viewer");
+    f.document.body.appendChild(neighborViewer);
+    const source = getCurlSource({ viewer: neighborViewer, flowProgression: "rtl", readPagedScroll: () => 1600 });
+    expect(source).toEqual({ viewer: neighborViewer, progression: "rtl", offset: 1600 });
+
+    // 2. takeChapterSeamSheet calls ensurePageMotion() even when host.pageMotion was not yet initialized.
+    const ensurePageMotion = vi.fn(() => ({ driver: f.driver }) as never);
+    const lazySheet = takeChapterSeamSheet({ pageMotion: null, ensurePageMotion }, source!);
+    expect(ensurePageMotion).toHaveBeenCalledOnce();
+    expect(lazySheet).not.toBeNull();
+    expect(ctx2d.fillRect).toHaveBeenCalled();
+    lazySheet!.release();
+
+    // 3. Backward createPagedChapterSeamController passes neighborPaginator.getCurlSource() and reveals track before ChapterSeam.
+    const reader = f.iframe.parentElement!;
+    const neighborIframe = f.document.createElement("iframe");
+    neighborIframe.style.setProperty("visibility", "hidden", "important");
+    neighborIframe.style.zIndex = "0";
+    reader.appendChild(neighborIframe);
+    Object.defineProperty(f.iframe, "clientWidth", { configurable: true, value: 800 });
+
+    const takeSpy = vi.fn((src?: unknown) => f.driver.takeChapterSeamSheet(src as never));
+    const revealCalls: string[] = [];
+    const seamRef: { current: SeamSessionEntry | null } = { current: null };
+    const idleGate = new InteractionIdleGate();
+    const activeSlot = {
+      frame: "primary",
+      iframe: f.iframe,
+      paginator: {
+        currentPage: 0,
+        pageCount: 2,
+        pageMotionIdle: true,
+        pageMotionAvailable: true,
+        pageProgression: "ltr" as const,
+        takeChapterSeamSheet: takeSpy,
+      },
+      path: "1.xhtml",
+      spineIndex: 1,
+      state: { status: "ready", empty: false, pageCount: 2, currentPage: 0 },
+      ready: true,
+      generation: 1,
+      renderSettings: {},
+      restoreTicket: null,
+    };
+    const neighborSlot = {
+      frame: "secondary",
+      iframe: neighborIframe,
+      paginator: {
+        currentPage: 1,
+        pageCount: 2,
+        getCurlSource: () => source,
+      },
+      path: "0.xhtml",
+      spineIndex: 0,
+      state: { status: "ready", empty: false, pageCount: 2, currentPage: 1 },
+      ready: true,
+      generation: 1,
+      renderSettings: {},
+      restoreTicket: null,
+    };
+    const controller = createPagedChapterSeamController({
+      idleGate,
+      prewarmTaskKey: "prewarm",
+      seamHoldKey: "seam",
+      preloadSchedule: { direction: -1 } as never,
+      chapterTrack: {
+        beside: () => neighborSlot,
+        unpark: vi.fn(),
+        park: vi.fn(),
+        prepare: () => ({ slots: [neighborSlot, activeSlot], origin: 1 }),
+        reveal: (slots: Array<{ iframe: HTMLIFrameElement }>, current: { iframe: HTMLIFrameElement }) => {
+          revealCalls.push("reveal");
+          for (const s of slots) {
+            if (s === current) continue;
+            s.iframe.style.removeProperty("visibility");
+            s.iframe.style.zIndex = "1";
+          }
+        },
+        release: vi.fn(),
+        chain: () => [],
+      } as never,
+      joinsRef: { current: null },
+      seamRef,
+      trackRevealRef: { current: [] },
+      seamReplayRef: { current: null },
+      activeSlotRef: { current: activeSlot as never },
+      spareSlotsRef: { current: [neighborSlot as never] },
+      paginatorRef: { current: activeSlot.paginator as never },
+      spineIndexRef: { current: 1 },
+      inputPausedRef: { current: false },
+      preloadAllowedRef: { current: true },
+      presentationStandbyRef: { current: false },
+      latestRenderSettingsRef: { current: { seamlessChapterTurn: true } as never },
+      cachedSurfaceBgRef: { current: "#fff" },
+      motionInputIdRef: { current: 0 },
+      onPageStateRef: { current: vi.fn() },
+      onRequestChapterRef: { current: vi.fn() },
+      refreshRibbonsRef: { current: vi.fn() },
+      markRibbonMotion: vi.fn(),
+      syncVisualPaintDegraded: vi.fn(),
+      syncSnapshotBlocked: vi.fn(),
+      isActiveSlot: () => true,
+      resolvedTurnAnimation: () => "curl",
+      backgroundHeld: () => false,
+      approachingChapterEdge: () => true,
+      getLeafSlot: () => undefined,
+      getExternalSeam: () => undefined,
+    });
+
+    const seam = controller.startSeam(-1);
+    expect(seam).not.toBeNull();
+    expect(seam!.usesWebGLCurl).toBe(true);
+    expect(takeSpy).toHaveBeenCalledExactlyOnceWith(source);
+    expect(revealCalls).toEqual(["reveal"]);
+    // Because reveal ran BEFORE new ChapterSeam, Earlier (neighbor) stays hidden and Later (active) stays visible!
+    expect(neighborIframe.style.visibility).toBe("hidden");
+    expect(f.iframe.style.visibility).toBe("visible");
+    // On dispose (e.g. after promotion to neighbor), neighbor restores to visible ("") instead of pre-reveal "hidden"!
+    controller.abortSeam();
+    expect(neighborIframe.style.visibility).toBe("");
+    f.driver.dispose();
     idleGate.cancel();
   });
 });

@@ -1,0 +1,849 @@
+import { parseHTML } from "linkedom";
+import { describe, expect, it, vi } from "vitest";
+import { CurlGL } from "./curlGL";
+import { pixelSize, type CurlState } from "./curlGeometry";
+import { rasterizePageToCanvas } from "./pageCanvasSnapshot";
+
+interface RectSpec {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+function makeDomRect(r: RectSpec): DOMRect {
+  return {
+    left: r.left,
+    top: r.top,
+    right: r.left + r.width,
+    bottom: r.top + r.height,
+    width: r.width,
+    height: r.height,
+    x: r.left,
+    y: r.top,
+    toJSON: () => r,
+  };
+}
+
+function boundingOf(rects: readonly DOMRect[]): DOMRect {
+  if (rects.length === 0) return makeDomRect({ left: 0, top: 0, width: 0, height: 0 });
+  let left = rects[0].left;
+  let top = rects[0].top;
+  let right = rects[0].right;
+  let bottom = rects[0].bottom;
+  for (let i = 1; i < rects.length; i++) {
+    left = Math.min(left, rects[i].left);
+    top = Math.min(top, rects[i].top);
+    right = Math.max(right, rects[i].right);
+    bottom = Math.max(bottom, rects[i].bottom);
+  }
+  return makeDomRect({ left, top, width: right - left, height: bottom - top });
+}
+
+interface RecordedFillText {
+  text: string;
+  x: number;
+  y: number;
+  font: string;
+  fillStyle: string;
+  textAlign: string;
+  textBaseline: string;
+  rotated: boolean;
+  translate: [number, number] | null;
+}
+
+function createMock2dContext(options?: { ascent?: number; charWidth?: number }) {
+  const ascent = options?.ascent ?? 16;
+  const charWidth = options?.charWidth ?? 8;
+  const fillRects: Array<{ x: number; y: number; w: number; h: number; fillStyle: string; globalAlpha: number }> = [];
+  const fillTexts: RecordedFillText[] = [];
+  const clipRects: Array<{ x: number; y: number; w: number; h: number }> = [];
+  const drawImages: Array<{ source: unknown; args: number[]; filter: string }> = [];
+  const transforms: Array<{ sx: number; sy: number }> = [];
+
+  interface State {
+    translate: [number, number] | null;
+    rotated: boolean;
+    globalAlpha: number;
+    fillStyle: string;
+    filter: string;
+  }
+  const stack: State[] = [];
+  let current: State = { translate: null, rotated: false, globalAlpha: 1, fillStyle: "#000", filter: "none" };
+  let lastPathRect: { x: number; y: number; w: number; h: number } | null = null;
+
+  const ctx = {
+    font: "",
+    textAlign: "left",
+    textBaseline: "alphabetic",
+    strokeStyle: "#000",
+    lineWidth: 1,
+    letterSpacing: "0px",
+    wordSpacing: "0px",
+    get globalAlpha() {
+      return current.globalAlpha;
+    },
+    set globalAlpha(v: number) {
+      current.globalAlpha = v;
+    },
+    get fillStyle() {
+      return current.fillStyle;
+    },
+    set fillStyle(v: string) {
+      current.fillStyle = v;
+    },
+    get filter() {
+      return current.filter;
+    },
+    set filter(v: string) {
+      current.filter = v;
+    },
+    save: vi.fn(() => {
+      stack.push({
+        translate: current.translate ? [...current.translate] : null,
+        rotated: current.rotated,
+        globalAlpha: current.globalAlpha,
+        fillStyle: current.fillStyle,
+        filter: current.filter,
+      });
+    }),
+    restore: vi.fn(() => {
+      const prev = stack.pop();
+      if (prev) current = prev;
+    }),
+    setTransform: vi.fn((sx: number, _b: number, _c: number, sy: number) => {
+      transforms.push({ sx, sy });
+    }),
+    scale: vi.fn((sx: number, sy: number) => {
+      transforms.push({ sx, sy });
+    }),
+    translate: vi.fn((x: number, y: number) => {
+      current.translate = [x, y];
+    }),
+    rotate: vi.fn(() => {
+      current.rotated = true;
+    }),
+    beginPath: vi.fn(() => {
+      lastPathRect = null;
+    }),
+    closePath: vi.fn(),
+    moveTo: vi.fn(),
+    lineTo: vi.fn(),
+    quadraticCurveTo: vi.fn(),
+    rect: vi.fn((x: number, y: number, w: number, h: number) => {
+      lastPathRect = { x, y, w, h };
+    }),
+    clip: vi.fn(() => {
+      if (lastPathRect) clipRects.push(lastPathRect);
+    }),
+    fill: vi.fn(),
+    stroke: vi.fn(),
+    setLineDash: vi.fn(),
+    fillRect: vi.fn((x: number, y: number, w: number, h: number) => {
+      fillRects.push({ x, y, w, h, fillStyle: current.fillStyle, globalAlpha: current.globalAlpha });
+    }),
+    fillText: vi.fn((text: string, x: number, y: number) => {
+      fillTexts.push({
+        text,
+        x,
+        y,
+        font: ctx.font,
+        fillStyle: current.fillStyle,
+        textAlign: ctx.textAlign,
+        textBaseline: ctx.textBaseline,
+        rotated: current.rotated,
+        translate: current.translate ? [...current.translate] : null,
+      });
+    }),
+    drawImage: vi.fn((source: unknown, ...args: number[]) => {
+      drawImages.push({ source, args, filter: current.filter });
+    }),
+    measureText: vi.fn((text: string) => ({
+      width: text.length * charWidth,
+      fontBoundingBoxAscent: ascent,
+    })),
+  };
+
+  return { ctx, fillRects, fillTexts, clipRects, drawImages, transforms };
+}
+
+type RangeRectResolver = (node: Node, start: number, end: number) => RectSpec[];
+
+type StyleOverrides = Partial<CSSStyleDeclaration> & {
+  textOrientation?: string;
+  textCombineUpright?: string;
+};
+
+function setupDocument(
+  html: string,
+  options: {
+    rangeRects: RangeRectResolver;
+    styles?: Map<Element, StyleOverrides>;
+    defaultStyle?: StyleOverrides;
+  },
+) {
+  const { document } = parseHTML(html);
+  const baseStyle: StyleOverrides = {
+    display: "block",
+    visibility: "visible",
+    opacity: "1",
+    color: "#222222",
+    backgroundColor: "rgba(0, 0, 0, 0)",
+    fontStyle: "normal",
+    fontWeight: "400",
+    fontSize: "16px",
+    fontFamily: "serif",
+    whiteSpace: "normal",
+    writingMode: "horizontal-tb",
+    textAlign: "left",
+    textTransform: "none",
+    textDecorationLine: "none",
+    borderTopWidth: "0px",
+    borderRightWidth: "0px",
+    borderBottomWidth: "0px",
+    borderLeftWidth: "0px",
+    borderTopStyle: "none",
+    borderRightStyle: "none",
+    borderBottomStyle: "none",
+    borderLeftStyle: "none",
+    borderTopColor: "transparent",
+    borderRightColor: "transparent",
+    borderBottomColor: "transparent",
+    borderLeftColor: "transparent",
+    borderRadius: "0px",
+    paddingLeft: "0px",
+    paddingRight: "0px",
+    paddingTop: "0px",
+    paddingBottom: "0px",
+    ...options.defaultStyle,
+  };
+
+  Object.defineProperty(document, "defaultView", {
+    configurable: true,
+    value: {
+      getComputedStyle: (el: Element) => ({
+        ...baseStyle,
+        ...(options.styles?.get(el) ?? {}),
+      }),
+    },
+  });
+
+  document.createRange = (() => {
+    let target: Node | null = null;
+    let startOffset = 0;
+    let endOffset = 0;
+    const range = {
+      selectNodeContents(node: Node) {
+        target = node;
+        startOffset = 0;
+        endOffset = node.nodeType === 3 ? (node as Text).data.length : node.childNodes.length;
+      },
+      setStart(node: Node, offset: number) {
+        target = node;
+        startOffset = offset;
+      },
+      setEnd(node: Node, offset: number) {
+        target = node;
+        endOffset = offset;
+      },
+      getClientRects() {
+        if (!target) return [];
+        return options.rangeRects(target, startOffset, endOffset).map(makeDomRect);
+      },
+      getBoundingClientRect() {
+        if (!target) return makeDomRect({ left: 0, top: 0, width: 0, height: 0 });
+        return boundingOf(options.rangeRects(target, startOffset, endOffset).map(makeDomRect));
+      },
+    };
+    return range as unknown as Range;
+  }) as typeof document.createRange;
+
+  return document;
+}
+
+function makeMockCanvas(doc: Document, ctx: unknown): HTMLCanvasElement {
+  const canvas = doc.createElement("canvas");
+  Object.defineProperty(canvas, "getContext", {
+    configurable: true,
+    value: vi.fn((type: string) => (type === "2d" ? ctx : null)),
+  });
+  return canvas;
+}
+
+describe("rasterizePageToCanvas", () => {
+  it("computes LTR and RTL multi-column shiftX without ever mutating viewer.scrollLeft", () => {
+    // LTR: viewer sits on Page 1 (scrollLeft = 384). Page 0 is at [-384, 0], Page 2 is at [384, 768].
+    const ltrDoc = setupDocument(
+      '<html><body><div id="viewer"><p id="p0">PageZero</p><p id="p2">PageTwo</p></div></body></html>',
+      {
+        rangeRects: (node) => {
+          const text = (node as Text).data;
+          if (text === "PageZero") return [{ left: -360, top: 40, width: 80, height: 20 }];
+          if (text === "PageTwo") return [{ left: 408, top: 40, width: 80, height: 20 }];
+          return [];
+        },
+      },
+    );
+    const ltrViewer = ltrDoc.getElementById("viewer") as HTMLElement;
+    let ltrScroll = 384;
+    const ltrScrollSetter = vi.fn((v: number) => {
+      ltrScroll = v;
+    });
+    Object.defineProperty(ltrViewer, "scrollLeft", {
+      configurable: true,
+      get: () => ltrScroll,
+      set: ltrScrollSetter,
+    });
+
+    const mock0 = createMock2dContext({ ascent: 16 });
+    const canvas0 = makeMockCanvas(ltrDoc, mock0.ctx);
+    const out0 = rasterizePageToCanvas(
+      {
+        viewer: ltrViewer,
+        progression: "ltr",
+        targetOffset: 0,
+        surfaceWidth: 384,
+        surfaceHeight: 800,
+        contentOffsetX: 0,
+        contentOffsetY: 0,
+        contentWidth: 384,
+        contentHeight: 800,
+        dpr: 2,
+        paperColor: "#ffffff",
+      },
+      canvas0,
+    );
+    expect(out0).toBe(canvas0);
+    expect(ltrScrollSetter).not.toHaveBeenCalled();
+    expect(ltrViewer.scrollLeft).toBe(384);
+    expect(mock0.fillTexts).toHaveLength(1);
+    expect(mock0.fillTexts[0]).toMatchObject({ text: "PageZero", x: 24, y: 56 });
+
+    const mock2 = createMock2dContext({ ascent: 16 });
+    const canvas2 = makeMockCanvas(ltrDoc, mock2.ctx);
+    rasterizePageToCanvas(
+      {
+        viewer: ltrViewer,
+        progression: "ltr",
+        targetOffset: 768,
+        surfaceWidth: 384,
+        surfaceHeight: 800,
+        contentOffsetX: 0,
+        contentOffsetY: 0,
+        contentWidth: 384,
+        contentHeight: 800,
+        dpr: 2,
+        paperColor: "#ffffff",
+      },
+      canvas2,
+    );
+    expect(ltrScrollSetter).not.toHaveBeenCalled();
+    expect(mock2.fillTexts).toHaveLength(1);
+    expect(mock2.fillTexts[0]).toMatchObject({ text: "PageTwo", x: 24, y: 56 });
+
+    // RTL: viewer sits on Page 1 (scrollLeft = -384, logical = +384).
+    // Page 0 sits to the RIGHT at [+384, +768]; Page 2 sits to the LEFT at [-384, 0].
+    const rtlDoc = setupDocument(
+      '<html><body><div id="viewer"><p id="p0">RtlZero</p><p id="p2">RtlTwo</p></div></body></html>',
+      {
+        rangeRects: (node) => {
+          const text = (node as Text).data;
+          if (text === "RtlZero") return [{ left: 408, top: 60, width: 70, height: 20 }];
+          if (text === "RtlTwo") return [{ left: -360, top: 60, width: 70, height: 20 }];
+          return [];
+        },
+      },
+    );
+    const rtlViewer = rtlDoc.getElementById("viewer") as HTMLElement;
+    let rtlScroll = -384;
+    const rtlScrollSetter = vi.fn((v: number) => {
+      rtlScroll = v;
+    });
+    Object.defineProperty(rtlViewer, "scrollLeft", {
+      configurable: true,
+      get: () => rtlScroll,
+      set: rtlScrollSetter,
+    });
+
+    const mockRtl0 = createMock2dContext({ ascent: 15 });
+    rasterizePageToCanvas(
+      {
+        viewer: rtlViewer,
+        progression: "rtl",
+        targetOffset: 0,
+        surfaceWidth: 384,
+        surfaceHeight: 800,
+        contentOffsetX: 0,
+        contentOffsetY: 0,
+        contentWidth: 384,
+        contentHeight: 800,
+        dpr: 2,
+        paperColor: "#ffffff",
+      },
+      makeMockCanvas(rtlDoc, mockRtl0.ctx),
+    );
+    expect(rtlScrollSetter).not.toHaveBeenCalled();
+    expect(rtlViewer.scrollLeft).toBe(-384);
+    expect(mockRtl0.fillTexts).toHaveLength(1);
+    expect(mockRtl0.fillTexts[0]).toMatchObject({ text: "RtlZero", x: 24, y: 75 });
+
+    const mockRtl2 = createMock2dContext({ ascent: 15 });
+    rasterizePageToCanvas(
+      {
+        viewer: rtlViewer,
+        progression: "rtl",
+        targetOffset: 768,
+        surfaceWidth: 384,
+        surfaceHeight: 800,
+        contentOffsetX: 0,
+        contentOffsetY: 0,
+        contentWidth: 384,
+        contentHeight: 800,
+        dpr: 2,
+        paperColor: "#ffffff",
+      },
+      makeMockCanvas(rtlDoc, mockRtl2.ctx),
+    );
+    expect(rtlScrollSetter).not.toHaveBeenCalled();
+    expect(mockRtl2.fillTexts).toHaveLength(1);
+    expect(mockRtl2.fillTexts[0]).toMatchObject({ text: "RtlTwo", x: 24, y: 75 });
+  });
+
+  it("aligns full-bleed contentOffsetY (34px), paper fill, and content clip", () => {
+    const doc = setupDocument('<html><body><div id="viewer"><p>Hello Safe Area</p></div></body></html>', {
+      rangeRects: () => [{ left: 20, top: 10, width: 120, height: 20 }],
+    });
+    const viewer = doc.getElementById("viewer") as HTMLElement;
+    Object.defineProperty(viewer, "scrollLeft", { value: 0, writable: false });
+
+    const mock = createMock2dContext({ ascent: 16 });
+    const canvas = makeMockCanvas(doc, mock.ctx);
+    const result = rasterizePageToCanvas(
+      {
+        viewer,
+        progression: "ltr",
+        targetOffset: 0,
+        surfaceWidth: 384,
+        surfaceHeight: 832,
+        contentOffsetX: 0,
+        contentOffsetY: 34,
+        contentWidth: 384,
+        contentHeight: 798,
+        dpr: 2,
+        paperColor: "#f8f4ec",
+      },
+      canvas,
+    );
+
+    const expectedSize = pixelSize(384, 832, 2);
+    expect(result).toBe(canvas);
+    expect(canvas.width).toBe(expectedSize.width);
+    expect(canvas.height).toBe(expectedSize.height);
+    expect(mock.transforms[0]).toEqual({
+      sx: expectedSize.width / 384,
+      sy: expectedSize.height / 832,
+    });
+    expect(mock.fillRects[0]).toEqual({
+      x: 0,
+      y: 0,
+      w: 384,
+      h: 832,
+      fillStyle: "#f8f4ec",
+      globalAlpha: 1,
+    });
+    expect(mock.clipRects[0]).toEqual({ x: 0, y: 34, w: 384, h: 798 });
+    expect(mock.fillTexts).toHaveLength(1);
+    expect(mock.fillTexts[0]).toMatchObject({
+      text: "Hello Safe Area",
+      x: 20,
+      y: 34 + 10 + 16,
+      textBaseline: "alphabetic",
+    });
+  });
+
+  it("keeps 2-column spread lines separated even when Col 0 and Col 1 share identical top", () => {
+    const fullText = "Left column text Right column text";
+    const splitAt = "Left column text ".length; // 17
+    const col0Rect: RectSpec = { left: 20, top: 40, width: 150, height: 20 };
+    const col1Rect: RectSpec = { left: 210, top: 40, width: 150, height: 20 };
+
+    const doc = setupDocument(`<html><body><div id="viewer"><p>${fullText}</p></div></body></html>`, {
+      rangeRects: (_node, start, end) => {
+        const rects: RectSpec[] = [];
+        if (start < splitAt && end > 0) {
+          const sliceEnd = Math.min(end, splitAt);
+          const frac = (sliceEnd - start) / splitAt;
+          rects.push({ ...col0Rect, width: Math.max(1, col0Rect.width * frac) });
+        }
+        if (end > splitAt) {
+          const sliceStart = Math.max(start, splitAt);
+          const frac = (end - sliceStart) / (fullText.length - splitAt);
+          rects.push({ ...col1Rect, width: Math.max(1, col1Rect.width * frac) });
+        }
+        return rects;
+      },
+    });
+    const viewer = doc.getElementById("viewer") as HTMLElement;
+    Object.defineProperty(viewer, "scrollLeft", { value: 0, writable: false });
+
+    const mock = createMock2dContext({ ascent: 16 });
+    rasterizePageToCanvas(
+      {
+        viewer,
+        progression: "ltr",
+        targetOffset: 0,
+        surfaceWidth: 400,
+        surfaceHeight: 600,
+        contentOffsetX: 0,
+        contentOffsetY: 0,
+        contentWidth: 400,
+        contentHeight: 600,
+        dpr: 1,
+        paperColor: "#fff",
+      },
+      makeMockCanvas(doc, mock.ctx),
+    );
+
+    expect(mock.fillTexts.map((t) => ({ text: t.text, x: t.x, y: t.y }))).toEqual([
+      { text: "Left column text", x: 20, y: 56 },
+      { text: "Right column text", x: 210, y: 56 },
+    ]);
+
+    // Also verify RTL 2-column order (Col 0 at left=210, Col 1 at left=20, same top=40).
+    const rtlDoc = setupDocument(`<html><body><div id="viewer"><p>${fullText}</p></div></body></html>`, {
+      rangeRects: (_node, start, end) => {
+        const rects: RectSpec[] = [];
+        if (start < splitAt && end > 0) rects.push(col1Rect);
+        if (end > splitAt) rects.push(col0Rect);
+        return rects;
+      },
+    });
+    const rtlViewer = rtlDoc.getElementById("viewer") as HTMLElement;
+    Object.defineProperty(rtlViewer, "scrollLeft", { value: 0, writable: false });
+    const rtlMock = createMock2dContext({ ascent: 16 });
+    rasterizePageToCanvas(
+      {
+        viewer: rtlViewer,
+        progression: "rtl",
+        targetOffset: 0,
+        surfaceWidth: 400,
+        surfaceHeight: 600,
+        contentOffsetX: 0,
+        contentOffsetY: 0,
+        contentWidth: 400,
+        contentHeight: 600,
+        dpr: 1,
+        paperColor: "#fff",
+      },
+      makeMockCanvas(rtlDoc, rtlMock.ctx),
+    );
+    expect(rtlMock.fillTexts.map((t) => ({ text: t.text, x: t.x }))).toEqual([
+      { text: "Left column text", x: 210 },
+      { text: "Right column text", x: 20 },
+    ]);
+  });
+
+  it("renders vertical-rl graphemes with CJK bracket/ASCII rotation and corner punctuation nudge", () => {
+    const sample = "「漢A。」";
+    const doc = setupDocument(`<html><body><div id="viewer"><p id="v">${sample}</p></div></body></html>`, {
+      rangeRects: (_node, start, end) => {
+        if (end - start === 1) {
+          return [{ left: 300, top: 20 + start * 20, width: 20, height: 20 }];
+        }
+        return [{ left: 300, top: 20, width: 20, height: sample.length * 20 }];
+      },
+      defaultStyle: { writingMode: "vertical-rl", textOrientation: "mixed" },
+    });
+    const viewer = doc.getElementById("viewer") as HTMLElement;
+    Object.defineProperty(viewer, "scrollLeft", { value: 0, writable: false });
+
+    const mock = createMock2dContext();
+    rasterizePageToCanvas(
+      {
+        viewer,
+        progression: "rtl",
+        targetOffset: 0,
+        surfaceWidth: 384,
+        surfaceHeight: 600,
+        contentOffsetX: 0,
+        contentOffsetY: 0,
+        contentWidth: 384,
+        contentHeight: 600,
+        dpr: 1,
+        paperColor: "#fff",
+      },
+      makeMockCanvas(doc, mock.ctx),
+    );
+
+    expect(mock.fillTexts.map((t) => t.text)).toEqual(["「", "漢", "A", "。", "」"]);
+    // Brackets and ASCII rotate +90deg CW around grapheme center.
+    expect(mock.fillTexts[0].rotated).toBe(true);
+    expect(mock.fillTexts[0].translate).toEqual([310, 30]);
+    expect(mock.fillTexts[1].rotated).toBe(false);
+    expect(mock.fillTexts[1].x).toBe(310);
+    expect(mock.fillTexts[1].y).toBe(50);
+    expect(mock.fillTexts[2].rotated).toBe(true);
+    // Corner punctuation `。` is nudged by (+0.28*w, -0.28*h) in vertical-rl.
+    expect(mock.fillTexts[3].rotated).toBe(false);
+    expect(mock.fillTexts[3].x).toBeCloseTo(310 + 0.28 * 20);
+    expect(mock.fillTexts[3].y).toBeCloseTo(90 - 0.28 * 20);
+    expect(mock.fillTexts[4].rotated).toBe(true);
+  });
+
+  it("returns a paper-filled canvas for blank pages and null when 2D context is unavailable (LinkeDOM)", () => {
+    const doc = setupDocument('<html><body><div id="viewer"></div></body></html>', {
+      rangeRects: () => [],
+    });
+    const viewer = doc.getElementById("viewer") as HTMLElement;
+    Object.defineProperty(viewer, "scrollLeft", { value: 0, writable: false });
+
+    const mock = createMock2dContext();
+    const blankCanvas = makeMockCanvas(doc, mock.ctx);
+    const out = rasterizePageToCanvas(
+      {
+        viewer,
+        progression: "ltr",
+        targetOffset: 0,
+        surfaceWidth: 384,
+        surfaceHeight: 800,
+        contentOffsetX: 0,
+        contentOffsetY: 0,
+        contentWidth: 384,
+        contentHeight: 800,
+        dpr: 2,
+        paperColor: "#141414",
+      },
+      blankCanvas,
+    );
+    expect(out).toBe(blankCanvas);
+    expect(mock.fillRects).toEqual([
+      { x: 0, y: 0, w: 384, h: 800, fillStyle: "#141414", globalAlpha: 1 },
+    ]);
+    expect(mock.fillTexts).toHaveLength(0);
+
+    // LinkeDOM canvas has no 2D context -> must return null cleanly (both explicit and default canvas).
+    const headlessCanvas = makeMockCanvas(doc, null);
+    expect(
+      rasterizePageToCanvas(
+        {
+          viewer,
+          progression: "ltr",
+          targetOffset: 0,
+          surfaceWidth: 384,
+          surfaceHeight: 800,
+          contentOffsetX: 0,
+          contentOffsetY: 0,
+          contentWidth: 384,
+          contentHeight: 800,
+          dpr: 2,
+          paperColor: "#141414",
+        },
+        headlessCanvas,
+      ),
+    ).toBeNull();
+    expect(
+      rasterizePageToCanvas({
+        viewer,
+        progression: "ltr",
+        targetOffset: 0,
+        surfaceWidth: 384,
+        surfaceHeight: 800,
+        contentOffsetX: 0,
+        contentOffsetY: 0,
+        contentWidth: 384,
+        contentHeight: 800,
+        dpr: 2,
+        paperColor: "#141414",
+      }),
+    ).toBeNull();
+  });
+
+  it("skips temporary reader overlays and mirrors .reader-visual-dim-overlay", () => {
+    const outer = parseHTML(
+      '<html><body><div class="reader"><div class="reader-turn-surface"><iframe></iframe></div><div class="reader-visual-overlay-host"><div class="reader-visual-dim-overlay" style="display:block;background-color:#000;opacity:0.25"></div></div></div></body></html>',
+    );
+    const iframe = outer.document.querySelector("iframe") as HTMLIFrameElement;
+
+    const innerDoc = setupDocument(
+      '<html><body><div id="viewer"><p id="real">Visible</p><div data-reader-flip-layer="1">FlipSkip</div><div aria-hidden="true" inert>InertSkip</div></div></body></html>',
+      {
+        rangeRects: (node) => {
+          const text = (node as Text).data;
+          return text === "Visible" ? [{ left: 10, top: 20, width: 60, height: 20 }] : [{ left: 10, top: 50, width: 60, height: 20 }];
+        },
+      },
+    );
+    const viewer = innerDoc.getElementById("viewer") as HTMLElement;
+    Object.defineProperty(viewer, "scrollLeft", { value: 0, writable: false });
+
+    const mock = createMock2dContext({ ascent: 16 });
+    rasterizePageToCanvas(
+      {
+        viewer,
+        iframe,
+        progression: "ltr",
+        targetOffset: 0,
+        surfaceWidth: 384,
+        surfaceHeight: 832,
+        contentOffsetX: 0,
+        contentOffsetY: 34,
+        contentWidth: 384,
+        contentHeight: 798,
+        dpr: 1,
+        paperColor: "#ffffff",
+      },
+      makeMockCanvas(outer.document, mock.ctx),
+    );
+
+    expect(mock.fillTexts.map((t) => t.text)).toEqual(["Visible"]);
+    // Last fillRect is the dim overlay covering the iframe content rect.
+    expect(mock.fillRects.at(-1)).toEqual({
+      x: 0,
+      y: 34,
+      w: 384,
+      h: 798,
+      fillStyle: "#000",
+      globalAlpha: 0.25,
+    });
+  });
+});
+
+describe("CurlGL.setTransientPageTexture", () => {
+  function createTestRenderer() {
+    let nextId = 0;
+    let lost = false;
+    let glError = 0;
+    let throwOnUpload = false;
+    const deleted: Array<{ id: number }> = [];
+    const gl = {
+      TEXTURE_2D: 0x0de1,
+      TEXTURE_MIN_FILTER: 0x2801,
+      TEXTURE_MAG_FILTER: 0x2800,
+      TEXTURE_WRAP_S: 0x2802,
+      TEXTURE_WRAP_T: 0x2803,
+      LINEAR: 0x2601,
+      CLAMP_TO_EDGE: 0x812f,
+      RGBA8: 0x8058,
+      RGBA: 0x1908,
+      UNSIGNED_BYTE: 0x1401,
+      NO_ERROR: 0,
+      OUT_OF_MEMORY: 0x0505,
+      viewport: vi.fn(),
+      isContextLost: vi.fn(() => lost),
+      useProgram: vi.fn(),
+      createTexture: vi.fn(() => ({ id: ++nextId })),
+      bindTexture: vi.fn(),
+      deleteTexture: vi.fn((tex: { id: number }) => {
+        deleted.push(tex);
+      }),
+      texParameteri: vi.fn(),
+      texImage2D: vi.fn(() => {
+        if (throwOnUpload) throw new Error("SecurityError: tainted canvas");
+      }),
+      getError: vi.fn(() => glError),
+    };
+    const renderer = new (class extends CurlGL {
+      render = vi.fn((_state: CurlState) => {});
+    })({ getContext: () => gl } as unknown as HTMLCanvasElement);
+
+    return {
+      gl,
+      renderer,
+      deleted,
+      setLost: (v: boolean) => {
+        lost = v;
+      },
+      setError: (e: number) => {
+        glError = e;
+      },
+      setThrowOnUpload: (v: boolean) => {
+        throwOnUpload = v;
+      },
+    };
+  }
+
+  it("uploads into a dedicated transient slot without evicting any of the 12 LRU textures and frees on clear/dispose", () => {
+    const { gl, renderer, deleted } = createTestRenderer();
+    const fakePage = {} as HTMLCanvasElement;
+
+    // Fill all 12 native PixelCopy LRU slots.
+    for (let i = 0; i < 12; i++) {
+      expect(renderer.setPageTexture(fakePage, `page-${i}`)).toBe(true);
+    }
+    expect(gl.createTexture).toHaveBeenCalledTimes(12);
+    expect(gl.deleteTexture).not.toHaveBeenCalled();
+
+    // First transient upload allocates 1 dedicated texture (id = 13) without evicting any LRU entry.
+    const transient1 = { kind: "t1" } as unknown as HTMLCanvasElement;
+    expect(renderer.setTransientPageTexture(transient1)).toBe(true);
+    expect(gl.createTexture).toHaveBeenCalledTimes(13);
+    expect(gl.deleteTexture).not.toHaveBeenCalled();
+    expect(gl.texImage2D).toHaveBeenLastCalledWith(
+      gl.TEXTURE_2D,
+      0,
+      gl.RGBA8,
+      gl.RGBA,
+      gl.UNSIGNED_BYTE,
+      transient1,
+    );
+
+    // Second transient upload reuses the SAME transient texture handle.
+    const transient2 = { kind: "t2" } as unknown as HTMLCanvasElement;
+    expect(renderer.setTransientPageTexture(transient2)).toBe(true);
+    expect(gl.createTexture).toHaveBeenCalledTimes(13);
+    expect(gl.deleteTexture).not.toHaveBeenCalled();
+
+    // Every single one of the 12 LRU entries is still resident and bindable.
+    for (let i = 0; i < 12; i++) {
+      expect(renderer.usePageTexture(`page-${i}`)).toBe(true);
+    }
+
+    // clearPageTextures frees all 12 LRU textures + the 1 transient texture.
+    renderer.clearPageTextures();
+    expect(deleted.map((t) => t.id)).toContain(13);
+    expect(deleted).toHaveLength(13);
+    // Calling clearPageTextures again is a no-op (no double-delete).
+    renderer.clearPageTextures();
+    expect(deleted).toHaveLength(13);
+
+    // Re-uploading after clear creates a fresh transient texture, which dispose() frees.
+    expect(renderer.setTransientPageTexture(transient1)).toBe(true);
+    expect(gl.createTexture).toHaveBeenCalledTimes(14);
+    renderer.dispose();
+    expect(deleted.map((t) => t.id)).toContain(14);
+    expect(deleted).toHaveLength(14);
+    renderer.dispose();
+    expect(deleted).toHaveLength(14);
+  });
+
+  it("cleans up transientTexture and returns false on GL error, context loss, or upload throw", () => {
+    const { gl, renderer, deleted, setError, setLost, setThrowOnUpload } = createTestRenderer();
+    const fakePage = {} as HTMLCanvasElement;
+
+    // Context lost upfront -> returns false without creating texture.
+    setLost(true);
+    expect(renderer.setTransientPageTexture(fakePage)).toBe(false);
+    expect(gl.createTexture).not.toHaveBeenCalled();
+    setLost(false);
+
+    // GL error during upload -> deletes transient texture, resets to null, returns false.
+    setError(gl.OUT_OF_MEMORY);
+    expect(renderer.setTransientPageTexture(fakePage)).toBe(false);
+    expect(deleted.map((t) => t.id)).toEqual([1]);
+    setError(gl.NO_ERROR);
+
+    // Next upload after failure lazily creates a fresh texture and succeeds.
+    expect(renderer.setTransientPageTexture(fakePage)).toBe(true);
+    expect(gl.createTexture).toHaveBeenCalledTimes(2);
+
+    // Throw during texImage2D (e.g. tainted canvas) -> deletes transient texture and returns false without throwing.
+    setThrowOnUpload(true);
+    expect(renderer.setTransientPageTexture(fakePage)).toBe(false);
+    expect(deleted.map((t) => t.id)).toEqual([1, 2]);
+    setThrowOnUpload(false);
+
+    // Dispose after failed upload does not double-delete.
+    renderer.dispose();
+    expect(deleted).toHaveLength(2);
+  });
+});

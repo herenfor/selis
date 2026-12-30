@@ -191,6 +191,12 @@ export function usePagedImperativeHandle(opts: UsePagedImperativeHandleOptions):
         if (promoted) slot.iframe.style.setProperty("visibility", "visible", "important");
         return promoted;
       },
+      takeCurlSheet(source) {
+        return opts.paginatorRef.current?.takeChapterSeamSheet?.(source) ?? null;
+      },
+      getCurlSource() {
+        return opts.paginatorRef.current?.getCurlSource?.() ?? null;
+      },
       spreadLeafLayout() {
         const p = opts.paginatorRef.current;
         if (!p || p.isMeasuredForViewport?.() === false) return "pending";

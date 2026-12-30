@@ -15,6 +15,7 @@ import type { Direction as MotionDirection } from "./pageMotion";
 import { TransformPageMotion, type MotionCompanion, type PageMotionSurfaceDriver } from "./transformPageMotion";
 import type { MotionWindowIdleLease } from "./motionWindowIdleLease";
 import type { ChapterSeamCurlSheet } from "./curlPageMotion";
+import type { CurlPageSource } from "./readerViewportSnapshot";
 import { visibleSnapColumnSampleX } from "./nativeSnapPosition";
 import type { PagedStepPlan, SnapPosition } from "./nativeSnapPosition";
 import type { FootnoteInfo } from "./footnotes";
@@ -111,6 +112,7 @@ import {
   disposePageMotion,
   endMotionContact,
   endNativeSnapGesture,
+  getCurlSource,
   haltPageMotion,
   handleNativeSnapScroll,
   isPageMotionAvailable,
@@ -954,8 +956,12 @@ export class ChapterPaginator {
     this.pageMotion?.driver.invalidateSnapshot?.();
   }
 
-  takeChapterSeamSheet(): ChapterSeamCurlSheet | null {
-    return takeChapterSeamSheet(this as unknown as NativeSnapAndMotionHost);
+  getCurlSource(): CurlPageSource | null {
+    return getCurlSource(this as unknown as NativeSnapAndMotionHost);
+  }
+
+  takeChapterSeamSheet(source?: CurlPageSource): ChapterSeamCurlSheet | null {
+    return takeChapterSeamSheet(this as unknown as NativeSnapAndMotionHost, source);
   }
 
   motionRelease(ticket: number, direction: -1 | 0 | 1, velocity: number | null): boolean {

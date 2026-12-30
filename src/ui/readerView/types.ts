@@ -27,6 +27,8 @@ import {
 } from "../../render/readerTheme";
 import type { SpreadLeafSlot } from "../../render/pagedSpread";
 import type { ExtendSelectionPageResult } from "../../render/crossPageSelection";
+import type { ChapterSeamCurlSheet } from "../../render/curlPageMotion";
+import type { CurlPageSource } from "../../render/readerViewportSnapshot";
 import type { InteractionIdleGate } from "../../features/reader-runtime/interactionIdleGate";
 import type { AdoptedNavigationCommand, ChapterNavigationCommand } from "../../features/reader-navigation/navigationCommand";
 import type { VisibleScreenTarget } from "../../features/reader-runtime/visibleSpreadToc";
@@ -120,6 +122,10 @@ export interface ReaderHandle {
   revealTrack?(spineIndices: number[] | null): void;
   /** 外层轨道停在本层的某一章：立即把它接为当前章（不重排、不移动）。 */
   landTrack?(spineIndex: number): boolean;
+  /** Acquire a WebGL2 curl sheet for cross-layer chapter seams (outgoing forward or incoming backward source). */
+  takeCurlSheet?(source?: CurlPageSource): ChapterSeamCurlSheet | null;
+  /** Expose the active paginator's viewer/progression/offset for backward cross-layer curl rasterization. */
+  getCurlSource?(): CurlPageSource | null;
   /** 当前锚点元素的一行文本（书签列表展示用） */
   getAnchorText(): string | null;
   /**
