@@ -1,5 +1,6 @@
 import { holdInteractionBusy } from "../platform/cloudSyncActivity";
-import { createFlipSurface, flipFrames } from "./bookFlipSurface";
+import { createFullBleedFlipSurface, FlipViewportCapture } from "./bookFlipFullBleed";
+import { createFlipSurface, flipFrames, resolveFlipPlan, type FlipSurface } from "./bookFlipSurface";
 import { expediteChapterHandoff } from "./chapterHandoffMotion";
 import { readSnapPosition } from "./nativeSnapPosition";
 import type { InterruptResult, MotionSample, SettlePlan } from "./pageMotion";
@@ -8,10 +9,16 @@ import type { MotionCompanion, PageMotionSurfaceDriver } from "./transformPageMo
 
 export interface BookFlipPageMotionOptions extends PageOverlayOptions {
   readonly columnsPerScreen: number;
+  readonly iframe?: HTMLIFrameElement;
+  readonly layoutKey?: () => string;
+  readonly sourceId?: () => number;
+  readonly paintRevision?: () => number;
+  readonly snapshotBlocked?: boolean;
+  readonly hasPhotoBackground?: boolean;
 }
 
 interface Turn {
-  surface: ReturnType<typeof createFlipSurface>;
+  surface: FlipSurface;
   origin: number;
   target: number;
   held: number;
@@ -25,11 +32,14 @@ function progress(turn: Turn, position: number) {
  * underlying sheet, not necessarily the destination of this turn. */
 export class BookFlipPageMotion implements PageMotionSurfaceDriver {
   readonly windowScroll = null;
+  private readonly capture?: FlipViewportCapture;
+  private hasPhotoBackground: boolean;
   private turn: Turn | null = null;
   private running: Animation[] = [];
   private releaseBusy: (() => void) | null = null;
   private disposed = false;
   private expedited = false;
+  private dragged = false;
 
   private setRunning(next: Animation[]): void {
     this.running = next;
@@ -41,13 +51,37 @@ export class BookFlipPageMotion implements PageMotionSurfaceDriver {
     }
   }
 
-  constructor(private readonly options: BookFlipPageMotionOptions) {}
+  constructor(private readonly options: BookFlipPageMotionOptions) {
+    this.hasPhotoBackground = Boolean(options.hasPhotoBackground);
+    if (options.iframe) {
+      this.capture = new FlipViewportCapture({
+        iframe: options.iframe,
+        viewer: options.viewer,
+        offsets: options.offsets,
+        progression: options.progression,
+        read: options.read,
+        layoutKey: options.layoutKey,
+        sourceId: options.sourceId,
+        paintRevision: options.paintRevision,
+        snapshotBlocked: options.snapshotBlocked,
+        hasPhotoBackground: this.hasPhotoBackground,
+      });
+    }
+  }
 
   static supported(viewer: HTMLElement | null | undefined): boolean {
     return typeof viewer?.animate === "function";
   }
 
   get active(): boolean { return this.turn !== null; }
+
+  invalidateSnapshot(): void { this.capture?.invalidate(); }
+  setSnapshotBlocked(blocked: boolean): void { this.capture?.setBlocked(blocked); }
+  setHasPhotoBackground(active: boolean): void {
+    this.hasPhotoBackground = Boolean(active);
+    this.capture?.setHasPhotoBackground(this.hasPhotoBackground);
+  }
+  setMotionContact(active: boolean): void { this.capture?.setContact(active); }
 
   read(): MotionSample {
     const turn = this.turn;
@@ -85,9 +119,31 @@ export class BookFlipPageMotion implements PageMotionSurfaceDriver {
     const origin = offsets[index];
     const target = offsets[index + Math.sign(destination - origin)];
     if (target == null || target === origin) return null;
-    const surface = this.turn?.surface ?? createFlipSurface(this.options, columnsPerScreen >= 2);
+    this.capture?.pause();
+    const spread = columnsPerScreen >= 2;
+    let surface = this.turn?.surface ?? null;
+    if (!surface) {
+      const fullBleed = createFullBleedFlipSurface(
+        { ...this.options, hasPhotoBackground: this.hasPhotoBackground },
+        spread,
+      );
+      if (fullBleed) {
+        try {
+          fullBleed.align(origin, target);
+          surface = fullBleed;
+        } catch {
+          fullBleed.remove();
+          surface = null;
+        }
+      }
+      if (!surface) {
+        surface = createFlipSurface(this.options, spread);
+        surface.align(origin, target);
+      }
+    } else {
+      surface.align(origin, target);
+    }
     const turn = this.turn = { surface, origin, target, held: origin };
-    surface.align(origin, target);
     this.hold(turn, origin);
     return turn;
   }
@@ -106,6 +162,7 @@ export class BookFlipPageMotion implements PageMotionSurfaceDriver {
     try {
       let turn = this.turn ?? this.begin(this.options.read(), position);
       if (!turn) return;
+      this.dragged = true;
       let seam = this.crossing(turn, position);
       while (seam !== null) {
         const next = this.begin(seam, position);
@@ -152,7 +209,16 @@ export class BookFlipPageMotion implements PageMotionSurfaceDriver {
       }
     };
     if (distance < 0.5) return landed();
-    const { samples, timing } = flipFrames(turn.held, end, { ...plan, durationMs });
+    const span = Math.max(1, Math.abs(turn.target - turn.origin));
+    const flipPlan = resolveFlipPlan(
+      { ...plan, durationMs },
+      {
+        tapFromRest: !this.dragged && seam === null && Math.abs(turn.held - turn.origin) <= 0.5,
+        spread: this.options.columnsPerScreen >= 2,
+        leafFraction: distance / span,
+      },
+    );
+    const { samples, timing } = flipFrames(turn.held, end, flipPlan);
     const animations: Animation[] = [];
     this.setRunning(animations);
     for (const track of turn.surface.tracks) {
@@ -198,14 +264,18 @@ export class BookFlipPageMotion implements PageMotionSurfaceDriver {
     if (this.disposed) return;
     this.cancel();
     this.expedited = false;
+    this.dragged = false;
     this.turn?.surface.remove();
     this.turn = null;
     this.options.writeRest(position);
+    this.capture?.settled();
   }
 
   dispose(): void {
     if (this.turn) this.settleTo(this.turn.origin);
+    this.capture?.dispose();
     this.setRunning([]);
+    this.dragged = false;
     this.disposed = true;
   }
 }

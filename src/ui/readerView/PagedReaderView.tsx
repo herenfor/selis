@@ -336,6 +336,11 @@ export const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
       get activeFrame() { return activeSlotRef.current?.frame as LiveReaderFrame | undefined; },
       get activeIframe() { return activeSlotRef.current?.iframe ?? null; },
       get surfaceBackground() { return visualPaint.cachedSurfaceBgRef.current; },
+      get hasPhotoBackground() { return hasPhotoBackgroundRef.current; },
+      get effectiveColumns() {
+        const st = activeSlotRef.current?.state;
+        return st?.status === "ready" ? st.effectiveColumns : undefined;
+      },
       takeActiveCurlSheet: () => activeSlotRef.current?.paginator?.takeChapterSeamSheet?.() ?? null,
       getActiveCurlSource: () => activeSlotRef.current?.paginator?.getCurlSource?.() ?? null,
       isRetainedOutgoing: (iframe, index) =>
@@ -606,6 +611,7 @@ export const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
     preloadAllowedRef,
     presentationStandbyRef,
     latestRenderSettingsRef,
+    hasPhotoBackgroundRef,
     cachedSurfaceBgRef: visualPaint.cachedSurfaceBgRef,
     motionInputIdRef,
     onPageStateRef,

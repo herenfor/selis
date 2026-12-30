@@ -1,5 +1,6 @@
 import type { MutableRefObject } from "react";
 import type { ChapterPaginator, ChapterState } from "../../render/paginator";
+import { createChapterSeamFullBleedFlip, type ChapterSeamFlipSurface } from "../../render/bookFlipFullBleed";
 import type { ChapterSeamCurlSheet } from "../../render/curlPageMotion";
 import { isOverlayMotion, type ReaderSettings, type TurnAnimation } from "../../render/settings";
 import type { SpreadLeafSlot } from "../../render/pagedSpread";
@@ -39,6 +40,7 @@ export interface PagedChapterSeamContext {
   readonly preloadAllowedRef: MutableRefObject<boolean>;
   readonly presentationStandbyRef: MutableRefObject<boolean>;
   readonly latestRenderSettingsRef: MutableRefObject<ReaderSettings>;
+  readonly hasPhotoBackgroundRef?: MutableRefObject<boolean>;
   readonly cachedSurfaceBgRef: MutableRefObject<string | null>;
   readonly motionInputIdRef: MutableRefObject<number>;
   readonly onPageStateRef: MutableRefObject<(s: ChapterState) => void>;
@@ -274,12 +276,28 @@ export function createPagedChapterSeamController(ctx: PagedChapterSeamContext) {
     // degraded CSS filter rather than an SVG url("#...") that is about to be emptied.
     ctx.idleGate.beginHold(ctx.seamHoldKey);
     let curlSheet: ChapterSeamCurlSheet | null = null;
+    let flipSurface: ChapterSeamFlipSurface | null = null;
     if (motion === "curl") {
       if (direction === 1) {
         curlSheet = p.takeChapterSeamSheet?.() ?? null;
       } else {
         const source = neighborPaginator.getCurlSource?.() ?? null;
         curlSheet = source ? (p.takeChapterSeamSheet?.(source) ?? null) : null;
+      }
+    } else if (motion === "flip") {
+      const earlierSource = (direction === 1 ? p : neighborPaginator).getCurlSource?.() ?? null;
+      const laterSource = (direction === 1 ? neighborPaginator : p).getCurlSource?.() ?? null;
+      const isSpread = current.state.status === "ready" && current.state.effectiveColumns === 2;
+      if (earlierSource && (!isSpread || laterSource)) {
+        flipSurface = createChapterSeamFullBleedFlip({
+          iframe: current.iframe,
+          earlier: earlierSource,
+          later: isSpread ? laterSource : undefined,
+          progression: p.pageProgression,
+          spread: isSpread,
+          direction,
+          hasPhotoBackground: ctx.hasPhotoBackgroundRef?.current ?? false,
+        });
       }
     }
     ctx.chapterTrack.reveal(track.slots, current, direction);
@@ -296,6 +314,7 @@ export function createPagedChapterSeamController(ctx: PagedChapterSeamContext) {
         motion,
         surfaceBackground: ctx.cachedSurfaceBgRef.current,
         curlSheet,
+        flipSurface,
         laterSource: curlSheet?.setLaterSource ? (direction === 1 ? neighborPaginator : p).getCurlSource?.() : null,
         onSettled: (landed) => { if (seam) settleSeam(seam, landed); },
         onFault: (error, targetScreen) => {
@@ -311,6 +330,7 @@ export function createPagedChapterSeamController(ctx: PagedChapterSeamContext) {
       });
     } catch {
       curlSheet?.release();
+      flipSurface?.remove();
       ctx.chapterTrack.release(track.slots, current);
       ctx.idleGate.endHold(ctx.seamHoldKey, { cooldown: false });
       return null;

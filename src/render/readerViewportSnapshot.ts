@@ -83,7 +83,7 @@ function validSize({ width, height }: { width: number; height: number }): boolea
     width * height <= DEFAULT_MAX_PIXELS;
 }
 
-function nativeProvider(): SnapshotProvider | undefined {
+export function nativeProvider(): SnapshotProvider | undefined {
   const origin = selisProtocolOrigin();
   if (!origin?.startsWith("http") || typeof createImageBitmap !== "function") return;
   return async ({ rect }, signal) => {
@@ -274,7 +274,7 @@ function raceWithTimeout<T>(promise: Promise<T>, timeoutMs: number, signal?: Abo
   });
 }
 
-async function waitForVisibleMediaReady(viewer: HTMLElement, signal?: AbortSignal): Promise<boolean> {
+export async function waitForVisibleMediaReady(viewer: HTMLElement, signal?: AbortSignal): Promise<boolean> {
   if (signal?.aborted) return false;
   const doc = viewer.ownerDocument;
   if (!doc || !viewer.isConnected) return false;

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type MutableRefObject, type RefObject } fr
 import type { Book } from "../../core/types";
 import { nextLinearIndex, spineItemPath } from "../../core/book";
 import type { ChapterPaginator, ChapterState, ReaderNoteForPaginator, TurnMotionMode } from "../../render/paginator";
+import { warmFlipPageSource } from "../../render/bookFlipFullBleed";
 import { warmCurlPageSource } from "../../render/readerViewportSnapshot";
 import type { ResourceServer } from "../../render/resources";
 import type { ReaderSettings } from "../../render/settings";
@@ -157,7 +158,7 @@ export function usePagedPreloadAndWarmup(opts: UsePagedPreloadAndWarmupOptions) 
     !backgroundHeld() &&
     !opts.presentationStandbyRef.current &&
     !opts.tabSuspendedRef.current &&
-    opts.turnMotionRef.current === "curl" &&
+    (opts.turnMotionRef.current === "curl" || opts.turnMotionRef.current === "flip") &&
     !opts.hasPhotoBackgroundRef.current &&
     !server.mediaCacheBudgetExceeded;
 
@@ -230,7 +231,8 @@ export function usePagedPreloadAndWarmup(opts: UsePagedPreloadAndWarmupOptions) 
           if (!paginator || !slot.ready || !paginator.isDisplayReady) continue;
           const source = paginator.getCurlSource(pageIndex);
           if (!source) continue;
-          await warmCurlPageSource(slot.iframe, source, {
+          const warmFn = opts.turnMotionRef.current === "flip" ? warmFlipPageSource : warmCurlPageSource;
+          await warmFn(slot.iframe, source, {
             signal: controller.signal,
             hasPhotoBackground: opts.hasPhotoBackgroundRef.current,
             getLatestRevision: () => paginator.getCurlSource(pageIndex)?.paintRevision ?? -1,

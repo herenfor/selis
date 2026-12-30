@@ -2,6 +2,7 @@ import { parseHTML } from "linkedom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { desktopSettlePlan, PageMotionSession, settlePlan } from "../../render/pageMotion";
 import { BookFlipPageMotion } from "../../render/bookFlipPageMotion";
+import { FLIP_TAP_SINGLE_MS, FLIP_TAP_SPREAD_MS } from "../../render/bookFlipSurface";
 import { interactionBusy } from "../../platform/cloudSyncActivity";
 
 function fixture(columns = 2, progression: "ltr" | "rtl" = "ltr", initial = 0) {
@@ -248,5 +249,80 @@ describe("BookFlipPageMotion", () => {
     expect(writeRest).toHaveBeenLastCalledWith(800);
     expect(done).toHaveBeenCalledOnce();
     expect(el("layer")).toBeNull();
+  });
+
+  it("paces tap/edge-button/volume-key flips from rest with an unhurried hardcover S-curve instead of the aggressive 2D-slide launch", async () => {
+    const single = fixture(1, "ltr", 0);
+    single.driver.animateTo(800, settlePlan(800, null, 384), vi.fn());
+    expect(Number(single.runs[0].timing.duration)).toBeGreaterThanOrEqual(FLIP_TAP_SINGLE_MS);
+    // At ~25% elapsed time, leaf must still be gently lifting (< 35deg of 96deg), NOT snapped to 75deg.
+    const frames = single.runs[0].frames;
+    const q1 = frames[Math.round((frames.length - 1) * 0.25)];
+    const angleQ1 = Math.abs(parseFloat(/rotateY\((-?[\d.]+)deg\)/.exec(String(q1.transform))![1]));
+    expect(angleQ1).toBeLessThan(35);
+    expect(angleQ1).toBeGreaterThan(5);
+    await single.finish();
+
+    const spread = fixture(2, "ltr", 0);
+    spread.driver.animateTo(800, desktopSettlePlan(800, 800), vi.fn());
+    expect(Number(spread.runs[0].timing.duration)).toBeGreaterThanOrEqual(FLIP_TAP_SPREAD_MS);
+    await spread.finish();
+  });
+
+  it("mounts full-bleed onto .app[data-mobile-reader='true'] at z-index 30 covering top/bottom safe areas, and falls back inside iframe on desktop", () => {
+    const { document: outerDoc } = parseHTML('<html><body><div class="app" data-mobile-reader="true"><main class="reader"><iframe id="f"></iframe></main></div></body></html>');
+    const { document: innerDoc } = parseHTML('<html><body><epub-viewer id="epub-viewer"><p>Hello</p></epub-viewer></body></html>');
+    const app = outerDoc.querySelector<HTMLElement>(".app")!;
+    const iframe = outerDoc.getElementById("f") as HTMLIFrameElement;
+    const viewer = innerDoc.getElementById("epub-viewer")!;
+
+    Object.defineProperty(outerDoc, "defaultView", {
+      value: { innerWidth: 384, innerHeight: 832, devicePixelRatio: 2, getComputedStyle: () => ({ translate: "none", backgroundColor: "#fff" }) },
+    });
+    Object.defineProperty(innerDoc, "defaultView", {
+      value: { innerWidth: 384, frameElement: iframe, getComputedStyle: () => ({ transform: "none", backgroundColor: "#fdfbf7", display: "block", visibility: "visible", opacity: "1", fontSize: "16px", fontFamily: "serif", color: "#111", writingMode: "horizontal-tb" }) },
+    });
+    (iframe as unknown as { getBoundingClientRect: unknown }).getBoundingClientRect = () => ({
+      left: 0, top: 36, width: 384, height: 772, right: 384, bottom: 808,
+    });
+    Object.defineProperty(iframe, "contentDocument", { value: innerDoc });
+    const fakeCtx = {
+      save: vi.fn(), restore: vi.fn(), setTransform: vi.fn(), scale: vi.fn(),
+      beginPath: vi.fn(), rect: vi.fn(), clip: vi.fn(), fillRect: vi.fn(),
+      drawImage: vi.fn(), fillText: vi.fn(), measureText: () => ({ width: 20 }),
+      fillStyle: "", font: "", textAlign: "left", textBaseline: "alphabetic", globalAlpha: 1,
+    };
+    const origCreate = outerDoc.createElement.bind(outerDoc);
+    outerDoc.createElement = ((tag: string) => {
+      const el = origCreate(tag);
+      if (tag.toLowerCase() === "canvas") {
+        (el as unknown as { getContext: unknown }).getContext = () => fakeCtx;
+      }
+      return el;
+    }) as typeof outerDoc.createElement;
+    Object.assign(viewer, { animate: vi.fn() });
+
+    let scroll = 0;
+    const driver = new BookFlipPageMotion({
+      iframe, viewer, offsets: [0, 384, 768], step: 384, columnsPerScreen: 1, progression: "ltr",
+      preview: (v) => { scroll = v; }, writeRest: (v) => { scroll = v; }, read: () => scroll, onFault: vi.fn(),
+    });
+    driver.write(192);
+    const bleedLayer = app.querySelector<HTMLElement>(".reader-flip-bleed-layer");
+    expect(bleedLayer).not.toBeNull();
+    expect(bleedLayer?.style.position).toBe("fixed");
+    expect(bleedLayer?.style.top).toBe("0px");
+    expect(bleedLayer?.style.height).toBe("832px");
+    expect(bleedLayer?.style.zIndex).toBe("30");
+    expect(innerDoc.querySelector("epub-flip-layer")).toBeNull();
+    driver.settleTo(0);
+    expect(app.querySelector(".reader-flip-bleed-layer")).toBeNull();
+
+    // Non-mobile (desktop shell) must NOT mount full-bleed onto .app; keeps classic iframe DOM clone.
+    app.dataset.shell = "desktop";
+    driver.write(192);
+    expect(app.querySelector(".reader-flip-bleed-layer")).toBeNull();
+    expect(innerDoc.querySelector("epub-flip-layer")).not.toBeNull();
+    driver.dispose();
   });
 });

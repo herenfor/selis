@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChapterSeam } from "./chapterSeam";
 import type { CurlState } from "../render/curl/curlGeometry";
 import { CURL_DRAG_MIN_MS, type ChapterSeamCurlSheet } from "../render/curlPageMotion";
+import { FLIP_TAP_SINGLE_MS } from "../render/bookFlipSurface";
+import type { ChapterSeamFlipSurface } from "../render/bookFlipFullBleed";
 
 /** Two iframe stand-ins: inline transform plus a manually finished WAAPI animation. */
 function fakeElement() {
@@ -623,5 +625,54 @@ describe("ChapterSeam", () => {
     instance.dispose();
     expect(app.children).not.toContain(canvas.element);
     expect(release).toHaveBeenCalledOnce();
+  });
+
+  it("hardcover flip seam uses full-bleed surface when provided and paces tap turns with unhurried FLIP_TAP_SINGLE_MS duration", async () => {
+    const current = fakeElement();
+    const neighbor = fakeElement();
+    const host = fakeElement();
+    for (const screen of [current, neighbor]) Object.assign(screen.element, { parentElement: host.element });
+    const leafNode = fakeElement();
+    const shadowNode = fakeElement();
+    const remove = vi.fn();
+    const flipSurface: ChapterSeamFlipSurface = {
+      spread: false,
+      degrees: 96,
+      tracks: [
+        { node: leafNode.element, property: "transform", value: (p) => `rotateY(${-96 * p}deg)` },
+        { node: shadowNode.element, property: "opacity", value: (p) => String(Math.sin(Math.PI * p)) },
+      ],
+      paint: vi.fn(),
+      read: (held) => held,
+      remove,
+    };
+    const onSettled = vi.fn();
+    const instance = new ChapterSeam({
+      direction: 1,
+      current: current.element,
+      neighbor: neighbor.element,
+      width: 384,
+      progression: "ltr",
+      touch: true,
+      motion: "flip",
+      flipSurface,
+      onSettled,
+      onFault: vi.fn(),
+    });
+
+    expect(instance.usesFullBleedFlip).toBe(true);
+    expect(current.styleValue("visibility")).toBe("hidden");
+    expect(neighbor.styleValue("visibility")).toBe("visible");
+    expect(instance.turn(1, 1)).toBe("moving");
+    expect(leafNode.runs).toHaveLength(1);
+    expect(Number(leafNode.runs[0].options?.duration)).toBeGreaterThanOrEqual(FLIP_TAP_SINGLE_MS);
+    leafNode.runs[0].finish();
+    shadowNode.runs[0].finish();
+    await flush();
+    expect(onSettled).toHaveBeenCalledWith(true);
+    instance.dispose();
+    expect(remove).toHaveBeenCalledOnce();
+    expect(current.styleValue("visibility")).toBeNull();
+    expect(neighbor.styleValue("visibility")).toBeNull();
   });
 });

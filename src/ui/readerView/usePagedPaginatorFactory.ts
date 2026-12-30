@@ -12,6 +12,7 @@ import {
   type SelectionContextPayload,
   type TurnMotionMode,
 } from "../../render/paginator";
+import { warmFlipPageSource } from "../../render/bookFlipFullBleed";
 import { warmCurlRendererPool } from "../../render/curl/curlRenderPool";
 import { warmCurlPageSource } from "../../render/readerViewportSnapshot";
 import type { ResourceServer } from "../../render/resources";
@@ -204,13 +205,15 @@ export function createPagedPaginatorFactory(ctx: PagedPaginatorFactoryContext) {
       ctx.lastStateRef.current = state.status;
       return;
     }
-    // Initial book-open only: pre-compile WebGL2 + warm the restored page (and immediate neighbor)
-    // while the opening veil is still up so the very first gesture never cold-stalls on Frame 1.
+    // Initial book-open only: pre-compile WebGL2 (curl) + warm the restored page (and immediate
+    // neighbor for spread/backward) while the opening veil is still up so the very first gesture
+    // never cold-stalls on Frame 1 in either Curl or mobile Full-Bleed Hardcover Flip mode.
+    const motionMode = ctx.turnMotionRef.current;
     if (
       !ctx.initialCurlWarmDoneRef.current &&
       !options?.seamless &&
       !state.empty &&
-      ctx.turnMotionRef.current === "curl" &&
+      (motionMode === "curl" || motionMode === "flip") &&
       !ctx.hasPhotoBackgroundRef.current &&
       !ctx.presentationStandbyRef.current &&
       !ctx.tabSuspendedRef.current &&
@@ -221,11 +224,13 @@ export function createPagedPaginatorFactory(ctx: PagedPaginatorFactoryContext) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), INITIAL_CURL_WARM_CEILING_MS);
       const outerDoc = slot.iframe.ownerDocument;
-      warmCurlRendererPool(outerDoc, {
-        width: slot.iframe.clientWidth,
-        height: slot.iframe.clientHeight,
-        spread: state.effectiveColumns === 2,
-      });
+      if (motionMode === "curl") {
+        warmCurlRendererPool(outerDoc, {
+          width: slot.iframe.clientWidth,
+          height: slot.iframe.clientHeight,
+          spread: state.effectiveColumns === 2,
+        });
+      }
       const pagesToWarm: number[] = [paginator.currentPage];
       if (state.effectiveColumns === 2 && paginator.currentPage + 1 < paginator.pageCount) {
         pagesToWarm.push(paginator.currentPage + 1);
@@ -237,7 +242,8 @@ export function createPagedPaginatorFactory(ctx: PagedPaginatorFactoryContext) {
             if (controller.signal.aborted || ctx.chapterNavigationRef.current !== navigation) break;
             const source = paginator.getCurlSource(pageIndex);
             if (!source) continue;
-            await warmCurlPageSource(slot.iframe, source, {
+            const warmFn = motionMode === "curl" ? warmCurlPageSource : warmFlipPageSource;
+            await warmFn(slot.iframe, source, {
               signal: controller.signal,
               hasPhotoBackground: ctx.hasPhotoBackgroundRef.current,
               getLatestRevision: () => paginator.getCurlSource(pageIndex)?.paintRevision ?? -1,

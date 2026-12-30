@@ -5,6 +5,7 @@ import { hasDismissOverlay } from "../../ui/useDismissLayer";
 import type { Stamp } from "../../core/portableState/portable-register-core";
 import type { ChapterState } from "../../render/paginator";
 import { normalizeTurnAnimation, type ReaderSettings } from "../../render/settings";
+import { resetFlipSnapshotPool } from "../../render/bookFlipFullBleed";
 import { resetCurlRendererPool, warmCurlRendererPool } from "../../render/curl/curlRenderPool";
 import type { RuntimeCapabilities } from "../../platform/runtimeCapabilities";
 import { useKeepAliveTabRuntime } from "./readerTabs";
@@ -264,12 +265,11 @@ export function useReaderSessionLifecycle({
       : chapterShellState,
   }), [view, ready, readerDisplayReady, displayedOnce, chapterShellState]);
 
-  // Reader-session WebGL2 curl renderer lifecycle: warm behind book-open loading veil,
-  // reset session textures on book switch, and fully release WebGL2 when returning to Shelf.
-  const curlPoolActive =
-    view === "reader" &&
-    settings.readingMode !== "scroll" &&
-    normalizeTurnAnimation(settings.turnAnimation) === "curl";
+  // Reader-session WebGL2 curl & full-bleed flip pool lifecycle: warm behind book-open
+  // loading veil, reset session snapshots on book switch, and fully release on return to Shelf.
+  const activeTurnMotion = normalizeTurnAnimation(settings.turnAnimation);
+  const curlPoolActive = view === "reader" && settings.readingMode !== "scroll" && activeTurnMotion === "curl";
+  const flipPoolActive = view === "reader" && settings.readingMode !== "scroll" && activeTurnMotion === "flip";
   useEffect(() => {
     if (typeof document === "undefined") return;
     if (!curlPoolActive) {
@@ -282,6 +282,14 @@ export function useReaderSessionLifecycle({
     if (typeof document === "undefined" || !curlPoolActive || !bookKey) return;
     resetCurlRendererPool(document, { dispose: false });
   }, [bookKey, curlPoolActive]);
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    if (!flipPoolActive) resetFlipSnapshotPool(document, { dispose: true });
+  }, [flipPoolActive]);
+  useEffect(() => {
+    if (typeof document === "undefined" || !flipPoolActive || !bookKey) return;
+    resetFlipSnapshotPool(document, { dispose: false });
+  }, [bookKey, flipPoolActive]);
 
   // A11：多本书标签页。只挂一个阅读器：切标签 = 走现有“返回书架”保存并释放当前书，
   // 等会话清理 effect 提交后再走现有“从书架打开”。阅读层与分页器不感知标签。

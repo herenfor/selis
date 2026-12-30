@@ -1,12 +1,83 @@
-import { highRefreshKeyframeCount } from "./gesturePhysics";
+import {
+  highRefreshKeyframeCount,
+  TOUCH_TAP_BEZIER,
+  type CubicBezierTuple,
+} from "./gesturePhysics";
 import { settleProgress, type SettlePlan } from "./pageMotion";
 import { appendCloneViewerStyle, bookTurn, paperBackground, populatePageClip, reversePaperColor, type PageOverlayOptions } from "./pageOverlay";
 import { writePageScroll } from "./pagedDirection";
 
 export const SINGLE_LIFT_DEGREES = 96;
+/** Dedicated hardcover flip S-curve for tap/edge-button/volume-key/keyboard turns from rest:
+ *  calm tactile lift-off, unhurried sweep through the middle, cushioned flat settle. */
+export const FLIP_TAP_BEZIER: CubicBezierTuple = { x1: 0.32, y1: 0.05, x2: 0.26, y2: 1 };
+/** Minimum duration (ms) for a full single-page 96° hardcover tap flip. */
+export const FLIP_TAP_SINGLE_MS = 480;
+/** Minimum duration (ms) for a full 2-column 180° hardcover tap flip across the spine. */
+export const FLIP_TAP_SPREAD_MS = 540;
+/** Gentler deceleration for partial-drag hardcover releases with zero release velocity. */
+export const FLIP_DRAG_BEZIER: CubicBezierTuple = { x1: 0.22, y1: 0.68, x2: 0.34, y2: 1 };
+export const FLIP_DRAG_MIN_MS = 340;
+
 export const flipPerspective = (width: number, spread = false) =>
   `${Math.max(spread ? 2200 : 3200, Math.round(width * (spread ? 5 : 8.5)))}px`;
 const clamp = (p: number) => Math.min(1, Math.max(0, p));
+
+export interface FlipSurfaceTrack {
+  readonly node: HTMLElement;
+  readonly property: "transform" | "opacity";
+  readonly value: (p: number) => string;
+}
+
+export interface FlipSurface {
+  align(origin: number, target: number): void;
+  readonly tracks: readonly FlipSurfaceTrack[];
+  read(held: number): number;
+  paint(progress: number): void;
+  remove(): void;
+}
+
+/**
+ * Resolve natural hardcover flip pacing from a generic page-motion SettlePlan.
+ * - Tap/edge-button/volume-key/keyboard from rest: replaces the aggressive 2D-slide
+ *   4.17x launch slope with the hardcover S-curve (`FLIP_TAP_BEZIER`) and full duration.
+ * - Stationary release after a partial drag: softens launch slope so the board doesn't slap shut.
+ * - Fast flick / queued multi-page jump / short handoff: keeps caller's velocity/timing intact.
+ */
+export function resolveFlipPlan(
+  plan: SettlePlan,
+  options: { readonly tapFromRest: boolean; readonly spread: boolean; readonly leafFraction: number },
+): SettlePlan {
+  if (plan.durationMs <= 0) return plan;
+  const fraction = clamp(options.leafFraction);
+  if (options.tapFromRest && plan.durationMs >= 90) {
+    const targetMs = Math.round((options.spread ? FLIP_TAP_SPREAD_MS : FLIP_TAP_SINGLE_MS) * Math.max(0.25, fraction));
+    return {
+      durationMs: Math.max(plan.durationMs, targetMs),
+      tauMs: plan.tauMs,
+      curve: "bezier",
+      bezier: FLIP_TAP_BEZIER,
+      delayMs: plan.delayMs,
+    };
+  }
+  const isStationaryTouchTapCurve =
+    plan.curve === "bezier" &&
+    !plan.stops &&
+    plan.bezier?.x1 === TOUCH_TAP_BEZIER.x1 &&
+    plan.bezier?.y1 === TOUCH_TAP_BEZIER.y1 &&
+    plan.durationMs >= 160;
+  if (isStationaryTouchTapCurve) {
+    const targetMs = Math.round(FLIP_DRAG_MIN_MS * Math.max(0.25, fraction));
+    return {
+      durationMs: Math.max(plan.durationMs, targetMs),
+      tauMs: plan.tauMs,
+      curve: "bezier",
+      bezier: FLIP_DRAG_BEZIER,
+      delayMs: plan.delayMs,
+    };
+  }
+  return plan;
+}
 
 /** Sample once, not per frame. Rotation and nonlinear lighting share the same timeline. */
 export function flipFrames(from: number, to: number, plan: SettlePlan) {
@@ -38,7 +109,7 @@ export function spineLight(progress: number, spread: boolean): number {
 
 /** Custom tags avoid author selectors for div/article. Only the leaf preserves 3D;
  * every face clips a full-viewport viewer, never a reflowed half-width viewer. */
-export function createFlipSurface(options: PageOverlayOptions, spread: boolean) {
+export function createFlipSurface(options: PageOverlayOptions, spread: boolean): FlipSurface {
   const { viewer, progression } = options;
   const doc = viewer.ownerDocument;
   const host = doc.body ?? doc.documentElement;
@@ -85,9 +156,9 @@ export function createFlipSurface(options: PageOverlayOptions, spread: boolean) 
   let angle = -degrees;
   let incoming = false;
   const lift = (p: number) => incoming ? 1 - p : p;
-  const tracks = [
+  const tracks: FlipSurfaceTrack[] = [
     { node: leaf, property: "transform", value: (p: number) => `rotateY(${angle * lift(p)}deg)` },
-    ...[shadow, light, reverseLight].map(node => ({
+    ...[shadow, light, reverseLight].map((node): FlipSurfaceTrack => ({
       node, property: "opacity", value: (p: number) => String(spineLight(lift(p), spread)),
     })),
   ];
