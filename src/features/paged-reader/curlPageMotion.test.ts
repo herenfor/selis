@@ -1187,12 +1187,12 @@ describe("CurlPageMotion", () => {
 
     await vi.advanceTimersByTimeAsync(64);
     const early = f.renderer.render.mock.calls.at(-1)![0];
-    expect(early.progress).toBeGreaterThan(0.05);
-    expect(early.progress).toBeLessThan(0.28);
+    expect(early.progress).toBeGreaterThan(0.03);
+    expect(early.progress).toBeLessThan(0.25);
     expect(early.normal.y).toBeGreaterThan(0);
 
-    // Mid-turn (~160ms): unmistakable diagonal corner peel (>20deg tilt), plump roll radius (>0.11), active cone taper.
-    await vi.advanceTimersByTimeAsync(96);
+    // Mid-turn (~208ms): unmistakable diagonal corner peel (>20deg tilt), plump roll radius (>0.11), active cone taper.
+    await vi.advanceTimersByTimeAsync(144);
     const mid = f.renderer.render.mock.calls.at(-1)![0];
     expect(mid.progress).toBeGreaterThan(0.32);
     expect(mid.progress).toBeLessThan(0.75);
@@ -1200,18 +1200,18 @@ describe("CurlPageMotion", () => {
     expect(mid.radius).toBeGreaterThan(0.11);
     expect(Math.abs(mid.cone)).toBeGreaterThan(0.15);
 
-    await vi.advanceTimersByTimeAsync(384);
+    await vi.advanceTimersByTimeAsync(320);
     expect(f.commit).toHaveBeenCalledExactlyOnceWith(2, { position: 1600 });
     expect(f.canvas()).toBeNull();
 
-    // 2. Desktop tap (desktopSettlePlan = 280ms) is lifted to >= 460ms with the same paper-curl S-curve.
+    // 2. Desktop tap (desktopSettlePlan = 280ms) is lifted to >= 500ms with the same paper-curl S-curve.
     await f.warm();
     const desktopDone = vi.fn();
     f.driver.animateTo(2400, desktopSettlePlan(800, 800), desktopDone);
     await vi.advanceTimersByTimeAsync(288);
     expect(desktopDone).not.toHaveBeenCalled();
     expect(f.canvas()).not.toBeNull();
-    await vi.advanceTimersByTimeAsync(192);
+    await vi.advanceTimersByTimeAsync(240);
     expect(desktopDone).toHaveBeenCalledOnce();
     expect(f.canvas()).toBeNull();
 
@@ -1306,8 +1306,8 @@ describe("CurlPageMotion", () => {
     expect(seam.turn(1, direction)).toBe("moving");
     await vi.advanceTimersByTimeAsync(64);
     const earlyTap = f.renderer.render.mock.calls.at(-1)![0];
-    expect(earlyTap.progress).toBeGreaterThan(0.05);
-    expect(earlyTap.progress).toBeLessThan(0.28);
+    expect(earlyTap.progress).toBeGreaterThan(0.03);
+    expect(earlyTap.progress).toBeLessThan(0.25);
     expect(Math.sign(earlyTap.normal.x)).toBe(expectedNormalX);
     expect(earlyTap.normal.y).toBeGreaterThan(0);
 
@@ -1387,14 +1387,14 @@ describe("CurlPageMotion", () => {
     expect(f0.style.visibility).toBe("hidden");
     expect(f.animate).not.toHaveBeenCalled();
 
-    await vi.advanceTimersByTimeAsync(160);
+    await vi.advanceTimersByTimeAsync(208);
     const mid = f.renderer.render.mock.calls.at(-1)![0];
     expect(mid.progress).toBeGreaterThan(0.3);
     expect(mid.progress).toBeLessThan(0.8);
     expect(mid.normal.x).toBeGreaterThan(0);
 
-    // Finish the 460ms curl reveal; deferred WebGL2 snapshot is now disposed cleanly.
-    await vi.advanceTimersByTimeAsync(340);
+    // Finish the 500ms curl reveal; deferred WebGL2 snapshot is now disposed cleanly.
+    await vi.advanceTimersByTimeAsync(320);
     expect(turn.overlayActive).toBe(false);
     expect(f.canvas()).toBeNull();
     expect(f.renderer.dispose).toHaveBeenCalledOnce();

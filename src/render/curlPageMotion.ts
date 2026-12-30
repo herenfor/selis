@@ -30,14 +30,15 @@ interface Turn extends WarmSheet {
 /** Smooth compressed tail when rapid handoff expedites an in-flight curl. */
 export const CURL_EXPEDITE_TAIL_MS = 80;
 /** Dedicated physical paper-curl S-curve for tap/click/key turns from rest. */
-export const CURL_TAP_BEZIER: CubicBezierTuple = { x1: 0.34, y1: 0.04, x2: 0.20, y2: 1 };
+export const CURL_TAP_BEZIER: CubicBezierTuple = { x1: 0.36, y1: 0.05, x2: 0.34, y2: 1 };
 /** Minimum duration for a full single-leaf tap curl so the 3D roll reads unmistakably. */
-export const CURL_TAP_MIN_MS = 460;
+export const CURL_TAP_MIN_MS = 500;
 
 export function tapCurlAnchorAndDelta(curlP: number, aspect: number): { anchor: number; dy: number } {
+  const arc = Math.sin(Math.PI * Math.pow(unit(curlP), 0.82));
   return {
-    anchor: 0.84,
-    dy: -0.40 * Math.sin(Math.PI * curlP) * Math.max(0.95, Math.min(1.75, aspect)),
+    anchor: 0.86,
+    dy: -0.58 * arc * Math.max(1.0, Math.min(2.1, aspect)),
   };
 }
 
