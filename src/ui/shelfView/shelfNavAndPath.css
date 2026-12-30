@@ -753,17 +753,21 @@
   line-height: 1.5;
 }
 
-/* 拖书时的文件夹落点条：哑光暖纸，零液体玻璃。 */
+/* 文件夹内拖书移出落点条：哑光暖纸，始终贴合内容居中，不铺满整行。 */
 .shelf-drag-folder-strip {
   position: fixed;
-  top: calc(var(--safe-top) + 8px);
+  top: calc(8px + max(var(--safe-top), var(--shelf-return-safe-top, 0px)));
   left: 12px;
   right: 12px;
   z-index: var(--z-ui-folder-drag);
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 10px;
+  gap: 8px;
+  width: fit-content;
+  max-width: calc(100% - 24px);
+  margin-inline: auto;
+  padding: 6px 8px;
+  box-sizing: border-box;
   border-radius: var(--r-lg);
   background: var(--shelf-paper-elevated);
   border: var(--hairline) solid var(--shelf-paper-border);
@@ -781,11 +785,11 @@
 
 .shelf-drag-folder-strip-items {
   display: flex;
+  align-items: center;
   gap: 8px;
-  padding: 2px;
+  flex: 0 1 auto;
   min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
+  overflow: hidden;
 }
 
 .shelf-drag-folder-chip {
@@ -793,19 +797,35 @@
   align-items: center;
   gap: 6px;
   flex: 0 0 auto;
-  min-height: 44px;
+  min-height: 36px;
   max-width: 200px;
-  padding: 0 14px;
+  padding: 0 12px;
+  box-sizing: border-box;
   border-radius: var(--r-md);
   border: 1.5px dashed color-mix(in srgb, var(--accent) 45%, transparent);
   color: var(--fg);
-  font-size: var(--fs-emph);
+  font-size: var(--fs-body);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   transition: background-color var(--motion-fast, 140ms) ease, border-color var(--motion-fast, 140ms) ease;
 }
 
-.shelf-drag-folder-chip > span { overflow: hidden; text-overflow: ellipsis; }
-.shelf-drag-folder-chip .shelf-svg-icon { width: 18px; height: 18px; flex: 0 0 auto; }
+[data-touch-ui="true"] .shelf-drag-folder-chip {
+  min-height: 40px;
+}
+
+.shelf-drag-folder-chip > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.shelf-drag-folder-chip .shelf-svg-icon {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+}
 
 .shelf-drag-folder-chip.is-over {
   border-style: solid;
@@ -814,17 +834,9 @@
   color: var(--accent);
 }
 
-.shelf-drag-folder-strip.is-drag-out {
-  top: calc(8px + max(var(--safe-top), var(--shelf-return-safe-top, 0px)));
-  width: fit-content;
-  max-width: calc(100% - 24px);
-  box-sizing: border-box;
-  margin-inline: auto;
-}
-
 /* 手指占用拖动手势时不能再横滚，优先省略过长的上级文件夹名。 */
-.is-drag-out .shelf-drag-folder-chip[data-shelf-target="folder"] {
-  flex-shrink: 1;
+.shelf-drag-folder-chip[data-shelf-target="folder"] {
+  flex: 0 1 auto;
   min-width: 0;
 }
 

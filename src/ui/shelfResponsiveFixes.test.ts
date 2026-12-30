@@ -252,43 +252,86 @@ describe("第三步补修：书架触摸长按与子菜单 Back", () => {
     }
   });
 
-  it("触摸拖书时顶部浮出全部文件夹落点，松手后收起", async () => {
+  it("根书架触摸拖书不浮出顶部落点条，文件夹内拖书时浮出根目录与上级文件夹落点并在松手后收起", async () => {
     const dom = createReactDomHarness();
+    const b1 = makeEntry("b1", "第一本");
+    const b2 = makeEntry("b2", "第二本");
     const organization = {
       ...emptyOrganization(),
-      folders: { f1: { name: { value: "轻小说", stamp: { counter: 1, deviceId: "test" } } } },
+      folders: {
+        f1: { name: { value: "轻小说", stamp: { counter: 1, deviceId: "test" } }, parentId: { value: null, stamp: { counter: 2, deviceId: "test" } } },
+        f2: { name: { value: "奇幻", stamp: { counter: 3, deviceId: "test" } }, parentId: { value: "f1", stamp: { counter: 4, deviceId: "test" } } },
+        f3: { name: { value: "科幻", stamp: { counter: 5, deviceId: "test" } }, parentId: { value: null, stamp: { counter: 6, deviceId: "test" } } },
+      },
+      books: {
+        [b2.contentHash!]: { folderId: { value: "f2", stamp: { counter: 7, deviceId: "test" } } },
+      },
     };
     try {
       dom.matchMedia((q) => q.includes("coarse"));
       await dom.render(createElement(ShelfView, {
-        ...makeProps([makeEntry("b1", "第一本"), makeEntry("b2", "第二本")]),
+        ...makeProps([b1, b2]),
         organization,
         compact: true,
+        touchUi: true,
       }));
-      const card = () => dom.container.querySelector('[data-book-id="b1"]') as HTMLElement;
-      const win = card().ownerDocument.defaultView as Window;
-      const longPress = async () => {
+      const card = (id: string) => dom.container.querySelector(`[data-book-id="${id}"]`) as HTMLElement;
+      const win = card("b1").ownerDocument.defaultView as Window;
+      const longPress = async (id: string) => {
         await dom.run(() => {
-          card().dispatchEvent(pointerEvent(win, "pointerdown", {
+          card(id).dispatchEvent(pointerEvent(win, "pointerdown", {
             button: 0, clientX: 100, clientY: 100, pointerType: "touch",
           }));
         });
         await dom.run(() => new Promise<void>((resolve) => setTimeout(resolve, 550)));
       };
-      await longPress();
+
+      // 根书架触摸拖书：只浮出跟手浮层，不显示顶部落点条。
+      await longPress("b1");
       await dom.run(() => { win.dispatchEvent(pointerEvent(win, "pointerup", { clientX: 100, clientY: 100 })); });
       expect(dom.container.querySelector(".shelf-drag-folder-strip")).toBeNull();
 
-      await longPress();
-      const chip = dom.container.querySelector('.shelf-drag-folder-strip [data-shelf-target="folder"]');
-      expect(chip?.getAttribute("data-folder-id")).toBe("f1");
-      expect(chip?.textContent).toContain("轻小说");
+      await longPress("b1");
+      expect(dom.container.querySelector(".shelf-drag-ghost")).not.toBeNull();
+      expect(dom.container.querySelector(".shelf-drag-folder-strip")).toBeNull();
+      await dom.run(() => { win.dispatchEvent(pointerEvent(win, "pointerup", { clientX: 100, clientY: 100 })); });
+
+      // 进入二级文件夹 f2 后触摸拖书：浮出 shrink-wrap 的 .is-drag-out 落点条（仅含根目录 + 直接上级 f1），松手后收起。
+      await dom.render(createElement(ShelfView, {
+        ...makeProps([b1, b2]),
+        organization,
+        scope: { type: "folder", folderId: "f2" },
+        compact: true,
+        touchUi: true,
+      }));
+      await longPress("b2");
+      expect(dom.container.querySelector(".shelf-drag-ghost")).not.toBeNull();
+      const strip = dom.container.querySelector(".shelf-drag-folder-strip.is-drag-out");
+      expect(strip).not.toBeNull();
+      const chips = [...strip!.querySelectorAll<HTMLElement>(".shelf-drag-folder-chip")];
+      expect(chips).toHaveLength(2);
+      expect(chips[0].getAttribute("data-shelf-target")).toBe("root");
+      expect(chips[0].textContent).toContain("书架根目录");
+      expect(chips[1].getAttribute("data-shelf-target")).toBe("folder");
+      expect(chips[1].getAttribute("data-folder-id")).toBe("f1");
+      expect(chips[1].textContent).toContain("轻小说");
+      expect(strip!.querySelector('[data-folder-id="f2"], [data-folder-id="f3"]')).toBeNull();
 
       await dom.run(() => { win.dispatchEvent(pointerEvent(win, "pointerup", { clientX: 100, clientY: 100 })); });
       expect(dom.container.querySelector(".shelf-drag-folder-strip")).toBeNull();
     } finally {
       await dom.dispose();
     }
+
+    const shelfCss = readShelfCss();
+    const stripBlock = shelfCss.slice(shelfCss.indexOf(".shelf-drag-folder-strip {"));
+    const baseStrip = stripBlock.slice(0, stripBlock.indexOf("}"));
+    expect(baseStrip).toContain("width: fit-content");
+    expect(baseStrip).toContain("max-width: calc(100% - 24px)");
+    expect(baseStrip).toContain("margin-inline: auto");
+    expect(baseStrip).toContain("box-sizing: border-box");
+    expect(baseStrip).toContain("top: calc(8px + max(var(--safe-top), var(--shelf-return-safe-top, 0px)))");
+    expect(shelfCss).toMatch(/\[data-touch-ui="true"\]\s+\.shelf-drag-folder-chip\s*\{[^}]*min-height:\s*40px/);
   });
 
   it("最高层书卡菜单先被同一个书架 Back 协调者关闭", async () => {

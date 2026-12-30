@@ -143,12 +143,53 @@
 }
 
 .shelf-sidebar-section-head {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
   padding: 4px 4px 4px 10px;
   min-height: 24px;
+  border-radius: var(--r-sm);
+  transition: color var(--motion-fast, 140ms) var(--ui-ease);
+}
+
+.shelf-sidebar-section-head.is-collapsible {
+  padding: 2px 4px 2px 2px;
+}
+
+.shelf-sidebar-section-toggle {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-height: 24px;
+  padding: 3px 6px 3px 2px;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--motion-fast, 140ms) var(--ui-ease), color var(--motion-fast, 140ms) var(--ui-ease);
+}
+
+.shelf-sidebar-section-toggle .shelf-svg-icon {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  transform: rotate(-90deg);
+  transition: transform var(--motion-fast, 140ms) var(--ui-ease);
+}
+
+.shelf-sidebar-section-toggle.is-expanded .shelf-svg-icon {
+  transform: rotate(0deg);
 }
 
 .shelf-sidebar-section-title {
@@ -160,6 +201,26 @@
   font-weight: 500;
   letter-spacing: 0.02em;
   color: var(--muted);
+  transition: color var(--motion-fast, 140ms) var(--ui-ease);
+}
+
+.shelf-sidebar-section-count {
+  flex: none;
+  margin-left: 2px;
+  font-size: var(--fs-micro);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.shelf-sidebar-section-head.has-active-child .shelf-sidebar-section-title {
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.shelf-sidebar-section-head.has-active-child .shelf-sidebar-section-toggle .shelf-svg-icon,
+.shelf-sidebar-section-head.has-active-child .shelf-sidebar-section-count {
+  color: var(--accent);
 }
 
 .shelf-sidebar-section-add {
@@ -211,7 +272,8 @@
   gap: 1px;
 }
 
-.shelf-sidebar-custom-group {
+.shelf-sidebar-custom-group,
+.shelf-sidebar-space-group {
   display: flex;
   flex-direction: column;
   gap: 1px;
@@ -292,8 +354,14 @@
 }
 
 .shelf-sidebar-row.has-caret .shelf-sidebar-all-btn,
-.shelf-sidebar-custom-row.has-caret .shelf-sidebar-custom-btn {
+.shelf-sidebar-custom-row.has-caret .shelf-sidebar-custom-btn,
+.shelf-sidebar-space-row.has-caret .shelf-sidebar-space-btn {
   padding-left: 3px;
+}
+
+.shelf-sidebar-space-row.has-caret .shelf-sidebar-space-btn {
+  gap: 5px;
+  padding-right: 4px;
 }
 
 .shelf-sidebar-all-btn:disabled,
@@ -366,13 +434,16 @@
 
 /* 折叠组内含当前激活子目录时，给予克制的前景提示，并由共享左侧竖线锚定 */
 .shelf-sidebar-row.has-active-child,
-.shelf-sidebar-custom-row.has-active-child {
+.shelf-sidebar-custom-row.has-active-child,
+.shelf-sidebar-space-row.has-active-child {
   color: var(--fg);
   font-weight: 500;
 }
 
 .shelf-sidebar-row.has-active-child .shelf-sidebar-tree-caret,
-.shelf-sidebar-custom-row.has-active-child .shelf-sidebar-tree-caret {
+.shelf-sidebar-custom-row.has-active-child .shelf-sidebar-tree-caret,
+.shelf-sidebar-space-row.has-active-child .shelf-sidebar-tree-caret,
+.shelf-sidebar-space-row.has-active-child .shelf-sidebar-item-icon {
   color: var(--accent);
 }
 
@@ -381,10 +452,11 @@
   color: var(--accent);
 }
 
-/* 拖拽落点高亮：全部藏书、文件夹树与自定义书架共用 */
+/* 拖拽落点高亮：全部藏书、文件夹树、自定义书架与隐私书架共用 */
 .shelf-sidebar-row.is-drop-target,
 .shelf-sidebar-tree-row.is-drop-target,
-.shelf-sidebar-custom-row.is-drop-target {
+.shelf-sidebar-custom-row.is-drop-target,
+.shelf-sidebar-space-row.is-drop-target {
   background: color-mix(in srgb, var(--accent) 16%, transparent);
   color: var(--accent);
   box-shadow: inset 0 0 0 1.5px var(--accent);
@@ -393,7 +465,9 @@
 .shelf-sidebar-row.is-drop-target .shelf-sidebar-item-count,
 .shelf-sidebar-tree-row.is-drop-target .shelf-sidebar-item-count,
 .shelf-sidebar-custom-row.is-drop-target .shelf-sidebar-item-count,
-.shelf-sidebar-tree-row.is-drop-target .shelf-sidebar-folder-icon {
+.shelf-sidebar-tree-row.is-drop-target .shelf-sidebar-folder-icon,
+.shelf-sidebar-space-row.is-drop-target .shelf-sidebar-item-icon,
+.shelf-sidebar-space-row.is-drop-target .shelf-sidebar-tree-caret {
   color: var(--accent);
 }
 
@@ -542,6 +616,15 @@
     color: var(--fg);
   }
 
+  .shelf-sidebar-section-toggle:hover {
+    background: color-mix(in srgb, var(--fg) 6%, transparent);
+    color: var(--fg);
+  }
+
+  .shelf-sidebar-section-toggle:hover .shelf-sidebar-section-title {
+    color: var(--fg);
+  }
+
   .shelf-sidebar-section-add:hover:not(:disabled),
   .shelf-sidebar-tree-caret:hover,
   .shelf-sidebar-edit-btn:hover:not(:disabled) {
@@ -577,15 +660,16 @@
 .shelf-sidebar .shelf-sidebar-row[data-pressed="true"]:not(.is-drop-target),
 .shelf-sidebar .shelf-sidebar-tree-row[data-pressed="true"]:not(.is-drop-target),
 .shelf-sidebar .shelf-sidebar-custom-row[data-pressed="true"]:not(.is-drop-target),
-.shelf-sidebar .shelf-sidebar-space-row[data-pressed="true"],
+.shelf-sidebar .shelf-sidebar-space-row[data-pressed="true"]:not(.is-drop-target),
 .shelf-sidebar .shelf-sidebar-action-btn[data-pressed="true"]:not(:disabled),
 .shelf-sidebar .shelf-sidebar-settings-btn[data-pressed="true"]:not(:disabled),
+.shelf-sidebar .shelf-sidebar-section-toggle:active,
 .shelf-sidebar .shelf-sidebar-action-btn:active:not(:disabled),
 .shelf-sidebar .shelf-sidebar-settings-btn:active:not(:disabled),
 .shelf-sidebar .shelf-sidebar-row:not(.is-drop-target):has(.shelf-sidebar-all-btn:active:not(:disabled)),
 .shelf-sidebar .shelf-sidebar-tree-row:not(.is-drop-target):has(.shelf-sidebar-tree-btn:active:not(:disabled)),
 .shelf-sidebar .shelf-sidebar-custom-row:not(.is-drop-target):has(.shelf-sidebar-custom-btn:active:not(:disabled)),
-.shelf-sidebar .shelf-sidebar-space-row:has(.shelf-sidebar-space-btn:active:not(:disabled)) {
+.shelf-sidebar .shelf-sidebar-space-row:not(.is-drop-target):has(.shelf-sidebar-space-btn:active:not(:disabled)) {
   background: color-mix(in srgb, var(--fg) 10%, transparent);
   transition-duration: 0ms;
 }
@@ -628,6 +712,10 @@
 .app[data-touch-ui="true"] .shelf-sidebar-tree-row:is([data-depth="2"], [data-depth="3"], [data-depth="4"]) .shelf-sidebar-tree-gap {
   width: 8px;
   margin-left: 0;
+}
+
+.app[data-touch-ui="true"] .shelf-sidebar-section-toggle {
+  min-height: 32px;
 }
 
 .app[data-touch-ui="true"] .shelf-sidebar-section-add,
@@ -677,6 +765,7 @@
   .shelf-sidebar-tree-caret,
   .shelf-sidebar-tree-btn,
   .shelf-sidebar-action-btn,
+  .shelf-sidebar-section-toggle,
   .shelf-sidebar-section-add,
   .shelf-sidebar-custom-btn,
   .shelf-sidebar-edit-btn,
@@ -690,6 +779,7 @@
 
 /* 减少动效模式：关闭过渡动画 */
 :root[data-motion="reduced"] .shelf-sidebar-tree-caret .shelf-svg-icon,
+:root[data-motion="reduced"] .shelf-sidebar-section-toggle .shelf-svg-icon,
 :root[data-motion="reduced"] .shelf-sidebar-edit-btn,
 :root[data-motion="reduced"] .shelf-sidebar-item-count {
   transition: none;
@@ -697,6 +787,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .shelf-sidebar-tree-caret .shelf-svg-icon,
+  .shelf-sidebar-section-toggle .shelf-svg-icon,
   .shelf-sidebar-edit-btn,
   .shelf-sidebar-item-count {
     transition: none;

@@ -703,11 +703,8 @@ export function ShelfView(props: ShelfViewProps) {
           draggedEntry={draggedEntry}
           dropTarget={dropTarget}
           ghostRef={ghostRef}
-          coarsePointer={coarsePointer}
-          showFolderStrip={scope.type === "root"}
           currentFolderId={folderId ?? null}
           parentFolder={data.currentFolderPath.at(-2) ?? null}
-          activeFolders={data.activeFolders}
           thumbnailProvider={provider}
         />
         {(selectionMode || selection.dockClosing) && (

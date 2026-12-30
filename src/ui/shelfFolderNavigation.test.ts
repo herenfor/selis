@@ -119,8 +119,10 @@ describe("shelf book drop destinations", () => {
     });
     onTestFinished(dom.dispose);
     const drag = await dragBook(dom, book, touch ? "touch" : "mouse");
-    const bar = dom.container.querySelector(strip)!;
-    expect(bar.querySelector('[data-shelf-target="root"]')).not.toBeNull();
+    const bar = dom.container.querySelector(`${strip}.is-drag-out`)!;
+    expect(bar).not.toBeNull();
+    const chips = [...bar.querySelectorAll<HTMLElement>(".shelf-drag-folder-chip")];
+    expect(chips.map((chip) => chip.dataset.folderId ?? chip.dataset.shelfTarget)).toEqual(from === A ? ["root"] : ["root", B]);
     expect(bar.querySelector(`[data-folder-id="${from}"]`)).toBeNull();
     expect(dom.container.querySelector(".shelf-folder-path-here")!.hasAttribute("data-shelf-target")).toBe(false);
     const target = dom.container.querySelector(selector)!;
@@ -133,20 +135,28 @@ describe("shelf book drop destinations", () => {
     expect(dom.container.querySelector(".shelf-folder-path-bar [data-folder-id]")).toBeNull();
   });
 
-  it.each(["mouse", "touch"] as const)("keeps the root strip touch-only and supports folder drops with %s", async (pointer) => {
+  it.each([
+    { pointer: "mouse" as const, via: "card" as const },
+    { pointer: "touch" as const, via: "card" as const },
+    { pointer: "mouse" as const, via: "sidebar" as const },
+    { pointer: "touch" as const, via: "sidebar" as const },
+  ])("never mounts the top strip at root and still drops onto folder $via with $pointer", async ({ pointer, via }) => {
     const apply = vi.fn(async () => {});
     const { dom, card } = await render({ type: "root" }, { touchUi: pointer === "touch", onApplyOrganization: apply });
     onTestFinished(dom.dispose);
     const drag = await dragBook(dom, loose, pointer);
-    const bar = dom.container.querySelector(strip);
-    expect(Boolean(bar)).toBe(pointer === "touch");
-    const target = bar ? bar.querySelector(`[data-folder-id="${A}"]`)! : card(A)!;
+    expect(dom.container.querySelector(strip)).toBeNull();
+    const target = via === "card"
+      ? card(A)!
+      : dom.container.querySelector<HTMLElement>(`.shelf-sidebar [data-shelf-target="folder"][data-folder-id="${A}"]`)!;
+    expect(target).not.toBeNull();
     await drag.over(target);
+    expect(target.classList.contains("is-drop-target")).toBe(true);
     await drag.release();
     expect(apply).toHaveBeenCalledExactlyOnceWith({ type: "moveBooks", folderId: A, contentHashes: [loose.contentHash] });
   });
 
-  it("keeps book merging without showing an empty root strip on touch", async () => {
+  it("keeps book merging without showing a root strip on touch", async () => {
     const { dom } = await render({ type: "root" }, { touchUi: true, organization: emptyOrganization() });
     onTestFinished(dom.dispose);
     const drag = await dragBook(dom, loose, "touch");
@@ -163,9 +173,11 @@ describe("shelf book drop destinations", () => {
     });
     onTestFinished(dom.dispose);
     const drag = await dragBook(dom, a1, "touch");
-    const chip = dom.container.querySelector(`${strip} [data-folder-id="${A}"]`)!;
-    await drag.over(chip);
-    expect(chip.classList.contains("is-over")).toBe(false);
+    expect(dom.container.querySelector(strip)).toBeNull();
+    const sidebarFolder = dom.container.querySelector<HTMLElement>(`.shelf-sidebar [data-shelf-target="folder"][data-folder-id="${A}"]`)!;
+    expect(sidebarFolder).not.toBeNull();
+    await drag.over(sidebarFolder);
+    expect(sidebarFolder.classList.contains("is-drop-target")).toBe(false);
     await drag.release();
     expect(apply).not.toHaveBeenCalled();
   });

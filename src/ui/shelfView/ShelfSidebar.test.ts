@@ -10,6 +10,7 @@ import { warmShelfFilterIndex } from "../shelf/entries";
 import type { ShelfFolderNode } from "../shelfFolderTree";
 import type { ShelfSwitchProps } from "./chrome";
 import {
+  SIDEBAR_CUSTOM_SHELVES_SECTION_KEY,
   SIDEBAR_GROUPS_EXPANDED_KEY,
   SIDEBAR_INDENT_STEP_PX,
   SIDEBAR_MAX_INDENT_DEPTH,
@@ -91,8 +92,10 @@ function makeData(overrides: Partial<{
   currentFolder: ShelfFolderNode | undefined;
   canOrganize: boolean;
   folderTreeRows: ShelfData["folderTreeRows"];
+  libraryFolderTreeRows: ShelfData["libraryFolderTreeRows"];
   setFolderTreeOpen: ShelfData["setFolderTreeOpen"];
   folderSubtreeBooksMap: ShelfData["folderSubtreeBooksMap"];
+  libraryFolderSubtreeBooksMap: ShelfData["libraryFolderSubtreeBooksMap"];
   groupingActive: ShelfData["grouping"]["active"];
   groupingBack: () => void;
 }> = {}): ShelfData {
@@ -101,17 +104,20 @@ function makeData(overrides: Partial<{
     ["f-jp", [fakeBook("3"), fakeBook("4"), fakeBook("5")]],
     ["f-burai", [fakeBook("5")]],
   ]);
+  const folderTreeRows = overrides.folderTreeRows ?? [
+    { node: FOLDER_LN, depth: 0, hasChildren: false, expanded: false },
+    { node: FOLDER_JP, depth: 0, hasChildren: true, expanded: true },
+    { node: FOLDER_BURAI, depth: 1, hasChildren: false, expanded: false },
+  ];
   return {
     scope: overrides.scope ?? { type: "root" },
     currentFolder: overrides.currentFolder,
     canOrganize: overrides.canOrganize ?? true,
-    folderTreeRows: overrides.folderTreeRows ?? [
-      { node: FOLDER_LN, depth: 0, hasChildren: false, expanded: false },
-      { node: FOLDER_JP, depth: 0, hasChildren: true, expanded: true },
-      { node: FOLDER_BURAI, depth: 1, hasChildren: false, expanded: false },
-    ],
+    folderTreeRows,
+    libraryFolderTreeRows: overrides.libraryFolderTreeRows ?? folderTreeRows,
     setFolderTreeOpen: overrides.setFolderTreeOpen ?? vi.fn(),
     folderSubtreeBooksMap,
+    libraryFolderSubtreeBooksMap: overrides.libraryFolderSubtreeBooksMap ?? folderSubtreeBooksMap,
     grouping: {
       active: overrides.groupingActive ?? null,
       back: overrides.groupingBack ?? vi.fn(),
@@ -968,6 +974,439 @@ describe("ShelfSidebar", () => {
       expect(css).toMatch(/\.app\[data-touch-ui="true"\]\s+\.shelf-sidebar-tree-caret::after\s*\{[^}]*inset:/);
       expect(css).not.toMatch(/\.app\[data-touch-ui="true"\]\s+\.shelf-sidebar-tree-gap\s*\{\s*width:\s*26px;/);
     } finally {
+      await dom.dispose();
+    }
+  });
+
+  it("collapses and expands the Custom Shelves section with 20 shelves (including nested folders), persists state, and anchors active indicator", async () => {
+    const dom = createReactDomHarness();
+    const storage = createMemoryStorage();
+    vi.stubGlobal("localStorage", storage);
+    try {
+      // Empty custom shelves keeps plain non-collapsible title + empty create action
+      await dom.render(createElement(ShelfSidebar, makeProps({
+        custom: makeCustom({ customShelves: [] }),
+      })));
+      const emptyHead = dom.container.querySelector<HTMLElement>('[data-sidebar-section="custom-shelves"]')!;
+      expect(emptyHead).not.toBeNull();
+      expect(emptyHead.querySelector(".shelf-sidebar-section-toggle")).toBeNull();
+      expect(emptyHead.querySelector(".shelf-sidebar-section-count")).toBeNull();
+      expect(emptyHead.querySelector(".shelf-sidebar-section-title")?.textContent).toBe("自定义书架");
+      expect(dom.container.querySelector('[data-sidebar-action="new-shelf-empty"]')).not.toBeNull();
+
+      // 20 custom shelves with nested subfolders on cs-05
+      const twentyShelves: CustomShelf[] = Array.from({ length: 20 }, (_, i) => {
+        const num = String(i + 1).padStart(2, "0");
+        return {
+          id: `cs-${num}`,
+          name: `精选书架 ${num}`,
+          kind: i % 2 === 0 ? "manual" : "smart",
+          ...(i % 2 === 0 ? { bookHashes: [`hash-${num}`] } : { rule: { statuses: ["reading"] } }),
+          createdAtMs: 100 + i,
+        } as CustomShelf;
+      });
+      const counts = new Map(twentyShelves.map((s, i) => [s.id, i + 1]));
+      const nestedSubs: CustomShelfSubfoldersProps = {
+        rowsByShelfId: new Map([
+          ["cs-05", [
+            { id: "sub-5a", name: "推理卷", depth: 0, count: 4, hasChildren: true, expanded: true },
+            { id: "sub-5b", name: "密室篇", depth: 1, count: 2, hasChildren: false, expanded: false },
+          ]],
+        ]),
+        activeSubfolderId: "sub-5b",
+        onSelectSubfolder: vi.fn(),
+        onToggleSubfolder: vi.fn(),
+        onCreateSubfolder: vi.fn(),
+      };
+
+      const animCalls: Array<{ frames: Keyframe[]; options?: KeyframeAnimationOptions }> = [];
+      dom.rect(dom.window.HTMLElement.prototype, (el) => {
+        if (el.classList.contains("shelf-sidebar-scroll")) return { left: 0, top: 0, width: 184, height: 600 };
+        if (el.getAttribute("data-sidebar-section") === "custom-shelves") return { left: 8, top: 140, width: 168, height: 28 };
+        if (el.getAttribute("data-sidebar-custom-shelf") === "cs-05") return { left: 8, top: 300, width: 168, height: 30 };
+        if (el.getAttribute("data-sidebar-custom-subfolder") === "sub-5b") return { left: 8, top: 360, width: 168, height: 30 };
+        if (el.getAttribute("data-sidebar-custom-shelf") === "cs-12") return { left: 8, top: 520, width: 168, height: 30 };
+        return { left: 0, top: 0, width: 0, height: 0 };
+      });
+      dom.define(dom.window.HTMLElement.prototype, "animate", {
+        writable: true,
+        value(frames: Keyframe[], options?: KeyframeAnimationOptions) {
+          animCalls.push({ frames, options });
+          return {
+            finished: Promise.resolve(),
+            timeline: { currentTime: 100 },
+            startTime: 100,
+            cancel() {},
+          };
+        },
+      });
+
+      const onCloseDrawer = vi.fn();
+      const customWithActiveSub = makeCustom({
+        customShelves: twentyShelves,
+        activeCustomShelfId: "cs-05",
+        customShelfCounts: counts,
+      });
+      const subProps = makeProps({
+        drawer: true,
+        open: true,
+        onCloseDrawer,
+        custom: customWithActiveSub,
+        customShelfSubfolders: nestedSubs,
+      });
+      await dom.render(createElement(ShelfSidebar, subProps));
+
+      const sectionHead = dom.container.querySelector<HTMLElement>('[data-sidebar-section="custom-shelves"]')!;
+      const toggleBtn = sectionHead.querySelector<HTMLButtonElement>(".shelf-sidebar-section-toggle")!;
+      expect(toggleBtn).not.toBeNull();
+      expect(toggleBtn.getAttribute("aria-expanded")).toBe("true");
+      expect(toggleBtn.getAttribute("aria-label")).toBe("收起 自定义书架");
+      expect(toggleBtn.className).toContain("is-expanded");
+      expect(toggleBtn.querySelector("svg")).not.toBeNull();
+      expect(toggleBtn.querySelector(".shelf-sidebar-section-title")?.textContent).toBe("自定义书架");
+      expect(toggleBtn.querySelector(".shelf-sidebar-section-count")).toBeNull();
+      expect(sectionHead.querySelector('[data-sidebar-action="new-shelf"]')).not.toBeNull();
+      expect(sectionHead.getAttribute("data-sidebar-active")).toBeNull();
+      expect(sectionHead.className).not.toContain("has-active-child");
+
+      // All 20 custom shelves + cs-05's 2 nested subfolders render cleanly
+      expect(dom.container.querySelectorAll("[data-sidebar-custom-shelf]")).toHaveLength(20);
+      expect(dom.container.querySelectorAll("[data-sidebar-custom-subfolder]")).toHaveLength(2);
+      expect(dom.container.querySelector<HTMLElement>('[data-sidebar-custom-subfolder="sub-5b"]')!.getAttribute("data-sidebar-active")).toBe("true");
+
+      // Pointerdown on section toggle must NOT apply row press feedback
+      await dom.dispatch(toggleBtn, Object.assign(new dom.window.Event("pointerdown", { bubbles: true }), {
+        pointerType: "touch",
+        isPrimary: true,
+        button: 0,
+      }));
+      expect(sectionHead.dataset.pressed).toBeUndefined();
+
+      // Collapse entire Custom Shelves section -> 20 shelves + subfolders collapse to 1 header row with count "20"
+      animCalls.length = 0;
+      await dom.click(toggleBtn);
+      expect(onCloseDrawer).not.toHaveBeenCalled();
+      expect(customWithActiveSub.enterCustomShelf).not.toHaveBeenCalled();
+      expect(dom.container.querySelectorAll("[data-sidebar-custom-shelf]")).toHaveLength(0);
+      expect(dom.container.querySelectorAll("[data-sidebar-custom-subfolder]")).toHaveLength(0);
+      expect(dom.container.querySelector('[data-sidebar-action^="new-custom-folder:"]')).toBeNull();
+      expect(toggleBtn.getAttribute("aria-expanded")).toBe("false");
+      expect(toggleBtn.getAttribute("aria-label")).toBe("展开 自定义书架");
+      expect(toggleBtn.className).not.toContain("is-expanded");
+      expect(toggleBtn.querySelector(".shelf-sidebar-section-count")?.textContent).toBe("20");
+      expect(sectionHead.querySelector('[data-sidebar-action="new-shelf"]')).not.toBeNull();
+
+      // Persisted under "section:custom-shelves" in SIDEBAR_GROUPS_EXPANDED_KEY
+      expect(JSON.parse(storage.getItem(SIDEBAR_GROUPS_EXPANDED_KEY) ?? "{}")).toEqual({
+        [SIDEBAR_CUSTOM_SHELVES_SECTION_KEY]: false,
+      });
+
+      // Active indicator anchors cleanly to [data-sidebar-section="custom-shelves"] with .has-active-child
+      expect(sectionHead.getAttribute("data-sidebar-active")).toBe("true");
+      expect(sectionHead.className).toContain("has-active-child");
+      const bar = dom.container.querySelector<HTMLElement>(".shelf-sidebar-active-bar")!;
+      expect(animCalls).toHaveLength(1);
+      expect(bar.style.opacity).toBe("1");
+      expect(bar.style.transform).toBe("translate3d(0px, 145.00px, 0px) scaleY(18.000)");
+
+      // Also anchors when an active custom shelf root (without subfolder) is collapsed
+      await dom.render(createElement(ShelfSidebar, makeProps({
+        drawer: true,
+        open: true,
+        onCloseDrawer,
+        custom: makeCustom({
+          customShelves: twentyShelves,
+          activeCustomShelfId: "cs-12",
+          customShelfCounts: counts,
+        }),
+        customShelfSubfolders: { ...nestedSubs, activeSubfolderId: null },
+      })));
+      expect(sectionHead.getAttribute("data-sidebar-active")).toBe("true");
+      expect(sectionHead.className).toContain("has-active-child");
+      expect(dom.container.querySelectorAll("[data-sidebar-custom-shelf]")).toHaveLength(0);
+
+      // Remounting preserves collapsed Custom Shelves section from localStorage
+      await dom.render(createElement("div"));
+      await dom.render(createElement(ShelfSidebar, subProps));
+      expect(dom.container.querySelectorAll("[data-sidebar-custom-shelf]")).toHaveLength(0);
+      const remountedHead = dom.container.querySelector<HTMLElement>('[data-sidebar-section="custom-shelves"]')!;
+      expect(remountedHead.getAttribute("data-sidebar-active")).toBe("true");
+      expect(remountedHead.className).toContain("has-active-child");
+      expect(remountedHead.querySelector(".shelf-sidebar-section-count")?.textContent).toBe("20");
+
+      // Expand again -> restores 20 shelves + subfolders and moves indicator back to sub-5b
+      await dom.click(remountedHead.querySelector<HTMLButtonElement>(".shelf-sidebar-section-toggle")!);
+      expect(dom.container.querySelectorAll("[data-sidebar-custom-shelf]")).toHaveLength(20);
+      expect(dom.container.querySelectorAll("[data-sidebar-custom-subfolder]")).toHaveLength(2);
+      expect(remountedHead.getAttribute("data-sidebar-active")).toBeNull();
+      expect(remountedHead.className).not.toContain("has-active-child");
+      expect(remountedHead.querySelector(".shelf-sidebar-section-count")).toBeNull();
+      expect(dom.container.querySelector<HTMLElement>('[data-sidebar-custom-subfolder="sub-5b"]')!.getAttribute("data-sidebar-active")).toBe("true");
+      expect(JSON.parse(storage.getItem(SIDEBAR_GROUPS_EXPANDED_KEY) ?? "{}")).toEqual({
+        [SIDEBAR_CUSTOM_SHELVES_SECTION_KEY]: true,
+      });
+
+      // Individual custom shelf subfolder collapse continues to work seamlessly inside expanded section
+      const cs5Caret = dom.container.querySelector<HTMLButtonElement>('[data-sidebar-custom-shelf="cs-05"] .shelf-sidebar-tree-caret')!;
+      await dom.click(cs5Caret);
+      expect(dom.container.querySelectorAll("[data-sidebar-custom-shelf]")).toHaveLength(20);
+      expect(dom.container.querySelectorAll("[data-sidebar-custom-subfolder]")).toHaveLength(0);
+      expect(dom.container.querySelector<HTMLElement>('[data-sidebar-custom-shelf="cs-05"]')!.getAttribute("data-sidebar-active")).toBe("true");
+      expect(JSON.parse(storage.getItem(SIDEBAR_GROUPS_EXPANDED_KEY) ?? "{}")).toEqual({
+        [SIDEBAR_CUSTOM_SHELVES_SECTION_KEY]: true,
+        "custom:cs-05": false,
+      });
+    } finally {
+      await dom.dispose();
+    }
+  });
+
+  it("enforces strict privacy when locked: Private Shelf shows zero folders, zero counts, zero caret, and no drop target", async () => {
+    const dom = createReactDomHarness();
+    try {
+      const props = makeProps({
+        isPrivateSpace: false,
+        dragging: true,
+        dropTarget: { type: "root" },
+        shelfSwitch: makeSwitch({ active: "library", privateConfigured: true }),
+      });
+      await dom.render(createElement(ShelfSidebar, props));
+
+      // Section 1 renders main library folders + root drop target
+      const allRow = dom.container.querySelector<HTMLElement>('[data-sidebar-entry="all-books"]')!;
+      expect(allRow.querySelector(".shelf-sidebar-tree-caret")).not.toBeNull();
+      expect(allRow.getAttribute("data-shelf-target")).toBe("root");
+      expect(dom.container.querySelectorAll("[data-sidebar-folder-id]").length).toBe(3);
+
+      // Section 3 Private Shelf row leaks NOTHING before unlock
+      const privateRow = dom.container.querySelector<HTMLElement>('[data-sidebar-space="private"]')!;
+      expect(privateRow).not.toBeNull();
+      expect(privateRow.className).not.toContain("has-caret");
+      expect(privateRow.className).not.toContain("is-drop-target");
+      expect(privateRow.getAttribute("data-shelf-target")).toBeNull();
+      expect(privateRow.querySelector(".shelf-sidebar-tree-caret")).toBeNull();
+      expect(privateRow.querySelector(".shelf-sidebar-item-count")).toBeNull();
+      expect(privateRow.querySelector(".shelf-sidebar-lock-btn")).toBeNull();
+      expect(dom.container.querySelector(".shelf-sidebar-private-folders")).toBeNull();
+      expect(dom.container.querySelector('[data-sidebar-action="new-private-folder"]')).toBeNull();
+    } finally {
+      await dom.dispose();
+    }
+  });
+
+  it("isolates private folder tree under Private Shelf when unlocked, keeps collapse state out of localStorage, supports drag-drop and new-private-folder", async () => {
+    const dom = createReactDomHarness();
+    const storage = createMemoryStorage();
+    const setItemSpy = vi.spyOn(storage, "setItem");
+    vi.stubGlobal("localStorage", storage);
+    try {
+      const PF_SECRET: ShelfFolderNode = { id: "pf-secret", name: "机密藏书", parentId: null, depth: 1 };
+      const PF_ARCHIVE: ShelfFolderNode = { id: "pf-archive", name: "私密归档", parentId: null, depth: 1 };
+      const PF_DEEP: ShelfFolderNode = {
+        id: "pf-deep",
+        name: "超长私密子文件夹名称测试截断效果不会溢出侧栏边界",
+        parentId: "pf-archive",
+        depth: 5,
+      };
+      const privateRows: ShelfData["folderTreeRows"] = [
+        { node: PF_SECRET, depth: 0, hasChildren: false, expanded: false },
+        { node: PF_ARCHIVE, depth: 0, hasChildren: true, expanded: true },
+        { node: PF_DEEP, depth: 4, hasChildren: false, expanded: false },
+      ];
+      const privateCounts = new Map<string, ShelfEntry[]>([
+        ["pf-secret", [fakeBook("p1"), fakeBook("p2")]],
+        ["pf-archive", [fakeBook("p3"), fakeBook("p4"), fakeBook("p5")]],
+        ["pf-deep", [fakeBook("p5")]],
+      ]);
+
+      const animCalls: Array<{ frames: Keyframe[]; options?: KeyframeAnimationOptions }> = [];
+      dom.rect(dom.window.HTMLElement.prototype, (el) => {
+        if (el.classList.contains("shelf-sidebar-scroll")) return { left: 0, top: 0, width: 184, height: 600 };
+        if (el.getAttribute("data-sidebar-space") === "private") return { left: 8, top: 120, width: 168, height: 30 };
+        if (el.getAttribute("data-sidebar-folder-id") === "pf-deep") return { left: 8, top: 210, width: 168, height: 30 };
+        return { left: 0, top: 0, width: 0, height: 0 };
+      });
+      dom.define(dom.window.HTMLElement.prototype, "animate", {
+        writable: true,
+        value(frames: Keyframe[], options?: KeyframeAnimationOptions) {
+          animCalls.push({ frames, options });
+          return {
+            finished: Promise.resolve(),
+            timeline: { currentTime: 100 },
+            startTime: 100,
+            cancel() {},
+          };
+        },
+      });
+
+      const setFolderTreeOpen = vi.fn();
+      const setScope = vi.fn();
+      const showDialog = vi.fn();
+      const onCloseDrawer = vi.fn();
+      const makePrivateProps = (overrides: Partial<ShelfSidebarProps> = {}, dataOverrides: Parameters<typeof makeData>[0] = {}) => makeProps({
+        drawer: true,
+        open: true,
+        isPrivateSpace: true,
+        shelfSwitch: makeSwitch({ active: "private" }),
+        setScope,
+        showDialog,
+        onCloseDrawer,
+        data: makeData({
+          scope: { type: "folder", folderId: "pf-deep" },
+          currentFolder: PF_DEEP,
+          folderTreeRows: privateRows,
+          // Simulate ShelfView passing libraryFolderTreeRows === folderTreeRows in private space
+          libraryFolderTreeRows: privateRows,
+          folderSubtreeBooksMap: privateCounts,
+          libraryFolderSubtreeBooksMap: privateCounts,
+          setFolderTreeOpen,
+          ...dataOverrides,
+        }),
+        ...overrides,
+      });
+
+      await dom.render(createElement(ShelfSidebar, makePrivateProps()));
+
+      // Section 1 (全部藏书) MUST have ZERO folders, ZERO caret, and NO new-folder action
+      const sections = [...dom.container.querySelectorAll<HTMLElement>("section.shelf-sidebar-section")];
+      expect(sections).toHaveLength(2); // My Library + Spaces (Custom Shelves hidden in private space)
+      const myLibrarySection = sections[0];
+      const spacesSection = sections[1];
+      const allRow = myLibrarySection.querySelector<HTMLElement>('[data-sidebar-entry="all-books"]')!;
+      expect(allRow.querySelector(".shelf-sidebar-tree-caret")).toBeNull();
+      expect(allRow.className).not.toContain("has-caret");
+      expect(allRow.querySelector(".shelf-sidebar-item-count")).toBeNull();
+      expect(myLibrarySection.querySelector(".shelf-sidebar-tree")).toBeNull();
+      expect(myLibrarySection.querySelector("[data-sidebar-folder-id]")).toBeNull();
+      expect(myLibrarySection.querySelector('[data-sidebar-action="new-folder"]')).toBeNull();
+      expect(dom.container.querySelector('[data-sidebar-section="custom-shelves"]')).toBeNull();
+
+      // Section 3 (空间) owns the entire private folder tree exclusively under 隐私书架
+      const privateRow = spacesSection.querySelector<HTMLElement>('[data-sidebar-space="private"]')!;
+      expect(privateRow.className).toContain("has-caret");
+      expect(privateRow.className).not.toContain("is-active");
+      expect(privateRow.className).not.toContain("has-active-child");
+      expect(privateRow.getAttribute("data-sidebar-active")).toBeNull();
+
+      const privateCaret = privateRow.querySelector<HTMLButtonElement>(".shelf-sidebar-tree-caret")!;
+      expect(privateCaret).not.toBeNull();
+      expect(privateCaret.getAttribute("aria-expanded")).toBe("true");
+      expect(privateCaret.getAttribute("aria-label")).toBe("收起 隐私书架");
+
+      const privateTree = spacesSection.querySelector<HTMLElement>(".shelf-sidebar-tree.shelf-sidebar-private-folders")!;
+      expect(privateTree).not.toBeNull();
+      expect(privateTree.getAttribute("role")).toBe("group");
+      expect(privateTree.getAttribute("aria-label")).toBe("隐私书架");
+      const folderRows = [...privateTree.querySelectorAll<HTMLElement>("[data-sidebar-folder-id]")];
+      expect(folderRows.map(el => el.dataset.sidebarFolderId)).toEqual(["pf-secret", "pf-archive", "pf-deep"]);
+      expect(folderRows[0].textContent).toContain("机密藏书");
+      expect(folderRows[0].textContent).toContain("2");
+      expect(folderRows[2].dataset.depth).toBe("4");
+      expect(folderRows[2].style.paddingLeft).toBe("40px");
+      expect(folderRows[2].className).toContain("is-active");
+      expect(folderRows[2].getAttribute("data-sidebar-active")).toBe("true");
+      expect(folderRows[2].querySelector<HTMLButtonElement>(".shelf-sidebar-tree-btn")!.title).toBe(PF_DEEP.name);
+
+      // Subfolder caret toggles via setFolderTreeOpen without closing drawer
+      await dom.click(folderRows[1].querySelector<HTMLButtonElement>(".shelf-sidebar-tree-caret")!);
+      expect(setFolderTreeOpen).toHaveBeenCalledWith("pf-archive", false);
+      expect(onCloseDrawer).not.toHaveBeenCalled();
+
+      // Clicking a private folder navigates and closes drawer
+      await dom.click(folderRows[0].querySelector<HTMLButtonElement>(".shelf-sidebar-tree-btn")!);
+      expect(setScope).toHaveBeenCalledWith({ type: "folder", folderId: "pf-secret" });
+      expect(onCloseDrawer).toHaveBeenCalledTimes(1);
+
+      // + 新建文件夹 inside Section 3 triggers create dialog
+      const newPrivateFolderBtn = spacesSection.querySelector<HTMLButtonElement>('[data-sidebar-action="new-private-folder"]')!;
+      expect(newPrivateFolderBtn).not.toBeNull();
+      expect(newPrivateFolderBtn.textContent).toContain("新建文件夹");
+      await dom.click(newPrivateFolderBtn);
+      expect(showDialog).toHaveBeenCalledWith({ kind: "create", parentId: null, shelfId: null });
+
+      // Pointerdown on Private Shelf caret does NOT press-highlight the space row
+      await dom.dispatch(privateCaret, Object.assign(new dom.window.Event("pointerdown", { bubbles: true }), {
+        pointerType: "touch",
+        isPrimary: true,
+        button: 0,
+      }));
+      expect(privateRow.dataset.pressed).toBeUndefined();
+
+      // Collapse Private Shelf tree -> hides private folders, keeps new-private-folder, anchors indicator, ZERO localStorage writes!
+      animCalls.length = 0;
+      setItemSpy.mockClear();
+      onCloseDrawer.mockClear();
+      setScope.mockClear();
+      await dom.click(privateCaret);
+      expect(onCloseDrawer).not.toHaveBeenCalled();
+      expect(setScope).not.toHaveBeenCalled();
+      expect(spacesSection.querySelector(".shelf-sidebar-private-folders")).toBeNull();
+      expect(spacesSection.querySelector('[data-sidebar-action="new-private-folder"]')).not.toBeNull();
+      expect(privateCaret.getAttribute("aria-expanded")).toBe("false");
+      expect(privateCaret.getAttribute("aria-label")).toBe("展开 隐私书架");
+      expect(privateRow.getAttribute("data-sidebar-active")).toBe("true");
+      expect(privateRow.className).toContain("has-active-child");
+      expect(privateRow.className).not.toContain("is-active");
+      expect(privateRow.querySelector(".shelf-sidebar-space-btn")?.getAttribute("aria-current")).toBeNull();
+      expect(animCalls).toHaveLength(1);
+      const bar = dom.container.querySelector<HTMLElement>(".shelf-sidebar-active-bar")!;
+      expect(bar.style.transform).toBe("translate3d(0px, 125.00px, 0px) scaleY(20.000)");
+      // PRIVACY CONTRACT: zero localStorage writes for private collapse state or private folder IDs
+      expect(setItemSpy).not.toHaveBeenCalled();
+      expect(storage.getItem(SIDEBAR_GROUPS_EXPANDED_KEY)).toBeNull();
+
+      // Expand again -> restores private tree and moves indicator back to pf-deep, still zero localStorage writes
+      await dom.click(privateCaret);
+      expect(spacesSection.querySelectorAll("[data-sidebar-folder-id]")).toHaveLength(3);
+      expect(privateRow.getAttribute("data-sidebar-active")).toBeNull();
+      expect(privateRow.className).not.toContain("has-active-child");
+      expect(spacesSection.querySelector<HTMLElement>('[data-sidebar-folder-id="pf-deep"]')!.getAttribute("data-sidebar-active")).toBe("true");
+      expect(setItemSpy).not.toHaveBeenCalled();
+
+      // Drag-drop targets in private space: 隐私书架 is root target, 全部藏书 is NOT, private folders are folder targets
+      await dom.render(createElement(ShelfSidebar, makePrivateProps({
+        dragging: true,
+        dropTarget: { type: "root" },
+      })));
+      expect(dom.container.querySelector<HTMLElement>('[data-sidebar-entry="all-books"]')!.getAttribute("data-shelf-target")).toBeNull();
+      expect(dom.container.querySelector<HTMLElement>('[data-sidebar-entry="all-books"]')!.className).not.toContain("is-drop-target");
+      const dragPrivateRow = dom.container.querySelector<HTMLElement>('[data-sidebar-space="private"]')!;
+      expect(dragPrivateRow.getAttribute("data-shelf-target")).toBe("root");
+      expect(dragPrivateRow.className).toContain("is-drop-target");
+      const dragArchiveRow = dom.container.querySelector<HTMLElement>('[data-sidebar-folder-id="pf-archive"]')!;
+      expect(dragArchiveRow.getAttribute("data-shelf-target")).toBe("folder");
+      expect(dragArchiveRow.getAttribute("data-folder-id")).toBe("pf-archive");
+      expect(dragArchiveRow.className).not.toContain("is-drop-target");
+
+      await dom.render(createElement(ShelfSidebar, makePrivateProps({
+        dragging: true,
+        dropTarget: { type: "folder", id: "pf-archive" },
+      })));
+      expect(dom.container.querySelector<HTMLElement>('[data-sidebar-space="private"]')!.className).not.toContain("is-drop-target");
+      expect(dom.container.querySelector<HTMLElement>('[data-sidebar-folder-id="pf-archive"]')!.className).toContain("is-drop-target");
+
+      // Empty private folder tree: no caret, still shows new-private-folder when canOrganize is true, hides when false
+      await dom.render(createElement(ShelfSidebar, makePrivateProps({}, { folderTreeRows: [], libraryFolderTreeRows: [] })));
+      expect(dom.container.querySelector('[data-sidebar-space="private"] .shelf-sidebar-tree-caret')).toBeNull();
+      expect(dom.container.querySelector('[data-sidebar-action="new-private-folder"]')).not.toBeNull();
+      await dom.render(createElement(ShelfSidebar, makePrivateProps({}, { folderTreeRows: [], libraryFolderTreeRows: [], canOrganize: false })));
+      expect(dom.container.querySelector('[data-sidebar-action="new-private-folder"]')).toBeNull();
+
+      // Locking resets in-memory privateExpanded back to expanded for the next unlock
+      await dom.render(createElement(ShelfSidebar, makePrivateProps()));
+      await dom.click(dom.container.querySelector<HTMLButtonElement>('[data-sidebar-space="private"] .shelf-sidebar-tree-caret')!);
+      expect(dom.container.querySelector(".shelf-sidebar-private-folders")).toBeNull();
+      await dom.render(createElement(ShelfSidebar, makeProps({ isPrivateSpace: false, shelfSwitch: makeSwitch({ active: "library" }) })));
+      await dom.render(createElement(ShelfSidebar, makePrivateProps()));
+      expect(dom.container.querySelector(".shelf-sidebar-private-folders")).not.toBeNull();
+
+      // CSS contract for .shelf-sidebar-space-row.has-caret, drop-target, and section toggle
+      const css = readFileSync(new URL("./shelfSidebar.css", import.meta.url), "utf8");
+      expect(css).toMatch(/\.shelf-sidebar-space-row\.has-caret\s+\.shelf-sidebar-space-btn\s*\{/);
+      expect(css).toMatch(/\.shelf-sidebar-space-row\.is-drop-target\s*\{/);
+      expect(css).toMatch(/\.shelf-sidebar-section-toggle\s*\{/);
+    } finally {
+      setItemSpy.mockRestore();
       await dom.dispose();
     }
   });
