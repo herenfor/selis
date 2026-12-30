@@ -280,4 +280,75 @@ describe("CurlGL face-aware quality LRU and CurlRenderPool", () => {
     expect(pool.currentRenderer).toBeUndefined();
     expect(pool.currentCanvas).toBeUndefined();
   });
+
+  it("ignores stale async webglcontextlost events from a disposed book session so the next book gets WebGL2", () => {
+    const { document } = parseHTML("<html><body></body></html>");
+    const origCreate = document.createElement.bind(document);
+    const createdCanvases: HTMLCanvasElement[] = [];
+    const gl = createFakeGL();
+    const glFull = {
+      ...gl,
+      VERTEX_SHADER: 0x8b31,
+      FRAGMENT_SHADER: 0x8b30,
+      COMPILE_STATUS: 0x8b81,
+      LINK_STATUS: 0x8b82,
+      ELEMENT_ARRAY_BUFFER: 0x8893,
+      STATIC_DRAW: 0x88e4,
+      TRIANGLES: 4,
+      UNSIGNED_SHORT: 0x1403,
+      CULL_FACE: 0x0b44,
+      FRONT: 0x0404,
+      BACK: 0x0405,
+      createProgram: vi.fn(() => ({})),
+      createShader: vi.fn(() => ({})),
+      shaderSource: vi.fn(),
+      compileShader: vi.fn(),
+      getShaderParameter: vi.fn(() => true),
+      attachShader: vi.fn(),
+      linkProgram: vi.fn(),
+      getProgramParameter: vi.fn(() => true),
+      deleteShader: vi.fn(),
+      getUniformLocation: vi.fn(() => ({})),
+      uniform1i: vi.fn(),
+      uniform1f: vi.fn(),
+      uniform2f: vi.fn(),
+      uniform3fv: vi.fn(),
+      createBuffer: vi.fn(() => ({})),
+      bindBuffer: vi.fn(),
+      bufferData: vi.fn(),
+      deleteBuffer: vi.fn(),
+      drawArrays: vi.fn(),
+      drawElements: vi.fn(),
+      enable: vi.fn(),
+      disable: vi.fn(),
+      cullFace: vi.fn(),
+    };
+    (document as unknown as { createElement: (tag: string) => HTMLElement }).createElement = (tag: string) => {
+      const el = origCreate(tag);
+      if (tag.toLowerCase() === "canvas") {
+        createdCanvases.push(el as HTMLCanvasElement);
+        (el as unknown as { getContext: (type: string) => unknown }).getContext = (type: string) =>
+          type === "webgl2" ? glFull : null;
+      }
+      return el;
+    };
+
+    const pool = getCurlRenderPool(document);
+    const first = pool.ensureRenderer();
+    expect(first).not.toBeNull();
+    const disposedCanvas = createdCanvases[0];
+
+    // Leaving reader disposes the WebGL2 context; browser fires webglcontextlost asynchronously later.
+    resetCurlRendererPool(document, { dispose: true });
+    const EventCtor = document.defaultView?.Event ?? Event;
+    const lostEvent = new EventCtor("webglcontextlost", { cancelable: true });
+    disposedCanvas.dispatchEvent(lostEvent);
+
+    // Pool MUST NOT be poisoned by the stale canvas event; Book 2 must acquire a fresh WebGL2 renderer.
+    expect(pool.isContextLost).toBe(false);
+    const second = pool.ensureRenderer();
+    expect(second).not.toBeNull();
+    expect(second?.canvas).not.toBe(disposedCanvas);
+    resetCurlRendererPool(document, { dispose: true });
+  });
 });

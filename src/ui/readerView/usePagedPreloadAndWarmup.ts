@@ -177,18 +177,10 @@ export function usePagedPreloadAndWarmup(opts: UsePagedPreloadAndWarmupOptions) 
     const candidates: Array<{ slot: PaginatorSlot; pageIndex: number }> = [];
     const curPage = active.paginator.currentPage;
     const totalPages = active.paginator.pageCount;
-    // Priority 1: active chapter current + immediately adjacent pages (for backward & 2-col turns).
-    candidates.push({ slot: active, pageIndex: curPage });
-    const dir = preloadSchedule.direction;
-    const primaryStep = curPage + dir;
-    const reverseStep = curPage - dir;
-    if (primaryStep >= 0 && primaryStep < totalPages) candidates.push({ slot: active, pageIndex: primaryStep });
-    if (reverseStep >= 0 && reverseStep < totalPages) candidates.push({ slot: active, pageIndex: reverseStep });
-
-    // Priority 2: ready spare neighbor chapters ordered by reading direction (+1, -1, +2, +3, -2).
+    const isSpread = active.state.effectiveColumns === 2;
     const activeSpine = active.spineIndex;
-    const desiredOrder = liveWindowIndices(activeSpine).filter((idx) => idx !== activeSpine);
-    for (const spineIdx of desiredOrder) {
+    const pushReadySpare = (spineIdx: number): void => {
+      if (spineIdx < 0 || spineIdx === activeSpine) return;
       const spare = opts.spareSlotsRef.current.find(
         (slot) =>
           slot.spineIndex === spineIdx &&
@@ -197,10 +189,27 @@ export function usePagedPreloadAndWarmup(opts: UsePagedPreloadAndWarmupOptions) 
           slot.state.status === "ready" &&
           sameRenderingSettings(slot.renderSettings, opts.latestRenderSettingsRef.current),
       );
-      if (!spare?.paginator) continue;
+      if (!spare?.paginator) return;
       const edgePage = spineIdx > activeSpine ? 0 : Math.max(0, spare.paginator.pageCount - 1);
       candidates.push({ slot: spare, pageIndex: edgePage });
+    };
+
+    if (isSpread) {
+      // 2-col spread needs both earlier and later faces (front + backside of the turning leaf).
+      candidates.push({ slot: active, pageIndex: curPage });
+      if (curPage + 1 < totalPages) candidates.push({ slot: active, pageIndex: curPage + 1 });
+      if (curPage > 0) candidates.push({ slot: active, pageIndex: curPage - 1 });
+      if (curPage === totalPages - 1) pushReadySpare(nextLinearIndex(book, activeSpine, 1));
+      if (curPage === 0) pushReadySpare(nextLinearIndex(book, activeSpine, -1));
+    } else {
+      // 1-col portrait: active page is captured in <1ms by Native PixelCopy (and warmed behind
+      // the opening veil), while forward turns reveal the live next iframe directly. Only warm
+      // the immediate previous page/chapter for cold backward turns (already a 0ms GPU LRU hit
+      // when reached sequentially!).
+      if (curPage > 0) candidates.push({ slot: active, pageIndex: curPage - 1 });
+      else pushReadySpare(nextLinearIndex(book, activeSpine, -1));
     }
+    if (candidates.length === 0) return;
 
     const controller = new AbortController();
     curlWarmAbortRef.current?.abort();
@@ -372,7 +381,7 @@ export function usePagedPreloadAndWarmup(opts: UsePagedPreloadAndWarmupOptions) 
         opts.joinsRef.current?.sync();
         if (opts.joinsRef.current?.live(slot)) opts.onVisibleTargetsChangeRef.current?.();
         opts.seamOpsRef.current?.scheduleSeamPrewarm();
-        scheduleCurlTextureWarmup(40);
+        scheduleCurlTextureWarmup(NEAR_EDGE_IDLE_DELAY_MS);
       }
       queueAdjacentPreloads(150);
     })().finally(() => {

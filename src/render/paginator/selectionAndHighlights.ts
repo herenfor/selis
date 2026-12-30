@@ -10,6 +10,7 @@ import {
   buildNoteHighlightCss,
   groupNoteHighlights,
   LEGACY_NOTE_HIGHLIGHT_NAME,
+  NOTE_HIGHLIGHT_STYLE_ATTR,
   writeNoteHighlightStyle,
   type NoteHighlightGroup,
 } from "../noteHighlights";
@@ -338,9 +339,11 @@ export function clearPaginatorNoteHighlights(host: SelectionAndHighlightsHost): 
   const groups = host.noteHighlightGroups;
   host.noteHighlightGroups = [];
   if (!highlights) return;
-  host.invalidateSnapshot?.();
-  highlights.delete(LEGACY_NOTE_HIGHLIGHT_NAME);
-  for (const group of groups) highlights.delete(group.name);
+  let removed = highlights.delete(LEGACY_NOTE_HIGHLIGHT_NAME);
+  for (const group of groups) {
+    if (highlights.delete(group.name)) removed = true;
+  }
+  if (removed) host.invalidateSnapshot?.();
 }
 
 export function applyPaginatorNoteHighlights(
@@ -359,6 +362,7 @@ export function applyPaginatorNoteHighlights(
   if (!highlights || !HighlightCtor) {
     return "unsupported";
   }
+  const hadGroups = host.noteHighlightGroups.length > 0;
   clearPaginatorNoteHighlights(host);
   const registered: NoteHighlightGroup<ReaderNoteForPaginator>[] = [];
   for (const group of groupNoteHighlights(host.notes)) {
@@ -376,7 +380,14 @@ export function applyPaginatorNoteHighlights(
     registered.push(group);
   }
   host.noteHighlightGroups = registered;
-  writeNoteHighlightStyle(doc, buildNoteHighlightCss(registered, host.settings.theme));
+  if (registered.length > 0) host.invalidateSnapshot?.();
+  if (
+    registered.length > 0 ||
+    hadGroups ||
+    Boolean(doc.querySelector?.(`style[data-reader="${NOTE_HIGHLIGHT_STYLE_ATTR}"]`))
+  ) {
+    writeNoteHighlightStyle(doc, buildNoteHighlightCss(registered, host.settings.theme));
+  }
   return "applied";
 }
 

@@ -20,7 +20,7 @@ export interface CurlPoolLease {
  * Fully releases WebGL2 resources when the user leaves the reader.
  */
 export class CurlRenderPool {
-  private readonly listeners = new AbortController();
+  private canvasListeners?: AbortController;
   private canvas?: HTMLCanvasElement;
   private renderer?: CurlRenderer;
   private scratchCanvas?: HTMLCanvasElement;
@@ -75,9 +75,12 @@ export class CurlRenderPool {
     const canvas = this.doc.createElement("canvas");
     canvas.style.cssText = "position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:5";
     canvas.setAttribute("aria-hidden", "true");
+    this.canvasListeners?.abort();
+    const canvasAbort = this.canvasListeners = new AbortController();
     canvas.addEventListener(
       "webglcontextlost",
       (event) => {
+        if (this.canvas !== canvas) return;
         event.preventDefault();
         this.lost = true;
         this._contextEpoch++;
@@ -90,16 +93,17 @@ export class CurlRenderPool {
         lease?.onLost();
         for (const fn of this.lostListeners) fn();
       },
-      { signal: this.listeners.signal },
+      { signal: canvasAbort.signal },
     );
     canvas.addEventListener(
       "webglcontextrestored",
       () => {
+        if (this.canvas !== canvas) return;
         this.lost = false;
         this._contextEpoch++;
         for (const fn of this.restoredListeners) fn();
       },
-      { signal: this.listeners.signal },
+      { signal: canvasAbort.signal },
     );
     this.canvas = canvas;
     return canvas;
@@ -234,19 +238,23 @@ export class CurlRenderPool {
   }
 
   private releaseContext(): void {
-    this.canvas?.remove();
-    this.renderer?.dispose();
-    if (this.canvas && !this.lost) {
-      try {
-        this.canvas.getContext("webgl2")?.getExtension("WEBGL_lose_context")?.loseContext();
-      } catch { /* Non-WebGL test stub */ }
-    }
-    this.renderer = undefined;
+    this.canvasListeners?.abort();
+    this.canvasListeners = undefined;
+    const canvas = this.canvas;
+    const wasLost = this.lost;
     this.canvas = undefined;
+    this.renderer?.dispose();
+    this.renderer = undefined;
     this.pipelinesWarmed = false;
     this.pipelinesWarmedSpread = false;
     this.lost = false;
     this._contextEpoch++;
+    canvas?.remove();
+    if (canvas && !wasLost) {
+      try {
+        canvas.getContext("webgl2")?.getExtension("WEBGL_lose_context")?.loseContext();
+      } catch { /* Non-WebGL test stub */ }
+    }
   }
 }
 

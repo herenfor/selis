@@ -140,7 +140,7 @@ export function createPagedPaginatorFactory(ctx: PagedPaginatorFactoryContext) {
     ctx.setActiveFrame(frame);
   };
 
-  const INITIAL_CURL_WARM_CEILING_MS = 400;
+  const INITIAL_CURL_WARM_CEILING_MS = 900;
 
   const finishPublishActiveDisplayReady = (options?: { seamless?: boolean }): void => {
     const slot = ctx.activeSlotRef.current;
@@ -227,7 +227,9 @@ export function createPagedPaginatorFactory(ctx: PagedPaginatorFactoryContext) {
         spread: state.effectiveColumns === 2,
       });
       const pagesToWarm: number[] = [paginator.currentPage];
-      if (paginator.currentPage + 1 < paginator.pageCount) pagesToWarm.push(paginator.currentPage + 1);
+      if (state.effectiveColumns === 2 && paginator.currentPage + 1 < paginator.pageCount) {
+        pagesToWarm.push(paginator.currentPage + 1);
+      }
       if (paginator.currentPage > 0) pagesToWarm.push(paginator.currentPage - 1);
       void (async () => {
         try {

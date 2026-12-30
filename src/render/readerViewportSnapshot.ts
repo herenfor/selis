@@ -48,7 +48,7 @@ export interface CurlFullBleedMount {
 }
 
 const RETRY_MS = [90, 240];
-const MEDIA_READY_TIMEOUT_MS = 350;
+const MEDIA_READY_TIMEOUT_MS = 700;
 const MAX_DECODED_SVG_HREFS = 128;
 const decodedSvgHrefs = new Set<string>();
 let nextLocalSnapshotId = 0;
@@ -304,22 +304,37 @@ async function waitForVisibleMediaReady(viewer: HTMLElement, signal?: AbortSigna
   // Probe SVG <image> hrefs once per run so full-page SVG illustrations are decoded before caching.
   if (typeof Image === "function" && typeof createImageBitmap === "function") {
     const svgImages = Array.from(viewer.querySelectorAll?.("image") ?? []);
+    const outerOrigin = typeof location !== "undefined" ? location.origin : "";
     for (const el of svgImages) {
       if (isTransientOverlayNode(el)) continue;
-      const href = el.getAttribute("href") || el.getAttribute("xlink:href") || "";
-      if (!href || decodedSvgHrefs.has(href)) continue;
+      const rawHref = el.getAttribute("href") || el.getAttribute("xlink:href") || "";
+      if (!rawHref) continue;
+      let resolvedHref = rawHref;
+      let crossOrigin = false;
+      try {
+        const parsed = new URL(rawHref, doc.baseURI || undefined);
+        resolvedHref = parsed.href;
+        crossOrigin =
+          /^https?:$/i.test(parsed.protocol) &&
+          Boolean(outerOrigin) &&
+          parsed.origin !== outerOrigin &&
+          !parsed.hostname.endsWith(".localhost");
+      } catch {
+        // Keep raw href when baseURI is absent in minimal DOM stubs.
+      }
+      if (decodedSvgHrefs.has(resolvedHref)) continue;
       const rect = el.getBoundingClientRect?.();
       if (!rect || !(rect.width > 0 && rect.height > 0)) continue;
       pending.push(new Promise<void>((resolve) => {
         const probe = new Image();
-        if (/^https?:\/\//i.test(href)) probe.crossOrigin = "anonymous";
+        if (crossOrigin) probe.crossOrigin = "anonymous";
         const done = (ok: boolean) => {
           if (ok) {
             if (decodedSvgHrefs.size >= MAX_DECODED_SVG_HREFS) {
               const oldest = decodedSvgHrefs.values().next().value;
               if (oldest !== undefined) decodedSvgHrefs.delete(oldest);
             }
-            decodedSvgHrefs.add(href);
+            decodedSvgHrefs.add(resolvedHref);
           }
           resolve();
         };
@@ -331,7 +346,7 @@ async function waitForVisibleMediaReady(viewer: HTMLElement, signal?: AbortSigna
           }
         };
         probe.onerror = () => done(false);
-        probe.src = href;
+        probe.src = resolvedHref;
       }));
     }
   }
@@ -373,7 +388,6 @@ export async function warmCurlPageSource(
   const pool = getCurlRenderPool(outerDoc);
   if (pool.isContextLost || pool.isLeased) return false;
   const sessionEpoch = pool.sessionEpoch;
-  const expectedRev = source.paintRevision;
   const expectedCompanionRev = source.companion?.paintRevision;
 
   const layout = resolveSurfaceLayoutForIframe(iframe, source.viewer, {
@@ -384,8 +398,8 @@ export async function warmCurlPageSource(
   });
   if (!layout) return false;
 
-  const key = buildCurlTextureKey(sessionEpoch, source, layout, source.companion);
-  if (pool.currentRenderer?.hasPageTexture?.(key, "dom")) return true;
+  const initialKey = buildCurlTextureKey(sessionEpoch, source, layout, source.companion);
+  if (pool.currentRenderer?.hasPageTexture?.(initialKey, "dom")) return true;
 
   const mediaReady = await waitForVisibleMediaReady(source.viewer, signal);
   if (!mediaReady || signal?.aborted || pool.isContextLost || pool.isLeased || pool.sessionEpoch !== sessionEpoch) {
@@ -397,14 +411,21 @@ export async function warmCurlPageSource(
       return false;
     }
   }
-  if (options?.getLatestRevision && expectedRev !== undefined && options.getLatestRevision() !== expectedRev) {
-    return false;
-  }
+  // Snapshot the revision AFTER media finishes decoding so image/font load events that
+  // settled during waitForVisibleMediaReady() do not spuriously abort the initial warm.
+  const latestRev = options?.getLatestRevision?.();
+  if (latestRev !== undefined && latestRev < 0) return false;
+  const stableRev = latestRev ?? source.paintRevision;
+  const stableSource: CurlPageSource = stableRev !== undefined && stableRev !== source.paintRevision
+    ? { ...source, paintRevision: stableRev }
+    : source;
+  const key = buildCurlTextureKey(sessionEpoch, stableSource, layout, source.companion);
+  if (pool.currentRenderer?.hasPageTexture?.(key, "dom")) return true;
 
   return pool.runSerializedRaster(async (getScratch, setScratch) => {
     if (signal?.aborted || pool.isContextLost || pool.isLeased || pool.sessionEpoch !== sessionEpoch) return false;
     if (!iframe.isConnected || !source.viewer.isConnected) return false;
-    if (options?.getLatestRevision && expectedRev !== undefined && options.getLatestRevision() !== expectedRev) {
+    if (options?.getLatestRevision && stableRev !== undefined && options.getLatestRevision() !== stableRev) {
       return false;
     }
     if (source.companion && expectedCompanionRev !== undefined && source.companion.paintRevision !== expectedCompanionRev) {
@@ -435,9 +456,9 @@ export async function warmCurlPageSource(
       return canvas;
     };
 
-    const companion = source.companion;
+    const companion = stableSource.companion;
     try {
-      if (!paint(source, companion && (companion.lane === 0 ? 1 : 0))) return false;
+      if (!paint(stableSource, companion && (companion.lane === 0 ? 1 : 0))) return false;
       if (companion && !paint(companion, companion.lane, companion.shift)) return false;
     } catch {
       return false;
@@ -449,7 +470,7 @@ export async function warmCurlPageSource(
     try {
       bitmap = await createImageBitmap(scratch);
       if (signal?.aborted || pool.isContextLost || pool.isLeased || pool.sessionEpoch !== sessionEpoch) return false;
-      if (options?.getLatestRevision && expectedRev !== undefined && options.getLatestRevision() !== expectedRev) {
+      if (options?.getLatestRevision && stableRev !== undefined && options.getLatestRevision() !== stableRev) {
         return false;
       }
       if (!validSize(bitmap)) return false;

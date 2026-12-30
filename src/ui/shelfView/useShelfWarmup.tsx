@@ -1,38 +1,25 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { InteractionIdleGate } from "../../features/reader-runtime/interactionIdleGate";
 import { uiMotionReduced } from "../motionPreference";
-import { PanelPaintWarmup, usePanelPaintWarmup, type PanelWarmBatch } from "../panelPaintWarmup";
+import { usePanelPaintWarmup, type PanelWarmBatch } from "../panelPaintWarmup";
 import { warmShelfFilterIndex } from "../shelf/entries";
 import type { ShelfEntry } from "../shelf/types";
-import { ShelfActionMenu, type ShelfActionMenuProps } from "../ShelfActionMenu";
-import { ShelfSettingsPage, type ShelfSettingsPageProps } from "../ShelfSettingsPage";
+import type { ShelfSettingsPageProps } from "../ShelfSettingsPage";
 
 // Real first-contact Shelf controls (Settings home, Filter sheet, Space Switcher) are
-// prepared & retained directly on ShelfView; keep only optional secondary panels here.
-const desktop: readonly PanelWarmBatch[] = [["shelf-settings-pages"]];
-const touch: readonly PanelWarmBatch[] = [["shelf-action-sheet"], ["shelf-settings-pages"]];
+// prepared & retained directly on ShelfView; never mount heavy secondary sub-pages on idle
+// where they could collide with immediate Shelf interactions.
+const EMPTY_WARM_BATCHES: readonly PanelWarmBatch[] = [];
 const LEVEL_PAGE_WARM_TASK_KEY = "shelf-level-page-warmup";
 const FILTER_INDEX_WARM_TASK_KEY = "shelf-filter-index-warmup";
 const FILTER_INDEX_WARM_BATCH_SIZE = 80;
-const noop = () => {};
-const groups: ShelfActionMenuProps["groups"] = [
-  { group: "read", items: [
-    { id: "open", label: " ", icon: null, disabled: false, pending: false },
-    { id: "favorite", label: " ", icon: null, disabled: false, pending: false },
-  ] },
-  { group: "organize", items: [
-    { id: "move", label: " ", icon: null, disabled: false, pending: false },
-    { id: "manageTags", label: " ", icon: null, disabled: false, pending: false },
-  ] },
-  { group: "danger", items: [{ id: "delete", label: " ", icon: null, disabled: false, pending: false }] },
-];
 
 export function useShelfWarmup(
   shelfViewRef: RefObject<HTMLDivElement>,
   interactionBusy: boolean,
   blocked: boolean,
   settingsOpen: boolean,
-  touchUi: boolean,
+  _touchUi: boolean,
   entries?: readonly ShelfEntry[],
 ) {
   const [shelfIdleGate] = useState(() => new InteractionIdleGate());
@@ -159,23 +146,14 @@ export function useShelfWarmup(
     };
   }, [ready, settingsOpen, entries, shelfIdleGate]);
 
-  const { warming } = usePanelPaintWarmup(ready && !settingsOpen, touchUi ? touch : desktop, shelfIdleGate);
+  const { warming } = usePanelPaintWarmup(ready && !settingsOpen, EMPTY_WARM_BATCHES, shelfIdleGate);
   return { ready, shelfIdleGate, warming };
 }
 
-export function ShelfWarmupPortals({ warming, settings, menuOpen }: {
+export function ShelfWarmupPortals(_props: {
   warming: ReturnType<typeof usePanelPaintWarmup>["warming"];
   settings: ShelfSettingsPageProps;
   menuOpen: boolean;
 }) {
-  return <>
-    {warming("shelf-settings-pages") && !settings.open && <PanelPaintWarmup active>
-      <ShelfSettingsPage {...settings} initialSection={undefined} open warm="pages" onClose={noop} />
-    </PanelPaintWarmup>}
-    {warming("shelf-action-sheet") && !menuOpen && <PanelPaintWarmup active>
-      <ShelfActionMenu warm presentation="sheet" closing={false} label="" groups={groups}
-        header={<span className="shelf-action-sheet-title">&nbsp;</span>}
-        anchor={{ left: 0, right: 0, top: 0, bottom: 0 }} focusFirstItem={false} onAction={noop} onDismiss={noop} />
-    </PanelPaintWarmup>}
-  </>;
+  return null;
 }
